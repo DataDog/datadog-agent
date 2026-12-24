@@ -23,8 +23,6 @@ Agent --> fakeintake --> optional forwarding to dddev
 Agent / Cluster Agent --> optional orchestrator endpoint in dddev
 ```
 
-The CLI also reads fakeintake payloads and Kubernetes container state to evaluate assertions.
-
 The public entry point is `dda experimental -- staging-lite`. The DDA extension at `.dda/extend/commands/experimental/staging_lite/__init__.py` forwards arguments to the Go command at `test/e2e-framework/cmd/staging-lite` through Bazel. It inherits stdout and stderr separately and returns the child process's exit status, allowing DDA's standard telemetry to record command usage and outcomes.
 
 ## Provisioning and state
@@ -37,13 +35,13 @@ The public entry point is `dda experimental -- staging-lite`. The DDA extension 
 | `staging-lite workload up/check/down` | CLI, outside Pulumi | Workloads and their observations on the existing environment |
 | `staging-lite down` | Pulumi, invoked by the CLI | Infrastructure teardown |
 
-`up` uses the E2E framework's `kindvm` scenario to create the VM, kind cluster, and host fakeintake. The default infrastructure is an EC2 `t3.2xlarge` instance in the AWS `agent-sandbox` account. The environment initially has no Agent; installation belongs to `deploy`. A profile can add a worker node and configuration for a particular experiment.
+`up` uses the E2E framework’s <<<repo("test/e2e-framework/scenarios/aws/kindvm/run.go", "`kindvm` scenario")>>> to create the VM, kind cluster, and host fakeintake. The default infrastructure is an EC2 `t3.2xlarge` instance in the AWS `agent-sandbox` account. The environment initially has no Agent; installation belongs to [`deploy`](usage.md#deploy-and-check-a-candidate). Profiles customize the infrastructure and Agent configuration, including adding worker nodes. The CLI can deploy realistic application workloads from an extensible catalog.
 
 The CLI encrypts cluster, fakeintake, remote-host, and profile outputs under `~/.cache/staging-lite/<name>.json` using Pulumi’s passphrase crypter and a fresh salt for each snapshot. `STAGING_LITE_STATE_DIR` changes that location. The passphrase comes from `PULUMI_CONFIG_PASSPHRASE`, then `PULUMI_CONFIG_PASSPHRASE_FILE`, then the E2E runner profile configured by `dda inv e2e.setup`, matching the Pulumi setup used by E2E tests and `inv create-*`. The file contains a versioned encrypted payload and is written atomically with mode `0600`; the state directory is created with mode `0700`. Commands decrypt credentials in memory, including when reading the saved profile. Changing a profile can recreate the kind cluster and should be treated as an infrastructure update.
 
-Iteration commands reconstruct typed framework components through the in-memory `StaticStackProvisioner` descriptor loader, then use the Kubernetes API and SSH without running the provisioning program again. Pulumi still owns infrastructure creation, updates, and destruction. Installer resources and workloads are managed by their respective CLI deployment commands. The Agent installation is not a Pulumi-managed release or resource: the Helm installer uses the Helm SDK, and the Operator installer uses Helm plus Kubernetes APIs. The Operator then reconciles the `DatadogAgent` through its normal controller. This separation allows repeated Agent upgrades while the Pulumi-managed VM and cluster remain unchanged.
+Pulumi owns infrastructure creation, updates, and destruction. Installer resources and workloads are managed by their respective CLI deployment commands. Iteration commands reconstruct typed framework components through the in-memory <<<repo("test/e2e-framework/testing/provisioners/static_stack_provisioner.go", "`StaticStackProvisioner`")>>> descriptor loader. The Agent installation is handled outside Pulumi: the Helm installer uses the Helm SDK, and the Operator installer uses Helm plus Kubernetes APIs. The Operator then reconciles the `DatadogAgent` through its normal controller. This separation allows repeated Agent upgrades while the Pulumi-managed VM and cluster remain unchanged.
 
-The environment name selects local state and contributes to the owner-qualified Pulumi stack name. Use a distinct environment for independent validation runs. Serialize operations against a borrowed warm environment: deployment changes its Agent, and a workload check can clear its intake data.
+The environment name identifies the infrastructure instance: use a distinct environment for independent validation runs. Serialize operations against a borrowed warm environment: deployment changes its Datadog Agent under test, and CLI helpers can clear the intake data between iterations.
 
 ## Installing the candidate
 
@@ -63,13 +61,13 @@ An overlay without `--overlay-base` uses a main nightly pinned to its commit as 
 
 The Helm installer (`test/e2e-framework/testing/installers/kubernetes/helm`) and Operator installer (`test/e2e-framework/testing/installers/kubernetes/operator`) operate on the same typed environment. Helm accepts values overrides; Operator accepts a `DatadogAgent` overlay and reconciles the Agent through the operator. Switching installer removes the other installation because the node Agents would compete for the same host ports. Profiles can select Operator automatically. The built-in historical regression scenarios use Helm.
 
-Both installation paths configure supported Agent payloads for fakeintake. With dddev enabled, fakeintake forwarding is sufficient for supported payloads such as metrics, logs, and traces. Kubernetes resource data used by the Kubernetes app is the exception in the current implementation: fakeintake forwards to `app.datadoghq.com`, whose endpoint does not serve the orchestrator routes. The installers therefore configure additional orchestrator endpoints on the Agent and Cluster Agent to send those resources directly to dddev. This is a routing limitation of the current forwarding path, rather than a requirement to bypass fakeintake for every payload.
+Both installation paths configure supported Agent payloads for fakeintake. With dddev enabled, fakeintake forwarding is sufficient for supported payloads such as metrics, logs, and traces. Kubernetes resource data used by the Kubernetes app is the exception in the current implementation: fakeintake forwards to `app.datadoghq.com`, whose endpoint does not serve the orchestrator routes. The installers therefore configure additional orchestrator endpoints on the Agent and Cluster Agent to send those resources directly to dddev. This routing can be handled in fakeintake’s forwarding logic, which already selects a separate destination for logs. A follow-up should route orchestrator payloads to `orchestrator.datadoghq.com` and cover that path with forwarding tests before removing the installers’ additional endpoints. The current CLI retains the workaround until that forwarding support is implemented.
 
 ## Workloads and assertions
 
 Workloads represent realistic data sources observed by the Datadog Agent: application traces, DogStatsD clients, container logs, integration services, and node-pressure conditions. Their protocols, data shapes, and lifecycle events are modeled on conditions observed in staging.
 
-The embedded workload catalog at `test/e2e-framework/cmd/staging-lite/workloads` keeps an entry's description, evidence definition, and Kubernetes manifests together. An optional build context produces an image on the VM; its content determines the workload image tag. Each catalog workload has its own namespace and can remain running across Agent redeployments.
+The embedded [workload catalog at `test/e2e-framework/cmd/staging-lite/workloads`](https://github.com/DataDog/datadog-agent/pull/62109/files) keeps an entry's description, evidence definition, and Kubernetes manifests together. An optional build context produces an image on the VM; its content determines the workload image tag. Each catalog workload has its own namespace and can remain running across Agent redeployments.
 
 Payload evidence can require metrics with identifying tags, a trace service, or a log service. `workload check` clears fakeintake by default and waits for evidence to arrive again. This separates fresh observations from payloads left by a previous build, while requiring exclusive coordination with other users of that intake.
 
@@ -88,7 +86,15 @@ OOM checks read Kubernetes container state, because an Agent cannot reliably rep
 
 Commands emit JSON reports on stdout and progress or errors on stderr. Reports include the selected operation and its measurements; commands with an acceptance check return a failure status when that check fails. Setup failures and unsupported conditions should be reported separately from a product assertion failure by the caller.
 
-Fakeintake provides direct evidence for payload checks. Optional dddev forwarding adds dashboards, logs, and Kubernetes views for exploration. Those views can have indexing or ingestion delays, so backend visibility and direct intake evidence answer different questions. Scope observations to the environment, artifact, and run window.
+Fakeintake provides direct evidence for payload checks. Optional dddev forwarding adds dashboards, logs, and Kubernetes filtered views for exploration. Those views can have indexing or ingestion delays, so backend visibility and direct intake evidence answer different questions. Scope observations to the environment, artifact, and run window.
+
+These example links use `staging-lite-example` as the cluster and `candidate-example` as the image tag; replace those filters with your run’s values and select its observation window. Dashboard IDs depend on setup, so prefer the report’s `dashboard` link if it points to a different dashboard. Kubernetes views show current resource state.
+
+| View | Filters |
+| --- | --- |
+| [Dashboard](https://dddev.datadoghq.com/dashboard/5hx-kc3-dfw?tpl_var_cluster%5B0%5D=staging-lite-example&tpl_var_version%5B0%5D=candidate-example) | Cluster and Agent image tag |
+| [Agent logs](https://dddev.datadoghq.com/logs?query=kube_cluster_name%3Astaging-lite-example+kube_namespace%3Adatadog+image_tag%3Acandidate-example) | Cluster, Agent namespace, and image tag |
+| [Agent pods](https://dddev.datadoghq.com/orchestration/explorer/pod?query=kube_cluster_name%3Astaging-lite-example+kube_namespace%3Adatadog) | Cluster and Agent namespace |
 
 ## Recovery and credentials
 
