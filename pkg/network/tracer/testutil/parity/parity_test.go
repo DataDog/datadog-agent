@@ -151,6 +151,18 @@ func TestExactFields(t *testing.T) {
 	assert.ElementsMatch(t, []string{"ProtocolStack", "TCPFailures"}, names, r.String())
 }
 
+func TestDirectionOnlyDivergence(t *testing.T) {
+	a := tcpConn(1000, 10, 20, true)
+	b := a
+	a.Direction, b.Direction = network.INCOMING, network.OUTGOING
+	r := Compare([]network.ConnectionStats{a}, []network.ConnectionStats{b}, Options{})
+	require.Len(t, r.Divergences, 2)
+	out := r.String()
+	assert.Contains(t, out, "only-A")
+	assert.Contains(t, out, network.INCOMING.String())
+	assert.Contains(t, out, network.OUTGOING.String())
+}
+
 func TestTupleReuse(t *testing.T) {
 	// the same tuple used twice; pairs are matched in LastUpdateEpoch order
 	first, second := tcpConn(1000, 10, 0, true), tcpConn(1000, 20, 0, true)

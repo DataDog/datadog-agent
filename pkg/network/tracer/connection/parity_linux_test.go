@@ -10,6 +10,7 @@ package connection
 import (
 	"bytes"
 	"context"
+	"flag"
 	"os"
 	"os/exec"
 	"regexp"
@@ -169,6 +170,13 @@ func runInChildProcess(t *testing.T) {
 		parts[i] = "^" + regexp.QuoteMeta(p) + "$"
 	}
 	args := []string{"-test.run=" + strings.Join(parts, "/"), "-test.v", "-test.count=1"}
+	// the workload cases exist only in the child, so pass on the flags that
+	// select or stop them, e.g. a skip of one case on one kernel
+	for _, name := range []string{"test.skip", "test.short", "test.failfast"} {
+		if f := flag.Lookup(name); f != nil && f.Value.String() != f.DefValue {
+			args = append(args, "-"+name+"="+f.Value.String())
+		}
+	}
 
 	// Bound the child by the parent's deadline, with a margin to log its
 	// output, so that a hung child fails this test with whatever it printed

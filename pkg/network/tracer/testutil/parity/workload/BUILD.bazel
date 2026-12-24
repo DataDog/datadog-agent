@@ -13,7 +13,6 @@ go_library(
     deps = select({
         "@rules_go//go/platform:android": [
             "//pkg/network",
-            "//pkg/network/netlink/testutil",
             "//pkg/network/testutil",
             "//pkg/network/tracer/testutil/parity",
             "//pkg/util/kernel/netns",
@@ -23,7 +22,6 @@ go_library(
         ],
         "@rules_go//go/platform:linux": [
             "//pkg/network",
-            "//pkg/network/netlink/testutil",
             "//pkg/network/testutil",
             "//pkg/network/tracer/testutil/parity",
             "//pkg/util/kernel/netns",

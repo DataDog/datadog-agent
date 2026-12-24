@@ -26,7 +26,6 @@ import (
 	vnetns "github.com/vishvananda/netns"
 
 	"github.com/DataDog/datadog-agent/pkg/network"
-	netlinktestutil "github.com/DataDog/datadog-agent/pkg/network/netlink/testutil"
 	"github.com/DataDog/datadog-agent/pkg/network/testutil"
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/testutil/parity"
 	"github.com/DataDog/datadog-agent/pkg/util/kernel/netns"
@@ -153,14 +152,40 @@ func tcpExchangeChecked(tb testing.TB, rec *Recorder, ip string, req, resp int, 
 	require.NoError(tb, err)
 
 	client, server := addrPort(c.LocalAddr()), addrPort(c.RemoteAddr())
-	rec.Expect(Expectation{Type: network.TCP, Local: client, Remote: server, Want: tcpBytes(req, resp), Check: check})
-	rec.Expect(Expectation{Type: network.TCP, Local: server, Remote: client, Want: tcpBytes(resp, req), Check: check})
+	// both sides were opened, used and closed by this process
+	checks := allChecks(requireOwnPid, check)
+	rec.Expect(Expectation{Type: network.TCP, Local: client, Remote: server, Want: tcpBytes(req, resp), Check: checks})
+	rec.Expect(Expectation{Type: network.TCP, Local: server, Remote: client, Want: tcpBytes(resp, req), Check: checks})
 	c.Close()
 	// Wait for the server side too. A close that happens after the case
 	// returns can race a later fork (e.g. the cleanup running ip), whose
 	// child holds a copy of the socket's fd: the last close, and so tcp_close,
 	// then runs in the child, under another pid, and no tracer reports it.
 	require.NoError(tb, <-served)
+}
+
+// requireOwnPid checks that a connection is attributed to this process; the
+// comparison alone passes if both tracers get the pid wrong the same way
+func requireOwnPid(c *network.ConnectionStats) error {
+	if pid := uint32(os.Getpid()); c.Pid != pid {
+		return fmt.Errorf("Pid = %d, want this process's %d", c.Pid, pid)
+	}
+	return nil
+}
+
+// allChecks returns a check that runs each non-nil check in turn
+func allChecks(checks ...func(*network.ConnectionStats) error) func(*network.ConnectionStats) error {
+	return func(c *network.ConnectionStats) error {
+		for _, check := range checks {
+			if check == nil {
+				continue
+			}
+			if err := check(c); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 }
 
 // waitEOF blocks until the peer closes, so that the caller's close comes after
@@ -209,14 +234,19 @@ func tcpLongLived(tb testing.TB, rec *Recorder, ip string, rounds, size int) {
 // doesn't race the data still in flight (see tcpExchange).
 func tcpSendfile(tb testing.TB, rec *Recorder, ip string, size int) {
 	requireLoopback(tb, ip)
+	served := make(chan error, 1)
 	ln := tcpServer(tb, ip, func(c net.Conn) {
-		if _, err := io.ReadFull(c, make([]byte, size)); err != nil {
-			return
-		}
-		if _, err := c.Write([]byte{1}); err != nil {
-			return
-		}
-		waitEOF(c)
+		served <- func() error {
+			defer c.Close()
+			if _, err := io.ReadFull(c, make([]byte, size)); err != nil {
+				return err
+			}
+			if _, err := c.Write([]byte{1}); err != nil {
+				return err
+			}
+			waitEOF(c)
+			return nil
+		}()
 	})
 
 	path := filepath.Join(tb.TempDir(), "sendfile_source")
@@ -250,33 +280,32 @@ func tcpSendfile(tb testing.TB, rec *Recorder, ip string, size int) {
 	require.NoError(tb, err, "sendfile server did not acknowledge the data")
 	rec.ExpectPair(network.TCP, addrPort(c.LocalAddr()), addrPort(c.RemoteAddr()), tcpBytes(size, 1), tcpBytes(1, size))
 	c.Close()
+	// see tcpExchange
+	require.NoError(tb, <-served)
 }
 
 // tcpRefused connects to a port with no listener (ECONNREFUSED). The socket is
 // bound before connecting, so that its port, and so the failed connection's
-// tuple, is known.
+// tuple, is known. It's bound before the target port is picked: a port picked
+// first and freed could be handed to the bind, and connecting a socket to its
+// own address succeeds.
 func tcpRefused(tb testing.TB, rec *Recorder, ip string) {
 	requireLoopback(tb, ip)
-	ln, err := net.Listen("tcp", net.JoinHostPort(ip, "0"))
-	require.NoError(tb, err)
-	server := addrPort(ln.Addr())
-	ln.Close()
-
-	var family int
-	var local, remote syscall.Sockaddr
-	if server.Addr().Is4() {
-		family = syscall.AF_INET
-		local = &syscall.SockaddrInet4{Addr: server.Addr().As4()}
-		remote = &syscall.SockaddrInet4{Addr: server.Addr().As4(), Port: int(server.Port())}
-	} else {
+	addr := netip.MustParseAddr(ip)
+	sockaddr := func(port int) syscall.Sockaddr {
+		if addr.Is4() {
+			return &syscall.SockaddrInet4{Addr: addr.As4(), Port: port}
+		}
+		return &syscall.SockaddrInet6{Addr: addr.As16(), Port: port}
+	}
+	family := syscall.AF_INET
+	if !addr.Is4() {
 		family = syscall.AF_INET6
-		local = &syscall.SockaddrInet6{Addr: server.Addr().As16()}
-		remote = &syscall.SockaddrInet6{Addr: server.Addr().As16(), Port: int(server.Port())}
 	}
 	fd, err := syscall.Socket(family, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
 	require.NoError(tb, err)
 	defer syscall.Close(fd)
-	require.NoError(tb, syscall.Bind(fd, local))
+	require.NoError(tb, syscall.Bind(fd, sockaddr(0)))
 	sa, err := syscall.Getsockname(fd)
 	require.NoError(tb, err)
 	var client netip.AddrPort
@@ -287,7 +316,13 @@ func tcpRefused(tb testing.TB, rec *Recorder, ip string) {
 		client = netip.AddrPortFrom(netip.AddrFrom16(v.Addr), uint16(v.Port))
 	}
 
-	require.ErrorIs(tb, syscall.Connect(fd, remote), syscall.ECONNREFUSED)
+	ln, err := net.Listen("tcp", net.JoinHostPort(ip, "0"))
+	require.NoError(tb, err)
+	server := addrPort(ln.Addr())
+	ln.Close()
+	require.NotEqual(tb, client.Port(), server.Port())
+
+	require.ErrorIs(tb, syscall.Connect(fd, sockaddr(int(server.Port()))), syscall.ECONNREFUSED)
 	rec.Expect(Expectation{Type: network.TCP, Local: client, Remote: server, Check: requireTCPFailure(syscall.ECONNREFUSED)})
 }
 
@@ -424,7 +459,13 @@ func tcpInNetNS(tb testing.TB, rec *Recorder) {
 	if _, err := exec.LookPath("ip"); err != nil {
 		tb.Skipf("creating a network namespace requires the ip command: %v", err)
 	}
-	ns := netlinktestutil.AddNS(tb)
+	// root may still be unable to create one, e.g. in a container without
+	// CAP_SYS_ADMIN or with a read-only /run
+	ns := fmt.Sprintf("parity%d-%d", os.Getpid(), time.Now().UnixNano()%1e6)
+	if out, err := exec.Command("ip", "netns", "add", ns).CombinedOutput(); err != nil {
+		tb.Skipf("can't create a network namespace: %v: %s", err, out)
+	}
+	tb.Cleanup(func() { _ = exec.Command("ip", "netns", "del", ns).Run() })
 	testutil.RunCommands(tb, []string{fmt.Sprintf("ip -n %s link set lo up", ns)}, false)
 	h, err := vnetns.GetFromName(ns)
 	require.NoError(tb, err)

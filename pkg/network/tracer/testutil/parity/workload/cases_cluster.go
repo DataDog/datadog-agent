@@ -24,6 +24,7 @@ import (
 	"math/big"
 	"net"
 	"net/netip"
+	"runtime"
 	"syscall"
 	"testing"
 	"time"
@@ -199,11 +200,13 @@ func tcpEPIPE(tb testing.TB, rec *Recorder, ip string, n int) {
 		require.ErrorIs(tb, err, io.EOF)
 
 		// the first write after the FIN succeeds and draws the RST; a later
-		// one fails with the error the RST left
+		// one fails with the error the RST left. How many writes that takes
+		// depends on when the RST is processed, so write until then (or until
+		// the connection's deadline)
 		var werr error
-		for range 100 {
-			if _, werr = c.Write(payload(64)); werr != nil {
-				break
+		for werr == nil {
+			if _, werr = c.Write(payload(64)); werr == nil {
+				runtime.Gosched()
 			}
 		}
 		require.ErrorIs(tb, werr, syscall.EPIPE)

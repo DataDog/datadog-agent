@@ -226,7 +226,7 @@ func Compare(a, b []network.ConnectionStats, opts Options) Report {
 	}
 	// deterministic report order
 	slices.SortFunc(tuples, func(x, y network.ConnectionTuple) int {
-		return cmp.Compare(x.String(), y.String())
+		return cmp.Compare(tupleString(x), tupleString(y))
 	})
 
 	for _, t := range tuples {
@@ -366,6 +366,13 @@ func (r Report) attributionLabel(a Attribution) string {
 	}
 }
 
+// tupleString is the tuple's String() plus its direction, which String()
+// leaves out but the grouping key includes, so that a divergence in direction
+// alone doesn't print as two identical lines
+func tupleString(t network.ConnectionTuple) string {
+	return t.String() + " " + t.Direction.String()
+}
+
 // String summarizes the report, listing every divergence
 func (r Report) String() string {
 	var b strings.Builder
@@ -376,7 +383,7 @@ func (r Report) String() string {
 		if d.Closed {
 			state = "closed"
 		}
-		fmt.Fprintf(&b, "  %s %s#%d (%s)", r.label(d.Kind), d.Tuple, d.Occurrence, state)
+		fmt.Fprintf(&b, "  %s %s#%d (%s)", r.label(d.Kind), tupleString(d.Tuple), d.Occurrence, state)
 		if d.Kind == FieldMismatch {
 			fmt.Fprintf(&b, " %s: %s=%v %s=%v", d.Field, a, d.A, bl, d.B)
 			if l := r.attributionLabel(d.Attribution); l != "" {
