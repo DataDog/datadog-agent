@@ -1,0 +1,9 @@
+---
+enhancements:
+  - |
+    APM : The trace-agent ``/info`` endpoint now reports ``v1_chunk_env_version``.
+    When ``true``, the Agent uses the ``env`` and ``version`` chunk attributes of
+    native v1 trace chunks, instead of the payload-level values, for sampling
+    and stats of that chunk. Tracers can check this flag instead of the Agent
+    version before sending chunks with different ``env`` or ``version`` values
+    in one payload.
