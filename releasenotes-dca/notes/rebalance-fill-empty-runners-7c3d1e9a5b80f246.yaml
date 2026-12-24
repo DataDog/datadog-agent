@@ -1,0 +1,9 @@
+---
+enhancements:
+  - |
+    When advanced dispatching is enabled, rebalancing cluster checks now moves
+    a check onto each runner that has none, when another runner of the same
+    runner group has several checks and at least one of them can be moved.
+    Stickiness (``cluster_checks.stickiness_enabled``) and
+    ``cluster_checks.rebalance_min_percentage_improvement`` no longer keep
+    runners empty, for example after a scale-up.
