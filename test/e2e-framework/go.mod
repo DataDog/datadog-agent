@@ -5,10 +5,10 @@ go 1.27.0
 require (
 	al.essio.dev/pkg/shellescape v1.6.1
 	dario.cat/mergo v1.0.2
-	github.com/DataDog/datadog-agent/pkg/util/option v0.84.0-devel.0.20261028224924-1c255663adbd
-	github.com/DataDog/datadog-agent/pkg/util/pointer v0.84.0-devel.0.20261028224924-1c255663adbd
-	github.com/DataDog/datadog-agent/pkg/util/scrubber v0.84.0-devel.0.20261028224924-1c255663adbd
-	github.com/DataDog/datadog-agent/test/fakeintake v0.56.0-rc.3
+	github.com/DataDog/datadog-agent/pkg/util/option v0.88.0-rc.1
+	github.com/DataDog/datadog-agent/pkg/util/pointer v0.88.0-rc.1
+	github.com/DataDog/datadog-agent/pkg/util/scrubber v0.88.0-rc.1
+	github.com/DataDog/datadog-agent/test/fakeintake v0.88.0-rc.1
 	github.com/DataDog/datadog-api-client-go/v2 v2.68.1-0.20261210211406-b98623aac068
 	github.com/DataDog/dd-trace-go/v2 v2.12.0
 	github.com/Masterminds/semver/v3 v3.5.0
@@ -70,23 +70,23 @@ require (
 	github.com/Azure/go-ansiterm v0.0.0-20261006220739-8c912ac31dd4 // indirect
 	github.com/BurntSushi/toml v1.6.0 // indirect
 	github.com/DataDog/agent-payload/v5 v5.0.219 // indirect
-	github.com/DataDog/datadog-agent/comp/core/tagger/origindetection v0.82.0 // indirect
-	github.com/DataDog/datadog-agent/comp/netflow/payload v0.56.0-rc.3 // indirect
-	github.com/DataDog/datadog-agent/pkg/metrics v0.76.0-rc.4 // indirect
-	github.com/DataDog/datadog-agent/pkg/network/payload v0.0.0-20250128160050-7ac9ccd58c07 // indirect
-	github.com/DataDog/datadog-agent/pkg/networkpath/payload v0.0.0-20250128160050-7ac9ccd58c07 // indirect
-	github.com/DataDog/datadog-agent/pkg/obfuscate v0.82.0 // indirect
-	github.com/DataDog/datadog-agent/pkg/opentelemetry-mapping-go/otlp/attributes v0.82.0 // indirect
-	github.com/DataDog/datadog-agent/pkg/proto v0.82.0 // indirect
-	github.com/DataDog/datadog-agent/pkg/remoteconfig/state v0.82.0 // indirect
-	github.com/DataDog/datadog-agent/pkg/tagger/types v0.76.0-rc.4 // indirect
-	github.com/DataDog/datadog-agent/pkg/trace v0.82.0 // indirect
-	github.com/DataDog/datadog-agent/pkg/trace/log v0.82.0 // indirect
-	github.com/DataDog/datadog-agent/pkg/trace/stats v0.82.0 // indirect
-	github.com/DataDog/datadog-agent/pkg/trace/traceutil v0.82.0 // indirect
-	github.com/DataDog/datadog-agent/pkg/util/secret v0.0.0-00010101000000-000000000000 // indirect
-	github.com/DataDog/datadog-agent/pkg/version v0.84.0-devel.0.20261028224924-1c255663adbd // indirect
-	github.com/DataDog/datadog-agent/pkg/zstd v0.86.0 // indirect
+	github.com/DataDog/datadog-agent/comp/core/tagger/origindetection v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/comp/netflow/payload v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/metrics v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/network/payload v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/networkpath/payload v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/obfuscate v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/opentelemetry-mapping-go/otlp/attributes v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/proto v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/remoteconfig/state v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/tagger/types v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/trace v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/trace/log v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/trace/stats v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/trace/traceutil v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/util/secret v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/version v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/zstd v0.88.0-rc.1 // indirect
 	github.com/DataDog/datadog-go/v5 v5.9.2-0.20261118144720-1114bfec5a3d // indirect
 	github.com/DataDog/go-libddwaf/v5 v5.0.0 // indirect
 	github.com/DataDog/go-runtime-metrics-internal v0.0.4-0.20260217080614-b0f4edc38a6d // indirect
