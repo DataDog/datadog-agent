@@ -11,6 +11,7 @@ package connection
 import (
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"strconv"
 	"testing"
@@ -715,4 +716,31 @@ func TestQUICTailCallRemovedWithoutMonitor(t *testing.T) {
 	}
 	require.True(t, quicSlot(t, false), "the QUIC tail call is installed with a monitor")
 	require.False(t, quicSlot(t, true), "the QUIC tail call is removed without one")
+}
+
+// eagainReader returns EAGAIN on its first reads, like a BPF iterator read that hit the kernel's cap on objects per
+// read without writing anything, then EOF
+type eagainReader struct {
+	eagains int
+	reads   int
+}
+
+func (r *eagainReader) Read([]byte) (int, error) {
+	r.reads++
+	if r.reads <= r.eagains {
+		return 0, unix.EAGAIN
+	}
+	return 0, io.EOF
+}
+
+type failingReader struct{}
+
+func (failingReader) Read([]byte) (int, error) { return 0, unix.EIO }
+
+func TestDrainIterator(t *testing.T) {
+	r := &eagainReader{eagains: 3}
+	require.NoError(t, drainIterator(r))
+	assert.Equal(t, 4, r.reads, "every EAGAIN is followed by another read")
+
+	require.ErrorIs(t, drainIterator(failingReader{}), unix.EIO)
 }

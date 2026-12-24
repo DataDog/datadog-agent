@@ -173,7 +173,10 @@ type ebpfTracer struct {
 	// fentry tracer in TCP socket-counters mode: the iterator that writes every tracked socket's
 	// counters into conn_stats before each poll, and the one that tracks pre-existing connections
 	socketCountersSync *link.Iter
-	socketCountersInit *manager.Probe
+	// socketCountersSyncMu keeps two sync iterator runs apart: the debug maps endpoint can poll alongside the
+	// connection check, and two runs racing on a failed connection could both flush it.
+	socketCountersSyncMu sync.Mutex
+	socketCountersInit   *manager.Probe
 }
 
 // loadSKOrFallbackTracer loads the SK tracer, falling back to the fentry or kprobe tracer when
@@ -653,8 +656,7 @@ func (t *ebpfTracer) trackExistingSocketCounters() error {
 		return err
 	}
 	defer it.Close()
-	_, err = io.Copy(io.Discard, it)
-	return err
+	return drainIterator(it)
 }
 
 // syncSocketCounters writes every tracked socket's TCP counters into the connection maps
@@ -662,15 +664,34 @@ func (t *ebpfTracer) syncSocketCounters() error {
 	if t.socketCountersSync == nil {
 		return nil
 	}
+	t.socketCountersSyncMu.Lock()
+	defer t.socketCountersSyncMu.Unlock()
 	it, err := t.socketCountersSync.Open()
 	if err != nil {
 		return fmt.Errorf("error opening %s: %w", fentry.SocketCountersSyncIter, err)
 	}
 	defer it.Close()
-	if _, err := io.Copy(io.Discard, it); err != nil {
+	if err := drainIterator(it); err != nil {
 		return fmt.Errorf("error running %s: %w", fentry.SocketCountersSyncIter, err)
 	}
 	return nil
+}
+
+// drainIterator runs a BPF iterator to the end. The socket-counters iterators write no output, and a read stops
+// after the kernel's cap on objects per read (1M), returning EAGAIN when it wrote nothing; the next read resumes
+// where it stopped.
+func drainIterator(r io.Reader) error {
+	buf := make([]byte, 4096)
+	for {
+		_, err := r.Read(buf)
+		switch {
+		case err == nil, errors.Is(err, unix.EAGAIN):
+		case errors.Is(err, io.EOF):
+			return nil
+		default:
+			return err
+		}
+	}
 }
 
 // classifierAttachENOMEM reports whether the protocol classification socket filter failed to attach for lack of
