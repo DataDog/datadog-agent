@@ -55,6 +55,10 @@
     {{ $element.NodeType }}
       Last Run: (Hits: {{$element.CacheHits}} Miss: {{$element.CacheMiss}}) | Total: (Hits: {{$element.TotalHits}} Miss: {{$element.TotalMiss}})
 {{end}}
+{{- range $index, $element := .ResourceCacheInformation}}
+    {{ $element.Resource }}
+      Last Run: (Hits: {{$element.CacheHits}} Miss: {{$element.CacheMiss}})
+{{end}}
 {{- if .SkippedResources }}
   =================
   Skipped Resources
@@ -63,7 +67,7 @@
     {{$name}} : {{$reason}}
   {{- end}}
 {{- end}}
-{{- if .ManifestCollection }}
+{{- if and .ManifestCollection .ManifestBufferStats }}
   =====================
   Manifest Buffer Stats
   =====================

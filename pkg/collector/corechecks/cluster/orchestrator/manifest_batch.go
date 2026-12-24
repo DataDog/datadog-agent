@@ -51,6 +51,5 @@ func (b *batch) flush() {
 		APIClient: b.runCfg.APIClient,
 	}
 	b.sender.OrchestratorManifest(processors.ChunkManifest(ctx, common.BaseHandlers{}.BuildManifestMessageBody, b.manifests), b.runCfg.ClusterID)
-	setManifestStats(b.manifests)
 	b.manifests = nil
 }
