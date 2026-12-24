@@ -114,6 +114,7 @@ type Shm struct {
 	StatTextWritesMprotect uint64
 	StatTrampDualMapped    uint64
 	StatTrampRWX           uint64
+	StatSigReinstalls      uint64
 
 	Cmd    Cmd
 	Probes [MaxProbes]Probe

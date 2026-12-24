@@ -134,6 +134,7 @@ struct dynpoc_shm {
   uint64_t stat_text_writes_mprotect; // Fallback: mprotect RWX + store.
   uint64_t stat_tramp_dual_mapped;    // Trampoline pages with W^X aliases.
   uint64_t stat_tramp_rwx;            // Fallback: anonymous RWX pages.
+  uint64_t stat_sig_reinstalls;       // Stop handler found replaced.
 
   struct dynpoc_cmd cmd;
   struct dynpoc_probe probes[DYNPOC_MAX_PROBES];

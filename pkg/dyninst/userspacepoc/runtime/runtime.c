@@ -479,17 +479,37 @@ static uint32_t stw_release_word;
 // Set from DYNPOC_NO_STW=1: patch without stopping other threads. Only for
 // demonstrating that the stop-the-world protocol is needed.
 static int stw_disabled;
-static int stw_sig;
+static const int stw_sig = SIGURG;
 static int stw_installed;
 static char stw_dirbuf[65536];
 
+static struct sigaction stw_prev_buf[2];
+static struct sigaction *stw_prev = &stw_prev_buf[0];
+
+static void stw_forward(int sig, siginfo_t *si, void *ucv) {
+  struct sigaction *p = __atomic_load_n(&stw_prev, __ATOMIC_ACQUIRE);
+  if (p->sa_flags & SA_SIGINFO) {
+    if (p->sa_sigaction) {
+      p->sa_sigaction(sig, si, ucv);
+    }
+  } else if (p->sa_handler != SIG_DFL && p->sa_handler != SIG_IGN) {
+    p->sa_handler(sig);
+  }
+}
+
+static void stw_stop(void *ucv);
+
 static void stw_handler(int sig, siginfo_t *si, void *ucv) {
-  (void)sig;
-  (void)si;
   int saved_errno = errno;
+  stw_stop(ucv);
+  errno = saved_errno;
+  stw_forward(sig, si, ucv);
+}
+
+static void stw_stop(void *ucv) {
   uint64_t gen = __atomic_load_n(&stw_gen, __ATOMIC_ACQUIRE);
   if (__atomic_load_n(&stw_release, __ATOMIC_ACQUIRE) >= gen) {
-    goto out;
+    return;
   }
   int tid = (int)syscall(SYS_gettid);
   uint32_t n = __atomic_load_n(&stw_nslots, __ATOMIC_ACQUIRE);
@@ -501,7 +521,7 @@ static void stw_handler(int sig, siginfo_t *si, void *ucv) {
     }
   }
   if (!s) {
-    goto out;
+    return;
   }
   ucontext_t *uc = ucv;
 #if defined(__x86_64__)
@@ -541,23 +561,39 @@ static void stw_handler(int sig, siginfo_t *si, void *ucv) {
 #elif defined(__aarch64__)
   __asm__ volatile("isb" ::: "memory");
 #endif
-out:
-  errno = saved_errno;
 }
 
+// The stop signal is SIGURG, chained to the Go runtime's handler. Go
+// uses SIGURG for async preemption and never blocks it (blockableSig), not
+// even in the thread os/signal keeps with every other signal blocked, and its
+// handler tolerates spurious SIGURGs. Every delivery runs the stop logic
+// (which ignores signals outside a round) and is then passed to the handler
+// that was installed before ours.
+
 static int stw_install(void) {
-  if (stw_installed) {
+  struct sigaction cur;
+  if (sigaction(stw_sig, NULL, &cur) != 0) {
+    return -errno;
+  }
+  if ((cur.sa_flags & SA_SIGINFO) && cur.sa_sigaction == stw_handler) {
     return 0;
   }
-  // Installed lazily, long after the Go runtime's initsig, so Go does not
-  // replace it. A program that later calls signal.Notify for this signal
-  // would.
-  stw_sig = SIGRTMIN + 8;
+  // Not installed yet, or someone (signal.Reset, a C library) replaced
+  // ours since; chain to whatever is there now.
+  if (stw_installed) {
+    __atomic_fetch_add(&shm->stat_sig_reinstalls, 1, __ATOMIC_RELAXED);
+  }
+  // Handlers may be reading the previous value: publish a copy.
+  struct sigaction *next =
+      stw_prev == &stw_prev_buf[0] ? &stw_prev_buf[1] : &stw_prev_buf[0];
+  *next = cur;
+  __atomic_store_n(&stw_prev, next, __ATOMIC_RELEASE);
   struct sigaction sa;
   memset(&sa, 0, sizeof(sa));
   sa.sa_sigaction = stw_handler;
   sa.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESTART;
   sigfillset(&sa.sa_mask);
+  __atomic_thread_fence(__ATOMIC_SEQ_CST);
   if (sigaction(stw_sig, &sa, NULL) != 0) {
     return -errno;
   }
@@ -712,11 +748,11 @@ static int stw_patch(uint64_t addr, const uint8_t *data, uint32_t len,
   if (stw_disabled) {
     return write_text(addr, data, len);
   }
-  int r = stw_install();
-  if (r) {
-    return r;
-  }
   for (int attempt = 0; attempt < 1000; attempt++) {
+    int r = stw_install();
+    if (r) {
+      return r;
+    }
     uint64_t t0 = now_ns();
     stw_nslots = 0;
     uint64_t gen = __atomic_add_fetch(&stw_gen, 1, __ATOMIC_ACQ_REL);

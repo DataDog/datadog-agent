@@ -236,8 +236,9 @@ func main() {
 		s.StatRetryTimeout, s.StatSTWThreadsMax, time.Duration(s.StatSTWLastNs),
 		time.Duration(s.StatSTWMaxNs))
 	fmt.Printf("memory: text writes via /proc/self/mem %d, via mprotect %d; "+
-		"trampoline pages dual-mapped %d, RWX %d\n", s.StatTextWritesProcMem,
-		s.StatTextWritesMprotect, s.StatTrampDualMapped, s.StatTrampRWX)
+		"trampoline pages dual-mapped %d, RWX %d; stop handler reinstalls %d\n",
+		s.StatTextWritesProcMem, s.StatTextWritesMprotect, s.StatTrampDualMapped,
+		s.StatTrampRWX, s.StatSigReinstalls)
 	if *mode == "toggle" {
 		fmt.Printf("toggles %d, slowest %v\n", toggles, maxToggle)
 	}
