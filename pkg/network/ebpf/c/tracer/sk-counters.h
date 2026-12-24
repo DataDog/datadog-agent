@@ -331,6 +331,15 @@ static __always_inline void sk_counters_publish(tcp_sk_counters_t *sto) {
     sto->ready = 1;
 }
 
+// sk_counters_reset clears a record before its creator fills it in. A reused socket's record (tcp_disconnect, then
+// connect) is already published, so ready is cleared first: memset's stores have no order, and a poll that saw
+// flushed cleared before ready would sync a half-cleared record.
+static __always_inline void sk_counters_reset(tcp_sk_counters_t *sto) {
+    sto->ready = 0;
+    barrier();
+    bpf_memset(sto, 0, sizeof(tcp_sk_counters_t));
+}
+
 // sk_counters_track starts tracking a connection whose conn_stats key is t
 static __always_inline void sk_counters_track(struct sock *sk, struct tcp_sock *tp, conn_tuple_t *t, bool passive) {
     if (!tp) {
@@ -340,7 +349,7 @@ static __always_inline void sk_counters_track(struct sock *sk, struct tcp_sock *
     if (!sto) {
         return;
     }
-    bpf_memset(sto, 0, sizeof(tcp_sk_counters_t));
+    sk_counters_reset(sto);
     sto->tup = *t;
     // An accepted socket's byte counters start at zero when the handshake completes, and data that
     // arrived before accept() is the connection's own, so its counter baselines are zero. At
@@ -371,10 +380,11 @@ static __always_inline void sk_counters_track_connect(struct sock *sk, u64 pid_t
         return;
     }
     tcp_sk_counters_t *sto = bpf_sk_storage_get_or_create(tcp_sk_counters, sk, 0);
-    if (!sto) {
+    if (!sto || sto->ready) {
+        // created since the check above, by a close path that may already have flushed it
         return;
     }
-    bpf_memset(sto, 0, sizeof(tcp_sk_counters_t));
+    sk_counters_reset(sto);
     sto->tup = t;
     // bytes_acked will count the SYN
     sto->base_bytes_acked = tp->bytes_acked + 1;
@@ -413,7 +423,7 @@ static __always_inline void sk_counters_track_existing(struct sock *sk, __u32 tg
     if (!sto) {
         return;
     }
-    bpf_memset(sto, 0, sizeof(tcp_sk_counters_t));
+    sk_counters_reset(sto);
     sto->tup = t;
     sto->base_bytes_acked = tp->bytes_acked;
     sto->base_bytes_received = tp->bytes_received;
@@ -431,7 +441,8 @@ static __always_inline tcp_sk_counters_t *sk_counters_lookup(struct sock *sk) {
         return NULL;
     }
     tcp_sk_counters_t *sto = bpf_sk_storage_get(&tcp_sk_counters, sk, 0, 0);
-    if (!sto || sto->flushed) {
+    // a record another CPU is still filling in (an RST's tcp_done racing fexit/inet_csk_accept) has no baselines
+    if (!sto || !sto->ready || sto->flushed) {
         return NULL;
     }
     return sto;
@@ -482,7 +493,7 @@ static __always_inline bool sk_counters_was_flushed(struct sock *sk) {
         return false;
     }
     tcp_sk_counters_t *sto = bpf_sk_storage_get(&tcp_sk_counters, sk, 0, 0);
-    return sto && sto->flushed;
+    return sto && sto->ready && sto->flushed;
 }
 
 // sk_counters_recover starts tracking, at close, a connection that was never tracked, with baselines at
@@ -538,7 +549,7 @@ static __always_inline void sk_counters_recover(struct sock *sk, conn_tuple_t *t
     if (!sto) {
         return;
     }
-    bpf_memset(sto, 0, sizeof(tcp_sk_counters_t));
+    sk_counters_reset(sto);
     sto->tup = *t;
     sto->base_bytes_acked = passive ? 0 : 1;
     // the application's first byte is at the ISN + 1
