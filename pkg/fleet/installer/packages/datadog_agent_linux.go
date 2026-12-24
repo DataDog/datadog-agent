@@ -192,6 +192,16 @@ var (
 		"datadog-agent-procmgrd.service",
 		"datadog-agent-procmgrd-exp.service",
 	}
+
+	// retiredIntegrationConfigPaths are the default config files of integrations removed from the Agent,
+	// relative to /etc/datadog-agent. deb/rpm upgrades delete them with the old package, but the OCI config
+	// layer is extracted on top of /etc/datadog-agent and never deletes files, so the Agent keeps scheduling
+	// them and reports a loading error for a check that no longer exists. Only list *.default files: the
+	// package owns them, while user-written configs next to them must be kept.
+	retiredIntegrationConfigPaths = []string{
+		// service_discovery was removed in 7.71.0 and replaced by the discovery check
+		"conf.d/service_discovery.d/conf.yaml.default",
+	}
 )
 
 // fixRestoredIntegrationOwnership re-applies dd-agent ownership to the embedded/lib subtree
@@ -333,6 +343,28 @@ func retireLegacyProcmgrUnits(ctx HookContext) error {
 	return nil
 }
 
+// removeRetiredIntegrationConfigs deletes the default config files of integrations removed from the Agent.
+// It only runs once the new version is stable (install, upgrade, promote) and never when an experiment
+// starts, so that a rollback still finds the files the stable version shipped. Removal goes through an
+// os.Root, so it never deletes a directory recursively nor follows a symlink out of configDir, and a
+// symlinked integration directory is skipped, as it may point to the directory of an active integration.
+func removeRetiredIntegrationConfigs(configDir string) {
+	root, err := os.OpenRoot(configDir)
+	if err != nil {
+		log.Warnf("failed to open %s to remove the default configs of retired integrations: %v", configDir, err)
+		return
+	}
+	defer root.Close()
+	for _, path := range retiredIntegrationConfigPaths {
+		if info, err := root.Lstat(filepath.Dir(path)); err != nil || !info.IsDir() {
+			continue
+		}
+		if err := root.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			log.Warnf("failed to remove the default config of a retired integration: %v", err)
+		}
+	}
+}
+
 // uninstallFilesystem cleans the filesystem by removing various temporary files, symlinks and installation metadata
 func uninstallFilesystem(ctx HookContext) (err error) {
 	span, _ := telemetry.StartSpanFromContext(ctx, "remove_filesystem")
@@ -395,6 +427,7 @@ func postInstallDatadogAgent(ctx HookContext) (err error) {
 	if err := installFilesystem(ctx); err != nil {
 		return err
 	}
+	removeRetiredIntegrationConfigs("/etc/datadog-agent")
 	if err := integrations.RestoreCustomIntegrations(ctx, ctx.PackagePath); err != nil {
 		log.Errorf("failed to restore custom integrations: %s", err)
 	}
@@ -595,6 +628,7 @@ func postPromoteExperimentDatadogAgent(ctx HookContext) error {
 	if err := installFilesystem(ctx); err != nil {
 		return err
 	}
+	removeRetiredIntegrationConfigs("/etc/datadog-agent")
 	detachedCtx := context.WithoutCancel(ctx.Context)
 	ctx.Context = detachedCtx
 	err := agentService.WriteStable(ctx)

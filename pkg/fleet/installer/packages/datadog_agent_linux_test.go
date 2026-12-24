@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	installerFile "github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/file"
@@ -316,4 +317,82 @@ func TestSysVAndUpstartServicesStartProcmgr(t *testing.T) {
 	sysvinit := []string{"datadog-agent", "datadog-agent-trace", "datadog-agent-process", "datadog-agent-security", "datadog-agent-data-plane", "datadog-agent-procmgr", "datadog-agent-action"}
 	assert.Equal(t, upstart, agentService.UpstartServices)
 	assert.Equal(t, sysvinit, agentService.SysvinitServices)
+}
+
+func TestRetiredIntegrationConfigPathsAreDefaultConfigs(t *testing.T) {
+	require.NotEmpty(t, retiredIntegrationConfigPaths)
+	for _, path := range retiredIntegrationConfigPaths {
+		assert.True(t, strings.HasPrefix(path, "conf.d/"), "%s must be below conf.d", path)
+		assert.True(t, strings.HasSuffix(path, ".yaml.default"), "%s must be a package-owned default config", path)
+		assert.NotContains(t, path, "*", "%s must name one file, not a pattern", path)
+	}
+}
+
+func TestRetiredIntegrationConfigPathsKeepUserConfigs(t *testing.T) {
+	configDir := t.TempDir()
+	files := map[string]bool{
+		// path relative to configDir: whether it must be removed
+		"conf.d/service_discovery.d/conf.yaml.default": true,
+		"conf.d/service_discovery.d/conf.yaml":         false,
+		"conf.d/discovery.d/conf.yaml.default":         false,
+		"conf.d/disk.d/conf.yaml.default":              false,
+	}
+	for path := range files {
+		fullPath := filepath.Join(configDir, path)
+		require.NoError(t, os.MkdirAll(filepath.Dir(fullPath), 0755))
+		require.NoError(t, os.WriteFile(fullPath, []byte("instances:\n  - {}\n"), 0644))
+	}
+
+	removeRetiredIntegrationConfigs(configDir)
+	// A second run, as on the next upgrade, finds nothing to remove.
+	removeRetiredIntegrationConfigs(configDir)
+
+	for path, removed := range files {
+		_, err := os.Stat(filepath.Join(configDir, path))
+		if removed {
+			assert.ErrorIs(t, err, os.ErrNotExist, "%s should be removed", path)
+		} else {
+			assert.NoError(t, err, "%s should be kept", path)
+		}
+	}
+	assert.DirExists(t, filepath.Join(configDir, "conf.d/service_discovery.d"), "the directory holds a user config and must be kept")
+}
+
+func TestRemoveRetiredIntegrationConfigsKeepsDirectories(t *testing.T) {
+	configDir := t.TempDir()
+	// An unexpected directory at a retired path must not be deleted recursively.
+	userFile := filepath.Join(configDir, "conf.d/service_discovery.d/conf.yaml.default/keep.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(userFile), 0755))
+	require.NoError(t, os.WriteFile(userFile, []byte("instances:\n  - {}\n"), 0644))
+
+	removeRetiredIntegrationConfigs(configDir)
+
+	assert.FileExists(t, userFile)
+}
+
+func TestRemoveRetiredIntegrationConfigsStaysInConfigDir(t *testing.T) {
+	configDir := t.TempDir()
+	outsideDir := t.TempDir()
+	// A symlinked parent pointing out of the config directory must not be followed.
+	outsideFile := filepath.Join(outsideDir, "conf.yaml.default")
+	require.NoError(t, os.WriteFile(outsideFile, []byte("instances:\n  - {}\n"), 0644))
+	require.NoError(t, os.MkdirAll(filepath.Join(configDir, "conf.d"), 0755))
+	require.NoError(t, os.Symlink(outsideDir, filepath.Join(configDir, "conf.d/service_discovery.d")))
+
+	removeRetiredIntegrationConfigs(configDir)
+
+	assert.FileExists(t, outsideFile)
+}
+
+func TestRemoveRetiredIntegrationConfigsSkipsSymlinkedDirectories(t *testing.T) {
+	configDir := t.TempDir()
+	// A retired integration directory symlinked to an active one must not be cleaned up.
+	activeFile := filepath.Join(configDir, "conf.d/discovery.d/conf.yaml.default")
+	require.NoError(t, os.MkdirAll(filepath.Dir(activeFile), 0755))
+	require.NoError(t, os.WriteFile(activeFile, []byte("instances:\n  - {}\n"), 0644))
+	require.NoError(t, os.Symlink("discovery.d", filepath.Join(configDir, "conf.d/service_discovery.d")))
+
+	removeRetiredIntegrationConfigs(configDir)
+
+	assert.FileExists(t, activeFile)
 }

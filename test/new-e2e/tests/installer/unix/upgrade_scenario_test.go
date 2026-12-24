@@ -480,6 +480,45 @@ func (s *upgradeScenarioSuite) executeAgentGoldenPath() {
 	s.assertSuccessfulAgentPromoteExperiment(timestamp, s.pipelineAgentVersion)
 }
 
+// TestUpgradeRemovesRetiredIntegrationConfigs checks that a remote upgrade removes the default config
+// of a retired integration, which the OCI config layer never deletes, and keeps the user's config next to it.
+func (s *upgradeScenarioSuite) TestUpgradeRemovesRetiredIntegrationConfigs() {
+	const (
+		retiredDir     = "/etc/datadog-agent/conf.d/service_discovery.d"
+		retiredDefault = retiredDir + "/conf.yaml.default"
+		userConfig     = retiredDir + "/conf.yaml"
+	)
+	defer s.Purge()
+	s.RunInstallScript("DD_REMOTE_UPDATES=true")
+	s.host.AssertPackageInstalledByInstaller("datadog-agent")
+	s.host.WaitForUnitActive(s.T(),
+		"datadog-agent.service",
+		"datadog-agent-trace.service",
+		"datadog-agent-installer.service",
+	)
+
+	// Leave the files an Agent older than 7.71 ships, as a host upgraded by the installer still has them.
+	s.Env().RemoteHost.MustExecute(fmt.Sprintf(`sudo mkdir -p %[1]s && printf 'ad_identifiers:\n  - _discovery\ninstances:\n  - {}\n' | sudo tee %[2]s %[3]s > /dev/null && sudo chmod 0644 %[2]s %[3]s && sudo chown -R dd-agent:dd-agent %[1]s`, retiredDir, retiredDefault, userConfig))
+
+	s.Require().NoError(s.installerDaemon().SetCatalog(s.testCatalog()))
+	timestamp := s.host.LastJournaldTimestamp()
+	s.Require().NoError(s.installerDaemon().StartExperiment(datadogAgent, s.pipelineAgentVersion))
+	s.assertSuccessfulAgentStartExperiment(timestamp, s.pipelineAgentVersion)
+
+	// The experiment can still roll back to the stable version, so the stable version's files stay.
+	state := s.host.State()
+	state.AssertFileExists(retiredDefault, 0644, "dd-agent", "dd-agent")
+	state.AssertFileExists(userConfig, 0644, "dd-agent", "dd-agent")
+
+	timestamp = s.host.LastJournaldTimestamp()
+	s.Require().NoError(s.installerDaemon().PromoteExperiment(datadogAgent))
+	s.assertSuccessfulAgentPromoteExperiment(timestamp, s.pipelineAgentVersion)
+
+	state = s.host.State()
+	state.AssertPathDoesNotExist(retiredDefault)
+	state.AssertFileExists(userConfig, 0644, "dd-agent", "dd-agent")
+}
+
 func (s *upgradeScenarioSuite) TestUpgradeKeepsProcessManagerOptOut() {
 	if s.installMethod != InstallMethodInstallScript {
 		s.T().Skip("The Ansible install method may not forward DD_PROCESS_MANAGER_ENABLED")
