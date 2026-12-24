@@ -1,14 +1,12 @@
 #!/usr/bin/env bash
-# Runs the one-line jobs from datadog-agent's .gitlab/build/lint/technical_linters.yml
-# as actions of a single run_actions invocation, as a trial of consolidating
-# them into one GitLab job. The actions are listed in technical_linters.textproto.
+# Runs the small lint jobs for datadog-agent as a single job.
 #
 # Usage:
 #   technical_linters.sh [run_actions flags...]
 #
 #   Any other flags (e.g. --serial, --noshow_errors_last) go to run_actions.
 #
-# Jobs left out, and why:
+# TODO: Jobs left out, and why:
 #   lint_licenses, check_modules_replace  need the go_deps / go_tools_deps
 #                                         artifacts (.retrieve_linux_go_*deps)
 #   validate_experiment_systemd_units,    only run on specific file changes

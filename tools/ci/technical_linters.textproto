@@ -1,10 +1,11 @@
 # proto-file: @better_gitlab//run_actions/actions.proto
 # proto-message: better_gitlab.run_actions.ActionList
 #
-# Actions run by technical_linters.sh. Each one was a one-line job in
-# .gitlab/build/lint/technical_linters.yml; action names match the former
-# GitLab job names, so their history in CI Visibility carries over.
-# validate_modules had two script lines, so it became two actions.
+# Actions run by technical_linters.sh.
+# Each `name` is reported as a pass/fail in DDCI
+# All jobs run in parallel, but logs are reported per-action, with
+# failing jobs at the end, so they are easy to find if looking at
+# the combined output.
 
 action {
   name: "lint_codeowners"
