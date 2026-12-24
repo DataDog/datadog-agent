@@ -6,7 +6,7 @@
 package goflowlib
 
 import (
-	"github.com/DataDog/datadog-agent/comp/core/log/def"
+	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 )
 
 // GoflowLoggerAdapter is used to implement goflow's logging interface from our logger

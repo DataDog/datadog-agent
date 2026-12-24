@@ -150,7 +150,7 @@ func getBuiltSamplePath(t testing.TB, sample Sample) string {
 
 func runCommandAndPipeOutput(t testing.TB, command []string, sample Sample, args SampleArgs) (cmd *exec.Cmd, err error) {
 	command = append(command, args.CLIArgs()...)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 
 	cmd = exec.CommandContext(ctx, command[0], command[1:]...)

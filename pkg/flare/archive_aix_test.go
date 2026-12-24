@@ -8,7 +8,6 @@
 package flare
 
 import (
-	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -21,7 +20,7 @@ import (
 
 func TestGetErrptData(t *testing.T) {
 	mock := flarehelpers.NewFlareBuilderMock(t, false)
-	require.NoError(t, getErrptData(context.Background(), mock))
+	require.NoError(t, getErrptData(t.Context(), mock))
 
 	// The section headers are always present; the errpt output itself depends
 	// on the error log content and on running the test as root.

@@ -8,7 +8,6 @@
 package privateactionrunnerimpl
 
 import (
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"testing"
@@ -68,7 +67,7 @@ func TestReadRunnerIdentity(t *testing.T) {
 func TestRunnerMetricsClient(t *testing.T) {
 	provided := &statsd.NoOpClient{}
 	for _, client := range []statsd.ClientInterface{nil, provided} {
-		runner, err := NewPrivateActionRunner(context.Background(), coreconfig.NewMock(t), nil, nil, nil, nil, nil, nil, nil, nil, nil, client, nil, nil, nil)
+		runner, err := NewPrivateActionRunner(t.Context(), coreconfig.NewMock(t), nil, nil, nil, nil, nil, nil, nil, nil, nil, client, nil, nil, nil)
 		require.NoError(t, err)
 		if client == nil {
 			require.IsType(t, &statsd.NoOpClient{}, runner.metricsClient)

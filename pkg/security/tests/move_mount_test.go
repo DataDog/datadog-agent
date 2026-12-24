@@ -17,12 +17,14 @@ import (
 	"testing"
 	"time"
 
-	sprobe "github.com/DataDog/datadog-agent/pkg/security/probe"
-	"github.com/DataDog/datadog-agent/pkg/security/tests/testutils"
 	"github.com/stretchr/testify/assert"
 
-	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
+	sprobe "github.com/DataDog/datadog-agent/pkg/security/probe"
+	"github.com/DataDog/datadog-agent/pkg/security/tests/testutils"
+
 	"golang.org/x/sys/unix"
+
+	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 )
 
 func TestMoveMount(t *testing.T) {
@@ -93,7 +95,7 @@ func TestMoveMount(t *testing.T) {
 	}()
 
 	t.Run("move-detached-no-propagation", func(t *testing.T) {
-		err = test.GetProbeEvent(func() error {
+		err = test.GetProbeEvent(t.Context(), func() error {
 			err = unix.MoveMount(fsmountfd, "", unix.AT_FDCWD, submountDir, unix.MOVE_MOUNT_F_EMPTY_PATH)
 			if err != nil {
 				t.Fatal("Could not move mount: ", err)
@@ -261,7 +263,7 @@ func TestMoveMountRecursiveNoPropagation(t *testing.T) {
 	defer test.CloseTest()
 
 	t.Run("moved-attached-recursive-no-propagation", func(t *testing.T) {
-		err = test.GetProbeEvent(func() error {
+		err = test.GetProbeEvent(t.Context(), func() error {
 			err = unix.MoveMount(te.fsmountfd, "", unix.AT_FDCWD, te.submountDirDst, unix.MOVE_MOUNT_F_EMPTY_PATH)
 			if err == nil {
 				for i := 0; i != len(te.tounmount); i++ {
@@ -344,7 +346,7 @@ func TestMoveMountRecursivePropagation(t *testing.T) {
 		var openTreeMu sync.Mutex
 		openTreeMounts := make(map[uint32]struct{})
 		var lastOpenTreeTimestamp uint64
-		err = test.GetProbeEvent(func() error {
+		err = test.GetProbeEvent(t.Context(), func() error {
 			var openErr error
 			fd, openErr = unix.OpenTree(0, te.submountDirSrc, unix.OPEN_TREE_CLONE|unix.AT_RECURSIVE)
 			return openErr
@@ -368,7 +370,7 @@ func TestMoveMountRecursivePropagation(t *testing.T) {
 		minMoveTimestamp := lastOpenTreeTimestamp
 		openTreeMu.Unlock()
 
-		err = test.GetProbeEvent(func() error {
+		err = test.GetProbeEvent(t.Context(), func() error {
 			err = unix.MoveMount(fd, "", unix.AT_FDCWD, te.submountDirDst, unix.MOVE_MOUNT_F_EMPTY_PATH)
 
 			if err != nil {

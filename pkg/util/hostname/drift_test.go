@@ -246,7 +246,7 @@ func TestCheckHostnameDriftDetectsHostnameChange(t *testing.T) {
 	cacheHostnameKey := cache.BuildAgentKey("hostname_check")
 	t.Cleanup(func() { cache.Cache.Delete(cacheHostnameKey) })
 
-	initial, err := GetWithProvider(context.Background())
+	initial, err := GetWithProvider(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, "aws", initial.Provider)
 
@@ -254,7 +254,7 @@ func TestCheckHostnameDriftDetectsHostnameChange(t *testing.T) {
 	t.Cleanup(func() { ec2GetInstanceID = prevEC2GetInstanceID })
 	ec2GetInstanceID = func(context.Context) (string, error) { return "hostname-from-ec2-v2", nil }
 
-	(&driftService{}).checkHostnameDrift(context.Background(), cacheHostnameKey)
+	(&driftService{}).checkHostnameDrift(t.Context(), cacheHostnameKey)
 
 	body := scrapeTelemetry(t)
 	assert.Contains(t, body, `hostname__drift_detected{provider="aws",state="`+hostnameChanged+`"} 1`,

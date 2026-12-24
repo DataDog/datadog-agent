@@ -482,9 +482,9 @@ func TestProfileProxyMultipleEndpointsEmptyBody(t *testing.T) {
 }
 
 func TestHandleProxyErrorLogging(t *testing.T) {
-	canceledCtx, cancel := context.WithCancel(context.Background())
+	canceledCtx, cancel := context.WithCancel(t.Context())
 	cancel()
-	expiredCtx, cancelExpired := context.WithTimeout(context.Background(), -time.Second)
+	expiredCtx, cancelExpired := context.WithTimeout(t.Context(), -time.Second)
 	defer cancelExpired()
 
 	for _, tt := range []struct {
@@ -526,7 +526,7 @@ func TestHandleProxyErrorLogging(t *testing.T) {
 		},
 		{
 			name:       "canceled error with live request",
-			ctx:        context.Background(),
+			ctx:        t.Context(),
 			body:       "body",
 			err:        context.Canceled,
 			wantStatus: http.StatusServiceUnavailable,
@@ -534,7 +534,7 @@ func TestHandleProxyErrorLogging(t *testing.T) {
 		},
 		{
 			name:       "transport error",
-			ctx:        context.Background(),
+			ctx:        t.Context(),
 			body:       "body",
 			chunked:    true,
 			err:        errors.New("boom"),

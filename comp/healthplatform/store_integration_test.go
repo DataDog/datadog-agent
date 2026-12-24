@@ -327,7 +327,7 @@ func TestStorePersistsAcrossRestart(t *testing.T) {
 		stopped := false
 		t.Cleanup(func() {
 			if !stopped {
-				_ = app.Stop(context.Background())
+				_ = app.Stop(context.Background()) //nolint:usetesting
 			}
 		})
 		waitForReports() // the bundle's startup checks finished
@@ -336,7 +336,7 @@ func TestStorePersistsAcrossRestart(t *testing.T) {
 		waitForReports() // applied, so that the resolution below doesn't fold into the report
 		store.ResolveIssue("store-test:fixed")
 		stopped = true
-		require.NoError(t, app.Stop(context.Background()))
+		require.NoError(t, app.Stop(t.Context()))
 
 		data, err := os.ReadFile(filepath.Join(runPath, "health-platform", "issues.json"))
 		require.NoError(t, err, "stop must save the issues")

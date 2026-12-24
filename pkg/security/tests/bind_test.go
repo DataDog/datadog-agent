@@ -371,7 +371,7 @@ func TestBindSampleAfterFailure(t *testing.T) {
 	}
 	defer unix.Close(fd)
 
-	err = test.GetProbeEvent(func() error {
+	err = test.GetProbeEvent(t.Context(), func() error {
 		if err := unix.Bind(fd, sa); !errors.Is(err, unix.EADDRINUSE) {
 			return fmt.Errorf("expected EADDRINUSE, got %v", err)
 		}

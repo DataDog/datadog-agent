@@ -243,7 +243,7 @@ func TestRestExperimentConfig(t *testing.T) {
 			layout := stubDmgLayout(t)
 			setUp(t, layout)
 
-			restExperimentConfig(context.Background(), layout)
+			restExperimentConfig(t.Context(), layout)
 
 			target, err := os.Readlink(layout.expConfDir())
 			require.NoError(t, err, "etc-exp is not a link")

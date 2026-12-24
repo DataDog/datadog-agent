@@ -119,7 +119,7 @@ func TestConsumerStopClosesDumpSocket(t *testing.T) {
 	require.NoError(t, err)
 
 	// while a dump is registered, stopping the consumer closes its socket
-	require.False(t, c.setDumpSocket(context.Background(), sock))
+	require.False(t, c.setDumpSocket(t.Context(), sock))
 	require.False(t, c.isDumpStopped())
 	c.Stop()
 	_, statErr := sock.File().Stat()
@@ -127,7 +127,7 @@ func TestConsumerStopClosesDumpSocket(t *testing.T) {
 	assert.True(t, c.isDumpStopped())
 
 	// a dump registered after Stop is rejected and its socket is closed
-	assert.True(t, c.setDumpSocket(context.Background(), sock2))
+	assert.True(t, c.setDumpSocket(t.Context(), sock2))
 	_, statErr = sock2.File().Stat()
 	assert.ErrorIs(t, statErr, os.ErrClosed, "socket registered after Stop should be closed")
 
@@ -141,7 +141,7 @@ func TestConsumerStopClosesDumpSocket(t *testing.T) {
 	t.Cleanup(c2.Stop)
 	sock3, err := NewSocket(c2.rootNetNs)
 	require.NoError(t, err)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	assert.True(t, c2.setDumpSocket(ctx, sock3))
 	_, statErr = sock3.File().Stat()
@@ -167,9 +167,9 @@ func TestConsumerStopInterruptsBlockedReceive(t *testing.T) {
 
 	sock, err := NewSocket(c.rootNetNs)
 	require.NoError(t, err)
-	require.False(t, c.setDumpSocket(context.Background(), sock))
+	require.False(t, c.setDumpSocket(t.Context(), sock))
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	returned := make(chan struct{})
 	go func() {
@@ -276,21 +276,21 @@ func TestConsumerRunDumpCompletion(t *testing.T) {
 	t.Run("root namespace error", func(t *testing.T) {
 		c := newConsumer(t)
 		t.Cleanup(c.Stop)
-		completed := c.runDump(context.Background(), nil, unix.AF_INET, nil, rootDump(errors.New("could not open netlink socket")), nil)
+		completed := c.runDump(t.Context(), nil, unix.AF_INET, nil, rootDump(errors.New("could not open netlink socket")), nil)
 		assert.True(t, completed, "an ordinary namespace error must not mark the dump incomplete")
 	})
 
 	t.Run("aborted root dump", func(t *testing.T) {
 		c := newConsumer(t)
 		t.Cleanup(c.Stop)
-		completed := c.runDump(context.Background(), nil, unix.AF_INET, nil, rootDump(ErrDumpAborted), nil)
+		completed := c.runDump(t.Context(), nil, unix.AF_INET, nil, rootDump(ErrDumpAborted), nil)
 		assert.False(t, completed, "an aborted dump must be reported incomplete")
 	})
 
 	t.Run("cancelled context", func(t *testing.T) {
 		c := newConsumer(t)
 		t.Cleanup(c.Stop)
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		completed := c.runDump(ctx, nil, unix.AF_INET, nil, rootDump(nil), nil)
 		assert.False(t, completed, "a dump whose context is cancelled must be reported incomplete")
@@ -300,7 +300,7 @@ func TestConsumerRunDumpCompletion(t *testing.T) {
 		c := newConsumer(t)
 		t.Cleanup(c.Stop)
 		c.stopDump()
-		completed := c.runDump(context.Background(), nil, unix.AF_INET, nil, rootDump(nil), nil)
+		completed := c.runDump(t.Context(), nil, unix.AF_INET, nil, rootDump(nil), nil)
 		assert.False(t, completed, "a dump on a stopped consumer must be reported incomplete")
 	})
 }
@@ -329,7 +329,7 @@ func TestConsumerRunDumpAbortedDuringPeerLookup(t *testing.T) {
 	require.NotNil(t, c)
 	t.Cleanup(c.Stop)
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 
 	// a namespace distinct from the root one, so the loop reaches the peer
@@ -417,7 +417,7 @@ func TestConsumerDumpReportsAborted(t *testing.T) {
 		c := newConsumer(t)
 		t.Cleanup(c.Stop)
 
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(t.Context())
 		// cancel up front, so the dump aborts deterministically before it starts
 		cancel()
 		done, err := c.DumpAndDiscardTable(ctx, unix.AF_INET)
@@ -434,7 +434,7 @@ func TestConsumerDumpReportsAborted(t *testing.T) {
 		// stopDump is the part of Stop that aborts an in-flight dump; it
 		// leaves the consumer's netns handle open so the dump can still start
 		c.stopDump()
-		done, err := c.DumpAndDiscardTable(context.Background(), unix.AF_INET)
+		done, err := c.DumpAndDiscardTable(t.Context(), unix.AF_INET)
 		require.NoError(t, err)
 		assert.False(t, waitResult(t, done), "dump on a stopped consumer should report aborted")
 		require.Eventually(t, func() bool { return dumpGone(c) }, 5*time.Second, 10*time.Millisecond,
@@ -448,7 +448,7 @@ func TestConsumerDumpReportsAborted(t *testing.T) {
 		c := newConsumer(t)
 		t.Cleanup(c.Stop)
 
-		done, err := c.DumpAndDiscardTable(&lateCancelContext{Context: context.Background()}, unix.AF_INET)
+		done, err := c.DumpAndDiscardTable(&lateCancelContext{Context: t.Context()}, unix.AF_INET)
 		require.NoError(t, err)
 		assert.False(t, waitResult(t, done), "dump aborted after it started should report aborted")
 		require.Eventually(t, func() bool { return dumpGone(c) }, 5*time.Second, 10*time.Millisecond,
@@ -485,7 +485,7 @@ func TestConsumerDumpAbortsDuringSetup(t *testing.T) {
 		require.NotNil(t, c)
 		t.Cleanup(c.Stop)
 
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(t.Context())
 		t.Cleanup(cancel)
 
 		errCh := make(chan error, 1)

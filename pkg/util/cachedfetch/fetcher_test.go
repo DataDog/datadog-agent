@@ -20,11 +20,11 @@ func TestFetcherNeverSucceeds(t *testing.T) {
 		Attempt: func(context.Context) (interface{}, error) { return nil, errors.New("uhoh") },
 	}
 
-	v, err := f.Fetch(context.TODO())
+	v, err := f.Fetch(t.Context())
 	require.Nil(t, v)
 	require.Error(t, err)
 
-	v, err = f.Fetch(context.TODO())
+	v, err = f.Fetch(t.Context())
 	require.Nil(t, v)
 	require.Error(t, err)
 }
@@ -39,11 +39,11 @@ func TestFetcherCalledEachFetch(t *testing.T) {
 		},
 	}
 
-	v, err := f.Fetch(context.TODO())
+	v, err := f.Fetch(t.Context())
 	require.Equal(t, 1, v)
 	require.NoError(t, err)
 
-	v, err = f.Fetch(context.TODO())
+	v, err = f.Fetch(t.Context())
 	require.Equal(t, 2, v)
 	require.NoError(t, err)
 }
@@ -63,7 +63,7 @@ func TestFetcherUsesCachedValue(t *testing.T) {
 	}
 
 	for iter, exp := range []int{1, 1, 3, 3, 5, 5} {
-		v, err := f.Fetch(context.TODO())
+		v, err := f.Fetch(t.Context())
 		require.Equal(t, exp, v, "on iteration %d", iter)
 		require.NoError(t, err)
 	}
@@ -87,7 +87,7 @@ func TestFetcherLogsWhenUsingCached(t *testing.T) {
 	}
 
 	for iter, exp := range []int{1, 1, 3, 3} {
-		v, err := f.Fetch(context.TODO())
+		v, err := f.Fetch(t.Context())
 		require.Equal(t, exp, v, "on iteration %d", iter)
 		require.NoError(t, err)
 	}
@@ -100,7 +100,7 @@ func TestFetchString(t *testing.T) {
 	f := Fetcher{
 		Attempt: func(context.Context) (interface{}, error) { return "hello", nil },
 	}
-	v, err := f.FetchString(context.TODO())
+	v, err := f.FetchString(t.Context())
 	require.Equal(t, "hello", v)
 	require.NoError(t, err)
 }
@@ -110,7 +110,7 @@ func TestFetchStringError(t *testing.T) {
 	f := Fetcher{
 		Attempt: func(context.Context) (interface{}, error) { return nil, errors.New("uhoh") },
 	}
-	v, err := f.FetchString(context.TODO())
+	v, err := f.FetchString(t.Context())
 	require.Equal(t, "", v)
 	require.Error(t, err)
 }
@@ -120,7 +120,7 @@ func TestFetchStringSlice(t *testing.T) {
 	f := Fetcher{
 		Attempt: func(context.Context) (interface{}, error) { return []string{"hello"}, nil },
 	}
-	v, err := f.FetchStringSlice(context.TODO())
+	v, err := f.FetchStringSlice(t.Context())
 	require.Equal(t, []string{"hello"}, v)
 	require.NoError(t, err)
 }
@@ -130,7 +130,7 @@ func TestFetchStringSliceError(t *testing.T) {
 	f := Fetcher{
 		Attempt: func(context.Context) (interface{}, error) { return nil, errors.New("uhoh") },
 	}
-	v, err := f.FetchStringSlice(context.TODO())
+	v, err := f.FetchStringSlice(t.Context())
 	require.Nil(t, v)
 	require.Error(t, err)
 }
@@ -141,18 +141,18 @@ func TestReset(t *testing.T) {
 	f := Fetcher{}
 
 	f.Attempt = succeed
-	v, err := f.FetchString(context.TODO())
+	v, err := f.FetchString(t.Context())
 	require.Equal(t, "yay", v)
 	require.NoError(t, err)
 
 	f.Attempt = fail
-	v, err = f.FetchString(context.TODO())
+	v, err = f.FetchString(t.Context())
 	require.Equal(t, "yay", v)
 	require.NoError(t, err)
 
 	f.Reset()
 
-	v, err = f.FetchString(context.TODO())
+	v, err = f.FetchString(t.Context())
 	require.Equal(t, "", v)
 	require.Error(t, err)
 }

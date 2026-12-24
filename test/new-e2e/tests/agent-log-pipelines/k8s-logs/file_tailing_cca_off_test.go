@@ -10,9 +10,10 @@ import (
 	"slices"
 	"testing"
 
+	"time"
+
 	apps "github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/apps"
 	kindfilelogger "github.com/DataDog/datadog-agent/test/new-e2e/tests/agent-log-pipelines/kindfilelogging"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

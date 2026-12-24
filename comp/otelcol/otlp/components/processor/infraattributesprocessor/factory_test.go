@@ -7,10 +7,11 @@ package infraattributesprocessor
 
 import (
 	"context"
-	"github.com/DataDog/datadog-agent/comp/otelcol/otlp/testutil"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/DataDog/datadog-agent/comp/otelcol/otlp/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -70,12 +71,12 @@ func TestCreateProcessors(t *testing.T) {
 				require.NoError(t, sub.Unmarshal(&cfg))
 
 				tp, tErr := factory.CreateTraces(
-					context.Background(),
+					t.Context(),
 					processortest.NewNopSettings(Type),
 					cfg, consumertest.NewNop(),
 				)
 				mp, mErr := factory.CreateMetrics(
-					context.Background(),
+					t.Context(),
 					processortest.NewNopSettings(Type),
 					cfg,
 					consumertest.NewNop(),

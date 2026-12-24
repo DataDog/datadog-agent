@@ -118,7 +118,7 @@ func fakeTegraStats() int {
 }
 
 func TestSudoTegraStatsCommand(t *testing.T) {
-	cmd := sudoTegraStatsCommand(context.Background(), "sudo", defaultTegraStatsPath, []string{"--interval", "500"})
+	cmd := sudoTegraStatsCommand(t.Context(), "sudo", defaultTegraStatsPath, []string{"--interval", "500"})
 	assert.Equal(t, []string{"sudo", "-n", defaultTegraStatsPath, "--interval", "500"}, cmd.Args)
 	require.NotNil(t, cmd.SysProcAttr)
 	assert.True(t, cmd.SysProcAttr.Setpgid, "older sudo versions won't forward signals from their own process group")
@@ -127,7 +127,7 @@ func TestSudoTegraStatsCommand(t *testing.T) {
 }
 
 func TestSudoTegraStatsStopCommand(t *testing.T) {
-	cmd := sudoTegraStatsStopCommand(context.Background(), "sudo", defaultTegraStatsPath)
+	cmd := sudoTegraStatsStopCommand(t.Context(), "sudo", defaultTegraStatsPath)
 	assert.Equal(t, []string{"sudo", "-n", defaultTegraStatsPath, "--stop"}, cmd.Args)
 }
 
@@ -183,7 +183,7 @@ func TestSudoTegraStatsCancellation(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = stopReader.Close(); _ = stopWriter.Close() })
 
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithCancel(t.Context())
 			t.Cleanup(cancel)
 			cmd := sudoTegraStatsCommand(ctx, exe, exe, []string{"--interval", "500"})
 			cmd.Env = append(os.Environ(), tegrastatsHelperRole+"="+tc.role)

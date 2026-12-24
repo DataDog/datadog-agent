@@ -8,7 +8,6 @@
 package selinux
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -71,7 +70,7 @@ func TestRuntimePermissions(t *testing.T) {
 			if tc.chcon {
 				write("chcon", body)
 			}
-			err = SetRuntimePermissions(context.Background(), link)
+			err = SetRuntimePermissions(t.Context(), link)
 			if tc.wantError != "" {
 				require.ErrorContains(t, err, tc.wantError)
 			} else {
@@ -136,7 +135,7 @@ func TestRestoreContexts(t *testing.T) {
 				write("restorecon", body)
 			}
 
-			err = RestoreContexts(context.Background(), link)
+			err = RestoreContexts(t.Context(), link)
 			if tc.wantError != "" {
 				require.ErrorContains(t, err, tc.wantError)
 			} else {
@@ -162,7 +161,7 @@ func TestRestoreContextsMissingPath(t *testing.T) {
 	for _, name := range []string{"getenforce", "restorecon"} {
 		require.NoError(t, os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\necho Enforcing\n"), 0755))
 	}
-	err := RestoreContexts(context.Background(), filepath.Join(t.TempDir(), "missing"))
+	err := RestoreContexts(t.Context(), filepath.Join(t.TempDir(), "missing"))
 	require.ErrorContains(t, err, "resolve")
 }
 
@@ -186,7 +185,7 @@ func TestRuntimeSELinuxDetection(t *testing.T) {
 			bin := t.TempDir()
 			t.Setenv("PATH", bin)
 			require.NoError(t, os.WriteFile(filepath.Join(bin, tc.program), []byte("#!/bin/sh\n"+tc.script+"\n"), 0755))
-			enabled, err := runtimeSELinuxEnabled(context.Background())
+			enabled, err := runtimeSELinuxEnabled(t.Context())
 			require.Equal(t, tc.enabled, enabled)
 			if tc.wantError {
 				require.Error(t, err)

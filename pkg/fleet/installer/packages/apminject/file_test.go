@@ -40,7 +40,7 @@ func TestFileTransformWithRollback(t *testing.T) {
 
 	mutator := newFileMutator(originalPath, transformFunc, nil, nil)
 
-	rollback, err := mutator.mutate(context.TODO())
+	rollback, err := mutator.mutate(t.Context())
 	require.NoError(t, err)
 	require.NotNil(t, rollback)
 
@@ -61,7 +61,7 @@ func TestNoChangesNeeded(t *testing.T) {
 		return []byte(originalContent), nil
 	}, nil, nil)
 
-	rollback, err := mutator.mutate(context.TODO())
+	rollback, err := mutator.mutate(t.Context())
 	require.Nil(t, rollback())
 	require.NoError(t, err)
 	assertFile(t, originalPath, originalContent, mode)
@@ -73,7 +73,7 @@ func TestFileTransformWithRollback_No_original(t *testing.T) {
 
 	mutator := newFileMutator(originalPath, transformFunc, nil, nil)
 
-	rollback, err := mutator.mutate(context.TODO())
+	rollback, err := mutator.mutate(t.Context())
 	require.NoError(t, err)
 	require.NotNil(t, rollback)
 
@@ -94,7 +94,7 @@ func TestFileTransform_No_original_ignores_leftovers(t *testing.T) {
 
 	require.NoError(t, os.WriteFile(mutator.pathTmp, []byte("[leftover]"), 0644))
 
-	rollback, err := mutator.mutate(context.TODO())
+	rollback, err := mutator.mutate(t.Context())
 	require.NoError(t, err)
 	require.NotNil(t, rollback)
 
@@ -119,7 +119,7 @@ func TestFileMutator_RollbackOnValidation(t *testing.T) {
 
 	mutator := newFileMutator(originalPath, transformFunc, nil, failFunc)
 
-	_, err := mutator.mutate(context.TODO())
+	_, err := mutator.mutate(t.Context())
 	require.Error(t, err)
 
 	// check already rolled back
@@ -132,7 +132,7 @@ func TestFileTransform_RollbackOnValidation_No_original(t *testing.T) {
 
 	mutator := newFileMutator(originalPath, transformFunc, nil, failFunc)
 
-	_, err := mutator.mutate(context.TODO())
+	_, err := mutator.mutate(t.Context())
 	require.Error(t, err)
 
 	assertNoExists(t, originalPath)

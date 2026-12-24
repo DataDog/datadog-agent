@@ -8,10 +8,11 @@ package listener
 
 import (
 	"fmt"
-	pkgconfighelper "github.com/DataDog/datadog-agent/pkg/config/helper"
 	"net"
 	"strconv"
 	"strings"
+
+	pkgconfighelper "github.com/DataDog/datadog-agent/pkg/config/helper"
 
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	"github.com/DataDog/datadog-agent/pkg/util/system/socket"

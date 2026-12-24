@@ -32,7 +32,7 @@ func TestNewDestinationsContext(t *testing.T) {
 }
 
 func TestDestinationsContextChildCancellation(t *testing.T) {
-	parent, cancel := context.WithCancel(context.Background())
+	parent, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	child := NewDestinationsContext()
 	child.StartWithContext(parent)

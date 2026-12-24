@@ -6,10 +6,11 @@
 package util
 
 import (
-	pbgo "github.com/DataDog/datadog-agent/pkg/proto/pbgo/process"
-	"github.com/stretchr/testify/assert"
 	"reflect"
 	"testing"
+
+	pbgo "github.com/DataDog/datadog-agent/pkg/proto/pbgo/process"
+	"github.com/stretchr/testify/assert"
 )
 
 func TestGetNamespacedBaseOwnerReference(t *testing.T) {

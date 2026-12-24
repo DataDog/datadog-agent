@@ -8,7 +8,6 @@
 package agentimpl
 
 import (
-	"context"
 	"fmt"
 	"testing"
 	"testing/synctest"
@@ -74,7 +73,7 @@ func TestHealthIssueRPCsDoNotWaitForSlowStore(t *testing.T) {
 		for i := range reports {
 			id := fmt.Sprintf("remote:%d", i)
 			start := time.Now()
-			_, err := srv.ReportHealthIssue(context.Background(), &pb.ReportHealthIssueRequest{
+			_, err := srv.ReportHealthIssue(t.Context(), &pb.ReportHealthIssueRequest{
 				Issue: &healthplatformpayload.Issue{Id: id, IssueName: "remote-test", Title: "Remote issue " + id},
 			})
 			require.NoError(t, err)
@@ -83,7 +82,7 @@ func TestHealthIssueRPCsDoNotWaitForSlowStore(t *testing.T) {
 				// Resolve an applied issue so this exercises a change rather than an unknown-issue no-op.
 				synctest.Wait()
 				start = time.Now()
-				_, err = srv.ResolveHealthIssue(context.Background(), &pb.ResolveHealthIssueRequest{IssueId: id})
+				_, err = srv.ResolveHealthIssue(t.Context(), &pb.ResolveHealthIssueRequest{IssueId: id})
 				require.NoError(t, err)
 				require.Zero(t, time.Since(start), "ResolveHealthIssue for %s waited for the store", id)
 			}
@@ -115,7 +114,7 @@ func TestHealthIssueRPCsUnderLoad(t *testing.T) {
 		)
 		srv := serverWithStore(store)
 
-		_, err := srv.ReportHealthIssue(context.Background(), &pb.ReportHealthIssueRequest{
+		_, err := srv.ReportHealthIssue(t.Context(), &pb.ReportHealthIssueRequest{
 			Issue: &healthplatformpayload.Issue{Id: "remote:resolved-under-load", IssueName: "remote-test"},
 		})
 		require.NoError(t, err)
@@ -124,14 +123,14 @@ func TestHealthIssueRPCsUnderLoad(t *testing.T) {
 
 		// Hold the worker, wait until it is held on a change, and report new issues through the RPC until refused.
 		gate.Hold()
-		_, err = srv.ReportHealthIssue(context.Background(), &pb.ReportHealthIssueRequest{
+		_, err = srv.ReportHealthIssue(t.Context(), &pb.ReportHealthIssueRequest{
 			Issue: &healthplatformpayload.Issue{Id: "remote:held", IssueName: "remote-test"},
 		})
 		require.NoError(t, err)
 		gate.WaitParked(t)
 		filled := false
 		for i := 0; i < 10_000 && !filled; i++ {
-			_, err := srv.ReportHealthIssue(context.Background(), &pb.ReportHealthIssueRequest{
+			_, err := srv.ReportHealthIssue(t.Context(), &pb.ReportHealthIssueRequest{
 				Issue: &healthplatformpayload.Issue{Id: fmt.Sprintf("remote:filler:%d", i), IssueName: "remote-test"},
 			})
 			if err != nil {
@@ -141,7 +140,7 @@ func TestHealthIssueRPCsUnderLoad(t *testing.T) {
 		}
 		require.True(t, filled, "new issues were never refused")
 
-		_, err = srv.ResolveHealthIssue(context.Background(), &pb.ResolveHealthIssueRequest{IssueId: "remote:resolved-under-load"})
+		_, err = srv.ResolveHealthIssue(t.Context(), &pb.ResolveHealthIssueRequest{IssueId: "remote:resolved-under-load"})
 		require.NoError(t, err, "a resolution must be admitted under load")
 
 		gate.Release()

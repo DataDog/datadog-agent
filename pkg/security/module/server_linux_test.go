@@ -73,13 +73,14 @@ func TestPendingMsgIsResolvedSSHSession(t *testing.T) {
 // sbomStream hands over the messages GetSBOMStream sends, or fails to send
 // them when broken.
 type sbomStream struct {
+	ctx context.Context
 	grpc.ServerStream
 	sent   chan *sbompb.SBOMMessage
 	broken bool
 }
 
 func (s *sbomStream) Context() context.Context {
-	return context.Background()
+	return s.ctx
 }
 
 func (s *sbomStream) Send(msg *sbompb.SBOMMessage) error {
@@ -124,12 +125,12 @@ func TestGetSBOMStreamRequeuesFailedSend(t *testing.T) {
 	}
 	server.sboms.push(&usage.Report{KeyKind: usage.KeyContainer, ContainerIDs: []string{"0123456789ab"}})
 
-	broken := &sbomStream{broken: true}
+	broken := &sbomStream{ctx: t.Context(), broken: true}
 	if err := server.GetSBOMStream(&sbompb.SBOMStreamParams{}, broken); err == nil {
 		t.Fatalf("GetSBOMStream returned no error on a broken stream")
 	}
 
-	stream := &sbomStream{sent: make(chan *sbompb.SBOMMessage, 1)}
+	stream := &sbomStream{ctx: t.Context(), sent: make(chan *sbompb.SBOMMessage, 1)}
 	done := make(chan error)
 	go func() {
 		done <- server.GetSBOMStream(&sbompb.SBOMStreamParams{}, stream)
@@ -191,7 +192,7 @@ func TestGetSBOMStreamReplays(t *testing.T) {
 			stopChan: make(chan struct{}),
 		}
 
-		msg, err := streamOnce(server, &sbomStream{sent: make(chan *sbompb.SBOMMessage, 1)})
+		msg, err := streamOnce(server, &sbomStream{ctx: t.Context(), sent: make(chan *sbompb.SBOMMessage, 1)})
 		if err != nil {
 			t.Fatalf("GetSBOMStream: %v", err)
 		}
@@ -213,8 +214,8 @@ func TestGetSBOMStreamBroadcast(t *testing.T) {
 			stopChan: make(chan struct{}),
 		}
 		streams := []*sbomStream{
-			{sent: make(chan *sbompb.SBOMMessage, 1)},
-			{sent: make(chan *sbompb.SBOMMessage, 1)},
+			{ctx: t.Context(), sent: make(chan *sbompb.SBOMMessage, 1)},
+			{ctx: t.Context(), sent: make(chan *sbompb.SBOMMessage, 1)},
 		}
 		done := make(chan error, len(streams))
 		for _, stream := range streams {

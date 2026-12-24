@@ -38,7 +38,7 @@ func newPodDeletionCostEngine(t *testing.T) (*LeaderEngine, *fake.Clientset) {
 }
 
 func getPodAnnotations(t *testing.T, client *fake.Clientset) map[string]string {
-	pod, err := client.CoreV1().Pods(namespace.GetMyNamespace()).Get(context.Background(), testPodName, metav1.GetOptions{})
+	pod, err := client.CoreV1().Pods(namespace.GetMyNamespace()).Get(t.Context(), testPodName, metav1.GetOptions{})
 	require.NoError(t, err)
 	return pod.Annotations
 }

@@ -35,7 +35,7 @@ func TestPruneEvictsLeastRecentlyUsedOverBudget(t *testing.T) {
 	setClock(base.Add(3 * time.Minute))
 	acquireAndRelease(t, store, keyA, payload)
 
-	result, err := store.Prune(context.Background(), 200)
+	result, err := store.Prune(t.Context(), 200)
 	require.NoError(t, err)
 	assert.Equal(t, 1, result.Evicted)
 	assert.Equal(t, int64(200), result.RemainingBytes)
@@ -45,7 +45,7 @@ func TestPruneEvictsLeastRecentlyUsedOverBudget(t *testing.T) {
 	assertArtifactExists(t, store, keyC)
 
 	// Under budget, nothing more is evicted.
-	result, err = store.Prune(context.Background(), 200)
+	result, err = store.Prune(t.Context(), 200)
 	require.NoError(t, err)
 	assert.Equal(t, 0, result.Evicted)
 }
@@ -58,13 +58,13 @@ func TestPruneSkipsLeasedArtifacts(t *testing.T) {
 
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	setClock(base)
-	lease, err := store.Acquire(context.Background(), older, populateWith(payload), validateTestArtifact(string(payload)))
+	lease, err := store.Acquire(t.Context(), older, populateWith(payload), validateTestArtifact(string(payload)))
 	require.NoError(t, err)
 	setClock(base.Add(time.Minute))
 	acquireAndRelease(t, store, newer, payload)
 
 	// older is least recently used but leased, so the newer artifact goes instead.
-	result, err := store.Prune(context.Background(), 100)
+	result, err := store.Prune(t.Context(), 100)
 	require.NoError(t, err)
 	assert.Equal(t, 1, result.SkippedInUse)
 	assert.Equal(t, 1, result.Evicted)
@@ -73,7 +73,7 @@ func TestPruneSkipsLeasedArtifacts(t *testing.T) {
 
 	// Once released, it can be evicted.
 	require.NoError(t, lease.Release())
-	result, err = store.Prune(context.Background(), 1)
+	result, err = store.Prune(t.Context(), 1)
 	require.NoError(t, err)
 	assert.Equal(t, 1, result.Evicted)
 	assertArtifactEvicted(t, store, older)
@@ -87,14 +87,14 @@ func TestPruneSkipsPinnedArtifacts(t *testing.T) {
 	// Acquire pins its key for its whole duration, covering the window between
 	// publication and the caller's lease.
 	store.pin(testKey)
-	result, err := store.Prune(context.Background(), 1)
+	result, err := store.Prune(t.Context(), 1)
 	require.NoError(t, err)
 	assert.Equal(t, 0, result.Evicted)
 	assert.Equal(t, 1, result.SkippedInUse)
 	assertArtifactExists(t, store, testKey)
 
 	store.unpin(testKey)
-	result, err = store.Prune(context.Background(), 1)
+	result, err = store.Prune(t.Context(), 1)
 	require.NoError(t, err)
 	assert.Equal(t, 1, result.Evicted)
 }
@@ -106,13 +106,13 @@ func TestPruneSkipsWhileAnotherPruneRuns(t *testing.T) {
 
 	// A Prune already in progress on this Store makes another one return at once.
 	store.pruneMu.Lock()
-	result, err := store.Prune(context.Background(), 1)
+	result, err := store.Prune(t.Context(), 1)
 	store.pruneMu.Unlock()
 	require.NoError(t, err)
 	assert.Equal(t, PruneResult{}, result)
 	assertArtifactExists(t, store, testKey)
 
-	result, err = store.Prune(context.Background(), 1)
+	result, err = store.Prune(t.Context(), 1)
 	require.NoError(t, err)
 	assert.Equal(t, 1, result.Evicted)
 }
@@ -130,7 +130,7 @@ func TestPruneUsesArtifactSizeRecords(t *testing.T) {
 
 	// An artifact without a size record counts as zero bytes.
 	require.NoError(t, os.Remove(paths.size.path))
-	result, err := store.Prune(context.Background(), 1)
+	result, err := store.Prune(t.Context(), 1)
 	require.NoError(t, err)
 	assert.Equal(t, 0, result.Evicted)
 	assert.Equal(t, int64(0), result.RemainingBytes)
@@ -139,12 +139,12 @@ func TestPruneUsesArtifactSizeRecords(t *testing.T) {
 func TestPruneDisabledOrEmpty(t *testing.T) {
 	store, err := New(filepath.Join(t.TempDir(), "does-not-exist"))
 	require.NoError(t, err)
-	result, err := store.Prune(context.Background(), 100)
+	result, err := store.Prune(t.Context(), 100)
 	require.NoError(t, err)
 	assert.Equal(t, PruneResult{}, result)
 
 	acquireAndRelease(t, store, testKey, bytes.Repeat([]byte("k"), 64))
-	result, err = store.Prune(context.Background(), 0)
+	result, err = store.Prune(t.Context(), 0)
 	require.NoError(t, err)
 	assert.Equal(t, 0, result.Evicted)
 	assertArtifactExists(t, store, testKey)
@@ -160,7 +160,7 @@ func TestAcquireAndPruneRespectCanceledContext(t *testing.T) {
 	require.NoError(t, err)
 	acquireAndRelease(t, store, testKey, []byte("x"))
 
-	canceledCtx, cancel := context.WithCancel(context.Background())
+	canceledCtx, cancel := context.WithCancel(t.Context())
 	cancel()
 	_, err = store.Acquire(canceledCtx, testKey, populateWith([]byte("x")), validateTestArtifact("x"))
 	require.ErrorIs(t, err, context.Canceled)
@@ -179,7 +179,7 @@ func newClockedStore(t *testing.T) (*Store, func(time.Time)) {
 
 func acquireAndRelease(t *testing.T, store *Store, key Key, payload []byte) {
 	t.Helper()
-	lease, err := store.Acquire(context.Background(), key, populateWith(payload), validateTestArtifact(string(payload)))
+	lease, err := store.Acquire(t.Context(), key, populateWith(payload), validateTestArtifact(string(payload)))
 	require.NoError(t, err)
 	require.NoError(t, lease.Release())
 }

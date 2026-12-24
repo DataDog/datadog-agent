@@ -69,7 +69,7 @@ func stubConfigExperimentDirs(t *testing.T) config.Directories {
 func deployExperimentConfig(t *testing.T, dirs config.Directories) {
 	t.Helper()
 
-	require.NoError(t, dirs.WriteExperiment(context.Background(), config.Operations{DeploymentID: "experiment-1"}))
+	require.NoError(t, dirs.WriteExperiment(t.Context(), config.Operations{DeploymentID: "experiment-1"}))
 }
 
 // experimentDeploymentID is the experiment the daemon's state refresh would report as running.
@@ -429,7 +429,7 @@ func TestRestoreStableStopsRetryingOnceCancelled(t *testing.T) {
 
 	originalClient := launchdClient
 	t.Cleanup(func() { launchdClient = originalClient })
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	var bootstrapAttempts int
 	launchdClient = func() *launchd.Client {
@@ -593,7 +593,7 @@ func TestTryInstallerLockSurvivesACorruptDatabase(t *testing.T) {
 // open the database while it is held.
 func TestTryInstallerLockIsTheInstallerCommandsLock(t *testing.T) {
 	path := stubConfigExperimentLock(t)
-	command, err := db.New(context.Background(), path)
+	command, err := db.New(t.Context(), path)
 	require.NoError(t, err)
 
 	lock, err := tryInstallerLock()
@@ -606,7 +606,7 @@ func TestTryInstallerLockIsTheInstallerCommandsLock(t *testing.T) {
 	lock, err = tryInstallerLock()
 	require.NoError(t, err)
 	require.NotNil(t, lock)
-	_, err = db.New(context.Background(), path, db.WithTimeout(100*time.Millisecond))
+	_, err = db.New(t.Context(), path, db.WithTimeout(100*time.Millisecond))
 	assert.Error(t, err, "an installer command must not open the database while the lock is held")
 	releaseInstallerLock(lock)
 }

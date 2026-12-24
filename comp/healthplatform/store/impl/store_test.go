@@ -27,6 +27,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	healthplatformpayload "github.com/DataDog/agent-payload/v5/healthplatform"
+
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	flarebuilder "github.com/DataDog/datadog-agent/comp/core/flare/builder"
 	hostnameinterface "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
@@ -154,8 +155,8 @@ func newUnstartedTestStore(t *testing.T) *healthPlatformImpl {
 // startTestStore runs h's start hook and stops h when the test ends.
 func startTestStore(t *testing.T, h *healthPlatformImpl) {
 	t.Helper()
-	require.NoError(t, h.start(context.Background()))
-	t.Cleanup(func() { assert.NoError(t, h.stop(context.Background())) })
+	require.NoError(t, h.start(t.Context()))
+	t.Cleanup(func() { assert.NoError(t, h.stop(context.Background())) }) //nolint:usetesting
 }
 
 // newTestStore returns a started store.
@@ -462,13 +463,13 @@ func TestPersistenceRoundTrip(t *testing.T) {
 
 	h1 := newUnstartedTestStore(t)
 	h1.persistence = newDiskPersistence(path, logger)
-	require.NoError(t, h1.start(context.Background()))
+	require.NoError(t, h1.start(t.Context()))
 	require.NoError(t, h1.ReportIssue(&healthplatformpayload.Issue{
 		Id: "t:id", IssueName: "t", IssueType: "custom_type", Category: "configuration", Title: "Test Issue", Source: "test-src",
 		Severity: healthplatformpayload.IssueSeverity_ISSUE_SEVERITY_HIGH,
 	}))
 	// stop applies the queued report and saves it.
-	require.NoError(t, h1.stop(context.Background()))
+	require.NoError(t, h1.stop(t.Context()))
 	firstSeen := h1.persistedIssues["t:id"].FirstSeen
 
 	h2 := newUnstartedTestStore(t)
@@ -508,19 +509,19 @@ func TestLoadPersistedStatePreservesIssueTypeAndCategoryOnResolvedTombstone(t *t
 
 	h1 := newUnstartedTestStore(t)
 	h1.persistence = newDiskPersistence(path, logger)
-	require.NoError(t, h1.start(context.Background()))
+	require.NoError(t, h1.start(t.Context()))
 	require.NoError(t, h1.ReportIssue(&healthplatformpayload.Issue{
 		Id: "t:id", IssueName: "t", IssueType: "custom_type", Category: "configuration",
 	}))
 	flush(t, h1) // applied, so that the resolution below doesn't fold into the report
 	h1.ResolveIssue("t:id")
-	require.NoError(t, h1.stop(context.Background()))
+	require.NoError(t, h1.stop(t.Context()))
 
 	h2 := newUnstartedTestStore(t)
 	h2.persistence = newDiskPersistence(path, logger)
 	ch := make(chan *healthplatformpayload.Issue, 1)
 	h2.RegisterIssuesObserver(storedef.IssuesObserver{ResolvedCh: ch})
-	require.NoError(t, h2.loadPersistedState(context.Background()))
+	require.NoError(t, h2.loadPersistedState(t.Context()))
 
 	got := receiveResolved(t, ch)
 	assert.Equal(t, "custom_type", got.IssueType)
@@ -549,7 +550,7 @@ func TestPersistenceVersionMismatch(t *testing.T) {
 
 	h := newUnstartedTestStore(t)
 	h.persistence = newDiskPersistence(path, logmock.New(t))
-	require.NoError(t, h.loadPersistedState(context.Background()))
+	require.NoError(t, h.loadPersistedState(t.Context()))
 
 	// Stale version: store must start fresh.
 	assert.Nil(t, h.GetIssue("t:id"))
@@ -602,7 +603,7 @@ func TestGetIssuesHTTPEndpoint(t *testing.T) {
 func TestFillFlareSkipsWhenEmpty(t *testing.T) {
 	h := newTestStore(t)
 	fb := newMockFlareBuilder()
-	require.NoError(t, h.fillFlare(context.Background(), fb))
+	require.NoError(t, h.fillFlare(t.Context(), fb))
 	_, written := fb.get("health-platform-issues.json")
 	assert.False(t, written, "fillFlare must not write a file when the store is empty")
 }
@@ -613,7 +614,7 @@ func TestFillFlareWritesWhenNonEmpty(t *testing.T) {
 	flush(t, h)
 
 	fb := newMockFlareBuilder()
-	require.NoError(t, h.fillFlare(context.Background(), fb))
+	require.NoError(t, h.fillFlare(t.Context(), fb))
 
 	data, written := fb.get("health-platform-issues.json")
 	require.True(t, written, "fillFlare must write a file when the store has issues")
@@ -923,7 +924,7 @@ func TestBurstOfReportsIsPersistedOnce(t *testing.T) {
 	h := newUnstartedTestStore(t)
 	h.persistInterval = time.Hour
 	mem := h.persistence.(*memPersistence)
-	require.NoError(t, h.start(context.Background()))
+	require.NoError(t, h.start(t.Context()))
 
 	for i := range 100 {
 		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("t:%d", i%10), IssueName: "t"}))
@@ -934,7 +935,7 @@ func TestBurstOfReportsIsPersistedOnce(t *testing.T) {
 	_, saves := mem.saved()
 	assert.Zero(t, saves, "nothing is written before the persist interval elapses")
 
-	require.NoError(t, h.stop(context.Background()))
+	require.NoError(t, h.stop(t.Context()))
 	state, saves := mem.saved()
 	assert.Equal(t, 1, saves, "stop saves pending changes once")
 	require.NotNil(t, state)
@@ -954,7 +955,7 @@ func TestStopTimeoutKeepsFinalSaveAfterDrain(t *testing.T) {
 		go h.runPersister()
 		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:0", IssueName: "t"}))
 
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		require.ErrorIs(t, h.stop(ctx), context.Canceled)
 		synctest.Wait()
@@ -2215,7 +2216,7 @@ func TestReportsRacingStopAreAllAppliedAndSaved(t *testing.T) {
 		h := newUnstartedTestStore(t)
 		h.persistInterval = time.Hour // only the final save on stop
 		mem := h.persistence.(*memPersistence)
-		require.NoError(t, h.start(context.Background()))
+		require.NoError(t, h.start(t.Context()))
 
 		var (
 			mu         sync.Mutex
@@ -2248,7 +2249,7 @@ func TestReportsRacingStopAreAllAppliedAndSaved(t *testing.T) {
 			})
 		}
 		require.Eventually(t, func() bool { return flowing.Load() >= 50 }, 5*time.Second, time.Millisecond)
-		require.NoError(t, h.stop(context.Background()))
+		require.NoError(t, h.stop(t.Context()))
 		close(stopped)
 		wg.Wait()
 
@@ -2268,8 +2269,8 @@ func TestReportsRacingStopAreAllAppliedAndSaved(t *testing.T) {
 // mutations are rejected without blocking and counted as dropped.
 func TestMutationsAfterStopAreDroppedAndCounted(t *testing.T) {
 	h := newUnstartedTestStore(t)
-	require.NoError(t, h.start(context.Background()))
-	require.NoError(t, h.stop(context.Background()))
+	require.NoError(t, h.start(t.Context()))
+	require.NoError(t, h.stop(t.Context()))
 
 	require.ErrorIs(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t"}), storedef.ErrQueueFull)
 	require.ErrorIs(t, h.ResolveIssue("t:1"), storedef.ErrQueueFull)
@@ -2308,7 +2309,7 @@ func TestReadsRaceWithWorkerAndPersister(t *testing.T) {
 				h.GetIssue(fmt.Sprintf("t:0:%d", i%10))
 				h.GetActiveIssueIDsByIssueName("t")
 				h.getIssuesHandler(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/health-platform/issues", nil))
-				assert.NoError(t, h.fillFlare(context.Background(), newMockFlareBuilder()))
+				assert.NoError(t, h.fillFlare(t.Context(), newMockFlareBuilder()))
 			}
 		})
 	}
@@ -2326,12 +2327,12 @@ func TestChangeAppliedDuringSaveIsSavedNextTick(t *testing.T) {
 		release := func() { releaseOnce.Do(func() { close(persistence.release) }) }
 		h := newUnstartedTestStore(t)
 		h.persistence = persistence
-		require.NoError(t, h.start(context.Background()))
+		require.NoError(t, h.start(t.Context()))
 		// On any failure, unblock the persister and stop the store so the
 		// bubble exits with the real assertion message.
 		defer func() {
 			release()
-			_ = h.stop(context.Background())
+			_ = h.stop(t.Context())
 		}()
 
 		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:before", IssueName: "t"}))
@@ -2431,9 +2432,9 @@ func TestStalledDropLogDoesNotHoldUpStop(t *testing.T) {
 		t.Fatal("the dropped report was not logged")
 	}
 
-	require.NoError(t, h.start(context.Background()))
+	require.NoError(t, h.start(t.Context()))
 	stopped := make(chan error, 1)
-	go func() { stopped <- h.stop(context.Background()) }()
+	go func() { stopped <- h.stop(t.Context()) }()
 	var stopErr error
 	select {
 	case stopErr = <-stopped:

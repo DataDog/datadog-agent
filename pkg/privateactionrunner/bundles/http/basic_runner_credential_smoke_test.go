@@ -6,7 +6,6 @@
 package com_datadoghq_http
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -127,7 +126,7 @@ private_action_runner:
 				Inputs:         map[string]interface{}{"verb": "GET", "url": server.URL + "/basic-auth"},
 				ConnectionInfo: conn,
 			}
-			credentials, err := credentialResolver.ResolveCredentials(context.Background(), task)
+			credentials, err := credentialResolver.ResolveCredentials(t.Context(), task)
 			if test.wantError != "" {
 				require.ErrorContains(t, err, test.wantError)
 				require.Nil(t, credentials)
@@ -138,7 +137,7 @@ private_action_runner:
 			require.Equal(t, privateconnection.BasicAuthType, credentials.Type)
 			handler := NewHttpRequestAction(config.New(parconfigmock.New(map[string]any{"private_action_runner.http_timeout_seconds": 5,
 				"private_action_runner.http_allowlist": []string{target.Hostname()}})))
-			output, err := handler.Run(context.Background(), task, credentials)
+			output, err := handler.Run(t.Context(), task, credentials)
 			require.NoError(t, err)
 			response, ok := output.(*RequestOutputs)
 			require.True(t, ok)

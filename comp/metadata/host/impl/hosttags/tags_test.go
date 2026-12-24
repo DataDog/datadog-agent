@@ -40,10 +40,9 @@ func setupTest(t *testing.T) (model.Config, context.Context) {
 	})
 
 	mockConfig := configmock.New(t)
-	mockConfig.SetInTest("autoconfig_from_environment", false)
 	// avoid querying the cloud providers metadata endpoints
 	setupCloudProvider(t, "")
-	return mockConfig, context.Background()
+	return mockConfig, t.Context()
 }
 
 // setupCloudProvider mocks cloudproviders.DetectCloudProvider so that it returns the given cloud provider name,

@@ -8,7 +8,7 @@ package statusimpl
 import (
 	"sync"
 
-	"github.com/DataDog/datadog-agent/comp/snmptraps/status/def"
+	status "github.com/DataDog/datadog-agent/comp/snmptraps/status/def"
 )
 
 // NewMock returns a Component that uses plain internal values instead of expvars

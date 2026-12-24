@@ -43,7 +43,7 @@ func TestStartTimeSetByRun(t *testing.T) {
 	t.Cleanup(func() { r.Close() })
 
 	before := time.Now()
-	err = r.Run(context.Background(), parseScript(t, "true"))
+	err = r.Run(t.Context(), parseScript(t, "true"))
 	after := time.Now()
 	require.NoError(t, err)
 
@@ -85,7 +85,7 @@ func TestStartTimePropagatedToSubshell(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { r.Close() })
 
-	err = r.Run(context.Background(), parseScript(t, "true"))
+	err = r.Run(t.Context(), parseScript(t, "true"))
 	require.NoError(t, err)
 	require.False(t, r.startTime.IsZero())
 
@@ -102,7 +102,7 @@ func TestStartTimeResetToZeroByReset(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { r.Close() })
 
-	err = r.Run(context.Background(), parseScript(t, "true"))
+	err = r.Run(t.Context(), parseScript(t, "true"))
 	require.NoError(t, err)
 	require.False(t, r.startTime.IsZero(), "startTime should be set after Run")
 

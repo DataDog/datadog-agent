@@ -7,11 +7,12 @@ package schema
 
 import (
 	"encoding/json"
-	"github.com/DataDog/datadog-agent/pkg/networkdevice/profile/profiledefinition"
-	"github.com/invopop/jsonschema"
 	"maps"
 	"reflect"
 	"strings"
+
+	"github.com/DataDog/datadog-agent/pkg/networkdevice/profile/profiledefinition"
+	"github.com/invopop/jsonschema"
 )
 
 // GenerateJSONSchema generate jsonschema from profiledefinition.DeviceProfileRcConfig
