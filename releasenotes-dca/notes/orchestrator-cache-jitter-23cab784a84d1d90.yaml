@@ -1,0 +1,15 @@
+# Each section from every release note are combined when the
+# CHANGELOG-DCA.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+enhancements:
+  - |
+    The orchestrator check now spreads out the resending of unchanged Kubernetes
+    resources, instead of resending most of them at once about every 3 minutes.
+    This reduces periodic network spikes on large clusters. The time
+    after which an unchanged resource becomes due for resending is now between
+    3 minutes and 3 minutes 30 seconds, instead of 3 minutes.
