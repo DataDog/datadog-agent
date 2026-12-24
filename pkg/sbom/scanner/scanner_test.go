@@ -831,9 +831,8 @@ func (r countingReport) ToCycloneDX() *cyclonedx_v1_4.Bom {
 	return &cyclonedx_v1_4.Bom{}
 }
 
-// TestScanLeavesReportUnbuilt checks that the scanner leaves building the
-// BOM of a report to the sbom check: the Windows host report computes its ID
-// as it builds its BOM.
+// TestScanLeavesReportUnbuilt checks that the scanner leaves building the BOM
+// of a Windows host report to the sbom check, which skips it for a heartbeat.
 func TestScanLeavesReportUnbuilt(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var calls atomic.Int32

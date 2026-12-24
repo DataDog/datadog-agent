@@ -24,8 +24,8 @@ code.cloudfoundry.org/cfhttp/v2 v2.99.0 h1:A2NuxCLW2MuT8Hsiiky3KE6PDvQZ8rkzPimcI
 code.cloudfoundry.org/cfhttp/v2 v2.99.0/go.mod h1:xJ7XlnKyNnyR0+PGrIKARe0uBTqQK7T4BHMjVHnnb2k=
 code.cloudfoundry.org/garden v0.15.0 h1:dtD8tMsN8/7y6nVpdblhdAdzyrmtxNfjQR0JgIihYU0=
 code.cloudfoundry.org/garden v0.15.0/go.mod h1:bUtWtrLlzwmswORMsQHE9Mc9PTKvz4Br1xe6/uv7ZYQ=
-code.cloudfoundry.org/lager/v3 v3.98.0 h1:hV1wJX0qwiEybeqjzH12Crht7aj3A7EEDn5sOvVZRfk=
-code.cloudfoundry.org/lager/v3 v3.98.0/go.mod h1:eymhxd4Q7nYWzJGC50Ues8+GZP24wNbrQKucKjSpYdk=
+code.cloudfoundry.org/lager/v3 v3.99.0 h1:8Tmr5dQ89jonkxwdEE7Oqa7pMM0zmqqzr2fcFH8Jmyw=
+code.cloudfoundry.org/lager/v3 v3.99.0/go.mod h1:cg75ddc2Zkm33aMfFwfvzU90PUiSYZdnor1pNswkME4=
 code.cloudfoundry.org/tlsconfig v0.69.0 h1:bvlvdU2BKiSEcgeiv0Csomzmq7Gn8vGU4yeNXy5FN2M=
 code.cloudfoundry.org/tlsconfig v0.69.0/go.mod h1:gKv5uSKC6EUgBllA7qDmXPYRz8sJaV3BWpCMsg24R8I=
 cyphar.com/go-pathrs v0.2.5 h1:SnX9FBvnoyn3lUs1dkMgZ52bAETpirNu3FTRh5HlRik=
@@ -99,8 +99,8 @@ github.com/DataDog/dd-policy-engine/go v0.0.0-20260730181922-c5e419a4ec7d h1:W6b
 github.com/DataDog/dd-policy-engine/go v0.0.0-20260730181922-c5e419a4ec7d/go.mod h1:PaK5t+qpa/zU7wdM4SDjRhSlBNb6crYrXsEz2aHRqIY=
 github.com/DataDog/dd-trace-go/v2 v2.12.0 h1:YOxX+szin45JumOECU6kUNdCPHJFtNvl9CYUgAJf53k=
 github.com/DataDog/dd-trace-go/v2 v2.12.0/go.mod h1:rOLOFJ8rlhVsJv7f53jlotY/56xvb0OBLahN+dAOdjA=
-github.com/DataDog/ddtrivy v0.0.0-20261211174643-a5c2962187c2 h1:EwBitwXxeQ58zTvBVWBbZmcisc5WHagBzFIj3yJKay0=
-github.com/DataDog/ddtrivy v0.0.0-20261211174643-a5c2962187c2/go.mod h1:BXTq70WRW3TgRM/BG06bL8hnq/vhvz21VsJEok61WSE=
+github.com/DataDog/ddtrivy v0.0.0-20261222141021-e39f77f95ca7 h1:NOE/xbnVN0qC5xHjJcc8BLRi0+7WxK3cKJpAKTRYOyY=
+github.com/DataDog/ddtrivy v0.0.0-20261222141021-e39f77f95ca7/go.mod h1:JszCF5wKfHbFGxAYbMrkAhoDS/Fqh+ayjJ/+JSlrXcs=
 github.com/DataDog/ebpf-manager v0.9.0 h1:Tlp1t8/DsIjX2X0czdsryy/TJ5+SlgcsvTb8CPtvAn0=
 github.com/DataDog/ebpf-manager v0.9.0/go.mod h1:9+d6WNMnfLWwumCkFfDP4ahOtOYE1O23nbM9JFh2/34=
 github.com/DataDog/fastjq v0.0.0-20260506145947-c3336f252fa2 h1:a9xjjGg5UQzUd+yliPDF9e4wQA9qq9PKT+DRDUaonOM=
@@ -139,8 +139,8 @@ github.com/DataDog/opentelemetry-ebpf-profiler v0.0.0-20261125130437-6aac10b0c86
 github.com/DataDog/opentelemetry-ebpf-profiler v0.0.0-20261125130437-6aac10b0c867/go.mod h1:Wi0XdJCdQE/Hs04PqpHFAuzICXohDe8s0XvQpr+7Zbk=
 github.com/DataDog/sketches-go v1.4.8 h1:pFk9BNn+Rzv8IMIoPUttoOpOr3bJOqU3P6EP5wK+Lv8=
 github.com/DataDog/sketches-go v1.4.8/go.mod h1:a/wjRUqzqtGS8qRHRPDCs4EAQfmvPDZGDlMIF5mxXOE=
-github.com/DataDog/trivy v0.76.3-0.20261216143248-9d6661fd0f4d h1:eeWhnmFUCRdIcNbdE31MxN1hlot08oTK9F11VcaGTEA=
-github.com/DataDog/trivy v0.76.3-0.20261216143248-9d6661fd0f4d/go.mod h1:9DRpdcH89Fa84GVKozqkDcDDb615wbjg27S4mxtiEis=
+github.com/DataDog/trivy v0.76.3-0.20261222051510-2df6e6bf7caf h1:xdrQLgXjvtJ2GkByfq3b7NxuAaYsdQzsKvtn+m4wiHo=
+github.com/DataDog/trivy v0.76.3-0.20261222051510-2df6e6bf7caf/go.mod h1:9DRpdcH89Fa84GVKozqkDcDDb615wbjg27S4mxtiEis=
 github.com/DataDog/vault/api/auth/aws v0.0.0-20250716193101-44fb30472101 h1:aatle7zFb175XJ6iJvyr9a7Ipr1Dvpw4oy4MqL9v4GA=
 github.com/DataDog/vault/api/auth/aws v0.0.0-20250716193101-44fb30472101/go.mod h1:GRki58GuFuDh0GFVg280DZt3oCYxZG02ldDPtQ5FBoo=
 github.com/DataDog/watermarkpodautoscaler/apis v0.0.0-20260917081843-fe016948e308 h1:b3VjehTlxexLv/O6rJcqlzlbYO3AmPGwBBPayUrWPeg=
@@ -907,8 +907,8 @@ github.com/kisielk/gotool v1.0.0/go.mod h1:XhKaO+MFFWcvkIS/tQcRk01m1F5IRFswLeQ+o
 github.com/kisielk/sqlstruct v0.0.0-20201105191214-5f3e10d3ab46/go.mod h1:yyMNCyc/Ib3bDTKd379tNMpB/7/H5TjM2Y9QJ5THLbE=
 github.com/kjk/lzma v0.0.0-20161016003348-3fd93898850d h1:RnWZeH8N8KXfbwMTex/KKMYMj0FJRCF6tQubUuQ02GM=
 github.com/kjk/lzma v0.0.0-20161016003348-3fd93898850d/go.mod h1:phT/jsRPBAEqjAibu1BurrabCBNTYiVI+zbmyCZJY6Q=
-github.com/klauspost/compress v1.20.5 h1:rJj5VjH4xQxbnLphg6eqUcDxRFCw1jpMdDY9qXlrwSs=
-github.com/klauspost/compress v1.20.5/go.mod h1:LUdAzn7YLVvxLpc7y3V1m40wESHTgc1422pwwBSKYuI=
+github.com/klauspost/compress v1.21.0 h1:sGk6j2IOVftytfzKQhHFlCqk29knNsn5S4tp4k0vNGw=
+github.com/klauspost/compress v1.21.0/go.mod h1:LUdAzn7YLVvxLpc7y3V1m40wESHTgc1422pwwBSKYuI=
 github.com/klauspost/cpuid/v2 v2.4.2 h1:xRw7IZEsAgVCp6trS/DgWbTAqpixhmywgVgBjYGg1bQ=
 github.com/klauspost/cpuid/v2 v2.4.2/go.mod h1:19jmZ9mjzoF//ddRSUsv0zfBTJWh3QJh9FNxZTMrGxU=
 github.com/klauspost/pgzip v1.2.6 h1:8RXeL5crjEUFnR2/Sn6GJNWtSQ3Dk8pq4CL3jvdDyjU=

@@ -64,7 +64,7 @@ func TestBOCPDDetector_ActivationSurvivesRetention(t *testing.T) {
 
 	storage.Add("ns", "test.metric", 3, 3, nil)
 	d.Detect(storage, 3, observer.DetectionFilter{})
-	key := bocpdStateKey{ref: 0, agg: observer.AggregateAverage}
+	key := observer.SeriesRef(0)
 	state := d.series[key]
 	require.NotNil(t, state, "series must activate at the warmup threshold")
 	require.True(t, state.initialized, "activation must replay retained warmup points")
@@ -103,7 +103,7 @@ func TestBOCPDDetector_DetectsStepChange(t *testing.T) {
 
 	require.NotEmpty(t, result.Anomalies, "should detect step change")
 	title, description := observer.FormatAnomaly(result.Anomalies[0])
-	assert.Equal(t, "BOCPD changepoint detected: test.metric:avg", title)
+	assert.Equal(t, "BOCPD changepoint detected: test.metric", title)
 	assert.Contains(t, description, "exceeded threshold")
 	assert.GreaterOrEqual(t, result.Anomalies[0].Timestamp, int64(21))
 }
@@ -238,7 +238,7 @@ func TestBOCPDDetector_DetectsDownwardStepChange(t *testing.T) {
 
 	require.NotEmpty(t, result.Anomalies, "should detect downward step change")
 	title, description := observer.FormatAnomaly(result.Anomalies[0])
-	assert.Equal(t, "BOCPD changepoint detected: test.metric:avg", title)
+	assert.Equal(t, "BOCPD changepoint detected: test.metric", title)
 	assert.Contains(t, description, "exceeded threshold")
 }
 
@@ -286,7 +286,7 @@ func TestBOCPDDetector_SustainedIncidentEmitsOnce(t *testing.T) {
 	// Should emit at most one anomaly per series/agg despite sustained shift.
 	anomalyCount := 0
 	for _, a := range result.Anomalies {
-		if a.Source.String() == "test.metric:avg" {
+		if a.Source.String() == "test.metric" {
 			anomalyCount++
 		}
 	}
@@ -349,14 +349,14 @@ func TestBOCPDDetector_RecoveryAndReAlert(t *testing.T) {
 	addN(10, 300)
 	r4 := d.Detect(storage, ts, observer.DetectionFilter{})
 
-	// Count total anomalies for m:avg across r3 and r4.
-	avgAnomalies := 0
+	// Count total anomalies for m across r3 and r4.
+	mAnomalies := 0
 	for _, a := range append(r3.Anomalies, r4.Anomalies...) {
-		if a.Source.String() == "m:avg" {
-			avgAnomalies++
+		if a.Source.String() == "m" {
+			mAnomalies++
 		}
 	}
-	assert.GreaterOrEqual(t, avgAnomalies, 1, "should detect second incident after recovery")
+	assert.GreaterOrEqual(t, mAnomalies, 1, "should detect second incident after recovery")
 }
 
 func TestBOCPDDetector_Reset(t *testing.T) {
@@ -430,7 +430,7 @@ func TestFindingH3_CPProbUsesOnlyPriorPredictiveNotSumOverRunLengths(t *testing.
 	for i := warmup; i < warmup+150; i++ {
 		storage.Add("ns", "metric", 12.0, int64(i+1), nil)
 	}
-	d.Detect(storage, int64(warmup+150), observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	d.Detect(storage, int64(warmup+150), observer.DetectionFilter{})
 
 	var state *bocpdSeriesState
 	for _, s := range d.series {
@@ -515,14 +515,14 @@ func TestFindingM6_BOCPDSkipsSameBucketValueMerges(t *testing.T) {
 
 	// Add first value at timestamp 5 (this completes warmup)
 	storage.Add("ns", "metric", 100.0, 5, nil)
-	d.Detect(storage, 5, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	d.Detect(storage, 5, observer.DetectionFilter{})
 
 	// Add a second value at timestamp 5 -- storage merges into the same bucket.
 	// Average of {100, 200} = 150.
 	storage.Add("ns", "metric", 200.0, 5, nil)
 
 	// Verify storage actually merged: average should be 150, not 100.
-	series := storage.GetSeriesRange(observer.SeriesRef(0), 4, 5, observer.AggregateAverage)
+	series := storage.GetSeriesRange(observer.SeriesRef(0), 4, 5)
 	require.NotNil(t, series)
 	require.Len(t, series.Points, 1)
 	assert.Equal(t, 150.0, series.Points[0].Value,
@@ -546,7 +546,7 @@ func TestFindingM6_BOCPDSkipsSameBucketValueMerges(t *testing.T) {
 	require.NotNil(t, stateBefore)
 	genBefore := stateBefore.lastWriteGen
 
-	d.Detect(storage, 5, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	d.Detect(storage, 5, observer.DetectionFilter{})
 
 	var stateAfter *bocpdSeriesState
 	for _, s := range d.series {
@@ -581,7 +581,7 @@ func TestFindingM7_WarmupPointsOneCausesNaN(t *testing.T) {
 		storage.Add("ns", "metric", 100.0+float64(i), int64(i+1), nil)
 	}
 
-	result := d.Detect(storage, 10, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	result := d.Detect(storage, 10, observer.DetectionFilter{})
 
 	// Check that no anomaly has NaN in its debug info.
 	for _, a := range result.Anomalies {
@@ -624,7 +624,7 @@ func TestBOCPDDebugInfoRetainsTriggerEvidence(t *testing.T) {
 	point := observer.Point{Timestamp: 42, Value: 16}
 	series := &observer.Series{Namespace: "ns", Name: "metric"}
 
-	shortRun := b.makeAnomaly(state, point, series, observer.AggregateAverage, 0.2, 0.7)
+	shortRun := b.makeAnomaly(state, point, series, 0.2, 0.7)
 	require.NotNil(t, shortRun)
 	require.NotNil(t, shortRun.DebugInfo)
 	assert.Equal(t, observer.BOCPDTriggerShortRunMass, shortRun.DebugInfo.BOCPDTrigger)
@@ -634,7 +634,7 @@ func TestBOCPDDebugInfoRetainsTriggerEvidence(t *testing.T) {
 	_, shortRunDescription := observer.FormatAnomaly(*shortRun)
 	assert.Contains(t, shortRunDescription, "short-run posterior mass")
 
-	changePoint := b.makeAnomaly(state, point, series, observer.AggregateAverage, b.config.CPThreshold, 0.7)
+	changePoint := b.makeAnomaly(state, point, series, b.config.CPThreshold, 0.7)
 	require.NotNil(t, changePoint)
 	require.NotNil(t, changePoint.DebugInfo)
 	assert.Equal(t, observer.BOCPDTriggerChangePointProbability, changePoint.DebugInfo.BOCPDTrigger)

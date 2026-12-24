@@ -12,12 +12,6 @@ import (
 	observer "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
 )
 
-// scanwelchStateKey identifies per-series state by ref and aggregation.
-type scanwelchStateKey struct {
-	ref observer.SeriesRef
-	agg observer.Aggregate
-}
-
 // scanwelchSeriesState holds per-series streaming state for the ScanWelch detector.
 // Same pattern as scanmwSeriesState and BOCPD (metrics_detector_bocpd.go).
 type scanwelchSeriesState struct {
@@ -57,10 +51,10 @@ type ScanWelchDetector struct {
 	ready  bool
 	config ScanWelchConfig
 
-	// per-series state keyed by ref+agg
-	series map[scanwelchStateKey]*scanwelchSeriesState
+	// per-series state keyed by ref
+	series map[observer.SeriesRef]*scanwelchSeriesState
 	// scanBuf is shared by this single-writer detector instead of being retained
-	// once per live series and aggregation.
+	// once per live series.
 	scanBuf   []observer.Point
 	workspace stableDetectorWorkspace
 
@@ -121,7 +115,7 @@ func NewScanWelchDetector(cfg ScanWelchConfig) *ScanWelchDetector {
 	}
 	return &ScanWelchDetector{
 		config: cfg,
-		series: make(map[scanwelchStateKey]*scanwelchSeriesState),
+		series: make(map[observer.SeriesRef]*scanwelchSeriesState),
 	}
 }
 
@@ -139,7 +133,7 @@ func (d *ScanWelchDetector) DetectorPointWindow() observer.DetectorPointWindow {
 
 // Reset clears all per-series state for replay/reanalysis.
 func (d *ScanWelchDetector) Reset() {
-	d.series = make(map[scanwelchStateKey]*scanwelchSeriesState)
+	d.series = make(map[observer.SeriesRef]*scanwelchSeriesState)
 	d.selection = detectorSeriesSelection{}
 	d.ready = false
 }
@@ -150,9 +144,7 @@ func (d *ScanWelchDetector) RemoveSeries(refs []observer.SeriesRef) {
 		return
 	}
 	for _, ref := range refs {
-		for _, agg := range [...]observer.Aggregate{observer.AggregateAverage, observer.AggregateSum, observer.AggregateCount} {
-			delete(d.series, scanwelchStateKey{ref: ref, agg: agg})
-		}
+		delete(d.series, ref)
 	}
 	d.selection = detectorSeriesSelection{}
 }
@@ -160,74 +152,67 @@ func (d *ScanWelchDetector) RemoveSeries(refs []observer.SeriesRef) {
 // Detect implements Detector. Same iteration pattern as ScanMW and BOCPD —
 // consider dedup if more scan-based detectors are added.
 func (d *ScanWelchDetector) Detect(storage observer.StorageReader, dataTime int64, filter observer.DetectionFilter) observer.DetectionResult {
-	aggregations, numAggregations := detectorAggregationCandidates(filter)
 	d.selection.refresh(storage, filter)
 
 	// Bulk-fetch visible point counts for series activation.
-	bulkStatus := bulkSeriesStatus(storage, d.selection.refs, dataTime)
+	bulkStatus := d.selection.bulkStatus(storage, dataTime)
 
 	var allAnomalies []observer.Anomaly
 
 	for i, ref := range d.selection.refs {
 		status := bulkStatus[i]
 
-		for _, agg := range aggregations[:numAggregations] {
-			if !d.selection.allows(i, agg) {
-				continue
-			}
-			sk := scanwelchStateKey{ref: ref, agg: agg}
+		state, exists := d.series[ref]
+		if !exists && status.pointCount < d.config.MinPoints {
+			continue
+		}
+		activated := !exists
+		if !exists {
+			state = &scanwelchSeriesState{}
+			d.series[ref] = state
+		}
 
-			state, exists := d.series[sk]
-			if !exists && status.pointCount < d.config.MinPoints {
-				continue
-			}
-			activated := !exists
-			if !exists {
-				state = &scanwelchSeriesState{}
-				d.series[sk] = state
-			}
+		// Count newly visible completed buckets, not storage writes. Preloaded
+		// replay has already written future points; streaming writes them as
+		// time advances. Retained point counts also stop growing on eviction.
+		storage.ForEachPoint(ref, state.lastObservedTime, dataTime, func(_ *observer.Series, p observer.Point) {
+			state.observedPoints++
+			state.lastObservedTime = p.Timestamp
+		})
+		if !activated && state.observedPoints < state.lastProcessedCount+d.config.MinSegment {
+			continue
+		}
 
-			// Count newly visible completed buckets, not storage writes. Preloaded
-			// replay has already written future points; streaming writes them as
-			// time advances. Retained point counts also stop growing on eviction.
-			storage.ForEachPoint(ref, state.lastObservedTime, dataTime, agg, func(_ *observer.Series, p observer.Point) {
-				state.observedPoints++
-				state.lastObservedTime = p.Timestamp
-			})
-			if !activated && state.observedPoints < state.lastProcessedCount+d.config.MinSegment {
-				continue
-			}
-
-			var seriesMeta *observer.Series
-			seriesMeta, d.scanBuf = collectLastPoints(storage, ref, dataTime, d.config.MaxPoints, agg, d.scanBuf)
-			if state.segmentStartTime > 0 {
-				kept := d.scanBuf[:0]
-				for _, p := range d.scanBuf {
-					if p.Timestamp > state.segmentStartTime {
-						kept = append(kept, p)
-					}
+		var seriesMeta *observer.Series
+		seriesMeta, d.scanBuf = collectLastPoints(storage, ref, dataTime, d.config.MaxPoints, d.scanBuf)
+		if state.segmentStartTime > 0 {
+			kept := d.scanBuf[:0]
+			for _, p := range d.scanBuf {
+				if p.Timestamp > state.segmentStartTime {
+					kept = append(kept, p)
 				}
-				d.scanBuf = kept
 			}
+			d.scanBuf = kept
+		}
 
-			if seriesMeta == nil || len(d.scanBuf) < d.config.MinPoints {
-				state.lastProcessedCount = state.observedPoints
-				continue
-			}
-			d.ready = true
+		if seriesMeta == nil || len(d.scanBuf) < d.config.MinPoints {
+			state.lastProcessedCount = state.observedPoints
+			continue
+		}
+		d.ready = true
 
-			anomaly, changeIdx, found := d.scanWelch(d.scanBuf, seriesMeta, agg)
-			if found {
-				anomaly.SourceRef = &observer.QueryHandle{Ref: ref, Aggregate: agg}
-				allAnomalies = append(allAnomalies, anomaly)
-				state.segmentStartTime = d.scanBuf[changeIdx].Timestamp - 1
-			}
+		anomaly, changeIdx, found := d.scanWelch(d.scanBuf, seriesMeta)
+		if found {
+			seriesRef := ref
+			anomaly.SourceRef = &seriesRef
+			allAnomalies = append(allAnomalies, anomaly)
+			state.segmentStartTime = d.scanBuf[changeIdx].Timestamp - 1
+		}
 
-			if activated {
-				state.lastProcessedCount = 1 + ((state.observedPoints-1)/d.config.MinSegment)*d.config.MinSegment
-			} else {
-				state.lastProcessedCount = state.observedPoints
-			}
+		if activated {
+			state.lastProcessedCount = 1 + ((state.observedPoints-1)/d.config.MinSegment)*d.config.MinSegment
+		} else {
+			state.lastProcessedCount = state.observedPoints
 		}
 	}
 
@@ -236,7 +221,7 @@ func (d *ScanWelchDetector) Detect(storage observer.StorageReader, dataTime int6
 
 // scanWelch runs the hybrid Welch/MW scan on points within the current segment.
 // Returns (anomaly, changeIndex, found).
-func (d *ScanWelchDetector) scanWelch(points []observer.Point, series *observer.Series, agg observer.Aggregate) (observer.Anomaly, int, bool) {
+func (d *ScanWelchDetector) scanWelch(points []observer.Point, series *observer.Series) (observer.Anomaly, int, bool) {
 	n := len(points)
 	minSeg := d.config.MinSegment
 	// A valid split requires MinSegment points on each side. MinPoints is
@@ -386,7 +371,7 @@ func (d *ScanWelchDetector) scanWelch(points []observer.Point, series *observer.
 
 	anomaly := observer.Anomaly{
 		Type:                observer.AnomalyTypeMetric,
-		Source:              observer.SeriesDescriptor{Namespace: series.Namespace, Name: series.Name, Host: series.Host, Tags: series.Tags, Aggregate: agg},
+		Source:              observer.SeriesDescriptor{Namespace: series.Namespace, Name: series.Name, Host: series.Host, Tags: series.Tags},
 		DetectorName:        d.Name(),
 		Timestamp:           changePtTime,
 		Score:               &score,

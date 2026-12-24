@@ -34,7 +34,8 @@ func TestStopRemovesTrivyTempDir(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
 	t.Setenv("TMP", tmp) // read by os.TempDir on Windows
-	dir := xos.TempDir()
+	dir, err := xos.TempDir()
+	require.NoError(t, err)
 	if filepath.Dir(dir) != tmp {
 		t.Skip("Trivy made its temporary directory, once per process, before this test")
 	}

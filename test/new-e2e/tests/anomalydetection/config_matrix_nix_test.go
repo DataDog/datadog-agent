@@ -42,6 +42,9 @@ func TestObserverConfigMatrixMetricsOffLogsOff(t *testing.T) {
 	// language=yaml
 	agentConfig := `
 log_level: debug
+# The observer reads the core Agent's DogStatsD, which ADP replaces by default.
+data_plane:
+  enabled: false
 anomaly_detection:
   anomaly_scorer:
     dry_run:
@@ -86,6 +89,9 @@ func TestObserverConfigMatrixMetricsOnLogsOff(t *testing.T) {
 	// language=yaml
 	agentConfig := `
 log_level: debug
+# The observer reads the core Agent's DogStatsD, which ADP replaces by default.
+data_plane:
+  enabled: false
 anomaly_detection:
   anomaly_scorer:
     dry_run:
@@ -128,6 +134,9 @@ func TestObserverConfigMatrixMetricsOffLogsOn(t *testing.T) {
 	// language=yaml
 	agentConfig := `
 log_level: debug
+# The observer reads the core Agent's DogStatsD, which ADP replaces by default.
+data_plane:
+  enabled: false
 anomaly_detection:
   anomaly_scorer:
     dry_run:
@@ -170,6 +179,9 @@ func TestObserverConfigMatrixDryRunOnlyDefaultsOn(t *testing.T) {
 	// language=yaml
 	agentConfig := `
 log_level: debug
+# The observer reads the core Agent's DogStatsD, which ADP replaces by default.
+data_plane:
+  enabled: false
 anomaly_detection:
   anomaly_scorer:
     dry_run:

@@ -6,17 +6,19 @@
 package observerimpl
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
 	"testing"
 
-	"github.com/stretchr/testify/require"
-
 	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
+	"github.com/DataDog/datadog-agent/pkg/metrics"
+	"github.com/DataDog/datadog-agent/pkg/tagset"
+	"github.com/stretchr/testify/require"
 )
 
 func TestLogErrorCountSeverity(t *testing.T) {
@@ -30,14 +32,13 @@ func TestLogErrorCountSeverity(t *testing.T) {
 				tags: []string{"service:api", "env:prod", "container_id:123", "source:java", "level:" + status},
 			})
 			if !counted {
-				require.Empty(t, out.Metrics, "non-error logs create no error-count series")
+				require.Empty(t, out.Metrics, "non-error logs emit no nonzero error-count metric")
 				return
 			}
 			require.Len(t, out.Metrics, 1)
 			require.Equal(t, 1.0, out.Metrics[0].Value)
 			require.True(t, out.Metrics[0].Tags.Find(func(tag string) bool { return tag == "service:api" }))
-			require.True(t, out.Metrics[0].Tags.Find(func(tag string) bool { return tag == "env:prod" }))
-			require.Equal(t, 2, out.Metrics[0].Tags.Len())
+			require.Equal(t, 1, out.Metrics[0].Tags.Len())
 		})
 	}
 }
@@ -55,14 +56,18 @@ func newErrorCountTestEngine(detectors ...observerdef.Detector) *engine {
 }
 
 func errorCountTestSeries(e *engine, service string) *observerdef.Series {
-	return e.storage.GetSeries(LogErrorCountExtractorName, logErrorCountMetric,
-		[]string{"observer_source:logs", "service:" + service}, observerdef.AggregateAverage)
+	var tags []string
+	if service != "" {
+		tags = []string{"service:" + service}
+	}
+	return e.storage.GetSeries(LogErrorCountExtractorName, logErrorCountMetric, tags)
 }
 
-func TestLogErrorCountPoolsPatternsBeforeFirstError(t *testing.T) {
+func TestLogErrorCountPoolsPatternsAndRecordsHealthyZerosBeforeFirstError(t *testing.T) {
 	e := newErrorCountTestEngine()
 	// Pattern bucketization remains disabled. Container and pattern changes
-	// must not split the error count; non-error logs contribute nothing.
+	// must not split the error count; non-error logs populate zero-compressed
+	// healthy buckets on the same series before the first error arrives.
 	for _, input := range []struct {
 		sec                        int64
 		status, content, container string
@@ -78,40 +83,90 @@ func TestLogErrorCountPoolsPatternsBeforeFirstError(t *testing.T) {
 	e.Advance(114)
 	series := errorCountTestSeries(e, "api")
 	require.NotNil(t, series)
-	require.Equal(t, []observerdef.Point{{Timestamp: 114, Value: 2}}, series.Points)
+	require.Equal(t, []observerdef.Point{
+		{Timestamp: 104, Value: 0},
+		{Timestamp: 109, Value: 0},
+		{Timestamp: 114, Value: 2},
+	}, series.Points)
 	meta := e.storage.ListSeries(observerdef.WorkloadSeriesFilter())
 	require.Len(t, meta, 1)
 }
 
-func TestLogErrorCountMissingIntervalsAndServiceIsolation(t *testing.T) {
+func TestLogErrorCountZeroCompressedIdleTTLAndServiceIsolation(t *testing.T) {
 	e := newErrorCountTestEngine()
 	e.IngestLog("logs", &logObs{source: "datadog-agent", timestampMs: 101_000, status: "info", tags: []string{"service:api"}})
 	e.IngestLog("logs", &logObs{source: "datadog-agent", timestampMs: 102_000, status: "error", tags: []string{"service:worker"}})
 	e.Advance(104)
-	// Other services or metric activity cannot assert this service is healthy.
+	// Within IdleTTLSeconds (300s), quiet buckets compress to zeros while services stay active.
 	e.Advance(199)
 	e.IngestLog("logs", &logObs{source: "datadog-agent", timestampMs: 201_000, status: "error", tags: []string{"service:api"}})
 	e.Advance(204)
-	require.Equal(t, []observerdef.Point{{Timestamp: 204, Value: 1}}, errorCountTestSeries(e, "api").Points)
-	require.Equal(t, []observerdef.Point{{Timestamp: 104, Value: 1}}, errorCountTestSeries(e, "worker").Points)
+
+	apiPoints := errorCountTestSeries(e, "api").Points
+	workerPoints := errorCountTestSeries(e, "worker").Points
+	require.Len(t, apiPoints, 21) // 104..204 inclusive every 5s
+	require.Equal(t, observerdef.Point{Timestamp: 104, Value: 0}, apiPoints[0])
+	require.Equal(t, observerdef.Point{Timestamp: 199, Value: 0}, apiPoints[len(apiPoints)-2])
+	require.Equal(t, observerdef.Point{Timestamp: 204, Value: 1}, apiPoints[len(apiPoints)-1])
+
+	require.Len(t, workerPoints, 21)
+	require.Equal(t, observerdef.Point{Timestamp: 104, Value: 1}, workerPoints[0])
+	require.Equal(t, observerdef.Point{Timestamp: 204, Value: 0}, workerPoints[len(workerPoints)-1])
+
+	// Once a service stays quiet past IdleTTLSeconds (300s), it stops emitting zeros.
+	// worker's last event was at 102s, so 102+300=402s makes 399s the final completed bucket.
+	e.Advance(700)
+	workerAfterIdle := errorCountTestSeries(e, "worker").Points
+	require.Equal(t, int64(399), workerAfterIdle[len(workerAfterIdle)-1].Timestamp)
+
 	// Completed history must never be rewritten by late errors.
 	e.IngestLog("logs", &logObs{source: "datadog-agent", timestampMs: 102_000, status: "error", tags: []string{"service:api"}})
 	require.Equal(t, int64(1), e.latePoints.Load())
-	require.Empty(t, e.errorCounts.series)
 }
 
-func TestLogErrorCountDoesNotInheritPatternIdleZeros(t *testing.T) {
-	e := mustNewEngine(engineConfig{
-		storage:         newTimeSeriesStorageWith(StorageConfig{}),
-		extractors:      []observerdef.LogMetricsExtractor{&LogErrorCountExtractor{}, &fixedLogCountExtractor{}},
-		logCountBuckets: LogCountBucketConfig{Enabled: true, BucketSeconds: 10, IdleTTLSeconds: 60},
+func TestLogErrorCountMetricHeartbeatSharesSeriesWithLogErrors(t *testing.T) {
+	e := newErrorCountTestEngine()
+	checkoutTags := tagset.CompositeTagsFromSlice([]string{"service:checkout", "env:prod", "pod_name:checkout-abc"})
+	// Emit only application metrics for 20 five-second buckets (no logs at all).
+	for sec := int64(100); sec < 200; sec += 5 {
+		e.IngestMetric("dogstatsd", &metricObs{
+			name:       "http.requests",
+			host:       "node-1",
+			value:      42,
+			timestamp:  sec,
+			tags:       checkoutTags,
+			metricType: metrics.GaugeType,
+		})
+		// Untagged host metrics must not create an empty-service error-count series.
+		e.IngestMetric("system", &metricObs{
+			name:       "system.cpu.user",
+			host:       "node-1",
+			value:      15,
+			timestamp:  sec,
+			tags:       tagset.CompositeTagsFromSlice([]string{"env:prod"}),
+			metricType: metrics.GaugeType,
+		})
+		e.Advance(sec + 4)
+	}
+	// Now an error log arrives for the same (host, service) scope without an env: tag.
+	e.IngestLog("logs", &logObs{
+		source:      "containerd",
+		hostname:    "node-1",
+		timestampMs: 201_000,
+		status:      "error",
+		content:     `{"level":"error","msg":"db timeout"}`,
+		tags:        []string{"service:checkout", "container_id:xyz"},
 	})
-	e.IngestLog("logs", &logObs{source: "datadog-agent", timestampMs: 101_000, status: "error", tags: []string{"service:api"}})
-	e.Advance(170)
-	require.Equal(t, []observerdef.Point{{Timestamp: 104, Value: 1}}, errorCountTestSeries(e, "api").Points)
-	patterns := e.storage.GetSeries("fixed_log_count", "log.fixed.count",
-		[]string{"observer_source:logs", "service:api"}, observerdef.AggregateAverage)
-	require.Greater(t, len(patterns.Points), 1, "existing pattern idle-zero behavior is preserved")
+	e.Advance(204)
+
+	all := e.storage.AllSeries(LogErrorCountExtractorName)
+	require.Len(t, all, 1, "metric heartbeats and log errors must share one canonical series")
+	require.Equal(t, "node-1", all[0].Host)
+	require.Len(t, all[0].Points, 21)
+	for i := range 20 {
+		require.Equal(t, 0.0, all[0].Points[i].Value)
+	}
+	require.Equal(t, observerdef.Point{Timestamp: 204, Value: 1}, all[0].Points[20])
 }
 
 func TestLogErrorCountPendingBoundsAndReset(t *testing.T) {
@@ -119,11 +174,18 @@ func TestLogErrorCountPendingBoundsAndReset(t *testing.T) {
 	telComp := telemetryimpl.NewMock(t)
 	tel := newObserverTelemetry(telComp)
 	e.onErrorCountCapacityHit = tel.recordErrorCountCapacityHit
-	// Non-error logs take no pending state, so they cannot crowd out errors.
+	// Non-error heartbeats are bounded to 256 scopes and do not trigger error capacity drops.
 	for i := range 300 {
 		e.IngestLog("logs", &logObs{source: "datadog-agent", status: "info", timestampMs: 100_000, tags: []string{fmt.Sprintf("service:quiet%d", i)}})
 	}
-	require.Empty(t, e.errorCounts.series)
+	require.Len(t, e.errorCounts.series, 256)
+	for _, state := range e.errorCounts.series {
+		require.Empty(t, state.values, "zero heartbeats must not allocate pending nonzero bucket entries")
+	}
+	tel.flushEngine()
+	requireNoObserverMetricFamilies(t, telComp)
+
+	// Actual errors displace quiet zero-only heartbeats so quiet services cannot crowd out failures.
 	for i := range 300 {
 		e.IngestLog("logs", &logObs{source: "datadog-agent", status: "error", timestampMs: 100_000, tags: []string{fmt.Sprintf("service:s%d", i)}})
 	}
@@ -138,10 +200,125 @@ func TestLogErrorCountPendingBoundsAndReset(t *testing.T) {
 	}
 	e.Reset()
 	require.Empty(t, e.errorCounts.series)
+	require.Empty(t, e.errorCountHeartbeats.entries)
+	require.False(t, e.errorCountHeartbeats.hasMinBucket)
 	require.NoError(t, e.SetExtractors(nil))
 	require.Nil(t, e.errorCounts)
 	require.NoError(t, e.SetExtractors([]observerdef.LogMetricsExtractor{&LogErrorCountExtractor{}}))
 	require.NotNil(t, e.errorCounts)
+}
+
+func TestLogErrorCountLateErrorDoesNotEvictHeartbeatScope(t *testing.T) {
+	e := newErrorCountTestEngine()
+	telComp := telemetryimpl.NewMock(t)
+	tel := newObserverTelemetry(telComp)
+	e.onErrorCountCapacityHit = tel.recordErrorCountCapacityHit
+
+	for i := range errorCountMaxPendingSeries {
+		e.IngestLog("logs", &logObs{
+			source:      "datadog-agent",
+			status:      "info",
+			timestampMs: 100_000,
+			tags:        []string{fmt.Sprintf("service:quiet%d", i)},
+		})
+	}
+	e.Advance(104)
+	require.Len(t, e.errorCounts.series, errorCountMaxPendingSeries)
+
+	beforeKeys := make(map[uint64]struct{}, len(e.errorCounts.series))
+	for k := range e.errorCounts.series {
+		beforeKeys[k] = struct{}{}
+	}
+
+	// Late error for an unseen scope at timestamp <= flushedThrough must be
+	// rejected as late without evicting any active zero-only heartbeat scope.
+	e.IngestLog("logs", &logObs{
+		source:      "datadog-agent",
+		status:      "error",
+		timestampMs: 100_000,
+		tags:        []string{"service:late-unseen"},
+	})
+	require.Len(t, e.errorCounts.series, errorCountMaxPendingSeries)
+	for k := range beforeKeys {
+		require.Contains(t, e.errorCounts.series, k, "late rejected error must not evict an active heartbeat scope")
+	}
+	require.Equal(t, int64(1), e.latePoints.Load())
+	tel.flushEngine()
+	requireNoObserverMetricFamilies(t, telComp)
+}
+
+func TestErrorCountHeartbeatThrottleAmortizesOverflowPruning(t *testing.T) {
+	var throttle errorCountHeartbeatThrottle
+	const idleTTLBuckets = defaultLogCountIdleTTLSeconds / defaultLogCountBucketSeconds
+
+	for i := range errorCountMaxPendingSeries {
+		key := errorCountKey{host: "h1", service: fmt.Sprintf("svc-%d", i)}
+		require.True(t, throttle.allow(key, 20))
+		throttle.record(key, 20)
+	}
+	require.True(t, throttle.hasMinBucket)
+	require.Equal(t, int64(20), throttle.minBucket)
+
+	// Overflow while all tracked scopes are fresh rejects immediately without scanning.
+	overflow := errorCountKey{host: "h1", service: "overflow"}
+	require.False(t, throttle.allow(overflow, 20))
+	require.False(t, throttle.allow(overflow, 20+idleTTLBuckets))
+
+	// Refresh every active scope to bucket 50; minBucket stays a lower bound (20)
+	// until pruneBefore advances past 20, at which point one prune scan raises
+	// minBucket to 50 so subsequent overflow checks stay O(1) until bucket 50+idleTTL+1.
+	for i := range errorCountMaxPendingSeries {
+		key := errorCountKey{host: "h1", service: fmt.Sprintf("svc-%d", i)}
+		require.True(t, throttle.allow(key, 50))
+		throttle.record(key, 50)
+	}
+	require.Equal(t, int64(20), throttle.minBucket)
+	require.False(t, throttle.allow(overflow, 20+idleTTLBuckets+1))
+	require.Equal(t, int64(50), throttle.minBucket)
+	require.Len(t, throttle.entries, errorCountMaxPendingSeries)
+
+	// Keep all scopes except svc-0 alive at bucket 100; once svc-0 expires past
+	// idle TTL, pruning reclaims its slot and advances minBucket to 100.
+	for i := 1; i < errorCountMaxPendingSeries; i++ {
+		key := errorCountKey{host: "h1", service: fmt.Sprintf("svc-%d", i)}
+		require.True(t, throttle.allow(key, 100))
+		throttle.record(key, 100)
+	}
+	require.True(t, throttle.allow(overflow, 50+idleTTLBuckets+1))
+	require.Equal(t, int64(100), throttle.minBucket)
+	throttle.record(overflow, 50+idleTTLBuckets+1)
+	require.Len(t, throttle.entries, errorCountMaxPendingSeries)
+
+	// Engine overflow heartbeats reject before allocating tags/context keys.
+	e := newErrorCountTestEngine()
+	for i := range errorCountMaxPendingSeries {
+		e.recordErrorCountHeartbeat("h1", fmt.Sprintf("svc-%d", i), 100)
+	}
+	allocs := testing.AllocsPerRun(50, func() {
+		e.recordErrorCountHeartbeat("h1", "overflow", 100)
+	})
+	require.Zero(t, allocs, "saturated heartbeat throttle must fast-reject overflow scopes without allocating")
+
+	// When an actual error evicts a zero-only scope at the 256 cap, later heartbeats
+	// for that evicted scope must stay throttled for the bucket instead of deleting
+	// the throttle entry and re-allocating on every observation.
+	e2 := newErrorCountTestEngine()
+	e2.recordErrorCountHeartbeat("h1", "svc-0", 95)
+	for i := 1; i < errorCountMaxPendingSeries; i++ {
+		e2.recordErrorCountHeartbeat("h1", fmt.Sprintf("svc-%d", i), 100)
+	}
+	e2.IngestLog("logs", &logObs{
+		source:      "datadog-agent",
+		hostname:    "h1",
+		status:      "error",
+		timestampMs: 100_000,
+		tags:        []string{"service:err-0"},
+	})
+	e2.recordErrorCountHeartbeat("h1", "svc-0", 105)
+	evictedAllocs := testing.AllocsPerRun(50, func() {
+		e2.recordErrorCountHeartbeat("h1", "svc-0", 105)
+	})
+	require.Zero(t, evictedAllocs, "capacity-rejected heartbeat must stay throttled for the bucket")
 }
 
 func TestLogErrorCountFollowsLogFailure(t *testing.T) {
@@ -231,8 +408,7 @@ anomaly_detection:
 				found = found || registration.detector.Name() == LogFailureDetectorName
 			}
 			require.True(t, found)
-			// Startup failures fall in the baseline window, so check the counted
-			// errors rather than detector output.
+			// Check the counted errors directly rather than detector output.
 			counted := false
 			if series := errorCountTestSeries(obs.engine, "api"); series != nil {
 				for _, point := range series.Points {
@@ -244,6 +420,59 @@ anomaly_detection:
 	}
 }
 
+func TestLogErrorCountLiveBelowMinSeverityPopulatesZerosWithoutAdmittingLogs(t *testing.T) {
+	cfg := configmock.NewFromYAML(t, `
+anomaly_detection:
+  reporting:
+    events:
+      enabled: true
+  logs:
+    internal:
+      enabled: false
+    containers:
+      min_severity: warn
+      max_rate_low_priority: -1
+      max_rate_high_priority: -1
+  detectors:
+    bocpd:
+      enabled: false
+    log_pattern_extractor:
+      enabled: false
+    log_metrics_extractor:
+      enabled: true
+    log_failure:
+      enabled: true
+`)
+	lc := &testLifecycle{}
+	provides, err := NewComponent(Requires{Lifecycle: lc, Config: cfg, Telemetry: telemetryimpl.NewMock(t)})
+	require.NoError(t, err)
+	obs := provides.Comp.(*observerImpl)
+	h := obs.GetHandle("logs")
+
+	// Emit INFO logs below min_severity=warn across several 5s buckets, then ERROR logs.
+	for sec := int64(100); sec < 120; sec += 5 {
+		h.ObserveLog(&logObs{source: "docker", status: "info", content: `{"level":"INFO","msg":"routine request"}`,
+			timestampMs: sec * 1000, tags: []string{"service:api"}})
+	}
+	h.ObserveLog(&logObs{source: "docker", status: "info", content: `{"level":"ERROR","msg":"db write failed"}`,
+		timestampMs: 120_000, tags: []string{"service:api"}})
+	h.ObserveLog(&logObs{source: "docker", status: "info", content: `{"level":"INFO","msg":"next tick"}`,
+		timestampMs: 125_000, tags: []string{"service:api"}})
+	require.NoError(t, lc.hooks[0].OnStop(context.Background()))
+
+	series := errorCountTestSeries(obs.engine, "api")
+	require.NotNil(t, series)
+	require.GreaterOrEqual(t, len(series.Points), 5)
+	for i := range 4 {
+		require.Equal(t, 0.0, series.Points[i].Value, "dropped INFO logs must populate zero buckets")
+	}
+	require.Equal(t, 1.0, series.Points[4].Value, "declared ERROR log increments the same series")
+
+	// Dropped INFO logs must never have entered log_metrics_extractor.
+	lmeSeries := obs.engine.storage.AllSeries("log_metrics_extractor")
+	require.Empty(t, lmeSeries)
+}
+
 func TestDeclaredErrorAdmissionRequiresErrorCountExtraction(t *testing.T) {
 	logsCh := make(chan observation, 4)
 	filter := &logAdmissionFilter{
@@ -252,7 +481,7 @@ func TestDeclaredErrorAdmissionRequiresErrorCountExtraction(t *testing.T) {
 	}
 	h := &handle{logsCh: logsCh, source: "logs", logFilter: filter}
 	observe := func(content string) {
-		h.ObserveLog(&logObs{source: "docker", status: "info", content: content, tags: []string{"service:api"}})
+		h.ObserveLog(&logObs{source: "docker", status: "info", content: content, timestampMs: 100_000, tags: []string{"service:api"}})
 	}
 
 	observe(`{"level":"error"}`)
@@ -261,14 +490,46 @@ func TestDeclaredErrorAdmissionRequiresErrorCountExtraction(t *testing.T) {
 	filter.admitDeclaredErrors = true
 	observe(`{"level":"info","msg":"error budget healthy"}`)
 	observe(`2026-11-16 10:00:00 INFO request served`)
-	require.Empty(t, logsCh, "declared non-error output stays below the minimum")
+	require.Len(t, logsCh, 1, "dropped non-error logs send at most one throttled liveness heartbeat per 5s bucket")
+	hbObs := <-logsCh
+	require.Nil(t, hbObs.log, "declared non-error output is not admitted as a full log")
+	require.NotNil(t, hbObs.errorHeartbeat)
+	require.Equal(t, "api", hbObs.errorHeartbeat.service)
+
 	observe(`2026-11-16 10:00:00.123 ERROR [main] write failed`)
 	require.Len(t, logsCh, 1)
 	admitted := (<-logsCh).log
+	require.NotNil(t, admitted)
 	require.Equal(t, "error", admitted.status, "admission and rate limiting use the declared level")
 	observe(`{"severity":50,"msg":"write failed"}`)
 	require.Len(t, logsCh, 1, "numeric levels under any supported key pass the pre-check")
 	require.Equal(t, "error", (<-logsCh).log.status)
+
+	// Throttled below-minimum logs with GetService() set never call Tags().
+	view := &tagsCountingLogView{logObs: logObs{
+		source:      "docker",
+		service:     "checkout",
+		status:      "info",
+		content:     `2026-11-16 10:00:00 INFO routine request`,
+		timestampMs: 100_000,
+		tags:        []string{"service:checkout", "env:prod"},
+	}}
+	for range 5 {
+		h.ObserveLog(view)
+	}
+	require.Len(t, logsCh, 1)
+	require.Equal(t, "checkout", (<-logsCh).errorHeartbeat.service)
+	require.Zero(t, view.tagsCalls, "below-minimum heartbeat with GetService() must not read Tags()")
+}
+
+type tagsCountingLogView struct {
+	logObs
+	tagsCalls int
+}
+
+func (v *tagsCountingLogView) Tags() []string {
+	v.tagsCalls++
+	return v.logObs.Tags()
 }
 
 // TestErrorLevelPreCheckMatchesReferenceRegexp keeps the scan equivalent to the
@@ -342,7 +603,7 @@ func TestJSONLevelMatchesMapDecoding(t *testing.T) {
 	}
 }
 
-func TestLogErrorCountHostEnvironmentAndIngressIsolation(t *testing.T) {
+func TestLogErrorCountHostIsolation(t *testing.T) {
 	e := newErrorCountTestEngine()
 	for _, input := range []struct{ host, env, source string }{
 		{"host-a", "prod", "logs"}, {"host-b", "prod", "logs"},
@@ -352,11 +613,19 @@ func TestLogErrorCountHostEnvironmentAndIngressIsolation(t *testing.T) {
 			status: "error", tags: []string{"service:api", "env:" + input.env}})
 	}
 	e.Advance(104)
-	series := e.storage.AllSeries(LogErrorCountExtractorName, observerdef.AggregateAverage)
-	require.Len(t, series, 4)
+	series := e.storage.AllSeries(LogErrorCountExtractorName)
+	// Canonical (host, service) identity omits observer_source and env so logs
+	// and metric heartbeats share one series per host and service.
+	require.Len(t, series, 2)
+	totals := make(map[string]float64, len(series))
 	for _, s := range series {
-		require.Equal(t, []observerdef.Point{{Timestamp: 104, Value: 1}}, s.Points)
+		require.False(t, s.Tags.Find(func(tag string) bool { return strings.HasPrefix(tag, "env:") }))
+		totals[s.Host] = s.Points[0].Value
 	}
+	require.Equal(t, map[string]float64{
+		"host-a": 3,
+		"host-b": 1,
+	}, totals)
 }
 
 func TestLogErrorCountEvictionAndReplayReset(t *testing.T) {
@@ -366,7 +635,8 @@ func TestLogErrorCountEvictionAndReplayReset(t *testing.T) {
 	e.IngestLog("logs", &logObs{source: "datadog-agent", timestampMs: 100_000, status: "error", tags: []string{"service:api"}})
 	e.Advance(104)
 	require.NotNil(t, errorCountTestSeries(e, "api"))
-	e.Advance(120)
+	// Advance past IdleTTLSeconds + InactiveSeriesTTLSeconds so the idle series evicts.
+	e.Advance(450)
 	require.Nil(t, errorCountTestSeries(e, "api"))
 	require.Empty(t, e.errorCounts.series)
 	// Replaying earlier timestamps must not inherit a previous run's watermark.
@@ -377,7 +647,8 @@ func TestLogErrorCountEvictionAndReplayReset(t *testing.T) {
 }
 
 func TestLogErrorCountServicePrecedenceAndAnomalyContext(t *testing.T) {
-	// GetService takes precedence over service: tags and sets MetricContext.Service without mutating tags.
+	// GetService takes precedence over service: tags, populates canonical service:
+	// tag, and sets MetricContext.Service.
 	out := (&LogErrorCountExtractor{}).ProcessLog(&logObs{
 		source:  "containerd",
 		service: "checkout",
@@ -388,35 +659,55 @@ func TestLogErrorCountServicePrecedenceAndAnomalyContext(t *testing.T) {
 	require.True(t, out.Metrics[0].HasContext)
 	require.Equal(t, LogErrorCountExtractorName, out.Metrics[0].Context.Source)
 	require.Equal(t, "checkout", out.Metrics[0].Context.Service)
-	require.True(t, out.Metrics[0].Tags.Find(func(tag string) bool { return tag == "env:prod" }))
+	require.True(t, out.Metrics[0].Tags.Find(func(tag string) bool { return tag == "service:checkout" }))
+	require.Equal(t, 1, out.Metrics[0].Tags.Len())
 	require.False(t, out.Metrics[0].Tags.Find(func(tag string) bool { return tag == "service:legacy" }))
+	require.False(t, out.Metrics[0].Tags.Find(func(tag string) bool { return tag == "env:prod" }))
 
 	// Distinct GetService values without service: tags stay isolated and propagate Service onto log_failure anomalies.
 	e := newErrorCountTestEngine(NewLogFailureDetector())
-	for _, ts := range []int64{100_000, 101_000, 105_000} {
-		e.IngestLog("logs", &logObs{
-			source:      "containerd",
-			service:     "checkout",
-			timestampMs: ts,
-			content:     `{"level":"error"}`,
-			tags:        []string{"env:prod"},
-		})
+	for i := range 35 {
+		sec := int64(100 + i*5)
+		for _, svc := range []string{"checkout", "payments"} {
+			e.IngestLog("logs", &logObs{
+				source:      "containerd",
+				service:     svc,
+				timestampMs: sec * 1000,
+				status:      "info",
+				content:     `{"level":"info"}`,
+				tags:        []string{"env:prod"},
+			})
+		}
+		require.Empty(t, e.Advance(sec+4).anomalies)
 	}
-	for _, ts := range []int64{100_000, 105_000} {
+	var anomalies []observerdef.Anomaly
+	for i := range 15 {
+		sec := int64(275 + i*5)
+		for range 5 {
+			e.IngestLog("logs", &logObs{
+				source:      "containerd",
+				service:     "checkout",
+				timestampMs: sec * 1000,
+				content:     `{"level":"error"}`,
+				tags:        []string{"env:prod"},
+			})
+		}
 		e.IngestLog("logs", &logObs{
 			source:      "containerd",
 			service:     "payments",
-			timestampMs: ts,
-			content:     `{"level":"error"}`,
+			timestampMs: sec * 1000,
+			status:      "info",
+			content:     `{"level":"info"}`,
 			tags:        []string{"env:prod"},
 		})
+		anomalies = append(anomalies, e.Advance(sec+4).anomalies...)
 	}
-	res := e.Advance(109)
-	require.Len(t, e.storage.AllSeries(LogErrorCountExtractorName, observerdef.AggregateAverage), 2)
-	require.Len(t, res.anomalies, 1)
-	require.Equal(t, LogFailureDetectorName, res.anomalies[0].DetectorAlgorithm())
-	require.Equal(t, "checkout", res.anomalies[0].Context.Service)
-	require.Equal(t, LogErrorCountExtractorName, res.anomalies[0].Context.Source)
+	require.Len(t, e.storage.AllSeries(LogErrorCountExtractorName), 2)
+	require.Len(t, anomalies, 1)
+	require.Equal(t, "log_failure:scanmw", anomalies[0].DetectorName)
+	require.Equal(t, "scanmw", anomalies[0].DetectorAlgorithm())
+	require.Equal(t, "checkout", anomalies[0].Context.Service)
+	require.Equal(t, LogErrorCountExtractorName, anomalies[0].Context.Source)
 }
 
 func BenchmarkLogErrorCountIngest(b *testing.B) {

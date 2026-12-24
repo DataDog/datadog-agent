@@ -7,8 +7,8 @@
 
 package manifest
 
-// This file keeps the manifests of the dedicated pipeline equal to those of the existing pipeline, which shares its
-// typed informers. Remove it with the existing pipeline.
+// This file keeps the manifests of the dedicated pipeline equal to those of the existing pipeline, from the same typed
+// objects, which the dynamic informers convert to. Remove it with the existing pipeline.
 
 import (
 	appsv1 "k8s.io/api/apps/v1"

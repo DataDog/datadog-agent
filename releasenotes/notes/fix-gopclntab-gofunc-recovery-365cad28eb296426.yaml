@@ -1,0 +1,4 @@
+---
+fixes:
+  - |
+    Fix Host Profiler symbol uploads of stripped Go 1.26+ executables that could omit inlining data.

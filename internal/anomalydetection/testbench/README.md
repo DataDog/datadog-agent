@@ -345,12 +345,12 @@ dda inv -- anomalydetection.launch-testbench --headless-scenario <scenario-name>
       "period_start": 1708201234,
       "period_end": 1708201500,
       "title": "Correlated anomalies at 1708201234",
-      "member_series": ["parquet|cpu.user:avg|host:web-1"],
+      "member_series": ["parquet|cpu.user|host:web-1"],
       "anomalies": [
         {
           "timestamp": 1708201234,
-          "source": "cpu.user:avg",
-          "source_series_id": "42:avg",
+          "source": "cpu.user",
+          "source_series_id": "42",
           "detector": "bocpd_detector"
         }
       ]
@@ -579,7 +579,6 @@ These endpoints are available in interactive mode (not headless).
 - **Scenario Selection**: Load different scenarios from the sidebar
 - **Component Toggles**: Enable/disable detectors and correlators live
 - **Series Tree**: Browse and select time series to visualize
-- **Aggregation Types**: Switch between avg, count, and sum views
 - **Time Clusters**: View correlated anomaly groups
 - **Zoom/Pan**: Drag to zoom, middle-drag to pan on charts
 - **Split by Tag**: Split series by tag values for comparison
