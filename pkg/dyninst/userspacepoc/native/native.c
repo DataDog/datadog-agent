@@ -1,10 +1,14 @@
 // Map and helper runtime for the natively compiled dyninst program.
 //
+// Each run of the program executes on the private stack of a run context
+// (struct dn_ctx), found from the stack pointer, which stands in for the
+// CPU: the runtime uses no thread-local storage.
+//
 // BPF semantics are approximated as follows:
 //   - ARRAY maps are plain shared arrays.
-//   - PERCPU_ARRAY maps are per-thread: a program run is never preempted by
-//     another run on the same thread, which is the property the program
-//     relies on from per-CPU storage.
+//   - PERCPU_ARRAY maps have one copy per run context. A context runs one
+//     program at a time, which is the property the program relies on from
+//     per-CPU storage; a thread usually gets the same context.
 //   - HASH and LRU_HASH maps are open-addressing tables under a spinlock.
 //     Values never move, but a deleted slot can be reused, so a pointer
 //     returned by lookup can see another key's value if that key is deleted
@@ -18,20 +22,34 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <stdarg.h>
-#include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>
-#include <time.h>
-#include <unistd.h>
 
 #include "bpf_helpers.h"
 #include "native.h"
 #include "../runtime/dynpoc.h"
+#include "../runtime/sys.h"
 
-#define DN_MAX_PERTHREAD 32
+#define DN_MAX_PERCPU 32
+
+// Run contexts: DN_CTX_SIZE-aligned regions holding the context at the
+// bottom, a guard page above it, and the stack the program runs on above
+// that.
+#define DN_CTX_SIZE (64u << 10)
+#define DN_NCTX 512
+#define DN_CTX_MAGIC 0x78746364u
+
+struct dn_ctx {
+  uint32_t magic;
+  int busy;
+  uint32_t tid;
+  uint32_t nstores;
+  uint64_t cookie;
+  const struct dn_store* stores;
+  uint8_t* percpu[DN_MAX_PERCPU];
+};
 
 struct dn_map {
   int type;
@@ -40,8 +58,8 @@ struct dn_map {
   uint32_t max_entries;
   // ARRAY: max_entries values. HASH: cap keys, cap values, cap states.
   uint8_t* data;
-  // PERCPU_ARRAY: index into the per-thread table.
-  int tls_idx;
+  // PERCPU_ARRAY: index into the contexts' percpu tables.
+  int percpu_idx;
   // HASH.
   uint32_t cap; // Power of two.
   uint32_t count;
@@ -55,11 +73,68 @@ struct dn_map {
 
 static struct dynpoc_shm* dn_shm;
 static int dn_pid;
-static int dn_next_tls;
-static __thread uint8_t* dn_tls[DN_MAX_PERTHREAD];
-static __thread uint64_t dn_cookie;
-static __thread const struct dn_store* dn_stores;
-static __thread uint32_t dn_nstores;
+static int dn_next_percpu;
+static struct dn_ctx* dn_ctxs[DN_NCTX];
+
+// Returns the context whose stack the caller runs on. Helpers are only
+// called by the program, which only runs on a context's stack.
+static inline struct dn_ctx* dn_cur(void) {
+  uintptr_t sp = (uintptr_t)__builtin_frame_address(0);
+  struct dn_ctx* c = (struct dn_ctx*)(sp & ~(uintptr_t)(DN_CTX_SIZE - 1));
+  return c->magic == DN_CTX_MAGIC ? c : NULL;
+}
+
+static struct dn_ctx* dn_ctx_new(void) {
+  // Over-allocate to align, then trim.
+  size_t len = 2 * DN_CTX_SIZE;
+  uint8_t* p = dp_mmap(NULL, len, PROT_READ | PROT_WRITE,
+                       MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+  if (dp_mmap_failed(p)) {
+    return NULL;
+  }
+  uintptr_t a = ((uintptr_t)p + DN_CTX_SIZE - 1) & ~(uintptr_t)(DN_CTX_SIZE - 1);
+  if (a > (uintptr_t)p) {
+    dp_munmap(p, a - (uintptr_t)p);
+  }
+  uintptr_t end = (uintptr_t)p + len;
+  if (end > a + DN_CTX_SIZE) {
+    dp_munmap((void*)(a + DN_CTX_SIZE), end - (a + DN_CTX_SIZE));
+  }
+  dp_mprotect((void*)(a + (uintptr_t)dp_page_size), (size_t)dp_page_size,
+              PROT_NONE);
+  struct dn_ctx* c = (struct dn_ctx*)a;
+  c->magic = DN_CTX_MAGIC;
+  return c;
+}
+
+// Claims a context for a run on thread tid, preferring the one the thread
+// used last. Returns NULL if all are busy.
+static struct dn_ctx* dn_ctx_get(uint32_t tid) {
+  for (uint32_t n = 0; n < DN_NCTX; n++) {
+    uint32_t i = (tid + n) % DN_NCTX;
+    struct dn_ctx* c = __atomic_load_n(&dn_ctxs[i], __ATOMIC_ACQUIRE);
+    if (!c) {
+      c = dn_ctx_new();
+      if (!c) {
+        return NULL;
+      }
+      c->busy = 1;
+      struct dn_ctx* expected = NULL;
+      if (__atomic_compare_exchange_n(&dn_ctxs[i], &expected, c, 0,
+                                      __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        return c;
+      }
+      dp_munmap(c, DN_CTX_SIZE);
+      c = expected;
+    }
+    int idle = 0;
+    if (__atomic_compare_exchange_n(&c->busy, &idle, 1, 0, __ATOMIC_ACQUIRE,
+                                    __ATOMIC_RELAXED)) {
+      return c;
+    }
+  }
+  return NULL;
+}
 
 static void dn_lock(int* l) {
   while (__atomic_exchange_n(l, 1, __ATOMIC_ACQUIRE)) {
@@ -96,7 +171,7 @@ static const struct dn_map_desc* dn_desc_by_name(const char* name) {
 static struct dn_map* dn_map_new(const struct dn_map_desc* d, int type,
                                  uint32_t key_size, uint32_t value_size,
                                  uint32_t max_entries) {
-  struct dn_map* m = calloc(1, sizeof(*m));
+  struct dn_map* m = dp_calloc(1, sizeof(*m));
   if (!m) {
     return NULL;
   }
@@ -106,12 +181,12 @@ static struct dn_map* dn_map_new(const struct dn_map_desc* d, int type,
   m->max_entries = max_entries;
   switch (type) {
   case BPF_MAP_TYPE_ARRAY:
-    m->data = calloc(max_entries ? max_entries : 1, value_size);
+    m->data = dp_calloc(max_entries ? max_entries : 1, value_size);
     break;
   case BPF_MAP_TYPE_PERCPU_ARRAY:
-    m->tls_idx = __atomic_fetch_add(&dn_next_tls, 1, __ATOMIC_RELAXED);
-    if (m->tls_idx >= DN_MAX_PERTHREAD) {
-      free(m);
+    m->percpu_idx = __atomic_fetch_add(&dn_next_percpu, 1, __ATOMIC_RELAXED);
+    if (m->percpu_idx >= DN_MAX_PERCPU) {
+      dp_munmap(m, sizeof(*m));
       return NULL;
     }
     break;
@@ -122,9 +197,9 @@ static struct dn_map* dn_map_new(const struct dn_map_desc* d, int type,
       cap <<= 1;
     }
     m->cap = cap;
-    m->keys = calloc(cap, key_size);
-    m->data = calloc(cap, value_size);
-    m->states = calloc(cap, 1);
+    m->keys = dp_calloc(cap, key_size);
+    m->data = dp_calloc(cap, value_size);
+    m->states = dp_calloc(cap, 1);
     break;
   }
   case BPF_MAP_TYPE_RINGBUF:
@@ -201,13 +276,17 @@ void* dn_map_lookup(struct dn_map* m, const void* key) {
     if (k >= m->max_entries) {
       return NULL;
     }
-    uint8_t* base = dn_tls[m->tls_idx];
+    struct dn_ctx* c = dn_cur();
+    if (!c) {
+      return NULL;
+    }
+    uint8_t* base = c->percpu[m->percpu_idx];
     if (!base) {
-      base = calloc(m->max_entries, m->value_size);
+      base = dp_calloc(m->max_entries, m->value_size);
       if (!base) {
         return NULL;
       }
-      dn_tls[m->tls_idx] = base;
+      c->percpu[m->percpu_idx] = base;
     }
     return base + (uint64_t)k * m->value_size;
   }
@@ -345,18 +424,22 @@ long dn_probe_read_user(void* dst, uint32_t size, const void* src) {
   }
   struct iovec local = {.iov_base = dst, .iov_len = size};
   struct iovec remote = {.iov_base = (void*)src, .iov_len = size};
-  long r = syscall(SYS_process_vm_readv, dn_pid, &local, 1, &remote, 1, 0);
+  long r = dp_syscall(SYS_process_vm_readv, dn_pid, &local, 1, &remote, 1, 0);
   if (r != (long)size) {
     memset(dst, 0, size);
     return -EFAULT;
   }
+  struct dn_ctx* c = dn_cur();
+  if (!c) {
+    return 0;
+  }
   uint64_t lo = (uint64_t)src, hi = lo + size;
-  for (uint32_t i = 0; i < dn_nstores; i++) {
-    uint64_t slo = dn_stores[i].addr, shi = slo + 8;
+  for (uint32_t i = 0; i < c->nstores; i++) {
+    uint64_t slo = c->stores[i].addr, shi = slo + 8;
     uint64_t a = slo > lo ? slo : lo, b = shi < hi ? shi : hi;
     if (a < b) {
       memcpy((uint8_t*)dst + (a - lo),
-             (const uint8_t*)&dn_stores[i].value + (a - slo), b - a);
+             (const uint8_t*)&c->stores[i].value + (a - slo), b - a);
     }
   }
   return 0;
@@ -374,32 +457,35 @@ long dn_loop(uint32_t n, long (*cb)(uint64_t, void*), void* ctx) {
   return i;
 }
 
-uint64_t dn_ktime_get_ns(void) {
-  struct timespec ts;
-  clock_gettime(CLOCK_MONOTONIC, &ts);
-  return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
-}
+uint64_t dn_ktime_get_ns(void) { return dp_now_ns(); }
 
 uint64_t dn_get_current_pid_tgid(void) {
-  return ((uint64_t)dn_pid << 32) | (uint32_t)syscall(SYS_gettid);
+  struct dn_ctx* c = dn_cur();
+  uint32_t tid = c ? c->tid : (uint32_t)dp_gettid();
+  return ((uint64_t)dn_pid << 32) | tid;
 }
 
 uint64_t dn_get_attach_cookie(void* ctx) {
   (void)ctx;
-  return dn_cookie;
+  struct dn_ctx* c = dn_cur();
+  return c ? c->cookie : 0;
 }
 
 void dn_printk(const char* fmt, ...) {
   va_list ap;
   va_start(ap, fmt);
-  vfprintf(stderr, fmt, ap);
+  dp_vlog(fmt, ap);
   va_end(ap);
 }
 
 int dn_prog_entry(struct pt_regs* regs);
 
+void dynpoc_call_on_stack(void (*fn)(void*), void* arg, void* sp);
+
+static void dn_run_on_ctx(void* regs) { dn_prog_entry(regs); }
+
 void dn_run(uint64_t cookie, const uint64_t* in, const struct dn_store* stores,
-            uint32_t nstores) {
+            uint32_t nstores, uint32_t tid) {
   struct pt_regs regs;
   memset(&regs, 0, sizeof(regs));
 #if defined(__x86_64__)
@@ -427,12 +513,20 @@ void dn_run(uint64_t cookie, const uint64_t* in, const struct dn_store* stores,
   regs.sp = in[31];
   regs.pc = in[32];
 #endif
-  dn_cookie = cookie;
-  dn_stores = stores;
-  dn_nstores = nstores;
+  struct dn_ctx* c = dn_ctx_get(tid);
+  if (!c) {
+    __atomic_fetch_add(&dn_shm->stat_dropped, 1, __ATOMIC_RELAXED);
+    return;
+  }
+  c->tid = tid;
+  c->cookie = cookie;
+  c->stores = stores;
+  c->nstores = nstores;
   __atomic_fetch_add(&dn_shm->stat_dn_runs, 1, __ATOMIC_RELAXED);
-  dn_prog_entry(&regs);
-  dn_nstores = 0;
+  dynpoc_call_on_stack(dn_run_on_ctx, &regs,
+                       (uint8_t*)c + DN_CTX_SIZE);
+  c->nstores = 0;
+  __atomic_store_n(&c->busy, 0, __ATOMIC_RELEASE);
 }
 
 void dn_init(struct dynpoc_shm* shm, int pid) {
@@ -447,26 +541,21 @@ void dn_init(struct dynpoc_shm* shm, int pid) {
 // Returns the protection of the mapping containing addr, from
 // /proc/self/maps.
 static int dn_page_prot(uintptr_t addr) {
-  FILE* f = fopen("/proc/self/maps", "re");
-  if (!f) {
-    return -errno;
+  static struct dp_maps maps;
+  long r = dp_maps_open(&maps);
+  if (r < 0) {
+    return (int)r;
   }
-  char line[512];
   int prot = -ENOENT;
-  while (fgets(line, sizeof(line), f)) {
-    unsigned long lo, hi;
-    char perms[5];
-    if (sscanf(line, "%lx-%lx %4s", &lo, &hi, perms) != 3) {
-      continue;
-    }
+  uint64_t lo, hi;
+  int p;
+  while (dp_maps_next(&maps, &lo, &hi, &p)) {
     if (addr >= lo && addr < hi) {
-      prot = (perms[0] == 'r' ? PROT_READ : 0) |
-             (perms[1] == 'w' ? PROT_WRITE : 0) |
-             (perms[2] == 'x' ? PROT_EXEC : 0);
+      prot = p;
       break;
     }
   }
-  fclose(f);
+  dp_maps_close(&maps);
   return prot;
 }
 
@@ -478,7 +567,7 @@ int dn_set_var(const char* name, uint64_t value) {
     // The constants are `volatile const`, so they live in read-only data,
     // possibly on a page shared with code: restore the page's protection
     // exactly.
-    long ps = sysconf(_SC_PAGESIZE);
+    long ps = dp_page_size;
     uintptr_t page = (uintptr_t)d->addr & ~(uintptr_t)(ps - 1);
     if (((uintptr_t)d->addr + d->size - 1) / ps != page / ps) {
       return -EINVAL;
@@ -487,16 +576,18 @@ int dn_set_var(const char* name, uint64_t value) {
     if (prot < 0) {
       return prot;
     }
-    if (mprotect((void*)page, ps, prot | PROT_READ | PROT_WRITE)) {
-      return -errno;
+    long r = dp_mprotect((void*)page, ps, prot | PROT_READ | PROT_WRITE);
+    if (r) {
+      return (int)r;
     }
     if (d->size == 4) {
       *(volatile uint32_t*)d->addr = (uint32_t)value;
     } else {
       *(volatile uint64_t*)d->addr = value;
     }
-    if (mprotect((void*)page, ps, prot)) {
-      return -errno;
+    r = dp_mprotect((void*)page, ps, prot);
+    if (r) {
+      return (int)r;
     }
     return 0;
   }

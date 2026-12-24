@@ -38,8 +38,10 @@ struct dn_store {
   uint64_t addr;
   uint64_t value;
 };
+// tid identifies the thread, for bpf_get_current_pid_tgid and to give the
+// thread the same run context as last time.
 void dn_run(uint64_t cookie, const uint64_t* regs, const struct dn_store* stores,
-            uint32_t nstores);
+            uint32_t nstores, uint32_t tid);
 
 // Configuration, called from the control thread before any probe that uses
 // the program is enabled. They return 0 or a negative errno.

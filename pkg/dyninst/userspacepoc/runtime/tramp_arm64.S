@@ -123,6 +123,55 @@ dynpoc_common_arm64:
 	ldr x16, [sp, #40]
 	br x16
 	.size dynpoc_common_arm64, .-dynpoc_common_arm64
+
+// long dynpoc_clone(unsigned long flags, void *stack): the child finds fn
+// and arg at the top of its stack, runs fn(arg) and exits the thread.
+	.globl dynpoc_clone
+	.hidden dynpoc_clone
+	.type dynpoc_clone, %function
+dynpoc_clone:
+	mov x8, #220 // SYS_clone
+	mov x2, xzr
+	mov x3, xzr
+	mov x4, xzr
+	svc #0
+	cbnz x0, 1f
+	mov x29, xzr
+	mov x30, xzr
+	ldp x16, x0, [sp], #16
+	blr x16
+	mov x8, #93 // SYS_exit
+	mov x0, xzr
+	svc #0
+	brk #0
+1:	ret
+	.size dynpoc_clone, .-dynpoc_clone
+
+	.globl dynpoc_sigreturn
+	.hidden dynpoc_sigreturn
+	.type dynpoc_sigreturn, %function
+dynpoc_sigreturn:
+	mov x8, #139 // SYS_rt_sigreturn
+	svc #0
+	brk #0
+	.size dynpoc_sigreturn, .-dynpoc_sigreturn
+
+// void dynpoc_call_on_stack(void (*fn)(void *), void *arg, void *sp): calls
+// fn(arg) with the stack pointer at sp (16-byte aligned).
+	.globl dynpoc_call_on_stack
+	.hidden dynpoc_call_on_stack
+	.type dynpoc_call_on_stack, %function
+dynpoc_call_on_stack:
+	stp x29, x30, [sp, #-16]!
+	mov x29, sp
+	mov sp, x2
+	mov x16, x0
+	mov x0, x1
+	blr x16
+	mov sp, x29
+	ldp x29, x30, [sp], #16
+	ret
+	.size dynpoc_call_on_stack, .-dynpoc_call_on_stack
 #endif
 
 	.section .note.GNU-stack,"",@progbits

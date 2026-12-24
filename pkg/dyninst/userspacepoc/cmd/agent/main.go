@@ -134,7 +134,7 @@ func main() {
 	s := c.S
 	s.OffGM, s.OffMG0 = bin.Offsets.GM, bin.Offsets.MG0
 	s.OffGSchedSP, s.OffGStackHi = bin.Offsets.GSchedSP, bin.Offsets.GStackHi
-	s.OffGGoid = bin.Offsets.GGoid
+	s.OffGGoid, s.OffMProcid = bin.Offsets.GGoid, bin.Offsets.MProcid
 	if _, err := c.Do(proto.OpConfig, 0, 0, 0, 0, nil); err != nil {
 		log.Fatal(err)
 	}

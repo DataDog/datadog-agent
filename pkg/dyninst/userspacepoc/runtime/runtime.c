@@ -11,28 +11,29 @@
 // tramp_*.S, and writes events to a ring in the shared memory.
 //
 // Nothing here calls into Go; the runtime only reads Go's structures at
-// offsets the agent provides.
+// offsets the agent provides. Nothing here calls into libc either (see
+// sys.h), so the library also runs in static Go binaries.
 
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
-#include <pthread.h>
 #include <signal.h>
 #include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
-#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>
 #include <time.h>
 #include <linux/futex.h>
 #include <ucontext.h>
-#include <unistd.h>
 
 #include "dynpoc.h"
+#include "sys.h"
 #include "../native/native.h"
+
+#ifndef SA_RESTORER
+#define SA_RESTORER 0x04000000
+#endif
 
 #ifndef MAP_FIXED_NOREPLACE
 #define MAP_FIXED_NOREPLACE 0x100000
@@ -46,6 +47,7 @@ HIDDEN uint64_t dynpoc_off_m_g0;
 HIDDEN uint64_t dynpoc_off_g_sched_sp;
 HIDDEN uint64_t dynpoc_off_g_stack_hi;
 static uint64_t off_g_goid;
+static uint64_t off_m_procid;
 #if defined(__x86_64__)
 // XSAVE components saved by the amd64 trampoline, and the area size.
 HIDDEN uint64_t dynpoc_xsave_mask;
@@ -57,20 +59,19 @@ static pid_t self_pid;
 static pid_t control_tid;
 static long page_size;
 
-static __thread int cached_tid __attribute__((tls_model("initial-exec")));
-
-static inline int my_tid(void) {
-  if (cached_tid == 0) {
-    cached_tid = (int)syscall(SYS_gettid);
+// Returns the thread id of the M running goroutine g, from m.procid (Go
+// records it there for every M); without the offset, asks the kernel.
+static inline uint32_t my_tid(uint64_t g) {
+  if (off_m_procid && g) {
+    uint64_t m = *(volatile uint64_t *)(g + dynpoc_off_g_m);
+    if (m) {
+      return (uint32_t) * (volatile uint64_t *)(m + off_m_procid);
+    }
   }
-  return cached_tid;
+  return (uint32_t)dp_gettid();
 }
 
-static inline uint64_t now_ns(void) {
-  struct timespec ts;
-  clock_gettime(CLOCK_MONOTONIC, &ts);
-  return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
-}
+static inline uint64_t now_ns(void) { return dp_now_ns(); }
 
 static inline void cpu_relax(void) {
 #if defined(__x86_64__)
@@ -120,7 +121,7 @@ static void emit_event(uint32_t id, const uint64_t *abi, const uint64_t *fabi,
   }
 
   ev->probe_id = id;
-  ev->tid = (uint32_t)my_tid();
+  ev->tid = my_tid(g);
   ev->ts_ns = now_ns();
   ev->goid = g ? *(volatile uint64_t *)(g + off_g_goid) : 0;
   ev->flags = 0;
@@ -153,8 +154,8 @@ static void emit_event(uint32_t id, const uint64_t *abi, const uint64_t *fabi,
         // error instead of a SIGSEGV.
         struct iovec local = {.iov_base = ev->str, .iov_len = n};
         struct iovec remote = {.iov_base = (void *)ptr, .iov_len = n};
-        long r = syscall(SYS_process_vm_readv, self_pid, &local, 1, &remote, 1,
-                         0);
+        long r = dp_syscall(SYS_process_vm_readv, self_pid, &local, 1, &remote,
+                            1, 0);
         if (r != (long)n) {
           ev->flags |= DYNPOC_EV_STR_FAULT;
           __atomic_fetch_add(&shm->stat_read_errors, 1, __ATOMIC_RELAXED);
@@ -218,7 +219,6 @@ struct dynpoc_regs_amd64 {
 // xsave is the XSAVE area; the legacy region holds XMM i at 160 + 16*i.
 HIDDEN void dynpoc_handler_amd64(struct dynpoc_regs_amd64 *r,
                                  const uint8_t *xsave) {
-  int saved_errno = errno;
   const uint64_t *frame = (const uint64_t *)r->gsp;
   uint64_t abi[9] = {r->rax, r->rbx, r->rcx, r->rdi, r->rsi,
                      r->r8,  r->r9,  r->r10, r->r11};
@@ -235,8 +235,7 @@ HIDDEN void dynpoc_handler_amd64(struct dynpoc_regs_amd64 *r,
                        esp + (int64_t)dp->sp_delta,
                        r->r8, r->r9, r->r10, r->r11, frame[3], frame[2],
                        r->r14, r->r15, dp->inject_pc};
-    dn_run(dp->cookie, in, st, nst);
-    errno = saved_errno;
+    dn_run(dp->cookie, in, st, nst, my_tid(r->r14));
     return;
   }
   for (int i = 0; i < 15; i++) {
@@ -263,7 +262,6 @@ HIDDEN void dynpoc_handler_amd64(struct dynpoc_regs_amd64 *r,
                            "xmm10", "xmm11", "xmm12", "xmm13", "xmm14",
                            "xmm15", "cc", "memory");
   }
-  errno = saved_errno;
 }
 #elif defined(__aarch64__)
 struct dynpoc_regs_arm64 {
@@ -277,7 +275,6 @@ struct dynpoc_regs_arm64 {
 };
 
 HIDDEN void dynpoc_handler_arm64(struct dynpoc_regs_arm64 *r) {
-  int saved_errno = errno;
   const uint64_t *frame = (const uint64_t *)r->gsp;
   struct dynpoc_probe *dp = dyninst_probe((uint32_t)frame[4]);
   if (dp) {
@@ -298,8 +295,7 @@ HIDDEN void dynpoc_handler_arm64(struct dynpoc_regs_arm64 *r) {
     }
     in[31] = esp + (int64_t)dp->sp_delta;
     in[32] = dp->inject_pc;
-    dn_run(dp->cookie, in, st, nst);
-    errno = saved_errno;
+    dn_run(dp->cookie, in, st, nst, my_tid(r->x[28]));
     return;
   }
   uint64_t abi[16];
@@ -334,7 +330,6 @@ HIDDEN void dynpoc_handler_arm64(struct dynpoc_regs_arm64 *r) {
               "v3", "v4", "v5", "v6", "v7", "v8", "v9", "v10", "v11", "v12",
               "v13", "v14", "v15", "cc", "memory");
   }
-  errno = saved_errno;
 }
 #endif
 
@@ -352,8 +347,8 @@ static void xsave_init(void) {
   uint32_t r[4];
   cpuid2(1, 0, r);
   if (!(r[2] & (1u << 27))) { // OSXSAVE
-    fprintf(stderr, "dynpoc: XSAVE not enabled\n");
-    abort();
+    dp_log("dynpoc: XSAVE not enabled\n");
+    dp_abort();
   }
   uint32_t lo, hi;
   __asm__ volatile("xgetbv" : "=a"(lo), "=d"(hi) : "c"(0));
@@ -395,10 +390,10 @@ static int ntramps;
 static int memfd_exec(void) {
   // vm.memfd_noexec may require MFD_EXEC for an executable memfd; kernels
   // older than 6.3 reject the flag.
-  int fd = (int)syscall(SYS_memfd_create, "dynpoc-tramp",
-                        MFD_CLOEXEC | MFD_EXEC);
-  if (fd < 0 && errno == EINVAL) {
-    fd = (int)syscall(SYS_memfd_create, "dynpoc-tramp", MFD_CLOEXEC);
+  int fd = (int)dp_syscall(SYS_memfd_create, "dynpoc-tramp",
+                           MFD_CLOEXEC | MFD_EXEC);
+  if (fd == -EINVAL) {
+    fd = (int)dp_syscall(SYS_memfd_create, "dynpoc-tramp", MFD_CLOEXEC);
   }
   return fd;
 }
@@ -409,35 +404,36 @@ static int map_tramp(uint64_t at, uint64_t size) {
   }
   uint64_t rw = 0;
   int fd = memfd_exec();
-  if (fd >= 0 && ftruncate(fd, (off_t)size) == 0) {
-    void *x = mmap((void *)at, size, PROT_READ | PROT_EXEC,
-                   MAP_SHARED | MAP_FIXED_NOREPLACE, fd, 0);
-    if (x != MAP_FAILED && (uint64_t)x != at) {
-      munmap(x, size);
-      x = MAP_FAILED;
+  if (fd >= 0 && dp_syscall(SYS_ftruncate, fd, size) == 0) {
+    void *x = dp_mmap((void *)at, size, PROT_READ | PROT_EXEC,
+                      MAP_SHARED | MAP_FIXED_NOREPLACE, fd, 0);
+    if (!dp_mmap_failed(x) && (uint64_t)x != at) {
+      dp_munmap(x, size);
+      x = (void *)-1;
     }
-    if (x != MAP_FAILED) {
-      void *w = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-      if (w != MAP_FAILED) {
+    if (!dp_mmap_failed(x)) {
+      void *w = dp_mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+      if (!dp_mmap_failed(w)) {
         rw = (uint64_t)w;
       } else {
-        munmap(x, size);
+        dp_munmap(x, size);
       }
     }
   }
   if (fd >= 0) {
-    close(fd);
+    dp_close(fd);
   }
   if (rw) {
     __atomic_fetch_add(&shm->stat_tramp_dual_mapped, 1, __ATOMIC_RELAXED);
   } else {
-    void *p = mmap((void *)at, size, PROT_READ | PROT_WRITE | PROT_EXEC,
-                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
-    if (p == MAP_FAILED) {
-      return -errno;
+    void *p = dp_mmap((void *)at, size, PROT_READ | PROT_WRITE | PROT_EXEC,
+                      MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1,
+                      0);
+    if (dp_mmap_failed(p)) {
+      return (int)(long)p;
     }
     if ((uint64_t)p != at) {
-      munmap(p, size);
+      dp_munmap(p, size);
       return -EEXIST;
     }
     rw = at;
@@ -454,7 +450,7 @@ static int write_tramp(uint64_t addr, const uint8_t *data, uint32_t len) {
   for (int i = 0; i < ntramps; i++) {
     if (addr >= tramps[i].rx && addr + len <= tramps[i].rx + tramps[i].size) {
       memcpy((void *)(tramps[i].rw + (addr - tramps[i].rx)), data, len);
-      __builtin___clear_cache((char *)addr, (char *)addr + len);
+      dp_clear_cache((void *)addr, (void *)(addr + len));
       return 0;
     }
   }
@@ -468,21 +464,20 @@ static int alloc_near(uint64_t target, uint64_t size, uint64_t *out) {
   const uint64_t range = (128ull << 20) - (1ull << 20);
 #endif
   size = (size + page_size - 1) & ~(uint64_t)(page_size - 1);
-  FILE *f = fopen("/proc/self/maps", "r");
-  if (!f) {
-    return -errno;
+  static struct dp_maps maps;
+  long mr = dp_maps_open(&maps);
+  if (mr < 0) {
+    return (int)mr;
   }
   uint64_t prev_end = 0x10000;
   uint64_t best = 0, best_dist = UINT64_MAX;
-  char line[512];
   for (;;) {
     uint64_t start, end;
-    int last = fgets(line, sizeof(line), f) == NULL;
+    int prot;
+    int last = !dp_maps_next(&maps, &start, &end, &prot);
     if (last) {
       start = 1ull << 47;
       end = start;
-    } else if (sscanf(line, "%lx-%lx", &start, &end) != 2) {
-      continue;
     }
     if (start > prev_end && start - prev_end >= size) {
       // Candidate closest to target inside the gap [prev_end, start).
@@ -509,7 +504,7 @@ static int alloc_near(uint64_t target, uint64_t size, uint64_t *out) {
       break;
     }
   }
-  fclose(f);
+  dp_maps_close(&maps);
   if (best == 0 || best_dist + size > range) {
     return -ENOSPC;
   }
@@ -556,26 +551,27 @@ static const int stw_sig = SIGURG;
 static int stw_installed;
 static char stw_dirbuf[65536];
 
-static struct sigaction stw_prev_buf[2];
-static struct sigaction *stw_prev = &stw_prev_buf[0];
+static struct dp_sigaction stw_prev_buf[2];
+static struct dp_sigaction *stw_prev = &stw_prev_buf[0];
+
+typedef void (*sigaction_fn)(int, siginfo_t *, void *);
+typedef void (*sighandler_fn)(int);
 
 static void stw_forward(int sig, siginfo_t *si, void *ucv) {
-  struct sigaction *p = __atomic_load_n(&stw_prev, __ATOMIC_ACQUIRE);
-  if (p->sa_flags & SA_SIGINFO) {
-    if (p->sa_sigaction) {
-      p->sa_sigaction(sig, si, ucv);
+  struct dp_sigaction *p = __atomic_load_n(&stw_prev, __ATOMIC_ACQUIRE);
+  if (p->flags & SA_SIGINFO) {
+    if (p->handler) {
+      ((sigaction_fn)p->handler)(sig, si, ucv);
     }
-  } else if (p->sa_handler != SIG_DFL && p->sa_handler != SIG_IGN) {
-    p->sa_handler(sig);
+  } else if (p->handler != (void *)SIG_DFL && p->handler != (void *)SIG_IGN) {
+    ((sighandler_fn)p->handler)(sig);
   }
 }
 
 static void stw_stop(void *ucv);
 
 static void stw_handler(int sig, siginfo_t *si, void *ucv) {
-  int saved_errno = errno;
   stw_stop(ucv);
-  errno = saved_errno;
   stw_forward(sig, si, ucv);
 }
 
@@ -584,7 +580,7 @@ static void stw_stop(void *ucv) {
   if (__atomic_load_n(&stw_release, __ATOMIC_ACQUIRE) >= gen) {
     return;
   }
-  int tid = (int)syscall(SYS_gettid);
+  int tid = dp_gettid();
   uint32_t n = __atomic_load_n(&stw_nslots, __ATOMIC_ACQUIRE);
   struct stw_slot *s = NULL;
   for (uint32_t i = 0; i < n; i++) {
@@ -606,7 +602,8 @@ static void stw_stop(void *ucv) {
 #endif
   stack_t ss;
   uint32_t nested = 0;
-  if (sigaltstack(NULL, &ss) == 0 && !(ss.ss_flags & SS_DISABLE)) {
+  if (dp_syscall(SYS_sigaltstack, NULL, &ss) == 0 &&
+      !(ss.ss_flags & SS_DISABLE)) {
     uint64_t lo = (uint64_t)ss.ss_sp;
     nested = sp >= lo && sp < lo + ss.ss_size;
   }
@@ -621,8 +618,8 @@ static void stw_stop(void *ucv) {
       cpu_relax();
       continue;
     }
-    syscall(SYS_futex, &stw_release_word, FUTEX_WAIT_PRIVATE,
-            (uint32_t)(gen - 1), NULL, NULL, 0);
+    dp_syscall(SYS_futex, &stw_release_word, FUTEX_WAIT_PRIVATE,
+               (uint32_t)(gen - 1), NULL, NULL, 0);
   }
   // Cross-modifying code: execute a context-synchronizing instruction
   // before running possibly modified instructions.
@@ -644,11 +641,12 @@ static void stw_stop(void *ucv) {
 // that was installed before ours.
 
 static int stw_install(void) {
-  struct sigaction cur;
-  if (sigaction(stw_sig, NULL, &cur) != 0) {
-    return -errno;
+  struct dp_sigaction cur;
+  long r = dp_rt_sigaction(stw_sig, NULL, &cur);
+  if (r != 0) {
+    return (int)r;
   }
-  if ((cur.sa_flags & SA_SIGINFO) && cur.sa_sigaction == stw_handler) {
+  if ((cur.flags & SA_SIGINFO) && cur.handler == (void *)stw_handler) {
     return 0;
   }
   // Not installed yet, or someone (signal.Reset, a C library) replaced
@@ -657,18 +655,20 @@ static int stw_install(void) {
     __atomic_fetch_add(&shm->stat_sig_reinstalls, 1, __ATOMIC_RELAXED);
   }
   // Handlers may be reading the previous value: publish a copy.
-  struct sigaction *next =
+  struct dp_sigaction *next =
       stw_prev == &stw_prev_buf[0] ? &stw_prev_buf[1] : &stw_prev_buf[0];
   *next = cur;
   __atomic_store_n(&stw_prev, next, __ATOMIC_RELEASE);
-  struct sigaction sa;
-  memset(&sa, 0, sizeof(sa));
-  sa.sa_sigaction = stw_handler;
-  sa.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESTART;
-  sigfillset(&sa.sa_mask);
+  struct dp_sigaction sa = {
+      .handler = (void *)stw_handler,
+      .flags = SA_SIGINFO | SA_ONSTACK | SA_RESTART | SA_RESTORER,
+      .restorer = (void *)dynpoc_sigreturn,
+      .mask = ~0ull,
+  };
   __atomic_thread_fence(__ATOMIC_SEQ_CST);
-  if (sigaction(stw_sig, &sa, NULL) != 0) {
-    return -errno;
+  r = dp_rt_sigaction(stw_sig, &sa, NULL);
+  if (r != 0) {
+    return (int)r;
   }
   stw_installed = 1;
   return 0;
@@ -696,18 +696,17 @@ struct linux_dirent64 {
 // Adds threads not yet in stw_slots and signals them. Returns the number of
 // new threads, or a negative errno.
 static int stw_add_new_threads(void) {
-  int fd = (int)syscall(SYS_openat, AT_FDCWD, "/proc/self/task",
-                        O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  int fd = (int)dp_open("/proc/self/task", O_RDONLY | O_DIRECTORY | O_CLOEXEC,
+                        0);
   if (fd < 0) {
-    return -errno;
+    return fd;
   }
   int added = 0;
   for (;;) {
-    long n = syscall(SYS_getdents64, fd, stw_dirbuf, sizeof(stw_dirbuf));
+    long n = dp_syscall(SYS_getdents64, fd, stw_dirbuf, sizeof(stw_dirbuf));
     if (n < 0) {
-      int e = errno;
-      syscall(SYS_close, fd);
-      return -e;
+      dp_close(fd);
+      return (int)n;
     }
     if (n == 0) {
       break;
@@ -731,20 +730,20 @@ static int stw_add_new_threads(void) {
         continue;
       }
       if (ns == STW_MAX_THREADS) {
-        syscall(SYS_close, fd);
+        dp_close(fd);
         return -E2BIG;
       }
       struct stw_slot *s = &stw_slots[ns];
       memset(s, 0, sizeof(*s));
       s->tid = tid;
       __atomic_store_n(&stw_nslots, ns + 1, __ATOMIC_RELEASE);
-      if (syscall(SYS_tgkill, self_pid, tid, stw_sig) != 0) {
+      if (dp_syscall(SYS_tgkill, self_pid, tid, stw_sig) != 0) {
         s->gone = 1;
       }
       added++;
     }
   }
-  syscall(SYS_close, fd);
+  dp_close(fd);
   return added;
 }
 
@@ -761,7 +760,7 @@ static int task_exists(int tid) {
     path[l++] = digits[--nd];
   }
   path[l] = 0;
-  return syscall(SYS_faccessat, AT_FDCWD, path, F_OK, 0) == 0;
+  return dp_syscall(SYS_faccessat, AT_FDCWD, path, F_OK, 0) == 0;
 }
 
 // Waits for every live slot to acknowledge gen. Returns 0, or -ETIMEDOUT if
@@ -778,7 +777,7 @@ static int stw_wait_acks(uint64_t gen) {
         }
         return -ETIMEDOUT;
       }
-      syscall(SYS_sched_yield);
+      dp_syscall(SYS_sched_yield, 0);
     }
   }
   return 0;
@@ -792,27 +791,24 @@ static int proc_mem_fd = -1;
 // writes (proc_mem.force_override=never) fall back to mprotect.
 static int write_text(uint64_t addr, const uint8_t *data, uint32_t len) {
   if (proc_mem_fd >= 0 &&
-      syscall(SYS_pwrite64, proc_mem_fd, data, (size_t)len, (off_t)addr) ==
-          (long)len) {
-    __builtin___clear_cache((char *)addr, (char *)addr + len);
+      dp_syscall(SYS_pwrite64, proc_mem_fd, data, len, addr) == (long)len) {
+    dp_clear_cache((void *)addr, (void *)(addr + len));
     __atomic_fetch_add(&shm->stat_text_writes_procmem, 1, __ATOMIC_RELAXED);
     return 0;
   }
   __atomic_fetch_add(&shm->stat_text_writes_mprotect, 1, __ATOMIC_RELAXED);
   uint64_t lo = addr & ~(uint64_t)(page_size - 1);
   uint64_t hi = (addr + len + page_size - 1) & ~(uint64_t)(page_size - 1);
-  if (mprotect((void *)lo, hi - lo, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
-    return -errno;
+  long pr = dp_mprotect((void *)lo, hi - lo, PROT_READ | PROT_WRITE | PROT_EXEC);
+  if (pr != 0) {
+    return (int)pr;
   }
   volatile uint8_t *dst = (volatile uint8_t *)addr;
   for (uint32_t i = 0; i < len; i++) {
     dst[i] = data[i];
   }
-  int ret = 0;
-  if (mprotect((void *)lo, hi - lo, PROT_READ | PROT_EXEC) != 0) {
-    ret = -errno;
-  }
-  __builtin___clear_cache((char *)addr, (char *)addr + len);
+  int ret = (int)dp_mprotect((void *)lo, hi - lo, PROT_READ | PROT_EXEC);
+  dp_clear_cache((void *)addr, (void *)(addr + len));
   return ret;
 }
 
@@ -878,8 +874,8 @@ static int stw_patch(uint64_t addr, const uint8_t *data, uint32_t len,
     }
     __atomic_store_n(&stw_release, gen, __ATOMIC_RELEASE);
     __atomic_store_n(&stw_release_word, (uint32_t)gen, __ATOMIC_RELEASE);
-    syscall(SYS_futex, &stw_release_word, FUTEX_WAKE_PRIVATE, INT32_MAX, NULL,
-            NULL, 0);
+    dp_syscall(SYS_futex, &stw_release_word, FUTEX_WAKE_PRIVATE, INT32_MAX,
+               NULL, NULL, 0);
     uint64_t dt = now_ns() - t0;
     shm->stat_stw_last_ns = dt;
     if (dt > shm->stat_stw_max_ns) {
@@ -895,8 +891,7 @@ static int stw_patch(uint64_t addr, const uint8_t *data, uint32_t len,
       return err;
     }
     __atomic_fetch_add(&shm->stat_stw_retries, 1, __ATOMIC_RELAXED);
-    struct timespec ts = {0, 200 * 1000};
-    nanosleep(&ts, NULL);
+    dp_sleep_ns(200 * 1000);
   }
   return -EAGAIN;
 }
@@ -912,6 +907,7 @@ static int64_t do_cmd(struct dynpoc_cmd *c, uint64_t *result_addr) {
     dynpoc_off_g_sched_sp = shm->off_g_sched_sp;
     dynpoc_off_g_stack_hi = shm->off_g_stack_hi;
     off_g_goid = shm->off_g_goid;
+    off_m_procid = shm->off_m_procid;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     return 0;
   case DYNPOC_OP_ALLOC_NEAR:
@@ -946,21 +942,19 @@ static int64_t do_cmd(struct dynpoc_cmd *c, uint64_t *result_addr) {
   }
 }
 
-static void *control_main(void *arg) {
+// The control thread starts with every signal blocked (dp_spawn_thread):
+// process-directed signals (and Go's handlers for them) go to other
+// threads, and this thread must not be interrupted while others are
+// stopped.
+static void control_main(void *arg) {
   (void)arg;
-  control_tid = (pid_t)syscall(SYS_gettid);
-  // Process-directed signals (and Go's handlers for them) go to other
-  // threads; this thread must not be interrupted while others are stopped.
-  sigset_t all;
-  sigfillset(&all);
-  pthread_sigmask(SIG_BLOCK, &all, NULL);
+  control_tid = dp_gettid();
   __atomic_store_n(&shm->ready, 1, __ATOMIC_RELEASE);
   uint64_t done = 0;
   for (;;) {
     uint64_t seq = __atomic_load_n(&shm->cmd_seq, __ATOMIC_ACQUIRE);
     if (seq == done) {
-      struct timespec ts = {0, 50 * 1000};
-      nanosleep(&ts, NULL);
+      dp_sleep_ns(50 * 1000);
       continue;
     }
     uint64_t addr = 0;
@@ -970,11 +964,9 @@ static void *control_main(void *arg) {
     __atomic_store_n(&shm->ack_seq, seq, __ATOMIC_RELEASE);
     done = seq;
     if (r < 0) {
-      fprintf(stderr, "dynpoc: op %u failed: %s\n", shm->cmd.op,
-              strerror((int)-r));
+      dp_log("dynpoc: op %u failed: errno %d\n", shm->cmd.op, (int)-r);
     }
   }
-  return NULL;
 }
 
 static char shm_path[64];
@@ -991,56 +983,63 @@ static int start_locked(void);
 // control thread. It returns 0, or a negative errno. Calling it again after
 // it succeeded does nothing; calling it again after a failure retries.
 __attribute__((visibility("default"))) int dynpoc_start(void) {
-  static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
-  static int started;
-  pthread_mutex_lock(&mu);
+  static int lock, started;
+  while (__atomic_exchange_n(&lock, 1, __ATOMIC_ACQUIRE)) {
+    dp_sleep_ns(100 * 1000);
+  }
   int r = 0;
   if (!started) {
     r = start_locked();
     started = r == 0;
   }
-  pthread_mutex_unlock(&mu);
+  __atomic_store_n(&lock, 0, __ATOMIC_RELEASE);
   return r;
 }
 
 __attribute__((constructor)) static void dynpoc_init(void) {
-  const char *no = getenv("DYNPOC_NO_AUTOSTART");
+  dp_init();
+  const char *no = dp_getenv("DYNPOC_NO_AUTOSTART");
   if (no && no[0] == '1') {
     return;
   }
   dynpoc_start();
 }
 
+static void unlink_shm(void) {
+  dp_syscall(SYS_unlinkat, AT_FDCWD, shm_path, 0);
+}
+
 static int start_locked(void) {
-  self_pid = getpid();
-  const char *nostw = getenv("DYNPOC_NO_STW");
+  dp_init();
+  self_pid = dp_getpid();
+  const char *nostw = dp_getenv("DYNPOC_NO_STW");
   stw_disabled = nostw && nostw[0] == '1';
-  proc_mem_fd = open("/proc/self/mem", O_RDWR | O_CLOEXEC);
-  const char *clob = getenv("DYNPOC_CLOBBER");
+  if (proc_mem_fd < 0) {
+    proc_mem_fd = (int)dp_open("/proc/self/mem", O_RDWR | O_CLOEXEC, 0);
+  }
+  const char *clob = dp_getenv("DYNPOC_CLOBBER");
   clobber_regs = clob && clob[0] == '1';
-  page_size = sysconf(_SC_PAGESIZE);
-  snprintf(shm_path, sizeof(shm_path), "/dev/shm/dynpoc.%d", (int)self_pid);
-  int fd = open(shm_path, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+  page_size = dp_page_size;
+  dp_snprintf(shm_path, sizeof(shm_path), "/dev/shm/dynpoc.%d", (int)self_pid);
+  int fd = (int)dp_open(shm_path, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
   if (fd < 0) {
-    int e = errno;
-    perror("dynpoc: open shm");
-    return -e;
+    dp_log("dynpoc: open %s: errno %d\n", shm_path, -fd);
+    return fd;
   }
   size_t sz = sizeof(struct dynpoc_shm);
-  if (ftruncate(fd, (off_t)sz) != 0) {
-    int e = errno;
-    perror("dynpoc: ftruncate");
-    close(fd);
-    unlink(shm_path);
-    return -e;
+  long r = dp_syscall(SYS_ftruncate, fd, sz);
+  if (r != 0) {
+    dp_log("dynpoc: ftruncate: errno %d\n", (int)-r);
+    dp_close(fd);
+    unlink_shm();
+    return (int)r;
   }
-  void *p = mmap(NULL, sz, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-  close(fd);
-  if (p == MAP_FAILED) {
-    int e = errno;
-    perror("dynpoc: mmap");
-    unlink(shm_path);
-    return -e;
+  void *p = dp_mmap(NULL, sz, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  dp_close(fd);
+  if (dp_mmap_failed(p)) {
+    dp_log("dynpoc: mmap: errno %d\n", (int)-(long)p);
+    unlink_shm();
+    return (int)(long)p;
   }
   struct dynpoc_shm *s = p;
   for (uint64_t i = 0; i < DYNPOC_RING_SLOTS; i++) {
@@ -1063,15 +1062,13 @@ static int start_locked(void) {
   shm->version = DYNPOC_VERSION;
   __atomic_store_n(&shm->magic, DYNPOC_MAGIC, __ATOMIC_RELEASE);
 
-  pthread_t t;
-  int e = pthread_create(&t, NULL, control_main, NULL);
-  if (e != 0) {
-    fprintf(stderr, "dynpoc: pthread_create: %s\n", strerror(e));
-    munmap(p, sz);
+  long tid = dp_spawn_thread(control_main, NULL, 256 << 10);
+  if (tid < 0) {
+    dp_log("dynpoc: clone: errno %d\n", (int)-tid);
+    dp_munmap(p, sz);
     shm = NULL;
-    unlink(shm_path);
-    return -e;
+    unlink_shm();
+    return (int)tid;
   }
-  pthread_detach(t);
   return 0;
 }
