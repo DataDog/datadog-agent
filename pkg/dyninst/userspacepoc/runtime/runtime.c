@@ -86,17 +86,25 @@ static inline void cpu_relax(void) {
 
 static int clobber_regs;
 
-static void emit_event(uint32_t id, const uint64_t *abi, const uint64_t *fabi,
-                       uint64_t g) {
-  if (id >= DYNPOC_MAX_PROBES) {
-    return;
-  }
-  struct dynpoc_probe *p = &shm->probes[id];
-  if (!__atomic_load_n(&p->enabled, __ATOMIC_ACQUIRE)) {
-    return;
-  }
-  __atomic_fetch_add(&shm->stat_handler_calls, 1, __ATOMIC_RELAXED);
-  __atomic_fetch_add(&p->hits, 1, __ATOMIC_RELAXED);
+// The work of one DYNPOC_MODE_ARGS hit, run guarded. pending is the claimed
+// ring slot while the event is being filled in, so that an aborted run can
+// still publish it.
+struct args_run {
+  uint32_t id;
+  struct dynpoc_probe *p;
+  const uint64_t *abi, *fabi;
+  uint64_t g;
+  struct dynpoc_event *pending;
+  uint64_t pending_pos;
+};
+
+static void emit_event(void *arg) {
+  struct args_run *run = arg;
+  uint32_t id = run->id;
+  struct dynpoc_probe *p = run->p;
+  const uint64_t *abi = run->abi, *fabi = run->fabi;
+  uint64_t g = run->g;
+  dn_test_misbehave();
 
   // Bounded MPSC queue (Vyukov): a slot is free for position pos when its
   // seq equals pos, and holds an event for the consumer when seq == pos+1.
@@ -119,6 +127,9 @@ static void emit_event(uint32_t id, const uint64_t *abi, const uint64_t *fabi,
       pos = __atomic_load_n(&shm->ring_head, __ATOMIC_RELAXED);
     }
   }
+  run->pending_pos = pos;
+  run->pending = ev;
+  dn_test_ring_fault();
 
   ev->probe_id = id;
   ev->tid = my_tid(g);
@@ -170,22 +181,96 @@ static void emit_event(uint32_t id, const uint64_t *abi, const uint64_t *fabi,
     }
   }
   ev->nvals = nvals;
+  run->pending = NULL;
   __atomic_store_n(&ev->seq, pos + 1, __ATOMIC_RELEASE);
 }
 
-// Returns the probe if it is enabled in dyninst mode, counting the hit.
-static struct dynpoc_probe *dyninst_probe(uint32_t id) {
+// Returns the probe if it is enabled in the given mode, counting the hit
+// and choosing the test injection for it.
+static struct dynpoc_probe *probe_hit(uint32_t id, uint32_t mode,
+                                      uint32_t *inject) {
   if (id >= DYNPOC_MAX_PROBES) {
     return NULL;
   }
   struct dynpoc_probe *p = &shm->probes[id];
-  if (p->mode != DYNPOC_MODE_DYNINST ||
-      !__atomic_load_n(&p->enabled, __ATOMIC_ACQUIRE)) {
+  if (p->mode != mode || !__atomic_load_n(&p->enabled, __ATOMIC_ACQUIRE)) {
     return NULL;
   }
   __atomic_fetch_add(&shm->stat_handler_calls, 1, __ATOMIC_RELAXED);
-  __atomic_fetch_add(&p->hits, 1, __ATOMIC_RELAXED);
+  uint64_t hit = __atomic_add_fetch(&p->hits, 1, __ATOMIC_RELAXED);
+  *inject = 0;
+  if (p->test_inject && p->test_every && hit % p->test_every == 0) {
+    *inject = p->test_inject;
+  }
   return p;
+}
+
+#define DEFAULT_RUN_BUDGET_NS (20ull * 1000 * 1000)
+
+// Runs fn(arg) guarded (see dn_guarded) and accounts for an abort: the
+// probe is disabled once it has had shm->fault_limit aborted runs.
+static int run_guarded(struct dynpoc_probe *p, uint32_t tid, uint32_t inject,
+                       void (*fn)(void *), void *arg) {
+  struct dn_abort ab;
+  int r = dn_guarded(tid, inject, fn, arg, &ab);
+  if (r == DN_RUN_NOCTX) {
+    __atomic_fetch_add(&shm->stat_dropped, 1, __ATOMIC_RELAXED);
+    return r;
+  }
+  if (r != DN_RUN_ABORTED) {
+    return r;
+  }
+  __atomic_fetch_add(ab.sig ? &shm->stat_aborts_fault
+                            : &shm->stat_aborts_budget,
+                     1, __ATOMIC_RELAXED);
+  p->last_sig = (uint32_t)ab.sig;
+  p->last_pc = ab.pc;
+  p->last_addr = ab.addr;
+  uint64_t faults = __atomic_add_fetch(&p->faults, 1, __ATOMIC_RELAXED);
+  uint64_t limit = shm->fault_limit ? shm->fault_limit : 1;
+  if (faults >= limit) {
+    __atomic_store_n(&p->enabled, 0, __ATOMIC_RELEASE);
+    uint32_t was = __atomic_exchange_n(&p->disabled, 1, __ATOMIC_ACQ_REL);
+    if (!was) {
+      __atomic_fetch_add(&shm->stat_probes_disabled, 1, __ATOMIC_RELAXED);
+    }
+  }
+  return r;
+}
+
+// The work of one DYNPOC_MODE_DYNINST hit, run guarded.
+struct dyninst_run {
+  struct dynpoc_probe *p;
+  const uint64_t *in;
+  const struct dn_store *st;
+  uint32_t nst;
+};
+
+static void dyninst_body(void *arg) {
+  struct dyninst_run *d = arg;
+  dn_test_misbehave();
+  dn_run(d->p->cookie, d->in, d->st, d->nst);
+}
+
+static void args_hit(uint32_t id, const uint64_t *abi, const uint64_t *fabi,
+                     uint64_t g) {
+  uint32_t inject;
+  struct dynpoc_probe *p = probe_hit(id, DYNPOC_MODE_ARGS, &inject);
+  if (!p) {
+    return;
+  }
+  struct args_run a = {
+      .id = id, .p = p, .abi = abi, .fabi = fabi, .g = g};
+  if (run_guarded(p, my_tid(g), inject, emit_event, &a) == DN_RUN_ABORTED &&
+      a.pending) {
+    // The consumer waits for every slot in order, so the claimed one is
+    // published, marked.
+    a.pending->probe_id = id;
+    a.pending->flags = DYNPOC_EV_ABORTED;
+    a.pending->nvals = 0;
+    a.pending->str_len = 0;
+    __atomic_store_n(&a.pending->seq, a.pending_pos + 1, __ATOMIC_RELEASE);
+  }
 }
 
 // Builds the overlay of the prologue's stores. fp and lr are the register
@@ -223,7 +308,9 @@ HIDDEN void dynpoc_handler_amd64(struct dynpoc_regs_amd64 *r,
   uint64_t abi[9] = {r->rax, r->rbx, r->rcx, r->rdi, r->rsi,
                      r->r8,  r->r9,  r->r10, r->r11};
   uint64_t fabi[15];
-  struct dynpoc_probe *dp = dyninst_probe((uint32_t)frame[1]);
+  uint32_t inject;
+  struct dynpoc_probe *dp =
+      probe_hit((uint32_t)frame[1], DYNPOC_MODE_DYNINST, &inject);
   if (dp) {
     // The stub's pushes sit below the entry SP; r12 and r13 were used as
     // scratch after the stub saved them.
@@ -235,13 +322,14 @@ HIDDEN void dynpoc_handler_amd64(struct dynpoc_regs_amd64 *r,
                        esp + (int64_t)dp->sp_delta,
                        r->r8, r->r9, r->r10, r->r11, frame[3], frame[2],
                        r->r14, r->r15, dp->inject_pc};
-    dn_run(dp->cookie, in, st, nst, my_tid(r->r14));
+    struct dyninst_run d = {.p = dp, .in = in, .st = st, .nst = nst};
+    run_guarded(dp, my_tid(r->r14), inject, dyninst_body, &d);
     return;
   }
   for (int i = 0; i < 15; i++) {
     memcpy(&fabi[i], xsave + 160 + 16 * i, 8);
   }
-  emit_event((uint32_t)frame[1], abi, fabi, r->r14);
+  args_hit((uint32_t)frame[1], abi, fabi, r->r14);
   if (clobber_regs) {
     // Test mode: destroy the argument and vector registers, so that
     // anything the trampoline fails to restore shows up as a wrong result
@@ -276,7 +364,9 @@ struct dynpoc_regs_arm64 {
 
 HIDDEN void dynpoc_handler_arm64(struct dynpoc_regs_arm64 *r) {
   const uint64_t *frame = (const uint64_t *)r->gsp;
-  struct dynpoc_probe *dp = dyninst_probe((uint32_t)frame[4]);
+  uint32_t inject;
+  struct dynpoc_probe *dp =
+      probe_hit((uint32_t)frame[4], DYNPOC_MODE_DYNINST, &inject);
   if (dp) {
     // The stub's 64 bytes sit below the entry SP; x15, x16 and x17 were
     // used as scratch after the stub saved them.
@@ -295,7 +385,8 @@ HIDDEN void dynpoc_handler_arm64(struct dynpoc_regs_arm64 *r) {
     }
     in[31] = esp + (int64_t)dp->sp_delta;
     in[32] = dp->inject_pc;
-    dn_run(dp->cookie, in, st, nst, my_tid(r->x[28]));
+    struct dyninst_run d = {.p = dp, .in = in, .st = st, .nst = nst};
+    run_guarded(dp, my_tid(r->x[28]), inject, dyninst_body, &d);
     return;
   }
   uint64_t abi[16];
@@ -307,7 +398,7 @@ HIDDEN void dynpoc_handler_arm64(struct dynpoc_regs_arm64 *r) {
   for (int i = 0; i < 16; i++) {
     fabi[i] = (uint64_t)r->q[i];
   }
-  emit_event((uint32_t)frame[4], abi, fabi, r->x[28]);
+  args_hit((uint32_t)frame[4], abi, fabi, r->x[28]);
   if (clobber_regs) {
     // Test mode: destroy the argument and vector registers, so that
     // anything the trampoline fails to restore shows up as a wrong result
@@ -620,6 +711,27 @@ static int chain_install(struct chain *c) {
 static void stw_stop(void *ucv);
 static void stw_handler(int sig, siginfo_t *si, void *ucv);
 
+// Aborts the guarded run the signal interrupted, if it should (see
+// dn_on_signal), by making the thread resume at dynpoc_guarded_abort.
+static int abort_run(int sig, siginfo_t *si, void *ucv, int watchdog) {
+  ucontext_t *uc = ucv;
+#if defined(__x86_64__)
+  greg_t *sp = &uc->uc_mcontext.gregs[REG_RSP];
+  greg_t *pc = &uc->uc_mcontext.gregs[REG_RIP];
+#elif defined(__aarch64__)
+  __typeof__(uc->uc_mcontext.sp) *sp = &uc->uc_mcontext.sp;
+  __typeof__(uc->uc_mcontext.pc) *pc = &uc->uc_mcontext.pc;
+#endif
+  uint64_t rsp = dn_on_signal(sig, (uint64_t)*sp, (uint64_t)*pc,
+                              watchdog ? 0 : (uint64_t)si->si_addr, watchdog);
+  if (!rsp) {
+    return 0;
+  }
+  *sp = rsp;
+  *pc = (uint64_t)(uintptr_t)dynpoc_guarded_abort;
+  return 1;
+}
+
 // The stop signal is SIGURG, chained to the Go runtime's handler. Go
 // uses SIGURG for async preemption and never blocks it (blockableSig), not
 // even in the thread os/signal keeps with every other signal blocked, and its
@@ -632,11 +744,20 @@ static struct chain stw_chain = {
     .prev = &stw_chain.buf[0],
 };
 
+// SIGURG is also the watchdog's signal (dn_watchdog): one that interrupted
+// a run the watchdog asked to stop aborts it instead of reaching Go.
 static void stw_handler(int sig, siginfo_t *si, void *ucv) {
   stw_stop(ucv);
+  if (abort_run(sig, si, ucv, 1 /* watchdog */)) {
+    return;
+  }
   chain_forward(&stw_chain, sig, si, ucv);
 }
 
+// Synchronous faults. A fault in a probe run aborts the run (dn_on_signal);
+// those signals never reach Go, which would crash the program for a fault
+// outside Go code.
+//
 // A stub runs the instruction it displaced from the patch site at another
 // address. If that instruction faults (Go's nil checks are loads that
 // fault), the Go runtime's handler must see the fault at the site, inside
@@ -645,22 +766,38 @@ static void stw_handler(int sig, siginfo_t *si, void *ucv) {
 // instruction runs with the registers and stack exactly as at the site, so
 // changing the PC is enough.
 static void fault_handler(int sig, siginfo_t *si, void *ucv);
-static struct chain fault_chains[2] = {
+#define NFAULT_CHAINS 5
+static struct chain fault_chains[NFAULT_CHAINS] = {
     {.sig = SIGSEGV, .handler = (void *)fault_handler,
      .prev = &fault_chains[0].buf[0]},
     {.sig = SIGBUS, .handler = (void *)fault_handler,
      .prev = &fault_chains[1].buf[0]},
+    {.sig = SIGFPE, .handler = (void *)fault_handler,
+     .prev = &fault_chains[2].buf[0]},
+    {.sig = SIGILL, .handler = (void *)fault_handler,
+     .prev = &fault_chains[3].buf[0]},
+    {.sig = SIGTRAP, .handler = (void *)fault_handler,
+     .prev = &fault_chains[4].buf[0]},
 };
 
 static void fault_handler(int sig, siginfo_t *si, void *ucv) {
-  struct chain *c = &fault_chains[sig == SIGBUS];
+  struct chain *c = &fault_chains[0];
+  for (int i = 0; i < NFAULT_CHAINS; i++) {
+    if (fault_chains[i].sig == sig) {
+      c = &fault_chains[i];
+    }
+  }
+  if (abort_run(sig, si, ucv, 0 /* watchdog */)) {
+    return;
+  }
   ucontext_t *uc = ucv;
 #if defined(__x86_64__)
   uint64_t *pc = (uint64_t *)&uc->uc_mcontext.gregs[REG_RIP];
 #elif defined(__aarch64__)
   uint64_t *pc = (uint64_t *)&uc->uc_mcontext.pc;
 #endif
-  for (int i = 0; i < DYNPOC_MAX_PROBES; i++) {
+  for (int i = 0; i < DYNPOC_MAX_PROBES && (sig == SIGSEGV || sig == SIGBUS);
+       i++) {
     struct dynpoc_probe *p = &shm->probes[i];
     uint64_t reloc = __atomic_load_n(&p->reloc_pc, __ATOMIC_ACQUIRE);
     if (reloc != 0 && reloc == *pc) {
@@ -877,7 +1014,7 @@ static int write_text(uint64_t addr, const uint8_t *data, uint32_t len) {
 
 static int stw_patch(uint64_t addr, const uint8_t *data, uint32_t len,
                      uint64_t lo, uint64_t hi) {
-  for (int i = 0; i < 2; i++) {
+  for (int i = 0; i < NFAULT_CHAINS; i++) {
     int r = chain_install(&fault_chains[i]);
     if (r) {
       return r;
@@ -965,6 +1102,119 @@ static int stw_patch(uint64_t addr, const uint8_t *data, uint32_t len,
   return -EAGAIN;
 }
 
+// Patches program text and records the site (dynpoc_shm.sites) with the
+// bytes it replaced, so that the runtime can restore it without the agent.
+// A patch that writes a site's original bytes back makes it inactive.
+static int patch_site(uint64_t addr, const uint8_t *data, uint32_t len,
+                      uint64_t lo, uint64_t hi) {
+  if (len == 0 || len > DYNPOC_SITE_MAX_LEN) {
+    return -EINVAL;
+  }
+  struct dynpoc_site *s = NULL;
+  for (uint32_t i = 0; i < shm->nsites; i++) {
+    if (shm->sites[i].addr == addr) {
+      s = &shm->sites[i];
+      break;
+    }
+  }
+  int fresh = !s;
+  if (fresh) {
+    if (shm->nsites == DYNPOC_MAX_SITES) {
+      return -ENOSPC;
+    }
+    s = &shm->sites[shm->nsites];
+    s->active = 0;
+  }
+  if (!s->active) {
+    s->addr = addr;
+    s->len = len;
+    s->lo = lo;
+    s->hi = hi;
+    memcpy(s->orig, (const void *)addr, len);
+  }
+  int r = stw_patch(addr, data, len, lo, hi);
+  if (r) {
+    return r;
+  }
+  if (s->active && len == s->len && memcmp(data, s->orig, len) == 0) {
+    __atomic_store_n(&s->active, 0, __ATOMIC_RELEASE);
+  } else {
+    __atomic_store_n(&s->active, 1, __ATOMIC_RELEASE);
+  }
+  if (fresh) {
+    __atomic_store_n(&shm->nsites, shm->nsites + 1, __ATOMIC_RELEASE);
+  }
+  return 0;
+}
+
+// DYNPOC_OP_RESET: disables every probe, then restores every active site.
+static int reset_all(uint64_t *restored) {
+  for (int i = 0; i < DYNPOC_MAX_PROBES; i++) {
+    __atomic_store_n(&shm->probes[i].enabled, 0, __ATOMIC_RELEASE);
+  }
+  uint64_t n = 0;
+  for (uint32_t i = 0; i < shm->nsites; i++) {
+    struct dynpoc_site *s = &shm->sites[i];
+    if (!s->active) {
+      continue;
+    }
+    int r = stw_patch(s->addr, s->orig, s->len, s->lo, s->hi);
+    if (r) {
+      return r;
+    }
+    __atomic_store_n(&s->active, 0, __ATOMIC_RELEASE);
+    __atomic_fetch_add(&shm->stat_sites_restored, 1, __ATOMIC_RELAXED);
+    n++;
+  }
+  *restored = n;
+  return 0;
+}
+
+// Periodic work of the control thread, at most once a millisecond: the
+// run watchdog and the agent's lease.
+static void housekeeping(void) {
+  static uint64_t last, hb_seen, hb_time;
+  static int armed;
+  uint64_t now = now_ns();
+  if (now - last < 1000 * 1000) {
+    return;
+  }
+  last = now;
+  if (stw_chain.installed) {
+    uint64_t budget = shm->run_budget_ns ? shm->run_budget_ns
+                                         : DEFAULT_RUN_BUDGET_NS;
+    int n = dn_watchdog(now, budget, stw_chain.sig);
+    if (n) {
+      __atomic_fetch_add(&shm->stat_watchdog_signals, (uint64_t)n,
+                         __ATOMIC_RELAXED);
+    }
+  }
+  uint64_t lease = __atomic_load_n(&shm->lease_ns, __ATOMIC_ACQUIRE);
+  uint64_t hb = __atomic_load_n(&shm->heartbeat, __ATOMIC_ACQUIRE);
+  if (!lease) {
+    armed = 0;
+    return;
+  }
+  if (!armed || hb != hb_seen) {
+    armed = 1;
+    hb_seen = hb;
+    hb_time = now;
+    return;
+  }
+  if (now - hb_time <= lease) {
+    return;
+  }
+  dp_log("dynpoc: no agent heartbeat for %llums: removing probes\n",
+         (unsigned long long)((now - hb_time) / 1000000));
+  __atomic_fetch_add(&shm->stat_lease_expiries, 1, __ATOMIC_RELAXED);
+  __atomic_store_n(&shm->lease_ns, 0, __ATOMIC_RELEASE);
+  armed = 0;
+  uint64_t n = 0;
+  int r = reset_all(&n);
+  dp_log("dynpoc: restored %llu sites (errno %d)\n", (unsigned long long)n,
+         -r);
+}
+
 // ---------------------------------------------------------------------------
 // Control thread.
 
@@ -990,7 +1240,7 @@ static int64_t do_cmd(struct dynpoc_cmd *c, uint64_t *result_addr) {
     if (c->len > DYNPOC_CMD_DATA) {
       return -EINVAL;
     }
-    return stw_patch(c->addr, c->data, c->len, c->lo, c->hi);
+    return patch_site(c->addr, c->data, c->len, c->lo, c->hi);
   case DYNPOC_OP_DN_VAR:
     c->data[DYNPOC_DN_NAME_MAX - 1] = 0;
     return dn_set_var((const char *)c->data, c->arg);
@@ -1006,6 +1256,8 @@ static int64_t do_cmd(struct dynpoc_cmd *c, uint64_t *result_addr) {
     return dn_map_write((const char *)c->data, c->addr,
                         c->data + DYNPOC_DN_NAME_MAX,
                         c->len - DYNPOC_DN_NAME_MAX);
+  case DYNPOC_OP_RESET:
+    return reset_all(result_addr);
   default:
     return -ENOSYS;
   }
@@ -1021,6 +1273,7 @@ static void control_main(void *arg) {
   __atomic_store_n(&shm->ready, 1, __ATOMIC_RELEASE);
   uint64_t done = 0;
   for (;;) {
+    housekeeping();
     uint64_t seq = __atomic_load_n(&shm->cmd_seq, __ATOMIC_ACQUIRE);
     if (seq == done) {
       dp_sleep_ns(50 * 1000);

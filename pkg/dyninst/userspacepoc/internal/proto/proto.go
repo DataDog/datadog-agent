@@ -15,7 +15,7 @@ import (
 // Constants mirrored from dynpoc.h.
 const (
 	Magic     = 0x31434f504e5944
-	Version   = 4
+	Version   = 5
 	ArchAMD64 = 1
 	ArchARM64 = 2
 
@@ -27,9 +27,12 @@ const (
 
 	DNNameMax    = 64
 	MaxFXStores  = 4
+	MaxSites     = 64
+	SiteMaxLen   = 16
 	OutRingCap   = 1 << 23
 	DropRingCap  = 1 << 14
 	BRingBusy    = 1 << 31
+	BRingDiscard = 1 << 30
 	ModeArgs     = 0
 	ModeDyninst  = 1
 	FXRegFP      = 1
@@ -42,6 +45,7 @@ const (
 	OpAllocNear = 2
 	OpWrite     = 3
 	OpPatch     = 4
+	OpReset     = 8
 
 	ArgInt    = 1
 	ArgString = 2
@@ -49,7 +53,26 @@ const (
 
 	EvStrFault = 1
 	EvStrTrunc = 2
+	EvAborted  = 4
 )
+
+// Test injections (enum dynpoc_test_inject).
+const (
+	InjectNone = iota
+	InjectSegv
+	InjectHang
+	InjectLock
+	InjectRing
+	InjectTrap
+	InjectStack
+)
+
+// InjectByName maps the names the agents' -inject flag takes to values.
+var InjectByName = map[string]uint32{
+	"none": InjectNone, "segv": InjectSegv, "hang": InjectHang,
+	"lock": InjectLock, "ring": InjectRing, "trap": InjectTrap,
+	"stack": InjectStack,
+}
 
 // Arg mirrors struct dynpoc_arg.
 type Arg struct {
@@ -80,6 +103,23 @@ type Probe struct {
 
 	RelocPC uint64
 	OrigPC  uint64
+
+	Faults     uint64
+	Disabled   uint32
+	LastSig    uint32
+	LastPC     uint64
+	LastAddr   uint64
+	TestInject uint32
+	TestEvery  uint32
+}
+
+// Site mirrors struct dynpoc_site.
+type Site struct {
+	Addr   uint64
+	Lo, Hi uint64
+	Len    uint32
+	Active uint32
+	Orig   [SiteMaxLen]byte
 }
 
 // BRing mirrors struct dynpoc_bring.
@@ -161,6 +201,22 @@ type Shm struct {
 	StatTrampRWX           uint64
 	StatSigReinstalls      uint64
 	StatFaultRemaps        uint64
+	StatAbortsFault        uint64
+	StatAbortsBudget       uint64
+	StatWatchdogSignals    uint64
+	StatProbesDisabled     uint64
+	StatLeaseExpiries      uint64
+	StatSitesRestored      uint64
+
+	FaultLimit  uint64
+	RunBudgetNs uint64
+
+	Heartbeat uint64
+	LeaseNs   uint64
+
+	NSites   uint32
+	PadSites uint32
+	Sites    [MaxSites]Site
 
 	Cmd    Cmd
 	Probes [MaxProbes]Probe
@@ -292,7 +348,13 @@ func PollRing(r *BRing, data []byte, max int, fn func([]byte)) int {
 		if h&BRingBusy != 0 {
 			break
 		}
-		size := uint64(h)
+		size := uint64(h &^ BRingDiscard)
+		if h&BRingDiscard != 0 {
+			// Abandoned by an aborted run.
+			cons += 8 + (size+7)&^7
+			atomic.StoreUint64(&r.Cons, cons)
+			continue
+		}
 		off := (cons + 8) & mask
 		if off+size <= r.Cap {
 			fn(data[off : off+size])
@@ -307,4 +369,29 @@ func PollRing(r *BRing, data []byte, max int, fn func([]byte)) int {
 		n++
 	}
 	return n
+}
+
+// StartLease makes the runtime remove every probe if the agent stops
+// incrementing the heartbeat for longer than lease (the agent died or
+// hangs). The returned function ends the lease.
+func (c *Client) StartLease(lease time.Duration) (stop func()) {
+	atomic.AddUint64(&c.S.Heartbeat, 1)
+	atomic.StoreUint64(&c.S.LeaseNs, uint64(lease))
+	done := make(chan struct{})
+	go func() {
+		t := time.NewTicker(lease / 4)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+				atomic.AddUint64(&c.S.Heartbeat, 1)
+			}
+		}
+	}()
+	return func() {
+		close(done)
+		atomic.StoreUint64(&c.S.LeaseNs, 0)
+	}
 }

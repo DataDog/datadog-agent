@@ -18,6 +18,12 @@
 //     BPF_MAP_TYPE_RINGBUF records.
 //   - bpf_probe_read_user is process_vm_readv on the own process, so a bad
 //     address returns -EFAULT instead of faulting.
+//
+// What the verifier guarantees for BPF (no faults, bounded run time) is
+// enforced at run time instead: every run is a guarded run (dn_guarded),
+// which a fault or the watchdog aborts. A run holds at most one lock and
+// one ring reservation at a time, and the context records both, so an
+// aborted run releases them.
 
 #define _GNU_SOURCE
 #include <errno.h>
@@ -49,6 +55,31 @@ struct dn_ctx {
   uint64_t cookie;
   const struct dn_store* stores;
   uint8_t* percpu[DN_MAX_PERCPU];
+
+  // Guarded runs. id (index + 1) is the value the context's runs store in
+  // the locks they hold.
+  int id;
+  uint32_t inject;
+  // Stack pointer dynpoc_guarded_abort resumes at; 0 outside a run.
+  uint64_t recover_sp;
+  // The lock the run holds or is acquiring, and the ring record it has
+  // reserved (header and data size).
+  int* lock;
+  uint32_t* ring_hdr;
+  uint32_t ring_size;
+  // run_seq counts runs; the watchdog sets abort_seq to the run it wants
+  // stopped, so a late signal cannot stop the next run.
+  uint64_t run_seq;
+  uint64_t run_start;
+  uint64_t abort_seq;
+  uint64_t abort_sent;
+  // The run the watchdog is timing (see dn_watchdog), and the thread's CPU
+  // time when it started to.
+  uint64_t wd_seq;
+  uint64_t wd_cpu0;
+  int abort_sig;
+  uint64_t abort_pc;
+  uint64_t abort_addr;
 };
 
 struct dn_map {
@@ -84,7 +115,7 @@ static inline struct dn_ctx* dn_cur(void) {
   return c->magic == DN_CTX_MAGIC ? c : NULL;
 }
 
-static struct dn_ctx* dn_ctx_new(void) {
+static struct dn_ctx* dn_ctx_new(int id) {
   // Over-allocate to align, then trim.
   size_t len = 2 * DN_CTX_SIZE;
   uint8_t* p = dp_mmap(NULL, len, PROT_READ | PROT_WRITE,
@@ -104,6 +135,7 @@ static struct dn_ctx* dn_ctx_new(void) {
               PROT_NONE);
   struct dn_ctx* c = (struct dn_ctx*)a;
   c->magic = DN_CTX_MAGIC;
+  c->id = id;
   return c;
 }
 
@@ -114,7 +146,7 @@ static struct dn_ctx* dn_ctx_get(uint32_t tid) {
     uint32_t i = (tid + n) % DN_NCTX;
     struct dn_ctx* c = __atomic_load_n(&dn_ctxs[i], __ATOMIC_ACQUIRE);
     if (!c) {
-      c = dn_ctx_new();
+      c = dn_ctx_new((int)i + 1);
       if (!c) {
         return NULL;
       }
@@ -136,8 +168,22 @@ static struct dn_ctx* dn_ctx_get(uint32_t tid) {
   return NULL;
 }
 
+static void dn_test_fault(void);
+
+// Locks hold the id of the context whose run holds them, so an aborted run
+// releases a lock only if it actually got it.
 static void dn_lock(int* l) {
-  while (__atomic_exchange_n(l, 1, __ATOMIC_ACQUIRE)) {
+  struct dn_ctx* c = dn_cur();
+  int id = c ? c->id : -1;
+  if (c) {
+    c->lock = l;
+  }
+  for (;;) {
+    int free = 0;
+    if (__atomic_compare_exchange_n(l, &free, id, 0, __ATOMIC_ACQUIRE,
+                                    __ATOMIC_RELAXED)) {
+      break;
+    }
     while (__atomic_load_n(l, __ATOMIC_RELAXED)) {
 #if defined(__x86_64__)
       __asm__ volatile("pause");
@@ -146,9 +192,18 @@ static void dn_lock(int* l) {
 #endif
     }
   }
+  if (c && c->inject == DYNPOC_INJECT_LOCK) {
+    dn_test_fault();
+  }
 }
 
-static void dn_unlock(int* l) { __atomic_store_n(l, 0, __ATOMIC_RELEASE); }
+static void dn_unlock(int* l) {
+  __atomic_store_n(l, 0, __ATOMIC_RELEASE);
+  struct dn_ctx* c = dn_cur();
+  if (c) {
+    c->lock = NULL;
+  }
+}
 
 static const struct dn_map_desc* dn_desc_by_state(struct dn_map** slot) {
   for (const struct dn_map_desc* d = dn_map_descs; d->name; d++) {
@@ -410,11 +465,24 @@ long dn_ringbuf_output(struct dn_map* m, const void* data, uint64_t size,
     return -ENOSPC;
   }
   uint32_t* hdr = (uint32_t*)(m->ring_data + (prod & (r->cap - 1)));
+  // Recorded before the record exists: an abort before prod moves marks a
+  // header past prod, which the next producer overwrites.
+  struct dn_ctx* c = dn_cur();
+  if (c) {
+    c->ring_size = (uint32_t)size;
+    c->ring_hdr = hdr;
+  }
   __atomic_store_n(hdr, (uint32_t)size | DYNPOC_BRING_BUSY, __ATOMIC_RELAXED);
   __atomic_store_n(&r->prod, prod + total, __ATOMIC_RELEASE);
   dn_unlock((int*)&r->lock);
+  if (c && c->inject == DYNPOC_INJECT_RING) {
+    dn_test_fault();
+  }
   dn_ring_copy(m->ring_data, r->cap, prod + 8, data, size);
   __atomic_store_n(hdr, (uint32_t)size, __ATOMIC_RELEASE);
+  if (c) {
+    c->ring_hdr = NULL;
+  }
   return 0;
 }
 
@@ -480,12 +548,12 @@ void dn_printk(const char* fmt, ...) {
 
 int dn_prog_entry(struct pt_regs* regs);
 
-void dynpoc_call_on_stack(void (*fn)(void*), void* arg, void* sp);
-
-static void dn_run_on_ctx(void* regs) { dn_prog_entry(regs); }
-
 void dn_run(uint64_t cookie, const uint64_t* in, const struct dn_store* stores,
-            uint32_t nstores, uint32_t tid) {
+            uint32_t nstores) {
+  struct dn_ctx* c = dn_cur();
+  if (!c) {
+    return;
+  }
   struct pt_regs regs;
   memset(&regs, 0, sizeof(regs));
 #if defined(__x86_64__)
@@ -513,20 +581,195 @@ void dn_run(uint64_t cookie, const uint64_t* in, const struct dn_store* stores,
   regs.sp = in[31];
   regs.pc = in[32];
 #endif
-  struct dn_ctx* c = dn_ctx_get(tid);
-  if (!c) {
-    __atomic_fetch_add(&dn_shm->stat_dropped, 1, __ATOMIC_RELAXED);
-    return;
-  }
-  c->tid = tid;
   c->cookie = cookie;
   c->stores = stores;
   c->nstores = nstores;
   __atomic_fetch_add(&dn_shm->stat_dn_runs, 1, __ATOMIC_RELAXED);
-  dynpoc_call_on_stack(dn_run_on_ctx, &regs,
-                       (uint8_t*)c + DN_CTX_SIZE);
+  dn_prog_entry(&regs);
   c->nstores = 0;
+}
+
+// Calls fn(arg) with the stack pointer at sp, after storing in *recover_sp
+// the stack pointer at which dynpoc_guarded_abort makes it return 1
+// instead of 0 (tramp_*.S).
+int dynpoc_guarded_call(void (*fn)(void*), void* arg, void* sp,
+                        uint64_t* recover_sp);
+
+int dn_guarded(uint32_t tid, uint32_t inject, void (*fn)(void*), void* arg,
+               struct dn_abort* ab) {
+  struct dn_ctx* c = dn_ctx_get(tid);
+  if (!c) {
+    return DN_RUN_NOCTX;
+  }
+  c->tid = tid;
+  c->inject = inject;
+  c->lock = NULL;
+  c->ring_hdr = NULL;
+  // The watchdog reads run_seq, then run_start: publishing them in the
+  // other order means it never pairs a new run with an older start.
+  __atomic_store_n(&c->run_start, dp_now_ns(), __ATOMIC_RELAXED);
+  __atomic_fetch_add(&c->run_seq, 1, __ATOMIC_RELEASE);
+  int aborted = dynpoc_guarded_call(fn, arg, (uint8_t*)c + DN_CTX_SIZE,
+                                    &c->recover_sp);
+  __atomic_store_n(&c->recover_sp, 0, __ATOMIC_RELEASE);
+  if (aborted) {
+    // The ring record first: while the run holds the ring's lock, no one
+    // can reserve the space whose header it marks.
+    if (c->ring_hdr) {
+      __atomic_store_n(c->ring_hdr, c->ring_size | DYNPOC_BRING_DISCARD,
+                       __ATOMIC_RELEASE);
+    }
+    if (c->lock) {
+      int id = c->id;
+      __atomic_compare_exchange_n(c->lock, &id, 0, 0, __ATOMIC_RELEASE,
+                                  __ATOMIC_RELAXED);
+    }
+    ab->sig = c->abort_sig;
+    ab->pc = c->abort_pc;
+    ab->addr = c->abort_addr;
+  }
+  c->lock = NULL;
+  c->ring_hdr = NULL;
+  c->nstores = 0;
+  c->inject = 0;
   __atomic_store_n(&c->busy, 0, __ATOMIC_RELEASE);
+  return aborted ? DN_RUN_ABORTED : DN_RUN_OK;
+}
+
+uint32_t dn_inject(void) {
+  struct dn_ctx* c = dn_cur();
+  return c ? c->inject : 0;
+}
+
+uint64_t dn_on_signal(int sig, uint64_t sp, uint64_t pc, uint64_t addr,
+                      int watchdog) {
+  // Only the runtime's code runs on a context's stack, so a signal taken
+  // there interrupted a run. The address is checked against the contexts
+  // rather than dereferenced: sp may point anywhere.
+  uintptr_t base = sp & ~(uintptr_t)(DN_CTX_SIZE - 1);
+  struct dn_ctx* c = NULL;
+  for (uint32_t i = 0; i < DN_NCTX; i++) {
+    struct dn_ctx* x = __atomic_load_n(&dn_ctxs[i], __ATOMIC_ACQUIRE);
+    if ((uintptr_t)x == base) {
+      c = x;
+      break;
+    }
+  }
+  if (!c || !__atomic_load_n(&c->busy, __ATOMIC_ACQUIRE)) {
+    return 0;
+  }
+  uint64_t rsp = __atomic_load_n(&c->recover_sp, __ATOMIC_ACQUIRE);
+  if (!rsp || c->tid != (uint32_t)dp_gettid()) {
+    return 0;
+  }
+  if (watchdog && __atomic_load_n(&c->abort_seq, __ATOMIC_ACQUIRE) !=
+                      __atomic_load_n(&c->run_seq, __ATOMIC_ACQUIRE)) {
+    return 0;
+  }
+  c->abort_sig = watchdog ? 0 : sig;
+  c->abort_pc = pc;
+  c->abort_addr = watchdog ? 0 : addr;
+  return rsp;
+}
+
+// CPU time of thread tid of this process, or 0 if it cannot be read.
+static uint64_t dn_thread_cpu_ns(uint32_t tid) {
+  // MAKE_THREAD_CPUCLOCK(tid, CPUCLOCK_SCHED) from the kernel's
+  // posix-timers.h.
+  long clk = (long)((~(unsigned long)tid) << 3) | 6;
+  struct {
+    long sec, nsec;
+  } ts;
+  if (dp_syscall(SYS_clock_gettime, clk, &ts) != 0) {
+    return 0;
+  }
+  return (uint64_t)ts.sec * 1000000000ull + (uint64_t)ts.nsec;
+}
+
+// The budget is CPU time, so that a run whose thread is not scheduled is
+// not aborted. Reading a thread's CPU time is a system call, too slow for
+// every run, so the watchdog only starts timing a run once it has lasted
+// budget of wall time; it aborts the run once the thread has used budget
+// of CPU time since then.
+int dn_watchdog(uint64_t now, uint64_t budget, int sig) {
+  int sent = 0;
+  for (uint32_t i = 0; i < DN_NCTX; i++) {
+    struct dn_ctx* c = __atomic_load_n(&dn_ctxs[i], __ATOMIC_ACQUIRE);
+    if (!c || !__atomic_load_n(&c->busy, __ATOMIC_ACQUIRE) ||
+        !__atomic_load_n(&c->recover_sp, __ATOMIC_ACQUIRE)) {
+      continue;
+    }
+    uint64_t seq = __atomic_load_n(&c->run_seq, __ATOMIC_ACQUIRE);
+    uint64_t start = __atomic_load_n(&c->run_start, __ATOMIC_RELAXED);
+    if (now < start || now - start < budget) {
+      continue;
+    }
+    if (__atomic_load_n(&c->abort_seq, __ATOMIC_RELAXED) != seq) {
+      uint64_t cpu = dn_thread_cpu_ns(c->tid);
+      if (c->wd_seq != seq) {
+        c->wd_seq = seq;
+        c->wd_cpu0 = cpu;
+        continue;
+      }
+      if (cpu - c->wd_cpu0 < budget) {
+        continue;
+      }
+    } else if (now - c->abort_sent < budget) {
+      // Signal again every budget_ns: a signal can land before the run's
+      // stack switch, where it does not stop the run.
+      continue;
+    }
+    __atomic_store_n(&c->abort_seq, seq, __ATOMIC_RELEASE);
+    c->abort_sent = now;
+    if (dp_syscall(SYS_tgkill, dn_pid, c->tid, sig) == 0) {
+      sent++;
+    }
+  }
+  return sent;
+}
+
+// Test injections (enum dynpoc_test_inject).
+
+static void dn_test_fault(void) {
+  volatile uintptr_t bad = 16;
+  (void)*(volatile uint64_t*)bad;
+}
+
+// Far more frames than fit on a context's stack.
+static volatile int dn_test_depth = 1 << 20;
+
+static int __attribute__((noinline)) dn_test_recurse(int n) {
+  volatile char buf[1024];
+  buf[0] = (char)n;
+  int r = n < dn_test_depth ? dn_test_recurse(n + 1) : 0;
+  // Using buf after the call keeps every frame alive.
+  __asm__ volatile("" ::"r"(buf) : "memory");
+  return r + buf[0];
+}
+
+void dn_test_misbehave(void) {
+  switch (dn_inject()) {
+  case DYNPOC_INJECT_SEGV:
+    dn_test_fault();
+    break;
+  case DYNPOC_INJECT_HANG:
+    for (;;) {
+      __asm__ volatile("" ::: "memory");
+    }
+  case DYNPOC_INJECT_TRAP:
+    __builtin_trap();
+  case DYNPOC_INJECT_STACK:
+    dn_test_recurse(0);
+    break;
+  default:
+    break;
+  }
+}
+
+void dn_test_ring_fault(void) {
+  if (dn_inject() == DYNPOC_INJECT_RING) {
+    dn_test_fault();
+  }
 }
 
 void dn_init(struct dynpoc_shm* shm, int pid) {

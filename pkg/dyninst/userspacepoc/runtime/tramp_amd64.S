@@ -131,22 +131,47 @@ dynpoc_sigreturn:
 	hlt
 	.size dynpoc_sigreturn, .-dynpoc_sigreturn
 
-// void dynpoc_call_on_stack(void (*fn)(void *), void *arg, void *sp): calls
-// fn(arg) with the stack pointer at sp (16-byte aligned).
-	.globl dynpoc_call_on_stack
-	.hidden dynpoc_call_on_stack
-	.type dynpoc_call_on_stack, @function
-dynpoc_call_on_stack:
+// int dynpoc_guarded_call(void (*fn)(void *), void *arg, void *sp,
+//                         uint64_t *recover_sp): saves the callee-saved
+// registers on the current stack, stores the stack pointer in *recover_sp,
+// and calls fn(arg) with the stack pointer at sp (16-byte aligned). Returns
+// 0 when fn returns. A signal handler that aborts the run resumes the
+// thread at dynpoc_guarded_abort with the stack pointer at *recover_sp,
+// which makes the call return 1 with the registers restored.
+	.globl dynpoc_guarded_call
+	.hidden dynpoc_guarded_call
+	.type dynpoc_guarded_call, @function
+dynpoc_guarded_call:
 	push %rbp
-	mov %rsp, %rbp
+	push %rbx
+	push %r12
+	push %r13
+	push %r14
+	push %r15
+	sub $8, %rsp
+	mov %rcx, %rbx
+	mov %rsp, (%rbx)
 	mov %rdx, %rsp
 	mov %rdi, %rax
 	mov %rsi, %rdi
 	call *%rax
-	mov %rbp, %rsp
+	mov (%rbx), %rsp
+	xor %eax, %eax
+	jmp 1f
+	.globl dynpoc_guarded_abort
+	.hidden dynpoc_guarded_abort
+dynpoc_guarded_abort:
+	cld
+	mov $1, %eax
+1:	add $8, %rsp
+	pop %r15
+	pop %r14
+	pop %r13
+	pop %r12
+	pop %rbx
 	pop %rbp
 	ret
-	.size dynpoc_call_on_stack, .-dynpoc_call_on_stack
+	.size dynpoc_guarded_call, .-dynpoc_guarded_call
 #endif
 
 	.section .note.GNU-stack,"",@progbits

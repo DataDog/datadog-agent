@@ -14,6 +14,7 @@
 package main
 
 import (
+	"bytes"
 	"debug/elf"
 	"encoding/json"
 	"flag"
@@ -21,6 +22,8 @@ import (
 	"log"
 	"os"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -98,12 +101,44 @@ func main() {
 	noRemap := flag.Bool("no-fault-remap", false, "do not tell the runtime "+
 		"where the displaced instructions are, so a fault in one is not "+
 		"reported at its original PC (shows that the remapping is needed)")
+	inject := flag.String("inject", "none", "test fault isolation: every "+
+		"-inject-every-th hit of each probe, the probe run does one of "+
+		"segv, hang, lock (segv holding a map or ring lock), ring (segv "+
+		"with a ring record reserved), trap, stack (stack overflow)")
+	injectEvery := flag.Uint("inject-every", 1000, "see -inject")
+	faultLimit := flag.Uint64("fault-limit", 1, "aborted runs after which "+
+		"the runtime disables a probe")
+	runBudget := flag.Duration("run-budget", 0, "how long a probe run may "+
+		"take before the watchdog aborts it (0: the runtime's default, 20ms)")
+	lease := flag.Duration("lease", 2*time.Second, "the runtime removes the "+
+		"probes if the agent's heartbeat stops for this long (0: never)")
+	crashAfter := flag.Duration("crash-after", 0, "test: SIGKILL the agent "+
+		"this long after attaching")
+	inspect := flag.Bool("inspect", false, "only report the runtime's "+
+		"patched sites, comparing the live text with the binary (reads "+
+		"/proc/<pid>/mem, which needs ptrace access), and its fault and "+
+		"lease counters")
 	flag.Parse()
 	if *pid == 0 {
 		log.Fatal("-pid is required")
 	}
+	injectMode, ok := proto.InjectByName[*inject]
+	if !ok {
+		log.Fatalf("unknown -inject %q", *inject)
+	}
 	t0 := time.Now()
 	exe := fmt.Sprintf("/proc/%d/exe", *pid)
+	if *inspect {
+		c, err := proto.Open(*pid, 5*time.Second)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if !inspectTarget(c, *pid, exe) {
+			os.Exit(1)
+		}
+		fmt.Println("inspect OK")
+		return
+	}
 	bin, err := binfo.Open(*pid)
 	if err != nil {
 		log.Fatal(err)
@@ -161,6 +196,24 @@ func main() {
 		log.Fatal(err)
 	}
 	s := c.S
+	// A previous agent may have died with probes installed: take over by
+	// removing them.
+	if n, err := c.Do(proto.OpReset, 0, 0, 0, 0, nil); err != nil {
+		log.Fatal(err)
+	} else if n > 0 {
+		log.Printf("removed %d sites left by a previous agent", n)
+	}
+	// Records the previous agent left unread came from its program, which
+	// this agent cannot decode.
+	for _, r := range []*proto.BRing{&s.OutRing, &s.DropRing} {
+		atomic.StoreUint64(&r.Cons, atomic.LoadUint64(&r.Prod))
+	}
+	stopLease := func() {}
+	if *lease > 0 {
+		stopLease = c.StartLease(*lease)
+	}
+	s.FaultLimit = *faultLimit
+	s.RunBudgetNs = uint64(*runBudget)
 	s.OffGM, s.OffMG0 = bin.Offsets.GM, bin.Offsets.MG0
 	s.OffGSchedSP, s.OffGStackHi = bin.Offsets.GSchedSP, bin.Offsets.GStackHi
 	s.OffGGoid, s.OffMProcid = bin.Offsets.GGoid, bin.Offsets.MProcid
@@ -236,6 +289,8 @@ func main() {
 		log.Printf("%s: entry %#x, patch site %#x, injection pc %#x (+%d), "+
 			"prologue effects %+v", fn, f.Addr, p.Site, ap.PC, ap.PC-f.Addr, *fx)
 		pr := &s.Probes[i]
+		*pr = proto.Probe{}
+		pr.TestInject, pr.TestEvery = injectMode, uint32(*injectEvery)
 		pr.Mode = proto.ModeDyninst
 		pr.Cookie = ap.Cookie
 		pr.InjectPC = ap.PC
@@ -281,6 +336,13 @@ func main() {
 		sites = append(sites, site{p, patch})
 	}
 	log.Printf("attached in %v", time.Since(t0))
+	if *crashAfter > 0 {
+		go func() {
+			time.Sleep(*crashAfter)
+			log.Printf("crashing (SIGKILL) with %d probes installed", len(sites))
+			_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
+		}()
+	}
 
 	// Decode with dyninst's decoder.
 	mm, err := object.OpenMMappingElfFile(exe)
@@ -332,31 +394,140 @@ func main() {
 			fmt.Printf("--- snapshot from %s:\n%s\n", id, out)
 		}
 	}
+	// The runtime disables a probe whose runs keep faulting; its site is
+	// then unpatched here.
+	unpatched := make([]bool, len(sites))
+	unpatchDisabled := func() {
+		for i, st := range sites {
+			pr := &s.Probes[i]
+			if unpatched[i] || atomic.LoadUint32(&pr.Disabled) == 0 {
+				continue
+			}
+			log.Printf("probe %d disabled by the runtime after %d aborted runs "+
+				"(last: signal %d at pc %#x, address %#x): unpatching", i,
+				atomic.LoadUint64(&pr.Faults), pr.LastSig, pr.LastPC, pr.LastAddr)
+			if _, err := c.Do(proto.OpPatch, st.p.Site, 0, st.p.Site,
+				st.p.Site+uint64(st.p.Len), st.p.Orig); err != nil {
+				log.Fatal(err)
+			}
+			unpatched[i] = true
+		}
+	}
 	deadline := time.Now().Add(*duration)
 	for time.Now().Before(deadline) {
+		unpatchDisabled()
 		if proto.PollRing(&s.OutRing, s.OutRingData[:], 1<<16, handle) == 0 {
 			time.Sleep(time.Millisecond)
 		}
 	}
+	unpatchDisabled()
 	for i, st := range sites {
+		if unpatched[i] {
+			continue
+		}
 		s.Probes[i].Enabled = 0
 		if _, err := c.Do(proto.OpPatch, st.p.Site, 0, st.p.Site, st.p.Site+uint64(st.p.Len), st.p.Orig); err != nil {
 			log.Fatal(err)
 		}
 	}
+	stopLease()
 	time.Sleep(50 * time.Millisecond)
 	proto.PollRing(&s.OutRing, s.OutRingData[:], 1<<20, handle)
 	var hits uint64
+	var faults []uint64
 	for i := range sites {
 		hits += s.Probes[i].Hits
+		faults = append(faults, s.Probes[i].Faults)
 	}
 	fmt.Printf("hits %d, program runs %d, events %d (%d bytes), decode errors %d, "+
 		"ring drops %d, per probe %v, missing types %d, faults in displaced "+
 		"instructions %d\n",
 		hits, s.StatDNRuns, events, bytes, decodeErrs, s.OutRing.Dropped, perProbe,
 		len(missing), s.StatFaultRemaps)
-	if decodeErrs > 0 || events == 0 {
+	aborts := s.StatAbortsFault + s.StatAbortsBudget
+	fmt.Printf("aborted runs: %d by faults, %d over budget (watchdog signals "+
+		"%d); per probe %v; probes disabled by the runtime %d\n",
+		s.StatAbortsFault, s.StatAbortsBudget, s.StatWatchdogSignals, faults,
+		s.StatProbesDisabled)
+	failed := decodeErrs > 0 || events == 0
+	if cons, prod := atomic.LoadUint64(&s.OutRing.Cons), atomic.LoadUint64(&s.OutRing.Prod); cons != prod {
+		// Every probe is removed and the ring was drained: a record that is
+		// still busy was abandoned, and the consumer can never pass it.
+		log.Printf("ring consumer stuck at %d of %d", cons, prod)
+		failed = true
+	}
+	switch {
+	case injectMode == proto.InjectNone && aborts > 0:
+		log.Print("runs were aborted without injection")
+		failed = true
+	case injectMode != proto.InjectNone && aborts == 0:
+		log.Print("no aborted runs despite injection")
+		failed = true
+	case injectMode != proto.InjectHang && s.StatAbortsBudget > 0:
+		// A lock an aborted run failed to release shows up as runs
+		// spinning until the watchdog stops them.
+		log.Print("runs went over budget")
+		failed = true
+	}
+	if failed {
 		os.Exit(1)
 	}
 	fmt.Println("dnagent OK")
+}
+
+// inspectTarget reports the sites the runtime has patched, checking that
+// the live text of each restored site matches the binary and that of each
+// active site does not. It returns whether every site checked out.
+func inspectTarget(c *proto.Client, pid int, exe string) bool {
+	s := c.S
+	f, err := elf.Open(exe)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer f.Close()
+	mem, err := os.Open(fmt.Sprintf("/proc/%d/mem", pid))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer mem.Close()
+	ok := true
+	for i := 0; i < int(atomic.LoadUint32(&s.NSites)); i++ {
+		st := s.Sites[i]
+		live := make([]byte, st.Len)
+		if _, err := mem.ReadAt(live, int64(st.Addr)); err != nil {
+			log.Fatal(err)
+		}
+		file := make([]byte, st.Len)
+		for _, p := range f.Progs {
+			if p.Type == elf.PT_LOAD && st.Addr >= p.Vaddr &&
+				st.Addr+uint64(st.Len) <= p.Vaddr+p.Filesz {
+				if _, err := p.ReadAt(file, int64(st.Addr-p.Vaddr)); err != nil {
+					log.Fatal(err)
+				}
+			}
+		}
+		same := bytes.Equal(live, file)
+		state, cmp := "restored", "matches"
+		if st.Active != 0 {
+			state = "patched"
+		}
+		if !same {
+			cmp = "differs from"
+		}
+		fmt.Printf("site %#x (%d bytes): %s, live text %s the binary\n",
+			st.Addr, st.Len, state, cmp)
+		if same == (st.Active != 0) {
+			ok = false
+		}
+	}
+	enabled := 0
+	for i := range s.Probes {
+		if atomic.LoadUint64(&s.Probes[i].Enabled) != 0 {
+			enabled++
+		}
+	}
+	fmt.Printf("lease %v, lease expiries %d, sites restored %d, enabled "+
+		"probes %d, handler calls %d\n", time.Duration(s.LeaseNs),
+		s.StatLeaseExpiries, s.StatSitesRestored, enabled, s.StatHandlerCalls)
+	return ok
 }

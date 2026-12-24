@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 #define DYNPOC_MAGIC 0x31434f504e5944ULL /* "DYNPOC1" little-endian. */
-#define DYNPOC_VERSION 4
+#define DYNPOC_VERSION 5
 
 #define DYNPOC_ARCH_AMD64 1
 #define DYNPOC_ARCH_ARM64 2
@@ -21,6 +21,8 @@
 #define DYNPOC_RING_SLOTS 65536 /* Must be a power of two. */
 #define DYNPOC_DN_NAME_MAX 64
 #define DYNPOC_MAX_FX_STORES 4
+#define DYNPOC_MAX_SITES 64
+#define DYNPOC_SITE_MAX_LEN 16
 // Capacities of the byte rings that stand in for the dyninst program's
 // BPF_MAP_TYPE_RINGBUF maps (out_ringbuf and drop_notify_ringbuf). They
 // match the capacities those maps declare.
@@ -55,6 +57,25 @@ enum dynpoc_op {
   // Writes cmd.data[DYNPOC_DN_NAME_MAX:len] at byte offset cmd.addr of the
   // array map named by cmd.data[0:DYNPOC_DN_NAME_MAX].
   DYNPOC_OP_DN_MAP_WRITE = 7,
+  // Disables every probe and restores every patched site to its original
+  // bytes (see dynpoc_shm.sites). result_addr receives the number of sites
+  // restored. An agent sends it when it attaches, to take over from one
+  // that died, and the runtime does the same when the agent's lease
+  // expires.
+  DYNPOC_OP_RESET = 8,
+};
+
+// What a probe run does on purpose, every test_every-th hit, to test fault
+// isolation.
+enum dynpoc_test_inject {
+  DYNPOC_INJECT_NONE = 0,
+  DYNPOC_INJECT_SEGV = 1,  // A load from a bad address.
+  DYNPOC_INJECT_HANG = 2,  // An endless loop.
+  DYNPOC_INJECT_LOCK = 3,  // A bad load while holding a map or ring lock.
+  DYNPOC_INJECT_RING = 4,  // A bad load with a ring record reserved.
+  DYNPOC_INJECT_TRAP = 5,  // __builtin_trap (SIGILL on amd64, SIGTRAP on
+                           // arm64).
+  DYNPOC_INJECT_STACK = 6, // Unbounded recursion into the guard page.
 };
 
 // How a probe's handler reports a hit.
@@ -121,6 +142,27 @@ struct dynpoc_probe {
   // 0 if unused.
   uint64_t reloc_pc;
   uint64_t orig_pc;
+
+  // Fault isolation. A run that faults or exceeds the run budget is
+  // aborted: the target continues as if the probe had not fired. faults
+  // counts aborted runs; once it reaches shm.fault_limit, the runtime clears
+  // enabled and sets disabled, and the agent should unpatch the site.
+  uint64_t faults;
+  uint32_t disabled;
+  uint32_t last_sig; // Signal that aborted the last run; 0 for the budget.
+  uint64_t last_pc;  // PC of the last aborted run when it was stopped.
+  uint64_t last_addr; // Faulting address (si_addr), if any.
+  uint32_t test_inject; // enum dynpoc_test_inject.
+  uint32_t test_every;
+};
+
+// A site of program text the runtime patched, with the bytes it replaced.
+struct dynpoc_site {
+  uint64_t addr;
+  uint64_t lo, hi; // The patch command's bounds, reused to restore it.
+  uint32_t len;
+  uint32_t active; // 1 while the text differs from orig.
+  uint8_t orig[DYNPOC_SITE_MAX_LEN];
 };
 
 // A byte ring with the record format of BPF_MAP_TYPE_RINGBUF: each record
@@ -128,6 +170,9 @@ struct dynpoc_probe {
 // writing) followed by the data, padded to 8 bytes. Producers serialize on
 // lock; the agent is the single consumer.
 #define DYNPOC_BRING_BUSY (1u << 31)
+// Set on a record the producer abandoned (BPF_RINGBUF_DISCARD_BIT); the
+// consumer skips it.
+#define DYNPOC_BRING_DISCARD (1u << 30)
 struct dynpoc_bring {
   uint64_t cons; // Written by the agent.
   uint64_t pad0[7];
@@ -143,6 +188,8 @@ struct dynpoc_bring {
 
 #define DYNPOC_EV_STR_FAULT 1u
 #define DYNPOC_EV_STR_TRUNC 2u
+// The run that claimed the slot was aborted; the other fields are garbage.
+#define DYNPOC_EV_ABORTED 4u
 
 struct dynpoc_event {
   uint64_t seq; // Ring sequence number; owned by the ring protocol.
@@ -213,6 +260,30 @@ struct dynpoc_shm {
   uint64_t stat_tramp_rwx;            // Fallback: anonymous RWX pages.
   uint64_t stat_sig_reinstalls;       // A chained handler found replaced.
   uint64_t stat_fault_remaps;         // Faults in displaced instructions.
+  uint64_t stat_aborts_fault;         // Runs aborted by a fault.
+  uint64_t stat_aborts_budget;        // Runs aborted by the watchdog.
+  uint64_t stat_watchdog_signals;     // Signals the watchdog sent.
+  uint64_t stat_probes_disabled;      // Probes disabled after faults.
+  uint64_t stat_lease_expiries;       // Times the agent's lease ran out.
+  uint64_t stat_sites_restored;       // Sites restored by OP_RESET or lease.
+
+  // Fault isolation settings, written by the agent. fault_limit: aborted
+  // runs after which a probe is disabled (0 means 1). run_budget_ns: the
+  // CPU time a run may use, counted from when it has lasted run_budget_ns,
+  // before the watchdog aborts it (0 means 20ms).
+  uint64_t fault_limit;
+  uint64_t run_budget_ns;
+
+  // Agent liveness. While lease_ns is nonzero, the agent must increment
+  // heartbeat more often than every lease_ns; if it does not, the runtime
+  // performs DYNPOC_OP_RESET and clears lease_ns. The runtime measures the
+  // gaps with its own clock.
+  uint64_t heartbeat;
+  uint64_t lease_ns;
+
+  uint32_t nsites; // Entries of sites in use, active or not.
+  uint32_t pad_sites;
+  struct dynpoc_site sites[DYNPOC_MAX_SITES];
 
   struct dynpoc_cmd cmd;
   struct dynpoc_probe probes[DYNPOC_MAX_PROBES];

@@ -157,22 +157,56 @@ dynpoc_sigreturn:
 	brk #0
 	.size dynpoc_sigreturn, .-dynpoc_sigreturn
 
-// void dynpoc_call_on_stack(void (*fn)(void *), void *arg, void *sp): calls
-// fn(arg) with the stack pointer at sp (16-byte aligned).
-	.globl dynpoc_call_on_stack
-	.hidden dynpoc_call_on_stack
-	.type dynpoc_call_on_stack, %function
-dynpoc_call_on_stack:
-	stp x29, x30, [sp, #-16]!
+// int dynpoc_guarded_call(void (*fn)(void *), void *arg, void *sp,
+//                         uint64_t *recover_sp): saves the callee-saved
+// registers (x19-x30, d8-d15) on the current stack, stores the stack
+// pointer in *recover_sp, and calls fn(arg) with the stack pointer at sp.
+// Returns 0 when fn returns. A signal handler that aborts the run resumes
+// the thread at dynpoc_guarded_abort with the stack pointer at
+// *recover_sp, which makes the call return 1 with the registers restored
+// (x28 included: it holds g).
+	.globl dynpoc_guarded_call
+	.hidden dynpoc_guarded_call
+	.type dynpoc_guarded_call, %function
+dynpoc_guarded_call:
+	stp x29, x30, [sp, #-160]!
 	mov x29, sp
+	stp x19, x20, [sp, #16]
+	stp x21, x22, [sp, #32]
+	stp x23, x24, [sp, #48]
+	stp x25, x26, [sp, #64]
+	stp x27, x28, [sp, #80]
+	stp d8, d9, [sp, #96]
+	stp d10, d11, [sp, #112]
+	stp d12, d13, [sp, #128]
+	stp d14, d15, [sp, #144]
+	mov x19, x3
+	mov x16, sp
+	str x16, [x19]
 	mov sp, x2
 	mov x16, x0
 	mov x0, x1
 	blr x16
-	mov sp, x29
-	ldp x29, x30, [sp], #16
+	ldr x16, [x19]
+	mov sp, x16
+	mov w0, #0
+	b 1f
+	.globl dynpoc_guarded_abort
+	.hidden dynpoc_guarded_abort
+dynpoc_guarded_abort:
+	mov w0, #1
+1:	ldp x19, x20, [sp, #16]
+	ldp x21, x22, [sp, #32]
+	ldp x23, x24, [sp, #48]
+	ldp x25, x26, [sp, #64]
+	ldp x27, x28, [sp, #80]
+	ldp d8, d9, [sp, #96]
+	ldp d10, d11, [sp, #112]
+	ldp d12, d13, [sp, #128]
+	ldp d14, d15, [sp, #144]
+	ldp x29, x30, [sp], #160
 	ret
-	.size dynpoc_call_on_stack, .-dynpoc_call_on_stack
+	.size dynpoc_guarded_call, .-dynpoc_guarded_call
 #endif
 
 	.section .note.GNU-stack,"",@progbits

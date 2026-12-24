@@ -38,10 +38,55 @@ struct dn_store {
   uint64_t addr;
   uint64_t value;
 };
-// tid identifies the thread, for bpf_get_current_pid_tgid and to give the
-// thread the same run context as last time.
+// Runs the program once, inside a guarded run (dn_guarded).
 void dn_run(uint64_t cookie, const uint64_t* regs, const struct dn_store* stores,
-            uint32_t nstores, uint32_t tid);
+            uint32_t nstores);
+
+// Guarded runs. dn_guarded claims a run context for thread tid (preferring
+// the one the thread used last) and calls fn(arg) on the context's private
+// stack. If fn faults, or runs longer than the budget dn_watchdog enforces,
+// the run is aborted: dn_guarded returns as if fn had returned, after
+// releasing the lock the run held and discarding the ring record it had
+// reserved. inject is the enum dynpoc_test_inject value for this run.
+//
+// Returns DN_RUN_OK, DN_RUN_NOCTX if every context was busy (fn did not
+// run), or DN_RUN_ABORTED, with *ab describing why.
+#define DN_RUN_OK 0
+#define DN_RUN_NOCTX 1
+#define DN_RUN_ABORTED 2
+struct dn_abort {
+  int sig;          // 0 if the watchdog stopped the run.
+  uint64_t pc;      // Where the run was stopped.
+  uint64_t addr;    // si_addr for faults.
+};
+int dn_guarded(uint32_t tid, uint32_t inject, void (*fn)(void*), void* arg,
+               struct dn_abort* ab);
+// The inject value of the calling guarded run.
+uint32_t dn_inject(void);
+
+// Called by the runtime's signal handlers, on the thread that took the
+// signal, before anything else handles it: synchronous faults with
+// watchdog = 0, and the watchdog's signal with watchdog = 1. sp, pc and
+// addr are the interrupted stack pointer and PC and the fault address. If
+// the signal interrupted a guarded run that it should abort, returns the
+// stack pointer at which the thread must resume, at dynpoc_guarded_abort;
+// otherwise 0.
+uint64_t dn_on_signal(int sig, uint64_t sp, uint64_t pc, uint64_t addr,
+                      int watchdog);
+void dynpoc_guarded_abort(void);
+
+// Test injections for the calling guarded run: dn_test_misbehave performs
+// the faults and hangs that do not depend on where the run is, and
+// dn_test_ring_fault faults for DYNPOC_INJECT_RING (with a slot of the
+// runtime's own event ring claimed).
+void dn_test_misbehave(void);
+void dn_test_ring_fault(void);
+
+// Called periodically by the control thread: signals (with sig) the
+// threads of runs that have used more than budget_ns of CPU time (measured
+// from when they had lasted budget_ns). Returns the number of signals
+// sent.
+int dn_watchdog(uint64_t now_ns, uint64_t budget_ns, int sig);
 
 // Configuration, called from the control thread before any probe that uses
 // the program is enabled. They return 0 or a negative errno.

@@ -14,7 +14,11 @@ if [ "${LOAD:-preload}" = go ]; then
 else
   go build -o bin/testprog ./cmd/testprog
 fi
-go build -tags bpf -o bin/dnagent ./cmd/dnagent
+# NO_BUILD_DNAGENT=1 uses an existing bin/dnagent (for example one
+# cross-compiled elsewhere: it needs the whole agent module).
+if [ -z "${NO_BUILD_DNAGENT:-}" ]; then
+  go build -tags bpf -o bin/dnagent ./cmd/dnagent
+fi
 out=$(mktemp)
 lib=$PWD/runtime/libdynpoc.so
 # LOAD=dlopen and LOAD=go start the runtime from the running program, as a

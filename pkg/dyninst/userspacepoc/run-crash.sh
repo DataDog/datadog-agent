@@ -1,0 +1,42 @@
+#!/bin/bash
+# Agent crash: an agent installs probes and is killed (SIGKILL) while they
+# are installed. The runtime notices that its heartbeat stopped and removes
+# the probes itself; then a second agent attaches to the same target and
+# works normally:
+#   ./run-crash.sh
+# The inspection step reads /proc/<pid>/mem, which needs ptrace access to
+# the target (sudo, unless kernel.yama.ptrace_scope is 0).
+set -euo pipefail
+cd "$(dirname "$0")"
+make -s -C runtime
+mkdir -p bin
+go build -o bin/testprog ./cmd/testprog
+if [ -z "${NO_BUILD_DNAGENT:-}" ]; then
+  go build -tags bpf -o bin/dnagent ./cmd/dnagent
+fi
+out=$(mktemp)
+LD_PRELOAD=$PWD/runtime/libdynpoc.so ./bin/testprog -duration 20s >"$out" 2>&1 &
+tpid=$!
+sleep 1
+set +e
+echo "--- agent 1: crashes 2s after attaching (lease 500ms)"
+./bin/dnagent -pid $tpid -duration 30s -lease 500ms -crash-after 2s -show 0 2>&1 |
+  grep -E "attached|crashing"
+s1=${PIPESTATUS[0]}
+echo "agent 1 exit $s1"
+sleep 1
+echo "--- inspection"
+sudo ./bin/dnagent -pid $tpid -inspect
+s2=$?
+echo "--- agent 2"
+./bin/dnagent -pid $tpid -duration 4s -show 0 2>&1 | grep -E "removed|^hits|^aborted|OK"
+s3=${PIPESTATUS[0]}
+wait $tpid
+st=$?
+set -e
+echo "--- target (exit $st)"
+grep -E "target OK|fatal|panic" "$out" | head -5
+grep "dynpoc:" "$out" | head -5
+rm -f "$out" /dev/shm/dynpoc.$tpid
+# Agent 1 must have died of SIGKILL (137).
+[ $s1 -eq 137 ] && [ $s2 -eq 0 ] && [ $s3 -eq 0 ] && [ $st -eq 0 ]
