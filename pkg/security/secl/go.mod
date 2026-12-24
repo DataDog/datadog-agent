@@ -3,7 +3,7 @@ module github.com/DataDog/datadog-agent/pkg/security/secl
 go 1.27.0
 
 require (
-	github.com/DataDog/datadog-agent/pkg/discovery/tracermetadata/model v0.0.0-00010101000000-000000000000
+	github.com/DataDog/datadog-agent/pkg/discovery/tracermetadata/model v0.88.0-rc.1
 	github.com/Masterminds/semver/v3 v3.5.0
 	github.com/charlievieth/strcase v0.0.6
 	github.com/cilium/ebpf v0.22.1-0.20261119135504-862b60f0fc93
