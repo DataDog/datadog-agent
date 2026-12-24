@@ -66,13 +66,14 @@ func isRemoteMSIPath(p string) bool {
 	return strings.HasPrefix(p, "http://") || strings.HasPrefix(p, "https://")
 }
 
-// MsiExec runs msiexec on the VM with the provided operation and args and collects the log
+// MsiExec runs msiexec on the VM with the provided operation and args and collects the log.
+// An optional log flag overrides the default `/l` switch (for example, `/l*v`).
 //
 // args may need to be escaped/quoted. The Start-Process ArgumentList parameter value is wrapped in single quotes. For example:
 //   - Start-Process -Wait msiexec -PassThru -ArgumentList '/qn /norestart /l "logfile" /i "msipath" APIKEY="00000000000000000000000000000000"'
 //   - https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.management/start-process?view=powershell-7.4#example-7-specifying-arguments-to-the-process
 //   - https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_quoting_rules?view=powershell-7.4
-func MsiExec(host *components.RemoteHost, operation string, product string, args string, logPath string) error {
+func MsiExec(host *components.RemoteHost, operation string, product string, args string, logPath string, logFlags ...string) error {
 
 	if !strings.HasPrefix(operation, "/") {
 		return fmt.Errorf("unexpected operation: %s", operation)
@@ -82,7 +83,11 @@ func MsiExec(host *components.RemoteHost, operation string, product string, args
 	if err != nil {
 		return err
 	}
-	args = fmt.Sprintf(`/qn /norestart /l "%s" %s "%s" %s`, remoteLogPath, operation, product, args)
+	logging := "/l"
+	if len(logFlags) > 0 && logFlags[0] != "" {
+		logging = logFlags[0]
+	}
+	args = fmt.Sprintf(`/qn /norestart %s "%s" %s "%s" %s`, logging, remoteLogPath, operation, product, args)
 	cmd := fmt.Sprintf(`Exit (Start-Process -Wait msiexec -PassThru -ArgumentList '%s').ExitCode`, args)
 
 	_, msiExecErr := backoff.Retry(context.Background(), func() (any, error) {
@@ -115,8 +120,8 @@ func MsiExec(host *components.RemoteHost, operation string, product string, args
 // InstallMSI installs an MSI on the VM with the provided args and collects the install log
 //
 // args may need to be escaped/quoted, see MsiExec() for details
-func InstallMSI(host *components.RemoteHost, msiPath string, args string, logPath string) error {
-	err := MsiExec(host, "/i", msiPath, args, logPath)
+func InstallMSI(host *components.RemoteHost, msiPath string, args string, logPath string, logFlags ...string) error {
+	err := MsiExec(host, "/i", msiPath, args, logPath, logFlags...)
 	if err != nil {
 		return fmt.Errorf("failed to install MSI: %w", err)
 	}

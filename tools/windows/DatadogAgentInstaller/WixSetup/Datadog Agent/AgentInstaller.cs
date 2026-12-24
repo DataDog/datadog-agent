@@ -74,24 +74,18 @@ namespace WixSetup.Datadog_Agent
                 {
                     AttributesDefinition = "Hidden=yes;Secure=yes"
                 },
+                // The site dialog sets SITE in the UI sequence; it must survive the
+                // client-to-server handoff for MarshalMsiOptions in the execute sequence.
+                new Property("SITE")
+                {
+                    AttributesDefinition = "Secure=yes"
+                },
                 // Preserve the source of APIKEY across the UI and execute sequences.
                 new Property("APIKEY_FROM_CONFIG")
                 {
                     AttributesDefinition = "Secure=yes"
                 },
-                new Property("DD_APP_KEY")
-                {
-                    AttributesDefinition = "Hidden=yes;Secure=yes"
-                },
                 new Property("PROXY_PASSWORD")
-                {
-                    AttributesDefinition = "Hidden=yes;Secure=yes"
-                },
-                new Property("DD_INSTALLER_REGISTRY_PASSWORD")
-                {
-                    AttributesDefinition = "Hidden=yes;Secure=yes"
-                },
-                new Property("DD_INSTALLER_REGISTRY_AUTH")
                 {
                     AttributesDefinition = "Hidden=yes;Secure=yes"
                 },
@@ -122,22 +116,6 @@ namespace WixSetup.Datadog_Agent
                 {
                     AttributesDefinition = "Secure=yes",
                 },
-                new Property("DD_INFRASTRUCTURE_MODE")
-                {
-                    AttributesDefinition = "Secure=yes"
-                },
-                new Property("DD_LOG_LEVEL")
-                {
-                    AttributesDefinition = "Secure=yes"
-                },
-                new Property("DD_ENV")
-                {
-                    AttributesDefinition = "Secure=yes"
-                },
-                new Property("DD_SYSTEM_PROBE_NETWORK_ENABLED")
-                {
-                    AttributesDefinition = "Secure=yes"
-                },
                 // Custom WindowsBuild property since MSI caps theirs at 9600
                 new Property("DDAGENT_WINDOWSBUILD")
                 {
@@ -166,51 +144,7 @@ namespace WixSetup.Datadog_Agent
                 // execute the install custom action rollback; otherwise it won't.
                 new Property("DDDRIVERROLLBACK_NPM", "1"),
                 new Property("DDDRIVERROLLBACK_PROCMON", "1"),
-                new Property("DD_APM_INSTRUMENTATION_ENABLED")
-                {
-                    AttributesDefinition = "Secure=yes"
-                },
-                new Property("DD_APM_INSTRUMENTATION_LIBRARIES")
-                {
-                    AttributesDefinition = "Secure=yes"
-                },
-                new Property("DD_INSTALLER_DEFAULT_PKG_VERSION_DATADOG_APM_INJECT")
-                {
-                    AttributesDefinition = "Secure=yes"
-                },
-                new Property("DD_INSTALLER_REGISTRY_URL")
-                {
-                    AttributesDefinition = "Secure=yes"
-                },
-                new Property("DD_REMOTE_UPDATES")
-                {
-                    AttributesDefinition = "Secure=yes"
-                },
-                new Property("DD_OTELCOLLECTOR_ENABLED")
-                {
-                    AttributesDefinition = "Secure=yes"
-                },
-                new Property("DD_PRIVATE_ACTION_RUNNER_ENABLED")
-                {
-                    AttributesDefinition = "Secure=yes"
-                },
-                new Property("DD_PRIVATE_ACTION_RUNNER_ACTIONS_ALLOWLIST")
-                {
-                    AttributesDefinition = "Secure=yes"
-                },
-                new Property("DD_PRIVATE_ACTION_RUNNER_SPLIT_ENABLED")
-                {
-                    AttributesDefinition = "Secure=yes"
-                },
                 new Property("KEEP_INSTALLED_PACKAGES")
-                {
-                    AttributesDefinition = "Secure=yes"
-                },
-                // When set to a truthy value (1/true/yes), the installer skips re-applying the
-                // ddagentuser SeDeny*LogonRight assignments so customers can preserve custom
-                // user-rights changes across upgrades. SeServiceLogonRight is always granted
-                // because the Agent service cannot start without it.
-                new Property("DDAGENTUSER_KEEP_RIGHTS")
                 {
                     AttributesDefinition = "Secure=yes"
                 },
@@ -247,6 +181,25 @@ namespace WixSetup.Datadog_Agent
                     Win64 = true
                 }
             );
+
+            // WiX uses these attributes to generate the MsiHiddenProperties and
+            // SecureCustomProperties lists. Every option must cross the client-to-server
+            // boundary. Only secret values are hidden from standard MSI logs; a property
+            // without a value gets no Property-table row, like APIKEY.
+            foreach (var name in MsiOptionCatalog.Names)
+            {
+                var isHidden = MsiOptionCatalog.Secrets.Contains(name);
+                project.AddProperty(new Property(name)
+                {
+                    AttributesDefinition = isHidden ? "Hidden=yes;Secure=yes" : "Secure=yes"
+                });
+            }
+            // Lowercase keeps this internal payload property private, so it cannot be supplied on the command line.
+            project.AddProperty(new Property("dd_msi_options")
+            {
+                AttributesDefinition = "Hidden=yes"
+            });
+
             var agentOpenSSLVersion = Environment.GetEnvironmentVariable("AGENT_OPENSSL_VERSION");
             if (!string.IsNullOrEmpty(agentOpenSSLVersion))
             {

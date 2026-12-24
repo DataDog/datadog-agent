@@ -1,4 +1,5 @@
 using Datadog.CustomActions;
+using System.Collections.Generic;
 using WixToolset.Dtf.WindowsInstaller;
 
 namespace Datadog.AgentCustomActions
@@ -228,9 +229,46 @@ namespace Datadog.AgentCustomActions
         }
 
         [CustomAction]
+        public static ActionResult MarshalMsiOptions(Session session)
+        {
+            var values = new Dictionary<string, string>();
+            foreach (var name in MsiOptionCatalog.Names)
+            {
+                values[name] = session[name];
+            }
+
+            // Preserve the legacy MSI properties that are not part of the DD_ catalog.
+            foreach (var name in new[] { "APIKEY", "APIKEY_FROM_CONFIG", "SITE", "PROJECTLOCATION", "FLEET_INSTALL" })
+            {
+                values[name] = session[name];
+            }
+
+            foreach (var name in MsiOptionCatalog.Names)
+            {
+                if (!Datadog.CustomActions.InstallOciPackages.IsIgnoredMsiEnvironmentOption(name, MsiOptionCatalog.IgnoredNames) ||
+                    !values.TryGetValue(name, out var value))
+                {
+                    continue;
+                }
+
+                if (!string.IsNullOrEmpty(value))
+                {
+                    var reason = Datadog.CustomActions.InstallOciPackages.IsMsiUiOption(name)
+                        ? "use the MSI UI option instead"
+                        : "the MSI owns this Agent setting";
+                    session.Log($"Ignoring {name} in the MSI-to-installer handoff; {reason}.");
+                }
+                values.Remove(name);
+            }
+
+            session["dd_msi_options"] = Datadog.CustomActions.InstallOciPackages.EncodeMsiOptions(values);
+            return ActionResult.Success;
+        }
+
+        [CustomAction]
         public static ActionResult InstallOciPackages(Session session)
         {
-            return Datadog.CustomActions.InstallOciPackages.InstallPackages(session);
+            return Datadog.CustomActions.InstallOciPackages.InstallPackages(session, MsiOptionCatalog.IgnoredNames);
         }
 
         [CustomAction]
@@ -248,13 +286,13 @@ namespace Datadog.AgentCustomActions
         [CustomAction]
         public static ActionResult RunPreRemoveHook(Session session)
         {
-            return Datadog.CustomActions.InstallerHooksCustomAction.RunPreRemoveHook(session);
+            return Datadog.CustomActions.InstallerHooksCustomAction.RunPreRemoveHook(session, MsiOptionCatalog.IgnoredNames);
         }
 
         [CustomAction]
         public static ActionResult RunPostInstallHook(Session session)
         {
-            return Datadog.CustomActions.InstallerHooksCustomAction.RunPostInstallHook(session);
+            return Datadog.CustomActions.InstallerHooksCustomAction.RunPostInstallHook(session, MsiOptionCatalog.IgnoredNames);
         }
 
         [CustomAction]

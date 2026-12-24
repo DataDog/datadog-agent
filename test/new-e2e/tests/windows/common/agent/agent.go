@@ -102,7 +102,7 @@ func InstallAgent(host *components.RemoteHost, options ...InstallAgentOption) (s
 		return "", err
 	}
 
-	return remoteMSIPath, windowsCommon.InstallMSI(host, remoteMSIPath, strings.Join(args, " "), p.LocalInstallLogFile)
+	return remoteMSIPath, windowsCommon.InstallMSI(host, remoteMSIPath, strings.Join(args, " "), p.LocalInstallLogFile, p.InstallLogFlags)
 }
 
 // RepairAllAgent repairs the Datadog Agent

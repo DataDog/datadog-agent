@@ -6,6 +6,8 @@ using WixToolset.Dtf.WindowsInstaller;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text;
+using Newtonsoft.Json;
 
 namespace Datadog.CustomActions
 {
@@ -16,25 +18,76 @@ namespace Datadog.CustomActions
         private readonly string _installerExecutable;
         private readonly string _site;
         private readonly string _apiKey;
-        private readonly string _overrideRegistryUrl;
-        private readonly string _remoteUpdates;
-        private readonly string _infrastructureMode;
-        private readonly string _logLevel;
-        private readonly RollbackDataStore _rollbackDataStore;
+        private readonly Dictionary<string, string> _msiOptions;
+        private readonly string[] _ignoredOptionNames;
+        private RollbackDataStore _rollbackDataStore;
 
-        public InstallOciPackages(ISession session)
+        public InstallOciPackages(ISession session, string[] ignoredOptionNames = null)
         {
             _session = session;
-            var installDir = session.Property("PROJECTLOCATION");
-            _site = session.Property("SITE");
-            _apiKey = session.Property("APIKEY");
-            _overrideRegistryUrl = session.Property("DD_INSTALLER_REGISTRY_URL");
-            _remoteUpdates = session.Property("DD_REMOTE_UPDATES");
-            _infrastructureMode = session.Property("DD_INFRASTRUCTURE_MODE");
-            _logLevel = session.Property("DD_LOG_LEVEL");
+            _ignoredOptionNames = ignoredOptionNames ?? Array.Empty<string>();
+            _msiOptions = DecodeMsiOptions(session.Property("MSI_OPTIONS"));
+            var installDir = Option("PROJECTLOCATION");
+            _site = Option("SITE");
+            _apiKey = Option("APIKEY");
             _installerExecutable = System.IO.Path.Combine(installDir, "bin", "datadog-installer.exe");
-            _rollbackDataStore = new RollbackDataStore(session, "InstallOciPackages", new FileSystemServices(), new ServiceController());
         }
+
+        private string Option(string name)
+        {
+            return _msiOptions.TryGetValue(name, out var value) ? value : _session.Property(name);
+        }
+
+        public static string EncodeMsiOptions(IDictionary<string, string> values)
+        {
+            var nonEmptyValues = new Dictionary<string, string>();
+            foreach (var pair in values)
+            {
+                if (!string.IsNullOrEmpty(pair.Value))
+                {
+                    nonEmptyValues[pair.Key] = pair.Value;
+                }
+            }
+
+            var json = JsonConvert.SerializeObject(nonEmptyValues);
+            return Convert.ToBase64String(Encoding.UTF8.GetBytes(json));
+        }
+
+        private static Dictionary<string, string> DecodeMsiOptions(string encoded)
+        {
+            if (string.IsNullOrEmpty(encoded))
+            {
+                return new Dictionary<string, string>();
+            }
+
+            var json = Encoding.UTF8.GetString(Convert.FromBase64String(encoded));
+            return JsonConvert.DeserializeObject<Dictionary<string, string>>(json)
+                ?? new Dictionary<string, string>();
+        }
+
+        public static bool IsMsiUiOption(string name)
+        {
+            switch (name)
+            {
+                case "DD_API_KEY":
+                case "DD_SITE":
+                case "DD_PROJECTLOCATION":
+                case "DD_APPLICATIONDATADIRECTORY":
+                case "DD_AGENT_USER_NAME":
+                case "DD_AGENT_USER_PASSWORD":
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        public static bool IsIgnoredMsiEnvironmentOption(string name, string[] ignoredOptionNames = null)
+        {
+            return IsMsiUiOption(name) || Array.IndexOf(ignoredOptionNames ?? Array.Empty<string>(), name) >= 0;
+        }
+
+        private RollbackDataStore RollbackStore => _rollbackDataStore ??
+            (_rollbackDataStore = new RollbackDataStore(_session, "InstallOciPackages", new FileSystemServices(), new ServiceController()));
 
         private bool ShouldPurge()
         {
@@ -46,7 +99,7 @@ namespace Datadog.CustomActions
 
         private bool ShouldInstall()
         {
-            var fleetInstall = _session.Property("FLEET_INSTALL");
+            var fleetInstall = Option("FLEET_INSTALL");
             return string.IsNullOrEmpty(fleetInstall) || fleetInstall != "1";
         }
 
@@ -57,11 +110,7 @@ namespace Datadog.CustomActions
             // Skip agent installation - we only want the OCI packages
             env["DD_NO_AGENT_INSTALL"] = "true";
 
-            if (!string.IsNullOrEmpty(_remoteUpdates))
-            {
-                env["DD_REMOTE_UPDATES"] = _remoteUpdates;
-            }
-            var apiKeyFromConfig = _session.Property("APIKEY_FROM_CONFIG") == "1";
+            var apiKeyFromConfig = Option("APIKEY_FROM_CONFIG") == "1";
             if (apiKeyFromConfig || !string.IsNullOrEmpty(_apiKey))
             {
                 // Keep the existing YAML key instead of overwriting it with an imported value.
@@ -72,81 +121,18 @@ namespace Datadog.CustomActions
             {
                 env["DD_SITE"] = _site;
             }
-            if (!string.IsNullOrEmpty(_overrideRegistryUrl))
-            {
-                env["DD_INSTALLER_REGISTRY_URL"] = _overrideRegistryUrl;
-            }
 
-            // Add DDOT (OpenTelemetry Collector) configuration
-            var otelEnabled = _session.Property("DD_OTELCOLLECTOR_ENABLED");
-            if (!string.IsNullOrEmpty(otelEnabled))
+            // Forward catalogued options except MSI UI properties and selectors supplied
+            // by the generated ignore list. Empty values are omitted; non-empty values
+            // are applied verbatim, including semicolons.
+            foreach (var option in _msiOptions)
             {
-                env["DD_OTELCOLLECTOR_ENABLED"] = otelEnabled;
-            }
-
-            // Add APM instrumentation configuration
-            var instrumentationEnabled = _session.Property("DD_APM_INSTRUMENTATION_ENABLED");
-            if (!string.IsNullOrEmpty(instrumentationEnabled))
-            {
-                env["DD_APM_INSTRUMENTATION_ENABLED"] = instrumentationEnabled;
-            }
-
-            var libraries = _session.Property("DD_APM_INSTRUMENTATION_LIBRARIES");
-            if (!string.IsNullOrEmpty(libraries))
-            {
-                env["DD_APM_INSTRUMENTATION_LIBRARIES"] = libraries;
-            }
-            var apmVersion = _session.Property("DD_INSTALLER_DEFAULT_PKG_VERSION_DATADOG_APM_INJECT");
-            if (!string.IsNullOrEmpty(apmVersion))
-            {
-                env["DD_INSTALLER_DEFAULT_PKG_VERSION_DATADOG_APM_INJECT"] = apmVersion;
-            }
-
-            if (!string.IsNullOrEmpty(_infrastructureMode))
-            {
-                env["DD_INFRASTRUCTURE_MODE"] = _infrastructureMode;
-            }
-
-            if (!string.IsNullOrEmpty(_logLevel))
-            {
-                env["DD_LOG_LEVEL"] = _logLevel;
-            }
-
-            var agentEnvironment = _session.Property("DD_ENV");
-            if (!string.IsNullOrEmpty(agentEnvironment))
-            {
-                env["DD_ENV"] = agentEnvironment;
-            }
-
-            // Enable Cloud Network Monitoring (network_config.enabled in system-probe.yaml)
-            var networkEnabled = _session.Property("DD_SYSTEM_PROBE_NETWORK_ENABLED");
-            if (!string.IsNullOrEmpty(networkEnabled))
-            {
-                env["DD_SYSTEM_PROBE_NETWORK_ENABLED"] = networkEnabled;
-            }
-
-            var appKey = _session.Property("DD_APP_KEY");
-            if (!string.IsNullOrEmpty(appKey))
-            {
-                env["DD_APP_KEY"] = appKey;
-            }
-
-            var parEnabled = _session.Property("DD_PRIVATE_ACTION_RUNNER_ENABLED");
-            if (!string.IsNullOrEmpty(parEnabled))
-            {
-                env["DD_PRIVATE_ACTION_RUNNER_ENABLED"] = parEnabled;
-            }
-
-            var parActionsAllowlist = _session.Property("DD_PRIVATE_ACTION_RUNNER_ACTIONS_ALLOWLIST");
-            if (!string.IsNullOrEmpty(parActionsAllowlist))
-            {
-                env["DD_PRIVATE_ACTION_RUNNER_ACTIONS_ALLOWLIST"] = parActionsAllowlist;
-            }
-
-            var parSplitEnabled = _session.Property("DD_PRIVATE_ACTION_RUNNER_SPLIT_ENABLED");
-            if (!string.IsNullOrEmpty(parSplitEnabled))
-            {
-                env["DD_PRIVATE_ACTION_RUNNER_SPLIT_ENABLED"] = parSplitEnabled;
+                if (!IsIgnoredMsiEnvironmentOption(option.Key, _ignoredOptionNames) &&
+                    (option.Key.StartsWith("DD_", StringComparison.Ordinal) || option.Key.StartsWith("DDAGENTUSER_", StringComparison.Ordinal)) &&
+                    !string.IsNullOrEmpty(option.Value))
+                {
+                    env[option.Key] = option.Value;
+                }
             }
 
             return env;
@@ -180,7 +166,7 @@ namespace Datadog.CustomActions
                 // add purge command to the rollback data store
                 // this will only be run on first install, not on upgrade
                 // if install command fails we still wanna purge our packages
-                _rollbackDataStore.Add(new InstallerPackageRollback("purge"));
+                RollbackStore.Add(new InstallerPackageRollback("purge"));
 
                 // Run the installer setup command with the flavor
                 using (var proc = _session.RunCommand(_installerExecutable, "setup --flavor=default", InstallerEnvironmentVariables()))
@@ -200,7 +186,7 @@ namespace Datadog.CustomActions
             }
             finally
             {
-                _rollbackDataStore.Store();
+                RollbackStore.Store();
             }
         }
 
@@ -240,14 +226,14 @@ namespace Datadog.CustomActions
 
         private ActionResult RollbackState()
         {
-            _rollbackDataStore.Load();
-            _rollbackDataStore.Restore();
+            RollbackStore.Load();
+            RollbackStore.Restore();
             return ActionResult.Success;
         }
 
-        public static ActionResult InstallPackages(Session session)
+        public static ActionResult InstallPackages(Session session, string[] ignoredOptionNames)
         {
-            return new InstallOciPackages(new SessionWrapper(session)).InstallPackages();
+            return new InstallOciPackages(new SessionWrapper(session), ignoredOptionNames).InstallPackages();
         }
 
         public static ActionResult RollbackActions(Session session)

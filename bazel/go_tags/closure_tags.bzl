@@ -1361,6 +1361,7 @@ CLOSURE_TAGS = {
     "github.com/DataDog/datadog-agent/pkg/fleet/daemon": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/fleet/installer": ["goexperiment.systemcrypto", "requirefips", "test"],
     "github.com/DataDog/datadog-agent/pkg/fleet/installer/bootstrap": ["goexperiment.systemcrypto", "requirefips", "test"],
+    "github.com/DataDog/datadog-agent/pkg/fleet/installer/cmd/msi-options-codegen": ["goexperiment.systemcrypto", "requirefips", "test"],
     "github.com/DataDog/datadog-agent/pkg/fleet/installer/commands": ["goexperiment.systemcrypto", "requirefips", "test"],
     "github.com/DataDog/datadog-agent/pkg/fleet/installer/config": ["goexperiment.systemcrypto", "requirefips", "test"],
     "github.com/DataDog/datadog-agent/pkg/fleet/installer/env": ["goexperiment.systemcrypto", "requirefips"],

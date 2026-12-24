@@ -9,25 +9,14 @@ namespace Datadog.CustomActions
 {
     public class InstallerHooksCustomAction
     {
-        private static readonly (string MsiProperty, string EnvKey)[] InstallerHookEnvProps =
-        {
-            ("PROJECTLOCATION", "DD_PROJECTLOCATION"),
-            ("APPLICATIONDATADIRECTORY", "DD_APPLICATIONDATADIRECTORY"),
-            ("DD_INSTALLER_REGISTRY_URL", "DD_INSTALLER_REGISTRY_URL"),
-            ("DD_INSTALLER_REGISTRY_AUTH", "DD_INSTALLER_REGISTRY_AUTH"),
-            ("DD_INSTALLER_REGISTRY_USERNAME", "DD_INSTALLER_REGISTRY_USERNAME"),
-            ("DD_INSTALLER_REGISTRY_PASSWORD", "DD_INSTALLER_REGISTRY_PASSWORD"),
-            ("DD_OTELCOLLECTOR_ENABLED", "DD_OTELCOLLECTOR_ENABLED"),
-            // EUDM gate for the ai-usage extension (installed via installAgentExtensions)
-            ("DD_INFRASTRUCTURE_MODE", "DD_INFRASTRUCTURE_MODE"),
-        };
-
         private readonly ISession _session;
         private readonly string _installerExecutable;
+        private readonly string[] _ignoredOptionNames;
 
-        public InstallerHooksCustomAction(ISession session)
+        public InstallerHooksCustomAction(ISession session, string[] ignoredOptionNames = null)
         {
             _session = session;
+            _ignoredOptionNames = ignoredOptionNames ?? Array.Empty<string>();
             var installDir = session.Property("PROJECTLOCATION");
             _installerExecutable = Path.Combine(installDir, "bin", "datadog-installer.exe");
         }
@@ -44,18 +33,24 @@ namespace Datadog.CustomActions
             return !string.IsNullOrEmpty(upgradingProductCode);
         }
 
-        private Dictionary<string, string> InstallerEnvironmentVariables()
+        internal Dictionary<string, string> InstallerEnvironmentVariables()
         {
-            var env = new Dictionary<string, string>();
-            foreach (var (msiProperty, envKey) in InstallerHookEnvProps)
-            {
-                var value = _session.Property(msiProperty);
-                if (!string.IsNullOrEmpty(value))
-                {
-                    env[envKey] = value;
-                }
-            }
+            // Reuse setup's catalog handling and ignore policy so new installer options
+            // automatically reach both extension hooks without another hand-maintained list.
+            var env = new InstallOciPackages(_session, _ignoredOptionNames).InstallerEnvironmentVariables();
+            env.Remove("DD_NO_AGENT_INSTALL");
+
+            AddPropertyIfNotEmpty(env, "DD_PROJECTLOCATION", _session.Property("PROJECTLOCATION"));
+            AddPropertyIfNotEmpty(env, "DD_APPLICATIONDATADIRECTORY", _session.Property("APPLICATIONDATADIRECTORY"));
             return env;
+        }
+
+        private static void AddPropertyIfNotEmpty(Dictionary<string, string> env, string name, string value)
+        {
+            if (!string.IsNullOrEmpty(value))
+            {
+                env[name] = value;
+            }
         }
 
         private ActionResult RunHook(string hookArgs)
@@ -110,15 +105,15 @@ namespace Datadog.CustomActions
         // Static entry points for WiX custom actions
 
         [CustomAction]
-        public static ActionResult RunPreRemoveHook(Session session)
+        public static ActionResult RunPreRemoveHook(Session session, string[] ignoredOptionNames)
         {
-            return new InstallerHooksCustomAction(new SessionWrapper(session)).RunPreRemoveHookImpl();
+            return new InstallerHooksCustomAction(new SessionWrapper(session), ignoredOptionNames).RunPreRemoveHookImpl();
         }
 
         [CustomAction]
-        public static ActionResult RunPostInstallHook(Session session)
+        public static ActionResult RunPostInstallHook(Session session, string[] ignoredOptionNames)
         {
-            return new InstallerHooksCustomAction(new SessionWrapper(session)).RunPostInstallHookImpl();
+            return new InstallerHooksCustomAction(new SessionWrapper(session), ignoredOptionNames).RunPostInstallHookImpl();
         }
     }
 }

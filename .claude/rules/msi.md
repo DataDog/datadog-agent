@@ -70,3 +70,12 @@ elaborate justification.
 - **Install-dir binaries/files** (`PROJECTLOCATION`) → MSI is fine.
 - MSI **plumbing** to trigger or configure Go-installer operations (properties, passing
   flags into `InstallOCIPackages`, etc.) → MSI is fine.
+
+## Adding MSI options
+
+- For an option passed to `datadog-installer.exe`, add it to the appropriate group in `pkg/fleet/installer/env/msi_options.go`: `InstallerMSIOptions` or Windows-specific `MSIParamsOptions`. Mark secrets with `Secret: true`. Add package-specific option families to `MSIOptionFamilies`; registry/auth families use OCI image names (including aliases from `oci.PackageImageName`), while default-package install/version families use installer package names.
+- For an MSI-only control property, keep it out of the Go executable catalog; author it in `AgentInstaller.cs` and marshal it explicitly only if a deferred action needs it. Mark UI-sequence properties `Secure=yes` when the execute sequence needs them.
+- Do not manually author catalogued properties in `AgentInstaller.cs`. The generated catalog makes every option secure and hides only secret options.
+- The internal `dd_msi_options` payload property must stay lowercase (private), hidden, and without a default. Every deferred action receiving it must use `HideTarget=yes`; keep the registered-action guard and MSI-table validation covering every recipient. Any other deferred action whose `CustomActionData` includes a secret MSI property (such as `APIKEY`) must also use `HideTarget=yes`; `MsiHiddenProperties` does not redact custom-action targets.
+- In the MSI-to-exe handoff, ignore `DD_API_KEY`, `DD_SITE`, `DD_PROJECTLOCATION`, `DD_APPLICATIONDATADIRECTORY`, and `DD_AGENT_USER_NAME`/`DD_AGENT_USER_PASSWORD`; the MSI's native properties and GUI are authoritative for those settings.
+- Add or update tests for option classification and delivery. For secrets, verify a canary is absent from a standard verbose MSI log.

@@ -14,7 +14,7 @@ namespace WixSetup.Tests
         public void ActionsPassingSecretsHideTheirCustomActionData()
         {
             var actions = new AgentCustomActions();
-            var secretReference = new Regex(@"\[(APIKEY|DD_APP_KEY|[A-Z_]*PASSWORD[A-Z_]*|DD_INSTALLER_REGISTRY_AUTH)\]");
+            var secretReference = new Regex(@"\[(APIKEY|DD_APP_KEY|[A-Z_]*PASSWORD[A-Z_]*|dd_msi_options)\]");
             var checkedActions = new List<string>();
 
             foreach (var property in typeof(AgentCustomActions).GetProperties(BindingFlags.Public | BindingFlags.Instance))
