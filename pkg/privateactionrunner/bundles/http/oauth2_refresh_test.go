@@ -260,6 +260,80 @@ func TestRequestRefreshesOAuth2AccessToken(t *testing.T) {
 	}
 }
 
+func TestRequestGetsOAuth2AccessTokenWithClientAssertion(t *testing.T) {
+	const clientAssertion = "header.payload.signature"
+	success := `{"access_token":"` + testNewAccessToken + `","expires_in":300}`
+	for _, test := range []struct {
+		name           string
+		idpStatus      int
+		idpBody        string
+		notAfterIn     time.Duration // zero means a minute from now
+		wantIdPCall    bool
+		wantAPIAuth    string // empty means the API must not be called
+		wantDisplayErr string
+	}{
+		{name: "token then call", idpStatus: 200, idpBody: success, wantIdPCall: true, wantAPIAuth: "Bearer " + testNewAccessToken},
+		{name: "invalid_client", idpStatus: 401, idpBody: `{"error":"invalid_client"}`, wantIdPCall: true,
+			wantDisplayErr: oauth2ClientAssertionRejectedMessage},
+		{name: "IdP 5xx", idpStatus: 503, idpBody: `oops`, wantIdPCall: true, wantDisplayErr: oauth2ClientAssertionFailedMessage},
+		{name: "other IdP error", idpStatus: 400, idpBody: `{"error":"invalid_scope"}`, wantIdPCall: true,
+			wantDisplayErr: oauth2ClientAssertionFailedMessage},
+		{name: "after not_after", notAfterIn: -time.Second, wantDisplayErr: oauth2ClientAssertionExpiredMessage},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			idp := newRecordingServer(t, respondWith(test.idpStatus, test.idpBody))
+			api := newRecordingServer(t, respondWith(200, `{"ok":true}`))
+			privateKey, resultKey := newResultKey(t)
+			notAfter := time.Now().Add(time.Minute)
+			if test.notAfterIn != 0 {
+				notAfter = time.Now().Add(test.notAfterIn)
+			}
+			credential := &privateconnection.PrivateCredentials{
+				Type:        privateconnection.TokenAuthType,
+				HttpDetails: privateconnection.HttpDetails{BaseURL: api.URL},
+				OAuth2Refresh: &privateconnection.OAuth2Refresh{
+					GrantType: privateconnection.OAuth2GrantClientCredentials, TokenURL: idp.URL + "/token", ClientID: "client-1",
+					Scope: "read", ClientAssertion: clientAssertion, NotAfter: notAfter,
+					AccessTokenField: "access_token", ResultKey: resultKey,
+				},
+			}
+			task := newRefreshTask(api.URL, true)
+
+			output, err := newRefreshHandler(t, api.URL).Run(context.Background(), task, credential)
+
+			if test.wantIdPCall {
+				require.Equal(t, 1, idp.calls())
+				assert.Empty(t, idp.requests[0].Header.Get("Authorization"))
+				assert.Equal(t, url.Values{
+					"grant_type": {"client_credentials"}, "client_id": {"client-1"}, "scope": {"read"},
+					"client_assertion_type": {"urn:ietf:params:oauth:client-assertion-type:jwt-bearer"},
+					"client_assertion":      {clientAssertion},
+				}, idp.forms[0])
+				assert.Equal(t, oauth2TokenResponse{
+					Version: 1, TaskID: "task-1", Status: test.idpStatus, Body: test.idpBody,
+				}, openOAuth2Tokens(t, privateKey, task.SystemsOutput().GetSealedOAuth2Tokens()))
+			} else {
+				assert.Zero(t, idp.calls())
+				assert.Empty(t, task.SystemsOutput().GetSealedOAuth2Tokens())
+			}
+			if test.wantDisplayErr != "" {
+				require.Error(t, err)
+				parErr := util.DefaultPARError(err)
+				assert.Equal(t, aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR, parErr.ErrorCode)
+				assert.Equal(t, test.wantDisplayErr, parErr.ExternalMessage)
+				assert.NotContains(t, parErr.ExternalMessage, "Sign in")
+				assert.NotContains(t, err.Error(), clientAssertion)
+				assert.Zero(t, api.calls(), "the user's request must not be sent")
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, 200, output.(*RequestOutputs).Status)
+			require.Equal(t, 1, api.calls())
+			assert.Equal(t, []string{test.wantAPIAuth}, api.requests[0].Header.Values("Authorization"))
+		})
+	}
+}
+
 func TestOAuth2RefreshDoesNotFollowRedirects(t *testing.T) {
 	target := newRecordingServer(t, respondWith(200, `{"access_token":"`+testNewAccessToken+`"}`))
 	idp := newRecordingServer(t, func(w http.ResponseWriter, r *http.Request) {

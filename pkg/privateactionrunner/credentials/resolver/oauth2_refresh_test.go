@@ -24,8 +24,9 @@ import (
 )
 
 const (
-	testRefreshToken = "rt-secret-value"
-	testClientSecret = "cs-secret-value"
+	testRefreshToken    = "rt-secret-value"
+	testClientSecret    = "cs-secret-value"
+	testClientAssertion = "header.payload.signature"
 )
 
 func plainV2(value string, segments ...string) *privateactionspb.ConnectionTokenV2 {
@@ -89,7 +90,7 @@ func TestResolveOAuth2Refresh(t *testing.T) {
 			name: "complete group",
 			want: func(resultKey encryptioncontext.ResponseKey) *privateconnection.OAuth2Refresh {
 				return &privateconnection.OAuth2Refresh{
-					TokenURL: "https://idp.example.com/token", ClientID: "client-1", Scope: "read write",
+					GrantType: "refresh_token", TokenURL: "https://idp.example.com/token", ClientID: "client-1", Scope: "read write",
 					ClientSecret: testClientSecret, RefreshToken: testRefreshToken, NotAfter: notAfter,
 					AccessTokenField: "token", ResultKey: resultKey,
 				}
@@ -104,11 +105,31 @@ func TestResolveOAuth2Refresh(t *testing.T) {
 			},
 			want: func(resultKey encryptioncontext.ResponseKey) *privateconnection.OAuth2Refresh {
 				return &privateconnection.OAuth2Refresh{
-					TokenURL: "https://idp.example.com/token", ClientID: "client-1", RefreshToken: testRefreshToken,
+					GrantType: "refresh_token", TokenURL: "https://idp.example.com/token", ClientID: "client-1", RefreshToken: testRefreshToken,
 					NotAfter: notAfter, AccessTokenField: "access_token", ResultKey: resultKey,
 				}
 			},
 		},
+		{
+			name: "explicit refresh_token grant",
+			edit: func(g map[string]*privateactionspb.ConnectionTokenV2) {
+				g["grant_type"] = plainV2("refresh_token", "oauth2_refresh", "grant_type")
+			},
+			want: func(resultKey encryptioncontext.ResponseKey) *privateconnection.OAuth2Refresh {
+				return &privateconnection.OAuth2Refresh{
+					GrantType: "refresh_token", TokenURL: "https://idp.example.com/token", ClientID: "client-1", Scope: "read write",
+					ClientSecret: testClientSecret, RefreshToken: testRefreshToken, NotAfter: notAfter,
+					AccessTokenField: "token", ResultKey: resultKey,
+				}
+			},
+		},
+		{name: "plain text client assertion", edit: func(g map[string]*privateactionspb.ConnectionTokenV2) {
+			g["grant_type"] = plainV2("client_credentials", "oauth2_refresh", "grant_type")
+			g["client_auth"] = plainV2("private_key_jwt", "oauth2_refresh", "client_auth")
+			g["client_assertion"] = plainV2(testClientAssertion, "oauth2_refresh", "client_assertion")
+			delete(g, "refresh_token")
+			delete(g, "client_secret")
+		}, invalid: true},
 		{name: "plain text refresh token", edit: func(g map[string]*privateactionspb.ConnectionTokenV2) {
 			g["refresh_token"] = plainV2(testRefreshToken, "oauth2_refresh", "refresh_token")
 		}, invalid: true},
@@ -173,6 +194,7 @@ func TestResolveOAuth2Refresh(t *testing.T) {
 				require.ErrorIs(t, err, errInvalidOAuth2Refresh)
 				assert.NotContains(t, err.Error(), testRefreshToken)
 				assert.NotContains(t, err.Error(), testClientSecret)
+				assert.NotContains(t, err.Error(), testClientAssertion)
 				return
 			}
 			require.NoError(t, err)
@@ -197,4 +219,90 @@ func TestResolveCredentialsWithoutOAuth2Refresh(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, credentials.OAuth2Refresh)
 	assert.Equal(t, []privateconnection.PrivateCredentialsToken{{Name: "token", Value: "value"}}, credentials.Tokens)
+}
+
+func TestOAuth2GrantType(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		values map[string]string
+		want   string
+	}{
+		{name: "default grant", values: map[string]string{"refresh_token": "rt"}, want: "refresh_token"},
+		{name: "refresh_token with client_secret_post", values: map[string]string{
+			"grant_type": "refresh_token", "client_auth": "client_secret_post", "client_secret": "cs", "refresh_token": "rt",
+		}, want: "refresh_token"},
+		{name: "client_credentials with private_key_jwt", values: map[string]string{
+			"grant_type": "client_credentials", "client_auth": "private_key_jwt", "client_assertion": "jwt",
+		}, want: "client_credentials"},
+		{name: "unknown grant", values: map[string]string{"grant_type": "password", "refresh_token": "rt"}},
+		{name: "refresh_token without a refresh token", values: map[string]string{"grant_type": "refresh_token"}},
+		{name: "refresh_token with private_key_jwt", values: map[string]string{
+			"grant_type": "refresh_token", "client_auth": "private_key_jwt", "refresh_token": "rt", "client_assertion": "jwt",
+		}},
+		{name: "refresh_token with a client assertion", values: map[string]string{"refresh_token": "rt", "client_assertion": "jwt"}},
+		{name: "client_credentials with client_secret_post", values: map[string]string{
+			"grant_type": "client_credentials", "client_auth": "client_secret_post", "client_assertion": "jwt",
+		}},
+		{name: "client_credentials without client auth", values: map[string]string{
+			"grant_type": "client_credentials", "client_assertion": "jwt",
+		}},
+		{name: "client_credentials without a client assertion", values: map[string]string{
+			"grant_type": "client_credentials", "client_auth": "private_key_jwt",
+		}},
+		{name: "client_credentials with a refresh token", values: map[string]string{
+			"grant_type": "client_credentials", "client_auth": "private_key_jwt", "client_assertion": "jwt", "refresh_token": "rt",
+		}},
+		{name: "client_credentials with a client secret", values: map[string]string{
+			"grant_type": "client_credentials", "client_auth": "private_key_jwt", "client_assertion": "jwt", "client_secret": "cs",
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			grantType, err := oauth2GrantType(test.values)
+			if test.want == "" {
+				require.ErrorIs(t, err, errInvalidOAuth2Refresh)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, test.want, grantType)
+		})
+	}
+}
+
+// The exact token list wf-actions-server sends for a client_credentials connection.
+func TestResolveOAuth2ClientCredentialsGroup(t *testing.T) {
+	key, err := runnerkey.Generate()
+	require.NoError(t, err)
+	credentialResolver, err := NewPrivateCredentialResolver(nil, runnerkey.NewKeyring(key, nil))
+	require.NoError(t, err)
+	resultKey, err := hpke.DHKEM(ecdh.P256()).GenerateKey()
+	require.NoError(t, err)
+	publicKey := base64.StdEncoding.EncodeToString(resultKey.PublicKey().Bytes())
+	notAfter := time.Now().Add(time.Minute).Truncate(time.Second).UTC()
+	conn := &privateactionspb.ConnectionInfo{
+		CredentialsType: privateactionspb.CredentialsType_CONNECTION_TOKENS_V2,
+		TokensV2: []*privateactionspb.ConnectionTokenV2{
+			plainV2("https://api.example.com", "base_url"),
+			plainV2("1", "oauth2_refresh", "version"),
+			plainV2("client_credentials", "oauth2_refresh", "grant_type"),
+			plainV2("https://ticino.example.com/oauth2/token", "oauth2_refresh", "token_url"),
+			plainV2("client-1", "oauth2_refresh", "client_id"),
+			plainV2("read", "oauth2_refresh", "scope"),
+			plainV2("private_key_jwt", "oauth2_refresh", "client_auth"),
+			sealedV2(t, key, testClientAssertion, "oauth2_refresh", "client_assertion"),
+			plainV2(notAfter.Format(time.RFC3339), "oauth2_refresh", "not_after"),
+			plainV2(encryptioncontext.KeyTypeHPKE, "oauth2_refresh", "result_key", "key_type"),
+			plainV2(publicKey, "oauth2_refresh", "result_key", "public_key"),
+		},
+	}
+
+	credentials, err := credentialResolver.ResolveCredentials(context.Background(), credentialTask(conn, types.Attributes{}))
+
+	require.NoError(t, err)
+	assert.Equal(t, &privateconnection.OAuth2Refresh{
+		GrantType: "client_credentials", TokenURL: "https://ticino.example.com/oauth2/token", ClientID: "client-1",
+		Scope: "read", ClientAssertion: testClientAssertion, NotAfter: notAfter, AccessTokenField: "access_token",
+		ResultKey: encryptioncontext.ResponseKey{KeyType: encryptioncontext.KeyTypeHPKE, PublicKey: publicKey},
+	}, credentials.OAuth2Refresh)
+	assert.Empty(t, credentials.Tokens, "refresh values must not become template variables")
+	assert.Equal(t, "https://api.example.com", credentials.HttpDetails.BaseURL)
 }
