@@ -645,6 +645,9 @@ func TestScrubUnstructuredPodSpecs(t *testing.T) {
 					"livenessProbe": map[string]interface{}{"httpGet": map[string]interface{}{
 						"httpHeaders": []interface{}{header},
 					}},
+					"lifecycle": map[string]interface{}{"preStop": map[string]interface{}{"exec": map[string]interface{}{
+						"command": []interface{}{"hook", "--password", "hook-canary"},
+					}}},
 				}},
 			}}
 			for i := len(tc.path) - 1; i >= 0; i-- {
@@ -667,6 +670,9 @@ func TestScrubUnstructuredPodSpecs(t *testing.T) {
 			headers, _, err := unstructured.NestedSlice(container, "livenessProbe", "httpGet", "httpHeaders")
 			assert.NoError(t, err)
 			assert.Equal(t, []interface{}{map[string]interface{}{"name": "X-API-Key", "value": redactedSecret}}, headers)
+			hook, _, err := unstructured.NestedSlice(container, "lifecycle", "preStop", "exec", "command")
+			assert.NoError(t, err)
+			assert.Equal(t, []interface{}{"hook", redactedSecret, redactedSecret}, hook)
 		})
 	}
 }

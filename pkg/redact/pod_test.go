@@ -594,6 +594,28 @@ func getScrubCases() map[string]struct {
 				LivenessProbe: &v1.Probe{ProbeHandler: v1.ProbeHandler{Exec: &v1.ExecAction{Command: []string{"sh", "ȺȺȺȺȺȺȺȺȺȺpassword", "********"}}}},
 			},
 		},
+		"lifecycle hooks": {
+			input: v1.Container{
+				Lifecycle: &v1.Lifecycle{
+					PostStart: &v1.LifecycleHandler{Exec: &v1.ExecAction{Command: []string{"mysql", "--password", "hunter2"}}},
+					PreStop:   &v1.LifecycleHandler{HTTPGet: &v1.HTTPGetAction{HTTPHeaders: []v1.HTTPHeader{{Name: "Accept", Value: "text/plain"}, {Name: "X-Secret", Value: "s3cr3t"}, {Name: "X-Password", Value: "hunter2"}}}},
+				},
+			},
+			expected: v1.Container{
+				Lifecycle: &v1.Lifecycle{
+					PostStart: &v1.LifecycleHandler{Exec: &v1.ExecAction{Command: []string{"mysql", "--password", "********"}}},
+					PreStop:   &v1.LifecycleHandler{HTTPGet: &v1.HTTPGetAction{HTTPHeaders: []v1.HTTPHeader{{Name: "Accept", Value: "text/plain"}, {Name: "X-Secret", Value: "********"}, {Name: "X-Password", Value: "********"}}}},
+				},
+			},
+		},
+		"lone preStop hook": {
+			input: v1.Container{
+				Lifecycle: &v1.Lifecycle{PreStop: &v1.LifecycleHandler{Exec: &v1.ExecAction{Command: []string{"mysql", "--password", "hunter2"}}}},
+			},
+			expected: v1.Container{
+				Lifecycle: &v1.Lifecycle{PreStop: &v1.LifecycleHandler{Exec: &v1.ExecAction{Command: []string{"mysql", "--password", "********"}}}},
+			},
+		},
 		"non sensitive CLI": {
 			input: v1.Container{
 				Command: []string{"mysql", "--arg", "afztyerbzio1234"},

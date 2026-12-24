@@ -1,0 +1,9 @@
+---
+security:
+  - |
+    The Cluster Agent now scrubs the ``postStart`` and ``preStop`` hooks of
+    containers as it scrubs probes, hiding the value after a sensitive word
+    in their exec commands and the values of HTTP headers whose names hold
+    one, in the pods it sends to the Orchestrator Explorer and the pod
+    templates of the Deployments, StatefulSets, DaemonSets, ReplicaSets,
+    Jobs and CronJobs it sends. It sent those values unredacted.
