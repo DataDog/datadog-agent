@@ -15,9 +15,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	e2eos "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
-	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/agent"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/backend"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/install"
 )
 
 // parScriptConfigMarker is a script name that never appears in the packaged example config,
@@ -39,11 +39,11 @@ const parScriptConfigMarker = "e2e-fleet-upgrade-preserved"
 func (s *upgradeSuite) TestPARScriptConfigPreservedOnUpgrade() {
 	isLinux := s.Env().RemoteHost.OSFamily == e2eos.LinuxFamily
 	if isLinux {
-		s.Agent.MustInstall(agent.WithRemoteUpdates())
+		install.Agent(s.T(), s.Env(), install.WithRemoteUpdates())
 	} else {
-		s.Agent.MustInstall(agent.WithRemoteUpdates(), agent.WithStablePackages())
+		install.Agent(s.T(), s.Env(), install.WithRemoteUpdates(), install.WithStablePackages())
 	}
-	defer s.Agent.MustUninstall()
+	defer install.Uninstall(s.T(), s.Env())
 
 	configPath, examplePath := s.parScriptConfigPaths()
 

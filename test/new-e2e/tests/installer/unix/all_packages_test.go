@@ -12,7 +12,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-	"time"
 
 	e2eos "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/ec2"
@@ -21,7 +20,7 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	awshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/e2e/client"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/install"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/host"
 )
 
@@ -236,53 +235,27 @@ func (s *packageBaseSuite) disableUnattendedUpgrades() {
 	}
 }
 
+func (s *packageBaseSuite) installScriptEnv(params []string) map[string]string {
+	env := InstallScriptEnv(s.arch)
+	for _, param := range params {
+		key, value, _ := strings.Cut(param, "=")
+		env[key] = value
+	}
+	return env
+}
+
 func (s *packageBaseSuite) RunInstallScriptWithError(params ...string) error {
-	_, err := s.Env().RemoteHost.Execute(strings.Join(params, " ")+" bash -c \"$(curl -L https://dd-agent.s3.amazonaws.com/scripts/install_script_agent7.sh)\"", client.WithEnvVariables(InstallScriptEnv(s.arch)))
-	return err
+	return install.Script(s.T(), s.Env().RemoteHost, install.ScriptURL, s.installScriptEnv(params))
 }
 
 func (s *packageBaseSuite) RunInstallScript(params ...string) {
 	switch s.installMethod {
 	case InstallMethodInstallScript:
-		// bugfix for https://major.io/p/systemd-in-fedora-22-failed-to-restart-service-access-denied/
-		if s.os.Flavor == e2eos.CentOS && s.os.Version == e2eos.CentOS7.Version {
-			s.Env().RemoteHost.MustExecute("sudo systemctl daemon-reexec")
-		}
 		err := s.RunInstallScriptWithError(params...)
 		require.NoErrorf(s.T(), err, "installer not properly installed. logs: \n%s\n%s", s.Env().RemoteHost.MustExecute("cat /tmp/datadog-installer-stdout.log || true"), s.Env().RemoteHost.MustExecute("cat /tmp/datadog-installer-stderr.log || true"))
 	case InstallMethodAnsible:
-		// Install the datadog.dd collection with the pre-baked ansible, then install the agent
-		ansiblePrefix := s.ansiblePathPrefix(s.os)
-		collectionVersion := os.Getenv("E2E_DATADOG_DD_COLLECTION_VERSION")
-		if collectionVersion == "" {
-			collectionVersion = "6.5.0"
-		}
-		for i := 0; i < 3; i++ {
-			collectionInstallCmd := fmt.Sprintf("%sansible-galaxy collection install -vvv datadog.dd:%s", ansiblePrefix, collectionVersion)
-			if _, err := s.Env().RemoteHost.Execute(collectionInstallCmd); err == nil {
-				break
-			}
-			if i == 2 {
-				s.Require().FailNow("failed to install ansible-galaxy collection after 3 attempts")
-			}
-			time.Sleep(time.Second)
-		}
-
-		// Write the playbook. InstallScriptEnv sets datadog_installer_registry to the
-		// pipeline OCI registry (installtesting.datad0g.com), which
-		// the role passes as DD_INSTALLER_REGISTRY_URL_INSTALLER_PACKAGE to install-ssi.sh.
-		// The script URL is overridden via -e (extra vars beat set_fact) so ansible fetches
-		// the pipeline-specific install-ssi.sh from S3 instead of the production script.
-		env := InstallScriptEnv(s.arch)
-		playbookPath := s.writeAnsiblePlaybook(env, params...)
-		scriptURL := "https://" + InstallerScriptBaseURL() + "/scripts/install-ssi.sh"
-
-		// Run the playbook
-		s.Env().RemoteHost.MustExecute(fmt.Sprintf("%sansible-playbook -vvv %s -e 'datadog_installer_install_ssi_script_url=%s'", ansiblePrefix, playbookPath, scriptURL))
-
-		// touch install files for compatibility
-		s.Env().RemoteHost.MustExecute("touch /tmp/datadog-installer-stdout.log")
-		s.Env().RemoteHost.MustExecute("touch /tmp/datadog-installer-stderr.log")
+		err := install.Ansible(s.Env().RemoteHost, "https://"+InstallerScriptBaseURL()+"/scripts/install-ssi.sh", s.installScriptEnv(params))
+		require.NoError(s.T(), err)
 	default:
 		s.Require().FailNow("unsupported install method")
 	}
@@ -294,22 +267,6 @@ func envForceInstall(pkg string) string {
 
 func envForceVersion(pkg, version string) string {
 	return "DD_INSTALLER_DEFAULT_PKG_VERSION_" + strings.ToUpper(strings.ReplaceAll(pkg, "-", "_")) + "=" + version
-}
-
-func (s *packageBaseSuite) Purge() {
-	// Reset the systemctl failed counter, best effort as they may not be loaded
-	for _, service := range []string{agentUnit, agentUnitXP, traceUnit, traceUnitXP, processUnit, processUnitXP, probeUnit, probeUnitXP, securityUnit, securityUnitXP, ddotUnit, ddotUnitXP, dataPlaneUnit, dataPlaneUnitXP, procmgrUnit, procmgrUnitXP} {
-		s.Env().RemoteHost.Execute("sudo systemctl reset-failed " + service)
-	}
-
-	// Unfortunately no guarantee that the datadog-installer symlink exists
-	s.Env().RemoteHost.Execute("sudo datadog-installer purge")
-	s.Env().RemoteHost.Execute("sudo /opt/datadog-packages/datadog-installer/stable/bin/installer/installer purge")
-	s.Env().RemoteHost.Execute("sudo /opt/datadog-packages/datadog-agent/stable/embedded/bin/installer purge")
-	for _, pkg := range []string{"datadog-installer", "datadog-agent", "datadog-fips-agent", "datadog-apm-inject", "datadog-apm-library-python"} {
-		s.Env().RemoteHost.Execute("sudo apt-get remove -y --purge " + pkg + " || sudo yum remove -y " + pkg + " || sudo zypper remove -y " + pkg)
-	}
-	s.Env().RemoteHost.Execute("sudo rm -rf /etc/datadog-agent")
 }
 
 // setupFakeIntake sets up the fake intake for the agent and trace agent.
@@ -341,137 +298,4 @@ func (s *packageBaseSuite) setupFakeIntake() {
 	s.Env().RemoteHost.MustExecute(`printf "[Service]\nEnvironmentFile=-/etc/environment\n" | sudo tee /etc/systemd/system/datadog-agent-trace.service.d/fake-intake.conf`)
 	s.Env().RemoteHost.MustExecute(`printf "[Service]\nEnvironmentFile=-/etc/environment\n" | sudo tee /etc/systemd/system/datadog-agent.service.d/fake-intake.conf`)
 	s.Env().RemoteHost.MustExecute("sudo systemctl daemon-reload")
-}
-
-// ansiblePathPrefix returns the directory holding the ansible console scripts
-// pre-baked into the flavor's e2e AMI. AmazonLinux2 and CentOS7 are absent:
-// TestPackages never runs InstallMethodAnsible on ansibleUnsupportedFlavors.
-func (s *packageBaseSuite) ansiblePathPrefix(flavor e2eos.Descriptor) string {
-	switch flavor.Flavor {
-	case e2eos.Ubuntu, e2eos.Debian:
-		// apt-installed (ami-builder provision-e2e-apt.sh), on the default PATH.
-		return ""
-	case e2eos.RedHat:
-		// pip3.14-installed (ami-builder provision-e2e-rhel-centos.sh): RHEL 9's
-		// platform python3 is 3.9, which is EOL.
-		return "/usr/local/bin/"
-	case e2eos.Suse:
-		// python3.11-pip-installed (ami-builder provision-e2e-suse.sh).
-		return "/usr/local/bin/"
-	default:
-		s.T().Fatalf("no ansible pre-baked into the %s e2e AMI", flavor)
-		return ""
-	}
-}
-
-func (s *packageBaseSuite) writeAnsiblePlaybook(env map[string]string, params ...string) string {
-	playbookPath := "/tmp/datadog-agent-playbook.yml"
-	playbookStringPrefix := `
-- hosts: localhost
-  tasks:
-    - name: Import the Datadog Agent role from the Datadog collection
-      become: true
-      retries: 3
-      import_role:
-        name: datadog.dd.agent
-`
-	var playbookStringSuffix strings.Builder
-	playbookStringSuffix.WriteString(`
-  vars:
-    datadog_api_key: "abcdef"
-    datadog_site: "datadoghq.com"
-    datadog_ssi_script_dir: "/tmp/datadog-installer"
-`)
-
-	aptDefaultKeysOverrideTemplate := `
-    datadog_apt_default_keys:
-      # XXX key name must be kept in sync with "datadog_apt_key_current_name" in the role
-      - key: "DATADOG_APT_KEY_CURRENT"
-        value: https://%s/DATADOG_APT_KEY_CURRENT.public
-`
-
-	defaultRepoEnv := map[string]string{
-		// APT
-		"TESTING_APT_KEY":          "/usr/share/keyrings/datadog-archive-keyring.gpg",
-		"TESTING_APT_URL":          "apt.datadoghq.com",
-		"TESTING_APT_REPO_VERSION": "",
-		// YUM
-		"TESTING_YUM_URL":          "yum.datadoghq.com",
-		"TESTING_YUM_VERSION_PATH": "",
-	}
-	// Build a set of keys already provided in params so env defaults don't override them.
-	paramKeys := make(map[string]struct{}, len(params))
-	for _, p := range params {
-		if key, _, found := strings.Cut(p, "="); found {
-			paramKeys[key] = struct{}{}
-		}
-	}
-	mergedParams := make([]string, len(params))
-	copy(mergedParams, params)
-	for k, v := range env {
-		if _, overridden := paramKeys[k]; !overridden {
-			mergedParams = append(mergedParams, fmt.Sprintf("%s=%s", k, v))
-		}
-	}
-
-	environments := []string{}
-	for _, param := range mergedParams {
-		key, value := strings.Split(param, "=")[0], strings.Split(param, "=")[1]
-		switch key {
-		case "DD_REMOTE_UPDATES":
-			playbookStringSuffix.WriteString(fmt.Sprintf("    datadog_remote_updates: %s\n", value))
-		case "DD_APM_INSTRUMENTATION_ENABLED":
-			playbookStringSuffix.WriteString(fmt.Sprintf("    datadog_apm_instrumentation_enabled: \"%s\"\n", value))
-		case "DD_APM_INSTRUMENTATION_LIBRARIES":
-			playbookStringSuffix.WriteString(fmt.Sprintf("    datadog_apm_instrumentation_libraries: [%s]\n", value))
-		case "DD_INSTALLER":
-			playbookStringSuffix.WriteString(fmt.Sprintf("    datadog_installer_enabled: %s\n", value))
-		case "DD_INSTALLER_REGISTRY_AUTH_INSTALLER_PACKAGE":
-			playbookStringSuffix.WriteString(fmt.Sprintf("    datadog_installer_auth: %s\n", value))
-			environments = append(environments, fmt.Sprintf("%s: %s", key, value))
-		case "DD_INSTALLER_REGISTRY_URL_INSTALLER_PACKAGE":
-			playbookStringSuffix.WriteString(fmt.Sprintf("    datadog_installer_registry: %s\n", value))
-			environments = append(environments, fmt.Sprintf("%s: %s", key, value))
-		case "TESTING_APT_REPO_VERSION", "TESTING_APT_URL", "TESTING_APT_KEY", "TESTING_YUM_URL", "TESTING_YUM_VERSION_PATH":
-			defaultRepoEnv[key] = value
-			environments = append(environments, fmt.Sprintf("%s: %s", key, value))
-		case "DD_INSTALLER_DEFAULT_PKG_VERSION_DATADOG_INSTALLER":
-			playbookStringSuffix.WriteString(fmt.Sprintf("    datadog_installer_version: %s\n", value))
-			environments = append(environments, fmt.Sprintf("%s: \"%s\"", key, value))
-		case "DD_INSTALLER_DEFAULT_PKG_VERSION_DATADOG_APM_INJECT":
-			playbookStringSuffix.WriteString(fmt.Sprintf("    datadog_apm_inject_version: %s\n", value))
-			environments = append(environments, fmt.Sprintf("%s: \"%s\"", key, value))
-		case "TESTING_KEYS_URL":
-			playbookStringSuffix.WriteString(fmt.Sprintf(aptDefaultKeysOverrideTemplate, value))
-			playbookStringSuffix.WriteString(fmt.Sprintf("    datadog_yum_gpgkey_current: https://%s/DATADOG_RPM_KEY_CURRENT.public\n", value))
-			playbookStringSuffix.WriteString(fmt.Sprintf("    datadog_zypper_gpgkey_current: https://%s/DATADOG_RPM_KEY_CURRENT.public\n", value))
-		default:
-			environments = append(environments, fmt.Sprintf("%s: \"%s\"", key, value))
-		}
-	}
-	if defaultRepoEnv["TESTING_APT_REPO_VERSION"] != "" {
-		playbookStringSuffix.WriteString(fmt.Sprintf("    datadog_apt_repo: \"deb [signed-by=%s] https://%s/ %s\"\n", defaultRepoEnv["TESTING_APT_KEY"], defaultRepoEnv["TESTING_APT_URL"], defaultRepoEnv["TESTING_APT_REPO_VERSION"]))
-	}
-	if defaultRepoEnv["TESTING_YUM_VERSION_PATH"] != "" {
-		archi := "x86_64"
-		if s.arch == e2eos.ARM64Arch {
-			archi = "aarch64"
-		}
-		playbookStringSuffix.WriteString(fmt.Sprintf("    datadog_yum_repo: \"https://%s/%s/%s/\"\n", defaultRepoEnv["TESTING_YUM_URL"], defaultRepoEnv["TESTING_YUM_VERSION_PATH"], archi))
-	}
-	if len(environments) > 0 {
-		var envBuilder strings.Builder
-		envBuilder.WriteString("      environment:\n")
-		for _, env := range environments {
-			fmt.Fprintf(&envBuilder, "        %s\n", env)
-		}
-		playbookStringPrefix += envBuilder.String()
-	}
-
-	playbookString := playbookStringPrefix + playbookStringSuffix.String()
-
-	// Write the playbook to a file
-	s.Env().RemoteHost.MustExecute(fmt.Sprintf("echo '%s' | sudo tee %s", playbookString, playbookPath))
-
-	return playbookPath
 }

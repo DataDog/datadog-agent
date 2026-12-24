@@ -20,6 +20,7 @@ import (
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/agent"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/backend"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/install"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/procmgr"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/suite"
@@ -71,8 +72,8 @@ func (s *extensionsSuite) SetupSuite() {
 // TestExtensionInstallAndRemove tests installing and removing an extension
 func (s *extensionsSuite) TestExtensionInstallAndRemove() {
 	// Install agent with datadog-installer
-	s.Agent.MustInstall()
-	defer s.Agent.MustUninstall()
+	install.Agent(s.T(), s.Env())
+	defer install.Uninstall(s.T(), s.Env())
 
 	// Install package with extension directly from file:// URL (without using catalog)
 	output, err := s.Installer.Install(s.packageURL)
@@ -111,8 +112,8 @@ func (s *extensionsSuite) TestExtensionInstallAndRemove() {
 // TestExtensionSaveAndRestore tests saving and restoring extensions
 func (s *extensionsSuite) TestExtensionSaveAndRestore() {
 	// Install agent with datadog-installer
-	s.Agent.MustInstall()
-	defer s.Agent.MustUninstall()
+	install.Agent(s.T(), s.Env())
+	defer install.Uninstall(s.T(), s.Env())
 
 	// Install package with extension directly from file:// URL (without using catalog)
 	output, err := s.Installer.Install(s.packageURL)
@@ -177,8 +178,8 @@ func (s *extensionsSuite) TestExtensionSaveAndRestore() {
 // experiment moves to ships it, so this also verifies DDOT transitions to a dd-procmgrd-supervised
 // process on Linux.
 func (s *extensionsSuite) TestExtensionSurvivesExperiment() {
-	s.Agent.MustInstall(agent.WithStagingPackages(stagingAgentVersion))
-	defer s.Agent.MustUninstall()
+	install.Agent(s.T(), s.Env(), install.WithStagingPackages(stagingAgentVersion))
+	defer install.Uninstall(s.T(), s.Env())
 
 	s.Installer.MustInstallExtension(s.getStagingAgentPackageURL(), "ddot")
 	defer func() {
@@ -219,8 +220,8 @@ func (s *extensionsSuite) assertDDOTManagedByProcmgrOnLinux(installDir string) {
 // TestExtensionRestoredAfterExperimentRollback verifies that extensions are
 // restored to their stable state when an experiment is stopped (rolled back).
 func (s *extensionsSuite) TestExtensionRestoredAfterExperimentRollback() {
-	s.Agent.MustInstall(agent.WithStagingPackages(stagingAgentVersion))
-	defer s.Agent.MustUninstall()
+	install.Agent(s.T(), s.Env(), install.WithStagingPackages(stagingAgentVersion))
+	defer install.Uninstall(s.T(), s.Env())
 
 	s.Installer.MustInstallExtension(s.getStagingAgentPackageURL(), "ddot")
 	defer func() {
@@ -253,8 +254,8 @@ func (s *extensionsSuite) TestExtensionRestoredAfterExperimentRollback() {
 // during a fresh agent install, the DDOT extension is automatically installed and running
 // by the postinstall hook — without any explicit extension install call.
 func (s *extensionsSuite) TestDDOTAutoInstalledWithEnvVar() {
-	s.Agent.MustInstall(agent.WithOTelCollectorEnabled())
-	defer s.Agent.MustUninstall()
+	install.Agent(s.T(), s.Env(), install.WithOTelCollectorEnabled())
+	defer install.Uninstall(s.T(), s.Env())
 
 	switch s.Env().RemoteHost.OSFamily {
 	case e2eos.WindowsFamily:
@@ -272,8 +273,8 @@ func (s *extensionsSuite) TestDDOTAutoInstalledWithEnvVar() {
 // TestDDOTExtension tests installing DDOT as an extension on all platforms
 func (s *extensionsSuite) TestDDOTExtension() {
 	// Install base agent
-	s.Agent.MustInstall()
-	defer s.Agent.MustUninstall()
+	install.Agent(s.T(), s.Env())
+	defer install.Uninstall(s.T(), s.Env())
 
 	s.Installer.MustInstallExtension(getAgentPackageURL(s.T(), ""), "ddot")
 	defer func() {
