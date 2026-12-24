@@ -41,7 +41,7 @@ func deployKubeAITestResource(e config.Env, kubeProvider *kubernetes.Provider) (
 func (suite *k8sSuite) TestKubeAICRManif() {
 	expectAtLeastOneManifest{
 		test: func(payload *aggregator.OrchestratorManifestPayload, manif manifest) bool {
-			return payload.Type == agentmodel.TypeCollectorManifestCR &&
+			return payload.Type == agentmodel.TypeCollectorManifest &&
 				manif.APIVersion == "kubeai.org/v1" &&
 				manif.Kind == "Model" &&
 				manif.Metadata.Name == "kubeai-e2e" &&

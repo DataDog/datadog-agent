@@ -25,6 +25,8 @@ type Skipped struct {
 	// Reason is why the check skips the target, and Since when it did.
 	Reason error
 	Since  time.Time
+	// Quiet reports that the check status does not mention the target, because the user did not ask for it.
+	Quiet bool
 }
 
 var _ Collector = (*Skipped)(nil)

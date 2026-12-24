@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/suite"
 
@@ -445,16 +444,6 @@ func (suite *YamlConfigTestSuite) TestLoadWithOrchestratorEnabled() {
 	// Note: KubeClusterName may be empty in test environment due to hostname resolution
 }
 
-func (suite *YamlConfigTestSuite) TestLoadWithCollectorDiscoveryEnabled() {
-	suite.config.SetInTest("orchestrator_explorer.collector_discovery.enabled", true)
-
-	orchestratorCfg := NewDefaultOrchestratorConfig(nil)
-	err := orchestratorCfg.Load()
-	suite.NoError(err)
-
-	suite.True(orchestratorCfg.CollectorDiscoveryEnabled)
-}
-
 func (suite *YamlConfigTestSuite) TestLoadWithScrubbingEnabled() {
 	suite.config.SetInTest("orchestrator_explorer.container_scrubbing.enabled", true)
 
@@ -463,20 +452,6 @@ func (suite *YamlConfigTestSuite) TestLoadWithScrubbingEnabled() {
 	suite.NoError(err)
 
 	suite.True(orchestratorCfg.IsScrubbingEnabled)
-}
-
-func (suite *YamlConfigTestSuite) TestLoadWithManifestCollection() {
-	suite.config.SetInTest("orchestrator_explorer.manifest_collection.enabled", true)
-	suite.config.SetInTest("orchestrator_explorer.manifest_collection.buffer_manifest", true)
-	suite.config.SetInTest("orchestrator_explorer.manifest_collection.buffer_flush_interval", "30s")
-
-	orchestratorCfg := NewDefaultOrchestratorConfig(nil)
-	err := orchestratorCfg.Load()
-	suite.NoError(err)
-
-	suite.True(orchestratorCfg.IsManifestCollectionEnabled)
-	suite.True(orchestratorCfg.BufferedManifestEnabled)
-	suite.Equal(30*time.Second, orchestratorCfg.ManifestBufferFlushInterval)
 }
 
 func (suite *YamlConfigTestSuite) TestLoadWithAdditionalEndpoints() {
@@ -509,9 +484,7 @@ func (suite *YamlConfigTestSuite) TestLoadComprehensive() {
 	suite.config.SetInTest("api_key", "comprehensive-test-key")
 	suite.config.SetInTest("orchestrator_explorer.orchestrator_dd_url", "https://comprehensive-test.com")
 	suite.config.SetInTest("orchestrator_explorer.enabled", true)
-	suite.config.SetInTest("orchestrator_explorer.collector_discovery.enabled", true)
 	suite.config.SetInTest("orchestrator_explorer.container_scrubbing.enabled", true)
-	suite.config.SetInTest("orchestrator_explorer.manifest_collection.enabled", true)
 	suite.config.SetInTest("orchestrator_explorer.max_per_message", 75)
 	suite.config.SetInTest("orchestrator_explorer.max_message_bytes", 30000000)
 	suite.config.SetInTest("orchestrator_explorer.custom_sensitive_words", []string{"token", "secret"})
@@ -526,9 +499,7 @@ func (suite *YamlConfigTestSuite) TestLoadComprehensive() {
 	suite.NotEmpty(orchestratorCfg.OrchestratorEndpoints[0].APIKey) // API key will be sanitized
 	suite.Equal([]string{"env:comprehensive"}, orchestratorCfg.ExtraTags)
 	suite.True(orchestratorCfg.OrchestrationCollectionEnabled)
-	suite.True(orchestratorCfg.CollectorDiscoveryEnabled)
 	suite.True(orchestratorCfg.IsScrubbingEnabled)
-	suite.True(orchestratorCfg.IsManifestCollectionEnabled)
 	suite.Equal(75, orchestratorCfg.MaxPerMessage)
 	suite.Equal(30000000, orchestratorCfg.MaxWeightPerMessageBytes)
 	suite.Contains(orchestratorCfg.Scrubber.LiteralSensitivePatterns, "token")
@@ -576,26 +547,4 @@ func (suite *YamlConfigTestSuite) TestExtractOrchestratorPendingMarkerKeepsConfi
 	ed := apicfg.EndpointDescriptors(actualEndpoints)["https://orchestrator.second-org.datadoghq.com"]
 	suite.True(ed.HasPendingDelegatedAuth)
 	suite.Equal("//orchestrator.second-org.datadoghq.com", ed.ConfigName)
-}
-
-// TestManifestPipelineSettings checks that the dedicated manifest pipeline needs the manifest collection, and that
-// manifests_only needs the dedicated manifest pipeline.
-func (suite *YamlConfigTestSuite) TestManifestPipelineSettings() {
-	type settings struct{ ManifestCollection, ManifestPipeline, ManifestsOnly bool }
-	got := map[settings]settings{}
-	for _, set := range []settings{{true, true, true}, {false, true, true}, {true, false, true}, {true, true, false}} {
-		suite.config.SetInTest("orchestrator_explorer.manifest_collection.enabled", set.ManifestCollection)
-		suite.config.SetInTest("orchestrator_explorer.manifest_collection.dedicated_pipeline.enabled", set.ManifestPipeline)
-		suite.config.SetInTest("orchestrator_explorer.manifest_collection.dedicated_pipeline.manifests_only", set.ManifestsOnly)
-
-		orchestratorCfg := NewDefaultOrchestratorConfig(nil)
-		suite.NoError(orchestratorCfg.Load())
-		got[set] = settings{orchestratorCfg.IsManifestCollectionEnabled, orchestratorCfg.ManifestPipelineEnabled, orchestratorCfg.ManifestsOnly}
-	}
-	suite.Equal(map[settings]settings{
-		{true, true, true}:  {true, true, true},
-		{false, true, true}: {false, false, false},
-		{true, false, true}: {true, false, false},
-		{true, true, false}: {true, true, false},
-	}, got)
 }

@@ -7,8 +7,12 @@
 
 package registry
 
-// ClusterKind is the kind of the cluster, which no API serves.
-const ClusterKind = "Cluster"
+const (
+	// VirtualAPIGroup is the API group of the resources that no Kubernetes API serves, like the cluster.
+	VirtualAPIGroup = "virtual.datadoghq.com"
+	// ClusterKind is the kind of the cluster.
+	ClusterKind = "Cluster"
+)
 
 // API groups of the custom resources that the check collects by default.
 const (
