@@ -1,0 +1,187 @@
+//go:build linux && (amd64 || arm64)
+
+// Package goload starts the probe runtime (libdynpoc.so) inside the
+// calling Go program without libc or the dynamic loader, so it works in
+// static (CGO_ENABLED=0) binaries. It is what a tracer would do when Remote
+// Config asks for probes: map the runtime from bytes it embeds and call
+// its entry point; the agent then finds the shared memory the runtime
+// creates.
+//
+// The library is a self-contained ELF shared object: no dependencies,
+// nothing undefined, only relative relocations (runtime/Makefile checks
+// this), so loading it is mapping its segments, adding the load address to
+// the relocated words and setting page protections. Its constructor is not
+// run.
+package goload
+
+import (
+	"bytes"
+	"debug/elf"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"sync"
+	"syscall"
+	"unsafe"
+)
+
+// callC calls fn() with the stack pointer at stack and returns its int
+// result, sign-extended. fn follows the platform C ABI.
+func callC(fn, stack uintptr) int64
+
+// cStackSize is the stack dynpoc_start runs on.
+const cStackSize = 256 << 10
+
+var (
+	mu      sync.Mutex
+	started bool
+)
+
+// Start maps the runtime image and starts it. It returns nil if the
+// runtime is already running.
+func Start(image []byte) error {
+	mu.Lock()
+	defer mu.Unlock()
+	if started {
+		return nil
+	}
+	syms, err := load(image)
+	if err != nil {
+		return err
+	}
+	start, ok := syms["dynpoc_start"]
+	if !ok {
+		return errors.New("goload: no dynpoc_start in the image")
+	}
+	stk, err := syscall.Mmap(-1, 0, cStackSize,
+		syscall.PROT_READ|syscall.PROT_WRITE,
+		syscall.MAP_PRIVATE|syscall.MAP_ANON)
+	if err != nil {
+		return fmt.Errorf("goload: stack: %w", err)
+	}
+	defer syscall.Munmap(stk)
+	top := (uintptr(unsafe.Pointer(&stk[0])) + cStackSize) &^ 15
+	if r := callC(start, top); r != 0 {
+		return fmt.Errorf("goload: dynpoc_start: %w", syscall.Errno(-r))
+	}
+	started = true
+	return nil
+}
+
+// load maps the image and returns the addresses of its exported symbols.
+// The mapping is never unmapped.
+func load(image []byte) (map[string]uintptr, error) {
+	f, err := elf.NewFile(bytes.NewReader(image))
+	if err != nil {
+		return nil, fmt.Errorf("goload: %w", err)
+	}
+	if f.Type != elf.ET_DYN || f.Class != elf.ELFCLASS64 {
+		return nil, errors.New("goload: not a 64-bit shared object")
+	}
+	page := uint64(syscall.Getpagesize())
+	var span uint64
+	for _, p := range f.Progs {
+		if p.Type == elf.PT_LOAD && p.Vaddr+p.Memsz > span {
+			span = p.Vaddr + p.Memsz
+		}
+	}
+	span = (span + page - 1) &^ (page - 1)
+	mem, err := syscall.Mmap(-1, 0, int(span),
+		syscall.PROT_READ|syscall.PROT_WRITE,
+		syscall.MAP_PRIVATE|syscall.MAP_ANON)
+	if err != nil {
+		return nil, fmt.Errorf("goload: map: %w", err)
+	}
+	base := uint64(uintptr(unsafe.Pointer(&mem[0])))
+	for _, p := range f.Progs {
+		if p.Type != elf.PT_LOAD {
+			continue
+		}
+		if _, err := p.ReadAt(mem[p.Vaddr:p.Vaddr+p.Filesz], 0); err != nil {
+			return nil, fmt.Errorf("goload: segment: %w", err)
+		}
+	}
+	if err := relocate(f, mem, base); err != nil {
+		return nil, err
+	}
+	// Each page gets the union of the protections of the segments on it.
+	prot := make([]int, span/page)
+	for _, p := range f.Progs {
+		if p.Type != elf.PT_LOAD {
+			continue
+		}
+		pr := 0
+		if p.Flags&elf.PF_R != 0 {
+			pr |= syscall.PROT_READ
+		}
+		if p.Flags&elf.PF_W != 0 {
+			pr |= syscall.PROT_WRITE
+		}
+		if p.Flags&elf.PF_X != 0 {
+			pr |= syscall.PROT_EXEC
+		}
+		for i := p.Vaddr / page; i < (p.Vaddr+p.Memsz+page-1)/page; i++ {
+			prot[i] |= pr
+		}
+	}
+	for i := 0; i < len(prot); {
+		j := i
+		for j < len(prot) && prot[j] == prot[i] {
+			j++
+		}
+		lo, hi := uint64(i)*page, uint64(j)*page
+		if err := syscall.Mprotect(mem[lo:hi], prot[i]); err != nil {
+			return nil, fmt.Errorf("goload: mprotect: %w", err)
+		}
+		i = j
+	}
+	syms, err := f.DynamicSymbols()
+	if err != nil {
+		return nil, fmt.Errorf("goload: symbols: %w", err)
+	}
+	out := make(map[string]uintptr)
+	for _, s := range syms {
+		if s.Section != elf.SHN_UNDEF && elf.ST_TYPE(s.Info) == elf.STT_FUNC {
+			out[s.Name] = uintptr(base + s.Value)
+		}
+	}
+	return out, nil
+}
+
+func relocate(f *elf.File, mem []byte, base uint64) error {
+	var relative uint32
+	switch f.Machine {
+	case elf.EM_X86_64:
+		relative = uint32(elf.R_X86_64_RELATIVE)
+	case elf.EM_AARCH64:
+		relative = uint32(elf.R_AARCH64_RELATIVE)
+	default:
+		return fmt.Errorf("goload: unsupported machine %v", f.Machine)
+	}
+	for _, s := range f.Sections {
+		if s.Type == elf.SHT_REL {
+			return fmt.Errorf("goload: unsupported REL section %s", s.Name)
+		}
+		if s.Type != elf.SHT_RELA {
+			continue
+		}
+		d, err := s.Data()
+		if err != nil {
+			return fmt.Errorf("goload: %s: %w", s.Name, err)
+		}
+		for i := 0; i+24 <= len(d); i += 24 {
+			off := binary.LittleEndian.Uint64(d[i:])
+			info := binary.LittleEndian.Uint64(d[i+8:])
+			addend := binary.LittleEndian.Uint64(d[i+16:])
+			if uint32(info) != relative {
+				return fmt.Errorf("goload: unsupported relocation type %d",
+					uint32(info))
+			}
+			if off+8 > uint64(len(mem)) {
+				return errors.New("goload: relocation out of range")
+			}
+			binary.LittleEndian.PutUint64(mem[off:], base+addend)
+		}
+	}
+	return nil
+}

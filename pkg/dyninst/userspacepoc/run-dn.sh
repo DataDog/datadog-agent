@@ -8,14 +8,20 @@ asecs=${1:-5}
 tsecs=${2:-$((asecs + 5))}
 make -s -C runtime
 mkdir -p bin
-go build -o bin/testprog ./cmd/testprog
+# LOAD=go builds the target without cgo, as a static binary.
+if [ "${LOAD:-preload}" = go ]; then
+  CGO_ENABLED=0 go build -o bin/testprog ./cmd/testprog
+else
+  go build -o bin/testprog ./cmd/testprog
+fi
 go build -tags bpf -o bin/dnagent ./cmd/dnagent
 out=$(mktemp)
 lib=$PWD/runtime/libdynpoc.so
-# LOAD=dlopen starts the runtime from the running program, as a tracer would;
-# the default is LD_PRELOAD.
-if [ "${LOAD:-preload}" = dlopen ]; then
-  ./bin/testprog -duration ${tsecs}s -dlopen "$lib" ${TARGET_FLAGS:-} >"$out" 2>&1 &
+# LOAD=dlopen and LOAD=go start the runtime from the running program, as a
+# tracer would (with dlopen, or with the pure-Go loader in a static
+# binary); the default is LD_PRELOAD.
+if [ "${LOAD:-preload}" != preload ]; then
+  ./bin/testprog -duration ${tsecs}s -load "$lib" ${TARGET_FLAGS:-} >"$out" 2>&1 &
 else
   LD_PRELOAD=$lib ./bin/testprog -duration ${tsecs}s ${TARGET_FLAGS:-} >"$out" 2>&1 &
 fi
