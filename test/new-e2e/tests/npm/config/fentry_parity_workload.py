@@ -196,9 +196,24 @@ def tls_exchanges(count):
     cert, key = os.path.join(tmp, "cert.pem"), os.path.join(tmp, "key.pem")
     try:
         subprocess.run(
-            ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=fentry-parity",
-             "-days", "1", "-keyout", key, "-out", cert],
-            check=True, capture_output=True,
+            [
+                "openssl",
+                "req",
+                "-x509",
+                "-newkey",
+                "rsa:2048",
+                "-nodes",
+                "-subj",
+                "/CN=fentry-parity",
+                "-days",
+                "1",
+                "-keyout",
+                key,
+                "-out",
+                cert,
+            ],
+            check=True,
+            capture_output=True,
         )
     except (OSError, subprocess.CalledProcessError) as e:
         summary["tls"]["error"] = "openssl: %s" % e
