@@ -1,6 +1,6 @@
 {
     "base_branch": "main",
-    "current_milestone": "7.88.0",
+    "current_milestone": "7.89.0",
     "dependencies": {
         "INTEGRATIONS_CORE_VERSION": "7e724c63f66d77d6afdbc3382a26680a16986c36",
         "INTEGRATIONS_WHEELS_STORAGE": "stable",
