@@ -185,12 +185,19 @@ static void dn_lock(int* l) {
                                     __ATOMIC_RELAXED)) {
       break;
     }
-    while (__atomic_load_n(l, __ATOMIC_RELAXED)) {
+    // Spin briefly, then yield the CPU: the holder may be descheduled, and
+    // a waiter that burns its CPU would look like a hung run to the
+    // watchdog.
+    for (int spins = 0; __atomic_load_n(l, __ATOMIC_RELAXED); spins++) {
+      if (spins < 128) {
 #if defined(__x86_64__)
-      __asm__ volatile("pause");
+        __asm__ volatile("pause");
 #else
-      __asm__ volatile("yield");
+        __asm__ volatile("yield");
 #endif
+      } else {
+        dp_syscall(SYS_sched_yield, 0);
+      }
     }
   }
   if (c && c->inject == DYNPOC_INJECT_LOCK) {
