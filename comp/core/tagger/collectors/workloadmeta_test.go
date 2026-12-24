@@ -7368,15 +7368,19 @@ func TestRetagAutoscalerDependentPods(t *testing.T) {
 					workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 				),
 			)
+			var initial []workloadmeta.Event
 			for _, pod := range pods {
 				store.Set(pod)
+				initial = append(initial, setEvent(pod))
+			}
+			for _, autoscaler := range test.autoscalers {
+				initial = append(initial, setEvent(autoscaler))
 			}
 			processor := &recordingProcessor{}
 			collector := NewWorkloadMetaCollector(context.Background(), configmock.New(t), store, processor)
-
-			for _, autoscaler := range test.autoscalers {
-				collector.updateAutoscalerIndex(workloadmeta.EventTypeSet, autoscaler)
-			}
+			collector.collectsAutoscalers = true
+			collector.processEvents(workloadmeta.EventBundle{Events: initial, Ch: make(chan struct{})})
+			processor.tagInfos = nil
 
 			collector.processEvents(workloadmeta.EventBundle{Events: test.events, Ch: make(chan struct{})})
 
