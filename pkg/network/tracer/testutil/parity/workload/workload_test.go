@@ -189,7 +189,7 @@ func TestDeferRunsAfterRun(t *testing.T) {
 
 func TestFilter(t *testing.T) {
 	rec := NewRecorder()
-	rec.UsePorts(8080)
+	rec.UsePorts(8080, 40000)
 	filter := rec.Filter()
 	conn := func(src, dst string, sport, dport uint16, pid uint32) *network.ConnectionStats {
 		return &network.ConnectionStats{ConnectionTuple: network.ConnectionTuple{
@@ -204,6 +204,9 @@ func TestFilter(t *testing.T) {
 	assert.True(t, filter(conn("127.0.0.1", "127.0.0.1", 40000, 8080, other)), "loopback flow on a workload port")
 	assert.True(t, filter(conn("::1", "::1", 8080, 40000, 0)), "loopback flow on a workload port, kernel context")
 	assert.True(t, filter(conn("::7f00:1:0:0", "::7f00:1:0:0", 40000, 8080, self)), "mangled addresses from this process")
-	assert.False(t, filter(conn("10.0.0.1", "10.0.0.2", 40000, 8080, other)), "another process's flow sharing a port number")
-	assert.False(t, filter(conn("127.0.0.1", "127.0.0.1", 40000, 40001, self)), "no workload port")
+	assert.True(t, filter(conn("127.0.0.1", "127.0.0.1", 41000, 8080, self)), "this process's flow on one workload port")
+	assert.False(t, filter(conn("127.0.0.1", "127.0.0.1", 41000, 8080, other)), "another process's loopback flow sharing one port number")
+	assert.False(t, filter(conn("10.0.0.1", "10.0.0.2", 40000, 8080, other)), "another process's non-loopback flow")
+	assert.False(t, filter(conn("127.0.0.1", "10.0.0.2", 40000, 8080, other)), "another process's flow with one loopback side")
+	assert.False(t, filter(conn("127.0.0.1", "127.0.0.1", 41000, 41001, self)), "no workload port")
 }

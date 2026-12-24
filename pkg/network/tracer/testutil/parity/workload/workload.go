@@ -156,18 +156,22 @@ func (r *Recorder) Expectations() []Expectation {
 func (r *Recorder) Filter() func(c *network.ConnectionStats) bool {
 	pid := uint32(os.Getpid())
 	return func(c *network.ConnectionStats) bool {
-		// The workload only uses loopback addresses, but a tracer bug can
-		// report one of its connections with mangled addresses, so keep those
-		// too when they come from this process. Other hosts' flows that only
-		// share a port number aren't compared.
-		if c.Pid != pid && (!c.Source.Addr.Unmap().IsLoopback() || !c.Dest.Addr.Unmap().IsLoopback()) {
-			return false
-		}
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		_, s := r.ports[c.SPort]
 		_, d := r.ports[c.DPort]
-		return s || d
+		if c.Pid == pid {
+			// a tracer bug can report one of the workload's connections with
+			// mangled addresses or a wrong port, so keep this process's
+			// flows on any workload port
+			return s || d
+		}
+		// Other flows (no pid, e.g. kernel context, or another one) must be
+		// loopback on two workload ports, which every workload connection
+		// records. The workload's ports are ephemeral, so another process's
+		// flow can share one of them by chance, and change between the two
+		// tracers' reads.
+		return s && d && c.Source.Addr.Unmap().IsLoopback() && c.Dest.Addr.Unmap().IsLoopback()
 	}
 }
 

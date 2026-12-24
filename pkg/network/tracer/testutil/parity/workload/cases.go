@@ -122,6 +122,11 @@ func tcpServer(tb testing.TB, ip string, handler func(net.Conn)) net.Listener {
 // in-flight segments makes the socket's segment counters (and so the reported
 // packet counts) depend on exactly when each tracer program reads them.
 func tcpExchange(tb testing.TB, rec *Recorder, ip string, req, resp int) {
+	tcpExchangeChecked(tb, rec, ip, req, resp, nil)
+}
+
+// tcpExchangeChecked is tcpExchange with an extra check on both sides' records
+func tcpExchangeChecked(tb testing.TB, rec *Recorder, ip string, req, resp int, check func(*network.ConnectionStats) error) {
 	requireLoopback(tb, ip)
 	served := make(chan error, 1)
 	ln := tcpServer(tb, ip, func(c net.Conn) {
@@ -147,7 +152,9 @@ func tcpExchange(tb testing.TB, rec *Recorder, ip string, req, resp int) {
 	_, err = io.ReadFull(c, make([]byte, resp))
 	require.NoError(tb, err)
 
-	rec.ExpectPair(network.TCP, addrPort(c.LocalAddr()), addrPort(c.RemoteAddr()), tcpBytes(req, resp), tcpBytes(resp, req))
+	client, server := addrPort(c.LocalAddr()), addrPort(c.RemoteAddr())
+	rec.Expect(Expectation{Type: network.TCP, Local: client, Remote: server, Want: tcpBytes(req, resp), Check: check})
+	rec.Expect(Expectation{Type: network.TCP, Local: server, Remote: client, Want: tcpBytes(resp, req), Check: check})
 	c.Close()
 	// Wait for the server side too. A close that happens after the case
 	// returns can race a later fork (e.g. the cleanup running ip), whose
@@ -422,9 +429,18 @@ func tcpInNetNS(tb testing.TB, rec *Recorder) {
 	h, err := vnetns.GetFromName(ns)
 	require.NoError(tb, err)
 	defer h.Close()
+	ino, err := netns.GetInoForNs(h)
+	require.NoError(tb, err)
+	// both tracers reporting the wrong namespace would be no divergence
+	inNS := func(c *network.ConnectionStats) error {
+		if c.NetNS != ino {
+			return fmt.Errorf("NetNS = %d, want the test namespace %d", c.NetNS, ino)
+		}
+		return nil
+	}
 
 	err = netns.WithNS(h, func() error {
-		tcpExchange(tb, rec, "127.0.0.1", 2048, 4096)
+		tcpExchangeChecked(tb, rec, "127.0.0.1", 2048, 4096, inNS)
 		return nil
 	})
 	require.NoError(tb, err)
