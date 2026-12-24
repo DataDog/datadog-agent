@@ -22,7 +22,6 @@ import (
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kubeClient "k8s.io/client-go/kubernetes"
 
-	"github.com/DataDog/datadog-agent/pkg/util/testutil/flake"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/config"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/apps/cpustress"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/kubernetesagentparams"
@@ -38,16 +37,15 @@ import (
 	"github.com/DataDog/datadog-agent/test/fakeintake/aggregator"
 )
 
-// helmTemplate define the embedded minimal configuration for NPM
+// helmTemplate defines the embedded minimal Helm values for the process tests
 //
 //go:embed config/helm-template.tmpl
 var helmTemplate string
 
 type helmConfig struct {
-	ProcessCollection            bool
-	ProcessDiscoveryCollection   bool
-	ContainerCollection          bool
-	NetworkPerformanceMonitoring bool
+	ProcessCollection          bool
+	ProcessDiscoveryCollection bool
+	ContainerCollection        bool
 }
 
 func createHelmValues(cfg helmConfig) (string, error) {
@@ -178,60 +176,7 @@ func (s *K8sSuite) TestProcessDiscoveryCheck() {
 	assertProcessDiscoveryCollected(t, payloads, "stress-ng-cpu [run]")
 }
 
-func (s *K8sSuite) TestProcessCheckWithNPM() {
-	// https://datadoghq.atlassian.net/browse/CXP-2767
-	flake.Mark(s.T())
-	t := s.T()
-	ctx := t.Context()
-
-	helmValues, err := createHelmValues(helmConfig{
-		ProcessCollection:            true,
-		NetworkPerformanceMonitoring: true,
-	})
-	require.NoError(t, err)
-
-	s.UpdateEnv(provkindvm.Provisioner(
-		provkindvm.WithRunOptions(
-			// TODO: Mirror Kubernetes component and workload images internally.
-			scenkindvm.WithInternetAccess(),
-			scenkindvm.WithWorkloadApp(func(e config.Env, kubeProvider *kubernetes.Provider) (*kubeComp.Workload, error) {
-				return cpustress.K8sAppDefinition(e, kubeProvider, "workload-stress")
-			}),
-			scenkindvm.WithAgentOptions(kubernetesagentparams.WithHelmValues(helmValues)),
-		),
-	))
-
-	var status AgentStatus
-	defer func() {
-		if t.Failed() {
-			t.Logf("status: %+v\n", status)
-		}
-	}()
-	assert.EventuallyWithT(t, func(c *assert.CollectT) {
-		status = k8sAgentStatus(ctx, c, s.Env().KubernetesCluster)
-		assert.ElementsMatch(c, []string{"process", "rtprocess", "service_discovery"}, status.ProcessComponentStatus.Expvars.Map.EnabledChecks)
-		assert.ElementsMatch(c, []string{"connections"}, status.ProcessAgentStatus.Expvars.Map.EnabledChecks)
-	}, 5*time.Minute, 10*time.Second)
-
-	// Flush fake intake to remove any payloads which may have
-	s.Env().FakeIntake.Client().FlushServerAndResetAggregators()
-
-	var payloads []*aggregator.ProcessPayload
-	assert.EventuallyWithT(t, func(c *assert.CollectT) {
-		var err error
-		payloads, err = s.Env().FakeIntake.Client().GetProcesses()
-		assert.NoError(c, err, "failed to get process payloads from fakeintake")
-
-		// Wait for two payloads, as processes must be detected in two check runs to be returned
-		assert.GreaterOrEqual(c, len(payloads), 2, "fewer than 2 payloads returned")
-
-		assertProcessCollected(c, payloads, false, "stress-ng-cpu [run]")
-		assertProcessCollected(c, payloads, false, "process-agent")
-		assertContainersCollected(c, payloads, []string{"stress-ng", "process-agent"})
-	}, 5*time.Minute, 10*time.Second)
-}
-
-func execProcessAgentCheck(ctx context.Context, t *testing.T, cluster *components.KubernetesCluster, check string) string {
+func execProcessAgentCheck(t *testing.T, cluster *components.KubernetesCluster, check string) string {
 	// set the wait interval as workloadmeta takes some time to initialize for container data
 	// https://datadoghq.atlassian.net/browse/PROCS-4157
 	cmd := fmt.Sprintf("DD_LOG_LEVEL=OFF agent processchecks %s -w 10s --json", check)

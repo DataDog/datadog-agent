@@ -414,3 +414,44 @@ func TestRun(t *testing.T) {
 	assert.Equal(t, 2, successCount)
 	assert.Equal(t, 1, failCount)
 }
+
+func TestCheckEndpointsSortedOrder(t *testing.T) {
+	cfg := configmock.New(t)
+
+	// Answer in reverse order (/c, then /b, then /a), so only the sort can put /a first
+	cDone := make(chan struct{})
+	bDone := make(chan struct{})
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/a":
+			<-bDone
+		case "/b":
+			<-cDone
+			defer close(bDone)
+		case "/c":
+			defer close(cDone)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer ts.Close()
+
+	endpoints := []resolvedEndpoint{
+		{name: "b", url: ts.URL + "/c", method: http.MethodHead},
+		{name: "b", url: ts.URL + "/b", method: http.MethodHead},
+		{name: "a", url: ts.URL + "/a", method: http.MethodHead},
+	}
+	client := getClient(cfg, len(endpoints), logmock.New(t))
+
+	diagnoses, err := checkEndpoints(context.Background(), endpoints, client)
+	assert.NoError(t, err)
+
+	var got []string
+	for _, d := range diagnoses {
+		got = append(got, d.Name+" "+d.Metadata["endpoint"])
+	}
+	assert.Equal(t, []string{
+		"a " + ts.URL + "/a",
+		"b " + ts.URL + "/b",
+		"b " + ts.URL + "/c",
+	}, got)
+}

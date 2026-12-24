@@ -12,9 +12,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
+	"slices"
 	"strings"
 
 	diagnose "github.com/DataDog/datadog-agent/comp/core/diagnose/def"
@@ -115,8 +117,9 @@ func (cd *connDiagnostician) diagnose() []diagnose.Diagnosis {
 
 	endpointsInfo := getEndpointsInfo(pkgconfigsetup.Datadog())
 
-	// Send requests to all endpoints for all domains
-	for _, domainResolver := range cd.domainResolvers {
+	// Send requests to all endpoints for all domains, in sorted order so the result is the same between runs
+	for _, domain := range slices.Sorted(maps.Keys(cd.domainResolvers)) {
+		domainResolver := cd.domainResolvers[domain]
 		// Go through all API Keys of a domain and send an HTTP request on each endpoint
 		for _, apiKey := range domainResolver.GetAPIKeys() {
 			for _, endpointInfo := range endpointsInfo {
