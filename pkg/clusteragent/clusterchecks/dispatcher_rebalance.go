@@ -86,11 +86,11 @@ func (d *dispatcher) moveConfig(src, dest, digest string) error {
 	d.store.digestToNode[digest] = dest
 
 	sourceNode.Lock()
-	sourceNode.removeConfig(digest)
+	sourceNode.removeConfig(digest, d.configCost(digest, config))
 	sourceNode.Unlock()
 
 	destNode.Lock()
-	destNode.addConfig(config)
+	destNode.addConfig(config, d.configCost(digest, config))
 	destNode.Unlock()
 
 	// Re-key configsInfo from src to dest.
@@ -311,6 +311,9 @@ func (d *dispatcher) currentDistribution() configsDistribution {
 // updateConfigCosts saves the measured cost of each config, used to place new
 // configs until the next rebalance.
 func (d *dispatcher) updateConfigCosts(distribution configsDistribution) {
+	d.store.Lock()
+	defer d.store.Unlock()
+
 	configCost := make(map[string]float64, len(distribution.configs))
 	groupCosts := make(map[string][]float64)
 	for digest, config := range distribution.configs {
@@ -319,7 +322,8 @@ func (d *dispatcher) updateConfigCosts(distribution configsDistribution) {
 		}
 		configCost[digest] = config.WorkersNeeded
 		group := d.checkGroup[config.CheckName]
-		groupCosts[group] = append(groupCosts[group], config.WorkersNeeded)
+		instances := max(len(d.store.digestToConfig[digest].Instances), 1)
+		groupCosts[group] = append(groupCosts[group], config.WorkersNeeded/float64(instances))
 	}
 
 	medianCost := make(map[string]float64, len(groupCosts))
@@ -328,10 +332,24 @@ func (d *dispatcher) updateConfigCosts(distribution configsDistribution) {
 		medianCost[group] = (costs[(len(costs)-1)/2] + costs[len(costs)/2]) / 2
 	}
 
-	d.store.Lock()
-	defer d.store.Unlock()
 	d.store.configCost = configCost
 	d.store.medianCost = medianCost
+	for _, node := range d.store.nodes {
+		node.workersUsed = 0
+		for digest, config := range node.digestToConfig {
+			node.workersUsed += d.configCost(digest, config)
+		}
+	}
+}
+
+// configCost returns the workers a config needs: measured by the last
+// rebalance, or else estimated from the median instance of its runner group.
+// The store must be read-locked.
+func (d *dispatcher) configCost(digest string, config integration.Config) float64 {
+	if cost, measured := d.store.configCost[digest]; measured {
+		return cost
+	}
+	return d.store.medianCost[d.checkGroup[config.Name]] * float64(max(len(config.Instances), 1))
 }
 
 func (d *dispatcher) applyDistribution(proposedDistribution configsDistribution, currentDistribution configsDistribution) []types.RebalanceResponse {

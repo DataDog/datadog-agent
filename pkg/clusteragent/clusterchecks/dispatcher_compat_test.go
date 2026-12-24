@@ -323,6 +323,42 @@ func TestAdvancedDispatchingUsesMeasuredUtilization(t *testing.T) {
 		assertEvenCounts(t, 15, counts["runner-1"], counts["runner-2"], counts["late"])
 	})
 
+	t.Run("unmeasured configs count for each of their instances", func(t *testing.T) {
+		d := newMeasuredDispatcher(t, "", map[string]string{"runner-1": "", "runner-2": ""},
+			map[string][]int{"runner-1": light(2), "runner-2": light(2)}, map[string]string{"": "http_check"})
+		d.add(createTestMultiInstanceConfig("postgres", 4))
+		addConfigs(d, "tcp_check", 4)
+		assert.ElementsMatch(t, []int{3, 6}, slices.Collect(maps.Values(checkCounts(d))))
+	})
+
+	t.Run("utilization follows added, moved and removed configs", func(t *testing.T) {
+		d := newMeasuredDispatcher(t, "", map[string]string{"runner-1": "", "runner-2": ""},
+			map[string][]int{"runner-1": {1500, 3000}, "runner-2": {1500}}, map[string]string{"": "http_check"})
+		used := func(name string) float64 {
+			d.store.RLock()
+			defer d.store.RUnlock()
+			return d.store.nodes[name].workersUsed
+		}
+		require.InDelta(t, 0.3, used("runner-1"), 1e-9)
+		require.InDelta(t, 0.1, used("runner-2"), 1e-9)
+
+		unmeasured := generateIntegration("tcp_check")
+		d.addConfig(unmeasured, "runner-2")
+		d.addConfig(unmeasured, "runner-2")
+		assert.InDelta(t, 0.2, used("runner-2"), 1e-9)
+
+		heavy := generateIntegration("http_check")
+		heavy.Instances = []integration.Data{integration.Data("id: runner-1-1")}
+		require.NoError(t, d.moveConfig("runner-1", "runner-2", heavy.Digest()))
+		assert.InDelta(t, 0.1, used("runner-1"), 1e-9)
+		assert.InDelta(t, 0.4, used("runner-2"), 1e-9)
+
+		d.addConfig(heavy, "runner-1")
+		d.removeConfig(unmeasured.Digest())
+		assert.InDelta(t, 0.3, used("runner-1"), 1e-9)
+		assert.InDelta(t, 0.1, used("runner-2"), 1e-9)
+	})
+
 	t.Run("runner groups are measured separately", func(t *testing.T) {
 		d := newMeasuredDispatcher(t, kubeGroups,
 			map[string]string{"kube-1": "kube", "kube-2": "kube", "runner-1": "", "runner-2": ""},

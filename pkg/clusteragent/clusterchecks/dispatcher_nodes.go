@@ -149,12 +149,8 @@ func (d *dispatcher) getNodeWithLessChecks(checkName string) string {
 }
 
 // getLeastUtilizedNode must be called with the store read-locked.
-//
-// Runner stats are only refreshed on rebalance. Configs placed since then count
-// for the median cost of their group, so they don't all go to the same runner.
 func (d *dispatcher) getLeastUtilizedNode(checkName string) string {
-	group := d.checkGroup[checkName]
-	nodes := d.groupNodes(group)
+	nodes := d.groupNodes(d.checkGroup[checkName])
 
 	// Runners that joined since the last rebalance haven't reported their
 	// workers yet: assume the same as the rest of the group.
@@ -170,15 +166,7 @@ func (d *dispatcher) getLeastUtilizedNode(checkName string) string {
 
 	for _, name := range nodes {
 		node := d.store.nodes[name]
-		workersUsed := 0.0
-		for digest := range node.digestToConfig {
-			cost, measured := d.store.configCost[digest]
-			if !measured {
-				cost = d.store.medianCost[group]
-			}
-			workersUsed += cost
-		}
-		utilization := workersUsed / float64(cmp.Or(node.workers, defaultWorkers))
+		utilization := node.workersUsed / float64(cmp.Or(node.workers, defaultWorkers))
 		numChecks := len(node.digestToConfig)
 
 		if selectedNode == "" || utilization < minUtilization ||
