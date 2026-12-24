@@ -1,0 +1,52 @@
+apiVersion: datadoghq.com/v2alpha1
+kind: DatadogAgent
+metadata:
+  name: datadog
+spec:
+  global:
+    # A cluster name turns on Orchestrator Explorer, as for most cohort C1 nodes.
+    clusterName: smp-cohort-c1
+    credentials:
+      apiKey: "00000000000000000000000000000000"
+    endpoint:
+      url: "{{blackhole.intake}}"
+    # Send the payloads of the Agents to a blackhole, or turn off their calls to Datadog.
+    env:
+      - name: DD_AGENT_TELEMETRY_ENABLED
+        value: "false"
+      - name: DD_PROCESS_CONFIG_PROCESS_DD_URL
+        value: "{{blackhole.process}}"
+      - name: DD_CONTAINER_IMAGE_LOGS_DD_URL
+        value: "{{blackhole.intake}}"
+      - name: DD_CONTAINER_LIFECYCLE_LOGS_DD_URL
+        value: "{{blackhole.intake}}"
+      - name: DD_ORCHESTRATOR_EXPLORER_ORCHESTRATOR_DD_URL
+        value: "{{blackhole.intake}}"
+      - name: DD_LOGS_CONFIG_LOGS_DD_URL
+        value: "{{blackhole.logs}}"
+      - name: DD_LOGS_CONFIG_FORCE_USE_HTTP
+        value: "true"
+      # KinD runs the control plane on the only Node. A worker Node of a customer cluster does not run these
+      # containers, so the Agents ignore them. kube-proxy and kindnet stay, as on a worker Node.
+      - name: DD_CONTAINER_EXCLUDE
+        value: "name:^etcd$ name:^kube-apiserver$ name:^kube-controller-manager$ name:^kube-scheduler$ name:^coredns$ name:^local-path-provisioner$"
+  features:
+    remoteConfiguration:
+      enabled: false
+    # Cohort C1: logs from all containers.
+    logCollection:
+      enabled: true
+      containerCollectAll: true
+  override:
+    clusterAgent:
+      image:
+        name: "{{overrides.cluster_agent_image}}"
+    nodeAgent:
+      image:
+        name: "{{overrides.node_agent_image}}"
+      containers:
+        agent:
+          env:
+            # The NTP check queries public NTP servers.
+            - name: DD_INTEGRATION_EXCLUDED
+              value: "ntp"
