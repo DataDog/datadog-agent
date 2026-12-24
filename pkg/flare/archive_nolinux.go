@@ -9,6 +9,7 @@ package flare
 
 import (
 	flaretypes "github.com/DataDog/datadog-agent/comp/core/flare/types"
+	"github.com/DataDog/datadog-agent/pkg/config/model"
 )
 
-func addSystemProbePlatformSpecificEntries(_ flaretypes.FlareBuilder) {}
+func addSystemProbePlatformSpecificEntries(_ model.Reader, _ flaretypes.FlareBuilder) {}

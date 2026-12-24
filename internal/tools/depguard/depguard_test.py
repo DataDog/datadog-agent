@@ -52,7 +52,7 @@ class DepguardTest(unittest.TestCase):
         )
 
     def test_injected_reader_is_accepted(self):
-        for directory in ['comp/example', 'pkg/cli/subcommands/example']:
+        for directory in ['comp/example', 'pkg/cli/subcommands/example', 'pkg/flare', 'pkg/flare/clusteragent']:
             with self.subTest(directory=directory):
                 self.write(
                     directory + '/example.go',
@@ -63,7 +63,7 @@ class DepguardTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_global_setup_is_rejected_with_any_alias(self):
-        for directory in ['comp/example', 'pkg/cli/subcommands/example']:
+        for directory in ['comp/example', 'pkg/cli/subcommands/example', 'pkg/flare', 'pkg/flare/clusteragent']:
             with self.subTest(directory=directory):
                 self.write(
                     directory + '/example.go',

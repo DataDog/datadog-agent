@@ -11,12 +11,12 @@ import (
 	"io"
 	"net/http"
 
-	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
+	"github.com/DataDog/datadog-agent/pkg/config/model"
 )
 
 // GetSystemProbeSocketPath returns the path to the system probe socket
-func GetSystemProbeSocketPath() string {
-	return pkgconfigsetup.SystemProbe().GetString("system_probe_config.sysprobe_socket")
+func GetSystemProbeSocketPath(cfg model.Reader) string {
+	return cfg.GetString("system_probe_config.sysprobe_socket")
 }
 
 // GetHTTPData fetches data from the given url

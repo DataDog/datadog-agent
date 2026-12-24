@@ -341,13 +341,14 @@ func TestRenderClusterChecksInstancesAlignedWithColors(t *testing.T) {
 }
 
 func TestGetClusterChecksDisabled(t *testing.T) {
-	configmock.New(t).SetInTest("cluster_checks.enabled", false)
+	cfg := configmock.New(t)
+	cfg.SetInTest("cluster_checks.enabled", false)
 
 	var text bytes.Buffer
-	require.NoError(t, GetClusterChecks(&text, ClusterChecksOptions{}, nil))
+	require.NoError(t, GetClusterChecks(cfg, &text, ClusterChecksOptions{}, nil))
 	assert.Equal(t, "Cluster-checks are not enabled\n", text.String())
 
 	var jsonOut bytes.Buffer
-	require.NoError(t, GetClusterChecks(&jsonOut, ClusterChecksOptions{JSON: true}, nil))
+	require.NoError(t, GetClusterChecks(cfg, &jsonOut, ClusterChecksOptions{JSON: true}, nil))
 	assert.Empty(t, jsonOut.String())
 }

@@ -14,26 +14,26 @@ import (
 	flaretypes "github.com/DataDog/datadog-agent/comp/core/flare/types"
 	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
 	"github.com/DataDog/datadog-agent/comp/core/status"
-	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
+	"github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/flare/common"
 	"github.com/DataDog/datadog-agent/pkg/util/hostname"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 // CreateSecurityAgentArchive packages up the files
-func CreateSecurityAgentArchive(local bool, logFilePath string, statusComponent status.Component, client ipc.HTTPClient) (string, error) {
+func CreateSecurityAgentArchive(cfg, syscfg model.Reader, local bool, logFilePath string, statusComponent status.Component, client ipc.HTTPClient) (string, error) {
 	flareHostname, _ := hostname.Get(context.Background())
 	fb, err := flarehelpers.NewFlareBuilder(flareHostname, local, flaretypes.FlareArgs{})
 	if err != nil {
 		return "", err
 	}
-	createSecurityAgentArchive(fb, logFilePath, statusComponent, client)
+	createSecurityAgentArchive(cfg, syscfg, fb, logFilePath, statusComponent, client)
 
 	return fb.Save()
 }
 
 // createSecurityAgentArchive packages up the files
-func createSecurityAgentArchive(fb flaretypes.FlareBuilder, logFilePath string, statusComponent status.Component, client ipc.HTTPClient) {
+func createSecurityAgentArchive(cfg, syscfg model.Reader, fb flaretypes.FlareBuilder, logFilePath string, statusComponent status.Component, client ipc.HTTPClient) {
 	ctx := context.Background()
 	// If the request against the API does not go through we don't collect the status log.
 	if fb.IsLocal() {
@@ -51,17 +51,17 @@ func createSecurityAgentArchive(fb flaretypes.FlareBuilder, logFilePath string, 
 	}
 
 	common.GetDefaultLogFiles(fb, logFilePath)
-	common.GetConfigFiles(fb, map[string]string{})
-	getComplianceFiles(ctx, fb)                          //nolint:errcheck
-	getRuntimeFiles(ctx, fb)                             //nolint:errcheck
-	common.GetExpVar(ctx, fb, client)                    //nolint:errcheck
-	fb.AddFileFromFunc("envvars.log", common.GetEnvVars) //nolint:errcheck
+	common.GetConfigFiles(cfg, fb, map[string]string{})
+	getComplianceFiles(ctx, cfg, fb)                                                            //nolint:errcheck
+	getRuntimeFiles(ctx, syscfg, fb)                                                            //nolint:errcheck
+	common.GetExpVar(ctx, cfg, fb, client)                                                      //nolint:errcheck
+	fb.AddFileFromFunc("envvars.log", func() ([]byte, error) { return common.GetEnvVars(cfg) }) //nolint:errcheck
 
-	addSecurityAgentPlatformSpecificEntries(ctx, fb)
+	addSecurityAgentPlatformSpecificEntries(ctx, syscfg, fb)
 }
 
-func getComplianceFiles(_ context.Context, fb flaretypes.FlareBuilder) error {
-	compDir := pkgconfigsetup.Datadog().GetString("compliance_config.dir")
+func getComplianceFiles(_ context.Context, cfg model.Reader, fb flaretypes.FlareBuilder) error {
+	compDir := cfg.GetString("compliance_config.dir")
 
 	return fb.CopyDirTo(compDir, "compliance.d", func(path string) bool {
 		f, err := os.Lstat(path)
@@ -72,8 +72,8 @@ func getComplianceFiles(_ context.Context, fb flaretypes.FlareBuilder) error {
 	})
 }
 
-func getRuntimeFiles(_ context.Context, fb flaretypes.FlareBuilder) error {
-	runtimeDir := pkgconfigsetup.SystemProbe().GetString("runtime_security_config.policies.dir")
+func getRuntimeFiles(_ context.Context, syscfg model.Reader, fb flaretypes.FlareBuilder) error {
+	runtimeDir := syscfg.GetString("runtime_security_config.policies.dir")
 
 	return fb.CopyDirTo(runtimeDir, "runtime-security.d", func(path string) bool {
 		f, err := os.Lstat(path)
