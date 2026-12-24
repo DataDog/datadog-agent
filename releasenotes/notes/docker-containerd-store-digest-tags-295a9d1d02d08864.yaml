@@ -1,0 +1,28 @@
+---
+fixes:
+  - |
+    Fix the name and tags of container images pulled by digest into Docker's
+    containerd image store. The Agent took their digest reference, such as
+    ``busybox@sha256:<digest>``, for a tag: it named the image after that
+    reference, used it as the ``docker_image`` tag of the docker check's image
+    size metrics and of its container count metrics for stopped and excluded
+    containers, and reported an extra image named ``busybox@sha256`` with the
+    hex digest as its tag. These images now take the name of their
+    repository, such as ``busybox``, as on the classic image store, so the
+    images of one repository pulled by digest alone share one series of
+    ``docker.image.size`` and one of ``docker.image.virtual_size``.
+  - |
+    Docker's containerd image store names the images that a swarm service
+    pulls after a reference that pins both a tag and a digest, such as
+    ``busybox:1.36.1@sha256:<digest>``. The Agent now names them after their
+    repository, such as ``busybox``, as on the classic image store. This name
+    reaches the container image and SBOM payloads, and the ``docker_image``
+    tag of the docker check's image size metrics and of its container count
+    metrics for stopped and excluded containers. These metrics carry an empty
+    ``image_tag`` in place of ``1.36.1``. On Kubernetes nodes that run
+    cri-dockerd with Docker 28 or later, the ``image_id`` tag of the
+    containers of these images reads ``busybox@sha256:<digest>`` in place of
+    ``busybox:1.36.1@sha256:<digest>``. On
+    Docker 27 and earlier, the Agent now also sends the SBOMs of these images,
+    which it skipped unless ``sbom.container_image.allow_missing_repodigest``
+    was set.

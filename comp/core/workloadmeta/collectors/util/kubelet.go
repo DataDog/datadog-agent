@@ -235,19 +235,26 @@ func parsePodContainers(
 		// When running on docker, the image ID contains a prefix that's not
 		// included in other runtimes. Remove it for consistency.
 		// See https://github.com/kubernetes/kubernetes/issues/95968
-		imageID := strings.TrimPrefix(container.ImageID, dockerImageIDPrefix)
+		//
+		// cri-dockerd's repo digest can keep a tag on Docker's containerd
+		// image store. Drop the tag to match the Docker collector's digests.
+		imageRef := container.ImageID
+		imageID := imageRef
+		if id, ok := strings.CutPrefix(imageRef, dockerImageIDPrefix); ok {
+			imageRef = id
+			imageID = pkgcontainersimage.RepoDigest(id)
+		}
 
 		image, err := workloadmeta.NewContainerImage(imageID, container.Image)
 		if err != nil {
 			if stdErrors.Is(err, pkgcontainersimage.ErrImageIsSha256) {
-				// try the resolved image ID if the image name in the container
-				// status is a SHA256. this seems to happen sometimes when
-				// pinning the image to a SHA256
-				image, err = workloadmeta.NewContainerImage(imageID, imageID)
+				// The status gives the ID of an image known by digest references
+				// alone: name it after the reported reference, tag included.
+				image, err = workloadmeta.NewContainerImage(imageID, imageRef)
 			}
 
 			if err != nil {
-				log.Debugf("cannot split image name %q nor %q: %s", container.Image, imageID, err)
+				log.Debugf("cannot split image name %q nor %q: %s", container.Image, imageRef, err)
 			}
 		}
 

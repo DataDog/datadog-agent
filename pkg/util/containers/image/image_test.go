@@ -8,6 +8,7 @@ package image
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -49,6 +50,28 @@ func TestSplitRepoTag(t *testing.T) {
 			repo, tag := SplitRepoTag(tc.source)
 			assert.Equal(t, tc.repo, repo)
 			assert.Equal(t, tc.tag, tag)
+		})
+	}
+}
+
+func TestRepoDigest(t *testing.T) {
+	const digest = "sha256:5bef08742407efd622d243692b79ba0055383bbce12900324f75e56f589aedb0"
+	for _, tc := range []struct {
+		name string
+		ref  string
+		want string
+	}{
+		{"empty", "", ""},
+		{"repo digest", "nginx@" + digest, "nginx@" + digest},
+		{"tag and digest", "nginx:1.23.0@" + digest, "nginx@" + digest},
+		{"registry port", "myregistry.local:5000/foo/bar@" + digest, "myregistry.local:5000/foo/bar@" + digest},
+		{"registry port, tag and digest", "myregistry.local:5000/foo/bar:1.2.3@" + digest, "myregistry.local:5000/foo/bar@" + digest},
+		{"tag", "nginx:1.23.0", "nginx:1.23.0"},
+		{"bare digest", digest, digest},
+		{"sha512 tag and digest", "nginx:1.23.0@sha512:" + strings.Repeat("ab", 64), "nginx@sha512:" + strings.Repeat("ab", 64)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, RepoDigest(tc.ref))
 		})
 	}
 }
