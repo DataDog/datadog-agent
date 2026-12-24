@@ -235,11 +235,16 @@ static __always_inline void sk_counters_sync(struct sock *sk, struct tcp_sock *t
         sto->last_write_seq = write_seq;
         sto->last_copied_seq = copied_seq;
         sk_counters_read(sk, tp, sto, &sent, &recv);
-        if (sent < sto->reported_sent || recv < sto->reported_recv) {
-            // The counters only grow, so this sample is older than one already reported: a poll racing a
-            // close (the iterator doesn't take the socket lock). Writing it would report less, or, after the
-            // close's flush, recreate the entry with a negative delta.
-            return;
+        // The byte values only grow, so a lower one is a sample older than one already reported (a poll racing
+        // a close), or the previous sample read a byte high: the iterator doesn't take the socket lock, so it
+        // can see a FIN in write_seq or bytes_received before the state or SOCK_DONE that discounts it. Keep
+        // the reported value rather than skip the sync, which would freeze the connection for good after a
+        // high sample.
+        if (sent < sto->reported_sent) {
+            sent = sto->reported_sent;
+        }
+        if (recv < sto->reported_recv) {
+            recv = sto->reported_recv;
         }
         changed = sent != sto->reported_sent || recv != sto->reported_recv;
     }
