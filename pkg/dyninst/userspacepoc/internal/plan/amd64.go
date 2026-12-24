@@ -1,0 +1,180 @@
+// Package plan chooses where to patch a Go function, which instructions to
+// relocate, and generates the per-probe trampoline stub and patch bytes.
+package plan
+
+import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+
+	"golang.org/x/arch/x86/x86asm"
+)
+
+// Plan is a patch site and the instructions displaced by the patch.
+type Plan struct {
+	Site uint64 // Start of the patched region (runtime address).
+	Len  int    // Bytes covered by the patch.
+	Orig []byte // Original bytes of the region.
+	// amd64: the stack-bound CMP, copied verbatim, and the target of the
+	// JLS that follows it.
+	cmp       []byte
+	morestack uint64
+	// arm64: the displaced instruction.
+	insn uint32
+}
+
+// AMD64 plans an entry probe.
+//
+// The region is the prologue's stack-bound check, "CMPQ SP|R12,
+// 16(R14); JLS morestack". The compiler marks the JLS (and everything up to
+// the end of the prologue) as an async-preemption unsafe point, so no
+// goroutine can be parked with a saved PC inside the region, and the region
+// contains no call, so no return address points into it. The PC at the CMP
+// itself (a possible preemption point, and the target of the morestack
+// path's jump back to the entry) is the region start and stays valid. What
+// remains is threads currently executing inside the region, which the
+// runtime's stop-the-world check excludes.
+//
+// The trampoline runs the relocated check before the probe, so a call that
+// goes through morestack and restarts at the entry fires the probe once.
+func AMD64(addr uint64, code []byte) (*Plan, error) {
+	type insn struct {
+		off  int
+		inst x86asm.Inst
+	}
+	var insns []insn
+	for off := 0; off < len(code); {
+		inst, err := x86asm.Decode(code[off:], 64)
+		if err != nil {
+			return nil, fmt.Errorf("decode at +%#x: %w", off, err)
+		}
+		insns = append(insns, insn{off, inst})
+		off += inst.Len
+	}
+	ci := -1
+	for i := 0; i < 2 && i < len(insns); i++ {
+		in := insns[i].inst
+		if in.Op != x86asm.CMP {
+			continue
+		}
+		if m, ok := in.Args[1].(x86asm.Mem); ok && m.Base == x86asm.R14 &&
+			m.Disp == 16 && m.Index == 0 {
+			if r, ok := in.Args[0].(x86asm.Reg); ok && (r == x86asm.RSP || r == x86asm.R12) {
+				ci = i
+				break
+			}
+		}
+	}
+	if ci < 0 || ci+1 >= len(insns) {
+		return nil, errors.New("no stack-bound check (CMP reg, 16(R14)) at entry; " +
+			"frameless, nosplit and huge-frame functions are not supported")
+	}
+	if ci == 1 && insns[0].inst.Op != x86asm.LEA {
+		return nil, errors.New("unexpected prologue")
+	}
+	jls := insns[ci+1]
+	if jls.inst.Op != x86asm.JBE {
+		return nil, errors.New("stack-bound check not followed by JLS")
+	}
+	rel, ok := jls.inst.Args[0].(x86asm.Rel)
+	if !ok {
+		return nil, errors.New("JLS without relative target")
+	}
+	start := insns[ci].off
+	end := jls.off + jls.inst.Len
+	if end-start < 5 {
+		return nil, fmt.Errorf("region is %d bytes, need 5", end-start)
+	}
+	morestack := addr + uint64(end) + uint64(int64(rel))
+
+	// Reject direct branches into the region's interior. Indirect branches
+	// (jump tables) are not analyzed.
+	for _, in := range insns {
+		for _, a := range in.inst.Args {
+			r, ok := a.(x86asm.Rel)
+			if !ok {
+				continue
+			}
+			t := int64(in.off+in.inst.Len) + int64(r)
+			if t > int64(start) && t < int64(end) {
+				return nil, fmt.Errorf("branch at +%#x into the patch region", in.off)
+			}
+		}
+	}
+	return &Plan{
+		Site:      addr + uint64(start),
+		Len:       end - start,
+		Orig:      append([]byte(nil), code[start:end]...),
+		cmp:       append([]byte(nil), code[start:jls.off]...),
+		morestack: morestack,
+	}, nil
+}
+
+func rel32(from, to uint64) (uint32, error) {
+	d := int64(to - from)
+	if d != int64(int32(d)) {
+		return 0, fmt.Errorf("%#x not within rel32 of %#x", to, from)
+	}
+	return uint32(int32(d)), nil
+}
+
+// StubAMD64 generates the per-probe stub at address tramp. See
+// runtime/tramp_amd64.S for the frame it builds.
+func (p *Plan) StubAMD64(tramp, common uint64, probeID uint32) ([]byte, error) {
+	var b []byte
+	pc := func() uint64 { return tramp + uint64(len(b)) }
+	put32 := func(v uint32) { b = binary.LittleEndian.AppendUint32(b, v) }
+
+	b = append(b, p.cmp...)
+	b = append(b, 0x0f, 0x86) // jbe rel32
+	r, err := rel32(pc()+4, p.morestack)
+	if err != nil {
+		return nil, err
+	}
+	put32(r)
+	b = append(b, 0x41, 0x54) // push r12
+	b = append(b, 0x41, 0x55) // push r13
+	b = append(b, 0x68)       // push imm32
+	put32(probeID)
+	b = append(b, 0x4c, 0x8d, 0x2d) // lea r13, [rip+resume]
+	leaFix := len(b)
+	put32(0)
+	b = append(b, 0x41, 0x55) // push r13
+	b = append(b, 0xff, 0x25) // jmp [rip+commonPtr]
+	jmpFix := len(b)
+	put32(0)
+	resume := len(b)
+	b = append(b, 0x48, 0x8d, 0x64, 0x24, 0x08) // lea rsp, [rsp+8]
+	b = append(b, 0x41, 0x5d)                   // pop r13
+	b = append(b, 0x41, 0x5c)                   // pop r12
+	b = append(b, 0xe9)                         // jmp rel32
+	r, err = rel32(pc()+4, p.Site+uint64(p.Len))
+	if err != nil {
+		return nil, err
+	}
+	put32(r)
+	for len(b)%8 != 0 {
+		b = append(b, 0xcc)
+	}
+	commonPtr := len(b)
+	b = binary.LittleEndian.AppendUint64(b, common)
+
+	binary.LittleEndian.PutUint32(b[leaFix:], uint32(int32(resume-(leaFix+4))))
+	binary.LittleEndian.PutUint32(b[jmpFix:], uint32(int32(commonPtr-(jmpFix+4))))
+	return b, nil
+}
+
+// PatchAMD64 returns the bytes written over the region: a jmp to the
+// trampoline, padded with int3.
+func (p *Plan) PatchAMD64(tramp uint64) ([]byte, error) {
+	r, err := rel32(p.Site+5, tramp)
+	if err != nil {
+		return nil, err
+	}
+	b := []byte{0xe9}
+	b = binary.LittleEndian.AppendUint32(b, r)
+	for len(b) < p.Len {
+		b = append(b, 0xcc)
+	}
+	return b, nil
+}

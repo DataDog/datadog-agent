@@ -1,0 +1,135 @@
+package plan
+
+import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+
+	"golang.org/x/arch/arm64/arm64asm"
+)
+
+// ARM64 plans an entry probe.
+//
+// The site is the single instruction after the prologue's "B.LS morestack",
+// so the probe runs after the stack-bound check (a call that goes through
+// morestack fires once). A 4-byte patch has no interior, so no PC or return
+// address can point inside it. The displaced instruction must not be
+// PC-relative.
+func ARM64(addr uint64, code []byte) (*Plan, error) {
+	if len(code) < 16 {
+		return nil, errors.New("function too short")
+	}
+	word := func(i int) uint32 { return binary.LittleEndian.Uint32(code[4*i:]) }
+	first, err := arm64asm.Decode(code[0:4])
+	if err != nil {
+		return nil, err
+	}
+	if s := arm64asm.GNUSyntax(first); s != "ldr x16, [x28,#16]" {
+		return nil, fmt.Errorf("no stack-bound check at entry (found %q); "+
+			"frameless, nosplit and huge-frame functions are not supported", s)
+	}
+	bls := -1
+	for i := 1; i < 6 && 4*(i+1) < len(code); i++ {
+		in, err := arm64asm.Decode(code[4*i : 4*i+4])
+		if err != nil {
+			return nil, err
+		}
+		if in.Op == arm64asm.B {
+			if c, ok := in.Args[0].(arm64asm.Cond); ok && c.Value == 9 /* LS */ {
+				bls = i
+				break
+			}
+		}
+	}
+	if bls < 0 {
+		return nil, errors.New("no B.LS in prologue")
+	}
+	si := bls + 1
+	site, err := arm64asm.Decode(code[4*si : 4*si+4])
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range site.Args {
+		if _, ok := a.(arm64asm.PCRel); ok {
+			return nil, fmt.Errorf("instruction after B.LS is PC-relative: %s",
+				arm64asm.GNUSyntax(site))
+		}
+	}
+	switch site.Op {
+	case arm64asm.B, arm64asm.BL, arm64asm.BR, arm64asm.BLR, arm64asm.RET,
+		arm64asm.CBZ, arm64asm.CBNZ, arm64asm.TBZ, arm64asm.TBNZ,
+		arm64asm.ADR, arm64asm.ADRP:
+		return nil, fmt.Errorf("cannot relocate %s", arm64asm.GNUSyntax(site))
+	}
+	return &Plan{
+		Site: addr + uint64(4*si),
+		Len:  4,
+		Orig: append([]byte(nil), code[4*si:4*si+4]...),
+		insn: word(si),
+	}, nil
+}
+
+func branch26(from, to uint64) (uint32, error) {
+	d := int64(to - from)
+	if d%4 != 0 || d < -(1<<27) || d >= 1<<27 {
+		return 0, fmt.Errorf("%#x not within B range of %#x", to, from)
+	}
+	return 0x14000000 | uint32(d/4)&0x3ffffff, nil
+}
+
+// StubARM64 generates the per-probe stub at address tramp. See
+// runtime/tramp_arm64.S for the frame it builds.
+func (p *Plan) StubARM64(tramp, common uint64, probeID uint32) ([]byte, error) {
+	if probeID >= 1<<16 {
+		return nil, errors.New("probe id too large")
+	}
+	const (
+		sp  = 31
+		x15 = 15
+		x16 = 16
+		x17 = 17
+	)
+	str := func(rt, imm uint32) uint32 { return 0xf9000000 | (imm/8)<<10 | sp<<5 | rt }
+	ldr := func(rt, imm uint32) uint32 { return 0xf9400000 | (imm/8)<<10 | sp<<5 | rt }
+	words := []uint32{
+		0xa9800000 | 0x7a<<15 | x17<<10 | sp<<5 | x16, // stp x16, x17, [sp, #-48]!
+		str(x15, 16),                       // str x15, [sp, #16]
+		0xd2800000 | probeID<<5 | x16,      // movz x16, #id
+		str(x16, 32),                       // str x16, [sp, #32]
+		0,                                  // adr x17, resume (fixed below)
+		str(x17, 40),                       // str x17, [sp, #40]
+		0,                                  // ldr x16, commonLit (fixed below)
+		0xd61f0000 | x16<<5,                // br x16
+		0xa9400000 | x17<<10 | sp<<5 | x16, // resume: ldp x16, x17, [sp]
+		ldr(x15, 16),                       // ldr x15, [sp, #16]
+		0x91000000 | 48<<10 | sp<<5 | sp,   // add sp, sp, #48
+		p.insn,                             // displaced instruction
+		0,                                  // b site+4 (fixed below)
+		0xd503201f,                         // nop (aligns the literal)
+	}
+	const resume, back, lit = 8, 12, 14
+	adrOff := uint32((resume - 4) * 4)
+	words[4] = 0x10000000 | (adrOff&3)<<29 | (adrOff>>2)<<5 | x17
+	words[6] = 0x58000000 | uint32((lit-6)*4/4)<<5 | x16
+	b, err := branch26(tramp+back*4, p.Site+4)
+	if err != nil {
+		return nil, err
+	}
+	words[back] = b
+	var out []byte
+	for _, w := range words {
+		out = binary.LittleEndian.AppendUint32(out, w)
+	}
+	out = binary.LittleEndian.AppendUint64(out, common)
+	return out, nil
+}
+
+// PatchARM64 returns the B to the trampoline that replaces the displaced
+// instruction.
+func (p *Plan) PatchARM64(tramp uint64) ([]byte, error) {
+	b, err := branch26(p.Site, tramp)
+	if err != nil {
+		return nil, err
+	}
+	return binary.LittleEndian.AppendUint32(nil, b), nil
+}

@@ -1,0 +1,303 @@
+// Package binfo extracts what the agent needs from the target's executable:
+// the probed function's address and code, the runtime.g/runtime.m field
+// offsets used by the trampolines, and the probed function's parameters.
+package binfo
+
+import (
+	"bufio"
+	"debug/dwarf"
+	"debug/elf"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+// Offsets are byte offsets inside runtime structures.
+type Offsets struct {
+	GM, MG0, GSchedSP, GStackHi, GGoid uint64
+}
+
+// ParamKind classifies a parameter for capture.
+type ParamKind int
+
+// Supported parameter kinds.
+const (
+	ParamInt ParamKind = iota
+	ParamString
+)
+
+// Param is one parameter of the probed function.
+type Param struct {
+	Name string
+	Kind ParamKind
+	// Regs are ABIInternal integer register indices.
+	Regs []int
+}
+
+// Func describes the probed function.
+type Func struct {
+	Name   string
+	Addr   uint64 // Runtime address (bias applied).
+	Code   []byte // Bytes from the file.
+	Params []Param
+}
+
+// Binary is the target's executable.
+type Binary struct {
+	Path    string
+	Arch    elf.Machine
+	Bias    uint64
+	Offsets Offsets
+	f       *elf.File
+	d       *dwarf.Data
+}
+
+// Open opens /proc/<pid>/exe and computes the load bias from
+// /proc/<pid>/maps.
+func Open(pid int) (*Binary, error) {
+	exe := fmt.Sprintf("/proc/%d/exe", pid)
+	path, err := os.Readlink(exe)
+	if err != nil {
+		return nil, err
+	}
+	f, err := elf.Open(exe)
+	if err != nil {
+		return nil, err
+	}
+	d, err := f.DWARF()
+	if err != nil {
+		return nil, fmt.Errorf("no DWARF: %w", err)
+	}
+	b := &Binary{Path: path, Arch: f.Machine, f: f, d: d}
+	if f.Type == elf.ET_DYN {
+		if b.Bias, err = loadBias(pid, path, f); err != nil {
+			return nil, err
+		}
+	}
+	if b.Offsets, err = runtimeOffsets(d); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+func loadBias(pid int, path string, f *elf.File) (uint64, error) {
+	var minVaddr uint64 = ^uint64(0)
+	for _, p := range f.Progs {
+		if p.Type == elf.PT_LOAD && p.Vaddr < minVaddr {
+			minVaddr = p.Vaddr
+		}
+	}
+	mf, err := os.Open(fmt.Sprintf("/proc/%d/maps", pid))
+	if err != nil {
+		return 0, err
+	}
+	defer mf.Close()
+	sc := bufio.NewScanner(mf)
+	for sc.Scan() {
+		fields := strings.Fields(sc.Text())
+		if len(fields) < 6 || filepath.Clean(fields[5]) != path {
+			continue
+		}
+		if off, _ := strconv.ParseUint(fields[2], 16, 64); off != 0 {
+			continue
+		}
+		start, _ := strconv.ParseUint(strings.Split(fields[0], "-")[0], 16, 64)
+		return start - (minVaddr &^ 0xfff), nil
+	}
+	return 0, errors.New("executable mapping not found")
+}
+
+func structMembers(d *dwarf.Data, names map[string]map[string]uint64) error {
+	r := d.Reader()
+	for {
+		e, err := r.Next()
+		if err != nil {
+			return err
+		}
+		if e == nil {
+			break
+		}
+		if e.Tag != dwarf.TagStructType {
+			continue
+		}
+		name, _ := e.Val(dwarf.AttrName).(string)
+		m, ok := names[name]
+		if !ok || len(m) > 0 || !e.Children {
+			if e.Children {
+				r.SkipChildren()
+			}
+			continue
+		}
+		for {
+			c, err := r.Next()
+			if err != nil {
+				return err
+			}
+			if c == nil || c.Tag == 0 {
+				break
+			}
+			if c.Tag == dwarf.TagMember {
+				mn, _ := c.Val(dwarf.AttrName).(string)
+				off, _ := c.Val(dwarf.AttrDataMemberLoc).(int64)
+				m[mn] = uint64(off)
+			}
+			if c.Children {
+				r.SkipChildren()
+			}
+		}
+	}
+	return nil
+}
+
+func runtimeOffsets(d *dwarf.Data) (Offsets, error) {
+	want := map[string]map[string]uint64{
+		"runtime.g":     {},
+		"runtime.m":     {},
+		"runtime.gobuf": {},
+		"runtime.stack": {},
+	}
+	if err := structMembers(d, want); err != nil {
+		return Offsets{}, err
+	}
+	get := func(s, f string) (uint64, error) {
+		v, ok := want[s][f]
+		if !ok {
+			return 0, fmt.Errorf("%s.%s not found in DWARF", s, f)
+		}
+		return v, nil
+	}
+	var o Offsets
+	var errs []error
+	must := func(s, f string) uint64 {
+		v, err := get(s, f)
+		errs = append(errs, err)
+		return v
+	}
+	o.GM = must("runtime.g", "m")
+	o.MG0 = must("runtime.m", "g0")
+	o.GSchedSP = must("runtime.g", "sched") + must("runtime.gobuf", "sp")
+	o.GStackHi = must("runtime.g", "stack") + must("runtime.stack", "hi")
+	o.GGoid = must("runtime.g", "goid")
+	return o, errors.Join(errs...)
+}
+
+// LookupFunc finds a function by symbol name and reads its parameters.
+func (b *Binary) LookupFunc(name string) (*Func, error) {
+	syms, err := b.f.Symbols()
+	if err != nil {
+		return nil, err
+	}
+	var sym *elf.Symbol
+	for i := range syms {
+		if syms[i].Name == name && elf.ST_TYPE(syms[i].Info) == elf.STT_FUNC {
+			sym = &syms[i]
+			break
+		}
+	}
+	if sym == nil {
+		return nil, fmt.Errorf("symbol %q not found", name)
+	}
+	code, err := b.read(sym.Value, sym.Size)
+	if err != nil {
+		return nil, err
+	}
+	params, err := b.params(name)
+	if err != nil {
+		return nil, err
+	}
+	return &Func{Name: name, Addr: sym.Value + b.Bias, Code: code, Params: params}, nil
+}
+
+func (b *Binary) read(vaddr, size uint64) ([]byte, error) {
+	for _, s := range b.f.Sections {
+		if s.Type == elf.SHT_PROGBITS && vaddr >= s.Addr && vaddr+size <= s.Addr+s.Size {
+			buf := make([]byte, size)
+			_, err := s.ReadAt(buf, int64(vaddr-s.Addr))
+			return buf, err
+		}
+	}
+	return nil, fmt.Errorf("address %#x not in any section", vaddr)
+}
+
+func (b *Binary) maxIntRegs() int {
+	if b.Arch == elf.EM_AARCH64 {
+		return 16
+	}
+	return 9
+}
+
+// params assigns ABIInternal integer registers to the function's inputs.
+// Only parameters made of integer-class registers are supported; any other
+// type (floats, structs other than string, arrays) is an error, since
+// assigning registers past it would require the full ABI algorithm.
+func (b *Binary) params(fn string) ([]Param, error) {
+	r := b.d.Reader()
+	for {
+		e, err := r.Next()
+		if err != nil {
+			return nil, err
+		}
+		if e == nil {
+			return nil, fmt.Errorf("subprogram %q not in DWARF", fn)
+		}
+		if e.Tag != dwarf.TagSubprogram {
+			if e.Children && e.Tag != dwarf.TagCompileUnit {
+				r.SkipChildren()
+			}
+			continue
+		}
+		if n, _ := e.Val(dwarf.AttrName).(string); n != fn {
+			if e.Children {
+				r.SkipChildren()
+			}
+			continue
+		}
+		var out []Param
+		next := 0
+		for {
+			c, err := r.Next()
+			if err != nil {
+				return nil, err
+			}
+			if c == nil || c.Tag == 0 {
+				return out, nil
+			}
+			if c.Children {
+				r.SkipChildren()
+			}
+			if c.Tag != dwarf.TagFormalParameter {
+				continue
+			}
+			if isRet, _ := c.Val(dwarf.AttrVarParam).(bool); isRet {
+				continue
+			}
+			name, _ := c.Val(dwarf.AttrName).(string)
+			toff, _ := c.Val(dwarf.AttrType).(dwarf.Offset)
+			t, err := b.d.Type(toff)
+			if err != nil {
+				return nil, err
+			}
+			p := Param{Name: name}
+			switch tt := t.(type) {
+			case *dwarf.IntType, *dwarf.UintType, *dwarf.BoolType, *dwarf.PtrType:
+				p.Kind, p.Regs = ParamInt, []int{next}
+				next++
+			case *dwarf.StructType:
+				if tt.StructName != "string" {
+					return nil, fmt.Errorf("param %s: unsupported type %s", name, t)
+				}
+				p.Kind, p.Regs = ParamString, []int{next, next + 1}
+				next += 2
+			default:
+				return nil, fmt.Errorf("param %s: unsupported type %s", name, t)
+			}
+			if next > b.maxIntRegs() {
+				return nil, fmt.Errorf("param %s: passed on the stack", name)
+			}
+			out = append(out, p)
+		}
+	}
+}
