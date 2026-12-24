@@ -404,8 +404,7 @@ static __always_inline void sk_counters_track_connect(struct sock *sk, u64 pid_t
         return;
     }
     tcp_sk_counters_t *sto = bpf_sk_storage_get_or_create(tcp_sk_counters, sk, 0);
-    if (!sto || sto->ready) {
-        // created since the check above, by a close path that may already have flushed it
+    if (!sto) {
         return;
     }
     sk_counters_reset(sto);
@@ -456,7 +455,8 @@ static __always_inline void sk_counters_track_existing(struct sock *sk, __u32 tg
         return;
     }
     tcp_sk_counters_t *sto = bpf_sk_storage_get_or_create(tcp_sk_counters, sk, 0);
-    if (!sto) {
+    if (!sto || sto->ready) {
+        // created since the check above, by a close path that may already have flushed it
         return;
     }
     sk_counters_reset(sto);
