@@ -115,10 +115,8 @@ cat "$DEPS_FILE"
 
 log "Installing datadog-checks-base [deps] (excluding ddtrace)"
 # Pin maturin in the isolated build envs (jellyfish sdist): maturin 1.17.0 locks
-# rustix 1.1.6, which fails to compile on AIX (termios/types.rs: expected u32,
-# found i32). Keep in sync with the maturin pin in 06-python-extensions.sh.
-# The pip pinned in 02-python.sh ignores PIP_CONSTRAINT in isolated build envs;
-# only --build-constraint reaches them.
+# rustix 1.1.6, which fails to compile on AIX. 
+# Keep in sync with the maturin pin in 06-python-extensions.sh.
 BUILD_CONSTRAINTS_FILE="$BUILD_DIR/.deps-build-constraints.txt"
 echo "maturin==1.16.0" > "$BUILD_CONSTRAINTS_FILE"
 # ARFLAGS="" prevents the cc-rs "ar -cru cq" double-operation conflict.
