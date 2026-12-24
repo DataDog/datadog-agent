@@ -8,10 +8,16 @@
 package fentry
 
 import (
+	"errors"
 	"testing"
 
+	manager "github.com/DataDog/ebpf-manager"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
+	ddebpf "github.com/DataDog/datadog-agent/pkg/ebpf"
+	"github.com/DataDog/datadog-agent/pkg/ebpf/bytecode"
+	ddfeatures "github.com/DataDog/datadog-agent/pkg/ebpf/features"
 	"github.com/DataDog/datadog-agent/pkg/network/config"
 )
 
@@ -38,4 +44,34 @@ func TestSocketCountersModes(t *testing.T) {
 			assert.Equal(t, tt.wantPid, socketCountersPidMode(c))
 		})
 	}
+}
+
+// A load that fails with socket counters, e.g. the verifier rejecting their programs, is retried with the syscall
+// probes instead of failing the fentry tracer.
+func TestLoadTracerRetriesWithoutSocketCounters(t *testing.T) {
+	if err := ddfeatures.SupportsFentry("tcp_recvmsg"); err != nil {
+		t.Skipf("fentry not supported: %s", err)
+	}
+	if err := SocketCountersSupported(); err != nil {
+		t.Skipf("socket counters not supported: %s", err)
+	}
+	prevInit := fentryTracerInit
+	t.Cleanup(func() { fentryTracerInit = prevInit })
+
+	var sources []string
+	fentryTracerInit = func(_ bytecode.AssetReader, _ manager.Options, c *config.Config, _ *ddebpf.Manager) (func(), error) {
+		sources = append(sources, c.TCPStatsSource)
+		if c.TCPSocketCountersEnabled() {
+			return nil, errors.New("load program sk_counters_tcp_close: permission denied")
+		}
+		return nil, nil
+	}
+
+	cfg := config.New()
+	cfg.EnableFentry = true
+	cfg.TCPStatsSource = config.TCPStatsSourceSocketCounters
+	_, _, err := LoadTracer(cfg, manager.Options{}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, []string{config.TCPStatsSourceSocketCounters, config.TCPStatsSourceSyscallProbes}, sources)
+	assert.Equal(t, config.TCPStatsSourceSocketCounters, cfg.TCPStatsSource, "the caller's config is left as is")
 }

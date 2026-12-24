@@ -53,6 +53,19 @@ func LoadTracer(config *config.Config, mgrOpts manager.Options, connCloseEventHa
 		return nil, nil, fmt.Errorf("%w: %s", ErrorUnsupported, err)
 	}
 
+	m, closeFn, err := loadTracer(config, mgrOpts, connCloseEventHandler)
+	if err != nil && useSocketCounters(config) {
+		// the feature probe can't catch everything, e.g. a verifier rejection of the socket-counters programs on an
+		// untested kernel: fall back to the syscall probes rather than lose the fentry tracer
+		m, closeFn, err = loadTracer(withoutSocketCounters(config, err), mgrOpts, connCloseEventHandler)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	return m, closeFn, nil
+}
+
+func loadTracer(config *config.Config, mgrOpts manager.Options, connCloseEventHandler *perf.EventHandler) (*ddebpf.Manager, func(), error) {
 	var m *ddebpf.Manager
 	var closeFn func()
 	err := ddebpf.LoadCOREAsset("tracer-fentry.o", func(ar bytecode.AssetReader, o manager.Options) error {

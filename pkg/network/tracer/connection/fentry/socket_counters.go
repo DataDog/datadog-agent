@@ -92,6 +92,15 @@ func useSocketCounters(c *config.Config) bool {
 	return true
 }
 
+// withoutSocketCounters returns a copy of c that uses the syscall probes, for a retry after the tracer failed to load
+// with socket counters
+func withoutSocketCounters(c *config.Config, loadErr error) *config.Config {
+	log.Warnf("fentry tracer failed to load with network_config.tcp_stats_source: %s (%s); retrying with %s", config.TCPStatsSourceSocketCounters, loadErr, config.TCPStatsSourceSyscallProbes)
+	fallback := *c
+	fallback.TCPStatsSource = config.TCPStatsSourceSyscallProbes
+	return &fallback
+}
+
 // socketCountersPidMode returns the tcp_socket_counters_pid mode. An invalid value warns and uses the default
 // rather than failing the tracer.
 func socketCountersPidMode(c *config.Config) uint64 {
