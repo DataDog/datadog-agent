@@ -57,6 +57,9 @@ typedef struct {
     __u8 flushed;
     // tcp_done recorded a failure; the next poll flushes the connection if no close path has
     __u8 failed;
+    // the record is initialized: bpf_sk_storage_get links a zeroed record into the map, where the poll
+    // iterator can see it, before its creator writes the tuple and baselines
+    __u8 ready;
     __u64 frozen_sent;
     // last absolute values written to conn_stats, and the offsets of the current conn_stats entry. When
     // userspace removes the entry (idle expiry) and traffic resumes, the new entry starts from zero like
@@ -321,6 +324,13 @@ static __always_inline void sk_counters_mark_side(conn_tuple_t *t) {
     }
 }
 
+// sk_counters_publish marks a record initialized, after its tuple and baselines are written. The barrier only
+// orders the compiler's stores: that closes the window on x86, and narrows it on weakly ordered CPUs.
+static __always_inline void sk_counters_publish(tcp_sk_counters_t *sto) {
+    barrier();
+    sto->ready = 1;
+}
+
 // sk_counters_track starts tracking a connection whose conn_stats key is t
 static __always_inline void sk_counters_track(struct sock *sk, struct tcp_sock *tp, conn_tuple_t *t, bool passive) {
     if (!tp) {
@@ -344,6 +354,7 @@ static __always_inline void sk_counters_track(struct sock *sk, struct tcp_sock *
     // read yet.
     sto->base_copied_seq = passive ? tp->copied_seq : tp->rcv_nxt;
     sto->base_total_retrans = tp->total_retrans;
+    sk_counters_publish(sto);
     sk_counters_mark_side(&sto->tup);
 }
 
@@ -372,6 +383,7 @@ static __always_inline void sk_counters_track_connect(struct sock *sk, u64 pid_t
     sto->base_write_seq = tp->write_seq;
     sto->base_total_retrans = tp->total_retrans;
     sto->recv_base_lazy = 1;
+    sk_counters_publish(sto);
     sk_counters_mark_side(&t);
 }
 
@@ -406,6 +418,7 @@ static __always_inline void sk_counters_track_existing(struct sock *sk, __u32 tg
     sto->base_write_seq = tp->write_seq;
     sto->base_copied_seq = tp->copied_seq;
     sto->base_total_retrans = tp->total_retrans;
+    sk_counters_publish(sto);
     sk_counters_mark_side(&sto->tup);
 }
 
@@ -528,6 +541,7 @@ static __always_inline void sk_counters_recover(struct sock *sk, conn_tuple_t *t
     // the application's first byte is at the ISN + 1
     sto->base_write_seq = tp->snd_una - (__u32)tp->bytes_acked + (passive ? 0 : 1);
     sto->base_copied_seq = tp->rcv_nxt - (__u32)tp->bytes_received;
+    sk_counters_publish(sto);
 }
 
 #endif // __TRACER_SK_COUNTERS_H
