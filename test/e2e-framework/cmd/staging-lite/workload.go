@@ -184,7 +184,11 @@ func cmdWorkload(args []string) error {
 	}
 	if len(fs.Args()) == 1 && fs.Arg(0) == "all" {
 		// `all` means those the environment can run: a workload that needs a profile only when it has it.
-		selected = forProfile(selected, savedProfile(c))
+		profile, err := savedProfile(c)
+		if err != nil {
+			return err
+		}
+		selected = forProfile(selected, profile)
 	}
 	c.resolve()
 	env, err := loadEnv(c)
@@ -236,7 +240,11 @@ func cmdWorkload(args []string) error {
 // workloadUp builds the workload's image, if it has one, and applies its manifests in its namespace.
 func workloadUp(ctx context.Context, env *sandboxEnv, c commonFlags, w workload) (map[string]any, error) {
 	res := map[string]any{"namespace": w.namespace()}
-	if p := savedProfile(c); w.Profile != "" && p != w.Profile {
+	profile, err := savedProfile(c)
+	if err != nil {
+		return res, err
+	}
+	if w.Profile != "" && profile != w.Profile {
 		return res, fmt.Errorf("%s needs an environment with the %s profile: run `staging-lite up --name %s --profile %s` first", w.Name, w.Profile, c.name, w.Profile)
 	}
 	image, err := buildWorkloadImage(env, w)

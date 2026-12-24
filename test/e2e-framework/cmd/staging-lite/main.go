@@ -266,7 +266,11 @@ func cmdUp(args []string) error {
 	}
 	// The profile stays as it is unless given: a change recreates the kind cluster.
 	if *profileName == "" {
-		*profileName = savedProfile(c)
+		var err error
+		*profileName, err = savedProfile(c)
+		if err != nil {
+			return err
+		}
 	}
 	prof, err := lookupProfile(*profileName)
 	if err != nil {

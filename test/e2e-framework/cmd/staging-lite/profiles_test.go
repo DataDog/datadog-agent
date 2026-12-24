@@ -6,6 +6,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -59,6 +60,7 @@ func TestDenseNodeOOMDatadogAgent(t *testing.T) {
 }
 
 func TestApplyProfile(t *testing.T) {
+	t.Setenv("PULUMI_CONFIG_PASSPHRASE", stateTestPassphrase)
 	dir := t.TempDir()
 	t.Setenv("STAGING_LITE_STATE_DIR", dir)
 	d := deployFlags{commonFlags: commonFlags{name: "sbx", stateDir: dir}, installer: installerHelm}
@@ -68,7 +70,9 @@ func TestApplyProfile(t *testing.T) {
 	assert.Nil(t, d.profileDatadogAgent)
 
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "sbx.json"), []byte(`{"_profile": "dense-node-oom"}`), 0o600))
-	assert.Equal(t, "dense-node-oom", savedProfile(d.commonFlags))
+	name, err := savedProfile(d.commonFlags)
+	require.NoError(t, err)
+	assert.Equal(t, "dense-node-oom", name)
 	// The default installer becomes the Operator.
 	require.NoError(t, d.applyProfile(false))
 	assert.Equal(t, installerOperator, d.installer)
@@ -76,4 +80,25 @@ func TestApplyProfile(t *testing.T) {
 	// An explicit Helm is refused.
 	d.installer = installerHelm
 	assert.Error(t, d.applyProfile(true))
+}
+
+func TestApplyProfileRejectsWrongStatePassphrase(t *testing.T) {
+	t.Setenv("PULUMI_CONFIG_PASSPHRASE", stateTestPassphrase)
+	c := commonFlags{name: "test", stateDir: t.TempDir()}
+	require.NoError(t, c.writeState([]byte(`{"_profile":"dense-node-oom"}`)))
+	t.Setenv("PULUMI_CONFIG_PASSPHRASE", "wrong-test-passphrase")
+	d := deployFlags{commonFlags: c, installer: installerHelm}
+	require.Error(t, d.applyProfile(false))
+	assert.Equal(t, installerHelm, d.installer, "failed decryption must not change the selected installer")
+	_, err := savedProfile(c)
+	assert.Error(t, err)
+}
+
+func TestWorkloadRejectsWrongStatePassphrase(t *testing.T) {
+	t.Setenv("PULUMI_CONFIG_PASSPHRASE", stateTestPassphrase)
+	c := commonFlags{name: "test", stateDir: t.TempDir()}
+	require.NoError(t, c.writeState([]byte(`{"_profile":"dense-node-oom"}`)))
+	t.Setenv("PULUMI_CONFIG_PASSPHRASE", "wrong-test-passphrase")
+	_, err := workloadUp(context.Background(), nil, c, workload{Name: "test", Profile: profileDenseNodeOOM})
+	require.ErrorContains(t, err, "cannot decrypt")
 }
