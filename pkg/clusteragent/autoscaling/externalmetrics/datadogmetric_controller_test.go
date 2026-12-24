@@ -8,8 +8,11 @@
 package externalmetrics
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -20,6 +23,7 @@ import (
 	"k8s.io/client-go/dynamic/fake"
 	kscheme "k8s.io/client-go/kubernetes/scheme"
 	core "k8s.io/client-go/testing"
+	"k8s.io/client-go/tools/cache"
 
 	datadoghq "github.com/DataDog/datadog-operator/api/datadoghq/v1alpha1"
 
@@ -28,6 +32,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 var (
@@ -760,4 +765,45 @@ func TestFollower(t *testing.T) {
 	}
 	ddm.SetQueries("metric query1")
 	assert.Equal(t, &ddm, f.store.Get("default/autogen-1"))
+}
+
+func TestStoreSyncedAfterInitialMetricsAreProcessed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const metricCount = 5
+		objects := make([]runtime.Object, 0, metricCount)
+		for i := range metricCount {
+			_, metric := newFakeDatadogMetric("default", fmt.Sprintf("dd-metric-%d", i), "query", datadoghq.DatadogMetricStatus{})
+			objects = append(objects, metric)
+		}
+		client := fake.NewSimpleDynamicClient(scheme, objects...)
+		informer := dynamicinformer.NewDynamicSharedInformerFactory(client, noResyncPeriodFunc())
+
+		processing := make(chan struct{})
+		store := NewDatadogMetricsInternalStore()
+		controller, err := NewDatadogMetricController(client, informer, func() bool {
+			<-processing
+			return false
+		}, &store)
+		require.NoError(t, err)
+
+		ctx, cancel := context.WithCancel(t.Context())
+		informer.Start(ctx.Done())
+		go controller.Run(ctx, 2)
+		defer informer.Shutdown()
+		defer cancel()
+
+		require.True(t, cache.WaitForCacheSync(ctx.Done(), controller.synced))
+		synctest.Wait()
+		select {
+		case <-controller.StoreSynced():
+			t.Fatal("the store must not be synced before the listed metrics are processed")
+		default:
+		}
+
+		close(processing)
+		<-controller.StoreSynced()
+		for i := range metricCount {
+			assert.NotNil(t, store.Get(fmt.Sprintf("default/dd-metric-%d", i)))
+		}
+	})
 }

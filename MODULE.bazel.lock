@@ -4019,6 +4019,11 @@
           "version": "v0.37.4"
         },
         {
+          "importpath": "k8s.io/apiserver",
+          "sha256": "0f40b6f7f1890b428e95b7b1b7ed5d268b9028739c04c1486a477608a098f4a5",
+          "version": "v0.37.4"
+        },
+        {
           "importpath": "k8s.io/autoscaler/vertical-pod-autoscaler",
           "sha256": "4452c389d71d446cd27b35cf9584c50bb83671dbeac3a9a0cafc6ec7bc375357",
           "version": "v1.8.1"
@@ -6882,11 +6887,6 @@
           "importpath": "honnef.co/go/tools",
           "sha256": "2bdd7e8c5cb7d4376d000593f5058a497ef5c3896b4b08107905f033d9fe7f62",
           "version": "v0.8.2"
-        },
-        {
-          "importpath": "k8s.io/apiserver",
-          "sha256": "0f40b6f7f1890b428e95b7b1b7ed5d268b9028739c04c1486a477608a098f4a5",
-          "version": "v0.37.4"
         },
         {
           "importpath": "k8s.io/cloud-provider",

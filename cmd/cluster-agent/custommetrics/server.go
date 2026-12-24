@@ -23,6 +23,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/custommetrics"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/externalmetrics"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
+	"github.com/DataDog/datadog-agent/pkg/status/health"
 	as "github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver/common/namespace"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/autoscalers"
@@ -32,6 +33,7 @@ import (
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/wait"
+	genericapiserver "k8s.io/apiserver/pkg/server"
 	"k8s.io/client-go/dynamic"
 )
 
@@ -51,9 +53,14 @@ const (
 	tlsVersion13Str   = "VersionTLS13"
 )
 
-// RunServer creates and start a k8s custom metrics API server
-func RunServer(ctx context.Context, apiCl *as.APIClient, datadogCl option.Option[datadogclient.Component]) error {
+const storeSyncTimeout = time.Minute
+
+// RunServer creates and start a k8s custom metrics API server.
+// It deregisters readiness once the server can answer queries, or when it fails: a broken External Metrics
+// server must not take the other Cluster Agent features out of the Service.
+func RunServer(ctx context.Context, apiCl *as.APIClient, datadogCl option.Option[datadogclient.Component], readiness *health.Handle) error {
 	defer clearServerResources()
+	defer readiness.Deregister() //nolint:errcheck
 	if apiCl == nil {
 		return errors.New("unable to run server with nil APIClient")
 	}
@@ -71,32 +78,53 @@ func RunServer(ctx context.Context, apiCl *as.APIClient, datadogCl option.Option
 		return err
 	}
 
-	server, stopProvider, err := buildServerWithRetry(ctx, apiCl, datadogCl)
+	server, storeSynced, stopProvider, err := buildServerWithRetry(ctx, apiCl, datadogCl)
 	if err != nil {
 		return err
 	}
 
 	defer stopProvider()
 
+	// Post-start hooks run once the server listens.
+	if err := server.GenericAPIServer.AddPostStartHook("datadog-cluster-agent-readiness", func(hookCtx genericapiserver.PostStartHookContext) error {
+		waitForStore(hookCtx, storeSynced)
+		readiness.Deregister() //nolint:errcheck
+		return nil
+	}); err != nil {
+		return err
+	}
+
 	return server.GenericAPIServer.PrepareRun().RunWithContext(ctx)
 }
 
+// waitForStore blocks until the DatadogMetric store is populated. The wait is bounded because the
+// informer never syncs when the CRD or its RBAC is missing.
+func waitForStore(ctx context.Context, storeSynced <-chan struct{}) {
+	select {
+	case <-storeSynced:
+	case <-ctx.Done():
+	case <-time.After(storeSyncTimeout):
+		log.Errorf("DatadogMetrics not loaded after %s, the Cluster Agent will report ready but external metrics queries may fail. Check that the DatadogMetric CRD is installed and that the Cluster Agent can list it", storeSyncTimeout)
+	}
+}
+
 // buildServerWithRetry constructs the custom metrics API server with exponential backoff.
-func buildServerWithRetry(ctx context.Context, apiCl *as.APIClient, datadogCl option.Option[datadogclient.Component]) (*apiserver.CustomMetricsAdapterServer, func(), error) {
+// The returned channel is closed once the provider can answer queries.
+func buildServerWithRetry(ctx context.Context, apiCl *as.APIClient, datadogCl option.Option[datadogclient.Component]) (*apiserver.CustomMetricsAdapterServer, <-chan struct{}, func(), error) {
 	retries := pkgconfigsetup.Datadog().GetInt("external_metrics_provider.startup_retries")
 	retryDelay := pkgconfigsetup.Datadog().GetDuration("external_metrics_provider.startup_retry_delay")
 	retryMaxDelay := pkgconfigsetup.Datadog().GetDuration("external_metrics_provider.startup_retry_max_delay")
 	if retries < 1 {
-		return nil, nil, fmt.Errorf("external_metrics_provider.startup_retries must be a positive integer, got %d", retries)
+		return nil, nil, nil, fmt.Errorf("external_metrics_provider.startup_retries must be a positive integer, got %d", retries)
 	}
 	if retryDelay <= 0 {
-		return nil, nil, fmt.Errorf("external_metrics_provider.startup_retry_delay must be a positive duration, got %s", retryDelay)
+		return nil, nil, nil, fmt.Errorf("external_metrics_provider.startup_retry_delay must be a positive duration, got %s", retryDelay)
 	}
 	if retryMaxDelay <= 0 {
-		return nil, nil, fmt.Errorf("external_metrics_provider.startup_retry_max_delay must be a positive duration, got %s", retryMaxDelay)
+		return nil, nil, nil, fmt.Errorf("external_metrics_provider.startup_retry_max_delay must be a positive duration, got %s", retryMaxDelay)
 	}
 	if retryMaxDelay < retryDelay {
-		return nil, nil, fmt.Errorf("external_metrics_provider.startup_retry_max_delay (%s) must be greater than or equal to startup_retry_delay (%s)", retryMaxDelay, retryDelay)
+		return nil, nil, nil, fmt.Errorf("external_metrics_provider.startup_retry_max_delay (%s) must be greater than or equal to startup_retry_delay (%s)", retryMaxDelay, retryDelay)
 	}
 
 	backoff := wait.Backoff{
@@ -113,29 +141,29 @@ func buildServerWithRetry(ctx context.Context, apiCl *as.APIClient, datadogCl op
 		deps, err = cmd.setupAPIServerDeps(apiCl)
 		return err
 	}); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
 	// The Datadog Metric Provider uses shared informers so it is constructed exactly once.
 	providerCtx, cancelProvider := context.WithCancel(ctx)
-	provider, err := cmd.buildProvider(providerCtx, apiCl, datadogCl, deps)
+	provider, storeSynced, err := cmd.buildProvider(providerCtx, apiCl, datadogCl, deps)
 	if err != nil {
 		cancelProvider()
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	cmd.WithExternalMetrics(provider)
 
 	conf, err := cmd.Config()
 	if err != nil {
 		cancelProvider()
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	server, err := conf.Complete(nil).New(cmd.Name, nil, provider)
 	if err != nil {
 		cancelProvider()
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return server, cancelProvider, nil
+	return server, storeSynced, cancelProvider, nil
 }
 
 // retrySetup runs setup with exponential backoff until it succeeds, the context
@@ -228,16 +256,18 @@ func (a *DatadogMetricsAdapter) setupAPIServerDeps(apiCl *as.APIClient) (apiServ
 	return apiServerDeps{client: client, mapper: mapper, store: store}, nil
 }
 
-// buildProvider constructs the Datadog Metric Provider.
-func (a *DatadogMetricsAdapter) buildProvider(ctx context.Context, apiCl *as.APIClient, datadogCl option.Option[datadogclient.Component], deps apiServerDeps) (provider.ExternalMetricsProvider, error) {
+// buildProvider constructs the Datadog Metric Provider. The returned channel is closed once its store is populated.
+func (a *DatadogMetricsAdapter) buildProvider(ctx context.Context, apiCl *as.APIClient, datadogCl option.Option[datadogclient.Component], deps apiServerDeps) (provider.ExternalMetricsProvider, <-chan struct{}, error) {
 	if pkgconfigsetup.Datadog().GetBool("external_metrics_provider.use_datadogmetric_crd") {
 		if dc, ok := datadogCl.Get(); ok {
 			return externalmetrics.NewDatadogMetricProvider(ctx, apiCl, dc, deps.hpaGVR)
 		}
-		return nil, errors.New("unable to create DatadogMetricProvider as DatadogClient failed with uninitialized datadog client")
+		return nil, nil, errors.New("unable to create DatadogMetricProvider as DatadogClient failed with uninitialized datadog client")
 	}
 
-	return custommetrics.NewDatadogProvider(ctx, deps.client, deps.mapper, deps.store), nil
+	storeSynced := make(chan struct{})
+	close(storeSynced)
+	return custommetrics.NewDatadogProvider(ctx, deps.client, deps.mapper, deps.store), storeSynced, nil
 }
 
 // Config creates the configuration containing the required parameters to communicate with the APIServer as an APIService
