@@ -1,5 +1,10 @@
 lading:
-  version: 0.34.0
+  # Temporary pre-release build of the lading tcp_crr branch
+  # (DataDog/lading#1952). It adds the tcp_crr generator and blackhole, and makes
+  # both neper blackholes emit total_bytes_received, the egress_throughput goal
+  # metric. Applies to every case in this directory. Go back to a release once
+  # it ships.
+  version: sha-35eee7b0ae50e67afddbb531ec9e4c2dee45a041
 
 target:
   ddprof_replicas: 0

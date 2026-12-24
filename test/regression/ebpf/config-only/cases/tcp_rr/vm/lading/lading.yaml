@@ -17,6 +17,7 @@ blackhole:
       # `capture.target.ebpf.*`; the policy matches the unprefixed name.
       record:
         series_to_keep:
+          - smp.guest.kernel_info # kernel_release tag, from checks.d/smp_guest_kernel.py
           - ebpf.maps.entry_count
           - ebpf.maps.max_entries
           - ebpf.maps.memory_max
