@@ -16,6 +16,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -41,6 +42,50 @@ func GetpidFrom(procRoot string) uint32 {
 // Getpid returns the current process ID in the host namespace
 func Getpid() uint32 {
 	return GetpidFrom(kernel.ProcFSRoot())
+}
+
+// RunOnDisposableOSThread runs fn on a locked non-leader OS thread (tid != pid) and leaves
+// it locked on return so the Go runtime terminates the thread instead of reusing it. Go
+// parks m0 forever instead of terminating it, so m0 is kept occupied until the worker
+// goroutine returns and is then unlocked untouched.
+func RunOnDisposableOSThread(fn func() error) error {
+	var fnErr error
+	var panicVal any
+	completed := false
+	done := make(chan struct{})
+	var run func()
+	run = func() {
+		runtime.LockOSThread()
+		if unix.Gettid() == os.Getpid() {
+			childDone := make(chan struct{})
+			go func() {
+				defer close(childDone)
+				run()
+			}()
+			<-childDone
+			runtime.UnlockOSThread()
+			return
+		}
+		defer func() {
+			if !completed {
+				panicVal = recover()
+			}
+		}()
+		fnErr = fn()
+		completed = true
+	}
+	go func() {
+		defer close(done)
+		run()
+	}()
+	<-done
+	if !completed {
+		if panicVal != nil {
+			panic(panicVal)
+		}
+		runtime.Goexit()
+	}
+	return fnErr
 }
 
 var namespacePattern = regexp.MustCompile(`^([a-z]+):\[(\d+)\]$`)

@@ -12,16 +12,18 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	sprobe "github.com/DataDog/datadog-agent/pkg/security/probe"
-	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/stretchr/testify/assert"
 	"golang.org/x/sys/unix"
+
+	sprobe "github.com/DataDog/datadog-agent/pkg/security/probe"
+	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
+	"github.com/DataDog/datadog-agent/pkg/security/secl/rules"
+	"github.com/DataDog/datadog-agent/pkg/security/utils"
 )
 
 func TestPivotRoot(t *testing.T) {
@@ -35,7 +37,14 @@ func TestPivotRoot(t *testing.T) {
 		t.Skip("pivot_root test cannot run in Docker environment")
 	}
 
-	test, err := newTestModule(t, nil, nil)
+	const testTargetFileName = "registry.json.tmp1436701283"
+
+	ruleDefs := []*rules.RuleDefinition{{
+		ID:         "test_pivot_root_recycled_mount_open",
+		Expression: fmt.Sprintf("open.file.name == %q", testTargetFileName),
+	}}
+
+	test, err := newTestModule(t, nil, ruleDefs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,49 +73,22 @@ func TestPivotRoot(t *testing.T) {
 		var eventCount atomic.Int32
 
 		err = test.GetProbeEvent(func() error {
-			done := make(chan error, 1)
-			var runPivotRoot func()
-			runPivotRoot = func() {
-				runtime.LockOSThread()
-				if unix.Gettid() == os.Getpid() {
-					// Keep m0 occupied until a worker OS thread finishes so /proc/<pid>/mountinfo
-					// stays in the host mount namespace for subsequent subtests.
-					childDone := make(chan struct{})
-					go func() {
-						defer close(childDone)
-						runPivotRoot()
-					}()
-					<-childDone
-					runtime.UnlockOSThread()
-					return
-				}
-				// pivot_root leaves the thread in a dirty state (different root fs),
-				// so we intentionally skip UnlockOSThread on the success path.
-				// Go runtime will terminate the OS thread when this goroutine exits.
-
+			return utils.RunOnDisposableOSThread(func() error {
 				if err := unix.Unshare(unix.CLONE_NEWNS); err != nil {
-					done <- fmt.Errorf("unshare: %w", err)
-					runtime.UnlockOSThread()
-					return
+					return fmt.Errorf("unshare: %w", err)
 				}
 
 				if err := unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
-					done <- fmt.Errorf("make mounts private: %w", err)
-					runtime.UnlockOSThread()
-					return
+					return fmt.Errorf("make mounts private: %w", err)
 				}
 
 				if err := unix.PivotRoot(newRoot, putOld); err != nil {
-					done <- fmt.Errorf("pivot_root: %w", err)
-					runtime.UnlockOSThread()
-					return
+					return fmt.Errorf("pivot_root: %w", err)
 				}
 
 				unix.Unmount("/old", unix.MNT_DETACH)
-				done <- nil
-			}
-			go runPivotRoot()
-			return <-done
+				return nil
+			})
 		}, func(event *model.Event) bool {
 			if event.GetType() != "pivot_root" {
 				return false
@@ -223,8 +205,9 @@ func TestPivotRoot(t *testing.T) {
 		// 5. Create and open registry.json.tmp1436701283 through childDirFD on M_child.
 		var resolvedPath string
 		var resolvedMountPath string
+		var resolvedErr error
 		err = test.GetProbeEvent(func() error {
-			fd, err := unix.Openat(childDirFD, "registry.json.tmp1436701283", unix.O_CREAT|unix.O_RDWR, 0o644)
+			fd, err := unix.Openat(childDirFD, testTargetFileName, unix.O_CREAT|unix.O_RDWR, 0o644)
 			if err != nil {
 				return err
 			}
@@ -234,21 +217,23 @@ func TestPivotRoot(t *testing.T) {
 				return false
 			}
 			p := event.FieldHandlers.ResolveFilePath(event, &event.Open.File)
-			if !strings.HasSuffix(p, "registry.json.tmp1436701283") {
+			if !strings.HasSuffix(p, testTargetFileName) {
 				return false
 			}
 			resolvedPath = p
 			resolvedMountPath = event.Open.File.MountPath
+			resolvedErr = event.Open.File.PathResolutionError
 			return true
 		}, 5*time.Second, model.FileOpenEventType)
 		if err != nil {
 			t.Fatalf("failed to get openat event: %v", err)
 		}
 
-		t.Logf("openat event on M_child=%d: file.mount_path=%q file.path=%q",
-			childMountID, resolvedMountPath, resolvedPath)
+		t.Logf("openat event on M_child=%d: file.mount_path=%q file.path=%q err=%v",
+			childMountID, resolvedMountPath, resolvedPath, resolvedErr)
+		assert.NoError(t, resolvedErr)
 		assert.NotContains(t, resolvedPath, bindTarget, "recycled /etc/passwd bind mount must not be prepended to child mount path")
-		assert.Equal(t, filepath.Join(childDir, "registry.json.tmp1436701283"), resolvedPath)
+		assert.Equal(t, filepath.Join(childDir, testTargetFileName), resolvedPath)
 		assert.Equal(t, childDir, resolvedMountPath)
 	})
 
@@ -276,7 +261,7 @@ func TestPivotRoot(t *testing.T) {
 		if err := os.MkdirAll(targetDir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		targetFile := filepath.Join(targetDir, "registry.json.tmp1436701283")
+		targetFile := filepath.Join(targetDir, testTargetFileName)
 
 		p, ok := test.probe.PlatformProbe.(*sprobe.EBPFProbe)
 		if !ok {
@@ -301,6 +286,7 @@ func TestPivotRoot(t *testing.T) {
 
 		var resolvedPath string
 		var resolvedMountPath string
+		var resolvedErr error
 		err := test.GetProbeEvent(func() error {
 			f, err := os.OpenFile(targetFile, os.O_CREATE|os.O_RDWR, 0o644)
 			if err != nil {
@@ -313,14 +299,16 @@ func TestPivotRoot(t *testing.T) {
 			}
 			resolvedPath = event.FieldHandlers.ResolveFilePath(event, &event.Open.File)
 			resolvedMountPath = event.Open.File.MountPath
+			resolvedErr = event.Open.File.PathResolutionError
 			return true
 		}, 5*time.Second, model.FileOpenEventType)
 		if err != nil {
 			t.Fatalf("failed to get open event: %v", err)
 		}
 
-		t.Logf("open event on mount_id=%d: file.mount_path=%q file.path=%q (expected %q)",
-			mountID, resolvedMountPath, resolvedPath, targetFile)
+		t.Logf("open event on mount_id=%d: file.mount_path=%q file.path=%q err=%v (expected %q)",
+			mountID, resolvedMountPath, resolvedPath, resolvedErr, targetFile)
+		assert.NoError(t, resolvedErr)
 		assert.Equal(t, targetFile, resolvedPath, "stale /etc/passwd mount should not corrupt file.path")
 		assert.Equal(t, mntDir, resolvedMountPath, "stale /etc/passwd mount should be resynced to real mount path")
 	})

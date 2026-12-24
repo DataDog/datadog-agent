@@ -1447,6 +1447,15 @@ func TestSyncMountIfStaleReasonScopingAndCooldownExpiry(t *testing.T) {
 	assert.True(t, mrListMount.opts.SnapshotUsingListMount)
 }
 
+func TestGetAllFromListEmpty(t *testing.T) {
+	called := false
+	err := getAllFromList("/proc", nil, func(*model.Mount) {
+		called = true
+	})
+	require.NoError(t, err)
+	assert.False(t, called)
+}
+
 func BenchmarkGetParentPath(b *testing.B) {
 	// Create mount resolver
 	mr, _ := NewResolver(nil, nil, ResolverOpts{})
