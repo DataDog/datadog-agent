@@ -5,7 +5,7 @@
 
 //go:build kubeapiserver
 
-package ecs
+package transformer
 
 import (
 	"testing"

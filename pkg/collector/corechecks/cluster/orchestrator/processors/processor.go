@@ -148,16 +148,6 @@ type K8sProcessorContext struct {
 	NodeName   string
 }
 
-// ECSProcessorContext holds ECS resource processing attributes
-type ECSProcessorContext struct {
-	BaseProcessorContext
-	AWSAccountID string
-	ClusterName  string
-	Region       string
-	SystemInfo   *model.SystemInfo
-	Hostname     string
-}
-
 // Handlers is the interface that is to be implemented for every resource type
 // and provides a way to plug in code at different levels of the Processor
 // logic.
@@ -299,7 +289,7 @@ func (p *Processor) Process(ctx ProcessorContext, list interface{}) (processResu
 	for _, rawResource := range rawList {
 		// Attempt an early cache check on the raw resource before the expensive
 		// DeepCopy, model extraction, and tagger lookup. This fires for all typed
-		// k8s resources (every handler except Pod and ECS Task) where the resource
+		// k8s resources (every handler except Pod) where the resource
 		// version is available directly without model extraction.
 		cacheChecked := false
 		if rawVersion := p.h.ResourceVersionFromRaw(ctx, rawResource); rawVersion != "" {
@@ -332,8 +322,8 @@ func (p *Processor) Process(ctx ProcessorContext, list interface{}) (processResu
 		resourceUID := p.h.ResourceUID(ctx, resource)
 		resourceVersion := p.h.ResourceVersion(ctx, resource, resourceMetadataModel)
 
-		// For handlers that could not pre-check (Pod with custom version hashing,
-		// ECS Task), perform the cache check now using the extracted model version.
+		// For handlers that could not pre-check (Pod with custom version hashing),
+		// perform the cache check now using the extracted model version.
 		if !cacheChecked {
 			if orchestrator.SkipKubernetesResource(resourceUID, resourceVersion, ctx.GetNodeType()) {
 				continue
