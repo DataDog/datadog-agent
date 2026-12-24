@@ -428,7 +428,7 @@ static __always_inline bool sk_counters_close(struct sock *sk, conn_tuple_t *key
     }
     struct tcp_sock *tp = bpf_skc_to_tcp_sock(sk);
     if (tp) {
-        sk_counters_sync(sk, tp, sto);
+        sk_counters_sync(sk, tp, sto, true);
     }
     *key = sto->tup;
     return true;
