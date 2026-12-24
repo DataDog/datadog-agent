@@ -120,7 +120,7 @@ func renderClusterChecks(w io.Writer, cr types.StateResponse, opts ClusterChecks
 		return cr.Nodes[i].Name < cr.Nodes[j].Name
 	})
 	table := tabwriter.NewWriter(w, 0, 0, 3, ' ', 0)
-	fmt.Fprintln(table, "Name\tType\tGroup\tWorkers\tUtilization\tRunning checks\tLast seen")
+	fmt.Fprintln(table, "Name\tType\tGroup\tWorkers\tUtilization\tResources\tRunning checks\tLast seen")
 	for _, n := range cr.Nodes {
 		workers, utilization, lastSeen := "-", "-", "-"
 		if n.Workers > 0 {
@@ -129,10 +129,14 @@ func renderClusterChecks(w io.Writer, cr types.StateResponse, opts ClusterChecks
 		if n.Utilization != nil {
 			utilization = fmt.Sprintf("%.1f%%", *n.Utilization*100)
 		}
+		resources := 0
+		for _, s := range n.Stats {
+			resources += s.ResourceCount
+		}
 		if n.LastHeartbeat > 0 {
 			lastSeen = formatAge(now.Sub(time.Unix(n.LastHeartbeat, 0)))
 		}
-		fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%d\t%s\n", n.Name, nodeTypeName(n.NodeType), groupName(n.Group), workers, utilization, len(n.Configs), lastSeen)
+		fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\n", n.Name, nodeTypeName(n.NodeType), groupName(n.Group), workers, utilization, resourceCount(resources), len(n.Configs), lastSeen)
 	}
 	table.Flush()
 
@@ -207,7 +211,7 @@ func printUnassigned(w io.Writer, cr types.StateResponse, opts ClusterChecksOpti
 func printInstances(w io.Writer, node types.StateNodeResponse, checkName string, now time.Time) {
 	table := tabwriter.NewWriter(w, 0, 0, 3, ' ', 0)
 	// Status is last: tabwriter counts color escape codes as width, which would misalign later columns.
-	fmt.Fprintln(table, "Check\tInstance ID\tAvg exec\tLast run\tStatus")
+	fmt.Fprintln(table, "Check\tInstance ID\tAvg exec\tResources\tLast run\tStatus")
 	var errors []string
 	for _, configResp := range node.Configs {
 		c := configResp.Config
@@ -222,7 +226,7 @@ func printInstances(w io.Writer, node types.StateNodeResponse, checkName string,
 			}
 		}
 		for _, id := range ids {
-			status, avgExec, lastRun := "-", "-", "-"
+			status, avgExec, resources, lastRun := "-", "-", "-", "-"
 			if s, found := node.Stats[id]; found {
 				status = color.GreenString("OK")
 				if s.LastExecFailed {
@@ -232,17 +236,26 @@ func printInstances(w io.Writer, node types.StateNodeResponse, checkName string,
 					}
 				}
 				avgExec = (time.Duration(s.AverageExecutionTime) * time.Millisecond).String()
+				resources = resourceCount(s.ResourceCount)
 				if s.LastExecutionDate > 0 {
 					lastRun = formatAge(now.Sub(time.UnixMilli(s.LastExecutionDate)))
 				}
 			}
-			fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\n", c.Name, id, avgExec, lastRun, status)
+			fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\n", c.Name, id, avgExec, resources, lastRun, status)
 		}
 	}
 	table.Flush()
 	for _, e := range errors {
 		fmt.Fprintf(w, "%s %s\n", color.RedString("Last error"), e)
 	}
+}
+
+// resourceCount formats a number of Kubernetes objects, 0 when not reported.
+func resourceCount(n int) string {
+	if n == 0 {
+		return "-"
+	}
+	return strconv.Itoa(n)
 }
 
 func firstLine(s string) string {
@@ -402,6 +415,9 @@ func printCheckExecutionStatus(w io.Writer, c integration.Config, stats types.CL
 		fmt.Fprintf(w, "  Events: Last Run: %d, Total: %d\n", s.Events, s.TotalEvents)
 		fmt.Fprintf(w, "  Service Checks: Last Run: %d, Total: %d\n", s.ServiceChecks, s.TotalServiceChecks)
 		fmt.Fprintf(w, "  Average Execution Time : %s\n", (time.Duration(s.AverageExecutionTime) * time.Millisecond).String())
+		if s.ResourceCount > 0 {
+			fmt.Fprintf(w, "  Resources: %d\n", s.ResourceCount)
+		}
 		if s.LastExecutionDate > 0 {
 			fmt.Fprintf(w, "  Last Execution Date : %s\n", time.UnixMilli(s.LastExecutionDate).UTC().Format("2006-01-02 15:04:05 MST"))
 		}

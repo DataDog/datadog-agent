@@ -19,7 +19,7 @@ func Test_convertExpvarRunnerStats(t *testing.T) {
 	}{
 		{
 			name:      "no error present",
-			inputJSON: []byte(`{"Checks": {"foo": {"id1": {"AverageExecutionTime": 42, "MetricSamples": 100, "HistogramBuckets": 50, "Events": 200, "LastError": "", "UpdateTimestamp": "2026-04-07T12:00:00Z"}}}}`),
+			inputJSON: []byte(`{"Checks": {"foo": {"id1": {"AverageExecutionTime": 42, "MetricSamples": 100, "HistogramBuckets": 50, "Events": 200, "ResourceCount": 7, "LastError": "", "UpdateTimestamp": "2026-04-07T12:00:00Z"}}}}`),
 			want: CLCChecks{
 				Checks: map[string]map[string]CLCStats{
 					"foo": {
@@ -29,6 +29,7 @@ func Test_convertExpvarRunnerStats(t *testing.T) {
 							HistogramBuckets:     50,
 							Events:               200,
 							LastExecFailed:       false,
+							ResourceCount:        7,
 							LastExecutionDate:    1775563200000,
 						},
 					},

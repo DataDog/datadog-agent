@@ -366,7 +366,7 @@ func (d *dispatcher) dispatchDangling() {
 	defer d.store.Unlock()
 
 	for digest, c := range d.store.danglingConfigs {
-		target, anyNode := d.getNodeToScheduleCheck(c.config.Name)
+		target, anyNode := d.getNodeToScheduleCheck(digest, c.config)
 		if target == "" {
 			log.Warnf("No eligible node to dispatch %s:%s on, will retry later", c.config.Name, digest)
 			if anyNode {
@@ -385,7 +385,7 @@ func (d *dispatcher) add(config integration.Config) bool {
 	// Pick and place under one lock: a node expired in between would
 	// otherwise be recreated by addConfig, without IP or heartbeat.
 	d.store.Lock()
-	target, anyNode := d.getNodeToScheduleCheck(config.Name)
+	target, anyNode := d.getNodeToScheduleCheck(config.Digest(), config)
 	added := d.addConfigLocked(config, target)
 	d.store.Unlock()
 

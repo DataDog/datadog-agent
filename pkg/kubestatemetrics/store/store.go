@@ -169,6 +169,14 @@ func (s *MetricsStore) Delete(obj interface{}) error {
 	return nil
 }
 
+// Len returns the number of objects in the store.
+func (s *MetricsStore) Len() int {
+	s.mutex.RLock()
+	defer s.mutex.RUnlock()
+
+	return len(s.metrics)
+}
+
 // List implements the List method of the store interface.
 func (s *MetricsStore) List() []interface{} {
 	return nil

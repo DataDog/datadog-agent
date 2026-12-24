@@ -1,0 +1,16 @@
+# Each section from every release note are combined when the
+# CHANGELOG-DCA.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+enhancements:
+  - |
+    With advanced dispatching enabled, the Cluster Agent now spreads the
+    Kubernetes State Core and Orchestrator checks over the cluster check runners
+    by the number of Kubernetes objects that they hold in memory, when they hold
+    at least 1000. The
+    ``datadog-cluster-agent clusterchecks`` command shows this number for each
+    runner and check instance.

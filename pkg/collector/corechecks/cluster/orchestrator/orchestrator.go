@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math/rand"
 	"slices"
 	"time"
@@ -24,6 +25,7 @@ import (
 	"k8s.io/client-go/dynamic/dynamicinformer"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/metadata/metadatainformer"
+	"k8s.io/client-go/tools/cache"
 
 	model "github.com/DataDog/agent-payload/v5/process"
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
@@ -34,6 +36,7 @@ import (
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/sender"
 	"github.com/DataDog/datadog-agent/pkg/collector/check"
+	"github.com/DataDog/datadog-agent/pkg/collector/check/stats"
 	core "github.com/DataDog/datadog-agent/pkg/collector/corechecks"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
@@ -93,6 +96,7 @@ type OrchestratorCheck struct {
 	clusterID                   string
 	groupID                     *atomic.Int32
 	isCLCRunner                 bool
+	resourceCount               atomic.Int64
 	apiClient                   *apiserver.APIClient
 	orchestratorInformerFactory *collectors.OrchestratorInformerFactory
 	agentVersion                *model.AgentVersion
@@ -230,6 +234,8 @@ func (o *OrchestratorCheck) Configure(senderManager sender.SenderManager, integr
 
 // Run runs the orchestrator check
 func (o *OrchestratorCheck) Run() error {
+	defer o.updateResourceCount()
+
 	o.refreshInfraTags()
 
 	if ok, err := o.IsLeader(); !ok {
@@ -261,6 +267,30 @@ func (o *OrchestratorCheck) Run() error {
 	}
 
 	return nil
+}
+
+// updateResourceCount is part of the run because the next one can start informers while the stats are read.
+func (o *OrchestratorCheck) updateResourceCount() {
+	// Both pipelines can use the same informers.
+	stores := map[cache.Store]struct{}{}
+	if o.collectorBundle != nil {
+		maps.Copy(stores, o.collectorBundle.startedInformers)
+	}
+	if o.manifests != nil {
+		maps.Copy(stores, o.manifests.startedInformers)
+	}
+	count := 0
+	for store := range stores {
+		count += len(store.ListKeys())
+	}
+	o.resourceCount.Store(int64(count))
+}
+
+// GetSenderStats returns the stats from the last run of the check, with the number of objects in its informers.
+func (o *OrchestratorCheck) GetSenderStats() (stats.SenderStats, error) {
+	senderStats, err := o.CheckBase.GetSenderStats()
+	senderStats.ResourceCount = o.resourceCount.Load()
+	return senderStats, err
 }
 
 // enableDeletions starts queueing the deleted resources in the pipelines that send them.

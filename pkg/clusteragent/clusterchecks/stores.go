@@ -32,6 +32,8 @@ type clusterStore struct {
 	idToDigest       map[checkid.ID]string                    // link check IDs to check configs
 	configCost       map[string]float64                       // Workers needed by each config, measured at the last rebalance
 	medianCost       map[string]float64                       // Median cost per instance of each runner group with measured configs
+	configResources  map[string]int                           // Kubernetes objects held by each config that reports them, at the last rebalance
+	medianResources  map[string]int                           // Median of configResources per check name
 }
 
 func newClusterStore() *clusterStore {
@@ -56,6 +58,8 @@ func (s *clusterStore) reset() {
 	s.idToDigest = make(map[checkid.ID]string)
 	s.configCost = nil
 	s.medianCost = nil
+	s.configResources = nil
+	s.medianResources = nil
 }
 
 // getNodeStore retrieves the store struct for a given node name, if it exists

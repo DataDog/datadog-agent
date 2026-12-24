@@ -732,7 +732,7 @@ func TestRebalanceUsingUtilization_FillsEmptyRunners(t *testing.T) {
 					d.store.idToDigest[checkid.ID(id)] = config.Digest()
 					d.store.digestToConfig[config.Digest()] = config
 					d.store.digestToNode[config.Digest()] = runner
-					d.store.nodes[runner].addConfig(config)
+					d.store.nodes[runner].addConfig(config, 0)
 				}
 				for _, w := range workers {
 					for id, checkName := range w.checks {

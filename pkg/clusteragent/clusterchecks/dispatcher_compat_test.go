@@ -131,7 +131,7 @@ func TestDispatchRespectsRunnerGroups(t *testing.T) {
 
 			d.store.RLock()
 			assert.Equal(t, tt.want, d.groupNodes(d.checkGroup[tt.check]))
-			node, anyNode := d.getNodeToScheduleCheck(tt.check)
+			node, anyNode := d.getNodeToScheduleCheck("", integration.Config{Name: tt.check})
 			d.store.RUnlock()
 
 			assert.True(t, anyNode)
@@ -260,7 +260,8 @@ func newMeasuredDispatcher(t *testing.T, groups string, runners map[string]strin
 		}
 		client.testStats["ip-"+name] = stats
 	}
-	require.Empty(t, d.rebalanceUsingUtilization(false))
+	d.updateRunnersStats()
+	d.updateConfigCosts()
 	return d
 }
 

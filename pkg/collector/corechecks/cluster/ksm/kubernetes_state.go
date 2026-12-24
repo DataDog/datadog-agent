@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/samber/lo"
@@ -39,6 +40,7 @@ import (
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/sender"
 	"github.com/DataDog/datadog-agent/pkg/collector/check"
+	"github.com/DataDog/datadog-agent/pkg/collector/check/stats"
 	core "github.com/DataDog/datadog-agent/pkg/collector/corechecks"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/ksm/customresources"
@@ -342,6 +344,7 @@ type KSMCheck struct {
 	instance                   *KSMConfig
 	tagCache                   map[string]map[string]string
 	allStores                  [][]cache.Store
+	resourceCount              atomic.Int64
 	telemetry                  *telemetryCache
 	tagger                     tagger.Component
 	cancel                     context.CancelFunc
@@ -898,6 +901,8 @@ func shouldDropForMetadata(name string) bool {
 
 // Run runs the KSM check
 func (k *KSMCheck) Run() error {
+	defer k.updateResourceCount()
+
 	if err := k.initRetry.TriggerRetry(); err != nil {
 		return err.LastTryError
 	}
@@ -1007,6 +1012,26 @@ func (k *KSMCheck) Run() error {
 	k.sendTelemetry(sender)
 
 	return nil
+}
+
+// updateResourceCount is part of the run because the next one can replace the stores while the stats are read.
+func (k *KSMCheck) updateResourceCount() {
+	count := 0
+	for _, stores := range k.allStores {
+		for _, store := range stores {
+			if metricsStore, ok := store.(*ksmstore.MetricsStore); ok {
+				count += metricsStore.Len()
+			}
+		}
+	}
+	k.resourceCount.Store(int64(count))
+}
+
+// GetSenderStats returns the stats from the last run of the check, with the number of objects in its stores.
+func (k *KSMCheck) GetSenderStats() (stats.SenderStats, error) {
+	senderStats, err := k.CheckBase.GetSenderStats()
+	senderStats.ResourceCount = k.resourceCount.Load()
+	return senderStats, err
 }
 
 // Cancel is called when the check is unscheduled, it stops the informers used by the metrics store

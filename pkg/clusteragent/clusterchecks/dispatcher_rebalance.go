@@ -139,6 +139,10 @@ func (d *dispatcher) rebalance(force bool) ([]types.RebalanceResponse, error) {
 // unnecessary check schedules and unschedules. If the current runner is not
 // among the candidates, it chooses the runner that contains fewer checks.
 //
+// Checks that report holding many Kubernetes objects (KSM and orchestrator)
+// are placed before the others: memory is what limits them, so
+// they go to the runner that holds the fewest objects, see rebalanceResources.
+//
 // Whatever the outcome, each runner left without any config then gets one from
 // a runner that holds several, regardless of stickiness and of the minimum
 // improvement required for a rebalance.
@@ -174,6 +178,7 @@ func (d *dispatcher) rebalanceUsingUtilization(force bool) []types.RebalanceResp
 
 	currentConfigsDistribution := d.currentDistribution()
 	d.updateConfigCosts()
+	d.updateConfigResources(currentConfigsDistribution)
 
 	// Partition configs into cohorts by runner group (the group claiming the
 	// check, "" for general workers), and rebalance each cohort within its
@@ -213,6 +218,7 @@ func (c *cohort) currentPlacement(workersPerRunner map[string]int, stickiness st
 	distribution := newConfigsDistribution(workersPerRunner, stickiness)
 	for digest, configInfo := range c.configs {
 		distribution.addConfig(digest, configInfo.CheckName, configInfo.WorkersNeeded, configInfo.Runner, configInfo.Pinned)
+		distribution.addResources(digest, configInfo.Resources)
 	}
 	return distribution
 }
@@ -307,34 +313,42 @@ func (d *dispatcher) rebalanceCohort(force bool, current configsDistribution, co
 	d.store.RUnlock()
 
 	currentCohort := cohort.currentPlacement(runners, d.stickiness)
+	baseline, resourcesMoved := d.rebalanceResources(force, cohort, runners)
 	proposedCohort := newConfigsDistribution(runners, d.stickiness)
 
-	// Current: each config on its runner. Proposed: pinned configs stay, the
-	// rest go greedily to the least busy eligible runner.
-	for digest, configInfo := range cohort.configs {
-		// Pinned configs are placed first so the greedy pass accounts for their load.
-		if configInfo.Pinned {
-			proposedCohort.addConfig(digest, configInfo.CheckName, configInfo.WorkersNeeded, configInfo.Runner, true)
+	// Baseline: each config on its runner, once resources are balanced.
+	// Proposed: pinned configs and those that hold many resources stay, the rest
+	// go greedily to the least busy eligible runner.
+	for digest, configInfo := range baseline.configs {
+		// Adding a runner of another group would make it a destination.
+		if _, eligible := runners[configInfo.Runner]; !eligible {
+			continue
+		}
+		// Configs that stay are placed first so the greedy pass accounts for their load.
+		if configInfo.Pinned || configInfo.Resources >= minResources {
+			proposedCohort.addConfig(digest, configInfo.CheckName, configInfo.WorkersNeeded, configInfo.Runner, configInfo.Pinned)
+			proposedCohort.addResources(digest, configInfo.Resources)
 		}
 	}
-	for _, digest := range currentCohort.configsSortedByWorkersNeeded() {
-		configInfo := currentCohort.configs[digest]
-		if configInfo.Pinned {
+	for _, digest := range baseline.configsSortedByWorkersNeeded() {
+		configInfo := baseline.configs[digest]
+		if configInfo.Pinned || configInfo.Resources >= minResources {
 			continue
 		}
 		proposedCohort.addToLeastBusy(digest, configInfo.CheckName, configInfo.WorkersNeeded, configInfo.Runner, false)
 	}
 
 	currentStdDev, proposedStdDev := currentCohort.utilizationStdDev(), proposedCohort.utilizationStdDev()
-	worthIt := force || rebalanceIsWorthIt(currentCohort, proposedCohort, d.rebalanceMinPercImprovement)
+	worthIt := force || rebalanceIsWorthIt(baseline, proposedCohort, d.rebalanceMinPercImprovement)
 	if !worthIt {
 		log.Debugf("Cohort rebalance not worth it (current stddev: %.3f, proposed: %.3f)", currentStdDev, proposedStdDev)
-		proposedCohort = cohort.currentPlacement(runners, d.stickiness)
+		proposedCohort = baseline
+		proposedStdDev = proposedCohort.utilizationStdDev()
 	}
 	if filled := cohort.fillEmptyRunners(proposedCohort); filled > 0 {
 		log.Debugf("Cohort rebalance: filling %d empty runners in runner group %q", filled, cmp.Or(cohort.group, "general"))
 		proposedStdDev = proposedCohort.utilizationStdDev()
-	} else if !worthIt {
+	} else if !worthIt && !resourcesMoved {
 		setPredictedUtilization(currentCohort)
 		return nil
 	}
@@ -347,6 +361,67 @@ func (d *dispatcher) rebalanceCohort(force bool, current configsDistribution, co
 	log.Infof("%s %d of %d checks in runner group %q on %d runners (stddev %.3f -> %.3f)", prefix, len(moves), len(proposedCohort.configs), cmp.Or(cohort.group, "general"), len(proposedCohort.runners), currentStdDev, proposedStdDev)
 	setPredictedUtilization(proposedCohort)
 	return moves
+}
+
+// minResources is the number of resources below which a config is balanced by
+// utilization, like the checks that don't report any, and the difference
+// between two runners below which it isn't worth listing resources again.
+const minResources = 1000
+
+// rebalanceResources spreads the configs that hold many resources, the largest
+// first, over the runners of a cohort. It returns the resulting placement, with
+// the other configs on their current runner, and whether it differs from the
+// current one.
+func (d *dispatcher) rebalanceResources(force bool, cohort *cohort, runners map[string]int) (configsDistribution, bool) {
+	current := cohort.currentPlacement(runners, d.stickiness)
+	proposed := newConfigsDistribution(runners, d.stickiness)
+
+	var digests []string
+	misplaced := false
+	for digest, config := range current.configs {
+		if config.Resources >= minResources && cohort.isMovable(digest) {
+			digests = append(digests, digest)
+			if _, eligible := runners[config.Runner]; !eligible {
+				misplaced = true
+			}
+		} else {
+			proposed.addConfig(digest, config.CheckName, config.WorkersNeeded, config.Runner, config.Pinned)
+			proposed.addResources(digest, config.Resources)
+		}
+	}
+	if len(digests) == 0 {
+		return current, false
+	}
+	slices.SortFunc(digests, func(a, b string) int {
+		return cmp.Or(cmp.Compare(current.configs[b].Resources, current.configs[a].Resources), cmp.Compare(a, b))
+	})
+	moved := false
+	for _, digest := range digests {
+		config := current.configs[digest]
+		runner := proposed.runnerWithFewestResources(config, current, runners)
+		proposed.addConfig(digest, config.CheckName, config.WorkersNeeded, runner, false)
+		proposed.addResources(digest, config.Resources)
+		moved = moved || runner != config.Runner
+	}
+
+	fewest, most := current.resourcesRange()
+	newFewest, newMost := proposed.resourcesRange()
+	group := cmp.Or(cohort.group, "general")
+	improves := func(proposed, current float64) bool {
+		return proposed < current*(100-float64(d.rebalanceMinPercImprovement))/100
+	}
+	overloaded, newOverloaded := current.numRunnersWithHighUtilization(), proposed.numRunnersWithHighUtilization()
+	worthIt := force || misplaced || newOverloaded < overloaded ||
+		newOverloaded == overloaded &&
+			(most-fewest >= minResources && improves(proposed.resourcesStdDev(), current.resourcesStdDev()) ||
+				overloaded > 0 && improves(proposed.utilizationStdDev(), current.utilizationStdDev()))
+	if !moved || !worthIt {
+		log.Debugf("Resources of runner group %q stay as they are (per runner: %d to %d, proposed: %d to %d)", group, fewest, most, newFewest, newMost)
+		return current, false
+	}
+
+	log.Infof("Balancing the resources of %d checks in runner group %q on %d runners (per runner: %d to %d -> %d to %d)", len(digests), group, len(runners), fewest, most, newFewest, newMost)
+	return proposed, true
 }
 
 func (d *dispatcher) currentDistribution() configsDistribution {
@@ -362,32 +437,43 @@ func (d *dispatcher) currentDistribution() configsDistribution {
 	// Only records the current placement: stickiness never applies.
 	distribution := newConfigsDistribution(currentWorkersPerRunner, stickinessConfig{})
 
-	for nodeName, nodeStoreInfo := range d.store.nodes {
-		nodeStoreInfo.RLock()
-		for checkID, stats := range nodeStoreInfo.clcRunnerStats {
-			if !stats.IsClusterCheck {
-				continue
+	// A runner can still report a config that was just moved away: only use
+	// that report when the new runner has none.
+	for _, stale := range []bool{false, true} {
+		for nodeName, nodeStoreInfo := range d.store.nodes {
+			nodeStoreInfo.RLock()
+			for checkID, stats := range nodeStoreInfo.clcRunnerStats {
+				if !stats.IsClusterCheck {
+					continue
+				}
+
+				// Group by digest so the algorithm operates on whole configs.
+				// Skip checkIDs the dispatcher doesn't own.
+				digest, ok := d.store.idToDigest[checkid.ID(checkID)]
+				if !ok {
+					log.Debugf("No digest registered for check ID %s on node %s; skipping in distribution", checkID, nodeName)
+					continue
+				}
+				if (d.store.digestToNode[digest] != nodeName) != stale {
+					continue
+				}
+				if config, found := distribution.configs[digest]; found && config.Runner != nodeName {
+					continue
+				}
+				conf := d.store.digestToConfig[digest]
+
+				workersNeeded := checkWorkersNeeded(checkID, conf, stats)
+
+				// Pin if the check is explicitly excluded from rebalancing or if
+				// this instance has no execution time and holds few resources.
+				_, excluded := d.excludedChecksFromDispatching[conf.Name]
+				pinned := excluded || (workersNeeded == 0 && stats.ResourceCount < minResources)
+
+				distribution.addConfig(digest, conf.Name, workersNeeded, nodeName, pinned)
+				distribution.addResources(digest, stats.ResourceCount)
 			}
-
-			// Group by digest so the algorithm operates on whole configs.
-			// Skip checkIDs the dispatcher doesn't own.
-			digest, ok := d.store.idToDigest[checkid.ID(checkID)]
-			if !ok {
-				log.Debugf("No digest registered for check ID %s on node %s; skipping in distribution", checkID, nodeName)
-				continue
-			}
-			conf := d.store.digestToConfig[digest]
-
-			workersNeeded := checkWorkersNeeded(checkID, conf, stats)
-
-			// Pin if the check is explicitly excluded from rebalancing or if
-			// this instance has no usable execution-time signal (AverageExecutionTime == 0).
-			_, excluded := d.excludedChecksFromDispatching[conf.Name]
-			pinned := excluded || workersNeeded == 0
-
-			distribution.addConfig(digest, conf.Name, workersNeeded, nodeName, pinned)
+			nodeStoreInfo.RUnlock()
 		}
-		nodeStoreInfo.RUnlock()
 	}
 
 	return distribution
@@ -484,6 +570,40 @@ func (d *dispatcher) configCost(digest string, config integration.Config) float6
 		return cost
 	}
 	return d.store.medianCost[d.checkGroup[config.Name]] * float64(max(len(config.Instances), 1))
+}
+
+// updateConfigResources saves the resources reported by each config, used to
+// place configs until the next rebalance.
+func (d *dispatcher) updateConfigResources(distribution configsDistribution) {
+	configResources := make(map[string]int)
+	byCheck := make(map[string][]int)
+	for digest, config := range distribution.configs {
+		if config.Resources > 0 {
+			configResources[digest] = config.Resources
+			byCheck[config.CheckName] = append(byCheck[config.CheckName], config.Resources)
+		}
+	}
+	medianResources := make(map[string]int, len(byCheck))
+	for checkName, resources := range byCheck {
+		slices.Sort(resources)
+		medianResources[checkName] = resources[len(resources)/2]
+	}
+
+	d.store.Lock()
+	defer d.store.Unlock()
+	d.store.configResources = configResources
+	d.store.medianResources = medianResources
+}
+
+// configResources returns the resources a config holds: reported at the last
+// rebalance, or else the median of the configs of the same check. It's 0 for
+// checks that don't report them. The store must be read-locked.
+func (d *dispatcher) configResources(digest string, config integration.Config) int {
+	resources, reported := d.store.configResources[digest]
+	if _, measured := d.store.configCost[digest]; reported || measured {
+		return resources
+	}
+	return d.store.medianResources[config.Name]
 }
 
 func (d *dispatcher) applyDistribution(proposedDistribution configsDistribution, currentDistribution configsDistribution) []types.RebalanceResponse {

@@ -220,7 +220,7 @@ func TestRenderClusterChecks(t *testing.T) {
 				Stats:   types.CLCRunnersStats{"redis:1": {IsClusterCheck: true, LastExecFailed: true}},
 			},
 			{Name: "kube-1", NodeType: types.NodeTypeCLCRunner, Group: "kube", LastHeartbeat: now.Unix() - 27},
-			{Name: "kube-2", NodeType: types.NodeTypeCLCRunner, Group: "kube", LastHeartbeat: now.Unix() - 20},
+			{Name: "kube-2", NodeType: types.NodeTypeCLCRunner, Group: "kube", LastHeartbeat: now.Unix() - 20, Stats: types.CLCRunnersStats{"ksm:1": {ResourceCount: 1000}, "ksm:2": {ResourceCount: 500}}},
 			{Name: "rogue-1", NodeType: types.NodeTypeCLCRunner, Group: "foo", LastHeartbeat: now.Unix() - 1},
 		},
 	}
@@ -242,8 +242,8 @@ func TestRenderClusterChecks(t *testing.T) {
 	assert.Contains(t, out, "=== 1 unassigned configuration(s) ===\nCheck   ")
 	assert.Regexp(t, `http_check\s+0\s+runner group "http" has no live runner`, out)
 	assert.Contains(t, out, "=== 4 agent(s) reporting ===\nName   ")
-	assert.Regexp(t, `runner-1\s+clc-runner\s+general\s+4\s+25.0%\s+1\s+3s ago`, out)
-	assert.Regexp(t, `kube-2\s+clc-runner\s+kube\s+-\s+-\s+0\s+20s ago`, out)
+	assert.Regexp(t, `runner-1\s+clc-runner\s+general\s+4\s+25.0%\s+-\s+1\s+3s ago`, out)
+	assert.Regexp(t, `kube-2\s+clc-runner\s+kube\s+-\s+-\s+1500\s+0\s+20s ago`, out)
 	assert.Less(t, strings.Index(out, "=== Runner group general ==="), strings.Index(out, "Checks on runner-1"))
 }
 
@@ -270,7 +270,7 @@ func TestRenderClusterChecksInstances(t *testing.T) {
 				{Config: integration.Config{Name: "http_check", Instances: []integration.Data{integration.Data("url: b")}}, InstanceIDs: []string{"http_check:2"}},
 			},
 			Stats: types.CLCRunnersStats{
-				"redis:1": {AverageExecutionTime: 1200, LastExecutionDate: now.UnixMilli() - 8000},
+				"redis:1": {AverageExecutionTime: 1200, ResourceCount: 300, LastExecutionDate: now.UnixMilli() - 8000},
 				"http_check:2": {
 					AverageExecutionTime: 50, LastExecFailed: true,
 					LastError: "connection refused\ntraceback...",
@@ -282,8 +282,8 @@ func TestRenderClusterChecksInstances(t *testing.T) {
 	var b bytes.Buffer
 	renderClusterChecks(&b, state, ClusterChecksOptions{}, now)
 	out := b.String()
-	assert.Regexp(t, `redis\s+redis:1\s+1.2s\s+8s ago\s+OK`, out)
-	assert.Regexp(t, `http_check\s+http_check:2\s+50ms\s+-\s+ERROR`, out)
+	assert.Regexp(t, `redis\s+redis:1\s+1.2s\s+300\s+8s ago\s+OK`, out)
+	assert.Regexp(t, `http_check\s+http_check:2\s+50ms\s+-\s+-\s+ERROR`, out)
 	assert.Contains(t, out, "Last error http_check:2: connection refused\n")
 	assert.NotContains(t, out, "traceback")
 	assert.NotContains(t, out, "host: a")
