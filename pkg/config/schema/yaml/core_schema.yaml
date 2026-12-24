@@ -7128,12 +7128,12 @@ properties:
       enabled:
         node_type: setting
         type: boolean
-        platform_default:
-          container: false
-          other: true
+        default: true
         comment: |-
           The Agent still forces this to false where ADP cannot run: unsupported platforms, Windows without
           process_manager.enabled, and installs that do not ship ADP (IoT, Heroku, standalone DogStatsD).
+          In a container, the default is also false unless the entrypoint starts ADP next to the core Agent;
+          an explicit value still wins there.
       experimental:
         node_type: section
         type: object
