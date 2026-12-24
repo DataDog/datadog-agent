@@ -59,6 +59,7 @@ require (
 	github.com/DataDog/datadog-agent/pkg/config/create v0.84.0-devel.0.20261030015547-4fcf7d423463 // indirect
 	github.com/DataDog/datadog-agent/pkg/config/env v0.84.0-devel.0.20261030015547-4fcf7d423463 // indirect
 	github.com/DataDog/datadog-agent/pkg/config/helper v0.84.0-devel.0.20261030015547-4fcf7d423463 // indirect
+	github.com/DataDog/datadog-agent/pkg/config/initialize v0.0.0-00010101000000-000000000000 // indirect
 	github.com/DataDog/datadog-agent/pkg/config/mock v0.84.0-devel.0.20261030015547-4fcf7d423463 // indirect
 	github.com/DataDog/datadog-agent/pkg/config/nodetreemodel v0.84.0-devel.0.20261030015547-4fcf7d423463 // indirect
 	github.com/DataDog/datadog-agent/pkg/config/remote v0.59.0-rc.5 // indirect
@@ -375,3 +376,5 @@ replace (
 replace github.com/DataDog/datadog-agent/pkg/remoteflags => ../../../pkg/remoteflags
 
 replace github.com/DataDog/datadog-agent/pkg/util/secret => ../../../pkg/util/secret
+
+replace github.com/DataDog/datadog-agent/pkg/config/initialize => ../../../pkg/config/initialize

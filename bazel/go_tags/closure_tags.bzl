@@ -1257,6 +1257,7 @@ CLOSURE_TAGS = {
     "github.com/DataDog/datadog-agent/pkg/config/fetcher/sysprobe": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/config/fetcher/tracers": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/config/helper": ["test"],
+    "github.com/DataDog/datadog-agent/pkg/config/initialize": ["clusterchecks", "test"],
     "github.com/DataDog/datadog-agent/pkg/config/legacy": ["cel", "clusterchecks", "containerd", "cri", "docker", "ec2", "fargateprocess", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "kvstore", "requirefips", "serverless", "test", "zlib"],
     "github.com/DataDog/datadog-agent/pkg/config/mock": ["clusterchecks", "goexperiment.systemcrypto", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/config/model": ["test"],

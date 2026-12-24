@@ -28,6 +28,10 @@ The `create-module` task requires all changes to be committed. Check with `git s
 dda inv create-module --path=<module-path>
 ```
 
+For an empty directory, pass `--no-verify` while scaffolding, then run the validation
+after adding source files and registering the module in `go.work`. The default
+verification tidies consumers before that workspace registration exists.
+
 This task automatically:
 - Creates `go.mod` with the correct module path and Go version
 - Adds `replace` directives for inter-module dependencies
@@ -36,6 +40,13 @@ This task automatically:
 - Runs linters (`internal-deps-checker`, `check-mod-tidy`, `check-go-mod-replaces`)
 
 ### Step 4: Add the module to go.work
+
+For a new directory in a Bazel checkout, first create a `BUILD.bazel` exporting
+`go.mod` (`exports_files(["go.mod"])`). Once `go.work` includes the module,
+Gazelle's module extension resolves that label before Gazelle itself can run;
+without the seed BUILD file, both `tidy` and Gazelle fail during module loading.
+Run Gazelle on the new directory after adding its source files to replace the
+seed with the generated library and test targets.
 
 `create-module` does not update `go.work`. Run:
 
@@ -50,6 +61,10 @@ directive, so it resolves the new module from the local tree after tidy.
 If another module starts importing the new module later, run `dda inv modules.add-all-replace` then `dda inv tidy`.
 Without that `replace`, the module resolves the package from the root module and `go mod tidy` fails with
 "ambiguous import".
+
+`modules.add-all-replace` skips `internal/` and `tools/` modules. If one of those
+imports an updated consumer transitively, add the new module's local replacement
+there too before tidy; otherwise it tries to fetch the unpublished module.
 
 ### Step 5: Adjust modules.yml if needed
 
