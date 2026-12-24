@@ -108,7 +108,7 @@ func (m *manifestCollection) Run(sender sender.Sender) {
 	b := m.newBatch(sender)
 	defer b.flush()
 	for _, c := range m.sortedCollectors() {
-		m.collect(sender, b, c)
+		m.collect(b, c)
 	}
 }
 
@@ -131,7 +131,7 @@ func (m *manifestCollection) Cancel() {
 }
 
 // collect runs a collector and sends the manifests of its changed objects, then of its deleted objects.
-func (m *manifestCollection) collect(sender sender.Sender, b *batch, c watcher.Collector) {
+func (m *manifestCollection) collect(b *batch, c watcher.Collector) {
 	target := c.Target()
 	if skipped, ok := c.(*watcher.Skipped); ok {
 		if !m.isQuiet(skipped) {
@@ -142,7 +142,7 @@ func (m *manifestCollection) collect(sender sender.Sender, b *batch, c watcher.C
 	collection, err := c.Collect()
 	if err == nil {
 		var sent int
-		sent, err = m.process(sender, b, target, collection.Objects, false)
+		sent, err = m.process(b, target, collection.Objects, false)
 		// The existing pipeline sets the statistics unless manifests_only stops it. The misses are the manifests sent.
 		if err == nil && m.runCfg.Config.ManifestsOnly {
 			orchestrator.SetCacheStats(len(collection.Objects), sent, target.Resource.NodeType)
@@ -151,7 +151,7 @@ func (m *manifestCollection) collect(sender sender.Sender, b *batch, c watcher.C
 	if err != nil {
 		m.warn(target, "Collector %s failed to run: %s", target.Name(), err)
 	}
-	m.sendDeletedObjects(sender, b, target, collection.Deleted)
+	m.sendDeletedObjects(b, target, collection.Deleted)
 }
 
 // isQuiet reports whether a collector is skipped without a warning, like the collector bundle does for a forbidden
@@ -178,22 +178,22 @@ func isMetadataProducer(r registry.Resource) bool {
 
 // sendDeleted sends the manifests of the queued deleted objects of a collector, without its live objects, when the
 // check stops leading or stops the collector: another leader may already send newer versions of the live objects.
-func (m *manifestCollection) sendDeleted(sender sender.Sender, b *batch, c watcher.Collector) {
-	m.sendDeletedObjects(sender, b, c.Target(), c.TakeDeleted())
+func (m *manifestCollection) sendDeleted(b *batch, c watcher.Collector) {
+	m.sendDeletedObjects(b, c.Target(), c.TakeDeleted())
 }
 
-func (m *manifestCollection) sendDeletedObjects(sender sender.Sender, b *batch, target discovery.Target, deleted []manifest.Object) {
+func (m *manifestCollection) sendDeletedObjects(b *batch, target discovery.Target, deleted []manifest.Object) {
 	if len(deleted) == 0 {
 		return
 	}
-	if _, err := m.process(sender, b, target, deleted, true); err != nil {
+	if _, err := m.process(b, target, deleted, true); err != nil {
 		log.Warnc(fmt.Sprintf("Failed to process the deleted objects of %s: %s", target.Name(), err), orchestrator.ExtraLogContext...)
 	}
 }
 
-// process sends the manifests of objects of a target, in the batch of the run or directly for the resources that the
-// registry keeps out of the manifest buffer, and returns their number.
-func (m *manifestCollection) process(sender sender.Sender, b *batch, target discovery.Target, objects []manifest.Object, deleted bool) (int, error) {
+// process adds the manifests of objects of a target to the batch of the run and returns their number. Every resource
+// shares the batch: with this pipeline all manifests use the same message type.
+func (m *manifestCollection) process(b *batch, target discovery.Target, objects []manifest.Object, deleted bool) (int, error) {
 	metadata := k8s.NewMetadata(target.Resource, target.Version, isMetadataProducer(target.Resource))
 	ctx := k8s.NewProcessorContext(m.runCfg, metadata)
 	ctx.ManifestProducer = true
@@ -202,11 +202,7 @@ func (m *manifestCollection) process(sender sender.Sender, b *batch, target disc
 	if err != nil {
 		return 0, err
 	}
-	if metadata.SupportsManifestBuffering {
-		b.add(manifests)
-	} else if len(manifests) > 0 {
-		sender.OrchestratorManifest(m.builder.Messages(ctx, manifests), m.runCfg.ClusterID)
-	}
+	b.add(manifests)
 	return len(manifests), nil
 }
 
@@ -257,7 +253,7 @@ func (m *manifestCollection) sendDeletedOf(collectors []watcher.Collector) {
 	defer m.sendMu.Unlock()
 	b := m.newBatch(sender)
 	for _, c := range collectors {
-		m.sendDeleted(sender, b, c)
+		m.sendDeleted(b, c)
 	}
 	b.flush()
 }
