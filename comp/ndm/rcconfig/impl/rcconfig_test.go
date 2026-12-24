@@ -83,6 +83,7 @@ func TestNewListenerIsInertByDefault(t *testing.T) {
 	_, set := listener.Devices.Get()
 	assert.False(t, set, "a disabled component manages no device")
 	assert.Empty(t, adder.added, "a disabled component registers no config provider")
+	assert.Zero(t, listener.SecretsHandler, "a disabled component receives no credentials")
 }
 
 func TestNewListenerIsInertWhenRemoteConfigurationIsOff(t *testing.T) {
@@ -190,4 +191,12 @@ func TestNewListenerRegistersNoHookWithoutADevelopmentConfig(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Empty(t, lc.hooks)
+}
+
+func TestNewListenerProvidesTheSNMPCredentialsSecretsHandler(t *testing.T) {
+	listener, err := newListener(&fakeLifecycle{}, configmock.NewFromYAML(t, enabledYAML), logmock.New(t), &fakeAdder{}, &fakeDiscovery{})
+
+	require.NoError(t, err)
+	assert.Equal(t, "rc.x509.magic_tunnel.ndm.secrets.v1.NdmSecretsService/DeliverSnmpCredentials", listener.SecretsHandler.URI)
+	assert.NotNil(t, listener.SecretsHandler.Handle)
 }
