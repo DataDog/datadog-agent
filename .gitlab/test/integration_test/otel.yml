@@ -24,6 +24,25 @@ integration_tests_otel:
     - !reference [.except_light_pipeline]
     - when: on_success
 
+.otel_docker_before_script:
+  - mkdir -p /tmp/otel-ci
+  - cp comp/otelcol/collector-contrib/impl/manifest.yaml /tmp/otel-ci/
+  - cp Dockerfiles/agent-ddot/Dockerfile.agent-otel /tmp/otel-ci/Dockerfile
+  - cp test/integration/docker/otel_agent_build_tests.py /tmp/otel-ci/
+  - export OTELCOL_VERSION=$(yq eval '.processors[] | select(.gomod | test("opentelemetry-collector-contrib")) | .gomod' /tmp/otel-ci/manifest.yaml | head -1 | awk '{print $NF}')
+  - >-
+    yq eval -i
+    '.receivers += [{"gomod": "github.com/open-telemetry/opentelemetry-collector-contrib/receiver/k8sobjectsreceiver " + env(OTELCOL_VERSION)}]'
+    /tmp/otel-ci/manifest.yaml
+  - >-
+    yq eval -i
+    '.processors += [{"gomod": "github.com/open-telemetry/opentelemetry-collector-contrib/processor/metricstransformprocessor " + env(OTELCOL_VERSION)}]'
+    /tmp/otel-ci/manifest.yaml
+  - !reference [.login_to_docker_readonly]
+  - export GO_VERSION=$(cat .go-version)
+  # Create a buildx builder, see .ddot_byoc_build_cache_setup for the rationale behind this.
+  - docker buildx create --use --driver docker-container --bootstrap
+
 docker_image_build_otel:
   stage: integration_test
   needs: ["integration_tests_otel"]
@@ -57,24 +76,10 @@ docker_image_build_otel:
     IMAGE: registry.ddbuild.io/ci/datadog-agent/agent-byoc
     CACHE_TARGET: builder_base
   before_script:
-    - mkdir -p /tmp/otel-ci
-    - cp comp/otelcol/collector-contrib/impl/manifest.yaml /tmp/otel-ci/
-    - cp Dockerfiles/agent-ddot/Dockerfile.agent-otel /tmp/otel-ci/Dockerfile
-    - cp test/integration/docker/otel_agent_build_tests.py /tmp/otel-ci/
-    - export OTELCOL_VERSION=$(yq eval '.processors[] | select(.gomod | test("opentelemetry-collector-contrib")) | .gomod' /tmp/otel-ci/manifest.yaml | head -1 | awk '{print $NF}')
-    - >-
-      yq eval -i
-      '.receivers += [{"gomod": "github.com/open-telemetry/opentelemetry-collector-contrib/receiver/k8sobjectsreceiver " + env(OTELCOL_VERSION)}]'
-      /tmp/otel-ci/manifest.yaml
-    - >-
-      yq eval -i
-      '.processors += [{"gomod": "github.com/open-telemetry/opentelemetry-collector-contrib/processor/metricstransformprocessor " + env(OTELCOL_VERSION)}]'
-      /tmp/otel-ci/manifest.yaml
-    - !reference [.login_to_docker_readonly]
-    - export GO_VERSION=$(cat .go-version)
-    # Create a buildx builder, see .ddot_byoc_build_cache_setup for the rationale behind this.
-    - docker buildx create --use --driver docker-container --bootstrap
+    - !reference [.bazel:conduit:linux, before_script]
+    - !reference [.otel_docker_before_script]
   after_script:
+    - !reference [.bazel:conduit:linux, after_script]
     # Compute the image name and tag the template will push to, so after_script can reference them.
     # ECR_RELEASE_SUFFIX mirrors the logic in .docker_build_job_definition.
     - |
@@ -143,7 +148,7 @@ docker_image_build_otel:
   variables:
     IMAGE: registry.ddbuild.io/ci/datadog-agent/$DDOT_BYOC_OCI_REPO-builder
   before_script:
-    - !reference [docker_image_build_otel, before_script]
+    - !reference [.otel_docker_before_script]
     - apt-get update && apt-get install -y --no-install-recommends zstd
     # Start a local OCI registry to receive both the source agent OCI and the output image
     - docker run -d -p 5000:5000 --name local-registry registry:2
@@ -222,7 +227,7 @@ ddot_byoc_binary_build_test_ubuntu2004:
   variables:
     IMAGE: registry.ddbuild.io/ci/datadog-agent/ddot-byoc-ubuntu2004-builder
   before_script:
-    - !reference [docker_image_build_otel, before_script]
+    - !reference [.otel_docker_before_script]
     - export AGENT_VERSION=$(dda inv -- agent.version --no-include-git --no-include-pre)
   script:
     - |

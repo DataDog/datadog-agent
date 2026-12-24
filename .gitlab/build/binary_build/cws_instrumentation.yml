@@ -20,6 +20,7 @@
   variables:
     ARCH: amd64
   before_script:
+    - !reference [.bazel:conduit:linux, before_script]
     - !reference [.retrieve_linux_go_deps]
 
 .cws_instrumentation_arm64:
@@ -31,6 +32,7 @@
   variables:
     ARCH: arm64
   before_script:
+    - !reference [.bazel:conduit:linux, before_script]
     - !reference [.retrieve_linux_go_deps]
 
 

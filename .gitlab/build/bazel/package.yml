@@ -95,6 +95,7 @@ bazel:package:fips:linux-amd64:
 iot-agent-x64:
   extends: [.bazel:runner:linux-amd64, .bazel:package:iot]
   after_script:
+    - !reference [.bazel:conduit:linux, after_script]
     - !reference [.static_quality_gate_package]
   artifacts:
     paths:

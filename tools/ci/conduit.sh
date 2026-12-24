@@ -1,26 +1,45 @@
 #!/usr/bin/env bash
 # Download, start, and stop bazel-conduit for a CI Bazel job.
-# start: fetch the pinned Linux x86_64 release, serve BES on 127.0.0.1:8080,
+# start: fetch the pinned Linux x86_64/arm64 release, serve BES on 127.0.0.1:8080,
 #        export OTLP to the node Agent at http://$BUILDENV_HOST_IP:4317.
 # stop:  SIGTERM the server and wait for the exporter flush.
 # metadata: print build --build_metadata lines for user.bazelrc.
 set -euo pipefail
 
-CONDUIT_VERSION="${CONDUIT_VERSION:-0.0.1-RC2}"
-# sha256 of conduit-linux-x86_64 from the v0.0.1-RC2 GitHub release.
-CONDUIT_SHA256="${CONDUIT_SHA256:-d657f43c95c7b1e419b5a1e315f1b65f8b6ef5be2c2c4fc554ac4bbfc240ae00}"
-CONDUIT_ASSET="conduit-linux-x86_64"
-# Depot read API caches GitHub release assets in ADMS; curl does not use the Bazel mirror rewrite.
-CONDUIT_URL="${CONDUIT_URL:-https://depot-read-api-bzl.us1.ddbuild.io/github.com/JSGette/bazel_conduit/releases/download/v${CONDUIT_VERSION}/${CONDUIT_ASSET}}"
-# Must match the bes_backend port written to user.bazelrc by the coverage job.
+CONDUIT_VERSION="${CONDUIT_VERSION:-0.1.0-rc1}"
+# Must match the bes_backend port written to user.bazelrc by .bazel:conduit:linux.
 CONDUIT_PORT=8080
 CONDUIT_LISTEN_TIMEOUT_S="${CONDUIT_LISTEN_TIMEOUT_S:-5}"
 CONDUIT_STOP_TIMEOUT_S="${CONDUIT_STOP_TIMEOUT_S:-15}"
 
+resolve_release() {
+    local arch default_sha256
+    case "$(uname -m)" in
+        x86_64 | amd64)
+            arch="x86_64"
+            default_sha256="e9eeec664dee5be0a7cbf4da5adc135d7e84aa9561c2bc5244f602b80f6bdd63"
+            ;;
+        aarch64 | arm64)
+            arch="arm64"
+            default_sha256="8b27d98ed889762c8a4ce3b5aa1c857c1da9310dcdc2486347b640f4d17145a3"
+            ;;
+        *)
+            echo "unsupported architecture for bazel-conduit: $(uname -m)" >&2
+            return 1
+            ;;
+    esac
+
+    CONDUIT_ARCHIVE_PREFIX="conduit-${CONDUIT_VERSION}-linux-${arch}"
+    CONDUIT_ARCHIVE="${CONDUIT_ARCHIVE_PREFIX}.tar.gz"
+    CONDUIT_SHA256="${CONDUIT_SHA256:-${default_sha256}}"
+    # Depot read API caches GitHub release assets in ADMS; curl does not use the Bazel mirror rewrite.
+    CONDUIT_URL="${CONDUIT_URL:-https://depot-read-api-bzl.us1.ddbuild.io/github.com/DataDog/bazel-conduit/releases/download/v${CONDUIT_VERSION}/${CONDUIT_ARCHIVE}}"
+}
+
 # Paths need CI_PROJECT_DIR. metadata does not, so this stays off the top level.
 prepare_paths() {
     CONDUIT_DIR="${CONDUIT_DIR:-${CI_PROJECT_DIR:?CI_PROJECT_DIR is required}/.conduit}"
-    CONDUIT_BIN="${CONDUIT_DIR}/${CONDUIT_ASSET}"
+    CONDUIT_BIN="${CONDUIT_DIR}/conduit"
     CONDUIT_PID_FILE="${CONDUIT_DIR}/conduit.pid"
     CONDUIT_LOG="${CONDUIT_DIR}/conduit.log"
 }
@@ -77,11 +96,15 @@ start() {
         exit 1
     fi
 
+    resolve_release
     prepare_paths
     mkdir -p "${CONDUIT_DIR}"
-    # GitHub release fetches flake on transient network/5xx; retry before aborting coverage.
-    "${CI_PROJECT_DIR}/tools/ci/retry.sh" -n 5 curl -fsSL -o "${CONDUIT_BIN}" "${CONDUIT_URL}"
-    echo "${CONDUIT_SHA256}  ${CONDUIT_BIN}" | sha256sum -c -
+    local archive_path="${CONDUIT_DIR}/${CONDUIT_ARCHIVE}"
+    # GitHub release fetches flake on transient network/5xx; retry before giving up.
+    "${CI_PROJECT_DIR}/tools/ci/retry.sh" -n 5 curl -fsSL -o "${archive_path}" "${CONDUIT_URL}"
+    echo "${CONDUIT_SHA256}  ${archive_path}" | sha256sum -c -
+    tar -xzf "${archive_path}" -C "${CONDUIT_DIR}" --strip-components=1 "${CONDUIT_ARCHIVE_PREFIX}/conduit"
+    rm -f "${archive_path}"
     chmod +x "${CONDUIT_BIN}"
 
     "${CONDUIT_BIN}" --version
