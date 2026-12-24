@@ -44,6 +44,14 @@ var (
 	warnings *config.Messages
 	errors   *config.Messages
 
+	// sharedWarningOwners records, per warning key, the owners currently reporting a warning added
+	// with AddSharedGlobalWarning and the message each of them reported, so that the warning shows a
+	// message from an owner still reporting it, and is only removed once none of them does. Init and
+	// Clear replace it under globalsLock; otherwise it is read and written under globalsLock's read
+	// lock and sharedWarningsLock, so that updating it never waits for a status being built.
+	sharedWarningOwners map[string]map[any]string
+	sharedWarningsLock  sync.Mutex
+
 	// currentTransport is the current transport used by logs-agent, i.e TCP or HTTP
 	currentTransport Transport
 )
@@ -142,6 +150,7 @@ func Init(isRunning *atomic.Uint32, endpoints *config.Endpoints, sources *source
 
 	warnings = config.NewMessages()
 	errors = config.NewMessages()
+	sharedWarningOwners = make(map[string]map[any]string)
 	builder = NewBuilder(isRunning, endpoints, sources, tracker, warnings, errors, logExpVars, pipelineMonitor)
 }
 
@@ -153,6 +162,7 @@ func Clear() {
 	builder = nil
 	warnings = nil
 	errors = nil
+	sharedWarningOwners = nil
 }
 
 // Get returns the status of the logs-agent computed on the fly.
@@ -186,6 +196,61 @@ func RemoveGlobalWarning(key string) {
 
 	if warnings != nil {
 		warnings.RemoveMessage(key)
+	}
+}
+
+// AddSharedGlobalWarning displays a warning that several owners can report under the same key, such as
+// two file launchers reaching their open files limit. The warning stays displayed until every owner
+// that reported it withdrew it with RemoveSharedGlobalWarning, showing the message of an owner that
+// still reports it. owner must be comparable, e.g. a pointer.
+func AddSharedGlobalWarning(key string, owner any, warning string) {
+	globalsLock.RLock()
+	defer globalsLock.RUnlock()
+
+	if warnings == nil {
+		return
+	}
+	sharedWarningsLock.Lock()
+	defer sharedWarningsLock.Unlock()
+
+	owners, ok := sharedWarningOwners[key]
+	if !ok {
+		owners = make(map[any]string)
+		sharedWarningOwners[key] = owners
+	}
+	owners[owner] = warning
+	warnings.AddMessage(key, warning)
+}
+
+// RemoveSharedGlobalWarning withdraws owner's report of the warning under key: the warning then shows
+// the message of another owner that still reports it, or is removed once no owner does. It does
+// nothing for an owner that did not report it.
+func RemoveSharedGlobalWarning(key string, owner any) {
+	globalsLock.RLock()
+	defer globalsLock.RUnlock()
+
+	if warnings == nil {
+		return
+	}
+	sharedWarningsLock.Lock()
+	defer sharedWarningsLock.Unlock()
+
+	owners, ok := sharedWarningOwners[key]
+	if !ok {
+		return
+	}
+	if _, reported := owners[owner]; !reported {
+		return
+	}
+	delete(owners, owner)
+	if len(owners) == 0 {
+		delete(sharedWarningOwners, key)
+		warnings.RemoveMessage(key)
+		return
+	}
+	for _, warning := range owners {
+		warnings.AddMessage(key, warning)
+		break
 	}
 }
 

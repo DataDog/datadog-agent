@@ -607,6 +607,242 @@ func TestFilesToTailReportsWildcardMatchingNothing(t *testing.T) {
 	}
 }
 
+// TestFilesToTailClearsOpenFilesLimitWarningWhenNoFileMatches reproduces the status page keeping the open
+// files limit warning after every matching file is gone: a scan reaches the limit, then a scan in which
+// no source yields a file has to clear the warning while still reporting the source error, and a later
+// scan under the limit keeps it cleared.
+func TestFilesToTailClearsOpenFilesLimitWarningWhenNoFileMatches(t *testing.T) {
+	const filesLimit = 2
+	limitWarning := []string{fmt.Sprintf(fileLimitWarning, filesLimit)}
+
+	modes := []struct {
+		name              string
+		wildcardSelection WildcardSelectionStrategy
+	}{
+		{"by_name", WildcardUseFileName},
+		{"by_modification_time", WildcardUseFileModTime},
+	}
+	layouts := []struct {
+		name string
+		// paths returns the source paths and the files that make them match filesLimit files.
+		paths func(fs tempFs) (sourcePaths []string, files []string)
+	}{
+		{"one wildcard source", func(fs tempFs) ([]string, []string) {
+			return []string{fs.path("*/*.log")}, []string{fs.path("a/1.log"), fs.path("a/2.log")}
+		}},
+		{"two wildcard sources", func(fs tempFs) ([]string, []string) {
+			return []string{fs.path("a/*.log"), fs.path("b/*.log")}, []string{fs.path("a/1.log"), fs.path("b/1.log")}
+		}},
+		{"two file sources", func(fs tempFs) ([]string, []string) {
+			return []string{fs.path("a/1.log"), fs.path("b/1.log")}, []string{fs.path("a/1.log"), fs.path("b/1.log")}
+		}},
+	}
+
+	for _, mode := range modes {
+		for _, layout := range layouts {
+			t.Run(mode.name+"/"+layout.name, func(t *testing.T) {
+				fs := newTempFs(t)
+				fs.mkDir("a")
+				fs.mkDir("b")
+				sourcePaths, files := layout.paths(fs)
+
+				logSources := make([]*sources.LogSource, 0, len(sourcePaths))
+				for _, path := range sourcePaths {
+					logSources = append(logSources, sources.NewLogSource("", &config.LogsConfig{Type: config.FileType, Path: path}))
+				}
+				status.InitStatus(configmock.New(t), testutils.CreateSources(logSources))
+				t.Cleanup(status.Clear)
+				fileProvider := NewFileProvider(filesLimit, mode.wildcardSelection)
+				scan := func() []*tailer.File {
+					return fileProvider.FilesToTail(t.Context(), true, logSources, auditor.NewMockAuditor())
+				}
+
+				for _, file := range files {
+					require.NoError(t, os.WriteFile(file, nil, 0o644))
+				}
+				assert.Len(t, scan(), filesLimit)
+				assert.Equal(t, limitWarning, status.Get(false).Warnings, "the limit is reached")
+
+				for _, file := range files {
+					require.NoError(t, os.Remove(file))
+				}
+				assert.Empty(t, scan())
+				assert.Empty(t, status.Get(false).Warnings, "no file matches any more, so the limit is no longer reached")
+				for _, source := range logSources {
+					assert.True(t, source.Status().IsError(), "the missing files are still reported on the source")
+				}
+
+				require.NoError(t, os.WriteFile(files[0], nil, 0o644))
+				assert.Len(t, scan(), 1)
+				assert.Empty(t, status.Get(false).Warnings)
+			})
+		}
+	}
+
+	// A source that fails after another one filled every slot must not clear the warning.
+	for _, mode := range modes {
+		t.Run(mode.name+"/limit reached before a failing source", func(t *testing.T) {
+			fs := newTempFs(t)
+			fs.mkDir("a")
+			fs.createFile("a/1.log")
+			fs.createFile("a/2.log")
+			logSources := []*sources.LogSource{
+				sources.NewLogSource("", &config.LogsConfig{Type: config.FileType, Path: fs.path("a/*.log")}),
+				sources.NewLogSource("", &config.LogsConfig{Type: config.FileType, Path: fs.path("missing/*.log")}),
+			}
+			status.InitStatus(configmock.New(t), testutils.CreateSources(logSources))
+			t.Cleanup(status.Clear)
+			fileProvider := NewFileProvider(filesLimit, mode.wildcardSelection)
+
+			files := fileProvider.FilesToTail(t.Context(), true, logSources, auditor.NewMockAuditor())
+
+			assert.Len(t, files, filesLimit)
+			assert.Equal(t, limitWarning, status.Get(false).Warnings)
+			assert.True(t, logSources[1].Status().IsError())
+		})
+	}
+}
+
+// TestFilesToTailSharesOpenFilesLimitWarningBetweenProviders checks the warning when several providers
+// run in one process (anomaly detection runs a file launcher next to the logs agent one): the warning
+// is global, so it stays while any provider is at its limit and clears once none is.
+func TestFilesToTailSharesOpenFilesLimitWarningBetweenProviders(t *testing.T) {
+	const filesLimit = 2
+	limitWarning := []string{fmt.Sprintf(fileLimitWarning, filesLimit)}
+	modes := []struct {
+		name              string
+		wildcardSelection WildcardSelectionStrategy
+	}{
+		{"by_name", WildcardUseFileName},
+		{"by_modification_time", WildcardUseFileModTime},
+	}
+	for _, mode := range modes {
+		t.Run(mode.name, func(t *testing.T) {
+			fs := newTempFs(t)
+			fs.mkDir("a")
+			fs.mkDir("b")
+			files := []string{fs.path("a/1.log"), fs.path("a/2.log"), fs.path("b/1.log"), fs.path("b/2.log")}
+			for _, file := range files {
+				require.NoError(t, os.WriteFile(file, nil, 0o644))
+			}
+			sourcesA := []*sources.LogSource{sources.NewLogSource("", &config.LogsConfig{Type: config.FileType, Path: fs.path("a/*.log")})}
+			sourcesB := []*sources.LogSource{sources.NewLogSource("", &config.LogsConfig{Type: config.FileType, Path: fs.path("b/*.log")})}
+			status.InitStatus(configmock.New(t), testutils.CreateSources(append(sourcesA, sourcesB...)))
+			t.Cleanup(status.Clear)
+			providerA := NewFileProvider(filesLimit, mode.wildcardSelection)
+			providerB := NewFileProvider(filesLimit, mode.wildcardSelection)
+			idle := NewFileProvider(filesLimit, mode.wildcardSelection)
+			scan := func(p *FileProvider, s []*sources.LogSource) {
+				p.FilesToTail(t.Context(), true, s, auditor.NewMockAuditor())
+			}
+
+			scan(providerA, sourcesA)
+			scan(providerB, sourcesB)
+			scan(idle, nil)
+			assert.Equal(t, limitWarning, status.Get(false).Warnings, "a provider that never reached the limit leaves the warning alone")
+
+			require.NoError(t, os.Remove(files[0]))
+			require.NoError(t, os.Remove(files[1]))
+			scan(providerA, sourcesA)
+			assert.Equal(t, limitWarning, status.Get(false).Warnings, "provider B is still at its limit")
+
+			require.NoError(t, os.Remove(files[2]))
+			scan(providerB, sourcesB)
+			assert.Empty(t, status.Get(false).Warnings, "no provider is at its limit any more")
+
+			require.NoError(t, os.WriteFile(files[0], nil, 0o644))
+			require.NoError(t, os.WriteFile(files[1], nil, 0o644))
+			scan(providerA, sourcesA)
+			assert.Equal(t, limitWarning, status.Get(false).Warnings, "provider A reaches its limit again")
+		})
+	}
+}
+
+// TestFilesToTailIgnoresIncompleteScansForOpenFilesLimitWarning checks that a cancelled scan, and a scan
+// that ends after its launcher stopped, leave the warning alone: the launcher does not wait for an
+// in-flight scan when it stops, and a report from a stopped provider would never be withdrawn.
+func TestFilesToTailIgnoresIncompleteScansForOpenFilesLimitWarning(t *testing.T) {
+	const filesLimit = 2
+	limitWarning := []string{fmt.Sprintf(fileLimitWarning, filesLimit)}
+	modes := []struct {
+		name              string
+		wildcardSelection WildcardSelectionStrategy
+	}{
+		{"by_name", WildcardUseFileName},
+		{"by_modification_time", WildcardUseFileModTime},
+	}
+	for _, mode := range modes {
+		t.Run(mode.name, func(t *testing.T) {
+			fs := newTempFs(t)
+			fs.mkDir("a")
+			fs.createFile("a/1.log")
+			fs.createFile("a/2.log")
+			logSources := []*sources.LogSource{sources.NewLogSource("", &config.LogsConfig{Type: config.FileType, Path: fs.path("a/*.log")})}
+			status.InitStatus(configmock.New(t), testutils.CreateSources(logSources))
+			t.Cleanup(status.Clear)
+			fileProvider := NewFileProvider(filesLimit, mode.wildcardSelection)
+
+			fileProvider.FilesToTail(t.Context(), true, logSources, auditor.NewMockAuditor())
+			require.Equal(t, limitWarning, status.Get(false).Warnings)
+
+			// With no source left to check the context against, the scan runs to its end.
+			cancelled, cancel := context.WithCancel(t.Context())
+			cancel()
+			fileProvider.FilesToTail(cancelled, true, nil, auditor.NewMockAuditor())
+			assert.Equal(t, limitWarning, status.Get(false).Warnings, "a cancelled scan does not withdraw the warning")
+
+			fileProvider.Stop()
+			assert.Empty(t, status.Get(false).Warnings, "Stop withdraws the warning")
+
+			// A scan still in flight when its launcher stopped.
+			assert.Len(t, fileProvider.FilesToTail(t.Context(), true, logSources, auditor.NewMockAuditor()), filesLimit)
+			assert.Empty(t, status.Get(false).Warnings, "a stopped provider does not report the warning again")
+		})
+	}
+}
+
+// TestFilesToTailOpenFilesLimitWarningWithZeroLimit checks that a limit of zero, which the configuration
+// allows, or a negative one, which it does not reject unless the schema is enforced, only reports the
+// warning when it leaves out a matching file: every scan selects no file, so "selected files >= limit"
+// alone would report it on empty scans too.
+func TestFilesToTailOpenFilesLimitWarningWithZeroLimit(t *testing.T) {
+	modes := []struct {
+		name              string
+		wildcardSelection WildcardSelectionStrategy
+	}{
+		{"by_name", WildcardUseFileName},
+		{"by_modification_time", WildcardUseFileModTime},
+	}
+	for _, filesLimit := range []int{0, -1} {
+		for _, mode := range modes {
+			t.Run(fmt.Sprintf("limit %d/%s", filesLimit, mode.name), func(t *testing.T) {
+				fs := newTempFs(t)
+				fs.mkDir("a")
+				logSources := []*sources.LogSource{sources.NewLogSource("", &config.LogsConfig{Type: config.FileType, Path: fs.path("a/*.log")})}
+				status.InitStatus(configmock.New(t), testutils.CreateSources(logSources))
+				t.Cleanup(status.Clear)
+				fileProvider := NewFileProvider(filesLimit, mode.wildcardSelection)
+				scan := func(s []*sources.LogSource) []*tailer.File {
+					return fileProvider.FilesToTail(t.Context(), true, s, auditor.NewMockAuditor())
+				}
+
+				assert.Empty(t, scan(nil))
+				assert.Empty(t, status.Get(false).Warnings, "no source")
+				assert.Empty(t, scan(logSources))
+				assert.Empty(t, status.Get(false).Warnings, "no matching file")
+
+				fs.createFile("a/1.log")
+				assert.Empty(t, scan(logSources))
+				assert.Equal(t, []string{fmt.Sprintf(fileLimitWarning, filesLimit)}, status.Get(false).Warnings, "the limit leaves out a matching file")
+
+				require.NoError(t, os.Remove(fs.path("a/1.log")))
+				assert.Empty(t, scan(logSources))
+				assert.Empty(t, status.Get(false).Warnings, "no matching file any more")
+			})
+		}
+	}
+}
+
 func BenchmarkApplyOrdering(b *testing.B) {
 	b.Run("Mtime", func(b *testing.B) {
 		fs := newTempFs(b)
