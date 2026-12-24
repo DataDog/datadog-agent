@@ -20,11 +20,6 @@ var defaultRequestedMetrics = []profiledefinition.MetricsConfig{
 	{Symbol: profiledefinition.SymbolConfig{OID: "1.3.6.1.2.1.1.2", Name: "sysObjectID"}},
 }
 
-var autoUptimeMetrics = []profiledefinition.MetricsConfig{
-	{Symbol: profiledefinition.SymbolConfig{OID: checkconfig.SysUpTimeOID, Name: checkconfig.UptimeMetricName}},
-	{Symbol: profiledefinition.SymbolConfig{OID: checkconfig.SnmpEngineTimeOID, Name: "snmpEngineTime"}},
-}
-
 // BuildProfileForSysObjectID loads built-in and on-disk SNMP profiles and returns the profile
 // definition that matches the given sysObjectID, or an empty profile and an error if none match.
 // Remote-config profiles are not loaded (used by snmp walk --analyze and other CLI helpers).
@@ -41,11 +36,7 @@ func BuildProfileForSysObjectID(sysObjectID string) (profiledefinition.ProfileDe
 		CollectTopology:     false,
 		CollectVPN:          false,
 	}
-	prof, err := cfg.BuildProfile(sysObjectID)
-	if !checkconfig.HasExplicitUptimeMetric(prof.Metrics) {
-		prof.Metrics = append(prof.Metrics, autoUptimeMetrics...)
-	}
-	return prof, err
+	return cfg.BuildProfile(sysObjectID)
 }
 
 // GetProfileDefinition returns the profile definition for the given profile name (e.g. "_base", "dell").

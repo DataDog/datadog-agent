@@ -75,6 +75,14 @@ func (c *CheckConfig) BuildProfile(sysObjectID string) (profiledefinition.Profil
 	profile.Metadata = updateMetadataDefinitionWithDefaults(profile.Metadata, c.CollectTopology, c.CollectVPN)
 	profile.Metrics = updateMetricsDefinitionWithDefaults(profile.Metrics, c.CollectVPN)
 	profile.Metrics = deduplicateExplicitUptimeMetrics(profile.Metrics)
+	if !HasExplicitUptimeMetric(profile.Metrics) {
+		profile.Metrics = append(profile.Metrics, profiledefinition.MetricsConfig{
+			Symbol: profiledefinition.SymbolConfig{
+				OID:  SysUpTimeOID,
+				Name: UptimeMetricName,
+			},
+		})
+	}
 
 	return profile, profileErr
 }

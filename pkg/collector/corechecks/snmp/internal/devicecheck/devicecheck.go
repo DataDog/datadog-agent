@@ -14,7 +14,6 @@ import (
 	"hash/fnv"
 	"reflect"
 	"runtime"
-	"slices"
 	"strings"
 	"time"
 
@@ -98,19 +97,8 @@ func (pc *profileCache) Update(sysObjectID string, now time.Time, config *checkc
 		pc.profile = &profile
 		pc.err = err
 		pc.scalarOIDs, pc.columnOIDs = pc.profile.SplitOIDs(config.CollectDeviceMetadata)
-		if !checkconfig.HasExplicitUptimeMetric(pc.profile.Metrics) {
-			pc.scalarOIDs = mergeSortedOIDs(pc.scalarOIDs, checkconfig.UptimeCandidateOIDs)
-		}
 	}
 	return pc.GetProfile(), pc.err
-}
-
-func mergeSortedOIDs(existing []string, extra []string) []string {
-	merged := make([]string, 0, len(existing)+len(extra))
-	merged = append(merged, existing...)
-	merged = append(merged, extra...)
-	slices.Sort(merged)
-	return slices.Compact(merged)
 }
 
 func (pc *profileCache) IsOutdated(sysObjectID string, profileName string, now time.Time, lastUpdate time.Time) bool {
@@ -152,22 +140,6 @@ func (pc *profileCache) RemoveMissingOIDs(values *valuestore.ResultValueStore) {
 	pc.columnOIDs = columnOIDs
 }
 
-// RemoveMissingUptimeCandidateOIDs prunes confirmed-missing auto-probed uptime candidate OIDs
-// after a successful scalar fetch, even when profile auto-detection failed.
-func (pc *profileCache) RemoveMissingUptimeCandidateOIDs(values *valuestore.ResultValueStore) {
-	if values == nil || checkconfig.HasExplicitUptimeMetric(pc.GetProfile().Metrics) {
-		return
-	}
-	var scalarOIDs []string
-	for _, oid := range pc.scalarOIDs {
-		if slices.Contains(checkconfig.UptimeCandidateOIDs, oid) && !values.ContainsScalarValue(oid) {
-			continue
-		}
-		scalarOIDs = append(scalarOIDs, oid)
-	}
-	pc.scalarOIDs = scalarOIDs
-}
-
 // DeviceCheck hold info necessary to collect info for a single device
 type DeviceCheck struct {
 	config                  *checkconfig.CheckConfig
@@ -179,7 +151,7 @@ type DeviceCheck struct {
 	savedDynamicTags        []string
 	diagnoses               *diagnoses.Diagnoses
 	interfaceBandwidthState report.InterfaceBandwidthState
-	uptimeState             *report.UptimeState
+	metricSelectionState    *report.MetricSelectionState
 	tagsCacheKey            string
 	legacyTagsCacheKey      string
 	metadataCacheKey        string
@@ -242,7 +214,7 @@ func NewDeviceCheck(config *checkconfig.CheckConfig, connMgr ConnectionManager, 
 		sessionCloseErrorCount:  atomic.NewUint64(0),
 		diagnoses:               diagnoses.NewDeviceDiagnoses(config.DeviceID),
 		interfaceBandwidthState: report.MakeInterfaceBandwidthState(),
-		uptimeState:             report.NewUptimeState(),
+		metricSelectionState:    report.NewMetricSelectionState(),
 		tagsCacheKey:            deviceCacheKey(tagsCacheKeyPrefix, config.Namespace, configHash),
 		legacyTagsCacheKey:      fmt.Sprintf("%s:%s", tagsCacheKeyPrefix, configHash),
 		metadataCacheKey:        deviceCacheKey(metadataCacheKeyPrefix, config.Namespace, configHash),
@@ -264,7 +236,7 @@ func NewDeviceCheck(config *checkconfig.CheckConfig, connMgr ConnectionManager, 
 // SetSender sets the current sender
 func (d *DeviceCheck) SetSender(sender *report.MetricSender) {
 	if sender != nil {
-		sender.SetUptimeState(d.uptimeState)
+		sender.SetMetricSelectionState(d.metricSelectionState)
 	}
 	d.sender = sender
 }
@@ -455,7 +427,9 @@ func (d *DeviceCheck) Run(collectionTime time.Time) error {
 	// updated for more than bandwidthStateTTLChecks intervals are cleaned up to avoid
 	// producing misleading rates after prolonged outages.
 	bandwidthStateTTL := bandwidthStateTTLChecks * d.config.MinCollectionInterval
-	d.interfaceBandwidthState.RemoveExpiredBandwidthUsageRates(startTime.Add(-bandwidthStateTTL).UnixNano())
+	expireBefore := startTime.Add(-bandwidthStateTTL)
+	d.interfaceBandwidthState.RemoveExpiredBandwidthUsageRates(expireBefore.UnixNano())
+	d.metricSelectionState.RemoveExpiredRowStates(expireBefore)
 
 	return checkErr
 }
@@ -508,7 +482,6 @@ func (d *DeviceCheck) getValuesAndTags(sess session.Session, deviceReachable boo
 	if err != nil {
 		checkErrors = append(checkErrors, fmt.Sprintf("failed to fetch values: %s", err))
 	} else {
-		d.profileCache.RemoveMissingUptimeCandidateOIDs(valuesStore)
 		tags = append(tags, d.sender.GetCheckInstanceMetricTags(profile.MetricTags, valuesStore)...)
 	}
 

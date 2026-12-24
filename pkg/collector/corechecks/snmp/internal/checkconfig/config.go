@@ -84,12 +84,6 @@ const UptimeMetricName = "sysUpTimeInstance"
 // SysUpTimeOID is the SNMPv2-MIB sysUpTime scalar OID (TimeTicks in centiseconds; wraps at ~497.1 days).
 const SysUpTimeOID = "1.3.6.1.2.1.1.3.0"
 
-// SnmpEngineTimeOID is the SNMP-FRAMEWORK-MIB snmpEngineTime scalar OID (seconds; lasts ~68 years).
-const SnmpEngineTimeOID = "1.3.6.1.6.3.10.2.1.3.0"
-
-// UptimeCandidateOIDs lists the standard scalar OIDs probed automatically for uptime selection.
-var UptimeCandidateOIDs = []string{SysUpTimeOID, SnmpEngineTimeOID}
-
 // HasExplicitUptimeMetric reports whether metrics contains an explicit scalar sysUpTimeInstance definition.
 func HasExplicitUptimeMetric(metrics []profiledefinition.MetricsConfig) bool {
 	for _, metric := range metrics {
