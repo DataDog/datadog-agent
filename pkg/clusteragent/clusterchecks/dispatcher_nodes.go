@@ -83,13 +83,17 @@ func (d *dispatcher) processNodeStatus(nodeName, clientIP string, status types.N
 
 // getNodeToScheduleCheck returns the node where a new check should be scheduled, and whether any node is registered.
 //
-// It picks by number of checks because that count is updated on every placement.
-// Runner stats are only refreshed on rebalance: picking by utilization would
-// send every check added in between to the same node.
+// With advanced dispatching, it's the least utilized runner. Until a rebalance
+// has measured the checks of the runner group, it's the one with fewer checks.
 //
 // The store must be read-locked.
 func (d *dispatcher) getNodeToScheduleCheck(checkName string) (node string, anyNode bool) {
-	return d.getNodeWithLessChecks(checkName), len(d.store.nodes) > 0
+	if _, measured := d.store.medianCost[d.checkGroup[checkName]]; measured && d.advancedDispatching.Load() {
+		node = d.getLeastUtilizedNode(checkName)
+	} else {
+		node = d.getNodeWithLessChecks(checkName)
+	}
+	return node, len(d.store.nodes) > 0
 }
 
 // updateGroup records the worker's runner group. The store must be locked.
@@ -138,6 +142,48 @@ func (d *dispatcher) getNodeWithLessChecks(checkName string) string {
 		if selectedNode == "" || len(store.digestToConfig) < minNumChecks {
 			selectedNode = name
 			minNumChecks = len(store.digestToConfig)
+		}
+	}
+
+	return selectedNode
+}
+
+// getLeastUtilizedNode must be called with the store read-locked.
+//
+// Runner stats are only refreshed on rebalance. Configs placed since then count
+// for the median cost of their group, so they don't all go to the same runner.
+func (d *dispatcher) getLeastUtilizedNode(checkName string) string {
+	group := d.checkGroup[checkName]
+	nodes := d.groupNodes(group)
+
+	// Runners that joined since the last rebalance haven't reported their
+	// workers yet: assume the same as the rest of the group.
+	defaultWorkers := 0
+	for _, name := range nodes {
+		defaultWorkers = max(defaultWorkers, d.store.nodes[name].workers)
+	}
+	defaultWorkers = cmp.Or(defaultWorkers, constants.DefaultNumWorkers)
+
+	var selectedNode string
+	var minUtilization float64
+	minNumChecks := 0
+
+	for _, name := range nodes {
+		node := d.store.nodes[name]
+		workersUsed := 0.0
+		for digest := range node.digestToConfig {
+			cost, measured := d.store.configCost[digest]
+			if !measured {
+				cost = d.store.medianCost[group]
+			}
+			workersUsed += cost
+		}
+		utilization := workersUsed / float64(cmp.Or(node.workers, defaultWorkers))
+		numChecks := len(node.digestToConfig)
+
+		if selectedNode == "" || utilization < minUtilization ||
+			(utilization == minUtilization && numChecks < minNumChecks) {
+			selectedNode, minUtilization, minNumChecks = name, utilization, numChecks
 		}
 	}
 

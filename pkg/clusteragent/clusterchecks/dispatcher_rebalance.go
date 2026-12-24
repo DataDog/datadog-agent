@@ -169,6 +169,7 @@ func (d *dispatcher) rebalanceUsingUtilization(force bool) []types.RebalanceResp
 	}()
 
 	currentConfigsDistribution := d.currentDistribution()
+	d.updateConfigCosts(currentConfigsDistribution)
 
 	// Partition configs into cohorts by runner group (the group claiming the
 	// check, "" for general workers), and rebalance each cohort within its
@@ -305,6 +306,32 @@ func (d *dispatcher) currentDistribution() configsDistribution {
 	}
 
 	return distribution
+}
+
+// updateConfigCosts saves the measured cost of each config, used to place new
+// configs until the next rebalance.
+func (d *dispatcher) updateConfigCosts(distribution configsDistribution) {
+	configCost := make(map[string]float64, len(distribution.configs))
+	groupCosts := make(map[string][]float64)
+	for digest, config := range distribution.configs {
+		if config.WorkersNeeded == 0 { // no execution time yet
+			continue
+		}
+		configCost[digest] = config.WorkersNeeded
+		group := d.checkGroup[config.CheckName]
+		groupCosts[group] = append(groupCosts[group], config.WorkersNeeded)
+	}
+
+	medianCost := make(map[string]float64, len(groupCosts))
+	for group, costs := range groupCosts {
+		slices.Sort(costs)
+		medianCost[group] = (costs[(len(costs)-1)/2] + costs[len(costs)/2]) / 2
+	}
+
+	d.store.Lock()
+	defer d.store.Unlock()
+	d.store.configCost = configCost
+	d.store.medianCost = medianCost
 }
 
 func (d *dispatcher) applyDistribution(proposedDistribution configsDistribution, currentDistribution configsDistribution) []types.RebalanceResponse {

@@ -239,6 +239,109 @@ func TestAdvancedDispatchingFillsLateRunnerFirst(t *testing.T) {
 	requireNotLocked(t, d.store)
 }
 
+// newMeasuredDispatcher returns a dispatcher whose last rebalance measured the
+// given costs (average execution times in ms) on each runner, without moving
+// anything.
+func newMeasuredDispatcher(t *testing.T, groups string, runners map[string]string, costs map[string][]int, checkNames map[string]string) *dispatcher {
+	t.Helper()
+	d := newAdvancedDispatcher(t, groups)
+	d.rebalanceMinPercImprovement = 100
+	client := &rebalanceTestClcRunnerClient{testStats: map[string]types.CLCRunnersStats{}}
+	d.clcRunnersClient = client
+	for name, group := range runners {
+		registerWorker(t, d, name, "ip-"+name, types.NodeTypeCLCRunner, group)
+		stats := types.CLCRunnersStats{}
+		for i, ms := range costs[name] {
+			config := generateIntegration(checkNames[group])
+			config.Instances = []integration.Data{integration.Data(fmt.Sprintf("id: %s-%d", name, i))}
+			d.addConfig(config, name)
+			id := checkid.BuildID(config.Name, config.FastDigest(), config.Instances[0], config.InitConfig)
+			stats[string(id)] = types.CLCRunnerStats{AverageExecutionTime: ms}
+		}
+		client.testStats["ip-"+name] = stats
+	}
+	require.Empty(t, d.rebalanceUsingUtilization(false))
+	return d
+}
+
+func TestAdvancedDispatchingUsesMeasuredUtilization(t *testing.T) {
+	light := func(n int) []int { return slices.Repeat([]int{150}, n) }
+
+	tests := []struct {
+		name  string
+		costs map[string][]int
+		add   int
+		want  map[string]int
+	}{
+		{
+			"runner with a lone heavy check gets nothing",
+			map[string][]int{"runner-1": light(8), "runner-2": light(7), "runner-3": {12000}}, 7,
+			map[string]int{"runner-1": 11, "runner-2": 11, "runner-3": 1},
+		},
+		{
+			"batch spreads by estimated cost",
+			map[string][]int{"runner-1": light(2), "runner-2": light(2), "runner-3": light(2)}, 9,
+			map[string]int{"runner-1": 5, "runner-2": 5, "runner-3": 5},
+		},
+		{
+			"empty runner fills first",
+			map[string][]int{"runner-1": light(4), "runner-2": light(4), "runner-3": nil}, 4,
+			map[string]int{"runner-1": 4, "runner-2": 4, "runner-3": 4},
+		},
+		{
+			"checks that haven't run count as the median",
+			map[string][]int{"runner-1": light(2), "runner-2": light(2), "runner-3": {0, 0, 0}}, 2,
+			map[string]int{"runner-1": 3, "runner-2": 3, "runner-3": 3},
+		},
+		{
+			"equal utilization goes to fewer checks",
+			map[string][]int{"runner-1": {300}, "runner-2": light(2), "runner-3": light(3)}, 1,
+			map[string]int{"runner-1": 2, "runner-2": 2, "runner-3": 3},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := newMeasuredDispatcher(t, "", map[string]string{"runner-1": "", "runner-2": "", "runner-3": ""}, tt.costs, map[string]string{"": "http_check"})
+			addConfigs(d, "tcp_check", tt.add)
+			assert.Equal(t, tt.want, checkCounts(d))
+			requireNotLocked(t, d.store)
+		})
+	}
+
+	t.Run("runner that joined since the rebalance", func(t *testing.T) {
+		d := newMeasuredDispatcher(t, "", map[string]string{"runner-1": "", "runner-2": ""},
+			map[string][]int{"runner-1": light(4), "runner-2": light(4)}, map[string]string{"": "http_check"})
+		// More workers than the default: the late runner is assumed to have as many.
+		d.store.Lock()
+		d.store.nodes["runner-1"].workers = 12
+		d.store.nodes["runner-2"].workers = 12
+		d.store.Unlock()
+		registerWorker(t, d, "late", "10.0.0.9", types.NodeTypeCLCRunner, "")
+		addConfigs(d, "tcp_check", 7)
+
+		counts := checkCounts(d)
+		assertEvenCounts(t, 15, counts["runner-1"], counts["runner-2"], counts["late"])
+	})
+
+	t.Run("runner groups are measured separately", func(t *testing.T) {
+		d := newMeasuredDispatcher(t, kubeGroups,
+			map[string]string{"kube-1": "kube", "kube-2": "kube", "runner-1": "", "runner-2": ""},
+			map[string][]int{"kube-1": light(3), "kube-2": {6000}},
+			map[string]string{"kube": "orchestrator", "": "http_check"})
+		addConfigs(d, "kubernetes_state_core", 2)
+		addConfigs(d, "http_check", 4)
+		assert.Equal(t, map[string]int{"kube-1": 5, "kube-2": 1, "runner-1": 2, "runner-2": 2}, checkCounts(d))
+	})
+
+	t.Run("without advanced dispatching, by number of checks", func(t *testing.T) {
+		d := newMeasuredDispatcher(t, "", map[string]string{"runner-1": "", "runner-2": ""},
+			map[string][]int{"runner-1": light(3), "runner-2": {6000}}, map[string]string{"": "http_check"})
+		d.advancedDispatching.Store(false)
+		addConfigs(d, "tcp_check", 2)
+		assert.Equal(t, map[string]int{"runner-1": 3, "runner-2": 3}, checkCounts(d))
+	})
+}
+
 func TestAddWithNoGroupWorkerDangles(t *testing.T) {
 	d := newGroupDispatcher(t, kubeGroups)
 	registerWorker(t, d, "agent-1", "10.0.0.1", types.NodeTypeNodeAgent, "")

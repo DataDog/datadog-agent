@@ -30,6 +30,8 @@ type clusterStore struct {
 	danglingConfigs  map[string]*danglingConfigWrapper        // Configs we could not dispatch to any node
 	endpointsConfigs map[string]map[string]integration.Config // Endpoints configs to be consumed by node agents
 	idToDigest       map[checkid.ID]string                    // link check IDs to check configs
+	configCost       map[string]float64                       // Workers needed by each config, measured at the last rebalance
+	medianCost       map[string]float64                       // Median configCost of each runner group that has any
 }
 
 func newClusterStore() *clusterStore {
@@ -52,6 +54,8 @@ func (s *clusterStore) reset() {
 	s.clearDangling()
 	s.endpointsConfigs = make(map[string]map[string]integration.Config)
 	s.idToDigest = make(map[checkid.ID]string)
+	s.configCost = nil
+	s.medianCost = nil
 }
 
 // getNodeStore retrieves the store struct for a given node name, if it exists
