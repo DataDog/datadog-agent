@@ -163,12 +163,6 @@ type tagInternEntry struct {
 	count int
 }
 
-// pointBucket contains the timestamp and folded value for one one-second bucket.
-type pointBucket struct {
-	timestamp int64
-	value     float64
-}
-
 // cumulativeCounterState belongs to a storage series, so eviction also drops
 // the previous reading. Analysis resets retain it alongside the stored increments.
 type cumulativeCounterState struct {
@@ -256,7 +250,7 @@ type seriesStats struct {
 	// Add, including implicit zeros and same-bucket merges into an existing point.
 	writeGeneration int64
 
-	buckets         []pointBucket
+	buckets         []observer.Point
 	lastBucketSum   float64
 	lastBucketCount uint32
 	counter         *cumulativeCounterState
@@ -273,16 +267,6 @@ func (s *seriesStats) pointCount() int {
 	return len(s.buckets)
 }
 
-// Aggregate is an alias to the definition in the observer component for internal use.
-type Aggregate = observer.Aggregate
-
-// Re-export aggregate constants for internal use.
-const (
-	AggregateAverage = observer.AggregateAverage
-	AggregateSum     = observer.AggregateSum
-	AggregateCount   = observer.AggregateCount
-)
-
 // toSeries converts internal stats to the simplified Series for analyses.
 func (s *seriesStats) toSeries() observer.Series {
 	n := s.pointCount()
@@ -297,9 +281,9 @@ func (s *seriesStats) toSeries() observer.Series {
 }
 
 // searchAfter returns the index of the first bucket timestamp > value using binary search.
-func searchAfter(buckets []pointBucket, value int64) int {
+func searchAfter(buckets []observer.Point, value int64) int {
 	return sort.Search(len(buckets), func(i int) bool {
-		return buckets[i].timestamp > value
+		return buckets[i].Timestamp > value
 	})
 }
 
@@ -459,26 +443,26 @@ func (s *timeSeriesStorage) addWithKeyAndHost(namespace, name, host string, valu
 		return res
 	}
 
-	if last := len(stats.buckets) - 1; last >= 0 && stats.buckets[last].timestamp == timestamp {
+	if last := len(stats.buckets) - 1; last >= 0 && stats.buckets[last].Timestamp == timestamp {
 		// Fold same-second samples into the newest open bucket.
 		if counterMetricType(stats.MetricType) {
 			if stats.lastBucketCount > 0 {
-				stats.buckets[last].value = stats.lastBucketSum + value
+				stats.buckets[last].Value = stats.lastBucketSum + value
 				stats.lastBucketSum, stats.lastBucketCount = 0, 0
 			} else {
-				stats.buckets[last].value += value
+				stats.buckets[last].Value += value
 			}
 		} else {
 			stats.lastBucketCount++
 			stats.lastBucketSum += value
-			stats.buckets[last].value = stats.lastBucketSum / float64(stats.lastBucketCount)
+			stats.buckets[last].Value = stats.lastBucketSum / float64(stats.lastBucketCount)
 		}
 		return res
 	}
 
-	stats.buckets = append(stats.buckets, pointBucket{
-		timestamp: timestamp,
-		value:     value,
+	stats.buckets = append(stats.buckets, observer.Point{
+		Timestamp: timestamp,
+		Value:     value,
 	})
 	if !counterMetricType(stats.MetricType) {
 		stats.lastBucketSum = value
@@ -493,7 +477,7 @@ func (s *timeSeriesStorage) addWithKeyAndHost(namespace, name, host string, valu
 	}
 	if retentionSecs > 0 {
 		// Trim points outside the retention window.
-		latestTS := stats.buckets[len(stats.buckets)-1].timestamp
+		latestTS := stats.buckets[len(stats.buckets)-1].Timestamp
 		if trim := searchAfter(stats.buckets, latestTS-retentionSecs-1); trim > 0 {
 			stats.buckets = trimFront(stats.buckets, trim)
 		}
@@ -535,7 +519,7 @@ func (s *timeSeriesStorage) Namespaces() []string {
 }
 
 // AllSeries returns all series in a namespace.
-func (s *timeSeriesStorage) AllSeries(namespace string, _ Aggregate) []observer.Series {
+func (s *timeSeriesStorage) AllSeries(namespace string) []observer.Series {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -842,7 +826,7 @@ func (s *timeSeriesStorage) ListSeriesMetadata(namespace string) []seriesMeta {
 }
 
 // GetSeriesByNumericID looks up a series by its compact numeric ID.
-func (s *timeSeriesStorage) GetSeriesByNumericID(ref observer.SeriesRef, _ Aggregate) *observer.Series {
+func (s *timeSeriesStorage) GetSeriesByNumericID(ref observer.SeriesRef) *observer.Series {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -958,7 +942,7 @@ func (s *timeSeriesStorage) DataTimestamps() []int64 {
 			}
 		} else {
 			for _, bucket := range stats.buckets {
-				seen[bucket.timestamp] = struct{}{}
+				seen[bucket.Timestamp] = struct{}{}
 			}
 		}
 	}
@@ -1405,8 +1389,8 @@ func (s *timeSeriesStorage) TotalSeriesCount() int {
 // bucket visible at cutoff is newer than previousCutoff. Buckets beyond cutoff
 // are not yet visible to analysis and are ignored.
 func (s *timeSeriesStorage) FreshSeriesCount(excludeNamespace string, cutoff, previousCutoff int64) int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 
 	fresh := 0
 	for _, stats := range s.seriesIDStats {
@@ -1457,12 +1441,17 @@ func (s *timeSeriesStorage) WriteGeneration(ref observer.SeriesRef) int64 {
 	return 0
 }
 
-// BulkSeriesStatus returns the point count (up to endTime) and write generation
+// BulkSeriesStatusInto writes the point count (up to endTime) and write generation
 // for each ref in a single lock acquisition. This avoids the overhead of
 // 2×len(refs) individual RLock/RUnlock calls in hot detector loops.
 // Implements bulkStatusReader (metrics_detector_util.go).
-func (s *timeSeriesStorage) BulkSeriesStatus(refs []observer.SeriesRef, endTime int64) []seriesStatus {
-	result := make([]seriesStatus, len(refs))
+func (s *timeSeriesStorage) BulkSeriesStatusInto(refs []observer.SeriesRef, endTime int64, dst []seriesStatus) []seriesStatus {
+	if cap(dst) < len(refs) {
+		dst = make([]seriesStatus, len(refs))
+	} else {
+		dst = dst[:len(refs)]
+		clear(dst)
+	}
 
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -1472,12 +1461,12 @@ func (s *timeSeriesStorage) BulkSeriesStatus(refs []observer.SeriesRef, endTime 
 		if stats == nil || stats.pointCount() == 0 {
 			continue
 		}
-		result[i] = seriesStatus{
+		dst[i] = seriesStatus{
 			pointCount:      stats.pointsUpTo(endTime),
 			writeGeneration: stats.writeGeneration,
 		}
 	}
-	return result
+	return dst
 }
 
 // matchTags checks if tags contain all required key=value pairs.
@@ -1534,7 +1523,7 @@ func matchesSeriesFilter(stats *seriesStats, filter observer.SeriesFilter) bool 
 // GetSeriesRange returns points within a time range (start, end].
 // Start is exclusive, end is inclusive. Use start=0 to read from the beginning.
 // Uses binary search on the ordered buckets for O(log N) range lookup.
-func (s *timeSeriesStorage) GetSeriesRange(ref observer.SeriesRef, start, end int64, _ Aggregate) *observer.Series {
+func (s *timeSeriesStorage) GetSeriesRange(ref observer.SeriesRef, start, end int64) *observer.Series {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -1549,20 +1538,7 @@ func (s *timeSeriesStorage) GetSeriesRange(ref observer.SeriesRef, start, end in
 	hi := stats.pointsUpTo(end)
 
 	// Range is [lo, hi) in the bucket slice, corresponding to (start, end] in time.
-	resultLen := hi - lo
-	points := make([]observer.Point, resultLen)
-
-	if stats.logCounts != nil {
-		stats.snapshotLogCountPoints(lo, hi, points)
-	} else {
-		for i := range resultLen {
-			bucket := stats.buckets[lo+i]
-			points[i] = observer.Point{
-				Timestamp: bucket.timestamp,
-				Value:     bucket.value,
-			}
-		}
-	}
+	points := snapshotPoints(stats, lo, hi, nil)
 
 	return &observer.Series{
 		Namespace: stats.Namespace,
@@ -1586,13 +1562,13 @@ var pointBufPool = sync.Pool{
 // Points are copied under the read lock into a pooled buffer; the callback
 // runs outside the lock so callers cannot block writers.
 func (s *timeSeriesStorage) ForEachPoint(
-	ref observer.SeriesRef, start, end int64, agg Aggregate,
+	ref observer.SeriesRef, start, end int64,
 	fn func(*observer.Series, observer.Point),
 ) bool {
 	bufp := pointBufPool.Get().(*[]observer.Point)
 	buf := *bufp
 
-	series, buf, ok := s.snapshotRange(ref, start, end, agg, buf)
+	series, buf, ok := s.snapshotRange(ref, start, end, buf)
 	if !ok {
 		*bufp = buf
 		pointBufPool.Put(bufp)
@@ -1612,7 +1588,7 @@ func (s *timeSeriesStorage) ForEachPoint(
 // <= end. Like ForEachPoint, it snapshots points under the read lock and runs
 // the callback outside the lock. The Series pointer is valid only during fn.
 func (s *timeSeriesStorage) ForEachLastPoints(
-	ref observer.SeriesRef, end int64, n int, _ Aggregate,
+	ref observer.SeriesRef, end int64, n int,
 	fn func(*observer.Series, observer.Point),
 ) bool {
 	if n <= 0 {
@@ -1649,7 +1625,7 @@ func (s *timeSeriesStorage) ForEachLastPoints(
 // allocating any intermediate slices. It operates directly on the bucket
 // slice, using binary search to locate the range boundaries.
 // Returns 0 if the series is not found or the range is empty.
-func (s *timeSeriesStorage) SumRange(ref observer.SeriesRef, start, end int64, _ Aggregate) float64 {
+func (s *timeSeriesStorage) SumRange(ref observer.SeriesRef, start, end int64) float64 {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -1666,7 +1642,7 @@ func (s *timeSeriesStorage) SumRange(ref observer.SeriesRef, start, end int64, _
 
 	var total float64
 	for _, bucket := range stats.buckets[lo:hi] {
-		total += bucket.value
+		total += bucket.Value
 	}
 	return total
 }
@@ -1675,7 +1651,7 @@ func (s *timeSeriesStorage) SumRange(ref observer.SeriesRef, start, end int64, _
 // Returns the series metadata, the (potentially grown) buffer, and whether the
 // series was found.
 func (s *timeSeriesStorage) snapshotRange(
-	ref observer.SeriesRef, start, end int64, _ Aggregate,
+	ref observer.SeriesRef, start, end int64,
 	buf []observer.Point,
 ) (observer.Series, []observer.Point, bool) {
 	s.mu.RLock()
@@ -1701,7 +1677,7 @@ func (s *timeSeriesStorage) snapshotRange(
 // snapshotFirstPointsFrom copies the first n points in [start, end] into buf.
 // An empty result means not ready; expired means the start is no longer retained.
 func (s *timeSeriesStorage) snapshotFirstPointsFrom(
-	ref observer.SeriesRef, start, end int64, n int, _ Aggregate,
+	ref observer.SeriesRef, start, end int64, n int,
 	buf []observer.Point,
 ) (points []observer.Point, expired bool) {
 	s.mu.RLock()
@@ -1735,13 +1711,7 @@ func snapshotPoints(stats *seriesStats, lo, hi int, buf []observer.Point) []obse
 		stats.snapshotLogCountPoints(lo, hi, buf)
 		return buf
 	}
-	for i := range buf {
-		bucket := stats.buckets[lo+i]
-		buf[i] = observer.Point{
-			Timestamp: bucket.timestamp,
-			Value:     bucket.value,
-		}
-	}
+	copy(buf, stats.buckets[lo:hi])
 	return buf
 }
 

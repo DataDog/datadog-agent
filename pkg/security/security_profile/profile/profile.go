@@ -122,8 +122,14 @@ type Profile struct {
 	// SecurityContexts holds the declared SecurityContexts observed for this
 	// image, keyed by workload-template slot.
 	SecurityContexts map[securitycontext.Key]*securitycontext.SecurityContext
-	selector         cgroupModel.WorkloadSelector
-	tags             []string
+	// CapabilitiesMonitoring is true when this Agent records every capability
+	// check, including the checks against the initial user namespace. It says
+	// nothing about the history of the tree: nodes evicted, or recorded before
+	// the profile was reloaded from local storage, are left to the backend,
+	// which keeps the dumps it received over the eviction timeout.
+	CapabilitiesMonitoring bool
+	selector               cgroupModel.WorkloadSelector
+	tags                   []string
 
 	versionContexts map[string]*VersionContext
 	// shortImage is the first workload short_image learned from version-context tags.

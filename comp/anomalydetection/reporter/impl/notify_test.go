@@ -21,13 +21,13 @@ import (
 // sumRangeStorage is a minimal StorageReader that answers SumRange calls via a
 // user-supplied function and panics on all other methods (they are unused here).
 type sumRangeStorage struct {
-	fn       func(handle observerdef.SeriesRef, start, end int64, agg observerdef.Aggregate) float64
+	fn       func(ref observerdef.SeriesRef, start, end int64) float64
 	metas    map[observerdef.SeriesRef]observerdef.SeriesMeta
 	contexts map[observerdef.SeriesRef]*observerdef.MetricContext
 }
 
-func (s *sumRangeStorage) SumRange(handle observerdef.SeriesRef, start, end int64, agg observerdef.Aggregate) float64 {
-	return s.fn(handle, start, end, agg)
+func (s *sumRangeStorage) SumRange(ref observerdef.SeriesRef, start, end int64) float64 {
+	return s.fn(ref, start, end)
 }
 func (s *sumRangeStorage) ListSeries(_ observerdef.SeriesFilter) []observerdef.SeriesMeta {
 	panic("not implemented")
@@ -54,12 +54,12 @@ func TestFormatScorerContributorMessage(t *testing.T) {
 	}}
 
 	message := formatScorerContributorMessage([]observerdef.ScorerContributor{
-		{Handle: observerdef.QueryHandle{Ref: 42, Aggregate: observerdef.AggregateAverage}, Weight: 4.2, Share: 0.42},
-		{Handle: observerdef.QueryHandle{Ref: 99, Aggregate: observerdef.AggregateSum}, Weight: 3.3, Share: 0.33}, // evicted
-		{Handle: observerdef.QueryHandle{Ref: 7, Aggregate: observerdef.AggregateCount}, Weight: 2.5, Share: 0.25},
+		{Ref: 42, Weight: 4.2, Share: 0.42},
+		{Ref: 99, Weight: 3.3, Share: 0.33}, // evicted
+		{Ref: 7, Weight: 2.5, Share: 0.25},
 	}, storage)
 
-	assert.Equal(t, "Top contributions:\n1. 42% — system.cpu.user:avg{host:web-1,env:prod}\n2. 25% — nginx.requests:count{service:api}", message)
+	assert.Equal(t, "Top contributions:\n1. 42% — system.cpu.user{host:web-1,env:prod}\n2. 25% — nginx.requests{service:api}", message)
 	assert.NotContains(t, message, "4.2")
 	assert.NotContains(t, message, "weight")
 }
@@ -77,8 +77,8 @@ func TestFormatScorerContributorMessageUsesLogDerivedDisplay(t *testing.T) {
 	}
 
 	message := formatScorerContributorMessage([]observerdef.ScorerContributor{
-		{Handle: observerdef.QueryHandle{Ref: 42, Aggregate: observerdef.AggregateCount}, Share: 0.75},
-		{Handle: observerdef.QueryHandle{Ref: 43, Aggregate: observerdef.AggregateSum}, Share: 0.25},
+		{Ref: 42, Share: 0.75},
+		{Ref: 43, Share: 0.25},
 	}, storage)
 
 	assert.Contains(t, message, "1. 75% — log: ERROR: connection refused to db.prod:5432 — {host:web-1,service:api}")
@@ -96,7 +96,7 @@ func TestScorerContributorDisplayNameUsesBothCompositeTagSegments(t *testing.T) 
 
 	assert.Equal(t,
 		"log: ERROR <*> — {host:web-1,service:api,env:prod}",
-		scorerContributorDisplayName(meta, &observerdef.MetricContext{Example: "ERROR <*>"}, observerdef.AggregateCount),
+		scorerContributorDisplayName(meta, &observerdef.MetricContext{Example: "ERROR <*>"}),
 	)
 }
 
@@ -123,8 +123,8 @@ func TestFormatScorerContributorMessageTruncatesAndCountsOmittedItems(t *testing
 			Tags: tagset.CompositeTagsFromSlice([]string{strings.Repeat("tag:value,", 100)}),
 		}
 		contributors[i] = observerdef.ScorerContributor{
-			Handle: observerdef.QueryHandle{Ref: ref, Aggregate: observerdef.AggregateAverage},
-			Share:  1.0 / float64(len(contributors)),
+			Ref:   ref,
+			Share: 1.0 / float64(len(contributors)),
 		}
 	}
 
@@ -133,13 +133,13 @@ func TestFormatScorerContributorMessageTruncatesAndCountsOmittedItems(t *testing
 	assert.True(t, utf8.ValidString(message))
 	tags, _ := metas[1].Tags.UnsafeGet()
 	assert.Contains(t, message, tags[0])
-	assert.Contains(t, message, "metric.3:avg{...}")
+	assert.Contains(t, message, "metric.3{...}")
 	assert.Contains(t, message, "other anomalies")
 }
-func (s *sumRangeStorage) GetSeriesRange(_ observerdef.SeriesRef, _, _ int64, _ observerdef.Aggregate) *observerdef.Series {
+func (s *sumRangeStorage) GetSeriesRange(_ observerdef.SeriesRef, _, _ int64) *observerdef.Series {
 	panic("not implemented")
 }
-func (s *sumRangeStorage) ForEachPoint(_ observerdef.SeriesRef, _, _ int64, _ observerdef.Aggregate, _ func(*observerdef.Series, observerdef.Point)) bool {
+func (s *sumRangeStorage) ForEachPoint(_ observerdef.SeriesRef, _, _ int64, _ func(*observerdef.Series, observerdef.Point)) bool {
 	panic("not implemented")
 }
 func (s *sumRangeStorage) PointCountUpTo(_ observerdef.SeriesRef, _ int64) int {
@@ -221,25 +221,25 @@ func TestBuildChangeMessage_LogMetricsExtractorFallsBackToPatternWhenNoExample(t
 	assert.Contains(t, msg, "C3:C8_C1")
 }
 
-func TestBuildChangeMessage_FailureEvidenceReportsErrorCount(t *testing.T) {
+func TestBuildChangeMessage_LogFailureScanMWReportsMedianChange(t *testing.T) {
 	c := observerdef.ActiveCorrelation{
 		Pattern: "p",
 		Anomalies: []observerdef.Anomaly{
 			{
 				Type:         observerdef.AnomalyTypeLog,
-				DetectorName: "log_failure",
+				DetectorName: "log_failure:scanmw",
 				Evidence:     observerdef.EvidenceFailure,
 				Source: observerdef.SeriesDescriptor{
-					Name: "log.errors.count", Host: "web-1", Aggregate: observerdef.AggregateAverage,
+					Name: "log.errors.count", Host: "web-1",
 					Tags: tagset.CompositeTagsFromSlice([]string{"service:checkout", "env:prod"}),
 				},
-				DebugInfo: &observerdef.AnomalyDebugInfo{CurrentValue: 12, Threshold: 3, FailureWindowSeconds: 30},
+				LevelChange: &observerdef.LevelChangeEvidence{BeforeMedian: 0, AfterMedian: 12},
+				DebugInfo:   &observerdef.AnomalyDebugInfo{BaselineMedian: 0, CurrentValue: 12, DeviationSigma: 12},
 			},
 		},
 	}
 	msg := BuildChangeMessage(c, nil)
-	assert.Contains(t, msg, "- log.errors.count:avg{host:web-1,service:checkout,env:prod}: 12 errors in 30s")
-	assert.NotContains(t, msg, "baseline mean")
+	assert.Contains(t, msg, "- log.errors.count{host:web-1,service:checkout,env:prod}: 12.00/5s (baseline median: 0.00/5s, 12.0 MADs)")
 }
 
 func TestBuildEventTags_LogMetricsExtractorTreatedAsLog(t *testing.T) {
@@ -469,7 +469,7 @@ func TestIsSignificantRateChange_RateDrops(t *testing.T) {
 // identified by the end timestamp.
 func makeStorageWithRates(ts int64, prevTotal, currTotal float64) *sumRangeStorage {
 	return &sumRangeStorage{
-		fn: func(_ observerdef.SeriesRef, _ int64, end int64, _ observerdef.Aggregate) float64 {
+		fn: func(_ observerdef.SeriesRef, _ int64, end int64) float64 {
 			if end == ts-logPatternRateWindowSec {
 				return prevTotal
 			}
@@ -479,11 +479,12 @@ func makeStorageWithRates(ts int64, prevTotal, currTotal float64) *sumRangeStora
 }
 
 func makeLogPatternAnomaly(ts int64) observerdef.Anomaly {
+	ref42 := observerdef.SeriesRef(42)
 	return observerdef.Anomaly{
 		Type:      observerdef.AnomalyTypeMetric,
 		Timestamp: ts,
 		Source:    observerdef.SeriesDescriptor{Namespace: logPatternExtractorNamespace},
-		SourceRef: &observerdef.QueryHandle{Ref: observerdef.SeriesRef(42)},
+		SourceRef: &ref42,
 		Context: &observerdef.MetricContext{
 			Pattern: "connection refused",
 			Example: "ERROR: connection refused to db:5432",
@@ -493,10 +494,10 @@ func makeLogPatternAnomaly(ts int64) observerdef.Anomaly {
 
 func TestLogPatternRatesSumRepresentedLogCounts(t *testing.T) {
 	const ts = int64(10_000)
-	var aggregates []observerdef.Aggregate
+	calls := 0
 	storage := &sumRangeStorage{
-		fn: func(_ observerdef.SeriesRef, _ int64, _ int64, agg observerdef.Aggregate) float64 {
-			aggregates = append(aggregates, agg)
+		fn: func(_ observerdef.SeriesRef, _ int64, _ int64) float64 {
+			calls++
 			return 300
 		},
 	}
@@ -509,10 +510,7 @@ func TestLogPatternRatesSumRepresentedLogCounts(t *testing.T) {
 	assert.True(t, prevOK)
 	assert.Equal(t, 5.0, curr)
 	assert.Equal(t, 1.0, prev)
-	assert.Equal(t, []observerdef.Aggregate{
-		observerdef.AggregateSum,
-		observerdef.AggregateSum,
-	}, aggregates)
+	assert.Equal(t, 2, calls)
 }
 
 func TestBuildChangeMessage_RateChangedDisplay(t *testing.T) {
@@ -546,11 +544,12 @@ func TestBuildChangeMessage_LogFrequency_RateChangedDisplay(t *testing.T) {
 	const ts = int64(10000)
 	// prev window: 0.2 log/s, curr window: 5.0 log/s — large jump
 	storage := makeStorageWithRates(ts, 0.2*logPatternPrevRateWindowSec, 5.0*logPatternRateWindowSec)
+	ref7 := observerdef.SeriesRef(7)
 	a := observerdef.Anomaly{
 		Type:      observerdef.AnomalyTypeMetric,
 		Timestamp: ts,
 		Source:    observerdef.SeriesDescriptor{Namespace: logMetricsExtractorNamespace},
-		SourceRef: &observerdef.QueryHandle{Ref: observerdef.SeriesRef(7)},
+		SourceRef: &ref7,
 		Context: &observerdef.MetricContext{
 			Example: "panic: runtime error",
 		},

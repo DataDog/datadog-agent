@@ -1098,6 +1098,66 @@ func componentNames(r *Report) []string {
 	return names
 }
 
+// TestScanPlantedRecord checks that a RECORD planted in a virtualenv claims
+// files of its own installation alone: a run of a file of another wheel still
+// credits that wheel, and a run of /usr/bin/sudo credits no wheel.
+func TestScanPlantedRecord(t *testing.T) {
+	site := "usr/lib/python3/dist-packages"
+	venv := "home/user/venv/lib/python3.12/site-packages"
+	for _, tt := range []struct {
+		name   string
+		record string // the planted RECORD
+		ran    string
+		want   []string
+	}{
+		{"another wheel", "/usr/lib/python3/dist-packages/requests/__init__.py,,\n", "/usr/lib/python3/dist-packages/requests/__init__.py", []string{"requests"}},
+		{"absolute path", "/usr/bin/sudo,,\n", "/usr/bin/sudo", nil},
+		{"path above the prefix", "../../../../../../usr/bin/sudo,,\n", "/usr/bin/sudo", nil},
+		{"absolute path through the prefix", "/home/user/venv/share/../../../../usr/bin/sudo,,\n", "/usr/bin/sudo", nil},
+		{"script of the virtualenv", "../../../bin/evil,,\n", "/home/user/venv/bin/evil", []string{"evil"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			for name, data := range map[string]string{
+				site + "/requests-2.31.0.dist-info/METADATA": "Metadata-Version: 2.1\nName: requests\nVersion: 2.31.0\n",
+				site + "/requests-2.31.0.dist-info/RECORD":   "requests/__init__.py,,\n",
+				venv + "/evil-1.0.dist-info/METADATA":        "Metadata-Version: 2.1\nName: evil\nVersion: 1.0\n",
+				venv + "/evil-1.0.dist-info/RECORD":          "evil/__init__.py,,\n" + tt.record,
+			} {
+				path := filepath.Join(root, name)
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+				require.NoError(t, os.WriteFile(path, []byte(data), 0o644))
+			}
+			c := NewCollectorForCLI()
+			c.EnableUsageIndex()
+			report, err := c.ScanFilesystem(t.Context(), root, sbom.ScanOptions{Analyzers: []string{OSAnalyzers, LanguagesAnalyzers}}, true)
+			require.NoError(t, err)
+			index := report.UsageIndex()
+			require.NotNil(t, index)
+			names := make(map[string]string)
+			for _, comp := range report.ToCycloneDX().GetComponents() {
+				names[comp.GetBomRef()] = comp.GetName()
+			}
+
+			ran := &usage.Report{KeyKind: usage.KeyHost}
+			ran.Keys = usage.AppendKeys(nil, tt.ran)
+			slices.Sort(ran.Keys)
+			for range ran.Keys {
+				ran.LastSeen = append(ran.LastSeen, 1)
+				ran.Flags = append(ran.Flags, 0)
+			}
+			require.NoError(t, ran.Validate())
+			var used []string
+			for i, u := range usage.Join(index, ran) {
+				if u.LastSeen != 0 {
+					used = append(used, names[index.Component(i).BOMRef])
+				}
+			}
+			assert.Equal(t, tt.want, used)
+		})
+	}
+}
+
 // layersContainer is the image of the layers of a fakeContainer, whose config
 // lists their diff IDs.
 type layersContainer struct{ *fakeContainer }
