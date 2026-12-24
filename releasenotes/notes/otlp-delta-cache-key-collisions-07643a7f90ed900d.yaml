@@ -1,0 +1,10 @@
+---
+fixes:
+  - |
+    Fix cumulative OTLP metrics having their deltas computed against the values
+    of another series. This could happen when two series swapped values between
+    their host or metric name and a ``host`` or ``name`` point attribute (for
+    example, host ``A`` with attribute ``host=B`` and host ``B`` with attribute
+    ``host=A``), or when a metric name, host or attribute value contained a NUL
+    character, and could produce wrong values, spurious resets and dropped
+    points.
