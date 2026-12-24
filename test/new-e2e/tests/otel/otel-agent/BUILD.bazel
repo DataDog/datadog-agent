@@ -85,6 +85,7 @@ dd_agent_go_test(
     tags = ["manual"],
     deps = [
         "//comp/core/tagger/types",
+        "//pkg/proto/pbgo/trace/idx",
         "//test/e2e-framework/common/config",
         "//test/e2e-framework/common/utils",
         "//test/e2e-framework/components/datadog/agent",
