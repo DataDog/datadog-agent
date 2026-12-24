@@ -1,0 +1,6 @@
+---
+enhancements:
+  - |
+    The Agent can report healthy as soon as its components respond to their
+    initial health checks, avoiding a wait of up to 15 seconds for the next
+    periodic check.
