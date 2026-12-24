@@ -45,6 +45,7 @@ There are two modes:
 | `cmd/dnagent` | Phase 2: compiles Live Debugger probes with dyninst, loads the program's constants and maps into the runtime, attaches, and decodes snapshots with dyninst's decoder. |
 | `run.sh` | Builds everything and runs one experiment: `./run.sh steady\|toggle [agent secs] [target secs]`. `TARGET_FLAGS` and `AGENT_FLAGS` pass extra flags through; `LOAD=dlopen` or `LOAD=go` start the runtime from the running target instead of `LD_PRELOAD` (`go` builds the target without cgo). |
 | `run-dn.sh` | The same for phase 2: `./run-dn.sh [agent secs] [target secs]`. |
+| `run-faults.sh`, `run-crash.sh` | Phase 2 with misbehaving probe runs, and with an agent that dies with probes installed. See [Fault isolation](#fault-isolation-and-agent-crashes). |
 
 ## How a probe is installed
 
@@ -440,8 +441,8 @@ code that does.
   can make the target execute arbitrary code, which is ptrace-equivalent
   power. A production version needs a deliberate permission model; see
   [the tracer protocol](#the-tracer-protocol-design-not-built).
-- **No recovery.** A fault in the handler kills the target, as a broken
-  native library would.
+- **Faults are contained in probe runs only.** See
+  [Fault isolation and agent crashes](#fault-isolation-and-agent-crashes).
 - **DWARF is required.** It supplies the struct offsets and the parameters.
   Stripped binaries would need offsets per Go version and pclntab-based
   lookup.
@@ -655,6 +656,136 @@ so the patch has to start earlier in the epilogue (`ADDQ $n, SP; POPQ BP;
 RET`), with the same interior rules as above. dyninst also pairs return
 events with entry events, which the runtime would need to support.
 
+## Fault isolation and agent crashes
+
+A probe runs inside the target, so a bug in the probe program, a
+corrupted map or a bad helper must not take the target down, and neither
+must the agent dying with probes installed. The kernel gives eBPF the
+first by construction (the verifier) and the second by tearing down
+uprobes with the file descriptors that hold them. The runtime gets both
+the following way.
+
+### Guarded runs
+
+Each probe run (the dyninst program in phase 2) executes on its run
+context's stack through `dynpoc_guarded_call`, which saves the
+callee-saved registers on the `g0` stack and records that stack pointer
+in the context as its recovery point. A run ends in one of three ways:
+
+- It returns normally.
+- **It faults.** The runtime handles SIGSEGV, SIGBUS, SIGFPE, SIGILL and
+  SIGTRAP, chaining to the previous handler for anything not its own. The
+  handler masks the interrupted stack pointer down to a run context and
+  checks that the context is busy, has a recovery point, and belongs to
+  the faulting thread. It then rewrites the signal context: the PC
+  becomes `dynpoc_guarded_abort` and the stack pointer the recovery
+  point. The kernel restores the thread's signal mask on `sigreturn`,
+  so nothing longjmps out of a signal handler.
+- **It runs over budget.** The control thread's housekeeping (every 1ms)
+  looks at busy contexts. Once a run has lasted a budget of wall time, it
+  reads that thread's CPU clock, and once the thread has used a budget of
+  CPU since then it sends the runtime's stop signal to that thread, again
+  every budget until the run ends. The stop handler takes the same abort
+  path when it finds the interrupted SP in that run. The budget is in CPU
+  time (20ms by default, `-run-budget`) so that a descheduled thread is
+  not mistaken for a hung run.
+
+`dynpoc_guarded_abort` restores the registers and returns 1 instead of 0,
+and the caller then undoes what the run left behind:
+
+- **Locks.** Map and ring spinlocks store their owner's context ID, and
+  the context records which lock it holds. The cleanup releases it with a
+  compare-and-swap.
+- **Ring reservations.** The context records the record it reserved; the
+  cleanup marks it discarded (a flag next to the busy bit) and commits
+  it, so the consumer skips it instead of stopping at it forever.
+- **Pending phase-1 events** are published with an aborted flag.
+
+Each probe counts its aborted runs. When the count reaches the fault
+limit (`-fault-limit`, 1 by default), the runtime disables the probe and
+flags it, and the agent unpatches it. The probe's last signal, PC and
+fault address are kept for the agent to report.
+
+**Testing.** `dnagent -inject` makes every Nth run misbehave (the
+injection points are compiled into the runtime and enabled per probe):
+
+| Case | What the run does |
+|---|---|
+| `segv` | loads from address 16 |
+| `trap` | executes `__builtin_trap` (`ud2` and SIGILL on amd64, `brk` and SIGTRAP on arm64) |
+| `lock` | faults while holding a map lock |
+| `ring` | faults while holding a ring reservation |
+| `stack` | recurses into its context's guard page |
+| `hang` | spins until stopped |
+
+`run-faults.sh` runs each one for 5s against `testprog` with a fault
+limit high enough to keep the probes on (injected every 1000 runs; 5000
+for `stack`, 20000 for `hang`, with a 5ms budget), plus `disable` with
+the default limit. Each case checks that the target survives with
+correct results, that aborted runs were counted (and that none went
+over budget except in `hang`), that every snapshot still decodes, and
+that the ring's consumer reaches its producer once the probes are off.
+Aborted runs per case:
+
+| Case | arm64 VM, preloaded | amd64 EC2, static binary (`goload`) |
+|---|---|---|
+| `segv` | 16,163 | 21,309 |
+| `trap` | 17,266 | 19,925 |
+| `lock` | 12 | 12 |
+| `ring` | 12 | 12 |
+| `stack` | 3,389 | 4,256 |
+| `hang` | 630, over budget | 632, over budget |
+| `disable` | 2; both probes disabled and unpatched | the same |
+
+Both architectures also passed with the other start method (amd64
+preloaded, arm64 `goload`). `lock` and `ring` abort only a dozen runs
+because only the runs that take a snapshot (about 6,000 per probe here)
+take a map lock or reserve ring space, and one in 1000 runs is chosen. Two negative controls show that the cleanup matters: without
+releasing the lock, `lock` sees 858 runs over budget (every later run on
+that map spins) and the probe hit rate drops 25-fold; without discarding
+the reservation, the ring consumer stops at the aborted record
+("ring consumer stuck at 210152 of 5338288").
+
+### Agent liveness
+
+The agent holds a lease. It bumps `heartbeat` in the shared memory four
+times per lease period (`-lease`, 2s by default) and sets the period
+there. The runtime's housekeeping measures the time since the counter
+last moved, with its own clock. When the period passes, it disables
+every probe and restores every patched site from the original bytes it
+recorded when it patched it (`OP_PATCH` keeps a site table in the shared
+memory), with the same stop-the-world as any patch.
+
+A new agent sends `OP_RESET` when it attaches, which does the same, so
+it can take over from one that died without waiting for the lease. It
+also skips the records left in the rings, which came from the previous
+agent's program.
+
+`run-crash.sh` starts `testprog` and runs an agent that SIGKILLs itself
+2s after attaching, with a 500ms lease. Then `dnagent -inspect`
+(which needs to read `/proc/<pid>/mem`, so `sudo` where ptrace is
+restricted) compares each recorded site's live text with the binary,
+and a second agent attaches and probes for 4s. On both architectures
+the runtime logged that the heartbeat stopped and restored both sites,
+the live text matched the binary, and the second agent's snapshots all
+decoded.
+
+### What is not covered
+
+- **Wild writes.** A run that writes through a bad pointer into the
+  target's memory, rather than faulting, corrupts it silently. The
+  program reads the target only through `bpf_probe_read_user`
+  (`process_vm_readv`), so only the runtime's own maps and rings are
+  written to, but a bug there is not contained. Memory protection keys
+  (`pkey_mprotect`, available on the EC2 instance) could keep the
+  target's memory read-only while a run executes, on amd64 at least.
+- **Faults outside a run.** The trampolines, the register saving before
+  the context switch, and the runtime's control thread are not guarded.
+  They are small and fixed, not per-probe code.
+- **Trampolines are never freed**, also after a reset.
+- **A lost lease costs the probes** but nothing else: the runtime cannot
+  tell a dead agent from one that is stuck for longer than the period.
+
 ## Running
 
 The runtime needs a C compiler (it builds with `-nostdlib`; libgcc is the
@@ -691,6 +822,16 @@ LOAD=dlopen ./run-dn.sh 5
 
 ```bash
 LOAD=go ./run.sh steady 5
+```
+
+Fault isolation and agent crashes:
+
+```bash
+./run-faults.sh 5
+```
+
+```bash
+./run-crash.sh
 ```
 
 Line probes (arm64), next to the default entry probes:
