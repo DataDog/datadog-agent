@@ -547,32 +547,136 @@ static uint32_t stw_release_word;
 // Set from DYNPOC_NO_STW=1: patch without stopping other threads. Only for
 // demonstrating that the stop-the-world protocol is needed.
 static int stw_disabled;
-static const int stw_sig = SIGURG;
-static int stw_installed;
 static char stw_dirbuf[65536];
-
-static struct dp_sigaction stw_prev_buf[2];
-static struct dp_sigaction *stw_prev = &stw_prev_buf[0];
 
 typedef void (*sigaction_fn)(int, siginfo_t *, void *);
 typedef void (*sighandler_fn)(int);
 
-static void stw_forward(int sig, siginfo_t *si, void *ucv) {
-  struct dp_sigaction *p = __atomic_load_n(&stw_prev, __ATOMIC_ACQUIRE);
+// A signal handler of ours chained in front of the handler that was
+// installed before it (normally the Go runtime's).
+struct chain {
+  int sig;
+  void *handler;
+  int installed;
+  // The previous handler. Handlers may be reading it while chain_install
+  // replaces it, so it is published as a pointer to one of two copies.
+  struct dp_sigaction buf[2];
+  struct dp_sigaction *prev;
+};
+
+static int chain_has_prev_handler(const struct dp_sigaction *p) {
+  return (p->flags & SA_SIGINFO)
+             ? p->handler != NULL
+             : p->handler != (void *)SIG_DFL && p->handler != (void *)SIG_IGN;
+}
+
+static void chain_forward(struct chain *c, int sig, siginfo_t *si,
+                          void *ucv) {
+  struct dp_sigaction *p = __atomic_load_n(&c->prev, __ATOMIC_ACQUIRE);
+  if (!chain_has_prev_handler(p)) {
+    return;
+  }
   if (p->flags & SA_SIGINFO) {
-    if (p->handler) {
-      ((sigaction_fn)p->handler)(sig, si, ucv);
-    }
-  } else if (p->handler != (void *)SIG_DFL && p->handler != (void *)SIG_IGN) {
+    ((sigaction_fn)p->handler)(sig, si, ucv);
+  } else {
     ((sighandler_fn)p->handler)(sig);
   }
 }
 
+// Installs c's handler unless it is still installed. If someone
+// (signal.Reset, a C library) replaced it since, it chains to whatever is
+// there now.
+static int chain_install(struct chain *c) {
+  struct dp_sigaction cur;
+  long r = dp_rt_sigaction(c->sig, NULL, &cur);
+  if (r != 0) {
+    return (int)r;
+  }
+  if ((cur.flags & SA_SIGINFO) && cur.handler == c->handler) {
+    return 0;
+  }
+  if (c->installed) {
+    __atomic_fetch_add(&shm->stat_sig_reinstalls, 1, __ATOMIC_RELAXED);
+  }
+  struct dp_sigaction *prev = __atomic_load_n(&c->prev, __ATOMIC_RELAXED);
+  struct dp_sigaction *next = prev == &c->buf[0] ? &c->buf[1] : &c->buf[0];
+  *next = cur;
+  __atomic_store_n(&c->prev, next, __ATOMIC_RELEASE);
+  struct dp_sigaction sa = {
+      .handler = c->handler,
+      .flags = SA_SIGINFO | SA_ONSTACK | SA_RESTART | SA_RESTORER,
+      .restorer = (void *)dynpoc_sigreturn,
+      .mask = ~0ull,
+  };
+  __atomic_thread_fence(__ATOMIC_SEQ_CST);
+  r = dp_rt_sigaction(c->sig, &sa, NULL);
+  if (r != 0) {
+    return (int)r;
+  }
+  c->installed = 1;
+  return 0;
+}
+
 static void stw_stop(void *ucv);
+static void stw_handler(int sig, siginfo_t *si, void *ucv);
+
+// The stop signal is SIGURG, chained to the Go runtime's handler. Go
+// uses SIGURG for async preemption and never blocks it (blockableSig), not
+// even in the thread os/signal keeps with every other signal blocked, and its
+// handler tolerates spurious SIGURGs. Every delivery runs the stop logic
+// (which ignores signals outside a round) and is then passed to the handler
+// that was installed before ours.
+static struct chain stw_chain = {
+    .sig = SIGURG,
+    .handler = (void *)stw_handler,
+    .prev = &stw_chain.buf[0],
+};
 
 static void stw_handler(int sig, siginfo_t *si, void *ucv) {
   stw_stop(ucv);
-  stw_forward(sig, si, ucv);
+  chain_forward(&stw_chain, sig, si, ucv);
+}
+
+// A stub runs the instruction it displaced from the patch site at another
+// address. If that instruction faults (Go's nil checks are loads that
+// fault), the Go runtime's handler must see the fault at the site, inside
+// the function, where it finds the metadata to turn the fault into a panic;
+// at the stub's address it would abort the program. The displaced
+// instruction runs with the registers and stack exactly as at the site, so
+// changing the PC is enough.
+static void fault_handler(int sig, siginfo_t *si, void *ucv);
+static struct chain fault_chains[2] = {
+    {.sig = SIGSEGV, .handler = (void *)fault_handler,
+     .prev = &fault_chains[0].buf[0]},
+    {.sig = SIGBUS, .handler = (void *)fault_handler,
+     .prev = &fault_chains[1].buf[0]},
+};
+
+static void fault_handler(int sig, siginfo_t *si, void *ucv) {
+  struct chain *c = &fault_chains[sig == SIGBUS];
+  ucontext_t *uc = ucv;
+#if defined(__x86_64__)
+  uint64_t *pc = (uint64_t *)&uc->uc_mcontext.gregs[REG_RIP];
+#elif defined(__aarch64__)
+  uint64_t *pc = (uint64_t *)&uc->uc_mcontext.pc;
+#endif
+  for (int i = 0; i < DYNPOC_MAX_PROBES; i++) {
+    struct dynpoc_probe *p = &shm->probes[i];
+    uint64_t reloc = __atomic_load_n(&p->reloc_pc, __ATOMIC_ACQUIRE);
+    if (reloc != 0 && reloc == *pc) {
+      *pc = p->orig_pc;
+      __atomic_fetch_add(&shm->stat_fault_remaps, 1, __ATOMIC_RELAXED);
+      break;
+    }
+  }
+  struct dp_sigaction *prev = __atomic_load_n(&c->prev, __ATOMIC_ACQUIRE);
+  if (!chain_has_prev_handler(prev)) {
+    // Nothing to chain to: put the previous disposition back, so the
+    // fault, which happens again on return, gets the default action.
+    dp_rt_sigaction(sig, prev, NULL);
+    return;
+  }
+  chain_forward(c, sig, si, ucv);
 }
 
 static void stw_stop(void *ucv) {
@@ -631,47 +735,6 @@ static void stw_stop(void *ucv) {
 #elif defined(__aarch64__)
   __asm__ volatile("isb" ::: "memory");
 #endif
-}
-
-// The stop signal is SIGURG, chained to the Go runtime's handler. Go
-// uses SIGURG for async preemption and never blocks it (blockableSig), not
-// even in the thread os/signal keeps with every other signal blocked, and its
-// handler tolerates spurious SIGURGs. Every delivery runs the stop logic
-// (which ignores signals outside a round) and is then passed to the handler
-// that was installed before ours.
-
-static int stw_install(void) {
-  struct dp_sigaction cur;
-  long r = dp_rt_sigaction(stw_sig, NULL, &cur);
-  if (r != 0) {
-    return (int)r;
-  }
-  if ((cur.flags & SA_SIGINFO) && cur.handler == (void *)stw_handler) {
-    return 0;
-  }
-  // Not installed yet, or someone (signal.Reset, a C library) replaced
-  // ours since; chain to whatever is there now.
-  if (stw_installed) {
-    __atomic_fetch_add(&shm->stat_sig_reinstalls, 1, __ATOMIC_RELAXED);
-  }
-  // Handlers may be reading the previous value: publish a copy.
-  struct dp_sigaction *next =
-      stw_prev == &stw_prev_buf[0] ? &stw_prev_buf[1] : &stw_prev_buf[0];
-  *next = cur;
-  __atomic_store_n(&stw_prev, next, __ATOMIC_RELEASE);
-  struct dp_sigaction sa = {
-      .handler = (void *)stw_handler,
-      .flags = SA_SIGINFO | SA_ONSTACK | SA_RESTART | SA_RESTORER,
-      .restorer = (void *)dynpoc_sigreturn,
-      .mask = ~0ull,
-  };
-  __atomic_thread_fence(__ATOMIC_SEQ_CST);
-  r = dp_rt_sigaction(stw_sig, &sa, NULL);
-  if (r != 0) {
-    return (int)r;
-  }
-  stw_installed = 1;
-  return 0;
 }
 
 static int parse_int(const char *s) {
@@ -737,7 +800,7 @@ static int stw_add_new_threads(void) {
       memset(s, 0, sizeof(*s));
       s->tid = tid;
       __atomic_store_n(&stw_nslots, ns + 1, __ATOMIC_RELEASE);
-      if (dp_syscall(SYS_tgkill, self_pid, tid, stw_sig) != 0) {
+      if (dp_syscall(SYS_tgkill, self_pid, tid, stw_chain.sig) != 0) {
         s->gone = 1;
       }
       added++;
@@ -814,11 +877,17 @@ static int write_text(uint64_t addr, const uint8_t *data, uint32_t len) {
 
 static int stw_patch(uint64_t addr, const uint8_t *data, uint32_t len,
                      uint64_t lo, uint64_t hi) {
+  for (int i = 0; i < 2; i++) {
+    int r = chain_install(&fault_chains[i]);
+    if (r) {
+      return r;
+    }
+  }
   if (stw_disabled) {
     return write_text(addr, data, len);
   }
   for (int attempt = 0; attempt < 1000; attempt++) {
-    int r = stw_install();
+    int r = chain_install(&stw_chain);
     if (r) {
       return r;
     }

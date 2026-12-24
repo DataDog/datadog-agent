@@ -45,21 +45,8 @@ func ARM64(addr uint64, code []byte) (*Plan, error) {
 		return nil, errors.New("no B.LS in prologue")
 	}
 	si := bls + 1
-	site, err := arm64asm.Decode(code[4*si : 4*si+4])
-	if err != nil {
-		return nil, err
-	}
-	for _, a := range site.Args {
-		if _, ok := a.(arm64asm.PCRel); ok {
-			return nil, fmt.Errorf("instruction after B.LS is PC-relative: %s",
-				arm64asm.GNUSyntax(site))
-		}
-	}
-	switch site.Op {
-	case arm64asm.B, arm64asm.BL, arm64asm.BR, arm64asm.BLR, arm64asm.RET,
-		arm64asm.CBZ, arm64asm.CBNZ, arm64asm.TBZ, arm64asm.TBNZ,
-		arm64asm.ADR, arm64asm.ADRP:
-		return nil, fmt.Errorf("cannot relocate %s", arm64asm.GNUSyntax(site))
+	if err := relocatableARM64(code[4*si : 4*si+4]); err != nil {
+		return nil, fmt.Errorf("instruction after B.LS: %w", err)
 	}
 	return &Plan{
 		Site: addr + uint64(4*si),
@@ -67,6 +54,61 @@ func ARM64(addr uint64, code []byte) (*Plan, error) {
 		Orig: append([]byte(nil), code[4*si:4*si+4]...),
 		insn: word(si),
 	}, nil
+}
+
+// ARM64At plans a probe at pc, an instruction boundary inside the function
+// at addr, for line probes. The probe runs before the instruction at pc,
+// with the registers and stack as they are there, so nothing about the
+// prologue matters. The instruction at pc moves into the stub and must not
+// be PC-relative or a branch. It may be a load or store that faults (Go's
+// nil checks are loads that fault): the runtime then reports the fault at
+// pc (see DisplacedARM64).
+func ARM64At(addr uint64, code []byte, pc uint64) (*Plan, error) {
+	off := pc - addr
+	if pc < addr || off%4 != 0 || off+4 > uint64(len(code)) {
+		return nil, fmt.Errorf("%#x is not an instruction of the function at %#x", pc, addr)
+	}
+	insn := code[off : off+4]
+	if err := relocatableARM64(insn); err != nil {
+		return nil, fmt.Errorf("instruction at %#x: %w", pc, err)
+	}
+	return &Plan{
+		Site: pc,
+		Len:  4,
+		Orig: append([]byte(nil), insn...),
+		insn: binary.LittleEndian.Uint32(insn),
+	}, nil
+}
+
+// relocatableARM64 reports whether the instruction can run unchanged at
+// another address.
+func relocatableARM64(insn []byte) error {
+	in, err := arm64asm.Decode(insn)
+	if err != nil {
+		return err
+	}
+	for _, a := range in.Args {
+		if _, ok := a.(arm64asm.PCRel); ok {
+			return fmt.Errorf("%s is PC-relative", arm64asm.GNUSyntax(in))
+		}
+	}
+	switch in.Op {
+	case arm64asm.B, arm64asm.BL, arm64asm.BR, arm64asm.BLR, arm64asm.RET,
+		arm64asm.CBZ, arm64asm.CBNZ, arm64asm.TBZ, arm64asm.TBNZ,
+		arm64asm.ADR, arm64asm.ADRP:
+		return fmt.Errorf("cannot relocate %s", arm64asm.GNUSyntax(in))
+	}
+	return nil
+}
+
+// stubDisplacedARM64 is the index of the displaced instruction in the stub.
+const stubDisplacedARM64 = 11
+
+// DisplacedARM64 returns the address of the displaced instruction in the
+// stub at tramp. When it faults, the runtime changes the faulting PC to
+// the site before the Go runtime's handler sees it.
+func (p *Plan) DisplacedARM64(tramp uint64) uint64 {
+	return tramp + 4*stubDisplacedARM64
 }
 
 func branch26(from, to uint64) (uint32, error) {
@@ -111,7 +153,7 @@ func (p *Plan) StubARM64(tramp, common uint64, probeID uint32) ([]byte, error) {
 		0,                                  // b site+4 (fixed below)
 		0xd503201f,                         // nop (aligns the literal)
 	}
-	const resume, back, lit = 8, 12, 14
+	const resume, back, lit = 8, stubDisplacedARM64 + 1, 14
 	adrOff := uint32((resume - 4) * 4)
 	words[4] = 0x10000000 | (adrOff&3)<<29 | (adrOff>>2)<<5 | x17
 	words[6] = 0x58000000 | uint32((lit-6)*4/4)<<5 | x16

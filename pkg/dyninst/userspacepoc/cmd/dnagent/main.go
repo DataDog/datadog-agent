@@ -44,18 +44,28 @@ type missingTypes map[string]struct{}
 
 func (m missingTypes) RecordMissingType(t string) { m[t] = struct{}{} }
 
-func probeDefs(funcs []string, rate float64) ([]ir.ProbeDefinition, error) {
+// probeDefs makes a log probe per spec: a function name for an entry
+// probe, or function@file:line for a line probe.
+func probeDefs(specs []string, rate float64) ([]ir.ProbeDefinition, error) {
 	var defs []ir.ProbeDefinition
-	for i, fn := range funcs {
+	for i, spec := range specs {
+		where := map[string]any{"methodName": spec}
+		if fn, loc, ok := strings.Cut(spec, "@"); ok {
+			file, line, ok := strings.Cut(loc, ":")
+			if !ok {
+				return nil, fmt.Errorf("line probe %q is not function@file:line", spec)
+			}
+			where = map[string]any{"methodName": fn, "sourceFile": file, "lines": []string{line}}
+		}
 		raw, err := json.Marshal(map[string]any{
 			"id":              fmt.Sprintf("probe-%d", i),
 			"version":         1,
 			"type":            "LOG_PROBE",
-			"where":           map[string]any{"methodName": fn},
+			"where":           where,
 			"captureSnapshot": true,
 			"sampling":        map[string]any{"snapshotsPerSecond": rate},
-			"template":        "hit " + fn,
-			"segments":        []any{map[string]any{"str": "hit " + fn}},
+			"template":        "hit " + spec,
+			"segments":        []any{map[string]any{"str": "hit " + spec}},
 		})
 		if err != nil {
 			return nil, err
@@ -80,10 +90,14 @@ func bootTime() time.Time {
 
 func main() {
 	pid := flag.Int("pid", 0, "target pid")
-	funcs := flag.String("funcs", "main.probed,main.handle", "comma-separated functions to probe")
+	funcs := flag.String("funcs", "main.probed,main.handle", "comma-separated probes: "+
+		"function names for entry probes, function@file:line for line probes (arm64 only)")
 	rate := flag.Float64("rate", 1000, "snapshots per second per probe")
 	duration := flag.Duration("duration", 5*time.Second, "how long to probe")
 	show := flag.Int("show", 2, "snapshots to print per probe")
+	noRemap := flag.Bool("no-fault-remap", false, "do not tell the runtime "+
+		"where the displaced instructions are, so a fault in one is not "+
+		"reported at its original PC (shows that the remapping is needed)")
 	flag.Parse()
 	if *pid == 0 {
 		log.Fatal("-pid is required")
@@ -127,6 +141,20 @@ func main() {
 	}
 	log.Printf("compiled %d probes: %d vars, %d maps, %d attach points (%v)",
 		len(irp.Probes), len(np.Vars), len(np.Maps), len(np.AttachPoints), time.Since(t0))
+	// The injection points of line probes.
+	linePCs := map[uint64]bool{}
+	for _, pr := range irp.Probes {
+		if _, ok := pr.GetWhere().(ir.LineWhere); !ok {
+			continue
+		}
+		for _, inst := range pr.Instances {
+			for _, ev := range inst.Events {
+				for _, ip := range ev.InjectionPoints {
+					linePCs[ip.PC] = true
+				}
+			}
+		}
+	}
 
 	c, err := proto.Open(*pid, 5*time.Second)
 	if err != nil {
@@ -183,7 +211,15 @@ func main() {
 		}
 		var p *plan.Plan
 		var fx *plan.Effects
-		if amd64 {
+		if linePCs[ap.PC] {
+			// The probe runs at the line's PC itself, so the program sees
+			// the registers and stack as they are: no prologue to emulate.
+			if amd64 {
+				log.Fatalf("%s (attach pc %#x): line probes are arm64-only", fn, ap.PC)
+			}
+			p, err = plan.ARM64At(f.Addr, f.Code, ap.PC)
+			fx = &plan.Effects{}
+		} else if amd64 {
 			p, err = plan.AMD64(f.Addr, f.Code, f.UnsafePoints)
 			if err == nil {
 				fx, err = plan.PrologueAMD64(f.Addr, f.Code, p.HandlerPC(true), ap.PC)
@@ -234,6 +270,9 @@ func main() {
 		}
 		if _, err := c.Do(proto.OpWrite, tramp, 0, 0, 0, stub); err != nil {
 			log.Fatal(err)
+		}
+		if !amd64 && !*noRemap {
+			pr.RelocPC, pr.OrigPC = p.DisplacedARM64(tramp), p.Site
 		}
 		pr.Enabled = 1
 		if _, err := c.Do(proto.OpPatch, p.Site, 0, p.Site, p.Site+uint64(p.Len), patch); err != nil {
@@ -312,8 +351,10 @@ func main() {
 		hits += s.Probes[i].Hits
 	}
 	fmt.Printf("hits %d, program runs %d, events %d (%d bytes), decode errors %d, "+
-		"ring drops %d, per probe %v, missing types %d\n",
-		hits, s.StatDNRuns, events, bytes, decodeErrs, s.OutRing.Dropped, perProbe, len(missing))
+		"ring drops %d, per probe %v, missing types %d, faults in displaced "+
+		"instructions %d\n",
+		hits, s.StatDNRuns, events, bytes, decodeErrs, s.OutRing.Dropped, perProbe,
+		len(missing), s.StatFaultRemaps)
 	if decodeErrs > 0 || events == 0 {
 		os.Exit(1)
 	}

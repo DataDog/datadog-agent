@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 #define DYNPOC_MAGIC 0x31434f504e5944ULL /* "DYNPOC1" little-endian. */
-#define DYNPOC_VERSION 3
+#define DYNPOC_VERSION 4
 
 #define DYNPOC_ARCH_AMD64 1
 #define DYNPOC_ARCH_ARM64 2
@@ -115,6 +115,12 @@ struct dynpoc_probe {
   uint32_t fp_set;
   uint32_t nstores;
   struct dynpoc_fx_store stores[DYNPOC_MAX_FX_STORES];
+
+  // Address of the instruction the stub displaced, and its original
+  // address. A fault at reloc_pc is reported to the Go runtime at orig_pc.
+  // 0 if unused.
+  uint64_t reloc_pc;
+  uint64_t orig_pc;
 };
 
 // A byte ring with the record format of BPF_MAP_TYPE_RINGBUF: each record
@@ -205,7 +211,8 @@ struct dynpoc_shm {
   uint64_t stat_text_writes_mprotect; // Fallback: mprotect RWX + store.
   uint64_t stat_tramp_dual_mapped;    // Trampoline pages with W^X aliases.
   uint64_t stat_tramp_rwx;            // Fallback: anonymous RWX pages.
-  uint64_t stat_sig_reinstalls;       // Stop handler found replaced.
+  uint64_t stat_sig_reinstalls;       // A chained handler found replaced.
+  uint64_t stat_fault_remaps;         // Faults in displaced instructions.
 
   struct dynpoc_cmd cmd;
   struct dynpoc_probe probes[DYNPOC_MAX_PROBES];

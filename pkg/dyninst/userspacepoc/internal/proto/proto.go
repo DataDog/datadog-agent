@@ -15,7 +15,7 @@ import (
 // Constants mirrored from dynpoc.h.
 const (
 	Magic     = 0x31434f504e5944
-	Version   = 3
+	Version   = 4
 	ArchAMD64 = 1
 	ArchARM64 = 2
 
@@ -77,6 +77,9 @@ type Probe struct {
 	FPSet    uint32
 	NStores  uint32
 	Stores   [MaxFXStores]FXStore
+
+	RelocPC uint64
+	OrigPC  uint64
 }
 
 // BRing mirrors struct dynpoc_bring.
@@ -157,6 +160,7 @@ type Shm struct {
 	StatTrampDualMapped    uint64
 	StatTrampRWX           uint64
 	StatSigReinstalls      uint64
+	StatFaultRemaps        uint64
 
 	Cmd    Cmd
 	Probes [MaxProbes]Probe
