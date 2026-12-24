@@ -25,7 +25,7 @@ import (
 	ipchttp "github.com/DataDog/datadog-agent/comp/core/ipc/httphelpers"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/clusterchecks/types"
 	checkid "github.com/DataDog/datadog-agent/pkg/collector/check/id"
-	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
+	"github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/flare"
 )
 
@@ -40,8 +40,8 @@ type ClusterChecksOptions struct {
 }
 
 // GetClusterChecks dumps the clustercheck dispatching state to the writer
-func GetClusterChecks(w io.Writer, opts ClusterChecksOptions, c ipc.HTTPClient) error {
-	urlstr := fmt.Sprintf("https://localhost:%v/api/v1/clusterchecks", pkgconfigsetup.Datadog().GetInt("cluster_agent.cmd_port"))
+func GetClusterChecks(cfg model.Reader, w io.Writer, opts ClusterChecksOptions, c ipc.HTTPClient) error {
+	urlstr := fmt.Sprintf("https://localhost:%v/api/v1/clusterchecks", cfg.GetInt("cluster_agent.cmd_port"))
 	urlValues := url.Values{}
 	urlValues.Set("scrub", "true")
 
@@ -49,7 +49,7 @@ func GetClusterChecks(w io.Writer, opts ClusterChecksOptions, c ipc.HTTPClient) 
 		color.NoColor = true
 	}
 
-	if !pkgconfigsetup.Datadog().GetBool("cluster_checks.enabled") {
+	if !cfg.GetBool("cluster_checks.enabled") {
 		// Print nothing rather than prose that JSON consumers would fail to parse.
 		if !opts.JSON {
 			fmt.Fprintln(w, "Cluster-checks are not enabled")
@@ -416,12 +416,12 @@ func printCheckExecutionStatus(w io.Writer, c integration.Config, stats types.CL
 }
 
 // GetEndpointsChecks dumps the endpointschecks dispatching state to the writer
-func GetEndpointsChecks(w io.Writer, checkName string, c ipc.HTTPClient) error {
-	if !endpointschecksEnabled() {
+func GetEndpointsChecks(cfg model.Reader, w io.Writer, checkName string, c ipc.HTTPClient) error {
+	if !endpointschecksEnabled(cfg) {
 		return nil
 	}
 
-	urlstr := fmt.Sprintf("https://localhost:%v/api/v1/endpointschecks/configs", pkgconfigsetup.Datadog().GetInt("cluster_agent.cmd_port"))
+	urlstr := fmt.Sprintf("https://localhost:%v/api/v1/endpointschecks/configs", cfg.GetInt("cluster_agent.cmd_port"))
 
 	if w != color.Output {
 		color.NoColor = true
@@ -452,6 +452,6 @@ func GetEndpointsChecks(w io.Writer, checkName string, c ipc.HTTPClient) error {
 	return nil
 }
 
-func endpointschecksEnabled() bool {
-	return slices.Contains(pkgconfigsetup.Datadog().GetStringSlice("extra_config_providers"), names.KubeEndpointsRegisterName)
+func endpointschecksEnabled(cfg model.Reader) bool {
+	return slices.Contains(cfg.GetStringSlice("extra_config_providers"), names.KubeEndpointsRegisterName)
 }

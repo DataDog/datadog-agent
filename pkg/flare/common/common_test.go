@@ -41,38 +41,38 @@ func TestGetExpVarFetchesTraceAgentVars(t *testing.T) {
 	port, err := strconv.Atoi(portStr)
 	require.NoError(t, err)
 
-	// GetExpVar reads the debug port from the global config
-	config.NewMockWithOverrides(t, map[string]interface{}{
+	// GetExpVar uses the debug port from the supplied configuration.
+	cfg := config.NewMockWithOverrides(t, map[string]interface{}{
 		"cmd_host":              "127.0.0.1",
 		"apm_config.debug.port": port,
 	})
 
 	fb := flarehelpers.NewFlareBuilderMock(t, true)
-	require.NoError(t, GetExpVar(context.Background(), fb, m.GetClient()))
+	require.NoError(t, GetExpVar(context.Background(), cfg, fb, m.GetClient()))
 
 	fb.AssertFileContentMatch("payloads: 7", filepath.Join("expvar", "trace-agent"))
 	assert.Empty(t, authHeader, "no auth token should be sent to /debug/vars")
 }
 
 func TestIncludeSystemProbeConfig(t *testing.T) {
-	configmock.NewFromFile(t, "./testdata/datadog-agent.yaml")
+	cfg := configmock.NewFromFile(t, "./testdata/datadog-agent.yaml")
 	// create system-probe.yaml file because it's in .gitignore
 	_, err := os.Create("./testdata/system-probe.yaml")
 	require.NoError(t, err, "couldn't create system-probe.yaml")
 	defer os.Remove("./testdata/system-probe.yaml")
 
 	mock := flarehelpers.NewFlareBuilderMock(t, false)
-	GetConfigFiles(mock, map[string]string{"": "./testdata/confd"})
+	GetConfigFiles(cfg, mock, map[string]string{"": "./testdata/confd"})
 
 	mock.AssertFileExists("etc", "datadog.yaml")
 	mock.AssertFileExists("etc", "system-probe.yaml")
 }
 
 func TestIncludeConfigFiles(t *testing.T) {
-	configmock.New(t)
+	cfg := configmock.New(t)
 
 	mock := flarehelpers.NewFlareBuilderMock(t, false)
-	GetConfigFiles(mock, map[string]string{"": "./testdata/confd"})
+	GetConfigFiles(cfg, mock, map[string]string{"": "./testdata/confd"})
 
 	mock.AssertFileExists("etc/confd/test.yaml")
 	mock.AssertFileExists("etc/confd/test.Yml")
@@ -80,10 +80,10 @@ func TestIncludeConfigFiles(t *testing.T) {
 }
 
 func TestIncludeConfigFilesWithPrefix(t *testing.T) {
-	configmock.New(t)
+	cfg := configmock.New(t)
 
 	mock := flarehelpers.NewFlareBuilderMock(t, false)
-	GetConfigFiles(mock, map[string]string{"prefix": "./testdata/confd"})
+	GetConfigFiles(cfg, mock, map[string]string{"prefix": "./testdata/confd"})
 
 	mock.AssertFileExists("etc/confd/prefix/test.yaml")
 	mock.AssertFileExists("etc/confd/prefix/test.Yml")

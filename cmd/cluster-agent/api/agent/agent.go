@@ -195,7 +195,7 @@ func makeFlare(w http.ResponseWriter, r *http.Request, statusComponent status.Co
 	}
 
 	logFile := resolveDCALogFile(pkgconfigsetup.Datadog())
-	filePath, err := clusterAgentFlare.CreateDCAArchive(false, defaultpaths.GetDistPath(), logFile, profile, flaretypes.FlareArgs{}, statusComponent, diagnoseComponent, ipc)
+	filePath, err := clusterAgentFlare.CreateDCAArchive(pkgconfigsetup.Datadog(), false, defaultpaths.GetDistPath(), logFile, profile, flaretypes.FlareArgs{}, statusComponent, diagnoseComponent, ipc)
 	if err != nil || filePath == "" {
 		if err != nil {
 			log.Errorf("The flare failed to be created: %s", err)

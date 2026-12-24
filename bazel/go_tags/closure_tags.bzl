@@ -1354,7 +1354,7 @@ CLOSURE_TAGS = {
     "github.com/DataDog/datadog-agent/pkg/fips": ["goexperiment.systemcrypto", "requirefips"],
     "github.com/DataDog/datadog-agent/pkg/flare": ["cel", "clusterchecks", "containerd", "cri", "docker", "ec2", "fargateprocess", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/flare/clusteragent": ["cel", "clusterchecks", "containerd", "cri", "docker", "ec2", "fargateprocess", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "requirefips", "serverless", "test"],
-    "github.com/DataDog/datadog-agent/pkg/flare/common": ["clusterchecks", "goexperiment.systemcrypto", "requirefips", "serverless", "test"],
+    "github.com/DataDog/datadog-agent/pkg/flare/common": ["clusterchecks", "test"],
     "github.com/DataDog/datadog-agent/pkg/flare/priviledged": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/flare/securityagent": ["cel", "clusterchecks", "docker", "ec2", "fargateprocess", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/fleet/catalog/remoteconfig": ["test"],
