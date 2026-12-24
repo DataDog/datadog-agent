@@ -9,8 +9,9 @@
 //   [rsp+8]  probe id
 //   [rsp]    resume address (in the per-probe stub)
 // r12 and r13 are therefore free. The body switches to the g0 stack of the
-// current M (g is in r14), saves the integer registers and the extended
-// state components in dynpoc_xsave_mask with XSAVE, calls the C handler,
+// current M (g is in r14), unless it is on it already, saves the integer
+// registers and the extended state components in dynpoc_xsave_mask with
+// XSAVE, calls the C handler,
 // restores, switches back, and returns to the resume address, which skips
 // the id and pops r13, r12 and rflags.
 
@@ -26,6 +27,13 @@ dynpoc_common_amd64:
 	mov (%r14,%r13), %r13
 	add dynpoc_off_m_g0(%rip), %r13
 	mov (%r13), %r13
+	// On g0 already (runtime.recovery runs there, from mcall), g0's saved
+	// SP is above the live frames: stay on this stack, below the stub's.
+	cmp %r13, %r14
+	jne 2f
+	mov %r12, %rsp
+	jmp 3f
+2:
 	add dynpoc_off_g_sched_sp(%rip), %r13
 	cmpq $0, (%r13)
 	jne 1f
@@ -33,6 +41,7 @@ dynpoc_common_amd64:
 	add dynpoc_off_g_stack_hi(%rip), %r13
 1:
 	mov (%r13), %rsp
+3:
 	and $-16, %rsp
 	push %r12
 	pushfq

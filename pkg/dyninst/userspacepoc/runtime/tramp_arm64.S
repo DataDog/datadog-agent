@@ -9,7 +9,7 @@
 //   [sp+8]  original x17
 //   [sp]    original x16
 // x15, x16 and x17 are therefore free. The body switches to the g0 stack of
-// the current M (g is in x28), saves x0-x30, NZCV, FPSR, FPCR and q0-q31,
+// the current M (g is in x28), unless it is on it already, saves x0-x30, NZCV, FPSR, FPCR and q0-q31,
 // calls the C handler, restores, switches back, and branches to the resume
 // address, which reloads x15-x17 and pops the 64 bytes. No instruction
 // before the save sets flags.
@@ -28,6 +28,13 @@ dynpoc_common_arm64:
 	adrp x15, dynpoc_off_m_g0
 	ldr x15, [x15, :lo12:dynpoc_off_m_g0]
 	ldr x16, [x16, x15]
+	// On g0 already (runtime.recovery runs there, from mcall), g0's saved
+	// SP is above the live frames: stay on this stack, below the stub's.
+	sub x15, x16, x28
+	cbnz x15, 2f
+	mov x15, x17
+	b 1f
+2:
 	adrp x15, dynpoc_off_g_sched_sp
 	ldr x15, [x15, :lo12:dynpoc_off_g_sched_sp]
 	ldr x15, [x16, x15]
