@@ -105,6 +105,8 @@ var stopTracer, afterTracer = func() {}, func() {}
 func main() {
 	workers := flag.Int("workers", 2*runtime.GOMAXPROCS(0), "worker goroutines")
 	duration := flag.Duration("duration", 20*time.Second, "run time")
+	until := flag.String("until", "", "stop once this file exists, or after "+
+		"-duration at the latest")
 	maxDepth := flag.Int("max-depth", 48, "max recursion depth")
 	tight := flag.Int("tight", 0, "goroutines calling probed in a tight loop, "+
 		"as workers 1000, 1001, ... with the string \"tight\"; they keep "+
@@ -273,7 +275,7 @@ func main() {
 			}
 		}()
 	}
-	time.Sleep(*duration)
+	waitUntil(*until, *duration)
 	if err := <-agentDone; err != nil {
 		panic(fmt.Sprintf("agentless: %v", err))
 	}
@@ -291,4 +293,18 @@ func main() {
 		fmt.Printf("worker %d last %d\n", w, l)
 	}
 	fmt.Println("target OK")
+}
+
+// waitUntil returns once the file at path exists, or after max. With no path
+// it waits max.
+func waitUntil(path string, max time.Duration) {
+	deadline := time.Now().Add(max)
+	for time.Now().Before(deadline) {
+		if path != "" {
+			if _, err := os.Stat(path); err == nil {
+				return
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }

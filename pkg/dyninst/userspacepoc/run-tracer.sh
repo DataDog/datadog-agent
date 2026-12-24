@@ -23,9 +23,10 @@ CGO_ENABLED=$cgo go build -tags bpf,dyninst_native,tracer -o bin/testprog-tracer
 go build -tags bpf,test -o bin/fakeagent ./cmd/fakeagent
 port=${PORT:-18126}
 snaps=$(mktemp)
+done=$(mktemp -u)
 aout=$(mktemp)
 tout=$(mktemp)
-./bin/fakeagent -addr 127.0.0.1:$port -phases "$phases" -out "$snaps" >"$aout" 2>&1 &
+./bin/fakeagent -addr 127.0.0.1:$port -phases "$phases" -out "$snaps" -done "$done" >"$aout" 2>&1 &
 apid=$!
 sleep 0.5
 set +e
@@ -36,7 +37,7 @@ DYNPOC_START_TRACER=1 \
   DD_REMOTE_CONFIG_POLL_INTERVAL_SECONDS=0.2 \
   DD_SERVICE=testprog DD_ENV=poc DD_VERSION=1 DD_TRACE_STARTUP_LOGS=false \
   DD_LIVE_PROBES_RUNTIME=$PWD/runtime/libdynpoc.so \
-  ./bin/testprog-tracer -duration $((total - 1))s ${TARGET_FLAGS:-} >"$tout" 2>&1
+  ./bin/testprog-tracer -until "$done" -duration $((total + 60))s ${TARGET_FLAGS:-} >"$tout" 2>&1
 tstatus=$?
 wait $apid
 astatus=$?
@@ -48,5 +49,5 @@ cat "$aout"
 echo "--- $(wc -l <"$snaps") snapshots; the first:"
 head -1 "$snaps" | cut -c1-500
 echo
-rm -f "$snaps" "$aout" "$tout"
+rm -f "$snaps" "$aout" "$tout" "$done"
 [ $tstatus -eq 0 ] && [ $astatus -eq 0 ]

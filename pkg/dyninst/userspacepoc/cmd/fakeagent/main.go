@@ -43,6 +43,10 @@ var (
 	out  = flag.String("out", "", "file to write the snapshots to, one per line")
 	wait = flag.Duration("wait", 2*time.Second, "how long to keep taking "+
 		"uploads after the last phase")
+	done = flag.String("done", "", "file to create after the last phase, "+
+		"for the target to stop")
+	applyTimeout = flag.Duration("apply-timeout", 30*time.Second, "how long "+
+		"the tracer may take to apply a phase's probes")
 )
 
 type phase struct {
@@ -62,7 +66,32 @@ type state struct {
 	// applied is the last apply state the tracer reported for each config
 	// ID through Remote Config.
 	applied map[string]string
+	// current has the apply states of the configs the tracer reported in its
+	// latest Remote Config request.
+	current map[string]uint64
 	outFile *os.File
+}
+
+// waitApplied waits until the tracer reports that it has applied exactly the
+// configs of ids: they are all it reports, and none is still unknown or
+// unacknowledged. It returns how long that took, or false on timeout.
+func (st *state) waitApplied(ids []string, timeout time.Duration) (time.Duration, bool) {
+	start := time.Now()
+	for time.Since(start) < timeout {
+		st.mu.Lock()
+		ok := len(st.current) == len(ids)
+		for _, id := range ids {
+			if s, found := st.current[id]; !found || s < 2 /* acknowledged */ {
+				ok = false
+			}
+		}
+		st.mu.Unlock()
+		if ok {
+			return time.Since(start), true
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return time.Since(start), false
 }
 
 var applyStates = map[uint64]string{0: "unknown", 1: "unacknowledged",
@@ -76,10 +105,12 @@ func (st *state) recordApplied(body []byte) {
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	st.current = map[string]uint64{}
 	for _, cs := range req.Client.State.ConfigStates {
 		if cs.Product != "LIVE_DEBUGGING" {
 			continue
 		}
+		st.current[cs.Id] = cs.ApplyState
 		v := applyStates[cs.ApplyState]
 		if cs.ApplyError != "" {
 			v += " (" + cs.ApplyError + ")"
@@ -232,7 +263,8 @@ func main() {
 		ps = append(ps, phase{d, specs})
 	}
 	st := &state{snapshots: map[int]map[string]int{},
-		statuses: map[string][]string{}, applied: map[string]string{}}
+		statuses: map[string][]string{}, applied: map[string]string{},
+		current: map[string]uint64{}}
 	if *out != "" {
 		f, err := os.Create(*out)
 		if err != nil {
@@ -274,22 +306,39 @@ func main() {
 	go func() { _ = http.Serve(ln, mux) }()
 	fmt.Printf("fake agent on %s\n", ln.Addr())
 
+	// A phase lasts p.d from when the tracer has applied it, so that how
+	// long installing takes does not change what the phase checks.
+	fail := false
 	for i, p := range ps {
 		st.mu.Lock()
 		st.phase = i
 		st.mu.Unlock()
 		rc.UpdateRemoteConfig(rcEntries(p.specs))
-		fmt.Printf("phase %d: %d probes %v for %v\n", i, len(p.specs), p.specs, p.d)
+		ids := make([]string, len(p.specs))
+		for j, s := range p.specs {
+			ids[j] = probeID(s)
+		}
+		took, ok := st.waitApplied(ids, *applyTimeout)
+		if !ok {
+			fmt.Printf("  FAIL: phase %d not applied after %v\n", i, took.Round(time.Millisecond))
+			fail = true
+		}
+		fmt.Printf("phase %d: %d probes %v, applied in %v, for %v\n", i, len(p.specs),
+			p.specs, took.Round(time.Millisecond), p.d)
 		time.Sleep(p.d)
 	}
 	st.mu.Lock()
 	st.phase = len(ps)
 	st.mu.Unlock()
+	if *done != "" {
+		if err := os.WriteFile(*done, nil, 0o644); err != nil {
+			log.Fatal(err)
+		}
+	}
 	time.Sleep(*wait)
 
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	fail := false
 	fmt.Printf("remote config polls %d, malformed snapshots %d\n", st.rcPolls, st.bad)
 	for i, p := range ps {
 		want := map[string]bool{}
@@ -354,11 +403,9 @@ func main() {
 	slices.Sort(appliedIDs)
 	for _, id := range appliedIDs {
 		fmt.Printf("remote config apply state %s: %s\n", id, st.applied[id])
-		ok := strings.HasPrefix(st.applied[id], "acknowledged")
-		if failing[id] {
-			ok = strings.HasPrefix(st.applied[id], "error")
-		}
-		if !ok {
+		// A probe that fails to install is still acknowledged: its failure
+		// is reported through its diagnostics.
+		if !strings.HasPrefix(st.applied[id], "acknowledged") {
 			fmt.Printf("  FAIL: unexpected apply state for %s\n", id)
 			fail = true
 		}
