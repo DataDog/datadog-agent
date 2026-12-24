@@ -205,6 +205,7 @@ func (c *Check) Run() error {
 		},
 		HostName:   c.hostName,
 		SystemInfo: c.systemInfo,
+		GPUDevices: collectGPUDevices(c.store),
 	}
 
 	var manifestMessages []model.MessageBody
