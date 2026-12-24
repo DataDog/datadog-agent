@@ -105,9 +105,15 @@ log "Deps to install ($(wc -l < "$DEPS_FILE") packages, ddtrace skipped):"
 cat "$DEPS_FILE"
 
 log "Installing datadog-checks-base [deps] (excluding ddtrace)"
+# Pin maturin in the isolated build envs (jellyfish sdist): maturin 1.17.0 locks
+# rustix 1.1.6, which fails to compile on AIX. 
+# Keep in sync with the maturin pin in 06-python-extensions.sh.
+BUILD_CONSTRAINTS_FILE="$BUILD_DIR/.deps-build-constraints.txt"
+echo "maturin==1.16.0" > "$BUILD_CONSTRAINTS_FILE"
 # ARFLAGS="" prevents the cc-rs "ar -cru cq" double-operation conflict.
 PATH="/opt/freeware/lib/RustSDK/${RUST_VERSION}/bin:$PATH" \
-  ARFLAGS="" xargs "$PIP" install --no-cache-dir < "$DEPS_FILE"
+  ARFLAGS="" xargs "$PIP" install --no-cache-dir --build-constraint "$BUILD_CONSTRAINTS_FILE" < "$DEPS_FILE"
+rm -f "$BUILD_CONSTRAINTS_FILE"
 log "datadog-checks-base [deps] installed successfully"
 
 # ─── Step 2: Freeze installed state to constraints file ───────────────────────
