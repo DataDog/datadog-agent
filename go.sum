@@ -125,6 +125,8 @@ github.com/DataDog/jsonapi v0.14.0 h1:OvXfzOwn1QQsBMw6KEe8vLlt7dRItc7rzS/iCMnLhF
 github.com/DataDog/jsonapi v0.14.0/go.mod h1:FUSGF3bwMARlVfXEoFo9R/CVlYYy9BGL4C/Prf6Ke3M=
 github.com/DataDog/kube-state-metrics/v2 v2.20.1-dd.1 h1:gqmOQ+H0gTcl7p1y3eGEWgK9gwydDjM/8p2q2a27XkE=
 github.com/DataDog/kube-state-metrics/v2 v2.20.1-dd.1/go.mod h1:1xxFEecNuwhg7QrtI+jPmwVXOTG3pMB8Wtn5cw/aqe4=
+github.com/DataDog/kube-state-metrics/v2 v2.21.1-dd.1 h1:8kUGgWDh+2yh4dVXhuHpIEBAe97P1PiZ65IJo0zt6Ho=
+github.com/DataDog/kube-state-metrics/v2 v2.21.1-dd.1/go.mod h1:1vzoAA2UL9vcuUKo1npNIbcp6eStLFLd2G5iE8yY0cI=
 github.com/DataDog/libdd-rc/ffi-hosts/go v0.4.0 h1:7HTdxJWgf/Ng1B8WP8nAXTAezg+sKjwCIZ2WXt05DOE=
 github.com/DataDog/libdd-rc/ffi-hosts/go v0.4.0/go.mod h1:LZVRZLmdEabg5chYF3VbixNm81pneSsvbG9N8YsePHo=
 github.com/DataDog/mmh3 v0.0.0-20210722141835-012dc69a9e49 h1:EbzDX8HPk5uE2FsJYxD74QmMw0/3CqSKhEr6teh0ncQ=
@@ -466,6 +468,8 @@ github.com/dlclark/regexp2 v1.12.0 h1:0j4c5qQmnC6XOWNjP3PIXURXN2gWx76rd3KvgdPkCz
 github.com/dlclark/regexp2 v1.12.0/go.mod h1:DHkYz0B9wPfa6wondMfaivmHpzrQ3v9q8cnmRbL6yW8=
 github.com/dlclark/regexp2/v2 v2.6.0 h1:KugbSrpXcRpziHIcqqFEXwKwi09LbPkTzvLRItf2mo8=
 github.com/dlclark/regexp2/v2 v2.6.0/go.mod h1:avUrQvPaLz2DrFNHJF0taWAFFX2C1GMSSoeiqFjcBmU=
+github.com/dlclark/regexp2/v2 v2.14.0 h1:aNc0ATkJdvROJjOLZmGUZMQQVgP9sMvdnlRdMICP2Ug=
+github.com/dlclark/regexp2/v2 v2.14.0/go.mod h1:avUrQvPaLz2DrFNHJF0taWAFFX2C1GMSSoeiqFjcBmU=
 github.com/docker/cli v29.10.2+incompatible h1:7dq1q3Hf/P7cnj/mmNZrFWJr6QGeHzC98+pfZkyhpPY=
 github.com/docker/cli v29.10.2+incompatible/go.mod h1:JLrzqnKDaYBop7H2jaqPtU4hHvMKP+vjCwu2uszcLI8=
 github.com/docker/distribution v2.8.3+incompatible h1:AtKxIZ36LoNK51+Z6RpzLpddBirtxJnzDrHLEKxTAYk=
@@ -1099,6 +1103,8 @@ github.com/ncruces/go-strftime v1.1.0 h1:vtPmPWMkb539RGV9WpWT9EwJGvrOCKvMNI4obWL
 github.com/ncruces/go-strftime v1.1.0/go.mod h1:yVaq7iwCN09vHRrKBrrflXT0M9tTMG2KmZ9Fj7xeG/g=
 github.com/netresearch/go-cron v0.15.1 h1:bTqeJwHizd5fZWlU1CPtzrCILAkp6UL8KLW4IU7HRhk=
 github.com/netresearch/go-cron v0.15.1/go.mod h1:79iktHfV90py3jcaFUtWcGSKbZXRev+WwoLMyV5eMvo=
+github.com/netresearch/go-cron v0.19.0 h1:G42M1vyZN+Pkgph0kCOLZyexEGXZ55uzprvTfFpytMI=
+github.com/netresearch/go-cron v0.19.0/go.mod h1:8HWm4hvHC3npgXeMSSEyGy3ZZBnLqDSLd+4v5al2i08=
 github.com/netsampler/goflow2 v1.3.8 h1:RPQRFy+diYIQSPEobanI0mE6s/HxYrCATaiXJrvNlxg=
 github.com/netsampler/goflow2 v1.3.8/go.mod h1:sdklMQYJojc2Q8VuC+yzS+9r2hK+VrDgDM81CEP0psw=
 github.com/nexus-rpc/nexus-proto-annotations v0.1.0 h1:2fELd+9sqUtNu6Fg//pw8YFsxOvp8vZ8hfP0nHhNI80=
@@ -2366,6 +2372,8 @@ k8s.io/metrics v0.37.4 h1:8+nIwUDhiFg5wvqxBa1ihkBubPdzH4biejlUZbO+1VU=
 k8s.io/metrics v0.37.4/go.mod h1:x8DDhIm3BnXrDkAnYELegbiboMrUhsH7fupXckjEJF0=
 k8s.io/sample-controller v0.37.1 h1:0He5Y5C6L1SwyOmWt7gBo6/EWr00ulyx/i0QIN00Rr0=
 k8s.io/sample-controller v0.37.1/go.mod h1:hOEBuFB4A4nHSiEetmC+kRhE4lqJkOM6vbBNe3qHJRQ=
+k8s.io/sample-controller v0.37.4 h1:mhCgGiH+uZAOHIXrEVwwQw6v7St+NXJqUxT8OtGk9cU=
+k8s.io/sample-controller v0.37.4/go.mod h1:jaAvenxeFF9aXuzh0+ZMB9RsHuL7CbnKF5Pn+GlQmng=
 k8s.io/streaming v0.37.4 h1:Y6+ZaRyBU8Y1+a34eE3rfXjUcOWmil+yQs+FLOLCEfI=
 k8s.io/streaming v0.37.4/go.mod h1:ENqQHGd6mJyqhN7g9e62JSNJ5gyMhNuOY82IwReStQc=
 k8s.io/utils v0.0.0-20261203222508-229abab9d2c4 h1:TL0qV6UR0NXfu0qHWMmZNYzvGCPlPDe9RI9MgUzbU80=
