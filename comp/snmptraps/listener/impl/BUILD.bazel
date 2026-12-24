@@ -19,6 +19,7 @@ go_library(
         "//comp/snmptraps/packet",
         "//comp/snmptraps/status/def",
         "//pkg/aggregator/sender",
+        "//pkg/util/log",
         "@com_github_gosnmp_gosnmp//:gosnmp",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",

@@ -164,6 +164,97 @@ func TestServerV3(t *testing.T) {
 	assertVariables(t, packet)
 }
 
+func TestServerV3KeepsListeningAfterMalformedHeader(t *testing.T) {
+	port := ndmtestutils.UniqueTestPort(t.Name())
+	userV3 := config.UserV3{Username: "user", AuthKey: "password", AuthProtocol: "sha", PrivKey: "password", PrivProtocol: "aes"}
+	cfg := &config.TrapsConfig{Port: port, BindHost: "127.0.0.1", Users: []config.UserV3{userV3}}
+	s := listenerTestSetup(t, cfg)
+	secParams := &gosnmp.UsmSecurityParameters{
+		UserName:                 "user",
+		AuthoritativeEngineID:    "foobarbaz",
+		AuthenticationPassphrase: "password",
+		AuthenticationProtocol:   gosnmp.SHA,
+		PrivacyPassphrase:        "password",
+		PrivacyProtocol:          gosnmp.AES,
+	}
+	conn, err := net.Dial("udp", cfg.Addr())
+	require.NoError(t, err)
+	defer conn.Close()
+
+	// A second round checks the listener survives more than one restart.
+	for round := 1; round <= 2; round++ {
+		_, err = conn.Write(malformedV3Header)
+		require.NoError(t, err)
+
+		// Traps sent while the listener restarts can be dropped, so resend until one arrives.
+		var packet *packetModule.SnmpPacket
+		for attempt := 0; attempt < 10 && packet == nil; attempt++ {
+			sendTestV3Trap(t, cfg, gosnmp.AuthPriv, secParams)
+			packet, _ = receivePacket(s, 200*time.Millisecond)
+		}
+		require.NotNil(t, packet, "no trap received after malformed packet in round %d", round)
+		assertVariables(t, packet)
+
+		for drained := false; !drained; {
+			select {
+			case <-s.Listener.Packets():
+			case <-time.After(100 * time.Millisecond):
+				drained = true
+			}
+		}
+	}
+
+	start := time.Now()
+	require.NoError(t, s.Listener.(*trapListener).stop())
+	assert.Less(t, time.Since(start), time.Second)
+	released, err := net.ListenPacket("udp", cfg.Addr())
+	require.NoError(t, err)
+	released.Close()
+}
+
+func TestStopAfterRestartFailsToBind(t *testing.T) {
+	port := ndmtestutils.UniqueTestPort(t.Name())
+	userV3 := config.UserV3{Username: "user", AuthKey: "password", AuthProtocol: "sha", PrivKey: "password", PrivProtocol: "aes"}
+	cfg := &config.TrapsConfig{Port: port, BindHost: "127.0.0.1", Users: []config.UserV3{userV3}}
+	s := listenerTestSetup(t, cfg)
+	l := s.Listener.(*trapListener)
+
+	conn, err := net.Dial("udp", cfg.Addr())
+	require.NoError(t, err)
+	defer conn.Close()
+
+	// Hold the restart until the port is taken, so the restarted Listen fails to bind.
+	taken := func() net.PacketConn {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		_, err := conn.Write(malformedV3Header)
+		require.NoError(t, err)
+		bound := make(chan net.PacketConn, 1)
+		require.Eventually(t, func() bool {
+			c, err := net.ListenPacket("udp", cfg.Addr())
+			if err != nil {
+				return false
+			}
+			bound <- c
+			return true
+		}, 2*time.Second, 10*time.Millisecond)
+		return <-bound
+	}()
+	defer taken.Close()
+
+	select {
+	case <-l.runDone:
+	case <-time.After(2 * time.Second):
+		require.Fail(t, "listener still running after failing to bind")
+	}
+	start := time.Now()
+	require.NoError(t, l.stop())
+	assert.Less(t, time.Since(start), time.Second)
+}
+
+// SNMPv3 message whose element after the version is not a SEQUENCE.
+var malformedV3Header = []byte{0x30, 0x05, 0x02, 0x01, 0x03, 0x04, 0x00}
+
 var users = []config.UserV3{
 	{Username: "user", AuthKey: "password", AuthProtocol: "sha", PrivKey: "password", PrivProtocol: "aes"},
 	{Username: "user2", AuthKey: "password2", AuthProtocol: "md5", PrivKey: "password", PrivProtocol: "des"},
