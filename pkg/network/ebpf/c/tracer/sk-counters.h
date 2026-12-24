@@ -489,15 +489,23 @@ static __always_inline bool sk_counters_close(struct sock *sk, conn_tuple_t *key
     // Not for a failed connection, whose failure tcp_done recorded under the opener's key, nor for a kernel thread:
     // the last fd of a socket caught in an SCM_RIGHTS cycle is released by the unix GC, and tcp_close then runs in a
     // kworker (delayed_fput).
-    if (sk_counters_pid_mode() == SK_COUNTERS_PID_CLOSER && key->pid != 0 && key->pid != sto->tup.pid && !sto->failed &&
+    __u32 opener = sto->tup.pid;
+    bool rekeyed = false;
+    if (sk_counters_pid_mode() == SK_COUNTERS_PID_CLOSER && key->pid != 0 && key->pid != opener && !sto->failed &&
         !(bpf_get_current_task_btf()->flags & SK_COUNTERS_PF_KTHREAD)) {
         sto->offset_sent = sto->reported_sent;
         sto->offset_recv = sto->reported_recv;
         sto->tup.pid = key->pid;
+        rekeyed = true;
     }
     struct tcp_sock *tp = bpf_skc_to_tcp_sock(sk);
     if (tp) {
         sk_counters_sync(sk, tp, sto, true);
+    }
+    if (rekeyed && !bpf_map_lookup_elem(&conn_stats, &sto->tup)) {
+        // nothing moved since the opener's entry last reported, so the sync created none for the closer: report the
+        // close under the opener rather than under nobody
+        sto->tup.pid = opener;
     }
     *key = sto->tup;
     return true;
