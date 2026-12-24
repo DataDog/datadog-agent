@@ -15,7 +15,12 @@ type Reg uint32
 const (
 	RegFP Reg = 1 // rbp / x29.
 	RegLR Reg = 2 // x30.
+	// RegGPR + n is general register n (arm64, n < 29).
+	RegGPR Reg = 0x100
 )
+
+// maxStores is the most stores the runtime replays (DYNPOC_MAX_FX_STORES).
+const maxStores = 8
 
 // Store is a prologue store: [entry SP + SPOff] = Reg (as of the handler
 // point).
@@ -100,22 +105,31 @@ func PrologueAMD64(addr uint64, code []byte, from, to uint64) (*Effects, error) 
 }
 
 // PrologueARM64 is PrologueAMD64 for arm64. It accepts:
-// STR X29|X30, [SP, #n]! / [SP, #n] / STUR; STP X29, X30, [SP, #n]!;
-// SUB SP, SP, #n; SUB X29, SP, #n; ADD X29, SP, #n.
+// STR Xn, [SP, #n]! / [SP, #n] / STUR; STP X29, X30, [SP, #n]!;
+// SUB SP, SP, #n; SUB X29, SP, #n; ADD X29, SP, #n; and the large-frame
+// sequence SUB Xt, SP, #n; STP X29, X30, [Xt, #m]; MOV SP, Xt.
 func PrologueARM64(addr uint64, code []byte, from, to uint64) (*Effects, error) {
 	if from < addr || to < from || to > addr+uint64(len(code)) || (to-from)%4 != 0 {
 		return nil, fmt.Errorf("bad range [%#x, %#x)", from, to)
 	}
 	e := &Effects{}
 	sp := int32(0)
+	// tmp has the scratch registers that hold an address relative to the
+	// entry SP, as the large-frame prologue computes the new SP in one.
+	tmp := map[uint32]int32{}
 	reg := func(r uint32) (Reg, bool) {
-		switch r {
-		case 29:
-			return RegFP, true
-		case 30:
-			return RegLR, true
+		if _, written := tmp[r]; written {
+			return 0, false // The store is of a value the handler lacks.
 		}
-		return 0, false
+		switch {
+		case r == 29:
+			return RegFP, true
+		case r == 30:
+			return RegLR, true
+		case r < 29: // Spills of argument registers, say.
+			return RegGPR + Reg(r), true
+		}
+		return 0, false // XZR.
 	}
 	simm := func(v uint32, bits uint) int32 {
 		return int32(v<<(32-bits)) >> (32 - bits)
@@ -152,8 +166,27 @@ func PrologueARM64(addr uint64, code []byte, from, to uint64) (*Effects, error) 
 			}
 			sp += simm((w>>15)&0x7f, 7) * 8
 			e.Stores = append(e.Stores, Store{SPOff: sp, Reg: r1}, Store{SPOff: sp + 8, Reg: r2})
+		case w&0xffc00000 == 0xa9000000: // STP, signed offset.
+			base, okb := sp, rn == 31
+			if !okb {
+				base, okb = tmp[rn]
+			}
+			r1, ok1 := reg(rt)
+			r2, ok2 := reg((w >> 10) & 31)
+			if !okb || !ok1 || !ok2 {
+				return nil, bad
+			}
+			off := base + simm((w>>15)&0x7f, 7)*8
+			e.Stores = append(e.Stores, Store{SPOff: off, Reg: r1}, Store{SPOff: off + 8, Reg: r2})
 		case w&0x7f800000 == 0x51000000 || w&0x7f800000 == 0x11000000: // SUB/ADD (imm).
-			if w>>31 == 0 || rn != 31 {
+			if w>>31 == 0 || w&0x20000000 != 0 { // 32-bit or flag-setting.
+				return nil, bad
+			}
+			src, ok := sp, rn == 31
+			if !ok {
+				src, ok = tmp[rn]
+			}
+			if !ok {
 				return nil, bad
 			}
 			imm := int32((w >> 10) & 0xfff)
@@ -165,17 +198,19 @@ func PrologueARM64(addr uint64, code []byte, from, to uint64) (*Effects, error) 
 			}
 			switch rt { // Rd.
 			case 31:
-				sp += imm
+				sp = src + imm
 			case 29:
-				e.FPSet, e.FPOff = true, sp+imm
-			default:
+				e.FPSet, e.FPOff = true, src+imm
+			case 30, 28, 18: // LR, g and the platform register.
 				return nil, bad
+			default:
+				tmp[rt] = src + imm
 			}
 		default:
 			return nil, bad
 		}
 	}
-	if len(e.Stores) > 4 {
+	if len(e.Stores) > maxStores {
 		return nil, fmt.Errorf("prologue has %d stores", len(e.Stores))
 	}
 	e.SPDelta = sp

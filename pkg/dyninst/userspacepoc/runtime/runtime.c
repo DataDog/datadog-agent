@@ -270,17 +270,25 @@ static void args_hit(uint32_t id, const uint64_t *abi, const uint64_t *fabi,
 }
 
 // Builds the overlay of the prologue's stores. fp and lr are the register
-// values at the handler point.
+// values at the handler point, and gpr, if not null, the 29 general
+// registers below them.
 static uint32_t prologue_stores(const struct dynpoc_probe *p, uint64_t esp,
-                                uint64_t fp, uint64_t lr,
+                                uint64_t fp, uint64_t lr, const uint64_t *gpr,
                                 struct dn_store *out) {
   uint32_t n = p->nstores;
   if (n > DYNPOC_MAX_FX_STORES) {
     n = DYNPOC_MAX_FX_STORES;
   }
   for (uint32_t i = 0; i < n; i++) {
+    uint32_t reg = p->stores[i].reg;
     out[i].addr = esp + (int64_t)p->stores[i].sp_off;
-    out[i].value = p->stores[i].reg == DYNPOC_FX_LR ? lr : fp;
+    if (reg == DYNPOC_FX_LR) {
+      out[i].value = lr;
+    } else if (reg >= DYNPOC_FX_GPR && reg < DYNPOC_FX_GPR + 29 && gpr) {
+      out[i].value = gpr[reg - DYNPOC_FX_GPR];
+    } else {
+      out[i].value = fp;
+    }
   }
   return n;
 }
@@ -312,7 +320,7 @@ HIDDEN void dynpoc_handler_amd64(struct dynpoc_regs_amd64 *r,
     // scratch after the stub saved them.
     uint64_t esp = r->gsp + 40;
     struct dn_store st[DYNPOC_MAX_FX_STORES];
-    uint32_t nst = prologue_stores(dp, esp, r->rbp, 0, st);
+    uint32_t nst = prologue_stores(dp, esp, r->rbp, 0, 0 /* gpr */, st);
     uint64_t in[17] = {r->rax, r->rdx, r->rcx, r->rbx, r->rsi, r->rdi,
                        dp->fp_set ? esp + (int64_t)dp->fp_off : r->rbp,
                        esp + (int64_t)dp->sp_delta,
@@ -367,8 +375,6 @@ HIDDEN void dynpoc_handler_arm64(struct dynpoc_regs_arm64 *r) {
     // The stub's 64 bytes sit below the entry SP; x15, x16 and x17 were
     // used as scratch after the stub saved them.
     uint64_t esp = r->gsp + 64;
-    struct dn_store st[DYNPOC_MAX_FX_STORES];
-    uint32_t nst = prologue_stores(dp, esp, r->x[29], r->x[30], st);
     uint64_t in[33];
     for (int i = 0; i < 31; i++) {
       in[i] = r->x[i];
@@ -376,6 +382,8 @@ HIDDEN void dynpoc_handler_arm64(struct dynpoc_regs_arm64 *r) {
     in[15] = frame[2];
     in[16] = frame[0];
     in[17] = frame[1];
+    struct dn_store st[DYNPOC_MAX_FX_STORES];
+    uint32_t nst = prologue_stores(dp, esp, r->x[29], r->x[30], in, st);
     if (dp->fp_set) {
       in[29] = esp + (int64_t)dp->fp_off;
     }

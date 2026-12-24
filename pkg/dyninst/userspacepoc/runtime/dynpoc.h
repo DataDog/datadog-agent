@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 #define DYNPOC_MAGIC 0x31434f504e5944ULL /* "DYNPOC1" little-endian. */
-#define DYNPOC_VERSION 8
+#define DYNPOC_VERSION 9
 
 #define DYNPOC_ARCH_AMD64 1
 #define DYNPOC_ARCH_ARM64 2
@@ -20,7 +20,7 @@
 #define DYNPOC_CMD_DATA 4096
 #define DYNPOC_RING_SLOTS 65536 /* Must be a power of two. */
 #define DYNPOC_DN_NAME_MAX 64
-#define DYNPOC_MAX_FX_STORES 4
+#define DYNPOC_MAX_FX_STORES 8
 #define DYNPOC_MAX_SITES 64
 #define DYNPOC_SITE_MAX_LEN 16
 // Capacities of the byte rings that stand in for the dyninst program's
@@ -91,6 +91,9 @@ enum dynpoc_mode {
 enum dynpoc_fx_reg {
   DYNPOC_FX_FP = 1, // rbp / x29 as of the handler point.
   DYNPOC_FX_LR = 2, // x30 (arm64 only).
+  // DYNPOC_FX_GPR + n is general register n as of the handler point (arm64
+  // only, n < 29).
+  DYNPOC_FX_GPR = 0x100,
 };
 
 // One store the prologue performs between the handler point and the

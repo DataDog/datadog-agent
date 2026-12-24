@@ -15,7 +15,7 @@ import (
 // Constants mirrored from dynpoc.h.
 const (
 	Magic     = 0x31434f504e5944
-	Version   = 8
+	Version   = 9
 	ArchAMD64 = 1
 	ArchARM64 = 2
 
@@ -26,7 +26,7 @@ const (
 	RingSlots = 65536
 
 	DNNameMax    = 64
-	MaxFXStores  = 4
+	MaxFXStores  = 8
 	MaxSites     = 64
 	SiteMaxLen   = 16
 	OutRingCap   = 1 << 23
