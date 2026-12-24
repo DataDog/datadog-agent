@@ -89,7 +89,8 @@ func AMD64(addr uint64, code []byte, unsafe []binfo.PCRange) (*Plan, error) {
 		return nil, fmt.Errorf("region is %d bytes, need 5", end-start)
 	}
 	morestack := addr + uint64(end) + uint64(int64(rel))
-	if err := checkInteriorUnsafe(addr+uint64(start), addr+uint64(end), unsafe); err != nil {
+	// The only instruction boundary strictly inside the region is the JLS.
+	if err := checkInteriorUnsafe([]uint64{addr + uint64(jls.off)}, unsafe); err != nil {
 		return nil, err
 	}
 
@@ -187,12 +188,15 @@ func (p *Plan) PatchAMD64(tramp uint64) ([]byte, error) {
 	return b, nil
 }
 
-// checkInteriorUnsafe verifies that no PC strictly inside (start, end) is an
-// async-preemption point: such a PC could be the saved PC of a parked
-// goroutine, which the stop-the-world check cannot see. RestartAtEntry is
-// acceptable because preemption there resumes at the function entry.
-func checkInteriorUnsafe(start, end uint64, ups []binfo.PCRange) error {
-	for pc := start + 1; pc < end; pc++ {
+// checkInteriorUnsafe verifies that none of pcs, the instruction boundaries
+// strictly inside a patch region, is an async-preemption point: such a PC
+// could be the saved PC of a parked goroutine, which the stop-the-world check
+// cannot see. Only instruction boundaries matter, since a saved PC is always
+// one; the PCDATA range of the region's first instruction, a preemption
+// point, covers that instruction's other bytes. RestartAtEntry is acceptable
+// because preemption there resumes at the function entry.
+func checkInteriorUnsafe(pcs []uint64, ups []binfo.PCRange) error {
+	for _, pc := range pcs {
 		v := int32(binfo.UnsafePointSafe)
 		for _, r := range ups {
 			if pc >= r.Start && pc < r.End {
