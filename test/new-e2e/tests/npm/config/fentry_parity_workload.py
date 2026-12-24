@@ -152,22 +152,32 @@ def tcp_refused(family, count):
 
 
 def tcp_state(sock):
-    """the socket's TCP state, from TCP_INFO, which unlike SO_ERROR leaves a pending error in place"""
+    """the socket's TCP state, from TCP_INFO, which (unlike SO_ERROR) has no side effect"""
     return sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_INFO, 104)[0]
 
 
 TCP_CLOSE = 7
 
 
+def wait_for_reset(sock):
+    """wait until the server's reset has closed the socket; True if it did"""
+    for _ in range(int(TIMEOUT / 0.01)):
+        if tcp_state(sock) == TCP_CLOSE:
+            return True
+        time.sleep(0.01)
+    return False
+
+
 def tcp_reset(kind, count):
     """the server resets each connection (SO_LINGER 0) once it has the client's 1 KiB
 
-    econnreset: the reset reaches an established client, which closes the
-    socket without reading the error, so it's still pending when the socket
-    closes and the tracers record the connection as failed with ECONNRESET.
-    (Reading it, e.g. with recv, would clear it.)
+    econnreset: the reset reaches an established client. The kernel sets the
+    socket error to ECONNRESET and calls tcp_done, where the tracers record the
+    connection as failed with ECONNRESET, whatever the client does next.
     epipe: the server sends its FIN first, so the reset reaches a client in
     CLOSE_WAIT, which the kernel reports to the client's next write as EPIPE.
+    The tracers don't record EPIPE as a failure; the case is there to compare
+    how both handle a reset in CLOSE_WAIT.
     """
 
     def handler(conn):
@@ -189,20 +199,16 @@ def tcp_reset(kind, count):
                 try:
                     recv_until_eof(c)
                     c.sendall(b"k")
-                    # the reset follows the server reading "k"; wait for it so
-                    # nothing more is sent before it arrives
-                    time.sleep(0.2)
-                    c.sendall(b"z")
+                    # the reset follows the server reading "k"; nothing more is
+                    # sent until it has arrived
+                    if wait_for_reset(c):
+                        c.sendall(b"z")
                 except BrokenPipeError:
                     seen = "epipe"
                 except ConnectionResetError:
                     seen = "econnreset"
-            else:
-                for _ in range(100):
-                    if tcp_state(c) == TCP_CLOSE:
-                        seen = "reset"
-                        break
-                    time.sleep(0.01)
+            elif wait_for_reset(c):
+                seen = "reset"
             summary["tcp_reset"].append({"lport": lport, "rport": port, "kind": kind, "seen": seen})
     t.join(TIMEOUT)
 

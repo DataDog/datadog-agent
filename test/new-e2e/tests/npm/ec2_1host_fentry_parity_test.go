@@ -108,7 +108,7 @@ func (s *fentryParitySuite) SetupSuite() {
 	// both agents must be reporting before the workload runs. A reused stack's
 	// fakeintake still holds the payloads of the previous fentry container, so
 	// only payloads sent from now on count.
-	s.Env().FakeIntake.Client().FlushServerAndResetAggregators()
+	require.NoError(s.T(), s.Env().FakeIntake.Client().FlushServerAndResetAggregators())
 	require.True(s.T(), s.EventuallyWithT(func(c *assert.CollectT) {
 		names, err := s.Env().FakeIntake.Client().GetConnectionsNames()
 		if !assert.NoError(c, err) {
@@ -307,11 +307,12 @@ func (s *fentryParitySuite) TestKprobeFentryParity() {
 	summary, err := parseParityWorkloadSummary(out)
 	require.NoError(s.T(), err)
 	s.writeOutput("workload.json", []byte(out))
+	// what the agents reported is worth keeping even when the workload fell short
+	defer s.writeParityOutput(summary.Pid)
 	s.T().Logf("workload (pid %d): %d TCP exchanges, %d refused, %d reset, %d UDP exchanges, DNS %d/%d answered, %d TLS connections",
 		summary.Pid, len(summary.TCP), summary.TCPRefused, len(summary.TCPReset), len(summary.UDP),
 		summary.DNS.Responses, summary.DNS.Queries, len(summary.TLS.Connections))
 	require.Empty(s.T(), summary.incomplete(), "the workload didn't do everything it should")
-	defer s.writeParityOutput(summary.Pid)
 
 	var mu sync.Mutex
 	var agreeingSince, firstAgreement time.Time

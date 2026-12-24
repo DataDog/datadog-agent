@@ -445,9 +445,9 @@ func missingFromParityTotals(s *parityWorkloadSummary, totals parityTotals) []st
 	}
 	for _, r := range s.TCPReset {
 		client, _ := checkTCP("reset ("+r.Kind+")", r.parityPorts, 0, 0, false)
-		// the client closes an econnreset connection with the error still
-		// pending, so the tracers record it; an EPIPE has been read by the
-		// client's write and cleared, so it leaves nothing to record
+		// a reset reaching an established socket is recorded as an ECONNRESET
+		// failure (at tcp_done); the tracers don't record EPIPE, the error a
+		// reset in CLOSE_WAIT gives, so the epipe connections have none
 		if r.Kind == "econnreset" && client != nil && client.TCPFailures[errnoECONNRESET] == 0 {
 			missing = append(missing, fmt.Sprintf("reset (econnreset) client %d->%d: no ECONNRESET failure (failures %s)",
 				r.LPort, r.RPort, mapString(client.TCPFailures)))

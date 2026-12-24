@@ -341,10 +341,12 @@ func TestParityWorkloadIncomplete(t *testing.T) {
 	s.DNS.Responses = 0
 	s.TLS.Error = "tls: handshake failed"
 	s.TCPReset[0].Seen = "none"
+	s.TCPReset[1].Seen = "econnreset"
 	assert.Equal(t, []string{
 		"TLS: tls: handshake failed",
 		"no answer to any of 2 DNS queries to the local resolver",
 		`reset connection 40002->5002 (econnreset): client saw "none", want "reset"`,
+		`reset connection 40003->5003 (epipe): client saw "econnreset", want "epipe"`,
 	}, s.incomplete())
 }
 
