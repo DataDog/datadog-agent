@@ -1,0 +1,5 @@
+---
+fixes:
+  - |
+    Fix Cluster Agent ``workload-list --json`` and ``--pretty-json`` failing
+    when deployments contain injectable or detected container languages.

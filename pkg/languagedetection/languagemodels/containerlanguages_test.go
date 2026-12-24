@@ -6,13 +6,43 @@
 package languagemodels
 
 import (
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+func TestContainersLanguagesMarshalJSON(t *testing.T) {
+	tests := []struct {
+		name      string
+		languages ContainersLanguages
+		want      string
+	}{
+		{name: "nil", want: `null`},
+		{name: "empty", languages: ContainersLanguages{}, want: `{}`},
+		{
+			name: "regular and init containers with the same name",
+			languages: ContainersLanguages{
+				*NewContainer("app"):     {"java": {}, "python": {}},
+				*NewInitContainer("app"): {"go": {}},
+				*NewContainer("empty"):   {},
+				*NewContainer("unknown"): nil,
+			},
+			want: `{"app":{"java":{},"python":{}},"init.app":{"go":{}},"empty":{},"unknown":null}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := json.Marshal(tt.languages)
+			require.NoError(t, err)
+			assert.JSONEq(t, tt.want, string(got))
+		})
+	}
+}
 
 //////////////////////////////////////////
 //                                      //

@@ -6,6 +6,7 @@
 package languagemodels
 
 import (
+	"encoding/json"
 	"reflect"
 	"sort"
 	"strings"
@@ -49,6 +50,23 @@ func NewInitContainer(containerName string) *Container {
 
 // ContainersLanguages handles mapping containers to language sets
 type ContainersLanguages map[Container]LanguageSet
+
+// MarshalJSON encodes container names as JSON object keys, using the same
+// "init." prefix for init containers as language annotations.
+func (c ContainersLanguages) MarshalJSON() ([]byte, error) {
+	var languages map[string]LanguageSet
+	if c != nil {
+		languages = make(map[string]LanguageSet, len(c))
+	}
+	for container, languageSet := range c {
+		name := container.Name
+		if container.Init {
+			name = "init." + name
+		}
+		languages[name] = languageSet
+	}
+	return json.Marshal(languages)
+}
 
 // ToProto returns two proto messages ContainerLanguageDetails
 // The first one contains standard containers

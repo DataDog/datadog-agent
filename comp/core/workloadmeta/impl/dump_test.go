@@ -6,6 +6,7 @@
 package workloadmetaimpl
 
 import (
+	"encoding/json"
 	"testing"
 
 	v1 "github.com/opencontainers/image-spec/specs-go/v1"
@@ -13,7 +14,43 @@ import (
 	"github.com/stretchr/testify/require"
 
 	wmdef "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
+	"github.com/DataDog/datadog-agent/pkg/languagedetection/languagemodels"
 )
+
+func TestBuildWorkloadResponseDeploymentLanguages(t *testing.T) {
+	s := newWorkloadmetaObject(t)
+	s.handleEvents([]wmdef.CollectorEvent{{
+		Type:   wmdef.EventTypeSet,
+		Source: wmdef.SourceKubeAPIServer,
+		Entity: &wmdef.KubernetesDeployment{
+			EntityID: wmdef.EntityID{Kind: wmdef.KindKubernetesDeployment, ID: "default/app"},
+			InjectableLanguages: languagemodels.ContainersLanguages{
+				*languagemodels.NewContainer("app"):     {"java": {}},
+				*languagemodels.NewInitContainer("app"): {"python": {}},
+			},
+			DetectedLanguages: languagemodels.ContainersLanguages{
+				*languagemodels.NewContainer("app"): {"java": {}, "python": {}},
+			},
+		},
+	}})
+	for _, search := range []string{"", "kubernetes_deployment", "default/app"} {
+		t.Run("search="+search, func(t *testing.T) {
+			body, err := wmdef.BuildWorkloadResponse(s, false, search, true)
+			require.NoError(t, err)
+			var response struct {
+				Entities map[string][]struct {
+					InjectableLanguages json.RawMessage
+					DetectedLanguages   json.RawMessage
+				}
+			}
+			require.NoError(t, json.Unmarshal(body, &response))
+			deployments := response.Entities["kubernetes_deployment"]
+			require.Len(t, deployments, 1)
+			assert.JSONEq(t, `{"app":{"java":{}},"init.app":{"python":{}}}`, string(deployments[0].InjectableLanguages))
+			assert.JSONEq(t, `{"app":{"java":{},"python":{}}}`, string(deployments[0].DetectedLanguages))
+		})
+	}
+}
 
 func TestDump(t *testing.T) {
 	s := newWorkloadmetaObject(t)
