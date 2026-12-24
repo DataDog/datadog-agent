@@ -22,7 +22,6 @@ import (
 	ipcfx "github.com/DataDog/datadog-agent/comp/core/ipc/fx"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/clusterchecks/types"
-	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	clusterAgentFlare "github.com/DataDog/datadog-agent/pkg/flare/clusteragent"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 )
@@ -125,9 +124,9 @@ func run(_ log.Component, _ config.Component, cliParams *cliParams, client ipc.H
 	return clusterAgentFlare.GetEndpointsChecks(color.Output, cliParams.checkName, client)
 }
 
-func rebalance(_ log.Component, client ipc.HTTPClient, cliParams *cliParams) error {
+func rebalance(_ log.Component, cfg config.Component, client ipc.HTTPClient, cliParams *cliParams) error {
 	fmt.Println("Requesting a cluster check rebalance...")
-	urlstr := fmt.Sprintf("https://localhost:%v/api/v1/clusterchecks/rebalance", pkgconfigsetup.Datadog().GetInt("cluster_agent.cmd_port"))
+	urlstr := fmt.Sprintf("https://localhost:%v/api/v1/clusterchecks/rebalance", cfg.GetInt("cluster_agent.cmd_port"))
 
 	// Construct the POST payload.
 	payload := map[string]bool{
