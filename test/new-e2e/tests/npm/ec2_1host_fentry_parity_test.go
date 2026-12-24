@@ -8,7 +8,10 @@ package npm
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -32,7 +35,9 @@ import (
 // report to the one fakeintake, where the hostname tells them apart. A scripted
 // workload then makes TCP, UDP (including a dual-stack server), DNS, TLS,
 // refused and reset connections, and the test checks that both agents report
-// exactly the same totals for every workload connection.
+// exactly the same totals for every workload connection, and that those totals
+// match what the workload itself did. Both agents' totals are written to the
+// suite's output directory, pass or fail.
 const (
 	parityKprobeHostname  = "parity-kprobe"
 	parityFentryHostname  = "parity-fentry"
@@ -62,17 +67,24 @@ func fentryParityProvisioner(osDesc e2eos.Descriptor) e2e.SuiteOption {
 			dockeragentparams.WithAgentServiceEnvVariable("DD_SYSTEM_PROBE_NETWORK_ENABLED", pulumi.StringPtr("true")),
 			dockeragentparams.WithAgentServiceEnvVariable("DD_NETWORK_CONFIG_ENABLE_FENTRY", pulumi.StringPtr("false")),
 			dockeragentparams.WithAgentServiceEnvVariable("DD_HOSTNAME", pulumi.StringPtr(parityKprobeHostname)),
+			// the workload's DNS queries go to systemd-resolved on 127.0.0.53,
+			// which system-probe otherwise leaves out of DNS stats
+			dockeragentparams.WithAgentServiceEnvVariable("DD_COLLECT_LOCAL_DNS", pulumi.StringPtr("true")),
 		),
 	)))
 }
 
-// TestEC2FentryParityUbuntu2204Suite runs on kernel 6.8, Ubuntu 22.04's last HWE kernel
+// The kernels are those of the pinned e2e AMIs in platforms.json, which the
+// suite logs; with the AMIs of 2026-12-16 they are 6.8.0-1073-aws (22.04) and
+// 7.0.0-1021-aws (24.04)
+
+// TestEC2FentryParityUbuntu2204Suite runs on Ubuntu 22.04's 6.8 AWS kernel
 func TestEC2FentryParityUbuntu2204Suite(t *testing.T) {
 	t.Parallel()
 	e2e.Run(t, &fentryParityUbuntu2204Suite{}, fentryParityProvisioner(e2eos.Ubuntu2204))
 }
 
-// TestEC2FentryParityUbuntu2404Suite runs on Ubuntu 24.04's rolling AWS kernel (6.14 or later)
+// TestEC2FentryParityUbuntu2404Suite runs on Ubuntu 24.04's rolling AWS kernel, 7.0 as of the pinned AMI
 func TestEC2FentryParityUbuntu2404Suite(t *testing.T) {
 	t.Parallel()
 	e2e.Run(t, &fentryParityUbuntu2404Suite{}, fentryParityProvisioner(e2eos.Ubuntu2404))
@@ -93,8 +105,11 @@ func (s *fentryParitySuite) SetupSuite() {
 	s.waitForTracer(s.Env().Agent.ContainerName, "kprobe")
 	s.waitForTracer(parityFentryContainer, "fentry")
 
-	// both agents must be reporting before the workload runs
-	s.EventuallyWithT(func(c *assert.CollectT) {
+	// both agents must be reporting before the workload runs. A reused stack's
+	// fakeintake still holds the payloads of the previous fentry container, so
+	// only payloads sent from now on count.
+	s.Env().FakeIntake.Client().FlushServerAndResetAggregators()
+	require.True(s.T(), s.EventuallyWithT(func(c *assert.CollectT) {
 		names, err := s.Env().FakeIntake.Client().GetConnectionsNames()
 		if !assert.NoError(c, err) {
 			return
@@ -102,7 +117,7 @@ func (s *fentryParitySuite) SetupSuite() {
 		for _, h := range []string{parityKprobeHostname, parityFentryHostname} {
 			assert.True(c, hasHostname(names, h), "no connections payload from %s yet (have %v)", h, names)
 		}
-	}, 5*time.Minute, 10*time.Second, "both agents should report connections")
+	}, 5*time.Minute, 10*time.Second, "both agents should report connections"))
 }
 
 func hasHostname(names []string, hostname string) bool {
@@ -170,9 +185,13 @@ func (s *fentryParitySuite) startFentryAgent() {
 	for k, v := range override {
 		env.WriteString(k + "=" + v + "\n")
 	}
+	// the env file holds the API key: keep it private, and remove it once the
+	// container has started
 	envFile := parityWorkDir + "/fentry-agent.env"
+	host.MustExecute("install -m 600 /dev/null " + envFile)
 	_, err := host.WriteFile(envFile, []byte(env.String()))
 	require.NoError(s.T(), err)
+	defer func() { _, _ = host.Execute("rm -f " + envFile) }()
 
 	args := []string{"docker", "run", "-d", "--name", parityFentryContainer, "--env-file", envFile}
 	if src.HostConfig.Privileged {
@@ -212,37 +231,61 @@ func (s *fentryParitySuite) startFentryAgent() {
 // systemProbeLog returns what system-probe has logged in a container, both to
 // its log file and to the container's output, whichever the image uses
 func (s *fentryParitySuite) systemProbeLog(container string) string {
+	// Execute returns nothing on a non-zero exit, so the command must succeed
+	// even when one of the two sources has nothing
 	out, _ := s.Env().RemoteHost.Execute(fmt.Sprintf(
-		"docker exec %[1]s cat /var/log/datadog/system-probe.log 2>/dev/null; docker logs %[1]s 2>&1 | grep -i 'SYS-PROBE'", container))
+		"docker exec %[1]s cat /var/log/datadog/system-probe.log 2>/dev/null; docker logs %[1]s 2>&1 | grep -i 'SYS-PROBE'; true", container))
 	return out
 }
 
 // waitForTracer waits until the container's system-probe has loaded the named
-// connection tracer, and fails early if it loaded another one
+// connection tracer, and fails early if it loaded another one. A "failed to
+// load" line alone isn't final: system-probe can retry with another
+// configuration and then load the tracer.
 func (s *fentryParitySuite) waitForTracer(container, tracer string) {
 	want := tracer + " tracer loaded successfully"
-	others := []string{"kprobe tracer loaded successfully", "fentry tracer loaded successfully", "sk tracer loaded successfully", "fentry tracer failed to load"}
-	var wrong string
-	s.EventuallyWithT(func(c *assert.CollectT) {
-		log := s.systemProbeLog(container)
+	others := []string{"kprobe tracer loaded successfully", "fentry tracer loaded successfully", "sk tracer loaded successfully"}
+	var mu sync.Mutex
+	var wrong, log string
+	ok := s.EventuallyWithT(func(c *assert.CollectT) {
+		l := s.systemProbeLog(container)
+		mu.Lock()
+		defer mu.Unlock()
+		log = l
+		if strings.Contains(l, want) {
+			return
+		}
 		for _, o := range others {
-			if o != want && strings.Contains(log, o) {
+			if o != want && strings.Contains(l, o) {
 				// stop polling; reported below
 				wrong = o
 				return
 			}
 		}
-		assert.Contains(c, log, want, "%s system-probe hasn't loaded the %s tracer yet", container, tracer)
+		assert.Fail(c, "tracer not loaded yet", "%s system-probe hasn't loaded the %s tracer yet", container, tracer)
 	}, 5*time.Minute, 10*time.Second, "%s should run the %s tracer", container, tracer)
-	require.Empty(s.T(), wrong, "%s system-probe logged %q, want %q", container, wrong, want)
+	mu.Lock()
+	defer mu.Unlock()
+	require.True(s.T(), ok && wrong == "", "%s system-probe should have loaded the %s tracer (other tracer: %q); its tracer log lines:\n%s",
+		container, tracer, wrong, tracerLogLines(log))
 	s.T().Logf("%s: %s", container, want)
+}
+
+func tracerLogLines(log string) string {
+	var lines []string
+	for _, l := range strings.Split(log, "\n") {
+		if strings.Contains(l, "tracer") {
+			lines = append(lines, l)
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 func (s *fentryParitySuite) BeforeTest(suiteName, testName string) {
 	s.BaseSuite.BeforeTest(suiteName, testName)
-	if !s.IsDevMode() {
-		s.Env().FakeIntake.Client().FlushServerAndResetAggregators()
-	}
+	// the comparison covers only the workload's PID, but a previous run's
+	// payloads would still make the fakeintake slower to query
+	s.Env().FakeIntake.Client().FlushServerAndResetAggregators()
 }
 
 func (s *fentryParitySuite) AfterTest(suiteName, testName string) {
@@ -263,13 +306,17 @@ func (s *fentryParitySuite) TestKprobeFentryParity() {
 	out := s.Env().RemoteHost.MustExecute("python3 " + parityWorkDir + "/workload.py")
 	summary, err := parseParityWorkloadSummary(out)
 	require.NoError(s.T(), err)
-	s.T().Logf("workload (pid %d): %d TCP exchanges, %d refused, %d reset, %d UDP exchanges, DNS %d/%d answered, %d TLS connections %s",
-		summary.Pid, len(summary.TCP), summary.TCPRefused, summary.TCPReset, len(summary.UDP),
-		summary.DNS.Responses, summary.DNS.Queries, summary.TLS.Connections, summary.TLS.Error)
-	require.Equal(s.T(), 0, len(summary.TLS.Error), "the workload's TLS part failed: %s", summary.TLS.Error)
+	s.writeOutput("workload.json", []byte(out))
+	s.T().Logf("workload (pid %d): %d TCP exchanges, %d refused, %d reset, %d UDP exchanges, DNS %d/%d answered, %d TLS connections",
+		summary.Pid, len(summary.TCP), summary.TCPRefused, len(summary.TCPReset), len(summary.UDP),
+		summary.DNS.Responses, summary.DNS.Queries, len(summary.TLS.Connections))
+	require.Empty(s.T(), summary.incomplete(), "the workload didn't do everything it should")
+	defer s.writeParityOutput(summary.Pid)
 
-	var agreeingSince time.Time
-	s.EventuallyWithT(func(c *assert.CollectT) {
+	var mu sync.Mutex
+	var agreeingSince, firstAgreement time.Time
+	var connections int
+	ok := s.EventuallyWithT(func(c *assert.CollectT) {
 		cnx, err := s.Env().FakeIntake.Client().GetConnections()
 		if !assert.NoError(c, err) {
 			return
@@ -281,6 +328,9 @@ func (s *fentryParitySuite) TestKprobeFentryParity() {
 		problems := prefixed("kprobe: ", missingFromParityTotals(summary, kprobe))
 		problems = append(problems, prefixed("fentry: ", missingFromParityTotals(summary, fentry))...)
 		problems = append(problems, diffParityTotals("kprobe", kprobe, "fentry", fentry)...)
+
+		mu.Lock()
+		defer mu.Unlock()
 		if len(problems) > 0 {
 			agreeingSince = time.Time{}
 			assert.Fail(c, "kprobe and fentry don't agree yet", "%d connections (kprobe) / %d (fentry):\n%s",
@@ -289,10 +339,65 @@ func (s *fentryParitySuite) TestKprobeFentryParity() {
 		}
 		if agreeingSince.IsZero() {
 			agreeingSince = time.Now()
-			s.T().Logf("kprobe and fentry agree on all %d workload connections; checking that they keep agreeing", len(kprobe))
 		}
+		if firstAgreement.IsZero() {
+			firstAgreement = agreeingSince
+		}
+		connections = len(kprobe)
 		assert.GreaterOrEqual(c, time.Since(agreeingSince), paritySettleTime, "waiting for any late payload")
 	}, 5*time.Minute, 15*time.Second, "kprobe and fentry should report identical totals for the workload")
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.True(s.T(), ok)
+	s.T().Logf("kprobe and fentry agree on all %d workload connections, first at %s", connections, firstAgreement.Format(time.RFC3339))
+}
+
+// writeOutput writes a file to the suite's output directory, which CI keeps
+func (s *fentryParitySuite) writeOutput(name string, data []byte) {
+	dir := s.SessionOutputDir()
+	if dir == "" {
+		return
+	}
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		s.T().Logf("writing %s: %v", path, err)
+	}
+}
+
+// writeParityOutput writes what both agents reported for the workload to the
+// suite's output directory: each side's totals, the two side by side, and
+// every raw connection record
+func (s *fentryParitySuite) writeParityOutput(pid int32) {
+	cnx, err := s.Env().FakeIntake.Client().GetConnections()
+	if err != nil {
+		s.T().Logf("can't write the parity output: %v", err)
+		return
+	}
+	payloads := allConnectionsPayloads(cnx)
+	kprobe := collectParityTotals(payloads, parityKprobeHostname, pid)
+	fentry := collectParityTotals(payloads, parityFentryHostname, pid)
+	totals, err := json.MarshalIndent(map[string]any{
+		"kprobe": parityTotalsJSON(kprobe),
+		"fentry": parityTotalsJSON(fentry),
+		"diff":   diffParityTotals("kprobe", kprobe, "fentry", fentry),
+	}, "", "  ")
+	if err == nil {
+		s.writeOutput("parity-totals.json", totals)
+	}
+	s.writeOutput("parity-side-by-side.txt", []byte(sideBySideParityTotals("kprobe", kprobe, "fentry", fentry)))
+	for _, h := range []string{parityKprobeHostname, parityFentryHostname} {
+		var conns []any
+		for _, r := range workloadRecords(payloads, h, pid) {
+			conns = append(conns, r.Conn)
+		}
+		if raw, err := json.MarshalIndent(conns, "", "  "); err == nil {
+			s.writeOutput("records-"+h+".json", raw)
+		} else {
+			s.T().Logf("encoding the %s records: %v", h, err)
+		}
+	}
+	s.T().Logf("wrote both agents' totals for the workload to %s", s.SessionOutputDir())
 }
 
 func prefixed(prefix string, lines []string) []string {

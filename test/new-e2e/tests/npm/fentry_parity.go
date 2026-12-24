@@ -20,6 +20,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	agentmodel "github.com/DataDog/agent-payload/v5/process"
@@ -30,31 +31,47 @@ import (
 //go:embed config/fentry_parity_workload.py
 var fentryParityWorkloadScript string
 
+const (
+	errnoECONNRESET   = 104
+	errnoECONNREFUSED = 111
+)
+
+type parityPorts struct {
+	LPort int32 `json:"lport"`
+	RPort int32 `json:"rport"`
+}
+
 // parityWorkloadSummary is what config/fentry_parity_workload.py prints
 type parityWorkloadSummary struct {
 	Pid int32 `json:"pid"`
 	TCP []struct {
+		parityPorts
 		Family string `json:"family"`
-		LPort  int32  `json:"lport"`
-		RPort  int32  `json:"rport"`
 		Sent   uint64 `json:"sent"`
 		Recv   uint64 `json:"recv"`
 	} `json:"tcp"`
 	TCPRefused int `json:"tcp_refused"`
-	TCPReset   int `json:"tcp_reset"`
-	UDP        []struct {
+	TCPReset   []struct {
+		parityPorts
+		Kind string `json:"kind"`
+		Seen string `json:"seen"`
+	} `json:"tcp_reset"`
+	UDP []struct {
+		parityPorts
 		Name      string `json:"name"`
 		Datagrams int    `json:"datagrams"`
 		Sent      uint64 `json:"sent"`
 		Recv      uint64 `json:"recv"`
 	} `json:"udp"`
 	DNS struct {
-		Queries   int `json:"queries"`
-		Responses int `json:"responses"`
+		LPort     int32    `json:"lport"`
+		Queries   int      `json:"queries"`
+		Responses int      `json:"responses"`
+		Names     []string `json:"names"`
 	} `json:"dns"`
 	TLS struct {
-		Connections int    `json:"connections"`
-		Error       string `json:"error"`
+		Connections []parityPorts `json:"connections"`
+		Error       string        `json:"error"`
 	} `json:"tls"`
 }
 
@@ -69,6 +86,25 @@ func parseParityWorkloadSummary(out string) (*parityWorkloadSummary, error) {
 		return nil, fmt.Errorf("workload summary has no pid: %q", out)
 	}
 	return &s, nil
+}
+
+// incomplete says what the workload itself didn't manage to do, which leaves
+// part of the comparison without traffic to compare
+func (s *parityWorkloadSummary) incomplete() []string {
+	var problems []string
+	if s.TLS.Error != "" {
+		problems = append(problems, "TLS: "+s.TLS.Error)
+	}
+	if s.DNS.Responses == 0 {
+		problems = append(problems, fmt.Sprintf("no answer to any of %d DNS queries to the local resolver", s.DNS.Queries))
+	}
+	for _, r := range s.TCPReset {
+		want := map[string]string{"econnreset": "reset", "epipe": "epipe"}[r.Kind]
+		if r.Seen != want {
+			problems = append(problems, fmt.Sprintf("reset connection %d->%d (%s): client saw %q, want %q", r.LPort, r.RPort, r.Kind, r.Seen, want))
+		}
+	}
+	return problems
 }
 
 // parityConnKey identifies a connection the same way on both sides: both
@@ -99,9 +135,12 @@ type parityConnTotals struct {
 	DNSFailures    uint64
 	DNSTimeouts    uint64
 	DNSRcodes      map[string]uint64 // "domain/query type/rcode" or "domain/query type/timeout"
-	// values seen in any payload; empty values are left out, because a
-	// connection reported before classification finished is reported again
-	// with the result, at a point that depends on timing
+	// RTT and its variance as read when the connection closed (a gauge, not a delta)
+	ClosingRtt    uint32
+	ClosingRttVar uint32
+	// every value seen in any payload. Protocols leave out the empty stack of a
+	// connection reported before classification finished, since it's reported
+	// again with the result, at a point that depends on timing.
 	Directions map[string]bool
 	IntraHost  map[bool]bool
 	Protocols  map[string]bool
@@ -129,6 +168,10 @@ func addrString(a *agentmodel.Addr) string {
 	return fmt.Sprintf("%s:%d", a.Ip, a.Port)
 }
 
+func addrPort(addr string) string {
+	return addr[strings.LastIndex(addr, ":")+1:]
+}
+
 func protocolString(p *agentmodel.ProtocolStack) string {
 	if p == nil || len(p.Stack) == 0 {
 		return ""
@@ -149,6 +192,9 @@ func (t *parityConnTotals) add(c *agentmodel.Connection, cc *agentmodel.Collecto
 	t.Retransmits += uint64(c.LastRetransmits)
 	t.TCPEstablished += uint64(c.LastTcpEstablished)
 	t.TCPClosed += uint64(c.LastTcpClosed)
+	if c.LastTcpClosed > 0 {
+		t.ClosingRtt, t.ClosingRttVar = c.Rtt, c.RttVar
+	}
 	for errno, n := range c.TcpFailuresByErrCode {
 		t.TCPFailures[errno] += uint64(n)
 	}
@@ -188,25 +234,39 @@ func allConnectionsPayloads(cnx *aggregator.ConnectionsAggregator) []*aggregator
 	return payloads
 }
 
-// collectParityTotals sums the connections of process pid that hostname reported
-func collectParityTotals(payloads []*aggregator.Connections, hostname string, pid int32) parityTotals {
-	totals := parityTotals{}
+// workloadRecords returns every record of a connection of process pid that hostname reported
+func workloadRecords(payloads []*aggregator.Connections, hostname string, pid int32) []parityRecord {
+	var records []parityRecord
 	for _, payload := range payloads {
 		if payload.HostName != hostname {
 			continue
 		}
 		for _, c := range payload.Connections {
-			if c.Pid != pid {
-				continue
+			if c.Pid == pid {
+				records = append(records, parityRecord{c, &payload.CollectorConnections})
 			}
-			k := parityConnKey{Type: c.Type, Family: c.Family, Laddr: addrString(c.Laddr), Raddr: addrString(c.Raddr), NetNS: c.NetNS}
-			t, ok := totals[k]
-			if !ok {
-				t = newParityConnTotals()
-				totals[k] = t
-			}
-			t.add(c, &payload.CollectorConnections)
 		}
+	}
+	return records
+}
+
+type parityRecord struct {
+	Conn    *agentmodel.Connection
+	Payload *agentmodel.CollectorConnections
+}
+
+// collectParityTotals sums the connections of process pid that hostname reported
+func collectParityTotals(payloads []*aggregator.Connections, hostname string, pid int32) parityTotals {
+	totals := parityTotals{}
+	for _, r := range workloadRecords(payloads, hostname, pid) {
+		c := r.Conn
+		k := parityConnKey{Type: c.Type, Family: c.Family, Laddr: addrString(c.Laddr), Raddr: addrString(c.Raddr), NetNS: c.NetNS}
+		t, ok := totals[k]
+		if !ok {
+			t = newParityConnTotals()
+			totals[k] = t
+		}
+		t.add(c, r.Payload)
 	}
 	return totals
 }
@@ -229,9 +289,33 @@ func mapString[K comparable](m map[K]uint64) string {
 	return "{" + strings.Join(vals, " ") + "}"
 }
 
-// diffParityTotals lists every difference between the two sides, one line per
-// connection field, in a stable order; it is empty when the sides agree
-func diffParityTotals(labelA string, a parityTotals, labelB string, b parityTotals) []string {
+func u64(v uint64) string { return strconv.FormatUint(v, 10) }
+
+// fields lists t's values as strings, in a fixed order, for comparing and printing
+func (t *parityConnTotals) fields() [][2]string {
+	return [][2]string{
+		{"bytes_sent", u64(t.BytesSent)},
+		{"bytes_recv", u64(t.BytesRecv)},
+		{"packets_sent", u64(t.PacketsSent)},
+		{"packets_recv", u64(t.PacketsRecv)},
+		{"retransmits", u64(t.Retransmits)},
+		{"tcp_established", u64(t.TCPEstablished)},
+		{"tcp_closed", u64(t.TCPClosed)},
+		{"tcp_failures_by_errno", mapString(t.TCPFailures)},
+		{"closing_rtt", u64(uint64(t.ClosingRtt))},
+		{"closing_rtt_var", u64(uint64(t.ClosingRttVar))},
+		{"dns_successes", u64(t.DNSSuccesses)},
+		{"dns_failures", u64(t.DNSFailures)},
+		{"dns_timeouts", u64(t.DNSTimeouts)},
+		{"dns_by_domain", mapString(t.DNSRcodes)},
+		{"direction", setString(t.Directions)},
+		{"intra_host", setString(t.IntraHost)},
+		{"protocol", setString(t.Protocols)},
+		{"tags", setString(t.Tags)},
+	}
+}
+
+func sortedKeys(a, b parityTotals) []parityConnKey {
 	keys := slices.Collect(maps.Keys(a))
 	for k := range b {
 		if _, ok := a[k]; !ok {
@@ -239,9 +323,14 @@ func diffParityTotals(labelA string, a parityTotals, labelB string, b parityTota
 		}
 	}
 	sort.Slice(keys, func(i, j int) bool { return keys[i].String() < keys[j].String() })
+	return keys
+}
 
+// diffParityTotals lists every difference between the two sides, one line per
+// connection field, in a stable order; it is empty when the sides agree
+func diffParityTotals(labelA string, a parityTotals, labelB string, b parityTotals) []string {
 	var diffs []string
-	for _, k := range keys {
+	for _, k := range sortedKeys(a, b) {
 		ta, okA := a[k]
 		tb, okB := b[k]
 		switch {
@@ -252,93 +341,179 @@ func diffParityTotals(labelA string, a parityTotals, labelB string, b parityTota
 			diffs = append(diffs, fmt.Sprintf("%s: only reported by %s", k, labelA))
 			continue
 		}
-		field := func(name string, va, vb any) {
-			if fmt.Sprint(va) != fmt.Sprint(vb) {
-				diffs = append(diffs, fmt.Sprintf("%s: %s %s=%v %s=%v", k, name, labelA, va, labelB, vb))
+		fa, fb := ta.fields(), tb.fields()
+		for i := range fa {
+			if fa[i][1] != fb[i][1] {
+				diffs = append(diffs, fmt.Sprintf("%s: %s %s=%s %s=%s", k, fa[i][0], labelA, fa[i][1], labelB, fb[i][1]))
 			}
 		}
-		field("bytes_sent", ta.BytesSent, tb.BytesSent)
-		field("bytes_recv", ta.BytesRecv, tb.BytesRecv)
-		field("packets_sent", ta.PacketsSent, tb.PacketsSent)
-		field("packets_recv", ta.PacketsRecv, tb.PacketsRecv)
-		field("retransmits", ta.Retransmits, tb.Retransmits)
-		field("tcp_established", ta.TCPEstablished, tb.TCPEstablished)
-		field("tcp_closed", ta.TCPClosed, tb.TCPClosed)
-		field("tcp_failures_by_errno", mapString(ta.TCPFailures), mapString(tb.TCPFailures))
-		field("dns_successes", ta.DNSSuccesses, tb.DNSSuccesses)
-		field("dns_failures", ta.DNSFailures, tb.DNSFailures)
-		field("dns_timeouts", ta.DNSTimeouts, tb.DNSTimeouts)
-		field("dns_by_domain", mapString(ta.DNSRcodes), mapString(tb.DNSRcodes))
-		field("direction", setString(ta.Directions), setString(tb.Directions))
-		field("intra_host", setString(ta.IntraHost), setString(tb.IntraHost))
-		field("protocol", setString(ta.Protocols), setString(tb.Protocols))
-		field("tags", setString(ta.Tags), setString(tb.Tags))
 	}
 	return diffs
 }
 
+// sideBySideParityTotals prints every field of every connection for both sides,
+// marking the fields that differ, for reading after a run
+func sideBySideParityTotals(labelA string, a parityTotals, labelB string, b parityTotals) string {
+	var out strings.Builder
+	for _, k := range sortedKeys(a, b) {
+		fmt.Fprintf(&out, "%s\n", k)
+		ta, tb := a[k], b[k]
+		if ta == nil || tb == nil {
+			only := labelA
+			if ta == nil {
+				only = labelB
+			}
+			fmt.Fprintf(&out, "  only reported by %s\n", only)
+			continue
+		}
+		fa, fb := ta.fields(), tb.fields()
+		for i := range fa {
+			mark := " "
+			if fa[i][1] != fb[i][1] {
+				mark = "!"
+			}
+			fmt.Fprintf(&out, " %s %-22s %s=%s %s=%s\n", mark, fa[i][0], labelA, fa[i][1], labelB, fb[i][1])
+		}
+	}
+	return out.String()
+}
+
+// parityTotalsJSON turns totals into something encoding/json can write
+func parityTotalsJSON(totals parityTotals) map[string]map[string]string {
+	out := make(map[string]map[string]string, len(totals))
+	for k, t := range totals {
+		fields := map[string]string{}
+		for _, f := range t.fields() {
+			fields[f[0]] = f[1]
+		}
+		out[k.String()] = fields
+	}
+	return out
+}
+
+// findParityConn returns the connection of the given type between the given
+// local and remote ports, whatever the addresses and family: the IPs of a
+// dual-stack socket's connections depend on how each side is reported
+func findParityConn(totals parityTotals, typ agentmodel.ConnectionType, lport, rport int32) (parityConnKey, *parityConnTotals) {
+	for k, t := range totals {
+		if k.Type == typ && addrPort(k.Laddr) == strconv.Itoa(int(lport)) && addrPort(k.Raddr) == strconv.Itoa(int(rport)) {
+			return k, t
+		}
+	}
+	return parityConnKey{}, nil
+}
+
 // missingFromParityTotals lists what the workload did that totals doesn't show,
-// so that two sides agreeing on an incomplete picture (e.g. before both have
-// flushed, or with the workload filtered out entirely) is not taken for parity.
-// Plain TCP connections are checked against the bytes the workload itself
-// counted, which neither tracer can influence.
+// so that two sides agreeing on an incomplete or wrong picture (e.g. before both
+// have flushed, with the workload filtered out entirely, or with the same bug on
+// both tracers) is not taken for parity. Byte counts are checked against what
+// the workload itself counted, which neither tracer can influence.
 func missingFromParityTotals(s *parityWorkloadSummary, totals parityTotals) []string {
 	var missing []string
-	loopback := map[string]string{"v4": "127.0.0.1", "v6": "::1"}
-	for _, c := range s.TCP {
-		ip := loopback[c.Family]
-		family := agentmodel.ConnectionFamily_v4
-		if c.Family == "v6" {
-			family = agentmodel.ConnectionFamily_v6
-		}
-		client := fmt.Sprintf("%s:%d", ip, c.LPort)
-		server := fmt.Sprintf("%s:%d", ip, c.RPort)
-		check := func(side, laddr, raddr string, sent, recv uint64) {
-			var found *parityConnTotals
-			for k, t := range totals {
-				if k.Type == agentmodel.ConnectionType_tcp && k.Family == family && k.Laddr == laddr && k.Raddr == raddr {
-					found = t
-					break
-				}
-			}
+	// both sides of a TCP connection: reported, closed, and with the bytes the
+	// workload counted, when it counted them
+	checkTCP := func(what string, ports parityPorts, sent, recv uint64, counted bool) (client, server *parityConnTotals) {
+		for _, side := range []struct {
+			name         string
+			lport, rport int32
+			sent, recv   uint64
+		}{
+			{"client", ports.LPort, ports.RPort, sent, recv},
+			{"server", ports.RPort, ports.LPort, recv, sent},
+		} {
+			_, t := findParityConn(totals, agentmodel.ConnectionType_tcp, side.lport, side.rport)
 			switch {
-			case found == nil:
-				missing = append(missing, fmt.Sprintf("tcp %s %s->%s not reported", side, laddr, raddr))
-			case found.TCPClosed == 0:
-				missing = append(missing, fmt.Sprintf("tcp %s %s->%s not closed yet", side, laddr, raddr))
-			case found.BytesSent != sent || found.BytesRecv != recv:
-				missing = append(missing, fmt.Sprintf("tcp %s %s->%s sent/recv %d/%d, workload counted %d/%d",
-					side, laddr, raddr, found.BytesSent, found.BytesRecv, sent, recv))
+			case t == nil:
+				missing = append(missing, fmt.Sprintf("%s %s %d->%d not reported", what, side.name, side.lport, side.rport))
+			case t.TCPClosed == 0:
+				missing = append(missing, fmt.Sprintf("%s %s %d->%d not closed yet", what, side.name, side.lport, side.rport))
+			case counted && (t.BytesSent != side.sent || t.BytesRecv != side.recv):
+				missing = append(missing, fmt.Sprintf("%s %s %d->%d sent/recv %d/%d, workload counted %d/%d",
+					what, side.name, side.lport, side.rport, t.BytesSent, t.BytesRecv, side.sent, side.recv))
+			}
+			if side.name == "client" {
+				client = t
+			} else {
+				server = t
 			}
 		}
-		check("client", client, server, c.Sent, c.Recv)
-		check("server", server, client, c.Recv, c.Sent)
+		return client, server
+	}
+
+	for _, c := range s.TCP {
+		checkTCP("tcp "+c.Family, c.parityPorts, c.Sent, c.Recv, true)
+	}
+	for _, r := range s.TCPReset {
+		client, _ := checkTCP("reset ("+r.Kind+")", r.parityPorts, 0, 0, false)
+		// the client closes an econnreset connection with the error still
+		// pending, so the tracers record it; an EPIPE has been read by the
+		// client's write and cleared, so it leaves nothing to record
+		if r.Kind == "econnreset" && client != nil && client.TCPFailures[errnoECONNRESET] == 0 {
+			missing = append(missing, fmt.Sprintf("reset (econnreset) client %d->%d: no ECONNRESET failure (failures %s)",
+				r.LPort, r.RPort, mapString(client.TCPFailures)))
+		}
+	}
+	for _, c := range s.TLS.Connections {
+		client, _ := checkTCP("tls", c, 0, 0, false)
+		if client != nil && !strings.Contains(setString(client.Protocols), "TLS") {
+			missing = append(missing, fmt.Sprintf("tls client %d->%d not classified as TLS (protocols %s)", c.LPort, c.RPort, setString(client.Protocols)))
+		}
 	}
 
 	var refused uint64
-	var udpSent, wantUDP uint64
-	var dnsStats bool
-	for k, t := range totals {
-		refused += t.TCPFailures[111] // ECONNREFUSED
-		if k.Type == agentmodel.ConnectionType_udp {
-			udpSent += t.BytesSent
-			if strings.HasSuffix(k.Raddr, ":53") && (len(t.DNSRcodes) > 0 || t.DNSSuccesses+t.DNSFailures+t.DNSTimeouts > 0) {
-				dnsStats = true
+	for _, t := range totals {
+		refused += t.TCPFailures[errnoECONNREFUSED]
+	}
+	if refused != uint64(s.TCPRefused) {
+		missing = append(missing, fmt.Sprintf("%d refused connections, workload made %d", refused, s.TCPRefused))
+	}
+
+	// each datagram is sent by the client and echoed back by the server
+	for _, u := range s.UDP {
+		for _, side := range []struct {
+			name         string
+			lport, rport int32
+			sent, recv   uint64
+		}{
+			{"client", u.LPort, u.RPort, u.Sent, u.Recv},
+			{"server", u.RPort, u.LPort, u.Recv, u.Sent},
+		} {
+			_, t := findParityConn(totals, agentmodel.ConnectionType_udp, side.lport, side.rport)
+			switch {
+			case t == nil:
+				missing = append(missing, fmt.Sprintf("%s %s %d->%d not reported", u.Name, side.name, side.lport, side.rport))
+			case t.BytesSent != side.sent || t.BytesRecv != side.recv:
+				missing = append(missing, fmt.Sprintf("%s %s %d->%d sent/recv %d/%d, workload counted %d/%d",
+					u.Name, side.name, side.lport, side.rport, t.BytesSent, t.BytesRecv, side.sent, side.recv))
 			}
 		}
 	}
-	if refused < uint64(s.TCPRefused) {
-		missing = append(missing, fmt.Sprintf("%d refused connections, workload made %d", refused, s.TCPRefused))
-	}
-	// each datagram is sent by the client and echoed back by the server
-	for _, u := range s.UDP {
-		wantUDP += u.Sent + u.Recv
-	}
-	if udpSent < wantUDP {
-		missing = append(missing, fmt.Sprintf("%d UDP bytes sent, workload sent at least %d", udpSent, wantUDP))
-	}
-	if s.DNS.Responses > 0 && !dnsStats {
-		missing = append(missing, fmt.Sprintf("no DNS stats, workload got %d responses", s.DNS.Responses))
+
+	if s.DNS.Responses > 0 {
+		_, t := findParityConn(totals, agentmodel.ConnectionType_udp, s.DNS.LPort, 53)
+		if t == nil {
+			missing = append(missing, fmt.Sprintf("DNS client %d->53 not reported", s.DNS.LPort))
+		} else {
+			var answered uint64
+			for k, n := range t.DNSRcodes {
+				if !strings.HasSuffix(k, "/timeout") {
+					answered += n
+				}
+			}
+			if answered != uint64(s.DNS.Responses) {
+				missing = append(missing, fmt.Sprintf("DNS client %d->53: %d answers in DNS stats %s, workload got %d",
+					s.DNS.LPort, answered, mapString(t.DNSRcodes), s.DNS.Responses))
+			}
+			for _, name := range s.DNS.Names {
+				found := false
+				for k := range t.DNSRcodes {
+					found = found || strings.HasPrefix(k, name+"/")
+				}
+				if !found {
+					missing = append(missing, fmt.Sprintf("DNS client %d->53: no stats for %s (have %s)", s.DNS.LPort, name, mapString(t.DNSRcodes)))
+				}
+			}
+		}
 	}
 	return missing
 }
