@@ -47,7 +47,8 @@ type Sink struct {
 }
 
 // NewSink makes a sink for the events of irp, a program compiled for the
-// executable exe.
+// executable exe. It reads the executable's type and symbol tables, which
+// it keeps mapped.
 func NewSink(irp *ir.Program, exe, service string) (*Sink, error) {
 	mm, err := object.OpenMMappingElfFile(exe)
 	if err != nil {
@@ -57,11 +58,23 @@ func NewSink(irp *ir.Program, exe, service string) (*Sink, error) {
 	if err != nil {
 		return nil, err
 	}
-	dec, err := decode.NewDecoder(irp, (*decode.GoTypeNameResolver)(table), bootTime())
+	symtab, err := object.OpenGoSymbolTable(exe)
 	if err != nil {
 		return nil, err
 	}
-	symtab, err := object.OpenGoSymbolTable(exe)
+	return newSink(irp, table, symtab, service)
+}
+
+// NewSink makes a sink for the events of irp, a program compiled for the
+// target, with the target's type and symbol tables.
+func (t *Target) NewSink(irp *ir.Program, service string) (*Sink, error) {
+	return newSink(irp, t.types, t.symtab, service)
+}
+
+func newSink(
+	irp *ir.Program, table *gotype.Table, symtab *object.GoSymbolTable, service string,
+) (*Sink, error) {
+	dec, err := decode.NewDecoder(irp, (*decode.GoTypeNameResolver)(table), bootTime())
 	if err != nil {
 		return nil, err
 	}

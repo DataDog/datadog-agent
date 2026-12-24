@@ -87,7 +87,7 @@ func runAgentless() error {
 	if err != nil {
 		return err
 	}
-	k, err := driver.NewSink(cp.IR, cp.Exe, "testprog")
+	k, err := cp.Target.NewSink(cp.IR, "testprog")
 	if err != nil {
 		return err
 	}

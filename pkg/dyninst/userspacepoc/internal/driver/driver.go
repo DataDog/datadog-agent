@@ -13,13 +13,16 @@ package driver
 import (
 	"debug/elf"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/dyninst/compiler"
+	"github.com/DataDog/datadog-agent/pkg/dyninst/gotype"
 	"github.com/DataDog/datadog-agent/pkg/dyninst/ir"
 	"github.com/DataDog/datadog-agent/pkg/dyninst/irgen"
 	"github.com/DataDog/datadog-agent/pkg/dyninst/loader"
@@ -68,8 +71,102 @@ func ProbeDefs(specs []string, rate float64) ([]ir.ProbeDefinition, error) {
 	return defs, nil
 }
 
+// Timings are the durations of the steps of an install, in order.
+type Timings []Timing
+
+// Timing is the duration of one step.
+type Timing struct {
+	Step string
+	D    time.Duration
+}
+
+// Mark records the time since *t0 as step, and resets *t0.
+func (ts *Timings) Mark(step string, t0 *time.Time) {
+	now := time.Now()
+	*ts = append(*ts, Timing{step, now.Sub(*t0)})
+	*t0 = now
+}
+
+func (ts Timings) String() string {
+	var b strings.Builder
+	for i, t := range ts {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		fmt.Fprintf(&b, "%s %v", t.Step, t.D.Round(time.Millisecond))
+	}
+	return b.String()
+}
+
+// Target is the executable of a process, read once for every compile of
+// probes for it, since the executable does not change for the life of the
+// process. It is safe for concurrent use.
+type Target struct {
+	PID int
+	Exe string
+	Bin *binfo.Binary
+	// Times are the durations of OpenTarget's steps.
+	Times Timings
+
+	obj    *object.ElfFileWithDwarf
+	mm     *object.MMappingElfFile
+	types  *gotype.Table
+	symtab *object.GoSymbolTable
+}
+
+// OpenTarget reads the executable of the process pid: its symbols, DWARF,
+// type table and symbol table.
+func OpenTarget(pid int) (_ *Target, retErr error) {
+	t := &Target{PID: pid, Exe: fmt.Sprintf("/proc/%d/exe", pid)}
+	defer func() {
+		if retErr != nil {
+			_ = t.Close()
+		}
+	}()
+	t0 := time.Now()
+	var err error
+	if t.Bin, err = binfo.Open(pid); err != nil {
+		return nil, err
+	}
+	t.Times.Mark("binfo", &t0)
+	if t.obj, err = object.OpenElfFileWithDwarf(t.Exe); err != nil {
+		return nil, err
+	}
+	t.Times.Mark("open dwarf", &t0)
+	if t.mm, err = object.OpenMMappingElfFile(t.Exe); err != nil {
+		return nil, err
+	}
+	if t.types, err = gotype.NewTable(t.mm); err != nil {
+		return nil, err
+	}
+	if t.symtab, err = object.OpenGoSymbolTable(t.Exe); err != nil {
+		return nil, err
+	}
+	t.Times.Mark("types", &t0)
+	return t, nil
+}
+
+// Close releases the target's mappings of the executable. Nothing compiled
+// for it can be used afterwards.
+func (t *Target) Close() error {
+	var errs []error
+	if t.symtab != nil {
+		errs = append(errs, t.symtab.Close())
+	}
+	if t.mm != nil {
+		errs = append(errs, t.mm.Close())
+	}
+	if t.obj != nil {
+		errs = append(errs, t.obj.Close())
+	}
+	return errors.Join(errs...)
+}
+
 // Compiled is a set of probes compiled for one process.
 type Compiled struct {
+	// Times are the durations of the compile's steps.
+	Times   Timings
+	Target  *Target
 	PID     int
 	Exe     string
 	Bin     *binfo.Binary
@@ -81,25 +178,35 @@ type Compiled struct {
 }
 
 // Compile compiles the probes for the process pid with dyninst's pipeline.
+// It reads the executable each time: a program that compiles more than once
+// should open a Target and compile with it.
+func Compile(pid int, defs []ir.ProbeDefinition) (*Compiled, error) {
+	t, err := OpenTarget(pid)
+	if err != nil {
+		return nil, err
+	}
+	cp, err := t.Compile(defs)
+	if err != nil {
+		return nil, err
+	}
+	cp.Times = append(slices.Clone(t.Times), cp.Times...)
+	return cp, nil
+}
+
+// Compile compiles the probes for the target with dyninst's pipeline.
 // Return probes and the runtime.recovery probe need patch sites other than
 // function entries and lines, which the runtime does not support yet.
-func Compile(pid int, defs []ir.ProbeDefinition) (*Compiled, error) {
-	bin, err := binfo.Open(pid)
-	if err != nil {
-		return nil, err
-	}
-	exe := fmt.Sprintf("/proc/%d/exe", pid)
-	obj, err := object.OpenElfFileWithDwarf(exe)
-	if err != nil {
-		return nil, err
-	}
-	irp, err := irgen.GenerateIR(1, obj, defs,
+func (t *Target) Compile(defs []ir.ProbeDefinition) (*Compiled, error) {
+	var ts Timings
+	t0 := time.Now()
+	irp, err := irgen.GenerateIR(1, t.obj, defs,
 		irgen.WithSkipReturnEvents(true),
 		irgen.WithSkipRuntimeRecoveryProbe(true),
 	)
 	if err != nil {
 		return nil, err
 	}
+	ts.Mark("irgen", &t0)
 	for _, is := range irp.Issues {
 		log.Printf("probe issue: %+v", is)
 	}
@@ -107,10 +214,12 @@ func Compile(pid int, defs []ir.ProbeDefinition) (*Compiled, error) {
 	if err != nil {
 		return nil, err
 	}
+	ts.Mark("compile", &t0)
 	np, err := loader.SerializeNative(smp)
 	if err != nil {
 		return nil, err
 	}
+	ts.Mark("serialize", &t0)
 	linePCs := map[uint64]bool{}
 	for _, pr := range irp.Probes {
 		if _, ok := pr.GetWhere().(ir.LineWhere); !ok {
@@ -125,7 +234,8 @@ func Compile(pid int, defs []ir.ProbeDefinition) (*Compiled, error) {
 		}
 	}
 	return &Compiled{
-		PID: pid, Exe: exe, Bin: bin, IR: irp, Program: smp, Native: np,
+		Times: ts, Target: t,
+		PID: t.PID, Exe: t.Exe, Bin: t.Bin, IR: irp, Program: smp, Native: np,
 		linePCs: linePCs,
 	}, nil
 }
@@ -164,6 +274,8 @@ type Session struct {
 	sites     []site
 	unpatched []bool
 	stopLease func()
+	// Times are the durations of Attach's steps.
+	Times Timings
 }
 
 // Open connects to the runtime of the process pid. A previous session may
@@ -193,6 +305,7 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (*Session, error) {
 	s := c.S
 	bin, np := cp.Bin, cp.Native
 	amd64 := bin.Arch == elf.EM_X86_64
+	t0 := time.Now()
 	ses := &Session{C: c, stopLease: func() {}}
 	if opts.Lease > 0 {
 		ses.stopLease = c.StartLease(opts.Lease)
@@ -231,6 +344,7 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (*Session, error) {
 		mapBytes += len(m.Data)
 	}
 	log.Printf("program loaded into the runtime: %d bytes of map data", mapBytes)
+	ses.Times.Mark("load", &t0)
 
 	// One entry trampoline per attach point.
 	for i, ap := range np.AttachPoints {
@@ -342,6 +456,7 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (*Session, error) {
 		ses.sites = append(ses.sites, site{p, patch})
 		ses.unpatched = append(ses.unpatched, false)
 	}
+	ses.Times.Mark("patch", &t0)
 	return ses, nil
 }
 

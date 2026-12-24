@@ -50,6 +50,7 @@ func runEBPF(
 	if err != nil {
 		log.Fatal(err)
 	}
+	log.Printf("loaded the program into the kernel in %v", time.Since(t0))
 	defer prog.Close()
 	exe, err := process.ResolveExecutable(kernel.ProcFSRoot(), int32(pid))
 	if err != nil {
@@ -59,7 +60,7 @@ func runEBPF(
 	if err != nil {
 		log.Fatal(err)
 	}
-	log.Printf("attached %d uprobes (multi-attach %v) in %v",
+	log.Printf("attached %d uprobes (multi-attach %v); load and attach took %v",
 		len(prog.Attachpoints), prog.UseMultiAttach, time.Since(t0))
 
 	// Drop notifications say that an event did not fit in the ring.

@@ -100,8 +100,9 @@ func main() {
 		log.Fatal(err)
 	}
 	np := cp.Native
-	log.Printf("compiled %d probes: %d vars, %d maps, %d attach points (%v)",
-		len(cp.IR.Probes), len(np.Vars), len(np.Maps), len(np.AttachPoints), time.Since(t0))
+	log.Printf("compiled %d probes: %d vars, %d maps, %d attach points (%v: %v)",
+		len(cp.IR.Probes), len(np.Vars), len(np.Maps), len(np.AttachPoints),
+		time.Since(t0), cp.Times)
 
 	k, err := driver.NewSink(cp.IR, exe, "dnagent")
 	if err != nil {
@@ -147,7 +148,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	log.Printf("attached in %v", time.Since(t0))
+	log.Printf("attached in %v (%v)", time.Since(t0), ses.Times)
 	if *crashAfter > 0 {
 		go func() {
 			time.Sleep(*crashAfter)
