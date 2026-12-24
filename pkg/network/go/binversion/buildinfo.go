@@ -32,9 +32,9 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"sync"
 
 	"github.com/DataDog/datadog-agent/pkg/util/safeelf"
-	ddsync "github.com/DataDog/datadog-agent/pkg/util/sync"
 )
 
 var (
@@ -61,7 +61,10 @@ const (
 )
 
 var (
-	dataRawBuildPool = ddsync.NewSlicePool[byte](maxSizeToRead, maxSizeToRead)
+	dataRawBuildPool = sync.Pool{New: func() any {
+		s := make([]byte, maxSizeToRead)
+		return &s
+	}}
 )
 
 type exe interface {
@@ -86,7 +89,7 @@ func ReadElfBuildInfo(elfFile *safeelf.File) (vers string, err error) {
 	// data segment; the linker puts it near the beginning.
 	// See cmd/link/internal/ld.Link.buildinfo.
 	dataAddr := x.DataStart()
-	dataPtr := dataRawBuildPool.Get()
+	dataPtr := dataRawBuildPool.Get().(*[]byte)
 	data := *dataPtr
 	defer func() {
 		data := *dataPtr
