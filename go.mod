@@ -422,7 +422,7 @@ require (
 	github.com/yusufpapurcu/wmi v1.2.4
 	gitlab.com/gitlab-org/api/client-go/v3 v3.68.0
 	go.etcd.io/bbolt v1.5.1
-	go.etcd.io/etcd/client/v2 v2.305.36
+	go.etcd.io/etcd/client/v2 v2.305.37
 	go.mongodb.org/mongo-driver/v2 v2.11.0
 	go.opentelemetry.io/collector/component v1.73.0
 	go.opentelemetry.io/collector/component/componentstatus v0.167.0

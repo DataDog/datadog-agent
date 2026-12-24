@@ -1717,6 +1717,8 @@ go.etcd.io/etcd/client/pkg/v3 v3.7.1 h1:rKYsj3pRkR0eK3yjT3XOgrhqfmIfj9pzNgxjh7mf
 go.etcd.io/etcd/client/pkg/v3 v3.7.1/go.mod h1:cnzZGIUzSfjEwLC6UBVsSXlEK1eepS/JUD7wE6PLRT0=
 go.etcd.io/etcd/client/v2 v2.305.36 h1:TBLGB1EeonId6lFL4BgmSH/TJ5euSjuDhu+VQu759W0=
 go.etcd.io/etcd/client/v2 v2.305.36/go.mod h1:Ag6DZKlaO1RKSGFJZtGevrwUw0VIIrSOsICcGFZDNH8=
+go.etcd.io/etcd/client/v2 v2.305.37 h1:WJXkRcIIqVdUkCjPxl2iGsaGDGuXhiO9XRckB1ovO7U=
+go.etcd.io/etcd/client/v2 v2.305.37/go.mod h1:RocQk0Tc+havBYqi/7Rf208bwwWqs+iCG8AKdjGB6ik=
 go.etcd.io/etcd/client/v3 v3.7.1 h1:0PEMMC0KuZmVIN+RAbdqfkZ45pYTgKVtmBEbRCvZFUg=
 go.etcd.io/etcd/client/v3 v3.7.1/go.mod h1:ffNqALa8tRCYhYo1F9oR489y23K39Gz+BSR3ApAGYq0=
 go.etcd.io/etcd/pkg/v3 v3.7.0 h1:aUBHGzXnYL2m3AlZfKp0ZhHQLVZIKfu9QsIlYdr+mxc=
