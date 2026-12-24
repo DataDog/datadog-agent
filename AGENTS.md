@@ -63,10 +63,11 @@ test of Go language or standard-library behavior.
 
 ### Bazel dependency downloads
 
-ADMS is enabled by default for Bazel dependency downloads through
-`common --config=adms` in `.bazelrc`. If the Datadog intranet is unavailable,
-remove or comment out that line before invoking Bazel or `dda inv test`.
-See [Bazel's ADMS guidance](bazel/AGENTS.md#adms-dependency-mirror) for a local override.
+ADMS is enabled by default for Bazel dependency downloads (`common --config=adms` in `.bazelrc`)
+and Bazelisk binary downloads (`BAZELISK_BASE_URL` in `.bazeliskrc`). If the Datadog intranet is
+unavailable, override `BAZELISK_BASE_URL=https://github.com/bazelbuild/bazel/releases/download` in
+the environment and remove or comment out `common --config=adms` before invoking Bazel or
+`dda inv test`. See [Bazel's ADMS guidance](bazel/AGENTS.md#adms-dependency-mirror) for local overrides.
 
 ### Common Commands
 

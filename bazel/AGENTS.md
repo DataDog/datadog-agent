@@ -49,25 +49,36 @@ The `.bazelrc` is managed by `@DataDog/agent-devx`. Do not edit it without their
 
 ## ADMS dependency mirror
 
-The workspace `.bazelrc` enables ADMS unconditionally with `common --config=adms`.
-This uses the existing archive mirror for dependencies such as `rules_pkg`,
-including in Bits Code sandboxes where direct GitHub downloads are blocked.
+The workspace `.bazelrc` enables ADMS unconditionally with `common --config=adms`,
+and `.bazeliskrc` routes Bazelisk's Bazel binary downloads through ADMS via
+`BAZELISK_BASE_URL`. This uses the existing mirror for dependencies such as
+`rules_pkg` and Bazel releases, including in Bits Code sandboxes where direct
+GitHub downloads are blocked.
 
-ADMS requires access to the Datadog intranet. If it is unavailable, remove or
-comment out `common --config=adms` in `.bazelrc`. To disable the mirror locally
-without editing the shared configuration, add this to the workspace's gitignored
-`user.bazelrc`, preserving any existing settings:
+ADMS requires access to the Datadog intranet. To disable it locally without
+editing shared configuration, add this to the workspace's gitignored
+`user.bazelrc` (preserving any existing settings) and override
+`BAZELISK_BASE_URL` in your environment:
 
 ```text
 common --downloader_config=
 ```
 
-GitHub-hosted jobs that run Bazel set this override during setup because those
-runners cannot access the Datadog intranet. It also applies to Bazel calls made
+```sh
+export BAZELISK_BASE_URL=https://github.com/bazelbuild/bazel/releases/download
+```
+
+Set `BAZELISK_BASE_URL` in the environment rather than `~/.bazeliskrc`: Bazelisk
+gives the repository `.bazeliskrc` higher precedence than `~/.bazeliskrc`.
+Alternatively, remove or comment out `common --config=adms` in `.bazelrc` and
+`BAZELISK_BASE_URL` in `.bazeliskrc`.
+
+GitHub-hosted jobs that run Bazel apply both overrides during setup because those
+runners cannot access the Datadog intranet, including for Bazel calls made
 through `dda inv` and inside the devcontainer.
 
-Go module proxy configuration is separate; this setting only affects Bazel
-archive downloads.
+Go module proxy configuration is separate; these settings only affect Bazel
+binary and archive downloads.
 
 ## Exit codes — CRITICAL
 
