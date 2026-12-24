@@ -383,22 +383,48 @@ func installCommand() *cobra.Command {
 	return cmd
 }
 
+// setupInstallerRollbackLockTimeout bounds how long setup-installer --rollback waits for
+// the packages database before deciding another installer process owns it.
+const setupInstallerRollbackLockTimeout = 2 * time.Second
+
 func setupInstallerCommand() *cobra.Command {
+	var rollback bool
 	cmd := &cobra.Command{
 		Use:     "setup-installer <stablePath>",
 		Short:   "Sets up the installer package",
 		GroupID: "installer",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) (err error) {
+			if rollback {
+				// Checked before newInstallerCmd, which would wait minutes for the lock.
+				inUse, probeErr := installer.PackagesDBInUse(context.Background(), setupInstallerRollbackLockTimeout)
+				if inUse {
+					fmt.Fprintln(os.Stderr, "skipping installer setup rollback: another installer process holds the packages database and owns the Agent package state")
+					return nil
+				}
+				if probeErr != nil {
+					// Fail closed: without a reliable lock check, do not overwrite package
+					// state that may be owned by a concurrent installer process.
+					fmt.Fprintf(os.Stderr, "skipping installer setup rollback: could not check whether the packages database is in use: %v\n", probeErr)
+					return nil
+				}
+			}
 			i, err := newInstallerCmd("setup_installer")
 			if err != nil {
 				return err
 			}
 			defer func() { i.stop(err) }()
 			i.span.SetTag("params.stablePath", args[0])
+			i.span.SetTag("params.rollback", rollback)
+			if rollback {
+				return installer.SetupInstallerRollback(i.ctx, i.Installer, args[0])
+			}
 			return i.SetupInstaller(i.ctx, args[0])
 		},
 	}
+	// Used by the MSI rollback action. Hidden because it is not meant to be run by hand.
+	cmd.Flags().BoolVar(&rollback, "rollback", false, "Restore the Agent package during an MSI rollback, unless an Agent experiment is in progress")
+	_ = cmd.Flags().MarkHidden("rollback")
 	return cmd
 }
 

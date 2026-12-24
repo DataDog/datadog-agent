@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"go.etcd.io/bbolt"
+	bboltErrors "go.etcd.io/bbolt/errors"
 )
 
 var (
@@ -137,6 +138,12 @@ func (p *PackagesDB) DeletePackage(name string) error {
 		return fmt.Errorf("could not delete package: %w", err)
 	}
 	return nil
+}
+
+// IsLockTimeout reports whether New failed because another process held the database
+// lock for longer than the WithTimeout duration.
+func IsLockTimeout(err error) bool {
+	return errors.Is(err, bboltErrors.ErrTimeout)
 }
 
 // HasPackage checks if a package exists
