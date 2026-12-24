@@ -384,7 +384,7 @@ int BPF_PROG(tcp_close_exit, struct sock *sk, long timeout) {
         return 0;
     }
 
-    clean_protocol_classification(args);
+    clean_protocol_classification(args, sk_counters_enabled());
     bpf_map_delete_elem(&tcp_close_args, &pid_tgid);
     return 0;
 }
