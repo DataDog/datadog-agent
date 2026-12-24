@@ -137,6 +137,8 @@ type LogsConfig struct {
 	ExperimentalAdaptiveSampling *SourceAdaptiveSamplingOptions `mapstructure:"experimental_adaptive_sampling" json:"experimental_adaptive_sampling" yaml:"experimental_adaptive_sampling"`
 	// ExperimentalNoisyLogDetection overrides the global noisy log detection toggle for this source when set.
 	ExperimentalNoisyLogDetection *bool `mapstructure:"experimental_noisy_log_detection" json:"experimental_noisy_log_detection" yaml:"experimental_noisy_log_detection"`
+	// ExperimentalNoisyLogDetectionShadowEnabled overrides shadow observation for this source.
+	ExperimentalNoisyLogDetectionShadowEnabled *bool `mapstructure:"experimental_noisy_log_detection_shadow_enabled" json:"experimental_noisy_log_detection_shadow_enabled" yaml:"experimental_noisy_log_detection_shadow_enabled"`
 	// CustomSamples holds the raw string content of the 'auto_multi_line_detection_custom_samples' YAML block.
 	// Downstream code will be responsible for parsing this string.
 	AutoMultiLineSamples []*AutoMultilineSample   `mapstructure:"auto_multi_line_detection_custom_samples" json:"auto_multi_line_detection_custom_samples" yaml:"auto_multi_line_detection_custom_samples"`

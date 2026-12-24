@@ -713,7 +713,15 @@ properties:
     default: false
     comment: |-
       Tag repetitive logs that would be dropped by the adaptive sampler with noisy_log:true
-      without dropping them. Real adaptive sampling takes precedence when enabled.
+      without dropping them. Opt-in; real adaptive sampling takes precedence when enabled.
+  experimental_noisy_log_detection_shadow_enabled:
+    node_type: setting
+    type: boolean
+    default: true
+    comment: |-
+      Observe projected adaptive sampling reductions without modifying or dropping logs.
+      Requires Agent telemetry. Explicit tagging or adaptive sampling takes precedence.
+      Explicitly disabling experimental_noisy_log_detection also opts out of shadow mode.
   file_scan_period:
     node_type: setting
     type: number

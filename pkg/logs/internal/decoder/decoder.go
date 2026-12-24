@@ -19,6 +19,7 @@ import (
 	severityprovider "github.com/DataDog/datadog-agent/comp/logs/severityprovider/def"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	"github.com/DataDog/datadog-agent/pkg/config/structure"
+	configutils "github.com/DataDog/datadog-agent/pkg/config/utils"
 	"github.com/DataDog/datadog-agent/pkg/logs/internal/decoder/preprocessor"
 	"github.com/DataDog/datadog-agent/pkg/logs/internal/framer"
 	"github.com/DataDog/datadog-agent/pkg/logs/internal/parsers"
@@ -140,7 +141,7 @@ func NewDecoderWithFraming(source *sources.ReplaceableSource, parser parsers.Par
 		sourceCategory = []string{"sourcecategory:" + sc}
 	}
 	baseBytes := message.TagMetadataBytes(source.Config().Tags, sourceCategory)
-	tokenizerMaxInputBytes, labelerMaxBytes := resolveTokenizerAndLabelerMaxInputBytes(source.Config().AutoMultiLineOptions, source.Config().ExperimentalAdaptiveSampling, source.Config().ExperimentalNoisyLogDetection)
+	tokenizerMaxInputBytes, labelerMaxBytes := resolveTokenizerAndLabelerMaxInputBytes(source.Config().AutoMultiLineOptions, source.Config().ExperimentalAdaptiveSampling, source.Config().ExperimentalNoisyLogDetection, source.Config().ExperimentalNoisyLogDetectionShadowEnabled)
 	tok := preprocessor.NewTokenizer(tokenizerMaxInputBytes)
 	lineHandler, acquireScope := buildLineHandler(source, multiLinePattern, tailerInfo, outputChan, detectedPattern, tok, labelerMaxBytes, baseBytes)
 
@@ -160,21 +161,23 @@ func NewDecoderWithFraming(source *sources.ReplaceableSource, parser parsers.Par
 
 // resolveTokenizerAndLabelerMaxInputBytes computes the tokenizer and labeler byte windows.
 // The labeler uses the effective auto-multiline tokenizer window (global, optionally overridden per source).
-// The tokenizer can be widened beyond that when adaptive sampling or noisy log detection is enabled,
+// The tokenizer can be widened beyond that when a sampler mode is enabled,
 // so the sampler can observe more context without changing labeler behavior.
-func resolveTokenizerAndLabelerMaxInputBytes(sourceAutoMLSettings *config.SourceAutoMultiLineOptions, sourceAdaptiveSampling *config.SourceAdaptiveSamplingOptions, sourceNoisyLogDetection *bool) (tokenizerMaxInputBytes int, labelerMaxBytes int) {
+func resolveTokenizerAndLabelerMaxInputBytes(sourceAutoMLSettings *config.SourceAutoMultiLineOptions, sourceAdaptiveSampling *config.SourceAdaptiveSamplingOptions, sourceNoisyLogDetection *bool, sourceShadowEnabled *bool) (tokenizerMaxInputBytes int, labelerMaxBytes int) {
 	labelerMaxBytes = pkgconfigsetup.Datadog().GetInt("logs_config.auto_multi_line.tokenizer_max_input_bytes")
 	if sourceAutoMLSettings != nil && sourceAutoMLSettings.TokenizerMaxInputBytes != nil {
 		labelerMaxBytes = *sourceAutoMLSettings.TokenizerMaxInputBytes
 	}
 
 	tokenizerMaxInputBytes = labelerMaxBytes
-	if resolveAdaptiveSamplerEnabled(sourceAdaptiveSampling) || resolveNoisyLogDetectionEnabled(sourceNoisyLogDetection) {
+	mode := resolveSamplerMode(sourceAdaptiveSampling, sourceNoisyLogDetection, sourceShadowEnabled)
+	if mode != samplerDisabled {
 		samplerMin := pkgconfigsetup.Datadog().GetInt("logs_config.experimental_adaptive_sampling.tokenizer_max_input_bytes")
 		if sourceAdaptiveSampling != nil && sourceAdaptiveSampling.TokenizerMaxInputBytes != nil {
 			samplerMin = *sourceAdaptiveSampling.TokenizerMaxInputBytes
 		}
-		if samplerMin > tokenizerMaxInputBytes {
+		// Shadow mode preserves an unlimited labeler window.
+		if (mode != samplerShadow || labelerMaxBytes > 0) && samplerMin > tokenizerMaxInputBytes {
 			tokenizerMaxInputBytes = samplerMin
 		}
 	}
@@ -496,16 +499,56 @@ const (
 	samplerDisabled samplerMode = iota
 	samplerAdaptiveSampling
 	samplerNoisyLogDetection
+	samplerShadow
 )
 
-func resolveSamplerMode(sourceAdaptiveSampling *config.SourceAdaptiveSamplingOptions, sourceNoisyLogDetection *bool) samplerMode {
+func resolveSamplerMode(sourceAdaptiveSampling *config.SourceAdaptiveSamplingOptions, sourceNoisyLogDetection *bool, sourceShadowEnabled *bool) samplerMode {
 	if resolveAdaptiveSamplerEnabled(sourceAdaptiveSampling) {
 		return samplerAdaptiveSampling
 	}
 	if resolveNoisyLogDetectionEnabled(sourceNoisyLogDetection) {
 		return samplerNoisyLogDetection
 	}
+	if resolveShadowEnabled(sourceNoisyLogDetection, sourceShadowEnabled) {
+		return samplerShadow
+	}
 	return samplerDisabled
+}
+
+func resolveShadowEnabled(sourceNoisyLogDetection, sourceShadowEnabled *bool) bool {
+	cfg := pkgconfigsetup.Datadog()
+	if !configutils.IsAgentTelemetryEnabled(cfg) {
+		return false
+	}
+	// Preserve explicit tagging opt-outs; absent settings inherit defaults.
+	if sourceNoisyLogDetection != nil && !*sourceNoisyLogDetection {
+		return false
+	}
+	if sourceShadowEnabled != nil {
+		return *sourceShadowEnabled
+	}
+	if cfg.IsConfigured("logs_config.experimental_noisy_log_detection") &&
+		!cfg.GetBool("logs_config.experimental_noisy_log_detection") {
+		return false
+	}
+	return cfg.GetBool("logs_config.experimental_noisy_log_detection_shadow_enabled")
+}
+
+// buildIsShadowDisabled stops observation when an active tailer is reassigned
+// to a source that does not use shadow mode. The decoder goroutine owns this
+// cache, so mode resolution only happens when the source changes.
+func buildIsShadowDisabled(source *sources.ReplaceableSource, initialSource *sources.LogSource) func() bool {
+	lastSource := initialSource
+	disabled := false
+	return func() bool {
+		current := source.UnderlyingSource()
+		if current != lastSource {
+			c := current.Config
+			disabled = resolveSamplerMode(c.ExperimentalAdaptiveSampling, c.ExperimentalNoisyLogDetection, c.ExperimentalNoisyLogDetectionShadowEnabled) != samplerShadow
+			lastSource = current
+		}
+		return disabled
+	}
 }
 
 func resolveAdaptiveSamplerConfig(sourceAdaptiveSampling *config.SourceAdaptiveSamplingOptions, tok *preprocessor.Tokenizer, sourceDetails ...string) preprocessor.AdaptiveSamplerConfig {
@@ -867,9 +910,14 @@ func buildLineHandler(source *sources.ReplaceableSource, multiLinePattern *regex
 
 	var sampler preprocessor.Sampler
 	var acquireScope func() func()
-	switch resolveSamplerMode(sourceConfig.ExperimentalAdaptiveSampling, sourceConfig.ExperimentalNoisyLogDetection) {
-	case samplerAdaptiveSampling:
+	mode := resolveSamplerMode(sourceConfig.ExperimentalAdaptiveSampling, sourceConfig.ExperimentalNoisyLogDetection, sourceConfig.ExperimentalNoisyLogDetectionShadowEnabled)
+	switch mode {
+	case samplerAdaptiveSampling, samplerShadow:
 		cfg := resolveAdaptiveSamplerConfigForService(sourceConfig.ExperimentalAdaptiveSampling, tok, sourceConfig.Service, adaptiveSamplingSourceDetails(initialSource))
+		cfg.Shadow = mode == samplerShadow
+		if cfg.Shadow {
+			cfg.IsShadowDisabled = buildIsShadowDisabled(source, initialSource)
+		}
 		cfg.IsSourceDisabled = buildIsSourceDisabled(source)
 		acquireScope = configureAdaptiveSamplerSeverity(&cfg, source, initialSource)
 		sampler = preprocessor.NewAdaptiveSampler(cfg, buildSourceTag(source), baseBytesEstimate)
@@ -889,7 +937,7 @@ func buildLineHandler(source *sources.ReplaceableSource, multiLinePattern *regex
 		if rule.Type == config.MultiLine {
 			regexAggregator := preprocessor.NewRegexAggregator(rule.Regex, maxContentSize, false, tailerInfo, "multi_line")
 			syncSourceInfo(source, regexAggregator)
-			lineHandler = newPreprocessorHandler(regexAggregator, tok, preprocessor.NewNoopLabeler(), sampler, outputChan, preprocessor.NewNoopJSONAggregator(), preprocessor.NewNoopStackTraceAggregator(), flushTimeout, labelerMaxBytes)
+			lineHandler = newPreprocessorHandler(regexAggregator, tok, preprocessor.NewNoopLabeler(), sampler, outputChan, preprocessor.NewNoopJSONAggregator(), preprocessor.NewNoopStackTraceAggregator(), flushTimeout, 0)
 		}
 	}
 

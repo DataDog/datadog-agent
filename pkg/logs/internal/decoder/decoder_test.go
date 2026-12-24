@@ -8,6 +8,7 @@ package decoder
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -735,7 +736,7 @@ func TestResolveTokenizerAndLabelerMaxInputBytes(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			mockConfig.Set("logs_config.experimental_adaptive_sampling.enabled", tt.globalSamplerEnabled, pkgconfigmodel.SourceAgentRuntime)
 			mockConfig.Set("logs_config.experimental_noisy_log_detection", tt.globalNoisyDetection, pkgconfigmodel.SourceAgentRuntime)
-			gotTokenizerMax, gotLabelerMax := resolveTokenizerAndLabelerMaxInputBytes(tt.sourceAutoMLSettings, tt.sourceSamplerSettings, tt.sourceNoisyDetection)
+			gotTokenizerMax, gotLabelerMax := resolveTokenizerAndLabelerMaxInputBytes(tt.sourceAutoMLSettings, tt.sourceSamplerSettings, tt.sourceNoisyDetection, nil)
 			assert.Equal(t, tt.wantTokenizerMax, gotTokenizerMax)
 			assert.Equal(t, tt.wantLabelerMax, gotLabelerMax)
 		})
@@ -834,6 +835,11 @@ func TestResolveNoisyLogDetectionEnabled(t *testing.T) {
 
 func TestResolveSamplerMode(t *testing.T) {
 	mockConfig := configmock.New(t)
+
+	t.Run("defaults to shadow observation", func(t *testing.T) {
+		assert.Equal(t, samplerShadow, resolveSamplerMode(nil, nil, nil))
+	})
+
 	enabledTrue := true
 	enabledFalse := false
 
@@ -887,7 +893,7 @@ func TestResolveSamplerMode(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			mockConfig.Set("logs_config.experimental_adaptive_sampling.enabled", tt.globalSamplerEnabled, pkgconfigmodel.SourceAgentRuntime)
 			mockConfig.Set("logs_config.experimental_noisy_log_detection", tt.globalNoisyDetection, pkgconfigmodel.SourceAgentRuntime)
-			got := resolveSamplerMode(tt.sourceSamplerSettings, tt.sourceNoisyDetection)
+			got := resolveSamplerMode(tt.sourceSamplerSettings, tt.sourceNoisyDetection, nil)
 			assert.Equal(t, tt.want, got)
 		})
 	}
@@ -2650,5 +2656,135 @@ func BenchmarkBuildSmartSeverityResolverUnchanged(b *testing.B) {
 	b.ResetTimer()
 	for b.Loop() {
 		_, _ = resolver()
+	}
+}
+
+func TestShadowModeOverrides(t *testing.T) {
+	yes, no := true, false
+	tests := []struct {
+		name            string
+		settings        map[string]interface{}
+		tagging, shadow *bool
+		want            samplerMode
+	}{
+		{name: "default shadow", want: samplerShadow},
+		{name: "global shadow opt out", settings: map[string]interface{}{"logs_config.experimental_noisy_log_detection_shadow_enabled": false}, want: samplerDisabled},
+		{name: "source shadow opt out", shadow: &no, want: samplerDisabled},
+		{name: "source shadow opt in overrides global opt out", settings: map[string]interface{}{"logs_config.experimental_noisy_log_detection_shadow_enabled": false}, shadow: &yes, want: samplerShadow},
+		{name: "legacy global opt out", settings: map[string]interface{}{"logs_config.experimental_noisy_log_detection": false}, want: samplerDisabled},
+		{name: "legacy source opt out", tagging: &no, want: samplerDisabled},
+		{name: "tagging wins", tagging: &yes, want: samplerNoisyLogDetection},
+		{name: "shadow opt out keeps tagging", tagging: &yes, shadow: &no, want: samplerNoisyLogDetection},
+		{name: "sampling wins", settings: map[string]interface{}{"logs_config.experimental_adaptive_sampling.enabled": true}, tagging: &yes, want: samplerAdaptiveSampling},
+		{name: "COAT disabled", settings: map[string]interface{}{"agent_telemetry.enabled": false}, want: samplerDisabled},
+		{name: "COAT disabled keeps explicit tagging", settings: map[string]interface{}{"agent_telemetry.enabled": false}, tagging: &yes, want: samplerNoisyLogDetection},
+		{name: "FIPS", settings: map[string]interface{}{"fips.enabled": true}, want: samplerDisabled},
+		{name: "GovCloud", settings: map[string]interface{}{"site": "ddog-gov.com"}, want: samplerDisabled},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := configmock.New(t)
+			for key, value := range tt.settings {
+				cfg.SetInTest(key, value)
+			}
+			assert.Equal(t, tt.want, resolveSamplerMode(nil, tt.tagging, tt.shadow))
+		})
+	}
+}
+
+func TestShadowDecoderForwardsUnchanged(t *testing.T) {
+	cfg := configmock.New(t)
+	cfg.SetInTest("logs_config.experimental_adaptive_sampling.burst_size", 1)
+	cfg.SetInTest("logs_config.experimental_adaptive_sampling.rate_limit", 0)
+	cfg.SetInTest("logs_config.experimental_adaptive_sampling.tag_pattern_hash", true)
+	require.Equal(t, samplerShadow, resolveSamplerMode(nil, nil, nil))
+	tokenizerMax, labelerMax := resolveTokenizerAndLabelerMaxInputBytes(nil, nil, nil, nil)
+	assert.GreaterOrEqual(t, tokenizerMax, cfg.GetInt("logs_config.experimental_adaptive_sampling.tokenizer_max_input_bytes"))
+	assert.Equal(t, cfg.GetInt("logs_config.auto_multi_line.tokenizer_max_input_bytes"), labelerMax)
+	synctest.Test(t, func(t *testing.T) {
+		source := sources.NewLogSource("shadow", &config.LogsConfig{Tags: []string{"original:source"}})
+		d := InitializeDecoderForTest(source, noop.New())
+		d.Start()
+		for range 5 {
+			d.InputChan() <- NewInput([]byte("repeated log 123\n"))
+			got := <-d.OutputChan()
+			assert.Equal(t, "repeated log 123", string(got.GetContent()))
+			assert.Empty(t, got.ParsingExtra.Tags)
+			assert.Equal(t, len("repeated log 123\n"), got.RawDataLenForCheckpoint())
+		}
+		d.Stop()
+	})
+}
+
+// A prefix ending midway through a digit run yields D2 by itself and D5
+// when the full line is tokenized. Shadow must match the no-sampler behavior.
+func TestDecoderSamplerModesPreserveMultilineBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		shadow, tagging bool
+		want            []string
+	}{
+		{name: "disabled", want: []string{"abc 12", "abc 12345"}},
+		{name: "shadow", shadow: true, want: []string{"abc 12", "abc 12345"}},
+		{name: "explicit tagging", shadow: true, tagging: true, want: []string{"abc 12" + string(message.EscapedLineFeed) + "abc 12345"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := configmock.New(t)
+			cfg.SetInTest("logs_config.experimental_noisy_log_detection_shadow_enabled", tc.shadow)
+			if tc.tagging {
+				cfg.SetInTest("logs_config.experimental_noisy_log_detection", true)
+			}
+			cfg.SetInTest("logs_config.auto_multi_line.tokenizer_max_input_bytes", 6)
+			threshold := 1.0
+			synctest.Test(t, func(t *testing.T) {
+				enabled := true
+				source := sources.NewLogSource("multiline", &config.LogsConfig{
+					AutoMultiLine:        &enabled,
+					AutoMultiLineSamples: []*config.AutoMultilineSample{{Sample: "abc 12", MatchThreshold: &threshold}},
+				})
+				d := InitializeDecoderForTest(source, noop.New())
+				d.Start()
+				d.InputChan() <- NewInput([]byte("abc 12\n"))
+				d.InputChan() <- NewInput([]byte("abc 12345\n"))
+				d.Stop()
+				var messages []string
+				for out := range d.OutputChan() {
+					messages = append(messages, string(out.GetContent()))
+				}
+				assert.Equal(t, tc.want, messages)
+			})
+		})
+	}
+}
+
+func TestShadowSourceReassignment(t *testing.T) {
+	configmock.New(t)
+	initial := sources.NewLogSource("original", &config.LogsConfig{})
+	source := sources.NewReplaceableSource(initial)
+	isDisabled := buildIsShadowDisabled(source, initial)
+	assert.False(t, isDisabled())
+
+	disabled := false
+	replacement := sources.NewLogSource("replacement", &config.LogsConfig{
+		ExperimentalNoisyLogDetectionShadowEnabled: &disabled,
+	})
+	source.Replace(replacement)
+	assert.True(t, isDisabled())
+	assert.True(t, isDisabled())
+
+	source.Replace(initial)
+	assert.False(t, isDisabled())
+}
+
+func TestShadowPreservesUnlimitedLabelerWindow(t *testing.T) {
+	for _, shadow := range []bool{false, true} {
+		t.Run(strconv.FormatBool(shadow), func(t *testing.T) {
+			cfg := configmock.New(t)
+			cfg.SetInTest("logs_config.experimental_noisy_log_detection_shadow_enabled", shadow)
+			cfg.SetInTest("logs_config.auto_multi_line.tokenizer_max_input_bytes", 0)
+			tokenizerMax, labelerMax := resolveTokenizerAndLabelerMaxInputBytes(nil, nil, nil, nil)
+			assert.Zero(t, tokenizerMax, "shadow must not restrict an unlimited token window")
+			assert.Zero(t, labelerMax)
+		})
 	}
 }

@@ -800,3 +800,12 @@ func TestIsAttributeParsingEnabled(t *testing.T) {
 		assert.False(t, c.IsAttributeParsingEnabled(mockConfig))
 	})
 }
+
+func TestExperimentalNoisyLogShadowDecode(t *testing.T) {
+	assert.Nil(t, decode(`{}`).ExperimentalNoisyLogDetectionShadowEnabled)
+	for _, value := range []string{"true", "false"} {
+		cfg := decode(`{"experimental_noisy_log_detection_shadow_enabled":` + value + `}`)
+		require.NotNil(t, cfg.ExperimentalNoisyLogDetectionShadowEnabled)
+		assert.Equal(t, value == "true", *cfg.ExperimentalNoisyLogDetectionShadowEnabled)
+	}
+}

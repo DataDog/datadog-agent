@@ -931,6 +931,7 @@ func TestLogsConfigFieldCoverage(t *testing.T) {
 	inputCfg := fullyPopulatedLogsConfig()
 
 	// Override fields that the functions expect specific values for
+	inputCfg.ExperimentalNoisyLogDetectionShadowEnabled = pointer.Ptr(false)
 	inputCfg.Type = "docker"
 	inputCfg.Identifier = "abc"
 
@@ -987,6 +988,7 @@ func TestLogsConfigFieldCoverage(t *testing.T) {
 			require.NoError(t, err)
 
 			checkFieldCoverage(t, inputCfg, child.Config, excludedFromFileCopy)
+			require.Same(t, inputCfg.ExperimentalNoisyLogDetectionShadowEnabled, child.Config.ExperimentalNoisyLogDetectionShadowEnabled)
 		})
 	}
 }
