@@ -482,11 +482,16 @@ def expand_makefile_var(
 
 def parse_setup_file(path: Path) -> dict[str, tuple[set[str], set[str]]]:
     """Parse Setup.bootstrap.in or Setup.stdlib.in into {mod: (c_srcs, special_tokens)}."""
-    joined = re.sub(r"\\\r?\n", " ", _read_text(path))
+    # Strip comments and blank lines before joining continuations, matching Modules/makesetup.
+    uncommented = "\n".join(
+        cleaned
+        for raw_line in _read_text(path).splitlines()
+        if (cleaned := re.sub(r"[ \t]*#.*", "", _AUTOCONF_GUARD_RE.sub("", raw_line.strip())).strip())
+    )
+    joined = re.sub(r"\\\n", " ", uncommented)
     modules: dict[str, tuple[set[str], set[str]]] = {}
-    for raw_line in joined.splitlines():
-        line = _AUTOCONF_GUARD_RE.sub("", raw_line.strip()).strip()
-        if not line or line.startswith("#") or line.startswith("*"):
+    for line in joined.splitlines():
+        if not line or line.startswith("*"):
             continue
         parts = line.split()
         mod = parts[0]

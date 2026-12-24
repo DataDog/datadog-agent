@@ -295,6 +295,18 @@ class SrcsSyncTest(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertIn("unsupported Setup token 'not-a-setup-source.invalid'", stderr)
 
+    def test_unix_setup_inline_comments_accepted(self) -> None:
+        fx = self._clone()
+        fx.edit_cpython("Modules/Setup.stdlib.in", "_bz2 _bz2module.c", "_bz2 _bz2module.c  # inline comment")
+        fx.edit_cpython(
+            "Modules/Setup.bootstrap.in",
+            "atexit atexitmodule.c",
+            "atexit \\\n# continued comment\natexitmodule.c # trailing",
+        )
+        rc, stderr = fx.run()
+        self.assertEqual(rc, 0, stderr)
+        self.assertEqual(stderr, "")
+
     def test_missing_file_on_disk_rejected(self) -> None:
         fx = self._clone()
         fx.remove_cpython("Parser/token.c")
