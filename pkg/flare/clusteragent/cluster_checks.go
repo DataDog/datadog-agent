@@ -216,10 +216,7 @@ func printInstances(w io.Writer, node types.StateNodeResponse, checkName string,
 		}
 		ids := configResp.InstanceIDs
 		if len(ids) != len(c.Instances) {
-			ids = make([]string, len(c.Instances))
-			for i, inst := range c.Instances {
-				ids[i] = string(checkid.BuildID(c.Name, c.FastDigest(), inst, c.InitConfig))
-			}
+			ids = buildInstanceIDs(c)
 		}
 		for _, id := range ids {
 			status, avgExec, lastRun := "-", "-", "-"
@@ -243,6 +240,15 @@ func printInstances(w io.Writer, node types.StateNodeResponse, checkName string,
 	for _, e := range errors {
 		fmt.Fprintf(w, "%s %s\n", color.RedString("Last error"), e)
 	}
+}
+
+func buildInstanceIDs(c integration.Config) []string {
+	digest := c.FastDigest()
+	ids := make([]string, len(c.Instances))
+	for i, inst := range c.Instances {
+		ids[i] = string(checkid.BuildID(c.Name, digest, inst, c.InitConfig))
+	}
+	return ids
 }
 
 func firstLine(s string) string {
@@ -416,7 +422,7 @@ func printCheckExecutionStatus(w io.Writer, c integration.Config, stats types.CL
 }
 
 // GetEndpointsChecks dumps the endpointschecks dispatching state to the writer
-func GetEndpointsChecks(w io.Writer, checkName string, c ipc.HTTPClient) error {
+func GetEndpointsChecks(w io.Writer, checkName string, verbose bool, c ipc.HTTPClient) error {
 	if !endpointschecksEnabled() {
 		return nil
 	}
@@ -443,13 +449,41 @@ func GetEndpointsChecks(w io.Writer, checkName string, c ipc.HTTPClient) error {
 		return err
 	}
 
-	// Print summary of pod-backed endpointschecks
-	fmt.Fprintf(w, "\n===== %d Pod-backed Endpoints-Checks scheduled =====\n", len(cr.Configs))
-	for _, c := range cr.Configs {
-		flare.PrintClusterCheckConfig(w, c, checkName, nil)
-	}
-
+	renderEndpointsChecks(w, cr.Configs, checkName, verbose)
 	return nil
+}
+
+// renderEndpointsChecks prints the pod-backed endpoints checks: one line per
+// check instance, or the full configs when verbose.
+func renderEndpointsChecks(w io.Writer, configs []integration.Config, checkName string, verbose bool) {
+	fmt.Fprintf(w, "\n===== %d Pod-backed Endpoints-Checks scheduled =====\n", len(configs))
+	if verbose {
+		for _, c := range configs {
+			flare.PrintClusterCheckConfig(w, c, checkName, nil)
+		}
+		return
+	}
+	if len(configs) == 0 {
+		return
+	}
+	sort.Slice(configs, func(i, j int) bool {
+		if configs[i].NodeName != configs[j].NodeName {
+			return configs[i].NodeName < configs[j].NodeName
+		}
+		return configs[i].Name < configs[j].Name
+	})
+	// Node agents resolve these templates and run them, so the final IDs and execution stats are unknown here.
+	table := tabwriter.NewWriter(w, 0, 0, 3, ' ', 0)
+	fmt.Fprintln(table, "Check\tInstance ID (unresolved)\tNode\tSource")
+	for _, c := range configs {
+		if checkName != "" && c.Name != checkName {
+			continue
+		}
+		for _, id := range buildInstanceIDs(c) {
+			fmt.Fprintf(table, "%s\t%s\t%s\t%s\n", c.Name, id, c.NodeName, c.Source)
+		}
+	}
+	table.Flush()
 }
 
 func endpointschecksEnabled() bool {
