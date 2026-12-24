@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"github.com/DataDog/datadog-agent/pkg/dyninst/userspacepoc/internal/fpcheck"
 )
@@ -85,6 +86,18 @@ func recurse(depth, w, seq int, s string) int {
 	return recurse(depth-1, w, seq, s) + int(pad[depth%len(pad)]) - int(byte(depth))
 }
 
+// inaccessibleRequest returns a pointer into a PROT_NONE page, which stays
+// mapped so that nothing else is mapped there. The garbage collector ignores
+// pointers outside the heap.
+func inaccessibleRequest() *request {
+	b, err := syscall.Mmap(-1, 0, 4096, syscall.PROT_NONE,
+		syscall.MAP_ANON|syscall.MAP_PRIVATE)
+	if err != nil {
+		panic(err)
+	}
+	return (*request)(unsafe.Pointer(&b[0]))
+}
+
 func main() {
 	workers := flag.Int("workers", 2*runtime.GOMAXPROCS(0), "worker goroutines")
 	duration := flag.Duration("duration", 20*time.Second, "run time")
@@ -101,7 +114,14 @@ func main() {
 		"LD_PRELOAD: with dlopen in a cgo build, with the pure-Go loader "+
 		"otherwise")
 	loadAfter := flag.Duration("load-after", 2*time.Second, "see -load")
+	badPointers := flag.Bool("bad-pointers", false, "point Next of one in 64 "+
+		"requests passed to handle at an inaccessible page, so that probes "+
+		"capturing it read a bad address")
 	flag.Parse()
+	var badNext *request
+	if *badPointers {
+		badNext = inaccessibleRequest()
+	}
 
 	fmt.Printf("pid %d workers %d\n", os.Getpid(), *workers)
 	if *loadPath != "" {
@@ -170,6 +190,9 @@ func main() {
 						Tags:  []string{"t", s},
 						Attrs: map[string]int{"seq": seq, "w": w},
 						Next:  &request{ID: -seq, Name: "next"},
+					}
+					if badNext != nil && seq%64 == 0 {
+						req.Next = badNext
 					}
 					if got, want := handle(req, w), 2*seq+2+w; got != want {
 						panic(fmt.Sprintf("worker %d seq %d: handle got %d want %d", w, seq, got, want))

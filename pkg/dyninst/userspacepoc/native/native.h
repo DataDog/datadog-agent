@@ -75,6 +75,15 @@ uint64_t dn_on_signal(int sig, uint64_t sp, uint64_t pc, uint64_t addr,
                       int watchdog);
 void dynpoc_guarded_abort(void);
 
+// Copies n bytes from src to dst and returns 0, or returns nonzero if
+// reading src faulted, in which case dst holds an unspecified prefix. A
+// SIGSEGV or SIGBUS at a PC in [dynpoc_copy_user, dynpoc_copy_user_fixup)
+// is resumed at dynpoc_copy_user_fixup by the runtime's fault handler,
+// which must be installed. Only reads of src may fault: dst is the
+// runtime's own memory.
+uint64_t dynpoc_copy_user(void* dst, const void* src, uint64_t n);
+void dynpoc_copy_user_fixup(void);
+
 // Test injections for the calling guarded run: dn_test_misbehave performs
 // the faults and hangs that do not depend on where the run is, and
 // dn_test_ring_fault faults for DYNPOC_INJECT_RING (with a slot of the

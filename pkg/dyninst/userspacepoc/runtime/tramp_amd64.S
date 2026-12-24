@@ -172,6 +172,23 @@ dynpoc_guarded_abort:
 	pop %rbp
 	ret
 	.size dynpoc_guarded_call, .-dynpoc_guarded_call
+
+// dynpoc_copy_user(dst, src, n): see native.h. rep movsb is the only
+// instruction that can fault; the fault handler resumes it at the fixup.
+	.globl dynpoc_copy_user
+	.hidden dynpoc_copy_user
+	.type dynpoc_copy_user, @function
+dynpoc_copy_user:
+	mov %rdx, %rcx
+	rep movsb
+	xor %eax, %eax
+	ret
+	.globl dynpoc_copy_user_fixup
+	.hidden dynpoc_copy_user_fixup
+dynpoc_copy_user_fixup:
+	mov $1, %eax
+	ret
+	.size dynpoc_copy_user, .-dynpoc_copy_user
 #endif
 
 	.section .note.GNU-stack,"",@progbits

@@ -207,6 +207,34 @@ dynpoc_guarded_abort:
 	ldp x29, x30, [sp], #160
 	ret
 	.size dynpoc_guarded_call, .-dynpoc_guarded_call
+
+// dynpoc_copy_user(dst, src, n): see native.h. Eight bytes at a time, then
+// the tail one byte at a time; only the loads can fault, and the fault
+// handler resumes them at the fixup.
+	.globl dynpoc_copy_user
+	.hidden dynpoc_copy_user
+	.type dynpoc_copy_user, %function
+dynpoc_copy_user:
+	cmp x2, #8
+	b.lo 2f
+1:	ldr x3, [x1], #8
+	str x3, [x0], #8
+	sub x2, x2, #8
+	cmp x2, #8
+	b.hs 1b
+2:	cbz x2, 4f
+3:	ldrb w3, [x1], #1
+	strb w3, [x0], #1
+	subs x2, x2, #1
+	b.ne 3b
+4:	mov x0, #0
+	ret
+	.globl dynpoc_copy_user_fixup
+	.hidden dynpoc_copy_user_fixup
+dynpoc_copy_user_fixup:
+	mov x0, #1
+	ret
+	.size dynpoc_copy_user, .-dynpoc_copy_user
 #endif
 
 	.section .note.GNU-stack,"",@progbits

@@ -16,8 +16,9 @@
 //     LRU maps evict an arbitrary entry when full.
 //   - RINGBUF maps are byte rings in the shared memory, in the format of
 //     BPF_MAP_TYPE_RINGBUF records.
-//   - bpf_probe_read_user is process_vm_readv on the own process, so a bad
-//     address returns -EFAULT instead of faulting.
+//   - bpf_probe_read_user is a copy whose faults the runtime's fault
+//     handler turns into an error return (dynpoc_copy_user), so a bad
+//     address returns -EFAULT, as in BPF.
 //
 // What the verifier guarantees for BPF (no faults, bounded run time) is
 // enforced at run time instead: every run is a guarded run (dn_guarded),
@@ -490,10 +491,7 @@ long dn_probe_read_user(void* dst, uint32_t size, const void* src) {
   if (size == 0) {
     return 0;
   }
-  struct iovec local = {.iov_base = dst, .iov_len = size};
-  struct iovec remote = {.iov_base = (void*)src, .iov_len = size};
-  long r = dp_syscall(SYS_process_vm_readv, dn_pid, &local, 1, &remote, 1, 0);
-  if (r != (long)size) {
+  if (dynpoc_copy_user(dst, src, size) != 0) {
     memset(dst, 0, size);
     return -EFAULT;
   }

@@ -15,7 +15,7 @@ run() {
   name=$1
   shift
   echo "=== $name"
-  if AGENT_FLAGS="$*" ./run-dn.sh "$secs" >"/tmp/faults.$name.log" 2>&1; then
+  if TARGET_FLAGS="${TARGET_FLAGS:-}" AGENT_FLAGS="$*" ./run-dn.sh "$secs" >"/tmp/faults.$name.log" 2>&1; then
     grep -E "^hits|^aborted|disabled by the runtime" "/tmp/faults.$name.log" | head -4
     echo "=== $name passed"
   else
@@ -32,4 +32,7 @@ run trap -inject trap -inject-every 1000 $many
 run stack -inject stack -inject-every 5000 $many
 run hang -inject hang -inject-every 20000 -run-budget 5ms $many
 run disable -inject segv -inject-every 1000
+# Reads of a bad address return an error to the program, as in BPF, without
+# aborting the run.
+TARGET_FLAGS=-bad-pointers run badread -expect-copy-faults
 exit $fail

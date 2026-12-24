@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 #define DYNPOC_MAGIC 0x31434f504e5944ULL /* "DYNPOC1" little-endian. */
-#define DYNPOC_VERSION 5
+#define DYNPOC_VERSION 6
 
 #define DYNPOC_ARCH_AMD64 1
 #define DYNPOC_ARCH_ARM64 2
@@ -266,6 +266,7 @@ struct dynpoc_shm {
   uint64_t stat_probes_disabled;      // Probes disabled after faults.
   uint64_t stat_lease_expiries;       // Times the agent's lease ran out.
   uint64_t stat_sites_restored;       // Sites restored by OP_RESET or lease.
+  uint64_t stat_copy_faults;          // Guarded reads of a bad address.
 
   // Fault isolation settings, written by the agent. fault_limit: aborted
   // runs after which a probe is disabled (0 means 1). run_budget_ns: the

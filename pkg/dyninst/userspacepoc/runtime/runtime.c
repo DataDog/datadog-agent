@@ -163,11 +163,7 @@ static void emit_event(void *arg) {
       if (n > 0) {
         // The bpf_probe_read_user analogue: a faulting address yields an
         // error instead of a SIGSEGV.
-        struct iovec local = {.iov_base = ev->str, .iov_len = n};
-        struct iovec remote = {.iov_base = (void *)ptr, .iov_len = n};
-        long r = dp_syscall(SYS_process_vm_readv, self_pid, &local, 1, &remote,
-                            1, 0);
-        if (r != (long)n) {
+        if (dynpoc_copy_user(ev->str, (const void *)ptr, n) != 0) {
           ev->flags |= DYNPOC_EV_STR_FAULT;
           __atomic_fetch_add(&shm->stat_read_errors, 1, __ATOMIC_RELAXED);
           n = 0;
@@ -787,15 +783,24 @@ static void fault_handler(int sig, siginfo_t *si, void *ucv) {
       c = &fault_chains[i];
     }
   }
-  if (abort_run(sig, si, ucv, 0 /* watchdog */)) {
-    return;
-  }
   ucontext_t *uc = ucv;
 #if defined(__x86_64__)
   uint64_t *pc = (uint64_t *)&uc->uc_mcontext.gregs[REG_RIP];
 #elif defined(__aarch64__)
   uint64_t *pc = (uint64_t *)&uc->uc_mcontext.pc;
 #endif
+  // A guarded read of a bad address returns an error, like
+  // bpf_probe_read_user, without aborting the run.
+  if ((sig == SIGSEGV || sig == SIGBUS) &&
+      *pc >= (uint64_t)&dynpoc_copy_user &&
+      *pc < (uint64_t)&dynpoc_copy_user_fixup) {
+    *pc = (uint64_t)&dynpoc_copy_user_fixup;
+    __atomic_fetch_add(&shm->stat_copy_faults, 1, __ATOMIC_RELAXED);
+    return;
+  }
+  if (abort_run(sig, si, ucv, 0 /* watchdog */)) {
+    return;
+  }
   for (int i = 0; i < DYNPOC_MAX_PROBES && (sig == SIGSEGV || sig == SIGBUS);
        i++) {
     struct dynpoc_probe *p = &shm->probes[i];

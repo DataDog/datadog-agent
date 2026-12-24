@@ -179,6 +179,8 @@ func main() {
 		"the runtime disables a probe")
 	runBudget := flag.Duration("run-budget", 0, "how long a probe run may "+
 		"take before the watchdog aborts it (0: the runtime's default, 20ms)")
+	expectCopyFaults := flag.Bool("expect-copy-faults", false, "fail unless "+
+		"the program read a bad address (with testprog -bad-pointers)")
 	lease := flag.Duration("lease", 2*time.Second, "the runtime removes the "+
 		"probes if the agent's heartbeat stops for this long (0: never)")
 	crashAfter := flag.Duration("crash-after", 0, "test: SIGKILL the agent "+
@@ -471,14 +473,22 @@ func main() {
 		k.perProbe, len(k.missing), s.StatFaultRemaps)
 	aborts := s.StatAbortsFault + s.StatAbortsBudget
 	fmt.Printf("aborted runs: %d by faults, %d over budget (watchdog signals "+
-		"%d); per probe %v; probes disabled by the runtime %d\n",
+		"%d); per probe %v; probes disabled by the runtime %d; reads of bad "+
+		"addresses %d\n",
 		s.StatAbortsFault, s.StatAbortsBudget, s.StatWatchdogSignals, faults,
-		s.StatProbesDisabled)
-	failed := k.decodeErrs > 0 || k.events == 0
+		s.StatProbesDisabled, s.StatCopyFaults)
+	// dyninst's decoder rejects a snapshot whose captured pointers lead to
+	// an unreadable address ("root data item marked as a failed read"), with
+	// eBPF as well, so those runs tolerate decode errors.
+	failed := (k.decodeErrs > 0 && !*expectCopyFaults) || k.events == 0
 	if cons, prod := atomic.LoadUint64(&s.OutRing.Cons), atomic.LoadUint64(&s.OutRing.Prod); cons != prod {
 		// Every probe is removed and the ring was drained: a record that is
 		// still busy was abandoned, and the consumer can never pass it.
 		log.Printf("ring consumer stuck at %d of %d", cons, prod)
+		failed = true
+	}
+	if *expectCopyFaults && s.StatCopyFaults == 0 {
+		log.Print("no reads of bad addresses")
 		failed = true
 	}
 	switch {
