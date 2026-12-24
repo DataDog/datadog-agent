@@ -45,8 +45,11 @@ func (r WorkloadTokenRequest) Validate() error {
 	return nil
 }
 
-// WorkloadProvider explicitly supports binding a proof to the requested grants
-// and key. Implementing Provider for intake alone does not imply this capability.
+// WorkloadProvider explicitly supports the workload-token exchange. Signed
+// providers such as AWS bind the requested grants and key into the proof;
+// bearer providers such as custom OIDC rely on ETS to authorize grants and
+// restrict unattested key thumbprints to grants that explicitly allow them.
+// Implementing Provider for intake alone does not imply this capability.
 type WorkloadProvider interface {
 	GenerateWorkloadAuthProof(context.Context, pkgconfigmodel.Reader, *AuthConfig, WorkloadTokenRequest) (string, error)
 }
