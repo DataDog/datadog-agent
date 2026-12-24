@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/pkg/ebpf/ebpftest"
@@ -29,28 +30,28 @@ type parityTracer struct {
 	closed []network.ConnectionStats
 }
 
-// newParityConfig returns a CO-RE config selecting the fentry or the kprobe
-// tracer. Each tracer gets its own config, since newEbpfTracer mutates the one
-// it is given.
-func newParityConfig(fentry bool) *config.Config {
+// newParityConfig returns a config selecting the fentry tracer, or the kprobe
+// tracer in the given build mode. Each tracer gets its own config, since
+// newEbpfTracer mutates the one it is given.
+func newParityConfig(fentry bool, mode ebpftest.BuildMode) *config.Config {
 	cfg := config.New()
 	cfg.EnableEbpfless = false
 	cfg.EnableSKTracer = false
 	cfg.EnableFentry = fentry
-	cfg.EnableCORE = true
-	cfg.EnableCORETracer = true
-	cfg.EnableRuntimeCompiler = false
+	cfg.EnableCORE = fentry || mode == ebpftest.CORE
+	cfg.EnableCORETracer = cfg.EnableCORE
+	cfg.EnableRuntimeCompiler = !fentry && mode == ebpftest.RuntimeCompiled
 	cfg.AllowRuntimeCompiledFallback = false
 	cfg.AllowPrebuiltFallback = false
-	// keep the TLS-cert uprobe attacher (shared process monitor) out of the
-	// first coexistence run
+	// TLS certificate collection attaches uprobes to OpenSSL, which no
+	// workload case links, through a process monitor both tracers would share
 	cfg.EnableCertCollection = false
 	cfg.AttachKprobesWithKprobeEventsABI = false
 	return cfg
 }
 
-func startParityTracer(t *testing.T, fentry bool, want TracerType) *parityTracer {
-	tr, err := NewTracer(newParityConfig(fentry), nil)
+func startParityTracer(t *testing.T, fentry bool, mode ebpftest.BuildMode, want TracerType) *parityTracer {
+	tr, err := NewTracer(newParityConfig(fentry, mode), nil)
 	require.NoError(t, err)
 	t.Cleanup(tr.Stop)
 	// a misconfigured arm would silently load a different tracer
@@ -84,27 +85,55 @@ func (p *parityTracer) snapshot(t *testing.T, filter func(*network.ConnectionSta
 	return append(conns, buf.Connections()...)
 }
 
-// hasAll reports whether every expected connection side appears in conns
-func hasAll(conns []network.ConnectionStats, rec *workload.Recorder) bool {
-	oracle := rec.Oracle()
-	seen := 0
-	for i := range conns {
-		if _, ok := oracle(&conns[i]); ok {
-			seen++
-		}
-	}
-	return seen >= len(rec.Expectations())
+// failureTelemetry returns the tracer's running count of TCP failures it
+// doesn't attach to connections, per errno
+func (p *parityTracer) failureTelemetry(t *testing.T) map[int32]uint64 {
+	et, ok := p.tr.(*ebpfTracer)
+	require.True(t, ok, "not an eBPF tracer: %T", p.tr)
+	return et.getTCPFailureTelemetry()
 }
 
-// TestKprobeFentryParity loads the kprobe and fentry connection tracers side by
-// side, runs the same workload under both, and compares what they report.
+// delta returns after - before for every key of after
+func delta(before, after map[int32]uint64) map[int32]uint64 {
+	d := make(map[int32]uint64, len(after))
+	for k, v := range after {
+		if v > before[k] {
+			d[k] = v - before[k]
+		}
+	}
+	return d
+}
+
+// TestKprobeFentryParity loads a kprobe connection tracer and the fentry one
+// side by side, runs the same workload under both, and compares what they
+// report. It runs once per kprobe build mode that ships: CO-RE and runtime
+// compiled.
 func TestKprobeFentryParity(t *testing.T) {
-	if !slices.Contains(ebpftest.SupportedBuildModes(), ebpftest.Fentry) {
+	modes := ebpftest.SupportedBuildModes()
+	if !slices.Contains(modes, ebpftest.Fentry) {
 		t.Skip("fentry not supported on this kernel (set TEST_FENTRY_OVERRIDE=true to force)")
 	}
+	for _, arm := range []struct {
+		name string
+		mode ebpftest.BuildMode
+		typ  TracerType
+	}{
+		{"kprobe_core", ebpftest.CORE, TracerTypeKProbeCORE},
+		{"kprobe_runtime_compiled", ebpftest.RuntimeCompiled, TracerTypeKProbeRuntimeCompiled},
+	} {
+		t.Run(arm.name, func(t *testing.T) {
+			if !slices.Contains(modes, arm.mode) {
+				t.Skipf("%s not supported on this kernel", arm.mode)
+			}
+			testKprobeFentryParity(t, arm.mode, arm.typ)
+		})
+	}
+}
 
-	kprobe := startParityTracer(t, false, TracerTypeKProbeCORE)
-	fentry := startParityTracer(t, true, TracerTypeFentry)
+func testKprobeFentryParity(t *testing.T, mode ebpftest.BuildMode, typ TracerType) {
+	kprobe := startParityTracer(t, false, mode, typ)
+	fentry := startParityTracer(t, true, mode, TracerTypeFentry)
+	kprobeFailures, fentryFailures := kprobe.failureTelemetry(t), fentry.failureTelemetry(t)
 
 	rec := workload.Run(t, workload.Default())
 	require.False(t, t.Failed(), "workload failed")
@@ -113,10 +142,12 @@ func TestKprobeFentryParity(t *testing.T) {
 	// closed connections arrive asynchronously; wait until both tracers have
 	// reported every connection side the workload knows about
 	var a, b []network.ConnectionStats
+	var unmetA, unmetB []string
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		a, b = kprobe.snapshot(t, filter), fentry.snapshot(t, filter)
-		if (hasAll(a, rec) && hasAll(b, rec)) || time.Now().After(deadline) {
+		unmetA, unmetB = rec.Unmet(a), rec.Unmet(b)
+		if (len(unmetA) == 0 && len(unmetB) == 0) || time.Now().After(deadline) {
 			break
 		}
 		time.Sleep(200 * time.Millisecond)
@@ -137,5 +168,19 @@ func TestKprobeFentryParity(t *testing.T) {
 		Oracle:           rec.Oracle(),
 	})
 	t.Log(report.String())
-	require.True(t, report.OK(), "kprobe and fentry tracers diverged:\n%s", report)
+	// a connection both tracers missed, or got wrong the same way, is no
+	// divergence, so check each tracer against the workload too
+	assert.Empty(t, unmetA, "kprobe tracer didn't report the workload correctly")
+	assert.Empty(t, unmetB, "fentry tracer didn't report the workload correctly")
+	assert.True(t, report.OK(), "kprobe and fentry tracers diverged:\n%s", report)
+
+	// failures the tracers don't attach to connections (e.g. EPIPE) are only
+	// counted, system-wide, so compare the counts the workload's run added
+	kprobeDelta := delta(kprobeFailures, kprobe.failureTelemetry(t))
+	fentryDelta := delta(fentryFailures, fentry.failureTelemetry(t))
+	assert.Equal(t, kprobeDelta, fentryDelta, "unsupported TCP failure counts diverged (kprobe, fentry)")
+	for errno, n := range rec.FailureTelemetry() {
+		assert.GreaterOrEqual(t, kprobeDelta[errno], n, "kprobe counted too few failures with errno %d", errno)
+		assert.GreaterOrEqual(t, fentryDelta[errno], n, "fentry counted too few failures with errno %d", errno)
+	}
 }
