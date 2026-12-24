@@ -34,10 +34,12 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/config"
 	"github.com/DataDog/datadog-agent/pkg/security/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/security/ebpf/kernel"
+	"github.com/DataDog/datadog-agent/pkg/security/events"
 	pconfig "github.com/DataDog/datadog-agent/pkg/security/probe/config"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/cgroup"
 	cgroupModel "github.com/DataDog/datadog-agent/pkg/security/resolvers/cgroup/model"
+	"github.com/DataDog/datadog-agent/pkg/security/resolvers/dentry"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/hash"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/inuse"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/mount"
@@ -1416,6 +1418,186 @@ func TestSelectTCAttachMode(t *testing.T) {
 				expectedMode = manager.TCAttachModeTCX
 			}
 			assert.Equal(t, expectedMode, tc.NewResolver(cfg).AttachMode())
+		})
+	}
+}
+
+func TestResolveFailedSyscallNullFile(t *testing.T) {
+	newTestFieldHandlers := func(t *testing.T) *EBPFFieldHandlers {
+		t.Helper()
+		mr, err := mount.NewResolver(&statsd.NoOpClient{}, nil, mount.ResolverOpts{})
+		require.NoError(t, err)
+		return &EBPFFieldHandlers{
+			resolvers: &resolvers.EBPFResolvers{
+				MountResolver: mr,
+				PathResolver: &coldBasenamePathResolver{
+					dentryErr: &path.ErrPathResolution{Err: assert.AnError},
+				},
+			},
+		}
+	}
+
+	t.Run("failed mkdir with null path key does not set path resolution error", func(t *testing.T) {
+		fh := newTestFieldHandlers(t)
+		ev := model.NewFakeEvent()
+		ev.FieldHandlers = fh
+		ev.Type = uint32(model.FileMkdirEventType)
+		ev.Mkdir.Retval = -int64(unix.EACCES)
+
+		assert.Equal(t, "", fh.ResolveFilePath(ev, &ev.Mkdir.File))
+		assert.True(t, ev.Mkdir.File.IsPathnameStrResolved)
+		assert.Equal(t, "", fh.ResolveFileBasename(ev, &ev.Mkdir.File))
+		assert.Equal(t, model.UnknownFS, fh.ResolveFileFilesystem(ev, &ev.Mkdir.File))
+		assert.NoError(t, ev.Mkdir.File.PathResolutionError)
+		assert.NoError(t, ev.Error)
+	})
+
+	t.Run("failed load_module with null path key does not set path resolution error", func(t *testing.T) {
+		fh := newTestFieldHandlers(t)
+		ev := model.NewFakeEvent()
+		ev.FieldHandlers = fh
+		ev.Type = uint32(model.LoadModuleEventType)
+		ev.LoadModule.Retval = -int64(unix.EPERM)
+
+		assert.Equal(t, "", fh.ResolveFilePath(ev, &ev.LoadModule.File))
+		assert.True(t, ev.LoadModule.File.IsPathnameStrResolved)
+		assert.Equal(t, "", fh.ResolveFileBasename(ev, &ev.LoadModule.File))
+		assert.Equal(t, model.UnknownFS, fh.ResolveFileFilesystem(ev, &ev.LoadModule.File))
+		assert.NoError(t, ev.LoadModule.File.PathResolutionError)
+		assert.NoError(t, ev.Error)
+	})
+
+	t.Run("successful mkdir with null path key still reports path resolution error", func(t *testing.T) {
+		fh := newTestFieldHandlers(t)
+		ev := model.NewFakeEvent()
+		ev.FieldHandlers = fh
+		ev.Type = uint32(model.FileMkdirEventType)
+		ev.Mkdir.Retval = 0
+
+		assert.Equal(t, "", fh.ResolveFilePath(ev, &ev.Mkdir.File))
+		var critical *path.ErrPathResolution
+		assert.ErrorAs(t, ev.Mkdir.File.PathResolutionError, &critical)
+		assert.ErrorAs(t, ev.Error, &critical)
+	})
+
+	t.Run("failed mkdir with non-null path key still reports path resolution error", func(t *testing.T) {
+		fh := newTestFieldHandlers(t)
+		ev := model.NewFakeEvent()
+		ev.FieldHandlers = fh
+		ev.Type = uint32(model.FileMkdirEventType)
+		ev.Mkdir.Retval = -int64(unix.EEXIST)
+		ev.Mkdir.File.PathKey = model.PathKey{Inode: 42, MountID: 25}
+
+		assert.Equal(t, "", fh.ResolveFilePath(ev, &ev.Mkdir.File))
+		var critical *path.ErrPathResolution
+		assert.ErrorAs(t, ev.Mkdir.File.PathResolutionError, &critical)
+		assert.ErrorAs(t, ev.Error, &critical)
+	})
+
+	t.Run("failed mkdir still reports path resolution error on process file", func(t *testing.T) {
+		fh := newTestFieldHandlers(t)
+		ev := model.NewFakeEvent()
+		ev.FieldHandlers = fh
+		ev.Type = uint32(model.FileMkdirEventType)
+		ev.Mkdir.Retval = -int64(unix.EACCES)
+
+		assert.Equal(t, "", fh.ResolveFilePath(ev, &ev.ProcessContext.Process.FileEvent))
+		var critical *path.ErrPathResolution
+		assert.ErrorAs(t, ev.ProcessContext.Process.FileEvent.PathResolutionError, &critical)
+		assert.ErrorAs(t, ev.Error, &critical)
+	})
+
+	t.Run("failed unlink with mount id set and zero inode does not set path resolution error", func(t *testing.T) {
+		fh := newTestFieldHandlers(t)
+		require.NoError(t, fh.resolvers.MountResolver.Insert(model.Mount{
+			MountID:       49,
+			FSType:        "ext4",
+			MountPointStr: "/",
+			Path:          "/",
+			RootStr:       "/",
+			Origin:        model.MountOriginProcfs,
+		}))
+
+		ev := model.NewFakeEvent()
+		ev.FieldHandlers = fh
+		ev.Type = uint32(model.FileUnlinkEventType)
+		ev.Unlink.Retval = -int64(unix.EACCES)
+		ev.Unlink.File.PathKey = model.PathKey{MountID: 49, Inode: 0}
+
+		assert.Equal(t, "", fh.ResolveFilePath(ev, &ev.Unlink.File))
+		assert.True(t, ev.Unlink.File.IsPathnameStrResolved)
+		assert.Equal(t, "", fh.ResolveFileBasename(ev, &ev.Unlink.File))
+		assert.Equal(t, "ext4", fh.ResolveFileFilesystem(ev, &ev.Unlink.File))
+		assert.NoError(t, ev.Unlink.File.PathResolutionError)
+		assert.NoError(t, ev.Error)
+	})
+}
+
+func TestProcessEventTransientMountError(t *testing.T) {
+	cfg := &config.Config{
+		Probe:           &pconfig.Config{},
+		RuntimeSecurity: &config.RuntimeSecurityConfig{InternalMonitoringEnabled: true},
+	}
+	handler := &recordingCustomEventHandler{}
+	baseProbe := &Probe{Config: cfg}
+	require.NoError(t, baseProbe.AddCustomEventHandler(handler))
+
+	ep := &EBPFProbe{
+		probe:  baseProbe,
+		config: cfg,
+	}
+	monitors := NewEBPFMonitors(ep)
+
+	for _, tc := range []struct {
+		name         string
+		err          error
+		wantAbnormal bool
+	}{
+		{
+			name: "exited process during procfs sync",
+			err: &path.ErrPathResolution{
+				Err: fmt.Errorf("failed to resolve exec path: %w", &path.ErrPathResolution{
+					Err: fmt.Errorf("mount path resolution failed: %w", os.ErrNotExist),
+				}),
+			},
+			wantAbnormal: false,
+		},
+		{
+			name: "already unmounted mount",
+			err: &path.ErrPathResolution{
+				Err: fmt.Errorf("mount path resolution failed: %w", &mount.ErrMountNotFound{MountID: 396}),
+			},
+			wantAbnormal: false,
+		},
+		{
+			name: "missing dentry key",
+			err: &path.ErrPathResolution{
+				Err: fmt.Errorf("dentry resolution failed: %w", dentry.ErrDentryPathKeyNotFound{
+					PathKey: model.PathKey{MountID: 25, Inode: 42},
+				}),
+			},
+			wantAbnormal: true,
+		},
+		{
+			name: "truncated parents",
+			err: &path.ErrPathResolution{
+				Err: fmt.Errorf("dentry resolution failed: %w", dentry.ErrTruncatedParents{
+					PathKey: model.PathKey{MountID: 25, Inode: 42},
+				}),
+			},
+			wantAbnormal: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			handler.ruleIDs = nil
+			ev := model.NewFakeEvent()
+			ev.Error = tc.err
+			monitors.ProcessEvent(ev, nil)
+			if tc.wantAbnormal {
+				assert.Equal(t, []string{events.AbnormalPathRuleID}, handler.ruleIDs)
+			} else {
+				assert.Empty(t, handler.ruleIDs)
+			}
 		})
 	}
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/probe/monitors/rawpacketdrop"
 	"github.com/DataDog/datadog-agent/pkg/security/probe/monitors/spanctxevent"
 	"github.com/DataDog/datadog-agent/pkg/security/probe/monitors/syscalls"
+	"github.com/DataDog/datadog-agent/pkg/security/resolvers/mount"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/path"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/security/utils"
@@ -249,7 +250,7 @@ func (m *EBPFMonitors) ProcessEvent(event *model.Event, scrubber *utils.Scrubber
 		)
 	}
 
-	if pathErr, ok := errors.AsType[*path.ErrPathResolution](event.Error); ok {
+	if pathErr, ok := errors.AsType[*path.ErrPathResolution](event.Error); ok && !mount.IsTransientError(pathErr) {
 		m.ebpfProbe.probe.DispatchCustomEvent(
 			NewAbnormalEvent(m.ebpfProbe.GetAgentContainerContext(), events.AbnormalPathRuleID, events.AbnormalPathRuleDesc, event, scrubber, pathErr.Err, opts),
 		)

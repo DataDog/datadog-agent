@@ -215,6 +215,10 @@ static void * __attribute__((always_inline)) get_vfsmount_mount(struct vfsmount 
 
 // is_internal_mount returns whether the mount is one the kernel keeps to itself.
 static int __attribute__((always_inline)) is_internal_mount(struct vfsmount *mnt) {
+    if (get_vfsmount_mount_flags(mnt) & MNT_INTERNAL) {
+        return 1;
+    }
+
     void *mnt_ns = NULL;
 
     // on a failed read mnt_ns stays NULL and we report "not internal"

@@ -743,6 +743,9 @@ func newTestModule(t testing.TB, macroDefs []*rules.MacroDefinition, ruleDefs []
 		testMod.opts.dynamicOpts = opts.dynamicOpts
 		testMod.opts.staticOpts = opts.staticOpts
 		testMod.proFile = proFile
+		if testMod.cws != nil {
+			testMod.cws.SendStats()
+		}
 		testMod.statsdClient.Flush()
 
 		if opts.staticOpts.preStartCallback != nil {
@@ -762,6 +765,9 @@ func newTestModule(t testing.TB, macroDefs []*rules.MacroDefinition, ruleDefs []
 		testMod.t = t
 		testMod.opts.dynamicOpts = opts.dynamicOpts
 		testMod.proFile = proFile
+		if testMod.cws != nil {
+			testMod.cws.SendStats()
+		}
 		testMod.statsdClient.Flush()
 
 		if !disableTracePipe && !ebpfLessEnabled {
@@ -1061,7 +1067,14 @@ func (tm *testModule) startTracing() (*tracePipeLogger, error) {
 }
 
 func (tm *testModule) validateAbnormalPaths() {
-	assert.Zero(tm.t, tm.statsdClient.Get("datadog.runtime_security.rules.rate_limiter.allow:rule_id:abnormal_path"), "abnormal error detected")
+	count := tm.statsdClient.Get("datadog.runtime_security.rules.rate_limiter.allow:rule_id:abnormal_path")
+	if count != 0 && tm.msgSender != nil {
+		if msg := tm.msgSender.getMsg(events.AbnormalPathRuleID); msg != nil {
+			assert.Zero(tm.t, count, "abnormal error detected: %s", string(msg.Data))
+			return
+		}
+	}
+	assert.Zero(tm.t, count, "abnormal error detected")
 }
 
 func (tm *testModule) validateSyscallsInFlight() {
@@ -1075,6 +1088,9 @@ func (tm *testModule) validateSyscallsInFlight() {
 func (tm *testModule) ValidateEndOfTest(zombieCheck bool) {
 	if !tm.opts.staticOpts.disableRuntimeSecurity {
 		tm.eventMonitor.SendStats()
+		if tm.cws != nil {
+			tm.cws.SendStats()
+		}
 	}
 
 	if !tm.opts.dynamicOpts.disableAbnormalPathCheck {
