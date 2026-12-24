@@ -8,19 +8,26 @@
 package workload
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
 	"os/exec"
 	"strconv"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	vnetns "github.com/vishvananda/netns"
 	"golang.org/x/sys/unix"
 
 	"github.com/DataDog/datadog-agent/pkg/network"
+	netlinktestutil "github.com/DataDog/datadog-agent/pkg/network/netlink/testutil"
+	"github.com/DataDog/datadog-agent/pkg/network/testutil"
+	"github.com/DataDog/datadog-agent/pkg/util/kernel/netns"
 )
 
 // Semantics returns cases that probe how a tracer defines TCP byte counts at the edges: half-closed
@@ -43,6 +50,7 @@ func Semantics() []Case {
 			Case{"tcp_http_local_" + lo.name, func(tb testing.TB, rec *Recorder) { tcpHTTPLocal(tb, rec, ip) }},
 		)
 	}
+	cases = append(cases, Case{"tcp_fastopen_v4", tcpFastOpen})
 	if os.Getenv("PARITY_WRAP") != "" {
 		cases = append(cases, Case{"tcp_wrap_v4", func(tb testing.TB, rec *Recorder) { tcpOneWay(tb, rec, "127.0.0.1", 4<<30+300<<20) }})
 	}
@@ -403,4 +411,79 @@ func tcpOtherPidSend(tb testing.TB, rec *Recorder, ip string, size int) {
 	require.NoError(tb, err)
 	rec.ExpectPair(network.TCP, addrPort(c.LocalAddr()), addrPort(c.RemoteAddr()), tcpBytes(size, 1), tcpBytes(1, size))
 	c.Close()
+}
+
+// tcpFastOpen: the client's first request goes out in the SYN (TCP Fast Open, without a cookie), in a
+// network namespace of its own so that the case can enable it there. The syscall probes count the SYN's
+// data through tcp_sendmsg; socket counters must not take it as part of the baseline.
+func tcpFastOpen(tb testing.TB, rec *Recorder) {
+	const req, resp = 1000, 3000
+	ns := netlinktestutil.AddNS(tb)
+	testutil.RunCommands(tb, []string{
+		fmt.Sprintf("ip -n %s link set lo up", ns),
+		// client and server enabled, and neither needs a cookie
+		fmt.Sprintf("ip netns exec %s sysctl -q -w net.ipv4.tcp_fastopen=%d", ns, 0x1|0x2|0x4|0x200),
+	}, false)
+	h, err := vnetns.GetFromName(ns)
+	require.NoError(tb, err)
+	defer h.Close()
+
+	err = netns.WithNS(h, func() error {
+		lc := net.ListenConfig{Control: func(_, _ string, rc syscall.RawConn) error {
+			var serr error
+			if err := rc.Control(func(fd uintptr) { serr = unix.SetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_FASTOPEN, 16) }); err != nil {
+				return err
+			}
+			return serr
+		}}
+		ln, err := lc.Listen(context.Background(), "tcp", "127.0.0.1:0")
+		require.NoError(tb, err)
+		defer ln.Close()
+		go func() {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			defer c.Close()
+			_ = c.SetDeadline(time.Now().Add(ioTimeout))
+			if _, err := io.ReadFull(c, make([]byte, req)); err != nil {
+				return
+			}
+			if _, err := c.Write(payload(resp)); err != nil {
+				return
+			}
+			waitEOF(c)
+		}()
+
+		// with TCP_FASTOPEN_CONNECT, connect() returns at once and the first write sends the SYN with its data
+		d := net.Dialer{Timeout: ioTimeout, Control: func(_, _ string, rc syscall.RawConn) error {
+			var serr error
+			if err := rc.Control(func(fd uintptr) { serr = unix.SetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_FASTOPEN_CONNECT, 1) }); err != nil {
+				return err
+			}
+			return serr
+		}}
+		c, err := d.Dial("tcp", ln.Addr().String())
+		require.NoError(tb, err)
+		require.NoError(tb, c.SetDeadline(time.Now().Add(ioTimeout)))
+		_, err = c.Write(payload(req))
+		require.NoError(tb, err)
+		_, err = io.ReadFull(c, make([]byte, resp))
+		require.NoError(tb, err)
+
+		// the case is only meaningful if the SYN carried the data
+		rc, err := c.(*net.TCPConn).SyscallConn()
+		require.NoError(tb, err)
+		var info *unix.TCPInfo
+		var ierr error
+		require.NoError(tb, rc.Control(func(fd uintptr) { info, ierr = unix.GetsockoptTCPInfo(int(fd), unix.IPPROTO_TCP, unix.TCP_INFO) }))
+		require.NoError(tb, ierr)
+		const tcpiOptSynData = 0x20
+		require.NotZero(tb, info.Options&tcpiOptSynData, "the SYN didn't carry the request: TCP Fast Open wasn't used")
+
+		rec.ExpectPair(network.TCP, addrPort(c.LocalAddr()), addrPort(c.RemoteAddr()), tcpBytes(req, resp), tcpBytes(resp, req))
+		c.Close()
+		return nil
+	})
+	require.NoError(tb, err)
 }
