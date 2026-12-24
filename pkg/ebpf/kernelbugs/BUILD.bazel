@@ -20,7 +20,7 @@ go_library(
         "kernel_bugs_arm64.go",
         "kernel_bugs_nobpf.go",
     ],
-    # keep: kernel_bugs_amd64.go is gated by `linux && bpf && amd64`
+    # keep: Gazelle ignores the `bpf` tag
     embedsrcs = select({
         ":linux_amd64_bpf": [
             "c/uprobe-trigger.o",
