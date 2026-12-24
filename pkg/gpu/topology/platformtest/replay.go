@@ -51,6 +51,19 @@ func Replay(tb testing.TB, p *Platform, mutators ...Mutator) *Replayed {
 	return r
 }
 
+// ReplayMokka serves p like Replay, but answers NVML through Mokka's Go engine
+// in-process. Mokka answers MokkaAnswers(p), not p.
+func ReplayMokka(tb testing.TB, p *Platform, mutators ...Mutator) *Replayed {
+	tb.Helper()
+	p, err := Apply(p, mutators...)
+	require.NoError(tb, err)
+
+	r := replayFiles(tb, MokkaAnswers(p))
+	r.NVML = safenvmltestutil.SetupMockNVML(tb, mokkaNVMLOptions(tb, p)...)
+	ddnvml.WithMockPCISysfs(tb, r.SysRoot)
+	return r
+}
+
 func replayFiles(tb testing.TB, p *Platform) *Replayed {
 	tb.Helper()
 	r := &Replayed{Platform: p, SysRoot: tb.TempDir(), ProcRoot: tb.TempDir()}
