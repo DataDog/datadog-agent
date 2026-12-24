@@ -79,6 +79,10 @@ func runDogstatsdStats(t *testing.T, params *cliParams) string {
 	t.Helper()
 
 	cfg := config.NewMock(t)
+	// The command only runs when the core Agent serves DogStatsD. Host installs
+	// default to the Agent Data Plane, so turn it off explicitly.
+	t.Setenv("DD_ADP_ENABLED", "")
+	cfg.SetInTest("data_plane.enabled", false)
 	ipcComp := ipcmock.New(t)
 	ipcComp.NewMockServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/agent/dogstatsd-stats" || r.Method != http.MethodGet {
