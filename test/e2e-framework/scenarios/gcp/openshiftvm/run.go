@@ -22,7 +22,7 @@ import (
 // The e2e provisioner (testing/provisioners/gcp/kubernetes/openshiftvm) uses them too.
 func VMOptions() []compute.VMOption {
 	return []compute.VMOption{
-		compute.WithImageName("rhel-9-v20260908-dd-ci-openshift"),
+		compute.WithImageName("rhel-9-v20261014-dd-ci-openshift"),
 		compute.WithOS(os.DescriptorFromString("redhat:9", os.RedHat9)),
 		compute.WithInstancetype("n2-standard-32"),
 		compute.WithNestedVirt(true),
