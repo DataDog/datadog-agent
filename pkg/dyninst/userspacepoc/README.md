@@ -52,6 +52,7 @@ There are two modes:
 | `run-agentless.sh` | `testprog` as its own agent, with no agent process. See [Agentless mode](#agentless-mode). |
 | `tracerprobes` | Live Debugger probes run by dd-trace-go itself: an applier the tracer hands its Remote Config probes to. See [Inside the tracer](#inside-the-tracer). |
 | `cmd/fakeagent`, `run-tracer.sh` | A stand-in agent that serves probes through Remote Config and checks what the tracer uploads, and the script that runs it against `testprog`. |
+| `cmd/weblog` | The system-tests Go weblog's debugger endpoints, with the tracer and `tracerprobes`. See [system-tests](#system-tests). |
 | `cmd/linestat` | Classifies the line starts of a Go binary by the patch a line probe would get there. See [Line probes](#line-probes). |
 
 ## How a probe is installed
@@ -404,7 +405,10 @@ the pair would expose the gap.
 - **Supported prologues.**
   - amd64: small and medium frames, meaning `CMPQ SP|R12, 16(R14); JLS`.
   - arm64: `ldr x16, [x28,#16]` with a `B.LS` within the first six
-    instructions, followed by a non-PC-relative instruction.
+    instructions, followed by a non-PC-relative instruction. The frame
+    setup can be the small-frame `MOVD.W R30, -n(RSP)` or the large-frame
+    sequence through R20, and can spill argument registers; at most 8
+    stores in all.
   - Rejected: nosplit and frameless leaf functions (no stack check) and huge
     frames (more than 4KB, a different sequence). Those would need another
     site choice or the int3 fallback.
@@ -514,8 +518,9 @@ expressions are for that PC. The patch site is at the entry, before the frame
 setup, so the agent emulates the instructions in between
 (`plan.PrologueAMD64`/`PrologueARM64` accept only what the Go compiler emits
 there). The handler then gives the program SP and FP as they will be, and the
-prologue's stores (saved FP and LR) are applied as an overlay on the
-program's memory reads. They are not written to the stack, because the
+prologue's stores (saved FP and LR, and arguments the prologue spills
+to its frame, as method value wrappers do) are applied as an overlay on
+the program's memory reads. They are not written to the stack, because the
 per-probe stub's saved registers occupy those bytes. The stack-bound check
 has already passed at that point on both architectures, so the frame being
 described fits.
@@ -1211,8 +1216,17 @@ applier. The applier:
   uploads them to the agent's `/debugger/v2/input` with dyninst's
   `uploader`;
 - reports RECEIVED, INSTALLED, EMITTING and ERROR statuses to
-  `/debugger/v1/diagnostics`, and returns a probe's issues (a missing
-  function, say) as its Remote Config apply error.
+  `/debugger/v1/diagnostics`, with the probe's issues (a missing
+  function, say) in the ERROR status;
+- acknowledges every configuration that parses, as the other tracers do:
+  only a configuration that does not parse gets a Remote Config apply
+  error;
+- uploads the symbol database to `/symdb/v1/input` when a
+  `LIVE_DEBUGGING_SYMBOL_DB` configuration asks for it, with dyninst's
+  `symdb` extraction and uploader, once per process.
+
+The branch also passes the tracer's git metadata (repository URL and
+commit) to the applier, for the snapshots' `git.*` tags.
 
 dyninst is not its own Go module, so the PoC's `go.mod` replaces
 dd-trace-go with the branch's worktree, at `../dd-trace-go-live-probes`
@@ -1220,28 +1234,73 @@ dd-trace-go with the branch's worktree, at `../dd-trace-go-live-probes`
 
 `run-tracer.sh` starts `cmd/fakeagent`, built on dyninst's
 `MockAgentRCServer`, and then `testprog` with the tracer and
-`tracerprobes`. The fake agent serves the probes in phases, and checks
-that:
+`tracerprobes`. The fake agent serves the probes in phases. A phase
+starts once the tracer reports every probe of it applied, and lasts its
+duration from there, so a slow install does not shorten it. The fake
+agent checks that:
 
 - every probe of a phase sends snapshots in it, and no other does;
 - every probe reports EMITTING and no ERROR, and the one that must fail
   (`!main.noSuchFunction`) reports ERROR and nothing else;
-- the tracer reports each configuration as acknowledged, or as an error
-  for the probe that must fail;
+- the tracer reports each configuration as acknowledged, including the
+  probe that must fail;
 - no snapshot is malformed.
 
-**Results** (arm64 VM, 13 seconds, 16 workers; phases: none; two entry
-probes and one on a missing function; an entry and two line probes;
-none), both with a static build and with a cgo build (the runtime starts
-with `goload` in both):
+**Results** (arm64 VM with 8 CPUs, 16 workers; phases: 2s with none; 4s
+with two entry probes and one on a missing function; 4s with an entry
+and two line probes; 3s with none). Ten static builds, five on an idle
+VM and five with four busy loops on it:
 
-| Build | Snapshots | Decode errors | Install time per update |
-|---|---|---|---|
-| static | 1,500 (300 per probe per phase, at 100/s) | 0 | 1.3-1.9s |
-| cgo | 1,500 | 0 | 1.3-1.9s |
+| VM | Runs passed | Snapshots per run | Install time per update | Removal |
+|---|---|---|---|---|
+| idle | 5 of 5 | 2,500 | 1.1-1.8s | about 100ms |
+| 4 busy loops | 5 of 5 | 2,500 | 2.3-3.9s | about 100ms |
 
-The fake agent's checks passed in both, the last update removed every
-probe, and the target's checks passed.
+Each probe sends 400 snapshots in its 4s phase (its 100/s rate limit),
+plus about 100 while the next update is installed, until the old program
+is replaced. The cgo build behaves the same. Before phases waited for the
+install, a phase was timed from publication, and an install slowed by load
+ate into it: the same runs sent between 800 and 1,500 snapshots. These
+install times predate the reuse of the target described next.
+
+**Install time.** An update's install steps, from the applier's log, in
+`testprog` built with the tracer (26MB):
+
+| Step | 16 workers | 1 worker |
+|---|---|---|
+| reading the binary (`binfo`: symbols, `runtime.g` offsets, parameters) | 350-490ms | 150-160ms |
+| opening its DWARF | 110-150ms | 45-60ms |
+| the type and symbol tables, for the decoder | 80-125ms | 20-45ms |
+| dyninst's IR generation | 150-280ms | 52-64ms |
+| dyninst's compiler and serialization | 1-2ms | 1ms |
+| removing the previous program | 50ms | 50ms |
+| loading the program into the runtime | 10-40ms | 9-16ms |
+| patching | 2-6ms | 1-4ms |
+
+`testprog`'s workers spin, so with 16 of them on 8 CPUs the install
+competes for the CPU inside the same Go scheduler, and every step takes
+2.5-3 times longer. With one worker the steps take what they take in a
+separate process.
+
+The binary does not change for the life of the process, so the applier
+reads it once, at its first install (a `driver.Target`), and every later
+update only generates, compiles and loads the probes: 120ms of work with
+one worker, and the update is applied 180-210ms after the fake agent
+publishes it, one Remote Config poll more. The first install still pays
+for reading the binary (230ms with one worker, 570ms with 16). It is not
+read at startup, so that a process that never gets a probe does not keep
+its DWARF decompressed in memory; a process that got one keeps it until
+it exits.
+
+With eBPF (`dnagent -ebpf`, as system-probe does it, from another process
+and against the same binary, three runs each): dyninst's pipeline takes
+the same 240-310ms, then loading the program into the kernel (the
+verifier) takes 92-106ms and attaching the uprobes 20-40ms. Loading into
+the runtime and patching take 65-85ms. The steps specific to each
+mechanism are of the same order, and both are small next to reading the
+binary and generating the IR, which system-probe does too. The runtime
+does not need the verifier, but the program it runs is the one the
+verifier would accept, unchanged.
 
 **Binary size** (`cmd/sizeprobe`, static arm64): importing `tracerprobes`
 takes a program with the tracer from 19.6MB to 23.7MB (+4.1MB; without
@@ -1254,17 +1313,75 @@ What is not done:
 - The runtime library comes from a file; a tracer would embed it.
 - Every update compiles every probe again and replaces the whole
   program, and the runtime leaks the previous program's maps. An update
-  takes 1.3-1.9s here, on the Remote Config callback, which holds up
-  the tracer's other Remote Config products meanwhile.
+  runs on the Remote Config callback, which holds up the tracer's other
+  Remote Config products meanwhile (120-570ms here; see above).
 - A run in flight while a program is replaced could read the new maps
   with the old program. Detaching unpatches every site first, so only a
   run already past the patch can see it; the PoC has not seen it happen.
+- One probe that cannot be attached (as opposed to one whose function
+  is missing, which is reported and skipped) fails the whole update: the
+  set is compiled and installed as one program.
 - EMITTING is reported once per probe for the life of the process.
-- No symbol database upload (`LIVE_DEBUGGING_SYMBOL_DB` is only
-  acknowledged), no probe budgets beyond the snapshot rate, and capture
-  expressions and conditions only as far as dyninst supports them.
-- Tested against a fake agent, not a real agent and backend, and only on
-  arm64.
+- No probe budgets beyond the snapshot rate, and capture expressions and
+  conditions only as far as dyninst supports them. Method probes capture
+  at entry only, since there are no return probes, so method capture
+  expressions evaluated at exit get nothing.
+- The symbol upload sends no agent version and uses the default HTTP
+  client, so it cannot reach an agent over a Unix socket.
+- Tested on arm64 only: against the fake agent, and against a real agent
+  and the system-tests backend mock in [system-tests](#system-tests).
+
+### system-tests
+
+The system-tests repository has end-to-end debugger scenarios. In them, a
+real agent proxies Remote Config from a mocked backend to a weblog
+container, and the tests check what the agent forwards. `cmd/weblog` is
+the Go weblog's debugger endpoints (`debugger.go` is a verbatim copy, so
+that the line probes' line numbers match), served by `net/http` with the
+tracer and `tracerprobes`. A system-tests branch,
+`andrei/liveprobes-poc`, adds:
+
+- a weblog variant, `net-http-liveprobes`, whose Dockerfile copies a
+  prebuilt `weblog` and `libdynpoc.so` from `binaries/liveprobes/`;
+- for that variant, debugger scenarios that run without system-probe,
+  with an unprivileged agent;
+- the variant's source file name (`weblog`) for line probes.
+
+The tests run unchanged:
+
+```bash
+CGO_ENABLED=0 go build -tags bpf,dyninst_native -o bin/weblog ./cmd/weblog
+```
+
+```bash
+./build.sh golang -w net-http-liveprobes && ./run.sh DEBUGGER_PROBES_SNAPSHOT
+```
+
+**Results** (Docker Desktop on arm64, agent 7.84.4):
+
+| Scenario | Passed | Failed | Other |
+|---|---|---|---|
+| `DEBUGGER_PROBES_SNAPSHOT` | 9 | 2 | 22 skipped, 4 xfailed |
+| `DEBUGGER_PROBES_SNAPSHOT_WITH_SCM` | 4 | 0 | |
+| `DEBUGGER_EXPRESSION_LANGUAGE` | 6 | 0 | |
+| `DEBUGGER_SYMDB` | 3 | 0 | 1 xpassed |
+| `DEBUGGER_INPRODUCT_ENABLEMENT` | 4 | 0 | 1 xpassed, 1 xfailed |
+
+The two failures are the method capture expression tests: their
+expressions are evaluated at the method's exit, and there are no return
+probes. The skipped tests are ones system-tests skips for Go. These fixes
+came out of the runs:
+
+- The arm64 prologue emulation handled only small frames. Large frames
+  set up the frame through R20 (`SUB $n, RSP, R20; STP (R29, R30),
+  -8(R20); MOVD R20, RSP`), and method value wrappers (`-fm`) spill their
+  argument registers in the prologue, where DWARF already locates the
+  arguments. Both now replay, the spills through a general-register store
+  in the overlay (protocol version 9, up to 8 stores).
+- Configurations whose probes cannot be installed were reported as Remote
+  Config apply errors; they are now acknowledged, with an ERROR status.
+- Snapshots lacked the `git.commit.sha` and `git.repository_url` tags.
+- The symbol database upload.
 
 ## Running
 

@@ -48,6 +48,7 @@ func init() { liveprobes.Register(&applier{}) }
 type Stats struct {
 	Updates, Installs, Snapshots, DecodeErrors int
 	Sites                                      int
+	SymbolUploads                              int
 }
 
 var (
@@ -74,6 +75,9 @@ type applier struct {
 	env    liveprobes.Env
 	client *proto.Client
 	probes map[string]rcjson.Probe // By Remote Config path.
+	// target is this process's executable, read at the first install and
+	// kept for the life of the process: every update compiles against it.
+	target *driver.Target
 
 	ses  *driver.Session
 	sink *driver.Sink
@@ -86,6 +90,10 @@ type applier struct {
 
 	stop chan struct{}
 	done chan struct{}
+
+	// symdbCancel cancels the symbol upload in progress, if any.
+	symdbCancel   func()
+	symdbUploaded bool
 }
 
 // started is set once the runtime is in the process: it cannot be unloaded,
@@ -139,6 +147,12 @@ func (a *applier) Start(env liveprobes.Env) error {
 
 func tags(env liveprobes.Env) string {
 	t := "runtime_id:" + env.RuntimeID
+	if env.GitCommitSHA != "" {
+		t += ",git.commit.sha:" + env.GitCommitSHA
+	}
+	if env.GitRepositoryURL != "" {
+		t += ",git.repository_url:" + env.GitRepositoryURL
+	}
 	if env.Env != "" {
 		t += ",env:" + env.Env
 	}
@@ -173,23 +187,15 @@ func (a *applier) Update(configs map[string][]byte) map[string]error {
 		a.probes[path] = p
 		a.diagnose(p, uploader.StatusReceived, nil)
 	}
+	// A configuration that parses is acknowledged, as other tracers do: a
+	// probe that cannot be installed reports ERROR through its diagnostics.
 	t0 := time.Now()
 	issues, err := a.reinstall()
-	for path, p := range a.probes {
-		if e := issues[p.GetID()]; e != nil && configs[path] != nil {
-			errs[path] = e
-		}
-	}
 	if err == nil {
 		log.Printf("tracerprobes: %d probes installed in %v (%d with issues)",
 			len(a.probes), time.Since(t0).Round(time.Millisecond), len(issues))
 	} else {
 		log.Printf("tracerprobes: installing probes: %v", err)
-		for path := range configs {
-			if configs[path] != nil && errs[path] == nil {
-				errs[path] = err
-			}
-		}
 		for _, p := range a.probes {
 			a.diagnose(p, uploader.StatusError, err)
 		}
@@ -204,11 +210,14 @@ func (a *applier) Update(configs map[string][]byte) map[string]error {
 // The runtime has one program at a time, so every update compiles all the
 // probes again.
 func (a *applier) reinstall() (map[string]error, error) {
+	var ts driver.Timings
+	t0 := time.Now()
 	if a.ses != nil {
 		if err := a.ses.Detach(a.handle); err != nil {
 			return nil, err
 		}
 		a.ses, a.sink = nil, nil
+		ts.Mark("detach", &t0)
 	}
 	if len(a.probes) == 0 {
 		return nil, nil
@@ -218,10 +227,21 @@ func (a *applier) reinstall() (map[string]error, error) {
 	for _, path := range paths {
 		defs = append(defs, a.probes[path])
 	}
-	cp, err := driver.Compile(os.Getpid(), defs)
+	if a.target == nil {
+		t, err := driver.OpenTarget(os.Getpid())
+		if err != nil {
+			return nil, err
+		}
+		a.target = t
+		ts = append(ts, t.Times...)
+		t0 = time.Now()
+	}
+	cp, err := a.target.Compile(defs)
 	if err != nil {
 		return nil, err
 	}
+	ts = append(ts, cp.Times...)
+	t0 = time.Now()
 	issues := map[string]error{}
 	for _, is := range cp.IR.Issues {
 		id := is.ProbeDefinition.GetID()
@@ -235,15 +255,18 @@ func (a *applier) reinstall() (map[string]error, error) {
 	if len(issues) == len(a.probes) {
 		return issues, nil
 	}
-	sink, err := driver.NewSink(cp.IR, cp.Exe, a.env.Service)
+	sink, err := a.target.NewSink(cp.IR, a.env.Service)
 	if err != nil {
 		return nil, err
 	}
 	sink.Out = a.snapshot
+	ts.Mark("decoder", &t0)
 	ses, err := driver.Attach(a.client, cp, driver.Options{FaultLimit: 1})
 	if err != nil {
 		return nil, err
 	}
+	ts = append(ts, ses.Times...)
+	log.Printf("tracerprobes: install steps: %v", ts)
 	a.ses, a.sink = ses, sink
 	bump(func(s *Stats) { s.Installs++; s.Sites = ses.Sites() })
 	for _, p := range a.probes {
@@ -329,6 +352,10 @@ func (a *applier) Stop() {
 		return
 	}
 	close(a.stop)
+	if a.symdbCancel != nil {
+		a.symdbCancel()
+		a.symdbCancel = nil
+	}
 	a.mu.Unlock()
 	<-a.done
 	a.mu.Lock()
