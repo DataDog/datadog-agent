@@ -374,8 +374,7 @@ use_repo(llvm_bpf_ext, "llvm_bpf_amd64", "llvm_bpf_arm64")
 register_toolchains("//bazel/toolchains/llvm_bpf:all")
 
 ## Linux kernel headers for eBPF prebuilt compilation
-## Registers three repos: host auto-detect + explicit x86_64 + explicit aarch64,
-## the latter two selected by the eBPF rules from the target platform.
+## Registers one repo per architecture, selected by the eBPF rules from the target platform.
 linux_headers_ext = use_extension("//bazel/toolchains/linux_headers:hermetic_linux_headers.bzl", "linux_headers_extension")
 linux_headers_ext.configure(
     arch_sha256s = {
@@ -399,7 +398,7 @@ linux_headers_ext.configure(
     ],
     header_release = "6.8.0-110",
 )
-use_repo(linux_headers_ext, "linux_headers", "linux_headers_aarch64", "linux_headers_x86_64")
+use_repo(linux_headers_ext, "linux_headers_aarch64", "linux_headers_x86_64")
 
 ######################################
 ## Compilers and toolchains        ##

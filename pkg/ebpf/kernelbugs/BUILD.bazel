@@ -120,8 +120,7 @@ cc_binary(
 
 # gazelle relies on scanning `out / outs` attributes to infer generated files.
 # `copy_file` is a convenient way to adhere to that convention, preventing
-# gazelle from issuing warnings for unfound files that go sources want to embed
-# as well as the need for manual editing of the generated rules (with `# keep`)
+# gazelle from issuing warnings for unfound files that go sources want to embed.
 copy_file(
     name = "c/uprobe-trigger",
     src = "uprobe-trigger",
