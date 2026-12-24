@@ -20,6 +20,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"runtime"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -70,7 +71,10 @@ func Start(image []byte) error {
 
 // load maps the image and returns the addresses of its exported symbols.
 // The mapping is never unmapped.
-func load(image []byte) (map[string]uintptr, error) {
+// maxSpan bounds the address range of the image's segments.
+const maxSpan = 64 << 20
+
+func load(image []byte) (_ map[string]uintptr, retErr error) {
 	f, err := elf.NewFile(bytes.NewReader(image))
 	if err != nil {
 		return nil, fmt.Errorf("goload: %w", err)
@@ -78,20 +82,42 @@ func load(image []byte) (map[string]uintptr, error) {
 	if f.Type != elf.ET_DYN || f.Class != elf.ELFCLASS64 {
 		return nil, errors.New("goload: not a 64-bit shared object")
 	}
+	want := elf.EM_X86_64
+	if runtime.GOARCH == "arm64" {
+		want = elf.EM_AARCH64
+	}
+	if f.Machine != want {
+		return nil, fmt.Errorf("goload: the image is for %v, not %s",
+			f.Machine, runtime.GOARCH)
+	}
 	page := uint64(syscall.Getpagesize())
 	var span uint64
 	for _, p := range f.Progs {
-		if p.Type == elf.PT_LOAD && p.Vaddr+p.Memsz > span {
+		if p.Type != elf.PT_LOAD {
+			continue
+		}
+		if p.Filesz > p.Memsz || p.Memsz > maxSpan || p.Vaddr > maxSpan {
+			return nil, errors.New("goload: malformed segment")
+		}
+		if p.Vaddr+p.Memsz > span {
 			span = p.Vaddr + p.Memsz
 		}
 	}
 	span = (span + page - 1) &^ (page - 1)
+	if span == 0 || span > maxSpan {
+		return nil, errors.New("goload: malformed segments")
+	}
 	mem, err := syscall.Mmap(-1, 0, int(span),
 		syscall.PROT_READ|syscall.PROT_WRITE,
 		syscall.MAP_PRIVATE|syscall.MAP_ANON)
 	if err != nil {
 		return nil, fmt.Errorf("goload: map: %w", err)
 	}
+	defer func() {
+		if retErr != nil {
+			_ = syscall.Munmap(mem)
+		}
+	}()
 	base := uint64(uintptr(unsafe.Pointer(&mem[0])))
 	for _, p := range f.Progs {
 		if p.Type != elf.PT_LOAD {
@@ -141,7 +167,8 @@ func load(image []byte) (map[string]uintptr, error) {
 	}
 	out := make(map[string]uintptr)
 	for _, s := range syms {
-		if s.Section != elf.SHN_UNDEF && elf.ST_TYPE(s.Info) == elf.STT_FUNC {
+		if s.Section != elf.SHN_UNDEF && elf.ST_TYPE(s.Info) == elf.STT_FUNC &&
+			s.Value < span {
 			out[s.Name] = uintptr(base + s.Value)
 		}
 	}

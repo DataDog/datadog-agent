@@ -43,8 +43,10 @@
 
 // Run contexts: DN_CTX_SIZE-aligned regions holding the context at the
 // bottom, a guard page above it, and the stack the program runs on above
-// that.
-#define DN_CTX_SIZE (64u << 10)
+// that. The size is 64KiB, or 4 pages where pages are larger (arm64 kernels
+// with 64KiB pages); dn_ctx_new sets it before the first context exists.
+static uintptr_t dn_ctx_size = 64u << 10;
+#define DN_CTX_SIZE dn_ctx_size
 #define DN_NCTX 512
 #define DN_CTX_MAGIC 0x78746364u
 
@@ -102,6 +104,9 @@ struct dn_map {
   // RINGBUF.
   struct dynpoc_bring* ring;
   uint8_t* ring_data;
+  // ring_cap is the capacity of ring_data. The copy in the shared memory is
+  // for the reader and is not trusted here.
+  uint64_t ring_cap;
 };
 
 static struct dynpoc_shm* dn_shm;
@@ -118,6 +123,9 @@ static inline struct dn_ctx* dn_cur(void) {
 }
 
 static struct dn_ctx* dn_ctx_new(int id) {
+  if ((uintptr_t)dp_page_size * 4 > dn_ctx_size) {
+    dn_ctx_size = (uintptr_t)dp_page_size * 4;
+  }
   // Over-allocate to align, then trim.
   size_t len = 2 * DN_CTX_SIZE;
   uint8_t* p = dp_mmap(NULL, len, PROT_READ | PROT_WRITE,
@@ -133,8 +141,12 @@ static struct dn_ctx* dn_ctx_new(int id) {
   if (end > a + DN_CTX_SIZE) {
     dp_munmap((void*)(a + DN_CTX_SIZE), end - (a + DN_CTX_SIZE));
   }
-  dp_mprotect((void*)(a + (uintptr_t)dp_page_size), (size_t)dp_page_size,
-              PROT_NONE);
+  if (dp_mprotect((void*)(a + (uintptr_t)dp_page_size), (size_t)dp_page_size,
+                  PROT_NONE) != 0) {
+    // Without the guard page, a deep run would overwrite the context.
+    dp_munmap((void*)a, DN_CTX_SIZE);
+    return NULL;
+  }
   struct dn_ctx* c = (struct dn_ctx*)a;
   c->magic = DN_CTX_MAGIC;
   c->id = id;
@@ -270,9 +282,11 @@ static struct dn_map* dn_map_new(const struct dn_map_desc* d, int type,
     if (d && strcmp(d->name, "out_ringbuf") == 0) {
       m->ring = &dn_shm->out_ring;
       m->ring_data = dn_shm->out_ring_data;
+      m->ring_cap = DYNPOC_OUT_RING_CAP;
     } else if (d && strcmp(d->name, "drop_notify_ringbuf") == 0) {
       m->ring = &dn_shm->drop_ring;
       m->ring_data = dn_shm->drop_ring_data;
+      m->ring_cap = DYNPOC_DROP_RING_CAP;
     }
     break;
   default:
@@ -464,16 +478,24 @@ long dn_ringbuf_output(struct dn_map* m, const void* data, uint64_t size,
     return -EINVAL;
   }
   struct dynpoc_bring* r = m->ring;
+  uint64_t cap = m->ring_cap;
+  if (size > cap / 2) {
+    __atomic_fetch_add(&r->dropped, 1, __ATOMIC_RELAXED);
+    return -E2BIG;
+  }
   uint64_t total = 8 + ((size + 7) & ~7ull);
   dn_lock((int*)&r->lock);
   uint64_t prod = r->prod;
+  // The reader writes cons. A value past prod, or more than cap behind it,
+  // makes the ring look full rather than letting a record overwrite unread
+  // ones.
   uint64_t cons = __atomic_load_n(&r->cons, __ATOMIC_ACQUIRE);
-  if (prod - cons + total > r->cap) {
+  if (cons > prod || prod - cons > cap || prod - cons + total > cap) {
     dn_unlock((int*)&r->lock);
     __atomic_fetch_add(&r->dropped, 1, __ATOMIC_RELAXED);
     return -ENOSPC;
   }
-  uint32_t* hdr = (uint32_t*)(m->ring_data + (prod & (r->cap - 1)));
+  uint32_t* hdr = (uint32_t*)(m->ring_data + (prod & (cap - 1)));
   // Recorded before the record exists: an abort before prod moves marks a
   // header past prod, which the next producer overwrites.
   struct dn_ctx* c = dn_cur();
@@ -487,7 +509,7 @@ long dn_ringbuf_output(struct dn_map* m, const void* data, uint64_t size,
   if (c && c->inject == DYNPOC_INJECT_RING) {
     dn_test_fault();
   }
-  dn_ring_copy(m->ring_data, r->cap, prod + 8, data, size);
+  dn_ring_copy(m->ring_data, cap, prod + 8, data, size);
   __atomic_store_n(hdr, (uint32_t)size, __ATOMIC_RELEASE);
   if (c) {
     c->ring_hdr = NULL;
