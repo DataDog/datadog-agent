@@ -145,6 +145,100 @@ func TestDispatchRespectsRunnerGroups(t *testing.T) {
 	}
 }
 
+func newAdvancedDispatcher(t *testing.T, groups string) *dispatcher {
+	t.Helper()
+	d := newGroupDispatcher(t, groups)
+	d.advancedDispatching.Store(true)
+	return d
+}
+
+func addConfigs(d *dispatcher, checkName string, n int) {
+	for i := range n {
+		config := generateIntegration(checkName)
+		config.Instances = []integration.Data{integration.Data(fmt.Sprintf("id: %d", i))}
+		d.add(config)
+	}
+}
+
+func checkCounts(d *dispatcher) map[string]int {
+	d.store.RLock()
+	defer d.store.RUnlock()
+	counts := make(map[string]int, len(d.store.nodes))
+	for name, node := range d.store.nodes {
+		counts[name] = len(node.digestToConfig)
+	}
+	return counts
+}
+
+func assertEvenCounts(t *testing.T, total int, counts ...int) {
+	t.Helper()
+	sum := 0
+	for _, count := range counts {
+		sum += count
+	}
+	assert.Equal(t, total, sum)
+	assert.LessOrEqual(t, slices.Max(counts)-slices.Min(counts), 1, "uneven counts: %v", counts)
+}
+
+func TestAdvancedDispatchingSpreadsChecksEvenly(t *testing.T) {
+	for _, n := range []int{1, 3, 10, 50} {
+		t.Run(fmt.Sprintf("%d configs added one by one", n), func(t *testing.T) {
+			d := newAdvancedDispatcher(t, "")
+			for i := 1; i <= 3; i++ {
+				registerWorker(t, d, fmt.Sprintf("runner-%d", i), fmt.Sprintf("10.0.0.%d", i), types.NodeTypeCLCRunner, "")
+			}
+			addConfigs(d, "http_check", n)
+
+			counts := checkCounts(d)
+			assertEvenCounts(t, n, counts["runner-1"], counts["runner-2"], counts["runner-3"])
+			requireNotLocked(t, d.store)
+		})
+
+		t.Run(fmt.Sprintf("%d dangling configs dispatched at once", n), func(t *testing.T) {
+			d := newAdvancedDispatcher(t, "")
+			addConfigs(d, "http_check", n)
+			for i := 1; i <= 3; i++ {
+				registerWorker(t, d, fmt.Sprintf("runner-%d", i), fmt.Sprintf("10.0.0.%d", i), types.NodeTypeCLCRunner, "")
+			}
+			d.dispatchDangling()
+
+			counts := checkCounts(d)
+			assertEvenCounts(t, n, counts["runner-1"], counts["runner-2"], counts["runner-3"])
+			requireNotLocked(t, d.store)
+		})
+	}
+}
+
+func TestAdvancedDispatchingSpreadsWithinRunnerGroups(t *testing.T) {
+	d := newAdvancedDispatcher(t, kubeGroups)
+	registerWorker(t, d, "kube-1", "10.0.0.1", types.NodeTypeCLCRunner, "kube")
+	registerWorker(t, d, "kube-2", "10.0.0.2", types.NodeTypeCLCRunner, "kube")
+	registerWorker(t, d, "runner-1", "10.0.0.3", types.NodeTypeCLCRunner, "")
+	registerWorker(t, d, "runner-2", "10.0.0.4", types.NodeTypeCLCRunner, "")
+
+	// The kube runners hold more checks, but are the only ones eligible for more.
+	addConfigs(d, "orchestrator", 7)
+	addConfigs(d, "http_check", 2)
+	addConfigs(d, "kubernetes_state_core", 2)
+
+	counts := checkCounts(d)
+	assertEvenCounts(t, 9, counts["kube-1"], counts["kube-2"])
+	assertEvenCounts(t, 2, counts["runner-1"], counts["runner-2"])
+	requireNotLocked(t, d.store)
+}
+
+func TestAdvancedDispatchingFillsLateRunnerFirst(t *testing.T) {
+	d := newAdvancedDispatcher(t, "")
+	registerWorker(t, d, "runner-1", "10.0.0.1", types.NodeTypeCLCRunner, "")
+	registerWorker(t, d, "runner-2", "10.0.0.2", types.NodeTypeCLCRunner, "")
+	addConfigs(d, "http_check", 8)
+
+	registerWorker(t, d, "late", "10.0.0.3", types.NodeTypeCLCRunner, "")
+	addConfigs(d, "tcp_check", 4)
+	assert.Equal(t, map[string]int{"runner-1": 4, "runner-2": 4, "late": 4}, checkCounts(d))
+	requireNotLocked(t, d.store)
+}
+
 func TestAddWithNoGroupWorkerDangles(t *testing.T) {
 	d := newGroupDispatcher(t, kubeGroups)
 	registerWorker(t, d, "agent-1", "10.0.0.1", types.NodeTypeNodeAgent, "")

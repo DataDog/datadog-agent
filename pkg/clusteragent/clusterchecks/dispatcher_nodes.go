@@ -10,7 +10,6 @@ package clusterchecks
 import (
 	"cmp"
 	"fmt"
-	"math/rand"
 	"sort"
 	"time"
 
@@ -84,25 +83,13 @@ func (d *dispatcher) processNodeStatus(nodeName, clientIP string, status types.N
 
 // getNodeToScheduleCheck returns the node where a new check should be scheduled, and whether any node is registered.
 //
-// Advanced dispatching relies on the check stats fetched from the cluster check
-// runners API to distribute the checks. The stats are only updated when the
-// checks are rebalanced, they are not updated every time a check is scheduled.
-// That's why it's not a good idea to pick the least busy node. Rebalance
-// happens every few minutes, so all the checks added during that time would get
-// scheduled to the same node. It's a better solution to pick a random node and
-// rely on rebalancing to distribute when needed.
-//
-// On the other hand, when advanced dispatching is not used, we can pick the
-// node with fewer checks. It's because the number of checks is kept up to date.
+// It picks by number of checks because that count is updated on every placement.
+// Runner stats are only refreshed on rebalance: picking by utilization would
+// send every check added in between to the same node.
 //
 // The store must be read-locked.
 func (d *dispatcher) getNodeToScheduleCheck(checkName string) (node string, anyNode bool) {
-	if d.advancedDispatching.Load() {
-		node = d.getRandomNode(checkName)
-	} else {
-		node = d.getNodeWithLessChecks(checkName)
-	}
-	return node, len(d.store.nodes) > 0
+	return d.getNodeWithLessChecks(checkName), len(d.store.nodes) > 0
 }
 
 // updateGroup records the worker's runner group. The store must be locked.
@@ -137,16 +124,6 @@ func (d *dispatcher) groupNodes(group string) []string {
 	}
 	sort.Strings(nodes)
 	return nodes
-}
-
-// getRandomNode must be called with the store read-locked.
-func (d *dispatcher) getRandomNode(checkName string) string {
-	nodes := d.groupNodes(d.checkGroup[checkName])
-	if len(nodes) == 0 {
-		return ""
-	}
-
-	return nodes[rand.Intn(len(nodes))]
 }
 
 // getNodeWithLessChecks must be called with the store read-locked.
