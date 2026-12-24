@@ -25,6 +25,7 @@ import (
 	"maps"
 	"net/url"
 	"os"
+	"runtime/debug"
 	"slices"
 	"sync"
 	"time"
@@ -49,6 +50,9 @@ type Stats struct {
 	Updates, Installs, Snapshots, DecodeErrors int
 	Sites                                      int
 	SymbolUploads                              int
+	// Abandoned counts the sessions dropped by a runtime reset after a
+	// failure.
+	Abandoned int
 }
 
 var (
@@ -81,6 +85,10 @@ type applier struct {
 
 	ses  *driver.Session
 	sink *driver.Sink
+	// broken is set when probes may still be installed in a state this
+	// applier cannot track: a removal failed, and so did the runtime reset
+	// that followed. No probe is installed again.
+	broken error
 	// emitting has the probes that reported EMITTING.
 	emitting map[string]bool
 
@@ -168,11 +176,19 @@ func redact(u *url.URL) string {
 	return v.String()
 }
 
-func (a *applier) Update(configs map[string][]byte) map[string]error {
+func (a *applier) Update(configs map[string][]byte) (errs map[string]error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	defer func() {
+		if r := recover(); r != nil {
+			err := fmt.Errorf("tracerprobes: panic in update: %v\n%s", r,
+				debug.Stack())
+			log.Print(err)
+			a.abandon(err)
+		}
+	}()
 	bump(func(s *Stats) { s.Updates++ })
-	errs := map[string]error{}
+	errs = map[string]error{}
 	for path, raw := range configs {
 		if raw == nil {
 			delete(a.probes, path)
@@ -212,12 +228,19 @@ func (a *applier) Update(configs map[string][]byte) map[string]error {
 func (a *applier) reinstall() (map[string]error, error) {
 	var ts driver.Timings
 	t0 := time.Now()
+	if a.broken != nil {
+		return nil, a.broken
+	}
 	if a.ses != nil {
 		if err := a.ses.Detach(a.handle); err != nil {
-			return nil, err
+			a.abandon(err)
+			if a.broken != nil {
+				return nil, a.broken
+			}
+		} else {
+			a.sink.Flush()
+			a.ses, a.sink = nil, nil
 		}
-		a.sink.Flush()
-		a.ses, a.sink = nil, nil
 		ts.Mark("detach", &t0)
 	}
 	if len(a.probes) == 0 {
@@ -264,6 +287,10 @@ func (a *applier) reinstall() (map[string]error, error) {
 	ts.Mark("decoder", &t0)
 	ses, err := driver.Attach(a.client, cp, driver.Options{FaultLimit: 1})
 	if err != nil {
+		if ses != nil {
+			// Some sites are still patched.
+			a.abandon(err)
+		}
 		return nil, err
 	}
 	ses.OnDrop = a.handleDrop
@@ -277,6 +304,20 @@ func (a *applier) reinstall() (map[string]error, error) {
 		}
 	}
 	return issues, nil
+}
+
+// abandon drops the current session, whose state is unknown after err,
+// by resetting the runtime, which restores every patched site. If the reset
+// fails too, the applier is broken: probes may stay installed, and no more
+// are installed. a.mu is held.
+func (a *applier) abandon(err error) {
+	a.ses, a.sink = nil, nil
+	bump(func(s *Stats) { s.Abandoned++ })
+	if _, rerr := driver.Reset(a.client); rerr != nil {
+		a.broken = fmt.Errorf("probes could not be removed (%v), and "+
+			"resetting the runtime failed: %w", err, rerr)
+		log.Printf("tracerprobes: %v", a.broken)
+	}
 }
 
 // handle decodes a record of the output ring. a.mu is held.
@@ -344,19 +385,34 @@ func (a *applier) poll() {
 			return
 		default:
 		}
-		n := 0
-		a.mu.Lock()
-		if a.ses != nil {
-			var err error
-			if n, err = a.ses.Poll(4096, a.handle); err != nil {
-				log.Printf("tracerprobes: poll: %v", err)
-			}
-		}
-		a.mu.Unlock()
-		if n == 0 {
+		if a.pollOnce() == 0 {
 			time.Sleep(time.Millisecond)
 		}
 	}
+}
+
+// pollOnce drains up to a batch of records and returns how many it
+// consumed. A panic while decoding abandons the session rather than the
+// process.
+func (a *applier) pollOnce() (n int) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	defer func() {
+		if r := recover(); r != nil {
+			err := fmt.Errorf("panic while polling: %v\n%s", r, debug.Stack())
+			log.Printf("tracerprobes: %v", err)
+			a.abandon(err)
+			n = 0
+		}
+	}()
+	if a.ses == nil {
+		return 0
+	}
+	n, err := a.ses.Poll(4096, a.handle)
+	if err != nil {
+		log.Printf("tracerprobes: poll: %v", err)
+	}
+	return n
 }
 
 func (a *applier) Stop() {
@@ -377,9 +433,11 @@ func (a *applier) Stop() {
 	if a.ses != nil {
 		if err := a.ses.Detach(a.handle); err != nil {
 			log.Printf("tracerprobes: removing probes: %v", err)
+			a.abandon(err)
+		} else {
+			a.sink.Flush()
+			a.ses, a.sink = nil, nil
 		}
-		a.sink.Flush()
-		a.ses, a.sink = nil, nil
 	}
 	a.logs.Close()
 	a.logsFactory.Stop()

@@ -293,18 +293,32 @@ func Open(pid int, timeout time.Duration) (*proto.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := c.S
-	if n, err := c.Do(proto.OpReset, 0, 0, 0, 0, nil); err != nil {
+	n, err := Reset(c)
+	if err != nil {
 		return nil, err
-	} else if n > 0 {
+	}
+	if n > 0 {
 		log.Printf("removed %d sites left by a previous agent", n)
 	}
-	// Records the previous session left unread came from its program,
-	// which this one cannot decode.
+	return c, nil
+}
+
+// Reset restores every site the runtime behind c has patched, whichever
+// session patched it, and discards the unread records. It returns the number
+// of sites restored. A session whose state is unknown (its Detach failed, or
+// the code driving it panicked) is abandoned with Reset.
+func Reset(c *proto.Client) (int, error) {
+	s := c.S
+	n, err := c.Do(proto.OpReset, 0, 0, 0, 0, nil)
+	if err != nil {
+		return 0, err
+	}
+	// The unread records came from a program the next session cannot
+	// decode.
 	for _, r := range []*proto.BRing{&s.OutRing, &s.DropRing} {
 		atomic.StoreUint64(&r.Cons, atomic.LoadUint64(&r.Prod))
 	}
-	return c, nil
+	return int(n), nil
 }
 
 // runtimePackages are the packages whose code can run where a probe must

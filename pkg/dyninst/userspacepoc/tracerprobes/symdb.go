@@ -9,7 +9,9 @@ package tracerprobes
 
 import (
 	"context"
+	"fmt"
 	"log"
+	"runtime/debug"
 	"time"
 
 	"github.com/DataDog/dd-trace-go/v2/ddtrace/tracer/liveprobes"
@@ -58,7 +60,14 @@ func (a *applier) SetSymbolUpload(enabled bool) {
 	}()
 }
 
-func uploadSymbols(ctx context.Context, env liveprobes.Env) error {
+func uploadSymbols(ctx context.Context, env liveprobes.Env) (retErr error) {
+	// A bug in the symbol extraction must not take the process down.
+	defer func() {
+		if r := recover(); r != nil {
+			retErr = fmt.Errorf("panic: %v\n%s", r, debug.Stack())
+			log.Printf("tracerprobes: symbol upload: %v", retErr)
+		}
+	}()
 	start := time.Now()
 	u := *env.AgentURL
 	u.Path = symdbPath
