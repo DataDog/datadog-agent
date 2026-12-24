@@ -75,6 +75,8 @@ func WithCPU(cpu int) Option {
 
 // WithMemory sets the amount (in MiB) of memory to allocate to the fakeintake
 // Default is 1024 MiB
+// On Fargate, it is the memory of the task, which also runs the Agent and the log router, and the fakeintake gets half
+// of it as GOMEMLIMIT.
 func WithMemory(memory int) Option {
 	return func(p *Params) error {
 		p.Memory = memory

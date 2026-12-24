@@ -233,7 +233,7 @@ func fargateLinuxContainerDefinition(apiKeySSMParamName pulumi.StringInput, para
 		Environment: awsxEcs.TaskDefinitionKeyValuePairArray{
 			awsxEcs.TaskDefinitionKeyValuePairArgs{
 				Name:  pulumi.StringPtr("GOMEMLIMIT"),
-				Value: pulumi.StringPtr(fmt.Sprintf("%dMiB", params.Memory)),
+				Value: pulumi.StringPtr(fargateGoMemLimit(params.Memory)),
 			},
 			awsxEcs.TaskDefinitionKeyValuePairArgs{
 				Name:  pulumi.StringPtr("STORAGE_DRIVER"),
@@ -298,6 +298,16 @@ func fargateLinuxContainerDefinition(apiKeySSMParamName pulumi.StringInput, para
 		},
 		LogConfiguration: ecs.GetFirelensLogConfiguration(pulumi.String("fakeintake"), pulumi.String("fakeintake"), apiKeySSMParamName),
 	}
+}
+
+// fargateGoMemLimit returns the GOMEMLIMIT of the fakeintake container in a Fargate task of memoryMiB.
+//
+// The Agent sidecar and the log router share the task memory with the fakeintake, and none of the containers has a
+// memory limit of its own. GOMEMLIMIT is a soft limit, which a large /fakeintake/payloads response can exceed. Set to
+// the whole task memory, it only made the garbage collector work harder once the task was already out of memory, so
+// the kernel killed the task instead. Half of it leaves room for the sidecars and for that overshoot.
+func fargateGoMemLimit(memoryMiB int) string {
+	return fmt.Sprintf("%dMiB", memoryMiB/2)
 }
 
 func buildFakeIntakeURL(scheme, host, path string, port int) string {
