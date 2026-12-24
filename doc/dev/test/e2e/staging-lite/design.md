@@ -20,7 +20,7 @@ flowchart LR
     Evidence -->|"Validation results"| User
 ```
 
-The public entry point is `dda experimental -- staging-lite`. The DDA extension at `.dda/extend/commands/experimental/staging_lite/__init__.py` forwards arguments to the Go command at `test/e2e-framework/cmd/staging-lite` through Bazel. It inherits stdout and stderr separately and returns the child process's exit status, allowing DDA's standard telemetry to record command usage and outcomes.
+The public entry point is `dda experimental -- staging-lite`.
 
 ## Provisioning and state
 
@@ -104,5 +104,3 @@ Pulumi secret handling and progress redaction protect provisioning captures. The
 ## Extension boundaries
 
 Keep reusable environment components and installers in the E2E framework. Keep experiment orchestration, report composition, and staging-lite-specific workloads in the CLI. A new workload should state its modeled condition, trigger, and observable evidence. A new environment profile should state which environmental property its configuration preserves.
-
-When an exploratory assertion becomes regression coverage, put it at the appropriate automated test level through `/write-test`. Reuse assertion logic across harnesses when practical; keep a deployed check when it preserves an additional material boundary.
