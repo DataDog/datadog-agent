@@ -13,7 +13,6 @@ go_library(
         "//comp/core/ipc/fx",
         "//comp/core/log/def",
         "//pkg/clusteragent/clusterchecks/types",
-        "//pkg/config/setup",
         "//pkg/flare/clusteragent",
         "//pkg/util/fxutil",
         "@com_github_fatih_color//:color",
