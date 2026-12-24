@@ -173,6 +173,9 @@ type CloudEnv interface {
 	// DatadogDevRegistry returns the registry prefix for Datadog dev images (agent-dev). It never
 	// points to an anonymous Docker Hub pull, which Docker Hub rate-limits.
 	DatadogDevRegistry() string
+	// PullThroughCacheRegistry returns the base registry hosting upstream pull-through caches
+	// (e.g. /dockerhub, /quay, /sig-storage), or "" when the cloud environment has none.
+	PullThroughCacheRegistry() string
 	// InternalRegistryImageTagExists returns true if the image tag exists in the internal registry.
 	InternalRegistryImageTagExists(image, tag string) (bool, error)
 	// InternalRegistryFullImagePathExists returns true if the image and tag exists in the internal registry.

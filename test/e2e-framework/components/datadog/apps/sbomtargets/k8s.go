@@ -191,7 +191,7 @@ func newDeployment(e config.Env, app App, imagePullSecrets corev1.LocalObjectRef
 // the ubi images on registry.access.redhat.com) are left unchanged, as are runs
 // with no configured registry (local, where the mirror is not reachable).
 func mirroredImage(e config.Env, image string) string {
-	reg := strings.SplitN(e.ImagePullRegistry(), ",", 2)[0]
+	reg := e.PullThroughCacheRegistry()
 	if reg == "" {
 		return image
 	}
