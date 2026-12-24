@@ -516,7 +516,7 @@ func TestConcentratorStatsTotals(t *testing.T) {
 }
 
 // TestConcentratorSampleRateWeight checks that a valid _sample_rate scales the
-// counts and an invalid one counts the span once.
+// counts and an invalid or too low one counts the span once.
 func TestConcentratorSampleRateWeight(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -526,6 +526,9 @@ func TestConcentratorSampleRateWeight(t *testing.T) {
 		{"half", 0.5, 2},
 		{"NaN", math.NaN(), 1},
 		{"subnormal", math.SmallestNonzeroFloat64, 1},
+		{"at the floor 2^-20", 0x1p-20, 1 << 20},
+		{"below the floor 2^-21", 0x1p-21, 1},
+		{"2^-56, as from tracestate th:ffffffffffffff", 0x1p-56, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			now := time.Now()

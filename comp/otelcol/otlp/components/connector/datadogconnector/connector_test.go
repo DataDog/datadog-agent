@@ -761,9 +761,46 @@ func TestSamplingWeightFromTracestate(t *testing.T) {
 	spanB.SetEndTimestamp(spanEndTimestamp)
 	// no tracestate
 
+	// Trace C: single root Server span with a forged ot=th:ffffffffffffff
+	// (probability 2^-56). It is below the minimum sample rate used for stats,
+	// so weight stays 1.
+	traceC := ptrace.NewTraces()
+	resC := traceC.ResourceSpans().AppendEmpty().Resource()
+	resC.Attributes().PutStr("service.name", "weight-test-svc")
+	resC.Attributes().PutStr("deployment.environment.name", "test-env")
+	ssC := traceC.ResourceSpans().At(0).ScopeSpans().AppendEmpty().Spans()
+	spanC := ssC.AppendEmpty()
+	spanC.SetName("forged-op")
+	spanC.SetKind(ptrace.SpanKindServer)
+	spanC.SetTraceID(pcommon.TraceID([16]byte{3, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}))
+	spanC.SetSpanID(pcommon.SpanID([8]byte{0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB}))
+	spanC.SetStartTimestamp(spanStartTimestamp)
+	spanC.SetEndTimestamp(spanEndTimestamp)
+	spanC.TraceState().FromRaw("ot=th:ffffffffffffff")
+
+	// Trace D: single root Server span with ot=p:20, exactly at the floor
+	// (probability 2^-20). It is kept, so weight = 2^20 and Hits = 1048576.
+	traceD := ptrace.NewTraces()
+	resD := traceD.ResourceSpans().AppendEmpty().Resource()
+	resD.Attributes().PutStr("service.name", "weight-test-svc")
+	resD.Attributes().PutStr("deployment.environment.name", "test-env")
+	ssD := traceD.ResourceSpans().At(0).ScopeSpans().AppendEmpty().Spans()
+	spanD := ssD.AppendEmpty()
+	spanD.SetName("floor-op")
+	spanD.SetKind(ptrace.SpanKindServer)
+	spanD.SetTraceID(pcommon.TraceID([16]byte{4, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}))
+	spanD.SetSpanID(pcommon.SpanID([8]byte{0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0xCC}))
+	spanD.SetStartTimestamp(spanStartTimestamp)
+	spanD.SetEndTimestamp(spanEndTimestamp)
+	spanD.TraceState().FromRaw("ot=p:20")
+
 	err = connector.ConsumeTraces(t.Context(), traceA)
 	require.NoError(t, err)
 	err = connector.ConsumeTraces(t.Context(), traceB)
+	require.NoError(t, err)
+	err = connector.ConsumeTraces(t.Context(), traceC)
+	require.NoError(t, err)
+	err = connector.ConsumeTraces(t.Context(), traceD)
 	require.NoError(t, err)
 
 	require.Eventually(t, func() bool {
@@ -795,6 +832,10 @@ func TestSamplingWeightFromTracestate(t *testing.T) {
 	assert.Equal(t, uint64(2), hitsByResource["sampled-op"], "span with th:8 tracestate should have Hits=2 (weight=2)")
 	// Trace B root has no tracestate → weight=1 → Hits=1.
 	assert.Equal(t, uint64(1), hitsByResource["unsampled-op"], "span with no tracestate should have Hits=1 (weight=1)")
+	// Trace C root has th below the floor → weight=1 → Hits=1.
+	assert.Equal(t, uint64(1), hitsByResource["forged-op"], "span with th below floor should have Hits=1, not 2^56")
+	// Trace D root has p:20, exactly at the floor → weight=2^20 → Hits=1048576.
+	assert.Equal(t, uint64(1048576), hitsByResource["floor-op"], "span with p:20 (at the floor) should have Hits=2^20")
 }
 
 // readOnlySafetyTrace builds traces touching every part of the pdata tree the connector walks.

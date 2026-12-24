@@ -1,0 +1,17 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    APM: The trace-agent no longer scales APM stats by a ``_sample_rate``
+    lower than 2^-20 (about 0.0000954%). Such spans now count once in trace
+    metrics. This applies to an explicit ``_sample_rate`` and to the value
+    derived from a W3C ``tracestate`` (``ot=th`` or ``ot=p``) on OTLP spans.
+    Previously a single span carrying, for example, ``ot=th:ffffffffffffff``
+    or ``ot=p:56`` could add about 2^56 hits and a saturated duration to
+    metrics such as ``trace.http.server.request.hits``.
