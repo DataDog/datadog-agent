@@ -85,6 +85,75 @@ func probeDefs(specs []string, rate float64) ([]ir.ProbeDefinition, error) {
 	return defs, nil
 }
 
+// sink decodes events with dyninst's decoder.
+type sink struct {
+	dec      *decode.Decoder
+	sym      *symbol.CachingSymbolicator
+	missing  missingTypes
+	show     int
+	shown    map[string]int
+	perProbe map[string]int
+
+	events, decodeErrs, bytes int
+}
+
+func newSink(irp *ir.Program, exe string, show int) (*sink, error) {
+	mm, err := object.OpenMMappingElfFile(exe)
+	if err != nil {
+		return nil, err
+	}
+	table, err := gotype.NewTable(mm)
+	if err != nil {
+		return nil, err
+	}
+	dec, err := decode.NewDecoder(irp, (*decode.GoTypeNameResolver)(table), bootTime())
+	if err != nil {
+		return nil, err
+	}
+	symtab, err := object.OpenGoSymbolTable(exe)
+	if err != nil {
+		return nil, err
+	}
+	sym, err := symbol.NewCachingSymbolicator(symbol.NewGoSymbolicator(&symtab.GoSymbolTable), 1000)
+	if err != nil {
+		return nil, err
+	}
+	return &sink{
+		dec:      dec,
+		sym:      sym,
+		missing:  missingTypes{},
+		show:     show,
+		shown:    map[string]int{},
+		perProbe: map[string]int{},
+	}, nil
+}
+
+func (k *sink) handle(rec []byte) {
+	k.events++
+	k.bytes += len(rec)
+	ev := append([]byte(nil), rec...)
+	out, probe, err := k.dec.Decode(decode.Event{
+		EntryOrLine: output.SingleEvent(ev),
+		ServiceName: "dnagent",
+	}, k.sym, k.missing, nil)
+	if err != nil {
+		k.decodeErrs++
+		if k.decodeErrs <= 5 {
+			log.Printf("decode error: %v", err)
+		}
+		return
+	}
+	id := probe.GetID()
+	k.perProbe[id]++
+	if k.shown[id] < k.show {
+		k.shown[id]++
+		if pcs, err := output.Event(ev).StackPCs(); err == nil {
+			log.Printf("%s stack pcs: %#x", id, pcs)
+		}
+		fmt.Printf("--- snapshot from %s:\n%s\n", id, out)
+	}
+}
+
 func bootTime() time.Time {
 	var ts unix.Timespec
 	_ = unix.ClockGettime(unix.CLOCK_MONOTONIC, &ts)
@@ -189,6 +258,11 @@ func main() {
 				}
 			}
 		}
+	}
+
+	k, err := newSink(irp, exe, *show)
+	if err != nil {
+		log.Fatal(err)
 	}
 
 	c, err := proto.Open(*pid, 5*time.Second)
@@ -344,56 +418,7 @@ func main() {
 		}()
 	}
 
-	// Decode with dyninst's decoder.
-	mm, err := object.OpenMMappingElfFile(exe)
-	if err != nil {
-		log.Fatal(err)
-	}
-	table, err := gotype.NewTable(mm)
-	if err != nil {
-		log.Fatal(err)
-	}
-	dec, err := decode.NewDecoder(irp, (*decode.GoTypeNameResolver)(table), bootTime())
-	if err != nil {
-		log.Fatal(err)
-	}
-	symtab, err := object.OpenGoSymbolTable(exe)
-	if err != nil {
-		log.Fatal(err)
-	}
-	sym, err := symbol.NewCachingSymbolicator(symbol.NewGoSymbolicator(&symtab.GoSymbolTable), 1000)
-	if err != nil {
-		log.Fatal(err)
-	}
-	missing := missingTypes{}
-	perProbe := map[string]int{}
-	var events, decodeErrs, bytes int
-	shown := map[string]int{}
-	handle := func(rec []byte) {
-		events++
-		bytes += len(rec)
-		ev := append([]byte(nil), rec...)
-		out, probe, err := dec.Decode(decode.Event{
-			EntryOrLine: output.SingleEvent(ev),
-			ServiceName: "dnagent",
-		}, sym, missing, nil)
-		if err != nil {
-			decodeErrs++
-			if decodeErrs <= 5 {
-				log.Printf("decode error: %v", err)
-			}
-			return
-		}
-		id := probe.GetID()
-		perProbe[id]++
-		if shown[id] < *show {
-			shown[id]++
-			if pcs, err := output.Event(ev).StackPCs(); err == nil {
-				log.Printf("%s stack pcs: %#x", id, pcs)
-			}
-			fmt.Printf("--- snapshot from %s:\n%s\n", id, out)
-		}
-	}
+	handle := k.handle
 	// The runtime disables a probe whose runs keep faulting; its site is
 	// then unpatched here.
 	unpatched := make([]bool, len(sites))
@@ -442,14 +467,14 @@ func main() {
 	fmt.Printf("hits %d, program runs %d, events %d (%d bytes), decode errors %d, "+
 		"ring drops %d, per probe %v, missing types %d, faults in displaced "+
 		"instructions %d\n",
-		hits, s.StatDNRuns, events, bytes, decodeErrs, s.OutRing.Dropped, perProbe,
-		len(missing), s.StatFaultRemaps)
+		hits, s.StatDNRuns, k.events, k.bytes, k.decodeErrs, s.OutRing.Dropped,
+		k.perProbe, len(k.missing), s.StatFaultRemaps)
 	aborts := s.StatAbortsFault + s.StatAbortsBudget
 	fmt.Printf("aborted runs: %d by faults, %d over budget (watchdog signals "+
 		"%d); per probe %v; probes disabled by the runtime %d\n",
 		s.StatAbortsFault, s.StatAbortsBudget, s.StatWatchdogSignals, faults,
 		s.StatProbesDisabled)
-	failed := decodeErrs > 0 || events == 0
+	failed := k.decodeErrs > 0 || k.events == 0
 	if cons, prod := atomic.LoadUint64(&s.OutRing.Cons), atomic.LoadUint64(&s.OutRing.Prod); cons != prod {
 		// Every probe is removed and the ring was drained: a record that is
 		// still busy was abandoned, and the consumer can never pass it.
