@@ -1,0 +1,74 @@
+---
+upgrade:
+  - |
+    On Linux, the runtime usage enrichment of SBOMs
+    (``sbom.enrichment.usage.enabled``) now turns on by default where the
+    Agent scans the SBOMs of container images or of the host and CWS or FIM
+    runs in system-probe with eBPF, unless
+    ``runtime_security_config.event_sampling.open.enabled`` is set to
+    ``false``. system-probe then samples file opens and records the files
+    that run in each container, and on the host where ``sbom.host.enabled``
+    is set. The core agent lists the files of each package it scans and
+    keeps an index of them with each SBOM, about 250 KB for the root
+    filesystem of UBI 9. It stamps their usage on the SBOMs. The first SBOM
+    of an image in use or of the host waits up to two minutes for its
+    usage.
+
+    To keep the enrichment off, set ``sbom.enrichment.usage.enabled`` to
+    ``false`` for both the core agent and system-probe:
+
+    - in ``datadog.yaml``, which system-probe reads too on a host, with
+      ``docker run``, and on ECS on EC2.
+    - with ``datadog.sbom.enrichment.usage.enabled: false`` from Helm chart
+      3.290.0, or with ``DD_SBOM_ENRICHMENT_USAGE_ENABLED: "false"`` in
+      ``datadog.envDict`` from Helm chart 3.17.0. Before chart 3.290.0,
+      ``datadog.sbom.enrichment.usage.enabled: false`` is the chart default
+      and leaves the Agent default in place, so use ``datadog.envDict``,
+      and leave the key unset or the boolean ``false``: those charts render
+      a string, even ``"false"``, as ``true`` after ``datadog.envDict``.
+    - with ``spec.features.sbom.enrichment.usage.enabled: false`` from
+      Datadog Operator 1.34.0, or with ``DD_SBOM_ENRICHMENT_USAGE_ENABLED``
+      set to ``"false"`` in ``spec.override.nodeAgent.env``.
+
+    Pass the settings the default reads, such as
+    ``runtime_security_config.event_sampling.open.enabled``, to both
+    containers through ``datadog.envDict`` or
+    ``spec.override.nodeAgent.env``. Without config streaming, a setting in
+    the env of one container alone, through
+    ``agents.containers.<name>.env``, ``agents.containers.<name>.envDict``
+    or ``spec.override.nodeAgent.containers.<name>.env``, splits the two
+    processes. Under config streaming, system-probe takes the core settings
+    of the agent container in place of those in its own env, and keeps its
+    ``runtime_security_config`` settings. Open sampling turned off on
+    system-probe alone then turns the enrichment off there, while the core
+    agent still builds the index of each SBOM. A Helm release upgraded with
+    ``--reuse-values`` keeps the old chart default
+    ``datadog.sbom.enrichment.usage.enabled: false``, which turns the
+    enrichment off from chart 3.290.0. The changelog of that chart gives
+    the upgrade.
+
+    Where config streaming is off, Helm charts before 3.290.0 and Datadog
+    Operators before 1.34.0 set the SBOM settings on the agent container
+    alone, so system-probe resolves the default to false. The core agent
+    still builds the index of each SBOM, warns that ``system-probe serves
+    no runtime usage of packages``, and sends its SBOMs without usage.
+    Upgrade the chart or the Operator to get the usage, or turn the
+    enrichment off. Charts 3.264.0 to 3.269.0, with
+    ``datadog.configStream.enabled`` unset, turn config streaming on where
+    ``agents.image.tag`` names Agent 7.85.0 or later, or where
+    ``agents.image.doNotCheckTag`` is true. Those charts read the tags
+    ``7`` and ``latest`` as 7.84.6, which leaves streaming off. Later
+    charts turn it on with ``datadog.configStream.enabled: true``. With
+    streaming on, system-probe takes the value the core agent resolves
+    where its own settings allow the enrichment.
+enhancements:
+  - |
+    On Linux, the SBOMs of container images and of the host that the Agent
+    scans carry the runtime usage of their packages by default where CWS or
+    FIM already runs in system-probe with eBPF, unless
+    ``runtime_security_config.event_sampling.open.enabled`` is ``false``.
+    Under Helm, this needs Helm chart 3.290.0 or later, or config
+    streaming. Under the Datadog Operator, it needs Datadog Operator 1.34.0
+    or later. Where CWS and FIM are off,
+    ``sbom.enrichment.usage.enabled: true`` still turns the enrichment on
+    and starts system-probe for it.
