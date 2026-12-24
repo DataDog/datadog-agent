@@ -49,22 +49,17 @@ The `.bazelrc` is managed by `@DataDog/agent-devx`. Do not edit it without their
 
 ## ADMS dependency mirror
 
-The workspace `.bazelrc` enables ADMS unconditionally with `common --config=adms`.
-This uses the existing archive mirror for dependencies such as `rules_pkg`,
-including in Bits Code sandboxes where direct GitHub downloads are blocked.
+`--config=adms` routes Bazel archive downloads through the Datadog internal
+mirror, and blocks any host the mirror doesn't cover. GitLab CI enables it
+through `--config=ci`. On local builds, `tools/bazel` and `tools/bazel.bat`
+add it only when the mirror is reachable (selection lives in
+`bazel/tools/adms-select.sh`), so contributors outside the Datadog network
+download from upstream. Bits Code sandboxes, where direct GitHub downloads are
+blocked, reach the mirror and get it too.
 
-ADMS requires access to the Datadog intranet. If it is unavailable, remove or
-comment out `common --config=adms` in `.bazelrc`. To disable the mirror locally
-without editing the shared configuration, add this to the workspace's gitignored
-`user.bazelrc`, preserving any existing settings:
-
-```text
-common --downloader_config=
-```
-
-GitHub-hosted jobs that run Bazel set this override during setup because those
-runners cannot access the Datadog intranet. It also applies to Bazel calls made
-through `dda inv` and inside the devcontainer.
+Override the selection with `DD_BAZEL_ADMS=auto|on|off`. A `--config=adms` or
+`--downloader_config` on the command line, or a `--downloader_config` in
+`user.bazelrc` / `~/.bazelrc`, always wins.
 
 Go module proxy configuration is separate; this setting only affects Bazel
 archive downloads.

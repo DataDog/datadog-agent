@@ -369,8 +369,10 @@ class CompilerImage:
         # Only the variable names go on the command line, the values come from the docker CLI env.
         token = get_buildbarn_token(self.ctx) if buildbarn_token else None
         bazel_env = "-e BUILDBARN_ID_TOKEN" if token else ""
-        if buildbarn_token and "DD_BAZEL_REMOTE_CACHE" in os.environ:
-            bazel_env += " -e DD_BAZEL_REMOTE_CACHE"
+        if buildbarn_token:
+            for var in ("DD_BAZEL_REMOTE_CACHE", "DD_BAZEL_ADMS"):
+                if var in os.environ:
+                    bazel_env += f" -e {var}"
 
         # Set FORCE_COLOR=1 so that termcolor works in the container
         return cast(
