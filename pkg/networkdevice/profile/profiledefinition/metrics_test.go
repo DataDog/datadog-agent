@@ -280,4 +280,56 @@ func TestIsLegacyMetricsConfig(t *testing.T) {
 		},
 	}
 	assert.True(t, mc.IsLegacy())
+
+	mc = MetricsConfig{
+		MIB: "FOO-MIB",
+		Symbol: SymbolConfig{
+			Name: "sysUpTimeInstance",
+			Candidates: []SymbolConfig{
+				{OID: "1.3.6.1.2.1.1.3.0"},
+				{OID: "1.3.6.1.6.3.10.2.1.3.0", ScaleFactor: 100},
+			},
+		},
+	}
+	assert.False(t, mc.IsLegacy())
+	assert.True(t, mc.IsScalar())
+
+	mc = MetricsConfig{
+		MIB: "IF-MIB",
+		Symbols: []SymbolConfig{
+			{
+				Name: "ifInOctets",
+				Candidates: []SymbolConfig{
+					{OID: "1.3.6.1.2.1.31.1.1.1.6"},
+					{OID: "1.3.6.1.2.1.2.2.1.10"},
+				},
+			},
+		},
+	}
+	assert.False(t, mc.IsLegacy())
+	assert.True(t, mc.IsColumn())
+}
+
+func TestSymbolConfigCandidatesHelpers(t *testing.T) {
+	var empty SymbolConfig
+	assert.True(t, empty.IsEmpty())
+	assert.False(t, empty.HasCandidates())
+	assert.Equal(t, MetricSelectionStrategyFirstAvailable, empty.EffectiveSelectionStrategy())
+
+	sym := SymbolConfig{
+		Name:              "sysUpTimeInstance",
+		SelectionStrategy: MetricSelectionStrategyRolloverSafe,
+		Candidates: []SymbolConfig{
+			{OID: "1.3.6.1.2.1.1.3.0", Name: "sysUpTime"},
+			{OID: "1.3.6.1.6.3.10.2.1.3.0", Name: "snmpEngineTime", ScaleFactor: 100},
+		},
+	}
+	assert.False(t, sym.IsEmpty())
+	assert.True(t, sym.HasCandidates())
+	assert.Equal(t, MetricSelectionStrategyRolloverSafe, sym.EffectiveSelectionStrategy())
+
+	cloned := sym.Clone()
+	assert.Equal(t, sym, cloned)
+	cloned.Candidates[0].OID = "9.9.9.9"
+	assert.Equal(t, "1.3.6.1.2.1.1.3.0", sym.Candidates[0].OID)
 }

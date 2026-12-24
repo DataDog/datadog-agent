@@ -242,6 +242,7 @@ bulk_max_repetitions: 20
 			{Symbol: profiledefinition.SymbolConfig{OID: "1.2.3.4", Name: "aGlobalMetric"}},
 		}
 		expectedMetrics = append(expectedMetrics, profile.FixtureProfileDefinitionMap()["f5-big-ip"].Definition.Metrics...)
+		expectedMetrics = append(expectedMetrics, profiledefinition.MetricsConfig{Symbol: profiledefinition.SymbolConfig{OID: "1.3.6.1.2.1.1.3.0", Name: "sysUpTimeInstance"}})
 
 		expectedMetricTags := []profiledefinition.MetricTagConfig{
 			{Tag: "my_symbol", Symbol: profiledefinition.SymbolConfigCompat{OID: "1.2.3", Name: "mySymbol"}},
@@ -341,6 +342,7 @@ profiles:
 		{Symbol: profiledefinition.SymbolConfig{OID: "1.3.6.1.2.1.4.31.1.1.6.1", Name: "IAmACounter64"}},
 		{Symbol: profiledefinition.SymbolConfig{OID: "1.3.6.1.2.1.4.24.6.0", Name: "IAmAGauge32"}},
 		{Symbol: profiledefinition.SymbolConfig{OID: "1.3.6.1.2.1.88.1.1.1.0", Name: "IAmAnInteger"}},
+		{Symbol: profiledefinition.SymbolConfig{OID: "1.3.6.1.2.1.1.3.0", Name: "sysUpTimeInstance"}},
 	}
 
 	assert.Equal(t, metrics, profile.Metrics)
@@ -396,6 +398,7 @@ profiles:
 
 	metrics := []profiledefinition.MetricsConfig{
 		{MIB: "MY-PROFILE-MIB", Symbol: profiledefinition.SymbolConfig{OID: "1.4.5", Name: "myMetric"}, MetricType: profiledefinition.ProfileMetricTypeGauge},
+		{Symbol: profiledefinition.SymbolConfig{OID: "1.3.6.1.2.1.1.3.0", Name: "sysUpTimeInstance"}},
 	}
 
 	metricsTags := []profiledefinition.MetricTagConfig{
@@ -434,7 +437,8 @@ community_string: abc
 	profile, err := config.BuildProfile("")
 	require.NoError(t, err)
 
-	assert.Empty(t, profile.Metrics)
+	metrics := []profiledefinition.MetricsConfig{{Symbol: profiledefinition.SymbolConfig{OID: "1.3.6.1.2.1.1.3.0", Name: "sysUpTimeInstance"}}}
+	assert.Equal(t, metrics, profile.Metrics)
 	assert.Empty(t, profile.MetricTags)
 }
 
@@ -608,6 +612,7 @@ global_metrics:
 	metrics := []profiledefinition.MetricsConfig{
 		{Symbol: profiledefinition.SymbolConfig{OID: "1.3.6.1.2.1.2.1", Name: "ifNumber"}},
 		{Symbol: profiledefinition.SymbolConfig{OID: "1.2.3.4", Name: "aGlobalMetric"}},
+		{Symbol: profiledefinition.SymbolConfig{OID: "1.3.6.1.2.1.1.3.0", Name: "sysUpTimeInstance"}},
 	}
 	assert.Equal(t, metrics, profile.Metrics)
 }
@@ -640,6 +645,7 @@ global_metrics:
 
 	metrics := []profiledefinition.MetricsConfig{
 		{Symbol: profiledefinition.SymbolConfig{OID: "1.3.6.1.2.1.2.1", Name: "aInstanceMetric"}},
+		{Symbol: profiledefinition.SymbolConfig{OID: "1.3.6.1.2.1.1.3.0", Name: "sysUpTimeInstance"}},
 	}
 	assert.Equal(t, metrics, profile.Metrics)
 }
@@ -2314,6 +2320,7 @@ profile: profile1`)
 	assert.Equal(t, profile.Name, "profile1")
 	metrics := []profiledefinition.MetricsConfig{
 		{Symbol: profiledefinition.SymbolConfig{OID: "1.3.6.1.2.1.7.1.0", Name: "IAmACounter32"}},
+		{Symbol: profiledefinition.SymbolConfig{OID: "1.3.6.1.2.1.1.3.0", Name: "sysUpTimeInstance"}},
 	}
 	assert.Equal(t, profile.Metrics, metrics)
 }
@@ -2346,6 +2353,7 @@ func TestDynamicRCConfig(t *testing.T) {
 	assert.Equal(t, profile.Name, "profile1")
 	metrics := []profiledefinition.MetricsConfig{
 		{Symbol: profiledefinition.SymbolConfig{OID: "1.3.6.1.2.1.7.1.0", Name: "IAmACounter32"}},
+		{Symbol: profiledefinition.SymbolConfig{OID: "1.3.6.1.2.1.1.3.0", Name: "sysUpTimeInstance"}},
 	}
 	assert.Equal(t, profile.Metrics, metrics)
 }
@@ -2417,10 +2425,26 @@ func TestHasExplicitUptimeMetric(t *testing.T) {
 			expected: false,
 		},
 		{
-			name: "explicit scalar sysUpTimeInstance override",
+			name: "explicit single-OID scalar sysUpTimeInstance override",
 			metrics: []profiledefinition.MetricsConfig{
 				{Symbol: profiledefinition.SymbolConfig{OID: "1.3.6.1.2.1.2.1.0", Name: "ifNumber"}},
-				{Symbol: profiledefinition.SymbolConfig{OID: SnmpEngineTimeOID, Name: UptimeMetricName, ScaleFactor: 100}},
+				{Symbol: profiledefinition.SymbolConfig{OID: "1.3.6.1.6.3.10.2.1.3.0", Name: UptimeMetricName, ScaleFactor: 100}},
+			},
+			expected: true,
+		},
+		{
+			name: "explicit multi-OID scalar sysUpTimeInstance override",
+			metrics: []profiledefinition.MetricsConfig{
+				{
+					Symbol: profiledefinition.SymbolConfig{
+						Name:              UptimeMetricName,
+						SelectionStrategy: profiledefinition.MetricSelectionStrategyRolloverSafe,
+						Candidates: []profiledefinition.SymbolConfig{
+							{OID: SysUpTimeOID},
+							{OID: "1.3.6.1.6.3.10.2.1.3.0", ScaleFactor: 100},
+						},
+					},
+				},
 			},
 			expected: true,
 		},
@@ -2501,5 +2525,65 @@ profile: uptime-override-profile
 			{Symbol: profiledefinition.SymbolConfig{OID: "1.3.6.1.2.1.2.1.0", Name: "ifNumber"}},
 		}
 		assert.Equal(t, expected, built.Metrics)
+	})
+
+	t.Run("child profile multi-OID override takes precedence over extended base profile and built-in default", func(t *testing.T) {
+		// language=yaml
+		rawExtendsInit := []byte(`
+profiles:
+  _base-uptime:
+    definition:
+      metrics:
+        - symbol:
+            OID: 1.3.6.1.4.1.9999.4.0
+            name: sysUpTimeInstance
+  child-uptime:
+    definition:
+      extends:
+        - _base-uptime.yaml
+      metrics:
+        - symbol:
+            name: sysUpTimeInstance
+            metric_type: gauge
+            selection_strategy: rollover_safe
+            candidates:
+              - OID: 1.3.6.1.2.1.1.3.0
+                name: sysUpTime
+              - OID: 1.3.6.1.6.3.10.2.1.3.0
+                name: snmpEngineTime
+                scale_factor: 100
+        - symbol:
+            OID: 1.3.6.1.2.1.2.1.0
+            name: ifNumber
+`)
+		// language=yaml
+		rawInstanceConfig := []byte(`
+ip_address: 1.2.3.4
+community_string: public
+profile: child-uptime
+`)
+		cfg, err := NewCheckConfig(rawInstanceConfig, rawExtendsInit, nil)
+		require.NoError(t, err)
+
+		built, err := cfg.BuildProfile("")
+		require.NoError(t, err)
+
+		expected := []profiledefinition.MetricsConfig{
+			{
+				Symbol: profiledefinition.SymbolConfig{
+					Name:              UptimeMetricName,
+					MetricType:        profiledefinition.ProfileMetricTypeGauge,
+					SelectionStrategy: profiledefinition.MetricSelectionStrategyRolloverSafe,
+					Candidates: []profiledefinition.SymbolConfig{
+						{OID: SysUpTimeOID, Name: "sysUpTime"},
+						{OID: "1.3.6.1.6.3.10.2.1.3.0", Name: "snmpEngineTime", ScaleFactor: 100},
+					},
+				},
+			},
+			{Symbol: profiledefinition.SymbolConfig{OID: "1.3.6.1.2.1.2.1.0", Name: "ifNumber"}},
+		}
+		assert.Equal(t, expected, built.Metrics)
+		scalars, _ := built.SplitOIDs(false)
+		assert.Equal(t, []string{SysUpTimeOID, "1.3.6.1.2.1.2.1.0", "1.3.6.1.6.3.10.2.1.3.0"}, scalars)
 	})
 }

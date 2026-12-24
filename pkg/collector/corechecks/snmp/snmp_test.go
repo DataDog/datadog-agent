@@ -853,7 +853,6 @@ profiles:
 		"1.3.6.1.4.1.3375.2.1.1.2.1.44.0",
 		"1.3.6.1.4.1.3375.2.1.1.2.1.44.999",
 		"1.3.6.1.4.1.3375.2.1.3.3.3.0",
-		"1.3.6.1.6.3.10.2.1.3.0",
 	}).Return(&packet, nil)
 	sess.On("Get", []string{
 		"1.2.3.4.5.0",
@@ -1234,7 +1233,7 @@ func TestCheck_Run(t *testing.T) {
 			sysObjectIDError:      errors.New("no sysobjectid"),
 			valuesPacket:          valuesPacketErrMock,
 			valuesError:           errors.New("no value"),
-			expectedErr:           "failed to autodetect profile: failed to fetch sysobjectid: cannot get sysobjectid: no sysobjectid; failed to fetch values: failed to fetch scalar oids with batching: failed to fetch scalar oids: fetch scalar: error getting oids `[1.3.6.1.2.1.1.3.0 1.3.6.1.6.3.10.2.1.3.0]`: no value",
+			expectedErr:           "failed to autodetect profile: failed to fetch sysobjectid: cannot get sysobjectid: no sysobjectid; failed to fetch values: failed to fetch scalar oids with batching: failed to fetch scalar oids: fetch scalar: error getting oids `[1.3.6.1.2.1.1.3.0]`: no value",
 		},
 		{
 			name:                  "failed reachability check",
@@ -1242,7 +1241,7 @@ func TestCheck_Run(t *testing.T) {
 			reachableGetNextError: errors.New("no value for GextNext"),
 			valuesPacket:          valuesPacketErrMock,
 			valuesError:           errors.New("no value"),
-			expectedErr:           "check device reachable: failed: no value for GextNext, see troubleshooting documentation: " + devicecheck.SNMPTroubleshootingDocURL + "; failed to autodetect profile: failed to fetch sysobjectid: cannot get sysobjectid: no sysobjectid; failed to fetch values: failed to fetch scalar oids with batching: failed to fetch scalar oids: fetch scalar: error getting oids `[1.3.6.1.2.1.1.3.0 1.3.6.1.6.3.10.2.1.3.0]`: no value",
+			expectedErr:           "check device reachable: failed: no value for GextNext, see troubleshooting documentation: " + devicecheck.SNMPTroubleshootingDocURL + "; failed to autodetect profile: failed to fetch sysobjectid: cannot get sysobjectid: no sysobjectid; failed to fetch values: failed to fetch scalar oids with batching: failed to fetch scalar oids: fetch scalar: error getting oids `[1.3.6.1.2.1.1.3.0]`: no value",
 		},
 	}
 	for _, tt := range tests {
@@ -1273,7 +1272,7 @@ namespace: '%s'
 			sess.On("GetNext", []string{"1.0"}).Return(&tt.reachableValuesPacket, tt.reachableGetNextError)
 			sess.On("Get", []string{"1.3.6.1.2.1.1.2.0"}).Return(&tt.sysObjectIDPacket, tt.sysObjectIDError)
 			sess.On("Get", []string{"1.2.3.4.5", "1.3.6.1.2.1.1.3.0", "1.3.6.1.2.1.1.5.0", "1.3.6.1.4.1.3375.2.1.1.2.1.44.0", "1.3.6.1.4.1.3375.2.1.1.2.1.44.999"}).Return(&tt.valuesPacket, tt.valuesError)
-			sess.On("Get", []string{"1.3.6.1.2.1.1.3.0", "1.3.6.1.6.3.10.2.1.3.0"}).Return(&tt.valuesPacket, tt.valuesError)
+			sess.On("Get", []string{"1.3.6.1.2.1.1.3.0"}).Return(&tt.valuesPacket, tt.valuesError)
 
 			sender.On("Gauge", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
 			sender.On("Gauge", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
@@ -1329,7 +1328,7 @@ metrics:
 		Variables: []gosnmp.SnmpPDU{},
 	}
 	sess.On("GetNext", []string{"1.0"}).Return(&gosnmplib.MockValidReachableGetNextPacket, nil)
-	sess.On("Get", []string{"1.2.3", "1.3.6.1.2.1.1.3.0", "1.3.6.1.6.3.10.2.1.3.0"}).Return(&packet, nil)
+	sess.On("Get", []string{"1.2.3", "1.3.6.1.2.1.1.3.0"}).Return(&packet, nil)
 	sender.SetupAcceptAll()
 
 	err = chk.Run()
@@ -1559,7 +1558,6 @@ tags:
 		"1.3.6.1.2.1.1.2.0",
 		"1.3.6.1.2.1.1.3.0",
 		"1.3.6.1.2.1.1.5.0",
-		"1.3.6.1.6.3.10.2.1.3.0",
 	}).Return(&packet, nil)
 	sess.On("GetBulk", []string{
 		// "1.3.6.1.2.1.2.2.1.13",
@@ -1731,7 +1729,6 @@ tags:
 		"1.3.6.1.2.1.1.2.0",
 		"1.3.6.1.2.1.1.3.0",
 		"1.3.6.1.2.1.1.5.0",
-		"1.3.6.1.6.3.10.2.1.3.0",
 	}).Return(nilPacket, errors.New("device failure"))
 	sess.On("Get", []string{
 		"1.3.6.1.2.1.1.1.0",

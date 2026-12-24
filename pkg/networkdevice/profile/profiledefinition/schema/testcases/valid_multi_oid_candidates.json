@@ -1,0 +1,49 @@
+{
+  "profile_definition": {
+    "name": "multi-oid-profile",
+    "version": 1,
+    "metrics": [
+      {
+        "symbol": {
+          "name": "sysUpTimeInstance",
+          "metric_type": "gauge",
+          "selection_strategy": "rollover_safe",
+          "candidates": [
+            {
+              "OID": "1.3.6.1.2.1.1.3.0",
+              "name": "sysUpTime"
+            },
+            {
+              "OID": "1.3.6.1.6.3.10.2.1.3.0",
+              "name": "snmpEngineTime",
+              "scale_factor_string": "100"
+            }
+          ]
+        }
+      },
+      {
+        "MIB": "IF-MIB",
+        "table": {
+          "OID": "1.3.6.1.2.1.2.2",
+          "name": "ifTable"
+        },
+        "symbols": [
+          {
+            "name": "ifInOctets",
+            "selection_strategy": "first_available",
+            "candidates": [
+              {
+                "OID": "1.3.6.1.2.1.31.1.1.1.6",
+                "name": "ifHCInOctets"
+              },
+              {
+                "OID": "1.3.6.1.2.1.2.2.1.10",
+                "name": "ifInOctets"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

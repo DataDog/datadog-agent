@@ -156,6 +156,112 @@ func TestUnpackRawConfigs(t *testing.T) {
 		expectedErrors: map[string]string{
 			"some-id": "could not parse scale factor \"not a float\" as float64: strconv.ParseFloat: parsing \"not a float\": invalid syntax",
 		},
+	}, {
+		name: "profile with candidate and column scale_factor_string",
+		configs: map[string]state.RawConfig{
+			"cand-id": {Config: []byte(`{
+				"profile_definition": {
+					"name": "candidate-profile",
+					"metrics": [
+						{
+							"symbol": {
+								"name": "sysUpTimeInstance",
+								"selection_strategy": "rollover_safe",
+								"candidates": [
+									{"OID": "1.3.6.1.2.1.1.3.0"},
+									{"OID": "1.3.6.1.6.3.10.2.1.3.0", "scale_factor_string": "100"}
+								]
+							}
+						},
+						{
+							"symbols": [
+								{
+									"OID": "1.2.3.1",
+									"name": "colSingle",
+									"scale_factor_string": "0.5"
+								},
+								{
+									"name": "colMulti",
+									"candidates": [
+										{"OID": "1.2.3.2", "scale_factor_string": "2.5"}
+									]
+								}
+							]
+						}
+					]
+				}
+			}`)},
+		},
+		expectedProfiles: ProfileConfigMap{
+			"candidate-profile": {
+				Definition: profiledefinition.ProfileDefinition{
+					Name: "candidate-profile",
+					Metrics: []profiledefinition.MetricsConfig{
+						{
+							Symbol: profiledefinition.SymbolConfig{
+								Name:              "sysUpTimeInstance",
+								SelectionStrategy: profiledefinition.MetricSelectionStrategyRolloverSafe,
+								Candidates: []profiledefinition.SymbolConfig{
+									{OID: "1.3.6.1.2.1.1.3.0"},
+									{OID: "1.3.6.1.6.3.10.2.1.3.0", ScaleFactor: 100},
+								},
+							},
+						},
+						{
+							Symbols: []profiledefinition.SymbolConfig{
+								{OID: "1.2.3.1", Name: "colSingle", ScaleFactor: 0.5},
+								{
+									Name: "colMulti",
+									Candidates: []profiledefinition.SymbolConfig{
+										{OID: "1.2.3.2", ScaleFactor: 2.5},
+									},
+								},
+							},
+						},
+					},
+				},
+				IsUserProfile: true,
+			},
+		},
+		expectedErrors: nil,
+	}, {
+		name: "profile with invalid candidate scale_factor_string",
+		configs: map[string]state.RawConfig{
+			"bad-cand-id": {Config: []byte(`{
+				"profile_definition": {
+					"name": "bad-cand-profile",
+					"metrics": [{
+						"symbol": {
+							"name": "sysUpTimeInstance",
+							"candidates": [
+								{"OID": "1.3.6.1.6.3.10.2.1.3.0", "scale_factor_string": "bad"}
+							]
+						}
+					}]
+				}
+			}`)},
+		},
+		expectedProfiles: ProfileConfigMap{
+			"bad-cand-profile": {
+				Definition: profiledefinition.ProfileDefinition{
+					Name: "bad-cand-profile",
+					Metrics: []profiledefinition.MetricsConfig{
+						{
+							Symbol: profiledefinition.SymbolConfig{
+								Name: "sysUpTimeInstance",
+								Candidates: []profiledefinition.SymbolConfig{
+									{OID: "1.3.6.1.6.3.10.2.1.3.0"},
+								},
+							},
+						},
+					},
+				},
+				IsUserProfile: true,
+			},
+		},
+		expectedErrors: map[string]string{
+			"bad-cand-id": "could not parse scale factor \"bad\" as float64",
+		},
 	}} {
 		t.Run(tc.name, func(t *testing.T) {
 			profiles, errors := unpackRawConfigs(tc.configs)

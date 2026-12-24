@@ -1,0 +1,19 @@
+{
+  "profile_definition": {
+    "name": "invalid-strategy-profile",
+    "version": 1,
+    "metrics": [
+      {
+        "symbol": {
+          "name": "sysUpTimeInstance",
+          "selection_strategy": "invalid_mode",
+          "candidates": [
+            {
+              "OID": "1.3.6.1.2.1.1.3.0"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

@@ -136,6 +136,33 @@ func TestSplitOIDs(t *testing.T) {
 			expectedScalars: []string{"1.1", "1.2"},
 			expectedColumns: []string{"2.1", "2.2", "2.3", "2.4"},
 		},
+		{
+			name: "multi-OID candidates for scalar and column metrics",
+			metrics: []MetricsConfig{
+				{
+					Symbol: SymbolConfig{
+						Name: "sysUpTimeInstance",
+						Candidates: []SymbolConfig{
+							{OID: "1.3.6.1.2.1.1.3.0"},
+							{OID: "1.3.6.1.6.3.10.2.1.3.0"},
+						},
+					},
+				},
+				{
+					Symbols: []SymbolConfig{
+						{
+							Name: "ifInOctets",
+							Candidates: []SymbolConfig{
+								{OID: "1.3.6.1.2.1.31.1.1.1.6"},
+								{OID: "1.3.6.1.2.1.2.2.1.10"},
+							},
+						},
+					},
+				},
+			},
+			expectedScalars: []string{"1.3.6.1.2.1.1.3.0", "1.3.6.1.6.3.10.2.1.3.0"},
+			expectedColumns: []string{"1.3.6.1.2.1.2.2.1.10", "1.3.6.1.2.1.31.1.1.1.6"},
+		},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
