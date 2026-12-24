@@ -6,13 +6,15 @@ Use `dda experimental -- staging-lite ...` for every staging-lite operation. Thi
 
 ## Select the build and environment
 
-Default `deploy` installs a nightly of main, not the local checkout. Select an explicit candidate:
+Without an artifact option, `deploy` builds the local checkout as a Linux amd64 development image through `dda build docker`, using the dedicated `staging-lite-build` environment and `--no-push`, then side-loads it into kind. `iterate` uses the same default; `oom-experiment` builds once for both variants. The quick build layers local binaries on a base image, so confirm it rebuilds the components involved in the change. Record the source revision/local edits and the running image identity.
 
-- A CI image whose pipeline/commit and architecture match the change; pin the Cluster Agent image too when its behavior is in scope.
+Explicit artifact options skip the automatic build:
+
+- `--agent-image` for a CI image whose pipeline/commit and architecture match the change; pin the Cluster Agent image too when its behavior is in scope.
 - `--local-image` for a built image that contains the change, with recorded source and build provenance.
 - `--overlay <src>=<dst>` for known built Linux amd64 files over an explicit compatible `--overlay-base`. Record the overlaid file hashes and the base: the base image's commit alone does not identify the modified binary. Overlaying one binary does not exercise package installation or omitted binaries/libraries.
 
-The current CLI does not accept image digests. Use a commit-specific tag and record the running pod image IDs plus the Agent's reported version where available. Local builds on an arm64 workstation are not automatically suitable for the amd64 VM; choose a compatible CI image or documented build route.
+The current CLI does not accept image digests. Use a commit-specific tag and record the running pod image IDs plus the Agent's reported version where available. The automatic build targets amd64 even from an arm64 workstation. Images supplied with `--local-image` and files supplied with `--overlay` must also target Linux amd64.
 
 Choose Helm or Operator according to the scenario, with an explicit chart version and the relevant `--values` or `--datadog-agent` file. Switching installer removes the other installation. A profile can force Operator deployment, and changing a profile can recreate the cluster; account for those changes before reusing an environment.
 
@@ -25,7 +27,7 @@ Example sequence for a newly authorized disposable environment. Replace the vari
 ```bash
 dda experimental -- staging-lite up --name "$validation_name"
 dda experimental -- staging-lite deploy --name "$validation_name" \
-  --agent-image "$candidate_image" --chart-version "$chart_version" \
+  --chart-version "$chart_version" \
   --values "$values_file"
 dda experimental -- staging-lite workload up --name "$validation_name" logs-generator
 dda experimental -- staging-lite workload check --name "$validation_name" logs-generator
