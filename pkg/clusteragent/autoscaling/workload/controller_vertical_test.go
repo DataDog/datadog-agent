@@ -9,6 +9,7 @@ package workload
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -1616,4 +1617,120 @@ func TestSync_SidecarInitContainerResizesInPlace(t *testing.T) {
 	require.Len(t, resizeBodies, 1)
 	assert.Contains(t, resizeBodies[0], `"initContainers":[{"name":"sidecar"`)
 	assert.NotContains(t, resizeBodies[0], `"containers"`)
+}
+
+// Requests above the limits that containers keep are capped in the resize patch, so that Kubernetes accepts
+// it, and reported in the VerticalScalingLimited condition until they fit.
+func TestSync_RequestsAboveContainerLimits(t *testing.T) {
+	pkgconfigsetup.Datadog().SetInTest("autoscaling.workload.in_place_vertical_scaling.enabled", true)
+	t.Cleanup(func() {
+		pkgconfigsetup.Datadog().SetInTest("autoscaling.workload.in_place_vertical_scaling.enabled", false)
+	})
+
+	const gib = uint64(1 << 30)
+	gvk := schema.GroupVersionKind{Group: "apps", Version: "v1", Kind: kubernetes.DeploymentKind}
+	target := NamespacedPodOwner{Namespace: "default", Kind: kubernetes.DeploymentKind, Name: "target"}
+
+	for _, tt := range []struct {
+		name string
+		// memoryLimits holds the memory limit of the container in each pod.
+		memoryLimits []uint64
+		maxMemory    string
+		wantRequests []string
+		wantStatus   corev1.ConditionStatus
+		wantReason   string
+		wantMessage  string
+	}{
+		{
+			name:         "request within limits",
+			memoryLimits: []uint64{4 * gib},
+			wantRequests: []string{"3Gi"},
+			wantStatus:   corev1.ConditionFalse,
+		},
+		{
+			name:         "each pod is capped to its own limit and the lowest one is reported",
+			memoryLimits: []uint64{2 * gib, gib},
+			wantRequests: []string{"2Gi", "1Gi"},
+			wantStatus:   corev1.ConditionTrue,
+			wantReason:   "LimitedByContainerLimit",
+			wantMessage:  "requests above the container limits are capped to the limits for containers: app (memory request 3Gi, limit 1Gi)",
+		},
+		{
+			name:         "also clamped by maxAllowed",
+			memoryLimits: []uint64{gib},
+			maxMemory:    "2Gi",
+			wantRequests: []string{"1Gi"},
+			wantStatus:   corev1.ConditionTrue,
+			wantReason:   "LimitedByContainerLimit",
+			wantMessage: "requests above the container limits are capped to the limits for containers: app (memory request 2Gi, limit 1Gi); " +
+				"recommendation clamped to min/max bounds for containers: app",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newVerticalControllerFixture(t, time.Now())
+			gotRequests := map[string]string{}
+			f.dynamicClient.PrependReactor("patch", "pods", func(a k8stesting.Action) (bool, runtime.Object, error) {
+				if pa := a.(k8stesting.PatchAction); pa.GetSubresource() == "resize" {
+					var patch corev1.Pod
+					require.NoError(t, json.Unmarshal(pa.GetPatch(), &patch))
+					require.Len(t, patch.Spec.Containers, 1)
+					assert.Empty(t, patch.Spec.Containers[0].Resources.Limits)
+					gotRequests[pa.GetName()] = patch.Spec.Containers[0].Resources.Requests.Memory().String()
+				}
+				return true, &unstructured.Unstructured{}, nil
+			})
+
+			var pods []*workloadmeta.KubernetesPod
+			wantRequests := map[string]string{}
+			for i, limit := range tt.memoryLimits {
+				p := pod(fmt.Sprintf("p%d", i), "old", kubernetes.ReplicaSetKind, "rs1")
+				p.EntityID = workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: p.Name}
+				p.Containers = []workloadmeta.OrchestratorContainer{{Name: "app", Resources: workloadmeta.ContainerResources{MemoryLimit: &limit}}}
+				pods = append(pods, p)
+				wantRequests[p.Name] = tt.wantRequests[i]
+			}
+			pw := newFakePodWatcher()
+			pw.mockGetPodsForOwner(target, pods)
+			f.controller.podWatcher = pw
+
+			// The recommended limit is dropped by RequestsOnly.
+			ai := buildInPlacePAI("default", "ai", &model.VerticalScalingValues{
+				Source:        datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
+				ResourcesHash: "r1",
+				ContainerResources: []datadoghqcommon.DatadogPodAutoscalerContainerResources{{
+					Name:     "app",
+					Requests: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("3Gi")},
+					Limits:   corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("3Gi")},
+				}},
+			}, datadoghqcommon.DatadogPodAutoscalerAutoUpdateStrategy)
+			ai.Spec().ApplyPolicy.Mode = datadoghq.DatadogPodAutoscalerApplyModeApply
+			constraint := datadoghqcommon.DatadogPodAutoscalerContainerConstraints{
+				Name:             "app",
+				ControlledValues: pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerContainerControlledValuesRequestsOnly),
+			}
+			if tt.maxMemory != "" {
+				constraint.MaxAllowed = corev1.ResourceList{corev1.ResourceMemory: resource.MustParse(tt.maxMemory)}
+			}
+			ai.Spec().Constraints = &datadoghqcommon.DatadogPodAutoscalerConstraints{
+				Containers: []datadoghqcommon.DatadogPodAutoscalerContainerConstraints{constraint},
+			}
+
+			dpa := &datadoghq.DatadogPodAutoscaler{ObjectMeta: metav1.ObjectMeta{Name: "ai", Namespace: "default"}}
+			_, err := f.controller.sync(context.Background(), dpa, &ai, gvk, target)
+			require.NoError(t, err)
+			assert.Equal(t, wantRequests, gotRequests)
+
+			status := ai.BuildStatus(metav1.NewTime(f.clock.Now()), nil)
+			var limited *datadoghqcommon.DatadogPodAutoscalerCondition
+			for i := range status.Conditions {
+				if status.Conditions[i].Type == datadoghqcommon.DatadogPodAutoscalerVerticalScalingLimitedCondition {
+					limited = &status.Conditions[i]
+				}
+			}
+			require.NotNil(t, limited)
+			assert.Equal(t, tt.wantStatus, limited.Status)
+			assert.Equal(t, tt.wantReason, limited.Reason)
+			assert.Equal(t, tt.wantMessage, limited.Message)
+		})
+	}
 }
