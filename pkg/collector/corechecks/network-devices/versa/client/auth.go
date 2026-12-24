@@ -249,7 +249,8 @@ func (client *Client) Logout() error {
 
 	resp, err := client.executeRequest(req, client.httpClient)
 	if err != nil {
-		return fmt.Errorf("logout request failed: %w", err)
+		// The error text can carry a redirect's Location URL; keep only its class.
+		return fmt.Errorf("logout request failed: %s", requestErrorClass(err))
 	}
 	defer resp.Body.Close()
 
