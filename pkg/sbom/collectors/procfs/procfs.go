@@ -42,7 +42,7 @@ func (c *Collector) Init(cfg config.Component, _ option.Option[workloadmeta.Comp
 }
 
 // Scan performs a scan
-func (c *Collector) Scan(ctx context.Context, request sbom.ScanRequest) sbom.ScanResult {
+func (c *Collector) Scan(ctx context.Context, request sbom.ScanRequest, opts sbom.ScanOptions) sbom.ScanResult {
 	log.Infof("fargate scan request [%v]", request.ID())
 
 	scanPath, err := getPath(request)
@@ -53,14 +53,14 @@ func (c *Collector) Scan(ctx context.Context, request sbom.ScanRequest) sbom.Sca
 		}
 	}
 
-	return c.scanRoot(ctx, request.ID(), scanPath)
+	return c.scanRoot(ctx, request.ID(), scanPath, opts)
 }
 
 // scanRoot scans root, the root filesystem of the container with id. It
 // returns ErrNotFound when root is gone, as when the container exits during
 // the scan.
-func (c *Collector) scanRoot(ctx context.Context, id, root string) sbom.ScanResult {
-	report, err := c.trivyCollector.ScanFilesystem(ctx, root, c.opts, true)
+func (c *Collector) scanRoot(ctx context.Context, id, root string, opts sbom.ScanOptions) sbom.ScanResult {
+	report, err := c.trivyCollector.ScanFilesystem(ctx, root, opts, true)
 	if _, statErr := os.Stat(root); errors.Is(statErr, fs.ErrNotExist) {
 		return sbom.ScanResult{RequestID: id, Error: ErrNotFound}
 	}

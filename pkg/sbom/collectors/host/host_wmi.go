@@ -156,7 +156,7 @@ func (c *Collector) Init(cfg config.Component, _ option.Option[workloadmeta.Comp
 var wmiQuery = wmi.Query
 
 // Scan performs a scan
-func (c *Collector) Scan(ctx context.Context, _ sbom.ScanRequest) sbom.ScanResult {
+func (c *Collector) Scan(ctx context.Context, _ sbom.ScanRequest, _ sbom.ScanOptions) sbom.ScanResult {
 	kbs, err := c.queryHotfixes(ctx, wmiQuery)
 	if err != nil {
 		return sbom.ScanResult{

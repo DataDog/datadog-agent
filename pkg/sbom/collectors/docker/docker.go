@@ -77,7 +77,7 @@ func (c *Collector) Init(cfg config.Component, wmeta option.Option[workloadmeta.
 }
 
 // Scan performs a scan
-func (c *Collector) Scan(ctx context.Context, request sbom.ScanRequest) sbom.ScanResult {
+func (c *Collector) Scan(ctx context.Context, request sbom.ScanRequest, opts sbom.ScanOptions) sbom.ScanResult {
 	imageID := request.ID()
 
 	if c.cl == nil {
@@ -102,7 +102,7 @@ func (c *Collector) Scan(ctx context.Context, request sbom.ScanRequest) sbom.Sca
 		ctx,
 		imageMeta,
 		c.cl,
-		c.opts,
+		opts,
 	)
 
 	return sbom.ScanResult{

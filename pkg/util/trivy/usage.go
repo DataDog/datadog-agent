@@ -24,7 +24,7 @@ import (
 )
 
 // componentRefs returns the bom-refs of the components of bom, by the UID of
-// their package. A package listed in several places shares its UID.
+// their package. Identical packages of one file share a UID.
 func componentRefs(bom *core.BOM) map[string][]string {
 	refs := make(map[string][]string)
 	for _, c := range bom.Components() {
@@ -37,14 +37,21 @@ func componentRefs(bom *core.BOM) map[string][]string {
 
 // buildUsageIndex returns the usage index of the SBOM with the serial number
 // serial made of report, whose packages have the bom-refs refs before the
-// conversion that convertedRef applies.
-func buildUsageIndex(report *types.Report, refs map[string][]string, convertedRef func(string) string, serial string, scanStart, scanEnd time.Time, mergedSbin bool) *usage.Index {
+// conversion that convertedRef applies, and the number of its components that
+// can get runtime usage: the OS packages, and those with a file in the index.
+func buildUsageIndex(report *types.Report, refs map[string][]string, convertedRef func(string) string, serial string, scanStart, scanEnd time.Time, mergedSbin bool) (x *usage.Index, tracked int) {
 	b := usage.Builder{MergedSbin: mergedSbin}
 	shared := sharedPythonFiles(report)
+	added := make(map[string]bool)
 	for i := range report.Results {
 		result := &report.Results[i]
 		for j := range result.Packages {
 			pkg := &result.Packages[j]
+			// The first package with a UID adds the components of all that share it.
+			if added[pkg.Identifier.UID] {
+				continue
+			}
+			added[pkg.Identifier.UID] = true
 			anchors := usageAnchors(result, pkg)
 			if result.Type == ftypes.PythonPkg {
 				anchors = slices.DeleteFunc(anchors, func(p string) bool { return shared[p] })
@@ -62,11 +69,14 @@ func buildUsageIndex(report *types.Report, refs map[string][]string, convertedRe
 			for _, ref := range refs[pkg.Identifier.UID] {
 				if ref = convertedRef(ref); ref != "" {
 					b.Add(usage.Component{BOMRef: ref, Class: class, PURL: purl}, anchors...)
+					if result.Class == types.ClassOSPkg || len(anchors) > 0 {
+						tracked++
+					}
 				}
 			}
 		}
 	}
-	return b.Build(serial, scanStart, scanEnd)
+	return b.Build(serial, scanStart, scanEnd), tracked
 }
 
 // usageAnchors returns the paths through which a process uses pkg, a package

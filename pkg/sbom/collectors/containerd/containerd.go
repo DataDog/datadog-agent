@@ -86,7 +86,7 @@ func (c *Collector) Init(cfg config.Component, wmeta option.Option[workloadmeta.
 }
 
 // Scan performs the scan
-func (c *Collector) Scan(ctx context.Context, request sbom.ScanRequest) sbom.ScanResult {
+func (c *Collector) Scan(ctx context.Context, request sbom.ScanRequest, opts sbom.ScanOptions) sbom.ScanResult {
 	imageID := request.ID()
 
 	if c.containerdClient == nil {
@@ -115,7 +115,7 @@ func (c *Collector) Scan(ctx context.Context, request sbom.ScanRequest) sbom.Sca
 	var report sbom.Report
 	var scanner scannerFunc
 	var scanMethod string
-	if c.opts.OverlayFsScan {
+	if opts.OverlayFsScan {
 		scanner = c.trivyCollector.ScanContainerdImageFromSnapshotter
 		scanMethod = "overlayfs"
 	} else {
@@ -123,12 +123,12 @@ func (c *Collector) Scan(ctx context.Context, request sbom.ScanRequest) sbom.Sca
 		scanMethod = "tarball"
 	}
 
-	report, err = scanner(ctx, imageMeta, image, c.containerdClient, c.opts)
+	report, err = scanner(ctx, imageMeta, image, c.containerdClient, opts)
 	if errors.Is(err, trivy.ErrLayerUnreadable) || errors.Is(err, cutil.ErrNotUnpacked) {
 		c.warnExport.Do(func() {
 			log.Warnf("Exporting containerd images for SBOM scans, since the Agent cannot read their layers in place: %v", err)
 		})
-		report, err = c.trivyCollector.ScanContainerdImage(ctx, imageMeta, image, c.containerdClient, c.opts)
+		report, err = c.trivyCollector.ScanContainerdImage(ctx, imageMeta, image, c.containerdClient, opts)
 		scanMethod = "tarball"
 	}
 	scanResult := sbom.ScanResult{

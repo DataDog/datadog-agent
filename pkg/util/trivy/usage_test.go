@@ -19,7 +19,9 @@ import (
 	"github.com/aquasecurity/trivy/pkg/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
+	"github.com/DataDog/datadog-agent/comp/core/workloadmeta/collectors/sbomutil"
 	"github.com/DataDog/datadog-agent/pkg/sbom/usage"
 )
 
@@ -120,8 +122,9 @@ func TestOuterArchive(t *testing.T) {
 }
 
 // TestBuildUsageIndex checks that an OS package that lists no files gets the
-// class of an application package, and that a file several wheels install
-// credits none of them.
+// class of an application package, that a file several wheels install credits
+// none of them, that a package of a lock file gets no usage, and that each
+// component of a package listed twice counts once.
 func TestBuildUsageIndex(t *testing.T) {
 	report := &types.Report{Results: types.Results{
 		{
@@ -129,6 +132,7 @@ func TestBuildUsageIndex(t *testing.T) {
 			Type:  ftypes.Debian,
 			Packages: []ftypes.Package{
 				{ID: "bash@5.2.15-2", Identifier: ftypes.PkgIdentifier{UID: "bash"}, InstalledFiles: []string{"/bin/bash"}},
+				{ID: "libc6@2.36-9", Identifier: ftypes.PkgIdentifier{UID: "libc6"}},
 				{ID: "libc6@2.36-9", Identifier: ftypes.PkgIdentifier{UID: "libc6"}},
 			},
 		},
@@ -146,20 +150,28 @@ func TestBuildUsageIndex(t *testing.T) {
 				}},
 			},
 		},
+		{
+			Class:    types.ClassLangPkg,
+			Type:     ftypes.Npm,
+			Packages: []ftypes.Package{{ID: "locked@1.0", Identifier: ftypes.PkgIdentifier{UID: "locked"}}},
+		},
 	}}
-	refs := map[string][]string{"bash": {"bash"}, "libc6": {"libc6"}, "acme-a": {"acme-a"}, "acme-b": {"acme-b"}}
-	x := buildUsageIndex(report, refs, func(ref string) string { return ref }, "urn:uuid:1", time.Unix(1, 0), time.Unix(2, 0), false)
+	refs := map[string][]string{"bash": {"bash"}, "libc6": {"libc6", "libc6-2"}, "acme-a": {"acme-a"}, "acme-b": {"acme-b"}, "locked": {"locked"}}
+	x, tracked := buildUsageIndex(report, refs, func(ref string) string { return ref }, "urn:uuid:1", time.Unix(1, 0), time.Unix(2, 0), false)
 
 	classes := make(map[string]usage.Class)
 	for i := range x.Len() {
 		classes[x.Component(i).BOMRef] = x.Component(i).Class
 	}
 	assert.Equal(t, map[string]usage.Class{
-		"bash":   usage.ClassOS,
-		"libc6":  usage.ClassLanguage,
-		"acme-a": usage.ClassLanguage,
-		"acme-b": usage.ClassLanguage,
+		"bash":    usage.ClassOS,
+		"libc6":   usage.ClassLanguage,
+		"libc6-2": usage.ClassLanguage,
+		"acme-a":  usage.ClassLanguage,
+		"acme-b":  usage.ClassLanguage,
+		"locked":  usage.ClassLanguage,
 	}, classes)
+	assert.Equal(t, 5, tracked)
 
 	for path, want := range map[string][]string{
 		"/usr/lib/python3/site-packages/acme/__init__.py":   nil,
@@ -183,10 +195,18 @@ func TestBuildUsageIndex(t *testing.T) {
 	}
 }
 
-// TestReportUsageIndex checks that the index of a report names the components
-// of its SBOM, with bom-refs simplified or not, and that the run of a file
+// TestReportUsageIndex checks that the index of a report names each package of
+// its SBOM once, with bom-refs simplified or not, and that the run of a file
 // credits the package that ships it.
 func TestReportUsageIndex(t *testing.T) {
+	express := ftypes.Package{
+		ID: "express@4.18.2", Name: "express", Version: "4.18.2",
+		Identifier: ftypes.PkgIdentifier{UID: "3"},
+		FilePath:   "app/node_modules/express/package.json",
+	}
+	other := express
+	other.Identifier.UID = "4"
+	other.FilePath = "web/node_modules/express/package.json"
 	report := &types.Report{
 		ArtifactName: "root",
 		ArtifactType: ftypes.TypeFilesystem,
@@ -210,14 +230,10 @@ func TestReportUsageIndex(t *testing.T) {
 				},
 			},
 			{
-				Target: "Node.js",
-				Class:  types.ClassLangPkg,
-				Type:   ftypes.NodePkg,
-				Packages: []ftypes.Package{{
-					ID: "express@4.18.2", Name: "express", Version: "4.18.2",
-					Identifier: ftypes.PkgIdentifier{UID: "3"},
-					FilePath:   "app/node_modules/express/package.json",
-				}},
+				Target:   "Node.js",
+				Class:    types.ClassLangPkg,
+				Type:     ftypes.NodePkg,
+				Packages: []ftypes.Package{express, express, other},
 			},
 		},
 	}
@@ -237,13 +253,17 @@ func TestReportUsageIndex(t *testing.T) {
 			names[c.GetBomRef()] = c.GetName()
 		}
 		var indexed []string
+		seen := make(map[string]bool)
 		for i := range index.Len() {
-			name, ok := names[index.Component(i).BOMRef]
-			require.True(t, ok, "bom-ref %q of the index outside the SBOM (simplified %v)", index.Component(i).BOMRef, simplify)
+			ref := index.Component(i).BOMRef
+			name, ok := names[ref]
+			require.True(t, ok, "bom-ref %q of the index outside the SBOM (simplified %v)", ref, simplify)
+			require.False(t, seen[ref], "bom-ref %q twice in the index (simplified %v)", ref, simplify)
+			seen[ref] = true
 			indexed = append(indexed, name)
 		}
 		slices.Sort(indexed)
-		assert.Equal(t, []string{"bash", "coreutils", "express"}, indexed)
+		assert.Equal(t, []string{"bash", "coreutils", "express", "express", "express"}, indexed)
 
 		ran := &usage.Report{KeyKind: usage.KeyHost}
 		for _, p := range []string{"/usr/bin/bash", "/app/node_modules/express/lib/router/index.js"} {
@@ -262,7 +282,7 @@ func TestReportUsageIndex(t *testing.T) {
 			}
 		}
 		slices.Sort(used)
-		assert.Equal(t, []string{"bash", "express"}, used, "simplified %v", simplify)
+		assert.Equal(t, []string{"bash", "express", "express"}, used, "simplified %v", simplify)
 	}
 
 	r, err := newReport("id", report, cyclonedx.NewMarshaler(""), reportOptions{})
@@ -329,5 +349,35 @@ func TestLayersMergeSbin(t *testing.T) {
 		if got := layersMergeSbin(tc.layers); got != tc.want {
 			t.Errorf("%s: layersMergeSbin = %t, want %t", tc.name, got, tc.want)
 		}
+	}
+}
+
+// TestReportSize checks that the size of a report counts the runtime usage that
+// its components can get, in an Agent that collects it.
+func TestReportSize(t *testing.T) {
+	var packages []ftypes.Package
+	ran := &usage.Report{KeyKind: usage.KeyHost}
+	for _, name := range []string{"a", "b"} {
+		file := name + ".jar"
+		packages = append(packages, ftypes.Package{Name: name, Version: "1", FilePath: file, Identifier: ftypes.PkgIdentifier{UID: name}})
+		ran.Keys = append(ran.Keys, usage.Key("/"+file))
+		ran.LastSeen = append(ran.LastSeen, 1800000000)
+		ran.Flags = append(ran.Flags, 0)
+	}
+	scanned := &types.Report{
+		ArtifactType: ftypes.TypeFilesystem,
+		Results: types.Results{
+			{Class: types.ClassLangPkg, Type: ftypes.Jar, Packages: packages},
+			{Class: types.ClassLangPkg, Type: ftypes.Npm, Packages: []ftypes.Package{{Name: "c", Version: "1", Identifier: ftypes.PkgIdentifier{UID: "c"}}}},
+		},
+	}
+	for _, collected := range []bool{false, true} {
+		report, err := newReport("id", scanned, cyclonedx.NewMarshaler(""), reportOptions{simplifyBomRefs: true, usageIndex: collected})
+		require.NoError(t, err)
+		bom := sbomutil.Stamp(report.bom, report.usageIndex, ran, nil)
+		assert.Equal(t, collected, bom != report.bom)
+		// Each component takes under 128 bytes before its usage, which adds the
+		// most here, since the length of the component then takes a second byte.
+		assert.Equal(t, proto.Size(bom), report.size())
 	}
 }
