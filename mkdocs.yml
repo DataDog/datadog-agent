@@ -122,7 +122,6 @@ nav:
       - dev/test/e2e/index.md
       - Running tests: dev/test/e2e/run.md
       - Bazel package limitations: dev/test/e2e/bazel-package-limitations.md
-      - Staging lite: dev/test/e2e/staging-lite.md
       - Writing tests: dev/test/e2e/write.md
       - Test dependencies: dev/test/e2e/dependency.md
       - Custom AMIs: dev/test/e2e/ami.md
@@ -290,10 +289,6 @@ markdown_extensions:
     - links.txt
     - abbrs.txt
 - pymdownx.superfences:
-    custom_fences:
-    - name: mermaid
-      class: mermaid
-      format: !!python/name:pymdownx.superfences.fence_code_format
 - pymdownx.tasklist:
     custom_checkbox: true
 - pymdownx.tilde:

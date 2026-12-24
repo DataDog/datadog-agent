@@ -2,7 +2,7 @@
 
 Staging-lite gives Agent developers and coding agents a reusable environment in which to deploy a candidate build, reproduce a realistic workload, and inspect the result. It shortens the feedback loop between changing code and observing the deployed Agent, while keeping the conditions and evidence explicit enough for another person to repeat the experiment. Pulumi provisions the infrastructure once; staging-lite CLI commands then install or upgrade the Agent and exercise workloads outside Pulumi.
 
-Read the [design](design.md) for the architecture and the [usage](usage.md) for practical workflows. The CLI, workload catalog, profiles, and validation skill are delivered by the dependent PRs in the staging-lite stack. These documents describe that combined workflow; individual checkouts may contain only the framework foundations. Use command help to check the capabilities available.
+Read the [design](design.md) for the architecture and the [usage](usage.md) for practical workflows.
 
 ## The problem
 

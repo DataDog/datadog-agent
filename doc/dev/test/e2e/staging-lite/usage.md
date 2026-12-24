@@ -2,7 +2,7 @@
 
 Use staging-lite to deploy an explicit Agent candidate, exercise a selected workload, and collect fresh evidence from a reusable Kubernetes environment. Read the [intent](intent.md) for its scope and the [design](design.md) for how provisioning, deployment, and observation fit together.
 
-Run commands from the repository root in a checkout containing the CLI ([#61634](https://github.com/DataDog/datadog-agent/pull/61634)) and workload catalog ([#62109](https://github.com/DataDog/datadog-agent/pull/62109)). The OOM examples also require the profile and experiment support from [#62917](https://github.com/DataDog/datadog-agent/pull/62917).
+Run commands from the repository root.
 
 ## Prepare the environment
 
@@ -12,9 +12,7 @@ Complete the [E2E setup](../index.md#one-time-setup) for your GitHub team:
 dda inv e2e.setup --team=<github-team>
 ```
 
-This form is non-interactive and should run on the host. You also need AWS access to agent-sandbox, the configured SSH key available to the SSH agent, and network access to the VM's private address. The setup command prepares the E2E identity and Pulumi configuration. The E2E framework supplies the pinned Pulumi CLI and plugins through its Bazel-managed Pulumi home when provisioning starts; no separate manual Pulumi installation step is needed.
-
-The local environment snapshot is encrypted with the same non-empty Pulumi passphrase as the E2E setup. The CLI checks `PULUMI_CONFIG_PASSPHRASE`, then `PULUMI_CONFIG_PASSPHRASE_FILE`, then the E2E runner profile. Keep that passphrase available when reusing an environment; commands decrypt the snapshot only in memory.
+The local environment snapshot is encrypted with the same non-empty passphrase as the E2E setup. The CLI checks `PULUMI_CONFIG_PASSPHRASE`, then `PULUMI_CONFIG_PASSPHRASE_FILE`, then the E2E runner profile. Keep that passphrase available when reusing an environment; commands decrypt the snapshot only in memory.
 
 Docker is needed on the driving machine when transferring a local image. The current VM and kind nodes use Linux amd64. Build the local image for that architecture with the DDA command below. A binary built natively on an arm64 workstation is unsuitable for an amd64 overlay.
 
@@ -25,8 +23,6 @@ dda experimental -- staging-lite help
 dda experimental -- staging-lite deploy -h
 dda experimental -- staging-lite workload -h
 ```
-
-Before a cloud run, agree on the environment owner, build, workload, duration, backend destination, and whether the environment will be destroyed or kept. Obtain the authorization required by the repository workflow. The examples below describe commands to run after that decision.
 
 ## Deploy and check a candidate
 
@@ -43,7 +39,7 @@ dda experimental -- staging-lite workload up --name "$validation_name" logs-gene
 dda experimental -- staging-lite workload check --name "$validation_name" logs-generator
 ```
 
-Record the actual running image ID and version as well as the requested tag. Inspect pod image IDs through Kubernetes access using the private kubeconfig saved in the environment state; keep any extracted kubeconfig private. Pin the Cluster Agent separately with `--cluster-agent-image` when the change involves it. Use `--chart-version` and `--values` to reproduce a particular Helm configuration.
+Record the actual running image ID and version as well as the requested tag. Inspect pod image IDs through Kubernetes access using the private kubeconfig saved in the environment state; keep any extracted kubeconfig private. The automatic local build covers the node Agent only; it does not rebuild the Cluster Agent. Use `--cluster-agent-image` to select a published Cluster Agent candidate when the change involves it. Automatic local Cluster Agent builds and side-loading remain a follow-up. Use `--chart-version` and `--values` to reproduce a particular Helm configuration.
 
 `workload check` clears fakeintake before waiting for fresh evidence and exits unsuccessfully if the required evidence does not arrive within its timeout. Coordinate checks on a reused environment. `--no-flush` retains previous data, which can include evidence produced by an earlier build.
 
@@ -157,7 +153,7 @@ A useful report includes:
 | Limits | Unexercised platforms, environment differences, and remaining CI checks |
 | Lifecycle | Destroyed, or retained with an owner and teardown command |
 
-The `/validate` skill ([#63630](https://github.com/DataDog/datadog-agent/pull/63630)) can drive this workflow for a coding agent. For example: `/validate this log-collection fix, including manual validation with staging-lite`. It uses <<<repo(".agents/skills/write-test/SKILL.md", "`/write-test`")>>> for automated coverage and records deployed observations separately. Manual validation can be driven entirely by the coding agent; the developer specifies the scope and authorizes the resource use rather than executing every command. Turn a newly discovered regression into a focused automated test at the appropriate level.
+The <<<repo(".agents/skills/validate/SKILL.md", "`/validate` skill")>>> can drive this workflow for a coding agent. For example: `/validate this log-collection fix, including manual validation with staging-lite`. It uses <<<repo(".agents/skills/write-test/SKILL.md", "`/write-test`")>>> for automated coverage and records deployed observations separately. Manual validation can be driven entirely by the coding agent; the developer specifies the scope and authorizes the resource use rather than executing every command. Turn a newly discovered regression into a focused automated test at the appropriate level.
 
 ## How to assess its usefulness
 
