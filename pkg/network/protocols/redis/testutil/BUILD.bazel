@@ -1,0 +1,35 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "testutil",
+    srcs = [
+        "client.go",
+        "server.go",
+        "testutils.go",
+    ],
+    importpath = "github.com/DataDog/datadog-agent/pkg/network/protocols/redis/testutil",
+    visibility = ["//visibility:public"],
+    deps = select({
+        "@rules_go//go/platform:android": [
+            "//pkg/network/protocols/http/testutil",
+            "//pkg/network/protocols/redis",
+            "//pkg/network/types",
+            "//pkg/process/util",
+            "//pkg/util/testutil",
+            "//pkg/util/testutil/docker",
+            "@com_github_redis_go_redis_v9//:go-redis",
+            "@com_github_stretchr_testify//require",
+        ],
+        "@rules_go//go/platform:linux": [
+            "//pkg/network/protocols/http/testutil",
+            "//pkg/network/protocols/redis",
+            "//pkg/network/types",
+            "//pkg/process/util",
+            "//pkg/util/testutil",
+            "//pkg/util/testutil/docker",
+            "@com_github_redis_go_redis_v9//:go-redis",
+            "@com_github_stretchr_testify//require",
+        ],
+        "//conditions:default": [],
+    }),
+)

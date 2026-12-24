@@ -5,9 +5,8 @@
 
 //go:build linux && bpf && test
 
-// Package redis implements USM's Redis monitoring, as well as provide
-// helpers used in tests.
-package redis
+// Package testutil provides a Redis server and client for USM tests.
+package testutil
 
 import (
 	"crypto/tls"

@@ -5,6 +5,7 @@
 
 //go:build linux && bpf
 
+// Package redis implements USM's Redis monitoring.
 package redis
 
 import (
