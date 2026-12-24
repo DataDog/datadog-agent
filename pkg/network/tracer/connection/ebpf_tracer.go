@@ -677,11 +677,14 @@ func (t *ebpfTracer) syncSocketCounters() error {
 	return nil
 }
 
-// drainIterator runs a BPF iterator to the end. The socket-counters iterators write no output, and a read stops
-// after the kernel's cap on objects per read (1M), returning EAGAIN when it wrote nothing; the next read resumes
-// where it stopped.
+// drainIterator runs a BPF iterator to the end, discarding its output: the socket-counters iterators' programs do
+// the work. The sync iterator writes one byte per socket so that a read returns once it fills this buffer or the
+// kernel's seq buffer (8 pages), instead of walking up to the kernel's cap of objects per read (1M) without
+// rescheduling. The init iterator writes nothing: its reads stop at that cap, returning EAGAIN, and the next read
+// resumes where it stopped. A read resumes mid-bucket by skipping the sockets it already visited, so the buffer is as
+// large as the seq buffer, to keep resumes, and the sockets one misses when others close meanwhile, rare.
 func drainIterator(r io.Reader) error {
-	buf := make([]byte, 4096)
+	buf := make([]byte, 32<<10)
 	for {
 		_, err := r.Read(buf)
 		switch {
