@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+# Unless explicitly stated otherwise all files in this repository are licensed
+# under the Apache License Version 2.0.
+# This product includes software developed at Datadog (https://www.datadoghq.com/).
+# Copyright 2026-present Datadog, Inc.
+
+"""Deterministic workload for the kprobe vs fentry tracer parity e2e test.
+
+Everything runs in this one process (servers in threads), so every connection,
+client and server side, carries this process's PID, which is how the test picks
+the workload out of the rest of the host's traffic. All servers listen on
+ephemeral ports, so the workload can't collide with anything already listening.
+
+Every connection is closed before the script exits. The script prints one JSON
+object on stdout: the PID and what was done, including the bytes each plain TCP
+client sent and received, which the test uses as ground truth.
+"""
+
+import json
+import os
+import socket
+import ssl
+import struct
+import subprocess
+import tempfile
+import threading
+import time
+
+LOOPBACK = {socket.AF_INET: "127.0.0.1", socket.AF_INET6: "::1"}
+FAMILY_NAME = {socket.AF_INET: "v4", socket.AF_INET6: "v6"}
+
+summary = {
+    "pid": os.getpid(),
+    "tcp": [],  # plain TCP client sides: family, lport, rport, sent, recv
+    "tcp_refused": 0,
+    "tcp_reset": 0,
+    "udp": [],  # UDP exchanges: name, datagrams, bytes each way
+    "dns": {"queries": 0, "responses": 0},
+    "tls": {"connections": 0, "error": ""},
+}
+
+
+def recv_exactly(sock, n):
+    buf = bytearray()
+    while len(buf) < n:
+        chunk = sock.recv(min(65536, n - len(buf)))
+        if not chunk:
+            break
+        buf += chunk
+    return bytes(buf)
+
+
+def listen_tcp(family):
+    srv = socket.socket(family, socket.SOCK_STREAM)
+    srv.bind((LOOPBACK[family], 0))
+    srv.listen(16)
+    return srv
+
+
+def serve_tcp(srv, handler, count):
+    def run():
+        for _ in range(count):
+            conn, _ = srv.accept()
+            with conn:
+                handler(conn)
+        srv.close()
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    return t
+
+
+def tcp_exchanges(family, count):
+    """count client connections; connection i sends 4 KiB * (i+1) and gets 1 KiB * (i+1) back"""
+
+    def handler(conn):
+        hdr = recv_exactly(conn, 8)
+        want, reply = struct.unpack("!II", hdr)
+        recv_exactly(conn, want)
+        conn.sendall(b"r" * reply)
+
+    srv = listen_tcp(family)
+    port = srv.getsockname()[1]
+    t = serve_tcp(srv, handler, count)
+    for i in range(count):
+        send, reply = 4096 * (i + 1), 1024 * (i + 1)
+        with socket.socket(family, socket.SOCK_STREAM) as c:
+            c.connect((LOOPBACK[family], port))
+            c.sendall(struct.pack("!II", send, reply) + b"s" * send)
+            got = recv_exactly(c, reply)
+            summary["tcp"].append(
+                {
+                    "family": FAMILY_NAME[family],
+                    "lport": c.getsockname()[1],
+                    "rport": port,
+                    "sent": 8 + send,
+                    "recv": len(got),
+                }
+            )
+    t.join(10)
+
+
+def free_port(family, kind):
+    """a port nothing listens on: bind one, then release it"""
+    with socket.socket(family, kind) as s:
+        s.bind((LOOPBACK[family], 0))
+        return s.getsockname()[1]
+
+
+def tcp_refused(family, count):
+    for _ in range(count):
+        port = free_port(family, socket.SOCK_STREAM)
+        with socket.socket(family, socket.SOCK_STREAM) as c:
+            try:
+                c.connect((LOOPBACK[family], port))
+            except ConnectionRefusedError:
+                summary["tcp_refused"] += 1
+
+
+def tcp_reset(count):
+    """the server resets each connection (SO_LINGER 0); the client keeps writing until it sees the error"""
+
+    def handler(conn):
+        recv_exactly(conn, 1024)
+        conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+
+    srv = listen_tcp(socket.AF_INET)
+    port = srv.getsockname()[1]
+    t = serve_tcp(srv, handler, count)
+    for _ in range(count):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as c:
+            c.connect(("127.0.0.1", port))
+            try:
+                c.sendall(b"x" * 1024)
+                for _ in range(100):
+                    time.sleep(0.01)
+                    c.send(b"y" * 1024)
+            except (BrokenPipeError, ConnectionResetError):
+                summary["tcp_reset"] += 1
+    t.join(10)
+
+
+def udp_exchange(name, server_family, server_addr, client_family, target, datagrams, v6only=None):
+    """a server that echoes each datagram back, and a client that sends datagrams of different sizes"""
+    srv = socket.socket(server_family, socket.SOCK_DGRAM)
+    if v6only is not None:
+        srv.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1 if v6only else 0)
+    srv.bind((server_addr, 0))
+    port = srv.getsockname()[1]
+    srv.settimeout(5)
+
+    def run():
+        for _ in range(datagrams):
+            data, peer = srv.recvfrom(65536)
+            srv.sendto(data, peer)
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    sent = recv = 0
+    with socket.socket(client_family, socket.SOCK_DGRAM) as c:
+        c.settimeout(5)
+        for i in range(datagrams):
+            payload = b"u" * (100 * (i + 1))
+            c.sendto(payload, (target, port))
+            data, _ = c.recvfrom(65536)
+            sent += len(payload)
+            recv += len(data)
+    t.join(10)
+    srv.close()
+    summary["udp"].append({"name": name, "datagrams": datagrams, "sent": sent, "recv": recv})
+
+
+def dns_query(name, qid):
+    labels = b"".join(bytes([len(p)]) + p.encode() for p in name.split("."))
+    # header: id, flags (recursion desired), 1 question; question: name, type A, class IN
+    return struct.pack("!HHHHHH", qid, 0x0100, 1, 0, 0, 0) + labels + b"\x00" + struct.pack("!HH", 1, 1)
+
+
+def dns_queries():
+    """queries to the local stub resolver: one name it answers, one it can't"""
+    names = ["localhost", "fentry-parity.invalid"]
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as c:
+        c.settimeout(3)
+        for i, name in enumerate(names * 2):
+            c.sendto(dns_query(name, 0x5000 + i), ("127.0.0.53", 53))
+            summary["dns"]["queries"] += 1
+            try:
+                c.recvfrom(4096)
+                summary["dns"]["responses"] += 1
+            except OSError:
+                pass
+
+
+def tls_exchanges(count):
+    tmp = tempfile.mkdtemp()
+    cert, key = os.path.join(tmp, "cert.pem"), os.path.join(tmp, "key.pem")
+    try:
+        subprocess.run(
+            ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=fentry-parity",
+             "-days", "1", "-keyout", key, "-out", cert],
+            check=True, capture_output=True,
+        )
+    except (OSError, subprocess.CalledProcessError) as e:
+        summary["tls"]["error"] = "openssl: %s" % e
+        return
+
+    server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_ctx.load_cert_chain(cert, key)
+    client_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    client_ctx.check_hostname = False
+    client_ctx.verify_mode = ssl.CERT_NONE
+
+    def handler(conn):
+        with server_ctx.wrap_socket(conn, server_side=True) as s:
+            recv_exactly(s, 2048)
+            s.sendall(b"t" * 4096)
+
+    srv = listen_tcp(socket.AF_INET)
+    port = srv.getsockname()[1]
+    t = serve_tcp(srv, handler, count)
+    for _ in range(count):
+        with socket.create_connection(("127.0.0.1", port)) as raw:
+            with client_ctx.wrap_socket(raw, server_hostname="fentry-parity") as s:
+                s.sendall(b"c" * 2048)
+                recv_exactly(s, 4096)
+                summary["tls"]["connections"] += 1
+    t.join(10)
+
+
+def main():
+    tcp_exchanges(socket.AF_INET, 8)
+    tcp_exchanges(socket.AF_INET6, 4)
+    tcp_refused(socket.AF_INET, 3)
+    tcp_refused(socket.AF_INET6, 2)
+    tcp_reset(3)
+    udp_exchange("udp4", socket.AF_INET, "127.0.0.1", socket.AF_INET, "127.0.0.1", 5)
+    udp_exchange("udp6", socket.AF_INET6, "::1", socket.AF_INET6, "::1", 5)
+    # IPv4 client to a dual-stack IPv6 server, which replies to the v4-mapped peer
+    udp_exchange("udp-dual-stack", socket.AF_INET6, "::", socket.AF_INET, "127.0.0.1", 5, v6only=False)
+    dns_queries()
+    tls_exchanges(3)
+    print(json.dumps(summary))
+
+
+if __name__ == "__main__":
+    main()
