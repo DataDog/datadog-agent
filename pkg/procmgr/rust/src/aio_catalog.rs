@@ -41,6 +41,7 @@ const ENTRYPOINT_PROCMGR_ALL_IN_ONE: &str =
 const ENTRYPOINT_S6_ALL_IN_ONE: &str =
     include_str!("../../../../Dockerfiles/agent/entrypoint.d/s6-all-in-one");
 const AGENT_DOCKERFILE: &str = include_str!("../../../../Dockerfiles/agent/Dockerfile");
+const AGENT_DDOT_DOCKERFILE: &str = include_str!("../../../../Dockerfiles/agent-ddot/Dockerfile");
 const ENTRYPOINT_LAUNCHER: &str = include_str!("../../../../Dockerfiles/agent/entrypoint.sh");
 
 const TOP_LEVEL_YAMLS: &[&str] = &[
@@ -893,9 +894,20 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
         script.contains("restart: always") && script.contains("restart_sec: 1"),
         "a custom service restarts one second after it exits, so a failing run cannot spin"
     );
-    assert!(script.contains(
-        r#"DD_PM_SOCKET_PATH="${DD_PM_SOCKET_PATH:-/opt/datadog-agent/run/dd-procmgrd.sock}""#
-    ));
+    let socket_block = [
+        r#"if [[ -z "${DD_PM_SOCKET_PATH:-}" ]]; then"#,
+        "DD_PM_SOCKET_PATH=$(select_default_socket_path)",
+        "fi",
+        "export DD_PM_SOCKET_PATH",
+    ];
+    let socket_at = pos(socket_block[0]);
+    assert_eq!(
+        &code_lines[socket_at..socket_at + socket_block.len()],
+        &socket_block[..],
+        "DD_PM_SOCKET_PATH must default via select_default_socket_path only when unset"
+    );
+    assert!(script.contains(r#"local primary_dir="${1:-/var/run/datadog-procmgrd}""#));
+    assert!(script.contains(r#"local fallback_dir="${2:-/opt/datadog-agent/run}""#));
     let cleanup_block = [
         "unset DD_PM_CLEANUP_DIR",
         "unset DD_PM_CLEANUP_TOKEN",
@@ -1591,9 +1603,9 @@ fn procmgr_all_in_one_entrypoint_is_installed_executable() {
     assert!(
         AGENT_DOCKERFILE.lines().any(|line| {
             line.trim()
-                == r#"VOLUME ["/var/run/s6", "/var/run/datadog-procmgr-staging", "/opt/datadog-agent/run", "/var/log/datadog"]"#
+                == r#"VOLUME ["/var/run/s6", "/var/run/datadog-procmgr-staging", "/var/run/datadog-procmgrd", "/opt/datadog-agent/run", "/var/log/datadog"]"#
         }),
-        "Docker --read-only only writes VOLUME paths, and the all-in-one socket lives in /opt/datadog-agent/run"
+        "Docker --read-only only writes VOLUME paths, and the all-in-one socket lives in /var/run/datadog-procmgrd"
     );
     assert!(
         AGENT_DOCKERFILE
@@ -1635,6 +1647,180 @@ fn create_private_staging_parent(path: &Path) {
 
     fs::create_dir(path).expect("create staging parent");
     fs::set_permissions(path, fs::Permissions::from_mode(0o700)).expect("chmod staging parent");
+}
+
+#[test]
+fn agent_ddot_dockerfile_preserves_procmgrd_socket_dir() {
+    let lines: Vec<&str> = AGENT_DDOT_DOCKERFILE.lines().map(str::trim).collect();
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("mkdir -p") && l.contains("/var/run/datadog-procmgrd")),
+        "agent-ddot deletes /var/run and must recreate /var/run/datadog-procmgrd"
+    );
+    assert!(
+        lines.iter().any(
+            |l| l.contains("chown -R dd-agent:root") && l.contains("/var/run/datadog-procmgrd")
+        ),
+        "agent-ddot must chown /var/run/datadog-procmgrd to dd-agent:root for non-root runs"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("chmod g+r,g+w,g+X -R") && l.contains("/var/run/datadog-procmgrd")),
+        "agent-ddot must keep /var/run/datadog-procmgrd group-writable for OpenShift random UIDs"
+    );
+}
+
+#[cfg(unix)]
+fn run_select_default_socket_path(
+    prelude: &str,
+    primary: &Path,
+    fallback: &Path,
+) -> (i32, String, String) {
+    let script = ENTRYPOINT_PROCMGR_ALL_IN_ONE;
+    let start = script
+        .find("select_default_socket_path() {\n")
+        .expect("the entrypoint defines select_default_socket_path");
+    let end = start + script[start..].find("\n}\n").expect("function end") + 3;
+    let output = std::process::Command::new("bash")
+        .env_remove("BASH_ENV")
+        .env_remove("ENV")
+        .arg("-c")
+        .arg(format!(
+            "set -euo pipefail\n{prelude}\n{}\nselect_default_socket_path \"$1\" \"$2\"",
+            &script[start..end]
+        ))
+        .arg("bash")
+        .arg(primary)
+        .arg(fallback)
+        .output()
+        .expect("bash runs");
+    (
+        output.status.code().expect("bash exits normally"),
+        String::from_utf8_lossy(&output.stdout).trim().to_string(),
+        String::from_utf8_lossy(&output.stderr).trim().to_string(),
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn procmgr_all_in_one_select_default_socket_path_uses_primary_when_writable() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let existing = dir.path().join("existing");
+    let fallback = dir.path().join("fallback");
+    fs::create_dir(&existing).unwrap();
+    fs::create_dir(&fallback).unwrap();
+
+    let (code, stdout, stderr) = run_select_default_socket_path("", &existing, &fallback);
+    assert_eq!(code, 0);
+    assert_eq!(
+        stdout,
+        existing.join("dd-procmgrd.sock").display().to_string()
+    );
+    assert_eq!(
+        stderr, "",
+        "writable primary must not log a fallback warning"
+    );
+    let leftover: Vec<_> = fs::read_dir(&existing).unwrap().collect();
+    assert!(leftover.is_empty(), "write probe file must be removed");
+}
+
+#[cfg(unix)]
+#[test]
+fn procmgr_all_in_one_select_default_socket_path_falls_back_when_unwritable_or_missing() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let missing = dir.path().join("missing");
+    let blocked_primary = dir.path().join("blocked");
+    let existing_stubbed = dir.path().join("existing-stubbed");
+    let fallback = dir.path().join("fallback");
+    fs::write(&blocked_primary, b"").unwrap();
+    fs::create_dir(&existing_stubbed).unwrap();
+    fs::create_dir(&fallback).unwrap();
+
+    let expected_fallback = fallback.join("dd-procmgrd.sock").display().to_string();
+
+    // Missing directory, non-directory, and an existing directory whose mktemp write probe fails
+    // (stubbed so this branch is exercised even when tests run as root in CI).
+    for (prelude, primary, expected_warning) in [
+        (
+            "",
+            &missing,
+            "does not exist or is not a directory; falling back to",
+        ),
+        (
+            "",
+            &blocked_primary,
+            "does not exist or is not a directory; falling back to",
+        ),
+        (
+            "mktemp() { return 1; }",
+            &existing_stubbed,
+            "is not writable; falling back to",
+        ),
+    ] {
+        let (code, stdout, stderr) = run_select_default_socket_path(prelude, primary, &fallback);
+        assert_eq!(code, 0);
+        assert_eq!(stdout, expected_fallback);
+        assert!(
+            stderr.contains(expected_warning),
+            "fallback must log expected warning ({expected_warning:?}) to stderr, got: {stderr:?}"
+        );
+    }
+
+    // When non-root, also verify real mktemp fails cleanly against an existing 0555 directory.
+    if !nix::unistd::Uid::effective().is_root() {
+        struct RestoreMode(PathBuf);
+        impl Drop for RestoreMode {
+            fn drop(&mut self) {
+                let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+            }
+        }
+        let readonly_dir = dir.path().join("readonly");
+        fs::create_dir(&readonly_dir).unwrap();
+        fs::set_permissions(&readonly_dir, fs::Permissions::from_mode(0o555)).unwrap();
+        let _restore = RestoreMode(readonly_dir.clone());
+
+        let (code, stdout, stderr) = run_select_default_socket_path("", &readonly_dir, &fallback);
+        assert_eq!(code, 0);
+        assert_eq!(stdout, expected_fallback);
+        assert!(
+            stderr.contains("is not writable; falling back to"),
+            "real mktemp failure on 0555 dir must log a warning to stderr, got: {stderr:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn procmgr_all_in_one_preserves_explicit_dd_pm_socket_path() {
+    let script = ENTRYPOINT_PROCMGR_ALL_IN_ONE;
+    let start = script
+        .find("if [[ -z \"${DD_PM_SOCKET_PATH:-}\" ]]; then\n")
+        .expect("the entrypoint guards DD_PM_SOCKET_PATH");
+    let end = start
+        + script[start..]
+            .find("export DD_PM_SOCKET_PATH\n")
+            .expect("export DD_PM_SOCKET_PATH")
+        + "export DD_PM_SOCKET_PATH\n".len();
+    let output = std::process::Command::new("bash")
+        .env_remove("BASH_ENV")
+        .env_remove("ENV")
+        .env("DD_PM_SOCKET_PATH", "/custom/shared/dd-procmgrd.sock")
+        .arg("-c")
+        .arg(format!(
+            "set -euo pipefail\nselect_default_socket_path() {{ exit 99; }}\n{}\nprintf '%s\\n' \"$DD_PM_SOCKET_PATH\"",
+            &script[start..end]
+        ))
+        .output()
+        .expect("bash runs");
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "/custom/shared/dd-procmgrd.sock"
+    );
 }
 
 #[cfg(target_os = "linux")]
@@ -1976,6 +2162,7 @@ fn procmgr_all_in_one_skips_custom_services_with_owner_only_entries() {
         .arg(&entrypoint)
         .env_remove("BASH_ENV")
         .env_remove("ENV")
+        .env("DD_PM_SOCKET_PATH", root.path().join("dd-procmgrd.sock"))
         .env("TMPDIR", &staging_parent)
         .output()
         .expect("run entrypoint");
@@ -2183,6 +2370,7 @@ fn procmgr_all_in_one_stages_custom_services_and_loads_catalog() {
             .arg(&entrypoint)
             .env_remove("BASH_ENV")
             .env_remove("ENV")
+            .env("DD_PM_SOCKET_PATH", root.path().join("dd-procmgrd.sock"))
             .env("TMPDIR", &staging_parent)
             .output()
             .expect("run entrypoint")
@@ -2390,6 +2578,7 @@ fn procmgr_all_in_one_stages_nested_other_only_dir_as_non_root() {
         .arg(&entrypoint)
         .env_remove("BASH_ENV")
         .env_remove("ENV")
+        .env("DD_PM_SOCKET_PATH", root.path().join("dd-procmgrd.sock"))
         .env("TMPDIR", &staging_parent);
     if drop_to_nobody {
         cmd.uid(65534).gid(65534);
