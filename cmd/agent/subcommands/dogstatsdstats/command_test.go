@@ -6,10 +6,12 @@
 package dogstatsdstats
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -24,8 +26,12 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 )
 
-// statsPayload mimics the body served by the Agent's /agent/dogstatsd-stats endpoint.
-const statsPayload = `{"8317062958452473350":{"name":"custom.metric","count":3,"last_seen":"2026-12-15T10:00:00Z","tags":"env:test"}}`
+const (
+	banner = "Getting the dogstatsd stats from the agent.\n\n"
+
+	// statsPayload mimics the body served by the Agent's /agent/dogstatsd-stats endpoint.
+	statsPayload = `{"8317062958452473350":{"name":"custom.metric","count":3,"last_seen":"2026-12-15T10:00:00Z","tags":"env:test"}}`
+)
 
 func TestCommand(t *testing.T) {
 	fxutil.TestOneShotSubcommand(t,
@@ -86,16 +92,15 @@ func captureStdout(t *testing.T, f func()) string {
 	return string(<-done)
 }
 
-// runDogstatsdStats calls the command against a mock Agent IPC server that
+// runDogstatsdStatsErr calls the command against a mock Agent IPC server that
 // serves statsPayload, and returns the command's stdout and error.
-func runDogstatsdStats(t *testing.T, params *cliParams) (string, error) {
+func runDogstatsdStatsErr(t *testing.T, params *cliParams) (string, error) {
 	t.Helper()
 
-	// These tests cover the core Agent serving DogStatsD. ADP is on by default
-	// on supported hosts, and the command refuses to run when ADP owns
-	// DogStatsD, so turn it off explicitly.
-	t.Setenv("DD_ADP_ENABLED", "")
 	cfg := config.NewMock(t)
+	// The command only runs when the core Agent serves DogStatsD. Host installs
+	// default to the Agent Data Plane, so turn it off explicitly.
+	t.Setenv("DD_ADP_ENABLED", "")
 	cfg.SetInTest("data_plane.enabled", false)
 	ipcComp := ipcmock.New(t)
 	ipcComp.NewMockServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -115,10 +120,80 @@ func runDogstatsdStats(t *testing.T, params *cliParams) (string, error) {
 	return stdout, err
 }
 
+// runDogstatsdStats is runDogstatsdStatsErr for calls that must succeed.
+func runDogstatsdStats(t *testing.T, params *cliParams) string {
+	t.Helper()
+
+	stdout, err := runDogstatsdStatsErr(t, params)
+	require.NoError(t, err)
+	return stdout
+}
+
+func TestJSONOutputIsValidJSON(t *testing.T) {
+	tests := []struct {
+		name   string
+		params cliParams
+		// indented reports whether the output must be pretty-printed.
+		indented bool
+	}{
+		{name: "json", params: cliParams{jsonStatus: true}},
+		{name: "pretty-json", params: cliParams{prettyPrintJSON: true}, indented: true},
+		{name: "json and pretty-json", params: cliParams{jsonStatus: true, prettyPrintJSON: true}, indented: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stdout := runDogstatsdStats(t, &tt.params)
+
+			assert.NotContains(t, stdout, "Getting the dogstatsd stats")
+			require.Truef(t, json.Valid([]byte(stdout)), "stdout is not valid JSON:\n%s", stdout)
+			assert.JSONEq(t, statsPayload, stdout)
+			if tt.indented {
+				assert.Contains(t, stdout, "{\n  \"8317062958452473350\": {\n    \"name\": \"custom.metric\"")
+			} else {
+				assert.Equal(t, statsPayload+"\n", stdout)
+			}
+		})
+	}
+}
+
+func TestTextOutputKeepsBanner(t *testing.T) {
+	stdout := runDogstatsdStats(t, &cliParams{})
+
+	require.True(t, strings.HasPrefix(stdout, banner), "stdout does not start with the banner:\n%s", stdout)
+	assert.Contains(t, stdout, "custom.metric")
+	assert.Contains(t, stdout, "env:test")
+}
+
+func TestJSONOutputToFile(t *testing.T) {
+	tests := []struct {
+		name   string
+		params cliParams
+	}{
+		{name: "json", params: cliParams{jsonStatus: true}},
+		{name: "pretty-json", params: cliParams{prettyPrintJSON: true}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "dogstatsd-stats.json")
+			tt.params.dsdStatsFilePath = path
+
+			stdout := runDogstatsdStats(t, &tt.params)
+
+			assert.Equal(t, "Dogstatsd stats written in: "+path+"\n", stdout)
+			content, err := os.ReadFile(path)
+			require.NoError(t, err)
+			require.Truef(t, json.Valid(content), "file is not valid JSON:\n%s", content)
+			assert.JSONEq(t, statsPayload, string(content))
+		})
+	}
+}
+
 func TestWriteFileFailureReturnsError(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "missing-dir", "dogstatsd-stats.txt")
 
-	stdout, err := runDogstatsdStats(t, &cliParams{dsdStatsFilePath: path})
+	stdout, err := runDogstatsdStatsErr(t, &cliParams{dsdStatsFilePath: path})
 
 	require.Error(t, err, "a failed write must make the command exit nonzero")
 	assert.ErrorIs(t, err, os.ErrNotExist)
@@ -146,7 +221,7 @@ func TestWriteFileSuccess(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "dogstatsd-stats.txt")
 			tt.params.dsdStatsFilePath = path
 
-			stdout, err := runDogstatsdStats(t, &tt.params)
+			stdout, err := runDogstatsdStatsErr(t, &tt.params)
 
 			require.NoError(t, err)
 			assert.Contains(t, stdout, "Dogstatsd stats written in: "+path+"\n")
@@ -176,7 +251,7 @@ func TestWriteFileOverwriteConfirmation(t *testing.T) {
 			require.NoError(t, os.WriteFile(path, []byte(previous), 0644))
 			withStdin(t, tt.answer)
 
-			stdout, err := runDogstatsdStats(t, &cliParams{jsonStatus: true, dsdStatsFilePath: path})
+			stdout, err := runDogstatsdStatsErr(t, &cliParams{jsonStatus: true, dsdStatsFilePath: path})
 
 			require.NoError(t, err)
 			assert.Contains(t, stdout, "'"+path+"' already exists, do you want to overwrite it? [y/N]")

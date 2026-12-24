@@ -77,7 +77,11 @@ func requestDogstatsdStats(_ log.Component, config config.Component, cliParams *
 		return err
 	}
 
-	fmt.Printf("Getting the dogstatsd stats from the agent.\n\n")
+	// Only print the progress banner in text mode: JSON modes must keep stdout
+	// parseable, like 'agent status --json'.
+	if !cliParams.prettyPrintJSON && !cliParams.jsonStatus {
+		fmt.Printf("Getting the dogstatsd stats from the agent.\n\n")
+	}
 	var e error
 	var s string
 	ipcAddress, err := pkgconfighelper.GetIPCAddress(pkgconfigsetup.Datadog())
