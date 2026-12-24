@@ -169,7 +169,7 @@ func (d *dispatcher) rebalanceUsingUtilization(force bool) []types.RebalanceResp
 	}()
 
 	currentConfigsDistribution := d.currentDistribution()
-	d.updateConfigCosts(currentConfigsDistribution)
+	d.updateConfigCosts()
 
 	// Partition configs into cohorts by runner group (the group claiming the
 	// check, "" for general workers), and rebalance each cohort within its
@@ -279,21 +279,7 @@ func (d *dispatcher) currentDistribution() configsDistribution {
 			}
 			conf := d.store.digestToConfig[digest]
 
-			minCollectionInterval := defaults.DefaultCheckInterval
-			if len(conf.Instances) > 0 {
-				commonOptions := integration.CommonInstanceConfig{}
-				err := yaml.Unmarshal(conf.Instances[0], &commonOptions)
-				if err != nil {
-					log.Errorf("error getting min collection interval for check ID %s: %v", checkID, err)
-				} else if commonOptions.MinCollectionInterval != 0 {
-					minCollectionInterval = time.Duration(commonOptions.MinCollectionInterval) * time.Second
-				}
-			}
-
-			workersNeeded := (float64)(stats.AverageExecutionTime) / (float64)(minCollectionInterval.Milliseconds())
-			if workersNeeded > 1 {
-				workersNeeded = 1
-			}
+			workersNeeded := checkWorkersNeeded(checkID, conf, stats)
 
 			// Pin if the check is explicitly excluded from rebalancing or if
 			// this instance has no usable execution-time signal (AverageExecutionTime == 0).
@@ -308,30 +294,30 @@ func (d *dispatcher) currentDistribution() configsDistribution {
 	return distribution
 }
 
+// checkWorkersNeeded returns the share of a worker that a check instance uses.
+func checkWorkersNeeded(checkID string, conf integration.Config, stats types.CLCRunnerStats) float64 {
+	minCollectionInterval := defaults.DefaultCheckInterval
+	if len(conf.Instances) > 0 {
+		commonOptions := integration.CommonInstanceConfig{}
+		err := yaml.Unmarshal(conf.Instances[0], &commonOptions)
+		if err != nil {
+			log.Errorf("error getting min collection interval for check ID %s: %v", checkID, err)
+		} else if commonOptions.MinCollectionInterval != 0 {
+			minCollectionInterval = time.Duration(commonOptions.MinCollectionInterval) * time.Second
+		}
+	}
+
+	workersNeeded := (float64)(stats.AverageExecutionTime) / (float64)(minCollectionInterval.Milliseconds())
+	return min(workersNeeded, 1)
+}
+
 // updateConfigCosts saves the measured cost of each config, used to place new
 // configs until the next rebalance.
-func (d *dispatcher) updateConfigCosts(distribution configsDistribution) {
+func (d *dispatcher) updateConfigCosts() {
+	configCost, medianCost := d.measureConfigCosts()
+
 	d.store.Lock()
 	defer d.store.Unlock()
-
-	configCost := make(map[string]float64, len(distribution.configs))
-	groupCosts := make(map[string][]float64)
-	for digest, config := range distribution.configs {
-		if config.WorkersNeeded == 0 { // no execution time yet
-			continue
-		}
-		configCost[digest] = config.WorkersNeeded
-		group := d.checkGroup[config.CheckName]
-		instances := max(len(d.store.digestToConfig[digest].Instances), 1)
-		groupCosts[group] = append(groupCosts[group], config.WorkersNeeded/float64(instances))
-	}
-
-	medianCost := make(map[string]float64, len(groupCosts))
-	for group, costs := range groupCosts {
-		slices.Sort(costs)
-		medianCost[group] = (costs[(len(costs)-1)/2] + costs[len(costs)/2]) / 2
-	}
-
 	d.store.configCost = configCost
 	d.store.medianCost = medianCost
 	for _, node := range d.store.nodes {
@@ -340,6 +326,47 @@ func (d *dispatcher) updateConfigCosts(distribution configsDistribution) {
 			node.workersUsed += d.configCost(digest, config)
 		}
 	}
+}
+
+// measureConfigCosts returns the cost of each config with runner stats, and the
+// median cost per instance of each runner group. Instances that haven't run yet
+// count as the median.
+func (d *dispatcher) measureConfigCosts() (configCost, medianCost map[string]float64) {
+	d.store.RLock()
+	defer d.store.RUnlock()
+
+	configCost = make(map[string]float64)
+	measuredInstances := make(map[string]int)
+	groupCosts := make(map[string][]float64)
+	for nodeName, node := range d.store.nodes {
+		node.RLock()
+		for checkID, stats := range node.clcRunnerStats {
+			digest, found := d.store.idToDigest[checkid.ID(checkID)]
+			// A runner can still report a config that was just moved away.
+			if !found || d.store.digestToNode[digest] != nodeName || stats.AverageExecutionTime == 0 {
+				continue
+			}
+			config := d.store.digestToConfig[digest]
+			cost := checkWorkersNeeded(checkID, config, stats)
+			configCost[digest] += cost
+			measuredInstances[digest]++
+			group := d.checkGroup[config.Name]
+			groupCosts[group] = append(groupCosts[group], cost)
+		}
+		node.RUnlock()
+	}
+
+	medianCost = make(map[string]float64, len(groupCosts))
+	for group, costs := range groupCosts {
+		slices.Sort(costs)
+		medianCost[group] = (costs[(len(costs)-1)/2] + costs[len(costs)/2]) / 2
+	}
+	for digest, measured := range measuredInstances {
+		config := d.store.digestToConfig[digest]
+		missing := max(len(config.Instances)-measured, 0)
+		configCost[digest] += float64(missing) * medianCost[d.checkGroup[config.Name]]
+	}
+	return configCost, medianCost
 }
 
 // configCost returns the workers a config needs: measured by the last

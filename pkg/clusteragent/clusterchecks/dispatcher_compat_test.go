@@ -359,6 +359,26 @@ func TestAdvancedDispatchingUsesMeasuredUtilization(t *testing.T) {
 		assert.InDelta(t, 0.1, used("runner-2"), 1e-9)
 	})
 
+	t.Run("partial and stale stats", func(t *testing.T) {
+		d := newMeasuredDispatcher(t, "", map[string]string{"runner-1": "", "runner-2": ""}, nil, nil)
+		config := createTestMultiInstanceConfig("postgres", 4)
+		d.addConfig(config, "runner-1")
+		id := string(checkid.BuildID(config.Name, config.FastDigest(), config.Instances[0], config.InitConfig))
+		// runner-2 still reports an instance that now runs on runner-1.
+		stats := types.CLCRunnersStats{id: {AverageExecutionTime: 1500}}
+		d.clcRunnersClient = &rebalanceTestClcRunnerClient{testStats: map[string]types.CLCRunnersStats{
+			"ip-runner-1": stats, "ip-runner-2": maps.Clone(stats),
+		}}
+		d.updateRunnersStats()
+		d.updateConfigCosts()
+
+		d.store.RLock()
+		defer d.store.RUnlock()
+		assert.InDelta(t, 0.1, d.store.medianCost[""], 1e-9)
+		assert.InDelta(t, 0.4, d.store.nodes["runner-1"].workersUsed, 1e-9)
+		assert.Zero(t, d.store.nodes["runner-2"].workersUsed)
+	})
+
 	t.Run("runner groups are measured separately", func(t *testing.T) {
 		d := newMeasuredDispatcher(t, kubeGroups,
 			map[string]string{"kube-1": "kube", "kube-2": "kube", "runner-1": "", "runner-2": ""},
