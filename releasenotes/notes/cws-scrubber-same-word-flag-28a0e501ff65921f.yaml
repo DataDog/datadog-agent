@@ -1,0 +1,10 @@
+---
+security:
+  - |
+    Workload Protection now hides the value of a sensitive flag that the
+    argument before it takes as its value when both match the same
+    sensitive word, as ``KEY`` in ``mysql --password --db_password KEY``,
+    and the value of a word that matches the same sensitive word as the
+    flag before it when that flag is itself the value of another sensitive
+    word, as ``abc`` in ``mysql --password --token tokenfile abc``. It
+    showed those values.

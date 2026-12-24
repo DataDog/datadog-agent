@@ -146,7 +146,7 @@ external entity ChangeEvent {
 -- state at the transition time; the correlation object is immutable from
 -- the reporter's perspective. EpisodeStarted additionally carries a bounded
 -- snapshot of storage-backed metric contributors. The snapshot contains
--- compact handles and shares; reporters resolve the handles at render time.
+-- compact refs and shares; reporters resolve the refs at render time.
 external entity CorrelatorEvent {
     kind: CorrelatorEventKind
     correlator_name: String
@@ -156,7 +156,7 @@ external entity CorrelatorEvent {
 }
 
 external entity ScorerContributor {
-    handle: QueryHandle
+    ref: SeriesRef
     weight: Float
     share: Float
 }
@@ -521,7 +521,7 @@ rule PublishCorrelatorEvents {
 
 -- render_scorer_contributors(items: List<ScorerContributor>) -> String
 --
--- Resolves only the captured handles that still exist in storage and renders
+-- Resolves only the captured refs that still exist in storage and renders
 -- their display names (including tags) in captured rank order as a numbered
 -- list with each item's percentage share. Shares are normalized over the
 -- displayed top items. EpisodeStarted uses this as its entire message; scores,

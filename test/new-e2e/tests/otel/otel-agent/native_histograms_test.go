@@ -70,8 +70,8 @@ agents:
   containers:
     otelAgent:
       env:
-        - name: DD_SERIALIZER_EXPERIMENTAL_USE_V3_API_SKETCHES_ENDPOINTS
-          value: '$(DD_DD_URL)'
+        - name: DD_USE_V3_API_DISTRIBUTIONS_ENDPOINTS
+          value: '{"$(DD_DD_URL)": "true"}'
 `
 	t.Parallel()
 	e2e.Run(t, &nativeHistogramsTestSuite{},

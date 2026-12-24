@@ -11,6 +11,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/comp/logs-library/metrics"
 	"github.com/DataDog/datadog-agent/comp/logs-library/utils/ipfilter"
+	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	"github.com/DataDog/datadog-agent/pkg/logs/internal/decoder"
 	"github.com/DataDog/datadog-agent/pkg/logs/message"
@@ -44,6 +45,7 @@ type DatagramTailer struct {
 	onError         func() // called when tail() exits due to a transient read error; used by listeners to reset the connection
 	ipFilter        *ipfilter.Filter
 	denialInfo      *ipfilter.DenialInfo
+	tagSnapshots    *message.TagSnapshotter
 }
 
 // NewDatagramTailer returns a new DatagramTailer.
@@ -64,6 +66,7 @@ func NewDatagramTailer(source *sources.LogSource, conn net.PacketConn, outputCha
 		frameSize:       frameSize,
 		decoder:         decoder.NewDatagramDecoder(replSource, tailerInfo),
 		capacityMonitor: capacityMonitor,
+		tagSnapshots:    message.NewTagSnapshotter(config.QuotaEnforcementEnabled(pkgconfigsetup.Datadog())),
 		stop:            make(chan struct{}, 1),
 		done:            make(chan struct{}, 1),
 	}
@@ -112,7 +115,7 @@ func (t *DatagramTailer) forwardMessages() {
 	for output := range t.decoder.OutputChan() {
 		if output.HasContent() {
 			origin := message.NewOrigin(t.source)
-			origin.SetTags(output.ParsingExtra.Tags)
+			origin.SetTagsWithSnapshot(output.ParsingExtra.Tags, t.tagSnapshots.Get(t.source, nil, nil), output.ParsingExtra.Tags)
 
 			output.Origin = origin
 			t.outputChan <- output

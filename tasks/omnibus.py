@@ -63,8 +63,10 @@ def omnibus_run_task(
             "overrides": overrides,
         }
 
+        run_env = {**env, "OMNIBUS_HOST_DISTRIBUTION": host_distribution} if host_distribution else env
+
         with gitlab_section(f"Running omnibus task {task}", collapsed=True):
-            ctx.run(cmd.format(**args), env=env, replace_env=True, err_stream=sys.stdout)
+            ctx.run(cmd.format(**args), env=run_env, replace_env=True, err_stream=sys.stdout)
 
 
 def _clear_agent_install_directory(agent_path):
@@ -228,6 +230,12 @@ def build(
     """
 
     flavor = AgentFlavor[flavor]
+    if flavor.is_iot() or target_project == "iot-agent":
+        raise Exit(
+            "IoT Agent packages are no longer built with Omnibus; build //packages/iot:{debian,rpm} with Bazel instead.",
+            code=1,
+        )
+
     durations = {}
     if not skip_deps:
         with timed(quiet=True) as durations['Deps']:
@@ -243,8 +251,6 @@ def build(
     if flavor != AgentFlavor.base and target_project not in ["agent", "ddot", "installer"]:
         print("flavors only make sense when building the agent, ddot or installer")
         raise Exit(code=1)
-    if flavor.is_iot():
-        target_project = "iot-agent"
 
     env = get_omnibus_env(
         ctx,
@@ -390,14 +396,17 @@ def manifest(
     go_mod_cache=None,
 ):
     flavor = AgentFlavor[flavor]
+    if flavor.is_iot():
+        raise Exit(
+            "IoT Agent packages are no longer built with Omnibus; build //packages/iot:{debian,rpm} with Bazel instead.",
+            code=1,
+        )
     # Omnibus path overrides can be configured by env vars, but explicit task args take precedence.
     base_dir = _resolve_omnibus_path_override(base_dir, "OMNIBUS_BASE_DIR")
     cache_dir = _resolve_omnibus_path_override(cache_dir, "OMNIBUS_CACHE_DIR")
 
     target_project = "agent"
-    if flavor.is_iot():
-        target_project = "iot-agent"
-    elif agent_binaries:
+    if agent_binaries:
         target_project = "agent-binaries"
 
     env = get_omnibus_env(

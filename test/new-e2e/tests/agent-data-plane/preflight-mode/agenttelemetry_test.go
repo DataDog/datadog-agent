@@ -115,7 +115,7 @@ func TestAssertFindingTagSet(t *testing.T) {
 		tags map[string]string
 		want bool
 	}{
-		{"log finding", map[string]string{"emitter": "agent", "finding": "warnings_in_log", "source_file": "src/config.rs", "source_line": "42", "config_key": "min_tls_version"}, true},
+		{"log finding", map[string]string{"emitter": "agent", "finding": "warnings_in_log", "source_file": "src/config.rs", "source_line": "42", "config_key": preflightModeWarningKey}, true},
 		{"spawn_failed", map[string]string{"emitter": "agent", "finding": "spawn_failed", "spawn_stage": "workdir", "spawn_error": "read_only"}, true},
 		{"finding without location", map[string]string{"emitter": "agent", "finding": "probe_failed"}, true},
 		{"empty value", map[string]string{"emitter": "agent", "finding": "warnings_in_log", "source_file": "src/config.rs", "source_line": "42", "spawn_stage": ""}, false},
@@ -175,6 +175,20 @@ func TestParseAgentTelemetryMetrics(t *testing.T) {
 
 		require.Len(t, metrics[preflightModeDurationMetric], 1)
 		assert.InDelta(t, 181.5, metrics[preflightModeDurationMetric][0].Value, 0.001)
+	})
+
+	t.Run("skipped result carries its reason", func(t *testing.T) {
+		output := `{"request_type":"agent-metrics","payload":{"metrics":{
+			"data_plane.preflight_mode_result":{"tags":{"emitter":"agent","result":"skipped","skip_reason":"no_writable_dir"},"type":"counter","value":1}
+		}}}`
+		metrics, err := parseAgentTelemetryMetrics(output)
+		require.NoError(t, err)
+
+		require.Len(t, metrics[preflightModeResultMetric], 1)
+		result := metrics[preflightModeResultMetric][0]
+		assert.ElementsMatch(t, append([]string{"skip_reason"}, preflightModeResultTagKeys...), tagKeys(result.Tags))
+		assert.Equal(t, "no_writable_dir", result.Tags["skip_reason"])
+		assert.NotContains(t, acceptableHealthyResults, result.Tags["result"])
 	})
 
 	t.Run("batch with one tag set per message", func(t *testing.T) {

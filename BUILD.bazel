@@ -51,6 +51,11 @@ exports_files(glob(
     allow_empty = True,
 ))
 
+exports_files(
+    [".golangci.yml"],
+    visibility = ["//internal/tools/depguard:__pkg__"],
+)
+
 exports_files([
     "go.mod",
     "LICENSE",

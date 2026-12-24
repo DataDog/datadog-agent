@@ -41,7 +41,7 @@ func TestDefaultCatalog_EnabledDetectors(t *testing.T) {
 	require.InDelta(t, 0.05, stable.gate.minChange, 1e-12)
 
 	detectors, _, _, _, _ = instantiateForTest(t, defaultCatalog(), ComponentSettings{})
-	require.Equal(t, []string{"bocpd"}, detectorNames(detectors))
+	require.Equal(t, []string{"stable_pipeline:scanmw"}, detectorNames(detectors))
 }
 
 func TestDetectorWorkflowSelection(t *testing.T) {
@@ -68,15 +68,6 @@ func TestDetectorWorkflowSelection(t *testing.T) {
 			enabled:       map[string]bool{"scanmw": false},
 			wantDetectors: []string{"stable_pipeline:scanmw"},
 		},
-		{
-			name:          "legacy keeps catalog defaults",
-			wantDetectors: []string{"bocpd"},
-		},
-		{
-			name:          "legacy honors explicit selections",
-			enabled:       map[string]bool{"scanmw": true, "scanwelch": true},
-			wantDetectors: []string{"bocpd", "scanmw", "scanwelch"},
-		},
 	} {
 		t.Run(mode.name, func(t *testing.T) {
 			settings := ComponentSettings{
@@ -100,12 +91,7 @@ func TestDetectorWorkflowSelection(t *testing.T) {
 }
 
 func TestMetricPipelineOwnsDefaultLinear(t *testing.T) {
-	settings, err := ParseTestbenchSettingsFromJSON(map[string]json.RawMessage{
-		"scanmw":        json.RawMessage(`{"enabled":false,"min_points":10,"max_points":40}`),
-		"holt_residual": json.RawMessage(`{"enabled":false,"alpha":0.9,"warmup_points":6,"residual_window":18}`),
-	})
-	require.NoError(t, err)
-	settings.UseMetricPipeline = true
+	settings := ComponentSettings{}
 	linearCfg := DefaultLinearPipelineConfig()
 	linearCfg.Enabled = true
 	settings.LinearPipeline = &linearCfg
@@ -124,13 +110,13 @@ func TestMetricPipelineOwnsDefaultLinear(t *testing.T) {
 	require.True(t, scanmw.slopeMode)
 	require.Equal(t, DefaultScanMWConfig(), scanmw.config,
 		"legacy enablement and testbench overrides must not configure the linear route")
-	require.Equal(t, map[metrics.MetricType]observerdef.Aggregate{
-		metrics.GaugeType:          observerdef.AggregateAverage,
-		metrics.RateType:           observerdef.AggregateAverage,
-		metrics.CountType:          observerdef.AggregateSum,
-		metrics.CounterType:        observerdef.AggregateSum,
-		metrics.MonotonicCountType: observerdef.AggregateSum,
-	}, registration.metricAggregations)
+	require.Equal(t, []metrics.MetricType{
+		metrics.GaugeType,
+		metrics.RateType,
+		metrics.CountType,
+		metrics.CounterType,
+		metrics.MonotonicCountType,
+	}, registration.metricTypes)
 
 	other, _, _, _, _ := instantiateForTest(t, defaultCatalog(), settings)
 	otherPipeline := other[0].detector.(*MetricPipeline)
@@ -149,7 +135,7 @@ anomaly_detection:
 `)
 	settings, err := settingsFromAgentConfig(defaultCatalog(), cfg)
 	require.NoError(t, err)
-	require.False(t, settings.UseMetricPipeline)
+	require.True(t, settings.UseMetricPipeline)
 
 	cfg = configmock.NewFromYAML(t, `
 anomaly_detection:
@@ -169,9 +155,9 @@ anomaly_detection:
 	detectors, _, _, _, _ := instantiateForTest(t, defaultCatalog(), settings)
 	require.Equal(t, []string{"stable_pipeline:scanmw"}, detectorNames(detectors))
 	pipeline := detectors[0].detector.(*MetricPipeline)
-	require.Len(t, pipeline.registrations, 1, "linear route must be disabled by default")
-	stable := pipeline.registrations[0].detector.(*StablePipeline)
-	require.Equal(t, observerdef.DetectorPointWindow{MinPoints: 30, MaxPoints: 120}, pipeline.DetectorPointWindow())
+	require.Len(t, pipeline.registrations, 2, "stable and linear routes must be enabled by default")
+	stable := pipeline.registrations[pipeline.byKind[observerdef.STABLE]].detector.(*StablePipeline)
+	require.Equal(t, observerdef.DetectorPointWindow{MinPoints: 30, MaxPoints: 121}, pipeline.DetectorPointWindow())
 	require.NotNil(t, stable.gate, "absent stable config selects the default gate")
 	require.True(t, pipeline.anomalyCutoff)
 }
@@ -282,14 +268,22 @@ func TestSettingsFromAgentConfigLinearPipelineFallbackWarnings(t *testing.T) {
 		wantEnabled bool
 	}{
 		{
-			name: "unknown top setting",
-			yaml: "      bogus: true\n",
-			want: `unknown linear pipeline setting "bogus"`,
+			name:        "unknown top setting",
+			yaml:        "      bogus: true\n",
+			want:        `unknown linear pipeline setting "bogus"`,
+			wantEnabled: true,
 		},
 		{
-			name: "negative min_relative_change",
-			yaml: "      min_relative_change: -0.1\n",
-			want: "linear pipeline min_relative_change must be a non-negative finite number, got -0.1",
+			name:        "unknown top setting with enabled false",
+			yaml:        "      enabled: false\n      bogus: true\n",
+			want:        `unknown linear pipeline setting "bogus"`,
+			wantEnabled: false,
+		},
+		{
+			name:        "negative min_relative_change",
+			yaml:        "      min_relative_change: -0.1\n",
+			want:        "linear pipeline min_relative_change must be a non-negative finite number, got -0.1",
+			wantEnabled: true,
 		},
 		{
 			name:        "both detectors with enabled true keeps linear active",
@@ -298,39 +292,46 @@ func TestSettingsFromAgentConfigLinearPipelineFallbackWarnings(t *testing.T) {
 			wantEnabled: true,
 		},
 		{
-			name: "unknown scanmw setting",
-			yaml: "      scanmw:\n        bogus: 1\n",
-			want: `unknown linear detector setting "bogus"`,
+			name:        "unknown scanmw setting",
+			yaml:        "      scanmw:\n        bogus: 1\n",
+			want:        `unknown linear detector setting "bogus"`,
+			wantEnabled: true,
 		},
 		{
-			name: "zero scanmw min_points",
-			yaml: "      scanmw:\n        min_points: 0\n",
-			want: "linear scanmw min_points must be > 0, got 0",
+			name:        "zero scanmw min_points",
+			yaml:        "      scanmw:\n        min_points: 0\n",
+			want:        "linear scanmw min_points must be > 0, got 0",
+			wantEnabled: true,
 		},
 		{
-			name: "zero scanmw max_points",
-			yaml: "      scanmw:\n        max_points: 0\n",
-			want: "linear scanmw max_points must be > 0, got 0",
+			name:        "zero scanmw max_points",
+			yaml:        "      scanmw:\n        max_points: 0\n",
+			want:        "linear scanmw max_points must be > 0, got 0",
+			wantEnabled: true,
 		},
 		{
-			name: "zero scanmw min_segment",
-			yaml: "      scanmw:\n        min_segment: 0\n",
-			want: "linear scanmw min_segment must be > 0, got 0",
+			name:        "zero scanmw min_segment",
+			yaml:        "      scanmw:\n        min_segment: 0\n",
+			want:        "linear scanmw min_segment must be > 0, got 0",
+			wantEnabled: true,
 		},
 		{
-			name: "unknown holt setting",
-			yaml: "      holt_residual:\n        alpha: 0.1\n",
-			want: `unknown linear detector setting "alpha"`,
+			name:        "unknown holt setting",
+			yaml:        "      holt_residual:\n        alpha: 0.1\n",
+			want:        `unknown linear detector setting "alpha"`,
+			wantEnabled: true,
 		},
 		{
-			name: "zero warmup_points",
-			yaml: "      holt_residual:\n        warmup_points: 0\n",
-			want: "linear holt_residual warmup_points must be > 0, got 0",
+			name:        "zero warmup_points",
+			yaml:        "      holt_residual:\n        warmup_points: 0\n",
+			want:        "linear holt_residual warmup_points must be > 0, got 0",
+			wantEnabled: true,
 		},
 		{
-			name: "zero residual_window",
-			yaml: "      holt_residual:\n        residual_window: 0\n",
-			want: "linear holt_residual residual_window must be > 0, got 0",
+			name:        "zero residual_window",
+			yaml:        "      holt_residual:\n        residual_window: 0\n",
+			want:        "linear holt_residual residual_window must be > 0, got 0",
+			wantEnabled: true,
 		},
 	}
 	for _, tc := range tests {
@@ -395,59 +396,6 @@ anomaly_detection:
 	stable = pipeline.registrations[0].detector.(*StablePipeline)
 	require.NotNil(t, stable.gate)
 	require.InDelta(t, 0.2, stable.gate.minChange, 1e-12)
-}
-
-func TestScanDetectors_CatalogConfiguration(t *testing.T) {
-	for _, name := range []string{"scanmw", "scanwelch"} {
-		for _, source := range []string{"agent", "json"} {
-			for _, enabled := range []bool{false, true} {
-				t.Run(fmt.Sprintf("%s/%s/enabled=%t", name, source, enabled), func(t *testing.T) {
-					var settings ComponentSettings
-					var err error
-					if source == "agent" {
-						cfg := configmock.NewFromYAML(t, fmt.Sprintf(`
-anomaly_detection:
-  detectors:
-    %s:
-      enabled: %t
-      min_points: 42
-      max_points: 84
-`, name, enabled))
-						settings, err = settingsFromAgentConfig(defaultCatalog(), cfg)
-					} else {
-						settings, err = ParseSettingsFromJSON(map[string]json.RawMessage{
-							name: json.RawMessage(fmt.Sprintf(
-								`{"enabled":%t,"min_points":42,"max_points":84}`,
-								enabled)),
-						})
-					}
-					require.NoError(t, err)
-					detectors, _, _, _, components := instantiateForTest(t, defaultCatalog(), settings)
-					var want, got any
-					switch d := components[name].instance.(type) {
-					case *ScanMWDetector:
-						cfg := DefaultScanMWConfig()
-						cfg.MinPoints, cfg.MaxPoints = 42, 84
-						want, got = cfg, d.config
-					case *ScanWelchDetector:
-						cfg := DefaultScanWelchConfig()
-						cfg.MinPoints, cfg.MaxPoints = 42, 84
-						want, got = cfg, d.config
-					default:
-						t.Fatalf("unexpected detector: %T", d)
-					}
-					require.Equal(t, want, components[name].activeConfig)
-					require.Equal(t, want, got)
-					require.Equal(t, enabled, components[name].enabled)
-					if enabled {
-						require.Contains(t, detectorNames(detectors), name)
-					} else {
-						require.NotContains(t, detectorNames(detectors), name)
-					}
-				})
-			}
-		}
-	}
 }
 
 func TestSettingsFromAgentConfigStableDetectorSelection(t *testing.T) {
@@ -656,14 +604,14 @@ func TestDefaultCatalog_EmittingDetectorsHaveAnomalyFormatter(t *testing.T) {
 			require.Equal(t, entry.name, detector.Name())
 
 			anomaly := observerdef.Anomaly{
-				Source:       observerdef.SeriesDescriptor{Name: "metric", Aggregate: observerdef.AggregateAverage},
+				Source:       observerdef.SeriesDescriptor{Name: "metric"},
 				DetectorName: detector.Name(),
 				DebugInfo: &observerdef.AnomalyDebugInfo{
 					BOCPDTrigger: observerdef.BOCPDTriggerChangePointProbability,
 				},
 			}
 			title, description := observerdef.FormatAnomaly(anomaly)
-			require.NotEqual(t, "Anomaly detected: "+detector.Name()+": metric:avg", title,
+			require.NotEqual(t, "Anomaly detected: "+detector.Name()+": metric", title,
 				"configurable detector is missing an anomaly formatter")
 			require.NotEmpty(t, description, "configurable detector is missing an anomaly description")
 		})
@@ -726,30 +674,22 @@ func TestApplyTestbenchDefaults(t *testing.T) {
 	require.NotNil(t, settings.StablePipeline)
 	require.InDelta(t, defaultStableMinRelativeChange, settings.StablePipeline.MinRelativeChange, 1e-12)
 	require.NotNil(t, settings.LinearPipeline)
-	require.False(t, settings.LinearPipeline.Enabled)
+	require.True(t, settings.LinearPipeline.Enabled)
 }
 
 func TestApplyTestbenchDefaults_PreservesExplicitConfig(t *testing.T) {
 	settings, err := ParseSettingsFromJSON(map[string]json.RawMessage{
-		"bocpd":          json.RawMessage(`{"warmup_points": 42}`),
-		"scanmw":         json.RawMessage(`{"min_points": 42, "max_points": 84}`),
-		"scanwelch":      json.RawMessage(`{"min_points": 42, "max_points": 84}`),
 		"anomaly_scorer": json.RawMessage(`{"enabled":false,"cooldown_secs":0}`),
-		"time_cluster":   json.RawMessage(`{"enabled":true}`),
+		"log_failure":    json.RawMessage(`{"failure_weight": 4}`),
+		"time_cluster":   json.RawMessage(`{"min_cluster_size": 3}`),
 	})
 	require.NoError(t, err)
 
 	settings = ApplyTestbenchDefaults(settings)
-	require.Equal(t, 42, settings.configs["bocpd"].(BOCPDConfig).WarmupPoints)
-	scanMW := settings.configs["scanmw"].(ScanMWConfig)
-	require.Equal(t, 42, scanMW.MinPoints)
-	require.Equal(t, 84, scanMW.MaxPoints)
-	scanWelch := settings.configs["scanwelch"].(ScanWelchConfig)
-	require.Equal(t, 42, scanWelch.MinPoints)
-	require.Equal(t, 84, scanWelch.MaxPoints)
+	require.Equal(t, 4.0, settings.configs["log_failure"].(LogFailureConfig).FailureWeight)
 	require.False(t, settings.Enabled["anomaly_scorer"])
 	require.Zero(t, settings.configs["anomaly_scorer"].(AnomalyScorerConfig).CooldownSecs)
-	require.True(t, settings.Enabled["time_cluster"])
+	require.False(t, settings.Enabled["time_cluster"])
 }
 
 // bareDetectorForValidator is a minimal observerdef.Detector that
@@ -767,57 +707,27 @@ func (*bareDetectorForValidator) Detect(_ observerdef.StorageReader, _ int64, _ 
 // as --only, while explicit values and the generic parser remain authoritative.
 func TestParseTestbenchSettingsFromJSON(t *testing.T) {
 	overrides := map[string]json.RawMessage{
-		"bocpd":          json.RawMessage(`{"enabled":true,"hazard":0.08}`),
-		"holt_residual":  json.RawMessage(`{"enabled":true,"alpha":0.4}`),
-		"tukey_biweight": json.RawMessage(`{"enabled":true,"z_threshold":6}`),
-		"scanmw":         json.RawMessage(`{"enabled":true,"max_points":96}`),
-		"scanwelch":      json.RawMessage(`{"enabled":true}`),
+		"log_failure":    json.RawMessage(`{"enabled":true,"failure_weight":5}`),
 		"anomaly_scorer": json.RawMessage(`{"enabled":true}`),
 	}
 	settings, err := ParseTestbenchSettingsFromJSON(overrides)
 	require.NoError(t, err)
-	bocpd := settings.configs["bocpd"].(BOCPDConfig)
-	require.Equal(t, 20, bocpd.WarmupPoints)
-	require.Equal(t, 0.08, bocpd.Hazard)
-	holt := settings.configs["holt_residual"].(HoltResidualConfig)
-	require.Equal(t, 15, holt.WarmupPoints)
-	require.Equal(t, 25, holt.ResidualWindow)
-	require.Equal(t, 0.4, holt.Alpha)
-	tukey := settings.configs["tukey_biweight"].(TukeyBiweightConfig)
-	require.Equal(t, 20, tukey.MinPoints)
-	require.Equal(t, 40, tukey.WindowSize)
-	require.Equal(t, 6.0, tukey.ZThreshold)
-	require.Equal(t, 30, settings.configs["scanmw"].(ScanMWConfig).MinPoints)
-	require.Equal(t, 96, settings.configs["scanmw"].(ScanMWConfig).MaxPoints)
-	require.Equal(t, 30, settings.configs["scanwelch"].(ScanWelchConfig).MinPoints)
+	logFailure := settings.configs["log_failure"].(LogFailureConfig)
+	require.Equal(t, 5.0, logFailure.FailureWeight)
 	scorer := settings.configs["anomaly_scorer"].(AnomalyScorerConfig)
 	require.True(t, scorer.CorrelationEvents)
 	require.Equal(t, DefaultAnomalyScorerConfig().CooldownSecs, scorer.CooldownSecs)
 
 	production, err := ParseSettingsFromJSON(overrides)
 	require.NoError(t, err)
-	require.Equal(t, 60, production.configs["bocpd"].(BOCPDConfig).WarmupPoints)
-	require.Equal(t, 24, production.configs["holt_residual"].(HoltResidualConfig).WarmupPoints)
-	require.Equal(t, 60, production.configs["holt_residual"].(HoltResidualConfig).ResidualWindow)
-	require.Equal(t, 80, production.configs["tukey_biweight"].(TukeyBiweightConfig).MinPoints)
-	require.Equal(t, 30, production.configs["scanmw"].(ScanMWConfig).MinPoints)
+	require.Equal(t, 5.0, production.configs["log_failure"].(LogFailureConfig).FailureWeight)
 
 	explicit, err := ParseTestbenchSettingsFromJSON(map[string]json.RawMessage{
-		"bocpd":          json.RawMessage(`{"warmup_points":42}`),
-		"holt_residual":  json.RawMessage(`{"warmup_points":6,"residual_window":18}`),
-		"tukey_biweight": json.RawMessage(`{"min_points":20,"window_size":60}`),
-		"scanmw":         json.RawMessage(`{"min_points":42}`),
-		"scanwelch":      json.RawMessage(`{"min_points":36}`),
+		"log_failure":    json.RawMessage(`{"failure_weight":4}`),
 		"anomaly_scorer": json.RawMessage(`{"enabled":false,"cooldown_secs":0,"correlation_events":false}`),
 	})
 	require.NoError(t, err)
-	require.Equal(t, 42, explicit.configs["bocpd"].(BOCPDConfig).WarmupPoints)
-	require.Equal(t, 6, explicit.configs["holt_residual"].(HoltResidualConfig).WarmupPoints)
-	require.Equal(t, 18, explicit.configs["holt_residual"].(HoltResidualConfig).ResidualWindow)
-	require.Equal(t, 20, explicit.configs["tukey_biweight"].(TukeyBiweightConfig).MinPoints)
-	require.Equal(t, 60, explicit.configs["tukey_biweight"].(TukeyBiweightConfig).WindowSize)
-	require.Equal(t, 42, explicit.configs["scanmw"].(ScanMWConfig).MinPoints)
-	require.Equal(t, 36, explicit.configs["scanwelch"].(ScanWelchConfig).MinPoints)
+	require.Equal(t, 4.0, explicit.configs["log_failure"].(LogFailureConfig).FailureWeight)
 	require.False(t, explicit.Enabled["anomaly_scorer"])
 	require.Zero(t, explicit.configs["anomaly_scorer"].(AnomalyScorerConfig).CooldownSecs)
 	require.False(t, explicit.configs["anomaly_scorer"].(AnomalyScorerConfig).CorrelationEvents)

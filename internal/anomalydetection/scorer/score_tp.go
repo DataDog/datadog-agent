@@ -273,13 +273,5 @@ func metricMatches(source, key string) bool {
 	}
 	metric := parts[1]
 
-	sourceName := source
-	if colonIdx := strings.LastIndex(source, ":"); colonIdx >= 0 {
-		suffix := source[colonIdx+1:]
-		if len(suffix) <= 5 && !strings.Contains(suffix, ".") {
-			sourceName = source[:colonIdx]
-		}
-	}
-
-	return sourceName == metric || strings.Contains(sourceName, metric)
+	return source == metric || strings.Contains(source, metric)
 }

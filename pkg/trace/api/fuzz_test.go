@@ -18,8 +18,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/trace/api/apiutil"
 	"github.com/DataDog/datadog-agent/pkg/trace/api/internal/header"
 	"github.com/DataDog/datadog-agent/pkg/trace/testutil"
-
-	"github.com/tinylib/msgp/msgp"
 )
 
 type encoder func(pb.Traces) ([]byte, error)
@@ -160,9 +158,12 @@ func fuzzTracesAPI(f *testing.F, v Version, contentType string, encode encoder, 
 func FuzzHandleStats(f *testing.F) {
 	cfg := newTestReceiverConfig()
 	decode := func(stats []byte) (*pb.ClientStatsPayload, error) {
-		reader := bytes.NewReader(stats)
 		payload := &pb.ClientStatsPayload{}
-		return payload, msgp.Decode(apiutil.NewLimitedReader(io.NopCloser(reader), cfg.MaxRequestBytes), payload)
+		if int64(len(stats)) > cfg.MaxRequestBytes {
+			return payload, apiutil.ErrLimitedReaderLimitReached
+		}
+		_, err := payload.UnmarshalMsg(stats)
+		return payload, err
 	}
 	receiver := newTestReceiverFromConfig(cfg)
 	mockProcessor := new(mockStatsProcessor)

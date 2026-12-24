@@ -22,5 +22,6 @@ dd_agent_go_test(
     deps = [
         "//comp/core/tagger/taglist",
         "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
     ],
 )

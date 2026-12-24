@@ -4,7 +4,7 @@
   rules:
     - !reference [.except_light_pipeline]
     - when: on_success
-  needs: ["go_deps", "go_tools_deps"]
+  needs: ["go_deps"]
   extends: [.windows_docker_default, .bazel:defs:cache:windows]
   script:
     - $ErrorActionPreference = "Stop"
