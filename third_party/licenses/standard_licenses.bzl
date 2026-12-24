@@ -1,17 +1,15 @@
 """Lookup of standard license texts by license id.
 
-Covers the licenses allowed for Agent dependencies. Derived from `STANDARD_LICENSES` in
-omnibus-ruby `lib/omnibus/licensing.rb`, which maps each id to
-`https://dd-agent-omnibus.s3.amazonaws.com/licenses/<name>`; here `<name>` is a file under
-`text/`, snapshotted from that bucket. See README.md for provenance and known issues.
+Covers the licenses allowed for Agent dependencies, mapping each license id to a
+plain-text file under `text/`. See README.md for provenance.
 """
 
-# License id -> file name under text/ (the basename of the omnibus S3 URL).
+# License id -> file name under text/.
 STANDARD_LICENSES = {
     "0BSD": "0BSD",  # Zero Clause BSD License
     "Apache-2.0": "Apache-2.0",  # Apache License 2.0
     "BSD-2-Clause": "BSD-2-Clause",  # BSD 2-Clause "Simplified" or "FreeBSD" License
-    "BSD-2-Clause-Views": "BSD-2-Clause-Views",  # From SPDX license-list-data v3.27.0.
+    "BSD-2-Clause-Views": "BSD-2-Clause-Views",  # BSD 2-Clause with views sentence
     "BSD-3-Clause": "BSD-3-Clause",  # BSD 3-Clause "New" or "Revised" License
     "ISC": "ISC",  # ISC License
     "LGPL-2.0": "LGPL-2.0",  # GNU Library General Public License version 2.0
