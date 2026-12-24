@@ -8,16 +8,24 @@
 package dbconfig
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/DataDog/datadog-agent/pkg/compliance/types"
+	"github.com/DataDog/datadog-agent/pkg/util/log"
+
 	"github.com/shirou/gopsutil/v4/process"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -94,12 +102,17 @@ func launchFakeProcess(ctx context.Context, t *testing.T, procname string, args 
 		}
 	}
 
-	binPath := filepath.Join(t.TempDir(), procname)
+	dir := t.TempDir()
+	binPath := filepath.Join(dir, procname)
+	if procname == "postmaster" {
+		procname = "postgres"
+		require.NoError(t, os.Symlink(procname, binPath))
+	}
 	r, err := os.Open(exe)
 	if err != nil {
 		t.Fatal(err)
 	}
-	w, err := os.OpenFile(binPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0755)
+	w, err := os.OpenFile(filepath.Join(dir, procname), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0755)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,6 +372,120 @@ func TestMongoDBConfParsing(t *testing.T) {
 	assert.Equal(t, "/var/log/mongodb/mongod.log", *configData.SystemLog.Path)
 }
 
+// manyKeys returns a YAML document with a mapping of n keys.
+func manyKeys(n int) string {
+	var b strings.Builder
+	b.WriteString("net:\n  port: 1\n")
+	for i := range n - 1 {
+		fmt.Fprintf(&b, "  k%d: 1\n", i)
+	}
+	return b.String()
+}
+
+// TestUnmarshalYAML checks which documents unmarshalYAML refuses, including for
+// mappings that the configuration leaves out, and that its errors leave out the
+// text of the document.
+func TestUnmarshalYAML(t *testing.T) {
+	const port = "net:\n  port: 1\n"
+	const tagDirective = "%TAG ! tag:a\n---\n" + port
+	utf16Tag := binary.LittleEndian.AppendUint16(nil, 0xfeff)
+	for _, c := range utf16.Encode([]rune(tagDirective)) {
+		utf16Tag = binary.LittleEndian.AppendUint16(utf16Tag, c)
+	}
+	for _, tt := range []struct {
+		name string
+		doc  string
+		want string
+	}{
+		{"most keys", manyKeys(maxYAMLKeys), ""},
+		{"one key more", manyKeys(maxYAMLKeys + 1), "line 2: mapping of 1001 keys"},
+		{"duplicate key", port + "other:\n- a: 1\n  b: 2\n  a: 3\n", "line 6: duplicate key"},
+		{"one key in two mappings", port + "other:\n- a: 1\n- a: 2\n", ""},
+		{"alias and key of one name", port + "other:\n- &a b\n- *a : 1\n  a: 2\n", ""},
+		{"most comments", port + strings.Repeat("#\n", maxYAMLComments), ""},
+		{"one comment more", port + strings.Repeat("#\n", maxYAMLComments+1), "more than 10000 number signs"},
+		{"one comment more after values", port + "other:\n" + strings.Repeat("- 1 #\n", maxYAMLComments+1), "more than 10000 number signs"},
+		{"comments before the parse", strings.Repeat("#\n", maxYAMLComments+1) + "\t", "more than 10000 number signs"},
+		{"most aliases", port + "other:\n- &a {b: 1}\n" + strings.Repeat("- *a\n", maxYAMLAliases), ""},
+		{"one alias more", port + "other:\n- &a {b: 1}\n" + strings.Repeat("- *a\n", maxYAMLAliases+1), "line 15: more than 10 aliases"},
+		{"one alias more in keys", port + "other: &a {b: 1}\n" + "more: [" + strings.Repeat("{*a : 1}, ", maxYAMLAliases+1) + "]\n", "line 4: more than 10 aliases"},
+		{"tag directive", tagDirective, "%TAG in the document"},
+		{"tag directive in UTF-16", string(utf16Tag), "%TAG in the document"},
+		{"tag directive before the parse", "%TAG ! tag:a\n---\n\t", "%TAG in the document"},
+		{"tag directive after a comment", "#\n" + tagDirective, "%TAG in the document"},
+		{"tag directive as text", port + "# %TAG\n", "%TAG in the document"},
+		{"syntax", port + "\t", "yaml: line 2: found a tab character that violates indentation"},
+		{"unknown anchor", port + "other:\n  password: *secret\n", "unknown anchor"},
+		{"types", strings.Repeat("\n", 9) + "net:\n  port: 'a: b'\n  ipv6: c\n", "line 11: value of the wrong type"},
+		{"type with a tag", "net:\n  port: !!int 'line 3: secret'\n", "malformed value"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var config mongoDBConfig
+			err := unmarshalYAML([]byte(tt.doc), &config)
+			if tt.want != "" {
+				require.EqualError(t, err, tt.want)
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, config.Net)
+			assert.Equal(t, 1, *config.Net.Port)
+		})
+	}
+
+	var config mongoDBConfig
+	require.NoError(t, unmarshalYAML(nil, &config))
+	assert.Zero(t, config)
+}
+
+// TestLoadersBoundKeys checks that the MongoDB and Cassandra loaders decode their
+// configuration with unmarshalYAML.
+func TestLoadersBoundKeys(t *testing.T) {
+	proc, err := process.NewProcess(int32(os.Getpid()))
+	require.NoError(t, err)
+	for _, keys := range []int{maxYAMLKeys, maxYAMLKeys + 1} {
+		hostroot := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(hostroot, "etc/cassandra"), 0755))
+		for _, name := range []string{"etc/mongod.conf", "etc/cassandra/cassandra.yaml"} {
+			require.NoError(t, os.WriteFile(filepath.Join(hostroot, name), []byte(manyKeys(keys)), 0644))
+		}
+		_, ok := LoadMongoDBConfig(context.Background(), hostroot, proc)
+		assert.Equal(t, keys <= maxYAMLKeys, ok, "MongoDB, %d keys", keys)
+		_, ok = LoadCassandraConfig(context.Background(), hostroot, proc)
+		assert.Equal(t, keys <= maxYAMLKeys, ok, "Cassandra, %d keys", keys)
+	}
+}
+
+// TestCassandraConfig_RefusedFile checks that a file that the loader refuses adds
+// no setting to the next one, and gives no configuration by itself.
+func TestCassandraConfig_RefusedFile(t *testing.T) {
+	hostroot := t.TempDir()
+	dir := filepath.Join(hostroot, "etc/cassandra")
+	require.NoError(t, os.MkdirAll(dir, 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "cassandra.yaml"), []byte("authenticator: refused\nauthorizer: [refused]\n"), 0644))
+	proc, err := process.NewProcess(int32(os.Getpid()))
+	require.NoError(t, err)
+	_, ok := LoadCassandraConfig(t.Context(), hostroot, proc)
+	assert.False(t, ok)
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "cassandra.yyml"), []byte("authorizer: next\n"), 0644))
+	config, ok := LoadCassandraConfig(t.Context(), hostroot, proc)
+	require.True(t, ok)
+	assert.Equal(t, "/etc/cassandra/cassandra.yyml", config.ConfigFilePath)
+	assert.Equal(t, &cassandraDBConfig{Authorizer: "next"}, config.ConfigData)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, ok = LoadCassandraConfig(ctx, hostroot, proc)
+	assert.False(t, ok, "past the deadline")
+
+	calls := 7 // five for the pattern, then one for each file
+	_, ok = LoadCassandraConfig(doneAfter{t.Context(), &calls}, hostroot, proc)
+	assert.True(t, ok)
+	calls = 6
+	_, ok = LoadCassandraConfig(doneAfter{t.Context(), &calls}, hostroot, proc)
+	assert.False(t, ok, "past the deadline at the second file")
+}
+
 func TestMongoDBProcessFlags(t *testing.T) {
 	hostroot := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(hostroot, "/etc"), 0755); err != nil {
@@ -577,6 +704,7 @@ func TestPostgreSQLConfig_IncludeDir(t *testing.T) {
 	const mainConfig = `
 max_connections = 100
 include_dir 'conf.d'
+include_dir '*'
 `
 	if err := os.WriteFile(filepath.Join(hostroot, configPath), []byte(mainConfig), 0644); err != nil {
 		t.Fatal(err)
@@ -587,12 +715,22 @@ include_dir 'conf.d'
 		t.Fatal(err)
 	}
 
-	conf2 := `work_mem = 8MB`
+	conf2 := "work_mem = 8MB\nshared_buffers = 512MB"
 	if err := os.WriteFile(filepath.Join(confDir, "02-work.conf"), []byte(conf2), 0644); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := os.WriteFile(filepath.Join(confDir, "readme.txt"), []byte("ignored"), 0644); err != nil {
+	for _, name := range []string{"readme.txt", ".hidden.conf"} {
+		if err := os.WriteFile(filepath.Join(confDir, name), []byte("log_connections = on"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	otherDir := filepath.Join(hostroot, "/etc/postgresql/other")
+	if err := os.MkdirAll(otherDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(otherDir, "03-port.conf"), []byte(`port = 5433`), 0644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -604,8 +742,453 @@ include_dir 'conf.d'
 
 	configData := c.ConfigData.(map[string]string)
 	assert.Equal(t, "100", configData["max_connections"])
-	assert.Equal(t, "256MB", configData["shared_buffers"])
+	assert.Equal(t, "512MB", configData["shared_buffers"], "the last file by name wins")
 	assert.Equal(t, "8MB", configData["work_mem"])
+	assert.NotContains(t, configData, "port", "include_dir takes the name of a directory, not a pattern")
+	assert.NotContains(t, configData, "log_connections", "PostgreSQL reads the visible .conf files alone")
+}
+
+// TestPostgreSQLConfig_IncludeDirRoot checks that the loader reads a directory
+// in the root alone, by an absolute or a relative name.
+func TestPostgreSQLConfig_IncludeDirRoot(t *testing.T) {
+	dir := t.TempDir()
+	hostroot := filepath.Join(dir, "root")
+	for name, content := range map[string]string{
+		"outside/a.conf":          "port = 1\n",
+		"root/abs/a.conf":         "port = 2\n",
+		"root/pg/rel/a.conf":      "max_connections = 3\n",
+		"root/pg/postgresql.conf": "include_dir 'link'\ninclude_dir '/abs/'\ninclude_dir '../pg/rel'\n",
+	} {
+		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0644))
+	}
+	require.NoError(t, os.Symlink("../../outside", filepath.Join(hostroot, "pg/link")))
+	root, err := os.OpenRoot(hostroot)
+	require.NoError(t, err)
+	defer root.Close()
+	proc, err := process.NewProcess(int32(os.Getpid()))
+	require.NoError(t, err)
+
+	files := 0
+	configData := make(map[string]string)
+	_, ok := parsePGConfig(t.Context(), proc, root, "/pg/postgresql.conf", configData, &files, 0)
+	assert.True(t, ok)
+	assert.Equal(t, map[string]string{"port": "2", "max_connections": "3"}, configData)
+	assert.Equal(t, 6, files, "a configuration, three directories and a file in two of them")
+}
+
+// TestRootGlob checks the paths that match a pattern: those in the root alone, in
+// order.
+func TestRootGlob(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{
+		"outside/main/a.conf", "root/pg/15/main/a.conf", "root/pg/16/main/a.conf", "root/pg/16/main/b.conf", "root/pg/17/a.conf",
+		"root/pg/17/.main/a.conf",
+	} {
+		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), nil, 0644))
+	}
+	require.NoError(t, os.Symlink("../../outside", filepath.Join(dir, "root/pg/link")))
+	require.NoError(t, os.Symlink("15", filepath.Join(dir, "root/pg/version")))
+	root, err := os.OpenRoot(filepath.Join(dir, "root"))
+	require.NoError(t, err)
+	defer root.Close()
+	for _, tt := range []struct {
+		pattern string
+		want    []string
+	}{
+		{"/pg/16/main/a.conf", []string{"/pg/16/main/a.conf"}},
+		{"/pg/*/main/a.conf", []string{"/pg/15/main/a.conf", "/pg/16/main/a.conf", "/pg/version/main/a.conf"}},
+		{"/pg/1?/main/?.conf", []string{"/pg/15/main/a.conf", "/pg/16/main/a.conf", "/pg/16/main/b.conf"}},
+		{"/pg/17/*/a.conf", []string{"/pg/17/.main/a.conf"}},
+		{"/pg/16/main/none.conf", nil},
+		{"/none/*", nil},
+	} {
+		assert.Equal(t, tt.want, rootGlob(t.Context(), root, tt.pattern), tt.pattern)
+	}
+}
+
+// TestRootGlobManyPaths checks that a pattern follows its first maxFiles paths, and
+// reads the directories that give them alone.
+func TestRootGlobManyPaths(t *testing.T) {
+	dir := t.TempDir()
+	const files = maxFiles - 1
+	for _, name := range []string{"a", "b", "c"} {
+		require.NoError(t, os.Mkdir(filepath.Join(dir, name), 0755))
+		for i := range files {
+			require.NoError(t, os.WriteFile(filepath.Join(dir, name, fmt.Sprintf("%03d", i)), nil, 0644))
+		}
+	}
+	root, err := os.OpenRoot(dir)
+	require.NoError(t, err)
+	defer root.Close()
+
+	var want []string
+	for i := range files {
+		want = append(want, fmt.Sprintf("/a/%03d", i))
+	}
+	want = append(want, "/b/000")
+	const calls = 9 // three for each of the root, a and b
+	left := calls + 1
+	assert.Equal(t, want, rootGlob(doneAfter{t.Context(), &left}, root, "/*/*"))
+	assert.Equal(t, 1, left)
+}
+
+func TestMatchingNames(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	require.NoError(t, err)
+	defer root.Close()
+	for i := range 2000 {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, fmt.Sprintf("%04d.conf", i)), nil, 0644))
+	}
+	for _, name := range []string{"0000", "0000.conf~"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), nil, 0644))
+	}
+
+	var want []string
+	for i := range maxFiles {
+		want = append(want, fmt.Sprintf("%04d.conf", i))
+	}
+	assert.Equal(t, want, matchingNames(t.Context(), root, "/", "*.conf"))
+	assert.Empty(t, matchingNames(t.Context(), root, "/none", "*.conf"))
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	assert.Empty(t, matchingNames(ctx, root, "/", "*.conf"))
+}
+
+// TestPostgreSQLConfig_FIFO checks that a configuration that includes a FIFO
+// loads.
+func TestPostgreSQLConfig_FIFO(t *testing.T) {
+	for _, include := range []string{"include 'fifo.conf'", "include_dir 'fifo.conf'"} {
+		t.Run(include, func(t *testing.T) {
+			hostroot := t.TempDir()
+			dir := filepath.Join(hostroot, "etc/postgresql")
+			require.NoError(t, os.MkdirAll(dir, 0755))
+			require.NoError(t, syscall.Mkfifo(filepath.Join(dir, "fifo.conf"), 0644))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "postgresql.conf"), []byte(include+"\nport = 5433\n"), 0644))
+			proc, err := process.NewProcess(int32(os.Getpid()))
+			require.NoError(t, err)
+
+			loaded := make(chan any, 1)
+			go func() {
+				if config, ok := LoadPostgreSQLConfig(t.Context(), hostroot, proc); ok {
+					loaded <- config.ConfigData
+				}
+				close(loaded)
+			}()
+			select {
+			case config := <-loaded:
+				assert.Equal(t, map[string]string{"port": "5433"}, config)
+			case <-time.After(30 * time.Second):
+				t.Fatal("waits for a writer")
+			}
+		})
+	}
+}
+
+// doneAfter is a context that is done after n calls of Err.
+type doneAfter struct {
+	context.Context
+	n *int
+}
+
+func (c doneAfter) Err() error {
+	if *c.n == 0 {
+		return context.Canceled
+	}
+	*c.n--
+	return nil
+}
+
+// TestPostgreSQLConfig_ContextDone checks that the loader returns a whole
+// configuration or none.
+func TestPostgreSQLConfig_ContextDone(t *testing.T) {
+	hostroot := t.TempDir()
+	dir := filepath.Join(hostroot, "etc/postgresql/16/main")
+	require.NoError(t, os.MkdirAll(dir, 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "postgresql.conf"), []byte("include_dir '.'\nport = 5433\n"), 0644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.conf"), []byte("max_connections = 100\n"), 0644))
+	proc, err := process.NewProcess(int32(os.Getpid()))
+	require.NoError(t, err)
+	var loaded []bool
+	for n := range 400 {
+		config, ok := LoadPostgreSQLConfig(doneAfter{t.Context(), &n}, hostroot, proc)
+		if loaded = append(loaded, ok); ok {
+			assert.Equal(t, map[string]string{"max_connections": "100", "port": "5433"}, config.ConfigData)
+		}
+	}
+	assert.False(t, loaded[0])
+	assert.True(t, loaded[len(loaded)-1])
+
+	root, err := os.OpenRoot(hostroot)
+	require.NoError(t, err)
+	defer root.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	files := 0
+	_, ok := parsePGConfig(ctx, proc, root, "/etc/postgresql/16/main/postgresql.conf", make(map[string]string), &files, 0)
+	assert.False(t, ok)
+	assert.Zero(t, files)
+
+	// The lines of a configuration and the files that it includes stop at the
+	// same context.
+	for _, tt := range []struct {
+		config   string
+		n, files int
+		want     map[string]string
+	}{
+		{"port = 1\nport = 2\nport = 3\n", 3, 1, map[string]string{"port": "2"}},
+		{"include 'a.conf'\n", 2, 1, map[string]string{}},
+		{"include_dir '.'\n", 3, 2, map[string]string{}},
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "postgresql.conf"), []byte(tt.config), 0644))
+		files, config := 0, make(map[string]string)
+		parsePGConfig(doneAfter{t.Context(), &tt.n}, proc, root, "/etc/postgresql/16/main/postgresql.conf", config, &files, 0)
+		assert.Equal(t, tt.files, files, tt.config)
+		assert.Equal(t, tt.want, config)
+	}
+}
+
+// captureWarnings returns the buffer that the test logs its warnings to.
+func captureWarnings(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var logs bytes.Buffer
+	logger, err := log.LoggerFromWriterWithMinLevelAndLvlMsgFormat(&logs, log.WarnLvl)
+	require.NoError(t, err)
+	previous := log.Default()
+	t.Cleanup(func() { log.SetupLogger(previous, "debug") })
+	log.SetupLogger(logger, "warn")
+	return &logs
+}
+
+// TestLoadersLog checks that each loader logs, in one line, the configuration that
+// it refuses or cuts.
+func TestLoadersLog(t *testing.T) {
+	logs := captureWarnings(t)
+	hostroot := t.TempDir()
+	for name, content := range map[string]string{
+		"etc/mongod.conf":                "security:\n  clusterIpSourceAllowlist: [" + strings.Repeat("[], ", 1000) + "]\n",
+		"etc/cassandra/cassandra.yaml":   "a: 1\na: 2\n",
+		"etc/postgresql/postgresql.conf": strings.Repeat("include 'none.conf'\n", maxFiles),
+	} {
+		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(hostroot, name)), 0755))
+		require.NoError(t, os.WriteFile(filepath.Join(hostroot, name), []byte(content), 0644))
+	}
+	proc, err := process.NewProcess(int32(os.Getpid()))
+	require.NoError(t, err)
+	LoadMongoDBConfig(t.Context(), hostroot, proc)
+	LoadCassandraConfig(t.Context(), hostroot, proc)
+	LoadPostgreSQLConfig(t.Context(), hostroot, proc)
+
+	lines := strings.Split(strings.TrimSpace(logs.String()), "\n")
+	require.Len(t, lines, 3)
+	assert.True(t, strings.HasSuffix(lines[0], `cannot decode the MongoDB configuration "/etc/mongod.conf": line 2: value of the wrong type`), lines[0])
+	assert.True(t, strings.HasSuffix(lines[1], `cannot decode the Cassandra configuration "/etc/cassandra/cassandra.yaml": line 2: duplicate key`), lines[1])
+	assert.Contains(t, lines[2], `the PostgreSQL configuration "/etc/postgresql/postgresql.conf" reaches the limit of 256 files`)
+}
+
+// TestPostgreSQLConfig_ManyIncludes checks that a configuration stops at
+// maxFiles, and keeps its own settings.
+func TestPostgreSQLConfig_ManyIncludes(t *testing.T) {
+	for _, tt := range []struct {
+		include string
+		times   int // in each file, 2 of which make 2^10 of ten levels
+	}{
+		{"include 'many.conf'\n", 2},
+		{"include 'missing.conf'\n", maxFiles},
+		{"include_dir '.'\n", 2},
+		{"include_dir 'empty'\n", maxFiles},
+	} {
+		t.Run(tt.include, func(t *testing.T) {
+			hostroot := t.TempDir()
+			require.NoError(t, os.MkdirAll(filepath.Join(hostroot, "etc/postgresql/empty"), 0755))
+			config := "max_connections = 100\n" + strings.Repeat(tt.include, tt.times) + "port = 5433\n"
+			require.NoError(t, os.WriteFile(filepath.Join(hostroot, "etc/postgresql/many.conf"), []byte(config), 0644))
+			root, err := os.OpenRoot(hostroot)
+			require.NoError(t, err)
+			defer root.Close()
+			proc, err := process.NewProcess(int32(os.Getpid()))
+			require.NoError(t, err)
+
+			files := 0
+			configData := make(map[string]string)
+			_, ok := parsePGConfig(t.Context(), proc, root, "/etc/postgresql/many.conf", configData, &files, 0)
+			assert.True(t, ok)
+			assert.Equal(t, maxFiles, files)
+			assert.Equal(t, map[string]string{"max_connections": "100", "port": "5433"}, configData)
+		})
+	}
+}
+
+// TestPostgreSQLConfig_Equals checks the lines with an equal sign or without it,
+// and the case of their names.
+func TestPostgreSQLConfig_Equals(t *testing.T) {
+	const configPath = "/etc/postgresql/16/main/postgresql.conf"
+	proc, stop := launchFakeProcess(t.Context(), t, "postgres", "--config-file", configPath)
+	defer stop()
+	for _, tt := range []struct{ line, want string }{
+		{"include_dir = 'conf.d'", "8MB"}, // the default configuration of Debian
+		{"include_dir 'conf.d'", "8MB"},
+		{"include='conf.d/work.conf'", "8MB"},
+		{"include = conf.d/work.conf", "8MB"},
+		{"include_if_exists = 'conf.d/work.conf'", "8MB"},
+		{"Include_Dir = 'conf.d'", "8MB"},
+		{"Work_Mem = 16MB", "16MB"},
+		{"work_mem 16MB", "16MB"},
+		{"work_mem = a:b", "a:b"},
+	} {
+		t.Run(tt.line, func(t *testing.T) {
+			hostroot := t.TempDir()
+			dir := filepath.Join(hostroot, filepath.Dir(configPath))
+			require.NoError(t, os.MkdirAll(filepath.Join(dir, "conf.d"), 0755))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "conf.d", "work.conf"), []byte("work_mem = 8MB\n"), 0644))
+			config := "log_connections = yes\nssl = no\nprimary_conninfo = 'password=x'\nwork_mem = 4MB\n" + tt.line + "\n"
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "postgresql.conf"), []byte(config), 0644))
+
+			c, ok := LoadPostgreSQLConfig(t.Context(), hostroot, proc)
+			require.True(t, ok)
+			want := map[string]string{"log_connections": "on", "ssl": "off", "work_mem": tt.want}
+			assert.Equal(t, want, c.ConfigData, "the settings that the rules read")
+		})
+	}
+}
+
+// TestPostgreSQLConfig_Links checks the absolute links on the way to each file:
+// they stay in the root of the server.
+func TestPostgreSQLConfig_Links(t *testing.T) {
+	const configPath = "/var/lib/pgsql/data/postgresql.conf"
+	hostroot := t.TempDir()
+	for name, content := range map[string]string{
+		"mnt/pg/postgresql.conf": "work_mem = 4MB\ninclude_dir 'conf.d'\n",
+		"etc/pg/work.conf":       "work_mem = 8MB\n",
+	} {
+		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(hostroot, name)), 0755))
+		require.NoError(t, os.WriteFile(filepath.Join(hostroot, name), []byte(content), 0644))
+	}
+	require.NoError(t, os.MkdirAll(filepath.Join(hostroot, "var/lib/pgsql"), 0755))
+	require.NoError(t, os.Symlink("/mnt/pg", filepath.Join(hostroot, "var/lib/pgsql/data")))
+	require.NoError(t, os.Symlink("/etc/pg", filepath.Join(hostroot, "mnt/pg/conf.d")))
+	for name, args := range map[string][]string{
+		"data directory": {"-D", filepath.Dir(configPath)},
+		"default path":   nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			proc, stop := launchFakeProcess(t.Context(), t, "postgres", args...)
+			defer stop()
+
+			c, ok := LoadPostgreSQLConfig(t.Context(), hostroot, proc)
+			require.True(t, ok)
+			assert.Equal(t, configPath, c.ConfigFilePath)
+			assert.Equal(t, map[string]string{"work_mem": "8MB"}, c.ConfigData)
+		})
+	}
+}
+
+// TestPostgreSQLConfig_Host checks the servers that run on the host of the Agent,
+// with the command lines that name their configuration file.
+func TestPostgreSQLConfig_Host(t *testing.T) {
+	dir := t.TempDir()
+	for name, content := range map[string]string{
+		"data/postgresql.conf": "work_mem = 4MB\n",
+		"etc/postgresql.conf":  "include_dir = 'conf.d'\n",
+		"etc/conf.d/work.conf": "work_mem = 8MB\n",
+	} {
+		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0644))
+	}
+	data, config := filepath.Join(dir, "data"), filepath.Join(dir, "etc/postgresql.conf")
+	for _, tt := range []struct {
+		name     string
+		root     string
+		args     []string
+		wantPath string
+		want     string
+	}{
+		{"Debian", "", []string{"-D", data, "-c", "config_file=" + config}, config, "8MB"},
+		{"root", "/", []string{"-D", data, "-c", "config_file=" + config}, config, "8MB"},
+		{"before the data directory", "", []string{"-c", "config_file=" + config, "-D", data}, config, "8MB"},
+		{"two configurations", "", []string{"-c", "config_file=/missing.conf", "-c", "config_file=" + config}, config, "8MB"},
+		{"one argument", "", []string{"-D" + data, "-cconfig_file=" + config}, config, "8MB"},
+		{"long option", "", []string{"-D", data, "--config_file=" + config}, config, "8MB"},
+		{"long option with a hyphen", "", []string{"-D", data, "--config-file=" + config}, config, "8MB"},
+		{"data directory", "", []string{"-D", data}, filepath.Join(data, "postgresql.conf"), "4MB"},
+		{"data directory in one argument", "", []string{"-D" + data}, filepath.Join(data, "postgresql.conf"), "4MB"},
+		{"two data directories", "", []string{"-D", "/missing", "-D", data}, filepath.Join(data, "postgresql.conf"), "4MB"},
+		{"empty configuration", "", []string{"-D", data, "-c", "config_file="}, filepath.Join(data, "postgresql.conf"), "4MB"},
+		{"last option without its value", "", []string{"-D", data, "-D"}, filepath.Join(data, "postgresql.conf"), "4MB"},
+		{"last long option without its value", "", []string{"-D", data, "--config-file"}, filepath.Join(data, "postgresql.conf"), "4MB"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			proc, stop := launchFakeProcess(t.Context(), t, "postgres", tt.args...)
+			defer stop()
+
+			_, c, ok := LoadConfiguration(t.Context(), tt.root, proc)
+			require.True(t, ok)
+			assert.Equal(t, tt.wantPath, c.ConfigFilePath)
+			assert.Equal(t, map[string]string{"work_mem": tt.want}, c.ConfigData)
+		})
+	}
+}
+
+// TestPostgreSQLConfig_OtherName checks that the loader logs, at a bounded length,
+// a configuration file that it leaves out for its name, and that it logs nothing
+// for the files that a configuration includes.
+func TestPostgreSQLConfig_OtherName(t *testing.T) {
+	logs := captureWarnings(t)
+	dir := t.TempDir()
+	config := filepath.Join(dir, "postgresql.cfg")
+	for config, want := range map[string]string{
+		config:                          fmt.Sprintf("cannot load the PostgreSQL configuration %.200q", config),
+		strings.Repeat("/\x01", 50_000): "cannot load the PostgreSQL configuration",
+	} {
+		proc, stop := launchFakeProcess(t.Context(), t, "postgres", "--config-file="+config)
+		_, ok := LoadPostgreSQLConfig(t.Context(), "/", proc)
+		stop()
+		assert.False(t, ok)
+		assert.Contains(t, logs.String(), want)
+		assert.Less(t, logs.Len(), 1200)
+		logs.Reset()
+	}
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "postgresql.conf"), []byte("include 'postgresql.cfg'\n"), 0644))
+	proc, stop := launchFakeProcess(t.Context(), t, "postgres", "-D", dir)
+	defer stop()
+	_, ok := LoadPostgreSQLConfig(t.Context(), "/", proc)
+	assert.True(t, ok)
+	assert.Empty(t, logs.String())
+}
+
+func TestMongoDBConfig_Host(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "mongod.conf")
+	require.NoError(t, os.WriteFile(configPath, []byte(mongodConfigSample), 0644))
+	proc, stop := launchFakeProcess(t.Context(), t, "mongod", "--config", configPath)
+	defer stop()
+
+	resourceType, c, ok := LoadConfiguration(t.Context(), "", proc)
+	require.True(t, ok)
+	assert.Equal(t, types.ResourceTypeDbMongodb, resourceType)
+	assert.Equal(t, configPath, c.ConfigFilePath)
+}
+
+// TestPostgreSQLConfig_Postmaster checks a server that runs as postmaster, a link
+// to postgres in the package of RHEL 8.
+func TestPostgreSQLConfig_Postmaster(t *testing.T) {
+	data := t.TempDir()
+	configPath := filepath.Join(data, "postgresql.conf")
+	require.NoError(t, os.WriteFile(configPath, []byte("work_mem = 4MB\n"), 0644))
+	proc, stop := launchFakeProcess(t.Context(), t, "postmaster", "-D", data)
+	defer stop()
+
+	resourceType, c, ok := LoadConfiguration(t.Context(), "", proc)
+	require.True(t, ok)
+	assert.Equal(t, types.ResourceTypeDbPostgresql, resourceType)
+	assert.Equal(t, configPath, c.ConfigFilePath)
+
+	res, ok := LoadDBResourceFromPID(t.Context(), proc.Pid)
+	require.True(t, ok)
+	assert.Equal(t, configPath, res.Config.ConfigFilePath)
 }
 
 func TestPostgreSQLConfig_IncludeIfExists(t *testing.T) {
@@ -707,10 +1290,10 @@ include 'circular.conf'
 		for i := range 12 {
 			filename := filepath.Join(hostroot, "/etc/postgresql", "deep.conf")
 			if i > 0 {
-				filename = filepath.Join(hostroot, "/etc/postgresql", "level"+string(rune('0'+i))+".conf")
+				filename = filepath.Join(hostroot, "/etc/postgresql", "level"+strconv.Itoa(i)+".conf")
 			}
-			nextFile := "level" + string(rune('0'+i+1)) + ".conf"
-			config := "max_connections = " + string(rune('0'+i)) + "\n"
+			nextFile := "level" + strconv.Itoa(i+1) + ".conf"
+			config := "max_connections = " + strconv.Itoa(i) + "\n"
 			if i < 11 {
 				config += "include '" + nextFile + "'\n"
 			}
@@ -724,10 +1307,8 @@ include 'circular.conf'
 
 		c, ok := LoadPostgreSQLConfig(context.Background(), hostroot, proc)
 		assert.True(t, ok)
-		// Should stop at depth 10 and not crash
-		if assert.NotNil(t, c) {
-			assert.NotNil(t, c.ConfigData)
-		}
+		require.NotNil(t, c)
+		assert.Equal(t, map[string]string{"max_connections": "10"}, c.ConfigData)
 	})
 }
 
@@ -2094,3 +2675,31 @@ net:
 
 #auditLog:
 `
+
+// TestLoadDBResourceFromPID_Program checks that a process gives its database when
+// it has the name of its program, and none under the name of another.
+func TestLoadDBResourceFromPID_Program(t *testing.T) {
+	dir := t.TempDir()
+	mongod := filepath.Join(dir, "mongod.conf")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "postgresql.conf"), []byte("work_mem = 4MB\n"), 0644))
+	require.NoError(t, os.WriteFile(mongod, []byte(mongodConfigSample), 0644))
+	for name, args := range map[string][]string{
+		"postgres": {"-D", dir},
+		"mongod":   {"--config", mongod},
+	} {
+		proc, stop := launchFakeProcess(t.Context(), t, name, args...)
+		_, ok := LoadDBResourceFromPID(t.Context(), proc.Pid)
+		assert.True(t, ok, name)
+		stop()
+	}
+
+	const comm = "/proc/self/comm"
+	old, err := os.ReadFile(comm)
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, os.WriteFile(comm, old, 0)) }()
+	for _, name := range []string{"postgres", "postmaster"} { // which need no configuration file
+		require.NoError(t, os.WriteFile(comm, []byte(name), 0))
+		_, ok := LoadDBResourceFromPID(t.Context(), int32(os.Getpid()))
+		assert.False(t, ok, name)
+	}
+}
