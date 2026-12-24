@@ -124,6 +124,16 @@ func main() {
 	}
 
 	fmt.Printf("pid %d workers %d\n", os.Getpid(), *workers)
+	// In agentless mode the program drives the runtime itself once it has
+	// started (with -load, or right away under LD_PRELOAD).
+	agentDone := make(chan error, 1)
+	startAgentless := func() {
+		if !agentlessRequested() {
+			agentDone <- nil
+			return
+		}
+		go func() { agentDone <- runAgentless() }()
+	}
 	if *loadPath != "" {
 		go func() {
 			time.Sleep(*loadAfter)
@@ -131,7 +141,10 @@ func main() {
 				panic(err)
 			}
 			fmt.Println("dynpoc started with " + loadMethod)
+			startAgentless()
 		}()
+	} else {
+		startAgentless()
 	}
 
 	runtime.SetCPUProfileRate(1000)
@@ -257,6 +270,9 @@ func main() {
 		}()
 	}
 	time.Sleep(*duration)
+	if err := <-agentDone; err != nil {
+		panic(fmt.Sprintf("agentless: %v", err))
+	}
 	if *stealSig != 0 {
 		fmt.Printf("signal %d delivered to the program %d times\n", *stealSig, stolen.Load())
 	}
