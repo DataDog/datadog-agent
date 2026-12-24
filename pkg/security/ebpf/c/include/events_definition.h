@@ -282,6 +282,9 @@ struct imds_event_t {
     struct network_context_t network;
 
     u32 credential_source;
+    u16 body_len;
+    u8 body_truncated;
+    u8 padding;
     u8 body[IMDS_MAX_LENGTH];
 };
 

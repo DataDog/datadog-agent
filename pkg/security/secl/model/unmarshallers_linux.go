@@ -1181,21 +1181,25 @@ func (e *DNSEvent) UnmarshalBinary(data []byte) (int, error) {
 
 // UnmarshalBinary unmarshalls a binary representation of itself
 func (e *IMDSEvent) UnmarshalBinary(data []byte) (int, error) {
-	if len(data) < 4 {
+	if len(data) < 8 {
 		return 0, ErrNotEnoughData
 	}
 	e.CredentialSource = binary.NativeEndian.Uint32(data[0:4])
+	bodyLen := int(binary.NativeEndian.Uint16(data[4:6]))
+	truncated := data[6] != 0
 
-	// the HTTP payload captured by the kernel follows the credential source
-	body := data[4:]
-	if len(body) < 10 {
+	// the HTTP payload captured by the kernel follows, perf records may end with padding
+	if bodyLen < 10 || len(data)-8 < bodyLen {
 		return 0, ErrNotEnoughData
 	}
+	body := data[8 : 8+bodyLen]
 
 	firstWord := strings.SplitN(string(body[0:10]), " ", 2)
 	switch {
 	case strings.HasPrefix(firstWord[0], "HTTP"):
-		resp, err := http.ReadResponse(bufio.NewReader(bytes.NewBuffer(body)), nil)
+		resp, err := readIMDSMessage(body, truncated, nil, func(r *bufio.Reader) (*http.Response, error) {
+			return http.ReadResponse(r, nil)
+		})
 		if err != nil {
 			return 0, fmt.Errorf("failed to parse IMDS response: %v", err)
 		}
@@ -1231,7 +1235,7 @@ func (e *IMDSEvent) UnmarshalBinary(data []byte) (int, error) {
 		http.MethodOptions,
 		http.MethodTrace,
 	}, firstWord[0]):
-		req, err := http.ReadRequest(bufio.NewReader(bytes.NewBuffer(body)))
+		req, err := readIMDSMessage(body, truncated, closeIMDSRequestLine, http.ReadRequest)
 		if err != nil {
 			return 0, fmt.Errorf("failed to parse IMDS request: %v", err)
 		}
@@ -1247,6 +1251,40 @@ func (e *IMDSEvent) UnmarshalBinary(data []byte) (int, error) {
 	}
 
 	return len(data), nil
+}
+
+// readIMDSMessage parses the HTTP message captured by the kernel with read. When the kernel cut the message to the
+// size of its buffer, a message that doesn't parse is parsed again from its complete lines, taken as the whole header
+// block, or, without any complete line, from its first line closed by closeLine.
+func readIMDSMessage[T any](body []byte, truncated bool, closeLine func([]byte) []byte, read func(*bufio.Reader) (T, error)) (T, error) {
+	msg, err := read(bufio.NewReader(bytes.NewReader(body)))
+	if err == nil || !truncated {
+		return msg, err
+	}
+
+	var head []byte
+	if end := bytes.LastIndexByte(body, '\n'); end >= 0 {
+		head = append(body[:end+1:end+1], "\r\n"...)
+	} else if closeLine != nil {
+		head = closeLine(body)
+	} else {
+		return msg, err
+	}
+	if headMsg, headErr := read(bufio.NewReader(bytes.NewReader(head))); headErr == nil {
+		return headMsg, nil
+	}
+	return msg, err
+}
+
+// closeIMDSRequestLine returns a request line cut by the kernel as a complete request: its method and the captured
+// part of its target, without a cut escape so that the target still parses
+func closeIMDSRequestLine(line []byte) []byte {
+	method, target, _ := bytes.Cut(line, []byte(" "))
+	target, _, _ = bytes.Cut(target, []byte(" "))
+	if i := bytes.LastIndexByte(target, '%'); i >= 0 && i >= len(target)-2 {
+		target = target[:i]
+	}
+	return fmt.Appendf(nil, "%s %s HTTP/1.1\r\n\r\n", method, target)
 }
 
 func (e *IMDSEvent) fillFromIMDSHeader(header http.Header, url string) {
