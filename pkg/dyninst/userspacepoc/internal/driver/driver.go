@@ -307,6 +307,34 @@ func Open(pid int, timeout time.Duration) (*proto.Client, error) {
 	return c, nil
 }
 
+// runtimePackages are the packages whose code can run where a probe must
+// not: on the signal stack, without a g, with signals blocked, or holding
+// runtime locks.
+var runtimePackages = []string{
+	"runtime.", "runtime/internal/", "internal/runtime/", "internal/abi.",
+	"internal/bytealg.", "internal/cpu.", "internal/chacha8rand.",
+	"internal/goarch.", "internal/goos.",
+}
+
+// probeable returns an error if a probe in f could break the process.
+// runtime.recovery is the exception, probed to see panics unwind frames:
+// it runs on an ordinary goroutine stack.
+func probeable(f *binfo.Func) error {
+	if f.Name == "runtime.recovery" {
+		return nil
+	}
+	for _, p := range runtimePackages {
+		if strings.HasPrefix(f.Name, p) {
+			return errors.New("functions of the Go runtime cannot be probed")
+		}
+	}
+	if f.Flag&(binfo.FuncFlagAsm|binfo.FuncFlagSPWrite|binfo.FuncFlagTopFrame) != 0 {
+		return errors.New("assembly functions and functions that write " +
+			"the stack pointer cannot be probed")
+	}
+	return nil
+}
+
 // stubSpace is the trampoline space each attach point's stub gets.
 const stubSpace = 256
 
@@ -384,6 +412,9 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (_ *Session, retErr err
 		f, err := bin.LookupFuncCode(fn)
 		if err != nil {
 			return nil, err
+		}
+		if err := probeable(f); err != nil {
+			return nil, fmt.Errorf("%s: %w", fn, err)
 		}
 		var p *plan.Plan
 		var fx *plan.Effects

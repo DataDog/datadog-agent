@@ -53,7 +53,16 @@ type Func struct {
 	// DeferReturn is the runtime address of the function's "CALL
 	// runtime.deferreturn", where a recovered panic resumes it, or 0.
 	DeferReturn uint64
+	// Flag is the runtime's abi.FuncFlag of the function.
+	Flag uint8
 }
+
+// The bits of Func.Flag (abi.FuncFlag).
+const (
+	FuncFlagTopFrame = 1 << 0
+	FuncFlagSPWrite  = 1 << 1
+	FuncFlagAsm      = 1 << 2
+)
 
 // Binary is the target's executable.
 type Binary struct {
@@ -313,7 +322,7 @@ func (b *Binary) funcFromSym(sym *elf.Symbol, withParams bool) (*Func, error) {
 		}
 	}
 	return &Func{Name: name, Addr: sym.Value + b.Bias, Code: code, Params: params,
-		UnsafePoints: ups, DeferReturn: deferReturn}, nil
+		UnsafePoints: ups, DeferReturn: deferReturn, Flag: ft.flag}, nil
 }
 
 func (b *Binary) read(vaddr, size uint64) ([]byte, error) {

@@ -33,6 +33,8 @@ type funcTab struct {
 	// runtime.deferreturn", where a recovered panic resumes the function,
 	// or 0 if it has none.
 	deferReturn uint64
+	// flag is the _func field of the same name (abi.FuncFlag).
+	flag uint8
 }
 
 // pclntab is a binary's .gopclntab (Go 1.20+ layout, 64-bit).
@@ -109,7 +111,7 @@ func (t *pclntab) funcTab(vaddr uint64) (*funcTab, error) {
 	// _func: entryOff, nameOff, args, deferreturn, pcsp, pcfile, pcln,
 	// npcdata, cuOffset, startLine (4 bytes each), funcID, flag, pad,
 	// nfuncdata (1 byte each), then npcdata uint32 offsets into pctab.
-	ft := &funcTab{}
+	ft := &funcTab{flag: fn[41]}
 	if dr := le.Uint32(fn[12:]); dr != 0 {
 		ft.deferReturn = vaddr + uint64(dr)
 	}

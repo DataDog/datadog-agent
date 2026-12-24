@@ -72,12 +72,45 @@ func ARM64At(addr uint64, code []byte, pc uint64) (*Plan, error) {
 	if err := relocatableARM64(insn); err != nil {
 		return nil, fmt.Errorf("instruction at %#x: %w", pc, err)
 	}
+	if inExclusiveARM64(code, off) {
+		return nil, fmt.Errorf("instruction at %#x is inside an exclusive "+
+			"load/store sequence", pc)
+	}
 	return &Plan{
 		Site: pc,
 		Len:  4,
 		Orig: append([]byte(nil), insn...),
 		insn: binary.LittleEndian.Uint32(insn),
 	}, nil
+}
+
+// inExclusiveARM64 reports whether the instruction at off follows a
+// load-exclusive whose store-exclusive has not run yet: the compiler inlines
+// such loops for atomics, and a probe inside one clears the exclusive
+// monitor on every iteration.
+func inExclusiveARM64(code []byte, off uint64) bool {
+	// The loops the compiler emits have at most two instructions between
+	// the load and the store; the architecture only promises progress for
+	// loops much shorter than this.
+	const window = 16
+	for n, o := 0, int64(off)-4; n < window && o >= 0; n, o = n+1, o-4 {
+		in, err := arm64asm.Decode(code[o : o+4])
+		if err != nil {
+			// The decoder does not know every instruction (LSE atomics, for
+			// one): keep looking past it.
+			continue
+		}
+		switch in.Op {
+		case arm64asm.LDXR, arm64asm.LDXRB, arm64asm.LDXRH, arm64asm.LDXP,
+			arm64asm.LDAXR, arm64asm.LDAXRB, arm64asm.LDAXRH, arm64asm.LDAXP:
+			return true
+		case arm64asm.STXR, arm64asm.STXRB, arm64asm.STXRH, arm64asm.STXP,
+			arm64asm.STLXR, arm64asm.STLXRB, arm64asm.STLXRH, arm64asm.STLXP,
+			arm64asm.CLREX, arm64asm.RET, arm64asm.B, arm64asm.BR:
+			return false
+		}
+	}
+	return false
 }
 
 // relocatableARM64 reports whether the instruction can run unchanged at
@@ -93,11 +126,28 @@ func relocatableARM64(insn []byte) error {
 		}
 	}
 	switch in.Op {
-	case arm64asm.B, arm64asm.BL, arm64asm.BR, arm64asm.BLR, arm64asm.RET,
+	case arm64asm.B, arm64asm.BL, arm64asm.BLR,
 		arm64asm.CBZ, arm64asm.CBNZ, arm64asm.TBZ, arm64asm.TBNZ,
 		arm64asm.ADR, arm64asm.ADRP:
+		// BLR is position-independent, but the return address it leaves
+		// would be in the stub, where the Go runtime cannot unwind.
+		return fmt.Errorf("cannot relocate %s", arm64asm.GNUSyntax(in))
+	case arm64asm.LDXR, arm64asm.LDXRB, arm64asm.LDXRH, arm64asm.LDXP,
+		arm64asm.LDAXR, arm64asm.LDAXRB, arm64asm.LDAXRH, arm64asm.LDAXP,
+		arm64asm.STXR, arm64asm.STXRB, arm64asm.STXRH, arm64asm.STXP,
+		arm64asm.STLXR, arm64asm.STLXRB, arm64asm.STLXRH, arm64asm.STLXP,
+		arm64asm.CLREX:
+		// A probe between a load-exclusive and its store-exclusive clears
+		// the monitor every time, and the loop never ends.
+		return fmt.Errorf("%s is part of an exclusive sequence",
+			arm64asm.GNUSyntax(in))
+	case arm64asm.BRK, arm64asm.HLT, arm64asm.SVC, arm64asm.HVC,
+		arm64asm.SMC, arm64asm.ERET, arm64asm.DCPS1, arm64asm.WFE,
+		arm64asm.WFI:
+		// Traps and system calls report the PC of the stub.
 		return fmt.Errorf("cannot relocate %s", arm64asm.GNUSyntax(in))
 	}
+	// RET and BR jump to a register, wherever they run.
 	return nil
 }
 
