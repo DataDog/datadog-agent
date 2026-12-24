@@ -14,7 +14,7 @@
 //	staging-lite iterate  deploy then churn, and report how long each step took
 //	staging-lite down     destroy everything
 //
-// `up` stores the stack outputs in a state file, which the other subcommands load with
+// `up` encrypts stack outputs in a state file, which the other subcommands decrypt and load with
 // the StaticStackProvisioner: they talk to the cluster directly, without running Pulumi.
 package main
 
@@ -235,20 +235,20 @@ func fakeintakeOptions() []fakeintakescenario.Option {
 }
 
 // savedFakeintakeURL returns the fakeintake URL of the environment's state, or "" without one.
-func savedFakeintakeURL(c commonFlags) string {
-	b, err := os.ReadFile(c.statePath())
+func savedFakeintakeURL(c commonFlags) (string, error) {
+	state, err := c.stateMetadata()
 	if err != nil {
-		return ""
+		return "", err
 	}
-	var state struct {
-		FakeIntake struct {
-			URL string `json:"url"`
-		} `json:"fakeIntake"`
+	var fakeintake struct {
+		URL string `json:"url"`
 	}
-	if json.Unmarshal(b, &state) != nil {
-		return ""
+	if raw, ok := state["fakeIntake"]; ok {
+		if err := json.Unmarshal(raw, &fakeintake); err != nil {
+			return "", errors.New("invalid fakeintake state")
+		}
 	}
-	return state.FakeIntake.URL
+	return fakeintake.URL, nil
 }
 
 func cmdUp(args []string) error {
@@ -264,6 +264,10 @@ func cmdUp(args []string) error {
 		return err
 	}
 	if err := setPulumiPassphrase(); err != nil {
+		return err
+	}
+	previousFakeintake, err := savedFakeintakeURL(c)
+	if err != nil {
 		return err
 	}
 	if err := checkSSHKey(); err != nil {
@@ -297,7 +301,6 @@ func cmdUp(args []string) error {
 	}
 	ctx := standalone.NewContext(c.stateDir)
 	start := time.Now()
-	previousFakeintake := savedFakeintakeURL(c)
 	env, err := standalone.Provision[sandboxEnv](ctx, c.name, pulumiProvisioner(c.name, *instanceType))
 	if err != nil {
 		return err
@@ -317,8 +320,8 @@ func cmdUp(args []string) error {
 	if err != nil {
 		return err
 	}
-	// The state holds the cluster's kubeconfig: keep it private.
-	if err := os.WriteFile(c.statePath(), b, 0o600); err != nil {
+	// The snapshot includes cluster credentials: persist only encrypted bytes.
+	if err := c.writeState(b); err != nil {
 		return err
 	}
 	res := map[string]any{"step": "up", "environment": c.name, "instance_type": *instanceType, "seconds": time.Since(start).Seconds(), "state": c.statePath(), "fakeintake": env.FakeIntake.URL}
@@ -370,11 +373,15 @@ func cmdDown(args []string) error {
 }
 
 func loadEnv(c commonFlags) (*sandboxEnv, error) {
-	if _, err := os.Stat(c.statePath()); err != nil {
+	data, err := c.readState()
+	if errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("no state for environment %q (%w): run `staging-lite up --name %s` first", c.name, err, c.name)
 	}
+	if err != nil {
+		return nil, err
+	}
 	ctx := standalone.NewContext(c.stateDir)
-	env, err := standalone.Provision[sandboxEnv](ctx, c.name, provisioners.NewStaticStackProvisioner[sandboxEnv]("", c.statePath()))
+	env, err := standalone.Provision[sandboxEnv](ctx, c.name, provisioners.NewStaticStackProvisionerFromJSON[sandboxEnv]("", data))
 	if err != nil {
 		return nil, err
 	}
@@ -685,17 +692,11 @@ func copyToVM(env *sandboxEnv, src, dst string) (err error) {
 	return nil
 }
 
-// setPulumiPassphrase sets PULUMI_CONFIG_PASSPHRASE from the runner profile (the passphrase of
-// ~/.test_infra_config.yaml locally) when the environment has none, as the CI profile does.
+// setPulumiPassphrase exposes the resolved E2E passphrase to Pulumi Automation.
+// The same value encrypts the separate staging-lite snapshot.
 func setPulumiPassphrase() error {
-	if _, ok := os.LookupEnv("PULUMI_CONFIG_PASSPHRASE"); ok {
-		return nil
-	}
-	if _, ok := os.LookupEnv("PULUMI_CONFIG_PASSPHRASE_FILE"); ok {
-		return nil
-	}
-	passphrase, err := runner.GetProfile().SecretStore().GetWithDefault(parameters.PulumiPassword, "")
-	if err != nil || passphrase == "" {
+	passphrase, err := statePassphrase()
+	if err != nil {
 		return err
 	}
 	return os.Setenv("PULUMI_CONFIG_PASSPHRASE", passphrase)
