@@ -693,12 +693,12 @@ func (l *Loader) loadData(
 	// TODO: Remove this by either fully eliminating the rcscrape eBPF program
 	// or fully decoupling it from this program infrastructure.
 	if serialized.commonTypes != (ir.CommonTypes{}) {
-		if err := setCommonConstants(spec, serialized); err != nil {
+		if err := setCommonConstants(specVarSetter(spec), serialized); err != nil {
 			return nil, fmt.Errorf("failed to set common constants: %w", err)
 		}
 	}
 
-	if err := setMapHashConstants(spec, serialized); err != nil {
+	if err := setMapHashConstants(specVarSetter(spec), serialized); err != nil {
 		return nil, fmt.Errorf("failed to set map hash constants: %w", err)
 	}
 	if serialized.isARM64 {
@@ -796,21 +796,18 @@ func (l *Loader) loadData(
 	return m, nil
 }
 
-func setCommonConstants(spec *ebpf.CollectionSpec, serialized *serializedProgram) error {
-	if err := setVariable(
-		spec, "VARIABLE_runtime_dot_firstmoduledata",
+func setCommonConstants(set varSetter, serialized *serializedProgram) error {
+	if err := set("VARIABLE_runtime_dot_firstmoduledata",
 		serialized.goModuledataInfo.FirstModuledataAddr,
 	); err != nil {
 		return err
 	}
-	if err := setVariable(
-		spec, "OFFSET_runtime_dot_moduledata__types",
+	if err := set("OFFSET_runtime_dot_moduledata__types",
 		serialized.goModuledataInfo.TypesOffset,
 	); err != nil {
 		return err
 	}
-	if err := setVariable(
-		spec, "OFFSET_runtime_dot_moduledata__etypes",
+	if err := set("OFFSET_runtime_dot_moduledata__etypes",
 		serialized.goModuledataInfo.ETypesOffset,
 	); err != nil {
 		return err
@@ -849,7 +846,7 @@ func setCommonConstants(spec *ebpf.CollectionSpec, serialized *serializedProgram
 			panic(err)
 		}
 
-		if err := setVariable(spec, f.variableName, offset); err != nil {
+		if err := set(f.variableName, offset); err != nil {
 			return fmt.Errorf(
 				"failed to set %s for %s in %s: %w",
 				f.variableName, f.fieldName, f.s.Name, err,
@@ -878,7 +875,7 @@ func setCommonConstants(spec *ebpf.CollectionSpec, serialized *serializedProgram
 		)
 		return nil
 	}
-	if err := setVariable(spec, "OFFSET_runtime_dot_g___panic", gPanicOff); err != nil {
+	if err := set("OFFSET_runtime_dot_g___panic", gPanicOff); err != nil {
 		return fmt.Errorf("failed to set OFFSET_runtime_dot_g___panic: %w", err)
 	}
 	var missing []string
@@ -897,7 +894,7 @@ func setCommonConstants(spec *ebpf.CollectionSpec, serialized *serializedProgram
 			missing = append(missing, f.fieldName)
 			continue
 		}
-		if err := setVariable(spec, f.variableName, off); err != nil {
+		if err := set(f.variableName, off); err != nil {
 			return fmt.Errorf(
 				"failed to set %s for %s in runtime._panic: %w",
 				f.variableName, f.fieldName, err,
@@ -914,18 +911,18 @@ func setCommonConstants(spec *ebpf.CollectionSpec, serialized *serializedProgram
 	return nil
 }
 
-func setMapHashConstants(spec *ebpf.CollectionSpec, serialized *serializedProgram) error {
+func setMapHashConstants(set varSetter, serialized *serializedProgram) error {
 	info := serialized.goMapHashInfo
 	// These are optional — only set if the addresses were found in DWARF.
 	// If not found (zero), the BPF code will not be able to compute hashes
 	// and map index expressions will fail gracefully at runtime.
 	if info.UseAeshashAddr != 0 {
-		if err := setVariable(spec, "VARIABLE_runtime_dot_useAeshash", info.UseAeshashAddr); err != nil {
+		if err := set("VARIABLE_runtime_dot_useAeshash", info.UseAeshashAddr); err != nil {
 			return err
 		}
 	}
 	if info.AeskeyschedAddr != 0 {
-		if err := setVariable(spec, "VARIABLE_runtime_dot_aeskeysched", info.AeskeyschedAddr); err != nil {
+		if err := set("VARIABLE_runtime_dot_aeskeysched", info.AeskeyschedAddr); err != nil {
 			return err
 		}
 	}
@@ -1001,4 +998,21 @@ func setVariable[I uint32 | uint64](
 		return fmt.Errorf("failed to set %s: %w", name, err)
 	}
 	return nil
+}
+
+// varSetter sets the load-time constant name of the program to value, a
+// uint32 or a uint64.
+type varSetter func(name string, value any) error
+
+func specVarSetter(spec *ebpf.CollectionSpec) varSetter {
+	return func(name string, value any) error {
+		switch v := value.(type) {
+		case uint32:
+			return setVariable(spec, name, v)
+		case uint64:
+			return setVariable(spec, name, v)
+		default:
+			return fmt.Errorf("variable %s: unsupported type %T", name, value)
+		}
+	}
 }
