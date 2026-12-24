@@ -278,7 +278,7 @@ func TestDatadogExternalQuery(t *testing.T) {
 			datadogClientComp := datadogclientmock.New(t).Comp
 			datadogClientComp.SetQueryMetricsFunc(test.queryfunc)
 			p := Processor{datadogClient: datadogClientComp}
-			points, err := p.queryDatadogExternal(testTime, test.queries, time.Duration(mockConfig.GetInt64("external_metrics_provider.bucket_size"))*time.Second)
+			points, err := p.queryDatadogExternal(t.Context(), testTime, test.queries, time.Duration(mockConfig.GetInt64("external_metrics_provider.bucket_size"))*time.Second)
 			if test.err != nil {
 				assert.EqualError(t, test.err, err.Error())
 			}
@@ -383,7 +383,7 @@ func TestDatadogExternalQueryFailsClosedOnInvalidQueryIndex(t *testing.T) {
 			})
 
 			p := Processor{datadogClient: datadogClientComp}
-			points, err := p.queryDatadogExternal(testTime, queries, time.Minute)
+			points, err := p.queryDatadogExternal(t.Context(), testTime, queries, time.Minute)
 			require.NoError(t, err)
 			require.Equal(t, invalidQueryResults(queries, testTime.Unix(), "Datadog API response did not match the submitted query batch"), points)
 		})
@@ -471,7 +471,7 @@ func TestQueryExternalMetricRejectsMultiExpressionQueriesRegardlessOfOrder(t *te
 			})
 
 			p := Processor{datadogClient: datadogClientComp, parallelQueries: 1}
-			points := p.QueryExternalMetric(test.queries, time.Minute)
+			points := p.QueryExternalMetric(t.Context(), test.queries, time.Minute)
 
 			require.False(t, points[invalidQuery].Valid)
 			require.ErrorContains(t, points[invalidQuery].Error, "top-level comma")

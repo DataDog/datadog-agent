@@ -18,11 +18,13 @@ import (
 
 	"gopkg.in/zorkian/go-datadog-api.v2"
 
-	"github.com/DataDog/datadog-agent/comp/core/telemetry/def"
+	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	le "github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver/leaderelection/metrics"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
+
+	"github.com/DataDog/dd-trace-go/v2/ddtrace/tracer"
 )
 
 var (
@@ -118,8 +120,19 @@ func (p *Processor) queryMetricsWithTelemetry(from, to int64, query string) ([]d
 // Queries must be validated by QueryExternalMetric before calling this function.
 // It should ALWAYS return either: (nil, err) or (map[string]Point, nil)
 // The former is used to signal a global error with the query, the latter is used to signal a successful query with potentially some errors per query.
-func (p *Processor) queryDatadogExternal(currentTime time.Time, ddQueries []string, timeWindow time.Duration) (map[string]Point, error) {
+func (p *Processor) queryDatadogExternal(ctx context.Context, currentTime time.Time, ddQueries []string, timeWindow time.Duration) (processedMetrics map[string]Point, err error) {
+	span, _ := tracer.StartSpanFromContext(
+		ctx,
+		"cluster_agent.external_metrics.query_external_metric",
+		tracer.ResourceName("QueryExternalMetric"),
+	)
+	defer func() {
+		span.Finish(tracer.WithError(err))
+	}()
+
 	ddQueriesLen := len(ddQueries)
+	span.SetTag("datadogmetric.nr_queries", ddQueriesLen)
+	span.SetTag("datadogmetric.time_window", timeWindow.Seconds())
 	if ddQueriesLen == 0 {
 		log.Tracef("No query in input - nothing to do")
 		return nil, nil
@@ -133,26 +146,33 @@ func (p *Processor) queryDatadogExternal(currentTime time.Time, ddQueries []stri
 		switch {
 		case apiErr.Code == RateLimitExceededAPIError:
 			ddRequests.Inc("rate_limit_error", le.JoinLeaderValue)
+			span.SetTag("datadogmetric.error_reason", "rate_limit_exceeded")
 		case apiErr.Code == UnprocessableEntityAPIError:
 			ddRequests.Inc("unprocessable_entity_error", le.JoinLeaderValue)
+			span.SetTag("datadogmetric.error_reason", "unprocessable_entity")
 		case apiErr.Code == DatadogAPIError:
 			ddRequests.Inc("response_error", le.JoinLeaderValue)
 			log.Debugf("Error while executing queries %v, err: %v", ddQueries, err)
+			span.SetTag("datadogmetric.error_reason", "response_error")
 		case apiErr.Code == OtherHTTPStatusCodeAPIError:
 			ddRequests.Inc("other_http_error", le.JoinLeaderValue)
 			log.Debugf("Error while executing queries %v, err: %v", ddQueries, err)
+			span.SetTag("datadogmetric.error_reason", "other_http_error")
 		case errors.Is(err, context.DeadlineExceeded):
 			ddRequests.Inc("timeout", le.JoinLeaderValue)
 			log.Debugf("Timeout while executing a batch of %d queries: %v", ddQueriesLen, err)
+			span.SetTag("datadogmetric.error_reason", "timeout")
 		default:
 			ddRequests.Inc("unknown_error", le.JoinLeaderValue)
 			log.Debugf("Error while executing queries %v, err: %v", ddQueries, err)
+			span.SetTag("datadogmetric.error_reason", "unknown_error")
 		}
 		return nil, apiErr
 	}
 	ddRequests.Inc("success", le.JoinLeaderValue)
+	span.SetTag("datadogmetric.series_count", len(seriesSlice))
 
-	processedMetrics := make(map[string]Point, ddQueriesLen)
+	processedMetrics = make(map[string]Point, ddQueriesLen)
 	matchedQueries := make([]string, len(seriesSlice))
 	for i, serie := range seriesSlice {
 		matchedQuery, err := matchDatadogExternalSeries(serie, ddQueries)

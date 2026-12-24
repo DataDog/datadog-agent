@@ -152,7 +152,7 @@ type fakeProcessor struct {
 	processFunc      func(metrics []custommetrics.ExternalMetricValue) map[string]custommetrics.ExternalMetricValue
 }
 
-func (h *fakeProcessor) UpdateExternalMetrics(emList map[string]custommetrics.ExternalMetricValue) (updated map[string]custommetrics.ExternalMetricValue) {
+func (h *fakeProcessor) UpdateExternalMetrics(_ context.Context, emList map[string]custommetrics.ExternalMetricValue) (updated map[string]custommetrics.ExternalMetricValue) {
 	if h.updateMetricFunc != nil {
 		return h.updateMetricFunc(emList)
 	}
@@ -167,7 +167,7 @@ func (h *fakeProcessor) ProcessEMList(metrics []custommetrics.ExternalMetricValu
 }
 
 //nolint:revive // TODO(CAPP) Fix revive linter
-func (h *fakeProcessor) QueryExternalMetric(queries []string, timeWindow time.Duration) map[string]autoscalers.Point {
+func (h *fakeProcessor) QueryExternalMetric(_ context.Context, queries []string, timeWindow time.Duration) map[string]autoscalers.Point {
 	return nil
 }
 

@@ -8,6 +8,7 @@
 package externalmetrics
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
@@ -37,11 +38,11 @@ type mockedProcessor struct {
 	points map[string]autoscalers.Point
 }
 
-func (p *mockedProcessor) UpdateExternalMetrics(map[string]custommetrics.ExternalMetricValue) map[string]custommetrics.ExternalMetricValue {
+func (p *mockedProcessor) UpdateExternalMetrics(_ context.Context, _ map[string]custommetrics.ExternalMetricValue) map[string]custommetrics.ExternalMetricValue {
 	return nil
 }
 
-func (p *mockedProcessor) QueryExternalMetric([]string, time.Duration) map[string]autoscalers.Point {
+func (p *mockedProcessor) QueryExternalMetric(_ context.Context, _ []string, _ time.Duration) map[string]autoscalers.Point {
 	return p.points
 }
 
@@ -244,7 +245,7 @@ func TestRetrieveMetricsExcludesInvalidMultiExpressionQueriesRegardlessOfOrder(t
 			processor := autoscalers.NewProcessor(datadogClientComp)
 			metricsRetriever, err := NewMetricsRetriever(0, 300, processor, getIsLeaderFunction(true), &store, false)
 			require.NoError(t, err)
-			metricsRetriever.retrieveMetricsValuesSlice(orderedMetrics)
+			metricsRetriever.retrieveMetricsValuesSlice(t.Context(), orderedMetrics)
 
 			select {
 			case query := <-queried:
