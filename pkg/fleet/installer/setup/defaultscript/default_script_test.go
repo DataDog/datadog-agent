@@ -186,3 +186,12 @@ func TestGetLibraryVersionIISRum(t *testing.T) {
 	e := &env.Env{ApmLibraries: map[env.ApmLibLanguage]env.ApmLibVersion{"iis-rum": ""}}
 	assert.Equal(t, "1", getLibraryVersion(e, common.DatadogAPMLibraryIISRumPackage))
 }
+
+func TestEnvVarTelemetryValueRedactsURLCredentials(t *testing.T) {
+	const withCredentials = "http://user:s3cret@host.example.com:3128"
+	for _, envVar := range []string{"DD_URL", "DD_PROXY_HTTP", "DD_PROXY_HTTPS", "DD_INSTALLER_REGISTRY_URL"} {
+		require.Contains(t, supportedEnvVars, envVar, "%s is reported in setup telemetry", envVar)
+		assert.Equal(t, "http://xxxxx@host.example.com:3128", envVarTelemetryValue(envVar, withCredentials))
+	}
+	assert.Equal(t, "datadoghq.eu", envVarTelemetryValue("DD_SITE", "datadoghq.eu"), "other values are reported as-is")
+}
