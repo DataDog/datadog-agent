@@ -12,7 +12,19 @@ Complete the [E2E setup](../index.md#one-time-setup) for your GitHub team:
 dda inv e2e.setup --team=<github-team>
 ```
 
-The local environment snapshot is encrypted with the same non-empty passphrase as the E2E setup. The CLI checks `PULUMI_CONFIG_PASSPHRASE`, then `PULUMI_CONFIG_PASSPHRASE_FILE`, then the E2E runner profile. Keep that passphrase available when reusing an environment; commands decrypt the snapshot only in memory.
+The local environment snapshot is encrypted with a non-empty Pulumi passphrase. The CLI checks `PULUMI_CONFIG_PASSPHRASE`, then `PULUMI_CONFIG_PASSPHRASE_FILE`, then the E2E runner profile’s secret store (`E2E_PULUMI_PASSWORD` locally). Keep that passphrase available when reusing an environment; commands decrypt the snapshot only in memory.
+
+Keep the passphrase in an OS credential store and export it into the command environment instead of adding it to the YAML configuration. After saving it under the service name `staging-lite-pulumi`, use the command for your OS:
+
+```bash
+# macOS Keychain
+export PULUMI_CONFIG_PASSPHRASE="$(security find-generic-password -s staging-lite-pulumi -w)"
+
+# Linux Secret Service
+export PULUMI_CONFIG_PASSPHRASE="$(secret-tool lookup service staging-lite-pulumi)"
+```
+
+For an existing environment, keep its current passphrase when moving it to the credential store; a different passphrase cannot decrypt its state.
 
 Docker is needed on the driving machine when transferring a local image. The current VM and kind nodes use Linux amd64. Build the local image for that architecture with the DDA command below. A binary built natively on an arm64 workstation is unsuitable for an amd64 overlay.
 
