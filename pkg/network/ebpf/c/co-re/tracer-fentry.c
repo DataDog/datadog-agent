@@ -863,7 +863,13 @@ SEC("iter/bpf_sk_storage_map")
 int sk_counters_sync_iter(struct bpf_iter__bpf_sk_storage_map *ctx) {
     struct sock *sk = ctx->sk;
     tcp_sk_counters_t *sto = ctx->value;
-    if (!sk || !sto || sto->flushed) {
+    if (!sk || !sto) {
+        return 0;
+    }
+    // One byte of output per socket, so that a read() returns once it has filled the reader's buffer: an
+    // iterator that writes nothing walks up to a million sockets in one read, without rescheduling.
+    bpf_seq_write(ctx->meta->seq, &sto->flushed, 1);
+    if (sto->flushed) {
         return 0;
     }
     struct tcp_sock *tp = bpf_skc_to_tcp_sock(sk);
