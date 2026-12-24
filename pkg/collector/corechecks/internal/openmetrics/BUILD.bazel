@@ -1,0 +1,12 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "openmetrics",
+    srcs = ["scrape.go"],
+    importpath = "github.com/DataDog/datadog-agent/pkg/collector/corechecks/internal/openmetrics",
+    visibility = [
+        "//pkg/collector/corechecks/cluster/datadog_cluster_agent:__pkg__",
+        "//pkg/collector/corechecks/containers/csi_driver:__pkg__",
+    ],
+    deps = ["//pkg/util/prometheus"],
+)

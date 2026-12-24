@@ -1,0 +1,10 @@
+---
+enhancements:
+  - |
+    The node Agent now runs the default Cluster Agent metrics check
+    (``datadog_cluster_agent``) in Go. Its metrics, tags and
+    ``datadog.cluster_agent.prometheus.health`` service check do not change.
+    Instances with custom OpenMetrics settings, an HTTPS URL or an Agent HTTP
+    proxy (``proxy.http``), and instances dispatched as cluster checks, continue
+    to use Python. Set ``DD_DATADOG_CLUSTER_AGENT_USE_CORE_LOADER=false`` on the
+    node Agent to use the Python implementation for this check.

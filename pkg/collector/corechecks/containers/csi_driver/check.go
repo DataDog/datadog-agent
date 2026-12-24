@@ -8,7 +8,6 @@ package csidriver
 
 import (
 	"fmt"
-	"io"
 	"net/http"
 	"slices"
 	"sort"
@@ -21,6 +20,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/aggregator/sender"
 	"github.com/DataDog/datadog-agent/pkg/collector/check"
 	core "github.com/DataDog/datadog-agent/pkg/collector/corechecks"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/internal/openmetrics"
 	"github.com/DataDog/datadog-agent/pkg/metrics/servicecheck"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
@@ -246,27 +246,11 @@ func (c *Check) Cancel() {
 }
 
 func (c *Check) scrape() ([]prometheus.MetricFamily, error) {
-	resp, err := c.httpClient.Get(c.config.OpenmetricsEndpoint)
+	req, err := http.NewRequest(http.MethodGet, c.config.OpenmetricsEndpoint, nil)
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("unexpected HTTP status %d from %s", resp.StatusCode, c.config.OpenmetricsEndpoint)
-	}
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("read response body: %w", err)
-	}
-
-	families, err := prometheus.ParseMetrics(body)
-	if err != nil {
-		return nil, fmt.Errorf("parse prometheus metrics: %w", err)
-	}
-
-	return families, nil
+	return openmetrics.Scrape(&c.httpClient, req, 0)
 }
 
 // normalizeMetricName strips the _total suffix that Prometheus client libraries

@@ -3841,6 +3841,18 @@ properties:
     - template_section:CoreAgent
   cluster_agent:
     $ref: cluster_agent.yaml
+  datadog_cluster_agent:
+    node_type: section
+    type: object
+    description: Settings for the node Agent check that collects Cluster Agent metrics.
+    tags:
+    - full-agent-only:true
+    properties:
+      use_core_loader:
+        node_type: setting
+        type: boolean
+        default: true
+        comment: Set to false to use the Python implementation of the Cluster Agent metrics check.
   cluster_checks:
     $ref: cluster_checks.yaml
   admission_controller:
