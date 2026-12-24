@@ -170,15 +170,40 @@ turns off and which is off by default, and for on-demand DogStatsD captures and 
 
 ### Stopping ADP
 
-On Linux and macOS the stop signal is **SIGINT**, not SIGTERM. ADP only installs a handler
-for SIGINT (`/proc/<pid>/status` shows `SigCgt` without bit 15), so SIGTERM falls through to
-the default disposition and kills the process outright — losing the graceful shutdown the
-pre-flight is trying to exercise. SIGINT produces the full
+On Linux and macOS the stop signal is **SIGINT**, because every ADP version handles it. ADP
+1.6.0 and later handle SIGTERM too, and both signals start the same graceful shutdown
+(`wait_for_shutdown_signal` in saluki's `lib/saluki-app/src/util.rs`). ADP 1.5.x and earlier
+handle only SIGINT (`/proc/<pid>/status` shows `SigCgt` without bit 15), so there SIGTERM falls
+through to the default disposition and kills the process outright. That loses the graceful
+shutdown the pre-flight is trying to exercise. SIGINT produces the full
 `Topology received shutdown signal` → `Agent Data Plane shut down successfully` →
 `Agent Data Plane stopped.` sequence and exit status 0.
 
-If ADP does not exit within `data_plane.stop_timeout`, it is killed and `stop_timeout` is
-reported. The exit status itself is deliberately not interpreted at all: we asked the process
+If ADP does not exit within the kill deadline, it is killed and `stop_timeout` is reported.
+The deadline is `max(data_plane.stop_timeout, 15s) + 5s`, which is 20s with the defaults.
+`data_plane.stop_timeout` alone is too short, because it does not bound how long ADP takes to
+stop:
+
+- ADP gives every topology component that timeout, counted from when ADP sees the signal, and
+  halts a component only after it overruns. The Agent's timer starts first, so a kill at
+  exactly `data_plane.stop_timeout` killed every ADP that overran by any margin.
+- Workers outside the topology get about 5s, and an HTTP connection that is still draining can
+  take up to about 31s.
+- A future ADP (DataDog/saluki#3770) uses a 15s topology timeout when `data_plane.stop_timeout`
+  is not set explicitly. The Agent derives its value from `aggregator_stop_timeout +
+  forwarder_stop_timeout` at the default source, so ADP treats it as not set.
+
+The 5s of slack lets ADP's own timeouts expire first. An ADP that overruns but exits before the
+deadline logs which component it halted, and those records report as `warnings_in_log` with the
+`worker_name` tag (see [What gets reported](#what-gets-reported)). The longer deadline costs
+nothing when ADP stops promptly, because the Agent stops waiting as soon as ADP exits.
+
+When the Agent itself shuts down during a run, `stop` waits up to the kill deadline plus the
+probe's connect and write timeouts, 25s with the defaults, capped at 30s. The cap keeps the
+pre-flight well inside systemd's default `TimeoutStopSec` of 90s. Only a
+`data_plane.stop_timeout` above 20s reaches it.
+
+The exit status itself is deliberately not interpreted at all: we asked the process
 to stop, so whether it exited 0 or died from the signal says nothing about its health. That
 distinction is the difference between "ADP failed" and "we stopped ADP", and getting it wrong
 would flag every single run as a failure.
@@ -267,13 +292,18 @@ A few log sites report many different failures, so the log site alone cannot tel
 For those, the finding also carries what the record names. `config_key` comes only from ADP's
 configuration compatibility check (target `agent_data_plane_config_system::compatibility`, or
 `agent_data_plane::cli::run` before ADP 1.7), which logs the key of each setting it warns about
-or rejects. `worker_name` comes only from `saluki_core::runtime::supervisor`, which logs the
-name of a child that fails to initialize or restarts. Both tags are empty for every other
-record, so a new log site cannot add values without a change to `subjectTargets` in
+or rejects. `worker_name` comes only from two targets. `saluki_core::runtime::supervisor` logs
+the name of a child that fails to initialize or restarts. `saluki_core::runtime::worker_state`
+logs the full process name of a worker that ADP halts because it overran its shutdown timeout,
+such as `topology.primary.forwarders.dd_out`. Both tags are empty for every other record, so a
+new log site cannot add values without a change to `subjectTargets` in
 `comp/dataplane/preflightmode/impl/capture.go`. The values stay bounded: config keys match ADP's
-generated classifier table, worker names are string constants in ADP's source, and no
-configuration value is ever shipped. A value that fails the character-set or length check
-reports `<unknown>`.
+generated classifier table, worker names are built from string constants in ADP's source, and
+no configuration value is ever shipped. The one exception is the forwarder's per-endpoint
+worker, which ADP names `endpoint_io_loop_<host>` after the host of `dd_url` or an
+`additional_endpoints` entry. That host is unbounded and can be an internal hostname, so the
+capture collapses any `endpoint_io_loop_*` segment to `endpoint_io_loop`. A value that fails the
+character-set or length check reports `<unknown>`.
 
 A finding logged from more than `maxReportedLocations` distinct locations reports the surplus
 under `<other>`, which bounds the cardinality one run can contribute. The cap keeps distinct log
@@ -430,7 +460,7 @@ docker run -d --name adppreflight -v $W:/adpconf:ro --tmpfs /adprun:rw,mode=0700
   registry.datadoghq.com/agent-data-plane:1.4.0 --config /adpconf/datadog.yaml run
 
 docker logs -f adppreflight                      # JSON records, one per line
-docker kill --signal=INT adppreflight            # graceful stop; SIGTERM will not work
+docker kill --signal=INT adppreflight            # graceful stop; SIGTERM kills 1.5.x and earlier outright
 ```
 
 To send the probe by hand (the image has perl but no nc):
