@@ -905,9 +905,7 @@ two runs):
 - **Decoding** a snapshot takes 17-19µs of CPU (17-29µs in the busy runs):
   about 2% of a core per probe at the 1,000 snapshots per second these
   runs allow. The agent spends this CPU today.
-- **The binary** grows from 2.9MB to 17.7MB, because the tracer would link
-  dyninst's compiler, decoder and their dependencies (`dnagent` is
-  18.2MB).
+- **The binary** grows; see below.
 
 The probe hits cost the same as with an agent.
 
@@ -919,10 +917,52 @@ What a tracer would need that the PoC does not do:
   get it.
 - **Upload.** The snapshots go to a file. A tracer would send them to the
   intake itself, with an API key.
-- **A smaller footprint.** The compiler and decoder could stay out of the
-  application binary, for example loaded on demand, or the compilation
-  could run elsewhere given the binary's debug information. Only the
-  runtime and the decoder's input need to be in the process.
+- **A smaller footprint.** The compiler could stay out of the application,
+  for example in a helper process or the backend, given the binary's debug
+  information; the decoder and the runtime are the parts that need to be in
+  the process.
+
+### Binary size
+
+Agentless mode links dyninst's compiler and decoder into the program. As
+dyninst stands, that brings much more: `pkg/dyninst/loader`, needed for its
+serialization, also loads programs into the kernel, so it imports
+`pkg/ebpf`, the agent's configuration, `cilium/ebpf`, and the agent's
+telemetry (Prometheus, protobuf, `net/http`, TLS). The pools in
+`pkg/dyninst/htlhash` and `pkg/network/go/binversion` brought the
+telemetry in as well, through `pkg/util/sync`. Three changes keep those
+out:
+
+- the load-time constant setters move out of `loader.go`, and the
+  `dyninst_native` build tag leaves `loader.go` (the kernel loader) out,
+  keeping the serialization;
+- `htlhash` and `binversion` use `sync.Pool` instead of
+  `pkg/util/sync`'s typed pools, which wrap it.
+
+That takes the program from 496 packages to 233. Sizes of `testprog`,
+static (`CGO_ENABLED=0`) builds on arm64, with dd-trace-go v2.12.0 linked
+and started under the `tracer` tag for comparison:
+
+| Build | Size | Over the plain program |
+|---|---|---|
+| plain | 3.3MB | |
+| agentless, with the kernel loader (`-tags bpf`) | 17.0MB | +13.7MB |
+| agentless (`-tags bpf,dyninst_native`) | 9.3MB | +6.0MB |
+| tracer | 19.9MB | +16.6MB |
+| tracer and agentless, with the kernel loader | 26.8MB | +23.5MB (+6.9MB over the tracer) |
+| tracer and agentless | 23.7MB | +20.4MB (+3.8MB over the tracer) |
+
+A program that already has the tracer pays 3.8MB for agentless mode,
+because the tracer already links much of what dyninst uses (`debug/elf`,
+`debug/dwarf`, `encoding/json`, `regexp`, `compress/zlib`, crypto). `libdynpoc.so`
+(0.6MB) comes on top, embedded or as a file. What remains is mostly
+dyninst itself (irgen, the decoder, the compiler), DWARF and ELF reading,
+and both architectures' disassemblers (`golang.org/x/arch`, 460KB of
+symbols, which a build for one architecture could halve). The
+`.noptrbss` section of 32MB in these builds is the FIPS random generator's
+buffer (`crypto/internal/fips140/drbg.memory`, which `crypto/rand` brings
+in, here through `pkg/dyninst/object`): it takes no space in the file and no memory until it is
+touched.
 
 ## Running
 

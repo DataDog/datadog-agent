@@ -12,10 +12,12 @@ probes=${PROBES:-main.probed,main.handle}
 make -s -C runtime
 mkdir -p bin
 load=${LOAD:-dlopen}
+# dyninst_native leaves dyninst's kernel loader, and with it the agent's eBPF
+# and telemetry packages, out of the target.
 if [ "$load" = go ]; then
-  CGO_ENABLED=0 go build -tags bpf -o bin/testprog-agentless ./cmd/testprog
+  CGO_ENABLED=0 go build -tags bpf,dyninst_native -o bin/testprog-agentless ./cmd/testprog
 else
-  go build -tags bpf -o bin/testprog-agentless ./cmd/testprog
+  go build -tags bpf,dyninst_native -o bin/testprog-agentless ./cmd/testprog
 fi
 lib=$PWD/runtime/libdynpoc.so
 out=$(mktemp)
