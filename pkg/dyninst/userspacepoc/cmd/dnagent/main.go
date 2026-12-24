@@ -157,6 +157,7 @@ func main() {
 		}()
 	}
 
+	ses.OnDrop = k.HandleDrop
 	deadline := time.Now().Add(*duration)
 	for time.Now().Before(deadline) {
 		n, err := ses.Poll(1<<16, k.Handle)
@@ -170,6 +171,7 @@ func main() {
 	if err := ses.Detach(k.Handle); err != nil {
 		log.Fatal(err)
 	}
+	k.Flush()
 	st := ses.Stats()
 	hits, faults := st.Hits, st.Faults
 	fmt.Printf("hits %d, program runs %d, events %d (%d bytes), decode errors %d, "+
@@ -177,6 +179,9 @@ func main() {
 		"instructions %d, int3 hits %d\n",
 		hits, s.StatDNRuns, k.Events, k.Bytes, k.DecodeErrs, s.OutRing.Dropped,
 		k.PerProbe, len(k.Missing), s.StatFaultRemaps, s.StatTrapHits)
+	fmt.Printf("calls %d, with a return %d, unwound by a panic %d; drop "+
+		"notifications %v; events by pairing %v\n", k.Calls, k.Returns,
+		k.PanicUnwound, k.Drops, k.Pairing)
 	aborts := s.StatAbortsFault + s.StatAbortsBudget
 	fmt.Printf("aborted runs: %d by faults, %d over budget (watchdog signals "+
 		"%d); per probe %v; probes disabled by the runtime %d; reads of bad "+

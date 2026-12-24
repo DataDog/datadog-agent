@@ -134,6 +134,7 @@ func runAgentless() error {
 	fmt.Printf("agentless: attached %d sites in %v\n", ses.Sites(), time.Since(t1).Round(time.Microsecond))
 
 	cpu1 := threadCPU()
+	ses.OnDrop = k.HandleDrop
 	deadline := time.Now().Add(*agentlessFor)
 	for time.Now().Before(deadline) {
 		n, err := ses.Poll(1<<16, k.Handle)
@@ -147,6 +148,7 @@ func runAgentless() error {
 	if err := ses.Detach(k.Handle); err != nil {
 		return err
 	}
+	k.Flush()
 	pollCPU := threadCPU() - cpu1
 	st := ses.Stats()
 	s := c.S

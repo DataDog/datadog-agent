@@ -216,6 +216,7 @@ func (a *applier) reinstall() (map[string]error, error) {
 		if err := a.ses.Detach(a.handle); err != nil {
 			return nil, err
 		}
+		a.sink.Flush()
 		a.ses, a.sink = nil, nil
 		ts.Mark("detach", &t0)
 	}
@@ -265,6 +266,7 @@ func (a *applier) reinstall() (map[string]error, error) {
 	if err != nil {
 		return nil, err
 	}
+	ses.OnDrop = a.handleDrop
 	ts = append(ts, ses.Times...)
 	log.Printf("tracerprobes: install steps: %v", ts)
 	a.ses, a.sink = ses, sink
@@ -284,6 +286,18 @@ func (a *applier) handle(rec []byte) {
 	}
 	before := a.sink.DecodeErrs
 	a.sink.Handle(rec)
+	if a.sink.DecodeErrs != before {
+		bump(func(s *Stats) { s.DecodeErrors++ })
+	}
+}
+
+// handleDrop takes a record of the drop notification ring. a.mu is held.
+func (a *applier) handleDrop(rec []byte) {
+	if a.sink == nil {
+		return
+	}
+	before := a.sink.DecodeErrs
+	a.sink.HandleDrop(rec)
 	if a.sink.DecodeErrs != before {
 		bump(func(s *Stats) { s.DecodeErrors++ })
 	}
@@ -364,6 +378,7 @@ func (a *applier) Stop() {
 		if err := a.ses.Detach(a.handle); err != nil {
 			log.Printf("tracerprobes: removing probes: %v", err)
 		}
+		a.sink.Flush()
 		a.ses, a.sink = nil, nil
 	}
 	a.logs.Close()

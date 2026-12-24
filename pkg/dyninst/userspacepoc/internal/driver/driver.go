@@ -173,8 +173,10 @@ type Compiled struct {
 	IR      *ir.Program
 	Program compiler.Program
 	Native  *loader.NativeProgram
-	// linePCs holds the injection points of line probes.
-	linePCs map[uint64]bool
+	// atPCs holds the injection points where the probe runs before the
+	// instruction at the PC, with nothing to emulate: those of line and
+	// return events, by kind.
+	atPCs map[uint64]string
 }
 
 // Compile compiles the probes for the process pid with dyninst's pipeline.
@@ -194,15 +196,10 @@ func Compile(pid int, defs []ir.ProbeDefinition) (*Compiled, error) {
 }
 
 // Compile compiles the probes for the target with dyninst's pipeline.
-// Return probes and the runtime.recovery probe need patch sites other than
-// function entries and lines, which the runtime does not support yet.
 func (t *Target) Compile(defs []ir.ProbeDefinition) (*Compiled, error) {
 	var ts Timings
 	t0 := time.Now()
-	irp, err := irgen.GenerateIR(1, t.obj, defs,
-		irgen.WithSkipReturnEvents(true),
-		irgen.WithSkipRuntimeRecoveryProbe(true),
-	)
+	irp, err := irgen.GenerateIR(1, t.obj, defs)
 	if err != nil {
 		return nil, err
 	}
@@ -220,15 +217,22 @@ func (t *Target) Compile(defs []ir.ProbeDefinition) (*Compiled, error) {
 		return nil, err
 	}
 	ts.Mark("serialize", &t0)
-	linePCs := map[uint64]bool{}
+	atPCs := map[uint64]string{}
 	for _, pr := range irp.Probes {
-		if _, ok := pr.GetWhere().(ir.LineWhere); !ok {
-			continue
-		}
+		_, line := pr.GetWhere().(ir.LineWhere)
 		for _, inst := range pr.Instances {
 			for _, ev := range inst.Events {
+				kind := ""
+				switch {
+				case ev.Kind == ir.EventKindReturn:
+					kind = "return"
+				case line:
+					kind = "line"
+				default:
+					continue
+				}
 				for _, ip := range ev.InjectionPoints {
-					linePCs[ip.PC] = true
+					atPCs[ip.PC] = kind
 				}
 			}
 		}
@@ -236,7 +240,7 @@ func (t *Target) Compile(defs []ir.ProbeDefinition) (*Compiled, error) {
 	return &Compiled{
 		Times: ts, Target: t,
 		PID: t.PID, Exe: t.Exe, Bin: t.Bin, IR: irp, Program: smp, Native: np,
-		linePCs: linePCs,
+		atPCs: atPCs,
 	}, nil
 }
 
@@ -266,6 +270,8 @@ type Options struct {
 type site struct {
 	p     *plan.Plan
 	patch []byte
+	// entry is set for the site of an entry event.
+	entry bool
 }
 
 // Session is a set of probes installed through the runtime.
@@ -276,6 +282,8 @@ type Session struct {
 	stopLease func()
 	// Times are the durations of Attach's steps.
 	Times Timings
+	// OnDrop, if set, receives the records of the drop notification ring.
+	OnDrop func([]byte)
 }
 
 // Open connects to the runtime of the process pid. A previous session may
@@ -358,9 +366,16 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (*Session, error) {
 		}
 		var p *plan.Plan
 		var fx *plan.Effects
-		if cp.linePCs[ap.PC] {
-			// The probe runs at the line's PC itself, so the program sees
-			// the registers and stack as they are: no prologue to emulate.
+		at := cp.atPCs[ap.PC]
+		if at == "" && ap.PC == f.Addr {
+			// An entry event at the function's first instruction (that of
+			// the runtime.recovery probe): nothing has run yet.
+			at = "start"
+		}
+		if at != "" {
+			// The probe runs at the line's or the return's PC itself, so
+			// the program sees the registers and stack as they are: no
+			// prologue to emulate.
 			if amd64 {
 				p, err = plan.AMD64At(f, ap.PC, opts.LinePatch)
 			} else {
@@ -391,9 +406,9 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (*Session, error) {
 		kind := "entry"
 		switch {
 		case p.Trap():
-			kind = "line, int3"
-		case cp.linePCs[ap.PC]:
-			kind = fmt.Sprintf("line, %d-byte region", p.Len)
+			kind = at + ", int3"
+		case at != "":
+			kind = fmt.Sprintf("%s, %d-byte region", at, p.Len)
 		}
 		log.Printf("%s: entry %#x, patch site %#x (%s), injection pc %#x (+%d), "+
 			"prologue effects %+v", fn, f.Addr, p.Site, kind, ap.PC, ap.PC-f.Addr, *fx)
@@ -450,11 +465,22 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (*Session, error) {
 			atomic.StoreUint64(&pr.TrapPC, p.Site)
 		}
 		pr.Enabled = 1
-		if _, err := c.Do(proto.OpPatch, p.Site, 0, p.Site, p.Site+uint64(p.Len), patch); err != nil {
-			return nil, err
-		}
-		ses.sites = append(ses.sites, site{p, patch})
+		ses.sites = append(ses.sites, site{p, patch, cp.atPCs[ap.PC] == ""})
 		ses.unpatched = append(ses.unpatched, false)
+	}
+	// Entry sites go last: a call whose entry fires before its return sites
+	// are patched would hold one of its goroutine's few in-progress call
+	// slots for good.
+	for _, entries := range []bool{false, true} {
+		for _, st := range ses.sites {
+			if st.entry != entries {
+				continue
+			}
+			if _, err := c.Do(proto.OpPatch, st.p.Site, 0, st.p.Site,
+				st.p.Site+uint64(st.p.Len), st.patch); err != nil {
+				return nil, err
+			}
+		}
 	}
 	ses.Times.Mark("patch", &t0)
 	return ses, nil
@@ -485,36 +511,49 @@ func (ses *Session) UnpatchDisabled() error {
 }
 
 // Poll unpatches disabled probes and passes up to max records of the
-// output ring to fn. It returns the number of records.
+// output ring to fn, and those of the drop notification ring to OnDrop. It
+// returns the number of records.
 func (ses *Session) Poll(max int, fn func([]byte)) (int, error) {
 	if err := ses.UnpatchDisabled(); err != nil {
 		return 0, err
 	}
 	s := ses.C.S
-	return proto.PollRing(&s.OutRing, s.OutRingData[:], max, fn), nil
+	n := proto.PollRing(&s.OutRing, s.OutRingData[:], max, fn)
+	if ses.OnDrop != nil {
+		n += proto.PollRing(&s.DropRing, s.DropRingData[:], max, ses.OnDrop)
+	}
+	return n, nil
 }
 
 // Detach unpatches every site, ends the lease and passes the records left
-// in the output ring to fn.
+// in the output ring to fn, and those of the drop notification ring to
+// OnDrop.
 func (ses *Session) Detach(fn func([]byte)) error {
 	if err := ses.UnpatchDisabled(); err != nil {
 		return err
 	}
 	s := ses.C.S
-	for i, st := range ses.sites {
-		if ses.unpatched[i] {
-			continue
+	// Entry sites go first, so that calls in progress still get their
+	// returns while the other sites are unpatched.
+	for _, entries := range []bool{true, false} {
+		for i, st := range ses.sites {
+			if ses.unpatched[i] || st.entry != entries {
+				continue
+			}
+			s.Probes[i].Enabled = 0
+			if _, err := ses.C.Do(proto.OpPatch, st.p.Site, 0, st.p.Site,
+				st.p.Site+uint64(st.p.Len), st.p.Orig); err != nil {
+				return err
+			}
+			ses.unpatched[i] = true
 		}
-		s.Probes[i].Enabled = 0
-		if _, err := ses.C.Do(proto.OpPatch, st.p.Site, 0, st.p.Site,
-			st.p.Site+uint64(st.p.Len), st.p.Orig); err != nil {
-			return err
-		}
-		ses.unpatched[i] = true
 	}
 	ses.stopLease()
 	time.Sleep(50 * time.Millisecond)
 	proto.PollRing(&s.OutRing, s.OutRingData[:], 1<<20, fn)
+	if ses.OnDrop != nil {
+		proto.PollRing(&s.DropRing, s.DropRingData[:], 1<<20, ses.OnDrop)
+	}
 	return nil
 }
 

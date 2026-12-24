@@ -217,6 +217,9 @@ func main() {
 						panic(fmt.Sprintf("worker %d seq %d: handle got %d want %d", w, seq, got, want))
 					}
 				}
+				if seq%32 == 0 {
+					checkUnwound(w, seq)
+				}
 				total.Add(1)
 			}
 		}(w)

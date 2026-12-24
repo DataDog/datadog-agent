@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -63,13 +64,18 @@ func runEBPF(
 	log.Printf("attached %d uprobes (multi-attach %v); load and attach took %v",
 		len(prog.Attachpoints), prog.UseMultiAttach, time.Since(t0))
 
-	// Drop notifications say that an event did not fit in the ring.
+	// Drop notifications say that an event did not fit in the ring. The
+	// sink is not safe for concurrent use, hence mu.
 	var dropNotes atomic.Uint64
+	var mu sync.Mutex
 	go func() {
 		dr := ld.DropNotifyReader()
 		var rec ringbuf.Record
 		for dr.ReadInto(&rec) == nil {
 			dropNotes.Add(1)
+			mu.Lock()
+			k.HandleDrop(rec.RawSample)
+			mu.Unlock()
 		}
 	}()
 	rd := ld.OutputReader()
@@ -83,7 +89,9 @@ func runEBPF(
 				}
 				log.Fatal(err)
 			}
+			mu.Lock()
 			k.Handle(rec.RawSample)
+			mu.Unlock()
 		}
 	}
 	read(time.Now().Add(duration))
@@ -91,6 +99,9 @@ func runEBPF(
 		log.Fatal(err)
 	}
 	read(time.Now().Add(50 * time.Millisecond))
+	mu.Lock()
+	defer mu.Unlock()
+	k.Flush()
 
 	var hits, throttled uint64
 	var cpu time.Duration
@@ -108,6 +119,8 @@ func runEBPF(
 		"program cpu %v (%v per hit)\n",
 		hits, throttled, k.Events, k.Bytes, k.DecodeErrs, dropNotes.Load(),
 		k.PerProbe, len(k.Missing), cpu, perHit)
+	fmt.Printf("ebpf: calls %d, with a return %d, unwound by a panic %d\n",
+		k.Calls, k.Returns, k.PanicUnwound)
 	if k.DecodeErrs > 0 || k.Events == 0 {
 		return false
 	}
