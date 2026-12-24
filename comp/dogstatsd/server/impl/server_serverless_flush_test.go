@@ -108,34 +108,41 @@ func TestStopDrainsQueuedPacketsWhenEnabled(t *testing.T) {
 	assert.Equal(t, "drain.test.metric", samples[0].Name)
 }
 
-// TestStopDoesNotFlushWhenDisabled verifies the gate is honored: with
-// dogstatsd_flush_incomplete_buckets unset (the long-running-agent default),
-// stop() must NOT drain worker batchers — workers just exit on stopChan. The
-// batched sample must therefore never reach the sampler.
+// TestStopDoesNotFlushWhenDisabled verifies the opt-out is honored: with
+// dogstatsd_flush_incomplete_buckets set to false, stop() must NOT drain worker
+// batchers; workers just exit on stopChan. The batched sample must therefore
+// never reach the sampler.
 func TestStopDoesNotFlushWhenDisabled(t *testing.T) {
-	cfg := make(map[string]interface{})
+	cfg := map[string]interface{}{"dogstatsd_flush_incomplete_buckets": false}
+	samples := stopWithBatchedSample(t, fulfillDepsWithServerlessConfigOverride, cfg, "serverless.noflush.test")
+	assert.Empty(t, samples, "no samples should reach the sampler when dogstatsd_flush_incomplete_buckets is false")
+}
+
+// TestStopFlushesByDefaultOnHost verifies the default: on a long-running host
+// Agent (non-serverless batcher) with dogstatsd_flush_incomplete_buckets left
+// at its default, stop() drains the worker batcher into the time sampler.
+func TestStopFlushesByDefaultOnHost(t *testing.T) {
+	samples := stopWithBatchedSample(t, fulfillDepsWithConfigOverride, map[string]interface{}{}, "host.flush.default.test")
+	require.Len(t, samples, 1, "the batched sample must reach the sampler on stop")
+	assert.Equal(t, "host.flush.default.test", samples[0].Name)
+}
+
+// stopWithBatchedSample starts a one-worker server, puts one gauge in the
+// worker's batcher, stops the server and returns the samples the sampler got.
+// stop() waits for the workers to exit, so the samples are read without waiting.
+func stopWithBatchedSample(t *testing.T, fulfill func(testing.TB, map[string]interface{}) serverDeps, cfg map[string]interface{}, name string) []metrics.MetricSample {
 	cfg["dogstatsd_port"] = listeners.RandomPortName
 	cfg["dogstatsd_workers_count"] = 1
-	// dogstatsd_flush_incomplete_buckets intentionally left unset (defaults to false).
-
-	deps := fulfillDepsWithServerlessConfigOverride(t, cfg)
+	deps := fulfill(t, cfg)
 	s := deps.Server.(*dsdServer)
 	requireStart(t, s)
 	require.Len(t, s.workers, 1)
 
-	s.workers[0].batcher.appendSample(metrics.MetricSample{
-		Name:       "serverless.noflush.test",
-		Value:      1,
-		Mtype:      metrics.GaugeType,
-		SampleRate: 1,
-	})
+	s.workers[0].batcher.appendSample(metrics.MetricSample{Name: name, Value: 1, Mtype: metrics.GaugeType, SampleRate: 1})
 
 	require.NoError(t, s.stop(context.Background()))
 	requireStopped(t, s)
 
-	// No flush was triggered, so no sample should ever arrive. WaitForNumberOfSamples
-	// returns whatever it collected within the timeout; with the gate off it must
-	// stay empty.
-	samples, _ := deps.Demultiplexer.WaitForNumberOfSamples(1, 0, 500*time.Millisecond)
-	assert.Empty(t, samples, "no samples should reach the sampler when dogstatsd_flush_incomplete_buckets is unset")
+	samples, _ := deps.Demultiplexer.Samples()
+	return samples
 }
