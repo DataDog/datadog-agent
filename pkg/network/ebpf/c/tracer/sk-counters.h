@@ -153,18 +153,26 @@ static __always_inline __u64 sk_counters_read_sent(struct sock *sk, struct tcp_s
     if (sto->sent_frozen) {
         return sto->frozen_sent;
     }
+    // Read the counters before the state. The poll doesn't take the socket lock, and tcp_close and
+    // tcp_shutdown set a FIN state before tcp_send_fin adds the FIN to write_seq: reading the state first
+    // could count the FIN as a byte, which the clamp in sk_counters_sync would then keep. In this order a
+    // race only gives a sample a byte low, which the next sync corrects. (The barrier orders the compiler's
+    // loads, not a weakly ordered CPU's.)
+    __u32 write_seq = tp->write_seq, snd_una = tp->snd_una;
+    __u64 bytes_acked = tp->bytes_acked, bytes_sent = tp->bytes_sent;
+    barrier();
     bool fin = sk_counters_fin_queued(sk->__sk_common.skc_state);
     // bytes_acked counts the SYN (excluded by the baseline) and the FIN once it is acknowledged
-    __u64 acked = sk_counters_delta(tp->bytes_acked, sto->base_bytes_acked);
-    bool fin_acked = fin && tp->snd_una == tp->write_seq;
+    __u64 acked = sk_counters_delta(bytes_acked, sto->base_bytes_acked);
+    bool fin_acked = fin && snd_una == write_seq;
 
     switch (sk_counters_sent_mode()) {
     case SK_COUNTERS_SENT_ACKED:
         return (fin_acked && acked > 0) ? acked - 1 : acked;
     case SK_COUNTERS_SENT_WIRE:
-        return sk_counters_delta(tp->bytes_sent, sto->base_bytes_sent);
+        return sk_counters_delta(bytes_sent, sto->base_bytes_sent);
     default: {
-        __u64 s = sk_counters_unwrap(tp->write_seq - sto->base_write_seq, acked);
+        __u64 s = sk_counters_unwrap(write_seq - sto->base_write_seq, acked);
         return (fin && s > 0) ? s - 1 : s;
     }
     }
@@ -172,15 +180,20 @@ static __always_inline __u64 sk_counters_read_sent(struct sock *sk, struct tcp_s
 
 // sk_counters_read_recv returns the connection's received bytes since tracking started
 static __always_inline __u64 sk_counters_read_recv(struct sock *sk, struct tcp_sock *tp, tcp_sk_counters_t *sto) {
-    bool fin = sk_counters_fin_received(sk);
+    // the counters before SOCK_DONE, for the same reason as the sent side: tcp_fin sets it after the FIN
+    // is counted in bytes_received and rcv_nxt
     __u64 raw_received = tp->bytes_received;
+    __u32 copied_seq = tp->copied_seq, rcv_nxt = tp->rcv_nxt;
+    barrier();
+    bool fin = sk_counters_fin_received(sk);
     if (sto->recv_base_lazy) {
+        // normally set at tcp_finish_connect (see sk_counters_set_recv_base); left for a simultaneous open
         if (sk->__sk_common.skc_state == TCP_SYN_SENT) {
             return 0;
         }
         // nothing but data and a FIN advance rcv_nxt past the peer's ISN + 1, and bytes_received counts
         // both (not the SYN), so their difference is the peer's ISN + 1, where the reads start
-        sto->base_copied_seq = tp->rcv_nxt - (__u32)raw_received;
+        sto->base_copied_seq = rcv_nxt - (__u32)raw_received;
         sto->recv_base_lazy = 0;
     }
     // bytes_received counts the FIN
@@ -191,11 +204,10 @@ static __always_inline __u64 sk_counters_read_recv(struct sock *sk, struct tcp_s
     if (sk_counters_recv_mode() == SK_COUNTERS_RECV_RECEIVED) {
         return received;
     }
-    __u32 copied_seq = tp->copied_seq;
     __u64 r = sk_counters_unwrap(copied_seq - sto->base_copied_seq, received);
     // tcp_recvmsg adds one to copied_seq when it reads past the FIN, and rcv_nxt includes the FIN, so
     // copied_seq == rcv_nxt means the FIN was consumed
-    if (fin && r > 0 && copied_seq == tp->rcv_nxt) {
+    if (fin && r > 0 && copied_seq == rcv_nxt) {
         r--;
     }
     return r;
