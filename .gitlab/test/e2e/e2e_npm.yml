@@ -32,6 +32,21 @@ new-e2e-npm-docker:
     EXTRA_PARAMS: --run "Test(ECSVM|EC2VMContainerized)Suite"
     ON_NIGHTLY_FIPS: "true"
 
+# Two agents on one VM, one on the kprobe connection tracer and one on fentry,
+# must report identical totals for a scripted workload. One suite per kernel.
+new-e2e-npm-fentry-parity:
+  extends: .new_e2e_template
+  rules:
+    - !reference [.on_npm_or_e2e_changes]
+    - !reference [.manual]
+  needs:
+    - !reference [.needs_new_e2e_template]
+    - qa_agent_linux
+  variables:
+    TARGETS: ./tests/npm
+    TEAM: cloud-network-monitoring
+    EXTRA_PARAMS: --run "TestEC2FentryParity(Ubuntu2204|Ubuntu2404)Suite"
+
 new-e2e-npm-eks-init:
   stage: e2e_init
   extends: .new_e2e_template
