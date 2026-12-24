@@ -6,21 +6,18 @@ Read the [intent](intent.md) for the problem and scope, and the [usage](usage.md
 
 ## Components and data flow
 
-```text
-Developer / coding agent
-         |
-         v
-DDA experimental --> Bazel-built Go CLI <--> private local state
-                            |
-                            +-- Pulumi --> EC2 VM + kind + host fakeintake
-                            |
-                            +-- CLI installers, outside Pulumi
-                            |     +-- Helm / Operator --> Agent on existing kind cluster
-                            |
-                            +-- CLI workloads + checks --> existing cluster + fakeintake
+```mermaid
+flowchart LR
+    User["Developer or coding agent"] --> Tool["staging-lite"]
 
-Agent --> fakeintake --> optional forwarding to dddev
-Agent / Cluster Agent --> optional orchestrator endpoint in dddev
+    subgraph Environment["Warm, reusable validation environment"]
+        Workloads["Realistic workloads"] --> Agent["Agent under test"]
+        Agent --> Evidence["Observed behavior"]
+    end
+
+    Tool -->|"Deploy candidate"| Agent
+    Tool -->|"Run scenarios"| Workloads
+    Evidence -->|"Validation results"| User
 ```
 
 The public entry point is `dda experimental -- staging-lite`. The DDA extension at `.dda/extend/commands/experimental/staging_lite/__init__.py` forwards arguments to the Go command at `test/e2e-framework/cmd/staging-lite` through Bazel. It inherits stdout and stderr separately and returns the child process's exit status, allowing DDA's standard telemetry to record command usage and outcomes.
