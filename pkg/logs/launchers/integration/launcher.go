@@ -32,6 +32,12 @@ import (
 
 var endOfLine = []byte{'\n'}
 
+const (
+	runPathPerm os.FileMode = 0750
+	logFilePerm os.FileMode = 0640
+	logFileFlag             = os.O_RDWR | os.O_CREATE | os.O_TRUNC
+)
+
 // Launcher checks for launcher integrations, creates files for integrations to
 // write logs to, then creates file sources for the file launcher to tail
 type Launcher struct {
@@ -63,11 +69,12 @@ type fileInfo struct {
 func NewLauncher(fs afero.Fs, sources *sources.LogSources, integrationsLogsComp integrations.Component) *Launcher {
 	datadogConfig := pkgconfigsetup.Datadog()
 	runPath := filepath.Join(datadogConfig.GetString("logs_config.run_path"), "integrations")
-	err := fs.MkdirAll(runPath, 0755)
+	err := fs.MkdirAll(runPath, runPathPerm)
 
 	if err != nil {
 		ddLog.Error("Unable to create integrations logs directory:", err)
 	}
+	restrictRunPath(fs, runPath)
 
 	logsTotalUsageSetting := datadogConfig.GetInt64("logs_config.integrations_logs_total_usage") * 1024 * 1024
 	logsUsageRatio := datadogConfig.GetFloat64("logs_config.integrations_logs_disk_ratio")
@@ -102,6 +109,30 @@ func NewLauncher(fs afero.Fs, sources *sources.LogSources, integrationsLogsComp 
 		// value, used for the first comparison
 		writeLogToFileFunction: writeLogToFile,
 		fs:                     fs,
+	}
+}
+
+// restrictRunPath removes other-user access from a directory left by an
+// earlier version, since MkdirAll keeps the mode of an existing directory.
+func restrictRunPath(fs afero.Fs, runPath string) {
+	var info os.FileInfo
+	var err error
+	// Lstat so a symlinked directory chosen by the operator keeps its mode.
+	if lfs, ok := fs.(afero.Lstater); ok {
+		info, _, err = lfs.LstatIfPossible(runPath)
+	} else {
+		info, err = fs.Stat(runPath)
+	}
+	if err != nil || !info.IsDir() {
+		return
+	}
+	mode := info.Mode()
+	if mode&0o007 == 0 {
+		return
+	}
+	// Pass the full mode so setuid/setgid/sticky bits survive the chmod.
+	if err := fs.Chmod(runPath, mode&^0o007); err != nil {
+		ddLog.Warn("Unable to restrict permissions of integrations logs directory:", err)
 	}
 }
 
@@ -219,7 +250,7 @@ func (s *Launcher) receiveLogs(log integrations.IntegrationLog) {
 		fileToUpdate.size = 0
 
 		// Create new empty file with same path
-		file, err := s.fs.OpenFile(fileToUpdate.fileWithPath, os.O_CREATE|os.O_WRONLY, 0644)
+		file, err := s.fs.OpenFile(fileToUpdate.fileWithPath, os.O_CREATE|os.O_WRONLY, logFilePerm)
 		if err != nil {
 			ddLog.Errorf("Failed to create new file after rotation: %v", err)
 			return
@@ -252,7 +283,7 @@ func (s *Launcher) receiveLogs(log integrations.IntegrationLog) {
 			return
 		}
 
-		file, err := s.fs.Create(leastRecentlyModifiedFile.fileWithPath)
+		file, err := s.fs.OpenFile(leastRecentlyModifiedFile.fileWithPath, logFileFlag, logFilePerm)
 		if err != nil {
 			ddLog.Error("Error creating log file:", err)
 			continue
@@ -309,7 +340,7 @@ func (s *Launcher) getLeastRecentlyModifiedFile() *fileInfo {
 
 // writeLogToFile is used as a function pointer that writes a log to a given file
 func writeLogToFile(fs afero.Fs, logFilePath, log string) error {
-	file, err := fs.OpenFile(logFilePath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
+	file, err := fs.OpenFile(logFilePath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, logFilePerm)
 	if err != nil {
 		ddLog.Error("Failed to open file to write log to:", err)
 		return err
@@ -349,7 +380,7 @@ func (s *Launcher) makeFileSource(source *sources.LogSource, logFilePath string)
 func (s *Launcher) createFile(source string) (*fileInfo, error) {
 	filepath := s.integrationLogFilePath(source)
 
-	file, err := s.fs.Create(filepath)
+	file, err := s.fs.OpenFile(filepath, logFileFlag, logFilePerm)
 	if err != nil {
 		ddLog.Error("Error creating file for log source:", err)
 		return nil, err
