@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -48,6 +49,9 @@ type Func struct {
 	// UnsafePoints is the function's PCDATA_UnsafePoint table, at runtime
 	// addresses.
 	UnsafePoints []PCRange
+	// DeferReturn is the runtime address of the function's "CALL
+	// runtime.deferreturn", where a recovered panic resumes it, or 0.
+	DeferReturn uint64
 }
 
 // Binary is the target's executable.
@@ -58,6 +62,9 @@ type Binary struct {
 	Offsets Offsets
 	f       *elf.File
 	d       *dwarf.Data
+	// funcs are the STT_FUNC symbols, sorted by address.
+	funcs []elf.Symbol
+	pcln  *pclntab
 }
 
 // Open opens /proc/<pid>/exe and computes the load bias from
@@ -76,7 +83,10 @@ func Open(pid int) (*Binary, error) {
 	if err != nil {
 		return nil, fmt.Errorf("no DWARF: %w", err)
 	}
-	b := &Binary{Path: path, Arch: f.Machine, f: f, d: d}
+	b, err := newBinary(path, f, d)
+	if err != nil {
+		return nil, err
+	}
 	if f.Type == elf.ET_DYN {
 		if b.Bias, err = loadBias(pid, path, f); err != nil {
 			return nil, err
@@ -87,6 +97,42 @@ func Open(pid int) (*Binary, error) {
 	}
 	return b, nil
 }
+
+// OpenFile opens an executable that is not running: runtime addresses are
+// file addresses.
+func OpenFile(path string) (*Binary, error) {
+	f, err := elf.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	d, err := f.DWARF()
+	if err != nil {
+		return nil, fmt.Errorf("no DWARF: %w", err)
+	}
+	return newBinary(path, f, d)
+}
+
+func newBinary(path string, f *elf.File, d *dwarf.Data) (*Binary, error) {
+	syms, err := f.Symbols()
+	if err != nil {
+		return nil, err
+	}
+	pcln, err := loadPclntab(f, syms)
+	if err != nil {
+		return nil, err
+	}
+	var funcs []elf.Symbol
+	for _, s := range syms {
+		if elf.ST_TYPE(s.Info) == elf.STT_FUNC {
+			funcs = append(funcs, s)
+		}
+	}
+	sort.Slice(funcs, func(i, j int) bool { return funcs[i].Value < funcs[j].Value })
+	return &Binary{Path: path, Arch: f.Machine, f: f, d: d, funcs: funcs, pcln: pcln}, nil
+}
+
+// File is the executable's ELF file.
+func (b *Binary) File() *elf.File { return b.f }
 
 func loadBias(pid int, path string, f *elf.File) (uint64, error) {
 	var minVaddr uint64 = ^uint64(0)
@@ -193,14 +239,11 @@ func runtimeOffsets(d *dwarf.Data) (Offsets, error) {
 // FuncAt returns the name of the function whose symbol contains the
 // runtime address pc.
 func (b *Binary) FuncAt(pc uint64) (string, error) {
-	syms, err := b.f.Symbols()
-	if err != nil {
-		return "", err
-	}
 	v := pc - b.Bias
-	for _, s := range syms {
-		if elf.ST_TYPE(s.Info) == elf.STT_FUNC && v >= s.Value && v < s.Value+s.Size {
-			return s.Name, nil
+	last := sort.Search(len(b.funcs), func(i int) bool { return b.funcs[i].Value > v }) - 1
+	for i := last; i >= 0 && b.funcs[i].Value == b.funcs[last].Value; i-- {
+		if v < b.funcs[i].Value+b.funcs[i].Size {
+			return b.funcs[i].Name, nil
 		}
 	}
 	return "", fmt.Errorf("no function contains %#x", pc)
@@ -217,20 +260,29 @@ func (b *Binary) LookupFuncCode(name string) (*Func, error) {
 }
 
 func (b *Binary) lookupFunc(name string, withParams bool) (*Func, error) {
-	syms, err := b.f.Symbols()
-	if err != nil {
-		return nil, err
-	}
 	var sym *elf.Symbol
-	for i := range syms {
-		if syms[i].Name == name && elf.ST_TYPE(syms[i].Info) == elf.STT_FUNC {
-			sym = &syms[i]
+	for i := range b.funcs {
+		if b.funcs[i].Name == name {
+			sym = &b.funcs[i]
 			break
 		}
 	}
 	if sym == nil {
 		return nil, fmt.Errorf("symbol %q not found", name)
 	}
+	return b.funcFromSym(sym, withParams)
+}
+
+// Funcs are the executable's function symbols, sorted by address.
+func (b *Binary) Funcs() []elf.Symbol { return b.funcs }
+
+// FuncCode is LookupFuncCode for a symbol from Funcs.
+func (b *Binary) FuncCode(sym *elf.Symbol) (*Func, error) {
+	return b.funcFromSym(sym, false /* withParams */)
+}
+
+func (b *Binary) funcFromSym(sym *elf.Symbol, withParams bool) (*Func, error) {
+	name := sym.Name
 	code, err := b.read(sym.Value, sym.Size)
 	if err != nil {
 		return nil, err
@@ -242,9 +294,14 @@ func (b *Binary) lookupFunc(name string, withParams bool) (*Func, error) {
 			return nil, err
 		}
 	}
-	ups, err := unsafePoints(b.f, sym.Value)
+	ft, err := b.pcln.funcTab(sym.Value)
 	if err != nil {
-		return nil, fmt.Errorf("unsafe points: %w", err)
+		return nil, fmt.Errorf("pclntab: %w", err)
+	}
+	ups := ft.unsafePoints
+	var deferReturn uint64
+	if ft.deferReturn != 0 {
+		deferReturn = ft.deferReturn + b.Bias
 	}
 	for i := range ups {
 		ups[i].Start += b.Bias
@@ -253,7 +310,7 @@ func (b *Binary) lookupFunc(name string, withParams bool) (*Func, error) {
 		}
 	}
 	return &Func{Name: name, Addr: sym.Value + b.Bias, Code: code, Params: params,
-		UnsafePoints: ups}, nil
+		UnsafePoints: ups, DeferReturn: deferReturn}, nil
 }
 
 func (b *Binary) read(vaddr, size uint64) ([]byte, error) {
