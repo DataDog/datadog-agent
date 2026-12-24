@@ -235,11 +235,11 @@ single_version_override(
 
 http_archive(
     name = "better_gitlab",
-    sha256 = "6691d0c9fb4a3d7d4ac2af2f22881c1960622e4e0b2b4ba492ec9fd82fafbd53",
-    strip_prefix = "better_gitlab-0.0.4",
+    sha256 = "42253e40bae229b840352530028d42f8d18e688aff8466fb389408d33ef32c38",
+    strip_prefix = "better_gitlab-0.0.5",
     type = "tar.gz",
     urls = [
-        "https://github.com/tonyaiuto/better_gitlab/archive/refs/tags/0.0.4.tar.gz",
+        "https://github.com/tonyaiuto/better_gitlab/archive/refs/tags/0.0.5.tar.gz",
     ],
 )
 
