@@ -324,6 +324,7 @@ dd_agent_go_test(
     name = "run_test",
     srcs = [
         "command_gpu_test.go",
+        "command_linux_test.go",
         "command_test.go",
         "command_windows_test.go",
         "dependent_services_windows_test.go",
@@ -339,6 +340,7 @@ dd_agent_go_test(
         "@com_github_stretchr_testify//require",
     ] + select({
         "@rules_go//go/platform:android": [
+            "//comp/core/autodiscovery/def",
             "//comp/core/autodiscovery/integration",
             "//comp/core/config",
             "//comp/core/tagger/def",
@@ -352,8 +354,10 @@ dd_agent_go_test(
             "//pkg/commonchecks",
             "//pkg/status/health",
             "//pkg/util/option",
+            "@com_github_stretchr_testify//assert",
         ],
         "@rules_go//go/platform:linux": [
+            "//comp/core/autodiscovery/def",
             "//comp/core/autodiscovery/integration",
             "//comp/core/config",
             "//comp/core/tagger/def",
@@ -367,6 +371,7 @@ dd_agent_go_test(
             "//pkg/commonchecks",
             "//pkg/status/health",
             "//pkg/util/option",
+            "@com_github_stretchr_testify//assert",
         ],
         "@rules_go//go/platform:windows": [
             "//pkg/config/mock",

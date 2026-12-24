@@ -11,6 +11,7 @@ package kubeapiserver
 import (
 	"context"
 	"math"
+	"sync"
 	"time"
 
 	"go.uber.org/fx"
@@ -32,6 +33,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver/common"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
+	"github.com/DataDog/datadog-agent/pkg/util/retry"
 )
 
 const (
@@ -205,11 +207,13 @@ func resourcesForCSIDetection(cfg config.Reader) []string {
 }
 
 type collector struct {
-	id              string
-	catalog         workloadmeta.AgentType
-	config          config.Reader
-	autoscalingGate *autoscalinggate.Gate
-	gpuTopologyGate *gputopologygate.Gate
+	id                 string
+	catalog            workloadmeta.AgentType
+	config             config.Reader
+	autoscalingGate    *autoscalinggate.Gate
+	gpuTopologyGate    *gputopologygate.Gate
+	startupHealthCheck *health.Handle
+	deregisterOnStop   sync.Once
 }
 
 // NewCollector returns a kubeapiserver CollectorProvider that instantiates its colletor
@@ -221,6 +225,9 @@ func NewCollector(deps dependencies) (workloadmeta.CollectorProvider, error) {
 			config:          deps.Config,
 			autoscalingGate: deps.AutoscalingGate,
 			gpuTopologyGate: deps.GPUTopologyGate,
+			// Workloadmeta starts the collector in the background, and it can retry for a while.
+			// Registering here keeps the cluster agent from being ready before it has started.
+			startupHealthCheck: health.RegisterReadiness(componentName, health.Once),
 		},
 	}, nil
 }
@@ -230,7 +237,15 @@ func GetFxOptions() fx.Option {
 	return fx.Provide(NewCollector)
 }
 
-func (c *collector) Start(ctx context.Context, wlmetaStore workloadmeta.Component) error {
+func (c *collector) Start(ctx context.Context, wlmetaStore workloadmeta.Component) (err error) {
+	// Start is called again after a retriable error.
+	c.deregisterOnStop.Do(func() { context.AfterFunc(ctx, c.deregisterStartupHealthCheck) })
+	defer func() {
+		if err != nil && !retry.IsErrWillRetry(err) {
+			c.deregisterStartupHealthCheck()
+		}
+	}()
+
 	var objectStores []syncedStore
 
 	apiserverClient, err := apiserver.GetAPIClient()
@@ -408,7 +423,7 @@ func (c *collector) Start(ctx context.Context, wlmetaStore workloadmeta.Componen
 		c.gpuTopologyGate.SetPodStore(newGateStore(gpuTopologyPodStore))
 	}
 
-	go runStartupCheck(ctx, objectStores)
+	go runStartupCheck(ctx, objectStores, c.startupHealthCheck)
 
 	return nil
 }
@@ -515,13 +530,18 @@ func notifyKubeCapabilities(wlmetaStore workloadmeta.Component, versionInfo *ver
 	})
 }
 
-func runStartupCheck(ctx context.Context, stores []syncedStore) {
+func (c *collector) deregisterStartupHealthCheck() {
+	if err := c.startupHealthCheck.Deregister(); err != nil {
+		log.Debugf("Error de-registering the startup health check: %v", err)
+	}
+}
+
+func runStartupCheck(ctx context.Context, stores []syncedStore, startupHealthCheck *health.Handle) {
 	log.Infof("Starting startup health check waiting for %d k8s reflectors to sync", len(stores))
 
 	// There is no way to ensure liveness correctly as it would need to be plugged inside the
 	// inner loop of Reflector.
 	// However, we add Startup when we got at least some data.
-	startupHealthCheck := health.RegisterReadiness(componentName, health.Once)
 
 	// Checked synced, in its own scope to cleanly un-reference the syncTimer
 	{
@@ -551,11 +571,4 @@ func runStartupCheck(ctx context.Context, stores []syncedStore) {
 
 	// The handle starts full and the check is unhealthy until it is read.
 	<-startupHealthCheck.C
-
-	// Keep the handle registered while the collector runs, and release it when the collector stops,
-	// so that the health catalog does not keep a goroutine for it.
-	<-ctx.Done()
-	if err := startupHealthCheck.Deregister(); err != nil {
-		log.Debugf("Error de-registering the startup health check: %v", err)
-	}
 }

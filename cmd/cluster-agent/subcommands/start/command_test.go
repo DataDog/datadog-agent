@@ -8,18 +8,29 @@
 package start
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path"
+	"reflect"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"k8s.io/client-go/rest"
+
+	"github.com/DataDog/datadog-agent/cmd/agent/common/signals"
 	"github.com/DataDog/datadog-agent/cmd/cluster-agent/command"
+	autodiscovery "github.com/DataDog/datadog-agent/comp/core/autodiscovery/def"
+	"github.com/DataDog/datadog-agent/pkg/status/health"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
+	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
 )
 
 func TestCommand(t *testing.T) {
@@ -28,6 +39,94 @@ func TestCommand(t *testing.T) {
 		[]string{"start"},
 		start,
 		func() {})
+}
+
+type autodiscoveryStub struct {
+	autodiscovery.Component
+	loadAndRun func()
+}
+
+func (a *autodiscoveryStub) LoadAndRun(context.Context) error {
+	a.loadAndRun()
+	return nil
+}
+
+func TestStartHoldsReadiness(t *testing.T) {
+	const readinessName = "cluster-agent-startup"
+
+	kubeAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if _, name, found := strings.Cut(r.URL.Path, "/configmaps/"); found {
+			_, _ = io.WriteString(w, `{"kind":"ConfigMap","apiVersion":"v1","metadata":{"namespace":"default","name":"`+name+`"},"data":{"id":"00000000-0000-0000-0000-000000000000"}}`)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"NotFound","code":404}`)
+	}))
+	defer kubeAPI.Close()
+	apiserver.SetBaseClientConfig(t, func() (*rest.Config, error) { return &rest.Config{Host: kubeAPI.URL}, nil })
+
+	t.Setenv("DD_POD_NAME", "cluster-agent")
+	globalParams := newGlobalParamsTest(t)
+	require.NoError(t, os.WriteFile(globalParams.ConfFilePath, []byte(`
+api_key: "00000000000000000000000000000000"
+hostname: test
+cluster_name: test
+kube_resources_namespace: default
+leader_election_default_resource: configmap
+metrics_port: 0
+cluster_agent:
+  auth_token: "00000000000000000000000000000000"
+  cmd_port: 0
+admission_controller:
+  enabled: false
+remote_configuration:
+  enabled: false
+`), 0o600))
+
+	startValue := reflect.ValueOf(start)
+	var params []reflect.Type
+	for i := range startValue.Type().NumIn() {
+		params = append(params, startValue.Type().In(i))
+	}
+
+	// Runs during Fx construction, before lifecycle hooks start the health probe.
+	verify := reflect.MakeFunc(reflect.FuncOf(params, nil, false), func(args []reflect.Value) []reflect.Value {
+		loading := make(chan struct{})
+		release := make(chan struct{})
+		for i, param := range params {
+			if param == reflect.TypeFor[autodiscovery.Component]() {
+				args[i] = reflect.ValueOf(&autodiscoveryStub{
+					Component: args[i].Interface().(autodiscovery.Component),
+					loadAndRun: func() {
+						close(loading)
+						<-release
+					},
+				})
+			}
+		}
+
+		assert.Contains(t, health.GetReady().Unhealthy, readinessName)
+		stopped := make(chan any, 1)
+		go func() { stopped <- startValue.Call(args)[0].Interface() }()
+		select {
+		case <-loading:
+		case err := <-stopped:
+			require.FailNow(t, "start returned early", "%v", err)
+		}
+		assert.Contains(t, health.GetReady().Unhealthy, readinessName)
+		assert.NotContains(t, health.GetLive().Unhealthy, readinessName)
+
+		close(release)
+		require.Eventually(t, func() bool {
+			return !slices.Contains(health.GetReady().Unhealthy, readinessName)
+		}, 30*time.Second, 10*time.Millisecond)
+		signals.Stopper <- true
+		require.Nil(t, <-stopped)
+		return nil
+	})
+
+	fxutil.TestOneShotSubcommand(t, Commands(globalParams), []string{"start"}, start, verify.Interface())
 }
 
 func newGlobalParamsTest(t *testing.T) *command.GlobalParams {

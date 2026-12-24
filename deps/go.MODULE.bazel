@@ -415,6 +415,7 @@ use_repo(
     "io_k8s_api",
     "io_k8s_apiextensions_apiserver",
     "io_k8s_apimachinery",
+    "io_k8s_apiserver",
     "io_k8s_autoscaler_vertical_pod_autoscaler",
     "io_k8s_cli_runtime",
     "io_k8s_client_go",

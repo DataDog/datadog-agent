@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -109,7 +110,10 @@ func TestCollectorStopsWithContext(t *testing.T) {
 		name string
 		// stores sync is whether the stores of the collector sync before the context ends.
 		storesSync bool
+		// unreachable is whether the collector never gets an API client.
+		unreachable bool
 	}{
+		{name: "context ends while the API server is unreachable", unreachable: true},
 		{name: "context ends before the stores sync", storesSync: false},
 		{name: "context ends after the stores sync", storesSync: true},
 	} {
@@ -125,6 +129,9 @@ func TestCollectorStopsWithContext(t *testing.T) {
 
 				server := &fakeAPIServer{blockLists: !tc.storesSync}
 				apiserver.SetBaseClientConfig(t, func() (*rest.Config, error) {
+					if tc.unreachable {
+						return nil, errors.New("unreachable")
+					}
 					return &rest.Config{Host: "https://api.test", Transport: server}, nil
 				})
 				cfg := coreconfig.NewMock(t)
@@ -141,6 +148,7 @@ func TestCollectorStopsWithContext(t *testing.T) {
 				time.Sleep(2 * time.Second)
 				synctest.Wait()
 				require.Contains(t, registeredChecks(), startupCheck, "the collector must register its startup health check")
+				require.Equal(t, !tc.storesSync, slices.Contains(health.GetReady().Unhealthy, startupCheck), "the startup health check must pass only when the stores sync")
 
 				cancelMainCtx()
 				synctest.Wait()

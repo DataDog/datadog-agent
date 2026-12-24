@@ -1,0 +1,7 @@
+---
+enhancements:
+  - |
+    The Cluster Agent readiness probe now succeeds as soon as startup completes and all
+    components respond, instead of at least 15 seconds after the Cluster Agent starts.
+    When the External Metrics server is enabled, readiness also waits until that server can answer
+    queries. If the server fails to start, the Cluster Agent logs an error and becomes ready anyway.
