@@ -102,6 +102,9 @@ func (s *snmpParams) equal(o *snmpParams) bool {
 	return s.Port == o.Port && s.Timeout == o.Timeout && s.Retries == o.Retries && slices.Equal(s.CredIDs, o.CredIDs)
 }
 
+// errCredentialsMissing is returned when none of a range's snmp credentials is on this agent.
+var errCredentialsMissing = errors.New("none of the snmp credentials the range references is on this agent yet")
+
 // credentialStore reads the credentials of one kind from the Agent configuration.
 type credentialStore interface {
 	Load() (map[string]credentials.Credential, error)
@@ -238,11 +241,13 @@ func parseSNMP(body json.RawMessage, logger log.Component) (*snmpParams, error) 
 	}, nil
 }
 
-// resolve builds this cycle's probe options, returning a reason per dropped probe.
-func (p probeParams) resolve(store credentialStore) (probe.Options, []string) {
+// resolve builds this cycle's probe options, returning a reason per dropped probe
+// and whether none of the snmp credentials the range references is on this agent yet.
+func (p probeParams) resolve(store credentialStore) (probe.Options, []string, bool) {
 	var (
 		opts    probe.Options
 		dropped []string
+		missing bool
 	)
 
 	if p.Ping != nil {
@@ -253,6 +258,7 @@ func (p probeParams) resolve(store credentialStore) (probe.Options, []string) {
 	if p.SNMP != nil {
 		creds, unusable, err := resolveSNMPCredentials(store, p.SNMP.CredIDs)
 		if err != nil {
+			missing = errors.Is(err, errCredentialsMissing)
 			dropped = append(dropped, fmt.Sprintf("skipping the snmp probe for this cycle: %v", err))
 		} else {
 			for _, reason := range unusable {
@@ -267,7 +273,7 @@ func (p probeParams) resolve(store credentialStore) (probe.Options, []string) {
 		}
 	}
 
-	return opts, dropped
+	return opts, dropped, missing
 }
 
 // resolveSNMPCredentials maps a range's credential ids to credentials, in the
@@ -283,10 +289,12 @@ func resolveSNMPCredentials(store credentialStore, ids []string) ([]snmpprobe.Cr
 	}
 
 	var unusable []string
+	absent := 0
 	creds := make([]snmpprobe.Credential, 0, len(ids))
 	for _, id := range ids {
 		c, ok := available[id]
 		if !ok {
+			absent++
 			unusable = append(unusable, fmt.Sprintf("credential %q is not available on this agent", id))
 			continue
 		}
@@ -306,6 +314,9 @@ func resolveSNMPCredentials(store credentialStore, ids []string) ([]snmpprobe.Cr
 			ContextName:     c.ContextName,
 			ContextEngineID: c.ContextEngineID,
 		})
+	}
+	if absent == len(ids) {
+		return nil, nil, fmt.Errorf("%w: %s", errCredentialsMissing, strings.Join(unusable, "; "))
 	}
 	if len(creds) == 0 {
 		return nil, nil, fmt.Errorf("no credential the range references is usable on this agent: %s", strings.Join(unusable, "; "))
