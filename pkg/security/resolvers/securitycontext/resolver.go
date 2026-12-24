@@ -41,6 +41,15 @@ type SecurityContext struct {
 	RunAsNonRoot             *bool
 	AllowPrivilegeEscalation *bool
 	ReadOnlyRootFilesystem   *bool
+
+	// The host namespace fields are pod-level, and copied onto every
+	// container of the pod.
+	HostNetwork bool
+	HostPID     bool
+	HostIPC     bool
+	// HostUsers is nil when spec.hostUsers is unset, which Kubernetes reads
+	// as true: the pod shares the host user namespace.
+	HostUsers *bool
 }
 
 // Key identifies a container slot in a Kubernetes workload template. Pod name

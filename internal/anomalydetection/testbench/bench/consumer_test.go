@@ -14,6 +14,7 @@ import (
 	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
 	observerimpl "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/impl"
 	recorderdef "github.com/DataDog/datadog-agent/comp/anomalydetection/recorder/def"
+	"github.com/DataDog/datadog-agent/pkg/metrics"
 	"github.com/stretchr/testify/require"
 )
 
@@ -89,7 +90,7 @@ func (r *orderedReplayRecorder) IngestMetricSync(_ string, m observerdef.MetricV
 func (r *orderedReplayRecorder) IngestLogAndAdvance(_ string, l observerdef.LogView) {
 	r.events = append(r.events, fmt.Sprintf("log:%d", l.GetTimestampUnixMilli()))
 }
-func (*orderedReplayRecorder) AddTelemetry(string, float64, int64, []string) {}
+func (*orderedReplayRecorder) AddTelemetry(string, float64, int64, []string, metrics.MetricType) {}
 
 func TestRetainedReplayInterleavesRawObservations(t *testing.T) {
 	recorder := &orderedReplayRecorder{}
@@ -181,12 +182,15 @@ func TestWorkflowSurvivesTestbenchReset(t *testing.T) {
 		for _, settings := range recorder.settings {
 			require.True(t, settings.UseMetricPipeline)
 		}
+		sawLogFailure := false
 		for _, entry := range tb.catalogEntries() {
 			if entry.Kind == "detector" {
 				require.Equal(t, observerimpl.LogFailureDetectorName, entry.Name,
 					"only log_failure is a UI-visible detector in metric pipeline mode")
+				sawLogFailure = true
 			}
 		}
+		require.True(t, sawLogFailure, "log_failure stays visible as a control in metric pipeline mode")
 	}
 }
 

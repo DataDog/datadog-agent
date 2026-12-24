@@ -99,7 +99,7 @@ func TestLinearPipeline_ForwardsLifecycleAndGate(t *testing.T) {
 	assert.InDelta(t, 0.25, lp.gate.minChange, 1e-12)
 
 	scanmw := det.(*ScanMWDetector)
-	scanmw.series[scanmwStateKey{ref: 1, agg: observer.AggregateAverage}] = &scanmwSeriesState{}
+	scanmw.series[1] = &scanmwSeriesState{}
 	lp.RemoveSeries([]observer.SeriesRef{1})
 	assert.Empty(t, scanmw.series)
 

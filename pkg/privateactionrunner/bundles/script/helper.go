@@ -23,12 +23,6 @@ func buildEnv(allowedEnvVars []string) []string {
 	return env
 }
 
-func NewShellScriptCommand(ctx context.Context, scriptFile string, args []string) (*exec.Cmd, error) {
-	cmd := exec.CommandContext(ctx, "/bin/sh", append([]string{"-c", scriptFile}, args...)...)
-	cmd.Env = buildEnv(nil)
-	return cmd, nil
-}
-
 func NewPredefinedScriptCommand(ctx context.Context, command []string, envVarNames []string) (*exec.Cmd, error) {
 	cmd := exec.CommandContext(ctx, command[0], command[1:]...)
 	cmd.Env = buildEnv(envVarNames)

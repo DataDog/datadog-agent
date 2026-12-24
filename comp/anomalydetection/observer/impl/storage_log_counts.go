@@ -87,7 +87,7 @@ func (s *seriesStats) timestampAt(index int) int64 {
 	if s.logCounts != nil {
 		return s.logCounts.timestampAt(index)
 	}
-	return s.buckets[index].timestamp
+	return s.buckets[index].Timestamp
 }
 
 func (s *seriesStats) appendLogCount(value float64, timestamp, width, retention int64, maxPoints int) {
@@ -96,12 +96,12 @@ func (s *seriesStats) appendLogCount(value float64, timestamp, width, retention 
 		// A series with no empty intervals uses ordinary storage until its
 		// first zero. Its retained nonzero timestamps supply the initial spans.
 		for _, bucket := range s.buckets {
-			s.logCounts.append(bucket.timestamp)
+			s.logCounts.append(bucket.Timestamp)
 		}
 	}
 	s.logCounts.append(timestamp)
 	if value != 0 {
-		s.buckets = append(s.buckets, pointBucket{timestamp: timestamp, sum: value})
+		s.buckets = append(s.buckets, observer.Point{Timestamp: timestamp, Value: value})
 	}
 	// These are the same inclusive retention boundary and pending-point allowance
 	// as materialized storage. Apply them to logical points, not nonzero entries.
@@ -114,7 +114,7 @@ func (s *seriesStats) appendLogCount(value float64, timestamp, width, retention 
 	}
 	if s.logCounts.pointsUpTo(cutoff) > 0 {
 		s.logCounts.trimThrough(cutoff)
-		s.trimBuckets(searchAfter(s.buckets, cutoff))
+		s.buckets = trimFront(s.buckets, searchAfter(s.buckets, cutoff))
 		if len(s.buckets) == 0 {
 			// Release a formerly busy series' numeric backing array once only
 			// implicit zeros remain in its retained window.
@@ -131,7 +131,7 @@ func (s *seriesStats) appendLogCount(value float64, timestamp, width, retention 
 // snapshotLogCountPoints fills a bounded logical range in order. One walk over
 // the intervals and nonzero values generates zeros directly into the caller's
 // read buffer; no dense history is retained by the series.
-func (s *seriesStats) snapshotLogCountPoints(lo, hi int, agg Aggregate, dst []observer.Point) {
+func (s *seriesStats) snapshotLogCountPoints(lo, hi int, dst []observer.Point) {
 	if lo == hi {
 		return
 	}
@@ -143,18 +143,9 @@ func (s *seriesStats) snapshotLogCountPoints(lo, hi int, agg Aggregate, dst []ob
 		for i := begin; i < end; i++ {
 			timestamp := interval.firstEnd + int64(i)*s.logCounts.width
 			value := 0.0
-			if physical < len(s.buckets) && s.buckets[physical].timestamp == timestamp {
-				value = s.buckets[physical].sum
+			if physical < len(s.buckets) && s.buckets[physical].Timestamp == timestamp {
+				value = s.buckets[physical].Value
 				physical++
-			}
-			switch agg {
-			case AggregateCount:
-				// A materialized bucket is one sample, even when its log count is
-				// zero. Count remains unsupported for detection on these series.
-				value = 1
-			case AggregateAverage, AggregateSum:
-			default:
-				value = 0
 			}
 			dst[out] = observer.Point{Timestamp: timestamp, Value: value}
 			out++

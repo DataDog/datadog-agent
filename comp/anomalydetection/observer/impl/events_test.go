@@ -19,6 +19,10 @@ import (
 	reporterdef "github.com/DataDog/datadog-agent/comp/anomalydetection/reporter/def"
 )
 
+func testSeriesRef(ref observerdef.SeriesRef) *observerdef.SeriesRef {
+	return &ref
+}
+
 // collectingSink collects all events for test assertions.
 type collectingSink struct {
 	mu     sync.Mutex
@@ -197,8 +201,8 @@ func TestAdvanceEmitsAdvanceCompletedEvent(t *testing.T) {
 
 func TestAdvanceEmitsAnomalyCreatedEvents(t *testing.T) {
 	anomalies := []observerdef.Anomaly{
-		{Source: observerdef.SeriesDescriptor{Name: "cpu", Aggregate: observerdef.AggregateAverage}, SourceRef: &observerdef.QueryHandle{Ref: 1, Aggregate: observerdef.AggregateAverage}, DetectorName: "test", Timestamp: 99},
-		{Source: observerdef.SeriesDescriptor{Name: "mem", Aggregate: observerdef.AggregateAverage}, SourceRef: &observerdef.QueryHandle{Ref: 2, Aggregate: observerdef.AggregateAverage}, DetectorName: "test", Timestamp: 99},
+		{Source: observerdef.SeriesDescriptor{Name: "cpu"}, SourceRef: testSeriesRef(1), DetectorName: "test", Timestamp: 99},
+		{Source: observerdef.SeriesDescriptor{Name: "mem"}, SourceRef: testSeriesRef(2), DetectorName: "test", Timestamp: 99},
 	}
 
 	e := mustNewEngine(engineConfig{
@@ -213,8 +217,8 @@ func TestAdvanceEmitsAnomalyCreatedEvents(t *testing.T) {
 
 	anomalyEvents := sink.eventsOfKind(eventAnomalyCreated)
 	assert.Len(t, anomalyEvents, 2)
-	assert.Equal(t, "cpu:avg", anomalyEvents[0].anomalyCreated.anomaly.Source.String())
-	assert.Equal(t, "mem:avg", anomalyEvents[1].anomalyCreated.anomaly.Source.String())
+	assert.Equal(t, "cpu", anomalyEvents[0].anomalyCreated.anomaly.Source.String())
+	assert.Equal(t, "mem", anomalyEvents[1].anomalyCreated.anomaly.Source.String())
 }
 
 func TestAdvanceEnrichesAnomalyContextWithoutOverwritingEvidence(t *testing.T) {
@@ -233,9 +237,8 @@ func TestAdvanceEnrichesAnomalyContextWithoutOverwritingEvidence(t *testing.T) {
 			Namespace: "log_metrics_extractor",
 			Name:      "log.pattern.abc.count",
 			Tags:      testCompositeTags([]string{"observer_source:source-a", "service:api"}),
-			Aggregate: observerdef.AggregateCount,
 		},
-		SourceRef:    &observerdef.QueryHandle{Ref: addRes.Ref, Aggregate: observerdef.AggregateCount},
+		SourceRef:    &addRes.Ref,
 		DetectorName: "test",
 		DebugInfo:    &observerdef.AnomalyDebugInfo{CurrentValue: 7},
 		Timestamp:    99,
@@ -274,7 +277,7 @@ func TestSetExtractorsDoesNotClearStoredContext(t *testing.T) {
 
 	anomaly := observerdef.Anomaly{
 		Source:    observerdef.SeriesDescriptor{Namespace: "second", Name: "metric", Tags: testCompositeTags([]string{"service:api"})},
-		SourceRef: &observerdef.QueryHandle{Ref: addRes.Ref, Aggregate: observerdef.AggregateAverage},
+		SourceRef: &addRes.Ref,
 		Timestamp: 1,
 	}
 	e := mustNewEngine(engineConfig{
@@ -328,7 +331,7 @@ func TestEnrichAnomalyWithRealLogPatternExtractorUsesStoredSeriesTags(t *testing
 					Name:      meta.Name,
 					Tags:      meta.Tags,
 				},
-				SourceRef: &observerdef.QueryHandle{Ref: meta.Ref, Aggregate: observerdef.AggregateCount},
+				SourceRef: &meta.Ref,
 			}
 			break
 		}
@@ -350,7 +353,7 @@ func TestAdvance_LogMetricAnomalyIsEnrichedViaMatchingSeriesIdentity(t *testing.
 	e := mustNewEngine(engineConfig{
 		storage:    newTimeSeriesStorage(),
 		extractors: []observerdef.LogMetricsExtractor{extractor},
-		detectors:  []detectorRegistration{{detector: detector, filter: observerdef.DetectionFilter{Aggregations: []observerdef.Aggregate{observerdef.AggregateCount}}}},
+		detectors:  []detectorRegistration{{detector: detector}},
 	})
 
 	e.IngestLog("source-a", &logObs{
@@ -364,12 +367,10 @@ func TestAdvance_LogMetricAnomalyIsEnrichedViaMatchingSeriesIdentity(t *testing.
 
 	anomaly := result.anomalies[0]
 	assert.Equal(t, "log_metrics_extractor", anomaly.Source.Namespace)
-	assert.Equal(t, observerdef.AggregateCount, anomaly.Source.Aggregate)
 	assert.Contains(t, anomaly.Source.Name, "log.pattern.")
 	assert.True(t, anomaly.Source.Tags.Find(func(tag string) bool { return tag == "observer_source:source-a" }))
 	assert.True(t, anomaly.Source.Tags.Find(func(tag string) bool { return tag == "service:api" }))
 	require.NotNil(t, anomaly.SourceRef)
-	assert.Equal(t, observerdef.AggregateCount, anomaly.SourceRef.Aggregate)
 
 	require.NotNil(t, anomaly.Context)
 	assert.Equal(t, "log_metrics_extractor", anomaly.Context.Source)
@@ -668,8 +669,8 @@ func TestAdvanceRejectsAnomaliesWithoutSourceRef(t *testing.T) {
 	storage := newTimeSeriesStorage()
 	ref := storage.Add("ns", "cpu", 1, 100, nil).Ref
 	valid := observerdef.Anomaly{
-		Source:       observerdef.SeriesDescriptor{Namespace: "ns", Name: "cpu", Aggregate: observerdef.AggregateAverage},
-		SourceRef:    &observerdef.QueryHandle{Ref: ref, Aggregate: observerdef.AggregateAverage},
+		Source:       observerdef.SeriesDescriptor{Namespace: "ns", Name: "cpu"},
+		SourceRef:    &ref,
 		DetectorName: "test",
 		Timestamp:    100,
 	}
@@ -697,14 +698,14 @@ func TestAdvanceRejectsAnomaliesWithoutSourceRef(t *testing.T) {
 	assert.Len(t, sink.eventsOfKind(eventAnomalyCreated), 1)
 }
 
-func TestAnomalyDedupUsesSeriesRefAndAggregate(t *testing.T) {
+func TestAnomalyDedupUsesSeriesRef(t *testing.T) {
 	storage := newTimeSeriesStorage()
 	first := storage.AddWithKeyAndHost("ns", "cpu", "host-a", 1, 100, nil, testStorageKeyForIdentity("ns", "cpu", "host-a", nil)).Ref
 	second := storage.AddWithKeyAndHost("ns", "cpu", "host-b", 1, 100, nil, testStorageKeyForIdentity("ns", "cpu", "host-b", nil)).Ref
 	e := mustNewEngine(engineConfig{storage: storage})
 	anomaly := observerdef.Anomaly{
 		Source:       observerdef.SeriesDescriptor{Namespace: "ns", Name: "cpu"},
-		SourceRef:    &observerdef.QueryHandle{Ref: first, Aggregate: observerdef.AggregateAverage},
+		SourceRef:    &first,
 		DetectorName: "test",
 		Timestamp:    100,
 	}
@@ -714,20 +715,18 @@ func TestAnomalyDedupUsesSeriesRefAndAggregate(t *testing.T) {
 	// Display fields do not change the identity of an existing storage handle.
 	anomaly.Source.Name = "display alias"
 	assert.False(t, e.acceptAnomaly(anomaly))
-	anomaly.SourceRef = &observerdef.QueryHandle{Ref: first, Aggregate: observerdef.AggregateSum}
-	assert.True(t, e.acceptAnomaly(anomaly), "aggregates of one series must not collide")
-	anomaly.SourceRef = &observerdef.QueryHandle{Ref: second, Aggregate: observerdef.AggregateAverage}
+	anomaly.SourceRef = &second
 	assert.True(t, e.acceptAnomaly(anomaly), "different series must not collide")
 
 	e.removeAnomalyDedupSourceRefs([]observerdef.SeriesRef{first})
-	assert.Equal(t, 1, e.anomalyDeduper.live.Len(), "eviction must remove every aggregate of a series, including ref zero")
+	assert.Equal(t, 1, e.anomalyDeduper.live.Len(), "eviction must remove the evicted series, including ref zero")
 	assert.False(t, e.acceptAnomaly(anomaly), "evicting another series must retain this series' dedup state")
 }
 
 func TestAnomalyDedupKeyDistinguishesDetectors(t *testing.T) {
 	anomalies := []observerdef.Anomaly{
-		{Source: observerdef.SeriesDescriptor{Name: "cpu", Aggregate: observerdef.AggregateAverage}, SourceRef: &observerdef.QueryHandle{Ref: 1, Aggregate: observerdef.AggregateAverage}, DetectorName: "scanmw", Timestamp: 100},
-		{Source: observerdef.SeriesDescriptor{Name: "cpu", Aggregate: observerdef.AggregateAverage}, SourceRef: &observerdef.QueryHandle{Ref: 1, Aggregate: observerdef.AggregateAverage}, DetectorName: "scanwelch", Timestamp: 100},
+		{Source: observerdef.SeriesDescriptor{Name: "cpu"}, SourceRef: testSeriesRef(1), DetectorName: "scanmw", Timestamp: 100},
+		{Source: observerdef.SeriesDescriptor{Name: "cpu"}, SourceRef: testSeriesRef(1), DetectorName: "scanwelch", Timestamp: 100},
 	}
 	e := mustNewEngine(engineConfig{
 		storage: newTimeSeriesStorage(), trackAnomalyHistory: true,
@@ -739,13 +738,13 @@ func TestAnomalyDedupKeyDistinguishesDetectors(t *testing.T) {
 
 func TestAnomalyFingerprintUsesSourceAndTime(t *testing.T) {
 	base := observerdef.Anomaly{
-		Source:       observerdef.SeriesDescriptor{Namespace: "ns", Name: "cpu", Aggregate: observerdef.AggregateAverage},
+		Source:       observerdef.SeriesDescriptor{Namespace: "ns", Name: "cpu"},
 		DetectorName: "scanmw", Timestamp: 100,
 	}
 	assert.Equal(t, base.Source.Key()+"|100", anomalyFingerprint(base))
-	otherAggregate := base
-	otherAggregate.Source.Aggregate = observerdef.AggregateCount
-	assert.NotEqual(t, anomalyFingerprint(base), anomalyFingerprint(otherAggregate))
+	otherHost := base
+	otherHost.Source.Host = "web-2"
+	assert.NotEqual(t, anomalyFingerprint(base), anomalyFingerprint(otherHost))
 	otherTime := base
 	otherTime.Timestamp++
 	assert.NotEqual(t, anomalyFingerprint(base), anomalyFingerprint(otherTime))
@@ -753,8 +752,8 @@ func TestAnomalyFingerprintUsesSourceAndTime(t *testing.T) {
 
 func TestLogDerivedAnomaliesWithDifferentSourcesDoNotCollide(t *testing.T) {
 	anomalies := []observerdef.Anomaly{
-		{Source: observerdef.SeriesDescriptor{Namespace: "log_pattern_extractor", Name: "pattern.a.count", Aggregate: observerdef.AggregateCount}, SourceRef: &observerdef.QueryHandle{Ref: 1, Aggregate: observerdef.AggregateCount}, DetectorName: "log_detector", Timestamp: 100},
-		{Source: observerdef.SeriesDescriptor{Namespace: "log_pattern_extractor", Name: "pattern.b.count", Aggregate: observerdef.AggregateCount}, SourceRef: &observerdef.QueryHandle{Ref: 2, Aggregate: observerdef.AggregateCount}, DetectorName: "log_detector", Timestamp: 100},
+		{Source: observerdef.SeriesDescriptor{Namespace: "log_pattern_extractor", Name: "pattern.a.count"}, SourceRef: testSeriesRef(1), DetectorName: "log_detector", Timestamp: 100},
+		{Source: observerdef.SeriesDescriptor{Namespace: "log_pattern_extractor", Name: "pattern.b.count"}, SourceRef: testSeriesRef(2), DetectorName: "log_detector", Timestamp: 100},
 	}
 	e := mustNewEngine(engineConfig{
 		storage: newTimeSeriesStorage(), trackAnomalyHistory: true,
@@ -769,14 +768,14 @@ func TestAnomalyDedupIsConsistentAcrossHistoryAndEvents(t *testing.T) {
 	// should each observe exactly one accepted anomaly.
 	anomalies := []observerdef.Anomaly{
 		{
-			Source:       observerdef.SeriesDescriptor{Name: "cpu", Aggregate: observerdef.AggregateAverage},
-			SourceRef:    &observerdef.QueryHandle{Ref: 1, Aggregate: observerdef.AggregateAverage},
+			Source:       observerdef.SeriesDescriptor{Name: "cpu"},
+			SourceRef:    testSeriesRef(1),
 			DetectorName: "test_detector",
 			Timestamp:    100,
 		},
 		{
-			Source:       observerdef.SeriesDescriptor{Name: "cpu", Aggregate: observerdef.AggregateAverage},
-			SourceRef:    &observerdef.QueryHandle{Ref: 1, Aggregate: observerdef.AggregateAverage},
+			Source:       observerdef.SeriesDescriptor{Name: "cpu"},
+			SourceRef:    testSeriesRef(1),
 			DetectorName: "test_detector",
 			Timestamp:    100,
 		},
@@ -964,10 +963,10 @@ func TestIngestLogCopiesMetricTagsBeforeInjectingObserverSource(t *testing.T) {
 		timestampMs: 1000,
 	})
 
-	seriesA := storage.GetSeries("shared_tags_extractor", "metric.a", []string{"env:test", "observer_source:source-a"}, AggregateAverage)
+	seriesA := storage.GetSeries("shared_tags_extractor", "metric.a", []string{"env:test", "observer_source:source-a"})
 	require.NotNil(t, seriesA)
 
-	seriesB := storage.GetSeries("shared_tags_extractor", "metric.b", []string{"env:test", "observer_source:source-a"}, AggregateAverage)
+	seriesB := storage.GetSeries("shared_tags_extractor", "metric.b", []string{"env:test", "observer_source:source-a"})
 	require.NotNil(t, seriesB)
 
 }
@@ -984,8 +983,8 @@ func (d *filterRecordingDetector) Detect(_ observerdef.StorageReader, _ int64, f
 
 func TestEngineDetectorRegistrationFilters(t *testing.T) {
 	first, second := &filterRecordingDetector{}, &filterRecordingDetector{}
-	firstFilter := observerdef.DetectionFilter{Aggregations: []observerdef.Aggregate{observerdef.AggregateAverage}}
-	secondFilter := observerdef.DetectionFilter{Aggregations: []observerdef.Aggregate{observerdef.AggregateCount}}
+	firstFilter := observerdef.DetectionFilter{ExcludeNamespaces: []string{"ns1"}}
+	secondFilter := observerdef.DetectionFilter{ExcludeNamespaces: []string{"ns2"}}
 	detectors := []detectorRegistration{
 		{detector: first, filter: firstFilter},
 		{detector: second, filter: secondFilter},
@@ -1023,9 +1022,8 @@ func (d *firstSeriesAnomalyDetector) Detect(storage observerdef.StorageReader, d
 				Name:      meta.Name,
 				Host:      meta.Host,
 				Tags:      meta.Tags,
-				Aggregate: observerdef.AggregateAverage,
 			},
-			SourceRef:    &observerdef.QueryHandle{Ref: meta.Ref, Aggregate: observerdef.AggregateAverage},
+			SourceRef:    &meta.Ref,
 			DetectorName: d.Name(),
 			Timestamp:    dataTime,
 		}},

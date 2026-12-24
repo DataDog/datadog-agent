@@ -1,0 +1,11 @@
+---
+fixes:
+  - |
+    Fix a hang of CWS at startup and at each policy reload while a running
+    process maps a library of an NFS server or a FUSE daemon that stopped
+    answering, with ``runtime_security_config.sbom.enabled`` or
+    ``sbom.enrichment.usage.enabled``, or runs a script there, with the latter.
+    The fix needs Linux 4.18 or later. CWS can still hang on an executable
+    there, on a process waiting to map a file there, on a library there that a
+    container maps, as its security profile hashes the file, and on a library
+    that the NFS server replaced since.
