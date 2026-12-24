@@ -6,11 +6,13 @@
 package tmplvar
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"testing"
 
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
+	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -317,6 +319,111 @@ tags:
 	require.True(t, ok)
 	assert.Equal(t, "static", tags[0])
 	assert.Equal(t, "pod:my-pod", tags[1])
+}
+
+// TestResolveDataWithTemplateVarsNumericScalars ensures that numeric values, which cannot hold a
+// template variable, are kept as is without being reported as an unknown type.
+func TestResolveDataWithTemplateVarsNumericScalars(t *testing.T) {
+	svc := &mockResolvable{
+		serviceID: "test-service",
+		hosts:     map[string]string{"pod": "10.0.0.5"},
+	}
+
+	tests := []struct {
+		name     string
+		parser   Parser
+		input    string
+		expected string
+	}{
+		{
+			name:     "JSON numbers",
+			parser:   JSONParser,
+			input:    `{"host": "%%host%%", "timeout": 10.5, "port": 8080, "retries": [1, 2.5]}`,
+			expected: `{"host": "10.0.0.5", "timeout": 10.5, "port": 8080, "retries": [1, 2.5]}`,
+		},
+		{
+			name:     "YAML floats and large integers",
+			parser:   YAMLParser,
+			input:    "host: \"%%host%%\"\ntimeout: 10.5\nbig: 4294967296\nbigger: 18446744073709551615\n",
+			expected: "host: 10.0.0.5\ntimeout: 10.5\nbig: 4294967296\nbigger: 18446744073709551615\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// capture the logs to check that no value is reported as an unknown type
+			var b bytes.Buffer
+			l, err := log.LoggerFromWriterWithMinLevel(&b, log.DebugLvl)
+			require.NoError(t, err)
+			log.SetupLogger(l, "debug")
+			t.Cleanup(func() { log.SetupLogger(log.Disabled(), "off") })
+
+			resolver := NewTemplateResolver(tt.parser, nil, false)
+			resolved, err := resolver.ResolveDataWithTemplateVars([]byte(tt.input), svc)
+			require.NoError(t, err)
+
+			log.Flush()
+			assert.NotContains(t, b.String(), "Unknown type")
+
+			var got, want interface{}
+			require.NoError(t, tt.parser.Unmarshal(resolved, &got))
+			require.NoError(t, tt.parser.Unmarshal([]byte(tt.expected), &want))
+			assert.Equal(t, want, got)
+		})
+	}
+}
+
+// TestResolveDataWithTemplateVarsScalarTypes feeds the resolver a tree holding every scalar type a
+// parser can return. It does not depend on the platform: the YAML parser only returns an int64
+// where int is 32 bits wide.
+func TestResolveDataWithTemplateVarsScalarTypes(t *testing.T) {
+	svc := &mockResolvable{
+		serviceID: "test-service",
+		hosts:     map[string]string{"pod": "10.0.0.5"},
+	}
+
+	tree := map[string]interface{}{
+		"string":  "static",
+		"nil":     nil,
+		"bool":    true,
+		"int":     int(1),
+		"int64":   int64(1 << 40),
+		"uint64":  uint64(1 << 63),
+		"float64": float64(10.5),
+	}
+	var resolvedTree interface{}
+	parser := Parser{
+		Unmarshal: func(_ []byte, v interface{}) error {
+			*(v.(*interface{})) = tree
+			return nil
+		},
+		Marshal: func(v interface{}) ([]byte, error) {
+			resolvedTree = *(v.(*interface{}))
+			return nil, nil
+		},
+	}
+
+	var b bytes.Buffer
+	l, err := log.LoggerFromWriterWithMinLevel(&b, log.DebugLvl)
+	require.NoError(t, err)
+	log.SetupLogger(l, "debug")
+	t.Cleanup(func() { log.SetupLogger(log.Disabled(), "off") })
+
+	resolver := NewTemplateResolver(parser, nil, false)
+	_, err = resolver.ResolveDataWithTemplateVars([]byte("unused"), svc)
+	require.NoError(t, err)
+
+	log.Flush()
+	assert.NotContains(t, b.String(), "Unknown type")
+	assert.Equal(t, map[string]interface{}{
+		"string":  "static",
+		"nil":     nil,
+		"bool":    true,
+		"int":     int(1),
+		"int64":   int64(1 << 40),
+		"uint64":  uint64(1 << 63),
+		"float64": float64(10.5),
+	}, resolvedTree)
 }
 
 // TestEnvVarTemplateVarsAlwaysResolveAsStrings ensures that %%env_*%% template variables resolve to strings
