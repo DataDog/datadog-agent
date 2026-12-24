@@ -71,12 +71,13 @@ struct dn_ctx {
   // run_seq counts runs; the watchdog sets abort_seq to the run it wants
   // stopped, so a late signal cannot stop the next run.
   uint64_t run_seq;
-  uint64_t run_start;
   uint64_t abort_seq;
   uint64_t abort_sent;
-  // The run the watchdog is timing (see dn_watchdog), and the thread's CPU
-  // time when it started to.
+  // The run the watchdog is timing (see dn_watchdog), when the watchdog
+  // first saw it, and the thread's CPU time when it started to count it
+  // (WD_NO_CPU before).
   uint64_t wd_seq;
+  uint64_t wd_seen;
   uint64_t wd_cpu0;
   int abort_sig;
   uint64_t abort_pc;
@@ -610,9 +611,6 @@ int dn_guarded(uint32_t tid, uint32_t inject, void (*fn)(void*), void* arg,
   c->inject = inject;
   c->lock = NULL;
   c->ring_hdr = NULL;
-  // The watchdog reads run_seq, then run_start: publishing them in the
-  // other order means it never pairs a new run with an older start.
-  __atomic_store_n(&c->run_start, dp_now_ns(), __ATOMIC_RELAXED);
   __atomic_fetch_add(&c->run_seq, 1, __ATOMIC_RELEASE);
   int aborted = dynpoc_guarded_call(fn, arg, (uint8_t*)c + DN_CTX_SIZE,
                                     &c->recover_sp);
@@ -696,6 +694,10 @@ static uint64_t dn_thread_cpu_ns(uint32_t tid) {
 // every run, so the watchdog only starts timing a run once it has lasted
 // budget of wall time; it aborts the run once the thread has used budget
 // of CPU time since then.
+#define WD_NO_CPU UINT64_MAX
+
+// Runs do not read the clock: the watchdog times a run from when it first
+// sees it, so it stops a run up to one of its periods late.
 int dn_watchdog(uint64_t now, uint64_t budget, int sig) {
   int sent = 0;
   for (uint32_t i = 0; i < DN_NCTX; i++) {
@@ -705,14 +707,18 @@ int dn_watchdog(uint64_t now, uint64_t budget, int sig) {
       continue;
     }
     uint64_t seq = __atomic_load_n(&c->run_seq, __ATOMIC_ACQUIRE);
-    uint64_t start = __atomic_load_n(&c->run_start, __ATOMIC_RELAXED);
-    if (now < start || now - start < budget) {
+    if (c->wd_seq != seq) {
+      c->wd_seq = seq;
+      c->wd_seen = now;
+      c->wd_cpu0 = WD_NO_CPU;
+      continue;
+    }
+    if (now - c->wd_seen < budget) {
       continue;
     }
     if (__atomic_load_n(&c->abort_seq, __ATOMIC_RELAXED) != seq) {
       uint64_t cpu = dn_thread_cpu_ns(c->tid);
-      if (c->wd_seq != seq) {
-        c->wd_seq = seq;
+      if (c->wd_cpu0 == WD_NO_CPU) {
         c->wd_cpu0 = cpu;
         continue;
       }
