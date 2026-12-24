@@ -507,8 +507,8 @@ require (
 	google.golang.org/protobuf v1.36.12
 	gopkg.in/ini.v1 v1.68.0
 	gopkg.in/zorkian/go-datadog-api.v2 v2.30.0
-	istio.io/api v1.32.1
-	istio.io/client-go v1.32.1
+	istio.io/api v1.32.2
+	istio.io/client-go v1.32.2
 	k8s.io/api v0.37.4
 	k8s.io/apiextensions-apiserver v0.37.4
 	k8s.io/apimachinery v0.37.4
