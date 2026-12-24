@@ -8,7 +8,12 @@
 package connection
 
 import (
+	"bytes"
+	"os"
+	"os/exec"
+	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -104,10 +109,20 @@ func delta(before, after map[int32]uint64) map[int32]uint64 {
 	return d
 }
 
+// parityChildEnv marks a copy of the test binary started by
+// TestKprobeFentryParity to run one comparison arm
+const parityChildEnv = "DD_TEST_KPROBE_FENTRY_PARITY_CHILD"
+
 // TestKprobeFentryParity loads a kprobe connection tracer and the fentry one
 // side by side, runs the same workload under both, and compares what they
 // report. It runs once per kprobe build mode that ships: CO-RE and runtime
 // compiled.
+//
+// Each arm runs in a fresh copy of the test binary. The eBPF errors telemetry
+// is a process-wide registry keyed by module name, and both tracers register as
+// "network", so they can only load side by side in a process where nothing has
+// turned that telemetry on. Other tests in this package turn it on, as
+// system-probe does, and it can't be turned off again.
 func TestKprobeFentryParity(t *testing.T) {
 	modes := ebpftest.SupportedBuildModes()
 	if !slices.Contains(modes, ebpftest.Fentry) {
@@ -125,8 +140,35 @@ func TestKprobeFentryParity(t *testing.T) {
 			if !slices.Contains(modes, arm.mode) {
 				t.Skipf("%s not supported on this kernel", arm.mode)
 			}
-			testKprobeFentryParity(t, arm.mode, arm.typ)
+			if os.Getenv(parityChildEnv) != "" {
+				testKprobeFentryParity(t, arm.mode, arm.typ)
+				return
+			}
+			runInChildProcess(t)
 		})
+	}
+}
+
+// runInChildProcess runs the calling test, and only it, in a new copy of the
+// test binary, and reports the result as its own. The child's output is
+// logged rather than streamed, so that its test events aren't parsed as the
+// parent's.
+func runInChildProcess(t *testing.T) {
+	parts := strings.Split(t.Name(), "/")
+	for i, p := range parts {
+		parts[i] = "^" + regexp.QuoteMeta(p) + "$"
+	}
+	cmd := exec.Command(os.Args[0], "-test.run="+strings.Join(parts, "/"), "-test.v", "-test.count=1")
+	cmd.Env = append(os.Environ(), parityChildEnv+"=1")
+	out, err := cmd.CombinedOutput()
+	t.Logf("child process output:\n%s", out)
+	switch {
+	case err != nil:
+		t.Fatalf("child process failed: %v", err)
+	case bytes.Contains(out, []byte("--- SKIP: "+t.Name()+" ")):
+		t.Skip("skipped in the child process")
+	case !bytes.Contains(out, []byte("--- PASS: "+t.Name()+" ")):
+		t.Fatal("child process didn't run the test")
 	}
 }
 
