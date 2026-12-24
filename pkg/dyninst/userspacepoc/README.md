@@ -100,8 +100,8 @@ overwrite with live threads for three reasons:
   `cmd/internal/obj/x86/obj6.go`). So no goroutine can be parked with a saved
   PC inside the region. The agent does not take this on trust: it decodes the
   function's `PCDATA_UnsafePoint` table from `.gopclntab` and rejects the
-  site unless every PC strictly inside the region is unsafe (or
-  restart-at-entry). On arm64 the patched instruction is itself a safe point,
+  site unless every instruction boundary strictly inside the region (the
+  `JLS`) is unsafe (or restart-at-entry). On arm64 the patched instruction is itself a safe point,
   which is fine: the region is one instruction, so it has no interior, and a
   goroutine parked at it resumes at whichever instruction is there.
 - **No return address points into it.** The region contains no call.
@@ -293,12 +293,28 @@ the run.
 | phase 2, 5s | `dlopen` | 32.8M program runs | 2 sites | the same; measured with the libc build, and passed again with the libc-free one |
 | phase 2, 5s | `go` | 23.6M program runs | 2 sites | the same, full stacks and `*request` snapshots |
 
-**amd64 has not run since the first commit.** XSAVE, W^X, the `SIGURG`
-stop, the PCDATA check, phase 2 and the libc-free runtime are untested on
-x86: the AWS SSO session for the EC2 machines expired while the PoC was
-unattended. The amd64 code compiles (`GOARCH=amd64 go vet`) on the Go side
-only. The table below has the results of that first version on both
-arches.
+**Current code, amd64 EC2 c7i.2xlarge (Sapphire Rapids), 8 vCPU, kernel
+7.0, Go 1.27.5.**
+
+| Run | Start | Probe hits | Patches | Notes |
+|---|---|---|---|---|
+| steady 10s | `LD_PRELOAD` | 23.4M | 2 | 0 drops, stop-the-world 3.9ms |
+| steady 10s | `dlopen` | 22.4M | 2 | stop-the-world 1.8ms |
+| steady 10s | `go` | 22.6M | 2 | stop-the-world 3.1ms |
+| toggle 1ms, 20s | `LD_PRELOAD` | 30.5-32.5M | 2,896-3,092 | 2 runs; max stop-the-world 11.5ms |
+| toggle 1ms, 20s, `-workers 4 -tight 6 -check-whole-func` | `LD_PRELOAD` | 34.3M | 2,258 | 242 retries, all resolved |
+| toggle 1ms, 15s | `go` | 25.1M | 2,120 | max stop-the-world 12ms |
+| toggle 1ms, 20s, `DYNPOC_NO_STW=1` | `LD_PRELOAD` | | | negative control: the target died with `fatal error: fault` |
+| phase 2, 10s | `LD_PRELOAD` | 40.5M program runs | 2 sites | 22,000 snapshots, 0 decode errors |
+| phase 2, 10s | `dlopen` | 40.0M program runs | 2 sites | the same |
+| phase 2, 10s | `go` | 40.5M program runs | 2 sites | the same |
+
+The first amd64 run of the current code found one bug: the PCDATA check
+looked at every byte inside the patch region rather than at instruction
+boundaries, and the `CMP`'s preemptible range covers its own interior bytes,
+so every entry probe was refused. Line probes are arm64 only.
+
+The table below has the results of the first version on both arches.
 
 | Arch | Machine | Run | Probe hits | Patches | Notes |
 |---|---|---|---|---|---|
@@ -345,14 +361,14 @@ guarantees that a concurrently executing core sees the old or the new
 instruction when both are in its short list (B, BL, NOP, ...), so arm64
 keeps the stop-the-world.
 
-**Why "PC inside" retries are 0 for the real region on x86.** The region
-check never fired on amd64, even with tight loops. The likely reason is that
-Intel and AMD cores macro-fuse `CMP` + `Jcc` into one micro-op, so an
-interrupt cannot be taken between them. The interrupted PC is then never the
-`JLS`. The check is still required for correctness: a CPU that does not fuse
-the pair, or a non-fusable pair, would expose the gap. `-check-whole-func`
-widens the checked range to the whole function, which shows that the
-retry-until-clear loop works under load.
+**"PC inside" retries on x86.** With the first version on Go 1.26, the
+region check never fired on amd64 without `-check-whole-func`, even with
+tight loops; a plausible reason is that the core macro-fuses `CMP` + `Jcc`,
+so an interrupt is never taken between them. The current code's tight-loop
+run still uses `-check-whole-func`, which widens the checked range to the
+whole function and shows that the retry-until-clear loop works under load.
+The check is required for correctness either way: a core that does not fuse
+the pair would expose the gap.
 
 ## Shortcuts and cases not covered
 
