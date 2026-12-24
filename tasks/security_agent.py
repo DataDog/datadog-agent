@@ -646,7 +646,7 @@ def generate_cws_proto(ctx):
         color_message(
             """DEPRECATED - use one of the following instead:
 - bazel run //pkg/security/proto/api:write_pb_go
-- bazel run //:write_all
+- dda inv protobuf.generate
 """,
             "orange",
         )
