@@ -3,8 +3,8 @@ module github.com/DataDog/datadog-agent/pkg/util/filesystem
 go 1.26.0
 
 require (
-	github.com/DataDog/datadog-agent/pkg/util/log v0.84.0-devel.0.20261028224924-1c255663adbd
-	github.com/DataDog/datadog-agent/pkg/util/winutil v0.84.0-devel.0.20261028224924-1c255663adbd
+	github.com/DataDog/datadog-agent/pkg/util/log v0.88.0-rc.1
+	github.com/DataDog/datadog-agent/pkg/util/winutil v0.88.0-rc.1
 	github.com/DataDog/go-acl v1.0.1
 	github.com/gofrs/flock v0.13.2
 	github.com/shirou/gopsutil/v4 v4.26.11
@@ -14,10 +14,10 @@ require (
 )
 
 require (
-	github.com/DataDog/datadog-agent/pkg/template v0.84.0-devel.0.20261028224924-1c255663adbd // indirect
-	github.com/DataDog/datadog-agent/pkg/util/scrubber v0.84.0-devel.0.20261028224924-1c255663adbd // indirect
-	github.com/DataDog/datadog-agent/pkg/util/secret v0.0.0-00010101000000-000000000000 // indirect
-	github.com/DataDog/datadog-agent/pkg/version v0.84.0-devel.0.20261028224924-1c255663adbd // indirect
+	github.com/DataDog/datadog-agent/pkg/template v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/util/scrubber v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/util/secret v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/version v0.88.0-rc.1 // indirect
 	github.com/ebitengine/purego v0.11.3 // indirect
 	github.com/go-ole/go-ole v1.3.0 // indirect
 	github.com/power-devops/perfstat v0.0.0-20260916203055-22a1a467d9f0 // indirect
