@@ -1,0 +1,74 @@
+# proto-file: @better_gitlab//run_actions/actions.proto
+# proto-message: better_gitlab.run_actions.ActionList
+#
+# Actions run by technical_linters.sh.
+# Each `name` is reported as a pass/fail in DDCI
+# All jobs run in parallel, but logs are reported per-action, with
+# failing jobs at the end, so they are easy to find if looking at
+# the combined output.
+#
+# TODO: Jobs left out, and why:
+#   lint_licenses, check_modules_replace  need the go_deps / go_tools_deps
+#                                         artifacts (.retrieve_linux_go_*deps)
+#   validate_experiment_systemd_units,    only run on specific file changes
+#   lint_releasenotes_rst,                (rules:), which needs the
+#   lint_releasenotes_unique_ids,         changed-files selection we have
+#   lint_rtloader                         not built yet
+
+action {
+  name: "lint_codeowners"
+  script: "dda inv -- -e github.lint-codeowner"
+}
+action {
+  name: "lint_components"
+  script: "dda inv -- -e lint-components lint-fxutil-oneshot-test"
+}
+action {
+  name: "lint_copyrights"
+  script: "dda inv -- -e linter.copyrights"
+}
+action {
+  name: "lint_docs_links"
+  script: "dda inv -- -e linter.docs-links"
+}
+action {
+  name: "lint_e2e_internet_access"
+  script: "dda self dep sync -f go-ast &&\n"
+          "dda inv -- -e linter.e2e-internet-access"
+}
+action {
+  name: "lint_filename"
+  script: "dda inv -- -e linter.filenames"
+}
+action {
+  name: "lint_gopls_plugin"
+  script: "dda inv -- -e claude.set-buildtags --check"
+}
+action {
+  name: "lint_python"
+  script: "dda inv -- -e linter.python --show-versions"
+}
+action {
+  name: "lint_rust_licenses"
+  script: "dda inv -- -e lint-rust-licenses"
+}
+action {
+  name: "lint_shell"
+  script: "shellcheck --severity=info -e SC2059 -e SC2028 --shell=bash ./cmd/**/*.sh ./omnibus/package-scripts/*/*"
+}
+action {
+  name: "lint_shell_version"
+  script: "shellcheck --version"
+}
+action {
+  name: "lint_update_go"
+  script: "dda inv -- -e linter.update-go"
+}
+action {
+  name: "validate_modules"
+  script: "dda inv -- -e modules.validate"
+}
+action {
+  name: "validate_modules_used_by_otel"
+  script: "dda inv -- -e modules.validate-used-by-otel"
+}
