@@ -14,6 +14,7 @@ import (
 	"math"
 	"os"
 	"slices"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -621,16 +622,17 @@ type noFingerprint struct{}
 func (noFingerprint) Fingerprint(string) string { return "" }
 
 // rootRecorder is a package scanner that records the root it was given and
-// finds the packages of report there.
+// finds the packages of report there, or fails with err.
 type rootRecorder struct {
 	noFingerprint
 	root   string
 	report []sbomtypes.PackageWithInstalledFiles
+	err    error
 }
 
 func (s *rootRecorder) ScanInstalledPackages(_ context.Context, root string) ([]sbomtypes.PackageWithInstalledFiles, error) {
 	s.root = root
-	return s.report, nil
+	return s.report, s.err
 }
 
 // TestStartIndexesHostThroughInitRoot checks that the host packages are read
@@ -641,18 +643,11 @@ func TestStartIndexesHostThroughInitRoot(t *testing.T) {
 	t.Setenv("HOST_ROOT", t.TempDir())
 
 	scanner := &rootRecorder{}
-	r := &Resolver{
-		cfg:                   &config.RuntimeSecurityConfig{SBOMResolverHostEnabled: true},
-		sbomCollector:         scanner,
-		sbomGenerations:       atomic.NewUint64(0),
-		failedSBOMGenerations: atomic.NewUint64(0),
-	}
+	r := newStartResolver(scanner)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := r.Start(ctx); err != nil {
-		t.Fatalf("Start: %v", err)
-	}
+	r.Start(ctx)
 	t.Cleanup(r.hostSBOM.stop)
 
 	if want := utils.ProcRootPath(1); scanner.root != want {
@@ -660,6 +655,139 @@ func TestStartIndexesHostThroughInitRoot(t *testing.T) {
 	}
 	if !r.hostSBOM.IsComputed() {
 		t.Errorf("host SBOM left uncomputed")
+	}
+}
+
+// newStartResolver returns a resolver that indexes the host packages with
+// scanner, for the tests of Start.
+func newStartResolver(scanner sbomCollector) *Resolver {
+	return &Resolver{
+		cfg:                   &config.RuntimeSecurityConfig{SBOMResolverHostEnabled: true},
+		sbomCollector:         scanner,
+		sbomGenerations:       atomic.NewUint64(0),
+		failedSBOMGenerations: atomic.NewUint64(0),
+	}
+}
+
+// errHostRootDenied is the error of a scan of the host packages that fails to
+// open the root of init.
+var errHostRootDenied = &os.PathError{Op: "open", Path: "/proc/1/root", Err: syscall.EACCES}
+
+// gatedRoot is a package scanner whose root of init opens when open is set.
+// Until then, as with the real scanner, the fingerprint of the root is ""
+// and the scan fails with errHostRootDenied.
+type gatedRoot struct {
+	open   *atomic.Bool
+	report []sbomtypes.PackageWithInstalledFiles
+}
+
+func (s *gatedRoot) ScanInstalledPackages(context.Context, string) ([]sbomtypes.PackageWithInstalledFiles, error) {
+	if !s.open.Load() {
+		return nil, errHostRootDenied
+	}
+	return s.report, nil
+}
+
+func (s *gatedRoot) Fingerprint(string) string {
+	if !s.open.Load() {
+		return ""
+	}
+	return "package databases"
+}
+
+// TestStartScansWorkloadsAfterFailedHostScan checks that a failed scan of the
+// host packages in Start leaves the scans of workloads running.
+func TestStartScansWorkloadsAfterFailedHostScan(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newStartResolver(&rootRecorder{err: errHostRootDenied})
+		r.scanChan = make(chan *SBOM, 1)
+		workload := NewSBOM("c1", nil, "")
+		workload.state.Store(stoppedState)
+		r.scanChan <- workload
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		r.Start(ctx)
+		defer r.hostSBOM.stop()
+		if n := r.failedSBOMGenerations.Load(); n != 1 {
+			t.Fatalf("%d failed host scans at start, want 1", n)
+		}
+		synctest.Wait()
+
+		if n := len(r.scanChan); n != 0 {
+			t.Errorf("%d workloads left queued after a failed host scan, want 0", n)
+		}
+	})
+}
+
+// TestStartRescansWhenHostRootOpens checks that, after a failed first scan of
+// the host packages, the check that follows the opening of the root of init
+// indexes them.
+func TestStartRescansWhenHostRootOpens(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		scanner := &gatedRoot{
+			open: atomic.NewBool(false),
+			report: []sbomtypes.PackageWithInstalledFiles{{
+				Package:        sbomtypes.Package{Name: "util-linux", Version: "2.40.4"},
+				InstalledFiles: []string{"/usr/bin/su"},
+			}},
+		}
+		r := newStartResolver(scanner)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		r.Start(ctx)
+		defer r.hostSBOM.stop()
+		if n := r.failedSBOMGenerations.Load(); n != 1 {
+			t.Fatalf("%d failed host scans at start, want 1", n)
+		}
+
+		scanner.open.Store(true)
+		time.Sleep(hostCheckInterval)
+		synctest.Wait()
+
+		if v := r.HostPackageVersion("/usr/bin/su"); v != "2.40.4" {
+			t.Errorf("host version of /usr/bin/su = %q %v after the root opened, want 2.40.4", v, hostCheckInterval)
+		}
+	})
+}
+
+// TestStartRescansFailedHostScanHourly checks that, after a failed first scan
+// of the host packages, a scan that keeps failing on package databases whose
+// fingerprint stays the same, or on a root of init that stays closed, runs
+// again hostRescanInterval later.
+func TestStartRescansFailedHostScanHourly(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		scanner sbomCollector
+	}{
+		{"closed root", &gatedRoot{open: atomic.NewBool(false)}},
+		{"failing scanner", &fingerprinted{rootRecorder: rootRecorder{err: errors.New("database is locked")}, fingerprint: "package databases"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r := newStartResolver(tc.scanner)
+
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				r.Start(ctx)
+				defer r.hostSBOM.stop()
+				if n := r.failedSBOMGenerations.Load(); n != 1 {
+					t.Fatalf("%d failed host scans at start, want 1", n)
+				}
+
+				time.Sleep(hostRescanInterval - hostCheckInterval)
+				synctest.Wait()
+				if n := r.sbomGenerations.Load(); n != 1 {
+					t.Errorf("%d host scans %v after start, want 1", n, hostRescanInterval-hostCheckInterval)
+				}
+				time.Sleep(hostCheckInterval)
+				synctest.Wait()
+				if n := r.sbomGenerations.Load(); n != 2 {
+					t.Errorf("%d host scans %v after start, want 2", n, hostRescanInterval)
+				}
+			})
+		})
 	}
 }
 
