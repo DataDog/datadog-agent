@@ -1,7 +1,7 @@
 # Agent configuration examples
 
 <!-- agent-version:start -->
-The generated examples in this directory were last refreshed from Agent `7.86.1`.
+The generated examples in this directory were last refreshed from Agent `7.87.0`.
 <!-- agent-version:end -->
 
 This directory holds a reference copy of the example configuration files

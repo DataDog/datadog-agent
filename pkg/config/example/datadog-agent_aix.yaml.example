@@ -628,6 +628,25 @@ api_key:
 #
 # gpu:
 
+#   # @param resources - custom object - optional
+#   # GPU inventory publication settings.
+#
+#   resources:
+
+#     # @param enabled - boolean - optional - default: false
+#     # @env DD_GPU_RESOURCES_ENABLED - boolean - optional - default: false
+#     # Publish physical NVIDIA GPU inventory.
+#
+#     enabled: false
+
+#     # @param ttl - string - optional - default: "15m"
+#     # @env DD_GPU_RESOURCES_TTL - string - optional - default: "15m"
+#     # How long GPU inventory remains available without an update.
+#     # TTL cannot be shorter than three collection intervals. If it is,
+#     # it is automatically modified to satisfy that restriction.
+#
+#     ttl: "15m"
+
 #   # @param enabled - boolean - optional - default: false
 #   # @env DD_GPU_ENABLED - boolean - optional - default: false
 #   # Set to true to enable the GPU check in the core Agent.
@@ -638,6 +657,13 @@ api_key:
 #   # until NVML initializes or gpu.readiness_timeout expires (one minute by default).
 #
 #   enabled: false
+
+#   # @param legacy_host_metadata - boolean - optional - default: false
+#   # @env DD_GPU_LEGACY_HOST_METADATA - boolean - optional - default: false
+#   # Set to true to enable the deprecated legacy GPU host metadata payload.
+#   # Inventory metadata collection must also be enabled.
+#
+#   legacy_host_metadata: false
 
 #   # @param readiness_timeout - duration - optional - default: "1m"
 #   # @env DD_GPU_READINESS_TIMEOUT - duration - optional - default: "1m"
@@ -2040,6 +2066,9 @@ api_key:
 #   #  * pattern - string - The pattern to match the desired content to replace
 #   #  * repl - string - what to inline if the pattern is matched
 #   #
+#   # The env of a span cannot be replaced, as it is used for sampling and stats:
+#   # rules named "env" are ignored, and "*" rules skip the span env.
+#   #
 #   # See https://docs.datadoghq.com/tracing/setup_overview/configure_data_security/#replace-rules-for-tag-filtering
 #
 #   replace_tags:
@@ -2439,9 +2468,9 @@ api_key:
 #
 #   disable_realtime_checks: false
 
-########################################
-## Synthetics Configuration           ##
-########################################
+##############################
+## Synthetics Configuration ##
+##############################
 
 ## @param synthetics - custom object - optional
 ## Enter specific configuration for Synthetics tests.
@@ -2724,6 +2753,12 @@ api_key:
 ## Disable enriching Dogstatsd metrics with tags from "origin detection" when Entity-ID is set.
 #
 # dogstatsd_entity_id_precedence: false
+
+## @param dogstatsd_set_timing_unit - boolean - optional - default: false
+## @env DD_DOGSTATSD_SET_TIMING_UNIT - boolean - optional - default: false
+## Attach the "millisecond" unit to DogStatsD timing (ms) metrics. By default, timing metrics are sent without a unit.
+#
+# dogstatsd_set_timing_unit: false
 
 ## @param dogstatsd_no_aggregation_pipeline - boolean - optional - default: true
 ## @env DD_DOGSTATSD_NO_AGGREGATION_PIPELINE - boolean - optional - default: true
@@ -3285,10 +3320,13 @@ api_key:
 
 ## @param ad_allowed_env_vars - list of strings - optional - default: []
 ## @env DD_AD_ALLOWED_ENV_VARS - space-separated list of strings - optional - default: []
-## The list of environment variables that are allowed to be resolved in check
-## configurations.
-## If the list is not set or is empty, the default behavior applies: all envs
-## are allowed.
+## The list of environment variables that are allowed to be resolved by
+## `%%env_*%%` template variables in Autodiscovery check and logs configurations.
+## If the list is not set or is empty, all environment variables are allowed
+## except the ones bound to Agent settings holding credentials, like
+## `DD_API_KEY` or `DD_CLUSTER_AGENT_AUTH_TOKEN`, which are rejected.
+## When the list is set, only the environment variables it contains are
+## allowed, including credential ones listed explicitly.
 ## This list only applies when `ad_disable_env_var_resolution` is set to false.
 #
 # ad_allowed_env_vars:
@@ -4359,6 +4397,12 @@ api_key:
 #
 #     reverse_dns_enrichment_enabled: false
 
+#     # @param template_cache_max_size - integer - optional - default: 10000
+#     # @env DD_NETWORK_DEVICES_NETFLOW_TEMPLATE_CACHE_MAX_SIZE - integer - optional - default: 10000
+#     # The maximum number of NetFlow v9 and IPFIX templates retained per listener. When the limit is reached, the least recently used template is evicted. The limit applies to each listener as a whole, not to each exporter. Values less than or equal to 0 use the default.
+#
+#     template_cache_max_size: 10000
+
 ## @param reverse_dns_enrichment - custom object - optional
 ## This section configures the reverse DNS enrichment component that can be used by other components in the Datadog Agent.
 #
@@ -4480,9 +4524,9 @@ api_key:
 #
 # config_id: ""
 
-###################################
-## OpenTelemetry Configuration   ##
-###################################
+#################################
+## OpenTelemetry Configuration ##
+#################################
 
 ## @param otlp_config - custom object - optional
 ## This section configures OTLP ingest in the Datadog Agent.
@@ -4848,10 +4892,45 @@ api_key:
 #
 #   enabled: true
 
+#   # @param api_key - string - required
+#   # @env DD_PRIVATE_ACTION_RUNNER_API_KEY - string - optional - default: ""
+#   # API key used to enroll the Private Action Runner and check its enrollment permission.
+#   # When empty, uses the Agent's api_key. A non-empty value selects API-key enrollment
+#   # even when the Agent uses workload identity federation. Does not change the API key
+#   # used for Agent telemetry or Remote Configuration.
+#
+#   api_key: ""
+
+#   # @param site - string - optional - default: ""
+#   # @env DD_PRIVATE_ACTION_RUNNER_SITE - string - optional - default: ""
+#   # Datadog site used for the Private Action Runner API and runner URN region.
+#   # When empty, uses the Agent's site. Set to datadoghq.com for US1.
+#   # Does not change the site used for Agent telemetry or Remote Configuration.
+#
+#   site: ""
+
+#   # @param par_dd_url - string - optional - default: ""
+#   # @env DD_PRIVATE_ACTION_RUNNER_PAR_DD_URL - string - optional - default: ""
+#   # Override the Private Action Runner API base URL. Takes precedence over
+#   # private_action_runner.site for routing, without changing the runner URN region.
+#
+#   par_dd_url: ""
+
 #   # @param self_enroll - boolean - optional - default: true
 #   # @env DD_PRIVATE_ACTION_RUNNER_SELF_ENROLL - boolean - optional - default: true
 #   # Automatically enroll the Private Action Runner on startup.
-#   # Requires an app_key with Actions API Enable and the following permissions:
+#   # When primary intake WIF is configured through delegated_auth.org_uuid and
+#   # private_action_runner.api_key is empty,
+#   # use its mapping's PAR enrollment permission. A saved identity is replaced
+#   # when its WIF organization or site differs or is missing. The replacement
+#   # gets a new runner ID and private key. Cluster Agent replicas share the
+#   # replacement through the identity Secret. Failed enrollment stops PAR
+#   # startup without changing the saved identity or falling back to API-key
+#   # enrollment. Later restarts reuse the identity while the WIF organization
+#   # and site match.
+#   # Otherwise, use the configured API-key enrollment mode.
+#   # API-key and application-key enrollment (api_key_only_enrollment: false)
+#   # requires an app_key with Actions API Enable and the following permissions:
 #   #   - Connection Write
 #   #   - Private Action Write
 #
@@ -4859,7 +4938,11 @@ api_key:
 
 #   # @param task_concurrency - integer - optional - default: 5
 #   # @env DD_PRIVATE_ACTION_RUNNER_TASK_CONCURRENCY - integer - optional - default: 5
-#   # Maximum number of actions that can be executed concurrently.
+#   # Maximum number of actions that a single runner can execute concurrently.
+#   # Increase task_concurrency to reduce queue delays during bursts of actions.
+#   # For actions with low resource usage, values up to 100 are generally safe.
+#   # Choose a value based on the actions' resource requirements and the runner's
+#   # available resources.
 #
 #   task_concurrency: 5
 
@@ -4890,6 +4973,14 @@ api_key:
 #
 #   default_actions_enabled: true
 
+#   # @param kubernetes_remediations_enabled - boolean - optional - default: false
+#   # @env DD_PRIVATE_ACTION_RUNNER_KUBERNETES_REMEDIATIONS_ENABLED - boolean - optional - default: false
+#   # Add a predefined set of Kubernetes remediation actions to the runner's
+#   # effective allowlist independently of default_actions_enabled.
+#   # Requires the corresponding Kubernetes RBAC permissions.
+#
+#   kubernetes_remediations_enabled: false
+
 #   # @param credentials - custom object - optional
 #   # Named credentials available to Private Action Runner tasks.
 #
@@ -4899,7 +4990,9 @@ api_key:
 #     # @env DD_PRIVATE_ACTION_RUNNER_CREDENTIALS_VALUES - JSON object - optional - default: {}
 #     # Named credentials with a required value field supporting ENC[...] secrets.
 #     # allowed_actions accepts case-sensitive action names or wildcards such as
-#     # com.datadoghq.mongodb.*. allowed_http_domains limits use to HTTP actions
+#     # com.datadoghq.mongodb.*. Connection tests and other supporting actions are
+#     # inferred from allowed integrations, as with the runner's actions_allowlist.
+#     # allowed_http_domains limits use to HTTP actions
 #     # whose initial destination matches a case-insensitive hostname, IP address,
 #     # or *.example.com subdomain pattern (excluding the parent domain).
 #     # Omitted restriction lists are unrestricted; empty lists deny all; null is invalid.
@@ -4926,7 +5019,9 @@ api_key:
 
 #   # @param http_allowlist - list of strings - optional - default: []
 #   # @env DD_PRIVATE_ACTION_RUNNER_HTTP_ALLOWLIST - comma-separated list of strings - optional - default: []
-#   # List of allowed domains for HTTP actions. Supports glob pattern. Example : ["datadoghq.com", "*.datadoghq.com"]
+#   # Deprecated: use domain_allowlist instead, which replaces this setting when set.
+#   # List of allowed domains for HTTP actions, used only while domain_allowlist is
+#   # unset. Supports glob pattern. Example : ["datadoghq.com", "*.datadoghq.com"]
 #
 #   http_allowlist: []
 
@@ -4935,6 +5030,19 @@ api_key:
 #   # Allow HTTP actions to reach cloud instance metadata service (IMDS) endpoints.
 #
 #   http_allow_imds_endpoint: false
+
+#   # @param domain_allowlist - list of strings - optional - default: []
+#   # @env DD_PRIVATE_ACTION_RUNNER_DOMAIN_ALLOWLIST - comma-separated list of strings - optional - default: []
+#   # Optional list of domains that Private Action Runner actions may reach. Each entry
+#   # is a hostname, an IP address, or a *.domain pattern matching any subdomain, for
+#   # example ["api.example.com", "*.example.com"]; other entries are ignored with a
+#   # warning. Entries match the hostname of every request and redirect,
+#   # case-insensitively. When explicitly set, including to an empty list, only
+#   # matching domains are allowed and http_allowlist is ignored. When unset, HTTP
+#   # actions use http_allowlist and other actions may reach any domain. GitLab,
+#   # MongoDB and Temporal actions do not enforce it yet.
+#
+#   domain_allowlist: []
 
 #   # @param kubernetes_allowed_custom_resources - list of strings - optional - default: []
 #   # @env DD_PRIVATE_ACTION_RUNNER_KUBERNETES_ALLOWED_CUSTOM_RESOURCES - comma-separated list of strings or JSON array of strings - optional - default: []
