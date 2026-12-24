@@ -277,6 +277,24 @@ class SrcsSyncTest(unittest.TestCase):
         self.assertIn("_tkinter", stderr)
         self.assertIn("new_frozen -> Lib/new_frozen.py", stderr)
 
+    def test_unix_setup_o_token_and_unrecognized_token_rejected(self) -> None:
+        # Relative .o token is treated by Modules/makesetup as a C source.
+        fx_o = self._clone()
+        fx_o.edit_cpython("Modules/Setup.stdlib.in", "_bz2 _bz2module.c", "_bz2 _bz2module.c getpath_noop.o")
+        rc, stderr = fx_o.run()
+        self.assertEqual(rc, 1)
+        self.assertIn("[unix: _bz2]", stderr)
+        self.assertIn("Modules/getpath_noop.c", stderr)
+
+        # Unrecognized token fails closed with input error.
+        fx_bad = self._clone()
+        fx_bad.edit_cpython(
+            "Modules/Setup.stdlib.in", "_bz2 _bz2module.c", "_bz2 _bz2module.c not-a-setup-source.invalid"
+        )
+        rc, stderr = fx_bad.run()
+        self.assertEqual(rc, 2)
+        self.assertIn("unsupported Setup token 'not-a-setup-source.invalid'", stderr)
+
     def test_missing_file_on_disk_rejected(self) -> None:
         fx = self._clone()
         fx.remove_cpython("Parser/token.c")

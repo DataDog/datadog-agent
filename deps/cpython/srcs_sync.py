@@ -137,8 +137,12 @@ _RULE_KINDS = frozenset(
 )
 _RULE_ATTRS = ("srcs", "src", "out", "template", "deps", "textual_hdrs", "modules", "target_compatible_with")
 _VALID_CL_SUFFIXES = (".c", ".cpp", ".cc", ".cxx", ".S", ".asm")
+_SETUP_SRC_SUFFIXES = (".c", ".C", ".m", ".cc", ".c++", ".cxx", ".cpp")
+_SETUP_PAIR_FLAGS = frozenset({"-framework", "-Xcompiler", "-Xlinker", "-rpath", "--rpath", "-u"})
 
 _AUTOCONF_GUARD_RE = re.compile(r"^@[A-Z0-9_]+@")
+_SETUP_FLAG_RE = re.compile(r"^-[IDUCfFA-Zl]")
+_SETUP_VAR_FLAG_RE = re.compile(r"^\$\([A-Za-z0-9_]+_(?:CFLAGS|INCLUDES|LIBS|LDFLAGS|RPATH)\)$")
 _MAKEFILE_ASSIGN_RE = re.compile(r"^ *(?:(override|export)\s+)?([A-Za-z0-9_]+)\s*(\+=|::=|:=|\?=|!=|=)\s*(.*)$")
 _MAKEFILE_REF_RE = re.compile(r"^\$\(([A-Za-z0-9_]+)\)$")
 _AUTOCONF_TOKEN_RE = re.compile(r"^@[A-Z0-9_]+@$")
@@ -490,15 +494,28 @@ def parse_setup_file(path: Path) -> dict[str, tuple[set[str], set[str]]]:
             raise SyncInputError(f"duplicate module {mod!r} in {path}")
         srcs: set[str] = set()
         specials: set[str] = set()
-        for tok in parts[1:]:
-            if tok.startswith("-"):
+        it = iter(parts[1:])
+        for tok in it:
+            if tok in _SETUP_PAIR_FLAGS:
+                if next(it, None) is None:
+                    raise SyncInputError(f"flag {tok!r} missing argument for module {mod!r} in {path}")
                 continue
-            if tok.endswith(".c"):
+            if _SETUP_FLAG_RE.match(tok) or _SETUP_VAR_FLAG_RE.match(tok):
+                continue
+            if tok.endswith(_SETUP_SRC_SUFFIXES):
                 srcs.add(tok if tok.startswith("Modules/") else f"Modules/{tok}")
-            elif tok.endswith(".a") or _AUTOCONF_TOKEN_RE.match(tok):
+            elif tok.endswith(".o") and not tok.startswith("/"):
+                srcs.add(f"Modules/{Path(tok).stem}.c")
+            elif (
+                tok.endswith((".a", ".so", ".sl", ".def"))
+                or (tok.startswith("/") and tok.endswith(".o"))
+                or _AUTOCONF_TOKEN_RE.match(tok)
+            ):
                 specials.add(tok)
+            else:
+                raise SyncInputError(f"unsupported Setup token {tok!r} for module {mod!r} in {path}")
         if not srcs:
-            raise SyncInputError(f"module {mod!r} in {path} has no .c sources")
+            raise SyncInputError(f"module {mod!r} in {path} has no sources")
         modules[mod] = (srcs, specials)
     if not modules:
         raise SyncInputError(f"no modules parsed from {path}")
