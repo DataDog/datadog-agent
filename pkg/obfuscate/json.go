@@ -172,8 +172,8 @@ func (p *jsonObfuscator) obfuscate(data []byte) (string, error) {
 				// The value was scanned as JSON, so decode it as JSON: strconv.Unquote
 				// rejects JSON-only escapes such as \/ and UTF-16 surrogate pairs.
 				var v string
-				if err := json.Unmarshal(buf.Bytes(), &v); err != nil {
-					// not a string literal (e.g. a number): use it as is
+				if b := buf.Bytes(); len(b) == 0 || b[0] != '"' || json.Unmarshal(b, &v) != nil {
+					// not a string literal (e.g. a number or null): use it as is
 					v = buf.String()
 				}
 				writeJSONString(&out, p.transformer(v))
