@@ -213,3 +213,36 @@ func TestFieldsCoverStatCounters(t *testing.T) {
 		assert.True(t, names[n], "StatCounters.%s is not compared", n)
 	}
 }
+
+func TestFieldsCoverConnectionStats(t *testing.T) {
+	// guard against ConnectionStats growing a connection-layer field that the
+	// comparator silently skips: every field is either compared or listed here
+	// with the reason it isn't
+	notCompared := map[string]string{
+		"IPTranslation":            "conntrack, above the connection tracer",
+		"Via":                      "routing, above the connection tracer",
+		"Tags":                     "added above the connection tracer",
+		"StaticTags":               "added above the connection tracer",
+		"ContainerID":              "added above the connection tracer",
+		"NetNSOriginalContainerID": "added above the connection tracer",
+		"DNSStats":                 "DNS snooper, above the connection tracer",
+		"ConnectionTuple":          "the comparison key",
+		"Monotonic":                "compared field by field (see TestFieldsCoverStatCounters)",
+		"Last":                     "deltas, computed above the connection tracer",
+		"Cookie":                   "differs per tracer by design",
+		"LastUpdateEpoch":          "depends on when each tracer was read",
+		"Duration":                 "depends on when each tracer was read",
+		"InterfaceIndex":           "Windows only",
+		"HandshakeObserved":        "set above the connection tracer",
+	}
+	names := map[string]bool{}
+	for _, n := range Fields() {
+		names[n] = true
+	}
+	st := reflect.TypeOf(network.ConnectionStats{})
+	for i := range st.NumField() {
+		n := st.Field(i).Name
+		_, skipped := notCompared[n]
+		assert.True(t, names[n] || skipped, "ConnectionStats.%s is neither compared nor listed as not compared", n)
+	}
+}

@@ -141,7 +141,9 @@ type field struct {
 func u64[T uint16 | uint32 | uint64](v T) any { return uint64(v) }
 
 // fields lists everything produced by the connection tracer layer. Higher-layer
-// fields (IPTranslation, DNSStats, Tags, ContainerID, Via) are not compared.
+// fields (IPTranslation, DNSStats, Tags, StaticTags, ContainerID, Via,
+// HandshakeObserved) are not compared, nor are Duration and LastUpdateEpoch,
+// which depend on when each tracer was read.
 var fields = []field{
 	{"SentBytes", counter, func(c *network.ConnectionStats) any { return u64(c.Monotonic.SentBytes) }},
 	{"RecvBytes", counter, func(c *network.ConnectionStats) any { return u64(c.Monotonic.RecvBytes) }},
@@ -162,7 +164,9 @@ var fields = []field{
 	{"ProtocolStack", exact, func(c *network.ConnectionStats) any { return c.ProtocolStack }},
 	{"TLSTags", exact, func(c *network.ConnectionStats) any { return c.TLSTags }},
 	{"CertInfo", exact, func(c *network.ConnectionStats) any { return c.CertInfo }},
+	{"PeerCertInfo", exact, func(c *network.ConnectionStats) any { return c.PeerCertInfo }},
 	{"IsClosed", exact, func(c *network.ConnectionStats) any { return c.IsClosed }},
+	{"IsAssured", exact, func(c *network.ConnectionStats) any { return c.IsAssured }},
 	{"IntraHost", exact, func(c *network.ConnectionStats) any { return c.IntraHost }},
 	{"SPortIsEphemeral", exact, func(c *network.ConnectionStats) any { return c.SPortIsEphemeral }},
 	{"TCPECNNegotiated", exact, func(c *network.ConnectionStats) any { return c.TCPECNNegotiated }},
@@ -175,6 +179,17 @@ func Fields() []string {
 		names = append(names, f.name)
 	}
 	return names
+}
+
+// Counter returns the value of the counter field name (see Fields) for c, and
+// false if name isn't a counter field
+func Counter(c *network.ConnectionStats, name string) (uint64, bool) {
+	for _, f := range fields {
+		if f.name == name && f.class != exact {
+			return f.get(c).(uint64), true
+		}
+	}
+	return 0, false
 }
 
 // failuresString renders a TCPFailures map in a stable, comparable form
