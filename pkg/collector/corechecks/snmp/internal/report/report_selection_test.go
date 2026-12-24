@@ -890,7 +890,7 @@ func TestSelectRolloverSafe_StatefulContinuityAndReboots(t *testing.T) {
 			},
 		}, state, t0.Add(45*time.Second))
 		assert.False(t, ok)
-		assert.True(t, state.rollover[selectionStateKey{metricName: checkconfig.UptimeMetricName}].pendingSecondaryReset)
+		assert.True(t, state.rollover[selectionStateKey{metricName: checkconfig.UptimeMetricName}].secondaries[1].pendingReset)
 
 		val, ok = selectUptimeForTest(&valuestore.ResultValueStore{
 			ScalarValues: valuestore.ScalarResultValuesType{
@@ -1058,6 +1058,44 @@ func TestSelectRolloverSafe_StatefulContinuityAndReboots(t *testing.T) {
 			0: {Value: float64(500)},
 			1: {Value: float64(123456)},
 		}, stateB, selectionStateKey{metricName: sym.Name}, t0.Add(30*time.Second))
+		require.True(t, ok)
+		assert.Equal(t, 4*uint32WrapPeriod+500, v.Value.(float64))
+	})
+
+	t.Run("rollover_safe preserves wrap continuity when one secondary resets while another advances continuously", func(t *testing.T) {
+		sym := profiledefinition.SymbolConfig{
+			Name:              checkconfig.UptimeMetricName,
+			MetricType:        profiledefinition.ProfileMetricTypeGauge,
+			SelectionStrategy: profiledefinition.MetricSelectionStrategyRolloverSafe,
+			Candidates: []profiledefinition.SymbolConfig{
+				{OID: testSysUpTimeOID},
+				{OID: "1.3.6.1.2.1.25.1.1.0"},                  // secondary 1 (centiseconds)
+				{OID: testSnmpEngineTimeOID, ScaleFactor: 100}, // secondary 2 (seconds -> cs)
+			},
+		}
+
+		state := NewMetricSelectionState()
+		prevPrimary := uint32WrapPeriod - 1000 // 10s before 4th wrap
+		sec2Poll1Sec := (3*uint32WrapPeriod + prevPrimary) / 100
+		sec1Poll1CS := float64(500000)
+
+		// Poll 1: establish 3-wrap offset with both secondaries present.
+		v, _, ok := selectCandidate(sym, "", profiledefinition.MetricsConfigOption{}, map[int]valuestore.ResultValue{
+			0: {Value: prevPrimary},
+			1: {Value: sec1Poll1CS},
+			2: {Value: sec2Poll1Sec},
+		}, state, selectionStateKey{metricName: sym.Name}, t0)
+		require.True(t, ok)
+		assert.Equal(t, 3*uint32WrapPeriod+prevPrimary, v.Value.(float64))
+
+		// Poll 2 (+15s): secondary 2 resets (e.g., SNMP engine restart to 5s = 500cs) right at
+		// primary's 2^32 wrap to 500cs, while secondary 1 advances continuously by +1500cs.
+		// Wrap must still be validated via continuous secondary 1 -> 4*2^32 + 500.
+		v, _, ok = selectCandidate(sym, "", profiledefinition.MetricsConfigOption{}, map[int]valuestore.ResultValue{
+			0: {Value: float64(500)},
+			1: {Value: sec1Poll1CS + 1500},
+			2: {Value: float64(5)},
+		}, state, selectionStateKey{metricName: sym.Name}, t0.Add(15*time.Second))
 		require.True(t, ok)
 		assert.Equal(t, 4*uint32WrapPeriod+500, v.Value.(float64))
 	})

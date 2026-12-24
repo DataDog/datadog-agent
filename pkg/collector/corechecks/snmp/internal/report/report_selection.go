@@ -40,6 +40,7 @@ type secondaryCandidateBaseline struct {
 	lastValue         float64
 	hasValueAtPrimary bool
 	valueAtPrimary    float64
+	pendingReset      bool
 }
 
 type rolloverState struct {
@@ -49,7 +50,6 @@ type rolloverState struct {
 	hasObservedRate         bool
 	observedRatePerSec      float64
 	secondaries             map[int]secondaryCandidateBaseline
-	pendingSecondaryReset   bool
 	consecutiveSecOnlyPolls int
 	offset                  float64
 	lastUpdated             time.Time
@@ -269,8 +269,10 @@ func hasSecondaryReset(state *rolloverState, validSecondaries map[int]float64) b
 	if state == nil {
 		return false
 	}
-	if state.pendingSecondaryReset {
-		return true
+	for _, prev := range state.secondaries {
+		if prev.pendingReset {
+			return true
+		}
 	}
 	for idx, val := range validSecondaries {
 		if prev, ok := state.secondaries[idx]; ok && val < prev.lastValue {
@@ -280,36 +282,11 @@ func hasSecondaryReset(state *rolloverState, validSecondaries map[int]float64) b
 	return false
 }
 
-func secondaryDeltaForWrap(state *rolloverState, validSecondaries map[int]float64, bestSecIdx int, candidateCount int) (float64, bool) {
-	if state == nil || len(validSecondaries) == 0 {
-		return 0, false
-	}
-	if bestVal, ok := validSecondaries[bestSecIdx]; ok {
-		if prev, hasPrev := state.secondaries[bestSecIdx]; hasPrev && prev.hasValueAtPrimary {
-			return bestVal - prev.valueAtPrimary, true
-		}
-	}
-	for idx := 1; idx < candidateCount; idx++ {
-		if idx == bestSecIdx {
-			continue
-		}
-		val, ok := validSecondaries[idx]
-		if !ok {
-			continue
-		}
-		if prev, hasPrev := state.secondaries[idx]; hasPrev && prev.hasValueAtPrimary {
-			return val - prev.valueAtPrimary, true
-		}
-	}
-	return 0, false
-}
-
 func isPlausiblePrimaryWrap(
 	state *rolloverState,
 	primary float64,
 	wrapPeriod float64,
 	validSecondaries map[int]float64,
-	bestSecIdx int,
 	candidateCount int,
 	comparisonTolerance float64,
 	now time.Time,
@@ -317,22 +294,41 @@ func isPlausiblePrimaryWrap(
 	if state == nil || !state.hasLastPrimary {
 		return false
 	}
-	if hasSecondaryReset(state, validSecondaries) {
-		return false
-	}
 	wrapDelta := (wrapPeriod - state.lastPrimary) + primary
 	if wrapDelta < 0 {
 		return false
 	}
 
-	// Prefer validating wrapDelta directly against progression of the same secondary candidate
-	// seen on the last primary poll; this is unit-agnostic and immune to wall-clock jitter.
-	if secondaryDelta, ok := secondaryDeltaForWrap(state, validSecondaries, bestSecIdx, candidateCount); ok {
-		if secondaryDelta < 0 {
-			return false
+	// Prefer validating wrapDelta directly against any continuous (non-reset) secondary
+	// candidate that has a baseline from the last primary poll; this is unit-agnostic,
+	// immune to wall-clock jitter, and tolerates another secondary restarting independently.
+	hasContinuousBaseline := false
+	for idx := 1; idx < candidateCount; idx++ {
+		val, ok := validSecondaries[idx]
+		if !ok {
+			continue
 		}
+		prev, hasPrev := state.secondaries[idx]
+		if !hasPrev || prev.pendingReset || !prev.hasValueAtPrimary || val < prev.lastValue {
+			continue
+		}
+		secondaryDelta := val - prev.valueAtPrimary
+		if secondaryDelta < 0 {
+			continue
+		}
+		hasContinuousBaseline = true
 		tolerance := math.Max(rolloverWrapBaseToleranceSteps*comparisonTolerance, secondaryDelta*rolloverDriftFraction)
-		return math.Abs(wrapDelta-secondaryDelta) <= tolerance
+		if math.Abs(wrapDelta-secondaryDelta) <= tolerance {
+			return true
+		}
+	}
+	if hasContinuousBaseline {
+		return false
+	}
+
+	// Without a continuous secondary baseline, any secondary reset vetoes wrap fallback.
+	if hasSecondaryReset(state, validSecondaries) {
+		return false
 	}
 
 	// Fall back to observed primary tick rate when no matching secondary baseline exists.
@@ -353,7 +349,6 @@ func effectivePrimaryValue(
 	primary float64,
 	wrapPeriod float64,
 	bestSecScaled float64,
-	bestSecIdx int,
 	validSecondaries map[int]float64,
 	candidateCount int,
 	comparisonTolerance float64,
@@ -391,7 +386,7 @@ func effectivePrimaryValue(
 		}
 		return state.offset + primary, state.offset, advance, false
 	}
-	if isPlausiblePrimaryWrap(state, primary, wrapPeriod, validSecondaries, bestSecIdx, candidateCount, comparisonTolerance, now) {
+	if isPlausiblePrimaryWrap(state, primary, wrapPeriod, validSecondaries, candidateCount, comparisonTolerance, now) {
 		nextOffset := state.offset + wrapPeriod
 		wrapDelta := (wrapPeriod - state.lastPrimary) + primary
 		return nextOffset + primary, nextOffset, wrapDelta, false
@@ -410,6 +405,7 @@ func recordSecondariesAtPrimary(state *rolloverState, validSecondaries map[int]f
 	for idx, prev := range state.secondaries {
 		if _, present := validSecondaries[idx]; !present {
 			prev.hasValueAtPrimary = false
+			prev.pendingReset = false
 			state.secondaries[idx] = prev
 		}
 	}
@@ -418,6 +414,7 @@ func recordSecondariesAtPrimary(state *rolloverState, validSecondaries map[int]f
 			lastValue:         val,
 			hasValueAtPrimary: true,
 			valueAtPrimary:    val,
+			pendingReset:      false,
 		}
 	}
 }
@@ -432,7 +429,7 @@ func recordSecondariesWithoutPrimary(state *rolloverState, validSecondaries map[
 	for idx, val := range validSecondaries {
 		prev, ok := state.secondaries[idx]
 		if ok && val < prev.lastValue {
-			state.pendingSecondaryReset = true
+			prev.pendingReset = true
 		}
 		prev.lastValue = val
 		state.secondaries[idx] = prev
@@ -477,7 +474,6 @@ func selectRolloverSafe(
 
 	var bestSecVal valuestore.ResultValue
 	var bestSecCandidate profiledefinition.SymbolConfig
-	bestSecIdx := -1
 	bestSecScaled, hasSecondary := 0.0, false
 	maxConfiguredSecScale := 0.0
 	validSecondaries := make(map[int]float64)
@@ -498,7 +494,6 @@ func selectRolloverSafe(
 		validSecondaries[i] = scaled
 		if !hasSecondary || scaled > bestSecScaled {
 			hasSecondary = true
-			bestSecIdx = i
 			bestSecScaled = scaled
 			bestSecVal = val
 			bestSecCandidate = cand
@@ -513,7 +508,7 @@ func selectRolloverSafe(
 
 	if hasPrimary && hasSecondary {
 		effectivePrimary, nextOffset, primaryDelta, resetDetected := effectivePrimaryValue(
-			primaryScaled, wrapPeriod, bestSecScaled, bestSecIdx, validSecondaries, len(parent.Candidates), comparisonTolerance, state, now,
+			primaryScaled, wrapPeriod, bestSecScaled, validSecondaries, len(parent.Candidates), comparisonTolerance, state, now,
 		)
 		if bestSecScaled > effectivePrimary+comparisonTolerance {
 			if state != nil {
@@ -523,7 +518,6 @@ func selectRolloverSafe(
 				state.hasLastPrimary = true
 				state.lastPrimaryAt = now
 				recordSecondariesAtPrimary(state, validSecondaries)
-				state.pendingSecondaryReset = false
 				state.consecutiveSecOnlyPolls = 0
 				state.lastUpdated = now
 			}
@@ -538,7 +532,6 @@ func selectRolloverSafe(
 			state.hasLastPrimary = true
 			state.lastPrimaryAt = now
 			recordSecondariesAtPrimary(state, validSecondaries)
-			state.pendingSecondaryReset = false
 			state.consecutiveSecOnlyPolls = 0
 			state.lastUpdated = now
 		}
@@ -549,7 +542,7 @@ func selectRolloverSafe(
 
 	if hasPrimary {
 		effectivePrimary, nextOffset, primaryDelta, resetDetected := effectivePrimaryValue(
-			primaryScaled, wrapPeriod, 0, -1, nil, len(parent.Candidates), comparisonTolerance, state, now,
+			primaryScaled, wrapPeriod, 0, nil, len(parent.Candidates), comparisonTolerance, state, now,
 		)
 		if state != nil {
 			updateObservedRate(state, primaryDelta, resetDetected, now)
@@ -558,7 +551,6 @@ func selectRolloverSafe(
 			state.hasLastPrimary = true
 			state.lastPrimaryAt = now
 			recordSecondariesAtPrimary(state, nil)
-			state.pendingSecondaryReset = false
 			state.consecutiveSecOnlyPolls = 0
 			state.lastUpdated = now
 		}
