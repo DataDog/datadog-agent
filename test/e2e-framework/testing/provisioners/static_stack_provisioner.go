@@ -111,6 +111,7 @@ const (
 type StaticStackProvisioner[Env any] struct {
 	id       string
 	filePath string
+	jsonData []byte
 }
 
 var _ TypedProvisioner[any] = &StaticStackProvisioner[any]{}
@@ -128,12 +129,22 @@ func NewStaticStackProvisioner[Env any](id string, filePath string) *StaticStack
 	}
 }
 
+// NewStaticStackProvisionerFromJSON reads an in-memory descriptor, using the same
+// resource mapping as NewStaticStackProvisioner. It copies data so callers can
+// discard or reuse their buffer. This allows decrypted credentials to stay in memory.
+func NewStaticStackProvisionerFromJSON[Env any](id string, data []byte) *StaticStackProvisioner[Env] {
+	p := NewStaticStackProvisioner[Env](id, "")
+	p.jsonData = make([]byte, len(data))
+	copy(p.jsonData, data)
+	return p
+}
+
 // ID returns the provisioner's identifier.
 func (fp *StaticStackProvisioner[Env]) ID() string {
 	return fp.id
 }
 
-// ProvisionEnv reads the JSON file, expands its top-level keys into [RawResources],
+// ProvisionEnv reads the JSON descriptor, expands its top-level keys into [RawResources],
 // and wires the matching fields in *env.
 func (fp *StaticStackProvisioner[Env]) ProvisionEnv(_ context.Context, _ string, _ io.Writer, env *Env) (RawResources, error) {
 	resources, err := fp.readResources()
@@ -156,16 +167,22 @@ func (fp *StaticStackProvisioner[Env]) Destroy(context.Context, string, io.Write
 // readResources reads the single JSON file and expands its top-level keys into
 // separate RawResources entries.  Keys prefixed with "_" are ignored.
 func (fp *StaticStackProvisioner[Env]) readResources() (RawResources, error) {
-	// On stderr: stdout may carry the caller's own output, e.g. a JSON report.
-	fmt.Fprintf(os.Stderr, "Reading file: %s\n", fp.filePath)
-	data, err := os.ReadFile(fp.filePath)
-	if err != nil {
-		return nil, fmt.Errorf("reading %s: %w", fp.filePath, err)
+	data := fp.jsonData
+	source := "in-memory descriptor"
+	if data == nil {
+		source = fp.filePath
+		// On stderr: stdout may carry the caller's own output, e.g. a JSON report.
+		fmt.Fprintf(os.Stderr, "Reading file: %s\n", fp.filePath)
+		var err error
+		data, err = os.ReadFile(fp.filePath)
+		if err != nil {
+			return nil, fmt.Errorf("reading %s: %w", fp.filePath, err)
+		}
 	}
 
 	var topLevel map[string]json.RawMessage
 	if err := json.Unmarshal(data, &topLevel); err != nil {
-		return nil, fmt.Errorf("parsing %s: %w", fp.filePath, err)
+		return nil, fmt.Errorf("parsing %s: %w", source, err)
 	}
 
 	resources := make(RawResources, len(topLevel))
