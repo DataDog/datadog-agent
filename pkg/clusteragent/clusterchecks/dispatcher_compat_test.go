@@ -379,6 +379,24 @@ func TestAdvancedDispatchingUsesMeasuredUtilization(t *testing.T) {
 		assert.Zero(t, d.store.nodes["runner-2"].workersUsed)
 	})
 
+	t.Run("checks too fast to measure and negative intervals", func(t *testing.T) {
+		d := newMeasuredDispatcher(t, "", map[string]string{"runner-1": "", "runner-2": ""}, nil, nil)
+		stats := types.CLCRunnersStats{}
+		for i, instance := range []string{"id: fast", "min_collection_interval: -5"} {
+			config := generateIntegration("http_check")
+			config.Instances = []integration.Data{integration.Data(instance)}
+			d.addConfig(config, "runner-1")
+			id := checkid.BuildID(config.Name, config.FastDigest(), config.Instances[0], config.InitConfig)
+			stats[string(id)] = types.CLCRunnerStats{AverageExecutionTime: i * 1000, TotalRuns: 10}
+		}
+		d.clcRunnersClient = &rebalanceTestClcRunnerClient{testStats: map[string]types.CLCRunnersStats{"ip-runner-1": stats}}
+		d.updateRunnersStats()
+		d.updateConfigCosts()
+
+		addConfigs(d, "tcp_check", 6)
+		assert.Equal(t, map[string]int{"runner-1": 4, "runner-2": 4}, checkCounts(d))
+	})
+
 	t.Run("runner groups are measured separately", func(t *testing.T) {
 		d := newMeasuredDispatcher(t, kubeGroups,
 			map[string]string{"kube-1": "kube", "kube-2": "kube", "runner-1": "", "runner-2": ""},

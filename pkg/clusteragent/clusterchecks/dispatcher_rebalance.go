@@ -328,6 +328,11 @@ func (d *dispatcher) updateConfigCosts() {
 	}
 }
 
+// minCheckCost is the placement cost of checks too fast for their execution
+// time, in whole milliseconds, to be measured. At zero cost, a batch of them
+// would all go to the same runner.
+var minCheckCost = 1 / float64(defaults.DefaultCheckInterval.Milliseconds())
+
 // measureConfigCosts returns the cost of each config with runner stats, and the
 // median cost per instance of each runner group. Instances that haven't run yet
 // count as the median.
@@ -343,11 +348,14 @@ func (d *dispatcher) measureConfigCosts() (configCost, medianCost map[string]flo
 		for checkID, stats := range node.clcRunnerStats {
 			digest, found := d.store.idToDigest[checkid.ID(checkID)]
 			// A runner can still report a config that was just moved away.
-			if !found || d.store.digestToNode[digest] != nodeName || stats.AverageExecutionTime == 0 {
+			if !found || d.store.digestToNode[digest] != nodeName {
+				continue
+			}
+			if stats.AverageExecutionTime == 0 && stats.TotalRuns == 0 {
 				continue
 			}
 			config := d.store.digestToConfig[digest]
-			cost := checkWorkersNeeded(checkID, config, stats)
+			cost := max(checkWorkersNeeded(checkID, config, stats), minCheckCost)
 			configCost[digest] += cost
 			measuredInstances[digest]++
 			group := d.checkGroup[config.Name]
