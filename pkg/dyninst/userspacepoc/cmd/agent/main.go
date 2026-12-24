@@ -54,7 +54,10 @@ func (c *checker) event(ev *proto.Event) {
 		c.note("worker %d seq %d: float %v", w, seq, f)
 	}
 	want := fmt.Sprintf("w%d-%d", w, seq)
-	if w >= 1000 {
+	switch {
+	case w >= 2000:
+		want = "fp"
+	case w >= 1000:
 		want = "tight"
 	}
 	got := string(ev.Str[:ev.StrLen])

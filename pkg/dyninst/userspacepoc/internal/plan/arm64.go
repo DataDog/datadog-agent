@@ -79,6 +79,10 @@ func branch26(from, to uint64) (uint32, error) {
 
 // StubARM64 generates the per-probe stub at address tramp. See
 // runtime/tramp_arm64.S for the frame it builds.
+//
+// The stub moves SP down by 64 bytes and leaves the 16 bytes just below the
+// original SP untouched: Go keeps the saved frame pointer at -8(SP), below
+// the stack pointer, and reloads it in the epilogue.
 func (p *Plan) StubARM64(tramp, common uint64, probeID uint32) ([]byte, error) {
 	if probeID >= 1<<16 {
 		return nil, errors.New("probe id too large")
@@ -92,7 +96,7 @@ func (p *Plan) StubARM64(tramp, common uint64, probeID uint32) ([]byte, error) {
 	str := func(rt, imm uint32) uint32 { return 0xf9000000 | (imm/8)<<10 | sp<<5 | rt }
 	ldr := func(rt, imm uint32) uint32 { return 0xf9400000 | (imm/8)<<10 | sp<<5 | rt }
 	words := []uint32{
-		0xa9800000 | 0x7a<<15 | x17<<10 | sp<<5 | x16, // stp x16, x17, [sp, #-48]!
+		0xa9800000 | 0x78<<15 | x17<<10 | sp<<5 | x16, // stp x16, x17, [sp, #-64]!
 		str(x15, 16),                       // str x15, [sp, #16]
 		0xd2800000 | probeID<<5 | x16,      // movz x16, #id
 		str(x16, 32),                       // str x16, [sp, #32]
@@ -102,7 +106,7 @@ func (p *Plan) StubARM64(tramp, common uint64, probeID uint32) ([]byte, error) {
 		0xd61f0000 | x16<<5,                // br x16
 		0xa9400000 | x17<<10 | sp<<5 | x16, // resume: ldp x16, x17, [sp]
 		ldr(x15, 16),                       // ldr x15, [sp, #16]
-		0x91000000 | 48<<10 | sp<<5 | sp,   // add sp, sp, #48
+		0x91000000 | 64<<10 | sp<<5 | sp,   // add sp, sp, #64
 		p.insn,                             // displaced instruction
 		0,                                  // b site+4 (fixed below)
 		0xd503201f,                         // nop (aligns the literal)

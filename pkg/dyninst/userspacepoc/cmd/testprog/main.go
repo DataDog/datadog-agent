@@ -20,6 +20,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/DataDog/datadog-agent/pkg/dyninst/userspacepoc/internal/fpcheck"
 )
 
 // probed is the probe target. It is not a leaf, so it has a stack-bound
@@ -54,6 +56,20 @@ type request struct {
 //go:noinline
 func handle(r *request, worker int) int {
 	return r.ID + len(r.Tags) + r.Attrs["seq"] + mix(worker, 0)
+}
+
+// fpAround calls probed and checks that the frame pointer it saved on entry
+// is unchanged afterwards. probed starts with fpAround's SP, so on arm64 a
+// probe stub at probed's entry that writes below SP would hit that slot.
+//
+//go:noinline
+func fpAround(w, seq int) int {
+	before := fpcheck.SavedFP()
+	r := probed(w, seq, "fp", fval(seq))
+	if after := fpcheck.SavedFP(); after != before {
+		panic(fmt.Sprintf("saved frame pointer changed from fp%+#x to fp%+#x", before, after))
+	}
+	return r
 }
 
 // recurse calls probed at the bottom of a chain of frames large enough to
@@ -182,6 +198,24 @@ func main() {
 			}
 		}(1000 + i)
 	}
+	// Worker 2000 calls probed through fpAround, with the string "fp".
+	wg.Add(1)
+	go func(w int) {
+		defer wg.Done()
+		for seq := 1; ; seq++ {
+			if seq%1024 == 0 {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+			}
+			if got, want := fpAround(w, seq), expect(w, seq, "fp"); got != want {
+				panic(fmt.Sprintf("fp %d seq %d: got %d want %d", w, seq, got, want))
+			}
+			total.Add(1)
+		}
+	}(2000)
 	var stolen atomic.Int64
 	if *stealSig != 0 {
 		go func() {

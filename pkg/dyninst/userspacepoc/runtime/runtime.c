@@ -278,9 +278,9 @@ HIDDEN void dynpoc_handler_arm64(struct dynpoc_regs_arm64 *r) {
   const uint64_t *frame = (const uint64_t *)r->gsp;
   struct dynpoc_probe *dp = dyninst_probe((uint32_t)frame[4]);
   if (dp) {
-    // The stub's 48 bytes sit below the entry SP; x15, x16 and x17 were
+    // The stub's 64 bytes sit below the entry SP; x15, x16 and x17 were
     // used as scratch after the stub saved them.
-    uint64_t esp = r->gsp + 48;
+    uint64_t esp = r->gsp + 64;
     struct dn_store st[DYNPOC_MAX_FX_STORES];
     uint32_t nst = prologue_stores(dp, esp, r->x[29], r->x[30], st);
     uint64_t in[33];
