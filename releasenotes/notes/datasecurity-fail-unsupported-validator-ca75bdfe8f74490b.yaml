@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    The Data Security check now fails, and reports the error on every sub
+    task, when a scanning rule has a validator type this Agent version does
+    not support and no ``default_response``. Such a rule used to be silently
+    disabled, so the scan reported no sensitive data for it.
