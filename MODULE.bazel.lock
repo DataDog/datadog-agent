@@ -3284,6 +3284,11 @@
           "version": "v0.167.0"
         },
         {
+          "importpath": "github.com/openconfig/gnmi",
+          "sha256": "7c54d94cc2a2cece15132f70f76411a64a7e29c1f51593cc27a9a0733ed88529",
+          "version": "v0.14.1"
+        },
+        {
           "importpath": "github.com/opencontainers/go-digest",
           "sha256": "8de0250a4ba6811f7703fbb499ed889672597699f335b12f47d788d1df087b4a",
           "version": "v1.0.0"
@@ -6922,6 +6927,11 @@
           "importpath": "mellium.im/sasl",
           "sha256": "b855d2d73aeefee037015af9a68b7d3742e4ea9ac302dec8f088fcd0c6e077de",
           "version": "v0.3.2"
+        },
+        {
+          "importpath": "mvdan.cc/sh/v3",
+          "sha256": "bd5c9810ebc4b52a8b2c8baab2c14603c7e989f52a28b199d6bf254dbde22dea",
+          "version": "v3.15.0"
         },
         {
           "importpath": "sigs.k8s.io/apiserver-network-proxy/konnectivity-client",
@@ -11448,20 +11458,6 @@
           "sha256:07b958fb901625b82be1ed7ce126b5df7a8033073325abfb87e546f8d0fc5564"
         ]
       },
-      "oci_ref_graph@sha256:232c5b4359be54fed2ba2b628baa005cc4e8ccab10e6197cc69d1cbebc43dd36": {
-        "config": "sha256:a45d3f527e3eb2f58122c9744378aa704d7ac619d3ebffa2cfcd558b02ba23c0",
-        "kind": "manifest",
-        "layers": [
-          "sha256:60bbd92b2b24fe05322dbaabc05d58f515e28a98637980fdc3c78429524dbf9f"
-        ]
-      },
-      "oci_ref_graph@sha256:262a1c079a812edcb96f5738ba57f17406caf433a8ea9c473440b4b61608cd24": {
-        "config": "sha256:1d8c6ce13d487d26f4f25d216275c905fb6f91001f8f52bd6aa7d580e370e82e",
-        "kind": "manifest",
-        "layers": [
-          "sha256:450670351b749817ae0d0fc4a71f3efa133c8758ea1c400977f650e624e03b81"
-        ]
-      },
       "oci_ref_graph@sha256:276f92e5b426d36195fc6eca008ed505e78b71b9a667ad446f9c14d78913bd29": {
         "config": "sha256:990046201ed805a6d3c753f1aec1289920fdd20cf5de571cd43d8ead6c267f3d",
         "kind": "manifest",
@@ -11497,11 +11493,35 @@
           "sha256:a72670292ac8d7449e2d8a4fab9f5b77b93229773d4d13e56de9dac2ee8dbd05"
         ]
       },
+      "oci_ref_graph@sha256:4ae5c4e078bfb491c8a1e1439fabe5aee90c54bf6942623b2aea7a8efd88ebd4": {
+        "config": "sha256:ea685c0f4630895038d09c25d01378899e71a281449fcd8e877a9527e532060e",
+        "kind": "manifest",
+        "layers": [
+          "sha256:00391ab0f84d0db9f6b5f594afa46c22ec5d49c1a13f0c9c0dccfb50402ded71"
+        ]
+      },
       "oci_ref_graph@sha256:52b7a3342008286a51825e584e93e39c7e4f4e5c2611dc25bb2412b6ebf9ec68": {
         "config": "sha256:9a701effaa5f2fad16aeae5bbc11e2dcf96bcb58b6c32acb85b0082759a007bf",
         "kind": "manifest",
         "layers": [
           "sha256:f70b2dfb8fb4efabcf564cd21a1fcac1661ab65f2513ab91ecbf9c7b59327c97"
+        ]
+      },
+      "oci_ref_graph@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09": {
+        "kind": "index",
+        "manifests": [
+          "sha256:2cdbdced2e493da98397988c0b9d4da21e8d4e4294a9bda51ee17d2df95e246a",
+          "sha256:c06e6bc7799d269fbcdfec7705b38fd4ec7539865a2abc8e78560bb775f691c3",
+          "sha256:724e16a29897be5d915b62a1c7c5707a9ee09f2f5792af262a361bb82beb44ff",
+          "sha256:2ea0305955cd7b569bb61f66470c3a8c18581e7ff354d5f554cf595e35a42065",
+          "sha256:90aa95dc2dc1c90f4757324b71c82f19bcafc69e46b22ac44fa3aeef7541a563",
+          "sha256:bb8de53014c24993582c6e1e187dbbd9c9c4731930cfdbe19b49bb31bb8b6eda",
+          "sha256:52b7a3342008286a51825e584e93e39c7e4f4e5c2611dc25bb2412b6ebf9ec68",
+          "sha256:fb98b04e5e77ad8b9f67a10628cdecf75aa05f3c7be4da0700d285d48b7376e8",
+          "sha256:f8becc51cbafb38d88010b718904d43a62816d9e36a6f2bd152d46dc4b7ebd3f",
+          "sha256:4ae5c4e078bfb491c8a1e1439fabe5aee90c54bf6942623b2aea7a8efd88ebd4",
+          "sha256:b32ecb6cd23f2871cd083ddc4ba0b8faf95b20f537c4e6c46976f43fd64f8a51",
+          "sha256:f39c1da3d6beabad827c1b799412e484840b3d04126ed2ce27eeca99e490e444"
         ]
       },
       "oci_ref_graph@sha256:54be83315ae62ce38b6f4813b02231d462ba442aba9b2ad2a5593b4e535d186a": {
@@ -11566,23 +11586,6 @@
           "sha256:1e5924416e3d6418aa61b94586232b9243ecd0ea7be131e393a40da32712ed66"
         ]
       },
-      "oci_ref_graph@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18": {
-        "kind": "index",
-        "manifests": [
-          "sha256:2cdbdced2e493da98397988c0b9d4da21e8d4e4294a9bda51ee17d2df95e246a",
-          "sha256:c06e6bc7799d269fbcdfec7705b38fd4ec7539865a2abc8e78560bb775f691c3",
-          "sha256:724e16a29897be5d915b62a1c7c5707a9ee09f2f5792af262a361bb82beb44ff",
-          "sha256:2ea0305955cd7b569bb61f66470c3a8c18581e7ff354d5f554cf595e35a42065",
-          "sha256:90aa95dc2dc1c90f4757324b71c82f19bcafc69e46b22ac44fa3aeef7541a563",
-          "sha256:bb8de53014c24993582c6e1e187dbbd9c9c4731930cfdbe19b49bb31bb8b6eda",
-          "sha256:52b7a3342008286a51825e584e93e39c7e4f4e5c2611dc25bb2412b6ebf9ec68",
-          "sha256:fb98b04e5e77ad8b9f67a10628cdecf75aa05f3c7be4da0700d285d48b7376e8",
-          "sha256:262a1c079a812edcb96f5738ba57f17406caf433a8ea9c473440b4b61608cd24",
-          "sha256:232c5b4359be54fed2ba2b628baa005cc4e8ccab10e6197cc69d1cbebc43dd36",
-          "sha256:b32ecb6cd23f2871cd083ddc4ba0b8faf95b20f537c4e6c46976f43fd64f8a51",
-          "sha256:f39c1da3d6beabad827c1b799412e484840b3d04126ed2ce27eeca99e490e444"
-        ]
-      },
       "oci_ref_graph@sha256:bb8de53014c24993582c6e1e187dbbd9c9c4731930cfdbe19b49bb31bb8b6eda": {
         "config": "sha256:590f62dbb31bdc8583d564659c56cda118c900428fd1edc886785c38a6943d10",
         "kind": "manifest",
@@ -11637,6 +11640,13 @@
         "kind": "manifest",
         "layers": [
           "sha256:fb4d17949e2a68fbcc2af0d8c2b757e3c28c7e2036ca5a697bae8150a66125a1"
+        ]
+      },
+      "oci_ref_graph@sha256:f8becc51cbafb38d88010b718904d43a62816d9e36a6f2bd152d46dc4b7ebd3f": {
+        "config": "sha256:2c58a276a3cd01c7d6ae1768938743af574224625b0f0f84e2ef99f8a58697a7",
+        "kind": "manifest",
+        "layers": [
+          "sha256:b1e902ac146954a50369d2431b05cdee8a4e62a0636b2dc2efdd94a9e1699a53"
         ]
       },
       "oci_ref_graph@sha256:fb98b04e5e77ad8b9f67a10628cdecf75aa05f3c7be4da0700d285d48b7376e8": {
