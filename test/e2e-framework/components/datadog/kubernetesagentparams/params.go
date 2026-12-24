@@ -434,3 +434,16 @@ datadog:
 		return nil
 	}
 }
+
+// WithGkeCos configures the agent to use COS (Container-Optimized OS) for GKE.
+func WithGkeCos() func(*Params) error {
+	return func(p *Params) error {
+		values := `
+providers:
+  gke:
+    cos: true
+`
+		p.HelmValues = append(p.HelmValues, pulumi.NewStringAsset(values))
+		return nil
+	}
+}
