@@ -65,8 +65,8 @@ func DefaultLogMetricsExtractorConfig() LogMetricsExtractorConfig {
 const LogMetricsExtractorName = "log_metrics_extractor"
 
 // LogMetricsExtractor converts logs into timeseries metric outputs:
-// - JSON logs: numeric fields -> Avg aggregation
-// - Unstructured logs: pattern frequency -> Sum aggregation
+// - JSON logs: numeric fields -> GaugeType
+// - Unstructured logs: pattern frequency -> CountType
 //
 // The engine is the single writer; the cache reuses tokenizer scratch and
 // retains only bounded, owned representatives.

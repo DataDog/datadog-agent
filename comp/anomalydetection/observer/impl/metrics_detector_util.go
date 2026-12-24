@@ -11,14 +11,13 @@ import (
 	"sort"
 
 	observer "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
-	"github.com/DataDog/datadog-agent/pkg/metrics"
 )
 
 const scanMaxPoints = 120
 
 // stableDetectorWorkspace is bounded detector-local scratch space for
 // stable-series statistics. Detectors are single-writer, so a workspace can be
-// reused across series and aggregations instead of allocating per scan.
+// reused across series instead of allocating per scan.
 type stableDetectorWorkspace struct {
 	values      []float64
 	ranks       []float64
@@ -131,25 +130,12 @@ func reuseScanIndexedValues(dst []scanIndexedValue, size int) []scanIndexedValue
 	return dst[:size]
 }
 
-// appendPointWindow retains the newest maxPoints points in buf.
-func appendPointWindow(buf []observer.Point, maxPoints int, point observer.Point) []observer.Point {
-	if len(buf) < maxPoints {
-		return append(buf, point)
-	}
-	copy(buf, buf[1:])
-	buf[len(buf)-1] = point
-	return buf
-}
-
 func detectorSeriesFilter(filter observer.DetectionFilter) observer.SeriesFilter {
 	selection := observer.WorkloadSeriesFilter()
 	selection.Namespace = filter.Namespace
 	selection.MetricKind, selection.MetricType = filter.MetricKind, filter.MetricType
-	if len(filter.MetricAggregations) > 0 {
-		selection.MetricTypes = make([]metrics.MetricType, 0, len(filter.MetricAggregations))
-		for metricType := range filter.MetricAggregations {
-			selection.MetricTypes = append(selection.MetricTypes, metricType)
-		}
+	if len(filter.MetricTypes) > 0 {
+		selection.MetricTypes = slices.Clone(filter.MetricTypes)
 		slices.Sort(selection.MetricTypes)
 	}
 	if len(filter.ExcludeNamespaces) > 0 {
@@ -158,11 +144,10 @@ func detectorSeriesFilter(filter observer.DetectionFilter) observer.SeriesFilter
 	return selection
 }
 
-// detectorSeriesSelection caches identities and their preferred aggregates together.
-// Input types change only with SeriesGeneration; point writes reuse both slices.
+// detectorSeriesSelection caches filtered series refs by SeriesGeneration.
 type detectorSeriesSelection struct {
 	refs       []observer.SeriesRef
-	aggregates []observer.Aggregate
+	statuses   []seriesStatus
 	generation uint64
 }
 
@@ -173,107 +158,11 @@ func (c *detectorSeriesSelection) refresh(storage observer.StorageReader, filter
 	}
 	c.refs = listSeriesRefs(storage, detectorSeriesFilter(filter), c.refs)
 	c.generation = generation
-	if len(filter.MetricAggregations) == 0 {
-		c.aggregates = nil
-		return
-	}
-	if cap(c.aggregates) < len(c.refs) {
-		c.aggregates = make([]observer.Aggregate, len(c.refs))
-	}
-	c.aggregates = c.aggregates[:len(c.refs)]
-	typed, fast := storage.(interface {
-		SeriesKindAndType(observer.SeriesRef) (observer.MetricKind, metrics.MetricType, bool)
-	})
-	for i, ref := range c.refs {
-		metricType, exists := observer.UnknownType, false
-		if fast {
-			_, metricType, exists = typed.SeriesKindAndType(ref)
-		} else if meta := storage.GetSeriesMeta(ref); meta != nil {
-			metricType, exists = meta.MetricType, true
-		}
-		aggregate, supported := filter.MetricAggregations[metricType]
-		c.aggregates[i] = observer.AggregateNone
-		if exists && supported {
-			c.aggregates[i] = aggregate
-		}
-	}
 }
 
-func (c *detectorSeriesSelection) allows(index int, aggregate observer.Aggregate) bool {
-	return c.aggregates == nil || c.aggregates[index] == aggregate
-}
-
-func detectorAggregationCandidates(filter observer.DetectionFilter) ([3]observer.Aggregate, int) {
-	if len(filter.MetricAggregations) == 0 || len(filter.Aggregations) > 0 {
-		return detectorAggregations(filter.Aggregations)
-	}
-	var mask uint8
-	for _, aggregate := range filter.MetricAggregations {
-		switch aggregate {
-		case observer.AggregateAverage, observer.AggregateSum, observer.AggregateCount:
-			mask |= aggregateMask(aggregate)
-		}
-	}
-	var values [3]observer.Aggregate
-	count := 0
-	for _, aggregate := range [...]observer.Aggregate{observer.AggregateAverage, observer.AggregateSum, observer.AggregateCount} {
-		if mask&aggregateMask(aggregate) != 0 {
-			values[count] = aggregate
-			count++
-		}
-	}
-	return values, count
-}
-
-func detectorTypeAggregations(metricType metrics.MetricType, filter observer.DetectionFilter, defaults [3]observer.Aggregate, count int) ([3]observer.Aggregate, int) {
-	if len(filter.MetricAggregations) == 0 {
-		return defaults, count
-	}
-	aggregate, supported := filter.MetricAggregations[metricType]
-	if !supported {
-		return [3]observer.Aggregate{}, 0
-	}
-	return detectorSelectedAggregate(aggregate, filter.Aggregations)
-}
-
-func detectorSelectedAggregate(aggregate observer.Aggregate, requested []observer.Aggregate) ([3]observer.Aggregate, int) {
-	if len(requested) > 0 {
-		selected := false
-		for _, value := range requested {
-			selected = selected || aggregate == value
-		}
-		if !selected {
-			return [3]observer.Aggregate{}, 0
-		}
-	}
-	return detectorAggregations([]observer.Aggregate{aggregate})
-}
-
-func aggregateMask(agg observer.Aggregate) uint8 {
-	return 1 << uint8(agg)
-}
-
-// detectorAggregations returns valid, unique selections in invocation order.
-func detectorAggregations(requested []observer.Aggregate) (values [3]observer.Aggregate, count int) {
-	if len(requested) == 0 {
-		return [3]observer.Aggregate{observer.AggregateAverage}, 1
-	}
-	var seen uint8
-	for _, agg := range requested {
-		switch agg {
-		case observer.AggregateAverage, observer.AggregateSum, observer.AggregateCount:
-		default:
-			continue
-		}
-		mask := aggregateMask(agg)
-		if seen&mask != 0 {
-			continue
-		}
-		seen |= mask
-		values[count] = agg
-		count++
-	}
-	return values, count
+func (c *detectorSeriesSelection) bulkStatus(storage observer.StorageReader, endTime int64) []seriesStatus {
+	c.statuses = bulkSeriesStatusInto(storage, c.refs, endTime, c.statuses)
+	return c.statuses
 }
 
 // seriesStatus holds point count and write generation for a single series.
@@ -286,7 +175,7 @@ type seriesStatus struct {
 // bulkStatusReader is an optional optimization interface for StorageReader
 // implementations that support batch status queries in a single lock acquisition.
 type bulkStatusReader interface {
-	BulkSeriesStatus(refs []observer.SeriesRef, endTime int64) []seriesStatus
+	BulkSeriesStatusInto(refs []observer.SeriesRef, endTime int64, dst []seriesStatus) []seriesStatus
 }
 
 // seriesRefLister is an optional optimization interface for StorageReader
@@ -299,13 +188,13 @@ type seriesRefLister interface {
 // tailPointReader is implemented by storage that can snapshot a bounded tail
 // without first materializing the whole retained range.
 type tailPointReader interface {
-	ForEachLastPoints(observer.SeriesRef, int64, int, observer.Aggregate, func(*observer.Series, observer.Point)) bool
+	ForEachLastPoints(observer.SeriesRef, int64, int, func(*observer.Series, observer.Point)) bool
 }
 
 // collectLastPoints appends the newest maxPoints visible points to dst and
 // returns their series metadata. Production storage uses its bounded tail
 // primitive; the fallback keeps StorageReader test doubles compatible.
-func collectLastPoints(storage observer.StorageReader, ref observer.SeriesRef, end int64, maxPoints int, agg observer.Aggregate, dst []observer.Point) (*observer.Series, []observer.Point) {
+func collectLastPoints(storage observer.StorageReader, ref observer.SeriesRef, end int64, maxPoints int, dst []observer.Point) (*observer.Series, []observer.Point) {
 	dst = dst[:0]
 	var meta *observer.Series
 	appendPoint := func(series *observer.Series, p observer.Point) {
@@ -316,10 +205,10 @@ func collectLastPoints(storage observer.StorageReader, ref observer.SeriesRef, e
 		dst = append(dst, p)
 	}
 	if reader, ok := storage.(tailPointReader); ok {
-		reader.ForEachLastPoints(ref, end, maxPoints, agg, appendPoint)
+		reader.ForEachLastPoints(ref, end, maxPoints, appendPoint)
 		return meta, dst
 	}
-	storage.ForEachPoint(ref, 0, end, agg, func(series *observer.Series, p observer.Point) {
+	storage.ForEachPoint(ref, 0, end, func(series *observer.Series, p observer.Point) {
 		if len(dst) == maxPoints {
 			copy(dst, dst[1:])
 			dst[len(dst)-1] = p
@@ -347,23 +236,28 @@ func listSeriesRefs(storage observer.StorageReader, filter observer.SeriesFilter
 	return dst
 }
 
-// bulkSeriesStatus returns the point count and write generation for each ref.
+// bulkSeriesStatusInto returns the point count and write generation for each ref,
+// reusing dst when its capacity is sufficient.
 // If storage implements bulkStatusReader (e.g. timeSeriesStorage), it uses a
 // single lock acquisition. Otherwise falls back to individual PointCountUpTo +
 // WriteGeneration calls per ref.
-func bulkSeriesStatus(storage observer.StorageReader, refs []observer.SeriesRef, endTime int64) []seriesStatus {
+func bulkSeriesStatusInto(storage observer.StorageReader, refs []observer.SeriesRef, endTime int64, dst []seriesStatus) []seriesStatus {
 	if br, ok := storage.(bulkStatusReader); ok {
-		return br.BulkSeriesStatus(refs, endTime)
+		return br.BulkSeriesStatusInto(refs, endTime, dst)
 	}
 	// Fallback: individual calls (2 lock acquisitions per ref).
-	result := make([]seriesStatus, len(refs))
+	if cap(dst) < len(refs) {
+		dst = make([]seriesStatus, len(refs))
+	} else {
+		dst = dst[:len(refs)]
+	}
 	for i, h := range refs {
-		result[i] = seriesStatus{
+		dst[i] = seriesStatus{
 			pointCount:      storage.PointCountUpTo(h, endTime),
 			writeGeneration: storage.WriteGeneration(h),
 		}
 	}
-	return result
+	return dst
 }
 
 // detectorMedian computes the median of a float64 slice without modifying the input.

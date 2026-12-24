@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -206,28 +207,25 @@ func baseContributorWeight(a observerdef.Anomaly, cfg observerdef.AnomalyScorerC
 }
 
 // seriesID returns a stable string key for deduplication.
-// Prefers SourceRef.CompactID() when available (set by the metrics pipeline);
+// Prefers SourceRef when available (set by the metrics pipeline);
 // falls back to Source.Key() otherwise. SeriesDescriptor.Key() always returns
 // a non-empty string, so the result is never "".
 func seriesID(a observerdef.Anomaly) string {
 	if a.SourceRef != nil {
-		return a.SourceRef.CompactID()
+		return strconv.FormatUint(uint64(*a.SourceRef), 10)
 	}
 	return a.Source.Key()
 }
 
 // scoringSeriesID returns the strWindow key for a. When dedupByMetric is true,
-// per-tag series (such as CPU cores or disks) collapse to Namespace|Name:Aggregate.
+// per-tag series (such as CPU cores or disks) collapse to Namespace|Name.
 func scoringSeriesID(a observerdef.Anomaly, dedupByMetric bool) string {
 	if dedupByMetric && a.Source.Name != "" {
-		agg := observerdef.AggregateString(a.Source.Aggregate)
 		var b strings.Builder
-		b.Grow(len(a.Source.Namespace) + 1 + len(a.Source.Name) + 1 + len(agg))
+		b.Grow(len(a.Source.Namespace) + 1 + len(a.Source.Name))
 		b.WriteString(a.Source.Namespace)
 		b.WriteByte('|')
 		b.WriteString(a.Source.Name)
-		b.WriteByte(':')
-		b.WriteString(agg)
 		return b.String()
 	}
 	return seriesID(a)
@@ -262,7 +260,7 @@ const (
 // episode attribution. It deliberately stores no source descriptor, tags, or
 // detector payload; those are resolved only for the final reported series.
 type topAnomaly struct {
-	handle    observerdef.QueryHandle
+	ref       observerdef.SeriesRef
 	timestamp int64
 	weight    float64
 }
@@ -297,7 +295,7 @@ func (b *topAnomalyBuffer) consider(sec int64, anomaly observerdef.Anomaly, cfg 
 		return
 	}
 	b.insert(topAnomaly{
-		handle:    *anomaly.SourceRef,
+		ref:       *anomaly.SourceRef,
 		timestamp: sec,
 		weight:    contributorWeight(anomaly, cfg),
 	})
@@ -361,10 +359,7 @@ func topAnomalyBefore(a, b topAnomaly) bool {
 	if a.timestamp != b.timestamp {
 		return a.timestamp > b.timestamp
 	}
-	if a.handle.Ref != b.handle.Ref {
-		return a.handle.Ref < b.handle.Ref
-	}
-	return a.handle.Aggregate < b.handle.Aggregate
+	return a.ref < b.ref
 }
 
 func (b *topAnomalyBuffer) reset() {
@@ -378,10 +373,10 @@ func (b *topAnomalyBuffer) contributors(maxItems int) []observerdef.ScorerContri
 		return nil
 	}
 
-	totals := make(map[observerdef.QueryHandle]float64, len(b.entries))
+	totals := make(map[observerdef.SeriesRef]float64, len(b.entries))
 	var total float64
 	for _, entry := range b.entries {
-		totals[entry.handle] += entry.weight
+		totals[entry.ref] += entry.weight
 		total += entry.weight
 	}
 	if total == 0 {
@@ -389,9 +384,9 @@ func (b *topAnomalyBuffer) contributors(maxItems int) []observerdef.ScorerContri
 	}
 
 	contributors := make([]observerdef.ScorerContributor, 0, len(totals))
-	for handle, weight := range totals {
+	for ref, weight := range totals {
 		contributors = append(contributors, observerdef.ScorerContributor{
-			Handle: handle,
+			Ref:    ref,
 			Weight: weight,
 		})
 	}
@@ -399,10 +394,7 @@ func (b *topAnomalyBuffer) contributors(maxItems int) []observerdef.ScorerContri
 		if contributors[i].Weight != contributors[j].Weight {
 			return contributors[i].Weight > contributors[j].Weight
 		}
-		if contributors[i].Handle.Ref != contributors[j].Handle.Ref {
-			return contributors[i].Handle.Ref < contributors[j].Handle.Ref
-		}
-		return contributors[i].Handle.Aggregate < contributors[j].Handle.Aggregate
+		return contributors[i].Ref < contributors[j].Ref
 	})
 	if len(contributors) > maxItems {
 		contributors = contributors[:maxItems]
@@ -681,7 +673,7 @@ type anomalyScorer struct {
 	// refWindow and strWindow track the highest anomaly level seen per series within the
 	// active window [lastAdvancedSec-WindowSecs+1, lastAdvancedSec].
 	// Entries are evicted once lastSeenSec falls outside the window.
-	refWindow map[observerdef.QueryHandle]windowEntry
+	refWindow map[observerdef.SeriesRef]windowEntry
 	strWindow map[string]windowEntry
 	// topAnomalies retains bounded five-minute attribution only when
 	// correlation events are enabled.
@@ -706,7 +698,7 @@ type anomalyScorer struct {
 	// Internal watcher fields (gauges may be nil when replay only needs episodes).
 	gauges                  scorerGauges // optional per-scorer EWMA/severity gauges
 	gaugeTag                string       // tag value passed to gauges (scorer name or service)
-	deduplicateByMetricName bool         // collapse per-tag series by Namespace|Name:Aggregate
+	deduplicateByMetricName bool         // collapse per-tag series by Namespace|Name
 
 	// Episode tracking (guarded by mu; only active when correlationEvents is true).
 	// openEpisode is the currently open configured-threshold severity period.
@@ -795,7 +787,7 @@ func newAnomalyScorerBase(cfg AnomalyScorerConfig) *anomalyScorer {
 		config:    cfg,
 		algorithm: parseScoringAlgorithm(cfg.ScoringAlgorithm),
 		pending:   make(map[int64][]observerdef.Anomaly),
-		refWindow: make(map[observerdef.QueryHandle]windowEntry),
+		refWindow: make(map[observerdef.SeriesRef]windowEntry),
 	}
 	if cfg.CorrelationEvents {
 		scorer.topAnomalies = newTopAnomalyBuffer(cfg.MaxReportedItems)
@@ -1172,7 +1164,7 @@ func (s *anomalyScorer) Reset() {
 	s.mu.Lock()
 	s.pending = make(map[int64][]observerdef.Anomaly)
 	s.late = nil
-	s.refWindow = make(map[observerdef.QueryHandle]windowEntry)
+	s.refWindow = make(map[observerdef.SeriesRef]windowEntry)
 	s.strWindow = nil
 	if s.topAnomalies != nil {
 		s.topAnomalies.reset()
@@ -1330,10 +1322,10 @@ func updateWindowEntry[K comparable](sec int64, window map[K]windowEntry, key K,
 	window[key] = entry
 }
 
-func mergeScoringInputs(sec int64, inputs []scoringInput, refWindow map[observerdef.QueryHandle]windowEntry, strWindow *map[string]windowEntry) {
+func mergeScoringInputs(sec int64, inputs []scoringInput, refWindow map[observerdef.SeriesRef]windowEntry, strWindow *map[string]windowEntry) {
 	for _, input := range inputs {
 		if input.hasRef {
-			updateWindowEntry(sec, refWindow, input.handle, input.level, input.multiplier)
+			updateWindowEntry(sec, refWindow, input.ref, input.level, input.multiplier)
 			continue
 		}
 		if *strWindow == nil {
@@ -1380,7 +1372,7 @@ func expireAndAccumulateWindow[K comparable](window map[K]windowEntry, windowSta
 
 // scoreSecond updates the evidence window in place and computes the next score
 // and raw severity from the previous second.
-func scoreSecond(sec int64, inputs []scoringInput, cfg observerdef.AnomalyScorerConfig, algorithm scoringAlgorithm, refWindow map[observerdef.QueryHandle]windowEntry, strWindow *map[string]windowEntry, previous scoringState) (observerdef.AnomalyScoreBucket, scoringState) {
+func scoreSecond(sec int64, inputs []scoringInput, cfg observerdef.AnomalyScorerConfig, algorithm scoringAlgorithm, refWindow map[observerdef.SeriesRef]windowEntry, strWindow *map[string]windowEntry, previous scoringState) (observerdef.AnomalyScoreBucket, scoringState) {
 	mergeScoringInputs(sec, inputs, refWindow, strWindow)
 
 	windowStart := sec - cfg.WindowSecs + 1
@@ -1478,7 +1470,7 @@ func validReorderingWindow(seconds int64) bool {
 
 // scoringInput is the evidence needed to score an anomaly. It retains no payload or attribution.
 type scoringInput struct {
-	handle     observerdef.QueryHandle
+	ref        observerdef.SeriesRef
 	series     string
 	hasRef     bool
 	level      uint8
@@ -1489,7 +1481,7 @@ func scoringEvidence(a observerdef.Anomaly, cfg observerdef.AnomalyScorerConfig,
 	level := uint8(anomalyLevel(a, cfg))
 	mult := failureWeightMultiplier(a)
 	if !dedupByMetric && a.SourceRef != nil {
-		return scoringInput{handle: *a.SourceRef, hasRef: true, level: level, multiplier: mult}
+		return scoringInput{ref: *a.SourceRef, hasRef: true, level: level, multiplier: mult}
 	}
 	return scoringInput{series: scoringSeriesID(a, dedupByMetric), level: level, multiplier: mult}
 }
@@ -1534,7 +1526,7 @@ type scorerReplayHistory struct {
 	stride                 int64
 	evidenceWindow         int64
 	firstSecond            int64
-	scratchRefWindow       map[observerdef.QueryHandle]windowEntry
+	scratchRefWindow       map[observerdef.SeriesRef]windowEntry
 	scratchStrWindow       map[string]windowEntry
 }
 
@@ -1682,7 +1674,7 @@ func (h *scorerReplayHistory) stateAt(
 		return state, true
 	}
 	if h.scratchRefWindow == nil {
-		h.scratchRefWindow = make(map[observerdef.QueryHandle]windowEntry)
+		h.scratchRefWindow = make(map[observerdef.SeriesRef]windowEntry)
 	} else {
 		clear(h.scratchRefWindow)
 		clear(h.scratchStrWindow)

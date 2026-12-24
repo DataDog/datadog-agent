@@ -151,20 +151,15 @@ func (d *LogFailureDetector) Detect(storage observer.StorageReader, dataTime int
 	if filter.MetricType != nil && *filter.MetricType != metrics.CountType {
 		return out
 	}
-	if len(filter.MetricAggregations) > 0 {
-		aggs, n := detectorTypeAggregations(metrics.CountType, filter, [3]observer.Aggregate{}, 0)
-		if !slices.Contains(aggs[:n], observer.AggregateSum) {
-			return out
-		}
-	} else if len(filter.Aggregations) > 0 && !slices.Contains(filter.Aggregations, observer.AggregateSum) {
+	if len(filter.MetricTypes) > 0 && !slices.Contains(filter.MetricTypes, metrics.CountType) {
 		return out
 	}
 
 	innerFilter := observer.DetectionFilter{
-		Namespace:    LogErrorCountExtractorName,
-		MetricKind:   filter.MetricKind,
-		MetricType:   filter.MetricType,
-		Aggregations: []observer.Aggregate{observer.AggregateSum},
+		Namespace:   LogErrorCountExtractorName,
+		MetricKind:  filter.MetricKind,
+		MetricType:  filter.MetricType,
+		MetricTypes: filter.MetricTypes,
 	}
 	result := d.detector.Detect(storage, dataTime, innerFilter)
 	if len(result.Anomalies) == 0 {

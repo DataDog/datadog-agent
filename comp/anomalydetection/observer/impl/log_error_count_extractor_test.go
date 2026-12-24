@@ -60,7 +60,7 @@ func errorCountTestSeries(e *engine, service string) *observerdef.Series {
 	if service != "" {
 		tags = []string{"service:" + service}
 	}
-	return e.storage.GetSeries(LogErrorCountExtractorName, logErrorCountMetric, tags, observerdef.AggregateAverage)
+	return e.storage.GetSeries(LogErrorCountExtractorName, logErrorCountMetric, tags)
 }
 
 func TestLogErrorCountPoolsPatternsAndRecordsHealthyZerosBeforeFirstError(t *testing.T) {
@@ -159,7 +159,7 @@ func TestLogErrorCountMetricHeartbeatSharesSeriesWithLogErrors(t *testing.T) {
 	})
 	e.Advance(204)
 
-	all := e.storage.AllSeries(LogErrorCountExtractorName, observerdef.AggregateAverage)
+	all := e.storage.AllSeries(LogErrorCountExtractorName)
 	require.Len(t, all, 1, "metric heartbeats and log errors must share one canonical series")
 	require.Equal(t, "node-1", all[0].Host)
 	require.Len(t, all[0].Points, 21)
@@ -469,7 +469,7 @@ anomaly_detection:
 	require.Equal(t, 1.0, series.Points[4].Value, "declared ERROR log increments the same series")
 
 	// Dropped INFO logs must never have entered log_metrics_extractor.
-	lmeSeries := obs.engine.storage.AllSeries("log_metrics_extractor", observerdef.AggregateAverage)
+	lmeSeries := obs.engine.storage.AllSeries("log_metrics_extractor")
 	require.Empty(t, lmeSeries)
 }
 
@@ -613,7 +613,7 @@ func TestLogErrorCountHostIsolation(t *testing.T) {
 			status: "error", tags: []string{"service:api", "env:" + input.env}})
 	}
 	e.Advance(104)
-	series := e.storage.AllSeries(LogErrorCountExtractorName, observerdef.AggregateAverage)
+	series := e.storage.AllSeries(LogErrorCountExtractorName)
 	// Canonical (host, service) identity omits observer_source and env so logs
 	// and metric heartbeats share one series per host and service.
 	require.Len(t, series, 2)
@@ -702,7 +702,7 @@ func TestLogErrorCountServicePrecedenceAndAnomalyContext(t *testing.T) {
 		})
 		anomalies = append(anomalies, e.Advance(sec+4).anomalies...)
 	}
-	require.Len(t, e.storage.AllSeries(LogErrorCountExtractorName, observerdef.AggregateAverage), 2)
+	require.Len(t, e.storage.AllSeries(LogErrorCountExtractorName), 2)
 	require.Len(t, anomalies, 1)
 	require.Equal(t, "log_failure:scanmw", anomalies[0].DetectorName)
 	require.Equal(t, "scanmw", anomalies[0].DetectorAlgorithm())

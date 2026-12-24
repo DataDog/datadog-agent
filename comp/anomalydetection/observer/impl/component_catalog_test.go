@@ -110,13 +110,13 @@ func TestMetricPipelineOwnsDefaultLinear(t *testing.T) {
 	require.True(t, scanmw.slopeMode)
 	require.Equal(t, DefaultScanMWConfig(), scanmw.config,
 		"legacy enablement and testbench overrides must not configure the linear route")
-	require.Equal(t, map[metrics.MetricType]observerdef.Aggregate{
-		metrics.GaugeType:          observerdef.AggregateAverage,
-		metrics.RateType:           observerdef.AggregateAverage,
-		metrics.CountType:          observerdef.AggregateSum,
-		metrics.CounterType:        observerdef.AggregateSum,
-		metrics.MonotonicCountType: observerdef.AggregateSum,
-	}, registration.metricAggregations)
+	require.Equal(t, []metrics.MetricType{
+		metrics.GaugeType,
+		metrics.RateType,
+		metrics.CountType,
+		metrics.CounterType,
+		metrics.MonotonicCountType,
+	}, registration.metricTypes)
 
 	other, _, _, _, _ := instantiateForTest(t, defaultCatalog(), settings)
 	otherPipeline := other[0].detector.(*MetricPipeline)
@@ -604,14 +604,14 @@ func TestDefaultCatalog_EmittingDetectorsHaveAnomalyFormatter(t *testing.T) {
 			require.Equal(t, entry.name, detector.Name())
 
 			anomaly := observerdef.Anomaly{
-				Source:       observerdef.SeriesDescriptor{Name: "metric", Aggregate: observerdef.AggregateAverage},
+				Source:       observerdef.SeriesDescriptor{Name: "metric"},
 				DetectorName: detector.Name(),
 				DebugInfo: &observerdef.AnomalyDebugInfo{
 					BOCPDTrigger: observerdef.BOCPDTriggerChangePointProbability,
 				},
 			}
 			title, description := observerdef.FormatAnomaly(anomaly)
-			require.NotEqual(t, "Anomaly detected: "+detector.Name()+": metric:avg", title,
+			require.NotEqual(t, "Anomaly detected: "+detector.Name()+": metric", title,
 				"configurable detector is missing an anomaly formatter")
 			require.NotEmpty(t, description, "configurable detector is missing an anomaly description")
 		})
