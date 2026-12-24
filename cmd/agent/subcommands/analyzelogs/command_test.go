@@ -10,11 +10,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
@@ -42,11 +45,193 @@ func TestCommand(t *testing.T) {
 		Commands(&command.GlobalParams{}),
 		[]string{"analyze-logs", "-t", "5s", "path/to/log/config.yaml"},
 		runAnalyzeLogs,
-		func(_ core.BundleParams, cliParams *CliParams) {
+		func(params core.BundleParams, cliParams *CliParams) {
 			require.Equal(t, "path/to/log/config.yaml", cliParams.LogConfigPath)
 			require.Equal(t, time.Duration(5)*time.Second, cliParams.inactivityTimeout)
-			require.Equal(t, defaultCoreConfigPath, cliParams.CoreConfigPath)
+			require.Empty(t, cliParams.CoreConfigPath)
+			// Without --core-config, the core configuration is found as for the other subcommands.
+			require.Empty(t, params.ConfigParams.ConfFilePath)
 		})
+}
+
+func TestCommandCfgpathWithoutCoreConfig(t *testing.T) {
+	// The app built by TestOneShotSubcommand loads the config component, which fails when an explicit
+	// --cfgpath holds no datadog.yaml, so the directory must not depend on the host's Agent install.
+	confDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(confDir, "datadog.yaml"), []byte("{}"), 0o600))
+
+	fxutil.TestOneShotSubcommand(t,
+		Commands(&command.GlobalParams{ConfFilePath: confDir}),
+		[]string{"analyze-logs", "path/to/log/config.yaml"},
+		runAnalyzeLogs,
+		func(params core.BundleParams) {
+			require.Equal(t, confDir, params.ConfigParams.ConfFilePath)
+		})
+}
+
+// writeCoreConfigTestFiles writes a log file with one line to drop, a logs configuration that tails
+// it, and returns them with the content of a core configuration whose global processing rule drops
+// that line.
+func writeCoreConfigTestFiles(t *testing.T) (logConfigPath string, coreConfig string) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "app.log")
+	require.NoError(t, os.WriteFile(logPath, []byte("first kept line\nDROP_ME by the core config\nsecond kept line\n"), 0o600))
+	logConfigPath = filepath.Join(dir, "logs.yaml")
+	logConfig := fmt.Sprintf("logs:\n  - type: file\n    path: %s\n    service: analyze-logs-test\n    source: test\n", logPath)
+	require.NoError(t, os.WriteFile(logConfigPath, []byte(logConfig), 0o600))
+	coreConfig = `logs_config:
+  processing_rules:
+    - type: exclude_at_match
+      name: drop_marked_lines
+      pattern: DROP_ME
+`
+	return logConfigPath, coreConfig
+}
+
+// requireCoreConfigRuleApplied runs the logs configuration with the loaded core configuration and
+// checks that the global processing rule of the core configuration dropped the marked line.
+func requireCoreConfigRuleApplied(t *testing.T, cliParams *CliParams, cfg config.Component) {
+	outputChan, launchers, pipelineProvider, err := runAnalyzeLogsHelper(cliParams, cfg, nil)
+	require.NoError(t, err)
+	defer pipelineProvider.Stop()
+	defer launchers.Stop()
+
+	// The lines come out in order, so a second message other than the second kept line means that
+	// the core configuration rule did not drop the marked line.
+	for _, want := range []string{"first kept line", "second kept line"} {
+		select {
+		case msg := <-outputChan:
+			parsedMessage := processor.JSONPayload
+			require.NoError(t, json.Unmarshal(msg.GetContent(), &parsedMessage))
+			require.Equal(t, want, parsedMessage.Message.String())
+		case <-time.After(10 * time.Second):
+			require.FailNow(t, "timed out waiting for log line", want)
+		}
+	}
+}
+
+// loadCommandConfig parses the analyze-logs command line and returns its parameters and the config
+// component that the config component loads from the command's bundle parameters. The checks run
+// after the app has stopped, so that a failed check does not leave its components registered.
+func loadCommandConfig(t *testing.T, globalParams *command.GlobalParams, args ...string) (*CliParams, config.Component) {
+	var cliParams *CliParams
+	var cfg config.Component
+	fxutil.TestOneShotSubcommand(t,
+		Commands(globalParams),
+		append([]string{"analyze-logs"}, args...),
+		runAnalyzeLogs,
+		func(p *CliParams, c config.Component) {
+			cliParams, cfg = p, c
+		})
+	return cliParams, cfg
+}
+
+// TestCoreConfigSelectsLoadedConfig checks that the configuration selected by --core-config, or by
+// --cfgpath when --core-config is omitted, is the one the config component loads and that
+// analyze-logs applies.
+func TestCoreConfigSelectsLoadedConfig(t *testing.T) {
+	t.Run("core-config file", func(t *testing.T) {
+		logConfigPath, coreConfig := writeCoreConfigTestFiles(t)
+		coreConfigPath := filepath.Join(t.TempDir(), "alternate-datadog.yaml")
+		require.NoError(t, os.WriteFile(coreConfigPath, []byte(coreConfig), 0o600))
+
+		cliParams, cfg := loadCommandConfig(t, &command.GlobalParams{}, "--core-config", coreConfigPath, logConfigPath)
+		requireCoreConfigRuleApplied(t, cliParams, cfg)
+		require.Equal(t, coreConfigPath, cfg.ConfigFileUsed())
+	})
+
+	t.Run("cfgpath directory without core-config", func(t *testing.T) {
+		logConfigPath, coreConfig := writeCoreConfigTestFiles(t)
+		confDir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(confDir, "datadog.yaml"), []byte(coreConfig), 0o600))
+
+		cliParams, cfg := loadCommandConfig(t, &command.GlobalParams{ConfFilePath: confDir}, logConfigPath)
+		requireCoreConfigRuleApplied(t, cliParams, cfg)
+		require.Equal(t, filepath.Join(confDir, "datadog.yaml"), cfg.ConfigFileUsed())
+	})
+}
+
+// executeAnalyzeLogs runs the analyze-logs command line and returns its error.
+func executeAnalyzeLogs(globalParams *command.GlobalParams, args ...string) error {
+	root := &cobra.Command{Use: "agent", SilenceUsage: true, SilenceErrors: true}
+	root.AddCommand(Commands(globalParams)...)
+	root.SetArgs(append([]string{"analyze-logs", "--inactivity-timeout", "100ms"}, args...))
+	return root.Execute()
+}
+
+func TestCoreConfigInvalidPathFails(t *testing.T) {
+	logConfigPath, _ := writeCoreConfigTestFiles(t)
+
+	t.Run("nonexistent file", func(t *testing.T) {
+		missing := filepath.Join(t.TempDir(), "does-not-exist-datadog.yaml")
+		err := executeAnalyzeLogs(&command.GlobalParams{}, "--core-config", missing, logConfigPath)
+		require.ErrorIs(t, err, fs.ErrNotExist)
+		require.ErrorContains(t, err, "--core-config")
+		require.ErrorContains(t, err, missing)
+	})
+
+	t.Run("empty value", func(t *testing.T) {
+		// An empty variable in --core-config="$CONFIG" must not fall back to another configuration.
+		err := executeAnalyzeLogs(&command.GlobalParams{}, "--core-config=", logConfigPath)
+		require.ErrorContains(t, err, "--core-config requires the path")
+	})
+
+	t.Run("unreadable file", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("file modes do not deny reads on Windows")
+		}
+		if os.Geteuid() == 0 {
+			t.Skip("root can read files without read permission")
+		}
+		unreadable := filepath.Join(t.TempDir(), "unreadable-datadog.yaml")
+		require.NoError(t, os.WriteFile(unreadable, []byte("{}"), 0o000))
+		err := executeAnalyzeLogs(&command.GlobalParams{}, "--core-config", unreadable, logConfigPath)
+		require.ErrorIs(t, err, fs.ErrPermission)
+		require.ErrorContains(t, err, "--core-config")
+		require.ErrorContains(t, err, unreadable)
+	})
+
+	t.Run("directory", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "conf.yaml")
+		require.NoError(t, os.Mkdir(dir, 0o700))
+		err := executeAnalyzeLogs(&command.GlobalParams{}, "--core-config", dir, logConfigPath)
+		require.ErrorContains(t, err, "is a directory")
+		require.ErrorContains(t, err, "--cfgpath")
+	})
+
+	t.Run("not a yaml file name", func(t *testing.T) {
+		// The config component would search such a path as a directory and could load another file.
+		name := "datadog.conf"
+		if runtime.GOOS != "windows" {
+			// A backslash, as in every Windows path, is escaped when the error quotes the path.
+			name = `back\slash-datadog.conf`
+		}
+		notYAML := filepath.Join(t.TempDir(), name)
+		require.NoError(t, os.WriteFile(notYAML, []byte("{}"), 0o600))
+		err := executeAnalyzeLogs(&command.GlobalParams{}, "--core-config", notYAML, logConfigPath)
+		require.ErrorContains(t, err, ".yaml or .yml")
+		require.ErrorContains(t, err, fmt.Sprintf("%q", notYAML))
+	})
+}
+
+func TestCoreConfigWithCfgpathFails(t *testing.T) {
+	logConfigPath, coreConfig := writeCoreConfigTestFiles(t)
+	coreConfigPath := filepath.Join(t.TempDir(), "alternate-datadog.yaml")
+	require.NoError(t, os.WriteFile(coreConfigPath, []byte(coreConfig), 0o600))
+
+	for name, cfgpath := range map[string]string{
+		"cfgpath directory": "--cfgpath=" + t.TempDir(),
+		"empty cfgpath":     "--cfgpath=",
+	} {
+		t.Run(name, func(t *testing.T) {
+			// --cfgpath is a persistent flag of the agent root command.
+			root := command.MakeCommand([]command.SubcommandFactory{Commands})
+			root.SilenceErrors = true
+			root.SetArgs([]string{cfgpath, "analyze-logs", "--inactivity-timeout", "100ms", "--core-config", coreConfigPath, logConfigPath})
+			err := root.Execute()
+			require.ErrorContains(t, err, "--core-config and --cfgpath")
+		})
+	}
 }
 
 type loadRecordingAutoConfig struct {
