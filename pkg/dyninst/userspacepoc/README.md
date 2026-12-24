@@ -4,7 +4,10 @@ This directory is a throwaway proof of concept. It shows that the Live
 Debugger's probe mechanism can run without a privileged process. No eBPF, no
 uprobes and no ptrace are involved. Instead:
 
-- a small runtime library is loaded into the Go program,
+- a small runtime library is loaded into the Go program, with `LD_PRELOAD`,
+  with `dlopen` from the running program (a tracer, in cgo builds), or by a
+  pure-Go loader (a tracer, in static `CGO_ENABLED=0` builds); the library
+  links no libc, so the same object serves all three,
 - the library patches the program's own text in place,
 - each probe hit runs a native handler on the goroutine's `g0` stack and writes
   an event to a ring in shared memory, and
@@ -31,15 +34,16 @@ There are two modes:
 
 | Path | What it is |
 |---|---|
-| `runtime/` | `libdynpoc.so`, which is C plus a trampoline body per arch (`tramp_amd64.S`, `tramp_arm64.S`). `dynpoc.h` is the shared-memory protocol. |
+| `runtime/` | `libdynpoc.so`, which is C plus a trampoline body per arch (`tramp_amd64.S`, `tramp_arm64.S`). `dynpoc.h` is the shared-memory protocol. `sys.c` is the platform layer that replaces libc (see [Starting the runtime](#starting-the-runtime)). |
+| `goload` | Maps `libdynpoc.so` into a Go program without libc or the dynamic loader, and starts it. |
 | `internal/proto` | The Go mirror of `dynpoc.h`: the command mailbox and the event ring consumer. |
 | `internal/binfo` | Reads `/proc/<pid>/exe`. ELF symbols locate the function. DWARF gives the `runtime.g`/`runtime.m` field offsets and the function's parameters, which are assigned to ABIInternal registers. |
 | `internal/plan` | Picks the patch region for each arch, checks that it is safe, and generates the per-probe stub and the patch bytes. |
-| `cmd/testprog` | The stress program described below. |
+| `cmd/testprog` | The stress program described below. `cgo.go` holds its cgo calls and the `dlopen` path; `nocgo.go` the pure-Go equivalents for static builds. |
 | `cmd/agent` | Attaches the probe, toggles it, consumes the events and checks them. |
 | `native/` | Phase 2: `prog.c` compiles `pkg/dyninst/ebpf/event.c` against the stand-in BPF headers in `shim/`; `native.c` implements the maps and helpers. |
 | `cmd/dnagent` | Phase 2: compiles Live Debugger probes with dyninst, loads the program's constants and maps into the runtime, attaches, and decodes snapshots with dyninst's decoder. |
-| `run.sh` | Builds everything and runs one experiment: `./run.sh steady\|toggle [agent secs] [target secs]`. `TARGET_FLAGS` and `AGENT_FLAGS` pass extra flags through. |
+| `run.sh` | Builds everything and runs one experiment: `./run.sh steady\|toggle [agent secs] [target secs]`. `TARGET_FLAGS` and `AGENT_FLAGS` pass extra flags through; `LOAD=dlopen` or `LOAD=go` start the runtime from the running target instead of `LD_PRELOAD` (`go` builds the target without cgo). |
 | `run-dn.sh` | The same for phase 2: `./run-dn.sh [agent secs] [target secs]`. |
 
 ## How a probe is installed
@@ -48,16 +52,25 @@ There are two modes:
    `/proc/<pid>/maps`. It then plans the patch region from the function's
    bytes in the file.
 2. **Set up the runtime.** The agent sends `CONFIG` with the struct offsets,
-   then `ALLOC_NEAR`, which maps an RWX page within branch range of the site.
-   It generates the per-probe stub for that address and sends `WRITE`. It
-   also fills in the probe's argument description (registers, kinds) in
-   shared memory.
+   then `ALLOC_NEAR`, which maps a trampoline page within branch range of the
+   site. The page is a `memfd` mapped twice: executable near the site and
+   writable elsewhere, so no page is ever writable and executable (an
+   anonymous RWX page is the fallback when the kernel refuses an executable
+   memfd). The agent generates the per-probe stub for that address and sends
+   `WRITE`, which goes through the writable alias. It also fills in the
+   probe's argument description (registers, kinds) in shared memory.
 3. **Patch.** The agent sends `PATCH` with the new bytes and the region
    bounds. The runtime's control thread stops every other thread:
    - It reads `/proc/self/task` with `getdents64` into a static buffer. No
      malloc is allowed while threads are stopped.
-   - It sends each thread `SIGRTMIN+8` with `tgkill`, and repeats both steps
-     until a pass finds no new threads.
+   - It sends each thread `SIGURG` with `tgkill`, and repeats both steps
+     until a pass finds no new threads. `SIGURG` is Go's async-preemption
+     signal: Go never blocks it, not even in the thread `os/signal` keeps with
+     every other signal blocked, and its handler tolerates spurious
+     deliveries. The runtime's handler runs the stop logic and then forwards
+     every delivery to the handler it replaced. The installation is
+     re-checked before each round, in case something (`signal.Reset`, a C
+     library) replaced it.
    - Each signal handler records its interrupted PC and SP. It notes whether
      the SP lies on the thread's alternate signal stack, which means the signal
      interrupted another signal handler (Go's). It then acknowledges and sleeps
@@ -65,8 +78,10 @@ There are two modes:
    - If any thread's PC is strictly inside the region, or any thread is in
      such a nested handler, the control thread releases everyone and retries.
      A nested handler's own saved context may point inside the region.
-   - Otherwise it `mprotect`s the text page RWX, writes the bytes, restores
-     RX and flushes the instruction cache.
+   - Otherwise it writes the bytes through `/proc/self/mem`, which writes
+     through the read-only text mapping (breaking copy-on-write) so text never
+     becomes writable, and flushes the instruction cache. Kernels that refuse
+     forced writes (`proc_mem.force_override=never`) fall back to `mprotect`.
    - Finally it releases the threads. Each runs `cpuid` (x86) or `isb`
      (arm64) before going back to the program.
 4. **Remove.** Removal is the same `PATCH` with the original bytes.
@@ -129,7 +144,10 @@ The shared body:
    `g0.stack.hi` if that is zero. This is the technique dd-trace-c's
    `libdd_go_hook` uses.
 2. Saves state:
-   - amd64: the integer registers, plus `fxsave` for the x87/SSE state.
+   - amd64: the integer registers and RFLAGS, plus `XSAVE` of every
+     component enabled in XCR0 except AMX tiles (the kernel arms XFD for
+     tiles until a thread asks for them, and restoring an XFD-armed
+     component faults).
    - arm64: x0-x30, NZCV, FPSR, FPCR and q0-q31.
 3. Calls the C handler.
 4. Restores state and switches back to the goroutine stack.
@@ -142,23 +160,93 @@ therefore bpftime.
 
 The **handler** works like this:
 
-- It reads the goroutine ID through `g`.
-- It captures integer and string arguments from the saved registers. String
-  bytes are read with `process_vm_readv`, so a bad pointer fails instead of
-  faulting. This is the analogue of `bpf_probe_read_user`.
+- It reads the goroutine ID through `g`, and the thread ID from `m.procid`
+  (Go records it there for every M).
+- It captures integer, float and string arguments from the saved registers.
+  String bytes are read with `process_vm_readv`, so a bad pointer fails
+  instead of faulting. This is the analogue of `bpf_probe_read_user`.
 - It publishes an event to a lock-free bounded MPSC ring (Vyukov) in
-  `/dev/shm/dynpoc.<pid>`.
+  `/dev/shm/dynpoc.<pid>`, timestamped with the vDSO's `clock_gettime`.
+
+`DYNPOC_CLOBBER=1` makes the handler zero the argument and vector registers
+before returning, so the stress target detects any state the trampoline
+fails to restore.
+
+## Starting the runtime
+
+`libdynpoc.so` links no libc and uses no thread-local storage. `sys.c`
+provides what it used libc for: raw system calls, the `mem`/`str`
+functions, a small formatter for its log lines, mmap-backed allocation, the
+environment (from `/proc/self/environ`), the page size and the vDSO's
+`clock_gettime` (from `/proc/self/auxv`), and a control thread made with a
+raw `clone`, which starts with every signal blocked and which neither libc
+nor Go knows about. The stop handler is installed with `rt_sigaction` and a
+restorer of its own. The build checks that the library has no dependencies,
+nothing undefined and only relative relocations, which is what makes the
+pure-Go loader possible. On arm64 it is built with `-ffixed-x28`: non-cgo
+Go programs keep `g` in x28, and their signal handlers trust x28 whatever
+code they interrupted (cgo programs reload `g` from TLS instead).
+
+The entry point is `dynpoc_start()`: it creates the shared memory and the
+control thread, and returns 0 or a negative errno. It can be reached three
+ways:
+
+- **`LD_PRELOAD`.** The library's constructor calls it, unless
+  `DYNPOC_NO_AUTOSTART=1`.
+- **`dlopen` from the running program** (cgo builds). The constructor runs
+  on load; calling `dynpoc_start` afterwards reports the result, and starts
+  the runtime if autostart was off. `dynpoc_shm_path()` returns the path to
+  report to the agent. `testprog -load` does this two seconds into the run,
+  while every worker is hitting the probe targets.
+- **`goload.Start(image)`** (any build, and the only way for
+  `CGO_ENABLED=0` binaries). It maps the PT_LOAD segments of the image,
+  applies the relative relocations, gives each page the union of the
+  protections of its segments, and calls `dynpoc_start` on a 256KB stack of
+  its own through an assembly shim. The constructor is not run. A tracer
+  would `go:embed` the image; `testprog` reads it from the path given to
+  `-load`.
+
+Signals that arrive while the C code runs on a Go thread are handled by Go
+as signals in non-Go code: `SIGURG` finds no async safe point and does
+nothing, and `SIGPROF` charges the sample to external code.
+
+### The tracer protocol (design, not built)
+
+Nothing in the PoC needs `LD_PRELOAD` any more, so the runtime can be
+started on demand by the tracer, which is already in the process and
+already talks to Remote Config:
+
+1. The tracer (dd-trace-go) gets Live Debugger configuration through Remote
+   Config, as it would for any tracer-side product, and decides to start the
+   runtime: `dlopen` of an image it writes to a `memfd` (cgo builds, or
+   `goload.Start` there too) or `goload.Start` (static builds).
+2. The runtime creates its shared memory. Rather than a name under
+   `/dev/shm` that the agent must be allowed to open, the tracer would hand
+   the agent a file descriptor over the agent's Unix socket (`SCM_RIGHTS`),
+   so that the agent never needs to share the target's user and the target
+   decides who gets access.
+3. The tracer reports, in its Remote Config client state, that a userspace
+   probe runtime is available, with its protocol version. The agent's
+   dyninst sees the client, connects, and drives probes as `cmd/dnagent`
+   does today.
+
+This makes the opt-in explicit (the tracer starts the runtime only when its
+configuration says so) and needs no privilege on either side. The PoC
+keeps the `/dev/shm/dynpoc.<pid>` name and the same-user assumption.
 
 ## The stress target
 
-`cmd/testprog` calls `main.probed(worker, seq int, s string)` with
-`s == fmt.Sprintf("w%d-%d", worker, seq)` under the following conditions:
+`cmd/testprog` calls `main.probed(worker, seq int, s string, f float64)` with
+`s == fmt.Sprintf("w%d-%d", worker, seq)` and `f` derived from `seq`, and
+every 8th call also calls `main.handle(r *request, worker int)` with a
+struct holding a string, a `[]string`, a `map[string]int` and a nested
+pointer (for phase 2). This happens under the following conditions:
 
 - 16 workers on 8 CPUs.
 - Recursion depth 0 to 48 with 512-byte frames, so stacks keep growing and
   being copied.
 - Every 16th call is made in a new short-lived goroutine.
-- Every 64th call goes through a cgo call.
+- Every 64th call goes through a cgo call (a plain call in static builds).
 - `runtime.GC()` runs every 20ms.
 - The CPU profiler runs at 1kHz, so SIGPROF arrives constantly.
 - Ordinary async preemption (SIGURG).
@@ -171,14 +259,40 @@ The agent checks every event:
 
 - **Order.** Each worker's sequence numbers must strictly increase. In steady
   mode, gaps are also errors unless the ring dropped events.
-- **Values.** The captured string must equal the expected one, and the
-  goroutine ID must look sane.
+- **Values.** The captured string and float must equal the expected ones,
+  and the goroutine ID must look sane.
 
 ## Results
 
-Each run is one `run.sh` invocation. Every run below passed: the target
-reported `target OK`, and the agent found no duplicates, no gaps in steady
-mode, and no bad strings or goroutine IDs.
+Each run is one `run.sh` or `run-dn.sh` invocation. Every run below passed:
+the target reported `target OK`, and the agent found no duplicates, no gaps
+in steady mode, and no bad strings, floats or goroutine IDs (phase 2: no
+decode errors).
+
+**Current code (libc-free runtime), arm64 Parallels VM, 8 vCPU, kernel 6.8,
+Go 1.27.5.** "Start" is how the runtime got into the target; `go` is a
+static `CGO_ENABLED=0` target that loads it with `goload` two seconds into
+the run.
+
+| Run | Start | Probe hits | Patches | Notes |
+|---|---|---|---|---|
+| steady 6s | `LD_PRELOAD` | 20.0M | 2 | 0 drops, stop-the-world 358µs |
+| steady 6s | `go` | 20.8M | 2 | 0 drops, stop-the-world 1.3ms |
+| toggle 8s, `-tight 4 -steal-signal 23` | `go` | 14.6M | 1,050 | the target takes `SIGURG` with `signal.Notify` after 5s; it still got 1,368 deliveries through the chained handler; max stop-the-world 5ms |
+| toggle 1ms, 20s, `-workers 4 -tight 6 -check-whole-func` | `go` | 31.0M | 6,767 | 1,781 retries, all resolved; max stop-the-world 8.7ms |
+| steady 5s, `DYNPOC_CLOBBER=1` | `LD_PRELOAD` | 16.9M | 2 | the handler zeroes argument and vector registers; the target saw no lost state |
+| steady 5s, `DYNPOC_CLOBBER=1` | `go` | 17.1M | 2 | the same |
+| toggle 1ms, 20s, `-workers 4 -tight 6`, `DYNPOC_NO_STW=1` | `LD_PRELOAD` | 35.6-37.6M | ~7,000 | 3 out of 3 passed: see below |
+| phase 2, 5s | `LD_PRELOAD` | 25.3M program runs | 2 sites | 12,000 snapshots, 0 decode errors |
+| phase 2, 5s | `dlopen` | 32.8M program runs | 2 sites | the same; measured with the libc build, and passed again with the libc-free one |
+| phase 2, 5s | `go` | 23.6M program runs | 2 sites | the same, full stacks and `*request` snapshots |
+
+**amd64 has not run since the first commit.** XSAVE, W^X, the `SIGURG`
+stop, the PCDATA check, phase 2 and the libc-free runtime are untested on
+x86: the AWS SSO session for the EC2 machines expired while the PoC was
+unattended. The amd64 code compiles (`GOARCH=amd64 go vet`) on the Go side
+only. The table below has the results of that first version on both
+arches.
 
 | Arch | Machine | Run | Probe hits | Patches | Notes |
 |---|---|---|---|---|---|
@@ -189,14 +303,14 @@ mode, and no bad strings or goroutine IDs.
 | amd64 | same | toggle 1ms, 30s | 58.8M | 4,012 | max stop-the-world 7ms |
 | amd64 | same | toggle 1ms, 30s, `-workers 4 -tight 6` | 54.4M | 3,104 | 0 retries (see below) |
 | amd64 | same | same, `-check-whole-func` | 54.3M | 3,065 | 181 retries, all resolved |
-
 | amd64 | same | toggle 5ms, 120s | 209.3M | 10,020 | max stop-the-world 8.9ms |
 | arm64 | Parallels VM | toggle 1ms, 30s, `-workers 4 -tight 6` | 31.3M | 7,756 | 0 retries |
 | arm64 | same | same, `-check-whole-func` | 31.5M | 10,661 | 2,661 retries, all resolved |
 
-**Cost per hit.** This was measured with one goroutine calling `probed` in a
-tight loop, comparing calls/s with no agent against events/s while the probe
-was installed (about 4s). The handler captures two ints and one string.
+**Cost per hit** (first version). This was measured with one goroutine
+calling `probed` in a tight loop, comparing calls/s with no agent against
+events/s while the probe was installed (about 4s). The handler captures two
+ints and one string.
 
 | Arch | Unprobed call | Probe hit |
 |---|---|---|
@@ -207,7 +321,7 @@ These numbers cover the whole path:
 
 - the trampoline,
 - the switch to g0,
-- the `fxsave` or q-register save,
+- the `fxsave` (now XSAVE) or q-register save,
 - the ring claim,
 - `clock_gettime`, and
 - one `process_vm_readv` syscall for the string.
@@ -218,7 +332,12 @@ kernel on every hit; this PoC did not measure one for comparison.
 **Negative control.** With `DYNPOC_NO_STW=1`, the runtime writes the patch
 bytes with no stop-the-world. In 3 out of 3 x86 toggle runs, the target
 crashed within 20s, jumping to a partially written `jmp` target (for example
-`pc=0x765d7fe0`). The synchronization is necessary.
+`pc=0x765d7fe0`). The synchronization is necessary. On arm64 the same test
+passed 3 out of 3 times: the patch is one aligned 4-byte store, which the
+hardware performs atomically in practice, but the architecture only
+guarantees that a concurrently executing core sees the old or the new
+instruction when both are in its short list (B, BL, NOP, ...), so arm64
+keeps the stop-the-world.
 
 **Why "PC inside" retries are 0 for the real region on x86.** The region
 check never fired on amd64, even with tight loops. The likely reason is that
@@ -241,8 +360,6 @@ retry-until-clear loop works under load.
     exists (it verifies the entry site); mid-function sites would need
     regions that are entirely unsafe or a single instruction.
   - Jump-table target analysis.
-  - Saving flags. amd64 clobbers RFLAGS before it saves them, which is fine
-    only because the flags are dead after the prologue's `JLS`.
 - **Supported prologues.**
   - amd64: small and medium frames, meaning `CMPQ SP|R12, 16(R14); JLS`.
   - arm64: `ldr x16, [x28,#16]` with a `B.LS` within the first six
@@ -255,51 +372,48 @@ retry-until-clear loop works under load.
   the header field is left for a relocation (external linking).
 - **Branch-target analysis covers direct branches only.** On amd64, decoding
   stops at the first decode error, which rejects the probe.
-- **Arguments.** Only integer-class register arguments are captured: integers,
-  bools, pointers and strings. Floats, structs other than string, and
-  stack-passed arguments are rejected. The register assignment re-derives
-  ABIInternal for these simple cases instead of using DWARF location lists.
-- **One probe per agent run.** The protocol has 64 slots.
+- **Phase 1 arguments.** Integer-class and float register arguments are
+  captured: integers, bools, pointers, strings and floats. Structs other
+  than string and stack-passed arguments are rejected. The register
+  assignment re-derives ABIInternal for these simple cases instead of using
+  DWARF location lists. (Phase 2 uses dyninst's own argument handling.)
+- **One agent per target.** The protocol has 64 probe slots.
 
-**What the handler does**
-
-- **No dyninst integration.** The handler is a fixed C capture function. It
-  is not dyninst's `event.c` stack-machine interpreter compiled natively
-  against a BPF-helper shim, which is phase 2. So there are no stack traces,
-  conditions, rate limiting, snapshot encoding or symdb.
-- **Saved register state is incomplete.**
-  - amd64: `fxsave` saves x87/SSE only, not the upper YMM/ZMM halves or the
-    AVX-512 mask registers. That is fine at function entry, because
-    ABIInternal passes floats in the low 128 bits of X0-X14, but not
-    mid-function in AVX code.
-  - arm64: SVE state is not saved.
+**Register state.** amd64 saves everything XSAVE covers except AMX tiles;
+arm64 saves the general and q registers but not SVE state, which is
+enough at function entry (Go does not use SVE) but not mid-function in
+code that does.
 
 **Process requirements**
 
-- **Dynamically linked cgo/glibc binaries started with `LD_PRELOAD`.** Static
-  binaries and already-running processes are not supported. Supporting them
-  would mean one of these:
-  - SSI-style injection at exec (dd-trace-c's static launcher work).
-  - A one-time ptrace attach to load the runtime.
-- **The handler relies on libc TLS.** It uses errno and an initial-exec
-  `__thread` tid cache, and both depend on cgo mode. Non-cgo Go programs
-  point `fs` at Go's own TLS and have 16KB g0 stacks.
-- **Memory protections.** The runtime uses an RWX trampoline pool and makes
-  text temporarily RWX. That breaks under SELinux `execmem`/`execmod` denial
-  or any W^X policy; there is no `memfd` or double-mapping fallback.
+- **The runtime has to get into the process.** It can be preloaded, or
+  started by code already in the process (a tracer) with `dlopen` or
+  `goload`. Processes with neither are out of scope: injecting into an
+  arbitrary running process takes ptrace or an equivalent privilege.
+- **The control thread is invisible to libc and to Go.** Signals are blocked
+  on it, and it calls neither. After `fork()` the child has no control thread
+  and keeps the parent's shared memory (not handled).
+- **`goload` never unloads** the image, and does not run its constructor.
+- **Run contexts.** Each run of the dyninst program needs a free context
+  (512 of them, made on demand, 64KB each, never freed); when all are busy
+  the hit is dropped and counted.
+- **vDSO lookup** uses the vDSO's section headers (the kernel maps the whole
+  image); `clock_gettime` falls back to the system call if it is not found.
+- **Allocation** is one mmap per allocation, never freed. The runtime
+  allocates at configuration time and once per run context and per-CPU map.
+- **Memory protections.** Text is written through `/proc/self/mem` and
+  trampolines are double-mapped memfd pages, so nothing is writable and
+  executable at once. The fallbacks (`mprotect` of text, an RWX trampoline
+  page) break under SELinux `execmem`/`execmod` denial; the runtime counts
+  which path each write took.
 - **Trampolines are never freed.** One page is leaked per probed site. The
   toggle test reuses the same page.
-- **The stop-the-world signal is `SIGRTMIN+8`.** The handler is installed
-  lazily, well after Go's `initsig`. If the program calls `signal.Notify` on
-  that signal, Go reinstalls its own handler and the stops time out.
-- **Threads that block the signal.** Threads that block the signal for a
-  long time, or threads that never ack within 200ms, make the round retry.
-  That case was never observed.
+- **Threads that do not acknowledge the stop** within 200ms make the round
+  retry; with `SIGURG` that requires a thread that blocks it, which Go never
+  does. It was never observed.
 - **Unhandled thread states.**
   - vfork children (Go's `os/exec`) share the address space but are not in
     `/proc/self/task`. They run only `syscall` package code before `exec`.
-  - `fork()` in the target is not handled. The child has no control thread
-    and keeps the parent's shm pid.
 - **Nested signal frames.** The retry path for these was never observed.
 
 **Deployment model**
@@ -307,9 +421,8 @@ retry-until-clear loop works under load.
 - **Same host and same user as the target.** The shared memory is
   `/dev/shm/dynpoc.<pid>`, created 0600 by the target. Anyone who can write it
   can make the target execute arbitrary code, which is ptrace-equivalent
-  power. A production version needs a deliberate permission model, such as
-  the target opting in, or a socket owned by the agent's user with credential
-  checks.
+  power. A production version needs a deliberate permission model; see
+  [the tracer protocol](#the-tracer-protocol-design-not-built).
 - **No recovery.** A fault in the handler kills the target, as a broken
   native library would.
 - **DWARF is required.** It supplies the struct offsets and the parameters.
@@ -330,8 +443,13 @@ kernel and libbpf headers it includes:
   - ARRAY: a shared array. The agent sizes and fills the ones the loader
     sizes and fills for the kernel (`stack_machine_code`, `type_info`,
     `probe_params`, ...).
-  - PERCPU_ARRAY: per thread. A program run is never preempted by another
-    run on the same thread, which is what the program relies on.
+  - PERCPU_ARRAY: one copy per run context. Each run executes on the
+    private 64KB stack of a context (found by masking the stack pointer),
+    which stands in for the CPU: a context runs one program at a time, which
+    is what the program relies on, and a thread usually gets the same
+    context. The context also holds the probe's cookie and prologue overlay.
+    Running off the g0 stack matters for non-cgo programs, whose Ms have
+    16KB g0 stacks.
   - HASH and LRU_HASH: open addressing under a spinlock.
   - RINGBUF: a byte ring in the shared memory with the kernel's record format
     (8-byte header with a busy bit, data padded to 8).
@@ -360,10 +478,12 @@ described fits.
 
 Results on the arm64 VM: probes on `main.probed` (ints and a string) and
 `main.handle` (a `*request` with a string, a `[]string`, a
-`map[string]int` and a nested pointer) captured full snapshots. 19.3M probe
-hits ran the program in 3 seconds; 8,000 snapshots passed the throttler
-(1000/s per probe); 0 decode errors, 0 ring drops, and the target's results
-stayed correct.
+`map[string]int` and a nested pointer) captured full snapshots with
+correct stacks, with the runtime preloaded, loaded with `dlopen`, and
+loaded with `goload` into a static binary. 23-33M probe hits ran the
+program in 5 seconds; 12,000 snapshots passed the throttler (1000/s per
+probe); 0 decode errors, 0 ring drops, and the target's results stayed
+correct (see [Results](#results)).
 
 Decisions and differences from the kernel path:
 
@@ -385,9 +505,10 @@ Decisions and differences from the kernel path:
 
 ## Running
 
-The target needs a C compiler. Phase 2 builds dyninst's packages, which
-need the generated settings (`dda inv schema.codegen`, which any `dda inv`
-task also runs).
+The runtime needs a C compiler (it builds with `-nostdlib`; libgcc is the
+only library it links, statically). Phase 2 builds dyninst's packages,
+which need the generated settings (`dda inv schema.codegen`, which any
+`dda inv` task also runs).
 
 ```bash
 ./run.sh steady 5
@@ -409,4 +530,16 @@ DYNPOC_NO_STW=1 ./run.sh toggle 20
 ./run-dn.sh 5
 ```
 
-The last command is the negative control and is expected to crash.
+The runtime can also be started from the running target, as a tracer
+would (`dlopen`, or `goload` in a target built without cgo):
+
+```bash
+LOAD=dlopen ./run-dn.sh 5
+```
+
+```bash
+LOAD=go ./run.sh steady 5
+```
+
+The `DYNPOC_NO_STW=1` command is the negative control and is expected to
+crash.
