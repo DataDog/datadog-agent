@@ -325,6 +325,10 @@ func saveSecurityProfileCommon(
 
 	profilesLock.Lock()
 	p := profiles[selector]
+	if p == nil {
+		selector.IsCGroup = true
+		p = profiles[selector]
+	}
 	profilesLock.Unlock()
 
 	if p == nil {

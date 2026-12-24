@@ -1703,11 +1703,12 @@ func (at *ActivityTree) SyscallsByImageTagID() map[uint64][]uint32 {
 	return out
 }
 
-// ImageProcessKey represents a unique key for process cache entries by image name, tag, and filepath
+// ImageProcessKey represents a unique key for process cache entries by workload kind, image/service name, tag/version, and filepath
 type ImageProcessKey struct {
 	ImageName string
 	ImageTag  string
 	Filepath  string
+	IsCGroup  bool
 }
 
 // SyncLastSeen restores the invariants of the tree: every node carries the image tags of its children, with a last
@@ -1725,8 +1726,8 @@ func (at *ActivityTree) SyncLastSeen() {
 
 // EvictUnusedNodes evicts all nodes that haven't been touched since the given timestamp
 // and returns the total number of nodes evicted
-func (at *ActivityTree) EvictUnusedNodes(before time.Time, filepathsInProcessCache map[ImageProcessKey]bool, profileImageName string) int {
-	evicted, _, _ := at.EvictUnusedNodesAt(before, time.Now(), filepathsInProcessCache, profileImageName)
+func (at *ActivityTree) EvictUnusedNodes(before time.Time, filepathsInProcessCache map[ImageProcessKey]bool, profileImageName string, isCGroup bool) int {
+	evicted, _, _ := at.EvictUnusedNodesAt(before, time.Now(), filepathsInProcessCache, profileImageName, isCGroup)
 	return evicted
 }
 
@@ -1735,7 +1736,7 @@ func (at *ActivityTree) EvictUnusedNodes(before time.Time, filepathsInProcessCac
 // timestamp. Returns the number of process nodes evicted, the number of (node, image tag) entries evicted per image
 // tag (see NodeEntries), and the image tags the process cache refreshed. The image tags that lose a seen element are
 // recorded as edited (Stats.TakeEditedImageTagIDs).
-func (at *ActivityTree) EvictUnusedNodesAt(before, now time.Time, filepathsInProcessCache map[ImageProcessKey]bool, profileImageName string) (int, map[string]int, []string) {
+func (at *ActivityTree) EvictUnusedNodesAt(before, now time.Time, filepathsInProcessCache map[ImageProcessKey]bool, profileImageName string, isCGroup bool) (int, map[string]int, []string) {
 	// the eviction removes a subtree with its root: the last seen of a node must cover its children's first. The
 	// process cache is looked up once the tree is synced, for the image tags that would really expire.
 	at.SyncLastSeen()
@@ -1750,7 +1751,7 @@ func (at *ActivityTree) EvictUnusedNodesAt(before, now time.Time, filepathsInPro
 				imageTags[uint64(i)+1] = entry.tag
 			}
 		}
-		key := ImageProcessKey{ImageName: profileImageName}
+		key := ImageProcessKey{ImageName: profileImageName, IsCGroup: isCGroup}
 		for _, node := range at.ProcessNodes {
 			node.refreshFromProcessCache(before, now, filepathsInProcessCache, key, imageTags, refreshed, at.Stats)
 		}

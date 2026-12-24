@@ -6,6 +6,7 @@ go_library(
     srcs = [
         "ad.go",
         "agent_workload.go",
+        "cgroup_workloads.go",
         "errors.go",
         "grpc.go",
         "image_excluder.go",
@@ -109,8 +110,10 @@ dd_agent_go_test(
     name = "security_profile_test",
     srcs = [
         "agent_workload_test.go",
+        "cgroup_workloads_test.go",
         "grpc_test.go",
         "image_excluder_test.go",
+        "manager_v2_cgroups_test.go",
         "manager_v2_test.go",
         "workload_profile_encoding_test.go",
         "workload_profile_load_test.go",

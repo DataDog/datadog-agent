@@ -1465,7 +1465,7 @@ func wpExit(at time.Time, lineage ...model.Process) *model.Event {
 
 // wpEvict runs the eviction tick at now with the provided threshold, without any process in the process cache.
 func wpEvict(tree *ActivityTree, now time.Time, threshold time.Duration) int {
-	return tree.EvictUnusedNodes(now.Add(-threshold), nil, "redis")
+	return tree.EvictUnusedNodes(now.Add(-threshold), nil, "redis", false)
 }
 
 // A node too old for a tag loses that tag, with every node under it. A node whose tag list is then empty is removed.
@@ -1570,7 +1570,7 @@ func TestWorkloadProfile_EvictionRefreshesRunningProcesses(t *testing.T) {
 				cache[ImageProcessKey{ImageName: "redis", ImageTag: wpTag1, Filepath: wpRedis.FileEvent.PathnameStr}] = true
 			}
 
-			tree.EvictUnusedNodes(wpAt(1000).Add(-50*time.Second), cache, "redis")
+			tree.EvictUnusedNodes(wpAt(1000).Add(-50*time.Second), cache, "redis", false)
 			if !running {
 				assert.Empty(t, tree.ProcessNodes, "nothing runs: the whole chain is too old")
 				return
@@ -1603,7 +1603,7 @@ func TestWorkloadProfile_EvictionRefreshesRunningProcessesOnTheSyncedTree(t *tes
 	wpFile(redis, "/data/redis/dump.rdb").AppendImageTagID(tag2ID, wpAt(1))
 	cache := map[ImageProcessKey]bool{{ImageName: "redis", ImageTag: wpTag2, Filepath: wpRedis.FileEvent.PathnameStr}: true}
 
-	tree.EvictUnusedNodes(wpAt(1000).Add(-50*time.Second), cache, "redis")
+	tree.EvictUnusedNodes(wpAt(1000).Add(-50*time.Second), cache, "redis", false)
 	redis = wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
 	require.NotNil(t, redis, "a running process is kept")
 	assert.Equal(t, []string{wpTag2}, wpTags(tree, &redis.NodeBase))

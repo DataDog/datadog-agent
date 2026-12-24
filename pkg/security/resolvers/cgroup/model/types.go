@@ -15,13 +15,14 @@ var (
 	ErrNoImageProvided = errors.New("no image name provided") // ErrNoImageProvided is returned when no image name is provided
 )
 
-// WorkloadSelector is a selector used to uniquely indentify the image of a workload
+// WorkloadSelector is a selector used to uniquely identify the image or cgroup service of a workload
 type WorkloadSelector struct {
-	Image string
-	Tag   string
+	Image    string
+	Tag      string
+	IsCGroup bool
 }
 
-// NewWorkloadSelector returns an initialized instance of a WorkloadSelector
+// NewWorkloadSelector returns an initialized instance of a WorkloadSelector for a container workload
 func NewWorkloadSelector(image string, tag string) (WorkloadSelector, error) {
 	if image == "" {
 		return WorkloadSelector{}, ErrNoImageProvided
@@ -34,6 +35,16 @@ func NewWorkloadSelector(image string, tag string) (WorkloadSelector, error) {
 	}, nil
 }
 
+// NewCGroupWorkloadSelector returns an initialized instance of a WorkloadSelector for a non-container cgroup workload
+func NewCGroupWorkloadSelector(service string, version string) (WorkloadSelector, error) {
+	selector, err := NewWorkloadSelector(service, version)
+	if err != nil {
+		return WorkloadSelector{}, err
+	}
+	selector.IsCGroup = true
+	return selector, nil
+}
+
 // IsReady returns true if the selector is ready
 func (ws *WorkloadSelector) IsReady() bool {
 	return len(ws.Image) != 0
@@ -41,6 +52,9 @@ func (ws *WorkloadSelector) IsReady() bool {
 
 // Match returns true if the input selector matches the current selector
 func (ws *WorkloadSelector) Match(selector WorkloadSelector) bool {
+	if ws.IsCGroup != selector.IsCGroup {
+		return false
+	}
 	if ws.Tag == "*" || selector.Tag == "*" {
 		return ws.Image == selector.Image
 	}
@@ -49,11 +63,20 @@ func (ws *WorkloadSelector) Match(selector WorkloadSelector) bool {
 
 // String returns a string representation of a workload selector
 func (ws WorkloadSelector) String() string {
+	if ws.IsCGroup {
+		return fmt.Sprintf("[service:%s version:%s]", ws.Image, ws.Tag)
+	}
 	return fmt.Sprintf("[image_name:%s image_tag:%s]", ws.Image, ws.Tag)
 }
 
 // ToTags returns a string array representation of a workload selector
 func (ws WorkloadSelector) ToTags() []string {
+	if ws.IsCGroup {
+		return []string{
+			"service:" + ws.Image,
+			"version:" + ws.Tag,
+		}
+	}
 	return []string{
 		"image_name:" + ws.Image,
 		"image_tag:" + ws.Tag,

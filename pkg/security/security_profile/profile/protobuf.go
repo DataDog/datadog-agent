@@ -520,6 +520,7 @@ func protoToSecurityProfile(output *Profile, input *adprotov1.SecurityProfile) {
 
 	output.Metadata = mtdt.ProtoMetadataToMetadata(input.Metadata)
 	output.selector = cgroupModel.ProtoToWorkloadSelector(input.Selector)
+	output.selector.IsCGroup = IsCGroupProto(input)
 	output.isEnabled = !input.Disabled
 	output.SecurityContexts = protoToSecurityContexts(input.SecurityContexts)
 
@@ -547,6 +548,31 @@ func protoToSecurityProfile(output *Profile, input *adprotov1.SecurityProfile) {
 	activity_tree.ProtoDecodeActivityTree(output.ActivityTree, input.Tree)
 	activity_tree.ProtoDecodeMounts(output.ActivityTree, input.Mounts)
 	activity_tree.ProtoDecodeUnattributedActivity(output.ActivityTree, input.UnattributedActivity)
+}
+
+// IsCGroupProto reports whether a protobuf SecurityProfile represents a non-container cgroup workload.
+func IsCGroupProto(input *adprotov1.SecurityProfile) bool {
+	if input == nil {
+		return false
+	}
+	if input.Metadata != nil {
+		if input.Metadata.ContainerId != "" {
+			return false
+		}
+		if input.Metadata.CgroupId != "" {
+			return true
+		}
+	}
+	hasService := false
+	for _, ctx := range input.GetProfileContexts() {
+		if utils.GetTagValue("image_name", ctx.GetTags()) != "" {
+			return false
+		}
+		if utils.GetTagValue("service", ctx.GetTags()) != "" {
+			hasService = true
+		}
+	}
+	return hasService
 }
 
 // ShortImageFromProto returns the first short_image found in the version contexts of a protobuf profile

@@ -771,6 +771,32 @@ properties:
                   the same image did: each image tag of an image reports its
                   own anomalies. When false (default), an activity is new only
                   when no image tag of the image had it.
+          cgroups:
+            node_type: section
+            type: object
+            properties:
+              allowed_patterns:
+                node_type: setting
+                type: array
+                default:
+                - '^/system\.slice/(?P<service>[^/]+\.service)$'
+                items:
+                  type: string
+                description: |
+                  Regular expressions matched against the ID of each
+                  non-container cgroup (for example /system.slice/nginx.service).
+                  Only cgroups matching at least one expression are profiled.
+                  A named capture group "service" sets the name of the profiled
+                  workload, so that cgroups sharing that name share a profile;
+                  without it, the last element of the cgroup ID is used.
+                  Invalid expressions are ignored.
+              enabled:
+                node_type: setting
+                type: boolean
+                default: false
+                description: |
+                  Profiles non-container cgroups (such as systemd services)
+                  matching allowed_patterns, in addition to containers.
           clear_local_profiles_on_start:
             node_type: setting
             type: boolean

@@ -1677,10 +1677,10 @@ func TestManagerV2_onCGroupDeleted(t *testing.T) {
 
 		event := newTestEventV2(model.ExecEventType, "v1", "known")
 		event.ProcessContext.Process.CGroup.CGroupPathKey.Inode = 4242
-		assert.Nil(t, m.getOrCreateWorkload(event, testSelector, containerutils.ContainerID(testContainerID)))
+		assert.Nil(t, m.getOrCreateWorkload(event, testSelector, containerutils.ContainerID(testContainerID), m.workloadTags(event)))
 
 		event.ProcessContext.Process.CGroup.CGroupPathKey.Inode = otherCGroup.CGroupPathKey.Inode
-		assert.Nil(t, m.getOrCreateWorkload(event, testSelector, containerutils.ContainerID(testContainerID)))
+		assert.Nil(t, m.getOrCreateWorkload(event, testSelector, containerutils.ContainerID(testContainerID), m.workloadTags(event)))
 	})
 }
 
@@ -2401,11 +2401,12 @@ func TestManagerV2_seedMountsForWorkload_maxSize(t *testing.T) {
 			ev.ProcessContext = &childEntry.ProcessContext
 		}
 
-		selector, err := m.buildWorkloadSelector(ev)
+		workloadTags := m.workloadTags(ev)
+		selector, err := buildWorkloadSelector(!ev.ProcessContext.Process.ContainerContext.IsNull(), workloadTags)
 		require.NoError(t, err)
-		workload := m.getOrCreateWorkload(ev, selector, getWorkloadIDFromEvent(ev))
+		workload := m.getOrCreateWorkload(ev, selector, getWorkloadIDFromEvent(ev), workloadTags)
 		require.NotNil(t, workload)
-		p, err := m.getOrCreateProfile(selector, ev, workload)
+		p, err := m.getOrCreateProfile(selector, ev, workload, workloadTags)
 		require.NoError(t, err)
 		return m, p, workload, ev
 	}
@@ -2944,7 +2945,7 @@ func TestManagerV2_cooldownExpiryHeap(t *testing.T) {
 
 // wpEventImageTag returns the image tag of an event, with the latest fallback.
 func wpEventImageTag(event *model.Event) string {
-	imageTag, _ := eventImageTag(event)
+	imageTag, _ := workloadImageTag(!event.ProcessContext.Process.ContainerContext.IsNull(), (&ManagerV2{}).workloadTags(event))
 	return imageTag
 }
 

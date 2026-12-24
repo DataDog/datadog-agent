@@ -168,6 +168,13 @@ runtime_security_config:
       anomaly_detection:
         per_image_tag: true
 {{end}}
+{{if .WorkloadProfileCgroupPatterns}}
+      cgroups:
+        enabled: true
+        allowed_patterns: {{range .WorkloadProfileCgroupPatterns}}
+        - '{{. -}}'
+        {{- end}}
+{{end}}
     node_eviction_timeout: {{ .SecurityProfileNodeEvictionTimeout }}
     anomaly_detection:
       enabled: {{ .EnableAnomalyDetection }}

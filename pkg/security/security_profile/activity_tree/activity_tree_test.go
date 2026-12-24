@@ -408,7 +408,7 @@ func TestEvictUnusedNodes_ProcessCacheProtection(t *testing.T) {
 		filepathsInProcessCache := map[ImageProcessKey]bool{}
 
 		// Perform eviction
-		evicted := tree.EvictUnusedNodes(evictionTime, filepathsInProcessCache, "test-image")
+		evicted := tree.EvictUnusedNodes(evictionTime, filepathsInProcessCache, "test-image", false)
 
 		// The node should be evicted since it's not in the process cache
 		assert.Equal(t, 1, evicted, "Expected 1 node to be evicted")
@@ -447,7 +447,7 @@ func TestEvictUnusedNodes_ProcessCacheProtection(t *testing.T) {
 		}
 
 		// Perform eviction
-		evicted := tree.EvictUnusedNodes(evictionTime, filepathsInProcessCache, "test-image")
+		evicted := tree.EvictUnusedNodes(evictionTime, filepathsInProcessCache, "test-image", false)
 
 		// The node should NOT be evicted since it's in the process cache
 		assert.Equal(t, 0, evicted, "Expected 0 nodes to be evicted")
@@ -504,7 +504,7 @@ func TestEvictUnusedNodes_ProcessCacheProtection(t *testing.T) {
 		}
 
 		// Perform eviction
-		evicted := tree.EvictUnusedNodes(evictionTime, filepathsInProcessCache, "test-image")
+		evicted := tree.EvictUnusedNodes(evictionTime, filepathsInProcessCache, "test-image", false)
 
 		// Only the expired node should be evicted
 		assert.Equal(t, 1, evicted, "Expected 1 node to be evicted")
@@ -558,7 +558,7 @@ func TestEvictUnusedNodes_ProcessCacheProtection(t *testing.T) {
 		}
 
 		// Perform eviction
-		evicted := tree.EvictUnusedNodes(evictionTime, filepathsInProcessCache, "test-image")
+		evicted := tree.EvictUnusedNodes(evictionTime, filepathsInProcessCache, "test-image", false)
 
 		// The node should NOT be evicted, but expired tags should be refreshed
 		assert.Equal(t, 0, evicted, "Expected 0 nodes to be evicted")
@@ -612,7 +612,7 @@ func TestEvictUnusedNodes_ProcessCacheProtection(t *testing.T) {
 			{ImageName: "postgres", ImageTag: "16.1", Filepath: "/usr/lib/postgresql/bin/postgres"}: true,
 		}
 
-		evicted := tree.EvictUnusedNodes(evictionTime, filepathsInProcessCache, "postgres")
+		evicted := tree.EvictUnusedNodes(evictionTime, filepathsInProcessCache, "postgres", false)
 
 		assert.Equal(t, 0, evicted, "Expected the node of a running process to be kept")
 		assert.Len(t, tree.ProcessNodes, 1, "Expected process node to remain in tree")
@@ -664,7 +664,7 @@ func TestEvictUnusedNodes_ProcessCacheProtection(t *testing.T) {
 		filepathsInProcessCache := map[ImageProcessKey]bool{}
 
 		// Perform eviction
-		evicted := tree.EvictUnusedNodes(evictionTime, filepathsInProcessCache, "test-image")
+		evicted := tree.EvictUnusedNodes(evictionTime, filepathsInProcessCache, "test-image", false)
 
 		// Both nodes should be evicted
 		assert.Equal(t, 2, evicted, "Expected 2 nodes to be evicted")
@@ -997,7 +997,7 @@ func TestActivityTree_BrokenLineageCookies(t *testing.T) {
 	require.Len(t, tree.ProcessNodes, 1)
 	assert.Same(t, tree.ProcessNodes[0], sibling.Parent)
 
-	require.Positive(t, tree.EvictUnusedNodes(time.Now(), nil, ""))
+	require.Positive(t, tree.EvictUnusedNodes(time.Now(), nil, "", false))
 	_, _, err = tree.CreateProcessNode(brokenChild, "tag", Runtime, false, nil)
 	assert.ErrorIs(t, err, ErrBrokenLineage)
 }
@@ -1085,7 +1085,7 @@ func TestActivityTree_BrokenLineageCookiesAfterEviction(t *testing.T) {
 	}{
 		{"unused nodes", func(t *testing.T, tree *ActivityTree) {
 			inProcessCache := map[ImageProcessKey]bool{{ImageTag: "v1", Filepath: "/bin/foo"}: true}
-			require.Positive(t, tree.EvictUnusedNodes(time.Now(), inProcessCache, ""))
+			require.Positive(t, tree.EvictUnusedNodes(time.Now(), inProcessCache, "", false))
 		}},
 		{"image tag", func(_ *testing.T, tree *ActivityTree) {
 			tree.EvictImageTag("v2")
@@ -1159,7 +1159,7 @@ func TestActivityTree_UnattributedActivity(t *testing.T) {
 		require.Len(t, tree.UnattributedActivity.NetworkDevices, 1)
 		sizeBefore := tree.Stats.SizeBytes
 
-		tree.EvictUnusedNodes(time.Now().Add(-time.Minute), nil, "")
+		tree.EvictUnusedNodes(time.Now().Add(-time.Minute), nil, "", false)
 
 		require.NotNil(t, tree.UnattributedActivity)
 		assert.Empty(t, tree.UnattributedActivity.NetworkDevices)
@@ -1194,7 +1194,7 @@ func TestActivityTree_UnattributedActivity(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, tree.UnattributedActivity)
 
-		assert.Equal(t, 1, tree.EvictUnusedNodes(time.Now().Add(-time.Minute), nil, ""))
+		assert.Equal(t, 1, tree.EvictUnusedNodes(time.Now().Add(-time.Minute), nil, "", false))
 		assert.Nil(t, tree.UnattributedActivity)
 	})
 
@@ -1236,7 +1236,7 @@ func TestActivityTree_UnattributedActivity(t *testing.T) {
 	require.NotNil(t, tree.UnattributedActivity)
 	tree.recomputeSizeBytes()
 	require.Positive(t, tree.Stats.SizeBytes)
-	assert.Equal(t, 1, tree.EvictUnusedNodes(time.Now().Add(-time.Minute), nil, ""), "the manager only purges its sample cookies when nodes are evicted")
+	assert.Equal(t, 1, tree.EvictUnusedNodes(time.Now().Add(-time.Minute), nil, "", false), "the manager only purges its sample cookies when nodes are evicted")
 	assert.Nil(t, tree.UnattributedActivity)
 	assert.Zero(t, tree.Stats.SizeBytes)
 }
@@ -1684,7 +1684,7 @@ func TestNodeEntriesCountDNSRequestsAndSockets(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 3, tree.NodeEntries(), "the process and the two requests of the DNS node")
 
-	_, evicted, _ := tree.EvictUnusedNodesAt(now.Add(-time.Minute), now, nil, "test-image")
+	_, evicted, _ := tree.EvictUnusedNodesAt(now.Add(-time.Minute), now, nil, "test-image", false)
 	assert.Equal(t, map[string]int{"v1": 1}, evicted, "the AAAA request is evicted")
 
 	bind := &BindNode{NodeBase: NewNodeBase(), IP: "0.0.0.0", Port: 6379}
@@ -1710,6 +1710,6 @@ func TestEvictUnusedNodesCountsOnlyTheEvictedEntries(t *testing.T) {
 	require.Len(t, tree.ProcessNodes, 1)
 	tree.ProcessNodes[0].NodeBase.EvictImageTag(tree.GetImageTagID("v2"))
 
-	_, evicted, _ := tree.EvictUnusedNodesAt(now.Add(-time.Minute), now, nil, "test-image")
+	_, evicted, _ := tree.EvictUnusedNodesAt(now.Add(-time.Minute), now, nil, "test-image", false)
 	assert.Equal(t, map[string]int{"v1": 2}, evicted, "/tmp and /tmp/old, both under v1")
 }

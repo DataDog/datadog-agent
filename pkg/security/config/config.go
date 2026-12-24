@@ -589,6 +589,16 @@ type RuntimeSecurityConfig struct {
 	// default_value: 0s
 	SecurityProfileV2ProfilingStartupDelay time.Duration
 
+	// description: SecurityProfileV2CgroupsEnabled enables v2 profiling of non-container cgroups matching SecurityProfileV2CgroupsAllowedPatterns.
+	// visibility: private
+	// default_value: false
+	SecurityProfileV2CgroupsEnabled bool
+
+	// description: SecurityProfileV2CgroupsAllowedPatterns lists the regular expressions a non-container cgroup ID must match to be profiled. A named capture group "service" sets the workload name.
+	// visibility: private
+	// default_value: [^/system\.slice/(?P<service>[^/]+\.service)$]
+	SecurityProfileV2CgroupsAllowedPatterns []string
+
 	// description: SecurityProfileV2ClearLocalProfilesOnStart, when true, deletes every locally stored security profile on startup. Testing aid.
 	// visibility: private
 	// default_value: false
@@ -1143,6 +1153,8 @@ func NewRuntimeSecurityConfig() (*RuntimeSecurityConfig, error) {
 		SecurityProfileV2ProfileReportingDelayDuration:    pkgconfigsetup.SystemProbe().GetDuration("runtime_security_config.security_profile.v2.profile_reporting_delay.duration"),
 		SecurityProfileV2ProfilingStartupDelay:            pkgconfigsetup.SystemProbe().GetDuration("runtime_security_config.security_profile.v2.profiling_startup_delay"),
 		SecurityProfileV2ClearLocalProfilesOnStart:        pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.security_profile.v2.clear_local_profiles_on_start"),
+		SecurityProfileV2CgroupsEnabled:                   pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.security_profile.v2.cgroups.enabled"),
+		SecurityProfileV2CgroupsAllowedPatterns:           pkgconfigsetup.SystemProbe().GetStringSlice("runtime_security_config.security_profile.v2.cgroups.allowed_patterns"),
 
 		SecurityProfileV2TagResolutionMaxPendingEvents:          pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.security_profile.v2.tag_resolution.max_pending_events"),
 		SecurityProfileV2TagResolutionMaxPendingEventsPerCgroup: pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.security_profile.v2.tag_resolution.max_pending_events_per_cgroup"),

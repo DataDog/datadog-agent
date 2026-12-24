@@ -843,15 +843,15 @@ func (p *Profile) GetWorkloadSelector() *cgroupModel.WorkloadSelector {
 	}
 
 	var selector cgroupModel.WorkloadSelector
-	var err error
-	if p.Metadata.ContainerID != "" {
-		imageTag := utils.GetTagValue("image_tag", p.tags)
-		selector, err = cgroupModel.NewWorkloadSelector(utils.GetTagValue("image_name", p.tags), imageTag)
-		if err != nil {
-			return nil
+	if p.Metadata.ContainerID != "" || p.Metadata.CGroupContext.CGroupID != "" {
+		var err error
+		isContainer := p.Metadata.ContainerID != ""
+		name, version := utils.GetWorkloadNameAndVersion(isContainer, p.tags)
+		if isContainer {
+			selector, err = cgroupModel.NewWorkloadSelector(name, version)
+		} else {
+			selector, err = cgroupModel.NewCGroupWorkloadSelector(name, version)
 		}
-	} else if p.Metadata.CGroupContext.CGroupID != "" {
-		selector, err = cgroupModel.NewWorkloadSelector(utils.GetTagValue("service", p.tags), utils.GetTagValue("version", p.tags))
 		if err != nil {
 			return nil
 		}
@@ -1197,9 +1197,9 @@ func (p *Profile) recordVersionSyscallsLocked(imageTag string, syscalls []model.
 // EvictUnusedNodesLocked runs the eviction tick on the tree of the profile, and records the versions the process
 // cache kept alive as seen now. Returns the number of (node, image tag) entries evicted per image tag (see
 // ActivityTree.NodeEntries). Callers must hold p's lock.
-func (p *Profile) EvictUnusedNodesLocked(before time.Time, filepathsInProcessCache map[activity_tree.ImageProcessKey]bool, profileImageName string) map[string]int {
+func (p *Profile) EvictUnusedNodesLocked(before time.Time, filepathsInProcessCache map[activity_tree.ImageProcessKey]bool, profileImageName string, isCGroup bool) map[string]int {
 	now := time.Now()
-	_, evictedEntries, refreshed := p.ActivityTree.EvictUnusedNodesAt(before, now, filepathsInProcessCache, profileImageName)
+	_, evictedEntries, refreshed := p.ActivityTree.EvictUnusedNodesAt(before, now, filepathsInProcessCache, profileImageName, isCGroup)
 	for _, imageTag := range refreshed {
 		p.recordVersionSeenLocked(imageTag, now)
 	}
