@@ -31,9 +31,7 @@ Each workload should explain which condition it represents and how its evidence 
 
 ## Relationship to automated testing
 
-Use the [test-category criteria](../../category.md) to put durable assertions at the cheapest level that preserves the relevant boundary. Staging-lite complements that coverage with deployed checks and exploration. A manual reproduction should become an automated regression test when the behavior can be expressed reliably.
-
-The `/validate` skill ([#63630](https://github.com/DataDog/datadog-agent/pull/63630)) connects the two loops. It uses <<<repo(".agents/skills/write-test/SKILL.md", "`/write-test`")>>> to add or extend Go coverage, then chooses an appropriate environment for additional deployed evidence. Manual validation can be driven entirely by the coding agent; the developer specifies the scope and authorizes the resource use rather than executing every command.
+Staging-lite provides a place to develop and refine new test scenarios. Scenarios that prove useful should become automated regression tests at the [cheapest level that preserves the relevant boundary](../../category.md).
 
 ## Scope and limits
 
@@ -41,15 +39,6 @@ The current prototype uses Linux amd64 kind nodes on one EC2 VM. The nodes share
 
 Package installation, OS service managers, other architectures, managed-cluster IAM and networking, and fleet-scale behavior need an environment that preserves those boundaries. Choose a [manual QA environment](../../qa/index.md) or the relevant automated suite for those assertions. A local staging-lite pass also leaves the PR's packaged CI validation to complete.
 
-## How to assess its usefulness
+## Extension boundaries
 
-Assess the tool by the quality and cost of the feedback it enables:
-
-- Time from an available candidate artifact to an observed result, separating build, provisioning,
-  deployment, workload, and observation time.
-- Whether the same scenario distinguishes an affected build from a fixed one.
-- Whether a reviewer can repeat the run from its build identity, configuration, and commands.
-- Whether discoveries lead to durable regression coverage.
-- Whether retained environments have an owner and a clear teardown plan.
-
-Timing measurements describe a particular machine, artifact, and workload. Record those conditions alongside the measurements rather than treating one run as a general performance guarantee.
+Keep reusable environment components and installers in the E2E framework. Keep experiment orchestration, report composition, and staging-lite-specific workloads in the CLI. A new workload should state its modeled condition, trigger, and observable evidence. A new environment profile should state which environmental property its configuration preserves.

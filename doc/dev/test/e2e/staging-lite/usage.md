@@ -157,7 +157,19 @@ A useful report includes:
 | Limits | Unexercised platforms, environment differences, and remaining CI checks |
 | Lifecycle | Destroyed, or retained with an owner and teardown command |
 
-The `/validate` skill ([#63630](https://github.com/DataDog/datadog-agent/pull/63630)) can drive this workflow for a coding agent. For example: `/validate this log-collection fix, including manual validation with staging-lite`. It uses <<<repo(".agents/skills/write-test/SKILL.md", "`/write-test`")>>> for automated coverage and records deployed observations separately. Turn a newly discovered regression into a focused automated test at the appropriate level.
+The `/validate` skill ([#63630](https://github.com/DataDog/datadog-agent/pull/63630)) can drive this workflow for a coding agent. For example: `/validate this log-collection fix, including manual validation with staging-lite`. It uses <<<repo(".agents/skills/write-test/SKILL.md", "`/write-test`")>>> for automated coverage and records deployed observations separately. Manual validation can be driven entirely by the coding agent; the developer specifies the scope and authorizes the resource use rather than executing every command. Turn a newly discovered regression into a focused automated test at the appropriate level.
+
+## How to assess its usefulness
+
+During the experimental phase, collecting developer feedback and data about staging-lite’s usefulness is a primary objective. Include the following observations in validation reports so we can assess the quality and cost of the feedback it enables:
+
+- Time from a local code change or an available candidate artifact to an observed result, separating build, provisioning, deployment, workload, and observation time.
+- Whether the same scenario distinguishes an affected build from a fixed one.
+- Whether a reviewer can repeat the run from its build identity, configuration, and commands.
+- Whether discoveries lead to durable regression coverage.
+- Whether retained environments have an owner and a clear teardown plan.
+
+Timing measurements describe a particular machine, artifact, and workload. Record those conditions alongside the measurements rather than treating one run as a general performance guarantee.
 
 ## Recovery and cleanup
 
