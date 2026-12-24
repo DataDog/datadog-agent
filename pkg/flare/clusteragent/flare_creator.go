@@ -71,7 +71,7 @@ func createIdentifiedDCAArchive(cfg pkgconfigmodel.Reader, flareArgs flaretypes.
 		logFile = cfg.GetString("log_file")
 	}
 
-	filePath, err := createDCAArchiveFunc(false, defaultpaths.GetDistPath(), logFile, nil, flareArgs, statusComp, diagnoseComp, ipcComp)
+	filePath, err := createDCAArchiveFunc(cfg, false, defaultpaths.GetDistPath(), logFile, nil, flareArgs, statusComp, diagnoseComp, ipcComp)
 	if err != nil {
 		return "", err
 	}

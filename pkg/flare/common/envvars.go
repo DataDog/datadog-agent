@@ -11,7 +11,7 @@ import (
 	"os"
 	"strings"
 
-	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
+	"github.com/DataDog/datadog-agent/pkg/config/model"
 )
 
 var allowedEnvvarNames = []string{
@@ -148,8 +148,8 @@ var allowedEnvvarNames = []string{
 
 // GetEnvVars collects allowed envvars that can affect the agent's
 // behaviour while not being handled by viper, in addition to the envvars handled by viper
-func GetEnvVars() ([]byte, error) {
-	envvars := getAllowedEnvvars()
+func GetEnvVars(cfg model.Reader) ([]byte, error) {
+	envvars := getAllowedEnvvars(cfg)
 
 	var b bytes.Buffer
 	if len(envvars) > 0 {
@@ -164,9 +164,9 @@ func GetEnvVars() ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-func getAllowedEnvvars() []string {
+func getAllowedEnvvars(cfg model.Reader) []string {
 	allowed := allowedEnvvarNames
-	allowed = append(allowed, pkgconfigsetup.Datadog().GetEnvVars()...)
+	allowed = append(allowed, cfg.GetEnvVars()...)
 	var found []string
 	for _, envvar := range os.Environ() {
 		parts := strings.SplitN(envvar, "=", 2)

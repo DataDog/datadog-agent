@@ -29,6 +29,7 @@ import (
 
 func TestCreateSecurityAgentArchive(t *testing.T) {
 	mockConfig := configmock.New(t)
+	syscfg := configmock.NewSystemProbe(t)
 	statusComponent := fxutil.Test[status.Mock](t, fx.Options(
 		statusimpl.MockModule(),
 	))
@@ -72,7 +73,7 @@ func TestCreateSecurityAgentArchive(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			mock := flarehelpers.NewFlareBuilderMock(t, test.local)
-			createSecurityAgentArchive(mock, logFilePath, statusComponent, ipcmock.New(t).GetClient())
+			createSecurityAgentArchive(mockConfig, syscfg, mock, logFilePath, statusComponent, ipcmock.New(t).GetClient())
 
 			for _, f := range test.expectedFiles {
 				mock.AssertFileExists(f)

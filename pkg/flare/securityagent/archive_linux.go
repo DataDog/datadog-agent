@@ -9,6 +9,7 @@ package securityagent
 
 import (
 	"context"
+	"github.com/DataDog/datadog-agent/pkg/config/model"
 	"path/filepath"
 
 	"github.com/DataDog/ebpf-manager/tracefs"
@@ -20,13 +21,13 @@ import (
 // only used in tests when running on linux
 var linuxKernelSymbols = getLinuxKernelSymbols
 
-func addSecurityAgentPlatformSpecificEntries(_ context.Context, fb flaretypes.FlareBuilder) {
-	linuxKernelSymbols(fb)                                 //nolint:errcheck
-	getLinuxPid1MountInfo(fb)                              //nolint:errcheck
-	fb.AddFileFromFunc("dmesg", priviledged.GetLinuxDmesg) //nolint:errcheck
-	getLinuxKprobeEvents(fb)                               //nolint:errcheck
-	getLinuxTracingAvailableEvents(fb)                     //nolint:errcheck
-	getLinuxTracingAvailableFilterFunctions(fb)            //nolint:errcheck
+func addSecurityAgentPlatformSpecificEntries(_ context.Context, syscfg model.Reader, fb flaretypes.FlareBuilder) {
+	linuxKernelSymbols(fb)                                                                           //nolint:errcheck
+	getLinuxPid1MountInfo(fb)                                                                        //nolint:errcheck
+	fb.AddFileFromFunc("dmesg", func() ([]byte, error) { return priviledged.GetLinuxDmesg(syscfg) }) //nolint:errcheck
+	getLinuxKprobeEvents(fb)                                                                         //nolint:errcheck
+	getLinuxTracingAvailableEvents(fb)                                                               //nolint:errcheck
+	getLinuxTracingAvailableFilterFunctions(fb)                                                      //nolint:errcheck
 }
 
 func getLinuxKernelSymbols(fb flaretypes.FlareBuilder) error {

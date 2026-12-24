@@ -74,6 +74,7 @@ linters:
           files:
             - "**/comp/**"
             - "**/pkg/cli/**"
+            - "**/pkg/flare/**"
             # Treat this list as a TODO for fixing issues with pkgconfigusage rule
             # DO NOT ADD NEW ENTRIES
             - "!**/comp/api/api/apiimpl/listener/common.go"

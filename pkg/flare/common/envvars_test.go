@@ -10,10 +10,12 @@ import (
 	"os"
 	"testing"
 
+	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/stretchr/testify/assert"
 )
 
 func TestEnvvarFiltering(t *testing.T) {
+	cfg := configmock.New(t)
 	testCases := []struct {
 		name string
 		in   map[string]string
@@ -110,7 +112,7 @@ func TestEnvvarFiltering(t *testing.T) {
 				t.Setenv(k, v)
 			}
 
-			result := getAllowedEnvvars()
+			result := getAllowedEnvvars(cfg)
 
 			assert.Equal(t, len(test.out), len(result))
 			for _, v := range test.out {

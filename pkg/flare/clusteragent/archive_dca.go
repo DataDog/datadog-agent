@@ -30,7 +30,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/custommetrics"
 	autoscalingrc "github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/remoteconfig"
 	pkgconfighelper "github.com/DataDog/datadog-agent/pkg/config/helper"
-	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
+	"github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/flare"
 	flarecommon "github.com/DataDog/datadog-agent/pkg/flare/common"
 	"github.com/DataDog/datadog-agent/pkg/status/render"
@@ -44,7 +44,7 @@ import (
 type ProfileData map[string][]byte
 
 // CreateDCAArchive packages up the files
-func CreateDCAArchive(local bool, distPath, logFilePath string, pdata ProfileData, flareArgs flaretypes.FlareArgs, statusComponent status.Component, diagnose diagnose.Component, ipc ipc.Component) (string, error) {
+func CreateDCAArchive(cfg model.Reader, local bool, distPath, logFilePath string, pdata ProfileData, flareArgs flaretypes.FlareArgs, statusComponent status.Component, diagnose diagnose.Component, ipc ipc.Component) (string, error) {
 	flareHostname, _ := hostname.Get(context.Background())
 	fb, err := flarehelpers.NewFlareBuilder(flareHostname, local, flareArgs)
 	if err != nil {
@@ -52,15 +52,15 @@ func CreateDCAArchive(local bool, distPath, logFilePath string, pdata ProfileDat
 	}
 
 	confSearchPaths := map[string]string{
-		"":     pkgconfigsetup.Datadog().GetString("confd_path"),
+		"":     cfg.GetString("confd_path"),
 		"dist": filepath.Join(distPath, "conf.d"),
 	}
 
-	createDCAArchive(fb, confSearchPaths, logFilePath, pdata, statusComponent, diagnose, ipc)
+	createDCAArchive(cfg, fb, confSearchPaths, logFilePath, pdata, statusComponent, diagnose, ipc)
 	return fb.Save()
 }
 
-func createDCAArchive(fb flaretypes.FlareBuilder, confSearchPaths map[string]string, logFilePath string, pdata ProfileData, statusComponent status.Component, diagnose diagnose.Component, ipc ipc.Component) {
+func createDCAArchive(cfg model.Reader, fb flaretypes.FlareBuilder, confSearchPaths map[string]string, logFilePath string, pdata ProfileData, statusComponent status.Component, diagnose diagnose.Component, ipc ipc.Component) {
 	ctx := context.Background()
 	// If the request against the API does not go through we don't collect the status log.
 	if fb.IsLocal() {
@@ -83,53 +83,54 @@ func createDCAArchive(fb flaretypes.FlareBuilder, confSearchPaths map[string]str
 	}
 
 	remote := &flare.RemoteFlareProvider{
-		IPC: ipc,
+		Config: cfg,
+		IPC:    ipc,
 	}
 
 	client := ipc.GetClient()
 
 	flarecommon.GetDefaultLogFiles(fb, logFilePath)
-	flarecommon.GetConfigFiles(fb, confSearchPaths)
-	getClusterAgentConfigCheck(fb, client) //nolint:errcheck
-	flarecommon.GetExpVar(ctx, fb, client) //nolint:errcheck
-	getMetadataMap(ctx, fb)                //nolint:errcheck
-	if err := getClusterChecksMetadata(fb, client); err != nil {
+	flarecommon.GetConfigFiles(cfg, fb, confSearchPaths)
+	getClusterAgentConfigCheck(cfg, fb, client) //nolint:errcheck
+	flarecommon.GetExpVar(ctx, cfg, fb, client) //nolint:errcheck
+	getMetadataMap(ctx, fb)                     //nolint:errcheck
+	if err := getClusterChecksMetadata(cfg, fb, client); err != nil {
 		log.Debugf("Could not collect cluster checks metadata for flare: %v", err)
 	}
-	getClusterAgentClusterChecks(fb, client) //nolint:errcheck
+	getClusterAgentClusterChecks(cfg, fb, client) //nolint:errcheck
 
-	fb.AddFileFromFunc("agent-daemonset.yaml", getAgentDaemonSet)                                                                       //nolint:errcheck
-	fb.AddFileFromFunc("cluster-agent-deployment.yaml", getClusterAgentDeployment)                                                      //nolint:errcheck
-	fb.AddFileFromFunc("helm-values.yaml", getHelmValues)                                                                               //nolint:errcheck
-	fb.AddFileFromFunc("datadog-agent-cr.yaml", getDatadogAgentManifest)                                                                //nolint:errcheck
-	fb.AddFileFromFunc("envvars.log", flarecommon.GetEnvVars)                                                                           //nolint:errcheck
-	fb.AddFileFromFunc("telemetry.log", QueryDCAMetrics)                                                                                //nolint:errcheck
-	fb.AddFileFromFunc("autoscaler-list.json", func() ([]byte, error) { return getDCAAutoscalerList(remote) })                          //nolint:errcheck
-	fb.AddFileFromFunc("local-autoscaling-check.json", func() ([]byte, error) { return getDCALocalAutoscalingWorkloadList(remote) })    //nolint:errcheck
-	fb.AddFileFromFunc("tagger-list.json", func() ([]byte, error) { return getDCATaggerList(remote) })                                  //nolint:errcheck
-	fb.AddFileFromFunc("workload-list.log", func() ([]byte, error) { return getDCAWorkloadList(remote) })                               //nolint:errcheck
-	fb.AddFileFromFunc("cluster-agent-metadata.json", func() ([]byte, error) { return getClusterAgentMetadataPayload(client) })         //nolint:errcheck
-	fb.AddFileFromFunc("runtime_config_dump.yaml", func() ([]byte, error) { return flarecommon.MarshalDatadogRuntimeConfigDumpYAML() }) //nolint:errcheck
+	fb.AddFileFromFunc("agent-daemonset.yaml", getAgentDaemonSet)                                                                          //nolint:errcheck
+	fb.AddFileFromFunc("cluster-agent-deployment.yaml", getClusterAgentDeployment)                                                         //nolint:errcheck
+	fb.AddFileFromFunc("helm-values.yaml", getHelmValues)                                                                                  //nolint:errcheck
+	fb.AddFileFromFunc("datadog-agent-cr.yaml", getDatadogAgentManifest)                                                                   //nolint:errcheck
+	fb.AddFileFromFunc("envvars.log", func() ([]byte, error) { return flarecommon.GetEnvVars(cfg) })                                       //nolint:errcheck
+	fb.AddFileFromFunc("telemetry.log", func() ([]byte, error) { return QueryDCAMetrics(cfg) })                                            //nolint:errcheck
+	fb.AddFileFromFunc("autoscaler-list.json", func() ([]byte, error) { return getDCAAutoscalerList(cfg, remote) })                        //nolint:errcheck
+	fb.AddFileFromFunc("local-autoscaling-check.json", func() ([]byte, error) { return getDCALocalAutoscalingWorkloadList(cfg, remote) })  //nolint:errcheck
+	fb.AddFileFromFunc("tagger-list.json", func() ([]byte, error) { return getDCATaggerList(cfg, remote) })                                //nolint:errcheck
+	fb.AddFileFromFunc("workload-list.log", func() ([]byte, error) { return getDCAWorkloadList(cfg, remote) })                             //nolint:errcheck
+	fb.AddFileFromFunc("cluster-agent-metadata.json", func() ([]byte, error) { return getClusterAgentMetadataPayload(cfg, client) })       //nolint:errcheck
+	fb.AddFileFromFunc("runtime_config_dump.yaml", func() ([]byte, error) { return flarecommon.MarshalDatadogRuntimeConfigDumpYAML(cfg) }) //nolint:errcheck
 	fb.AddFileFromFunc("go-routine-dump.log", func() ([]byte, error) {
-		return remote.GetGoRoutineDump(pkgconfigsetup.Datadog().GetInt("metrics_port"))
+		return remote.GetGoRoutineDump(cfg.GetInt("metrics_port"))
 	})
 	getPerformanceProfileDCA(fb, pdata)
-	getProfilingDataDCA(fb)
+	getProfilingDataDCA(cfg, fb)
 
-	if pkgconfigsetup.Datadog().GetBool("external_metrics_provider.enabled") {
+	if cfg.GetBool("external_metrics_provider.enabled") {
 		getHPAStatus(ctx, fb) //nolint:errcheck
 	}
 
 	// No-op unless autoscaling reads its configuration from its own endpoint.
-	if err := autoscalingrc.AddFlareFiles(fb, pkgconfigsetup.Datadog()); err != nil {
+	if err := autoscalingrc.AddFlareFiles(fb, cfg); err != nil {
 		// Debug is fine since the file does not always exist
 		log.Debugf("Could not add the autoscaling remote configuration cache to the flare: %v", err)
 	}
 }
 
 // QueryDCAMetrics gets the metrics payload exposed by the cluster agent
-func QueryDCAMetrics() ([]byte, error) {
-	r, err := http.Get(fmt.Sprintf("http://localhost:%d/metrics", pkgconfigsetup.Datadog().GetInt("metrics_port")))
+func QueryDCAMetrics(cfg model.Reader) ([]byte, error) {
+	r, err := http.Get(fmt.Sprintf("http://localhost:%d/metrics", cfg.GetInt("metrics_port")))
 	if err != nil {
 		return nil, err
 	}
@@ -164,10 +165,10 @@ func getMetadataMap(_ context.Context, fb flaretypes.FlareBuilder) error {
 }
 
 // getClusterChecksMetadata collects cluster checks metadata from cluster agent
-func getClusterChecksMetadata(fb flaretypes.FlareBuilder, client ipc.HTTPClient) error {
+func getClusterChecksMetadata(cfg model.Reader, fb flaretypes.FlareBuilder, client ipc.HTTPClient) error {
 	targetURL := url.URL{
 		Scheme: "https",
-		Host:   fmt.Sprintf("localhost:%v", pkgconfigsetup.Datadog().GetInt("cluster_agent.cmd_port")),
+		Host:   fmt.Sprintf("localhost:%v", cfg.GetInt("cluster_agent.cmd_port")),
 		Path:   "/metadata/cluster-checks",
 	}
 
@@ -184,11 +185,11 @@ func getClusterChecksMetadata(fb flaretypes.FlareBuilder, client ipc.HTTPClient)
 	return fb.AddFile("cluster-checks-metadata.json", r)
 }
 
-func getClusterAgentClusterChecks(fb flaretypes.FlareBuilder, client ipc.HTTPClient) error {
+func getClusterAgentClusterChecks(cfg model.Reader, fb flaretypes.FlareBuilder, client ipc.HTTPClient) error {
 	var b bytes.Buffer
 
 	writer := bufio.NewWriter(&b)
-	GetClusterChecks(writer, ClusterChecksOptions{Verbose: true}, client) //nolint:errcheck
+	GetClusterChecks(cfg, writer, ClusterChecksOptions{Verbose: true}, client) //nolint:errcheck
 	writer.Flush()
 
 	return fb.AddFile("clusterchecks.log", b.Bytes())
@@ -215,21 +216,21 @@ func getHPAStatus(_ context.Context, fb flaretypes.FlareBuilder) error {
 	return fb.AddFile("custommetricsprovider.log", []byte(str))
 }
 
-func getClusterAgentConfigCheck(fb flaretypes.FlareBuilder, client ipc.HTTPClient) error {
+func getClusterAgentConfigCheck(cfg model.Reader, fb flaretypes.FlareBuilder, client ipc.HTTPClient) error {
 	var b bytes.Buffer
 
 	writer := bufio.NewWriter(&b)
-	GetClusterAgentConfigCheck(writer, true, client) //nolint:errcheck
+	GetClusterAgentConfigCheck(cfg, writer, true, client) //nolint:errcheck
 	writer.Flush()
 
 	return fb.AddFile("config-check.log", b.Bytes())
 }
 
 // GetClusterAgentConfigCheck gets config check from the server for cluster agent
-func GetClusterAgentConfigCheck(w io.Writer, withDebug bool, client ipc.HTTPClient) error {
+func GetClusterAgentConfigCheck(cfg model.Reader, w io.Writer, withDebug bool, client ipc.HTTPClient) error {
 	targetURL := url.URL{
 		Scheme: "https",
-		Host:   fmt.Sprintf("localhost:%v", pkgconfigsetup.Datadog().GetInt("cluster_agent.cmd_port")),
+		Host:   fmt.Sprintf("localhost:%v", cfg.GetInt("cluster_agent.cmd_port")),
 		Path:   "config-check",
 	}
 
@@ -272,16 +273,16 @@ func getLocalClusterAgentDiagnose(fb flaretypes.FlareBuilder, diagnose diagnose.
 
 // dcaIPCHostPort returns `host:port` for the local cluster agent IPC
 // endpoint, with IPv6 hosts properly bracketed.
-func dcaIPCHostPort() (string, error) {
-	ipcAddress, err := pkgconfighelper.GetIPCAddress(pkgconfigsetup.Datadog())
+func dcaIPCHostPort(cfg model.Reader) (string, error) {
+	ipcAddress, err := pkgconfighelper.GetIPCAddress(cfg)
 	if err != nil {
 		return "", err
 	}
-	return net.JoinHostPort(ipcAddress, strconv.Itoa(pkgconfigsetup.Datadog().GetInt("cluster_agent.cmd_port"))), nil
+	return net.JoinHostPort(ipcAddress, strconv.Itoa(cfg.GetInt("cluster_agent.cmd_port"))), nil
 }
 
-func getDCAAutoscalerList(remote *flare.RemoteFlareProvider) ([]byte, error) {
-	addr, err := dcaIPCHostPort()
+func getDCAAutoscalerList(cfg model.Reader, remote *flare.RemoteFlareProvider) ([]byte, error) {
+	addr, err := dcaIPCHostPort(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -304,8 +305,8 @@ func getDCAAutoscalerList(remote *flare.RemoteFlareProvider) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-func getDCALocalAutoscalingWorkloadList(remote *flare.RemoteFlareProvider) ([]byte, error) {
-	addr, err := dcaIPCHostPort()
+func getDCALocalAutoscalingWorkloadList(cfg model.Reader, remote *flare.RemoteFlareProvider) ([]byte, error) {
+	addr, err := dcaIPCHostPort(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -326,8 +327,8 @@ func getDCALocalAutoscalingWorkloadList(remote *flare.RemoteFlareProvider) ([]by
 	return b.Bytes(), nil
 }
 
-func getDCATaggerList(remote *flare.RemoteFlareProvider) ([]byte, error) {
-	addr, err := dcaIPCHostPort()
+func getDCATaggerList(cfg model.Reader, remote *flare.RemoteFlareProvider) ([]byte, error) {
+	addr, err := dcaIPCHostPort(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -337,8 +338,8 @@ func getDCATaggerList(remote *flare.RemoteFlareProvider) ([]byte, error) {
 	return remote.GetTaggerList(taggerListURL)
 }
 
-func getDCAWorkloadList(remote *flare.RemoteFlareProvider) ([]byte, error) {
-	addr, err := dcaIPCHostPort()
+func getDCAWorkloadList(cfg model.Reader, remote *flare.RemoteFlareProvider) ([]byte, error) {
+	addr, err := dcaIPCHostPort(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -346,10 +347,10 @@ func getDCAWorkloadList(remote *flare.RemoteFlareProvider) ([]byte, error) {
 	return remote.GetWorkloadList(fmt.Sprintf("https://%s/workload-list?verbose=true", addr))
 }
 
-func getClusterAgentMetadataPayload(client ipc.HTTPClient) ([]byte, error) {
+func getClusterAgentMetadataPayload(cfg model.Reader, client ipc.HTTPClient) ([]byte, error) {
 	targetURL := url.URL{
 		Scheme: "https",
-		Host:   fmt.Sprintf("localhost:%v", pkgconfigsetup.Datadog().GetInt("cluster_agent.cmd_port")),
+		Host:   fmt.Sprintf("localhost:%v", cfg.GetInt("cluster_agent.cmd_port")),
 		Path:   "metadata/cluster-agent",
 	}
 
@@ -371,7 +372,7 @@ func getPerformanceProfileDCA(fb flaretypes.FlareBuilder, pdata ProfileData) {
 }
 
 // getProfilingDataDCA collects pprof data from the cluster agent when enable_profiling is set via RC.
-func getProfilingDataDCA(fb flaretypes.FlareBuilder) {
+func getProfilingDataDCA(cfg model.Reader, fb flaretypes.FlareBuilder) {
 	args := fb.GetFlareArgs()
 	if args.ProfileDuration <= 0 {
 		return
@@ -391,7 +392,7 @@ func getProfilingDataDCA(fb flaretypes.FlareBuilder) {
 	}
 
 	seconds := int(args.ProfileDuration.Seconds())
-	baseURL := fmt.Sprintf("http://127.0.0.1:%d/debug/pprof", pkgconfigsetup.Datadog().GetInt("metrics_port"))
+	baseURL := fmt.Sprintf("http://127.0.0.1:%d/debug/pprof", cfg.GetInt("metrics_port"))
 
 	for _, prof := range []struct{ name, path string }{
 		{name: "cluster-agent-1st-heap.pprof", path: "/heap"},
