@@ -10,7 +10,7 @@ package clusterchecks
 import (
 	"cmp"
 	"fmt"
-	"math/rand"
+	"math"
 	"sort"
 	"time"
 
@@ -84,21 +84,13 @@ func (d *dispatcher) processNodeStatus(nodeName, clientIP string, status types.N
 
 // getNodeToScheduleCheck returns the node where a new check should be scheduled, and whether any node is registered.
 //
-// Advanced dispatching relies on the check stats fetched from the cluster check
-// runners API to distribute the checks. The stats are only updated when the
-// checks are rebalanced, they are not updated every time a check is scheduled.
-// That's why it's not a good idea to pick the least busy node. Rebalance
-// happens every few minutes, so all the checks added during that time would get
-// scheduled to the same node. It's a better solution to pick a random node and
-// rely on rebalancing to distribute when needed.
-//
-// On the other hand, when advanced dispatching is not used, we can pick the
-// node with fewer checks. It's because the number of checks is kept up to date.
+// With advanced dispatching, it's the least utilized runner. Until a rebalance
+// has measured the checks of the runner group, it's the one with fewer checks.
 //
 // The store must be read-locked.
 func (d *dispatcher) getNodeToScheduleCheck(checkName string) (node string, anyNode bool) {
-	if d.advancedDispatching.Load() {
-		node = d.getRandomNode(checkName)
+	if _, measured := d.store.medianCost[d.checkGroup[checkName]]; measured && d.advancedDispatching.Load() {
+		node = d.getLeastUtilizedNode(checkName)
 	} else {
 		node = d.getNodeWithLessChecks(checkName)
 	}
@@ -139,16 +131,6 @@ func (d *dispatcher) groupNodes(group string) []string {
 	return nodes
 }
 
-// getRandomNode must be called with the store read-locked.
-func (d *dispatcher) getRandomNode(checkName string) string {
-	nodes := d.groupNodes(d.checkGroup[checkName])
-	if len(nodes) == 0 {
-		return ""
-	}
-
-	return nodes[rand.Intn(len(nodes))]
-}
-
 // getNodeWithLessChecks must be called with the store read-locked.
 func (d *dispatcher) getNodeWithLessChecks(checkName string) string {
 	var selectedNode string
@@ -161,6 +143,42 @@ func (d *dispatcher) getNodeWithLessChecks(checkName string) string {
 		if selectedNode == "" || len(store.digestToConfig) < minNumChecks {
 			selectedNode = name
 			minNumChecks = len(store.digestToConfig)
+		}
+	}
+
+	return selectedNode
+}
+
+// getLeastUtilizedNode must be called with the store read-locked.
+func (d *dispatcher) getLeastUtilizedNode(checkName string) string {
+	nodes := d.groupNodes(d.checkGroup[checkName])
+
+	// Runners that joined since the last rebalance haven't reported their
+	// workers yet: assume the average of the group.
+	totalWorkers, reporting := 0, 0
+	for _, name := range nodes {
+		if workers := d.store.nodes[name].workers; workers > 0 {
+			totalWorkers += workers
+			reporting++
+		}
+	}
+	defaultWorkers := constants.DefaultNumWorkers
+	if reporting > 0 {
+		defaultWorkers = int(math.Round(float64(totalWorkers) / float64(reporting)))
+	}
+
+	var selectedNode string
+	var minUtilization float64
+	minNumChecks := 0
+
+	for _, name := range nodes {
+		node := d.store.nodes[name]
+		utilization := node.workersUsed / float64(cmp.Or(node.workers, defaultWorkers))
+		numChecks := len(node.digestToConfig)
+
+		if selectedNode == "" || utilization < minUtilization ||
+			(utilization == minUtilization && numChecks < minNumChecks) {
+			selectedNode, minUtilization, minNumChecks = name, utilization, numChecks
 		}
 	}
 
