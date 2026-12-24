@@ -332,19 +332,23 @@ int BPF_PROG(sk_counters_tcp_close, struct sock *sk, long timeout) {
         // already reported by tcp_done or a poll; recording the failure again would report a duplicate
         return 0;
     }
+    if (ongoing == TCP_ONGOING_CONNECT_DONE) {
+        // tcp_done claimed the connection (see claim_tcp_ongoing_connect_for_done) and may still be recording its
+        // failure on another CPU: flushing now would lose it. tcp_close takes the socket lock after this, which waits
+        // for tcp_done, then destroys the closed socket, and the tcp_v4_destroy_sock backstop reports the connection.
+        return 0;
+    }
     // the connection is keyed by the pid that connected or accepted it, not the pid closing it, and its
     // final counters are written before the flush; t becomes that key
     sk_counters_recover_noinline(sk, &t);
     bool tracked = sk_counters_close_noinline(sk, &t);
-    // tcp_done already reported the failure of a connection it claimed (see claim_tcp_ongoing_connect_for_done)
-    if (ongoing != TCP_ONGOING_CONNECT_DONE) {
-        sk_counters_handle_failure(sk, &t);
+    sk_counters_handle_failure(sk, &t);
+    // marked before the flush, so a poll racing it doesn't recreate the entry the flush deletes
+    if (tracked) {
+        sk_counters_untrack(sk);
     }
     if (sk_counters_cleanup_conn(ctx, &t, sk) == 0) {
         increment_telemetry_count(tcp_close_connection_flush);
-    }
-    if (tracked) {
-        sk_counters_untrack(sk);
     }
     return 0;
 }
@@ -363,11 +367,12 @@ int BPF_PROG(sk_counters_tcp_disconnect, struct sock *sk, int flags) {
     if (ongoing == TCP_ONGOING_CONNECT_REMOVED) {
         sk_counters_handle_failure(sk, &t);
     }
-    if (sk_counters_cleanup_conn(ctx, &t, sk) == 0) {
-        increment_telemetry_count(tcp_close_connection_flush);
-    }
+    // marked before the flush, so a poll racing it doesn't recreate the entry the flush deletes
     if (tracked) {
         sk_counters_untrack(sk);
+    }
+    if (sk_counters_cleanup_conn(ctx, &t, sk) == 0) {
+        increment_telemetry_count(tcp_close_connection_flush);
     }
     return 0;
 }
@@ -471,11 +476,7 @@ int BPF_PROG(tcp_done, struct sock *sk) {
 
     clean_skb_tuple_protocol_classification(&t);
     if (cleanup_conn(ctx, &t, sk) == 0) {
-        // not flushed here, so tcp_close must still flush it
         increment_telemetry_count(tcp_done_connection_flush);
-    }
-    if (untrack) {
-        sk_counters_untrack(sk);
     }
 
     return 0;
@@ -865,7 +866,7 @@ int sk_counters_sync_iter(struct bpf_iter__bpf_sk_storage_map *ctx) {
     if (!tp) {
         return 0;
     }
-    sk_counters_sync(sk, tp, sto);
+    sk_counters_sync(sk, tp, sto, false);
     if (sto->failed) {
         // flush a failed connection whose socket the application hasn't closed yet, as tcp_done does
         // with the syscall probes

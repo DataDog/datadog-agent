@@ -216,12 +216,15 @@ static __always_inline void sk_counters_freeze_sent(struct sock *sk, struct tcp_
 // entries of its connection. The tuple is copied out of sto first, since sto may be an iterator buffer.
 // Keep it inlined and called once per program: as a subprogram, its frame plus tcp_close's exceeds the
 // 512-byte combined stack limit on 6.8 (7.0 accepts it).
-static __always_inline void sk_counters_sync(struct sock *sk, struct tcp_sock *tp, tcp_sk_counters_t *sto) {
+// sk_counters_sync writes a tracked socket's counters into its conn_stats entry. A close path passes force: a poll
+// can race it (the iterator doesn't take the socket lock) and store last_* before it writes conn_stats, so a close that
+// trusted last_* could flush the previous poll's bytes.
+static __always_inline void sk_counters_sync(struct sock *sk, struct tcp_sock *tp, tcp_sk_counters_t *sto, const bool force) {
     __u32 segs_in = tp->segs_in, segs_out = tp->segs_out, write_seq = tp->write_seq, copied_seq = tp->copied_seq;
     // Nothing moved since the last sync: only the classification may have, as the socket filter records
     // the protocol and TLS tags after the segments that carry them, so it's still merged below.
-    bool moved = segs_in != sto->last_segs_in || segs_out != sto->last_segs_out || write_seq != sto->last_write_seq ||
-                 copied_seq != sto->last_copied_seq;
+    bool moved = force || segs_in != sto->last_segs_in || segs_out != sto->last_segs_out ||
+                 write_seq != sto->last_write_seq || copied_seq != sto->last_copied_seq;
 
     conn_tuple_t t = sto->tup;
     __u64 sent = 0, recv = 0;
