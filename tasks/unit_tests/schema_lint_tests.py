@@ -775,9 +775,12 @@ class TestLegacyChecks(unittest.TestCase):
 
     def test_legacy_env_parser(self):
         schema = _schema(
-            a=_setting(type="array", env_parser="traces_span"), b=_setting(type="array", env_parser="comma_separated")
+            a=_setting(type="array", env_parser="traces_span"),
+            b=_setting(type="array", env_parser="comma_separated"),
+            c=_setting(type="array", env_parser="space_separated"),
+            d=_setting(type="array", env_parser="json"),
         )
-        self.assertEqual(_paths(lint.check_legacy_env_parser(schema)), ["a"])
+        self.assertEqual(_paths(lint.check_legacy_env_parser(schema)), ["a", "b"])
 
 
 class TestCheckSensitiveNames(unittest.TestCase):

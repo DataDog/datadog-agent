@@ -712,7 +712,7 @@ CLOSURE_TAGS = {
     "github.com/DataDog/datadog-agent/comp/metadata/hostgpu/impl": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "requirefips", "serverless", "test", "zlib"],
     "github.com/DataDog/datadog-agent/comp/metadata/hostsysteminfo/fx": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "kubeapiserver", "requirefips", "serverless", "test", "zlib"],
     "github.com/DataDog/datadog-agent/comp/metadata/hostsysteminfo/impl": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "kubeapiserver", "requirefips", "serverless", "test", "zlib"],
-    "github.com/DataDog/datadog-agent/comp/metadata/internal/agentmetadata": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "requirefips", "serverless", "test"],
+    "github.com/DataDog/datadog-agent/comp/metadata/internal/agentmetadata": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "kubeapiserver", "requirefips", "serverless", "test", "zlib"],
     "github.com/DataDog/datadog-agent/comp/metadata/internal/util": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "kubeapiserver", "requirefips", "serverless", "test", "zlib"],
     "github.com/DataDog/datadog-agent/comp/metadata/inventoryagent/fx": ["clusterchecks", "docker", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "requirefips", "serverless", "test", "zlib"],
     "github.com/DataDog/datadog-agent/comp/metadata/inventoryagent/impl": ["clusterchecks", "docker", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "requirefips", "serverless", "test", "zlib"],

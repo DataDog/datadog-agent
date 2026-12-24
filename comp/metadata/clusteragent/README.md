@@ -12,6 +12,9 @@ The agent configurations are scrubbed from any sensitive information (same logic
 
 Sending Cluster-Agent configuration and the `feature_*` fields can be disabled using `inventories_configuration_enabled`.
 
+The settings listed in `inventories_configuration_excluded_settings` are removed from every
+`*_configuration` field.
+
 # Format
 The payload is a JSON dictionary with the following fields:
 

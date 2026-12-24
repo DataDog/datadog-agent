@@ -18,6 +18,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	hostnameinterface "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
+	"github.com/DataDog/datadog-agent/comp/metadata/internal/util"
 	"github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 	"github.com/DataDog/datadog-agent/pkg/util/installinfo"
@@ -152,13 +153,16 @@ func (ia *Data) getConfigs(data agentMetadata) {
 
 		for source, conf := range layers {
 			if layer, ok := layersName[source]; ok {
+				util.RemoveExcludedSettings(ia.conf, conf)
 				if yaml, err := ia.marshalAndScrub(flareScrubber, conf); err == nil {
 					data[layer] = yaml
 				}
 			}
 		}
 		if ia.conf.GetBool("inventories_full_configuration_enabled") {
-			if yaml, err := ia.marshalAndScrub(flareScrubber, ia.conf.AllSettingsWithoutSecrets()); err == nil {
+			settings := ia.conf.AllSettingsWithoutSecrets()
+			util.RemoveExcludedSettings(ia.conf, settings)
+			if yaml, err := ia.marshalAndScrub(flareScrubber, settings); err == nil {
 				data["full_configuration"] = yaml
 			}
 		}

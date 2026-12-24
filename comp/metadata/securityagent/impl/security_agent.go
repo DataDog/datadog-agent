@@ -143,6 +143,7 @@ func (sa *secagent) getConfigLayers() map[string]interface{} {
 	}
 	for source, conf := range configBySources {
 		if layer, ok := layersName[model.Source(source)]; ok {
+			util.RemoveExcludedSettings(sa.conf, conf)
 			if yamlStr, err := yaml.Marshal(conf); err == nil {
 				metadata[layer] = string(yamlStr)
 			} else {
@@ -153,10 +154,12 @@ func (sa *secagent) getConfigLayers() map[string]interface{} {
 		}
 	}
 
-	if str, err := fetchSecurityAgentConfig(sa.conf, sa.client); err == nil {
-		metadata["full_configuration"] = str
-	} else {
+	if str, err := fetchSecurityAgentConfig(sa.conf, sa.client); err != nil {
 		sa.log.Debugf("error fetching security-agent config: %s", err)
+	} else if str, err = util.RemoveExcludedSettingsFromYAML(sa.conf, str); err != nil {
+		sa.log.Debugf("error removing excluded settings from security-agent config: %s", err)
+	} else {
+		metadata["full_configuration"] = str
 	}
 
 	return metadata
