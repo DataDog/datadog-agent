@@ -224,6 +224,43 @@ func (client *Client) authenticateSession() error {
 	return nil
 }
 
+// Logout ends the Director web session that loginSession opened for Analytics calls.
+// Without it the session stays alive until it times out, and a Director with a
+// one-session-per-user policy rejects the next run's login (NTWK-2238).
+// Versa KB0013483: POST /versa/logout with the session cookies and the CSRF token.
+// It does nothing when no session was opened, for example when no Analytics metrics
+// are collected.
+func (client *Client) Logout() error {
+	client.authenticationMutex.Lock()
+	defer client.authenticationMutex.Unlock()
+
+	if client.sessionToken == "" {
+		return nil
+	}
+
+	req, err := client.newRequest("POST", "/versa/logout", nil, true)
+	if err != nil {
+		return err
+	}
+	req.Header.Add("X-CSRF-TOKEN", client.sessionToken)
+
+	// The session is unusable after a logout attempt, whatever the result.
+	client.sessionToken = ""
+
+	resp, err := client.executeRequest(req, client.httpClient)
+	if err != nil {
+		return fmt.Errorf("logout request failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("logout failed, status code: %v", resp.StatusCode)
+	}
+	log.Trace("logout successful")
+
+	return nil
+}
+
 // clearAuth clears both director and session auth state
 func (client *Client) clearAuth() {
 	client.authenticationMutex.Lock()
