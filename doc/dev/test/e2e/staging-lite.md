@@ -244,19 +244,13 @@ Two lessons from writing them, worth keeping for the next scenario:
 
 ### State
 
-`up` writes the environment's state to `~/.cache/staging-lite/<name>.json` (mode `0600`, it holds the cluster's
-kubeconfig), next to its dddev marker. Set `STAGING_LITE_STATE_DIR` to keep them elsewhere: the Go command and the
-tasks both read it.
+`up` encrypts the environment snapshot, including the kubeconfig, in `~/.cache/staging-lite/<name>.json`. It uses Pulumi’s passphrase crypter with a fresh salt and writes atomically with mode `0600` in a directory created with mode `0700`. Set `STAGING_LITE_STATE_DIR` to keep snapshots elsewhere.
+
+The passphrase follows the E2E/Pulumi settings: `PULUMI_CONFIG_PASSPHRASE`, then `PULUMI_CONFIG_PASSPHRASE_FILE`, then the E2E runner profile configured by `dda inv e2e.setup`. An empty passphrase is refused. Existing plaintext snapshots are encrypted before use; failed migration leaves the original snapshot intact. Incorrect passphrases, corrupt state, and unsupported versions stop the command.
 
 ### Kubernetes access
 
-The state file `~/.cache/staging-lite/<name>.json` holds the cluster's kubeconfig under
-`kubernetesCluster.kubeConfig`:
-
-```bash
-jq -r .kubernetesCluster.kubeConfig ~/.cache/staging-lite/my-sbx.json > /tmp/my-sbx.kubeconfig
-KUBECONFIG=/tmp/my-sbx.kubeconfig kubectl -n datadog get pods
-```
+Commands decrypt the snapshot only in memory and pass its descriptor directly to the framework’s in-memory loader. No plaintext temporary descriptor or kubeconfig is created automatically. The encrypted snapshot cannot be inspected with `jq` to obtain a kubeconfig. If direct Kubernetes access is needed, retrieve the kubeconfig explicitly from the existing Pulumi stack through the configured E2E workspace and keep any exported credentials private. Do not include decrypted kubeconfigs or secret values in validation reports.
 
 ## Limits
 
