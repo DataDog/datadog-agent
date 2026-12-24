@@ -6,9 +6,12 @@
 package types
 
 import (
+	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestBuildURL(t *testing.T) {
@@ -16,6 +19,7 @@ func TestBuildURL(t *testing.T) {
 		name        string
 		annotations map[string]string
 		want        string
+		wantErr     bool
 	}{
 		{
 			name: "nominal case",
@@ -49,11 +53,143 @@ func TestBuildURL(t *testing.T) {
 			},
 			want: "http://%%host%%:1337/metrix",
 		},
+		{
+			name: "custom scheme, port and path with query",
+			annotations: map[string]string{
+				"prometheus.io/scheme": "https",
+				"prometheus.io/port":   "65535",
+				"prometheus.io/path":   "/federate?match[]=up&format=text",
+			},
+			want: "https://%%host%%:65535/federate?match[]=up&format=text",
+		},
+		{
+			name: "upper case scheme is kept",
+			annotations: map[string]string{
+				"prometheus.io/scheme": "HTTPS",
+				"prometheus.io/port":   "8443",
+			},
+			want: "HTTPS://%%host%%:8443/metrics",
+		},
+		{
+			name: "empty path",
+			annotations: map[string]string{
+				"prometheus.io/port": "9102",
+				"prometheus.io/path": "",
+			},
+			want: "http://%%host%%:9102",
+		},
+		{
+			name: "port template variables",
+			annotations: map[string]string{
+				"prometheus.io/port": "%%port_metrics%%",
+			},
+			want: "http://%%host%%:%%port_metrics%%/metrics",
+		},
+		{
+			name: "default port template variable",
+			annotations: map[string]string{
+				"prometheus.io/port": "%%port%%",
+			},
+			want: "http://%%host%%:%%port%%/metrics",
+		},
+		{
+			name:        "path without leading slash",
+			annotations: map[string]string{"prometheus.io/path": "metrics"},
+			wantErr:     true,
+		},
+		{
+			name:        "path starting with a query",
+			annotations: map[string]string{"prometheus.io/path": "?format=text"},
+			wantErr:     true,
+		},
+		{
+			name:        "path starting with a fragment",
+			annotations: map[string]string{"prometheus.io/path": "#metrics"},
+			wantErr:     true,
+		},
+		{
+			name:        "path continuing the port",
+			annotations: map[string]string{"prometheus.io/path": "0/metrics"},
+			wantErr:     true,
+		},
+		{
+			name:        "port followed by a path",
+			annotations: map[string]string{"prometheus.io/port": "8080/metrics"},
+			wantErr:     true,
+		},
+		{
+			name:        "port that is not a number",
+			annotations: map[string]string{"prometheus.io/port": "http"},
+			wantErr:     true,
+		},
+		{
+			name:        "empty port",
+			annotations: map[string]string{"prometheus.io/port": ""},
+			wantErr:     true,
+		},
+		{
+			name:        "signed port",
+			annotations: map[string]string{"prometheus.io/port": "+8080"},
+			wantErr:     true,
+		},
+		{
+			name:        "port out of range",
+			annotations: map[string]string{"prometheus.io/port": "65536"},
+			wantErr:     true,
+		},
+		{
+			name:        "template variable other than port",
+			annotations: map[string]string{"prometheus.io/port": "%%env_METRICS_PORT%%"},
+			wantErr:     true,
+		},
+		{
+			name:        "port template variable followed by a path",
+			annotations: map[string]string{"prometheus.io/port": "%%port_metrics%%/metrics"},
+			wantErr:     true,
+		},
+		{
+			name:        "unsupported scheme",
+			annotations: map[string]string{"prometheus.io/scheme": "ftp"},
+			wantErr:     true,
+		},
+		{
+			name:        "scheme with a separator",
+			annotations: map[string]string{"prometheus.io/scheme": "http:"},
+			wantErr:     true,
+		},
+		{
+			name:        "scheme with a slash",
+			annotations: map[string]string{"prometheus.io/scheme": "https/"},
+			wantErr:     true,
+		},
+		{
+			name:        "scheme with a non-ASCII letter",
+			annotations: map[string]string{"prometheus.io/scheme": "http\u017f"},
+			wantErr:     true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := BuildURL(tt.annotations); got != tt.want {
-				t.Errorf("buildURL() = %v, want %v", got, tt.want)
+			got, err := BuildURL(tt.annotations)
+			if tt.wantErr {
+				assert.Error(t, err)
+				assert.Empty(t, got)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+
+			ports := strings.NewReplacer("%%port%%", "8080", "%%port_metrics%%", "9090")
+			wantPort := "8080"
+			if p, ok := tt.annotations["prometheus.io/port"]; ok {
+				wantPort = ports.Replace(p)
+			}
+			for _, host := range []string{"10.0.0.1", "[fd00::1]"} {
+				resolved := ports.Replace(strings.ReplaceAll(got, "%%host%%", host))
+				u, err := url.Parse(resolved)
+				require.NoError(t, err, resolved)
+				assert.Equal(t, host+":"+wantPort, u.Host, resolved)
+				assert.Nil(t, u.User, resolved)
 			}
 		})
 	}

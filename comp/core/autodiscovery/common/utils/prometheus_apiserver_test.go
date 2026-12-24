@@ -143,6 +143,134 @@ func TestConfigsForService(t *testing.T) {
 			},
 		},
 		{
+			name:    "unsupported scheme in annotation v1",
+			check:   types.DefaultPrometheusCheck,
+			version: 1,
+			svc: &corev1.Service{
+				ObjectMeta: metav1.ObjectMeta{
+					UID:  k8stypes.UID("foo-uid"),
+					Name: "svc-foo",
+					Annotations: map[string]string{
+						"prometheus.io/scrape": "true",
+						"prometheus.io/scheme": "ftp",
+					},
+					Namespace: "ns",
+				},
+			},
+			want: nil,
+		},
+		{
+			name:    "port in annotation followed by a path v2",
+			check:   types.DefaultPrometheusCheck,
+			version: 2,
+			svc: &corev1.Service{
+				ObjectMeta: metav1.ObjectMeta{
+					UID:  k8stypes.UID("foo-uid"),
+					Name: "svc-foo",
+					Annotations: map[string]string{
+						"prometheus.io/scrape": "true",
+						"prometheus.io/port":   "1234/mewtrix",
+					},
+					Namespace: "ns",
+				},
+			},
+			want: nil,
+		},
+		{
+			name: "custom openmetrics_endpoint ignores path annotation",
+			check: &types.PrometheusCheck{
+				Instances: []*types.OpenmetricsInstance{
+					{
+						OpenMetricsEndpoint: "foo/bar",
+						Metrics:             []interface{}{".*"},
+						Namespace:           "",
+					},
+				},
+			},
+			version: 2,
+			svc: &corev1.Service{
+				ObjectMeta: metav1.ObjectMeta{
+					UID:  k8stypes.UID("foo-uid"),
+					Name: "svc-foo",
+					Annotations: map[string]string{
+						"prometheus.io/scrape": "true",
+						"prometheus.io/path":   "mewtrix",
+					},
+					Namespace: "ns",
+				},
+			},
+			want: []integration.Config{
+				{
+					Name:          "openmetrics",
+					InitConfig:    integration.Data("{}"),
+					Instances:     []integration.Data{integration.Data(`{"namespace":"","metrics":[".*"],"openmetrics_endpoint":"foo/bar"}`)},
+					ClusterCheck:  true,
+					Provider:      names.PrometheusServices,
+					Source:        "prometheus_services:kube_service://ns/svc-foo",
+					ADIdentifiers: []string{"kube_service://ns/svc-foo"},
+				},
+			},
+		},
+		{
+			name: "explicit openmetrics_endpoint kept when path in annotation is invalid",
+			check: &types.PrometheusCheck{
+				Instances: []*types.OpenmetricsInstance{
+					{OpenMetricsEndpoint: "foo/bar"},
+					{},
+				},
+			},
+			version: 2,
+			svc: &corev1.Service{
+				ObjectMeta: metav1.ObjectMeta{
+					UID:  k8stypes.UID("foo-uid"),
+					Name: "svc-foo",
+					Annotations: map[string]string{
+						"prometheus.io/scrape": "true",
+						"prometheus.io/path":   "mewtrix",
+					},
+					Namespace: "ns",
+				},
+			},
+			want: []integration.Config{
+				{
+					Name:          "openmetrics",
+					InitConfig:    integration.Data("{}"),
+					Instances:     []integration.Data{integration.Data(`{"namespace":"","metrics":[".*"],"openmetrics_endpoint":"foo/bar"}`)},
+					ClusterCheck:  true,
+					Provider:      names.PrometheusServices,
+					Source:        "prometheus_services:kube_service://ns/svc-foo",
+					ADIdentifiers: []string{"kube_service://ns/svc-foo"},
+				},
+			},
+		},
+		{
+			name:    "port template variable in annotation",
+			check:   types.DefaultPrometheusCheck,
+			version: 2,
+			svc: &corev1.Service{
+				ObjectMeta: metav1.ObjectMeta{
+					UID:  k8stypes.UID("foo-uid"),
+					Name: "svc-foo",
+					Annotations: map[string]string{
+						"prometheus.io/scrape": "true",
+						"prometheus.io/port":   "%%port_metrics%%",
+					},
+					Namespace: "ns",
+				},
+			},
+			want: []integration.Config{
+				{
+					Name:          "openmetrics",
+					InitConfig:    integration.Data("{}"),
+					Instances:     []integration.Data{integration.Data(`{"namespace":"","metrics":[".*"],"openmetrics_endpoint":"http://%%host%%:%%port_metrics%%/metrics"}`)},
+					ClusterCheck:  true,
+					Provider:      names.PrometheusServices,
+					Source:        "prometheus_services:kube_service://ns/svc-foo",
+					ADIdentifiers: []string{"kube_service://ns/svc-foo"},
+				},
+			},
+		},
+		{
 			name:    "excluded",
 			check:   types.DefaultPrometheusCheck,
 			version: 2,

@@ -576,6 +576,101 @@ func TestConfigsForPod(t *testing.T) {
 			expectError: true, // Invalid port in annotation
 		},
 		{
+			name:    "path in annotation without leading slash",
+			check:   types.DefaultPrometheusCheck,
+			version: 2,
+			pod: &workloadmeta.KubernetesPod{
+				EntityID: workloadmeta.EntityID{
+					Kind: workloadmeta.KindKubernetesPod,
+					ID:   "pod-id",
+				},
+				EntityMeta: workloadmeta.EntityMeta{
+					Name: "pod-name",
+					Annotations: map[string]string{
+						"prometheus.io/scrape": "true",
+						"prometheus.io/port":   "8080",
+						"prometheus.io/path":   "metrics",
+					},
+				},
+				Containers: []workloadmeta.OrchestratorContainer{
+					{
+						ID:   "cont-id-1",
+						Name: "cont-name-1",
+					},
+				},
+			},
+			containers: []*workloadmeta.Container{
+				{
+					EntityID: workloadmeta.EntityID{
+						Kind: workloadmeta.KindContainer,
+						ID:   "cont-id-1",
+					},
+					EntityMeta: workloadmeta.EntityMeta{
+						Name: "cont-name-1",
+					},
+					Runtime: workloadmeta.ContainerRuntimeContainerd,
+					Ports: []workloadmeta.ContainerPort{
+						{
+							Port: 8080,
+						},
+					},
+				},
+			},
+			expectError: true,
+		},
+		{
+			name: "explicit prometheus_url kept when path in annotation is invalid",
+			check: &types.PrometheusCheck{
+				Instances: []*types.OpenmetricsInstance{
+					{PrometheusURL: "http://%%host%%:9090/metrics"},
+					{},
+				},
+			},
+			version: 1,
+			pod: &workloadmeta.KubernetesPod{
+				EntityID: workloadmeta.EntityID{
+					Kind: workloadmeta.KindKubernetesPod,
+					ID:   "pod-id",
+				},
+				EntityMeta: workloadmeta.EntityMeta{
+					Name: "pod-name",
+					Annotations: map[string]string{
+						"prometheus.io/scrape": "true",
+						"prometheus.io/path":   "metrics",
+					},
+				},
+				Containers: []workloadmeta.OrchestratorContainer{
+					{
+						ID:   "cont-id-1",
+						Name: "cont-name-1",
+					},
+				},
+			},
+			containers: []*workloadmeta.Container{
+				{
+					EntityID: workloadmeta.EntityID{
+						Kind: workloadmeta.KindContainer,
+						ID:   "cont-id-1",
+					},
+					EntityMeta: workloadmeta.EntityMeta{
+						Name: "cont-name-1",
+					},
+					Runtime: workloadmeta.ContainerRuntimeContainerd,
+				},
+			},
+			want: []integration.Config{
+				{
+					Name:          "openmetrics",
+					InitConfig:    integration.Data("{}"),
+					Instances:     []integration.Data{integration.Data(`{"prometheus_url":"http://%%host%%:9090/metrics","namespace":"","metrics":["*"]}`)},
+					Provider:      names.PrometheusPods,
+					Source:        "prometheus_pods:containerd://cont-id-1",
+					ADIdentifiers: []string{"containerd://cont-id-1"},
+				},
+			},
+			expectError: true,
+		},
+		{
 			name: "container name mismatch",
 			check: &types.PrometheusCheck{
 				AD: &types.ADConfig{
@@ -727,6 +822,7 @@ func TestConfigsForPod(t *testing.T) {
 			configs, err := ConfigsForPod(test.check, test.pod, wmeta)
 			if test.expectError {
 				assert.Error(t, err)
+				assert.ElementsMatch(t, test.want, configs)
 				return
 			}
 

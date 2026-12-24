@@ -1,0 +1,17 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    Prometheus Scrape autodiscovery no longer schedules an OpenMetrics check instance for a pod whose
+    ``prometheus.io/scheme`` annotation is not ``http`` or ``https``, whose ``prometheus.io/port``
+    annotation is not a port number, or whose ``prometheus.io/path`` annotation is not empty and does
+    not start with ``/``. These values used to be copied into the check URL as-is, which could point
+    the check at a host other than the pod. The rejected annotation is reported in the ``agent status``
+    output. When only the scheme or path annotation is rejected, instances whose configuration sets
+    ``prometheus_url`` or ``openmetrics_endpoint`` are still scheduled.
