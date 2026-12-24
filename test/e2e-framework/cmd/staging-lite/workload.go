@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -46,9 +47,12 @@ var workloadsFS embed.FS
 // workload describes an entry of the catalog.
 type workload struct {
 	Name string `json:"-"`
-	// Category is one of traces, dogstatsd, logs, integrations.
+	// Category is one of traces, dogstatsd, logs, integrations, nodes.
 	Category string `json:"category"`
-	Summary  string `json:"summary"`
+	// Profile, when set, is the environment profile the workload needs (up --profile), e.g. for a node
+	// whose pods can't exhaust the VM's memory.
+	Profile string `json:"profile,omitempty"`
+	Summary string `json:"summary"`
 	// Staging says what of staging the workload stands for.
 	Staging string `json:"staging"`
 	// Source is where the workload, or its configuration, comes from.
@@ -67,7 +71,16 @@ type evidence struct {
 	TraceService string `json:"traceService,omitempty"`
 	// LogService must have logs in fakeintake.
 	LogService string `json:"logService,omitempty"`
+	// OOMKills asks Kubernetes, rather than fakeintake, whom the kernel's OOM killer picked during the
+	// check: a container of the workload must have been OOM-killed, which tells the node ran out of memory,
+	// and none of the Agent's, which fails the check at once. The Agent can't report the kill of its own
+	// processes, while the kubelet records each one as the container's last termination.
+	OOMKills bool `json:"oomKills,omitempty"`
 }
+
+// oomKillSettle is how long the check keeps watching after the first OOM kill of the workload: kills come
+// in waves, as the killed containers restart and fill up again, and the Agent's can come in a later one.
+const oomKillSettle = 2 * time.Minute
 
 func (w workload) namespace() string { return "environment-" + w.Name }
 
@@ -91,10 +104,15 @@ func loadCatalog() (map[string]workload, error) {
 			return nil, fmt.Errorf("workload %s: %w", e.Name(), err)
 		}
 		w.Name = e.Name()
+		if w.Profile != "" {
+			if _, ok := profiles[w.Profile]; !ok {
+				return nil, fmt.Errorf("workload %s: unknown profile %q", w.Name, w.Profile)
+			}
+		}
 		if len(w.Evidence.MetricTags) == 0 {
 			w.Evidence.MetricTags = []string{"kube_namespace:" + w.namespace()}
 		}
-		if w.Evidence.TraceService == "" && w.Evidence.LogService == "" && len(w.Evidence.Metrics) == 0 {
+		if w.Evidence.TraceService == "" && w.Evidence.LogService == "" && len(w.Evidence.Metrics) == 0 && !w.Evidence.OOMKills {
 			return nil, fmt.Errorf("workload %s: no evidence: `workload check` couldn't tell whether it's observed", w.Name)
 		}
 		catalog[w.Name] = w
@@ -164,13 +182,21 @@ func cmdWorkload(args []string) error {
 	if err != nil {
 		return err
 	}
+	if len(fs.Args()) == 1 && fs.Arg(0) == "all" {
+		// `all` means those the environment can run: a workload that needs a profile only when it has it.
+		profile, err := savedProfile(c)
+		if err != nil {
+			return err
+		}
+		selected = forProfile(selected, profile)
+	}
 	c.resolve()
 	env, err := loadEnv(c)
 	if err != nil {
 		return err
 	}
 	ctx := context.Background()
-	if sub == "check" && !*noFlush {
+	if sub == "check" && !*noFlush && needFakeintake(selected) {
 		// Filtering metrics makes fakeintake return every series it holds: after a while, more than its client's
 		// timeout allows. The workloads send continuously, so their evidence comes back after a flush.
 		if err := env.FakeIntake.Client().FlushServerAndResetAggregators(); err != nil {
@@ -184,9 +210,9 @@ func cmdWorkload(args []string) error {
 		var res map[string]any
 		switch sub {
 		case "up":
-			res, err = workloadUp(ctx, env, w)
+			res, err = workloadUp(ctx, env, c, w)
 		case "check":
-			res, err = workloadCheck(env, w, *timeout)
+			res, err = workloadCheck(ctx, env, w, *timeout)
 		case "down":
 			res, err = workloadDown(ctx, env, w)
 		default:
@@ -212,8 +238,15 @@ func cmdWorkload(args []string) error {
 }
 
 // workloadUp builds the workload's image, if it has one, and applies its manifests in its namespace.
-func workloadUp(ctx context.Context, env *sandboxEnv, w workload) (map[string]any, error) {
+func workloadUp(ctx context.Context, env *sandboxEnv, c commonFlags, w workload) (map[string]any, error) {
 	res := map[string]any{"namespace": w.namespace()}
+	profile, err := savedProfile(c)
+	if err != nil {
+		return res, err
+	}
+	if w.Profile != "" && profile != w.Profile {
+		return res, fmt.Errorf("%s needs an environment with the %s profile: run `staging-lite up --name %s --profile %s` first", w.Name, w.Profile, c.name, w.Profile)
+	}
 	image, err := buildWorkloadImage(env, w)
 	if err != nil {
 		return res, err
@@ -370,11 +403,73 @@ func workloadDown(ctx context.Context, env *sandboxEnv, w workload) (map[string]
 }
 
 // workloadCheck waits for the workload's evidence in fakeintake.
-func workloadCheck(env *sandboxEnv, w workload, timeout time.Duration) (map[string]any, error) {
+func workloadCheck(ctx context.Context, env *sandboxEnv, w workload, timeout time.Duration) (map[string]any, error) {
 	client := env.FakeIntake.Client()
-	deadline := time.Now().Add(timeout)
+	start := time.Now()
+	deadline := start.Add(timeout)
+	ctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	var passAfter time.Time
+	// The OOM kills seen so far: a container's status only keeps its last termination.
+	killedSeen, agentKilledSeen, agentChangedSeen := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	var baseline map[string]int32
+	if w.Evidence.OOMKills {
+		// The Agent's containers and their restarts when the check starts: any later restart, or a pod that
+		// replaced one, counts as a kill, whatever its last termination says by the next poll.
+		agentPods, err := env.KubernetesCluster.Client().CoreV1().Pods(agentNamespace).List(ctx, metav1.ListOptions{})
+		if err != nil {
+			return nil, fmt.Errorf("listing the Agent's pods: %w", err)
+		}
+		baseline = agentRestarts(nodeAgentPods(agentPods.Items))
+	}
 	for {
 		found, missing, err := observe(client, w.Evidence)
+		if w.Evidence.OOMKills {
+			kills, kerr := oomKilledContainers(ctx, env, w.namespace(), start, baseline)
+			for _, k := range kills.workload {
+				killedSeen[k] = true
+			}
+			for _, k := range kills.agent {
+				agentKilledSeen[k] = true
+			}
+			for _, k := range kills.agentChanged {
+				agentChangedSeen[k] = true
+			}
+			killed, agentKilled, agentChanged := sortedKeys(killedSeen), sortedKeys(agentKilledSeen), sortedKeys(agentChangedSeen)
+			switch {
+			case kerr != nil:
+				// The observation starts again: the gap could hide an unready Agent.
+				passAfter = time.Time{}
+				err = errors.Join(err, kerr)
+			case len(agentKilled) > 0 || len(agentChanged) > 0:
+				res := map[string]any{"observed": found, "oom_killed_workload": len(killed)}
+				var reasons []string
+				if len(agentKilled) > 0 {
+					res["oom_killed_agent"] = agentKilled
+					reasons = append(reasons, "the kernel OOM-killed node Agent containers: "+strings.Join(agentKilled, ", "))
+				}
+				if len(agentChanged) > 0 {
+					// Not confirmed OOM kills, but their last termination may no longer tell.
+					res["restarted_or_replaced_agent"] = agentChanged
+					reasons = append(reasons, "node Agent containers restarted or pods replaced: "+strings.Join(agentChanged, ", "))
+				}
+				return res, errors.New(strings.Join(reasons, "; "))
+			case len(killed) == 0:
+				missing = append(missing, "an OOM kill of the workload's containers")
+			case !kills.agentOnWorkloadNode:
+				// Without a ready node Agent where the workload ran the node out, the Agent isn't put to the
+				// test: the observation starts again once there is one.
+				passAfter = time.Time{}
+				missing = append(missing, "a ready node Agent on the node of the workload's containers")
+			case passAfter.IsZero():
+				passAfter = time.Now().Add(oomKillSettle)
+				missing = append(missing, fmt.Sprintf("%s without an OOM kill of the Agent's containers", oomKillSettle))
+			case time.Now().Before(passAfter):
+				missing = append(missing, fmt.Sprintf("%s without an OOM kill of the Agent's containers", oomKillSettle))
+			default:
+				found = append(found, fmt.Sprintf("OOM kills of %d workload containers, and none of the Agent's", len(killed)))
+			}
+		}
 		if err == nil && len(missing) == 0 {
 			return map[string]any{"observed": found}, nil
 		}
@@ -387,6 +482,157 @@ func workloadCheck(env *sandboxEnv, w workload, timeout time.Duration) (map[stri
 		}
 		time.Sleep(min(10*time.Second, remaining))
 	}
+}
+
+// oomKilledSince returns the containers of pods whose current or last termination is an OOM kill since
+// since, as pod/container.
+func oomKilledSince(pods []corev1.Pod, since time.Time) []string {
+	var killed []string
+	for _, pod := range pods {
+		for _, cs := range pod.Status.ContainerStatuses {
+			for _, t := range []*corev1.ContainerStateTerminated{cs.State.Terminated, cs.LastTerminationState.Terminated} {
+				if t != nil && t.Reason == "OOMKilled" && !t.FinishedAt.Time.Before(since) {
+					killed = append(killed, pod.Name+"/"+cs.Name)
+					break
+				}
+			}
+		}
+	}
+	return killed
+}
+
+// oomKills are the containers of a workload, and of the node Agent, whose last termination is an OOM kill
+// since the check started, as pod/container, and the node Agent's that restarted or were replaced.
+type oomKills struct {
+	workload, agent, agentChanged []string
+	// agentOnWorkloadNode tells whether a ready node Agent runs on a node of the workload's pods.
+	agentOnWorkloadNode bool
+}
+
+// agentRestarts returns the restart count of every container of pods, by pod UID and container name.
+func agentRestarts(pods []corev1.Pod) map[string]int32 {
+	restarts := map[string]int32{}
+	for _, p := range pods {
+		for _, cs := range p.Status.ContainerStatuses {
+			restarts[string(p.UID)+"/"+cs.Name] = cs.RestartCount
+		}
+	}
+	return restarts
+}
+
+// agentChanges returns the containers of pods that restarted since baseline, and the pods that weren't there
+// then, as pod/container or pod: under memory pressure, either can hide an OOM kill from the last termination.
+func agentChanges(pods []corev1.Pod, baseline map[string]int32) []string {
+	known := map[string]bool{}
+	for key := range baseline {
+		uid, _, _ := strings.Cut(key, "/")
+		known[uid] = true
+	}
+	var changed []string
+	for _, p := range pods {
+		if !known[string(p.UID)] {
+			changed = append(changed, p.Name+" (a pod created during the check)")
+			continue
+		}
+		for _, cs := range p.Status.ContainerStatuses {
+			if before, ok := baseline[string(p.UID)+"/"+cs.Name]; ok && cs.RestartCount > before {
+				changed = append(changed, fmt.Sprintf("%s/%s (restarted %d times)", p.Name, cs.Name, cs.RestartCount-before))
+			}
+		}
+	}
+	return changed
+}
+
+func oomKilledContainers(ctx context.Context, env *sandboxEnv, namespace string, since time.Time, baseline map[string]int32) (oomKills, error) {
+	var k oomKills
+	pods, err := env.KubernetesCluster.Client().CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return k, err
+	}
+	agentPods, err := env.KubernetesCluster.Client().CoreV1().Pods(agentNamespace).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return k, err
+	}
+	// The node Agent only: the Operator and the Cluster Agent are deployments of their own resources, which
+	// a change to the node Agent's leaves as they are.
+	nodeAgent := nodeAgentPods(agentPods.Items)
+	k.workload, k.agent, k.agentChanged = oomKilledSince(pods.Items, since), oomKilledSince(nodeAgent, since), agentChanges(nodeAgent, baseline)
+	k.agentOnWorkloadNode = nodeAgentOnNodes(nodeAgent, nodesOf(pods.Items))
+	return k, nil
+}
+
+func nodesOf(pods []corev1.Pod) map[string]bool {
+	nodes := map[string]bool{}
+	for _, p := range pods {
+		if p.Spec.NodeName != "" {
+			nodes[p.Spec.NodeName] = true
+		}
+	}
+	return nodes
+}
+
+// nodeAgentPods returns the pods of a DaemonSet: the node Agent's, whichever installer.
+func nodeAgentPods(pods []corev1.Pod) []corev1.Pod {
+	var kept []corev1.Pod
+	for _, p := range pods {
+		for _, o := range p.OwnerReferences {
+			if o.Kind == "DaemonSet" {
+				kept = append(kept, p)
+				break
+			}
+		}
+	}
+	return kept
+}
+
+// nodeAgentOnNodes tells whether one of the node Agent's pods is ready on one of nodes: a running pod can
+// have a crash-looping container.
+func nodeAgentOnNodes(pods []corev1.Pod, nodes map[string]bool) bool {
+	for _, p := range nodeAgentPods(pods) {
+		if podReady(p) && nodes[p.Spec.NodeName] {
+			return true
+		}
+	}
+	return false
+}
+
+func podReady(p corev1.Pod) bool {
+	for _, c := range p.Status.Conditions {
+		if c.Type == corev1.PodReady {
+			return c.Status == corev1.ConditionTrue
+		}
+	}
+	return false
+}
+
+func sortedKeys(m map[string]bool) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// forProfile keeps the workloads an environment of the profile can run.
+func forProfile(selected []workload, profile string) []workload {
+	var kept []workload
+	for _, w := range selected {
+		if w.Profile == "" || w.Profile == profile {
+			kept = append(kept, w)
+		}
+	}
+	return kept
+}
+
+// needFakeintake tells whether one of the workloads' evidence comes from fakeintake.
+func needFakeintake(selected []workload) bool {
+	for _, w := range selected {
+		if len(w.Evidence.Metrics) > 0 || w.Evidence.TraceService != "" || w.Evidence.LogService != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // observe returns which of the evidence fakeintake has, and which it lacks.

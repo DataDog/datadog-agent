@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/service/sts"
+
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner/parameters"
 )
@@ -65,6 +67,23 @@ func agentHoldsKey(listed, publicKey string) bool {
 		}
 	}
 	return false
+}
+
+// checkAWSCredentials fails fast when the agent-sandbox credentials Pulumi uses can't be had, e.g. once
+// the SSO session expired. awsConfig resolves them as the framework does for staging-lite's stacks, which
+// set no aws:profile: AWS keys or AWS_PROFILE when set, the sandbox profile otherwise. Pulumi would otherwise wait on the credential process, then retry, for many
+// minutes, printing only progress dots.
+func checkAWSCredentials() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	cfg, err := awsConfig(ctx, agentSandboxProfile)
+	if err != nil {
+		return err
+	}
+	if _, err := sts.NewFromConfig(cfg).GetCallerIdentity(ctx, &sts.GetCallerIdentityInput{}); err != nil {
+		return fmt.Errorf("no AWS credentials for agent-sandbox (profile %s): sign in again, e.g. with `aws-vault exec sso-agent-sandbox-account-admin-8h -- true`, and retry: %w", agentSandboxProfile, err)
+	}
+	return nil
 }
 
 // showPulumiProgress makes Pulumi print its progress, as `pulumi up` does, rather than only its errors: a

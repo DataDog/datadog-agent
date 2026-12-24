@@ -1,0 +1,57 @@
+# Services of a dense node, on the worker node of the dense-node-oom profile: the kubelet lets them request
+# about all of the VM's 32 GB (t3.2xlarge), which also runs the control plane and fakeintake, so together
+# they exhaust it. 30 pods of 1 GiB by default, half of each kind; `oom-experiment --guaranteed --burstable`
+# sets the mix. With another instance type, keep the total at the VM's memory in GiB, minus 2.
+#
+# - guaranteed: request = limit, holding a little less (oom_score_adj -997), like services sized to their
+#   limits: the kernel's OOM killer only picks them when no other process of the pods is left.
+# - burstable: 32 MiB above a 1 GiB request, without a limit: less above it than the Agent's containers,
+#   which request a few dozen MiB and use a hundred or more.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: guaranteed
+  labels: {app: guaranteed}
+spec:
+  replicas: 15
+  selector:
+    matchLabels: {app: guaranteed}
+  template:
+    metadata:
+      labels: {app: guaranteed}
+    spec:
+      nodeSelector:
+        staging-lite/profile: dense-node-oom
+      containers:
+      - name: memhog
+        image: ${IMAGE}
+        env:
+        - {name: HOLD_MIB, value: "960"}
+        - {name: RAMP_MIB_PER_SEC, value: "32"}
+        resources:
+          requests: {cpu: 50m, memory: 1Gi}
+          limits: {cpu: 50m, memory: 1Gi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: burstable
+  labels: {app: burstable}
+spec:
+  replicas: 15
+  selector:
+    matchLabels: {app: burstable}
+  template:
+    metadata:
+      labels: {app: burstable}
+    spec:
+      nodeSelector:
+        staging-lite/profile: dense-node-oom
+      containers:
+      - name: memhog
+        image: ${IMAGE}
+        env:
+        - {name: HOLD_MIB, value: "1056"}
+        - {name: RAMP_MIB_PER_SEC, value: "32"}
+        resources:
+          requests: {cpu: 50m, memory: 1Gi}
