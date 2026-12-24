@@ -18,7 +18,7 @@ set -ue
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo=$(cd "${script_dir}/../../" ; /bin/pwd)
-runner_target="@better_gitlab//run_actions:run_actions"
+runner_dir=/tmp
 passthrough=()
 
 while [[ $# -gt 0 ]]; do
@@ -27,17 +27,11 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-# We need to build and execute the runner as distinct steps.
+# Install the runner, then execute it as a distinct step.
 # bazel run @better_gitlab//run_actions must not be used because the
 # individual actions might use bazel, and thus recurse.
-bazel build --noshow_progress "$runner_target"
-# We could probably replace this with a genrule that copies the file out
-# to /tmp directly, perhap pkg_install.
-runner=$(bazel info bazel-bin)/external/+http_archive+better_gitlab/run_actions/run_actions.pyz
-tmp_runner=/tmp/$(basename $runner)
-/bin/rm -f $tmp_runner
-cp $runner $tmp_runner
-run_actions=$tmp_runner
+bazel run --noshow_progress @better_gitlab//run_actions:run_actions_install -- --destdir="$runner_dir"
+run_actions="${runner_dir}/run_actions.pyz"
 
 # The actions, named after the former GitLab jobs, are in technical_linters.textproto.
 "${run_actions}" --actions_file="${script_dir}/technical_linters.textproto" \
