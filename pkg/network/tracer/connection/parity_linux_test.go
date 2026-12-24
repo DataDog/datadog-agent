@@ -9,12 +9,14 @@ package connection
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"os/exec"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -79,15 +81,17 @@ func startParityTracer(t *testing.T, fentry bool, mode ebpftest.BuildMode, want 
 
 // snapshot returns every connection the tracer has reported that passes filter:
 // closed connections delivered so far plus currently active ones
-func (p *parityTracer) snapshot(t *testing.T, filter func(*network.ConnectionStats) bool) []network.ConnectionStats {
+func (p *parityTracer) snapshot(filter func(*network.ConnectionStats) bool) ([]network.ConnectionStats, error) {
 	p.tr.FlushPending()
 	buf := network.NewConnectionBuffer(512, 512)
-	require.NoError(t, p.tr.GetConnections(buf, filter))
+	if err := p.tr.GetConnections(buf, filter); err != nil {
+		return nil, err
+	}
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	conns := slices.DeleteFunc(slices.Clone(p.closed), func(c network.ConnectionStats) bool { return !filter(&c) })
-	return append(conns, buf.Connections()...)
+	return append(conns, buf.Connections()...), nil
 }
 
 // failureTelemetry returns the tracer's running count of TCP failures it
@@ -108,6 +112,10 @@ func delta(before, after map[int32]uint64) map[int32]uint64 {
 	}
 	return d
 }
+
+// childTimeoutMargin is how much sooner than the parent test the child
+// process must finish
+const childTimeoutMargin = 30 * time.Second
 
 // parityChildEnv marks a copy of the test binary started by
 // TestKprobeFentryParity to run one comparison arm
@@ -158,8 +166,28 @@ func runInChildProcess(t *testing.T) {
 	for i, p := range parts {
 		parts[i] = "^" + regexp.QuoteMeta(p) + "$"
 	}
-	cmd := exec.Command(os.Args[0], "-test.run="+strings.Join(parts, "/"), "-test.v", "-test.count=1")
+	args := []string{"-test.run=" + strings.Join(parts, "/"), "-test.v", "-test.count=1"}
+
+	// Bound the child by the parent's deadline, with a margin to log its
+	// output, so that a hung child fails this test with whatever it printed
+	// instead of the parent's timeout killing the package and orphaning a
+	// child with two tracers loaded
+	ctx := context.Background()
+	if deadline, ok := t.Deadline(); ok {
+		timeout := time.Until(deadline) - childTimeoutMargin
+		if timeout <= 0 {
+			t.Fatal("not enough time left to run the child process")
+		}
+		args = append(args, "-test.timeout="+timeout.String())
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout+childTimeoutMargin/2)
+		defer cancel()
+	}
+	cmd := exec.CommandContext(ctx, os.Args[0], args...)
 	cmd.Env = append(os.Environ(), parityChildEnv+"=1")
+	// also kill the child if this process dies
+	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
+	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.CombinedOutput()
 	t.Logf("child process output:\n%s", out)
 	switch {
@@ -179,20 +207,37 @@ func testKprobeFentryParity(t *testing.T, mode ebpftest.BuildMode, typ TracerTyp
 
 	rec := workload.Run(t, workload.Default())
 	require.False(t, t.Failed(), "workload failed")
+	// skipped cases don't fail the test, so make sure something ran
+	require.NotEmpty(t, rec.Expectations(), "every workload case was skipped")
 	filter := rec.Filter()
 
 	// closed connections arrive asynchronously; wait until both tracers have
 	// reported every connection side the workload knows about
-	var a, b []network.ConnectionStats
-	var unmetA, unmetB []string
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		a, b = kprobe.snapshot(t, filter), fentry.snapshot(t, filter)
-		unmetA, unmetB = rec.Unmet(a), rec.Unmet(b)
-		if (len(unmetA) == 0 && len(unmetB) == 0) || time.Now().After(deadline) {
-			break
+	snapshots := func() (a, b []network.ConnectionStats, err error) {
+		if a, err = kprobe.snapshot(filter); err != nil {
+			return nil, nil, err
 		}
-		time.Sleep(200 * time.Millisecond)
+		b, err = fentry.snapshot(filter)
+		return a, b, err
+	}
+	assert.EventuallyWithT(t, func(c *assert.CollectT) {
+		a, b, err := snapshots()
+		if !assert.NoError(c, err) {
+			return
+		}
+		assert.Empty(c, rec.Unmet(a))
+		assert.Empty(c, rec.Unmet(b))
+	}, 10*time.Second, 200*time.Millisecond, "the tracers didn't report the whole workload in time")
+	a, b, err := snapshots()
+	require.NoError(t, err)
+	unmetA, unmetB := rec.Unmet(a), rec.Unmet(b)
+	if len(unmetA)+len(unmetB) > 0 {
+		for _, c := range a {
+			t.Logf("kprobe record: %s closed=%v pid=%d netns=%d %+v", c.ConnectionTuple, c.IsClosed, c.Pid, c.NetNS, c.Monotonic)
+		}
+		for _, c := range b {
+			t.Logf("fentry record: %s closed=%v pid=%d netns=%d %+v", c.ConnectionTuple, c.IsClosed, c.Pid, c.NetNS, c.Monotonic)
+		}
 	}
 
 	// No PacketSlack: packet counts of closed connections must match exactly.
@@ -210,6 +255,7 @@ func testKprobeFentryParity(t *testing.T, mode ebpftest.BuildMode, typ TracerTyp
 		Oracle:           rec.Oracle(),
 	})
 	t.Log(report.String())
+	require.Positive(t, report.Matched, "neither tracer reported any workload connection")
 	// a connection both tracers missed, or got wrong the same way, is no
 	// divergence, so check each tracer against the workload too
 	assert.Empty(t, unmetA, "kprobe tracer didn't report the workload correctly")
@@ -217,11 +263,14 @@ func testKprobeFentryParity(t *testing.T, mode ebpftest.BuildMode, typ TracerTyp
 	assert.True(t, report.OK(), "kprobe and fentry tracers diverged:\n%s", report)
 
 	// failures the tracers don't attach to connections (e.g. EPIPE) are only
-	// counted, system-wide, so compare the counts the workload's run added
+	// counted, system-wide, so compare the counts the workload's run added for
+	// the errnos it caused. Other errnos come from other processes, which a
+	// tracer started later, or read a moment apart, can count differently.
 	kprobeDelta := delta(kprobeFailures, kprobe.failureTelemetry(t))
 	fentryDelta := delta(fentryFailures, fentry.failureTelemetry(t))
-	assert.Equal(t, kprobeDelta, fentryDelta, "unsupported TCP failure counts diverged (kprobe, fentry)")
+	t.Logf("unsupported TCP failures during the workload: kprobe %v, fentry %v", kprobeDelta, fentryDelta)
 	for errno, n := range rec.FailureTelemetry() {
+		assert.Equal(t, kprobeDelta[errno], fentryDelta[errno], "unsupported TCP failure counts with errno %d diverged (kprobe, fentry)", errno)
 		assert.GreaterOrEqual(t, kprobeDelta[errno], n, "kprobe counted too few failures with errno %d", errno)
 		assert.GreaterOrEqual(t, fentryDelta[errno], n, "fentry counted too few failures with errno %d", errno)
 	}
