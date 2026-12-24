@@ -38,6 +38,8 @@ With `smp-run-k8s-experiments-with-build`, know these effects:
 | `operator-helm-with-load` | The same as `operator-helm-idle` | 1,000 simulated Pods. The Cluster Agent collects Kubernetes tags for all Pods. |
 | `cluster-agent-idle` | The Cluster Agent alone, from a minimal manifest | None |
 | `cluster-agent-with-load` | The same as `cluster-agent-idle` | 1,000 simulated Pods. The Cluster Agent collects Kubernetes tags for all Pods. |
+| `cluster-agent-helm-idle` | The Cluster Agent alone, from the `datadog` Helm chart with its default features | None |
+| `cluster-agent-helm-with-load` | The same as `cluster-agent-helm-idle` | 1,000 simulated Pods in 70 workloads, with Services and ConfigMaps |
 
 The README of each case gives the details.
 
@@ -57,7 +59,7 @@ test/regression/kjob/
 
 1. Copy a case directory in this folder, and give it a new name. The name is a lowercase DNS label of no more than 40 characters.
 2. Put the manifests of the components under test in `target/`. Put the manifests that add load in `activity/`. To install a Helm chart, declare it in `experiment.yaml`, and put its values in `helm/`. If the Operator or a Helm chart makes the workloads under test, list them in `readiness`. For simulated Pods in `activity/`, set `runtime_config.kwok: true`.
-3. Declare the images as parameters in `experiment.yaml`, and use them in the manifests. Then the `smp-run-k8s-experiments-with-build` label can replace them. CI replaces only `node_agent_image` and `cluster_agent_image`:
+3. Declare the images as parameters in `experiment.yaml`, and use them in the manifests. Then the `smp-run-k8s-experiments-with-build` label can replace them. CI replaces only `node_agent_image` and `cluster_agent_image`, and the pair `cluster_agent_repository` and `cluster_agent_tag`:
 
    ```yaml
    # experiment.yaml
@@ -69,6 +71,10 @@ test/regression/kjob/
    # A manifest in target/. In a DatadogAgent, put it in spec.override.clusterAgent.image.name.
    image: "{{overrides.cluster_agent_image}}"
    ```
+
+   Use the pair, with `type: string`, for a Helm chart that takes the repository and the tag as separate values. The `cluster-agent-helm-*` cases show it.
+
+   KJob makes a metric tag from each label of the Pods under test. To compare runs over time, declare the `run_source` parameter, and put it and the image tag in Pod labels, as the `cluster-agent-helm-*` cases do. CI sets `run_source` to `main` or `pr`.
 
 4. The clusters have no internet access. Send the payloads to the HTTP receivers that `experiment.yaml` declares, for example with `{{blackhole.intake}}`. Turn off the features that call Datadog, as the current cases do.
 5. Add `checks` with a high bound first, for example `10 GiB`. Then the comment shows the highest value of each check. Run the tests with `smp-run-k8s-experiments-with-build`. Set each bound from the `max` value in the comment, plus 10% and rounded to the nearest MiB. The bounds of the current cases come from 100 runs of 5 minutes with the images that CI builds.

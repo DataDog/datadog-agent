@@ -94,6 +94,9 @@ single_machine_performance-kjob:
     - aws --profile "${AWS_NAMED_PROFILE}" s3 cp --only-show-errors "s3://smp-cli-releases/${SMP_VERSION}/x86_64-unknown-linux-musl/smp" smp
     - chmod +x smp
     - SMP_KJOB_ARGS=(--replicates "${KJOB_REPLICATES}" --duration "${KJOB_DURATION}" --cooldown "${KJOB_COOLDOWN}")
+    # Some cases put run_source in a Pod label, which KJob publishes as a metric tag.
+    - if [[ "${CI_COMMIT_BRANCH}" == "main" ]]; then KJOB_RUN_SOURCE="main"; else KJOB_RUN_SOURCE="pr"; fi
+    - SMP_KJOB_ARGS+=(--override "run_source=${KJOB_RUN_SOURCE}")
     # The image jobs publish the images of this commit to the SMP registry. The cases
     # declare these parameters, with their default images as fallbacks.
     - |
@@ -102,6 +105,8 @@ single_machine_performance-kjob:
         SMP_ECR_URL="${SMP_ACCOUNT_ID}.dkr.ecr.us-west-2.amazonaws.com"
         SMP_KJOB_ARGS+=(--override "node_agent_image=${SMP_ECR_URL}/agent:${CI_COMMIT_SHA}-7-full-amd64")
         SMP_KJOB_ARGS+=(--override "cluster_agent_image=${SMP_ECR_URL}/cluster-agent:${CI_COMMIT_SHA}-amd64")
+        # The datadog Helm chart takes the repository and the tag as separate values.
+        SMP_KJOB_ARGS+=(--override "cluster_agent_repository=${SMP_ECR_URL}/cluster-agent" --override "cluster_agent_tag=${CI_COMMIT_SHA}-amd64")
       fi
     # Try the submit again one time, but not after the last step: a failed job message send can leave a job.
     - |

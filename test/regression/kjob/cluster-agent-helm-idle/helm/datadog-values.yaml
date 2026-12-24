@@ -1,0 +1,35 @@
+# The Cluster Agent of the official chart, with the chart defaults for its features and its RBAC.
+# Each value below isolates the Cluster Agent, keeps its payloads in the cluster, or makes the run reproducible.
+datadog:
+  # Dummy key. The receiver in experiment.yaml accepts all payloads.
+  apiKey: "00000000000000000000000000000000"
+  # Orchestrator Explorer is on by default in the chart, but it needs a cluster name.
+  clusterName: smp-cluster-agent
+  dd_url: "{{blackhole.intake}}"
+  # The case tests only the Cluster Agent.
+  operator:
+    enabled: false
+agents:
+  enabled: false
+# Remote Configuration calls Datadog, and the cluster has no internet access.
+remoteConfiguration:
+  enabled: false
+clusterAgent:
+  image:
+    # The chart joins the repository and the tag, so the case cannot use one image parameter.
+    repository: "{{overrides.cluster_agent_repository}}"
+    tag: "{{overrides.cluster_agent_tag}}"
+    # The tag of a CI image is a commit, not a version. Without this, the chart cannot compare it.
+    doNotCheckTag: true
+  # KJob makes a metric tag from each Pod label. These two tell which image and which kind of run made a point.
+  additionalLabels:
+    cluster_agent_tag: "{{overrides.cluster_agent_tag}}"
+    run_source: "{{overrides.run_source}}"
+  # Dummy token. Without a fixed value, the chart makes a random one for each submission.
+  token: "00000000000000000000000000000000"
+  env:
+    - name: DD_ORCHESTRATOR_EXPLORER_ORCHESTRATOR_DD_URL
+      value: "{{blackhole.intake}}"
+    # Agent telemetry calls Datadog.
+    - name: DD_AGENT_TELEMETRY_ENABLED
+      value: "false"
