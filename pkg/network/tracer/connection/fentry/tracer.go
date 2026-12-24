@@ -169,14 +169,8 @@ func initFentryTracer(ar bytecode.AssetReader, o manager.Options, config *config
 	}
 	util.AddBoolConst(&o, "tcp_socket_counters_enabled", socketCounters)
 	if socketCounters {
-		sentMode, recvMode, err := socketCountersModes(config)
-		if err != nil {
-			return nil, err
-		}
-		pidMode, err := socketCountersPidMode(config)
-		if err != nil {
-			return nil, err
-		}
+		sentMode, recvMode := socketCountersModes(config)
+		pidMode := socketCountersPidMode(config)
 		o.ConstantEditors = append(o.ConstantEditors,
 			manager.ConstantEditor{Name: "tcp_socket_counters_sent_mode", Value: sentMode},
 			manager.ConstantEditor{Name: "tcp_socket_counters_recv_mode", Value: recvMode},

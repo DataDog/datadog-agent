@@ -8,7 +8,6 @@
 package fentry
 
 import (
-	"errors"
 	"fmt"
 
 	"github.com/cilium/ebpf"
@@ -78,6 +77,9 @@ func haveMapIterator(iteratorType string) error {
 // it is configured but can't be used
 func useSocketCounters(c *config.Config) bool {
 	if !c.TCPSocketCountersEnabled() {
+		if src := c.TCPStatsSource; src != "" && src != config.TCPStatsSourceSyscallProbes {
+			log.Warnf("invalid network_config.tcp_stats_source %q; using %s", src, config.TCPStatsSourceSyscallProbes)
+		}
 		return false
 	}
 	if !c.CollectTCPv4Conns && !c.CollectTCPv6Conns {
@@ -90,18 +92,23 @@ func useSocketCounters(c *config.Config) bool {
 	return true
 }
 
-func socketCountersPidMode(c *config.Config) (uint64, error) {
+// socketCountersPidMode returns the tcp_socket_counters_pid mode. An invalid value warns and uses the default
+// rather than failing the tracer.
+func socketCountersPidMode(c *config.Config) uint64 {
 	switch c.TCPSocketCountersPid {
 	case "", "connect":
-		return socketCountersPidConnect, nil
+		return socketCountersPidConnect
 	case "closer":
-		return socketCountersPidCloser, nil
+		return socketCountersPidCloser
 	default:
-		return 0, errors.New("invalid network_config.tcp_socket_counters_pid: " + c.TCPSocketCountersPid)
+		log.Warnf("invalid network_config.tcp_socket_counters_pid %q; using connect", c.TCPSocketCountersPid)
+		return socketCountersPidConnect
 	}
 }
 
-func socketCountersModes(c *config.Config) (sent, recv uint64, err error) {
+// socketCountersModes returns the tcp_socket_counters_sent_bytes and _recv_bytes modes. An invalid value warns
+// and uses the default rather than failing the tracer.
+func socketCountersModes(c *config.Config) (sent, recv uint64) {
 	switch c.TCPSocketCountersSentBytes {
 	case "", "app":
 		sent = socketCountersSentApp
@@ -110,7 +117,8 @@ func socketCountersModes(c *config.Config) (sent, recv uint64, err error) {
 	case "sent":
 		sent = socketCountersSentWire
 	default:
-		return 0, 0, errors.New("invalid network_config.tcp_socket_counters_sent_bytes: " + c.TCPSocketCountersSentBytes)
+		log.Warnf("invalid network_config.tcp_socket_counters_sent_bytes %q; using app", c.TCPSocketCountersSentBytes)
+		sent = socketCountersSentApp
 	}
 	switch c.TCPSocketCountersRecvBytes {
 	case "", "app":
@@ -118,7 +126,8 @@ func socketCountersModes(c *config.Config) (sent, recv uint64, err error) {
 	case "received":
 		recv = socketCountersRecvReceived
 	default:
-		return 0, 0, errors.New("invalid network_config.tcp_socket_counters_recv_bytes: " + c.TCPSocketCountersRecvBytes)
+		log.Warnf("invalid network_config.tcp_socket_counters_recv_bytes %q; using app", c.TCPSocketCountersRecvBytes)
+		recv = socketCountersRecvApp
 	}
-	return sent, recv, nil
+	return sent, recv
 }
