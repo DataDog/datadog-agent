@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"os"
 	"sort"
 	"strings"
 
@@ -104,18 +103,18 @@ func (p *profile) datadogAgent() (map[string]any, error) {
 }
 
 // savedProfile returns the profile of the environment's state, "" without one.
-func savedProfile(c commonFlags) string {
-	b, err := os.ReadFile(c.statePath())
+func savedProfile(c commonFlags) (string, error) {
+	state, err := c.stateMetadata()
 	if err != nil {
-		return ""
+		return "", err
 	}
-	var state struct {
-		Profile string `json:"_profile"`
+	var profile string
+	if raw, ok := state["_profile"]; ok {
+		if err := json.Unmarshal(raw, &profile); err != nil {
+			return "", fmt.Errorf("invalid saved environment profile: %w", err)
+		}
 	}
-	if json.Unmarshal(b, &state) != nil {
-		return ""
-	}
-	return state.Profile
+	return profile, nil
 }
 
 func profileOrEmpty(p *profile) string {
@@ -128,7 +127,11 @@ func profileOrEmpty(p *profile) string {
 // applyProfile makes deploy follow the environment's profile: the Operator, with the profile's
 // DatadogAgent under the --datadog-agent overlay. installerSet tells whether --installer was given.
 func (d *deployFlags) applyProfile(installerSet bool) error {
-	prof, err := lookupProfile(savedProfile(d.commonFlags))
+	name, err := savedProfile(d.commonFlags)
+	if err != nil {
+		return err
+	}
+	prof, err := lookupProfile(name)
 	if err != nil || prof == nil {
 		return err
 	}

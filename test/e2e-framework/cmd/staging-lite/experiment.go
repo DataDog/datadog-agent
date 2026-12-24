@@ -88,7 +88,11 @@ func cmdOOMExperiment(args []string) error {
 			return err
 		}
 	}
-	if p := savedProfile(d.commonFlags); p != profileDenseNodeOOM {
+	p, err := savedProfile(d.commonFlags)
+	if err != nil {
+		return err
+	}
+	if p != profileDenseNodeOOM {
 		return fmt.Errorf("the OOM experiment needs an environment with the %s profile: run `staging-lite up --name %s --profile %s` first", profileDenseNodeOOM, d.name, profileDenseNodeOOM)
 	}
 	if err := d.applyProfile(flagSet(fs, "installer")); err != nil {
