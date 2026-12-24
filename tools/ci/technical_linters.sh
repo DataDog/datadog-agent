@@ -6,13 +6,6 @@
 #
 #   Any other flags (e.g. --serial, --noshow_errors_last) go to run_actions.
 #
-# TODO: Jobs left out, and why:
-#   lint_licenses, check_modules_replace  need the go_deps / go_tools_deps
-#                                         artifacts (.retrieve_linux_go_*deps)
-#   validate_experiment_systemd_units,    only run on specific file changes
-#   lint_releasenotes_rst,                (rules:), which needs the
-#   lint_releasenotes_unique_ids,         changed-files selection we have
-#   lint_rtloader                         not built yet
 
 set -ue
 
