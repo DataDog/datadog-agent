@@ -10,6 +10,9 @@
 # time, held stopped for up to that long.
 # CONTEND=1 pins the target and the agents to one or two CPUs, shared with
 # twice as many busy loops, and lowers the target's priority.
+# When the agent fails because probes did not fire, the target's scheduler
+# state (gostate.py, with gdb) goes to SCHED_DUMP if set, else to the output,
+# with a SCHED VERDICT line in the output either way.
 set -euo pipefail
 cd "$(dirname "$0")"
 asecs=${1:-60}
@@ -46,6 +49,7 @@ if [ "${CONTEND:-0}" = 1 ]; then
   trap 'kill "${spinners[@]}" 2>/dev/null || true' EXIT
 fi
 out=$(mktemp)
+alog=$(mktemp)
 done=$(mktemp -u)
 lib=$PWD/runtime/${LIB:-libdynpoc.so}
 sock=$(mktemp -u /tmp/dynpoc.XXXXXX.sock)
@@ -93,8 +97,12 @@ want=()
   want=(-want-gc-runs)
 "${pin[@]}" ./bin/chaos -listen "$sock" -duration ${asecs}s \
   $([ "${STORM:-0}" = 1 ] && echo -want-sig-in-probe) "${stall[@]}" "${want[@]}" \
-  ${CHAOS_FLAGS:-} &
+  ${CHAOS_FLAGS:-} >"$alog" 2>&1 &
 apid=$!
+# The agent's output, as it comes; this tail exits once the agent has and
+# it has printed the rest.
+tail -n +1 -f --pid=$apid "$alog" &
+tailpid=$!
 if [ "${STALL:-0}" = 1 ]; then
   (while kill -0 $apid 2>/dev/null; do
     sleep $((RANDOM % 3 + 1))
@@ -106,9 +114,62 @@ if [ "${STALL:-0}" = 1 ]; then
 fi
 wait $apid
 astatus=$?
+wait $tailpid
 [ -n "${stpid:-}" ] && kill $stpid 2>/dev/null
 [ -n "${scpid:-}" ] && kill $scpid 2>/dev/null
 kill -CONT $tpid 2>/dev/null
+# Probes that did not fire: in a target with a stuck scheduler (a thread
+# waiting for an extra M in a signal handler, a P held by an M that cannot
+# run it), or in one that is only slow. Its scheduler state tells them
+# apart; it is read before the target is told to exit, twice, 2s apart, and
+# the verdict keeps what both readings found.
+gostate() {
+  local cmd=(gdb -q -p $tpid -batch -x gostate.py "$@") g
+  # The target allows any process of its user to trace it
+  # (PR_SET_PTRACER_ANY); sudo is for hosts that refuse anyway.
+  g=$(timeout 120 "${cmd[@]}" 2>&1)
+  if ! grep -q "^m[0-9]* procid" <<<"$g"; then
+    g=$(timeout 120 sudo -n "${cmd[@]}" 2>&1 || echo "$g")
+  fi
+  echo "$g"
+}
+if [ $astatus -ne 0 ] && grep -qE "did not fire|attached probes fired" "$alog" &&
+  kill -0 $tpid 2>/dev/null; then
+  sdump=${SCHED_DUMP:-$(mktemp)}
+  verdict="SCHED VERDICT: unknown (no gdb)"
+  {
+    echo "scheduler state of target $tpid at $(date +%T):"
+    for t in /proc/$tpid/task/*; do
+      echo "  T ${t##*/} $(grep -E '^(State|SigBlk|SigPnd)' $t/status 2>/dev/null |
+        tr '\n' ' ')wchan $(cat $t/wchan 2>/dev/null)"
+    done
+    if command -v gdb >/dev/null; then
+      gostate -ex "thread apply all bt 12" | tee "$sdump.1"
+      sleep 2
+      echo "second reading at $(date +%T):"
+      gostate | tee "$sdump.2"
+    fi
+  } >"$sdump" 2>&1
+  if [ -f "$sdump.2" ]; then
+    if grep -q "^m[0-9]* procid" "$sdump.2"; then
+      both=$(comm -12 <(grep "^SCHED STUCK" "$sdump.1" | sort) \
+        <(grep "^SCHED STUCK" "$sdump.2" | sort))
+      list() { grep "^SCHED STUCK $1: " <<<"$both" | cut -d' ' -f4- | paste -sd';' - | sed 's/;/; /g'; }
+      verdict="SCHED VERDICT: badsignal/needm/lockextra: $(list needm | grep . || echo none);"
+      verdict+=" Ps held by Ms that cannot run them: $(list p | grep . || echo none)"
+    else
+      verdict="SCHED VERDICT: unknown (gdb could not read the target)"
+    fi
+    rm -f "$sdump.1" "$sdump.2"
+  fi
+  if [ -n "${SCHED_DUMP:-}" ]; then
+    echo "$verdict (full state in $SCHED_DUMP)"
+  else
+    sed 's/^/  G /' "$sdump"
+    echo "$verdict"
+    rm -f "$sdump"
+  fi
+fi
 # The contention ends with the agents, so that a target still up below hung
 # rather than waits for CPU.
 [ ${#spinners[@]} -gt 0 ] && kill "${spinners[@]}" 2>/dev/null
@@ -148,5 +209,5 @@ if [ $hung = 1 ]; then
 else
   awk '!/^worker / && n++ < 40' "$out"
 fi
-rm -f "$out" "$sock" "$done"
+rm -f "$out" "$alog" "$sock" "$done"
 [ $astatus -eq 0 ] && [ $tstatus -eq 0 ]

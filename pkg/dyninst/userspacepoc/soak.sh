@@ -12,7 +12,8 @@
 # "real" runs run-real.sh against one of REAL_PROGS (default etcd), and only
 # KINDS selects it. dir (default /tmp/soak-<time>) gets summary.txt, with one
 # line per run and the probe programs it ran, and fail-<n>.log for each
-# failure.
+# failure, with fail-<n>.sched.txt, the target's scheduler state, when its
+# probes did not fire (see run-chaos.sh).
 set -uo pipefail
 cd "$(dirname "$0")"
 hours=${1:?hours}
@@ -44,7 +45,7 @@ while [ "$(date +%s)" -lt $end ]; do
     godebug=$(pick "" "" asyncpreemptoff=1)
     stw=$(pick "" "" 200us 2ms)
     desc="chaos storm=$storm stopcont=$stopcont stall=$stall contend=$contend crashes=$crashes load=$load lib=$lib stw=${stw:-0} $secs""s $flags ${godebug}"
-    cmd=(env GODEBUG=$godebug STW=$stw
+    cmd=(env GODEBUG=$godebug STW=$stw "SCHED_DUMP=$dir/run.sched.txt"
       STORM=$storm STOPCONT=$stopcont STALL=$stall CONTEND=$contend
       CRASHES=$crashes LOAD=$load LIB=$lib
       "CHAOS_FLAGS=$flags" ./run-chaos.sh "$secs")
@@ -69,7 +70,7 @@ while [ "$(date +%s)" -lt $end ]; do
     godebug=$(pick "" "" asyncpreemptoff=1)
     stw=$(pick "" "" 200us 2ms)
     desc="flood storm=$storm stall=$stall contend=$contend lib=$lib load=$load cases=$cases stw=${stw:-0} $secs""s $flags ${godebug}"
-    cmd=(env GODEBUG=$godebug STW=$stw
+    cmd=(env GODEBUG=$godebug STW=$stw "SCHED_DUMP=$dir/run.sched.txt"
       STORM=$storm STALL=$stall CONTEND=$contend LIB=$lib LOAD=$load
       "TARGET_FLAGS=-chaos-cases $cases -chaos 16" "CHAOS_FLAGS=$flags"
       ./run-chaos.sh "$secs")
@@ -89,7 +90,7 @@ while [ "$(date +%s)" -lt $end ]; do
     godebug=$(pick "" "" asyncpreemptoff=1)
     stw=$(pick "" "" 200us 2ms)
     desc="real $prog storm=$storm stopcont=$stopcont stall=$stall crashes=$crashes lib=$lib stw=${stw:-0} $secs""s $flags ${godebug}"
-    cmd=(env GODEBUG=$godebug STW=$stw
+    cmd=(env GODEBUG=$godebug STW=$stw "SCHED_DUMP=$dir/run.sched.txt"
       STORM=$storm STOPCONT=$stopcont STALL=$stall CRASHES=$crashes
       LIB=$lib "CHAOS_FLAGS=$flags" ./run-real.sh "$prog" "$secs")
     ;;
@@ -114,6 +115,7 @@ while [ "$(date +%s)" -lt $end ]; do
     exit 1
   fi
   log=$dir/run.log
+  rm -f "$dir/run.sched.txt"
   start=$(date +%s)
   # No run takes 40 minutes, even contended; one that does is stuck (on a
   # full disk, a TiDB setup hung for an hour). timeout exits with 124.
@@ -135,6 +137,9 @@ while [ "$(date +%s)" -lt $end ]; do
     fails=$((fails + 1))
     result="FAIL $status (fail-$n.log)"
     cp "$log" "$dir/fail-$n.log"
+    # The target's scheduler state, which run-chaos.sh takes when probes
+    # did not fire.
+    [ -f "$dir/run.sched.txt" ] && mv "$dir/run.sched.txt" "$dir/fail-$n.sched.txt"
   fi
   echo "$(date +%H:%M:%S) #$n ${secs_taken}s $result: runs $runs (total $total_runs): $desc ${seed:-}" |
     tee -a "$dir/summary.txt"
