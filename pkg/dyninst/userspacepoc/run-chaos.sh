@@ -130,6 +130,7 @@ fi
 wait $tpid
 tstatus=$?
 set -e
+echo "--- agent (exit $astatus)"
 echo "--- target (exit $tstatus)"
 # A hung target's goroutine dump is printed whole. Otherwise, one process
 # that reads all of its input: with pipefail, a head that exits early would
