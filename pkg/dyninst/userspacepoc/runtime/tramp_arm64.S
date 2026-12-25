@@ -155,6 +155,9 @@ dynpoc_clone:
 	mov x4, xzr
 	svc #0
 	cbnz x0, 1f
+	// The child has no g: x28 still holds the caller's, which dp_now_ns
+	// would take for this thread's.
+	mov x28, xzr
 	mov x29, xzr
 	mov x30, xzr
 	ldp x16, x0, [sp], #16
