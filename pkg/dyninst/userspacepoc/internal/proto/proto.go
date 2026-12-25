@@ -338,6 +338,10 @@ func (c *Client) Do(op uint32, addr, arg, lo, hi uint64, data []byte) (uint64, e
 	copy(cmd.Data[:], data)
 	seq := atomic.LoadUint64(&c.S.CmdSeq) + 1
 	atomic.StoreUint64(&c.S.CmdSeq, seq)
+	// The runtime's control thread sleeps on the low 32 bits of CmdSeq.
+	const futexWake = 1
+	syscall.Syscall6(syscall.SYS_FUTEX,
+		uintptr(unsafe.Pointer(&c.S.CmdSeq)), futexWake, 1 /* waiters */, 0, 0, 0)
 	c.last = seq
 	if !c.waitAck(seq, time.Now().Add(cmdTimeout)) {
 		return 0, fmt.Errorf("op %d timed out", op)

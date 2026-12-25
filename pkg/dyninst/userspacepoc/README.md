@@ -442,7 +442,10 @@ code that does.
   arbitrary running process takes ptrace or an equivalent privilege.
 - **The control thread is invisible to libc and to Go.** Signals are blocked
   on it, and it calls neither. After `fork()` the child has no control thread
-  and keeps the parent's shared memory (not handled).
+  and keeps the parent's shared memory (not handled). It sleeps on a futex
+  on the command counter, which the agent wakes, and otherwise wakes every
+  millisecond while a probe is installed (the watchdog) and every 100ms
+  when none is.
 - **`goload` never unloads** the image.
 - **Run contexts.** Each run of the dyninst program needs a free context
   (512 of them, made on demand, 64KB each, never freed); when all are busy

@@ -1704,6 +1704,25 @@ static int64_t do_cmd(struct dynpoc_cmd *c, uint64_t *result_addr) {
   }
 }
 
+// Sleeps until the agent posts a command after done, or until housekeeping
+// is due: every millisecond while a site is patched (the watchdog), and
+// every 100ms otherwise (the lease and the retried restores). The agent
+// wakes the futex on the low 32 bits of cmd_seq (both architectures are
+// little-endian); the word is shared with the agent, so the futex is not
+// private.
+static void wait_for_command(uint64_t done) {
+  uint64_t ns = 100 * 1000 * 1000;
+  for (uint32_t i = 0; i < nsites; i++) {
+    if (sites[i].active) {
+      ns = 1000 * 1000;
+      break;
+    }
+  }
+  struct timespec ts = {0, (long)ns};
+  dp_syscall(SYS_futex, (uint32_t *)&shm->cmd_seq, FUTEX_WAIT, (uint32_t)done,
+             &ts, NULL, 0);
+}
+
 // The control thread starts with every signal blocked (dp_spawn_thread):
 // process-directed signals (and Go's handlers for them) go to other
 // threads, and this thread must not be interrupted while others are
@@ -1722,7 +1741,7 @@ static void control_main(void *arg) {
     housekeeping();
     uint64_t seq = __atomic_load_n(&shm->cmd_seq, __ATOMIC_ACQUIRE);
     if (seq == done) {
-      dp_sleep_ns(50 * 1000);
+      wait_for_command(done);
       continue;
     }
     // The agent may write the mailbox at any time (say, the next command
