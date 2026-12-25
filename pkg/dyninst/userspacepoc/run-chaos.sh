@@ -40,7 +40,7 @@ if [ "${CONTEND:-0}" = 1 ]; then
   # run still checks the target's results, that it exits, and that a tenth
   # of the probes fire.
   CHAOS_FLAGS="-fire-wait 30s -min-fired 0.1 ${CHAOS_FLAGS:-} -want-all-fire=false"
-  trap 'kill "${spinners[@]}" 2>/dev/null' EXIT
+  trap 'kill "${spinners[@]}" 2>/dev/null || true' EXIT
 fi
 out=$(mktemp)
 done=$(mktemp -u)
