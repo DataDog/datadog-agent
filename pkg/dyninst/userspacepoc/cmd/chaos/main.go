@@ -178,6 +178,9 @@ func main() {
 	bad := map[string]string{} // function: why it cannot be probed
 	var st struct {
 		rounds, attached, compileErrs, attachErrs, toggles int
+		// Rounds whose probes needed more attach points than a session
+		// takes, so they were skipped.
+		tooMany int
 		// Sessions whose lease expired while the agent was stopped.
 		leaseLost                                   int
 		events, decodeErrs, calls, returns, unwound int
@@ -254,7 +257,12 @@ func main() {
 		if len(specs) == 0 {
 			fail("no probeable candidates left")
 		}
+		// The second probes count against -max-probes too: a round over
+		// the session's limit would only be skipped.
 		for _, sp := range specs {
+			if len(specs) >= *maxProbes {
+				break
+			}
 			if rng.Float64() < *dupFrac {
 				specs = append(specs, sp)
 			}
@@ -275,6 +283,12 @@ func main() {
 			continue
 		}
 		if n := len(cp.Native.AttachPoints); n > proto.MaxProbes {
+			st.tooMany++
+			if st.tooMany <= 3 {
+				log.Printf("round %d: %d probes need %d attach points, over "+
+					"the %d a session takes; skipped", st.rounds, len(defs), n,
+					proto.MaxProbes)
+			}
 			continue
 		}
 		if failHook == nil {
@@ -476,9 +490,10 @@ func main() {
 		stuck.Stop()
 	}
 	fmt.Printf("rounds %d, attached %d, compile errors %d, attach errors %d "+
-		"(%d functions refused), toggles %d, distinct probes %d\n",
+		"(%d functions refused), rounds over the attach point limit %d, "+
+		"toggles %d, distinct probes %d\n",
 		st.rounds, st.attached, st.compileErrs, st.attachErrs, len(bad),
-		st.toggles, len(st.probes))
+		st.tooMany, st.toggles, len(st.probes))
 	fmt.Printf("hits %d, program runs %d, events %d, calls %d (with a "+
 		"return %d, unwound by a panic %d), decode errors %d, int3 hits %d, "+
 		"faults in displaced instructions %d, reads of bad addresses %d\n",
