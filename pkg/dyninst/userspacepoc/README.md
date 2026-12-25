@@ -540,7 +540,10 @@ that writes and reads back keys. `STORM=1` adds `cmd/sigstorm`, which sends
 SIGURG, SIGPROF, SIGWINCH and SIGCHLD to random threads of the program,
 20,000 a second; `STOPCONT`, `CRASHES` and `STALL` work as for
 `run-chaos.sh`. The run fails if the agent fails, the program dies or logs a
-panic, or the checker reads back a wrong value.
+panic, or the checker reads back a wrong value. The checker retries a
+request that fails (up to three tries of 20 s each) and fails the run only
+if none succeeds: with probes on bbolt's hot paths and the benchmark
+running, a request took longer than etcdctl's 5 s.
 
 Probes on etcd showed what decoding costs for large values: the decoder
 (`pkg/dyninst/decode`, which the eBPF path uses too) renders an array held

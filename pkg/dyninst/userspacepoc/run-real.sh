@@ -68,15 +68,35 @@ etcd)
       --watchers-per-stream 4 ;;
     esac
   }
+  # ctl <args>: etcdctl, retried: under the benchmark and heavy probes, a
+  # request can take longer than etcdctl's 5 s. Fails if no try succeeds.
+  ctl() {
+    local try
+    for try in 1 2 3; do
+      if bin/etcdctl --endpoints "$ep" --command-timeout 20s "$@"; then
+        return 0
+      fi
+      echo "etcdctl $1 failed (try $try)" >&2
+    done
+    return 1
+  }
   # check <round>: writes keys whose values name the round, reads them back.
+  # A request that keeps failing (etcd unavailable) and a wrong value fail
+  # the check, separately.
   check() {
     local i
     for i in $(seq 1 50); do
-      bin/etcdctl --endpoints "$ep" put "chk/$i" "r$1-$i" >/dev/null
+      if ! ctl put "chk/$i" "r$1-$i" >/dev/null; then
+        echo "CHECK FAILED: cannot put chk/$i"
+        return 1
+      fi
     done
     for i in $(seq 1 50); do
       local v
-      v=$(bin/etcdctl --endpoints "$ep" get --print-value-only "chk/$i")
+      if ! v=$(ctl get --print-value-only "chk/$i"); then
+        echo "CHECK FAILED: cannot get chk/$i"
+        return 1
+      fi
       if [ "$v" != "r$1-$i" ]; then
         echo "CHECK FAILED: chk/$i is '$v', want 'r$1-$i'"
         return 1
