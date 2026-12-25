@@ -7,7 +7,9 @@
 # cgo and static loading, and the agent's probe counts, rates and round
 # lengths. Flood runs keep the target's workers in the hot functions and
 # long rounds of unthrottled probes on them, for billions of probe runs
-# over a soak. The others are the toggle, fault and agent-crash suites. dir
+# over a soak. The others are the toggle, fault and agent-crash suites.
+# KINDS overrides the mix, as a space-separated list of kinds to pick from;
+# "real" runs run-real.sh against etcd, which only KINDS selects. dir
 # (default /tmp/soak-<time>) gets summary.txt, with one line per run and
 # the probe programs it ran, and fail-<n>.log for each failure.
 set -uo pipefail
@@ -22,7 +24,8 @@ fails=0
 total_runs=0
 while [ "$(date +%s)" -lt $end ]; do
   n=$((n + 1))
-  kind=$(pick chaos chaos chaos chaos chaos flood flood flood toggle faults crash)
+  # shellcheck disable=SC2086
+  kind=$(pick ${KINDS:-chaos chaos chaos chaos chaos flood flood flood toggle faults crash})
   case $kind in
   chaos)
     storm=$(pick 0 1 1)
@@ -46,14 +49,30 @@ while [ "$(date +%s)" -lt $end ]; do
     contend=$(pick 0 0 1)
     stall=$(pick 0 0 1)
     lib=$(pick libdynpoc.so libdynpoc-test.so)
+    load=$(pick go cgo)
+    cases=hot
+    [ "$load" = cgo ] && cases=$(pick hot hot,cgo)
     secs=$(pick 300 600)
     flags="-pkgs main.hot -want-all-fire -max-probes $(pick 8 24 64)"
     flags+=" -max-round $(pick 5s 20s 60s) -rate 1000000000"
-    flags+=" -spin-frac $(pick 0 0 0.1)"
-    desc="flood storm=$storm stall=$stall contend=$contend lib=$lib $secs""s $flags"
-    cmd=(env STORM=$storm STALL=$stall CONTEND=$contend LIB=$lib
-      "TARGET_FLAGS=-chaos-cases hot -chaos 16" "CHAOS_FLAGS=$flags"
+    flags+=" -spin-frac $(pick 0 0 0.1) -dup-frac $(pick 0 0.2 0.5)"
+    desc="flood storm=$storm stall=$stall contend=$contend lib=$lib load=$load cases=$cases $secs""s $flags"
+    cmd=(env STORM=$storm STALL=$stall CONTEND=$contend LIB=$lib LOAD=$load
+      "TARGET_FLAGS=-chaos-cases $cases -chaos 16" "CHAOS_FLAGS=$flags"
       ./run-chaos.sh "$secs")
+    ;;
+  real)
+    storm=$(pick 0 1 1)
+    stopcont=$(pick 0 0 1)
+    stall=$(pick 0 0 1)
+    crashes=$(pick 0 0 1 3)
+    lib=$(pick libdynpoc.so libdynpoc-test.so)
+    secs=$(pick 180 300 600)
+    flags="-max-probes $(pick 24 64) -line-frac $(pick 0.5 0.9)"
+    flags+=" -max-round $(pick 800ms 3s 10s) -dup-frac $(pick 0.2 0.5)"
+    desc="real etcd storm=$storm stopcont=$stopcont stall=$stall crashes=$crashes lib=$lib $secs""s $flags"
+    cmd=(env STORM=$storm STOPCONT=$stopcont STALL=$stall CRASHES=$crashes
+      LIB=$lib "CHAOS_FLAGS=$flags" ./run-real.sh etcd "$secs")
     ;;
   toggle)
     desc="toggle 1ms tight"

@@ -104,7 +104,14 @@ DYNPOC_LIB=$lib DYNPOC_SOCKET=$sock start >"$out" 2>&1 &
 ppid=$!
 bg=()
 cleanup() {
+  # Stop the loops first, so that they start nothing new, then kill what
+  # they started (benchmarks, curl) and them.
+  kill -STOP "${bg[@]}" 2>/dev/null || true
+  for p in "${bg[@]}"; do
+    pkill -P "$p" 2>/dev/null || true
+  done
   kill "${bg[@]}" 2>/dev/null || true
+  kill -CONT "${bg[@]}" 2>/dev/null || true
   kill -CONT $ppid 2>/dev/null || true
   kill $ppid 2>/dev/null || true
   wait $ppid 2>/dev/null || true
