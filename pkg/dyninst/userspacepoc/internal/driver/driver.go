@@ -415,6 +415,16 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (_ *Session, retErr err
 		proto.PollRing(&s.OutRing, s.OutRingData[:], 1<<20, func([]byte) {})
 		proto.PollRing(&s.DropRing, s.DropRingData[:], 1<<20, func([]byte) {})
 	}()
+	// A run of an earlier program, left in progress by a session that lost
+	// its lease or whose Detach gave up waiting (Unquiesced), would run on
+	// with this program's maps and settings, and its records would read as
+	// this session's.
+	if err := waitIdle(s); err != nil {
+		return nil, err
+	}
+	for _, r := range []*proto.BRing{&s.OutRing, &s.DropRing} {
+		atomic.StoreUint64(&r.Cons, atomic.LoadUint64(&r.Prod))
+	}
 	s.FaultLimit = opts.FaultLimit
 	s.RunBudgetNs = uint64(opts.RunBudget)
 	s.OffGM, s.OffMG0 = bin.Offsets.GM, bin.Offsets.MG0
@@ -799,6 +809,27 @@ func (ses *Session) quiesce() int {
 		}
 		time.Sleep(100 * time.Microsecond)
 	}
+}
+
+// ErrRunsInFlight is the error of an Attach that found runs of an earlier
+// program still in progress after QuiesceTimeout.
+var ErrRunsInFlight = errors.New("runs of an earlier program are still in progress")
+
+// waitIdle waits up to QuiesceTimeout for the runs in progress in every probe
+// slot to end.
+func waitIdle(s *proto.Shm) error {
+	deadline := time.Now().Add(QuiesceTimeout)
+	for i := 0; i < len(s.Probes); {
+		if atomic.LoadUint32(&s.Probes[i].Inflight) == 0 {
+			i++
+			continue
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("%w (probe slot %d)", ErrRunsInFlight, i)
+		}
+		time.Sleep(100 * time.Microsecond)
+	}
+	return nil
 }
 
 // freeStubs gives the stubs of the unpatched sites back to the runtime,

@@ -678,7 +678,15 @@ code cannot use floating point, which the dyninst program does not need
   for every count to reach zero (up to 5s, then it reports the probes it
   gave up on) and drains the output ring once more, so no record of a
   detached probe is left for the next session, which reuses its ids. An
-  attach that fails part-way does the same before it returns.
+  attach that fails part-way does the same before it returns. Neither
+  covers a session that lost its lease, or whose restore failed: so before
+  it loads its program, an attach waits (up to 5s, else it fails with
+  `ErrRunsInFlight`) until no run of any slot is in progress, then
+  discards both rings. A run left in progress there, by a thread the
+  stress test stopped with the whole process, would otherwise go on with
+  the new program's maps and settings, and its records would decode as
+  the new session's. The chaos test hit that on arm64: 3,556 decode errors
+  ("expected event of type root first") right after a lease expiry.
 - **Stubs are reused, trampoline pages are not freed.** Stubs share
   trampoline pages, 64-byte aligned. When a session detaches, the agent
   frees each site's stub (`DYNPOC_OP_FREE`), and a reset that restores every
