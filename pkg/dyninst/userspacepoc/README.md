@@ -587,6 +587,26 @@ runs on TiDB now ask for a depth of 3, as the UI does by default
 (`-max-reference-depth` of the chaos agent); a fix in the decoder (stop at the
 reference depth, or bound the output) is left for the product.
 
+The soaks also log dyninst's event buffer reporting a broken invariant,
+`eventbuf: panic-unwound range hit key ... with 1 return fragments already
+present`, thousands to millions of times in some runs. The chaos agent
+counts the cause, returns without an entry (`returns without an entry` in
+its summary): a few hundred in a 90-second run. In every one checked, the
+entry's event never reached the agent, and the run had dropped records
+because the output ring was full (the agent stalled, or a flood outran
+it). The probe program inserts a call's in-progress slot before it
+submits the entry's event, and an entry whose event is dropped before any
+fragment was sent sends no drop notification. So the call's return finds
+the slot and sends a return event that nothing pairs with. The buffer holds
+it, and each later recovered panic on the goroutine whose unwound range
+covers its depth logs the error again. The eBPF path does the same:
+system-probe's periodic `EvictOlderThan`, which the PoC's sink does not
+call, frees such records, but they log the error until then. A fix (remove
+the slot, or send a drop notification, when the entry's event is dropped)
+is left for the product. One arm64 run logged a single such return with no
+ring drops counted, while the agent kept losing its lease; its cause is
+not known.
+
 ## Results
 
 Each run is one invocation of the phase-1 agent's script (the "steady" and

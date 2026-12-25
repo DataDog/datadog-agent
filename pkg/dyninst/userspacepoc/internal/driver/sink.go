@@ -56,6 +56,10 @@ type Sink struct {
 	// Calls is the number of invocations decoded, Returns those with a
 	// return event, and PanicUnwound those that a recovered panic unwound.
 	Calls, Returns, PanicUnwound int
+	// Orphans is the number of invocations the buffer gave up holding
+	// with a return event but no entry event, and Evictions those it
+	// decoded early to stay within its budget.
+	Orphans, Evictions int
 	// Drops counts the drop notifications, by reason.
 	Drops map[output.DropReason]int
 	// Pairing counts the events by what they expect of the other side of
@@ -233,6 +237,7 @@ func (k *Sink) Flush() {
 // budget.
 func (k *Sink) evicted() {
 	for _, r := range k.buf.TakePendingBudgetEvictions() {
+		k.Evictions++
 		k.emit(r)
 	}
 }
@@ -247,6 +252,11 @@ func (k *Sink) emit(r eventbuf.Ready) {
 		}
 	}()
 	if r.Entry == nil {
+		k.Orphans++
+		if k.Orphans <= 3 {
+			log.Printf("orphan: a return without an entry: %+v (panic "+
+				"unwound %v, return lost %v)", r.Key, r.PanicUnwound, r.ReturnLost)
+		}
 		return
 	}
 	k.Calls++

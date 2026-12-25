@@ -181,6 +181,7 @@ func main() {
 		// Sessions whose lease expired while the agent was stopped.
 		leaseLost                                   int
 		events, decodeErrs, calls, returns, unwound int
+		orphans, evictions                          int
 		probes                                      map[string]int
 	}
 	st.probes = map[string]int{}
@@ -458,6 +459,8 @@ func main() {
 		st.calls += k.Calls
 		st.returns += k.Returns
 		st.unwound += k.PanicUnwound
+		st.orphans += k.Orphans
+		st.evictions += k.Evictions
 		after := stats(s)
 		if d := after.sub(before); d.aborts > 0 || d.budget > 0 || d.disabled > 0 {
 			fail("probes %v: %d runs aborted by faults, %d over budget, %d "+
@@ -481,9 +484,10 @@ func main() {
 		"faults in displaced instructions %d, reads of bad addresses %d\n",
 		fin.hits, s.StatDNRuns, st.events, st.calls, st.returns, st.unwound,
 		st.decodeErrs, s.StatTrapHits, s.StatFaultRemaps, s.StatCopyFaults)
-	fmt.Printf("ring drops: output %d, drop notices %d\n",
+	fmt.Printf("ring drops: output %d, drop notices %d; returns without "+
+		"an entry %d, calls decoded early for the buffer's budget %d\n",
 		atomic.LoadUint64(&s.OutRing.Dropped),
-		atomic.LoadUint64(&s.DropRing.Dropped))
+		atomic.LoadUint64(&s.DropRing.Dropped), st.orphans, st.evictions)
 	fmt.Printf("stop-the-world: rounds %d, retries %d (pc inside %d, on a "+
 		"stack %d, nested %d, timeout %d, busy %d), stops sent with a "+
 		"fault signal %d, max threads %d, max %v\n",
