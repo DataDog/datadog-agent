@@ -1556,6 +1556,19 @@ static int sigframe_pc_at(uint64_t addr) {
 #endif
 }
 
+// The low bits that are zero in any PC a signal frame saves: arm64
+// instructions are 4-byte aligned. Stacks keep unaligned words that pass
+// sigframe_pc_at's arm64 check: Go's tracebacks record an interrupted
+// frame's PC + 1, followed by a word that is often zero. A 4-byte patch
+// region has no aligned PC strictly inside it, so only such words can match
+// it, and one on the stack of a thread that sleeps for seconds would refuse
+// every retry of a patch until the patch fails.
+#if defined(__aarch64__)
+#define SAVED_PC_ALIGN_MASK 3ull
+#else
+#define SAVED_PC_ALIGN_MASK 0ull
+#endif
+
 // Reports whether [a, end) holds a signal frame whose saved PC is strictly
 // inside (lo, hi).
 static int scan_frames(uint64_t a, uint64_t end, uint64_t lo, uint64_t hi) {
@@ -1573,6 +1586,7 @@ static int scan_frames(uint64_t a, uint64_t end, uint64_t lo, uint64_t hi) {
     }
     for (uint64_t i = 0; i < chunk / 8; i++) {
       if (stw_scan_buf[i] > lo && stw_scan_buf[i] < hi &&
+          (stw_scan_buf[i] & SAVED_PC_ALIGN_MASK) == 0 &&
           sigframe_pc_at(a + 8 * i)) {
         return 1;
       }

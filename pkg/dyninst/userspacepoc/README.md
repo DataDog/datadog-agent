@@ -212,7 +212,16 @@ runtime should become a plugin of `libdd_go_hook` or stay separate is open.
      x28) the thread stopped with: Go places stacks next to one another, and
      those above keep other threads' stale signal frames, which blocked
      every retry until they were overwritten. On no Go stack, it covers
-     32KB.
+     32KB. On arm64 it takes only 4-aligned words for saved PCs: Go's
+     tracebacks leave an interrupted frame's PC + 1 on stacks, often
+     followed by a zero, which passes for a PSTATE. Such a word is the only
+     kind that lies strictly inside a 4-byte region. Before this, one on
+     the stack of an M that slept for seconds refused every retry until a
+     patch failed with `EAGAIN`, once in a soak of 66 runs (a live
+     reading caught `site + 1` and a zero on a thread in `runtime.futex`).
+     testprog's `DYNPOC_STALE_PCS=1` (cgo builds) starts a C thread that
+     sleeps on such words for each instruction of the hot functions: with
+     the old scan, every patch in them failed.
    - Otherwise it writes the bytes through `/proc/self/mem`, which writes
      through the read-only text mapping (breaking copy-on-write) so text never
      becomes writable, and flushes the instruction cache. On kernels that
