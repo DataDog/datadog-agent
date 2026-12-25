@@ -2193,6 +2193,35 @@ func (c *mockFullConsumer) ConsumeSketch(_ context.Context, dimensions *Dimensio
 	)
 }
 
+// TestLegacyBucketsReset checks that a bucket count going down is handled as a reset. Without a start
+// timestamp, nothing else reveals it.
+func TestLegacyBucketsReset(t *testing.T) {
+	tr := newTranslatorWithOptions(t, WithHistogramMode(HistogramModeCounters))
+	dims := newDims("test.histogram")
+
+	slice := pmetric.NewHistogramDataPointSlice()
+	for i, buckets := range [][]uint64{{60, 40}, {66, 44}, {3, 2}, {5, 3}} {
+		p := slice.AppendEmpty()
+		p.SetTimestamp(seconds(i + 1))
+		p.ExplicitBounds().FromRaw([]float64{1})
+		p.BucketCounts().FromRaw(buckets)
+		p.SetCount(buckets[0] + buckets[1])
+	}
+
+	consumer := &mockFullConsumer{}
+	require.NoError(t, tr.mapper.MapHistogramMetrics(context.Background(), consumer, dims, slice, false))
+
+	low := newDims("test.histogram.bucket").AddTags("lower_bound:-inf", "upper_bound:1.0")
+	high := newDims("test.histogram.bucket").AddTags("lower_bound:1.0", "upper_bound:inf")
+	assert.Equal(t, []metric{
+		newCount(low, uint64(seconds(2)), 6),
+		newCount(high, uint64(seconds(2)), 4),
+		// Nothing for the third point, but the fourth one is compared with it.
+		newCount(low, uint64(seconds(4)), 2),
+		newCount(high, uint64(seconds(4)), 1),
+	}, consumer.metrics)
+}
+
 func TestLegacyBucketsTags(t *testing.T) {
 	// Test that passing the same tags slice doesn't reuse the slice.
 	ctx := context.Background()

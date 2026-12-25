@@ -552,7 +552,8 @@ func (m *defaultMapper) getLegacyBuckets(
 		count := float64(p.BucketCounts().At(idx))
 		if delta {
 			consumer.ConsumeTimeSeries(ctx, bucketDims, Count, ts, 0, count)
-		} else if dx, ok := m.bucketPts.Diff(bucketDims, startTs, ts, count); ok {
+		} else if dx, ok := m.bucketPts.Diff(bucketDims, startTs, ts, count); ok && dx >= 0 {
+			// A bucket count going down is a reset, and leaves no delta to report.
 			consumer.ConsumeTimeSeries(ctx, bucketDims, Count, ts, 0, dx)
 		}
 	}
