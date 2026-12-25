@@ -125,6 +125,9 @@ func main() {
 		"capturing it read a bad address")
 	chaos := flag.Int("chaos", 0, "workers running the chaos workload (see "+
 		"chaos.go) next to the others")
+	storm := flag.Bool("storm", false, "with -chaos: flood every thread with "+
+		"signals, resize the scheduler and run the collector and tracebacks "+
+		"constantly")
 	flag.Parse()
 	var badNext *request
 	if *badPointers {
@@ -256,7 +259,7 @@ func main() {
 		lineLoop(stop, &total)
 	}()
 	if *chaos > 0 {
-		runChaos(*chaos, stop, &wg, &total)
+		runChaos(*chaos, *storm, stop, &wg, &total)
 	}
 	var stolen atomic.Int64
 	if *stealSig != 0 {

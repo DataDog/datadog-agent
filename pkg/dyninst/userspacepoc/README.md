@@ -387,6 +387,20 @@ checks:
 `CRASHES=n` first runs n agents that kill themselves at a random moment,
 so that the next one finds what the lease restored.
 
+`STORM=1` adds to the target's workload:
+- floods of SIGURG to each of its threads, every 20µs;
+- floods of signals it handles itself (SIGUSR1, SIGUSR2, SIGCHLD, SIGWINCH);
+- GOMAXPROCS switching between 1 and the CPU count, a 5% GC target,
+  `debug.FreeOSMemory` and goroutine profiles.
+
+`STOPCONT=1` freezes the target with SIGSTOP for up to 200ms, several
+times a second, while the agent patches it.
+
+`soak.sh <hours>` runs these tests in a loop until a deadline, each with a
+random mix of the options above, the agent's probe counts and rates, cgo or
+static loading, or else the toggle, fault and agent-crash suites. It writes
+one line per run to `summary.txt` and keeps the log of each failure.
+
 ## Results
 
 Each run is one invocation of the phase-1 agent's script (the "steady" and

@@ -4,7 +4,8 @@
 # rounds, while the target checks its own results:
 #   ./run-chaos.sh [agent seconds] [target seconds]
 # CHAOS_FLAGS and TARGET_FLAGS are passed to the agent and the target; LOAD
-# and LIB are as in run-dn.sh.
+# and LIB are as in run-dn.sh. STORM=1 adds the target's -storm, and
+# STOPCONT=1 freezes the target at random moments.
 set -euo pipefail
 cd "$(dirname "$0")"
 asecs=${1:-60}
@@ -19,9 +20,20 @@ out=$(mktemp)
 lib=$PWD/runtime/${LIB:-libdynpoc.so}
 sock=$(mktemp -u /tmp/dynpoc.XXXXXX.sock)
 ./bin/testprog -duration ${tsecs}s -load "$lib" -load-after 1s \
-  -agent-socket "$sock" -chaos 8 ${TARGET_FLAGS:-} >"$out" 2>&1 &
+  -agent-socket "$sock" -chaos 8 $([ "${STORM:-0}" = 1 ] && echo -storm) ${TARGET_FLAGS:-} >"$out" 2>&1 &
 tpid=$!
 sleep 1
+# STOPCONT=1 freezes the whole target (every thread, the runtime's
+# included) for up to 200ms at random moments.
+if [ "${STOPCONT:-0}" = 1 ]; then
+  (while kill -0 $tpid 2>/dev/null; do
+    sleep 0.$((RANDOM % 9 + 1))
+    kill -STOP $tpid 2>/dev/null || break
+    sleep 0.$(printf %03d $((RANDOM % 200)))
+    kill -CONT $tpid 2>/dev/null
+  done) &
+  scpid=$!
+fi
 set +e
 # CRASHES=n first runs n agents that SIGKILL themselves at a random moment
 # of their first 3 seconds; each next agent checks that the runtime removed
@@ -38,6 +50,8 @@ for i in $(seq 1 ${CRASHES:-0}); do
 done
 ./bin/chaos -listen "$sock" -duration ${asecs}s ${CHAOS_FLAGS:-}
 astatus=$?
+[ -n "${scpid:-}" ] && kill $scpid 2>/dev/null
+kill -CONT $tpid 2>/dev/null
 wait $tpid
 tstatus=$?
 set -e

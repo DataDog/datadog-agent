@@ -16,9 +16,13 @@ import (
 	"io"
 	"math"
 	"math/big"
+	"os"
 	"os/exec"
+	"os/signal"
 	"regexp"
 	"runtime"
+	"runtime/debug"
+	"runtime/pprof"
 	"slices"
 	"sort"
 	"strconv"
@@ -265,7 +269,7 @@ func chaosGrow(depth int, c chaosCase, i int) string {
 // runChaos starts n workers on the chaos cases and the disturbance
 // goroutines, which run until stop is closed. Every result is checked; a
 // mismatch panics.
-func runChaos(n int, stop <-chan struct{}, wg *sync.WaitGroup, total *atomic.Int64) {
+func runChaos(n int, storm bool, stop <-chan struct{}, wg *sync.WaitGroup, total *atomic.Int64) {
 	// Let the chaos agent read /proc/<pid>/mem to compare the program text
 	// with the executable, under Yama's ptrace scope 1 (PR_SET_PTRACER,
 	// PR_SET_PTRACER_ANY).
@@ -346,6 +350,9 @@ func runChaos(n int, stop <-chan struct{}, wg *sync.WaitGroup, total *atomic.Int
 			time.Sleep(2 * time.Millisecond)
 		}
 	}()
+	if storm {
+		chaosStorm(stopped, wg)
+	}
 	// Timer, channel and mutex churn, and frequent forced collections.
 	wg.Add(1)
 	go func() {
@@ -373,4 +380,93 @@ func runChaos(n int, stop <-chan struct{}, wg *sync.WaitGroup, total *atomic.Int
 			}
 		}
 	}()
+}
+
+// chaosStorm adds what makes stopping the world and running probes hardest:
+// signals at every thread all the time, signal handlers of the program's
+// own, the scheduler resizing, and the collector and tracebacks running
+// constantly.
+func chaosStorm(stopped func() bool, wg *sync.WaitGroup) {
+	pid := syscall.Getpid()
+	// SIGURG, Go's preemption signal and the runtime's stop signal, at
+	// random threads.
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		var tids []int
+		for n := 0; !stopped(); n++ {
+			if n%256 == 0 {
+				tids = threadIDs()
+			}
+			for _, tid := range tids {
+				if n%3 == 0 || tid%7 == n%7 {
+					_ = syscall.Tgkill(pid, tid, syscall.SIGURG)
+				}
+			}
+			time.Sleep(20 * time.Microsecond)
+		}
+	}()
+	// Signals the program handles itself, sent to the process, so that the
+	// kernel picks the thread, and drained by os/signal's thread.
+	ch := make(chan os.Signal, 64)
+	signal.Notify(ch, syscall.SIGUSR1, syscall.SIGUSR2, syscall.SIGCHLD,
+		syscall.SIGWINCH)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for !stopped() {
+			select {
+			case <-ch:
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+		signal.Stop(ch)
+	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		sigs := []syscall.Signal{syscall.SIGUSR1, syscall.SIGUSR2,
+			syscall.SIGCHLD, syscall.SIGWINCH}
+		for n := 0; !stopped(); n++ {
+			for i := 0; i < 8; i++ {
+				_ = syscall.Kill(pid, sigs[(n+i)%len(sigs)])
+			}
+			time.Sleep(200 * time.Microsecond)
+		}
+	}()
+	// The scheduler resizing (each change stops Go's world), the collector
+	// at a low target, memory returned to the system, and every
+	// goroutine's stack walked.
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		max := runtime.GOMAXPROCS(0)
+		defer runtime.GOMAXPROCS(max)
+		old := debug.SetGCPercent(5)
+		defer debug.SetGCPercent(old)
+		for n := 1; !stopped(); n++ {
+			runtime.GOMAXPROCS(1 + n%max)
+			if n%16 == 0 {
+				debug.FreeOSMemory()
+			}
+			if n%4 == 0 {
+				_ = pprof.Lookup("goroutine").WriteTo(io.Discard, 1)
+			}
+			time.Sleep(time.Duration(1+n%10) * time.Millisecond)
+		}
+	}()
+}
+
+func threadIDs() []int {
+	ents, err := os.ReadDir("/proc/self/task")
+	if err != nil {
+		return nil
+	}
+	tids := make([]int, 0, len(ents))
+	for _, e := range ents {
+		if tid, err := strconv.Atoi(e.Name()); err == nil {
+			tids = append(tids, tid)
+		}
+	}
+	return tids
 }
