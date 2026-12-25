@@ -145,13 +145,19 @@ tidb)
       -P "$port" -status "$sport" -L error
   }
   # Before the agent: the TPC-C tables. load and final use them.
+  # A fresh server bootstraps its system tables first, which under a stop-
+  # the-world storm and a busy host can take over half a minute.
   setup() {
     local i
-    for i in $(seq 1 30); do
+    for i in $(seq 1 120); do
       "${sqlcheck[@]}" -round 0 -rows 1 >/dev/null 2>&1 && break
+      kill -0 $ppid 2>/dev/null || died "while starting"
+      [ "$i" -eq 120 ] && fail "the server took no connections in 120s"
       sleep 1
     done
-    "${tpc[@]}" tpcc prepare --warehouses 4 -T 8 >/dev/null
+    echo "the server took connections after ${i}s"
+    "${tpc[@]}" tpcc prepare --warehouses 4 -T 8 >/dev/null ||
+      fail "tpcc prepare failed"
   }
   load() {
     case $((RANDOM % 3)) in
@@ -208,12 +214,13 @@ cleanup() {
   rm -rf "$data"
 }
 trap cleanup EXIT
-# died reports the program's exit and the end of its output.
-died() {
-  echo "FAIL: the program died $1"
+# fail reports a failure and the end of the program's output.
+fail() {
+  echo "FAIL: $1"
   tail -20 "$out"
   exit 1
 }
+died() { fail "the program died $1"; }
 # agent waits for the agent with the given pid, and kills it if the program
 # dies first: an agent waits forever for a program to connect.
 agent() {
