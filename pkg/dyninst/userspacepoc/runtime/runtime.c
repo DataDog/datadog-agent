@@ -28,6 +28,10 @@
 #include <ucontext.h>
 
 #include "dynpoc.h"
+
+#ifndef SI_TKILL
+#define SI_TKILL (-6)
+#endif
 #include "sys.h"
 #include "../native/native.h"
 
@@ -646,6 +650,9 @@ struct stw_slot {
   int32_t dead; // The thread exited: the slot can take another thread.
   uint32_t nested;
   uint64_t acked; // Generation acknowledged.
+  // Nonzero from when the coordinator sends the thread the alternate stop
+  // signal (see stw_send_alt) until the thread's handler takes it.
+  uint64_t alt_gen;
   uint64_t pc;
   uint64_t sp;
   uint64_t g; // Go's g register (r14, x28) where the thread stopped.
@@ -781,6 +788,7 @@ static int chain_install(struct chain *c) {
 }
 
 static void stw_stop(void *ucv);
+static struct stw_slot *stw_self_slot(void);
 static void stw_handler(int sig, siginfo_t *si, void *ucv);
 static int in_runtime_code(uint64_t pc);
 
@@ -863,6 +871,16 @@ static struct chain fault_chains[NFAULT_CHAINS] = {
 };
 
 static void fault_handler(int sig, siginfo_t *si, void *ucv) {
+  // The alternate stop signal (see stw_send_alt). A real fault has a
+  // positive si_code.
+  if ((sig == SIGSEGV || sig == SIGBUS) && si->si_code == SI_TKILL &&
+      si->si_pid == self_pid) {
+    struct stw_slot *s = stw_self_slot();
+    if (s && __atomic_exchange_n(&s->alt_gen, 0, __ATOMIC_ACQ_REL)) {
+      stw_stop(ucv);
+      return;
+    }
+  }
   struct chain *c = &fault_chains[0];
   for (int i = 0; i < NFAULT_CHAINS; i++) {
     if (fault_chains[i].sig == sig) {
@@ -948,16 +966,7 @@ static void stw_stop(void *ucv) {
   if (__atomic_load_n(&stw_release, __ATOMIC_ACQUIRE) >= gen) {
     return;
   }
-  int tid = dp_gettid();
-  uint32_t n = __atomic_load_n(&stw_nslots, __ATOMIC_ACQUIRE);
-  struct stw_slot *s = NULL;
-  for (uint32_t i = 0; i < n; i++) {
-    if (__atomic_load_n(&stw_slots[i].tid, __ATOMIC_ACQUIRE) == tid &&
-        !__atomic_load_n(&stw_slots[i].dead, __ATOMIC_ACQUIRE)) {
-      s = &stw_slots[i];
-      break;
-    }
-  }
+  struct stw_slot *s = stw_self_slot();
   if (!s) {
     return;
   }
@@ -1003,6 +1012,19 @@ static void stw_stop(void *ucv) {
 #elif defined(__aarch64__)
   __asm__ volatile("isb" ::: "memory");
 #endif
+}
+
+// The calling thread's slot, or NULL.
+static struct stw_slot *stw_self_slot(void) {
+  int tid = dp_gettid();
+  uint32_t n = __atomic_load_n(&stw_nslots, __ATOMIC_ACQUIRE);
+  for (uint32_t i = 0; i < n; i++) {
+    if (__atomic_load_n(&stw_slots[i].tid, __ATOMIC_ACQUIRE) == tid &&
+        !__atomic_load_n(&stw_slots[i].dead, __ATOMIC_ACQUIRE)) {
+      return &stw_slots[i];
+    }
+  }
+  return NULL;
 }
 
 static int parse_int(const char *s) {
@@ -1101,6 +1123,7 @@ static int stw_add_new_threads(int first) {
         s = free_slot;
         __atomic_store_n(&s->tid, 0, __ATOMIC_RELEASE);
         s->acked = 0;
+        s->alt_gen = 0;
         s->pc = s->sp = 0;
         s->nested = 0;
         s->gone = 0;
@@ -1133,12 +1156,13 @@ static int stw_add_new_threads(int first) {
 enum task_state {
   TASK_RUNNABLE, // It may still acknowledge.
   TASK_EXITED,   // It exited (its entry is gone, or it is a zombie).
-  TASK_BLOCKED,  // It cannot take the stop signal: it is stopped or blocks it.
+  TASK_BLOCKED,  // It cannot take a stop signal: it is stopped.
+  TASK_MASKED,   // It blocks the stop signal (SIGURG): blk has its mask.
 };
 
 static char task_status_buf[4096];
 
-static enum task_state task_state(int tid) {
+static enum task_state task_state(int tid, uint64_t *blk) {
   char path[64] = "/proc/self/task/";
   char digits[16];
   int nd = 0;
@@ -1196,12 +1220,46 @@ static enum task_state task_state(int tid) {
         mask = mask << 4 | (uint64_t)d;
       }
       if (mask & (1ull << (stw_chain.sig - 1))) {
-        return TASK_BLOCKED;
+        *blk = mask;
+        return TASK_MASKED;
       }
     }
     line = *next ? next + 1 : next;
   }
   return TASK_RUNNABLE;
+}
+
+// Sends the thread of slot s, which blocks the stop signal (blk is its
+// mask), a stop request with the first of SIGSEGV and SIGBUS it does not
+// block, if c's handler is installed for it. fault_handler, which takes the
+// request (s->alt_gen) and stops the thread, tells it from a fault by its
+// si_code. Go never blocks either signal (they are _SigUnblock), not even
+// in the thread os/signal keeps with the other signals blocked, which
+// blocks SIGURG when async preemption is off (GODEBUG=asyncpreemptoff=1);
+// and the Go runtime ignores either signal sent by kill, should it ever
+// reach it. Returns 0, -ESRCH if the thread exited, or -EBUSY if no signal
+// can reach it.
+static int stw_send_alt(struct stw_slot *s, uint64_t blk, uint64_t gen) {
+  for (int i = 0; i < 2; i++) {
+    struct chain *c = &fault_chains[i];
+    if (blk & (1ull << (c->sig - 1))) {
+      continue;
+    }
+    struct dp_sigaction cur;
+    if (dp_rt_sigaction(c->sig, NULL, &cur) != 0 ||
+        !(cur.flags & SA_SIGINFO) || cur.handler != c->handler) {
+      continue;
+    }
+    __atomic_store_n(&s->alt_gen, gen, __ATOMIC_RELEASE);
+    long r = dp_syscall(SYS_tgkill, self_pid, s->tid, c->sig);
+    if (r == 0) {
+      __atomic_fetch_add(&shm->stat_stw_alt, 1, __ATOMIC_RELAXED);
+      return 0;
+    }
+    __atomic_store_n(&s->alt_gen, 0, __ATOMIC_RELEASE);
+    return r == -ESRCH ? -ESRCH : -EBUSY;
+  }
+  return -EBUSY;
 }
 
 // Waits for every live slot to acknowledge gen. Returns 0, -ETIMEDOUT if a
@@ -1216,11 +1274,32 @@ static int stw_wait_acks(uint64_t gen) {
       now = now_ns();
       if (now > check || now > deadline) {
         check = now + STW_STATE_CHECK_NS;
-        switch (task_state(s->tid)) {
+        uint64_t blk = 0;
+        switch (task_state(s->tid, &blk)) {
         case TASK_EXITED:
           s->gone = 1;
           __atomic_store_n(&s->dead, 1, __ATOMIC_RELEASE);
           continue;
+        case TASK_MASKED: {
+          if (__atomic_load_n(&s->alt_gen, __ATOMIC_ACQUIRE) == gen) {
+            // Sent this round: the thread has yet to run the handler.
+            if (now > deadline) {
+              return -ETIMEDOUT;
+            }
+            break;
+          }
+          int r = stw_send_alt(s, blk, gen);
+          if (r == -ESRCH) {
+            s->gone = 1;
+            __atomic_store_n(&s->dead, 1, __ATOMIC_RELEASE);
+            continue;
+          }
+          if (r == 0) {
+            break;
+          }
+          __atomic_fetch_add(&shm->stat_stw_busy, 1, __ATOMIC_RELAXED);
+          return -EBUSY;
+        }
         case TASK_BLOCKED:
           __atomic_fetch_add(&shm->stat_stw_busy, 1, __ATOMIC_RELAXED);
           return -EBUSY;

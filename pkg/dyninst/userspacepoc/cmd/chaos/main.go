@@ -241,12 +241,12 @@ func main() {
 			failHook = func() {
 				ld := func(p *uint64) uint64 { return atomic.LoadUint64(p) }
 				log.Printf("runtime: cmd %d ack %d result %d; stw rounds %d "+
-					"retries %d (timeout %d, busy %d, pc %d, stack %d, "+
+					"retries %d (timeout %d, busy %d, alt %d, pc %d, stack %d, "+
 					"nested %d), threads max %d, last %v, max %v; lease "+
 					"expiries %d, sites restored %d, signal reinstalls %d",
 					ld(&s.CmdSeq), ld(&s.AckSeq), s.Result, ld(&s.StatSTWRounds),
 					ld(&s.StatSTWRetries), ld(&s.StatRetryTimeout),
-					ld(&s.StatSTWBusy), ld(&s.StatRetryPCInside),
+					ld(&s.StatSTWBusy), ld(&s.StatSTWAlt), ld(&s.StatRetryPCInside),
 					ld(&s.StatRetryStack), ld(&s.StatRetryNested),
 					ld(&s.StatSTWThreadsMax),
 					time.Duration(ld(&s.StatSTWLastNs)),
@@ -392,9 +392,11 @@ func main() {
 		fin.hits, s.StatDNRuns, st.events, st.calls, st.returns, st.unwound,
 		st.decodeErrs, s.StatTrapHits, s.StatFaultRemaps, s.StatCopyFaults)
 	fmt.Printf("stop-the-world: rounds %d, retries %d (pc inside %d, on a "+
-		"stack %d, nested %d, timeout %d), max threads %d, max %v\n",
+		"stack %d, nested %d, timeout %d, busy %d), stops sent with a "+
+		"fault signal %d, max threads %d, max %v\n",
 		s.StatSTWRounds, s.StatSTWRetries, s.StatRetryPCInside,
 		s.StatRetryStack, s.StatRetryNested, s.StatRetryTimeout,
+		s.StatSTWBusy, s.StatSTWAlt,
 		s.StatSTWThreadsMax, time.Duration(s.StatSTWMaxNs))
 	fmt.Printf("sessions that lost their lease %d (runtime lease expiries %d)\n",
 		st.leaseLost, s.StatLeaseExpiries)

@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 #define DYNPOC_MAGIC 0x31434f504e5944ULL /* "DYNPOC1" little-endian. */
-#define DYNPOC_VERSION 21
+#define DYNPOC_VERSION 22
 
 #define DYNPOC_ARCH_AMD64 1
 #define DYNPOC_ARCH_ARM64 2
@@ -272,6 +272,9 @@ struct dynpoc_shm {
   // patches again and so takes over the sites left: an agent that saw the
   // expiry (stat_lease_expiries) waits for 0 before it reads the text.
   uint64_t restoring;
+  // Stop requests sent with a fault signal (SIGSEGV or SIGBUS) to a thread
+  // that blocks SIGURG.
+  uint64_t stat_stw_alt;
 
   // Fault isolation settings, written by the agent. fault_limit: aborted
   // runs after which a probe is disabled (0 means 1). run_budget_ns: the

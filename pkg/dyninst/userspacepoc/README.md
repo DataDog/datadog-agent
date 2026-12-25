@@ -134,12 +134,22 @@ runtime should become a plugin of `libdd_go_hook` or stay separate is open.
      malloc is allowed while threads are stopped.
    - It sends each thread `SIGURG` with `tgkill`, and repeats both steps
      until a pass finds no new threads. `SIGURG` is Go's async-preemption
-     signal: Go never blocks it, not even in the thread `os/signal` keeps with
-     every other signal blocked, and its handler tolerates spurious
+     signal: Go does not block it, not even in the thread `os/signal` keeps
+     with every other signal blocked, and its handler tolerates spurious
      deliveries. The runtime's handler runs the stop logic and then forwards
      every delivery to the handler it replaced. The installation is
      re-checked before each round, in case something (`signal.Reset`, a C
      library) replaced it.
+   - With async preemption off (`GODEBUG=asyncpreemptoff=1`), Go does block
+     `SIGURG` in that `os/signal` thread, for good. A thread that blocks
+     `SIGURG` (its `SigBlk` in `/proc/self/task/<tid>/status`) gets the stop
+     request as a `SIGSEGV` instead, or a `SIGBUS` if it blocks that, sent
+     with `tgkill`. Go never blocks either (they are `_SigUnblock`), and
+     ignores either one if `kill` sent it. The runtime's fault handler,
+     chained in front of Go's, tells the request from a fault by its
+     `si_code` (`SI_TKILL`) and sender (the target's own pid), and by the
+     slot's pending flag. It stops the thread and does not forward the
+     signal. The request is sent only while that handler is installed.
    - Each signal handler records its interrupted PC and SP. It notes whether
      the SP lies on the thread's alternate signal stack, which means the signal
      interrupted another signal handler (Go's). It then acknowledges and sleeps
@@ -706,13 +716,18 @@ code cannot use floating point, which the dyninst program does not need
   beyond that is never freed), and an agent that dies leaves its stubs
   quarantined until the next reset.
 - **Threads that do not acknowledge the stop.** A thread that has not
-  acknowledged within 1ms and blocks `SIGURG` (or is stopped) ends the round
-  at once, and the round is retried 1ms later; one that is runnable gets
-  100ms. Go blocks `SIGURG` only for moments: while one of its signal
-  handlers runs, and around thread creation and exit. The chaos test (see
-  [The stress target](#the-stress-target)) hit such a thread within seconds.
-  A thread that still cannot take the signal after 3s, such as one stopped
-  by a debugger, fails the patch with `EBUSY`.
+  acknowledged within 1ms and blocks `SIGURG` gets the request again as a
+  fault signal (see step 3 of the patch). If it blocks `SIGSEGV` and
+  `SIGBUS` too, or it is stopped, it ends the round at once, and the round
+  is retried 1ms later; a runnable thread gets 100ms. Go blocks every
+  signal only for moments: while one of its signal handlers runs, and
+  around thread creation and exit. The chaos test (see
+  [The stress target](#the-stress-target)) hit such a thread within
+  seconds. A thread that still cannot take a signal after 3s fails the
+  patch with `EBUSY`: one stopped by a debugger, or a C thread that blocks
+  every signal. Before the fault-signal request, every patch in a program
+  run with `GODEBUG=asyncpreemptoff=1` failed this way; the chaos test now
+  passes with it (7,236 of 7,278 stop rounds used the fault signal).
 - **Unhandled thread states.**
   - vfork children (Go's `os/exec`) share the address space but are not in
     `/proc/self/task`. They run only `syscall` package code before `exec`.
