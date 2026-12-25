@@ -149,18 +149,21 @@ func main() {
 	var hot hotSpecs
 	log.Printf("pid %d: %d candidate functions", pid, len(cands))
 	text := textSegment(t.Bin.File(), s.ExeBias)
-	// The address of testprog's count of finished hotRun calls, 0 if none.
-	var hotRunsAddr uint64
-	hotRuns := func() uint64 {
-		if hotRunsAddr == 0 {
+	// The addresses of testprog's counts of finished hotRun and hotCgoRun
+	// calls, 0 if none.
+	var hotRunsAddr, cgoRunsAddr uint64
+	readCount := func(addr uint64, name string) uint64 {
+		if addr == 0 {
 			return 0
 		}
-		v, err := readWord(pid, hotRunsAddr)
+		v, err := readWord(pid, addr)
 		if err != nil {
-			log.Printf("reading main.hotRunsDone: %v", err)
+			log.Printf("reading %s: %v", name, err)
 		}
 		return v
 	}
+	hotRuns := func() uint64 { return readCount(hotRunsAddr, "main.hotRunsDone") }
+	cgoRuns := func() uint64 { return readCount(cgoRunsAddr, "main.hotCgoRunsDone") }
 	// The address of testprog's flag that its chaos workers started, 0 if
 	// none.
 	var workersAddr uint64
@@ -172,6 +175,9 @@ func main() {
 			}
 			if sym.Name == "main.hotRunsDone" {
 				hotRunsAddr = sym.Value + s.ExeBias
+			}
+			if sym.Name == "main.hotCgoRunsDone" {
+				cgoRunsAddr = sym.Value + s.ExeBias
 			}
 			if sym.Name == "main.chaosWorkersStarted" {
 				workersAddr = sym.Value + s.ExeBias
@@ -400,8 +406,8 @@ func main() {
 		start := time.Now()
 		// The hotRun calls that ended while the probes were on: a toggle
 		// can keep them off for a few of the calls, which end in bunches.
-		var runsOn uint64
-		onSince := hotRuns()
+		var runsOn, cgoRunsOn uint64
+		onSince, cgoOnSince := hotRuns(), cgoRuns()
 		end := start.Add(time.Duration(rng.Int63n(int64(*maxRound))))
 		on := true
 		lost := false
@@ -431,6 +437,7 @@ func main() {
 			if pastEnd && !on || !pastEnd && rng.Intn(40) == 0 {
 				if on {
 					runsOn += hotRuns() - onSince
+					cgoRunsOn += cgoRuns() - cgoOnSince
 				}
 				on = !on
 				if err := ses.Toggle(on); errors.Is(err, driver.ErrLeaseLost) {
@@ -444,7 +451,7 @@ func main() {
 				}
 				st.toggles++
 				if on {
-					onSince = hotRuns()
+					onSince, cgoOnSince = hotRuns(), cgoRuns()
 				}
 			}
 			time.Sleep(time.Duration(rng.Intn(2000)) * time.Microsecond)
@@ -454,6 +461,7 @@ func main() {
 		lost = lost || ses.LeaseLost()
 		if on {
 			runsOn += hotRuns() - onSince
+			cgoRunsOn += cgoRuns() - cgoOnSince
 		}
 		if lost {
 			// The runtime restored the sites: the round's probes stopped
@@ -469,18 +477,29 @@ func main() {
 			// A hotRun call takes 400 rounds of the other hot functions, and
 			// one in 8 runs a GC: a probe on it says nothing in a round in
 			// which fewer than 16 ended while the probes were on.
-			var idle map[string]bool
+			idle := map[string]bool{}
 			if hotRunsAddr != 0 && runsOn < 16 {
-				idle = map[string]bool{"main.hotRun": true}
+				idle["main.hotRun"] = true
+			}
+			// A hotCgoRun call runs every line of the cgo hot functions,
+			// whose callbacks can each wait long for a P under a storm of
+			// stops of the world: they say nothing in a round in which fewer
+			// than 4 calls ended while the probes were on.
+			if cgoRunsAddr != 0 && cgoRunsOn < 4 {
+				for _, fn := range []string{"main.hotCgoRun", "main.hotCgo",
+					"main.hotCgoThread", "main.hotCgoBack"} {
+					idle[fn] = true
+				}
 			}
 			if silent {
 				// Say whether the probes were in place, how often each ran,
 				// and what the workload was doing.
 				ss := ses.C.S
 				log.Printf("round %d: %d functions fired: hotRun ends while on %d, "+
-					"in all %d; restoring %d, lease %v, heartbeat %d, "+
+					"in all %d; hotCgoRun ends while on %d, in all %d; "+
+					"restoring %d, lease %v, heartbeat %d, "+
 					"expiries %d", st.rounds, len(firedFns(ses, funcs)), runsOn,
-					hotRuns(),
+					hotRuns(), cgoRunsOn, cgoRuns(),
 					atomic.LoadUint64(&ss.Restoring),
 					time.Duration(atomic.LoadUint64(&ss.LeaseNs)),
 					atomic.LoadUint64(&ss.Heartbeat),
@@ -754,7 +773,7 @@ func (h *hotSpecs) record(specs []string, ses *driver.Session, funcs funcTable,
 	for _, sp := range specs {
 		fn, _, _ := strings.Cut(sp, "@")
 		if !fired[fn] && idle[fn] {
-			log.Printf("silent, but few calls of %s ended in the round: %s", fn, sp)
+			log.Printf("silent, but few calls of its workload ended in the round: %s", sp)
 			continue
 		}
 		h.attached++

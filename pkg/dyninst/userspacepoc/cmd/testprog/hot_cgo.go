@@ -66,7 +66,10 @@ static uint64_t hot_c_thread(uint64_t x) {
 */
 import "C"
 
-import "fmt"
+import (
+	"fmt"
+	"sync/atomic"
+)
 
 // The cgo part of the hot workload (cgo builds only): Go calls C, which
 // calls back into Go, on Go's threads and on threads that C creates, and
@@ -92,6 +95,10 @@ func hotCgoThread(x uint64) uint64 {
 	return uint64(C.hot_c_thread(C.uint64_t(x)))
 }
 
+// hotCgoRunsDone counts the hotCgoRun calls that returned. The chaos agent
+// reads it from the target's memory, as it does hotRunsDone.
+var hotCgoRunsDone atomic.Uint64
+
 // hotCgoRun is the chaos case of the cgo workload.
 func hotCgoRun(i int) string {
 	var acc uint64
@@ -102,7 +109,9 @@ func hotCgoRun(i int) string {
 			acc ^= hotCgoThread(x)
 		}
 	}
-	return fmt.Sprintf("%x", acc)
+	r := fmt.Sprintf("%x", acc)
+	hotCgoRunsDone.Add(1)
+	return r
 }
 
 func init() { chaosCases = append(chaosCases, chaosCase{"cgo", hotCgoRun}) }
