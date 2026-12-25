@@ -542,6 +542,15 @@ SIGURG, SIGPROF, SIGWINCH and SIGCHLD to random threads of the program,
 `run-chaos.sh`. The run fails if the agent fails, the program dies or logs a
 panic, or the checker reads back a wrong value.
 
+Probes on etcd showed what decoding costs for large values: the decoder
+(`pkg/dyninst/decode`, which the eBPF path uses too) renders an array held
+in a captured value element by element, with no cap on the count, so a
+snapshot of a bbolt cursor, with an 8 KiB array in it, takes 8,192 JSON
+values. A chaos round that decoded 2,000 such snapshots ran for minutes,
+which looked like the agent hung. The chaos agent now stops decoding a
+round's events 3 s in, and only counts the rest. The decoder is left as
+it is here: capping arrays would change the snapshots of the product.
+
 ## Results
 
 Each run is one invocation of the phase-1 agent's script (the "steady" and

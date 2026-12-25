@@ -41,6 +41,9 @@ type Sink struct {
 	// DecodeMax is how many events to decode; the rest are only counted
 	// (negative: decode all).
 	DecodeMax int
+	// DecodeUntil, if not zero, is when to stop decoding: the events after
+	// it are only counted.
+	DecodeUntil time.Time
 	// Out, if set, receives each decoded snapshot: the probe's ID, the raw
 	// event (the first fragment of the entry or line event) and the
 	// snapshot as dyninst's decoder renders it for the intake. The slices
@@ -247,7 +250,8 @@ func (k *Sink) emit(r eventbuf.Ready) {
 		return
 	}
 	k.Calls++
-	if k.DecodeMax >= 0 && k.Calls > k.DecodeMax {
+	if k.DecodeMax >= 0 && k.Calls > k.DecodeMax ||
+		!k.DecodeUntil.IsZero() && time.Now().After(k.DecodeUntil) {
 		return
 	}
 	ev := decode.Event{

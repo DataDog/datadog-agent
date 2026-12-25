@@ -322,6 +322,10 @@ func main() {
 			fail("sink: %v", err)
 		}
 		k.DecodeMax = 2000
+		// The decoder renders a fixed-size array in full, element by element:
+		// 2,000 snapshots of etcd's bbolt cursors, with arrays of 8 KiB,
+		// take minutes. Past a few seconds, the round only counts events.
+		k.DecodeUntil = time.Now().Add(3 * time.Second)
 		ses.OnDrop = k.HandleDrop
 		start := time.Now()
 		// The hotRun calls that ended while the probes were on: a toggle
@@ -350,7 +354,11 @@ func main() {
 				lost = true
 				break
 			}
-			if rng.Intn(40) == 0 {
+			// Past the round's end, the probes stay on while the round waits
+			// for them to fire: with a heavy decode, an iteration can take
+			// long enough that a toggle would keep them off for the wait.
+			pastEnd := !time.Now().Before(end)
+			if pastEnd && !on || !pastEnd && rng.Intn(40) == 0 {
 				if on {
 					runsOn += hotRuns() - onSince
 				}
