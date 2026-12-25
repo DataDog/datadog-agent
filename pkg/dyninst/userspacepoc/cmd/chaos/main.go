@@ -106,9 +106,18 @@ func main() {
 		probes                                             map[string]int
 	}
 	st.probes = map[string]int{}
+	// failHook, once set, prints the runtime's state for a failure.
+	var failHook func()
 	fail := func(format string, args ...any) {
 		log.Printf("FAIL (seed %d, round %d): %s", *seed, st.rounds,
 			fmt.Sprintf(format, args...))
+		if err := syscall.Kill(pid, 0); err != nil {
+			log.Printf("the target is gone: %v", err)
+		}
+		if failHook != nil {
+			failHook()
+		}
+		dumpThreads(pid)
 		os.Exit(1)
 	}
 	checkTarget := func(when string) {
@@ -149,6 +158,24 @@ func main() {
 		}
 		if n := len(cp.Native.AttachPoints); n > proto.MaxProbes {
 			continue
+		}
+		if failHook == nil {
+			failHook = func() {
+				ld := func(p *uint64) uint64 { return atomic.LoadUint64(p) }
+				log.Printf("runtime: cmd %d ack %d result %d; stw rounds %d "+
+					"retries %d (timeout %d, busy %d, pc %d, stack %d, "+
+					"nested %d), threads max %d, last %v, max %v; lease "+
+					"expiries %d, sites restored %d, signal reinstalls %d",
+					ld(&s.CmdSeq), ld(&s.AckSeq), s.Result, ld(&s.StatSTWRounds),
+					ld(&s.StatSTWRetries), ld(&s.StatRetryTimeout),
+					ld(&s.StatSTWBusy), ld(&s.StatRetryPCInside),
+					ld(&s.StatRetryStack), ld(&s.StatRetryNested),
+					ld(&s.StatSTWThreadsMax),
+					time.Duration(ld(&s.StatSTWLastNs)),
+					time.Duration(ld(&s.StatSTWMaxNs)),
+					ld(&s.StatLeaseExpiries), ld(&s.StatSitesRestored),
+					ld(&s.StatSigReinstalls))
+			}
 		}
 		before := stats(s)
 		ses, err := driver.Attach(c, cp, driver.Options{FaultLimit: 1, Lease: *lease})
@@ -441,4 +468,36 @@ func (t text) check(pid int) error {
 	}
 	return fmt.Errorf("the target's text differs from the executable in %d "+
 		"bytes, the first at %#x", n, t.addr+uint64(first))
+}
+
+// dumpThreads prints what the kernel says each of the target's threads is
+// doing: its name, state, wait channel and, where readable, its system call.
+func dumpThreads(pid int) {
+	dir := fmt.Sprintf("/proc/%d/task", pid)
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		log.Printf("threads: %v", err)
+		return
+	}
+	for _, e := range ents {
+		read := func(name string) string {
+			b, err := os.ReadFile(dir + "/" + e.Name() + "/" + name)
+			if err != nil {
+				return "?"
+			}
+			return strings.TrimSpace(string(b))
+		}
+		stat := read("stat")
+		// The name is in parentheses and may hold spaces; the state
+		// follows it.
+		if i := strings.LastIndexByte(stat, ')'); i >= 0 && i+3 <= len(stat) {
+			stat = stat[:i+3]
+		}
+		sys := read("syscall")
+		if f := strings.Fields(sys); len(f) > 3 {
+			sys = strings.Join(f[:3], " ") + " ... pc " + f[len(f)-1]
+		}
+		log.Printf("thread %s: %s wchan %s syscall %s", e.Name(), stat,
+			read("wchan"), sys)
+	}
 }

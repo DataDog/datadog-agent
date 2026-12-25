@@ -61,5 +61,10 @@ while [ "$(date +%s)" -lt $end ]; do
   fi
   echo "$(date +%H:%M:%S) #$n ${secs_taken}s $result: $desc ${seed:-}" |
     tee -a "$dir/summary.txt"
+  # A setup problem, such as a build failure, fails every run: stop early.
+  if [ $n -ge 3 ] && [ $fails -eq $n ]; then
+    echo "SOAK ABORTED: the first $n runs failed" | tee -a "$dir/summary.txt"
+    exit 1
+  fi
 done
 echo "SOAK DONE: $n runs, $fails failed" | tee -a "$dir/summary.txt"

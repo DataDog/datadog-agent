@@ -9,7 +9,9 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 asecs=${1:-60}
-tsecs=${2:-$((asecs + 10))}
+# The target outlives the agent: the crashing agents (CRASHES) run first,
+# and the last round can end after the agent's deadline.
+tsecs=${2:-$((asecs + 30 + 10 * ${CRASHES:-0}))}
 make -s -C runtime
 mkdir -p bin
 cgo=0
