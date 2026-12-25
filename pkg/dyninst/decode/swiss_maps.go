@@ -148,17 +148,24 @@ func (s *goSwissMapHeaderType) encodeSwissMapTables(
 type swissMapEntryCallback = mapEntryCallback
 
 // iterateSwissMapGroup iterates through a swiss map group and calls the callback
-// for each valid entry.
+// for each valid entry. The capture can truncate a group that does not fit in
+// its buffer; only the slots it holds whole are visited.
 func iterateSwissMapGroup(
 	s *goSwissMapHeaderType,
 	groupData []byte,
 	maxItems int,
 	callback swissMapEntryCallback,
 ) (itemsProcessed int, err error) {
-	slotsData := groupData[s.slotsOffset : s.slotsOffset+s.slotsSize]
-	controlWord := binary.LittleEndian.Uint64(
-		groupData[s.ctrlOffset : s.ctrlOffset+uint32(s.ctrlSize)],
-	)
+	ctrlEnd := s.ctrlOffset + uint32(s.ctrlSize)
+	if uint32(len(groupData)) < ctrlEnd {
+		return 0, nil
+	}
+	controlWord := binary.LittleEndian.Uint64(groupData[s.ctrlOffset:ctrlEnd])
+	slotsEnd := min(s.slotsOffset+s.slotsSize, uint32(len(groupData)))
+	var slotsData []byte
+	if s.slotsOffset < slotsEnd {
+		slotsData = groupData[s.slotsOffset:slotsEnd]
+	}
 	for i := range 8 {
 		if shouldStop(maxItems, itemsProcessed) {
 			break
@@ -167,7 +174,11 @@ func iterateSwissMapGroup(
 			// Slot is empty or deleted.
 			continue
 		}
-		entryData := slotsData[uint32(i)*s.slotsArrayEntrySize : uint32(i+1)*s.slotsArrayEntrySize]
+		entryEnd := uint32(i+1) * s.slotsArrayEntrySize
+		if entryEnd > uint32(len(slotsData)) {
+			break
+		}
+		entryData := slotsData[uint32(i)*s.slotsArrayEntrySize : entryEnd]
 		keyData := entryData[s.keyFieldOffset : s.keyFieldOffset+s.keyTypeSize]
 		valueData := entryData[s.valueFieldOffset : s.valueFieldOffset+s.valueTypeSize]
 
