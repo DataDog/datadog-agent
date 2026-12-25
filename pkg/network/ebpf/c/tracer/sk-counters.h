@@ -165,6 +165,11 @@ static __always_inline __u64 sk_counters_read_sent(struct sock *sk, struct tcp_s
     __u64 bytes_acked = tp->bytes_acked, bytes_sent = tp->bytes_sent;
     barrier();
     bool fin = sk_counters_fin_queued(sk->__sk_common.skc_state);
+    barrier();
+    if (sto->sent_frozen) {
+        // tcp_done froze the value, then set TCP_CLOSE, which isn't a FIN state: this write_seq may hold the FIN
+        return sto->frozen_sent;
+    }
     // bytes_acked counts the SYN (excluded by the baseline) and the FIN once it is acknowledged
     __u64 acked = sk_counters_delta(bytes_acked, sto->base_bytes_acked);
     bool fin_acked = fin && snd_una == write_seq;
