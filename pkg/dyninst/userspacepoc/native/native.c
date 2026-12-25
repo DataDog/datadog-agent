@@ -54,9 +54,7 @@ struct dn_ctx {
   uint32_t magic;
   int busy;
   uint32_t tid;
-  uint32_t nstores;
   uint64_t cookie;
-  const struct dn_store* stores;
   uint8_t* percpu[DN_MAX_PERCPU];
 
   // Guarded runs. id (index + 1) is the value the context's runs store in
@@ -531,19 +529,6 @@ long dn_probe_read_user(void* dst, uint32_t size, const void* src) {
     memset(dst, 0, size);
     return -EFAULT;
   }
-  struct dn_ctx* c = dn_cur();
-  if (!c) {
-    return 0;
-  }
-  uint64_t lo = (uint64_t)src, hi = lo + size;
-  for (uint32_t i = 0; i < c->nstores; i++) {
-    uint64_t slo = c->stores[i].addr, shi = slo + 8;
-    uint64_t a = slo > lo ? slo : lo, b = shi < hi ? shi : hi;
-    if (a < b) {
-      memcpy((uint8_t*)dst + (a - lo),
-             (const uint8_t*)&c->stores[i].value + (a - slo), b - a);
-    }
-  }
   return 0;
 }
 
@@ -582,8 +567,7 @@ void dn_printk(const char* fmt, ...) {
 
 int dn_prog_entry(struct pt_regs* regs);
 
-void dn_run(uint64_t cookie, const uint64_t* in, const struct dn_store* stores,
-            uint32_t nstores) {
+void dn_run(uint64_t cookie, const uint64_t* in) {
   struct dn_ctx* c = dn_cur();
   if (!c) {
     return;
@@ -616,11 +600,8 @@ void dn_run(uint64_t cookie, const uint64_t* in, const struct dn_store* stores,
   regs.pc = in[32];
 #endif
   c->cookie = cookie;
-  c->stores = stores;
-  c->nstores = nstores;
   __atomic_fetch_add(&dn_shm->stat_dn_runs, 1, __ATOMIC_RELAXED);
   dn_prog_entry(&regs);
-  c->nstores = 0;
 }
 
 // Calls fn(arg) with the stack pointer at sp, after storing in *recover_sp
@@ -661,7 +642,6 @@ int dn_guarded(uint32_t tid, uint32_t inject, void (*fn)(void*), void* arg,
   }
   c->lock = NULL;
   c->ring_hdr = NULL;
-  c->nstores = 0;
   c->inject = 0;
   __atomic_store_n(&c->busy, 0, __ATOMIC_RELEASE);
   return aborted ? DN_RUN_ABORTED : DN_RUN_OK;

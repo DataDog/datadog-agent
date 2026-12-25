@@ -163,8 +163,6 @@ static int run_guarded(struct dynpoc_probe *p, uint32_t tid, uint32_t inject,
 struct dyninst_run {
   struct dynpoc_probe *p;
   const uint64_t *in;
-  const struct dn_store *st;
-  uint32_t nst;
 };
 
 static void dyninst_body(void *arg) {
@@ -172,31 +170,7 @@ static void dyninst_body(void *arg) {
 #ifdef DYNPOC_TEST
   dn_test_misbehave();
 #endif
-  dn_run(d->p->cookie, d->in, d->st, d->nst);
-}
-
-// Builds the overlay of the prologue's stores. fp and lr are the register
-// values at the handler point, and gpr, if not null, the 29 general
-// registers below them.
-static uint32_t prologue_stores(const struct dynpoc_probe *p, uint64_t esp,
-                                uint64_t fp, uint64_t lr, const uint64_t *gpr,
-                                struct dn_store *out) {
-  uint32_t n = p->nstores;
-  if (n > DYNPOC_MAX_FX_STORES) {
-    n = DYNPOC_MAX_FX_STORES;
-  }
-  for (uint32_t i = 0; i < n; i++) {
-    uint32_t reg = p->stores[i].reg;
-    out[i].addr = esp + (int64_t)p->stores[i].sp_off;
-    if (reg == DYNPOC_FX_LR) {
-      out[i].value = lr;
-    } else if (reg >= DYNPOC_FX_GPR && reg < DYNPOC_FX_GPR + 29 && gpr) {
-      out[i].value = gpr[reg - DYNPOC_FX_GPR];
-    } else {
-      out[i].value = fp;
-    }
-  }
-  return n;
+  dn_run(d->p->cookie, d->in);
 }
 
 #if defined(__x86_64__)
@@ -221,17 +195,13 @@ HIDDEN void dynpoc_handler_amd64(struct dynpoc_regs_amd64 *r,
   if (!dp) {
     return;
   }
-  // The stub's pushes sit below the entry SP; r12 and r13 were used as
-  // scratch after the stub saved them.
-  uint64_t esp = r->gsp + 40;
-  struct dn_store st[DYNPOC_MAX_FX_STORES];
-  uint32_t nst = prologue_stores(dp, esp, r->rbp, 0, 0 /* gpr */, st);
+  // The stub's pushes sit below the SP at the probe's PC; r12 and r13 were
+  // used as scratch after the stub saved them.
+  uint64_t sp = r->gsp + 40;
   uint64_t in[17] = {r->rax, r->rdx, r->rcx, r->rbx, r->rsi, r->rdi,
-                     dp->fp_set ? esp + (int64_t)dp->fp_off : r->rbp,
-                     esp + (int64_t)dp->sp_delta,
-                     r->r8, r->r9, r->r10, r->r11, frame[3], frame[2],
-                     r->r14, r->r15, dp->inject_pc};
-  struct dyninst_run d = {.p = dp, .in = in, .st = st, .nst = nst};
+                     r->rbp, sp, r->r8, r->r9, r->r10, r->r11, frame[3],
+                     frame[2], r->r14, r->r15, dp->inject_pc};
+  struct dyninst_run d = {.p = dp, .in = in};
   run_guarded(dp, my_tid(r->r14), inject, dyninst_body, &d);
   if (clobber_regs) {
     // Test mode: destroy the argument and vector registers, so that
@@ -272,9 +242,9 @@ HIDDEN void dynpoc_handler_arm64(struct dynpoc_regs_arm64 *r) {
   if (!dp) {
     return;
   }
-  // The stub's 64 bytes sit below the entry SP; x15, x16 and x17 were used
-  // as scratch after the stub saved them.
-  uint64_t esp = r->gsp + 64;
+  // The stub's 64 bytes sit below the SP at the probe's PC; x15, x16 and
+  // x17 were used as scratch after the stub saved them.
+  uint64_t sp = r->gsp + 64;
   uint64_t in[33];
   for (int i = 0; i < 31; i++) {
     in[i] = r->x[i];
@@ -282,14 +252,9 @@ HIDDEN void dynpoc_handler_arm64(struct dynpoc_regs_arm64 *r) {
   in[15] = frame[2];
   in[16] = frame[0];
   in[17] = frame[1];
-  struct dn_store st[DYNPOC_MAX_FX_STORES];
-  uint32_t nst = prologue_stores(dp, esp, r->x[29], r->x[30], in, st);
-  if (dp->fp_set) {
-    in[29] = esp + (int64_t)dp->fp_off;
-  }
-  in[31] = esp + (int64_t)dp->sp_delta;
+  in[31] = sp;
   in[32] = dp->inject_pc;
-  struct dyninst_run d = {.p = dp, .in = in, .st = st, .nst = nst};
+  struct dyninst_run d = {.p = dp, .in = in};
   run_guarded(dp, my_tid(r->x[28]), inject, dyninst_body, &d);
   if (clobber_regs) {
     // Test mode: destroy the argument and vector registers, so that

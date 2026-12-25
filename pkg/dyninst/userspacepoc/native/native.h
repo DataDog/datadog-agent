@@ -29,18 +29,8 @@ extern const struct dn_var_desc dn_var_descs[];
 // Runs the program once for a probe hit. regs holds the registers in DWARF
 // numbering: on amd64 0..16 (rax, rdx, rcx, rbx, rsi, rdi, rbp, rsp,
 // r8..r15, rip), on arm64 0..30 (x0..x30), then sp, then pc.
-//
-// The probe fires before the prologue has run, but the program expects the
-// state after it. stores lists the prologue's memory writes ([addr] =
-// value); reads the program makes see them, without the stack being
-// written (the per-probe stub's saved registers live in that memory).
-struct dn_store {
-  uint64_t addr;
-  uint64_t value;
-};
 // Runs the program once, inside a guarded run (dn_guarded).
-void dn_run(uint64_t cookie, const uint64_t* regs, const struct dn_store* stores,
-            uint32_t nstores);
+void dn_run(uint64_t cookie, const uint64_t* regs);
 
 // Guarded runs. dn_guarded claims a run context for thread tid (preferring
 // the one the thread used last) and calls fn(arg) on the context's private

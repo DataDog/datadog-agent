@@ -431,7 +431,6 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (_ *Session, retErr err
 			return nil, fmt.Errorf("%s: %w", fn, err)
 		}
 		var p *plan.Plan
-		var fx *plan.Effects
 		at := cp.atPCs[ap.PC]
 		if at == "" && ap.PC == f.Addr {
 			// An entry event at the function's first instruction (that of
@@ -447,17 +446,12 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (_ *Session, retErr err
 			} else {
 				p, err = plan.ARM64At(f.Addr, f.Code, ap.PC)
 			}
-			fx = &plan.Effects{}
 		} else if amd64 {
-			p, err = plan.AMD64(f.Addr, f.Code, f.UnsafePoints)
-			if err == nil {
-				fx, err = plan.PrologueAMD64(f.Addr, f.Code, p.HandlerPC(true), ap.PC)
-			}
+			// An entry probe patches the stack-bound check, and its stub
+			// runs the prologue up to the injection PC before the probe.
+			p, err = plan.AMD64(f.Addr, f.Code, f.UnsafePoints, ap.PC)
 		} else {
-			p, err = plan.ARM64(f.Addr, f.Code)
-			if err == nil {
-				fx, err = plan.PrologueARM64(f.Addr, f.Code, p.HandlerPC(false), ap.PC)
-			}
+			p, err = plan.ARM64(f.Addr, f.Code, ap.PC)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("%s (attach pc %#x): %w", fn, ap.PC, err)
@@ -476,23 +470,13 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (_ *Session, retErr err
 		case at != "":
 			kind = fmt.Sprintf("%s, %d-byte region", at, p.Len)
 		}
-		log.Printf("%s: entry %#x, patch site %#x (%s), injection pc %#x (+%d), "+
-			"prologue effects %+v", fn, f.Addr, p.Site, kind, ap.PC, ap.PC-f.Addr, *fx)
+		log.Printf("%s: entry %#x, patch site %#x (%s), injection pc %#x (+%d)",
+			fn, f.Addr, p.Site, kind, ap.PC, ap.PC-f.Addr)
 		pr := &s.Probes[i]
 		gen := resetProbe(s, pr)
 		pr.TestInject, pr.TestEvery = opts.Inject, opts.InjectEvery
 		pr.Cookie = ap.Cookie
 		pr.InjectPC = ap.PC
-		pr.SPDelta = fx.SPDelta
-		pr.FPOff = fx.FPOff
-		pr.FPSet = 0
-		if fx.FPSet {
-			pr.FPSet = 1
-		}
-		pr.NStores = uint32(len(fx.Stores))
-		for j, st := range fx.Stores {
-			pr.Stores[j] = proto.FXStore{SPOff: st.SPOff, Reg: uint32(st.Reg)}
-		}
 		tramp, err := c.Do(proto.OpAllocNear, p.Site, stubSpace, 0, 0, nil)
 		if err != nil {
 			return nil, err
@@ -522,8 +506,10 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (_ *Session, retErr err
 		if !opts.NoFaultRemap {
 			// RelocPC goes last: the runtime reads it first.
 			if !amd64 {
-				pr.OrigPC, pr.RelocLen = p.Site, 4
-				atomic.StoreUint64(&pr.RelocPC, p.DisplacedARM64(tramp))
+				if reloc, ok := p.DisplacedARM64(tramp); ok {
+					pr.OrigPC, pr.RelocLen = p.Site, 4
+					atomic.StoreUint64(&pr.RelocPC, reloc)
+				}
 			} else if reloc, n := p.DisplacedAMD64(tramp); p.IsLine() && n > 0 {
 				pr.OrigPC, pr.RelocLen = p.Site, n
 				atomic.StoreUint64(&pr.RelocPC, reloc)

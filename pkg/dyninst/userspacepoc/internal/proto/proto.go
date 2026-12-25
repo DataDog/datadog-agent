@@ -15,7 +15,7 @@ import (
 // Constants mirrored from dynpoc.h.
 const (
 	Magic     = 0x31434f504e5944
-	Version   = 13
+	Version   = 14
 	ArchAMD64 = 1
 	ArchARM64 = 2
 
@@ -23,7 +23,6 @@ const (
 	CmdData   = 4096
 
 	DNNameMax    = 64
-	MaxFXStores  = 8
 	MaxSites     = 64
 	SiteMaxLen   = 16
 	MaxRetired   = 1024
@@ -68,12 +67,6 @@ var InjectByName = map[string]uint32{
 	"stack": InjectStack,
 }
 
-// FXStore mirrors struct dynpoc_fx_store.
-type FXStore struct {
-	SPOff int32
-	Reg   uint32
-}
-
 // Probe mirrors struct dynpoc_probe.
 type Probe struct {
 	Enabled uint64
@@ -81,11 +74,6 @@ type Probe struct {
 
 	Cookie   uint64
 	InjectPC uint64
-	SPDelta  int32
-	FPOff    int32
-	FPSet    uint32
-	NStores  uint32
-	Stores   [MaxFXStores]FXStore
 
 	RelocPC  uint64
 	OrigPC   uint64
@@ -182,25 +170,25 @@ type Shm struct {
 	StatRetryNested   uint64
 	StatRetryTimeout  uint64
 
-	StatTrampDualMapped    uint64
-	StatTrampRWX           uint64
-	StatSigReinstalls      uint64
-	StatFaultRemaps        uint64
-	StatAbortsFault        uint64
-	StatAbortsBudget       uint64
-	StatWatchdogSignals    uint64
-	StatProbesDisabled     uint64
-	StatLeaseExpiries      uint64
-	StatSitesRestored      uint64
-	StatCopyFaults         uint64
-	StatTrapHits           uint64
-	StatRetryStack         uint64
-	StatSTWBusy            uint64
-	StatTextTorn           uint64
-	StatTextStale          uint64
-	StatSkipNoG            uint64
-	StatSkipNotCurg        uint64
-	StatSkipG0Low          uint64
+	StatTrampDualMapped uint64
+	StatTrampRWX        uint64
+	StatSigReinstalls   uint64
+	StatFaultRemaps     uint64
+	StatAbortsFault     uint64
+	StatAbortsBudget    uint64
+	StatWatchdogSignals uint64
+	StatProbesDisabled  uint64
+	StatLeaseExpiries   uint64
+	StatSitesRestored   uint64
+	StatCopyFaults      uint64
+	StatTrapHits        uint64
+	StatRetryStack      uint64
+	StatSTWBusy         uint64
+	StatTextTorn        uint64
+	StatTextStale       uint64
+	StatSkipNoG         uint64
+	StatSkipNotCurg     uint64
+	StatSkipG0Low       uint64
 
 	FaultLimit  uint64
 	RunBudgetNs uint64

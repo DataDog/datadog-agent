@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 #define DYNPOC_MAGIC 0x31434f504e5944ULL /* "DYNPOC1" little-endian. */
-#define DYNPOC_VERSION 13
+#define DYNPOC_VERSION 14
 
 #define DYNPOC_ARCH_AMD64 1
 #define DYNPOC_ARCH_ARM64 2
@@ -17,7 +17,6 @@
 #define DYNPOC_MAX_PROBES 64
 #define DYNPOC_CMD_DATA 4096
 #define DYNPOC_DN_NAME_MAX 64
-#define DYNPOC_MAX_FX_STORES 8
 #define DYNPOC_MAX_SITES 64
 #define DYNPOC_SITE_MAX_LEN 16
 #define DYNPOC_MAX_RETIRED 1024
@@ -83,41 +82,16 @@ enum dynpoc_test_inject {
   DYNPOC_INJECT_STACK = 6, // Unbounded recursion into the guard page.
 };
 
-// Registers that the prologue emulation can store.
-enum dynpoc_fx_reg {
-  DYNPOC_FX_FP = 1, // rbp / x29 as of the handler point.
-  DYNPOC_FX_LR = 2, // x30 (arm64 only).
-  // DYNPOC_FX_GPR + n is general register n as of the handler point (arm64
-  // only, n < 29).
-  DYNPOC_FX_GPR = 0x100,
-};
-
-// One store the prologue performs between the handler point and the
-// injection PC: [entry SP + sp_off] = reg.
-struct dynpoc_fx_store {
-  int32_t sp_off;
-  uint32_t reg;
-};
-
 struct dynpoc_probe {
   uint64_t enabled;
   uint64_t hits;
 
   // The handler runs the natively compiled dyninst program
   // (pkg/dyninst/ebpf/event.c) with cookie as its attach cookie. The program
-  // sees the registers as they will be at inject_pc, which lies after the
-  // frame setup of the prologue. The handler runs at the function entry
-  // (after the stack-bound check), so it emulates the prologue: it performs
-  // the prologue's stores (which the prologue repeats with the same values),
-  // then reports SP as entry SP + sp_delta and, if fp_set, FP as entry SP +
-  // fp_off.
+  // sees the registers and stack as they are at inject_pc, where the probe
+  // runs: an entry probe's stub runs the prologue up to it first.
   uint64_t cookie;
   uint64_t inject_pc;
-  int32_t sp_delta;
-  int32_t fp_off;
-  uint32_t fp_set;
-  uint32_t nstores;
-  struct dynpoc_fx_store stores[DYNPOC_MAX_FX_STORES];
 
   // The instructions the stub displaced: reloc_len bytes at reloc_pc in
   // the stub, copied with their lengths unchanged from orig_pc. A fault at

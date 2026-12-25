@@ -23,6 +23,11 @@ type Plan struct {
 	morestack uint64
 	// arm64: the displaced instruction.
 	insn uint32
+	// Entry probes: the instructions from the end of the patch (amd64) or
+	// from the site (arm64) to the injection PC, which the stub runs before
+	// the probe, and the injection PC, where the stub then jumps.
+	pre    []displaced
+	inject uint64
 	// amd64 line probes: the displaced instructions, whether the patch is
 	// an int3, and the bytes of the displaced instructions copied with
 	// their lengths unchanged.
@@ -44,9 +49,14 @@ type Plan struct {
 // remains is threads currently executing inside the region, which the
 // runtime's stop-the-world check excludes.
 //
-// The trampoline runs the relocated check before the probe, so a call that
-// goes through morestack and restarts at the entry fires the probe once.
-func AMD64(addr uint64, code []byte, unsafe []binfo.PCRange) (*Plan, error) {
+// The stub runs the relocated check, then copies of the instructions from
+// the end of the region to inject, dyninst's injection PC (the frame setup
+// and argument spills), then the probe, with the registers and stack as
+// they are at inject, and then jumps to inject. A call that goes through
+// morestack and restarts at the entry fires the probe once. The copied
+// instructions must neither transfer control nor need more than an
+// adjusted RIP-relative displacement.
+func AMD64(addr uint64, code []byte, unsafe []binfo.PCRange, inject uint64) (*Plan, error) {
 	insns, err := decodeAMD64(code)
 	if err != nil {
 		return nil, err
@@ -105,13 +115,53 @@ func AMD64(addr uint64, code []byte, unsafe []binfo.PCRange) (*Plan, error) {
 			}
 		}
 	}
+	pre, err := preAMD64(addr, code, insns, end, inject)
+	if err != nil {
+		return nil, err
+	}
 	return &Plan{
 		Site:      addr + uint64(start),
 		Len:       end - start,
 		Orig:      append([]byte(nil), code[start:end]...),
 		cmp:       append([]byte(nil), code[start:jls.off]...),
 		morestack: morestack,
+		pre:       pre,
+		inject:    inject,
 	}, nil
+}
+
+// preAMD64 returns the instructions from offset end to inject, which must
+// be an instruction boundary at or after end.
+func preAMD64(addr uint64, code []byte, insns []amd64Insn, end int,
+	inject uint64) ([]displaced, error) {
+	if inject < addr+uint64(end) || inject >= addr+uint64(len(code)) {
+		return nil, fmt.Errorf("injection pc %#x is not after the stack-bound "+
+			"check, which ends at %#x", inject, addr+uint64(end))
+	}
+	var pre []displaced
+	for _, in := range insns {
+		pc := addr + uint64(in.off)
+		if in.off < end {
+			continue
+		}
+		if pc == inject {
+			return pre, nil
+		}
+		if pc > inject {
+			break
+		}
+		if transfers(in.inst) {
+			return nil, fmt.Errorf("%v at +%#x, before the injection pc, "+
+				"transfers control", in.inst, in.off)
+		}
+		d, err := relocAMD64(pc, code[in.off:], in.inst)
+		if err != nil {
+			return nil, err
+		}
+		pre = append(pre, d)
+	}
+	return nil, fmt.Errorf("injection pc %#x is not an instruction boundary",
+		inject)
 }
 
 func rel32(from, to uint64) (uint32, error) {
@@ -139,6 +189,17 @@ func (p *Plan) StubAMD64(tramp, common uint64, probeID uint32) ([]byte, error) {
 			return nil, err
 		}
 		put32(r)
+		for _, d := range p.pre {
+			at := len(b)
+			b = append(b, d.code...)
+			if d.ripOff >= 0 {
+				r, err := rel32(pc(), d.target)
+				if err != nil {
+					return nil, err
+				}
+				binary.LittleEndian.PutUint32(b[at+d.ripOff:], r)
+			}
+		}
 	}
 	b = append(b, 0x9c)       // pushfq
 	b = append(b, 0x41, 0x54) // push r12
@@ -169,7 +230,7 @@ func (p *Plan) StubAMD64(tramp, common uint64, probeID uint32) ([]byte, error) {
 		}
 	} else {
 		b = append(b, 0xe9) // jmp rel32
-		r, err := rel32(pc()+4, p.Site+uint64(p.Len))
+		r, err := rel32(pc()+4, p.inject)
 		if err != nil {
 			return nil, err
 		}

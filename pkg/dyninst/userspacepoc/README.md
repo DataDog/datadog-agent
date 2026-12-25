@@ -416,8 +416,10 @@ the pair would expose the gap.
   - arm64: `ldr x16, [x28,#16]` with a `B.LS` within the first six
     instructions, followed by a non-PC-relative instruction. The frame
     setup can be the small-frame `MOVD.W R30, -n(RSP)` or the large-frame
-    sequence through R20, and can spill argument registers; at most 8
-    stores in all.
+    sequence through R20.
+  - Both: every instruction from the patch to dyninst's injection PC must
+    be neither a branch nor PC-relative (beyond a RIP-relative operand,
+    which is adjusted): the stub runs copies of them.
   - Rejected: nosplit and frameless leaf functions (no stack check) and huge
     frames (more than 4KB, a different sequence). Those would need another
     site choice or the int3 fallback.
@@ -502,7 +504,7 @@ kernel and libbpf headers it includes:
     private 64KB stack of a context (found by masking the stack pointer),
     which stands in for the CPU: a context runs one program at a time, which
     is what the program relies on, and a thread usually gets the same
-    context. The context also holds the probe's cookie and prologue overlay.
+    context. The context also holds the probe's cookie.
     Running off the g0 stack matters for non-cgo programs, whose Ms have
     16KB g0 stacks.
   - HASH and LRU_HASH: open addressing under a spinlock.
@@ -521,16 +523,17 @@ the constants and the array-map contents, from the same serialization.
 **Entry probes fire after the prologue.** dyninst attaches entry probes
 after the frame setup (the PC after `MOVQ SP, BP` on amd64, the line after
 the prologue end on arm64), and the stack machine's register and CFA
-expressions are for that PC. The patch site is at the entry, before the frame
-setup, so the agent emulates the instructions in between
-(`plan.PrologueAMD64`/`PrologueARM64` accept only what the Go compiler emits
-there). The handler then gives the program SP and FP as they will be, and the
-prologue's stores (saved FP and LR, and arguments the prologue spills
-to its frame, as method value wrappers do) are applied as an overlay on
-the program's memory reads. They are not written to the stack, because the
-per-probe stub's saved registers occupy those bytes. The stack-bound check
-has already passed at that point on both architectures, so the frame being
-described fits.
+expressions are for that PC. The patch site is the stack-bound check (amd64)
+or the instruction after it (arm64), before the frame setup: there, a jmp
+fits in 92-93% of functions, against 25-32% at the injection PC, where the
+instruction is usually a 4-byte `SUBQ $n, SP` (`linestat -entry`), and an
+int3 costs a signal per hit. So the stub runs copies of the instructions from
+the site to the injection PC (the frame setup, and the argument spills of
+method value wrappers), then the probe, with the registers and stack as they
+are at the injection PC, and then jumps there. The original instructions
+are not changed, so a thread already among them, or a branch to them, runs
+them as before. The stack-bound check has already passed, so the frame
+fits.
 
 Results on the arm64 VM: probes on `main.probed` (ints and a string) and
 `main.handle` (a `*request` with a string, a `[]string`, a
@@ -571,9 +574,9 @@ probes, there is no prologue to emulate.
 
 `cmd/dnagent -funcs fn@file:line` makes a line probe. The agent gives
 every attach point that belongs to a line probe a site at the injection PC
-itself (`plan.ARM64At`). It uses the same stub as entry probes with no
-prologue effects, so the program sees SP, FP and every register as they are
-at the line.
+itself (`plan.ARM64At`). Its stub runs the probe first and the displaced
+instruction after it, so the program sees SP, FP and every register as they
+are at the line.
 
 - **Any non-PC-relative, non-branch instruction can be displaced.** A
   4-byte `B` replaces exactly one instruction, so there is no interior to
@@ -1379,8 +1382,8 @@ came out of the runs:
   set up the frame through R20 (`SUB $n, RSP, R20; STP (R29, R30),
   -8(R20); MOVD R20, RSP`), and method value wrappers (`-fm`) spill their
   argument registers in the prologue, where DWARF already locates the
-  arguments. Both now replay, the spills through a general-register store
-  in the overlay (protocol version 9, up to 8 stores).
+  arguments. Both were then replayed by the prologue emulation, which the
+  stub's copy of the prologue has since replaced.
 - Configurations whose probes cannot be installed were reported as Remote
   Config apply errors; they are now acknowledged, with an ERROR status.
 - Snapshots lacked the `git.commit.sha` and `git.repository_url` tags.

@@ -13,9 +13,13 @@ import (
 // The site is the single instruction after the prologue's "B.LS morestack",
 // so the probe runs after the stack-bound check (a call that goes through
 // morestack fires once). A 4-byte patch has no interior, so no PC or return
-// address can point inside it. The displaced instruction must not be
-// PC-relative.
-func ARM64(addr uint64, code []byte) (*Plan, error) {
+// address can point inside it. The stub runs copies of the instructions
+// from the site to inject, dyninst's injection PC (the frame setup), then
+// the probe, with the registers and stack as they are at inject, and then
+// branches to inject; when inject is the site, it runs the probe first and
+// the displaced instruction after it, as a line probe's stub does. The
+// copied instructions must not be PC-relative or branches.
+func ARM64(addr uint64, code []byte, inject uint64) (*Plan, error) {
 	if len(code) < 16 {
 		return nil, errors.New("function too short")
 	}
@@ -45,14 +49,37 @@ func ARM64(addr uint64, code []byte) (*Plan, error) {
 		return nil, errors.New("no B.LS in prologue")
 	}
 	si := bls + 1
-	if err := relocatableARM64(code[4*si : 4*si+4]); err != nil {
-		return nil, fmt.Errorf("instruction after B.LS: %w", err)
+	site := addr + uint64(4*si)
+	if inject < site || inject%4 != 0 || inject-addr+4 > uint64(len(code)) {
+		return nil, fmt.Errorf("injection pc %#x is not an instruction at or "+
+			"after the one after B.LS, at %#x", inject, site)
+	}
+	var pre []displaced
+	for pc := site; pc < inject; pc += 4 {
+		insn := code[pc-addr : pc-addr+4]
+		if err := relocatableARM64(insn); err != nil {
+			return nil, fmt.Errorf("instruction at %#x, before the injection "+
+				"pc: %w", pc, err)
+		}
+		if in, _ := arm64asm.Decode(insn); in.Op == arm64asm.RET ||
+			in.Op == arm64asm.BR {
+			return nil, fmt.Errorf("%s at %#x, before the injection pc",
+				arm64asm.GNUSyntax(in), pc)
+		}
+		pre = append(pre, displaced{pc: pc, code: insn})
+	}
+	if len(pre) == 0 {
+		if err := relocatableARM64(code[4*si : 4*si+4]); err != nil {
+			return nil, fmt.Errorf("instruction after B.LS: %w", err)
+		}
 	}
 	return &Plan{
-		Site: addr + uint64(4*si),
-		Len:  4,
-		Orig: append([]byte(nil), code[4*si:4*si+4]...),
-		insn: word(si),
+		Site:   site,
+		Len:    4,
+		Orig:   append([]byte(nil), code[4*si:4*si+4]...),
+		insn:   word(si),
+		pre:    pre,
+		inject: inject,
 	}, nil
 }
 
@@ -151,14 +178,17 @@ func relocatableARM64(insn []byte) error {
 	return nil
 }
 
-// stubDisplacedARM64 is the index of the displaced instruction in the stub.
+// stubDisplacedARM64 is the index of the displaced instruction in a stub
+// without a prefix.
 const stubDisplacedARM64 = 11
 
-// DisplacedARM64 returns the address of the displaced instruction in the
-// stub at tramp. When it faults, the runtime changes the faulting PC to
-// the site before the Go runtime's handler sees it.
-func (p *Plan) DisplacedARM64(tramp uint64) uint64 {
-	return tramp + 4*stubDisplacedARM64
+// DisplacedARM64 returns the address of the instruction displaced from the
+// site in the stub at tramp, and whether the stub runs one after the probe
+// (an entry probe's stub that runs the prologue first has none). When it
+// faults, the runtime changes the faulting PC to the site before the Go
+// runtime's handler sees it.
+func (p *Plan) DisplacedARM64(tramp uint64) (uint64, bool) {
+	return tramp + 4*stubDisplacedARM64, len(p.pre) == 0
 }
 
 func branch26(from, to uint64) (uint32, error) {
@@ -187,31 +217,45 @@ func (p *Plan) StubARM64(tramp, common uint64, probeID uint32) ([]byte, error) {
 	)
 	str := func(rt, imm uint32) uint32 { return 0xf9000000 | (imm/8)<<10 | sp<<5 | rt }
 	ldr := func(rt, imm uint32) uint32 { return 0xf9400000 | (imm/8)<<10 | sp<<5 | rt }
-	words := []uint32{
-		0xa9800000 | 0x78<<15 | x17<<10 | sp<<5 | x16, // stp x16, x17, [sp, #-64]!
-		str(x15, 16),                       // str x15, [sp, #16]
-		0xd2800000 | probeID<<5 | x16,      // movz x16, #id
-		str(x16, 32),                       // str x16, [sp, #32]
-		0,                                  // adr x17, resume (fixed below)
-		str(x17, 40),                       // str x17, [sp, #40]
-		0,                                  // ldr x16, commonLit (fixed below)
-		0xd61f0000 | x16<<5,                // br x16
-		0xa9400000 | x17<<10 | sp<<5 | x16, // resume: ldp x16, x17, [sp]
-		ldr(x15, 16),                       // ldr x15, [sp, #16]
-		0x91000000 | 64<<10 | sp<<5 | sp,   // add sp, sp, #64
-		p.insn,                             // displaced instruction
-		0,                                  // b site+4 (fixed below)
-		0xd503201f,                         // nop (aligns the literal)
+	var words []uint32
+	for _, d := range p.pre {
+		words = append(words, binary.LittleEndian.Uint32(d.code))
 	}
-	const resume, back, lit = 8, stubDisplacedARM64 + 1, 14
-	adrOff := uint32((resume - 4) * 4)
-	words[4] = 0x10000000 | (adrOff&3)<<29 | (adrOff>>2)<<5 | x17
-	words[6] = 0x58000000 | uint32((lit-6)*4/4)<<5 | x16
-	b, err := branch26(tramp+back*4, p.Site+4)
+	base := len(words)
+	words = append(words,
+		0xa9800000|0x78<<15|x17<<10|sp<<5|x16, // stp x16, x17, [sp, #-64]!
+		str(x15, 16),                 // str x15, [sp, #16]
+		0xd2800000|probeID<<5|x16,    // movz x16, #id
+		str(x16, 32),                 // str x16, [sp, #32]
+		0,                            // adr x17, resume (fixed below)
+		str(x17, 40),                 // str x17, [sp, #40]
+		0,                            // ldr x16, commonLit (fixed below)
+		0xd61f0000|x16<<5,            // br x16
+		0xa9400000|x17<<10|sp<<5|x16, // resume: ldp x16, x17, [sp]
+		ldr(x15, 16),                 // ldr x15, [sp, #16]
+		0x91000000|64<<10|sp<<5|sp,   // add sp, sp, #64
+	)
+	back := p.inject
+	if len(p.pre) == 0 {
+		// The displaced instruction, at stubDisplacedARM64.
+		words = append(words, p.insn)
+		back = p.Site + 4
+	}
+	backIdx := len(words)
+	words = append(words, 0) // b back (fixed below)
+	if len(words)%2 != 0 {
+		words = append(words, 0xd503201f) // nop (aligns the literal)
+	}
+	lit := len(words)
+	resume := base + 8
+	adrOff := uint32((resume - (base + 4)) * 4)
+	words[base+4] = 0x10000000 | (adrOff&3)<<29 | (adrOff>>2)<<5 | x17
+	words[base+6] = 0x58000000 | uint32(lit-(base+6))<<5 | x16
+	b, err := branch26(tramp+uint64(backIdx)*4, back)
 	if err != nil {
 		return nil, err
 	}
-	words[back] = b
+	words[backIdx] = b
 	var out []byte
 	for _, w := range words {
 		out = binary.LittleEndian.AppendUint32(out, w)

@@ -392,7 +392,7 @@ func amd64EntryStats(path string, f *elf.File, text *elf.Section) {
 			pc += uint64(in.Len)
 		}
 		n++
-		if _, err := plan.AMD64(fn.Addr, fn.Code, fn.UnsafePoints); err == nil {
+		if _, err := plan.AMD64(fn.Addr, fn.Code, fn.UnsafePoints, pc); err == nil {
 			stackCheck++
 		}
 		class := "neither"
