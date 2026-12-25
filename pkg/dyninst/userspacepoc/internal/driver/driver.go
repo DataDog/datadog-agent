@@ -276,6 +276,8 @@ type site struct {
 	stub uint64
 	// pc is the attach point's PC.
 	pc uint64
+	// line is set for the site of a line probe.
+	line bool
 	// alias is the index of the site whose patch and stub this probe
 	// shares, being at the same place, or -1: the runtime runs the probes
 	// of a site in turn (see dynpoc_probe.next).
@@ -485,7 +487,8 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (_ *Session, retErr err
 			log.Printf("%s: probe %d shares the site of probe %d (pc %#x)", fn,
 				i, j, ap.PC)
 			o := ses.sites[j]
-			ses.sites = append(ses.sites, site{o.p, nil, o.entry, 0, ap.PC, j})
+			ses.sites = append(ses.sites,
+				site{o.p, nil, o.entry, 0, ap.PC, o.line, j})
 			ses.unpatched = append(ses.unpatched, false)
 			ses.live = append(ses.live, false)
 			continue
@@ -516,12 +519,29 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (_ *Session, retErr err
 		if err != nil {
 			return nil, fmt.Errorf("%s (attach pc %#x): %w", fn, ap.PC, err)
 		}
-		for _, o := range ses.sites {
-			if p.Site < o.p.Site+uint64(o.p.Len) && o.p.Site < p.Site+uint64(p.Len) {
-				return nil, fmt.Errorf("%s (attach pc %#x): patch [%#x, %#x) "+
-					"overlaps the patch at %#x", fn, ap.PC, p.Site,
-					p.Site+uint64(p.Len), o.p.Site)
+		if amd64 && at != "" && !p.Trap() && opts.LinePatch == plan.PatchAuto &&
+			slices.ContainsFunc(np.AttachPoints, func(o loader.BPFAttachPoint) bool {
+				return o.PC > p.Site && o.PC < p.Site+uint64(p.Len)
+			}) {
+			// The jmp region would cover another probe's place: a one-byte
+			// int3 at the line leaves that place to its own patch.
+			if tp, err := plan.AMD64At(f, ap.PC, plan.PatchTrap); err == nil {
+				p = tp
 			}
+		}
+		overlap := func(p *plan.Plan) *site {
+			for k := range ses.sites {
+				o := &ses.sites[k]
+				if p.Site < o.p.Site+uint64(o.p.Len) && o.p.Site < p.Site+uint64(p.Len) {
+					return o
+				}
+			}
+			return nil
+		}
+		if o := overlap(p); o != nil {
+			return nil, fmt.Errorf("%s (attach pc %#x): patch [%#x, %#x) "+
+				"overlaps the patch at %#x", fn, ap.PC, p.Site,
+				p.Site+uint64(p.Len), o.p.Site)
 		}
 		kind := "entry"
 		switch {
@@ -581,7 +601,8 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (_ *Session, retErr err
 		}
 		pr.Enabled = 1
 		ses.sites = append(ses.sites,
-			site{p, patch, cp.atPCs[ap.PC] == "", tramp, ap.PC, -1})
+			site{p, patch, cp.atPCs[ap.PC] == "", tramp, ap.PC,
+				cp.atPCs[ap.PC] == "line", -1})
 		ses.unpatched = append(ses.unpatched, false)
 		ses.live = append(ses.live, false)
 	}
@@ -865,6 +886,9 @@ func (ses *Session) Detach(fn func([]byte)) error {
 // SharesSite returns the index of the probe whose site probe i shares, or
 // -1 (see site.alias). The indexes are those of SiteHits.
 func (ses *Session) SharesSite(i int) int { return ses.sites[i].alias }
+
+// LineSite reports whether site i is that of a line probe.
+func (ses *Session) LineSite(i int) bool { return ses.sites[i].line }
 
 // Disabled reports whether the runtime disabled probe i for its faults.
 func (ses *Session) Disabled(i int) bool {

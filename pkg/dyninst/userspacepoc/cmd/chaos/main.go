@@ -66,6 +66,10 @@ func main() {
 	spinFrac := flag.Float64("spin-frac", 0.3, "fraction of rounds whose "+
 		"probe runs busy-wait now and then (libdynpoc-test.so only), so that "+
 		"signals and stops land in the middle of runs")
+	sweepFrac := flag.Float64("sweep-frac", 0, "fraction of rounds that "+
+		"probe the entry and every line of whole functions, up to "+
+		"-max-probes; with -want-all-fire, every line site of a function "+
+		"that ran must fire")
 	dupFrac := flag.Float64("dup-frac", 0.2, "fraction of a round's probes "+
 		"that get a second probe at the same place")
 	wantLeaseLost := flag.Bool("want-lease-lost", false, "fail unless the "+
@@ -149,6 +153,7 @@ func main() {
 	// How long a restore after a lease expiry may take: reset_all gives up
 	// after 5s, and the control thread retries every 100ms.
 	const restoreWait = 15 * time.Second
+	var sweeps sweepStats
 	bad := map[string]string{} // function: why it cannot be probed
 	var st struct {
 		rounds, attached, compileErrs, attachErrs, toggles int
@@ -203,8 +208,14 @@ func main() {
 	deadline := time.Now().Add(*duration)
 	for time.Now().Before(deadline) {
 		st.rounds++
-		specs := pick(rng, cands, bad, hot.list, 1+rng.Intn(*maxProbes),
-			*lineFrac, *hotFrac)
+		sweep := rng.Float64() < *sweepFrac
+		var specs []string
+		if sweep {
+			specs = sweepSpecs(rng, cands, bad, *maxProbes)
+		} else {
+			specs = pick(rng, cands, bad, hot.list, 1+rng.Intn(*maxProbes),
+				*lineFrac, *hotFrac)
+		}
 		if len(specs) == 0 {
 			fail("no probeable candidates left")
 		}
@@ -332,13 +343,17 @@ func main() {
 				log.Printf("round %d: probes silent after %v", st.rounds,
 					time.Since(start).Round(time.Millisecond))
 			}
-			// A hotRun call takes 400 rounds of the other hot functions: a
-			// probe on it says nothing in a round in which none ended.
+			// A hotRun call takes 400 rounds of the other hot functions, and
+			// one in 8 runs a GC: a probe on it says nothing in a round in
+			// which fewer than 16 ended.
 			var idle map[string]bool
-			if hotRunsAddr != 0 && hotRuns() == runsBefore {
+			if hotRunsAddr != 0 && hotRuns()-runsBefore < 16 {
 				idle = map[string]bool{"main.hotRun": true}
 			}
 			hot.record(specs, ses, funcs, idle)
+			if sweep {
+				sweeps.record(ses, funcs, idle)
+			}
 			if err := checkShared(ses); err != nil {
 				fail("%v", err)
 			}
@@ -400,6 +415,16 @@ func main() {
 		hot.fired, hot.attached, len(hot.list))
 	if st.attached == 0 || st.events == 0 || fin.hits == 0 {
 		fail("no round attached and produced events")
+	}
+	if sweeps.rounds > 0 {
+		fmt.Printf("sweeps: rounds %d, line sites %d, silent in a function "+
+			"that ran %d\n", sweeps.rounds, sweeps.sites, len(sweeps.silent))
+		for _, sl := range sweeps.silent {
+			log.Printf("sweep: silent line site: %s", sl)
+		}
+		if *wantAllFire && len(sweeps.silent) > 0 {
+			fail("%d line sites of sweeps did not fire", len(sweeps.silent))
+		}
 	}
 	if *wantAllFire && hot.fired < hot.attached {
 		counts := map[string]int{}
@@ -483,7 +508,7 @@ func (h *hotSpecs) record(specs []string, ses *driver.Session, funcs funcTable,
 	for _, sp := range specs {
 		fn, _, _ := strings.Cut(sp, "@")
 		if !fired[fn] && idle[fn] {
-			log.Printf("silent, but no call of %s ended in the round: %s", fn, sp)
+			log.Printf("silent, but few calls of %s ended in the round: %s", fn, sp)
 			continue
 		}
 		h.attached++
@@ -552,6 +577,16 @@ func newFuncTable(syms []elf.Symbol) funcTable {
 	return t
 }
 
+// addr returns the address of the function called name, 0 if none.
+func (t funcTable) addr(name string) uint64 {
+	for _, s := range t {
+		if s.Name == name {
+			return s.Value
+		}
+	}
+	return 0
+}
+
 func (t funcTable) name(pc uint64) string {
 	i := sort.Search(len(t), func(i int) bool { return t[i].Value > pc }) - 1
 	if i < 0 || pc >= t[i].Value+t[i].Size {
@@ -588,6 +623,55 @@ func pick(rng *rand.Rand, cands []candidate, bad map[string]string,
 		}
 	}
 	return specs
+}
+
+// sweepSpecs returns specs for the entry and every line of functions of
+// cands not in bad, taken in a random order, while they fit in n.
+func sweepSpecs(rng *rand.Rand, cands []candidate, bad map[string]string,
+	n int) []string {
+	var specs []string
+	for _, i := range rng.Perm(len(cands)) {
+		c := cands[i]
+		if bad[c.name] != "" || len(c.lines) == 0 {
+			continue
+		}
+		if len(specs)+1+len(c.lines) > n {
+			if len(specs) > 0 {
+				break
+			}
+			continue
+		}
+		specs = append(specs, c.name)
+		for _, l := range c.lines {
+			specs = append(specs, c.name+"@"+l)
+		}
+	}
+	return specs
+}
+
+// sweepStats checks the line sites of sweep rounds: in a function that ran,
+// whose every line runs on every call, every line site must fire.
+type sweepStats struct {
+	rounds, sites int
+	silent        []string // function+offset of each silent line site
+}
+
+func (w *sweepStats) record(ses *driver.Session, funcs funcTable,
+	idle map[string]bool) {
+	w.rounds++
+	fired := firedFns(ses, funcs)
+	pcs, hits := ses.SiteHits()
+	for i, pc := range pcs {
+		if !ses.LineSite(i) {
+			continue
+		}
+		fn := funcs.name(pc)
+		w.sites++
+		if hits[i] == 0 && fired[fn] && !idle[fn] && !ses.Disabled(i) {
+			w.silent = append(w.silent, fmt.Sprintf("%s+%#x", fn,
+				pc-funcs.addr(fn)))
+		}
+	}
 }
 
 // candidates returns the functions whose names start with one of the

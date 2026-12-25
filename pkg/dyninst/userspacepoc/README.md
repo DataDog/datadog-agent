@@ -423,6 +423,13 @@ that get little CPU, and the agent can miss its lease.
 twin at the same place. After each round the agent fails if one twin ran
 at least 50 times while the other, still enabled, never ran.
 
+`-sweep-frac` makes that fraction of the rounds sweeps: instead of one
+probe per function, a round probes the entry and every line of whole
+functions, up to `-max-probes`. With `-want-all-fire`, every line site of a
+swept function that ran must fire (the hot functions run every line on
+every call), or the run fails. On amd64, a line whose jmp region would
+cover another probe's place gets an int3 instead.
+
 What makes sure the chaos is about probes that run:
 - Each round picks 70% of its probes (`-hot-frac`) among those that fired in
   earlier rounds, and the rest at random. A run fails unless a quarter of
@@ -440,7 +447,8 @@ What makes sure the chaos is about probes that run:
   -want-all-fire` probes only them, keeps each round going until all its
   probes fired (for up to 5s, 30s with `CONTEND=1`), and fails unless every
   probe fired. A probe on `hotRun`, which runs the other hot functions
-  400 times, is left out of a round in which no `hotRun` call ended
+  400 times and a GC on one call in 8, is left out of a round in which
+  fewer than 16 `hotRun` calls ended
   (testprog counts them in `main.hotRunsDone`, which the agent reads).
   `soak.sh` runs a third of its chaos runs so.
 - The hot case also allocates lists of pointers (`hotAlloc`), makes round
@@ -1089,9 +1097,9 @@ half of what a uprobe costs on this machine.
   locals pointer maps and at PCs whose innermost inlined function is in
   `runtime`, `internal/runtime` or `reflect`; those would allow more jmp
   regions but are not used.
-- Patches whose ranges overlap (two lines whose sites are less than 5
-  bytes apart with jmp regions) are rejected; the int3 fallback is not
-  tried for them. Probes at the same PC are not affected: they share one
+- A line whose jmp region would cover the place of another probe of the
+  same attach (two lines less than 5 bytes apart) gets an int3 instead.
+  Patches that still overlap are rejected. Probes at the same PC share one
   site.
 - Toggling line probes under load (the phase-1 toggle test) was not run;
   each run patches and unpatches every site once, and `run-crash.sh`
