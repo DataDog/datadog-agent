@@ -1351,22 +1351,26 @@ static enum task_state task_state(int tid, uint64_t *blk) {
 
 // Sends the thread of slot s, which blocks the stop signal (blk is its
 // mask), a stop request with the first of SIGSEGV and SIGBUS it does not
-// block, if c's handler is installed for it. fault_handler, which takes the
-// request (s->alt_gen) and stops the thread, tells it from a fault by its
-// si_code. Go never blocks either signal (they are _SigUnblock), not even
-// in the thread os/signal keeps with the other signals blocked, which
-// blocks SIGURG when async preemption is off (GODEBUG=asyncpreemptoff=1);
-// and the Go runtime ignores either signal sent by kill, should it ever
-// reach it. Returns 0, -ESRCH if the thread exited, or -EBUSY if no signal
-// can reach it.
+// block, with c's handler put back in front for it. fault_handler, which
+// takes the request (s->alt_gen) and stops the thread, tells it from a
+// fault by its si_code. Go never blocks either signal (they are
+// _SigUnblock), not even in the thread os/signal keeps with the other
+// signals blocked, which blocks SIGURG when async preemption is off
+// (GODEBUG=asyncpreemptoff=1); and the Go runtime ignores either signal
+// sent by kill on its own threads, should it ever reach it there. Returns
+// 0, -ESRCH if the thread exited, or -EBUSY if no signal can reach it.
 static int stw_send_alt(struct stw_slot *s, uint64_t blk, uint64_t gen) {
   for (int i = 0; i < 2; i++) {
     struct chain *c = &fault_chains[i];
     if (blk & (1ull << (c->sig - 1))) {
       continue;
     }
+    // A C library may have installed its handler in front of ours since
+    // housekeeping last put ours back, and housekeeping does not run while
+    // this thread stops the world: put ours back now, or every retry of the
+    // round finds the thread unreachable.
     struct dp_sigaction cur;
-    if (dp_rt_sigaction(c->sig, NULL, &cur) != 0 ||
+    if (chain_install(c) != 0 || dp_rt_sigaction(c->sig, NULL, &cur) != 0 ||
         !(cur.flags & SA_SIGINFO) || cur.handler != c->handler) {
       continue;
     }
