@@ -53,19 +53,10 @@ func LoadTracer(config *config.Config, mgrOpts manager.Options, connCloseEventHa
 		return nil, nil, fmt.Errorf("%w: %s", ErrorUnsupported, err)
 	}
 
-	m, closeFn, err := loadTracer(config, mgrOpts, connCloseEventHandler)
-	if err != nil && useSocketCounters(config) {
-		// the feature probe can't catch everything, e.g. a verifier rejection of the socket-counters programs on an
-		// untested kernel: fall back to the syscall probes rather than lose the fentry tracer
-		m, closeFn, err = loadTracer(withoutSocketCounters(config, err), mgrOpts, connCloseEventHandler)
-	}
-	if err != nil {
-		return nil, nil, err
-	}
-	return m, closeFn, nil
+	return loadTracer(config, mgrOpts, connCloseEventHandler)
 }
 
-func loadTracer(config *config.Config, mgrOpts manager.Options, connCloseEventHandler *perf.EventHandler) (*ddebpf.Manager, func(), error) {
+func loadTracer(cfg *config.Config, mgrOpts manager.Options, connCloseEventHandler *perf.EventHandler) (*ddebpf.Manager, func(), error) {
 	var m *ddebpf.Manager
 	var closeFn func()
 	err := ddebpf.LoadCOREAsset("tracer-fentry.o", func(ar bytecode.AssetReader, o manager.Options) error {
@@ -76,13 +67,23 @@ func loadTracer(config *config.Config, mgrOpts manager.Options, connCloseEventHa
 		o.DefaultKProbeMaxActive = mgrOpts.DefaultKProbeMaxActive
 		o.DefaultKprobeAttachMethod = mgrOpts.DefaultKprobeAttachMethod
 		o.BypassEnabled = mgrOpts.BypassEnabled
-		// The tp_btf trial load can pass while the verifier rejects the full program.
-		return util.RetryWithoutTPBTF(netDevQueueTPBTF, func() error {
-			m = ddebpf.NewManagerWithDefault(&manager.Manager{}, "network", &ebpftelemetry.ErrorsTelemetryModifier{}, connCloseEventHandler)
-			var initErr error
-			closeFn, initErr = fentryTracerInit(ar, o, config, m)
-			return initErr
-		})
+		load := func(c *config.Config) error {
+			// The tp_btf trial load can pass while the verifier rejects the full program.
+			return util.RetryWithoutTPBTF(netDevQueueTPBTF, func() error {
+				m = ddebpf.NewManagerWithDefault(&manager.Manager{}, "network", &ebpftelemetry.ErrorsTelemetryModifier{}, connCloseEventHandler)
+				var initErr error
+				closeFn, initErr = fentryTracerInit(ar, o, c, m)
+				return initErr
+			})
+		}
+		err := load(cfg)
+		if err != nil && useSocketCounters(cfg) {
+			// The feature probe can't catch everything, e.g. a verifier rejection of the socket-counters programs on
+			// an untested kernel: fall back to the syscall probes rather than lose the fentry tracer. Retried inside
+			// the asset load, like the tp_btf retry, so that a recovered failure isn't counted as a load error.
+			err = load(withoutSocketCounters(cfg, err))
+		}
+		return err
 	})
 
 	if err != nil {

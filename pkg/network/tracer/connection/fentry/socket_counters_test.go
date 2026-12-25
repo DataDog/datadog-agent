@@ -74,4 +74,18 @@ func TestLoadTracerRetriesWithoutSocketCounters(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{config.TCPStatsSourceSocketCounters, config.TCPStatsSourceSyscallProbes}, sources)
 	assert.Equal(t, config.TCPStatsSourceSocketCounters, cfg.TCPStatsSource, "the caller's config is left as is")
+
+	// the default mode keeps its error, after a single load
+	sources = nil
+	loadErr := errors.New("load program tcp_close: permission denied")
+	fentryTracerInit = func(_ bytecode.AssetReader, _ manager.Options, c *config.Config, _ *ddebpf.Manager) (func(), error) {
+		sources = append(sources, c.TCPStatsSource)
+		return nil, loadErr
+	}
+	cfg = config.New()
+	cfg.EnableFentry = true
+	cfg.TCPStatsSource = config.TCPStatsSourceSyscallProbes
+	_, _, err = LoadTracer(cfg, manager.Options{}, nil)
+	require.ErrorIs(t, err, loadErr)
+	assert.Equal(t, []string{config.TCPStatsSourceSyscallProbes}, sources)
 }
