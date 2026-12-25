@@ -54,9 +54,6 @@ HIDDEN uint64_t dynpoc_skips[3];
 static uint64_t off_g_goid;
 static uint64_t off_m_procid;
 #if defined(__x86_64__)
-// XSAVE components saved by the amd64 trampoline, and the area size.
-HIDDEN uint64_t dynpoc_xsave_mask;
-HIDDEN uint64_t dynpoc_xsave_size;
 #endif
 
 static struct dynpoc_shm *shm;
@@ -90,8 +87,8 @@ static inline void cpu_relax(void) {
 // Probe handler.
 
 // Test hooks, built only into libdynpoc-test.so (-DDYNPOC_TEST): with
-// DYNPOC_CLOBBER=1 the handler zeroes the argument and vector registers
-// after the run, so that the stress target detects any state the trampoline
+// DYNPOC_CLOBBER=1 the handler overwrites the argument registers and the
+// flags after the run, so that the stress target detects any state the trampoline
 // fails to restore, and the probes' test_inject misbehaves on purpose.
 #ifdef DYNPOC_TEST
 static int clobber_regs;
@@ -185,10 +182,7 @@ struct dynpoc_regs_amd64 {
   uint64_t gsp;
 };
 
-// xsave is the XSAVE area; the legacy region holds XMM i at 160 + 16*i.
-HIDDEN void dynpoc_handler_amd64(struct dynpoc_regs_amd64 *r,
-                                 const uint8_t *xsave) {
-  (void)xsave;
+HIDDEN void dynpoc_handler_amd64(struct dynpoc_regs_amd64 *r) {
   const uint64_t *frame = (const uint64_t *)r->gsp;
   uint32_t inject;
   struct dynpoc_probe *dp = probe_hit((uint32_t)frame[1], &inject);
@@ -204,11 +198,10 @@ HIDDEN void dynpoc_handler_amd64(struct dynpoc_regs_amd64 *r,
   struct dyninst_run d = {.p = dp, .in = in};
   run_guarded(dp, my_tid(r->r14), inject, dyninst_body, &d);
   if (clobber_regs) {
-    // Test mode: destroy the argument and vector registers, so that
+    // Test mode: destroy the argument registers and the flags, so that
     // anything the trampoline fails to restore shows up as a wrong result
     // in the program.
-    __asm__ volatile("vzeroall\n"
-                     "mov $0xdead, %%eax\n"
+    __asm__ volatile("mov $0xdead, %%eax\n"
                      "mov %%rax, %%rcx\n"
                      "mov %%rax, %%rdx\n"
                      "mov %%rax, %%rsi\n"
@@ -216,12 +209,10 @@ HIDDEN void dynpoc_handler_amd64(struct dynpoc_regs_amd64 *r,
                      "mov %%rax, %%r8\n"
                      "mov %%rax, %%r9\n"
                      "mov %%rax, %%r10\n"
-                     "mov %%rax, %%r11\n" ::
+                     "mov %%rax, %%r11\n"
+                     "cmp %%rax, %%rax\n" ::
                          : "rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9",
-                           "r10", "r11", "xmm0", "xmm1", "xmm2", "xmm3",
-                           "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9",
-                           "xmm10", "xmm11", "xmm12", "xmm13", "xmm14",
-                           "xmm15", "cc", "memory");
+                           "r10", "r11", "cc", "memory");
   }
 }
 #elif defined(__aarch64__)
@@ -231,8 +222,7 @@ struct dynpoc_regs_arm64 {
   // [gsp]=x16, [gsp+8]=x17, [gsp+16]=x15, [gsp+32]=probe id,
   // [gsp+40]=resume address.
   uint64_t gsp;
-  uint64_t nzcv, fpsr, fpcr, pad;
-  __uint128_t q[32];
+  uint64_t nzcv, pad;
 };
 
 HIDDEN void dynpoc_handler_arm64(struct dynpoc_regs_arm64 *r) {
@@ -257,7 +247,7 @@ HIDDEN void dynpoc_handler_arm64(struct dynpoc_regs_arm64 *r) {
   struct dyninst_run d = {.p = dp, .in = in};
   run_guarded(dp, my_tid(r->x[28]), inject, dyninst_body, &d);
   if (clobber_regs) {
-    // Test mode: destroy the argument and vector registers, so that
+    // Test mode: destroy the argument registers and the flags, so that
     // anything the trampoline fails to restore shows up as a wrong result
     // in the program.
     __asm__ volatile(
@@ -266,56 +256,13 @@ HIDDEN void dynpoc_handler_arm64(struct dynpoc_regs_arm64 *r) {
         "mov x5, x0\n mov x6, x0\n mov x7, x0\n mov x8, x0\n"
         "mov x9, x0\n mov x10, x0\n mov x11, x0\n mov x12, x0\n"
         "mov x13, x0\n mov x14, x0\n mov x15, x0\n"
-        "movi v0.16b, #0\n movi v1.16b, #0\n movi v2.16b, #0\n"
-        "movi v3.16b, #0\n movi v4.16b, #0\n movi v5.16b, #0\n"
-        "movi v6.16b, #0\n movi v7.16b, #0\n movi v8.16b, #0\n"
-        "movi v9.16b, #0\n movi v10.16b, #0\n movi v11.16b, #0\n"
-        "movi v12.16b, #0\n movi v13.16b, #0\n movi v14.16b, #0\n"
-        "movi v15.16b, #0\n"
         "msr nzcv, xzr\n" ::
             : "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9",
-              "x10", "x11", "x12", "x13", "x14", "x15", "v0", "v1", "v2",
-              "v3", "v4", "v5", "v6", "v7", "v8", "v9", "v10", "v11", "v12",
-              "v13", "v14", "v15", "cc", "memory");
+              "x10", "x11", "x12", "x13", "x14", "x15", "cc", "memory");
   }
 }
 #endif
 
-#if defined(__x86_64__)
-static void cpuid2(uint32_t leaf, uint32_t sub, uint32_t r[4]) {
-  __asm__ volatile("cpuid"
-                   : "=a"(r[0]), "=b"(r[1]), "=c"(r[2]), "=d"(r[3])
-                   : "a"(leaf), "c"(sub));
-}
-
-// Saves every component enabled in XCR0 except AMX tile state (bits 17
-// and 18): the kernel arms XFD for tiles until a thread asks for them, and
-// XRSTOR of an XFD-armed component faults.
-static int xsave_init(void) {
-  uint32_t r[4];
-  cpuid2(1, 0, r);
-  if (!(r[2] & (1u << 27))) { // OSXSAVE
-    dp_log("dynpoc: XSAVE not enabled\n");
-    return -ENOTSUP;
-  }
-  uint32_t lo, hi;
-  __asm__ volatile("xgetbv" : "=a"(lo), "=d"(hi) : "c"(0));
-  uint64_t mask = ((uint64_t)hi << 32 | lo) & ~((1ull << 17) | (1ull << 18));
-  uint64_t size = 576; // Legacy area plus header.
-  for (int i = 2; i < 63; i++) {
-    if (!(mask & (1ull << i))) {
-      continue;
-    }
-    cpuid2(0xd, (uint32_t)i, r);
-    if (r[1] + r[0] > size) {
-      size = r[1] + r[0];
-    }
-  }
-  dynpoc_xsave_mask = mask;
-  dynpoc_xsave_size = (size + 63) & ~63ull;
-  return 0;
-}
-#endif
 
 // Returns an error if the process runs with a hardware shadow stack (x86
 // CET, arm64 GCS): trampolines return to addresses no call pushed, which
@@ -1783,11 +1730,6 @@ static int start_locked(void) {
   }
   page_size = dp_page_size;
   int cr = check_shadow_stack();
-#if defined(__x86_64__)
-  if (cr == 0) {
-    cr = xsave_init();
-  }
-#endif
   if (cr != 0) {
     return cr;
   }

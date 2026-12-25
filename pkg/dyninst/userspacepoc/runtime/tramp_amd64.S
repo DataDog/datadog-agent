@@ -18,10 +18,10 @@
 // G0_HEADROOM bytes of stack below SP (Go only promises about 800). It
 // counts the skips in dynpoc_skips. Otherwise it switches to the g0 stack
 // of the current M (g is in r14), unless it is on it already, saves the integer
-// registers and the extended state components in dynpoc_xsave_mask with
-// XSAVE, calls the C handler,
-// restores, switches back, and returns to the resume address, which skips
-// the id and pops r13, r12 and rflags.
+// registers, calls the C handler, restores, switches back, and returns to
+// the resume address, which skips the id and pops r13, r12 and rflags. The
+// handler is built with -mgeneral-regs-only, so the x87, SSE and AVX state
+// is left as the program had it, with nothing to save.
 
 #if defined(__x86_64__)
 #define G0_HEADROOM 8192
@@ -107,29 +107,10 @@ dynpoc_common_amd64:
 	push %r14
 	push %r15
 	mov %rsp, %rbp
-	// The XSAVE area must be 64-byte aligned, and its header (bytes
-	// 512-575) must start zeroed: XSAVE writes only XSTATE_BV, and XRSTOR
-	// faults on a nonzero XCOMP_BV or reserved header bytes.
-	sub dynpoc_xsave_size(%rip), %rsp
-	and $-64, %rsp
-	movq $0, 512(%rsp)
-	movq $0, 520(%rsp)
-	movq $0, 528(%rsp)
-	movq $0, 536(%rsp)
-	movq $0, 544(%rsp)
-	movq $0, 552(%rsp)
-	movq $0, 560(%rsp)
-	movq $0, 568(%rsp)
-	mov dynpoc_xsave_mask(%rip), %eax
-	mov dynpoc_xsave_mask+4(%rip), %edx
-	xsave64 (%rsp)
+	and $-16, %rsp
 	cld
 	mov %rbp, %rdi
-	mov %rsp, %rsi
 	call dynpoc_handler_amd64
-	mov dynpoc_xsave_mask(%rip), %eax
-	mov dynpoc_xsave_mask+4(%rip), %edx
-	xrstor64 (%rsp)
 	mov %rbp, %rsp
 	pop %r15
 	pop %r14

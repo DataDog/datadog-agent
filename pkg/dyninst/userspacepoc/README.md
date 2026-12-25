@@ -158,12 +158,10 @@ The shared body:
 1. Walks `g → m → g0` and switches `SP` to `g0.sched.sp`, or to
    `g0.stack.hi` if that is zero. This is the technique dd-trace-c's
    `libdd_go_hook` uses.
-2. Saves state:
-   - amd64: the integer registers and RFLAGS, plus `XSAVE` of every
-     component enabled in XCR0 except AMX tiles (the kernel arms XFD for
-     tiles until a thread asks for them, and restoring an XFD-armed
-     component faults).
-   - arm64: x0-x30, NZCV, FPSR, FPCR and q0-q31.
+2. Saves the integer registers and the flags (RFLAGS; NZCV). Nothing else
+   needs saving: the runtime is built with `-mgeneral-regs-only`, and the
+   Makefile fails the link if the library has any x87, SSE, AVX or FP/SIMD
+   instruction, so the FP and vector state stays as the program had it.
 3. Calls the C handler.
 4. Restores state and switches back to the goroutine stack.
 5. Returns to the stub, which pops its scratch registers, runs the displaced
@@ -179,8 +177,8 @@ ID from `m.procid` (Go records it there for every M), and runs the dyninst
 program as a guarded run (see [Phase 2](#phase-2-the-dyninst-program-in-process)
 and [Guarded runs](#guarded-runs)).
 
-`DYNPOC_CLOBBER=1` makes the handler zero the argument and vector registers
-after the run, before returning, so the stress target detects any state the
+`DYNPOC_CLOBBER=1` makes the handler overwrite the argument registers and the
+flags after the run, before returning, so the stress target detects any state the
 trampoline fails to restore. It, `DYNPOC_NO_STW=1` and the injected
 misbehavior of the fault tests (`dnagent -inject`) work only in
 `libdynpoc-test.so`, which the Makefile builds next to `libdynpoc.so` with
@@ -434,10 +432,11 @@ the pair would expose the gap.
   assembly functions) is rejected.
 - **One agent per target.** The protocol has 64 probe slots.
 
-**Register state.** amd64 saves everything XSAVE covers except AMX tiles;
-arm64 saves the general and q registers but not SVE state, which is
-enough at function entry (Go does not use SVE) but not mid-function in
-code that does.
+**Register state.** The runtime never touches the FP, vector, SVE or AMX
+registers (see the trampoline's step 2), so probes anywhere in code that
+uses them, Go or assembly, leave that state alone. The cost is that the C
+code cannot use floating point, which the dyninst program does not need
+(BPF has none).
 
 **Process requirements**
 

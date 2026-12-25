@@ -17,10 +17,12 @@
 // of stack below SP (Go only promises about 800). It counts the skips
 // in dynpoc_skips, without atomics (the counts are approximate). Otherwise
 // it switches to the g0 stack of
-// the current M (g is in x28), unless it is on it already, saves x0-x30, NZCV, FPSR, FPCR and q0-q31,
-// calls the C handler, restores, switches back, and branches to the resume
-// address, which reloads x15-x17 and pops the 64 bytes. No instruction
-// before the save sets flags.
+// the current M (g is in x28), unless it is on it already, saves x0-x30 and
+// NZCV, calls the C handler, restores, switches back, and branches to the
+// resume address, which reloads x15-x17 and pops the 64 bytes. No
+// instruction before the save sets flags. The handler is built with
+// -mgeneral-regs-only, so the FP/SIMD registers, FPSR and FPCR are left as
+// the program had them, with nothing to save.
 
 #if defined(__aarch64__)
 	.text
@@ -96,7 +98,7 @@ dynpoc_common_arm64:
 1:
 	and x15, x15, #~15
 	mov sp, x15
-	sub sp, sp, #800
+	sub sp, sp, #272
 	stp x0, x1, [sp, #0]
 	stp x2, x3, [sp, #16]
 	stp x4, x5, [sp, #32]
@@ -116,50 +118,8 @@ dynpoc_common_arm64:
 	str x17, [sp, #248]
 	mrs x0, nzcv
 	str x0, [sp, #256]
-	mrs x0, fpsr
-	str x0, [sp, #264]
-	mrs x0, fpcr
-	str x0, [sp, #272]
-	add x1, sp, #288
-	stp q0, q1, [x1, #0]
-	stp q2, q3, [x1, #32]
-	stp q4, q5, [x1, #64]
-	stp q6, q7, [x1, #96]
-	stp q8, q9, [x1, #128]
-	stp q10, q11, [x1, #160]
-	stp q12, q13, [x1, #192]
-	stp q14, q15, [x1, #224]
-	stp q16, q17, [x1, #256]
-	stp q18, q19, [x1, #288]
-	stp q20, q21, [x1, #320]
-	stp q22, q23, [x1, #352]
-	stp q24, q25, [x1, #384]
-	stp q26, q27, [x1, #416]
-	stp q28, q29, [x1, #448]
-	stp q30, q31, [x1, #480]
 	mov x0, sp
 	bl dynpoc_handler_arm64
-	add x1, sp, #288
-	ldp q0, q1, [x1, #0]
-	ldp q2, q3, [x1, #32]
-	ldp q4, q5, [x1, #64]
-	ldp q6, q7, [x1, #96]
-	ldp q8, q9, [x1, #128]
-	ldp q10, q11, [x1, #160]
-	ldp q12, q13, [x1, #192]
-	ldp q14, q15, [x1, #224]
-	ldp q16, q17, [x1, #256]
-	ldp q18, q19, [x1, #288]
-	ldp q20, q21, [x1, #320]
-	ldp q22, q23, [x1, #352]
-	ldp q24, q25, [x1, #384]
-	ldp q26, q27, [x1, #416]
-	ldp q28, q29, [x1, #448]
-	ldp q30, q31, [x1, #480]
-	ldr x0, [sp, #272]
-	msr fpcr, x0
-	ldr x0, [sp, #264]
-	msr fpsr, x0
 	ldr x0, [sp, #256]
 	msr nzcv, x0
 	ldp x0, x1, [sp, #0]
@@ -217,7 +177,7 @@ dynpoc_sigreturn:
 
 // int dynpoc_guarded_call(void (*fn)(void *), void *arg, void *sp,
 //                         uint64_t *recover_sp): saves the callee-saved
-// registers (x19-x30, d8-d15) on the current stack, stores the stack
+// registers (x19-x30) on the current stack, stores the stack
 // pointer in *recover_sp, and calls fn(arg) with the stack pointer at sp.
 // Returns 0 when fn returns. A signal handler that aborts the run resumes
 // the thread at dynpoc_guarded_abort with the stack pointer at
@@ -227,17 +187,13 @@ dynpoc_sigreturn:
 	.hidden dynpoc_guarded_call
 	.type dynpoc_guarded_call, %function
 dynpoc_guarded_call:
-	stp x29, x30, [sp, #-160]!
+	stp x29, x30, [sp, #-96]!
 	mov x29, sp
 	stp x19, x20, [sp, #16]
 	stp x21, x22, [sp, #32]
 	stp x23, x24, [sp, #48]
 	stp x25, x26, [sp, #64]
 	stp x27, x28, [sp, #80]
-	stp d8, d9, [sp, #96]
-	stp d10, d11, [sp, #112]
-	stp d12, d13, [sp, #128]
-	stp d14, d15, [sp, #144]
 	mov x19, x3
 	mov x16, sp
 	str x16, [x19]
@@ -258,11 +214,7 @@ dynpoc_guarded_abort:
 	ldp x23, x24, [sp, #48]
 	ldp x25, x26, [sp, #64]
 	ldp x27, x28, [sp, #80]
-	ldp d8, d9, [sp, #96]
-	ldp d10, d11, [sp, #112]
-	ldp d12, d13, [sp, #128]
-	ldp d14, d15, [sp, #144]
-	ldp x29, x30, [sp], #160
+	ldp x29, x30, [sp], #96
 	ret
 	.size dynpoc_guarded_call, .-dynpoc_guarded_call
 
