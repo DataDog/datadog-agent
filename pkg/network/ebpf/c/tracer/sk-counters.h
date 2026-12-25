@@ -300,9 +300,17 @@ static __always_inline void sk_counters_sync(struct sock *sk, struct tcp_sock *t
     if (!moved) {
         return;
     }
-    if (!force && sto->flushed) {
+    if (!force) {
         // a close flushed the connection while this poll read it: don't write an older sample over it
-        return;
+        if (sto->flushed) {
+            return;
+        }
+        barrier();
+        // flushed before ready, the reverse of sk_counters_reset's stores; and a closer-mode close re-keyed it
+        // (and moved the offsets) after this poll copied the opener's key
+        if (!sto->ready || sto->tup.pid != t.pid) {
+            return;
+        }
     }
 
     if (changed) {
@@ -361,7 +369,7 @@ static __always_inline void sk_counters_publish(tcp_sk_counters_t *sto) {
 
 // sk_counters_reset clears a record before its creator fills it in. A reused socket's record (tcp_disconnect, then
 // connect) is already published, so ready is cleared first: memset's stores have no order, and a poll that saw
-// flushed cleared before ready would sync a half-cleared record.
+// flushed cleared but ready still set would sync a half-cleared record. The readers load flushed, then ready.
 static __always_inline void sk_counters_reset(tcp_sk_counters_t *sto) {
     sto->ready = 0;
     barrier();
@@ -481,8 +489,13 @@ static __always_inline tcp_sk_counters_t *sk_counters_lookup(struct sock *sk) {
         return NULL;
     }
     tcp_sk_counters_t *sto = bpf_sk_storage_get(&tcp_sk_counters, sk, 0, 0);
-    // a record another CPU is still filling in (an RST's tcp_done racing fexit/inet_csk_accept) has no baselines
-    if (!sto || !sto->ready || sto->flushed) {
+    if (!sto || sto->flushed) {
+        return NULL;
+    }
+    // A record another CPU is still filling in (an RST's tcp_done racing fexit/inet_csk_accept) has no baselines.
+    // flushed is read first: sk_counters_reset clears ready before the memset clears flushed.
+    barrier();
+    if (!sto->ready) {
         return NULL;
     }
     return sto;
@@ -541,7 +554,11 @@ static __always_inline bool sk_counters_was_flushed(struct sock *sk) {
         return false;
     }
     tcp_sk_counters_t *sto = bpf_sk_storage_get(&tcp_sk_counters, sk, 0, 0);
-    return sto && sto->ready && sto->flushed;
+    if (!sto || !sto->flushed) {
+        return false;
+    }
+    barrier();
+    return sto->ready;
 }
 
 // sk_counters_recover starts tracking, at close, a connection that was never tracked, with baselines at
