@@ -37,6 +37,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/DataDog/datadog-agent/pkg/dyninst/ir"
 	"github.com/DataDog/datadog-agent/pkg/dyninst/userspacepoc/handoff"
 	"github.com/DataDog/datadog-agent/pkg/dyninst/userspacepoc/internal/driver"
 	"github.com/DataDog/datadog-agent/pkg/dyninst/userspacepoc/internal/proto"
@@ -179,8 +180,8 @@ func main() {
 	var st struct {
 		rounds, attached, compileErrs, attachErrs, toggles int
 		// Rounds whose probes needed more attach points than a session
-		// takes, so they were skipped.
-		tooMany int
+		// takes: trimmed dropped probes to fit, tooMany skipped the round.
+		trimmed, tooMany int
 		// Sessions whose lease expired while the agent was stopped.
 		leaseLost                                   int
 		events, decodeErrs, calls, returns, unwound int
@@ -267,15 +268,36 @@ func main() {
 				specs = append(specs, sp)
 			}
 		}
-		defs, err := driver.ProbeDefsDepth(specs, *rate, *refDepth)
-		if err != nil {
-			fail("probe definitions: %v", err)
-		}
-		t0 := time.Now()
-		cp, err := t.Compile(defs)
-		if d := time.Since(t0); d > 5*time.Second {
-			log.Printf("round %d: compiling %d probes took %v", st.rounds,
-				len(defs), d.Round(time.Millisecond))
+		var defs []ir.ProbeDefinition
+		var cp *driver.Compiled
+		var err error
+		for {
+			defs, err = driver.ProbeDefsDepth(specs, *rate, *refDepth)
+			if err != nil {
+				fail("probe definitions: %v", err)
+			}
+			t0 := time.Now()
+			cp, err = t.Compile(defs)
+			if d := time.Since(t0); d > 5*time.Second {
+				log.Printf("round %d: compiling %d probes took %v", st.rounds,
+					len(defs), d.Round(time.Millisecond))
+			}
+			n := 0
+			if err == nil {
+				n = len(cp.Native.AttachPoints)
+			}
+			if n <= proto.MaxProbes || len(specs) == 1 {
+				break
+			}
+			// An inlined function has an attach point for every copy, so
+			// the probes may need more than a session takes: drop as many.
+			st.trimmed++
+			if st.trimmed <= 3 {
+				log.Printf("round %d: %d probes need %d attach points, over "+
+					"the %d a session takes; dropping some", st.rounds,
+					len(defs), n, proto.MaxProbes)
+			}
+			specs = specs[:max(1, len(specs)-(n-proto.MaxProbes))]
 		}
 		if err != nil {
 			st.compileErrs++
@@ -284,11 +306,9 @@ func main() {
 		}
 		if n := len(cp.Native.AttachPoints); n > proto.MaxProbes {
 			st.tooMany++
-			if st.tooMany <= 3 {
-				log.Printf("round %d: %d probes need %d attach points, over "+
-					"the %d a session takes; skipped", st.rounds, len(defs), n,
-					proto.MaxProbes)
-			}
+			log.Printf("round %d: one probe needs %d attach points, over "+
+				"the %d a session takes; skipped", st.rounds, n,
+				proto.MaxProbes)
 			continue
 		}
 		if failHook == nil {
@@ -490,10 +510,11 @@ func main() {
 		stuck.Stop()
 	}
 	fmt.Printf("rounds %d, attached %d, compile errors %d, attach errors %d "+
-		"(%d functions refused), rounds over the attach point limit %d, "+
+		"(%d functions refused), rounds over the attach point limit %d "+
+		"(skipped %d), "+
 		"toggles %d, distinct probes %d\n",
 		st.rounds, st.attached, st.compileErrs, st.attachErrs, len(bad),
-		st.tooMany, st.toggles, len(st.probes))
+		st.trimmed, st.tooMany, st.toggles, len(st.probes))
 	fmt.Printf("hits %d, program runs %d, events %d, calls %d (with a "+
 		"return %d, unwound by a panic %d), decode errors %d, int3 hits %d, "+
 		"faults in displaced instructions %d, reads of bad addresses %d\n",
