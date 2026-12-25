@@ -1737,6 +1737,151 @@ static int fault_chains_installed(void) {
   return 0;
 }
 
+// Go's stop of the world, as an alternative to signals. goload starts a
+// goroutine that serves this struct (DYNPOC_GOSTW=1): it waits for a
+// request, stops Go's world with runtime.stopTheWorld, reports it, waits
+// for the control thread to finish, and starts the world again. The control
+// thread then writes with every goroutine at a safe point and every P
+// stopped, and no thread can run Go code that needs a P, which is any
+// patched code: a thread in a system call, in C or calling into Go through
+// cgo waits for a P before it runs Go code. Threads that block every signal
+// do not matter. Code that runs without a P (signal handlers, sysmon) is not
+// stopped; probes are only for code that runs on a goroutine.
+enum {
+  GOSTW_IDLE = 0,
+  GOSTW_REQ = 1,      // The control thread asks for a stop.
+  GOSTW_STOPPING = 2, // The goroutine took the request.
+  GOSTW_STOPPED = 3,  // Go's world is stopped.
+  GOSTW_DONE = 4,     // The control thread is done: start the world.
+};
+
+// The goroutine's side reads the layout from goload's mirror of this
+// struct.
+struct dynpoc_gostw {
+  uint32_t state;
+  // Set by the goroutine once it serves requests.
+  uint32_t ready;
+  uint64_t stops;       // Stops served.
+  uint64_t timeouts;    // Requests withdrawn before the goroutine took them.
+  uint64_t max_wait_ns; // Longest wait for the world to stop.
+  uint64_t max_ns;      // Longest stop, from the request to the restart.
+  uint64_t max_take_ns; // Longest wait for the goroutine to take a request.
+  uint64_t total_take_ns, total_wait_ns, total_ns;
+  uint64_t over_10ms; // Stops longer than 10ms.
+};
+__attribute__((visibility("default"))) struct dynpoc_gostw dynpoc_gostw;
+
+// How long a request waits for the goroutine to take it.
+#define GOSTW_TAKE_NS (2ull * 1000 * 1000 * 1000)
+
+#define MEMBARRIER_CMD_PRIVATE_EXPEDITED_SYNC_CORE 32
+#define MEMBARRIER_CMD_REGISTER_PRIVATE_EXPEDITED_SYNC_CORE 64
+
+// Reports whether stops go through the goroutine: once it is ready, and if
+// the kernel can make every thread execute a core-serializing instruction
+// after a write (membarrier's SYNC_CORE), which the stopped threads, parked
+// by Go, do not otherwise do.
+static int gostw_active(void) {
+  static int checked, ok;
+  if (!__atomic_load_n(&dynpoc_gostw.ready, __ATOMIC_ACQUIRE)) {
+    return 0;
+  }
+  if (!checked) {
+    checked = 1;
+    long r = dp_syscall(SYS_membarrier,
+                        MEMBARRIER_CMD_REGISTER_PRIVATE_EXPEDITED_SYNC_CORE, 0,
+                        0, 0, 0, 0);
+    ok = r == 0;
+    dp_log("dynpoc: Go's stop of the world %s (membarrier %ld)\n",
+           ok ? "in use" : "not usable", r);
+  }
+  return ok;
+}
+
+static void gostw_set(uint32_t s) {
+  __atomic_store_n(&dynpoc_gostw.state, s, __ATOMIC_RELEASE);
+  dp_syscall(SYS_futex, &dynpoc_gostw.state, FUTEX_WAKE_PRIVATE, INT32_MAX,
+             NULL, NULL, 0);
+}
+
+// Waits up to 1ms for the state to leave s.
+static void gostw_wait(uint32_t s) {
+  struct timespec ts = {0, 1000 * 1000};
+  dp_syscall(SYS_futex, &dynpoc_gostw.state, FUTEX_WAIT_PRIVATE, s, &ts, NULL,
+             0);
+}
+
+// stw_attempt through the goroutine. There are no stopped threads to check:
+// Go stops goroutines only at safe points, and the agent patches only
+// regions with no safe point inside.
+static int gostw_attempt(int (*act)(void *), void *arg, int *act_result) {
+  uint64_t t0 = now_ns();
+  __atomic_fetch_add(&shm->stat_stw_rounds, 1, __ATOMIC_RELAXED);
+  gostw_set(GOSTW_REQ);
+  int warned = 0;
+  uint64_t take = 0;
+  for (;;) {
+    uint32_t s = __atomic_load_n(&dynpoc_gostw.state, __ATOMIC_ACQUIRE);
+    uint64_t dt = now_ns() - t0;
+    if (s != GOSTW_REQ && take == 0) {
+      take = dt;
+    }
+    if (s == GOSTW_STOPPED) {
+      break;
+    }
+    if (s == GOSTW_REQ && dt > GOSTW_TAKE_NS) {
+      uint32_t want = GOSTW_REQ;
+      if (__atomic_compare_exchange_n(&dynpoc_gostw.state, &want, GOSTW_IDLE,
+                                      0, __ATOMIC_ACQ_REL,
+                                      __ATOMIC_ACQUIRE)) {
+        __atomic_fetch_add(&dynpoc_gostw.timeouts, 1, __ATOMIC_RELAXED);
+        __atomic_fetch_add(&shm->stat_retry_timeout, 1, __ATOMIC_RELAXED);
+        return -ETIMEDOUT;
+      }
+      continue;
+    }
+    // Once the goroutine took the request, a stop cannot be withdrawn.
+    if (!warned && dt > 5 * GOSTW_TAKE_NS) {
+      warned = 1;
+      dp_log("dynpoc: Go's world has not stopped after %llums (state %u)\n",
+             (unsigned long long)(dt / 1000000), s);
+    }
+    gostw_wait(s);
+  }
+  uint64_t wait = now_ns() - t0;
+  *act_result = act(arg);
+  dp_syscall(SYS_membarrier, MEMBARRIER_CMD_PRIVATE_EXPEDITED_SYNC_CORE, 0, 0,
+             0, 0, 0);
+  gostw_set(GOSTW_DONE);
+  for (uint32_t s;
+       (s = __atomic_load_n(&dynpoc_gostw.state, __ATOMIC_ACQUIRE)) !=
+       GOSTW_IDLE;) {
+    gostw_wait(s);
+  }
+  uint64_t dt = now_ns() - t0;
+  __atomic_fetch_add(&dynpoc_gostw.stops, 1, __ATOMIC_RELAXED);
+  dynpoc_gostw.total_take_ns += take;
+  dynpoc_gostw.total_wait_ns += wait;
+  dynpoc_gostw.total_ns += dt;
+  if (dt > 10 * 1000 * 1000) {
+    dynpoc_gostw.over_10ms++;
+  }
+  if (take > dynpoc_gostw.max_take_ns) {
+    dynpoc_gostw.max_take_ns = take;
+  }
+  if (wait > dynpoc_gostw.max_wait_ns) {
+    dynpoc_gostw.max_wait_ns = wait;
+  }
+  if (dt > dynpoc_gostw.max_ns) {
+    dynpoc_gostw.max_ns = dt;
+  }
+  shm->stat_stw_last_ns = dt;
+  if (dt > shm->stat_stw_max_ns) {
+    shm->stat_stw_max_ns = dt;
+  }
+  return 1;
+}
+
 // One stop-the-world attempt: stops every other thread and, if check
 // accepts every stopped thread, calls act while they are stopped. Returns 1
 // once act ran (with its result in *act_result), 0 if check refused a
@@ -1750,9 +1895,14 @@ static int stw_attempt(int (*check)(const struct stw_slot *, void *),
   if (r) {
     return r;
   }
+  // The stop handler is also the run watchdog's, which goes on with Go's
+  // stops.
   r = chain_install(&stw_chain);
   if (r) {
     return r;
+  }
+  if (gostw_active()) {
+    return gostw_attempt(act, arg, act_result);
   }
   uint64_t t0 = now_ns();
   uint64_t gen = __atomic_add_fetch(&stw_gen, 1, __ATOMIC_ACQ_REL);

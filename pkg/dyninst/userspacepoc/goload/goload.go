@@ -19,6 +19,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"os"
 	"runtime"
 	"sync"
 	"syscall"
@@ -68,10 +69,16 @@ func Start(image []byte) (int, error) {
 		return -1, fmt.Errorf("goload: dynpoc_start: %w", syscall.Errno(-r))
 	}
 	shmFD = int(r)
+	if os.Getenv("DYNPOC_GOSTW") == "1" {
+		if err := startGoSTW(syms); err != nil {
+			fmt.Fprintf(os.Stderr, "goload: Go's stop of the world: %v\n", err)
+		}
+	}
 	return shmFD, nil
 }
 
-// load maps the image and returns the addresses of its exported symbols.
+// load maps the image and returns the addresses of its exported functions
+// and variables.
 // The mapping is never unmapped.
 // maxSpan bounds the address range of the image's segments.
 const maxSpan = 64 << 20
@@ -169,8 +176,9 @@ func load(image []byte) (_ map[string]uintptr, retErr error) {
 	}
 	out := make(map[string]uintptr)
 	for _, s := range syms {
-		if s.Section != elf.SHN_UNDEF && elf.ST_TYPE(s.Info) == elf.STT_FUNC &&
-			s.Value < span {
+		t := elf.ST_TYPE(s.Info)
+		if s.Section != elf.SHN_UNDEF &&
+			(t == elf.STT_FUNC || t == elf.STT_OBJECT) && s.Value < span {
 			out[s.Name] = uintptr(base + s.Value)
 		}
 	}

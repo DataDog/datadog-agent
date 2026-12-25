@@ -232,6 +232,55 @@ runtime should become a plugin of `libdd_go_hook` or stay separate is open.
      (arm64) before going back to the program.
 4. **Remove.** Removal is the same `PATCH` with the original bytes.
 
+### Go's stop of the world (`DYNPOC_GOSTW=1`, prototype)
+
+With `DYNPOC_GOSTW=1` in the target's environment, the runtime stops Go's
+world for its patches and stub reclaims instead of stopping every thread
+with signals:
+- `goload.Start` starts a goroutine, locked to its thread, that serves a
+  struct the runtime exports (`dynpoc_gostw`). For a stop, the control
+  thread posts a request; the goroutine calls `runtime.stopTheWorld`,
+  reports that the world is stopped, waits on a futex with raw system calls
+  (a `syscall.Syscall` would give up its P) while the control thread writes,
+  then calls `runtime.startTheWorld`. After the write, the control thread
+  calls `membarrier` (`MEMBARRIER_CMD_PRIVATE_EXPEDITED_SYNC_CORE`) so that
+  every thread executes a core-serializing instruction before it runs the
+  new bytes; without it (Linux before 4.16), the mode stays off.
+- The runtime does not let other packages link to `stopTheWorld`, so the
+  goroutine finds it in the executable's symbol table, or in `.gopclntab` in
+  a binary built with `-ldflags=-s`, checks the address against Go's own
+  function table (`runtime.FuncForPC`), and calls it through a func value
+  that holds the address. One signature works from Go 1.21 on:
+  `stopTheWorld(stwReason)` returns a `worldStop` of a `uint8` and one int64
+  (1.22) or three (1.23 to 1.27), or nothing (1.21), and `startTheWorld`
+  takes it back (or nothing). The goroutine declares the result as a `uint8`
+  and eight `int64`s, every integer register of amd64's calling convention,
+  and passes it back unchanged, so whatever comes back goes back. Go 1.20
+  and older (a string reason) keep the signal stop. An agent could check
+  the layout against the binary's DWARF; not built.
+- What it guarantees: every goroutine is at a safe point, every P is
+  stopped, and no thread can run code that needs a P. A thread in a system
+  call, in C, or calling into Go through cgo waits for a P before it runs Go
+  code, so threads that block every signal (librdkafka's) no longer fail
+  patches with `EBUSY`. The per-thread checks of the signal stop (a PC in
+  the region, a saved PC on a stack, a nested handler) have nothing to
+  check: the agent patches only regions with no safe point inside, and a
+  goroutine stopped in a probe run or a signal handler is not at a safe
+  point. It sends no stop signals, so it does not add to the Go extra-M
+  deadlock (see "Go runtime bugs the stress test hits").
+- What it does not cover: code that runs without a P (Go's signal handlers,
+  `sysmon`, code between `entersyscall` and `exitsyscall`) keeps running;
+  probes there need the signal stop. With `GODEBUG=asyncpreemptoff=1`, a
+  loop with no calls delays the stop until it ends, as it delays every
+  garbage collection; a stop cannot be called off once the goroutine took
+  the request (a request not taken within 2s is withdrawn and retried).
+  The functions are internal to the runtime, with no compatibility promise.
+- A program without the goroutine (one the tracer or goload did not start,
+  or Go before 1.21) keeps the signal stop. So do the toggle, fault and
+  agent-crash suites; `soak.sh` picks the mode at random for its chaos,
+  flood and real runs. testprog prints the stops the goroutine served, and
+  how long they took, at its exit.
+
 ### Patch region (amd64)
 
 The region is the prologue's stack-bound check: `CMPQ SP|R12, 16(R14)`

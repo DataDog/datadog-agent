@@ -32,3 +32,19 @@ func loadRuntime(path, socket string) error {
 	}
 	return nil
 }
+
+// printGoSTW prints the stops that Go's stop of the world served for the
+// runtime (DYNPOC_GOSTW=1), if any.
+func printGoSTW() {
+	st := goload.GoSTWStats()
+	if st.Stops == 0 && st.Timeouts == 0 {
+		return
+	}
+	n := max(st.Stops, 1)
+	fmt.Printf("runtime stops through Go's stop of the world %d (requests "+
+		"not taken in time %d, over 10ms %d): mean take %dµs, wait %dµs, "+
+		"stop %dµs; longest take %dµs, wait %dµs, stop %dµs\n",
+		st.Stops, st.Timeouts, st.Over10ms, st.TotalTake/n/1000,
+		st.TotalWait/n/1000, st.TotalStop/n/1000, st.MaxTake/1000,
+		st.MaxWait/1000, st.MaxStop/1000)
+}

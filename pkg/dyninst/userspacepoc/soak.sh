@@ -8,6 +8,9 @@
 # lengths. Flood runs keep the target's workers in the hot functions and
 # long rounds of unthrottled probes on them, for billions of probe runs
 # over a soak. The others are the toggle, fault and agent-crash suites.
+# Chaos, flood and real runs stop the world for patches with Go's own stop
+# (DYNPOC_GOSTW=1, see goload) in half the runs, and with signals in the
+# others.
 # KINDS overrides the mix, as a space-separated list of kinds to pick from;
 # "real" runs run-real.sh against one of REAL_PROGS (default etcd), and only
 # KINDS selects it. dir (default /tmp/soak-<time>) gets summary.txt, with one
@@ -46,8 +49,9 @@ while [ "$(date +%s)" -lt $end ]; do
     flags+=$(pick "" "" " -pkgs main.hot,-main.hotSigjmp -want-all-fire")
     godebug=$(pick "" "" asyncpreemptoff=1)
     stw=$(pick "" "" 200us 2ms)
-    desc="chaos storm=$storm stopcont=$stopcont stall=$stall contend=$contend crashes=$crashes load=$load lib=$lib stw=${stw:-0} $secs""s $flags ${godebug}"
-    cmd=(env GODEBUG=$godebug STW=$stw "SCHED_DUMP=$dir/run.sched.txt"
+    gostw=$(pick 0 1)
+    desc="chaos storm=$storm stopcont=$stopcont stall=$stall contend=$contend crashes=$crashes load=$load lib=$lib stw=${stw:-0} gostw=$gostw $secs""s $flags ${godebug}"
+    cmd=(env GODEBUG=$godebug STW=$stw DYNPOC_GOSTW=$gostw "SCHED_DUMP=$dir/run.sched.txt"
       STORM=$storm STOPCONT=$stopcont STALL=$stall CONTEND=$contend
       CRASHES=$crashes LOAD=$load LIB=$lib
       "CHAOS_FLAGS=$flags" ./run-chaos.sh "$secs")
@@ -71,8 +75,9 @@ while [ "$(date +%s)" -lt $end ]; do
     flags+=" -sweep-frac $(pick 0 0.3 1)"
     godebug=$(pick "" "" asyncpreemptoff=1)
     stw=$(pick "" "" 200us 2ms)
-    desc="flood storm=$storm stall=$stall contend=$contend lib=$lib load=$load cases=$cases stw=${stw:-0} $secs""s $flags ${godebug}"
-    cmd=(env GODEBUG=$godebug STW=$stw "SCHED_DUMP=$dir/run.sched.txt"
+    gostw=$(pick 0 1)
+    desc="flood storm=$storm stall=$stall contend=$contend lib=$lib load=$load cases=$cases stw=${stw:-0} gostw=$gostw $secs""s $flags ${godebug}"
+    cmd=(env GODEBUG=$godebug STW=$stw DYNPOC_GOSTW=$gostw "SCHED_DUMP=$dir/run.sched.txt"
       STORM=$storm STALL=$stall CONTEND=$contend LIB=$lib LOAD=$load
       "TARGET_FLAGS=-chaos-cases $cases -chaos 16" "CHAOS_FLAGS=$flags"
       ./run-chaos.sh "$secs")
@@ -91,8 +96,9 @@ while [ "$(date +%s)" -lt $end ]; do
     flags+=" -sweep-frac $(pick 0 0 0.3)"
     godebug=$(pick "" "" asyncpreemptoff=1)
     stw=$(pick "" "" 200us 2ms)
-    desc="real $prog storm=$storm stopcont=$stopcont stall=$stall crashes=$crashes lib=$lib stw=${stw:-0} $secs""s $flags ${godebug}"
-    cmd=(env GODEBUG=$godebug STW=$stw "SCHED_DUMP=$dir/run.sched.txt"
+    gostw=$(pick 0 1)
+    desc="real $prog storm=$storm stopcont=$stopcont stall=$stall crashes=$crashes lib=$lib stw=${stw:-0} gostw=$gostw $secs""s $flags ${godebug}"
+    cmd=(env GODEBUG=$godebug STW=$stw DYNPOC_GOSTW=$gostw "SCHED_DUMP=$dir/run.sched.txt"
       STORM=$storm STOPCONT=$stopcont STALL=$stall CRASHES=$crashes
       LIB=$lib "CHAOS_FLAGS=$flags" ./run-real.sh "$prog" "$secs")
     ;;

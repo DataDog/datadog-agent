@@ -330,6 +330,7 @@ func main() {
 	close(stop)
 	wg.Wait()
 	fmt.Printf("calls %d\n", total.Load())
+	printGoSTW()
 	if *stwHold > 0 {
 		fmt.Printf("stops of Go's world %d\n", stwStops)
 	}
