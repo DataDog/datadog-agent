@@ -8001,7 +8001,7 @@ Subprograms:
           Type: 256 GoChannelType chan bool
           Locations:
             - Range: 0xce40e0..0xce40e1
-              Pieces: [{Size: 0, Op: {RegNo: 0, Shift: 0}}]
+              Pieces: [{Size: 8, Op: {RegNo: 0, Shift: 0}}]
           Role: Parameter
           DictIndex: -1
           LoopBaseOffset: 0
@@ -19917,6 +19917,7 @@ Types:
     - __kind: GoChannelType
       ID: 2678
       Name: <-chan time.Time
+      ByteSize: 8
       GoRuntimeType: 600832
       GoKind: 18
     - __kind: DurationType
@@ -22101,7 +22102,7 @@ Types:
     - __kind: EventRootType
       ID: 2878
       Name: Probe[main.testChannel]
-      ByteSize: 1
+      ByteSize: 17
       ExprStatusArraySize: 1
       Expressions:
         - Name: c
@@ -22113,13 +22114,13 @@ Types:
                 - __kind: LocationOp
                   Variable: {subprogram: 93, index: 0, name: c}
                   Offset: 0
-                  ByteSize: 0
+                  ByteSize: 8
             LeafBodies: []
             IsSplit: false
           DictIndex: -1
           Redacted: false
         - Name: c
-          Offset: 1
+          Offset: 9
           Kind: argument
           Expression:
             Type: 256 GoChannelType chan bool
@@ -22127,7 +22128,7 @@ Types:
                 - __kind: LocationOp
                   Variable: {subprogram: 93, index: 0, name: c}
                   Offset: 0
-                  ByteSize: 0
+                  ByteSize: 8
             LeafBodies: []
             IsSplit: false
           DictIndex: -1
@@ -33111,11 +33112,13 @@ Types:
     - __kind: GoChannelType
       ID: 256
       Name: chan bool
+      ByteSize: 8
       GoRuntimeType: 600448
       GoKind: 18
     - __kind: GoChannelType
       ID: 166
       Name: chan struct {}
+      ByteSize: 8
       GoRuntimeType: 599488
       GoKind: 18
     - __kind: BaseType
