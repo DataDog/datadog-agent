@@ -6,6 +6,8 @@
 # CHAOS_FLAGS and TARGET_FLAGS are passed to the agent and the target; LOAD
 # and LIB are as in run-dn.sh. STORM=1 adds the target's -storm,
 # STOPCONT=1 freezes the target at random moments, and STALL=1 the agent.
+# STW=<duration> adds the target's -stw-storm: Go's world stops all the
+# time, held stopped for up to that long.
 # CONTEND=1 pins the target and the agents to one or two CPUs, shared with
 # twice as many busy loops, and lowers the target's priority.
 set -euo pipefail
@@ -19,7 +21,8 @@ make -s -C runtime
 mkdir -p bin
 cgo=0
 [ "${LOAD:-go}" = cgo ] && cgo=1
-CGO_ENABLED=$cgo go build -o bin/testprog ./cmd/testprog
+# -checklinkname=0: -stw-storm calls the runtime's stop-the-world directly.
+CGO_ENABLED=$cgo go build -ldflags=-checklinkname=0 -o bin/testprog ./cmd/testprog
 go build -tags bpf -o bin/chaos ./cmd/chaos
 pin=()
 tnice=()
@@ -49,7 +52,8 @@ sock=$(mktemp -u /tmp/dynpoc.XXXXXX.sock)
 # GOTRACEBACK=crash: the goroutine dump of a hung target (below) includes the
 # stacks of the goroutines that are running.
 (ulimit -c 0; exec env GOTRACEBACK=crash "${pin[@]}" "${tnice[@]}" ./bin/testprog -duration ${tsecs}s -until "$done" -load "$lib" -load-after 1s \
-  -agent-socket "$sock" -chaos 8 $([ "${STORM:-0}" = 1 ] && echo -storm) ${TARGET_FLAGS:-}) >"$out" 2>&1 &
+  -agent-socket "$sock" -chaos 8 $([ "${STORM:-0}" = 1 ] && echo -storm) \
+  ${STW:+-stw-storm $STW} ${TARGET_FLAGS:-}) >"$out" 2>&1 &
 tpid=$!
 sleep 1
 # STOPCONT=1 freezes the whole target (every thread, the runtime's

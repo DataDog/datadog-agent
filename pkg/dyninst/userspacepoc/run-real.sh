@@ -10,7 +10,9 @@
 # run-dn.sh; CHAOS_FLAGS goes to the agent. STORM=1 sends signals to the
 # program's threads, STOPCONT=1 freezes the program at random moments,
 # STALL=1 freezes the agent past its lease, and CRASHES=<n> first runs n
-# agents that kill themselves (see run-chaos.sh). The run fails if the agent
+# agents that kill themselves (see run-chaos.sh). STW=<duration> runs
+# testprog's stop-the-world storm in the program (see run-chaos.sh). The run
+# fails if the agent
 # fails, the program dies or logs a fatal error, or a read returns a value
 # other than the one written.
 set -euo pipefail
@@ -29,6 +31,7 @@ inject() {
   rm -f "$1"/dynpoc/goload/*_test.go
   cp handoff/handoff.go "$1/dynpoc/handoff/"
   sed "s#MODULE#$2#" realprog/dynpoc_load.go.txt >"$1/dynpoc_load.go"
+  cp cmd/testprog/stwstorm.go "$1/dynpoc_stwstorm.go"
 }
 
 aflags=()
@@ -38,7 +41,7 @@ etcd)
   [ -d "$src" ] || git clone -q --depth 1 --branch "${ETCD_REF:-v3.5.17}" \
     https://github.com/etcd-io/etcd "$src"
   inject "$src/server" go.etcd.io/etcd/server/v3
-  (cd "$src/server" && go build -o "$poc/bin/etcd" .)
+  (cd "$src/server" && go build -ldflags=-checklinkname=0 -o "$poc/bin/etcd" .)
   (cd "$src" && go build -o "$poc/bin/etcd-bench" ./tools/benchmark)
   (cd "$src/etcdctl" && go build -o "$poc/bin/etcdctl" .)
   pkgs="go.etcd.io/etcd/server/v3/etcdserver.,go.etcd.io/etcd/server/v3/mvcc"
@@ -116,7 +119,7 @@ tidb)
   inject "$src/cmd/tidb-server" github.com/pingcap/tidb/cmd/tidb-server
   mkdir -p "$src/cmd/dynpoc-sqlcheck"
   cp realprog/sqlcheck.go.txt "$src/cmd/dynpoc-sqlcheck/main.go"
-  (cd "$src" && go build -o "$poc/bin/tidb-server" ./cmd/tidb-server &&
+  (cd "$src" && go build -ldflags=-checklinkname=0 -o "$poc/bin/tidb-server" ./cmd/tidb-server &&
     go build -o "$poc/bin/sqlcheck" ./cmd/dynpoc-sqlcheck)
   [ -x "$poc/bin/go-tpc" ] || GOBIN=$poc/bin go install \
     github.com/pingcap/go-tpc/cmd/go-tpc@v1.0.10
@@ -186,7 +189,7 @@ out=$(mktemp)
 # The server's data directory, which start uses; cleanup removes it. A
 # server's data grows to gigabytes in a run.
 data=$(mktemp -d)
-DYNPOC_LIB=$lib DYNPOC_SOCKET=$sock start >"$out" 2>&1 &
+DYNPOC_LIB=$lib DYNPOC_SOCKET=$sock DYNPOC_STW_STORM=${STW:-} start >"$out" 2>&1 &
 ppid=$!
 bg=()
 cleanup() {

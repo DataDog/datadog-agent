@@ -156,6 +156,9 @@ func main() {
 	storm := flag.Bool("storm", false, "with -chaos: flood every thread with "+
 		"signals, resize the scheduler and run the collector and tracebacks "+
 		"constantly")
+	stwHold := flag.Duration("stw-storm", 0, "stop Go's world all the time, "+
+		"holding it stopped for up to this long (see stwstorm.go); needs "+
+		"-ldflags=-checklinkname=0")
 	flag.Parse()
 	var badNext *request
 	if *badPointers {
@@ -194,6 +197,10 @@ func main() {
 	var total atomic.Int64
 	last := make([]int, *workers)
 	var wg sync.WaitGroup
+	var stwStops int64
+	if *stwHold > 0 {
+		stwStorm(stop, &wg, *stwHold, &stwStops)
+	}
 	for w := 0; w < *workers; w++ {
 		wg.Add(1)
 		go func(w int) {
@@ -323,6 +330,9 @@ func main() {
 	close(stop)
 	wg.Wait()
 	fmt.Printf("calls %d\n", total.Load())
+	if *stwHold > 0 {
+		fmt.Printf("stops of Go's world %d\n", stwStops)
+	}
 	for w, l := range last {
 		fmt.Printf("worker %d last %d\n", w, l)
 	}

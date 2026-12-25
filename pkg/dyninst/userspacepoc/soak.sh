@@ -42,8 +42,9 @@ while [ "$(date +%s)" -lt $end ]; do
     flags+=" -max-round $(pick 200ms 800ms 3s) -rate $(pick 50 200 2000)"
     flags+=$(pick "" "" " -pkgs main.hot -want-all-fire")
     godebug=$(pick "" "" asyncpreemptoff=1)
-    desc="chaos storm=$storm stopcont=$stopcont stall=$stall contend=$contend crashes=$crashes load=$load lib=$lib $secs""s $flags ${godebug}"
-    cmd=(env GODEBUG=$godebug
+    stw=$(pick "" "" 200us 2ms)
+    desc="chaos storm=$storm stopcont=$stopcont stall=$stall contend=$contend crashes=$crashes load=$load lib=$lib stw=${stw:-0} $secs""s $flags ${godebug}"
+    cmd=(env GODEBUG=$godebug STW=$stw
       STORM=$storm STOPCONT=$stopcont STALL=$stall CONTEND=$contend
       CRASHES=$crashes LOAD=$load LIB=$lib
       "CHAOS_FLAGS=$flags" ./run-chaos.sh "$secs")
@@ -66,8 +67,9 @@ while [ "$(date +%s)" -lt $end ]; do
     flags+=" -spin-frac $(pick 0 0 0.1) -dup-frac $(pick 0 0.2 0.5)"
     flags+=" -sweep-frac $(pick 0 0.3 1)"
     godebug=$(pick "" "" asyncpreemptoff=1)
-    desc="flood storm=$storm stall=$stall contend=$contend lib=$lib load=$load cases=$cases $secs""s $flags ${godebug}"
-    cmd=(env GODEBUG=$godebug
+    stw=$(pick "" "" 200us 2ms)
+    desc="flood storm=$storm stall=$stall contend=$contend lib=$lib load=$load cases=$cases stw=${stw:-0} $secs""s $flags ${godebug}"
+    cmd=(env GODEBUG=$godebug STW=$stw
       STORM=$storm STALL=$stall CONTEND=$contend LIB=$lib LOAD=$load
       "TARGET_FLAGS=-chaos-cases $cases -chaos 16" "CHAOS_FLAGS=$flags"
       ./run-chaos.sh "$secs")
@@ -85,8 +87,9 @@ while [ "$(date +%s)" -lt $end ]; do
     flags+=" -max-round $(pick 800ms 3s 10s) -dup-frac $(pick 0.2 0.5)"
     flags+=" -sweep-frac $(pick 0 0 0.3)"
     godebug=$(pick "" "" asyncpreemptoff=1)
-    desc="real $prog storm=$storm stopcont=$stopcont stall=$stall crashes=$crashes lib=$lib $secs""s $flags ${godebug}"
-    cmd=(env GODEBUG=$godebug
+    stw=$(pick "" "" 200us 2ms)
+    desc="real $prog storm=$storm stopcont=$stopcont stall=$stall crashes=$crashes lib=$lib stw=${stw:-0} $secs""s $flags ${godebug}"
+    cmd=(env GODEBUG=$godebug STW=$stw
       STORM=$storm STOPCONT=$stopcont STALL=$stall CRASHES=$crashes
       LIB=$lib "CHAOS_FLAGS=$flags" ./run-real.sh "$prog" "$secs")
     ;;

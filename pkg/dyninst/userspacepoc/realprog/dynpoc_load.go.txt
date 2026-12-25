@@ -11,6 +11,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"sync"
 	"syscall"
 	"time"
 
@@ -19,6 +20,19 @@ import (
 )
 
 func init() {
+	// DYNPOC_STW_STORM=<duration>: stop Go's world all the time, held stopped
+	// for up to that long (dynpoc_stwstorm.go, testprog's stwstorm.go).
+	if v := os.Getenv("DYNPOC_STW_STORM"); v != "" {
+		hold, err := time.ParseDuration(v)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "dynpoc: DYNPOC_STW_STORM: %v\n", err)
+			os.Exit(2)
+		}
+		var wg sync.WaitGroup
+		var stops int64
+		stwStorm(make(chan struct{}) /* stop: never */, &wg, hold, &stops)
+		fmt.Fprintf(os.Stderr, "dynpoc: stop-the-world storm, held up to %v\n", hold)
+	}
 	lib := os.Getenv("DYNPOC_LIB")
 	if lib == "" {
 		return
