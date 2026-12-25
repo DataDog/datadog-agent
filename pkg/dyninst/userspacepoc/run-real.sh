@@ -133,10 +133,12 @@ tidb)
   pkgs+=",$t/util/chunk,$t/table/tables,$t/sessiontxn,$t/parser."
   pkgs+=",github.com/pingcap/badger,github.com/tikv/client-go/v2/txnkv"
   pkgs+=",github.com/tikv/client-go/v2/internal/unionstore"
-  tpc=(bin/go-tpc -H 127.0.0.1 -P 4000 -D tpcc)
+  # TIDB_PORT and TIDB_STATUS_PORT let a second run share the host.
+  port=${TIDB_PORT:-4000} sport=${TIDB_STATUS_PORT:-10080}
+  tpc=(bin/go-tpc -H 127.0.0.1 -P "$port" -D tpcc)
   start() {
     exec bin/tidb-server -store unistore -path "$data" -host 127.0.0.1 \
-      -P 4000 -status 10080 -L error
+      -P "$port" -status "$sport" -L error
   }
   # Before the agent: the TPC-C tables. load and final use them.
   setup() {
@@ -164,8 +166,8 @@ tidb)
     "${tpc[@]}" tpcc check --warehouses 4 -T 4
   }
   profile() {
-    curl -sf -o /dev/null "http://127.0.0.1:10080/debug/pprof/profile?seconds=5" || true
-    curl -sf -o /dev/null "http://127.0.0.1:10080/debug/pprof/goroutine?debug=2" || true
+    curl -sf -o /dev/null "http://127.0.0.1:$sport/debug/pprof/profile?seconds=5" || true
+    curl -sf -o /dev/null "http://127.0.0.1:$sport/debug/pprof/goroutine?debug=2" || true
   }
   ;;
 *)
