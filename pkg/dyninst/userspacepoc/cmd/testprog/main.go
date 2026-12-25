@@ -104,7 +104,29 @@ func inaccessibleRequest() *request {
 // stopTracer stops dd-trace-go, if the program started it.
 var stopTracer = func() {}
 
+// dumpOnSignal writes the stacks of every goroutine to goroutinesFile on
+// each SIGPWR. The chaos agent asks for them when the workload of a round
+// stalls; no other part of the test sends that signal.
+func dumpOnSignal() {
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, syscall.SIGPWR)
+	for range ch {
+		buf := make([]byte, 16<<20)
+		buf = buf[:runtime.Stack(buf, true /* all */)]
+		name := goroutinesFile(os.Getpid())
+		if err := os.WriteFile(name+".tmp", buf, 0o644); err == nil {
+			_ = os.Rename(name+".tmp", name)
+		}
+	}
+}
+
+// goroutinesFile is where dumpOnSignal writes the goroutines of process pid.
+func goroutinesFile(pid int) string {
+	return fmt.Sprintf("%s/testprog-%d-goroutines.txt", os.TempDir(), pid)
+}
+
 func main() {
+	go dumpOnSignal()
 	workers := flag.Int("workers", 2*runtime.GOMAXPROCS(0), "worker goroutines")
 	duration := flag.Duration("duration", 20*time.Second, "run time")
 	until := flag.String("until", "", "stop once this file exists, or after "+

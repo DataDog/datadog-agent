@@ -100,6 +100,9 @@ astatus=$?
 [ -n "${stpid:-}" ] && kill $stpid 2>/dev/null
 [ -n "${scpid:-}" ] && kill $scpid 2>/dev/null
 kill -CONT $tpid 2>/dev/null
+# The contention ends with the agents, so that a target still up below hung
+# rather than waits for CPU.
+[ ${#spinners[@]} -gt 0 ] && kill "${spinners[@]}" 2>/dev/null
 touch "$done"
 # The target stops within a second of done appearing; one that is still up
 # after 60s hung: its threads' states and its goroutines go to the log.

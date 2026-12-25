@@ -27,9 +27,11 @@ import (
 	"log"
 	"math/rand"
 	"os"
-	"os/exec"
+	"path/filepath"
+	"runtime"
 	"runtime/pprof"
 	"sort"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -156,7 +158,12 @@ func main() {
 			if sym.Name == "main.hotRunsDone" {
 				hotRunsAddr = sym.Value + s.ExeBias
 			}
+			if elf.ST_TYPE(sym.Info) == elf.STT_FUNC {
+				textSyms = append(textSyms, sym)
+			}
 		}
+		sort.Slice(textSyms, func(i, j int) bool { return textSyms[i].Value < textSyms[j].Value })
+		exeBias = s.ExeBias
 	}
 
 	// How long a restore after a lease expiry may take: reset_all gives up
@@ -504,6 +511,9 @@ func main() {
 	}
 	fmt.Printf("probes that fired %d of %d attached; specs known to fire %d\n",
 		hot.fired, hot.attached, len(hot.list))
+	if hotRunsAddr != 0 {
+		fmt.Printf("hot loops the target finished: %d\n", hotRuns())
+	}
 	if st.attached == 0 || st.events == 0 || fin.hits == 0 {
 		fail("no round attached and produced events")
 	}
@@ -1017,53 +1027,174 @@ func dumpThreads(pid int) {
 			running = append(running, e.Name())
 		}
 	}
-	sampleThreads(running)
+	sampleThreads(pid, running)
+	askGoroutines(pid)
 }
 
-// sampleThreads logs where the threads spend their time, from a second of
-// perf samples, if perf is installed: a running thread's /proc files do not
-// show its pc.
-func sampleThreads(tids []string) {
-	if len(tids) == 0 {
+// askGoroutines logs where the target's goroutines in package main are,
+// from the dump that testprog writes on SIGPWR (see its dumpOnSignal); a
+// target that has no such handler dies of the signal, so only testprog
+// gets it.
+func askGoroutines(pid int) {
+	exe, _ := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
+	if filepath.Base(exe) != "testprog" {
 		return
 	}
-	perf, err := exec.LookPath("perf")
-	if err != nil {
+	name := fmt.Sprintf("%s/testprog-%d-goroutines.txt", os.TempDir(), pid)
+	os.Remove(name)
+	if err := syscall.Kill(pid, syscall.SIGPWR); err != nil {
 		return
 	}
-	f, err := os.CreateTemp("", "chaos-perf")
-	if err != nil {
+	var b []byte
+	for i := 0; i < 50 && b == nil; i++ {
+		time.Sleep(100 * time.Millisecond)
+		b, _ = os.ReadFile(name)
+	}
+	os.Remove(name)
+	if b == nil {
+		log.Printf("goroutines: no dump from the target in 5s")
 		return
 	}
-	f.Close()
-	defer os.Remove(f.Name())
-	rec := exec.Command(perf, "record", "-q", "-e", "cpu-clock", "-F", "997",
-		"-t", strings.Join(tids, ","), "-o", f.Name(), "--", "sleep", "1")
-	if out, err := rec.CombinedOutput(); err != nil {
-		log.Printf("perf record: %v: %s", err, out)
-		return
-	}
-	out, err := exec.Command(perf, "script", "-i", f.Name(),
-		"-F", "tid,ip,sym,dso").Output()
-	if err != nil {
-		log.Printf("perf script: %v", err)
-		return
-	}
+	// Each goroutine in package main, as its header, its top frame and its
+	// innermost frame in main, counted by that summary.
 	counts := map[string]int{}
-	for _, l := range strings.Split(string(out), "\n") {
-		if l = strings.Join(strings.Fields(l), " "); l != "" {
-			counts[l]++
+	var order []string
+	for _, g := range strings.Split(string(b), "\n\n") {
+		lines := strings.Split(g, "\n")
+		if len(lines) < 2 || !strings.HasPrefix(lines[0], "goroutine ") {
+			continue
+		}
+		state := lines[0]
+		if i := strings.IndexByte(state, '['); i >= 0 {
+			state = state[i:]
+		}
+		top := lines[1]
+		var inMain string
+		for _, l := range lines[1:] {
+			if strings.HasPrefix(l, "main.") {
+				inMain = l
+				break
+			}
+		}
+		if inMain == "" {
+			continue
+		}
+		key := fmt.Sprintf("%s %s ... %s", state, trimArgs(top), trimArgs(inMain))
+		if counts[key] == 0 {
+			order = append(order, key)
+		}
+		counts[key]++
+	}
+	for _, k := range order {
+		log.Printf("goroutines: %3d %s", counts[k], k)
+	}
+}
+
+// trimArgs drops the arguments of a frame line of a goroutine dump.
+func trimArgs(frame string) string {
+	if i := strings.LastIndexByte(frame, '('); i > 0 {
+		return frame[:i]
+	}
+	return frame
+}
+
+// textSyms are the target's function symbols, sorted by address, and
+// exeBias the offset of its text in memory: sampleThreads names the pcs it
+// finds.
+var (
+	textSyms []elf.Symbol
+	exeBias  uint64
+)
+
+// symbolize names the function at the in-memory pc, or the mapping it is in.
+func symbolize(pid int, pc uint64) string {
+	a := pc - exeBias
+	k := sort.Search(len(textSyms), func(i int) bool { return textSyms[i].Value > a })
+	if k > 0 {
+		if s := textSyms[k-1]; a < s.Value+s.Size {
+			return fmt.Sprintf("%s+%#x", s.Name, a-s.Value)
 		}
 	}
-	keys := make([]string, 0, len(counts))
-	for k := range counts {
-		keys = append(keys, k)
+	b, _ := os.ReadFile(fmt.Sprintf("/proc/%d/maps", pid))
+	for _, l := range strings.Split(string(b), "\n") {
+		f := strings.Fields(l)
+		if len(f) < 5 {
+			continue
+		}
+		var lo, hi uint64
+		if _, err := fmt.Sscanf(f[0], "%x-%x", &lo, &hi); err == nil && pc >= lo && pc < hi {
+			name := "anonymous"
+			if len(f) > 5 {
+				name = f[5]
+			}
+			return fmt.Sprintf("%s %s+%#x", name, f[1], pc-lo)
+		}
 	}
-	sort.Slice(keys, func(i, j int) bool { return counts[keys[i]] > counts[keys[j]] })
-	if len(keys) > 30 {
-		keys = keys[:30]
+	return "unmapped"
+}
+
+// sampleThreads logs where the threads tids of pid are, 10 times each 20ms
+// apart: a running thread's /proc files do not show its pc. Each sample
+// seizes the thread with ptrace, interrupts it, reads its registers and
+// detaches, so that between samples the signals it gets reach it as usual.
+// A signal it gets meanwhile stops it at that signal's delivery, and that
+// pc is logged too.
+func sampleThreads(pid int, tids []string) {
+	if len(tids) > 4 {
+		tids = tids[:4]
 	}
-	for _, k := range keys {
-		log.Printf("perf: %5d %s", counts[k], k)
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	const (
+		ptraceSeize     = 0x4206
+		ptraceInterrupt = 0x4207
+		eventStop       = 128 // PTRACE_EVENT_STOP
+	)
+	for _, ts := range tids {
+		tid, err := strconv.Atoi(ts)
+		if err != nil {
+			continue
+		}
+		var samples []string
+		for n := 0; n < 10; n++ {
+			if n > 0 {
+				time.Sleep(20 * time.Millisecond)
+			}
+			if _, _, e := syscall.Syscall6(syscall.SYS_PTRACE, ptraceSeize,
+				uintptr(tid), 0, 0, 0, 0); e != 0 {
+				samples = append(samples, fmt.Sprintf("seize: %v", e))
+				break
+			}
+			syscall.Syscall6(syscall.SYS_PTRACE, ptraceInterrupt, uintptr(tid), 0, 0, 0, 0)
+			for tries := 0; tries < 100; tries++ {
+				var ws syscall.WaitStatus
+				if _, err := syscall.Wait4(tid, &ws, syscall.WALL, nil); err != nil {
+					samples = append(samples, fmt.Sprintf("wait: %v", err))
+					break
+				}
+				if !ws.Stopped() {
+					samples = append(samples, fmt.Sprintf("status %#x", ws))
+					break
+				}
+				var regs syscall.PtraceRegs
+				where := "?"
+				if err := syscall.PtraceGetRegs(tid, &regs); err == nil {
+					pc, sp, lr := regsPC(&regs)
+					where = fmt.Sprintf("pc %#x (%s) sp %#x lr %#x (%s)", pc,
+						symbolize(pid, pc), sp, lr, symbolize(pid, lr))
+				}
+				if ws.StopSignal() == syscall.SIGTRAP && ws.TrapCause() == eventStop {
+					samples = append(samples, where)
+					syscall.PtraceDetach(tid)
+					break
+				}
+				// A signal on its way to the thread: let it go on.
+				samples = append(samples, fmt.Sprintf("at %v: %s", ws.StopSignal(), where))
+				syscall.PtraceCont(tid, int(ws.StopSignal()))
+			}
+		}
+		for _, smp := range samples {
+			log.Printf("thread %d: %s", tid, smp)
+		}
 	}
 }
