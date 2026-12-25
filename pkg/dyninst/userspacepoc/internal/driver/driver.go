@@ -744,7 +744,10 @@ func (ses *Session) toggle(on bool) error {
 		return ses.unpatch(all)
 	}
 	s := ses.C.S
-	// Entry sites go last, as in Attach.
+	// Every probe of a site is enabled before the site is patched, so that
+	// probes at one place see the same calls. Entry sites go last, as in
+	// Attach.
+	var todo []int
 	for _, entries := range []bool{false, true} {
 		for i, st := range ses.sites {
 			pr := &s.Probes[i]
@@ -754,9 +757,12 @@ func (ses *Session) toggle(on bool) error {
 			}
 			atomic.StoreUint64(&pr.Enabled, 1)
 			ses.unpatched[i] = false
-			if err := ses.sync(st); err != nil {
-				return err
-			}
+			todo = append(todo, i)
+		}
+	}
+	for _, i := range todo {
+		if err := ses.sync(ses.sites[i]); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -869,7 +875,18 @@ func resetProbe(s *proto.Shm, pr *proto.Probe) uint32 {
 	atomic.StoreUint64(&pr.RelocPC, 0)
 	atomic.StoreUint64(&pr.TrapPC, 0)
 	gen := (atomic.LoadUint32(&pr.Gen) + 1) & proto.ProbeGenMask
-	*pr = proto.Probe{}
+	// Every field but Inflight: a thread that entered an earlier probe's
+	// stub can still be between its increment and decrement of the count
+	// (probe_hit), and finds the generation changed.
+	atomic.StoreUint64(&pr.Hits, 0)
+	pr.Cookie, pr.InjectPC = 0, 0
+	pr.OrigPC, pr.RelocLen, pr.TrapStub = 0, 0, 0
+	atomic.StoreUint64(&pr.Faults, 0)
+	atomic.StoreUint32(&pr.Disabled, 0)
+	pr.LastSig, pr.LastPC, pr.LastAddr = 0, 0, 0
+	pr.TestInject, pr.TestEvery = 0, 0
+	atomic.StoreUint32(&pr.Next, 0)
+	pr.PadNext = 0
 	atomic.StoreUint32(&pr.Gen, gen)
 	return gen
 }

@@ -352,6 +352,9 @@ func main() {
 			}
 			time.Sleep(time.Duration(rng.Intn(2000)) * time.Microsecond)
 		}
+		// The lease can expire after the loop's last look, or during a
+		// toggle that made no command, while STALL stops this process.
+		lost = lost || ses.LeaseLost()
 		if lost {
 			// The runtime restored the sites: the round's probes stopped
 			// firing, so they say nothing about which code runs.

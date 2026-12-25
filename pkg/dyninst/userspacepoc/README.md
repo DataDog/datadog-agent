@@ -680,7 +680,16 @@ code cannot use floating point, which the dyninst program does not need
   `next` field, and the handler runs each probe of the chain in turn, each
   on its own copy of the registers. The site stays patched while any probe
   of the chain is enabled. A chain is followed only while each slot's
-  generation matches, so a slot that was reassigned ends it.
+  generation matches, so a slot that was reassigned ends it. A toggle
+  enables every probe of a chain before it patches the site (an attach
+  links them before it patches): the chaos test caught a toggle stopped
+  (`STALL`) between the two, with one twin run 3,680 times and the other
+  never.
+- **A slot's run count survives its reuse.** Preparing a slot for a new
+  probe clears every field but `inflight`: a thread that entered the
+  earlier probe's stub can still be between its increment and decrement of
+  the count, and would otherwise leave it at 2^32-1, which the attach-time
+  wait would then never see end.
 - **Detach waits for runs in progress.** Each probe slot counts the
   handler calls between their check of `enabled` and the end of the run
   (`inflight`, sequentially consistent with the agent's clearing of
