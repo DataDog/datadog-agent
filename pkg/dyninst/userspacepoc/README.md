@@ -29,6 +29,42 @@ Live Debugger probes go through dyninst's own pipeline (irgen, the stack-machine
 events, carried the patching and trampoline machinery until phase 2 used
 it; it has been removed. Some results below were measured with it.)
 
+## Compared with Go SSI
+
+The Injection Platform team's Go hooks for Single Step Instrumentation
+(`libdd_go_hook.so` in `DataDog/dd-trace-c`, design doc
+[`doc/go-walkthrough.md`](https://github.com/DataDog/dd-trace-c/blob/main/doc/go-walkthrough.md))
+also run code inside Go functions without eBPF, Frida or privileges. This
+comparison comes from that design doc, read in December 2026; we have not
+read the library's code.
+
+What the PoC takes from it:
+- The hook runs on the thread's scheduler stack (`g0`), found through the
+  current goroutine (R14 on amd64, x28 on arm64), not on the goroutine's
+  stack, which has no guard page and little room. This is what Frida (and so
+  bpftime) gets wrong for Go.
+- Trampoline pages are not registered with the Go runtime, which the doc
+  found breaks GC stack scans and tracebacks.
+- Arguments are read from Go's ABI registers.
+
+Where they differ, mostly because Live Debugger probes arrive while the
+program runs:
+
+| | Go SSI | This PoC |
+|---|---|---|
+| Loaded by | `LD_PRELOAD` or the SSI injector (`DD_INJECT_PLUGINS=go`), at startup. Static binaries need a launcher that was x86-only and in review. | The tracer, with the pure-Go loader (`goload`), whenever it starts; cgo and static builds, on both architectures. |
+| When it patches | Once, before `runtime.main`, with no other thread running | Any time, into live code, as probes arrive, under its own stop-the-world (see [How a probe is installed](#how-a-probe-is-installed)) |
+| Probe kinds | Function entry, after the stack-check prologue. Exit hooks, which rewrote return addresses, were removed for crashes in stack copying and GC. | Entry, line and return probes (returns patch the start of each epilogue; panics are seen through `runtime.recovery`) |
+| What runs in the hook | Handwritten C handlers, one per integration | dyninst's event program, compiled natively, so captures match eBPF's |
+| Faults | The handlers are trusted | Guarded reads, aborted runs, a watchdog, probes disabled after repeated faults (see [Fault isolation](#fault-isolation-and-agent-crashes)) |
+| Who decides what to hook | The library, at startup | The core Agent, from Remote Config: it compiles the probes and decodes the events |
+
+Both need something in the process to cooperate: SSI the injector or
+`LD_PRELOAD`, the PoC the tracer. Neither reaches a process that started
+without one, since getting in afterwards takes ptrace. Attaching SSI to
+running processes is planned (INPLAT-1342). Whether the PoC's runtime
+should become a plugin of `libdd_go_hook` or stay separate is open.
+
 ## Pieces
 
 | Path | What it is |
