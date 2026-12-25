@@ -208,7 +208,26 @@ cleanup() {
   rm -rf "$data"
 }
 trap cleanup EXIT
+# died reports the program's exit and the end of its output.
+died() {
+  echo "FAIL: the program died $1"
+  tail -20 "$out"
+  exit 1
+}
+# agent waits for the agent with the given pid, and kills it if the program
+# dies first: an agent waits forever for a program to connect.
+agent() {
+  while kill -0 $1 2>/dev/null; do
+    if ! kill -0 $ppid 2>/dev/null; then
+      kill $1 2>/dev/null
+      break
+    fi
+    sleep 1
+  done
+  wait $1
+}
 sleep 3
+kill -0 $ppid 2>/dev/null || died "on start"
 if declare -F setup >/dev/null; then
   setup
 fi
@@ -238,12 +257,10 @@ fi
 set +e
 for i in $(seq 1 ${CRASHES:-0}); do
   ./bin/chaos -listen "$sock" -duration 10s -crash-max 3s -lease 300ms \
-    -pkgs "$pkgs" -seed $((RANDOM + 1)) "${aflags[@]}" ${CHAOS_FLAGS:-} 2>&1 |
-    grep -E "seed|crashing|FAIL"
-  if ! kill -0 $ppid 2>/dev/null; then
-    echo "FAIL: the program died after crashing agent $i"
-    exit 1
-  fi
+    -pkgs "$pkgs" -seed $((RANDOM + 1)) "${aflags[@]}" ${CHAOS_FLAGS:-} \
+    > >(grep -E "seed|crashing|FAIL") 2>&1 &
+  agent $!
+  kill -0 $ppid 2>/dev/null || died "after crashing agent $i"
 done
 stall=()
 [ "${STALL:-0}" = 1 ] && stall=(-lease 300ms -want-lease-lost)
@@ -263,7 +280,7 @@ if [ "${STALL:-0}" = 1 ]; then
   done) &
   bg+=($!)
 fi
-wait $apid
+agent $apid
 astatus=$?
 kill -CONT $ppid 2>/dev/null
 alive=1
