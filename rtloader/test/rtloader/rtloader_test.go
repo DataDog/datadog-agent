@@ -33,13 +33,17 @@ func TestGetPyInfo(t *testing.T) {
 	// Reset memory counters
 	helpers.ResetMemoryStats()
 
-	ver, path := getPyInfo()
+	ver, path, fipsMode := getPyInfo()
 	if !strings.HasPrefix(ver, "3.") {
 		t.Errorf("Version doesn't start with `3.`: %s", ver)
 	}
 
 	if path == "" {
 		t.Errorf("Python path is null")
+	}
+
+	if fipsMode < -1 || fipsMode > 1 {
+		t.Errorf("fips_mode is out of range [-1, 1]: %d", fipsMode)
 	}
 
 	// Check for leaks

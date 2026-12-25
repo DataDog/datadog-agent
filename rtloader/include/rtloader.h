@@ -185,7 +185,7 @@ public:
     // Public Const API
     //! Pure virtual getPyInfo member.
     /*!
-      \return A py_info_t struct with the details (version and path) of the underlying python runtime.
+      \return A py_info_t struct with the details (version, path and OpenSSL FIPS mode) of the underlying python runtime.
 
       Structure returned must be freed with a call to freePyInfo()
     */
