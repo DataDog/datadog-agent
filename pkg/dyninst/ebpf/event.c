@@ -167,6 +167,32 @@ capture_stack(global_ctx_t* ctx, const probe_params_t* params,
   return true;
 }
 
+// Removes the in_progress_calls slot that this entry event inserted. Called
+// when none of the entry event's fragments reached userspace: the slot would
+// otherwise let the matching return be emitted alone, waiting for an entry
+// that never comes.
+static inline __attribute__((always_inline)) void
+forget_dropped_entry_call(const probe_params_t* params,
+                          const di_event_header_t* header) {
+  if (params->kind != EVENT_KIND_ENTRY || !params->has_associated_return ||
+      header->event_pairing_expectation !=
+          EVENT_PAIRING_RETURN_PAIRING_EXPECTED) {
+    return;
+  }
+  call_depths_t* depths =
+      bpf_map_lookup_elem(&in_progress_calls, &header->goid);
+  if (!depths) {
+    return;
+  }
+  int remaining = 0;
+  if (call_depths_delete(depths, header->stack_byte_depth,
+                         (uint16_t)params->probe_id, &remaining, NULL, NULL,
+                         NULL) &&
+      remaining == 0) {
+    bpf_map_delete_elem(&in_progress_calls, &header->goid);
+  }
+}
+
 static inline __attribute__((always_inline)) void
 probe_run(uint64_t start_ns, const probe_params_t* params, struct pt_regs* regs) {
   LOG(4, "probe_run: %d %d %llx", params->probe_id, params->stack_machine_pc);
@@ -437,8 +463,11 @@ probe_run(uint64_t start_ns, const probe_params_t* params, struct pt_regs* regs)
           (void)send_drop_notification();
         }
       }
+    } else {
+      // Entry probe with no fragments: nothing reached userspace, so only
+      // the in_progress_calls slot needs to go.
+      forget_dropped_entry_call(params, header);
     }
-    // Entry probe with no fragments: no userspace state to clean up.
     LOG(1, "probe_run: continuation aborted at seq=%d", sm->last_submitted_seq);
     return;
   }
@@ -495,9 +524,11 @@ probe_run(uint64_t start_ns, const probe_params_t* params, struct pt_regs* regs)
           (void)send_drop_notification();
         }
       }
+    } else {
+      // Entry probe with no fragments (and not the recovery probe): nothing
+      // reached userspace, so only the in_progress_calls slot needs to go.
+      forget_dropped_entry_call(params, header);
     }
-    // Entry probe with no fragments (and not the recovery probe): no
-    // userspace state to clean up.
   } else {
     sm->last_submitted_seq = sm->continuation_seq;
     if (stack_hash != 0) {
