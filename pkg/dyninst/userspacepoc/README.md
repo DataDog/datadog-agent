@@ -87,8 +87,10 @@ it; it has been removed. Some results below were measured with it.)
      A nested handler's own saved context may point inside the region.
    - Otherwise it writes the bytes through `/proc/self/mem`, which writes
      through the read-only text mapping (breaking copy-on-write) so text never
-     becomes writable, and flushes the instruction cache. Kernels that refuse
-     forced writes (`proc_mem.force_override=never`) fall back to `mprotect`.
+     becomes writable, and flushes the instruction cache. On kernels that
+     refuse forced writes (`proc_mem.force_override=never`) the runtime does
+     not start: `mprotect` of text, the alternative, is refused on the same
+     hardened hosts (`MemoryDenyWriteExecute`, SELinux `execmod`).
    - Finally it releases the threads. Each runs `cpuid` (x86) or `isb`
      (arm64) before going back to the program.
 4. **Remove.** Removal is the same `PATCH` with the original bytes.
@@ -456,9 +458,8 @@ code that does.
   allocates at configuration time and once per run context and per-CPU map.
 - **Memory protections.** Text is written through `/proc/self/mem` and
   trampolines are double-mapped memfd pages, so nothing is writable and
-  executable at once. The fallbacks (`mprotect` of text, an RWX trampoline
-  page) break under SELinux `execmem`/`execmod` denial; the runtime counts
-  which path each write took.
+  executable at once. The trampolines' fallback, an RWX page, breaks under
+  SELinux `execmem` denial; the runtime counts the pages that took it.
 - **Trampolines are never freed.** One page is leaked per probed site. The
   toggle test reuses the same page.
 - **Threads that do not acknowledge the stop** within 200ms make the round

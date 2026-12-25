@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 #define DYNPOC_MAGIC 0x31434f504e5944ULL /* "DYNPOC1" little-endian. */
-#define DYNPOC_VERSION 12
+#define DYNPOC_VERSION 13
 
 #define DYNPOC_ARCH_AMD64 1
 #define DYNPOC_ARCH_ARM64 2
@@ -243,12 +243,9 @@ struct dynpoc_shm {
   uint64_t stat_stw_max_ns;
   uint64_t stat_dropped;
   uint64_t stat_handler_calls;
-  uint64_t stat_read_errors;
   uint64_t stat_retry_pc_inside;
   uint64_t stat_retry_nested;
   uint64_t stat_retry_timeout;
-  uint64_t stat_text_writes_procmem;  // Text writes through /proc/self/mem.
-  uint64_t stat_text_writes_mprotect; // Fallback: mprotect RWX + store.
   uint64_t stat_tramp_dual_mapped;    // Trampoline pages with W^X aliases.
   uint64_t stat_tramp_rwx;            // Fallback: anonymous RWX pages.
   uint64_t stat_sig_reinstalls;       // A chained handler found replaced.
@@ -263,7 +260,6 @@ struct dynpoc_shm {
   uint64_t stat_trap_hits;            // int3 sites sent to their stubs.
   uint64_t stat_retry_stack;   // A saved PC inside the region on a stack.
   uint64_t stat_stw_busy;      // A thread that cannot take the stop signal.
-  uint64_t stat_text_rx_failures; // Text left writable after a write.
   uint64_t stat_text_torn;     // A failed write that could not be undone.
   uint64_t stat_text_stale;    // A patch whose expected bytes were not live.
   // Probe hits the trampoline skipped: no g or m, on the signal stack or

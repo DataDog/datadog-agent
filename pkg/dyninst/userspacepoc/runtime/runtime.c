@@ -1227,40 +1227,19 @@ static int stw_saved_pc_inside(uint64_t sp, uint64_t lo, uint64_t hi) {
 
 static int proc_mem_fd = -1;
 
-// Writes program text once. The preferred path is /proc/self/mem: the kernel
-// writes through a read-only private mapping (breaking copy-on-write), so
-// the text never becomes writable. Kernels configured to refuse forced
-// writes (proc_mem.force_override=never) fall back to mprotect. Returns 0 if
-// every byte was written; the caller checks the live bytes either way.
+// Writes program text once, through /proc/self/mem: the kernel writes
+// through the read-only private mapping (breaking copy-on-write), so the
+// text never becomes writable. Returns 0 if every byte was written; the
+// caller checks the live bytes either way.
 static int write_text_once(uint64_t addr, const uint8_t *data, uint32_t len) {
   uint32_t done = 0;
-  while (proc_mem_fd >= 0 && done < len) {
+  while (done < len) {
     long n = dp_syscall(SYS_pwrite64, proc_mem_fd, data + done, len - done,
                         addr + done);
     if (n <= 0) {
-      break;
+      return n < 0 ? (int)n : -EIO;
     }
     done += (uint32_t)n;
-  }
-  if (done == len) {
-    dp_clear_cache((void *)addr, (void *)(addr + len));
-    __atomic_fetch_add(&shm->stat_text_writes_procmem, 1, __ATOMIC_RELAXED);
-    return 0;
-  }
-  __atomic_fetch_add(&shm->stat_text_writes_mprotect, 1, __ATOMIC_RELAXED);
-  uint64_t lo = addr & ~(uint64_t)(page_size - 1);
-  uint64_t hi = (addr + len + page_size - 1) & ~(uint64_t)(page_size - 1);
-  long pr = dp_mprotect((void *)lo, hi - lo, PROT_READ | PROT_WRITE | PROT_EXEC);
-  if (pr != 0) {
-    return (int)pr;
-  }
-  volatile uint8_t *dst = (volatile uint8_t *)addr;
-  for (uint32_t i = 0; i < len; i++) {
-    dst[i] = data[i];
-  }
-  if (dp_mprotect((void *)lo, hi - lo, PROT_READ | PROT_EXEC) != 0) {
-    // The bytes are live; the pages stay writable.
-    __atomic_fetch_add(&shm->stat_text_rx_failures, 1, __ATOMIC_RELAXED);
   }
   dp_clear_cache((void *)addr, (void *)(addr + len));
   return 0;
@@ -1824,8 +1803,18 @@ static int start_locked(void) {
   const char *clob = dp_getenv("DYNPOC_CLOBBER");
   clobber_regs = clob && clob[0] == '1';
 #endif
+  // Program text is written only through /proc/self/mem. Kernels that
+  // refuse forced writes (proc_mem.force_override=never) refuse the open
+  // here, or the first write; the mprotect alternative is refused on the
+  // same hardened hosts (MemoryDenyWriteExecute, SELinux execmod).
   if (proc_mem_fd < 0) {
     proc_mem_fd = (int)dp_open("/proc/self/mem", O_RDWR | O_CLOEXEC, 0);
+    if (proc_mem_fd < 0) {
+      dp_log("dynpoc: /proc/self/mem: errno %d\n", -proc_mem_fd);
+      int r = proc_mem_fd;
+      proc_mem_fd = -1;
+      return r;
+    }
   }
   page_size = dp_page_size;
   int cr = check_shadow_stack();
