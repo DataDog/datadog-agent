@@ -120,6 +120,17 @@ func sigjmpInstall() {
 	sigjmpNext.Store(now + int64(5*time.Second))
 }
 
+// sigjmpCheck kills the program unless the C function fn caught all 4 of its
+// faults. It is outside main.hot*: the line of its failure never runs, and
+// every line of a hot function must.
+//
+//go:noinline
+func sigjmpCheck(fn string, caught int) {
+	if caught != 4 {
+		log.Fatalf("%s caught %d of 4 faults", fn, caught)
+	}
+}
+
 // hotSigjmpRun is the chaos case of a C library that catches faults of its
 // own with siglongjmp, interleaved with Go code that faults and recovers
 // (hotRecover): a fault that the signal handlers in front of the library's
@@ -128,14 +139,10 @@ func hotSigjmpRun(i int) string {
 	var acc uint64
 	for j := 0; j < 100; j++ {
 		sigjmpInstall()
-		if n := int(C.hot_c_sigjmp(4 /* n */)); n != 4 {
-			log.Fatalf("hot_c_sigjmp caught %d of 4 faults", n)
-		}
+		sigjmpCheck("hot_c_sigjmp", int(C.hot_c_sigjmp(4 /* n */)))
 		// Short-lived threads come and go in their hundreds.
 		if j%20 == 0 {
-			if n := int(C.hot_c_sigjmp_thread()); n != 4 {
-				log.Fatalf("hot_c_sigjmp_thread caught %d of 4 faults", n)
-			}
+			sigjmpCheck("hot_c_sigjmp_thread", int(C.hot_c_sigjmp_thread()))
 		}
 		acc += hotLeaf(uint64(i*1000 + j))
 		if j%10 == 0 {
