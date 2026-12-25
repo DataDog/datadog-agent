@@ -127,6 +127,9 @@ func main() {
 		}
 	}
 
+	// How long a restore after a lease expiry may take: reset_all gives up
+	// after 5s, and the control thread retries every 100ms.
+	const restoreWait = 15 * time.Second
 	bad := map[string]string{} // function: why it cannot be probed
 	var st struct {
 		rounds, attached, compileErrs, attachErrs, toggles int
@@ -153,6 +156,15 @@ func main() {
 	checkTarget := func(when string) {
 		if err := syscall.Kill(pid, 0); err != nil {
 			fail("%s: the target is gone: %v", when, err)
+		}
+		// After a lease expiry, the runtime restores the sites one stop of
+		// the world at a time, and retries those it could not restore.
+		for wait := time.Now(); atomic.LoadUint64(&s.Restoring) != 0; {
+			if time.Since(wait) > restoreWait {
+				fail("%s: the runtime is still restoring sites after %v",
+					when, restoreWait)
+			}
+			time.Sleep(time.Millisecond)
 		}
 		if err := text.check(pid); err != nil {
 			fail("%s: %v", when, err)

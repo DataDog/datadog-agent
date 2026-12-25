@@ -410,8 +410,9 @@ times a second, while the agent patches it.
 `STALL=1` freezes the agent instead, for up to 1s every 1 to 3 seconds,
 with a 300ms lease: the runtime removes its probes while it is stopped, in
 the middle of an attach, a toggle or a poll. The run fails unless some
-session lost its lease; each one that does checks the target's text and is
-then detached.
+session lost its lease; each one that does waits for the runtime to
+finish restoring the sites (`restoring`, which it sets before it counts the
+expiry), checks the target's text and is then detached.
 
 `CONTEND=1` pins the target and the agents to one or two CPUs, shared
 with twice as many busy loops, and runs the target at nice 10: threads

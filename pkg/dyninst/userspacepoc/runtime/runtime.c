@@ -1892,6 +1892,7 @@ static int patch_site(uint64_t addr, const uint8_t *data, uint32_t len,
     // An agent that installs probes took over: the sites a reset failed to
     // restore are its to restore.
     reset_pending = 0;
+    __atomic_store_n(&shm->restoring, 0, __ATOMIC_RELEASE);
   }
   return 0;
 }
@@ -1931,6 +1932,7 @@ static int reset_all(uint64_t *restored) {
   reset_pending = err != 0;
   *restored = n;
   if (!err) {
+    __atomic_store_n(&shm->restoring, 0, __ATOMIC_RELEASE);
     // No site branches to a stub any more.
     for (uint32_t i = 0; i < ntblocks; i++) {
       if (tblocks[i].state == TB_USED) {
@@ -2011,7 +2013,8 @@ static void housekeeping(void) {
   }
   dp_log("dynpoc: no agent heartbeat for %llums: removing probes\n",
          (unsigned long long)((now - hb_time) / 1000000));
-  __atomic_fetch_add(&shm->stat_lease_expiries, 1, __ATOMIC_RELAXED);
+  __atomic_store_n(&shm->restoring, 1, __ATOMIC_RELAXED);
+  __atomic_fetch_add(&shm->stat_lease_expiries, 1, __ATOMIC_RELEASE);
   lease_lost = 1;
   armed = 0;
   uint64_t n = 0;
