@@ -464,9 +464,13 @@ func main() {
 			cgoRunsOn += cgoRuns() - cgoOnSince
 		}
 		if lost {
-			// The runtime restored the sites: the round's probes stopped
-			// firing, so they say nothing about which code runs.
+			// The runtime restored the sites: the round's silent probes say
+			// nothing about which code runs, but those that fired before
+			// the expiry do. With the agent stalled past its lease most of
+			// the time, the rounds that keep it are few and short, and
+			// without these the specs known to fire could stay empty.
 			st.leaseLost++
+			hot.learn(specs, ses, funcs)
 			checkTarget("after a lease expiry")
 		} else {
 			silent := *wantAllFire && !allFired(specs, firedFns(ses, funcs))
@@ -789,6 +793,22 @@ func (h *hotSpecs) record(specs []string, ses *driver.Session, funcs funcTable,
 		}
 		h.fired++
 		if !h.known[sp] {
+			h.known[sp] = true
+			h.list = append(h.list, sp)
+		}
+	}
+}
+
+// learn adds the specs of the round whose probe fired to the specs known
+// to fire, without counting the round's probes as attached.
+func (h *hotSpecs) learn(specs []string, ses *driver.Session, funcs funcTable) {
+	if h.known == nil {
+		h.known = map[string]bool{}
+	}
+	fired := firedFns(ses, funcs)
+	for _, sp := range specs {
+		fn, _, _ := strings.Cut(sp, "@")
+		if fired[fn] && !h.known[sp] {
 			h.known[sp] = true
 			h.list = append(h.list, sp)
 		}
