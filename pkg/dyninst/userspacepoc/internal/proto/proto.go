@@ -348,7 +348,9 @@ func (c *Client) Do(op uint32, addr, arg, lo, hi uint64, data []byte) (uint64, e
 func (c *Client) waitAck(seq uint64, deadline time.Time) bool {
 	for atomic.LoadUint64(&c.S.AckSeq) != seq {
 		if time.Now().After(deadline) {
-			return false
+			// The agent may have been stopped since the load, past the
+			// deadline, while the runtime acknowledged.
+			return atomic.LoadUint64(&c.S.AckSeq) == seq
 		}
 		time.Sleep(20 * time.Microsecond)
 	}

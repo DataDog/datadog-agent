@@ -282,6 +282,10 @@ type Session struct {
 	sites     []site
 	unpatched []bool
 	stopLease func()
+	// lease is set if the session has a lease, and expiries is the
+	// runtime's count of lease expiries when it started.
+	lease    bool
+	expiries uint64
 	// Times are the durations of Attach's steps.
 	Times Timings
 	// OnDrop, if set, receives the records of the drop notification ring.
@@ -370,6 +374,8 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (_ *Session, retErr err
 	t0 := time.Now()
 	ses := &Session{C: c, stopLease: func() {}}
 	if opts.Lease > 0 {
+		ses.lease = true
+		ses.expiries = atomic.LoadUint64(&s.StatLeaseExpiries)
 		ses.stopLease = c.StartLease(opts.Lease)
 	}
 	var patched []int
@@ -377,6 +383,7 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (_ *Session, retErr err
 		if retErr == nil {
 			return
 		}
+		retErr = ses.leaseErr(retErr)
 		if err := ses.unpatch(patched); err != nil {
 			retErr = fmt.Errorf("%w; restoring the patched sites: %v", retErr, err)
 			return
@@ -550,6 +557,26 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (_ *Session, retErr err
 	return ses, nil
 }
 
+// ErrLeaseLost says that the runtime removed the session's probes because
+// its heartbeat stopped for longer than the lease (the agent was stopped or
+// starved): it restored every site and took back the stubs, and refuses
+// to patch them again. The session can only be detached.
+var ErrLeaseLost = errors.New("the lease expired")
+
+// LeaseLost reports whether the session's lease expired.
+func (ses *Session) LeaseLost() bool {
+	return ses.lease &&
+		atomic.LoadUint64(&ses.C.S.StatLeaseExpiries) != ses.expiries
+}
+
+// leaseErr wraps err in ErrLeaseLost if the lease expired.
+func (ses *Session) leaseErr(err error) error {
+	if err != nil && ses.LeaseLost() {
+		return fmt.Errorf("%w: %w", ErrLeaseLost, err)
+	}
+	return err
+}
+
 // Sites is the number of patched attach points.
 func (ses *Session) Sites() int { return len(ses.sites) }
 
@@ -585,6 +612,10 @@ func patchSite(c *proto.Client, st site, b, expect []byte) error {
 // Toggle removed (on true), leaving the probes loaded. Sites of probes the
 // runtime disabled stay unpatched.
 func (ses *Session) Toggle(on bool) error {
+	return ses.leaseErr(ses.toggle(on))
+}
+
+func (ses *Session) toggle(on bool) error {
 	if err := ses.UnpatchDisabled(); err != nil {
 		return err
 	}
@@ -680,7 +711,7 @@ func resetProbe(s *proto.Shm, pr *proto.Probe) uint32 {
 // returns the number of records.
 func (ses *Session) Poll(max int, fn func([]byte)) (int, error) {
 	if err := ses.UnpatchDisabled(); err != nil {
-		return 0, err
+		return 0, ses.leaseErr(err)
 	}
 	s := ses.C.S
 	n := proto.PollRing(&s.OutRing, s.OutRingData[:], max, fn)
@@ -695,7 +726,7 @@ func (ses *Session) Poll(max int, fn func([]byte)) (int, error) {
 // OnDrop.
 func (ses *Session) Detach(fn func([]byte)) error {
 	if err := ses.UnpatchDisabled(); err != nil {
-		return err
+		return ses.leaseErr(err)
 	}
 	s := ses.C.S
 	all := make([]int, len(ses.sites))
@@ -703,7 +734,7 @@ func (ses *Session) Detach(fn func([]byte)) error {
 		all[i] = i
 	}
 	if err := ses.unpatch(all); err != nil {
-		return err
+		return ses.leaseErr(err)
 	}
 	ses.freeStubs()
 	ses.stopLease()

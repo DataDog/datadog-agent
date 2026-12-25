@@ -4,14 +4,15 @@
 # rounds, while the target checks its own results:
 #   ./run-chaos.sh [agent seconds] [target seconds]
 # CHAOS_FLAGS and TARGET_FLAGS are passed to the agent and the target; LOAD
-# and LIB are as in run-dn.sh. STORM=1 adds the target's -storm, and
-# STOPCONT=1 freezes the target at random moments.
+# and LIB are as in run-dn.sh. STORM=1 adds the target's -storm,
+# STOPCONT=1 freezes the target at random moments, and STALL=1 the agent.
 set -euo pipefail
 cd "$(dirname "$0")"
 asecs=${1:-60}
-# The target outlives the agent: the crashing agents (CRASHES) run first,
-# and the last round can end after the agent's deadline.
-tsecs=${2:-$((asecs + 30 + 10 * ${CRASHES:-0}))}
+# The target runs until the agents are done (the file done appears), or
+# for tsecs at the latest: the crashing agents (CRASHES) run first, and the
+# last round can end well after the agent's deadline.
+tsecs=${2:-$((2 * asecs + 120 + 10 * ${CRASHES:-0}))}
 make -s -C runtime
 mkdir -p bin
 cgo=0
@@ -19,9 +20,10 @@ cgo=0
 CGO_ENABLED=$cgo go build -o bin/testprog ./cmd/testprog
 go build -tags bpf -o bin/chaos ./cmd/chaos
 out=$(mktemp)
+done=$(mktemp -u)
 lib=$PWD/runtime/${LIB:-libdynpoc.so}
 sock=$(mktemp -u /tmp/dynpoc.XXXXXX.sock)
-./bin/testprog -duration ${tsecs}s -load "$lib" -load-after 1s \
+./bin/testprog -duration ${tsecs}s -until "$done" -load "$lib" -load-after 1s \
   -agent-socket "$sock" -chaos 8 $([ "${STORM:-0}" = 1 ] && echo -storm) ${TARGET_FLAGS:-} >"$out" 2>&1 &
 tpid=$!
 sleep 1
@@ -50,11 +52,30 @@ for i in $(seq 1 ${CRASHES:-0}); do
     exit 1
   fi
 done
+# STALL=1 freezes the agent for up to 1s every 1 to 3 seconds, past its
+# 300ms lease most of the time: the runtime removes its probes, and the
+# agent must notice when it resumes.
+stall=()
+[ "${STALL:-0}" = 1 ] && stall=(-lease 300ms -want-lease-lost)
 ./bin/chaos -listen "$sock" -duration ${asecs}s \
-  $([ "${STORM:-0}" = 1 ] && echo -want-sig-in-probe) ${CHAOS_FLAGS:-}
+  $([ "${STORM:-0}" = 1 ] && echo -want-sig-in-probe) "${stall[@]}" \
+  ${CHAOS_FLAGS:-} &
+apid=$!
+if [ "${STALL:-0}" = 1 ]; then
+  (while kill -0 $apid 2>/dev/null; do
+    sleep $((RANDOM % 3 + 1))
+    kill -STOP $apid 2>/dev/null || break
+    sleep 0.$(printf %03d $((RANDOM % 1000)))
+    kill -CONT $apid 2>/dev/null
+  done) &
+  stpid=$!
+fi
+wait $apid
 astatus=$?
+[ -n "${stpid:-}" ] && kill $stpid 2>/dev/null
 [ -n "${scpid:-}" ] && kill $scpid 2>/dev/null
 kill -CONT $tpid 2>/dev/null
+touch "$done"
 wait $tpid
 tstatus=$?
 set -e
@@ -62,5 +83,5 @@ echo "--- target (exit $tstatus)"
 # One process that reads all of its input: with pipefail, a head that exits
 # early would fail the script with the writer's SIGPIPE.
 awk '!/^worker / && n++ < 40' "$out"
-rm -f "$out" "$sock"
+rm -f "$out" "$sock" "$done"
 [ $astatus -eq 0 ] && [ $tstatus -eq 0 ]

@@ -3,10 +3,11 @@
 # configuration, and keeps the log of every failure:
 #   ./soak.sh <hours> [dir]
 # Most runs are chaos runs (run-chaos.sh) mixing the target's storm, freezes
-# of the target, agents that kill themselves, cgo and static loading, and the
-# agent's probe counts, rates and round lengths; the others are the
-# toggle, fault and agent-crash suites. dir (default /tmp/soak-<time>) gets
-# summary.txt, with one line per run, and fail-<n>.log for each failure.
+# of the target or the agent, agents that kill themselves, cgo and static
+# loading, and the agent's probe counts, rates and round lengths; the others
+# are the toggle, fault and agent-crash suites. dir (default
+# /tmp/soak-<time>) gets summary.txt, with one line per run, and
+# fail-<n>.log for each failure.
 set -uo pipefail
 cd "$(dirname "$0")"
 hours=${1:?hours}
@@ -23,6 +24,7 @@ while [ "$(date +%s)" -lt $end ]; do
   chaos)
     storm=$(pick 0 1 1)
     stopcont=$(pick 0 0 1)
+    stall=$(pick 0 0 1)
     crashes=$(pick 0 0 0 1 3)
     load=$(pick go go cgo)
     lib=$(pick libdynpoc.so libdynpoc-test.so)
@@ -30,8 +32,9 @@ while [ "$(date +%s)" -lt $end ]; do
     flags="-max-probes $(pick 8 24 64) -line-frac $(pick 0.2 0.5 0.9)"
     flags+=" -max-round $(pick 200ms 800ms 3s) -rate $(pick 50 200 2000)"
     flags+=$(pick "" "" " -pkgs main.hot -want-all-fire")
-    desc="chaos storm=$storm stopcont=$stopcont crashes=$crashes load=$load lib=$lib $secs""s $flags"
-    cmd=(env STORM=$storm STOPCONT=$stopcont CRASHES=$crashes LOAD=$load LIB=$lib
+    desc="chaos storm=$storm stopcont=$stopcont stall=$stall crashes=$crashes load=$load lib=$lib $secs""s $flags"
+    cmd=(env STORM=$storm STOPCONT=$stopcont STALL=$stall CRASHES=$crashes
+      LOAD=$load LIB=$lib
       "CHAOS_FLAGS=$flags" ./run-chaos.sh "$secs")
     ;;
   toggle)

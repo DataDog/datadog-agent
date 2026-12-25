@@ -65,6 +65,9 @@ func main() {
 	spinFrac := flag.Float64("spin-frac", 0.3, "fraction of rounds whose "+
 		"probe runs busy-wait now and then (libdynpoc-test.so only), so that "+
 		"signals and stops land in the middle of runs")
+	wantLeaseLost := flag.Bool("want-lease-lost", false, "fail unless the "+
+		"runtime removed a session's probes after a missed lease (the "+
+		"harness stops the agent, see STALL in run-chaos.sh)")
 	wantSigInProbe := flag.Bool("want-sig-in-probe", false, "fail unless a "+
 		"stop signal interrupted a probe run or a stub")
 	wantAllFire := flag.Bool("want-all-fire", false, "fail unless every "+
@@ -113,8 +116,10 @@ func main() {
 	bad := map[string]string{} // function: why it cannot be probed
 	var st struct {
 		rounds, attached, compileErrs, attachErrs, toggles int
-		events, decodeErrs, calls, returns, unwound        int
-		probes                                             map[string]int
+		// Sessions whose lease expired while the agent was stopped.
+		leaseLost                                   int
+		events, decodeErrs, calls, returns, unwound int
+		probes                                      map[string]int
 	}
 	st.probes = map[string]int{}
 	// failHook, once set, prints the runtime's state for a failure.
@@ -200,6 +205,12 @@ func main() {
 			if ses != nil {
 				fail("attach failed and could not restore its sites: %v", err)
 			}
+			if errors.Is(err, driver.ErrLeaseLost) {
+				log.Printf("round %d: attach: %v", st.rounds, err)
+				st.leaseLost++
+				checkTarget("after a lease expiry")
+				continue
+			}
 			st.attachErrs++
 			fn := blame(err, specs)
 			if fn == "" {
@@ -225,6 +236,8 @@ func main() {
 		start := time.Now()
 		end := start.Add(time.Duration(rng.Int63n(int64(*maxRound))))
 		on := true
+		lost := false
+	round:
 		for {
 			if now := time.Now(); !now.Before(end) {
 				// With -want-all-fire, a round goes on until each of its
@@ -239,9 +252,17 @@ func main() {
 			if _, err := ses.Poll(1<<16, k.Handle); err != nil {
 				fail("poll: %v", err)
 			}
+			if ses.LeaseLost() {
+				lost = true
+				break
+			}
 			if rng.Intn(40) == 0 {
 				on = !on
-				if err := ses.Toggle(on); err != nil {
+				if err := ses.Toggle(on); errors.Is(err, driver.ErrLeaseLost) {
+					log.Printf("round %d: toggle: %v", st.rounds, err)
+					lost = true
+					break round
+				} else if err != nil {
 					fail("toggle (on=%v): %v (stw busy %d, retries %d)", on, err,
 						atomic.LoadUint64(&ses.C.S.StatSTWBusy),
 						atomic.LoadUint64(&ses.C.S.StatSTWRetries))
@@ -250,7 +271,14 @@ func main() {
 			}
 			time.Sleep(time.Duration(rng.Intn(2000)) * time.Microsecond)
 		}
-		hot.record(specs, ses, funcs)
+		if lost {
+			// The runtime restored the sites: the round's probes stopped
+			// firing, so they say nothing about which code runs.
+			st.leaseLost++
+			checkTarget("after a lease expiry")
+		} else {
+			hot.record(specs, ses, funcs)
+		}
 		if err := ses.Detach(k.Handle); err != nil {
 			fail("detach: %v", err)
 		}
@@ -285,6 +313,8 @@ func main() {
 		s.StatSTWRounds, s.StatSTWRetries, s.StatRetryPCInside,
 		s.StatRetryStack, s.StatRetryNested, s.StatRetryTimeout,
 		s.StatSTWThreadsMax, time.Duration(s.StatSTWMaxNs))
+	fmt.Printf("sessions that lost their lease %d (runtime lease expiries %d)\n",
+		st.leaseLost, s.StatLeaseExpiries)
 	fmt.Printf("stop signals in probe runs or stubs %d; stubs freed %d, "+
 		"reused %d (reclaims %d, deferred by a thread %d)\n",
 		s.StatSigInProbe, s.StatTrampFreed, s.StatTrampReused, s.StatReclaims,
@@ -314,6 +344,9 @@ func main() {
 	}
 	if hot.fired*4 < hot.attached {
 		fail("only %d of %d attached probes fired", hot.fired, hot.attached)
+	}
+	if *wantLeaseLost && st.leaseLost == 0 {
+		fail("no session lost its lease")
 	}
 	if *wantSigInProbe && s.StatSigInProbe == 0 {
 		fail("no stop signal interrupted a probe run or a stub")

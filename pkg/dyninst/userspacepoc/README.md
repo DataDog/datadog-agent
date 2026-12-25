@@ -396,6 +396,12 @@ so that the next one finds what the lease restored.
 `STOPCONT=1` freezes the target with SIGSTOP for up to 200ms, several
 times a second, while the agent patches it.
 
+`STALL=1` freezes the agent instead, for up to 1s every 1 to 3 seconds,
+with a 300ms lease: the runtime removes its probes while it is stopped, in
+the middle of an attach, a toggle or a poll. The run fails unless some
+session lost its lease; each one that does checks the target's text and is
+then detached.
+
 What makes sure the chaos is about probes that run:
 - Each round picks 70% of its probes (`-hot-frac`) among those that fired in
   earlier rounds, and the rest at random. A run fails unless a quarter of
@@ -1168,9 +1174,13 @@ decoded.
 - **Faults outside a run.** The trampolines, the register saving before
   the context switch, and the runtime's control thread are not guarded.
   They are small and fixed, not per-probe code.
-- **Trampolines are never freed**, also after a reset.
 - **A lost lease costs the probes** but nothing else: the runtime cannot
   tell a dead agent from one that is stuck for longer than the period.
+  Once a lease expired, the runtime refuses to install probes (`ESTALE`)
+  until the agent starts a new lease or resets: a stuck agent that resumes
+  could otherwise install probes that no lease would remove. Restoring a
+  site stays allowed. The driver reports the refusal as
+  `driver.ErrLeaseLost`, and the session can then only be detached.
 
 ## Cost of a probe hit compared to eBPF
 

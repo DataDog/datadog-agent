@@ -1689,6 +1689,13 @@ static int tramp_free(uint64_t addr) {
   return 0;
 }
 
+// Set when the agent's lease expired, until the agent starts a new lease
+// or resets: the probes it then installs would have no lease to remove
+// them if it died, so patch_site refuses them.
+static int lease_lost;
+// See reset_all.
+static int reset_pending;
+
 static int patch_site(uint64_t addr, const uint8_t *data, uint32_t len,
                       uint64_t lo, uint64_t hi, const uint8_t *expect) {
   if (len == 0 || len > DYNPOC_SITE_MAX_LEN || lo > addr ||
@@ -1749,7 +1756,14 @@ static int patch_site(uint64_t addr, const uint8_t *data, uint32_t len,
   }
   // A patch branches to a stub that is handed out: not one that a reset
   // quarantined while an agent that missed its lease was still patching.
-  if (memcmp(data, s->orig, len) != 0) {
+  int install = memcmp(data, s->orig, len) != 0;
+  if (install && lease_lost) {
+    if (!__atomic_load_n(&shm->lease_ns, __ATOMIC_ACQUIRE)) {
+      return -ESTALE;
+    }
+    lease_lost = 0;
+  }
+  if (install) {
     uint64_t t = patch_branch_target(addr, data, len);
     if (t == 0 || !tramp_usable(t, 1)) {
       return -ESTALE;
@@ -1759,16 +1773,19 @@ static int patch_site(uint64_t addr, const uint8_t *data, uint32_t len,
   if (r) {
     return r;
   }
-  s->active = memcmp(data, s->orig, len) != 0;
+  s->active = install;
   publish_site((uint32_t)(s - sites));
+  if (install) {
+    // An agent that installs probes took over: the sites a reset failed to
+    // restore are its to restore.
+    reset_pending = 0;
+  }
   return 0;
 }
 
 // reset_all gives up on the sites left after this long; the control thread
 // retries them (housekeeping).
 #define RESET_DEADLINE_NS (5000ull * 1000 * 1000)
-static int reset_pending;
-
 // DYNPOC_OP_RESET: disables every probe, then restores every active site.
 // It returns 0 if every site is restored, and otherwise the last error,
 // with reset_pending set.
@@ -1874,10 +1891,15 @@ static void housekeeping(void) {
   if (now - hb_time <= lease) {
     return;
   }
+  // An agent that started a new lease since the load keeps it.
+  if (!__atomic_compare_exchange_n(&shm->lease_ns, &lease, 0, 0,
+                                   __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+    return;
+  }
   dp_log("dynpoc: no agent heartbeat for %llums: removing probes\n",
          (unsigned long long)((now - hb_time) / 1000000));
   __atomic_fetch_add(&shm->stat_lease_expiries, 1, __ATOMIC_RELAXED);
-  __atomic_store_n(&shm->lease_ns, 0, __ATOMIC_RELEASE);
+  lease_lost = 1;
   armed = 0;
   uint64_t n = 0;
   int r = reset_all(&n);
@@ -1936,6 +1958,7 @@ static int64_t do_cmd(struct dynpoc_cmd *c, uint64_t *result_addr) {
                         c->data + DYNPOC_DN_NAME_MAX,
                         c->len - DYNPOC_DN_NAME_MAX);
   case DYNPOC_OP_RESET:
+    lease_lost = 0;
     return reset_all(result_addr);
   case DYNPOC_OP_FREE:
     return tramp_free(c->addr);
@@ -1992,9 +2015,6 @@ static void control_main(void *arg) {
     uint64_t addr = 0;
     int64_t r = do_cmd(&cmd, &addr);
     lease_touched = 1;
-    if (cmd.op == DYNPOC_OP_PATCH && r == 0) {
-      reset_pending = 0;
-    }
     shm->result = r;
     shm->result_addr = addr;
     __atomic_store_n(&shm->ack_seq, seq, __ATOMIC_RELEASE);
