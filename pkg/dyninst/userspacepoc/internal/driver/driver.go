@@ -546,7 +546,7 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (_ *Session, retErr err
 			if st.entry != entries {
 				continue
 			}
-			if err := patchSite(c, st.p, st.patch, st.p.Orig); err != nil {
+			if err := patchSite(c, st, st.patch, st.p.Orig); err != nil {
 				return nil, fmt.Errorf("patching %#x: %w", st.p.Site, err)
 			}
 			patched = append(patched, i)
@@ -571,7 +571,7 @@ func (ses *Session) UnpatchDisabled() error {
 		log.Printf("probe %d disabled by the runtime after %d aborted runs "+
 			"(last: signal %d at pc %#x, address %#x): unpatching", i,
 			atomic.LoadUint64(&pr.Faults), pr.LastSig, pr.LastPC, pr.LastAddr)
-		if err := patchSite(ses.C, st.p, st.p.Orig, st.patch); err != nil {
+		if err := patchSite(ses.C, st, st.p.Orig, st.patch); err != nil {
 			return err
 		}
 		ses.unpatched[i] = true
@@ -579,12 +579,45 @@ func (ses *Session) UnpatchDisabled() error {
 	return nil
 }
 
-// patchSite writes b over p's site, provided the live bytes are expect (or
+// patchSite writes b over st's site, provided the live bytes are expect (or
 // already b).
-func patchSite(c *proto.Client, p *plan.Plan, b, expect []byte) error {
-	_, err := c.Do(proto.OpPatch, p.Site, proto.PatchExpect, p.Site,
-		p.Site+uint64(p.Len), append(slices.Clip(b), expect...))
+func patchSite(c *proto.Client, st site, b, expect []byte) error {
+	_, err := c.Do(proto.OpPatch, st.p.Site, proto.PatchExpect, st.p.Site,
+		st.p.Site+uint64(st.p.Len), append(slices.Clip(b), expect...))
 	return err
+}
+
+// Toggle removes every site's patch (on false) or puts back those that
+// Toggle removed (on true), leaving the probes loaded. Sites of probes the
+// runtime disabled stay unpatched.
+func (ses *Session) Toggle(on bool) error {
+	if err := ses.UnpatchDisabled(); err != nil {
+		return err
+	}
+	if !on {
+		all := make([]int, len(ses.sites))
+		for i := range all {
+			all[i] = i
+		}
+		return ses.unpatch(all)
+	}
+	s := ses.C.S
+	// Entry sites go last, as in Attach.
+	for _, entries := range []bool{false, true} {
+		for i, st := range ses.sites {
+			pr := &s.Probes[i]
+			if !ses.unpatched[i] || st.entry != entries ||
+				atomic.LoadUint32(&pr.Disabled) != 0 {
+				continue
+			}
+			atomic.StoreUint64(&pr.Enabled, 1)
+			if err := patchSite(ses.C, st, st.patch, st.p.Orig); err != nil {
+				return err
+			}
+			ses.unpatched[i] = false
+		}
+	}
+	return nil
 }
 
 // unpatch restores the sites of ses.sites at the indexes idx, those of
@@ -598,7 +631,7 @@ func (ses *Session) unpatch(idx []int) error {
 				continue
 			}
 			atomic.StoreUint64(&ses.C.S.Probes[i].Enabled, 0)
-			if err := patchSite(ses.C, st.p, st.p.Orig, st.patch); err != nil {
+			if err := patchSite(ses.C, st, st.p.Orig, st.patch); err != nil {
 				return err
 			}
 			ses.unpatched[i] = true

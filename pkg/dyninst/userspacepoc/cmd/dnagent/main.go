@@ -70,6 +70,8 @@ func main() {
 		"co-re/dyninst_event.o")
 	decodeMax := flag.Int("decode", -1, "decode at most this many events "+
 		"and only count the rest (negative: decode all)")
+	toggle := flag.Duration("toggle-interval", 0, "if not 0, remove and "+
+		"restore every probe's patch with this period, to stress the patching")
 	flag.Parse()
 	if *pid == 0 {
 		log.Fatal("-pid is required")
@@ -159,13 +161,29 @@ func main() {
 
 	ses.OnDrop = k.HandleDrop
 	deadline := time.Now().Add(*duration)
+	toggles, on := 0, true
+	var slowest time.Duration
+	nextToggle := time.Now().Add(*toggle)
 	for time.Now().Before(deadline) {
 		n, err := ses.Poll(1<<16, k.Handle)
 		if err != nil {
 			log.Fatal(err)
 		}
-		if n == 0 {
-			time.Sleep(time.Millisecond)
+		if *toggle > 0 && time.Now().After(nextToggle) {
+			on = !on
+			st := time.Now()
+			if err := ses.Toggle(on); err != nil {
+				log.Fatalf("toggle (on=%v): %v", on, err)
+			}
+			slowest = max(slowest, time.Since(st))
+			toggles++
+			nextToggle = time.Now().Add(*toggle)
+		} else if n == 0 {
+			sleep := time.Millisecond
+			if *toggle > 0 {
+				sleep = min(sleep, 200*time.Microsecond)
+			}
+			time.Sleep(sleep)
 		}
 	}
 	if err := ses.Detach(k.Handle); err != nil {
@@ -182,6 +200,13 @@ func main() {
 	fmt.Printf("calls %d, with a return %d, unwound by a panic %d; drop "+
 		"notifications %v; events by pairing %v\n", k.Calls, k.Returns,
 		k.PanicUnwound, k.Drops, k.Pairing)
+	fmt.Printf("stop-the-world: rounds %d, retries %d (pc inside %d, on a "+
+		"stack %d, nested %d, timeout %d), max threads %d, last %v, max %v; "+
+		"toggles %d, slowest %v\n", s.StatSTWRounds, s.StatSTWRetries,
+		s.StatRetryPCInside, s.StatRetryStack, s.StatRetryNested,
+		s.StatRetryTimeout, s.StatSTWThreadsMax,
+		time.Duration(s.StatSTWLastNs), time.Duration(s.StatSTWMaxNs), toggles,
+		slowest)
 	aborts := s.StatAbortsFault + s.StatAbortsBudget
 	fmt.Printf("aborted runs: %d by faults, %d over budget (watchdog signals "+
 		"%d); per probe %v; probes disabled by the runtime %d; reads of bad "+
