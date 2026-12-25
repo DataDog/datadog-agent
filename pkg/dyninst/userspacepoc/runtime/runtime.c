@@ -1135,13 +1135,6 @@ static int stw_wait_acks(uint64_t gen) {
 
 static uint64_t stw_scan_buf[512];
 
-// Reports whether a word in the STW_SCAN_BYTES above a stopped thread's SP
-// equals a PC strictly inside (lo, hi). No return address points into a
-// patch region (it contains no call), so such a word is most likely the
-// saved PC of a signal frame: a handler that runs on the thread's own stack
-// (no SA_ONSTACK) or on an alternate stack that SS_AUTODISARM hides
-// interrupted the region, and sigreturn would resume inside the new bytes.
-// A word that only happens to match costs a retry.
 // The bounds of this library's image, from the linker.
 extern const char __ehdr_start[] HIDDEN;
 extern const char _end[] HIDDEN;
@@ -1162,6 +1155,31 @@ static int in_runtime_code(uint64_t pc) {
   return 0;
 }
 
+// Reports whether the word at addr, a PC, is the saved PC of a kernel
+// signal frame: the next words are those that follow the PC in struct
+// sigcontext, with user-mode values (amd64: RFLAGS with its fixed bit 1 and
+// IF set, then CS = __USER_CS in the low 16 bits; arm64: PSTATE with EL0t
+// and AArch64 state).
+static int sigframe_pc_at(uint64_t addr) {
+  uint64_t w[2];
+  if (dynpoc_copy_user(w, (const void *)(addr + 8), sizeof(w)) != 0) {
+    return 0;
+  }
+#if defined(__x86_64__)
+  return (w[0] & 0x202) == 0x202 && (w[1] & 0xffff) == 0x33;
+#else
+  return (w[0] & 0x1f) == 0 && w[0] >> 32 == 0;
+#endif
+}
+
+// Reports whether the STW_SCAN_BYTES above a stopped thread's SP hold a
+// signal frame whose saved PC is strictly inside (lo, hi): a handler that
+// runs on the thread's own stack (no SA_ONSTACK) or on an alternate stack
+// that SS_AUTODISARM hides interrupted the region, and sigreturn would
+// resume inside the new bytes. A bare word in range is not enough: stacks
+// keep stale program PCs (Go's profiler and tracebacks record an
+// interrupted frame's PC + 1, which is inside a region when the frame was
+// at its first instruction), and one that lingers would block every retry.
 static int stw_saved_pc_inside(uint64_t sp, uint64_t lo, uint64_t hi) {
   uint64_t a = sp & ~(uint64_t)7;
   uint64_t end = a + STW_SCAN_BYTES;
@@ -1175,7 +1193,8 @@ static int stw_saved_pc_inside(uint64_t sp, uint64_t lo, uint64_t hi) {
       return 0; // The end of the stack's mapping.
     }
     for (uint64_t i = 0; i < chunk / 8; i++) {
-      if (stw_scan_buf[i] > lo && stw_scan_buf[i] < hi) {
+      if (stw_scan_buf[i] > lo && stw_scan_buf[i] < hi &&
+          sigframe_pc_at(a + 8 * i)) {
         return 1;
       }
     }
