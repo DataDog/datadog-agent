@@ -50,8 +50,25 @@ What the two share:
 - Arguments are read from Go's ABI registers, and nothing foreign is ever
   left on a goroutine stack as a return address.
 
-Where they differ, mostly because Live Debugger probes arrive while the
-program runs:
+The main difference is when code is patched, and it makes the PoC's
+problem the harder one. `libdd_go_hook` patches once, at startup, while Go
+has a single thread and nothing is executing the code it rewrites, and it
+keeps its hooks for the life of the process. Live Debugger probes come and
+go while the program runs, so the PoC patches and restores live code with
+every thread running:
+- It stops every thread first (a chained `SIGURG`), and retries while any
+  thread is inside the patch region, has a return address into it on its
+  stack, or was interrupted inside another signal handler.
+- On arm64, rewriting an instruction another thread may be executing is
+  allowed only between a few instruction kinds, which is another reason for
+  the stop.
+- Removing a probe must not strand calls in progress: return sites are
+  patched before entry sites and restored after them.
+- Probes must go away when the Agent dies (the lease), and a fault in a
+  probe must not kill the program, since the probes are not code the
+  program shipped with.
+
+Where else they differ:
 
 | | `libdd_go_hook` | This PoC |
 |---|---|---|
