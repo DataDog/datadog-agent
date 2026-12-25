@@ -27,6 +27,7 @@ import (
 	"log"
 	"math/rand"
 	"os"
+	"os/exec"
 	"runtime/pprof"
 	"sort"
 	"strings"
@@ -391,7 +392,8 @@ func main() {
 			st.leaseLost++
 			checkTarget("after a lease expiry")
 		} else {
-			if *wantAllFire && !allFired(specs, firedFns(ses, funcs)) {
+			silent := *wantAllFire && !allFired(specs, firedFns(ses, funcs))
+			if silent {
 				log.Printf("round %d: probes silent after %v", st.rounds,
 					time.Since(start).Round(time.Millisecond))
 			}
@@ -402,20 +404,22 @@ func main() {
 			if hotRunsAddr != 0 && runsOn < 16 {
 				idle = map[string]bool{"main.hotRun": true}
 			}
-			if *wantAllFire && len(firedFns(ses, funcs)) == 0 {
-				// No probe fired: say whether the probes were in place and
-				// whether the workload ran.
+			if silent {
+				// Say whether the probes were in place, how often each ran,
+				// and what the workload was doing.
 				ss := ses.C.S
-				log.Printf("round %d: nothing fired: hotRun ends while on %d, "+
+				log.Printf("round %d: %d functions fired: hotRun ends while on %d, "+
 					"in all %d; restoring %d, lease %v, heartbeat %d, "+
-					"expiries %d", st.rounds, runsOn, hotRuns(),
+					"expiries %d", st.rounds, len(firedFns(ses, funcs)), runsOn,
+					hotRuns(),
 					atomic.LoadUint64(&ss.Restoring),
 					time.Duration(atomic.LoadUint64(&ss.LeaseNs)),
 					atomic.LoadUint64(&ss.Heartbeat),
 					atomic.LoadUint64(&ss.StatLeaseExpiries))
-				pcs, _ := ses.SiteHits()
+				pcs, hits := ses.SiteHits()
 				for i := range pcs {
-					log.Printf("  site %#x: %s", pcs[i], slotState(ses, i))
+					log.Printf("  site %#x (%s): hits %d, %s", pcs[i],
+						funcs.name(pcs[i]), hits[i], slotState(ses, i))
 				}
 				if err := text.check(pid); err != nil {
 					log.Printf("  %v", err)
@@ -986,6 +990,7 @@ func dumpThreads(pid int) {
 		log.Printf("threads: %v", err)
 		return
 	}
+	var running []string
 	for _, e := range ents {
 		read := func(name string) string {
 			b, err := os.ReadFile(dir + "/" + e.Name() + "/" + name)
@@ -1006,5 +1011,57 @@ func dumpThreads(pid int) {
 		}
 		log.Printf("thread %s: %s wchan %s syscall %s", e.Name(), stat,
 			read("wchan"), sys)
+		if strings.HasSuffix(stat, " R") {
+			running = append(running, e.Name())
+		}
+	}
+	sampleThreads(running)
+}
+
+// sampleThreads logs where the threads spend their time, from a second of
+// perf samples, if perf is installed: a running thread's /proc files do not
+// show its pc.
+func sampleThreads(tids []string) {
+	if len(tids) == 0 {
+		return
+	}
+	perf, err := exec.LookPath("perf")
+	if err != nil {
+		return
+	}
+	f, err := os.CreateTemp("", "chaos-perf")
+	if err != nil {
+		return
+	}
+	f.Close()
+	defer os.Remove(f.Name())
+	rec := exec.Command(perf, "record", "-q", "-e", "cpu-clock", "-F", "997",
+		"-t", strings.Join(tids, ","), "-o", f.Name(), "--", "sleep", "1")
+	if out, err := rec.CombinedOutput(); err != nil {
+		log.Printf("perf record: %v: %s", err, out)
+		return
+	}
+	out, err := exec.Command(perf, "script", "-i", f.Name(),
+		"-F", "tid,ip,sym,dso").Output()
+	if err != nil {
+		log.Printf("perf script: %v", err)
+		return
+	}
+	counts := map[string]int{}
+	for _, l := range strings.Split(string(out), "\n") {
+		if l = strings.Join(strings.Fields(l), " "); l != "" {
+			counts[l]++
+		}
+	}
+	keys := make([]string, 0, len(counts))
+	for k := range counts {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool { return counts[keys[i]] > counts[keys[j]] })
+	if len(keys) > 30 {
+		keys = keys[:30]
+	}
+	for _, k := range keys {
+		log.Printf("perf: %5d %s", counts[k], k)
 	}
 }

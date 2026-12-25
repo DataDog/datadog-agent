@@ -41,8 +41,10 @@ out=$(mktemp)
 done=$(mktemp -u)
 lib=$PWD/runtime/${LIB:-libdynpoc.so}
 sock=$(mktemp -u /tmp/dynpoc.XXXXXX.sock)
-"${pin[@]}" "${tnice[@]}" ./bin/testprog -duration ${tsecs}s -until "$done" -load "$lib" -load-after 1s \
-  -agent-socket "$sock" -chaos 8 $([ "${STORM:-0}" = 1 ] && echo -storm) ${TARGET_FLAGS:-} >"$out" 2>&1 &
+# GOTRACEBACK=crash: the goroutine dump of a hung target (below) includes the
+# stacks of the goroutines that are running.
+(ulimit -c 0; exec env GOTRACEBACK=crash "${pin[@]}" "${tnice[@]}" ./bin/testprog -duration ${tsecs}s -until "$done" -load "$lib" -load-after 1s \
+  -agent-socket "$sock" -chaos 8 $([ "${STORM:-0}" = 1 ] && echo -storm) ${TARGET_FLAGS:-}) >"$out" 2>&1 &
 tpid=$!
 sleep 1
 # STOPCONT=1 freezes the whole target (every thread, the runtime's
