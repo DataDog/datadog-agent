@@ -22,9 +22,11 @@ DP_HIDDEN long dp_syscall6(long nr, long a, long b, long c, long d, long e,
   dp_syscall6((nr), (long)(a), (long)(b), (long)(c), (long)(d), (long)(e),   \
               (long)(f))
 
-// Process facts read from auxv at start: page size and the vDSO.
+// Process facts read from auxv at start: page size, the vDSO and the
+// executable's load bias (0 unless it is position-independent).
 DP_HIDDEN void dp_init(void);
 DP_HIDDEN extern long dp_page_size;
+DP_HIDDEN extern uint64_t dp_exe_bias;
 
 DP_HIDDEN long dp_open(const char *path, int flags, int mode);
 DP_HIDDEN long dp_close(int fd);

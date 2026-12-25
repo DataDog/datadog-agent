@@ -4,16 +4,11 @@
 package binfo
 
 import (
-	"bufio"
 	"debug/dwarf"
 	"debug/elf"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"sort"
-	"strconv"
-	"strings"
 )
 
 // Offsets are byte offsets inside runtime structures.
@@ -57,32 +52,20 @@ type Binary struct {
 	pcln  *pclntab
 }
 
-// Open opens /proc/<pid>/exe and computes the load bias from
-// /proc/<pid>/maps.
-func Open(pid int) (*Binary, error) {
-	exe := fmt.Sprintf("/proc/%d/exe", pid)
-	path, err := os.Readlink(exe)
+// Open opens the executable of a running process at path, which may be a
+// /proc/self/fd link to a descriptor the process passed. bias is its load
+// bias, which the runtime reports: runtime addresses are file addresses plus
+// bias.
+func Open(path string, bias uint64) (*Binary, error) {
+	b, err := OpenFile(path)
 	if err != nil {
 		return nil, err
 	}
-	f, err := elf.Open(exe)
-	if err != nil {
-		return nil, err
+	if b.f.Type != elf.ET_DYN && bias != 0 {
+		return nil, fmt.Errorf("load bias %#x for a fixed-address executable", bias)
 	}
-	d, err := f.DWARF()
-	if err != nil {
-		return nil, fmt.Errorf("no DWARF: %w", err)
-	}
-	b, err := newBinary(path, f, d)
-	if err != nil {
-		return nil, err
-	}
-	if f.Type == elf.ET_DYN {
-		if b.Bias, err = loadBias(pid, path, f); err != nil {
-			return nil, err
-		}
-	}
-	if b.Offsets, err = runtimeOffsets(d); err != nil {
+	b.Bias = bias
+	if b.Offsets, err = runtimeOffsets(b.d); err != nil {
 		return nil, err
 	}
 	return b, nil
@@ -123,33 +106,6 @@ func newBinary(path string, f *elf.File, d *dwarf.Data) (*Binary, error) {
 
 // File is the executable's ELF file.
 func (b *Binary) File() *elf.File { return b.f }
-
-func loadBias(pid int, path string, f *elf.File) (uint64, error) {
-	var minVaddr uint64 = ^uint64(0)
-	for _, p := range f.Progs {
-		if p.Type == elf.PT_LOAD && p.Vaddr < minVaddr {
-			minVaddr = p.Vaddr
-		}
-	}
-	mf, err := os.Open(fmt.Sprintf("/proc/%d/maps", pid))
-	if err != nil {
-		return 0, err
-	}
-	defer mf.Close()
-	sc := bufio.NewScanner(mf)
-	for sc.Scan() {
-		fields := strings.Fields(sc.Text())
-		if len(fields) < 6 || filepath.Clean(fields[5]) != path {
-			continue
-		}
-		if off, _ := strconv.ParseUint(fields[2], 16, 64); off != 0 {
-			continue
-		}
-		start, _ := strconv.ParseUint(strings.Split(fields[0], "-")[0], 16, 64)
-		return start - (minVaddr &^ 0xfff), nil
-	}
-	return 0, errors.New("executable mapping not found")
-}
 
 func structMembers(d *dwarf.Data, names map[string]map[string]uint64) error {
 	r := d.Reader()

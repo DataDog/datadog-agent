@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 #define DYNPOC_MAGIC 0x31434f504e5944ULL /* "DYNPOC1" little-endian. */
-#define DYNPOC_VERSION 11
+#define DYNPOC_VERSION 12
 
 #define DYNPOC_ARCH_AMD64 1
 #define DYNPOC_ARCH_ARM64 2
@@ -215,6 +215,7 @@ struct dynpoc_shm {
   uint64_t ready;       // Set to 1 once the control thread is running.
   uint64_t common_addr; // Address of the shared trampoline body.
   uint64_t shm_size;    // sizeof(struct dynpoc_shm), for layout checks.
+  uint64_t exe_bias;    // The executable's load bias: 0 unless it is PIE.
 
   // Offsets inside runtime.g / runtime.m, written by the agent before
   // DYNPOC_OP_CONFIG.

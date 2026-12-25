@@ -11,9 +11,10 @@ uprobes and no ptrace are involved. Instead:
 - each probe hit runs a native handler on the goroutine's `g0` stack, which
   runs dyninst's event program compiled as native code and writes the
   snapshot to a ring in shared memory, and
-- an ordinary agent process running as the same user tells the library what to
-  patch and consumes the events, or dd-trace-go does that in the program
-  (see [Inside the tracer](#inside-the-tracer)).
+- the tracer hands the runtime to the agent over a Unix socket (the
+  shared memory and the executable, as file descriptors), and the core
+  Agent, unprivileged and not system-probe, tells the library what to patch
+  and consumes the events (see [The agent side](#the-agent-side)).
 
 It is part of the repository's main module, because `cmd/dnagent` reuses
 dyninst's packages, but it is built with plain `go build` rather than the
@@ -35,25 +36,28 @@ it; it has been removed. Some results below were measured with it.)
 | `runtime/` | `libdynpoc.so`, which is C plus a trampoline body per arch (`tramp_amd64.S`, `tramp_arm64.S`). `dynpoc.h` is the shared-memory protocol. `sys.c` is the platform layer that replaces libc (see [Starting the runtime](#starting-the-runtime)). |
 | `goload` | Maps `libdynpoc.so` into a Go program without libc or the dynamic loader, and starts it. |
 | `internal/proto` | The Go mirror of `dynpoc.h`: the command mailbox and the byte ring consumer. |
-| `internal/binfo` | Reads `/proc/<pid>/exe`. ELF symbols locate the function, `.gopclntab` gives its unsafe points and flags, and DWARF gives the `runtime.g`/`runtime.m` field offsets. |
+| `internal/binfo` | Reads the target's executable, from the descriptor it passed. ELF symbols locate the function, `.gopclntab` gives its unsafe points and flags, and DWARF gives the `runtime.g`/`runtime.m` field offsets. |
 | `internal/plan` | Picks the patch region for each arch, checks that it is safe, and generates the per-probe stub and the patch bytes. |
 | `cmd/testprog` | The stress program described below. `load.go` starts the runtime with `goload`; `cgo.go` holds its cgo call and `nocgo.go` the stand-in for static builds. |
 | `native/` | Phase 2: `prog.c` compiles `pkg/dyninst/ebpf/event.c` against the stand-in BPF headers in `shim/`; `native.c` implements the maps and helpers. |
 | `cmd/dnagent` | Phase 2: compiles Live Debugger probes with dyninst, loads the program's constants and maps into the runtime, attaches, and decodes snapshots with dyninst's decoder. |
-| `internal/driver` | What an agent does, for `cmd/dnagent` and the tracer: compiles probes with dyninst for one process, loads the program into its runtime, patches the attach points, and decodes the snapshots. |
+| `internal/driver` | What an agent does, for `cmd/dnagent` and `agentprobes`: compiles probes with dyninst for one process, loads the program into its runtime, patches the attach points, and decodes the snapshots. |
 | `run-dn.sh` | Builds everything and runs `dnagent` against `testprog`: `./run-dn.sh [agent secs] [target secs]`. `TARGET_FLAGS` and `AGENT_FLAGS` pass extra flags through (`AGENT_FLAGS=-toggle-interval=1ms` removes and restores the patches every millisecond); the target is a static binary, or a cgo one with `LOAD=cgo`, and starts the runtime with `goload`. |
 | `cmd/benchprog`, `run-bench.sh` | The cost of a hit, with the runtime and with eBPF (`dnagent -ebpf`). See [Cost of a probe hit](#cost-of-a-probe-hit-compared-to-ebpf). |
 | `run-faults.sh`, `run-crash.sh` | Phase 2 with misbehaving probe runs, and with an agent that dies with probes installed. See [Fault isolation](#fault-isolation-and-agent-crashes). |
-| `tracerprobes` | Live Debugger probes run by dd-trace-go itself: an applier the tracer hands its Remote Config probes to. See [Inside the tracer](#inside-the-tracer). |
-| `cmd/fakeagent`, `run-tracer.sh` | A stand-in agent that serves probes through Remote Config and checks what the tracer uploads, and the script that runs it against `testprog`. |
+| `handoff` | How a process gives its runtime to the agent: one message on the agent's Unix socket with a hello (runtime ID, service, tags) and two descriptors. See [Handing the runtime to the agent](#handing-the-runtime-to-the-agent). |
+| `tracerprobes` | The tracer's whole part: a hook dd-trace-go calls when Dynamic Instrumentation starts, which loads the runtime and hands it over. |
+| `agentprobes` | The agent's part, for each process that hands over its runtime: follows its Remote Config, compiles, installs, decodes, uploads snapshots, statuses and symbols. See [The agent side](#the-agent-side). |
+| `cmd/fakeagent`, `run-tracer.sh` | A stand-in core Agent: serves probes through Remote Config, runs `agentprobes` on the probes socket, and checks what reaches its intake; the script runs it against `testprog`. |
 | `cmd/weblog` | The system-tests Go weblog's debugger endpoints, with the tracer and `tracerprobes`. See [system-tests](#system-tests). |
 | `cmd/linestat` | Classifies the line starts of a Go binary by the patch a line probe would get there. See [Line probes](#line-probes). |
 
 ## How a probe is installed
 
-1. **Inspect the binary.** The agent reads the binary and
-   `/proc/<pid>/maps`. It then plans the patch region from the function's
-   bytes in the file.
+1. **Inspect the binary.** The agent reads the binary, from the descriptor
+   the process passed, and takes its load bias from the runtime, which
+   computes it from its auxiliary vector. It then plans the patch region
+   from the function's bytes in the file.
 2. **Set up the runtime.** The agent sends `CONFIG` with the struct offsets,
    then `ALLOC_NEAR`, which maps a trampoline page within branch range of the
    site. The page is a `memfd` mapped twice: executable near the site and
@@ -197,7 +201,8 @@ Go programs keep `g` in x28, and their signal handlers trust x28 whatever
 code they interrupted (cgo programs reload `g` from TLS instead).
 
 The entry point is `dynpoc_start()`: it creates the shared memory and the
-control thread, and returns 0 or a negative errno. `goload.Start(image)`
+control thread, and returns the shared memory's descriptor or a negative
+errno. `goload.Start(image)`
 reaches it in any build: it maps the PT_LOAD segments of the image, applies
 the relative relocations, gives each page the union of the protections of
 its segments, and calls `dynpoc_start` on a 256KB stack of its own through
@@ -212,27 +217,52 @@ Signals that arrive while the C code runs on a Go thread are handled by Go
 as signals in non-Go code: `SIGURG` finds no async safe point and does
 nothing, and `SIGPROF` charges the sample to external code.
 
-### The tracer protocol (design, not built)
+### Handing the runtime to the agent
 
-The runtime is started on demand by the tracer, which is already in the process and
-already talks to Remote Config:
+The runtime's shared memory is a memfd: it has no name, and only processes
+the target gives the descriptor to can map it. The runtime seals its size
+(`F_SEAL_SHRINK`, `F_SEAL_GROW`, `F_SEAL_SEAL`), so neither side can
+shrink it under the other's mapping and make it fault; the agent refuses
+an unsealed one.
 
-1. The tracer (dd-trace-go) gets Live Debugger configuration through Remote
-   Config, as it would for any tracer-side product, and decides to start the
-   runtime with `goload.Start`.
-2. The runtime creates its shared memory. Rather than a name under
-   `/dev/shm` that the agent must be allowed to open, the tracer would hand
-   the agent a file descriptor over the agent's Unix socket (`SCM_RIGHTS`),
-   so that the agent never needs to share the target's user and the target
-   decides who gets access.
-3. The tracer reports, in its Remote Config client state, that a userspace
-   probe runtime is available, with its protocol version. The agent's
-   dyninst sees the client, connects, and drives probes as `cmd/dnagent`
-   does today.
+The tracer starts the runtime with `goload.Start`, which returns that
+descriptor, and `handoff.Offer` connects to the agent's Unix socket
+(`DD_LIVE_PROBES_SOCKET`, by default `/var/run/datadog/live-probes.sock`)
+and sends one message: a JSON hello (protocol version, runtime ID,
+service, env, version, git metadata) with two descriptors in `SCM_RIGHTS`,
+the shared memory and `/proc/self/exe`, opened by the process itself. The
+agent takes the peer's PID and UID from `SO_PEERCRED`, not from the
+message. It then needs nothing else from the process: it compiles against
+`/proc/self/fd/<n>` (its own copy of the executable's descriptor), drives
+the runtime through the mapping, and needs no access to `/proc/<pid>`, no
+shared filesystem or user, and no ptrace permission, so it works across
+containers.
 
-This makes the opt-in explicit (the tracer starts the runtime only when its
-configuration says so) and needs no privilege on either side. The PoC
-keeps the `/dev/shm/dynpoc.<pid>` name and the same-user assumption.
+The connection stays open, and nothing more crosses it. The agent reads
+end-of-file when the process exits, and drops the session without trying
+to remove the probes (nothing would execute the removal). When the agent
+goes away, the tracer reconnects every second, and the next agent takes
+over: opening the runtime resets it, which removes whatever the last one
+left, and the runtime's lease removes them by itself sooner if the next
+agent is late (see [Agent liveness](#agent-liveness)).
+
+Decisions and what they leave out:
+
+- The socket is mode 0722, like the trace agent's: any process may hand
+  its runtime over, since the processes to probe run as other users. A
+  process could lie about its executable; the probes would then be
+  compiled for the wrong binary, but the runtime checks a site's original
+  bytes before patching it, and the only process that can be hurt is the
+  one that lied. The agent parses that executable's ELF and DWARF, as
+  system-probe parses arbitrary binaries.
+- The hello's runtime ID keys the Remote Config subscription. A second
+  connection with the same runtime ID (the process reconnecting, or
+  another process claiming it) replaces the session: the old one leaves
+  its probes for the new session's reset, or for the lease.
+- The shared memory's PID is the target's in its own PID namespace, and
+  `SO_PEERCRED`'s is in the agent's, so the agent does not compare them.
+- The executable's load bias comes from the runtime: `AT_PHDR` less the
+  `PT_PHDR` address (protocol version 12). PIE executables are not tested.
 
 ## The stress target
 
@@ -438,11 +468,12 @@ code that does.
 
 **Deployment model**
 
-- **Same host and same user as the target.** The shared memory is
-  `/dev/shm/dynpoc.<pid>`, created 0600 by the target. Anyone who can write it
-  can make the target execute arbitrary code, which is ptrace-equivalent
-  power. A production version needs a deliberate permission model; see
-  [the tracer protocol](#the-tracer-protocol-design-not-built).
+- **Same host as the target, any user.** The agent gets the shared memory
+  only from the target, over its socket (see
+  [Handing the runtime to the agent](#handing-the-runtime-to-the-agent)).
+  Whoever holds the descriptor can make the target execute arbitrary code,
+  which is ptrace-equivalent power over that one process, granted by the
+  process itself.
 - **Faults are contained in probe runs only.** See
   [Fault isolation and agent crashes](#fault-isolation-and-agent-crashes).
 - **DWARF is required.** It supplies the struct offsets and the parameters.
@@ -940,8 +971,8 @@ agent's program.
 
 `run-crash.sh` starts `testprog` and runs an agent that SIGKILLs itself
 2s after attaching, with a 500ms lease. Then `dnagent -inspect`
-(which needs to read `/proc/<pid>/mem`, so `sudo` where ptrace is
-restricted) compares each recorded site's live text with the binary,
+(which takes the runtime from the target's next handoff, without resetting
+it, and reads `/proc/<pid>/mem`, so `sudo` where ptrace is restricted) compares each recorded site's live text with the binary,
 and a second agent attaches and probes for 4s. On both architectures
 the runtime logged that the heartbeat stopped and restored both sites,
 the live text matched the binary, and the second agent's snapshots all
@@ -1043,6 +1074,11 @@ the application, in a quiet process:
 
 ### Binary size
 
+The program now links only the loader and the handoff, 0.31MB over the
+tracer ([the agent side](#the-agent-side)); the compiler and decoder are
+in the agent. This section measured what compiling and decoding in the
+program would cost, which is what moved them out.
+
 Compiling and decoding in the program links dyninst's compiler and decoder
 into it. As
 dyninst stands, that brings much more: `pkg/dyninst/loader`, needed for its
@@ -1122,45 +1158,53 @@ Go doubles what code costs: `.gopclntab` (function tables for stack
 unwinding and the GC) is about as large as `.text`, and DWARF adds a
 third on disk. Mapped code that never runs costs little memory.
 
-## Inside the tracer
+## The agent side
 
-`tracerprobes` makes dd-trace-go run the probes, with no agent-side
-component other than the agent's Remote Config and debugger endpoints.
-It needs a dd-trace-go branch, `andrei/live-probes-poc` (on v2.12.0),
-that adds one small package, `ddtrace/tracer/liveprobes`. A package that
-applies probes in process registers an `Applier` there. When one is
-registered and Dynamic Instrumentation is on, the tracer:
+Only the core Agent receives probes and decodes: there is no dyninst
+process (no system-probe), and nothing is compiled or decoded in the
+program. The tracer's part, `tracerprobes`, uses a dd-trace-go branch,
+`andrei/live-probes-poc` (on v2.12.0), that adds one small package,
+`ddtrace/tracer/liveprobes`, where a package registers a hook. When one is
+registered and Dynamic Instrumentation is on, the tracer starts it with
+the service, environment, version, runtime ID and git metadata, and stops
+it when the tracer stops. A program opts in by importing `tracerprobes`,
+whose hook starts the runtime with `goload`, from the file named by
+`DD_LIVE_PROBES_RUNTIME`, and hands it to the agent. The tracer still
+subscribes to `LIVE_DEBUGGING` in Remote Config, as it does without the
+branch; the hook acknowledges every configuration, and does nothing with
+them.
 
-- starts it with the service, environment, version, runtime ID, agent URL
-  and HTTP client;
-- passes it the `LIVE_DEBUGGING` configurations it receives (it already
-  subscribed to them; without an applier it still only acknowledges
-  them);
-- reports each configuration's apply state from the applier's result;
-- stops it when Dynamic Instrumentation turns off or the tracer stops.
+The agent finds the probes the way system-probe does today: through the
+Remote Config service's subscription stream (`CreateConfigSubscription`,
+`TRACK` by runtime ID), which relays, whenever the tracer polls, the paths
+of every configuration that applies to it and the files it did not have.
+So the configurations reach the agent through the tracer's own poll, with
+no second Remote Config client. `agentprobes.Serve` takes the
+connections, tracks each process's runtime ID, and for each process:
 
-A program opts in by importing `tracerprobes`, whose `init` registers its
-applier. The applier:
-
-- starts the runtime with `goload`, from the file named by
-  `DD_LIVE_PROBES_RUNTIME`;
-- on each update, parses the probes with dyninst's `rcjson`, compiles the
-  whole set from `/proc/self/exe`, and replaces the installed program;
+- turns the relayed paths and files into probe changes (a file whose
+  content changed, a path no longer matched) and the symbol upload
+  setting;
+- parses the probes with dyninst's `rcjson`, compiles the whole set
+  against the executable the process passed (read once, at the first
+  install), and replaces the installed program;
 - drains the output ring on a goroutine, decodes the snapshots, and
-  uploads them to the agent's `/debugger/v2/input` with dyninst's
+  uploads them to the trace agent's `/debugger/v2/input` with dyninst's
   `uploader`;
 - reports RECEIVED, INSTALLED, EMITTING and ERROR statuses to
   `/debugger/v1/diagnostics`, with the probe's issues (a missing
   function, say) in the ERROR status;
-- acknowledges every configuration that parses, as the other tracers do:
-  only a configuration that does not parse gets a Remote Config apply
-  error;
 - uploads the symbol database to `/symdb/v1/input` when a
-  `LIVE_DEBUGGING_SYMBOL_DB` configuration asks for it, with dyninst's
-  `symdb` extraction and uploader, once per process.
+  `LIVE_DEBUGGING_SYMBOL_DB` configuration asks for it, from the
+  executable's descriptor, once per process;
+- when the process disconnects, stops; when the agent stops, removes the
+  probes first.
 
-The branch also passes the tracer's git metadata (repository URL and
-commit) to the applier, for the snapshots' `git.*` tags.
+In the core Agent, `Serve` would run in process, with the Remote Config
+service's subscription and the trace agent's intake. `cmd/fakeagent` hosts
+it the same way: the subscription is dyninst's `MockAgentRCServer` over an
+in-process gRPC connection (as dyninst's end-to-end test does), and the
+uploads go to its own intake.
 
 dyninst is not its own Go module, so the PoC's `go.mod` replaces
 dd-trace-go with the branch's worktree, at `../dd-trace-go-live-probes`
@@ -1169,9 +1213,9 @@ dd-trace-go with the branch's worktree, at `../dd-trace-go-live-probes`
 `run-tracer.sh` starts `cmd/fakeagent`, built on dyninst's
 `MockAgentRCServer`, and then `testprog` with the tracer and
 `tracerprobes`. The fake agent serves the probes in phases. A phase
-starts once the tracer reports every probe of it applied, and lasts its
-duration from there, so a slow install does not shorten it. The fake
-agent checks that:
+starts once the agent reports every probe of it INSTALLED or ERROR, and
+lasts its duration from there, so a slow install does not shorten it. The
+fake agent checks that:
 
 - every probe of a phase sends snapshots in it, and no other does;
 - every probe reports EMITTING and no ERROR, and the one that must fail
@@ -1179,6 +1223,15 @@ agent checks that:
 - the tracer reports each configuration as acknowledged, including the
   probe that must fail;
 - no snapshot is malformed.
+
+The results below up to the binary size were measured when the tracer
+ran this same code in the program (the applier compiled from
+`/proc/self/exe`, decoded and uploaded itself), before it moved to the
+agent. The steps are unchanged; in the agent they no longer compete with
+the program's goroutines for its scheduler. With the agent, the same
+phases (16 workers, static and cgo builds) send the same snapshots, and
+an update is reported installed 190-320ms after the fake agent publishes
+it on the arm64 VM, and 260-550ms on the amd64 EC2 machine.
 
 **Results** (arm64 VM with 8 CPUs, 16 workers; phases: 2s with none; 4s
 with two entry probes and one on a missing function; 4s with an entry
@@ -1236,36 +1289,48 @@ binary and generating the IR, which system-probe does too. The runtime
 does not need the verifier, but the program it runs is the one the
 verifier would accept, unchanged.
 
-**Binary size** (`cmd/sizeprobe`, static arm64): importing `tracerprobes`
-takes a program with the tracer from 19.6MB to 23.7MB (+4.1MB; without
-DWARF, 14.8MB to 17.9MB, +3.2MB). That is the 3.95MB of
-[the compiler and decoder](#binary-size) and 0.15MB for the uploader, `rcjson` and
-the applier.
+**Binary size** (`cmd/sizeprobe`, static arm64): with the compiler and
+decoder in the agent, importing `tracerprobes` takes a program with the
+tracer from 20.5MB to 20.8MB (+0.31MB; without DWARF, 15.5MB to 15.7MB,
++0.21MB): the Go loader, the handoff and the hook. When the tracer ran the
+probes itself, the same import cost 4.1MB, most of it
+[the compiler and decoder](#binary-size).
 
 What is not done:
 
 - The runtime library comes from a file; a tracer would embed it.
+- `agentprobes` runs in `cmd/fakeagent`, not in the core Agent: it would
+  need the Agent's Remote Config service in process and the trace agent's
+  intake (or the Agent's forwarder) for the uploads.
+- The tracer still runs its own `LIVE_DEBUGGING` subscription, which is
+  what the agent follows; a tracer that hands its runtime over could stop
+  doing anything else with it.
 - Every update compiles every probe again and replaces the whole
-  program, and the runtime leaks the previous program's maps. An update
-  runs on the Remote Config callback, which holds up the tracer's other
-  Remote Config products meanwhile (120-570ms here; see above).
+  program, and the runtime leaks the previous program's maps. Updates for
+  every process are applied on the subscription stream's goroutine, one
+  at a time.
 - A run in flight while a program is replaced could read the new maps
   with the old program. Detaching unpatches every site first, so only a
   run already past the patch can see it; the PoC has not seen it happen.
 - One probe that cannot be attached (as opposed to one whose function
   is missing, which is reported and skipped) fails the whole update: the
   set is compiled and installed as one program.
+- A configuration that does not parse is only logged: the tracer
+  acknowledges it, and no status reports it.
 - EMITTING is reported once per probe for the life of the process.
+- When the tracer stops, it disconnects, and the agent takes that for an
+  exit: the probes stay until the runtime's lease expires.
 - No probe budgets beyond the snapshot rate, and capture expressions and
-  conditions only as far as dyninst supports them. Method probes capture
-  at entry only, since there are no return probes, so method capture
-  expressions evaluated at exit get nothing.
+  conditions only as far as dyninst supports them.
 - The symbol upload sends no agent version and uses the default HTTP
   client, so it cannot reach an agent over a Unix socket.
-- Tested on arm64 only: against the fake agent, and against a real agent
-  and the system-tests backend mock in [system-tests](#system-tests).
 
 ### system-tests
+
+These runs predate the move to the agent, when the tracer ran the probes
+itself. They have not been repeated since: the system-tests agent is a
+stock Agent image, which does not host `agentprobes`, so the weblog's
+runtime has no one to hand itself to.
 
 The system-tests repository has end-to-end debugger scenarios. In them, a
 real agent proxies Remote Config from a mocked backend to a weblog
@@ -1284,7 +1349,7 @@ tracer and `tracerprobes`. A system-tests branch,
 The tests run unchanged:
 
 ```bash
-CGO_ENABLED=0 go build -tags bpf,dyninst_native -o bin/weblog ./cmd/weblog
+CGO_ENABLED=0 go build -o bin/weblog ./cmd/weblog
 ```
 
 ```bash
@@ -1387,4 +1452,5 @@ go run ./cmd/linestat -show '^main\.line' bin/testprog
 ```
 
 The `DYNPOC_NO_STW=1` command is the negative control and is expected to
-crash.
+crash on amd64; on arm64 it passes (see "Negative control" under
+[Results](#results)).

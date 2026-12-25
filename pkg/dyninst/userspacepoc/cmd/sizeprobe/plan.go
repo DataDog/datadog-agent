@@ -11,7 +11,7 @@ import (
 // link it.
 func init() {
 	parts = append(parts, func() {
-		b, _ := binfo.Open(0)
+		b, _ := binfo.Open("", 0)
 		f, _ := b.LookupFuncCode("x")
 		p, _ := plan.ARM64At(f.Addr, f.Code, 0)
 		fx, _ := plan.PrologueARM64(f.Addr, f.Code, p.HandlerPC(false), 0)

@@ -98,9 +98,8 @@ func inaccessibleRequest() *request {
 	return (*request)(unsafe.Pointer(&b[0]))
 }
 
-// stopTracer stops dd-trace-go, if the program started it, and afterTracer
-// reports on its in-process probes, if it ran them.
-var stopTracer, afterTracer = func() {}, func() {}
+// stopTracer stops dd-trace-go, if the program started it.
+var stopTracer = func() {}
 
 func main() {
 	workers := flag.Int("workers", 2*runtime.GOMAXPROCS(0), "worker goroutines")
@@ -119,6 +118,8 @@ func main() {
 		"running program with the Go loader after -load-after, as a tracer "+
 		"would")
 	loadAfter := flag.Duration("load-after", 2*time.Second, "see -load")
+	agentSocket := flag.String("agent-socket", "", "with -load: the agent's "+
+		"socket to hand the runtime to")
 	badPointers := flag.Bool("bad-pointers", false, "point Next of one in 64 "+
 		"requests passed to handle at an inaccessible page, so that probes "+
 		"capturing it read a bad address")
@@ -132,7 +133,7 @@ func main() {
 	if *loadPath != "" {
 		go func() {
 			time.Sleep(*loadAfter)
-			if err := loadRuntime(*loadPath); err != nil {
+			if err := loadRuntime(*loadPath, *agentSocket); err != nil {
 				panic(err)
 			}
 			fmt.Println("dynpoc started with the Go loader")
@@ -271,7 +272,6 @@ func main() {
 	// The tracer stops while the workers still run, so its probes come out
 	// under load.
 	stopTracer()
-	afterTracer()
 	close(stop)
 	wg.Wait()
 	fmt.Printf("calls %d\n", total.Load())

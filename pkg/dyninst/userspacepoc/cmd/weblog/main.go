@@ -6,9 +6,9 @@
 // Command weblog is a cut-down copy of system-tests' Go net-http weblog that
 // keeps only what the debugger scenarios use: the health check and the
 // /debugger endpoints. debugger.go is system-tests' file, unchanged, so that
-// the lines the tests probe stay where the tests expect them. With the bpf
-// tag the tracer applies Live Debugger probes itself (tracerprobes.go), so the
-// scenarios run without system-probe.
+// the lines the tests probe stay where the tests expect them. On Linux the
+// tracer hands the probe runtime to the agent (tracerprobes.go), which runs
+// the probes without system-probe.
 package main
 
 import (

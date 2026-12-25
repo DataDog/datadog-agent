@@ -1,9 +1,9 @@
 // libdynpoc.so: the in-process half of the userspace probe PoC.
 //
 // Loaded into a running Go program (cgo or static) by goload, which a tracer
-// calls; nothing else runs it. dynpoc_start maps a shared-memory file
-// (/dev/shm/dynpoc.<pid>) and starts a control thread that executes commands
-// from the agent: allocate trampoline memory near program text, write
+// calls; nothing else runs it. dynpoc_start creates the shared memory (a
+// sealed memfd, which the tracer passes to the agent) and starts a control
+// thread that executes commands from the agent: allocate trampoline memory near program text, write
 // trampolines, and patch program text while every other thread is stopped.
 // The probe handler (dynpoc_handler_*) runs on the g0 stack of the thread
 // that hit the probe, reached through the per-arch trampolines in tramp_*.S,
@@ -380,6 +380,9 @@ extern void dynpoc_common_arm64(void);
 // ---------------------------------------------------------------------------
 // Trampoline memory.
 
+#ifndef MFD_NOEXEC_SEAL
+#define MFD_NOEXEC_SEAL 0x8u
+#endif
 #ifndef MFD_EXEC
 #define MFD_EXEC 0x10u
 #endif
@@ -1743,35 +1746,54 @@ static void control_main(void *arg) {
   }
 }
 
-static char shm_path[64];
-
-// dynpoc_shm_path returns the path of the shared-memory file, or NULL before
-// dynpoc_start succeeds. A tracer reports it to the agent.
-__attribute__((visibility("default"))) const char *dynpoc_shm_path(void) {
-  return shm ? shm_path : NULL;
-}
-
 static int start_locked(void);
 
 // dynpoc_start starts the runtime: it creates the shared memory and the
-// control thread. It returns 0, or a negative errno. Calling it again after
-// it succeeded does nothing; calling it again after a failure retries.
+// control thread. It returns the shared memory's file descriptor, for the
+// tracer to pass to the agent, or a negative errno. Calling it again after it
+// succeeded returns the same descriptor; calling it again after a failure
+// retries.
 __attribute__((visibility("default"))) int dynpoc_start(void) {
-  static int lock, started;
+  static int lock, fd = -1;
   while (__atomic_exchange_n(&lock, 1, __ATOMIC_ACQUIRE)) {
     dp_sleep_ns(100 * 1000);
   }
-  int r = 0;
-  if (!started) {
+  int r = fd;
+  if (r < 0) {
     r = start_locked();
-    started = r == 0;
+    if (r >= 0) {
+      fd = r;
+    }
   }
   __atomic_store_n(&lock, 0, __ATOMIC_RELEASE);
   return r;
 }
 
-static void unlink_shm(void) {
-  dp_syscall(SYS_unlinkat, AT_FDCWD, shm_path, 0);
+// shm_create returns a memfd of size bytes whose size is sealed: the agent
+// maps it too, and could otherwise shrink it under the runtime, which would
+// then fault on every access past the new end.
+static int shm_create(size_t size) {
+  // vm.memfd_noexec may require MFD_NOEXEC_SEAL; kernels older than 6.3
+  // reject the flag.
+  int fd = (int)dp_syscall(SYS_memfd_create, "dynpoc-shm",
+                           MFD_CLOEXEC | MFD_ALLOW_SEALING | MFD_NOEXEC_SEAL);
+  if (fd == -EINVAL) {
+    fd = (int)dp_syscall(SYS_memfd_create, "dynpoc-shm",
+                         MFD_CLOEXEC | MFD_ALLOW_SEALING);
+  }
+  if (fd < 0) {
+    return fd;
+  }
+  long r = dp_syscall(SYS_ftruncate, fd, size);
+  if (r == 0) {
+    r = dp_syscall(SYS_fcntl, fd, F_ADD_SEALS,
+                   F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL);
+  }
+  if (r != 0) {
+    dp_close(fd);
+    return (int)r;
+  }
+  return fd;
 }
 
 static int start_locked(void) {
@@ -1796,38 +1818,23 @@ static int start_locked(void) {
   if (cr != 0) {
     return cr;
   }
-  dp_snprintf(shm_path, sizeof(shm_path), "/dev/shm/dynpoc.%d", (int)self_pid);
-  // A file left by an earlier process with this pid is replaced. One that
-  // cannot be removed (another user's, in the sticky /dev/shm) makes the
-  // exclusive create fail, as does a symlink planted at the path: neither is
-  // opened.
-  unlink_shm();
-  int fd = (int)dp_open(shm_path,
-                        O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
-                        0600);
+  size_t sz = sizeof(struct dynpoc_shm);
+  int fd = shm_create(sz);
   if (fd < 0) {
-    dp_log("dynpoc: open %s: errno %d\n", shm_path, -fd);
+    dp_log("dynpoc: shared memory: errno %d\n", -fd);
     return fd;
   }
-  size_t sz = sizeof(struct dynpoc_shm);
-  long r = dp_syscall(SYS_ftruncate, fd, sz);
-  if (r != 0) {
-    dp_log("dynpoc: ftruncate: errno %d\n", (int)-r);
-    dp_close(fd);
-    unlink_shm();
-    return (int)r;
-  }
   void *p = dp_mmap(NULL, sz, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-  dp_close(fd);
   if (dp_mmap_failed(p)) {
     dp_log("dynpoc: mmap: errno %d\n", (int)-(long)p);
-    unlink_shm();
+    dp_close(fd);
     return (int)(long)p;
   }
   // Published before the control thread starts, which reads it.
   shm = p;
   shm->pid = (uint64_t)self_pid;
   shm->shm_size = sz;
+  shm->exe_bias = dp_exe_bias;
   dn_init(shm, self_pid);
 #if defined(__x86_64__)
   shm->arch = DYNPOC_ARCH_AMD64;
@@ -1844,8 +1851,8 @@ static int start_locked(void) {
     dp_log("dynpoc: clone: errno %d\n", (int)-tid);
     dp_munmap(p, sz);
     shm = NULL;
-    unlink_shm();
+    dp_close(fd);
     return (int)tid;
   }
-  return 0;
+  return fd;
 }

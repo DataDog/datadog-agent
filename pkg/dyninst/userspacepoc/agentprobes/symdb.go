@@ -5,32 +5,31 @@
 
 //go:build linux && bpf
 
-package tracerprobes
+package agentprobes
 
 import (
 	"context"
 	"fmt"
 	"log"
+	"net/url"
 	"runtime/debug"
 	"time"
 
-	"github.com/DataDog/dd-trace-go/v2/ddtrace/tracer/liveprobes"
 	"github.com/google/uuid"
 
 	"github.com/DataDog/datadog-agent/pkg/dyninst/object"
 	"github.com/DataDog/datadog-agent/pkg/dyninst/symdb"
 	symdbuploader "github.com/DataDog/datadog-agent/pkg/dyninst/symdb/uploader"
+	"github.com/DataDog/datadog-agent/pkg/dyninst/userspacepoc/handoff"
 )
 
 const symdbPath = "/symdb/v1/input"
 
-var _ liveprobes.SymbolUploader = (*applier)(nil)
-
-// SetSymbolUpload uploads the program's symbols to the Symbol Database, in
+// setSymbolUpload uploads the program's symbols to the Symbol Database, in
 // the background, the first time it is enabled; as system-probe does, the
 // symbols of the main module and of the other modules of its organization.
 // Disabling it cancels an upload in progress.
-func (a *applier) SetSymbolUpload(enabled bool) {
+func (a *process) setSymbolUpload(enabled bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if !enabled {
@@ -40,14 +39,19 @@ func (a *applier) SetSymbolUpload(enabled bool) {
 		}
 		return
 	}
-	if a.symdbUploaded || a.symdbCancel != nil || a.stop == nil {
+	if a.symdbUploaded || a.symdbCancel != nil {
 		return
+	}
+	select {
+	case <-a.stop:
+		return
+	default:
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.symdbCancel = cancel
-	env := a.env
+	h, exe, agent := a.hello, a.conn.ExePath(), *a.cfg.AgentURL
 	go func() {
-		err := uploadSymbols(ctx, env)
+		err := uploadSymbols(ctx, h, exe, agent)
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		if err == nil {
@@ -60,35 +64,35 @@ func (a *applier) SetSymbolUpload(enabled bool) {
 	}()
 }
 
-func uploadSymbols(ctx context.Context, env liveprobes.Env) (retErr error) {
-	// A bug in the symbol extraction must not take the process down.
+func uploadSymbols(ctx context.Context, h handoff.Hello, exe string,
+	u url.URL) (retErr error) {
+	// A bug in the symbol extraction must not take the agent down.
 	defer func() {
 		if r := recover(); r != nil {
 			retErr = fmt.Errorf("panic: %v\n%s", r, debug.Stack())
-			log.Printf("tracerprobes: symbol upload: %v", retErr)
+			log.Printf("agentprobes: symbol upload: %v", retErr)
 		}
 	}()
 	start := time.Now()
-	u := *env.AgentURL
 	u.Path = symdbPath
-	it := symdb.PackagesIterator("/proc/self/exe", object.NewInMemoryLoader(),
+	it := symdb.PackagesIterator(exe, object.NewInMemoryLoader(),
 		symdb.ExtractOptions{Scope: symdb.ExtractScopeModulesFromSameOrg})
 	enc, err := symdbuploader.NewBatchEncoder(u.String(),
-		env.Service, env.Version, env.RuntimeID, uuid.New(),
+		h.Service, h.AppVersion, h.RuntimeID, uuid.New(),
 		nil /* diskCache */, nil /* headers */)
 	if err != nil {
-		log.Printf("tracerprobes: symbol upload: %v", err)
+		log.Printf("agentprobes: symbol upload: %v", err)
 		return err
 	}
 	defer func() { _ = enc.Close() }()
 	st, err := symdbuploader.RunUploadLoop(ctx, enc, it, "", /* agentVersion */
 		symdbuploader.DefaultFlushThresholdBytes)
 	if err != nil {
-		log.Printf("tracerprobes: symbol upload: %v", err)
+		log.Printf("agentprobes: symbol upload: %v", err)
 		return err
 	}
 	bump(func(s *Stats) { s.SymbolUploads++ })
-	log.Printf("tracerprobes: uploaded symbols: %d packages, %d functions, "+
+	log.Printf("agentprobes: uploaded symbols: %d packages, %d functions, "+
 		"%d chunks in %v", st.Packages, st.Functions, st.Batches,
 		time.Since(start).Round(time.Millisecond))
 	return nil

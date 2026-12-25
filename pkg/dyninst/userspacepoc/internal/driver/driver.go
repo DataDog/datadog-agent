@@ -102,7 +102,6 @@ func (ts Timings) String() string {
 // probes for it, since the executable does not change for the life of the
 // process. It is safe for concurrent use.
 type Target struct {
-	PID int
 	Exe string
 	Bin *binfo.Binary
 	// Times are the durations of OpenTarget's steps.
@@ -114,10 +113,11 @@ type Target struct {
 	symtab *object.GoSymbolTable
 }
 
-// OpenTarget reads the executable of the process pid: its symbols, DWARF,
-// type table and symbol table.
-func OpenTarget(pid int) (_ *Target, retErr error) {
-	t := &Target{PID: pid, Exe: fmt.Sprintf("/proc/%d/exe", pid)}
+// OpenTarget reads the executable of a running process, at exe (a
+// /proc/self/fd link to the descriptor the process passed, say) and loaded
+// with the given bias: its symbols, DWARF, type table and symbol table.
+func OpenTarget(exe string, bias uint64) (_ *Target, retErr error) {
+	t := &Target{Exe: exe}
 	defer func() {
 		if retErr != nil {
 			_ = t.Close()
@@ -125,7 +125,7 @@ func OpenTarget(pid int) (_ *Target, retErr error) {
 	}()
 	t0 := time.Now()
 	var err error
-	if t.Bin, err = binfo.Open(pid); err != nil {
+	if t.Bin, err = binfo.Open(exe, bias); err != nil {
 		return nil, err
 	}
 	t.Times.Mark("binfo", &t0)
@@ -167,7 +167,6 @@ type Compiled struct {
 	// Times are the durations of the compile's steps.
 	Times   Timings
 	Target  *Target
-	PID     int
 	Exe     string
 	Bin     *binfo.Binary
 	IR      *ir.Program
@@ -179,11 +178,11 @@ type Compiled struct {
 	atPCs map[uint64]string
 }
 
-// Compile compiles the probes for the process pid with dyninst's pipeline.
-// It reads the executable each time: a program that compiles more than once
-// should open a Target and compile with it.
-func Compile(pid int, defs []ir.ProbeDefinition) (*Compiled, error) {
-	t, err := OpenTarget(pid)
+// Compile compiles the probes for a running executable (see OpenTarget) with
+// dyninst's pipeline. It reads the executable each time: a program that
+// compiles more than once should open a Target and compile with it.
+func Compile(exe string, bias uint64, defs []ir.ProbeDefinition) (*Compiled, error) {
+	t, err := OpenTarget(exe, bias)
 	if err != nil {
 		return nil, err
 	}
@@ -239,7 +238,7 @@ func (t *Target) Compile(defs []ir.ProbeDefinition) (*Compiled, error) {
 	}
 	return &Compiled{
 		Times: ts, Target: t,
-		PID: t.PID, Exe: t.Exe, Bin: t.Bin, IR: irp, Program: smp, Native: np,
+		Exe: t.Exe, Bin: t.Bin, IR: irp, Program: smp, Native: np,
 		atPCs: atPCs,
 	}, nil
 }
@@ -286,10 +285,11 @@ type Session struct {
 	OnDrop func([]byte)
 }
 
-// Open connects to the runtime of the process pid. A previous session may
-// have died with probes installed: Open takes over by removing them.
-func Open(pid int, timeout time.Duration) (*proto.Client, error) {
-	c, err := proto.Open(pid, timeout)
+// Open connects to the runtime whose shared memory is the file descriptor
+// shm (see proto.Open). A previous session may have died with probes
+// installed: Open takes over by removing them.
+func Open(shm int, timeout time.Duration) (*proto.Client, error) {
+	c, err := proto.Open(shm, timeout)
 	if err != nil {
 		return nil, err
 	}

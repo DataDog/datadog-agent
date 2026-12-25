@@ -4,8 +4,8 @@
 // calling Go program without libc or the dynamic loader, so it works in
 // static (CGO_ENABLED=0) binaries. It is what a tracer would do when Remote
 // Config asks for probes: map the runtime from bytes it embeds and call
-// its entry point; the agent then finds the shared memory the runtime
-// creates.
+// its entry point, which returns the shared memory the runtime creates, for
+// the tracer to pass to the agent.
 //
 // The library is a self-contained ELF shared object: no dependencies,
 // nothing undefined, only relative relocations (runtime/Makefile checks
@@ -33,39 +33,42 @@ func callC(fn, stack uintptr) int64
 const cStackSize = 256 << 10
 
 var (
-	mu      sync.Mutex
-	started bool
+	mu    sync.Mutex
+	shmFD = -1
 )
 
-// Start maps the runtime image and starts it. It returns nil if the
-// runtime is already running.
-func Start(image []byte) error {
+// Start maps the runtime image and starts it, and returns the file
+// descriptor of the runtime's shared memory. If the runtime is already
+// running, it returns the same descriptor. The descriptor stays open for the
+// life of the process.
+func Start(image []byte) (int, error) {
 	mu.Lock()
 	defer mu.Unlock()
-	if started {
-		return nil
+	if shmFD >= 0 {
+		return shmFD, nil
 	}
 	syms, err := load(image)
 	if err != nil {
-		return err
+		return -1, err
 	}
 	start, ok := syms["dynpoc_start"]
 	if !ok {
-		return errors.New("goload: no dynpoc_start in the image")
+		return -1, errors.New("goload: no dynpoc_start in the image")
 	}
 	stk, err := syscall.Mmap(-1, 0, cStackSize,
 		syscall.PROT_READ|syscall.PROT_WRITE,
 		syscall.MAP_PRIVATE|syscall.MAP_ANON)
 	if err != nil {
-		return fmt.Errorf("goload: stack: %w", err)
+		return -1, fmt.Errorf("goload: stack: %w", err)
 	}
 	defer syscall.Munmap(stk)
 	top := (uintptr(unsafe.Pointer(&stk[0])) + cStackSize) &^ 15
-	if r := callC(start, top); r != 0 {
-		return fmt.Errorf("goload: dynpoc_start: %w", syscall.Errno(-r))
+	r := callC(start, top)
+	if r < 0 {
+		return -1, fmt.Errorf("goload: dynpoc_start: %w", syscall.Errno(-r))
 	}
-	started = true
-	return nil
+	shmFD = int(r)
+	return shmFD, nil
 }
 
 // load maps the image and returns the addresses of its exported symbols.

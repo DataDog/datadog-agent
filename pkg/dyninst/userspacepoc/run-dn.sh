@@ -23,16 +23,17 @@ out=$(mktemp)
 # LIB=libdynpoc-test.so runs the build with the test hooks (dnagent
 # -inject, DYNPOC_NO_STW, DYNPOC_CLOBBER).
 lib=$PWD/runtime/${LIB:-libdynpoc.so}
-./bin/testprog -duration ${tsecs}s -load "$lib" ${TARGET_FLAGS:-} >"$out" 2>&1 &
+sock=$(mktemp -u /tmp/dynpoc.XXXXXX.sock)
+./bin/testprog -duration ${tsecs}s -load "$lib" -agent-socket "$sock" ${TARGET_FLAGS:-} >"$out" 2>&1 &
 tpid=$!
 sleep 1
 set +e
-./bin/dnagent -pid $tpid -duration ${asecs}s ${AGENT_FLAGS:-}
+./bin/dnagent -listen "$sock" -duration ${asecs}s ${AGENT_FLAGS:-}
 astatus=$?
 wait $tpid
 tstatus=$?
 set -e
 echo "--- target (exit $tstatus)"
 grep -v '^worker ' "$out" | head -40
-rm -f "$out" /dev/shm/dynpoc.$tpid
+rm -f "$out" "$sock"
 [ $astatus -eq 0 ] && [ $tstatus -eq 0 ]

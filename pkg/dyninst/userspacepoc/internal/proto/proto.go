@@ -5,7 +5,6 @@ package proto
 import (
 	"errors"
 	"fmt"
-	"os"
 	"runtime"
 	"sync/atomic"
 	"syscall"
@@ -16,7 +15,7 @@ import (
 // Constants mirrored from dynpoc.h.
 const (
 	Magic     = 0x31434f504e5944
-	Version   = 11
+	Version   = 12
 	ArchAMD64 = 1
 	ArchARM64 = 2
 
@@ -156,6 +155,7 @@ type Shm struct {
 	Ready      uint64
 	CommonAddr uint64
 	ShmSize    uint64
+	ExeBias    uint64
 
 	OffGM       uint64
 	OffMG0      uint64
@@ -238,25 +238,29 @@ type Client struct {
 	last uint64
 }
 
-// Open maps /dev/shm/dynpoc.<pid> and waits for the runtime to be ready.
-func Open(pid int, timeout time.Duration) (*Client, error) {
-	path := fmt.Sprintf("/dev/shm/dynpoc.%d", pid)
+// Open maps the runtime's shared memory, from the file descriptor fd that
+// the tracer passed, and waits for the runtime to be ready. It does not keep
+// fd.
+func Open(fd int, timeout time.Duration) (*Client, error) {
 	deadline := time.Now().Add(timeout)
-	var f *os.File
-	var err error
-	for {
-		f, err = os.OpenFile(path, os.O_RDWR, 0)
-		if err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			return nil, err
-		}
-		time.Sleep(10 * time.Millisecond)
+	var st syscall.Stat_t
+	if err := syscall.Fstat(fd, &st); err != nil {
+		return nil, err
 	}
-	defer f.Close()
 	size := int(unsafe.Sizeof(Shm{}))
-	mem, err := syscall.Mmap(int(f.Fd()), 0, size,
+	if st.Size < int64(size) {
+		return nil, fmt.Errorf("shared memory of %d bytes, want %d", st.Size, size)
+	}
+	// The runtime seals the memfd's size. Unsealed, the target could shrink
+	// it, and the agent's next access past the new end would fault.
+	seals, err := fcntl(fd, fGetSeals, 0)
+	if err != nil {
+		return nil, fmt.Errorf("shared memory seals: %w", err)
+	}
+	if seals&fSealShrink == 0 {
+		return nil, errors.New("shared memory is not sealed against shrinking")
+	}
+	mem, err := syscall.Mmap(fd, 0, size,
 		syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_SHARED)
 	if err != nil {
 		return nil, err
@@ -284,6 +288,20 @@ func Open(pid int, timeout time.Duration) (*Client, error) {
 		return nil, errors.New("layout mismatch: out ring data offset")
 	}
 	return c, nil
+}
+
+const (
+	fGetSeals   = 1034 // F_GET_SEALS.
+	fSealShrink = 2    // F_SEAL_SHRINK.
+)
+
+func fcntl(fd, cmd, arg int) (int, error) {
+	r, _, e := syscall.Syscall(syscall.SYS_FCNTL, uintptr(fd), uintptr(cmd),
+		uintptr(arg))
+	if e != 0 {
+		return 0, e
+	}
+	return int(r), nil
 }
 
 // hostArch is the Arch value of the architecture the agent runs on.

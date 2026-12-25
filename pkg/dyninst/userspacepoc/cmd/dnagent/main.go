@@ -6,7 +6,9 @@
 //go:build linux && bpf
 
 // Command dnagent runs Live Debugger probes on a target that has
-// libdynpoc.so loaded, without eBPF. It uses dyninst's own pipeline (irgen,
+// libdynpoc.so loaded, without eBPF. It listens on a Unix socket for the
+// target to hand its runtime over (package handoff), as the agent does,
+// and probes the first target that does. It uses dyninst's own pipeline (irgen,
 // the stack-machine compiler, the loader's serialization and the decoder);
 // the event program (pkg/dyninst/ebpf/event.c) runs natively inside the
 // target, called from entry trampolines, and its ring buffer is in shared
@@ -26,13 +28,16 @@ import (
 	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/dyninst/output"
+	"github.com/DataDog/datadog-agent/pkg/dyninst/userspacepoc/handoff"
 	"github.com/DataDog/datadog-agent/pkg/dyninst/userspacepoc/internal/driver"
 	"github.com/DataDog/datadog-agent/pkg/dyninst/userspacepoc/internal/plan"
 	"github.com/DataDog/datadog-agent/pkg/dyninst/userspacepoc/internal/proto"
 )
 
 func main() {
-	pid := flag.Int("pid", 0, "target pid")
+	listen := flag.String("listen", "", "Unix socket to take the target's "+
+		"runtime on")
+	pid := flag.Int("pid", 0, "for -ebpf: the target pid")
 	funcs := flag.String("funcs", "main.probed,main.handle", "comma-separated probes: "+
 		"function names for entry probes, function@file:line for line probes")
 	linePatch := flag.String("line-patch", "auto", "how amd64 line probes "+
@@ -73,20 +78,45 @@ func main() {
 	toggle := flag.Duration("toggle-interval", 0, "if not 0, remove and "+
 		"restore every probe's patch with this period, to stress the patching")
 	flag.Parse()
-	if *pid == 0 {
-		log.Fatal("-pid is required")
+	if *ebpfMode == (*pid == 0) || *ebpfMode == (*listen != "") {
+		log.Fatal("-ebpf takes -pid; otherwise -listen is required")
 	}
 	injectMode, ok := proto.InjectByName[*inject]
 	if !ok {
 		log.Fatalf("unknown -inject %q", *inject)
 	}
-	t0 := time.Now()
-	exe := fmt.Sprintf("/proc/%d/exe", *pid)
-	if *inspect {
-		c, err := proto.Open(*pid, 5*time.Second)
+	var c *proto.Client
+	var conn *handoff.Conn
+	var exe string
+	var bias uint64
+	if *ebpfMode {
+		exe = fmt.Sprintf("/proc/%d/exe", *pid)
+	} else {
+		l, err := handoff.Listen(*listen)
 		if err != nil {
 			log.Fatal(err)
 		}
+		conn, err = l.Accept()
+		if err != nil {
+			log.Fatal(err)
+		}
+		_ = l.Close()
+		// Also keeps the executable's descriptor from being collected.
+		defer conn.Close()
+		log.Printf("pid %d handed over its runtime", conn.PID)
+		*pid, exe = conn.PID, conn.ExePath()
+		open := driver.Open
+		if *inspect {
+			// The target's sites are reported as they are, not reset.
+			open = proto.Open
+		}
+		if c, err = open(int(conn.Shm.Fd()), 5*time.Second); err != nil {
+			log.Fatal(err)
+		}
+		bias = c.S.ExeBias
+	}
+	t0 := time.Now()
+	if *inspect {
 		if !inspectTarget(c, *pid, exe) {
 			os.Exit(1)
 		}
@@ -97,7 +127,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	cp, err := driver.Compile(*pid, defs)
+	cp, err := driver.Compile(exe, bias, defs)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -129,10 +159,6 @@ func main() {
 		return
 	}
 
-	c, err := driver.Open(*pid, 5*time.Second)
-	if err != nil {
-		log.Fatal(err)
-	}
 	s := c.S
 	lp, err := plan.ParseAMD64Patch(*linePatch)
 	if err != nil {

@@ -9,7 +9,7 @@ import "github.com/DataDog/datadog-agent/pkg/dyninst/userspacepoc/internal/drive
 func init() {
 	parts = append(parts, func() {
 		defs, _ := driver.ProbeDefs(nil, 0)
-		cp, _ := driver.Compile(0, defs)
+		cp, _ := driver.Compile("", 0, defs)
 		c, _ := driver.Open(0, 0)
 		ses, _ := driver.Attach(c, cp, driver.Options{})
 		_, _ = ses.Poll(1, func([]byte) {})

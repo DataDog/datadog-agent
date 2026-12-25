@@ -40,14 +40,15 @@ median() {
 # and AGENT_FLAGS adds dnagent flags.
 agentflags="-funcs ${FUNCS:-main.probed} -duration 11s -show 0 -decode 1000 ${AGENT_FLAGS:-}"
 fail=0
+sock=$(mktemp -u /tmp/dynpoc.XXXXXX.sock)
 for mode in $modes; do
   load=() agent=()
   case $mode in
   base) ;;
   rt) load=(-load "$lib") ;;
-  rt-1k) load=(-load "$lib") agent=(./bin/dnagent -rate 1000) ;;
+  rt-1k) load=(-load "$lib" -agent-socket "$sock") agent=(./bin/dnagent -listen "$sock" -rate 1000) ;;
   ebpf-1k) agent=(sudo ./bin/dnagent -ebpf -bpf-dir $bpfdir -rate 1000) ;;
-  rt-all) load=(-load "$lib") agent=(./bin/dnagent -rate 1e9) ;;
+  rt-all) load=(-load "$lib" -agent-socket "$sock") agent=(./bin/dnagent -listen "$sock" -rate 1e9) ;;
   ebpf-all) agent=(sudo ./bin/dnagent -ebpf -bpf-dir $bpfdir -rate 1e9) ;;
   *) echo "unknown mode $mode"; exit 2 ;;
   esac
@@ -57,13 +58,15 @@ for mode in $modes; do
   ./bin/benchprog "${load[@]}" -g "$g" -work "$work" -duration 15s >"$out" 2>&1 &
   tpid=$!
   sleep 1
-  if [ ${#agent[@]} -gt 0 ] && ! "${agent[@]}" -pid $tpid $agentflags >"$aout" 2>&1; then
+  # The eBPF agent attaches uprobes to the target by pid.
+  [[ $mode == ebpf-* ]] && agent+=(-pid $tpid)
+  if [ ${#agent[@]} -gt 0 ] && ! "${agent[@]}" $agentflags >"$aout" 2>&1; then
     echo "$mode: agent failed"
     tail -15 "$aout"
     fail=1
   fi
   wait $tpid || { echo "$mode: target failed"; tail -15 "$out"; fail=1; }
-  rm -f /dev/shm/dynpoc.$tpid
+  rm -f "$sock"
   echo "$mode: $(median "$out")"
   grep -E "^hits|^ebpf:|^aborted" "$aout" || true
 done

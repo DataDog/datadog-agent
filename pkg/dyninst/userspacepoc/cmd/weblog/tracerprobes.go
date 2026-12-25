@@ -3,9 +3,10 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-//go:build linux && bpf
+//go:build linux
 
 package main
 
-// The import registers the in-process probe applier with the tracer.
+// The import registers the hook that hands the probe runtime to the agent
+// when the tracer starts.
 import _ "github.com/DataDog/datadog-agent/pkg/dyninst/userspacepoc/tracerprobes"

@@ -10,6 +10,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/dyninst/userspacepoc/goload"
+	"github.com/DataDog/datadog-agent/pkg/dyninst/userspacepoc/handoff"
 )
 
 // probed is the probe target, with the signature of testprog's.
@@ -52,15 +54,25 @@ func main() {
 	spin := flag.Int("work", 0, "loop iterations between calls")
 	load := flag.String("load", "", "libdynpoc.so to start with the Go "+
 		"loader before the calls begin")
+	agentSocket := flag.String("agent-socket", "", "with -load: the agent's "+
+		"socket to hand the runtime to")
 	flag.Parse()
 	if *load != "" {
 		image, err := os.ReadFile(*load)
+		shm := -1
 		if err == nil {
-			err = goload.Start(image)
+			shm, err = goload.Start(image)
 		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
+		}
+		if *agentSocket != "" {
+			h := handoff.Hello{RuntimeID: fmt.Sprintf("benchprog-%d", os.Getpid())}
+			go func() {
+				_ = handoff.Offer(context.Background(), *agentSocket, h, shm,
+					nil /* connected */, nil /* logf */)
+			}()
 		}
 	}
 	fmt.Printf("pid %d goroutines %d\n", os.Getpid(), *goroutines)

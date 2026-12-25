@@ -6,9 +6,11 @@
 //go:build linux && bpf
 
 // Command fakeagent stands in for the Datadog agent in front of a program
-// whose tracer runs Live Debugger probes in process: it serves the probes
-// through Remote Config, phase by phase, and checks the snapshots and probe
-// statuses the tracer uploads.
+// whose tracer hands its probe runtime to the agent (tracerprobes): it serves
+// the probes through Remote Config, phase by phase, runs them as the agent
+// would (agentprobes, on the probes socket, following the tracer's Remote
+// Config subscription), and checks the snapshots and probe statuses that
+// reach its intake.
 package main
 
 import (
@@ -46,7 +48,9 @@ var (
 	done = flag.String("done", "", "file to create after the last phase, "+
 		"for the target to stop")
 	applyTimeout = flag.Duration("apply-timeout", 30*time.Second, "how long "+
-		"the tracer may take to apply a phase's probes")
+		"the agent may take to install a phase's probes")
+	probesSocket = flag.String("probes-socket", "", "Unix socket the "+
+		"tracer hands its runtime to")
 )
 
 type phase struct {
@@ -66,23 +70,33 @@ type state struct {
 	// applied is the last apply state the tracer reported for each config
 	// ID through Remote Config.
 	applied map[string]string
-	// current has the apply states of the configs the tracer reported in its
-	// latest Remote Config request.
-	current map[string]uint64
 	outFile *os.File
 }
 
-// waitApplied waits until the tracer reports that it has applied exactly the
-// configs of ids: they are all it reports, and none is still unknown or
-// unacknowledged. It returns how long that took, or false on timeout.
-func (st *state) waitApplied(ids []string, timeout time.Duration) (time.Duration, bool) {
+// settled reports whether a probe status is final for an install: the probe
+// is installed, or failed to be.
+func settled(s string) bool {
+	return s == "INSTALLED" || s == "EMITTING" || strings.HasPrefix(s, "ERROR")
+}
+
+// waitInstalled waits until the agent reports each probe of the phase as
+// installed or failed: with a status after mark (the statuses each probe had
+// reported when the phase began), or, for a probe the previous phase had
+// too, with its last status, since an unchanged probe need not report
+// again. It returns how long that took, or false on timeout.
+func (st *state) waitInstalled(ids []string, carried map[string]bool,
+	mark map[string]int, timeout time.Duration) (time.Duration, bool) {
 	start := time.Now()
 	for time.Since(start) < timeout {
 		st.mu.Lock()
-		ok := len(st.current) == len(ids)
+		ok := true
 		for _, id := range ids {
-			if s, found := st.current[id]; !found || s < 2 /* acknowledged */ {
-				ok = false
+			ss := st.statuses[id]
+			switch {
+			case carried[id]:
+				ok = ok && len(ss) > 0 && settled(ss[len(ss)-1])
+			default:
+				ok = ok && slices.ContainsFunc(ss[mark[id]:], settled)
 			}
 		}
 		st.mu.Unlock()
@@ -105,12 +119,10 @@ func (st *state) recordApplied(body []byte) {
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	st.current = map[string]uint64{}
 	for _, cs := range req.Client.State.ConfigStates {
 		if cs.Product != "LIVE_DEBUGGING" {
 			continue
 		}
-		st.current[cs.Id] = cs.ApplyState
 		v := applyStates[cs.ApplyState]
 		if cs.ApplyError != "" {
 			v += " (" + cs.ApplyError + ")"
@@ -263,8 +275,7 @@ func main() {
 		ps = append(ps, phase{d, specs})
 	}
 	st := &state{snapshots: map[int]map[string]int{},
-		statuses: map[string][]string{}, applied: map[string]string{},
-		current: map[string]uint64{}}
+		statuses: map[string][]string{}, applied: map[string]string{}}
 	if *out != "" {
 		f, err := os.Create(*out)
 		if err != nil {
@@ -306,24 +317,33 @@ func main() {
 	go func() { _ = http.Serve(ln, mux) }()
 	fmt.Printf("fake agent on %s\n", ln.Addr())
 
-	// A phase lasts p.d from when the tracer has applied it, so that how
+	if *probesSocket != "" {
+		if err := serveProbes(rc, *probesSocket, ln.Addr().String()); err != nil {
+			log.Fatal(err)
+		}
+	}
+
+	// A phase lasts p.d from when the agent has installed it, so that how
 	// long installing takes does not change what the phase checks.
 	fail := false
 	for i, p := range ps {
+		ids := make([]string, len(p.specs))
+		carried, mark := map[string]bool{}, map[string]int{}
 		st.mu.Lock()
 		st.phase = i
-		st.mu.Unlock()
-		rc.UpdateRemoteConfig(rcEntries(p.specs))
-		ids := make([]string, len(p.specs))
 		for j, s := range p.specs {
 			ids[j] = probeID(s)
+			carried[ids[j]] = i > 0 && slices.Contains(ps[i-1].specs, s)
+			mark[ids[j]] = len(st.statuses[ids[j]])
 		}
-		took, ok := st.waitApplied(ids, *applyTimeout)
+		st.mu.Unlock()
+		rc.UpdateRemoteConfig(rcEntries(p.specs))
+		took, ok := st.waitInstalled(ids, carried, mark, *applyTimeout)
 		if !ok {
-			fmt.Printf("  FAIL: phase %d not applied after %v\n", i, took.Round(time.Millisecond))
+			fmt.Printf("  FAIL: phase %d not installed after %v\n", i, took.Round(time.Millisecond))
 			fail = true
 		}
-		fmt.Printf("phase %d: %d probes %v, applied in %v, for %v\n", i, len(p.specs),
+		fmt.Printf("phase %d: %d probes %v, installed in %v, for %v\n", i, len(p.specs),
 			p.specs, took.Round(time.Millisecond), p.d)
 		time.Sleep(p.d)
 	}
@@ -356,8 +376,8 @@ func main() {
 			}
 		}
 		// A removed probe's last snapshots can arrive in the next phase's
-		// first second: the tracer applies an update on its next poll and
-		// uploads in batches.
+		// first second: the tracer gets an update on its next poll, which
+		// the agent then sees, and the agent uploads in batches.
 		for id, n := range got {
 			if !want[id] && (i == 0 || !slices.Contains(ps[i-1].specs, specOf(ps, id))) {
 				fmt.Printf("  FAIL: %d snapshots from %s, not in this phase\n", n, id)
@@ -403,8 +423,8 @@ func main() {
 	slices.Sort(appliedIDs)
 	for _, id := range appliedIDs {
 		fmt.Printf("remote config apply state %s: %s\n", id, st.applied[id])
-		// A probe that fails to install is still acknowledged: its failure
-		// is reported through its diagnostics.
+		// The tracer acknowledges every configuration: the agent reports a
+		// probe's failure through its diagnostics.
 		if !strings.HasPrefix(st.applied[id], "acknowledged") {
 			fmt.Printf("  FAIL: unexpected apply state for %s\n", id)
 			fail = true

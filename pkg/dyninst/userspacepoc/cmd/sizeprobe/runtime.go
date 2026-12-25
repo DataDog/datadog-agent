@@ -3,18 +3,16 @@
 package main
 
 import (
-	"os"
-	"time"
+	"context"
 
 	"github.com/DataDog/datadog-agent/pkg/dyninst/userspacepoc/goload"
-	"github.com/DataDog/datadog-agent/pkg/dyninst/userspacepoc/internal/proto"
+	"github.com/DataDog/datadog-agent/pkg/dyninst/userspacepoc/handoff"
 )
 
+// What a tracer links: the loader and the handoff to the agent.
 func init() {
 	parts = append(parts, func() {
-		_ = goload.Start(nil)
-		c, _ := proto.Open(os.Getpid(), time.Second)
-		_, _ = c.Do(proto.OpPatch, 0, 0, 0, 0, nil)
-		proto.PollRing(&c.S.OutRing, c.S.OutRingData[:], 1, func([]byte) {})
+		fd, _ := goload.Start(nil)
+		_ = handoff.Offer(context.Background(), "", handoff.Hello{}, fd, nil, nil)
 	})
 }

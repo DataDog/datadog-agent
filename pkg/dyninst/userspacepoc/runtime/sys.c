@@ -264,18 +264,46 @@ static void *vdso_sym(uintptr_t base, const char *name) {
 static char env_buf[32768];
 static long env_len;
 
+uint64_t dp_exe_bias;
+
+// exe_bias returns the executable's load bias, from its program headers as
+// the kernel mapped them: the address of the headers less the address
+// PT_PHDR gives them. Without a PT_PHDR, the headers are taken to follow
+// the ELF header at the start of the first segment, as linkers place them.
+static uint64_t exe_bias(const Elf64_Phdr *ph, uint64_t n) {
+  if (ph == NULL) {
+    return 0;
+  }
+  for (uint64_t i = 0; i < n; i++) {
+    if (ph[i].p_type == PT_PHDR) {
+      return (uint64_t)(uintptr_t)ph - ph[i].p_vaddr;
+    }
+  }
+  for (uint64_t i = 0; i < n; i++) {
+    if (ph[i].p_type == PT_LOAD && ph[i].p_offset == 0) {
+      return (uint64_t)(uintptr_t)ph - sizeof(Elf64_Ehdr) - ph[i].p_vaddr;
+    }
+  }
+  return 0;
+}
+
 void dp_init(void) {
   static int done;
   if (__atomic_exchange_n(&done, 1, __ATOMIC_ACQ_REL)) {
     return;
   }
   uint64_t auxv[128];
+  uint64_t phdr = 0, phnum = 0;
   long fd = dp_open("/proc/self/auxv", O_RDONLY | O_CLOEXEC, 0);
   if (fd >= 0) {
     long n = dp_read((int)fd, auxv, sizeof(auxv));
     dp_close((int)fd);
     for (long i = 0; i + 1 < n / 8; i += 2) {
-      if (auxv[i] == AT_PAGESZ) {
+      if (auxv[i] == AT_PHDR) {
+        phdr = auxv[i + 1];
+      } else if (auxv[i] == AT_PHNUM) {
+        phnum = auxv[i + 1];
+      } else if (auxv[i] == AT_PAGESZ) {
         dp_page_size = (long)auxv[i + 1];
       } else if (auxv[i] == AT_SYSINFO_EHDR && auxv[i + 1]) {
 #if defined(__x86_64__)
@@ -288,6 +316,7 @@ void dp_init(void) {
       }
     }
   }
+  dp_exe_bias = exe_bias((const Elf64_Phdr *)(uintptr_t)phdr, phnum);
   fd = dp_open("/proc/self/environ", O_RDONLY | O_CLOEXEC, 0);
   if (fd >= 0) {
     long n;

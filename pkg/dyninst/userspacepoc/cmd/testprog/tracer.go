@@ -14,8 +14,8 @@ import (
 )
 
 // With the tracer tag the program links dd-trace-go and starts it when
-// DYNPOC_START_TRACER is set. With the bpf tag too, the tracer runs Live
-// Debugger probes in process (tracerprobes.go).
+// DYNPOC_START_TRACER is set, and the tracer hands the probe runtime to the
+// agent (tracerprobes.go).
 func init() {
 	if os.Getenv("DYNPOC_START_TRACER") != "" {
 		_ = tracer.Start()
