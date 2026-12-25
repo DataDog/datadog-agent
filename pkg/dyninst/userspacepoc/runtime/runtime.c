@@ -1438,6 +1438,40 @@ static int stw_wait_acks(uint64_t gen) {
 
 static uint64_t stw_scan_buf[512];
 
+static int fault_chains_installed(void);
+
+// Copies n bytes on the control thread, which reads addresses that may not
+// be mapped (the end of a stack, text the agent named). It reads them with
+// process_vm_readv from this process, which fails on an unmapped page
+// instead of faulting. A guarded copy (dynpoc_copy_user) faults there, and
+// depends on the runtime's fault handler taking the fault; a handler that a
+// C library installed in front of ours since housekeeping last put ours back
+// runs first instead, on a thread without the state that libc or Go set up
+// for their threads, and crashes. Where process_vm_readv is refused (a
+// seccomp filter), it falls back to a guarded copy, putting our handlers
+// back in front first. Returns 0, or -EFAULT if a byte cannot be read.
+static int ctl_copy(void *dst, const void *src, uint64_t n) {
+  static int no_vm_readv;
+  if (!__atomic_load_n(&no_vm_readv, __ATOMIC_RELAXED)) {
+    struct iovec local = {.iov_base = dst, .iov_len = n};
+    struct iovec remote = {.iov_base = (void *)src, .iov_len = n};
+    long got = dp_syscall(SYS_process_vm_readv, self_pid, &local,
+                          1 /* liovcnt */, &remote, 1 /* riovcnt */,
+                          0 /* flags */);
+    if (got == (long)n) {
+      return 0;
+    }
+    if (got >= 0 || (got != -ENOSYS && got != -EPERM && got != -EACCES)) {
+      return -EFAULT;
+    }
+    __atomic_store_n(&no_vm_readv, 1, __ATOMIC_RELAXED);
+  }
+  if (fault_chains_installed() != 0 || dynpoc_copy_user(dst, src, n) != 0) {
+    return -EFAULT;
+  }
+  return 0;
+}
+
 // The bounds of this library's image, from the linker.
 extern const char __ehdr_start[] HIDDEN;
 extern const char _end[] HIDDEN;
@@ -1465,7 +1499,7 @@ static int in_runtime_code(uint64_t pc) {
 // and AArch64 state).
 static int sigframe_pc_at(uint64_t addr) {
   uint64_t w[2];
-  if (dynpoc_copy_user(w, (const void *)(addr + 8), sizeof(w)) != 0) {
+  if (ctl_copy(w, (const void *)(addr + 8), sizeof(w)) != 0) {
     return 0;
   }
 #if defined(__x86_64__)
@@ -1487,7 +1521,7 @@ static int scan_frames(uint64_t a, uint64_t end, uint64_t lo, uint64_t hi) {
     if (chunk > end - a) {
       chunk = end - a;
     }
-    if (dynpoc_copy_user(stw_scan_buf, (const void *)a, chunk) != 0) {
+    if (ctl_copy(stw_scan_buf, (const void *)a, chunk) != 0) {
       return 0; // The end of the stack's mapping.
     }
     for (uint64_t i = 0; i < chunk / 8; i++) {
@@ -1514,14 +1548,14 @@ static uint64_t stw_stack_top(uint64_t g, uint64_t sp) {
   }
   uint64_t cand[3] = {g, 0, 0};
   uint64_t m = 0;
-  if (dynpoc_copy_user(&m, (const void *)(g + dynpoc_off_g_m), 8) == 0 &&
+  if (ctl_copy(&m, (const void *)(g + dynpoc_off_g_m), 8) == 0 &&
       m) {
-    if (dynpoc_copy_user(&cand[1], (const void *)(m + dynpoc_off_m_g0),
+    if (ctl_copy(&cand[1], (const void *)(m + dynpoc_off_m_g0),
                          8) != 0) {
       cand[1] = 0;
     }
     if (!dynpoc_off_m_gsignal ||
-        dynpoc_copy_user(&cand[2], (const void *)(m + dynpoc_off_m_gsignal),
+        ctl_copy(&cand[2], (const void *)(m + dynpoc_off_m_gsignal),
                          8) != 0) {
       cand[2] = 0;
     }
@@ -1529,9 +1563,9 @@ static uint64_t stw_stack_top(uint64_t g, uint64_t sp) {
   for (int i = 0; i < 3; i++) {
     uint64_t lo, hi;
     if (!cand[i] ||
-        dynpoc_copy_user(&lo, (const void *)(cand[i] + dynpoc_off_g_stack_lo),
+        ctl_copy(&lo, (const void *)(cand[i] + dynpoc_off_g_stack_lo),
                          8) != 0 ||
-        dynpoc_copy_user(&hi, (const void *)(cand[i] + dynpoc_off_g_stack_hi),
+        ctl_copy(&hi, (const void *)(cand[i] + dynpoc_off_g_stack_hi),
                          8) != 0) {
       continue;
     }
@@ -1604,14 +1638,14 @@ static int write_text_once(uint64_t addr, const uint8_t *data, uint32_t len) {
 static int text_equals(uint64_t addr, const uint8_t *want, uint32_t len) {
   uint8_t live[DYNPOC_SITE_MAX_LEN];
   return len <= sizeof(live) &&
-         dynpoc_copy_user(live, (const void *)addr, len) == 0 &&
+         ctl_copy(live, (const void *)addr, len) == 0 &&
          memcmp(live, want, len) == 0;
 }
 
 static int write_text(uint64_t addr, const uint8_t *data, uint32_t len) {
   uint8_t before[DYNPOC_SITE_MAX_LEN];
   if (len > sizeof(before) ||
-      dynpoc_copy_user(before, (const void *)addr, len) != 0) {
+      ctl_copy(before, (const void *)addr, len) != 0) {
     return -EFAULT;
   }
   int r = write_text_once(addr, data, len);
@@ -1991,7 +2025,7 @@ static int tramp_free(uint64_t addr) {
     if (!s->active) {
       continue;
     }
-    if (dynpoc_copy_user(live, (const void *)s->addr, s->len) != 0 ||
+    if (ctl_copy(live, (const void *)s->addr, s->len) != 0 ||
         in_block(patch_branch_target(s->addr, live, s->len), b)) {
       return -EBUSY;
     }
@@ -2033,7 +2067,7 @@ static int patch_site(uint64_t addr, const uint8_t *data, uint32_t len,
   // restores it.
   uint8_t live[DYNPOC_SITE_MAX_LEN];
   if (fault_chains_installed() != 0 ||
-      dynpoc_copy_user(live, (const void *)addr, len) != 0) {
+      ctl_copy(live, (const void *)addr, len) != 0) {
     return -EFAULT;
   }
   if (memcmp(live, data, len) == 0) {
@@ -2308,9 +2342,9 @@ static void wait_for_command(uint64_t done) {
 static void control_main(void *arg) {
   (void)arg;
   control_tid = dp_gettid();
-  // Guarded copies (dynpoc_copy_user) on this thread rely on the fault
-  // handler, and the kernel kills the process for a synchronous fault in a
-  // thread that blocks the signal.
+  // Guarded copies (dynpoc_copy_user), which ctl_copy falls back to, rely
+  // on the fault handler, and the kernel kills the process for a
+  // synchronous fault in a thread that blocks the signal.
   uint64_t faults = (1ull << (SIGSEGV - 1)) | (1ull << (SIGBUS - 1));
   dp_syscall(SYS_rt_sigprocmask, SIG_UNBLOCK, &faults, NULL, 8);
   __atomic_store_n(&shm->ready, 1, __ATOMIC_RELEASE);
