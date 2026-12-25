@@ -167,6 +167,13 @@ func tags(h handoff.Hello) string {
 func (a *process) update(configs map[string][]byte) (errs map[string]error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	// A Remote Config response can arrive after the session closed: nothing
+	// would poll or remove what it installed.
+	select {
+	case <-a.stop:
+		return nil
+	default:
+	}
 	defer func() {
 		if r := recover(); r != nil {
 			err := fmt.Errorf("agentprobes: panic in update: %v\n%s", r,
