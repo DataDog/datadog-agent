@@ -9547,6 +9547,19 @@ func disassembleAmd64Function(
 
 const Arm64InstructionByteLength = 4
 
+// isArm64Return reports whether inst returns to the function's caller: a RET
+// through the link register. Go makes tail calls, such as the call in the
+// wrapper of a promoted method, with a RET through the register holding the
+// callee's address. That RET leaves the function too, but before the callee
+// has run, so the result registers do not hold the function's results yet.
+func isArm64Return(inst arm64asm.Inst) bool {
+	if inst.Op != arm64asm.RET {
+		return false
+	}
+	reg, ok := inst.Args[0].(arm64asm.Reg)
+	return !ok || reg == arm64asm.X30
+}
+
 // disassembleArm64Function implements disassembleFunction for arm64.
 func disassembleArm64Function(
 	addr uint64,
@@ -9579,7 +9592,7 @@ func disassembleArm64Function(
 			offset += Arm64InstructionByteLength
 			continue
 		}
-		if instruction.Op == arm64asm.RET {
+		if isArm64Return(instruction) {
 			retPC := addr + uint64(offset)
 			// NB: it's crude to hard-code that the epilogue is two
 			// instructions long but that's what it has been for as long
