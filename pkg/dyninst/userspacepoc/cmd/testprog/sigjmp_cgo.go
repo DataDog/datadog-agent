@@ -71,6 +71,24 @@ static int hot_c_sigjmp(int n) {
   }
   return caught;
 }
+
+static void *sigjmp_thread_main(void *arg) {
+  *(int *)arg = hot_c_sigjmp(4);
+  return 0;
+}
+
+// Runs hot_c_sigjmp(4) on a thread of its own, which exits after: a thread
+// whose faults went through the handlers in front of sigjmp_handler leaves
+// with siglongjmp, and the state they keep about it must not outlive it.
+static int hot_c_sigjmp_thread(void) {
+  pthread_t t;
+  int caught = -1;
+  if (pthread_create(&t, 0, sigjmp_thread_main, &caught) != 0) {
+    return 4;
+  }
+  pthread_join(t, 0);
+  return caught;
+}
 */
 import "C"
 
@@ -112,6 +130,12 @@ func hotSigjmpRun(i int) string {
 		sigjmpInstall()
 		if n := int(C.hot_c_sigjmp(4 /* n */)); n != 4 {
 			log.Fatalf("hot_c_sigjmp caught %d of 4 faults", n)
+		}
+		// Short-lived threads come and go in their hundreds.
+		if j%20 == 0 {
+			if n := int(C.hot_c_sigjmp_thread()); n != 4 {
+				log.Fatalf("hot_c_sigjmp_thread caught %d of 4 faults", n)
+			}
 		}
 		acc += hotLeaf(uint64(i*1000 + j))
 		if j%10 == 0 {

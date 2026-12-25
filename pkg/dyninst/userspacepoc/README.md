@@ -159,6 +159,19 @@ runtime should become a plugin of `libdd_go_hook` or stay separate is open.
      Gdead", "stack not a power of 2"), as the two handlers recursed through
      the signal stack into Go's memory. It now runs clean, with 1.4M
      signals that came after a `siglongjmp` in a 45s run.
+   - Ours keeps the threads that are forwarding a signal in a table of 256
+     slots. A thread whose handler left with `siglongjmp` keeps its slot
+     until it forwards again, so a thread that exits after that leaves its
+     slot taken. Once the table is full, ours frees the slots of the threads
+     that exited (`tgkill` with signal 0 fails with `ESRCH`). Before this,
+     after 256 such threads, every fault went to the last handler, Go's,
+     which killed the process ("signal arrived during cgo execution" in an
+     amd64 soak, after 422 threads). The `sigjmp` case now also faults on
+     threads that exit right after; with the old table, its target died
+     within seconds. A new thread can get the id of one that exited: a slot
+     says the signal came back only if the frame it recorded lies on the
+     stack the handler now runs on (the thread's signal stack, or without
+     one, a little above).
    - With async preemption off (`GODEBUG=asyncpreemptoff=1`), Go does block
      `SIGURG` in that `os/signal` thread, for good. A thread that blocks
      `SIGURG` (its `SigBlk` in `/proc/self/task/<tid>/status`) gets the stop
@@ -495,7 +508,8 @@ What makes sure the chaos is about probes that run:
   probes run on Ms the runtime made for C threads. A cgo build also has
   `sigjmp`: a C library that catches faults of its own with `siglongjmp`
   from a `SIGSEGV` handler, which it installs in front of whatever is there
-  every 5s, interleaved with Go code that panics and recovers. Its C code
+  every 5s, interleaved with Go code that panics and recovers, and on
+  short-lived threads of its own (one in 20 calls). Its C code
   marks the jump buffer's pointer and the loop's index `volatile`: gcc on
   amd64 dropped the pointer's store as dead, and moved the index's
   increment before the fault, which killed the target, the runtime loaded

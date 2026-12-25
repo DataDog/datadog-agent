@@ -756,6 +756,41 @@ static const struct dp_sigaction *chain_target(struct chain *c,
   return NULL;
 }
 
+// Whether the frame at outer, below which a handler runs at sp, is on the
+// stack that handler runs on: the signal stack this thread uses now, or
+// without one, the thread's stack, a little above sp. A slot left by a thread
+// that exited, whose id a new thread got, fails this unless the new thread
+// runs on the old one's signal stack.
+static int chain_frame_on_stack(uint64_t outer, uint64_t sp) {
+  if (outer <= sp) {
+    return 0;
+  }
+  stack_t ss;
+  if (dp_syscall(SYS_sigaltstack, NULL, &ss) == 0 &&
+      (ss.ss_flags & SS_ONSTACK)) {
+    uint64_t lo = (uint64_t)ss.ss_sp;
+    return outer >= lo && outer < lo + ss.ss_size;
+  }
+  return outer - sp < 256 * 1024;
+}
+
+// Frees the slots of threads that exited: a thread whose handler left with
+// siglongjmp keeps its slot until it forwards again (see chain_forward).
+// Returns the number freed.
+static int chain_reclaim(struct chain *c) {
+  int n = 0;
+  for (int i = 0; i < CHAIN_FWD_SLOTS; i++) {
+    int32_t tid = __atomic_load_n(&c->fwd[i], __ATOMIC_ACQUIRE);
+    if (tid != 0 &&
+        dp_syscall(SYS_tgkill, self_pid, tid, 0) == -ESRCH &&
+        __atomic_compare_exchange_n(&c->fwd[i], &tid, 0, 0, __ATOMIC_ACQ_REL,
+                                    __ATOMIC_RELAXED)) {
+      n++;
+    }
+  }
+  return n;
+}
+
 // Forwards the signal to the handler c's replaced, prev, unless it reached
 // ours from there, on this thread, while that call is in progress: then to
 // the next of chain_target. With no handler left, the signal gets its
@@ -774,8 +809,8 @@ static void chain_forward(struct chain *c, int sig, siginfo_t *si,
       continue;
     }
     // A handler this thread forwarded to chained back to ours: its call is
-    // deeper on the stack.
-    if (sp < c->fwd_sp[i]) {
+    // deeper on the same stack.
+    if (chain_frame_on_stack(c->fwd_sp[i], sp)) {
       uint32_t depth = ++c->fwd_depth[i];
       const struct dp_sigaction *t = chain_target(c, p, depth);
       if (t) {
@@ -795,11 +830,16 @@ static void chain_forward(struct chain *c, int sig, siginfo_t *si,
     slot = i;
     break;
   }
-  for (int i = 0; i < CHAIN_FWD_SLOTS && slot < 0; i++) {
-    int32_t zero = 0;
-    if (__atomic_compare_exchange_n(&c->fwd[i], &zero, tid, 0,
-                                    __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
-      slot = i;
+  for (int pass = 0; pass < 2 && slot < 0; pass++) {
+    if (pass == 1 && !chain_reclaim(c)) {
+      break;
+    }
+    for (int i = 0; i < CHAIN_FWD_SLOTS && slot < 0; i++) {
+      int32_t zero = 0;
+      if (__atomic_compare_exchange_n(&c->fwd[i], &zero, tid, 0,
+                                      __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+        slot = i;
+      }
     }
   }
   if (slot < 0) {
