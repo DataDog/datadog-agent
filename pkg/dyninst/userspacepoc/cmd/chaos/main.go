@@ -90,7 +90,10 @@ func main() {
 	minFired := flag.Float64("min-fired", 0.25, "fail unless this fraction "+
 		"of the attached probes fired (a target starved of CPU runs little "+
 		"of its code)")
-	fireWait := flag.Duration("fire-wait", 5*time.Second, "with "+
+	// A line site can run once per call: the setup of a loop on a for
+	// line, in a function whose calls take seconds under the storm (the
+	// cgo workload's hotCgoRun). 5s was too short for one.
+	fireWait := flag.Duration("fire-wait", 20*time.Second, "with "+
 		"-want-all-fire, how long a round waits for its probes to fire")
 	wantGCRuns := flag.Bool("want-gc-runs", false, "fail unless a probe "+
 		"ran during a GC cycle (libdynpoc-test.so only)")
