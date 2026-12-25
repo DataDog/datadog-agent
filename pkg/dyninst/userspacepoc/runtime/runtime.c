@@ -1209,10 +1209,6 @@ static int write_text(uint64_t addr, const uint8_t *data, uint32_t len) {
   return r ? r : -EIO;
 }
 
-// Writes len bytes of data at addr with every other thread stopped where
-// none of them is inside (lo, hi). If expect is not null, the live bytes
-// must equal it (checked while the threads are stopped), or the patch fails
-// with -ESTALE.
 // Installs (or re-chains) the fault handlers, which guarded copies and
 // patched code depend on.
 static int fault_chains_installed(void) {
@@ -1225,6 +1221,146 @@ static int fault_chains_installed(void) {
   return 0;
 }
 
+// One stop-the-world attempt: stops every other thread and, if check
+// accepts every stopped thread, calls act while they are stopped. Returns 1
+// once act ran (with its result in *act_result), 0 if check refused a
+// thread, -ETIMEDOUT or -EBUSY if a thread did not stop (see stw_wait_acks),
+// or another error.
+static int stw_attempt(int (*check)(const struct stw_slot *, void *),
+                       int (*act)(void *), void *arg, int *act_result) {
+  // The checks read the stopped threads' stacks with guarded copies, which
+  // need the fault handlers.
+  int r = fault_chains_installed();
+  if (r) {
+    return r;
+  }
+  r = chain_install(&stw_chain);
+  if (r) {
+    return r;
+  }
+  uint64_t t0 = now_ns();
+  uint64_t gen = __atomic_add_fetch(&stw_gen, 1, __ATOMIC_ACQ_REL);
+  __atomic_fetch_add(&shm->stat_stw_rounds, 1, __ATOMIC_RELAXED);
+  int err = 0;
+  // Threads created by threads that were still running when the task
+  // directory was read show up in a later read. Stopped threads cannot
+  // create threads, so the set is complete once a read finds none.
+  for (int first = 1;; first = 0) {
+    int added = stw_add_new_threads(first);
+    if (added < 0) {
+      err = added;
+      break;
+    }
+    int w = stw_wait_acks(gen);
+    if (w < 0) {
+      err = w;
+      break;
+    }
+    if (added == 0) {
+      break;
+    }
+  }
+  int ok = err == 0;
+  uint32_t live = 0;
+  if (ok) {
+    for (uint32_t i = 0; i < stw_nslots; i++) {
+      struct stw_slot *s = &stw_slots[i];
+      if (s->gone) {
+        continue;
+      }
+      live++;
+      if (!check(s, arg)) {
+        ok = 0;
+        break;
+      }
+    }
+  } else if (err == -ETIMEDOUT) {
+    __atomic_fetch_add(&shm->stat_retry_timeout, 1, __ATOMIC_RELAXED);
+  }
+  if (ok) {
+    *act_result = act(arg);
+  }
+  __atomic_store_n(&stw_release, gen, __ATOMIC_RELEASE);
+  __atomic_store_n(&stw_release_word, (uint32_t)gen, __ATOMIC_RELEASE);
+  dp_syscall(SYS_futex, &stw_release_word, FUTEX_WAKE_PRIVATE, INT32_MAX,
+             NULL, NULL, 0);
+  uint64_t dt = now_ns() - t0;
+  shm->stat_stw_last_ns = dt;
+  if (dt > shm->stat_stw_max_ns) {
+    shm->stat_stw_max_ns = dt;
+  }
+  if (live > shm->stat_stw_threads_max) {
+    shm->stat_stw_threads_max = live;
+  }
+  return err ? err : ok;
+}
+
+// Runs stw_attempt until it succeeds, a thread fails to stop for a reason
+// other than a timeout or a blocked stop signal, or deadline_ns passes.
+// Returns act's result, or -EBUSY or -EAGAIN if no attempt succeeded.
+static int stw_retry(int (*check)(const struct stw_slot *, void *),
+                     int (*act)(void *), void *arg, uint64_t deadline_ns) {
+  uint64_t start = now_ns();
+  int last = -EAGAIN;
+  for (int attempt = 0; attempt < 1000; attempt++) {
+    int result = 0;
+    int r = stw_attempt(check, act, arg, &result);
+    if (r == 1) {
+      return result;
+    }
+    if (r < 0 && r != -ETIMEDOUT && r != -EBUSY) {
+      return r;
+    }
+    last = r == -EBUSY ? -EBUSY : -EAGAIN;
+    __atomic_fetch_add(&shm->stat_stw_retries, 1, __ATOMIC_RELAXED);
+    if (now_ns() - start > deadline_ns) {
+      break;
+    }
+    // A thread that blocks the signal is most likely in a signal handler:
+    // give it time to return.
+    dp_sleep_ns(r == -EBUSY ? 1000 * 1000 : 200 * 1000);
+  }
+  return last;
+}
+
+struct patch_args {
+  uint64_t addr, lo, hi;
+  const uint8_t *data, *expect;
+  uint32_t len;
+};
+
+// Accepts a stopped thread that may resume in the patched region.
+static int patch_check(const struct stw_slot *s, void *arg) {
+  const struct patch_args *a = arg;
+  if (s->nested) {
+    __atomic_fetch_add(&shm->stat_retry_nested, 1, __ATOMIC_RELAXED);
+    return 0;
+  }
+  if (s->pc > a->lo && s->pc < a->hi) {
+    __atomic_fetch_add(&shm->stat_retry_pc_inside, 1, __ATOMIC_RELAXED);
+    return 0;
+  }
+  if (a->hi - a->lo > 1 && !in_runtime_code(s->pc) &&
+      stw_saved_pc_inside(s->sp, a->lo, a->hi)) {
+    __atomic_fetch_add(&shm->stat_retry_stack, 1, __ATOMIC_RELAXED);
+    return 0;
+  }
+  return 1;
+}
+
+static int patch_act(void *arg) {
+  const struct patch_args *a = arg;
+  if (a->expect && !text_equals(a->addr, a->expect, a->len)) {
+    __atomic_fetch_add(&shm->stat_text_stale, 1, __ATOMIC_RELAXED);
+    return -ESTALE;
+  }
+  return write_text(a->addr, a->data, a->len);
+}
+
+// Writes len bytes of data at addr with every other thread stopped where
+// none of them is inside (lo, hi). If expect is not null, the live bytes
+// must equal it (checked while the threads are stopped), or the patch fails
+// with -ESTALE.
 static int stw_patch(uint64_t addr, const uint8_t *data, uint32_t len,
                      uint64_t lo, uint64_t hi, const uint8_t *expect) {
   int fr = fault_chains_installed();
@@ -1234,101 +1370,8 @@ static int stw_patch(uint64_t addr, const uint8_t *data, uint32_t len,
   if (stw_disabled) {
     return write_text(addr, data, len);
   }
-  uint64_t start = now_ns();
-  int last = -EAGAIN;
-  for (int attempt = 0; attempt < 1000; attempt++) {
-    int r = chain_install(&stw_chain);
-    if (r) {
-      return r;
-    }
-    uint64_t t0 = now_ns();
-    uint64_t gen = __atomic_add_fetch(&stw_gen, 1, __ATOMIC_ACQ_REL);
-    __atomic_fetch_add(&shm->stat_stw_rounds, 1, __ATOMIC_RELAXED);
-    int err = 0;
-    // Threads created by threads that were still running when the task
-    // directory was read show up in a later read. Stopped threads cannot
-    // create threads, so the set is complete once a read finds none.
-    for (int first = 1;; first = 0) {
-      int added = stw_add_new_threads(first);
-      if (added < 0) {
-        err = added;
-        break;
-      }
-      int w = stw_wait_acks(gen);
-      if (w < 0) {
-        err = w;
-        break;
-      }
-      if (added == 0) {
-        break;
-      }
-    }
-    int ok = err == 0;
-    uint32_t live = 0;
-    if (ok) {
-      for (uint32_t i = 0; i < stw_nslots; i++) {
-        struct stw_slot *s = &stw_slots[i];
-        if (s->gone) {
-          continue;
-        }
-        live++;
-        if (s->nested) {
-          ok = 0;
-          __atomic_fetch_add(&shm->stat_retry_nested, 1, __ATOMIC_RELAXED);
-          break;
-        }
-        if (s->pc > lo && s->pc < hi) {
-          ok = 0;
-          __atomic_fetch_add(&shm->stat_retry_pc_inside, 1, __ATOMIC_RELAXED);
-          break;
-        }
-        if (hi - lo > 1 && !in_runtime_code(s->pc) &&
-            stw_saved_pc_inside(s->sp, lo, hi)) {
-          ok = 0;
-          __atomic_fetch_add(&shm->stat_retry_stack, 1, __ATOMIC_RELAXED);
-          break;
-        }
-      }
-    } else if (err == -ETIMEDOUT) {
-      __atomic_fetch_add(&shm->stat_retry_timeout, 1, __ATOMIC_RELAXED);
-    }
-    int wr = 0;
-    if (ok) {
-      if (expect && !text_equals(addr, expect, len)) {
-        __atomic_fetch_add(&shm->stat_text_stale, 1, __ATOMIC_RELAXED);
-        wr = -ESTALE;
-      } else {
-        wr = write_text(addr, data, len);
-      }
-    }
-    __atomic_store_n(&stw_release, gen, __ATOMIC_RELEASE);
-    __atomic_store_n(&stw_release_word, (uint32_t)gen, __ATOMIC_RELEASE);
-    dp_syscall(SYS_futex, &stw_release_word, FUTEX_WAKE_PRIVATE, INT32_MAX,
-               NULL, NULL, 0);
-    uint64_t dt = now_ns() - t0;
-    shm->stat_stw_last_ns = dt;
-    if (dt > shm->stat_stw_max_ns) {
-      shm->stat_stw_max_ns = dt;
-    }
-    if (live > shm->stat_stw_threads_max) {
-      shm->stat_stw_threads_max = live;
-    }
-    if (ok) {
-      return wr;
-    }
-    if (err && err != -ETIMEDOUT && err != -EBUSY) {
-      return err;
-    }
-    last = err == -EBUSY ? -EBUSY : -EAGAIN;
-    __atomic_fetch_add(&shm->stat_stw_retries, 1, __ATOMIC_RELAXED);
-    if (now_ns() - start > STW_PATCH_DEADLINE_NS) {
-      break;
-    }
-    // A thread that blocks the signal is most likely in a signal handler:
-    // give it time to return.
-    dp_sleep_ns(err == -EBUSY ? 1000 * 1000 : 200 * 1000);
-  }
-  return last;
+  struct patch_args a = {addr, lo, hi, data, expect, len};
+  return stw_retry(patch_check, patch_act, &a, STW_PATCH_DEADLINE_NS);
 }
 
 // The runtime's record of the sites it patched. shm->sites is a copy for
