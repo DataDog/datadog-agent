@@ -8,9 +8,11 @@
 package decode
 
 import (
+	"bytes"
 	"encoding/binary"
 	"testing"
 
+	"github.com/go-json-experiment/json/jsontext"
 	"github.com/stretchr/testify/require"
 )
 
@@ -51,4 +53,27 @@ func TestIterateTruncatedSwissMapGroup(t *testing.T) {
 	require.Equal(t, []uint64{100}, keys(group[:8+16+4]))
 	// Cut in the control word.
 	require.Empty(t, keys(group[:4]))
+}
+
+// TestTruncatedSwissMapHeader checks that a map header the capture cut short
+// is reported rather than read past its end.
+func TestTruncatedSwissMapHeader(t *testing.T) {
+	s := &goSwissMapHeaderType{
+		usedOffset:   0,
+		usedSize:     8,
+		dirPtrOffset: 16,
+		dirPtrSize:   8,
+		dirLenOffset: 24,
+		dirLenSize:   8,
+	}
+	header := make([]byte, 16)
+
+	var out bytes.Buffer
+	enc := jsontext.NewEncoder(&out)
+	require.Error(t, s.encodeValueFields(nil /* c */, enc, header))
+
+	var buf bytes.Buffer
+	limits := &formatLimits{maxBytes: maxLogLineBytes}
+	require.NoError(t, s.formatValueFields(nil /* c */, &buf, header, limits))
+	require.Contains(t, buf.String(), "data too short")
 }
