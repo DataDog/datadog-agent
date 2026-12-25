@@ -6,6 +6,7 @@
 #include "sys.h"
 
 #include <elf.h>
+#include <stdbool.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/sched.h>
@@ -329,9 +330,68 @@ void dp_init(void) {
   }
 }
 
+#if defined(__aarch64__)
+// Set by the agent's configuration (runtime.c); 0 before it.
+DP_HIDDEN extern uint64_t dynpoc_off_g_m, dynpoc_off_m_gsignal,
+    dynpoc_off_g_stack_lo;
+
+// gsignal_slot finds the word where Go looks for the g of a thread that a
+// signal interrupts in the vDSO. On arm64 without cgo, Go's signal handler
+// cannot take g from x28 there (the vDSO may use it), and reads it from the
+// bottom of the M's signal stack, which Go fills around its own vDSO calls
+// (sys_linux_arm64.s); a signal landing in a vDSO call that did not fill it
+// kills the process ("bad g in signal handler"). Like Go, it leaves *slot
+// NULL on a thread without a signal stack (it gets no signals) or already
+// on it (signals are blocked there), and on threads with no g, which are the
+// runtime's own and block every signal. It returns false when the vDSO must
+// not be called: a Go thread whose slot cannot be found, because the
+// offsets are unknown.
+static bool gsignal_slot(uint64_t **slot, uint64_t *g) {
+  uint64_t g_ = 0;
+  __asm__ volatile("mov %0, x28" : "=r"(g_));
+  *g = g_;
+  *slot = NULL;
+  if (g_ == 0) {
+    return true;
+  }
+  if (dynpoc_off_m_gsignal == 0 || dynpoc_off_g_m == 0) {
+    return false;
+  }
+  uint64_t m = *(const uint64_t *)(g_ + dynpoc_off_g_m);
+  if (m == 0) {
+    return false;
+  }
+  uint64_t gs = *(const uint64_t *)(m + dynpoc_off_m_gsignal);
+  if (gs == 0 || gs == g_) {
+    return true;
+  }
+  *slot = (uint64_t *)*(const uint64_t *)(gs + dynpoc_off_g_stack_lo);
+  return *slot != NULL;
+}
+#endif
+
 uint64_t dp_now_ns(void) {
   struct timespec ts;
-  if (!vdso_clock_gettime || vdso_clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
+  int r = -1;
+  if (vdso_clock_gettime) {
+#if defined(__aarch64__)
+    uint64_t g, *slot;
+    if (gsignal_slot(&slot, &g)) {
+      if (slot) {
+        __atomic_store_n(slot, g, __ATOMIC_RELAXED);
+        __atomic_signal_fence(__ATOMIC_SEQ_CST);
+      }
+      r = vdso_clock_gettime(CLOCK_MONOTONIC, &ts);
+    }
+    if (slot) {
+      __atomic_signal_fence(__ATOMIC_SEQ_CST);
+      __atomic_store_n(slot, 0, __ATOMIC_RELAXED);
+    }
+#else
+    r = vdso_clock_gettime(CLOCK_MONOTONIC, &ts);
+#endif
+  }
+  if (r != 0) {
     dp_syscall(SYS_clock_gettime, CLOCK_MONOTONIC, &ts);
   }
   return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;

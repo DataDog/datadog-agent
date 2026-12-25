@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 #define DYNPOC_MAGIC 0x31434f504e5944ULL /* "DYNPOC1" little-endian. */
-#define DYNPOC_VERSION 14
+#define DYNPOC_VERSION 15
 
 #define DYNPOC_ARCH_AMD64 1
 #define DYNPOC_ARCH_ARM64 2
@@ -201,6 +201,7 @@ struct dynpoc_shm {
   uint64_t off_m_procid; // Thread id of the M; 0 if unknown.
   uint64_t off_g_stack_lo;
   uint64_t off_m_curg; // 0 if unknown.
+  uint64_t off_m_gsignal;
 
   // Command mailbox. The agent fills cmd, then increments cmd_seq; the
   // runtime executes it and stores ack_seq = cmd_seq.

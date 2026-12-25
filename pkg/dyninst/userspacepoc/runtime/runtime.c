@@ -48,6 +48,8 @@ HIDDEN uint64_t dynpoc_off_g_sched_sp;
 HIDDEN uint64_t dynpoc_off_g_stack_hi;
 HIDDEN uint64_t dynpoc_off_g_stack_lo;
 HIDDEN uint64_t dynpoc_off_m_curg;
+// Read by dp_now_ns (sys.c) on arm64.
+HIDDEN uint64_t dynpoc_off_m_gsignal;
 // Probe hits the trampoline skipped, by reason: no g or m, not on the M's
 // current goroutine or g0, too little g0 stack. Copied to the shm's stats.
 HIDDEN uint64_t dynpoc_skips[3];
@@ -1551,6 +1553,7 @@ static int64_t do_cmd(struct dynpoc_cmd *c, uint64_t *result_addr) {
     dynpoc_off_g_stack_hi = shm->off_g_stack_hi;
     dynpoc_off_g_stack_lo = shm->off_g_stack_lo;
     dynpoc_off_m_curg = shm->off_m_curg;
+    dynpoc_off_m_gsignal = shm->off_m_gsignal;
     off_g_goid = shm->off_g_goid;
     off_m_procid = shm->off_m_procid;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);

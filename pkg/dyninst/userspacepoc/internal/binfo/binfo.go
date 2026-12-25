@@ -14,7 +14,7 @@ import (
 // Offsets are byte offsets inside runtime structures.
 type Offsets struct {
 	GM, MG0, GSchedSP, GStackHi, GGoid, MProcid uint64
-	GStackLo, MCurg                             uint64
+	GStackLo, MCurg, MGsignal                   uint64
 }
 
 // Func describes the probed function.
@@ -181,6 +181,7 @@ func runtimeOffsets(d *dwarf.Data) (Offsets, error) {
 	o.MProcid = must("runtime.m", "procid")
 	o.GStackLo = must("runtime.g", "stack") + must("runtime.stack", "lo")
 	o.MCurg = must("runtime.m", "curg")
+	o.MGsignal = must("runtime.m", "gsignal")
 	return o, errors.Join(errs...)
 }
 

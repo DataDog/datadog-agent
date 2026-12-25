@@ -217,6 +217,19 @@ Signals that arrive while the C code runs on a Go thread are handled by Go
 as signals in non-Go code: `SIGURG` finds no async safe point and does
 nothing, and `SIGPROF` charges the sample to external code.
 
+The vDSO is the exception on arm64. When a signal interrupts a non-cgo Go
+program inside the vDSO, Go's handler does not trust x28, which the vDSO may
+use, and reads `g` from the bottom word of the thread's signal stack
+(`m.gsignal.stack.lo`) instead. Go fills that word around its own vDSO calls
+and clears it after (`sigFetchG` in `signal_unix.go`, `nanotime1` and
+`walltime` in `sys_linux_arm64.s`; the same in Go 1.25 and 1.27). The
+runtime's `clock_gettime` does the same on a Go thread. Without it, a
+`SIGURG` landing in that call killed the target ("fatal: bad g in signal
+handler"); the chaos test found it. The field offsets come from DWARF, like
+the others; without them the runtime makes the system call instead, which
+is safe because Go then reads x28. This relies on a convention internal to
+Go's runtime (see [Shortcuts](#shortcuts-and-cases-not-covered)).
+
 ### Handing the runtime to the agent
 
 The runtime's shared memory is a memfd: it has no name, and only processes
@@ -504,6 +517,16 @@ code cannot use floating point, which the dyninst program does not need
   process itself.
 - **Faults are contained in probe runs only.** See
   [Fault isolation and agent crashes](#fault-isolation-and-agent-crashes).
+- **The arm64 vDSO call follows Go's convention** for finding `g` in a
+  signal that interrupts the vDSO (see
+  [Starting the runtime](#starting-the-runtime)). It is internal to Go's
+  runtime and was checked in Go 1.25 and 1.27; if a Go release changed it,
+  a signal in that call would kill the target again. The alternative that
+  depends on nothing is to make the system call on every Go thread, at a
+  few hundred nanoseconds per timestamp, which would roughly double the
+  cost of a probe hit; checking the binary's Go version against the
+  versions verified, and making the system call outside them, would bound
+  the risk.
 - **DWARF is required.** It supplies the struct offsets and the parameters.
   Stripped binaries would need offsets per Go version and pclntab-based
   lookup.
