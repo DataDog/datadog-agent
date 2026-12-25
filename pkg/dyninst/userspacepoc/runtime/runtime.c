@@ -849,9 +849,19 @@ static int chain_install(struct chain *c) {
       .mask = ~0ull,
   };
   __atomic_thread_fence(__ATOMIC_SEQ_CST);
-  r = dp_rt_sigaction(c->sig, &sa, NULL);
+  struct dp_sigaction old;
+  r = dp_rt_sigaction(c->sig, &sa, &old);
   if (r != 0) {
     return (int)r;
+  }
+  if (old.handler != cur.handler || old.flags != cur.flags) {
+    // Someone (a C library) installed a handler between the read and the
+    // install: the install replaced that one, which rt_sigaction returns
+    // atomically, so it is the one to chain to.
+    struct dp_sigaction *prev = __atomic_load_n(&c->prev, __ATOMIC_RELAXED);
+    struct dp_sigaction *next = prev == &c->buf[0] ? &c->buf[1] : &c->buf[0];
+    *next = old;
+    __atomic_store_n(&c->prev, next, __ATOMIC_RELEASE);
   }
   c->installed = 1;
   return 0;

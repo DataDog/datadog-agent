@@ -139,7 +139,10 @@ runtime should become a plugin of `libdd_go_hook` or stay separate is open.
      deliveries. The runtime's handler runs the stop logic and then forwards
      every delivery to the handler it replaced. The installation is
      re-checked before each round, in case something (`signal.Reset`, a C
-     library) replaced it.
+     library) replaced it. The runtime chains to the handler that its
+     install replaced, as `rt_sigaction` returns it: a C library that
+     installs its handler between the runtime's look and its install would
+     otherwise be dropped from the chain.
    - Handlers that chain to each other could pass a signal around forever.
      A C library's handler that ours replaced, installed again in front of
      ours (so that it saved ours as the one to forward to), and ours put
