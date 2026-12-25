@@ -193,6 +193,14 @@ type encodingContext struct {
 	redaction *redaction.Config
 }
 
+// maxEncodedBytes bounds the JSON a snapshot's captures encode to: past it,
+// referenced values are left out as pruned. The capture records each object
+// once, however many paths reach it, while the encoding writes an object out
+// for every path that reaches it, so a graph of objects that point at one
+// another can have too many paths to encode. The bound keeps the snapshot
+// well under the uploader's 1 MiB batches.
+const maxEncodedBytes = 512 << 10
+
 // forEachOfType invokes fn for each data item whose IR type ID matches
 // typeID, in arbitrary (map iteration) order. Used by filter-type
 // decoders to collect per-element data items.
@@ -1542,6 +1550,12 @@ func encodePointer(
 		}
 	}
 
+	if enc.OutputOffset() > maxEncodedBytes {
+		return writeTokens(enc,
+			tokenNotCapturedReason,
+			tokenNotCapturedReasonPruned,
+		)
+	}
 	if release, ok := c.recordPointer(addr, pointee); ok {
 		defer release()
 		var pointedData []byte
