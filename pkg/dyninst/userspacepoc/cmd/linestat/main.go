@@ -85,6 +85,8 @@ func lineRows(f *elf.File, text *elf.Section) []row {
 func main() {
 	show := flag.String("show", "", "amd64: print the plan for every "+
 		"line-start PC of the functions whose name matches this regexp")
+	entry := flag.Bool("entry", false, "amd64: classify each function's "+
+		"entry injection PC (dyninst's prologue end) instead of line starts")
 	flag.Parse()
 	if flag.NArg() != 1 {
 		log.Fatal("usage: linestat [-show regexp] <arm64 or amd64 Go binary>")
@@ -102,6 +104,10 @@ func main() {
 	case elf.EM_AARCH64:
 		arm64Stats(f, text)
 	case elf.EM_X86_64:
+		if *entry {
+			amd64EntryStats(path, f, text)
+			return
+		}
 		amd64Stats(path, text, lineRows(f, text))
 	default:
 		log.Fatal("not an arm64 or amd64 binary")
@@ -310,4 +316,127 @@ func reason(err error) string {
 func x86asmLen(code []byte) (int, error) {
 	in, err := x86asm.Decode(code, 64)
 	return in.Len, err
+}
+
+// prologueEnds returns the PCs the line tables mark as a prologue's end.
+func prologueEnds(f *elf.File, text *elf.Section) map[uint64]bool {
+	d, err := f.DWARF()
+	if err != nil {
+		log.Fatal(err)
+	}
+	ends := map[uint64]bool{}
+	r := d.Reader()
+	for {
+		e, err := r.Next()
+		if err != nil {
+			log.Fatal(err)
+		}
+		if e == nil {
+			break
+		}
+		if e.Tag != dwarf.TagCompileUnit {
+			r.SkipChildren()
+			continue
+		}
+		lr, err := d.LineReader(e)
+		if err != nil || lr == nil {
+			continue
+		}
+		var le dwarf.LineEntry
+		for {
+			if err := lr.Next(&le); err != nil {
+				break
+			}
+			if le.PrologueEnd && le.Address >= text.Addr &&
+				le.Address < text.Addr+text.Size {
+				ends[le.Address] = true
+			}
+		}
+	}
+	return ends
+}
+
+// amd64EntryStats classifies, for every function with a prologue end, the
+// PC where dyninst injects an entry probe (the prologue end, past a MOV
+// RSP, RBP), by what plan.AMD64At does with it, and compares it with the
+// entry planner that patches the stack-bound check (plan.AMD64).
+func amd64EntryStats(path string, f *elf.File, text *elf.Section) {
+	bin, err := binfo.OpenFile(path)
+	if err != nil {
+		log.Fatal(err)
+	}
+	ends := prologueEnds(f, text)
+	counts := map[string]int{}
+	lens := map[int]int{}
+	ops := map[string]int{}
+	stackCheck := 0
+	n := 0
+	for _, sym := range bin.Funcs() {
+		fn, err := bin.FuncCode(&sym)
+		if err != nil {
+			continue
+		}
+		pc := uint64(0)
+		for a := fn.Addr; a < fn.Addr+uint64(len(fn.Code)); a++ {
+			if ends[a] {
+				pc = a
+				break
+			}
+		}
+		if pc == 0 {
+			continue
+		}
+		if in, err := x86asm.Decode(fn.Code[pc-fn.Addr:], 64); err == nil &&
+			in.Op == x86asm.MOV && in.Args[0] == x86asm.RBP &&
+			in.Args[1] == x86asm.RSP {
+			pc += uint64(in.Len)
+		}
+		n++
+		if _, err := plan.AMD64(fn.Addr, fn.Code, fn.UnsafePoints); err == nil {
+			stackCheck++
+		}
+		class := "neither"
+		if p, err := plan.AMD64At(fn, pc, plan.PatchJmp); err == nil {
+			class = "jmp, several instructions"
+			if p.Len == len(firstInsn(fn, pc)) {
+				class = "jmp, one instruction"
+			}
+		} else if _, err := plan.AMD64At(fn, pc, plan.PatchTrap); err == nil {
+			class = "int3 only"
+		}
+		counts[class]++
+		if in, err := x86asm.Decode(fn.Code[pc-fn.Addr:], 64); err == nil {
+			lens[in.Len]++
+			if class == "int3 only" {
+				ops[in.Op.String()]++
+			}
+		}
+	}
+	pct := func(a int) float64 { return 100 * float64(a) / float64(max(n, 1)) }
+	fmt.Printf("%d functions with a prologue end\n", n)
+	fmt.Printf("  stack-check patch (today)    %7d (%4.1f%%)\n", stackCheck, pct(stackCheck))
+	fmt.Println("  at the injection PC:")
+	for _, c := range []string{"jmp, one instruction", "jmp, several instructions",
+		"int3 only", "neither"} {
+		fmt.Printf("    %-26s %7d (%4.1f%%)\n", c, counts[c], pct(counts[c]))
+	}
+	fmt.Println("  length of the instruction at the injection PC:")
+	for l := 1; l <= 15; l++ {
+		if lens[l] > 0 {
+			fmt.Printf("    %2d bytes %7d (%4.1f%%)\n", l, lens[l], pct(lens[l]))
+		}
+	}
+	type kv struct {
+		k string
+		v int
+	}
+	var top []kv
+	for k, v := range ops {
+		top = append(top, kv{k, v})
+	}
+	sort.Slice(top, func(i, j int) bool { return top[i].v > top[j].v })
+	fmt.Println("  int3-only instructions:")
+	for i := 0; i < len(top) && i < 8; i++ {
+		fmt.Printf("    %-10s %7d\n", top[i].k, top[i].v)
+	}
 }
