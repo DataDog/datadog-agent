@@ -11,11 +11,14 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log"
 	"math/rand"
 	"os"
 	"os/signal"
 	"runtime"
 	"runtime/pprof"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -125,6 +128,9 @@ func main() {
 		"capturing it read a bad address")
 	chaos := flag.Int("chaos", 0, "workers running the chaos workload (see "+
 		"chaos.go) next to the others")
+	chaosOnly := flag.String("chaos-cases", "", "with -chaos: comma-separated "+
+		"names of the chaos cases to run (default all), e.g. hot to keep the "+
+		"workers in the hot functions")
 	storm := flag.Bool("storm", false, "with -chaos: flood every thread with "+
 		"signals, resize the scheduler and run the collector and tracebacks "+
 		"constantly")
@@ -259,6 +265,18 @@ func main() {
 		lineLoop(stop, &total)
 	}()
 	if *chaos > 0 {
+		if *chaosOnly != "" {
+			keep := chaosCases[:0:0]
+			for _, c := range chaosCases {
+				if slices.Contains(strings.Split(*chaosOnly, ","), c.name) {
+					keep = append(keep, c)
+				}
+			}
+			if len(keep) == 0 {
+				log.Fatalf("-chaos-cases %q: no such case", *chaosOnly)
+			}
+			chaosCases = keep
+		}
 		runChaos(*chaos, *storm, stop, &wg, &total)
 	}
 	var stolen atomic.Int64

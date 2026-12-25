@@ -111,6 +111,8 @@ runtime should become a plugin of `libdd_go_hook` or stay separate is open.
 | `cmd/fakeagent`, `run-tracer.sh` | A stand-in core Agent: serves probes through Remote Config, runs `agentprobes` on the probes socket, and checks what reaches its intake; the script runs it against `testprog`. |
 | `cmd/weblog` | The system-tests Go weblog's debugger endpoints, with the tracer and `tracerprobes`. See [system-tests](#system-tests). |
 | `cmd/linestat` | Classifies the line starts of a Go binary by the patch a line probe would get there. See [Line probes](#line-probes). |
+| `run-chaos.sh`, `soak.sh`, `cmd/chaos` | The chaos test and the soak loop over it. See [The chaos test](#the-chaos-test). |
+| `run-real.sh`, `realprog/`, `cmd/sigstorm` | The chaos agent against a real program (etcd), and a signal flood for any process. |
 
 ## How a probe is installed
 
@@ -446,10 +448,37 @@ What makes sure the chaos is about probes that run:
   cycle (Go's write barrier on, `stat_run_in_gc`), and a hot run fails if
   there were none.
 
+- With `LOAD=cgo`, the hot case also includes `cgo`: Go functions that
+  call C, which calls back into Go (`hotCgoBack`) several times, and C
+  threads created with `pthread_create` that call back into Go, so that
+  probes run on Ms the runtime made for C threads. `-chaos-cases` picks the
+  target's cases by name.
+- A "flood" run probes only the hot functions with up to 64 probes, an
+  unlimited rate and rounds of up to a minute, so that each probe runs
+  millions of times. On the arm64 VM, a 45s flood run of the target makes
+  12-20M program runs and writes 12M events.
+- The agent fails a run that had any decode error, and one in which a
+  detach gave up waiting for a run in progress.
+
 `soak.sh <hours>` runs these tests in a loop until a deadline, each with a
 random mix of the options above, the agent's probe counts and rates, cgo or
-static loading, or else the toggle, fault and agent-crash suites. It writes
-one line per run to `summary.txt` and keeps the log of each failure.
+static loading, or else the flood, toggle, fault and agent-crash suites. It
+writes one line per run to `summary.txt`, with the target's program runs and
+the running total, and keeps the log of each failure.
+
+`run-real.sh <program> [agent secs]` runs the chaos agent against a real
+program instead: today `etcd` (v3.5.17). It clones and builds the program
+with a small file added to its main package (`realprog/dynpoc_load.go.txt`)
+that starts the runtime with `goload` two seconds into the run and offers
+it to the agent, as the tracer would. While the agent probes the server's
+packages (etcdserver, mvcc, raft, bbolt, wal, gRPC, HTTP/2, protobuf), the
+script runs two loops of etcd's own benchmark (puts, ranges, transactions,
+watches), a CPU profile and goroutine dumps through pprof, and a checker
+that writes and reads back keys. `STORM=1` adds `cmd/sigstorm`, which sends
+SIGURG, SIGPROF, SIGWINCH and SIGCHLD to random threads of the program,
+20,000 a second; `STOPCONT`, `CRASHES` and `STALL` work as for
+`run-chaos.sh`. The run fails if the agent fails, the program dies or logs a
+panic, or the checker reads back a wrong value.
 
 ## Results
 

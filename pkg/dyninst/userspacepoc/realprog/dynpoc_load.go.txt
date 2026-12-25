@@ -1,0 +1,52 @@
+// Copied into a real program's main package by run-real.sh, with the import
+// path of the program's module substituted for MODULE. It starts the PoC's
+// runtime as the tracer would: DYNPOC_LIB names libdynpoc.so, and the
+// runtime's shared memory is offered to the agent at DYNPOC_SOCKET.
+
+//go:build linux && (amd64 || arm64)
+
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"syscall"
+	"time"
+
+	"MODULE/dynpoc/goload"
+	"MODULE/dynpoc/handoff"
+)
+
+func init() {
+	lib := os.Getenv("DYNPOC_LIB")
+	if lib == "" {
+		return
+	}
+	// Let the chaos agent read /proc/<pid>/mem to compare the program text
+	// with the executable, under Yama's ptrace scope 1 (PR_SET_PTRACER,
+	// PR_SET_PTRACER_ANY).
+	syscall.RawSyscall(syscall.SYS_PRCTL, 0x59616d61, ^uintptr(0), 0)
+	go func() {
+		// Start while the program is already busy, as with a tracer that
+		// starts the runtime when the first probe arrives.
+		time.Sleep(2 * time.Second)
+		image, err := os.ReadFile(lib)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "dynpoc: %v\n", err)
+			return
+		}
+		shm, err := goload.Start(image)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "dynpoc: start: %v\n", err)
+			return
+		}
+		fmt.Fprintf(os.Stderr, "dynpoc: runtime started\n")
+		h := handoff.Hello{
+			RuntimeID: fmt.Sprintf("real-%d", os.Getpid()),
+			Service:   "real",
+		}
+		_ = handoff.Offer(context.Background(), os.Getenv("DYNPOC_SOCKET"), h,
+			shm, nil /* connected */, nil /* logf */)
+	}()
+}

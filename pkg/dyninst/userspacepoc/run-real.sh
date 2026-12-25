@@ -1,0 +1,180 @@
+#!/bin/bash
+# Runs the chaos agent (cmd/chaos) against a real program under load:
+#   ./run-real.sh <program> [agent seconds]
+# The program's source is fetched into $REAL_DIR (default ~/real), and
+# realprog/dynpoc_load.go.txt is added to its main package so that it starts
+# the runtime two seconds in, as the tracer would. Programs: etcd. While the
+# agent probes the program's packages, load generators run, the program's
+# CPU profiler and goroutine dumps run (SIGPROF, tracebacks through probed
+# frames), and a checker writes keys and reads them back. LIB is as in
+# run-dn.sh; CHAOS_FLAGS goes to the agent. STORM=1 sends signals to the
+# program's threads, STOPCONT=1 freezes the program at random moments,
+# STALL=1 freezes the agent past its lease, and CRASHES=<n> first runs n
+# agents that kill themselves (see run-chaos.sh). The run fails if the agent
+# fails, the program dies or logs a fatal error, or a read returns a value
+# other than the one written.
+set -euo pipefail
+cd "$(dirname "$0")"
+prog=${1:?program}
+asecs=${2:-300}
+poc=$PWD
+real=${REAL_DIR:-$HOME/real}
+mkdir -p "$real" bin
+export PATH=$PATH:/usr/local/go/bin
+
+# inject <src> <module>: adds the loader to the main package in <src>.
+inject() {
+  mkdir -p "$1/dynpoc/goload" "$1/dynpoc/handoff"
+  cp goload/*.go goload/*.s "$1/dynpoc/goload/"
+  rm -f "$1"/dynpoc/goload/*_test.go
+  cp handoff/handoff.go "$1/dynpoc/handoff/"
+  sed "s#MODULE#$2#" realprog/dynpoc_load.go.txt >"$1/dynpoc_load.go"
+}
+
+case $prog in
+etcd)
+  src=$real/etcd
+  [ -d "$src" ] || git clone -q --depth 1 --branch "${ETCD_REF:-v3.5.17}" \
+    https://github.com/etcd-io/etcd "$src"
+  inject "$src/server" go.etcd.io/etcd/server/v3
+  (cd "$src/server" && go build -o "$poc/bin/etcd" .)
+  (cd "$src" && go build -o "$poc/bin/etcd-bench" ./tools/benchmark)
+  (cd "$src/etcdctl" && go build -o "$poc/bin/etcdctl" .)
+  pkgs="go.etcd.io/etcd/server/v3/etcdserver.,go.etcd.io/etcd/server/v3/mvcc"
+  pkgs+=",go.etcd.io/etcd/raft/v3.,go.etcd.io/bbolt.,go.etcd.io/etcd/server/v3/wal"
+  pkgs+=",go.etcd.io/etcd/server/v3/lease.,go.etcd.io/etcd/api/v3/"
+  pkgs+=",google.golang.org/grpc.,google.golang.org/grpc/internal/transport."
+  pkgs+=",github.com/gogo/protobuf/,golang.org/x/net/http2.,encoding/json."
+  ep=127.0.0.1:23790
+  start() {
+    data=$(mktemp -d)
+    exec bin/etcd --name s --data-dir "$data" --log-level warn --enable-pprof \
+      --listen-client-urls "http://$ep" --advertise-client-urls "http://$ep" \
+      --listen-peer-urls http://127.0.0.1:23800 \
+      --initial-advertise-peer-urls http://127.0.0.1:23800 \
+      --initial-cluster s=http://127.0.0.1:23800 \
+      --quota-backend-bytes 8589934592 --snapshot-count 5000 \
+      --auto-compaction-mode revision --auto-compaction-retention 20000
+  }
+  load() {
+    local b=(bin/etcd-bench --endpoints "$ep" --conns 8 --clients 64)
+    case $((RANDOM % 5)) in
+    0) "${b[@]}" put --key-size 16 --val-size 256 --total 50000 \
+      --key-space-size 20000 ;;
+    1) "${b[@]}" range k --total 30000 --consistency l ;;
+    2) "${b[@]}" range k --total 30000 --consistency s ;;
+    3) "${b[@]}" txn-put --total 20000 --key-space-size 5000 ;;
+    4) "${b[@]}" watch-latency --put-total 5000 --streams 16 \
+      --watchers-per-stream 4 ;;
+    esac
+  }
+  # check <round>: writes keys whose values name the round, reads them back.
+  check() {
+    local i
+    for i in $(seq 1 50); do
+      bin/etcdctl --endpoints "$ep" put "chk/$i" "r$1-$i" >/dev/null
+    done
+    for i in $(seq 1 50); do
+      local v
+      v=$(bin/etcdctl --endpoints "$ep" get --print-value-only "chk/$i")
+      if [ "$v" != "r$1-$i" ]; then
+        echo "CHECK FAILED: chk/$i is '$v', want 'r$1-$i'"
+        return 1
+      fi
+    done
+  }
+  profile() {
+    curl -sf -o /dev/null "http://$ep/debug/pprof/profile?seconds=5" || true
+    curl -sf -o /dev/null "http://$ep/debug/pprof/goroutine?debug=2" || true
+  }
+  ;;
+*)
+  echo "unknown program $prog" >&2
+  exit 2
+  ;;
+esac
+
+make -s -C runtime
+go build -tags bpf -o bin/chaos ./cmd/chaos
+go build -o bin/sigstorm ./cmd/sigstorm
+lib=$PWD/runtime/${LIB:-libdynpoc.so}
+sock=$(mktemp -u /tmp/dynpoc.XXXXXX.sock)
+out=$(mktemp)
+DYNPOC_LIB=$lib DYNPOC_SOCKET=$sock start >"$out" 2>&1 &
+ppid=$!
+bg=()
+cleanup() {
+  kill "${bg[@]}" 2>/dev/null || true
+  kill -CONT $ppid 2>/dev/null || true
+  kill $ppid 2>/dev/null || true
+  wait $ppid 2>/dev/null || true
+  rm -f "$sock"
+}
+trap cleanup EXIT
+sleep 3
+for _ in 1 2; do
+  (while :; do load >/dev/null 2>&1 || true; done) &
+  bg+=($!)
+done
+(while :; do profile; sleep 1; done) &
+bg+=($!)
+chk=$(mktemp)
+(r=0; while :; do r=$((r + 1)); check $r >>"$chk" 2>&1 || exit 1; sleep 1
+done) &
+cpid=$!
+if [ "${STORM:-0}" = 1 ]; then
+  bin/sigstorm -pid $ppid &
+  bg+=($!)
+fi
+if [ "${STOPCONT:-0}" = 1 ]; then
+  (while :; do
+    sleep 0.$((RANDOM % 9 + 1))
+    kill -STOP $ppid 2>/dev/null || exit 0
+    sleep 0.0$((RANDOM % 9 + 1))
+    kill -CONT $ppid 2>/dev/null
+  done) &
+  bg+=($!)
+fi
+set +e
+for i in $(seq 1 ${CRASHES:-0}); do
+  ./bin/chaos -listen "$sock" -duration 10s -crash-max 3s -lease 300ms \
+    -pkgs "$pkgs" -seed $((RANDOM + 1)) ${CHAOS_FLAGS:-} 2>&1 |
+    grep -E "seed|crashing|FAIL"
+  if ! kill -0 $ppid 2>/dev/null; then
+    echo "FAIL: the program died after crashing agent $i"
+    exit 1
+  fi
+done
+stall=()
+[ "${STALL:-0}" = 1 ] && stall=(-lease 300ms -want-lease-lost)
+./bin/chaos -listen "$sock" -duration ${asecs}s -pkgs "$pkgs" \
+  -rate 1000000000 "${stall[@]}" ${CHAOS_FLAGS:-} &
+apid=$!
+bg+=($!)
+if [ "${STALL:-0}" = 1 ]; then
+  (while kill -0 $apid 2>/dev/null; do
+    sleep $((RANDOM % 3 + 1))
+    kill -STOP $apid 2>/dev/null || break
+    sleep 0.$(printf %03d $((RANDOM % 1000)))
+    kill -CONT $apid 2>/dev/null
+  done) &
+  bg+=($!)
+fi
+wait $apid
+astatus=$?
+kill -CONT $ppid 2>/dev/null
+alive=1
+kill -0 $ppid 2>/dev/null || alive=0
+kill $cpid 2>/dev/null
+wait $cpid
+cstatus=$?
+set -e
+echo "--- program (alive $alive)"
+grep -E "dynpoc|panic|fatal error|SIGSEGV|unexpected signal" "$out" | head -40
+echo "--- checker"
+tail -3 "$chk"
+fatal=0
+grep -qE "^panic|fatal error|unexpected signal|SIGSEGV" "$out" && fatal=1
+rm -f "$out" "$chk"
+# The checker is killed on success (143) and exits 1 on a bad read.
+[ $astatus -eq 0 ] && [ $alive -eq 1 ] && [ $fatal -eq 0 ] && [ $cstatus -ne 1 ]
