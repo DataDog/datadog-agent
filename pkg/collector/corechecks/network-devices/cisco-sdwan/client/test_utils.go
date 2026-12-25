@@ -127,6 +127,7 @@ func WithTransport(transport http.RoundTripper) ClientOptions {
 func mockAPIMux() *http.ServeMux {
 	mux := setupCommonServerMux()
 
+	mux.HandleFunc("/logout", emptyHandler)
 	mux.HandleFunc("/dataservice/device", fixtureHandler(fixtures.GetDevices))
 	mux.HandleFunc("/dataservice/device/counters", fixtureHandler(fixtures.GetDevicesCounters))
 	mux.HandleFunc("/dataservice/data/device/state/Interface", fixtureHandler(fixtures.GetVEdgeInterfaces))
