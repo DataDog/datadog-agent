@@ -492,7 +492,11 @@ What makes sure the chaos is about probes that run:
   probes run on Ms the runtime made for C threads. A cgo build also has
   `sigjmp`: a C library that catches faults of its own with `siglongjmp`
   from a `SIGSEGV` handler, which it installs in front of whatever is there
-  every 5s, interleaved with Go code that panics and recovers.
+  every 5s, interleaved with Go code that panics and recovers. Its C code
+  marks the jump buffer's pointer and the loop's index `volatile`: gcc on
+  amd64 dropped the pointer's store as dead, and moved the index's
+  increment before the fault, which killed the target, the runtime loaded
+  or not.
   `-chaos-cases` picks the target's cases by name.
 - A "flood" run probes only the hot functions with up to 64 probes, an
   unlimited rate and rounds of up to a minute, so that each probe runs

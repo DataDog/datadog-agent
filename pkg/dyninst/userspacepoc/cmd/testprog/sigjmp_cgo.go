@@ -10,7 +10,9 @@ package main
 #include <string.h>
 
 static struct sigaction sigjmp_old;
-static __thread sigjmp_buf *sigjmp_env;
+// Volatile: the handler reads it, and the compiler would otherwise drop the
+// store before the faulting write as a dead store.
+static __thread sigjmp_buf *volatile sigjmp_env;
 
 // A SIGSEGV handler like those of C libraries that probe memory: it leaves
 // a fault of its own with siglongjmp, so it never returns to whoever called
@@ -54,8 +56,10 @@ static void sigjmp_install(void) {
 
 // Faults n times, each caught by sigjmp_handler. Returns the faults caught.
 static int hot_c_sigjmp(int n) {
+  // Volatile, as locals that change between sigsetjmp and siglongjmp must
+  // be: the compiler can move the increment of i before the fault.
   volatile int caught = 0;
-  for (int i = 0; i < n; i++) {
+  for (volatile int i = 0; i < n; i++) {
     sigjmp_buf env;
     if (sigsetjmp(env, 1) == 0) {
       sigjmp_env = &env;
