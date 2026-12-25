@@ -476,6 +476,7 @@ func generateIR(
 	}
 	for _, sp := range subprograms {
 		instsForSubprogram := subprogrInstMap[sp.ID]
+		fixSpillSlotParamLocations(arch, sp, instsForSubprogram)
 		if err := augmentReturnLocationsFromABI(
 			arch, sp, instsForSubprogram,
 		); err != nil {
