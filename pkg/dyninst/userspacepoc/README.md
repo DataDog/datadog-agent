@@ -408,9 +408,10 @@ the pair would expose the gap.
 
 **What can be probed**
 
-- **Entry and line probes.** There are no return probes. See
-  [Line probes](#line-probes) for which lines can be probed and what return
-  probes would take.
+- **Entry, line and return probes.** A return event is patched at its
+  injection point like a line, so the rules of
+  [Line probes](#line-probes) apply to it (see
+  [Return probes](#return-probes)).
 - **Supported prologues.**
   - amd64: small and medium frames, meaning `CMPQ SP|R12, 16(R14); JLS`.
   - arm64: `ldr x16, [x28,#16]` with a `B.LS` within the first six
@@ -548,10 +549,9 @@ Decisions and differences from the kernel path:
 
 - `-fsigned-char`: `probe_params.top_pc_offset` is a plain `char`, which is
   signed on the BPF target but unsigned on arm64.
-- Return probes and the `runtime.recovery` probe are disabled
-  (`irgen.WithSkipReturnEvents`, `WithSkipRuntimeRecoveryProbe`): they need
-  patch sites at function exits. Line probes work on both architectures (see
-  [Line probes](#line-probes)).
+- Return probes and the `runtime.recovery` probe are on, as with eBPF (see
+  [Return probes](#return-probes)). Line probes work on both architectures
+  (see [Line probes](#line-probes)).
 - Float arguments are reported as unavailable, as with eBPF (the program
   sees only general-purpose registers).
 - Hash-map values are not reclaimed RCU-style: a deleted slot can be reused
@@ -846,16 +846,29 @@ half of what a uprobe costs on this machine.
   each run patches and unpatches every site once, and `run-crash.sh`
   restores them through the lease.
 
-### Return probes (not built)
+### Return probes
 
 Return-address hijacking (replacing the return address on the stack with
 a trampoline's) is not viable: Go's tracebacks, which the garbage collector
 runs on every goroutine stack, reject return addresses outside Go code.
-Return probes have to patch each return site instead. On arm64 a `RET` is
-one 4-byte instruction and patches like a line. On amd64 `RET` is one byte,
-so the patch has to start earlier in the epilogue (`ADDQ $n, SP; POPQ BP;
-RET`), with the same interior rules as above. dyninst also pairs return
-events with entry events, which the runtime would need to support.
+Return probes patch each return site instead: dyninst puts a return event's
+injection points at the start of each epilogue, and the runtime patches
+them like lines (on amd64 the epilogue `ADDQ $n, SP; POPQ BP; RET` gives
+the jmp region room; otherwise the site takes an int3).
+
+- **Order.** Return sites are patched before entry sites and restored after
+  them. A call whose entry fired before its return was patched would hold
+  one of its goroutine's 8 in-progress call slots for good; enough of those
+  make dyninst stop pairing later calls on that goroutine.
+- **Panics.** dyninst's `runtime.recovery` probe is on, so that a call
+  unwound by a recovered panic is reported as such rather than holding its
+  slot. Its event is at the function's first instruction, which is patched
+  like a line. testprog has a probe target that a recovered panic unwinds on
+  every other call, `main.unwound` (`dnagent -funcs main.unwound`).
+- **Pairing.** The agent's sink pairs entry and return events and
+  assembles the fragments of an event with dyninst's event buffer, as
+  system-probe does. It also reads the drop notification ring, which reports
+  fragments and returns that did not fit in the output ring.
 
 ## Fault isolation and agent crashes
 
