@@ -768,20 +768,38 @@ func (ses *Session) toggle(on bool) error {
 	return nil
 }
 
-// unpatch restores the sites of ses.sites at the indexes idx, those of
-// entry probes first, so that calls in progress still get their returns
-// while the other sites are restored.
+// unpatch turns off the probes at the indexes idx and restores the sites
+// that no other probe uses, those of entry probes first, so that calls in
+// progress still get their returns while the other sites are restored.
 func (ses *Session) unpatch(idx []int) error {
+	disable := func(i int) { atomic.StoreUint64(&ses.C.S.Probes[i].Enabled, 0) }
 	for _, entries := range []bool{true, false} {
+		var group []int
 		for _, i := range idx {
-			st := ses.sites[i]
-			if ses.unpatched[i] || st.entry != entries {
+			if ses.unpatched[i] || ses.sites[i].entry != entries {
 				continue
 			}
-			atomic.StoreUint64(&ses.C.S.Probes[i].Enabled, 0)
 			ses.unpatched[i] = true
-			if err := ses.sync(st); err != nil {
+			group = append(group, i)
+		}
+		// A site's patch comes out before its probes are disabled, so that
+		// probes at one place see the same calls: disabling one probe of a
+		// site per sync would leave the others running alone while the
+		// syncs in between stop the world. A probe whose site stays in
+		// place for other probes is disabled at once.
+		for _, i := range group {
+			if err := ses.sync(ses.sites[i]); err != nil {
 				return err
+			}
+			j := ses.primary(i)
+			if ses.live[j] {
+				disable(i)
+				continue
+			}
+			for _, k := range group {
+				if ses.primary(k) == j {
+					disable(k)
+				}
 			}
 		}
 	}
@@ -934,6 +952,10 @@ func (ses *Session) Detach(fn func([]byte)) error {
 // SharesSite returns the index of the probe whose site probe i shares, or
 // -1 (see site.alias). The indexes are those of SiteHits.
 func (ses *Session) SharesSite(i int) int { return ses.sites[i].alias }
+
+// Unpatched reports whether probe i is off: its site is unpatched, or
+// stays patched only for the other probes that share it.
+func (ses *Session) Unpatched(i int) bool { return ses.unpatched[i] }
 
 // LineSite reports whether site i is that of a line probe.
 func (ses *Session) LineSite(i int) bool { return ses.sites[i].line }

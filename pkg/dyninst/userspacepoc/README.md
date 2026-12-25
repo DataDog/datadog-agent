@@ -703,7 +703,12 @@ code cannot use floating point, which the dyninst program does not need
   enables every probe of a chain before it patches the site (an attach
   links them before it patches): the chaos test caught a toggle stopped
   (`STALL`) between the two, with one twin run 3,680 times and the other
-  never.
+  never. Turning probes off works the other way round: the site's patch
+  comes out first, then its probes are disabled together. Disabling each
+  probe as its turn came left the later twins running alone while the
+  driver unpatched the sites in between, about 10 ms per toggle with one
+  stop of the world per site; the chaos test caught primaries with no run
+  and twins with hundreds, with no chaos on.
 - **A slot's run count survives its reuse.** Preparing a slot for a new
   probe clears every field but `inflight`: a thread that entered the
   earlier probe's stub can still be between its increment and decrement of

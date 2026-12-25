@@ -565,10 +565,21 @@ func checkShared(ses *driver.Session) error {
 		}
 		if (hits[j] >= 50 && hits[i] == 0) || (hits[i] >= 50 && hits[j] == 0) {
 			return fmt.Errorf("probes %d and %d share a site, but ran %d "+
-				"and %d times", j, i, hits[j], hits[i])
+				"and %d times (%s; %s)", j, i, hits[j], hits[i],
+				slotState(ses, j), slotState(ses, i))
 		}
 	}
 	return nil
+}
+
+// slotState describes the runtime's view of probe i, for a failure report.
+func slotState(ses *driver.Session, i int) string {
+	pr := &ses.C.S.Probes[i]
+	return fmt.Sprintf("probe %d: enabled %d, gen %d, next %#x, inflight %d, "+
+		"faults %d, unpatched %v", i, atomic.LoadUint64(&pr.Enabled),
+		atomic.LoadUint32(&pr.Gen), atomic.LoadUint32(&pr.Next),
+		atomic.LoadUint32(&pr.Inflight), atomic.LoadUint64(&pr.Faults),
+		ses.Unpatched(i))
 }
 
 // firedFns returns the functions that contain a site of ses that was hit.
