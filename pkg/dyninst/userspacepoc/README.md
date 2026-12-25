@@ -289,6 +289,13 @@ with signals:
   agent-crash suites; `soak.sh` picks the mode at random for its chaos,
   flood and real runs. testprog prints the stops the goroutine served, and
   how long they took, at its exit.
+- Open question, for when the soaks have tested it: whether to remove the
+  signal stop. Most of its machinery (the stop signals, the per-thread
+  checks, the fault-signal requests for threads that block `SIGURG`) would
+  go. What would still need it, or a replacement: Go 1.20 and older,
+  programs without the goroutine, and probes in code that runs without a P.
+  The run watchdog uses the same `SIGURG` handler, so that handler would
+  stay.
 
 ### Patch region (amd64)
 
