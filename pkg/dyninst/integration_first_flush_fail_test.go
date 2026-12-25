@@ -156,7 +156,8 @@ func TestFirstFlushFailDropNotification(t *testing.T) {
 			// flight when continuation_aborted triggers.
 			triggerPath: "/chain?iter=1&size=1000",
 			// Post-fix: BPF suppresses the notification (entry-side, no
-			// fragments). No userspace state for this invocation; no
+			// fragments) and forgets the call, so the return emits
+			// nothing. No userspace state for this invocation; no
 			// snapshot lands. Pre-fix: BPF emits PARTIAL_ENTRY(0xFFFF),
 			// userspace strands the entry — also no snapshot, but for
 			// the wrong reason. The bug is detected by the
@@ -490,6 +491,12 @@ collect:
 	t.Logf("after drain: %d snapshot logs", len(logsAfterDrain))
 	t.Logf("end-of-test eventbuf state: Len=%d Bytes=%d budget.Used=%d",
 		sink.buffer.Len(), sink.buffer.Bytes(), sink.budget.Used())
+	// Nothing may be left waiting for a fragment or a partner. In variant
+	// B, the entry's in_progress_calls slot must have gone with its
+	// dropped event; otherwise the return is emitted expecting an entry
+	// and its record stays buffered.
+	assert.Zero(t, sink.buffer.Len(),
+		"events left in the eventbuf after the drain")
 
 	// Assertion 2 (variant-specific): trigger snapshot landed iff
 	// expected. We identify "the trigger's snapshot" by probe ID —
