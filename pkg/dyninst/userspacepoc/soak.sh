@@ -22,6 +22,7 @@ end=$(($(date +%s) + hours * 3600))
 pick() { local a=("$@"); echo "${a[RANDOM % ${#a[@]}]}"; }
 n=0
 fails=0
+quick_fails=0
 total_runs=0
 while [ "$(date +%s)" -lt $end ]; do
   n=$((n + 1))
@@ -103,9 +104,17 @@ while [ "$(date +%s)" -lt $end ]; do
     cmd=(./run-crash.sh)
     ;;
   esac
+  # A full disk fails every run within a second: stop instead.
+  free_kb=$(df -Pk / | awk 'NR == 2 {print $4}')
+  if [ "$free_kb" -lt $((2 * 1024 * 1024)) ]; then
+    echo "SOAK ABORTED: less than 2 GiB free on /" | tee -a "$dir/summary.txt"
+    exit 1
+  fi
   log=$dir/run.log
   start=$(date +%s)
-  "${cmd[@]}" >"$log" 2>&1
+  # No run takes 40 minutes, even contended; one that does is stuck (on a
+  # full disk, a TiDB setup hung for an hour). timeout exits with 124.
+  timeout -k 60 2400 "${cmd[@]}" >"$log" 2>&1
   status=$?
   secs_taken=$(($(date +%s) - start))
   seed=$(grep -oE 'seed -?[0-9]+' "$log" | tail -1)
@@ -113,7 +122,13 @@ while [ "$(date +%s)" -lt $end ]; do
   total_runs=$((total_runs + runs))
   if [ $status -eq 0 ]; then
     result=ok
+    quick_fails=0
   else
+    if [ $secs_taken -lt 10 ]; then
+      quick_fails=$((quick_fails + 1))
+    else
+      quick_fails=0
+    fi
     fails=$((fails + 1))
     result="FAIL $status (fail-$n.log)"
     cp "$log" "$dir/fail-$n.log"
@@ -123,6 +138,11 @@ while [ "$(date +%s)" -lt $end ]; do
   # A setup problem, such as a build failure, fails every run: stop early.
   if [ $n -ge 3 ] && [ $fails -eq $n ]; then
     echo "SOAK ABORTED: the first $n runs failed" | tee -a "$dir/summary.txt"
+    exit 1
+  fi
+  # So does a broken setup that appears mid-soak.
+  if [ $quick_fails -ge 5 ]; then
+    echo "SOAK ABORTED: 5 runs in a row failed within 10s" | tee -a "$dir/summary.txt"
     exit 1
   fi
 done

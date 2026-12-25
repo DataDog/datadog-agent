@@ -48,7 +48,6 @@ etcd)
   pkgs+=",github.com/gogo/protobuf/,golang.org/x/net/http2.,encoding/json."
   ep=127.0.0.1:23790
   start() {
-    data=$(mktemp -d)
     exec bin/etcd --name s --data-dir "$data" --log-level warn --enable-pprof \
       --listen-client-urls "http://$ep" --advertise-client-urls "http://$ep" \
       --listen-peer-urls http://127.0.0.1:23800 \
@@ -136,7 +135,6 @@ tidb)
   pkgs+=",github.com/tikv/client-go/v2/internal/unionstore"
   tpc=(bin/go-tpc -H 127.0.0.1 -P 4000 -D tpcc)
   start() {
-    data=$(mktemp -d)
     exec bin/tidb-server -store unistore -path "$data" -host 127.0.0.1 \
       -P 4000 -status 10080 -L error
   }
@@ -182,6 +180,9 @@ go build -o bin/sigstorm ./cmd/sigstorm
 lib=$PWD/runtime/${LIB:-libdynpoc.so}
 sock=$(mktemp -u /tmp/dynpoc.XXXXXX.sock)
 out=$(mktemp)
+# The server's data directory, which start uses; cleanup removes it. A
+# server's data grows to gigabytes in a run.
+data=$(mktemp -d)
 DYNPOC_LIB=$lib DYNPOC_SOCKET=$sock start >"$out" 2>&1 &
 ppid=$!
 bg=()
@@ -198,6 +199,7 @@ cleanup() {
   kill $ppid 2>/dev/null || true
   wait $ppid 2>/dev/null || true
   rm -f "$sock"
+  rm -rf "$data"
 }
 trap cleanup EXIT
 sleep 3
