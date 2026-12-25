@@ -504,15 +504,17 @@ What makes sure the chaos is about probes that run:
   -want-all-fire` probes only them, keeps each round going until all its
   probes fired (for up to 5s, 30s with `CONTEND=1`), and fails unless every
   probe fired. A probe on `hotRun`, which runs the other hot functions
-  400 times and a GC on one call in 8, is left out of a round in which
-  fewer than 16 `hotRun` calls ended
-  (testprog counts them in `main.hotRunsDone`, which the agent reads).
+  400 times, is left out of a round in which fewer than 16 `hotRun` calls
+  ended (testprog counts them in `main.hotRunsDone`, which the agent reads),
+  and a probe on `hotGC`, which collects on one call in 8, out of a round in
+  which no collecting call ended (`main.hotGCRunsDone`).
   `soak.sh` runs a third of its chaos runs so.
 - The hot case also allocates lists of pointers (`hotAlloc`), makes round
   trips through a server goroutine (`hotChan`: its goroutine parks and
   resumes, maybe on another thread), starts goroutines that recurse with
   512-byte frames (`hotSpawn`, `hotDeep`: the runtime grows their stacks,
-  copying probed frames) and runs `runtime.GC` on every eighth input.
+  copying probed frames) and runs `runtime.GC` on every eighth input
+  (`hotGC`).
   With `libdynpoc-test.so`, the runtime counts the probe runs during a GC
   cycle (Go's write barrier on, `stat_run_in_gc`), and a hot run fails if
   there were none.

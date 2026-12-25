@@ -150,8 +150,8 @@ func main() {
 	log.Printf("pid %d: %d candidate functions", pid, len(cands))
 	text := textSegment(t.Bin.File(), s.ExeBias)
 	// The addresses of testprog's counts of finished hotRun and hotCgoRun
-	// calls, 0 if none.
-	var hotRunsAddr, cgoRunsAddr uint64
+	// calls and of the hotGC calls that collected, 0 if none.
+	var hotRunsAddr, cgoRunsAddr, gcRunsAddr uint64
 	readCount := func(addr uint64, name string) uint64 {
 		if addr == 0 {
 			return 0
@@ -164,6 +164,7 @@ func main() {
 	}
 	hotRuns := func() uint64 { return readCount(hotRunsAddr, "main.hotRunsDone") }
 	cgoRuns := func() uint64 { return readCount(cgoRunsAddr, "main.hotCgoRunsDone") }
+	gcRuns := func() uint64 { return readCount(gcRunsAddr, "main.hotGCRunsDone") }
 	// The address of testprog's flag that its chaos workers started, 0 if
 	// none.
 	var workersAddr uint64
@@ -178,6 +179,9 @@ func main() {
 			}
 			if sym.Name == "main.hotCgoRunsDone" {
 				cgoRunsAddr = sym.Value + s.ExeBias
+			}
+			if sym.Name == "main.hotGCRunsDone" {
+				gcRunsAddr = sym.Value + s.ExeBias
 			}
 			if sym.Name == "main.chaosWorkersStarted" {
 				workersAddr = sym.Value + s.ExeBias
@@ -406,8 +410,8 @@ func main() {
 		start := time.Now()
 		// The hotRun calls that ended while the probes were on: a toggle
 		// can keep them off for a few of the calls, which end in bunches.
-		var runsOn, cgoRunsOn uint64
-		onSince, cgoOnSince := hotRuns(), cgoRuns()
+		var runsOn, cgoRunsOn, gcRunsOn uint64
+		onSince, cgoOnSince, gcOnSince := hotRuns(), cgoRuns(), gcRuns()
 		end := start.Add(time.Duration(rng.Int63n(int64(*maxRound))))
 		on := true
 		lost := false
@@ -438,6 +442,7 @@ func main() {
 				if on {
 					runsOn += hotRuns() - onSince
 					cgoRunsOn += cgoRuns() - cgoOnSince
+					gcRunsOn += gcRuns() - gcOnSince
 				}
 				on = !on
 				if err := ses.Toggle(on); errors.Is(err, driver.ErrLeaseLost) {
@@ -451,7 +456,7 @@ func main() {
 				}
 				st.toggles++
 				if on {
-					onSince, cgoOnSince = hotRuns(), cgoRuns()
+					onSince, cgoOnSince, gcOnSince = hotRuns(), cgoRuns(), gcRuns()
 				}
 			}
 			time.Sleep(time.Duration(rng.Intn(2000)) * time.Microsecond)
@@ -462,6 +467,7 @@ func main() {
 		if on {
 			runsOn += hotRuns() - onSince
 			cgoRunsOn += cgoRuns() - cgoOnSince
+			gcRunsOn += gcRuns() - gcOnSince
 		}
 		if lost {
 			// The runtime restored the sites: the round's silent probes say
@@ -489,6 +495,12 @@ func main() {
 			// whose callbacks can each wait long for a P under a storm of
 			// stops of the world: they say nothing in a round in which fewer
 			// than 4 calls ended while the probes were on.
+			// hotGC collects on one input in 8: its collecting line says
+			// nothing in a round in which no collecting call ended while
+			// the probes were on.
+			if gcRunsAddr != 0 && gcRunsOn == 0 {
+				idle["main.hotGC"] = true
+			}
 			if cgoRunsAddr != 0 && cgoRunsOn < 4 {
 				for _, fn := range []string{"main.hotCgoRun", "main.hotCgo",
 					"main.hotCgoThread", "main.hotCgoBack"} {

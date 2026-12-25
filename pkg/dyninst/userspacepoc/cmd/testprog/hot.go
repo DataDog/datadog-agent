@@ -169,16 +169,30 @@ func hotSpawn(x uint64) uint64 {
 // starved of CPU can take longer than a round.
 var hotRunsDone atomic.Uint64
 
+// hotGCRunsDone counts the hotGC calls that ran a GC: a probe on hotGC's
+// collecting line fires only on those, which many hotRun calls in a row can
+// skip (the target always runs input 3 on its exiting threads).
+var hotGCRunsDone atomic.Uint64
+
+// hotGC runs a full GC for every eighth input, whose stop of the world meets
+// the probes' and the agent's. Its own function keeps every line of hotRun
+// running on every call.
+//
+//go:noinline
+func hotGC(i int) {
+	if i%8 != 0 {
+		return
+	}
+	runtime.GC()
+	hotGCRunsDone.Add(1)
+}
+
 // hotRun runs the hot functions for input i and digests their results.
-// Every eighth input also runs a full GC, whose stop of the world meets the
-// probes' and the agent's.
 func hotRun(i int) string {
 	var acc uint64
 	var fsum float64
 	var slen int
-	if i%8 == 0 {
-		runtime.GC()
-	}
+	hotGC(i)
 	for j := 0; j < 400; j++ {
 		x := uint64(i*1000 + j)
 		acc += hotOuter(x)
