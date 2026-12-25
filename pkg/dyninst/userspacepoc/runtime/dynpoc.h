@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 #define DYNPOC_MAGIC 0x31434f504e5944ULL /* "DYNPOC1" little-endian. */
-#define DYNPOC_VERSION 18
+#define DYNPOC_VERSION 19
 
 #define DYNPOC_ARCH_AMD64 1
 #define DYNPOC_ARCH_ARM64 2
@@ -256,6 +256,9 @@ struct dynpoc_shm {
   // a stopped thread's stack, which the scan ignored (libdynpoc-test.so
   // only).
   uint64_t stat_scan_stale;
+  // Probe runs during a GC cycle: with Go's write barrier on
+  // (libdynpoc-test.so only, see test_gc_flag).
+  uint64_t stat_run_in_gc;
 
   // Fault isolation settings, written by the agent. fault_limit: aborted
   // runs after which a probe is disabled (0 means 1). run_budget_ns: the
@@ -263,6 +266,9 @@ struct dynpoc_shm {
   // before the watchdog aborts it (0 means 20ms).
   uint64_t fault_limit;
   uint64_t run_budget_ns;
+  // Test builds: the address of runtime.writeBarrier, whose first byte Go
+  // sets while a GC cycle runs; 0 if unknown.
+  uint64_t test_gc_flag;
 
   // Agent liveness. While lease_ns is nonzero, the agent must increment
   // heartbeat more often than every lease_ns; if it does not, the runtime

@@ -15,7 +15,7 @@ import (
 // Constants mirrored from dynpoc.h.
 const (
 	Magic     = 0x31434f504e5944
-	Version   = 18
+	Version   = 19
 	ArchAMD64 = 1
 	ArchARM64 = 2
 
@@ -198,9 +198,11 @@ type Shm struct {
 	StatReclaimDeferred uint64
 	StatSigInProbe      uint64
 	StatScanStale       uint64
+	StatRunInGC         uint64
 
 	FaultLimit  uint64
 	RunBudgetNs uint64
+	TestGCFlag  uint64
 
 	Heartbeat uint64
 	LeaseNs   uint64

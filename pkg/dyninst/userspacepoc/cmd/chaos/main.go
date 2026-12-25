@@ -68,6 +68,10 @@ func main() {
 	wantLeaseLost := flag.Bool("want-lease-lost", false, "fail unless the "+
 		"runtime removed a session's probes after a missed lease (the "+
 		"harness stops the agent, see STALL in run-chaos.sh)")
+	fireWait := flag.Duration("fire-wait", 5*time.Second, "with "+
+		"-want-all-fire, how long a round waits for its probes to fire")
+	wantGCRuns := flag.Bool("want-gc-runs", false, "fail unless a probe "+
+		"ran during a GC cycle (libdynpoc-test.so only)")
 	wantSigInProbe := flag.Bool("want-sig-in-probe", false, "fail unless a "+
 		"stop signal interrupted a probe run or a stub")
 	wantAllFire := flag.Bool("want-all-fire", false, "fail unless every "+
@@ -112,6 +116,14 @@ func main() {
 	var hot hotSpecs
 	log.Printf("pid %d: %d candidate functions", pid, len(cands))
 	text := textSegment(t.Bin.File(), s.ExeBias)
+	// Lets the test runtime count the probe runs during a GC cycle.
+	if syms, err := t.Bin.File().Symbols(); err == nil {
+		for _, sym := range syms {
+			if sym.Name == "runtime.writeBarrier" {
+				atomic.StoreUint64(&s.TestGCFlag, sym.Value+s.ExeBias)
+			}
+		}
+	}
 
 	bad := map[string]string{} // function: why it cannot be probed
 	var st struct {
@@ -244,7 +256,7 @@ func main() {
 				// probes has fired: a line that runs once per call of the
 				// workload can take a while to come round when other probes,
 				// spinning, slow the loops it ends.
-				if !*wantAllFire || now.Sub(start) > 5*time.Second ||
+				if !*wantAllFire || now.Sub(start) > *fireWait ||
 					allFired(specs, firedFns(ses, funcs)) {
 					break
 				}
@@ -277,6 +289,10 @@ func main() {
 			st.leaseLost++
 			checkTarget("after a lease expiry")
 		} else {
+			if *wantAllFire && !allFired(specs, firedFns(ses, funcs)) {
+				log.Printf("round %d: probes silent after %v", st.rounds,
+					time.Since(start).Round(time.Millisecond))
+			}
 			hot.record(specs, ses, funcs)
 		}
 		if err := ses.Detach(k.Handle); err != nil {
@@ -317,9 +333,9 @@ func main() {
 		st.leaseLost, s.StatLeaseExpiries)
 	fmt.Printf("stop signals in probe runs or stubs %d; stubs freed %d, "+
 		"reused %d (reclaims %d, deferred by a thread %d); stale signal "+
-		"frames above a stack ignored %d\n",
+		"frames above a stack ignored %d; probe runs during a GC cycle %d\n",
 		s.StatSigInProbe, s.StatTrampFreed, s.StatTrampReused, s.StatReclaims,
-		s.StatReclaimDeferred, s.StatScanStale)
+		s.StatReclaimDeferred, s.StatScanStale, s.StatRunInGC)
 	reasons := map[string]int{}
 	for _, why := range bad {
 		_, r, _ := strings.Cut(why, ": ")
@@ -345,6 +361,9 @@ func main() {
 	}
 	if hot.fired*4 < hot.attached {
 		fail("only %d of %d attached probes fired", hot.fired, hot.attached)
+	}
+	if *wantGCRuns && s.StatRunInGC == 0 {
+		fail("no probe ran during a GC cycle")
 	}
 	if *wantLeaseLost && st.leaseLost == 0 {
 		fail("no session lost its lease")

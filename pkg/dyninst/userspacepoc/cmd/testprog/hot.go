@@ -3,7 +3,9 @@ package main
 import (
 	"fmt"
 	"math"
+	"runtime"
 	"strconv"
+	"sync"
 )
 
 // The hot workload: small functions that run all the time and in which
@@ -82,11 +84,94 @@ func hotArgs(a, b, c, d, e, f, g, h, i uint64, s string, fl float64) uint64 {
 	return t ^ u ^ uint64(len(s)) ^ math.Float64bits(fl)
 }
 
+type hotNode struct {
+	next *hotNode
+	v    uint64
+	b    []byte
+}
+
+// hotAlloc builds and walks a small list of pointers: it keeps the GC busy,
+// and the probes on it run while the GC scans and marks.
+//
+//go:noinline
+func hotAlloc(x uint64) uint64 {
+	var head *hotNode
+	for k := 0; k < 16; k++ {
+		head = &hotNode{head, x + uint64(k), make([]byte, 64)}
+	}
+	var s uint64
+	for n := head; n != nil; n = n.next {
+		s += n.v + uint64(len(n.b))
+	}
+	return s
+}
+
+var (
+	hotReq   = make(chan uint64)
+	hotReply = make(chan uint64)
+	hotMu    sync.Mutex
+)
+
+// The server starts here rather than in hotChan, where its start would be
+// a line that runs once. Its name keeps it out of main.hot*: it runs for
+// good, so its entry and first lines run once.
+func init() { go serveHot() }
+
+// serveHot answers hotChan's requests.
+func serveHot() {
+	for v := range hotReq {
+		hotReply <- hotLeaf(v)
+	}
+}
+
+// hotChan makes a round trip through a server goroutine: its goroutine
+// parks, and resumes after a line probe, possibly on another thread. The
+// lock keeps concurrent callers' requests and replies paired.
+//
+//go:noinline
+func hotChan(x uint64) uint64 {
+	hotMu.Lock()
+	hotReq <- x
+	r := <-hotReply
+	hotMu.Unlock()
+	return r
+}
+
+// hotDeep recurses with 512-byte frames: on a new goroutine, whose stack
+// starts at a few kilobytes, the runtime grows the stack, copying the frames
+// of the probed calls in progress.
+//
+//go:noinline
+func hotDeep(n int, x uint64) uint64 {
+	var pad [64]uint64
+	pad[n%64] = x
+	if n == 0 {
+		return x
+	}
+	return hotDeep(n-1, x*3+pad[n%64]) + uint64(n)
+}
+
+// hotSpawn runs hotDeep on a new goroutine, which then exits.
+//
+//go:noinline
+func hotSpawn(x uint64) uint64 {
+	ch := make(chan uint64)
+	go func() {
+		ch <- hotDeep(40, x)
+	}()
+	return <-ch
+}
+
 // hotRun runs the hot functions for input i and digests their results.
+// Every eighth input also runs a full GC, whose stop of the world meets the
+// probes' and the agent's.
 func hotRun(i int) string {
 	var acc uint64
 	var fsum float64
 	var slen int
+	if i%8 == 0 {
+		runtime.GC()
+	}
 	for j := 0; j < 400; j++ {
 		x := uint64(i*1000 + j)
 		acc += hotOuter(x)
@@ -95,6 +180,11 @@ func hotRun(i int) string {
 		acc ^= hotRecover(x)
 		acc += hotArgs(x, x+1, x+2, x+3, x+4, x+5, x+6, x+7, x+8, "hot",
 			float64(x)/3)
+		acc += hotAlloc(x)
+		acc ^= hotChan(x)
+		if j%16 == 0 {
+			acc += hotSpawn(x)
+		}
 	}
 	return fmt.Sprintf("%x %x %d", acc, math.Float64bits(fsum), slen)
 }

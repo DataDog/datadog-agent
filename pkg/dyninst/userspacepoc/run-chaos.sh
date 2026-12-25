@@ -6,6 +6,8 @@
 # CHAOS_FLAGS and TARGET_FLAGS are passed to the agent and the target; LOAD
 # and LIB are as in run-dn.sh. STORM=1 adds the target's -storm,
 # STOPCONT=1 freezes the target at random moments, and STALL=1 the agent.
+# CONTEND=1 pins the target and the agents to one or two CPUs, shared with
+# twice as many busy loops, and lowers the target's priority.
 set -euo pipefail
 cd "$(dirname "$0")"
 asecs=${1:-60}
@@ -19,11 +21,27 @@ cgo=0
 [ "${LOAD:-go}" = cgo ] && cgo=1
 CGO_ENABLED=$cgo go build -o bin/testprog ./cmd/testprog
 go build -tags bpf -o bin/chaos ./cmd/chaos
+pin=()
+tnice=()
+spinners=()
+if [ "${CONTEND:-0}" = 1 ]; then
+  cpus=$([ $((RANDOM % 2)) = 0 ] && echo 0 || echo 0-1)
+  pin=(taskset -c "$cpus")
+  tnice=(nice -n 10)
+  for _ in $(seq 1 $((2 * (${#cpus} == 1 ? 1 : 2)))); do
+    "${pin[@]}" sh -c 'while :; do :; done' &
+    spinners+=($!)
+  done
+  echo "contention: CPUs $cpus, ${#spinners[@]} busy loops"
+  # The target gets little CPU: rounds wait longer for the hot probes.
+  CHAOS_FLAGS="-fire-wait 30s ${CHAOS_FLAGS:-}"
+  trap 'kill "${spinners[@]}" 2>/dev/null' EXIT
+fi
 out=$(mktemp)
 done=$(mktemp -u)
 lib=$PWD/runtime/${LIB:-libdynpoc.so}
 sock=$(mktemp -u /tmp/dynpoc.XXXXXX.sock)
-./bin/testprog -duration ${tsecs}s -until "$done" -load "$lib" -load-after 1s \
+"${pin[@]}" "${tnice[@]}" ./bin/testprog -duration ${tsecs}s -until "$done" -load "$lib" -load-after 1s \
   -agent-socket "$sock" -chaos 8 $([ "${STORM:-0}" = 1 ] && echo -storm) ${TARGET_FLAGS:-} >"$out" 2>&1 &
 tpid=$!
 sleep 1
@@ -43,7 +61,7 @@ set +e
 # of their first 3 seconds; each next agent checks that the runtime removed
 # the dead agent's patches.
 for i in $(seq 1 ${CRASHES:-0}); do
-  ./bin/chaos -listen "$sock" -duration 10s -crash-max 3s -lease 300ms \
+  "${pin[@]}" ./bin/chaos -listen "$sock" -duration 10s -crash-max 3s -lease 300ms \
     -seed $((RANDOM + 1)) ${CHAOS_FLAGS:-} 2>&1 | grep -E "seed|crashing|FAIL"
   s=${PIPESTATUS[0]}
   if [ $s -ne 137 ]; then
@@ -57,8 +75,13 @@ done
 # agent must notice when it resumes.
 stall=()
 [ "${STALL:-0}" = 1 ] && stall=(-lease 300ms -want-lease-lost)
-./bin/chaos -listen "$sock" -duration ${asecs}s \
-  $([ "${STORM:-0}" = 1 ] && echo -want-sig-in-probe) "${stall[@]}" \
+# The test runtime counts the probe runs during a GC cycle, which the hot
+# workload's probes must see.
+want=()
+[ "${LIB:-}" = libdynpoc-test.so ] && [[ "${CHAOS_FLAGS:-}" == *main.hot* ]] &&
+  want=(-want-gc-runs)
+"${pin[@]}" ./bin/chaos -listen "$sock" -duration ${asecs}s \
+  $([ "${STORM:-0}" = 1 ] && echo -want-sig-in-probe) "${stall[@]}" "${want[@]}" \
   ${CHAOS_FLAGS:-} &
 apid=$!
 if [ "${STALL:-0}" = 1 ]; then

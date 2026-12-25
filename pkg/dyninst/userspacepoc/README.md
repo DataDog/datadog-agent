@@ -411,6 +411,11 @@ the middle of an attach, a toggle or a poll. The run fails unless some
 session lost its lease; each one that does checks the target's text and is
 then detached.
 
+`CONTEND=1` pins the target and the agents to one or two CPUs, shared
+with twice as many busy loops, and runs the target at nice 10: threads
+are preempted in probe runs and stubs, stops of the world wait for threads
+that get little CPU, and the agent can miss its lease.
+
 What makes sure the chaos is about probes that run:
 - Each round picks 70% of its probes (`-hot-frac`) among those that fired in
   earlier rounds, and the rest at random. A run fails unless a quarter of
@@ -425,7 +430,17 @@ What makes sure the chaos is about probes that run:
   line runs on every call: nested calls, a loop, floating point, strings, a
   panic recovered on three calls in four, and many arguments. `-pkgs main.hot
   -want-all-fire` probes only them, keeps each round going until all its
-  probes fired (for up to 5s), and fails unless every probe fired. `soak.sh` runs a third of its chaos runs so.
+  probes fired (for up to 5s, 30s with `CONTEND=1`), and fails unless every
+  probe fired.
+  `soak.sh` runs a third of its chaos runs so.
+- The hot case also allocates lists of pointers (`hotAlloc`), makes round
+  trips through a server goroutine (`hotChan`: its goroutine parks and
+  resumes, maybe on another thread), starts goroutines that recurse with
+  512-byte frames (`hotSpawn`, `hotDeep`: the runtime grows their stacks,
+  copying probed frames) and runs `runtime.GC` on every eighth input.
+  With `libdynpoc-test.so`, the runtime counts the probe runs during a GC
+  cycle (Go's write barrier on, `stat_run_in_gc`), and a hot run fails if
+  there were none.
 
 `soak.sh <hours>` runs these tests in a loop until a deadline, each with a
 random mix of the options above, the agent's probe counts and rates, cgo or

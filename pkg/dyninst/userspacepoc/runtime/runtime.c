@@ -167,6 +167,11 @@ struct dyninst_run {
 static void dyninst_body(void *arg) {
   struct dyninst_run *d = arg;
 #ifdef DYNPOC_TEST
+  // Read in the guarded run: the address comes from the agent.
+  uint64_t gc = __atomic_load_n(&shm->test_gc_flag, __ATOMIC_RELAXED);
+  if (gc && __atomic_load_n((const uint8_t *)gc, __ATOMIC_RELAXED)) {
+    __atomic_fetch_add(&shm->stat_run_in_gc, 1, __ATOMIC_RELAXED);
+  }
   dn_test_misbehave();
 #endif
   dn_run(d->p->cookie, d->in);
