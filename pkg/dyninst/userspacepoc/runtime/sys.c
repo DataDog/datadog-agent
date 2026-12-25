@@ -452,6 +452,12 @@ int dp_vsnprintf(char *buf, size_t n, const char *fmt, va_list ap) {
       continue;
     }
     fmt++;
+    // The alternate form: 0x before a hexadecimal number.
+    int alt = 0;
+    if (*fmt == '#') {
+      alt = 1;
+      fmt++;
+    }
     int lng = 0;
     while (*fmt == 'l' || *fmt == 'z') {
       lng = 1;
@@ -473,6 +479,9 @@ int dp_vsnprintf(char *buf, size_t n, const char *fmt, va_list ap) {
       out_u(&o, lng ? va_arg(ap, unsigned long) : va_arg(ap, unsigned), 10);
       break;
     case 'x':
+      if (alt) {
+        out_s(&o, "0x");
+      }
       out_u(&o, lng ? va_arg(ap, unsigned long) : va_arg(ap, unsigned), 16);
       break;
     case 'p':
