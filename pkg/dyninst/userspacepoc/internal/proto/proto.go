@@ -354,15 +354,30 @@ var BadRingRecords uint64
 
 // PollRing calls fn with the data of up to max committed records of a byte
 // ring and returns the number consumed. The slice passed to fn is only valid
-// during the call.
+// during the call. The target can write the whole ring, so a bad capacity
+// or position drops the rest of the ring rather than reaching outside data
+// or making an unaligned atomic load, which on arm64 is a fault that cannot
+// be recovered.
 func PollRing(r *BRing, data []byte, max int, fn func([]byte)) int {
 	n := 0
 	cons := atomic.LoadUint64(&r.Cons)
-	mask := r.Cap - 1
+	capacity := atomic.LoadUint64(&r.Cap)
+	if capacity < 16 || capacity&(capacity-1) != 0 ||
+		capacity > uint64(len(data)) {
+		atomic.AddUint64(&BadRingRecords, 1)
+		atomic.StoreUint64(&r.Cons, atomic.LoadUint64(&r.Prod))
+		return 0
+	}
+	mask := capacity - 1
 	var tmp []byte
 	for n < max {
 		prod := atomic.LoadUint64(&r.Prod)
 		if cons >= prod {
+			break
+		}
+		if cons&7 != 0 {
+			atomic.AddUint64(&BadRingRecords, 1)
+			atomic.StoreUint64(&r.Cons, prod)
 			break
 		}
 		hdr := (*uint32)(unsafe.Pointer(&data[cons&mask]))
@@ -371,8 +386,7 @@ func PollRing(r *BRing, data []byte, max int, fn func([]byte)) int {
 			break
 		}
 		size := uint64(h &^ BRingDiscard)
-		if size > r.Cap-8 || size > prod-cons-8 || r.Cap&(r.Cap-1) != 0 ||
-			r.Cap > uint64(len(data)) {
+		if prod-cons < 8 || size > capacity-8 || size > prod-cons-8 {
 			// A corrupt header: the rest of the ring cannot be framed.
 			atomic.AddUint64(&BadRingRecords, 1)
 			cons = prod
@@ -386,11 +400,11 @@ func PollRing(r *BRing, data []byte, max int, fn func([]byte)) int {
 			continue
 		}
 		off := (cons + 8) & mask
-		if off+size <= r.Cap {
+		if off+size <= capacity {
 			fn(data[off : off+size])
 		} else {
-			first := r.Cap - off
-			tmp = append(tmp[:0], data[off:]...)
+			first := capacity - off
+			tmp = append(tmp[:0], data[off:capacity]...)
 			tmp = append(tmp, data[:size-first]...)
 			fn(tmp)
 		}
