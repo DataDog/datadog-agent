@@ -3,8 +3,8 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
 
-// Command pins writes the versions of ddtrivy, Trivy and trivy-db that go.mod
-// builds to trivy_pins.txt. The SBOM e2e tests run on changes under
+// Command pins writes the versions of ddtrivy, Trivy, trivy-db and go-rpmdb that
+// go.mod builds to trivy_pins.txt. The SBOM e2e tests run on changes under
 // pkg/util/trivy, so a change of those versions alone runs them too.
 //
 // Usage:
@@ -26,6 +26,7 @@ var modules = []string{
 	"github.com/DataDog/ddtrivy",
 	"github.com/aquasecurity/trivy",
 	"github.com/aquasecurity/trivy-db",
+	"github.com/knqyf263/go-rpmdb",
 }
 
 const header = `# Generated from go.mod by bazel run //pkg/util/trivy/pins:write_trivy_pins. Do not edit.

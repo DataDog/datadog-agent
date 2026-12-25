@@ -3,7 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-//go:build linux
+//go:build linux && cgo
 
 package collectorv2
 
@@ -109,7 +109,7 @@ func TestCopyRpmdbFoldsWAL(t *testing.T) {
 			require.NoError(t, err)
 			defer os.RemoveAll(tempDir)
 
-			// rpmdb.Open opens the copy this way.
+			// immutable=1 reads the copy without a log, as go-rpmdb does.
 			copied, err := sql.Open("sqlite3", "file:"+db+"?mode=ro&immutable=1")
 			require.NoError(t, err)
 			defer copied.Close()

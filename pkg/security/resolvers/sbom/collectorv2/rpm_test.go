@@ -3,12 +3,13 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-//go:build linux
+//go:build linux && cgo
 
 package collectorv2
 
 import (
 	"database/sql"
+	"encoding/binary"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	rpmdb "github.com/knqyf263/go-rpmdb/pkg"
+	_ "github.com/mattn/go-sqlite3" // the driver that writes the databases of the tests
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -117,6 +119,30 @@ func TestRPMListPackagesRemovesCopy(t *testing.T) {
 	left, err := os.ReadDir(tmp)
 	require.NoError(t, err)
 	assert.Empty(t, left, "the scan left its copy of the rpm database")
+}
+
+// TestRPMListPackagesMalformed checks that a malformed rpm database fails the
+// scan.
+func TestRPMListPackagesMalformed(t *testing.T) {
+	// A Berkeley DB of one hash page, whose entries end past the page.
+	data := make([]byte, 1024)
+	binary.LittleEndian.PutUint32(data[12:], 0x061561) // magic number
+	binary.LittleEndian.PutUint32(data[20:], 512)      // page size
+	data[25] = 8                                       // metadata page
+	binary.LittleEndian.PutUint32(data[32:], 1)        // last page
+	binary.LittleEndian.PutUint16(data[512+20:], 244)  // entries
+	data[512+25] = 13                                  // hash page
+	dir := t.TempDir()
+	path := filepath.Join(dir, "var/lib/rpm/Packages")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, data, 0o644))
+	root, err := os.OpenRoot(dir)
+	require.NoError(t, err)
+	defer root.Close()
+
+	pkgs, err := (&rpmScanner{}).ListPackages(t.Context(), root)
+	assert.ErrorContains(t, err, "failed to list packages")
+	assert.Empty(t, pkgs)
 }
 
 // TestRemoveRpmdbCopy checks that removeRpmdbCopy frees the blocks of a copy
