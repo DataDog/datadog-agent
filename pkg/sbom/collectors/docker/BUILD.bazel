@@ -1,21 +1,58 @@
 load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 go_library(
     name = "docker",
     srcs = [
+        "containerd.go",
         "doc.go",
         "docker.go",
+        "nocontainerd.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/sbom/collectors/docker",
     visibility = ["//visibility:public"],
     deps = [
         "//comp/core/config",
         "//comp/core/workloadmeta/def",
+        "//pkg/config/env",
         "//pkg/sbom",
         "//pkg/sbom/collectors",
+        "//pkg/util/containerd",
         "//pkg/util/docker",
+        "//pkg/util/log",
         "//pkg/util/option",
+        "//pkg/util/system/socket",
         "//pkg/util/trivy",
+        "@com_github_containerd_containerd_v2//client",
+        "@com_github_containerd_errdefs//:errdefs",
         "@com_github_moby_moby_client//:client",
+    ],
+)
+
+dd_agent_go_test(
+    name = "docker_test",
+    srcs = ["containerd_test.go"],
+    embed = [":docker"],
+    gotags_sets = [[
+        "cel",
+        "containerd",
+        "docker",
+        "kubelet",
+        "trivy",
+    ]],
+    include_default = False,
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [
+        "//comp/core/workloadmeta/def",
+        "//pkg/sbom",
+        "//pkg/util/containerd",
+        "//pkg/util/docker",
+        "//pkg/util/log",
+        "//pkg/util/trivy",
+        "@com_github_containerd_containerd_v2//client",
+        "@com_github_containerd_errdefs//:errdefs",
+        "@com_github_moby_moby_client//:client",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
     ],
 )
