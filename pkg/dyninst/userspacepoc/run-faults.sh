@@ -18,7 +18,7 @@ run() {
   shift
   echo "=== $name"
   if TARGET_FLAGS="${TARGET_FLAGS:-}" AGENT_FLAGS="$*" ./run-dn.sh "$secs" >"/tmp/faults.$name.log" 2>&1; then
-    grep -E "^hits|^aborted|disabled by the runtime" "/tmp/faults.$name.log" | head -4
+    awk '/^hits|^aborted|disabled by the runtime/ && n++ < 4' "/tmp/faults.$name.log"
     echo "=== $name passed"
   else
     tail -25 "/tmp/faults.$name.log"

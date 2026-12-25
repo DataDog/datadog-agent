@@ -38,8 +38,8 @@ wait $tpid
 st=$?
 set -e
 echo "--- target (exit $st)"
-grep -E "target OK|fatal|panic" "$out" | head -5
-grep "dynpoc:" "$out" | head -5
+awk '/target OK|fatal|panic/ && n++ < 5' "$out"
+awk '/dynpoc:/ && n++ < 5' "$out"
 rm -f "$out"; sudo rm -f "$sock"
 # Agent 1 must have died of SIGKILL (137).
 [ $s1 -eq 137 ] && [ $s2 -eq 0 ] && [ $s3 -eq 0 ] && [ $st -eq 0 ]

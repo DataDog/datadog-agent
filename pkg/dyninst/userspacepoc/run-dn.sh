@@ -34,6 +34,6 @@ wait $tpid
 tstatus=$?
 set -e
 echo "--- target (exit $tstatus)"
-grep -v '^worker ' "$out" | head -40
+awk '!/^worker / && n++ < 40' "$out"
 rm -f "$out" "$sock"
 [ $astatus -eq 0 ] && [ $tstatus -eq 0 ]

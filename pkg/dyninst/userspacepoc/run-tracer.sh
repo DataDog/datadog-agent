@@ -46,7 +46,7 @@ wait $apid
 astatus=$?
 set -e
 echo "--- target (exit $tstatus)"
-grep -v '^worker ' "$tout" | head -40
+awk '!/^worker / && n++ < 40' "$tout"
 echo "--- fake agent (exit $astatus)"
 cat "$aout"
 echo "--- $(wc -l <"$snaps") snapshots; the first:"

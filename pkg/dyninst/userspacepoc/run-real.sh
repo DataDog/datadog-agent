@@ -200,7 +200,9 @@ wait $cpid
 cstatus=$?
 set -e
 echo "--- program (alive $alive)"
-grep -E "dynpoc|panic|fatal error|SIGSEGV|unexpected signal" "$out" | head -40
+# One process that reads all of its input: with pipefail, a head that exits
+# early would fail the script with the writer's SIGPIPE.
+awk '/dynpoc|panic|fatal error|SIGSEGV|unexpected signal/ && n++ < 40' "$out"
 echo "--- checker"
 tail -3 "$chk"
 fatal=0
