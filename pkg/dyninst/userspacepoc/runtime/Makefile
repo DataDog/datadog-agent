@@ -19,9 +19,22 @@ PROGFLAGS = $(BASEFLAGS) -fsigned-char -I../native/shim -I../../ebpf
 LDFLAGS = -shared -nostdlib -Wl,-Bsymbolic -Wl,-z,now -Wl,--no-undefined \
 	-Wl,-z,noexecstack
 NATIVE = ../native
-OBJS = runtime.o sys.o tramp_amd64.o tramp_arm64.o prog.o native.o
+# The library is built twice: libdynpoc.so, and libdynpoc-test.so with the
+# test hooks (-DDYNPOC_TEST: injected misbehavior, DYNPOC_NO_STW and
+# DYNPOC_CLOBBER), from objects under test/.
+LIB ?= libdynpoc.so
+O ?=
+DEFS ?=
+OBJS = $(addprefix $(O),runtime.o sys.o tramp_amd64.o tramp_arm64.o prog.o \
+	native.o)
 
-libdynpoc.so: $(OBJS)
+all: $(LIB)
+ifeq ($(O),)
+	@$(MAKE) --no-print-directory LIB=libdynpoc-test.so O=test/ \
+		DEFS=-DDYNPOC_TEST
+endif
+
+$(LIB): $(OBJS)
 	$(CC) $(LDFLAGS) -o $@ $(OBJS) -lgcc
 	@# Loadable by the pure-Go loader: no dependencies, nothing undefined,
 	@# and only relative relocations.
@@ -31,24 +44,31 @@ libdynpoc.so: $(OBJS)
 		grep -v RELATIVE | grep . || \
 		(echo "$@ has non-relative relocations" && false)
 
-runtime.o: runtime.c dynpoc.h sys.h $(NATIVE)/native.h
-	$(CC) $(BASEFLAGS) $(CFLAGS) -c -o $@ runtime.c
+$(O)runtime.o: runtime.c dynpoc.h sys.h $(NATIVE)/native.h
+	@mkdir -p $(@D)
+	$(CC) $(BASEFLAGS) $(CFLAGS) $(DEFS) -c -o $@ runtime.c
 
 # -ffreestanding keeps the compiler from turning memcpy's loop into a call
 # to memcpy.
-sys.o: sys.c sys.h
+$(O)sys.o: sys.c sys.h
+	@mkdir -p $(@D)
 	$(CC) $(BASEFLAGS) $(CFLAGS) -ffreestanding -c -o $@ sys.c
 
-tramp_%.o: tramp_%.S
+$(O)tramp_%.o: tramp_%.S
+	@mkdir -p $(@D)
 	$(CC) $(BASEFLAGS) -c -o $@ $<
 
-prog.o: $(NATIVE)/prog.c $(NATIVE)/native.h $(wildcard $(NATIVE)/shim/*.h) \
+$(O)prog.o: $(NATIVE)/prog.c $(NATIVE)/native.h $(wildcard $(NATIVE)/shim/*.h) \
 		$(wildcard ../../ebpf/*.h) ../../ebpf/event.c
+	@mkdir -p $(@D)
 	$(CC) $(PROGFLAGS) -w -c -o $@ $(NATIVE)/prog.c
 
-native.o: $(NATIVE)/native.c $(NATIVE)/native.h dynpoc.h sys.h \
+$(O)native.o: $(NATIVE)/native.c $(NATIVE)/native.h dynpoc.h sys.h \
 		$(wildcard $(NATIVE)/shim/*.h)
-	$(CC) $(PROGFLAGS) $(CFLAGS) -c -o $@ $(NATIVE)/native.c
+	@mkdir -p $(@D)
+	$(CC) $(PROGFLAGS) $(CFLAGS) $(DEFS) -c -o $@ $(NATIVE)/native.c
 
 clean:
-	rm -f libdynpoc.so $(OBJS)
+	rm -rf libdynpoc.so libdynpoc-test.so *.o test
+
+.PHONY: all clean

@@ -89,7 +89,15 @@ static inline void cpu_relax(void) {
 // ---------------------------------------------------------------------------
 // Probe handler.
 
+// Test hooks, built only into libdynpoc-test.so (-DDYNPOC_TEST): with
+// DYNPOC_CLOBBER=1 the handler zeroes the argument and vector registers
+// after the run, so that the stress target detects any state the trampoline
+// fails to restore, and the probes' test_inject misbehaves on purpose.
+#ifdef DYNPOC_TEST
 static int clobber_regs;
+#else
+#define clobber_regs 0
+#endif
 
 // Returns the probe if it is enabled, counting the hit and choosing the test
 // injection for it.
@@ -108,9 +116,13 @@ static struct dynpoc_probe *probe_hit(uint32_t id, uint32_t *inject) {
   __atomic_fetch_add(&shm->stat_handler_calls, 1, __ATOMIC_RELAXED);
   uint64_t hit = __atomic_add_fetch(&p->hits, 1, __ATOMIC_RELAXED);
   *inject = 0;
+#ifdef DYNPOC_TEST
   if (p->test_inject && p->test_every && hit % p->test_every == 0) {
     *inject = p->test_inject;
   }
+#else
+  (void)hit;
+#endif
   return p;
 }
 
@@ -157,7 +169,9 @@ struct dyninst_run {
 
 static void dyninst_body(void *arg) {
   struct dyninst_run *d = arg;
+#ifdef DYNPOC_TEST
   dn_test_misbehave();
+#endif
   dn_run(d->p->cookie, d->in, d->st, d->nst);
 }
 
@@ -578,9 +592,14 @@ static uint64_t stw_gen;
 static uint64_t stw_release;
 // Low 32 bits of stw_release, the futex word stopped threads sleep on.
 static uint32_t stw_release_word;
-// Set from DYNPOC_NO_STW=1: patch without stopping other threads. Only for
-// demonstrating that the stop-the-world protocol is needed.
+// Set from DYNPOC_NO_STW=1 in libdynpoc-test.so: patch without stopping
+// other threads. Only for demonstrating that the stop-the-world protocol is
+// needed.
+#ifdef DYNPOC_TEST
 static int stw_disabled;
+#else
+#define stw_disabled 0
+#endif
 static char stw_dirbuf[65536];
 
 typedef void (*sigaction_fn)(int, siginfo_t *, void *);
@@ -1758,13 +1777,15 @@ static void unlink_shm(void) {
 static int start_locked(void) {
   dp_init();
   self_pid = dp_getpid();
+#ifdef DYNPOC_TEST
   const char *nostw = dp_getenv("DYNPOC_NO_STW");
   stw_disabled = nostw && nostw[0] == '1';
+  const char *clob = dp_getenv("DYNPOC_CLOBBER");
+  clobber_regs = clob && clob[0] == '1';
+#endif
   if (proc_mem_fd < 0) {
     proc_mem_fd = (int)dp_open("/proc/self/mem", O_RDWR | O_CLOEXEC, 0);
   }
-  const char *clob = dp_getenv("DYNPOC_CLOBBER");
-  clobber_regs = clob && clob[0] == '1';
   page_size = dp_page_size;
   int cr = check_shadow_stack();
 #if defined(__x86_64__)

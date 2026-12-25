@@ -10,6 +10,8 @@
 set -uo pipefail
 cd "$(dirname "$0")"
 secs=${1:-5}
+# The injections need the runtime built with the test hooks.
+export LIB=libdynpoc-test.so
 fail=0
 run() {
   name=$1

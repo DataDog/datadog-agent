@@ -20,7 +20,9 @@ if [ -z "${NO_BUILD_DNAGENT:-}" ]; then
   go build -tags bpf -o bin/dnagent ./cmd/dnagent
 fi
 out=$(mktemp)
-lib=$PWD/runtime/libdynpoc.so
+# LIB=libdynpoc-test.so runs the build with the test hooks (dnagent
+# -inject, DYNPOC_NO_STW, DYNPOC_CLOBBER).
+lib=$PWD/runtime/${LIB:-libdynpoc.so}
 ./bin/testprog -duration ${tsecs}s -load "$lib" ${TARGET_FLAGS:-} >"$out" 2>&1 &
 tpid=$!
 sleep 1

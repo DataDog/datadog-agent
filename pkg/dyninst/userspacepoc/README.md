@@ -175,7 +175,11 @@ and [Guarded runs](#guarded-runs)).
 
 `DYNPOC_CLOBBER=1` makes the handler zero the argument and vector registers
 after the run, before returning, so the stress target detects any state the
-trampoline fails to restore.
+trampoline fails to restore. It, `DYNPOC_NO_STW=1` and the injected
+misbehavior of the fault tests (`dnagent -inject`) work only in
+`libdynpoc-test.so`, which the Makefile builds next to `libdynpoc.so` with
+`-DDYNPOC_TEST`; `LIB=libdynpoc-test.so ./run-dn.sh` uses it, and
+`run-faults.sh` always does.
 
 ## Starting the runtime
 
@@ -1329,7 +1333,7 @@ AGENT_FLAGS=-toggle-interval=1ms ./run-dn.sh 30
 ```
 
 ```bash
-DYNPOC_NO_STW=1 AGENT_FLAGS=-toggle-interval=1ms ./run-dn.sh 20
+LIB=libdynpoc-test.so DYNPOC_NO_STW=1 AGENT_FLAGS=-toggle-interval=1ms ./run-dn.sh 20
 ```
 
 With a cgo target:

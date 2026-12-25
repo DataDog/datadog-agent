@@ -182,7 +182,9 @@ static struct dn_ctx* dn_ctx_get(uint32_t tid) {
   return NULL;
 }
 
+#ifdef DYNPOC_TEST
 static void dn_test_fault(void);
+#endif
 
 // Locks hold the id of the context whose run holds them, so an aborted run
 // releases a lock only if it actually got it.
@@ -213,9 +215,11 @@ static void dn_lock(int* l) {
       }
     }
   }
+#ifdef DYNPOC_TEST
   if (c && c->inject == DYNPOC_INJECT_LOCK) {
     dn_test_fault();
   }
+#endif
 }
 
 static void dn_unlock(int* l) {
@@ -506,9 +510,11 @@ long dn_ringbuf_output(struct dn_map* m, const void* data, uint64_t size,
   __atomic_store_n(hdr, (uint32_t)size | DYNPOC_BRING_BUSY, __ATOMIC_RELAXED);
   __atomic_store_n(&r->prod, prod + total, __ATOMIC_RELEASE);
   dn_unlock((int*)&r->lock);
+#ifdef DYNPOC_TEST
   if (c && c->inject == DYNPOC_INJECT_RING) {
     dn_test_fault();
   }
+#endif
   dn_ring_copy(m->ring_data, cap, prod + 8, data, size);
   __atomic_store_n(hdr, (uint32_t)size, __ATOMIC_RELEASE);
   if (c) {
@@ -761,6 +767,7 @@ int dn_watchdog(uint64_t now, uint64_t budget, int sig) {
   return sent;
 }
 
+#ifdef DYNPOC_TEST
 // Test injections (enum dynpoc_test_inject).
 
 static void dn_test_fault(void) {
@@ -798,6 +805,7 @@ void dn_test_misbehave(void) {
     break;
   }
 }
+#endif
 
 void dn_init(struct dynpoc_shm* shm, int pid) {
   dn_shm = shm;
