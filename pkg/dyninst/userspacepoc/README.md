@@ -13,8 +13,8 @@ uprobes and no ptrace are involved. Instead:
   runs dyninst's event program compiled as native code and writes the
   snapshot to a ring in shared memory, and
 - an ordinary agent process running as the same user tells the library what to
-  patch and consumes the events, or the program does that itself (see
-  [Agentless mode](#agentless-mode)).
+  patch and consumes the events, or dd-trace-go does that in the program
+  (see [Inside the tracer](#inside-the-tracer)).
 
 It is part of the repository's main module, because `cmd/dnagent` reuses
 dyninst's packages, but it is built with plain `go build` rather than the
@@ -41,11 +41,10 @@ it; it has been removed. Some results below were measured with it.)
 | `cmd/testprog` | The stress program described below. `cgo.go` holds its cgo calls and the `dlopen` path; `nocgo.go` the pure-Go equivalents for static builds. |
 | `native/` | Phase 2: `prog.c` compiles `pkg/dyninst/ebpf/event.c` against the stand-in BPF headers in `shim/`; `native.c` implements the maps and helpers. |
 | `cmd/dnagent` | Phase 2: compiles Live Debugger probes with dyninst, loads the program's constants and maps into the runtime, attaches, and decodes snapshots with dyninst's decoder. |
-| `internal/driver` | What an agent does, for `cmd/dnagent` and for agentless mode: compiles probes with dyninst for one process, loads the program into its runtime, patches the attach points, and decodes the snapshots. |
+| `internal/driver` | What an agent does, for `cmd/dnagent` and the tracer: compiles probes with dyninst for one process, loads the program into its runtime, patches the attach points, and decodes the snapshots. |
 | `run-dn.sh` | Builds everything and runs `dnagent` against `testprog`: `./run-dn.sh [agent secs] [target secs]`. `TARGET_FLAGS` and `AGENT_FLAGS` pass extra flags through (`AGENT_FLAGS=-toggle-interval=1ms` removes and restores the patches every millisecond); `LOAD=dlopen` or `LOAD=go` start the runtime from the running target instead of `LD_PRELOAD` (`go` builds the target without cgo). |
 | `cmd/benchprog`, `run-bench.sh` | The cost of a hit, with the runtime and with eBPF (`dnagent -ebpf`). See [Cost of a probe hit](#cost-of-a-probe-hit-compared-to-ebpf). |
 | `run-faults.sh`, `run-crash.sh` | Phase 2 with misbehaving probe runs, and with an agent that dies with probes installed. See [Fault isolation](#fault-isolation-and-agent-crashes). |
-| `run-agentless.sh` | `testprog` as its own agent, with no agent process. See [Agentless mode](#agentless-mode). |
 | `tracerprobes` | Live Debugger probes run by dd-trace-go itself: an applier the tracer hands its Remote Config probes to. See [Inside the tracer](#inside-the-tracer). |
 | `cmd/fakeagent`, `run-tracer.sh` | A stand-in agent that serves probes through Remote Config and checks what the tracer uploads, and the script that runs it against `testprog`. |
 | `cmd/weblog` | The system-tests Go weblog's debugger endpoints, with the tracer and `tracerprobes`. See [system-tests](#system-tests). |
@@ -629,7 +628,7 @@ same four probes ran again on the arm64 VM, all with 0 decode errors:
 preloaded; 38.9M hits, 42,000 snapshots and 982 faults in 10s with
 `goload`; 38.1M hits, 42,000 snapshots and 951 faults in 10s with
 `dlopen`. `run-faults.sh` passed every case (preloaded), and agentless
-mode with the two line probes took 24,000 snapshots with 960 faults
+mode (since removed) with the two line probes took 24,000 snapshots with 960 faults
 reported at the site. `testprog`'s line loop now also calls `lineStore`
 and `lineMulti` (see below), which lowers its rate. Their amd64 test lines
 do not qualify on arm64 (they start with `ADRP` and `BL`).
@@ -672,8 +671,7 @@ effects. The site gets one of two patches:
   signal per hit (see below).
 
 `dnagent -line-patch` is `auto` (the default: jmp where it is safe, int3
-elsewhere), `jmp` (reject lines without a safe region) or `int3`. Agentless
-mode uses `auto`.
+elsewhere), `jmp` (reject lines without a safe region) or `int3`.
 
 Relocation, in the stub's copy of the displaced instructions:
 
@@ -773,7 +771,7 @@ and each of its iterations takes two signals.
   runtime restored all seven sites (6-byte entry regions, the 1-byte int3
   sites and the 7-, 5- and 8-byte line regions), the live text matched
   the binary, and the second agent's 30,000 snapshots all decoded.
-- Agentless mode with the seven probes, 5s: 21.5M hits and 42,000
+- Agentless mode (since removed) with the seven probes, 5s: 21.5M hits and 42,000
   snapshots (`dlopen`), 21.7M and 42,000 (`goload`), 22.2M and 42,001
   (`LD_PRELOAD`), 0 decode errors.
 - Regressions, also on the EC2 machine: the default entry probes
@@ -1030,67 +1028,29 @@ item marked as a failed read" and delivered more records than hits. That
 does not change the timing, but it is a dyninst bug under investigation;
 the runtime's events all decoded.
 
-## Agentless mode
+## Compiling and decoding in the program (measured, removed)
 
-The agent's work does not have to happen in another process. With
-`-agentless`, `testprog` is its own agent: once it has started the runtime,
-a goroutine compiles the probes from `/proc/self/exe` with dyninst's
-pipeline, loads the program into the runtime, patches the attach points,
-and decodes the snapshots, all with `internal/driver`, the code `dnagent`
-uses. The snapshots go to a file (`-agentless-out`), one JSON document per
-line: the payload, in the intake's format, that a tracer would upload.
+An earlier version also ran the agent's work inside the program: `testprog
+-agentless` compiled the probes from `/proc/self/exe`, loaded and patched
+them, and decoded the snapshots, with `internal/driver`, through the same
+shared memory and mailbox. It worked with every start method (16-19M hits
+and 12,000 snapshots in 5s, 0 decode errors, on the arm64 VM) and was
+removed because Live Debugger probes arrive through Remote Config, which
+the agent serves: only the core Agent receives probes, compiles them and
+decodes the snapshots. What it measured is the cost of doing that work in
+the application, in a quiet process:
 
-Nothing in the runtime changes. The session talks to its own runtime
-through the same shared memory and mailbox as a separate agent would. A
-patch's stop-the-world also stops the session's thread, which is only
-waiting for the command's acknowledgement. The session still holds a
-lease, so a session that hangs while the process lives on loses its
-probes.
-
-`run-agentless.sh` runs it with each start method (`LOAD=dlopen`, the
-default, `LOAD=go` for a static binary, and `LOAD=preload`), checks that
-every snapshot decodes and that no run was aborted, and `testprog` checks
-its own results as usual. On the arm64 VM, 5s each, entry probes on
-`main.probed` and `main.handle` unless noted:
-
-| Case | Hits | Snapshots | Decode errors | Compile | Attach |
-|---|---|---|---|---|---|
-| `dlopen` | 16.2M | 12,000 | 0 | 1.19s | 192ms |
-| `go` (static binary) | 18.6M | 12,000 | 0 | 2.2s | 265ms |
-| `preload` | 17.9M | 12,000 | 0 | 1.32s | 135ms |
-| `dlopen`, plus two line probes | 24.5M | 24,000 | 0 | 959ms | 192ms |
-
-Compile and attach times are wall time while 16 workers keep the 8 CPUs
-busy and the program forces a GC every 20ms. The cost moves into the
-application, so it was also measured in a quiet process (`-workers 0`,
-two runs):
-
-- **Compiling** the two probes took 275-327ms of wall time and 221-239ms
-  of CPU, and allocated 121MB; the heap in use grew by 8-9MB and the RSS
-  by 11-12MB. That is paid when probes change, not per hit.
-- **Decoding** a snapshot takes 17-19µs of CPU (17-29µs in the busy runs):
-  about 2% of a core per probe at the 1,000 snapshots per second these
-  runs allow. The agent spends this CPU today.
+- **Compiling** two probes took 275-327ms of wall time and 221-239ms of
+  CPU, and allocated 121MB; the heap in use grew by 8-9MB and the RSS by
+  11-12MB.
+- **Decoding** a snapshot took 17-19µs of CPU: about 2% of a core per
+  probe at 1,000 snapshots per second.
 - **The binary** grows; see below.
-
-The probe hits cost the same as with an agent.
-
-What a tracer would need that the PoC does not do:
-
-- **Probe configuration.** The probes come from a flag. A tracer gets
-  Live Debugger configuration through Remote Config, which it reaches
-  through the agent today, so an agentless tracer needs another way to
-  get it.
-- **Upload.** The snapshots go to a file. A tracer would send them to the
-  intake itself, with an API key.
-- **A smaller footprint.** The compiler could stay out of the application,
-  for example in a helper process or the backend, given the binary's debug
-  information; the decoder and the runtime are the parts that need to be in
-  the process.
 
 ### Binary size
 
-Agentless mode links dyninst's compiler and decoder into the program. As
+Compiling and decoding in the program links dyninst's compiler and decoder
+into it. As
 dyninst stands, that brings much more: `pkg/dyninst/loader`, needed for its
 serialization, also loads programs into the kernel, so it imports
 `pkg/ebpf`, the agent's configuration, `cilium/ebpf`, and the agent's
@@ -1112,13 +1072,14 @@ and started under the `tracer` tag for comparison:
 | Build | Size | Over the plain program |
 |---|---|---|
 | plain | 3.3MB | |
-| agentless, with the kernel loader (`-tags bpf`) | 17.0MB | +13.7MB |
-| agentless (`-tags bpf,dyninst_native`) | 9.3MB | +6.0MB |
+| compiler and decoder, with the kernel loader (`-tags bpf`) | 17.0MB | +13.7MB |
+| compiler and decoder (`-tags bpf,dyninst_native`) | 9.3MB | +6.0MB |
 | tracer | 19.9MB | +16.6MB |
-| tracer and agentless, with the kernel loader | 26.8MB | +23.5MB (+6.9MB over the tracer) |
-| tracer and agentless | 23.7MB | +20.4MB (+3.8MB over the tracer) |
+| tracer, compiler and decoder, with the kernel loader | 26.8MB | +23.5MB (+6.9MB over the tracer) |
+| tracer, compiler and decoder | 23.7MB | +20.4MB (+3.8MB over the tracer) |
 
-A program that already has the tracer pays 3.8MB for agentless mode,
+A program that already has the tracer pays 3.8MB for the compiler and
+decoder,
 because the tracer already links much of what dyninst uses (`debug/elf`,
 `debug/dwarf`, `encoding/json`, `regexp`, `compress/zlib`, crypto). `libdynpoc.so`
 comes on top, as a file (or embedded): 0.6MB as built, 130KB stripped
@@ -1284,7 +1245,7 @@ verifier would accept, unchanged.
 **Binary size** (`cmd/sizeprobe`, static arm64): importing `tracerprobes`
 takes a program with the tracer from 19.6MB to 23.7MB (+4.1MB; without
 DWARF, 14.8MB to 17.9MB, +3.2MB). That is the 3.95MB of
-[agentless mode](#binary-size) and 0.15MB for the uploader, `rcjson` and
+[the compiler and decoder](#binary-size) and 0.15MB for the uploader, `rcjson` and
 the applier.
 
 What is not done:
@@ -1402,13 +1363,6 @@ Fault isolation and agent crashes:
 ./run-crash.sh
 ```
 
-Agentless mode (the target is its own agent; `LOAD=go` and
-`LOAD=preload` also work):
-
-```bash
-./run-agentless.sh 5
-```
-
 ```bash
 ./run-tracer.sh
 ```
@@ -1428,8 +1382,8 @@ AGENT_FLAGS="-funcs main.probed,main.handle,main.lineTarget@lines.go:18,main.lin
 ```
 
 The amd64 line probes, which also cover jmp regions (`-line-patch int3` or
-`jmp` forces one kind of site; the same `-funcs` work with `PROBES=` for
-`run-agentless.sh` and with `AGENT_FLAGS` for `run-crash.sh`):
+`jmp` forces one kind of site; the same `-funcs` work with `AGENT_FLAGS`
+for `run-crash.sh`):
 
 ```bash
 AGENT_FLAGS="-funcs main.probed,main.handle,main.lineTarget@lines.go:18,main.lineTarget@lines.go:20,main.lineStore@lines.go:79,main.lineStore@lines.go:80,main.lineMulti@lines.go:102" ./run-dn.sh 10

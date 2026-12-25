@@ -1,7 +1,8 @@
 //go:build linux && bpf
 
-// Command sizeprobe links chosen parts of agentless mode, so that their
-// binary size can be measured. It is not meant to be run.
+// Command sizeprobe links chosen parts of the in-process compiler, decoder
+// and tracer probes, so that their binary size can be measured. It is not
+// meant to be run.
 package main
 
 import (
