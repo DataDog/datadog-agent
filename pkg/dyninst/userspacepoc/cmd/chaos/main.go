@@ -27,6 +27,7 @@ import (
 	"log"
 	"math/rand"
 	"os"
+	"runtime/pprof"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -206,8 +207,21 @@ func main() {
 		}()
 	}
 	deadline := time.Now().Add(*duration)
+	// A round that goes on this long is stuck somewhere: the goroutines'
+	// stacks say where.
+	const stuckAfter = time.Minute
+	var stuck *time.Timer
 	for time.Now().Before(deadline) {
 		st.rounds++
+		if stuck != nil {
+			stuck.Stop()
+		}
+		roundNo := st.rounds
+		stuck = time.AfterFunc(stuckAfter, func() {
+			log.Printf("round %d: still going after %v; goroutines:", roundNo,
+				stuckAfter)
+			_ = pprof.Lookup("goroutine").WriteTo(os.Stderr, 2 /* debug */)
+		})
 		sweep := rng.Float64() < *sweepFrac
 		var specs []string
 		if sweep {
@@ -228,7 +242,12 @@ func main() {
 		if err != nil {
 			fail("probe definitions: %v", err)
 		}
+		t0 := time.Now()
 		cp, err := t.Compile(defs)
+		if d := time.Since(t0); d > 5*time.Second {
+			log.Printf("round %d: compiling %d probes took %v", st.rounds,
+				len(defs), d.Round(time.Millisecond))
+		}
 		if err != nil {
 			st.compileErrs++
 			log.Printf("round %d: compile %v: %v", st.rounds, specs, err)
@@ -382,6 +401,9 @@ func main() {
 		checkTarget("after detach")
 	}
 	fin := stats(s)
+	if stuck != nil {
+		stuck.Stop()
+	}
 	fmt.Printf("rounds %d, attached %d, compile errors %d, attach errors %d "+
 		"(%d functions refused), toggles %d, distinct probes %d\n",
 		st.rounds, st.attached, st.compileErrs, st.attachErrs, len(bad),

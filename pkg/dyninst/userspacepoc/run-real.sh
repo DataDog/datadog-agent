@@ -154,8 +154,11 @@ for i in $(seq 1 ${CRASHES:-0}); do
 done
 stall=()
 [ "${STALL:-0}" = 1 ] && stall=(-lease 300ms -want-lease-lost)
+# Most of the candidate functions never run under the benchmark: a round
+# picks a few at random, and the rest among those that fired before
+# (-hot-frac), so a smaller fraction of them fires than in testprog.
 ./bin/chaos -listen "$sock" -duration ${asecs}s -pkgs "$pkgs" \
-  -rate 1000000000 "${stall[@]}" ${CHAOS_FLAGS:-} &
+  -rate 1000000000 -min-fired 0.05 "${stall[@]}" ${CHAOS_FLAGS:-} &
 apid=$!
 bg+=($!)
 if [ "${STALL:-0}" = 1 ]; then
