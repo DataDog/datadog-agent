@@ -402,6 +402,28 @@ func main() {
 			if hotRunsAddr != 0 && runsOn < 16 {
 				idle = map[string]bool{"main.hotRun": true}
 			}
+			if *wantAllFire && len(firedFns(ses, funcs)) == 0 {
+				// No probe fired: say whether the probes were in place and
+				// whether the workload ran.
+				ss := ses.C.S
+				log.Printf("round %d: nothing fired: hotRun ends while on %d, "+
+					"in all %d; restoring %d, lease %v, heartbeat %d, "+
+					"expiries %d", st.rounds, runsOn, hotRuns(),
+					atomic.LoadUint64(&ss.Restoring),
+					time.Duration(atomic.LoadUint64(&ss.LeaseNs)),
+					atomic.LoadUint64(&ss.Heartbeat),
+					atomic.LoadUint64(&ss.StatLeaseExpiries))
+				pcs, _ := ses.SiteHits()
+				for i := range pcs {
+					log.Printf("  site %#x: %s", pcs[i], slotState(ses, i))
+				}
+				if err := text.check(pid); err != nil {
+					log.Printf("  %v", err)
+				} else {
+					log.Printf("  the target's text is unpatched")
+				}
+				dumpThreads(pid)
+			}
 			hot.record(specs, ses, funcs, idle)
 			if sweep {
 				sweeps.record(ses, funcs, idle)

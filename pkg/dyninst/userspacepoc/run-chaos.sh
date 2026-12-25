@@ -99,12 +99,35 @@ astatus=$?
 [ -n "${scpid:-}" ] && kill $scpid 2>/dev/null
 kill -CONT $tpid 2>/dev/null
 touch "$done"
+# The target stops within a second of done appearing; one that is still up
+# after 60s hung: its threads' states and its goroutines go to the log.
+for _ in $(seq 1 600); do
+  kill -0 $tpid 2>/dev/null || break
+  sleep 0.1
+done
+hung=0
+if kill -0 $tpid 2>/dev/null; then
+  hung=1
+  echo "TARGET HUNG: still running 60s after the agents finished"
+  for t in /proc/$tpid/task/*; do
+    echo "  $(cut -d' ' -f1-3 $t/stat 2>/dev/null) wchan $(cat $t/wchan 2>/dev/null)" \
+      "syscall $(cut -d' ' -f1 $t/syscall 2>/dev/null)"
+  done
+  kill -QUIT $tpid 2>/dev/null
+  sleep 5
+  kill -KILL $tpid 2>/dev/null
+fi
 wait $tpid
 tstatus=$?
 set -e
 echo "--- target (exit $tstatus)"
-# One process that reads all of its input: with pipefail, a head that exits
-# early would fail the script with the writer's SIGPIPE.
-awk '!/^worker / && n++ < 40' "$out"
+# A hung target's goroutine dump is printed whole. Otherwise, one process
+# that reads all of its input: with pipefail, a head that exits early would
+# fail the script with the writer's SIGPIPE.
+if [ $hung = 1 ]; then
+  tail -n 2000 "$out"
+else
+  awk '!/^worker / && n++ < 40' "$out"
+fi
 rm -f "$out" "$sock" "$done"
 [ $astatus -eq 0 ] && [ $tstatus -eq 0 ]
