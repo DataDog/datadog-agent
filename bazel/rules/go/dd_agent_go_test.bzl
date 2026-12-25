@@ -94,13 +94,17 @@ def dd_agent_go_test(
     """
     user_tags = tags or []
     user_tcw = [] if target_compatible_with == None else target_compatible_with
+    keep_symbols = (
+        Label("//bazel/rules/go:keep_test_symbols_enabled"),
+        Label("//bazel/rules/go:compilation_mode_dbg"),
+        Label("//bazel/rules/go:rules_go_debug"),
+    )
     kwargs["gc_linkopts"] = kwargs.get("gc_linkopts", []) + selects.with_or({
-        (
-            Label("//bazel/rules/go:keep_test_symbols_enabled"),
-            Label("//bazel/rules/go:compilation_mode_dbg"),
-            Label("//bazel/rules/go:rules_go_debug"),
-        ): [],
-        "//conditions:default": ["-s", "-w"],
+        keep_symbols + (Label("//bazel/rules/go:keep_test_symtab_enabled"),): [],
+        "//conditions:default": ["-s"],
+    }) + selects.with_or({
+        keep_symbols: [],
+        "//conditions:default": ["-w"],
     })
 
     #TODO(regis): make our Gazelle extension manage the following attributes (didn't want to bloat #56569)

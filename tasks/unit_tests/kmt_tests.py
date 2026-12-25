@@ -531,7 +531,7 @@ class TestLocalBazelPrepare(unittest.TestCase):
                 patch.object(kmt, "bazel") as mock_bazel,
                 self.assertRaises(ie.Exit) as cm,
             ):
-                kmt.prepare(ctx, "system-probe", stack="st", arch=amd64, ci=False, compile_only=False)
+                kmt.prepare(ctx, "system-probe", stack="st", arch=amd64, compile_only=False)
             msg = str(cm.exception)
             self.assertIn("requires a matching x86_64 host", msg)
             self.assertNotIn("Linux x86_64 host", msg)
@@ -539,7 +539,7 @@ class TestLocalBazelPrepare(unittest.TestCase):
             mock_compiler.assert_not_called()
             mock_bazel.assert_not_called()
 
-    def test_prepare_local_vs_ci_dispatch(self):
+    def test_prepare_bazel_dispatch(self):
         ctx = MagicMock()
         amd64, arm64 = Arch.from_str("x86_64"), Arch.from_str("arm64")
         with tempfile.TemporaryDirectory() as tmp:
@@ -549,25 +549,23 @@ class TestLocalBazelPrepare(unittest.TestCase):
                 patch.object(kmt.KMTPaths, "repo_root", new_callable=lambda: property(lambda _self: tmp_path)),
                 patch.object(kmt, "bazel") as mock_bazel,
                 patch.object(kmt, "get_compiler") as mock_get_compiler,
-                patch.object(kmt, "kmt_sysprobe_prepare") as mock_ci_sysprobe,
                 patch.object(kmt.platform, "system", return_value="Linux"),
                 patch.object(kmt.Arch, "local", return_value=amd64),
             ):
-                kmt._prepare(ctx, "st", "system-probe", amd64, packages="./pkg/ebpf", ci=False, compile_only=True)
+                kmt._prepare(ctx, "st", "system-probe", amd64, packages="./pkg/ebpf", compile_only=True)
                 mock_bazel.assert_called_once_with(
-                    "run", "--//bazel/kmt:packages=./pkg/ebpf", "//bazel/kmt:install_sysprobe_x86_64", "--", destdir
+                    "run",
+                    "--//bazel/rules/go:keep_test_symtab",
+                    "--//bazel/kmt:packages=./pkg/ebpf",
+                    "//bazel/kmt:install_sysprobe_x86_64",
+                    "--",
+                    destdir,
                 )
                 mock_get_compiler.assert_not_called()
 
                 mock_bazel.reset_mock()
-                kmt._prepare(ctx, "st", "security-agent", amd64, packages="./pkg/ebpf", ci=False, compile_only=True)
+                kmt._prepare(ctx, "st", "security-agent", amd64, packages="./pkg/ebpf", compile_only=True)
                 mock_bazel.assert_called_once_with("run", "//bazel/kmt:install_secagent_x86_64", "--", destdir)
-                mock_get_compiler.assert_not_called()
-
-                mock_bazel.reset_mock()
-                kmt._prepare(ctx, "ci", "system-probe", amd64, packages=None, ci=True, compile_only=True)
-                mock_ci_sysprobe.assert_called_once_with(ctx, amd64, ci=True)
-                mock_bazel.assert_not_called()
                 mock_get_compiler.assert_not_called()
 
             container_destdir = f"{kmt.CONTAINER_AGENT_PATH}/kmt-deps/st/arm64"
@@ -578,17 +576,17 @@ class TestLocalBazelPrepare(unittest.TestCase):
                 patch.object(kmt.platform, "system", return_value="Darwin"),
                 patch.object(kmt.Arch, "local", return_value=arm64),
             ):
-                kmt._prepare(ctx, "st", "system-probe", arm64, packages="./pkg/ebpf", ci=False, compile_only=True)
+                kmt._prepare(ctx, "st", "system-probe", arm64, packages="./pkg/ebpf", compile_only=True)
                 mock_get_compiler.assert_called_once_with(ctx)
                 mock_get_compiler.return_value.exec.assert_called_once_with(
-                    f"bazel run --//bazel/kmt:packages=./pkg/ebpf //bazel/kmt:install_sysprobe_arm64 -- --destdir={container_destdir}",
+                    f"bazel run --//bazel/rules/go:keep_test_symtab --//bazel/kmt:packages=./pkg/ebpf //bazel/kmt:install_sysprobe_arm64 -- --destdir={container_destdir}",
                     run_dir=kmt.CONTAINER_AGENT_PATH,
                     buildbarn_token=True,
                 )
                 mock_bazel.assert_not_called()
 
                 mock_get_compiler.reset_mock()
-                kmt._prepare(ctx, "st", "security-agent", arm64, packages="./pkg/ebpf", ci=False, compile_only=True)
+                kmt._prepare(ctx, "st", "security-agent", arm64, packages="./pkg/ebpf", compile_only=True)
                 mock_get_compiler.return_value.exec.assert_called_once_with(
                     f"bazel run //bazel/kmt:install_secagent_arm64 -- --destdir={container_destdir}",
                     run_dir=kmt.CONTAINER_AGENT_PATH,
