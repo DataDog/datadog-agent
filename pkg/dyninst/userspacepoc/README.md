@@ -247,17 +247,26 @@ with signals:
   every thread executes a core-serializing instruction before it runs the
   new bytes; without it (Linux before 4.16), the mode stays off.
 - The runtime does not let other packages link to `stopTheWorld`, so the
-  goroutine finds it in the executable's symbol table, or in `.gopclntab` in
-  a binary built with `-ldflags=-s`, checks the address against Go's own
-  function table (`runtime.FuncForPC`), and calls it through a func value
+  goroutine finds it in Go's function table (`.gopclntab`, which every Go
+  binary has, stripped or not; `.data.rel.ro.gopclntab` in PIE binaries
+  before Go 1.26). It walks the process's own copy in place, with no copy:
+  about 0.15ms in a small program. It checks each address against the
+  runtime's lookup (`runtime.FuncForPC`), and calls it through a func value
   that holds the address. One signature works from Go 1.21 on:
   `stopTheWorld(stwReason)` returns a `worldStop` of a `uint8` and one int64
   (1.22) or three (1.23 to 1.27), or nothing (1.21), and `startTheWorld`
   takes it back (or nothing). The goroutine declares the result as a `uint8`
   and eight `int64`s, every integer register of amd64's calling convention,
   and passes it back unchanged, so whatever comes back goes back. Go 1.20
-  and older (a string reason) keep the signal stop. An agent could check
-  the layout against the binary's DWARF; not built.
+  and older (a string reason) keep the signal stop. The function table has
+  no types, but it records each function's argument size (results not
+  counted): the goroutine checks that `stopTheWorld` takes 8 bytes and
+  `startTheWorld` 0, 16 or 32 (Go 1.21, 1.22, 1.23 to 1.27: the
+  `worldStop` that `stopTheWorld` returns), and keeps the signal stop
+  otherwise. A build of each release from 1.21.13 to 1.27.5 (default, PIE
+  and stripped) found both, with those sizes. That cannot tell an `int64`
+  from a `float64` or a pointer: the agent could check the types against the
+  binary's DWARF; not built.
 - What it guarantees: every goroutine is at a safe point, every P is
   stopped, and no thread can run code that needs a P. A thread in a system
   call, in C, or calling into Go through cgo waits for a P before it runs Go

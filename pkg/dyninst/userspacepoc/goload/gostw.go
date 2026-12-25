@@ -4,15 +4,15 @@ package goload
 
 import (
 	"debug/elf"
-	"debug/gosym"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"os"
 	"reflect"
 	"runtime"
-	"strconv"
-	"strings"
 	"sync/atomic"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -22,8 +22,8 @@ import (
 // gostw_attempt in runtime.c).
 //
 // The runtime does not let other packages link to stopTheWorld, so the
-// goroutine finds it in the executable's symbol table and calls it through
-// a func value that holds its address.
+// goroutine finds it in Go's function table and calls it through a func
+// value that holds its address.
 
 // gostwBox mirrors struct dynpoc_gostw in runtime.c.
 type gostwBox struct {
@@ -100,137 +100,183 @@ func GoSTWStats() GoSTWStat {
 	}
 }
 
+// The argument sizes (in bytes, as Go's function table records them for
+// tracebacks) of stopTheWorld and startTheWorld for each signature that the
+// calls in serveGoSTW handle, read from each release's toolchain. The size
+// does not count results, but startTheWorld takes back the worldStop that
+// stopTheWorld returns, so its size tells the worldStop.
+var knownSTWArgs = []struct {
+	stop, start int32
+	releases    string
+}{
+	{8, 0, "Go 1.21"},
+	{8, 16, "Go 1.22"},
+	{8, 32, "Go 1.23 to 1.27"},
+}
+
 func startGoSTW(syms map[string]uintptr) error {
 	box, ok := syms["dynpoc_gostw"]
 	if !ok {
 		return errors.New("no dynpoc_gostw in the image")
 	}
-	minor, err := goMinor(runtime.Version())
+	t0 := time.Now()
+	stop, start, err := GoSTWFuncs()
 	if err != nil {
 		return err
 	}
-	// stopTheWorld took a string before Go 1.21.
-	if minor < 21 {
-		return fmt.Errorf("%s: stopTheWorld's signature is not known",
-			runtime.Version())
+	took := time.Since(t0)
+	known := false
+	for _, k := range knownSTWArgs {
+		known = known || (k.stop == stop.Args && k.start == start.Args)
 	}
-	addrs, err := funcAddrs("runtime.stopTheWorld", "runtime.startTheWorld")
-	if err != nil {
-		return err
+	if !known {
+		return fmt.Errorf("%s: stopTheWorld and startTheWorld take %d and %d "+
+			"bytes of arguments, not a known signature", runtime.Version(),
+			stop.Args, start.Args)
 	}
-	stopPC, startPC = addrs[0], addrs[1]
+	stopPC, startPC = stop.Entry, start.Entry
 	*(*unsafe.Pointer)(unsafe.Pointer(&stopFn)) = unsafe.Pointer(&stopPC)
 	*(*unsafe.Pointer)(unsafe.Pointer(&startFn)) = unsafe.Pointer(&startPC)
 	// The struct is in the image's mapping, which Go's heap does not own and
 	// which is never unmapped (go vet cannot know).
 	gostw = (*gostwBox)(unsafe.Pointer(box))
 	go serveGoSTW(gostw)
+	fmt.Fprintf(os.Stderr, "goload: Go's stop of the world: found "+
+		"stopTheWorld and startTheWorld in %v\n", took.Round(time.Microsecond))
 	return nil
 }
 
-// goMinor returns the minor version of a Go release name such as go1.27.5
-// or go1.27rc1.
-func goMinor(v string) (int, error) {
-	rest, ok := strings.CutPrefix(v, "go1.")
-	if !ok {
-		return 0, fmt.Errorf("unknown Go version %q", v)
-	}
-	end := 0
-	for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
-		end++
-	}
-	n, err := strconv.Atoi(rest[:end])
-	if err != nil {
-		return 0, fmt.Errorf("unknown Go version %q", v)
-	}
-	return n, nil
+// GoFunc is a function of this process, as Go's function table describes it.
+type GoFunc struct {
+	Name  string
+	Entry uintptr
+	// The size of its arguments and results, in bytes.
+	Args int32
 }
 
-// funcAddrs returns the addresses of the named functions in this process,
-// from the executable's symbol table, or, in a binary built without one
-// (-ldflags=-s), from Go's function table (.gopclntab). Each address is
-// checked against Go's own function table at run time: it must be the entry
-// of a function of that name.
-func funcAddrs(names ...string) ([]uintptr, error) {
+// GoSTWFuncs returns runtime.stopTheWorld and runtime.startTheWorld.
+func GoSTWFuncs() (stop, start GoFunc, err error) {
+	fs, err := findGoFuncs("runtime.stopTheWorld", "runtime.startTheWorld")
+	if err != nil {
+		return GoFunc{}, GoFunc{}, err
+	}
+	return fs[0], fs[1], nil
+}
+
+// The layout of Go's function table, the same from Go 1.18 to 1.27:
+// runtime.pcHeader, the functab entries that follow it at pclnOffset, and
+// the leading fields of runtime._func.
+type pcHeader struct {
+	magic          uint32
+	pad1, pad2     uint8
+	minLC          uint8
+	ptrSize        uint8
+	nfunc          int
+	nfiles         uint
+	textStart      uintptr
+	funcnameOffset uintptr
+	cuOffset       uintptr
+	filetabOffset  uintptr
+	pctabOffset    uintptr
+	pclnOffset     uintptr
+}
+
+type functab struct {
+	entryOff, funcOff uint32
+}
+
+type funcHead struct {
+	entryOff uint32
+	nameOff  int32
+	args     int32
+}
+
+// findGoFuncs looks the named functions up in this process's copy of Go's
+// function table (.gopclntab, which every Go binary has, stripped or not),
+// in place: nothing is copied. Each address it returns is checked against
+// the runtime's own lookup (runtime.FuncForPC).
+func findGoFuncs(names ...string) ([]GoFunc, error) {
 	f, err := elf.Open("/proc/self/exe")
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
-	entries, err := symtabEntries(f)
-	if err != nil {
-		if entries, err = pclntabEntries(f); err != nil {
-			return nil, err
-		}
+	// Linkers before Go 1.26 name it so in PIE binaries.
+	sec, entry := f.Section(".gopclntab"), f.Entry
+	if sec == nil {
+		sec = f.Section(".data.rel.ro.gopclntab")
 	}
-	// The load bias, from a function of this package (PIE binaries load
-	// anywhere).
-	self := reflect.ValueOf(goMinor).Pointer()
-	selfName := runtime.FuncForPC(self).Name()
-	v, err := entries(selfName)
+	f.Close()
+	if sec == nil {
+		return nil, errors.New("no .gopclntab")
+	}
+	atEntry, err := auxvEntry()
 	if err != nil {
 		return nil, err
 	}
-	bias := self - uintptr(v)
-	out := make([]uintptr, len(names))
-	for i, name := range names {
-		v, err := entries(name)
-		if err != nil {
-			return nil, err
+	// The load bias (PIE binaries load anywhere).
+	hdr := (*pcHeader)(unsafe.Pointer(uintptr(sec.Addr) + atEntry - uintptr(entry)))
+	if (hdr.magic != 0xfffffff0 && hdr.magic != 0xfffffff1) || hdr.ptrSize != 8 ||
+		hdr.nfunc <= 0 {
+		return nil, fmt.Errorf(".gopclntab: unknown header (magic %#x)", hdr.magic)
+	}
+	base := unsafe.Pointer(hdr)
+	tab := unsafe.Add(base, hdr.pclnOffset)
+	ftab := unsafe.Slice((*functab)(tab), hdr.nfunc)
+	nameAt := func(off int32) string {
+		p := (*byte)(unsafe.Add(base, hdr.funcnameOffset+uintptr(off)))
+		n := 0
+		for *(*byte)(unsafe.Add(unsafe.Pointer(p), n)) != 0 {
+			n++
 		}
-		addr := uintptr(v) + bias
+		return unsafe.String(p, n)
+	}
+	// Entry offsets are from the start of the text; this package's own
+	// function gives where that is.
+	self := reflect.ValueOf(findGoFuncs).Pointer()
+	selfName := runtime.FuncForPC(self).Name()
+	want := append([]string{selfName}, names...)
+	found := make([]*funcHead, len(want))
+	for i := range ftab {
+		fh := (*funcHead)(unsafe.Add(tab, ftab[i].funcOff))
+		name := nameAt(fh.nameOff)
+		for j, w := range want {
+			if found[j] == nil && name == w {
+				found[j] = fh
+			}
+		}
+	}
+	for j, fh := range found {
+		if fh == nil {
+			return nil, fmt.Errorf("no function %s in .gopclntab", want[j])
+		}
+	}
+	text := self - uintptr(found[0].entryOff)
+	out := make([]GoFunc, len(names))
+	for i, name := range names {
+		fh := found[i+1]
+		addr := text + uintptr(fh.entryOff)
 		fn := runtime.FuncForPC(addr)
 		if fn == nil || fn.Name() != name || fn.Entry() != addr {
 			return nil, fmt.Errorf("%s: %#x is not its entry", name, addr)
 		}
-		out[i] = addr
+		out[i] = GoFunc{Name: name, Entry: addr, Args: fh.args}
 	}
 	return out, nil
 }
 
-// symtabEntries looks functions up in the ELF symbol table.
-func symtabEntries(f *elf.File) (func(string) (uint64, error), error) {
-	syms, err := f.Symbols()
+// auxvEntry returns the program's entry point where it was loaded
+// (AT_ENTRY).
+func auxvEntry() (uintptr, error) {
+	b, err := os.ReadFile("/proc/self/auxv")
 	if err != nil {
-		return nil, fmt.Errorf("symbols: %w", err)
+		return 0, err
 	}
-	values := make(map[string]uint64, len(syms))
-	for _, s := range syms {
-		if elf.ST_TYPE(s.Info) == elf.STT_FUNC {
-			values[s.Name] = s.Value
+	for i := 0; i+16 <= len(b); i += 16 {
+		if binary.LittleEndian.Uint64(b[i:]) == 9 { // AT_ENTRY
+			return uintptr(binary.LittleEndian.Uint64(b[i+8:])), nil
 		}
 	}
-	return func(name string) (uint64, error) {
-		v, ok := values[name]
-		if !ok {
-			return 0, fmt.Errorf("no symbol %s", name)
-		}
-		return v, nil
-	}, nil
-}
-
-// pclntabEntries looks functions up in Go's function table, which stripped
-// binaries keep.
-func pclntabEntries(f *elf.File) (func(string) (uint64, error), error) {
-	pcln, text := f.Section(".gopclntab"), f.Section(".text")
-	if pcln == nil || text == nil {
-		return nil, errors.New("no symbol table and no .gopclntab")
-	}
-	data, err := pcln.Data()
-	if err != nil {
-		return nil, fmt.Errorf(".gopclntab: %w", err)
-	}
-	t, err := gosym.NewTable(nil, gosym.NewLineTable(data, text.Addr))
-	if err != nil {
-		return nil, fmt.Errorf(".gopclntab: %w", err)
-	}
-	return func(name string) (uint64, error) {
-		fn := t.LookupFunc(name)
-		if fn == nil {
-			return 0, fmt.Errorf("no function %s in .gopclntab", name)
-		}
-		return fn.Entry, nil
-	}, nil
+	return 0, errors.New("no AT_ENTRY in /proc/self/auxv")
 }
 
 const (
