@@ -26,6 +26,10 @@ struct dn_var_desc {
 extern const struct dn_map_desc dn_map_descs[];
 extern const struct dn_var_desc dn_var_descs[];
 
+// Forgets what the program cached from its load-time constants (see
+// prog.c). Called when a constant changes, while no probe runs.
+void dn_reset_caches(void);
+
 // Runs the program once for a probe hit. regs holds the registers in DWARF
 // numbering: on amd64 0..16 (rax, rdx, rcx, rbx, rsi, rdi, rbp, rsp,
 // r8..r15, rip), on arm64 0..30 (x0..x30), then sp, then pc.

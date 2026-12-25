@@ -80,3 +80,15 @@ const struct dn_var_desc dn_var_descs[] = {
 };
 
 int dn_prog_entry(struct pt_regs* regs) { return probe_run_with_cookie(regs); }
+
+// Each binary search over a map (DEFINE_BINARY_SEARCH) caches its iteration
+// count, which it computes from the constant bounding the map on its first
+// call. Under eBPF, every load of the program starts with fresh globals.
+// Here the globals outlive a load: a count cached for an earlier program
+// with fewer types stops a later program's search before it reaches its
+// entry, and the search returns a neighbor's, so the program captures
+// objects with another type's size and enqueue code.
+void dn_reset_caches(void) {
+  lookup_type_info_by_type_id_n = UNINITIALIZED_N;
+  lookup_type_id_by_go_runtime_type_n = UNINITIALIZED_N;
+}

@@ -852,6 +852,7 @@ int dn_set_var(const char* name, uint64_t value) {
     if (r) {
       return (int)r;
     }
+    dn_reset_caches();
     return 0;
   }
   return -ENOENT;
