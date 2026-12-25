@@ -6,6 +6,8 @@ package main
 #include <pthread.h>
 #include <sched.h>
 #include <stdint.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 
 extern uint64_t hotCgoBack(uint64_t);
 
@@ -24,12 +26,19 @@ static uint64_t hot_c_loop(uint64_t x, int n) {
   return acc;
 }
 
-// Mixes in C for a while, then yields the CPU in a system call.
+// Mixes in C for a while, then makes a system call: one in 16 yields the
+// CPU. A yield can wait out a whole time slice when the target shares its
+// CPU with busy loops (CONTEND=1 in run-chaos.sh): with one in every call,
+// the target took minutes to compute its reference results there.
 static uint64_t hot_c_spin(uint64_t x) {
   for (int i = 0; i < 200; i++) {
     x = hot_c_mix(x);
   }
-  sched_yield();
+  if ((x & 15) == 0) {
+    sched_yield();
+  } else {
+    syscall(SYS_getppid);
+  }
   return x;
 }
 
