@@ -46,13 +46,13 @@ etcd)
   pkgs+=",go.etcd.io/etcd/server/v3/lease.,go.etcd.io/etcd/api/v3/"
   pkgs+=",google.golang.org/grpc.,google.golang.org/grpc/internal/transport."
   pkgs+=",github.com/gogo/protobuf/,golang.org/x/net/http2.,encoding/json."
-  ep=127.0.0.1:23790
+  # ETCD_PORT and ETCD_PEER_PORT let a second run share the host.
+  ep=127.0.0.1:${ETCD_PORT:-23790} peer=http://127.0.0.1:${ETCD_PEER_PORT:-23800}
   start() {
     exec bin/etcd --name s --data-dir "$data" --log-level warn --enable-pprof \
       --listen-client-urls "http://$ep" --advertise-client-urls "http://$ep" \
-      --listen-peer-urls http://127.0.0.1:23800 \
-      --initial-advertise-peer-urls http://127.0.0.1:23800 \
-      --initial-cluster s=http://127.0.0.1:23800 \
+      --listen-peer-urls "$peer" --initial-advertise-peer-urls "$peer" \
+      --initial-cluster "s=$peer" \
       --quota-backend-bytes 8589934592 --snapshot-count 5000 \
       --auto-compaction-mode revision --auto-compaction-retention 20000
   }
@@ -136,6 +136,7 @@ tidb)
   # TIDB_PORT and TIDB_STATUS_PORT let a second run share the host.
   port=${TIDB_PORT:-4000} sport=${TIDB_STATUS_PORT:-10080}
   tpc=(bin/go-tpc -H 127.0.0.1 -P "$port" -D tpcc)
+  sqlcheck=(bin/sqlcheck -dsn "root@tcp(127.0.0.1:$port)/")
   start() {
     exec bin/tidb-server -store unistore -path "$data" -host 127.0.0.1 \
       -P "$port" -status "$sport" -L error
@@ -144,7 +145,7 @@ tidb)
   setup() {
     local i
     for i in $(seq 1 30); do
-      bin/sqlcheck -round 0 -rows 1 >/dev/null 2>&1 && break
+      "${sqlcheck[@]}" -round 0 -rows 1 >/dev/null 2>&1 && break
       sleep 1
     done
     "${tpc[@]}" tpcc prepare --warehouses 4 -T 8 >/dev/null
@@ -158,7 +159,7 @@ tidb)
     esac
   }
   check() {
-    bin/sqlcheck -round "$1"
+    "${sqlcheck[@]}" -round "$1"
   }
   # After the agent, with the load stopped: TPC-C's consistency conditions,
   # which a wrong result in any of the transactions breaks.
