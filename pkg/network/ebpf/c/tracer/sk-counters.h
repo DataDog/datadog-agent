@@ -340,11 +340,14 @@ static __always_inline void sk_counters_sync(struct sock *sk, struct tcp_sock *t
 }
 
 // sk_counters_mark_side marks this end's side on the connection's protocol classification entry when
-// tracking starts, creating the entry if needed. The syscall probes mark it on every send and receive, so
-// by the time an end closes, both ends of a connection whose ends are both on this host have marked it,
-// and the first close leaves the entry to the last one (see delete_protocol_stack). Here the sides would
-// otherwise only be marked at a poll, so two ends closing before one would lose the classification for
-// the second. The entry under the NAT'd tuple is marked only if it exists; later syncs mark it again.
+// tracking starts. The syscall probes mark it on every send and receive, so by the time an end closes, both
+// ends of a connection whose ends are both on this host have marked it, and the first close leaves the entry
+// to the last one (see delete_protocol_stack). Here the sides would otherwise only be marked at a poll, so two
+// ends closing before one would lose the classification for the second. The entry is created only when both
+// ends have the same address (loopback, or the host's own address): connection_protocol is a fixed-size map
+// shared with USM, and creating an entry for every connection would crowd out the classifier. Ends on one host
+// with different addresses (containers on a bridge) are marked once the entry exists, at a poll. The entry
+// under the NAT'd tuple is marked only if it exists; later syncs mark it again.
 static __always_inline void sk_counters_mark_side(conn_tuple_t *t) {
     if (!is_protocol_classification_supported()) {
         return;
@@ -353,7 +356,8 @@ static __always_inline void sk_counters_mark_side(conn_tuple_t *t) {
     norm.netns = 0;
     norm.pid = 0;
     bool flipped = normalize_tuple(&norm);
-    protocol_stack_t *stack = __get_or_create_protocol_stack(&norm);
+    bool same_host = t->saddr_h == t->daddr_h && t->saddr_l == t->daddr_l;
+    protocol_stack_t *stack = same_host ? __get_or_create_protocol_stack(&norm) : __get_protocol_stack_if_exists(&norm);
     set_protocol_flag(stack, FLAG_NPM_ENABLED);
     mark_protocol_direction(flipped, stack);
 
