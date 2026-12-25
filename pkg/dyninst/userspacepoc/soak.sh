@@ -55,7 +55,11 @@ while [ "$(date +%s)" -lt $end ]; do
     cases=hot
     [ "$load" = cgo ] && cases=$(pick hot hot,cgo hot,sigjmp hot,cgo,sigjmp)
     secs=$(pick 300 600)
-    flags="-pkgs main.hot -want-all-fire -max-probes $(pick 8 24 64)"
+    # The cgo hot functions run only in their cases.
+    pkgs=main.hot
+    [[ ,$cases, == *,cgo,* ]] || pkgs+=,-main.hotCgo
+    [[ ,$cases, == *,sigjmp,* ]] || pkgs+=,-main.hotSigjmp
+    flags="-pkgs $pkgs -want-all-fire -max-probes $(pick 8 24 64)"
     flags+=" -max-round $(pick 5s 20s 60s) -rate 1000000000"
     flags+=" -spin-frac $(pick 0 0 0.1) -dup-frac $(pick 0 0.2 0.5)"
     flags+=" -sweep-frac $(pick 0 0.3 1)"

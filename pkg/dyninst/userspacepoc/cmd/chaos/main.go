@@ -51,6 +51,10 @@ const defaultPkgs = "encoding/json.,compress/flate.,compress/gzip.,regexp.," +
 type candidate struct {
 	name  string
 	lines []string // file:line
+	// inlined holds the addresses of the function's line rows of other
+	// files: code inlined from callees, such as a mutex's slow path, which
+	// need not run on every call.
+	inlined map[uint64]bool
 }
 
 func main() {
@@ -60,7 +64,8 @@ func main() {
 	maxRound := flag.Duration("max-round", 800*time.Millisecond, "longest round")
 	lineFrac := flag.Float64("line-frac", 0.5, "fraction of probes that are line probes")
 	pkgs := flag.String("pkgs", defaultPkgs, "comma-separated function name "+
-		"prefixes to pick probes from")
+		"prefixes to pick probes from; a prefix after a - excludes the "+
+		"functions it starts (say, of a test case the target does not run)")
 	rate := flag.Float64("rate", 200, "snapshots per second per probe")
 	seed := flag.Int64("seed", 0, "random seed (0: from the clock)")
 	lease := flag.Duration("lease", 2*time.Second, "the runtime's lease")
@@ -154,7 +159,12 @@ func main() {
 	// How long a restore after a lease expiry may take: reset_all gives up
 	// after 5s, and the control thread retries every 100ms.
 	const restoreWait = 15 * time.Second
-	var sweeps sweepStats
+	sweeps := sweepStats{inlined: map[uint64]bool{}}
+	for _, c := range cands {
+		for pc := range c.inlined {
+			sweeps.inlined[pc] = true
+		}
+	}
 	bad := map[string]string{} // function: why it cannot be probed
 	var st struct {
 		rounds, attached, compileErrs, attachErrs, toggles int
@@ -314,7 +324,10 @@ func main() {
 		k.DecodeMax = 2000
 		ses.OnDrop = k.HandleDrop
 		start := time.Now()
-		runsBefore := hotRuns()
+		// The hotRun calls that ended while the probes were on: a toggle
+		// can keep them off for a few of the calls, which end in bunches.
+		var runsOn uint64
+		onSince := hotRuns()
 		end := start.Add(time.Duration(rng.Int63n(int64(*maxRound))))
 		on := true
 		lost := false
@@ -338,6 +351,9 @@ func main() {
 				break
 			}
 			if rng.Intn(40) == 0 {
+				if on {
+					runsOn += hotRuns() - onSince
+				}
 				on = !on
 				if err := ses.Toggle(on); errors.Is(err, driver.ErrLeaseLost) {
 					log.Printf("round %d: toggle: %v", st.rounds, err)
@@ -349,12 +365,18 @@ func main() {
 						atomic.LoadUint64(&ses.C.S.StatSTWRetries))
 				}
 				st.toggles++
+				if on {
+					onSince = hotRuns()
+				}
 			}
 			time.Sleep(time.Duration(rng.Intn(2000)) * time.Microsecond)
 		}
 		// The lease can expire after the loop's last look, or during a
 		// toggle that made no command, while STALL stops this process.
 		lost = lost || ses.LeaseLost()
+		if on {
+			runsOn += hotRuns() - onSince
+		}
 		if lost {
 			// The runtime restored the sites: the round's probes stopped
 			// firing, so they say nothing about which code runs.
@@ -367,9 +389,9 @@ func main() {
 			}
 			// A hotRun call takes 400 rounds of the other hot functions, and
 			// one in 8 runs a GC: a probe on it says nothing in a round in
-			// which fewer than 16 ended.
+			// which fewer than 16 ended while the probes were on.
 			var idle map[string]bool
-			if hotRunsAddr != 0 && hotRuns()-runsBefore < 16 {
+			if hotRunsAddr != 0 && runsOn < 16 {
 				idle = map[string]bool{"main.hotRun": true}
 			}
 			hot.record(specs, ses, funcs, idle)
@@ -447,6 +469,7 @@ func main() {
 		fail("no round attached and produced events")
 	}
 	if sweeps.rounds > 0 {
+		sweeps.finish()
 		fmt.Printf("sweeps: rounds %d, line sites %d, silent in a function "+
 			"that ran %d\n", sweeps.rounds, sweeps.sites, len(sweeps.silent))
 		for _, sl := range sweeps.silent {
@@ -690,29 +713,49 @@ func sweepSpecs(rng *rand.Rand, cands []candidate, bad map[string]string,
 	return specs
 }
 
-// sweepStats checks the line sites of sweep rounds: in a function that ran,
-// whose every line runs on every call, every line site must fire.
+// sweepStats checks the line sites of sweep rounds: a line site of the
+// function's own source must fire in one of the sweep rounds in which its
+// function ran. A line on a branch need not run in every round, and one
+// inlined from a callee (a mutex's slow path) need not run at all.
 type sweepStats struct {
 	rounds, sites int
-	silent        []string // function+offset of each silent line site
+	inlined       map[uint64]bool
+	fired         map[string]bool // function+offset of each line site
+	silent        []string        // those that never fired, once
 }
 
 func (w *sweepStats) record(ses *driver.Session, funcs funcTable,
 	idle map[string]bool) {
 	w.rounds++
+	if w.fired == nil {
+		w.fired = map[string]bool{}
+	}
 	fired := firedFns(ses, funcs)
 	pcs, hits := ses.SiteHits()
 	for i, pc := range pcs {
-		if !ses.LineSite(i) {
+		if !ses.LineSite(i) || w.inlined[pc] {
 			continue
 		}
 		fn := funcs.name(pc)
+		key := fmt.Sprintf("%s+%#x", fn, pc-funcs.addr(fn))
 		w.sites++
-		if hits[i] == 0 && fired[fn] && !idle[fn] && !ses.Disabled(i) {
-			w.silent = append(w.silent, fmt.Sprintf("%s+%#x", fn,
-				pc-funcs.addr(fn)))
+		if hits[i] > 0 {
+			w.fired[key] = true
+		} else if _, ok := w.fired[key]; !ok && fired[fn] && !idle[fn] &&
+			!ses.Disabled(i) {
+			w.fired[key] = false
 		}
 	}
+}
+
+// finish lists the line sites that never fired.
+func (w *sweepStats) finish() {
+	for key, ok := range w.fired {
+		if !ok {
+			w.silent = append(w.silent, key)
+		}
+	}
+	sort.Strings(w.silent)
 }
 
 // candidates returns the functions whose names start with one of the
@@ -720,12 +763,23 @@ func (w *sweepStats) record(ses *driver.Session, funcs funcTable,
 // prologue's).
 func candidates(f *elf.File, syms []elf.Symbol, prefixes []string) []candidate {
 	var cs []candidate
+	excluded := func(name string) bool {
+		for _, p := range prefixes {
+			if x, ok := strings.CutPrefix(p, "-"); ok && x != "" &&
+				strings.HasPrefix(name, x) {
+				return true
+			}
+		}
+		return false
+	}
 	for _, sym := range syms {
-		if sym.Size == 0 || strings.HasPrefix(sym.Name, "type:") {
+		if sym.Size == 0 || strings.HasPrefix(sym.Name, "type:") ||
+			excluded(sym.Name) {
 			continue
 		}
 		for _, p := range prefixes {
-			if p != "" && strings.HasPrefix(sym.Name, p) {
+			if p != "" && !strings.HasPrefix(p, "-") &&
+				strings.HasPrefix(sym.Name, p) {
 				cs = append(cs, candidate{name: sym.Name})
 				break
 			}
@@ -753,6 +807,7 @@ func candidates(f *elf.File, syms []elf.Symbol, prefixes []string) []candidate {
 		log.Fatal(err)
 	}
 	entryLine := map[int]int{}
+	entryFile := map[int]string{}
 	seen := map[int]map[string]bool{}
 	r := d.Reader()
 	for {
@@ -789,7 +844,14 @@ func candidates(f *elf.File, syms []elf.Symbol, prefixes []string) []candidate {
 			i := spans[k].idx
 			if le.Address == spans[k].lo {
 				entryLine[i] = le.Line
+				entryFile[i] = le.File.Name
 				continue
+			}
+			if le.File.Name != entryFile[i] {
+				if cs[i].inlined == nil {
+					cs[i].inlined = map[uint64]bool{}
+				}
+				cs[i].inlined[le.Address] = true
 			}
 			loc := fmt.Sprintf("%s:%d", le.File.Name, le.Line)
 			if seen[i] == nil {
