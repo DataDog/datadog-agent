@@ -32,38 +32,45 @@ it; it has been removed. Some results below were measured with it.)
 ## Compared with Go SSI
 
 The Injection Platform team's Go hooks for Single Step Instrumentation
-(`libdd_go_hook.so` in `DataDog/dd-trace-c`, design doc
+([`libdd_go_hook`](https://github.com/DataDog/dd-trace-c/tree/main/libdd_go_hook)
+in `DataDog/dd-trace-c`, design doc
 [`doc/go-walkthrough.md`](https://github.com/DataDog/dd-trace-c/blob/main/doc/go-walkthrough.md))
-also run code inside Go functions without eBPF, Frida or privileges. This
-comparison comes from that design doc, read in December 2026; we have not
-read the library's code.
+also run code inside Go functions without eBPF, Frida or privileges. It
+creates APM spans for HTTP, gRPC and `database/sql` calls.
 
-What the PoC takes from it:
-- The hook runs on the thread's scheduler stack (`g0`), found through the
-  current goroutine (R14 on amd64, x28 on arm64), not on the goroutine's
-  stack, which has no guard page and little room. This is what Frida (and so
-  bpftime) gets wrong for Go.
-- Trampoline pages are not registered with the Go runtime, which the doc
-  found breaks GC stack scans and tracebacks.
-- Arguments are read from Go's ABI registers.
+What the two share:
+- The hook runs on the thread's scheduler stack (`g0`), found from the
+  current goroutine (R14 on amd64, x28 on arm64) through `g.m.g0`, not on
+  the goroutine's stack, which has no guard page and little room. This is
+  what Frida (and so bpftime) gets wrong for Go.
+- Trampoline pages are not registered with the Go runtime: its design found
+  that a fake `moduledata` breaks GC stack scans and tracebacks. Go then
+  never async-preempts a goroutine inside a trampoline, and profiles show
+  its samples as unknown.
+- Arguments are read from Go's ABI registers, and nothing foreign is ever
+  left on a goroutine stack as a return address.
 
 Where they differ, mostly because Live Debugger probes arrive while the
 program runs:
 
-| | Go SSI | This PoC |
+| | `libdd_go_hook` | This PoC |
 |---|---|---|
-| Loaded by | `LD_PRELOAD` or the SSI injector (`DD_INJECT_PLUGINS=go`), at startup. Static binaries need a launcher that was x86-only and in review. | The tracer, with the pure-Go loader (`goload`), whenever it starts; cgo and static builds, on both architectures. |
-| When it patches | Once, before `runtime.main`, with no other thread running | Any time, into live code, as probes arrive, under its own stop-the-world (see [How a probe is installed](#how-a-probe-is-installed)) |
-| Probe kinds | Function entry, after the stack-check prologue. Exit hooks, which rewrote return addresses, were removed for crashes in stack copying and GC. | Entry, line and return probes (returns patch the start of each epilogue; panics are seen through `runtime.recovery`) |
-| What runs in the hook | Handwritten C handlers, one per integration | dyninst's event program, compiled natively, so captures match eBPF's |
-| Faults | The handlers are trusted | Guarded reads, aborted runs, a watchdog, probes disabled after repeated faults (see [Fault isolation](#fault-isolation-and-agent-crashes)) |
-| Who decides what to hook | The library, at startup | The core Agent, from Remote Config: it compiles the probes and decodes the events |
+| Loaded by | `LD_PRELOAD`, or the SSI injector's plugin (`DD_INJECT_PLUGINS=go`). A static binary needs a launcher that switches it to cgo mode, on x86-64 only. | The tracer, with the pure-Go loader (`goload`); cgo and static builds, on both architectures |
+| When it patches | Once, at startup: in its constructors, or at the first `pthread_create` where constructors do not run (musl), while Go has one thread | Any time, into live code, as probes arrive, under its own stop-the-world (see [How a probe is installed](#how-a-probe-is-installed)) |
+| Probe kinds | Function entry, after the stack check, so that a restart through `morestack` does not run it twice. A span ends at an entry hook on the function called next (`finishRequest`); exit trampolines, which replaced return addresses, were dropped. | Entry, line and return probes (returns patch the start of each epilogue; panics are seen through `runtime.recovery`) |
+| Instructions displaced | PC-relative branches and loads relocated, on both architectures | amd64 adjusts RIP-relative operands and emulates calls; other branches, and on arm64 any PC-relative instruction or branch, make the site refused |
+| Writing code | `mprotect` of text to RWX around the write; trampolines on RWX pages | Writes through `/proc/self/mem`; trampolines on double-mapped memfd pages, so no page is ever writable and executable |
+| Struct offsets | From Go's type metadata in the binary (Go 1.20 to 1.28), so it needs no DWARF | From DWARF |
+| What runs in the hook | Handwritten C handlers, one per integration, which read Go memory with plain `memcpy` | dyninst's event program, compiled natively, so captures match eBPF's |
+| Register state | General registers saved; the handlers are ordinary C | General registers and flags saved; the runtime is built and checked to use no FP or vector register (see [Trampolines](#trampolines)) |
+| Faults | A bad pointer in a handler crashes the program | Guarded reads, aborted runs, a watchdog, probes disabled after repeated faults (see [Fault isolation](#fault-isolation-and-agent-crashes)) |
+| Who decides what to hook | The library, from its list of integrations | The core Agent, from Remote Config: it compiles the probes and decodes the events |
 
-Both need something in the process to cooperate: SSI the injector or
-`LD_PRELOAD`, the PoC the tracer. Neither reaches a process that started
-without one, since getting in afterwards takes ptrace. Attaching SSI to
-running processes is planned (INPLAT-1342). Whether the PoC's runtime
-should become a plugin of `libdd_go_hook` or stay separate is open.
+Both need something in the process to cooperate: the injector or
+`LD_PRELOAD` for one, the tracer for the other. Neither reaches a process
+that started without it, since getting in afterwards takes ptrace. Attaching
+SSI to running processes is planned (INPLAT-1342). Whether the PoC's
+runtime should become a plugin of `libdd_go_hook` or stay separate is open.
 
 ## Pieces
 
