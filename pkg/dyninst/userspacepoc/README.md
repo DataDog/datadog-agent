@@ -847,6 +847,28 @@ code cannot use floating point, which the dyninst program does not need
   every signal. Before the fault-signal request, every patch in a program
   run with `GODEBUG=asyncpreemptoff=1` failed this way; the chaos test now
   passes with it (7,236 of 7,278 stop rounds used the fault signal).
+  - Such C threads are common: librdkafka, which confluent-kafka-go links
+    in, blocks every signal in the threads it creates, so no probe can be
+    installed in a program that uses it. testprog's
+    `DYNPOC_MASKED_THREAD=1` starts such a thread: with it, every attach of
+    a chaos run failed with `EBUSY`.
+  - Leaving such a thread running while the bytes are written is not safe.
+    It is in C code (Go unblocks `SIGSEGV` and `SIGBUS` on any thread
+    that runs Go code), but it can call into Go at any moment, through a
+    cgo callback, and reach the region while it is half written. On arm64
+    even a one-instruction write needs the thread stopped (see
+    [Patch region (arm64)](#patch-region-arm64)). Holding Go's extra-M
+    lock to keep callbacks out still leaves a callback that took its M
+    just before. Making the text page non-executable for the write kills
+    a thread that faults on it with the fault signal blocked, and hardened
+    hosts refuse making it executable again.
+  - What would work: stopping such a thread with `ptrace`, which does not
+    depend on its signal mask. A thread cannot trace its own process, so
+    a helper process would do it: a child of the target, allowed by
+    `PR_SET_PTRACER` under Yama, or the agent where it may trace the
+    target. The helper would `PTRACE_SEIZE` and `PTRACE_INTERRUPT` the
+    thread, read its registers for the region check, and detach once the
+    bytes are written. Not built.
 - **Unhandled thread states.**
   - vfork children (Go's `os/exec`) share the address space but are not in
     `/proc/self/task`. They run only `syscall` package code before `exec`.
