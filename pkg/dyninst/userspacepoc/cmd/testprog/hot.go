@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"strconv"
 	"sync"
+	"sync/atomic"
 )
 
 // The hot workload: small functions that run all the time and in which
@@ -162,10 +163,17 @@ func hotSpawn(x uint64) uint64 {
 	return <-ch
 }
 
+// hotRunsDone counts the hotRun calls that returned. The chaos agent reads
+// it from the target's memory: a probe on hotRun can stay silent for a
+// round in which no call ran to its end, which with the target frozen and
+// starved of CPU can take longer than a round.
+var hotRunsDone atomic.Uint64
+
 // hotRun runs the hot functions for input i and digests their results.
 // Every eighth input also runs a full GC, whose stop of the world meets the
 // probes' and the agent's.
 func hotRun(i int) string {
+	defer hotRunsDone.Add(1)
 	var acc uint64
 	var fsum float64
 	var slen int

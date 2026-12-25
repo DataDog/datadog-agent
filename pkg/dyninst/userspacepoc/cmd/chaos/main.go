@@ -19,6 +19,7 @@ import (
 	"bytes"
 	"debug/dwarf"
 	"debug/elf"
+	"encoding/binary"
 	"errors"
 	"flag"
 	"fmt"
@@ -70,6 +71,9 @@ func main() {
 	wantLeaseLost := flag.Bool("want-lease-lost", false, "fail unless the "+
 		"runtime removed a session's probes after a missed lease (the "+
 		"harness stops the agent, see STALL in run-chaos.sh)")
+	minFired := flag.Float64("min-fired", 0.25, "fail unless this fraction "+
+		"of the attached probes fired (a target starved of CPU runs little "+
+		"of its code)")
 	fireWait := flag.Duration("fire-wait", 5*time.Second, "with "+
 		"-want-all-fire, how long a round waits for its probes to fire")
 	wantGCRuns := flag.Bool("want-gc-runs", false, "fail unless a probe "+
@@ -118,11 +122,26 @@ func main() {
 	var hot hotSpecs
 	log.Printf("pid %d: %d candidate functions", pid, len(cands))
 	text := textSegment(t.Bin.File(), s.ExeBias)
+	// The address of testprog's count of finished hotRun calls, 0 if none.
+	var hotRunsAddr uint64
+	hotRuns := func() uint64 {
+		if hotRunsAddr == 0 {
+			return 0
+		}
+		v, err := readWord(pid, hotRunsAddr)
+		if err != nil {
+			log.Printf("reading main.hotRunsDone: %v", err)
+		}
+		return v
+	}
 	// Lets the test runtime count the probe runs during a GC cycle.
 	if syms, err := t.Bin.File().Symbols(); err == nil {
 		for _, sym := range syms {
 			if sym.Name == "runtime.writeBarrier" {
 				atomic.StoreUint64(&s.TestGCFlag, sym.Value+s.ExeBias)
+			}
+			if sym.Name == "main.hotRunsDone" {
+				hotRunsAddr = sym.Value + s.ExeBias
 			}
 		}
 	}
@@ -265,6 +284,7 @@ func main() {
 		k.DecodeMax = 2000
 		ses.OnDrop = k.HandleDrop
 		start := time.Now()
+		runsBefore := hotRuns()
 		end := start.Add(time.Duration(rng.Int63n(int64(*maxRound))))
 		on := true
 		lost := false
@@ -312,7 +332,13 @@ func main() {
 				log.Printf("round %d: probes silent after %v", st.rounds,
 					time.Since(start).Round(time.Millisecond))
 			}
-			hot.record(specs, ses, funcs)
+			// A hotRun call takes 400 rounds of the other hot functions: a
+			// probe on it says nothing in a round in which none ended.
+			var idle map[string]bool
+			if hotRunsAddr != 0 && hotRuns() == runsBefore {
+				idle = map[string]bool{"main.hotRun": true}
+			}
+			hot.record(specs, ses, funcs, idle)
 			if err := checkShared(ses); err != nil {
 				fail("%v", err)
 			}
@@ -385,7 +411,7 @@ func main() {
 		}
 		fail("only %d of %d attached probes fired", hot.fired, hot.attached)
 	}
-	if hot.fired*4 < hot.attached {
+	if float64(hot.fired) < *minFired*float64(hot.attached) {
 		fail("only %d of %d attached probes fired", hot.fired, hot.attached)
 	}
 	// A record that does not decode is one that the sink took for another
@@ -446,13 +472,20 @@ type hotSpecs struct {
 
 // record adds the specs of the round whose probe fired: a site's hits count
 // for the function that contains it, which has one spec per round.
-func (h *hotSpecs) record(specs []string, ses *driver.Session, funcs funcTable) {
+// The probes of a silent function in idle, which did not run to its end
+// during the round, are left out.
+func (h *hotSpecs) record(specs []string, ses *driver.Session, funcs funcTable,
+	idle map[string]bool) {
 	if h.known == nil {
 		h.known = map[string]bool{}
 	}
 	fired := firedFns(ses, funcs)
 	for _, sp := range specs {
 		fn, _, _ := strings.Cut(sp, "@")
+		if !fired[fn] && idle[fn] {
+			log.Printf("silent, but no call of %s ended in the round: %s", fn, sp)
+			continue
+		}
 		h.attached++
 		if !fired[fn] {
 			h.silent = append(h.silent, sp)
@@ -681,6 +714,20 @@ func textSegment(f *elf.File, bias uint64) text {
 	}
 	log.Fatal("no executable segment")
 	return text{}
+}
+
+// readWord reads the 8 bytes at addr in the memory of process pid.
+func readWord(pid int, addr uint64) (uint64, error) {
+	mem, err := os.Open(fmt.Sprintf("/proc/%d/mem", pid))
+	if err != nil {
+		return 0, err
+	}
+	defer mem.Close()
+	var b [8]byte
+	if _, err := mem.ReadAt(b[:], int64(addr)); err != nil {
+		return 0, err
+	}
+	return binary.LittleEndian.Uint64(b[:]), nil
 }
 
 // check compares the target's text with the executable's.

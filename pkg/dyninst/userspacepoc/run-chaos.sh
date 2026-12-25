@@ -34,7 +34,7 @@ if [ "${CONTEND:-0}" = 1 ]; then
   done
   echo "contention: CPUs $cpus, ${#spinners[@]} busy loops"
   # The target gets little CPU: rounds wait longer for the hot probes.
-  CHAOS_FLAGS="-fire-wait 30s ${CHAOS_FLAGS:-}"
+  CHAOS_FLAGS="-fire-wait 30s -min-fired 0.1 ${CHAOS_FLAGS:-}"
   trap 'kill "${spinners[@]}" 2>/dev/null' EXIT
 fi
 out=$(mktemp)

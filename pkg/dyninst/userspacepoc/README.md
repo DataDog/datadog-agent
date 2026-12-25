@@ -426,7 +426,8 @@ at least 50 times while the other, still enabled, never ran.
 What makes sure the chaos is about probes that run:
 - Each round picks 70% of its probes (`-hot-frac`) among those that fired in
   earlier rounds, and the rest at random. A run fails unless a quarter of
-  its attached probes fired, and prints how many did.
+  its attached probes fired (a tenth with `CONTEND=1`, `-min-fired`), and
+  prints how many did.
 - With `libdynpoc-test.so`, in 30% of the rounds (`-spin-frac`), one run
   in every 1 to 8 (picked per round) of each probe busy-waits for about
   100µs (`DYNPOC_INJECT_SPIN`), so that signals and stops land in the middle
@@ -438,7 +439,9 @@ What makes sure the chaos is about probes that run:
   panic recovered on three calls in four, and many arguments. `-pkgs main.hot
   -want-all-fire` probes only them, keeps each round going until all its
   probes fired (for up to 5s, 30s with `CONTEND=1`), and fails unless every
-  probe fired.
+  probe fired. A probe on `hotRun`, which runs the other hot functions
+  400 times, is left out of a round in which no `hotRun` call ended
+  (testprog counts them in `main.hotRunsDone`, which the agent reads).
   `soak.sh` runs a third of its chaos runs so.
 - The hot case also allocates lists of pointers (`hotAlloc`), makes round
   trips through a server goroutine (`hotChan`: its goroutine parks and
