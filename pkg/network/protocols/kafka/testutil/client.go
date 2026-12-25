@@ -5,8 +5,8 @@
 
 //go:build test
 
-// Package kafka provides a simple wrapper around 3rd party kafka client.
-package kafka
+// Package testutil provides a Kafka server and client for USM tests.
+package testutil
 
 import (
 	"context"

@@ -5,9 +5,10 @@
 
 //go:build test && linux && bpf
 
-package kafka
+package testutil
 
 import (
+	"github.com/DataDog/datadog-agent/pkg/network/protocols/kafka"
 	"github.com/DataDog/datadog-agent/pkg/network/types"
 	"github.com/DataDog/datadog-agent/pkg/process/util"
 	"github.com/DataDog/datadog-agent/pkg/util/intern"
@@ -18,8 +19,8 @@ var (
 )
 
 // NewKey generates a new Key
-func NewKey(saddr, daddr util.Address, sport, dport uint16, topicName string, requestAPIKey, requestAPIVersion uint16) Key {
-	return Key{
+func NewKey(saddr, daddr util.Address, sport, dport uint16, topicName string, requestAPIKey, requestAPIVersion uint16) kafka.Key {
+	return kafka.Key{
 		ConnectionKey:  types.NewConnectionKey(saddr, daddr, sport, dport),
 		TopicName:      testInterner.GetString(topicName),
 		RequestAPIKey:  requestAPIKey,
