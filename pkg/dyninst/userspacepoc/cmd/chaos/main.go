@@ -106,6 +106,11 @@ func main() {
 	crashMax := flag.Duration("crash-max", 0, "if not 0, SIGKILL the agent "+
 		"at a random time up to this long after it takes the runtime, "+
 		"wherever it is (installing, toggling, removing)")
+	maxRSS := flag.Int("max-rss-mib", 8<<10, "fail once the agent's "+
+		"resident memory passes this many MiB (0: no limit), before the "+
+		"kernel's OOM killer picks a process of the host")
+	heapProfile := flag.String("heap-profile", "", "with -max-rss-mib, "+
+		"where to write the agent's heap profile when it fails")
 	flag.Parse()
 	if *listen == "" {
 		log.Fatal("-listen is required")
@@ -114,6 +119,9 @@ func main() {
 		*seed = time.Now().UnixNano()
 	}
 	log.Printf("seed %d", *seed)
+	if *maxRSS > 0 {
+		go watchRSS(int64(*maxRSS)<<20, *heapProfile, *seed)
+	}
 	rng := rand.New(rand.NewSource(*seed))
 
 	l, err := handoff.Listen(*listen)
@@ -189,6 +197,10 @@ func main() {
 		leaseLost                                   int
 		events, decodeErrs, calls, returns, unwound int
 		orphans, evictions                          int
+		// largest is the size of the largest snapshot decoded, and
+		// largestOf names its probe.
+		largest   int
+		largestOf string
 		// hits adds up each round's probe hits: a slot's count restarts
 		// when a later round attaches a probe to it.
 		hits   uint64
@@ -372,6 +384,7 @@ func main() {
 		if err != nil {
 			fail("sink: %v", err)
 		}
+		curSink.Store(k)
 		k.DecodeMax = 2000
 		// The decoder renders a fixed-size array in full, element by element:
 		// 2,000 snapshots of etcd's bbolt cursors, with arrays of 8 KiB,
@@ -505,6 +518,13 @@ func main() {
 		st.unwound += k.PanicUnwound
 		st.orphans += k.Orphans
 		st.evictions += k.Evictions
+		if k.Largest > 1<<20 {
+			log.Printf("round %d: a snapshot of %d KiB: %s", st.rounds,
+				k.Largest>>10, k.LargestOf)
+		}
+		if k.Largest > st.largest {
+			st.largest, st.largestOf = k.Largest, k.LargestOf
+		}
 		after := stats(s)
 		if d := after.sub(before); d.aborts > 0 || d.budget > 0 || d.disabled > 0 {
 			fail("probes %v: %d runs aborted by faults, %d over budget, %d "+
@@ -529,6 +549,7 @@ func main() {
 		"faults in displaced instructions %d, reads of bad addresses %d\n",
 		st.hits, s.StatDNRuns, st.events, st.calls, st.returns, st.unwound,
 		st.decodeErrs, s.StatTrapHits, s.StatFaultRemaps, s.StatCopyFaults)
+	fmt.Printf("largest snapshot %d bytes: %s\n", st.largest, st.largestOf)
 	fmt.Printf("ring drops: output %d, drop notices %d; returns without "+
 		"an entry %d, calls decoded early for the buffer's budget %d\n",
 		atomic.LoadUint64(&s.OutRing.Dropped),
@@ -608,6 +629,60 @@ func main() {
 }
 
 type counters struct{ hits, aborts, budget, disabled uint64 }
+
+// curSink is the current round's sink, for watchRSS to tell what the agent
+// is decoding.
+var curSink atomic.Pointer[driver.Sink]
+
+// watchRSS fails the run once the agent's resident memory passes limit
+// bytes. It first writes a heap profile to profPath, if set, and the
+// goroutines' stacks: the agent's memory grows with what it decodes, and the
+// stacks and the probe being decoded say what that is.
+func watchRSS(limit int64, profPath string, seed int64) {
+	page := int64(os.Getpagesize())
+	for range time.Tick(20 * time.Millisecond) {
+		b, err := os.ReadFile("/proc/self/statm")
+		if err != nil {
+			log.Printf("watchRSS: %v", err)
+			return
+		}
+		f := strings.Fields(string(b))
+		if len(f) < 2 {
+			log.Printf("watchRSS: bad statm %q", b)
+			return
+		}
+		pages, err := strconv.ParseInt(f[1], 10, 64)
+		if err != nil {
+			log.Printf("watchRSS: bad statm %q", b)
+			return
+		}
+		rss := pages * page
+		if rss < limit {
+			continue
+		}
+		decoding := "nothing"
+		if k := curSink.Load(); k != nil {
+			decoding = k.Decoding()
+		}
+		log.Printf("the agent's resident memory is %d MiB, over -max-rss-mib "+
+			"%d; decoding %s; goroutines:", rss>>20, limit>>20, decoding)
+		_ = pprof.Lookup("goroutine").WriteTo(os.Stderr, 2 /* debug */)
+		if profPath != "" {
+			if f, err := os.Create(profPath); err != nil {
+				log.Printf("heap profile: %v", err)
+			} else {
+				if err := pprof.WriteHeapProfile(f); err != nil {
+					log.Printf("heap profile: %v", err)
+				}
+				_ = f.Close()
+				log.Printf("wrote the heap profile to %s", profPath)
+			}
+		}
+		log.Printf("FAIL (seed %d): the agent's resident memory passed "+
+			"-max-rss-mib %d", seed, limit>>20)
+		os.Exit(1)
+	}
+}
 
 func stats(s *proto.Shm) counters {
 	var hits uint64

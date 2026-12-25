@@ -588,8 +588,29 @@ probes had none: `GetMaxReferenceDepth` is then unlimited), one TiDB
 snapshot made the chaos agent's decoder grow to 28 GB, and the kernel killed
 it. The eBPF path runs the same decoder on the same captures. The real-program
 runs on TiDB now ask for a depth of 3, as the UI does by default
-(`-max-reference-depth` of the chaos agent); a fix in the decoder (stop at the
-reference depth, or bound the output) is left for the product.
+(`-max-reference-depth` of the chaos agent). That makes the captured graphs
+smaller, but it does not bound the output: the decoder follows any pointer
+whose target was captured, along paths longer than the depth. The product's
+fix is a bound on the size of a snapshot's encoding (PR #63800).
+
+At a depth of 3, a TiDB run still grew the chaos agent to 25 GB. This was a
+different decoder bug. irgen gives channel types a size of 0: Go's DWARF
+describes a channel as a typedef with no byte size. The decoder renders a
+slice of zero-sized elements one element per unit of the slice's length, and
+nothing bounds that length. The capture records no bytes for zero-sized
+elements, so its collection limit does not apply. A line probe in
+`session.(*execStmtResult).NewChunk` reached `StatementContext.StatsLoad.ResultCh`,
+a `[]<-chan singleflight.Result`, through `SessionVars.cachedStmtCtx`. The
+captured header held text (`utf8mb4_general_c`, a collation name), not a
+slice header, which gave a length of 7.4e18. The decoder wrote elements until
+the kernel killed the agent. The decoder now lists at most 100 elements of a
+zero-sized type, with a `collectionSize` reason for the rest (in
+`pkg/dyninst/decode`, for the product too). Channels still have a size of 0
+in the IR. The chaos agent now fails once its resident memory passes
+`-max-rss-mib` (8 GiB by default). Before failing, it logs the goroutines'
+stacks and the probe being decoded, and writes a heap profile to
+`-heap-profile` if that is set. Each round logs any snapshot over 1 MiB, and
+the summary reports the largest.
 
 The soaks also log dyninst's event buffer reporting a broken invariant,
 `eventbuf: panic-unwound range hit key ... with 1 return fragments already

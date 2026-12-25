@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log"
 	"slices"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -67,6 +68,49 @@ type Sink struct {
 	// Pairing counts the events by what they expect of the other side of
 	// their call.
 	Pairing map[output.EventPairingExpectation]int
+	// Largest is the size of the largest snapshot decoded, and LargestOf
+	// names its probe and the size of its events.
+	Largest   int
+	LargestOf string
+
+	// decoding names the event being decoded, for Decoding.
+	decoding atomic.Pointer[string]
+}
+
+// Decoding names the probe whose events the sink is decoding, if any, and
+// the size of the events. Unlike the rest of the sink, it is safe to call
+// from another goroutine.
+func (k *Sink) Decoding() string {
+	if s := k.decoding.Load(); s != nil {
+		return *s
+	}
+	return "nothing"
+}
+
+// describe names the probe of an invocation's events, by the type of the
+// entry's root data item, and the events' size.
+func (k *Sink) describe(r eventbuf.Ready) string {
+	n, root := 0, "?"
+	for f := range r.Entry.Fragments() {
+		n += len(f)
+		if root != "?" {
+			continue
+		}
+		for item, err := range output.Event(f).DataItems() {
+			if err == nil {
+				if t, ok := k.irp.Types[ir.TypeID(item.Type())]; ok {
+					root = t.GetName()
+				}
+			}
+			break
+		}
+	}
+	if r.Return != nil {
+		for f := range r.Return.Fragments() {
+			n += len(f)
+		}
+	}
+	return fmt.Sprintf("%s (%d bytes of events)", root, n)
 }
 
 // bufferBytes bounds the events the sink holds while it waits for the rest
@@ -280,7 +324,10 @@ func (k *Sink) emit(r eventbuf.Ready) {
 	if r.PanicUnwound {
 		k.PanicUnwound++
 	}
+	desc := k.describe(r)
+	k.decoding.Store(&desc)
 	out, probe, err := k.dec.Decode(ev, k.sym, k.Missing, nil)
+	k.decoding.Store(nil)
 	if err != nil {
 		k.DecodeErrs++
 		if k.DecodeErrs <= 5 {
@@ -288,6 +335,9 @@ func (k *Sink) emit(r eventbuf.Ready) {
 			k.describeDecodeError(r)
 		}
 		return
+	}
+	if len(out) > k.Largest {
+		k.Largest, k.LargestOf = len(out), desc
 	}
 	id := probe.GetID()
 	k.PerProbe[id]++
