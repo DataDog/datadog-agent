@@ -21,6 +21,7 @@ require (
 	github.com/DataDog/ddtrivy v0.0.0-20261210135904-afae5cfffcbf
 	github.com/aquasecurity/trivy v0.67.2
 	github.com/aquasecurity/trivy-db v0.0.0-20250929072116-5c0cfc6a6b2b
+	github.com/knqyf263/go-rpmdb v0.1.2-0.20250519070707-7e39c901d1c4
 )
 
 replace github.com/aquasecurity/trivy => github.com/DataDog/trivy v0.76.3-0.20261210095933-9b4283f19a89
@@ -32,7 +33,8 @@ func TestPins(t *testing.T) {
 	assert.Equal(t, header+
 		"github.com/DataDog/ddtrivy v0.0.0-20261210135904-afae5cfffcbf\n"+
 		"github.com/aquasecurity/trivy => github.com/DataDog/trivy v0.76.3-0.20261210095933-9b4283f19a89\n"+
-		"github.com/aquasecurity/trivy-db v0.0.0-20250929072116-5c0cfc6a6b2b\n", got)
+		"github.com/aquasecurity/trivy-db v0.0.0-20250929072116-5c0cfc6a6b2b\n"+
+		"github.com/knqyf263/go-rpmdb v0.1.2-0.20250519070707-7e39c901d1c4\n", got)
 }
 
 // A bump of the require line of a replaced module builds the same code, so it

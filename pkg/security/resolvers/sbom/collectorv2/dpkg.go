@@ -26,7 +26,6 @@ import (
 	debVersion "github.com/knqyf263/go-deb-version"
 
 	sbomtypes "github.com/DataDog/datadog-agent/pkg/security/resolvers/sbom/types"
-	"github.com/DataDog/datadog-agent/pkg/security/seclog"
 )
 
 type dpkgScanner struct {
@@ -36,13 +35,16 @@ func (s *dpkgScanner) Name() string {
 	return "dpkg"
 }
 
-func (s *dpkgScanner) ListPackages(_ context.Context, root *os.Root) ([]sbomtypes.PackageWithInstalledFiles, error) {
-	pkgs, err := s.listInstalledPkgs(root)
+func (s *dpkgScanner) ListPackages(ctx context.Context, root *os.Root) ([]sbomtypes.PackageWithInstalledFiles, error) {
+	b := newBudget()
+	defer b.logRest(s.Name())
+
+	pkgs, err := s.listInstalledPkgs(ctx, root, b)
 	if err != nil {
 		return nil, err
 	}
 
-	installedFiles, err := s.listInstalledFiles(root)
+	installedFiles, err := s.listInstalledFiles(ctx, root, b)
 	if err != nil {
 		return nil, err
 	}
@@ -53,6 +55,9 @@ func (s *dpkgScanner) ListPackages(_ context.Context, root *os.Root) ([]sbomtype
 			Package:        pkg,
 			InstalledFiles: installedFiles[pkg.Name],
 		})
+		// The entries of the architectures of a package share its files, and
+		// the index gives a file to the first package that lists it.
+		delete(installedFiles, pkg.Name)
 	}
 
 	return pkgsWithFiles, nil
@@ -66,8 +71,8 @@ const readDirBatchSize = 32
 const md5sumsSuffix = ".md5sums"
 const listSuffix = ".list"
 
-func (s *dpkgScanner) listInstalledPkgs(root *os.Root) ([]sbomtypes.Package, error) {
-	pkgs, err := s.parseStatusFile(root, statusPath)
+func (s *dpkgScanner) listInstalledPkgs(ctx context.Context, root *os.Root, b *budget) ([]sbomtypes.Package, error) {
+	pkgs, err := s.parseStatusFile(ctx, root, statusPath, b)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse dpkg status file (%s): %w", statusPath, err)
 	}
@@ -98,6 +103,10 @@ func (s *dpkgScanner) listInstalledPkgs(root *os.Root) ([]sbomtypes.Package, err
 		}
 
 		for _, statusFile := range statusFiles {
+			if err := ctx.Err(); err != nil {
+				b.warnf("stopped reading %s: %v", statusDPath, err)
+				return pkgs, nil
+			}
 			// on distroless images, there are some md5sums files in the status.d directory
 			// ignore them
 			if strings.HasSuffix(statusFile.Name(), md5sumsSuffix) {
@@ -105,9 +114,9 @@ func (s *dpkgScanner) listInstalledPkgs(root *os.Root) ([]sbomtypes.Package, err
 			}
 
 			fullPath := filepath.Join(statusDPath, statusFile.Name())
-			records, err := s.parseStatusFile(root, fullPath)
+			records, err := s.parseStatusFile(ctx, root, fullPath, b)
 			if err != nil {
-				seclog.Warnf("failed to parse dpkg status file (%s): %v", fullPath, err)
+				b.warnf("failed to parse dpkg status file (%s): %v", fullPath, err)
 				continue
 			}
 			for _, pkg := range records {
@@ -126,14 +135,14 @@ func nameVersion(pkg sbomtypes.Package) sbomtypes.Package {
 	return sbomtypes.Package{Name: pkg.Name, Epoch: pkg.Epoch, Version: pkg.Version, Release: pkg.Release}
 }
 
-func (s *dpkgScanner) listInstalledFiles(root *os.Root) (map[string][]string, error) {
+func (s *dpkgScanner) listInstalledFiles(ctx context.Context, root *os.Root, b *budget) (map[string][]string, error) {
 	// first with the main info dir
-	installedFilesInfo, err := s.listInstalledFilesFromDir(root, infoPath)
+	installedFilesInfo, err := s.listInstalledFilesFromDir(ctx, root, infoPath, b)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
 	// then with the status.d dir for distroless
-	installedFilesStatus, err := s.listInstalledFilesFromDir(root, statusDPath)
+	installedFilesStatus, err := s.listInstalledFilesFromDir(ctx, root, statusDPath, b)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
@@ -143,13 +152,19 @@ func (s *dpkgScanner) listInstalledFiles(root *os.Root) (map[string][]string, er
 	maps.Copy(res, installedFilesStatus)
 	maps.Copy(res, installedFilesInfo)
 
-	diversions := s.readDiversions(root)
+	diversions := s.readDiversions(root, b)
 	for pkg, files := range res {
-		for i, file := range files {
+		kept := files[:0]
+		for _, file := range files {
 			if d, ok := diversions[file]; ok && d.pkg != pkg {
-				files[i] = d.to
+				if !b.take(len(d.to)) {
+					continue // the file of pkg is at d.to
+				}
+				file = d.to
 			}
+			kept = append(kept, file)
 		}
+		res[pkg] = kept
 	}
 	return res, nil
 }
@@ -162,23 +177,19 @@ type diversion struct {
 
 // readDiversions returns the dpkg diversions by path. The database holds three
 // lines for each: the path, its new name and the diverting package.
-func (s *dpkgScanner) readDiversions(root *os.Root) map[string]diversion {
+func (s *dpkgScanner) readDiversions(root *os.Root, b *budget) map[string]diversion {
 	f, err := openRegular(root, diversionsPath, maxTextSize)
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
-			seclog.Warnf("failed to open dpkg diversions (%s): %v", diversionsPath, err)
+			b.warnf("failed to open dpkg diversions (%s): %v", diversionsPath, err)
 		}
 		return nil
 	}
 	defer f.Close()
 
-	var lines []string
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
-		lines = append(lines, scanner.Text())
-	}
-	if err := scanner.Err(); err != nil {
-		seclog.Warnf("failed to scan %s: %v", diversionsPath, err)
+	lines, err := readLines(f)
+	if err != nil {
+		b.warnf("failed to scan %s: %v", diversionsPath, err)
 	}
 
 	diversions := make(map[string]diversion, len(lines)/3)
@@ -188,7 +199,23 @@ func (s *dpkgScanner) readDiversions(root *os.Root) map[string]diversion {
 	return diversions
 }
 
-func (s *dpkgScanner) listInstalledFilesFromDir(root *os.Root, baseDir string) (map[string][]string, error) {
+var errTooManyLines = errors.New("too many lines")
+
+// readLines returns the lines of r, up to an error.
+func readLines(r io.Reader) ([]string, error) {
+	var lines []string
+	b := newBudget()
+	scanner := bufio.NewScanner(r)
+	for scanner.Scan() {
+		if !b.take(fileCost + len(scanner.Bytes())) {
+			return lines, errTooManyLines
+		}
+		lines = append(lines, scanner.Text())
+	}
+	return lines, scanner.Err()
+}
+
+func (s *dpkgScanner) listInstalledFilesFromDir(ctx context.Context, root *os.Root, baseDir string, b *budget) (map[string][]string, error) {
 	infoDir, err := openDir(root, baseDir)
 	if err != nil {
 		return nil, err
@@ -207,8 +234,12 @@ func (s *dpkgScanner) listInstalledFilesFromDir(root *os.Root, baseDir string) (
 		}
 
 		for _, infoFile := range infoFiles {
+			if err := ctx.Err(); err != nil {
+				b.warnf("stopped reading %s: %v", baseDir, err)
+				return res, nil
+			}
 			fileName := infoFile.Name()
-			if !strings.HasSuffix(fileName, md5sumsSuffix) {
+			if !strings.HasSuffix(fileName, md5sumsSuffix) || !b.take(pkgCost+len(fileName)) {
 				continue
 			}
 			infoName := strings.TrimSuffix(fileName, md5sumsSuffix)
@@ -219,10 +250,10 @@ func (s *dpkgScanner) listInstalledFilesFromDir(root *os.Root, baseDir string) (
 				pkgName = pkgName[:i]
 			}
 
-			installedFiles, err := s.parseInfoFile(root, filepath.Join(baseDir, fileName))
+			installedFiles, err := s.parseInfoFile(root, filepath.Join(baseDir, fileName), b)
 			if err != nil {
 				if !errors.Is(err, os.ErrNotExist) {
-					seclog.Warnf("failed to parse dpkg info file (%s): %v", fileName, err)
+					b.warnf("failed to parse dpkg info file (%s): %v", fileName, err)
 				}
 				continue
 			}
@@ -232,7 +263,7 @@ func (s *dpkgScanner) listInstalledFilesFromDir(root *os.Root, baseDir string) (
 			listed, err := s.parseListFile(root, filepath.Join(baseDir, infoName+listSuffix))
 			if err != nil {
 				if !errors.Is(err, os.ErrNotExist) {
-					seclog.Warnf("failed to parse dpkg list file (%s): %v", infoName+listSuffix, err)
+					b.warnf("failed to parse dpkg list file (%s): %v", infoName+listSuffix, err)
 				}
 			} else if len(listed) > 0 {
 				installedFiles = slices.DeleteFunc(installedFiles, func(file string) bool {
@@ -248,7 +279,7 @@ func (s *dpkgScanner) listInstalledFilesFromDir(root *os.Root, baseDir string) (
 	return res, nil
 }
 
-func (s *dpkgScanner) parseInfoFile(root *os.Root, path string) ([]string, error) {
+func (s *dpkgScanner) parseInfoFile(root *os.Root, path string, b *budget) ([]string, error) {
 	f, err := openRegular(root, path, maxTextSize)
 	if err != nil {
 
@@ -271,7 +302,10 @@ func (s *dpkgScanner) parseInfoFile(root *os.Root, path string) ([]string, error
 			continue
 		}
 		// nfpm writes ./usr/bin/x where dpkg writes usr/bin/x
-		installedFiles = append(installedFiles, filepath.Clean("/"+installedPath))
+		installedPath = filepath.Clean("/" + installedPath)
+		if !isDoc(installedPath) && b.take(fileCost+len(installedPath)) {
+			installedFiles = append(installedFiles, installedPath)
+		}
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, fmt.Errorf("failed to scan %s: %w", path, err)
@@ -288,17 +322,20 @@ func (s *dpkgScanner) parseListFile(root *os.Root, path string) (map[string]stru
 	}
 	defer f.Close()
 
-	listed := make(map[string]struct{})
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
-		listed[scanner.Text()] = struct{}{}
+	lines, err := readLines(f)
+	if err != nil {
+		return nil, err
 	}
-	return listed, scanner.Err()
+	listed := make(map[string]struct{}, len(lines))
+	for _, line := range lines {
+		listed[line] = struct{}{}
+	}
+	return listed, nil
 }
 
 var dpkgSrcCaptureRegexp = regexp.MustCompile(`([^\s]*)(?: \((.*)\))?`)
 
-func (s *dpkgScanner) parseStatusFile(root *os.Root, path string) ([]sbomtypes.Package, error) {
+func (s *dpkgScanner) parseStatusFile(ctx context.Context, root *os.Root, path string, b *budget) ([]sbomtypes.Package, error) {
 	f, err := openRegular(root, path, maxTextSize)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -314,6 +351,10 @@ func (s *dpkgScanner) parseStatusFile(root *os.Root, path string) ([]sbomtypes.P
 	var first error
 	scanner := newDPKGStatusScanner(f)
 	for scanner.Scan() {
+		if err := ctx.Err(); err != nil {
+			b.warnf("stopped reading %s past %d packages: %v", path, len(pkgs), err)
+			break
+		}
 		header, err := scanner.Header()
 		if !errors.Is(err, io.EOF) && err != nil {
 			if malformed == 0 {
@@ -334,8 +375,12 @@ func (s *dpkgScanner) parseStatusFile(root *os.Root, path string) ([]sbomtypes.P
 		if pkg.Name == "" || pkg.Version == "" {
 			continue
 		}
+		src := header.Get("Source")
+		if !b.take(pkgCost + len(pkg.Name) + len(pkg.Version) + len(src)) {
+			continue
+		}
 
-		if src := header.Get("Source"); src != "" {
+		if src != "" {
 			matches := dpkgSrcCaptureRegexp.FindStringSubmatch(src)
 			if matches != nil {
 				// name would be in matches[1], but we don't use it for now
@@ -348,7 +393,7 @@ func (s *dpkgScanner) parseStatusFile(root *os.Root, path string) ([]sbomtypes.P
 		}
 
 		if v, err := debVersion.NewVersion(pkg.Version); err != nil {
-			seclog.Warnf("failed to parse dpkg package version, filepath=%s, package=%s, version=%s: %v", path, pkg.Name, pkg.Version, err)
+			b.warnf("failed to parse dpkg package version, filepath=%s, package=%.80s, version=%.80s: %.80v", path, pkg.Name, pkg.Version, err)
 		} else {
 			pkg.Version = v.Version()
 			pkg.Epoch = v.Epoch()
@@ -356,7 +401,7 @@ func (s *dpkgScanner) parseStatusFile(root *os.Root, path string) ([]sbomtypes.P
 		}
 
 		if v, err := debVersion.NewVersion(pkg.SrcVersion); err != nil {
-			seclog.Warnf("failed to parse dpkg package source version, filepath=%s, package=%s, version=%s: %v", path, pkg.Name, pkg.SrcVersion, err)
+			b.warnf("failed to parse dpkg package source version, filepath=%s, package=%.80s, version=%.80s: %.80v", path, pkg.Name, pkg.SrcVersion, err)
 		} else {
 			pkg.SrcVersion = v.Version()
 			pkg.SrcEpoch = v.Epoch()
@@ -367,10 +412,10 @@ func (s *dpkgScanner) parseStatusFile(root *os.Root, path string) ([]sbomtypes.P
 	}
 
 	if malformed > 0 {
-		seclog.Warnf("skipped %d malformed records of %s, the first: %.80s", malformed, path, first)
+		b.warnf("skipped %d malformed records of %s, the first: %.80s", malformed, path, first)
 	}
 	if err := scanner.Err(); err != nil {
-		seclog.Warnf("failed to scan %s past %d packages: %v", path, len(pkgs), err)
+		b.warnf("failed to scan %s past %d packages: %v", path, len(pkgs), err)
 	}
 
 	return pkgs, nil
@@ -378,6 +423,8 @@ func (s *dpkgScanner) parseStatusFile(root *os.Root, path string) ([]sbomtypes.P
 
 type dpkgStatusScanner struct {
 	*bufio.Scanner
+	record bytes.Reader
+	lines  *bufio.Reader // reads record
 }
 
 // newDPKGStatusScanner returns a new scanner that splits on empty lines.
@@ -388,7 +435,7 @@ func newDPKGStatusScanner(r io.Reader) *dpkgStatusScanner {
 	s.Buffer(make([]byte, 0, 64*1024), 1<<20)
 
 	s.Split(emptyLineSplit)
-	return &dpkgStatusScanner{Scanner: s}
+	return &dpkgStatusScanner{Scanner: s, lines: bufio.NewReader(nil)}
 }
 
 // Scan advances the scanner to the next token.
@@ -398,9 +445,9 @@ func (s *dpkgStatusScanner) Scan() bool {
 
 // Header returns the MIME header of the current scan.
 func (s *dpkgStatusScanner) Header() (textproto.MIMEHeader, error) {
-	b := s.Bytes()
-	reader := textproto.NewReader(bufio.NewReader(bytes.NewReader(b)))
-	return reader.ReadMIMEHeader()
+	s.record.Reset(s.Bytes())
+	s.lines.Reset(&s.record)
+	return textproto.NewReader(s.lines).ReadMIMEHeader()
 }
 
 // emptyLineSplit is a bufio.SplitFunc that splits on empty lines.

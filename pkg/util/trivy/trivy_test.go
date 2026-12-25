@@ -11,6 +11,7 @@ package trivy
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -890,6 +891,27 @@ func TestScanFilesystemProducts(t *testing.T) {
 			assert.Equal(t, tt.want, got)
 		})
 	}
+}
+
+// TestScanMalformedRPMDB checks that a scan passes over a malformed rpm database
+// and lists the packages of another package manager.
+func TestScanMalformedRPMDB(t *testing.T) {
+	// A Berkeley DB of one hash page, whose entries end past the page.
+	data := make([]byte, 1024)
+	binary.LittleEndian.PutUint32(data[12:], 0x061561) // magic number
+	binary.LittleEndian.PutUint32(data[20:], 512)      // page size
+	data[25] = 8                                       // metadata page
+	binary.LittleEndian.PutUint32(data[32:], 1)        // last page
+	binary.LittleEndian.PutUint16(data[512+20:], 244)  // entries
+	data[512+25] = 13                                  // hash page
+	root := writeAlpineRoot(t)
+	path := filepath.Join(root, "var/lib/rpm/Packages")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, data, 0o644))
+
+	report, err := NewCollectorForCLI().ScanFilesystem(t.Context(), root, sbom.ScanOptions{Analyzers: []string{OSAnalyzers}}, true)
+	require.NoError(t, err)
+	assert.Contains(t, componentNames(report), "musl")
 }
 
 // TestScanPackageFiles checks that a third-party deb and a wheel list their
