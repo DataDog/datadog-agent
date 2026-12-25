@@ -525,9 +525,15 @@ func main() {
 			}
 		}
 		_, siteHits := ses.SiteHits()
+		var roundHits uint64
 		for _, h := range siteHits {
-			st.hits += h
+			roundHits += h
 		}
+		st.hits += roundHits
+		log.Printf("round %d: %v, lease lost %v, %d probes, %d sites, "+
+			"%d functions fired, %d site hits", st.rounds,
+			time.Since(start).Round(time.Millisecond), lost, len(specs),
+			len(siteHits), len(firedFns(ses, funcs)), roundHits)
 		if err := ses.Detach(k.Handle); err != nil {
 			fail("detach: %v", err)
 		}
