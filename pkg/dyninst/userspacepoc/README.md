@@ -518,7 +518,16 @@ What makes sure the chaos is about probes that run:
 - A "flood" run probes only the hot functions with up to 64 probes, an
   unlimited rate and rounds of up to a minute, so that each probe runs
   millions of times. On the arm64 VM, a 45s flood run of the target makes
-  12-20M program runs and writes 12M events.
+  12-20M program runs and writes 12M events. It overflows the rings: in a
+  20s flood the output ring dropped 4.7M records and the drop-notice ring
+  (16 KiB, as on the eBPF path) 697K, which the agent's summary prints.
+  When both an entry and its drop notice are lost, the return that follows
+  has no entry to pair with: `pkg/dyninst/eventbuf` keeps it until its
+  budget evicts it, and logs "panic-unwound range hit key ... with 1
+  return fragments already present" for each later panic on that
+  goroutine whose range covers it (up to 700K lines in a flood run). The
+  eBPF path has the same rings and the same buffer, so it would do the
+  same under such a load; nothing here is PoC-specific.
 - The agent fails a run that had any decode error, and one in which a
   detach gave up waiting for a run in progress.
 

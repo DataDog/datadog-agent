@@ -468,6 +468,9 @@ func main() {
 		"faults in displaced instructions %d, reads of bad addresses %d\n",
 		fin.hits, s.StatDNRuns, st.events, st.calls, st.returns, st.unwound,
 		st.decodeErrs, s.StatTrapHits, s.StatFaultRemaps, s.StatCopyFaults)
+	fmt.Printf("ring drops: output %d, drop notices %d\n",
+		atomic.LoadUint64(&s.OutRing.Dropped),
+		atomic.LoadUint64(&s.DropRing.Dropped))
 	fmt.Printf("stop-the-world: rounds %d, retries %d (pc inside %d, on a "+
 		"stack %d, nested %d, timeout %d, busy %d), stops sent with a "+
 		"fault signal %d, max threads %d, max %v\n",
