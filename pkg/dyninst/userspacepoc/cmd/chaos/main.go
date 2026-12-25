@@ -186,7 +186,10 @@ func main() {
 		leaseLost                                   int
 		events, decodeErrs, calls, returns, unwound int
 		orphans, evictions                          int
-		probes                                      map[string]int
+		// hits adds up each round's probe hits: a slot's count restarts
+		// when a later round attaches a probe to it.
+		hits   uint64
+		probes map[string]int
 	}
 	st.probes = map[string]int{}
 	// failHook, once set, prints the runtime's state for a failure.
@@ -480,6 +483,10 @@ func main() {
 				fail("%v", err)
 			}
 		}
+		_, siteHits := ses.SiteHits()
+		for _, h := range siteHits {
+			st.hits += h
+		}
 		if err := ses.Detach(k.Handle); err != nil {
 			fail("detach: %v", err)
 		}
@@ -505,7 +512,6 @@ func main() {
 		}
 		checkTarget("after detach")
 	}
-	fin := stats(s)
 	if stuck != nil {
 		stuck.Stop()
 	}
@@ -518,7 +524,7 @@ func main() {
 	fmt.Printf("hits %d, program runs %d, events %d, calls %d (with a "+
 		"return %d, unwound by a panic %d), decode errors %d, int3 hits %d, "+
 		"faults in displaced instructions %d, reads of bad addresses %d\n",
-		fin.hits, s.StatDNRuns, st.events, st.calls, st.returns, st.unwound,
+		st.hits, s.StatDNRuns, st.events, st.calls, st.returns, st.unwound,
 		st.decodeErrs, s.StatTrapHits, s.StatFaultRemaps, s.StatCopyFaults)
 	fmt.Printf("ring drops: output %d, drop notices %d; returns without "+
 		"an entry %d, calls decoded early for the buffer's budget %d\n",
@@ -554,7 +560,7 @@ func main() {
 	if hotRunsAddr != 0 {
 		fmt.Printf("hot loops the target finished: %d\n", hotRuns())
 	}
-	if st.attached == 0 || st.events == 0 || fin.hits == 0 {
+	if st.attached == 0 || st.events == 0 || st.hits == 0 {
 		fail("no round attached and produced events")
 	}
 	if sweeps.rounds > 0 {
