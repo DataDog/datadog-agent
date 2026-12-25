@@ -289,6 +289,28 @@ loop as workers 1000+, which keeps threads near the patch site.
 decode error, on a ring record it could not consume, and on aborted runs it
 did not ask for (see [Fault isolation](#fault-isolation-and-agent-crashes)).
 
+### The chaos test
+
+`run-chaos.sh` runs `cmd/chaos`, an agent that installs random probes on
+random library functions and lines of `testprog -chaos`, in rounds:
+- Each round attaches up to 24 probes, entry and line, with fault limit 1.
+- It toggles them on and off at random while it reads their events.
+- Then it detaches them.
+
+The target runs deterministic library workloads (JSON, compression,
+regular expressions, sorting, big numbers, templates, panics through
+`sort.Slice`), checks each result against a value computed before any
+probe, and meanwhile grows stacks, creates and exits locked threads, runs
+`exec` in a loop and churns timers and locks. After every round the agent
+checks:
+- the runtime's counters (aborts, budget, disabled probes);
+- that the event ring was drained;
+- that the target is alive;
+- that its text segment, read from `/proc/pid/mem`, equals the ELF's.
+
+`CRASHES=n` first runs n agents that kill themselves at a random moment,
+so that the next one finds what the lease restored.
+
 ## Results
 
 Each run is one invocation of the phase-1 agent's script (the "steady" and

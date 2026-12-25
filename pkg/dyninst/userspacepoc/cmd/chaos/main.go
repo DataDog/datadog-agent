@@ -1,0 +1,444 @@
+//go:build linux && bpf
+
+// Command chaos is a hostile agent for the stress target (testprog -chaos).
+// It takes the target's runtime over a handoff socket, as dnagent does, and
+// then, round after round until -duration, installs a random set of probes
+// (method probes, with entry and return events, and line probes) on random
+// functions of the packages the chaos workload runs, polls them for a random
+// time while toggling them at random, and removes them. After every round
+// it checks that the target is alive, that no probe run was aborted, that
+// the output ring was drained, and that every byte of the target's program
+// text matches the executable again.
+//
+// The target checks every result of its workload itself, so a probe that
+// corrupted a register, a stack slot or an instruction shows up as a panic
+// or a crash there.
+package main
+
+import (
+	"bytes"
+	"debug/dwarf"
+	"debug/elf"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"math/rand"
+	"os"
+	"sort"
+	"strings"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	"github.com/DataDog/datadog-agent/pkg/dyninst/userspacepoc/handoff"
+	"github.com/DataDog/datadog-agent/pkg/dyninst/userspacepoc/internal/driver"
+	"github.com/DataDog/datadog-agent/pkg/dyninst/userspacepoc/internal/proto"
+)
+
+// defaultPkgs are the packages that testprog's chaos workload exercises.
+const defaultPkgs = "encoding/json.,compress/flate.,compress/gzip.,regexp.," +
+	"regexp/syntax.,sort.,slices.,strconv.,math/big.,fmt.,text/template.," +
+	"text/template/parse.,bytes.,strings.,encoding/base64.,container/heap.," +
+	"hash/crc32.,crypto/sha256.,unicode/utf8.,bufio.,sync.,os/exec.,time.," +
+	"reflect.,main."
+
+// candidate is a function the rounds may probe, with the lines a line
+// probe may name.
+type candidate struct {
+	name  string
+	lines []string // file:line
+}
+
+func main() {
+	listen := flag.String("listen", "", "Unix socket to take the target's runtime from")
+	duration := flag.Duration("duration", 60*time.Second, "how long to run rounds")
+	maxProbes := flag.Int("max-probes", 24, "most probes in a round")
+	maxRound := flag.Duration("max-round", 800*time.Millisecond, "longest round")
+	lineFrac := flag.Float64("line-frac", 0.5, "fraction of probes that are line probes")
+	pkgs := flag.String("pkgs", defaultPkgs, "comma-separated function name "+
+		"prefixes to pick probes from")
+	rate := flag.Float64("rate", 200, "snapshots per second per probe")
+	seed := flag.Int64("seed", 0, "random seed (0: from the clock)")
+	lease := flag.Duration("lease", 2*time.Second, "the runtime's lease")
+	crashMax := flag.Duration("crash-max", 0, "if not 0, SIGKILL the agent "+
+		"at a random time up to this long after it takes the runtime, "+
+		"wherever it is (installing, toggling, removing)")
+	flag.Parse()
+	if *listen == "" {
+		log.Fatal("-listen is required")
+	}
+	if *seed == 0 {
+		*seed = time.Now().UnixNano()
+	}
+	log.Printf("seed %d", *seed)
+	rng := rand.New(rand.NewSource(*seed))
+
+	l, err := handoff.Listen(*listen)
+	if err != nil {
+		log.Fatal(err)
+	}
+	conn, err := l.Accept()
+	if err != nil {
+		log.Fatal(err)
+	}
+	_ = l.Close()
+	defer conn.Close()
+	pid, exe := conn.PID, conn.ExePath()
+	c, err := driver.Open(int(conn.Shm.Fd()), 5*time.Second)
+	if err != nil {
+		log.Fatal(err)
+	}
+	s := c.S
+	t, err := driver.OpenTarget(exe, s.ExeBias)
+	if err != nil {
+		log.Fatal(err)
+	}
+	cands := candidates(t.Bin.File(), t.Bin.Funcs(), strings.Split(*pkgs, ","))
+	log.Printf("pid %d: %d candidate functions", pid, len(cands))
+	text := textSegment(t.Bin.File(), s.ExeBias)
+
+	bad := map[string]string{} // function: why it cannot be probed
+	var st struct {
+		rounds, attached, compileErrs, attachErrs, toggles int
+		events, decodeErrs, calls, returns, unwound        int
+		probes                                             map[string]int
+	}
+	st.probes = map[string]int{}
+	fail := func(format string, args ...any) {
+		log.Printf("FAIL (seed %d, round %d): %s", *seed, st.rounds,
+			fmt.Sprintf(format, args...))
+		os.Exit(1)
+	}
+	checkTarget := func(when string) {
+		if err := syscall.Kill(pid, 0); err != nil {
+			fail("%s: the target is gone: %v", when, err)
+		}
+		if err := text.check(pid); err != nil {
+			fail("%s: %v", when, err)
+		}
+	}
+	// The previous agent may have died with probes installed: opening the
+	// runtime reset them.
+	checkTarget("at start")
+	if *crashMax > 0 {
+		after := time.Duration(rng.Int63n(int64(*crashMax)))
+		go func() {
+			time.Sleep(after)
+			log.Printf("crashing (SIGKILL) %v after taking the runtime", after)
+			_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
+		}()
+	}
+	deadline := time.Now().Add(*duration)
+	for time.Now().Before(deadline) {
+		st.rounds++
+		specs := pick(rng, cands, bad, 1+rng.Intn(*maxProbes), *lineFrac)
+		if len(specs) == 0 {
+			fail("no probeable candidates left")
+		}
+		defs, err := driver.ProbeDefs(specs, *rate)
+		if err != nil {
+			fail("probe definitions: %v", err)
+		}
+		cp, err := t.Compile(defs)
+		if err != nil {
+			st.compileErrs++
+			log.Printf("round %d: compile %v: %v", st.rounds, specs, err)
+			continue
+		}
+		if n := len(cp.Native.AttachPoints); n > proto.MaxProbes {
+			continue
+		}
+		before := stats(s)
+		ses, err := driver.Attach(c, cp, driver.Options{FaultLimit: 1, Lease: *lease})
+		if err != nil {
+			if ses != nil {
+				fail("attach failed and could not restore its sites: %v", err)
+			}
+			st.attachErrs++
+			fn := blame(err, specs)
+			if fn == "" {
+				log.Printf("round %d: attach: %v", st.rounds, err)
+			} else {
+				bad[fn] = err.Error()
+			}
+			checkTarget("after a failed attach")
+			continue
+		}
+		st.attached++
+		for _, sp := range specs {
+			st.probes[sp]++
+		}
+		k, err := t.NewSink(cp.IR, "chaos")
+		if err != nil {
+			fail("sink: %v", err)
+		}
+		k.DecodeMax = 2000
+		ses.OnDrop = k.HandleDrop
+		end := time.Now().Add(time.Duration(rng.Int63n(int64(*maxRound))))
+		on := true
+		for time.Now().Before(end) {
+			if _, err := ses.Poll(1<<16, k.Handle); err != nil {
+				fail("poll: %v", err)
+			}
+			if rng.Intn(40) == 0 {
+				on = !on
+				if err := ses.Toggle(on); err != nil {
+					fail("toggle (on=%v): %v (stw busy %d, retries %d)", on, err,
+						atomic.LoadUint64(&ses.C.S.StatSTWBusy),
+						atomic.LoadUint64(&ses.C.S.StatSTWRetries))
+				}
+				st.toggles++
+			}
+			time.Sleep(time.Duration(rng.Intn(2000)) * time.Microsecond)
+		}
+		if err := ses.Detach(k.Handle); err != nil {
+			fail("detach: %v", err)
+		}
+		k.Flush()
+		st.events += k.Events
+		st.decodeErrs += k.DecodeErrs
+		st.calls += k.Calls
+		st.returns += k.Returns
+		st.unwound += k.PanicUnwound
+		after := stats(s)
+		if d := after.sub(before); d.aborts > 0 || d.budget > 0 || d.disabled > 0 {
+			fail("probes %v: %d runs aborted by faults, %d over budget, %d "+
+				"probes disabled", specs, d.aborts, d.budget, d.disabled)
+		}
+		if cons, prod := atomic.LoadUint64(&s.OutRing.Cons), atomic.LoadUint64(&s.OutRing.Prod); cons != prod {
+			fail("ring consumer stuck at %d of %d", cons, prod)
+		}
+		checkTarget("after detach")
+	}
+	fin := stats(s)
+	fmt.Printf("rounds %d, attached %d, compile errors %d, attach errors %d "+
+		"(%d functions refused), toggles %d, distinct probes %d\n",
+		st.rounds, st.attached, st.compileErrs, st.attachErrs, len(bad),
+		st.toggles, len(st.probes))
+	fmt.Printf("hits %d, program runs %d, events %d, calls %d (with a "+
+		"return %d, unwound by a panic %d), decode errors %d, int3 hits %d, "+
+		"faults in displaced instructions %d, reads of bad addresses %d\n",
+		fin.hits, s.StatDNRuns, st.events, st.calls, st.returns, st.unwound,
+		st.decodeErrs, s.StatTrapHits, s.StatFaultRemaps, s.StatCopyFaults)
+	fmt.Printf("stop-the-world: rounds %d, retries %d (pc inside %d, on a "+
+		"stack %d, nested %d, timeout %d), max threads %d, max %v\n",
+		s.StatSTWRounds, s.StatSTWRetries, s.StatRetryPCInside,
+		s.StatRetryStack, s.StatRetryNested, s.StatRetryTimeout,
+		s.StatSTWThreadsMax, time.Duration(s.StatSTWMaxNs))
+	reasons := map[string]int{}
+	for _, why := range bad {
+		_, r, _ := strings.Cut(why, ": ")
+		reasons[r]++
+	}
+	for r, n := range reasons {
+		fmt.Printf("refused %d: %s\n", n, r)
+	}
+	if st.attached == 0 || st.events == 0 {
+		fail("no round attached and produced events")
+	}
+	fmt.Println("chaos OK")
+}
+
+type counters struct{ hits, aborts, budget, disabled uint64 }
+
+func stats(s *proto.Shm) counters {
+	var hits uint64
+	for i := range s.Probes {
+		hits += atomic.LoadUint64(&s.Probes[i].Hits)
+	}
+	return counters{hits, atomic.LoadUint64(&s.StatAbortsFault),
+		atomic.LoadUint64(&s.StatAbortsBudget),
+		atomic.LoadUint64(&s.StatProbesDisabled)}
+}
+
+func (a counters) sub(b counters) counters {
+	return counters{a.hits - b.hits, a.aborts - b.aborts, a.budget - b.budget,
+		a.disabled - b.disabled}
+}
+
+// blame returns the function of specs that err names, if any.
+func blame(err error, specs []string) string {
+	msg := err.Error()
+	for _, sp := range specs {
+		fn, _, _ := strings.Cut(sp, "@")
+		if strings.HasPrefix(msg, fn+":") || strings.HasPrefix(msg, fn+" (") {
+			return fn
+		}
+	}
+	return ""
+}
+
+// pick returns n probe specs on distinct functions not in bad.
+func pick(rng *rand.Rand, cands []candidate, bad map[string]string, n int,
+	lineFrac float64) []string {
+	var specs []string
+	used := map[string]bool{}
+	for tries := 0; len(specs) < n && tries < 20*n; tries++ {
+		c := cands[rng.Intn(len(cands))]
+		if bad[c.name] != "" || used[c.name] {
+			continue
+		}
+		used[c.name] = true
+		if len(c.lines) > 0 && rng.Float64() < lineFrac {
+			specs = append(specs, c.name+"@"+c.lines[rng.Intn(len(c.lines))])
+		} else {
+			specs = append(specs, c.name)
+		}
+	}
+	return specs
+}
+
+// candidates returns the functions whose names start with one of the
+// prefixes, with the lines of each other than that of its entry (the
+// prologue's).
+func candidates(f *elf.File, syms []elf.Symbol, prefixes []string) []candidate {
+	var cs []candidate
+	for _, sym := range syms {
+		if sym.Size == 0 || strings.HasPrefix(sym.Name, "type:") {
+			continue
+		}
+		for _, p := range prefixes {
+			if p != "" && strings.HasPrefix(sym.Name, p) {
+				cs = append(cs, candidate{name: sym.Name})
+				break
+			}
+		}
+	}
+	sort.Slice(cs, func(i, j int) bool { return cs[i].name < cs[j].name })
+	byName := map[string]int{}
+	for i, c := range cs {
+		byName[c.name] = i
+	}
+	// Function ranges, sorted, to find which one holds a line row.
+	type span struct {
+		lo, hi uint64
+		idx    int
+	}
+	var spans []span
+	for _, sym := range syms {
+		if i, ok := byName[sym.Name]; ok {
+			spans = append(spans, span{sym.Value, sym.Value + sym.Size, i})
+		}
+	}
+	sort.Slice(spans, func(i, j int) bool { return spans[i].lo < spans[j].lo })
+	d, err := f.DWARF()
+	if err != nil {
+		log.Fatal(err)
+	}
+	entryLine := map[int]int{}
+	seen := map[int]map[string]bool{}
+	r := d.Reader()
+	for {
+		e, err := r.Next()
+		if err != nil {
+			log.Fatal(err)
+		}
+		if e == nil {
+			break
+		}
+		if e.Tag != dwarf.TagCompileUnit {
+			r.SkipChildren()
+			continue
+		}
+		lr, err := d.LineReader(e)
+		if err != nil || lr == nil {
+			continue
+		}
+		var le dwarf.LineEntry
+		for {
+			if err := lr.Next(&le); err != nil {
+				if !errors.Is(err, io.EOF) {
+					log.Fatal(err)
+				}
+				break
+			}
+			if !le.IsStmt || le.EndSequence || le.File == nil {
+				continue
+			}
+			k := sort.Search(len(spans), func(i int) bool { return spans[i].hi > le.Address })
+			if k == len(spans) || le.Address < spans[k].lo {
+				continue
+			}
+			i := spans[k].idx
+			if le.Address == spans[k].lo {
+				entryLine[i] = le.Line
+				continue
+			}
+			loc := fmt.Sprintf("%s:%d", le.File.Name, le.Line)
+			if seen[i] == nil {
+				seen[i] = map[string]bool{}
+			}
+			if !seen[i][loc] {
+				seen[i][loc] = true
+				cs[i].lines = append(cs[i].lines, loc)
+			}
+		}
+	}
+	for i := range cs {
+		suffix := fmt.Sprintf(":%d", entryLine[i])
+		cs[i].lines = slicesDelete(cs[i].lines, func(l string) bool {
+			return entryLine[i] != 0 && strings.HasSuffix(l, suffix)
+		})
+		sort.Strings(cs[i].lines)
+	}
+	return cs
+}
+
+func slicesDelete(xs []string, del func(string) bool) []string {
+	out := xs[:0]
+	for _, x := range xs {
+		if !del(x) {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// text is the executable's program text, to compare with the target's.
+type text struct {
+	addr uint64
+	data []byte
+}
+
+func textSegment(f *elf.File, bias uint64) text {
+	for _, p := range f.Progs {
+		if p.Type == elf.PT_LOAD && p.Flags&elf.PF_X != 0 {
+			data := make([]byte, p.Filesz)
+			if _, err := p.ReadAt(data, 0); err != nil {
+				log.Fatal(err)
+			}
+			return text{p.Vaddr + bias, data}
+		}
+	}
+	log.Fatal("no executable segment")
+	return text{}
+}
+
+// check compares the target's text with the executable's.
+func (t text) check(pid int) error {
+	mem, err := os.Open(fmt.Sprintf("/proc/%d/mem", pid))
+	if err != nil {
+		return err
+	}
+	defer mem.Close()
+	live := make([]byte, len(t.data))
+	if _, err := mem.ReadAt(live, int64(t.addr)); err != nil {
+		return fmt.Errorf("reading the target's text: %w", err)
+	}
+	if bytes.Equal(live, t.data) {
+		return nil
+	}
+	n, first := 0, -1
+	for i := range live {
+		if live[i] != t.data[i] {
+			if first < 0 {
+				first = i
+			}
+			n++
+		}
+	}
+	return fmt.Errorf("the target's text differs from the executable in %d "+
+		"bytes, the first at %#x", n, t.addr+uint64(first))
+}

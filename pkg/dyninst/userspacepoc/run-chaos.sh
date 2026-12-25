@@ -1,0 +1,47 @@
+#!/bin/bash
+# Runs the chaos agent (cmd/chaos) against testprog's chaos workload: random
+# probes on random library functions and lines, installed and removed in
+# rounds, while the target checks its own results:
+#   ./run-chaos.sh [agent seconds] [target seconds]
+# CHAOS_FLAGS and TARGET_FLAGS are passed to the agent and the target; LOAD
+# and LIB are as in run-dn.sh.
+set -euo pipefail
+cd "$(dirname "$0")"
+asecs=${1:-60}
+tsecs=${2:-$((asecs + 10))}
+make -s -C runtime
+mkdir -p bin
+cgo=0
+[ "${LOAD:-go}" = cgo ] && cgo=1
+CGO_ENABLED=$cgo go build -o bin/testprog ./cmd/testprog
+go build -tags bpf -o bin/chaos ./cmd/chaos
+out=$(mktemp)
+lib=$PWD/runtime/${LIB:-libdynpoc.so}
+sock=$(mktemp -u /tmp/dynpoc.XXXXXX.sock)
+./bin/testprog -duration ${tsecs}s -load "$lib" -load-after 1s \
+  -agent-socket "$sock" -chaos 8 ${TARGET_FLAGS:-} >"$out" 2>&1 &
+tpid=$!
+sleep 1
+set +e
+# CRASHES=n first runs n agents that SIGKILL themselves at a random moment
+# of their first 3 seconds; each next agent checks that the runtime removed
+# the dead agent's patches.
+for i in $(seq 1 ${CRASHES:-0}); do
+  ./bin/chaos -listen "$sock" -duration 10s -crash-max 3s -lease 300ms \
+    -seed $((RANDOM + 1)) ${CHAOS_FLAGS:-} 2>&1 | grep -E "seed|crashing|FAIL"
+  s=${PIPESTATUS[0]}
+  if [ $s -ne 137 ]; then
+    echo "crashing agent $i exited $s"
+    kill $tpid 2>/dev/null
+    exit 1
+  fi
+done
+./bin/chaos -listen "$sock" -duration ${asecs}s ${CHAOS_FLAGS:-}
+astatus=$?
+wait $tpid
+tstatus=$?
+set -e
+echo "--- target (exit $tstatus)"
+grep -v '^worker ' "$out" | head -40
+rm -f "$out" "$sock"
+[ $astatus -eq 0 ] && [ $tstatus -eq 0 ]

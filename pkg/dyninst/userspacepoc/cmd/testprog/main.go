@@ -123,6 +123,8 @@ func main() {
 	badPointers := flag.Bool("bad-pointers", false, "point Next of one in 64 "+
 		"requests passed to handle at an inaccessible page, so that probes "+
 		"capturing it read a bad address")
+	chaos := flag.Int("chaos", 0, "workers running the chaos workload (see "+
+		"chaos.go) next to the others")
 	flag.Parse()
 	var badNext *request
 	if *badPointers {
@@ -253,6 +255,9 @@ func main() {
 		defer wg.Done()
 		lineLoop(stop, &total)
 	}()
+	if *chaos > 0 {
+		runChaos(*chaos, stop, &wg, &total)
+	}
 	var stolen atomic.Int64
 	if *stealSig != 0 {
 		go func() {
