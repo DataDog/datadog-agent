@@ -443,6 +443,7 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (_ *Session, retErr err
 	s.OffGGoid, s.OffMProcid = bin.Offsets.GGoid, bin.Offsets.MProcid
 	s.OffGStackLo, s.OffMCurg = bin.Offsets.GStackLo, bin.Offsets.MCurg
 	s.OffMGsignal = bin.Offsets.MGsignal
+	s.AsyncPreemptOffAddr = bin.AsyncPreemptOff
 	if _, err := c.Do(proto.OpConfig, 0, 0, 0, 0, nil); err != nil {
 		return nil, err
 	}

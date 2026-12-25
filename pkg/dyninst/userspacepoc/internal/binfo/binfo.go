@@ -6,6 +6,7 @@ package binfo
 import (
 	"debug/dwarf"
 	"debug/elf"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"sort"
@@ -45,8 +46,12 @@ type Binary struct {
 	Arch    elf.Machine
 	Bias    uint64
 	Offsets Offsets
-	f       *elf.File
-	d       *dwarf.Data
+	// AsyncPreemptOff is the runtime address of the int32
+	// runtime.debug.asyncpreemptoff (GODEBUG=asyncpreemptoff), or 0 if the
+	// DWARF does not describe it.
+	AsyncPreemptOff uint64
+	f               *elf.File
+	d               *dwarf.Data
 	// funcs are the STT_FUNC symbols, sorted by address.
 	funcs []elf.Symbol
 	pcln  *pclntab
@@ -67,6 +72,9 @@ func Open(path string, bias uint64) (*Binary, error) {
 	b.Bias = bias
 	if b.Offsets, err = runtimeOffsets(b.d); err != nil {
 		return nil, err
+	}
+	if a := asyncPreemptOff(b.d); a != 0 {
+		b.AsyncPreemptOff = a + bias
 	}
 	return b, nil
 }
@@ -183,6 +191,44 @@ func runtimeOffsets(d *dwarf.Data) (Offsets, error) {
 	o.MCurg = must("runtime.m", "curg")
 	o.MGsignal = must("runtime.m", "gsignal")
 	return o, errors.Join(errs...)
+}
+
+// asyncPreemptOff returns the file address of runtime.debug.asyncpreemptoff,
+// from the DWARF entry of the variable runtime.debug, or 0.
+func asyncPreemptOff(d *dwarf.Data) uint64 {
+	r := d.Reader()
+	for {
+		e, err := r.Next()
+		if err != nil || e == nil {
+			return 0
+		}
+		if e.Tag != dwarf.TagVariable {
+			continue
+		}
+		if name, _ := e.Val(dwarf.AttrName).(string); name != "runtime.debug" {
+			continue
+		}
+		// Go describes a global's location as DW_OP_addr and its address.
+		loc, _ := e.Val(dwarf.AttrLocation).([]byte)
+		toff, ok := e.Val(dwarf.AttrType).(dwarf.Offset)
+		if len(loc) != 9 || loc[0] != 0x03 || !ok {
+			return 0
+		}
+		t, err := d.Type(toff)
+		if err != nil {
+			return 0
+		}
+		st, ok := t.(*dwarf.StructType)
+		if !ok {
+			return 0
+		}
+		for _, f := range st.Field {
+			if f.Name == "asyncpreemptoff" && f.Type.Size() == 4 {
+				return binary.LittleEndian.Uint64(loc[1:]) + uint64(f.ByteOffset)
+			}
+		}
+		return 0
+	}
 }
 
 // FuncAt returns the name of the function whose symbol contains the

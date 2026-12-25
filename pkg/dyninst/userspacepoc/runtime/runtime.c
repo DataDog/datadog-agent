@@ -59,6 +59,9 @@ HIDDEN uint64_t dynpoc_off_m_gsignal;
 HIDDEN uint64_t dynpoc_skips[3];
 static uint64_t off_g_goid;
 static uint64_t off_m_procid;
+// runtime.debug.asyncpreemptoff (GODEBUG=asyncpreemptoff), or NULL if the
+// agent did not find it.
+static const volatile int32_t *go_async_preempt_off;
 #if defined(__x86_64__)
 #endif
 
@@ -656,6 +659,9 @@ struct stw_slot {
   uint64_t pc;
   uint64_t sp;
   uint64_t g; // Go's g register (r14, x28) where the thread stopped.
+  // Set by the coordinator before it sends the thread the stop signal,
+  // cleared by the thread's handler (see stw_handler).
+  uint32_t urg_sent;
 };
 
 static struct stw_slot stw_slots[STW_MAX_THREADS];
@@ -938,7 +944,8 @@ static int abort_run(int sig, siginfo_t *si, void *ucv, int watchdog) {
 // even in the thread os/signal keeps with every other signal blocked, and its
 // handler tolerates spurious SIGURGs. Every delivery runs the stop logic
 // (which ignores signals outside a round) and is then passed to the handler
-// that was installed before ours.
+// that was installed before ours, except one of our own stop signals while
+// Go's async preemption is off (see stw_handler).
 static struct chain stw_chain = {
     .sig = SIGURG,
     .handler = (void *)stw_handler,
@@ -947,6 +954,30 @@ static struct chain stw_chain = {
 
 // SIGURG is also the watchdog's signal (dn_watchdog): one that interrupted
 // a run the watchdog asked to stop aborts it instead of reaching Go.
+//
+// With async preemption off, Go sends no SIGURG of its own, and its
+// handler has nothing to do with one of ours, so ours is not forwarded.
+// Forwarding it there can deadlock the program, through a bug in Go's
+// handler (seen with Go 1.27): Go takes a thread whose M is an extra M (a
+// C thread that called into Go) with isExtraInC set for one that runs no
+// Go code, and calls needm for it. But cgocallbackg sets isExtraInC before
+// it reenters the system call at the end of a callback, and clears it only
+// after exitsyscall at the start of one, where the thread can wait for a P
+// for a long time (stoplockedm). In those windows the M belongs to the
+// thread. needm takes a free extra M and, when there is none, waits in
+// lockextra, with every signal blocked, for one to be freed or made. A new
+// one is made only by a thread that runs Go code on a P, and a stop of the
+// world (GC) waits for the P that the waiting thread holds or was handed,
+// so neither ever comes. With async preemption on, Go's handler returns
+// before needm for a SIGURG on such a thread.
+//
+// A delivery is taken for ours if the coordinator flagged the thread's slot
+// when it sent the round's signal (stw_signal). Signals that the kernel
+// merged with ours are dropped with it, which only matters for a SIGURG
+// another process sent. With async preemption on, ours is forwarded: a Go
+// preemption request merged with it would otherwise be lost, and with it
+// every later one to that M, since Go sends one only while the last was
+// handled (m.signalPending).
 static void stw_handler(int sig, siginfo_t *si, void *ucv) {
   ucontext_t *uc = ucv;
 #if defined(__x86_64__)
@@ -957,8 +988,19 @@ static void stw_handler(int sig, siginfo_t *si, void *ucv) {
   if (in_runtime_code(ipc)) {
     __atomic_fetch_add(&shm->stat_sig_in_probe, 1, __ATOMIC_RELAXED);
   }
+  // Before stw_stop: once it returns, the coordinator may have flagged the
+  // slot for the next round's signal.
+  int keep = 0;
+  if (go_async_preempt_off && *go_async_preempt_off != 0) {
+    struct stw_slot *s = stw_self_slot();
+    keep = s && __atomic_exchange_n(&s->urg_sent, 0, __ATOMIC_ACQ_REL);
+  }
   stw_stop(ucv);
   if (abort_run(sig, si, ucv, 1 /* watchdog */)) {
+    return;
+  }
+  if (keep) {
+    __atomic_fetch_add(&shm->stat_stw_urg_kept, 1, __ATOMIC_RELAXED);
     return;
   }
   chain_forward(&stw_chain, sig, si, ucv);
@@ -1170,10 +1212,12 @@ struct linux_dirent64 {
 // negative errno that fails the round: only ESRCH shows that the thread
 // exited.
 static int stw_signal(struct stw_slot *s) {
+  __atomic_store_n(&s->urg_sent, 1, __ATOMIC_RELEASE);
   long r = dp_syscall(SYS_tgkill, self_pid, s->tid, stw_chain.sig);
   if (r == 0) {
     return 0;
   }
+  __atomic_store_n(&s->urg_sent, 0, __ATOMIC_RELEASE);
   if (r == -ESRCH) {
     s->gone = 1;
     __atomic_store_n(&s->dead, 1, __ATOMIC_RELEASE);
@@ -1244,6 +1288,7 @@ static int stw_add_new_threads(int first) {
         __atomic_store_n(&s->tid, 0, __ATOMIC_RELEASE);
         s->acked = 0;
         s->alt_gen = 0;
+        s->urg_sent = 0;
         s->pc = s->sp = 0;
         s->nested = 0;
         s->gone = 0;
@@ -2275,6 +2320,8 @@ static int64_t do_cmd(struct dynpoc_cmd *c, uint64_t *result_addr) {
     dynpoc_off_m_gsignal = shm->off_m_gsignal;
     off_g_goid = shm->off_g_goid;
     off_m_procid = shm->off_m_procid;
+    go_async_preempt_off =
+        (const volatile int32_t *)(uintptr_t)shm->async_preempt_off_addr;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     return 0;
   case DYNPOC_OP_ALLOC_NEAR:

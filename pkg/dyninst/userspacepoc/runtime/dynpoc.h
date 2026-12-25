@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 #define DYNPOC_MAGIC 0x31434f504e5944ULL /* "DYNPOC1" little-endian. */
-#define DYNPOC_VERSION 23
+#define DYNPOC_VERSION 24
 
 #define DYNPOC_ARCH_AMD64 1
 #define DYNPOC_ARCH_ARM64 2
@@ -215,6 +215,8 @@ struct dynpoc_shm {
   uint64_t off_g_stack_lo;
   uint64_t off_m_curg; // 0 if unknown.
   uint64_t off_m_gsignal;
+  // Address of the int32 runtime.debug.asyncpreemptoff; 0 if unknown.
+  uint64_t async_preempt_off_addr;
 
   // Command mailbox. The agent fills cmd, then increments cmd_seq; the
   // runtime executes it and stores ack_seq = cmd_seq.
@@ -281,6 +283,10 @@ struct dynpoc_shm {
   // Faults that came back to ours from every handler they were forwarded to,
   // and got the default action.
   uint64_t stat_sig_chain_loops;
+  // Stop signals (SIGURG) of the runtime's own that were not forwarded to
+  // Go, because the program runs with async preemption off (see
+  // stw_handler).
+  uint64_t stat_stw_urg_kept;
 
   // Fault isolation settings, written by the agent. fault_limit: aborted
   // runs after which a probe is disabled (0 means 1). run_budget_ns: the

@@ -137,7 +137,11 @@ runtime should become a plugin of `libdd_go_hook` or stay separate is open.
      signal: Go does not block it, not even in the thread `os/signal` keeps
      with every other signal blocked, and its handler tolerates spurious
      deliveries. The runtime's handler runs the stop logic and then forwards
-     every delivery to the handler it replaced. The installation is
+     the delivery to the handler it replaced, except its own stop signals
+     when the program runs with async preemption off (see "Go runtime bugs
+     the stress test hits" in
+     [Shortcuts and cases not covered](#shortcuts-and-cases-not-covered)).
+     The installation is
      re-checked before each round, in case something (`signal.Reset`, a C
      library) replaced it. The runtime chains to the handler that its
      install replaced, as `rt_sigaction` returns it: a C library that
@@ -873,6 +877,60 @@ code cannot use floating point, which the dyninst program does not need
   - vfork children (Go's `os/exec`) share the address space but are not in
     `/proc/self/task`. They run only `syscall` package code before `exec`.
 - **Nested signal frames.** The retry path for these was never observed.
+
+**Go runtime bugs the stress test hits**
+
+Both bugs below hang the target in a stop of the world that never ends
+(Go 1.27.5), and the agent then fails its next patch with `EBUSY`: a
+thread that blocks every signal never takes the stop request.
+
+- **A signal on a C thread in a cgo callback can deadlock Go.** Go's
+  signal handler takes a thread whose M is an extra M (a C thread that
+  called into Go) with `m.isExtraInC` set for one that runs no Go code,
+  and calls `needm` for it, which takes a free extra M and, when there
+  is none, waits for one in `lockextra` with every signal blocked. But
+  `cgocallbackg` sets `isExtraInC` before it reenters the system call at
+  the end of a callback, and clears it only after `exitsyscall` at the
+  start of one. That is where a C thread that keeps its M between
+  callbacks waits for a P (`stoplockedm`), for as long as it takes. A
+  new extra M is made only on a P, and a stop of the world waits for the
+  P that the stuck thread holds or was handed, so the wait never ends.
+  [golang/go#70529](https://github.com/golang/go/issues/70529) describes
+  the same window for `SIGPROF`, where it mislabels profile samples. With
+  async preemption on, Go's handler returns before `needm` for `SIGURG`,
+  so only other signals can trigger it.
+  - The runtime made it likely: it forwarded its stop signal, `SIGURG`, to
+    Go's handler on every thread, C threads included, and a program with
+    async preemption off has Go's handler go to `needm` for each one that
+    lands on such a thread. The chaos test with `STORM=1`, `LOAD=cgo` and
+    `GODEBUG=asyncpreemptoff=1` hung this way in soak runs and in repro
+    loops (1 of 13 runs with a 2ms `STW`, 1 of 11 with 200µs). gdb showed the stuck thread in
+    `badsignal` → `needm` → `lockextra` on a `SIGURG` that the runtime's
+    handler forwarded, with `extraMLength` 0 and a P handed to its M.
+  - So with async preemption off, which the runtime reads from
+    `runtime.debug.asyncpreemptoff`, the runtime no longer forwards its own
+    stop signals to Go: Go sends no `SIGURG` then, and its handler has
+    nothing to do with ours. A slot flag set before the `tgkill` tells
+    ours from others. With async preemption on, ours are still forwarded:
+    a Go preemption request that the kernel merged with ours would be lost,
+    and with it every later one to that M, because Go sends the next only
+    once its handler has seen the last (`m.signalPending`).
+  - What is left is the Go bug: any other signal that reaches such a thread
+    can trigger it, including `SIGURG` sent from outside the process (the
+    target's `-storm`, `kill -URG`), with or without the runtime. A plain
+    cgo program, with no runtime loaded, hangs the same way when gdb
+    delivers a `SIGURG` in the window while the extra-M list is empty.
+- **A stop of the world can miss a goroutine that enters a system call**
+  ([golang/go#81759](https://github.com/golang/go/issues/81759), a Go 1.26
+  regression fixed for Go 1.28). Since Go 1.26 a P in a system call stays
+  `_Prunning`. The stop takes such Ps once, before it waits, and a
+  goroutine that checked for a pending stop just before entering its system
+  call is missed, while sysmon, which would take the P, sleeps through the
+  stop. The chaos test hit it with async preemption on and off, a P held
+  by a goroutine in a system call or by an extra M back on the free list;
+  the runtime's own stops kept working (5,009 rounds in one such run). The
+  runtime's stops may make it more likely, by holding a thread between
+  that check and its entry, but the issue reproduces without them.
 
 **Deployment model**
 
