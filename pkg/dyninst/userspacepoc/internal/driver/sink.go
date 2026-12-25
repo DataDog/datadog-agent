@@ -8,6 +8,7 @@
 package driver
 
 import (
+	"fmt"
 	"log"
 	"slices"
 	"time"
@@ -34,6 +35,7 @@ func (m MissingTypes) RecordMissingType(t string) { m[t] = struct{}{} }
 // events of a call, and assembles the fragments of an event, with dyninst's
 // event buffer, as system-probe does. It is not safe for concurrent use.
 type Sink struct {
+	irp     *ir.Program
 	dec     *decode.Decoder
 	sym     *symbol.CachingSymbolicator
 	buf     *eventbuf.Buffer
@@ -114,6 +116,7 @@ func newSink(
 		return nil, err
 	}
 	return &Sink{
+		irp:       irp,
 		dec:       dec,
 		sym:       sym,
 		buf:       eventbuf.NewBuffer(eventbuf.NewBudget(bufferBytes)),
@@ -282,6 +285,7 @@ func (k *Sink) emit(r eventbuf.Ready) {
 		k.DecodeErrs++
 		if k.DecodeErrs <= 5 {
 			log.Printf("decode error: %v", err)
+			k.describeDecodeError(r)
 		}
 		return
 	}
@@ -294,6 +298,49 @@ func (k *Sink) emit(r eventbuf.Ready) {
 			break
 		}
 		k.Out(id, first, out)
+	}
+}
+
+// describeDecodeError logs what an invocation that failed to decode held:
+// its key, the type of each fragment's root, and every data item whose data
+// is shorter than its type, which a decoder reading the type's whole size
+// would run past.
+func (k *Sink) describeDecodeError(r eventbuf.Ready) {
+	typeName := func(id uint32) (string, uint32) {
+		t, ok := k.irp.Types[ir.TypeID(id)]
+		if !ok {
+			return fmt.Sprintf("unknown type %d", id), 0
+		}
+		return t.GetName(), t.GetByteSize()
+	}
+	log.Printf("  key %+v, panic unwound %v", r.Key, r.PanicUnwound)
+	for _, side := range []struct {
+		name string
+		list *eventbuf.MessageList
+	}{{"entry", r.Entry}, {"return", r.Return}} {
+		if side.list == nil {
+			continue
+		}
+		for frag := range side.list.Fragments() {
+			first := true
+			for item, err := range output.Event(frag).DataItems() {
+				if err != nil {
+					log.Printf("  %s: bad data item: %v", side.name, err)
+					break
+				}
+				h := item.Header()
+				name, size := typeName(item.Type())
+				data, ok := item.Data()
+				short := ok && uint32(len(data)) < size
+				if first || short || !ok {
+					log.Printf("  %s: %s (size %d) at %#x: header length %d, "+
+						"data %d bytes, failed read %v, root %v",
+						side.name, name, size, h.Address, h.Length, len(data),
+						item.IsFailedRead(), first)
+				}
+				first = false
+			}
+		}
 	}
 }
 
