@@ -782,19 +782,14 @@ static int chain_frame_on_stack(uint64_t outer, uint64_t sp) {
 
 // Frees the slots of threads that exited: a thread whose handler left with
 // siglongjmp keeps its slot until it forwards again (see chain_forward).
-// Returns the number freed.
-static int chain_reclaim(struct chain *c) {
-  int n = 0;
+static void chain_reclaim(struct chain *c) {
   for (int i = 0; i < CHAIN_FWD_SLOTS; i++) {
     int32_t tid = __atomic_load_n(&c->fwd[i], __ATOMIC_ACQUIRE);
-    if (tid != 0 &&
-        dp_syscall(SYS_tgkill, self_pid, tid, 0) == -ESRCH &&
-        __atomic_compare_exchange_n(&c->fwd[i], &tid, 0, 0, __ATOMIC_ACQ_REL,
-                                    __ATOMIC_RELAXED)) {
-      n++;
+    if (tid != 0 && dp_syscall(SYS_tgkill, self_pid, tid, 0) == -ESRCH) {
+      __atomic_compare_exchange_n(&c->fwd[i], &tid, 0, 0, __ATOMIC_ACQ_REL,
+                                  __ATOMIC_RELAXED);
     }
   }
-  return n;
 }
 
 // Forwards the signal to the handler c's replaced, prev, unless it reached
@@ -836,9 +831,12 @@ static void chain_forward(struct chain *c, int sig, siginfo_t *si,
     slot = i;
     break;
   }
+  // With the table full, the slots of threads that exited are freed, and the
+  // table is searched again even if this thread freed none: another thread
+  // that found it full at the same time may have freed them first.
   for (int pass = 0; pass < 2 && slot < 0; pass++) {
-    if (pass == 1 && !chain_reclaim(c)) {
-      break;
+    if (pass == 1) {
+      chain_reclaim(c);
     }
     for (int i = 0; i < CHAIN_FWD_SLOTS && slot < 0; i++) {
       int32_t zero = 0;

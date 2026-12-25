@@ -176,6 +176,17 @@ runtime should become a plugin of `libdd_go_hook` or stay separate is open.
      says the signal came back only if the frame it recorded lies on the
      stack the handler now runs on (the thread's signal stack, or without
      one, a little above).
+   - Threads that find the table full at the same time all free the slots of
+     exited threads, and the first to get to them frees them all. Before
+     this, a thread that freed none took the table for one full of live
+     threads and sent its fault to the last handler: an amd64 soak of the
+     `sigjmp` case died once in about 300 runs, with "signal arrived during
+     cgo execution" on a Go thread in the case's C code (a C thread dies of
+     the `SIGSEGV` without a word). Now a thread searches the table again
+     after freeing slots, whether it freed any or not. The `sigjmp` case now
+     also faults on 64 threads at once, which exit after: with the old
+     search, its target died in each of 5 runs, within 35s, and with the new
+     one it ran clean in 20.
    - With async preemption off (`GODEBUG=asyncpreemptoff=1`), Go does block
      `SIGURG` in that `os/signal` thread, for good. A thread that blocks
      `SIGURG` (its `SigBlk` in `/proc/self/task/<tid>/status`) gets the stop
@@ -512,8 +523,9 @@ What makes sure the chaos is about probes that run:
   probes run on Ms the runtime made for C threads. A cgo build also has
   `sigjmp`: a C library that catches faults of its own with `siglongjmp`
   from a `SIGSEGV` handler, which it installs in front of whatever is there
-  every 5s, interleaved with Go code that panics and recovers, and on
-  short-lived threads of its own (one in 20 calls). Its C code
+  every 5s, interleaved with Go code that panics and recovers, on
+  short-lived threads of its own (one in 20 calls), and on 64 such threads
+  at once (once a call, one burst at a time). Its C code
   marks the jump buffer's pointer and the loop's index `volatile`: gcc on
   amd64 dropped the pointer's store as dead, and moved the index's
   increment before the fault, which killed the target, the runtime loaded
@@ -898,6 +910,12 @@ code cannot use floating point, which the dyninst program does not need
   - vfork children (Go's `os/exec`) share the address space but are not in
     `/proc/self/task`. They run only `syscall` package code before `exec`.
 - **Nested signal frames.** The retry path for these was never observed.
+- **More than 256 threads forwarding a signal.** The runtime's handlers keep
+  the threads that are forwarding a signal, or whose handler left with
+  `siglongjmp`, in a table of 256 slots. A fault on a thread that finds the
+  table full of threads that are alive goes to the last handler, Go's, and
+  kills the process, even if the handler in front of ours would have
+  caught it.
 
 **Go runtime bugs the stress test hits**
 

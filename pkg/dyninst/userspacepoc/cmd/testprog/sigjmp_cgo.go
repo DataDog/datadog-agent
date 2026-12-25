@@ -4,6 +4,7 @@ package main
 
 /*
 #include <pthread.h>
+#include <sched.h>
 #include <setjmp.h>
 #include <signal.h>
 #include <stdint.h>
@@ -89,6 +90,43 @@ static int hot_c_sigjmp_thread(void) {
   pthread_join(t, 0);
   return caught;
 }
+
+#define SIGJMP_BURST 64
+
+struct sigjmp_burst {
+  int go;
+  int caught;
+};
+
+static void *sigjmp_burst_main(void *arg) {
+  struct sigjmp_burst *b = arg;
+  while (!__atomic_load_n(&b->go, __ATOMIC_ACQUIRE)) {
+    sched_yield();
+  }
+  __atomic_fetch_add(&b->caught, hot_c_sigjmp(1), __ATOMIC_RELAXED);
+  return 0;
+}
+
+// Runs hot_c_sigjmp(1) on SIGJMP_BURST threads of their own, all at once,
+// which exit after. The handlers in front of sigjmp_handler keep the threads
+// that forward a fault in a table, which the threads of a few bursts fill:
+// many threads then find it full at the same time. Returns the faults
+// caught, of SIGJMP_BURST: a thread that could not be created counts as one
+// that caught its fault.
+static int hot_c_sigjmp_burst(void) {
+  struct sigjmp_burst b = {0, 0};
+  pthread_t t[SIGJMP_BURST];
+  int n = 0;
+  while (n < SIGJMP_BURST &&
+         pthread_create(&t[n], 0, sigjmp_burst_main, &b) == 0) {
+    n++;
+  }
+  __atomic_store_n(&b.go, 1, __ATOMIC_RELEASE);
+  for (int i = 0; i < n; i++) {
+    pthread_join(t[i], 0);
+  }
+  return b.caught + SIGJMP_BURST - n;
+}
 */
 import "C"
 
@@ -103,6 +141,10 @@ import (
 var (
 	sigjmpMu   sync.Mutex
 	sigjmpNext atomic.Int64 // When to install sigjmp_handler again.
+	// One burst at a time, which the other workers skip rather than wait
+	// for: the threads of more could fill the table of the handlers in front
+	// of sigjmp_handler with threads that are all alive.
+	sigjmpBurstMu sync.Mutex
 )
 
 // sigjmpInstall installs sigjmp_handler on the first call and every 5s.
@@ -120,14 +162,14 @@ func sigjmpInstall() {
 	sigjmpNext.Store(now + int64(5*time.Second))
 }
 
-// sigjmpCheck kills the program unless the C function fn caught all 4 of its
+// sigjmpCheck kills the program unless the C function fn caught all n of its
 // faults. It is outside main.hot*: the line of its failure never runs, and
 // every line of a hot function must.
 //
 //go:noinline
-func sigjmpCheck(fn string, caught int) {
-	if caught != 4 {
-		log.Fatalf("%s caught %d of 4 faults", fn, caught)
+func sigjmpCheck(fn string, caught, n int) {
+	if caught != n {
+		log.Fatalf("%s caught %d of %d faults", fn, caught, n)
 	}
 }
 
@@ -139,10 +181,16 @@ func hotSigjmpRun(i int) string {
 	var acc uint64
 	for j := 0; j < 100; j++ {
 		sigjmpInstall()
-		sigjmpCheck("hot_c_sigjmp", int(C.hot_c_sigjmp(4 /* n */)))
+		sigjmpCheck("hot_c_sigjmp", int(C.hot_c_sigjmp(4 /* n */)), 4 /* n */)
 		// Short-lived threads come and go in their hundreds.
 		if j%20 == 0 {
-			sigjmpCheck("hot_c_sigjmp_thread", int(C.hot_c_sigjmp_thread()))
+			sigjmpCheck("hot_c_sigjmp_thread", int(C.hot_c_sigjmp_thread()),
+				4 /* n */)
+		}
+		if j == 50 && sigjmpBurstMu.TryLock() {
+			caught := int(C.hot_c_sigjmp_burst())
+			sigjmpBurstMu.Unlock()
+			sigjmpCheck("hot_c_sigjmp_burst", caught, C.SIGJMP_BURST)
 		}
 		acc += hotLeaf(uint64(i*1000 + j))
 		if j%10 == 0 {
