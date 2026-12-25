@@ -947,7 +947,12 @@ thread that blocks every signal never takes the stop request.
     So can a `SIGURG` of the runtime's watchdog that arrives after the run
     it was meant to stop has ended. A plain cgo program, with no runtime
     loaded, hangs the same way when gdb delivers a `SIGURG` in the window
-    while the extra-M list is empty.
+    while the extra-M list is empty. And the chaos target itself, with no
+    runtime loaded and no agent (`-chaos 8 -storm -stw-storm 2ms`), hung
+    the same way on its storm's `SIGUSR1` after about 40 runs, its world
+    stopped by `runtime.ReadMemStats`. The runtime does not cause the
+    deadlock, though its stops, which hand Ps around, may make the window
+    easier to hit.
 - **A stop of the world can miss a goroutine that enters a system call**
   ([golang/go#81759](https://github.com/golang/go/issues/81759), a Go 1.26
   regression fixed for Go 1.28). Since Go 1.26 a P in a system call stays
