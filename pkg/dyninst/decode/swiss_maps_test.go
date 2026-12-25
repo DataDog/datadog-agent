@@ -77,3 +77,16 @@ func TestTruncatedSwissMapHeader(t *testing.T) {
 	require.NoError(t, s.formatValueFields(nil /* c */, &buf, header, limits))
 	require.Contains(t, buf.String(), "data too short")
 }
+
+// TestExtractGroupsArrayTruncatedTable checks that a table the capture cut
+// short is reported rather than read past its end.
+func TestExtractGroupsArrayTruncatedTable(t *testing.T) {
+	s := &goSwissMapHeaderType{
+		groupFieldOffset: 16,
+		groupFieldSize:   16,
+		dataFieldOffset:  0,
+		dataFieldSize:    8,
+	}
+	_, err := extractGroupsArray(nil /* c */, make([]byte, 8), s)
+	require.ErrorContains(t, err, "too short")
+}

@@ -47,13 +47,21 @@ func parseTablePointers(data []byte) ([]uint64, error) {
 	return slices.Compact(addrs), nil
 }
 
-// extractGroupsArray extracts the groups array data from a table.
+// extractGroupsArray extracts the groups array data from a table. The capture
+// can truncate a table that does not fit in its buffer.
 func extractGroupsArray(
 	c *encodingContext,
 	tableData []byte,
 	s *goSwissMapHeaderType,
 ) ([]byte, error) {
-	groupsData := tableData[s.groupFieldOffset : s.groupFieldOffset+uint32(s.groupFieldSize)]
+	groupsEnd := s.groupFieldOffset + uint32(s.groupFieldSize)
+	if groupsEnd > uint32(len(tableData)) {
+		return nil, fmt.Errorf(
+			"table data is too short: need %d bytes, have %d",
+			groupsEnd, len(tableData),
+		)
+	}
+	groupsData := tableData[s.groupFieldOffset:groupsEnd]
 	groupsPtrData := groupsData[s.dataFieldOffset : s.dataFieldOffset+uint32(s.dataFieldSize)]
 	groupsPtr := binary.NativeEndian.Uint64(groupsPtrData)
 	if groupsPtr == 0 {
