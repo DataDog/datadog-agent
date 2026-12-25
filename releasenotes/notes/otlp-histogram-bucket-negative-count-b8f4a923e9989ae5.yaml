@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    OTLP: with the ``counters`` histogram mode, the ``.bucket`` metrics of a
+    cumulative histogram no longer report negative counts when the histogram
+    is reset, for example by an application restart, and its data points have
+    no start timestamp.
