@@ -684,8 +684,8 @@ typedef void (*sighandler_fn)(int);
 // as it is live, so the control thread puts ours back in front whenever
 // someone replaces it (housekeeping). The replacing handler may itself
 // chain to ours, the handler it replaced: forwarding to it then comes back
-// to ours, which on that second entry forwards to the handler ours replaced
-// first, ending the loop.
+// to ours, which on that second entry forwards to the next handler (see
+// chain_target), ending the loop.
 #define CHAIN_FWD_SLOTS 256
 struct chain {
   int sig;
@@ -697,9 +697,15 @@ struct chain {
   struct dp_sigaction *prev;
   // The handler ours replaced when first installed.
   struct dp_sigaction orig;
-  // Threads that are forwarding the signal to prev right now.
+  // Threads that are forwarding the signal right now, the frame address of
+  // chain_forward when they started, and how many handlers the signal came
+  // back to ours from (see chain_target).
   int32_t fwd[CHAIN_FWD_SLOTS];
+  uint64_t fwd_sp[CHAIN_FWD_SLOTS];
+  uint32_t fwd_depth[CHAIN_FWD_SLOTS];
 };
+
+static struct chain stw_chain;
 
 static int chain_has_prev_handler(const struct dp_sigaction *p) {
   return (p->flags & SA_SIGINFO)
@@ -719,21 +725,76 @@ static void chain_call(const struct dp_sigaction *p, int sig, siginfo_t *si,
   }
 }
 
+// The handler that a signal forwarded on one thread goes to after it came
+// back to ours from depth handlers: prev, then the handler ours replaced
+// first, then the Go runtime's, skipping a handler already tried. Two
+// handlers can each chain to the other: a C library's that ours replaced
+// first, then installed again in front of ours, so that it now chains to
+// ours. The Go runtime's handler is the one ours replaced on SIGURG, which Go
+// always handles; it never chains back to ours, since it forwards only to
+// the handler that was there before Go's. Returns NULL past the last.
+static const struct dp_sigaction *chain_target(struct chain *c,
+                                               const struct dp_sigaction *p,
+                                               uint32_t depth) {
+  const struct dp_sigaction *cands[3] = {
+      p, &c->orig, stw_chain.installed ? &stw_chain.orig : NULL};
+  uint32_t n = 0;
+  for (int i = 0; i < 3; i++) {
+    const struct dp_sigaction *h = cands[i];
+    if (!h || !chain_has_prev_handler(h)) {
+      continue;
+    }
+    int dup = 0;
+    for (int j = 0; j < i; j++) {
+      dup |= cands[j] && chain_has_prev_handler(cands[j]) &&
+             cands[j]->handler == h->handler;
+    }
+    if (!dup && n++ == depth) {
+      return h;
+    }
+  }
+  return NULL;
+}
+
+// Forwards the signal to the handler c's replaced, prev, unless it reached
+// ours from there, on this thread, while that call is in progress: then to
+// the next of chain_target. With no handler left, the signal gets its
+// default action: SIGURG is ignored, a fault kills the process.
 static void chain_forward(struct chain *c, int sig, siginfo_t *si,
                           void *ucv) {
   struct dp_sigaction *p = __atomic_load_n(&c->prev, __ATOMIC_ACQUIRE);
-  if (p == &c->orig || !chain_has_prev_handler(p)) {
-    chain_call(p, sig, si, ucv);
+  if (!chain_has_prev_handler(p)) {
     return;
   }
   int32_t tid = (int32_t)dp_gettid();
+  uint64_t sp = (uint64_t)__builtin_frame_address(0);
+  int slot = -1;
   for (int i = 0; i < CHAIN_FWD_SLOTS; i++) {
-    if (__atomic_load_n(&c->fwd[i], __ATOMIC_ACQUIRE) == tid) {
-      chain_call(&c->orig, sig, si, ucv);
+    if (__atomic_load_n(&c->fwd[i], __ATOMIC_ACQUIRE) != tid) {
+      continue;
+    }
+    // A handler this thread forwarded to chained back to ours: its call is
+    // deeper on the stack.
+    if (sp < c->fwd_sp[i]) {
+      uint32_t depth = ++c->fwd_depth[i];
+      const struct dp_sigaction *t = chain_target(c, p, depth);
+      if (t) {
+        chain_call(t, sig, si, ucv);
+      } else if (sig != SIGURG) {
+        __atomic_fetch_add(&shm->stat_sig_chain_loops, 1, __ATOMIC_RELAXED);
+        struct dp_sigaction dfl = {.handler = (void *)SIG_DFL};
+        dp_rt_sigaction(sig, &dfl, NULL);
+      }
+      c->fwd_depth[i] = depth - 1;
       return;
     }
+    // A new delivery, at the same depth or above: the handler this thread
+    // forwarded to before never returned (it left with siglongjmp), and
+    // left the slot taken.
+    __atomic_fetch_add(&shm->stat_sig_fwd_stale, 1, __ATOMIC_RELAXED);
+    slot = i;
+    break;
   }
-  int slot = -1;
   for (int i = 0; i < CHAIN_FWD_SLOTS && slot < 0; i++) {
     int32_t zero = 0;
     if (__atomic_compare_exchange_n(&c->fwd[i], &zero, tid, 0,
@@ -742,10 +803,19 @@ static void chain_forward(struct chain *c, int sig, siginfo_t *si,
     }
   }
   if (slot < 0) {
-    // Too many threads at once to tell a loop: skip the newer handler.
-    chain_call(&c->orig, sig, si, ucv);
+    // Too many threads at once to tell a loop: go to the last handler,
+    // which does not chain back.
+    const struct dp_sigaction *t = NULL;
+    for (uint32_t d = 0; chain_target(c, p, d); d++) {
+      t = chain_target(c, p, d);
+    }
+    chain_call(t ? t : p, sig, si, ucv);
     return;
   }
+  // Only this thread reads them, from a handler that p calls.
+  c->fwd_sp[slot] = sp;
+  c->fwd_depth[slot] = 0;
+  __atomic_signal_fence(__ATOMIC_SEQ_CST);
   chain_call(p, sig, si, ucv);
   __atomic_store_n(&c->fwd[slot], 0, __ATOMIC_RELEASE);
 }

@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 #define DYNPOC_MAGIC 0x31434f504e5944ULL /* "DYNPOC1" little-endian. */
-#define DYNPOC_VERSION 22
+#define DYNPOC_VERSION 23
 
 #define DYNPOC_ARCH_AMD64 1
 #define DYNPOC_ARCH_ARM64 2
@@ -275,6 +275,12 @@ struct dynpoc_shm {
   // Stop requests sent with a fault signal (SIGSEGV or SIGBUS) to a thread
   // that blocks SIGURG.
   uint64_t stat_stw_alt;
+  // Signals forwarded on a thread whose earlier forwarding never returned
+  // (the handler left with siglongjmp).
+  uint64_t stat_sig_fwd_stale;
+  // Faults that came back to ours from every handler they were forwarded to,
+  // and got the default action.
+  uint64_t stat_sig_chain_loops;
 
   // Fault isolation settings, written by the agent. fault_limit: aborted
   // runs after which a probe is disabled (0 means 1). run_budget_ns: the

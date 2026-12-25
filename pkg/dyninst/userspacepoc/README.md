@@ -140,6 +140,22 @@ runtime should become a plugin of `libdd_go_hook` or stay separate is open.
      every delivery to the handler it replaced. The installation is
      re-checked before each round, in case something (`signal.Reset`, a C
      library) replaced it.
+   - Handlers that chain to each other could pass a signal around forever.
+     A C library's handler that ours replaced, installed again in front of
+     ours (so that it saved ours as the one to forward to), and ours put
+     back in front of it: each forwards to the other. So while ours
+     forwards a signal on a thread, a signal that comes back to it on that
+     thread, deeper on the stack, goes to the next handler: the one ours
+     replaced first, then the Go runtime's (the one ours replaced on
+     `SIGURG`, which never chains back to ours), skipping one already
+     tried; past them, a fault gets the default action. A handler that
+     leaves with `siglongjmp` never returns to ours: a later signal on that
+     thread, at the same depth or above, is taken for a new one. The chaos
+     test's `sigjmp` case (testprog, cgo) is such a library: before this,
+     its target died within seconds ("fatal error: newproc1: new g is not
+     Gdead", "stack not a power of 2"), as the two handlers recursed through
+     the signal stack into Go's memory. It now runs clean, with 1.4M
+     signals that came after a `siglongjmp` in a 45s run.
    - With async preemption off (`GODEBUG=asyncpreemptoff=1`), Go does block
      `SIGURG` in that `os/signal` thread, for good. A thread that blocks
      `SIGURG` (its `SigBlk` in `/proc/self/task/<tid>/status`) gets the stop
@@ -473,8 +489,11 @@ What makes sure the chaos is about probes that run:
 - With `LOAD=cgo`, the hot case also includes `cgo`: Go functions that
   call C, which calls back into Go (`hotCgoBack`) several times, and C
   threads created with `pthread_create` that call back into Go, so that
-  probes run on Ms the runtime made for C threads. `-chaos-cases` picks the
-  target's cases by name.
+  probes run on Ms the runtime made for C threads. A cgo build also has
+  `sigjmp`: a C library that catches faults of its own with `siglongjmp`
+  from a `SIGSEGV` handler, which it installs in front of whatever is there
+  every 5s, interleaved with Go code that panics and recovers.
+  `-chaos-cases` picks the target's cases by name.
 - A "flood" run probes only the hot functions with up to 64 probes, an
   unlimited rate and rounds of up to a minute, so that each probe runs
   millions of times. On the arm64 VM, a 45s flood run of the target makes

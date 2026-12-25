@@ -53,7 +53,7 @@ while [ "$(date +%s)" -lt $end ]; do
     lib=$(pick libdynpoc.so libdynpoc-test.so)
     load=$(pick go cgo)
     cases=hot
-    [ "$load" = cgo ] && cases=$(pick hot hot,cgo)
+    [ "$load" = cgo ] && cases=$(pick hot hot,cgo hot,sigjmp hot,cgo,sigjmp)
     secs=$(pick 300 600)
     flags="-pkgs main.hot -want-all-fire -max-probes $(pick 8 24 64)"
     flags+=" -max-round $(pick 5s 20s 60s) -rate 1000000000"
