@@ -59,6 +59,8 @@ wait $tpid
 tstatus=$?
 set -e
 echo "--- target (exit $tstatus)"
-grep -v '^worker ' "$out" | head -40
+# One process that reads all of its input: with pipefail, a head that exits
+# early would fail the script with the writer's SIGPIPE.
+awk '!/^worker / && n++ < 40' "$out"
 rm -f "$out" "$sock"
 [ $astatus -eq 0 ] && [ $tstatus -eq 0 ]
