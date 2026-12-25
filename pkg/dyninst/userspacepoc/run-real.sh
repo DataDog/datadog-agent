@@ -124,7 +124,10 @@ tidb)
   # Snapshots three references deep, as the UI asks by default. Deeper,
   # TiDB's pointer graphs make the decoder's output grow combinatorially: it
   # encodes an object again on every path to it (see the README).
-  aflags=(-max-reference-depth 3)
+  # Of the 56,000 functions in TiDB's probed packages, a TPC-C load runs
+  # few: two to six in a hundred of the probes on functions picked at random
+  # fire.
+  aflags=(-max-reference-depth 3 -min-fired 0.02)
   t=github.com/pingcap/tidb/pkg
   pkgs="$t/executor,$t/expression,$t/planner/core,$t/session,$t/server"
   pkgs+=",$t/store/mockstore/unistore,$t/kv,$t/tablecodec,$t/util/codec"
