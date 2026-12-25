@@ -183,22 +183,26 @@ static __always_inline __u64 sk_counters_read_sent(struct sock *sk, struct tcp_s
 
 // sk_counters_read_recv returns the connection's received bytes since tracking started
 static __always_inline __u64 sk_counters_read_recv(struct sock *sk, struct tcp_sock *tp, tcp_sk_counters_t *sto) {
-    // the counters before SOCK_DONE, for the same reason as the sent side: tcp_fin sets it after the FIN
-    // is counted in bytes_received and rcv_nxt
+    if (sto->recv_base_lazy) {
+        // Normally set at tcp_finish_connect (see sk_counters_set_recv_base); left for a simultaneous open. The
+        // state first: the kernel writes rcv_nxt before it leaves SYN_SENT, so a later state means a later rcv_nxt.
+        if (sk->__sk_common.skc_state == TCP_SYN_SENT) {
+            return 0;
+        }
+        barrier();
+        // nothing but data and a FIN advance rcv_nxt past the peer's ISN + 1, and bytes_received counts
+        // both (not the SYN), so their difference is the peer's ISN + 1, where the reads start
+        sto->base_copied_seq = tp->rcv_nxt - (__u32)tp->bytes_received;
+        barrier();
+        sto->recv_base_lazy = 0;
+    }
+    // The counters before SOCK_DONE. Unlike the sent side this doesn't close the race: tcp_fin sets SOCK_DONE
+    // after the FIN is counted in bytes_received and rcv_nxt, so a sample racing a FIN can count it as a byte
+    // (received mode; app mode only counts the FIN once copied_seq passes it, long after SOCK_DONE).
     __u64 raw_received = tp->bytes_received;
     __u32 copied_seq = tp->copied_seq, rcv_nxt = tp->rcv_nxt;
     barrier();
     bool fin = sk_counters_fin_received(sk);
-    if (sto->recv_base_lazy) {
-        // normally set at tcp_finish_connect (see sk_counters_set_recv_base); left for a simultaneous open
-        if (sk->__sk_common.skc_state == TCP_SYN_SENT) {
-            return 0;
-        }
-        // nothing but data and a FIN advance rcv_nxt past the peer's ISN + 1, and bytes_received counts
-        // both (not the SYN), so their difference is the peer's ISN + 1, where the reads start
-        sto->base_copied_seq = rcv_nxt - (__u32)raw_received;
-        sto->recv_base_lazy = 0;
-    }
     // bytes_received counts the FIN
     __u64 received = sk_counters_delta(raw_received, sto->base_bytes_received);
     if (fin && received > 0) {
