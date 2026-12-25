@@ -9,8 +9,9 @@ uprobes and no ptrace are involved. Instead:
   pure-Go loader (a tracer, in static `CGO_ENABLED=0` builds); the library
   links no libc, so the same object serves all three,
 - the library patches the program's own text in place,
-- each probe hit runs a native handler on the goroutine's `g0` stack and writes
-  an event to a ring in shared memory, and
+- each probe hit runs a native handler on the goroutine's `g0` stack, which
+  runs dyninst's event program compiled as native code and writes the
+  snapshot to a ring in shared memory, and
 - an ordinary agent process running as the same user tells the library what to
   patch and consumes the events, or the program does that itself (see
   [Agentless mode](#agentless-mode)).
@@ -19,17 +20,14 @@ It is part of the repository's main module, because `cmd/dnagent` reuses
 dyninst's packages, but it is built with plain `go build` rather than the
 repository's tooling. Nothing in the agent proper depends on it.
 
-There are two modes:
-
-- **Phase 1** (`cmd/agent`): the handler copies argument registers into a
-  fixed-size event. It is the vehicle for the patching and trampoline
-  machinery and its stress tests.
-- **Phase 2** (`cmd/dnagent`): Live Debugger probes go through dyninst's own
-  pipeline (irgen, the stack-machine compiler, the loader's serialization,
+Live Debugger probes go through dyninst's own pipeline (irgen, the stack-machine compiler, the loader's serialization,
   the decoder). The dyninst event program, `pkg/dyninst/ebpf/event.c`, is
   compiled as native code into `libdynpoc.so` and runs in the handler, so
   snapshots (pointer chasing, slices, maps, strings, stacks) are captured by
   the same code that runs in the kernel today. See [Phase 2](#phase-2-the-dyninst-program-in-process).
+(A first phase, whose handler copied argument registers into fixed-size
+events, carried the patching and trampoline machinery until phase 2 used
+it; it has been removed. Some results below were measured with it.)
 
 ## Pieces
 
@@ -37,16 +35,14 @@ There are two modes:
 |---|---|
 | `runtime/` | `libdynpoc.so`, which is C plus a trampoline body per arch (`tramp_amd64.S`, `tramp_arm64.S`). `dynpoc.h` is the shared-memory protocol. `sys.c` is the platform layer that replaces libc (see [Starting the runtime](#starting-the-runtime)). |
 | `goload` | Maps `libdynpoc.so` into a Go program without libc or the dynamic loader, and starts it. |
-| `internal/proto` | The Go mirror of `dynpoc.h`: the command mailbox and the event ring consumer. |
-| `internal/binfo` | Reads `/proc/<pid>/exe`. ELF symbols locate the function. DWARF gives the `runtime.g`/`runtime.m` field offsets and the function's parameters, which are assigned to ABIInternal registers. |
+| `internal/proto` | The Go mirror of `dynpoc.h`: the command mailbox and the byte ring consumer. |
+| `internal/binfo` | Reads `/proc/<pid>/exe`. ELF symbols locate the function, `.gopclntab` gives its unsafe points and flags, and DWARF gives the `runtime.g`/`runtime.m` field offsets. |
 | `internal/plan` | Picks the patch region for each arch, checks that it is safe, and generates the per-probe stub and the patch bytes. |
 | `cmd/testprog` | The stress program described below. `cgo.go` holds its cgo calls and the `dlopen` path; `nocgo.go` the pure-Go equivalents for static builds. |
-| `cmd/agent` | Attaches the probe, toggles it, consumes the events and checks them. |
 | `native/` | Phase 2: `prog.c` compiles `pkg/dyninst/ebpf/event.c` against the stand-in BPF headers in `shim/`; `native.c` implements the maps and helpers. |
 | `cmd/dnagent` | Phase 2: compiles Live Debugger probes with dyninst, loads the program's constants and maps into the runtime, attaches, and decodes snapshots with dyninst's decoder. |
 | `internal/driver` | What an agent does, for `cmd/dnagent` and for agentless mode: compiles probes with dyninst for one process, loads the program into its runtime, patches the attach points, and decodes the snapshots. |
-| `run.sh` | Builds everything and runs one experiment: `./run.sh steady\|toggle [agent secs] [target secs]`. `TARGET_FLAGS` and `AGENT_FLAGS` pass extra flags through; `LOAD=dlopen` or `LOAD=go` start the runtime from the running target instead of `LD_PRELOAD` (`go` builds the target without cgo). |
-| `run-dn.sh` | The same for phase 2: `./run-dn.sh [agent secs] [target secs]`. |
+| `run-dn.sh` | Builds everything and runs `dnagent` against `testprog`: `./run-dn.sh [agent secs] [target secs]`. `TARGET_FLAGS` and `AGENT_FLAGS` pass extra flags through (`AGENT_FLAGS=-toggle-interval=1ms` removes and restores the patches every millisecond); `LOAD=dlopen` or `LOAD=go` start the runtime from the running target instead of `LD_PRELOAD` (`go` builds the target without cgo). |
 | `cmd/benchprog`, `run-bench.sh` | The cost of a hit, with the runtime and with eBPF (`dnagent -ebpf`). See [Cost of a probe hit](#cost-of-a-probe-hit-compared-to-ebpf). |
 | `run-faults.sh`, `run-crash.sh` | Phase 2 with misbehaving probe runs, and with an agent that dies with probes installed. See [Fault isolation](#fault-isolation-and-agent-crashes). |
 | `run-agentless.sh` | `testprog` as its own agent, with no agent process. See [Agentless mode](#agentless-mode). |
@@ -174,20 +170,14 @@ No C code ever runs on the goroutine stack, which is the problem that rules out
 Frida's interceptor (about 800 bytes of context spilled before any C runs) and
 therefore bpftime.
 
-The **handler** works like this:
-
-- It reads the goroutine ID through `g`, and the thread ID from `m.procid`
-  (Go records it there for every M).
-- It captures integer, float and string arguments from the saved registers.
-  String bytes are read with `dynpoc_copy_user`, so a bad pointer fails
-  instead of faulting. This is the analogue of `bpf_probe_read_user` (see
-  [Guarded runs](#guarded-runs)).
-- It publishes an event to a lock-free bounded MPSC ring (Vyukov) in
-  `/dev/shm/dynpoc.<pid>`, timestamped with the vDSO's `clock_gettime`.
+The **handler** checks the probe id's slot and generation, takes the thread
+ID from `m.procid` (Go records it there for every M), and runs the dyninst
+program as a guarded run (see [Phase 2](#phase-2-the-dyninst-program-in-process)
+and [Guarded runs](#guarded-runs)).
 
 `DYNPOC_CLOBBER=1` makes the handler zero the argument and vector registers
-before returning, so the stress target detects any state the trampoline
-fails to restore.
+after the run, before returning, so the stress target detects any state the
+trampoline fails to restore.
 
 ## Starting the runtime
 
@@ -272,30 +262,24 @@ The target checks every result, so a clobbered register or a corrupted stack
 makes it panic. With `-tight N`, N more goroutines call `probed` in a tight
 loop as workers 1000+, which keeps threads near the patch site.
 
-The agent checks every event:
-
-- **Order.** Each worker's sequence numbers must strictly increase. In steady
-  mode, gaps are also errors unless the ring dropped events.
-
-Every hit writes an event, so the agent has to keep up with 4M events a
-second on one thread while the target's threads keep every CPU busy. The
-ring holds 65,536 events, about 16ms at that rate, so any longer pause in
-the agent drops events. The checks used to allocate twice per event
-(`fmt.Sprintf` and a string conversion), which cost 190ns an event and
-kept the agent busy 75% of the time: on the arm64 VM steady runs dropped
-0.1% of events (0.3% with four more busy processes), and on amd64 0.9%.
-The runtime counted every drop and the agent's gaps matched the count
-exactly. Without the allocations the checks take 40ns an event, the agent
-is busy 17% of the time, and the same runs drop nothing.
-- **Values.** The captured string and float must equal the expected ones,
-  and the goroutine ID must look sane.
+`dnagent` decodes every snapshot with dyninst's decoder and fails on a
+decode error, on a ring record it could not consume, and on aborted runs it
+did not ask for (see [Fault isolation](#fault-isolation-and-agent-crashes)).
 
 ## Results
 
-Each run is one `run.sh` or `run-dn.sh` invocation. Every run below passed:
-the target reported `target OK`, and the agent found no duplicates, no gaps
-in steady mode, and no bad strings, floats or goroutine IDs (phase 2: no
-decode errors).
+Each run is one invocation of the phase-1 agent's script (the "steady" and
+"toggle" rows) or of `run-dn.sh` (the "phase 2" rows). Every run below
+passed: the target reported `target OK`, and the agent found nothing wrong
+(phase 1 checked every event's order and captured values; phase 2 found no
+decode errors). The phase-1 runs used the patching, trampolines and
+stop-the-world that phase 2 uses; `run-dn.sh` with `-toggle-interval`
+repeats the toggle runs (arm64, 15s at 1ms: 1,734 toggles, 8,680
+stop-the-world rounds, max 7.3ms). `-check-whole-func`, which widened the
+bounds a patch waits on to the whole function to force retries, cannot be
+repeated: the runtime now also refuses a patch while a return address
+inside the bounds is on a stopped thread's stack, and a function that calls
+out is nearly always on some stack, so every patch times out.
 
 **Current code (libc-free runtime), arm64 Parallels VM, 8 vCPU, kernel 6.8,
 Go 1.27.5.** "Start" is how the runtime got into the target; `go` is a
@@ -389,10 +373,10 @@ keeps the stop-the-world.
 **"PC inside" retries on x86.** With the first version on Go 1.26, the
 region check never fired on amd64 without `-check-whole-func`, even with
 tight loops; a plausible reason is that the core macro-fuses `CMP` + `Jcc`,
-so an interrupt is never taken between them. The current code's tight-loop
-run still uses `-check-whole-func`, which widens the checked range to the
-whole function and shows that the retry-until-clear loop works under load.
-The check is required for correctness either way: a core that does not fuse
+so an interrupt is never taken between them. The phase-1 tight-loop runs
+used `-check-whole-func`, which widened the checked range to the whole
+function and showed that the retry-until-clear loop works under load (see
+above for why it cannot be repeated). The check is required for correctness either way: a core that does not fuse
 the pair would expose the gap.
 
 ## Shortcuts and cases not covered
@@ -420,11 +404,6 @@ the pair would expose the gap.
   checked against it, and a line probe there gets an int3 rather than a
   jmp region. A function that `x86asm` cannot decode entirely (AVX in
   assembly functions) is rejected.
-- **Phase 1 arguments.** Integer-class and float register arguments are
-  captured: integers, bools, pointers, strings and floats. Structs other
-  than string and stack-passed arguments are rejected. The register
-  assignment re-derives ABIInternal for these simple cases instead of using
-  DWARF location lists. (Phase 2 uses dyninst's own argument handling.)
 - **One agent per target.** The protocol has 64 probe slots.
 
 **Register state.** amd64 saves everything XSAVE covers except AMX tiles;
@@ -1391,23 +1370,15 @@ which need the generated settings (`dda inv schema.codegen`, which any
 `dda inv` task also runs).
 
 ```bash
-./run.sh steady 5
-```
-
-```bash
-AGENT_FLAGS=-toggle-interval=1ms ./run.sh toggle 30
-```
-
-```bash
-TARGET_FLAGS="-workers 4 -tight 6" AGENT_FLAGS="-toggle-interval=1ms -check-whole-func" ./run.sh toggle 30
-```
-
-```bash
-DYNPOC_NO_STW=1 ./run.sh toggle 20
-```
-
-```bash
 ./run-dn.sh 5
+```
+
+```bash
+AGENT_FLAGS=-toggle-interval=1ms ./run-dn.sh 30
+```
+
+```bash
+DYNPOC_NO_STW=1 AGENT_FLAGS=-toggle-interval=1ms ./run-dn.sh 20
 ```
 
 The runtime can also be started from the running target, as a tracer
@@ -1418,7 +1389,7 @@ LOAD=dlopen ./run-dn.sh 5
 ```
 
 ```bash
-LOAD=go ./run.sh steady 5
+LOAD=go ./run-dn.sh 5
 ```
 
 Fault isolation and agent crashes:

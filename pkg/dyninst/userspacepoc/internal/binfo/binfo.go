@@ -22,31 +22,11 @@ type Offsets struct {
 	GStackLo, MCurg                             uint64
 }
 
-// ParamKind classifies a parameter for capture.
-type ParamKind int
-
-// Supported parameter kinds.
-const (
-	ParamInt ParamKind = iota
-	ParamString
-	ParamFloat
-)
-
-// Param is one parameter of the probed function.
-type Param struct {
-	Name string
-	Kind ParamKind
-	// Regs are ABIInternal register indices: integer registers, or float
-	// registers for ParamFloat.
-	Regs []int
-}
-
 // Func describes the probed function.
 type Func struct {
-	Name   string
-	Addr   uint64 // Runtime address (bias applied).
-	Code   []byte // Bytes from the file.
-	Params []Param
+	Name string
+	Addr uint64 // Runtime address (bias applied).
+	Code []byte // Bytes from the file.
 	// UnsafePoints is the function's PCDATA_UnsafePoint table, at runtime
 	// addresses.
 	UnsafePoints []PCRange
@@ -261,17 +241,8 @@ func (b *Binary) FuncAt(pc uint64) (string, error) {
 	return "", fmt.Errorf("no function contains %#x", pc)
 }
 
-// LookupFunc finds a function by symbol name and reads its parameters.
-func (b *Binary) LookupFunc(name string) (*Func, error) {
-	return b.lookupFunc(name, true /* withParams */)
-}
-
-// LookupFuncCode is LookupFunc without the parameters.
+// LookupFuncCode finds a function by symbol name.
 func (b *Binary) LookupFuncCode(name string) (*Func, error) {
-	return b.lookupFunc(name, false /* withParams */)
-}
-
-func (b *Binary) lookupFunc(name string, withParams bool) (*Func, error) {
 	var sym *elf.Symbol
 	for i := range b.funcs {
 		if b.funcs[i].Name == name {
@@ -282,7 +253,7 @@ func (b *Binary) lookupFunc(name string, withParams bool) (*Func, error) {
 	if sym == nil {
 		return nil, fmt.Errorf("symbol %q not found", name)
 	}
-	return b.funcFromSym(sym, withParams)
+	return b.funcFromSym(sym)
 }
 
 // Funcs are the executable's function symbols, sorted by address.
@@ -290,21 +261,14 @@ func (b *Binary) Funcs() []elf.Symbol { return b.funcs }
 
 // FuncCode is LookupFuncCode for a symbol from Funcs.
 func (b *Binary) FuncCode(sym *elf.Symbol) (*Func, error) {
-	return b.funcFromSym(sym, false /* withParams */)
+	return b.funcFromSym(sym)
 }
 
-func (b *Binary) funcFromSym(sym *elf.Symbol, withParams bool) (*Func, error) {
+func (b *Binary) funcFromSym(sym *elf.Symbol) (*Func, error) {
 	name := sym.Name
 	code, err := b.read(sym.Value, sym.Size)
 	if err != nil {
 		return nil, err
-	}
-	var params []Param
-	if withParams {
-		params, err = b.params(name)
-		if err != nil {
-			return nil, err
-		}
 	}
 	ft, err := b.pcln.funcTab(sym.Value)
 	if err != nil {
@@ -321,7 +285,7 @@ func (b *Binary) funcFromSym(sym *elf.Symbol, withParams bool) (*Func, error) {
 			ups[i].End += b.Bias
 		}
 	}
-	return &Func{Name: name, Addr: sym.Value + b.Bias, Code: code, Params: params,
+	return &Func{Name: name, Addr: sym.Value + b.Bias, Code: code,
 		UnsafePoints: ups, DeferReturn: deferReturn, Flag: ft.flag}, nil
 }
 
@@ -334,91 +298,4 @@ func (b *Binary) read(vaddr, size uint64) ([]byte, error) {
 		}
 	}
 	return nil, fmt.Errorf("address %#x not in any section", vaddr)
-}
-
-func (b *Binary) maxRegs() (ints, floats int) {
-	if b.Arch == elf.EM_AARCH64 {
-		return 16, 16
-	}
-	return 9, 15
-}
-
-// params assigns ABIInternal registers to the function's inputs. Only
-// integers, bools, pointers, strings and float64s are supported; any other
-// type (float32, complex, structs other than string, arrays) is an error,
-// since assigning registers past it would require the full ABI algorithm.
-func (b *Binary) params(fn string) ([]Param, error) {
-	r := b.d.Reader()
-	for {
-		e, err := r.Next()
-		if err != nil {
-			return nil, err
-		}
-		if e == nil {
-			return nil, fmt.Errorf("subprogram %q not in DWARF", fn)
-		}
-		if e.Tag != dwarf.TagSubprogram {
-			if e.Children && e.Tag != dwarf.TagCompileUnit {
-				r.SkipChildren()
-			}
-			continue
-		}
-		if n, _ := e.Val(dwarf.AttrName).(string); n != fn {
-			if e.Children {
-				r.SkipChildren()
-			}
-			continue
-		}
-		var out []Param
-		next, nextF := 0, 0
-		maxInt, maxFloat := b.maxRegs()
-		for {
-			c, err := r.Next()
-			if err != nil {
-				return nil, err
-			}
-			if c == nil || c.Tag == 0 {
-				return out, nil
-			}
-			if c.Children {
-				r.SkipChildren()
-			}
-			if c.Tag != dwarf.TagFormalParameter {
-				continue
-			}
-			if isRet, _ := c.Val(dwarf.AttrVarParam).(bool); isRet {
-				continue
-			}
-			name, _ := c.Val(dwarf.AttrName).(string)
-			toff, _ := c.Val(dwarf.AttrType).(dwarf.Offset)
-			t, err := b.d.Type(toff)
-			if err != nil {
-				return nil, err
-			}
-			p := Param{Name: name}
-			switch tt := t.(type) {
-			case *dwarf.IntType, *dwarf.UintType, *dwarf.BoolType, *dwarf.PtrType:
-				p.Kind, p.Regs = ParamInt, []int{next}
-				next++
-			case *dwarf.FloatType:
-				if tt.ByteSize != 8 {
-					return nil, fmt.Errorf("param %s: unsupported type %s", name, t)
-				}
-				p.Kind, p.Regs = ParamFloat, []int{nextF}
-				nextF++
-			case *dwarf.StructType:
-				if tt.StructName != "string" {
-					return nil, fmt.Errorf("param %s: unsupported type %s", name, t)
-				}
-				p.Kind, p.Regs = ParamString, []int{next, next + 1}
-				next += 2
-			default:
-				return nil, fmt.Errorf("param %s: unsupported type %s", name, t)
-			}
-			if next > maxInt || nextF > maxFloat {
-				return nil, fmt.Errorf("param %s: passed on the stack", name)
-			}
-			out = append(out, p)
-		}
-	}
 }

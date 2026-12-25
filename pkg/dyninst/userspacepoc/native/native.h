@@ -85,11 +85,8 @@ uint64_t dynpoc_copy_user(void* dst, const void* src, uint64_t n);
 void dynpoc_copy_user_fixup(void);
 
 // Test injections for the calling guarded run: dn_test_misbehave performs
-// the faults and hangs that do not depend on where the run is, and
-// dn_test_ring_fault faults for DYNPOC_INJECT_RING (with a slot of the
-// runtime's own event ring claimed).
+// the faults and hangs that do not depend on where the run is.
 void dn_test_misbehave(void);
-void dn_test_ring_fault(void);
 
 // Called periodically by the control thread: signals (with sig) the
 // threads of runs that have used more than budget_ns of CPU time (measured

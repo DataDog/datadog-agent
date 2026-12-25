@@ -16,15 +16,12 @@ import (
 // Constants mirrored from dynpoc.h.
 const (
 	Magic     = 0x31434f504e5944
-	Version   = 10
+	Version   = 11
 	ArchAMD64 = 1
 	ArchARM64 = 2
 
 	MaxProbes = 64
-	MaxArgs   = 8
-	StrMax    = 64
 	CmdData   = 4096
-	RingSlots = 65536
 
 	DNNameMax    = 64
 	MaxFXStores  = 8
@@ -37,8 +34,6 @@ const (
 	DropRingCap  = 1 << 14
 	BRingBusy    = 1 << 31
 	BRingDiscard = 1 << 30
-	ModeArgs     = 0
-	ModeDyninst  = 1
 	FXRegFP      = 1
 	FXRegLR      = 2
 	OpDNVar      = 5
@@ -54,14 +49,6 @@ const (
 	// PatchExpect is the OpPatch arg flag: data holds the expected live
 	// bytes after the new ones.
 	PatchExpect = 1
-
-	ArgInt    = 1
-	ArgString = 2
-	ArgFloat  = 3
-
-	EvStrFault = 1
-	EvStrTrunc = 2
-	EvAborted  = 4
 )
 
 // Test injections (enum dynpoc_test_inject).
@@ -82,11 +69,6 @@ var InjectByName = map[string]uint32{
 	"stack": InjectStack,
 }
 
-// Arg mirrors struct dynpoc_arg.
-type Arg struct {
-	Kind, Reg0, Reg1, Pad uint32
-}
-
 // FXStore mirrors struct dynpoc_fx_store.
 type FXStore struct {
 	SPOff int32
@@ -96,9 +78,6 @@ type FXStore struct {
 // Probe mirrors struct dynpoc_probe.
 type Probe struct {
 	Enabled uint64
-	NArgs   uint32
-	Mode    uint32
-	Args    [MaxArgs]Arg
 	Hits    uint64
 
 	Cookie   uint64
@@ -160,22 +139,6 @@ type BRing struct {
 	Pad3       [4]uint64
 }
 
-// Event mirrors struct dynpoc_event.
-type Event struct {
-	Seq     uint64
-	ProbeID uint32
-	Tid     uint32
-	Goid    uint64
-	TsNs    uint64
-	NVals   uint32
-	Flags   uint32
-	Vals    [MaxArgs]uint64
-	StrLen  uint32
-	Pad0    uint32
-	Str     [StrMax]byte
-	Pad1    [80]byte
-}
-
 // Cmd mirrors struct dynpoc_cmd.
 type Cmd struct {
 	Op, Len   uint32
@@ -193,7 +156,6 @@ type Shm struct {
 	Ready      uint64
 	CommonAddr uint64
 	ShmSize    uint64
-	RingOffset uint64
 
 	OffGM       uint64
 	OffMG0      uint64
@@ -264,24 +226,14 @@ type Shm struct {
 	DropRing   BRing
 	StatDNRuns uint64
 
-	RingHead     uint64
-	PadHead      [7]uint64
-	Ring         [RingSlots]Event
 	OutRingData  [OutRingCap]byte
 	DropRingData [DropRingCap]byte
 }
 
-func init() {
-	if unsafe.Sizeof(Event{}) != 256 {
-		panic(fmt.Sprintf("Event size %d", unsafe.Sizeof(Event{})))
-	}
-}
-
 // Client is a connection to the runtime in one process.
 type Client struct {
-	mem  []byte
-	S    *Shm
-	tail uint64
+	mem []byte
+	S   *Shm
 	// last is the sequence number of the last command sent.
 	last uint64
 }
@@ -324,11 +276,9 @@ func Open(pid int, timeout time.Duration) (*Client, error) {
 	if a, want := c.S.Arch, hostArch(); a != want {
 		return nil, fmt.Errorf("runtime arch %d, agent %d", a, want)
 	}
-	if c.S.ShmSize != uint64(size) ||
-		c.S.RingOffset != uint64(unsafe.Offsetof(Shm{}.Ring)) {
-		return nil, fmt.Errorf("layout mismatch: runtime size %d ring %d, "+
-			"agent size %d ring %d", c.S.ShmSize, c.S.RingOffset, size,
-			unsafe.Offsetof(Shm{}.Ring))
+	if c.S.ShmSize != uint64(size) {
+		return nil, fmt.Errorf("layout mismatch: runtime size %d, agent %d",
+			c.S.ShmSize, size)
 	}
 	if c.S.OutRing.DataOffset != uint64(unsafe.Offsetof(Shm{}.OutRingData)) {
 		return nil, errors.New("layout mismatch: out ring data offset")
@@ -389,23 +339,6 @@ func (c *Client) waitAck(seq uint64, deadline time.Time) bool {
 		time.Sleep(20 * time.Microsecond)
 	}
 	return true
-}
-
-// Poll calls fn for up to max available events and returns the number
-// consumed.
-func (c *Client) Poll(max int, fn func(*Event)) int {
-	n := 0
-	for n < max {
-		ev := &c.S.Ring[c.tail&(RingSlots-1)]
-		if atomic.LoadUint64(&ev.Seq) != c.tail+1 {
-			return n
-		}
-		fn(ev)
-		atomic.StoreUint64(&ev.Seq, c.tail+RingSlots)
-		c.tail++
-		n++
-	}
-	return n
 }
 
 // BadRingRecords counts the times PollRing found a corrupt record header

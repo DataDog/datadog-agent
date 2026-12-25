@@ -481,7 +481,6 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (_ *Session, retErr err
 		pr := &s.Probes[i]
 		gen := resetProbe(s, pr)
 		pr.TestInject, pr.TestEvery = opts.Inject, opts.InjectEvery
-		pr.Mode = proto.ModeDyninst
 		pr.Cookie = ap.Cookie
 		pr.InjectPC = ap.PC
 		pr.SPDelta = fx.SPDelta

@@ -799,12 +799,6 @@ void dn_test_misbehave(void) {
   }
 }
 
-void dn_test_ring_fault(void) {
-  if (dn_inject() == DYNPOC_INJECT_RING) {
-    dn_test_fault();
-  }
-}
-
 void dn_init(struct dynpoc_shm* shm, int pid) {
   dn_shm = shm;
   dn_pid = pid;

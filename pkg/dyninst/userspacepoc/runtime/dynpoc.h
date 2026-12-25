@@ -9,16 +9,13 @@
 #include <stdint.h>
 
 #define DYNPOC_MAGIC 0x31434f504e5944ULL /* "DYNPOC1" little-endian. */
-#define DYNPOC_VERSION 10
+#define DYNPOC_VERSION 11
 
 #define DYNPOC_ARCH_AMD64 1
 #define DYNPOC_ARCH_ARM64 2
 
 #define DYNPOC_MAX_PROBES 64
-#define DYNPOC_MAX_ARGS 8
-#define DYNPOC_STR_MAX 64
 #define DYNPOC_CMD_DATA 4096
-#define DYNPOC_RING_SLOTS 65536 /* Must be a power of two. */
 #define DYNPOC_DN_NAME_MAX 64
 #define DYNPOC_MAX_FX_STORES 8
 #define DYNPOC_MAX_SITES 64
@@ -86,15 +83,6 @@ enum dynpoc_test_inject {
   DYNPOC_INJECT_STACK = 6, // Unbounded recursion into the guard page.
 };
 
-// How a probe's handler reports a hit.
-enum dynpoc_mode {
-  // Copies the configured argument registers into a ring event.
-  DYNPOC_MODE_ARGS = 0,
-  // Runs the natively compiled dyninst program (pkg/dyninst/ebpf/event.c)
-  // with probe.cookie as its attach cookie.
-  DYNPOC_MODE_DYNINST = 1,
-};
-
 // Registers that the prologue emulation can store.
 enum dynpoc_fx_reg {
   DYNPOC_FX_FP = 1, // rbp / x29 as of the handler point.
@@ -111,35 +99,18 @@ struct dynpoc_fx_store {
   uint32_t reg;
 };
 
-enum dynpoc_arg_kind {
-  DYNPOC_ARG_INT = 1,    // One register, captured as a 64-bit value.
-  DYNPOC_ARG_STRING = 2, // reg0 holds the pointer, reg1 the length.
-  DYNPOC_ARG_FLOAT = 3,  // reg0 is a float register; low 64 bits captured.
-};
-
-// Register indices are ABIInternal argument indices: integer registers on
-// amd64 RAX RBX RCX RDI RSI R8 R9 R10 R11, on arm64 R0..R15; float
-// registers X0..X14 on amd64, F0..F15 on arm64.
-struct dynpoc_arg {
-  uint32_t kind;
-  uint32_t reg0;
-  uint32_t reg1;
-  uint32_t pad;
-};
-
 struct dynpoc_probe {
   uint64_t enabled;
-  uint32_t nargs;
-  uint32_t mode; // enum dynpoc_mode.
-  struct dynpoc_arg args[DYNPOC_MAX_ARGS];
   uint64_t hits;
 
-  // DYNPOC_MODE_DYNINST: the program sees the registers as they will be at
-  // inject_pc, which lies after the frame setup of the prologue. The
-  // handler runs at the function entry (after the stack-bound check), so it
-  // emulates the prologue: it performs the prologue's stores (which the
-  // prologue repeats with the same values), then reports SP as entry SP +
-  // sp_delta and, if fp_set, FP as entry SP + fp_off.
+  // The handler runs the natively compiled dyninst program
+  // (pkg/dyninst/ebpf/event.c) with cookie as its attach cookie. The program
+  // sees the registers as they will be at inject_pc, which lies after the
+  // frame setup of the prologue. The handler runs at the function entry
+  // (after the stack-bound check), so it emulates the prologue: it performs
+  // the prologue's stores (which the prologue repeats with the same values),
+  // then reports SP as entry SP + sp_delta and, if fp_set, FP as entry SP +
+  // fp_off.
   uint64_t cookie;
   uint64_t inject_pc;
   int32_t sp_delta;
@@ -226,26 +197,6 @@ struct dynpoc_bring {
   uint64_t pad3[4];
 };
 
-#define DYNPOC_EV_STR_FAULT 1u
-#define DYNPOC_EV_STR_TRUNC 2u
-// The run that claimed the slot was aborted; the other fields are garbage.
-#define DYNPOC_EV_ABORTED 4u
-
-struct dynpoc_event {
-  uint64_t seq; // Ring sequence number; owned by the ring protocol.
-  uint32_t probe_id;
-  uint32_t tid;
-  uint64_t goid;
-  uint64_t ts_ns;
-  uint32_t nvals;
-  uint32_t flags;
-  uint64_t vals[DYNPOC_MAX_ARGS];
-  uint32_t str_len;
-  uint32_t pad0;
-  char str[DYNPOC_STR_MAX];
-  uint8_t pad1[80];
-};
-
 struct dynpoc_cmd {
   uint32_t op;
   uint32_t len;
@@ -264,7 +215,6 @@ struct dynpoc_shm {
   uint64_t ready;       // Set to 1 once the control thread is running.
   uint64_t common_addr; // Address of the shared trampoline body.
   uint64_t shm_size;    // sizeof(struct dynpoc_shm), for layout checks.
-  uint64_t ring_offset; // offsetof(struct dynpoc_shm, ring).
 
   // Offsets inside runtime.g / runtime.m, written by the agent before
   // DYNPOC_OP_CONFIG.
@@ -350,9 +300,6 @@ struct dynpoc_shm {
   struct dynpoc_bring drop_ring;
   uint64_t stat_dn_runs;
 
-  uint64_t ring_head;
-  uint64_t pad_head[7];
-  struct dynpoc_event ring[DYNPOC_RING_SLOTS];
   uint8_t out_ring_data[DYNPOC_OUT_RING_CAP];
   uint8_t drop_ring_data[DYNPOC_DROP_RING_CAP];
 };

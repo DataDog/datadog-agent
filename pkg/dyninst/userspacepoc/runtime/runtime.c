@@ -8,7 +8,8 @@
 // text, write trampolines, and patch program text while every other thread is
 // stopped. The probe handler (dynpoc_handler_*) runs on the g0 stack of the
 // thread that hit the probe, reached through the per-arch trampolines in
-// tramp_*.S, and writes events to a ring in the shared memory.
+// tramp_*.S, and runs the natively compiled dyninst program, which writes
+// its events to byte rings in the shared memory.
 //
 // Nothing here calls into Go; the runtime only reads Go's structures at
 // offsets the agent provides. Nothing here calls into libc either (see
@@ -91,128 +92,16 @@ static inline void cpu_relax(void) {
 
 static int clobber_regs;
 
-// The work of one DYNPOC_MODE_ARGS hit, run guarded. pending is the claimed
-// ring slot while the event is being filled in, so that an aborted run can
-// still publish it.
-struct args_run {
-  uint32_t id;
-  struct dynpoc_probe *p;
-  const uint64_t *abi, *fabi;
-  uint64_t g;
-  struct dynpoc_event *pending;
-  uint64_t pending_pos;
-};
-
-// The sizes of the register arrays the handlers pass to args_hit.
-#if defined(__x86_64__)
-#define ABI_INT_REGS 9
-#define ABI_FLOAT_REGS 15
-#else
-#define ABI_INT_REGS 16
-#define ABI_FLOAT_REGS 16
-#endif
-
-static void emit_event(void *arg) {
-  struct args_run *run = arg;
-  uint32_t id = run->id;
-  struct dynpoc_probe *p = run->p;
-  const uint64_t *abi = run->abi, *fabi = run->fabi;
-  uint64_t g = run->g;
-  dn_test_misbehave();
-
-  // Bounded MPSC queue (Vyukov): a slot is free for position pos when its
-  // seq equals pos, and holds an event for the consumer when seq == pos+1.
-  const uint64_t mask = DYNPOC_RING_SLOTS - 1;
-  uint64_t pos = __atomic_load_n(&shm->ring_head, __ATOMIC_RELAXED);
-  struct dynpoc_event *ev;
-  for (;;) {
-    ev = &shm->ring[pos & mask];
-    uint64_t seq = __atomic_load_n(&ev->seq, __ATOMIC_ACQUIRE);
-    int64_t dif = (int64_t)seq - (int64_t)pos;
-    if (dif == 0) {
-      if (__atomic_compare_exchange_n(&shm->ring_head, &pos, pos + 1, 1,
-                                      __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
-        break;
-      }
-    } else if (dif < 0) {
-      __atomic_fetch_add(&shm->stat_dropped, 1, __ATOMIC_RELAXED);
-      return;
-    } else {
-      pos = __atomic_load_n(&shm->ring_head, __ATOMIC_RELAXED);
-    }
-  }
-  run->pending_pos = pos;
-  run->pending = ev;
-  dn_test_ring_fault();
-
-  ev->probe_id = id;
-  ev->tid = my_tid(g);
-  ev->ts_ns = now_ns();
-  ev->goid = g ? *(volatile uint64_t *)(g + off_g_goid) : 0;
-  ev->flags = 0;
-  ev->str_len = 0;
-  uint32_t nargs = p->nargs;
-  if (nargs > DYNPOC_MAX_ARGS) {
-    nargs = DYNPOC_MAX_ARGS;
-  }
-  uint32_t nvals = 0;
-  for (uint32_t i = 0; i < nargs; i++) {
-    const struct dynpoc_arg *a = &p->args[i];
-    // The agent writes the indexes: one out of range captures nothing
-    // rather than reading past the arrays.
-    uint32_t lim = a->kind == DYNPOC_ARG_FLOAT ? ABI_FLOAT_REGS : ABI_INT_REGS;
-    if (a->reg0 >= lim ||
-        (a->kind == DYNPOC_ARG_STRING && a->reg1 >= ABI_INT_REGS)) {
-      continue;
-    }
-    switch (a->kind) {
-    case DYNPOC_ARG_INT:
-      ev->vals[nvals++] = abi[a->reg0];
-      break;
-    case DYNPOC_ARG_FLOAT:
-      ev->vals[nvals++] = fabi[a->reg0];
-      break;
-    case DYNPOC_ARG_STRING: {
-      uint64_t ptr = abi[a->reg0];
-      uint64_t len = abi[a->reg1];
-      ev->vals[nvals++] = len;
-      uint64_t n = len;
-      if (n > DYNPOC_STR_MAX) {
-        n = DYNPOC_STR_MAX;
-        ev->flags |= DYNPOC_EV_STR_TRUNC;
-      }
-      if (n > 0) {
-        // The bpf_probe_read_user analogue: a faulting address yields an
-        // error instead of a SIGSEGV.
-        if (dynpoc_copy_user(ev->str, (const void *)ptr, n) != 0) {
-          ev->flags |= DYNPOC_EV_STR_FAULT;
-          __atomic_fetch_add(&shm->stat_read_errors, 1, __ATOMIC_RELAXED);
-          n = 0;
-        }
-      }
-      ev->str_len = (uint32_t)n;
-      break;
-    }
-    default:
-      break;
-    }
-  }
-  ev->nvals = nvals;
-  run->pending = NULL;
-  __atomic_store_n(&ev->seq, pos + 1, __ATOMIC_RELEASE);
-}
-
-// Returns the probe if it is enabled in the given mode, counting the hit
-// and choosing the test injection for it.
-static struct dynpoc_probe *probe_hit(uint32_t id, uint32_t mode,
-                                      uint32_t *inject) {
+// Returns the probe if it is enabled, counting the hit and choosing the test
+// injection for it.
+static struct dynpoc_probe *probe_hit(uint32_t id, uint32_t *inject) {
   uint32_t slot = id & ((1u << DYNPOC_PROBE_ID_BITS) - 1);
   uint32_t gen = id >> DYNPOC_PROBE_ID_BITS;
   if (slot >= DYNPOC_MAX_PROBES || gen > DYNPOC_PROBE_GEN_MASK) {
     return NULL;
   }
   struct dynpoc_probe *p = &shm->probes[slot];
-  if (!__atomic_load_n(&p->enabled, __ATOMIC_ACQUIRE) || p->mode != mode ||
+  if (!__atomic_load_n(&p->enabled, __ATOMIC_ACQUIRE) ||
       (__atomic_load_n(&p->gen, __ATOMIC_ACQUIRE) & DYNPOC_PROBE_GEN_MASK) !=
           gen) {
     return NULL;
@@ -259,7 +148,7 @@ static int run_guarded(struct dynpoc_probe *p, uint32_t tid, uint32_t inject,
   return r;
 }
 
-// The work of one DYNPOC_MODE_DYNINST hit, run guarded.
+// The work of one probe hit, run guarded.
 struct dyninst_run {
   struct dynpoc_probe *p;
   const uint64_t *in;
@@ -271,27 +160,6 @@ static void dyninst_body(void *arg) {
   struct dyninst_run *d = arg;
   dn_test_misbehave();
   dn_run(d->p->cookie, d->in, d->st, d->nst);
-}
-
-static void args_hit(uint32_t id, const uint64_t *abi, const uint64_t *fabi,
-                     uint64_t g) {
-  uint32_t inject;
-  struct dynpoc_probe *p = probe_hit(id, DYNPOC_MODE_ARGS, &inject);
-  if (!p) {
-    return;
-  }
-  struct args_run a = {
-      .id = id, .p = p, .abi = abi, .fabi = fabi, .g = g};
-  if (run_guarded(p, my_tid(g), inject, emit_event, &a) == DN_RUN_ABORTED &&
-      a.pending) {
-    // The consumer waits for every slot in order, so the claimed one is
-    // published, marked.
-    a.pending->probe_id = id;
-    a.pending->flags = DYNPOC_EV_ABORTED;
-    a.pending->nvals = 0;
-    a.pending->str_len = 0;
-    __atomic_store_n(&a.pending->seq, a.pending_pos + 1, __ATOMIC_RELEASE);
-  }
 }
 
 // Builds the overlay of the prologue's stores. fp and lr are the register
@@ -333,32 +201,25 @@ struct dynpoc_regs_amd64 {
 // xsave is the XSAVE area; the legacy region holds XMM i at 160 + 16*i.
 HIDDEN void dynpoc_handler_amd64(struct dynpoc_regs_amd64 *r,
                                  const uint8_t *xsave) {
+  (void)xsave;
   const uint64_t *frame = (const uint64_t *)r->gsp;
-  uint64_t abi[9] = {r->rax, r->rbx, r->rcx, r->rdi, r->rsi,
-                     r->r8,  r->r9,  r->r10, r->r11};
-  uint64_t fabi[15];
   uint32_t inject;
-  struct dynpoc_probe *dp =
-      probe_hit((uint32_t)frame[1], DYNPOC_MODE_DYNINST, &inject);
-  if (dp) {
-    // The stub's pushes sit below the entry SP; r12 and r13 were used as
-    // scratch after the stub saved them.
-    uint64_t esp = r->gsp + 40;
-    struct dn_store st[DYNPOC_MAX_FX_STORES];
-    uint32_t nst = prologue_stores(dp, esp, r->rbp, 0, 0 /* gpr */, st);
-    uint64_t in[17] = {r->rax, r->rdx, r->rcx, r->rbx, r->rsi, r->rdi,
-                       dp->fp_set ? esp + (int64_t)dp->fp_off : r->rbp,
-                       esp + (int64_t)dp->sp_delta,
-                       r->r8, r->r9, r->r10, r->r11, frame[3], frame[2],
-                       r->r14, r->r15, dp->inject_pc};
-    struct dyninst_run d = {.p = dp, .in = in, .st = st, .nst = nst};
-    run_guarded(dp, my_tid(r->r14), inject, dyninst_body, &d);
+  struct dynpoc_probe *dp = probe_hit((uint32_t)frame[1], &inject);
+  if (!dp) {
     return;
   }
-  for (int i = 0; i < 15; i++) {
-    memcpy(&fabi[i], xsave + 160 + 16 * i, 8);
-  }
-  args_hit((uint32_t)frame[1], abi, fabi, r->r14);
+  // The stub's pushes sit below the entry SP; r12 and r13 were used as
+  // scratch after the stub saved them.
+  uint64_t esp = r->gsp + 40;
+  struct dn_store st[DYNPOC_MAX_FX_STORES];
+  uint32_t nst = prologue_stores(dp, esp, r->rbp, 0, 0 /* gpr */, st);
+  uint64_t in[17] = {r->rax, r->rdx, r->rcx, r->rbx, r->rsi, r->rdi,
+                     dp->fp_set ? esp + (int64_t)dp->fp_off : r->rbp,
+                     esp + (int64_t)dp->sp_delta,
+                     r->r8, r->r9, r->r10, r->r11, frame[3], frame[2],
+                     r->r14, r->r15, dp->inject_pc};
+  struct dyninst_run d = {.p = dp, .in = in, .st = st, .nst = nst};
+  run_guarded(dp, my_tid(r->r14), inject, dyninst_body, &d);
   if (clobber_regs) {
     // Test mode: destroy the argument and vector registers, so that
     // anything the trampoline fails to restore shows up as a wrong result
@@ -394,40 +255,29 @@ struct dynpoc_regs_arm64 {
 HIDDEN void dynpoc_handler_arm64(struct dynpoc_regs_arm64 *r) {
   const uint64_t *frame = (const uint64_t *)r->gsp;
   uint32_t inject;
-  struct dynpoc_probe *dp =
-      probe_hit((uint32_t)frame[4], DYNPOC_MODE_DYNINST, &inject);
-  if (dp) {
-    // The stub's 64 bytes sit below the entry SP; x15, x16 and x17 were
-    // used as scratch after the stub saved them.
-    uint64_t esp = r->gsp + 64;
-    uint64_t in[33];
-    for (int i = 0; i < 31; i++) {
-      in[i] = r->x[i];
-    }
-    in[15] = frame[2];
-    in[16] = frame[0];
-    in[17] = frame[1];
-    struct dn_store st[DYNPOC_MAX_FX_STORES];
-    uint32_t nst = prologue_stores(dp, esp, r->x[29], r->x[30], in, st);
-    if (dp->fp_set) {
-      in[29] = esp + (int64_t)dp->fp_off;
-    }
-    in[31] = esp + (int64_t)dp->sp_delta;
-    in[32] = dp->inject_pc;
-    struct dyninst_run d = {.p = dp, .in = in, .st = st, .nst = nst};
-    run_guarded(dp, my_tid(r->x[28]), inject, dyninst_body, &d);
+  struct dynpoc_probe *dp = probe_hit((uint32_t)frame[4], &inject);
+  if (!dp) {
     return;
   }
-  uint64_t abi[16];
-  for (int i = 0; i < 15; i++) {
-    abi[i] = r->x[i];
+  // The stub's 64 bytes sit below the entry SP; x15, x16 and x17 were used
+  // as scratch after the stub saved them.
+  uint64_t esp = r->gsp + 64;
+  uint64_t in[33];
+  for (int i = 0; i < 31; i++) {
+    in[i] = r->x[i];
   }
-  abi[15] = frame[2]; // x15 was used as scratch before it was saved.
-  uint64_t fabi[16];
-  for (int i = 0; i < 16; i++) {
-    fabi[i] = (uint64_t)r->q[i];
+  in[15] = frame[2];
+  in[16] = frame[0];
+  in[17] = frame[1];
+  struct dn_store st[DYNPOC_MAX_FX_STORES];
+  uint32_t nst = prologue_stores(dp, esp, r->x[29], r->x[30], in, st);
+  if (dp->fp_set) {
+    in[29] = esp + (int64_t)dp->fp_off;
   }
-  args_hit((uint32_t)frame[4], abi, fabi, r->x[28]);
+  in[31] = esp + (int64_t)dp->sp_delta;
+  in[32] = dp->inject_pc;
+  struct dyninst_run d = {.p = dp, .in = in, .st = st, .nst = nst};
+  run_guarded(dp, my_tid(r->x[28]), inject, dyninst_body, &d);
   if (clobber_regs) {
     // Test mode: destroy the argument and vector registers, so that
     // anything the trampoline fails to restore shows up as a wrong result
@@ -1944,15 +1794,10 @@ static int start_locked(void) {
     unlink_shm();
     return (int)(long)p;
   }
-  struct dynpoc_shm *s = p;
-  for (uint64_t i = 0; i < DYNPOC_RING_SLOTS; i++) {
-    s->ring[i].seq = i;
-  }
   // Published before the control thread starts, which reads it.
-  shm = s;
+  shm = p;
   shm->pid = (uint64_t)self_pid;
   shm->shm_size = sz;
-  shm->ring_offset = __builtin_offsetof(struct dynpoc_shm, ring);
   dn_init(shm, self_pid);
 #if defined(__x86_64__)
   shm->arch = DYNPOC_ARCH_AMD64;
