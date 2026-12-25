@@ -316,9 +316,10 @@ func main() {
 	fmt.Printf("sessions that lost their lease %d (runtime lease expiries %d)\n",
 		st.leaseLost, s.StatLeaseExpiries)
 	fmt.Printf("stop signals in probe runs or stubs %d; stubs freed %d, "+
-		"reused %d (reclaims %d, deferred by a thread %d)\n",
+		"reused %d (reclaims %d, deferred by a thread %d); stale signal "+
+		"frames above a stack ignored %d\n",
 		s.StatSigInProbe, s.StatTrampFreed, s.StatTrampReused, s.StatReclaims,
-		s.StatReclaimDeferred)
+		s.StatReclaimDeferred, s.StatScanStale)
 	reasons := map[string]int{}
 	for _, why := range bad {
 		_, r, _ := strings.Cut(why, ": ")

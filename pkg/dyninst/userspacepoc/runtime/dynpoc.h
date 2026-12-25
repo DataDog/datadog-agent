@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 #define DYNPOC_MAGIC 0x31434f504e5944ULL /* "DYNPOC1" little-endian. */
-#define DYNPOC_VERSION 17
+#define DYNPOC_VERSION 18
 
 #define DYNPOC_ARCH_AMD64 1
 #define DYNPOC_ARCH_ARM64 2
@@ -252,6 +252,10 @@ struct dynpoc_shm {
   uint64_t stat_reclaim_deferred; // Threads that could still run a stub.
   // Stop signals (SIGURG) that interrupted the runtime's code or a stub.
   uint64_t stat_sig_in_probe;
+  // Signal frames with a PC in a patch region or a trampoline found above
+  // a stopped thread's stack, which the scan ignored (libdynpoc-test.so
+  // only).
+  uint64_t stat_scan_stale;
 
   // Fault isolation settings, written by the agent. fault_limit: aborted
   // runs after which a probe is disabled (0 means 1). run_budget_ns: the

@@ -145,6 +145,15 @@ runtime should become a plugin of `libdd_go_hook` or stay separate is open.
    - If any thread's PC is strictly inside the region, or any thread is in
      such a nested handler, the control thread releases everyone and retries.
      A nested handler's own saved context may point inside the region.
+     So may a signal frame above the stopped thread's SP (a handler that runs
+     on the thread's stack, or on an alternate stack that `SS_AUTODISARM`
+     hides): the control thread scans the stack for a saved PC in the region
+     followed by a user-mode PSTATE or RFLAGS and CS. The scan ends at the
+     top of the Go stack that holds the SP, found from the g register (r14,
+     x28) the thread stopped with: Go places stacks next to one another, and
+     those above keep other threads' stale signal frames, which blocked
+     every retry until they were overwritten. On no Go stack, it covers
+     32KB.
    - Otherwise it writes the bytes through `/proc/self/mem`, which writes
      through the read-only text mapping (breaking copy-on-write) so text never
      becomes writable, and flushes the instruction cache. On kernels that

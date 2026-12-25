@@ -606,6 +606,7 @@ struct stw_slot {
   uint64_t acked; // Generation acknowledged.
   uint64_t pc;
   uint64_t sp;
+  uint64_t g; // Go's g register (r14, x28) where the thread stopped.
 };
 
 static struct stw_slot stw_slots[STW_MAX_THREADS];
@@ -922,9 +923,11 @@ static void stw_stop(void *ucv) {
 #if defined(__x86_64__)
   uint64_t pc = (uint64_t)uc->uc_mcontext.gregs[REG_RIP];
   uint64_t sp = (uint64_t)uc->uc_mcontext.gregs[REG_RSP];
+  uint64_t g = (uint64_t)uc->uc_mcontext.gregs[REG_R14];
 #elif defined(__aarch64__)
   uint64_t pc = uc->uc_mcontext.pc;
   uint64_t sp = uc->uc_mcontext.sp;
+  uint64_t g = uc->uc_mcontext.regs[28];
 #endif
   stack_t ss;
   uint32_t nested = 0;
@@ -935,6 +938,7 @@ static void stw_stop(void *ucv) {
   }
   s->pc = pc;
   s->sp = sp;
+  s->g = g;
   s->nested = nested;
   __atomic_store_n(&s->acked, gen, __ATOMIC_RELEASE);
   // Sleep rather than spin, so the threads still to be stopped get CPU.
@@ -1230,22 +1234,17 @@ static int sigframe_pc_at(uint64_t addr) {
 #endif
 }
 
-// Reports whether the STW_SCAN_BYTES above a stopped thread's SP hold a
-// signal frame whose saved PC is strictly inside (lo, hi): a handler that
-// runs on the thread's own stack (no SA_ONSTACK) or on an alternate stack
-// that SS_AUTODISARM hides interrupted the region, and sigreturn would
-// resume inside the new bytes. A bare word in range is not enough: stacks
-// keep stale program PCs (Go's profiler and tracebacks record an
-// interrupted frame's PC + 1, which is inside a region when the frame was
-// at its first instruction), and one that lingers would block every retry.
-static int stw_saved_pc_inside(uint64_t sp, uint64_t lo, uint64_t hi) {
-  uint64_t a = sp & ~(uint64_t)7;
-  uint64_t end = a + STW_SCAN_BYTES;
+// Reports whether [a, end) holds a signal frame whose saved PC is strictly
+// inside (lo, hi).
+static int scan_frames(uint64_t a, uint64_t end, uint64_t lo, uint64_t hi) {
   while (a < end) {
     uint64_t chunk = sizeof(stw_scan_buf);
     uint64_t to_page = page_size - (a & (page_size - 1));
     if (chunk > to_page) {
       chunk = to_page;
+    }
+    if (chunk > end - a) {
+      chunk = end - a;
     }
     if (dynpoc_copy_user(stw_scan_buf, (const void *)a, chunk) != 0) {
       return 0; // The end of the stack's mapping.
@@ -1258,6 +1257,78 @@ static int stw_saved_pc_inside(uint64_t sp, uint64_t lo, uint64_t hi) {
     }
     a += chunk;
   }
+  return 0;
+}
+
+// Returns the top of the Go stack that holds sp: that of g, the goroutine
+// the stopped thread's g register pointed to, or of its M's g0 or gsignal
+// (both of which run with g pointing to them, but a C handler may have
+// changed the register). Returns 0 if sp is in none of them, or the agent
+// has not configured the offsets yet. Go places goroutine and signal
+// stacks next to one another: above a stack's top lie other threads'
+// frames, stale signal frames included.
+static uint64_t stw_stack_top(uint64_t g, uint64_t sp) {
+  if (!g || !dynpoc_off_g_stack_hi || !dynpoc_off_g_m) {
+    return 0;
+  }
+  uint64_t cand[3] = {g, 0, 0};
+  uint64_t m = 0;
+  if (dynpoc_copy_user(&m, (const void *)(g + dynpoc_off_g_m), 8) == 0 &&
+      m) {
+    if (dynpoc_copy_user(&cand[1], (const void *)(m + dynpoc_off_m_g0),
+                         8) != 0) {
+      cand[1] = 0;
+    }
+    if (!dynpoc_off_m_gsignal ||
+        dynpoc_copy_user(&cand[2], (const void *)(m + dynpoc_off_m_gsignal),
+                         8) != 0) {
+      cand[2] = 0;
+    }
+  }
+  for (int i = 0; i < 3; i++) {
+    uint64_t lo, hi;
+    if (!cand[i] ||
+        dynpoc_copy_user(&lo, (const void *)(cand[i] + dynpoc_off_g_stack_lo),
+                         8) != 0 ||
+        dynpoc_copy_user(&hi, (const void *)(cand[i] + dynpoc_off_g_stack_hi),
+                         8) != 0) {
+      continue;
+    }
+    if (lo <= sp && sp < hi && hi - lo <= (1ull << 30)) {
+      return hi;
+    }
+  }
+  return 0;
+}
+
+// Reports whether the stack above a stopped thread's SP holds a
+// signal frame whose saved PC is strictly inside (lo, hi): a handler that
+// runs on the thread's own stack (no SA_ONSTACK) or on an alternate stack
+// that SS_AUTODISARM hides interrupted the region, and sigreturn would
+// resume inside the new bytes. A bare word in range is not enough: stacks
+// keep stale program PCs (Go's profiler and tracebacks record an
+// interrupted frame's PC + 1, which is inside a region when the frame was
+// at its first instruction), and one that lingers would block every retry.
+// The scan ends at the top of the Go stack that holds SP, or covers
+// STW_SCAN_BYTES if SP is on no Go stack (see stw_stack_top).
+static int stw_saved_pc_inside(const struct stw_slot *s, uint64_t lo,
+                               uint64_t hi) {
+  uint64_t a = s->sp & ~(uint64_t)7;
+  uint64_t end = a + STW_SCAN_BYTES;
+  uint64_t top = stw_stack_top(s->g, s->sp);
+  if (!top || top >= end) {
+    return scan_frames(a, end, lo, hi);
+  }
+  if (scan_frames(a, top, lo, hi)) {
+    return 1;
+  }
+#ifdef DYNPOC_TEST
+  // The frames beyond the stack's top that an unbounded scan would have
+  // taken for this thread's.
+  if (scan_frames(top, end, lo, hi)) {
+    __atomic_fetch_add(&shm->stat_scan_stale, 1, __ATOMIC_RELAXED);
+  }
+#endif
   return 0;
 }
 
@@ -1450,7 +1521,7 @@ static int patch_check(const struct stw_slot *s, void *arg) {
     return 0;
   }
   if (a->hi - a->lo > 1 && !in_runtime_code(s->pc) &&
-      stw_saved_pc_inside(s->sp, a->lo, a->hi)) {
+      stw_saved_pc_inside(s, a->lo, a->hi)) {
     __atomic_fetch_add(&shm->stat_retry_stack, 1, __ATOMIC_RELAXED);
     return 0;
   }
@@ -1491,7 +1562,7 @@ static int reclaim_check(const struct stw_slot *s, void *arg) {
   (void)arg;
   int ok = !s->nested && !in_runtime_code(s->pc);
   for (int i = 0; ok && i < ntramps; i++) {
-    ok = !stw_saved_pc_inside(s->sp, tramps[i].rx - 1,
+    ok = !stw_saved_pc_inside(s, tramps[i].rx - 1,
                               tramps[i].rx + tramps[i].size);
   }
   if (!ok) {
