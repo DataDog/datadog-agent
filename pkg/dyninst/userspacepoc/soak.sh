@@ -25,11 +25,13 @@ while [ "$(date +%s)" -lt $end ]; do
     stopcont=$(pick 0 0 1)
     crashes=$(pick 0 0 0 1 3)
     load=$(pick go go cgo)
+    lib=$(pick libdynpoc.so libdynpoc-test.so)
     secs=$(pick 60 120 180)
     flags="-max-probes $(pick 8 24 64) -line-frac $(pick 0.2 0.5 0.9)"
     flags+=" -max-round $(pick 200ms 800ms 3s) -rate $(pick 50 200 2000)"
-    desc="chaos storm=$storm stopcont=$stopcont crashes=$crashes load=$load $secs""s $flags"
-    cmd=(env STORM=$storm STOPCONT=$stopcont CRASHES=$crashes LOAD=$load
+    flags+=$(pick "" "" " -pkgs main.hot -want-all-fire")
+    desc="chaos storm=$storm stopcont=$stopcont crashes=$crashes load=$load lib=$lib $secs""s $flags"
+    cmd=(env STORM=$storm STOPCONT=$stopcont CRASHES=$crashes LOAD=$load LIB=$lib
       "CHAOS_FLAGS=$flags" ./run-chaos.sh "$secs")
     ;;
   toggle)

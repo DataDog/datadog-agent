@@ -15,7 +15,7 @@ import (
 // Constants mirrored from dynpoc.h.
 const (
 	Magic     = 0x31434f504e5944
-	Version   = 16
+	Version   = 17
 	ArchAMD64 = 1
 	ArchARM64 = 2
 
@@ -59,13 +59,14 @@ const (
 	InjectRing
 	InjectTrap
 	InjectStack
+	InjectSpin
 )
 
 // InjectByName maps the names the agents' -inject flag takes to values.
 var InjectByName = map[string]uint32{
 	"none": InjectNone, "segv": InjectSegv, "hang": InjectHang,
 	"lock": InjectLock, "ring": InjectRing, "trap": InjectTrap,
-	"stack": InjectStack,
+	"stack": InjectStack, "spin": InjectSpin,
 }
 
 // Probe mirrors struct dynpoc_probe.
@@ -195,6 +196,7 @@ type Shm struct {
 	StatTrampReused     uint64
 	StatReclaims        uint64
 	StatReclaimDeferred uint64
+	StatSigInProbe      uint64
 
 	FaultLimit  uint64
 	RunBudgetNs uint64

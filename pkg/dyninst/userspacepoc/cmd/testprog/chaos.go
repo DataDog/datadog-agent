@@ -102,6 +102,7 @@ func digest(b []byte) string {
 }
 
 var chaosCases = []chaosCase{
+	{"hot", hotRun},
 	{"json", func(i int) string {
 		b, err := json.Marshal(chaosRecords(i))
 		if err != nil {

@@ -781,6 +781,11 @@ void dn_test_misbehave(void) {
   case DYNPOC_INJECT_STACK:
     dn_test_recurse(0);
     break;
+  case DYNPOC_INJECT_SPIN:
+    // Long enough for signals and stops to land in the middle of runs.
+    for (volatile int i = 0; i < 200000; i++) {
+    }
+    break;
   default:
     break;
   }

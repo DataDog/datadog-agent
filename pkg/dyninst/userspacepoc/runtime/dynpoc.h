@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 #define DYNPOC_MAGIC 0x31434f504e5944ULL /* "DYNPOC1" little-endian. */
-#define DYNPOC_VERSION 16
+#define DYNPOC_VERSION 17
 
 #define DYNPOC_ARCH_AMD64 1
 #define DYNPOC_ARCH_ARM64 2
@@ -83,6 +83,7 @@ enum dynpoc_test_inject {
   DYNPOC_INJECT_TRAP = 5,  // __builtin_trap (SIGILL on amd64, SIGTRAP on
                            // arm64).
   DYNPOC_INJECT_STACK = 6, // Unbounded recursion into the guard page.
+  DYNPOC_INJECT_SPIN = 7,  // About 100µs of busy work, then a normal run.
 };
 
 struct dynpoc_probe {
@@ -249,6 +250,8 @@ struct dynpoc_shm {
   uint64_t stat_tramp_reused;     // Stubs handed out again.
   uint64_t stat_reclaims;         // Stops that freed quarantined stubs.
   uint64_t stat_reclaim_deferred; // Threads that could still run a stub.
+  // Stop signals (SIGURG) that interrupted the runtime's code or a stub.
+  uint64_t stat_sig_in_probe;
 
   // Fault isolation settings, written by the agent. fault_limit: aborted
   // runs after which a probe is disabled (0 means 1). run_budget_ns: the

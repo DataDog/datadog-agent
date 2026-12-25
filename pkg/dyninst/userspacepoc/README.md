@@ -396,6 +396,22 @@ so that the next one finds what the lease restored.
 `STOPCONT=1` freezes the target with SIGSTOP for up to 200ms, several
 times a second, while the agent patches it.
 
+What makes sure the chaos is about probes that run:
+- Each round picks 70% of its probes (`-hot-frac`) among those that fired in
+  earlier rounds, and the rest at random. A run fails unless a quarter of
+  its attached probes fired, and prints how many did.
+- With `libdynpoc-test.so`, in 30% of the rounds (`-spin-frac`), one run
+  in every 1 to 8 (picked per round) of each probe busy-waits for about
+  100µs (`DYNPOC_INJECT_SPIN`), so that signals and stops land in the middle
+  of runs.
+- The runtime counts the stop signals that interrupted its code or a stub
+  (`stat_sig_in_probe`); with `STORM=1`, a run fails if there were none.
+- The target's `hot` case runs small functions (`main.hot*`) in which every
+  line runs on every call: nested calls, a loop, floating point, strings, a
+  panic recovered on three calls in four, and many arguments. `-pkgs main.hot
+  -want-all-fire` probes only them, keeps each round going until all its
+  probes fired (for up to 5s), and fails unless every probe fired. `soak.sh` runs a third of its chaos runs so.
+
 `soak.sh <hours>` runs these tests in a loop until a deadline, each with a
 random mix of the options above, the agent's probe counts and rates, cgo or
 static loading, or else the toggle, fault and agent-crash suites. It writes

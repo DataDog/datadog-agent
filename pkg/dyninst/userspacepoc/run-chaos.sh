@@ -50,7 +50,8 @@ for i in $(seq 1 ${CRASHES:-0}); do
     exit 1
   fi
 done
-./bin/chaos -listen "$sock" -duration ${asecs}s ${CHAOS_FLAGS:-}
+./bin/chaos -listen "$sock" -duration ${asecs}s \
+  $([ "${STORM:-0}" = 1 ] && echo -want-sig-in-probe) ${CHAOS_FLAGS:-}
 astatus=$?
 [ -n "${scpid:-}" ] && kill $scpid 2>/dev/null
 kill -CONT $tpid 2>/dev/null

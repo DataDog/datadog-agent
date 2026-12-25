@@ -62,6 +62,15 @@ func main() {
 	rate := flag.Float64("rate", 200, "snapshots per second per probe")
 	seed := flag.Int64("seed", 0, "random seed (0: from the clock)")
 	lease := flag.Duration("lease", 2*time.Second, "the runtime's lease")
+	spinFrac := flag.Float64("spin-frac", 0.3, "fraction of rounds whose "+
+		"probe runs busy-wait now and then (libdynpoc-test.so only), so that "+
+		"signals and stops land in the middle of runs")
+	wantSigInProbe := flag.Bool("want-sig-in-probe", false, "fail unless a "+
+		"stop signal interrupted a probe run or a stub")
+	wantAllFire := flag.Bool("want-all-fire", false, "fail unless every "+
+		"attached probe fired (with -pkgs main.hot)")
+	hotFrac := flag.Float64("hot-frac", 0.7, "fraction of a round's probes "+
+		"picked among those that fired in earlier rounds")
 	crashMax := flag.Duration("crash-max", 0, "if not 0, SIGKILL the agent "+
 		"at a random time up to this long after it takes the runtime, "+
 		"wherever it is (installing, toggling, removing)")
@@ -96,6 +105,8 @@ func main() {
 		log.Fatal(err)
 	}
 	cands := candidates(t.Bin.File(), t.Bin.Funcs(), strings.Split(*pkgs, ","))
+	funcs := newFuncTable(t.Bin.Funcs())
+	var hot hotSpecs
 	log.Printf("pid %d: %d candidate functions", pid, len(cands))
 	text := textSegment(t.Bin.File(), s.ExeBias)
 
@@ -142,7 +153,8 @@ func main() {
 	deadline := time.Now().Add(*duration)
 	for time.Now().Before(deadline) {
 		st.rounds++
-		specs := pick(rng, cands, bad, 1+rng.Intn(*maxProbes), *lineFrac)
+		specs := pick(rng, cands, bad, hot.list, 1+rng.Intn(*maxProbes),
+			*lineFrac, *hotFrac)
 		if len(specs) == 0 {
 			fail("no probeable candidates left")
 		}
@@ -178,7 +190,12 @@ func main() {
 			}
 		}
 		before := stats(s)
-		ses, err := driver.Attach(c, cp, driver.Options{FaultLimit: 1, Lease: *lease})
+		opts := driver.Options{FaultLimit: 1, Lease: *lease}
+		if rng.Float64() < *spinFrac {
+			opts.Inject = proto.InjectSpin
+			opts.InjectEvery = uint32(1 + rng.Intn(8))
+		}
+		ses, err := driver.Attach(c, cp, opts)
 		if err != nil {
 			if ses != nil {
 				fail("attach failed and could not restore its sites: %v", err)
@@ -188,6 +205,8 @@ func main() {
 			if fn == "" {
 				log.Printf("round %d: attach: %v", st.rounds, err)
 			} else {
+				log.Printf("round %d: attach: %v (not probing %s again)",
+					st.rounds, err, fn)
 				bad[fn] = err.Error()
 			}
 			checkTarget("after a failed attach")
@@ -203,9 +222,20 @@ func main() {
 		}
 		k.DecodeMax = 2000
 		ses.OnDrop = k.HandleDrop
-		end := time.Now().Add(time.Duration(rng.Int63n(int64(*maxRound))))
+		start := time.Now()
+		end := start.Add(time.Duration(rng.Int63n(int64(*maxRound))))
 		on := true
-		for time.Now().Before(end) {
+		for {
+			if now := time.Now(); !now.Before(end) {
+				// With -want-all-fire, a round goes on until each of its
+				// probes has fired: a line that runs once per call of the
+				// workload can take a while to come round when other probes,
+				// spinning, slow the loops it ends.
+				if !*wantAllFire || now.Sub(start) > 5*time.Second ||
+					allFired(specs, firedFns(ses, funcs)) {
+					break
+				}
+			}
 			if _, err := ses.Poll(1<<16, k.Handle); err != nil {
 				fail("poll: %v", err)
 			}
@@ -220,6 +250,7 @@ func main() {
 			}
 			time.Sleep(time.Duration(rng.Intn(2000)) * time.Microsecond)
 		}
+		hot.record(specs, ses, funcs)
 		if err := ses.Detach(k.Handle); err != nil {
 			fail("detach: %v", err)
 		}
@@ -254,6 +285,10 @@ func main() {
 		s.StatSTWRounds, s.StatSTWRetries, s.StatRetryPCInside,
 		s.StatRetryStack, s.StatRetryNested, s.StatRetryTimeout,
 		s.StatSTWThreadsMax, time.Duration(s.StatSTWMaxNs))
+	fmt.Printf("stop signals in probe runs or stubs %d; stubs freed %d, "+
+		"reused %d (reclaims %d, deferred by a thread %d)\n",
+		s.StatSigInProbe, s.StatTrampFreed, s.StatTrampReused, s.StatReclaims,
+		s.StatReclaimDeferred)
 	reasons := map[string]int{}
 	for _, why := range bad {
 		_, r, _ := strings.Cut(why, ": ")
@@ -262,8 +297,26 @@ func main() {
 	for r, n := range reasons {
 		fmt.Printf("refused %d: %s\n", n, r)
 	}
-	if st.attached == 0 || st.events == 0 {
+	fmt.Printf("probes that fired %d of %d attached; specs known to fire %d\n",
+		hot.fired, hot.attached, len(hot.list))
+	if st.attached == 0 || st.events == 0 || fin.hits == 0 {
 		fail("no round attached and produced events")
+	}
+	if *wantAllFire && hot.fired < hot.attached {
+		counts := map[string]int{}
+		for _, sp := range hot.silent {
+			counts[sp]++
+		}
+		for sp, n := range counts {
+			log.Printf("did not fire in %d rounds: %s", n, sp)
+		}
+		fail("only %d of %d attached probes fired", hot.fired, hot.attached)
+	}
+	if hot.fired*4 < hot.attached {
+		fail("only %d of %d attached probes fired", hot.fired, hot.attached)
+	}
+	if *wantSigInProbe && s.StatSigInProbe == 0 {
+		fail("no stop signal interrupted a probe run or a stub")
 	}
 	fmt.Println("chaos OK")
 }
@@ -297,12 +350,98 @@ func blame(err error, specs []string) string {
 	return ""
 }
 
-// pick returns n probe specs on distinct functions not in bad.
-func pick(rng *rand.Rand, cands []candidate, bad map[string]string, n int,
-	lineFrac float64) []string {
+// hotSpecs tracks the probe specs that fired: rounds pick most of their
+// probes among them, so that the chaos is about code that runs.
+type hotSpecs struct {
+	list     []string
+	known    map[string]bool
+	fired    int // Attached probes that fired at least once.
+	attached int
+	silent   []string // Specs of the attached probes that did not fire.
+}
+
+// record adds the specs of the round whose probe fired: a site's hits count
+// for the function that contains it, which has one spec per round.
+func (h *hotSpecs) record(specs []string, ses *driver.Session, funcs funcTable) {
+	if h.known == nil {
+		h.known = map[string]bool{}
+	}
+	fired := firedFns(ses, funcs)
+	for _, sp := range specs {
+		fn, _, _ := strings.Cut(sp, "@")
+		h.attached++
+		if !fired[fn] {
+			h.silent = append(h.silent, sp)
+			continue
+		}
+		h.fired++
+		if !h.known[sp] {
+			h.known[sp] = true
+			h.list = append(h.list, sp)
+		}
+	}
+}
+
+// firedFns returns the functions that contain a site of ses that was hit.
+func firedFns(ses *driver.Session, funcs funcTable) map[string]bool {
+	fired := map[string]bool{}
+	pcs, hits := ses.SiteHits()
+	for i, pc := range pcs {
+		if hits[i] > 0 {
+			fired[funcs.name(pc)] = true
+		}
+	}
+	return fired
+}
+
+// allFired reports whether the function of each spec is in fired.
+func allFired(specs []string, fired map[string]bool) bool {
+	for _, sp := range specs {
+		if fn, _, _ := strings.Cut(sp, "@"); !fired[fn] {
+			return false
+		}
+	}
+	return true
+}
+
+// funcTable finds the function that contains a PC.
+type funcTable []elf.Symbol
+
+func newFuncTable(syms []elf.Symbol) funcTable {
+	var t funcTable
+	for _, s := range syms {
+		if elf.ST_TYPE(s.Info) == elf.STT_FUNC && s.Size > 0 {
+			t = append(t, s)
+		}
+	}
+	sort.Slice(t, func(i, j int) bool { return t[i].Value < t[j].Value })
+	return t
+}
+
+func (t funcTable) name(pc uint64) string {
+	i := sort.Search(len(t), func(i int) bool { return t[i].Value > pc }) - 1
+	if i < 0 || pc >= t[i].Value+t[i].Size {
+		return ""
+	}
+	return t[i].Name
+}
+
+// pick returns n probe specs on distinct functions not in bad, a fraction
+// hotFrac of them from hot when it has any.
+func pick(rng *rand.Rand, cands []candidate, bad map[string]string,
+	hot []string, n int, lineFrac, hotFrac float64) []string {
 	var specs []string
 	used := map[string]bool{}
 	for tries := 0; len(specs) < n && tries < 20*n; tries++ {
+		if len(hot) > 0 && rng.Float64() < hotFrac {
+			sp := hot[rng.Intn(len(hot))]
+			fn, _, _ := strings.Cut(sp, "@")
+			if bad[fn] == "" && !used[fn] {
+				used[fn] = true
+				specs = append(specs, sp)
+			}
+			continue
+		}
 		c := cands[rng.Intn(len(cands))]
 		if bad[c.name] != "" || used[c.name] {
 			continue

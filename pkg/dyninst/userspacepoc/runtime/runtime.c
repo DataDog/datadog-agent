@@ -739,6 +739,7 @@ static int chain_install(struct chain *c) {
 
 static void stw_stop(void *ucv);
 static void stw_handler(int sig, siginfo_t *si, void *ucv);
+static int in_runtime_code(uint64_t pc);
 
 // Aborts the guarded run the signal interrupted, if it should (see
 // dn_on_signal), by making the thread resume at dynpoc_guarded_abort.
@@ -776,6 +777,15 @@ static struct chain stw_chain = {
 // SIGURG is also the watchdog's signal (dn_watchdog): one that interrupted
 // a run the watchdog asked to stop aborts it instead of reaching Go.
 static void stw_handler(int sig, siginfo_t *si, void *ucv) {
+  ucontext_t *uc = ucv;
+#if defined(__x86_64__)
+  uint64_t ipc = (uint64_t)uc->uc_mcontext.gregs[REG_RIP];
+#else
+  uint64_t ipc = (uint64_t)uc->uc_mcontext.pc;
+#endif
+  if (in_runtime_code(ipc)) {
+    __atomic_fetch_add(&shm->stat_sig_in_probe, 1, __ATOMIC_RELAXED);
+  }
   stw_stop(ucv);
   if (abort_run(sig, si, ucv, 1 /* watchdog */)) {
     return;
