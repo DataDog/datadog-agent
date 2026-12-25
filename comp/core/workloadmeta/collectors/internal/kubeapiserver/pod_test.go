@@ -248,6 +248,18 @@ func Test_MinimalPodDeepCopy(t *testing.T) {
 			},
 			PodIP:    "10.0.0.1",
 			QOSClass: corev1.PodQOSBurstable,
+			InitContainerStatuses: []MinimalContainerStatus{
+				{
+					Name:                 "sidecar-init",
+					LastTerminationState: MinimalContainerState{Terminated: &MinimalContainerStateTerminated{Reason: "Error", FinishedAt: metav1.NewTime(time.Date(2026, 10, 19, 19, 0, 0, 0, time.UTC))}},
+				},
+			},
+			ContainerStatuses: []MinimalContainerStatus{
+				{
+					Name:                 "container-1",
+					LastTerminationState: MinimalContainerState{Terminated: &MinimalContainerStateTerminated{Reason: "OOMKilled", FinishedAt: metav1.NewTime(time.Date(2026, 10, 19, 19, 5, 0, 0, time.UTC))}},
+				},
+			},
 		},
 	}
 
@@ -285,6 +297,15 @@ func Test_MinimalPodDeepCopy(t *testing.T) {
 
 	copiedPod.Status.PodIP = "10.0.0.2"
 	assert.NotEqual(t, copiedPod.Status.PodIP, original.Status.PodIP)
+
+	copiedPod.Status.ContainerStatuses[0].Name = "modified-container"
+	copiedPod.Status.ContainerStatuses[0].LastTerminationState.Terminated.FinishedAt = metav1.NewTime(time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC))
+	copiedPod.Status.ContainerStatuses[0].LastTerminationState.Terminated.Reason = "Error"
+	copiedPod.Status.InitContainerStatuses[0].LastTerminationState.Terminated.FinishedAt = metav1.NewTime(time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC))
+	assert.Equal(t, "container-1", original.Status.ContainerStatuses[0].Name)
+	assert.Equal(t, time.Date(2026, 10, 19, 19, 5, 0, 0, time.UTC), original.Status.ContainerStatuses[0].LastTerminationState.Terminated.FinishedAt.Time)
+	assert.Equal(t, "OOMKilled", original.Status.ContainerStatuses[0].LastTerminationState.Terminated.Reason)
+	assert.Equal(t, time.Date(2026, 10, 19, 19, 0, 0, 0, time.UTC), original.Status.InitContainerStatuses[0].LastTerminationState.Terminated.FinishedAt.Time)
 }
 
 // Test_ParsersProduceSameOutput verifies that the minimalPodParser produces
@@ -292,6 +313,7 @@ func Test_MinimalPodDeepCopy(t *testing.T) {
 func Test_ParsersProduceSameOutput(t *testing.T) {
 	runtimeClassName := "test-runtime"
 	alwaysRestart := corev1.ContainerRestartPolicyAlways
+	finishedAt := metav1.NewTime(time.Date(2026, 10, 19, 19, 0, 0, 0, time.UTC))
 
 	fullPod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
@@ -354,6 +376,9 @@ func Test_ParsersProduceSameOutput(t *testing.T) {
 							corev1.ResourceCPU: resource.MustParse("200m"),
 						},
 					},
+					ResizePolicy: []corev1.ContainerResizePolicy{
+						{ResourceName: corev1.ResourceCPU, RestartPolicy: corev1.RestartContainer},
+					},
 				},
 				{
 					Name: "container-2",
@@ -407,6 +432,26 @@ func Test_ParsersProduceSameOutput(t *testing.T) {
 			},
 			PodIP:    "10.0.0.1",
 			QOSClass: corev1.PodQOSBurstable,
+			InitContainerStatuses: []corev1.ContainerStatus{
+				{
+					Name:                 "sidecar-init",
+					State:                corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: finishedAt}},
+					LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "Error", ExitCode: 1, FinishedAt: finishedAt}},
+				},
+			},
+			ContainerStatuses: []corev1.ContainerStatus{
+				{
+					Name:                 "container-1",
+					State:                corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: finishedAt}},
+					LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "OOMKilled", ExitCode: 137, FinishedAt: finishedAt}},
+				},
+				{
+					// Not restarted by a resize: its last termination is not recorded.
+					Name:                 "container-2",
+					State:                corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: finishedAt}},
+					LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "Error", ExitCode: 1, FinishedAt: finishedAt}},
+				},
+			},
 		},
 	}
 
@@ -430,8 +475,9 @@ func Test_ParsersProduceSameOutput(t *testing.T) {
 			},
 			Containers: []MinimalContainer{
 				{
-					Name:      "container-1",
-					Resources: fullPod.Spec.Containers[0].Resources,
+					Name:         "container-1",
+					Resources:    fullPod.Spec.Containers[0].Resources,
+					ResizePolicy: fullPod.Spec.Containers[0].ResizePolicy,
 				},
 				{
 					Name:      "container-2",
@@ -452,6 +498,22 @@ func Test_ParsersProduceSameOutput(t *testing.T) {
 			Conditions: fullPod.Status.Conditions,
 			PodIP:      fullPod.Status.PodIP,
 			QOSClass:   fullPod.Status.QOSClass,
+			InitContainerStatuses: []MinimalContainerStatus{
+				{
+					Name:                 "sidecar-init",
+					LastTerminationState: MinimalContainerState{Terminated: &MinimalContainerStateTerminated{Reason: "Error", FinishedAt: finishedAt}},
+				},
+			},
+			ContainerStatuses: []MinimalContainerStatus{
+				{
+					Name:                 "container-1",
+					LastTerminationState: MinimalContainerState{Terminated: &MinimalContainerStateTerminated{Reason: "OOMKilled", FinishedAt: finishedAt}},
+				},
+				{
+					Name:                 "container-2",
+					LastTerminationState: MinimalContainerState{Terminated: &MinimalContainerStateTerminated{Reason: "Error", FinishedAt: finishedAt}},
+				},
+			},
 		},
 	}
 
@@ -463,6 +525,13 @@ func Test_ParsersProduceSameOutput(t *testing.T) {
 	minimalParserResult := minimalParser.Parse(minimalPod)
 
 	assert.Equal(t, fullParserResult, minimalParserResult)
+
+	// Equal outputs prove nothing if the state is missing from both: check that it is recorded.
+	parsed := fullParserResult.(*workloadmeta.KubernetesPod)
+	assert.Equal(t, finishedAt.Time, parsed.InitContainers[0].LastTerminatedFinishedAt)
+	assert.Equal(t, finishedAt.Time, parsed.Containers[0].LastTerminatedFinishedAt)
+	assert.Equal(t, "OOMKilled", parsed.Containers[0].LastTerminatedReason)
+	assert.Zero(t, parsed.Containers[1].LastTerminatedFinishedAt)
 
 	// The minimal informer decodes API JSON: check that the MinimalPod JSON tags decode the same
 	// fields, including initContainers and their restartPolicy.
