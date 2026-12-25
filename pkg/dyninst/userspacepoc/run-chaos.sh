@@ -201,11 +201,15 @@ tstatus=$?
 set -e
 echo "--- agent (exit $astatus)"
 echo "--- target (exit $tstatus)"
-# A hung target's goroutine dump is printed whole. Otherwise, one process
-# that reads all of its input: with pipefail, a head that exits early would
-# fail the script with the writer's SIGPIPE.
+# A hung target's goroutine dump is printed (its end), and so is the crash
+# report of a target that died (its start, which names the signal and the
+# thread). Otherwise, one process that reads all of its input: with
+# pipefail, a head that exits early would fail the script with the writer's
+# SIGPIPE.
 if [ $hung = 1 ]; then
   tail -n 2000 "$out"
+elif [ $tstatus -ne 0 ]; then
+  awk '!/^worker / && n++ < 3000' "$out"
 else
   awk '!/^worker / && n++ < 40' "$out"
 fi
