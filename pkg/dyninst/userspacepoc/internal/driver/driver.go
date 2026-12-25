@@ -274,18 +274,31 @@ type site struct {
 	entry bool
 	// stub is the address of the site's stub in trampoline memory.
 	stub uint64
+	// pc is the attach point's PC.
+	pc uint64
+	// alias is the index of the site whose patch and stub this probe
+	// shares, being at the same place, or -1: the runtime runs the probes
+	// of a site in turn (see dynpoc_probe.next).
+	alias int
 }
 
 // Session is a set of probes installed through the runtime.
 type Session struct {
-	C         *proto.Client
-	sites     []site
+	C     *proto.Client
+	sites []site
+	// unpatched[i] is set while probe i is off; live[i], for a site that
+	// is not an alias, while its patch is in place: while one of its probes
+	// is on.
 	unpatched []bool
+	live      []bool
 	stopLease func()
 	// lease is set if the session has a lease, and expiries is the
 	// runtime's count of lease expiries when it started.
 	lease    bool
 	expiries uint64
+	// Unquiesced counts the probes whose runs Detach or a failed Attach
+	// could not wait for (see quiesce).
+	Unquiesced int
 	// Times are the durations of Attach's steps.
 	Times Timings
 	// OnDrop, if set, receives the records of the drop notification ring.
@@ -378,22 +391,27 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (_ *Session, retErr err
 		ses.expiries = atomic.LoadUint64(&s.StatLeaseExpiries)
 		ses.stopLease = c.StartLease(opts.Lease)
 	}
-	var patched []int
 	defer func() {
 		if retErr == nil {
 			return
 		}
 		retErr = ses.leaseErr(retErr)
-		if err := ses.unpatch(patched); err != nil {
+		all := make([]int, len(ses.sites))
+		for i := range all {
+			all[i] = i
+		}
+		if err := ses.unpatch(all); err != nil {
 			retErr = fmt.Errorf("%w; restoring the patched sites: %v", retErr, err)
 			return
 		}
-		for i := range ses.sites {
-			// A site that was never patched still has its original bytes.
-			ses.unpatched[i] = true
-		}
 		ses.freeStubs()
 		ses.stopLease()
+		// The ring holds the records of the probes that ran: they belong
+		// to no session, and the next would take them for its own probes,
+		// which reuse their ids.
+		ses.quiesce()
+		proto.PollRing(&s.OutRing, s.OutRingData[:], 1<<20, func([]byte) {})
+		proto.PollRing(&s.DropRing, s.DropRingData[:], 1<<20, func([]byte) {})
 	}()
 	s.FaultLimit = opts.FaultLimit
 	s.RunBudgetNs = uint64(opts.RunBudget)
@@ -445,6 +463,32 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (_ *Session, retErr err
 		}
 		if err := probeable(f); err != nil {
 			return nil, fmt.Errorf("%s: %w", fn, err)
+		}
+		if j := slices.IndexFunc(ses.sites, func(o site) bool {
+			return o.pc == ap.PC && o.alias < 0
+		}); j >= 0 {
+			pr := &s.Probes[i]
+			gen := resetProbe(s, pr)
+			pr.TestInject, pr.TestEvery = opts.Inject, opts.InjectEvery
+			pr.Cookie = ap.Cookie
+			pr.InjectPC = ap.PC
+			pr.Enabled = 1
+			// The site is not patched yet: the link can go in first.
+			last := j
+			for k, o := range ses.sites {
+				if o.alias == j {
+					last = k
+				}
+			}
+			id := uint32(i) | gen<<proto.ProbeIDBits
+			atomic.StoreUint32(&s.Probes[last].Next, id+1)
+			log.Printf("%s: probe %d shares the site of probe %d (pc %#x)", fn,
+				i, j, ap.PC)
+			o := ses.sites[j]
+			ses.sites = append(ses.sites, site{o.p, nil, o.entry, 0, ap.PC, j})
+			ses.unpatched = append(ses.unpatched, false)
+			ses.live = append(ses.live, false)
+			continue
 		}
 		var p *plan.Plan
 		at := cp.atPCs[ap.PC]
@@ -536,21 +580,23 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (_ *Session, retErr err
 			atomic.StoreUint64(&pr.TrapPC, p.Site)
 		}
 		pr.Enabled = 1
-		ses.sites = append(ses.sites, site{p, patch, cp.atPCs[ap.PC] == "", tramp})
+		ses.sites = append(ses.sites,
+			site{p, patch, cp.atPCs[ap.PC] == "", tramp, ap.PC, -1})
 		ses.unpatched = append(ses.unpatched, false)
+		ses.live = append(ses.live, false)
 	}
 	// Entry sites go last: a call whose entry fires before its return sites
 	// are patched would hold one of its goroutine's few in-progress call
 	// slots for good.
 	for _, entries := range []bool{false, true} {
 		for i, st := range ses.sites {
-			if st.entry != entries {
+			if st.entry != entries || st.alias >= 0 {
 				continue
 			}
 			if err := patchSite(c, st, st.patch, st.p.Orig); err != nil {
 				return nil, fmt.Errorf("patching %#x: %w", st.p.Site, err)
 			}
-			patched = append(patched, i)
+			ses.live[i] = true
 		}
 	}
 	ses.Times.Mark("patch", &t0)
@@ -592,11 +638,51 @@ func (ses *Session) UnpatchDisabled() error {
 		log.Printf("probe %d disabled by the runtime after %d aborted runs "+
 			"(last: signal %d at pc %#x, address %#x): unpatching", i,
 			atomic.LoadUint64(&pr.Faults), pr.LastSig, pr.LastPC, pr.LastAddr)
-		if err := patchSite(ses.C, st, st.p.Orig, st.patch); err != nil {
+		ses.unpatched[i] = true
+		if err := ses.sync(st); err != nil {
 			return err
 		}
-		ses.unpatched[i] = true
 	}
+	return nil
+}
+
+// primary returns the index of the site whose patch probe i uses.
+func (ses *Session) primary(i int) int {
+	if a := ses.sites[i].alias; a >= 0 {
+		return a
+	}
+	return i
+}
+
+// sync puts the patch of the site that the probe at st uses in place if
+// one of the site's probes is on, and removes it otherwise.
+func (ses *Session) sync(st site) error {
+	j := st.alias
+	if j < 0 {
+		j = slices.IndexFunc(ses.sites, func(o site) bool {
+			return o.pc == st.pc && o.alias < 0
+		})
+	}
+	on := false
+	for k := range ses.sites {
+		if ses.primary(k) == j && !ses.unpatched[k] {
+			on = true
+		}
+	}
+	if on == ses.live[j] {
+		return nil
+	}
+	p := ses.sites[j]
+	var err error
+	if on {
+		err = patchSite(ses.C, p, p.patch, p.p.Orig)
+	} else {
+		err = patchSite(ses.C, p, p.p.Orig, p.patch)
+	}
+	if err != nil {
+		return err
+	}
+	ses.live[j] = on
 	return nil
 }
 
@@ -636,10 +722,10 @@ func (ses *Session) toggle(on bool) error {
 				continue
 			}
 			atomic.StoreUint64(&pr.Enabled, 1)
-			if err := patchSite(ses.C, st, st.patch, st.p.Orig); err != nil {
+			ses.unpatched[i] = false
+			if err := ses.sync(st); err != nil {
 				return err
 			}
-			ses.unpatched[i] = false
 		}
 	}
 	return nil
@@ -656,13 +742,42 @@ func (ses *Session) unpatch(idx []int) error {
 				continue
 			}
 			atomic.StoreUint64(&ses.C.S.Probes[i].Enabled, 0)
-			if err := patchSite(ses.C, st, st.p.Orig, st.patch); err != nil {
+			ses.unpatched[i] = true
+			if err := ses.sync(st); err != nil {
 				return err
 			}
-			ses.unpatched[i] = true
 		}
 	}
 	return nil
+}
+
+// QuiesceTimeout bounds how long Detach waits for the runs in progress of
+// its probes, which a stopped target can hold up for good.
+var QuiesceTimeout = 5 * time.Second
+
+// quiesce waits until no run of the session's probes is in progress, so
+// that each has written its records: the unpatched sites take no new
+// calls, and a run that starts after its probe was disabled does nothing.
+// It returns the number of probes whose runs were still in progress after
+// QuiesceTimeout.
+func (ses *Session) quiesce() int {
+	deadline := time.Now().Add(QuiesceTimeout)
+	for {
+		busy := 0
+		for i := range ses.sites {
+			if atomic.LoadUint32(&ses.C.S.Probes[i].Inflight) != 0 {
+				busy++
+			}
+		}
+		if busy == 0 {
+			return 0
+		}
+		if time.Now().After(deadline) {
+			ses.Unquiesced += busy
+			return busy
+		}
+		time.Sleep(100 * time.Microsecond)
+	}
 }
 
 // freeStubs gives the stubs of the unpatched sites back to the runtime,
@@ -671,7 +786,7 @@ func (ses *Session) unpatch(idx []int) error {
 // back) is only lost space.
 func (ses *Session) freeStubs() {
 	for i, st := range ses.sites {
-		if !ses.unpatched[i] || st.stub == 0 {
+		if ses.live[i] || st.stub == 0 {
 			continue
 		}
 		if _, err := ses.C.Do(proto.OpFree, st.stub, 0, 0, 0, nil); err != nil &&
@@ -688,6 +803,7 @@ func (ses *Session) freeStubs() {
 // probe's stub.
 func resetProbe(s *proto.Shm, pr *proto.Probe) uint32 {
 	atomic.StoreUint64(&pr.Enabled, 0)
+	atomic.StoreUint32(&pr.Next, 0)
 	if reloc, trap := atomic.LoadUint64(&pr.RelocPC), atomic.LoadUint64(&pr.TrapPC); reloc != 0 || trap != 0 {
 		n := atomic.LoadUint64(&s.NRetired)
 		e := &s.Retired[n%proto.MaxRetired]
@@ -738,12 +854,21 @@ func (ses *Session) Detach(fn func([]byte)) error {
 	}
 	ses.freeStubs()
 	ses.stopLease()
-	time.Sleep(50 * time.Millisecond)
+	ses.quiesce()
 	proto.PollRing(&s.OutRing, s.OutRingData[:], 1<<20, fn)
 	if ses.OnDrop != nil {
 		proto.PollRing(&s.DropRing, s.DropRingData[:], 1<<20, ses.OnDrop)
 	}
 	return nil
+}
+
+// SharesSite returns the index of the probe whose site probe i shares, or
+// -1 (see site.alias). The indexes are those of SiteHits.
+func (ses *Session) SharesSite(i int) int { return ses.sites[i].alias }
+
+// Disabled reports whether the runtime disabled probe i for its faults.
+func (ses *Session) Disabled(i int) bool {
+	return atomic.LoadUint32(&ses.C.S.Probes[i].Disabled) != 0
 }
 
 // SiteHits returns the address of each site of the session and the hits of

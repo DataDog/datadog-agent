@@ -65,6 +65,8 @@ func main() {
 	spinFrac := flag.Float64("spin-frac", 0.3, "fraction of rounds whose "+
 		"probe runs busy-wait now and then (libdynpoc-test.so only), so that "+
 		"signals and stops land in the middle of runs")
+	dupFrac := flag.Float64("dup-frac", 0.2, "fraction of a round's probes "+
+		"that get a second probe at the same place")
 	wantLeaseLost := flag.Bool("want-lease-lost", false, "fail unless the "+
 		"runtime removed a session's probes after a missed lease (the "+
 		"harness stops the agent, see STALL in run-chaos.sh)")
@@ -174,6 +176,11 @@ func main() {
 			*lineFrac, *hotFrac)
 		if len(specs) == 0 {
 			fail("no probeable candidates left")
+		}
+		for _, sp := range specs {
+			if rng.Float64() < *dupFrac {
+				specs = append(specs, sp)
+			}
 		}
 		defs, err := driver.ProbeDefs(specs, *rate)
 		if err != nil {
@@ -294,9 +301,16 @@ func main() {
 					time.Since(start).Round(time.Millisecond))
 			}
 			hot.record(specs, ses, funcs)
+			if err := checkShared(ses); err != nil {
+				fail("%v", err)
+			}
 		}
 		if err := ses.Detach(k.Handle); err != nil {
 			fail("detach: %v", err)
+		}
+		if ses.Unquiesced > 0 {
+			fail("detach: %d probes still running after %v", ses.Unquiesced,
+				driver.QuiesceTimeout)
 		}
 		k.Flush()
 		st.events += k.Events
@@ -361,6 +375,11 @@ func main() {
 	}
 	if hot.fired*4 < hot.attached {
 		fail("only %d of %d attached probes fired", hot.fired, hot.attached)
+	}
+	// A record that does not decode is one that the sink took for another
+	// probe's, or a corrupt one.
+	if st.decodeErrs > 0 {
+		fail("%d decode errors", st.decodeErrs)
 	}
 	if *wantGCRuns && s.StatRunInGC == 0 {
 		fail("no probe ran during a GC cycle")
@@ -433,6 +452,23 @@ func (h *hotSpecs) record(specs []string, ses *driver.Session, funcs funcTable) 
 			h.list = append(h.list, sp)
 		}
 	}
+}
+
+// checkShared returns an error if, of two probes at the same place, one ran
+// often and the other never: the stub runs every probe of its site.
+func checkShared(ses *driver.Session) error {
+	_, hits := ses.SiteHits()
+	for i := range hits {
+		j := ses.SharesSite(i)
+		if j < 0 || ses.Disabled(i) || ses.Disabled(j) {
+			continue
+		}
+		if (hits[j] >= 50 && hits[i] == 0) || (hits[i] >= 50 && hits[j] == 0) {
+			return fmt.Errorf("probes %d and %d share a site, but ran %d "+
+				"and %d times", j, i, hits[j], hits[i])
+		}
+	}
+	return nil
 }
 
 // firedFns returns the functions that contain a site of ses that was hit.

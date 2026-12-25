@@ -15,7 +15,7 @@ import (
 // Constants mirrored from dynpoc.h.
 const (
 	Magic     = 0x31434f504e5944
-	Version   = 19
+	Version   = 20
 	ArchAMD64 = 1
 	ArchARM64 = 2
 
@@ -92,8 +92,10 @@ type Probe struct {
 	TestInject uint32
 	TestEvery  uint32
 
-	Gen    uint32
-	PadGen uint32
+	Gen      uint32
+	Inflight uint32
+	Next     uint32
+	PadNext  uint32
 }
 
 // Remap mirrors struct dynpoc_remap.

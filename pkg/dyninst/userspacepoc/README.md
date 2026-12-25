@@ -416,6 +416,10 @@ with twice as many busy loops, and runs the target at nice 10: threads
 are preempted in probe runs and stubs, stops of the world wait for threads
 that get little CPU, and the agent can miss its lease.
 
+`-dup-frac` (0.2 by default) gives that fraction of each round's probes a
+twin at the same place. After each round the agent fails if one twin ran
+at least 50 times while the other, still enabled, never ran.
+
 What makes sure the chaos is about probes that run:
 - Each round picks 70% of its probes (`-hot-frac`) among those that fired in
   earlier rounds, and the rest at random. A run fails unless a quarter of
@@ -620,6 +624,20 @@ code cannot use floating point, which the dyninst program does not need
   trampolines are double-mapped memfd pages, so nothing is writable and
   executable at once. The trampolines' fallback, an RWX page, breaks under
   SELinux `execmem` denial; the runtime counts the pages that took it.
+- **Several probes at one place** share a site: the driver patches the
+  first probe's site once and chains the others to it through their slots'
+  `next` field, and the handler runs each probe of the chain in turn, each
+  on its own copy of the registers. The site stays patched while any probe
+  of the chain is enabled. A chain is followed only while each slot's
+  generation matches, so a slot that was reassigned ends it.
+- **Detach waits for runs in progress.** Each probe slot counts the
+  handler calls between their check of `enabled` and the end of the run
+  (`inflight`, sequentially consistent with the agent's clearing of
+  `enabled`). After it unpatches and disables its probes, the agent waits
+  for every count to reach zero (up to 5s, then it reports the probes it
+  gave up on) and drains the output ring once more, so no record of a
+  detached probe is left for the next session, which reuses its ids. An
+  attach that fails part-way does the same before it returns.
 - **Stubs are reused, trampoline pages are not freed.** Stubs share
   trampoline pages, 64-byte aligned. When a session detaches, the agent
   frees each site's stub (`DYNPOC_OP_FREE`), and a reset that restores every
@@ -1029,7 +1047,8 @@ half of what a uprobe costs on this machine.
   regions but are not used.
 - Patches whose ranges overlap (two lines whose sites are less than 5
   bytes apart with jmp regions) are rejected; the int3 fallback is not
-  tried for them.
+  tried for them. Probes at the same PC are not affected: they share one
+  site.
 - Toggling line probes under load (the phase-1 toggle test) was not run;
   each run patches and unpatches every site once, and `run-crash.sh`
   restores them through the lease.

@@ -99,17 +99,29 @@ static int clobber_regs;
 #endif
 
 // Returns the probe if it is enabled, counting the hit and choosing the test
-// injection for it.
-static struct dynpoc_probe *probe_hit(uint32_t id, uint32_t *inject) {
+// injection for it; the caller ends the run with probe_done. Sets *next to
+// the probe's next (see dynpoc_probe.next) if id is current, else to 0.
+static struct dynpoc_probe *probe_hit(uint32_t id, uint32_t *inject,
+                                      uint32_t *next) {
+  *next = 0;
   uint32_t slot = id & ((1u << DYNPOC_PROBE_ID_BITS) - 1);
   uint32_t gen = id >> DYNPOC_PROBE_ID_BITS;
   if (slot >= DYNPOC_MAX_PROBES || gen > DYNPOC_PROBE_GEN_MASK) {
     return NULL;
   }
   struct dynpoc_probe *p = &shm->probes[slot];
-  if (!__atomic_load_n(&p->enabled, __ATOMIC_ACQUIRE) ||
-      (__atomic_load_n(&p->gen, __ATOMIC_ACQUIRE) & DYNPOC_PROBE_GEN_MASK) !=
-          gen) {
+  // Sequentially consistent with the agent's clearing of enabled and its
+  // reads of inflight: either it sees this run, or the run sees the probe
+  // disabled.
+  __atomic_add_fetch(&p->inflight, 1, __ATOMIC_SEQ_CST);
+  int current =
+      (__atomic_load_n(&p->gen, __ATOMIC_ACQUIRE) & DYNPOC_PROBE_GEN_MASK) ==
+      gen;
+  if (current) {
+    *next = __atomic_load_n(&p->next, __ATOMIC_ACQUIRE);
+  }
+  if (!current || !__atomic_load_n(&p->enabled, __ATOMIC_SEQ_CST)) {
+    __atomic_sub_fetch(&p->inflight, 1, __ATOMIC_RELEASE);
     return NULL;
   }
   __atomic_fetch_add(&shm->stat_handler_calls, 1, __ATOMIC_RELAXED);
@@ -123,6 +135,10 @@ static struct dynpoc_probe *probe_hit(uint32_t id, uint32_t *inject) {
   (void)hit;
 #endif
   return p;
+}
+
+static void probe_done(struct dynpoc_probe *p) {
+  __atomic_sub_fetch(&p->inflight, 1, __ATOMIC_RELEASE);
 }
 
 #define DEFAULT_RUN_BUDGET_NS (20ull * 1000 * 1000)
@@ -177,6 +193,34 @@ static void dyninst_body(void *arg) {
   dn_run(d->p->cookie, d->in);
 }
 
+// Runs the probes of the site whose stub passed id, with the registers at
+// the site in regs (n words, the last the injection PC, which run_site
+// fills in). Each probe runs on a copy, in case a program writes to its
+// input. Returns whether a probe ran.
+static int run_site(uint32_t id, const uint64_t *regs, int n, uint32_t tid) {
+  int ran = 0;
+  for (int k = 0; k < DYNPOC_MAX_PROBES; k++) {
+    uint32_t inject, next;
+    struct dynpoc_probe *dp = probe_hit(id, &inject, &next);
+    if (dp) {
+      uint64_t in[33];
+      for (int i = 0; i < n - 1; i++) {
+        in[i] = regs[i];
+      }
+      in[n - 1] = dp->inject_pc;
+      struct dyninst_run d = {.p = dp, .in = in};
+      run_guarded(dp, tid, inject, dyninst_body, &d);
+      probe_done(dp);
+      ran = 1;
+    }
+    if (!next) {
+      break;
+    }
+    id = next - 1;
+  }
+  return ran;
+}
+
 #if defined(__x86_64__)
 // Layout of the frame that dynpoc_common_amd64 builds on the g0 stack.
 struct dynpoc_regs_amd64 {
@@ -191,19 +235,16 @@ struct dynpoc_regs_amd64 {
 
 HIDDEN void dynpoc_handler_amd64(struct dynpoc_regs_amd64 *r) {
   const uint64_t *frame = (const uint64_t *)r->gsp;
-  uint32_t inject;
-  struct dynpoc_probe *dp = probe_hit((uint32_t)frame[1], &inject);
-  if (!dp) {
-    return;
-  }
   // The stub's pushes sit below the SP at the probe's PC; r12 and r13 were
   // used as scratch after the stub saved them.
   uint64_t sp = r->gsp + 40;
-  uint64_t in[17] = {r->rax, r->rdx, r->rcx, r->rbx, r->rsi, r->rdi,
-                     r->rbp, sp, r->r8, r->r9, r->r10, r->r11, frame[3],
-                     frame[2], r->r14, r->r15, dp->inject_pc};
-  struct dyninst_run d = {.p = dp, .in = in};
-  run_guarded(dp, my_tid(r->r14), inject, dyninst_body, &d);
+  const uint64_t regs[17] = {r->rax, r->rdx, r->rcx, r->rbx, r->rsi,
+                             r->rdi, r->rbp, sp,     r->r8,  r->r9,
+                             r->r10, r->r11, frame[3], frame[2], r->r14,
+                             r->r15, 0};
+  if (!run_site((uint32_t)frame[1], regs, 17, my_tid(r->r14))) {
+    return;
+  }
   if (clobber_regs) {
     // Test mode: destroy the argument registers and the flags, so that
     // anything the trampoline fails to restore shows up as a wrong result
@@ -234,25 +275,21 @@ struct dynpoc_regs_arm64 {
 
 HIDDEN void dynpoc_handler_arm64(struct dynpoc_regs_arm64 *r) {
   const uint64_t *frame = (const uint64_t *)r->gsp;
-  uint32_t inject;
-  struct dynpoc_probe *dp = probe_hit((uint32_t)frame[4], &inject);
-  if (!dp) {
-    return;
-  }
   // The stub's 64 bytes sit below the SP at the probe's PC; x15, x16 and
   // x17 were used as scratch after the stub saved them.
   uint64_t sp = r->gsp + 64;
-  uint64_t in[33];
+  uint64_t regs[33];
   for (int i = 0; i < 31; i++) {
-    in[i] = r->x[i];
+    regs[i] = r->x[i];
   }
-  in[15] = frame[2];
-  in[16] = frame[0];
-  in[17] = frame[1];
-  in[31] = sp;
-  in[32] = dp->inject_pc;
-  struct dyninst_run d = {.p = dp, .in = in};
-  run_guarded(dp, my_tid(r->x[28]), inject, dyninst_body, &d);
+  regs[15] = frame[2];
+  regs[16] = frame[0];
+  regs[17] = frame[1];
+  regs[31] = sp;
+  regs[32] = 0;
+  if (!run_site((uint32_t)frame[4], regs, 33, my_tid(r->x[28]))) {
+    return;
+  }
   if (clobber_regs) {
     // Test mode: destroy the argument registers and the flags, so that
     // anything the trampoline fails to restore shows up as a wrong result

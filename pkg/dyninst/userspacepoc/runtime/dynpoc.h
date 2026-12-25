@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 #define DYNPOC_MAGIC 0x31434f504e5944ULL /* "DYNPOC1" little-endian. */
-#define DYNPOC_VERSION 19
+#define DYNPOC_VERSION 20
 
 #define DYNPOC_ARCH_AMD64 1
 #define DYNPOC_ARCH_ARM64 2
@@ -128,7 +128,16 @@ struct dynpoc_probe {
   // generation comes from the stub of an earlier probe, entered before its
   // site was restored: the handler skips it.
   uint32_t gen;
-  uint32_t pad_gen;
+  // Handler calls between their check of enabled and the end of their run
+  // (counted before the check): after it clears enabled, the agent waits
+  // for zero before it reads the output ring for the last time, so that no
+  // record of the probe is written after.
+  uint32_t inflight;
+  // Probes at the same place share the first one's site and stub, which
+  // runs each in turn: next is 1 + the id of the next probe of the site, 0
+  // for the last. It is followed only while gen still matches.
+  uint32_t next;
+  uint32_t pad_next;
 };
 
 // The fault-handling metadata of a probe slot the agent reassigned
