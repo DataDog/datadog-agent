@@ -161,6 +161,9 @@ func main() {
 		}
 		return v
 	}
+	// The address of testprog's flag that its chaos workers started, 0 if
+	// none.
+	var workersAddr uint64
 	// Lets the test runtime count the probe runs during a GC cycle.
 	if syms, err := t.Bin.File().Symbols(); err == nil {
 		for _, sym := range syms {
@@ -169,6 +172,9 @@ func main() {
 			}
 			if sym.Name == "main.hotRunsDone" {
 				hotRunsAddr = sym.Value + s.ExeBias
+			}
+			if sym.Name == "main.chaosWorkersStarted" {
+				workersAddr = sym.Value + s.ExeBias
 			}
 			if elf.ST_TYPE(sym.Info) == elf.STT_FUNC {
 				textSyms = append(textSyms, sym)
@@ -608,7 +614,21 @@ func main() {
 		}
 		fail("only %d of %d attached probes fired", hot.fired, hot.attached)
 	}
-	if float64(hot.fired) < *minFired*float64(hot.attached) {
+	// Probes on the code that only the workers run cannot fire before the
+	// workers start.
+	workersStarted := true
+	if workersAddr != 0 {
+		v, err := readWord(pid, workersAddr)
+		if err != nil {
+			log.Printf("reading main.chaosWorkersStarted: %v", err)
+		}
+		workersStarted = err != nil || v != 0
+	}
+	if !workersStarted {
+		fmt.Printf("the target never started its workers (it was still " +
+			"computing its reference results): the fraction of probes " +
+			"that fired is not checked\n")
+	} else if float64(hot.fired) < *minFired*float64(hot.attached) {
 		fail("only %d of %d attached probes fired", hot.fired, hot.attached)
 	}
 	// A record that does not decode is one that the sink took for another

@@ -270,6 +270,12 @@ func chaosGrow(depth int, c chaosCase, i int) string {
 // runChaos starts n workers on the chaos cases and the disturbance
 // goroutines, which run until stop is closed. Every result is checked; a
 // mismatch panics.
+// chaosWorkersStarted is 1 once runChaos has computed its reference results
+// and starts its workers. The chaos agent reads it from the target's memory:
+// a target starved of CPU can spend a whole run on the reference results,
+// running little of the code the probes are on.
+var chaosWorkersStarted atomic.Uint64
+
 func runChaos(n int, storm bool, stop <-chan struct{}, wg *sync.WaitGroup, total *atomic.Int64) {
 	// Let the chaos agent read /proc/<pid>/mem to compare the program text
 	// with the executable, under Yama's ptrace scope 1 (PR_SET_PTRACER,
@@ -286,6 +292,7 @@ func runChaos(n int, storm bool, stop <-chan struct{}, wg *sync.WaitGroup, total
 			golden[k][i] = c.run(i)
 		}
 	}
+	chaosWorkersStarted.Store(1)
 	stopped := func() bool {
 		select {
 		case <-stop:
