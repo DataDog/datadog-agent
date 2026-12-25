@@ -22,9 +22,9 @@ NATIVE = ../native
 # The library is built twice: libdynpoc.so, and libdynpoc-test.so with the
 # test hooks (-DDYNPOC_TEST: injected misbehavior, DYNPOC_NO_STW and
 # DYNPOC_CLOBBER), from objects under test/.
-LIB ?= libdynpoc.so
-O ?=
-DEFS ?=
+LIB = libdynpoc.so
+O =
+DEFS =
 OBJS = $(addprefix $(O),runtime.o sys.o tramp_amd64.o tramp_arm64.o prog.o \
 	native.o)
 
