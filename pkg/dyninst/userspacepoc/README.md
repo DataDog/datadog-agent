@@ -565,7 +565,9 @@ What makes sure the chaos is about probes that run:
 - Each round picks 70% of its probes (`-hot-frac`) among those that fired in
   earlier rounds, and the rest at random. A run fails unless a quarter of
   its attached probes fired (a tenth with `CONTEND=1`, `-min-fired`), and
-  prints how many did.
+  prints how many did. The probes of a round that starts before the target
+  starts its workers, while it computes its reference results one case at
+  a time, are not counted.
 - With `libdynpoc-test.so`, in 30% of the rounds (`-spin-frac`), one run
   in every 1 to 8 (picked per round) of each probe busy-waits for about
   100µs (`DYNPOC_INJECT_SPIN`), so that signals and stops land in the middle

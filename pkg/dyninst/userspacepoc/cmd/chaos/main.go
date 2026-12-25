@@ -168,6 +168,18 @@ func main() {
 	// The address of testprog's flag that its chaos workers started, 0 if
 	// none.
 	var workersAddr uint64
+	// Reports whether the target started its chaos workers; true for a
+	// target without the flag.
+	workersStarted := func() bool {
+		if workersAddr == 0 {
+			return true
+		}
+		v, err := readWord(pid, workersAddr)
+		if err != nil {
+			log.Printf("reading main.chaosWorkersStarted: %v", err)
+		}
+		return err != nil || v != 0
+	}
 	// Lets the test runtime count the probe runs during a GC cycle.
 	if syms, err := t.Bin.File().Symbols(); err == nil {
 		for _, sym := range syms {
@@ -210,7 +222,9 @@ func main() {
 		// takes: trimmed dropped probes to fit, tooMany skipped the round.
 		trimmed, tooMany int
 		// Sessions whose lease expired while the agent was stopped.
-		leaseLost                                   int
+		leaseLost int
+		// Rounds that started before the target's workers did.
+		early                                       int
 		events, decodeErrs, calls, returns, unwound int
 		orphans, evictions                          int
 		// largest is the size of the largest snapshot decoded, and
@@ -408,6 +422,10 @@ func main() {
 		k.DecodeUntil = time.Now().Add(3 * time.Second)
 		ses.OnDrop = k.HandleDrop
 		start := time.Now()
+		// Until the target starts its workers, it computes its reference
+		// results one case at a time, so a round runs the code of one case
+		// or two.
+		early := !workersStarted()
 		// The hotRun calls that ended while the probes were on: a toggle
 		// can keep them off for a few of the calls, which end in bunches.
 		var runsOn, cgoRunsOn, gcRunsOn uint64
@@ -532,7 +550,14 @@ func main() {
 				}
 				dumpThreads(pid)
 			}
-			hot.record(specs, ses, funcs, idle)
+			if early {
+				// Its silent probes are on code that may not have run at
+				// all; those that fired say which code runs.
+				st.early++
+				hot.learn(specs, ses, funcs)
+			} else {
+				hot.record(specs, ses, funcs, idle)
+			}
 			if sweep {
 				sweeps.record(ses, funcs, idle)
 			}
@@ -626,8 +651,9 @@ func main() {
 	for r, n := range reasons {
 		fmt.Printf("refused %d: %s\n", n, r)
 	}
-	fmt.Printf("probes that fired %d of %d attached; specs known to fire %d\n",
-		hot.fired, hot.attached, len(hot.list))
+	fmt.Printf("probes that fired %d of %d attached; specs known to fire %d; "+
+		"rounds before the target's workers started, not counted, %d\n",
+		hot.fired, hot.attached, len(hot.list), st.early)
 	if hotRunsAddr != 0 {
 		fmt.Printf("hot loops the target finished: %d\n", hotRuns())
 	}
@@ -657,15 +683,7 @@ func main() {
 	}
 	// Probes on the code that only the workers run cannot fire before the
 	// workers start.
-	workersStarted := true
-	if workersAddr != 0 {
-		v, err := readWord(pid, workersAddr)
-		if err != nil {
-			log.Printf("reading main.chaosWorkersStarted: %v", err)
-		}
-		workersStarted = err != nil || v != 0
-	}
-	if !workersStarted {
+	if !workersStarted() {
 		fmt.Printf("the target never started its workers (it was still " +
 			"computing its reference results): the fraction of probes " +
 			"that fired is not checked\n")
