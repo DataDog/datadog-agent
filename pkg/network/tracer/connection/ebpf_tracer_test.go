@@ -742,5 +742,25 @@ func TestDrainIterator(t *testing.T) {
 	require.NoError(t, drainIterator(r))
 	assert.Equal(t, 4, r.reads, "every EAGAIN is followed by another read")
 
+	// the sync iterator writes a byte per socket, so a read returns a full buffer until the walk ends
+	f := &fullReader{fulls: 3}
+	require.NoError(t, drainIterator(f))
+	assert.Equal(t, 4, f.reads, "every full read is followed by another read")
+	assert.GreaterOrEqual(t, f.size, 32<<10, "a read buffer smaller than the seq buffer makes reads resume more often")
+
 	require.ErrorIs(t, drainIterator(failingReader{}), unix.EIO)
+}
+
+// fullReader fills the buffer fulls times, then returns io.EOF
+type fullReader struct {
+	fulls, reads, size int
+}
+
+func (r *fullReader) Read(p []byte) (int, error) {
+	r.reads++
+	r.size = len(p)
+	if r.reads > r.fulls {
+		return 0, io.EOF
+	}
+	return len(p), nil
 }
