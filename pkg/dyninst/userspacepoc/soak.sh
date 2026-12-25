@@ -9,9 +9,10 @@
 # long rounds of unthrottled probes on them, for billions of probe runs
 # over a soak. The others are the toggle, fault and agent-crash suites.
 # KINDS overrides the mix, as a space-separated list of kinds to pick from;
-# "real" runs run-real.sh against etcd, which only KINDS selects. dir
-# (default /tmp/soak-<time>) gets summary.txt, with one line per run and
-# the probe programs it ran, and fail-<n>.log for each failure.
+# "real" runs run-real.sh against one of REAL_PROGS (default etcd), and only
+# KINDS selects it. dir (default /tmp/soak-<time>) gets summary.txt, with one
+# line per run and the probe programs it ran, and fail-<n>.log for each
+# failure.
 set -uo pipefail
 cd "$(dirname "$0")"
 hours=${1:?hours}
@@ -71,6 +72,8 @@ while [ "$(date +%s)" -lt $end ]; do
       ./run-chaos.sh "$secs")
     ;;
   real)
+    # shellcheck disable=SC2086
+    prog=$(pick ${REAL_PROGS:-etcd})
     storm=$(pick 0 1 1)
     stopcont=$(pick 0 0 1)
     stall=$(pick 0 0 1)
@@ -81,10 +84,10 @@ while [ "$(date +%s)" -lt $end ]; do
     flags+=" -max-round $(pick 800ms 3s 10s) -dup-frac $(pick 0.2 0.5)"
     flags+=" -sweep-frac $(pick 0 0 0.3)"
     godebug=$(pick "" "" asyncpreemptoff=1)
-    desc="real etcd storm=$storm stopcont=$stopcont stall=$stall crashes=$crashes lib=$lib $secs""s $flags ${godebug}"
+    desc="real $prog storm=$storm stopcont=$stopcont stall=$stall crashes=$crashes lib=$lib $secs""s $flags ${godebug}"
     cmd=(env GODEBUG=$godebug
       STORM=$storm STOPCONT=$stopcont STALL=$stall CRASHES=$crashes
-      LIB=$lib "CHAOS_FLAGS=$flags" ./run-real.sh etcd "$secs")
+      LIB=$lib "CHAOS_FLAGS=$flags" ./run-real.sh "$prog" "$secs")
     ;;
   toggle)
     desc="toggle 1ms tight"

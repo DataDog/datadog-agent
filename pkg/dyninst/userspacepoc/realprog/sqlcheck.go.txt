@@ -1,0 +1,89 @@
+// Copied by run-real.sh into a SQL server's source tree, as a main package
+// built with the server's module (which requires the MySQL driver). For each
+// round it writes rows whose values name the round and reads them back:
+//
+//	sqlcheck -dsn <dsn> -round <n>
+//
+// A request that keeps failing exits 2, a wrong value exits 1, with a line
+// that starts with CHECK FAILED.
+package main
+
+import (
+	"context"
+	"database/sql"
+	"flag"
+	"fmt"
+	"os"
+	"time"
+
+	_ "github.com/go-sql-driver/mysql"
+)
+
+func main() {
+	dsn := flag.String("dsn", "root@tcp(127.0.0.1:4000)/", "server")
+	round := flag.Int("round", 1, "round, named by the values")
+	rows := flag.Int("rows", 50, "rows to write and read")
+	flag.Parse()
+	db, err := sql.Open("mysql", *dsn)
+	if err != nil {
+		fail(2, "open: %v", err)
+	}
+	db.SetMaxOpenConns(1)
+	// try runs f up to 3 times: under the load and heavy probes, a request
+	// can take long.
+	try := func(what string, f func(ctx context.Context) error) {
+		var err error
+		for i := 0; i < 3; i++ {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			err = f(ctx)
+			cancel()
+			if err == nil {
+				return
+			}
+			fmt.Fprintf(os.Stderr, "%s failed (try %d): %v\n", what, i+1, err)
+		}
+		fail(2, "cannot %s: %v", what, err)
+	}
+	try("create", func(ctx context.Context) error {
+		if _, err := db.ExecContext(ctx, "CREATE DATABASE IF NOT EXISTS chk"); err != nil {
+			return err
+		}
+		_, err := db.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS chk.kv "+
+			"(k INT PRIMARY KEY, v VARCHAR(64) NOT NULL)")
+		return err
+	})
+	for i := 1; i <= *rows; i++ {
+		want := fmt.Sprintf("r%d-%d", *round, i)
+		try(fmt.Sprintf("put %d", i), func(ctx context.Context) error {
+			_, err := db.ExecContext(ctx,
+				"REPLACE INTO chk.kv (k, v) VALUES (?, ?)", i, want)
+			return err
+		})
+	}
+	for i := 1; i <= *rows; i++ {
+		want := fmt.Sprintf("r%d-%d", *round, i)
+		var got string
+		try(fmt.Sprintf("get %d", i), func(ctx context.Context) error {
+			return db.QueryRowContext(ctx,
+				"SELECT v FROM chk.kv WHERE k = ?", i).Scan(&got)
+		})
+		if got != want {
+			fail(1, "chk/%d is '%s', want '%s'", i, got, want)
+		}
+	}
+	// A range read too, which goes through other executors.
+	try("count", func(ctx context.Context) error {
+		var n int
+		err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM chk.kv WHERE v LIKE ?",
+			fmt.Sprintf("r%d-%%", *round)).Scan(&n)
+		if err == nil && n != *rows {
+			fail(1, "%d rows name round %d, want %d", n, *round, *rows)
+		}
+		return err
+	})
+}
+
+func fail(code int, format string, args ...any) {
+	fmt.Printf("CHECK FAILED: "+format+"\n", args...)
+	os.Exit(code)
+}

@@ -37,6 +37,13 @@ import (
 // ProbeDefs makes a log probe per spec: a function name for an entry
 // probe, or function@file:line for a line probe.
 func ProbeDefs(specs []string, rate float64) ([]ir.ProbeDefinition, error) {
+	return ProbeDefsDepth(specs, rate, -1 /* depth */)
+}
+
+// ProbeDefsDepth is ProbeDefs with the snapshots' maximum reference depth;
+// a negative depth leaves it unset, which follows pointers as far as the
+// event's size allows.
+func ProbeDefsDepth(specs []string, rate float64, depth int) ([]ir.ProbeDefinition, error) {
 	var defs []ir.ProbeDefinition
 	for i, spec := range specs {
 		where := map[string]any{"methodName": spec}
@@ -47,7 +54,7 @@ func ProbeDefs(specs []string, rate float64) ([]ir.ProbeDefinition, error) {
 			}
 			where = map[string]any{"methodName": fn, "sourceFile": file, "lines": []string{line}}
 		}
-		raw, err := json.Marshal(map[string]any{
+		def := map[string]any{
 			"id":              fmt.Sprintf("probe-%d", i),
 			"version":         1,
 			"type":            "LOG_PROBE",
@@ -56,7 +63,11 @@ func ProbeDefs(specs []string, rate float64) ([]ir.ProbeDefinition, error) {
 			"sampling":        map[string]any{"snapshotsPerSecond": rate},
 			"template":        "hit " + spec,
 			"segments":        []any{map[string]any{"str": "hit " + spec}},
-		})
+		}
+		if depth >= 0 {
+			def["capture"] = map[string]any{"maxReferenceDepth": depth}
+		}
+		raw, err := json.Marshal(def)
 		if err != nil {
 			return nil, err
 		}

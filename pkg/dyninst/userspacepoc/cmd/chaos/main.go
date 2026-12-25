@@ -68,6 +68,8 @@ func main() {
 		"prefixes to pick probes from; a prefix after a - excludes the "+
 		"functions it starts (say, of a test case the target does not run)")
 	rate := flag.Float64("rate", 200, "snapshots per second per probe")
+	refDepth := flag.Int("max-reference-depth", -1, "the snapshots' maximum "+
+		"reference depth (negative: unset, as far as an event's size allows)")
 	seed := flag.Int64("seed", 0, "random seed (0: from the clock)")
 	lease := flag.Duration("lease", 2*time.Second, "the runtime's lease")
 	spinFrac := flag.Float64("spin-frac", 0.3, "fraction of rounds whose "+
@@ -249,7 +251,7 @@ func main() {
 				specs = append(specs, sp)
 			}
 		}
-		defs, err := driver.ProbeDefs(specs, *rate)
+		defs, err := driver.ProbeDefsDepth(specs, *rate, *refDepth)
 		if err != nil {
 			fail("probe definitions: %v", err)
 		}

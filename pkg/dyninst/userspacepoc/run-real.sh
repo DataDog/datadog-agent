@@ -3,7 +3,7 @@
 #   ./run-real.sh <program> [agent seconds]
 # The program's source is fetched into $REAL_DIR (default ~/real), and
 # realprog/dynpoc_load.go.txt is added to its main package so that it starts
-# the runtime two seconds in, as the tracer would. Programs: etcd. While the
+# the runtime two seconds in, as the tracer would. Programs: etcd, tidb. While the
 # agent probes the program's packages, load generators run, the program's
 # CPU profiler and goroutine dumps run (SIGPROF, tracebacks through probed
 # frames), and a checker writes keys and reads them back. LIB is as in
@@ -31,6 +31,7 @@ inject() {
   sed "s#MODULE#$2#" realprog/dynpoc_load.go.txt >"$1/dynpoc_load.go"
 }
 
+aflags=()
 case $prog in
 etcd)
   src=$real/etcd
@@ -108,6 +109,64 @@ etcd)
     curl -sf -o /dev/null "http://$ep/debug/pprof/goroutine?debug=2" || true
   }
   ;;
+tidb)
+  # TiDB with its embedded store (unistore), under TPC-C from go-tpc.
+  src=$real/tidb
+  [ -d "$src" ] || git clone -q --depth 1 --branch "${TIDB_REF:-v8.5.1}" \
+    https://github.com/pingcap/tidb "$src"
+  inject "$src/cmd/tidb-server" github.com/pingcap/tidb/cmd/tidb-server
+  mkdir -p "$src/cmd/dynpoc-sqlcheck"
+  cp realprog/sqlcheck.go.txt "$src/cmd/dynpoc-sqlcheck/main.go"
+  (cd "$src" && go build -o "$poc/bin/tidb-server" ./cmd/tidb-server &&
+    go build -o "$poc/bin/sqlcheck" ./cmd/dynpoc-sqlcheck)
+  [ -x "$poc/bin/go-tpc" ] || GOBIN=$poc/bin go install \
+    github.com/pingcap/go-tpc/cmd/go-tpc@v1.0.10
+  # Snapshots three references deep, as the UI asks by default. Deeper,
+  # TiDB's pointer graphs make the decoder's output grow combinatorially: it
+  # encodes an object again on every path to it (see the README).
+  aflags=(-max-reference-depth 3)
+  t=github.com/pingcap/tidb/pkg
+  pkgs="$t/executor,$t/expression,$t/planner/core,$t/session,$t/server"
+  pkgs+=",$t/store/mockstore/unistore,$t/kv,$t/tablecodec,$t/util/codec"
+  pkgs+=",$t/util/chunk,$t/table/tables,$t/sessiontxn,$t/parser."
+  pkgs+=",github.com/pingcap/badger,github.com/tikv/client-go/v2/txnkv"
+  pkgs+=",github.com/tikv/client-go/v2/internal/unionstore"
+  tpc=(bin/go-tpc -H 127.0.0.1 -P 4000 -D tpcc)
+  start() {
+    data=$(mktemp -d)
+    exec bin/tidb-server -store unistore -path "$data" -host 127.0.0.1 \
+      -P 4000 -status 10080 -L error
+  }
+  # Before the agent: the TPC-C tables. load and final use them.
+  setup() {
+    local i
+    for i in $(seq 1 30); do
+      bin/sqlcheck -round 0 -rows 1 >/dev/null 2>&1 && break
+      sleep 1
+    done
+    "${tpc[@]}" tpcc prepare --warehouses 4 -T 8 >/dev/null
+  }
+  load() {
+    case $((RANDOM % 3)) in
+    0 | 1) "${tpc[@]}" tpcc run --warehouses 4 -T 16 --time 60s \
+      --ignore-error ;;
+    2) "${tpc[@]}" tpcc run --warehouses 4 -T 4 --time 30s --ignore-error \
+      --wait ;;
+    esac
+  }
+  check() {
+    bin/sqlcheck -round "$1"
+  }
+  # After the agent, with the load stopped: TPC-C's consistency conditions,
+  # which a wrong result in any of the transactions breaks.
+  final() {
+    "${tpc[@]}" tpcc check --warehouses 4 -T 4
+  }
+  profile() {
+    curl -sf -o /dev/null "http://127.0.0.1:10080/debug/pprof/profile?seconds=5" || true
+    curl -sf -o /dev/null "http://127.0.0.1:10080/debug/pprof/goroutine?debug=2" || true
+  }
+  ;;
 *)
   echo "unknown program $prog" >&2
   exit 2
@@ -139,6 +198,9 @@ cleanup() {
 }
 trap cleanup EXIT
 sleep 3
+if declare -F setup >/dev/null; then
+  setup
+fi
 for _ in 1 2; do
   (while :; do load >/dev/null 2>&1 || true; done) &
   bg+=($!)
@@ -165,7 +227,7 @@ fi
 set +e
 for i in $(seq 1 ${CRASHES:-0}); do
   ./bin/chaos -listen "$sock" -duration 10s -crash-max 3s -lease 300ms \
-    -pkgs "$pkgs" -seed $((RANDOM + 1)) ${CHAOS_FLAGS:-} 2>&1 |
+    -pkgs "$pkgs" -seed $((RANDOM + 1)) "${aflags[@]}" ${CHAOS_FLAGS:-} 2>&1 |
     grep -E "seed|crashing|FAIL"
   if ! kill -0 $ppid 2>/dev/null; then
     echo "FAIL: the program died after crashing agent $i"
@@ -178,7 +240,7 @@ stall=()
 # picks a few at random, and the rest among those that fired before
 # (-hot-frac), so a smaller fraction of them fires than in testprog.
 ./bin/chaos -listen "$sock" -duration ${asecs}s -pkgs "$pkgs" \
-  -rate 1000000000 -min-fired 0.05 "${stall[@]}" ${CHAOS_FLAGS:-} &
+  -rate 1000000000 -min-fired 0.05 "${stall[@]}" "${aflags[@]}" ${CHAOS_FLAGS:-} &
 apid=$!
 bg+=($!)
 if [ "${STALL:-0}" = 1 ]; then
@@ -198,6 +260,16 @@ kill -0 $ppid 2>/dev/null || alive=0
 kill $cpid 2>/dev/null
 wait $cpid
 cstatus=$?
+fstatus=0
+if [ $alive = 1 ] && declare -F final >/dev/null; then
+  kill -STOP "${bg[@]}" 2>/dev/null
+  for p in "${bg[@]}"; do
+    pkill -P "$p" 2>/dev/null
+  done
+  echo "--- final check"
+  final 2>&1 | awk '{ print } /FAIL|fail|incorrect|Error/ { bad = 1 } END { exit bad }'
+  fstatus=$?
+fi
 set -e
 echo "--- program (alive $alive)"
 # One process that reads all of its input: with pipefail, a head that exits
@@ -209,4 +281,5 @@ fatal=0
 grep -qE "^panic|fatal error|unexpected signal|SIGSEGV" "$out" && fatal=1
 rm -f "$out" "$chk"
 # The checker is killed on success (143) and exits 1 on a bad read.
-[ $astatus -eq 0 ] && [ $alive -eq 1 ] && [ $fatal -eq 0 ] && [ $cstatus -ne 1 ]
+[ $astatus -eq 0 ] && [ $alive -eq 1 ] && [ $fatal -eq 0 ] && [ $cstatus -ne 1 ] &&
+  [ $fstatus -eq 0 ]

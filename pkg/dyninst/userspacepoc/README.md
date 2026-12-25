@@ -112,7 +112,7 @@ runtime should become a plugin of `libdd_go_hook` or stay separate is open.
 | `cmd/weblog` | The system-tests Go weblog's debugger endpoints, with the tracer and `tracerprobes`. See [system-tests](#system-tests). |
 | `cmd/linestat` | Classifies the line starts of a Go binary by the patch a line probe would get there. See [Line probes](#line-probes). |
 | `run-chaos.sh`, `soak.sh`, `cmd/chaos` | The chaos test and the soak loop over it. See [The chaos test](#the-chaos-test). |
-| `run-real.sh`, `realprog/`, `cmd/sigstorm` | The chaos agent against a real program (etcd), and a signal flood for any process. |
+| `run-real.sh`, `realprog/`, `cmd/sigstorm` | The chaos agent against a real program (etcd, TiDB), and a signal flood for any process. |
 
 ## How a probe is installed
 
@@ -538,10 +538,10 @@ writes one line per run to `summary.txt`, with the target's program runs and
 the running total, and keeps the log of each failure.
 
 `run-real.sh <program> [agent secs]` runs the chaos agent against a real
-program instead: today `etcd` (v3.5.17). It clones and builds the program
-with a small file added to its main package (`realprog/dynpoc_load.go.txt`)
-that starts the runtime with `goload` two seconds into the run and offers
-it to the agent, as the tracer would. While the agent probes the server's
+program instead: `etcd` (v3.5.17) or `tidb` (v8.5.1). It clones and
+builds the program with a small file added to its main package
+(`realprog/dynpoc_load.go.txt`) that starts the runtime with `goload` two
+seconds into the run and offers it to the agent, as the tracer would. While the agent probes the server's
 packages (etcdserver, mvcc, raft, bbolt, wal, gRPC, HTTP/2, protobuf), the
 script runs two loops of etcd's own benchmark (puts, ranges, transactions,
 watches), a CPU profile and goroutine dumps through pprof, and a checker
@@ -554,6 +554,16 @@ request that fails (up to three tries of 20 s each) and fails the run only
 if none succeeds: with probes on bbolt's hot paths and the benchmark
 running, a request took longer than etcdctl's 5 s.
 
+TiDB runs on its embedded store (unistore), with the agent probing its
+executors, expression evaluation, planner, session and server code, the
+store, codecs and parser. The load is TPC-C from `go-tpc` (four warehouses,
+loaded before the agent starts), the checker writes and reads back rows in
+SQL (`realprog/sqlcheck.go.txt`, built with TiDB's module), and after the
+agent, with the load stopped, `go-tpc tpcc check` verifies TPC-C's
+consistency conditions, which a wrong result in any of the transactions
+breaks. CockroachDB is not among the programs: it builds only with Bazel,
+since its generated code is not in its repository.
+
 Probes on etcd showed what decoding costs for large values: the decoder
 (`pkg/dyninst/decode`, which the eBPF path uses too) renders an array held
 in a captured value element by element, with no cap on the count, so a
@@ -562,6 +572,20 @@ values. A chaos round that decoded 2,000 such snapshots ran for minutes,
 which looked like the agent hung. The chaos agent now stops decoding a
 round's events 3 s in, and only counts the rest. The decoder is left as
 it is here: capping arrays would change the snapshots of the product.
+
+Probes on TiDB found worse: the decoder encodes an object again on every
+path that reaches it, and stops only at cycles on the current path
+(`recordPointer`), not at the probe's reference depth. The capture follows
+pointers up to that depth from the roots, but the decoder follows any
+pointer whose target was captured, so in a graph whose objects point at one
+another, such as TiDB's plans and sessions, the output grows with the
+number of paths through the captured objects. With no depth set (the PoC's
+probes had none: `GetMaxReferenceDepth` is then unlimited), one TiDB
+snapshot made the chaos agent's decoder grow to 28 GB, and the kernel killed
+it. The eBPF path runs the same decoder on the same captures. The real-program
+runs on TiDB now ask for a depth of 3, as the UI does by default
+(`-max-reference-depth` of the chaos agent); a fix in the decoder (stop at the
+reference depth, or bound the output) is left for the product.
 
 ## Results
 
