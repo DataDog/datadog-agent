@@ -110,15 +110,19 @@ kill -CONT $tpid 2>/dev/null
 [ ${#spinners[@]} -gt 0 ] && kill "${spinners[@]}" 2>/dev/null
 touch "$done"
 # The target stops within a second of done appearing; one that is still up
-# after 60s hung: its threads' states and its goroutines go to the log.
-for _ in $(seq 1 600); do
+# after 60s hung: its threads' states and its goroutines go to the log. A
+# target starved by CONTEND can still be computing its reference results,
+# about 20,000 calls from C into Go, which took it up to a minute after
+# the contention ended: it gets 180s.
+hangsecs=$([ ${#spinners[@]} -gt 0 ] && echo 180 || echo 60)
+for _ in $(seq 1 $((hangsecs * 10))); do
   kill -0 $tpid 2>/dev/null || break
   sleep 0.1
 done
 hung=0
 if kill -0 $tpid 2>/dev/null; then
   hung=1
-  echo "TARGET HUNG: still running 60s after the agents finished"
+  echo "TARGET HUNG: still running ${hangsecs}s after the agents finished"
   for t in /proc/$tpid/task/*; do
     echo "  $(cut -d' ' -f1-3 $t/stat 2>/dev/null) wchan $(cat $t/wchan 2>/dev/null)" \
       "syscall $(cut -d' ' -f1 $t/syscall 2>/dev/null)"
