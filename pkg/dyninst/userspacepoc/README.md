@@ -1331,7 +1331,9 @@ decoded.
   until the agent starts a new lease or resets: a stuck agent that resumes
   could otherwise install probes that no lease would remove. Restoring a
   site stays allowed. The driver reports the refusal as
-  `driver.ErrLeaseLost`, and the session can then only be detached.
+  `driver.ErrLeaseLost`, and the session can then only be detached:
+  detaching skips the sites, which the runtime restored, and only disables
+  the probes and collects their records.
 
 ## Cost of a probe hit compared to eBPF
 

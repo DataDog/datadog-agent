@@ -926,20 +926,30 @@ func (ses *Session) Poll(max int, fn func([]byte)) (int, error) {
 
 // Detach unpatches every site, ends the lease and passes the records left
 // in the output ring to fn, and those of the drop notification ring to
-// OnDrop.
+// OnDrop. After an expired lease (ErrLeaseLost), the runtime has already
+// restored the sites and taken back the stubs: Detach only disables the
+// probes and collects their records.
 func (ses *Session) Detach(fn func([]byte)) error {
-	if err := ses.UnpatchDisabled(); err != nil {
-		return ses.leaseErr(err)
-	}
 	s := ses.C.S
 	all := make([]int, len(ses.sites))
 	for i := range all {
 		all[i] = i
 	}
-	if err := ses.unpatch(all); err != nil {
-		return ses.leaseErr(err)
+	err := ses.UnpatchDisabled()
+	if err == nil {
+		err = ses.unpatch(all)
 	}
-	ses.freeStubs()
+	if ses.LeaseLost() {
+		for i := range ses.sites {
+			atomic.StoreUint64(&s.Probes[i].Enabled, 0)
+			ses.unpatched[i], ses.live[i] = true, false
+			ses.sites[i].stub = 0
+		}
+	} else if err != nil {
+		return err
+	} else {
+		ses.freeStubs()
+	}
 	ses.stopLease()
 	ses.quiesce()
 	proto.PollRing(&s.OutRing, s.OutRingData[:], 1<<20, fn)
