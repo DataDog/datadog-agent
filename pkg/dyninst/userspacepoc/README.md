@@ -1410,7 +1410,18 @@ decoded.
   target's memory read-only while a run executes, on amd64 at least.
 - **Faults outside a run.** The trampolines, the register saving before
   the context switch, and the runtime's control thread are not guarded.
-  They are small and fixed, not per-probe code.
+  They are small and fixed, not per-probe code. The control thread reads
+  the target's memory with `process_vm_readv`, which cannot fault: a
+  guarded copy there faulted into a foreign SIGSEGV handler that had been
+  installed in front of the runtime's, and that handler crashed the
+  target. The control thread still inherits its creating thread's
+  thread-local pointer, which a foreign handler may read.
+- **Foreign fault handlers.** A guarded read in a run on an application
+  thread recovers only if the fault reaches the runtime's handler: a
+  handler that the target installs in front of it, and that does not pass
+  the fault on, takes it instead. The runtime puts its handler back in
+  front before it stops threads with a fault signal, but not before every
+  run.
 - **A lost lease costs the probes** but nothing else: the runtime cannot
   tell a dead agent from one that is stuck for longer than the period.
   Once a lease expired, the runtime refuses to install probes (`ESTALE`)
