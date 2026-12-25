@@ -8,6 +8,7 @@
 package connection
 
 import (
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -152,19 +153,39 @@ func (p *parityTracer) snapshot(t *testing.T, filter func(*network.ConnectionSta
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	conns := slices.DeleteFunc(slices.Clone(p.closed), func(c network.ConnectionStats) bool { return !filter(&c) })
-	return append(conns, buf.Connections()...)
-}
-
-// hasAll reports whether every expected connection side appears in conns
-func hasAll(conns []network.ConnectionStats, rec *workload.Recorder) bool {
-	oracle := rec.Oracle()
-	seen := 0
-	for i := range conns {
-		if _, ok := oracle(&conns[i]); ok {
-			seen++
+	// a connection that closed after GetConnections read it is in both lists: keep the closed one
+	closed := make(map[network.ConnectionTuple]struct{}, len(conns))
+	for _, c := range conns {
+		closed[c.ConnectionTuple] = struct{}{}
+	}
+	for _, c := range buf.Connections() {
+		if _, ok := closed[c.ConnectionTuple]; !ok {
+			conns = append(conns, c)
 		}
 	}
-	return seen >= len(rec.Expectations())
+	return conns
+}
+
+// hasAll reports whether every expected connection side appears in conns. It counts distinct sides, so that
+// a side reported twice (e.g. under two pids) doesn't stand in for one still missing.
+func hasAll(conns []network.ConnectionStats, rec *workload.Recorder) bool {
+	type side struct {
+		typ           network.ConnectionType
+		local, remote netip.AddrPort
+	}
+	want := make(map[side]struct{})
+	for _, e := range rec.Expectations() {
+		want[side{e.Type, e.Local, e.Remote}] = struct{}{}
+	}
+	seen := make(map[side]struct{})
+	for i := range conns {
+		c := &conns[i]
+		k := side{c.Type, netip.AddrPortFrom(c.Source.Addr.Unmap(), c.SPort), netip.AddrPortFrom(c.Dest.Addr.Unmap(), c.DPort)}
+		if _, ok := want[k]; ok {
+			seen[k] = struct{}{}
+		}
+	}
+	return len(seen) == len(want)
 }
 
 // runParity loads two tracers side by side, runs the same workload under both,
