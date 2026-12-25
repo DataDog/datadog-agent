@@ -6,12 +6,17 @@ Subject: [PATCH] link libm, libdl and librt only when needed
 -lm, -ldl and -lrt were passed unconditionally in default_link_flags, so
 every linked binary got DT_NEEDED entries for them, even when unused.
 Move them next to -lstdc++ in default_link_libs, under --as-needed.
+
+Search libc before librt: since glibc 2.17, libc also exports clock_gettime.
+Otherwise -lrt resolves that reference before the driver's implicit -lc,
+retaining an unnecessary librt dependency. Keep -lrt as a fallback for APIs
+that still require it on the supported glibc baseline.
 ---
  toolchain/cc_toolchain_config.bzl | 5 +----
  1 file changed, 1 insertion(+), 4 deletions(-)
 
 diff --git a/toolchain/cc_toolchain_config.bzl b/toolchain/cc_toolchain_config.bzl
-index c1cfe9e..3447a22 100644
+index c1cfe9e..3a8d46b 100644
 --- a/toolchain/cc_toolchain_config.bzl
 +++ b/toolchain/cc_toolchain_config.bzl
 @@ -123,9 +123,6 @@ def _impl(ctx):
@@ -29,7 +34,7 @@ index c1cfe9e..3447a22 100644
              flag_set(
                  actions = base_link_actions + lto_index_actions,
 -                flag_groups = [flag_group(flags = ["-Wl,--push-state,-as-needed", "-lstdc++", "-Wl,--pop-state"])],
-+                flag_groups = [flag_group(flags = ["-Wl,--push-state,-as-needed", "-lstdc++", "-lm", "-ldl", "-lrt", "-Wl,--pop-state"])],
++                flag_groups = [flag_group(flags = ["-Wl,--push-state,-as-needed", "-lstdc++", "-lm", "-ldl", "-lc", "-lrt", "-Wl,--pop-state"])],
              ),
          ],
      )
