@@ -499,9 +499,14 @@ code cannot use floating point, which the dyninst program does not need
   SELinux `execmem` denial; the runtime counts the pages that took it.
 - **Trampolines are never freed.** One page is leaked per probed site. The
   toggle test reuses the same page.
-- **Threads that do not acknowledge the stop** within 200ms make the round
-  retry; with `SIGURG` that requires a thread that blocks it, which Go never
-  does. It was never observed.
+- **Threads that do not acknowledge the stop.** A thread that has not
+  acknowledged within 1ms and blocks `SIGURG` (or is stopped) ends the round
+  at once, and the round is retried 1ms later; one that is runnable gets
+  100ms. Go blocks `SIGURG` only for moments: while one of its signal
+  handlers runs, and around thread creation and exit. The chaos test (see
+  [The stress target](#the-stress-target)) hit such a thread within seconds.
+  A thread that still cannot take the signal after 3s, such as one stopped
+  by a debugger, fails the patch with `EBUSY`.
 - **Unhandled thread states.**
   - vfork children (Go's `os/exec`) share the address space but are not in
     `/proc/self/task`. They run only `syscall` package code before `exec`.

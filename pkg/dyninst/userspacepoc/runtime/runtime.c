@@ -475,9 +475,12 @@ static int alloc_near(uint64_t target, uint64_t size, uint64_t *out) {
 //
 // A round patches only if every thread acknowledged it or is known to have
 // exited (tgkill failed with ESRCH, or its /proc entry is gone or a zombie):
-// any other doubt fails the round. A thread that cannot take the signal at
-// all (it blocks it, or it is stopped) fails the patch at once, rather than
-// stopping the other threads for an ack timeout on every retry.
+// any other doubt fails the round. A thread that cannot take the signal yet
+// (it blocks it, or it is stopped) ends the round as soon as it is seen, so
+// that the other threads are not held for the ack timeout, and the round is
+// retried: Go blocks SIGURG only for moments (while a signal handler runs,
+// and around thread creation and exit). One that stays that way until the
+// patch deadline fails the patch with -EBUSY.
 //
 // A thread keeps its slot across rounds, so that a handler that is late for
 // one round (it found its slot, then was descheduled past the round's
@@ -486,6 +489,9 @@ static int alloc_near(uint64_t target, uint64_t size, uint64_t *out) {
 
 #define STW_MAX_THREADS 4096
 #define STW_ACK_TIMEOUT_NS (100ull * 1000 * 1000)
+// How often a round checks whether a thread that has not acknowledged yet
+// can take the signal.
+#define STW_STATE_CHECK_NS (1000ull * 1000)
 // A patch gives up after this long, well before the agent's command
 // timeout (proto.Client.Do).
 #define STW_PATCH_DEADLINE_NS (3000ull * 1000 * 1000)
@@ -1044,13 +1050,17 @@ static enum task_state task_state(int tid) {
 }
 
 // Waits for every live slot to acknowledge gen. Returns 0, -ETIMEDOUT if a
-// live thread did not respond in time, or -EBUSY if one cannot respond.
+// live thread did not respond in time, or -EBUSY if one cannot respond now.
 static int stw_wait_acks(uint64_t gen) {
-  uint64_t deadline = now_ns() + STW_ACK_TIMEOUT_NS;
+  uint64_t now = now_ns();
+  uint64_t deadline = now + STW_ACK_TIMEOUT_NS;
+  uint64_t check = now + STW_STATE_CHECK_NS;
   for (uint32_t i = 0; i < stw_nslots; i++) {
     struct stw_slot *s = &stw_slots[i];
     while (!s->gone && __atomic_load_n(&s->acked, __ATOMIC_ACQUIRE) != gen) {
-      if (now_ns() > deadline) {
+      now = now_ns();
+      if (now > check || now > deadline) {
+        check = now + STW_STATE_CHECK_NS;
         switch (task_state(s->tid)) {
         case TASK_EXITED:
           s->gone = 1;
@@ -1060,7 +1070,10 @@ static int stw_wait_acks(uint64_t gen) {
           __atomic_fetch_add(&shm->stat_stw_busy, 1, __ATOMIC_RELAXED);
           return -EBUSY;
         case TASK_RUNNABLE:
-          return -ETIMEDOUT;
+          if (now > deadline) {
+            return -ETIMEDOUT;
+          }
+          break;
         }
       }
       dp_syscall(SYS_sched_yield, 0);
@@ -1222,6 +1235,7 @@ static int stw_patch(uint64_t addr, const uint8_t *data, uint32_t len,
     return write_text(addr, data, len);
   }
   uint64_t start = now_ns();
+  int last = -EAGAIN;
   for (int attempt = 0; attempt < 1000; attempt++) {
     int r = chain_install(&stw_chain);
     if (r) {
@@ -1302,16 +1316,19 @@ static int stw_patch(uint64_t addr, const uint8_t *data, uint32_t len,
     if (ok) {
       return wr;
     }
-    if (err && err != -ETIMEDOUT) {
+    if (err && err != -ETIMEDOUT && err != -EBUSY) {
       return err;
     }
+    last = err == -EBUSY ? -EBUSY : -EAGAIN;
     __atomic_fetch_add(&shm->stat_stw_retries, 1, __ATOMIC_RELAXED);
     if (now_ns() - start > STW_PATCH_DEADLINE_NS) {
       break;
     }
-    dp_sleep_ns(200 * 1000);
+    // A thread that blocks the signal is most likely in a signal handler:
+    // give it time to return.
+    dp_sleep_ns(err == -EBUSY ? 1000 * 1000 : 200 * 1000);
   }
-  return -EAGAIN;
+  return last;
 }
 
 // The runtime's record of the sites it patched. shm->sites is a copy for

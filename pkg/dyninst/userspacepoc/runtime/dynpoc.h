@@ -234,7 +234,7 @@ struct dynpoc_shm {
   uint64_t stat_copy_faults;          // Guarded reads of a bad address.
   uint64_t stat_trap_hits;            // int3 sites sent to their stubs.
   uint64_t stat_retry_stack;   // A saved PC inside the region on a stack.
-  uint64_t stat_stw_busy;      // A thread that cannot take the stop signal.
+  uint64_t stat_stw_busy; // Rounds a thread blocking the stop signal ended.
   uint64_t stat_text_torn;     // A failed write that could not be undone.
   uint64_t stat_text_stale;    // A patch whose expected bytes were not live.
   // Probe hits the trampoline skipped: no g or m, on the signal stack or
