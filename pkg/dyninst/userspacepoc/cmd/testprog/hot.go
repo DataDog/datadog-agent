@@ -173,7 +173,6 @@ var hotRunsDone atomic.Uint64
 // Every eighth input also runs a full GC, whose stop of the world meets the
 // probes' and the agent's.
 func hotRun(i int) string {
-	defer hotRunsDone.Add(1)
 	var acc uint64
 	var fsum float64
 	var slen int
@@ -194,5 +193,7 @@ func hotRun(i int) string {
 			acc += hotSpawn(x)
 		}
 	}
-	return fmt.Sprintf("%x %x %d", acc, math.Float64bits(fsum), slen)
+	r := fmt.Sprintf("%x %x %d", acc, math.Float64bits(fsum), slen)
+	hotRunsDone.Add(1)
+	return r
 }
