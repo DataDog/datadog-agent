@@ -574,8 +574,24 @@ code cannot use floating point, which the dyninst program does not need
   trampolines are double-mapped memfd pages, so nothing is writable and
   executable at once. The trampolines' fallback, an RWX page, breaks under
   SELinux `execmem` denial; the runtime counts the pages that took it.
-- **Trampolines are never freed.** One page is leaked per probed site. The
-  toggle test reuses the same page.
+- **Stubs are reused, trampoline pages are not freed.** Stubs share
+  trampoline pages, 64-byte aligned. When a session detaches, the agent
+  frees each site's stub (`DYNPOC_OP_FREE`), and a reset that restores every
+  site (one an agent sends, or a lease expiry) frees them all. The runtime
+  refuses to free a stub that a patched site still branches to, and refuses
+  to patch a site to a stub that is not handed out (say, one that a lease
+  expiry took back while a stalled agent kept patching). A freed stub is
+  quarantined: a thread can still be running it, or a probe handler it
+  called. Once 32 stubs are quarantined, or a page would have to be mapped,
+  the runtime stops every thread, and frees them if none is in a signal
+  handler, in the runtime's code or in a trampoline, and no signal frame on
+  a thread's stack saved a PC in a trampoline. It then clears the fault
+  handlers' entries that point into them and fills them with trapping
+  instructions. A reclaim that finds a thread in the way is retried for
+  200ms, then left for the next allocation. Limits: the pages themselves
+  stay mapped (at most 256), the runtime tracks at most 16384 stubs (one
+  beyond that is never freed), and an agent that dies leaves its stubs
+  quarantined until the next reset.
 - **Threads that do not acknowledge the stop.** A thread that has not
   acknowledged within 1ms and blocks `SIGURG` (or is stopped) ends the round
   at once, and the round is retried 1ms later; one that is runnable gets

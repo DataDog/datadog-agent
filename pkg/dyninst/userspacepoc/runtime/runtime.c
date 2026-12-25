@@ -370,7 +370,50 @@ static int map_tramp(uint64_t at, uint64_t size) {
   return 0;
 }
 
+// The stubs alloc_near handed out. A stub the agent frees (or every stub,
+// once a reset restored every site) is quarantined: a thread can still run
+// it, or a handler it called. tramp_reclaim frees the quarantined stubs once
+// a stop of every thread shows none can return to one.
+#define MAX_TRAMP_BLOCKS 16384
+enum { TB_USED = 1, TB_QUARANTINED, TB_FREE };
+static struct tblock {
+  uint64_t addr;
+  uint32_t size;
+  uint32_t state;
+} tblocks[MAX_TRAMP_BLOCKS];
+static uint32_t ntblocks, nquarantined;
+
+// Returns the block that contains [addr, addr + len), or NULL if none does
+// (the block table was full when it was handed out).
+static struct tblock *tblock_find(uint64_t addr, uint64_t len) {
+  for (uint32_t i = 0; i < ntblocks; i++) {
+    struct tblock *b = &tblocks[i];
+    if (addr >= b->addr && addr + len <= b->addr + b->size) {
+      return b;
+    }
+  }
+  return NULL;
+}
+
+// Reports whether [addr, addr + len) may be written or branched to: it is
+// trampoline memory that is handed out and not freed.
+static int tramp_usable(uint64_t addr, uint64_t len) {
+  struct tblock *b = tblock_find(addr, len);
+  if (b) {
+    return b->state == TB_USED;
+  }
+  for (int i = 0; i < ntramps; i++) {
+    if (addr >= tramps[i].rx && addr + len <= tramps[i].rx + tramps[i].used) {
+      return ntblocks == MAX_TRAMP_BLOCKS;
+    }
+  }
+  return 0;
+}
+
 static int write_tramp(uint64_t addr, const uint8_t *data, uint32_t len) {
+  if (!tramp_usable(addr, len)) {
+    return -EFAULT;
+  }
   for (int i = 0; i < ntramps; i++) {
     if (addr >= tramps[i].rx && addr + len <= tramps[i].rx + tramps[i].size) {
       memcpy((void *)(tramps[i].rw + (addr - tramps[i].rx)), data, len);
@@ -381,11 +424,48 @@ static int write_tramp(uint64_t addr, const uint8_t *data, uint32_t len) {
   return -EFAULT;
 }
 
+static int tramp_reclaim(void);
+static int alloc_fresh(uint64_t target, uint64_t want, uint64_t range,
+                       uint64_t *out);
+
+static int within_range(uint64_t a, uint64_t len, uint64_t target,
+                        uint64_t range) {
+  uint64_t lo = a < target ? a : target;
+  uint64_t hi = a + len > target ? a + len : target;
+  return hi - lo <= range;
+}
+
+// Hands out a freed block of at least want bytes within range of target.
+static int tblock_reuse(uint64_t target, uint64_t want, uint64_t range,
+                        uint64_t *out) {
+  for (uint32_t i = 0; i < ntblocks; i++) {
+    struct tblock *b = &tblocks[i];
+    if (b->state == TB_FREE && b->size >= want &&
+        within_range(b->addr, b->size, target, range)) {
+      b->state = TB_USED;
+      __atomic_fetch_add(&shm->stat_tramp_reused, 1, __ATOMIC_RELAXED);
+      *out = b->addr;
+      return 0;
+    }
+  }
+  return -ENOSPC;
+}
+
+static void tblock_add(uint64_t addr, uint64_t size) {
+  if (ntblocks < MAX_TRAMP_BLOCKS) {
+    tblocks[ntblocks++] = (struct tblock){addr, (uint32_t)size, TB_USED};
+  }
+}
+
+// Quarantined stubs from which a reclaim is worth a stop of every thread
+// before mapping more trampoline memory.
+#define RECLAIM_MIN 32
+
 // Returns trampoline space for size bytes within branch range of target.
-// Stubs are carved out of the trampoline pages one after another and never
-// reused, since a thread can still run an old probe's stub after its site
-// was restored; sharing pages makes that cost 64 bytes or so per stub
-// rather than a page.
+// Stubs are carved out of the trampoline pages one after another, sharing
+// pages, so that a stub costs 64 bytes or so rather than a page; freed
+// stubs are reused once tramp_reclaim shows that no thread can still be in
+// one.
 static int alloc_near(uint64_t target, uint64_t size, uint64_t *out) {
 #if defined(__x86_64__)
   const uint64_t range = (1ull << 31) - (16ull << 20);
@@ -396,15 +476,33 @@ static int alloc_near(uint64_t target, uint64_t size, uint64_t *out) {
     return -EINVAL;
   }
   uint64_t want = (size + 63) & ~63ull;
+  if (tblock_reuse(target, want, range, out) == 0) {
+    return 0;
+  }
+  if (nquarantined >= RECLAIM_MIN && tramp_reclaim() == 0 &&
+      tblock_reuse(target, want, range, out) == 0) {
+    return 0;
+  }
+  int r = alloc_fresh(target, want, range, out);
+  if (r == -ENOSPC && nquarantined > 0 && tramp_reclaim() == 0) {
+    r = tblock_reuse(target, want, range, out);
+  }
+  return r;
+}
+
+// Carves want bytes within range of target out of the trampoline pages,
+// mapping a page if none has room.
+static int alloc_fresh(uint64_t target, uint64_t want, uint64_t range,
+                       uint64_t *out) {
+  uint64_t size;
   for (int i = 0; i < ntramps; i++) {
     uint64_t a = tramps[i].rx + tramps[i].used;
     if (tramps[i].used + want > tramps[i].size) {
       continue;
     }
-    uint64_t lo = a < target ? a : target;
-    uint64_t hi = a + want > target ? a + want : target;
-    if (hi - lo <= range) {
+    if (within_range(a, want, target, range)) {
       tramps[i].used += want;
+      tblock_add(a, want);
       *out = a;
       return 0;
     }
@@ -457,6 +555,7 @@ static int alloc_near(uint64_t target, uint64_t size, uint64_t *out) {
   int r = map_tramp(best, size);
   if (r == 0) {
     tramps[ntramps - 1].used = want;
+    tblock_add(best, want);
     *out = best;
   }
   return r;
@@ -1374,6 +1473,139 @@ static int stw_patch(uint64_t addr, const uint8_t *data, uint32_t len,
   return stw_retry(patch_check, patch_act, &a, STW_PATCH_DEADLINE_NS);
 }
 
+// A thread that cannot return into a quarantined stub: it is not nested in
+// a signal handler, not in the runtime's code or a trampoline (a probe
+// handler returns into the stub that called it), and no signal frame above
+// its SP saved a PC in a trampoline.
+static int reclaim_check(const struct stw_slot *s, void *arg) {
+  (void)arg;
+  int ok = !s->nested && !in_runtime_code(s->pc);
+  for (int i = 0; ok && i < ntramps; i++) {
+    ok = !stw_saved_pc_inside(s->sp, tramps[i].rx - 1,
+                              tramps[i].rx + tramps[i].size);
+  }
+  if (!ok) {
+    __atomic_fetch_add(&shm->stat_reclaim_deferred, 1, __ATOMIC_RELAXED);
+  }
+  return ok;
+}
+
+static int in_block(uint64_t a, const struct tblock *b) {
+  return a >= b->addr && a < b->addr + b->size;
+}
+
+// Fills [addr, addr + len) of a trampoline page with trapping instructions,
+// so that a branch to a freed stub faults instead of running another
+// probe's code.
+static void tramp_fill_traps(uint64_t addr, uint64_t len) {
+  for (int i = 0; i < ntramps; i++) {
+    if (addr >= tramps[i].rx && addr + len <= tramps[i].rx + tramps[i].size) {
+      uint8_t *w = (uint8_t *)(tramps[i].rw + (addr - tramps[i].rx));
+#if defined(__x86_64__)
+      memset(w, 0xcc, len);
+#else
+      for (uint64_t o = 0; o + 4 <= len; o += 4) {
+        uint32_t brk = 0xd4200000; // brk #0
+        memcpy(w + o, &brk, 4);
+      }
+#endif
+      dp_clear_cache((void *)addr, (void *)(addr + len));
+      return;
+    }
+  }
+}
+
+// Frees the quarantined stubs, with every other thread stopped. The fault
+// handlers' entries that point into them go: the probes' and the retired
+// ones.
+static int reclaim_act(void *arg) {
+  (void)arg;
+  for (uint32_t i = 0; i < ntblocks; i++) {
+    struct tblock *b = &tblocks[i];
+    if (b->state != TB_QUARANTINED) {
+      continue;
+    }
+    for (int j = 0; j < DYNPOC_MAX_PROBES + DYNPOC_MAX_RETIRED; j++) {
+      uint64_t *reloc, *trap, stub;
+      if (j < DYNPOC_MAX_PROBES) {
+        struct dynpoc_probe *p = &shm->probes[j];
+        reloc = &p->reloc_pc;
+        trap = &p->trap_pc;
+        stub = p->trap_stub;
+      } else {
+        struct dynpoc_remap *m = &shm->retired[j - DYNPOC_MAX_PROBES];
+        reloc = &m->reloc_pc;
+        trap = &m->trap_pc;
+        stub = m->trap_stub;
+      }
+      if (in_block(__atomic_load_n(reloc, __ATOMIC_ACQUIRE), b)) {
+        __atomic_store_n(reloc, 0, __ATOMIC_RELEASE);
+      }
+      if (in_block(stub, b)) {
+        __atomic_store_n(trap, 0, __ATOMIC_RELEASE);
+      }
+    }
+    tramp_fill_traps(b->addr, b->size);
+    b->state = TB_FREE;
+    __atomic_fetch_add(&shm->stat_tramp_freed, 1, __ATOMIC_RELAXED);
+  }
+  nquarantined = 0;
+  return 0;
+}
+
+// How long tramp_reclaim keeps trying to find every thread outside the
+// trampolines.
+#define RECLAIM_DEADLINE_NS (200ull * 1000 * 1000)
+
+static int tramp_reclaim(void) {
+  if (nquarantined == 0) {
+    return 0;
+  }
+  if (stw_disabled) {
+    return -EAGAIN;
+  }
+  int r = stw_retry(reclaim_check, reclaim_act, NULL, RECLAIM_DEADLINE_NS);
+  if (r == 0) {
+    __atomic_fetch_add(&shm->stat_reclaims, 1, __ATOMIC_RELAXED);
+  }
+  return r;
+}
+
+// Returns the trampoline address that the patch bytes data, for addr,
+// branch to: the jmp's or B's target, or, for an int3, the stub the fault
+// handler sends its hits to (see fault_handler). Returns 0 if they do not
+// branch.
+static uint64_t patch_branch_target(uint64_t addr, const uint8_t *data,
+                                    uint32_t len) {
+#if defined(__x86_64__)
+  if (len >= 5 && data[0] == 0xe9) {
+    int32_t rel;
+    memcpy(&rel, data + 1, 4);
+    return addr + 5 + (uint64_t)(int64_t)rel;
+  }
+  if (len == 1 && data[0] == 0xcc) {
+    for (int i = 0; i < DYNPOC_MAX_PROBES; i++) {
+      struct dynpoc_probe *p = &shm->probes[i];
+      if (__atomic_load_n(&p->trap_pc, __ATOMIC_ACQUIRE) == addr) {
+        return p->trap_stub;
+      }
+    }
+    return 1; // No stub: not a trampoline address.
+  }
+#else
+  uint32_t w;
+  if (len == 4 && (memcpy(&w, data, 4), (w & 0xfc000000u) == 0x14000000u)) {
+    int64_t imm = (int64_t)((uint64_t)(w & 0x03ffffffu) << 38) >> 36;
+    return addr + (uint64_t)imm;
+  }
+#endif
+  return 0;
+}
+
+// DYNPOC_OP_FREE: quarantines the stub at addr, which alloc_near returned,
+// unless a patched site still branches to it.
+static int tramp_free(uint64_t addr);
+
 // The runtime's record of the sites it patched. shm->sites is a copy for
 // the agent to read: the agent can write the shared memory, so the
 // runtime never trusts it for what it restores.
@@ -1422,6 +1654,31 @@ static int in_program_text(uint64_t lo, uint64_t hi) {
 // so that the runtime can restore it without the agent. A patch that
 // writes a site's original bytes back makes it inactive. lo and hi bound
 // the region no thread may be inside while the bytes change.
+static int tramp_free(uint64_t addr) {
+  struct tblock *b = tblock_find(addr, 1);
+  if (!b || b->addr != addr || b->state != TB_USED) {
+    return -ENOENT;
+  }
+  int fr = fault_chains_installed();
+  if (fr) {
+    return fr;
+  }
+  for (uint32_t i = 0; i < nsites; i++) {
+    struct dynpoc_site *s = &sites[i];
+    uint8_t live[DYNPOC_SITE_MAX_LEN];
+    if (!s->active) {
+      continue;
+    }
+    if (dynpoc_copy_user(live, (const void *)s->addr, s->len) != 0 ||
+        in_block(patch_branch_target(s->addr, live, s->len), b)) {
+      return -EBUSY;
+    }
+  }
+  b->state = TB_QUARANTINED;
+  nquarantined++;
+  return 0;
+}
+
 static int patch_site(uint64_t addr, const uint8_t *data, uint32_t len,
                       uint64_t lo, uint64_t hi, const uint8_t *expect) {
   if (len == 0 || len > DYNPOC_SITE_MAX_LEN || lo > addr ||
@@ -1480,6 +1737,14 @@ static int patch_site(uint64_t addr, const uint8_t *data, uint32_t len,
     s->hi = hi;
     memcpy(s->orig, live, len);
   }
+  // A patch branches to a stub that is handed out: not one that a reset
+  // quarantined while an agent that missed its lease was still patching.
+  if (memcmp(data, s->orig, len) != 0) {
+    uint64_t t = patch_branch_target(addr, data, len);
+    if (t == 0 || !tramp_usable(t, 1)) {
+      return -ESTALE;
+    }
+  }
   int r = stw_patch(addr, data, len, lo, hi, expect);
   if (r) {
     return r;
@@ -1525,6 +1790,15 @@ static int reset_all(uint64_t *restored) {
   }
   reset_pending = err != 0;
   *restored = n;
+  if (!err) {
+    // No site branches to a stub any more.
+    for (uint32_t i = 0; i < ntblocks; i++) {
+      if (tblocks[i].state == TB_USED) {
+        tblocks[i].state = TB_QUARANTINED;
+        nquarantined++;
+      }
+    }
+  }
   return err;
 }
 
@@ -1653,6 +1927,8 @@ static int64_t do_cmd(struct dynpoc_cmd *c, uint64_t *result_addr) {
                         c->len - DYNPOC_DN_NAME_MAX);
   case DYNPOC_OP_RESET:
     return reset_all(result_addr);
+  case DYNPOC_OP_FREE:
+    return tramp_free(c->addr);
   default:
     return -ENOSYS;
   }

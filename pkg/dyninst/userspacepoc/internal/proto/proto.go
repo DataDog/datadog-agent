@@ -15,7 +15,7 @@ import (
 // Constants mirrored from dynpoc.h.
 const (
 	Magic     = 0x31434f504e5944
-	Version   = 15
+	Version   = 16
 	ArchAMD64 = 1
 	ArchARM64 = 2
 
@@ -43,6 +43,7 @@ const (
 	OpWrite     = 3
 	OpPatch     = 4
 	OpReset     = 8
+	OpFree      = 9
 
 	// PatchExpect is the OpPatch arg flag: data holds the expected live
 	// bytes after the new ones.
@@ -190,6 +191,10 @@ type Shm struct {
 	StatSkipNoG         uint64
 	StatSkipNotCurg     uint64
 	StatSkipG0Low       uint64
+	StatTrampFreed      uint64
+	StatTrampReused     uint64
+	StatReclaims        uint64
+	StatReclaimDeferred uint64
 
 	FaultLimit  uint64
 	RunBudgetNs uint64

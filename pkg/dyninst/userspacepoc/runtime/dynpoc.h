@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 #define DYNPOC_MAGIC 0x31434f504e5944ULL /* "DYNPOC1" little-endian. */
-#define DYNPOC_VERSION 15
+#define DYNPOC_VERSION 16
 
 #define DYNPOC_ARCH_AMD64 1
 #define DYNPOC_ARCH_ARM64 2
@@ -67,6 +67,9 @@ enum dynpoc_op {
   // that died, and the runtime does the same when the agent's lease
   // expires.
   DYNPOC_OP_RESET = 8,
+  // Frees the stub at cmd.addr, which DYNPOC_OP_ALLOC_NEAR returned, once
+  // no thread can still run it; fails if a patched site branches to it.
+  DYNPOC_OP_FREE = 9,
 };
 
 // What a probe run does on purpose, every test_every-th hit, to test fault
@@ -242,6 +245,10 @@ struct dynpoc_shm {
   uint64_t stat_skip_no_g;
   uint64_t stat_skip_not_curg;
   uint64_t stat_skip_g0_low;
+  uint64_t stat_tramp_freed;      // Stubs freed for reuse.
+  uint64_t stat_tramp_reused;     // Stubs handed out again.
+  uint64_t stat_reclaims;         // Stops that freed quarantined stubs.
+  uint64_t stat_reclaim_deferred; // Threads that could still run a stub.
 
   // Fault isolation settings, written by the agent. fault_limit: aborted
   // runs after which a probe is disabled (0 means 1). run_budget_ns: the

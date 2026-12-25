@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/dyninst/compiler"
@@ -271,6 +272,8 @@ type site struct {
 	patch []byte
 	// entry is set for the site of an entry event.
 	entry bool
+	// stub is the address of the site's stub in trampoline memory.
+	stub uint64
 }
 
 // Session is a set of probes installed through the runtime.
@@ -378,6 +381,11 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (_ *Session, retErr err
 			retErr = fmt.Errorf("%w; restoring the patched sites: %v", retErr, err)
 			return
 		}
+		for i := range ses.sites {
+			// A site that was never patched still has its original bytes.
+			ses.unpatched[i] = true
+		}
+		ses.freeStubs()
 		ses.stopLease()
 	}()
 	s.FaultLimit = opts.FaultLimit
@@ -521,7 +529,7 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (_ *Session, retErr err
 			atomic.StoreUint64(&pr.TrapPC, p.Site)
 		}
 		pr.Enabled = 1
-		ses.sites = append(ses.sites, site{p, patch, cp.atPCs[ap.PC] == ""})
+		ses.sites = append(ses.sites, site{p, patch, cp.atPCs[ap.PC] == "", tramp})
 		ses.unpatched = append(ses.unpatched, false)
 	}
 	// Entry sites go last: a call whose entry fires before its return sites
@@ -626,6 +634,23 @@ func (ses *Session) unpatch(idx []int) error {
 	return nil
 }
 
+// freeStubs gives the stubs of the unpatched sites back to the runtime,
+// which reuses them once no thread can still be in one. A stub the runtime
+// does not free (say, one that a reset after a missed lease already took
+// back) is only lost space.
+func (ses *Session) freeStubs() {
+	for i, st := range ses.sites {
+		if !ses.unpatched[i] || st.stub == 0 {
+			continue
+		}
+		if _, err := ses.C.Do(proto.OpFree, st.stub, 0, 0, 0, nil); err != nil &&
+			!errors.Is(err, syscall.ENOENT) {
+			log.Printf("freeing the stub at %#x: %v", st.stub, err)
+		}
+		ses.sites[i].stub = 0
+	}
+}
+
 // resetProbe prepares the slot pr for a new probe and returns the slot's
 // new generation. The slot's fault-handling metadata moves to the runtime's
 // ring of retired entries first: a thread can still be in the previous
@@ -680,6 +705,7 @@ func (ses *Session) Detach(fn func([]byte)) error {
 	if err := ses.unpatch(all); err != nil {
 		return err
 	}
+	ses.freeStubs()
 	ses.stopLease()
 	time.Sleep(50 * time.Millisecond)
 	proto.PollRing(&s.OutRing, s.OutRingData[:], 1<<20, fn)
@@ -687,6 +713,16 @@ func (ses *Session) Detach(fn func([]byte)) error {
 		proto.PollRing(&s.DropRing, s.DropRingData[:], 1<<20, ses.OnDrop)
 	}
 	return nil
+}
+
+// SiteHits returns the address of each site of the session and the hits of
+// its probe.
+func (ses *Session) SiteHits() (pcs, hits []uint64) {
+	for i, st := range ses.sites {
+		pcs = append(pcs, st.p.Site)
+		hits = append(hits, atomic.LoadUint64(&ses.C.S.Probes[i].Hits))
+	}
+	return pcs, hits
 }
 
 // Stats are the runtime's counters for a session's probes.
