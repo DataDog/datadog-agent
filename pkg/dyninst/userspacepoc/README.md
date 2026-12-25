@@ -936,11 +936,18 @@ thread that blocks every signal never takes the stop request.
     a Go preemption request that the kernel merged with ours would be lost,
     and with it every later one to that M, because Go sends the next only
     once its handler has seen the last (`m.signalPending`).
+  - In 60 runs each of that configuration with a 2ms `STW`, the runtime
+    without this change hung twice on its own `SIGURG`, and with it never.
   - What is left is the Go bug: any other signal that reaches such a thread
-    can trigger it, including `SIGURG` sent from outside the process (the
-    target's `-storm`, `kill -URG`), with or without the runtime. A plain
-    cgo program, with no runtime loaded, hangs the same way when gdb
-    delivers a `SIGURG` in the window while the extra-M list is empty.
+    can trigger it, with or without the runtime, and with async preemption
+    on too. The chaos test still hangs this way, rarely, on the signals of
+    the target's `-storm`: a `SIGURG` it sends to every thread (with async
+    preemption off), and a `SIGUSR1` it sends to the process, which the
+    kernel can give to such a thread (with async preemption on and off).
+    So can a `SIGURG` of the runtime's watchdog that arrives after the run
+    it was meant to stop has ended. A plain cgo program, with no runtime
+    loaded, hangs the same way when gdb delivers a `SIGURG` in the window
+    while the extra-M list is empty.
 - **A stop of the world can miss a goroutine that enters a system call**
   ([golang/go#81759](https://github.com/golang/go/issues/81759), a Go 1.26
   regression fixed for Go 1.28). Since Go 1.26 a P in a system call stays
