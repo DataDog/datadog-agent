@@ -20,7 +20,7 @@ make -s -C runtime
 mkdir -p bin
 cgo=0
 [ "${LOAD:-go}" = cgo ] && cgo=1
-CGO_ENABLED=$cgo go build -tags tracer -o bin/testprog-tracer ./cmd/testprog
+CGO_ENABLED=$cgo go build -tags tracer -ldflags=-checklinkname=0 -o bin/testprog-tracer ./cmd/testprog
 go build -tags bpf,test -o bin/fakeagent ./cmd/fakeagent
 port=${PORT:-18126}
 snaps=$(mktemp)

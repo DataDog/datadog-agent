@@ -13,7 +13,7 @@ mkdir -p bin
 # tracer would.
 cgo=0
 [ "${LOAD:-go}" = cgo ] && cgo=1
-CGO_ENABLED=$cgo go build -o bin/testprog ./cmd/testprog
+CGO_ENABLED=$cgo go build -ldflags=-checklinkname=0 -o bin/testprog ./cmd/testprog
 # NO_BUILD_DNAGENT=1 uses an existing bin/dnagent (for example one
 # cross-compiled elsewhere: it needs the whole agent module).
 if [ -z "${NO_BUILD_DNAGENT:-}" ]; then

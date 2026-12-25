@@ -11,7 +11,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 make -s -C runtime
 mkdir -p bin
-CGO_ENABLED=0 go build -o bin/testprog ./cmd/testprog
+CGO_ENABLED=0 go build -ldflags=-checklinkname=0 -o bin/testprog ./cmd/testprog
 if [ -z "${NO_BUILD_DNAGENT:-}" ]; then
   go build -tags bpf -o bin/dnagent ./cmd/dnagent
 fi
