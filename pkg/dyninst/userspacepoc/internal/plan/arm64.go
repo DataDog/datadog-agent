@@ -18,7 +18,8 @@ import (
 // the probe, with the registers and stack as they are at inject, and then
 // branches to inject; when inject is the site, it runs the probe first and
 // the displaced instruction after it, as a line probe's stub does. The
-// copied instructions must not be PC-relative or branches.
+// instructions copied before inject must not be PC-relative or branches;
+// the one displaced after the probe may be (see emulateARM64).
 func ARM64(addr uint64, code []byte, inject uint64) (*Plan, error) {
 	if len(code) < 16 {
 		return nil, errors.New("function too short")
@@ -57,7 +58,7 @@ func ARM64(addr uint64, code []byte, inject uint64) (*Plan, error) {
 	var pre []displaced
 	for pc := site; pc < inject; pc += 4 {
 		insn := code[pc-addr : pc-addr+4]
-		if err := relocatableARM64(insn); err != nil {
+		if err := relocatableARM64(insn, false); err != nil {
 			return nil, fmt.Errorf("instruction at %#x, before the injection "+
 				"pc: %w", pc, err)
 		}
@@ -69,7 +70,7 @@ func ARM64(addr uint64, code []byte, inject uint64) (*Plan, error) {
 		pre = append(pre, displaced{pc: pc, code: insn})
 	}
 	if len(pre) == 0 {
-		if err := relocatableARM64(code[4*si : 4*si+4]); err != nil {
+		if err := relocatableARM64(code[4*si:4*si+4], true); err != nil {
 			return nil, fmt.Errorf("instruction after B.LS: %w", err)
 		}
 	}
@@ -86,17 +87,18 @@ func ARM64(addr uint64, code []byte, inject uint64) (*Plan, error) {
 // ARM64At plans a probe at pc, an instruction boundary inside the function
 // at addr, for line probes. The probe runs before the instruction at pc,
 // with the registers and stack as they are there, so nothing about the
-// prologue matters. The instruction at pc moves into the stub and must not
-// be PC-relative or a branch. It may be a load or store that faults (Go's
-// nil checks are loads that fault): the runtime then reports the fault at
-// pc (see DisplacedARM64).
+// prologue matters. The instruction at pc moves into the stub, which
+// emulates it if it is a PC-relative branch, call or address computation
+// (see emulateARM64). It may be a load or store that faults (Go's nil
+// checks are loads that fault): the runtime then reports the fault at pc
+// (see DisplacedARM64).
 func ARM64At(addr uint64, code []byte, pc uint64) (*Plan, error) {
 	off := pc - addr
 	if pc < addr || off%4 != 0 || off+4 > uint64(len(code)) {
 		return nil, fmt.Errorf("%#x is not an instruction of the function at %#x", pc, addr)
 	}
 	insn := code[off : off+4]
-	if err := relocatableARM64(insn); err != nil {
+	if err := relocatableARM64(insn, true); err != nil {
 		return nil, fmt.Errorf("instruction at %#x: %w", pc, err)
 	}
 	if inExclusiveARM64(code, off) {
@@ -140,12 +142,17 @@ func inExclusiveARM64(code []byte, off uint64) bool {
 	return false
 }
 
-// relocatableARM64 reports whether the instruction can run unchanged at
-// another address.
-func relocatableARM64(insn []byte) error {
+// relocatableARM64 reports whether the instruction can run in a stub: as
+// it is, or, with emulate, also emulated (see emulateARM64).
+func relocatableARM64(insn []byte, emulate bool) error {
 	in, err := arm64asm.Decode(insn)
 	if err != nil {
 		return err
+	}
+	if emulate {
+		if k, _ := emulatedARM64(binary.LittleEndian.Uint32(insn)); k != emuNone {
+			return nil
+		}
 	}
 	for _, a := range in.Args {
 		if _, ok := a.(arm64asm.PCRel); ok {
@@ -177,6 +184,121 @@ func relocatableARM64(insn []byte) error {
 	// RET and BR jump to a register, wherever they run.
 	return nil
 }
+
+// The PC-relative instructions a stub emulates after the probe, instead of
+// running a copy.
+const (
+	emuNone = iota
+	emuB    // B: a branch from the stub.
+	emuBL   // BL: x30 set to the site + 4, then a branch from the stub.
+	emuBLR  // BLR xn (n != 30): x30 set to the site + 4, then BR xn.
+	emuCond // B.cond, CBZ, CBNZ, TBZ, TBNZ: retargeted to a branch pair.
+	emuAddr // ADR, ADRP: the address loaded from a literal.
+)
+
+// emulatedARM64 classifies insn: the kind of emulation it gets and, for
+// branches and address computations, its signed offset field decoded (in
+// bytes; for ADRP, in pages of 4KB).
+func emulatedARM64(insn uint32) (int, int64) {
+	sext := func(v uint32, bits uint) int64 {
+		return int64(int32(v<<(32-bits)) >> (32 - bits))
+	}
+	switch {
+	case insn&0xfc000000 == 0x14000000:
+		return emuB, 4 * sext(insn&0x3ffffff, 26)
+	case insn&0xfc000000 == 0x94000000:
+		return emuBL, 4 * sext(insn&0x3ffffff, 26)
+	case insn&0xfffffc1f == 0xd63f0000 && (insn>>5)&31 != 30:
+		return emuBLR, 0
+	case insn&0xff000010 == 0x54000000, insn&0x7e000000 == 0x34000000:
+		// B.cond, CBZ, CBNZ: imm19 at bits 23:5.
+		return emuCond, 4 * sext((insn>>5)&0x7ffff, 19)
+	case insn&0x7e000000 == 0x36000000:
+		// TBZ, TBNZ: imm14 at bits 18:5.
+		return emuCond, 4 * sext((insn>>5)&0x3fff, 14)
+	case insn&0x1f000000 == 0x10000000:
+		// ADR (bit 31 clear), ADRP (set): immhi at 23:5, immlo at 30:29.
+		return emuAddr, sext((insn>>5)&0x7ffff<<2|(insn>>29)&3, 21)
+	}
+	return emuNone, 0
+}
+
+// retargetARM64 returns the conditional branch insn with its target at
+// words (4-byte units) after it.
+func retargetARM64(insn uint32, words uint32) uint32 {
+	if insn&0x7e000000 == 0x36000000 {
+		return insn&^(0x3fff<<5) | (words&0x3fff)<<5
+	}
+	return insn&^(0x7ffff<<5) | (words&0x7ffff)<<5
+}
+
+// emulateARM64 returns the stub words that stand for insn, displaced from
+// pc, at index at of a stub at tramp (at most stubTailARM64 of them), ending
+// in a branch back to pc + 4 or to insn's target, and the 8-byte literals
+// they load, from index lit on. The emulations leave the registers and
+// memory as insn would, and keep return addresses in the function:
+//   - B: B target.
+//   - BL: LDR x30, =pc+4; B target, or, out of the stub's B range, LDR x16,
+//     =target; BR x16 (x16 is free at a call: Go never allocates it, and
+//     the linker's veneers clobber it). The callee returns to pc + 4,
+//     where the Go runtime unwinds as if the call had run in place.
+//   - BLR xn: LDR x30, =pc+4; BR xn.
+//   - B.cond, CBZ, CBNZ, TBZ, TBNZ: the same test, branching 8 bytes ahead;
+//     B pc+4; B target.
+//   - ADR, ADRP xd: LDR xd, =address; B pc+4.
+//
+// Any other instruction is copied, followed by B pc+4.
+func emulateARM64(insn uint32, pc, tramp uint64, at, lit int) (
+	words []uint32, lits []uint64, err error) {
+	kind, off := emulatedARM64(insn)
+	addr := func() uint64 { return tramp + 4*uint64(at+len(words)) }
+	ldr := func(rt uint32, v uint64) {
+		idx := lit + 2*len(lits)
+		words = append(words, 0x58000000|uint32(idx-(at+len(words)))<<5|rt)
+		lits = append(lits, v)
+	}
+	b := func(to uint64) {
+		w, e := branch26(addr(), to)
+		if e != nil && err == nil {
+			err = e
+		}
+		words = append(words, w)
+	}
+	target := pc + uint64(off)
+	switch kind {
+	case emuB:
+		b(target)
+	case emuBL:
+		ldr(30, pc+4)
+		if _, e := branch26(addr(), target); e == nil {
+			b(target)
+		} else {
+			ldr(16, target)
+			words = append(words, 0xd61f0000|16<<5) // br x16
+		}
+	case emuBLR:
+		ldr(30, pc+4)
+		words = append(words, 0xd61f0000|insn&(31<<5)) // br xn
+	case emuCond:
+		words = append(words, retargetARM64(insn, 2))
+		b(pc + 4)
+		b(target)
+	case emuAddr:
+		v := target
+		if insn&0x80000000 != 0 {
+			v = pc&^0xfff + uint64(off)<<12
+		}
+		ldr(insn&31, v)
+		b(pc + 4)
+	default:
+		words = append(words, insn)
+		b(pc + 4)
+	}
+	return words, lits, err
+}
+
+// stubTailARM64 is the most words emulateARM64 returns.
+const stubTailARM64 = 4
 
 // stubDisplacedARM64 is the index of the displaced instruction in a stub
 // without a prefix.
@@ -235,32 +357,44 @@ func (p *Plan) StubARM64(tramp, common uint64, probeID uint32) ([]byte, error) {
 		ldr(x15, 16),                 // ldr x15, [sp, #16]
 		0x91000000|64<<10|sp<<5|sp,   // add sp, sp, #64
 	)
-	back := p.inject
+	// The tail: with a prefix, a branch back to inject; without, the
+	// displaced instruction (at stubDisplacedARM64) or its emulation, which
+	// branches back itself. The literals follow, 8-byte aligned: common's,
+	// then the emulation's.
+	at := len(words)
+	lit := at + stubTailARM64
+	if lit%2 != 0 {
+		lit++
+	}
+	lits := []uint64{common}
 	if len(p.pre) == 0 {
-		// The displaced instruction, at stubDisplacedARM64.
-		words = append(words, p.insn)
-		back = p.Site + 4
+		tw, el, err := emulateARM64(p.insn, p.Site, tramp, at, lit+2)
+		if err != nil {
+			return nil, err
+		}
+		words = append(words, tw...)
+		lits = append(lits, el...)
+	} else {
+		b, err := branch26(tramp+uint64(at)*4, p.inject)
+		if err != nil {
+			return nil, err
+		}
+		words = append(words, b)
 	}
-	backIdx := len(words)
-	words = append(words, 0) // b back (fixed below)
-	if len(words)%2 != 0 {
-		words = append(words, 0xd503201f) // nop (aligns the literal)
+	for len(words) < lit {
+		words = append(words, 0xd503201f) // nop (aligns the literals)
 	}
-	lit := len(words)
 	resume := base + 8
 	adrOff := uint32((resume - (base + 4)) * 4)
 	words[base+4] = 0x10000000 | (adrOff&3)<<29 | (adrOff>>2)<<5 | x17
 	words[base+6] = 0x58000000 | uint32(lit-(base+6))<<5 | x16
-	b, err := branch26(tramp+uint64(backIdx)*4, back)
-	if err != nil {
-		return nil, err
-	}
-	words[backIdx] = b
 	var out []byte
 	for _, w := range words {
 		out = binary.LittleEndian.AppendUint32(out, w)
 	}
-	out = binary.LittleEndian.AppendUint64(out, common)
+	for _, l := range lits {
+		out = binary.LittleEndian.AppendUint64(out, l)
+	}
 	return out, nil
 }
 

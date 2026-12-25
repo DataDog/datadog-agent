@@ -75,7 +75,7 @@ Where else they differ:
 | Loaded by | `LD_PRELOAD`, or the SSI injector's plugin (`DD_INJECT_PLUGINS=go`). A static binary needs a launcher that switches it to cgo mode, on x86-64 only. | The tracer, with the pure-Go loader (`goload`); cgo and static builds, on both architectures |
 | When it patches | Once, at startup: in its constructors, or at the first `pthread_create` where constructors do not run (musl), while Go has one thread | Any time, into live code, as probes arrive, under its own stop-the-world (see [How a probe is installed](#how-a-probe-is-installed)) |
 | Probe kinds | Function entry, after the stack check, so that a restart through `morestack` does not run it twice. A span ends at an entry hook on the function called next (`finishRequest`); exit trampolines, which replaced return addresses, were dropped. | Entry, line and return probes (returns patch the start of each epilogue; panics are seen through `runtime.recovery`) |
-| Instructions displaced | PC-relative branches and loads relocated, on both architectures | amd64 adjusts RIP-relative operands and emulates calls; other branches, and on arm64 any PC-relative instruction or branch, make the site refused |
+| Instructions displaced | PC-relative branches and loads relocated, on both architectures | amd64 adjusts RIP-relative operands and emulates calls, other branches make the site refused; arm64 emulates `B`, `BL`, `BLR`, conditional branches, `ADR` and `ADRP` at a line, and refuses literal loads, and any PC-relative instruction between an entry site and its injection PC |
 | Writing code | `mprotect` of text to RWX around the write; trampolines on RWX pages | Writes through `/proc/self/mem`; trampolines on double-mapped memfd pages, so no page is ever writable and executable |
 | Struct offsets | From Go's type metadata in the binary (Go 1.20 to 1.28), so it needs no DWARF | From DWARF |
 | What runs in the hook | Handwritten C handlers, one per integration, which read Go memory with plain `memcpy` | dyninst's event program, compiled natively, so captures match eBPF's |
@@ -817,15 +817,27 @@ itself (`plan.ARM64At`). Its stub runs the probe first and the displaced
 instruction after it, so the program sees SP, FP and every register as they
 are at the line.
 
-- **Any non-PC-relative, non-branch instruction can be displaced.** A
-  4-byte `B` replaces exactly one instruction, so there is no interior to
-  worry about: no other thread, parked goroutine, return address or jump
-  target can point into the middle of the patch. The instruction runs from
-  the stub with the original registers and stack. PC-relative
-  instructions (`ADR`, `ADRP`, literal loads) and branches are rejected;
-  relocating them is mechanical (materialize the address, or branch to
-  the computed target with `x30` set to the site's return address for
-  `BL`) but not done.
+- **Any instruction but a literal load can be displaced.** A 4-byte `B`
+  replaces exactly one instruction, so there is no interior to worry
+  about: no other thread, parked goroutine, return address or jump target
+  can point into the middle of the patch. The instruction runs from the
+  stub with the original registers and stack, after the probe. The stub
+  emulates the PC-relative ones (`plan.emulateARM64`):
+  - `B` becomes a `B` from the stub to the target.
+  - `BL` loads `x30` with the site + 4 from a literal and branches to the
+    target, or, when the target is out of the stub's `B` range, loads it
+    into `x16` (free at a call: Go never allocates it, and the linker's
+    veneers clobber it) and branches with `BR`. The callee returns into
+    the function, where the Go runtime unwinds as if the call had run in
+    place.
+  - `BLR xn` loads `x30` the same way and branches with `BR xn` (`BLR
+    x30` is refused).
+  - `B.cond`, `CBZ`, `CBNZ`, `TBZ` and `TBNZ` keep their test and branch
+    8 bytes ahead, over a `B` to the site + 4, to a `B` to the target.
+  - `ADR` and `ADRP` load the address they compute from a literal.
+  Literal loads (`LDR` and `LDRSW` literal, `PRFM` literal) are refused:
+  Go does not emit them. Between an entry probe's site and its injection
+  PC, PC-relative instructions are still refused.
 - **Faults in the displaced instruction are reported at the site.** Go
   turns faulting loads into nil-pointer panics only if the faulting PC is
   in Go code with the right metadata; at the stub's address it aborts
@@ -871,14 +883,13 @@ in dyninst's dependencies and the Go runtime):
 | Instruction at the line start | Share | Status |
 |---|---|---|
 | Relocatable (loads, stores, arithmetic, moves) | 72.6% | supported |
-| `BL` (the line is a call with its arguments already in place) | 9.6% | needs `BL` emulation |
-| `ADRP` | 7.8% | needs the address materialized |
-| `B` | 4.8% | mostly moved past by `followLineJump` |
-| `CBZ`/`CBNZ`/`TBZ`/`TBNZ` | 4.8% | needs conditional-branch rewriting |
-| `RET` | 0.3% | needs `RET` emulation (trivial) |
+| `BL` (the line is a call with its arguments already in place) | 9.6% | emulated |
+| `ADRP` | 7.8% | emulated |
+| `B` | 4.8% | emulated (most are moved past by `followLineJump`) |
+| `CBZ`/`CBNZ`/`TBZ`/`TBNZ` | 4.8% | emulated |
+| `RET` | 0.3% | copied (it jumps to a register) |
 
-With `BL` and `ADRP` relocation, which are the simple cases, about 90% of
-lines would be covered; conditional branches take the rest of the way.
+With the emulation, every line start in the table can take a probe.
 
 The same four probes for 10 seconds, with each way of starting the
 runtime, all with 0 decode errors, 0 ring drops and the target's checks
