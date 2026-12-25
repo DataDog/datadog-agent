@@ -86,3 +86,40 @@ func ProcessAgentConfig(config config.Reader, client ipc.HTTPClient, getEntireCo
 	settingsClient := settingshttp.NewSecureClient(client, ipcAddressWithPort, "process-agent", ipchttp.WithTimeout(timeout))
 	return settingsClient.FullConfig()
 }
+
+// SecurityAgentSetting fetch the value of a single boolean or numeric setting from the security-agent process by
+// querying its HTTPS API
+func SecurityAgentSetting(config config.Reader, client ipc.HTTPClient, key string) (interface{}, error) {
+	port := config.GetInt("security_agent.cmd_port")
+	if port <= 0 {
+		return nil, fmt.Errorf("invalid security_agent.cmd_port -- %d", port)
+	}
+
+	timeout := config.GetDuration("server_timeout") * time.Second
+
+	apiConfigURL := fmt.Sprintf("https://localhost:%v/agent/config", port)
+
+	settingsClient := settingshttp.NewSecureClient(client, apiConfigURL, "security-agent", ipchttp.WithTimeout(timeout))
+	return settingsClient.Get(key)
+}
+
+// ProcessAgentSetting fetch the value of a single boolean or numeric setting from the process-agent process by
+// querying its HTTPS API
+func ProcessAgentSetting(config config.Reader, client ipc.HTTPClient, key string) (interface{}, error) {
+	ipcAddress, err := pkgconfighelper.GetIPCAddress(config)
+	if err != nil {
+		return nil, err
+	}
+
+	port := config.GetInt("process_config.cmd_port")
+	if port <= 0 {
+		return nil, fmt.Errorf("invalid process_config.cmd_port -- %d", port)
+	}
+
+	ipcAddressWithPort := fmt.Sprintf("https://%s/config", net.JoinHostPort(ipcAddress, strconv.Itoa(port)))
+
+	timeout := config.GetDuration("server_timeout") * time.Second
+
+	settingsClient := settingshttp.NewSecureClient(client, ipcAddressWithPort, "process-agent", ipchttp.WithTimeout(timeout))
+	return settingsClient.Get(key)
+}
