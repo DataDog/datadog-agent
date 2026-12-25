@@ -329,9 +329,12 @@ Decisions and what they leave out:
   one that lied. The agent parses that executable's ELF and DWARF, as
   system-probe parses arbitrary binaries.
 - The hello's runtime ID keys the Remote Config subscription. A second
-  connection with the same runtime ID (the process reconnecting, or
-  another process claiming it) replaces the session: the old one leaves
-  its probes for the new session's reset, or for the lease.
+  connection with the same runtime ID from the same process (it
+  reconnected) replaces the session: the old one leaves its probes for the
+  new session's reset, or for the lease. Another process claiming the
+  runtime ID of one still connected is refused, since any local user can
+  connect; one claiming the ID of a process that disconnected gets that
+  ID's probes, as a process could by asking Remote Config for them.
 - The shared memory's PID is the target's in its own PID namespace, and
   `SO_PEERCRED`'s is in the agent's, so the agent does not compare them.
 - The executable's load bias comes from the runtime: `AT_PHDR` less the

@@ -92,8 +92,19 @@ func (s *server) run(ctx context.Context, conn *handoff.Conn) {
 	// replaces the session: the old one leaves the probes it installed, for
 	// the new session to remove, if the runtime is the same, or for the
 	// runtime's lease to.
+	// While the session's process is connected, only that process, the one
+	// with the same PID, can replace it: any local user can connect, and one
+	// claiming another process's runtime ID would otherwise take its probes
+	// and upload snapshots in its name.
 	s.mu.Lock()
 	old := s.procs[id]
+	if old != nil && old.conn.PID != conn.PID && !isDone(old.conn.Done()) {
+		s.mu.Unlock()
+		log.Printf("agentprobes: pid %d claims the runtime ID of pid %d",
+			conn.PID, old.conn.PID)
+		_ = conn.Close()
+		return
+	}
 	delete(s.procs, id)
 	s.mu.Unlock()
 	if old != nil {
@@ -271,5 +282,14 @@ func (a *process) onConfigs(matched []string, files []*pbgo.File) {
 	}
 	if symdbChanged {
 		a.setSymbolUpload(symdb)
+	}
+}
+
+func isDone(c <-chan struct{}) bool {
+	select {
+	case <-c:
+		return true
+	default:
+		return false
 	}
 }
