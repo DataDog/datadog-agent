@@ -116,9 +116,8 @@ func main() {
 		"stop signal)")
 	stealAfter := flag.Duration("steal-after", 3*time.Second, "see -steal-signal")
 	loadPath := flag.String("load", "", "libdynpoc.so to start from the "+
-		"running program after -load-after, as a tracer would, instead of "+
-		"LD_PRELOAD: with dlopen in a cgo build, with the pure-Go loader "+
-		"otherwise")
+		"running program with the Go loader after -load-after, as a tracer "+
+		"would")
 	loadAfter := flag.Duration("load-after", 2*time.Second, "see -load")
 	badPointers := flag.Bool("bad-pointers", false, "point Next of one in 64 "+
 		"requests passed to handle at an inaccessible page, so that probes "+
@@ -136,7 +135,7 @@ func main() {
 			if err := loadRuntime(*loadPath); err != nil {
 				panic(err)
 			}
-			fmt.Println("dynpoc started with " + loadMethod)
+			fmt.Println("dynpoc started with the Go loader")
 		}()
 	}
 

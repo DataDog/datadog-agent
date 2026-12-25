@@ -1,15 +1,14 @@
 // libdynpoc.so: the in-process half of the userspace probe PoC.
 //
-// Loaded into a cgo (glibc) Go program with LD_PRELOAD, or with dlopen by
-// code already running in the program (a tracer). dynpoc_start, which the
-// constructor calls unless DYNPOC_NO_AUTOSTART=1, maps a shared-memory file
-// (/dev/shm/dynpoc.<pid>) and starts a control thread that
-// executes commands from the agent: allocate trampoline memory near program
-// text, write trampolines, and patch program text while every other thread is
-// stopped. The probe handler (dynpoc_handler_*) runs on the g0 stack of the
-// thread that hit the probe, reached through the per-arch trampolines in
-// tramp_*.S, and runs the natively compiled dyninst program, which writes
-// its events to byte rings in the shared memory.
+// Loaded into a running Go program (cgo or static) by goload, which a tracer
+// calls; nothing else runs it. dynpoc_start maps a shared-memory file
+// (/dev/shm/dynpoc.<pid>) and starts a control thread that executes commands
+// from the agent: allocate trampoline memory near program text, write
+// trampolines, and patch program text while every other thread is stopped.
+// The probe handler (dynpoc_handler_*) runs on the g0 stack of the thread
+// that hit the probe, reached through the per-arch trampolines in tramp_*.S,
+// and runs the natively compiled dyninst program, which writes its events to
+// byte rings in the shared memory.
 //
 // Nothing here calls into Go; the runtime only reads Go's structures at
 // offsets the agent provides. Nothing here calls into libc either (see
@@ -1731,15 +1730,6 @@ __attribute__((visibility("default"))) int dynpoc_start(void) {
   }
   __atomic_store_n(&lock, 0, __ATOMIC_RELEASE);
   return r;
-}
-
-__attribute__((constructor)) static void dynpoc_init(void) {
-  dp_init();
-  const char *no = dp_getenv("DYNPOC_NO_AUTOSTART");
-  if (no && no[0] == '1') {
-    return;
-  }
-  dynpoc_start();
 }
 
 static void unlink_shm(void) {

@@ -1,7 +1,7 @@
 // Platform layer of libdynpoc.so. The library links no libc, so that the
-// same object works when it is preloaded into a glibc program, loaded with
-// dlopen, or mapped by the pure-Go loader into a static Go binary (where
-// there is no libc and the thread pointer belongs to the Go runtime).
+// pure-Go loader can map it into any Go program, including a static binary
+// (where there is no libc and the thread pointer belongs to the Go
+// runtime).
 //
 // System headers are used for constants and types only. Everything here
 // returns a negative errno on failure, like the kernel, and nothing touches

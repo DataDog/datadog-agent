@@ -4,10 +4,9 @@ This directory is a throwaway proof of concept. It shows that the Live
 Debugger's probe mechanism can run without a privileged process. No eBPF, no
 uprobes and no ptrace are involved. Instead:
 
-- a small runtime library is loaded into the Go program, with `LD_PRELOAD`,
-  with `dlopen` from the running program (a tracer, in cgo builds), or by a
-  pure-Go loader (a tracer, in static `CGO_ENABLED=0` builds); the library
-  links no libc, so the same object serves all three,
+- a small runtime library is loaded into the running Go program by a
+  pure-Go loader that a tracer calls; the library links no libc, so the
+  loader works in cgo and static `CGO_ENABLED=0` builds alike,
 - the library patches the program's own text in place,
 - each probe hit runs a native handler on the goroutine's `g0` stack, which
   runs dyninst's event program compiled as native code and writes the
@@ -38,11 +37,11 @@ it; it has been removed. Some results below were measured with it.)
 | `internal/proto` | The Go mirror of `dynpoc.h`: the command mailbox and the byte ring consumer. |
 | `internal/binfo` | Reads `/proc/<pid>/exe`. ELF symbols locate the function, `.gopclntab` gives its unsafe points and flags, and DWARF gives the `runtime.g`/`runtime.m` field offsets. |
 | `internal/plan` | Picks the patch region for each arch, checks that it is safe, and generates the per-probe stub and the patch bytes. |
-| `cmd/testprog` | The stress program described below. `cgo.go` holds its cgo calls and the `dlopen` path; `nocgo.go` the pure-Go equivalents for static builds. |
+| `cmd/testprog` | The stress program described below. `load.go` starts the runtime with `goload`; `cgo.go` holds its cgo call and `nocgo.go` the stand-in for static builds. |
 | `native/` | Phase 2: `prog.c` compiles `pkg/dyninst/ebpf/event.c` against the stand-in BPF headers in `shim/`; `native.c` implements the maps and helpers. |
 | `cmd/dnagent` | Phase 2: compiles Live Debugger probes with dyninst, loads the program's constants and maps into the runtime, attaches, and decodes snapshots with dyninst's decoder. |
 | `internal/driver` | What an agent does, for `cmd/dnagent` and the tracer: compiles probes with dyninst for one process, loads the program into its runtime, patches the attach points, and decodes the snapshots. |
-| `run-dn.sh` | Builds everything and runs `dnagent` against `testprog`: `./run-dn.sh [agent secs] [target secs]`. `TARGET_FLAGS` and `AGENT_FLAGS` pass extra flags through (`AGENT_FLAGS=-toggle-interval=1ms` removes and restores the patches every millisecond); `LOAD=dlopen` or `LOAD=go` start the runtime from the running target instead of `LD_PRELOAD` (`go` builds the target without cgo). |
+| `run-dn.sh` | Builds everything and runs `dnagent` against `testprog`: `./run-dn.sh [agent secs] [target secs]`. `TARGET_FLAGS` and `AGENT_FLAGS` pass extra flags through (`AGENT_FLAGS=-toggle-interval=1ms` removes and restores the patches every millisecond); the target is a static binary, or a cgo one with `LOAD=cgo`, and starts the runtime with `goload`. |
 | `cmd/benchprog`, `run-bench.sh` | The cost of a hit, with the runtime and with eBPF (`dnagent -ebpf`). See [Cost of a probe hit](#cost-of-a-probe-hit-compared-to-ebpf). |
 | `run-faults.sh`, `run-crash.sh` | Phase 2 with misbehaving probe runs, and with an agent that dies with probes installed. See [Fault isolation](#fault-isolation-and-agent-crashes). |
 | `tracerprobes` | Live Debugger probes run by dd-trace-go itself: an applier the tracer hands its Remote Config probes to. See [Inside the tracer](#inside-the-tracer). |
@@ -194,23 +193,16 @@ Go programs keep `g` in x28, and their signal handlers trust x28 whatever
 code they interrupted (cgo programs reload `g` from TLS instead).
 
 The entry point is `dynpoc_start()`: it creates the shared memory and the
-control thread, and returns 0 or a negative errno. It can be reached three
-ways:
-
-- **`LD_PRELOAD`.** The library's constructor calls it, unless
-  `DYNPOC_NO_AUTOSTART=1`.
-- **`dlopen` from the running program** (cgo builds). The constructor runs
-  on load; calling `dynpoc_start` afterwards reports the result, and starts
-  the runtime if autostart was off. `dynpoc_shm_path()` returns the path to
-  report to the agent. `testprog -load` does this two seconds into the run,
-  while every worker is hitting the probe targets.
-- **`goload.Start(image)`** (any build, and the only way for
-  `CGO_ENABLED=0` binaries). It maps the PT_LOAD segments of the image,
-  applies the relative relocations, gives each page the union of the
-  protections of its segments, and calls `dynpoc_start` on a 256KB stack of
-  its own through an assembly shim. The constructor is not run. A tracer
-  would `go:embed` the image; `testprog` reads it from the path given to
-  `-load`.
+control thread, and returns 0 or a negative errno. `goload.Start(image)`
+reaches it in any build: it maps the PT_LOAD segments of the image, applies
+the relative relocations, gives each page the union of the protections of
+its segments, and calls `dynpoc_start` on a 256KB stack of its own through
+an assembly shim. A tracer would `go:embed` the image; `testprog -load`
+reads it from a path, two seconds into the run, while every worker is
+hitting the probe targets. (Earlier versions could also be started with
+`LD_PRELOAD`, through a constructor, or with `dlopen` in cgo builds; the
+results below say which start each run used. Both were removed: a tracer
+starts the runtime, and `goload` serves every build.)
 
 Signals that arrive while the C code runs on a Go thread are handled by Go
 as signals in non-Go code: `SIGURG` finds no async safe point and does
@@ -218,14 +210,12 @@ nothing, and `SIGPROF` charges the sample to external code.
 
 ### The tracer protocol (design, not built)
 
-Nothing in the PoC needs `LD_PRELOAD` any more, so the runtime can be
-started on demand by the tracer, which is already in the process and
+The runtime is started on demand by the tracer, which is already in the process and
 already talks to Remote Config:
 
 1. The tracer (dd-trace-go) gets Live Debugger configuration through Remote
    Config, as it would for any tracer-side product, and decides to start the
-   runtime: `dlopen` of an image it writes to a `memfd` (cgo builds, or
-   `goload.Start` there too) or `goload.Start` (static builds).
+   runtime with `goload.Start`.
 2. The runtime creates its shared memory. Rather than a name under
    `/dev/shm` that the agent must be allowed to open, the tracer would hand
    the agent a file descriptor over the agent's Unix socket (`SCM_RIGHTS`),
@@ -412,14 +402,14 @@ code that does.
 
 **Process requirements**
 
-- **The runtime has to get into the process.** It can be preloaded, or
-  started by code already in the process (a tracer) with `dlopen` or
-  `goload`. Processes with neither are out of scope: injecting into an
+- **The runtime has to get into the process.** Code already in the process
+  (a tracer) starts it with `goload`. Processes without such code are out
+  of scope: injecting into an
   arbitrary running process takes ptrace or an equivalent privilege.
 - **The control thread is invisible to libc and to Go.** Signals are blocked
   on it, and it calls neither. After `fork()` the child has no control thread
   and keeps the parent's shared memory (not handled).
-- **`goload` never unloads** the image, and does not run its constructor.
+- **`goload` never unloads** the image.
 - **Run contexts.** Each run of the dyninst program needs a free context
   (512 of them, made on demand, 64KB each, never freed); when all are busy
   the hit is dropped and counted.
@@ -1342,15 +1332,10 @@ AGENT_FLAGS=-toggle-interval=1ms ./run-dn.sh 30
 DYNPOC_NO_STW=1 AGENT_FLAGS=-toggle-interval=1ms ./run-dn.sh 20
 ```
 
-The runtime can also be started from the running target, as a tracer
-would (`dlopen`, or `goload` in a target built without cgo):
+With a cgo target:
 
 ```bash
-LOAD=dlopen ./run-dn.sh 5
-```
-
-```bash
-LOAD=go ./run-dn.sh 5
+LOAD=cgo ./run-dn.sh 5
 ```
 
 Fault isolation and agent crashes:

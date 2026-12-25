@@ -8,7 +8,7 @@
 # "work" spaces the calls out with a loop, so that every hit can take a
 # snapshot without filling the ring. The modes:
 #   base     no runtime, no probe
-#   rt       the runtime loaded (LD_PRELOAD), no probe
+#   rt       the runtime loaded (with the Go loader), no probe
 #   rt-1k    the runtime, a probe at 1000 snapshots/s (most hits throttled)
 #   ebpf-1k  a uprobe, 1000 snapshots/s
 #   rt-all   the runtime, a snapshot on every hit
@@ -21,7 +21,7 @@ work=${2:-0}
 modes=${3:-base rt rt-1k ebpf-1k rt-all ebpf-all}
 make -s -C runtime
 mkdir -p bin
-go build -o bin/benchprog ./cmd/benchprog
+CGO_ENABLED=0 go build -o bin/benchprog ./cmd/benchprog
 if [ -z "${NO_BUILD_DNAGENT:-}" ]; then
   go build -tags bpf -o bin/dnagent ./cmd/dnagent
 fi
@@ -41,20 +41,20 @@ median() {
 agentflags="-funcs ${FUNCS:-main.probed} -duration 11s -show 0 -decode 1000 ${AGENT_FLAGS:-}"
 fail=0
 for mode in $modes; do
-  pre=() agent=()
+  load=() agent=()
   case $mode in
   base) ;;
-  rt) pre=(LD_PRELOAD=$lib) ;;
-  rt-1k) pre=(LD_PRELOAD=$lib) agent=(./bin/dnagent -rate 1000) ;;
+  rt) load=(-load "$lib") ;;
+  rt-1k) load=(-load "$lib") agent=(./bin/dnagent -rate 1000) ;;
   ebpf-1k) agent=(sudo ./bin/dnagent -ebpf -bpf-dir $bpfdir -rate 1000) ;;
-  rt-all) pre=(LD_PRELOAD=$lib) agent=(./bin/dnagent -rate 1e9) ;;
+  rt-all) load=(-load "$lib") agent=(./bin/dnagent -rate 1e9) ;;
   ebpf-all) agent=(sudo ./bin/dnagent -ebpf -bpf-dir $bpfdir -rate 1e9) ;;
   *) echo "unknown mode $mode"; exit 2 ;;
   esac
   out=/tmp/bench.$mode.target.log
   aout=/tmp/bench.$mode.agent.log
   : >"$aout"
-  env "${pre[@]}" ./bin/benchprog -g "$g" -work "$work" -duration 15s >"$out" 2>&1 &
+  ./bin/benchprog "${load[@]}" -g "$g" -work "$work" -duration 15s >"$out" 2>&1 &
   tpid=$!
   sleep 1
   if [ ${#agent[@]} -gt 0 ] && ! "${agent[@]}" -pid $tpid $agentflags >"$aout" 2>&1; then

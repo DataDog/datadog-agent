@@ -11,12 +11,12 @@ set -euo pipefail
 cd "$(dirname "$0")"
 make -s -C runtime
 mkdir -p bin
-go build -o bin/testprog ./cmd/testprog
+CGO_ENABLED=0 go build -o bin/testprog ./cmd/testprog
 if [ -z "${NO_BUILD_DNAGENT:-}" ]; then
   go build -tags bpf -o bin/dnagent ./cmd/dnagent
 fi
 out=$(mktemp)
-LD_PRELOAD=$PWD/runtime/libdynpoc.so ./bin/testprog -duration 20s >"$out" 2>&1 &
+./bin/testprog -duration 20s -load "$PWD/runtime/libdynpoc.so" -load-after 0s >"$out" 2>&1 &
 tpid=$!
 sleep 1
 set +e

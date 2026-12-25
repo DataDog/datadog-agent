@@ -10,8 +10,7 @@
 // The library is a self-contained ELF shared object: no dependencies,
 // nothing undefined, only relative relocations (runtime/Makefile checks
 // this), so loading it is mapping its segments, adding the load address to
-// the relocated words and setting page protections. Its constructor is not
-// run.
+// the relocated words and setting page protections.
 package goload
 
 import (

@@ -3,21 +3,11 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-//go:build linux
-
 // Command benchprog is the target for measuring the cost of a probe hit:
 // goroutines call probed in a loop and the program prints how many calls
 // it makes per second. The difference in time per call with and without a
 // probe on probed is the cost of a hit.
 package main
-
-// The cgo import makes the binary dynamically linked, so that LD_PRELOAD
-// can start the runtime.
-
-/*
-static int benchprog_unused(void) { return 0; }
-*/
-import "C"
 
 import (
 	"flag"
@@ -25,6 +15,8 @@ import (
 	"os"
 	"sync/atomic"
 	"time"
+
+	"github.com/DataDog/datadog-agent/pkg/dyninst/userspacepoc/goload"
 )
 
 // probed is the probe target, with the signature of testprog's.
@@ -58,7 +50,19 @@ func main() {
 	duration := flag.Duration("duration", 12*time.Second, "run time")
 	interval := flag.Duration("interval", 500*time.Millisecond, "report interval")
 	spin := flag.Int("work", 0, "loop iterations between calls")
+	load := flag.String("load", "", "libdynpoc.so to start with the Go "+
+		"loader before the calls begin")
 	flag.Parse()
+	if *load != "" {
+		image, err := os.ReadFile(*load)
+		if err == nil {
+			err = goload.Start(image)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	}
 	fmt.Printf("pid %d goroutines %d\n", os.Getpid(), *goroutines)
 
 	counts := make([]counter, *goroutines)
