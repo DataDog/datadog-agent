@@ -1277,6 +1277,36 @@ func symbolize(pid int, pc uint64) string {
 	return "unmapped"
 }
 
+// detachThread detaches from tid, which this thread has seized and which may
+// be running. A tracee that stays attached stops at every signal it gets,
+// with nothing to resume it: a stop of the world would wait for it forever.
+// PTRACE_DETACH needs the tracee stopped, so it is interrupted first; a stop
+// for a signal on its way detaches with that signal, which it then gets.
+func detachThread(tid int) error {
+	const (
+		ptraceDetach    = 0x11
+		ptraceInterrupt = 0x4207
+		eventStop       = 128 // PTRACE_EVENT_STOP
+	)
+	syscall.Syscall6(syscall.SYS_PTRACE, ptraceInterrupt, uintptr(tid), 0, 0, 0, 0)
+	var ws syscall.WaitStatus
+	if _, err := syscall.Wait4(tid, &ws, syscall.WALL, nil); err != nil {
+		return err
+	}
+	if !ws.Stopped() {
+		return fmt.Errorf("status %#x", ws)
+	}
+	sig := ws.StopSignal()
+	if sig == syscall.SIGTRAP && ws.TrapCause() == eventStop {
+		sig = 0
+	}
+	if _, _, e := syscall.Syscall6(syscall.SYS_PTRACE, ptraceDetach,
+		uintptr(tid), 0, uintptr(sig), 0, 0); e != 0 {
+		return e
+	}
+	return nil
+}
+
 // sampleThreads logs where the threads tids of pid are, 10 times each 20ms
 // apart: a running thread's /proc files do not show its pc. Each sample
 // seizes the thread with ptrace, interrupts it, reads its registers and
@@ -1310,6 +1340,7 @@ func sampleThreads(pid int, tids []string) {
 				break
 			}
 			syscall.Syscall6(syscall.SYS_PTRACE, ptraceInterrupt, uintptr(tid), 0, 0, 0, 0)
+			detached := false
 			for tries := 0; tries < 100; tries++ {
 				var ws syscall.WaitStatus
 				if _, err := syscall.Wait4(tid, &ws, syscall.WALL, nil); err != nil {
@@ -1330,11 +1361,18 @@ func sampleThreads(pid int, tids []string) {
 				if ws.StopSignal() == syscall.SIGTRAP && ws.TrapCause() == eventStop {
 					samples = append(samples, where)
 					syscall.PtraceDetach(tid)
+					detached = true
 					break
 				}
 				// A signal on its way to the thread: let it go on.
 				samples = append(samples, fmt.Sprintf("at %v: %s", ws.StopSignal(), where))
 				syscall.PtraceCont(tid, int(ws.StopSignal()))
+			}
+			if !detached {
+				if err := detachThread(tid); err != nil {
+					samples = append(samples, fmt.Sprintf("detach: %v", err))
+				}
+				break
 			}
 		}
 		for _, smp := range samples {

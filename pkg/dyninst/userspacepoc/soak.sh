@@ -41,7 +41,9 @@ while [ "$(date +%s)" -lt $end ]; do
     secs=$(pick 60 120 180)
     flags="-max-probes $(pick 8 24 64) -line-frac $(pick 0.2 0.5 0.9)"
     flags+=" -max-round $(pick 200ms 800ms 3s) -rate $(pick 50 200 2000)"
-    flags+=$(pick "" "" " -pkgs main.hot -want-all-fire")
+    # The sigjmp hot functions run only in their case, which chaos runs
+    # leave out.
+    flags+=$(pick "" "" " -pkgs main.hot,-main.hotSigjmp -want-all-fire")
     godebug=$(pick "" "" asyncpreemptoff=1)
     stw=$(pick "" "" 200us 2ms)
     desc="chaos storm=$storm stopcont=$stopcont stall=$stall contend=$contend crashes=$crashes load=$load lib=$lib stw=${stw:-0} $secs""s $flags ${godebug}"
