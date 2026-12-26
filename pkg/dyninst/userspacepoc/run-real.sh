@@ -337,9 +337,31 @@ data=$(mktemp -d)
 DYNPOC_LIB=$lib DYNPOC_SOCKET=$sock DYNPOC_STW_STORM=${STW:-} start >"$out" 2>&1 &
 ppid=$!
 bg=()
+# killtree <pid>: stops the process and its descendants, each before its
+# children are listed so that none starts another, then kills them all. The
+# checker needs it: its etcdctl, a child or (in a command substitution) a
+# grandchild, retries for up to 20 s, and one that outlives the run writes
+# into the next run's server, which listens on the same port.
+killtree() {
+  local p ps=() todo=("$@")
+  while [ ${#todo[@]} -gt 0 ]; do
+    p=${todo[0]}
+    todo=("${todo[@]:1}")
+    kill -STOP "$p" 2>/dev/null || continue
+    ps+=("$p")
+    todo+=($(pgrep -P "$p" || true))
+  done
+  if [ ${#ps[@]} -gt 0 ]; then
+    kill "${ps[@]}" 2>/dev/null || true
+    kill -CONT "${ps[@]}" 2>/dev/null || true
+  fi
+}
 cleanup() {
   # Stop the loops first, so that they start nothing new, then kill what
   # they started (benchmarks, curl) and them.
+  if [ -n "${cpid:-}" ]; then
+    killtree "$cpid"
+  fi
   kill -STOP "${bg[@]}" 2>/dev/null || true
   for p in "${bg[@]}"; do
     pkill -P "$p" 2>/dev/null || true
@@ -450,7 +472,7 @@ astatus=$?
 kill -CONT $ppid 2>/dev/null
 alive=1
 kill -0 $ppid 2>/dev/null || alive=0
-kill $cpid 2>/dev/null
+killtree $cpid
 wait $cpid
 cstatus=$?
 fstatus=0
