@@ -299,6 +299,12 @@ target's environment keeps the signal stop:
   garbage collection; a stop cannot be called off once the goroutine took
   the request. The functions are internal to the runtime, with no
   compatibility promise.
+- While it waits for the goroutine, the control thread runs the run
+  watchdog (see [Guarded runs](#guarded-runs)). `stopTheWorld` waits for
+  every thread to reach a safe point, and a thread stuck in a probe run
+  reaches one only once the watchdog aborts the run: before the waits ran
+  the watchdog, the fault test's `hang` case (a run that never ends) hung
+  the whole process at the next stop.
 - A request the goroutine has not taken within 2s is withdrawn, and the
   command fails with `ETIME`, with no retry. The signal stop retries a
   thread that did not stop for up to 10s. A process too short of CPU to
@@ -1588,15 +1594,15 @@ in the context as its recovery point. A run ends in one of three ways:
   becomes `dynpoc_guarded_abort` and the stack pointer the recovery
   point. The kernel restores the thread's signal mask on `sigreturn`,
   so nothing longjmps out of a signal handler.
-- **It runs over budget.** The control thread's housekeeping (every 1ms)
-  looks at busy contexts. Runs do not read the clock: the watchdog times a
-  run from when it first sees it. Once a run has lasted a budget of wall
-  time, the watchdog reads that thread's CPU clock, and once the thread
-  has used a budget of CPU since then it sends the runtime's stop signal
-  to that thread, again every budget until the run ends. The stop handler takes the same abort
-  path when it finds the interrupted SP in that run. The budget is in CPU
-  time (20ms by default, `-run-budget`) so that a descheduled thread is
-  not mistaken for a hung run.
+- **It runs over budget.** The control thread's housekeeping (every 1ms), and
+  its waits for Go's stop of the world, look at busy contexts. Runs do not read
+  the clock: the watchdog times a run from when it first sees it. Once a run has
+  lasted a budget of wall time, the watchdog reads that thread's CPU clock, and
+  once the thread has used a budget of CPU since then it sends the runtime's
+  stop signal to that thread, again every budget until the run ends. The stop
+  handler takes the same abort path when it finds the interrupted SP in that
+  run. The budget is in CPU time (20ms by default, `-run-budget`) so that a
+  descheduled thread is not mistaken for a hung run.
 
 `dynpoc_guarded_abort` restores the registers and returns 1 instead of 0,
 and the caller then undoes what the run left behind:

@@ -1811,9 +1811,29 @@ static void gostw_wait(uint32_t s) {
              0);
 }
 
+// Signals the threads whose probe run is over budget, at most once a
+// millisecond, if the stop handler (the watchdog's) is installed.
+static void run_watchdog(void) {
+  static uint64_t last;
+  uint64_t now = now_ns();
+  if (!stw_chain.installed || now - last < 1000 * 1000) {
+    return;
+  }
+  last = now;
+  uint64_t budget = shm->run_budget_ns ? shm->run_budget_ns
+                                       : DEFAULT_RUN_BUDGET_NS;
+  int n = dn_watchdog(now, budget, stw_chain.sig);
+  if (n) {
+    __atomic_fetch_add(&shm->stat_watchdog_signals, (uint64_t)n,
+                       __ATOMIC_RELAXED);
+  }
+}
+
 // stw_attempt through the goroutine. There are no stopped threads to check:
 // Go stops goroutines only at safe points, and the agent patches only
-// regions with no safe point inside.
+// regions with no safe point inside. Its waits run the watchdog: Go's stop
+// waits for every thread to reach a safe point, which a thread stuck in a
+// probe run reaches only once the watchdog aborts the run.
 static int gostw_attempt(int (*act)(void *), void *arg, int *act_result) {
   uint64_t t0 = now_ns();
   __atomic_fetch_add(&shm->stat_stw_rounds, 1, __ATOMIC_RELAXED);
@@ -1847,6 +1867,7 @@ static int gostw_attempt(int (*act)(void *), void *arg, int *act_result) {
              (unsigned long long)(dt / 1000000), s);
     }
     gostw_wait(s);
+    run_watchdog();
   }
   uint64_t wait = now_ns() - t0;
   *act_result = act(arg);
@@ -1857,6 +1878,7 @@ static int gostw_attempt(int (*act)(void *), void *arg, int *act_result) {
        (s = __atomic_load_n(&dynpoc_gostw.state, __ATOMIC_ACQUIRE)) !=
        GOSTW_IDLE;) {
     gostw_wait(s);
+    run_watchdog();
   }
   uint64_t dt = now_ns() - t0;
   __atomic_fetch_add(&dynpoc_gostw.stops, 1, __ATOMIC_RELAXED);
@@ -2571,15 +2593,7 @@ static void housekeeping(void) {
   if (stw_chain.installed) {
     chain_install(&stw_chain);
   }
-  if (stw_chain.installed) {
-    uint64_t budget = shm->run_budget_ns ? shm->run_budget_ns
-                                         : DEFAULT_RUN_BUDGET_NS;
-    int n = dn_watchdog(now, budget, stw_chain.sig);
-    if (n) {
-      __atomic_fetch_add(&shm->stat_watchdog_signals, (uint64_t)n,
-                         __ATOMIC_RELAXED);
-    }
-  }
+  run_watchdog();
   if (reset_pending && now - reset_retry > 100 * 1000 * 1000) {
     // A restore that failed (say, a thread that did not stop) is retried
     // until every site is restored or the agent patches again.
