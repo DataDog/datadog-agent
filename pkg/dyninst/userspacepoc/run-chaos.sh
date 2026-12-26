@@ -61,20 +61,9 @@ if [ "${CONTEND:-0}" = 1 ]; then
   # can end before the target has run some hot function at all, or before
   # it has computed its reference results and started the workers; the
   # run still checks the target's results, that it exits, and that a tenth
-  # of the probes fire. Go's stop of the world (the default) can then find
-  # no goroutine to take its request for 2s, and the runtime gives the
-  # change up.
-  CHAOS_FLAGS="-fire-wait 30s -min-fired 0.1 -allow-busy ${CHAOS_FLAGS:-} -want-all-fire=false"
+  # of the probes fire.
+  CHAOS_FLAGS="-fire-wait 30s -min-fired 0.1 ${CHAOS_FLAGS:-} -want-all-fire=false"
   trap 'kill "${spinners[@]}" 2>/dev/null || true' EXIT
-fi
-if { [ -n "${STW:-}" ] || [ "${STORM:-0}" = 1 ]; } && [ "${CONTEND:-0}" != 1 ]; then
-  # Both storms keep the target's scheduler so busy (GOMAXPROCS resized
-  # down to 1 and back every 100us to 10ms, a collection always running,
-  # stops of the world back to back) that the goroutine that takes Go's stop
-  # of the world for the runtime can wait for a P for over 2s, about once in
-  # 20,000 to 40,000 stops: the runtime then gives the change up with ETIME,
-  # having changed nothing.
-  CHAOS_FLAGS="-allow-busy ${CHAOS_FLAGS:-}"
 fi
 out=$(mktemp)
 alog=$(mktemp)

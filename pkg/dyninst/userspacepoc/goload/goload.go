@@ -3,9 +3,10 @@
 // Package goload starts the probe runtime (libdynpoc.so) inside the
 // calling Go program without libc or the dynamic loader, so it works in
 // static (CGO_ENABLED=0) binaries. It is what a tracer would do when Remote
-// Config asks for probes: map the runtime from bytes it embeds and call
-// its entry point, which returns the shared memory the runtime creates, for
-// the tracer to pass to the agent.
+// Config asks for probes: map the runtime from bytes it embeds and start
+// it. The tracer then hands the runtime's shared memory to the agent, and
+// serves the agent's requests on the connection it handed it over on
+// (Runtime.Serve).
 //
 // The library is a self-contained ELF shared object: no dependencies,
 // nothing undefined, only relative relocations (runtime/Makefile checks
@@ -25,56 +26,100 @@ import (
 	"unsafe"
 )
 
-// callC calls fn() with the stack pointer at stack and returns its int
-// result, sign-extended. fn follows the platform C ABI.
+// callC calls fn() with the stack pointer at stack and returns its int64
+// result. fn follows the platform C ABI. It is NOSPLIT and makes no Go
+// call, so it is safe with Go's world stopped.
 func callC(fn, stack uintptr) int64
 
-// cStackSize is the stack dynpoc_start runs on.
+// cStackSize is the stack the runtime's entry points run on, below a guard
+// page.
 const cStackSize = 256 << 10
 
 var (
-	mu    sync.Mutex
-	shmFD = -1
+	mu  sync.Mutex
+	the *Runtime
 )
 
-// Start maps the runtime image and starts it, and returns the file
-// descriptor of the runtime's shared memory. If the runtime is already
-// running, it returns the same descriptor. The descriptor stays open for the
-// life of the process.
-func Start(image []byte) (int, error) {
+// Runtime is the probe runtime, started in this process.
+type Runtime struct {
+	fd int
+	// The entry points of the image.
+	exec, resume, stwBegin, stwAct, stwEnd uintptr
+	// stack is the top of the C stack.
+	stack uintptr
+	// req is the image's dynpoc_req.
+	req *cReq
+	// stats is the image's dynpoc_stw_stats.
+	stats *stwStats
+	// serving serializes Serve: there is one request buffer.
+	serving sync.Mutex
+}
+
+// Start maps the runtime image and starts it, and returns the runtime. If
+// the runtime is already running, it returns the same one. The runtime
+// patches only with Go's world stopped, so Start fails where it cannot stop
+// it: before Go 1.21, or on a kernel without membarrier's SYNC_CORE
+// (Linux 4.16).
+func Start(image []byte) (*Runtime, error) {
 	mu.Lock()
 	defer mu.Unlock()
-	if shmFD >= 0 {
-		return shmFD, nil
+	if the != nil {
+		return the, nil
 	}
 	syms, err := load(image)
 	if err != nil {
-		return -1, err
+		return nil, err
 	}
-	start, ok := syms["dynpoc_start"]
-	if !ok {
-		return -1, errors.New("goload: no dynpoc_start in the image")
+	rt := &Runtime{}
+	for _, e := range []struct {
+		name string
+		p    *uintptr
+	}{
+		{"dynpoc_start", nil}, {"dynpoc_exec", &rt.exec},
+		{"dynpoc_resume", &rt.resume}, {"dynpoc_stw_begin", &rt.stwBegin},
+		{"dynpoc_stw_act", &rt.stwAct}, {"dynpoc_stw_end", &rt.stwEnd},
+		{"dynpoc_req", nil}, {"dynpoc_stw_stats", nil},
+	} {
+		a, ok := syms[e.name]
+		if !ok {
+			return nil, fmt.Errorf("goload: no %s in the image", e.name)
+		}
+		if e.p != nil {
+			*e.p = a
+		}
 	}
-	stk, err := syscall.Mmap(-1, 0, cStackSize,
+	// The structs are in the image's mapping, which Go's heap does not own
+	// and which is never unmapped (go vet cannot know).
+	rt.req = (*cReq)(unsafe.Pointer(syms["dynpoc_req"]))
+	rt.stats = (*stwStats)(unsafe.Pointer(syms["dynpoc_stw_stats"]))
+	if err := findSTW(); err != nil {
+		return nil, fmt.Errorf("goload: Go's stop of the world: %w", err)
+	}
+	page := syscall.Getpagesize()
+	stk, err := syscall.Mmap(-1, 0, page+cStackSize,
 		syscall.PROT_READ|syscall.PROT_WRITE,
 		syscall.MAP_PRIVATE|syscall.MAP_ANON)
 	if err != nil {
-		return -1, fmt.Errorf("goload: stack: %w", err)
+		return nil, fmt.Errorf("goload: stack: %w", err)
 	}
-	defer syscall.Munmap(stk)
-	top := (uintptr(unsafe.Pointer(&stk[0])) + cStackSize) &^ 15
-	r := callC(start, top)
+	if err := syscall.Mprotect(stk[:page], syscall.PROT_NONE); err != nil {
+		_ = syscall.Munmap(stk)
+		return nil, fmt.Errorf("goload: stack guard: %w", err)
+	}
+	// The stack is never unmapped.
+	rt.stack = (uintptr(unsafe.Pointer(&stk[0])) + uintptr(page+cStackSize)) &^ 15
+	r := callC(syms["dynpoc_start"], rt.stack)
 	if r < 0 {
-		return -1, fmt.Errorf("goload: dynpoc_start: %w", syscall.Errno(-r))
+		return nil, fmt.Errorf("goload: dynpoc_start: %w", syscall.Errno(-r))
 	}
-	// The runtime patches only with Go's world stopped, and stays unusable
-	// without the goroutine that stops it.
-	if err := startGoSTW(syms); err != nil {
-		return -1, fmt.Errorf("goload: Go's stop of the world: %w", err)
-	}
-	shmFD = int(r)
-	return shmFD, nil
+	rt.fd = int(r)
+	the = rt
+	return rt, nil
 }
+
+// Fd returns the file descriptor of the runtime's shared memory, for the
+// agent. It stays open for the life of the process.
+func (rt *Runtime) Fd() int { return rt.fd }
 
 // load maps the image and returns the addresses of its exported functions
 // and variables.

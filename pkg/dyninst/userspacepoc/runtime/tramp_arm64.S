@@ -143,15 +143,16 @@ dynpoc_common_arm64:
 	br x16
 	.size dynpoc_common_arm64, .-dynpoc_common_arm64
 
-// long dynpoc_clone(unsigned long flags, void *stack): the child finds fn
-// and arg at the top of its stack, runs fn(arg) and exits the thread.
+// long dynpoc_clone(unsigned long flags, void *stack, void *tls): the child
+// finds fn and arg at the top of its stack, runs fn(arg) and exits the
+// thread. clone takes flags, stack, parent_tid, tls, child_tid.
 	.globl dynpoc_clone
 	.hidden dynpoc_clone
 	.type dynpoc_clone, %function
 dynpoc_clone:
 	mov x8, #220 // SYS_clone
+	mov x3, x2
 	mov x2, xzr
-	mov x3, xzr
 	mov x4, xzr
 	svc #0
 	cbnz x0, 1f

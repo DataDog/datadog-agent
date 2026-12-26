@@ -64,7 +64,7 @@ func (h *hook) Start(env liveprobes.Env) error {
 	}
 	// The runtime cannot be unloaded: a restarted tracer gets the same one
 	// back.
-	shm, err := goload.Start(image)
+	rt, err := goload.Start(image)
 	if err != nil {
 		return fmt.Errorf("starting the probe runtime: %w", err)
 	}
@@ -81,7 +81,7 @@ func (h *hook) Start(env liveprobes.Env) error {
 	h.cancel, h.done = cancel, make(chan struct{})
 	go func() {
 		defer close(h.done)
-		_ = handoff.Offer(ctx, socket, hello, shm,
+		_ = handoff.Offer(ctx, socket, hello, rt,
 			func() { log.Printf("tracerprobes: runtime handed to the agent at %s", socket) },
 			nil /* logf */)
 	}()
@@ -92,8 +92,7 @@ func (h *hook) Start(env liveprobes.Env) error {
 // reports each probe's status through its diagnostics.
 func (h *hook) Update(map[string][]byte) map[string]error { return nil }
 
-// Stop disconnects from the agent. The probes stay until the runtime's lease
-// on the agent expires.
+// Stop disconnects from the agent: the runtime removes the probes.
 func (h *hook) Stop() {
 	h.mu.Lock()
 	cancel, done := h.cancel, h.done

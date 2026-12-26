@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -280,6 +281,9 @@ type Options struct {
 	NoFaultRemap bool
 	// LinePatch says how amd64 line probes may patch their site.
 	LinePatch plan.AMD64Patch
+	// TestGCFlag is the address of runtime.writeBarrier in the target, for
+	// the test runtime's count of runs during a GC cycle (0: none).
+	TestGCFlag uint64
 }
 
 type site struct {
@@ -332,10 +336,11 @@ type Session struct {
 }
 
 // Open connects to the runtime whose shared memory is the file descriptor
-// shm (see proto.Open). A previous session may have died with probes
-// installed: Open takes over by removing them.
-func Open(shm int, timeout time.Duration) (*proto.Client, error) {
-	c, err := proto.Open(shm, timeout)
+// shm, through conn, the connection it was handed over on (see
+// proto.Open). A previous session may have died with probes installed:
+// Open takes over by removing them.
+func Open(shm int, conn net.Conn) (*proto.Client, error) {
+	c, err := proto.Open(shm, conn)
 	if err != nil {
 		return nil, err
 	}
@@ -347,9 +352,6 @@ func Open(shm int, timeout time.Duration) (*proto.Client, error) {
 	if n > 0 {
 		log.Printf("removed %d sites left by a previous agent", n)
 	}
-	// A lease left by a previous session protects nothing now, and would
-	// otherwise expire while this agent has no session of its own.
-	c.ClearLease()
 	return c, nil
 }
 
@@ -359,7 +361,7 @@ func Open(shm int, timeout time.Duration) (*proto.Client, error) {
 // Abandon, which also ends its lease.
 func Reset(c *proto.Client) (int, error) {
 	s := c.S
-	n, err := c.Do(proto.OpReset, 0, 0, 0, 0, nil)
+	n, err := c.Do(proto.OpReset, 0, proto.ResetAgent, 0, 0, nil)
 	if err != nil {
 		return 0, err
 	}
@@ -380,9 +382,30 @@ var runtimePackages = []string{
 	"internal/goarch.", "internal/goos.",
 }
 
+// controlPackage is the last element of the import path of the package
+// that runs the runtime's control goroutine (goload), whatever module
+// vendors or copies it.
+const controlPackage = "goload"
+
+// funcPackage returns the import path of the package of the function named
+// name: what comes before the first dot after the last slash, not counting
+// the type arguments of an instantiation, which can hold slashes.
+func funcPackage(name string) string {
+	if i := strings.IndexByte(name, '['); i >= 0 {
+		name = name[:i]
+	}
+	slash := strings.LastIndexByte(name, '/') + 1
+	if dot := strings.IndexByte(name[slash:], '.'); dot >= 0 {
+		return name[:slash+dot]
+	}
+	return name
+}
+
 // probeable returns an error if a probe in f could break the process.
 // runtime.recovery is the exception, probed to see panics unwind frames:
-// it runs on an ordinary goroutine stack.
+// it runs on an ordinary goroutine stack. The control package's functions
+// stop Go's world and call the runtime while it patches, so the runtime
+// would patch code it is running.
 func probeable(f *binfo.Func) error {
 	if f.Name == "runtime.recovery" {
 		return nil
@@ -391,6 +414,11 @@ func probeable(f *binfo.Func) error {
 		if strings.HasPrefix(f.Name, p) {
 			return errors.New("functions of the Go runtime cannot be probed")
 		}
+	}
+	if pkg := funcPackage(f.Name); pkg == controlPackage ||
+		strings.HasSuffix(pkg, "/"+controlPackage) {
+		return errors.New("functions of the probe runtime's control " +
+			"package cannot be probed")
 	}
 	if f.Flag&(binfo.FuncFlagAsm|binfo.FuncFlagSPWrite|binfo.FuncFlagTopFrame) != 0 {
 		return errors.New("assembly functions and functions that write " +
@@ -432,7 +460,11 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (retSes *Session, retEr
 	if opts.Lease > 0 {
 		ses.lease = true
 		ses.expiries = atomic.LoadUint64(&s.StatLeaseExpiries)
-		ses.hb = c.StartLease(opts.Lease)
+		hb, err := c.StartLease(opts.Lease)
+		if err != nil {
+			return nil, err
+		}
+		ses.hb = hb
 	}
 	defer func() {
 		if retErr == nil {
@@ -446,6 +478,13 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (retSes *Session, retEr
 			return
 		}
 		retErr = ses.leaseErr(retErr)
+		if ses.LeaseLost() || errors.Is(retErr, proto.ErrConn) {
+			// The runtime restored every site and disabled every probe
+			// before it closed the connection, or does so now that the
+			// connection is closed.
+			ses.stopLease()
+			return
+		}
 		all := make([]int, len(ses.sites))
 		for i := range all {
 			all[i] = i
@@ -474,51 +513,20 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (retSes *Session, retEr
 	for _, r := range []*proto.BRing{&s.OutRing, &s.DropRing} {
 		atomic.StoreUint64(&r.Cons, atomic.LoadUint64(&r.Prod))
 	}
-	s.FaultLimit = opts.FaultLimit
-	s.RunBudgetNs = uint64(opts.RunBudget)
-	s.OffGM, s.OffMG0 = bin.Offsets.GM, bin.Offsets.MG0
-	s.OffGSchedSP, s.OffGStackHi = bin.Offsets.GSchedSP, bin.Offsets.GStackHi
-	s.OffGGoid, s.OffMProcid = bin.Offsets.GGoid, bin.Offsets.MProcid
-	s.OffGStackLo, s.OffMCurg = bin.Offsets.GStackLo, bin.Offsets.MCurg
-	s.OffMGsignal = bin.Offsets.MGsignal
-	s.AsyncPreemptOffAddr = bin.AsyncPreemptOff
-	if _, err := c.Do(proto.OpConfig, 0, 0, 0, 0, nil); err != nil {
-		return nil, err
-	}
-	name := func(n string) []byte {
-		b := make([]byte, proto.DNNameMax)
-		copy(b, n)
-		return b
-	}
-	for n, v := range np.Vars {
-		if _, err := c.Do(proto.OpDNVar, 0, v, 0, 0, name(n)); err != nil {
-			return nil, fmt.Errorf("var %s: %w", n, err)
-		}
-	}
-	var mapBytes int
-	for _, m := range np.Maps {
-		if _, err := c.Do(proto.OpDNMap, 0, uint64(m.ValueSize), uint64(m.MaxEntries), 0, name(m.Name)); err != nil {
-			return nil, fmt.Errorf("map %s: %w", m.Name, err)
-		}
-		const chunk = proto.CmdData - proto.DNNameMax
-		for off := 0; off < len(m.Data); off += chunk {
-			end := min(off+chunk, len(m.Data))
-			if _, err := c.Do(proto.OpDNMapWrite, uint64(off), 0, 0, 0,
-				append(name(m.Name), m.Data[off:end]...)); err != nil {
-				return nil, fmt.Errorf("map %s write: %w", m.Name, err)
-			}
-		}
-		mapBytes += len(m.Data)
-	}
-	log.Printf("program loaded into the runtime: %d bytes of map data", mapBytes)
-	ses.Times.Mark("load", &t0)
-
 	probeOf := attachProbes(cp.Program)
 	if len(probeOf) != len(np.AttachPoints) {
 		return nil, fmt.Errorf("%d process events for %d attach points",
 			len(probeOf), len(np.AttachPoints))
 	}
-	// One entry trampoline per attach point.
+	// Each attach point's patch, planned before anything is sent.
+	type point struct {
+		fn string
+		// alias is the earlier attach point whose site this one shares, or
+		// -1.
+		alias int
+		p     *plan.Plan
+	}
+	pts := make([]point, len(np.AttachPoints))
 	for i, ap := range np.AttachPoints {
 		fn, err := bin.FuncAt(ap.PC)
 		if err != nil {
@@ -531,31 +539,16 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (retSes *Session, retEr
 		if err := probeable(f); err != nil {
 			return nil, fmt.Errorf("%s: %w", fn, err)
 		}
-		if j := slices.IndexFunc(ses.sites, func(o site) bool {
-			return o.pc == ap.PC && o.alias < 0
+		pts[i] = point{fn: fn, alias: -1}
+		if j := slices.IndexFunc(np.AttachPoints[:i], func(o loader.BPFAttachPoint) bool {
+			return o.PC == ap.PC
 		}); j >= 0 {
-			pr := &s.Probes[i]
-			gen := resetProbe(s, pr)
-			pr.TestInject, pr.TestEvery = opts.Inject, opts.InjectEvery
-			pr.Cookie = ap.Cookie
-			pr.InjectPC = ap.PC
-			pr.Enabled = 1
-			// The site is not patched yet: the link can go in first.
-			last := j
-			for k, o := range ses.sites {
-				if o.alias == j {
-					last = k
-				}
+			for pts[j].alias >= 0 {
+				j = pts[j].alias
 			}
-			id := uint32(i) | gen<<proto.ProbeIDBits
-			atomic.StoreUint32(&s.Probes[last].Next, id+1)
+			pts[i].alias = j
 			log.Printf("%s: probe %d shares the site of probe %d (pc %#x)", fn,
 				i, j, ap.PC)
-			o := ses.sites[j]
-			ses.sites = append(ses.sites,
-				site{o.p, nil, o.entry, 0, ap.PC, o.line, j, probeOf[i]})
-			ses.unpatched = append(ses.unpatched, false)
-			ses.live = append(ses.live, false)
 			continue
 		}
 		var p *plan.Plan
@@ -594,19 +587,13 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (retSes *Session, retEr
 				p = tp
 			}
 		}
-		overlap := func(p *plan.Plan) *site {
-			for k := range ses.sites {
-				o := &ses.sites[k]
-				if p.Site < o.p.Site+uint64(o.p.Len) && o.p.Site < p.Site+uint64(p.Len) {
-					return o
-				}
+		for k := range pts[:i] {
+			o := pts[k].p
+			if o != nil && p.Site < o.Site+uint64(o.Len) && o.Site < p.Site+uint64(p.Len) {
+				return nil, fmt.Errorf("%s (attach pc %#x): patch [%#x, %#x) "+
+					"overlaps the patch at %#x", fn, ap.PC, p.Site,
+					p.Site+uint64(p.Len), o.Site)
 			}
-			return nil
-		}
-		if o := overlap(p); o != nil {
-			return nil, fmt.Errorf("%s (attach pc %#x): patch [%#x, %#x) "+
-				"overlaps the patch at %#x", fn, ap.PC, p.Site,
-				p.Site+uint64(p.Len), o.p.Site)
 		}
 		kind := "entry"
 		switch {
@@ -617,17 +604,115 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (retSes *Session, retEr
 		}
 		log.Printf("%s: entry %#x, patch site %#x (%s), injection pc %#x (+%d)",
 			fn, f.Addr, p.Site, kind, ap.PC, ap.PC-f.Addr)
-		pr := &s.Probes[i]
-		gen := resetProbe(s, pr)
-		pr.TestInject, pr.TestEvery = opts.Inject, opts.InjectEvery
-		pr.Cookie = ap.Cookie
-		pr.InjectPC = ap.PC
-		tramp, err := c.Do(proto.OpAllocNear, p.Site, stubSpace, 0, 0, nil)
-		if err != nil {
-			return nil, err
+		pts[i].p = p
+	}
+
+	// The program, the probes' slots and their stubs, in one pipeline, and
+	// then the stubs' code and the probes' settings in another: one request
+	// at a time, an attach to a process starved of CPU took seconds (see
+	// proto.Client.Pipeline). A request that fails leaves the later ones of
+	// its pipeline to run: none of them makes a site reach a probe.
+	name := func(n string) []byte {
+		b := make([]byte, proto.DNNameMax)
+		copy(b, n)
+		return b
+	}
+	reqs := []proto.Req{proto.ConfigReq(proto.Config{
+		OffGM: bin.Offsets.GM, OffMG0: bin.Offsets.MG0,
+		OffGSchedSP: bin.Offsets.GSchedSP, OffGStackHi: bin.Offsets.GStackHi,
+		OffGGoid: bin.Offsets.GGoid, OffMProcid: bin.Offsets.MProcid,
+		OffGStackLo: bin.Offsets.GStackLo, OffMCurg: bin.Offsets.MCurg,
+		OffMGsignal:         bin.Offsets.MGsignal,
+		AsyncPreemptOffAddr: bin.AsyncPreemptOff,
+		FaultLimit:          opts.FaultLimit,
+		RunBudgetNs:         uint64(opts.RunBudget),
+		TestGCFlag:          opts.TestGCFlag,
+	})}
+	// what names each request of the program, for its error.
+	what := []string{""}
+	for n, v := range np.Vars {
+		reqs = append(reqs, proto.Req{Op: proto.OpDNVar, Arg: v, Data: name(n)})
+		what = append(what, "var "+n)
+	}
+	var mapBytes int
+	for _, m := range np.Maps {
+		reqs = append(reqs, proto.Req{Op: proto.OpDNMap,
+			Arg: uint64(m.ValueSize), Lo: uint64(m.MaxEntries), Data: name(m.Name)})
+		what = append(what, "map "+m.Name)
+		const chunk = proto.ReqData - proto.DNNameMax
+		for off := 0; off < len(m.Data); off += chunk {
+			end := min(off+chunk, len(m.Data))
+			reqs = append(reqs, proto.Req{Op: proto.OpDNMapWrite,
+				Addr: uint64(off), Data: append(name(m.Name), m.Data[off:end]...)})
+			what = append(what, "map "+m.Name+" write")
 		}
+		mapBytes += len(m.Data)
+	}
+	setAt := make([]int, len(pts))
+	allocAt := make([]int, len(pts))
+	for i, ap := range np.AttachPoints {
+		setAt[i] = len(reqs)
+		reqs = append(reqs, proto.ProbeSetReq(i, proto.ProbeCfg{
+			Cookie: ap.Cookie, InjectPC: ap.PC, TestInject: opts.Inject,
+			TestEvery: opts.InjectEvery}))
+		allocAt[i] = -1
+		if pts[i].alias < 0 {
+			allocAt[i] = len(reqs)
+			reqs = append(reqs, proto.Req{Op: proto.OpAllocNear,
+				Addr: pts[i].p.Site, Arg: stubSpace})
+		}
+	}
+	rs := c.Pipeline(reqs)
+	// Every stub that was handed out is the session's, which frees it if
+	// the attach fails.
+	for i, ap := range np.AttachPoints {
+		pt := pts[i]
+		if pt.alias >= 0 {
+			o := ses.sites[pt.alias]
+			ses.sites = append(ses.sites,
+				site{o.p, nil, o.entry, 0, ap.PC, o.line, pt.alias, probeOf[i]})
+		} else {
+			var tramp uint64
+			if rs[allocAt[i]].Err == nil {
+				tramp = rs[allocAt[i]].Addr
+			}
+			ses.sites = append(ses.sites,
+				site{pt.p, nil, cp.atPCs[ap.PC] == "", tramp, ap.PC,
+					cp.atPCs[ap.PC] == "line", -1, probeOf[i]})
+		}
+		ses.unpatched = append(ses.unpatched, false)
+		ses.live = append(ses.live, false)
+	}
+	for k, r := range rs {
+		if r.Err != nil {
+			if k < len(what) && what[k] != "" {
+				return nil, fmt.Errorf("%s: %w", what[k], r.Err)
+			}
+			return nil, r.Err
+		}
+	}
+	log.Printf("program loaded into the runtime: %d bytes of map data", mapBytes)
+	ses.Times.Mark("load", &t0)
+
+	reqs = reqs[:0]
+	for i := range pts {
+		pt := pts[i]
+		id := uint32(i) | uint32(rs[setAt[i]].Addr)<<proto.ProbeIDBits
+		if pt.alias >= 0 {
+			// The site is not patched yet: the link can go in first.
+			last := pt.alias
+			for k := range pts[:i] {
+				if pts[k].alias == pt.alias {
+					last = k
+				}
+			}
+			reqs = append(reqs, proto.ProbeEnableReq(i, true),
+				proto.ProbeLinkReq(last, id+1))
+			continue
+		}
+		p, tramp := pt.p, ses.sites[i].stub
 		var stub, patch []byte
-		id := uint32(i) | gen<<proto.ProbeIDBits
+		var err error
 		if amd64 {
 			stub, err = p.StubAMD64(tramp, s.CommonAddr, id)
 			if err == nil {
@@ -642,58 +727,51 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (retSes *Session, retEr
 		if err == nil && len(stub) > stubSpace {
 			err = fmt.Errorf("stub of %d bytes", len(stub))
 		}
-		if err == nil {
-			_, err = c.Do(proto.OpWrite, tramp, 0, 0, 0, stub)
-		}
 		if err != nil {
-			// No patch branches to the stub yet: nothing can be in it.
-			if _, ferr := c.Do(proto.OpFree, tramp, 0, 0, 0, nil); ferr != nil {
-				log.Printf("freeing the stub at %#x: %v", tramp, ferr)
-			}
-			return nil, err
+			return nil, fmt.Errorf("%s: %w", pt.fn, err)
 		}
-		// RelocPC and TrapPC go last: the runtime's fault handler reads
-		// them first, and again after the other fields (see setRemap).
+		ses.sites[i].patch = patch
+		reqs = append(reqs, proto.Req{Op: proto.OpWrite, Addr: tramp, Data: stub})
+		var rm proto.Remap
 		if !opts.NoFaultRemap {
 			if !amd64 {
 				if reloc, ok := p.DisplacedARM64(tramp); ok {
-					setRemap(&pr.RelocPC, &pr.OrigPC, &pr.RelocLen, reloc, p.Site, 4)
+					rm.RelocPC, rm.OrigPC, rm.RelocLen = reloc, p.Site, 4
 				}
 			} else if reloc, n := p.DisplacedAMD64(tramp); p.IsLine() && n > 0 {
-				setRemap(&pr.RelocPC, &pr.OrigPC, &pr.RelocLen, reloc, p.Site, n)
+				rm.RelocPC, rm.OrigPC, rm.RelocLen = reloc, p.Site, n
 			}
 		}
 		if p.Trap() {
-			setRemap(&pr.TrapPC, &pr.TrapStub, nil, p.Site, tramp, 0)
+			rm.TrapPC, rm.TrapStub = p.Site, tramp
 		}
-		pr.Enabled = 1
-		ses.sites = append(ses.sites,
-			site{p, patch, cp.atPCs[ap.PC] == "", tramp, ap.PC,
-				cp.atPCs[ap.PC] == "line", -1, probeOf[i]})
-		ses.unpatched = append(ses.unpatched, false)
-		ses.live = append(ses.live, false)
+		if rm != (proto.Remap{}) {
+			reqs = append(reqs, proto.ProbeRemapReq(i, rm))
+		}
+		reqs = append(reqs, proto.ProbeEnableReq(i, true))
 	}
-	// The sites of each Live Debugger probe go in together, so that no call
-	// sees its entry patched without its returns, which would hold one of
+	if err := proto.FirstErr(c.Pipeline(reqs)); err != nil {
+		return nil, err
+	}
+	// Every site goes in in one stop of the world, so that no call sees a
+	// probe's entry patched without its returns, which would hold one of
 	// its goroutine's few in-progress call slots for good.
 	all := make([]int, len(ses.sites))
 	for i := range all {
 		all[i] = i
 	}
-	for _, g := range ses.groups(all) {
-		if err := ses.apply(g); err != nil {
-			return nil, fmt.Errorf("patching the sites of probe %d: %w",
-				ses.sites[g[0]].probe, err)
-		}
+	if err := ses.apply(all); err != nil {
+		return nil, fmt.Errorf("patching the sites: %w", err)
 	}
 	ses.Times.Mark("patch", &t0)
 	return ses, nil
 }
 
 // ErrLeaseLost says that the runtime removed the session's probes because
-// its heartbeat stopped for longer than the lease (the agent was stopped or
-// starved): it restored every site and took back the stubs, and refuses
-// to patch them again. The session can only be detached.
+// the agent sent nothing for longer than the lease (it was stopped or
+// starved): it restored every site, took back the stubs and closed the
+// connection. The session can only be detached, and the client closed;
+// the process hands its runtime over again.
 var ErrLeaseLost = errors.New("the lease expired")
 
 // errFailed returns an error if an earlier change of the session's patches
@@ -755,59 +833,6 @@ func (ses *Session) primary(i int) int {
 	return i
 }
 
-// groups splits the probe indexes idx into the sets that change together:
-// the attach points of one Live Debugger probe, joined with those of the
-// probes that share one of their sites, since probes at one place must see
-// the same calls (see toggle and unpatch). The groups come in the order of
-// each one's first index.
-func (ses *Session) groups(idx []int) [][]int {
-	// Union-find over the positions in idx.
-	parent := make([]int, len(idx))
-	find := func(a int) int {
-		for parent[a] != a {
-			parent[a] = parent[parent[a]]
-			a = parent[a]
-		}
-		return a
-	}
-	union := func(a, b int) {
-		a, b = find(a), find(b)
-		if a < b {
-			parent[b] = a
-		} else if b < a {
-			parent[a] = b
-		}
-	}
-	byProbe := map[uint32]int{}
-	byPrimary := map[int]int{}
-	for x, i := range idx {
-		parent[x] = x
-		if y, ok := byProbe[ses.sites[i].probe]; ok {
-			union(x, y)
-		} else {
-			byProbe[ses.sites[i].probe] = x
-		}
-		if y, ok := byPrimary[ses.primary(i)]; ok {
-			union(x, y)
-		} else {
-			byPrimary[ses.primary(i)] = x
-		}
-	}
-	var out [][]int
-	at := map[int]int{}
-	for x, i := range idx {
-		r := find(x)
-		g, ok := at[r]
-		if !ok {
-			g = len(out)
-			at[r] = g
-			out = append(out, nil)
-		}
-		out[g] = append(out[g], i)
-	}
-	return out
-}
-
 // apply brings the sites that the probes at idx use in line with
 // unpatched, in one stop of the world: a site is patched while one of its
 // probes is on. The runtime changes every site of the command or none, so
@@ -862,9 +887,9 @@ func (ses *Session) apply(idx []int) error {
 
 // Toggle removes every site's patch (on false) or puts back those that
 // Toggle removed (on true), leaving the probes loaded. Sites of probes the
-// runtime disabled stay unpatched. It changes the sites of one Live
-// Debugger probe at a time, each in one stop of the world: if it fails,
-// the probes it did not get to stay as they were.
+// runtime disabled stay unpatched. It changes every site in one stop of
+// the world: if it fails, the sites are as they were, unless the session
+// must be abandoned (see errFailed).
 func (ses *Session) Toggle(on bool) error {
 	return ses.leaseErr(ses.toggle(on))
 }
@@ -887,58 +912,75 @@ func (ses *Session) toggle(on bool) error {
 			todo = append(todo, i)
 		}
 	}
+	if len(todo) == 0 {
+		return nil
+	}
 	// A probe is enabled before its site is patched, so that probes at one
 	// place see the same calls.
-	for _, g := range ses.groups(todo) {
-		for _, i := range g {
-			atomic.StoreUint64(&s.Probes[i].Enabled, 1)
+	reqs := make([]proto.Req, len(todo))
+	for k, i := range todo {
+		reqs[k] = proto.ProbeEnableReq(i, true)
+	}
+	rs := ses.C.Pipeline(reqs)
+	err := proto.FirstErr(rs)
+	for k, i := range todo {
+		if rs[k].Err == nil {
 			ses.unpatched[i] = false
 		}
-		if err := ses.apply(g); err != nil {
-			if ses.failed == nil {
-				// No site changed: the probes whose sites are not in place
-				// for other probes are off again.
-				for _, i := range g {
-					if !ses.live[ses.primary(i)] {
-						ses.unpatched[i] = true
-						atomic.StoreUint64(&s.Probes[i].Enabled, 0)
-					}
-				}
+	}
+	if err == nil {
+		err = ses.apply(todo)
+	}
+	if err != nil && ses.failed == nil {
+		// No site changed: the probes whose sites are not in place for
+		// other probes are off again.
+		reqs = reqs[:0]
+		for _, i := range todo {
+			if !ses.unpatched[i] && !ses.live[ses.primary(i)] {
+				ses.unpatched[i] = true
+				reqs = append(reqs, proto.ProbeEnableReq(i, false))
 			}
-			return err
+		}
+		if derr := proto.FirstErr(ses.C.Pipeline(reqs)); derr != nil {
+			ses.failed = derr
 		}
 	}
-	return nil
+	return err
 }
 
 // unpatch turns off the probes at the indexes idx and restores the sites
-// that no other probe uses, one Live Debugger probe at a time, each in one
-// stop of the world. A probe is disabled once its site's patch is out (or
-// stays for other probes), so that probes at one place see the same calls.
+// that no other probe uses, all in one stop of the world. A probe is
+// disabled once its site's patch is out (or stays for other probes), so
+// that probes at one place see the same calls.
 func (ses *Session) unpatch(idx []int) error {
-	s := ses.C.S
 	var todo []int
 	for _, i := range idx {
 		if !ses.unpatched[i] {
 			todo = append(todo, i)
 		}
 	}
-	for _, g := range ses.groups(todo) {
-		for _, i := range g {
-			ses.unpatched[i] = true
-		}
-		if err := ses.apply(g); err != nil {
-			if ses.failed == nil {
-				// No site changed.
-				for _, i := range g {
-					ses.unpatched[i] = false
-				}
+	if len(todo) == 0 {
+		return nil
+	}
+	for _, i := range todo {
+		ses.unpatched[i] = true
+	}
+	if err := ses.apply(todo); err != nil {
+		if ses.failed == nil {
+			// No site changed.
+			for _, i := range todo {
+				ses.unpatched[i] = false
 			}
-			return err
 		}
-		for _, i := range g {
-			atomic.StoreUint64(&s.Probes[i].Enabled, 0)
-		}
+		return err
+	}
+	reqs := make([]proto.Req, len(todo))
+	for k, i := range todo {
+		reqs[k] = proto.ProbeEnableReq(i, false)
+	}
+	if err := proto.FirstErr(ses.C.Pipeline(reqs)); err != nil {
+		ses.failed = err
+		return err
 	}
 	return nil
 }
@@ -1010,59 +1052,6 @@ func (ses *Session) freeStubs() {
 	}
 }
 
-// setRemap sets an entry of the runtime's fault handler's tables: key (a
-// RelocPC or a TrapPC), which the handler matches against the faulting PC,
-// and the fields that say where to send the thread (a, and b unless nil).
-// The handler reads key, then the fields, then key again, and uses the
-// entry only if key did not change: key is cleared before the fields
-// change and set after. Every store is atomic, so that none becomes
-// visible out of this order (on arm64 a plain store after an atomic one can
-// become visible first).
-func setRemap(key, a, b *uint64, k, va, vb uint64) {
-	atomic.StoreUint64(key, 0)
-	atomic.StoreUint64(a, va)
-	if b != nil {
-		atomic.StoreUint64(b, vb)
-	}
-	if k != 0 {
-		atomic.StoreUint64(key, k)
-	}
-}
-
-// resetProbe prepares the slot pr for a new probe and returns the slot's
-// new generation. The slot's fault-handling metadata moves to the runtime's
-// ring of retired entries first: a thread can still be in the previous
-// probe's stub.
-func resetProbe(s *proto.Shm, pr *proto.Probe) uint32 {
-	atomic.StoreUint64(&pr.Enabled, 0)
-	atomic.StoreUint32(&pr.Next, 0)
-	if reloc, trap := atomic.LoadUint64(&pr.RelocPC), atomic.LoadUint64(&pr.TrapPC); reloc != 0 || trap != 0 {
-		n := atomic.LoadUint64(&s.NRetired)
-		e := &s.Retired[n%proto.MaxRetired]
-		setRemap(&e.RelocPC, &e.OrigPC, &e.RelocLen, reloc,
-			atomic.LoadUint64(&pr.OrigPC), atomic.LoadUint64(&pr.RelocLen))
-		setRemap(&e.TrapPC, &e.TrapStub, nil, trap,
-			atomic.LoadUint64(&pr.TrapStub), 0)
-		atomic.StoreUint64(&s.NRetired, n+1)
-	}
-	setRemap(&pr.RelocPC, &pr.OrigPC, &pr.RelocLen, 0, 0, 0)
-	setRemap(&pr.TrapPC, &pr.TrapStub, nil, 0, 0, 0)
-	gen := (atomic.LoadUint32(&pr.Gen) + 1) & proto.ProbeGenMask
-	// Every field but Inflight: a thread that entered an earlier probe's
-	// stub can still be between its increment and decrement of the count
-	// (probe_hit), and finds the generation changed.
-	atomic.StoreUint64(&pr.Hits, 0)
-	pr.Cookie, pr.InjectPC = 0, 0
-	atomic.StoreUint64(&pr.Faults, 0)
-	atomic.StoreUint32(&pr.Disabled, 0)
-	pr.LastSig, pr.LastPC, pr.LastAddr = 0, 0, 0
-	pr.TestInject, pr.TestEvery = 0, 0
-	atomic.StoreUint32(&pr.Next, 0)
-	pr.PadNext = 0
-	atomic.StoreUint32(&pr.Gen, gen)
-	return gen
-}
-
 // Poll unpatches disabled probes and passes up to max records of the
 // output ring to fn, and those of the drop notification ring to OnDrop. It
 // returns the number of records.
@@ -1081,8 +1070,8 @@ func (ses *Session) Poll(max int, fn func([]byte)) (int, error) {
 // Detach unpatches every site, ends the lease and passes the records left
 // in the output ring to fn, and those of the drop notification ring to
 // OnDrop. After an expired lease (ErrLeaseLost), the runtime has already
-// restored the sites and taken back the stubs: Detach only disables the
-// probes and collects their records. If an earlier change of the patches
+// disabled the probes, restored the sites and taken back the stubs: Detach
+// only updates the session's state and collects the records. If an earlier change of the patches
 // failed, Detach fails, and the session must be abandoned (see Abandon).
 func (ses *Session) Detach(fn func([]byte)) error {
 	s := ses.C.S
@@ -1095,8 +1084,8 @@ func (ses *Session) Detach(fn func([]byte)) error {
 		err = ses.unpatch(all)
 	}
 	if ses.LeaseLost() {
+		// The runtime disabled the probes too.
 		for i := range ses.sites {
-			atomic.StoreUint64(&s.Probes[i].Enabled, 0)
 			ses.unpatched[i], ses.live[i] = true, false
 			ses.sites[i].stub = 0
 		}
@@ -1123,6 +1112,11 @@ func (ses *Session) Detach(fn func([]byte)) error {
 // again.
 func (ses *Session) Abandon() (int, error) {
 	n, err := Reset(ses.C)
+	if errors.Is(err, proto.ErrConn) {
+		// The runtime resets itself once it sees the connection end, and
+		// the lease ends with the connection.
+		ses.stopLease()
+	}
 	if err != nil {
 		return n, err
 	}
@@ -1130,10 +1124,11 @@ func (ses *Session) Abandon() (int, error) {
 	return n, nil
 }
 
-// stopLease ends the session's lease, if it still holds one.
+// stopLease ends the session's lease, if it still holds one. A lease that
+// cannot be ended (the connection failed) ends with the connection.
 func (ses *Session) stopLease() {
 	if ses.hb != nil {
-		ses.hb.Stop()
+		_ = ses.hb.Stop()
 		ses.hb = nil
 	}
 }

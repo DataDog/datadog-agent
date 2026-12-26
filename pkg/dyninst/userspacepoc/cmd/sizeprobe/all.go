@@ -9,7 +9,7 @@ func init() {
 		defs, _ := driver.ProbeDefs(nil, 0)
 		cp, _ := driver.Compile("", 0, defs)
 		k, _ := driver.NewSink(cp.IR, "", "")
-		c, _ := driver.Open(0, 0)
+		c, _ := driver.Open(0, nil)
 		ses, _ := driver.Attach(c, cp, driver.Options{})
 		_, _ = ses.Poll(1, k.Handle)
 	})

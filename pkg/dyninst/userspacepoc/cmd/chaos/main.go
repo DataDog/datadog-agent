@@ -89,11 +89,6 @@ func main() {
 	wantLeaseLost := flag.Bool("want-lease-lost", false, "fail unless the "+
 		"runtime removed a session's probes after a missed lease (the "+
 		"harness stops the agent, see STALL in run-chaos.sh)")
-	allowBusy := flag.Bool("allow-busy", false, "tolerate a change of the "+
-		"patches that the runtime gave up because the target's goroutines, "+
-		"short of CPU or of a P, did not take its stop of the world (ETIME): "+
-		"the round ends and its session is abandoned (see CONTEND and STW "+
-		"in run-chaos.sh)")
 	minFired := flag.Float64("min-fired", 0.25, "fail unless this fraction "+
 		"of the attached probes fired (a target starved of CPU runs little "+
 		"of its code)")
@@ -105,7 +100,7 @@ func main() {
 	wantGCRuns := flag.Bool("want-gc-runs", false, "fail unless a probe "+
 		"ran during a GC cycle (libdynpoc-test.so only)")
 	wantSigInProbe := flag.Bool("want-sig-in-probe", false, "fail unless a "+
-		"stop signal interrupted a probe run or a stub")
+		"watchdog signal interrupted a probe run or a stub")
 	wantAllFire := flag.Bool("want-all-fire", false, "fail unless every "+
 		"attached probe fired (with -pkgs main.hot)")
 	hotFrac := flag.Float64("hot-frac", 0.7, "fraction of a round's probes "+
@@ -135,14 +130,17 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	// The listener stays open: the target hands its runtime over again
+	// after a lease expiry closes the connection.
 	conn, err := l.Accept()
 	if err != nil {
 		log.Fatal(err)
 	}
-	_ = l.Close()
-	defer conn.Close()
+	// The first connection's executable stays open, for the target.
+	first := conn
+	defer first.Close()
 	pid, exe := conn.PID, conn.ExePath()
-	c, err := driver.Open(int(conn.Shm.Fd()), 5*time.Second)
+	c, err := driver.Open(int(conn.Shm.Fd()), conn.Requests())
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -195,10 +193,11 @@ func main() {
 		return err != nil || v != 0
 	}
 	// Lets the test runtime count the probe runs during a GC cycle.
+	var gcFlag uint64
 	if syms, err := t.Bin.File().Symbols(); err == nil {
 		for _, sym := range syms {
 			if sym.Name == "runtime.writeBarrier" {
-				atomic.StoreUint64(&s.TestGCFlag, sym.Value+s.ExeBias)
+				gcFlag = sym.Value + s.ExeBias
 			}
 			if sym.Name == "main.hotRunsDone" {
 				hotRunsAddr = sym.Value + s.ExeBias
@@ -229,8 +228,8 @@ func main() {
 		exeBias = s.ExeBias
 	}
 
-	// How long a restore after a lease expiry may take: reset_all gives up
-	// after 5s, and the control thread retries every 100ms.
+	// How long the target may take to restore its sites and close the
+	// connection after a lease expiry, and to hand its runtime over again.
 	const restoreWait = 15 * time.Second
 	sweeps := sweepStats{inlined: map[uint64]bool{}}
 	for _, c := range cands {
@@ -249,9 +248,6 @@ func main() {
 		trimmed, tooMany int
 		// Sessions whose lease expired while the agent was stopped.
 		leaseLost int
-		// Sessions abandoned after a stop of the world the target's
-		// goroutines did not take (-allow-busy).
-		busy int
 		// Rounds that started before the target's workers did.
 		early                                       int
 		events, decodeErrs, calls, returns, unwound int
@@ -280,43 +276,58 @@ func main() {
 		dumpThreads(pid)
 		os.Exit(1)
 	}
-	// isBusy reports whether err is one that -allow-busy tolerates.
-	isBusy := func(err error) bool {
-		return *allowBusy && errors.Is(err, syscall.ETIME)
-	}
-	// abandon drops ses after err, retrying the reset, which takes stops
-	// of the world of its own, for as long as the target stays starved.
-	abandon := func(ses *driver.Session, err error) {
-		st.busy++
-		log.Printf("round %d: %v: abandoning the session", st.rounds, err)
-		deadline := time.Now().Add(time.Minute)
-		for {
-			_, err := ses.Abandon()
-			if err == nil {
-				return
-			}
-			if !isBusy(err) || time.Now().After(deadline) {
-				fail("abandoning the session: %v", err)
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
-	}
 	checkTarget := func(when string) {
 		if err := syscall.Kill(pid, 0); err != nil {
 			fail("%s: the target is gone: %v", when, err)
 		}
-		// After a lease expiry, the runtime restores the sites one stop of
-		// the world at a time, and retries those it could not restore.
-		for wait := time.Now(); atomic.LoadUint64(&s.Restoring) != 0; {
-			if time.Since(wait) > restoreWait {
-				fail("%s: the runtime is still restoring sites after %v",
-					when, restoreWait)
-			}
-			time.Sleep(time.Millisecond)
-		}
 		if err := text.check(pid); err != nil {
 			fail("%s: %v", when, err)
 		}
+	}
+	// reconnect takes the runtime back after a lease expiry: the target
+	// restores every site, closes the connection, and hands the same
+	// runtime over again.
+	reconnect := func(when string) {
+		select {
+		case <-c.Done():
+		case <-time.After(restoreWait):
+			fail("%s: the target kept the connection %v after the lease "+
+				"expired", when, restoreWait)
+		}
+		if err := c.Close(); err != nil {
+			log.Printf("%s: closing the connection: %v", when, err)
+		}
+		if conn != first {
+			_ = conn.Close()
+		}
+		type accepted struct {
+			conn *handoff.Conn
+			err  error
+		}
+		ch := make(chan accepted, 1)
+		go func() {
+			nc, err := l.Accept()
+			ch <- accepted{nc, err}
+		}()
+		var a accepted
+		select {
+		case a = <-ch:
+		case <-time.After(restoreWait):
+			fail("%s: the target did not hand its runtime over again "+
+				"within %v", when, restoreWait)
+		}
+		if a.err != nil {
+			fail("%s: accept: %v", when, a.err)
+		}
+		if a.conn.PID != pid || !sameFile(a.conn.Shm, first.Shm) {
+			fail("%s: pid %d handed over another runtime", when, a.conn.PID)
+		}
+		conn = a.conn
+		nc, err := driver.Open(int(conn.Shm.Fd()), conn.Requests())
+		if err != nil {
+			fail("%s: taking the runtime back: %v", when, err)
+		}
+		c, s = nc, nc.S
 	}
 	// The previous agent may have died with probes installed: opening the
 	// runtime reset them.
@@ -412,48 +423,36 @@ func main() {
 		if failHook == nil {
 			failHook = func() {
 				ld := func(p *uint64) uint64 { return atomic.LoadUint64(p) }
-				log.Printf("runtime: cmd %d ack %d result %d; stw rounds %d "+
-					"retries %d (timeout %d, busy %d, alt %d, pc %d, stack %d, "+
-					"nested %d), threads max %d, last %v, max %v; lease "+
-					"expiries %d, sites restored %d, signal reinstalls %d",
-					ld(&s.CmdSeq), ld(&s.AckSeq), s.Result, ld(&s.StatSTWRounds),
-					ld(&s.StatSTWRetries), ld(&s.StatRetryTimeout),
-					ld(&s.StatSTWBusy), ld(&s.StatSTWAlt), ld(&s.StatRetryPCInside),
-					ld(&s.StatRetryStack), ld(&s.StatRetryNested),
-					ld(&s.StatSTWThreadsMax),
-					time.Duration(ld(&s.StatSTWLastNs)),
+				log.Printf("runtime: stw rounds %d, last %v, max %v (longest "+
+					"wait %v); lease expiries %d, resets when a connection "+
+					"ended %d, sites restored %d, signal reinstalls %d",
+					ld(&s.StatSTWRounds), time.Duration(ld(&s.StatSTWLastNs)),
 					time.Duration(ld(&s.StatSTWMaxNs)),
-					ld(&s.StatLeaseExpiries), ld(&s.StatSitesRestored),
-					ld(&s.StatSigReinstalls))
+					time.Duration(ld(&s.StatSTWWaitMaxNs)),
+					ld(&s.StatLeaseExpiries), ld(&s.StatClosedResets),
+					ld(&s.StatSitesRestored), ld(&s.StatSigReinstalls))
 			}
 		}
 		before := stats(s)
-		opts := driver.Options{FaultLimit: 1, Lease: *lease}
+		opts := driver.Options{FaultLimit: 1, Lease: *lease, TestGCFlag: gcFlag}
 		if rng.Float64() < *spinFrac {
 			opts.Inject = proto.InjectSpin
 			opts.InjectEvery = uint32(1 + rng.Intn(8))
 		}
 		ses, err := driver.Attach(c, cp, opts)
 		if err != nil {
-			if ses != nil && isBusy(err) {
-				abandon(ses, err)
-				checkTarget("after an abandoned attach")
-				continue
-			}
 			if ses != nil {
 				fail("attach failed and could not restore its sites: %v", err)
-			}
-			if isBusy(err) {
-				log.Printf("round %d: attach: %v", st.rounds, err)
-				st.busy++
-				checkTarget("after a failed attach")
-				continue
 			}
 			if errors.Is(err, driver.ErrLeaseLost) {
 				log.Printf("round %d: attach: %v", st.rounds, err)
 				st.leaseLost++
+				reconnect("after a lease expiry")
 				checkTarget("after a lease expiry")
 				continue
+			}
+			if errors.Is(err, proto.ErrConn) {
+				fail("attach: %v", err)
 			}
 			st.attachErrs++
 			fn := blame(err, specs)
@@ -518,9 +517,6 @@ func main() {
 		end := start.Add(time.Duration(rng.Int63n(int64(*maxRound))))
 		on := true
 		lost := false
-		// busy is the error of a change of the patches that the runtime
-		// gave up (see -allow-busy).
-		var busy error
 	round:
 		for {
 			if now := time.Now(); !now.Before(end) {
@@ -537,9 +533,9 @@ func main() {
 					break
 				}
 			}
-			if _, err := ses.Poll(1<<16, k.Handle); isBusy(err) {
+			if _, err := ses.Poll(1<<16, k.Handle); errors.Is(err, driver.ErrLeaseLost) {
 				log.Printf("round %d: poll: %v", st.rounds, err)
-				busy = err
+				lost = true
 				break
 			} else if err != nil {
 				fail("poll: %v", err)
@@ -561,14 +557,8 @@ func main() {
 					log.Printf("round %d: toggle: %v", st.rounds, err)
 					lost = true
 					break round
-				} else if isBusy(err) {
-					log.Printf("round %d: toggle: %v", st.rounds, err)
-					busy = err
-					break round
 				} else if err != nil {
-					fail("toggle (on=%v): %v (stw busy %d, retries %d)", on, err,
-						atomic.LoadUint64(&ses.C.S.StatSTWBusy),
-						atomic.LoadUint64(&ses.C.S.StatSTWRetries))
+					fail("toggle (on=%v): %v", on, err)
 				}
 				st.toggles++
 				if on {
@@ -590,11 +580,6 @@ func main() {
 			// the time, the rounds that keep it are few and short, and
 			// without these the specs known to fire could stay empty.
 			st.leaseLost++
-			hot.learn(specs, ses, funcs)
-			checkTarget("after a lease expiry")
-		} else if busy != nil {
-			// The round ended early, with some probes possibly off: as
-			// after an expiry, only those that fired say something.
 			hot.learn(specs, ses, funcs)
 		} else {
 			silent := *wantAllFire && !allFired(specs, firedFns(ses, funcs), hot.inlined)
@@ -631,14 +616,9 @@ func main() {
 				log.Printf("round %d: %d functions fired: hotRun ends while on %d "+
 					"(whole %v), in all %d; hotCgoRun ends while on %d "+
 					"(whole %v), in all %d; hotGC collecting ends while on %d "+
-					"(whole %v); "+
-					"restoring %d, lease %v, heartbeat %d, "+
-					"expiries %d", st.rounds, len(firedFns(ses, funcs)), runsOn,
-					runsWhole, hotRuns(), cgoRunsOn, cgoWhole, cgoRuns(), gcRunsOn,
-					gcWhole,
-					atomic.LoadUint64(&ss.Restoring),
-					time.Duration(atomic.LoadUint64(&ss.LeaseNs)),
-					atomic.LoadUint64(&ss.Heartbeat),
+					"(whole %v); lease expiries %d", st.rounds,
+					len(firedFns(ses, funcs)), runsOn, runsWhole, hotRuns(),
+					cgoRunsOn, cgoWhole, cgoRuns(), gcRunsOn, gcWhole,
 					atomic.LoadUint64(&ss.StatLeaseExpiries))
 				pcs, hits := ses.SiteHits()
 				for i := range pcs {
@@ -677,14 +657,7 @@ func main() {
 			"%d functions fired, %d site hits", st.rounds,
 			time.Since(start).Round(time.Millisecond), lost, len(specs),
 			len(siteHits), len(firedFns(ses, funcs)), roundHits)
-		abandoned := false
-		if busy != nil && !lost {
-			abandon(ses, busy)
-			abandoned = true
-		} else if err := ses.Detach(k.Handle); isBusy(err) && !lost {
-			abandon(ses, err)
-			abandoned = true
-		} else if err != nil {
+		if err := ses.Detach(k.Handle); err != nil {
 			fail("detach: %v", err)
 		}
 		if ses.Unquiesced > 0 {
@@ -706,14 +679,24 @@ func main() {
 		if k.Largest > st.largest {
 			st.largest, st.largestOf = k.Largest, k.LargestOf
 		}
+		// The lease can also expire while Detach ends it, if STALL stops
+		// this process between Detach's last request and the end of the
+		// lease: the runtime has no site left to restore then, but it
+		// closes the connection.
+		if !lost && ses.LeaseLost() {
+			log.Printf("round %d: the lease expired while detaching", st.rounds)
+			lost = true
+			st.leaseLost++
+		}
+		if lost {
+			reconnect("after a lease expiry")
+		}
 		after := stats(s)
 		if d := after.sub(before); d.aborts > 0 || d.budget > 0 || d.disabled > 0 {
 			fail("probes %v: %d runs aborted by faults, %d over budget, %d "+
 				"probes disabled", specs, d.aborts, d.budget, d.disabled)
 		}
-		// The reset of an abandoned session discards the records, and runs
-		// in progress can still add some.
-		if cons, prod := atomic.LoadUint64(&s.OutRing.Cons), atomic.LoadUint64(&s.OutRing.Prod); !abandoned && cons != prod {
+		if cons, prod := atomic.LoadUint64(&s.OutRing.Cons), atomic.LoadUint64(&s.OutRing.Prod); cons != prod {
 			fail("ring consumer stuck at %d of %d", cons, prod)
 		}
 		checkTarget("after detach")
@@ -737,24 +720,20 @@ func main() {
 		"an entry %d, calls decoded early for the buffer's budget %d\n",
 		atomic.LoadUint64(&s.OutRing.Dropped),
 		atomic.LoadUint64(&s.DropRing.Dropped), st.orphans, st.evictions)
-	fmt.Printf("stop-the-world: rounds %d, retries %d (pc inside %d, on a "+
-		"stack %d, nested %d, timeout %d, busy %d), stops sent with a "+
-		"fault signal %d, max threads %d, max %v\n",
-		s.StatSTWRounds, s.StatSTWRetries, s.StatRetryPCInside,
-		s.StatRetryStack, s.StatRetryNested, s.StatRetryTimeout,
-		s.StatSTWBusy, s.StatSTWAlt,
-		s.StatSTWThreadsMax, time.Duration(s.StatSTWMaxNs))
+	fmt.Printf("stop-the-world: rounds %d, max %v (longest wait %v, total "+
+		"%v), over 10ms %d\n", s.StatSTWRounds,
+		time.Duration(s.StatSTWMaxNs), time.Duration(s.StatSTWWaitMaxNs),
+		time.Duration(s.StatSTWTotalNs), s.StatSTWOver10ms)
 	fmt.Printf("sessions that lost their lease %d (runtime lease expiries "+
-		"%d); rounds ended by a stop of the world the target's goroutines "+
-		"did not take %d\n", st.leaseLost, s.StatLeaseExpiries, st.busy)
-	fmt.Printf("stop signals in probe runs or stubs %d; stubs freed %d, "+
-		"reused %d (reclaims %d, deferred by a thread %d); stale signal "+
-		"frames above a stack ignored %d; probe runs during a GC cycle %d; "+
+		"%d, resets when a connection ended %d)\n", st.leaseLost,
+		s.StatLeaseExpiries, s.StatClosedResets)
+	fmt.Printf("watchdog signals in probe runs or stubs %d; stubs freed %d, "+
+		"reused %d (reclaims %d); probe runs during a GC cycle %d; "+
 		"signals forwarded past a handler that never returned %d, faults "+
-		"that every handler chained back %d\n",
+		"that every handler chained back %d; watchdog sleeps %d, wakes %d\n",
 		s.StatSigInProbe, s.StatTrampFreed, s.StatTrampReused, s.StatReclaims,
-		s.StatReclaimDeferred, s.StatScanStale, s.StatRunInGC,
-		s.StatSigFwdStale, s.StatSigChainLoops)
+		s.StatRunInGC, s.StatSigFwdStale, s.StatSigChainLoops,
+		s.StatWatchdogSleeps, s.StatWatchdogWakes)
 	reasons := map[string]int{}
 	for _, why := range bad {
 		_, r, _ := strings.Cut(why, ": ")
@@ -820,7 +799,7 @@ func main() {
 		fail("no session lost its lease")
 	}
 	if *wantSigInProbe && s.StatSigInProbe == 0 {
-		fail("no stop signal interrupted a probe run or a stub")
+		fail("no watchdog signal interrupted a probe run or a stub")
 	}
 	fmt.Println("chaos OK")
 }
@@ -1001,11 +980,10 @@ func checkShared(ses *driver.Session) error {
 // slotState describes the runtime's view of probe i, for a failure report.
 func slotState(ses *driver.Session, i int) string {
 	pr := &ses.C.S.Probes[i]
-	return fmt.Sprintf("probe %d: enabled %d, gen %d, next %#x, inflight %d, "+
-		"faults %d, unpatched %v", i, atomic.LoadUint64(&pr.Enabled),
-		atomic.LoadUint32(&pr.Gen), atomic.LoadUint32(&pr.Next),
-		atomic.LoadUint32(&pr.Inflight), atomic.LoadUint64(&pr.Faults),
-		ses.Unpatched(i))
+	return fmt.Sprintf("probe %d: enabled %d, gen %d, inflight %d, "+
+		"faults %d, unpatched %v", i, atomic.LoadUint32(&pr.Enabled),
+		atomic.LoadUint32(&pr.Gen), atomic.LoadUint32(&pr.Inflight),
+		atomic.LoadUint64(&pr.Faults), ses.Unpatched(i))
 }
 
 // firedFns returns the functions that contain a site of ses that was hit.
@@ -1606,4 +1584,12 @@ func sampleThreads(pid int, tids []string) {
 			log.Printf("thread %d: %s", tid, smp)
 		}
 	}
+}
+
+// sameFile reports whether a and b are the same file.
+func sameFile(a, b *os.File) bool {
+	var sa, sb syscall.Stat_t
+	return syscall.Fstat(int(a.Fd()), &sa) == nil &&
+		syscall.Fstat(int(b.Fd()), &sb) == nil &&
+		sa.Dev == sb.Dev && sa.Ino == sb.Ino
 }

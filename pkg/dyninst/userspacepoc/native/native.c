@@ -15,7 +15,9 @@
 //     and a new one inserted concurrently (BPF defers reuse through RCU).
 //     LRU maps evict an arbitrary entry when full.
 //   - RINGBUF maps are byte rings in the shared memory, in the format of
-//     BPF_MAP_TYPE_RINGBUF records.
+//     BPF_MAP_TYPE_RINGBUF records. Their locks and producer positions are
+//     private: the agent can write the shared memory, so a producer never
+//     waits on, or writes at, anything it finds there.
 //   - bpf_probe_read_user is a copy whose faults the runtime's fault
 //     handler turns into an error return (dynpoc_copy_user), so a bad
 //     address returns -EFAULT, as in BPF.
@@ -103,13 +105,21 @@ struct dn_map {
   uint8_t* keys;
   uint8_t* states; // 0 empty, 1 full, 2 deleted.
   int lock;
-  // RINGBUF.
+  // RINGBUF: the shared ring, and its private state.
   struct dynpoc_bring* ring;
+  struct dn_ring* rpriv;
   uint8_t* ring_data;
   // ring_cap is the capacity of ring_data. The copy in the shared memory is
   // for the reader and is not trusted here.
   uint64_t ring_cap;
 };
+
+// The private state of a byte ring: the producers' lock and position.
+struct dn_ring {
+  int lock;
+  uint64_t prod;
+};
+static struct dn_ring dn_out_ring, dn_drop_ring;
 
 static struct dynpoc_shm* dn_shm;
 static int dn_pid;
@@ -155,8 +165,31 @@ static struct dn_ctx* dn_ctx_new(int id) {
   return c;
 }
 
+// The watchdog thread sleeps while no run is in progress (see watchdog_main
+// in runtime.c): it sets dn_wd_sleeping, checks that no context is busy
+// (dn_any_busy), and waits on the flag. A run claims its context, then
+// reads the flag (dn_guarded), both sequentially consistent, like the
+// watchdog's store and loads: either the watchdog sees the context busy, or
+// the run sees the flag and wakes the watchdog.
+uint32_t dn_wd_sleeping;
+
+// FUTEX_WAKE | FUTEX_PRIVATE_FLAG: linux/futex.h conflicts with the BPF
+// shim's types.
+#define DN_FUTEX_WAKE_PRIVATE 129
+
+int dn_any_busy(void) {
+  for (uint32_t i = 0; i < DN_NCTX; i++) {
+    struct dn_ctx* c = __atomic_load_n(&dn_ctxs[i], __ATOMIC_SEQ_CST);
+    if (c && __atomic_load_n(&c->busy, __ATOMIC_SEQ_CST)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 // Claims a context for a run on thread tid, preferring the one the thread
-// used last. Returns NULL if all are busy.
+// used last. Returns NULL if all are busy. The claim is sequentially
+// consistent (see dn_wd_sleeping).
 static struct dn_ctx* dn_ctx_get(uint32_t tid) {
   for (uint32_t n = 0; n < DN_NCTX; n++) {
     uint32_t i = (tid + n) % DN_NCTX;
@@ -169,14 +202,14 @@ static struct dn_ctx* dn_ctx_get(uint32_t tid) {
       c->busy = 1;
       struct dn_ctx* expected = NULL;
       if (__atomic_compare_exchange_n(&dn_ctxs[i], &expected, c, 0,
-                                      __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+                                      __ATOMIC_SEQ_CST, __ATOMIC_ACQUIRE)) {
         return c;
       }
       dp_munmap(c, DN_CTX_SIZE);
       c = expected;
     }
     int idle = 0;
-    if (__atomic_compare_exchange_n(&c->busy, &idle, 1, 0, __ATOMIC_ACQUIRE,
+    if (__atomic_compare_exchange_n(&c->busy, &idle, 1, 0, __ATOMIC_SEQ_CST,
                                     __ATOMIC_RELAXED)) {
       return c;
     }
@@ -374,10 +407,12 @@ static struct dn_map* dn_map_new(const struct dn_map_desc* d, int type,
   case BPF_MAP_TYPE_RINGBUF:
     if (d && strcmp(d->name, "out_ringbuf") == 0) {
       m->ring = &dn_shm->out_ring;
+      m->rpriv = &dn_out_ring;
       m->ring_data = dn_shm->out_ring_data;
       m->ring_cap = DYNPOC_OUT_RING_CAP;
     } else if (d && strcmp(d->name, "drop_notify_ringbuf") == 0) {
       m->ring = &dn_shm->drop_ring;
+      m->rpriv = &dn_drop_ring;
       m->ring_data = dn_shm->drop_ring_data;
       m->ring_cap = DYNPOC_DROP_RING_CAP;
     }
@@ -600,14 +635,15 @@ long dn_ringbuf_output(struct dn_map* m, const void* data, uint64_t size,
     return -E2BIG;
   }
   uint64_t total = 8 + ((size + 7) & ~7ull);
-  dn_lock((int*)&r->lock);
-  uint64_t prod = r->prod;
+  struct dn_ring* rp = m->rpriv;
+  dn_lock(&rp->lock);
+  uint64_t prod = rp->prod;
   // The reader writes cons. A value past prod, or more than cap behind it,
   // makes the ring look full rather than letting a record overwrite unread
   // ones.
   uint64_t cons = __atomic_load_n(&r->cons, __ATOMIC_ACQUIRE);
   if (cons > prod || prod - cons > cap || prod - cons + total > cap) {
-    dn_unlock((int*)&r->lock);
+    dn_unlock(&rp->lock);
     __atomic_fetch_add(&r->dropped, 1, __ATOMIC_RELAXED);
     return -ENOSPC;
   }
@@ -623,8 +659,9 @@ long dn_ringbuf_output(struct dn_map* m, const void* data, uint64_t size,
     __atomic_store_n(&c->ring_hdr, hdr, __ATOMIC_RELEASE);
   }
   __atomic_store_n(hdr, (uint32_t)size | DYNPOC_BRING_BUSY, __ATOMIC_RELAXED);
+  rp->prod = prod + total;
   __atomic_store_n(&r->prod, prod + total, __ATOMIC_RELEASE);
-  dn_unlock((int*)&r->lock);
+  dn_unlock(&rp->lock);
 #ifdef DYNPOC_TEST
   if (c && c->inject == DYNPOC_INJECT_RING) {
     dn_test_fault();
@@ -739,6 +776,12 @@ int dn_guarded(uint32_t tid, uint32_t inject, void (*fn)(void*), void* arg,
   struct dn_ctx* c = dn_ctx_get(tid);
   if (!c) {
     return DN_RUN_NOCTX;
+  }
+  if (__atomic_load_n(&dn_wd_sleeping, __ATOMIC_SEQ_CST) &&
+      __atomic_exchange_n(&dn_wd_sleeping, 0, __ATOMIC_SEQ_CST)) {
+    __atomic_fetch_add(&dn_shm->stat_watchdog_wakes, 1, __ATOMIC_RELAXED);
+    dp_syscall(SYS_futex, &dn_wd_sleeping, DN_FUTEX_WAKE_PRIVATE, 1, NULL, NULL,
+               0);
   }
   c->tid = tid;
   c->inject = inject;

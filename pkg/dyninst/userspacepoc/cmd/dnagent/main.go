@@ -62,7 +62,7 @@ func main() {
 	expectCopyFaults := flag.Bool("expect-copy-faults", false, "fail unless "+
 		"the program read a bad address (with testprog -bad-pointers)")
 	lease := flag.Duration("lease", 2*time.Second, "the runtime removes the "+
-		"probes if the agent's heartbeat stops for this long (0: never)")
+		"probes if the agent sends nothing for this long (0: never)")
 	crashAfter := flag.Duration("crash-after", 0, "test: SIGKILL the agent "+
 		"this long after attaching")
 	inspect := flag.Bool("inspect", false, "only report the runtime's "+
@@ -111,7 +111,7 @@ func main() {
 			// The target's sites are reported as they are, not reset.
 			open = proto.Open
 		}
-		if c, err = open(int(conn.Shm.Fd()), 5*time.Second); err != nil {
+		if c, err = open(int(conn.Shm.Fd()), conn.Requests()); err != nil {
 			log.Fatal(err)
 		}
 		bias = c.S.ExeBias
@@ -227,13 +227,10 @@ func main() {
 	fmt.Printf("calls %d, with a return %d, unwound by a panic %d; drop "+
 		"notifications %v; events by pairing %v\n", k.Calls, k.Returns,
 		k.PanicUnwound, k.Drops, k.Pairing)
-	fmt.Printf("stop-the-world: rounds %d, retries %d (pc inside %d, on a "+
-		"stack %d, nested %d, timeout %d), max threads %d, last %v, max %v; "+
-		"toggles %d, slowest %v\n", s.StatSTWRounds, s.StatSTWRetries,
-		s.StatRetryPCInside, s.StatRetryStack, s.StatRetryNested,
-		s.StatRetryTimeout, s.StatSTWThreadsMax,
-		time.Duration(s.StatSTWLastNs), time.Duration(s.StatSTWMaxNs), toggles,
-		slowest)
+	fmt.Printf("stop-the-world: rounds %d, last %v, max %v (longest wait "+
+		"%v), over 10ms %d; toggles %d, slowest %v\n", s.StatSTWRounds,
+		time.Duration(s.StatSTWLastNs), time.Duration(s.StatSTWMaxNs),
+		time.Duration(s.StatSTWWaitMaxNs), s.StatSTWOver10ms, toggles, slowest)
 	aborts := s.StatAbortsFault + s.StatAbortsBudget
 	fmt.Printf("aborted runs: %d by faults, %d over budget (watchdog signals "+
 		"%d); per probe %v; probes disabled by the runtime %d; reads of bad "+
@@ -320,12 +317,13 @@ func inspectTarget(c *proto.Client, pid int, exe string) bool {
 	}
 	enabled := 0
 	for i := range s.Probes {
-		if atomic.LoadUint64(&s.Probes[i].Enabled) != 0 {
+		if atomic.LoadUint32(&s.Probes[i].Enabled) != 0 {
 			enabled++
 		}
 	}
-	fmt.Printf("lease %v, lease expiries %d, sites restored %d, enabled "+
-		"probes %d, handler calls %d\n", time.Duration(s.LeaseNs),
-		s.StatLeaseExpiries, s.StatSitesRestored, enabled, s.StatHandlerCalls)
+	fmt.Printf("lease expiries %d, resets when a connection ended %d, sites "+
+		"restored %d, enabled probes %d, handler calls %d\n",
+		s.StatLeaseExpiries, s.StatClosedResets, s.StatSitesRestored, enabled,
+		s.StatHandlerCalls)
 	return ok
 }

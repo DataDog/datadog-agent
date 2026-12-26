@@ -11,52 +11,34 @@ import (
 	"reflect"
 	"runtime"
 	"sync/atomic"
-	"syscall"
 	"time"
 	"unsafe"
 )
 
-// Go's stop of the world for the runtime's patches: a goroutine that the
-// runtime's control thread asks to stop Go's world with runtime.stopTheWorld
-// (see stw_run in runtime.c).
+// Go's stop of the world for the runtime's patches: the control goroutine
+// (Serve) stops Go's world with runtime.stopTheWorld around each change of
+// program text.
 //
-// The runtime does not let other packages link to stopTheWorld, so the
-// goroutine finds it in Go's function table and calls it through a func
-// value that holds its address.
+// The runtime does not let other packages link to stopTheWorld, so goload
+// finds it in Go's function table and calls it through a func value that
+// holds its address.
 
-// gostwBox mirrors struct dynpoc_gostw in runtime.c.
-type gostwBox struct {
-	state       uint32
-	ready       uint32
-	stops       uint64
-	timeouts    uint64
-	maxWaitNs   uint64
-	maxNs       uint64
-	maxTakeNs   uint64
-	totalTakeNs uint64
-	totalWaitNs uint64
-	totalNs     uint64
-	over10ms    uint64
+// stwStats mirrors struct dynpoc_stw_stats in runtime.c.
+type stwStats struct {
+	stops                uint64
+	maxNs, maxWaitNs     uint64
+	totalNs, totalWaitNs uint64
+	over10ms             uint64
 }
 
-// GoSTWStat holds what the goroutine and the control thread measured, in
-// nanoseconds: the take is from the request to the goroutine taking it, the
-// wait from the request to the world stopped, the stop from the request to
-// the world started again.
+// GoSTWStat holds the stops of the world, in nanoseconds: the wait is from
+// just before the stop to the world stopped, the stop from just before the
+// stop to just after the start.
 type GoSTWStat struct {
-	Stops, Timeouts, Over10ms       uint64
-	MaxTake, MaxWait, MaxStop       uint64
-	TotalTake, TotalWait, TotalStop uint64
+	Stops, Over10ms      uint64
+	MaxWait, MaxStop     uint64
+	TotalWait, TotalStop uint64
 }
-
-// The states of gostwBox.state (GOSTW_* in runtime.c).
-const (
-	gostwIdle     = 0
-	gostwReq      = 1
-	gostwStopping = 2
-	gostwStopped  = 3
-	gostwDone     = 4
-)
 
 // worldStop stands for runtime.worldStop, which stopTheWorld returns and
 // startTheWorld takes back since Go 1.22: a stwReason (uint8) and one int64
@@ -74,7 +56,6 @@ type worldStop struct {
 }
 
 var (
-	gostw *gostwBox
 	// The func values' code pointers: a func value points at a word that
 	// holds the function's address.
 	stopPC, startPC uintptr
@@ -82,26 +63,27 @@ var (
 	startFn         func(w worldStop)
 )
 
-// GoSTWStats returns the stops the goroutine served; zero if it did not
-// start.
+// GoSTWStats returns the stops of the world the runtime's patches made;
+// zero if the runtime did not start.
 func GoSTWStats() GoSTWStat {
-	b := gostw
-	if b == nil {
+	mu.Lock()
+	rt := the
+	mu.Unlock()
+	if rt == nil {
 		return GoSTWStat{}
 	}
+	b := rt.stats
 	return GoSTWStat{
-		Stops: atomic.LoadUint64(&b.stops), Timeouts: atomic.LoadUint64(&b.timeouts),
-		Over10ms: atomic.LoadUint64(&b.over10ms),
-		MaxTake:  atomic.LoadUint64(&b.maxTakeNs), MaxWait: atomic.LoadUint64(&b.maxWaitNs),
-		MaxStop:   atomic.LoadUint64(&b.maxNs),
-		TotalTake: atomic.LoadUint64(&b.totalTakeNs),
-		TotalWait: atomic.LoadUint64(&b.totalWaitNs), TotalStop: atomic.LoadUint64(&b.totalNs),
+		Stops: atomic.LoadUint64(&b.stops), Over10ms: atomic.LoadUint64(&b.over10ms),
+		MaxWait: atomic.LoadUint64(&b.maxWaitNs), MaxStop: atomic.LoadUint64(&b.maxNs),
+		TotalWait: atomic.LoadUint64(&b.totalWaitNs),
+		TotalStop: atomic.LoadUint64(&b.totalNs),
 	}
 }
 
 // The argument sizes (in bytes, as Go's function table records them for
-// tracebacks) of stopTheWorld and startTheWorld for each signature that the
-// calls in serveGoSTW handle, read from each release's toolchain. The size
+// tracebacks) of stopTheWorld and startTheWorld for each signature that
+// Runtime.stopped handles, read from each release's toolchain. The size
 // does not count results, but startTheWorld takes back the worldStop that
 // stopTheWorld returns, so its size tells the worldStop.
 var knownSTWArgs = []struct {
@@ -113,10 +95,10 @@ var knownSTWArgs = []struct {
 	{8, 32, "Go 1.23 to 1.27"},
 }
 
-func startGoSTW(syms map[string]uintptr) error {
-	box, ok := syms["dynpoc_gostw"]
-	if !ok {
-		return errors.New("no dynpoc_gostw in the image")
+// findSTW sets stopFn and startFn.
+func findSTW() error {
+	if stopFn != nil {
+		return nil
 	}
 	t0 := time.Now()
 	stop, start, err := GoSTWFuncs()
@@ -136,10 +118,6 @@ func startGoSTW(syms map[string]uintptr) error {
 	stopPC, startPC = stop.Entry, start.Entry
 	*(*unsafe.Pointer)(unsafe.Pointer(&stopFn)) = unsafe.Pointer(&stopPC)
 	*(*unsafe.Pointer)(unsafe.Pointer(&startFn)) = unsafe.Pointer(&startPC)
-	// The struct is in the image's mapping, which Go's heap does not own and
-	// which is never unmapped (go vet cannot know).
-	gostw = (*gostwBox)(unsafe.Pointer(box))
-	go serveGoSTW(gostw)
 	fmt.Fprintf(os.Stderr, "goload: Go's stop of the world: found "+
 		"stopTheWorld and startTheWorld in %v\n", took.Round(time.Microsecond))
 	return nil
@@ -278,42 +256,4 @@ func auxvEntry() (uintptr, error) {
 		}
 	}
 	return 0, errors.New("no AT_ENTRY in /proc/thread-self/auxv")
-}
-
-const (
-	futexWait = 128 | 0 // FUTEX_WAIT_PRIVATE
-	futexWake = 128 | 1 // FUTEX_WAKE_PRIVATE
-)
-
-// serveGoSTW serves the control thread's requests for good. While Go's
-// world is stopped it makes only raw system calls: a syscall.Syscall would
-// give up its P.
-func serveGoSTW(b *gostwBox) {
-	runtime.LockOSThread()
-	atomic.StoreUint32(&b.ready, 1)
-	for {
-		s := atomic.LoadUint32(&b.state)
-		if s != gostwReq {
-			_, _, _ = syscall.Syscall6(syscall.SYS_FUTEX,
-				uintptr(unsafe.Pointer(&b.state)), futexWait, uintptr(s), 0, 0, 0)
-			continue
-		}
-		if !atomic.CompareAndSwapUint32(&b.state, gostwReq, gostwStopping) {
-			continue
-		}
-		_, _, _ = syscall.RawSyscall6(syscall.SYS_FUTEX,
-			uintptr(unsafe.Pointer(&b.state)), futexWake, 1<<31-1, 0, 0, 0)
-		w := stopFn(0 /* reason: unknown */)
-		atomic.StoreUint32(&b.state, gostwStopped)
-		_, _, _ = syscall.RawSyscall6(syscall.SYS_FUTEX,
-			uintptr(unsafe.Pointer(&b.state)), futexWake, 1<<31-1, 0, 0, 0)
-		for atomic.LoadUint32(&b.state) == gostwStopped {
-			_, _, _ = syscall.RawSyscall6(syscall.SYS_FUTEX,
-				uintptr(unsafe.Pointer(&b.state)), futexWait, gostwStopped, 0, 0, 0)
-		}
-		startFn(w)
-		atomic.StoreUint32(&b.state, gostwIdle)
-		_, _, _ = syscall.RawSyscall6(syscall.SYS_FUTEX,
-			uintptr(unsafe.Pointer(&b.state)), futexWake, 1<<31-1, 0, 0, 0)
-	}
 }

@@ -2,10 +2,11 @@
 //
 // Loaded into a running Go program (cgo or static) by goload, which a tracer
 // calls; nothing else runs it. dynpoc_start creates the shared memory (a
-// sealed memfd, which the tracer passes to the agent) and starts a control
-// thread that executes commands from the agent: allocate trampoline memory
-// near program text, write trampolines, and patch program text while Go's
-// world is stopped (by a goroutine that goload starts, see stw_run).
+// sealed memfd, which the tracer passes to the agent) and starts the
+// watchdog thread. goload's control goroutine serves the agent's requests
+// from the handoff socket, calling dynpoc_exec for each: allocate
+// trampoline memory near program text, write trampolines, configure probes,
+// and patch program text while Go's world is stopped (see stw_request).
 // The probe handler (dynpoc_handler_*) runs on the g0 stack of the thread
 // that hit the probe, reached through the per-arch trampolines in tramp_*.S,
 // and runs the natively compiled dyninst program, which writes its events to
@@ -45,6 +46,7 @@
 #endif
 
 #define HIDDEN __attribute__((visibility("hidden")))
+#define EXPORT __attribute__((visibility("default")))
 
 // Offsets read by the trampoline bodies in tramp_*.S.
 HIDDEN uint64_t dynpoc_off_g_m;
@@ -69,6 +71,58 @@ static const volatile int32_t *go_async_preempt_off;
 static struct dynpoc_shm *shm;
 static pid_t self_pid;
 static long page_size;
+
+// The runtime's settings (DYNPOC_OP_CONFIG).
+static struct dynpoc_config cfg;
+
+// A probe slot. Only the control goroutine changes one, through requests;
+// the handlers and the fault handler read it.
+struct probe {
+  uint64_t enabled;
+  uint64_t cookie;
+  uint64_t inject_pc;
+  // The fault handler's entries. The control goroutine clears their keys
+  // (reloc_pc, trap_pc) before it changes the other fields, and sets them
+  // last (remap_set).
+  struct dynpoc_remap remap;
+  uint64_t faults;
+  uint32_t disabled;
+  uint32_t test_inject;
+  uint32_t test_every;
+  // Incremented (modulo DYNPOC_PROBE_GEN_MASK + 1) each time the slot goes
+  // to a new probe. A run whose probe id carries another generation comes
+  // from the stub of an earlier probe, entered before its site was
+  // restored: the handler skips it.
+  uint32_t gen;
+  // Probes at the same place share the first one's site and stub, which
+  // runs each in turn: next is 1 + the id of the next probe of the site, 0
+  // for the last. It is followed only while gen still matches.
+  uint32_t next;
+};
+static struct probe probes[DYNPOC_MAX_PROBES];
+
+// The fault-handling entries of probes whose slots went to other probes:
+// stubs are not unmapped, and a thread can still be in an earlier probe's
+// stub after its site was restored. A ring, whose oldest entry goes.
+static struct dynpoc_remap retired[DYNPOC_MAX_RETIRED];
+static uint64_t nretired;
+
+// A request that stops Go's world (see stw_request): what runs with the
+// world stopped, its result (-ECANCELED if it did not run), and the step
+// that finishes the request after.
+static int (*stw_act)(void *);
+static void *stw_arg;
+// stw_act's result, or -ECANCELED if it did not run.
+static int stw_result;
+static int64_t (*cmd_cont)(uint64_t *result_addr);
+static uint64_t stw_t0, stw_wait;
+
+// Entry i of the fault handler's tables: the probes', then the retired.
+#define NREMAP (DYNPOC_MAX_PROBES + DYNPOC_MAX_RETIRED)
+static struct dynpoc_remap *remap_entry(int i) {
+  return i < DYNPOC_MAX_PROBES ? &probes[i].remap
+                               : &retired[i - DYNPOC_MAX_PROBES];
+}
 
 // Returns the thread id of the M running goroutine g, from m.procid (Go
 // records it there for every M); without the offset, asks the kernel.
@@ -107,20 +161,21 @@ static int clobber_regs;
 
 // Returns the probe if it is enabled, counting the hit and choosing the test
 // injection for it; the caller ends the run with probe_done. Sets *next to
-// the probe's next (see dynpoc_probe.next) if id is current, else to 0.
-static struct dynpoc_probe *probe_hit(uint32_t id, uint32_t *inject,
-                                      uint32_t *next) {
+// the probe's next if id is current, else to 0.
+static struct probe *probe_hit(uint32_t id, uint32_t *inject,
+                               uint32_t *next) {
   *next = 0;
   uint32_t slot = id & ((1u << DYNPOC_PROBE_ID_BITS) - 1);
   uint32_t gen = id >> DYNPOC_PROBE_ID_BITS;
   if (slot >= DYNPOC_MAX_PROBES || gen > DYNPOC_PROBE_GEN_MASK) {
     return NULL;
   }
-  struct dynpoc_probe *p = &shm->probes[slot];
-  // Sequentially consistent with the agent's clearing of enabled and its
-  // reads of inflight: either it sees this run, or the run sees the probe
-  // disabled.
-  __atomic_add_fetch(&p->inflight, 1, __ATOMIC_SEQ_CST);
+  struct probe *p = &probes[slot];
+  struct dynpoc_probe_stat *st = &shm->probes[slot];
+  // Sequentially consistent with the control goroutine's clearing of
+  // enabled, after which the agent reads inflight: either it sees this run,
+  // or the run sees the probe disabled.
+  __atomic_add_fetch(&st->inflight, 1, __ATOMIC_SEQ_CST);
   int current =
       (__atomic_load_n(&p->gen, __ATOMIC_ACQUIRE) & DYNPOC_PROBE_GEN_MASK) ==
       gen;
@@ -128,11 +183,11 @@ static struct dynpoc_probe *probe_hit(uint32_t id, uint32_t *inject,
     *next = __atomic_load_n(&p->next, __ATOMIC_ACQUIRE);
   }
   if (!current || !__atomic_load_n(&p->enabled, __ATOMIC_SEQ_CST)) {
-    __atomic_sub_fetch(&p->inflight, 1, __ATOMIC_RELEASE);
+    __atomic_sub_fetch(&st->inflight, 1, __ATOMIC_RELEASE);
     return NULL;
   }
   __atomic_fetch_add(&shm->stat_handler_calls, 1, __ATOMIC_RELAXED);
-  uint64_t hit = __atomic_add_fetch(&p->hits, 1, __ATOMIC_RELAXED);
+  uint64_t hit = __atomic_add_fetch(&st->hits, 1, __ATOMIC_RELAXED);
   *inject = 0;
 #ifdef DYNPOC_TEST
   if (p->test_inject && p->test_every && hit % p->test_every == 0) {
@@ -144,15 +199,15 @@ static struct dynpoc_probe *probe_hit(uint32_t id, uint32_t *inject,
   return p;
 }
 
-static void probe_done(struct dynpoc_probe *p) {
-  __atomic_sub_fetch(&p->inflight, 1, __ATOMIC_RELEASE);
+static void probe_done(struct probe *p) {
+  __atomic_sub_fetch(&shm->probes[p - probes].inflight, 1, __ATOMIC_RELEASE);
 }
 
 #define DEFAULT_RUN_BUDGET_NS (20ull * 1000 * 1000)
 
 // Runs fn(arg) guarded (see dn_guarded) and accounts for an abort: the
-// probe is disabled once it has had shm->fault_limit aborted runs.
-static int run_guarded(struct dynpoc_probe *p, uint32_t tid, uint32_t inject,
+// probe is disabled once it has had cfg.fault_limit aborted runs.
+static int run_guarded(struct probe *p, uint32_t tid, uint32_t inject,
                        void (*fn)(void *), void *arg) {
   struct dn_abort ab;
   int r = dn_guarded(tid, inject, fn, arg, &ab);
@@ -166,15 +221,19 @@ static int run_guarded(struct dynpoc_probe *p, uint32_t tid, uint32_t inject,
   __atomic_fetch_add(ab.sig ? &shm->stat_aborts_fault
                             : &shm->stat_aborts_budget,
                      1, __ATOMIC_RELAXED);
-  p->last_sig = (uint32_t)ab.sig;
-  p->last_pc = ab.pc;
-  p->last_addr = ab.addr;
+  struct dynpoc_probe_stat *st = &shm->probes[p - probes];
+  st->last_sig = (uint32_t)ab.sig;
+  st->last_pc = ab.pc;
+  st->last_addr = ab.addr;
   uint64_t faults = __atomic_add_fetch(&p->faults, 1, __ATOMIC_RELAXED);
-  uint64_t limit = shm->fault_limit ? shm->fault_limit : 1;
+  __atomic_store_n(&st->faults, faults, __ATOMIC_RELAXED);
+  uint64_t limit = cfg.fault_limit ? cfg.fault_limit : 1;
   if (faults >= limit) {
-    __atomic_store_n(&p->enabled, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&p->enabled, 0, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&st->enabled, 0, __ATOMIC_RELAXED);
     uint32_t was = __atomic_exchange_n(&p->disabled, 1, __ATOMIC_ACQ_REL);
     if (!was) {
+      __atomic_store_n(&st->disabled, 1, __ATOMIC_RELEASE);
       __atomic_fetch_add(&shm->stat_probes_disabled, 1, __ATOMIC_RELAXED);
     }
   }
@@ -183,7 +242,7 @@ static int run_guarded(struct dynpoc_probe *p, uint32_t tid, uint32_t inject,
 
 // The work of one probe hit, run guarded.
 struct dyninst_run {
-  struct dynpoc_probe *p;
+  struct probe *p;
   const uint64_t *in;
 };
 
@@ -191,7 +250,7 @@ static void dyninst_body(void *arg) {
   struct dyninst_run *d = arg;
 #ifdef DYNPOC_TEST
   // Read in the guarded run: the address comes from the agent.
-  uint64_t gc = __atomic_load_n(&shm->test_gc_flag, __ATOMIC_RELAXED);
+  uint64_t gc = __atomic_load_n(&cfg.test_gc_flag, __ATOMIC_RELAXED);
   if (gc && __atomic_load_n((const uint8_t *)gc, __ATOMIC_RELAXED)) {
     __atomic_fetch_add(&shm->stat_run_in_gc, 1, __ATOMIC_RELAXED);
   }
@@ -208,7 +267,7 @@ static int run_site(uint32_t id, const uint64_t *regs, int n, uint32_t tid) {
   int ran = 0;
   for (int k = 0; k < DYNPOC_MAX_PROBES; k++) {
     uint32_t inject, next;
-    struct dynpoc_probe *dp = probe_hit(id, &inject, &next);
+    struct probe *dp = probe_hit(id, &inject, &next);
     if (dp) {
       uint64_t in[33];
       for (int i = 0; i < n - 1; i++) {
@@ -479,7 +538,7 @@ static int write_tramp(uint64_t addr, const uint8_t *data, uint32_t len) {
   return -EFAULT;
 }
 
-static int tramp_reclaim(void);
+static int64_t reclaim_request(int64_t (*cont)(uint64_t *));
 static int alloc_fresh(uint64_t target, uint64_t want, uint64_t range,
                        uint64_t *out);
 
@@ -516,12 +575,42 @@ static void tblock_add(uint64_t addr, uint64_t size) {
 // before mapping more trampoline memory.
 #define RECLAIM_MIN 32
 
+// The alloc_near request in progress, across the reclaims it asks for.
+static struct {
+  uint64_t target, want, range;
+} an;
+
+static int64_t alloc_fresh_step(uint64_t *out);
+
+// After a reclaim that alloc_near asked for while it had room.
+static int64_t alloc_after_reclaim(uint64_t *out) {
+  if (stw_result == 0 && tblock_reuse(an.target, an.want, an.range, out) == 0) {
+    return 0;
+  }
+  return alloc_fresh_step(out);
+}
+
+// After a reclaim that alloc_near asked for once it had no room left.
+static int64_t alloc_after_last_reclaim(uint64_t *out) {
+  if (stw_result) {
+    return stw_result;
+  }
+  return tblock_reuse(an.target, an.want, an.range, out);
+}
+
+static int64_t alloc_fresh_step(uint64_t *out) {
+  int r = alloc_fresh(an.target, an.want, an.range, out);
+  if (r == -ENOSPC && nquarantined > 0) {
+    return reclaim_request(alloc_after_last_reclaim);
+  }
+  return r;
+}
+
 // Returns trampoline space for size bytes within branch range of target.
 // Stubs are carved out of the trampoline pages one after another, sharing
 // pages, so that a stub costs 64 bytes or so rather than a page; freed
-// stubs are reused once tramp_reclaim shows that no thread can still be in
-// one.
-static int alloc_near(uint64_t target, uint64_t size, uint64_t *out) {
+// stubs are reused once a reclaim shows that no thread can still be in one.
+static int64_t alloc_near(uint64_t target, uint64_t size, uint64_t *out) {
 #if defined(__x86_64__)
   const uint64_t range = (1ull << 31) - (16ull << 20);
 #else
@@ -530,19 +619,16 @@ static int alloc_near(uint64_t target, uint64_t size, uint64_t *out) {
   if (size == 0 || size > (1u << 20)) {
     return -EINVAL;
   }
-  uint64_t want = (size + 63) & ~63ull;
-  if (tblock_reuse(target, want, range, out) == 0) {
+  an.target = target;
+  an.want = (size + 63) & ~63ull;
+  an.range = range;
+  if (tblock_reuse(an.target, an.want, an.range, out) == 0) {
     return 0;
   }
-  if (nquarantined >= RECLAIM_MIN && tramp_reclaim() == 0 &&
-      tblock_reuse(target, want, range, out) == 0) {
-    return 0;
+  if (nquarantined >= RECLAIM_MIN) {
+    return reclaim_request(alloc_after_reclaim);
   }
-  int r = alloc_fresh(target, want, range, out);
-  if (r == -ENOSPC && nquarantined > 0 && tramp_reclaim() == 0) {
-    r = tblock_reuse(target, want, range, out);
-  }
-  return r;
+  return alloc_fresh_step(out);
 }
 
 // Carves want bytes within range of target out of the trampoline pages,
@@ -626,8 +712,8 @@ typedef void (*sighandler_fn)(int);
 // installed before it (normally the Go runtime's).
 //
 // Code the probes patched in depends on some of these handlers for as long
-// as it is live, so the control thread puts ours back in front whenever
-// someone replaces it (housekeeping). The replacing handler may itself
+// as it is live, so the watchdog thread puts ours back in front whenever
+// someone replaces it (watchdog_main). The replacing handler may itself
 // chain to ours, the handler it replaced: forwarding to it then comes back
 // to ours, which on that second entry forwards to the next handler (see
 // chain_target), ending the loop.
@@ -803,10 +889,25 @@ static void chain_forward(struct chain *c, int sig, siginfo_t *si,
   __atomic_store_n(&c->fwd[slot], 0, __ATOMIC_RELEASE);
 }
 
+// Serializes chain_install between the control goroutine and the watchdog
+// thread.
+static int chain_lock;
+
+static int chain_install_locked(struct chain *c);
+
 // Installs c's handler unless it is still installed. If someone
 // (signal.Reset, a C library) replaced it since, it chains to whatever is
 // there now.
 static int chain_install(struct chain *c) {
+  while (__atomic_exchange_n(&chain_lock, 1, __ATOMIC_ACQUIRE)) {
+    dp_syscall(SYS_sched_yield, 0);
+  }
+  int r = chain_install_locked(c);
+  __atomic_store_n(&chain_lock, 0, __ATOMIC_RELEASE);
+  return r;
+}
+
+static int chain_install_locked(struct chain *c) {
   struct dp_sigaction cur;
   long r = dp_rt_sigaction(c->sig, NULL, &cur);
   if (r != 0) {
@@ -979,25 +1080,17 @@ static void fault_handler(int sig, siginfo_t *si, void *ucv) {
   if (abort_run(sig, si, ucv, 0 /* watchdog */)) {
     return;
   }
-  // The agent changes the entries below while threads fault: an entry is
-  // used only if its key (trap_pc, reloc_pc) reads the same before and after
-  // its other fields (see the driver's setRemap).
+  // The control goroutine changes the entries below while threads fault: an
+  // entry is used only if its key (trap_pc, reloc_pc) reads the same before
+  // and after its other fields (see remap_set).
 #if defined(__x86_64__)
   // An int3 line-probe site: the thread continues at the probe's stub, as
   // if a jmp had been there. The stub runs the displaced instruction and
   // jumps back after it.
   if (sig == SIGTRAP) {
-    for (int i = 0; i < DYNPOC_MAX_PROBES + DYNPOC_MAX_RETIRED; i++) {
-      uint64_t *tp, *sp;
-      if (i < DYNPOC_MAX_PROBES) {
-        struct dynpoc_probe *p = &shm->probes[i];
-        tp = &p->trap_pc;
-        sp = &p->trap_stub;
-      } else {
-        struct dynpoc_remap *m = &shm->retired[i - DYNPOC_MAX_PROBES];
-        tp = &m->trap_pc;
-        sp = &m->trap_stub;
-      }
+    for (int i = 0; i < NREMAP; i++) {
+      struct dynpoc_remap *m = remap_entry(i);
+      uint64_t *tp = &m->trap_pc, *sp = &m->trap_stub;
       uint64_t trap = __atomic_load_n(tp, __ATOMIC_ACQUIRE);
       if (trap == 0 || trap + 1 != *pc) {
         continue;
@@ -1012,19 +1105,9 @@ static void fault_handler(int sig, siginfo_t *si, void *ucv) {
   }
 #endif
   if (sig == SIGSEGV || sig == SIGBUS || sig == SIGFPE) {
-    for (int i = 0; i < DYNPOC_MAX_PROBES + DYNPOC_MAX_RETIRED; i++) {
-      uint64_t *rp, *op, *np;
-      if (i < DYNPOC_MAX_PROBES) {
-        struct dynpoc_probe *p = &shm->probes[i];
-        rp = &p->reloc_pc;
-        op = &p->orig_pc;
-        np = &p->reloc_len;
-      } else {
-        struct dynpoc_remap *m = &shm->retired[i - DYNPOC_MAX_PROBES];
-        rp = &m->reloc_pc;
-        op = &m->orig_pc;
-        np = &m->reloc_len;
-      }
+    for (int i = 0; i < NREMAP; i++) {
+      struct dynpoc_remap *m = remap_entry(i);
+      uint64_t *rp = &m->reloc_pc, *op = &m->orig_pc, *np = &m->reloc_len;
       uint64_t reloc = __atomic_load_n(rp, __ATOMIC_ACQUIRE);
       if (reloc == 0) {
         continue;
@@ -1052,14 +1135,14 @@ static void fault_handler(int sig, siginfo_t *si, void *ucv) {
 
 static int fault_chains_installed(void);
 
-// Copies n bytes on the control thread, which reads addresses that may not
-// be mapped (the end of a stack, text the agent named). It reads them with
+// Copies n bytes for the control goroutine, which reads addresses that may
+// not be mapped (text the agent named). It reads them with
 // process_vm_readv from this process, which fails on an unmapped page
 // instead of faulting. A guarded copy (dynpoc_copy_user) faults there, and
 // depends on the runtime's fault handler taking the fault; a handler that a
-// C library installed in front of ours since housekeeping last put ours back
-// runs first instead, on a thread without the state that libc or Go set up
-// for their threads, and crashes. Where process_vm_readv is refused (a
+// C library installed in front of ours since the watchdog last put ours
+// back runs first instead, on a thread running C code on a stack of
+// goload's, and can crash. Where process_vm_readv is refused (a
 // seccomp filter), it falls back to a guarded copy, putting our handlers
 // back in front first. Returns 0, or -EFAULT if a byte cannot be read.
 static int ctl_copy(void *dst, const void *src, uint64_t n) {
@@ -1183,42 +1266,31 @@ static int fault_chains_installed(void) {
   return 0;
 }
 
-// Program text changes while Go's world is stopped. goload starts a
-// goroutine that serves this struct: it waits for a request, stops Go's
-// world with runtime.stopTheWorld, reports it, waits for the control thread
-// to finish, and starts the world again. The control
-// thread then writes with every goroutine at a safe point and every P
-// stopped, and no thread can run Go code that needs a P, which is any
-// patched code: a thread in a system call, in C or calling into Go through
-// cgo waits for a P before it runs Go code. Threads that block every signal
-// do not matter. Code that runs without a P (signal handlers, sysmon) is not
-// stopped; probes are only for code that runs on a goroutine.
-enum {
-  GOSTW_IDLE = 0,
-  GOSTW_REQ = 1,      // The control thread asks for a stop.
-  GOSTW_STOPPING = 2, // The goroutine took the request.
-  GOSTW_STOPPED = 3,  // Go's world is stopped.
-  GOSTW_DONE = 4,     // The control thread is done: start the world.
-};
+// Program text changes while Go's world is stopped. A request that changes
+// text or frees stubs prepares everything it can first, then returns
+// CMD_STW to the control goroutine (see dynpoc_exec), with stw_act set. The
+// goroutine stops Go's world with runtime.stopTheWorld, calls
+// dynpoc_stw_act, which runs stw_act, starts the world again, and calls
+// dynpoc_resume, which finishes the request with cmd_cont. Between the stop
+// and the start every goroutine but the control goroutine is at a safe
+// point and every other P is stopped, so no thread can run Go code that
+// needs a P, which is any patched code: a thread in a system call, in C or
+// calling into Go through cgo waits for a P before it runs Go code. Code
+// that runs without a P (signal handlers, sysmon) is not stopped; probes are
+// only for code that runs on a goroutine. A thread in a probe run or a stub
+// keeps its P, so the stop waits for it: the watchdog thread aborts a run
+// that takes too long.
+#define CMD_STW 1
 
-// The goroutine's side reads the layout from goload's mirror of this
-// struct.
-struct dynpoc_gostw {
-  uint32_t state;
-  // Set by the goroutine once it serves requests.
-  uint32_t ready;
-  uint64_t stops;       // Stops served.
-  uint64_t timeouts;    // Requests withdrawn before the goroutine took them.
-  uint64_t max_wait_ns; // Longest wait for the world to stop.
-  uint64_t max_ns;      // Longest stop, from the request to the restart.
-  uint64_t max_take_ns; // Longest wait for the goroutine to take a request.
-  uint64_t total_take_ns, total_wait_ns, total_ns;
-  uint64_t over_10ms; // Stops longer than 10ms.
-};
-__attribute__((visibility("default"))) struct dynpoc_gostw dynpoc_gostw;
 
-// How long a request waits for the goroutine to take it.
-#define GOSTW_TAKE_NS (2ull * 1000 * 1000 * 1000)
+// The stops, for goload's GoSTWStats (its mirror of this struct).
+struct dynpoc_stw_stats {
+  uint64_t stops;
+  uint64_t max_ns, max_wait_ns;
+  uint64_t total_ns, total_wait_ns;
+  uint64_t over_10ms;
+};
+EXPORT struct dynpoc_stw_stats dynpoc_stw_stats;
 
 #define MEMBARRIER_CMD_PRIVATE_EXPEDITED_SYNC_CORE 32
 #define MEMBARRIER_CMD_REGISTER_PRIVATE_EXPEDITED_SYNC_CORE 64
@@ -1236,52 +1308,12 @@ static int membarrier_register(void) {
   return (int)r;
 }
 
-static void gostw_set(uint32_t s) {
-  __atomic_store_n(&dynpoc_gostw.state, s, __ATOMIC_RELEASE);
-  dp_syscall(SYS_futex, &dynpoc_gostw.state, FUTEX_WAKE_PRIVATE, INT32_MAX,
-             NULL, NULL, 0);
-}
-
-// Waits up to 1ms for the state to leave s.
-static void gostw_wait(uint32_t s) {
-  struct timespec ts = {0, 1000 * 1000};
-  dp_syscall(SYS_futex, &dynpoc_gostw.state, FUTEX_WAIT_PRIVATE, s, &ts, NULL,
-             0);
-}
-
-// Signals the threads whose probe run is over budget, at most once a
-// millisecond, if the stop handler (the watchdog's) is installed.
-static void run_watchdog(void) {
-  static uint64_t last;
-  uint64_t now = now_ns();
-  if (!urg_chain.installed || now - last < 1000 * 1000) {
-    return;
-  }
-  last = now;
-  // Housekeeping reinstalls the handler too, but not while a stop of the
-  // world waits here for a run to end: a handler someone installed since
-  // would take the signal, and the run, and so the stop, would not end.
-  chain_install(&urg_chain);
-  uint64_t budget = shm->run_budget_ns ? shm->run_budget_ns
-                                       : DEFAULT_RUN_BUDGET_NS;
-  int n = dn_watchdog(now, budget, urg_chain.sig);
-  if (n) {
-    __atomic_fetch_add(&shm->stat_watchdog_signals, (uint64_t)n,
-                       __ATOMIC_RELAXED);
-  }
-}
-
-// Calls act(arg) with Go's world stopped, and returns its result, or -ETIME
-// if the goroutine did not take the request within GOSTW_TAKE_NS: the
-// process is too short of CPU for its goroutines to run, and the command
-// fails. There are no stopped threads to check: Go stops goroutines only at
-// safe points, and the agent patches only regions with no safe point
-// inside. Its waits run the watchdog: Go's stop waits for every thread to
-// reach a safe point, which a thread stuck in a probe run reaches only once
-// the watchdog aborts the run.
-static int stw_run(int (*act)(void *), void *arg) {
-  // Patched code and guarded copies need the fault handlers, and the
-  // watchdog its signal's.
+// Asks for act(arg) to run with Go's world stopped, and for cont to finish
+// the request after. Patched code and guarded copies need the fault
+// handlers, and the watchdog its signal's: a run the stop waits for may
+// need the watchdog to end.
+static int64_t stw_request(int (*act)(void *), void *arg,
+                           int64_t (*cont)(uint64_t *)) {
   int r = fault_chains_installed();
   if (r == 0) {
     r = chain_install(&urg_chain);
@@ -1289,97 +1321,55 @@ static int stw_run(int (*act)(void *), void *arg) {
   if (r) {
     return r;
   }
-  uint64_t t0 = now_ns();
-  __atomic_fetch_add(&shm->stat_stw_rounds, 1, __ATOMIC_RELAXED);
-  gostw_set(GOSTW_REQ);
-  int warned = 0;
-  uint64_t take = 0;
-  for (;;) {
-    uint32_t s = __atomic_load_n(&dynpoc_gostw.state, __ATOMIC_ACQUIRE);
-    uint64_t dt = now_ns() - t0;
-    if (s != GOSTW_REQ && take == 0) {
-      take = dt;
-    }
-    if (s == GOSTW_STOPPED) {
-      break;
-    }
-    if (s == GOSTW_REQ && dt > GOSTW_TAKE_NS) {
-      uint32_t want = GOSTW_REQ;
-      if (__atomic_compare_exchange_n(&dynpoc_gostw.state, &want, GOSTW_IDLE,
-                                      0, __ATOMIC_ACQ_REL,
-                                      __ATOMIC_ACQUIRE)) {
-        __atomic_fetch_add(&dynpoc_gostw.timeouts, 1, __ATOMIC_RELAXED);
-        __atomic_fetch_add(&shm->stat_retry_timeout, 1, __ATOMIC_RELAXED);
-        return -ETIME;
-      }
-      continue;
-    }
-    // Once the goroutine took the request, a stop cannot be withdrawn.
-    if (!warned && dt > 5 * GOSTW_TAKE_NS) {
-      warned = 1;
-      dp_log("dynpoc: Go's world has not stopped after %llums (state %u)\n",
-             (unsigned long long)(dt / 1000000), s);
-    }
-    gostw_wait(s);
-    run_watchdog();
+  stw_act = act;
+  stw_arg = arg;
+  stw_result = -ECANCELED;
+  cmd_cont = cont;
+  return CMD_STW;
+}
+
+// Called by the control goroutine just before it stops the world.
+EXPORT int64_t dynpoc_stw_begin(void) {
+  stw_t0 = now_ns();
+  return 0;
+}
+
+// Called by the control goroutine with the world stopped.
+EXPORT int64_t dynpoc_stw_act(void) {
+  stw_wait = now_ns() - stw_t0;
+  if (stw_act) {
+    stw_result = stw_act(stw_arg);
+    stw_act = NULL;
   }
-  uint64_t wait = now_ns() - t0;
-  int result = act(arg);
   dp_syscall(SYS_membarrier, MEMBARRIER_CMD_PRIVATE_EXPEDITED_SYNC_CORE, 0, 0,
              0, 0, 0);
-  gostw_set(GOSTW_DONE);
-  for (uint32_t s;
-       (s = __atomic_load_n(&dynpoc_gostw.state, __ATOMIC_ACQUIRE)) !=
-       GOSTW_IDLE;) {
-    gostw_wait(s);
-    run_watchdog();
-  }
-  uint64_t dt = now_ns() - t0;
-  __atomic_fetch_add(&dynpoc_gostw.stops, 1, __ATOMIC_RELAXED);
-  dynpoc_gostw.total_take_ns += take;
-  dynpoc_gostw.total_wait_ns += wait;
-  dynpoc_gostw.total_ns += dt;
+  return 0;
+}
+
+// Called by the control goroutine once the world runs again.
+EXPORT int64_t dynpoc_stw_end(void) {
+  uint64_t dt = now_ns() - stw_t0;
+  struct dynpoc_stw_stats *st = &dynpoc_stw_stats;
+  __atomic_fetch_add(&st->stops, 1, __ATOMIC_RELAXED);
+  __atomic_fetch_add(&st->total_ns, dt, __ATOMIC_RELAXED);
+  __atomic_fetch_add(&st->total_wait_ns, stw_wait, __ATOMIC_RELAXED);
   if (dt > 10 * 1000 * 1000) {
-    dynpoc_gostw.over_10ms++;
+    __atomic_fetch_add(&st->over_10ms, 1, __ATOMIC_RELAXED);
   }
-  if (take > dynpoc_gostw.max_take_ns) {
-    dynpoc_gostw.max_take_ns = take;
+  if (dt > st->max_ns) {
+    __atomic_store_n(&st->max_ns, dt, __ATOMIC_RELAXED);
   }
-  if (wait > dynpoc_gostw.max_wait_ns) {
-    dynpoc_gostw.max_wait_ns = wait;
+  if (stw_wait > st->max_wait_ns) {
+    __atomic_store_n(&st->max_wait_ns, stw_wait, __ATOMIC_RELAXED);
   }
-  if (dt > dynpoc_gostw.max_ns) {
-    dynpoc_gostw.max_ns = dt;
-  }
+  shm->stat_stw_rounds = st->stops;
   shm->stat_stw_last_ns = dt;
-  if (dt > shm->stat_stw_max_ns) {
-    shm->stat_stw_max_ns = dt;
-  }
-  return result;
-}
-
-struct patch_args {
-  uint64_t addr;
-  const uint8_t *data, *expect;
-  uint32_t len;
-};
-
-static int patch_act(void *arg) {
-  const struct patch_args *a = arg;
-  if (a->expect && !text_equals(a->addr, a->expect, a->len)) {
-    __atomic_fetch_add(&shm->stat_text_stale, 1, __ATOMIC_RELAXED);
-    return -ESTALE;
-  }
-  return write_text(a->addr, a->data, a->len);
-}
-
-// Writes len bytes of data at addr with Go's world stopped. If expect is
-// not null, the live bytes must equal it (checked while the world is
-// stopped), or the patch fails with -ESTALE.
-static int stw_patch(uint64_t addr, const uint8_t *data, uint32_t len,
-                     const uint8_t *expect) {
-  struct patch_args a = {addr, data, expect, len};
-  return stw_run(patch_act, &a);
+  shm->stat_stw_max_ns = st->max_ns;
+  shm->stat_stw_wait_max_ns = st->max_wait_ns;
+  shm->stat_stw_total_ns = st->total_ns;
+  shm->stat_stw_wait_total_ns = st->total_wait_ns;
+  shm->stat_stw_over_10ms = st->over_10ms;
+  return 0;
 }
 
 static int in_block(uint64_t a, const struct tblock *b) {
@@ -1417,19 +1407,10 @@ static int reclaim_act(void *arg) {
     if (b->state != TB_QUARANTINED) {
       continue;
     }
-    for (int j = 0; j < DYNPOC_MAX_PROBES + DYNPOC_MAX_RETIRED; j++) {
-      uint64_t *reloc, *trap, stub;
-      if (j < DYNPOC_MAX_PROBES) {
-        struct dynpoc_probe *p = &shm->probes[j];
-        reloc = &p->reloc_pc;
-        trap = &p->trap_pc;
-        stub = p->trap_stub;
-      } else {
-        struct dynpoc_remap *m = &shm->retired[j - DYNPOC_MAX_PROBES];
-        reloc = &m->reloc_pc;
-        trap = &m->trap_pc;
-        stub = m->trap_stub;
-      }
+    for (int j = 0; j < NREMAP; j++) {
+      struct dynpoc_remap *m = remap_entry(j);
+      uint64_t *reloc = &m->reloc_pc, *trap = &m->trap_pc;
+      uint64_t stub = m->trap_stub;
       if (in_block(__atomic_load_n(reloc, __ATOMIC_ACQUIRE), b)) {
         __atomic_store_n(reloc, 0, __ATOMIC_RELEASE);
       }
@@ -1442,6 +1423,7 @@ static int reclaim_act(void *arg) {
     __atomic_fetch_add(&shm->stat_tramp_freed, 1, __ATOMIC_RELAXED);
   }
   nquarantined = 0;
+  __atomic_fetch_add(&shm->stat_reclaims, 1, __ATOMIC_RELAXED);
   return 0;
 }
 
@@ -1449,16 +1431,9 @@ static int reclaim_act(void *arg) {
 // in a stub or a probe handler: a goroutine stops only at a safe point of
 // Go code, and while a thread runs a stub or a handler (or a signal
 // handler that interrupted one), its goroutine keeps its P, which the stop
-// waits for.
-static int tramp_reclaim(void) {
-  if (nquarantined == 0) {
-    return 0;
-  }
-  int r = stw_run(reclaim_act, NULL);
-  if (r == 0) {
-    __atomic_fetch_add(&shm->stat_reclaims, 1, __ATOMIC_RELAXED);
-  }
-  return r;
+// waits for. cont finishes the request.
+static int64_t reclaim_request(int64_t (*cont)(uint64_t *)) {
+  return stw_request(reclaim_act, NULL, cont);
 }
 
 // Returns the trampoline address that the patch bytes data, for addr,
@@ -1476,15 +1451,9 @@ static uint64_t patch_branch_target(uint64_t addr, const uint8_t *data,
   if (len == 1 && data[0] == 0xcc) {
     // The entry the fault handler would use, a probe's or, for a site whose
     // probe slot was reused since, a retired one.
-    for (int i = 0; i < DYNPOC_MAX_PROBES + DYNPOC_MAX_RETIRED; i++) {
-      uint64_t *tp, *sp;
-      if (i < DYNPOC_MAX_PROBES) {
-        tp = &shm->probes[i].trap_pc;
-        sp = &shm->probes[i].trap_stub;
-      } else {
-        tp = &shm->retired[i - DYNPOC_MAX_PROBES].trap_pc;
-        sp = &shm->retired[i - DYNPOC_MAX_PROBES].trap_stub;
-      }
+    for (int i = 0; i < NREMAP; i++) {
+      uint64_t *tp = &remap_entry(i)->trap_pc;
+      uint64_t *sp = &remap_entry(i)->trap_stub;
       if (__atomic_load_n(tp, __ATOMIC_ACQUIRE) != addr) {
         continue;
       }
@@ -1510,8 +1479,7 @@ static uint64_t patch_branch_target(uint64_t addr, const uint8_t *data,
 static int tramp_free(uint64_t addr);
 
 // The runtime's record of the sites it patched. shm->sites is a copy for
-// the agent to read: the agent can write the shared memory, so the
-// runtime never trusts it for what it restores.
+// the agent to read.
 static struct dynpoc_site sites[DYNPOC_MAX_SITES];
 static uint32_t nsites;
 
@@ -1578,13 +1546,6 @@ static int tramp_free(uint64_t addr) {
   return 0;
 }
 
-// Set when the agent's lease expired, until the agent starts a new lease
-// or resets: the probes it then installs would have no lease to remove
-// them if it died, so patch_prepare refuses them.
-static int lease_lost;
-// See reset_all.
-static int reset_pending;
-
 // One site of a patch set: the agent's request, then what patch_prepare
 // found.
 struct patch_one {
@@ -1622,10 +1583,10 @@ static int patch_prepare(struct patch_one *p, uint8_t *taken) {
     }
   }
   // The address comes from the agent: read it with a guarded copy, so that
-  // a bad one fails the command instead of faulting. Only this thread
-  // writes program text, so what it reads stays live. The bytes may already
-  // be the new ones: say, a site the lease expiry restored before the agent
-  // restores it.
+  // a bad one fails the request instead of faulting. Only the control
+  // goroutine writes program text, so what it reads stays live. The bytes
+  // may already be the new ones: say, a site a reset restored before the
+  // agent restores it.
   if (fault_chains_installed() != 0 ||
       ctl_copy(p->before, (const void *)p->addr, p->len) != 0) {
     return -EFAULT;
@@ -1664,14 +1625,8 @@ static int patch_prepare(struct patch_one *p, uint8_t *taken) {
   }
   taken[p->s - sites] = 1;
   // A patch branches to a stub that is handed out: not one that a reset
-  // quarantined while an agent that missed its lease was still patching.
+  // quarantined.
   p->install = memcmp(p->data, p->s->orig, p->len) != 0;
-  if (p->install && lease_lost) {
-    if (!__atomic_load_n(&shm->lease_ns, __ATOMIC_ACQUIRE)) {
-      return -ESTALE;
-    }
-    lease_lost = 0;
-  }
   if (p->install) {
     uint64_t t = patch_branch_target(p->addr, p->data, p->len);
     if (t == 0 || !tramp_usable(t, 1)) {
@@ -1687,8 +1642,8 @@ struct patch_set {
 };
 
 _Static_assert(DYNPOC_MAX_SITES * sizeof(struct dynpoc_patch_rec) <=
-                   DYNPOC_CMD_DATA,
-               "a patch set of every site fits in a command");
+                   DYNPOC_REQ_DATA,
+               "a patch set of every site fits in a request");
 
 // Writes every site of the set, or none: it checks every expected bytes
 // first, and puts back the sites it wrote if a write fails. It returns
@@ -1729,14 +1684,50 @@ static int patch_set_act(void *arg) {
   return 0;
 }
 
+static struct patch_set patch_ps;
+
+// Finishes patch_sites once patch_set_act ran (or with nothing to write).
+static int64_t patch_sites_finish(uint64_t *result_addr) {
+  (void)result_addr;
+  struct patch_one *p = patch_ps.p;
+  uint32_t n = patch_ps.n;
+  int r = stw_result;
+  if (r == -ENOTRECOVERABLE) {
+    // The sites that keep the new bytes are published as such, so that the
+    // reset the agent then sends restores them.
+    for (uint32_t i = 0; i < n; i++) {
+      if (p[i].written) {
+        p[i].s->active = p[i].install;
+        publish_site((uint32_t)(p[i].s - sites));
+      }
+    }
+  }
+  if (r) {
+    return r;
+  }
+  for (uint32_t i = 0; i < n; i++) {
+    struct dynpoc_site *s = p[i].s;
+    if (p[i].skip) {
+      // A restore that is already done.
+      if (s && p[i].len == s->len && memcmp(p[i].data, s->orig, s->len) == 0) {
+        s->active = 0;
+        publish_site((uint32_t)(s - sites));
+      }
+      continue;
+    }
+    s->active = p[i].install;
+    publish_site((uint32_t)(s - sites));
+  }
+  return 0;
+}
+
 // Patches every site of p[0:n] in one stop of the world, or none: a failed
 // set leaves the text and the published sites as they were (see
 // patch_set_act for the exception). For each site, the live bytes must
 // equal expect if it is not null. Each site is recorded with the bytes it
 // replaced, so that the runtime can restore it without the agent; a patch
-// that writes a site's original bytes back makes it inactive. lo and hi
-// bound the region no thread may be inside while the bytes change.
-static int patch_sites(struct patch_one *p, uint32_t n) {
+// that writes a site's original bytes back makes it inactive.
+static int64_t patch_sites(struct patch_one *p, uint32_t n) {
   uint8_t taken[DYNPOC_MAX_SITES] = {0};
   int writes = 0;
   for (uint32_t i = 0; i < n; i++) {
@@ -1751,87 +1742,53 @@ static int patch_sites(struct patch_one *p, uint32_t n) {
     }
     writes += !p[i].skip;
   }
+  patch_ps = (struct patch_set){p, n};
   if (writes > 0) {
-    int r = fault_chains_installed();
-    if (r) {
-      return r;
-    }
-    struct patch_set ps = {p, n};
-    r = stw_run(patch_set_act, &ps);
-    if (r == -ENOTRECOVERABLE) {
-      // The sites that keep the new bytes are published as such, so that
-      // the reset the agent then sends restores them.
-      for (uint32_t i = 0; i < n; i++) {
-        if (p[i].written) {
-          p[i].s->active = p[i].install;
-          publish_site((uint32_t)(p[i].s - sites));
-        }
-      }
-    }
-    if (r) {
-      return r;
-    }
+    return stw_request(patch_set_act, &patch_ps, patch_sites_finish);
   }
-  int installed = 0;
-  for (uint32_t i = 0; i < n; i++) {
-    struct dynpoc_site *s = p[i].s;
-    if (p[i].skip) {
-      // A restore that is already done.
-      if (s && p[i].len == s->len && memcmp(p[i].data, s->orig, s->len) == 0) {
-        s->active = 0;
-        publish_site((uint32_t)(s - sites));
-      }
-      continue;
-    }
-    s->active = p[i].install;
-    publish_site((uint32_t)(s - sites));
-    installed |= p[i].install;
-  }
-  if (installed) {
-    // An agent that installs probes took over: the sites a reset failed to
-    // restore are its to restore.
-    reset_pending = 0;
-    __atomic_store_n(&shm->restoring, 0, __ATOMIC_RELEASE);
-  }
-  return 0;
+  stw_result = 0;
+  return patch_sites_finish(NULL);
 }
 
-// reset_all gives up on the sites left after this long; the control thread
-// retries them (housekeeping).
-#define RESET_DEADLINE_NS (5000ull * 1000 * 1000)
-// DYNPOC_OP_RESET: disables every probe, then restores every active site.
-// It returns 0 if every site is restored, and otherwise the last error,
-// with reset_pending set.
-static int reset_all(uint64_t *restored) {
-  for (int i = 0; i < DYNPOC_MAX_PROBES; i++) {
-    __atomic_store_n(&shm->probes[i].enabled, 0, __ATOMIC_RELEASE);
-  }
-  uint64_t start = now_ns();
-  uint64_t n = 0;
+// The sites reset_act restored.
+static uint8_t reset_done[DYNPOC_MAX_SITES];
+
+// Restores every active site, with the world stopped.
+static int reset_act(void *arg) {
+  (void)arg;
   int err = 0;
   for (uint32_t i = 0; i < nsites; i++) {
     struct dynpoc_site *s = &sites[i];
     if (!s->active) {
       continue;
     }
-    if (now_ns() - start > RESET_DEADLINE_NS) {
-      err = -EAGAIN;
-      break;
-    }
-    int r = stw_patch(s->addr, s->orig, s->len, NULL);
+    int r = write_text(s->addr, s->orig, s->len);
     if (r) {
       err = r;
       continue;
     }
-    s->active = 0;
-    publish_site(i);
-    __atomic_fetch_add(&shm->stat_sites_restored, 1, __ATOMIC_RELAXED);
-    n++;
+    reset_done[i] = 1;
   }
-  reset_pending = err != 0;
+  return err;
+}
+
+// Finishes DYNPOC_OP_RESET once reset_act ran (or with nothing to restore).
+static int64_t reset_finish(uint64_t *restored) {
+  uint64_t n = 0;
+  int left = 0;
+  for (uint32_t i = 0; i < nsites; i++) {
+    struct dynpoc_site *s = &sites[i];
+    if (reset_done[i]) {
+      reset_done[i] = 0;
+      s->active = 0;
+      publish_site(i);
+      __atomic_fetch_add(&shm->stat_sites_restored, 1, __ATOMIC_RELAXED);
+      n++;
+    }
+    left |= s->active;
+  }
   *restored = n;
-  if (!err) {
-    __atomic_store_n(&shm->restoring, 0, __ATOMIC_RELEASE);
+  if (!left) {
     // No site branches to a stub any more.
     for (uint32_t i = 0; i < ntblocks; i++) {
       if (tblocks[i].state == TB_USED) {
@@ -1840,117 +1797,160 @@ static int reset_all(uint64_t *restored) {
       }
     }
   }
-  return err;
+  return stw_result;
 }
 
-// Periodic work of the control thread, at most once a millisecond: the
-// run watchdog and the agent's lease.
-// Set after each command: a command is a sign of the agent's life, and the
-// heartbeats of an agent in this process stop while a command stops the
-// other threads.
-static int lease_touched;
+static void probe_enable(uint32_t slot, uint64_t on) {
+  __atomic_store_n(&probes[slot].enabled, on, __ATOMIC_SEQ_CST);
+  __atomic_store_n(&shm->probes[slot].enabled, (uint32_t)on,
+                   __ATOMIC_RELAXED);
+}
 
-static void housekeeping(void) {
-  static uint64_t last, hb_seen, hb_time, reset_retry;
-  static int armed;
-  uint64_t now = now_ns();
-  if (now - last < 1000 * 1000) {
-    return;
+// DYNPOC_OP_RESET: disables every probe, then restores every active site in
+// one stop of the world. It fails if a site could not be restored, which
+// stays active: the next reset tries it again.
+static int64_t reset_all(uint64_t why, uint64_t *restored) {
+  for (uint32_t i = 0; i < DYNPOC_MAX_PROBES; i++) {
+    probe_enable(i, 0);
   }
-  last = now;
-  shm->stat_skip_no_g = __atomic_load_n(&dynpoc_skips[0], __ATOMIC_RELAXED);
-  shm->stat_skip_not_curg =
-      __atomic_load_n(&dynpoc_skips[1], __ATOMIC_RELAXED);
-  shm->stat_skip_g0_low = __atomic_load_n(&dynpoc_skips[2], __ATOMIC_RELAXED);
-  // Patched code relies on the fault handlers (int3 sites, fault remaps)
-  // and the stop handler (the watchdog): put ours back in front if someone
-  // replaced them.
-  for (int i = 0; i < NFAULT_CHAINS; i++) {
-    if (fault_chains[i].installed) {
-      chain_install(&fault_chains[i]);
+  if (why == DYNPOC_RESET_LEASE) {
+    __atomic_fetch_add(&shm->stat_lease_expiries, 1, __ATOMIC_RELEASE);
+  } else if (why == DYNPOC_RESET_CLOSED) {
+    __atomic_fetch_add(&shm->stat_closed_resets, 1, __ATOMIC_RELEASE);
+  }
+  for (uint32_t i = 0; i < nsites; i++) {
+    if (sites[i].active) {
+      return stw_request(reset_act, NULL, reset_finish);
     }
   }
-  if (urg_chain.installed) {
-    chain_install(&urg_chain);
+  stw_result = 0;
+  return reset_finish(restored);
+}
+
+// Sets the fault-handling entry e to v: its keys (reloc_pc, trap_pc) are
+// cleared before the other fields change, and set last (see
+// fault_handler). Every store is atomic, so that none becomes visible out
+// of this order.
+static void remap_set(struct dynpoc_remap *e, const struct dynpoc_remap *v) {
+  __atomic_store_n(&e->reloc_pc, 0, __ATOMIC_RELEASE);
+  __atomic_store_n(&e->trap_pc, 0, __ATOMIC_RELEASE);
+  __atomic_store_n(&e->orig_pc, v->orig_pc, __ATOMIC_RELEASE);
+  __atomic_store_n(&e->reloc_len, v->reloc_len, __ATOMIC_RELEASE);
+  __atomic_store_n(&e->trap_stub, v->trap_stub, __ATOMIC_RELEASE);
+  if (v->reloc_pc) {
+    __atomic_store_n(&e->reloc_pc, v->reloc_pc, __ATOMIC_RELEASE);
   }
-  run_watchdog();
-  if (reset_pending && now - reset_retry > 100 * 1000 * 1000) {
-    // A restore that failed (say, a thread that did not stop) is retried
-    // until every site is restored or the agent patches again.
-    reset_retry = now;
-    uint64_t n = 0;
-    reset_all(&n);
+  if (v->trap_pc) {
+    __atomic_store_n(&e->trap_pc, v->trap_pc, __ATOMIC_RELEASE);
   }
-  uint64_t lease = __atomic_load_n(&shm->lease_ns, __ATOMIC_ACQUIRE);
-  uint64_t hb = __atomic_load_n(&shm->heartbeat, __ATOMIC_ACQUIRE);
-  if (!lease) {
-    armed = 0;
-    return;
+}
+
+// DYNPOC_OP_PROBE_SET.
+static int64_t probe_set(uint64_t slot, const uint8_t *data, uint32_t len,
+                         uint64_t *gen_out) {
+  struct dynpoc_probe_cfg pc;
+  if (slot >= DYNPOC_MAX_PROBES || len != sizeof(pc)) {
+    return -EINVAL;
   }
-  if (!armed || hb != hb_seen || lease_touched) {
-    lease_touched = 0;
-    armed = 1;
-    hb_seen = hb;
-    hb_time = now;
-    return;
+  memcpy(&pc, data, sizeof(pc));
+  struct probe *p = &probes[slot];
+  struct dynpoc_probe_stat *st = &shm->probes[slot];
+  probe_enable((uint32_t)slot, 0);
+  __atomic_store_n(&p->next, 0, __ATOMIC_RELEASE);
+  if (p->remap.reloc_pc || p->remap.trap_pc) {
+    remap_set(&retired[nretired % DYNPOC_MAX_RETIRED], &p->remap);
+    nretired++;
   }
-  if (now - hb_time <= lease) {
-    return;
+  static const struct dynpoc_remap none;
+  remap_set(&p->remap, &none);
+  // Every field but inflight: a thread that entered an earlier probe's stub
+  // can still be between its increment and decrement of the count
+  // (probe_hit), and finds the generation changed.
+  uint32_t gen = (p->gen + 1) & DYNPOC_PROBE_GEN_MASK;
+  p->cookie = pc.cookie;
+  p->inject_pc = pc.inject_pc;
+  p->test_inject = pc.test_inject;
+  p->test_every = pc.test_every;
+  __atomic_store_n(&p->faults, 0, __ATOMIC_RELAXED);
+  __atomic_store_n(&p->disabled, 0, __ATOMIC_RELAXED);
+  __atomic_store_n(&st->hits, 0, __ATOMIC_RELAXED);
+  __atomic_store_n(&st->faults, 0, __ATOMIC_RELAXED);
+  __atomic_store_n(&st->disabled, 0, __ATOMIC_RELAXED);
+  st->last_sig = 0;
+  st->last_pc = 0;
+  st->last_addr = 0;
+  __atomic_store_n(&p->gen, gen, __ATOMIC_RELEASE);
+  __atomic_store_n(&st->gen, gen, __ATOMIC_RELEASE);
+  *gen_out = gen;
+  return 0;
+}
+
+// DYNPOC_OP_PROBE_REMAP: the displaced instructions and the trap stub must
+// be in stubs that are handed out, and the PCs they stand for in program
+// text.
+static int64_t probe_remap(uint64_t slot, const uint8_t *data, uint32_t len) {
+  struct dynpoc_remap v;
+  if (slot >= DYNPOC_MAX_PROBES || len != sizeof(v)) {
+    return -EINVAL;
   }
-  // An agent that started a new lease since the load keeps it.
-  if (!__atomic_compare_exchange_n(&shm->lease_ns, &lease, 0, 0,
-                                   __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-    return;
+  memcpy(&v, data, sizeof(v));
+  if (v.reloc_pc &&
+      (v.reloc_len == 0 || v.reloc_len > DYNPOC_SITE_MAX_LEN ||
+       !tramp_usable(v.reloc_pc, v.reloc_len) ||
+       !in_program_text(v.orig_pc, v.orig_pc + v.reloc_len))) {
+    return -EINVAL;
   }
-  dp_log("dynpoc: no agent heartbeat for %llums: removing probes\n",
-         (unsigned long long)((now - hb_time) / 1000000));
-  __atomic_store_n(&shm->restoring, 1, __ATOMIC_RELAXED);
-  __atomic_fetch_add(&shm->stat_lease_expiries, 1, __ATOMIC_RELEASE);
-  lease_lost = 1;
-  armed = 0;
-  uint64_t n = 0;
-  int r = reset_all(&n);
-  dp_log("dynpoc: restored %llu sites (errno %d)\n", (unsigned long long)n,
-         -r);
+  if (v.trap_pc && (!tramp_usable(v.trap_stub, 1) ||
+                    !in_program_text(v.trap_pc, v.trap_pc + 1))) {
+    return -EINVAL;
+  }
+  remap_set(&probes[slot].remap, &v);
+  return 0;
 }
 
 // ---------------------------------------------------------------------------
-// Control thread.
+// Requests.
 
-static int64_t do_cmd(struct dynpoc_cmd *c, uint64_t *result_addr) {
+static int64_t do_cmd(const struct dynpoc_req_hdr *c, uint8_t *data,
+                      uint64_t *result_addr) {
+  if (c->len > DYNPOC_REQ_DATA) {
+    return -EINVAL;
+  }
   switch (c->op) {
   case DYNPOC_OP_CONFIG:
-    dynpoc_off_g_m = shm->off_g_m;
-    dynpoc_off_m_g0 = shm->off_m_g0;
-    dynpoc_off_g_sched_sp = shm->off_g_sched_sp;
-    dynpoc_off_g_stack_hi = shm->off_g_stack_hi;
-    dynpoc_off_g_stack_lo = shm->off_g_stack_lo;
-    dynpoc_off_m_curg = shm->off_m_curg;
-    dynpoc_off_m_gsignal = shm->off_m_gsignal;
-    off_g_goid = shm->off_g_goid;
-    off_m_procid = shm->off_m_procid;
+    if (c->len != sizeof(cfg)) {
+      return -EINVAL;
+    }
+    memcpy(&cfg, data, sizeof(cfg));
+    dynpoc_off_g_m = cfg.off_g_m;
+    dynpoc_off_m_g0 = cfg.off_m_g0;
+    dynpoc_off_g_sched_sp = cfg.off_g_sched_sp;
+    dynpoc_off_g_stack_hi = cfg.off_g_stack_hi;
+    dynpoc_off_g_stack_lo = cfg.off_g_stack_lo;
+    dynpoc_off_m_curg = cfg.off_m_curg;
+    dynpoc_off_m_gsignal = cfg.off_m_gsignal;
+    off_g_goid = cfg.off_g_goid;
+    off_m_procid = cfg.off_m_procid;
     go_async_preempt_off =
-        (const volatile int32_t *)(uintptr_t)shm->async_preempt_off_addr;
+        (const volatile int32_t *)(uintptr_t)cfg.async_preempt_off_addr;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     return 0;
   case DYNPOC_OP_ALLOC_NEAR:
     return alloc_near(c->addr, c->arg, result_addr);
   case DYNPOC_OP_WRITE:
-    if (c->len > DYNPOC_CMD_DATA) {
-      return -EINVAL;
-    }
-    return write_tramp(c->addr, c->data, c->len);
+    return write_tramp(c->addr, data, c->len);
   case DYNPOC_OP_PATCH_SET: {
     uint32_t n = (uint32_t)c->arg;
     if (n == 0 || n > DYNPOC_MAX_SITES ||
         c->len != n * sizeof(struct dynpoc_patch_rec)) {
       return -EINVAL;
     }
-    // Only the control thread runs commands.
+    // Only the control goroutine runs requests, one at a time.
     static struct patch_one p[DYNPOC_MAX_SITES];
+    static struct dynpoc_patch_rec recs[DYNPOC_MAX_SITES];
+    memcpy(recs, data, c->len);
     for (uint32_t i = 0; i < n; i++) {
-      const struct dynpoc_patch_rec *rec =
-          (const struct dynpoc_patch_rec *)c->data + i;
+      const struct dynpoc_patch_rec *rec = &recs[i];
       p[i] = (struct patch_one){
           .addr = rec->addr, .lo = rec->lo, .hi = rec->hi, .len = rec->len,
           .data = rec->data,
@@ -1959,95 +1959,185 @@ static int64_t do_cmd(struct dynpoc_cmd *c, uint64_t *result_addr) {
     return patch_sites(p, n);
   }
   case DYNPOC_OP_DN_VAR:
-    c->data[DYNPOC_DN_NAME_MAX - 1] = 0;
-    return dn_set_var((const char *)c->data, c->arg);
-  case DYNPOC_OP_DN_MAP:
-    c->data[DYNPOC_DN_NAME_MAX - 1] = 0;
-    return dn_map_create((const char *)c->data, (uint32_t)c->arg,
-                         (uint32_t)c->lo);
-  case DYNPOC_OP_DN_MAP_WRITE:
-    if (c->len < DYNPOC_DN_NAME_MAX || c->len > DYNPOC_CMD_DATA) {
+    if (c->len < DYNPOC_DN_NAME_MAX) {
       return -EINVAL;
     }
-    c->data[DYNPOC_DN_NAME_MAX - 1] = 0;
-    return dn_map_write((const char *)c->data, c->addr,
-                        c->data + DYNPOC_DN_NAME_MAX,
+    data[DYNPOC_DN_NAME_MAX - 1] = 0;
+    return dn_set_var((const char *)data, c->arg);
+  case DYNPOC_OP_DN_MAP:
+    if (c->len < DYNPOC_DN_NAME_MAX) {
+      return -EINVAL;
+    }
+    data[DYNPOC_DN_NAME_MAX - 1] = 0;
+    return dn_map_create((const char *)data, (uint32_t)c->arg,
+                         (uint32_t)c->lo);
+  case DYNPOC_OP_DN_MAP_WRITE:
+    if (c->len < DYNPOC_DN_NAME_MAX) {
+      return -EINVAL;
+    }
+    data[DYNPOC_DN_NAME_MAX - 1] = 0;
+    return dn_map_write((const char *)data, c->addr,
+                        data + DYNPOC_DN_NAME_MAX,
                         c->len - DYNPOC_DN_NAME_MAX);
   case DYNPOC_OP_RESET:
-    lease_lost = 0;
-    return reset_all(result_addr);
+    return reset_all(c->arg, result_addr);
   case DYNPOC_OP_FREE:
     return tramp_free(c->addr);
+  case DYNPOC_OP_PROBE_SET:
+    return probe_set(c->addr, data, c->len, result_addr);
+  case DYNPOC_OP_PROBE_REMAP:
+    return probe_remap(c->addr, data, c->len);
+  case DYNPOC_OP_PROBE_LINK:
+    if (c->addr >= DYNPOC_MAX_PROBES || c->arg > UINT32_MAX) {
+      return -EINVAL;
+    }
+    __atomic_store_n(&probes[c->addr].next, (uint32_t)c->arg,
+                     __ATOMIC_RELEASE);
+    return 0;
+  case DYNPOC_OP_PROBE_ENABLE:
+    if (c->addr >= DYNPOC_MAX_PROBES || c->arg > 1) {
+      return -EINVAL;
+    }
+    probe_enable((uint32_t)c->addr, c->arg);
+    return 0;
   default:
     return -ENOSYS;
   }
 }
 
-// Sleeps until the agent posts a command after done, or until housekeeping
-// is due: every millisecond while a site is patched (the watchdog), and
-// every 100ms otherwise (the lease and the retried restores). The agent
-// wakes the futex on the low 32 bits of cmd_seq (both architectures are
-// little-endian); the word is shared with the agent, so the futex is not
-// private.
-static void wait_for_command(uint64_t done) {
-  uint64_t ns = 100 * 1000 * 1000;
-  for (uint32_t i = 0; i < nsites; i++) {
-    if (sites[i].active) {
-      ns = 1000 * 1000;
-      break;
-    }
+// The request the control goroutine serves: it reads the header and the
+// data from the agent's socket into this buffer, calls dynpoc_exec, and
+// sends resp back.
+struct dynpoc_req {
+  struct dynpoc_req_hdr hdr;
+  uint8_t data[DYNPOC_REQ_DATA];
+  struct dynpoc_resp resp;
+};
+EXPORT struct dynpoc_req dynpoc_req;
+
+static int64_t cmd_done(int64_t r, uint64_t addr) {
+  if (r == CMD_STW) {
+    return CMD_STW;
   }
-  struct timespec ts = {0, (long)ns};
-  dp_syscall(SYS_futex, (uint32_t *)&shm->cmd_seq, FUTEX_WAIT, (uint32_t)done,
-             &ts, NULL, 0);
+  dynpoc_req.resp.result = r;
+  dynpoc_req.resp.result_addr = addr;
+  if (r < 0) {
+    dp_log("dynpoc: op %u failed: errno %d\n", dynpoc_req.hdr.op, (int)-r);
+  }
+  return 0;
 }
 
-// The control thread starts with every signal blocked (dp_spawn_thread):
-// process-directed signals (and Go's handlers for them) go to other
-// threads, and this thread must not be interrupted while others are
-// stopped.
-static void control_main(void *arg) {
+// Executes dynpoc_req. Returns 0 once resp is set, or CMD_STW if the
+// control goroutine must stop Go's world, call dynpoc_stw_act, start the
+// world, and call dynpoc_resume.
+EXPORT int64_t dynpoc_exec(void) {
+  uint64_t addr = 0;
+  cmd_cont = NULL;
+  int64_t r = do_cmd(&dynpoc_req.hdr, dynpoc_req.data, &addr);
+  return cmd_done(r, addr);
+}
+
+// Continues the request after a stop of the world, like dynpoc_exec.
+EXPORT int64_t dynpoc_resume(void) {
+  uint64_t addr = 0;
+  int64_t (*cont)(uint64_t *) = cmd_cont;
+  cmd_cont = NULL;
+  int64_t r = cont ? cont(&addr) : -EINVAL;
+  return cmd_done(r, addr);
+}
+
+// ---------------------------------------------------------------------------
+// The watchdog thread.
+
+// The watchdog's period while a run is in progress, how long it stays awake
+// after the last run, and how often it puts the signal handlers back while
+// sites are patched.
+#define WD_PERIOD_NS (1000ull * 1000)
+#define WD_IDLE_NS (50ull * 1000 * 1000)
+#define WD_CHAINS_NS (100ull * 1000 * 1000)
+
+static int sites_active(void) {
+  uint32_t n = __atomic_load_n(&nsites, __ATOMIC_RELAXED);
+  for (uint32_t i = 0; i < n; i++) {
+    if (__atomic_load_n(&sites[i].active, __ATOMIC_RELAXED)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+// Aborts the probe runs that are over budget, every millisecond while runs
+// are in progress, and puts the runtime's signal handlers back in front if
+// someone replaced them: patched code relies on the fault handlers (int3
+// sites, fault remaps) and on the watchdog's signal. It sleeps while no run
+// is in progress (see dn_wd_sleeping), waking every 100ms while sites are
+// patched, for the handlers. It starts with every signal blocked
+// (dp_spawn_thread): process-directed signals (and Go's handlers for them)
+// go to other threads.
+static void watchdog_main(void *arg) {
   (void)arg;
-  // Guarded copies (dynpoc_copy_user), which ctl_copy falls back to, rely
-  // on the fault handler, and the kernel kills the process for a
-  // synchronous fault in a thread that blocks the signal.
-  uint64_t faults = (1ull << (SIGSEGV - 1)) | (1ull << (SIGBUS - 1));
-  dp_syscall(SYS_rt_sigprocmask, SIG_UNBLOCK, &faults, NULL, 8);
-  __atomic_store_n(&shm->ready, 1, __ATOMIC_RELEASE);
-  uint64_t done = 0;
+  uint64_t idle_since = now_ns(), chains_at = 0;
   for (;;) {
-    housekeeping();
-    uint64_t seq = __atomic_load_n(&shm->cmd_seq, __ATOMIC_ACQUIRE);
-    if (seq == done) {
-      wait_for_command(done);
+    uint64_t now = now_ns();
+    shm->stat_skip_no_g = __atomic_load_n(&dynpoc_skips[0], __ATOMIC_RELAXED);
+    shm->stat_skip_not_curg =
+        __atomic_load_n(&dynpoc_skips[1], __ATOMIC_RELAXED);
+    shm->stat_skip_g0_low =
+        __atomic_load_n(&dynpoc_skips[2], __ATOMIC_RELAXED);
+    if (now - chains_at >= WD_CHAINS_NS) {
+      chains_at = now;
+      for (int i = 0; i < NFAULT_CHAINS; i++) {
+        if (__atomic_load_n(&fault_chains[i].installed, __ATOMIC_RELAXED)) {
+          chain_install(&fault_chains[i]);
+        }
+      }
+      if (__atomic_load_n(&urg_chain.installed, __ATOMIC_RELAXED)) {
+        chain_install(&urg_chain);
+      }
+    }
+    if (__atomic_load_n(&urg_chain.installed, __ATOMIC_RELAXED)) {
+      uint64_t budget = __atomic_load_n(&cfg.run_budget_ns, __ATOMIC_RELAXED);
+      int n = dn_watchdog(now, budget ? budget : DEFAULT_RUN_BUDGET_NS,
+                          urg_chain.sig);
+      if (n) {
+        __atomic_fetch_add(&shm->stat_watchdog_signals, (uint64_t)n,
+                           __ATOMIC_RELAXED);
+      }
+    }
+    if (dn_any_busy()) {
+      idle_since = now;
+    } else if (now - idle_since >= WD_IDLE_NS) {
+      __atomic_store_n(&dn_wd_sleeping, 1, __ATOMIC_SEQ_CST);
+      if (dn_any_busy()) {
+        __atomic_store_n(&dn_wd_sleeping, 0, __ATOMIC_SEQ_CST);
+        idle_since = now;
+        continue;
+      }
+      __atomic_fetch_add(&shm->stat_watchdog_sleeps, 1, __ATOMIC_RELAXED);
+      uint64_t ns = sites_active() ? WD_CHAINS_NS : 1000ull * 1000 * 1000;
+      struct timespec ts = {(time_t)(ns / 1000000000ull),
+                            (long)(ns % 1000000000ull)};
+      dp_syscall(SYS_futex, &dn_wd_sleeping, FUTEX_WAIT_PRIVATE, 1, &ts,
+                 NULL, 0);
+      __atomic_store_n(&dn_wd_sleeping, 0, __ATOMIC_SEQ_CST);
+      // Woken by a run, the watchdog times it; woken by the timeout, it
+      // puts the handlers back and sleeps again.
+      idle_since = dn_any_busy() ? now_ns() : 0;
+      chains_at = 0;
       continue;
     }
-    // The agent may write the mailbox at any time (say, the next command
-    // after it gave up waiting for this one), so the command is executed
-    // from a copy.
-    static struct dynpoc_cmd cmd;
-    memcpy(&cmd, &shm->cmd, sizeof(cmd));
-    uint64_t addr = 0;
-    int64_t r = do_cmd(&cmd, &addr);
-    lease_touched = 1;
-    shm->result = r;
-    shm->result_addr = addr;
-    __atomic_store_n(&shm->ack_seq, seq, __ATOMIC_RELEASE);
-    done = seq;
-    if (r < 0) {
-      dp_log("dynpoc: op %u failed: errno %d\n", cmd.op, (int)-r);
-    }
+    dp_sleep_ns(WD_PERIOD_NS);
   }
 }
 
 static int start_locked(void);
 
 // dynpoc_start starts the runtime: it creates the shared memory and the
-// control thread. It returns the shared memory's file descriptor, for the
+// watchdog thread. It returns the shared memory's file descriptor, for the
 // tracer to pass to the agent, or a negative errno. Calling it again after it
 // succeeded returns the same descriptor; calling it again after a failure
 // retries.
-__attribute__((visibility("default"))) int dynpoc_start(void) {
+EXPORT int64_t dynpoc_start(void) {
   static int lock, fd = -1;
   while (__atomic_exchange_n(&lock, 1, __ATOMIC_ACQUIRE)) {
     dp_sleep_ns(100 * 1000);
@@ -2133,7 +2223,7 @@ static int start_locked(void) {
     dp_close(fd);
     return (int)(long)p;
   }
-  // Published before the control thread starts, which reads it.
+  // Published before the watchdog thread starts, which reads it.
   shm = p;
   shm->pid = (uint64_t)self_pid;
   shm->shm_size = sz;
@@ -2149,7 +2239,7 @@ static int start_locked(void) {
   shm->version = DYNPOC_VERSION;
   __atomic_store_n(&shm->magic, DYNPOC_MAGIC, __ATOMIC_RELEASE);
 
-  long tid = dp_spawn_thread(control_main, NULL, 256 << 10);
+  long tid = dp_spawn_thread(watchdog_main, NULL, 64 << 10);
   if (tid < 0) {
     dp_log("dynpoc: clone: errno %d\n", (int)-tid);
     dp_munmap(p, sz);

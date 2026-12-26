@@ -56,9 +56,9 @@ has a single thread and nothing is executing the code it rewrites, and it
 keeps its hooks for the life of the process. Live Debugger probes come and
 go while the program runs, so the PoC patches and restores live code with
 every thread running:
-- It stops every thread first (a chained `SIGURG`), and retries while any
-  thread is inside the patch region, has a return address into it on its
-  stack, or was interrupted inside another signal handler.
+- It stops Go's world first (`runtime.stopTheWorld`, from a goroutine of
+  the program), and patches only regions where no goroutine can be stopped:
+  no safe point inside, and no return address into them.
 - On arm64, rewriting an instruction another thread may be executing is
   allowed only between a few instruction kinds, which is another reason for
   the stop.
@@ -77,7 +77,7 @@ Where else they differ:
 | When it patches | Once, at startup: in its constructors, or at the first `pthread_create` where constructors do not run (musl), while Go has one thread | Any time, into live code, as probes arrive, under its own stop-the-world (see [How a probe is installed](#how-a-probe-is-installed)) |
 | Probe kinds | Function entry, after the stack check, so that a restart through `morestack` does not run it twice. A span ends at an entry hook on the function called next (`finishRequest`); exit trampolines, which replaced return addresses, were dropped. | Entry, line and return probes (returns patch the start of each epilogue; panics are seen through `runtime.recovery`) |
 | Instructions displaced | PC-relative branches and loads relocated, on both architectures | amd64 adjusts RIP-relative operands and emulates calls, other branches make the site refused; arm64 emulates `B`, `BL`, `BLR`, conditional branches, `ADR` and `ADRP` at a line, and refuses literal loads, and any PC-relative instruction between an entry site and its injection PC |
-| Writing code | `mprotect` of text to RWX around the write; trampolines on RWX pages | Writes through `/proc/self/mem`; trampolines on double-mapped memfd pages, so no page is ever writable and executable |
+| Writing code | `mprotect` of text to RWX around the write; trampolines on RWX pages | Writes through `/proc/thread-self/mem`; trampolines on double-mapped memfd pages, so no page is ever writable and executable |
 | Struct offsets | From Go's type metadata in the binary (Go 1.20 to 1.28), so it needs no DWARF | From DWARF |
 | What runs in the hook | Handwritten C handlers, one per integration, which read Go memory with plain `memcpy` | dyninst's event program, compiled natively, so captures match eBPF's |
 | Register state | General registers saved; the handlers are ordinary C | General registers and flags saved; the runtime is built and checked to use no FP or vector register (see [Trampolines](#trampolines)) |
@@ -95,8 +95,8 @@ runtime should become a plugin of `libdd_go_hook` or stay separate is open.
 | Path | What it is |
 |---|---|
 | `runtime/` | `libdynpoc.so`, which is C plus a trampoline body per arch (`tramp_amd64.S`, `tramp_arm64.S`). `dynpoc.h` is the shared-memory protocol. `sys.c` is the platform layer that replaces libc (see [Starting the runtime](#starting-the-runtime)). |
-| `goload` | Maps `libdynpoc.so` into a Go program without libc or the dynamic loader, and starts it. |
-| `internal/proto` | The Go mirror of `dynpoc.h`: the command mailbox and the byte ring consumer. |
+| `goload` | Maps `libdynpoc.so` into a Go program without libc or the dynamic loader, starts it, and runs the control goroutine (`Runtime.Serve`), which serves the agent's requests and stops Go's world for patches. |
+| `internal/proto` | The Go mirror of `dynpoc.h`: the request client, the shared memory's layout, and the byte ring consumer. |
 | `internal/binfo` | Reads the target's executable, from the descriptor it passed. ELF symbols locate the function, `.gopclntab` gives its unsafe points and flags, and DWARF gives the `runtime.g`/`runtime.m` field offsets. |
 | `internal/plan` | Picks the patch region for each arch, checks that it is safe, and generates the per-probe stub and the patch bytes. |
 | `cmd/testprog` | The stress program described below. `load.go` starts the runtime with `goload`; `cgo.go` holds its cgo call and `nocgo.go` the stand-in for static builds. |
@@ -123,31 +123,30 @@ show how the parts fit together. GitHub renders them (Mermaid).
 ### The parts
 
 The tracer starts the runtime inside the program and hands it to the core
-Agent over a Unix socket. From then on, the agent and the runtime talk only
-through the shared memory: the agent writes commands and probe settings,
-the runtime's control thread carries the commands out, and probe runs write
-snapshots to rings that the agent drains.
+Agent over a Unix socket. From then on, the agent sends requests on that
+socket, and the control goroutine in the program carries each one out and
+answers it. The shared memory goes the other way only: probe runs write
+snapshots to its rings, and the runtime publishes its counters there; the
+agent writes nothing in it but how far it read each ring.
 
 ```mermaid
 flowchart LR
   subgraph T["Target process (the Go program)"]
     direction TB
     tracer["Tracer hook<br/>(tracerprobes)"]
-    stopg["Stop goroutine<br/>(goload)"]
+    ctlg["Control goroutine<br/>(goload): requests,<br/>Go's stop of the world"]
     ptext["Program text<br/>with patched sites"]
     stubs["Trampoline page<br/>one stub per attach point"]
     subgraph RT["Runtime (libdynpoc.so)"]
-      ctl["Control thread<br/>commands; housekeeping:<br/>watchdog, lease"]
+      priv["Private state<br/>probes, sites, fault tables"]
+      wd["Watchdog thread<br/>aborts runs over budget,<br/>puts handlers back"]
       handler["Handler<br/>guarded runs of the<br/>dyninst program"]
-      sigs["Signal handlers<br/>stops, faults, aborts"]
+      sigs["Signal handlers<br/>faults, aborts"]
     end
   end
   subgraph SHM["Shared memory (sealed memfd)"]
-    cmd["Command mailbox"]
-    slots["Probe slots"]
-    sites["Site table"]
     rings["Output and drop rings"]
-    hb["Heartbeat and<br/>lease period"]
+    stats["Counters, probe stats,<br/>site table copy"]
   end
   subgraph AG["Core Agent"]
     ap["agentprobes<br/>(one per process)"]
@@ -158,16 +157,14 @@ flowchart LR
   tracer -. "socket: hello,<br/>shared memory and exe fds" .-> ap
   ap --> drv
   ap --> dec
-  drv -- "commands" --> cmd
-  drv -- "enable, disable" --> slots
-  ap -- "heartbeat" --> hb
-  cmd --> ctl
-  ctl -- "patch, restore" --> ptext
-  ctl -- "write" --> stubs
-  ctl -- "record" --> sites
-  ctl <-->|"stop requests"| stopg
+  drv -- "requests, pings<br/>(same socket)" --> ctlg
+  ctlg -- "calls on its C stack" --> priv
+  ctlg -- "patch, restore,<br/>world stopped" --> ptext
+  ctlg -- "write" --> stubs
   ptext --> stubs --> handler
+  wd -. "abort signal" .-> handler
   handler --> rings --> dec
+  priv --> stats --> dec
   dec --> intake["Trace agent<br/>intake"]
 ```
 
@@ -180,130 +177,86 @@ sequenceDiagram
   participant RT as Runtime
   participant AG as Agent
   TR->>GL: Start(image)
-  GL->>RT: map the segments, relocate, call dynpoc_start
-  RT->>RT: create and seal the shared memory, start the control thread
+  GL->>GL: map the segments, relocate
+  GL->>GL: find stopTheWorld (Go 1.21 or later), or refuse
+  GL->>RT: call dynpoc_start on the C stack
+  RT->>RT: membarrier SYNC_CORE (Linux 4.16 or later), or refuse
+  RT->>RT: create and seal the shared memory, start the watchdog thread
   RT-->>GL: shared memory fd
-  GL->>GL: start the stop goroutine
   TR->>AG: connect to the probes socket and send hello, shared memory fd, exe fd
+  TR->>GL: Serve(the connection), in the control goroutine
   AG->>AG: map the shared memory, read the executable from its fd
-  AG->>RT: RESET, which removes whatever an earlier agent left
+  AG->>GL: RESET, which removes whatever an earlier agent left
+  AG->>GL: LEASE
   loop four times per lease period
-    AG->>RT: bump the heartbeat
+    AG->>GL: PING
   end
 ```
 
 ### Installing probes
 
 The driver compiles the probes with dyninst's pipeline, loads the program's
-constants and maps, writes the stubs, and then patches. Each patch command
-(`PATCH_SET`) carries every site of a group of Live Debugger probes, and the
-runtime changes them all in one stop of the world, or none of them.
+constants and maps, writes the stubs, and then patches. The requests before
+the patches go in two pipelines (`proto.Client.Pipeline`): the client writes
+all of a pipeline's requests and then reads their answers, so the control
+goroutine serves them in one go, without waiting for the agent between two
+of them. Sent one at a time, the hundreds of requests of an attach each
+waited for the program's scheduler to run the goroutine again, and in a
+process starved of CPU an attach took seconds. Then one patch request
+(`PATCH_SET`) carries every site, and the runtime changes them all in one
+stop of the world, or none of them.
 
 ```mermaid
 sequenceDiagram
   participant RC as Remote Config
   participant AG as Agent (driver)
-  participant CT as Control thread
-  participant TH as Other threads
+  participant CG as Control goroutine
+  participant GO as Go's world
   RC->>AG: probe definitions for the runtime ID
   AG->>AG: compile with dyninst (irgen, stack machine, SerializeNative)
-  AG->>CT: CONFIG, DN_VAR, DN_MAP, DN_MAP_WRITE
-  AG->>CT: ALLOC_NEAR, then WRITE the stubs
-  AG->>AG: fill the probe slots, link the probes of shared sites, enable them
-  loop each group of Live Debugger probes
-    AG->>CT: PATCH_SET with every site of the group
-    CT->>CT: check each site (bounds, overlaps, stub, lease)
-    CT->>TH: stop the world
-    CT->>CT: check the live bytes, write each site
-    CT->>TH: release
-    CT-->>AG: result, for all the sites or none
-  end
-```
-
-How attach points become sites and groups: an attach point is one place a
-Live Debugger probe runs (its entry, each return, a line). Two probes on
-the same function share sites: the second one's attach points are twins
-that use the first one's patch and stub, and the runtime runs the probes
-of a site in turn. Probes that share a site are in one group, so they go
-in and come out together and see the same calls.
-
-```mermaid
-flowchart LR
-  subgraph G1["Group 1: one PATCH_SET"]
-    direction LR
-    subgraph PA["Live Debugger probe A, on f"]
-      a1["entry"]
-      a2["return"]
-    end
-    subgraph SF["Sites of f"]
-      s1["f's entry"]
-      s2["f's return"]
-    end
-    subgraph PB["Live Debugger probe B, on f"]
-      b1["entry"]
-      b2["return"]
-    end
-    a1 --> s1
-    a2 --> s2
-    s1 -. "shared with its twin" .- b1
-    s2 -. "shared with its twin" .- b2
-  end
-  subgraph G2["Group 2: one PATCH_SET"]
-    direction LR
-    subgraph PC["Live Debugger probe C, on g"]
-      c1["line 42"]
-    end
-    subgraph SG["Sites of g"]
-      s3["g, line 42"]
-    end
-    c1 --> s3
-  end
+  AG->>CG: pipeline: CONFIG, DN_VAR, DN_MAP, DN_MAP_WRITE, then PROBE_SET and ALLOC_NEAR for each probe
+  CG-->>AG: an answer for each, in order
+  AG->>AG: build the stubs at the addresses handed out
+  AG->>CG: pipeline: WRITE, PROBE_REMAP, PROBE_LINK, PROBE_ENABLE for each probe
+  CG-->>AG: an answer for each, in order
+  AG->>CG: PATCH_SET with every site
+  CG->>CG: check each site (bounds, overlaps, stub), in C
+  CG->>GO: runtime.stopTheWorld
+  CG->>CG: check the live bytes, write each site, membarrier
+  CG->>GO: runtime.startTheWorld
+  CG-->>AG: result, for all the sites or none
 ```
 
 ### Stopping the world
 
-Every patch, restore and stub reclaim happens with the program's other
-threads stopped, in one of two ways. By default the control thread asks
-the stop goroutine, which calls Go's own `stopTheWorld`; each request goes
-through these states, in `dynpoc_gostw.state`:
-
-```mermaid
-stateDiagram-v2
-  [*] --> IDLE
-  IDLE --> REQ: the control thread posts a request
-  REQ --> IDLE: not taken in 2s, the command fails with ETIME
-  REQ --> STOPPING: the goroutine takes it
-  STOPPING --> STOPPED: stopTheWorld returns
-  STOPPED --> DONE: the control thread writes, then membarrier
-  DONE --> IDLE: the goroutine calls startTheWorld
-```
-
-While it waits in `REQ`, `STOPPING` and `DONE`, the control thread keeps
-running the watchdog (see below): `stopTheWorld` waits for every thread to
-reach a safe point, and a thread stuck in a probe run reaches one only once
-the watchdog aborts the run.
-
-With `DYNPOC_GOSTW=0`, or where the goroutine is missing, the control
-thread stops each thread with a signal:
+Every patch, restore and stub reclaim happens in a stop of Go's world,
+which the control goroutine makes itself, between two calls into the
+runtime. A request that needs one returns `CMD_STW` from `dynpoc_exec`,
+with everything it can prepare done; the goroutine stops the world, calls
+the runtime's action, starts the world, and calls `dynpoc_resume`, which
+finishes the request (or asks for another stop: an `ALLOC_NEAR` that finds
+no free stub reclaims the quarantined ones first).
 
 ```mermaid
 sequenceDiagram
-  participant CT as Control thread
-  participant TH as Each other thread
-  loop until a pass finds no new thread
-    CT->>CT: list /proc/self/task
-    CT->>TH: tgkill SIGURG, or SIGSEGV to a thread that blocks SIGURG
-  end
-  TH->>TH: the stop handler records the PC and SP
-  TH-->>CT: acknowledge
-  TH->>TH: sleep on a futex
-  alt a PC in a region, a saved PC on a stack, or a nested handler
-    CT->>TH: release them all, retry
-  else every thread is clear
-    CT->>CT: write through /proc/self/mem
-    CT->>TH: release
-    TH->>TH: cpuid or isb, then back to the program
-  end
+  participant AG as Agent
+  participant CG as Control goroutine
+  participant C as Runtime (C stack)
+  participant GO as Go's world
+  AG->>CG: PATCH_SET
+  CG->>C: dynpoc_exec: check the sites, stage the action
+  C-->>CG: CMD_STW
+  CG->>CG: LockOSThread
+  CG->>C: dynpoc_stw_begin
+  CG->>GO: runtime.stopTheWorld
+  Note over GO: every goroutine at a safe point,<br/>every other P stopped
+  CG->>C: dynpoc_stw_act: check the live bytes, write, membarrier
+  CG->>GO: runtime.startTheWorld
+  CG->>C: dynpoc_stw_end (stats)
+  CG->>CG: UnlockOSThread
+  CG->>C: dynpoc_resume
+  C-->>CG: result
+  CG-->>AG: result
 ```
 
 ### A probe hit
@@ -330,76 +283,100 @@ flowchart TD
 A probe run is code the program did not ship with, so the runtime contains
 it. A run that faults is aborted by the fault handler. A run that never
 ends (a loop that does not terminate, say) is aborted by the **watchdog**:
-a check the control thread makes every millisecond, which looks at every
-run in progress and, once a run has used more than its budget of CPU time
-(20ms by default), sends that thread the runtime's stop signal. The signal
-handler sees that the thread is inside that run and makes it abort.
-Either way the thread resumes at the run's recovery point, the run's lock
-and ring record are released, and the probe counts the abort; at the
-fault limit the runtime disables the probe, and the agent unpatches it.
+the runtime's only thread, which checks every millisecond while runs are in
+progress and, once a run has used more than its budget of CPU time (20ms
+by default), sends that thread `SIGURG`. The runtime's `SIGURG` handler,
+chained in front of Go's, sees that the thread is inside that run and makes
+it abort; any other `SIGURG` goes on to Go. Either way the thread resumes
+at the run's recovery point, the run's lock and ring record are released,
+and the probe counts the abort; at the fault limit the runtime disables the
+probe, and the agent unpatches it.
 
 ```mermaid
 sequenceDiagram
   participant TH as Thread running a probe
-  participant CT as Control thread
+  participant WD as Watchdog thread
   TH->>TH: claim a run context, mark it busy, record the recovery SP
+  TH->>WD: wake it if it sleeps (futex)
   TH->>TH: run the program, which loops forever
-  Note over CT: every 1ms, the watchdog looks at busy run contexts
-  Note over CT: after the budget of wall time, read the thread's CPU clock
-  Note over CT: after the budget of CPU time since then
-  CT->>TH: tgkill the stop signal, again every budget until the run ends
-  TH->>TH: the stop handler finds the SP in the run's context
+  Note over WD: every 1ms, the watchdog looks at busy run contexts
+  Note over WD: after the budget of wall time, read the thread's CPU clock
+  Note over WD: after the budget of CPU time since then
+  WD->>TH: tgkill SIGURG, again every budget until the run ends
+  TH->>TH: the handler finds the SP in the run's context
   TH->>TH: sigreturn to dynpoc_guarded_abort, on the recovery SP
   TH->>TH: release the run's lock, discard its ring record
   TH->>TH: count the abort, disable the probe at the fault limit
 ```
 
-The watchdog needs the control thread, so the control thread must not
-wait on something that a stuck run holds up. Go's stop is such a thing,
-which is why its waits run the watchdog. Before they did, a stuck run
-hung the whole process:
+The watchdog thread is made with a raw `clone`, with every signal blocked
+(Go's handlers never run on it, and process-directed signals go to Go's
+threads), a guard page under its stack, and a zeroed page as its thread
+pointer, so that a foreign handler that reads thread-local storage reads
+zeros rather than another thread's. It also puts the runtime's signal
+handlers back in front every 100ms while sites are patched, in case
+something (`signal.Reset`, a C library) replaced them. When no run has
+been in progress for 50ms it sleeps on a futex, which the next run wakes;
+its counters `watchdog sleeps` and `wakes` show how often.
+
+The watchdog must not wait on Go: a stop of the world waits for every
+thread to reach a safe point, and a thread stuck in a probe run reaches one
+only once the watchdog aborts the run. So the watchdog does not take part
+in stops, requests or the lease, and the control goroutine's stop of the
+world, waiting on a stuck run, ends once the watchdog aborts it:
 
 ```mermaid
 flowchart LR
-  ctl["Control thread waits<br/>for Go's world to stop"] -- "so it does not run" --> wd["the watchdog"]
-  wd -- "which would abort" --> run["a probe run stuck in a loop,<br/>with no safe point"]
-  run -- "which holds up" --> stw["stopTheWorld, waiting<br/>for every thread"]
-  stw -- "which holds up" --> ctl
+  cg["Control goroutine:<br/>stopTheWorld"] -- "waits for" --> run["a probe run stuck in a loop,<br/>with no safe point"]
+  wd["Watchdog thread<br/>(no Go, no P)"] -- "aborts, after the budget" --> run
+  run -- "reaches a safe point, so" --> cg
 ```
 
 ### The agent's lease
 
+The lease lives in the control goroutine. The agent sends `LEASE` with a
+period; from then on, a read that waits longer than that period for the
+agent's next bytes fails (unless bytes are pending: see
+[Agent liveness](#agent-liveness)), and the agent sends `PING` four times
+per period to keep it. When the read fails, or the connection ends, the
+goroutine resets the runtime in one stop of the world and closes the
+connection: the agent that reads end-of-file knows that the sites are
+restored.
+
 ```mermaid
 sequenceDiagram
   participant AG as Agent
-  participant SH as Shared memory
-  participant CT as Control thread
-  AG->>SH: set the lease period, bump the heartbeat four times per period
-  CT->>SH: housekeeping watches the heartbeat
+  participant CG as Control goroutine
+  AG->>CG: LEASE (period)
+  loop four times per period
+    AG->>CG: PING
+  end
   Note over AG: the agent dies, or stalls for longer than the period
-  CT->>CT: no heartbeat for a period
-  CT->>CT: disable every probe, then restore each site in its own stop
-  CT->>CT: refuse new patches (ESTALE) until a new lease or a reset
+  CG->>CG: the read times out (or returns end-of-file)
+  CG->>CG: RESET: disable every probe, restore every site, one stop
+  CG->>CG: close the connection
+  Note over CG: the tracer hands the runtime over again
   Note over AG: the next agent attaches
-  AG->>CT: RESET disables, restores, and skips the old ring records
+  AG->>CG: RESET, and the agent skips the old ring records
 ```
 
 ### A session in the driver
 
 A session knows which of its sites are patched as long as every patch
-command either completed or changed nothing. A command that timed out, or
-that the runtime could not undo, leaves that unknown, and the session can
-only be abandoned: its reset restores every site from the runtime's own
-table.
+request either completed or changed nothing. A request that timed out
+(10s) closes the connection, which makes the runtime reset itself; a
+request the runtime could not undo (`ENOTRECOVERABLE`) leaves the sites
+unknown, and the session can only be abandoned: its reset restores every
+site from the runtime's own table.
 
 ```mermaid
 stateDiagram-v2
   [*] --> Attached: Attach
   Attached --> Attached: a patch set completed, or failed with an errno and changed nothing
-  Attached --> Unknown: a patch set timed out, or ENOTRECOVERABLE
-  Attached --> LeaseLost: the lease expired
-  Unknown --> Abandoned: Abandon resets, then ends the lease
-  LeaseLost --> Detached: Detach skips the sites the runtime restored
+  Attached --> Unknown: ENOTRECOVERABLE, or the connection failed
+  Attached --> LeaseLost: the lease expired, and the runtime closed the connection
+  Unknown --> Abandoned: Abandon resets (or the closed connection did), then ends the lease
+  LeaseLost --> Detached: Detach only updates its own state
   Attached --> Detached: Detach
   Abandoned --> [*]
   Detached --> [*]
@@ -421,25 +398,20 @@ stateDiagram-v2
    probe's argument description (registers, kinds) in shared memory.
 3. **Patch.** The agent sends `PATCH_SET` with the new bytes and the
    region bounds of every site of one Live Debugger probe. The runtime
-   changes them all in one stop of the world, or none of them. Its control
-   thread stops every other thread:
-   - It reads `/proc/self/task` with `getdents64` into a static buffer. No
-     malloc is allowed while threads are stopped.
-   - It sends each thread `SIGURG` with `tgkill`, and repeats both steps
-     until a pass finds no new threads. `SIGURG` is Go's async-preemption
-     signal: Go does not block it, not even in the thread `os/signal` keeps
-     with every other signal blocked, and its handler tolerates spurious
-     deliveries. The runtime's handler runs the stop logic and then forwards
-     the delivery to the handler it replaced, except its own stop signals
-     when the program runs with async preemption off (see "Go runtime bugs
-     the stress test hits" in
-     [Shortcuts and cases not covered](#shortcuts-and-cases-not-covered)).
-     The installation is
-     re-checked before each round, in case something (`signal.Reset`, a C
-     library) replaced it. The runtime chains to the handler that its
-     install replaced, as `rt_sigaction` returns it: a C library that
-     installs its handler between the runtime's look and its install would
-     otherwise be dropped from the chain.
+   changes them all in one stop of Go's world, or none of them (see
+   [Go's stop of the world](#gos-stop-of-the-world)):
+   - Before the stop, it checks each site (bounds, overlaps with other
+     sites, that its stub is handed out) and that its signal handlers are
+     installed: patched code needs the fault handlers (int3 sites, fault
+     remaps), and a stop that waits on a stuck run needs the watchdog's
+     `SIGURG`.
+   - The handlers are chained in front of the ones they replaced. The
+     installation is re-checked before each stop and every 100ms by the
+     watchdog thread, in case something (`signal.Reset`, a C library)
+     replaced it. The runtime chains to the handler that its install
+     replaced, as `rt_sigaction` returns it: a C library that installs its
+     handler between the runtime's look and its install would otherwise
+     be dropped from the chain.
    - Handlers that chain to each other could pass a signal around forever.
      A C library's handler that ours replaced, installed again in front of
      ours (so that it saved ours as the one to forward to), and ours put
@@ -480,178 +452,101 @@ stateDiagram-v2
      also faults on 64 threads at once, which exit after: with the old
      search, its target died in each of 5 runs, within 35s, and with the new
      one it ran clean in 20.
-   - With async preemption off (`GODEBUG=asyncpreemptoff=1`), Go does block
-     `SIGURG` in that `os/signal` thread, for good. A thread that blocks
-     `SIGURG` (its `SigBlk` in `/proc/self/task/<tid>/status`) gets the stop
-     request as a `SIGSEGV` instead, or a `SIGBUS` if it blocks that, sent
-     with `tgkill`. Go never blocks either (they are `_SigUnblock`), and
-     ignores either one if `kill` sent it. The runtime's fault handler,
-     chained in front of Go's, tells the request from a fault by its
-     `si_code` (`SI_TKILL`) and sender (the target's own pid), and by the
-     slot's pending flag. It stops the thread and does not forward the
-     signal. The request is sent only while that handler is installed.
-   - Each signal handler records its interrupted PC and SP. It notes whether
-     the SP lies on the thread's alternate signal stack, which means the signal
-     interrupted another signal handler (Go's). It then acknowledges and sleeps
-     on a futex.
-   - If any thread's PC is strictly inside one of the regions, or any
-     thread is in such a nested handler, the control thread releases
-     everyone and retries.
-     A nested handler's own saved context may point inside the region.
-     So may a signal frame above the stopped thread's SP (a handler that runs
-     on the thread's stack, or on an alternate stack that `SS_AUTODISARM`
-     hides): the control thread scans the stack for a saved PC in the region
-     followed by a user-mode PSTATE or RFLAGS and CS. The scan ends at the
-     top of the Go stack that holds the SP, found from the g register (r14,
-     x28) the thread stopped with: Go places stacks next to one another, and
-     those above keep other threads' stale signal frames, which blocked
-     every retry until they were overwritten. On no Go stack, it covers
-     32KB. On arm64 it takes only 4-aligned words for saved PCs: Go's
-     tracebacks leave an interrupted frame's PC + 1 on stacks, often
-     followed by a zero, which passes for a PSTATE. Such a word is the only
-     kind that lies strictly inside a 4-byte region. Before this, one on
-     the stack of an M that slept for seconds refused every retry until a
-     patch failed with `EAGAIN`, once in a soak of 66 runs (a live
-     reading caught `site + 1` and a zero on a thread in `runtime.futex`).
-     testprog's `DYNPOC_STALE_PCS=1` (cgo builds) starts a C thread that
-     sleeps on such words for each instruction of the hot functions: with
-     the old scan, every patch in them failed.
-   - Otherwise it writes the bytes through `/proc/self/mem`, which writes
-     through the read-only text mapping (breaking copy-on-write) so text never
-     becomes writable, and flushes the instruction cache. On kernels that
-     refuse forced writes (`proc_mem.force_override=never`) the runtime does
-     not start: `mprotect` of text, the alternative, is refused on the same
-     hardened hosts (`MemoryDenyWriteExecute`, SELinux `execmod`).
-   - Before it writes anything, it checks that each site still holds the
-     bytes the agent expects (`ESTALE` otherwise). If a write fails, it
-     puts back the sites it already wrote, so a failed `PATCH_SET` changed
-     nothing, and the agent's view of the patches stays right. Only when
-     putting one back fails too does the command fail with
-     `ENOTRECOVERABLE`; the agent then abandons the session, whose reset
-     restores every site.
-   - Finally it releases the threads. Each runs `cpuid` (x86) or `isb`
-     (arm64) before going back to the program.
+   - With the world stopped, it checks that each site still holds the bytes
+     the agent expects (`ESTALE` otherwise), and writes the bytes through
+     `/proc/thread-self/mem`, which writes through the read-only text
+     mapping (breaking copy-on-write) so text never becomes writable, and
+     flushes the instruction cache. On kernels that refuse forced writes
+     (`proc_mem.force_override=never`) the runtime does not start:
+     `mprotect` of text, the alternative, is refused on the same hardened
+     hosts (`MemoryDenyWriteExecute`, SELinux `execmod`).
+   - If a write fails, it puts back the sites it already wrote, so a failed
+     `PATCH_SET` changed nothing, and the agent's view of the patches stays
+     right. Only when putting one back fails too does the request fail
+     with `ENOTRECOVERABLE`; the agent then abandons the session, whose
+     reset restores every site.
+   - Finally it calls `membarrier` (`MEMBARRIER_CMD_PRIVATE_EXPEDITED_SYNC_CORE`),
+     so that every thread executes a core-serializing instruction before it
+     runs the new bytes, and the goroutine starts the world again.
 4. **Remove.** Removal is the same `PATCH_SET` with the original bytes.
-   A toggle or a probe update changes one Live Debugger probe at a time,
-   each in its own stop of the world; the probes it did not get to when
-   one fails stay as they were. A site that several probes share (twins,
-   see below) stays patched while one of them is on.
+   An attach, a toggle or a detach changes all its sites in one
+   `PATCH_SET`, in one stop of the world, so when it fails no site
+   changed. A site that several probes share (twins, see below) stays
+   patched while one of them is on.
 
-### Go's stop of the world (the default; `DYNPOC_GOSTW=0` turns it off)
+### Go's stop of the world
 
-By default, the runtime stops Go's world for its patches and stub reclaims
-instead of stopping every thread with signals; `DYNPOC_GOSTW=0` in the
-target's environment keeps the signal stop:
-- `goload.Start` starts a goroutine, locked to its thread, that serves a
-  struct the runtime exports (`dynpoc_gostw`). For a stop, the control
-  thread posts a request; the goroutine calls `runtime.stopTheWorld`,
-  reports that the world is stopped, waits on a futex with raw system calls
-  (a `syscall.Syscall` would give up its P) while the control thread writes,
-  then calls `runtime.startTheWorld`. After the write, the control thread
-  calls `membarrier` (`MEMBARRIER_CMD_PRIVATE_EXPEDITED_SYNC_CORE`) so that
-  every thread executes a core-serializing instruction before it runs the
-  new bytes; without it (Linux before 4.16), the mode stays off.
-- The runtime does not let other packages link to `stopTheWorld`, so the
-  goroutine finds it in Go's function table (`.gopclntab`, which every Go
-  binary has, stripped or not; `.data.rel.ro.gopclntab` in PIE binaries
-  before Go 1.26). It walks the process's own copy in place, with no copy:
-  about 0.15ms in a small program. It checks each address against the
-  runtime's lookup (`runtime.FuncForPC`), and calls it through a func value
-  that holds the address. One signature works from Go 1.21 on:
-  `stopTheWorld(stwReason)` returns a `worldStop` of a `uint8` and one int64
-  (1.22) or three (1.23 to 1.27), or nothing (1.21), and `startTheWorld`
-  takes it back (or nothing). The goroutine declares the result as a `uint8`
-  and eight `int64`s, every integer register of amd64's calling convention,
-  and passes it back unchanged, so whatever comes back goes back. Go 1.20
-  and older (a string reason) keep the signal stop. The function table has
-  no types, but it records each function's argument size (results not
-  counted): the goroutine checks that `stopTheWorld` takes 8 bytes and
-  `startTheWorld` 0, 16 or 32 (Go 1.21, 1.22, 1.23 to 1.27: the
-  `worldStop` that `stopTheWorld` returns), and keeps the signal stop
-  otherwise. A build of each release from 1.21.13 to 1.27.5 (default, PIE
-  and stripped) found both, with those sizes. That cannot tell an `int64`
-  from a `float64` or a pointer: the agent could check the types against the
-  binary's DWARF; not built.
-- What it guarantees: every goroutine is at a safe point, every P is
+The runtime has no thread that changes program text: the control goroutine
+does, with Go's world stopped by Go's own `runtime.stopTheWorld`.
+- **Requirements.** Go 1.21 or later, and Linux 4.16 or later (`membarrier`
+  with `SYNC_CORE`). The runtime refuses to start without either:
+  `goload.Start` fails, and the tracer runs without probes. dd-trace-go
+  requires a newer Go anyway (v2.2.3's `go.mod` says 1.23, v2.12.0's 1.26),
+  so the Go floor costs nothing in practice. A program that starts no
+  control goroutine (one that loads the runtime some other way) has no
+  runtime the agent can reach: the tracer hands the runtime over and serves
+  it in one step (`handoff.Offer`).
+- **Finding the functions.** The runtime does not let other packages link
+  to `stopTheWorld`, so goload finds it in Go's function table
+  (`.gopclntab`, which every Go binary has, stripped or not;
+  `.data.rel.ro.gopclntab` in PIE binaries before Go 1.26). It walks the
+  process's own copy in place, with no copy: about 0.15ms in a small
+  program. It checks each address against the runtime's lookup
+  (`runtime.FuncForPC`), and calls it through a func value that holds the
+  address. One signature works from Go 1.21 on: `stopTheWorld(stwReason)`
+  returns a `worldStop` of a `uint8` and one int64 (1.22) or three (1.23 to
+  1.27), or nothing (1.21), and `startTheWorld` takes it back (or nothing).
+  goload declares the result as a `uint8` and eight `int64`s, every
+  integer register of amd64's calling convention, and passes it back
+  unchanged, so whatever comes back goes back. The function table has no
+  types, but it records each function's argument size (results not
+  counted): goload checks that `stopTheWorld` takes 8 bytes and
+  `startTheWorld` 0, 16 or 32 (Go 1.21, 1.22, 1.23 to 1.27: the `worldStop`
+  that `stopTheWorld` returns), and refuses to start otherwise. A build of
+  each release from 1.21.13 to 1.27.5 (default, PIE and stripped) found
+  both, with those sizes. That cannot tell an `int64` from a `float64` or a
+  pointer: the agent could check the types against the binary's DWARF; not
+  built.
+- **Calling C.** The targets can be built without cgo, so the goroutine
+  enters the runtime through an assembly shim (`callC`, NOSPLIT) that moves
+  to a 256KB C stack of the runtime's own, with a guard page, as Go's
+  `asmcgocall` does for cgo. Every runtime entry point returns an `int64`.
+  The goroutine locks itself to its thread (`LockOSThread`) only around a
+  stop. Everything a patch needs is prepared before the stop; between
+  `stopTheWorld` and `startTheWorld`, the goroutine runs only `callC`, so
+  it allocates nothing, takes no lock, does not grow its stack and reaches
+  no preemption point.
+- **What it guarantees.** Every goroutine is at a safe point, every P is
   stopped, and no thread can run code that needs a P. A thread in a system
   call, in C, or calling into Go through cgo waits for a P before it runs Go
-  code, so threads that block every signal (librdkafka's) no longer fail
-  patches with `EBUSY`. The per-thread checks of the signal stop (a PC in
-  the region, a saved PC on a stack, a nested handler) have nothing to
-  check: the agent patches only regions with no safe point inside, and a
+  code, so threads that block every signal (librdkafka's) do not hold up a
+  patch. The agent patches only regions with no safe point inside, and a
   goroutine stopped in a probe run or a signal handler is not at a safe
-  point. It sends no stop signals, so it does not add to the Go extra-M
-  deadlock (see "Go runtime bugs the stress test hits").
-- What it does not cover: code that runs without a P (Go's signal handlers,
-  `sysmon`, code between `entersyscall` and `exitsyscall`) keeps running;
-  probes there need the signal stop. With `GODEBUG=asyncpreemptoff=1`, a
-  loop with no calls delays the stop until it ends, as it delays every
-  garbage collection; a stop cannot be called off once the goroutine took
-  the request. The functions are internal to the runtime, with no
+  point, so no thread is inside a region or a stub while the runtime writes
+  or frees one. After the write, `membarrier` makes every thread execute a
+  core-serializing instruction before it runs the new bytes: Go's parked
+  threads do not otherwise do so.
+- **What it does not cover.** Code that runs without a P (Go's signal
+  handlers, `sysmon`, code between `entersyscall` and `exitsyscall`) keeps
+  running while the world is stopped, so probes there are not supported;
+  the agent refuses functions of Go's runtime packages anyway. The control
+  package itself (`goload`, under whatever import path it is vendored or
+  copied) is refused too (`driver.probeable`): a probe there would run in
+  the middle of a stop. With `GODEBUG=asyncpreemptoff=1`, a loop with no
+  calls delays the stop until it ends, as it delays every garbage
+  collection. The functions are internal to the runtime, with no
   compatibility promise.
-- While it waits for the goroutine, the control thread runs the run
-  watchdog (see [Guarded runs](#guarded-runs)). `stopTheWorld` waits for
-  every thread to reach a safe point, and a thread stuck in a probe run
-  reaches one only once the watchdog aborts the run: before the waits ran
-  the watchdog, the fault test's `hang` case (a run that never ends) hung
-  the whole process at the next stop.
-- A request the goroutine has not taken within 2s is withdrawn, and the
-  command fails with `ETIME`, with no retry. The signal stop retries a
-  thread that did not stop for up to 10s. A process too short of CPU to
-  schedule the goroutine for 2s is one more stop requests would only slow
-  down: under `CONTEND`, with the target at about 5% of a CPU, a few
-  thousand stops leave a few untaken, and the slowest one that was taken
-  took 6s. The target's storms (`STW` and `STORM`) do it too, more
-  rarely: they resize `GOMAXPROCS` down to 1 and back every 100µs to 10ms
-  and keep a collection running and stops coming back to back, and the
-  goroutine, woken from its futex, can wait for a P for over 2s. That
-  happened once in about 40,000 stops under `STW` and once in 18,633
-  under `STORM`; the slowest taken request in such runs takes 0.4 to
-  0.7s. The chaos test tolerates `ETIME` under `CONTEND`, `STW` and
-  `STORM` only (`-allow-busy`), and `run-real.sh` under `STW`: it ends the
-  round and abandons the session. After a failed patch, a session
-  no longer knows which of its sites are patched: `Poll`, `Toggle` and
-  `Detach` refuse it, and the agent abandons it (`Session.Abandon`). The
-  reset disables every probe and restores every site in one command. Not
-  built: the agent does not try the probes again on its own after it
-  abandons a session; they come back with the next probe update. A reset
-  that fails too (it stops the world as well) marks the process broken
-  for good, even when the cause was a passing shortage of CPU.
-- A program without the goroutine (one the tracer or goload did not start,
-  or Go before 1.21) keeps the signal stop. The toggle, fault and
-  agent-crash suites use the default; `soak.sh` picks the mode at random
-  for its chaos, flood and real runs. testprog prints the stops the goroutine served, and
-  how long they took, at its exit.
-- Open question, for when the soaks have tested it: whether to remove the
-  signal stop. Most of its machinery (the stop signals, the per-thread
-  checks, the fault-signal requests for threads that block `SIGURG`) would
-  go. What would still need it, or a replacement: Go 1.20 and older,
-  programs without the goroutine, and probes in code that runs without a P.
-  The run watchdog uses the same `SIGURG` handler, so that handler would
-  stay.
-- Alternative, not built: a goroutine, not the control thread, serves the
-  agent's commands. The agent decides which probes to install and sends
-  low-level commands (write a stub, patch a site, restore one, reset); the
-  runtime's C control thread only carries them out, and asks the stop
-  goroutine for each stop. Instead, a goroutine locked to its thread would
-  read the command ring and, for a command that patches, call
-  `stopTheWorld`, then the runtime's C patch routine, then
-  `startTheWorld`, with no handoff between threads. C would keep the
-  mechanics (patching, stubs, trampolines, guarded copies) and a thread of
-  its own for what must happen when Go does not run: removing the probes
-  when the lease expires, which a starved or wedged process may never
-  schedule a goroutine for, and stub reclaims. Those would still ask a
-  goroutine for Go's stop, or use the signal stop. The costs: the targets
-  can be built without cgo, so the goroutine would enter C through an
-  assembly trampoline that moves to a large system stack, as the runtime's
-  `asmcgocall` does (which other packages cannot link to); its thread would
-  need the signal mask, alternate signal stack and fault handling that the
-  C code expects of the control thread; and two callers, the goroutine and
-  the lease thread, would reach the patch code, so they would need a lock
-  or a rule that one runs at a time. The gain: one futex handoff less per
-  stop for the agent's commands (microseconds, against stops of
-  milliseconds), and Go running the control flow while C does the
-  patching.
+- **A stop that waits.** A thread stuck in a probe run reaches a safe point
+  only once the watchdog aborts the run, which it does on its own thread,
+  without Go (see [Guarded runs and the watchdog](#guarded-runs-and-the-watchdog)).
+  The fault test's `hang` case (a run that never ends) checks that a stop
+  waiting on it completes. A stop that waits for a starved process waits;
+  nothing times it out or calls it off, and the agent's request times out
+  after 10s, which closes the connection.
+- **The cost.** One stop per `PATCH_SET`, per reset, and per stub reclaim.
+  testprog and dnagent print how many stops the runtime made and how long
+  they took (`Stops`, the longest wait for the world to stop, and the
+  longest stop).
 
 ### Patch region (amd64)
 
@@ -677,8 +572,9 @@ overwrite with live threads for three reasons:
   is the region start.
 
 What remains is threads executing inside the region right now, and signal
-frames that interrupted it. The stop-the-world check excludes both. As a
-safety net, the agent also rejects the patch if any direct branch in the
+frames that interrupted it. Go's stop of the world excludes both: it stops
+goroutines only at safe points, and a goroutine in a signal handler keeps
+its P, which the stop waits for. As a safety net, the agent also rejects the patch if any direct branch in the
 function targets the interior of the region.
 
 ### Patch region (arm64)
@@ -749,10 +645,10 @@ misbehavior of the fault tests (`dnagent -inject`) work only in
 provides what it used libc for: raw system calls, the `mem`/`str`
 functions, a small formatter for its log lines, mmap-backed allocation, the
 environment (from `/proc/self/environ`), the page size and the vDSO's
-`clock_gettime` (from `/proc/self/auxv`), and a control thread made with a
-raw `clone`, which starts with every signal blocked and which neither libc
-nor Go knows about. The stop handler is installed with `rt_sigaction` and a
-restorer of its own. The build checks that the library has no dependencies,
+`clock_gettime` (from `/proc/self/auxv`), and the watchdog thread, made
+with a raw `clone`, which starts with every signal blocked and which neither
+libc nor Go knows about. The signal handlers are installed with
+`rt_sigaction` and a restorer of its own. The build checks that the library has no dependencies,
 nothing undefined and only relative relocations, which is what makes the
 pure-Go loader possible. It also checks, from `-fstack-usage`, that no C
 function's frame is larger than 2KB or of dynamic size, so that a run that
@@ -770,8 +666,10 @@ cannot be read through them. testprog's `TESTPROG_EXIT_LEADER=1` runs it
 that way.
 
 The entry point is `dynpoc_start()`: it creates the shared memory and the
-control thread, and returns the shared memory's descriptor or a negative
-errno. `goload.Start(image)`
+watchdog thread, and returns the shared memory's descriptor or a negative
+errno. The agent's requests then go through `dynpoc_exec` and
+`dynpoc_resume`, which the control goroutine calls (see
+[Go's stop of the world](#gos-stop-of-the-world)). `goload.Start(image)`
 reaches it in any build: it maps the PT_LOAD segments of the image, applies
 the relative relocations, gives each page the union of the protections of
 its segments, and calls `dynpoc_start` on a 256KB stack of its own through
@@ -815,18 +713,19 @@ service, env, version, git metadata) with two descriptors in `SCM_RIGHTS`,
 the shared memory and `/proc/self/exe`, opened by the process itself. The
 agent takes the peer's PID and UID from `SO_PEERCRED`, not from the
 message. It then needs nothing else from the process: it compiles against
-`/proc/self/fd/<n>` (its own copy of the executable's descriptor), drives
-the runtime through the mapping, and needs no access to `/proc/<pid>`, no
-shared filesystem or user, and no ptrace permission, so it works across
-containers.
+`/proc/self/fd/<n>` (its own copy of the executable's descriptor), sends
+its requests on the same connection, reads the rings and counters through
+the mapping, and needs no access to `/proc/<pid>`, no shared filesystem or
+user, and no ptrace permission, so it works across containers.
 
-The connection stays open, and nothing more crosses it. The agent reads
-end-of-file when the process exits, and drops the session without trying
-to remove the probes (nothing would execute the removal). When the agent
-goes away, the tracer reconnects every second, and the next agent takes
-over: opening the runtime resets it, which removes whatever the last one
-left, and the runtime's lease removes them by itself sooner if the next
-agent is late (see [Agent liveness](#agent-liveness)).
+The connection stays open, and the agent's requests cross it, served by the
+control goroutine (`Runtime.Serve`, which `handoff.Offer` runs). The agent
+reads end-of-file when the process exits, and drops the session without
+trying to remove the probes (nothing would execute the removal). When the
+agent goes away, the control goroutine sees the connection end, removes
+every probe in one stop of the world, and the tracer reconnects every
+second; the next agent takes over with a reset of its own (see
+[Agent liveness](#agent-liveness)).
 
 Decisions and what they leave out:
 
@@ -946,9 +845,9 @@ What makes sure the chaos is about probes that run:
   in every 1 to 8 (picked per round) of each probe busy-waits for about
   100µs (`DYNPOC_INJECT_SPIN`), so that signals and stops land in the middle
   of runs.
-- The runtime counts the stop signals that interrupted its code or a stub
+- The runtime counts the `SIGURG`s that interrupted its code or a stub
   (`stat_sig_in_probe`); with `STORM=1`, a run fails if there were none,
-  except under `CONTEND` with Go's stop and async preemption off. There
+  except under `CONTEND` with async preemption off. There
   the only SIGURGs are the storm's, sent by a goroutine of a target at
   about 5% of a CPU, and two of the first two such soak runs saw none.
 - The target's `hot` case runs small functions (`main.hot*`) in which every
@@ -1028,7 +927,7 @@ The soaks run with async preemption on. `forced_async=1` runs them with
 `GODEBUG=asyncpreemptoff=1`, which programs rarely set, and under which the
 target's signal storm hits the Go bug below on its `SIGURG`s (see "Go
 runtime bugs the stress test hits"); the runtime's own handling of that
-setting (it then forwards none of its stop signals to Go) is left to such
+setting (it then forwards none of its watchdog signals to Go) is left to such
 runs.
 
 `run-real.sh <program> [agent secs]` runs the chaos agent against a real
@@ -1138,6 +1037,12 @@ ring drops counted, while the agent kept losing its lease; its cause is
 not known.
 
 ## Results
+
+These runs predate Go's stop of the world: the runtime then stopped every
+thread with a signal, checked each one's PC and stack against the regions,
+and retried. The retries, `-check-whole-func` and the "PC inside" discussion
+below are about that stop, which the runtime no longer has, and so is
+the negative control's `DYNPOC_NO_STW`, which is gone.
 
 Each run is one invocation of the first handler's agent script (the
 "steady" and "toggle" rows) or of `run-dn.sh` (the "dyninst" rows). Every
@@ -1279,7 +1184,17 @@ the pair would expose the gap.
   checked against it, and a line probe there gets an int3 rather than a
   jmp region. A function that `x86asm` cannot decode entirely (AVX in
   assembly functions) is rejected.
-- **One agent per target.** The protocol has 64 probe slots.
+- **One agent per target.** The protocol has 64 probe slots, and the
+  control goroutine serves one connection at a time.
+- **Code that runs without a P** (Go's signal handlers, `sysmon`, code
+  between `entersyscall` and `exitsyscall`) cannot be probed: Go's stop of
+  the world does not stop it (see
+  [Go's stop of the world](#gos-stop-of-the-world)). The agent refuses
+  Go's runtime packages, which hold most of it; it does not check a user
+  function that a signal handler or a raw system call path reaches.
+- **The control package is refused.** `goload`, under any import path,
+  runs the control goroutine and the stop of the world; a probe there
+  would run in the middle of a stop.
 
 **Register state.** The runtime never touches the FP, vector, SVE or AMX
 registers (see the trampoline's step 2), so probes anywhere in code that
@@ -1289,16 +1204,32 @@ code cannot use floating point, which the dyninst program does not need
 
 **Process requirements**
 
+- **Go 1.21 or later and Linux 4.16 or later.** The runtime needs
+  `runtime.stopTheWorld` with a `stwReason` (Go 1.21) and `membarrier` with
+  `SYNC_CORE` (Linux 4.16), and refuses to start without either (see
+  [Go's stop of the world](#gos-stop-of-the-world)). dd-trace-go needs a
+  newer Go anyway: v2.12.0, the version the agent uses, says `go 1.26.0`.
+
 - **The runtime has to get into the process.** Code already in the process
   (a tracer) starts it with `goload`. Processes without such code are out
   of scope: injecting into an
   arbitrary running process takes ptrace or an equivalent privilege.
-- **The control thread is invisible to libc and to Go.** Signals are blocked
-  on it, and it calls neither. After `fork()` the child has no control thread
-  and keeps the parent's shared memory (not handled). It sleeps on a futex
-  on the command counter, which the agent wakes, and otherwise wakes every
-  millisecond while a probe is installed (the watchdog) and every 100ms
-  when none is.
+- **The watchdog thread is invisible to libc and to Go.** Signals are
+  blocked on it, and it calls neither. After `fork()` the child has no
+  watchdog thread and no control goroutine, and keeps the parent's shared
+  memory (not handled). It wakes every millisecond while a probe run is in
+  progress, sleeps on a futex 50ms after the last one, and while it sleeps
+  wakes every 100ms when a site is patched (to put the handlers back), and
+  every second when none is.
+- **The control goroutine is a goroutine of the program.** It shows in
+  goroutine dumps and profiles, blocked in a read on the agent's socket,
+  and its stops of the world show in the program's own stop-the-world
+  metrics. A program that is starved of CPU, or whose scheduler is wedged,
+  serves no requests and makes no stops: its probes stay as they are until
+  the goroutine runs, even if the lease expired. The lease is a read
+  deadline, which needs the goroutine to run too. Each request the agent
+  waits on costs a wakeup of the goroutine, which is why the attach
+  pipelines its requests.
 - **`goload` never unloads** the image.
 - **Run contexts.** Each run of the dyninst program needs a free context
   (512 of them, made on demand, 64KB each, never freed); when all are busy
@@ -1316,7 +1247,7 @@ code cannot use floating point, which the dyninst program does not need
   and otherwise leaks it (a stray run of the old program could still write
   to it), so a process grows only when its program does, and buffers'
   power-of-two sizes keep what it leaks under twice the largest.
-- **Memory protections.** Text is written through `/proc/self/mem` and
+- **Memory protections.** Text is written through `/proc/thread-self/mem` and
   trampolines are double-mapped memfd pages, so nothing is writable and
   executable at once. The trampolines' fallback, an RWX page, breaks under
   SELinux `execmem` denial; the runtime counts the pages that took it.
@@ -1335,11 +1266,14 @@ code cannot use floating point, which the dyninst program does not need
   driver unpatched the sites in between, about 10 ms per toggle; the chaos
   test caught primaries with no run and twins with hundreds, with no chaos
   on. The probes of a chain often belong to different Live Debugger
-  probes (two probes on one function), so the driver puts Live Debugger
-  probes that share a site in one group, changed in one stop of the world.
-  When it changed one Live Debugger probe at a time, the chaos test caught
+  probes (two probes on one function), so the driver changes all the
+  sites of an attach, a toggle or a detach in one stop of the world. When
+  it changed one Live Debugger probe at a time, the chaos test caught
   twins that ran 0 and 644 times: the first probe was disabled while the
-  site stayed patched for the second.
+  site stayed patched for the second. One stop for all the sites also
+  makes one request: each request waits for the program's scheduler to run
+  the control goroutine, which in a process starved of CPU took hundreds
+  of milliseconds.
 - **A slot's run count survives its reuse.** Preparing a slot for a new
   probe clears every field but `inflight`: a thread that entered the
   earlier probe's stub can still be between its increment and decrement of
@@ -1370,54 +1304,22 @@ code cannot use floating point, which the dyninst program does not need
   expiry took back while a stalled agent kept patching). A freed stub is
   quarantined: a thread can still be running it, or a probe handler it
   called. Once 32 stubs are quarantined, or a page would have to be mapped,
-  the runtime stops every thread, and frees them if none is in a signal
-  handler, in the runtime's code or in a trampoline, and no signal frame on
-  a thread's stack saved a PC in a trampoline. It then clears the fault
-  handlers' entries that point into them and fills them with trapping
-  instructions. A reclaim that finds a thread in the way is retried for
-  200ms, then left for the next allocation. Limits: the pages themselves
+  the runtime frees them in a stop of Go's world, in which no thread is in
+  a stub or a probe handler: a thread there keeps its goroutine's P, which
+  the stop waits for. It then clears the fault handlers' entries that
+  point into them and fills them with trapping instructions. Limits: the pages themselves
   stay mapped (at most 256), the runtime tracks at most 16384 stubs (one
   beyond that is never freed), and an agent that dies leaves its stubs
   quarantined until the next reset.
-- **Threads that do not acknowledge the stop.** A thread that has not
-  acknowledged within 1ms and blocks `SIGURG` gets the request again as a
-  fault signal (see step 3 of the patch). If it blocks `SIGSEGV` and
-  `SIGBUS` too, or it is stopped, it ends the round at once, and the round
-  is retried 1ms later; a runnable thread gets 100ms. Go blocks every
-  signal only for moments: while one of its signal handlers runs, and
-  around thread creation and exit. The chaos test (see
-  [The stress target](#the-stress-target)) hit such a thread within
-  seconds. A thread that still cannot take a signal after 3s fails the
-  patch with `EBUSY`: one stopped by a debugger, or a C thread that blocks
-  every signal. Before the fault-signal request, every patch in a program
-  run with `GODEBUG=asyncpreemptoff=1` failed this way; the chaos test now
-  passes with it (7,236 of 7,278 stop rounds used the fault signal).
-  - Such C threads are common: librdkafka, which confluent-kafka-go links
-    in, blocks every signal in the threads it creates, so no probe can be
-    installed in a program that uses it. testprog's
-    `DYNPOC_MASKED_THREAD=1` starts such a thread: with it, every attach of
-    a chaos run failed with `EBUSY`.
-  - Leaving such a thread running while the bytes are written is not safe.
-    It is in C code (Go unblocks `SIGSEGV` and `SIGBUS` on any thread
-    that runs Go code), but it can call into Go at any moment, through a
-    cgo callback, and reach the region while it is half written. On arm64
-    even a one-instruction write needs the thread stopped (see
-    [Patch region (arm64)](#patch-region-arm64)). Holding Go's extra-M
-    lock to keep callbacks out still leaves a callback that took its M
-    just before. Making the text page non-executable for the write kills
-    a thread that faults on it with the fault signal blocked, and hardened
-    hosts refuse making it executable again.
-  - What would work: stopping such a thread with `ptrace`, which does not
-    depend on its signal mask. A thread cannot trace its own process, so
-    a helper process would do it: a child of the target, allowed by
-    `PR_SET_PTRACER` under Yama, or the agent where it may trace the
-    target. The helper would `PTRACE_SEIZE` and `PTRACE_INTERRUPT` the
-    thread, read its registers for the region check, and detach once the
-    bytes are written. Not built.
-- **Unhandled thread states.**
-  - vfork children (Go's `os/exec`) share the address space but are not in
-    `/proc/self/task`. They run only `syscall` package code before `exec`.
-- **Nested signal frames.** The retry path for these was never observed.
+- **Threads that block every signal** (librdkafka, which confluent-kafka-go
+  links in, blocks every signal in the threads it creates) do not hold up a
+  patch: Go's stop sends no signal, and such a thread waits for a P before
+  it runs Go code. testprog's `DYNPOC_MASKED_THREAD=1` (cgo builds) starts
+  such a thread.
+- **vfork children** (Go's `os/exec`) share the address space but are not
+  in `/proc/self/task`. They run only `syscall` package code before `exec`,
+  and the forking goroutine keeps its P meanwhile (Go makes the `clone`
+  with a raw system call), so a stop of the world waits for the `exec`.
 - **More than 256 threads forwarding a signal.** The runtime's handlers keep
   the threads that are forwarding a signal, or whose handler left with
   `siglongjmp`, in a table of 256 slots. A fault on a thread that finds the
@@ -1428,8 +1330,9 @@ code cannot use floating point, which the dyninst program does not need
 **Go runtime bugs the stress test hits**
 
 Both bugs below stall the target in a stop of the world (Go 1.27.5). The
-first never ends, and the agent then fails its next patch with `EBUSY`: a
-thread that blocks every signal never takes the stop request.
+first never ends: the program hangs, and so does the control goroutine's
+next stop, after which the agent's request times out and the agent closes
+the connection.
 
 - **A signal on a C thread in a cgo callback can deadlock Go.** Go's
   signal handler takes a thread whose M is an extra M (a C thread that
@@ -1446,24 +1349,24 @@ thread that blocks every signal never takes the stop request.
   the same window for `SIGPROF`, where it mislabels profile samples. With
   async preemption on, Go's handler returns before `needm` for `SIGURG`,
   so only other signals can trigger it.
-  - The runtime made it likely: it forwarded its stop signal, `SIGURG`, to
-    Go's handler on every thread, C threads included, and a program with
-    async preemption off has Go's handler go to `needm` for each one that
-    lands on such a thread. The chaos test with `STORM=1`, `LOAD=cgo` and
-    `GODEBUG=asyncpreemptoff=1` hung this way in soak runs and in repro
-    loops (1 of 13 runs with a 2ms `STW`, 1 of 11 with 200µs). gdb showed the stuck thread in
-    `badsignal` → `needm` → `lockextra` on a `SIGURG` that the runtime's
-    handler forwarded, with `extraMLength` 0 and a P handed to its M.
-  - So with async preemption off, which the runtime reads from
-    `runtime.debug.asyncpreemptoff`, the runtime no longer forwards its own
-    stop signals to Go: Go sends no `SIGURG` then, and its handler has
-    nothing to do with ours. A slot flag set before the `tgkill` tells
-    ours from others. With async preemption on, ours are still forwarded:
-    a Go preemption request that the kernel merged with ours would be lost,
-    and with it every later one to that M, because Go sends the next only
-    once its handler has seen the last (`m.signalPending`).
-  - In 60 runs each of that configuration with a 2ms `STW`, the runtime
-    without this change hung twice on its own `SIGURG`, and with it never.
+  - An earlier version of the runtime, which stopped threads with signals,
+    made it likely: it forwarded its stop signal, `SIGURG`, to Go's
+    handler on every thread, C threads included, and a program with async
+    preemption off has Go's handler go to `needm` for each one that lands
+    on such a thread. The chaos test with `STORM=1`, `LOAD=cgo` and
+    `GODEBUG=asyncpreemptoff=1` hung this way (1 of 13 runs with a 2ms
+    `STW`, 1 of 11 with 200µs). gdb showed the stuck thread in `badsignal`
+    → `needm` → `lockextra` on a `SIGURG` that the runtime's handler
+    forwarded, with `extraMLength` 0 and a P handed to its M.
+  - The runtime now sends no stop signals, only the watchdog's `SIGURG`,
+    to a thread in an over-budget run. With async preemption off, which the
+    runtime reads from `runtime.debug.asyncpreemptoff`, it does not forward
+    a `SIGURG` the process sent itself (`SI_TKILL` from its own pid) to Go:
+    Go sends no `SIGURG` then, and its handler has nothing to do with it. With async preemption on, ours are
+    still forwarded: a Go preemption request that the kernel merged with
+    ours would be lost, and with it every later one to that M, because Go
+    sends the next only once its handler has seen the last
+    (`m.signalPending`).
   - What is left is the Go bug: any other signal that reaches such a thread
     can trigger it, with or without the runtime, and with async preemption
     on too. The chaos test still hangs this way, rarely, on the signals of
@@ -1739,8 +1642,9 @@ effects. The site gets one of two patches:
   first. The first PC may be anything (a loop head, a resume point): a
   thread or goroutine that goes there executes the jmp. The interior must
   be a PC that nothing can be at, return to or jump into:
-  - A thread executing in the region: the stop-the-world already checks
-    every thread's PC against the region and retries.
+  - A thread executing in the region: Go's stop of the world stops
+    goroutines only at safe points, and the next two rules keep them out of
+    the interior.
   - A goroutine parked by async preemption, which the stop-the-world does
     not see: every interior boundary must be an async-preemption unsafe
     point in the `PCDATA_UnsafePoint` table.
@@ -1961,12 +1865,12 @@ in the context as its recovery point. A run ends in one of three ways:
   becomes `dynpoc_guarded_abort` and the stack pointer the recovery
   point. The kernel restores the thread's signal mask on `sigreturn`,
   so nothing longjmps out of a signal handler.
-- **It runs over budget.** The control thread's housekeeping (every 1ms), and
-  its waits for Go's stop of the world, look at busy contexts. Runs do not read
+- **It runs over budget.** The watchdog thread looks at busy contexts every
+  1ms while runs are in progress. Runs do not read
   the clock: the watchdog times a run from when it first sees it. Once a run has
   lasted a budget of wall time, the watchdog reads that thread's CPU clock, and
-  once the thread has used a budget of CPU since then it sends the runtime's
-  stop signal to that thread, again every budget until the run ends. The stop
+  once the thread has used a budget of CPU since then it sends `SIGURG` to
+  that thread, again every budget until the run ends. The runtime's `SIGURG`
   handler takes the same abort path when it finds the interrupted SP in that
   run. The budget is in CPU time (20ms by default, `-run-budget`) so that a
   descheduled thread is not mistaken for a hung run.
@@ -2042,25 +1946,33 @@ the reservation, the ring consumer stops at the aborted record
 
 ### Agent liveness
 
-The agent holds a lease. It bumps `heartbeat` in the shared memory four
-times per lease period (`-lease`, 2s by default) and sets the period
-there. The runtime's housekeeping measures the time since the counter
-last moved, with its own clock. When the period passes, it disables
-every probe and restores every patched site from the original bytes it
-recorded when it patched it (`OP_PATCH_SET` keeps a site table in the shared
-memory), with the same stop-the-world as any patch.
+The agent holds a lease, which the control goroutine keeps: the agent sends
+`LEASE` with a period (`-lease`, 2s by default) and then `PING` four times
+per period, and the goroutine reads each request with a deadline of one
+period. When a read times out, or the connection ends (the agent died),
+the goroutine sends the runtime `RESET`, which disables every probe and
+restores every patched site from the original bytes it recorded when it
+patched it, in one stop of the world, and frees every stub. It then closes
+the connection, and the tracer hands the runtime over again.
 
-A new agent sends `OP_RESET` when it attaches, which does the same, so
-it can take over from one that died without waiting for the lease. It
-also skips the records left in the rings, which came from the previous
-agent's program.
+A read that times out while bytes wait in the socket (`TIOCINQ`) is not an
+expiry: Go fails a read whose deadline passed before it looks at the
+socket, which a goroutine starved of CPU for longer than the lease does
+even when the agent's pings are waiting. The goroutine then takes those
+bytes with no deadline. So a starved process keeps a live agent's lease,
+and drops a dead agent's one lease after it has read what that agent left
+queued.
+
+A new agent sends `RESET` too when it attaches, so it starts from a clean
+runtime whatever the last agent left. It also skips the records left in
+the rings, which came from the previous agent's program.
 
 `run-crash.sh` starts `testprog` and runs an agent that SIGKILLs itself
 2s after attaching, with a 500ms lease. Then `dnagent -inspect`
 (which takes the runtime from the target's next handoff, without resetting
 it, and reads `/proc/<pid>/mem`, so `sudo` where ptrace is restricted) compares each recorded site's live text with the binary,
 and a second agent attaches and probes for 4s. On both architectures
-the runtime logged that the heartbeat stopped and restored both sites,
+the runtime logged that the agent's connection closed and restored both sites,
 the live text matched the binary, and the second agent's snapshots all
 decoded.
 
@@ -2074,28 +1986,26 @@ decoded.
   (`pkey_mprotect`, available on the EC2 instance) could keep the
   target's memory read-only while a run executes, on amd64 at least.
 - **Faults outside a run.** The trampolines, the register saving before
-  the context switch, and the runtime's control thread are not guarded.
-  They are small and fixed, not per-probe code. The control thread reads
-  the target's memory with `process_vm_readv`, which cannot fault: a
-  guarded copy there faulted into a foreign SIGSEGV handler that had been
-  installed in front of the runtime's, and that handler crashed the
-  target. The control thread still inherits its creating thread's
-  thread-local pointer, which a foreign handler may read.
+  the context switch, the watchdog thread, and the runtime code the
+  control goroutine calls are not guarded. They are small and fixed, not
+  per-probe code. The requests read the target's memory with
+  `process_vm_readv`, which cannot fault: a guarded copy there faulted into
+  a foreign SIGSEGV handler that had been installed in front of the
+  runtime's, and that handler crashed the target.
 - **Foreign fault handlers.** A guarded read in a run on an application
   thread recovers only if the fault reaches the runtime's handler: a
   handler that the target installs in front of it, and that does not pass
-  the fault on, takes it instead. The runtime puts its handler back in
-  front before it stops threads with a fault signal, but not before every
-  run.
+  the fault on, takes it instead. The runtime puts its handlers back in
+  front before each stop of the world, and the watchdog every 100ms while
+  sites are patched, but not before every run.
 - **A lost lease costs the probes** but nothing else: the runtime cannot
   tell a dead agent from one that is stuck for longer than the period.
-  Once a lease expired, the runtime refuses to install probes (`ESTALE`)
-  until the agent starts a new lease or resets: a stuck agent that resumes
-  could otherwise install probes that no lease would remove. Restoring a
-  site stays allowed. The driver reports the refusal as
-  `driver.ErrLeaseLost`, and the session can then only be detached:
-  detaching skips the sites, which the runtime restored, and only disables
-  the probes and collects their records.
+  The control goroutine resets the runtime and closes the connection, so a
+  stuck agent that resumes cannot install probes that no lease would
+  remove: its requests fail. The driver reports a session's lost lease as
+  `driver.ErrLeaseLost`, and the session can then only be detached, which
+  only updates its own state; the agent attaches again on the runtime's
+  next handoff.
 
 ## Cost of a probe hit compared to eBPF
 

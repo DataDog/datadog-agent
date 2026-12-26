@@ -133,17 +133,17 @@ dynpoc_common_amd64:
 	ret
 	.size dynpoc_common_amd64, .-dynpoc_common_amd64
 
-// long dynpoc_clone(unsigned long flags, void *stack): the child finds fn
-// and arg at the top of its stack, runs fn(arg) and exits the thread.
+// long dynpoc_clone(unsigned long flags, void *stack, void *tls): the child
+// finds fn and arg at the top of its stack, runs fn(arg) and exits the
+// thread. clone takes flags, stack, parent_tid, child_tid, tls.
 	.globl dynpoc_clone
 	.hidden dynpoc_clone
 	.type dynpoc_clone, @function
 dynpoc_clone:
-	mov %rsi, %r9
+	mov %rdx, %r8
 	mov $56, %eax // SYS_clone
 	xor %edx, %edx
 	xor %r10d, %r10d
-	xor %r8d, %r8d
 	syscall
 	test %rax, %rax
 	jnz 1f

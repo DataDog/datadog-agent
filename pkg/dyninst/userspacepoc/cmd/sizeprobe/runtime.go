@@ -12,7 +12,7 @@ import (
 // What a tracer links: the loader and the handoff to the agent.
 func init() {
 	parts = append(parts, func() {
-		fd, _ := goload.Start(nil)
-		_ = handoff.Offer(context.Background(), "", handoff.Hello{}, fd, nil, nil)
+		rt, _ := goload.Start(nil)
+		_ = handoff.Offer(context.Background(), "", handoff.Hello{}, rt, nil, nil)
 	})
 }

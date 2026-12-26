@@ -59,9 +59,9 @@ func main() {
 	flag.Parse()
 	if *load != "" {
 		image, err := os.ReadFile(*load)
-		shm := -1
+		var rt *goload.Runtime
 		if err == nil {
-			shm, err = goload.Start(image)
+			rt, err = goload.Start(image)
 		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -70,7 +70,7 @@ func main() {
 		if *agentSocket != "" {
 			h := handoff.Hello{RuntimeID: fmt.Sprintf("benchprog-%d", os.Getpid())}
 			go func() {
-				_ = handoff.Offer(context.Background(), *agentSocket, h, shm,
+				_ = handoff.Offer(context.Background(), *agentSocket, h, rt,
 					nil /* connected */, nil /* logf */)
 			}()
 		}

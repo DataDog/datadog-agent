@@ -62,8 +62,9 @@ func bump(f func(*Stats)) {
 	statsMu.Unlock()
 }
 
-// lease is how long the runtime keeps the probes without the agent's
-// heartbeat: if the agent dies, the probes go away by themselves.
+// lease is how long the runtime keeps the probes while the agent sends
+// nothing: if the agent hangs, the probes go away by themselves (if it dies,
+// they go when its connection ends).
 const lease = 2 * time.Second
 
 // Config is where a process's uploads go.
@@ -94,7 +95,7 @@ type process struct {
 	broken error
 	// orphans are the sessions abandoned without a successful reset: their
 	// leases still run, so that the runtime removes their probes once this
-	// agent stops the heartbeats.
+	// agent stops the pings, or the connection ends.
 	orphans []*driver.Session
 	// emitting has the probes that reported EMITTING.
 	emitting map[string]bool
@@ -119,7 +120,7 @@ type process struct {
 // startProcess takes over the runtime of the process behind conn and starts
 // polling its output. It does not install anything until the first update.
 func startProcess(conn *handoff.Conn, cfg Config) (*process, error) {
-	c, err := driver.Open(int(conn.Shm.Fd()), 5*time.Second)
+	c, err := driver.Open(int(conn.Shm.Fd()), conn.Requests())
 	if err != nil {
 		return nil, err
 	}
@@ -445,10 +446,10 @@ func (a *process) pollOnce() (n int) {
 }
 
 // close stops the uploads and, with detach, removes the probes. Without
-// detach, the probes stay until the runtime's lease on this agent expires:
-// for a process that exited, where nothing would execute the removal, or one
-// whose runtime another session now drives. Only the first call does
-// anything.
+// detach, it only closes the connection, and the runtime removes the probes
+// when it sees the connection end: for a process that exited, where nothing
+// would execute the removal, or one that connected again. Only the first
+// call does anything.
 func (a *process) close(detach bool) {
 	a.closeOnce.Do(func() { a.doClose(detach) })
 }
@@ -465,8 +466,7 @@ func (a *process) doClose(detach bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.ses != nil && !detach {
-		// The lease outlives the heartbeat: the runtime removes the probes
-		// when it expires.
+		// The runtime removes the probes when the connection closes.
 		a.ses.EndHeartbeat()
 		a.sink.Flush()
 		a.ses, a.sink = nil, nil
@@ -494,7 +494,7 @@ func (a *process) doClose(detach bool) {
 		a.target = nil
 	}
 	if err := a.client.Close(); err != nil {
-		log.Printf("agentprobes: unmapping the shared memory: %v", err)
+		log.Printf("agentprobes: closing the connection: %v", err)
 	}
 	a.logs.Close()
 	a.logsFactory.Stop()

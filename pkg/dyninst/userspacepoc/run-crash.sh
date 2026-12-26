@@ -1,8 +1,8 @@
 #!/bin/bash
 # Agent crash: an agent installs probes and is killed (SIGKILL) while they
-# are installed. The runtime notices that its heartbeat stopped and removes
-# the probes itself; the target hands its runtime to the next agent that
-# listens, and a second agent works normally:
+# are installed. The target's control goroutine sees the connection end and
+# the runtime removes the probes itself; the target hands its runtime to the
+# next agent that listens, and a second agent works normally:
 #   ./run-crash.sh
 # AGENT_FLAGS passes extra flags to both agents (for example -funcs).
 # The inspection step reads /proc/<pid>/mem, which needs ptrace access to

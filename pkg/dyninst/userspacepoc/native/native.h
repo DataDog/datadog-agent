@@ -83,14 +83,18 @@ void dynpoc_copy_user_fixup(void);
 // where the run is.
 void dn_test_misbehave(void);
 
-// Called periodically by the control thread: signals (with sig) the
+// The watchdog thread's sleep (see dn_wd_sleeping in native.c).
+extern uint32_t dn_wd_sleeping;
+int dn_any_busy(void);
+
+// Called periodically by the watchdog thread: signals (with sig) the
 // threads of runs that have used more than budget_ns of CPU time (measured
 // from when they had lasted budget_ns). Returns the number of signals
 // sent.
 int dn_watchdog(uint64_t now_ns, uint64_t budget_ns, int sig);
 
-// Configuration, called from the control thread before any probe that uses
-// the program is enabled. They return 0 or a negative errno.
+// Configuration, called from the control goroutine before any probe that
+// uses the program is enabled. They return 0 or a negative errno.
 struct dynpoc_shm;
 void dn_init(struct dynpoc_shm* shm, int pid);
 int dn_set_var(const char* name, uint64_t value);

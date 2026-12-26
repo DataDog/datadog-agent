@@ -61,15 +61,17 @@ DP_HIDDEN void dp_clear_cache(void *lo, void *hi);
 DP_HIDDEN __attribute__((noreturn)) void dp_abort(void);
 
 // Starts a thread sharing the address space, files and signal handlers,
-// with every signal blocked, running fn(arg) on a new stack. Returns its
-// tid or a negative errno. The thread is invisible to libc and to the Go
-// runtime, so fn must use neither.
+// with every signal blocked, running fn(arg) on a new stack with a guard
+// page below it, and with its own thread pointer, at a zeroed page. Returns
+// its tid or a negative errno. The thread is invisible to libc and to the Go
+// runtime, so fn must use neither: code that reads the thread pointer
+// finds zeros, not another thread's state.
 DP_HIDDEN long dp_spawn_thread(void (*fn)(void *), void *arg,
                                size_t stack_size);
 
 // Iterates over the process's maps. Each call to dp_maps_next fills lo, hi and
 // prot (PROT_* bits) and returns 1, or returns 0 at the end or on error.
-// Not reentrant: one iteration at a time, from the control thread.
+// Not reentrant: one iteration at a time, from the control goroutine.
 struct dp_maps {
   int fd;
   int len;

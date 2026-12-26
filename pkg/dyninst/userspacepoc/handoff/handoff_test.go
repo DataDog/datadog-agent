@@ -19,6 +19,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// fakeRuntime hands over fd, and serves nothing: it reads until the
+// connection fails.
+type fakeRuntime int
+
+func (f fakeRuntime) Fd() int { return int(f) }
+
+func (f fakeRuntime) Serve(conn *net.UnixConn) error {
+	defer conn.Close()
+	b := make([]byte, 64)
+	for {
+		if _, err := conn.Read(b); err != nil {
+			return err
+		}
+	}
+}
+
 // TestOfferAccept hands a descriptor over and checks what the agent gets,
 // and that each side sees the other go away.
 func TestOfferAccept(t *testing.T) {
@@ -38,7 +54,7 @@ func TestOfferAccept(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		done <- Offer(ctx, sock, Hello{RuntimeID: "rid", Service: "svc"},
-			int(w.Fd()), func() { connected <- struct{}{} }, nil /* logf */)
+			fakeRuntime(w.Fd()), func() { connected <- struct{}{} }, nil /* logf */)
 	}()
 
 	c, err := l.Accept()
@@ -72,7 +88,12 @@ func TestOfferAccept(t *testing.T) {
 	require.NoError(t, err)
 	<-connected
 
-	// The process goes away: the agent sees the connection end.
+	// The process goes away: the agent's read of the requests stream
+	// fails.
+	go func() {
+		b := make([]byte, 16)
+		_, _ = c2.Requests().Read(b)
+	}()
 	cancel()
 	require.ErrorIs(t, <-done, context.Canceled)
 	select {
@@ -102,7 +123,7 @@ func TestSilentPeers(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() {
-		_ = Offer(ctx, sock, Hello{RuntimeID: "rid"}, int(w.Fd()),
+		_ = Offer(ctx, sock, Hello{RuntimeID: "rid"}, fakeRuntime(w.Fd()),
 			nil /* connected */, nil /* logf */)
 	}()
 	got := make(chan *Conn, 1)
@@ -120,38 +141,5 @@ func TestSilentPeers(t *testing.T) {
 		require.NoError(t, c.Close())
 	case <-time.After(helloTimeout / 5):
 		t.Fatal("the handoff waited for the silent peers")
-	}
-}
-
-// TestPeerSendsMore checks that a process that sends more after its hello is
-// treated as gone.
-func TestPeerSendsMore(t *testing.T) {
-	sock := filepath.Join(t.TempDir(), "s.sock")
-	l, err := Listen(sock)
-	require.NoError(t, err)
-	defer l.Close()
-	r, w, err := os.Pipe()
-	require.NoError(t, err)
-	defer r.Close()
-	defer w.Close()
-	exe, err := os.Open("/proc/self/exe")
-	require.NoError(t, err)
-	defer exe.Close()
-	conn, err := net.Dial("unix", sock)
-	require.NoError(t, err)
-	defer conn.Close()
-	uc := conn.(*net.UnixConn)
-	_, _, err = uc.WriteMsgUnix([]byte(`{"version":1,"runtime_id":"rid"}`),
-		syscall.UnixRights(int(w.Fd()), int(exe.Fd())), nil)
-	require.NoError(t, err)
-	c, err := l.Accept()
-	require.NoError(t, err)
-	defer c.Close()
-	_, err = uc.Write([]byte("x"))
-	require.NoError(t, err)
-	select {
-	case <-c.Done():
-	case <-time.After(5 * time.Second):
-		t.Fatal("the agent did not drop the process")
 	}
 }

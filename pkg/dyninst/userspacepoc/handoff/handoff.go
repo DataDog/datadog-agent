@@ -11,14 +11,16 @@
 // descriptors: the runtime's shared memory and the process's executable. The
 // agent needs nothing else from the process: no /proc/<pid> access, no shared
 // filesystem, no ptrace permission. It compiles the probes against the
-// executable it received and drives the runtime through the shared memory.
+// executable it received, and drives the runtime with requests on the same
+// connection, which the goroutine that called Offer serves (goload's
+// Runtime.Serve). The runtime publishes its counters and the probes' output
+// in the shared memory.
 //
-// The tracer keeps the connection open. When the process exits, the agent
-// reads end-of-file and drops its session; when the agent goes away, the
-// tracer connects again, and the next agent takes over the runtime (removing
-// whatever probes the last one left) with the descriptors it sends again.
-// The runtime also removes the probes by itself once the agent's heartbeat
-// stops.
+// When the process exits, the agent reads end-of-file and drops its
+// session. When the connection ends otherwise, or the agent's lease expires,
+// the runtime restores every patched site and disables every probe, and the
+// tracer connects again: the next agent takes over the runtime with the
+// descriptors it sends again.
 package handoff
 
 import (
@@ -34,7 +36,7 @@ import (
 )
 
 // Version is the handoff protocol's version.
-const Version = 1
+const Version = 2
 
 // Hello describes the process to the agent: what Remote Config needs to find
 // its probes, and what the uploads are tagged with.
@@ -51,11 +53,20 @@ type Hello struct {
 // maxHello bounds the hello message.
 const maxHello = 16 << 10
 
-// Offer gives the runtime whose shared memory is shm to the agent listening
-// at socket, and gives it again each time the connection drops, until ctx is
+// Runtime is the probe runtime that Offer hands over (goload's Runtime).
+type Runtime interface {
+	// Fd is the runtime's shared memory.
+	Fd() int
+	// Serve serves the agent's requests on conn until it fails, and then
+	// restores every site the runtime patched.
+	Serve(conn *net.UnixConn) error
+}
+
+// Offer gives rt to the agent listening at socket and serves the agent's
+// requests, and gives it again each time the connection drops, until ctx is
 // done. It returns only then, with ctx's error. connected, if not nil, is
 // called after each successful send; logf, if not nil, gets the failures.
-func Offer(ctx context.Context, socket string, h Hello, shm int,
+func Offer(ctx context.Context, socket string, h Hello, rt Runtime,
 	connected func(), logf func(format string, args ...any)) error {
 	h.Version = Version
 	payload, err := json.Marshal(h)
@@ -69,10 +80,10 @@ func Offer(ctx context.Context, socket string, h Hello, shm int,
 		return err
 	}
 	defer exe.Close()
-	rights := syscall.UnixRights(shm, int(exe.Fd()))
+	rights := syscall.UnixRights(rt.Fd(), int(exe.Fd()))
 	const retry = time.Second
 	for {
-		err := offerOnce(ctx, socket, payload, rights, connected)
+		err := offerOnce(ctx, socket, rt, payload, rights, connected)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -87,9 +98,10 @@ func Offer(ctx context.Context, socket string, h Hello, shm int,
 	}
 }
 
-// offerOnce connects, sends, and waits for the connection to end.
-func offerOnce(ctx context.Context, socket string, payload, rights []byte,
-	connected func()) error {
+// offerOnce connects, sends, and serves the agent until the connection
+// ends.
+func offerOnce(ctx context.Context, socket string, rt Runtime,
+	payload, rights []byte, connected func()) error {
 	var d net.Dialer
 	conn, err := d.DialContext(ctx, "unix", socket)
 	if err != nil {
@@ -109,10 +121,7 @@ func offerOnce(ctx context.Context, socket string, payload, rights []byte,
 	if connected != nil {
 		connected()
 	}
-	// The agent sends nothing: the read returns when it closes the connection.
-	var b [1]byte
-	_, err = uc.Read(b[:])
-	return fmt.Errorf("agent connection closed: %w", err)
+	return fmt.Errorf("agent connection ended: %w", rt.Serve(uc))
 }
 
 // Listener accepts processes' runtimes.
@@ -176,21 +185,44 @@ type Conn struct {
 	// Exe is the process's executable.
 	Exe *os.File
 
-	c    *net.UnixConn
+	s *stream
+}
+
+// stream is the connection, as Requests returns it.
+type stream struct {
+	*net.UnixConn
+	once sync.Once
 	done chan struct{}
 }
+
+// Read reads from the connection; a failure closes done.
+func (s *stream) Read(b []byte) (int, error) {
+	n, err := s.UnixConn.Read(b)
+	if err != nil {
+		s.end()
+	}
+	return n, err
+}
+
+func (s *stream) end() { s.once.Do(func() { close(s.done) }) }
 
 // ExePath is a path that opens the process's executable, for
 // driver.OpenTarget.
 func (c *Conn) ExePath() string { return fmt.Sprintf("/proc/self/fd/%d", c.Exe.Fd()) }
 
-// Done is closed when the process closes the connection: it exited, or gave
-// up on this agent.
-func (c *Conn) Done() <-chan struct{} { return c.done }
+// Requests is the connection, on which the agent sends the runtime its
+// requests and reads the answers (proto.Open).
+func (c *Conn) Requests() net.Conn { return c.s }
+
+// Done is closed when a read of Requests fails: the process exited, or
+// gave up on this agent; or when Close closed the connection.
+func (c *Conn) Done() <-chan struct{} { return c.s.done }
 
 // Close closes the connection and the descriptors.
 func (c *Conn) Close() error {
-	return errors.Join(c.c.Close(), c.Shm.Close(), c.Exe.Close())
+	err := errors.Join(c.s.Close(), c.Shm.Close(), c.Exe.Close())
+	c.s.end()
+	return err
 }
 
 // Accept waits for a process whose hello was read. A process whose message
@@ -324,17 +356,9 @@ func readHello(uc *net.UnixConn, cred *syscall.Ucred) (_ *Conn, retErr error) {
 	if err := uc.SetReadDeadline(time.Time{}); err != nil {
 		return nil, err
 	}
-	c := &Conn{
+	return &Conn{
 		Hello: h, PID: int(cred.Pid), UID: int(cred.Uid),
-		Shm: files[0], Exe: files[1], c: uc, done: make(chan struct{}),
-	}
-	go func() {
-		// The process sends nothing more: the read returns when it closes
-		// the connection (or when Close does). A process that sends
-		// something anyway is treated as gone.
-		var b [1]byte
-		_, _ = uc.Read(b[:])
-		close(c.done)
-	}()
-	return c, nil
+		Shm: files[0], Exe: files[1],
+		s: &stream{UnixConn: uc, done: make(chan struct{})},
+	}, nil
 }

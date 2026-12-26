@@ -50,7 +50,7 @@ func init() {
 			fmt.Fprintf(os.Stderr, "dynpoc: %v\n", err)
 			return
 		}
-		shm, err := goload.Start(image)
+		rt, err := goload.Start(image)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "dynpoc: start: %v\n", err)
 			return
@@ -61,6 +61,6 @@ func init() {
 			Service:   "real",
 		}
 		_ = handoff.Offer(context.Background(), os.Getenv("DYNPOC_SOCKET"), h,
-			shm, nil /* connected */, nil /* logf */)
+			rt, nil /* connected */, nil /* logf */)
 	}()
 }

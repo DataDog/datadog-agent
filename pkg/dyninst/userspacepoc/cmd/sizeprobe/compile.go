@@ -10,7 +10,7 @@ func init() {
 	parts = append(parts, func() {
 		defs, _ := driver.ProbeDefs(nil, 0)
 		cp, _ := driver.Compile("", 0, defs)
-		c, _ := driver.Open(0, 0)
+		c, _ := driver.Open(0, nil)
 		ses, _ := driver.Attach(c, cp, driver.Options{})
 		_, _ = ses.Poll(1, func([]byte) {})
 	})

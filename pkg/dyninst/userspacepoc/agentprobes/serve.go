@@ -92,9 +92,8 @@ func (s *server) run(ctx context.Context, conn *handoff.Conn) {
 		return
 	}
 	// A process that reconnects, or another that claims its runtime ID,
-	// replaces the session: the old one leaves the probes it installed, for
-	// the new session to remove, if the runtime is the same, or for the
-	// runtime's lease to.
+	// replaces the session: the old one only closes its connection, and its
+	// runtime removes the probes when it sees the connection end.
 	// While the session's process is connected, only that process, the one
 	// with the same PID, can replace it: any local user can connect, and one
 	// claiming another process's runtime ID would otherwise take its probes

@@ -623,16 +623,27 @@ int dp_maps_next(struct dp_maps *m, uint64_t *lo, uint64_t *hi, int *prot) {
 // ---------------------------------------------------------------------------
 // Threads.
 
-// In tramp_*.S: clone(flags, stack) where the child pops fn and arg from
-// its new stack, calls fn(arg) and exits the thread.
-long dynpoc_clone(unsigned long flags, void *stack);
+// In tramp_*.S: clone(flags, stack, tls) where the child pops fn and arg
+// from its new stack, calls fn(arg) and exits the thread.
+long dynpoc_clone(unsigned long flags, void *stack, void *tls);
 
 long dp_spawn_thread(void (*fn)(void *), void *arg, size_t stack_size) {
-  uint8_t *stk = dp_mmap(NULL, stack_size, PROT_READ | PROT_WRITE,
+  // The lowest page is the guard; the two above it hold the thread
+  // pointer, in the middle, so that reads on either side of it (amd64's
+  // TLS is below the pointer, arm64's above) find zeros.
+  size_t page = (size_t)dp_page_size;
+  size_t len = 3 * page + stack_size;
+  uint8_t *map = dp_mmap(NULL, len, PROT_READ | PROT_WRITE,
                          MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0);
-  if (dp_mmap_failed(stk)) {
-    return (long)stk;
+  if (dp_mmap_failed(map)) {
+    return (long)map;
   }
+  if (dp_mprotect(map, page, PROT_NONE) != 0) {
+    dp_munmap(map, len);
+    return -ENOMEM;
+  }
+  void *tls = map + 2 * page;
+  uint8_t *stk = map + 3 * page;
   uint64_t *top = (uint64_t *)((uintptr_t)(stk + stack_size) & ~15ul);
   top -= 2;
   top[0] = (uint64_t)fn;
@@ -642,11 +653,11 @@ long dp_spawn_thread(void (*fn)(void *), void *arg, size_t stack_size) {
   uint64_t all = ~0ull, old;
   dp_syscall(SYS_rt_sigprocmask, SIG_SETMASK, &all, &old, 8);
   long tid = dynpoc_clone(CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND |
-                              CLONE_THREAD | CLONE_SYSVSEM,
-                          top);
+                              CLONE_THREAD | CLONE_SYSVSEM | CLONE_SETTLS,
+                          top, tls);
   dp_syscall(SYS_rt_sigprocmask, SIG_SETMASK, &old, NULL, 8);
   if (tid < 0) {
-    dp_munmap(stk, stack_size);
+    dp_munmap(map, len);
   }
   return tid;
 }
