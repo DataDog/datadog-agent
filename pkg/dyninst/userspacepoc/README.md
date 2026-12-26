@@ -115,6 +115,296 @@ runtime should become a plugin of `libdd_go_hook` or stay separate is open.
 | `run-chaos.sh`, `soak.sh`, `cmd/chaos` | The chaos test and the soak loop over it. See [The chaos test](#the-chaos-test). |
 | `run-real.sh`, `realprog/`, `cmd/sigstorm` | The chaos agent against a real program (etcd, TiDB), and a signal flood for any process. |
 
+## The design in diagrams
+
+The sections after this one describe each part in detail; these diagrams
+show how the parts fit together. GitHub renders them (Mermaid).
+
+### The parts
+
+The tracer starts the runtime inside the program and hands it to the core
+Agent over a Unix socket. From then on, the agent and the runtime talk only
+through the shared memory: the agent writes commands and probe settings,
+the runtime's control thread carries the commands out, and probe runs write
+snapshots to rings that the agent drains.
+
+```mermaid
+flowchart LR
+  subgraph T["Target process (the Go program)"]
+    direction TB
+    tracer["Tracer hook<br/>(tracerprobes)"]
+    stopg["Stop goroutine<br/>(goload)"]
+    ptext["Program text<br/>with patched sites"]
+    stubs["Trampoline page<br/>one stub per attach point"]
+    subgraph RT["Runtime (libdynpoc.so)"]
+      ctl["Control thread<br/>commands; housekeeping:<br/>watchdog, lease"]
+      handler["Handler<br/>guarded runs of the<br/>dyninst program"]
+      sigs["Signal handlers<br/>stops, faults, aborts"]
+    end
+  end
+  subgraph SHM["Shared memory (sealed memfd)"]
+    cmd["Command mailbox"]
+    slots["Probe slots"]
+    sites["Site table"]
+    rings["Output and drop rings"]
+    hb["Heartbeat and<br/>lease period"]
+  end
+  subgraph AG["Core Agent"]
+    ap["agentprobes<br/>(one per process)"]
+    drv["driver<br/>compile, install"]
+    dec["sink, decoder,<br/>uploader"]
+  end
+  rc["Remote Config<br/>subscription"] --> ap
+  tracer -. "socket: hello,<br/>shared memory and exe fds" .-> ap
+  ap --> drv
+  ap --> dec
+  drv -- "commands" --> cmd
+  drv -- "enable, disable" --> slots
+  ap -- "heartbeat" --> hb
+  cmd --> ctl
+  ctl -- "patch, restore" --> ptext
+  ctl -- "write" --> stubs
+  ctl -- "record" --> sites
+  ctl <-->|"stop requests"| stopg
+  ptext --> stubs --> handler
+  handler --> rings --> dec
+  dec --> intake["Trace agent<br/>intake"]
+```
+
+### Starting and handing over
+
+```mermaid
+sequenceDiagram
+  participant TR as Tracer hook
+  participant GL as goload
+  participant RT as Runtime
+  participant AG as Agent
+  TR->>GL: Start(image)
+  GL->>RT: map the segments, relocate, call dynpoc_start
+  RT->>RT: create and seal the shared memory, start the control thread
+  RT-->>GL: shared memory fd
+  GL->>GL: start the stop goroutine
+  TR->>AG: connect to the probes socket and send hello, shared memory fd, exe fd
+  AG->>AG: map the shared memory, read the executable from its fd
+  AG->>RT: RESET, which removes whatever an earlier agent left
+  loop four times per lease period
+    AG->>RT: bump the heartbeat
+  end
+```
+
+### Installing probes
+
+The driver compiles the probes with dyninst's pipeline, loads the program's
+constants and maps, writes the stubs, and then patches. Each patch command
+(`PATCH_SET`) carries every site of a group of Live Debugger probes, and the
+runtime changes them all in one stop of the world, or none of them.
+
+```mermaid
+sequenceDiagram
+  participant RC as Remote Config
+  participant AG as Agent (driver)
+  participant CT as Control thread
+  participant TH as Other threads
+  RC->>AG: probe definitions for the runtime ID
+  AG->>AG: compile with dyninst (irgen, stack machine, SerializeNative)
+  AG->>CT: CONFIG, DN_VAR, DN_MAP, DN_MAP_WRITE
+  AG->>CT: ALLOC_NEAR, then WRITE the stubs
+  AG->>AG: fill the probe slots, link the probes of shared sites, enable them
+  loop each group of Live Debugger probes
+    AG->>CT: PATCH_SET with every site of the group
+    CT->>CT: check each site (bounds, overlaps, stub, lease)
+    CT->>TH: stop the world
+    CT->>CT: check the live bytes, write each site
+    CT->>TH: release
+    CT-->>AG: result, for all the sites or none
+  end
+```
+
+How attach points become sites and groups: an attach point is one place a
+Live Debugger probe runs (its entry, each return, a line). Two probes on
+the same function share sites: the second one's attach points are twins
+that use the first one's patch and stub, and the runtime runs the probes
+of a site in turn. Probes that share a site are in one group, so they go
+in and come out together and see the same calls.
+
+```mermaid
+flowchart LR
+  subgraph G1["Group 1: one PATCH_SET"]
+    direction LR
+    subgraph PA["Live Debugger probe A, on f"]
+      a1["entry"]
+      a2["return"]
+    end
+    subgraph SF["Sites of f"]
+      s1["f's entry"]
+      s2["f's return"]
+    end
+    subgraph PB["Live Debugger probe B, on f"]
+      b1["entry"]
+      b2["return"]
+    end
+    a1 --> s1
+    a2 --> s2
+    s1 -. "shared with its twin" .- b1
+    s2 -. "shared with its twin" .- b2
+  end
+  subgraph G2["Group 2: one PATCH_SET"]
+    direction LR
+    subgraph PC["Live Debugger probe C, on g"]
+      c1["line 42"]
+    end
+    subgraph SG["Sites of g"]
+      s3["g, line 42"]
+    end
+    c1 --> s3
+  end
+```
+
+### Stopping the world
+
+Every patch, restore and stub reclaim happens with the program's other
+threads stopped, in one of two ways. By default the control thread asks
+the stop goroutine, which calls Go's own `stopTheWorld`; each request goes
+through these states, in `dynpoc_gostw.state`:
+
+```mermaid
+stateDiagram-v2
+  [*] --> IDLE
+  IDLE --> REQ: the control thread posts a request
+  REQ --> IDLE: not taken in 2s, the command fails with ETIME
+  REQ --> STOPPING: the goroutine takes it
+  STOPPING --> STOPPED: stopTheWorld returns
+  STOPPED --> DONE: the control thread writes, then membarrier
+  DONE --> IDLE: the goroutine calls startTheWorld
+```
+
+While it waits in `REQ`, `STOPPING` and `DONE`, the control thread keeps
+running the watchdog (see below): `stopTheWorld` waits for every thread to
+reach a safe point, and a thread stuck in a probe run reaches one only once
+the watchdog aborts the run.
+
+With `DYNPOC_GOSTW=0`, or where the goroutine is missing, the control
+thread stops each thread with a signal:
+
+```mermaid
+sequenceDiagram
+  participant CT as Control thread
+  participant TH as Each other thread
+  loop until a pass finds no new thread
+    CT->>CT: list /proc/self/task
+    CT->>TH: tgkill SIGURG, or SIGSEGV to a thread that blocks SIGURG
+  end
+  TH->>TH: the stop handler records the PC and SP
+  TH-->>CT: acknowledge
+  TH->>TH: sleep on a futex
+  alt a PC in a region, a saved PC on a stack, or a nested handler
+    CT->>TH: release them all, retry
+  else every thread is clear
+    CT->>CT: write through /proc/self/mem
+    CT->>TH: release
+    TH->>TH: cpuid or isb, then back to the program
+  end
+```
+
+### A probe hit
+
+```mermaid
+flowchart TD
+  hit["A goroutine reaches a patched site"] --> how{"jmp or int3?"}
+  how -- "jmp" --> stub
+  how -- "int3: the trap handler<br/>sets the PC to the stub" --> stub
+  stub["Stub: stack-bound check (amd64), pushes scratch<br/>registers, the probe id and a resume address"]
+  stub --> body["Shared body: switch to the g0 stack,<br/>save the registers and flags"]
+  body --> hnd["Handler: the slot's generation, enabled,<br/>the thread id from m.procid"]
+  hnd --> run["Guarded run on a run context's stack:<br/>the dyninst event program"]
+  run --> out["Maps; a snapshot into the output ring"]
+  run --> next["The next probe of the site, if any"]
+  next --> run
+  run --> back["Restore the registers, back to the goroutine stack"]
+  back --> resume["The stub runs the displaced instructions<br/>and jumps back into the function"]
+  out -. "the agent drains it" .-> agent["Decode and upload"]
+```
+
+### Guarded runs and the watchdog
+
+A probe run is code the program did not ship with, so the runtime contains
+it. A run that faults is aborted by the fault handler. A run that never
+ends (a loop that does not terminate, say) is aborted by the **watchdog**:
+a check the control thread makes every millisecond, which looks at every
+run in progress and, once a run has used more than its budget of CPU time
+(20ms by default), sends that thread the runtime's stop signal. The signal
+handler sees that the thread is inside that run and makes it abort.
+Either way the thread resumes at the run's recovery point, the run's lock
+and ring record are released, and the probe counts the abort; at the
+fault limit the runtime disables the probe, and the agent unpatches it.
+
+```mermaid
+sequenceDiagram
+  participant TH as Thread running a probe
+  participant CT as Control thread
+  TH->>TH: claim a run context, mark it busy, record the recovery SP
+  TH->>TH: run the program, which loops forever
+  Note over CT: every 1ms, the watchdog looks at busy run contexts
+  Note over CT: after the budget of wall time, read the thread's CPU clock
+  Note over CT: after the budget of CPU time since then
+  CT->>TH: tgkill the stop signal, again every budget until the run ends
+  TH->>TH: the stop handler finds the SP in the run's context
+  TH->>TH: sigreturn to dynpoc_guarded_abort, on the recovery SP
+  TH->>TH: release the run's lock, discard its ring record
+  TH->>TH: count the abort, disable the probe at the fault limit
+```
+
+The watchdog needs the control thread, so the control thread must not
+wait on something that a stuck run holds up. Go's stop is such a thing,
+which is why its waits run the watchdog. Before they did, a stuck run
+hung the whole process:
+
+```mermaid
+flowchart LR
+  ctl["Control thread waits<br/>for Go's world to stop"] -- "so it does not run" --> wd["the watchdog"]
+  wd -- "which would abort" --> run["a probe run stuck in a loop,<br/>with no safe point"]
+  run -- "which holds up" --> stw["stopTheWorld, waiting<br/>for every thread"]
+  stw -- "which holds up" --> ctl
+```
+
+### The agent's lease
+
+```mermaid
+sequenceDiagram
+  participant AG as Agent
+  participant SH as Shared memory
+  participant CT as Control thread
+  AG->>SH: set the lease period, bump the heartbeat four times per period
+  CT->>SH: housekeeping watches the heartbeat
+  Note over AG: the agent dies, or stalls for longer than the period
+  CT->>CT: no heartbeat for a period
+  CT->>CT: disable every probe, restore every site in one stop
+  CT->>CT: refuse new patches (ESTALE) until a new lease or a reset
+  Note over AG: the next agent attaches
+  AG->>CT: RESET disables, restores, and skips the old ring records
+```
+
+### A session in the driver
+
+A session knows which of its sites are patched as long as every patch
+command either completed or changed nothing. A command that timed out, or
+that the runtime could not undo, leaves that unknown, and the session can
+only be abandoned: its reset restores every site from the runtime's own
+table.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Attached: Attach
+  Attached --> Attached: a patch set completed, or failed with an errno and changed nothing
+  Attached --> Unknown: a patch set timed out, or ENOTRECOVERABLE
+  Attached --> LeaseLost: the lease expired
+  Unknown --> Abandoned: Abandon resets, then ends the lease
+  LeaseLost --> Detached: Detach skips the sites the runtime restored
+  Attached --> Detached: Detach
+  Abandoned --> [*]
+  Detached --> [*]
+```
+
 ## How a probe is installed
 
 1. **Inspect the binary.** The agent reads the binary, from the descriptor
