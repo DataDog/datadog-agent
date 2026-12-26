@@ -48,6 +48,10 @@ type pclntab struct {
 func loadPclntab(f *elf.File, syms []elf.Symbol) (*pclntab, error) {
 	sec := f.Section(".gopclntab")
 	if sec == nil {
+		// Linkers before Go 1.26 name it so in PIE executables.
+		sec = f.Section(".data.rel.ro.gopclntab")
+	}
+	if sec == nil {
 		return nil, errors.New("no .gopclntab section")
 	}
 	tab, err := sec.Data()
