@@ -113,7 +113,7 @@ runtime should become a plugin of `libdd_go_hook` or stay separate is open.
 | `cmd/weblog` | The system-tests Go weblog's debugger endpoints, with the tracer and `tracerprobes`. See [system-tests](#system-tests). |
 | `cmd/linestat` | Classifies the line starts of a Go binary by the patch a line probe would get there. See [Line probes](#line-probes). |
 | `run-chaos.sh`, `soak.sh`, `cmd/chaos` | The chaos test and the soak loop over it. See [The chaos test](#the-chaos-test). |
-| `run-real.sh`, `realprog/`, `cmd/sigstorm` | The chaos agent against a real program (etcd, TiDB), and a signal flood for any process. |
+| `run-real.sh`, `realprog/`, `cmd/sigstorm` | The chaos agent against a real program (etcd, TiDB, CockroachDB), and a signal flood for any process. |
 
 ## The design in diagrams
 
@@ -1044,8 +1044,23 @@ loaded before the agent starts), the checker writes and reads back rows in
 SQL (`realprog/sqlcheck.go.txt`, built with TiDB's module), and after the
 agent, with the load stopped, `go-tpc tpcc check` verifies TPC-C's
 consistency conditions, which a wrong result in any of the transactions
-breaks. CockroachDB is not among the programs: it builds only with Bazel,
-since its generated code is not in its repository.
+breaks.
+
+CockroachDB (v26.2.15, `cockroach`) runs as one node, with the agent probing
+its replicas and their concurrency control and command evaluation, the KV
+client, storage and Pebble, raft, the SQL wire protocol, executors and
+optimizer. It is built as CockroachDB builds it, with Bazel and its fork of
+the Go runtime (Go 1.25): the `bazel` build tag selects code that needs the
+fork, such as the run-queue samples its admission control refills tokens
+from. A build with the go tool and stock Go leaves those out, and its
+admission control then admits 100,000 SQL reads and stalls every later one.
+Its repository has no generated code (protobufs, optgen), so the first run
+on a host has Bazel generate it into the tree. Each build adds the loader's
+packages with `BUILD.bazel` files, links with `-checklinkname=0` and keeps
+the DWARF (`--strip=never`); Bazel runs on `CRDB_CPUS` CPUs (default 3).
+The load is CockroachDB's own workloads (TPC-C with four warehouses, kv and
+bank), the checker is `sqlcheck` with the pgx driver, and after the agent
+`cockroach workload check tpcc` verifies TPC-C's consistency conditions.
 
 Probes on etcd showed what decoding costs for large values: the decoder
 (`pkg/dyninst/decode`, which the eBPF path uses too) renders an array held

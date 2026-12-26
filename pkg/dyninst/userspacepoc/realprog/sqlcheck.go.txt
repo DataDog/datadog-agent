@@ -1,8 +1,9 @@
 // Copied by run-real.sh into a SQL server's source tree, as a main package
-// built with the server's module (which requires the MySQL driver). For each
-// round it writes rows whose values name the round and reads them back:
+// built with the server's module, with sqlcheck_<driver>.go.txt next to it
+// (MySQL for TiDB, pgx for CockroachDB). For each round it writes rows whose
+// values name the round and reads them back:
 //
-//	sqlcheck -dsn <dsn> -round <n>
+//	sqlcheck -driver <mysql|pgx> -dsn <dsn> -round <n>
 //
 // A request that keeps failing exits 2, a wrong value exits 1, with a line
 // that starts with CHECK FAILED.
@@ -14,17 +15,29 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 	"time"
-
-	_ "github.com/go-sql-driver/mysql"
 )
 
 func main() {
 	dsn := flag.String("dsn", "root@tcp(127.0.0.1:4000)/", "server")
 	round := flag.Int("round", 1, "round, named by the values")
 	rows := flag.Int("rows", 50, "rows to write and read")
+	driver := flag.String("driver", "mysql", "database/sql driver: mysql or pgx")
 	flag.Parse()
-	db, err := sql.Open("mysql", *dsn)
+	// q turns a query in MySQL's dialect into the driver's: Postgres numbers
+	// its placeholders and spells REPLACE as UPSERT (CockroachDB).
+	q := func(s string) string {
+		if *driver != "pgx" {
+			return s
+		}
+		s = strings.Replace(s, "REPLACE INTO", "UPSERT INTO", 1)
+		for n := 1; strings.Contains(s, "?"); n++ {
+			s = strings.Replace(s, "?", fmt.Sprintf("$%d", n), 1)
+		}
+		return s
+	}
+	db, err := sql.Open(*driver, *dsn)
 	if err != nil {
 		fail(2, "open: %v", err)
 	}
@@ -56,7 +69,7 @@ func main() {
 		want := fmt.Sprintf("r%d-%d", *round, i)
 		try(fmt.Sprintf("put %d", i), func(ctx context.Context) error {
 			_, err := db.ExecContext(ctx,
-				"REPLACE INTO chk.kv (k, v) VALUES (?, ?)", i, want)
+				q("REPLACE INTO chk.kv (k, v) VALUES (?, ?)"), i, want)
 			return err
 		})
 	}
@@ -65,7 +78,7 @@ func main() {
 		var got string
 		try(fmt.Sprintf("get %d", i), func(ctx context.Context) error {
 			return db.QueryRowContext(ctx,
-				"SELECT v FROM chk.kv WHERE k = ?", i).Scan(&got)
+				q("SELECT v FROM chk.kv WHERE k = ?"), i).Scan(&got)
 		})
 		if got != want {
 			fail(1, "chk/%d is '%s', want '%s'", i, got, want)
@@ -74,7 +87,7 @@ func main() {
 	// A range read too, which goes through other executors.
 	try("count", func(ctx context.Context) error {
 		var n int
-		err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM chk.kv WHERE v LIKE ?",
+		err := db.QueryRowContext(ctx, q("SELECT COUNT(*) FROM chk.kv WHERE v LIKE ?"),
 			fmt.Sprintf("r%d-%%", *round)).Scan(&n)
 		if err == nil && n != *rows {
 			fail(1, "%d rows name round %d, want %d", n, *round, *rows)

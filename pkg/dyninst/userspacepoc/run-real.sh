@@ -3,10 +3,11 @@
 #   ./run-real.sh <program> [agent seconds]
 # The program's source is fetched into $REAL_DIR (default ~/real), and
 # realprog/dynpoc_load.go.txt is added to its main package so that it starts
-# the runtime two seconds in, as the tracer would. Programs: etcd, tidb. While the
-# agent probes the program's packages, load generators run, the program's
-# CPU profiler and goroutine dumps run (SIGPROF, tracebacks through probed
-# frames), and a checker writes keys and reads them back. LIB is as in
+# the runtime two seconds in, as the tracer would. Programs: etcd, tidb,
+# cockroach. While the agent probes the program's packages, load generators
+# run, the program's CPU profiler and goroutine dumps run (SIGPROF,
+# tracebacks through probed frames), and a checker writes keys and reads
+# them back. LIB is as in
 # run-dn.sh; CHAOS_FLAGS goes to the agent. STORM=1 sends signals to the
 # program's threads, STOPCONT=1 freezes the program at random moments,
 # STALL=1 freezes the agent past its lease, and CRASHES=<n> first runs n
@@ -22,7 +23,7 @@ asecs=${2:-300}
 poc=$PWD
 real=${REAL_DIR:-$HOME/real}
 mkdir -p "$real" bin
-export PATH=$PATH:/usr/local/go/bin
+export PATH=$PATH:/usr/local/go/bin:$HOME/go/bin:$HOME/bin
 
 # inject <src> <module>: adds the loader to the main package in <src>.
 inject() {
@@ -133,6 +134,7 @@ tidb)
   inject "$src/cmd/tidb-server" github.com/pingcap/tidb/cmd/tidb-server
   mkdir -p "$src/cmd/dynpoc-sqlcheck"
   cp realprog/sqlcheck.go.txt "$src/cmd/dynpoc-sqlcheck/main.go"
+  cp realprog/sqlcheck_mysql.go.txt "$src/cmd/dynpoc-sqlcheck/driver.go"
   (cd "$src" && go build -ldflags=-checklinkname=0 -o "$poc/bin/tidb-server" ./cmd/tidb-server &&
     go build -o "$poc/bin/sqlcheck" ./cmd/dynpoc-sqlcheck)
   [ -x "$poc/bin/go-tpc" ] || GOBIN=$poc/bin go install \
@@ -192,6 +194,129 @@ tidb)
   profile() {
     curl -sf -o /dev/null "http://127.0.0.1:$sport/debug/pprof/profile?seconds=5" || true
     curl -sf -o /dev/null "http://127.0.0.1:$sport/debug/pprof/goroutine?debug=2" || true
+  }
+  ;;
+cockroach)
+  # A single CockroachDB node under its own workloads (TPC-C, kv, bank),
+  # built as CockroachDB builds it: with Bazel, its fork of the Go runtime
+  # and the bazel tag (goschedstats and grunning, which its admission
+  # control needs, read the fork's run queue and goroutine times). Bazel
+  # first writes the generated code into the tree, once; then each build
+  # adds the loader's packages with their BUILD files, and links with
+  # -checklinkname=0 for them and without stripping, since the agent needs
+  # DWARF. Bazel runs on CRDB_CPUS CPUs (default 3), at a low priority.
+  src=$real/cockroach
+  [ -d "$src" ] || git clone -q --depth 1 --branch "${CRDB_REF:-v26.2.15}" \
+    https://github.com/cockroachdb/cockroach "$src"
+  ncpu=${CRDB_CPUS:-3}
+  bz() { (cd "$src" && nice taskset -c 0-$((ncpu - 1)) bazel "$@"); }
+  printf 'build --jobs=%s --local_resources=cpu=%s\nbuild --config=dev\n' \
+    "$ncpu" "$ncpu" >"$src/.bazelrc.user"
+  if [ ! -f "$src/.dynpoc-generated" ]; then
+    bz run //pkg/gen:code && touch "$src/.dynpoc-generated"
+  fi
+  m=$src/pkg/cmd/cockroach-short
+  inject "$m" github.com/cockroachdb/cockroach/pkg/cmd/cockroach-short
+  i=github.com/cockroachdb/cockroach/pkg/cmd/cockroach-short/dynpoc
+  for d in goload handoff; do
+    cat >"$m/dynpoc/$d/BUILD.bazel" <<EOB
+load("@io_bazel_rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "$d",
+    srcs = glob(["*.go", "*.s"]),
+    importpath = "$i/$d",
+    visibility = ["//pkg/cmd/cockroach-short:__pkg__"],
+)
+EOB
+  done
+  cat >"$m/BUILD.bazel" <<'EOB'
+load("@io_bazel_rules_go//go:def.bzl", "go_binary", "go_library")
+
+go_library(
+    name = "cockroach-short_lib",
+    srcs = ["main.go", "dynpoc_load.go", "dynpoc_stwstorm.go"],
+    importpath = "github.com/cockroachdb/cockroach/pkg/cmd/cockroach-short",
+    visibility = ["//visibility:private"],
+    deps = [
+        "//pkg/ccl",
+        "//pkg/cli",
+        "//pkg/cmd/cockroach-short/dynpoc/goload",
+        "//pkg/cmd/cockroach-short/dynpoc/handoff",
+    ],
+)
+
+go_binary(
+    name = "cockroach-short",
+    embed = [":cockroach-short_lib"],
+    exec_properties = {"Pool": "large"},
+    gc_linkopts = ["-checklinkname=0"],
+    visibility = ["//visibility:public"],
+)
+EOB
+  # The checker is a client and needs none of that: the go tool builds it,
+  # with the Go release CockroachDB's module asks for.
+  mkdir -p "$src/pkg/cmd/dynpoc-sqlcheck"
+  cp realprog/sqlcheck.go.txt "$src/pkg/cmd/dynpoc-sqlcheck/main.go"
+  cp realprog/sqlcheck_pgx.go.txt "$src/pkg/cmd/dynpoc-sqlcheck/driver.go"
+  crgo=${CRDB_GO:-go1.25.14}
+  command -v "$crgo" >/dev/null || {
+    go install "golang.org/dl/$crgo@latest" && "$crgo" download
+  }
+  bz build --strip=never --norun_validations //pkg/cmd/cockroach-short
+  cp -f "$src/_bazel/bin/pkg/cmd/cockroach-short/cockroach-short_/cockroach-short" \
+    "$poc/bin/cockroach"
+  (cd "$src" && "$crgo" build -o "$poc/bin/sqlcheck-pg" ./pkg/cmd/dynpoc-sqlcheck)
+  aflags=(-max-reference-depth 3 -min-fired 0.02)
+  c=github.com/cockroachdb/cockroach/pkg
+  pkgs="$c/kv/kvserver.,$c/kv/kvserver/concurrency,$c/kv/kvserver/batcheval"
+  pkgs+=",$c/kv/kvclient/kvcoord,$c/storage.,$c/raft.,$c/util/hlc"
+  pkgs+=",$c/sql/pgwire.,$c/sql/colexec,$c/sql/rowexec,$c/sql/row."
+  pkgs+=",$c/sql/opt/xform,$c/sql/sem/tree,$c/sql/catalog/descs"
+  pkgs+=",github.com/cockroachdb/pebble.,github.com/cockroachdb/pebble/sstable"
+  # CRDB_PORT and CRDB_HTTP_PORT let a second run share the host.
+  port=${CRDB_PORT:-26257} hport=${CRDB_HTTP_PORT:-8080}
+  url="postgresql://root@127.0.0.1:$port?sslmode=disable"
+  sqlcheck=(bin/sqlcheck-pg -driver pgx -dsn "$url")
+  wl() { bin/cockroach workload "$@"; }
+  start() {
+    exec bin/cockroach start-single-node --insecure --store "path=$data" \
+      --listen-addr "127.0.0.1:$port" --http-addr "127.0.0.1:$hport" \
+      --cache 512MiB --max-sql-memory 1GiB \
+      --log 'sinks: {stderr: {filter: WARNING}}'
+  }
+  setup() {
+    local i
+    for i in $(seq 1 120); do
+      "${sqlcheck[@]}" -round 0 -rows 1 >/dev/null 2>&1 && break
+      kill -0 $ppid 2>/dev/null || died "while starting"
+      [ "$i" -eq 120 ] && fail "the server took no connections in 120s"
+      sleep 1
+    done
+    echo "the server took connections after ${i}s"
+    wl init tpcc --warehouses 4 "$url" >/dev/null || fail "tpcc init failed"
+    wl init kv "$url" >/dev/null || fail "kv init failed"
+    wl init bank --rows 1000 "$url" >/dev/null || fail "bank init failed"
+  }
+  load() {
+    case $((RANDOM % 4)) in
+    0 | 1) wl run tpcc --warehouses 4 --workers 16 --wait=false \
+      --duration 60s "$url" ;;
+    2) wl run kv --concurrency 32 --read-percent 50 --duration 60s "$url" ;;
+    3) wl run bank --rows 1000 --concurrency 16 --duration 60s "$url" ;;
+    esac
+  }
+  check() {
+    "${sqlcheck[@]}" -round "$1"
+  }
+  # After the agent, with the load stopped: TPC-C's consistency checks,
+  # which a wrong result in any of its transactions breaks.
+  final() {
+    wl check tpcc --warehouses 4 "$url"
+  }
+  profile() {
+    curl -sf -o /dev/null "http://127.0.0.1:$hport/debug/pprof/profile?seconds=5" || true
+    curl -sf -o /dev/null "http://127.0.0.1:$hport/debug/pprof/goroutine?debug=2" || true
   }
   ;;
 *)
