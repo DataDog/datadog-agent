@@ -459,8 +459,9 @@ func PollRing(r *BRing, data []byte, max int, fn func([]byte)) int {
 			break
 		}
 		size := uint64(h &^ BRingDiscard)
-		if prod-cons < 8 || size > capacity-8 || size > prod-cons-8 {
-			// A corrupt header: the rest of the ring cannot be framed.
+		if prod-cons < 8 || size > capacity-8 || (size+7)&^7 > prod-cons-8 {
+			// A corrupt header: the rest of the ring cannot be framed. The
+			// record's padded end must not pass prod, or cons would.
 			atomic.AddUint64(&BadRingRecords, 1)
 			cons = prod
 			atomic.StoreUint64(&r.Cons, cons)
