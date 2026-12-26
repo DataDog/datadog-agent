@@ -62,6 +62,15 @@ func handle(r *request, worker int) int {
 	return r.ID + len(r.Tags) + r.Attrs["seq"] + mix(worker, 0)
 }
 
+// scaled is a probe target that is only inlined: into withInlined, after a
+// call, so that its probe cannot run from withInlined's stack-bound check.
+func scaled(r *request, k int) int { return r.ID*k + len(r.Name) }
+
+//go:noinline
+func withInlined(r *request, worker int) int {
+	return mix(worker, 0) + scaled(r, 2)
+}
+
 // fpAround calls probed and checks that the frame pointer it saved on entry
 // is unchanged afterwards. probed starts with fpAround's SP, so on arm64 a
 // probe stub at probed's entry that writes below SP would hit that slot.
@@ -256,6 +265,9 @@ func main() {
 					}
 					if got, want := handle(req, w), 2*seq+2+w; got != want {
 						panic(fmt.Sprintf("worker %d seq %d: handle got %d want %d", w, seq, got, want))
+					}
+					if got, want := withInlined(req, w), w+2*seq+len(s); got != want {
+						panic(fmt.Sprintf("worker %d seq %d: withInlined got %d want %d", w, seq, got, want))
 					}
 				}
 				if seq%32 == 0 {

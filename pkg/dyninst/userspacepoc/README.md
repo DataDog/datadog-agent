@@ -1558,6 +1558,23 @@ are not changed, so a thread already among them, or a branch to them, runs
 them as before. The stack-bound check has already passed, so the frame
 fits.
 
+**Inlined copies fire at the copy.** An entry probe on a function that the
+compiler inlined has an attach point at the start of each copy (dyninst's
+injection PC for it), in the enclosing function's body, and its expressions
+are for that PC. The enclosing function's code before the copy often calls
+or branches, so a stub cannot run it from the stack-bound check. The agent
+plans these attach points like a line's instead (`plan.AMD64At`,
+`plan.ARM64At`): the patch is at the copy itself, and the probe sees the
+registers and stack as they are there. Of the 252,137 inlined copies of
+CockroachDB's own functions in its amd64 binary (`linestat -inlined
+github.com/cockroachdb/`), 6.7% can be planned from the stack-bound check
+(in 83% a call comes before the copy, and 10% are in functions with no
+check), and all of them at the copy: 49% with a jmp, 51% with an int3. As
+with eBPF, an inlined copy has no return event (dyninst's
+`NoReturnReasonInlined`). The test target's `main.scaled` is only inlined,
+into `main.withInlined` after a call (`dnagent -funcs main.scaled`, one of
+dnagent's default probes).
+
 Results on the arm64 VM: probes on `main.probed` (ints and a string) and
 `main.handle` (a `*request` with a string, a `[]string`, a
 `map[string]int` and a nested pointer) captured full snapshots with

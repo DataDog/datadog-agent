@@ -189,7 +189,7 @@ type Compiled struct {
 	Native  *loader.NativeProgram
 	// atPCs holds the injection points where the probe runs before the
 	// instruction at the PC, with nothing to emulate: those of line and
-	// return events, by kind.
+	// return events, and the entries of inlined copies, by kind.
 	atPCs map[uint64]string
 }
 
@@ -236,17 +236,18 @@ func (t *Target) Compile(defs []ir.ProbeDefinition) (*Compiled, error) {
 		_, line := pr.GetWhere().(ir.LineWhere)
 		for _, inst := range pr.Instances {
 			for _, ev := range inst.Events {
-				kind := ""
-				switch {
-				case ev.Kind == ir.EventKindReturn:
-					kind = "return"
-				case line:
-					kind = "line"
-				default:
-					continue
-				}
 				for _, ip := range ev.InjectionPoints {
-					atPCs[ip.PC] = kind
+					switch {
+					case ev.Kind == ir.EventKindReturn:
+						atPCs[ip.PC] = "return"
+					case line:
+						atPCs[ip.PC] = "line"
+					case ip.NoReturnReason == ir.NoReturnReasonInlined:
+						// The copy has no prologue of its own, and the
+						// enclosing function's code before it may call:
+						// the probe runs at the copy's first instruction.
+						atPCs[ip.PC] = "inlined"
+					}
 				}
 			}
 		}

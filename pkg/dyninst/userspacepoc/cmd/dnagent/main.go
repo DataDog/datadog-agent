@@ -38,7 +38,7 @@ func main() {
 	listen := flag.String("listen", "", "Unix socket to take the target's "+
 		"runtime on")
 	pid := flag.Int("pid", 0, "for -ebpf: the target pid")
-	funcs := flag.String("funcs", "main.probed,main.handle", "comma-separated probes: "+
+	funcs := flag.String("funcs", "main.probed,main.handle,main.scaled", "comma-separated probes: "+
 		"function names for entry probes, function@file:line for line probes")
 	linePatch := flag.String("line-patch", "auto", "how amd64 line probes "+
 		"patch their site: jmp (only where a safe region exists), int3, or "+
