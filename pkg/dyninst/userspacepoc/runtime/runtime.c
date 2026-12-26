@@ -2098,10 +2098,12 @@ static int stw_patch(uint64_t addr, const uint8_t *data, uint32_t len,
 // A thread that cannot return into a quarantined stub: it is not nested in
 // a signal handler, not in the runtime's code or a trampoline (a probe
 // handler returns into the stub that called it), and no signal frame above
-// its SP saved a PC in a trampoline.
+// its SP saved a PC in either.
 static int reclaim_check(const struct stw_slot *s, void *arg) {
   (void)arg;
-  int ok = !s->nested && !in_runtime_code(s->pc);
+  int ok = !s->nested && !in_runtime_code(s->pc) &&
+           !stw_saved_pc_inside(s, (uint64_t)__ehdr_start - 1,
+                                (uint64_t)_end);
   for (int i = 0; ok && i < ntramps; i++) {
     ok = !stw_saved_pc_inside(s, tramps[i].rx - 1,
                               tramps[i].rx + tramps[i].size);
