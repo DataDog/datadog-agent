@@ -22122,30 +22122,30 @@ Types:
     - __kind: EventRootType
       ID: 2854
       Name: Probe[main.testCombinedByte]
-      ByteSize: 6
-      ExprStatusArraySize: 2
+      ByteSize: 11
+      ExprStatusArraySize: 3
       Expressions:
         - Name: w
-          Offset: 2
-          Kind: template_segment
-          Expression:
-            Type: 5 BaseType uint8
-            Operations:
-                - __kind: LocationOp
-                  Variable: {subprogram: 88, index: 0, name: w}
-                  Offset: 0
-                  ByteSize: 1
-            LeafBodies: []
-            IsSplit: false
-          DictIndex: -1
-          Redacted: false
-        - Name: x
           Offset: 3
           Kind: template_segment
           Expression:
             Type: 5 BaseType uint8
             Operations:
                 - __kind: LocationOp
+                  Variable: {subprogram: 88, index: 0, name: w}
+                  Offset: 0
+                  ByteSize: 1
+            LeafBodies: []
+            IsSplit: false
+          DictIndex: -1
+          Redacted: false
+        - Name: x
+          Offset: 4
+          Kind: template_segment
+          Expression:
+            Type: 5 BaseType uint8
+            Operations:
+                - __kind: LocationOp
                   Variable: {subprogram: 88, index: 1, name: x}
                   Offset: 0
                   ByteSize: 1
@@ -22154,7 +22154,7 @@ Types:
           DictIndex: -1
           Redacted: false
         - Name: w
-          Offset: 4
+          Offset: 5
           Kind: argument
           Expression:
             Type: 5 BaseType uint8
@@ -22168,7 +22168,7 @@ Types:
           DictIndex: -1
           Redacted: false
         - Name: x
-          Offset: 5
+          Offset: 6
           Kind: argument
           Expression:
             Type: 5 BaseType uint8
@@ -22177,6 +22177,20 @@ Types:
                   Variable: {subprogram: 88, index: 1, name: x}
                   Offset: 0
                   ByteSize: 1
+            LeafBodies: []
+            IsSplit: false
+          DictIndex: -1
+          Redacted: false
+        - Name: "y"
+          Offset: 7
+          Kind: argument
+          Expression:
+            Type: 19 BaseType float32
+            Operations:
+                - __kind: LocationOp
+                  Variable: {subprogram: 88, index: 2, name: "y"}
+                  Offset: 0
+                  ByteSize: 4
             LeafBodies: []
             IsSplit: false
           DictIndex: -1
@@ -28557,9 +28571,43 @@ Types:
     - __kind: EventRootType
       ID: 2785
       Name: Probe[main.testSingleFloat32]
+      ByteSize: 5
+      ExprStatusArraySize: 1
+      Expressions:
+        - Name: x
+          Offset: 1
+          Kind: argument
+          Expression:
+            Type: 19 BaseType float32
+            Operations:
+                - __kind: LocationOp
+                  Variable: {subprogram: 34, index: 0, name: x}
+                  Offset: 0
+                  ByteSize: 4
+            LeafBodies: []
+            IsSplit: false
+          DictIndex: -1
+          Redacted: false
     - __kind: EventRootType
       ID: 2786
       Name: Probe[main.testSingleFloat64]
+      ByteSize: 9
+      ExprStatusArraySize: 1
+      Expressions:
+        - Name: x
+          Offset: 1
+          Kind: argument
+          Expression:
+            Type: 20 BaseType float64
+            Operations:
+                - __kind: LocationOp
+                  Variable: {subprogram: 35, index: 0, name: x}
+                  Offset: 0
+                  ByteSize: 8
+            LeafBodies: []
+            IsSplit: false
+          DictIndex: -1
+          Redacted: false
     - __kind: EventRootType
       ID: 2777
       Name: Probe[main.testSingleInt16]

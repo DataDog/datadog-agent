@@ -19773,11 +19773,25 @@ Types:
     - __kind: EventRootType
       ID: 545
       Name: Probe[main.condFloat32]
-      ByteSize: 17
+      ByteSize: 21
       ExprStatusArraySize: 1
       Expressions:
-        - Name: tag
+        - Name: x
           Offset: 1
+          Kind: argument
+          Expression:
+            Type: 19 BaseType float32
+            Operations:
+                - __kind: LocationOp
+                  Variable: {subprogram: 19, index: 0, name: x}
+                  Offset: 0
+                  ByteSize: 4
+            LeafBodies: []
+            IsSplit: false
+          DictIndex: -1
+          Redacted: false
+        - Name: tag
+          Offset: 5
           Kind: argument
           Expression:
             Type: 11 GoStringHeaderType string
@@ -19796,11 +19810,25 @@ Types:
     - __kind: EventRootType
       ID: 547
       Name: Probe[main.condFloat64]
-      ByteSize: 17
+      ByteSize: 25
       ExprStatusArraySize: 1
       Expressions:
-        - Name: tag
+        - Name: x
           Offset: 1
+          Kind: argument
+          Expression:
+            Type: 16 BaseType float64
+            Operations:
+                - __kind: LocationOp
+                  Variable: {subprogram: 20, index: 0, name: x}
+                  Offset: 0
+                  ByteSize: 8
+            LeafBodies: []
+            IsSplit: false
+          DictIndex: -1
+          Redacted: false
+        - Name: tag
+          Offset: 9
           Kind: argument
           Expression:
             Type: 11 GoStringHeaderType string
