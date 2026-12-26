@@ -19,7 +19,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"os"
 	"runtime"
 	"sync"
 	"syscall"
@@ -68,12 +67,12 @@ func Start(image []byte) (int, error) {
 	if r < 0 {
 		return -1, fmt.Errorf("goload: dynpoc_start: %w", syscall.Errno(-r))
 	}
-	shmFD = int(r)
-	if os.Getenv("DYNPOC_GOSTW") != "0" {
-		if err := startGoSTW(syms); err != nil {
-			fmt.Fprintf(os.Stderr, "goload: Go's stop of the world: %v\n", err)
-		}
+	// The runtime patches only with Go's world stopped, and stays unusable
+	// without the goroutine that stops it.
+	if err := startGoSTW(syms); err != nil {
+		return -1, fmt.Errorf("goload: Go's stop of the world: %w", err)
 	}
+	shmFD = int(r)
 	return shmFD, nil
 }
 

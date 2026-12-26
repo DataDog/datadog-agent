@@ -3,8 +3,9 @@
 // Loaded into a running Go program (cgo or static) by goload, which a tracer
 // calls; nothing else runs it. dynpoc_start creates the shared memory (a
 // sealed memfd, which the tracer passes to the agent) and starts a control
-// thread that executes commands from the agent: allocate trampoline memory near program text, write
-// trampolines, and patch program text while every other thread is stopped.
+// thread that executes commands from the agent: allocate trampoline memory
+// near program text, write trampolines, and patch program text while Go's
+// world is stopped (by a goroutine that goload starts, see stw_run).
 // The probe handler (dynpoc_handler_*) runs on the g0 stack of the thread
 // that hit the probe, reached through the per-arch trampolines in tramp_*.S,
 // and runs the natively compiled dyninst program, which writes its events to
@@ -67,7 +68,6 @@ static const volatile int32_t *go_async_preempt_off;
 
 static struct dynpoc_shm *shm;
 static pid_t self_pid;
-static pid_t control_tid;
 static long page_size;
 
 // Returns the thread id of the M running goroutine g, from m.procid (Go
@@ -617,74 +617,7 @@ static int alloc_fresh(uint64_t target, uint64_t want, uint64_t range,
 }
 
 // ---------------------------------------------------------------------------
-// Stop-the-world text patching.
-//
-// The control thread signals every other thread with STW_SIG. Each handler
-// records the interrupted PC and SP and whether it interrupted another signal
-// handler (its SP was on the alternate signal stack), acknowledges, and
-// sleeps until released. Between ack and release the control thread must
-// not call anything that can take a lock another thread might hold (no
-// malloc, no stdio), so thread enumeration uses getdents64 on a static
-// buffer.
-//
-// A round patches only if every thread acknowledged it or is known to have
-// exited (tgkill failed with ESRCH, or its /proc entry is gone or a zombie):
-// any other doubt fails the round. A thread that cannot take the signal yet
-// (it blocks it, or it is stopped) ends the round as soon as it is seen, so
-// that the other threads are not held for the ack timeout, and the round is
-// retried: Go blocks SIGURG only for moments (while a signal handler runs,
-// and around thread creation and exit). One that stays that way until the
-// patch deadline fails the patch with -EBUSY.
-//
-// A thread keeps its slot across rounds, so that a handler that is late for
-// one round (it found its slot, then was descheduled past the round's
-// timeout) can only write to its own slot. A slot is reused only for a
-// thread id whose thread exited.
-
-#define STW_MAX_THREADS 4096
-#define STW_ACK_TIMEOUT_NS (100ull * 1000 * 1000)
-// How often a round checks whether a thread that has not acknowledged yet
-// can take the signal.
-#define STW_STATE_CHECK_NS (1000ull * 1000)
-// A patch gives up after this long, well before the agent's command
-// timeout (proto.Client.Do).
-#define STW_PATCH_DEADLINE_NS (3000ull * 1000 * 1000)
-// How far above each stopped thread's SP the round looks for saved PCs
-// inside the patch region (see stw_saved_pc_inside).
-#define STW_SCAN_BYTES (32u << 10)
-
-struct stw_slot {
-  int32_t tid;
-  int32_t gone; // Coordinator only: no ack is expected this round.
-  int32_t dead; // The thread exited: the slot can take another thread.
-  uint32_t nested;
-  uint64_t acked; // Generation acknowledged.
-  // Nonzero from when the coordinator sends the thread the alternate stop
-  // signal (see stw_send_alt) until the thread's handler takes it.
-  uint64_t alt_gen;
-  uint64_t pc;
-  uint64_t sp;
-  uint64_t g; // Go's g register (r14, x28) where the thread stopped.
-  // Set by the coordinator before it sends the thread the stop signal,
-  // cleared by the thread's handler (see stw_handler).
-  uint32_t urg_sent;
-};
-
-static struct stw_slot stw_slots[STW_MAX_THREADS];
-static uint32_t stw_nslots;
-static uint64_t stw_gen;
-static uint64_t stw_release;
-// Low 32 bits of stw_release, the futex word stopped threads sleep on.
-static uint32_t stw_release_word;
-// Set from DYNPOC_NO_STW=1 in libdynpoc-test.so: patch without stopping
-// other threads. Only for demonstrating that the stop-the-world protocol is
-// needed.
-#ifdef DYNPOC_TEST
-static int stw_disabled;
-#else
-#define stw_disabled 0
-#endif
-static char stw_dirbuf[65536];
+// Signal handlers.
 
 typedef void (*sigaction_fn)(int, siginfo_t *, void *);
 typedef void (*sighandler_fn)(int);
@@ -717,7 +650,7 @@ struct chain {
   uint32_t fwd_depth[CHAIN_FWD_SLOTS];
 };
 
-static struct chain stw_chain;
+static struct chain urg_chain;
 
 static int chain_has_prev_handler(const struct dp_sigaction *p) {
   return (p->flags & SA_SIGINFO)
@@ -749,7 +682,7 @@ static const struct dp_sigaction *chain_target(struct chain *c,
                                                const struct dp_sigaction *p,
                                                uint32_t depth) {
   const struct dp_sigaction *cands[3] = {
-      p, &c->orig, stw_chain.installed ? &stw_chain.orig : NULL};
+      p, &c->orig, urg_chain.installed ? &urg_chain.orig : NULL};
   uint32_t n = 0;
   for (int i = 0; i < 3; i++) {
     const struct dp_sigaction *h = cands[i];
@@ -917,9 +850,7 @@ static int chain_install(struct chain *c) {
   return 0;
 }
 
-static void stw_stop(void *ucv);
-static struct stw_slot *stw_self_slot(void);
-static void stw_handler(int sig, siginfo_t *si, void *ucv);
+static void urg_handler(int sig, siginfo_t *si, void *ucv);
 static int in_runtime_code(uint64_t pc);
 
 // Aborts the guarded run the signal interrupted, if it should (see
@@ -943,46 +874,40 @@ static int abort_run(int sig, siginfo_t *si, void *ucv, int watchdog) {
   return 1;
 }
 
-// The stop signal is SIGURG, chained to the Go runtime's handler. Go
-// uses SIGURG for async preemption and never blocks it (blockableSig), not
-// even in the thread os/signal keeps with every other signal blocked, and its
-// handler tolerates spurious SIGURGs. Every delivery runs the stop logic
-// (which ignores signals outside a round) and is then passed to the handler
-// that was installed before ours, except one of our own stop signals while
-// Go's async preemption is off (see stw_handler).
-static struct chain stw_chain = {
+// The watchdog's signal (dn_watchdog) is SIGURG, chained to the Go
+// runtime's handler. Go uses SIGURG for async preemption and never blocks it
+// (blockableSig), not even in the thread os/signal keeps with every other
+// signal blocked, and its handler tolerates spurious SIGURGs. A delivery
+// that interrupted a run the watchdog asked to stop aborts the run; any
+// other is passed to the handler that was installed before ours, except a
+// SIGURG this process sent while Go's async preemption is off (see
+// urg_handler).
+static struct chain urg_chain = {
     .sig = SIGURG,
-    .handler = (void *)stw_handler,
-    .prev = &stw_chain.buf[0],
+    .handler = (void *)urg_handler,
+    .prev = &urg_chain.buf[0],
 };
 
-// SIGURG is also the watchdog's signal (dn_watchdog): one that interrupted
-// a run the watchdog asked to stop aborts it instead of reaching Go.
-//
-// With async preemption off, Go sends no SIGURG of its own, and its
-// handler has nothing to do with one of ours, so ours is not forwarded.
-// Forwarding it there can deadlock the program, through a bug in Go's
-// handler (seen with Go 1.27): Go takes a thread whose M is an extra M (a
-// C thread that called into Go) with isExtraInC set for one that runs no
-// Go code, and calls needm for it. But cgocallbackg sets isExtraInC before
-// it reenters the system call at the end of a callback, and clears it only
-// after exitsyscall at the start of one, where the thread can wait for a P
-// for a long time (stoplockedm). In those windows the M belongs to the
-// thread. needm takes a free extra M and, when there is none, waits in
-// lockextra, with every signal blocked, for one to be freed or made. A new
-// one is made only by a thread that runs Go code on a P, and a stop of the
-// world (GC) waits for the P that the waiting thread holds or was handed,
-// so neither ever comes. With async preemption on, Go's handler returns
-// before needm for a SIGURG on such a thread.
-//
-// A delivery is taken for ours if the coordinator flagged the thread's slot
-// when it sent the round's signal (stw_signal). Signals that the kernel
-// merged with ours are dropped with it, which only matters for a SIGURG
-// another process sent. With async preemption on, ours is forwarded: a Go
-// preemption request merged with it would otherwise be lost, and with it
-// every later one to that M, since Go sends one only while the last was
-// handled (m.signalPending).
-static void stw_handler(int sig, siginfo_t *si, void *ucv) {
+// With async preemption off, Go sends no SIGURG of its own, so one that this
+// process sent is the watchdog's, late for a run that ended, and Go's
+// handler has nothing to do with it. Forwarding it there can deadlock the
+// program, through a bug in Go's handler (seen with Go 1.27): Go takes a
+// thread whose M is an extra M (a C thread that called into Go) with
+// isExtraInC set for one that runs no Go code, and calls needm for it. But
+// cgocallbackg sets isExtraInC before it reenters the system call at the
+// end of a callback, and clears it only after exitsyscall at the start of
+// one, where the thread can wait for a P for a long time (stoplockedm). In
+// those windows the M belongs to the thread. needm takes a free extra M
+// and, when there is none, waits in lockextra, with every signal blocked,
+// for one to be freed or made. A new one is made only by a thread that runs
+// Go code on a P, and a stop of the world (GC) waits for the P that the
+// waiting thread holds or was handed, so neither ever comes. With async
+// preemption on, Go's handler returns before needm for a SIGURG on such a
+// thread, and every SIGURG is forwarded: one of Go's that the kernel merged
+// with the watchdog's would otherwise be lost, and with it every later one
+// to that M, since Go sends one only while the last was handled
+// (m.signalPending).
+static void urg_handler(int sig, siginfo_t *si, void *ucv) {
   ucontext_t *uc = ucv;
 #if defined(__x86_64__)
   uint64_t ipc = (uint64_t)uc->uc_mcontext.gregs[REG_RIP];
@@ -992,22 +917,15 @@ static void stw_handler(int sig, siginfo_t *si, void *ucv) {
   if (in_runtime_code(ipc)) {
     __atomic_fetch_add(&shm->stat_sig_in_probe, 1, __ATOMIC_RELAXED);
   }
-  // Before stw_stop: once it returns, the coordinator may have flagged the
-  // slot for the next round's signal.
-  int keep = 0;
-  if (go_async_preempt_off && *go_async_preempt_off != 0) {
-    struct stw_slot *s = stw_self_slot();
-    keep = s && __atomic_exchange_n(&s->urg_sent, 0, __ATOMIC_ACQ_REL);
-  }
-  stw_stop(ucv);
   if (abort_run(sig, si, ucv, 1 /* watchdog */)) {
     return;
   }
-  if (keep) {
+  if (go_async_preempt_off && *go_async_preempt_off != 0 &&
+      si->si_code == SI_TKILL && si->si_pid == self_pid) {
     __atomic_fetch_add(&shm->stat_stw_urg_kept, 1, __ATOMIC_RELAXED);
     return;
   }
-  chain_forward(&stw_chain, sig, si, ucv);
+  chain_forward(&urg_chain, sig, si, ucv);
 }
 
 // Synchronous faults. A fault in a probe run aborts the run (dn_on_signal);
@@ -1037,16 +955,6 @@ static struct chain fault_chains[NFAULT_CHAINS] = {
 };
 
 static void fault_handler(int sig, siginfo_t *si, void *ucv) {
-  // The alternate stop signal (see stw_send_alt). A real fault has a
-  // positive si_code.
-  if ((sig == SIGSEGV || sig == SIGBUS) && si->si_code == SI_TKILL &&
-      si->si_pid == self_pid) {
-    struct stw_slot *s = stw_self_slot();
-    if (s && __atomic_exchange_n(&s->alt_gen, 0, __ATOMIC_ACQ_REL)) {
-      stw_stop(ucv);
-      return;
-    }
-  }
   struct chain *c = &fault_chains[0];
   for (int i = 0; i < NFAULT_CHAINS; i++) {
     if (fault_chains[i].sig == sig) {
@@ -1142,380 +1050,6 @@ static void fault_handler(int sig, siginfo_t *si, void *ucv) {
   chain_forward(c, sig, si, ucv);
 }
 
-static void stw_stop(void *ucv) {
-  uint64_t gen = __atomic_load_n(&stw_gen, __ATOMIC_ACQUIRE);
-  if (__atomic_load_n(&stw_release, __ATOMIC_ACQUIRE) >= gen) {
-    return;
-  }
-  struct stw_slot *s = stw_self_slot();
-  if (!s) {
-    return;
-  }
-  ucontext_t *uc = ucv;
-#if defined(__x86_64__)
-  uint64_t pc = (uint64_t)uc->uc_mcontext.gregs[REG_RIP];
-  uint64_t sp = (uint64_t)uc->uc_mcontext.gregs[REG_RSP];
-  uint64_t g = (uint64_t)uc->uc_mcontext.gregs[REG_R14];
-#elif defined(__aarch64__)
-  uint64_t pc = uc->uc_mcontext.pc;
-  uint64_t sp = uc->uc_mcontext.sp;
-  uint64_t g = uc->uc_mcontext.regs[28];
-#endif
-  stack_t ss;
-  uint32_t nested = 0;
-  if (dp_syscall(SYS_sigaltstack, NULL, &ss) == 0 &&
-      !(ss.ss_flags & SS_DISABLE)) {
-    uint64_t lo = (uint64_t)ss.ss_sp;
-    nested = sp >= lo && sp < lo + ss.ss_size;
-  }
-  s->pc = pc;
-  s->sp = sp;
-  s->g = g;
-  s->nested = nested;
-  __atomic_store_n(&s->acked, gen, __ATOMIC_RELEASE);
-  // Sleep rather than spin, so the threads still to be stopped get CPU.
-  for (int spins = 0;
-       __atomic_load_n(&stw_release, __ATOMIC_ACQUIRE) < gen; spins++) {
-    if (spins < 100) {
-      cpu_relax();
-      continue;
-    }
-    dp_syscall(SYS_futex, &stw_release_word, FUTEX_WAIT_PRIVATE,
-               (uint32_t)(gen - 1), NULL, NULL, 0);
-  }
-  // Cross-modifying code: execute a context-synchronizing instruction
-  // before running possibly modified instructions.
-#if defined(__x86_64__)
-  {
-    uint32_t a = 0, b, c = 0, d;
-    __asm__ volatile("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(d)::"memory");
-  }
-#elif defined(__aarch64__)
-  __asm__ volatile("isb" ::: "memory");
-#endif
-}
-
-// The calling thread's slot, or NULL.
-static struct stw_slot *stw_self_slot(void) {
-  int tid = dp_gettid();
-  uint32_t n = __atomic_load_n(&stw_nslots, __ATOMIC_ACQUIRE);
-  for (uint32_t i = 0; i < n; i++) {
-    if (__atomic_load_n(&stw_slots[i].tid, __ATOMIC_ACQUIRE) == tid &&
-        !__atomic_load_n(&stw_slots[i].dead, __ATOMIC_ACQUIRE)) {
-      return &stw_slots[i];
-    }
-  }
-  return NULL;
-}
-
-static int parse_int(const char *s) {
-  int v = 0;
-  if (*s < '0' || *s > '9') {
-    return -1;
-  }
-  for (; *s >= '0' && *s <= '9'; s++) {
-    v = v * 10 + (*s - '0');
-  }
-  return *s ? -1 : v;
-}
-
-struct linux_dirent64 {
-  uint64_t d_ino;
-  int64_t d_off;
-  unsigned short d_reclen;
-  unsigned char d_type;
-  char d_name[];
-};
-
-// What /proc/self/task/<tid>/status says about a thread.
-enum task_state {
-  TASK_RUNNABLE, // It may still acknowledge.
-  TASK_EXITED,   // It exited (its entry is gone, or it is a zombie).
-  TASK_BLOCKED,  // It cannot take a stop signal: it is stopped.
-  TASK_MASKED,   // It blocks the stop signal (SIGURG): blk has its mask.
-};
-
-static enum task_state task_state(int tid, uint64_t *blk);
-
-// Signals the thread of slot s for the current round. Returns 0, or a
-// negative errno that fails the round: only ESRCH shows that the thread
-// exited.
-static int stw_signal(struct stw_slot *s) {
-  __atomic_store_n(&s->urg_sent, 1, __ATOMIC_RELEASE);
-  long r = dp_syscall(SYS_tgkill, self_pid, s->tid, stw_chain.sig);
-  if (r == 0) {
-    return 0;
-  }
-  __atomic_store_n(&s->urg_sent, 0, __ATOMIC_RELEASE);
-  if (r == -ESRCH) {
-    s->gone = 1;
-    __atomic_store_n(&s->dead, 1, __ATOMIC_RELEASE);
-    return 0;
-  }
-  return (int)r;
-}
-
-// Signals the threads of the slots known from earlier rounds, then adds and
-// signals the threads not yet in stw_slots. Returns the number of new
-// threads, or a negative errno.
-static int stw_add_new_threads(int first) {
-  if (first) {
-    for (uint32_t i = 0; i < stw_nslots; i++) {
-      struct stw_slot *s = &stw_slots[i];
-      s->gone = s->dead;
-      if (s->dead) {
-        continue;
-      }
-      int r = stw_signal(s);
-      if (r) {
-        return r;
-      }
-    }
-  }
-  int fd = (int)dp_open("/proc/self/task", O_RDONLY | O_DIRECTORY | O_CLOEXEC,
-                        0);
-  if (fd < 0) {
-    return fd;
-  }
-  int added = 0;
-  for (;;) {
-    long n = dp_syscall(SYS_getdents64, fd, stw_dirbuf, sizeof(stw_dirbuf));
-    if (n < 0) {
-      dp_close(fd);
-      return (int)n;
-    }
-    if (n == 0) {
-      break;
-    }
-    for (long off = 0; off < n;) {
-      struct linux_dirent64 *d = (void *)(stw_dirbuf + off);
-      off += d->d_reclen;
-      int tid = parse_int(d->d_name);
-      if (tid <= 0 || tid == control_tid) {
-        continue;
-      }
-      uint32_t ns = stw_nslots;
-      struct stw_slot *s = NULL, *free_slot = NULL;
-      for (uint32_t i = 0; i < ns; i++) {
-        struct stw_slot *t = &stw_slots[i];
-        if (!t->dead) {
-          if (t->tid == tid) {
-            s = t;
-            break;
-          }
-        } else if (!free_slot || t->tid == tid) {
-          free_slot = t;
-        }
-      }
-      if (s) {
-        continue;
-      }
-      // A thread that exited but is not reaped yet (an exited leader, or a
-      // traced thread) stays in the directory as a zombie: taking it for a
-      // new thread would make every read find one, and the round would
-      // never end. A thread that reused the tid is not a zombie.
-      uint64_t blk;
-      if (free_slot && free_slot->tid == tid &&
-          task_state(tid, &blk) == TASK_EXITED) {
-        continue;
-      }
-      if (free_slot) {
-        // The slot's thread exited, so no handler of it can still write
-        // to the slot.
-        s = free_slot;
-        __atomic_store_n(&s->tid, 0, __ATOMIC_RELEASE);
-        s->acked = 0;
-        s->alt_gen = 0;
-        s->urg_sent = 0;
-        s->pc = s->sp = 0;
-        s->nested = 0;
-        s->gone = 0;
-        __atomic_store_n(&s->tid, tid, __ATOMIC_RELEASE);
-        __atomic_store_n(&s->dead, 0, __ATOMIC_RELEASE);
-      } else {
-        if (ns == STW_MAX_THREADS) {
-          dp_close(fd);
-          return -E2BIG;
-        }
-        s = &stw_slots[ns];
-        memset(s, 0, sizeof(*s));
-        s->tid = tid;
-        __atomic_store_n(&stw_nslots, ns + 1, __ATOMIC_RELEASE);
-      }
-      int r = stw_signal(s);
-      if (r) {
-        dp_close(fd);
-        return r;
-      }
-      added++;
-    }
-  }
-  dp_close(fd);
-  return added;
-}
-
-static char task_status_buf[4096];
-
-static enum task_state task_state(int tid, uint64_t *blk) {
-  char path[64] = "/proc/self/task/";
-  char digits[16];
-  int nd = 0;
-  do {
-    digits[nd++] = (char)('0' + tid % 10);
-    tid /= 10;
-  } while (tid);
-  size_t l = strlen(path);
-  while (nd) {
-    path[l++] = digits[--nd];
-  }
-  memcpy(path + l, "/status", 8);
-  long fd = dp_open(path, O_RDONLY | O_CLOEXEC, 0);
-  if (fd == -ENOENT || fd == -ESRCH) {
-    return TASK_EXITED;
-  }
-  if (fd < 0) {
-    return TASK_RUNNABLE;
-  }
-  long n = dp_read((int)fd, task_status_buf, sizeof(task_status_buf) - 1);
-  dp_close((int)fd);
-  if (n <= 0) {
-    return n == -ESRCH ? TASK_EXITED : TASK_RUNNABLE;
-  }
-  task_status_buf[n] = 0;
-  for (char *line = task_status_buf; *line;) {
-    char *next = line;
-    while (*next && *next != '\n') {
-      next++;
-    }
-    if (strncmp(line, "State:", 6) == 0) {
-      char *v = line + 6;
-      while (*v == ' ' || *v == '\t') {
-        v++;
-      }
-      if (*v == 'Z' || *v == 'X') {
-        return TASK_EXITED;
-      }
-      if (*v == 'T' || *v == 't') {
-        return TASK_BLOCKED;
-      }
-    } else if (strncmp(line, "SigBlk:", 7) == 0) {
-      char *v = line + 7;
-      while (*v == ' ' || *v == '\t') {
-        v++;
-      }
-      uint64_t mask = 0;
-      for (; *v && *v != '\n'; v++) {
-        int d = *v >= '0' && *v <= '9'   ? *v - '0'
-                : *v >= 'a' && *v <= 'f' ? *v - 'a' + 10
-                                         : -1;
-        if (d < 0) {
-          break;
-        }
-        mask = mask << 4 | (uint64_t)d;
-      }
-      if (mask & (1ull << (stw_chain.sig - 1))) {
-        *blk = mask;
-        return TASK_MASKED;
-      }
-    }
-    line = *next ? next + 1 : next;
-  }
-  return TASK_RUNNABLE;
-}
-
-// Sends the thread of slot s, which blocks the stop signal (blk is its
-// mask), a stop request with the first of SIGSEGV and SIGBUS it does not
-// block, with c's handler put back in front for it. fault_handler, which
-// takes the request (s->alt_gen) and stops the thread, tells it from a
-// fault by its si_code. Go never blocks either signal (they are
-// _SigUnblock), not even in the thread os/signal keeps with the other
-// signals blocked, which blocks SIGURG when async preemption is off
-// (GODEBUG=asyncpreemptoff=1); and the Go runtime ignores either signal
-// sent by kill on its own threads, should it ever reach it there. Returns
-// 0, -ESRCH if the thread exited, or -EBUSY if no signal can reach it.
-static int stw_send_alt(struct stw_slot *s, uint64_t blk, uint64_t gen) {
-  for (int i = 0; i < 2; i++) {
-    struct chain *c = &fault_chains[i];
-    if (blk & (1ull << (c->sig - 1))) {
-      continue;
-    }
-    // A C library may have installed its handler in front of ours since
-    // housekeeping last put ours back, and housekeeping does not run while
-    // this thread stops the world: put ours back now, or every retry of the
-    // round finds the thread unreachable.
-    struct dp_sigaction cur;
-    if (chain_install(c) != 0 || dp_rt_sigaction(c->sig, NULL, &cur) != 0 ||
-        !(cur.flags & SA_SIGINFO) || cur.handler != c->handler) {
-      continue;
-    }
-    __atomic_store_n(&s->alt_gen, gen, __ATOMIC_RELEASE);
-    long r = dp_syscall(SYS_tgkill, self_pid, s->tid, c->sig);
-    if (r == 0) {
-      __atomic_fetch_add(&shm->stat_stw_alt, 1, __ATOMIC_RELAXED);
-      return 0;
-    }
-    __atomic_store_n(&s->alt_gen, 0, __ATOMIC_RELEASE);
-    return r == -ESRCH ? -ESRCH : -EBUSY;
-  }
-  return -EBUSY;
-}
-
-// Waits for every live slot to acknowledge gen. Returns 0, -ETIMEDOUT if a
-// live thread did not respond in time, or -EBUSY if one cannot respond now.
-static int stw_wait_acks(uint64_t gen) {
-  uint64_t now = now_ns();
-  uint64_t deadline = now + STW_ACK_TIMEOUT_NS;
-  uint64_t check = now + STW_STATE_CHECK_NS;
-  for (uint32_t i = 0; i < stw_nslots; i++) {
-    struct stw_slot *s = &stw_slots[i];
-    while (!s->gone && __atomic_load_n(&s->acked, __ATOMIC_ACQUIRE) != gen) {
-      now = now_ns();
-      if (now > check || now > deadline) {
-        check = now + STW_STATE_CHECK_NS;
-        uint64_t blk = 0;
-        switch (task_state(s->tid, &blk)) {
-        case TASK_EXITED:
-          s->gone = 1;
-          __atomic_store_n(&s->dead, 1, __ATOMIC_RELEASE);
-          continue;
-        case TASK_MASKED: {
-          if (__atomic_load_n(&s->alt_gen, __ATOMIC_ACQUIRE) == gen) {
-            // Sent this round: the thread has yet to run the handler.
-            if (now > deadline) {
-              return -ETIMEDOUT;
-            }
-            break;
-          }
-          int r = stw_send_alt(s, blk, gen);
-          if (r == -ESRCH) {
-            s->gone = 1;
-            __atomic_store_n(&s->dead, 1, __ATOMIC_RELEASE);
-            continue;
-          }
-          if (r == 0) {
-            break;
-          }
-          __atomic_fetch_add(&shm->stat_stw_busy, 1, __ATOMIC_RELAXED);
-          return -EBUSY;
-        }
-        case TASK_BLOCKED:
-          __atomic_fetch_add(&shm->stat_stw_busy, 1, __ATOMIC_RELAXED);
-          return -EBUSY;
-        case TASK_RUNNABLE:
-          if (now > deadline) {
-            return -ETIMEDOUT;
-          }
-          break;
-        }
-      }
-      dp_syscall(SYS_sched_yield, 0);
-    }
-  }
-  return 0;
-}
-
-static uint64_t stw_scan_buf[512];
-
 static int fault_chains_installed(void);
 
 // Copies n bytes on the control thread, which reads addresses that may not
@@ -1569,135 +1103,6 @@ static int in_runtime_code(uint64_t pc) {
       return 1;
     }
   }
-  return 0;
-}
-
-// Reports whether the word at addr, a PC, is the saved PC of a kernel
-// signal frame: the next words are those that follow the PC in struct
-// sigcontext, with user-mode values (amd64: RFLAGS with its fixed bit 1 and
-// IF set, then CS = __USER_CS in the low 16 bits; arm64: PSTATE with EL0t
-// and AArch64 state).
-static int sigframe_pc_at(uint64_t addr) {
-  uint64_t w[2];
-  if (ctl_copy(w, (const void *)(addr + 8), sizeof(w)) != 0) {
-    return 0;
-  }
-#if defined(__x86_64__)
-  return (w[0] & 0x202) == 0x202 && (w[1] & 0xffff) == 0x33;
-#else
-  return (w[0] & 0x1f) == 0 && w[0] >> 32 == 0;
-#endif
-}
-
-// The low bits that are zero in any PC a signal frame saves: arm64
-// instructions are 4-byte aligned. Stacks keep unaligned words that pass
-// sigframe_pc_at's arm64 check: Go's tracebacks record an interrupted
-// frame's PC + 1, followed by a word that is often zero. A 4-byte patch
-// region has no aligned PC strictly inside it, so only such words can match
-// it, and one on the stack of a thread that sleeps for seconds would refuse
-// every retry of a patch until the patch fails.
-#if defined(__aarch64__)
-#define SAVED_PC_ALIGN_MASK 3ull
-#else
-#define SAVED_PC_ALIGN_MASK 0ull
-#endif
-
-// Reports whether [a, end) holds a signal frame whose saved PC is strictly
-// inside (lo, hi).
-static int scan_frames(uint64_t a, uint64_t end, uint64_t lo, uint64_t hi) {
-  while (a < end) {
-    uint64_t chunk = sizeof(stw_scan_buf);
-    uint64_t to_page = page_size - (a & (page_size - 1));
-    if (chunk > to_page) {
-      chunk = to_page;
-    }
-    if (chunk > end - a) {
-      chunk = end - a;
-    }
-    if (ctl_copy(stw_scan_buf, (const void *)a, chunk) != 0) {
-      return 0; // The end of the stack's mapping.
-    }
-    for (uint64_t i = 0; i < chunk / 8; i++) {
-      if (stw_scan_buf[i] > lo && stw_scan_buf[i] < hi &&
-          (stw_scan_buf[i] & SAVED_PC_ALIGN_MASK) == 0 &&
-          sigframe_pc_at(a + 8 * i)) {
-        return 1;
-      }
-    }
-    a += chunk;
-  }
-  return 0;
-}
-
-// Returns the top of the Go stack that holds sp: that of g, the goroutine
-// the stopped thread's g register pointed to, or of its M's g0 or gsignal
-// (both of which run with g pointing to them, but a C handler may have
-// changed the register). Returns 0 if sp is in none of them, or the agent
-// has not configured the offsets yet. Go places goroutine and signal
-// stacks next to one another: above a stack's top lie other threads'
-// frames, stale signal frames included.
-static uint64_t stw_stack_top(uint64_t g, uint64_t sp) {
-  if (!g || !dynpoc_off_g_stack_hi || !dynpoc_off_g_m) {
-    return 0;
-  }
-  uint64_t cand[3] = {g, 0, 0};
-  uint64_t m = 0;
-  if (ctl_copy(&m, (const void *)(g + dynpoc_off_g_m), 8) == 0 &&
-      m) {
-    if (ctl_copy(&cand[1], (const void *)(m + dynpoc_off_m_g0),
-                         8) != 0) {
-      cand[1] = 0;
-    }
-    if (!dynpoc_off_m_gsignal ||
-        ctl_copy(&cand[2], (const void *)(m + dynpoc_off_m_gsignal),
-                         8) != 0) {
-      cand[2] = 0;
-    }
-  }
-  for (int i = 0; i < 3; i++) {
-    uint64_t lo, hi;
-    if (!cand[i] ||
-        ctl_copy(&lo, (const void *)(cand[i] + dynpoc_off_g_stack_lo),
-                         8) != 0 ||
-        ctl_copy(&hi, (const void *)(cand[i] + dynpoc_off_g_stack_hi),
-                         8) != 0) {
-      continue;
-    }
-    if (lo <= sp && sp < hi && hi - lo <= (1ull << 30)) {
-      return hi;
-    }
-  }
-  return 0;
-}
-
-// Reports whether the stack above a stopped thread's SP holds a
-// signal frame whose saved PC is strictly inside (lo, hi): a handler that
-// runs on the thread's own stack (no SA_ONSTACK) or on an alternate stack
-// that SS_AUTODISARM hides interrupted the region, and sigreturn would
-// resume inside the new bytes. A bare word in range is not enough: stacks
-// keep stale program PCs (Go's profiler and tracebacks record an
-// interrupted frame's PC + 1, which is inside a region when the frame was
-// at its first instruction), and one that lingers would block every retry.
-// The scan ends at the top of the Go stack that holds SP, or covers
-// STW_SCAN_BYTES if SP is on no Go stack (see stw_stack_top).
-static int stw_saved_pc_inside(const struct stw_slot *s, uint64_t lo,
-                               uint64_t hi) {
-  uint64_t a = s->sp & ~(uint64_t)7;
-  uint64_t end = a + STW_SCAN_BYTES;
-  uint64_t top = stw_stack_top(s->g, s->sp);
-  if (!top || top >= end) {
-    return scan_frames(a, end, lo, hi);
-  }
-  if (scan_frames(a, top, lo, hi)) {
-    return 1;
-  }
-#ifdef DYNPOC_TEST
-  // The frames beyond the stack's top that an unbounded scan would have
-  // taken for this thread's.
-  if (scan_frames(top, end, lo, hi)) {
-    __atomic_fetch_add(&shm->stat_scan_stale, 1, __ATOMIC_RELAXED);
-  }
-#endif
   return 0;
 }
 
@@ -1778,10 +1183,10 @@ static int fault_chains_installed(void) {
   return 0;
 }
 
-// Go's stop of the world, as an alternative to signals. goload starts a
-// goroutine that serves this struct (unless DYNPOC_GOSTW=0): it waits for a
-// request, stops Go's world with runtime.stopTheWorld, reports it, waits
-// for the control thread to finish, and starts the world again. The control
+// Program text changes while Go's world is stopped. goload starts a
+// goroutine that serves this struct: it waits for a request, stops Go's
+// world with runtime.stopTheWorld, reports it, waits for the control thread
+// to finish, and starts the world again. The control
 // thread then writes with every goroutine at a safe point and every P
 // stopped, and no thread can run Go code that needs a P, which is any
 // patched code: a thread in a system call, in C or calling into Go through
@@ -1818,25 +1223,17 @@ __attribute__((visibility("default"))) struct dynpoc_gostw dynpoc_gostw;
 #define MEMBARRIER_CMD_PRIVATE_EXPEDITED_SYNC_CORE 32
 #define MEMBARRIER_CMD_REGISTER_PRIVATE_EXPEDITED_SYNC_CORE 64
 
-// Reports whether stops go through the goroutine: once it is ready, and if
-// the kernel can make every thread execute a core-serializing instruction
-// after a write (membarrier's SYNC_CORE), which the stopped threads, parked
-// by Go, do not otherwise do.
-static int gostw_active(void) {
-  static int checked, ok;
-  if (!__atomic_load_n(&dynpoc_gostw.ready, __ATOMIC_ACQUIRE)) {
-    return 0;
+// Registers the process for membarrier's SYNC_CORE, which makes every
+// thread execute a core-serializing instruction after a patch: the threads
+// Go parked do not otherwise do so before they run the new bytes.
+static int membarrier_register(void) {
+  long r = dp_syscall(SYS_membarrier,
+                      MEMBARRIER_CMD_REGISTER_PRIVATE_EXPEDITED_SYNC_CORE, 0,
+                      0, 0, 0, 0);
+  if (r != 0) {
+    dp_log("dynpoc: membarrier SYNC_CORE: errno %d\n", (int)-r);
   }
-  if (!checked) {
-    checked = 1;
-    long r = dp_syscall(SYS_membarrier,
-                        MEMBARRIER_CMD_REGISTER_PRIVATE_EXPEDITED_SYNC_CORE, 0,
-                        0, 0, 0, 0);
-    ok = r == 0;
-    dp_log("dynpoc: Go's stop of the world %s (membarrier %ld)\n",
-           ok ? "in use" : "not usable", r);
-  }
-  return ok;
+  return (int)r;
 }
 
 static void gostw_set(uint32_t s) {
@@ -1857,29 +1254,41 @@ static void gostw_wait(uint32_t s) {
 static void run_watchdog(void) {
   static uint64_t last;
   uint64_t now = now_ns();
-  if (!stw_chain.installed || now - last < 1000 * 1000) {
+  if (!urg_chain.installed || now - last < 1000 * 1000) {
     return;
   }
   last = now;
   // Housekeeping reinstalls the handler too, but not while a stop of the
   // world waits here for a run to end: a handler someone installed since
   // would take the signal, and the run, and so the stop, would not end.
-  chain_install(&stw_chain);
+  chain_install(&urg_chain);
   uint64_t budget = shm->run_budget_ns ? shm->run_budget_ns
                                        : DEFAULT_RUN_BUDGET_NS;
-  int n = dn_watchdog(now, budget, stw_chain.sig);
+  int n = dn_watchdog(now, budget, urg_chain.sig);
   if (n) {
     __atomic_fetch_add(&shm->stat_watchdog_signals, (uint64_t)n,
                        __ATOMIC_RELAXED);
   }
 }
 
-// stw_attempt through the goroutine. There are no stopped threads to check:
-// Go stops goroutines only at safe points, and the agent patches only
-// regions with no safe point inside. Its waits run the watchdog: Go's stop
-// waits for every thread to reach a safe point, which a thread stuck in a
-// probe run reaches only once the watchdog aborts the run.
-static int gostw_attempt(int (*act)(void *), void *arg, int *act_result) {
+// Calls act(arg) with Go's world stopped, and returns its result, or -ETIME
+// if the goroutine did not take the request within GOSTW_TAKE_NS: the
+// process is too short of CPU for its goroutines to run, and the command
+// fails. There are no stopped threads to check: Go stops goroutines only at
+// safe points, and the agent patches only regions with no safe point
+// inside. Its waits run the watchdog: Go's stop waits for every thread to
+// reach a safe point, which a thread stuck in a probe run reaches only once
+// the watchdog aborts the run.
+static int stw_run(int (*act)(void *), void *arg) {
+  // Patched code and guarded copies need the fault handlers, and the
+  // watchdog its signal's.
+  int r = fault_chains_installed();
+  if (r == 0) {
+    r = chain_install(&urg_chain);
+  }
+  if (r) {
+    return r;
+  }
   uint64_t t0 = now_ns();
   __atomic_fetch_add(&shm->stat_stw_rounds, 1, __ATOMIC_RELAXED);
   gostw_set(GOSTW_REQ);
@@ -1915,7 +1324,7 @@ static int gostw_attempt(int (*act)(void *), void *arg, int *act_result) {
     run_watchdog();
   }
   uint64_t wait = now_ns() - t0;
-  *act_result = act(arg);
+  int result = act(arg);
   dp_syscall(SYS_membarrier, MEMBARRIER_CMD_PRIVATE_EXPEDITED_SYNC_CORE, 0, 0,
              0, 0, 0);
   gostw_set(GOSTW_DONE);
@@ -1946,147 +1355,14 @@ static int gostw_attempt(int (*act)(void *), void *arg, int *act_result) {
   if (dt > shm->stat_stw_max_ns) {
     shm->stat_stw_max_ns = dt;
   }
-  return 1;
-}
-
-// One stop-the-world attempt: stops every other thread and, if check
-// accepts every stopped thread, calls act while they are stopped. Returns 1
-// once act ran (with its result in *act_result), 0 if check refused a
-// thread, -ETIMEDOUT or -EBUSY if a thread did not stop (see stw_wait_acks),
-// -ETIME if Go's goroutine did not take the request (see gostw_attempt), or
-// another error.
-static int stw_attempt(int (*check)(const struct stw_slot *, void *),
-                       int (*act)(void *), void *arg, int *act_result) {
-  // The checks read the stopped threads' stacks with guarded copies, which
-  // need the fault handlers.
-  int r = fault_chains_installed();
-  if (r) {
-    return r;
-  }
-  // The stop handler is also the run watchdog's, which goes on with Go's
-  // stops.
-  r = chain_install(&stw_chain);
-  if (r) {
-    return r;
-  }
-  if (gostw_active()) {
-    return gostw_attempt(act, arg, act_result);
-  }
-  uint64_t t0 = now_ns();
-  uint64_t gen = __atomic_add_fetch(&stw_gen, 1, __ATOMIC_ACQ_REL);
-  __atomic_fetch_add(&shm->stat_stw_rounds, 1, __ATOMIC_RELAXED);
-  int err = 0;
-  // Threads created by threads that were still running when the task
-  // directory was read show up in a later read. Stopped threads cannot
-  // create threads, so the set is complete once a read finds none.
-  for (int first = 1;; first = 0) {
-    int added = stw_add_new_threads(first);
-    if (added < 0) {
-      err = added;
-      break;
-    }
-    int w = stw_wait_acks(gen);
-    if (w < 0) {
-      err = w;
-      break;
-    }
-    if (added == 0) {
-      break;
-    }
-  }
-  int ok = err == 0;
-  uint32_t live = 0;
-  if (ok) {
-    for (uint32_t i = 0; i < stw_nslots; i++) {
-      struct stw_slot *s = &stw_slots[i];
-      if (s->gone) {
-        continue;
-      }
-      live++;
-      if (!check(s, arg)) {
-        ok = 0;
-        break;
-      }
-    }
-  } else if (err == -ETIMEDOUT) {
-    __atomic_fetch_add(&shm->stat_retry_timeout, 1, __ATOMIC_RELAXED);
-  }
-  if (ok) {
-    *act_result = act(arg);
-  }
-  __atomic_store_n(&stw_release, gen, __ATOMIC_RELEASE);
-  __atomic_store_n(&stw_release_word, (uint32_t)gen, __ATOMIC_RELEASE);
-  dp_syscall(SYS_futex, &stw_release_word, FUTEX_WAKE_PRIVATE, INT32_MAX,
-             NULL, NULL, 0);
-  uint64_t dt = now_ns() - t0;
-  shm->stat_stw_last_ns = dt;
-  if (dt > shm->stat_stw_max_ns) {
-    shm->stat_stw_max_ns = dt;
-  }
-  if (live > shm->stat_stw_threads_max) {
-    shm->stat_stw_threads_max = live;
-  }
-  return err ? err : ok;
-}
-
-// Runs stw_attempt until it succeeds, a thread fails to stop for a reason
-// other than a timeout or a blocked stop signal, or deadline_ns passes.
-// Returns act's result, or -EBUSY, -EAGAIN or -ETIME if no attempt
-// succeeded.
-//
-// A Go stop request that the goroutine did not take within GOSTW_TAKE_NS
-// ends the retries at once with -ETIME: the process is too short of CPU
-// for its goroutines to run, and more requests would only add to the load.
-// The command fails, and the agent can try it again.
-static int stw_retry(int (*check)(const struct stw_slot *, void *),
-                     int (*act)(void *), void *arg, uint64_t deadline_ns) {
-  uint64_t start = now_ns();
-  int last = -EAGAIN;
-  for (int attempt = 0; attempt < 1000; attempt++) {
-    int result = 0;
-    int r = stw_attempt(check, act, arg, &result);
-    if (r == 1) {
-      return result;
-    }
-    if (r < 0 && r != -ETIMEDOUT && r != -EBUSY) {
-      return r;
-    }
-    last = r == -EBUSY ? -EBUSY : -EAGAIN;
-    __atomic_fetch_add(&shm->stat_stw_retries, 1, __ATOMIC_RELAXED);
-    if (now_ns() - start > deadline_ns) {
-      break;
-    }
-    // A thread that blocks the signal is most likely in a signal handler:
-    // give it time to return.
-    dp_sleep_ns(r == -EBUSY ? 1000 * 1000 : 200 * 1000);
-  }
-  return last;
+  return result;
 }
 
 struct patch_args {
-  uint64_t addr, lo, hi;
+  uint64_t addr;
   const uint8_t *data, *expect;
   uint32_t len;
 };
-
-// Accepts a stopped thread that may resume in the patched region.
-static int patch_check(const struct stw_slot *s, void *arg) {
-  const struct patch_args *a = arg;
-  if (s->nested) {
-    __atomic_fetch_add(&shm->stat_retry_nested, 1, __ATOMIC_RELAXED);
-    return 0;
-  }
-  if (s->pc > a->lo && s->pc < a->hi) {
-    __atomic_fetch_add(&shm->stat_retry_pc_inside, 1, __ATOMIC_RELAXED);
-    return 0;
-  }
-  if (a->hi - a->lo > 1 && !in_runtime_code(s->pc) &&
-      stw_saved_pc_inside(s, a->lo, a->hi)) {
-    __atomic_fetch_add(&shm->stat_retry_stack, 1, __ATOMIC_RELAXED);
-    return 0;
-  }
-  return 1;
-}
 
 static int patch_act(void *arg) {
   const struct patch_args *a = arg;
@@ -2097,40 +1373,13 @@ static int patch_act(void *arg) {
   return write_text(a->addr, a->data, a->len);
 }
 
-// Writes len bytes of data at addr with every other thread stopped where
-// none of them is inside (lo, hi). If expect is not null, the live bytes
-// must equal it (checked while the threads are stopped), or the patch fails
-// with -ESTALE.
+// Writes len bytes of data at addr with Go's world stopped. If expect is
+// not null, the live bytes must equal it (checked while the world is
+// stopped), or the patch fails with -ESTALE.
 static int stw_patch(uint64_t addr, const uint8_t *data, uint32_t len,
-                     uint64_t lo, uint64_t hi, const uint8_t *expect) {
-  int fr = fault_chains_installed();
-  if (fr) {
-    return fr;
-  }
-  if (stw_disabled) {
-    return write_text(addr, data, len);
-  }
-  struct patch_args a = {addr, lo, hi, data, expect, len};
-  return stw_retry(patch_check, patch_act, &a, STW_PATCH_DEADLINE_NS);
-}
-
-// A thread that cannot return into a quarantined stub: it is not nested in
-// a signal handler, not in the runtime's code or a trampoline (a probe
-// handler returns into the stub that called it), and no signal frame above
-// its SP saved a PC in either.
-static int reclaim_check(const struct stw_slot *s, void *arg) {
-  (void)arg;
-  int ok = !s->nested && !in_runtime_code(s->pc) &&
-           !stw_saved_pc_inside(s, (uint64_t)__ehdr_start - 1,
-                                (uint64_t)_end);
-  for (int i = 0; ok && i < ntramps; i++) {
-    ok = !stw_saved_pc_inside(s, tramps[i].rx - 1,
-                              tramps[i].rx + tramps[i].size);
-  }
-  if (!ok) {
-    __atomic_fetch_add(&shm->stat_reclaim_deferred, 1, __ATOMIC_RELAXED);
-  }
-  return ok;
+                     const uint8_t *expect) {
+  struct patch_args a = {addr, data, expect, len};
+  return stw_run(patch_act, &a);
 }
 
 static int in_block(uint64_t a, const struct tblock *b) {
@@ -2196,18 +1445,16 @@ static int reclaim_act(void *arg) {
   return 0;
 }
 
-// How long tramp_reclaim keeps trying to find every thread outside the
-// trampolines.
-#define RECLAIM_DEADLINE_NS (200ull * 1000 * 1000)
-
+// Frees the quarantined stubs in a stop of Go's world, in which no thread is
+// in a stub or a probe handler: a goroutine stops only at a safe point of
+// Go code, and while a thread runs a stub or a handler (or a signal
+// handler that interrupted one), its goroutine keeps its P, which the stop
+// waits for.
 static int tramp_reclaim(void) {
   if (nquarantined == 0) {
     return 0;
   }
-  if (stw_disabled) {
-    return -EAGAIN;
-  }
-  int r = stw_retry(reclaim_check, reclaim_act, NULL, RECLAIM_DEADLINE_NS);
+  int r = stw_run(reclaim_act, NULL);
   if (r == 0) {
     __atomic_fetch_add(&shm->stat_reclaims, 1, __ATOMIC_RELAXED);
   }
@@ -2443,31 +1690,6 @@ _Static_assert(DYNPOC_MAX_SITES * sizeof(struct dynpoc_patch_rec) <=
                    DYNPOC_CMD_DATA,
                "a patch set of every site fits in a command");
 
-// Accepts a stopped thread that may resume in none of the set's regions.
-static int patch_set_check(const struct stw_slot *s, void *arg) {
-  const struct patch_set *ps = arg;
-  if (s->nested) {
-    __atomic_fetch_add(&shm->stat_retry_nested, 1, __ATOMIC_RELAXED);
-    return 0;
-  }
-  for (uint32_t i = 0; i < ps->n; i++) {
-    const struct patch_one *p = &ps->p[i];
-    if (p->skip) {
-      continue;
-    }
-    if (s->pc > p->lo && s->pc < p->hi) {
-      __atomic_fetch_add(&shm->stat_retry_pc_inside, 1, __ATOMIC_RELAXED);
-      return 0;
-    }
-    if (p->hi - p->lo > 1 && !in_runtime_code(s->pc) &&
-        stw_saved_pc_inside(s, p->lo, p->hi)) {
-      __atomic_fetch_add(&shm->stat_retry_stack, 1, __ATOMIC_RELAXED);
-      return 0;
-    }
-  }
-  return 1;
-}
-
 // Writes every site of the set, or none: it checks every expected bytes
 // first, and puts back the sites it wrote if a write fails. It returns
 // -ENOTRECOVERABLE if putting one back failed too, with written set on the
@@ -2535,9 +1757,7 @@ static int patch_sites(struct patch_one *p, uint32_t n) {
       return r;
     }
     struct patch_set ps = {p, n};
-    r = stw_disabled ? patch_set_act(&ps)
-                     : stw_retry(patch_set_check, patch_set_act, &ps,
-                                 STW_PATCH_DEADLINE_NS);
+    r = stw_run(patch_set_act, &ps);
     if (r == -ENOTRECOVERABLE) {
       // The sites that keep the new bytes are published as such, so that
       // the reset the agent then sends restores them.
@@ -2598,7 +1818,7 @@ static int reset_all(uint64_t *restored) {
       err = -EAGAIN;
       break;
     }
-    int r = stw_patch(s->addr, s->orig, s->len, s->lo, s->hi, NULL);
+    int r = stw_patch(s->addr, s->orig, s->len, NULL);
     if (r) {
       err = r;
       continue;
@@ -2650,8 +1870,8 @@ static void housekeeping(void) {
       chain_install(&fault_chains[i]);
     }
   }
-  if (stw_chain.installed) {
-    chain_install(&stw_chain);
+  if (urg_chain.installed) {
+    chain_install(&urg_chain);
   }
   run_watchdog();
   if (reset_pending && now - reset_retry > 100 * 1000 * 1000) {
@@ -2788,7 +2008,6 @@ static void wait_for_command(uint64_t done) {
 // stopped.
 static void control_main(void *arg) {
   (void)arg;
-  control_tid = dp_gettid();
   // Guarded copies (dynpoc_copy_user), which ctl_copy falls back to, rely
   // on the fault handler, and the kernel kills the process for a
   // synchronous fault in a thread that blocks the signal.
@@ -2875,8 +2094,6 @@ static int start_locked(void) {
   dp_init();
   self_pid = dp_getpid();
 #ifdef DYNPOC_TEST
-  const char *nostw = dp_getenv("DYNPOC_NO_STW");
-  stw_disabled = nostw && nostw[0] == '1';
   const char *clob = dp_getenv("DYNPOC_CLOBBER");
   clobber_regs = clob && clob[0] == '1';
 #endif
@@ -2895,6 +2112,12 @@ static int start_locked(void) {
   }
   page_size = dp_page_size;
   int cr = check_shadow_stack();
+  if (cr != 0) {
+    return cr;
+  }
+  // Without SYNC_CORE, a thread could run stale instructions after a
+  // patch: Linux 4.16 and later have it.
+  cr = membarrier_register();
   if (cr != 0) {
     return cr;
   }

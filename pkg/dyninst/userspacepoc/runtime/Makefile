@@ -22,8 +22,8 @@ LDFLAGS = -shared -nostdlib -Wl,-Bsymbolic -Wl,-z,now -Wl,--no-undefined \
 	-Wl,-z,noexecstack
 NATIVE = ../native
 # The library is built twice: libdynpoc.so, and libdynpoc-test.so with the
-# test hooks (-DDYNPOC_TEST: injected misbehavior, DYNPOC_NO_STW and
-# DYNPOC_CLOBBER), from objects under test/.
+# test hooks (-DDYNPOC_TEST: injected misbehavior and DYNPOC_CLOBBER), from
+# objects under test/.
 LIB = libdynpoc.so
 O =
 DEFS =

@@ -8,9 +8,6 @@
 # lengths. Flood runs keep the target's workers in the hot functions and
 # long rounds of unthrottled probes on them, for billions of probe runs
 # over a soak. The others are the toggle, fault and agent-crash suites.
-# Chaos, flood and real runs stop the world for patches with Go's own stop
-# (the default, see goload) in half the runs, and with signals
-# (DYNPOC_GOSTW=0) in the others. The other suites use the default.
 # A run's knobs are not drawn independently: of SOAK_CANDIDATES (default 50)
 # random draws, a run takes the one whose pairs of knob values have run the
 # least so far, relative to how often each pair is meant to run, so rare
@@ -110,7 +107,6 @@ draw_chaos() {
   knob allfire 0 0 1
   knob async 0
   knob stw 0 0 200us 2ms
-  knob gostw 0 1
   flags="-max-probes $maxprobes -line-frac $linefrac"
   flags+=" -max-round $maxround -rate $rate"
   # The sigjmp hot functions run only in their case, which chaos runs
@@ -118,8 +114,8 @@ draw_chaos() {
   [ "$allfire" = 1 ] && flags+=" -pkgs main.hot,-main.hotSigjmp -want-all-fire"
   godebug=""
   [ "$async" = 1 ] && godebug=asyncpreemptoff=1
-  desc="chaos storm=$storm stopcont=$stopcont stall=$stall contend=$contend crashes=$crashes load=$load lib=$lib stw=$stw gostw=$gostw $secs""s $flags ${godebug}"
-  cmd=(env GODEBUG=$godebug "STW=${stw#0}" DYNPOC_GOSTW=$gostw "SCHED_DUMP=$dir/run.sched.txt"
+  desc="chaos storm=$storm stopcont=$stopcont stall=$stall contend=$contend crashes=$crashes load=$load lib=$lib stw=$stw $secs""s $flags ${godebug}"
+  cmd=(env GODEBUG=$godebug "STW=${stw#0}" "SCHED_DUMP=$dir/run.sched.txt"
     STORM=$storm STOPCONT=$stopcont STALL=$stall CONTEND=$contend
     CRASHES=$crashes LOAD=$load LIB=$lib
     "CHAOS_FLAGS=$flags" ./run-chaos.sh "$secs")
@@ -140,7 +136,6 @@ draw_flood() {
   knob sweepfrac 0 0.3 1
   knob async 0
   knob stw 0 0 200us 2ms
-  knob gostw 0 1
   # The cgo hot functions run only in their cases.
   pkgs=main.hot
   [[ ,$cases, == *,cgo,* ]] || pkgs+=,-main.hotCgo
@@ -150,8 +145,8 @@ draw_flood() {
   flags+=" -spin-frac $spinfrac -dup-frac $dupfrac -sweep-frac $sweepfrac"
   godebug=""
   [ "$async" = 1 ] && godebug=asyncpreemptoff=1
-  desc="flood storm=$storm stall=$stall contend=$contend lib=$lib load=$load cases=$cases stw=$stw gostw=$gostw $secs""s $flags ${godebug}"
-  cmd=(env GODEBUG=$godebug "STW=${stw#0}" DYNPOC_GOSTW=$gostw "SCHED_DUMP=$dir/run.sched.txt"
+  desc="flood storm=$storm stall=$stall contend=$contend lib=$lib load=$load cases=$cases stw=$stw $secs""s $flags ${godebug}"
+  cmd=(env GODEBUG=$godebug "STW=${stw#0}" "SCHED_DUMP=$dir/run.sched.txt"
     STORM=$storm STALL=$stall CONTEND=$contend LIB=$lib LOAD=$load
     "TARGET_FLAGS=-chaos-cases $cases -chaos 16" "CHAOS_FLAGS=$flags"
     ./run-chaos.sh "$secs")
@@ -172,14 +167,13 @@ draw_real() {
   knob sweepfrac 0 0 0.3
   knob async 0
   knob stw 0 0 200us 2ms
-  knob gostw 0 1
   flags="-max-probes $maxprobes -line-frac $linefrac"
   flags+=" -max-round $maxround -dup-frac $dupfrac"
   flags+=" -sweep-frac $sweepfrac"
   godebug=""
   [ "$async" = 1 ] && godebug=asyncpreemptoff=1
-  desc="real $prog storm=$storm stopcont=$stopcont stall=$stall crashes=$crashes lib=$lib stw=$stw gostw=$gostw $secs""s $flags ${godebug}"
-  cmd=(env GODEBUG=$godebug "STW=${stw#0}" DYNPOC_GOSTW=$gostw "SCHED_DUMP=$dir/run.sched.txt"
+  desc="real $prog storm=$storm stopcont=$stopcont stall=$stall crashes=$crashes lib=$lib stw=$stw $secs""s $flags ${godebug}"
+  cmd=(env GODEBUG=$godebug "STW=${stw#0}" "SCHED_DUMP=$dir/run.sched.txt"
     STORM=$storm STOPCONT=$stopcont STALL=$stall CRASHES=$crashes
     LIB=$lib "CHAOS_FLAGS=$flags" ./run-real.sh "$prog" "$secs")
 }

@@ -21,7 +21,7 @@ if [ -z "${NO_BUILD_DNAGENT:-}" ]; then
 fi
 out=$(mktemp)
 # LIB=libdynpoc-test.so runs the build with the test hooks (dnagent
-# -inject, DYNPOC_NO_STW, DYNPOC_CLOBBER).
+# -inject, DYNPOC_CLOBBER).
 lib=$PWD/runtime/${LIB:-libdynpoc.so}
 sock=$(mktemp -u /tmp/dynpoc.XXXXXX.sock)
 ./bin/testprog -duration ${tsecs}s -load "$lib" -agent-socket "$sock" ${TARGET_FLAGS:-} >"$out" 2>&1 &
