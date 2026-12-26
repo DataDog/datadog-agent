@@ -68,6 +68,41 @@ type ExprDereferenceCfaOp struct {
 	OutputOffset uint32
 }
 
+// These three operations evaluate a DWARF memory location in value_0, separate
+// from the expression output. Pointer reads must not overwrite earlier pieces
+// or use the size/offset of a narrowed field as the pointer width/offset.
+// ExprStatusIdx distinguishes ordinary captures from conditions, which have no
+// status slot (exprStatusIdxNone) and report failures via condition_eval_error.
+type ExprLocationInitOp struct {
+	baseOp
+	Kind          LocationBaseKind
+	Register      uint8
+	Offset        uint64 // address for absolute bases; two's-complement shift otherwise
+	ExprStatusIdx uint32
+}
+
+type LocationBaseKind uint8
+
+const (
+	LocationBaseCfa LocationBaseKind = iota
+	LocationBaseRegister
+	LocationBaseAbsolute
+)
+
+type ExprLocationDerefOp struct {
+	baseOp
+	PointerSize   uint8
+	ExprStatusIdx uint32
+}
+
+type ExprLocationReadOp struct {
+	baseOp
+	Offset        uint32
+	Len           uint32
+	OutputOffset  uint32
+	ExprStatusIdx uint32
+}
+
 type ExprReadRegisterOp struct {
 	baseOp
 	Register     uint8
@@ -431,18 +466,15 @@ type ExprAdvanceOffsetOp struct {
 
 // ExprLoadAddressOp writes an 8-byte address at sm->offset.
 //
-// When LocationKind == ExprAddressFromCfa, the bytecode params carry CFA-base
-// information for the variable; the BPF handler emits cfa + Offset.
-//
-// When LocationKind == ExprAddressInPlace, the bytecode is parameterless;
-// the BPF handler expects an 8-byte pointer already at sm->offset and adds
-// PointerBias to it in place.
+// In CFA/location mode, Offset is added to the CFA/evaluated DWARF address.
+// In in-place mode, the base pointer is already at sm->offset. PointerBias is
+// added in all modes.
 type ExprLoadAddressOp struct {
 	baseOp
 	LocationKind ExprAddressLocationKind
-	// CfaOffset is used when LocationKind == ExprAddressFromCfa. It is the
-	// final byte offset (already including any DWARF location offset).
-	CfaOffset uint32
+	// Offset is a signed CFA displacement in CFA mode, or an unsigned byte
+	// offset within the variable in evaluated-location mode.
+	Offset uint32
 	// PointerBias is added to the produced pointer regardless of kind.
 	PointerBias uint32
 }
@@ -453,8 +485,10 @@ type ExprAddressLocationKind uint8
 const (
 	// ExprAddressInPlace adds PointerBias to a pointer already at sm->offset.
 	ExprAddressInPlace ExprAddressLocationKind = 1
-	// ExprAddressFromCfa computes cfa + CfaOffset + PointerBias.
+	// ExprAddressFromCfa computes cfa + Offset + PointerBias.
 	ExprAddressFromCfa ExprAddressLocationKind = 2
+	// ExprAddressFromLocation uses the address evaluated in value_0.
+	ExprAddressFromLocation ExprAddressLocationKind = 3
 )
 
 // ArrayLoopBeginOp begins iteration over a Go array; see ir.ArrayLoopBeginOp.

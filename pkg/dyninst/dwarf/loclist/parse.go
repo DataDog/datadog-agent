@@ -11,7 +11,6 @@ package loclist
 import (
 	"bytes"
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -69,17 +68,15 @@ func ParseInstructions(data []byte, ptrSize uint8, totalByteSize uint32) ([]ir.P
 	reader := bytes.NewBuffer(data)
 	op := ir.PieceOp(nil)
 	pieces := []ir.Piece{}
-	instCnt := 0
+	if ptrSize != 4 && ptrSize != 8 {
+		return nil, fmt.Errorf("unsupported pointer size: %d", ptrSize)
+	}
 
-	// We expect the ops list to be either:
-	// - a single op
-	// - multiple ops each followed by at least one piece: op, piece, op, piece, piece, op, piece, ...
-	// Consecutive pieces always indicating that parts of the variable data are not available.
-	// This assumption holds true up to go1.24. It no longer holds in go1.25, due to introduction of
-	// dw_op_deref.
-	// TODO(piob): support dw_op_deref
+	// Each piece is a register location or an address expression, optionally
+	// followed by pointer dereferences. A register location (DW_OP_reg*) is
+	// not a stack value and cannot be dereferenced; DW_OP_breg* is an address.
+	// Consecutive DW_OP_piece operations describe unavailable pieces.
 	for reader.Len() > 0 {
-		instCnt++
 		opcode, err := reader.ReadByte()
 		if err != nil {
 			return nil, err
@@ -97,6 +94,19 @@ func ParseInstructions(data []byte, ptrSize uint8, totalByteSize uint32) ([]ir.P
 			continue
 		}
 
+		if opcode == dw_op_deref {
+			switch p := op.(type) {
+			case ir.Cfa, ir.Addr:
+				op = ir.Memory{Base: p, DereferenceCount: 1, PointerSize: ptrSize}
+			case ir.Memory:
+				p.DereferenceCount++
+				op = p
+			default:
+				return nil, fmt.Errorf("DW_OP_deref requires an address expression, got %T", op)
+			}
+			continue
+		}
+
 		if op != nil {
 			return nil, fmt.Errorf("unconsumed op: %v, next opcode: 0x%x", op, opcode)
 		}
@@ -108,9 +118,6 @@ func ParseInstructions(data []byte, ptrSize uint8, totalByteSize uint32) ([]ir.P
 				return nil, err
 			}
 			op = ir.Addr{Addr: offset}
-
-		case opcode == dw_op_deref:
-			return nil, errors.New("unsupported DW_OP_deref")
 
 		case dw_const_op_lo <= opcode && opcode <= dw_const_op_hi:
 			return nil, fmt.Errorf("unsupported DW_OP_const* opcode: 0x%x", opcode)
@@ -129,7 +136,10 @@ func ParseInstructions(data []byte, ptrSize uint8, totalByteSize uint32) ([]ir.P
 			if err != nil {
 				return nil, err
 			}
-			op = ir.Register{RegNo: opcode - dw_op_breg0, Shift: shift}
+			op = ir.Memory{
+				Base:        ir.Register{RegNo: opcode - dw_op_breg0, Shift: shift},
+				PointerSize: ptrSize,
+			}
 
 		case opcode == dw_op_regx:
 			idx, err := readULEB128(reader)
@@ -146,7 +156,7 @@ func ParseInstructions(data []byte, ptrSize uint8, totalByteSize uint32) ([]ir.P
 			if err != nil {
 				return nil, err
 			}
-			if offset > math.MaxInt32 {
+			if offset < math.MinInt32 || offset > math.MaxInt32 {
 				return nil, fmt.Errorf("DW_OP_fbreg offset too large: %d", offset)
 			}
 			op = ir.Cfa{CfaOffset: int32(offset)}
@@ -163,7 +173,10 @@ func ParseInstructions(data []byte, ptrSize uint8, totalByteSize uint32) ([]ir.P
 			if idx > math.MaxUint8 {
 				return nil, fmt.Errorf("DW_OP_bregx index too large: %d", idx)
 			}
-			op = ir.Register{RegNo: uint8(idx), Shift: shift}
+			op = ir.Memory{
+				Base:        ir.Register{RegNo: uint8(idx), Shift: shift},
+				PointerSize: ptrSize,
+			}
 
 		case opcode == dw_op_call_frame_cfa:
 			op = ir.Cfa{CfaOffset: 0}
@@ -178,8 +191,9 @@ func ParseInstructions(data []byte, ptrSize uint8, totalByteSize uint32) ([]ir.P
 		}
 	}
 
-	// Single op instruction list has an implicit piece.
-	if instCnt == 1 {
+	// A complete expression without DW_OP_piece has an implicit full-size piece,
+	// even when evaluating its address took multiple instructions.
+	if len(pieces) == 0 && op != nil {
 		pieces = append(pieces, ir.Piece{Size: totalByteSize, Op: op})
 		op = nil
 	}
