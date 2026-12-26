@@ -207,7 +207,7 @@ func {{ .FuncName }}(a *{{ .Arg1Type }}, b *{{ .Arg2Type }}, state *State) (*{{ 
 
 	if a.EvalFnc == nil && b.EvalFnc == nil {
 		ea, eb := a.Value, b.Values
-		res, _ := arrayOp(nil, ea, eb)
+		res, _ := arrayOp(NewContext(nil), ea, eb)
 
 		return &{{ .FuncReturnType }}{
 			Value:     res,
