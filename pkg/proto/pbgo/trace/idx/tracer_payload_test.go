@@ -804,3 +804,43 @@ func TestTraceChunkEnvAppVersionAttributes(t *testing.T) {
 		assert.Equal(t, "1.2.3", got.AppVersion())
 	})
 }
+
+// TestDecodersBoundNestedAllocations checks that nested AnyValue arrays and key-value lists can't
+// multiply allocations across nesting levels. Each level's count is bounded by the remaining input,
+// but a payload that keeps enough trailing bytes to satisfy every level's check still forces one
+// oversized make per level, up to maxAnyValueDepth, unless the slices are grown with append instead
+// of sized from the declared count. See the allocation follow-ups noted on
+// https://github.com/DataDog/datadog-agent/pull/59836
+func TestDecodersBoundNestedAllocations(t *testing.T) {
+	const maxAlloc = 1 << 20 // 1 MiB; the array-value case allocated ~128 MB before the fix
+	// Trailing bytes so that a declared count of maxCollectionSize passes the remaining-input check
+	// at every nesting level. The bytes are never decoded as elements; decoding fails once it reaches
+	// them, by which point every level's make has already run.
+	filler := bytes.Repeat([]byte{0xc0}, maxCollectionSize+1024)
+
+	t.Run("array value", func(t *testing.T) {
+		var b []byte
+		for i := 0; i < maxAnyValueDepth; i++ {
+			b = msgp.AppendArrayHeader(msgp.AppendUint32(b, 6), maxCollectionSize) // type 6 = arrayValue
+		}
+		b = append(b, filler...)
+		var err error
+		allocated := allocatedBytes(func() { _, _, err = UnmarshalAnyValue(b, NewStringTable()) })
+		assert.Error(t, err)
+		assert.Less(t, allocated, uint64(maxAlloc), "decoding %d bytes allocated %d bytes", len(b), allocated)
+	})
+
+	t.Run("key value list", func(t *testing.T) {
+		// One triple (key, type 7 = keyValueList, nested list) at each level.
+		var b []byte
+		for i := 0; i < maxAnyValueDepth; i++ {
+			b = msgp.AppendUint32(msgp.AppendUint32(msgp.AppendArrayHeader(b, maxCollectionSize-2), 0), 7)
+		}
+		b = msgp.AppendArrayHeader(b, maxCollectionSize-2)
+		b = append(b, filler...)
+		var err error
+		allocated := allocatedBytes(func() { _, _, err = UnmarshalKeyValueList(b, NewStringTable()) })
+		assert.Error(t, err)
+		assert.Less(t, allocated, uint64(maxAlloc), "decoding %d bytes allocated %d bytes", len(b), allocated)
+	})
+}
