@@ -1013,8 +1013,15 @@ runs of five). `~/.dynpoc-soak-history` keeps the options of every run,
 across the soaks on a machine. In a simulation of 30 chaos runs, this left 3
 of the 711 pairs of values untried, against 12 with independent draws.
 
+The soaks run with async preemption on. `forced_async=1` runs them with
+`GODEBUG=asyncpreemptoff=1`, which programs rarely set, and under which the
+target's signal storm hits the Go bug below on its `SIGURG`s (see "Go
+runtime bugs the stress test hits"); the runtime's own handling of that
+setting (it then forwards none of its stop signals to Go) is left to such
+runs.
+
 `run-real.sh <program> [agent secs]` runs the chaos agent against a real
-program instead: `etcd` (v3.5.17) or `tidb` (v8.5.1). It clones and
+program instead: `etcd` (v3.5.17), `tidb` (v8.5.1) or `cockroach`. It clones and
 builds the program with a small file added to its main package
 (`realprog/dynpoc_load.go.txt`) that starts the runtime with `goload` two
 seconds into the run and offers it to the agent, as the tracer would. While the agent probes the server's

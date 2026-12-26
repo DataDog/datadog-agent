@@ -108,7 +108,7 @@ draw_chaos() {
   knob maxround 200ms 800ms 3s
   knob rate 50 200 2000
   knob allfire 0 0 1
-  knob async 0 0 1
+  knob async 0
   knob stw 0 0 200us 2ms
   knob gostw 0 1
   flags="-max-probes $maxprobes -line-frac $linefrac"
@@ -138,7 +138,7 @@ draw_flood() {
   knob spinfrac 0 0 0.1
   knob dupfrac 0 0.2 0.5
   knob sweepfrac 0 0.3 1
-  knob async 0 0 1
+  knob async 0
   knob stw 0 0 200us 2ms
   knob gostw 0 1
   # The cgo hot functions run only in their cases.
@@ -170,7 +170,7 @@ draw_real() {
   knob maxround 800ms 3s 10s
   knob dupfrac 0.2 0.5
   knob sweepfrac 0 0 0.3
-  knob async 0 0 1
+  knob async 0
   knob stw 0 0 200us 2ms
   knob gostw 0 1
   flags="-max-probes $maxprobes -line-frac $linefrac"
