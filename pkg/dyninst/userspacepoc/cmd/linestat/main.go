@@ -87,6 +87,10 @@ func main() {
 		"line-start PC of the functions whose name matches this regexp")
 	entry := flag.Bool("entry", false, "amd64: classify each function's "+
 		"entry injection PC (dyninst's prologue end) instead of line starts")
+	inlined := flag.String("inlined", "", "amd64: plan an entry probe at "+
+		"every inlined copy of the functions whose name starts with this "+
+		"prefix (\".\" for all), from the enclosing function's stack-bound "+
+		"check and at the copy")
 	flag.Parse()
 	if flag.NArg() != 1 {
 		log.Fatal("usage: linestat [-show regexp] <arm64 or amd64 Go binary>")
@@ -106,6 +110,10 @@ func main() {
 	case elf.EM_X86_64:
 		if *entry {
 			amd64EntryStats(path, f, text)
+			return
+		}
+		if *inlined != "" {
+			amd64InlinedStats(path, f, strings.TrimPrefix(*inlined, "."))
 			return
 		}
 		amd64Stats(path, text, lineRows(f, text))
