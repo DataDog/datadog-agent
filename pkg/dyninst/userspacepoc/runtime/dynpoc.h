@@ -20,8 +20,7 @@
 #define DYNPOC_MAX_SITES 64
 #define DYNPOC_SITE_MAX_LEN 16
 #define DYNPOC_MAX_RETIRED 1024
-// DYNPOC_OP_PATCH arg flag: data holds the expected live bytes after the
-// new ones.
+// dynpoc_patch_rec flag: the record holds the expected live bytes.
 #define DYNPOC_PATCH_EXPECT 1u
 // A stub passes its probe's slot index in the low DYNPOC_PROBE_ID_BITS bits
 // of the probe id and the slot's generation (dynpoc_probe.gen) above them.
@@ -48,10 +47,6 @@ enum dynpoc_op {
   // DYNPOC_OP_ALLOC_NEAR, through its writable alias. No synchronization
   // with other threads.
   DYNPOC_OP_WRITE = 3,
-  // Copies cmd.data[0:len] to cmd.addr (program text) while every other
-  // thread is stopped, and only once no stopped thread has a PC strictly
-  // inside (cmd.lo, cmd.hi) and none is in a nested signal handler.
-  DYNPOC_OP_PATCH = 4,
   // Sets the dyninst program's load-time constant named by cmd.data (a
   // NUL-terminated string) to cmd.arg.
   DYNPOC_OP_DN_VAR = 5,
@@ -70,6 +65,27 @@ enum dynpoc_op {
   // Frees the stub at cmd.addr, which DYNPOC_OP_ALLOC_NEAR returned, once
   // no thread can still run it; fails if a patched site branches to it.
   DYNPOC_OP_FREE = 9,
+  // Patches the cmd.arg sites of cmd.data, an array of struct
+  // dynpoc_patch_rec (program text), while every other thread is stopped,
+  // and only once no stopped thread has a PC strictly inside a site's
+  // (lo, hi) and none is in a nested signal handler. It changes all the
+  // sites in one stop of the world, or none of them: a failed command
+  // changes no site, unless putting back a site it wrote failed too
+  // (-ENOTRECOVERABLE).
+  DYNPOC_OP_PATCH_SET = 10,
+};
+
+// One site of DYNPOC_OP_PATCH_SET: the len bytes of data go at addr, where
+// no stopped thread may be strictly inside (lo, hi). With
+// DYNPOC_PATCH_EXPECT in flags, the live bytes must equal expect.
+struct dynpoc_patch_rec {
+  uint64_t addr;
+  uint64_t lo;
+  uint64_t hi;
+  uint32_t len;
+  uint32_t flags;
+  uint8_t data[DYNPOC_SITE_MAX_LEN];
+  uint8_t expect[DYNPOC_SITE_MAX_LEN];
 };
 
 // What a probe run does on purpose, every test_every-th hit, to test fault

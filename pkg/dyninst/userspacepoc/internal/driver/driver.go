@@ -293,6 +293,10 @@ type site struct {
 	// shares, being at the same place, or -1: the runtime runs the probes
 	// of a site in turn (see dynpoc_probe.next).
 	alias int
+	// probe is the id of the Live Debugger probe the attach point belongs
+	// to. The sites of one probe change in one stop of the world (see
+	// Session.apply).
+	probe uint32
 }
 
 // Session is a set of probes installed through the runtime.
@@ -384,6 +388,19 @@ func probeable(f *binfo.Func) error {
 			"the stack pointer cannot be probed")
 	}
 	return nil
+}
+
+// attachProbes returns, for each attach point of p's native program, the
+// id of the Live Debugger probe it belongs to: SerializeNative lists the
+// attach points in the order of p's process events.
+func attachProbes(p compiler.Program) []uint32 {
+	var ids []uint32
+	for _, f := range p.Functions {
+		if ev, ok := f.ID.(compiler.ProcessEvent); ok {
+			ids = append(ids, ev.ProbeID)
+		}
+	}
+	return ids
 }
 
 // stubSpace is the trampoline space each attach point's stub gets.
@@ -480,6 +497,11 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (retSes *Session, retEr
 	log.Printf("program loaded into the runtime: %d bytes of map data", mapBytes)
 	ses.Times.Mark("load", &t0)
 
+	probeOf := attachProbes(cp.Program)
+	if len(probeOf) != len(np.AttachPoints) {
+		return nil, fmt.Errorf("%d process events for %d attach points",
+			len(probeOf), len(np.AttachPoints))
+	}
 	// One entry trampoline per attach point.
 	for i, ap := range np.AttachPoints {
 		fn, err := bin.FuncAt(ap.PC)
@@ -515,7 +537,7 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (retSes *Session, retEr
 				i, j, ap.PC)
 			o := ses.sites[j]
 			ses.sites = append(ses.sites,
-				site{o.p, nil, o.entry, 0, ap.PC, o.line, j})
+				site{o.p, nil, o.entry, 0, ap.PC, o.line, j, probeOf[i]})
 			ses.unpatched = append(ses.unpatched, false)
 			ses.live = append(ses.live, false)
 			continue
@@ -629,22 +651,21 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (retSes *Session, retEr
 		pr.Enabled = 1
 		ses.sites = append(ses.sites,
 			site{p, patch, cp.atPCs[ap.PC] == "", tramp, ap.PC,
-				cp.atPCs[ap.PC] == "line", -1})
+				cp.atPCs[ap.PC] == "line", -1, probeOf[i]})
 		ses.unpatched = append(ses.unpatched, false)
 		ses.live = append(ses.live, false)
 	}
-	// Entry sites go last: a call whose entry fires before its return sites
-	// are patched would hold one of its goroutine's few in-progress call
-	// slots for good.
-	for _, entries := range []bool{false, true} {
-		for i, st := range ses.sites {
-			if st.entry != entries || st.alias >= 0 {
-				continue
-			}
-			if err := patchSite(c, st, st.patch, st.p.Orig); err != nil {
-				return nil, fmt.Errorf("patching %#x: %w", st.p.Site, err)
-			}
-			ses.live[i] = true
+	// The sites of each Live Debugger probe go in together, so that no call
+	// sees its entry patched without its returns, which would hold one of
+	// its goroutine's few in-progress call slots for good.
+	all := make([]int, len(ses.sites))
+	for i := range all {
+		all[i] = i
+	}
+	for _, g := range ses.groups(all) {
+		if err := ses.apply(g); err != nil {
+			return nil, fmt.Errorf("patching the sites of probe %d: %w",
+				ses.sites[g[0]].probe, err)
 		}
 	}
 	ses.Times.Mark("patch", &t0)
@@ -658,8 +679,8 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (retSes *Session, retEr
 var ErrLeaseLost = errors.New("the lease expired")
 
 // errFailed returns an error if an earlier change of the session's patches
-// failed. Undoing one would take its own stop of the world per site, which
-// may fail as well; Abandon restores every site in one command.
+// left them unknown: the command timed out, or the runtime could not put
+// back a site it wrote. Abandon restores every site in one command.
 func (ses *Session) errFailed() error {
 	if ses.failed == nil {
 		return nil
@@ -694,7 +715,8 @@ func (ses *Session) UnpatchDisabled() error {
 		return err
 	}
 	s := ses.C.S
-	for i, st := range ses.sites {
+	var idx []int
+	for i := range ses.sites {
 		pr := &s.Probes[i]
 		if ses.unpatched[i] || atomic.LoadUint32(&pr.Disabled) == 0 {
 			continue
@@ -702,12 +724,9 @@ func (ses *Session) UnpatchDisabled() error {
 		log.Printf("probe %d disabled by the runtime after %d aborted runs "+
 			"(last: signal %d at pc %#x, address %#x): unpatching", i,
 			atomic.LoadUint64(&pr.Faults), pr.LastSig, pr.LastPC, pr.LastAddr)
-		ses.unpatched[i] = true
-		if err := ses.sync(st); err != nil {
-			return err
-		}
+		idx = append(idx, i)
 	}
-	return nil
+	return ses.unpatch(idx)
 }
 
 // primary returns the index of the site whose patch probe i uses.
@@ -718,50 +737,80 @@ func (ses *Session) primary(i int) int {
 	return i
 }
 
-// sync puts the patch of the site that the probe at st uses in place if
-// one of the site's probes is on, and removes it otherwise.
-func (ses *Session) sync(st site) error {
-	j := st.alias
-	if j < 0 {
-		j = slices.IndexFunc(ses.sites, func(o site) bool {
-			return o.pc == st.pc && o.alias < 0
-		})
-	}
-	on := false
-	for k := range ses.sites {
-		if ses.primary(k) == j && !ses.unpatched[k] {
-			on = true
+// groups splits the probe indexes idx by the Live Debugger probe they
+// belong to, in the order of each one's first index.
+func (ses *Session) groups(idx []int) [][]int {
+	var out [][]int
+	at := map[uint32]int{}
+	for _, i := range idx {
+		g, ok := at[ses.sites[i].probe]
+		if !ok {
+			g = len(out)
+			at[ses.sites[i].probe] = g
+			out = append(out, nil)
 		}
+		out[g] = append(out[g], i)
 	}
-	if on == ses.live[j] {
-		return nil
-	}
-	p := ses.sites[j]
-	var err error
-	if on {
-		err = patchSite(ses.C, p, p.patch, p.p.Orig)
-	} else {
-		err = patchSite(ses.C, p, p.p.Orig, p.patch)
-	}
-	if err != nil {
-		ses.failed = err
-		return err
-	}
-	ses.live[j] = on
-	return nil
+	return out
 }
 
-// patchSite writes b over st's site, provided the live bytes are expect (or
-// already b).
-func patchSite(c *proto.Client, st site, b, expect []byte) error {
-	_, err := c.Do(proto.OpPatch, st.p.Site, proto.PatchExpect, st.p.Site,
-		st.p.Site+uint64(st.p.Len), append(slices.Clip(b), expect...))
-	return err
+// apply brings the sites that the probes at idx use in line with
+// unpatched, in one stop of the world: a site is patched while one of its
+// probes is on. The runtime changes every site of the command or none, so
+// a failed apply changed nothing, unless the command did not complete (it
+// timed out) or the runtime could not put back a site it wrote: the
+// session's patches are then unknown (see errFailed).
+func (ses *Session) apply(idx []int) error {
+	if err := ses.errFailed(); err != nil {
+		return err
+	}
+	var js []int
+	var recs []proto.PatchRec
+	for _, i := range idx {
+		j := ses.primary(i)
+		if slices.Contains(js, j) {
+			continue
+		}
+		on := false
+		for k := range ses.sites {
+			if ses.primary(k) == j && !ses.unpatched[k] {
+				on = true
+			}
+		}
+		if on == ses.live[j] {
+			continue
+		}
+		st := ses.sites[j]
+		b, expect := st.patch, st.p.Orig
+		if !on {
+			b, expect = expect, b
+		}
+		r := proto.PatchRec{Addr: st.p.Site, Lo: st.p.Site,
+			Hi: st.p.Site + uint64(st.p.Len), Len: uint32(len(b)),
+			Flags: proto.PatchExpect}
+		copy(r.Data[:], b)
+		copy(r.Expect[:], expect)
+		js = append(js, j)
+		recs = append(recs, r)
+	}
+	if err := ses.C.PatchSet(recs); err != nil {
+		if e := syscall.Errno(0); !errors.As(err, &e) ||
+			e == syscall.ENOTRECOVERABLE {
+			ses.failed = err
+		}
+		return err
+	}
+	for _, j := range js {
+		ses.live[j] = !ses.live[j]
+	}
+	return nil
 }
 
 // Toggle removes every site's patch (on false) or puts back those that
 // Toggle removed (on true), leaving the probes loaded. Sites of probes the
-// runtime disabled stay unpatched.
+// runtime disabled stay unpatched. It changes the sites of one Live
+// Debugger probe at a time, each in one stop of the world: if it fails,
+// the probes it did not get to stay as they were.
 func (ses *Session) Toggle(on bool) error {
 	return ses.leaseErr(ses.toggle(on))
 }
@@ -778,24 +827,30 @@ func (ses *Session) toggle(on bool) error {
 		return ses.unpatch(all)
 	}
 	s := ses.C.S
-	// Every probe of a site is enabled before the site is patched, so that
-	// probes at one place see the same calls. Entry sites go last, as in
-	// Attach.
 	var todo []int
-	for _, entries := range []bool{false, true} {
-		for i, st := range ses.sites {
-			pr := &s.Probes[i]
-			if !ses.unpatched[i] || st.entry != entries ||
-				atomic.LoadUint32(&pr.Disabled) != 0 {
-				continue
-			}
-			atomic.StoreUint64(&pr.Enabled, 1)
-			ses.unpatched[i] = false
+	for i := range ses.sites {
+		if ses.unpatched[i] && atomic.LoadUint32(&s.Probes[i].Disabled) == 0 {
 			todo = append(todo, i)
 		}
 	}
-	for _, i := range todo {
-		if err := ses.sync(ses.sites[i]); err != nil {
+	// A probe is enabled before its site is patched, so that probes at one
+	// place see the same calls.
+	for _, g := range ses.groups(todo) {
+		for _, i := range g {
+			atomic.StoreUint64(&s.Probes[i].Enabled, 1)
+			ses.unpatched[i] = false
+		}
+		if err := ses.apply(g); err != nil {
+			if ses.failed == nil {
+				// No site changed: the probes whose sites are not in place
+				// for other probes are off again.
+				for _, i := range g {
+					if !ses.live[ses.primary(i)] {
+						ses.unpatched[i] = true
+						atomic.StoreUint64(&s.Probes[i].Enabled, 0)
+					}
+				}
+			}
 			return err
 		}
 	}
@@ -803,38 +858,32 @@ func (ses *Session) toggle(on bool) error {
 }
 
 // unpatch turns off the probes at the indexes idx and restores the sites
-// that no other probe uses, those of entry probes first, so that calls in
-// progress still get their returns while the other sites are restored.
+// that no other probe uses, one Live Debugger probe at a time, each in one
+// stop of the world. A probe is disabled once its site's patch is out (or
+// stays for other probes), so that probes at one place see the same calls.
 func (ses *Session) unpatch(idx []int) error {
-	disable := func(i int) { atomic.StoreUint64(&ses.C.S.Probes[i].Enabled, 0) }
-	for _, entries := range []bool{true, false} {
-		var group []int
-		for _, i := range idx {
-			if ses.unpatched[i] || ses.sites[i].entry != entries {
-				continue
-			}
-			ses.unpatched[i] = true
-			group = append(group, i)
+	s := ses.C.S
+	var todo []int
+	for _, i := range idx {
+		if !ses.unpatched[i] {
+			todo = append(todo, i)
 		}
-		// A site's patch comes out before its probes are disabled, so that
-		// probes at one place see the same calls: disabling one probe of a
-		// site per sync would leave the others running alone while the
-		// syncs in between stop the world. A probe whose site stays in
-		// place for other probes is disabled at once.
-		for _, i := range group {
-			if err := ses.sync(ses.sites[i]); err != nil {
-				return err
-			}
-			j := ses.primary(i)
-			if ses.live[j] {
-				disable(i)
-				continue
-			}
-			for _, k := range group {
-				if ses.primary(k) == j {
-					disable(k)
+	}
+	for _, g := range ses.groups(todo) {
+		for _, i := range g {
+			ses.unpatched[i] = true
+		}
+		if err := ses.apply(g); err != nil {
+			if ses.failed == nil {
+				// No site changed.
+				for _, i := range g {
+					ses.unpatched[i] = false
 				}
 			}
+			return err
+		}
+		for _, i := range g {
+			atomic.StoreUint64(&s.Probes[i].Enabled, 0)
 		}
 	}
 	return nil

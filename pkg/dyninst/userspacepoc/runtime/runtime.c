@@ -2255,26 +2255,43 @@ static int tramp_free(uint64_t addr) {
 
 // Set when the agent's lease expired, until the agent starts a new lease
 // or resets: the probes it then installs would have no lease to remove
-// them if it died, so patch_site refuses them.
+// them if it died, so patch_prepare refuses them.
 static int lease_lost;
 // See reset_all.
 static int reset_pending;
 
-static int patch_site(uint64_t addr, const uint8_t *data, uint32_t len,
-                      uint64_t lo, uint64_t hi, const uint8_t *expect) {
-  if (len == 0 || len > DYNPOC_SITE_MAX_LEN || lo > addr ||
-      addr + len > hi || hi - lo > (1u << 20)) {
+// One site of a patch set: the agent's request, then what patch_prepare
+// found.
+struct patch_one {
+  uint64_t addr, lo, hi;
+  uint32_t len;
+  const uint8_t *data, *expect;
+  struct dynpoc_site *s; // The site's entry, once prepared.
+  int install;           // data differs from the original bytes.
+  int skip;              // The live bytes are data already.
+  int written;           // patch_set_act wrote data and did not undo it.
+  uint8_t before[DYNPOC_SITE_MAX_LEN]; // The live bytes.
+};
+
+// Checks one site of a patch set and finds or takes its entry in sites,
+// marking it in taken so that no other site of the set takes it. It writes
+// nothing and publishes nothing: the set fails as a whole if one of its
+// sites does.
+static int patch_prepare(struct patch_one *p, uint8_t *taken) {
+  if (p->len == 0 || p->len > DYNPOC_SITE_MAX_LEN || p->lo > p->addr ||
+      p->addr + p->len > p->hi || p->hi - p->lo > (1u << 20)) {
     return -EINVAL;
   }
-  if (!in_program_text(lo, hi)) {
+  if (!in_program_text(p->lo, p->hi)) {
     return -EFAULT;
   }
-  struct dynpoc_site *s = NULL;
+  p->s = NULL;
   for (uint32_t i = 0; i < nsites; i++) {
     struct dynpoc_site *t = &sites[i];
-    if (t->addr == addr && t->active) {
-      s = t;
-    } else if (t->active && addr < t->addr + t->len && t->addr < addr + len) {
+    if (t->addr == p->addr && t->active) {
+      p->s = t;
+    } else if (t->active && p->addr < t->addr + t->len &&
+               t->addr < p->addr + p->len) {
       return -EBUSY; // Overlaps another live patch.
     }
   }
@@ -2283,63 +2300,192 @@ static int patch_site(uint64_t addr, const uint8_t *data, uint32_t len,
   // writes program text, so what it reads stays live. The bytes may already
   // be the new ones: say, a site the lease expiry restored before the agent
   // restores it.
-  uint8_t live[DYNPOC_SITE_MAX_LEN];
   if (fault_chains_installed() != 0 ||
-      ctl_copy(live, (const void *)addr, len) != 0) {
+      ctl_copy(p->before, (const void *)p->addr, p->len) != 0) {
     return -EFAULT;
   }
-  if (memcmp(live, data, len) == 0) {
-    if (s && len == s->len && memcmp(data, s->orig, len) == 0) {
-      s->active = 0;
-      publish_site((uint32_t)(s - sites));
+  p->skip = memcmp(p->before, p->data, p->len) == 0;
+  p->install = 0;
+  p->written = 0;
+  if (p->skip) {
+    if (p->s) {
+      taken[p->s - sites] = 1;
     }
     return 0;
   }
-  if (s && len != s->len) {
+  if (p->s && p->len != p->s->len) {
     return -EINVAL;
   }
-  if (!s) {
+  if (!p->s) {
     // Take the entry of a restored site, or a new one.
-    for (uint32_t i = 0; i < nsites && !s; i++) {
-      if (!sites[i].active) {
-        s = &sites[i];
+    for (uint32_t i = 0; i < nsites && !p->s; i++) {
+      if (!sites[i].active && !taken[i]) {
+        p->s = &sites[i];
       }
     }
-    if (!s) {
+    if (!p->s) {
       if (nsites == DYNPOC_MAX_SITES) {
         return -ENOSPC;
       }
-      s = &sites[nsites++];
+      p->s = &sites[nsites++];
     }
-    s->active = 0;
-    s->addr = addr;
-    s->len = len;
-    s->lo = lo;
-    s->hi = hi;
-    memcpy(s->orig, live, len);
+    p->s->active = 0;
+    p->s->addr = p->addr;
+    p->s->len = p->len;
+    p->s->lo = p->lo;
+    p->s->hi = p->hi;
+    memcpy(p->s->orig, p->before, p->len);
   }
+  taken[p->s - sites] = 1;
   // A patch branches to a stub that is handed out: not one that a reset
   // quarantined while an agent that missed its lease was still patching.
-  int install = memcmp(data, s->orig, len) != 0;
-  if (install && lease_lost) {
+  p->install = memcmp(p->data, p->s->orig, p->len) != 0;
+  if (p->install && lease_lost) {
     if (!__atomic_load_n(&shm->lease_ns, __ATOMIC_ACQUIRE)) {
       return -ESTALE;
     }
     lease_lost = 0;
   }
-  if (install) {
-    uint64_t t = patch_branch_target(addr, data, len);
+  if (p->install) {
+    uint64_t t = patch_branch_target(p->addr, p->data, p->len);
     if (t == 0 || !tramp_usable(t, 1)) {
       return -ESTALE;
     }
   }
-  int r = stw_patch(addr, data, len, lo, hi, expect);
-  if (r) {
+  return 0;
+}
+
+struct patch_set {
+  struct patch_one *p;
+  uint32_t n;
+};
+
+_Static_assert(DYNPOC_MAX_SITES * sizeof(struct dynpoc_patch_rec) <=
+                   DYNPOC_CMD_DATA,
+               "a patch set of every site fits in a command");
+
+// Accepts a stopped thread that may resume in none of the set's regions.
+static int patch_set_check(const struct stw_slot *s, void *arg) {
+  const struct patch_set *ps = arg;
+  if (s->nested) {
+    __atomic_fetch_add(&shm->stat_retry_nested, 1, __ATOMIC_RELAXED);
+    return 0;
+  }
+  for (uint32_t i = 0; i < ps->n; i++) {
+    const struct patch_one *p = &ps->p[i];
+    if (p->skip) {
+      continue;
+    }
+    if (s->pc > p->lo && s->pc < p->hi) {
+      __atomic_fetch_add(&shm->stat_retry_pc_inside, 1, __ATOMIC_RELAXED);
+      return 0;
+    }
+    if (p->hi - p->lo > 1 && !in_runtime_code(s->pc) &&
+        stw_saved_pc_inside(s, p->lo, p->hi)) {
+      __atomic_fetch_add(&shm->stat_retry_stack, 1, __ATOMIC_RELAXED);
+      return 0;
+    }
+  }
+  return 1;
+}
+
+// Writes every site of the set, or none: it checks every expected bytes
+// first, and puts back the sites it wrote if a write fails. It returns
+// -ENOTRECOVERABLE if putting one back failed too, with written set on the
+// sites that keep the new bytes.
+static int patch_set_act(void *arg) {
+  struct patch_set *ps = arg;
+  for (uint32_t i = 0; i < ps->n; i++) {
+    const struct patch_one *p = &ps->p[i];
+    if (!p->skip && p->expect && !text_equals(p->addr, p->expect, p->len)) {
+      __atomic_fetch_add(&shm->stat_text_stale, 1, __ATOMIC_RELAXED);
+      return -ESTALE;
+    }
+  }
+  for (uint32_t i = 0; i < ps->n; i++) {
+    struct patch_one *p = &ps->p[i];
+    if (p->skip) {
+      continue;
+    }
+    int r = write_text(p->addr, p->data, p->len);
+    if (r == 0) {
+      p->written = 1;
+      continue;
+    }
+    for (uint32_t j = 0; j < i; j++) {
+      struct patch_one *q = &ps->p[j];
+      if (!q->written) {
+        continue;
+      }
+      if (write_text(q->addr, q->before, q->len) == 0) {
+        q->written = 0;
+      } else {
+        r = -ENOTRECOVERABLE;
+      }
+    }
     return r;
   }
-  s->active = install;
-  publish_site((uint32_t)(s - sites));
-  if (install) {
+  return 0;
+}
+
+// Patches every site of p[0:n] in one stop of the world, or none: a failed
+// set leaves the text and the published sites as they were (see
+// patch_set_act for the exception). For each site, the live bytes must
+// equal expect if it is not null.
+static int patch_sites(struct patch_one *p, uint32_t n) {
+  uint8_t taken[DYNPOC_MAX_SITES] = {0};
+  int writes = 0;
+  for (uint32_t i = 0; i < n; i++) {
+    int r = patch_prepare(&p[i], taken);
+    if (r) {
+      return r;
+    }
+    for (uint32_t j = 0; j < i; j++) {
+      if (p[i].addr < p[j].addr + p[j].len && p[j].addr < p[i].addr + p[i].len) {
+        return -EINVAL; // Two sites of the set overlap.
+      }
+    }
+    writes += !p[i].skip;
+  }
+  if (writes > 0) {
+    int r = fault_chains_installed();
+    if (r) {
+      return r;
+    }
+    struct patch_set ps = {p, n};
+    r = stw_disabled ? patch_set_act(&ps)
+                     : stw_retry(patch_set_check, patch_set_act, &ps,
+                                 STW_PATCH_DEADLINE_NS);
+    if (r == -ENOTRECOVERABLE) {
+      // The sites that keep the new bytes are published as such, so that
+      // the reset the agent then sends restores them.
+      for (uint32_t i = 0; i < n; i++) {
+        if (p[i].written) {
+          p[i].s->active = p[i].install;
+          publish_site((uint32_t)(p[i].s - sites));
+        }
+      }
+    }
+    if (r) {
+      return r;
+    }
+  }
+  int installed = 0;
+  for (uint32_t i = 0; i < n; i++) {
+    struct dynpoc_site *s = p[i].s;
+    if (p[i].skip) {
+      // A restore that is already done.
+      if (s && p[i].len == s->len && memcmp(p[i].data, s->orig, s->len) == 0) {
+        s->active = 0;
+        publish_site((uint32_t)(s - sites));
+      }
+      continue;
+    }
+    s->active = p[i].install;
+    publish_site((uint32_t)(s - sites));
+    installed |= p[i].install;
+  }
+  if (installed) {
     // An agent that installs probes took over: the sites a reset failed to
     // restore are its to restore.
     reset_pending = 0;
@@ -2500,16 +2646,23 @@ static int64_t do_cmd(struct dynpoc_cmd *c, uint64_t *result_addr) {
       return -EINVAL;
     }
     return write_tramp(c->addr, c->data, c->len);
-  case DYNPOC_OP_PATCH: {
-    // With DYNPOC_PATCH_EXPECT in arg, data holds the new bytes followed by
-    // as many bytes that must be live.
-    int expect = (c->arg & DYNPOC_PATCH_EXPECT) != 0;
-    uint32_t len = expect ? c->len / 2 : c->len;
-    if ((expect && c->len % 2 != 0) || len > DYNPOC_SITE_MAX_LEN) {
+  case DYNPOC_OP_PATCH_SET: {
+    uint32_t n = (uint32_t)c->arg;
+    if (n == 0 || n > DYNPOC_MAX_SITES ||
+        c->len != n * sizeof(struct dynpoc_patch_rec)) {
       return -EINVAL;
     }
-    return patch_site(c->addr, c->data, len, c->lo, c->hi,
-                      expect ? c->data + len : NULL);
+    // Only the control thread runs commands.
+    static struct patch_one p[DYNPOC_MAX_SITES];
+    for (uint32_t i = 0; i < n; i++) {
+      const struct dynpoc_patch_rec *rec =
+          (const struct dynpoc_patch_rec *)c->data + i;
+      p[i] = (struct patch_one){
+          .addr = rec->addr, .lo = rec->lo, .hi = rec->hi, .len = rec->len,
+          .data = rec->data,
+          .expect = rec->flags & DYNPOC_PATCH_EXPECT ? rec->expect : NULL};
+    }
+    return patch_sites(p, n);
   }
   case DYNPOC_OP_DN_VAR:
     c->data[DYNPOC_DN_NAME_MAX - 1] = 0;

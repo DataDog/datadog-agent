@@ -62,8 +62,9 @@ every thread running:
 - On arm64, rewriting an instruction another thread may be executing is
   allowed only between a few instruction kinds, which is another reason for
   the stop.
-- Removing a probe must not strand calls in progress: return sites are
-  patched before entry sites and restored after them.
+- The sites of one Live Debugger probe (its entry, returns and lines)
+  change together, in one stop of the world: a call must not see its entry
+  patched without its returns.
 - Probes must go away when the Agent dies (the lease), and a fault in a
   probe must not kill the program, since the probes are not code the
   program shipped with.
@@ -128,8 +129,10 @@ runtime should become a plugin of `libdd_go_hook` or stay separate is open.
    memfd). The agent generates the per-probe stub for that address and sends
    `WRITE`, which goes through the writable alias. It also fills in the
    probe's argument description (registers, kinds) in shared memory.
-3. **Patch.** The agent sends `PATCH` with the new bytes and the region
-   bounds. The runtime's control thread stops every other thread:
+3. **Patch.** The agent sends `PATCH_SET` with the new bytes and the
+   region bounds of every site of one Live Debugger probe. The runtime
+   changes them all in one stop of the world, or none of them. Its control
+   thread stops every other thread:
    - It reads `/proc/self/task` with `getdents64` into a static buffer. No
      malloc is allowed while threads are stopped.
    - It sends each thread `SIGURG` with `tgkill`, and repeats both steps
@@ -201,8 +204,9 @@ runtime should become a plugin of `libdd_go_hook` or stay separate is open.
      the SP lies on the thread's alternate signal stack, which means the signal
      interrupted another signal handler (Go's). It then acknowledges and sleeps
      on a futex.
-   - If any thread's PC is strictly inside the region, or any thread is in
-     such a nested handler, the control thread releases everyone and retries.
+   - If any thread's PC is strictly inside one of the regions, or any
+     thread is in such a nested handler, the control thread releases
+     everyone and retries.
      A nested handler's own saved context may point inside the region.
      So may a signal frame above the stopped thread's SP (a handler that runs
      on the thread's stack, or on an alternate stack that `SS_AUTODISARM`
@@ -228,9 +232,20 @@ runtime should become a plugin of `libdd_go_hook` or stay separate is open.
      refuse forced writes (`proc_mem.force_override=never`) the runtime does
      not start: `mprotect` of text, the alternative, is refused on the same
      hardened hosts (`MemoryDenyWriteExecute`, SELinux `execmod`).
+   - Before it writes anything, it checks that each site still holds the
+     bytes the agent expects (`ESTALE` otherwise). If a write fails, it
+     puts back the sites it already wrote, so a failed `PATCH_SET` changed
+     nothing, and the agent's view of the patches stays right. Only when
+     putting one back fails too does the command fail with
+     `ENOTRECOVERABLE`; the agent then abandons the session, whose reset
+     restores every site.
    - Finally it releases the threads. Each runs `cpuid` (x86) or `isb`
      (arm64) before going back to the program.
-4. **Remove.** Removal is the same `PATCH` with the original bytes.
+4. **Remove.** Removal is the same `PATCH_SET` with the original bytes.
+   A toggle or a probe update changes one Live Debugger probe at a time,
+   each in its own stop of the world; the probes it did not get to when
+   one fails stay as they were. A site that several probes share (twins,
+   see below) stays patched while one of them is on.
 
 ### Go's stop of the world (the default; `DYNPOC_GOSTW=0` turns it off)
 
@@ -962,9 +977,9 @@ code cannot use floating point, which the dyninst program does not need
   never. Turning probes off works the other way round: the site's patch
   comes out first, then its probes are disabled together. Disabling each
   probe as its turn came left the later twins running alone while the
-  driver unpatched the sites in between, about 10 ms per toggle with one
-  stop of the world per site; the chaos test caught primaries with no run
-  and twins with hundreds, with no chaos on.
+  driver unpatched the sites in between, about 10 ms per toggle; the chaos
+  test caught primaries with no run and twins with hundreds, with no chaos
+  on.
 - **A slot's run count survives its reuse.** Preparing a slot for a new
   probe clears every field but `inflight`: a thread that entered the
   earlier probe's stub can still be between its increment and decrement of
@@ -1525,10 +1540,14 @@ injection points at the start of each epilogue, and the runtime patches
 them like lines (on amd64 the epilogue `ADDQ $n, SP; POPQ BP; RET` gives
 the jmp region room; otherwise the site takes an int3).
 
-- **Order.** Return sites are patched before entry sites and restored after
-  them. A call whose entry fired before its return was patched would hold
-  one of its goroutine's 8 in-progress call slots for good; enough of those
-  make dyninst stop pairing later calls on that goroutine.
+- **Together.** A probe's entry and return sites go in, and come out, in
+  one stop of the world. A call whose entry fired before its return was
+  patched would hold one of its goroutine's 8 in-progress call slots;
+  enough of those make dyninst stop pairing later calls on that goroutine.
+  A call in progress when its probe comes out does hold its slot, until
+  the next call of the probe at the same stack depth takes it over
+  (dyninst reuses such a slot, as with eBPF, where detaching strands calls
+  in progress too).
 - **Panics.** dyninst's `runtime.recovery` probe is on, so that a call
   unwound by a recovered panic is reported as such rather than holding its
   slot. Its event is at the function's first instruction, which is patched
@@ -1649,7 +1668,7 @@ times per lease period (`-lease`, 2s by default) and sets the period
 there. The runtime's housekeeping measures the time since the counter
 last moved, with its own clock. When the period passes, it disables
 every probe and restores every patched site from the original bytes it
-recorded when it patched it (`OP_PATCH` keeps a site table in the shared
+recorded when it patched it (`OP_PATCH_SET` keeps a site table in the shared
 memory), with the same stop-the-world as any patch.
 
 A new agent sends `OP_RESET` when it attaches, which does the same, so

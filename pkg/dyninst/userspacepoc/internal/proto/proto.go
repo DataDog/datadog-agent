@@ -3,6 +3,7 @@
 package proto
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"runtime"
@@ -41,14 +42,48 @@ const (
 	OpConfig    = 1
 	OpAllocNear = 2
 	OpWrite     = 3
-	OpPatch     = 4
 	OpReset     = 8
 	OpFree      = 9
+	OpPatchSet  = 10
 
-	// PatchExpect is the OpPatch arg flag: data holds the expected live
-	// bytes after the new ones.
+	// PatchExpect is the PatchRec flag: Expect holds the expected live
+	// bytes.
 	PatchExpect = 1
 )
+
+// PatchRec is one site of OpPatchSet (struct dynpoc_patch_rec).
+type PatchRec struct {
+	Addr, Lo, Hi uint64
+	Len, Flags   uint32
+	Data, Expect [SiteMaxLen]byte
+}
+
+// patchRecSize is the size of struct dynpoc_patch_rec.
+const patchRecSize = 3*8 + 2*4 + 2*SiteMaxLen
+
+// PatchSet patches every site of recs in one stop of the world, or none
+// (OpPatchSet).
+func (c *Client) PatchSet(recs []PatchRec) error {
+	if len(recs) == 0 {
+		return nil
+	}
+	if len(recs) > MaxSites {
+		return fmt.Errorf("a patch set of %d sites; the runtime takes %d",
+			len(recs), MaxSites)
+	}
+	buf := make([]byte, 0, len(recs)*patchRecSize)
+	for _, r := range recs {
+		buf = binary.LittleEndian.AppendUint64(buf, r.Addr)
+		buf = binary.LittleEndian.AppendUint64(buf, r.Lo)
+		buf = binary.LittleEndian.AppendUint64(buf, r.Hi)
+		buf = binary.LittleEndian.AppendUint32(buf, r.Len)
+		buf = binary.LittleEndian.AppendUint32(buf, r.Flags)
+		buf = append(buf, r.Data[:]...)
+		buf = append(buf, r.Expect[:]...)
+	}
+	_, err := c.Do(OpPatchSet, 0, uint64(len(recs)), 0, 0, buf)
+	return err
+}
 
 // Test injections (enum dynpoc_test_inject).
 const (
