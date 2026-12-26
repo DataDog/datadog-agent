@@ -601,7 +601,12 @@ target's environment keeps the signal stop:
   schedule the goroutine for 2s is one more stop requests would only slow
   down: under `CONTEND`, with the target at about 5% of a CPU, a few
   thousand stops leave a few untaken, and the slowest one that was taken
-  took 6s. The chaos test tolerates `ETIME` there only (`-allow-busy`): it
+  took 6s. The target's stop storm (`STW`) does it too, more rarely: it
+  resizes `GOMAXPROCS` every 100µs and keeps a collection running and
+  stops coming back to back, and the goroutine, woken from its futex, can
+  wait for a P for over 2s. That happened once in about 40,000 stops; the
+  slowest taken request in those runs took 0.4 to 0.7s. The chaos test
+  tolerates `ETIME` under `CONTEND` and `STW` only (`-allow-busy`): it
   ends the round and abandons the session. After a failed patch, a session
   no longer knows which of its sites are patched: `Poll`, `Toggle` and
   `Detach` refuse it, and the agent abandons it (`Session.Abandon`). The

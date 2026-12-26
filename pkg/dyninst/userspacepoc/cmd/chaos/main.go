@@ -89,9 +89,9 @@ func main() {
 		"harness stops the agent, see STALL in run-chaos.sh)")
 	allowBusy := flag.Bool("allow-busy", false, "tolerate a change of the "+
 		"patches that the runtime gave up because the target's goroutines, "+
-		"short of CPU, did not take its stop of the world (ETIME): the "+
-		"round ends and its session is abandoned (see CONTEND in "+
-		"run-chaos.sh)")
+		"short of CPU or of a P, did not take its stop of the world (ETIME): "+
+		"the round ends and its session is abandoned (see CONTEND and STW "+
+		"in run-chaos.sh)")
 	minFired := flag.Float64("min-fired", 0.25, "fail unless this fraction "+
 		"of the attached probes fired (a target starved of CPU runs little "+
 		"of its code)")
