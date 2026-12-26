@@ -59,6 +59,7 @@ dd_agent_go_test(
         "elf_test.go",
         "fuzz_test.go",
         "gomoduledata_test.go",
+        "malformed_test.go",
     ],
     embed = [":object"],
     gotags_sets = [["bpf"]],

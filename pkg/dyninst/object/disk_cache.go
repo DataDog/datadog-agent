@@ -331,7 +331,9 @@ func decompressToDisk(
 		return nil, err
 	}
 	defer md.Close()
-	n, err := io.Copy(f, zrd)
+	// Read at most one byte more than the header claims, so that data
+	// decompressing to more than that is detected without writing it all.
+	n, err := io.Copy(f, io.LimitReader(zrd, cr.uncompressedLength+1))
 	if err != nil {
 		_ = zrd.Close()
 		return nil, fmt.Errorf("failed to write decompressed data: %w", err)

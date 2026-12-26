@@ -21,6 +21,8 @@ import (
 type MMappingElfFile struct {
 	InMemoryElfFile
 	f *os.File
+	// size is the size of the file when it was opened.
+	size uint64
 }
 
 var _ File = (*MMappingElfFile)(nil)
@@ -65,7 +67,7 @@ func (m *MMappingElfFile) SectionDataRange(
 	if s.Flags&safeelf.SHF_COMPRESSED != 0 {
 		return nil, errors.New("mmapping compressed sections is not supported")
 	}
-	if offset+length > s.Size {
+	if offset > s.Size || length > s.Size-offset {
 		return nil, fmt.Errorf("out of section range: %d+%d > %d", offset, length, s.Size)
 	}
 	offset += s.Offset
@@ -102,20 +104,70 @@ func (m *mmappedData) Data() []byte {
 // Note that this passes ownership of the file to the returned MMappingElfFile:
 // calling Close on the MMappingElfFile will close the file.
 func makeMMappingElfFile(f *os.File) (MMappingElfFile, error) {
-	inMemory, err := makeInMemoryElfFile(f)
+	mef, err := makeMMappingElfFileImpl(f)
 	if err != nil {
 		if closeErr := f.Close(); closeErr != nil {
 			return MMappingElfFile{}, fmt.Errorf("%w: (failed to close file: %w)", err, closeErr)
 		}
 		return MMappingElfFile{}, err
 	}
+	return mef, nil
+}
+
+func makeMMappingElfFileImpl(f *os.File) (MMappingElfFile, error) {
+	fi, err := f.Stat()
+	if err != nil {
+		return MMappingElfFile{}, fmt.Errorf("failed to stat file: %w", err)
+	}
+	size := uint64(fi.Size())
+	inMemory, err := makeInMemoryElfFile(f)
+	if err != nil {
+		return MMappingElfFile{}, err
+	}
+	if err := checkSectionsWithinFile(inMemory.sectionHeaders, size); err != nil {
+		return MMappingElfFile{}, err
+	}
 	return MMappingElfFile{
 		InMemoryElfFile: inMemory,
 		f:               f,
+		size:            size,
 	}, nil
 }
 
+// checkSectionsWithinFile returns an error if the contents of any section
+// extend past the end of a file of the given size.
+//
+// Section data gets mmapped, and touching a mapped page that lies entirely
+// past the end of the file raises SIGBUS, which the Go runtime turns into a
+// fatal crash. The mmap path checks ranges too; rejecting such files when they
+// are opened makes a malformed binary fail early and in one place.
+func checkSectionsWithinFile(
+	sections []*safeelf.SectionHeader, fileSize uint64,
+) error {
+	for _, s := range sections {
+		if s.Type == elf_SHT_NOBITS {
+			continue
+		}
+		if s.Offset > fileSize || s.FileSize > fileSize-s.Offset {
+			return fmt.Errorf(
+				"section %s (offset %d, size %d) extends past the end of "+
+					"the file (size %d)",
+				s.Name, s.Offset, s.FileSize, fileSize,
+			)
+		}
+	}
+	return nil
+}
+
 func (m *MMappingElfFile) mmap(offset uint64, size uint64) (*mmappedData, error) {
+	// Mapping past the end of the file succeeds, but touching such pages
+	// raises SIGBUS.
+	if offset > m.size || size > m.size-offset {
+		return nil, fmt.Errorf(
+			"range %d+%d extends past the end of the file (size %d)",
+			offset, size, m.size,
+		)
+	}
 	// The offset must be page-aligned for mmap to work
 	pageSize := uint64(syscall.Getpagesize())
 	alignedOffset := (offset / pageSize) * pageSize
