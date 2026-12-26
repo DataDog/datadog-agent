@@ -1011,8 +1011,8 @@ code cannot use floating point, which the dyninst program does not need
 
 **Go runtime bugs the stress test hits**
 
-Both bugs below hang the target in a stop of the world that never ends
-(Go 1.27.5), and the agent then fails its next patch with `EBUSY`: a
+Both bugs below stall the target in a stop of the world (Go 1.27.5). The
+first never ends, and the agent then fails its next patch with `EBUSY`: a
 thread that blocks every signal never takes the stop request.
 
 - **A signal on a C thread in a cgo callback can deadlock Go.** Go's
@@ -1065,11 +1065,15 @@ thread that blocks every signal never takes the stop request.
     easier to hit.
 - **A stop of the world can miss a goroutine that enters a system call**
   ([golang/go#81759](https://github.com/golang/go/issues/81759), a Go 1.26
-  regression fixed for Go 1.28). Since Go 1.26 a P in a system call stays
-  `_Prunning`. The stop takes such Ps once, before it waits, and a
-  goroutine that checked for a pending stop just before entering its system
-  call is missed, while sysmon, which would take the P, sleeps through the
-  stop. The chaos test hit it with async preemption on and off, a P held
+  regression fixed for Go 1.28; the 1.26 and 1.27 backports are open).
+  Since Go 1.26 a P in a system call stays `_Prunning`. The stop takes
+  such Ps once, before it waits, and a goroutine that checked for a
+  pending stop just before entering its system call is missed. The P is
+  then taken only by sysmon, which during a stop sleeps until the next
+  timer, or for 60s, and takes the P on its second wake: with no timer
+  pending, the stop lasts up to two minutes, and a round's workload stops
+  with it. So the target keeps a timer pending (`keepTimerPending`). The
+  chaos test hit it with async preemption on and off, a P held
   by a goroutine in a system call or by an extra M back on the free list;
   the runtime's own stops kept working (5,009 rounds in one such run). The
   runtime's stops may make it more likely, by holding a thread between

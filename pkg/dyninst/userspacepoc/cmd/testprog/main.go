@@ -104,6 +104,19 @@ func inaccessibleRequest() *request {
 // stopTracer stops dd-trace-go, if the program started it.
 var stopTracer = func() {}
 
+// keepTimerPending keeps a timer pending, for each stop of the world to
+// see. Since Go 1.26 a stop of the world can miss a P whose goroutine
+// enters a system call (golang/go#81759, fixed for Go 1.28). The P is
+// then taken only by sysmon, which sleeps during a stop until the next
+// timer, or for 60s, and takes the P on its second wake. Without a timer
+// pending, the stop and every goroutine waiting for it stall for a minute
+// or two.
+func keepTimerPending() {
+	for {
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // dumpOnSignal writes the stacks of every goroutine to goroutinesFile on
 // each SIGPWR. The chaos agent asks for them when the workload of a round
 // stalls; no other part of the test sends that signal.
@@ -127,6 +140,7 @@ func goroutinesFile(pid int) string {
 
 func main() {
 	go dumpOnSignal()
+	go keepTimerPending()
 	workers := flag.Int("workers", 2*runtime.GOMAXPROCS(0), "worker goroutines")
 	duration := flag.Duration("duration", 20*time.Second, "run time")
 	until := flag.String("until", "", "stop once this file exists, or after "+
