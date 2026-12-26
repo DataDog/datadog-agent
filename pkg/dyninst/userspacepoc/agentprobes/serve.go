@@ -172,8 +172,12 @@ type session struct {
 	pid, uid int
 }
 
-// maxSessionsPerUID bounds the sessions of the processes of one user.
-const maxSessionsPerUID = 1024
+// maxSessionsPerUID bounds the sessions of the processes of one user, and
+// maxSessions those of all users.
+const (
+	maxSessionsPerUID = 1024
+	maxSessions       = 4096
+)
 
 // sessions returns the sessions that are starting, or connected and not
 // yet ended. s.mu is held.
@@ -191,14 +195,15 @@ func (s *server) sessions() []session {
 }
 
 // refusal says why the process of session c may not start it, given the
-// sessions live, or returns "". A process has one session at a time, and a
-// user at most maxSessionsPerUID: any local user can connect, with any
+// sessions live, or returns "". A process has one session at a time, a
+// user at most maxSessionsPerUID, and the agent at most maxSessions: any
+// local user can connect, with any
 // runtime ID, and each session costs the agent a connection, goroutines, a
 // Remote Config subscription and, once it has probes, a parse of the
 // process's executable. The session that c replaces (its runtime ID) does
 // not count.
 func refusal(live []session, c session) string {
-	n := 0
+	n, all := 0, 0
 	for _, l := range live {
 		if l.id == c.id {
 			continue
@@ -206,12 +211,16 @@ func refusal(live []session, c session) string {
 		if l.pid == c.pid {
 			return fmt.Sprintf("it has a session already, with runtime ID %s", l.id)
 		}
+		all++
 		if l.uid == c.uid {
 			n++
 		}
 	}
 	if n >= maxSessionsPerUID {
 		return fmt.Sprintf("its user (UID %d) has %d sessions already", c.uid, n)
+	}
+	if all >= maxSessions {
+		return fmt.Sprintf("the agent has %d sessions already", all)
 	}
 	return ""
 }

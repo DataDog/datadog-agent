@@ -33,4 +33,11 @@ func TestRefusal(t *testing.T) {
 	require.Empty(t, refusal(live, session{id: "x", pid: 1, uid: 1001}))
 	// Replacing one of the user's sessions adds none.
 	require.Empty(t, refusal(live, session{id: "0", pid: 100, uid: 1000}))
+
+	live = nil
+	for i := 0; i < maxSessions; i++ {
+		live = append(live, session{id: fmt.Sprint(i), pid: 100 + i, uid: i})
+	}
+	require.Contains(t, refusal(live, session{id: "x", pid: 1, uid: 1}),
+		"the agent has")
 }
