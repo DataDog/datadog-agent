@@ -193,6 +193,14 @@ type encodingContext struct {
 	redaction *redaction.Config
 }
 
+// maxEncodedBytes bounds the JSON a snapshot's captures encode to: past it,
+// referenced values are left out as pruned. The capture records each object
+// once, however many paths reach it, while the encoding writes an object out
+// for every path that reaches it, so a graph of objects that point at one
+// another can have too many paths to encode. The bound keeps the snapshot
+// well under the uploader's 1 MiB batches.
+const maxEncodedBytes = 512 << 10
+
 // forEachOfType invokes fn for each data item whose IR type ID matches
 // typeID, in arbitrary (map iteration) order. Used by filter-type
 // decoders to collect per-element data items.
@@ -253,6 +261,15 @@ func (e *encodingContext) recordPointer(addr uint64, typeID ir.TypeID) (release 
 		delete(e.currentlyEncoding, key)
 	}, true
 }
+
+// maxZeroSizedElements bounds the elements of a slice or an array of a
+// zero-sized type that a snapshot lists. Such elements have no data, so the
+// capture's limits, which bound the bytes of a collection it records, don't
+// bound their count. A slice's length is read from the target: a []struct{}
+// can be as long as any int at no cost, and a captured header that is not one
+// (a stale pointer reached it) holds any value. All the elements encode the
+// same, so the rest add nothing.
+const maxZeroSizedElements = 100
 
 // Type equivalent definitions
 type baseType ir.BaseType
@@ -1229,8 +1246,8 @@ func (s *goStringHeaderType) stringValue(c *encodingContext, data []byte) (strin
 	if !ok {
 		return "", false
 	}
-	if n := int(strLen); n < len(b) {
-		b = b[:n]
+	if strLen < uint64(len(b)) {
+		b = b[:strLen]
 	}
 	return string(b), true
 }
@@ -1249,11 +1266,24 @@ func (*goHMapBucketType) formatValueFields(
 }
 
 func (s *goSwissMapHeaderType) irType() ir.Type { return s.GoSwissMapHeaderType }
+
+// headerFieldsEnd returns the end offset of the header fields the decoder
+// reads. The capture can truncate a header that does not fit in its buffer.
+func (s *goSwissMapHeaderType) headerFieldsEnd() uint32 {
+	return max(
+		s.usedOffset+uint32(s.usedSize),
+		s.dirLenOffset+uint32(s.dirLenSize),
+		s.dirPtrOffset+uint32(s.dirPtrSize),
+	)
+}
 func (s *goSwissMapHeaderType) encodeValueFields(
 	c *encodingContext,
 	enc *jsontext.Encoder,
 	data []byte,
 ) error {
+	if s.headerFieldsEnd() > uint32(len(data)) {
+		return errors.New("data is too short to contain all fields")
+	}
 	used := binary.NativeEndian.Uint64(data[s.usedOffset : s.usedOffset+uint32(s.usedSize)])
 	dirLen := int64(binary.NativeEndian.Uint64(data[s.dirLenOffset : s.dirLenOffset+uint32(s.dirLenSize)]))
 	dirPtr := binary.NativeEndian.Uint64(data[s.dirPtrOffset : s.dirPtrOffset+uint32(s.dirPtrSize)])
@@ -1317,11 +1347,11 @@ func (s *goSwissMapHeaderType) formatValueFields(
 	data []byte,
 	limits *formatLimits,
 ) error {
-	maxOffset := max(
-		s.usedOffset+uint32(s.usedSize),
-		s.dirLenOffset+uint32(s.dirLenSize),
-		s.dirPtrOffset+uint32(s.dirPtrSize),
-	)
+	maxOffset := s.headerFieldsEnd()
+	if maxOffset > uint32(len(data)) {
+		writeBoundedError(buf, limits, "swiss map", "data too short")
+		return nil
+	}
 	used := binary.NativeEndian.Uint64(
 		data[s.usedOffset : s.usedOffset+uint32(s.usedSize)],
 	)
@@ -1542,6 +1572,12 @@ func encodePointer(
 		}
 	}
 
+	if enc.OutputOffset() > maxEncodedBytes {
+		return writeTokens(enc,
+			tokenNotCapturedReason,
+			tokenNotCapturedReasonPruned,
+		)
+	}
 	if release, ok := c.recordPointer(addr, pointee); ok {
 		defer release()
 		var pointedData []byte
@@ -1699,9 +1735,13 @@ func (a *arrayType) encodeValueFields(
 	}
 
 	var notCaptured = false
+	displayLen := numElements
+	if elementSize == 0 {
+		displayLen = min(numElements, maxZeroSizedElements)
+	}
 	elementID := a.Element.GetID()
 	elementName := a.Element.GetName()
-	for i := range numElements {
+	for i := range displayLen {
 		offset := i * elementSize
 		endIdx := offset + elementSize
 		if endIdx > len(data) {
@@ -1721,6 +1761,12 @@ func (a *arrayType) encodeValueFields(
 		return writeTokens(enc,
 			tokenNotCapturedReason,
 			tokenNotCapturedReasonPruned,
+		)
+	}
+	if displayLen < numElements {
+		return writeTokens(enc,
+			tokenNotCapturedReason,
+			tokenNotCapturedReasonCollectionSize,
 		)
 	}
 	return nil
@@ -1812,7 +1858,7 @@ func (s *goSliceHeaderType) encodeValueFields(
 	length := binary.NativeEndian.Uint64(data[8:16])
 	if err := writeTokens(enc,
 		jsontext.String("size"),
-		jsontext.String(strconv.FormatInt(int64(length), 10)),
+		jsontext.String(strconv.FormatUint(length, 10)),
 	); err != nil {
 		return err
 	}
@@ -1845,9 +1891,9 @@ func (s *goSliceHeaderType) encodeValueFields(
 		// We might have captured more data then the length, due to multiple variables
 		// aliasing the same underlying buffer (for now we capture as much data as the length
 		// of the first variable pointing to the buffer).
-		displayLen = min(int(len(sliceData))/elementSize, int(length))
+		displayLen = int(min(uint64(len(sliceData)/elementSize), length))
 	} else {
-		displayLen = int(length)
+		displayLen = int(min(length, maxZeroSizedElements))
 	}
 	if err := writeTokens(enc,
 		jsontext.String("elements"),
@@ -2045,7 +2091,7 @@ func (s *goStringHeaderType) encodeValueFields(
 	if !ok {
 		return writeTokens(enc,
 			jsontext.String("size"),
-			jsontext.String(strconv.FormatInt(int64(strLen), 10)),
+			jsontext.String(strconv.FormatUint(strLen, 10)),
 			tokenNotCapturedReason,
 			tokenNotCapturedReasonDepth,
 		)
@@ -2056,7 +2102,7 @@ func (s *goStringHeaderType) encodeValueFields(
 		// The string data was corrupted, report it as unavailable.
 		return writeTokens(enc,
 			jsontext.String("size"),
-			jsontext.String(strconv.FormatInt(int64(strLen), 10)),
+			jsontext.String(strconv.FormatUint(strLen, 10)),
 			tokenNotCapturedReason,
 			tokenNotCapturedReasonUnavailable,
 		)
@@ -2067,7 +2113,7 @@ func (s *goStringHeaderType) encodeValueFields(
 		// We captured partial data for the string, report truncation.
 		if err := writeTokens(enc,
 			jsontext.String("size"),
-			jsontext.String(strconv.FormatInt(int64(strLen), 10)),
+			jsontext.String(strconv.FormatUint(strLen, 10)),
 			tokenTruncated,
 			jsontext.Bool(true),
 		); err != nil {
@@ -2077,7 +2123,9 @@ func (s *goStringHeaderType) encodeValueFields(
 	if err := writeTokens(enc, jsontext.String("value")); err != nil {
 		return err
 	}
-	str := unsafe.String(unsafe.SliceData(stringData), min(int(length), int(strLen)))
+	// strLen comes from the program's memory and can be anything, so it is
+	// bounded by the captured length before it becomes an int.
+	str := unsafe.String(unsafe.SliceData(stringData), int(min(uint64(length), strLen)))
 	if truncated {
 		str = trimPartialRune(str)
 	}
@@ -2118,8 +2166,10 @@ func (s *goStringHeaderType) formatValueFields(
 	}
 
 	// We can only display as much data as was collected, and up to the limits.
-	displayLen := min(int(length), len(strData), limits.maxBytes)
-	if displayLen == int(length) {
+	// length comes from the program's memory and can be anything, so it is
+	// bounded by the captured length before it becomes an int.
+	displayLen := min(int(min(length, uint64(len(strData)))), limits.maxBytes)
+	if uint64(displayLen) == length {
 		// We can just display the whole string.
 		writeBoundedString(buf, limits, string(strData[:displayLen]))
 		return nil

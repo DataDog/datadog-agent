@@ -306,6 +306,140 @@ func augmentReturnLocationsFromABI(
 	return nil
 }
 
+// fixSpillSlotParamLocations replaces the DWARF locations of parameters that
+// the Go ABI passes in registers but that DWARF places in memory at the
+// function's entry. That never holds: the caller leaves a register-assigned
+// parameter's spill slot unwritten, and the callee spills to it, if at all,
+// only after its entry. The compiler emits such a location, the spill slot
+// for the whole function, for the receiver of the wrapper it generates for a
+// promoted method and for unnamed parameters, which those functions do not
+// spill. Reading the slot returns whatever the caller's frame last stored
+// there. At entry probes such a parameter is still in its registers, so it
+// gets the registers that the ABI assigns it; at the function's other PCs,
+// nothing says whether the slot holds the parameter, so the parameter has no
+// location there.
+//
+// See https://github.com/golang/go/blob/62deaf4f/src/cmd/compile/abi-internal.md#function-call-argument-and-result-passing
+func fixSpillSlotParamLocations(
+	arch object.Architecture,
+	subprogram *ir.Subprogram,
+	instances []*ir.ProbeInstance,
+) {
+	if len(subprogram.OutOfLinePCRanges) == 0 {
+		return
+	}
+	entryPC := subprogram.OutOfLinePCRanges[0][0]
+	for _, r := range subprogram.OutOfLinePCRanges[1:] {
+		entryPC = min(entryPC, r[0])
+	}
+	inOutOfLineRanges := func(pc uint64) bool {
+		return slices.ContainsFunc(subprogram.OutOfLinePCRanges, func(r ir.PCRange) bool {
+			return pc >= r[0] && pc < r[1]
+		})
+	}
+	var entryPCs []uint64
+	for _, inst := range instances {
+		for _, event := range inst.Events {
+			if event.Kind != ir.EventKindEntry {
+				continue
+			}
+			for _, ip := range event.InjectionPoints {
+				if inOutOfLineRanges(ip.PC) {
+					entryPCs = append(entryPCs, ip.PC)
+				}
+			}
+		}
+	}
+	slices.Sort(entryPCs)
+	entryPCs = slices.Compact(entryPCs)
+
+	abi := abiForArch(arch)
+	// A generic function's dictionary takes a register that the variables
+	// do not show (see findDictRegister), which shifts the registers of the
+	// parameters after it. Their registers are left unknown.
+	registersKnown := findDictRegister(subprogram, abi) == nil
+	regs := &registerState{}
+	for _, v := range subprogram.Variables {
+		if v.Role != ir.VariableRoleParameter {
+			continue
+		}
+		if v.Type == nil {
+			// The parameter's registers, and so those of the parameters
+			// after it, are unknown.
+			registersKnown = false
+			continue
+		}
+		pieces, ok, err := tryRegisterAssign(v.Type, regs, abi)
+		if err != nil {
+			registersKnown = false
+			continue
+		}
+		if !ok || !inMemoryAt(v.Locations, entryPC) {
+			continue
+		}
+		var locs []ir.Location
+		for _, loc := range v.Locations {
+			locs = append(locs, subtractRangesFromLocation(loc, subprogram.OutOfLinePCRanges)...)
+		}
+		allInt := !slices.ContainsFunc(pieces, func(p abiPiece) bool { return !p.isIntReg })
+		if registersKnown && allInt {
+			regPieces := make([]ir.Piece, len(pieces))
+			for i, p := range pieces {
+				regPieces[i] = ir.Piece{Size: p.size, Op: ir.Register{RegNo: abi.intRegs[p.regNo]}}
+			}
+			for _, pc := range entryPCs {
+				locs = append(locs, ir.Location{Range: ir.PCRange{pc, pc + 1}, Pieces: regPieces})
+			}
+		}
+		slices.SortFunc(locs, func(a, b ir.Location) int {
+			return cmp.Compare(a.Range[0], b.Range[0])
+		})
+		v.Locations = locs
+	}
+}
+
+// inMemoryAt reports whether locs place any part of a variable in memory at
+// pc.
+func inMemoryAt(locs []ir.Location, pc uint64) bool {
+	for _, loc := range locs {
+		if pc < loc.Range[0] || pc >= loc.Range[1] {
+			continue
+		}
+		return slices.ContainsFunc(loc.Pieces, func(p ir.Piece) bool {
+			_, ok := p.Op.(ir.Cfa)
+			return ok
+		})
+	}
+	return false
+}
+
+// subtractRangesFromLocation removes the PC ranges from a location's range,
+// potentially splitting it into multiple non-overlapping ranges.
+func subtractRangesFromLocation(loc ir.Location, ranges []ir.PCRange) []ir.Location {
+	parts := []ir.PCRange{loc.Range}
+	for _, r := range ranges {
+		var next []ir.PCRange
+		for _, part := range parts {
+			if r[1] <= part[0] || r[0] >= part[1] {
+				next = append(next, part)
+				continue
+			}
+			if part[0] < r[0] {
+				next = append(next, ir.PCRange{part[0], r[0]})
+			}
+			if r[1] < part[1] {
+				next = append(next, ir.PCRange{r[1], part[1]})
+			}
+		}
+		parts = next
+	}
+	result := make([]ir.Location, len(parts))
+	for i, part := range parts {
+		result[i] = ir.Location{Range: part, Pieces: loc.Pieces}
+	}
+	return result
+}
+
 // subtractPCsFromLocation removes PCs from a location's range, potentially
 // splitting it into multiple non-overlapping ranges.
 func subtractPCsFromLocation(

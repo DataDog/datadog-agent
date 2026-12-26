@@ -59,7 +59,10 @@ go_library(
 dd_agent_go_test(
     name = "irgen_test",
     srcs = [
+        "abi_test.go",
         "abstract_subprogram_test.go",
+        "arm64_return_test.go",
+        "chan_size_test.go",
         "contains_equivalence_test.go",
         "generic_closure_test.go",
         "go_context_test.go",
