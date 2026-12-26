@@ -378,7 +378,7 @@ sequenceDiagram
   CT->>SH: housekeeping watches the heartbeat
   Note over AG: the agent dies, or stalls for longer than the period
   CT->>CT: no heartbeat for a period
-  CT->>CT: disable every probe, restore every site in one stop
+  CT->>CT: disable every probe, then restore each site in its own stop
   CT->>CT: refuse new patches (ESTALE) until a new lease or a reset
   Note over AG: the next agent attaches
   AG->>CT: RESET disables, restores, and skips the old ring records
