@@ -64,10 +64,12 @@ struct dn_ctx {
   // Stack pointer dynpoc_guarded_abort resumes at; 0 outside a run.
   uint64_t recover_sp;
   // The lock the run holds or is acquiring, and the ring record it has
-  // reserved (header and data size).
+  // reserved and not committed: its header, data size, ring and position.
   int* lock;
   uint32_t* ring_hdr;
   uint32_t ring_size;
+  struct dynpoc_bring* ring;
+  uint64_t ring_pos;
   // run_seq counts runs; the watchdog sets abort_seq to the run it wants
   // stopped, so a late signal cannot stop the next run.
   uint64_t run_seq;
@@ -185,13 +187,16 @@ static void dn_test_fault(void);
 #endif
 
 // Locks hold the id of the context whose run holds them, so an aborted run
-// releases a lock only if it actually got it.
+// releases a lock only if it actually got it. An abort can land between any
+// two instructions of the run: the signal fences keep the compiler from
+// moving the context's record of the lock past the lock's own change.
 static void dn_lock(int* l) {
   struct dn_ctx* c = dn_cur();
   int id = c ? c->id : -1;
   if (c) {
     c->lock = l;
   }
+  __atomic_signal_fence(__ATOMIC_SEQ_CST);
   for (;;) {
     int free = 0;
     if (__atomic_compare_exchange_n(l, &free, id, 0, __ATOMIC_ACQUIRE,
@@ -222,6 +227,7 @@ static void dn_lock(int* l) {
 
 static void dn_unlock(int* l) {
   __atomic_store_n(l, 0, __ATOMIC_RELEASE);
+  __atomic_signal_fence(__ATOMIC_SEQ_CST);
   struct dn_ctx* c = dn_cur();
   if (c) {
     c->lock = NULL;
@@ -503,7 +509,10 @@ long dn_ringbuf_output(struct dn_map* m, const void* data, uint64_t size,
   struct dn_ctx* c = dn_cur();
   if (c) {
     c->ring_size = (uint32_t)size;
-    c->ring_hdr = hdr;
+    c->ring = r;
+    c->ring_pos = prod;
+    // Released after the fields an abort reads once it sees ring_hdr.
+    __atomic_store_n(&c->ring_hdr, hdr, __ATOMIC_RELEASE);
   }
   __atomic_store_n(hdr, (uint32_t)size | DYNPOC_BRING_BUSY, __ATOMIC_RELAXED);
   __atomic_store_n(&r->prod, prod + total, __ATOMIC_RELEASE);
@@ -515,8 +524,10 @@ long dn_ringbuf_output(struct dn_map* m, const void* data, uint64_t size,
 #endif
   dn_ring_copy(m->ring_data, cap, prod + 8, data, size);
   __atomic_store_n(hdr, (uint32_t)size, __ATOMIC_RELEASE);
+  // Released so that the compiler cannot move it above the commit: an
+  // abort in between would leave the header busy for good.
   if (c) {
-    c->ring_hdr = NULL;
+    __atomic_store_n(&c->ring_hdr, NULL, __ATOMIC_RELEASE);
   }
   return 0;
 }
@@ -625,11 +636,22 @@ int dn_guarded(uint32_t tid, uint32_t inject, void (*fn)(void*), void* arg,
                                     &c->recover_sp);
   __atomic_store_n(&c->recover_sp, 0, __ATOMIC_RELEASE);
   if (aborted) {
-    // The ring record first: while the run holds the ring's lock, no one
-    // can reserve the space whose header it marks.
-    if (c->ring_hdr) {
-      __atomic_store_n(c->ring_hdr, c->ring_size | DYNPOC_BRING_DISCARD,
-                       __ATOMIC_RELEASE);
+    // The ring record first, while the run may still hold the ring's lock.
+    // Until the record is committed, its header stays busy, which keeps the
+    // reader, and so every other producer, out of its space: only the
+    // abort changes it. An abort that lands after the commit, before
+    // ring_hdr is cleared, finds the header committed and leaves it. The
+    // header could only be busy again, with the same size, if the reader
+    // had consumed the record and another producer reserved the same
+    // space; the check of cons keeps that to the window between the load
+    // and the exchange, in which the ring would have to wrap around.
+    uint32_t* hdr = __atomic_load_n(&c->ring_hdr, __ATOMIC_ACQUIRE);
+    if (hdr && __atomic_load_n(&c->ring->cons, __ATOMIC_ACQUIRE) <=
+                   c->ring_pos) {
+      uint32_t busy = c->ring_size | DYNPOC_BRING_BUSY;
+      __atomic_compare_exchange_n(hdr, &busy,
+                                  c->ring_size | DYNPOC_BRING_DISCARD, 0,
+                                  __ATOMIC_RELEASE, __ATOMIC_RELAXED);
     }
     if (c->lock) {
       int id = c->id;
