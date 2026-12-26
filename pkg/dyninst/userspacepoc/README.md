@@ -930,7 +930,10 @@ What makes sure the chaos is about probes that run:
   100µs (`DYNPOC_INJECT_SPIN`), so that signals and stops land in the middle
   of runs.
 - The runtime counts the stop signals that interrupted its code or a stub
-  (`stat_sig_in_probe`); with `STORM=1`, a run fails if there were none.
+  (`stat_sig_in_probe`); with `STORM=1`, a run fails if there were none,
+  except under `CONTEND` with Go's stop and async preemption off. There
+  the only SIGURGs are the storm's, sent by a goroutine of a target at
+  about 5% of a CPU, and two of the first two such soak runs saw none.
 - The target's `hot` case runs small functions (`main.hot*`) in which every
   line runs on every call: nested calls, a loop, floating point, strings, a
   panic recovered on three calls in four, and many arguments. `-pkgs main.hot

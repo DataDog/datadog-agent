@@ -122,8 +122,17 @@ stall=()
 want=()
 [ "${LIB:-}" = libdynpoc-test.so ] && [[ "${CHAOS_FLAGS:-}" == *main.hot* ]] &&
   want=(-want-gc-runs)
+# Under STORM, a SIGURG that lands in a probe run or a stub must come: the
+# runtime's signal stop sends them, as do Go's preemption and the storm. With
+# Go's stop, async preemption off and CONTEND, only the storm's are left,
+# sent by a goroutine of the target that gets as little CPU as the rest of
+# it, and a run can see none.
+if [ "${STORM:-0}" = 1 ] && ! { [ "${CONTEND:-0}" = 1 ] &&
+  [ "${DYNPOC_GOSTW:-}" != 0 ] && [[ "${GODEBUG:-}" == *asyncpreemptoff=1* ]]; }; then
+  want+=(-want-sig-in-probe)
+fi
 "${pin[@]}" ./bin/chaos -listen "$sock" -duration ${asecs}s \
-  $([ "${STORM:-0}" = 1 ] && echo -want-sig-in-probe) "${stall[@]}" "${want[@]}" \
+  "${stall[@]}" "${want[@]}" \
   ${CHAOS_FLAGS:-} >"$alog" 2>&1 &
 apid=$!
 # The agent's output, as it comes; this tail exits once the agent has and
