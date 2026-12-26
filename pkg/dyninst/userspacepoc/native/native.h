@@ -94,6 +94,9 @@ int dn_watchdog(uint64_t now_ns, uint64_t budget_ns, int sig);
 struct dynpoc_shm;
 void dn_init(struct dynpoc_shm* shm, int pid);
 int dn_set_var(const char* name, uint64_t value);
+// Writes len bytes at addr, read-only memory included, without changing its
+// protection (runtime.c).
+int dynpoc_write_ro(void* addr, const void* data, uint32_t len);
 int dn_map_create(const char* name, uint32_t value_size, uint32_t max_entries);
 int dn_map_write(const char* name, uint64_t off, const void* data, uint32_t len);
 

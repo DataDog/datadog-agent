@@ -1537,7 +1537,8 @@ kernel and libbpf headers it includes:
   `bpf_ktime_get_ns` is `CLOCK_MONOTONIC` (the same clock), and
   `bpf_get_attach_cookie` returns the cookie of the probe being run.
 - **Load-time constants** (`volatile const`) are in read-only data; the
-  runtime writes them with `mprotect`, restoring the page's protection.
+  runtime writes them through `/proc/self/mem`, as it writes text, so their
+  page, which may hold code too, never becomes writable.
 
 `loader.SerializeNative` produces what `loader.Load` puts into the kernel:
 the constants and the array-map contents, from the same serialization.

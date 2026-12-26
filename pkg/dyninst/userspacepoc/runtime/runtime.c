@@ -1688,6 +1688,13 @@ static int write_text_once(uint64_t addr, const uint8_t *data, uint32_t len) {
   return 0;
 }
 
+int dynpoc_write_ro(void *addr, const void *data, uint32_t len) {
+  if (proc_mem_fd < 0) {
+    return -EBADF;
+  }
+  return write_text_once((uint64_t)addr, data, len);
+}
+
 // Writes program text, with every other thread stopped. It returns 0 if the
 // live text is data, and otherwise a negative errno with the original bytes
 // back in place: a write that failed part way never leaves a torn

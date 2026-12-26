@@ -915,56 +915,23 @@ void dn_init(struct dynpoc_shm* shm, int pid) {
   shm->drop_ring.data_offset = offsetof(struct dynpoc_shm, drop_ring_data);
 }
 
-// Returns the protection of the mapping containing addr, from
-// /proc/self/maps.
-static int dn_page_prot(uintptr_t addr) {
-  static struct dp_maps maps;
-  long r = dp_maps_open(&maps);
-  if (r < 0) {
-    return (int)r;
-  }
-  int prot = -ENOENT;
-  uint64_t lo, hi;
-  int p;
-  while (dp_maps_next(&maps, &lo, &hi, &p)) {
-    if (addr >= lo && addr < hi) {
-      prot = p;
-      break;
-    }
-  }
-  dp_maps_close(&maps);
-  return prot;
-}
-
 int dn_set_var(const char* name, uint64_t value) {
   for (const struct dn_var_desc* d = dn_var_descs; d->name; d++) {
     if (strcmp(d->name, name) != 0) {
       continue;
     }
     // The constants are `volatile const`, so they live in read-only data,
-    // possibly on a page shared with code: restore the page's protection
-    // exactly.
-    long ps = dp_page_size;
-    uintptr_t page = (uintptr_t)d->addr & ~(uintptr_t)(ps - 1);
-    if (((uintptr_t)d->addr + d->size - 1) / ps != page / ps) {
+    // possibly on a page shared with code: they are written the way text
+    // is, without making the page writable.
+    if (d->size != 4 && d->size != 8) {
       return -EINVAL;
     }
-    int prot = dn_page_prot(page);
-    if (prot < 0) {
-      return prot;
-    }
-    long r = dp_mprotect((void*)page, ps, prot | PROT_READ | PROT_WRITE);
+    uint32_t v32 = (uint32_t)value;
+    int r = dynpoc_write_ro(d->addr, d->size == 4 ? (const void*)&v32
+                                                  : (const void*)&value,
+                            d->size);
     if (r) {
-      return (int)r;
-    }
-    if (d->size == 4) {
-      *(volatile uint32_t*)d->addr = (uint32_t)value;
-    } else {
-      *(volatile uint64_t*)d->addr = value;
-    }
-    r = dp_mprotect((void*)page, ps, prot);
-    if (r) {
-      return (int)r;
+      return r;
     }
     dn_reset_caches();
     return 0;
