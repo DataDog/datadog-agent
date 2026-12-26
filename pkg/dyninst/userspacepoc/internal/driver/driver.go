@@ -634,10 +634,14 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (retSes *Session, retEr
 		if err == nil && len(stub) > stubSpace {
 			err = fmt.Errorf("stub of %d bytes", len(stub))
 		}
-		if err != nil {
-			return nil, err
+		if err == nil {
+			_, err = c.Do(proto.OpWrite, tramp, 0, 0, 0, stub)
 		}
-		if _, err := c.Do(proto.OpWrite, tramp, 0, 0, 0, stub); err != nil {
+		if err != nil {
+			// No patch branches to the stub yet: nothing can be in it.
+			if _, ferr := c.Do(proto.OpFree, tramp, 0, 0, 0, nil); ferr != nil {
+				log.Printf("freeing the stub at %#x: %v", tramp, ferr)
+			}
 			return nil, err
 		}
 		if !opts.NoFaultRemap {
