@@ -2206,10 +2206,23 @@ static uint64_t patch_branch_target(uint64_t addr, const uint8_t *data,
     return addr + 5 + (uint64_t)(int64_t)rel;
   }
   if (len == 1 && data[0] == 0xcc) {
-    for (int i = 0; i < DYNPOC_MAX_PROBES; i++) {
-      struct dynpoc_probe *p = &shm->probes[i];
-      if (__atomic_load_n(&p->trap_pc, __ATOMIC_ACQUIRE) == addr) {
-        return p->trap_stub;
+    // The entry the fault handler would use, a probe's or, for a site whose
+    // probe slot was reused since, a retired one.
+    for (int i = 0; i < DYNPOC_MAX_PROBES + DYNPOC_MAX_RETIRED; i++) {
+      uint64_t *tp, *sp;
+      if (i < DYNPOC_MAX_PROBES) {
+        tp = &shm->probes[i].trap_pc;
+        sp = &shm->probes[i].trap_stub;
+      } else {
+        tp = &shm->retired[i - DYNPOC_MAX_PROBES].trap_pc;
+        sp = &shm->retired[i - DYNPOC_MAX_PROBES].trap_stub;
+      }
+      if (__atomic_load_n(tp, __ATOMIC_ACQUIRE) != addr) {
+        continue;
+      }
+      uint64_t stub = __atomic_load_n(sp, __ATOMIC_ACQUIRE);
+      if (__atomic_load_n(tp, __ATOMIC_ACQUIRE) == addr) {
+        return stub;
       }
     }
     return 1; // No stub: not a trampoline address.
