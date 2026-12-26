@@ -89,6 +89,9 @@ func main() {
 	wantLeaseLost := flag.Bool("want-lease-lost", false, "fail unless the "+
 		"runtime removed a session's probes after a missed lease (the "+
 		"harness stops the agent, see STALL in run-chaos.sh)")
+	starved := flag.Bool("starved", false, "the target may be starved of "+
+		"CPU (CONTEND in run-chaos.sh): a run in which no probe on the "+
+		"target's own code ran is reported instead of failing")
 	minFired := flag.Float64("min-fired", 0.25, "fail unless this fraction "+
 		"of the attached probes fired (a target starved of CPU runs little "+
 		"of its code)")
@@ -258,8 +261,13 @@ func main() {
 		largestOf string
 		// hits adds up each round's probe hits: a slot's count restarts
 		// when a later round attaches a probe to it.
-		hits   uint64
-		probes map[string]int
+		hits uint64
+		// userHits leaves out runtime.recovery, which irgen probes in every
+		// program with a function probe: it runs on each recovered panic,
+		// and makes an event only when the unwound frames hold an open
+		// call.
+		userHits uint64
+		probes   map[string]int
 	}
 	st.probes = map[string]int{}
 	// failHook, once set, prints the runtime's state for a failure.
@@ -647,10 +655,13 @@ func main() {
 				fail("%v", err)
 			}
 		}
-		_, siteHits := ses.SiteHits()
+		pcs, siteHits := ses.SiteHits()
 		var roundHits uint64
-		for _, h := range siteHits {
+		for i, h := range siteHits {
 			roundHits += h
+			if funcs.name(pcs[i]) != "runtime.recovery" {
+				st.userHits += h
+			}
 		}
 		st.hits += roundHits
 		log.Printf("round %d: %v, lease lost %v, %d probes, %d sites, "+
@@ -748,8 +759,17 @@ func main() {
 	if hotRunsAddr != 0 {
 		fmt.Printf("hot loops the target finished: %d\n", hotRuns())
 	}
-	if st.attached == 0 || st.events == 0 || st.hits == 0 {
-		fail("no round attached and produced events")
+	switch {
+	case st.attached == 0:
+		fail("no round attached")
+	case st.userHits > 0 && st.events == 0:
+		fail("probes on the target's code ran %d times and produced no "+
+			"events", st.userHits)
+	case st.userHits == 0 && !*starved:
+		fail("no probe on the target's code ran")
+	case st.userHits == 0:
+		fmt.Printf("no probe on the target's code ran (a starved target): " +
+			"events are not checked\n")
 	}
 	if sweeps.rounds > 0 {
 		sweeps.finish()

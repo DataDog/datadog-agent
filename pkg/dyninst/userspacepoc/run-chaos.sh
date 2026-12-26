@@ -59,10 +59,11 @@ if [ "${CONTEND:-0}" = 1 ]; then
   # The target gets little CPU: rounds wait longer for the hot probes, and
   # need not see every one of them fire. With about 5% of a CPU, a round
   # can end before the target has run some hot function at all, or before
-  # it has computed its reference results and started the workers; the
-  # run still checks the target's results, that it exits, and that a tenth
-  # of the probes fire.
-  CHAOS_FLAGS="-fire-wait 30s -min-fired 0.1 ${CHAOS_FLAGS:-} -want-all-fire=false"
+  # it has computed its reference results and started the workers, and a
+  # whole run can end with none of the probed code run (-starved). The run
+  # still checks the target's results, that it exits, that a tenth of the
+  # probes fire once the workers run, and that probes that ran made events.
+  CHAOS_FLAGS="-fire-wait 30s -min-fired 0.1 -starved ${CHAOS_FLAGS:-} -want-all-fire=false"
   trap 'kill "${spinners[@]}" 2>/dev/null || true' EXIT
 fi
 out=$(mktemp)
