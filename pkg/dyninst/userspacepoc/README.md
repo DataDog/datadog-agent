@@ -924,7 +924,10 @@ What makes sure the chaos is about probes that run:
   its attached probes fired (a tenth with `CONTEND=1`, `-min-fired`), and
   prints how many did. The probes of a round that starts before the target
   starts its workers, while it computes its reference results one case at
-  a time, are not counted.
+  a time, are not counted, nor are those of a round that lost its lease.
+  With fewer than 10 probes counted, the fraction is not checked: under
+  `CONTEND` with agent stalls, a run once counted a single round of 50ms,
+  too short for its one probe's code to run at 5% of a CPU.
 - With `libdynpoc-test.so`, in 30% of the rounds (`-spin-frac`), one run
   in every 1 to 8 (picked per round) of each probe busy-waits for about
   100µs (`DYNPOC_INJECT_SPIN`), so that signals and stops land in the middle

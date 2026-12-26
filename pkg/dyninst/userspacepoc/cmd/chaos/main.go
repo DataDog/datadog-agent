@@ -752,6 +752,12 @@ func main() {
 		fmt.Printf("the target never started its workers (it was still " +
 			"computing its reference results): the fraction of probes " +
 			"that fired is not checked\n")
+	} else if hot.attached < minCounted {
+		// A starved target can end a run with a round or two that count,
+		// each too short for its code to come round: the fraction of a few
+		// probes says nothing.
+		fmt.Printf("only %d probes in rounds that count: the fraction of "+
+			"probes that fired is not checked\n", hot.attached)
 	} else if float64(hot.fired) < *minFired*float64(hot.attached) {
 		fail("only %d of %d attached probes fired", hot.fired, hot.attached)
 	}
@@ -854,6 +860,10 @@ func blame(err error, specs []string) string {
 	}
 	return ""
 }
+
+// minCounted is the fewest probes, in rounds that count, whose fraction
+// that fired (-min-fired) is checked.
+const minCounted = 10
 
 // hotSpecs tracks the probe specs that fired: rounds pick most of their
 // probes among them, so that the chaos is about code that runs.
