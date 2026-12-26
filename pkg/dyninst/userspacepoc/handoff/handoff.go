@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -115,7 +116,27 @@ func offerOnce(ctx context.Context, socket string, payload, rights []byte,
 // Listener accepts processes' runtimes.
 type Listener struct {
 	l *net.UnixListener
+	// conns delivers the connections whose hello was read.
+	conns chan *Conn
+	// closed is closed, and err set, when the accept loop ends.
+	closed chan struct{}
+	err    error
+
+	mu sync.Mutex
+	// reading counts the connections whose hello is being read, in all and
+	// by the peer's UID.
+	reading      int
+	readingByUID map[uint32]int
 }
+
+// Bounds on the connections whose hello is being read. A connection that
+// sends nothing holds its slot for helloTimeout; one beyond the bounds is
+// closed at once, and a tracer connects again a second later.
+const (
+	maxReadingPerUID = 8
+	maxReading       = 64
+	helloTimeout     = 5 * time.Second
+)
 
 // Listen listens at socket, replacing a stale socket file there. Any user
 // may connect, as to the trace agent's socket: the processes to probe run as
@@ -132,10 +153,14 @@ func Listen(socket string) (*Listener, error) {
 		_ = l.Close()
 		return nil, err
 	}
-	return &Listener{l: l}, nil
+	ln := &Listener{l: l, conns: make(chan *Conn), closed: make(chan struct{}),
+		readingByUID: map[uint32]int{}}
+	go ln.acceptLoop()
+	return ln, nil
 }
 
-// Close stops listening and removes the socket file.
+// Close stops listening and removes the socket file. The connections not yet
+// returned by Accept are closed.
 func (l *Listener) Close() error { return l.l.Close() }
 
 // Conn is a process that handed over its runtime.
@@ -166,25 +191,90 @@ func (c *Conn) Close() error {
 	return errors.Join(c.c.Close(), c.Shm.Close(), c.Exe.Close())
 }
 
-// Accept waits for a process and reads its hello. A process whose message is
-// malformed is dropped, and Accept waits for the next one.
+// Accept waits for a process whose hello was read. A process whose message
+// is malformed is dropped. After the listener fails or is closed, Accept
+// returns the error that ended it.
 func (l *Listener) Accept() (*Conn, error) {
-	for {
-		uc, err := l.l.AcceptUnix()
-		if err != nil {
-			return nil, err
-		}
-		c, err := readHello(uc)
-		if err != nil {
-			uc.Close()
-			continue
-		}
+	select {
+	case c := <-l.conns:
 		return c, nil
+	case <-l.closed:
+		return nil, l.err
 	}
 }
 
-func readHello(uc *net.UnixConn) (_ *Conn, retErr error) {
-	if err := uc.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+// acceptLoop accepts connections and reads each one's hello in its own
+// goroutine, so that a peer that sends nothing does not hold up the others.
+func (l *Listener) acceptLoop() {
+	for {
+		uc, err := l.l.AcceptUnix()
+		if err != nil {
+			l.err = err
+			close(l.closed)
+			return
+		}
+		cred, err := peerCred(uc)
+		if err != nil || !l.startReading(cred.Uid) {
+			uc.Close()
+			continue
+		}
+		go func() {
+			defer l.doneReading(cred.Uid)
+			c, err := readHello(uc, cred)
+			if err != nil {
+				uc.Close()
+				return
+			}
+			select {
+			case l.conns <- c:
+			case <-l.closed:
+				_ = c.Close()
+			}
+		}()
+	}
+}
+
+// startReading takes a slot to read a hello from a peer running as uid, or
+// returns false if there is none.
+func (l *Listener) startReading(uid uint32) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.reading >= maxReading || l.readingByUID[uid] >= maxReadingPerUID {
+		return false
+	}
+	l.reading++
+	l.readingByUID[uid]++
+	return true
+}
+
+func (l *Listener) doneReading(uid uint32) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.reading--
+	if l.readingByUID[uid]--; l.readingByUID[uid] == 0 {
+		delete(l.readingByUID, uid)
+	}
+}
+
+// peerCred returns the credentials of uc's peer, as of its connect.
+func peerCred(uc *net.UnixConn) (*syscall.Ucred, error) {
+	raw, err := uc.SyscallConn()
+	if err != nil {
+		return nil, err
+	}
+	var cred *syscall.Ucred
+	var credErr error
+	if err := raw.Control(func(fd uintptr) {
+		cred, credErr = syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET,
+			syscall.SO_PEERCRED)
+	}); err != nil {
+		return nil, err
+	}
+	return cred, credErr
+}
+
+func readHello(uc *net.UnixConn, cred *syscall.Ucred) (_ *Conn, retErr error) {
+	if err := uc.SetReadDeadline(time.Now().Add(helloTimeout)); err != nil {
 		return nil, err
 	}
 	buf := make([]byte, maxHello)
@@ -229,21 +319,6 @@ func readHello(uc *net.UnixConn) (_ *Conn, retErr error) {
 	if h.Version != Version {
 		return nil, fmt.Errorf("handoff version %d, agent %d", h.Version, Version)
 	}
-	raw, err := uc.SyscallConn()
-	if err != nil {
-		return nil, err
-	}
-	var cred *syscall.Ucred
-	var credErr error
-	if err := raw.Control(func(fd uintptr) {
-		cred, credErr = syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET,
-			syscall.SO_PEERCRED)
-	}); err != nil {
-		return nil, err
-	}
-	if credErr != nil {
-		return nil, credErr
-	}
 	if err := uc.SetReadDeadline(time.Time{}); err != nil {
 		return nil, err
 	}
@@ -252,15 +327,12 @@ func readHello(uc *net.UnixConn) (_ *Conn, retErr error) {
 		Shm: files[0], Exe: files[1], c: uc, done: make(chan struct{}),
 	}
 	go func() {
-		// The process sends nothing more: the read ends when it closes the
-		// connection (or when Close does).
+		// The process sends nothing more: the read returns when it closes
+		// the connection (or when Close does). A process that sends
+		// something anyway is treated as gone.
 		var b [1]byte
-		for {
-			if _, err := uc.Read(b[:]); err != nil {
-				close(c.done)
-				return
-			}
-		}
+		_, _ = uc.Read(b[:])
+		close(c.done)
 	}()
 	return c, nil
 }
