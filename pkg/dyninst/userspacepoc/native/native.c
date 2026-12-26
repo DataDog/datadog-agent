@@ -328,7 +328,10 @@ static struct dn_map* dn_map_new(const struct dn_map_desc* d, int type,
     }
     if (reuse && reuse->type == BPF_MAP_TYPE_ARRAY && reuse->data &&
         reuse->data_len >= len) {
-      memset(reuse->data, 0, reuse->data_len);
+      // Only [0, len) is read or written, and each reuse zeroes its own
+      // length: zeroing the whole buffer would make its unused tail
+      // resident.
+      memset(reuse->data, 0, len);
       m->data = reuse->data;
       m->data_len = reuse->data_len;
     } else {
