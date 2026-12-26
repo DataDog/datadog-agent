@@ -76,6 +76,9 @@ struct dp_maps {
   int fd;
   int len;
   int pos;
+  // skip is set while the rest of a line longer than buf is read and
+  // dropped: only its start, which holds the range and protections, counts.
+  int skip;
   char buf[4096];
 };
 DP_HIDDEN long dp_maps_open(struct dp_maps *m);

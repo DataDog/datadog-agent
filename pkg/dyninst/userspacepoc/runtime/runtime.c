@@ -723,11 +723,14 @@ struct chain {
   void *handler;
   int installed;
   // The previous handler. Handlers may be reading it while chain_install
-  // replaces it, so it is published as a pointer to one of two copies.
+  // replaces it, so it is published as a pointer to one of two copies, and
+  // handlers read it, and orig, with chain_snapshot: seq is odd while
+  // chain_install writes them.
   struct dp_sigaction buf[2];
   struct dp_sigaction *prev;
   // The handler ours replaced when first installed.
   struct dp_sigaction orig;
+  uint32_t seq;
   // Threads that are forwarding the signal right now, the frame address of
   // chain_forward when they started, and how many handlers the signal came
   // back to ours from (see chain_target).
@@ -764,11 +767,44 @@ static void chain_call(const struct dp_sigaction *p, int sig, siginfo_t *si,
 // ours. The Go runtime's handler is the one ours replaced on SIGURG, which Go
 // always handles; it never chains back to ours, since it forwards only to
 // the handler that was there before Go's. Returns NULL past the last.
-static const struct dp_sigaction *chain_target(struct chain *c,
-                                               const struct dp_sigaction *p,
+// Copies c's prev and orig, as chain_install last wrote them whole.
+static void chain_snapshot(struct chain *c, struct dp_sigaction *prev,
+                           struct dp_sigaction *orig) {
+  for (;;) {
+    uint32_t s = __atomic_load_n(&c->seq, __ATOMIC_ACQUIRE);
+    if (s & 1) {
+      // chain_install runs with every signal blocked, on another thread,
+      // so it finishes.
+      continue;
+    }
+    *prev = *__atomic_load_n(&c->prev, __ATOMIC_ACQUIRE);
+    *orig = c->orig;
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    if (__atomic_load_n(&c->seq, __ATOMIC_RELAXED) == s) {
+      return;
+    }
+  }
+}
+
+// A chain's handlers, as chain_snapshot copied them.
+struct chain_view {
+  struct dp_sigaction prev, orig, urg_orig;
+  int urg;
+};
+
+static void chain_view(struct chain *c, struct chain_view *v) {
+  chain_snapshot(c, &v->prev, &v->orig);
+  v->urg = __atomic_load_n(&urg_chain.installed, __ATOMIC_ACQUIRE);
+  if (v->urg) {
+    struct dp_sigaction unused;
+    chain_snapshot(&urg_chain, &unused, &v->urg_orig);
+  }
+}
+
+static const struct dp_sigaction *chain_target(const struct chain_view *v,
                                                uint32_t depth) {
-  const struct dp_sigaction *cands[3] = {
-      p, &c->orig, urg_chain.installed ? &urg_chain.orig : NULL};
+  const struct dp_sigaction *cands[3] = {&v->prev, &v->orig,
+                                         v->urg ? &v->urg_orig : NULL};
   uint32_t n = 0;
   for (int i = 0; i < 3; i++) {
     const struct dp_sigaction *h = cands[i];
@@ -823,7 +859,9 @@ static void chain_reclaim(struct chain *c) {
 // default action: SIGURG is ignored, a fault kills the process.
 static void chain_forward(struct chain *c, int sig, siginfo_t *si,
                           void *ucv) {
-  struct dp_sigaction *p = __atomic_load_n(&c->prev, __ATOMIC_ACQUIRE);
+  struct chain_view v;
+  chain_view(c, &v);
+  const struct dp_sigaction *p = &v.prev;
   if (!chain_has_prev_handler(p)) {
     return;
   }
@@ -838,7 +876,7 @@ static void chain_forward(struct chain *c, int sig, siginfo_t *si,
     // deeper on the same stack.
     if (chain_frame_on_stack(c->fwd_sp[i], sp)) {
       uint32_t depth = ++c->fwd_depth[i];
-      const struct dp_sigaction *t = chain_target(c, p, depth);
+      const struct dp_sigaction *t = chain_target(&v, depth);
       if (t) {
         chain_call(t, sig, si, ucv);
       } else if (sig != SIGURG) {
@@ -875,8 +913,8 @@ static void chain_forward(struct chain *c, int sig, siginfo_t *si,
     // Too many threads at once to tell a loop: go to the last handler,
     // which does not chain back.
     const struct dp_sigaction *t = NULL;
-    for (uint32_t d = 0; chain_target(c, p, d); d++) {
-      t = chain_target(c, p, d);
+    for (uint32_t d = 0; chain_target(&v, d); d++) {
+      t = chain_target(&v, d);
     }
     chain_call(t ? t : p, sig, si, ucv);
     return;
@@ -899,12 +937,28 @@ static int chain_install_locked(struct chain *c);
 // (signal.Reset, a C library) replaced it since, it chains to whatever is
 // there now.
 static int chain_install(struct chain *c) {
+  // A handler on this thread would wait for good on the odd seq (see
+  // chain_snapshot).
+  uint64_t all = ~0ull, old;
+  dp_syscall(SYS_rt_sigprocmask, SIG_SETMASK, &all, &old, 8);
   while (__atomic_exchange_n(&chain_lock, 1, __ATOMIC_ACQUIRE)) {
     dp_syscall(SYS_sched_yield, 0);
   }
   int r = chain_install_locked(c);
   __atomic_store_n(&chain_lock, 0, __ATOMIC_RELEASE);
+  dp_syscall(SYS_rt_sigprocmask, SIG_SETMASK, &old, NULL, 8);
   return r;
+}
+
+// Brackets chain_install's writes of prev, buf and orig (see
+// chain_snapshot).
+static void chain_write_begin(struct chain *c) {
+  __atomic_store_n(&c->seq, c->seq + 1, __ATOMIC_RELAXED);
+  __atomic_thread_fence(__ATOMIC_RELEASE);
+}
+
+static void chain_write_end(struct chain *c) {
+  __atomic_store_n(&c->seq, c->seq + 1, __ATOMIC_RELEASE);
 }
 
 static int chain_install_locked(struct chain *c) {
@@ -916,6 +970,7 @@ static int chain_install_locked(struct chain *c) {
   if ((cur.flags & SA_SIGINFO) && cur.handler == c->handler) {
     return 0;
   }
+  chain_write_begin(c);
   if (c->installed) {
     __atomic_fetch_add(&shm->stat_sig_reinstalls, 1, __ATOMIC_RELAXED);
     struct dp_sigaction *prev = __atomic_load_n(&c->prev, __ATOMIC_RELAXED);
@@ -926,6 +981,7 @@ static int chain_install_locked(struct chain *c) {
     c->orig = cur;
     __atomic_store_n(&c->prev, &c->orig, __ATOMIC_RELEASE);
   }
+  chain_write_end(c);
   struct dp_sigaction sa = {
       .handler = c->handler,
       .flags = SA_SIGINFO | SA_ONSTACK | SA_RESTART | SA_RESTORER,
@@ -941,13 +997,21 @@ static int chain_install_locked(struct chain *c) {
   if (old.handler != cur.handler || old.flags != cur.flags) {
     // Someone (a C library) installed a handler between the read and the
     // install: the install replaced that one, which rt_sigaction returns
-    // atomically, so it is the one to chain to.
-    struct dp_sigaction *prev = __atomic_load_n(&c->prev, __ATOMIC_RELAXED);
-    struct dp_sigaction *next = prev == &c->buf[0] ? &c->buf[1] : &c->buf[0];
-    *next = old;
-    __atomic_store_n(&c->prev, next, __ATOMIC_RELEASE);
+    // atomically, so it is the one to chain to, and on the first install
+    // the one ours replaced.
+    chain_write_begin(c);
+    if (!c->installed) {
+      c->orig = old;
+    } else {
+      struct dp_sigaction *prev = __atomic_load_n(&c->prev, __ATOMIC_RELAXED);
+      struct dp_sigaction *next =
+          prev == &c->buf[0] ? &c->buf[1] : &c->buf[0];
+      *next = old;
+      __atomic_store_n(&c->prev, next, __ATOMIC_RELEASE);
+    }
+    chain_write_end(c);
   }
-  c->installed = 1;
+  __atomic_store_n(&c->installed, 1, __ATOMIC_RELEASE);
   return 0;
 }
 
@@ -1122,11 +1186,12 @@ static void fault_handler(int sig, siginfo_t *si, void *ucv) {
       }
     }
   }
-  struct dp_sigaction *prev = __atomic_load_n(&c->prev, __ATOMIC_ACQUIRE);
-  if (!chain_has_prev_handler(prev)) {
+  struct dp_sigaction prev, orig;
+  chain_snapshot(c, &prev, &orig);
+  if (!chain_has_prev_handler(&prev)) {
     // Nothing to chain to: put the previous disposition back, so the
     // fault, which happens again on return, gets the default action.
-    dp_rt_sigaction(sig, prev, NULL);
+    dp_rt_sigaction(sig, &prev, NULL);
     c->installed = 0;
     return;
   }

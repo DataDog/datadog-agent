@@ -93,18 +93,23 @@ struct dn_map;
 
 #define DN_MAP_TYPE(m) ((int)(sizeof(*(m)->type) / sizeof(int)))
 #define DN_MAP_MAX(m) ((uint32_t)(sizeof(*(m)->max_entries) / sizeof(int)))
+// The map behind m's slot, created on first use. The slot is read once, with
+// acquire order: dn_map_init publishes the map with a compare-and-swap.
 #define DN_MAP(m)                                                              \
-  ((m)->dn_state ? (m)->dn_state                                               \
-                 : dn_map_init(&(m)->dn_state, DN_MAP_TYPE(m),                 \
-                               sizeof(*(m)->key), sizeof(*(m)->value),         \
-                               DN_MAP_MAX(m)))
+  dn_map_get(&(m)->dn_state, DN_MAP_TYPE(m), sizeof(*(m)->key),                \
+             sizeof(*(m)->value), DN_MAP_MAX(m))
 #define DN_RINGBUF(m)                                                          \
-  ((m)->dn_state ? (m)->dn_state                                               \
-                 : dn_map_init(&(m)->dn_state, DN_MAP_TYPE(m), 0, 0,           \
-                               DN_MAP_MAX(m)))
+  dn_map_get(&(m)->dn_state, DN_MAP_TYPE(m), 0, 0, DN_MAP_MAX(m))
 
 struct dn_map* dn_map_init(struct dn_map** slot, int type, uint32_t key_size,
                            uint32_t value_size, uint32_t max_entries);
+static __always_inline struct dn_map* dn_map_get(struct dn_map** slot,
+                                                 int type, uint32_t key_size,
+                                                 uint32_t value_size,
+                                                 uint32_t max_entries) {
+  struct dn_map* m = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
+  return m ? m : dn_map_init(slot, type, key_size, value_size, max_entries);
+}
 void* dn_map_lookup(struct dn_map* m, const void* key);
 long dn_map_update(struct dn_map* m, const void* key, const void* value,
                    uint64_t flags);

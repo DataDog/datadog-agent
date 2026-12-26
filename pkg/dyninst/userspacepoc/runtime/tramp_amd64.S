@@ -14,8 +14,9 @@
 // The body skips the probe (returning to the resume address at once, with
 // nothing changed) where the handler cannot run safely: with no g or m
 // (code that runs before Go set them up), on a system goroutine other than
-// g0 (gsignal: the signal handlers), or on g0 with less than
-// G0_HEADROOM bytes of stack below SP (Go only promises about 800). It
+// g0 (gsignal: the signal handlers), or with less than G0_HEADROOM bytes
+// of g0's stack below the SP the handler would run at (on g0 already, Go
+// only promises about 800 below SP). It
 // counts the skips in dynpoc_skips. Otherwise it switches to the g0 stack
 // of the current M (g is in r14), unless it is on it already, saves the integer
 // registers, calls the C handler, restores, switches back, and returns to
@@ -79,14 +80,25 @@ dynpoc_common_amd64:
 	ret
 8:	incq dynpoc_skips(%rip)
 	ret
-2:
-	add dynpoc_off_g_sched_sp(%rip), %r13
-	cmpq $0, (%r13)
-	jne 1f
-	sub dynpoc_off_g_sched_sp(%rip), %r13
-	add dynpoc_off_g_stack_hi(%rip), %r13
+2:	// r13 is g0. Run below g0's saved SP (its stack's top while it has
+	// none), if G0_HEADROOM bytes of g0's stack are left there: a cgo
+	// callback leaves the C frames of its thread above the saved SP.
+	push %rax
+	mov dynpoc_off_g_sched_sp(%rip), %rax
+	mov (%r13,%rax), %rax
+	test %rax, %rax
+	jnz 1f
+	mov dynpoc_off_g_stack_hi(%rip), %rax
+	mov (%r13,%rax), %rax
 1:
-	mov (%r13), %rsp
+	add dynpoc_off_g_stack_lo(%rip), %r13
+	mov (%r13), %r13
+	add $G0_HEADROOM, %r13
+	cmp %r13, %rax
+	jb 7b
+	mov %rax, %r13
+	pop %rax
+	mov %r13, %rsp
 3:
 	and $-16, %rsp
 	push %r12

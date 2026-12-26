@@ -387,7 +387,12 @@ stateDiagram-v2
 1. **Inspect the binary.** The agent reads the binary, from the descriptor
    the process passed, and takes its load bias from the runtime, which
    computes it from its auxiliary vector. It then plans the patch region
-   from the function's bytes in the file.
+   from the function's bytes in the file. The binary is the target's, and
+   its section sizes are what the agent allocates, so the agent refuses
+   one with a section past the end of the file, more than 2GiB of symbols
+   and pclntab, a function over 64MiB, or DWARF that would decompress to
+   more than 4GiB in all or to more than 32 times its stored size (a
+   sparse file costs its owner nothing).
 2. **Set up the runtime.** The agent sends `CONFIG` with the struct offsets,
    then `ALLOC_NEAR`, which maps a trampoline page within branch range of the
    site. The page is a `memfd` mapped twice: executable near the site and
@@ -411,7 +416,10 @@ stateDiagram-v2
      replaced it. The runtime chains to the handler that its install
      replaced, as `rt_sigaction` returns it: a C library that installs its
      handler between the runtime's look and its install would otherwise
-     be dropped from the chain.
+     be dropped from the chain. A handler running on one thread while
+     another reinstalls reads the saved handlers under a sequence count,
+     so it never forwards to a half-written one; the install blocks every
+     signal on its thread while it holds the chain's lock.
    - Handlers that chain to each other could pass a signal around forever.
      A C library's handler that ours replaced, installed again in front of
      ours (so that it saved ours as the one to forward to), and ours put

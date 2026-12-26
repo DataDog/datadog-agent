@@ -203,6 +203,14 @@ func load(image []byte) (_ map[string]uintptr, retErr error) {
 			prot[i] |= pr
 		}
 	}
+	for i, pr := range prot {
+		if pr&(syscall.PROT_WRITE|syscall.PROT_EXEC) ==
+			syscall.PROT_WRITE|syscall.PROT_EXEC {
+			return nil, fmt.Errorf("goload: page %#x would be writable and "+
+				"executable: the library's segments share pages of %d bytes",
+				uint64(i)*page, page)
+		}
+	}
 	for i := 0; i < len(prot); {
 		j := i
 		for j < len(prot) && prot[j] == prot[i] {

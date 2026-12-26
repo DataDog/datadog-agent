@@ -87,7 +87,8 @@ func loadPclntab(f *elf.File, syms []elf.Symbol) (*pclntab, error) {
 }
 
 // funcTab decodes the entry of the function at file address vaddr.
-func (t *pclntab) funcTab(vaddr uint64) (*funcTab, error) {
+// funcTab reads the table of the function at vaddr, of size bytes.
+func (t *pclntab) funcTab(vaddr, size uint64) (*funcTab, error) {
 	le := binary.LittleEndian
 	tab, quantum, textStart, nfunc := t.tab, t.quantum, t.textStart, t.nfunc
 	pctab, pcln := t.pctab, t.pcln
@@ -154,6 +155,12 @@ func (t *pclntab) funcTab(vaddr uint64) (*funcTab, error) {
 		}
 		p = p[n:]
 		next := pc + pd*quantum
+		// A table has a range per change of value, which takes code: one
+		// with more ranges than the function has bytes is corrupt, and the
+		// table is the target's.
+		if uint64(len(out)) > size {
+			return nil, errors.New("pcvalue table longer than its function")
+		}
 		out = append(out, PCRange{pc, next, val})
 		pc = next
 	}

@@ -9,8 +9,10 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"sort"
+	"strings"
 )
 
 // Offsets are byte offsets inside runtime structures.
@@ -52,6 +54,7 @@ type Binary struct {
 	// DWARF does not describe it.
 	AsyncPreemptOff uint64
 	f               *elf.File
+	file            *os.File
 	// funcs are the STT_FUNC symbols, sorted by address.
 	funcs []elf.Symbol
 	pcln  *pclntab
@@ -61,58 +64,167 @@ type Binary struct {
 // /proc/self/fd link to a descriptor the process passed. bias is its load
 // bias, which the runtime reports: runtime addresses are file addresses plus
 // bias.
-func Open(path string, bias uint64) (_ *Binary, retErr error) {
+func Open(path string, bias uint64) (*Binary, error) {
 	b, err := OpenFile(path)
 	if err != nil {
 		return nil, err
 	}
+	// Also on a panic, which the caller may recover from.
+	ok := false
 	defer func() {
-		if retErr != nil {
+		if !ok {
 			_ = b.Close()
 		}
 	}()
-	if b.f.Type != elf.ET_DYN && bias != 0 {
-		return nil, fmt.Errorf("load bias %#x for a fixed-address executable", bias)
-	}
-	b.Bias = bias
 	// The DWARF is read for the runtime's offsets only, and not kept.
 	d, err := b.f.DWARF()
 	if err != nil {
 		return nil, fmt.Errorf("no DWARF: %w", err)
 	}
-	rt, err := readRuntimeDWARF(d)
-	if err != nil {
+	if err := b.ReadRuntime(d, bias); err != nil {
 		return nil, err
 	}
-	if b.Offsets, err = runtimeOffsets(rt.structs); err != nil {
-		return nil, err
-	}
-	if a := asyncPreemptOff(d, rt.debug); a != 0 {
-		b.AsyncPreemptOff = a + bias
-	}
+	ok = true
 	return b, nil
 }
 
-// OpenFile opens an executable that is not running: runtime addresses are
-// file addresses. It reads no DWARF, so Offsets and AsyncPreemptOff are
-// unset.
-func OpenFile(path string) (*Binary, error) {
-	f, err := elf.Open(path)
+// ReadRuntime makes an executable opened with OpenFile that of a running
+// process, loaded with the given bias, reading the runtime's offsets from its
+// DWARF d.
+func (b *Binary) ReadRuntime(d *dwarf.Data, bias uint64) error {
+	if b.f.Type != elf.ET_DYN && bias != 0 {
+		return fmt.Errorf("load bias %#x for a fixed-address executable", bias)
+	}
+	rt, err := readRuntimeDWARF(d)
 	if err != nil {
+		return err
+	}
+	if b.Offsets, err = runtimeOffsets(rt.structs); err != nil {
+		return err
+	}
+	b.Bias = bias
+	if a := asyncPreemptOff(d, rt.debug); a != 0 {
+		b.AsyncPreemptOff = a + bias
+	}
+	return nil
+}
+
+// OpenFile opens an executable as not running: runtime addresses are file
+// addresses, and Offsets and AsyncPreemptOff are unset, until ReadRuntime. It
+// reads no DWARF.
+func OpenFile(path string) (*Binary, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			_ = file.Close()
+		}
+	}()
+	st, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	f, err := elf.NewFile(file)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkSizes(f, st.Size()); err != nil {
 		return nil, err
 	}
 	b, err := newBinary(path, f)
 	if err != nil {
-		_ = f.Close()
 		return nil, err
 	}
+	b.file = file
+	ok = true
 	return b, nil
+}
+
+// The limits on what the agent reads from an executable, which is the
+// target's: a section's size is what the agent allocates to read it, and the
+// file's size bounds nothing, as the file may be sparse. MaxDWARF is the most
+// DWARF, decompressed, and MaxDWARFRatio the most a compressed section may
+// grow when decompressed. MaxTables is the most the symbol table, its
+// strings and the pclntab may hold in all, which the agent reads onto its
+// heap, and MaxFuncSize the largest function whose code it reads.
+var (
+	MaxDWARF      uint64 = 4 << 30
+	MaxDWARFRatio uint64 = 32
+	MaxTables     uint64 = 2 << 30
+	MaxFuncSize   uint64 = 64 << 20
+)
+
+// checkSizes refuses an executable that would make the agent read past the
+// limits above or past the end of the file, or that has a symbol table or
+// pclntab with no bytes in the file or compressed (the parser reads them as
+// stored).
+func checkSizes(f *elf.File, fileSize int64) error {
+	var dwarfSize uint64
+	for _, s := range f.Sections {
+		if s.Type == elf.SHT_NOBITS || s.Type == elf.SHT_NULL {
+			continue
+		}
+		if s.Offset > uint64(fileSize) || s.FileSize > uint64(fileSize)-s.Offset {
+			return fmt.Errorf("section %s is past the end of the file", s.Name)
+		}
+		zdebug := strings.HasPrefix(s.Name, ".zdebug_")
+		if strings.HasPrefix(s.Name, ".debug_") || zdebug {
+			size := s.Size
+			if zdebug {
+				// The size is in the section's own header ("ZLIB" and a
+				// big-endian size), which debug/elf reads only when it
+				// opens the section.
+				var h [12]byte
+				if _, err := s.ReadAt(h[:], 0); err == nil && string(h[:4]) == "ZLIB" {
+					size = binary.BigEndian.Uint64(h[4:])
+				}
+			}
+			compressed := zdebug || s.Flags&elf.SHF_COMPRESSED != 0
+			if compressed && size/MaxDWARFRatio > s.FileSize {
+				return fmt.Errorf("section %s decompresses from %d bytes to %d",
+					s.Name, s.FileSize, size)
+			}
+			if dwarfSize += size; dwarfSize > MaxDWARF {
+				return fmt.Errorf("more than %d bytes of DWARF", MaxDWARF)
+			}
+		}
+	}
+	var tables []*elf.Section
+	for _, n := range []string{".gopclntab", ".data.rel.ro.gopclntab"} {
+		if s := f.Section(n); s != nil {
+			tables = append(tables, s)
+		}
+	}
+	for _, s := range f.Sections {
+		if s.Type == elf.SHT_SYMTAB {
+			tables = append(tables, s)
+			if int(s.Link) < len(f.Sections) {
+				tables = append(tables, f.Sections[s.Link])
+			}
+		}
+	}
+	var tablesSize uint64
+	for _, s := range tables {
+		if s.Type == elf.SHT_NOBITS {
+			return fmt.Errorf("section %s has no bytes in the file", s.Name)
+		}
+		if s.Flags&elf.SHF_COMPRESSED != 0 {
+			return fmt.Errorf("section %s is compressed", s.Name)
+		}
+		if tablesSize += s.Size; tablesSize > MaxTables {
+			return fmt.Errorf("more than %d bytes of symbols and pclntab", MaxTables)
+		}
+	}
+	return nil
 }
 
 // Close closes the executable. Nothing read from it lazily (say, a
 // function's code) can be read afterwards.
 func (b *Binary) Close() error {
-	return b.f.Close()
+	return errors.Join(b.f.Close(), b.file.Close())
 }
 
 func newBinary(path string, f *elf.File) (*Binary, error) {
@@ -310,11 +422,15 @@ func (b *Binary) FuncCode(sym *elf.Symbol) (*Func, error) {
 
 func (b *Binary) funcFromSym(sym *elf.Symbol) (*Func, error) {
 	name := sym.Name
+	if sym.Size > MaxFuncSize {
+		return nil, fmt.Errorf("function %s is %d bytes, more than %d",
+			name, sym.Size, MaxFuncSize)
+	}
 	code, err := b.read(sym.Value, sym.Size)
 	if err != nil {
 		return nil, err
 	}
-	ft, err := b.pcln.funcTab(sym.Value)
+	ft, err := b.pcln.funcTab(sym.Value, sym.Size)
 	if err != nil {
 		return nil, fmt.Errorf("pclntab: %w", err)
 	}
@@ -335,7 +451,8 @@ func (b *Binary) funcFromSym(sym *elf.Symbol) (*Func, error) {
 
 func (b *Binary) read(vaddr, size uint64) ([]byte, error) {
 	for _, s := range b.f.Sections {
-		if s.Type == elf.SHT_PROGBITS && vaddr >= s.Addr && vaddr+size <= s.Addr+s.Size {
+		if s.Type == elf.SHT_PROGBITS && vaddr >= s.Addr && size <= s.Size &&
+			vaddr-s.Addr <= s.Size-size {
 			buf := make([]byte, size)
 			_, err := s.ReadAt(buf, int64(vaddr-s.Addr))
 			return buf, err

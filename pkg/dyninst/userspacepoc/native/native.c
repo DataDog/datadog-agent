@@ -46,7 +46,7 @@
 // Run contexts: DN_CTX_SIZE-aligned regions holding the context at the
 // bottom, a guard page above it, and the stack the program runs on above
 // that. The size is 64KiB, or 4 pages where pages are larger (arm64 kernels
-// with 64KiB pages); dn_ctx_new sets it before the first context exists.
+// with 64KiB pages); dn_init sets it, before any probe runs.
 static uintptr_t dn_ctx_size = 64u << 10;
 #define DN_CTX_SIZE dn_ctx_size
 #define DN_NCTX 512
@@ -135,9 +135,6 @@ static inline struct dn_ctx* dn_cur(void) {
 }
 
 static struct dn_ctx* dn_ctx_new(int id) {
-  if ((uintptr_t)dp_page_size * 4 > dn_ctx_size) {
-    dn_ctx_size = (uintptr_t)dp_page_size * 4;
-  }
   // Over-allocate to align, then trim.
   size_t len = 2 * DN_CTX_SIZE;
   uint8_t* p = dp_mmap(NULL, len, PROT_READ | PROT_WRITE,
@@ -979,6 +976,9 @@ void dn_test_misbehave(void) {
 void dn_init(struct dynpoc_shm* shm, int pid) {
   dn_shm = shm;
   dn_pid = pid;
+  if ((uintptr_t)dp_page_size * 4 > dn_ctx_size) {
+    dn_ctx_size = (uintptr_t)dp_page_size * 4;
+  }
   shm->out_ring.cap = DYNPOC_OUT_RING_CAP;
   shm->out_ring.data_offset = offsetof(struct dynpoc_shm, out_ring_data);
   shm->drop_ring.cap = DYNPOC_DROP_RING_CAP;

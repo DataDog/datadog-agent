@@ -13,8 +13,9 @@
 // The body skips the probe (branching to the resume address at once, with
 // nothing changed) where the handler cannot run safely: with no g or m
 // (code that runs before Go set them up), on a system goroutine other than
-// g0 (gsignal: the signal handlers), or on g0 with less than 8KB
-// of stack below SP (Go only promises about 800). It counts the skips
+// g0 (gsignal: the signal handlers), or with less than 8KB of g0's stack
+// below the SP the handler would run at (on g0 already, Go only promises
+// about 800 below SP). It counts the skips
 // in dynpoc_skips, without atomics (the counts are approximate). Otherwise
 // it switches to the g0 stack of
 // the current M (g is in x28), unless it is on it already, saves x0-x30 and
@@ -91,10 +92,20 @@ dynpoc_common_arm64:
 	adrp x15, dynpoc_off_g_sched_sp
 	ldr x15, [x15, :lo12:dynpoc_off_g_sched_sp]
 	ldr x15, [x16, x15]
-	cbnz x15, 1f
+	cbnz x15, 3f
 	adrp x15, dynpoc_off_g_stack_hi
 	ldr x15, [x15, :lo12:dynpoc_off_g_stack_hi]
 	ldr x15, [x16, x15]
+3:	// x16 is g0. Only if G0_HEADROOM bytes of g0's stack are left below
+	// x15: a cgo callback leaves the C frames of its thread above g0's
+	// saved SP. x17 is free until the switch: it is still sp.
+	adrp x17, dynpoc_off_g_stack_lo
+	ldr x17, [x17, :lo12:dynpoc_off_g_stack_lo]
+	ldr x17, [x16, x17]
+	add x17, x17, #2, lsl #12 // G0_HEADROOM
+	sub x17, x15, x17
+	tbnz x17, #63, 7b
+	mov x17, sp
 1:
 	and x15, x15, #~15
 	mov sp, x15

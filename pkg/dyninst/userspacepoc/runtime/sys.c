@@ -546,7 +546,7 @@ void dp_log(const char *fmt, ...) {
 // /proc/thread-self/maps (see dp_init for why not /proc/self).
 
 long dp_maps_open(struct dp_maps *m) {
-  m->len = m->pos = 0;
+  m->len = m->pos = m->skip = 0;
   long fd = dp_open("/proc/thread-self/maps", O_RDONLY | O_CLOEXEC, 0);
   m->fd = (int)fd;
   return fd < 0 ? fd : 0;
@@ -567,8 +567,16 @@ static char *maps_line(struct dp_maps *m) {
         char *l = m->buf + m->pos;
         m->buf[i] = 0;
         m->pos = i + 1;
+        if (m->skip) {
+          // The end of a long line, already returned: go on from there.
+          m->skip = 0;
+          continue;
+        }
         return l;
       }
+    }
+    if (m->skip) {
+      m->pos = m->len;
     }
     // Move the partial line to the front and read more.
     int rest = m->len - m->pos;
@@ -576,7 +584,11 @@ static char *maps_line(struct dp_maps *m) {
     m->len = rest;
     m->pos = 0;
     if (m->len == (int)sizeof(m->buf)) {
-      return NULL; // A line longer than the buffer.
+      // A line longer than the buffer (a long path): its start is enough.
+      m->buf[m->len - 1] = 0;
+      m->pos = m->len;
+      m->skip = 1;
+      return m->buf;
     }
     long n = dp_read(m->fd, m->buf + m->len, sizeof(m->buf) - m->len);
     if (n <= 0) {

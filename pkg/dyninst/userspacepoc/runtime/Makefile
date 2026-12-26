@@ -18,8 +18,11 @@ CFLAGS ?= -Wall -Wextra
 # -fsigned-char matches the BPF target, where plain char is signed (arm64
 # makes it unsigned; probe_params.top_pc_offset is a char).
 PROGFLAGS = $(BASEFLAGS) -fsigned-char -I../native/shim -I../../ebpf
+# Segments are 64KiB apart whatever the linker's default, so that no page
+# of a kernel with 64KiB pages holds both code and writable data (goload
+# refuses a library where one does).
 LDFLAGS = -shared -nostdlib -Wl,-Bsymbolic -Wl,-z,now -Wl,--no-undefined \
-	-Wl,-z,noexecstack
+	-Wl,-z,noexecstack -Wl,-z,max-page-size=65536
 NATIVE = ../native
 # The library is built twice: libdynpoc.so, and libdynpoc-test.so with the
 # test hooks (-DDYNPOC_TEST: injected misbehavior and DYNPOC_CLOBBER), from

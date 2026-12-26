@@ -129,20 +129,27 @@ type Target struct {
 // OpenTarget reads the executable of a running process, at exe (a
 // /proc/self/fd link to the descriptor the process passed, say) and loaded
 // with the given bias: its symbols, DWARF, type table and symbol table.
-func OpenTarget(exe string, bias uint64) (_ *Target, retErr error) {
+func OpenTarget(exe string, bias uint64) (*Target, error) {
 	t := &Target{Exe: exe}
+	// Also on a panic, which the caller recovers from.
+	ok := false
 	defer func() {
-		if retErr != nil {
+		if !ok {
 			_ = t.Close()
 		}
 	}()
 	t0 := time.Now()
 	var err error
-	if t.Bin, err = binfo.Open(exe, bias); err != nil {
+	// binfo checks the executable's sizes before dyninst reads its DWARF,
+	// which binfo then reads the runtime's offsets from.
+	if t.Bin, err = binfo.OpenFile(exe); err != nil {
 		return nil, err
 	}
 	t.Times.Mark("binfo", &t0)
 	if t.obj, err = object.OpenElfFileWithDwarf(t.Exe); err != nil {
+		return nil, err
+	}
+	if err = t.Bin.ReadRuntime(t.obj.DwarfData(), bias); err != nil {
 		return nil, err
 	}
 	t.Times.Mark("open dwarf", &t0)
@@ -156,6 +163,7 @@ func OpenTarget(exe string, bias uint64) (_ *Target, retErr error) {
 		return nil, err
 	}
 	t.Times.Mark("types", &t0)
+	ok = true
 	return t, nil
 }
 
