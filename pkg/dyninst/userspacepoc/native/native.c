@@ -705,7 +705,10 @@ uint64_t dn_on_signal(int sig, uint64_t sp, uint64_t pc, uint64_t addr,
   return rsp;
 }
 
-// CPU time of thread tid of this process, or 0 if it cannot be read.
+// No CPU time: the watchdog has not read the run's thread's yet, or cannot.
+#define WD_NO_CPU UINT64_MAX
+
+// CPU time of thread tid of this process, or WD_NO_CPU if it cannot be read.
 static uint64_t dn_thread_cpu_ns(uint32_t tid) {
   // MAKE_THREAD_CPUCLOCK(tid, CPUCLOCK_SCHED) from the kernel's
   // posix-timers.h.
@@ -714,7 +717,7 @@ static uint64_t dn_thread_cpu_ns(uint32_t tid) {
     long sec, nsec;
   } ts;
   if (dp_syscall(SYS_clock_gettime, clk, &ts) != 0) {
-    return 0;
+    return WD_NO_CPU;
   }
   return (uint64_t)ts.sec * 1000000000ull + (uint64_t)ts.nsec;
 }
@@ -723,8 +726,8 @@ static uint64_t dn_thread_cpu_ns(uint32_t tid) {
 // not aborted. Reading a thread's CPU time is a system call, too slow for
 // every run, so the watchdog only starts timing a run once it has lasted
 // budget of wall time; it aborts the run once the thread has used budget
-// of CPU time since then.
-#define WD_NO_CPU UINT64_MAX
+// of CPU time since then, or, if the thread's CPU time cannot be read, once
+// another budget of wall time has passed.
 
 // Runs do not read the clock: the watchdog times a run from when it first
 // sees it, so it stops a run up to one of its periods late.
@@ -748,11 +751,14 @@ int dn_watchdog(uint64_t now, uint64_t budget, int sig) {
     }
     if (__atomic_load_n(&c->abort_seq, __ATOMIC_RELAXED) != seq) {
       uint64_t cpu = dn_thread_cpu_ns(c->tid);
-      if (c->wd_cpu0 == WD_NO_CPU) {
+      if (cpu == WD_NO_CPU) {
+        if (now - c->wd_seen < 2 * budget) {
+          continue;
+        }
+      } else if (c->wd_cpu0 == WD_NO_CPU) {
         c->wd_cpu0 = cpu;
         continue;
-      }
-      if (cpu - c->wd_cpu0 < budget) {
+      } else if (cpu - c->wd_cpu0 < budget) {
         continue;
       }
     } else if (now - c->abort_sent < budget) {

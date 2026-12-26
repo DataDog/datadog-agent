@@ -1820,6 +1820,10 @@ static void run_watchdog(void) {
     return;
   }
   last = now;
+  // Housekeeping reinstalls the handler too, but not while a stop of the
+  // world waits here for a run to end: a handler someone installed since
+  // would take the signal, and the run, and so the stop, would not end.
+  chain_install(&stw_chain);
   uint64_t budget = shm->run_budget_ns ? shm->run_budget_ns
                                        : DEFAULT_RUN_BUDGET_NS;
   int n = dn_watchdog(now, budget, stw_chain.sig);
