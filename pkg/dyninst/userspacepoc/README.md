@@ -1300,9 +1300,11 @@ code cannot use floating point, which the dyninst program does not need
   probes, for the program's maps (arrays, and the keys, values and slot
   states of hash maps); when it makes a run context; and when a run context
   first uses a per-CPU map, since each context keeps its own copy. A probe
-  hit allocates nothing after that. Every attach creates a new set of maps
-  and leaks the old one, so a process grows each time its probes change
-  (the chaos test attaches anew every round).
+  hit allocates nothing after that. Every attach creates the array maps
+  again: a new one takes over the old one's buffer when it is large enough,
+  and otherwise leaks it (a stray run of the old program could still write
+  to it), so a process grows only when its program does, and buffers'
+  power-of-two sizes keep what it leaks under twice the largest.
 - **Memory protections.** Text is written through `/proc/self/mem` and
   trampolines are double-mapped memfd pages, so nothing is writable and
   executable at once. The trampolines' fallback, an RWX page, breaks under

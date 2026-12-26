@@ -91,8 +91,10 @@ struct dn_map {
   uint32_t key_size;
   uint32_t value_size;
   uint32_t max_entries;
-  // ARRAY: max_entries values. HASH: cap keys, cap values, cap states.
+  // ARRAY: max_entries values, in data_len bytes. HASH: cap keys, cap
+  // values, cap states.
   uint8_t* data;
+  size_t data_len;
   // PERCPU_ARRAY: index into the contexts' percpu tables.
   int percpu_idx;
   // HASH.
@@ -252,9 +254,64 @@ static const struct dn_map_desc* dn_desc_by_name(const char* name) {
   return NULL;
 }
 
+// The largest hash map: its table of 2 * max_entries slots, rounded up to a
+// power of two, cannot overflow.
+#define DN_MAX_HASH_ENTRIES (1u << 24)
+
+// The length of a dp_calloc(n, size), for dp_munmap.
+static size_t dn_alloc_len(size_t n, size_t size) {
+  size_t len = n * size;
+  return len ? len : 1;
+}
+
+static void dn_free(void* p, size_t n, size_t size) {
+  if (p) {
+    dp_munmap(p, dn_alloc_len(n, size));
+  }
+}
+
+// Frees a map that no run can see.
+static void dn_map_free(struct dn_map* m) {
+  switch (m->type) {
+  case BPF_MAP_TYPE_ARRAY:
+    dn_free(m->data, m->data_len, 1);
+    break;
+  case BPF_MAP_TYPE_HASH:
+  case BPF_MAP_TYPE_LRU_HASH:
+    dn_free(m->keys, m->cap, m->key_size);
+    dn_free(m->data, m->cap, m->value_size);
+    dn_free(m->states, m->cap, 1);
+    break;
+  default:
+    break;
+  }
+  dp_munmap(m, sizeof(*m));
+}
+
+// The index of map d in the contexts' percpu tables: d's position among the
+// program's PERCPU_ARRAY maps, so that the copies two threads create at once,
+// of which one is dropped, take the same index. A map without a descriptor
+// takes one past them.
+static int dn_percpu_index(const struct dn_map_desc* d) {
+  int i = 0;
+  for (const struct dn_map_desc* e = dn_map_descs; e->name; e++) {
+    if (e == d) {
+      return i;
+    }
+    if (e->type == BPF_MAP_TYPE_PERCPU_ARRAY) {
+      i++;
+    }
+  }
+  return i + __atomic_fetch_add(&dn_next_percpu, 1, __ATOMIC_RELAXED);
+}
+
+// Creates a map. An ARRAY map takes over reuse's buffer if it is large
+// enough, zeroed; otherwise its buffer's size is a power of two, so that the
+// buffers that programs of growing sizes leave behind (see dn_map_create)
+// add up to less than the last one.
 static struct dn_map* dn_map_new(const struct dn_map_desc* d, int type,
                                  uint32_t key_size, uint32_t value_size,
-                                 uint32_t max_entries) {
+                                 uint32_t max_entries, struct dn_map* reuse) {
   struct dn_map* m = dp_calloc(1, sizeof(*m));
   if (!m) {
     return NULL;
@@ -264,18 +321,40 @@ static struct dn_map* dn_map_new(const struct dn_map_desc* d, int type,
   m->value_size = value_size;
   m->max_entries = max_entries;
   switch (type) {
-  case BPF_MAP_TYPE_ARRAY:
-    m->data = dp_calloc(max_entries ? max_entries : 1, value_size);
+  case BPF_MAP_TYPE_ARRAY: {
+    uint64_t len = (uint64_t)(max_entries ? max_entries : 1) * value_size;
+    if (len > (1ull << 40)) {
+      goto fail;
+    }
+    if (reuse && reuse->type == BPF_MAP_TYPE_ARRAY && reuse->data &&
+        reuse->data_len >= len) {
+      memset(reuse->data, 0, reuse->data_len);
+      m->data = reuse->data;
+      m->data_len = reuse->data_len;
+    } else {
+      size_t cap = 1;
+      while (cap < len) {
+        cap <<= 1;
+      }
+      m->data = dp_calloc(cap, 1);
+      m->data_len = cap;
+    }
+    if (!m->data) {
+      goto fail;
+    }
     break;
+  }
   case BPF_MAP_TYPE_PERCPU_ARRAY:
-    m->percpu_idx = __atomic_fetch_add(&dn_next_percpu, 1, __ATOMIC_RELAXED);
+    m->percpu_idx = dn_percpu_index(d);
     if (m->percpu_idx >= DN_MAX_PERCPU) {
-      dp_munmap(m, sizeof(*m));
-      return NULL;
+      goto fail;
     }
     break;
   case BPF_MAP_TYPE_HASH:
   case BPF_MAP_TYPE_LRU_HASH: {
+    if (max_entries > DN_MAX_HASH_ENTRIES) {
+      goto fail;
+    }
     uint32_t cap = 16;
     while (cap < 2 * max_entries) {
       cap <<= 1;
@@ -284,6 +363,9 @@ static struct dn_map* dn_map_new(const struct dn_map_desc* d, int type,
     m->keys = dp_calloc(cap, key_size);
     m->data = dp_calloc(cap, value_size);
     m->states = dp_calloc(cap, 1);
+    if (!m->keys || !m->data || !m->states) {
+      goto fail;
+    }
     break;
   }
   case BPF_MAP_TYPE_RINGBUF:
@@ -301,6 +383,9 @@ static struct dn_map* dn_map_new(const struct dn_map_desc* d, int type,
     break;
   }
   return m;
+fail:
+  dn_map_free(m);
+  return NULL;
 }
 
 struct dn_map* dn_map_init(struct dn_map** slot, int type, uint32_t key_size,
@@ -308,14 +393,15 @@ struct dn_map* dn_map_init(struct dn_map** slot, int type, uint32_t key_size,
   // Maps the agent does not size keep the capacity they declare.
   struct dn_map* m =
       dn_map_new(dn_desc_by_state(slot), type, key_size, value_size,
-                 max_entries ? max_entries : 1);
+                 max_entries ? max_entries : 1, NULL /* reuse */);
   if (!m) {
     return NULL;
   }
   struct dn_map* expected = NULL;
   if (!__atomic_compare_exchange_n(slot, &expected, m, 0, __ATOMIC_ACQ_REL,
                                    __ATOMIC_ACQUIRE)) {
-    // Lost a race with another thread; the PoC leaks m.
+    // Another thread created the map first; no one saw this copy.
+    dn_map_free(m);
     return expected;
   }
   return m;
@@ -892,16 +978,25 @@ int dn_map_create(const char* name, uint32_t value_size,
   if (!d) {
     return -ENOENT;
   }
+  // The agent sizes and fills array maps only. Each of its programs creates
+  // them again.
+  if (d->type != BPF_MAP_TYPE_ARRAY) {
+    return -EINVAL;
+  }
   if (value_size == 0) {
     value_size = d->value_size;
   }
+  // Probes using the program are not enabled yet, and the agent waited for
+  // the runs of the previous one, so nothing should read the old map: the
+  // new one takes over its buffer when it is large enough. Otherwise the old
+  // map is leaked, buffer included, rather than freed: a stray run of the
+  // old program would write to memory that something else now uses.
+  struct dn_map* old = __atomic_load_n(d->state, __ATOMIC_ACQUIRE);
   struct dn_map* m =
-      dn_map_new(d, d->type, d->key_size, value_size, max_entries);
+      dn_map_new(d, d->type, d->key_size, value_size, max_entries, old);
   if (!m) {
     return -ENOMEM;
   }
-  // Probes using the program are not enabled yet, so nothing reads the old
-  // state; the PoC leaks it.
   __atomic_store_n(d->state, m, __ATOMIC_RELEASE);
   return 0;
 }
@@ -916,7 +1011,8 @@ int dn_map_write(const char* name, uint64_t off, const void* data,
   if (!m || m->type != BPF_MAP_TYPE_ARRAY) {
     return -EINVAL;
   }
-  if (off + len > (uint64_t)m->max_entries * m->value_size) {
+  uint64_t size = (uint64_t)m->max_entries * m->value_size;
+  if (off > size || len > size - off) {
     return -E2BIG;
   }
   memcpy(m->data + off, data, len);
