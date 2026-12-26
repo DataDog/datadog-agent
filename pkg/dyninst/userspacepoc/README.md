@@ -979,7 +979,12 @@ code cannot use floating point, which the dyninst program does not need
   probe as its turn came left the later twins running alone while the
   driver unpatched the sites in between, about 10 ms per toggle; the chaos
   test caught primaries with no run and twins with hundreds, with no chaos
-  on.
+  on. The probes of a chain often belong to different Live Debugger
+  probes (two probes on one function), so the driver puts Live Debugger
+  probes that share a site in one group, changed in one stop of the world.
+  When it changed one Live Debugger probe at a time, the chaos test caught
+  twins that ran 0 and 644 times: the first probe was disabled while the
+  site stayed patched for the second.
 - **A slot's run count survives its reuse.** Preparing a slot for a new
   probe clears every field but `inflight`: a thread that entered the
   earlier probe's stub can still be between its increment and decrement of

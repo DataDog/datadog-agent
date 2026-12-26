@@ -737,16 +737,52 @@ func (ses *Session) primary(i int) int {
 	return i
 }
 
-// groups splits the probe indexes idx by the Live Debugger probe they
-// belong to, in the order of each one's first index.
+// groups splits the probe indexes idx into the sets that change together:
+// the attach points of one Live Debugger probe, joined with those of the
+// probes that share one of their sites, since probes at one place must see
+// the same calls (see toggle and unpatch). The groups come in the order of
+// each one's first index.
 func (ses *Session) groups(idx []int) [][]int {
+	// Union-find over the positions in idx.
+	parent := make([]int, len(idx))
+	find := func(a int) int {
+		for parent[a] != a {
+			parent[a] = parent[parent[a]]
+			a = parent[a]
+		}
+		return a
+	}
+	union := func(a, b int) {
+		a, b = find(a), find(b)
+		if a < b {
+			parent[b] = a
+		} else if b < a {
+			parent[a] = b
+		}
+	}
+	byProbe := map[uint32]int{}
+	byPrimary := map[int]int{}
+	for x, i := range idx {
+		parent[x] = x
+		if y, ok := byProbe[ses.sites[i].probe]; ok {
+			union(x, y)
+		} else {
+			byProbe[ses.sites[i].probe] = x
+		}
+		if y, ok := byPrimary[ses.primary(i)]; ok {
+			union(x, y)
+		} else {
+			byPrimary[ses.primary(i)] = x
+		}
+	}
 	var out [][]int
-	at := map[uint32]int{}
-	for _, i := range idx {
-		g, ok := at[ses.sites[i].probe]
+	at := map[int]int{}
+	for x, i := range idx {
+		r := find(x)
+		g, ok := at[r]
 		if !ok {
 			g = len(out)
-			at[ses.sites[i].probe] = g
+			at[r] = g
 			out = append(out, nil)
 		}
 		out[g] = append(out[g], i)
