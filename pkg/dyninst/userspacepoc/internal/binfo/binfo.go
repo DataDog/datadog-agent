@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 )
 
@@ -51,7 +52,6 @@ type Binary struct {
 	// DWARF does not describe it.
 	AsyncPreemptOff uint64
 	f               *elf.File
-	d               *dwarf.Data
 	// funcs are the STT_FUNC symbols, sorted by address.
 	funcs []elf.Symbol
 	pcln  *pclntab
@@ -75,28 +75,33 @@ func Open(path string, bias uint64) (_ *Binary, retErr error) {
 		return nil, fmt.Errorf("load bias %#x for a fixed-address executable", bias)
 	}
 	b.Bias = bias
-	if b.Offsets, err = runtimeOffsets(b.d); err != nil {
+	// The DWARF is read for the runtime's offsets only, and not kept.
+	d, err := b.f.DWARF()
+	if err != nil {
+		return nil, fmt.Errorf("no DWARF: %w", err)
+	}
+	rt, err := readRuntimeDWARF(d)
+	if err != nil {
 		return nil, err
 	}
-	if a := asyncPreemptOff(b.d); a != 0 {
+	if b.Offsets, err = runtimeOffsets(rt.structs); err != nil {
+		return nil, err
+	}
+	if a := asyncPreemptOff(d, rt.debug); a != 0 {
 		b.AsyncPreemptOff = a + bias
 	}
 	return b, nil
 }
 
 // OpenFile opens an executable that is not running: runtime addresses are
-// file addresses.
+// file addresses. It reads no DWARF, so Offsets and AsyncPreemptOff are
+// unset.
 func OpenFile(path string) (*Binary, error) {
 	f, err := elf.Open(path)
 	if err != nil {
 		return nil, err
 	}
-	d, err := f.DWARF()
-	if err != nil {
-		_ = f.Close()
-		return nil, fmt.Errorf("no DWARF: %w", err)
-	}
-	b, err := newBinary(path, f, d)
+	b, err := newBinary(path, f)
 	if err != nil {
 		_ = f.Close()
 		return nil, err
@@ -110,7 +115,7 @@ func (b *Binary) Close() error {
 	return b.f.Close()
 }
 
-func newBinary(path string, f *elf.File, d *dwarf.Data) (*Binary, error) {
+func newBinary(path string, f *elf.File) (*Binary, error) {
 	syms, err := f.Symbols()
 	if err != nil {
 		return nil, err
@@ -126,64 +131,93 @@ func newBinary(path string, f *elf.File, d *dwarf.Data) (*Binary, error) {
 		}
 	}
 	sort.Slice(funcs, func(i, j int) bool { return funcs[i].Value < funcs[j].Value })
-	return &Binary{Path: path, Arch: f.Machine, f: f, d: d, funcs: funcs, pcln: pcln}, nil
+	return &Binary{Path: path, Arch: f.Machine, f: f, funcs: funcs, pcln: pcln}, nil
 }
 
 // File is the executable's ELF file.
 func (b *Binary) File() *elf.File { return b.f }
 
-func structMembers(d *dwarf.Data, names map[string]map[string]uint64) error {
+// runtimeStructs are the runtime's structs whose members Offsets needs.
+var runtimeStructs = []string{
+	"runtime.g", "runtime.m", "runtime.gobuf", "runtime.stack",
+}
+
+// runtimeDWARF is what Open reads from the DWARF: the members' offsets of
+// runtimeStructs, and the entry of the variable runtime.debug (nil if the
+// DWARF has none).
+type runtimeDWARF struct {
+	structs map[string]map[string]uint64
+	debug   *dwarf.Entry
+}
+
+func (rt *runtimeDWARF) complete() bool {
+	return len(rt.structs) == len(runtimeStructs) && rt.debug != nil
+}
+
+// readRuntimeDWARF finds the runtime's structs and runtime.debug. The Go
+// linker puts them in the compile units of package runtime, so it reads
+// those units only, and stops once it found everything: other units are
+// most of the DWARF of a large program. If something is missing, which
+// another layout of the DWARF could cause, it reads every unit.
+func readRuntimeDWARF(d *dwarf.Data) (runtimeDWARF, error) {
+	rt, err := scanRuntimeDWARF(d, true /* runtimeOnly */)
+	if err != nil || rt.complete() {
+		return rt, err
+	}
+	return scanRuntimeDWARF(d, false /* runtimeOnly */)
+}
+
+func scanRuntimeDWARF(d *dwarf.Data, runtimeOnly bool) (runtimeDWARF, error) {
+	rt := runtimeDWARF{structs: map[string]map[string]uint64{}}
 	r := d.Reader()
-	for {
+	for !rt.complete() {
 		e, err := r.Next()
 		if err != nil {
-			return err
+			return rt, err
 		}
 		if e == nil {
 			break
 		}
-		if e.Tag != dwarf.TagStructType {
-			continue
-		}
 		name, _ := e.Val(dwarf.AttrName).(string)
-		m, ok := names[name]
-		if !ok || len(m) > 0 || !e.Children {
-			if e.Children {
+		switch {
+		case e.Tag == dwarf.TagCompileUnit:
+			if runtimeOnly && name != "runtime" {
 				r.SkipChildren()
 			}
 			continue
+		case e.Tag == dwarf.TagVariable && name == "runtime.debug":
+			rt.debug = e
+		case e.Tag == dwarf.TagStructType && e.Children &&
+			slices.Contains(runtimeStructs, name) && rt.structs[name] == nil:
+			m := map[string]uint64{}
+			for {
+				c, err := r.Next()
+				if err != nil {
+					return rt, err
+				}
+				if c == nil || c.Tag == 0 {
+					break
+				}
+				if c.Tag == dwarf.TagMember {
+					mn, _ := c.Val(dwarf.AttrName).(string)
+					off, _ := c.Val(dwarf.AttrDataMemberLoc).(int64)
+					m[mn] = uint64(off)
+				}
+				if c.Children {
+					r.SkipChildren()
+				}
+			}
+			rt.structs[name] = m
+			continue
 		}
-		for {
-			c, err := r.Next()
-			if err != nil {
-				return err
-			}
-			if c == nil || c.Tag == 0 {
-				break
-			}
-			if c.Tag == dwarf.TagMember {
-				mn, _ := c.Val(dwarf.AttrName).(string)
-				off, _ := c.Val(dwarf.AttrDataMemberLoc).(int64)
-				m[mn] = uint64(off)
-			}
-			if c.Children {
-				r.SkipChildren()
-			}
+		if e.Children {
+			r.SkipChildren()
 		}
 	}
-	return nil
+	return rt, nil
 }
 
-func runtimeOffsets(d *dwarf.Data) (Offsets, error) {
-	want := map[string]map[string]uint64{
-		"runtime.g":     {},
-		"runtime.m":     {},
-		"runtime.gobuf": {},
-		"runtime.stack": {},
-	}
-	if err := structMembers(d, want); err != nil {
-		return Offsets{}, err
-	}
+func runtimeOffsets(want map[string]map[string]uint64) (Offsets, error) {
 	get := func(s, f string) (uint64, error) {
 		v, ok := want[s][f]
 		if !ok {
@@ -212,40 +246,30 @@ func runtimeOffsets(d *dwarf.Data) (Offsets, error) {
 
 // asyncPreemptOff returns the file address of runtime.debug.asyncpreemptoff,
 // from the DWARF entry of the variable runtime.debug, or 0.
-func asyncPreemptOff(d *dwarf.Data) uint64 {
-	r := d.Reader()
-	for {
-		e, err := r.Next()
-		if err != nil || e == nil {
-			return 0
-		}
-		if e.Tag != dwarf.TagVariable {
-			continue
-		}
-		if name, _ := e.Val(dwarf.AttrName).(string); name != "runtime.debug" {
-			continue
-		}
-		// Go describes a global's location as DW_OP_addr and its address.
-		loc, _ := e.Val(dwarf.AttrLocation).([]byte)
-		toff, ok := e.Val(dwarf.AttrType).(dwarf.Offset)
-		if len(loc) != 9 || loc[0] != 0x03 || !ok {
-			return 0
-		}
-		t, err := d.Type(toff)
-		if err != nil {
-			return 0
-		}
-		st, ok := t.(*dwarf.StructType)
-		if !ok {
-			return 0
-		}
-		for _, f := range st.Field {
-			if f.Name == "asyncpreemptoff" && f.Type.Size() == 4 {
-				return binary.LittleEndian.Uint64(loc[1:]) + uint64(f.ByteOffset)
-			}
-		}
+func asyncPreemptOff(d *dwarf.Data, e *dwarf.Entry) uint64 {
+	if e == nil {
 		return 0
 	}
+	// Go describes a global's location as DW_OP_addr and its address.
+	loc, _ := e.Val(dwarf.AttrLocation).([]byte)
+	toff, ok := e.Val(dwarf.AttrType).(dwarf.Offset)
+	if len(loc) != 9 || loc[0] != 0x03 || !ok {
+		return 0
+	}
+	t, err := d.Type(toff)
+	if err != nil {
+		return 0
+	}
+	st, ok := t.(*dwarf.StructType)
+	if !ok {
+		return 0
+	}
+	for _, f := range st.Field {
+		if f.Name == "asyncpreemptoff" && f.Type.Size() == 4 {
+			return binary.LittleEndian.Uint64(loc[1:]) + uint64(f.ByteOffset)
+		}
+	}
+	return 0
 }
 
 // FuncAt returns the name of the function whose symbol contains the
