@@ -385,18 +385,35 @@ func (a *process) diagnose(p rcjson.Probe, st uploader.Status, err error) {
 	}
 }
 
-// poll drains the output ring until Stop.
+// maxPollIdle is the longest that poll waits between looks at an empty ring:
+// it takes 500MB/s of events to fill the 8MiB output ring in that time.
+const maxPollIdle = 16 * time.Millisecond
+
+// poll drains the output ring until Stop. While the ring stays empty, it
+// looks at it less and less often, from every millisecond up to every
+// maxPollIdle, so that an idle process costs the agent few wakeups.
 func (a *process) poll() {
 	defer close(a.done)
+	idle := time.Millisecond
+	t := time.NewTimer(idle)
+	defer t.Stop()
 	for {
 		select {
 		case <-a.stop:
 			return
 		default:
 		}
-		if a.pollOnce() == 0 {
-			time.Sleep(time.Millisecond)
+		if a.pollOnce() > 0 {
+			idle = time.Millisecond
+			continue
 		}
+		t.Reset(idle)
+		select {
+		case <-a.stop:
+			return
+		case <-t.C:
+		}
+		idle = min(2*idle, maxPollIdle)
 	}
 }
 
