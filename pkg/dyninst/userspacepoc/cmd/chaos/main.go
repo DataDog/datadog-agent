@@ -153,7 +153,7 @@ func main() {
 	}
 	cands := candidates(t.Bin.File(), t.Bin.Funcs(), strings.Split(*pkgs, ","))
 	funcs := newFuncTable(t.Bin.Funcs())
-	hot := hotSpecs{inlined: map[string]bool{}}
+	hot := hotSpecs{inlined: map[string]bool{}, logInlined: *wantAllFire}
 	log.Printf("pid %d: %d candidate functions", pid, len(cands))
 	text := textSegment(t.Bin.File(), s.ExeBias)
 	// The addresses of testprog's counts of finished hotRun and hotCgoRun
@@ -923,6 +923,9 @@ type hotSpecs struct {
 	// inlined holds the specs of lines inlined from callees, such as a
 	// mutex's slow path, which need not run at all.
 	inlined map[string]bool
+	// logInlined logs the silent probes on them that are left out (in a
+	// real program, many of a round's probes are).
+	logInlined bool
 }
 
 // record adds the specs of the round whose probe fired: a site's hits count
@@ -943,7 +946,9 @@ func (h *hotSpecs) record(specs []string, ses *driver.Session, funcs funcTable,
 			continue
 		}
 		if !fired[fn] && h.inlined[sp] {
-			log.Printf("silent, but its line is inlined from a callee: %s", sp)
+			if h.logInlined {
+				log.Printf("silent, but its line is inlined from a callee: %s", sp)
+			}
 			continue
 		}
 		h.attached++

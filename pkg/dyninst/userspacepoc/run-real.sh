@@ -106,6 +106,20 @@ etcd)
       fi
     done
   }
+  # metrics: the server's counts of what a request waits for, for the
+  # samples: proposals pending, slow applies, and the WAL's fsyncs and the
+  # backend's commits (count and seconds in all).
+  metrics() {
+    curl -sf -m 1 "http://$ep/metrics" | awk '
+      $1 == "etcd_server_proposals_pending" { p = $2 }
+      $1 == "etcd_server_slow_apply_total" { a = $2 }
+      $1 == "etcd_disk_wal_fsync_duration_seconds_count" { fc = $2 }
+      $1 == "etcd_disk_wal_fsync_duration_seconds_sum" { fs = $2 }
+      $1 == "etcd_disk_backend_commit_duration_seconds_count" { cc = $2 }
+      $1 == "etcd_disk_backend_commit_duration_seconds_sum" { cs = $2 }
+      END { printf "pending %s slow-applies %s fsyncs %s (%.1fs) commits %s (%.1fs)",
+        p, a, fc, fs, cc, cs }' || echo "no metrics"
+  }
   profile() {
     curl -sf -o /dev/null "http://$ep/debug/pprof/profile?seconds=5" || true
     curl -sf -o /dev/null "http://$ep/debug/pprof/goroutine?debug=2" || true
@@ -244,6 +258,21 @@ for _ in 1 2; do
 done
 (while :; do profile; sleep 1; done) &
 bg+=($!)
+# Once a second, the host's load and pressure, the program's state and CPU
+# time (clock ticks) and, if the program has them, its metrics: a failed
+# check prints those of its time.
+smp=$(mktemp)
+(while :; do
+  st=$(sed 's/.*) //' /proc/$ppid/stat 2>/dev/null | awk '{ print $1, $12 + $13 }')
+  l="$(date +%T) load $(cut -d' ' -f1 /proc/loadavg)"
+  l+=" pressure cpu $(awk 'NR == 1 { print $2 }' /proc/pressure/cpu 2>/dev/null)"
+  l+=" io $(awk 'NR == 1 { print $2 }' /proc/pressure/io 2>/dev/null)"
+  l+=" program $st"
+  declare -F metrics >/dev/null && l+=" $(metrics)"
+  echo "$l"
+  sleep 1
+done) >>"$smp" 2>/dev/null &
+bg+=($!)
 chk=$(mktemp)
 (r=0; while :; do
   r=$((r + 1))
@@ -337,14 +366,36 @@ echo "--- checker"
 if [ $cstatus -eq 1 ]; then
   tail -12 "$chk"
   [ -n "$after" ] && echo "$after"
+  # The time from 20s before the first failed request to 2s after the last
+  # (HH:MM:SS; the program logs in UTC, as the hosts run).
+  first=$(grep -m1 -oE '^[0-9:]{8}\.[0-9]+ .* failed' "$chk" | cut -c1-8 || true)
+  last=$(grep -oE '^[0-9:]{8}\.[0-9]+ .* failed' "$chk" | tail -1 | cut -c1-8 || true)
+  if [ -n "$first" ]; then
+    from=$(date -u -d "$first 20 seconds ago" +%T)
+    to=$(date -u -d "$last 2 seconds" +%T)
+    echo "--- samples from $from to $to"
+    awk -v a="$from" -v b="$to" '$1 >= a && $1 <= b' "$smp"
+    echo "--- the program's warnings from $from to $to, by message"
+    grep -E '"level":"(warn|error)"' "$out" |
+      sed -n 's/.*"ts":"[0-9-]*T\([0-9:]*\)[^"]*".*"msg":"\([^"]*\)".*/\1 \2/p' |
+      awk -v a="$from" -v b="$to" '$1 >= a && $1 <= b {
+          m = substr($0, 10); if (!(m in n)) { f[m] = $1; o[++k] = m }
+          n[m]++; e[m] = $1 }
+        END { for (i = 1; i <= k; i++) printf "%5d %s-%s %s\n", n[o[i]], f[o[i]], e[o[i]], o[i] }' ||
+      true
+    echo "--- the first of them"
+    grep -E '"level":"(warn|error)"' "$out" |
+      awk -v a="$from" -v b="$to" '{ t = $0; sub(/.*"ts":"[0-9-]*T/, "", t); t = substr(t, 1, 8) }
+        t >= a && t <= b && n++ < 15' | cut -c1-400 || true
+  fi
   echo "--- the program's last warnings"
-  grep -E '"level":"(warn|error)"' "$out" | tail -30 | cut -c1-400
+  grep -E '"level":"(warn|error)"' "$out" | tail -10 | cut -c1-400 || true
 else
   tail -3 "$chk"
 fi
 fatal=0
 grep -qE "^panic|fatal error|unexpected signal|SIGSEGV" "$out" && fatal=1
-rm -f "$out" "$chk"
+rm -f "$out" "$chk" "$smp"
 # The checker is killed on success (143) and exits 1 on a bad read.
 [ $astatus -eq 0 ] && [ $alive -eq 1 ] && [ $fatal -eq 0 ] && [ $cstatus -ne 1 ] &&
   [ $fstatus -eq 0 ]
