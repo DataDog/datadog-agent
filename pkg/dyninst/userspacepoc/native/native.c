@@ -186,8 +186,19 @@ int dn_any_busy(void) {
 
 // Claims a context for a run on thread tid, preferring the one the thread
 // used last. Returns NULL if all are busy. The claim is sequentially
-// consistent (see dn_wd_sleeping).
+// consistent (see dn_wd_sleeping). An idle context is taken before a new one
+// is allocated, so that the contexts number at most the runs that were ever
+// in progress at once, rather than grow with the threads that run probes.
 static struct dn_ctx* dn_ctx_get(uint32_t tid) {
+  for (uint32_t n = 0; n < DN_NCTX; n++) {
+    uint32_t i = (tid + n) % DN_NCTX;
+    struct dn_ctx* c = __atomic_load_n(&dn_ctxs[i], __ATOMIC_ACQUIRE);
+    int idle = 0;
+    if (c && __atomic_compare_exchange_n(&c->busy, &idle, 1, 0,
+                                         __ATOMIC_SEQ_CST, __ATOMIC_RELAXED)) {
+      return c;
+    }
+  }
   for (uint32_t n = 0; n < DN_NCTX; n++) {
     uint32_t i = (tid + n) % DN_NCTX;
     struct dn_ctx* c = __atomic_load_n(&dn_ctxs[i], __ATOMIC_ACQUIRE);
@@ -484,6 +495,28 @@ static void dn_hash_remove(struct dn_map* m, uint32_t i) {
   m->states[i] = 0;
   for (uint32_t j = (i - 1) & mask; m->states[j] == 2; j = (j - 1) & mask) {
     m->states[j] = 0;
+  }
+}
+
+// Recounts the entries of the hash map whose lock is lock, if it is one, for
+// a run aborted while holding it. The abort may have landed between an
+// entry's change and the change of count: count would then drift from the
+// entries, down to a wrap that refuses every insert. Other changes leave the
+// table consistent: an insert sets the slot's state last, and a removal
+// aborted while it clears tombstones leaves some of them in place.
+static void dn_hash_repair(int* lock) {
+  for (const struct dn_map_desc* d = dn_map_descs; d->name; d++) {
+    struct dn_map* m = __atomic_load_n(d->state, __ATOMIC_ACQUIRE);
+    if (!m || &m->lock != lock ||
+        (m->type != BPF_MAP_TYPE_HASH && m->type != BPF_MAP_TYPE_LRU_HASH)) {
+      continue;
+    }
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < m->cap; i++) {
+      n += m->states[i] == 1;
+    }
+    m->count = n;
+    return;
   }
 }
 
@@ -807,6 +840,9 @@ int dn_guarded(uint32_t tid, uint32_t inject, void (*fn)(void*), void* arg,
                                   __ATOMIC_RELEASE, __ATOMIC_RELAXED);
     }
     if (c->lock) {
+      if (__atomic_load_n(c->lock, __ATOMIC_ACQUIRE) == c->id) {
+        dn_hash_repair(c->lock);
+      }
       int id = c->id;
       __atomic_compare_exchange_n(c->lock, &id, 0, 0, __ATOMIC_RELEASE,
                                   __ATOMIC_RELAXED);
@@ -1007,6 +1043,28 @@ int dn_set_var(const char* name, uint64_t value) {
     return 0;
   }
   return -ENOENT;
+}
+
+void dn_maps_clear(void) {
+  for (const struct dn_map_desc* d = dn_map_descs; d->name; d++) {
+    struct dn_map* m = __atomic_load_n(d->state, __ATOMIC_ACQUIRE);
+    if (!m ||
+        (m->type != BPF_MAP_TYPE_HASH && m->type != BPF_MAP_TYPE_LRU_HASH)) {
+      continue;
+    }
+    // No run is in progress (see DYNPOC_OP_CONFIG), but the lock orders the
+    // clearing before later runs. dn_lock is for runs only: it finds the
+    // caller's context from its stack.
+    int free = 0;
+    while (!__atomic_compare_exchange_n(&m->lock, &free, -1, 0,
+                                        __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+      free = 0;
+      dp_syscall(SYS_sched_yield, 0);
+    }
+    memset(m->states, 0, m->cap);
+    m->count = 0;
+    __atomic_store_n(&m->lock, 0, __ATOMIC_RELEASE);
+  }
 }
 
 int dn_map_create(const char* name, uint32_t value_size,

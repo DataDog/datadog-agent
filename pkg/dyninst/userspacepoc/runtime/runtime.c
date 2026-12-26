@@ -2083,6 +2083,7 @@ static int64_t do_cmd(const struct dynpoc_req_hdr *c, uint8_t *data,
     off_m_procid = cfg.off_m_procid;
     go_async_preempt_off =
         (const volatile int32_t *)(uintptr_t)cfg.async_preempt_off_addr;
+    dn_maps_clear();
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     return 0;
   case DYNPOC_OP_ALLOC_NEAR:

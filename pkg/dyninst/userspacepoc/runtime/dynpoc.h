@@ -47,7 +47,9 @@
 // the runtime answers each with a struct dynpoc_resp, in order.
 enum dynpoc_op {
   DYNPOC_OP_NONE = 0,
-  // Sets the runtime's settings: data is a struct dynpoc_config.
+  // Sets the runtime's settings: data is a struct dynpoc_config. It starts
+  // the installation of a program, sent while no probe runs, and also
+  // empties the program's hash maps.
   DYNPOC_OP_CONFIG = 1,
   // Maps executable memory within branch range of addr; arg is the size.
   // result_addr receives the address. The memory is never writable through

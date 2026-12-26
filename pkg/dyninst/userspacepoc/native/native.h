@@ -101,6 +101,12 @@ int dn_set_var(const char* name, uint64_t value);
 // Writes len bytes at addr, read-only memory included, without changing its
 // protection (runtime.c).
 int dynpoc_write_ro(void* addr, const void* data, uint32_t len);
+// Empties the hash maps. The array maps start out zeroed when created
+// (dn_map_create); the hash maps last across programs, and would otherwise
+// hold the entries an earlier program left: calls in progress that will
+// never return, and stack hashes that tell the program the agent has already
+// decoded a stack that its new decoder has never seen.
+void dn_maps_clear(void);
 int dn_map_create(const char* name, uint32_t value_size, uint32_t max_entries);
 int dn_map_write(const char* name, uint64_t off, const void* data, uint32_t len);
 
