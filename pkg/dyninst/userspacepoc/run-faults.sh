@@ -30,6 +30,7 @@ many="-fault-limit 1000000000"
 run segv -inject segv -inject-every 1000 $many
 run lock -inject lock -inject-every 1000 $many
 run ring -inject ring -inject-every 1000 $many
+run ring-committed -inject ring-committed -inject-every 1000 $many
 run trap -inject trap -inject-every 1000 $many
 run stack -inject stack -inject-every 5000 $many
 run hang -inject hang -inject-every 20000 -run-budget 5ms $many

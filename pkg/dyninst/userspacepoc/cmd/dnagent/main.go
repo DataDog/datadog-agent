@@ -52,7 +52,8 @@ func main() {
 	inject := flag.String("inject", "none", "test fault isolation: every "+
 		"-inject-every-th hit of each probe, the probe run does one of "+
 		"segv, hang, lock (segv holding a map or ring lock), ring (segv "+
-		"with a ring record reserved), trap, stack (stack overflow)")
+		"with a ring record reserved), ring-committed (segv right after a "+
+		"ring record is committed), trap, stack (stack overflow)")
 	injectEvery := flag.Uint("inject-every", 1000, "see -inject")
 	faultLimit := flag.Uint64("fault-limit", 1, "aborted runs after which "+
 		"the runtime disables a probe")

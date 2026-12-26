@@ -96,6 +96,7 @@ const (
 	InjectTrap
 	InjectStack
 	InjectSpin
+	InjectRingCommitted
 )
 
 // InjectByName maps the names the agents' -inject flag takes to values.
@@ -103,6 +104,7 @@ var InjectByName = map[string]uint32{
 	"none": InjectNone, "segv": InjectSegv, "hang": InjectHang,
 	"lock": InjectLock, "ring": InjectRing, "trap": InjectTrap,
 	"stack": InjectStack, "spin": InjectSpin,
+	"ring-committed": InjectRingCommitted,
 }
 
 // Probe mirrors struct dynpoc_probe.

@@ -100,6 +100,8 @@ enum dynpoc_test_inject {
                            // arm64).
   DYNPOC_INJECT_STACK = 6, // Unbounded recursion into the guard page.
   DYNPOC_INJECT_SPIN = 7,  // About 100µs of busy work, then a normal run.
+  DYNPOC_INJECT_RING_COMMITTED = 8, // A bad load right after a ring record
+                                    // is committed.
 };
 
 struct dynpoc_probe {

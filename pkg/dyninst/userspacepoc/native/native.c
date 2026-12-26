@@ -632,6 +632,11 @@ long dn_ringbuf_output(struct dn_map* m, const void* data, uint64_t size,
 #endif
   dn_ring_copy(m->ring_data, cap, prod + 8, data, size);
   __atomic_store_n(hdr, (uint32_t)size, __ATOMIC_RELEASE);
+#ifdef DYNPOC_TEST
+  if (c && c->inject == DYNPOC_INJECT_RING_COMMITTED) {
+    dn_test_fault();
+  }
+#endif
   // Released so that the compiler cannot move it above the commit: an
   // abort in between would leave the header busy for good.
   if (c) {

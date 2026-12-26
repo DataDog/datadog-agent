@@ -1985,6 +1985,7 @@ injection points are compiled into the runtime and enabled per probe):
 | `trap` | executes `__builtin_trap` (`ud2` and SIGILL on amd64, `brk` and SIGTRAP on arm64) |
 | `lock` | faults while holding a map lock |
 | `ring` | faults while holding a ring reservation |
+| `ring-committed` | faults right after committing a ring record: the abort must leave the record alone, since the consumer may already have read it and a later record may have taken its space |
 | `stack` | recurses into its context's guard page |
 | `hang` | spins until stopped |
 
