@@ -1302,17 +1302,35 @@ static __always_inline bool cmp_ord_to_bool(cmp_ord_result_t ord, cmp_op_t op) {
 // them in globals for the lifetime of the BPF program.
 // Swiss hash state packed into a uint64 to avoid a small variable at
 // the end of BSS where the compiler's 8-byte load would exceed the
-// map value size. Bit 0 = initialized, bit 1 = use_aes.
+// map value size. Bit 0 = initialized, bit 1 = use_aes, bit 2 = claimed.
 static uint64_t g_swiss_hash_flags = 0;
 #define SWISS_HASH_FLAG_INITIALIZED 1
 #define SWISS_HASH_FLAG_USE_AES     2
+#define SWISS_HASH_FLAG_CLAIMED     4
 // aeskeysched: 128 bytes of AES round keys.
 static uint8_t g_swiss_aeskeysched[128] = {};
 
 // Initialize the hash secret globals by reading from the traced process.
 // Returns true on success.
+//
+// The globals are shared by all CPUs. SWISS_HASH_FLAG_INITIALIZED is published
+// after the key bytes are written, and readers must not read the key bytes
+// before they observe it. Only the CPU that sets SWISS_HASH_FLAG_CLAIMED writes
+// the key bytes: a failed bpf_probe_read_user() zeroes its destination, so a
+// second writer could wipe a published key schedule. A CPU that finds the state
+// claimed returns false, as if initialization had failed for this event.
+//
+// BPF has no acquire load or release store on the kernels we support, so the
+// reader uses a fetching atomic OR of 0 (or the compare-and-swap) and the
+// writer an atomic exchange. The JITs emit these as fully ordered instructions
+// (e.g. LDSETAL, CASAL and SWPAL on arm64). A non-fetching atomic, which clang
+// emits for __sync_fetch_and_or() when the result is unused, is not ordered on
+// arm64.
 static __always_inline bool swiss_hash_ensure_initialized(void) {
-  if (g_swiss_hash_flags & SWISS_HASH_FLAG_INITIALIZED) return true;
+  if (__sync_fetch_and_or(&g_swiss_hash_flags, 0) &
+      SWISS_HASH_FLAG_INITIALIZED) {
+    return true;
+  }
 
   if (VARIABLE_runtime_dot_useAeshash == 0) {
     LOG(2, "swiss_hash: hash secret addresses not available");
@@ -1326,18 +1344,29 @@ static __always_inline bool swiss_hash_ensure_initialized(void) {
     return false;
   }
 
+  uint64_t flags = SWISS_HASH_FLAG_INITIALIZED;
   if (use_aes) {
-    g_swiss_hash_flags |= SWISS_HASH_FLAG_USE_AES;
+    flags |= SWISS_HASH_FLAG_USE_AES;
+    uint64_t prev = __sync_val_compare_and_swap(&g_swiss_hash_flags, 0,
+                                                SWISS_HASH_FLAG_CLAIMED);
+    if (prev & SWISS_HASH_FLAG_INITIALIZED) {
+      return true;
+    }
+    if (prev != 0) {
+      LOG(3, "swiss_hash: initialization in progress on another CPU");
+      return false;
+    }
     if (bpf_probe_read_user(g_swiss_aeskeysched, 128,
                              (void*)VARIABLE_runtime_dot_aeskeysched) != 0) {
       LOG(2, "swiss_hash: failed to read aeskeysched");
+      __sync_lock_test_and_set(&g_swiss_hash_flags, 0);
       return false;
     }
   }
   // Note: wyhash fallback (use_aes == false) is not supported. The hash_finish
   // function will report OOB for map index expressions on such systems.
 
-  g_swiss_hash_flags |= SWISS_HASH_FLAG_INITIALIZED;
+  __sync_lock_test_and_set(&g_swiss_hash_flags, flags);
   return true;
 }
 
