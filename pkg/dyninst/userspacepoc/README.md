@@ -894,8 +894,15 @@ code cannot use floating point, which the dyninst program does not need
   the hit is dropped and counted.
 - **vDSO lookup** uses the vDSO's section headers (the kernel maps the whole
   image); `clock_gettime` falls back to the system call if it is not found.
-- **Allocation** is one mmap per allocation, never freed. The runtime
-  allocates at configuration time and once per run context and per-CPU map.
+- **Memory is never freed.** The runtime has no `malloc`: each allocation
+  is its own anonymous mmap, so it takes at least a page, and nothing
+  unmaps it. The runtime allocates in three places: when the agent attaches
+  probes, for the program's maps (arrays, and the keys, values and slot
+  states of hash maps); when it makes a run context; and when a run context
+  first uses a per-CPU map, since each context keeps its own copy. A probe
+  hit allocates nothing after that. Every attach creates a new set of maps
+  and leaks the old one, so a process grows each time its probes change
+  (the chaos test attaches anew every round).
 - **Memory protections.** Text is written through `/proc/self/mem` and
   trampolines are double-mapped memfd pages, so nothing is writable and
   executable at once. The trampolines' fallback, an RWX page, breaks under
