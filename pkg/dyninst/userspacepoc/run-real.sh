@@ -79,7 +79,7 @@ etcd)
       if bin/etcdctl --endpoints "$ep" --command-timeout 20s "$@"; then
         return 0
       fi
-      echo "etcdctl $1 failed (try $try)" >&2
+      echo "$(date +%T.%N | cut -c1-12) etcdctl $1 failed (try $try)" >&2
     done
     return 1
   }
@@ -245,7 +245,11 @@ done
 (while :; do profile; sleep 1; done) &
 bg+=($!)
 chk=$(mktemp)
-(r=0; while :; do r=$((r + 1)); check $r >>"$chk" 2>&1 || exit 1; sleep 1
+(r=0; while :; do
+  r=$((r + 1))
+  echo "$(date +%T) check $r" >>"$chk"
+  check $r >>"$chk" 2>&1 || exit 1
+  sleep 1
 done) &
 cpid=$!
 if [ "${STORM:-0}" = 1 ]; then
@@ -305,13 +309,36 @@ if [ $alive = 1 ] && declare -F final >/dev/null; then
   final 2>&1 | awk '{ print } /FAIL|fail|incorrect|Error/ { bad = 1 } END { exit bad }'
   fstatus=$?
 fi
+# After a failed check, one more write with the load and the agent gone
+# tells a program that recovered from one that stays stuck, and the
+# server's own warnings say what it was waiting for.
+after=""
+if [ $cstatus -eq 1 ] && [ $alive = 1 ] && [ "$prog" = etcd ]; then
+  kill -STOP "${bg[@]}" 2>/dev/null
+  for p in "${bg[@]}"; do
+    pkill -P "$p" 2>/dev/null
+  done
+  kill -CONT $ppid 2>/dev/null
+  if ctl put chk/after after >/dev/null 2>&1; then
+    after="a put after the run: ok"
+  else
+    after="a put after the run: failed"
+  fi
+fi
 set -e
 echo "--- program (alive $alive)"
 # One process that reads all of its input: with pipefail, a head that exits
 # early would fail the script with the writer's SIGPIPE.
 awk '/dynpoc|panic|fatal error|SIGSEGV|unexpected signal/ && n++ < 40' "$out"
 echo "--- checker"
-tail -3 "$chk"
+if [ $cstatus -eq 1 ]; then
+  tail -12 "$chk"
+  [ -n "$after" ] && echo "$after"
+  echo "--- the program's last warnings"
+  grep -E '"level":"(warn|error)"' "$out" | tail -30 | cut -c1-400
+else
+  tail -3 "$chk"
+fi
 fatal=0
 grep -qE "^panic|fatal error|unexpected signal|SIGSEGV" "$out" && fatal=1
 rm -f "$out" "$chk"
