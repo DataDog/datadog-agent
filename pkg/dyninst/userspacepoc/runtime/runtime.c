@@ -432,12 +432,18 @@ static struct tblock {
 } tblocks[MAX_TRAMP_BLOCKS];
 static uint32_t ntblocks, nquarantined;
 
+// Reports whether [a, a + alen) lies inside [b, b + blen). Addresses come
+// from the agent, so neither sum may wrap.
+static int range_in(uint64_t a, uint64_t alen, uint64_t b, uint64_t blen) {
+  return a >= b && alen <= blen && a - b <= blen - alen;
+}
+
 // Returns the block that contains [addr, addr + len), or NULL if none does
 // (the block table was full when it was handed out).
 static struct tblock *tblock_find(uint64_t addr, uint64_t len) {
   for (uint32_t i = 0; i < ntblocks; i++) {
     struct tblock *b = &tblocks[i];
-    if (addr >= b->addr && addr + len <= b->addr + b->size) {
+    if (range_in(addr, len, b->addr, b->size)) {
       return b;
     }
   }
@@ -452,7 +458,7 @@ static int tramp_usable(uint64_t addr, uint64_t len) {
     return b->state == TB_USED;
   }
   for (int i = 0; i < ntramps; i++) {
-    if (addr >= tramps[i].rx && addr + len <= tramps[i].rx + tramps[i].used) {
+    if (range_in(addr, len, tramps[i].rx, tramps[i].used)) {
       return ntblocks == MAX_TRAMP_BLOCKS;
     }
   }
@@ -464,7 +470,7 @@ static int write_tramp(uint64_t addr, const uint8_t *data, uint32_t len) {
     return -EFAULT;
   }
   for (int i = 0; i < ntramps; i++) {
-    if (addr >= tramps[i].rx && addr + len <= tramps[i].rx + tramps[i].size) {
+    if (range_in(addr, len, tramps[i].rx, tramps[i].size)) {
       memcpy((void *)(tramps[i].rw + (addr - tramps[i].rx)), data, len);
       dp_clear_cache((void *)addr, (void *)(addr + len));
       return 0;
@@ -2125,7 +2131,7 @@ static int reclaim_check(const struct stw_slot *s, void *arg) {
 }
 
 static int in_block(uint64_t a, const struct tblock *b) {
-  return a >= b->addr && a < b->addr + b->size;
+  return a >= b->addr && a - b->addr < b->size;
 }
 
 // Fills [addr, addr + len) of a trampoline page with trapping instructions,
@@ -2133,7 +2139,7 @@ static int in_block(uint64_t a, const struct tblock *b) {
 // probe's code.
 static void tramp_fill_traps(uint64_t addr, uint64_t len) {
   for (int i = 0; i < ntramps; i++) {
-    if (addr >= tramps[i].rx && addr + len <= tramps[i].rx + tramps[i].size) {
+    if (range_in(addr, len, tramps[i].rx, tramps[i].size)) {
       uint8_t *w = (uint8_t *)(tramps[i].rw + (addr - tramps[i].rx));
 #if defined(__x86_64__)
       memset(w, 0xcc, len);
@@ -2352,7 +2358,8 @@ struct patch_one {
 // sites does.
 static int patch_prepare(struct patch_one *p, uint8_t *taken) {
   if (p->len == 0 || p->len > DYNPOC_SITE_MAX_LEN || p->lo > p->addr ||
-      p->addr + p->len > p->hi || p->hi - p->lo > (1u << 20)) {
+      p->addr > p->hi || p->hi - p->addr < p->len ||
+      p->hi - p->lo > (1u << 20)) {
     return -EINVAL;
   }
   if (!in_program_text(p->lo, p->hi)) {
