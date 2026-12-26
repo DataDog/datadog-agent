@@ -45,6 +45,10 @@
         "captures": {
           "entry": {
             "arguments": {
+              "x": {
+                "type": "float64",
+                "notCapturedReason": "unavailable"
+              },
               "tag": {
                 "type": "string",
                 "value": "match"
@@ -105,6 +109,10 @@
         "captures": {
           "entry": {
             "arguments": {
+              "x": {
+                "type": "float64",
+                "notCapturedReason": "unavailable"
+              },
               "tag": {
                 "type": "string",
                 "value": "miss"

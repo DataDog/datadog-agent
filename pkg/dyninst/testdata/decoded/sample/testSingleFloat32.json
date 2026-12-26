@@ -52,6 +52,16 @@
             "method": "main.testSingleFloat32"
           }
         },
+        "captures": {
+          "entry": {
+            "arguments": {
+              "x": {
+                "type": "float32",
+                "notCapturedReason": "unavailable"
+              }
+            }
+          }
+        },
         "evaluationErrors": [
           {
             "expr": "x",

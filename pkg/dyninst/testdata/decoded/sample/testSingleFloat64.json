@@ -52,6 +52,16 @@
             "method": "main.testSingleFloat64"
           }
         },
+        "captures": {
+          "entry": {
+            "arguments": {
+              "x": {
+                "type": "float64",
+                "notCapturedReason": "unavailable"
+              }
+            }
+          }
+        },
         "evaluationErrors": [
           {
             "expr": "x",

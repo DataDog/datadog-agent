@@ -1452,8 +1452,8 @@ func analyzeAllProbes(
 			}
 
 			// Keep known capture limitations distinct from unknown references.
-			// These variables are skipped below, but their template segments
-			// still need an explanation of why they cannot be evaluated.
+			// The snapshot shows these variables as unavailable, and their
+			// template segments explain why they cannot be evaluated.
 			markFloatRegisterSegments := func(name string) {
 				for _, seg := range segmentRefs[name] {
 					ap.template.Segments[seg.index] = ir.InvalidSegment{
@@ -1495,10 +1495,11 @@ func analyzeAllProbes(
 
 				switch {
 				case haveEntry && v.Role == ir.VariableRoleParameter:
-					// The entry event for a method probe.
+					// The entry event for a method probe. A float that is
+					// only in a floating-point register stays in the
+					// snapshot, where the compiler makes it unavailable.
 					if isFloatType(v) && floatIsRegisterOnly(entryIPs, v) {
 						markFloatRegisterSegments(v.Name)
-						continue
 					}
 					evKind = ir.EventKindEntry
 					exprKind = ir.RootExpressionKindArgument
@@ -1531,7 +1532,6 @@ func analyzeAllProbes(
 					}
 					if isFloatType(v) && floatIsRegisterOnly(ips, v) {
 						markFloatRegisterSegments(v.Name)
-						continue
 					}
 					// TODO: the exprKind should be argument for available arguments.
 					evKind = ir.EventKindLine
