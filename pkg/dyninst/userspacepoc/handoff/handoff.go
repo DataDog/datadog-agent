@@ -62,7 +62,9 @@ func Offer(ctx context.Context, socket string, h Hello, shm int,
 	if err != nil {
 		return err
 	}
-	exe, err := os.Open("/proc/self/exe")
+	// /proc/self names the thread group leader, whose exe link fails once it
+	// has exited; the calling thread's names the same file.
+	exe, err := os.Open("/proc/thread-self/exe")
 	if err != nil {
 		return err
 	}

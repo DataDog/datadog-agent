@@ -67,7 +67,7 @@ DP_HIDDEN __attribute__((noreturn)) void dp_abort(void);
 DP_HIDDEN long dp_spawn_thread(void (*fn)(void *), void *arg,
                                size_t stack_size);
 
-// Iterates over /proc/self/maps. Each call to dp_maps_next fills lo, hi and
+// Iterates over the process's maps. Each call to dp_maps_next fills lo, hi and
 // prot (PROT_* bits) and returns 1, or returns 0 at the end or on error.
 // Not reentrant: one iteration at a time, from the control thread.
 struct dp_maps {

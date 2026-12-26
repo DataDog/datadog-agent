@@ -197,7 +197,9 @@ type funcHead struct {
 // in place: nothing is copied. Each address it returns is checked against
 // the runtime's own lookup (runtime.FuncForPC).
 func findGoFuncs(names ...string) ([]GoFunc, error) {
-	f, err := elf.Open("/proc/self/exe")
+	// /proc/self names the thread group leader, whose exe and auxv fail once
+	// it has exited; the calling thread's are the process's too.
+	f, err := elf.Open("/proc/thread-self/exe")
 	if err != nil {
 		return nil, err
 	}
@@ -268,7 +270,7 @@ func findGoFuncs(names ...string) ([]GoFunc, error) {
 // auxvEntry returns the program's entry point where it was loaded
 // (AT_ENTRY).
 func auxvEntry() (uintptr, error) {
-	b, err := os.ReadFile("/proc/self/auxv")
+	b, err := os.ReadFile("/proc/thread-self/auxv")
 	if err != nil {
 		return 0, err
 	}
@@ -277,7 +279,7 @@ func auxvEntry() (uintptr, error) {
 			return uintptr(binary.LittleEndian.Uint64(b[i+8:])), nil
 		}
 	}
-	return 0, errors.New("no AT_ENTRY in /proc/self/auxv")
+	return 0, errors.New("no AT_ENTRY in /proc/thread-self/auxv")
 }
 
 const (

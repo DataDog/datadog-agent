@@ -295,7 +295,11 @@ void dp_init(void) {
   }
   uint64_t auxv[128];
   uint64_t phdr = 0, phnum = 0;
-  long fd = dp_open("/proc/self/auxv", O_RDONLY | O_CLOEXEC, 0);
+  // The process's files are read through /proc/thread-self, the calling
+  // thread's directory: /proc/self names the thread group leader, and its
+  // auxv, environ, maps, mem and exe fail once the leader has exited, which
+  // a program can do while its other threads go on.
+  long fd = dp_open("/proc/thread-self/auxv", O_RDONLY | O_CLOEXEC, 0);
   if (fd >= 0) {
     long n = dp_read((int)fd, auxv, sizeof(auxv));
     dp_close((int)fd);
@@ -318,7 +322,7 @@ void dp_init(void) {
     }
   }
   dp_exe_bias = exe_bias((const Elf64_Phdr *)(uintptr_t)phdr, phnum);
-  fd = dp_open("/proc/self/environ", O_RDONLY | O_CLOEXEC, 0);
+  fd = dp_open("/proc/thread-self/environ", O_RDONLY | O_CLOEXEC, 0);
   if (fd >= 0) {
     long n;
     while (env_len < (long)sizeof(env_buf) - 1 &&
@@ -539,11 +543,11 @@ void dp_log(const char *fmt, ...) {
 }
 
 // ---------------------------------------------------------------------------
-// /proc/self/maps.
+// /proc/thread-self/maps (see dp_init for why not /proc/self).
 
 long dp_maps_open(struct dp_maps *m) {
   m->len = m->pos = 0;
-  long fd = dp_open("/proc/self/maps", O_RDONLY | O_CLOEXEC, 0);
+  long fd = dp_open("/proc/thread-self/maps", O_RDONLY | O_CLOEXEC, 0);
   m->fd = (int)fd;
   return fd < 0 ? fd : 0;
 }

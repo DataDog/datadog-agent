@@ -761,6 +761,14 @@ stepping over it. On arm64 it is built with `-ffixed-x28`: non-cgo
 Go programs keep `g` in x28, and their signal handlers trust x28 whatever
 code they interrupted (cgo programs reload `g` from TLS instead).
 
+The runtime, goload and handoff open these files, `maps`, `mem` and `exe`
+through `/proc/thread-self` rather than `/proc/self`, and the runtime's
+`process_vm_readv` names the calling thread rather than the process:
+`/proc/self` and the pid name the thread group leader, and a program can end
+its leader thread while the others go on, after which the leader's memory
+cannot be read through them. testprog's `TESTPROG_EXIT_LEADER=1` runs it
+that way.
+
 The entry point is `dynpoc_start()`: it creates the shared memory and the
 control thread, and returns the shared memory's descriptor or a negative
 errno. `goload.Start(image)`

@@ -1533,7 +1533,9 @@ static int ctl_copy(void *dst, const void *src, uint64_t n) {
   if (!__atomic_load_n(&no_vm_readv, __ATOMIC_RELAXED)) {
     struct iovec local = {.iov_base = dst, .iov_len = n};
     struct iovec remote = {.iov_base = (void *)src, .iov_len = n};
-    long got = dp_syscall(SYS_process_vm_readv, self_pid, &local,
+    // The calling thread's tid, not the pid, which names the thread group
+    // leader: once the leader has exited, its pid has no memory to read.
+    long got = dp_syscall(SYS_process_vm_readv, dp_gettid(), &local,
                           1 /* liovcnt */, &remote, 1 /* riovcnt */,
                           0 /* flags */);
     if (got == (long)n) {
@@ -1701,7 +1703,8 @@ static int stw_saved_pc_inside(const struct stw_slot *s, uint64_t lo,
 
 static int proc_mem_fd = -1;
 
-// Writes program text once, through /proc/self/mem: the kernel writes
+// Writes program text once, through /proc/thread-self/mem (opened by
+// dynpoc_start; see dp_init for why not /proc/self): the kernel writes
 // through the read-only private mapping (breaking copy-on-write), so the
 // text never becomes writable. Returns 0 if every byte was written; the
 // caller checks the live bytes either way.
@@ -2877,14 +2880,14 @@ static int start_locked(void) {
   const char *clob = dp_getenv("DYNPOC_CLOBBER");
   clobber_regs = clob && clob[0] == '1';
 #endif
-  // Program text is written only through /proc/self/mem. Kernels that
+  // Program text is written only through /proc/thread-self/mem. Kernels that
   // refuse forced writes (proc_mem.force_override=never) refuse the open
   // here, or the first write; the mprotect alternative is refused on the
   // same hardened hosts (MemoryDenyWriteExecute, SELinux execmod).
   if (proc_mem_fd < 0) {
-    proc_mem_fd = (int)dp_open("/proc/self/mem", O_RDWR | O_CLOEXEC, 0);
+    proc_mem_fd = (int)dp_open("/proc/thread-self/mem", O_RDWR | O_CLOEXEC, 0);
     if (proc_mem_fd < 0) {
-      dp_log("dynpoc: /proc/self/mem: errno %d\n", -proc_mem_fd);
+      dp_log("dynpoc: /proc/thread-self/mem: errno %d\n", -proc_mem_fd);
       int r = proc_mem_fd;
       proc_mem_fd = -1;
       return r;
