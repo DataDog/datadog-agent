@@ -222,6 +222,7 @@ func findGoFuncs(names ...string) ([]GoFunc, error) {
 	// in an unknown layout gives an error rather than a fault.
 	size := uintptr(sec.Size)
 	if hdr.pclnOffset >= size ||
+		size-hdr.pclnOffset < unsafe.Sizeof(funcHead{}) ||
 		uintptr(hdr.nfunc) > (size-hdr.pclnOffset)/unsafe.Sizeof(functab{}) ||
 		hdr.funcnameOffset >= size {
 		return nil, errors.New(".gopclntab: offsets past its end")

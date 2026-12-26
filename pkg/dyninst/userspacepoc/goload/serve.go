@@ -238,10 +238,10 @@ func (rt *Runtime) run() {
 // stopped calls dynpoc_stw_act with Go's world stopped. Everything the
 // runtime needs is prepared before the stop: between the stop and the start
 // the goroutine runs only callC, which is NOSPLIT, on the C stack, so it
-// allocates nothing, takes no lock, and neither grows its stack nor reaches
-// a preemption point. The goroutine stays on its thread across the stop.
-//
-//go:nosplit
+// allocates nothing and takes no lock. What follows runs as it does after
+// the runtime's own stops: startTheWorld may grow the goroutine's stack,
+// and stopTheWorld keeps it from being preempted until the start. The
+// goroutine stays on its thread across the stop.
 func (rt *Runtime) stopped() {
 	runtime.LockOSThread()
 	callC(rt.stwBegin, rt.stack)
