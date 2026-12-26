@@ -143,6 +143,25 @@ func OpenFile(path string) (*Binary, error) {
 	return b, nil
 }
 
+// Check refuses the executable at path as OpenFile does, for a reader of
+// the file other than this package (one that extracts its symbols, say).
+func Check(path string) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	st, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	f, err := elf.NewFile(file)
+	if err != nil {
+		return err
+	}
+	return checkSizes(f, st.Size())
+}
+
 // The limits on what the agent reads from an executable, which is the
 // target's: a section's size is what the agent allocates to read it, and the
 // file's size bounds nothing, as the file may be sparse. MaxDWARF is the most
@@ -187,9 +206,10 @@ func checkSizes(f *elf.File, fileSize int64) error {
 				return fmt.Errorf("section %s decompresses from %d bytes to %d",
 					s.Name, s.FileSize, size)
 			}
-			if dwarfSize += size; dwarfSize > MaxDWARF {
+			if size > MaxDWARF-dwarfSize {
 				return fmt.Errorf("more than %d bytes of DWARF", MaxDWARF)
 			}
+			dwarfSize += size
 		}
 	}
 	var tables []*elf.Section
@@ -214,9 +234,10 @@ func checkSizes(f *elf.File, fileSize int64) error {
 		if s.Flags&elf.SHF_COMPRESSED != 0 {
 			return fmt.Errorf("section %s is compressed", s.Name)
 		}
-		if tablesSize += s.Size; tablesSize > MaxTables {
+		if s.Size > MaxTables-tablesSize {
 			return fmt.Errorf("more than %d bytes of symbols and pclntab", MaxTables)
 		}
+		tablesSize += s.Size
 	}
 	return nil
 }
@@ -387,6 +408,9 @@ func asyncPreemptOff(d *dwarf.Data, e *dwarf.Entry) uint64 {
 // FuncAt returns the name of the function whose symbol contains the
 // runtime address pc.
 func (b *Binary) FuncAt(pc uint64) (string, error) {
+	if pc < b.Bias {
+		return "", fmt.Errorf("%#x is below the load bias %#x", pc, b.Bias)
+	}
 	v := pc - b.Bias
 	last := sort.Search(len(b.funcs), func(i int) bool { return b.funcs[i].Value > v }) - 1
 	for i := last; i >= 0 && b.funcs[i].Value == b.funcs[last].Value; i-- {

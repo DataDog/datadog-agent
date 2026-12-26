@@ -5,6 +5,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
+	"runtime"
 )
 
 // PCDATA_UnsafePoint values (internal/abi).
@@ -86,14 +88,23 @@ func loadPclntab(f *elf.File, syms []elf.Symbol) (*pclntab, error) {
 	return t, nil
 }
 
-// funcTab decodes the entry of the function at file address vaddr.
-// funcTab reads the table of the function at vaddr, of size bytes.
-func (t *pclntab) funcTab(vaddr, size uint64) (*funcTab, error) {
+// funcTab reads the table of the function at file address vaddr, of size
+// bytes. The table is the target's: an offset in it that points past its
+// end is an error.
+func (t *pclntab) funcTab(vaddr, size uint64) (_ *funcTab, retErr error) {
+	defer func() {
+		if r := recover(); r != nil {
+			if _, ok := r.(runtime.Error); !ok {
+				panic(r)
+			}
+			retErr = fmt.Errorf("malformed pclntab: %v", r)
+		}
+	}()
 	le := binary.LittleEndian
 	tab, quantum, textStart, nfunc := t.tab, t.quantum, t.textStart, t.nfunc
 	pctab, pcln := t.pctab, t.pcln
-	if vaddr < textStart {
-		return nil, errors.New("address below text start")
+	if vaddr < textStart || vaddr-textStart > math.MaxUint32 {
+		return nil, fmt.Errorf("%#x is not within 4 GiB above the text start", vaddr)
 	}
 	off := uint32(vaddr - textStart)
 

@@ -22,6 +22,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/dyninst/symdb"
 	symdbuploader "github.com/DataDog/datadog-agent/pkg/dyninst/symdb/uploader"
 	"github.com/DataDog/datadog-agent/pkg/dyninst/userspacepoc/handoff"
+	"github.com/DataDog/datadog-agent/pkg/dyninst/userspacepoc/internal/binfo"
 )
 
 const symdbPath = "/symdb/v1/input"
@@ -84,6 +85,12 @@ func uploadSymbols(ctx context.Context, h handoff.Hello, exe string,
 		}
 	}()
 	start := time.Now()
+	// The executable is the target's: the same limits apply as to the
+	// agent's own reads of it.
+	if err := binfo.Check(exe); err != nil {
+		log.Printf("agentprobes: symbol upload: %v", err)
+		return err
+	}
 	u.Path = symdbPath
 	it := symdb.PackagesIterator(exe, object.NewInMemoryLoader(),
 		symdb.ExtractOptions{Scope: symdb.ExtractScopeModulesFromSameOrg})
