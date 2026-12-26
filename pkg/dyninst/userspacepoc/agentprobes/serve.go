@@ -38,7 +38,7 @@ type RemoteConfig interface {
 func Serve(ctx context.Context, l *handoff.Listener, rc RemoteConfig,
 	cfg Config) error {
 	s := &server{rc: rc, cfg: cfg, procs: map[string]*process{},
-		notify: make(chan struct{}, 1)}
+		starting: map[string]bool{}, notify: make(chan struct{}, 1)}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var wg sync.WaitGroup
@@ -75,6 +75,9 @@ type server struct {
 	mu sync.Mutex
 	// procs are the connected processes, by runtime ID.
 	procs map[string]*process
+	// starting has the runtime IDs whose handoff is in progress: between
+	// the removal of the session it replaces and the insertion of its own.
+	starting map[string]bool
 	// pending are the subscription requests to send.
 	pending []*pbgo.ConfigSubscriptionRequest
 	notify  chan struct{}
@@ -96,7 +99,17 @@ func (s *server) run(ctx context.Context, conn *handoff.Conn) {
 	// with the same PID, can replace it: any local user can connect, and one
 	// claiming another process's runtime ID would otherwise take its probes
 	// and upload snapshots in its name.
+	// One handoff at a time per runtime ID: a second one would find no
+	// session to compare its PID with while the first starts. The tracer
+	// connects again a second later.
 	s.mu.Lock()
+	if s.starting[id] {
+		s.mu.Unlock()
+		log.Printf("agentprobes: pid %d: a handoff for its runtime ID is "+
+			"in progress", conn.PID)
+		_ = conn.Close()
+		return
+	}
 	old := s.procs[id]
 	if old != nil && old.conn.PID != conn.PID && !isDone(old.conn.Done()) {
 		s.mu.Unlock()
@@ -106,17 +119,22 @@ func (s *server) run(ctx context.Context, conn *handoff.Conn) {
 		return
 	}
 	delete(s.procs, id)
+	s.starting[id] = true
 	s.mu.Unlock()
 	if old != nil {
 		old.close(false /* detach */)
 	}
 	p, err := startProcess(conn, s.cfg)
 	if err != nil {
+		s.mu.Lock()
+		delete(s.starting, id)
+		s.mu.Unlock()
 		log.Printf("agentprobes: pid %d: %v", conn.PID, err)
 		_ = conn.Close()
 		return
 	}
 	s.mu.Lock()
+	delete(s.starting, id)
 	s.procs[id] = p
 	s.queue(&pbgo.ConfigSubscriptionRequest{
 		RuntimeId: id, Action: pbgo.ConfigSubscriptionRequest_TRACK,
