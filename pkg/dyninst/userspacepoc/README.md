@@ -943,12 +943,16 @@ What makes sure the chaos is about probes that run:
   line runs on every call: nested calls, a loop, floating point, strings, a
   panic recovered on three calls in four, and many arguments. `-pkgs main.hot
   -want-all-fire` probes only them, keeps each round going until all its
-  probes fired (for up to 5s, 30s with `CONTEND=1`), and fails unless every
+  probes fired (for up to 20s, `-fire-wait`), and fails unless every
   probe fired. A probe on `hotRun`, which runs the other hot functions
   400 times, is left out of a round in which fewer than 16 `hotRun` calls
   ended (testprog counts them in `main.hotRunsDone`, which the agent reads),
   and a probe on `hotGC`, which collects on one call in 8, out of a round in
-  which no collecting call ended (`main.hotGCRunsDone`).
+  which no collecting call ended (`main.hotGCRunsDone`). A silent probe on
+  a line inlined from a callee is not counted either: `hotSigjmpRun`'s
+  `sigjmpBurstMu.Unlock` has the mutex's slow path, which runs only when a
+  goroutine waits in `Lock`, and the case only calls `TryLock`. Sweeps
+  leave such lines out of their check for the same reason.
   `soak.sh` runs a third of its chaos runs so.
 - The hot case also allocates lists of pointers (`hotAlloc`), makes round
   trips through a server goroutine (`hotChan`: its goroutine parks and

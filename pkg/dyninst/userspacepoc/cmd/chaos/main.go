@@ -59,6 +59,8 @@ type candidate struct {
 	// files: code inlined from callees, such as a mutex's slow path, which
 	// need not run on every call.
 	inlined map[uint64]bool
+	// inlinedLines holds the lines (file:line) of those rows.
+	inlinedLines map[string]bool
 }
 
 func main() {
@@ -151,7 +153,7 @@ func main() {
 	}
 	cands := candidates(t.Bin.File(), t.Bin.Funcs(), strings.Split(*pkgs, ","))
 	funcs := newFuncTable(t.Bin.Funcs())
-	var hot hotSpecs
+	hot := hotSpecs{inlined: map[string]bool{}}
 	log.Printf("pid %d: %d candidate functions", pid, len(cands))
 	text := textSegment(t.Bin.File(), s.ExeBias)
 	// The addresses of testprog's counts of finished hotRun and hotCgoRun
@@ -218,6 +220,9 @@ func main() {
 	for _, c := range cands {
 		for pc := range c.inlined {
 			sweeps.inlined[pc] = true
+		}
+		for l := range c.inlinedLines {
+			hot.inlined[c.name+"@"+l] = true
 		}
 	}
 	bad := map[string]string{} // function: why it cannot be probed
@@ -484,7 +489,7 @@ func main() {
 				// workload can take a while to come round when other probes,
 				// spinning, slow the loops it ends.
 				if !*wantAllFire || now.Sub(start) > *fireWait ||
-					allFired(specs, firedFns(ses, funcs)) {
+					allFired(specs, firedFns(ses, funcs), hot.inlined) {
 					break
 				}
 			}
@@ -552,7 +557,7 @@ func main() {
 			// after an expiry, only those that fired say something.
 			hot.learn(specs, ses, funcs)
 		} else {
-			silent := *wantAllFire && !allFired(specs, firedFns(ses, funcs))
+			silent := *wantAllFire && !allFired(specs, firedFns(ses, funcs), hot.inlined)
 			if silent {
 				log.Printf("round %d: probes silent after %v", st.rounds,
 					time.Since(start).Round(time.Millisecond))
@@ -873,12 +878,16 @@ type hotSpecs struct {
 	fired    int // Attached probes that fired at least once.
 	attached int
 	silent   []string // Specs of the attached probes that did not fire.
+	// inlined holds the specs of lines inlined from callees, such as a
+	// mutex's slow path, which need not run at all.
+	inlined map[string]bool
 }
 
 // record adds the specs of the round whose probe fired: a site's hits count
 // for the function that contains it, which has one spec per round.
 // The probes of a silent function in idle, which did not run to its end
-// during the round, are left out.
+// during the round, and silent probes on lines inlined from callees, are
+// left out.
 func (h *hotSpecs) record(specs []string, ses *driver.Session, funcs funcTable,
 	idle map[string]bool) {
 	if h.known == nil {
@@ -889,6 +898,10 @@ func (h *hotSpecs) record(specs []string, ses *driver.Session, funcs funcTable,
 		fn, _, _ := strings.Cut(sp, "@")
 		if !fired[fn] && idle[fn] {
 			log.Printf("silent, but few calls of its workload ended in the round: %s", sp)
+			continue
+		}
+		if !fired[fn] && h.inlined[sp] {
+			log.Printf("silent, but its line is inlined from a callee: %s", sp)
 			continue
 		}
 		h.attached++
@@ -960,10 +973,11 @@ func firedFns(ses *driver.Session, funcs funcTable) map[string]bool {
 	return fired
 }
 
-// allFired reports whether the function of each spec is in fired.
-func allFired(specs []string, fired map[string]bool) bool {
+// allFired reports whether the function of each spec is in fired, other
+// than the specs in inlined, whose lines need not run.
+func allFired(specs []string, fired, inlined map[string]bool) bool {
 	for _, sp := range specs {
-		if fn, _, _ := strings.Cut(sp, "@"); !fired[fn] {
+		if fn, _, _ := strings.Cut(sp, "@"); !fired[fn] && !inlined[sp] {
 			return false
 		}
 	}
@@ -1190,13 +1204,15 @@ func candidates(f *elf.File, syms []elf.Symbol, prefixes []string) []candidate {
 				entryFile[i] = le.File.Name
 				continue
 			}
+			loc := fmt.Sprintf("%s:%d", le.File.Name, le.Line)
 			if le.File.Name != entryFile[i] {
 				if cs[i].inlined == nil {
 					cs[i].inlined = map[uint64]bool{}
+					cs[i].inlinedLines = map[string]bool{}
 				}
 				cs[i].inlined[le.Address] = true
+				cs[i].inlinedLines[loc] = true
 			}
-			loc := fmt.Sprintf("%s:%d", le.File.Name, le.Line)
 			if seen[i] == nil {
 				seen[i] = map[string]bool{}
 			}
