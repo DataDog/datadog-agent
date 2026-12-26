@@ -227,8 +227,18 @@ if kill -0 $tpid 2>/dev/null; then
   echo "TARGET HUNG: still running ${hangsecs}s after the agents finished"
   for t in /proc/$tpid/task/*; do
     echo "  $(cut -d' ' -f1-3 $t/stat 2>/dev/null) wchan $(cat $t/wchan 2>/dev/null)" \
-      "syscall $(cut -d' ' -f1 $t/syscall 2>/dev/null)"
+      "syscall $(cut -d' ' -f1 $t/syscall 2>/dev/null)" \
+      "sigblk $(awk '$1 == "SigBlk:" { print $2 }' $t/status 2>/dev/null)"
   done
+  # Every thread's stack, C frames included: a thread that blocks every
+  # signal, as Go's needm does while it waits for an extra M (lockextra),
+  # prints nothing on the SIGQUIT below. The target lets any process trace
+  # it (PR_SET_PTRACER).
+  if command -v gdb >/dev/null; then
+    echo "--- the target's threads (gdb)"
+    timeout 120 gdb -p $tpid -batch -ex "thread apply all bt 16" 2>&1 |
+      grep -E '^Thread|^#' || true
+  fi
   kill -QUIT $tpid 2>/dev/null
   sleep 5
   kill -KILL $tpid 2>/dev/null
