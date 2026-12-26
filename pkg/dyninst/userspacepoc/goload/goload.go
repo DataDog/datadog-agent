@@ -69,7 +69,7 @@ func Start(image []byte) (int, error) {
 		return -1, fmt.Errorf("goload: dynpoc_start: %w", syscall.Errno(-r))
 	}
 	shmFD = int(r)
-	if os.Getenv("DYNPOC_GOSTW") == "1" {
+	if os.Getenv("DYNPOC_GOSTW") != "0" {
 		if err := startGoSTW(syms); err != nil {
 			fmt.Fprintf(os.Stderr, "goload: Go's stop of the world: %v\n", err)
 		}

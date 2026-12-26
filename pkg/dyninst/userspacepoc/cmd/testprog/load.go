@@ -34,7 +34,7 @@ func loadRuntime(path, socket string) error {
 }
 
 // printGoSTW prints the stops that Go's stop of the world served for the
-// runtime (DYNPOC_GOSTW=1), if any.
+// runtime, if any.
 func printGoSTW() {
 	st := goload.GoSTWStats()
 	if st.Stops == 0 && st.Timeouts == 0 {

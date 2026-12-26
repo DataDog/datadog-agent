@@ -16,7 +16,8 @@ import (
 	"unsafe"
 )
 
-// Go's stop of the world for the runtime's patches (DYNPOC_GOSTW=1): a
+// Go's stop of the world for the runtime's patches (the default;
+// DYNPOC_GOSTW=0 keeps the signal stop): a
 // goroutine that the runtime's control thread asks to stop Go's world with
 // runtime.stopTheWorld, instead of stopping every thread with signals (see
 // gostw_attempt in runtime.c).

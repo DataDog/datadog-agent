@@ -9,8 +9,8 @@
 # long rounds of unthrottled probes on them, for billions of probe runs
 # over a soak. The others are the toggle, fault and agent-crash suites.
 # Chaos, flood and real runs stop the world for patches with Go's own stop
-# (DYNPOC_GOSTW=1, see goload) in half the runs, and with signals in the
-# others.
+# (the default, see goload) in half the runs, and with signals
+# (DYNPOC_GOSTW=0) in the others. The other suites use the default.
 # A run's knobs are not drawn independently: of SOAK_CANDIDATES (default 50)
 # random draws, a run takes the one whose pairs of knob values have run the
 # least so far, relative to how often each pair is meant to run, so rare

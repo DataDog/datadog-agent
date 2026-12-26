@@ -1738,7 +1738,7 @@ static int fault_chains_installed(void) {
 }
 
 // Go's stop of the world, as an alternative to signals. goload starts a
-// goroutine that serves this struct (DYNPOC_GOSTW=1): it waits for a
+// goroutine that serves this struct (unless DYNPOC_GOSTW=0): it waits for a
 // request, stops Go's world with runtime.stopTheWorld, reports it, waits
 // for the control thread to finish, and starts the world again. The control
 // thread then writes with every goroutine at a safe point and every P

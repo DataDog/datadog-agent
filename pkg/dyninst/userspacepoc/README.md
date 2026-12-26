@@ -232,11 +232,11 @@ runtime should become a plugin of `libdd_go_hook` or stay separate is open.
      (arm64) before going back to the program.
 4. **Remove.** Removal is the same `PATCH` with the original bytes.
 
-### Go's stop of the world (`DYNPOC_GOSTW=1`, prototype)
+### Go's stop of the world (the default; `DYNPOC_GOSTW=0` turns it off)
 
-With `DYNPOC_GOSTW=1` in the target's environment, the runtime stops Go's
-world for its patches and stub reclaims instead of stopping every thread
-with signals:
+By default, the runtime stops Go's world for its patches and stub reclaims
+instead of stopping every thread with signals; `DYNPOC_GOSTW=0` in the
+target's environment keeps the signal stop:
 - `goload.Start` starts a goroutine, locked to its thread, that serves a
   struct the runtime exports (`dynpoc_gostw`). For a stop, the control
   thread posts a request; the goroutine calls `runtime.stopTheWorld`,
@@ -300,9 +300,9 @@ with signals:
   that fails too (it stops the world as well) marks the process broken
   for good, even when the cause was a passing shortage of CPU.
 - A program without the goroutine (one the tracer or goload did not start,
-  or Go before 1.21) keeps the signal stop. So do the toggle, fault and
-  agent-crash suites; `soak.sh` picks the mode at random for its chaos,
-  flood and real runs. testprog prints the stops the goroutine served, and
+  or Go before 1.21) keeps the signal stop. The toggle, fault and
+  agent-crash suites use the default; `soak.sh` picks the mode at random
+  for its chaos, flood and real runs. testprog prints the stops the goroutine served, and
   how long they took, at its exit.
 - Open question, for when the soaks have tested it: whether to remove the
   signal stop. Most of its machinery (the stop signals, the per-thread
