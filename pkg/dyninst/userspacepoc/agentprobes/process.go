@@ -92,6 +92,10 @@ type process struct {
 	// agent cannot track: a removal failed, and so did the runtime reset
 	// that followed. No probe is installed again.
 	broken error
+	// orphans are the sessions abandoned without a successful reset: their
+	// leases still run, so that the runtime removes their probes once this
+	// agent stops the heartbeats.
+	orphans []*driver.Session
 	// emitting has the probes that reported EMITTING.
 	emitting map[string]bool
 
@@ -319,6 +323,9 @@ func (a *process) abandon(ses *driver.Session, err error) {
 		a.broken = fmt.Errorf("probes could not be removed (%v), and "+
 			"resetting the runtime failed: %w", err, rerr)
 		log.Printf("agentprobes: %v", a.broken)
+		if ses != nil {
+			a.orphans = append(a.orphans, ses)
+		}
 	}
 }
 
@@ -441,6 +448,9 @@ func (a *process) doClose(detach bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.ses != nil && !detach {
+		// The lease outlives the heartbeat: the runtime removes the probes
+		// when it expires.
+		a.ses.EndHeartbeat()
 		a.sink.Flush()
 		a.ses, a.sink = nil, nil
 	}
@@ -452,6 +462,22 @@ func (a *process) doClose(detach bool) {
 			a.sink.Flush()
 			a.ses, a.sink = nil, nil
 		}
+	}
+	for _, ses := range a.orphans {
+		ses.EndHeartbeat()
+	}
+	a.orphans = nil
+	// Nothing uses the client or the target any more: the poller has
+	// exited, the leases' goroutines too, and update returns once stop is
+	// closed.
+	if a.target != nil {
+		if err := a.target.Close(); err != nil {
+			log.Printf("agentprobes: closing the executable: %v", err)
+		}
+		a.target = nil
+	}
+	if err := a.client.Close(); err != nil {
+		log.Printf("agentprobes: unmapping the shared memory: %v", err)
 	}
 	a.logs.Close()
 	a.logsFactory.Stop()

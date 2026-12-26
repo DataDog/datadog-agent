@@ -61,11 +61,16 @@ type Binary struct {
 // /proc/self/fd link to a descriptor the process passed. bias is its load
 // bias, which the runtime reports: runtime addresses are file addresses plus
 // bias.
-func Open(path string, bias uint64) (*Binary, error) {
+func Open(path string, bias uint64) (_ *Binary, retErr error) {
 	b, err := OpenFile(path)
 	if err != nil {
 		return nil, err
 	}
+	defer func() {
+		if retErr != nil {
+			_ = b.Close()
+		}
+	}()
 	if b.f.Type != elf.ET_DYN && bias != 0 {
 		return nil, fmt.Errorf("load bias %#x for a fixed-address executable", bias)
 	}
@@ -88,9 +93,21 @@ func OpenFile(path string) (*Binary, error) {
 	}
 	d, err := f.DWARF()
 	if err != nil {
+		_ = f.Close()
 		return nil, fmt.Errorf("no DWARF: %w", err)
 	}
-	return newBinary(path, f, d)
+	b, err := newBinary(path, f, d)
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return b, nil
+}
+
+// Close closes the executable. Nothing read from it lazily (say, a
+// function's code) can be read afterwards.
+func (b *Binary) Close() error {
+	return b.f.Close()
 }
 
 func newBinary(path string, f *elf.File, d *dwarf.Data) (*Binary, error) {

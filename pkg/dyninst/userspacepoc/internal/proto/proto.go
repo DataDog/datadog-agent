@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -280,7 +281,7 @@ type Client struct {
 // Open maps the runtime's shared memory, from the file descriptor fd that
 // the tracer passed, and waits for the runtime to be ready. It does not keep
 // fd.
-func Open(fd int, timeout time.Duration) (*Client, error) {
+func Open(fd int, timeout time.Duration) (_ *Client, retErr error) {
 	deadline := time.Now().Add(timeout)
 	var st syscall.Stat_t
 	if err := syscall.Fstat(fd, &st); err != nil {
@@ -305,6 +306,11 @@ func Open(fd int, timeout time.Duration) (*Client, error) {
 		return nil, err
 	}
 	c := &Client{mem: mem, S: (*Shm)(unsafe.Pointer(&mem[0]))}
+	defer func() {
+		if retErr != nil {
+			_ = c.Close()
+		}
+	}()
 	c.last = atomic.LoadUint64(&c.S.CmdSeq)
 	for atomic.LoadUint64(&c.S.Magic) != Magic ||
 		atomic.LoadUint64(&c.S.Ready) != 1 {
@@ -327,6 +333,17 @@ func Open(fd int, timeout time.Duration) (*Client, error) {
 		return nil, errors.New("layout mismatch: out ring data offset")
 	}
 	return c, nil
+}
+
+// Close unmaps the shared memory. Nothing may use the client or what it
+// returned (its S, a Lease that still runs) afterwards.
+func (c *Client) Close() error {
+	if c.mem == nil {
+		return nil
+	}
+	err := syscall.Munmap(c.mem)
+	c.mem, c.S = nil, nil
+	return err
 }
 
 const (
@@ -471,27 +488,54 @@ func PollRing(r *BRing, data []byte, max int, fn func([]byte)) int {
 	return n
 }
 
+// Lease is a lease that StartLease started.
+type Lease struct {
+	c      *Client
+	once   sync.Once
+	done   chan struct{}
+	exited chan struct{}
+}
+
 // StartLease makes the runtime remove every probe if the agent stops
 // incrementing the heartbeat for longer than lease (the agent died or
-// hangs). The returned function ends the lease.
-func (c *Client) StartLease(lease time.Duration) (stop func()) {
+// hangs). A goroutine increments the heartbeat until the lease's Stop or
+// EndHeartbeat.
+func (c *Client) StartLease(lease time.Duration) *Lease {
 	atomic.AddUint64(&c.S.Heartbeat, 1)
 	atomic.StoreUint64(&c.S.LeaseNs, uint64(lease))
-	done := make(chan struct{})
+	l := &Lease{c: c, done: make(chan struct{}), exited: make(chan struct{})}
 	go func() {
+		defer close(l.exited)
 		t := time.NewTicker(lease / 4)
 		defer t.Stop()
 		for {
 			select {
-			case <-done:
+			case <-l.done:
 				return
 			case <-t.C:
 				atomic.AddUint64(&c.S.Heartbeat, 1)
 			}
 		}
 	}()
-	return func() {
-		close(done)
-		atomic.StoreUint64(&c.S.LeaseNs, 0)
-	}
+	return l
+}
+
+// EndHeartbeat stops incrementing the heartbeat, and returns once the
+// goroutine that increments it has exited. The lease stays: unless the agent
+// starts another, the runtime removes every probe once it expires.
+func (l *Lease) EndHeartbeat() {
+	l.once.Do(func() { close(l.done) })
+	<-l.exited
+}
+
+// Stop ends the lease: the runtime keeps the probes without a heartbeat.
+func (l *Lease) Stop() {
+	l.EndHeartbeat()
+	atomic.StoreUint64(&l.c.S.LeaseNs, 0)
+}
+
+// ClearLease ends any lease, whoever started it, without stopping a
+// heartbeat.
+func (c *Client) ClearLease() {
+	atomic.StoreUint64(&c.S.LeaseNs, 0)
 }

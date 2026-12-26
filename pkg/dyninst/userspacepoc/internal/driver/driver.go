@@ -171,6 +171,9 @@ func (t *Target) Close() error {
 	if t.obj != nil {
 		errs = append(errs, t.obj.Close())
 	}
+	if t.Bin != nil {
+		errs = append(errs, t.Bin.Close())
+	}
 	return errors.Join(errs...)
 }
 
@@ -311,8 +314,9 @@ type Session struct {
 	// failed is the error of the first patch that sync could not change:
 	// unpatched then says what the session wanted, not what is in place,
 	// and the session can only be abandoned (see errFailed).
-	failed    error
-	stopLease func()
+	failed error
+	// hb is the session's lease while the session holds it, or nil.
+	hb *proto.Lease
 	// lease is set if the session has a lease, and expiries is the
 	// runtime's count of lease expiries when it started.
 	lease    bool
@@ -336,11 +340,15 @@ func Open(shm int, timeout time.Duration) (*proto.Client, error) {
 	}
 	n, err := Reset(c)
 	if err != nil {
+		_ = c.Close()
 		return nil, err
 	}
 	if n > 0 {
 		log.Printf("removed %d sites left by a previous agent", n)
 	}
+	// A lease left by a previous session protects nothing now, and would
+	// otherwise expire while this agent has no session of its own.
+	c.ClearLease()
 	return c, nil
 }
 
@@ -419,11 +427,11 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (retSes *Session, retEr
 			n, proto.MaxProbes)
 	}
 	t0 := time.Now()
-	ses := &Session{C: c, stopLease: func() {}}
+	ses := &Session{C: c}
 	if opts.Lease > 0 {
 		ses.lease = true
 		ses.expiries = atomic.LoadUint64(&s.StatLeaseExpiries)
-		ses.stopLease = c.StartLease(opts.Lease)
+		ses.hb = c.StartLease(opts.Lease)
 	}
 	defer func() {
 		if retErr == nil {
@@ -1092,8 +1100,26 @@ func (ses *Session) Abandon() (int, error) {
 		return n, err
 	}
 	ses.stopLease()
-	ses.stopLease = func() {}
 	return n, nil
+}
+
+// stopLease ends the session's lease, if it still holds one.
+func (ses *Session) stopLease() {
+	if ses.hb != nil {
+		ses.hb.Stop()
+		ses.hb = nil
+	}
+}
+
+// EndHeartbeat stops the heartbeat of the session's lease but keeps the
+// lease: unless the agent starts another, the runtime removes the session's
+// probes once it expires. It is for a session the agent drops without
+// removing its probes, say because its process is going away.
+func (ses *Session) EndHeartbeat() {
+	if ses.hb != nil {
+		ses.hb.EndHeartbeat()
+		ses.hb = nil
+	}
 }
 
 // SharesSite returns the index of the probe whose site probe i shares, or
