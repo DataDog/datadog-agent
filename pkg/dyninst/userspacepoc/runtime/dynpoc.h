@@ -82,9 +82,10 @@ enum dynpoc_op {
   DYNPOC_OP_PATCH_SET = 10,
   // Gives probe slot addr to a new probe, configured by data (a struct
   // dynpoc_probe_cfg), disabled and with no link and no fault-handling
-  // entries. Its earlier entries move to the retired ring: a thread can
-  // still be in the earlier probe's stub. result_addr receives the slot's
-  // new generation.
+  // entries. Its earlier entries move to a free retired entry: a thread
+  // can still be in the earlier probe's stub. With none free, even after a
+  // reclaim, it fails with -ENOSPC. result_addr receives the slot's new
+  // generation.
   DYNPOC_OP_PROBE_SET = 11,
   // Sets the fault-handling entries of probe slot addr: data is a struct
   // dynpoc_remap. The displaced instructions and the trap stub must be in

@@ -12,6 +12,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"sync"
 	"time"
@@ -38,7 +39,7 @@ type RemoteConfig interface {
 func Serve(ctx context.Context, l *handoff.Listener, rc RemoteConfig,
 	cfg Config) error {
 	s := &server{rc: rc, cfg: cfg, procs: map[string]*process{},
-		starting: map[string]bool{}, notify: make(chan struct{}, 1)}
+		starting: map[string]session{}, notify: make(chan struct{}, 1)}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var wg sync.WaitGroup
@@ -77,7 +78,7 @@ type server struct {
 	procs map[string]*process
 	// starting has the runtime IDs whose handoff is in progress: between
 	// the removal of the session it replaces and the insertion of its own.
-	starting map[string]bool
+	starting map[string]session
 	// pending are the subscription requests to send.
 	pending []*pbgo.ConfigSubscriptionRequest
 	notify  chan struct{}
@@ -102,7 +103,7 @@ func (s *server) run(ctx context.Context, conn *handoff.Conn) {
 	// session to compare its PID with while the first starts. The tracer
 	// connects again a second later.
 	s.mu.Lock()
-	if s.starting[id] {
+	if _, ok := s.starting[id]; ok {
 		s.mu.Unlock()
 		log.Printf("agentprobes: pid %d: a handoff for its runtime ID is "+
 			"in progress", conn.PID)
@@ -117,8 +118,15 @@ func (s *server) run(ctx context.Context, conn *handoff.Conn) {
 		_ = conn.Close()
 		return
 	}
+	self := session{id: id, pid: conn.PID, uid: conn.UID}
+	if why := refusal(s.sessions(), self); why != "" {
+		s.mu.Unlock()
+		log.Printf("agentprobes: pid %d: %s", conn.PID, why)
+		_ = conn.Close()
+		return
+	}
 	delete(s.procs, id)
-	s.starting[id] = true
+	s.starting[id] = self
 	s.mu.Unlock()
 	if old != nil {
 		old.close(false /* detach */)
@@ -156,6 +164,56 @@ func (s *server) run(ctx context.Context, conn *handoff.Conn) {
 	}
 	s.mu.Unlock()
 	p.close(detach)
+}
+
+// session is a handed-off process's session, connected or starting.
+type session struct {
+	id       string
+	pid, uid int
+}
+
+// maxSessionsPerUID bounds the sessions of the processes of one user.
+const maxSessionsPerUID = 1024
+
+// sessions returns the sessions that are starting, or connected and not
+// yet ended. s.mu is held.
+func (s *server) sessions() []session {
+	var out []session
+	for id, p := range s.procs {
+		if !isDone(p.conn.Done()) {
+			out = append(out, session{id: id, pid: p.conn.PID, uid: p.conn.UID})
+		}
+	}
+	for _, ss := range s.starting {
+		out = append(out, ss)
+	}
+	return out
+}
+
+// refusal says why the process of session c may not start it, given the
+// sessions live, or returns "". A process has one session at a time, and a
+// user at most maxSessionsPerUID: any local user can connect, with any
+// runtime ID, and each session costs the agent a connection, goroutines, a
+// Remote Config subscription and, once it has probes, a parse of the
+// process's executable. The session that c replaces (its runtime ID) does
+// not count.
+func refusal(live []session, c session) string {
+	n := 0
+	for _, l := range live {
+		if l.id == c.id {
+			continue
+		}
+		if l.pid == c.pid {
+			return fmt.Sprintf("it has a session already, with runtime ID %s", l.id)
+		}
+		if l.uid == c.uid {
+			n++
+		}
+	}
+	if n >= maxSessionsPerUID {
+		return fmt.Sprintf("its user (UID %d) has %d sessions already", c.uid, n)
+	}
+	return ""
 }
 
 // queue adds a subscription request. s.mu is held.

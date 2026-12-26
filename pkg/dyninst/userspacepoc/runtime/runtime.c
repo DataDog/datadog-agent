@@ -103,9 +103,9 @@ static struct probe probes[DYNPOC_MAX_PROBES];
 
 // The fault-handling entries of probes whose slots went to other probes:
 // stubs are not unmapped, and a thread can still be in an earlier probe's
-// stub after its site was restored. A ring, whose oldest entry goes.
+// stub after its site was restored. An entry is free (reloc_pc and trap_pc
+// both 0) once a reclaim has freed the stubs it points into.
 static struct dynpoc_remap retired[DYNPOC_MAX_RETIRED];
-static uint64_t nretired;
 
 // A request that stops Go's world (see stw_request): what runs with the
 // world stopped, its result (-ECANCELED if it did not run), and the step
@@ -481,7 +481,7 @@ static int map_tramp(uint64_t at, uint64_t size) {
 // The stubs alloc_near handed out. A stub the agent frees (or every stub,
 // once a reset restored every site) is quarantined: a thread can still run
 // it, or a handler it called. tramp_reclaim frees the quarantined stubs once
-// a stop of every thread shows none can return to one.
+// a stop of Go's world shows none can return to one.
 #define MAX_TRAMP_BLOCKS 16384
 enum { TB_USED = 1, TB_QUARANTINED, TB_FREE };
 static struct tblock {
@@ -571,7 +571,7 @@ static void tblock_add(uint64_t addr, uint64_t size) {
   }
 }
 
-// Quarantined stubs from which a reclaim is worth a stop of every thread
+// Quarantined stubs from which a reclaim is worth a stop of Go's world
 // before mapping more trampoline memory.
 #define RECLAIM_MIN 32
 
@@ -1910,21 +1910,67 @@ static void remap_set(struct dynpoc_remap *e, const struct dynpoc_remap *v) {
   }
 }
 
-// DYNPOC_OP_PROBE_SET.
+// A free entry of retired, or NULL.
+static struct dynpoc_remap *retired_free(void) {
+  for (int i = 0; i < DYNPOC_MAX_RETIRED; i++) {
+    struct dynpoc_remap *e = &retired[i];
+    if (!__atomic_load_n(&e->reloc_pc, __ATOMIC_ACQUIRE) &&
+        !__atomic_load_n(&e->trap_pc, __ATOMIC_ACQUIRE)) {
+      return e;
+    }
+  }
+  return NULL;
+}
+
+// The PROBE_SET request in progress (see probe_set).
+static struct {
+  uint64_t slot;
+  struct dynpoc_probe_cfg pc;
+} ps;
+
+static int64_t probe_set_apply(uint64_t *gen_out);
+
+static int64_t probe_set_after_reclaim(uint64_t *gen_out) {
+  if (stw_result) {
+    return stw_result;
+  }
+  return probe_set_apply(gen_out);
+}
+
+// DYNPOC_OP_PROBE_SET. The slot's fault-handling entries, if it has any,
+// move to a free entry of retired. With none free, a reclaim may free some
+// (it clears the entries pointing into the stubs it frees); with none free
+// after it, the request fails with -ENOSPC and changes nothing.
 static int64_t probe_set(uint64_t slot, const uint8_t *data, uint32_t len,
                          uint64_t *gen_out) {
-  struct dynpoc_probe_cfg pc;
-  if (slot >= DYNPOC_MAX_PROBES || len != sizeof(pc)) {
+  if (slot >= DYNPOC_MAX_PROBES || len != sizeof(ps.pc)) {
     return -EINVAL;
   }
-  memcpy(&pc, data, sizeof(pc));
+  ps.slot = slot;
+  memcpy(&ps.pc, data, sizeof(ps.pc));
+  struct probe *p = &probes[slot];
+  if ((p->remap.reloc_pc || p->remap.trap_pc) && !retired_free() &&
+      nquarantined > 0) {
+    return reclaim_request(probe_set_after_reclaim);
+  }
+  return probe_set_apply(gen_out);
+}
+
+static int64_t probe_set_apply(uint64_t *gen_out) {
+  uint64_t slot = ps.slot;
+  const struct dynpoc_probe_cfg pc = ps.pc;
   struct probe *p = &probes[slot];
   struct dynpoc_probe_stat *st = &shm->probes[slot];
+  struct dynpoc_remap *r = NULL;
+  if (p->remap.reloc_pc || p->remap.trap_pc) {
+    if (!(r = retired_free())) {
+      return -ENOSPC;
+    }
+  }
   probe_enable((uint32_t)slot, 0);
   __atomic_store_n(&p->next, 0, __ATOMIC_RELEASE);
-  if (p->remap.reloc_pc || p->remap.trap_pc) {
-    remap_set(&retired[nretired % DYNPOC_MAX_RETIRED], &p->remap);
-    nretired++;
+  if (r) {
+    remap_set(r, &p->remap);
   }
   static const struct dynpoc_remap none;
   remap_set(&p->remap, &none);
