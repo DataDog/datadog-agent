@@ -54,8 +54,9 @@ type cResp struct {
 // handed over on, until the connection fails. The runtime then restores
 // every site it patched and disables every probe, and Serve closes conn and
 // returns the error. A request for a lease (DYNPOC_OP_LEASE) makes a read
-// that waits longer than the lease fail too: the agent hangs, or was
-// stopped. Only one Serve runs at a time.
+// or a write that waits longer than the lease fail too: the agent hangs, or
+// was stopped, or sends requests without reading the responses. Only one
+// Serve runs at a time.
 func (rt *Runtime) Serve(conn *net.UnixConn) error {
 	rt.serving.Lock()
 	defer rt.serving.Unlock()
@@ -88,7 +89,7 @@ func (rt *Runtime) Serve(conn *net.UnixConn) error {
 		}
 		le.PutUint64(out[0:], uint64(res.result))
 		le.PutUint64(out[8:], res.addr)
-		if _, err := conn.Write(out[:]); err != nil {
+		if err := writeFull(conn, out[:], lease); err != nil {
 			return rt.end(conn, err)
 		}
 	}
@@ -130,6 +131,66 @@ func readFull(conn *net.UnixConn, b []byte, lease time.Duration) error {
 		return err
 	}
 	return nil
+}
+
+// writeFull writes b to conn. With a lease, each write waits at most the
+// lease for room in the socket's buffer, which the agent makes by reading
+// responses. As in readFull, a write that times out while the socket has
+// room means only that this goroutine ran late, and the next write takes
+// no deadline.
+func writeFull(conn *net.UnixConn, b []byte, lease time.Duration) error {
+	late := false
+	for n := 0; n < len(b); {
+		var deadline time.Time
+		if lease > 0 && !late {
+			deadline = time.Now().Add(lease)
+		}
+		if err := conn.SetWriteDeadline(deadline); err != nil {
+			return err
+		}
+		m, err := conn.Write(b[n:])
+		n += m
+		late = false
+		if err == nil || m > 0 {
+			continue
+		}
+		var ne net.Error
+		if errors.As(err, &ne) && ne.Timeout() && writable(conn) {
+			late = true
+			continue
+		}
+		return err
+	}
+	return nil
+}
+
+// pollFd mirrors struct pollfd.
+type pollFd struct {
+	fd      int32
+	events  int16
+	revents int16
+}
+
+const pollOut = 0x4
+
+// writable reports whether conn's send buffer has room.
+func writable(conn *net.UnixConn) bool {
+	rc, err := conn.SyscallConn()
+	if err != nil {
+		return false
+	}
+	var ready bool
+	if err := rc.Control(func(fd uintptr) {
+		p := pollFd{fd: int32(fd), events: pollOut}
+		var zero syscall.Timespec
+		n, _, errno := syscall.Syscall6(syscall.SYS_PPOLL,
+			uintptr(unsafe.Pointer(&p)), 1, /* nfds */
+			uintptr(unsafe.Pointer(&zero)), 0 /* sigmask */, 0, 0)
+		ready = errno == 0 && n == 1 && p.revents&pollOut != 0
+	}); err != nil {
+		return false
+	}
+	return ready
 }
 
 // pending reports whether bytes wait to be read on conn.
