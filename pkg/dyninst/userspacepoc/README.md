@@ -74,7 +74,7 @@ Where else they differ:
 | | `libdd_go_hook` | This PoC |
 |---|---|---|
 | Loaded by | `LD_PRELOAD`, or the SSI injector's plugin (`DD_INJECT_PLUGINS=go`). A static binary needs a launcher that switches it to cgo mode, on x86-64 only. | The tracer, with the pure-Go loader (`goload`); cgo and static builds, on both architectures |
-| When it patches | Once, at startup: in its constructors, or at the first `pthread_create` where constructors do not run (musl), while Go has one thread | Any time, into live code, as probes arrive, under its own stop-the-world (see [How a probe is installed](#how-a-probe-is-installed)) |
+| When it patches | Once, at startup: in its constructors, or at the first `pthread_create` where constructors do not run (musl), while Go has one thread | Any time, into live code, as probes arrive, under Go's stop of the world (`runtime.stopTheWorld`, from the control goroutine; see [How a probe is installed](#how-a-probe-is-installed)) |
 | Probe kinds | Function entry, after the stack check, so that a restart through `morestack` does not run it twice. A span ends at an entry hook on the function called next (`finishRequest`); exit trampolines, which replaced return addresses, were dropped. | Entry, line and return probes (returns patch the start of each epilogue; panics are seen through `runtime.recovery`) |
 | Instructions displaced | PC-relative branches and loads relocated, on both architectures | amd64 adjusts RIP-relative operands and emulates calls, other branches make the site refused; arm64 emulates `B`, `BL`, `BLR`, conditional branches, `ADR` and `ADRP` at a line, and refuses literal loads, and any PC-relative instruction between an entry site and its injection PC |
 | Writing code | `mprotect` of text to RWX around the write; trampolines on RWX pages | Writes through `/proc/thread-self/mem`; trampolines on double-mapped memfd pages, so no page is ever writable and executable |
@@ -187,18 +187,18 @@ sequenceDiagram
   TR->>GL: Serve(the connection), in the control goroutine
   AG->>AG: map the shared memory, read the executable from its fd
   AG->>GL: RESET, which removes whatever an earlier agent left
-  AG->>GL: LEASE
-  loop four times per lease period
-    AG->>GL: PING
-  end
 ```
+
+The agent reads the executable's DWARF and tables later, when it first
+compiles probes for the process.
 
 ### Installing probes
 
 The driver compiles the probes with dyninst's pipeline, loads the program's
 constants and maps, writes the stubs, and then patches. The requests before
 the patches go in two pipelines (`proto.Client.Pipeline`): the client writes
-all of a pipeline's requests and then reads their answers, so the control
+a pipeline's requests without waiting for their answers, and reads the
+answers as they come back, so the control
 goroutine serves them in one go, without waiting for the agent between two
 of them. Sent one at a time, the hundreds of requests of an attach each
 waited for the program's scheduler to run the goroutine again, and in a
@@ -214,6 +214,10 @@ sequenceDiagram
   participant GO as Go's world
   RC->>AG: probe definitions for the runtime ID
   AG->>AG: compile with dyninst (irgen, stack machine, SerializeNative)
+  AG->>CG: LEASE
+  loop four times per lease period, until the session ends
+    AG->>CG: PING
+  end
   AG->>CG: pipeline: CONFIG, DN_VAR, DN_MAP, DN_MAP_WRITE, then PROBE_SET and ALLOC_NEAR for each probe
   CG-->>AG: an answer for each, in order
   AG->>AG: build the stubs at the addresses handed out
@@ -234,8 +238,8 @@ which the control goroutine makes itself, between two calls into the
 runtime. A request that needs one returns `CMD_STW` from `dynpoc_exec`,
 with everything it can prepare done; the goroutine stops the world, calls
 the runtime's action, starts the world, and calls `dynpoc_resume`, which
-finishes the request (or asks for another stop: an `ALLOC_NEAR` that finds
-no free stub reclaims the quarantined ones first).
+finishes the request (or asks for another stop: an `ALLOC_NEAR` or a
+`PROBE_SET` may reclaim the quarantined stubs first).
 
 ```mermaid
 sequenceDiagram
@@ -266,7 +270,7 @@ flowchart TD
   hit["A goroutine reaches a patched site"] --> how{"jmp or int3?"}
   how -- "jmp" --> stub
   how -- "int3: the trap handler<br/>sets the PC to the stub" --> stub
-  stub["Stub: stack-bound check (amd64), pushes scratch<br/>registers, the probe id and a resume address"]
+  stub["Stub: for an entry, the stack-bound check (amd64)<br/>and the prologue up to the injection PC;<br/>pushes scratch registers, the probe id and a resume address"]
   stub --> body["Shared body: switch to the g0 stack,<br/>save the registers and flags"]
   body --> hnd["Handler: the slot's generation, enabled,<br/>the thread id from m.procid"]
   hnd --> run["Guarded run on a run context's stack:<br/>the dyninst event program"]
@@ -394,15 +398,19 @@ stateDiagram-v2
    more than 4GiB in all or to more than 32 times its stored size (a
    sparse file costs its owner nothing).
 2. **Set up the runtime.** The agent sends `CONFIG` with the struct offsets,
-   then `ALLOC_NEAR`, which maps a trampoline page within branch range of the
-   site. The page is a `memfd` mapped twice: executable near the site and
+   then `ALLOC_NEAR`, which hands out stub space within branch range of the
+   site, mapping a trampoline page when no page in range has room. The page is a `memfd` mapped twice: executable near the site and
    writable elsewhere, so no page is ever writable and executable (an
    anonymous RWX page is the fallback when the kernel refuses an executable
    memfd). The agent generates the per-probe stub for that address and sends
-   `WRITE`, which goes through the writable alias. It also fills in the
-   probe's argument description (registers, kinds) in shared memory.
+   `WRITE`, which goes through the writable alias. It loads the program's
+   constants and maps (`DN_VAR`, `DN_MAP`, `DN_MAP_WRITE`) and configures
+   each probe slot (`PROBE_SET`, `PROBE_REMAP`, `PROBE_LINK`,
+   `PROBE_ENABLE`), all in two pipelines (see
+   [Installing probes](#installing-probes)).
 3. **Patch.** The agent sends `PATCH_SET` with the new bytes and the
-   region bounds of every site of one Live Debugger probe. The runtime
+   region bounds of every site of the attach (every probe's entry, returns
+   and lines). The runtime
    changes them all in one stop of Go's world, or none of them (see
    [Go's stop of the world](#gos-stop-of-the-world)):
    - Before the stop, it checks each site (bounds, overlaps with other
@@ -551,18 +559,25 @@ does, with Go's world stopped by Go's own `runtime.stopTheWorld`.
   waiting on it completes. A stop that waits for a starved process waits;
   nothing times it out or calls it off, and the agent's request times out
   after 10s, which closes the connection.
-- **The cost.** One stop per `PATCH_SET`, per reset, and per stub reclaim.
+- **The cost.** One stop per `PATCH_SET` or reset that changes text, and
+  one per stub reclaim (which an `ALLOC_NEAR` or a `PROBE_SET` may ask for).
   testprog and dnagent print how many stops the runtime made and how long
   they took (`Stops`, the longest wait for the world to stop, and the
   longest stop).
 
 ### Patch region (amd64)
 
-The region is the prologue's stack-bound check: `CMPQ SP|R12, 16(R14)`
+For an entry probe of a function with a stack-bound check, the region is
+the check: `CMPQ SP|R12, 16(R14)`
 followed by `JLS morestack`. For small frames that is 4+2 bytes at the entry.
 For medium frames it is the same pair after a `LEAQ`. A 5-byte `jmp rel32`
-replaces it, and any remaining bytes become `int3`. This region is safe to
-overwrite with live threads for three reasons:
+replaces it, and any remaining bytes become `int3`. Other sites (entries of
+frameless functions, inlined copies, lines and returns) are planned at a PC
+(`plan.AMD64At`): a jmp where it fits, otherwise an int3 (see
+[Line probes](#line-probes) and
+[Entry probes in frameless functions](#entry-probes-in-frameless-functions)).
+The check's region is safe to overwrite with live threads for three
+reasons:
 
 - **No parked goroutine has a PC inside the region.** The compiler marks
   everything from the `JLS` through the end of the prologue as an
@@ -589,24 +604,34 @@ function targets the interior of the region.
 
 The patch replaces the single instruction after the prologue's `B.LS
 morestack`, usually the `str x30, [sp, #-N]!` that allocates the frame, with a
-`B` to the trampoline. A 4-byte patch has no interior. The instruction must
-not be PC-relative. arm64 also goes through stop-the-world, because the
+`B` to the trampoline. A 4-byte patch has no interior. The instructions from
+it up to dyninst's injection PC are copied into the stub, and must not be
+PC-relative or branches; when the injection PC is the patched instruction
+itself, it is displaced after the probe and emulated if it is PC-relative. arm64 also goes through stop-the-world, because the
 architecture only allows concurrent modification of code when both the old
 and the new instruction are in a short list (B, BL, NOP, ...), and a store is
 not on it.
 
 ### Trampolines
 
-Both arches run the probe *after* the relocated stack-bound check. A call
-that goes through `morestack` restarts at the entry and fires once.
+For entry probes of functions with a stack-bound check, both arches run the
+probe *after* the check. A call that goes through `morestack` restarts at
+the entry and fires once. Other sites (frameless entries, inlined copies,
+lines, returns) have no check to relocate.
 
 The **per-probe stub** is generated by the agent:
 
-1. On amd64 only, it runs the relocated check (`CMP`, then `JBE rel32` back
-   to the function's `morestack` call).
+1. On amd64, for an entry with a check, it runs the relocated check (`CMP`,
+   then `JBE rel32` back to the function's `morestack` call). For an entry
+   probe it then runs copies of the prologue instructions up to dyninst's
+   injection PC (the frame setup), so the probe sees the registers and
+   stack as they are there, and after the probe it jumps to the injection
+   PC.
 2. It pushes a few scratch registers, the probe id and a resume address onto
-   the goroutine stack: 40 bytes on amd64, 64 on arm64. The check guarantees
-   far more headroom than that. On arm64 the top 16 of the 64 bytes are left
+   the goroutine stack: 40 bytes on amd64, 64 on arm64. A stack-bound check
+   guarantees far more headroom than that; a site in a function without one
+   shares the space Go leaves below SP with the nosplit chain it is in (see
+   the stack headroom bullet under [Line probes](#line-probes)). On arm64 the top 16 of the 64 bytes are left
    alone: Go saves the caller's frame pointer at `-8(SP)`, below the stack
    pointer, and reloads it from there in the epilogue. (An earlier 48-byte
    stub stored its resume address in that slot. Nothing crashed, but the
@@ -627,7 +652,8 @@ The shared body:
 3. Calls the C handler.
 4. Restores state and switches back to the goroutine stack.
 5. Returns to the stub, which pops its scratch registers, runs the displaced
-   instructions (arm64, and amd64 line probes) and jumps back into the
+   instructions (sites planned at a PC, on both arches, and arm64 entries
+   whose injection PC is the patched instruction) and jumps back into the
    function.
 
 No C code ever runs on the goroutine stack, which is the problem that rules out
@@ -641,8 +667,7 @@ and [Guarded runs](#guarded-runs)).
 
 `DYNPOC_CLOBBER=1` makes the handler overwrite the argument registers and the
 flags after the run, before returning, so the stress target detects any state the
-trampoline fails to restore. It, `DYNPOC_NO_STW=1` and the injected
-misbehavior of the fault tests (`dnagent -inject`) work only in
+trampoline fails to restore. It and the injected misbehavior of the fault tests (`dnagent -inject`) work only in
 `libdynpoc-test.so`, which the Makefile builds next to `libdynpoc.so` with
 `-DDYNPOC_TEST`; `LIB=libdynpoc-test.so ./run-dn.sh` uses it, and
 `run-faults.sh` always does.
@@ -718,7 +743,7 @@ descriptor, and `handoff.Offer` connects to the agent's Unix socket
 (`DD_LIVE_PROBES_SOCKET`, by default `/var/run/datadog/live-probes.sock`)
 and sends one message: a JSON hello (protocol version, runtime ID,
 service, env, version, git metadata) with two descriptors in `SCM_RIGHTS`,
-the shared memory and `/proc/self/exe`, opened by the process itself. The
+the shared memory and `/proc/thread-self/exe`, opened by the process itself. The
 agent takes the peer's PID and UID from `SO_PEERCRED`, not from the
 message. It then needs nothing else from the process: it compiles against
 `/proc/self/fd/<n>` (its own copy of the executable's descriptor), sends
@@ -751,6 +776,11 @@ Decisions and what they leave out:
   runtime ID of one still connected is refused, since any local user can
   connect; one claiming the ID of a process that disconnected gets that
   ID's probes, as a process could by asking Remote Config for them.
+- A process has one session at a time, and the processes of one user at
+  most 1024 (`agentprobes.refusal`): each session costs the agent a
+  connection, goroutines, a Remote Config subscription and, once it has
+  probes, a parse of the process's executable, and the runtime ID is the
+  process's to choose.
 - The shared memory's PID is the target's in its own PID namespace, and
   `SO_PEERCRED`'s is in the agent's, so the agent does not compare them.
 - The executable's load bias comes from the runtime: `AT_PHDR` less the
@@ -801,7 +831,8 @@ checks:
 - that its text segment, read from `/proc/pid/mem`, equals the ELF's.
 
 `CRASHES=n` first runs n agents that kill themselves at a random moment,
-so that the next one finds what the lease restored.
+so that the next one finds what the runtime restored when the dead
+agent's connection ended.
 
 `STORM=1` adds to the target's workload:
 - floods of SIGURG to each of its threads, every 20µs;
@@ -815,9 +846,10 @@ times a second, while the agent patches it.
 `STALL=1` freezes the agent instead, for up to 1s every 1 to 3 seconds,
 with a 300ms lease: the runtime removes its probes while it is stopped, in
 the middle of an attach, a toggle or a poll. The run fails unless some
-session lost its lease; each one that does waits for the runtime to
-finish restoring the sites (`restoring`, which it sets before it counts the
-expiry), checks the target's text and is then detached.
+session lost its lease; each one that does waits for the target to close
+the connection (the control goroutine restores every site before it
+closes it), takes the runtime back when the target hands it over again,
+and checks the target's text.
 
 `CONTEND=1` pins the target and the agents to one or two CPUs, shared
 with twice as many busy loops, and runs the target at nice 10: threads
@@ -980,6 +1012,18 @@ The load is CockroachDB's own workloads (TPC-C with four warehouses, kv and
 bank), the checker is `sqlcheck` with the pgx driver, and after the agent
 `cockroach workload check tpcc` verifies TPC-C's consistency conditions.
 
+<a id="cockroachdb-on-the-current-code"></a>
+On the current code (amd64, 8 CPUs, 300 s, `run-real.sh cockroach 300`),
+66 of 67 rounds attached, with 395 distinct probes; the probe program ran
+1.2M times, with 334K int3 hits and 248K events, no decode errors, and
+TPC-C's checks passed. The one compile error was a probe on
+`(*handleRaftReadyStats).String`, which the compiler generates for a method
+with a value receiver and which has no DWARF of its own, so dyninst cannot
+target it. It had 260 returns without an entry, all held by the event
+buffer until its budget evicted them (the summary counts each in both
+totals), and the output ring dropped 754K records while the agent fell
+behind, which is how an entry's event goes missing (see below).
+
 Probes on etcd showed what decoding costs for large values: the decoder
 (`pkg/dyninst/decode`, which the eBPF path uses too) renders an array held
 in a captured value element by element, with no cap on the count, so a
@@ -1061,12 +1105,13 @@ runs used the same patching, trampolines and stop-the-world as the dyninst
 program; `run-dn.sh` with `-toggle-interval`
 repeats the toggle runs (arm64, 15s at 1ms: 1,734 toggles, 8,680
 stop-the-world rounds, max 7.3ms). `-check-whole-func`, which widened the
-bounds a patch waits on to the whole function to force retries, cannot be
-repeated: the runtime now also refuses a patch while a return address
-inside the bounds is on a stopped thread's stack, and a function that calls
-out is nearly always on some stack, so every patch times out.
+bounds a patch waits on to the whole function to force retries, could not be
+repeated: the signal-stop runtime later also refused a patch while a return
+address inside the bounds was on a stopped thread's stack (the current
+runtime reads no thread's stack), and a function that calls
+out is nearly always on some stack, so every patch timed out.
 
-**Current code (libc-free runtime), arm64 Parallels VM, 8 vCPU, kernel 6.8,
+**Signal-stop design (libc-free runtime), arm64 Parallels VM, 8 vCPU, kernel 6.8,
 Go 1.27.5.** "Start" is how the runtime got into the target; `go` is a
 static `CGO_ENABLED=0` target that loads it with `goload` two seconds into
 the run.
@@ -1084,7 +1129,7 @@ the run.
 | dyninst, 5s | `dlopen` | 32.8M program runs | 2 sites | the same; measured with the libc build, and passed again with the libc-free one |
 | dyninst, 5s | `go` | 23.6M program runs | 2 sites | the same, full stacks and `*request` snapshots |
 
-**Current code, amd64 EC2 c7i.2xlarge (Sapphire Rapids), 8 vCPU, kernel
+**Signal-stop design, amd64 EC2 c7i.2xlarge (Sapphire Rapids), 8 vCPU, kernel
 7.0, Go 1.27.5.**
 
 | Run | Start | Probe hits | Patches | Notes |
@@ -1100,7 +1145,7 @@ the run.
 | dyninst, 10s | `dlopen` | 40.0M program runs | 2 sites | the same |
 | dyninst, 10s | `go` | 40.5M program runs | 2 sites | the same |
 
-The first amd64 run of the current code found one bug: the PCDATA check
+The first amd64 run of that code found one bug: the PCDATA check
 looked at every byte inside the patch region rather than at instruction
 boundaries, and the `CMP`'s preemptible range covers its own interior bytes,
 so every entry probe was refused. For line probes, see
@@ -1135,7 +1180,8 @@ These numbers cover the whole path:
 
 - the trampoline,
 - the switch to g0,
-- the `fxsave` (now XSAVE) or q-register save,
+- the `fxsave` or q-register save (since removed: the runtime no longer
+  touches FP or vector state),
 - the ring claim,
 - `clock_gettime`, and
 - one `process_vm_readv` syscall for the string (since replaced by a
@@ -1161,8 +1207,12 @@ tight loops; a plausible reason is that the core macro-fuses `CMP` + `Jcc`,
 so an interrupt is never taken between them. The first handler's tight-loop
 runs used `-check-whole-func`, which widened the checked range to the whole
 function and showed that the retry-until-clear loop works under load (see
-above for why it cannot be repeated). The check is required for correctness either way: a core that does not fuse
-the pair would expose the gap.
+above for why it could not be repeated). The check was required for
+correctness either way: a core that does not fuse the pair would expose
+the gap. The current runtime has no such check: Go's stop of the world
+stops goroutines only at safe points, and the planner requires every
+instruction boundary inside the region to be an async-preemption unsafe
+point.
 
 ## Shortcuts and cases not covered
 
@@ -1181,9 +1231,12 @@ the pair would expose the gap.
   - Both: every instruction from the patch to dyninst's injection PC must
     be neither a branch nor PC-relative (beyond a RIP-relative operand,
     which is adjusted): the stub runs copies of them.
-  - Rejected: nosplit and frameless leaf functions (no stack check) and huge
-    frames (more than 4KB, a different sequence). Those would need another
-    site choice or the int3 fallback.
+  - Frameless functions have no stack check and no prologue: their entry
+    probe is at their first instruction, which is patched like a line's
+    (see [Entry probes in frameless functions](#entry-probes-in-frameless-functions)).
+  - Rejected: functions with a frame but no stack check (nosplit), huge
+    frames (more than 4KB, a different sequence), and on arm64 a
+    PC-relative instruction between the patch and the injection PC.
 - **pclntab layout.** The unsafe-point reader handles the Go 1.20+ 64-bit
   `.gopclntab` layout only, and takes the text start from `runtime.text` when
   the header field is left for a relocation (external linking).
@@ -1214,7 +1267,10 @@ code cannot use floating point, which the dyninst program does not need
 
 - **Go 1.21 or later and Linux 4.16 or later.** The runtime needs
   `runtime.stopTheWorld` with a `stwReason` (Go 1.21) and `membarrier` with
-  `SYNC_CORE` (Linux 4.16), and refuses to start without either (see
+  `SYNC_CORE` (Linux 4.16), and refuses to start without either. `goload`
+  calls the unexported `runtime.stopTheWorld` and `startTheWorld` by
+  address, so it also refuses a Go release whose signatures it does not
+  know (checked through Go 1.27; see
   [Go's stop of the world](#gos-stop-of-the-world)). dd-trace-go needs a
   newer Go anyway: v2.12.0, the version the agent uses, says `go 1.26.0`.
 
@@ -1240,7 +1296,8 @@ code cannot use floating point, which the dyninst program does not need
   pipelines its requests.
 - **`goload` never unloads** the image.
 - **Run contexts.** Each run of the dyninst program needs a free context
-  (512 of them, made on demand, 64KB each, never freed); when all are busy
+  (512 of them, made on demand, 64KB each, or 4 pages on kernels with
+  larger pages, never freed); when all are busy
   the hit is dropped and counted.
 - **vDSO lookup** uses the vDSO's section headers (the kernel maps the whole
   image); `clock_gettime` falls back to the system call if it is not found.
@@ -1289,13 +1346,14 @@ code cannot use floating point, which the dyninst program does not need
   wait would then never see end.
 - **Detach waits for runs in progress.** Each probe slot counts the
   handler calls between their check of `enabled` and the end of the run
-  (`inflight`, sequentially consistent with the agent's clearing of
-  `enabled`). After it unpatches and disables its probes, the agent waits
+  (`inflight`, sequentially consistent with the runtime's clearing of
+  `enabled` when it serves the agent's disable request). After it unpatches and disables its probes, the agent waits
   for every count to reach zero (up to 5s, then it reports the probes it
   gave up on) and drains the output ring once more, so no record of a
   detached probe is left for the next session, which reuses its ids. An
   attach that fails part-way does the same before it returns. Neither
-  covers a session that lost its lease, or whose restore failed: so before
+  covers a session that lost its lease, or whose detach gave up waiting for
+  a run: so before
   it loads its program, an attach waits (up to 5s, else it fails with
   `ErrRunsInFlight`) until no run of any slot is in progress, then
   discards both rings. A run left in progress there, by a thread the
@@ -1306,22 +1364,25 @@ code cannot use floating point, which the dyninst program does not need
 - **Stubs are reused, trampoline pages are not freed.** Stubs share
   trampoline pages, 64-byte aligned. When a session detaches, the agent
   frees each site's stub (`DYNPOC_OP_FREE`), and a reset that restores every
-  site (one an agent sends, or a lease expiry) frees them all. The runtime
+  site (one an agent sends, a lease expiry, or the end of the agent's
+  connection) quarantines them all. The runtime
   refuses to free a stub that a patched site still branches to, and refuses
   to patch a site to a stub that is not handed out (say, one that a lease
   expiry took back while a stalled agent kept patching). A freed stub is
   quarantined: a thread can still be running it, or a probe handler it
-  called. Once 32 stubs are quarantined, or a page would have to be mapped,
+  called. Once 32 stubs are quarantined, or no new page can be mapped (256
+  pages, or none within branch range),
   the runtime frees them in a stop of Go's world, in which no thread is in
   a stub or a probe handler: a thread there keeps its goroutine's P, which
   the stop waits for. It then clears the fault handlers' entries that
   point into them and fills them with trapping instructions. Limits: the pages themselves
   stay mapped (at most 256), the runtime tracks at most 16384 stubs (one
-  beyond that is never freed), and an agent that dies leaves its stubs
-  quarantined until the next reset.
+  beyond that is never freed), and quarantined stubs wait for the next
+  reclaim.
 - **Threads that block every signal** (librdkafka, which confluent-kafka-go
   links in, blocks every signal in the threads it creates) do not hold up a
-  patch: Go's stop sends no signal, and such a thread waits for a P before
+  patch: Go's stop waits only for Ps, not for signals to be delivered, and
+  such a thread waits for a P before
   it runs Go code. testprog's `DYNPOC_MASKED_THREAD=1` (cgo builds) starts
   such a thread.
 - **vfork children** (Go's `os/exec`) share the address space but are not
@@ -1401,19 +1462,23 @@ the connection.
   pending, the stop lasts up to two minutes, and a round's workload stops
   with it. So the target keeps a timer pending (`keepTimerPending`). The
   chaos test hit it with async preemption on and off, a P held
-  by a goroutine in a system call or by an extra M back on the free list;
-  the runtime's own stops kept working (5,009 rounds in one such run). The
-  runtime's stops may make it more likely, by holding a thread between
-  that check and its entry, but the issue reproduces without them.
+  by a goroutine in a system call or by an extra M back on the free list.
+  It was found with the signal-based stop, whose own stops kept working
+  (5,009 rounds in one such run). Now every patch, reset and reclaim is a
+  Go stop too, so it can be held up the same way. While a session holds a
+  lease, the control goroutine's read deadline keeps a timer pending, which
+  should bound the stall; that is not tested. A stop that outlasts the
+  agent's 10s request timeout makes the agent close the connection.
 
 **Deployment model**
 
 - **Same host as the target, any user.** The agent gets the shared memory
   only from the target, over its socket (see
   [Handing the runtime to the agent](#handing-the-runtime-to-the-agent)).
-  Whoever holds the descriptor can make the target execute arbitrary code,
-  which is ptrace-equivalent power over that one process, granted by the
-  process itself.
+  Whoever holds the handoff connection can make the target execute
+  arbitrary code (its requests write stubs and patch text), which is
+  ptrace-equivalent power over that one process, granted by the process
+  itself. The shared memory alone exposes only the rings and counters.
 - **Faults are contained in probe runs only.** See
   [Fault isolation and agent crashes](#fault-isolation-and-agent-crashes).
 - **The arm64 vDSO call follows Go's convention** for finding `g` in a
@@ -1445,7 +1510,7 @@ kernel and libbpf headers it includes:
     sizes and fills for the kernel (`stack_machine_code`, `type_info`,
     `probe_params`, ...).
   - PERCPU_ARRAY: one copy per run context. Each run executes on the
-    private 64KB stack of a context (found by masking the stack pointer),
+    private 64KB stack (4 pages on kernels with larger pages) of a context (found by masking the stack pointer),
     which stands in for the CPU: a context runs one program at a time, which
     is what the program relies on, and a thread usually gets the same
     context. The context also holds the probe's cookie.
@@ -1459,7 +1524,7 @@ kernel and libbpf headers it includes:
   `bpf_ktime_get_ns` is `CLOCK_MONOTONIC` (the same clock), and
   `bpf_get_attach_cookie` returns the cookie of the probe being run.
 - **Load-time constants** (`volatile const`) are in read-only data; the
-  runtime writes them through `/proc/self/mem`, as it writes text, so their
+  runtime writes them through `/proc/thread-self/mem`, as it writes text, so their
   page, which may hold code too, never becomes writable.
 
 `loader.SerializeNative` produces what `loader.Load` puts into the kernel:
@@ -1496,6 +1561,32 @@ with eBPF, an inlined copy has no return event (dyninst's
 `NoReturnReasonInlined`). The test target's `main.scaled` is only inlined,
 into `main.withInlined` after a call (`dnagent -funcs main.scaled`, one of
 dnagent's default probes).
+
+<a id="entry-probes-in-frameless-functions"></a>
+**Entry probes in frameless functions fire at the first instruction.** A
+frameless function has no prologue end in its line table, so dyninst's
+injection PC is its first instruction, and there is no stack-bound check to
+patch. The agent plans it like a line's (`plan.AMD64At`, `plan.ARM64At`):
+nothing has run yet, so the probe sees the registers and stack as the call
+left them. Most frameless functions are small leaves, so on amd64 a jmp
+often does not fit before the first branch or the end of the function, and
+the site gets an int3, a signal per call; arm64's 4-byte `B` always fits.
+The share of functions (outside the runtime packages, assembly and goload,
+which are refused) by how their entry probe is planned:
+
+| | amd64, CockroachDB | amd64, testprog | arm64, testprog |
+|---|---|---|---|
+| from the stack-bound check | 74.6% | 76.8% | 74.8% |
+| frameless, at the first instruction | 21.2% (15.6% int3, 5.6% jmp) | 17.3% (11.3% int3, 6.0% jmp) | 17.3% (all jmp) |
+| refused: a frame but no stack check (nosplit) | 3.8% | 5.8% | 0.4% |
+| refused: a frame over 4KB | 0.08% | 0.1% | 0 |
+| refused: a PC-relative instruction before the injection PC | | | 7.4% |
+
+The numbers come from running the driver's planning on every function of
+the binary. In a CockroachDB run (see
+[CockroachDB on the current code](#cockroachdb-on-the-current-code)), 78
+frameless functions got entry probes (56 with an int3), with no decode
+errors.
 
 Results on the arm64 VM: probes on `main.probed` (ints and a string) and
 `main.handle` (a `*request` with a string, a `[]string`, a
@@ -1578,8 +1669,10 @@ are at the line.
   instruction. Nosplit functions share that space with their nosplit
   callees, so a probe deep in a nosplit chain has less (not checked).
 - **Frameless functions** have no stack check and no frame pointer of
-  their own; dyninst describes them (`InjectionPoint.Frameless`), so they
-  should work, but the test target's line-probe function has a frame.
+  their own; dyninst describes them (`InjectionPoint.Frameless`). Their
+  entry probes run in chaos and CockroachDB (see
+  [Entry probes in frameless functions](#entry-probes-in-frameless-functions));
+  the test target's line-probe function has a frame.
 
 The target's `lineTarget` has two line probes: one on a line whose first
 instruction is the load `MOVD (R0), R2` (the implicit nil check of `r.ID`),
@@ -1623,8 +1716,10 @@ passing:
 | `dlopen` | 58.9M | 42,000 | 4,735 |
 | `goload` (static binary) | 63.7M | 42,000 | 5,992 |
 
-The first handler's toggle test (1ms, `-tight 4`, 15 seconds) also still passes
-with SIGURG going through the generalized chaining.
+The first handler's toggle test (1ms, `-tight 4`, 15 seconds) also passed
+with SIGURG going through the generalized chaining. (Only `goload` starts
+the runtime now; the `LD_PRELOAD` and `dlopen` starts above, and the first
+handler, are gone.)
 
 After the remapping went from one PC to a range (protocol version 8), the
 same four probes ran again on the arm64 VM, all with 0 decode errors:
@@ -1653,8 +1748,8 @@ effects. The site gets one of two patches:
   - A thread executing in the region: Go's stop of the world stops
     goroutines only at safe points, and the next two rules keep them out of
     the interior.
-  - A goroutine parked by async preemption, which the stop-the-world does
-    not see: every interior boundary must be an async-preemption unsafe
+  - A goroutine parked by async preemption (Go's stop parks running
+    goroutines that way too): every interior boundary must be an async-preemption unsafe
     point in the `PCDATA_UnsafePoint` table.
   - A return address: only the last instruction of the region may be a
     `CALL`.
@@ -1785,7 +1880,8 @@ and each of its iterations takes two signals.
   in [Fault isolation](#fault-isolation-and-agent-crashes)), and
   the first handler's steady and 1ms toggle runs.
 
-**Cost.** `run-bench.sh` with `FUNCS=main.probed@main.go:34`, a line that
+**Cost.** `run-bench.sh` with `FUNCS=main.probed@main.go:34` (probed's body
+then; it is at `main.go:28` now), a line that
 starts with a 5-byte store, measures a line probe's hit, with a jmp site
 and with `-line-patch int3` (one goroutine, the same machine, 3.2ns per
 call without a probe):
@@ -1816,9 +1912,10 @@ half of what a uprobe costs on this machine.
   same attach (two lines less than 5 bytes apart) gets an int3 instead.
   Patches that still overlap are rejected. Probes at the same PC share one
   site.
-- Toggling line probes under load (the first handler's toggle test) was not run;
-  each run patches and unpatches every site once, and `run-crash.sh`
-  restores them through the lease.
+- Line probes are toggled under load by `dnagent -toggle-interval`, which
+  removes and restores every probe's patch, and by `cmd/chaos`, which
+  installs and removes random line probes in rounds; `run-crash.sh`
+  restores them when the dead agent's connection closes.
 
 ### Return probes
 
@@ -1960,7 +2057,8 @@ per period, and the goroutine reads each request with a deadline of one
 period. When a read times out, or the connection ends (the agent died),
 the goroutine sends the runtime `RESET`, which disables every probe and
 restores every patched site from the original bytes it recorded when it
-patched it, in one stop of the world, and frees every stub. It then closes
+patched it, in one stop of the world, and quarantines every stub, which a
+later stop of the world frees. It then closes
 the connection, and the tracer hands the runtime over again.
 
 A read that times out while bytes wait in the socket (`TIOCINQ`) is not an
@@ -1997,7 +2095,9 @@ decoded.
   the context switch, the watchdog thread, and the runtime code the
   control goroutine calls are not guarded. They are small and fixed, not
   per-probe code. The requests read the target's memory with
-  `process_vm_readv`, which cannot fault: a guarded copy there faulted into
+  `process_vm_readv`, which cannot fault (or, where seccomp refuses it, a
+  guarded copy after putting the runtime's handlers back in front): a
+  guarded copy there once faulted into
   a foreign SIGSEGV handler that had been installed in front of the
   runtime's, and that handler crashed the target.
 - **Foreign fault handlers.** A guarded read in a run on an application
@@ -2150,7 +2250,7 @@ same program with the tracer (static, arm64):
 
 | What the app links | File | Without DWARF |
 |---|---|---|
-| the runtime client (start, mailbox, ring) | +0.29MB | +0.20MB |
+| the runtime client (start, ring; measured with the earlier mailbox client) | +0.29MB | +0.20MB |
 | that and the arm64 patch planner | +0.89MB | +0.67MB |
 | everything but the decoder | +3.37MB | +2.62MB |
 | everything | +3.95MB | +3.05MB |
@@ -2227,7 +2327,7 @@ it the same way: the subscription is dyninst's `MockAgentRCServer` over an
 in-process gRPC connection (as dyninst's end-to-end test does), and the
 uploads go to its own intake.
 
-dyninst is not its own Go module, so the PoC's `go.mod` replaces
+dyninst is not its own Go module, so the repository's `go.mod` replaces
 dd-trace-go with the branch's worktree, at `../dd-trace-go-live-probes`
 (next to this worktree, where the VM can see it).
 
@@ -2327,20 +2427,22 @@ What is not done:
   what the agent follows; a tracer that hands its runtime over could stop
   doing anything else with it.
 - Every update compiles every probe again and replaces the whole
-  program, and the runtime leaks the previous program's maps. Updates for
+  program; a new program reuses the previous one's map buffers where they
+  are large enough, and the runtime leaks the rest. Updates for
   every process are applied on the subscription stream's goroutine, one
   at a time.
-- A run in flight while a program is replaced could read the new maps
-  with the old program. Detaching unpatches every site first, so only a
-  run already past the patch can see it; the PoC has not seen it happen.
+- Before it installs a program, an attach waits up to 5s for runs of the
+  previous one to end, and fails with `ErrRunsInFlight` if any remain, so
+  no run of the old program reads the new maps.
 - One probe that cannot be attached (as opposed to one whose function
   is missing, which is reported and skipped) fails the whole update: the
   set is compiled and installed as one program.
 - A configuration that does not parse is only logged: the tracer
   acknowledges it, and no status reports it.
 - EMITTING is reported once per probe for the life of the process.
-- When the tracer stops, it disconnects, and the agent takes that for an
-  exit: the probes stay until the runtime's lease expires.
+- When the tracer stops, it closes the connection, and the control
+  goroutine resets the runtime right away. The agent takes the
+  disconnection for an exit.
 - No probe budgets beyond the snapshot rate, and capture expressions and
   conditions only as far as dyninst supports them.
 - The symbol upload sends no agent version and uses the default HTTP
@@ -2388,8 +2490,8 @@ CGO_ENABLED=0 go build -o bin/weblog ./cmd/weblog
 | `DEBUGGER_INPRODUCT_ENABLEMENT` | 4 | 0 | 1 xpassed, 1 xfailed |
 
 The two failures are the method capture expression tests: their
-expressions are evaluated at the method's exit, and there are no return
-probes. The skipped tests are ones system-tests skips for Go. These fixes
+expressions are evaluated at the method's exit, and there were no return
+probes then. The skipped tests are ones system-tests skips for Go. These fixes
 came out of the runs:
 
 - The arm64 prologue emulation handled only small frames. Large frames
@@ -2418,10 +2520,6 @@ which need the generated settings (`dda inv schema.codegen`, which any
 AGENT_FLAGS=-toggle-interval=1ms ./run-dn.sh 30
 ```
 
-```bash
-LIB=libdynpoc-test.so DYNPOC_NO_STW=1 AGENT_FLAGS=-toggle-interval=1ms ./run-dn.sh 20
-```
-
 With a cgo target:
 
 ```bash
@@ -2446,10 +2544,10 @@ The cost of a hit (the eBPF modes need `sudo` and the event program built
 with `bazel build //pkg/dyninst/ebpf:dyninst_event` on Linux):
 
 ```bash
-BPF_OBJ=bazel-bin/pkg/dyninst/ebpf/dyninst_event.o ./run-bench.sh 1
+BPF_OBJ=$(git rev-parse --show-toplevel)/bazel-bin/pkg/dyninst/ebpf/dyninst_event.o ./run-bench.sh 1
 ```
 
-Line probes, next to the default entry probes (arm64; on amd64 they get
+Line probes, next to two entry probes (arm64; on amd64 they get
 int3 sites):
 
 ```bash
@@ -2469,9 +2567,5 @@ of some functions:
 
 ```bash
 go run ./cmd/linestat bin/dnagent
-go run ./cmd/linestat -show '^main\.line' bin/testprog
+go run ./cmd/linestat -show '^main\.line' bin/testprog # amd64
 ```
-
-The `DYNPOC_NO_STW=1` command is the negative control and is expected to
-crash on amd64; on arm64 it passes (see "Negative control" under
-[Results](#results)).

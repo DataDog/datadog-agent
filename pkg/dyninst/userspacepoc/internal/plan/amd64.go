@@ -46,8 +46,8 @@ type Plan struct {
 // contains no call, so no return address points into it. The PC at the CMP
 // itself (a possible preemption point, and the target of the morestack
 // path's jump back to the entry) is the region start and stays valid. What
-// remains is threads currently executing inside the region, which the
-// runtime's stop-the-world check excludes.
+// remains is threads currently executing inside the region, which Go's stop
+// of the world excludes: it stops goroutines only at safe points.
 //
 // The stub runs the relocated check, then copies of the instructions from
 // the end of the region to inject, dyninst's injection PC (the frame setup
