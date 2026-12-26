@@ -341,7 +341,8 @@ flowchart LR
 The lease lives in the control goroutine. The agent sends `LEASE` with a
 period; from then on, a read that waits longer than that period for the
 agent's next bytes fails (unless bytes are pending: see
-[Agent liveness](#agent-liveness)), and the agent sends `PING` four times
+[Agent liveness](#agent-liveness)), as does a response whose write waits
+that long for room in the socket, and the agent sends `PING` four times
 per period to keep it. When the read fails, or the connection ends, the
 goroutine resets the runtime in one stop of the world and closes the
 connection: the agent that reads end-of-file knows that the sites are
@@ -520,7 +521,9 @@ does, with Go's world stopped by Go's own `runtime.stopTheWorld`.
   `startTheWorld` 0, 16 or 32 (Go 1.21, 1.22, 1.23 to 1.27: the `worldStop`
   that `stopTheWorld` returns), and refuses to start otherwise. A build of
   each release from 1.21.13 to 1.27.5 (default, PIE and stripped) found
-  both, with those sizes. That cannot tell an `int64` from a `float64` or a
+  both, with those sizes. goload also takes the argument sizes that its Go
+  release (`runtime.Version`) should have, and refuses a release it does
+  not know, or a development build of Go, whose version names none. That cannot tell an `int64` from a `float64` or a
   pointer: the agent could check the types against the binary's DWARF; not
   built.
 - **Calling C.** The targets can be built without cgo, so the goroutine
@@ -776,8 +779,9 @@ Decisions and what they leave out:
   runtime ID of one still connected is refused, since any local user can
   connect; one claiming the ID of a process that disconnected gets that
   ID's probes, as a process could by asking Remote Config for them.
-- A process has one session at a time, and the processes of one user at
-  most 1024 (`agentprobes.refusal`): each session costs the agent a
+- A process has one session at a time, the processes of one user at most
+  1024, and the agent at most 4096 in all (`agentprobes.refusal`): each
+  session costs the agent a
   connection, goroutines, a Remote Config subscription and, once it has
   probes, a parse of the process's executable, and the runtime ID is the
   process's to choose.
@@ -1230,7 +1234,10 @@ point.
     sequence through R20.
   - Both: every instruction from the patch to dyninst's injection PC must
     be neither a branch nor PC-relative (beyond a RIP-relative operand,
-    which is adjusted): the stub runs copies of them.
+    which is adjusted): the stub runs copies of them. A fault in a copy
+    (a nil check or a load through the closure context, which about 6% of
+    etcd's functions have there on arm64) is reported to Go at the
+    original instruction, as a displaced instruction's is.
   - Frameless functions have no stack check and no prologue: their entry
     probe is at their first instruction, which is patched like a line's
     (see [Entry probes in frameless functions](#entry-probes-in-frameless-functions)).
@@ -1290,13 +1297,13 @@ code cannot use floating point, which the dyninst program does not need
   and its stops of the world show in the program's own stop-the-world
   metrics. A program that is starved of CPU, or whose scheduler is wedged,
   serves no requests and makes no stops: its probes stay as they are until
-  the goroutine runs, even if the lease expired. The lease is a read
-  deadline, which needs the goroutine to run too. Each request the agent
+  the goroutine runs, even if the lease expired. The lease is a deadline
+  on reads and writes, which needs the goroutine to run too. Each request the agent
   waits on costs a wakeup of the goroutine, which is why the attach
   pipelines its requests.
 - **`goload` never unloads** the image.
 - **Run contexts.** Each run of the dyninst program needs a free context
-  (512 of them, made on demand, 64KB each, or 4 pages on kernels with
+  (512 of them, made only when every one made so far is busy, 64KB each, or 4 pages on kernels with
   larger pages, never freed); when all are busy
   the hit is dropped and counted.
 - **vDSO lookup** uses the vDSO's section headers (the kernel maps the whole
@@ -1307,8 +1314,10 @@ code cannot use floating point, which the dyninst program does not need
   probes, for the program's maps (arrays, and the keys, values and slot
   states of hash maps); when it makes a run context; and when a run context
   first uses a per-CPU map, since each context keeps its own copy. A probe
-  hit allocates nothing after that. Every attach creates the array maps
-  again: a new one takes over the old one's buffer when it is large enough,
+  hit allocates nothing after that. Every attach empties the hash maps,
+  which would otherwise hold what the last program left (calls in progress
+  that never return, stack hashes its decoder has never seen), and creates
+  the array maps again: a new one takes over the old one's buffer when it is large enough,
   and otherwise leaks it (a stray run of the old program could still write
   to it), so a process grows only when its program does, and buffers'
   power-of-two sizes keep what it leaks under twice the largest.
@@ -1986,7 +1995,10 @@ and the caller then undoes what the run left behind:
 - **Locks.** Map and ring spinlocks store their owner's context ID, and
   the context records which lock it holds. The cleanup releases it with a
   compare-and-swap. Waiters yield the CPU after a short spin, so that one
-  waiting on a descheduled holder does not use up its CPU budget.
+  waiting on a descheduled holder does not use up its CPU budget. A hash
+  map's lock gets its entry count recomputed first: an abort between an
+  entry's change and the count's would leave the count off, and a count
+  that wraps below zero refuses every insert.
 - **Ring reservations.** The context records the record it reserved; the
   cleanup marks it discarded (a flag next to the busy bit) and commits
   it, so the consumer skips it instead of stopping at it forever.
@@ -2068,6 +2080,12 @@ even when the agent's pings are waiting. The goroutine then takes those
 bytes with no deadline. So a starved process keeps a live agent's lease,
 and drops a dead agent's one lease after it has read what that agent left
 queued.
+
+Responses are written with the same deadline: an agent that stops reading
+fills the socket's buffer, and the write would otherwise block the
+goroutine forever, with the agent's probes in place. A write that times out
+having written nothing while the socket has room again (`ppoll`) is the
+starved goroutine's case, and is retried with no deadline.
 
 A new agent sends `RESET` too when it attaches, so it starts from a clean
 runtime whatever the last agent left. It also skips the records left in
