@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"unsafe"
 
@@ -29,7 +30,32 @@ import (
 type decompressingMMappingElfFile struct {
 	MMappingElfFile
 	sectionLoader compressedSectionLoader
+	// decompressedBytes is the total decompressed size of the compressed
+	// sections loaded from this file, bounded by maxTotalDecompressedSize.
+	decompressedBytes atomic.Int64
 }
+
+const (
+	// maxSectionSize bounds the size of a single section, so that an invalid
+	// section header cannot make us load too much data into memory.
+	maxSectionSize = 512 << 20 // 512MiB
+	// maxTotalDecompressedSize bounds the total decompressed size of the
+	// compressed sections of a single file. Without it, a crafted binary
+	// could make us decompress maxSectionSize for each of its debug sections.
+	// For reference, the DWARF of the ~170MB Agent binary decompresses to
+	// ~80MB.
+	maxTotalDecompressedSize = 2 << 30 // 2GiB
+	// maxCompressionRatio bounds the ratio between the decompressed and the
+	// compressed size of a section. zlib can compress repetitive data more
+	// than 1000x, so without this bound a small file could decompress to
+	// maxTotalDecompressedSize. The DWARF sections of the Go binaries we
+	// measured, the Agent's included, compress at most ~7x.
+	maxCompressionRatio = 32
+	// minCompressionRatioCheckSize is the decompressed size below which
+	// maxCompressionRatio is not enforced: small sections are cheap however
+	// well they compress.
+	minCompressionRatioCheckSize = 1 << 20 // 1MiB
+)
 
 var _ File = (*decompressingMMappingElfFile)(nil)
 
@@ -51,11 +77,25 @@ func (d *decompressingMMappingElfFile) SectionData(
 	// like the stdlib when loading this data.
 	//
 	// 0: https://github.com/golang/go/blob/db55b83c/src/debug/elf/file.go#L1351-L1377
+	if cr.format == compressionFormatZlib {
+		total := d.decompressedBytes.Add(cr.uncompressedLength)
+		if total > maxTotalDecompressedSize {
+			d.decompressedBytes.Add(-cr.uncompressedLength)
+			return nil, fmt.Errorf(
+				"decompressing section %s (%d bytes) would exceed the "+
+					"maximum total decompressed size of %d bytes",
+				s.Name, cr.uncompressedLength, maxTotalDecompressedSize,
+			)
+		}
+	}
 	data, err := compressedSectionMetadata{
 		name:                s.Name,
 		compressedFileRange: cr,
 	}.data(&d.MMappingElfFile, d.sectionLoader)
 	if err != nil {
+		if cr.format == compressionFormatZlib {
+			d.decompressedBytes.Add(-cr.uncompressedLength)
+		}
 		return nil, fmt.Errorf(
 			"failed to get section data for %s: %w", s.Name, err,
 		)
@@ -97,16 +137,31 @@ type compressedSectionLoader interface {
 func (r compressedSectionMetadata) data(
 	mef *MMappingElfFile, loader compressedSectionLoader,
 ) (SectionData, error) {
-	// We don't want to let an invalid section header cause us to load
-	// too much data into memory.
-	const maxSectionSize = 512 << 20 // 512MiB
-
+	if r.offset < 0 || r.compressedLength < 0 || r.uncompressedLength < 0 {
+		return nil, fmt.Errorf(
+			"section %s has an invalid file range: offset %d, "+
+				"compressed length %d, uncompressed length %d",
+			r.name, r.offset, r.compressedLength, r.uncompressedLength,
+		)
+	}
 	if r.uncompressedLength > maxSectionSize {
 		return nil, fmt.Errorf(
 			"section has a decompressed size of %d bytes, "+
 				"exceeding the maximum of %d bytes",
 			r.uncompressedLength,
 			maxSectionSize,
+		)
+	}
+
+	if r.format == compressionFormatZlib &&
+		r.uncompressedLength > minCompressionRatioCheckSize &&
+		r.uncompressedLength/maxCompressionRatio > r.compressedLength {
+		return nil, fmt.Errorf(
+			"section %s has a decompressed size of %d bytes for %d "+
+				"compressed bytes, exceeding the maximum compression ratio "+
+				"of %d",
+			r.name, r.uncompressedLength, r.compressedLength,
+			maxCompressionRatio,
 		)
 	}
 
