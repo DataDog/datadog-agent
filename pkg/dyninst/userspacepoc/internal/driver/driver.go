@@ -304,6 +304,10 @@ type Session struct {
 	// is on.
 	unpatched []bool
 	live      []bool
+	// failed is the error of the first patch that sync could not change:
+	// unpatched then says what the session wanted, not what is in place,
+	// and the session can only be abandoned (see errFailed).
+	failed    error
 	stopLease func()
 	// lease is set if the session has a lease, and expiries is the
 	// runtime's count of lease expiries when it started.
@@ -338,8 +342,8 @@ func Open(shm int, timeout time.Duration) (*proto.Client, error) {
 
 // Reset restores every site the runtime behind c has patched, whichever
 // session patched it, and discards the unread records. It returns the number
-// of sites restored. A session whose state is unknown (its Detach failed, or
-// the code driving it panicked) is abandoned with Reset.
+// of sites restored. A session whose state is unknown is dropped with
+// Abandon, which also ends its lease.
 func Reset(c *proto.Client) (int, error) {
 	s := c.S
 	n, err := c.Do(proto.OpReset, 0, 0, 0, 0, nil)
@@ -388,8 +392,8 @@ const stubSpace = 256
 // Attach loads cp's program into the runtime behind c and patches its
 // attach points. If it fails, it restores the sites it patched; if that
 // fails too, it returns the session along with the error, and the caller
-// must Detach it.
-func Attach(c *proto.Client, cp *Compiled, opts Options) (_ *Session, retErr error) {
+// must Abandon it.
+func Attach(c *proto.Client, cp *Compiled, opts Options) (retSes *Session, retErr error) {
 	s := c.S
 	bin, np := cp.Bin, cp.Native
 	amd64 := bin.Arch == elf.EM_X86_64
@@ -415,6 +419,7 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (_ *Session, retErr err
 		}
 		if err := ses.unpatch(all); err != nil {
 			retErr = fmt.Errorf("%w; restoring the patched sites: %v", retErr, err)
+			retSes = ses
 			return
 		}
 		ses.freeStubs()
@@ -652,6 +657,17 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (_ *Session, retErr err
 // to patch them again. The session can only be detached.
 var ErrLeaseLost = errors.New("the lease expired")
 
+// errFailed returns an error if an earlier change of the session's patches
+// failed. Undoing one would take its own stop of the world per site, which
+// may fail as well; Abandon restores every site in one command.
+func (ses *Session) errFailed() error {
+	if ses.failed == nil {
+		return nil
+	}
+	return fmt.Errorf("an earlier change of the patches failed, and the "+
+		"session must be abandoned: %w", ses.failed)
+}
+
 // LeaseLost reports whether the session's lease expired.
 func (ses *Session) LeaseLost() bool {
 	return ses.lease &&
@@ -670,8 +686,13 @@ func (ses *Session) leaseErr(err error) error {
 func (ses *Session) Sites() int { return len(ses.sites) }
 
 // UnpatchDisabled unpatches the sites of the probes that the runtime
-// disabled because their runs kept faulting.
+// disabled because their runs kept faulting. It fails if an earlier change
+// of the patches failed, and so do Poll, Toggle and Detach, which call it
+// first: the session must then be abandoned (see Abandon).
 func (ses *Session) UnpatchDisabled() error {
+	if err := ses.errFailed(); err != nil {
+		return err
+	}
 	s := ses.C.S
 	for i, st := range ses.sites {
 		pr := &s.Probes[i]
@@ -723,6 +744,7 @@ func (ses *Session) sync(st site) error {
 		err = patchSite(ses.C, p, p.p.Orig, p.patch)
 	}
 	if err != nil {
+		ses.failed = err
 		return err
 	}
 	ses.live[j] = on
@@ -940,7 +962,8 @@ func (ses *Session) Poll(max int, fn func([]byte)) (int, error) {
 // in the output ring to fn, and those of the drop notification ring to
 // OnDrop. After an expired lease (ErrLeaseLost), the runtime has already
 // restored the sites and taken back the stubs: Detach only disables the
-// probes and collects their records.
+// probes and collects their records. If an earlier change of the patches
+// failed, Detach fails, and the session must be abandoned (see Abandon).
 func (ses *Session) Detach(fn func([]byte)) error {
 	s := ses.C.S
 	all := make([]int, len(ses.sites))
@@ -969,6 +992,23 @@ func (ses *Session) Detach(fn func([]byte)) error {
 		proto.PollRing(&s.DropRing, s.DropRingData[:], 1<<20, ses.OnDrop)
 	}
 	return nil
+}
+
+// Abandon drops a session whose state is unknown (its Detach or a failed
+// Attach could not restore its sites, or the code driving it panicked): it
+// resets the runtime, which disables every probe and restores every
+// patched site, and then ends the lease. It returns the number of sites
+// restored. If the reset fails, the lease stays, so that the runtime
+// still removes the probes if the agent dies, and Abandon can be called
+// again.
+func (ses *Session) Abandon() (int, error) {
+	n, err := Reset(ses.C)
+	if err != nil {
+		return n, err
+	}
+	ses.stopLease()
+	ses.stopLease = func() {}
+	return n, nil
 }
 
 // SharesSite returns the index of the probe whose site probe i shares, or

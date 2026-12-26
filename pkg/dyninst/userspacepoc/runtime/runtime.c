@@ -1836,7 +1836,7 @@ static int gostw_attempt(int (*act)(void *), void *arg, int *act_result) {
                                       __ATOMIC_ACQUIRE)) {
         __atomic_fetch_add(&dynpoc_gostw.timeouts, 1, __ATOMIC_RELAXED);
         __atomic_fetch_add(&shm->stat_retry_timeout, 1, __ATOMIC_RELAXED);
-        return -ETIMEDOUT;
+        return -ETIME;
       }
       continue;
     }
@@ -1886,7 +1886,8 @@ static int gostw_attempt(int (*act)(void *), void *arg, int *act_result) {
 // accepts every stopped thread, calls act while they are stopped. Returns 1
 // once act ran (with its result in *act_result), 0 if check refused a
 // thread, -ETIMEDOUT or -EBUSY if a thread did not stop (see stw_wait_acks),
-// or another error.
+// -ETIME if Go's goroutine did not take the request (see gostw_attempt), or
+// another error.
 static int stw_attempt(int (*check)(const struct stw_slot *, void *),
                        int (*act)(void *), void *arg, int *act_result) {
   // The checks read the stopped threads' stacks with guarded copies, which
@@ -1963,7 +1964,13 @@ static int stw_attempt(int (*check)(const struct stw_slot *, void *),
 
 // Runs stw_attempt until it succeeds, a thread fails to stop for a reason
 // other than a timeout or a blocked stop signal, or deadline_ns passes.
-// Returns act's result, or -EBUSY or -EAGAIN if no attempt succeeded.
+// Returns act's result, or -EBUSY, -EAGAIN or -ETIME if no attempt
+// succeeded.
+//
+// A Go stop request that the goroutine did not take within GOSTW_TAKE_NS
+// ends the retries at once with -ETIME: the process is too short of CPU
+// for its goroutines to run, and more requests would only add to the load.
+// The command fails, and the agent can try it again.
 static int stw_retry(int (*check)(const struct stw_slot *, void *),
                      int (*act)(void *), void *arg, uint64_t deadline_ns) {
   uint64_t start = now_ns();

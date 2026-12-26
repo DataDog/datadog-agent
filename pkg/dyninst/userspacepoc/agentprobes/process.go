@@ -179,7 +179,7 @@ func (a *process) update(configs map[string][]byte) (errs map[string]error) {
 			err := fmt.Errorf("agentprobes: panic in update: %v\n%s", r,
 				debug.Stack())
 			log.Print(err)
-			a.abandon(err)
+			a.abandon(a.ses, err)
 		}
 	}()
 	bump(func(s *Stats) { s.Updates++ })
@@ -228,7 +228,7 @@ func (a *process) reinstall() (map[string]error, error) {
 	}
 	if a.ses != nil {
 		if err := a.ses.Detach(a.handle); err != nil {
-			a.abandon(err)
+			a.abandon(a.ses, err)
 			if a.broken != nil {
 				return nil, a.broken
 			}
@@ -286,7 +286,7 @@ func (a *process) reinstall() (map[string]error, error) {
 	if err != nil {
 		if ses != nil {
 			// Some sites are still patched.
-			a.abandon(err)
+			a.abandon(ses, err)
 		}
 		return nil, err
 	}
@@ -303,14 +303,19 @@ func (a *process) reinstall() (map[string]error, error) {
 	return issues, nil
 }
 
-// abandon drops the current session, whose state is unknown after err,
-// by resetting the runtime, which restores every patched site. If the reset
-// fails too, the process is broken: probes may stay installed, and no more
-// are installed. a.mu is held.
-func (a *process) abandon(err error) {
+// abandon drops ses, whose state is unknown after err, by resetting the
+// runtime, which restores every patched site. ses may be nil: a panic can
+// come before or between sessions. If the reset fails too, the process is
+// broken: probes may stay installed, and no more are installed. a.mu is
+// held.
+func (a *process) abandon(ses *driver.Session, err error) {
 	a.ses, a.sink = nil, nil
 	bump(func(s *Stats) { s.Abandoned++ })
-	if _, rerr := driver.Reset(a.client); rerr != nil {
+	reset := func() (int, error) { return driver.Reset(a.client) }
+	if ses != nil {
+		reset = ses.Abandon
+	}
+	if _, rerr := reset(); rerr != nil {
 		a.broken = fmt.Errorf("probes could not be removed (%v), and "+
 			"resetting the runtime failed: %w", err, rerr)
 		log.Printf("agentprobes: %v", a.broken)
@@ -398,7 +403,7 @@ func (a *process) pollOnce() (n int) {
 		if r := recover(); r != nil {
 			err := fmt.Errorf("panic while polling: %v\n%s", r, debug.Stack())
 			log.Printf("agentprobes: %v", err)
-			a.abandon(err)
+			a.abandon(a.ses, err)
 			n = 0
 		}
 	}()
@@ -407,7 +412,10 @@ func (a *process) pollOnce() (n int) {
 	}
 	n, err := a.ses.Poll(4096, a.handle)
 	if err != nil {
+		// Poll fails only when a patch could not be changed, after which
+		// the session's patches are unknown.
 		log.Printf("agentprobes: poll: %v", err)
+		a.abandon(a.ses, err)
 	}
 	return n
 }
@@ -439,7 +447,7 @@ func (a *process) doClose(detach bool) {
 	if a.ses != nil {
 		if err := a.ses.Detach(a.handle); err != nil {
 			log.Printf("agentprobes: removing probes: %v", err)
-			a.abandon(err)
+			a.abandon(a.ses, err)
 		} else {
 			a.sink.Flush()
 			a.ses, a.sink = nil, nil

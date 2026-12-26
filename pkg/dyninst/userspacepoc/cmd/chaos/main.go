@@ -87,6 +87,11 @@ func main() {
 	wantLeaseLost := flag.Bool("want-lease-lost", false, "fail unless the "+
 		"runtime removed a session's probes after a missed lease (the "+
 		"harness stops the agent, see STALL in run-chaos.sh)")
+	allowBusy := flag.Bool("allow-busy", false, "tolerate a change of the "+
+		"patches that the runtime gave up because the target's goroutines, "+
+		"short of CPU, did not take its stop of the world (ETIME): the "+
+		"round ends and its session is abandoned (see CONTEND in "+
+		"run-chaos.sh)")
 	minFired := flag.Float64("min-fired", 0.25, "fail unless this fraction "+
 		"of the attached probes fired (a target starved of CPU runs little "+
 		"of its code)")
@@ -223,6 +228,9 @@ func main() {
 		trimmed, tooMany int
 		// Sessions whose lease expired while the agent was stopped.
 		leaseLost int
+		// Sessions abandoned after a stop of the world the target's
+		// goroutines did not take (-allow-busy).
+		busy int
 		// Rounds that started before the target's workers did.
 		early                                       int
 		events, decodeErrs, calls, returns, unwound int
@@ -250,6 +258,27 @@ func main() {
 		}
 		dumpThreads(pid)
 		os.Exit(1)
+	}
+	// isBusy reports whether err is one that -allow-busy tolerates.
+	isBusy := func(err error) bool {
+		return *allowBusy && errors.Is(err, syscall.ETIME)
+	}
+	// abandon drops ses after err, retrying the reset, which takes stops
+	// of the world of its own, for as long as the target stays starved.
+	abandon := func(ses *driver.Session, err error) {
+		st.busy++
+		log.Printf("round %d: %v: abandoning the session", st.rounds, err)
+		deadline := time.Now().Add(time.Minute)
+		for {
+			_, err := ses.Abandon()
+			if err == nil {
+				return
+			}
+			if !isBusy(err) || time.Now().After(deadline) {
+				fail("abandoning the session: %v", err)
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
 	}
 	checkTarget := func(when string) {
 		if err := syscall.Kill(pid, 0); err != nil {
@@ -385,8 +414,19 @@ func main() {
 		}
 		ses, err := driver.Attach(c, cp, opts)
 		if err != nil {
+			if ses != nil && isBusy(err) {
+				abandon(ses, err)
+				checkTarget("after an abandoned attach")
+				continue
+			}
 			if ses != nil {
 				fail("attach failed and could not restore its sites: %v", err)
+			}
+			if isBusy(err) {
+				log.Printf("round %d: attach: %v", st.rounds, err)
+				st.busy++
+				checkTarget("after a failed attach")
+				continue
 			}
 			if errors.Is(err, driver.ErrLeaseLost) {
 				log.Printf("round %d: attach: %v", st.rounds, err)
@@ -433,6 +473,9 @@ func main() {
 		end := start.Add(time.Duration(rng.Int63n(int64(*maxRound))))
 		on := true
 		lost := false
+		// busy is the error of a change of the patches that the runtime
+		// gave up (see -allow-busy).
+		var busy error
 	round:
 		for {
 			if now := time.Now(); !now.Before(end) {
@@ -445,7 +488,11 @@ func main() {
 					break
 				}
 			}
-			if _, err := ses.Poll(1<<16, k.Handle); err != nil {
+			if _, err := ses.Poll(1<<16, k.Handle); isBusy(err) {
+				log.Printf("round %d: poll: %v", st.rounds, err)
+				busy = err
+				break
+			} else if err != nil {
 				fail("poll: %v", err)
 			}
 			if ses.LeaseLost() {
@@ -466,6 +513,10 @@ func main() {
 				if err := ses.Toggle(on); errors.Is(err, driver.ErrLeaseLost) {
 					log.Printf("round %d: toggle: %v", st.rounds, err)
 					lost = true
+					break round
+				} else if isBusy(err) {
+					log.Printf("round %d: toggle: %v", st.rounds, err)
+					busy = err
 					break round
 				} else if err != nil {
 					fail("toggle (on=%v): %v (stw busy %d, retries %d)", on, err,
@@ -496,6 +547,10 @@ func main() {
 			st.leaseLost++
 			hot.learn(specs, ses, funcs)
 			checkTarget("after a lease expiry")
+		} else if busy != nil {
+			// The round ended early, with some probes possibly off: as
+			// after an expiry, only those that fired say something.
+			hot.learn(specs, ses, funcs)
 		} else {
 			silent := *wantAllFire && !allFired(specs, firedFns(ses, funcs))
 			if silent {
@@ -575,7 +630,14 @@ func main() {
 			"%d functions fired, %d site hits", st.rounds,
 			time.Since(start).Round(time.Millisecond), lost, len(specs),
 			len(siteHits), len(firedFns(ses, funcs)), roundHits)
-		if err := ses.Detach(k.Handle); err != nil {
+		abandoned := false
+		if busy != nil && !lost {
+			abandon(ses, busy)
+			abandoned = true
+		} else if err := ses.Detach(k.Handle); isBusy(err) && !lost {
+			abandon(ses, err)
+			abandoned = true
+		} else if err != nil {
 			fail("detach: %v", err)
 		}
 		if ses.Unquiesced > 0 {
@@ -602,7 +664,9 @@ func main() {
 			fail("probes %v: %d runs aborted by faults, %d over budget, %d "+
 				"probes disabled", specs, d.aborts, d.budget, d.disabled)
 		}
-		if cons, prod := atomic.LoadUint64(&s.OutRing.Cons), atomic.LoadUint64(&s.OutRing.Prod); cons != prod {
+		// The reset of an abandoned session discards the records, and runs
+		// in progress can still add some.
+		if cons, prod := atomic.LoadUint64(&s.OutRing.Cons), atomic.LoadUint64(&s.OutRing.Prod); !abandoned && cons != prod {
 			fail("ring consumer stuck at %d of %d", cons, prod)
 		}
 		checkTarget("after detach")
@@ -633,8 +697,9 @@ func main() {
 		s.StatRetryStack, s.StatRetryNested, s.StatRetryTimeout,
 		s.StatSTWBusy, s.StatSTWAlt,
 		s.StatSTWThreadsMax, time.Duration(s.StatSTWMaxNs))
-	fmt.Printf("sessions that lost their lease %d (runtime lease expiries %d)\n",
-		st.leaseLost, s.StatLeaseExpiries)
+	fmt.Printf("sessions that lost their lease %d (runtime lease expiries "+
+		"%d); rounds ended by a stop of the world the target's goroutines "+
+		"did not take %d\n", st.leaseLost, s.StatLeaseExpiries, st.busy)
 	fmt.Printf("stop signals in probe runs or stubs %d; stubs freed %d, "+
 		"reused %d (reclaims %d, deferred by a thread %d); stale signal "+
 		"frames above a stack ignored %d; probe runs during a GC cycle %d; "+

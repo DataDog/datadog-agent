@@ -282,8 +282,23 @@ with signals:
   probes there need the signal stop. With `GODEBUG=asyncpreemptoff=1`, a
   loop with no calls delays the stop until it ends, as it delays every
   garbage collection; a stop cannot be called off once the goroutine took
-  the request (a request not taken within 2s is withdrawn and retried).
-  The functions are internal to the runtime, with no compatibility promise.
+  the request. The functions are internal to the runtime, with no
+  compatibility promise.
+- A request the goroutine has not taken within 2s is withdrawn, and the
+  command fails with `ETIME`, with no retry. The signal stop retries a
+  thread that did not stop for up to 10s. A process too short of CPU to
+  schedule the goroutine for 2s is one more stop requests would only slow
+  down: under `CONTEND`, with the target at about 5% of a CPU, a few
+  thousand stops leave a few untaken, and the slowest one that was taken
+  took 6s. The chaos test tolerates `ETIME` there only (`-allow-busy`): it
+  ends the round and abandons the session. After a failed patch, a session
+  no longer knows which of its sites are patched: `Poll`, `Toggle` and
+  `Detach` refuse it, and the agent abandons it (`Session.Abandon`). The
+  reset disables every probe and restores every site in one command. Not
+  built: the agent does not try the probes again on its own after it
+  abandons a session; they come back with the next probe update. A reset
+  that fails too (it stops the world as well) marks the process broken
+  for good, even when the cause was a passing shortage of CPU.
 - A program without the goroutine (one the tracer or goload did not start,
   or Go before 1.21) keeps the signal stop. So do the toggle, fault and
   agent-crash suites; `soak.sh` picks the mode at random for its chaos,
