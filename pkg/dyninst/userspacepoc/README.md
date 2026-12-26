@@ -630,8 +630,8 @@ writes one line per run to `summary.txt`, with the target's program runs and
 the running total, and keeps the log of each failure. A run's options are
 not drawn independently: of 50 random draws, a run takes the one whose
 pairs of option values have run the least, relative to how often each pair
-is meant to run (an option's values come with weights, such as one run in
-five with crashes). `~/.dynpoc-soak-history` keeps the options of every run,
+is meant to run (an option's values come with weights, such as crashes in two
+runs of five). `~/.dynpoc-soak-history` keeps the options of every run,
 across the soaks on a machine. In a simulation of 30 chaos runs, this left 3
 of the 711 pairs of values untried, against 12 with independent draws.
 
