@@ -24,10 +24,10 @@ Live Debugger probes go through dyninst's own pipeline (irgen, the stack-machine
   the decoder). The dyninst event program, `pkg/dyninst/ebpf/event.c`, is
   compiled as native code into `libdynpoc.so` and runs in the handler, so
   snapshots (pointer chasing, slices, maps, strings, stacks) are captured by
-  the same code that runs in the kernel today. See [Phase 2](#phase-2-the-dyninst-program-in-process).
-(A first phase, whose handler copied argument registers into fixed-size
-events, carried the patching and trampoline machinery until phase 2 used
-it; it has been removed. Some results below were measured with it.)
+  the same code that runs in the kernel today. See [The dyninst program in process](#the-dyninst-program-in-process).
+(The first handler copied the argument registers into fixed-size events
+instead of running the dyninst program; it has been removed. Some results
+below were measured with it, and say so.)
 
 ## Compared with Go SSI
 
@@ -99,12 +99,12 @@ runtime should become a plugin of `libdd_go_hook` or stay separate is open.
 | `internal/binfo` | Reads the target's executable, from the descriptor it passed. ELF symbols locate the function, `.gopclntab` gives its unsafe points and flags, and DWARF gives the `runtime.g`/`runtime.m` field offsets. |
 | `internal/plan` | Picks the patch region for each arch, checks that it is safe, and generates the per-probe stub and the patch bytes. |
 | `cmd/testprog` | The stress program described below. `load.go` starts the runtime with `goload`; `cgo.go` holds its cgo call and `nocgo.go` the stand-in for static builds. |
-| `native/` | Phase 2: `prog.c` compiles `pkg/dyninst/ebpf/event.c` against the stand-in BPF headers in `shim/`; `native.c` implements the maps and helpers. |
-| `cmd/dnagent` | Phase 2: compiles Live Debugger probes with dyninst, loads the program's constants and maps into the runtime, attaches, and decodes snapshots with dyninst's decoder. |
+| `native/` | `prog.c` compiles `pkg/dyninst/ebpf/event.c` against the stand-in BPF headers in `shim/`; `native.c` implements the maps and helpers. |
+| `cmd/dnagent` | Compiles Live Debugger probes with dyninst, loads the program's constants and maps into the runtime, attaches, and decodes snapshots with dyninst's decoder. |
 | `internal/driver` | What an agent does, for `cmd/dnagent` and `agentprobes`: compiles probes with dyninst for one process, loads the program into its runtime, patches the attach points, and decodes the snapshots. |
 | `run-dn.sh` | Builds everything and runs `dnagent` against `testprog`: `./run-dn.sh [agent secs] [target secs]`. `TARGET_FLAGS` and `AGENT_FLAGS` pass extra flags through (`AGENT_FLAGS=-toggle-interval=1ms` removes and restores the patches every millisecond); the target is a static binary, or a cgo one with `LOAD=cgo`, and starts the runtime with `goload`. |
 | `cmd/benchprog`, `run-bench.sh` | The cost of a hit, with the runtime and with eBPF (`dnagent -ebpf`). See [Cost of a probe hit](#cost-of-a-probe-hit-compared-to-ebpf). |
-| `run-faults.sh`, `run-crash.sh` | Phase 2 with misbehaving probe runs, and with an agent that dies with probes installed. See [Fault isolation](#fault-isolation-and-agent-crashes). |
+| `run-faults.sh`, `run-crash.sh` | `dnagent` and `testprog` with misbehaving probe runs, and with an agent that dies with probes installed. See [Fault isolation](#fault-isolation-and-agent-crashes). |
 | `handoff` | How a process gives its runtime to the agent: one message on the agent's Unix socket with a hello (runtime ID, service, tags) and two descriptors. See [Handing the runtime to the agent](#handing-the-runtime-to-the-agent). |
 | `tracerprobes` | The tracer's whole part: a hook dd-trace-go calls when Dynamic Instrumentation starts, which loads the runtime and hands it over. |
 | `agentprobes` | The agent's part, for each process that hands over its runtime: follows its Remote Config, compiles, installs, decodes, uploads snapshots, statuses and symbols. See [The agent side](#the-agent-side). |
@@ -376,7 +376,7 @@ therefore bpftime.
 
 The **handler** checks the probe id's slot and generation, takes the thread
 ID from `m.procid` (Go records it there for every M), and runs the dyninst
-program as a guarded run (see [Phase 2](#phase-2-the-dyninst-program-in-process)
+program as a guarded run (see [The dyninst program in process](#the-dyninst-program-in-process)
 and [Guarded runs](#guarded-runs)).
 
 `DYNPOC_CLOBBER=1` makes the handler overwrite the argument registers and the
@@ -488,7 +488,7 @@ Decisions and what they leave out:
 `s == fmt.Sprintf("w%d-%d", worker, seq)` and `f` derived from `seq`, and
 every 8th call also calls `main.handle(r *request, worker int)` with a
 struct holding a string, a `[]string`, a `map[string]int` and a nested
-pointer (for phase 2). This happens under the following conditions:
+pointer. This happens under the following conditions:
 
 - 16 workers on 8 CPUs.
 - Recursion depth 0 to 48 with 512-byte frames, so stacks keep growing and
@@ -728,12 +728,13 @@ not known.
 
 ## Results
 
-Each run is one invocation of the phase-1 agent's script (the "steady" and
-"toggle" rows) or of `run-dn.sh` (the "phase 2" rows). Every run below
-passed: the target reported `target OK`, and the agent found nothing wrong
-(phase 1 checked every event's order and captured values; phase 2 found no
-decode errors). The phase-1 runs used the patching, trampolines and
-stop-the-world that phase 2 uses; `run-dn.sh` with `-toggle-interval`
+Each run is one invocation of the first handler's agent script (the
+"steady" and "toggle" rows) or of `run-dn.sh` (the "dyninst" rows). Every
+run below passed: the target reported `target OK`, and the agent found
+nothing wrong (the first handler's agent checked every event's order and
+captured values; `run-dn.sh` found no decode errors). The steady and toggle
+runs used the same patching, trampolines and stop-the-world as the dyninst
+program; `run-dn.sh` with `-toggle-interval`
 repeats the toggle runs (arm64, 15s at 1ms: 1,734 toggles, 8,680
 stop-the-world rounds, max 7.3ms). `-check-whole-func`, which widened the
 bounds a patch waits on to the whole function to force retries, cannot be
@@ -755,9 +756,9 @@ the run.
 | steady 5s, `DYNPOC_CLOBBER=1` | `LD_PRELOAD` | 16.9M | 2 | the handler zeroes argument and vector registers; the target saw no lost state |
 | steady 5s, `DYNPOC_CLOBBER=1` | `go` | 17.1M | 2 | the same |
 | toggle 1ms, 20s, `-workers 4 -tight 6`, `DYNPOC_NO_STW=1` | `LD_PRELOAD` | 35.6-37.6M | ~7,000 | 3 out of 3 passed: see below |
-| phase 2, 5s | `LD_PRELOAD` | 25.3M program runs | 2 sites | 12,000 snapshots, 0 decode errors |
-| phase 2, 5s | `dlopen` | 32.8M program runs | 2 sites | the same; measured with the libc build, and passed again with the libc-free one |
-| phase 2, 5s | `go` | 23.6M program runs | 2 sites | the same, full stacks and `*request` snapshots |
+| dyninst, 5s | `LD_PRELOAD` | 25.3M program runs | 2 sites | 12,000 snapshots, 0 decode errors |
+| dyninst, 5s | `dlopen` | 32.8M program runs | 2 sites | the same; measured with the libc build, and passed again with the libc-free one |
+| dyninst, 5s | `go` | 23.6M program runs | 2 sites | the same, full stacks and `*request` snapshots |
 
 **Current code, amd64 EC2 c7i.2xlarge (Sapphire Rapids), 8 vCPU, kernel
 7.0, Go 1.27.5.**
@@ -771,9 +772,9 @@ the run.
 | toggle 1ms, 20s, `-workers 4 -tight 6 -check-whole-func` | `LD_PRELOAD` | 34.3M | 2,258 | 242 retries, all resolved |
 | toggle 1ms, 15s | `go` | 25.1M | 2,120 | max stop-the-world 12ms |
 | toggle 1ms, 20s, `DYNPOC_NO_STW=1` | `LD_PRELOAD` | | | negative control: the target died with `fatal error: fault` |
-| phase 2, 10s | `LD_PRELOAD` | 40.5M program runs | 2 sites | 22,000 snapshots, 0 decode errors |
-| phase 2, 10s | `dlopen` | 40.0M program runs | 2 sites | the same |
-| phase 2, 10s | `go` | 40.5M program runs | 2 sites | the same |
+| dyninst, 10s | `LD_PRELOAD` | 40.5M program runs | 2 sites | 22,000 snapshots, 0 decode errors |
+| dyninst, 10s | `dlopen` | 40.0M program runs | 2 sites | the same |
+| dyninst, 10s | `go` | 40.5M program runs | 2 sites | the same |
 
 The first amd64 run of the current code found one bug: the PCDATA check
 looked at every byte inside the patch region rather than at instruction
@@ -833,8 +834,8 @@ keeps the stop-the-world.
 **"PC inside" retries on x86.** With the first version on Go 1.26, the
 region check never fired on amd64 without `-check-whole-func`, even with
 tight loops; a plausible reason is that the core macro-fuses `CMP` + `Jcc`,
-so an interrupt is never taken between them. The phase-1 tight-loop runs
-used `-check-whole-func`, which widened the checked range to the whole
+so an interrupt is never taken between them. The first handler's tight-loop
+runs used `-check-whole-func`, which widened the checked range to the whole
 function and showed that the retry-until-clear loop works under load (see
 above for why it cannot be repeated). The check is required for correctness either way: a core that does not fuse
 the pair would expose the gap.
@@ -1089,7 +1090,7 @@ thread that blocks every signal never takes the stop request.
   Stripped binaries would need offsets per Go version and pclntab-based
   lookup.
 
-## Phase 2: the dyninst program in process
+## The dyninst program in process
 
 `event.c` and its headers compile unchanged. `native/shim/` replaces the
 kernel and libbpf headers it includes:
@@ -1264,7 +1265,7 @@ passing:
 | `dlopen` | 58.9M | 42,000 | 4,735 |
 | `goload` (static binary) | 63.7M | 42,000 | 5,992 |
 
-The phase-1 toggle test (1ms, `-tight 4`, 15 seconds) also still passes
+The first handler's toggle test (1ms, `-tight 4`, 15 seconds) also still passes
 with SIGURG going through the generalized chaining.
 
 After the remapping went from one PC to a range (protocol version 8), the
@@ -1423,7 +1424,7 @@ and each of its iterations takes two signals.
   (`run-dn.sh`, preloaded and `goload`), `run-faults.sh` (preloaded and
   `goload`, every case passed, with abort counts in line with the table
   in [Fault isolation](#fault-isolation-and-agent-crashes)), and
-  the phase-1 steady and 1ms toggle runs.
+  the first handler's steady and 1ms toggle runs.
 
 **Cost.** `run-bench.sh` with `FUNCS=main.probed@main.go:34`, a line that
 starts with a 5-byte store, measures a line probe's hit, with a jmp site
@@ -1456,7 +1457,7 @@ half of what a uprobe costs on this machine.
   same attach (two lines less than 5 bytes apart) gets an int3 instead.
   Patches that still overlap are rejected. Probes at the same PC share one
   site.
-- Toggling line probes under load (the phase-1 toggle test) was not run;
+- Toggling line probes under load (the first handler's toggle test) was not run;
   each run patches and unpatches every site once, and `run-crash.sh`
   restores them through the lease.
 
@@ -1495,7 +1496,7 @@ the following way.
 
 ### Guarded runs
 
-Each probe run (the dyninst program in phase 2) executes on its run
+Each probe run (one run of the dyninst program) executes on its run
 context's stack through `dynpoc_guarded_call`, which saves the
 callee-saved registers on the `g0` stack and records that stack pointer
 in the context as its recovery point. A run ends in one of three ways:
@@ -1529,7 +1530,6 @@ and the caller then undoes what the run left behind:
 - **Ring reservations.** The context records the record it reserved; the
   cleanup marks it discarded (a flag next to the busy bit) and commits
   it, so the consumer skips it instead of stopping at it forever.
-- **Pending phase-1 events** are published with an aborted flag.
 
 Each probe counts its aborted runs. When the count reaches the fault
 limit (`-fault-limit`, 1 by default), the runtime disables the probe and
@@ -2036,7 +2036,7 @@ came out of the runs:
 ## Running
 
 The runtime needs a C compiler (it builds with `-nostdlib`; libgcc is the
-only library it links, statically). Phase 2 builds dyninst's packages,
+only library it links, statically). The agents build dyninst's packages,
 which need the generated settings (`dda inv schema.codegen`, which any
 `dda inv` task also runs).
 
