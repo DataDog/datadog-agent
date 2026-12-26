@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log"
 	"net/url"
+	"os"
 	"runtime/debug"
 	"time"
 
@@ -47,10 +48,19 @@ func (a *process) setSymbolUpload(enabled bool) {
 		return
 	default:
 	}
+	// The upload reads the executable through a descriptor of its own:
+	// closing the process closes the connection's, and the number could
+	// then name another file by the time the upload opens it.
+	f, err := os.Open(a.conn.ExePath())
+	if err != nil {
+		log.Printf("agentprobes: symbol upload: %v", err)
+		return
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.symdbCancel = cancel
-	h, exe, agent := a.hello, a.conn.ExePath(), *a.cfg.AgentURL
+	h, exe, agent := a.hello, fmt.Sprintf("/proc/self/fd/%d", f.Fd()), *a.cfg.AgentURL
 	go func() {
+		defer f.Close()
 		err := uploadSymbols(ctx, h, exe, agent)
 		a.mu.Lock()
 		defer a.mu.Unlock()
