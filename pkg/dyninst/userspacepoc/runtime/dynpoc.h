@@ -6,7 +6,10 @@
 // that the runtime publishes in the header.
 //
 // The shared memory goes one way: the runtime writes everything in it but
-// the rings' cons, and reads nothing else from it. What the runtime acts on
+// the rings' cons, and the agent only reads the rest. The runtime's counters
+// there (hits, inflight and the stat_ fields) are atomic adds whose results
+// the runtime ignores, except that test builds (DYNPOC_TEST) pick which hits
+// get an injected fault from the hit count. What the runtime acts on
 // (probes, fault-handling tables, ring locks and positions, settings) is in
 // its private memory, changed only by requests.
 
@@ -285,8 +288,10 @@ struct dynpoc_shm {
   uint64_t stat_aborts_budget;        // Runs aborted by the watchdog.
   uint64_t stat_watchdog_signals;     // Signals the watchdog sent.
   uint64_t stat_probes_disabled;      // Probes disabled after faults.
-  uint64_t stat_lease_expiries;       // Times the agent's lease ran out.
-  uint64_t stat_closed_resets;        // Resets when a connection ended.
+  // Times the agent's lease ran out, and resets when a connection ended:
+  // each counted once the reset restored every site.
+  uint64_t stat_lease_expiries;
+  uint64_t stat_closed_resets;
   uint64_t stat_sites_restored;       // Sites restored by DYNPOC_OP_RESET.
   uint64_t stat_copy_faults;          // Guarded reads of a bad address.
   uint64_t stat_trap_hits;            // int3 sites sent to their stubs.

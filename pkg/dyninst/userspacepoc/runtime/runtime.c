@@ -65,8 +65,6 @@ static uint64_t off_m_procid;
 // runtime.debug.asyncpreemptoff (GODEBUG=asyncpreemptoff), or NULL if the
 // agent did not find it.
 static const volatile int32_t *go_async_preempt_off;
-#if defined(__x86_64__)
-#endif
 
 static struct dynpoc_shm *shm;
 static pid_t self_pid;
@@ -417,7 +415,14 @@ static struct {
   uint64_t rx, rw, size;
   uint64_t used; // Bytes handed out by alloc_near.
 } tramps[MAX_TRAMP_PAGES];
+// The mappings in tramps. Signal handlers on any thread read them
+// (in_runtime_code): map_tramp fills an entry, then publishes it with a
+// release store, and each reader loads the count with tramps_n.
 static int ntramps;
+
+static inline int tramps_n(void) {
+  return __atomic_load_n(&ntramps, __ATOMIC_ACQUIRE);
+}
 
 static int memfd_exec(void) {
   // vm.memfd_noexec may require MFD_EXEC for an executable memfd; kernels
@@ -474,7 +479,7 @@ static int map_tramp(uint64_t at, uint64_t size) {
   tramps[ntramps].rx = at;
   tramps[ntramps].rw = rw;
   tramps[ntramps].size = size;
-  ntramps++;
+  __atomic_store_n(&ntramps, ntramps + 1, __ATOMIC_RELEASE);
   return 0;
 }
 
@@ -516,7 +521,7 @@ static int tramp_usable(uint64_t addr, uint64_t len) {
   if (b) {
     return b->state == TB_USED;
   }
-  for (int i = 0; i < ntramps; i++) {
+  for (int i = 0, n = tramps_n(); i < n; i++) {
     if (range_in(addr, len, tramps[i].rx, tramps[i].used)) {
       return ntblocks == MAX_TRAMP_BLOCKS;
     }
@@ -528,7 +533,7 @@ static int write_tramp(uint64_t addr, const uint8_t *data, uint32_t len) {
   if (!tramp_usable(addr, len)) {
     return -EFAULT;
   }
-  for (int i = 0; i < ntramps; i++) {
+  for (int i = 0, n = tramps_n(); i < n; i++) {
     if (range_in(addr, len, tramps[i].rx, tramps[i].size)) {
       memcpy((void *)(tramps[i].rw + (addr - tramps[i].rx)), data, len);
       dp_clear_cache((void *)addr, (void *)(addr + len));
@@ -636,7 +641,7 @@ static int64_t alloc_near(uint64_t target, uint64_t size, uint64_t *out) {
 static int alloc_fresh(uint64_t target, uint64_t want, uint64_t range,
                        uint64_t *out) {
   uint64_t size;
-  for (int i = 0; i < ntramps; i++) {
+  for (int i = 0, n = tramps_n(); i < n; i++) {
     uint64_t a = tramps[i].rx + tramps[i].used;
     if (tramps[i].used + want > tramps[i].size) {
       continue;
@@ -1246,7 +1251,7 @@ static int in_runtime_code(uint64_t pc) {
   if (pc >= (uint64_t)__ehdr_start && pc < (uint64_t)_end) {
     return 1;
   }
-  for (int i = 0; i < ntramps; i++) {
+  for (int i = 0, n = tramps_n(); i < n; i++) {
     if (pc >= tramps[i].rx && pc < tramps[i].rx + tramps[i].size) {
       return 1;
     }
@@ -1297,6 +1302,14 @@ static int text_equals(uint64_t addr, const uint8_t *want, uint32_t len) {
          memcmp(live, want, len) == 0;
 }
 
+// What went wrong with Go's world stopped, logged by dynpoc_stw_end once it
+// runs again: a write to stderr could block, and stop the process with it,
+// if stderr is a pipe that one of the process's goroutines reads.
+static uint64_t stw_torn_addr;
+static uint32_t stw_torn;
+static long stw_membarrier_err;
+
+// Writes the len bytes of data at addr, with Go's world stopped.
 static int write_text(uint64_t addr, const uint8_t *data, uint32_t len) {
   uint8_t before[DYNPOC_SITE_MAX_LEN];
   if (len > sizeof(before) ||
@@ -1312,9 +1325,8 @@ static int write_text(uint64_t addr, const uint8_t *data, uint32_t len) {
   }
   if (!text_equals(addr, before, len)) {
     __atomic_fetch_add(&shm->stat_text_torn, 1, __ATOMIC_RELAXED);
-    dp_log("dynpoc: could not restore the text at %#llx after a failed "
-           "write\n",
-           (unsigned long long)addr);
+    stw_torn++;
+    stw_torn_addr = addr;
   }
   return r ? r : -EIO;
 }
@@ -1406,8 +1418,13 @@ EXPORT int64_t dynpoc_stw_act(void) {
     stw_result = stw_act(stw_arg);
     stw_act = NULL;
   }
-  dp_syscall(SYS_membarrier, MEMBARRIER_CMD_PRIVATE_EXPEDITED_SYNC_CORE, 0, 0,
-             0, 0, 0);
+  // The registration at start makes this one succeed: a failure is logged
+  // (dynpoc_stw_end), as a thread might then run stale instructions.
+  long r = dp_syscall(SYS_membarrier, MEMBARRIER_CMD_PRIVATE_EXPEDITED_SYNC_CORE,
+                      0, 0, 0, 0, 0);
+  if (r < 0) {
+    stw_membarrier_err = r;
+  }
   return 0;
 }
 
@@ -1434,6 +1451,17 @@ EXPORT int64_t dynpoc_stw_end(void) {
   shm->stat_stw_total_ns = st->total_ns;
   shm->stat_stw_wait_total_ns = st->total_wait_ns;
   shm->stat_stw_over_10ms = st->over_10ms;
+  if (stw_torn) {
+    dp_log("dynpoc: could not restore the text at %#llx after a failed "
+           "write (%u sites)\n",
+           (unsigned long long)stw_torn_addr, stw_torn);
+    stw_torn = 0;
+  }
+  if (stw_membarrier_err) {
+    dp_log("dynpoc: membarrier SYNC_CORE after a patch: errno %d\n",
+           (int)-stw_membarrier_err);
+    stw_membarrier_err = 0;
+  }
   return 0;
 }
 
@@ -1445,7 +1473,7 @@ static int in_block(uint64_t a, const struct tblock *b) {
 // so that a branch to a freed stub faults instead of running another
 // probe's code.
 static void tramp_fill_traps(uint64_t addr, uint64_t len) {
-  for (int i = 0; i < ntramps; i++) {
+  for (int i = 0, n = tramps_n(); i < n; i++) {
     if (range_in(addr, len, tramps[i].rx, tramps[i].size)) {
       uint8_t *w = (uint8_t *)(tramps[i].rw + (addr - tramps[i].rx));
 #if defined(__x86_64__)
@@ -1562,9 +1590,12 @@ static void publish_site(uint32_t i) {
 }
 
 // Reports whether [lo, hi) lies inside one executable mapping that is not
-// one of the runtime's trampoline pages.
+// one of the runtime's trampoline pages. An empty or wrapped range does not.
 static int in_program_text(uint64_t lo, uint64_t hi) {
-  for (int i = 0; i < ntramps; i++) {
+  if (lo >= hi) {
+    return 0;
+  }
+  for (int i = 0, n = tramps_n(); i < n; i++) {
     if (lo < tramps[i].rx + tramps[i].size && tramps[i].rx < hi) {
       return 0;
     }
@@ -1817,6 +1848,8 @@ static int64_t patch_sites(struct patch_one *p, uint32_t n) {
 
 // The sites reset_act restored.
 static uint8_t reset_done[DYNPOC_MAX_SITES];
+// The reset_all in progress's reason (DYNPOC_RESET_*).
+static uint64_t reset_why;
 
 // Restores every active site, with the world stopped.
 static int reset_act(void *arg) {
@@ -1861,7 +1894,16 @@ static int64_t reset_finish(uint64_t *restored) {
         nquarantined++;
       }
     }
+    // The agent takes a counted reset to mean that every site is restored
+    // (see driver.Session.LeaseLost): it is counted only once they are, and
+    // after their publication.
+    if (reset_why == DYNPOC_RESET_LEASE) {
+      __atomic_fetch_add(&shm->stat_lease_expiries, 1, __ATOMIC_RELEASE);
+    } else if (reset_why == DYNPOC_RESET_CLOSED) {
+      __atomic_fetch_add(&shm->stat_closed_resets, 1, __ATOMIC_RELEASE);
+    }
   }
+  reset_why = 0;
   return stw_result;
 }
 
@@ -1872,17 +1914,14 @@ static void probe_enable(uint32_t slot, uint64_t on) {
 }
 
 // DYNPOC_OP_RESET: disables every probe, then restores every active site in
-// one stop of the world. It fails if a site could not be restored, which
-// stays active: the next reset tries it again.
+// one stop of the world, and counts the reset by its reason. It fails if a
+// site could not be restored, which stays active, and then counts nothing:
+// the next reset tries the site again.
 static int64_t reset_all(uint64_t why, uint64_t *restored) {
   for (uint32_t i = 0; i < DYNPOC_MAX_PROBES; i++) {
     probe_enable(i, 0);
   }
-  if (why == DYNPOC_RESET_LEASE) {
-    __atomic_fetch_add(&shm->stat_lease_expiries, 1, __ATOMIC_RELEASE);
-  } else if (why == DYNPOC_RESET_CLOSED) {
-    __atomic_fetch_add(&shm->stat_closed_resets, 1, __ATOMIC_RELEASE);
-  }
+  reset_why = why;
   for (uint32_t i = 0; i < nsites; i++) {
     if (sites[i].active) {
       return stw_request(reset_act, NULL, reset_finish);
@@ -2051,9 +2090,11 @@ static int64_t do_cmd(const struct dynpoc_req_hdr *c, uint8_t *data,
   case DYNPOC_OP_WRITE:
     return write_tramp(c->addr, data, c->len);
   case DYNPOC_OP_PATCH_SET: {
+    if (c->arg == 0 || c->arg > DYNPOC_MAX_SITES) {
+      return -EINVAL;
+    }
     uint32_t n = (uint32_t)c->arg;
-    if (n == 0 || n > DYNPOC_MAX_SITES ||
-        c->len != n * sizeof(struct dynpoc_patch_rec)) {
+    if (c->len != n * sizeof(struct dynpoc_patch_rec)) {
       return -EINVAL;
     }
     // Only the control goroutine runs requests, one at a time.

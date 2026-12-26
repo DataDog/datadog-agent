@@ -118,7 +118,7 @@ func main() {
 	}
 	t0 := time.Now()
 	if *inspect {
-		if !inspectTarget(c, *pid, exe) {
+		if !inspectTarget(c, *pid, exe, c.S.ExeBias) {
 			os.Exit(1)
 		}
 		fmt.Println("inspect OK")
@@ -272,8 +272,10 @@ func main() {
 
 // inspectTarget reports the sites the runtime has patched, checking that
 // the live text of each restored site matches the binary and that of each
-// active site does not. It returns whether every site checked out.
-func inspectTarget(c *proto.Client, pid int, exe string) bool {
+// active site does not. It returns whether every site checked out. bias is
+// the executable's load bias: a site's address is its file address plus
+// bias.
+func inspectTarget(c *proto.Client, pid int, exe string, bias uint64) bool {
 	s := c.S
 	f, err := elf.Open(exe)
 	if err != nil {
@@ -288,15 +290,17 @@ func inspectTarget(c *proto.Client, pid int, exe string) bool {
 	ok := true
 	for i := 0; i < int(atomic.LoadUint32(&s.NSites)); i++ {
 		st := s.Sites[i]
+		st.Active = atomic.LoadUint32(&s.Sites[i].Active)
 		live := make([]byte, st.Len)
 		if _, err := mem.ReadAt(live, int64(st.Addr)); err != nil {
 			log.Fatal(err)
 		}
 		file := make([]byte, st.Len)
+		va := st.Addr - bias
 		for _, p := range f.Progs {
-			if p.Type == elf.PT_LOAD && st.Addr >= p.Vaddr &&
-				st.Addr+uint64(st.Len) <= p.Vaddr+p.Filesz {
-				if _, err := p.ReadAt(file, int64(st.Addr-p.Vaddr)); err != nil {
+			if p.Type == elf.PT_LOAD && va >= p.Vaddr &&
+				va+uint64(st.Len) <= p.Vaddr+p.Filesz {
+				if _, err := p.ReadAt(file, int64(va-p.Vaddr)); err != nil {
 					log.Fatal(err)
 				}
 			}

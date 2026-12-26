@@ -651,8 +651,8 @@ type Lease struct {
 
 // StartLease makes the runtime remove every probe and close the connection
 // if the agent then sends nothing for longer than lease (the agent hangs or
-// was stopped). A goroutine pings the runtime every lease/4 until the
-// lease's Stop or EndHeartbeat.
+// was stopped). A goroutine pings the runtime every lease/4, and at most
+// every millisecond, until the lease's Stop or EndHeartbeat.
 func (c *Client) StartLease(lease time.Duration) (*Lease, error) {
 	if _, err := c.Do(OpLease, 0, uint64(lease), 0, 0, nil); err != nil {
 		return nil, err
@@ -660,7 +660,7 @@ func (c *Client) StartLease(lease time.Duration) (*Lease, error) {
 	l := &Lease{c: c, done: make(chan struct{}), exited: make(chan struct{})}
 	go func() {
 		defer close(l.exited)
-		t := time.NewTicker(lease / 4)
+		t := time.NewTicker(max(lease/4, time.Millisecond))
 		defer t.Stop()
 		for {
 			select {

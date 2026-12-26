@@ -793,7 +793,9 @@ func (ses *Session) errFailed() error {
 		"session must be abandoned: %w", ses.failed)
 }
 
-// LeaseLost reports whether the session's lease expired.
+// LeaseLost reports whether the session's lease expired. The runtime counts
+// an expiry once its reset restored every site, so a lost lease leaves no
+// site patched.
 func (ses *Session) LeaseLost() bool {
 	return ses.lease &&
 		atomic.LoadUint64(&ses.C.S.StatLeaseExpiries) != ses.expiries
