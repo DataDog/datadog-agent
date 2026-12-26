@@ -252,7 +252,11 @@ func main() {
 		// Sessions whose lease expired while the agent was stopped.
 		leaseLost int
 		// Rounds that started before the target's workers did.
-		early                                       int
+		early int
+		// Rounds in which the target got less than minRoundCPU of CPU
+		// while the probes were on.
+		starvedRounds int
+
 		events, decodeErrs, calls, returns, unwound int
 		orphans, evictions                          int
 		// largest is the size of the largest snapshot decoded, and
@@ -503,17 +507,28 @@ func main() {
 		// had started when it began only if one that started in it ended.
 		var runsWhole, cgoWhole, gcWhole bool
 		var startsAtOn, cgoStartsAtOn, gcStartsAtOn uint64
+		// The CPU time that the target used while the probes were on.
+		var cpuOn, cpuAtOn time.Duration
 		// The counts of starts are read once the probes are on: a call that
 		// counts itself later passed its first line with them on, unless it
 		// stopped from before the toggle to after the read in the few
 		// instructions between the two.
+		readCPU := func() time.Duration {
+			d, err := targetCPU(pid)
+			if err != nil {
+				fail("the target's CPU time: %v", err)
+			}
+			return d
+		}
 		turnedOn := func() {
+			cpuAtOn = readCPU()
 			onSince, cgoOnSince, gcOnSince = hotRuns(), cgoRuns(), gcRuns()
 			startsAtOn, cgoStartsAtOn, gcStartsAtOn = hotStarts(), cgoStarts(),
 				gcStarts()
 		}
 		turningOff := func() {
 			runs, cgo, gc := hotRuns(), cgoRuns(), gcRuns()
+			cpuOn += readCPU() - cpuAtOn
 			runsOn += runs - onSince
 			cgoRunsOn += cgo - cgoOnSince
 			gcRunsOn += gc - gcOnSince
@@ -640,10 +655,14 @@ func main() {
 				}
 				dumpThreads(pid)
 			}
-			if early {
+			if early || cpuOn < minRoundCPU {
 				// Its silent probes are on code that may not have run at
 				// all; those that fired say which code runs.
-				st.early++
+				if early {
+					st.early++
+				} else {
+					st.starvedRounds++
+				}
 				hot.learn(specs, ses, funcs)
 			} else {
 				hot.record(specs, ses, funcs, idle)
@@ -665,9 +684,9 @@ func main() {
 		}
 		st.hits += roundHits
 		log.Printf("round %d: %v, lease lost %v, %d probes, %d sites, "+
-			"%d functions fired, %d site hits", st.rounds,
+			"%d functions fired, %d site hits, target CPU %v", st.rounds,
 			time.Since(start).Round(time.Millisecond), lost, len(specs),
-			len(siteHits), len(firedFns(ses, funcs)), roundHits)
+			len(siteHits), len(firedFns(ses, funcs)), roundHits, cpuOn)
 		if err := ses.Detach(k.Handle); err != nil {
 			fail("detach: %v", err)
 		}
@@ -754,8 +773,9 @@ func main() {
 		fmt.Printf("refused %d: %s\n", n, r)
 	}
 	fmt.Printf("probes that fired %d of %d attached; specs known to fire %d; "+
-		"rounds before the target's workers started, not counted, %d\n",
-		hot.fired, hot.attached, len(hot.list), st.early)
+		"rounds not counted: before the target's workers started %d, with "+
+		"under %v of the target's CPU time %d\n", hot.fired, hot.attached,
+		len(hot.list), st.early, minRoundCPU, st.starvedRounds)
 	if hotRunsAddr != 0 {
 		fmt.Printf("hot loops the target finished: %d\n", hotRuns())
 	}
@@ -905,6 +925,37 @@ func blame(err error, specs []string) string {
 		}
 	}
 	return ""
+}
+
+// minRoundCPU is the least CPU time that the target must use, with a
+// round's probes on, for the round's silent probes to count. A target
+// starved by CONTEND gets a few percent of a CPU: in a round of 50ms, a
+// millisecond or two, in which code off its hottest paths does not run.
+const minRoundCPU = 100 * time.Millisecond
+
+// targetCPU returns the CPU time that process pid used, in all its threads.
+func targetCPU(pid int) (time.Duration, error) {
+	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return 0, err
+	}
+	// The fields after the command name, which can hold spaces, start
+	// with the state (field 3); utime and stime are fields 14 and 15, in
+	// clock ticks of 10ms.
+	i := bytes.LastIndexByte(b, ')')
+	f := strings.Fields(string(b[i+1:]))
+	if i < 0 || len(f) < 13 {
+		return 0, fmt.Errorf("/proc/%d/stat: %q", pid, b)
+	}
+	ut, err := strconv.ParseUint(f[11], 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("/proc/%d/stat: utime: %v", pid, err)
+	}
+	stt, err := strconv.ParseUint(f[12], 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("/proc/%d/stat: stime: %v", pid, err)
+	}
+	return time.Duration(ut+stt) * 10 * time.Millisecond, nil
 }
 
 // minCounted is the fewest probes, in rounds that count, whose fraction
