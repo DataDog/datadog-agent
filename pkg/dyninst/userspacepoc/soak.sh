@@ -219,6 +219,11 @@ while [ "$(date +%s)" -lt $end ]; do
   if [ $status -eq 0 ]; then
     result=ok
     quick_fails=0
+    # A known Go bug that run-chaos.sh let through keeps its log.
+    if grep -q '^KNOWN golang/go#70529' "$log"; then
+      result="ok, golang/go#70529 (known-$n.log)"
+      cp "$log" "$dir/known-$n.log"
+    fi
   else
     if [ $secs_taken -lt 10 ]; then
       quick_fails=$((quick_fails + 1))

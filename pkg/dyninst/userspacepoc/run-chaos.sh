@@ -248,5 +248,27 @@ elif [ $tstatus -ne 0 ]; then
 else
   awk '!/^worker / && n++ < 40' "$out"
 fi
+# golang/go#70529: a SIGPROF in cgocallbackg, between exitsyscall and the
+# clearing of m.isExtraInC, records {pc, runtime._ExternalCode} with a Go
+# runtime PC. If an earlier sample put that PC first in a longer inline
+# expansion, StopCPUProfile panics: "stack too short to match cached
+# location". testprog's C threads (case cgo) make such callbacks. A target
+# that passed its checks and died of exactly that is reported, and passes.
+known_go70529() {
+  grep -q '^target OK$' "$out" || return 1
+  local m pcs syms
+  m=$(grep -m1 -oE '^panic: stack too short to match cached location; stk = \[0x[0-9a-f]+ 0x[0-9a-f]+\], l\.pcs = \[0x[0-9a-f]+( 0x[0-9a-f]+)+\]' "$out") ||
+    return 1
+  pcs=($(grep -oE '0x[0-9a-f]+' <<<"$m"))
+  [ "${pcs[0]}" = "${pcs[2]}" ] || return 1
+  syms=$(printf '%s\n' "${pcs[0]}" "${pcs[1]}" | go tool addr2line ./bin/testprog |
+    sed -n '1p;3p')
+  [ "$(sed -n 2p <<<"$syms")" = runtime._ExternalCode ] &&
+    [[ "$(sed -n 1p <<<"$syms")" == runtime.* ]]
+}
+if [ $tstatus -ne 0 ] && [ $hung = 0 ] && known_go70529; then
+  echo "KNOWN golang/go#70529: the target passed, then StopCPUProfile panicked"
+  tstatus=0
+fi
 rm -f "$out" "$alog" "$sock" "$done"
 [ $astatus -eq 0 ] && [ $tstatus -eq 0 ]
