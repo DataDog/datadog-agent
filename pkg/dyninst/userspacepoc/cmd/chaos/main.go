@@ -157,8 +157,10 @@ func main() {
 	log.Printf("pid %d: %d candidate functions", pid, len(cands))
 	text := textSegment(t.Bin.File(), s.ExeBias)
 	// The addresses of testprog's counts of finished hotRun and hotCgoRun
-	// calls and of the hotGC calls that collected, 0 if none.
+	// calls and of the hotGC calls that collected, and of those that
+	// started, 0 if none.
 	var hotRunsAddr, cgoRunsAddr, gcRunsAddr uint64
+	var hotStartsAddr, cgoStartsAddr, gcStartsAddr uint64
 	readCount := func(addr uint64, name string) uint64 {
 		if addr == 0 {
 			return 0
@@ -172,6 +174,11 @@ func main() {
 	hotRuns := func() uint64 { return readCount(hotRunsAddr, "main.hotRunsDone") }
 	cgoRuns := func() uint64 { return readCount(cgoRunsAddr, "main.hotCgoRunsDone") }
 	gcRuns := func() uint64 { return readCount(gcRunsAddr, "main.hotGCRunsDone") }
+	hotStarts := func() uint64 { return readCount(hotStartsAddr, "main.hotRunsStarted") }
+	cgoStarts := func() uint64 {
+		return readCount(cgoStartsAddr, "main.hotCgoRunsStarted")
+	}
+	gcStarts := func() uint64 { return readCount(gcStartsAddr, "main.hotGCRunsStarted") }
 	// The address of testprog's flag that its chaos workers started, 0 if
 	// none.
 	var workersAddr uint64
@@ -201,6 +208,15 @@ func main() {
 			}
 			if sym.Name == "main.hotGCRunsDone" {
 				gcRunsAddr = sym.Value + s.ExeBias
+			}
+			if sym.Name == "main.hotRunsStarted" {
+				hotStartsAddr = sym.Value + s.ExeBias
+			}
+			if sym.Name == "main.hotCgoRunsStarted" {
+				cgoStartsAddr = sym.Value + s.ExeBias
+			}
+			if sym.Name == "main.hotGCRunsStarted" {
+				gcStartsAddr = sym.Value + s.ExeBias
 			}
 			if sym.Name == "main.chaosWorkersStarted" {
 				workersAddr = sym.Value + s.ExeBias
@@ -474,7 +490,31 @@ func main() {
 		// The hotRun calls that ended while the probes were on: a toggle
 		// can keep them off for a few of the calls, which end in bunches.
 		var runsOn, cgoRunsOn, gcRunsOn uint64
-		onSince, cgoOnSince, gcOnSince := hotRuns(), cgoRuns(), gcRuns()
+		var onSince, cgoOnSince, gcOnSince uint64
+		// Whether a call ran whole while the probes were on, starting and
+		// ending in one stretch of them: more calls ended in a stretch than
+		// had started when it began only if one that started in it ended.
+		var runsWhole, cgoWhole, gcWhole bool
+		var startsAtOn, cgoStartsAtOn, gcStartsAtOn uint64
+		// The counts of starts are read once the probes are on: a call that
+		// counts itself later passed its first line with them on, unless it
+		// stopped from before the toggle to after the read in the few
+		// instructions between the two.
+		turnedOn := func() {
+			onSince, cgoOnSince, gcOnSince = hotRuns(), cgoRuns(), gcRuns()
+			startsAtOn, cgoStartsAtOn, gcStartsAtOn = hotStarts(), cgoStarts(),
+				gcStarts()
+		}
+		turningOff := func() {
+			runs, cgo, gc := hotRuns(), cgoRuns(), gcRuns()
+			runsOn += runs - onSince
+			cgoRunsOn += cgo - cgoOnSince
+			gcRunsOn += gc - gcOnSince
+			runsWhole = runsWhole || runs > startsAtOn
+			cgoWhole = cgoWhole || cgo > cgoStartsAtOn
+			gcWhole = gcWhole || gc > gcStartsAtOn
+		}
+		turnedOn()
 		end := start.Add(time.Duration(rng.Int63n(int64(*maxRound))))
 		on := true
 		lost := false
@@ -487,9 +527,13 @@ func main() {
 				// With -want-all-fire, a round goes on until each of its
 				// probes has fired: a line that runs once per call of the
 				// workload can take a while to come round when other probes,
-				// spinning, slow the loops it ends.
+				// spinning, slow the loops it ends. A sweep goes on until
+				// each line site of the functions that ran has fired too:
+				// the probes stay on meanwhile, so that whole calls run with
+				// them on.
 				if !*wantAllFire || now.Sub(start) > *fireWait ||
-					allFired(specs, firedFns(ses, funcs), hot.inlined) {
+					allFired(specs, firedFns(ses, funcs), hot.inlined) &&
+						(!sweep || sweeps.linesFired(ses, funcs)) {
 					break
 				}
 			}
@@ -510,9 +554,7 @@ func main() {
 			pastEnd := !time.Now().Before(end)
 			if pastEnd && !on || !pastEnd && rng.Intn(40) == 0 {
 				if on {
-					runsOn += hotRuns() - onSince
-					cgoRunsOn += cgoRuns() - cgoOnSince
-					gcRunsOn += gcRuns() - gcOnSince
+					turningOff()
 				}
 				on = !on
 				if err := ses.Toggle(on); errors.Is(err, driver.ErrLeaseLost) {
@@ -530,7 +572,7 @@ func main() {
 				}
 				st.toggles++
 				if on {
-					onSince, cgoOnSince, gcOnSince = hotRuns(), cgoRuns(), gcRuns()
+					turnedOn()
 				}
 			}
 			time.Sleep(time.Duration(rng.Intn(2000)) * time.Microsecond)
@@ -539,9 +581,7 @@ func main() {
 		// toggle that made no command, while STALL stops this process.
 		lost = lost || ses.LeaseLost()
 		if on {
-			runsOn += hotRuns() - onSince
-			cgoRunsOn += cgoRuns() - cgoOnSince
-			gcRunsOn += gcRuns() - gcOnSince
+			turningOff()
 		}
 		if lost {
 			// The runtime restored the sites: the round's silent probes say
@@ -562,24 +602,23 @@ func main() {
 				log.Printf("round %d: probes silent after %v", st.rounds,
 					time.Since(start).Round(time.Millisecond))
 			}
-			// A hotRun call takes 400 rounds of the other hot functions, and
-			// one in 8 runs a GC: a probe on it says nothing in a round in
-			// which fewer than 16 ended while the probes were on.
+			// Some lines run once per call of a long call: hotRun's, whose
+			// calls take 400 rounds of the other hot functions, those of the
+			// cgo hot functions, run by each hotCgoRun call, whose callbacks
+			// can each wait long for a P under a storm of stops of the
+			// world, and hotGC's collecting lines, which run on one input in
+			// 8 and wait for a GC. A probe on them says nothing in a round
+			// in which no call ran whole while the probes were on: a call
+			// that ends with them on can have started with them off, or
+			// before the round.
 			idle := map[string]bool{}
-			if hotRunsAddr != 0 && runsOn < 16 {
+			if hotRunsAddr != 0 && !runsWhole {
 				idle["main.hotRun"] = true
 			}
-			// A hotCgoRun call runs every line of the cgo hot functions,
-			// whose callbacks can each wait long for a P under a storm of
-			// stops of the world: they say nothing in a round in which fewer
-			// than 4 calls ended while the probes were on.
-			// hotGC collects on one input in 8: its collecting line says
-			// nothing in a round in which no collecting call ended while
-			// the probes were on.
-			if gcRunsAddr != 0 && gcRunsOn == 0 {
+			if gcRunsAddr != 0 && !gcWhole {
 				idle["main.hotGC"] = true
 			}
-			if cgoRunsAddr != 0 && cgoRunsOn < 4 {
+			if cgoRunsAddr != 0 && !cgoWhole {
 				for _, fn := range []string{"main.hotCgoRun", "main.hotCgo",
 					"main.hotCgoThread", "main.hotCgoBack"} {
 					idle[fn] = true
@@ -589,11 +628,14 @@ func main() {
 				// Say whether the probes were in place, how often each ran,
 				// and what the workload was doing.
 				ss := ses.C.S
-				log.Printf("round %d: %d functions fired: hotRun ends while on %d, "+
-					"in all %d; hotCgoRun ends while on %d, in all %d; "+
+				log.Printf("round %d: %d functions fired: hotRun ends while on %d "+
+					"(whole %v), in all %d; hotCgoRun ends while on %d "+
+					"(whole %v), in all %d; hotGC collecting ends while on %d "+
+					"(whole %v); "+
 					"restoring %d, lease %v, heartbeat %d, "+
 					"expiries %d", st.rounds, len(firedFns(ses, funcs)), runsOn,
-					hotRuns(), cgoRunsOn, cgoRuns(),
+					runsWhole, hotRuns(), cgoRunsOn, cgoWhole, cgoRuns(), gcRunsOn,
+					gcWhole,
 					atomic.LoadUint64(&ss.Restoring),
 					time.Duration(atomic.LoadUint64(&ss.LeaseNs)),
 					atomic.LoadUint64(&ss.Heartbeat),
@@ -1103,6 +1145,20 @@ func (w *sweepStats) record(ses *driver.Session, funcs funcTable,
 			w.fired[key] = false
 		}
 	}
+}
+
+// linesFired reports whether each enabled line site of ses in a function
+// that fired has fired, other than those inlined from callees.
+func (w *sweepStats) linesFired(ses *driver.Session, funcs funcTable) bool {
+	fired := firedFns(ses, funcs)
+	pcs, hits := ses.SiteHits()
+	for i, pc := range pcs {
+		if ses.LineSite(i) && !w.inlined[pc] && hits[i] == 0 &&
+			!ses.Disabled(i) && fired[funcs.name(pc)] {
+			return false
+		}
+	}
+	return true
 }
 
 // finish lists the line sites that never fired.

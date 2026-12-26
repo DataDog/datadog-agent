@@ -99,8 +99,13 @@ func hotCgoThread(x uint64) uint64 {
 // reads it from the target's memory, as it does hotRunsDone.
 var hotCgoRunsDone atomic.Uint64
 
+// hotCgoRunsStarted counts the hotCgoRun calls that started, as
+// hotRunsStarted does hotRun's.
+var hotCgoRunsStarted atomic.Uint64
+
 // hotCgoRun is the chaos case of the cgo workload.
 func hotCgoRun(i int) string {
+	hotCgoRunsStarted.Add(1)
 	var acc uint64
 	for j := 0; j < 100; j++ {
 		x := uint64(i*1000 + j)

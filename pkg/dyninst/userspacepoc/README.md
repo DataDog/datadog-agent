@@ -917,7 +917,8 @@ at least 50 times while the other, still enabled, never ran.
 probe per function, a round probes the entry and every line of whole
 functions, up to `-max-probes`. With `-want-all-fire`, every line site of a
 swept function that ran must fire (the hot functions run every line on
-every call), or the run fails. On amd64, a line whose jmp region would
+every call), or the run fails; a sweep round goes on, with its probes on,
+until they all have (up to `-fire-wait`). On amd64, a line whose jmp region would
 cover another probe's place gets an int3 instead.
 
 What makes sure the chaos is about probes that run:
@@ -944,12 +945,18 @@ What makes sure the chaos is about probes that run:
   panic recovered on three calls in four, and many arguments. `-pkgs main.hot
   -want-all-fire` probes only them, keeps each round going until all its
   probes fired (for up to 20s, `-fire-wait`), and fails unless every
-  probe fired. A probe on `hotRun`, which runs the other hot functions
-  400 times, is left out of a round in which fewer than 16 `hotRun` calls
-  ended (testprog counts them in `main.hotRunsDone`, which the agent reads),
-  and a probe on `hotGC`, which collects on one call in 8, out of a round in
-  which no collecting call ended (`main.hotGCRunsDone`). A silent probe on
-  a line inlined from a callee is not counted either: `hotSigjmpRun`'s
+  probe fired. Some lines run once per long call: `hotRun`'s, which runs
+  the other hot functions 400 times, those of the cgo hot functions, which
+  each `hotCgoRun` call runs, and `hotGC`'s collecting lines, which run on
+  one call in 8 and wait for a GC. A silent probe on them is left out of a
+  round in which no call started and ended in one stretch of the probes
+  being on: testprog counts the calls that start and those that end
+  (`main.hotRunsStarted`, `main.hotRunsDone` and the like), which the agent
+  reads when it turns the probes on and off. More calls ended by the end of
+  a stretch than had started at its beginning only if one ran whole in it;
+  a call that merely ended in it can have started with the probes off, and
+  a sweep round of 4ms once counted a `runtime.GC()` line so. A silent
+  probe on a line inlined from a callee is not counted either: `hotSigjmpRun`'s
   `sigjmpBurstMu.Unlock` has the mutex's slow path, which runs only when a
   goroutine waits in `Lock`, and the case only calls `TryLock`. Sweeps
   leave such lines out of their check for the same reason.
