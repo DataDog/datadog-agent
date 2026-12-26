@@ -1221,6 +1221,16 @@ struct linux_dirent64 {
   char d_name[];
 };
 
+// What /proc/self/task/<tid>/status says about a thread.
+enum task_state {
+  TASK_RUNNABLE, // It may still acknowledge.
+  TASK_EXITED,   // It exited (its entry is gone, or it is a zombie).
+  TASK_BLOCKED,  // It cannot take a stop signal: it is stopped.
+  TASK_MASKED,   // It blocks the stop signal (SIGURG): blk has its mask.
+};
+
+static enum task_state task_state(int tid, uint64_t *blk);
+
 // Signals the thread of slot s for the current round. Returns 0, or a
 // negative errno that fails the round: only ESRCH shows that the thread
 // exited.
@@ -1294,6 +1304,15 @@ static int stw_add_new_threads(int first) {
       if (s) {
         continue;
       }
+      // A thread that exited but is not reaped yet (an exited leader, or a
+      // traced thread) stays in the directory as a zombie: taking it for a
+      // new thread would make every read find one, and the round would
+      // never end. A thread that reused the tid is not a zombie.
+      uint64_t blk;
+      if (free_slot && free_slot->tid == tid &&
+          task_state(tid, &blk) == TASK_EXITED) {
+        continue;
+      }
       if (free_slot) {
         // The slot's thread exited, so no handler of it can still write
         // to the slot.
@@ -1328,15 +1347,6 @@ static int stw_add_new_threads(int first) {
   dp_close(fd);
   return added;
 }
-
-// What /proc/self/task/<tid>/status says about a thread that did not
-// acknowledge a round.
-enum task_state {
-  TASK_RUNNABLE, // It may still acknowledge.
-  TASK_EXITED,   // It exited (its entry is gone, or it is a zombie).
-  TASK_BLOCKED,  // It cannot take a stop signal: it is stopped.
-  TASK_MASKED,   // It blocks the stop signal (SIGURG): blk has its mask.
-};
 
 static char task_status_buf[4096];
 
