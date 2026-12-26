@@ -10,6 +10,8 @@ import (
 	"os"
 	"reflect"
 	"runtime"
+	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 	"unsafe"
@@ -82,17 +84,34 @@ func GoSTWStats() GoSTWStat {
 }
 
 // The argument sizes (in bytes, as Go's function table records them for
-// tracebacks) of stopTheWorld and startTheWorld for each signature that
-// Runtime.stopped handles, read from each release's toolchain. The size
-// does not count results, but startTheWorld takes back the worldStop that
-// stopTheWorld returns, so its size tells the worldStop.
-var knownSTWArgs = []struct {
-	stop, start int32
-	releases    string
-}{
-	{8, 0, "Go 1.21"},
-	{8, 16, "Go 1.22"},
-	{8, 32, "Go 1.23 to 1.27"},
+// tracebacks) of stopTheWorld and startTheWorld for each Go minor release
+// whose signature Runtime.stopped handles, read from each release's
+// toolchain. The size does not count results, but startTheWorld takes back
+// the worldStop that stopTheWorld returns, so its size tells the worldStop.
+// A release that is not listed is refused, even with a known size: its
+// worldStop could hold the same number of bytes in another layout.
+var knownSTWArgs = map[int]struct{ stop, start int32 }{
+	21: {8, 0},
+	22: {8, 16},
+	23: {8, 32}, 24: {8, 32}, 25: {8, 32}, 26: {8, 32}, 27: {8, 32},
+}
+
+// goMinor returns N for a Go release named go1.N or go1.N.P (and their
+// pre-releases, such as go1.N rc1), or -1, as for development builds.
+func goMinor(version string) int {
+	v, ok := strings.CutPrefix(version, "go1.")
+	if !ok {
+		return -1
+	}
+	end := 0
+	for end < len(v) && v[end] >= '0' && v[end] <= '9' {
+		end++
+	}
+	n, err := strconv.Atoi(v[:end])
+	if err != nil {
+		return -1
+	}
+	return n
 }
 
 // findSTW sets stopFn and startFn.
@@ -106,14 +125,15 @@ func findSTW() error {
 		return err
 	}
 	took := time.Since(t0)
-	known := false
-	for _, k := range knownSTWArgs {
-		known = known || (k.stop == stop.Args && k.start == start.Args)
+	k, ok := knownSTWArgs[goMinor(runtime.Version())]
+	if !ok {
+		return fmt.Errorf("%s: not a Go release whose stopTheWorld is known",
+			runtime.Version())
 	}
-	if !known {
+	if k.stop != stop.Args || k.start != start.Args {
 		return fmt.Errorf("%s: stopTheWorld and startTheWorld take %d and %d "+
-			"bytes of arguments, not a known signature", runtime.Version(),
-			stop.Args, start.Args)
+			"bytes of arguments, not %d and %d", runtime.Version(),
+			stop.Args, start.Args, k.stop, k.start)
 	}
 	stopPC, startPC = stop.Entry, start.Entry
 	*(*unsafe.Pointer)(unsafe.Pointer(&stopFn)) = unsafe.Pointer(&stopPC)
@@ -198,16 +218,28 @@ func findGoFuncs(names ...string) ([]GoFunc, error) {
 		hdr.nfunc <= 0 {
 		return nil, fmt.Errorf(".gopclntab: unknown header (magic %#x)", hdr.magic)
 	}
+	// Every offset is checked against the section's size, so that a table
+	// in an unknown layout gives an error rather than a fault.
+	size := uintptr(sec.Size)
+	if hdr.pclnOffset >= size ||
+		uintptr(hdr.nfunc) > (size-hdr.pclnOffset)/unsafe.Sizeof(functab{}) ||
+		hdr.funcnameOffset >= size {
+		return nil, errors.New(".gopclntab: offsets past its end")
+	}
 	base := unsafe.Pointer(hdr)
 	tab := unsafe.Add(base, hdr.pclnOffset)
 	ftab := unsafe.Slice((*functab)(tab), hdr.nfunc)
-	nameAt := func(off int32) string {
-		p := (*byte)(unsafe.Add(base, hdr.funcnameOffset+uintptr(off)))
+	nameAt := func(off int32) (string, bool) {
+		at := hdr.funcnameOffset + uintptr(off)
+		if off < 0 || at >= size {
+			return "", false
+		}
+		p := (*byte)(unsafe.Add(base, at))
 		n := 0
-		for *(*byte)(unsafe.Add(unsafe.Pointer(p), n)) != 0 {
+		for at+uintptr(n) < size && *(*byte)(unsafe.Add(unsafe.Pointer(p), n)) != 0 {
 			n++
 		}
-		return unsafe.String(p, n)
+		return unsafe.String(p, n), at+uintptr(n) < size
 	}
 	// Entry offsets are from the start of the text; this package's own
 	// function gives where that is.
@@ -216,8 +248,15 @@ func findGoFuncs(names ...string) ([]GoFunc, error) {
 	want := append([]string{selfName}, names...)
 	found := make([]*funcHead, len(want))
 	for i := range ftab {
-		fh := (*funcHead)(unsafe.Add(tab, ftab[i].funcOff))
-		name := nameAt(fh.nameOff)
+		off := uintptr(ftab[i].funcOff)
+		if off > size-hdr.pclnOffset-unsafe.Sizeof(funcHead{}) {
+			return nil, errors.New(".gopclntab: a function past its end")
+		}
+		fh := (*funcHead)(unsafe.Add(tab, off))
+		name, ok := nameAt(fh.nameOff)
+		if !ok {
+			return nil, errors.New(".gopclntab: a name past its end")
+		}
 		for j, w := range want {
 			if found[j] == nil && name == w {
 				found[j] = fh

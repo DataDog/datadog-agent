@@ -38,6 +38,10 @@ const cStackSize = 256 << 10
 var (
 	mu  sync.Mutex
 	the *Runtime
+	// failed is why Start failed once it mapped the image, which stays
+	// mapped: the runtime may have installed signal handlers in it. Start
+	// returns it again rather than map another copy.
+	failed error
 )
 
 // Runtime is the probe runtime, started in this process.
@@ -66,10 +70,27 @@ func Start(image []byte) (*Runtime, error) {
 	if the != nil {
 		return the, nil
 	}
+	if failed != nil {
+		return nil, failed
+	}
+	if err := findSTW(); err != nil {
+		return nil, fmt.Errorf("goload: Go's stop of the world: %w", err)
+	}
 	syms, err := load(image)
 	if err != nil {
 		return nil, err
 	}
+	rt, err := start(syms)
+	if err != nil {
+		failed = err
+		return nil, err
+	}
+	the = rt
+	return rt, nil
+}
+
+// start starts the runtime mapped at syms.
+func start(syms map[string]uintptr) (*Runtime, error) {
 	rt := &Runtime{}
 	for _, e := range []struct {
 		name string
@@ -92,9 +113,6 @@ func Start(image []byte) (*Runtime, error) {
 	// and which is never unmapped (go vet cannot know).
 	rt.req = (*cReq)(unsafe.Pointer(syms["dynpoc_req"]))
 	rt.stats = (*stwStats)(unsafe.Pointer(syms["dynpoc_stw_stats"]))
-	if err := findSTW(); err != nil {
-		return nil, fmt.Errorf("goload: Go's stop of the world: %w", err)
-	}
 	page := syscall.Getpagesize()
 	stk, err := syscall.Mmap(-1, 0, page+cStackSize,
 		syscall.PROT_READ|syscall.PROT_WRITE,
@@ -106,14 +124,15 @@ func Start(image []byte) (*Runtime, error) {
 		_ = syscall.Munmap(stk)
 		return nil, fmt.Errorf("goload: stack guard: %w", err)
 	}
-	// The stack is never unmapped.
+	// Once the runtime runs, the stack is never unmapped. A failed
+	// dynpoc_start returned from it, and left nothing that runs on it.
 	rt.stack = (uintptr(unsafe.Pointer(&stk[0])) + uintptr(page+cStackSize)) &^ 15
 	r := callC(syms["dynpoc_start"], rt.stack)
 	if r < 0 {
+		_ = syscall.Munmap(stk)
 		return nil, fmt.Errorf("goload: dynpoc_start: %w", syscall.Errno(-r))
 	}
 	rt.fd = int(r)
-	the = rt
 	return rt, nil
 }
 
