@@ -31,10 +31,27 @@ pin=()
 tnice=()
 spinners=()
 if [ "${CONTEND:-0}" = 1 ]; then
-  cpus=$([ $((RANDOM % 2)) = 0 ] && echo 0 || echo 0-1)
+  # Contended runs on one host (the two soaks of a box, or a soak and a
+  # repro) must not share CPUs: one run's busy loops would outlast another's
+  # agents, and its target, still starved, would look hung. Each run takes
+  # a slot of two CPUs (0-1, 2-3, ...) under a lock, which the processes it
+  # starts inherit, and waits while every slot is taken.
+  slot=-1
+  while [ $slot -lt 0 ]; do
+    for ((s = 0; s + 1 < $(nproc); s += 2)); do
+      exec 9>"/tmp/dynpoc-contend-$s.lock"
+      if flock -n 9; then
+        slot=$s
+        break
+      fi
+    done
+    [ $slot -lt 0 ] && sleep 1
+  done
+  ncont=$((1 + RANDOM % 2))
+  cpus=$([ $ncont = 1 ] && echo $slot || echo $slot-$((slot + 1)))
   pin=(taskset -c "$cpus")
   tnice=(nice -n 10)
-  for _ in $(seq 1 $((2 * (${#cpus} == 1 ? 1 : 2)))); do
+  for _ in $(seq 1 $((2 * ncont))); do
     "${pin[@]}" sh -c 'while :; do :; done' &
     spinners+=($!)
   done

@@ -311,6 +311,29 @@ with signals:
   programs without the goroutine, and probes in code that runs without a P.
   The run watchdog uses the same `SIGURG` handler, so that handler would
   stay.
+- Alternative, not built: a goroutine, not the control thread, serves the
+  agent's commands. The agent decides which probes to install and sends
+  low-level commands (write a stub, patch a site, restore one, reset); the
+  runtime's C control thread only carries them out, and asks the stop
+  goroutine for each stop. Instead, a goroutine locked to its thread would
+  read the command ring and, for a command that patches, call
+  `stopTheWorld`, then the runtime's C patch routine, then
+  `startTheWorld`, with no handoff between threads. C would keep the
+  mechanics (patching, stubs, trampolines, guarded copies) and a thread of
+  its own for what must happen when Go does not run: removing the probes
+  when the lease expires, which a starved or wedged process may never
+  schedule a goroutine for, and stub reclaims. Those would still ask a
+  goroutine for Go's stop, or use the signal stop. The costs: the targets
+  can be built without cgo, so the goroutine would enter C through an
+  assembly trampoline that moves to a large system stack, as the runtime's
+  `asmcgocall` does (which other packages cannot link to); its thread would
+  need the signal mask, alternate signal stack and fault handling that the
+  C code expects of the control thread; and two callers, the goroutine and
+  the lease thread, would reach the patch code, so they would need a lock
+  or a rule that one runs at a time. The gain: one futex handoff less per
+  stop for the agent's commands (microseconds, against stops of
+  milliseconds), and Go running the control flow while C does the
+  patching.
 
 ### Patch region (amd64)
 
@@ -563,7 +586,10 @@ expiry), checks the target's text and is then detached.
 `CONTEND=1` pins the target and the agents to one or two CPUs, shared
 with twice as many busy loops, and runs the target at nice 10: threads
 are preempted in probe runs and stubs, stops of the world wait for threads
-that get little CPU, and the agent can miss its lease.
+that get little CPU, and the agent can miss its lease. Contended runs on
+one host take separate pairs of CPUs (0-1, 2-3, ...) under a lock, and
+wait while every pair is taken: busy loops shared with another run would
+outlast this run's agents, and its target would look hung.
 
 `-dup-frac` (0.2 by default) gives that fraction of each round's probes a
 twin at the same place. After each round the agent fails if one twin ran
