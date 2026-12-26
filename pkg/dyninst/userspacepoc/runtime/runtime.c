@@ -1065,23 +1065,31 @@ static void fault_handler(int sig, siginfo_t *si, void *ucv) {
   if (abort_run(sig, si, ucv, 0 /* watchdog */)) {
     return;
   }
+  // The agent changes the entries below while threads fault: an entry is
+  // used only if its key (trap_pc, reloc_pc) reads the same before and after
+  // its other fields (see the driver's setRemap).
 #if defined(__x86_64__)
   // An int3 line-probe site: the thread continues at the probe's stub, as
   // if a jmp had been there. The stub runs the displaced instruction and
   // jumps back after it.
   if (sig == SIGTRAP) {
     for (int i = 0; i < DYNPOC_MAX_PROBES + DYNPOC_MAX_RETIRED; i++) {
-      uint64_t trap, stub;
+      uint64_t *tp, *sp;
       if (i < DYNPOC_MAX_PROBES) {
         struct dynpoc_probe *p = &shm->probes[i];
-        trap = __atomic_load_n(&p->trap_pc, __ATOMIC_ACQUIRE);
-        stub = p->trap_stub;
+        tp = &p->trap_pc;
+        sp = &p->trap_stub;
       } else {
         struct dynpoc_remap *m = &shm->retired[i - DYNPOC_MAX_PROBES];
-        trap = __atomic_load_n(&m->trap_pc, __ATOMIC_ACQUIRE);
-        stub = m->trap_stub;
+        tp = &m->trap_pc;
+        sp = &m->trap_stub;
       }
-      if (trap != 0 && trap + 1 == *pc) {
+      uint64_t trap = __atomic_load_n(tp, __ATOMIC_ACQUIRE);
+      if (trap == 0 || trap + 1 != *pc) {
+        continue;
+      }
+      uint64_t stub = __atomic_load_n(sp, __ATOMIC_ACQUIRE);
+      if (__atomic_load_n(tp, __ATOMIC_ACQUIRE) == trap) {
         *pc = stub;
         __atomic_fetch_add(&shm->stat_trap_hits, 1, __ATOMIC_RELAXED);
         return;
@@ -1091,19 +1099,26 @@ static void fault_handler(int sig, siginfo_t *si, void *ucv) {
 #endif
   if (sig == SIGSEGV || sig == SIGBUS || sig == SIGFPE) {
     for (int i = 0; i < DYNPOC_MAX_PROBES + DYNPOC_MAX_RETIRED; i++) {
-      uint64_t reloc, orig, n;
+      uint64_t *rp, *op, *np;
       if (i < DYNPOC_MAX_PROBES) {
         struct dynpoc_probe *p = &shm->probes[i];
-        reloc = __atomic_load_n(&p->reloc_pc, __ATOMIC_ACQUIRE);
-        orig = p->orig_pc;
-        n = p->reloc_len;
+        rp = &p->reloc_pc;
+        op = &p->orig_pc;
+        np = &p->reloc_len;
       } else {
         struct dynpoc_remap *m = &shm->retired[i - DYNPOC_MAX_PROBES];
-        reloc = __atomic_load_n(&m->reloc_pc, __ATOMIC_ACQUIRE);
-        orig = m->orig_pc;
-        n = m->reloc_len;
+        rp = &m->reloc_pc;
+        op = &m->orig_pc;
+        np = &m->reloc_len;
       }
-      if (reloc != 0 && *pc - reloc < n) {
+      uint64_t reloc = __atomic_load_n(rp, __ATOMIC_ACQUIRE);
+      if (reloc == 0) {
+        continue;
+      }
+      uint64_t orig = __atomic_load_n(op, __ATOMIC_ACQUIRE);
+      uint64_t n = __atomic_load_n(np, __ATOMIC_ACQUIRE);
+      if (__atomic_load_n(rp, __ATOMIC_ACQUIRE) == reloc &&
+          *pc - reloc < n) {
         *pc = orig + (*pc - reloc);
         __atomic_fetch_add(&shm->stat_fault_remaps, 1, __ATOMIC_RELAXED);
         break;

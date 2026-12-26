@@ -644,21 +644,19 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (retSes *Session, retEr
 			}
 			return nil, err
 		}
+		// RelocPC and TrapPC go last: the runtime's fault handler reads
+		// them first, and again after the other fields (see setRemap).
 		if !opts.NoFaultRemap {
-			// RelocPC goes last: the runtime reads it first.
 			if !amd64 {
 				if reloc, ok := p.DisplacedARM64(tramp); ok {
-					pr.OrigPC, pr.RelocLen = p.Site, 4
-					atomic.StoreUint64(&pr.RelocPC, reloc)
+					setRemap(&pr.RelocPC, &pr.OrigPC, &pr.RelocLen, reloc, p.Site, 4)
 				}
 			} else if reloc, n := p.DisplacedAMD64(tramp); p.IsLine() && n > 0 {
-				pr.OrigPC, pr.RelocLen = p.Site, n
-				atomic.StoreUint64(&pr.RelocPC, reloc)
+				setRemap(&pr.RelocPC, &pr.OrigPC, &pr.RelocLen, reloc, p.Site, n)
 			}
 		}
 		if p.Trap() {
-			pr.TrapStub = tramp
-			atomic.StoreUint64(&pr.TrapPC, p.Site)
+			setRemap(&pr.TrapPC, &pr.TrapStub, nil, p.Site, tramp, 0)
 		}
 		pr.Enabled = 1
 		ses.sites = append(ses.sites,
@@ -1004,6 +1002,25 @@ func (ses *Session) freeStubs() {
 	}
 }
 
+// setRemap sets an entry of the runtime's fault handler's tables: key (a
+// RelocPC or a TrapPC), which the handler matches against the faulting PC,
+// and the fields that say where to send the thread (a, and b unless nil).
+// The handler reads key, then the fields, then key again, and uses the
+// entry only if key did not change: key is cleared before the fields
+// change and set after. Every store is atomic, so that none becomes
+// visible out of this order (on arm64 a plain store after an atomic one can
+// become visible first).
+func setRemap(key, a, b *uint64, k, va, vb uint64) {
+	atomic.StoreUint64(key, 0)
+	atomic.StoreUint64(a, va)
+	if b != nil {
+		atomic.StoreUint64(b, vb)
+	}
+	if k != 0 {
+		atomic.StoreUint64(key, k)
+	}
+}
+
 // resetProbe prepares the slot pr for a new probe and returns the slot's
 // new generation. The slot's fault-handling metadata moves to the runtime's
 // ring of retired entries first: a thread can still be in the previous
@@ -1014,22 +1031,20 @@ func resetProbe(s *proto.Shm, pr *proto.Probe) uint32 {
 	if reloc, trap := atomic.LoadUint64(&pr.RelocPC), atomic.LoadUint64(&pr.TrapPC); reloc != 0 || trap != 0 {
 		n := atomic.LoadUint64(&s.NRetired)
 		e := &s.Retired[n%proto.MaxRetired]
-		atomic.StoreUint64(&e.RelocPC, 0)
-		atomic.StoreUint64(&e.TrapPC, 0)
-		e.OrigPC, e.RelocLen, e.TrapStub = pr.OrigPC, pr.RelocLen, pr.TrapStub
-		atomic.StoreUint64(&e.RelocPC, reloc)
-		atomic.StoreUint64(&e.TrapPC, trap)
+		setRemap(&e.RelocPC, &e.OrigPC, &e.RelocLen, reloc,
+			atomic.LoadUint64(&pr.OrigPC), atomic.LoadUint64(&pr.RelocLen))
+		setRemap(&e.TrapPC, &e.TrapStub, nil, trap,
+			atomic.LoadUint64(&pr.TrapStub), 0)
 		atomic.StoreUint64(&s.NRetired, n+1)
 	}
-	atomic.StoreUint64(&pr.RelocPC, 0)
-	atomic.StoreUint64(&pr.TrapPC, 0)
+	setRemap(&pr.RelocPC, &pr.OrigPC, &pr.RelocLen, 0, 0, 0)
+	setRemap(&pr.TrapPC, &pr.TrapStub, nil, 0, 0, 0)
 	gen := (atomic.LoadUint32(&pr.Gen) + 1) & proto.ProbeGenMask
 	// Every field but Inflight: a thread that entered an earlier probe's
 	// stub can still be between its increment and decrement of the count
 	// (probe_hit), and finds the generation changed.
 	atomic.StoreUint64(&pr.Hits, 0)
 	pr.Cookie, pr.InjectPC = 0, 0
-	pr.OrigPC, pr.RelocLen, pr.TrapStub = 0, 0, 0
 	atomic.StoreUint64(&pr.Faults, 0)
 	atomic.StoreUint32(&pr.Disabled, 0)
 	pr.LastSig, pr.LastPC, pr.LastAddr = 0, 0, 0
