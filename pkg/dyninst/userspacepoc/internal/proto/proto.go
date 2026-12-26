@@ -20,7 +20,7 @@ import (
 // Constants mirrored from dynpoc.h.
 const (
 	Magic     = 0x31434f504e5944
-	Version   = 25
+	Version   = 26
 	ArchAMD64 = 1
 	ArchARM64 = 2
 

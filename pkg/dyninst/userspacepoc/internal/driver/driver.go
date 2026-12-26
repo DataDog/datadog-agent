@@ -745,9 +745,13 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (retSes *Session, retEr
 			if !amd64 {
 				if reloc, ok := p.DisplacedARM64(tramp); ok {
 					rm.RelocPC, rm.OrigPC, rm.RelocLen = reloc, p.Site, 4
+				} else {
+					rm.RelocPC, rm.OrigPC, rm.RelocLen = p.PreARM64(tramp)
 				}
 			} else if reloc, n := p.DisplacedAMD64(tramp); p.IsLine() && n > 0 {
 				rm.RelocPC, rm.OrigPC, rm.RelocLen = reloc, p.Site, n
+			} else if !p.IsLine() {
+				rm.RelocPC, rm.OrigPC, rm.RelocLen = p.PreAMD64(tramp)
 			}
 		}
 		if p.Trap() {

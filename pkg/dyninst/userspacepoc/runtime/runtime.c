@@ -2045,7 +2045,7 @@ static int64_t probe_remap(uint64_t slot, const uint8_t *data, uint32_t len) {
   }
   memcpy(&v, data, sizeof(v));
   if (v.reloc_pc &&
-      (v.reloc_len == 0 || v.reloc_len > DYNPOC_SITE_MAX_LEN ||
+      (v.reloc_len == 0 || v.reloc_len > DYNPOC_REMAP_MAX_LEN ||
        !tramp_usable(v.reloc_pc, v.reloc_len) ||
        !in_program_text(v.orig_pc, v.orig_pc + v.reloc_len))) {
     return -EINVAL;

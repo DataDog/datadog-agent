@@ -19,7 +19,7 @@
 #include <stdint.h>
 
 #define DYNPOC_MAGIC 0x31434f504e5944ULL /* "DYNPOC1" little-endian. */
-#define DYNPOC_VERSION 25
+#define DYNPOC_VERSION 26
 
 #define DYNPOC_ARCH_AMD64 1
 #define DYNPOC_ARCH_ARM64 2
@@ -30,6 +30,8 @@
 #define DYNPOC_DN_NAME_MAX 64
 #define DYNPOC_MAX_SITES 64
 #define DYNPOC_SITE_MAX_LEN 16
+// The most bytes of a stub that a fault-handling entry covers.
+#define DYNPOC_REMAP_MAX_LEN 256
 #define DYNPOC_MAX_RETIRED 1024
 // dynpoc_patch_rec flag: the record holds the expected live bytes.
 #define DYNPOC_PATCH_EXPECT 1u
@@ -193,8 +195,10 @@ struct dynpoc_probe_cfg {
 };
 
 // The fault-handling entries of a probe (DYNPOC_OP_PROBE_REMAP). The
-// instructions the stub displaced: reloc_len bytes at reloc_pc in the stub,
-// copied with their lengths unchanged from orig_pc. A fault at reloc_pc + n
+// instructions the stub copied from the function (a line probe's displaced
+// instructions, or the prologue an entry probe's stub runs first):
+// reloc_len bytes at reloc_pc in the stub, copied with their lengths
+// unchanged from orig_pc. A fault at reloc_pc + n
 // (n < reloc_len) is reported to the Go runtime at orig_pc + n. reloc_pc is
 // 0 if unused. amd64 line probes patched with an int3 at trap_pc: the
 // runtime's SIGTRAP handler sends a thread that executed it to the stub at

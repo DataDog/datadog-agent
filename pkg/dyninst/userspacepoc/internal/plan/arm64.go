@@ -19,7 +19,8 @@ import (
 // branches to inject; when inject is the site, it runs the probe first and
 // the displaced instruction after it, as a line probe's stub does. The
 // instructions copied before inject must not be PC-relative or branches;
-// the one displaced after the probe may be (see emulateARM64).
+// the one displaced after the probe may be (see emulateARM64). A fault in a
+// copy is reported in the function (see PreARM64).
 func ARM64(addr uint64, code []byte, inject uint64) (*Plan, error) {
 	if len(code) < 16 {
 		return nil, errors.New("function too short")
@@ -140,6 +141,14 @@ func inExclusiveARM64(code []byte, off uint64) bool {
 		}
 	}
 	return false
+}
+
+// PreARM64 is PreAMD64 for arm64, whose stub starts with the copies.
+func (p *Plan) PreARM64(tramp uint64) (reloc, orig, n uint64) {
+	if len(p.pre) == 0 {
+		return 0, 0, 0
+	}
+	return tramp, p.pre[0].pc, 4 * uint64(len(p.pre))
 }
 
 // relocatableARM64 reports whether the instruction can run in a stub: as

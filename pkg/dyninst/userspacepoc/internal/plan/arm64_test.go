@@ -6,6 +6,7 @@
 package plan
 
 import (
+	"bytes"
 	"encoding/binary"
 	"testing"
 
@@ -122,5 +123,44 @@ func TestEmulateARM64(t *testing.T) {
 					loads[i], tc.loads[i])
 			}
 		}
+	}
+}
+
+// An entry stub's copies of the instructions before the injection pc are
+// where PreARM64 says, unchanged, so that the runtime reports a fault in
+// one, such as the nil check here, at its pc in the function.
+func TestPreARM64(t *testing.T) {
+	const addr, tramp = 0x401000, 0x500000
+	words := []uint32{
+		0xf9400b90, // ldr x16, [x28,#16]
+		0xeb3063ff, // cmp sp, x16
+		0x54000109, // b.ls +0x20
+		0xf81e0ffe, // str x30, [sp,#-32]!
+		0xf81f83fd, // stur x29, [sp,#-8]
+		0xd10023fd, // sub x29, sp, #8
+		0xf9400000, // ldr x0, [x0]
+		0xaa0003e1, // mov x1, x0 (the injection pc)
+		0xd65f03c0, // ret
+	}
+	var code []byte
+	for _, w := range words {
+		code = binary.LittleEndian.AppendUint32(code, w)
+	}
+	p, err := ARM64(addr, code, addr+7*4 /* inject */)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stub, err := p.StubARM64(tramp, 0x600000, 1 /* probeID */)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reloc, orig, n := p.PreARM64(tramp)
+	if orig != addr+3*4 || n != 4*4 {
+		t.Fatalf("copies of %d bytes from %#x, want 16 from %#x", n, orig,
+			addr+3*4)
+	}
+	got := stub[reloc-tramp : reloc-tramp+n]
+	if want := code[orig-addr : orig-addr+n]; !bytes.Equal(got, want) {
+		t.Fatalf("stub copies %x, want %x", got, want)
 	}
 }

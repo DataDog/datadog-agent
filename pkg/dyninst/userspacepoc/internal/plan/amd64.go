@@ -55,7 +55,8 @@ type Plan struct {
 // they are at inject, and then jumps to inject. A call that goes through
 // morestack and restarts at the entry fires the probe once. The copied
 // instructions must neither transfer control nor need more than an
-// adjusted RIP-relative displacement.
+// adjusted RIP-relative displacement. A fault in a copy is reported in the
+// function (see PreAMD64).
 func AMD64(addr uint64, code []byte, unsafe []binfo.PCRange, inject uint64) (*Plan, error) {
 	insns, err := decodeAMD64(code)
 	if err != nil {
@@ -162,6 +163,25 @@ func preAMD64(addr uint64, code []byte, insns []amd64Insn, end int,
 	}
 	return nil, fmt.Errorf("injection pc %#x is not an instruction boundary",
 		inject)
+}
+
+// PreAMD64 returns where the entry probe's stub at tramp runs its copies of
+// the instructions before the injection pc, where they are in the function,
+// and their length (0 if there are none, or for a line probe). The copies
+// keep their lengths and order, so a fault in one, such as a nil check, is
+// at the same offset as in the function: the runtime reports it there
+// (DYNPOC_OP_PROBE_REMAP), and Go's handler, which turns a fault in Go code
+// into a panic, sees the function's pc rather than the stub's, on which it
+// would crash the process.
+func (p *Plan) PreAMD64(tramp uint64) (reloc, orig, n uint64) {
+	if p.IsLine() || len(p.pre) == 0 {
+		return 0, 0, 0
+	}
+	for _, d := range p.pre {
+		n += uint64(len(d.code))
+	}
+	// The stub starts with the stack-bound check and a JBE rel32.
+	return tramp + uint64(len(p.cmp)) + 6, p.pre[0].pc, n
 }
 
 func rel32(from, to uint64) (uint32, error) {
