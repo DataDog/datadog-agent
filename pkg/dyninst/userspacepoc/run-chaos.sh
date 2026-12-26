@@ -230,14 +230,13 @@ if kill -0 $tpid 2>/dev/null; then
       "syscall $(cut -d' ' -f1 $t/syscall 2>/dev/null)" \
       "sigblk $(awk '$1 == "SigBlk:" { print $2 }' $t/status 2>/dev/null)"
   done
-  # Every thread's stack, C frames included: a thread that blocks every
-  # signal, as Go's needm does while it waits for an extra M (lockextra),
-  # prints nothing on the SIGQUIT below. The target lets any process trace
-  # it (PR_SET_PTRACER).
+  # The scheduler state and every thread's stack, C frames included, as
+  # above for probes that did not fire: a thread that blocks every signal,
+  # as Go's needm does while it waits for an extra M (lockextra), prints
+  # nothing on the SIGQUIT below.
   if command -v gdb >/dev/null; then
-    echo "--- the target's threads (gdb)"
-    timeout 120 gdb -p $tpid -batch -ex "thread apply all bt 16" 2>&1 |
-      grep -E '^Thread|^#' || true
+    echo "--- the target's scheduler state and threads (gdb)"
+    gostate -ex "thread apply all bt 16" || true
   fi
   kill -QUIT $tpid 2>/dev/null
   sleep 5
