@@ -434,6 +434,27 @@ static int64_t dn_hash_find(struct dn_map* m, const void* key) {
   return -1;
 }
 
+// Removes the entry in slot i. Caller holds the lock. A lookup stops at an
+// empty slot, so a removed entry leaves a tombstone, unless the next slot is
+// empty: then no lookup needs to pass it, nor the tombstones just before it,
+// which become empty too. (An entry inserted at slot p took the first slot
+// from its home that held no entry, so every slot from its home to p held
+// one then: none of them can become empty while it stays.) Without this,
+// inserts and deletes of ever new keys (in_progress_calls is keyed by goid)
+// turn every empty slot into a tombstone, and every miss scans the table.
+static void dn_hash_remove(struct dn_map* m, uint32_t i) {
+  uint32_t mask = m->cap - 1;
+  m->count--;
+  if (m->states[(i + 1) & mask] != 0) {
+    m->states[i] = 2;
+    return;
+  }
+  m->states[i] = 0;
+  for (uint32_t j = (i - 1) & mask; m->states[j] == 2; j = (j - 1) & mask) {
+    m->states[j] = 0;
+  }
+}
+
 void* dn_map_lookup(struct dn_map* m, const void* key) {
   if (!m) {
     return NULL;
@@ -522,8 +543,7 @@ long dn_map_update(struct dn_map* m, const void* key, const void* value,
       // Evict the first live entry at or after the key's home slot.
       for (uint32_t n = 0, j = h; n < m->cap; n++, j = (j + 1) & mask) {
         if (m->states[j] == 1) {
-          m->states[j] = 2;
-          m->count--;
+          dn_hash_remove(m, j);
           break;
         }
       }
@@ -553,8 +573,7 @@ long dn_map_delete(struct dn_map* m, const void* key) {
   dn_lock(&m->lock);
   int64_t i = dn_hash_find(m, key);
   if (i >= 0) {
-    m->states[i] = 2;
-    m->count--;
+    dn_hash_remove(m, (uint32_t)i);
   }
   dn_unlock(&m->lock);
   return i >= 0 ? 0 : -ENOENT;
