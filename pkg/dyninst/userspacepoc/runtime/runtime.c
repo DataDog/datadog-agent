@@ -2303,10 +2303,6 @@ static int in_program_text(uint64_t lo, uint64_t hi) {
   return ok;
 }
 
-// Patches program text and records the site with the bytes it replaced,
-// so that the runtime can restore it without the agent. A patch that
-// writes a site's original bytes back makes it inactive. lo and hi bound
-// the region no thread may be inside while the bytes change.
 static int tramp_free(uint64_t addr) {
   struct tblock *b = tblock_find(addr, 1);
   if (!b || b->addr != addr || b->state != TB_USED) {
@@ -2511,7 +2507,10 @@ static int patch_set_act(void *arg) {
 // Patches every site of p[0:n] in one stop of the world, or none: a failed
 // set leaves the text and the published sites as they were (see
 // patch_set_act for the exception). For each site, the live bytes must
-// equal expect if it is not null.
+// equal expect if it is not null. Each site is recorded with the bytes it
+// replaced, so that the runtime can restore it without the agent; a patch
+// that writes a site's original bytes back makes it inactive. lo and hi
+// bound the region no thread may be inside while the bytes change.
 static int patch_sites(struct patch_one *p, uint32_t n) {
   uint8_t taken[DYNPOC_MAX_SITES] = {0};
   int writes = 0;
