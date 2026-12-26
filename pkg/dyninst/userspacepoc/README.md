@@ -754,7 +754,10 @@ raw `clone`, which starts with every signal blocked and which neither libc
 nor Go knows about. The stop handler is installed with `rt_sigaction` and a
 restorer of its own. The build checks that the library has no dependencies,
 nothing undefined and only relative relocations, which is what makes the
-pure-Go loader possible. On arm64 it is built with `-ffixed-x28`: non-cgo
+pure-Go loader possible. It also checks, from `-fstack-usage`, that no C
+function's frame is larger than 2KB or of dynamic size, so that a run that
+overflows its context's stack faults in the 4KB guard page instead of
+stepping over it. On arm64 it is built with `-ffixed-x28`: non-cgo
 Go programs keep `g` in x28, and their signal handlers trust x28 whatever
 code they interrupted (cgo programs reload `g` from TLS instead).
 

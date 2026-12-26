@@ -1,5 +1,6 @@
 bin/
 runtime/libdynpoc.so
 runtime/*.o
+runtime/*.su
 runtime/libdynpoc-test.so
 runtime/test/
