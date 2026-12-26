@@ -66,14 +66,20 @@ typedef struct binary_search_ctx {
                 .right = bound_name,                                       \
             },                                                             \
     };                                                                     \
-    if (prefix##_by_##target_name##_n == UNINITIALIZED_N) {                \
-      prefix##_by_##target_name##_n = LOG2(bound_name);                    \
-      if (bound_name > (1ULL << prefix##_by_##target_name##_n)) {          \
-        prefix##_by_##target_name##_n++;                                   \
+    /* The cached count is shared by all CPUs. It is computed in a local   \
+     * and published with a single store, so a concurrent reader sees      \
+     * either UNINITIALIZED_N or the final count. */                       \
+    uint32_t cached_n =                                                    \
+        *(volatile uint32_t*)&prefix##_by_##target_name##_n;               \
+    if (cached_n == UNINITIALIZED_N) {                                     \
+      cached_n = LOG2(bound_name);                                         \
+      if (bound_name > (1ULL << cached_n)) {                               \
+        cached_n++;                                                        \
       }                                                                    \
+      *(volatile uint32_t*)&prefix##_by_##target_name##_n = cached_n;      \
     }                                                                      \
     /* bound the number of iterations to 128 for the verifier */           \
-    const int n = prefix##_by_##target_name##_n & 0x7F;                    \
+    const int n = cached_n & 0x7F;                                         \
     bpf_loop(n, prefix##_by_##target_name##_loop, &ctx, 0);                \
     return ctx.search_ctx.left;                                            \
   }
