@@ -265,6 +265,9 @@ if [ "${STOPCONT:-0}" = 1 ]; then
   done) &
   bg+=($!)
 fi
+# The stop storm can keep Go's stop of the world untaken for 2s (see
+# run-chaos.sh): the runtime then gives the change up with ETIME.
+[ -n "${STW:-}" ] && aflags+=(-allow-busy)
 set +e
 for i in $(seq 1 ${CRASHES:-0}); do
   ./bin/chaos -listen "$sock" -duration 10s -crash-max 3s -lease 300ms \

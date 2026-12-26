@@ -67,12 +67,13 @@ if [ "${CONTEND:-0}" = 1 ]; then
   CHAOS_FLAGS="-fire-wait 30s -min-fired 0.1 -allow-busy ${CHAOS_FLAGS:-} -want-all-fire=false"
   trap 'kill "${spinners[@]}" 2>/dev/null || true' EXIT
 fi
-if [ -n "${STW:-}" ] && [ "${CONTEND:-0}" != 1 ]; then
-  # The stop storm keeps the target's scheduler so busy (GOMAXPROCS resized
-  # every 100us, a collection always running, stops back to back) that the
-  # goroutine that takes Go's stop of the world for the runtime can wait
-  # for a P for over 2s, about once in 40,000 stops: the runtime then gives
-  # the change up with ETIME, having changed nothing.
+if { [ -n "${STW:-}" ] || [ "${STORM:-0}" = 1 ]; } && [ "${CONTEND:-0}" != 1 ]; then
+  # Both storms keep the target's scheduler so busy (GOMAXPROCS resized
+  # down to 1 and back every 100us to 10ms, a collection always running,
+  # stops of the world back to back) that the goroutine that takes Go's stop
+  # of the world for the runtime can wait for a P for over 2s, about once in
+  # 20,000 to 40,000 stops: the runtime then gives the change up with ETIME,
+  # having changed nothing.
   CHAOS_FLAGS="-allow-busy ${CHAOS_FLAGS:-}"
 fi
 out=$(mktemp)
