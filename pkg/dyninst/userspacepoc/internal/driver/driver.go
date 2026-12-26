@@ -436,6 +436,13 @@ func Attach(c *proto.Client, cp *Compiled, opts Options) (retSes *Session, retEr
 	}
 	defer func() {
 		if retErr == nil {
+			if retSes == nil {
+				// A panic, which the caller recovers from: it resets the
+				// runtime without this session, so nothing else would end
+				// the heartbeat, which would go on after the caller unmaps
+				// the shared memory.
+				ses.stopLease()
+			}
 			return
 		}
 		retErr = ses.leaseErr(retErr)
