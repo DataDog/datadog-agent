@@ -4,6 +4,7 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 go_library(
     name = "datadogexporter",
     srcs = [
+        "cnm_exporter.go",
         "factory.go",
         "hostname.go",
         "metadata.go",
@@ -19,6 +20,7 @@ go_library(
         "//comp/core/telemetry/impl/noops",
         "//comp/otelcol/logsagentpipeline/def",
         "//comp/otelcol/otlp/components/datadogconfig",
+        "//comp/otelcol/otlp/components/exporter/datadogexporter/internal/cnm",
         "//comp/otelcol/otlp/components/exporter/logsagentexporter",
         "//comp/otelcol/otlp/components/exporter/serializerexporter",
         "//comp/otelcol/otlp/components/metricsclient",
@@ -37,6 +39,7 @@ go_library(
         "@io_opentelemetry_go_collector_exporter//:exporter",
         "@io_opentelemetry_go_collector_exporter_exporterhelper//:exporterhelper",
         "@io_opentelemetry_go_collector_featuregate//:featuregate",
+        "@io_opentelemetry_go_collector_pdata//pmetric",
         "@io_opentelemetry_go_collector_pdata//ptrace",
         "@io_opentelemetry_go_otel_metric//:metric",
         "@io_opentelemetry_go_otel_trace//:trace",
@@ -48,6 +51,7 @@ go_library(
 dd_agent_go_test(
     name = "datadogexporter_test",
     srcs = [
+        "cnm_exporter_test.go",
         "factory_test.go",
         "host_metadata_test.go",
         "hostname_test.go",
@@ -68,6 +72,7 @@ dd_agent_go_test(
         "//comp/otelcol/logsagentpipeline/def",
         "//comp/otelcol/logsagentpipeline/impl",
         "//comp/otelcol/otlp/components/datadogconfig",
+        "//comp/otelcol/otlp/components/exporter/datadogexporter/internal/cnm",
         "//comp/otelcol/otlp/components/exporter/logsagentexporter",
         "//comp/otelcol/otlp/components/exporter/serializerexporter",
         "//comp/otelcol/otlp/components/metricsclient",
@@ -89,10 +94,12 @@ dd_agent_go_test(
         "@com_github_datadog_datadog_go_v5//statsd",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
+        "@io_opentelemetry_go_collector_component//:component",
         "@io_opentelemetry_go_collector_component_componenttest//:componenttest",
         "@io_opentelemetry_go_collector_config_confignet//:confignet",
         "@io_opentelemetry_go_collector_config_configoptional//:configoptional",
         "@io_opentelemetry_go_collector_config_configretry//:configretry",
+        "@io_opentelemetry_go_collector_consumer//:consumer",
         "@io_opentelemetry_go_collector_consumer_consumererror//:consumererror",
         "@io_opentelemetry_go_collector_exporter//:exporter",
         "@io_opentelemetry_go_collector_exporter_exporterhelper//:exporterhelper",
