@@ -252,6 +252,43 @@ func TestFailedConnectionWithoutTrafficIsReported(t *testing.T) {
 	conns := sub.messages(t)[0].Connections
 	require.Len(t, conns, 1)
 	assert.Equal(t, map[uint32]uint32{110: 1}, conns[0].TcpFailuresByErrCode)
+	assert.Equal(t, uint32(1), conns[0].LastTcpClosed)
+}
+
+func TestDirectionWithoutRoleFollowsPorts(t *testing.T) {
+	sub := &fakeSubmitter{}
+	a := newTestAssembler(t, sub, 600)
+	a.ConsumeMetrics(newMetrics(t).
+		sum(metricFlowBytes, delta, 100, flow(remoteIP, 46001, nodeIP, 9000, "", nil)).
+		sum(metricFlowBytes, delta, 50, flow(nodeIP, 46002, remoteIP, 53, "", nil)).md)
+	require.NoError(t, a.Flush(context.Background()))
+
+	byPort := map[int32]*model.Connection{}
+	for _, c := range sub.messages(t)[0].Connections {
+		byPort[c.Laddr.Port] = c
+	}
+	require.Len(t, byPort, 2)
+	assert.Equal(t, model.ConnectionDirection_incoming, byPort[9000].Direction)
+	assert.Equal(t, model.ConnectionDirection_outgoing, byPort[46002].Direction)
+}
+
+func TestTCPStatsWithoutLocalPortKeepOnlyClientEnds(t *testing.T) {
+	sub := &fakeSubmitter{}
+	a := newTestAssembler(t, sub, 600)
+	a.ConsumeMetrics(newMetrics(t).
+		sum(metricTCPFailed, delta, 1, stat(nodeIP, 0, remoteIP, 443, "client", map[string]any{attrReason: "refused"})).
+		sum(metricTCPFailed, delta, 1, stat(nodeIP, 0, remoteIP, 52000, "server", map[string]any{attrReason: "reset"})).
+		rtt(0.001, 1, stat(nodeIP, 0, remoteIP, 6443, "", nil)).
+		rtt(0.001, 1, stat(nodeIP, 0, remoteIP, 51000, "server", nil)).
+		rtt(0.001, 1, stat(nodeIP, 0, remoteIP, 50156, "", nil)).md)
+	require.NoError(t, a.Flush(context.Background()))
+
+	remotePorts := map[int32]bool{}
+	for _, c := range sub.messages(t)[0].Connections {
+		remotePorts[c.Raddr.Port] = true
+		assert.Equal(t, model.ConnectionDirection_outgoing, c.Direction)
+	}
+	assert.Equal(t, map[int32]bool{443: true, 6443: true}, remotePorts)
 }
 
 func TestTCPFlowsWithoutSocketDataAreDropped(t *testing.T) {
@@ -266,6 +303,26 @@ func TestTCPFlowsWithoutSocketDataAreDropped(t *testing.T) {
 	conns := sub.messages(t)[0].Connections
 	require.Len(t, conns, 1)
 	assert.Equal(t, model.ConnectionType_udp, conns[0].Type)
+}
+
+func TestClosedCounts(t *testing.T) {
+	sub := &fakeSubmitter{}
+	a := newTestAssembler(t, sub, 600)
+	a.ConsumeMetrics(newMetrics(t).
+		// Two connected sockets closed, one of them on a reset.
+		rtt(0.002, 2, stat(nodeIP, 40010, remoteIP, 443, "client", nil)).
+		sum(metricTCPFailed, delta, 1, stat(nodeIP, 40010, remoteIP, 443, "client", map[string]any{attrReason: "reset"})).
+		// Three attempts that never connected.
+		sum(metricTCPFailed, delta, 3, stat(nodeIP, 40011, remoteIP, 443, "client", map[string]any{attrReason: "refused"})).
+		// Still open.
+		sum(metricTCPSuccessful, delta, 1, stat(nodeIP, 40012, remoteIP, 443, "client", nil)).md)
+	require.NoError(t, a.Flush(context.Background()))
+
+	closed := map[int32]uint32{}
+	for _, c := range sub.messages(t)[0].Connections {
+		closed[c.Laddr.Port] = c.LastTcpClosed
+	}
+	assert.Equal(t, map[int32]uint32{40010: 2, 40011: 3, 40012: 0}, closed)
 }
 
 func TestCumulativePointsAreSkipped(t *testing.T) {

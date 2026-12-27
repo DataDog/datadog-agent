@@ -271,7 +271,12 @@ func (a *Assembler) consumeCounter(name string, attrs pcommon.Map, v uint64) {
 	case metricFlowBytes, metricFlowPackets:
 		a.consumeFlow(name, proto, src, dst, attrs, v)
 	default:
-		// TCP stats are socket-level: src is the local socket.
+		// TCP stats are socket-level: src is the local socket. OBI reads them after the kernel
+		// may have released its port (resets, failed connects).
+		if src.Port() == 0 && !clientWithoutPort(dst.Port(), stringOf(attrs, attrRole)) {
+			a.window.unattributed++
+			return
+		}
 		c := a.window.conn(connKey{proto: proto, local: src, remote: dst})
 		c.socket = true
 		c.setRole(stringOf(attrs, attrRole))
@@ -338,7 +343,7 @@ func (a *Assembler) consumeFlow(name string, proto model.ConnectionType, src, ds
 func (a *Assembler) consumeRTT(attrs pcommon.Map, sumSeconds float64, count uint64) {
 	src, okSrc := addrPortOf(attrs, attrSrcAddress, attrSrcPort)
 	dst, okDst := addrPortOf(attrs, attrDstAddress, attrDstPort)
-	if !okSrc || !okDst {
+	if !okSrc || !okDst || (src.Port() == 0 && !clientWithoutPort(dst.Port(), stringOf(attrs, attrRole))) {
 		a.window.unattributed++
 		return
 	}

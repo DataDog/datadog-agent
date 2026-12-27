@@ -7,6 +7,7 @@ package cnm
 
 import (
 	"cmp"
+	"math"
 	"net/netip"
 	"slices"
 
@@ -159,8 +160,7 @@ func (r record) toProto() *model.Connection {
 		c.IsLocalPortEphemeral = model.EphemeralPortState_ephemeralTrue
 	}
 	if c.Direction == model.ConnectionDirection_unspecified {
-		// As in system-probe, a connection of unknown direction is outgoing.
-		c.Direction = model.ConnectionDirection_outgoing
+		c.Direction = inferDirection(r.key.local.Port(), r.key.remote.Port())
 	}
 	if r.agg.rttCount > 0 {
 		c.Rtt = uint32(min(r.agg.rttSumMicros/float64(r.agg.rttCount), float64(^uint32(0))))
@@ -168,9 +168,49 @@ func (r record) toProto() *model.Connection {
 	if len(r.agg.failures) > 0 {
 		c.TcpFailuresByErrCode = r.agg.failures
 	}
+	if r.key.proto == model.ConnectionType_tcp {
+		c.LastTcpClosed = closedCount(r.agg)
+	}
 	return c
+}
+
+// closedCount counts closed TCP connections. OBI emits one RTT sample when each connected
+// socket closes, and a failure for each failed attempt. A failure on a record with RTT
+// samples was one of those closes, so failures count only where no connected socket closed.
+func closedCount(c *connAgg) uint32 {
+	if c.rttCount > 0 {
+		return uint32(min(c.rttCount, math.MaxUint32))
+	}
+	var n uint32
+	for _, v := range c.failures {
+		n = satAdd32(n, uint64(v))
+	}
+	return n
 }
 
 func isEphemeral(port uint16) bool {
 	return port >= ephemeralPortMin && port <= ephemeralPortMax
+}
+
+// inferDirection guesses the direction OBI gave no role or flow direction for, as with UDP: a
+// fixed local port facing an ephemeral remote one is a server. Like system-probe, the rest is
+// outgoing.
+func inferDirection(local, remote uint16) model.ConnectionDirection {
+	if local != 0 && !isEphemeral(local) && isEphemeral(remote) {
+		return model.ConnectionDirection_incoming
+	}
+	return model.ConnectionDirection_outgoing
+}
+
+// clientWithoutPort reports whether a TCP stat whose local port is unknown is still
+// attributable, as the client end: a server end without its port would invent a service.
+func clientWithoutPort(remote uint16, role string) bool {
+	switch role {
+	case roleClient:
+		return true
+	case roleServer:
+		return false
+	default:
+		return !isEphemeral(remote)
+	}
 }
