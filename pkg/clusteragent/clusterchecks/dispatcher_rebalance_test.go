@@ -597,3 +597,49 @@ func TestRebalanceIsWorthIt(t *testing.T) {
 
 	assert.True(t, rebalanceIsWorthIt(currentDistribution, proposedDistribution, 10))
 }
+
+// Reproduces a placement seen in the KSM hash-sharding benchmark: 3 of 4 shards
+// stacked on one runner, 2 runners empty. The stack looks balanced to the
+// utilization model and default stickiness keeps light shards in place, so
+// without the shard cap the two biggest shards stay together.
+func TestRebalanceUsingUtilization_SpreadsStackedShards(t *testing.T) {
+	fakeTagger := taggerfxmock.SetupFakeTagger(t) // default stickiness
+	testDispatcher := newDispatcher(fakeTagger, nil)
+	mockClient := &rebalanceTestClcRunnerClient{testStats: make(map[string]types.CLCRunnersStats)}
+	testDispatcher.clcRunnersClient = mockClient
+	testDispatcher.advancedDispatching.Store(true)
+	testDispatcher.store.active = true
+
+	execTimes := map[string]int{"shard0": 2723, "shard1": 776, "shard2": 20, "shard3": 97}
+	placement := map[string]string{"shard0": "node1", "shard1": "node1", "shard2": "node1", "shard3": "node2"}
+	for i, node := range []string{"node1", "node2", "node3", "node4"} {
+		testDispatcher.store.nodes[node] = newNodeStore(node, fmt.Sprintf("10.0.0.%d", i))
+		testDispatcher.store.nodes[node].workers = constants.DefaultNumWorkers
+		testDispatcher.store.nodes[node].clcRunnerStats = types.CLCRunnersStats{}
+		mockClient.testStats[fmt.Sprintf("10.0.0.%d", i)] = testDispatcher.store.nodes[node].clcRunnerStats
+	}
+	var shardDigests []string
+	for shard, node := range placement {
+		config := integration.Config{Name: "kubernetes_state_core", Instances: []integration.Data{integration.Data("shard: " + shard)}}
+		digest := config.Digest()
+		shardDigests = append(shardDigests, digest)
+		testDispatcher.store.nodes[node].clcRunnerStats[shard] = types.CLCRunnerStats{AverageExecutionTime: execTimes[shard], IsClusterCheck: true}
+		testDispatcher.store.nodes[node].addConfig(config)
+		testDispatcher.store.idToDigest[checkid.ID(shard)] = digest
+		testDispatcher.store.digestToConfig[digest] = config
+		testDispatcher.store.digestToNode[digest] = node
+	}
+	testDispatcher.shards.mark("digest-ksm", shardDigests)
+	require.True(t, testDispatcher.shardsStacked())
+
+	moved := testDispatcher.rebalanceUsingUtilization(false)
+	requireNotLocked(t, testDispatcher.store)
+	require.NotEmpty(t, moved)
+
+	for node, store := range testDispatcher.store.nodes {
+		assert.Len(t, store.clcRunnerStats, 1, "node %s: %v", node, store.clcRunnerStats)
+		assert.Len(t, store.digestToConfig, 1, "node %s", node)
+	}
+	assert.False(t, testDispatcher.shardsStacked())
+	assert.Empty(t, testDispatcher.rebalanceUsingUtilization(false), "a spread placement must stay put")
+}

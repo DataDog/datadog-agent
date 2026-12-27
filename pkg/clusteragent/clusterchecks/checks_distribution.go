@@ -47,6 +47,10 @@ type configsDistribution struct {
 	configs    map[string]*configStatus
 	runners    map[string]*runnerStatus
 	stickiness stickinessConfig
+	// shardGroup maps the digest of each shard config to the digest of the
+	// config it was sharded from; groupSize counts the shards of each group.
+	shardGroup map[string]string
+	groupSize  map[string]int
 }
 
 // stickinessConfig holds the cluster_checks.stickiness_* settings, which bias
@@ -79,12 +83,27 @@ func newConfigsDistribution(workersPerRunner map[string]int, stickiness stickine
 // several options, it gives preference to preferredRunner. If preferredRunner
 // is not among the runners with the lowest utilization, it gives precedence to
 // the runner with the lowest number of configs deployed.
-func (distribution *configsDistribution) leastBusyRunner(preferredRunner string, workersNeeded float64) string {
+//
+// Runners already holding their cap of shardGroup siblings are skipped, before
+// stickiness applies, so a shard is never kept stacked with its siblings.
+func (distribution *configsDistribution) leastBusyRunner(preferredRunner string, workersNeeded float64, shardGroup string) string {
+	if shardGroup != "" {
+		if runner := distribution.leastBusyRunnerWithCap(preferredRunner, workersNeeded, shardGroup); runner != "" {
+			return runner
+		}
+	}
+	return distribution.leastBusyRunnerWithCap(preferredRunner, workersNeeded, "")
+}
+
+func (distribution *configsDistribution) leastBusyRunnerWithCap(preferredRunner string, workersNeeded float64, shardGroup string) string {
 	leastBusyRunner := ""
 	minUtilization := 0.0
 	numChecksLeastBusyRunner := 0
 
 	for runnerName, runnerStatus := range distribution.runners {
+		if shardGroup != "" && distribution.siblingsOn(runnerName, shardGroup) >= distribution.shardCap(shardGroup) {
+			continue
+		}
 		runnerUtilization := runnerStatus.utilization()
 		runnerNumChecks := runnerStatus.NumChecks
 
@@ -112,12 +131,64 @@ func (distribution *configsDistribution) leastBusyRunner(preferredRunner string,
 // Eligibility is implied by the distribution's runner set: cohort
 // distributions only contain the cohort's eligible runners.
 func (distribution *configsDistribution) addToLeastBusy(digest, checkName string, workersNeeded float64, preferredRunner string, pinned bool) {
-	leastBusy := distribution.leastBusyRunner(preferredRunner, workersNeeded)
+	leastBusy := distribution.leastBusyRunner(preferredRunner, workersNeeded, distribution.shardGroup[digest])
 	if leastBusy == "" {
 		return
 	}
 
 	distribution.addConfig(digest, checkName, workersNeeded, leastBusy, pinned)
+}
+
+// setShardGroups records which of digests are shards of the same config, from
+// shardGroups (shard digest -> original config digest).
+func (distribution *configsDistribution) setShardGroups(shardGroups map[string]string, digests []string) {
+	distribution.shardGroup = make(map[string]string)
+	distribution.groupSize = make(map[string]int)
+	for _, digest := range digests {
+		if group, ok := shardGroups[digest]; ok {
+			distribution.shardGroup[digest] = group
+			distribution.groupSize[group]++
+		}
+	}
+}
+
+// shardCap is the most shards of group one runner should hold: the group
+// spread evenly over every runner.
+func (distribution *configsDistribution) shardCap(group string) int {
+	runners := len(distribution.runners)
+	if runners == 0 {
+		return distribution.groupSize[group]
+	}
+	return (distribution.groupSize[group] + runners - 1) / runners
+}
+
+// siblingsOn counts the shards of group placed on runner.
+func (distribution *configsDistribution) siblingsOn(runner, group string) int {
+	n := 0
+	for digest, config := range distribution.configs {
+		if config.Runner == runner && distribution.shardGroup[digest] == group {
+			n++
+		}
+	}
+	return n
+}
+
+// breaksShardCap reports whether a runner holds more shards of one group than
+// shardCap allows.
+func (distribution *configsDistribution) breaksShardCap() bool {
+	held := make(map[[2]string]int)
+	for digest, config := range distribution.configs {
+		group, ok := distribution.shardGroup[digest]
+		if !ok {
+			continue
+		}
+		key := [2]string{config.Runner, group}
+		held[key]++
+		if held[key] > distribution.shardCap(group) {
+			return true
+		}
+	}
+	return false
 }
 
 // addConfig records a config instance in the distribution.

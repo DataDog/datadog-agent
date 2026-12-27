@@ -46,9 +46,17 @@ func (d *dispatcher) processNodeStatus(nodeName, clientIP string, status types.N
 	if !d.store.active {
 		warmingUp = true
 	}
+	_, known := d.store.nodes[nodeName]
 	node := d.store.getOrCreateNodeStore(nodeName, clientIP)
 	d.updateGroup(nodeName, node, status.Group)
 	d.store.Unlock()
+
+	if !known && !warmingUp {
+		select {
+		case d.runnerJoined <- struct{}{}:
+		default: // a signal is already pending
+		}
+	}
 
 	node.Lock()
 	defer node.Unlock()
@@ -103,6 +111,85 @@ func (d *dispatcher) getNodeToScheduleCheck(checkName string) (node string, anyN
 		node = d.getNodeWithLessChecks(checkName)
 	}
 	return node, len(d.store.nodes) > 0
+}
+
+// getNodeForConfig returns the node where config should be scheduled, and
+// whether any node is registered. Shards of one config are spread: a shard goes
+// to an eligible node holding the fewest of its siblings, so N shards on N
+// runners land on N distinct runners instead of wherever random placement puts
+// them. Colocated shards compete for the same CPUs and aggregator.
+//
+// The store must be read-locked.
+func (d *dispatcher) getNodeForConfig(config integration.Config) (node string, anyNode bool) {
+	if siblings := d.shards.siblings(config.Digest()); len(siblings) > 1 {
+		return d.getNodeForShard(config.Name, siblings), len(d.store.nodes) > 0
+	}
+	return d.getNodeToScheduleCheck(config.Name)
+}
+
+// getNodeForShard returns the eligible node holding the fewest of siblings. Ties
+// are broken like getNodeToScheduleCheck: at random with advanced dispatching,
+// else by the fewest checks. The store must be read-locked.
+func (d *dispatcher) getNodeForShard(checkName string, siblings []string) string {
+	var candidates []string
+	minSiblings := 0
+	for _, name := range d.groupNodes(d.checkGroup[checkName]) {
+		held := 0
+		for _, digest := range siblings {
+			if _, ok := d.store.nodes[name].digestToConfig[digest]; ok {
+				held++
+			}
+		}
+		switch {
+		case len(candidates) == 0 || held < minSiblings:
+			candidates, minSiblings = []string{name}, held
+		case held == minSiblings:
+			candidates = append(candidates, name)
+		}
+	}
+	if len(candidates) == 0 {
+		return ""
+	}
+	if d.advancedDispatching.Load() {
+		return candidates[rand.Intn(len(candidates))]
+	}
+	selected := candidates[0]
+	for _, name := range candidates[1:] {
+		if len(d.store.nodes[name].digestToConfig) < len(d.store.nodes[selected].digestToConfig) {
+			selected = name
+		}
+	}
+	return selected
+}
+
+// shardsStacked reports whether a node holds more shards of one config than
+// the shards spread evenly over the config's eligible nodes would put there.
+func (d *dispatcher) shardsStacked() bool {
+	groups := d.shards.shardGroups()
+
+	d.store.RLock()
+	defer d.store.RUnlock()
+
+	size := make(map[string]int)
+	for _, group := range groups {
+		size[group]++
+	}
+	for name, node := range d.store.nodes {
+		held := make(map[string]int)
+		for digest, config := range node.digestToConfig {
+			group, ok := groups[digest]
+			if !ok {
+				continue
+			}
+			held[group]++
+			nodes := len(d.groupNodes(d.checkGroup[config.Name]))
+			if nodes > 0 && held[group] > (size[group]+nodes-1)/nodes {
+				log.Debugf("Node %s holds %d of the %d shards of config %s", name, held[group], size[group], group)
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // updateGroup records the worker's runner group. The store must be locked.

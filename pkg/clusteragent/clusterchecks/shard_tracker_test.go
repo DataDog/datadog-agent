@@ -46,3 +46,19 @@ func TestShardTracker_Reset(t *testing.T) {
 	assert.False(t, tracker.isTracked("digest-1"))
 	assert.False(t, tracker.isTracked("digest-2"))
 }
+
+func TestShardTrackerSiblings(t *testing.T) {
+	tracker := newShardTracker()
+	tracker.mark("parent", []string{"a", "b"})
+
+	assert.ElementsMatch(t, []string{"a", "b"}, tracker.siblings("a"))
+	assert.Nil(t, tracker.siblings("parent"), "the original config is not a shard")
+	assert.Equal(t, map[string]string{"a": "parent", "b": "parent"}, tracker.shardGroups())
+
+	tracker.mark("parent", []string{"c"})
+	assert.Nil(t, tracker.siblings("a"), "re-marking drops the old shards")
+
+	tracker.pop("parent")
+	assert.Nil(t, tracker.siblings("c"))
+	assert.Empty(t, tracker.shardGroups())
+}

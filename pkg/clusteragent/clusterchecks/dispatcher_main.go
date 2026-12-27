@@ -68,8 +68,12 @@ type dispatcher struct {
 	rebalanceMinPercImprovement      int
 	stickiness                       stickinessConfig
 	rebalanceMu                      sync.Mutex // the ticker and the rebalance API can run concurrently
-	shardingStrategies               []shardingStrategy
-	shards                           *shardTracker
+	// runnerJoined signals run that a runner registered after warmup, so
+	// shards stacked while it was away can be spread without waiting for
+	// the next periodic rebalance.
+	runnerJoined       chan struct{}
+	shardingStrategies []shardingStrategy
+	shards             *shardTracker
 	// checkGroup maps each check claimed by a runner group to
 	// that group; runnerGroups is the set of declared groups.
 	checkGroup   map[string]string
@@ -138,6 +142,7 @@ func newDispatcher(tagger tagger.Component, healthPlatform healthplatformdef.Com
 	d := &dispatcher{
 		store:                    newClusterStore(),
 		shards:                   newShardTracker(),
+		runnerJoined:             make(chan struct{}, 1),
 		healthPlatform:           healthPlatform,
 		reportedMissingRunnerIDs: make(map[string]struct{}),
 	}
@@ -373,7 +378,7 @@ func (d *dispatcher) dispatchDangling() {
 	defer d.store.Unlock()
 
 	for digest, c := range d.store.danglingConfigs {
-		target, anyNode := d.getNodeToScheduleCheck(c.config.Name)
+		target, anyNode := d.getNodeForConfig(c.config)
 		if target == "" {
 			log.Warnf("No eligible node to dispatch %s:%s on, will retry later", c.config.Name, digest)
 			if anyNode {
@@ -392,7 +397,7 @@ func (d *dispatcher) add(config integration.Config) bool {
 	// Pick and place under one lock: a node expired in between would
 	// otherwise be recreated by addConfig, without IP or heartbeat.
 	d.store.Lock()
-	target, anyNode := d.getNodeToScheduleCheck(config.Name)
+	target, anyNode := d.getNodeForConfig(config)
 	added := d.addConfigLocked(config, target)
 	d.store.Unlock()
 
@@ -503,10 +508,26 @@ func (d *dispatcher) run(ctx context.Context) {
 	runnersHealthTicker := time.NewTicker(time.Duration(d.nodeExpirationSeconds) * time.Second)
 	defer runnersHealthTicker.Stop()
 
+	// Armed when a runner joins; waits one node-expiration window so that
+	// runners restarting together are all registered before shards move.
+	var spreadShards <-chan time.Time
+
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-d.runnerJoined:
+			if spreadShards == nil {
+				spreadShards = time.After(time.Duration(d.nodeExpirationSeconds) * time.Second)
+			}
+		case <-spreadShards:
+			spreadShards = nil
+			if d.advancedDispatching.Load() && d.shardsStacked() {
+				log.Info("Shards of one config share a runner while another runner has room, rebalancing")
+				if _, err := d.rebalance(false); err != nil {
+					log.Infof("Skipping shard-spreading rebalance: %v", err)
+				}
+			}
 		case <-healthProbe.C:
 			// This goroutine might hang if the store is deadlocked during a cleanup
 		case <-cleanupTicker.C:

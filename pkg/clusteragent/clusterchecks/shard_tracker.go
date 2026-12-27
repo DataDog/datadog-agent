@@ -17,10 +17,11 @@ import "sync"
 type shardTracker struct {
 	mu      sync.Mutex
 	digests map[string][]string // original config digest -> shard digests
+	parent  map[string]string   // shard digest -> original config digest
 }
 
 func newShardTracker() *shardTracker {
-	return &shardTracker{digests: make(map[string][]string)}
+	return &shardTracker{digests: make(map[string][]string), parent: make(map[string]string)}
 }
 
 // isTracked returns whether configDigest already has shards recorded.
@@ -37,7 +38,38 @@ func (t *shardTracker) mark(configDigest string, shardDigests []string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
+	for _, old := range t.digests[configDigest] {
+		delete(t.parent, old)
+	}
 	t.digests[configDigest] = shardDigests
+	for _, shard := range shardDigests {
+		t.parent[shard] = configDigest
+	}
+}
+
+// siblings returns the digests of every shard produced from the same original
+// config as shardDigest, shardDigest included, or nil if it isn't a shard.
+func (t *shardTracker) siblings(shardDigest string) []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	parent, ok := t.parent[shardDigest]
+	if !ok {
+		return nil
+	}
+	return append([]string(nil), t.digests[parent]...)
+}
+
+// shardGroups returns a copy of the shard digest -> original config digest map.
+func (t *shardTracker) shardGroups() map[string]string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	groups := make(map[string]string, len(t.parent))
+	for shard, parent := range t.parent {
+		groups[shard] = parent
+	}
+	return groups
 }
 
 // pop atomically returns and clears the shard digests recorded for
@@ -55,6 +87,9 @@ func (t *shardTracker) pop(configDigest string) ([]string, bool) {
 	digestsCopy := make([]string, len(shardDigests))
 	copy(digestsCopy, shardDigests)
 	delete(t.digests, configDigest)
+	for _, shard := range shardDigests {
+		delete(t.parent, shard)
+	}
 	return digestsCopy, true
 }
 
@@ -64,4 +99,5 @@ func (t *shardTracker) reset() {
 	defer t.mu.Unlock()
 
 	t.digests = make(map[string][]string)
+	t.parent = make(map[string]string)
 }

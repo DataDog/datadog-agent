@@ -214,6 +214,10 @@ func (d *dispatcher) rebalanceCohort(force bool, current configsDistribution, co
 
 	currentCohort := newConfigsDistribution(runners, d.stickiness)
 	proposedCohort := newConfigsDistribution(runners, d.stickiness)
+	shardGroups := d.shards.shardGroups()
+	digests := slices.Collect(maps.Keys(cohort.configs))
+	currentCohort.setShardGroups(shardGroups, digests)
+	proposedCohort.setShardGroups(shardGroups, digests)
 
 	// Current: each config on its runner. Proposed: pinned configs stay, the
 	// rest go greedily to the least busy eligible runner.
@@ -349,6 +353,12 @@ func setPredictedUtilization(distribution configsDistribution) {
 }
 
 func rebalanceIsWorthIt(currentDistribution configsDistribution, proposedDistribution configsDistribution, minPercImprovement int) bool {
+	// Stacked shards of one config compete for the same CPUs: spreading them
+	// is worth it even when the utilization looks balanced.
+	if currentDistribution.breaksShardCap() && !proposedDistribution.breaksShardCap() {
+		return true
+	}
+
 	// If the current utilization stddev is already good enough, consider that
 	// rescheduling checks is not worth it, unless the new distribution has
 	// fewer runners with a high utilization or leaves fewer runners empty.

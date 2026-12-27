@@ -8,6 +8,7 @@
 package clusterchecks
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -284,5 +285,89 @@ func createTestKSMConfig(collectors []string) integration.Config {
 		Name:         "kubernetes_state_core",
 		Instances:    []integration.Data{integration.Data(data)},
 		ClusterCheck: true,
+	}
+}
+
+// shardsPerNode schedules config's shards on fresh runners and returns how
+// many shards each runner got.
+func shardsPerNode(t *testing.T, d *dispatcher, runners int, config integration.Config) map[string]int {
+	t.Helper()
+	d.store.Lock()
+	for i := range runners {
+		name := fmt.Sprintf("runner-%d", i)
+		d.store.nodes[name] = &nodeStore{name: name, nodetype: cctypes.NodeTypeCLCRunner, digestToConfig: make(map[string]integration.Config)}
+	}
+	d.store.Unlock()
+
+	d.Schedule([]integration.Config{config})
+
+	d.store.RLock()
+	defer d.store.RUnlock()
+	perNode := make(map[string]int)
+	for name, node := range d.store.nodes {
+		perNode[name] = len(node.digestToConfig)
+	}
+	return perNode
+}
+
+func TestShardsSpreadAcrossRunners(t *testing.T) {
+	for _, advanced := range []bool{true, false} {
+		t.Run(fmt.Sprintf("advanced=%v", advanced), func(t *testing.T) {
+			// Random placement puts 4 shards on 4 distinct runners only ~9%
+			// of the time, so 50 runs would catch a fallback to it.
+			for range 50 {
+				d := newTestDispatcher(false, true)
+				d.advancedDispatching.Store(advanced)
+				perNode := shardsPerNode(t, d, 4, createTestMultiInstanceConfig("postgres", 4))
+				for name, n := range perNode {
+					require.Equal(t, 1, n, "runner %s: %v", name, perNode)
+				}
+			}
+		})
+	}
+}
+
+func TestShardsSpreadAcrossRunners_MoreShardsThanRunners(t *testing.T) {
+	for range 50 {
+		d := newTestDispatcher(false, true)
+		perNode := shardsPerNode(t, d, 4, createTestMultiInstanceConfig("postgres", 5))
+		total := 0
+		for name, n := range perNode {
+			require.LessOrEqual(t, n, 2, "runner %s: %v", name, perNode)
+			total += n
+		}
+		require.Equal(t, 5, total)
+	}
+}
+
+func TestDanglingShardsSpreadAcrossRunners(t *testing.T) {
+	for range 50 {
+		d := newTestDispatcher(false, true)
+		config := createTestMultiInstanceConfig("postgres", 4)
+		shards, handled := d.prepareShardSchedule(config)
+		require.True(t, handled)
+
+		// Shards scheduled while no runner is registered go dangling.
+		for _, shard := range shards {
+			d.add(shard)
+		}
+		d.store.RLock()
+		require.Len(t, d.store.danglingConfigs, 4)
+		d.store.RUnlock()
+
+		d.store.Lock()
+		for i := range 4 {
+			name := fmt.Sprintf("runner-%d", i)
+			d.store.nodes[name] = &nodeStore{name: name, nodetype: cctypes.NodeTypeCLCRunner, digestToConfig: make(map[string]integration.Config)}
+		}
+		d.store.Unlock()
+
+		d.dispatchDangling()
+
+		d.store.RLock()
+		for name, node := range d.store.nodes {
+			require.Len(t, node.digestToConfig, 1, "runner %s", name)
+		}
+		d.store.RUnlock()
 	}
 }
