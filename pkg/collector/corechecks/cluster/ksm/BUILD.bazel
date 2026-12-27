@@ -50,6 +50,7 @@ go_library(
         "@io_k8s_apimachinery//pkg/apis/meta/v1:meta",
         "@io_k8s_apimachinery//pkg/runtime/schema",
         "@io_k8s_client_go//discovery",
+        "@io_k8s_client_go//kubernetes/scheme",
         "@io_k8s_client_go//tools/cache",
         "@io_k8s_kube_state_metrics_v2//pkg/allowdenylist",
         "@io_k8s_kube_state_metrics_v2//pkg/customresource",

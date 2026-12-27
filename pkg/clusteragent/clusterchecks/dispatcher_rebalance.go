@@ -441,9 +441,8 @@ func (d *dispatcher) currentDistribution() configsDistribution {
 	// Only records the current placement: stickiness never applies.
 	distribution := newConfigsDistribution(currentWorkersPerRunner, stickinessConfig{})
 
-	instances := map[string]int{}                 // that report their resources
-	resources := map[string]map[string]struct{}{} // that are reported
-	sources := map[string]string{}                // runners whose stats are used
+	reports := map[checkid.ID]map[string]int{} // resources of each instance
+	sources := map[string]string{}             // runner whose stats are used for each config
 
 	// A runner can still report a config that was just moved away: only use
 	// that report, on behalf of the new runner, when that one has none.
@@ -484,35 +483,27 @@ func (d *dispatcher) currentDistribution() configsDistribution {
 				distribution.addConfig(digest, conf.Name, workersNeeded, assigned, pinned)
 				distribution.addResources(digest, cost)
 				if len(stats.ResourceCounts) > 0 {
-					instances[digest]++
-					if resources[digest] == nil {
-						resources[digest] = map[string]struct{}{}
-					}
-					for resource := range stats.ResourceCounts {
-						resources[digest][resource] = struct{}{}
-					}
+					reports[checkid.ID(checkID)] = stats.ResourceCounts
+					distribution.configs[digest].Reported = true
 				}
 			}
 			nodeStoreInfo.RUnlock()
 		}
 	}
+	// What an instance doesn't report, or not yet, keeps its estimate.
 	for digest, config := range distribution.configs {
-		conf := d.store.digestToConfig[digest]
 		estimate := d.store.estimates[digest]
-		unreported := maps.Clone(estimate.counts)
-		maps.DeleteFunc(unreported, func(resource string, _ int) bool {
-			_, found := resources[digest][resource]
-			return found
-		})
-		missing := d.resourceCost(conf.Name, unreported)
-		if instances[digest] < len(conf.Instances) {
-			missing = max(missing, estimate.cost-config.Resources)
+		missing := 0
+		for id, counts := range estimate.counts {
+			unreported := maps.Clone(counts)
+			maps.DeleteFunc(unreported, func(resource string, _ int) bool {
+				_, found := reports[id][resource]
+				return found
+			})
+			missing += d.resourceCost(config.CheckName, unreported)
 		}
-		config.Reported = instances[digest] > 0
-		config.Estimated = !config.Reported || missing > 0
-		if missing > 0 {
-			distribution.addResources(digest, missing)
-		}
+		distribution.addResources(digest, missing)
+		config.Estimated = missing > 0 || !estimate.complete
 	}
 	// Configs that no runner reports at all still take memory where they are.
 	for digest, nodeName := range d.store.digestToNode {

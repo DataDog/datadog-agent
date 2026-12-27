@@ -1022,13 +1022,16 @@ func (k *KSMCheck) Run() error {
 // updateResourceCounts is part of the run because the next one can replace the stores while the stats are read.
 func (k *KSMCheck) updateResourceCounts() {
 	counts := map[string]int{}
+	unsynced := map[string]bool{}
 	for _, stores := range k.allStores {
 		for _, store := range stores {
-			if metricsStore, ok := store.(*ksmstore.MetricsStore); ok && metricsStore.HasSynced() {
+			if metricsStore, ok := store.(*ksmstore.MetricsStore); ok {
 				counts[metricsStore.Resource] += metricsStore.Len()
+				unsynced[metricsStore.Resource] = unsynced[metricsStore.Resource] || !metricsStore.HasSynced()
 			}
 		}
 	}
+	maps.DeleteFunc(counts, func(resource string, _ int) bool { return unsynced[resource] })
 	k.resourceCounts.Store(&counts)
 }
 

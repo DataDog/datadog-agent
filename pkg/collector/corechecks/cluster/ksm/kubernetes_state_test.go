@@ -3608,7 +3608,7 @@ func TestKSMCheck_GetSenderStatsResourceCounts(t *testing.T) {
 	}
 	check := newKSMCheck(core.NewCheckBase(CheckName), &KSMConfig{}, taggerfxmock.SetupFakeTagger(t), nil)
 	notSynced := ksmstore.NewMetricsStore(nil, "*v1.Node")
-	check.allStores = [][]cache.Store{{newStore("pods", "a", "b"), newStore("pods", "c")}, {newStore("pods_extended", "a", "b", "c")}, {newStore("jobs")}, {notSynced}}
+	check.allStores = [][]cache.Store{{newStore("pods", "a", "b"), newStore("pods", "c")}, {newStore("pods_extended", "a", "b", "c")}, {newStore("jobs")}, {newStore(notSynced.Resource, "a"), notSynced}}
 	require.NoError(t, check.CommonConfigure(mocksender.CreateDefaultDemultiplexer(t), nil, nil, "test", "provider"))
 
 	check.updateResourceCounts()

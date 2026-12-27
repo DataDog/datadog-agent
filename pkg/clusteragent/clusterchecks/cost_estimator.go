@@ -10,21 +10,23 @@ package clusterchecks
 import (
 	"cmp"
 	"context"
+	"maps"
 	"math"
 	"slices"
 	"sync"
 	"time"
 
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
+	checkid "github.com/DataDog/datadog-agent/pkg/collector/check/id"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 // costEstimator knows what a check holds in memory: a number of objects per
 // resource, which the runners report with the same names once the check runs.
 type costEstimator interface {
-	// estimate returns the number of objects that a config would hold, and
+	// estimate returns the number of objects that an instance would hold, and
 	// whether it has all of them. It must return once ctx is done.
-	estimate(ctx context.Context, config integration.Config) (counts map[string]int, complete bool)
+	estimate(ctx context.Context, instance integration.Data) (counts map[string]int, complete bool)
 	// weight returns the approximate KB of memory per object of a resource.
 	weight(resource string) float64
 	// reset forgets what the estimates are based on.
@@ -36,7 +38,7 @@ const estimateTimeout = 5 * time.Second
 
 // resourceEstimate is the estimated resource cost of a config.
 type resourceEstimate struct {
-	counts   map[string]int
+	counts   map[checkid.ID]map[string]int
 	cost     int
 	complete bool
 }
@@ -72,10 +74,15 @@ func (d *dispatcher) updateEstimates(configs []integration.Config) {
 		}
 		wg.Go(func() {
 			start := time.Now()
-			counts, complete := estimator.estimate(ctx, config)
-			estimate := resourceEstimate{counts: counts, cost: d.resourceCost(config.Name, counts), complete: complete}
+			estimate := resourceEstimate{counts: make(map[checkid.ID]map[string]int, len(config.Instances)), complete: true}
+			for _, instance := range config.Instances {
+				counts, complete := estimator.estimate(ctx, instance)
+				estimate.counts[checkid.BuildID(config.Name, config.FastDigest(), instance, config.InitConfig)] = counts
+				estimate.cost += d.resourceCost(config.Name, counts)
+				estimate.complete = estimate.complete && complete
+			}
 			digest := config.Digest()
-			log.Infof("Estimated the objects of %s:%s in %s: %d KB (complete: %t), %v", config.Name, digest, time.Since(start), estimate.cost, complete, counts)
+			log.Infof("Estimated the objects of %s:%s in %s: %d KB (complete: %t), %v", config.Name, digest, time.Since(start), estimate.cost, estimate.complete, slices.Collect(maps.Values(estimate.counts)))
 
 			d.store.Lock()
 			defer d.store.Unlock()

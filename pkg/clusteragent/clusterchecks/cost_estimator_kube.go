@@ -28,12 +28,12 @@ import (
 )
 
 const (
-	countTTL          = 10 * time.Minute
-	countTimeout      = 30 * time.Second
-	countQPS          = 50
-	countBurst        = 100
-	countConcurrency  = 10
-	maxCountsByConfig = 200 // a config with many namespaces is not estimated
+	countTTL            = 10 * time.Minute
+	countTimeout        = 30 * time.Second
+	countQPS            = 50
+	countBurst          = 100
+	countConcurrency    = 10
+	maxCountsByInstance = 200 // an instance with many namespaces is not estimated
 )
 
 func newCostEstimators() map[string]costEstimator {
@@ -70,23 +70,19 @@ func (e *watchCostEstimator) reset() {
 	e.objects.reset()
 }
 
-func (e *watchCostEstimator) estimate(ctx context.Context, config integration.Config) (map[string]int, bool) {
+func (e *watchCostEstimator) estimate(ctx context.Context, instance integration.Data) (map[string]int, bool) {
 	served, err := e.objects.served.get(ctx, struct{}{})
 	if err != nil {
-		log.Warnf("Cannot estimate the objects of %s: API discovery: %v", config.Name, err)
+		log.Warnf("Cannot estimate the objects of a check: API discovery: %v", err)
 		return nil, false
 	}
-	var watched []cluster.WatchedResource
-	for _, instance := range config.Instances {
-		resources, err := e.watched(instance, served)
-		if err != nil {
-			log.Warnf("Cannot estimate the objects of %s: %v", config.Name, err)
-			return nil, false
-		}
-		watched = append(watched, resources...)
+	watched, err := e.watched(instance, served)
+	if err != nil {
+		log.Warnf("Cannot estimate the objects of a check: %v", err)
+		return nil, false
 	}
-	if len(watched) > maxCountsByConfig {
-		log.Infof("Not estimating the objects of %s: it watches %d resources and namespaces, more than %d", config.Name, len(watched), maxCountsByConfig)
+	if len(watched) > maxCountsByInstance {
+		log.Infof("Not estimating the objects of an instance: it watches %d resources and namespaces, more than %d", len(watched), maxCountsByInstance)
 		return nil, false
 	}
 
@@ -108,7 +104,7 @@ func (e *watchCostEstimator) estimate(ctx context.Context, config integration.Co
 	complete := true
 	for i, resource := range watched {
 		if err := results[i].err; err != nil {
-			log.Debugf("Cannot count %s for %s: %v", resource.GVR.String(), config.Name, err)
+			log.Debugf("Cannot count %s: %v", resource.GVR.String(), err)
 			complete = false
 			continue
 		}

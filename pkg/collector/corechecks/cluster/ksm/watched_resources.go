@@ -8,11 +8,13 @@
 package ksm
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/kube-state-metrics/v2/pkg/customresourcestate"
 
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
@@ -96,6 +98,7 @@ func servedStore(served []*v1.APIResourceList, key string) (servedResource, bool
 	}
 	groupVersion = strings.TrimPrefix(groupVersion, "core/")
 	resource := strings.TrimSuffix(name, extendedSuffix)
+	var other servedResource
 	for _, list := range served {
 		if qualified && list.GroupVersion != groupVersion {
 			continue
@@ -108,9 +111,14 @@ func servedStore(served []*v1.APIResourceList, key string) (servedResource, bool
 		if err != nil {
 			continue
 		}
-		return servedResource{name: name, gvr: gv.WithResource(resource), namespaced: list.APIResources[i].Namespaced}, true
+		found := servedResource{name: name, gvr: gv.WithResource(resource), namespaced: list.APIResources[i].Namespaced}
+		// Another group can serve the same name, like pods in metrics.k8s.io.
+		if qualified || scheme.Scheme.IsGroupRegistered(gv.Group) {
+			return found, true
+		}
+		other = cmp.Or(other, found)
 	}
-	return servedResource{}, false
+	return other, other.name != ""
 }
 
 // servedKind returns the resources of a kind, whose version and kind can be "*".

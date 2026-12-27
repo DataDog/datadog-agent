@@ -28,12 +28,12 @@ import (
 
 func TestWatchedResources(t *testing.T) {
 	served := []*v1.APIResourceList{
+		{GroupVersion: "metrics.k8s.io/v1beta1", APIResources: []v1.APIResource{{Name: "pods", Kind: "PodMetrics", Namespaced: true}}},
 		{GroupVersion: "v1", APIResources: []v1.APIResource{
 			{Name: "pods", Kind: "Pod", Namespaced: true}, {Name: "pods/status", Kind: "Pod", Namespaced: true},
 			{Name: "nodes", Kind: "Node"}, {Name: "configmaps", Kind: "ConfigMap", Namespaced: true},
 		}},
 		{GroupVersion: "apps/v1", APIResources: []v1.APIResource{{Name: "deployments", Kind: "Deployment", Namespaced: true}}},
-		{GroupVersion: "metrics.k8s.io/v1beta1", APIResources: []v1.APIResource{{Name: "pods", Kind: "PodMetrics", Namespaced: true}}},
 		{GroupVersion: "apiextensions.k8s.io/v1", APIResources: []v1.APIResource{{Name: "customresourcedefinitions", Kind: "CustomResourceDefinition"}}},
 		{GroupVersion: "example.com/v1", APIResources: []v1.APIResource{{Name: "widgets", Kind: "Widget", Namespaced: true}, {Name: "widgets/status", Kind: "Widget", Namespaced: true}, {Name: "gadgets", Kind: "Gadget"}}},
 	}

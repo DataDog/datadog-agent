@@ -30,9 +30,9 @@ type fakeEstimator struct {
 	weights    *resourceWeights
 }
 
-func (e *fakeEstimator) estimate(_ context.Context, config integration.Config) (map[string]int, bool) {
+func (e *fakeEstimator) estimate(_ context.Context, instance integration.Data) (map[string]int, bool) {
 	for id, count := range e.objects {
-		if strings.Contains(string(config.Instances[0]), "id: "+id) {
+		if strings.Contains(string(instance), "id: "+id) {
 			return map[string]int{"small": count}, !e.incomplete
 		}
 	}
@@ -171,7 +171,7 @@ func TestEstimatesLifecycle(t *testing.T) {
 	estimator.objects["pods"] = 50000
 	d.rebalanceUsingUtilization(false)
 	pods := findConfig(t, d, "id: pods")
-	assert.Equal(t, resourceEstimate{counts: map[string]int{"small": 50000}, cost: 500000, complete: true}, d.store.estimates[pods.Digest()])
+	assert.Equal(t, 500000, d.store.estimates[pods.Digest()].cost)
 
 	d.reset()
 	assert.Empty(t, d.store.estimates)
@@ -203,12 +203,13 @@ func TestPartlyReportedConfigKeepsEstimate(t *testing.T) {
 		id := checkid.BuildID(config.Name, config.FastDigest(), config.Instances[instance], config.InitConfig)
 		stats[string(id)] = types.CLCRunnerStats{AverageExecutionTime: 900, TotalRuns: 10, ResourceCounts: map[string]int{"small": count}}
 	}
-	d.store.estimates[config.Digest()] = resourceEstimate{cost: 400000, complete: true}
+	d.costEstimators[ksmCheck] = &fakeEstimator{objects: map[string]int{"light": 200, "heavy": 40000}}
+	d.updateEstimates([]integration.Config{config})
+	assert.Equal(t, 402000, d.configResources(config.Digest(), config))
 
-	d.costEstimators[ksmCheck] = &fakeEstimator{objects: map[string]int{"light": 40000}}
 	report(0, 100)
 	d.rebalanceUsingUtilization(false)
-	assert.Equal(t, 400000, d.configResources(config.Digest(), config))
+	assert.Equal(t, 401000, d.configResources(config.Digest(), config))
 
 	report(1, 30000)
 	d.rebalanceUsingUtilization(false)
@@ -233,6 +234,18 @@ func TestUnsyncedResourcesKeepEstimate(t *testing.T) {
 	assert.Equal(t, 20000+400000, d.configResources(config.Digest(), config))
 	report(map[string]int{"large": 1000, "small": 30000})
 	assert.Equal(t, 20000+300000, d.configResources(config.Digest(), config))
+}
+
+func TestIncompleteEstimateIsRefreshed(t *testing.T) {
+	check := resourceCheck{ksmCheck, "pods", 900, 10}
+	d := newResourcesDispatcher(t, map[string][]resourceCheck{"r1": {check}})
+	estimator := &fakeEstimator{incomplete: true}
+	d.costEstimators[ksmCheck] = estimator
+	d.updateEstimates([]integration.Config{check.config()})
+
+	estimator.objects, estimator.incomplete = map[string]int{"pods": 40000}, false
+	d.rebalanceUsingUtilization(false)
+	assert.Equal(t, resourceEstimate{counts: d.store.estimates[check.digest()].counts, cost: 400000, complete: true}, d.store.estimates[check.digest()])
 }
 
 func TestRebalanceCountsUnreportedConfigs(t *testing.T) {

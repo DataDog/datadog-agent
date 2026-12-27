@@ -127,21 +127,13 @@ func newWatchEstimator(api *fakeAPI, discoverErr error, watched map[string][]clu
 	}
 }
 
-func configWithInstances(instances ...string) integration.Config {
-	config := integration.Config{Name: ksmCheck}
-	for _, instance := range instances {
-		config.Instances = append(config.Instances, integration.Data(instance))
-	}
-	return config
-}
-
 func TestWatchCostEstimator(t *testing.T) {
 	extended := watchedResource("pods")
 	extended.Name = "pods_extended"
 	team1, team2 := watchedResource("jobs"), watchedResource("jobs")
 	team1.Namespace, team2.Namespace = "team-1", "team-2"
 	var manyNamespaces []cluster.WatchedResource
-	for i := range maxCountsByConfig + 1 {
+	for i := range maxCountsByInstance + 1 {
 		resource := watchedResource("jobs")
 		resource.Namespace = strconv.Itoa(i)
 		manyNamespaces = append(manyNamespaces, resource)
@@ -155,7 +147,7 @@ func TestWatchCostEstimator(t *testing.T) {
 
 	tests := []struct {
 		name         string
-		config       integration.Config
+		instance     string
 		discoverErr  error
 		want         map[string]int
 		wantComplete bool
@@ -163,32 +155,32 @@ func TestWatchCostEstimator(t *testing.T) {
 	}{
 		{
 			name:         "stores of the same objects share a count",
-			config:       configWithInstances("pods"),
+			instance:     "pods",
 			want:         map[string]int{"pods": 500, "pods_extended": 500},
 			wantComplete: true,
 			wantRequests: map[string]int{"/pods": 1},
 		},
 		{
-			name:         "namespaces and instances add up",
-			config:       configWithInstances("jobs", "jobs"),
-			want:         map[string]int{"jobs": 60},
+			name:         "namespaces add up",
+			instance:     "jobs",
+			want:         map[string]int{"jobs": 30},
 			wantComplete: true,
 			wantRequests: map[string]int{"team-1/jobs": 1, "team-2/jobs": 1},
 		},
 		{
 			name:         "forbidden",
-			config:       configWithInstances("secrets"),
+			instance:     "secrets",
 			want:         map[string]int{"nodes": 7},
 			wantRequests: map[string]int{"/secrets": 1, "/nodes": 1},
 		},
-		{name: "too many namespaces", config: configWithInstances("many-namespaces")},
-		{name: "invalid instance", config: configWithInstances("invalid")},
-		{name: "discovery failure", config: configWithInstances("pods"), discoverErr: errors.New("unavailable")},
+		{name: "too many namespaces", instance: "many-namespaces"},
+		{name: "invalid instance", instance: "invalid"},
+		{name: "discovery failure", instance: "pods", discoverErr: errors.New("unavailable")},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			api := &fakeAPI{counts: map[string]int64{"/pods": 500, "team-1/jobs": 10, "team-2/jobs": 20, "/secrets": -1, "/nodes": 7}}
-			counts, complete := newWatchEstimator(api, tt.discoverErr, watched).estimate(t.Context(), tt.config)
+			counts, complete := newWatchEstimator(api, tt.discoverErr, watched).estimate(t.Context(), integration.Data(tt.instance))
 			assert.Equal(t, tt.want, counts)
 			assert.Equal(t, tt.wantComplete, complete)
 			assert.Equal(t, tt.wantRequests, api.requests)
@@ -200,10 +192,9 @@ func TestEstimatesDoNotBlock(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		api := &fakeAPI{counts: map[string]int64{"/pods": 500, "/nodes": 7}, delay: map[string]time.Duration{"/pods": 20 * time.Second}}
 		estimator := newWatchEstimator(api, nil, map[string][]cluster.WatchedResource{"all": {watchedResource("pods"), watchedResource("nodes")}})
-		config := configWithInstances("all")
 		estimate := func() (counts map[string]int, complete bool, took time.Duration) {
 			start := time.Now()
-			counts, complete = estimator.estimate(t.Context(), config)
+			counts, complete = estimator.estimate(t.Context(), integration.Data("all"))
 			return counts, complete, time.Since(start)
 		}
 
@@ -256,7 +247,7 @@ func TestQueuedCountsExpire(t *testing.T) {
 			api.delay[resource.Namespace+"/pods"] = time.Hour
 			watched = append(watched, resource)
 		}
-		_, complete := newWatchEstimator(api, nil, map[string][]cluster.WatchedResource{"all": watched}).estimate(t.Context(), configWithInstances("all"))
+		_, complete := newWatchEstimator(api, nil, map[string][]cluster.WatchedResource{"all": watched}).estimate(t.Context(), integration.Data("all"))
 		assert.False(t, complete)
 
 		// All of them time out together, however long the queue is.
