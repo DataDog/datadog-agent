@@ -15,6 +15,7 @@ import (
 	model "github.com/DataDog/agent-payload/v5/process"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/pmetric"
 )
 
@@ -78,12 +79,17 @@ func newMetrics(t *testing.T) *metricsBuilder {
 }
 
 func (b *metricsBuilder) sum(name string, temporality pmetric.AggregationTemporality, value float64, attrs map[string]any) *metricsBuilder {
+	return b.sumAt(name, temporality, 0, value, attrs)
+}
+
+func (b *metricsBuilder) sumAt(name string, temporality pmetric.AggregationTemporality, start pcommon.Timestamp, value float64, attrs map[string]any) *metricsBuilder {
 	m := b.ms.AppendEmpty()
 	m.SetName(name)
 	s := m.SetEmptySum()
 	s.SetIsMonotonic(true)
 	s.SetAggregationTemporality(temporality)
 	dp := s.DataPoints().AppendEmpty()
+	dp.SetStartTimestamp(start)
 	dp.SetDoubleValue(value)
 	require.NoError(b.t, dp.Attributes().FromRaw(attrs))
 	return b
@@ -386,13 +392,69 @@ func TestClosedCounts(t *testing.T) {
 	assert.Equal(t, map[int32]uint32{40010: 2, 40011: 3, 40012: 0}, closed)
 }
 
-func TestCumulativePointsAreSkipped(t *testing.T) {
+func TestCumulativeCountersBecomeDeltas(t *testing.T) {
+	cumulative := pmetric.AggregationTemporalityCumulative
+	attrs := flow(nodeIP, 40000, remoteIP, 80, "request", nil)
 	sub := &fakeSubmitter{}
 	a := newTestAssembler(t, sub, 600)
-	a.ConsumeMetrics(newMetrics(t).
-		sum(metricFlowBytes, pmetric.AggregationTemporalityCumulative, 1000, flow(nodeIP, 40000, remoteIP, 80, "request", nil)).md)
+
+	// The first point only sets the baseline.
+	a.ConsumeMetrics(newMetrics(t).sumAt(metricFlowBytes, cumulative, 1, 1000, attrs).md)
 	require.NoError(t, a.Flush(context.Background()))
 	assert.Empty(t, sub.payloads)
+
+	a.ConsumeMetrics(newMetrics(t).sumAt(metricFlowBytes, cumulative, 1, 1500, attrs).md)
+	require.NoError(t, a.Flush(context.Background()))
+	// A new start time is a reset: the whole value is new.
+	a.ConsumeMetrics(newMetrics(t).sumAt(metricFlowBytes, cumulative, 2, 200, attrs).md)
+	require.NoError(t, a.Flush(context.Background()))
+
+	msgs := sub.messages(t)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, uint64(500), msgs[0].Connections[0].LastBytesSent)
+	assert.Equal(t, uint64(200), msgs[1].Connections[0].LastBytesSent)
+	assert.Equal(t, int32(2), msgs[1].GroupId)
+}
+
+func TestCumulativeFirstPointCountsWhenSeriesIsNew(t *testing.T) {
+	cumulative := pmetric.AggregationTemporalityCumulative
+	existing := flow(nodeIP, 40000, remoteIP, 80, "request", nil)
+	split := flow(nodeIP, 40001, remoteIP, 80, "request", nil)
+	short := flow(nodeIP, 40002, remoteIP, 80, "request", nil)
+	sub := &fakeSubmitter{}
+	a := newTestAssembler(t, sub, 600)
+	now := a.startTime
+	a.now = func() time.Time { return now }
+
+	// The producer's first export can hold history from before the assembler started, even
+	// when it arrives split across calls.
+	a.ConsumeMetrics(newMetrics(t).sumAt(metricFlowBytes, cumulative, 1, 1000, existing).md)
+	a.ConsumeMetrics(newMetrics(t).sumAt(metricFlowBytes, cumulative, 1, 2000, split).md)
+	// A series missing from the producer's earlier exports is new, so all of it counts.
+	now = now.Add(10 * time.Second)
+	a.ConsumeMetrics(newMetrics(t).
+		sumAt(metricFlowBytes, cumulative, 1, 1000, existing).
+		sumAt(metricFlowBytes, cumulative, 1, 2000, split).
+		sumAt(metricFlowBytes, cumulative, 1, 300, short).md)
+	require.NoError(t, a.Flush(context.Background()))
+
+	conns := sub.messages(t)[0].Connections
+	require.Len(t, conns, 1)
+	assert.Equal(t, int32(40002), conns[0].Laddr.Port)
+	assert.Equal(t, uint64(300), conns[0].LastBytesSent)
+}
+
+func TestCumulativeFirstPointCountsWhenProducerStartedLater(t *testing.T) {
+	sub := &fakeSubmitter{}
+	a := newTestAssembler(t, sub, 600)
+	start := pcommon.NewTimestampFromTime(a.startTime.Add(time.Second))
+	attrs := flow(nodeIP, 40000, remoteIP, 80, "request", nil)
+	a.ConsumeMetrics(newMetrics(t).sumAt(metricFlowBytes, pmetric.AggregationTemporalityCumulative, start, 700, attrs).md)
+	require.NoError(t, a.Flush(context.Background()))
+
+	conns := sub.messages(t)[0].Connections
+	require.Len(t, conns, 1)
+	assert.Equal(t, uint64(700), conns[0].LastBytesSent)
 }
 
 func TestFlowsWithoutLocalEndpointAreSkipped(t *testing.T) {

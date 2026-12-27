@@ -5,6 +5,7 @@ go_library(
     name = "cnm",
     srcs = [
         "assembler.go",
+        "deltas.go",
         "encode.go",
         "obi.go",
         "window.go",
@@ -31,6 +32,7 @@ dd_agent_go_test(
         "@com_github_datadog_agent_payload_v5//process",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
+        "@io_opentelemetry_go_collector_pdata//pcommon",
         "@io_opentelemetry_go_collector_pdata//pmetric",
     ],
 )

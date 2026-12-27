@@ -29,6 +29,8 @@ import (
 const (
 	// localIPTTL is how long an address stays local after it was last attributed to this node.
 	localIPTTL = 5 * time.Minute
+	// seriesTTL is how long a cumulative series baseline survives without new points.
+	seriesTTL = 10 * time.Minute
 )
 
 // Submitter sends encoded CNM payload messages to the process intake, adding the Agent's
@@ -56,6 +58,7 @@ type Assembler struct {
 
 	mu       sync.Mutex
 	window   *window
+	deltas   *cumulativeTracker
 	localIPs map[netip.Addr]time.Time
 	groupID  int32
 
@@ -85,6 +88,7 @@ func NewAssembler(set Settings) (*Assembler, error) {
 		startTime: start,
 		now:       time.Now,
 		window:    newWindow(),
+		deltas:    newCumulativeTracker(start),
 		localIPs:  make(map[netip.Addr]time.Time),
 		stop:      make(chan struct{}),
 		done:      make(chan struct{}),
@@ -138,15 +142,24 @@ func (a *Assembler) ConsumeMetrics(md pmetric.Metrics) {
 		a.forEachPoint(rms.At(i), func(m pmetric.Metric, attrs pcommon.Map) { a.learnLocal(m.Name(), attrs, now) })
 	}
 	for i := 0; i < rms.Len(); i++ {
-		sms := rms.At(i).ScopeMetrics()
+		rm := rms.At(i)
+		res := rm.Resource().Attributes()
+		sms := rm.ScopeMetrics()
 		for j := 0; j < sms.Len(); j++ {
-			ms := sms.At(j).Metrics()
+			sm := sms.At(j)
+			ms := sm.Metrics()
+			var producer string
+			var seen bool
 			for k := 0; k < ms.Len(); k++ {
 				m := ms.At(k)
 				if !IsCNMMetric(m.Name()) {
 					continue
 				}
-				a.consumeMetric(m)
+				if producer == "" {
+					producer = producerKey(sm.Scope(), res)
+					seen = a.deltas.seenProducer(producer, now)
+				}
+				a.consumeMetric(m, producer, seen, now)
 			}
 		}
 	}
@@ -209,9 +222,7 @@ func (a *Assembler) isLocal(addr netip.Addr) bool {
 	return ok
 }
 
-// consumeMetric folds one metric's points into the window. Cumulative points are skipped: OBI
-// must export deltas (see the cnm config).
-func (a *Assembler) consumeMetric(m pmetric.Metric) {
+func (a *Assembler) consumeMetric(m pmetric.Metric, producer string, seen bool, now time.Time) {
 	name := m.Name()
 	switch name {
 	case metricFlowBytes, metricFlowPackets, metricTCPFailed, metricTCPRetransmits, metricTCPSuccessful, metricTCPIO:
@@ -219,13 +230,14 @@ func (a *Assembler) consumeMetric(m pmetric.Metric) {
 			return
 		}
 		sum := m.Sum()
-		if sum.AggregationTemporality() == pmetric.AggregationTemporalityCumulative {
-			return
-		}
+		cumulative := sum.AggregationTemporality() == pmetric.AggregationTemporalityCumulative
 		dps := sum.DataPoints()
 		for i := 0; i < dps.Len(); i++ {
 			dp := dps.At(i)
 			v := pointValue(dp)
+			if cumulative {
+				v = a.deltas.delta(seriesKey(producer, name, "", dp.Attributes()), dp.StartTimestamp(), v, now, seen)
+			}
 			if v <= 0 {
 				continue
 			}
@@ -236,16 +248,19 @@ func (a *Assembler) consumeMetric(m pmetric.Metric) {
 			return
 		}
 		h := m.Histogram()
-		if h.AggregationTemporality() == pmetric.AggregationTemporalityCumulative {
-			return
-		}
+		cumulative := h.AggregationTemporality() == pmetric.AggregationTemporalityCumulative
 		dps := h.DataPoints()
 		for i := 0; i < dps.Len(); i++ {
 			dp := dps.At(i)
-			if dp.Count() == 0 {
+			sum, count := dp.Sum(), float64(dp.Count())
+			if cumulative {
+				sum = a.deltas.delta(seriesKey(producer, name, "sum", dp.Attributes()), dp.StartTimestamp(), sum, now, seen)
+				count = a.deltas.delta(seriesKey(producer, name, "count", dp.Attributes()), dp.StartTimestamp(), count, now, seen)
+			}
+			if count <= 0 {
 				continue
 			}
-			a.consumeRTT(dp.Attributes(), dp.Sum(), dp.Count())
+			a.consumeRTT(dp.Attributes(), sum, toUint(count))
 		}
 	}
 }
@@ -369,6 +384,7 @@ func (a *Assembler) Flush(ctx context.Context) error {
 			delete(a.localIPs, addr)
 		}
 	}
+	a.deltas.prune(now.Add(-seriesTTL))
 	a.mu.Unlock()
 
 	if w.unattributed > 0 {
