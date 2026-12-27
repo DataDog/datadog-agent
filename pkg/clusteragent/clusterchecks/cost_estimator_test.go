@@ -171,7 +171,7 @@ func TestEstimatesLifecycle(t *testing.T) {
 	estimator.objects["pods"] = 50000
 	d.rebalanceUsingUtilization(false)
 	pods := findConfig(t, d, "id: pods")
-	assert.Equal(t, resourceEstimate{cost: 500000, complete: true}, d.store.estimates[pods.Digest()])
+	assert.Equal(t, resourceEstimate{counts: map[string]int{"small": 50000}, cost: 500000, complete: true}, d.store.estimates[pods.Digest()])
 
 	d.reset()
 	assert.Empty(t, d.store.estimates)
@@ -213,6 +213,26 @@ func TestPartlyReportedConfigKeepsEstimate(t *testing.T) {
 	report(1, 30000)
 	d.rebalanceUsingUtilization(false)
 	assert.Equal(t, 301000, d.configResources(config.Digest(), config))
+}
+
+func TestUnsyncedResourcesKeepEstimate(t *testing.T) {
+	check := resourceCheck{ksmCheck, "pods", 900, 0}
+	d := newResourcesDispatcher(t, map[string][]resourceCheck{"r1": {check}})
+	config := check.config()
+	d.costEstimators[ksmCheck] = &fakeEstimator{objects: map[string]int{"pods": 40000}}
+	d.updateEstimates([]integration.Config{config})
+	report := func(counts map[string]int) {
+		for id, stats := range d.clcRunnersClient.(*rebalanceTestClcRunnerClient).testStats["ip-r1"] {
+			stats.ResourceCounts = counts
+			d.clcRunnersClient.(*rebalanceTestClcRunnerClient).testStats["ip-r1"][id] = stats
+		}
+		d.rebalanceUsingUtilization(false)
+	}
+
+	report(map[string]int{"large": 1000})
+	assert.Equal(t, 20000+400000, d.configResources(config.Digest(), config))
+	report(map[string]int{"large": 1000, "small": 30000})
+	assert.Equal(t, 20000+300000, d.configResources(config.Digest(), config))
 }
 
 func TestRebalanceCountsUnreportedConfigs(t *testing.T) {

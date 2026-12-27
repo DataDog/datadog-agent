@@ -22,7 +22,8 @@ import (
 type configStatus struct {
 	WorkersNeeded float64
 	Resources     int  // see costEstimator, 0 for checks without one
-	Reported      bool // whether the runner reports all the resources, or they are estimated
+	Reported      bool // whether the runner reports resources
+	Estimated     bool // whether some of the resources are estimated
 	Runner        string
 	CheckName     string
 	Pinned        bool

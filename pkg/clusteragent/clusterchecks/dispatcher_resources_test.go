@@ -252,6 +252,15 @@ func TestResourcesIgnoreStaleReports(t *testing.T) {
 	assert.Equal(t, 10*pods.resources, config.Resources)
 	assert.Equal(t, 10*pods.resources, distribution.runners["r1"].Resources)
 	assert.Zero(t, distribution.runners["r2"].Resources)
+
+	// Only the former runner reports it: it counts for the new one.
+	client.testStats["ip-r1"] = types.CLCRunnersStats{}
+	d.store.nodes["r1"].clcRunnerStats = types.CLCRunnersStats{}
+	d.updateRunnersStats()
+	distribution = d.currentDistribution()
+	assert.Equal(t, 10*pods.resources, distribution.runners["r1"].Resources)
+	assert.Zero(t, distribution.runners["r2"].Resources)
+	assert.True(t, distribution.configs[pods.digest()].Pinned)
 }
 
 func TestFewestResourcesAllOverloaded(t *testing.T) {

@@ -290,8 +290,8 @@ func (c *cohort) fillEmptyRunners(proposed configsDistribution) int {
 	return filled
 }
 
-// isMovable reports whether a config can be moved. The stats may still place a
-// config on a runner it was already moved away from.
+// isMovable reports whether a config can be moved. It may have moved since the
+// distribution was built.
 func (c *cohort) isMovable(digest string) bool {
 	config, found := c.configs[digest]
 	return found && !config.Pinned && c.assigned[digest] == config.Runner
@@ -441,10 +441,12 @@ func (d *dispatcher) currentDistribution() configsDistribution {
 	// Only records the current placement: stickiness never applies.
 	distribution := newConfigsDistribution(currentWorkersPerRunner, stickinessConfig{})
 
-	reported := map[string]int{} // instances that report their resources
+	instances := map[string]int{}                 // that report their resources
+	resources := map[string]map[string]struct{}{} // that are reported
+	sources := map[string]string{}                // runners whose stats are used
 
 	// A runner can still report a config that was just moved away: only use
-	// that report when the new runner has none.
+	// that report, on behalf of the new runner, when that one has none.
 	for _, stale := range []bool{false, true} {
 		for nodeName, nodeStoreInfo := range d.store.nodes {
 			nodeStoreInfo.RLock()
@@ -460,35 +462,55 @@ func (d *dispatcher) currentDistribution() configsDistribution {
 					log.Debugf("No digest registered for check ID %s on node %s; skipping in distribution", checkID, nodeName)
 					continue
 				}
-				if (d.store.digestToNode[digest] != nodeName) != stale {
+				assigned := d.store.digestToNode[digest]
+				if assigned == "" || (assigned != nodeName) != stale {
 					continue
 				}
-				if config, found := distribution.configs[digest]; found && config.Runner != nodeName {
+				if source, found := sources[digest]; found && source != nodeName {
 					continue
 				}
+				sources[digest] = nodeName
 				conf := d.store.digestToConfig[digest]
 
 				workersNeeded := checkWorkersNeeded(checkID, conf, stats)
-				resources := d.resourceCost(conf.Name, stats.ResourceCounts)
+				cost := d.resourceCost(conf.Name, stats.ResourceCounts)
 
 				// Pin if the check is explicitly excluded from rebalancing or if
 				// this instance has no execution time and holds few resources.
+				// A config that was just moved stays until its new runner reports it.
 				_, excluded := d.excludedChecksFromDispatching[conf.Name]
-				pinned := excluded || (workersNeeded == 0 && resources < minResources)
+				pinned := excluded || stale || (workersNeeded == 0 && cost < minResources)
 
-				distribution.addConfig(digest, conf.Name, workersNeeded, nodeName, pinned)
-				distribution.addResources(digest, resources)
+				distribution.addConfig(digest, conf.Name, workersNeeded, assigned, pinned)
+				distribution.addResources(digest, cost)
 				if len(stats.ResourceCounts) > 0 {
-					reported[digest]++
+					instances[digest]++
+					if resources[digest] == nil {
+						resources[digest] = map[string]struct{}{}
+					}
+					for resource := range stats.ResourceCounts {
+						resources[digest][resource] = struct{}{}
+					}
 				}
 			}
 			nodeStoreInfo.RUnlock()
 		}
 	}
 	for digest, config := range distribution.configs {
-		missing := d.store.estimates[digest].cost - config.Resources
-		config.Reported = reported[digest] > 0 && (missing < 0 || reported[digest] >= len(d.store.digestToConfig[digest].Instances))
-		if !config.Reported && missing > 0 {
+		conf := d.store.digestToConfig[digest]
+		estimate := d.store.estimates[digest]
+		unreported := maps.Clone(estimate.counts)
+		maps.DeleteFunc(unreported, func(resource string, _ int) bool {
+			_, found := resources[digest][resource]
+			return found
+		})
+		missing := d.resourceCost(conf.Name, unreported)
+		if instances[digest] < len(conf.Instances) {
+			missing = max(missing, estimate.cost-config.Resources)
+		}
+		config.Reported = instances[digest] > 0
+		config.Estimated = !config.Reported || missing > 0
+		if missing > 0 {
 			distribution.addResources(digest, missing)
 		}
 	}
@@ -500,6 +522,7 @@ func (d *dispatcher) currentDistribution() configsDistribution {
 		}
 		if resources := d.configResources(digest, conf); resources > 0 {
 			distribution.addConfig(digest, conf.Name, 0, nodeName, true)
+			distribution.configs[digest].Estimated = true
 			distribution.addResources(digest, resources)
 		}
 	}
@@ -600,8 +623,8 @@ func (d *dispatcher) configCost(digest string, config integration.Config) float6
 	return d.store.medianCost[d.checkGroup[config.Name]] * float64(max(len(config.Instances), 1))
 }
 
-// updateConfigResources saves the resources reported by each config, used to
-// place configs until the next rebalance. The others keep their estimate.
+// updateConfigResources saves the resources of each config that reports some,
+// used to place configs until the next rebalance. The others keep their estimate.
 func (d *dispatcher) updateConfigResources(distribution configsDistribution) {
 	configResources := make(map[string]int)
 	byCheck := make(map[string][]int)

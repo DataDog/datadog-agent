@@ -36,6 +36,7 @@ const estimateTimeout = 5 * time.Second
 
 // resourceEstimate is the estimated resource cost of a config.
 type resourceEstimate struct {
+	counts   map[string]int
 	cost     int
 	complete bool
 }
@@ -72,7 +73,7 @@ func (d *dispatcher) updateEstimates(configs []integration.Config) {
 		wg.Go(func() {
 			start := time.Now()
 			counts, complete := estimator.estimate(ctx, config)
-			estimate := resourceEstimate{cost: d.resourceCost(config.Name, counts), complete: complete}
+			estimate := resourceEstimate{counts: counts, cost: d.resourceCost(config.Name, counts), complete: complete}
 			digest := config.Digest()
 			log.Infof("Estimated the objects of %s:%s in %s: %d KB (complete: %t), %v", config.Name, digest, time.Since(start), estimate.cost, complete, counts)
 
@@ -84,7 +85,7 @@ func (d *dispatcher) updateEstimates(configs []integration.Config) {
 	wg.Wait()
 }
 
-// refreshEstimates updates the estimates of the configs that no runner reports,
+// refreshEstimates updates the estimates of the configs that need them,
 // and reports whether there are any.
 func (d *dispatcher) refreshEstimates(distribution configsDistribution) bool {
 	var configs []integration.Config
@@ -93,7 +94,7 @@ func (d *dispatcher) refreshEstimates(distribution configsDistribution) bool {
 		if _, found := d.costEstimators[config.Name]; !found {
 			continue
 		}
-		if status, found := distribution.configs[digest]; !found || !status.Reported {
+		if status, found := distribution.configs[digest]; !found || status.Estimated {
 			configs = append(configs, config)
 		}
 	}
