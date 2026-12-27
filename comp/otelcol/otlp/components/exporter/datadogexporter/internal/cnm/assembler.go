@@ -311,11 +311,14 @@ func (a *Assembler) consumeFlow(name string, proto model.ConnectionType, src, ds
 		a.window.unattributed++
 		return
 	}
+	a.window.flowAddrs[src.Addr()] = struct{}{}
+	a.window.flowAddrs[dst.Addr()] = struct{}{}
 	// TCP bytes come from obi.stat.tcp.io; flow bytes count frame headers too.
 	countBytes := name == metricFlowBytes && proto != model.ConnectionType_tcp
 	direction := stringOf(attrs, attrDirection)
 	if srcLocal {
 		c := a.window.conn(connKey{proto: proto, local: src, remote: dst})
+		c.flow = true
 		c.intraHost = c.intraHost || dstLocal
 		c.setFlowDirection(direction, true)
 		if name == metricFlowPackets {
@@ -328,6 +331,7 @@ func (a *Assembler) consumeFlow(name string, proto model.ConnectionType, src, ds
 	}
 	if dstLocal {
 		c := a.window.conn(connKey{proto: proto, local: dst, remote: src})
+		c.flow = true
 		c.intraHost = c.intraHost || srcLocal
 		c.setFlowDirection(direction, false)
 		if name == metricFlowPackets {
@@ -370,6 +374,7 @@ func (a *Assembler) Flush(ctx context.Context) error {
 	if w.unattributed > 0 {
 		a.set.Logger.Debug("Skipped OBI points with no local endpoint", zap.Int("points", w.unattributed))
 	}
+	w.pairNAT()
 	records := w.records()
 	if len(records) == 0 {
 		return nil

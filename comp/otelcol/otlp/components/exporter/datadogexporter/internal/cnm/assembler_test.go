@@ -305,6 +305,67 @@ func TestTCPFlowsWithoutSocketDataAreDropped(t *testing.T) {
 	assert.Equal(t, model.ConnectionType_udp, conns[0].Type)
 }
 
+// natClient feeds a client connection to a ClusterIP that kube-proxy translated to a pod on
+// another node: socket stats name the ClusterIP, flows the pod.
+func natClient(b *metricsBuilder) *metricsBuilder {
+	const clusterIP = "10.96.0.10"
+	return b.
+		sum(metricFlowPackets, delta, 7, tcp(flow(nodeIP, 40000, remoteIP, 8080, "request", nil))).
+		sum(metricFlowPackets, delta, 5, tcp(flow(remoteIP, 8080, nodeIP, 40000, "response", nil))).
+		sum(metricTCPIO, delta, 300, stat(nodeIP, 40000, clusterIP, 80, "client", map[string]any{attrIODirection: "transmit"})).
+		sum(metricTCPIO, delta, 900, stat(nodeIP, 40000, clusterIP, 80, "client", map[string]any{attrIODirection: "receive"})).
+		sum(metricTCPSuccessful, delta, 1, stat(nodeIP, 40000, clusterIP, 80, "client", nil))
+}
+
+func TestNATClientRecordsArePaired(t *testing.T) {
+	sub := &fakeSubmitter{}
+	a := newTestAssembler(t, sub, 600)
+	a.ConsumeMetrics(natClient(newMetrics(t)).md)
+	require.NoError(t, a.Flush(context.Background()))
+
+	conns := sub.messages(t)[0].Connections
+	require.Len(t, conns, 1)
+	c := conns[0]
+	assert.Equal(t, &model.Addr{Ip: nodeIP, Port: 40000}, c.Laddr)
+	assert.Equal(t, &model.Addr{Ip: "10.96.0.10", Port: 80}, c.Raddr)
+	assert.Equal(t, uint64(300), c.LastBytesSent)
+	assert.Equal(t, uint64(900), c.LastBytesReceived)
+	assert.Equal(t, uint64(7), c.LastPacketsSent)
+	assert.Equal(t, uint64(5), c.LastPacketsReceived)
+	assert.Equal(t, uint32(1), c.LastTcpEstablished)
+	assert.Equal(t, &model.IPTranslation{ReplSrcIP: remoteIP, ReplSrcPort: 8080, ReplDstIP: nodeIP, ReplDstPort: 40000}, c.IpTranslation)
+}
+
+func TestNATPairingSkipsAmbiguousCases(t *testing.T) {
+	for name, extra := range map[string]func(*metricsBuilder) *metricsBuilder{
+		// A dialed address seen on the wire isn't virtual.
+		"dialed address on the wire": func(b *metricsBuilder) *metricsBuilder {
+			return b.sum(metricFlowBytes, delta, 40, flow(nodeIP, 5353, "10.96.0.10", 53, "request", nil))
+		},
+		"two translated candidates": func(b *metricsBuilder) *metricsBuilder {
+			return b.sum(metricFlowPackets, delta, 3, tcp(flow(nodeIP, 40000, "10.0.9.8", 8080, "request", nil)))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sub := &fakeSubmitter{}
+			a := newTestAssembler(t, sub, 600)
+			a.ConsumeMetrics(extra(natClient(newMetrics(t))).md)
+			require.NoError(t, a.Flush(context.Background()))
+
+			var tcpConns []*model.Connection
+			for _, c := range sub.messages(t)[0].Connections {
+				if c.Type == model.ConnectionType_tcp {
+					tcpConns = append(tcpConns, c)
+				}
+			}
+			require.Len(t, tcpConns, 1)
+			assert.Equal(t, "10.96.0.10", tcpConns[0].Raddr.Ip)
+			assert.Nil(t, tcpConns[0].IpTranslation)
+			assert.Zero(t, tcpConns[0].LastPacketsSent)
+		})
+	}
+}
+
 func TestClosedCounts(t *testing.T) {
 	sub := &fakeSubmitter{}
 	a := newTestAssembler(t, sub, 600)

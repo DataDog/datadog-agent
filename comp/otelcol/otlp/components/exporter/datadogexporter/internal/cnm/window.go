@@ -41,6 +41,8 @@ type connAgg struct {
 	directionFromRole        bool
 	intraHost                bool
 	socket                   bool // has TCP stats, which are socket-level
+	flow                     bool // has flow counters
+	translation              *model.IPTranslation
 }
 
 // setRole sets the direction from the TCP handshake role, which wins over flow direction.
@@ -75,13 +77,15 @@ func (c *connAgg) empty() bool {
 type window struct {
 	conns        map[connKey]*connAgg
 	names        map[netip.Addr][]string
+	flowAddrs    map[netip.Addr]struct{} // addresses seen on the wire
 	unattributed int
 }
 
 func newWindow() *window {
 	return &window{
-		conns: make(map[connKey]*connAgg),
-		names: make(map[netip.Addr][]string),
+		conns:     make(map[connKey]*connAgg),
+		names:     make(map[netip.Addr][]string),
+		flowAddrs: make(map[netip.Addr]struct{}),
 	}
 }
 
@@ -110,6 +114,48 @@ func (w *window) addName(addr netip.Addr, attrs pcommon.Map, nameKey, k8sNameKey
 type record struct {
 	key connKey
 	agg *connAgg
+}
+
+// pairNAT merges the two records a NAT'd TCP client connection leaves when OBI follows NAT:
+// socket stats keyed by the address the client dialed, and flows keyed by the translated one.
+// A dialed address that never appears on the wire is virtual, like a ClusterIP. Its
+// socket-only record takes the flows of the one flow-only record with the same local
+// endpoint and records the translation as system-probe does. It runs before records, which
+// drops TCP records without socket data.
+func (w *window) pairNAT() {
+	socketOnly := make(map[netip.AddrPort][]connKey)
+	flowOnly := make(map[netip.AddrPort][]connKey)
+	for k, c := range w.conns {
+		if k.proto != model.ConnectionType_tcp {
+			continue
+		}
+		switch {
+		case c.socket && !c.flow:
+			if _, onWire := w.flowAddrs[k.remote.Addr()]; !onWire {
+				socketOnly[k.local] = append(socketOnly[k.local], k)
+			}
+		case c.flow && !c.socket:
+			flowOnly[k.local] = append(flowOnly[k.local], k)
+		}
+	}
+	for local, sk := range socketOnly {
+		fk := flowOnly[local]
+		if len(sk) != 1 || len(fk) != 1 {
+			continue
+		}
+		s, f := w.conns[sk[0]], w.conns[fk[0]]
+		s.packetsSent += f.packetsSent
+		s.packetsRecv += f.packetsRecv
+		s.intraHost = s.intraHost || f.intraHost
+		s.flow = true
+		s.translation = &model.IPTranslation{
+			ReplSrcIP:   fk[0].remote.Addr().String(),
+			ReplSrcPort: int32(fk[0].remote.Port()),
+			ReplDstIP:   local.Addr().String(),
+			ReplDstPort: int32(local.Port()),
+		}
+		delete(w.conns, fk[0])
+	}
 }
 
 // records returns the window's connections, sorted by remote then local endpoint. TCP
@@ -171,6 +217,7 @@ func (r record) toProto() *model.Connection {
 	if r.key.proto == model.ConnectionType_tcp {
 		c.LastTcpClosed = closedCount(r.agg)
 	}
+	c.IpTranslation = r.agg.translation
 	return c
 }
 
