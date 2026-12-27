@@ -563,10 +563,10 @@ func TestGetSenderStatsResourceCounts(t *testing.T) {
 	check := newCheck(mockconfig.New(t), nil, taggerfxmock.SetupFakeTagger(t)).(*OrchestratorCheck)
 	require.NoError(t, check.CommonConfigure(mocksender.CreateDefaultDemultiplexer(t), nil, nil, "test", "provider"))
 	check.collectorBundle = &CollectorBundle{startedInformers: map[cache.Store]startedInformer{shared: {"nodes", synced}, newStore("c"): {"jobs", synced}, newStore("g"): {"pods", syncing}}}
-	check.manifests = &manifestCollection{startedInformers: map[cache.Store]startedInformer{shared: {"nodes", synced}, newStore("d", "e", "f"): {"roles", synced}}}
+	check.manifests = &manifestCollection{startedInformers: map[cache.Store]startedInformer{shared: {"nodes", synced}, newStore("d", "e", "f"): {"roles", synced}, newStore("h"): {"roles", synced}}}
 
 	check.updateResourceCounts()
 	stats, err := check.GetSenderStats()
 	require.NoError(t, err)
-	assert.Equal(t, map[string]int{"nodes": 2, "jobs": 1, "roles": 3}, stats.ResourceCounts)
+	assert.Equal(t, map[string]int{"nodes": 2, "jobs": 1, "roles": 4}, stats.ResourceCounts)
 }

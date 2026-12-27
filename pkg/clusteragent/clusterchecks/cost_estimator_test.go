@@ -146,7 +146,10 @@ func TestDispatchDanglingLargestFirst(t *testing.T) {
 	d := newFreshDispatcher(t, &fakeEstimator{objects: freshObjects})
 	nodes := maps.Clone(d.store.nodes)
 	clear(d.store.nodes)
+	estimator := d.costEstimators[ksmCheck].(*fakeEstimator)
+	estimator.objects, estimator.incomplete = nil, true
 	d.Schedule(freshConfigs())
+	estimator.objects, estimator.incomplete = freshObjects, false
 	require.Len(t, d.store.danglingConfigs, len(freshObjects))
 
 	d.store.nodes = nodes

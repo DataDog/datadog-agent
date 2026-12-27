@@ -105,6 +105,20 @@ func (d *dispatcher) updateEstimates(configs []integration.Config) {
 	}
 }
 
+// completeDanglingEstimates retries the incomplete estimates of dangling
+// configs: the counts can have arrived since.
+func (d *dispatcher) completeDanglingEstimates() {
+	var configs []integration.Config
+	d.store.RLock()
+	for digest, dangling := range d.store.danglingConfigs {
+		if !d.store.estimates[digest].complete {
+			configs = append(configs, dangling.config)
+		}
+	}
+	d.store.RUnlock()
+	d.updateEstimates(configs)
+}
+
 // refreshEstimates updates the estimates of the configs that need them,
 // and reports whether there are any.
 func (d *dispatcher) refreshEstimates(distribution configsDistribution) bool {

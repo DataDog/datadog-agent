@@ -376,6 +376,8 @@ func (d *dispatcher) Unschedule(configs []integration.Config) {
 // dispatchDangling places dangling configs on eligible nodes. The store stays
 // locked throughout so that a concurrent Unschedule can't be undone.
 func (d *dispatcher) dispatchDangling() {
+	d.completeDanglingEstimates()
+
 	d.store.Lock()
 	defer d.store.Unlock()
 
