@@ -18,6 +18,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
+	"github.com/DataDog/datadog-agent/pkg/clusteragent/clusterchecks/types"
+	checkid "github.com/DataDog/datadog-agent/pkg/collector/check/id"
 )
 
 // fakeEstimator estimates the configs by the ID in their instance.
@@ -189,6 +191,39 @@ func TestReportedResourcesWinOverEstimates(t *testing.T) {
 	assert.Equal(t, 50000, d.configResources(pods.digest(), pods.config()))
 	assert.Equal(t, 30000, d.configResources(unreported.digest(), unreported.config()))
 	assert.Equal(t, map[string][]string{"r1": {"pods"}, "r2": {"unreported"}}, idsPerRunner(d))
+}
+
+func TestPartlyReportedConfigKeepsEstimate(t *testing.T) {
+	d := newResourcesDispatcher(t, map[string][]resourceCheck{"r1": {}})
+	config := integration.Config{Name: ksmCheck, ClusterCheck: true, Instances: []integration.Data{integration.Data("id: light"), integration.Data("id: heavy")}}
+	d.addConfig(config, "r1")
+	stats := types.CLCRunnersStats{}
+	d.clcRunnersClient.(*rebalanceTestClcRunnerClient).testStats["ip-r1"] = stats
+	report := func(instance, count int) {
+		id := checkid.BuildID(config.Name, config.FastDigest(), config.Instances[instance], config.InitConfig)
+		stats[string(id)] = types.CLCRunnerStats{AverageExecutionTime: 900, TotalRuns: 10, ResourceCounts: map[string]int{"small": count}}
+	}
+	d.store.estimates[config.Digest()] = resourceEstimate{cost: 400000, complete: true}
+
+	d.costEstimators[ksmCheck] = &fakeEstimator{objects: map[string]int{"light": 40000}}
+	report(0, 100)
+	d.rebalanceUsingUtilization(false)
+	assert.Equal(t, 400000, d.configResources(config.Digest(), config))
+
+	report(1, 30000)
+	d.rebalanceUsingUtilization(false)
+	assert.Equal(t, 301000, d.configResources(config.Digest(), config))
+}
+
+func TestRebalanceCountsUnreportedConfigs(t *testing.T) {
+	fresh := resourceCheck{name: ksmCheck, id: "fresh"}
+	pods, replicaSets := resourceCheck{ksmCheck, "pods", 900, 40000}, resourceCheck{ksmCheck, "replicasets", 900, 20000}
+	d := newResourcesDispatcher(t, map[string][]resourceCheck{"r1": {pods, replicaSets}, "r2": {}, "r3": {}})
+	d.costEstimators[ksmCheck] = &fakeEstimator{objects: map[string]int{"fresh": 50000}}
+	d.addConfig(fresh.config(), "r2")
+
+	d.rebalanceUsingUtilization(false)
+	assert.Equal(t, map[string][]string{"r1": {"pods"}, "r2": {"fresh"}, "r3": {"replicasets"}}, idsPerRunner(d))
 }
 
 func TestReportedZeroIsNotEstimated(t *testing.T) {

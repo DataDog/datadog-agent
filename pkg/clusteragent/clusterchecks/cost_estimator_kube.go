@@ -130,10 +130,14 @@ func newObjectCounter(list listFunc, discover func() ([]*metav1.APIResourceList,
 	return &objectCounter{
 		served: newRefreshedCache(func(struct{}) ([]*metav1.APIResourceList, error) { return discover() }),
 		counts: newRefreshedCache(func(resource cluster.WatchedResource) (int, error) {
-			slots <- struct{}{}
-			defer func() { <-slots }()
 			ctx, cancel := context.WithTimeout(context.Background(), countTimeout)
 			defer cancel()
+			select {
+			case slots <- struct{}{}:
+				defer func() { <-slots }()
+			case <-ctx.Done():
+				return 0, ctx.Err()
+			}
 			start := time.Now()
 			count, err := countObjects(ctx, list, resource)
 			log.Debugf("Counted %d %s in namespace %q in %s (error: %v)", count, resource.GVR.String(), resource.Namespace, time.Since(start), err)

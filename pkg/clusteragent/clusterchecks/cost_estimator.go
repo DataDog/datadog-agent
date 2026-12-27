@@ -117,17 +117,27 @@ func (d *dispatcher) refreshEstimates(distribution configsDistribution) bool {
 // byDescendingResources returns configs with the largest first, which spreads
 // them more evenly.
 func (d *dispatcher) byDescendingResources(configs []integration.Config) []integration.Config {
+	if len(d.costEstimators) == 0 {
+		return configs
+	}
+	type sized struct {
+		config    integration.Config
+		resources int
+	}
 	d.store.RLock()
 	defer d.store.RUnlock()
-
-	costs := make(map[string]int, len(configs))
+	bySize := make([]sized, 0, len(configs))
 	for _, config := range configs {
-		digest := config.Digest()
-		costs[digest] = d.configResources(digest, config)
+		bySize = append(bySize, sized{config, d.configResources(config.Digest(), config)})
 	}
-	return slices.SortedStableFunc(slices.Values(configs), func(a, b integration.Config) int {
-		return cmp.Compare(costs[b.Digest()], costs[a.Digest()])
+	slices.SortStableFunc(bySize, func(a, b sized) int {
+		return cmp.Compare(b.resources, a.resources)
 	})
+	sorted := make([]integration.Config, 0, len(configs))
+	for _, c := range bySize {
+		sorted = append(sorted, c.config)
+	}
+	return sorted
 }
 
 // ksmWeights is the approximate memory, in KB per object, of the metrics that

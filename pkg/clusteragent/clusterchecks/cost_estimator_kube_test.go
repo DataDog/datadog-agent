@@ -10,7 +10,7 @@ package clusterchecks
 import (
 	"context"
 	"errors"
-	"fmt"
+	"strconv"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -143,7 +143,7 @@ func TestWatchCostEstimator(t *testing.T) {
 	var manyNamespaces []cluster.WatchedResource
 	for i := range maxCountsByConfig + 1 {
 		resource := watchedResource("jobs")
-		resource.Namespace = fmt.Sprint(i)
+		resource.Namespace = strconv.Itoa(i)
 		manyNamespaces = append(manyNamespaces, resource)
 	}
 	watched := map[string][]cluster.WatchedResource{
@@ -243,6 +243,29 @@ func TestEstimatesDoNotBlock(t *testing.T) {
 		estimate()
 		assert.Equal(t, 3, api.requests["/nodes"])
 		time.Sleep(countTimeout)
+	})
+}
+
+func TestQueuedCountsExpire(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		api := &fakeAPI{delay: map[string]time.Duration{}}
+		var watched []cluster.WatchedResource
+		for i := range 5 * countConcurrency {
+			resource := watchedResource("pods")
+			resource.Namespace = strconv.Itoa(i)
+			api.delay[resource.Namespace+"/pods"] = time.Hour
+			watched = append(watched, resource)
+		}
+		_, complete := newWatchEstimator(api, nil, map[string][]cluster.WatchedResource{"all": watched}).estimate(t.Context(), configWithInstances("all"))
+		assert.False(t, complete)
+
+		// All of them time out together, however long the queue is.
+		time.Sleep(countTimeout)
+		synctest.Wait()
+		requests := len(api.requests)
+		time.Sleep(10 * countTimeout)
+		synctest.Wait()
+		assert.Len(t, api.requests, requests)
 	})
 }
 

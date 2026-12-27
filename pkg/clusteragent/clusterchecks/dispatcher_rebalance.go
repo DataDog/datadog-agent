@@ -441,6 +441,8 @@ func (d *dispatcher) currentDistribution() configsDistribution {
 	// Only records the current placement: stickiness never applies.
 	distribution := newConfigsDistribution(currentWorkersPerRunner, stickinessConfig{})
 
+	reported := map[string]int{} // instances that report their resources
+
 	// A runner can still report a config that was just moved away: only use
 	// that report when the new runner has none.
 	for _, stale := range []bool{false, true} {
@@ -477,15 +479,28 @@ func (d *dispatcher) currentDistribution() configsDistribution {
 				distribution.addConfig(digest, conf.Name, workersNeeded, nodeName, pinned)
 				distribution.addResources(digest, resources)
 				if len(stats.ResourceCounts) > 0 {
-					distribution.configs[digest].Reported = true
+					reported[digest]++
 				}
 			}
 			nodeStoreInfo.RUnlock()
 		}
 	}
 	for digest, config := range distribution.configs {
-		if !config.Reported {
-			distribution.addResources(digest, d.store.estimates[digest].cost)
+		missing := d.store.estimates[digest].cost - config.Resources
+		config.Reported = reported[digest] > 0 && (missing < 0 || reported[digest] >= len(d.store.digestToConfig[digest].Instances))
+		if !config.Reported && missing > 0 {
+			distribution.addResources(digest, missing)
+		}
+	}
+	// Configs that no runner reports at all still take memory where they are.
+	for digest, nodeName := range d.store.digestToNode {
+		conf := d.store.digestToConfig[digest]
+		if _, found := distribution.configs[digest]; found {
+			continue
+		}
+		if resources := d.configResources(digest, conf); resources > 0 {
+			distribution.addConfig(digest, conf.Name, 0, nodeName, true)
+			distribution.addResources(digest, resources)
 		}
 	}
 
