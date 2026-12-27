@@ -194,6 +194,7 @@ func discoverResources() ([]*metav1.APIResourceList, error) {
 		return nil, err
 	}
 	_, resources, err := client.Cl.Discovery().ServerGroupsAndResources()
+	// Only aggregated APIs fail on their own, often the metrics ones, which no check watches.
 	if err != nil && !discovery.IsGroupDiscoveryFailedError(err) {
 		return nil, fmt.Errorf("unable to discover the API resources: %w", err)
 	}

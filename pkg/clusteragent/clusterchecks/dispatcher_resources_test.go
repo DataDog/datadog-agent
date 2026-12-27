@@ -310,13 +310,13 @@ func TestPlacementUsesResources(t *testing.T) {
 		assert.Equal(t, "r2", runnerOf(d, fresh))
 	})
 
-	t.Run("empty config isn't estimated", func(t *testing.T) {
-		empty := resourceCheck{ksmCheck, "empty", 150, 0}
-		d := newResourcesDispatcher(t, map[string][]resourceCheck{"r1": {pods}, "r2": {replicaSets, empty}, "r3": {services}})
+	t.Run("config that ran but reports nothing yet", func(t *testing.T) {
+		syncing := resourceCheck{ksmCheck, "syncing", 150, 0}
+		d := newResourcesDispatcher(t, map[string][]resourceCheck{"r1": {pods}, "r2": {replicaSets, syncing}, "r3": {services}})
 		d.rebalanceUsingUtilization(false)
 		d.store.RLock()
 		defer d.store.RUnlock()
-		assert.Zero(t, d.configResources(empty.digest(), empty.config()))
+		assert.Equal(t, 100000, d.configResources(syncing.digest(), syncing.config()))
 	})
 
 	t.Run("other checks use utilization", func(t *testing.T) {

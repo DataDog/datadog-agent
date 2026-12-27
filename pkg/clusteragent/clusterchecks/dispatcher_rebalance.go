@@ -648,7 +648,7 @@ func (d *dispatcher) configResources(digest string, config integration.Config) i
 		return resources
 	}
 	estimate := d.store.estimates[digest]
-	if _, measured := d.store.configCost[digest]; estimate.complete || measured {
+	if estimate.complete {
 		return estimate.cost
 	}
 	return max(estimate.cost, d.store.medianResources[config.Name])
