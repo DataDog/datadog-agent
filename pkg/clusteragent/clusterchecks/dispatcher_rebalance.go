@@ -502,6 +502,9 @@ func (d *dispatcher) currentDistribution() configsDistribution {
 			})
 			missing += d.resourceCost(config.CheckName, unreported)
 		}
+		if !config.Reported {
+			missing = d.configResources(digest, d.store.digestToConfig[digest])
+		}
 		distribution.addResources(digest, missing)
 		config.Estimated = missing > 0 || !estimate.complete
 	}

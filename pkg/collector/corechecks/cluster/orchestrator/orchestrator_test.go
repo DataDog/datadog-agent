@@ -73,7 +73,7 @@ func newCollectorBundle(t *testing.T, chk *OrchestratorCheck) *CollectorBundle {
 		manifestBuffer:        NewManifestBuffer(chk),
 		activatedCollectors:   map[string]struct{}{},
 		initializedCollectors: map[string]struct{}{},
-		startedInformers:      map[cache.Store]string{},
+		startedInformers:      map[cache.Store]startedInformer{},
 	}
 	bundle.importCollectorsFromInventory()
 	bundle.prepareExtraSyncTimeout()
@@ -116,7 +116,7 @@ func TestOrchestratorCheckSafeReSchedule(t *testing.T) {
 	bundle.runCfg.OrchestratorInformerFactory = getOrchestratorInformerFactory(cl, "")
 	bundle.stopCh = make(chan struct{})
 	bundle.initializedCollectors = map[string]struct{}{}
-	bundle.startedInformers = map[cache.Store]string{}
+	bundle.startedInformers = map[cache.Store]startedInformer{}
 	bundle.Initialize()
 
 	_, err := bundle.runCfg.OrchestratorInformerFactory.InformerFactory.Core().V1().Nodes().Informer().AddEventHandler(&cache.ResourceEventHandlerFuncs{
@@ -543,6 +543,13 @@ func TestGetOrchestratorInformerFactoryHelmReleaseConfigMaps(t *testing.T) {
 	assert.ElementsMatch(t, []string{"regular"}, listConfigMaps(t))
 }
 
+type fakeInformer struct {
+	cache.SharedInformer
+	synced bool
+}
+
+func (i fakeInformer) HasSynced() bool { return i.synced }
+
 func TestGetSenderStatsResourceCounts(t *testing.T) {
 	newStore := func(names ...string) cache.Store {
 		store := cache.NewStore(cache.MetaNamespaceKeyFunc)
@@ -551,11 +558,12 @@ func TestGetSenderStatsResourceCounts(t *testing.T) {
 		}
 		return store
 	}
+	synced, syncing := fakeInformer{synced: true}, fakeInformer{}
 	shared := newStore("a", "b")
 	check := newCheck(mockconfig.New(t), nil, taggerfxmock.SetupFakeTagger(t)).(*OrchestratorCheck)
 	require.NoError(t, check.CommonConfigure(mocksender.CreateDefaultDemultiplexer(t), nil, nil, "test", "provider"))
-	check.collectorBundle = &CollectorBundle{startedInformers: map[cache.Store]string{shared: "nodes", newStore("c"): "jobs"}}
-	check.manifests = &manifestCollection{startedInformers: map[cache.Store]string{shared: "nodes", newStore("d", "e", "f"): "roles"}}
+	check.collectorBundle = &CollectorBundle{startedInformers: map[cache.Store]startedInformer{shared: {"nodes", synced}, newStore("c"): {"jobs", synced}, newStore("g"): {"pods", syncing}}}
+	check.manifests = &manifestCollection{startedInformers: map[cache.Store]startedInformer{shared: {"nodes", synced}, newStore("d", "e", "f"): {"roles", synced}}}
 
 	check.updateResourceCounts()
 	stats, err := check.GetSenderStats()

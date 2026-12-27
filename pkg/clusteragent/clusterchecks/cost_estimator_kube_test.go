@@ -237,6 +237,28 @@ func TestEstimatesDoNotBlock(t *testing.T) {
 	})
 }
 
+func TestSlowEstimatesDelayOneConfig(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		api := &fakeAPI{counts: map[string]int64{"/pods": 500, "/nodes": 7}, delay: map[string]time.Duration{"/pods": 20 * time.Second, "/nodes": 20 * time.Second}}
+		d := &dispatcher{store: newClusterStore(), costEstimators: map[string]costEstimator{ksmCheck: newWatchEstimator(api, nil, map[string][]cluster.WatchedResource{
+			"id: pods": {watchedResource("pods")}, "id: nodes": {watchedResource("nodes")},
+		})}}
+		d.advancedDispatching.Store(true)
+		pods, nodes := resourceCheck{name: ksmCheck, id: "pods"}, resourceCheck{name: ksmCheck, id: "nodes"}
+		update := func(c resourceCheck) time.Duration {
+			start := time.Now()
+			d.updateEstimates([]integration.Config{c.config()})
+			return time.Since(start)
+		}
+
+		assert.Equal(t, estimateTimeout, update(pods))
+		assert.Zero(t, update(nodes))
+		time.Sleep(21 * time.Second)
+		assert.Zero(t, update(nodes))
+		assert.True(t, d.store.estimates[nodes.digest()].complete)
+	})
+}
+
 func TestQueuedCountsExpire(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		api := &fakeAPI{delay: map[string]time.Duration{}}

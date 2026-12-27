@@ -33,8 +33,13 @@ type costEstimator interface {
 	reset()
 }
 
-// estimateTimeout is the maximum time that estimates delay the dispatching.
-const estimateTimeout = 5 * time.Second
+const (
+	// estimateTimeout is the maximum time that estimates delay the dispatching.
+	estimateTimeout = 5 * time.Second
+	// estimateBackoff is how long estimates don't wait after a timeout: configs
+	// can be scheduled one by one, and each would wait.
+	estimateBackoff = time.Minute
+)
 
 // resourceEstimate is the estimated resource cost of a config.
 type resourceEstimate struct {
@@ -64,7 +69,12 @@ func (d *dispatcher) updateEstimates(configs []integration.Config) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), estimateTimeout)
+	timeout := estimateTimeout
+	if last := d.estimatesTimedOut.Load(); last != nil && time.Since(*last) < estimateBackoff {
+		timeout = 0
+	}
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	var wg sync.WaitGroup
 	for _, config := range configs {
@@ -90,6 +100,9 @@ func (d *dispatcher) updateEstimates(configs []integration.Config) {
 		})
 	}
 	wg.Wait()
+	if now := time.Now(); timeout > 0 && now.Sub(start) >= timeout {
+		d.estimatesTimedOut.Store(&now)
+	}
 }
 
 // refreshEstimates updates the estimates of the configs that need them,

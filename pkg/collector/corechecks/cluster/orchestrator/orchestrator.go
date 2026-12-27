@@ -269,19 +269,27 @@ func (o *OrchestratorCheck) Run() error {
 	return nil
 }
 
+// startedInformer is an informer that the check runs, and the name of what it stores.
+type startedInformer struct {
+	resource string
+	informer cache.SharedInformer
+}
+
 // updateResourceCounts is part of the run because the next one can start informers while the stats are read.
 func (o *OrchestratorCheck) updateResourceCounts() {
 	// Both pipelines can use the same informers.
-	stores := map[cache.Store]string{}
+	informers := map[cache.Store]startedInformer{}
 	if o.collectorBundle != nil {
-		maps.Copy(stores, o.collectorBundle.startedInformers)
+		maps.Copy(informers, o.collectorBundle.startedInformers)
 	}
 	if o.manifests != nil {
-		maps.Copy(stores, o.manifests.startedInformers)
+		maps.Copy(informers, o.manifests.startedInformers)
 	}
 	counts := map[string]int{}
-	for store, resource := range stores {
-		counts[resource] += len(store.ListKeys())
+	for store, started := range informers {
+		if started.informer.HasSynced() {
+			counts[started.resource] = len(store.ListKeys())
+		}
 	}
 	o.resourceCounts.Store(&counts)
 }

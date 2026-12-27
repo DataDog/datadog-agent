@@ -75,7 +75,8 @@ type dispatcher struct {
 	shards                           *shardTracker
 	// costEstimators has the checks to balance by the Kubernetes objects they
 	// hold. It is empty when resource balancing is disabled.
-	costEstimators map[string]costEstimator
+	costEstimators    map[string]costEstimator
+	estimatesTimedOut atomic.Pointer[time.Time]
 	// checkGroup maps each check claimed by a runner group to
 	// that group; runnerGroups is the set of declared groups.
 	checkGroup   map[string]string
