@@ -21,7 +21,8 @@ import (
 // Pinned configs are kept on their current runner during rebalancing.
 type configStatus struct {
 	WorkersNeeded float64
-	Resources     int // 0 for checks that don't report them
+	Resources     int  // see costEstimator, 0 for checks without one
+	Reported      bool // whether the runner reports the resources, or they are estimated
 	Runner        string
 	CheckName     string
 	Pinned        bool

@@ -8,9 +8,12 @@
 ---
 enhancements:
   - |
-    With advanced dispatching enabled, the Cluster Agent now spreads the
-    Kubernetes State Core and Orchestrator checks over the cluster check runners
-    by the number of Kubernetes objects that they hold in memory, when they hold
-    at least 1000. The
-    ``datadog-cluster-agent clusterchecks`` command shows this number for each
-    runner and check instance.
+    Add the ``cluster_checks.resource_balancing_enabled`` setting, disabled by
+    default. When it is enabled with advanced dispatching, the Cluster Agent
+    spreads the Kubernetes State Core and Orchestrator checks over the cluster
+    check runners by the approximate memory of the Kubernetes objects that they
+    hold. Before a check has run, the Cluster Agent estimates this memory by
+    counting the objects with API server list requests, which need the ``list``
+    permission on the resources that the check collects. The
+    ``datadog-cluster-agent clusterchecks`` command shows the number of objects
+    for each runner and check instance.

@@ -273,6 +273,7 @@ func (d *dispatcher) removeConfig(digest string) {
 
 	delete(d.store.digestToNode, digest)
 	delete(d.store.digestToConfig, digest)
+	delete(d.store.estimates, digest)
 	d.deleteDangling([]string{digest})
 
 	// This is a list because each instance in a config has its own check ID and

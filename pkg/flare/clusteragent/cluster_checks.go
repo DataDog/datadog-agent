@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/url"
 	"slices"
 	"sort"
@@ -131,7 +132,7 @@ func renderClusterChecks(w io.Writer, cr types.StateResponse, opts ClusterChecks
 		}
 		resources := 0
 		for _, s := range n.Stats {
-			resources += s.ResourceCount
+			resources += s.NumResources()
 		}
 		if n.LastHeartbeat > 0 {
 			lastSeen = formatAge(now.Sub(time.Unix(n.LastHeartbeat, 0)))
@@ -236,7 +237,7 @@ func printInstances(w io.Writer, node types.StateNodeResponse, checkName string,
 					}
 				}
 				avgExec = (time.Duration(s.AverageExecutionTime) * time.Millisecond).String()
-				resources = resourceCount(s.ResourceCount)
+				resources = resourceCount(s.NumResources())
 				if s.LastExecutionDate > 0 {
 					lastRun = formatAge(now.Sub(time.UnixMilli(s.LastExecutionDate)))
 				}
@@ -415,8 +416,12 @@ func printCheckExecutionStatus(w io.Writer, c integration.Config, stats types.CL
 		fmt.Fprintf(w, "  Events: Last Run: %d, Total: %d\n", s.Events, s.TotalEvents)
 		fmt.Fprintf(w, "  Service Checks: Last Run: %d, Total: %d\n", s.ServiceChecks, s.TotalServiceChecks)
 		fmt.Fprintf(w, "  Average Execution Time : %s\n", (time.Duration(s.AverageExecutionTime) * time.Millisecond).String())
-		if s.ResourceCount > 0 {
-			fmt.Fprintf(w, "  Resources: %d\n", s.ResourceCount)
+		if len(s.ResourceCounts) > 0 {
+			var counts []string
+			for _, resource := range slices.Sorted(maps.Keys(s.ResourceCounts)) {
+				counts = append(counts, fmt.Sprintf("%s: %d", resource, s.ResourceCounts[resource]))
+			}
+			fmt.Fprintf(w, "  Resources: %d (%s)\n", s.NumResources(), strings.Join(counts, ", "))
 		}
 		if s.LastExecutionDate > 0 {
 			fmt.Fprintf(w, "  Last Execution Date : %s\n", time.UnixMilli(s.LastExecutionDate).UTC().Format("2006-01-02 15:04:05 MST"))

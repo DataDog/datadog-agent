@@ -122,6 +122,15 @@ properties:
     format: duration
     tags:
     - golang_type:duration
+  resource_balancing_enabled:
+    node_type: setting
+    type: boolean
+    default: false
+    comment: |-
+      Balances the Kubernetes State Core and Orchestrator checks by the approximate
+      memory of the Kubernetes objects that they hold, which the Cluster Agent
+      estimates with API server list requests until the runners report them. Requires
+      advanced_dispatching_enabled.
   runner_groups:
     node_type: setting
     type: array

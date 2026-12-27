@@ -27,7 +27,7 @@ type resourceCheck struct {
 	name      string
 	id        string
 	execTime  int // ms, every 15s
-	resources int
+	resources int // objects of 10 KB
 }
 
 func (c resourceCheck) config() integration.Config {
@@ -48,6 +48,7 @@ func newResourcesDispatcher(t *testing.T, runners map[string][]resourceCheck) *d
 	d.stickiness = stickinessConfig{}
 	client := &rebalanceTestClcRunnerClient{testStats: map[string]types.CLCRunnersStats{}}
 	d.clcRunnersClient = client
+	d.costEstimators = map[string]costEstimator{ksmCheck: &fakeEstimator{}, orchCheck: &fakeEstimator{}}
 	for name, checks := range runners {
 		registerWorker(t, d, name, "ip-"+name, types.NodeTypeCLCRunner, "kube")
 		stats := types.CLCRunnersStats{}
@@ -55,7 +56,11 @@ func newResourcesDispatcher(t *testing.T, runners map[string][]resourceCheck) *d
 			config := c.config()
 			d.addConfig(config, name)
 			id := checkid.BuildID(config.Name, config.FastDigest(), config.Instances[0], config.InitConfig)
-			stats[string(id)] = types.CLCRunnerStats{AverageExecutionTime: c.execTime, TotalRuns: 10, ResourceCount: c.resources}
+			checkStats := types.CLCRunnerStats{AverageExecutionTime: c.execTime, TotalRuns: 10}
+			if c.resources > 0 {
+				checkStats.ResourceCounts = map[string]int{"small": 4 * c.resources / 5, "large": c.resources / 10}
+			}
+			stats[string(id)] = checkStats
 		}
 		client.testStats["ip-"+name] = stats
 	}
@@ -231,7 +236,7 @@ func TestForcedRebalanceIgnoresFormerRunnerOfOtherGroup(t *testing.T) {
 
 	d.store.RLock()
 	defer d.store.RUnlock()
-	assert.Equal(t, pods.resources, d.configResources(pods.digest(), pods.config()))
+	assert.Equal(t, 10*pods.resources, d.configResources(pods.digest(), pods.config()))
 }
 
 func TestResourcesIgnoreStaleReports(t *testing.T) {
@@ -244,8 +249,8 @@ func TestResourcesIgnoreStaleReports(t *testing.T) {
 	distribution := d.currentDistribution()
 	config := distribution.configs[pods.digest()]
 	assert.Equal(t, "r1", config.Runner)
-	assert.Equal(t, pods.resources, config.Resources)
-	assert.Equal(t, pods.resources, distribution.runners["r1"].Resources)
+	assert.Equal(t, 10*pods.resources, config.Resources)
+	assert.Equal(t, 10*pods.resources, distribution.runners["r1"].Resources)
 	assert.Zero(t, distribution.runners["r2"].Resources)
 }
 
@@ -277,7 +282,7 @@ func TestPlacementUsesResources(t *testing.T) {
 		first, second := resourceCheck{name: ksmCheck, id: "new-1"}, resourceCheck{name: ksmCheck, id: "new-2"}
 		d.add(first.config())
 		assert.Equal(t, "r3", runnerOf(d, first))
-		// Estimated at 10000, the median, so r3 now holds 15000.
+		// Counted as the median, so r3 now holds 15000 objects.
 		d.add(second.config())
 		assert.Equal(t, "r2", runnerOf(d, second))
 	})
@@ -310,6 +315,30 @@ func TestPlacementUsesResources(t *testing.T) {
 		other := resourceCheck{name: orchCheck, id: "other"}
 		d.add(other.config())
 		assert.Equal(t, "r1", runnerOf(d, other))
+	})
+
+	t.Run("a complete estimate wins over the median", func(t *testing.T) {
+		d := newDispatcher(t)
+		estimated := resourceCheck{name: ksmCheck, id: "estimated"}
+		d.costEstimators[ksmCheck] = &fakeEstimator{objects: map[string]int{"estimated": 8000}}
+		d.Schedule([]integration.Config{estimated.config()})
+		patched := findConfig(t, d, "id: estimated")
+		d.store.RLock()
+		defer d.store.RUnlock()
+		assert.Equal(t, "r3", d.store.digestToNode[patched.Digest()])
+		assert.Equal(t, 80000, d.configResources(patched.Digest(), patched))
+	})
+
+	t.Run("an incomplete estimate is at least the median", func(t *testing.T) {
+		for objects, want := range map[int]int{8000: 100000, 20000: 200000} {
+			d := newDispatcher(t)
+			d.costEstimators[ksmCheck] = &fakeEstimator{objects: map[string]int{"estimated": objects}, incomplete: true}
+			d.Schedule([]integration.Config{resourceCheck{name: ksmCheck, id: "estimated"}.config()})
+			patched := findConfig(t, d, "id: estimated")
+			d.store.RLock()
+			assert.Equal(t, want, d.configResources(patched.Digest(), patched))
+			d.store.RUnlock()
+		}
 	})
 
 	t.Run("nothing reported yet", func(t *testing.T) {

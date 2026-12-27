@@ -96,7 +96,7 @@ type OrchestratorCheck struct {
 	clusterID                   string
 	groupID                     *atomic.Int32
 	isCLCRunner                 bool
-	resourceCount               atomic.Int64
+	resourceCounts              atomic.Pointer[map[string]int]
 	apiClient                   *apiserver.APIClient
 	orchestratorInformerFactory *collectors.OrchestratorInformerFactory
 	agentVersion                *model.AgentVersion
@@ -234,7 +234,7 @@ func (o *OrchestratorCheck) Configure(senderManager sender.SenderManager, integr
 
 // Run runs the orchestrator check
 func (o *OrchestratorCheck) Run() error {
-	defer o.updateResourceCount()
+	defer o.updateResourceCounts()
 
 	o.refreshInfraTags()
 
@@ -269,27 +269,29 @@ func (o *OrchestratorCheck) Run() error {
 	return nil
 }
 
-// updateResourceCount is part of the run because the next one can start informers while the stats are read.
-func (o *OrchestratorCheck) updateResourceCount() {
+// updateResourceCounts is part of the run because the next one can start informers while the stats are read.
+func (o *OrchestratorCheck) updateResourceCounts() {
 	// Both pipelines can use the same informers.
-	stores := map[cache.Store]struct{}{}
+	stores := map[cache.Store]string{}
 	if o.collectorBundle != nil {
 		maps.Copy(stores, o.collectorBundle.startedInformers)
 	}
 	if o.manifests != nil {
 		maps.Copy(stores, o.manifests.startedInformers)
 	}
-	count := 0
-	for store := range stores {
-		count += len(store.ListKeys())
+	counts := map[string]int{}
+	for store, resource := range stores {
+		counts[resource] += len(store.ListKeys())
 	}
-	o.resourceCount.Store(int64(count))
+	o.resourceCounts.Store(&counts)
 }
 
 // GetSenderStats returns the stats from the last run of the check, with the number of objects in its informers.
 func (o *OrchestratorCheck) GetSenderStats() (stats.SenderStats, error) {
 	senderStats, err := o.CheckBase.GetSenderStats()
-	senderStats.ResourceCount = o.resourceCount.Load()
+	if counts := o.resourceCounts.Load(); counts != nil {
+		senderStats.ResourceCounts = *counts
+	}
 	return senderStats, err
 }
 

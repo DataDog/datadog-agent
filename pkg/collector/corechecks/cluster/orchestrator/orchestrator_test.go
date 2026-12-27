@@ -73,7 +73,7 @@ func newCollectorBundle(t *testing.T, chk *OrchestratorCheck) *CollectorBundle {
 		manifestBuffer:        NewManifestBuffer(chk),
 		activatedCollectors:   map[string]struct{}{},
 		initializedCollectors: map[string]struct{}{},
-		startedInformers:      map[cache.Store]struct{}{},
+		startedInformers:      map[cache.Store]string{},
 	}
 	bundle.importCollectorsFromInventory()
 	bundle.prepareExtraSyncTimeout()
@@ -116,7 +116,7 @@ func TestOrchestratorCheckSafeReSchedule(t *testing.T) {
 	bundle.runCfg.OrchestratorInformerFactory = getOrchestratorInformerFactory(cl, "")
 	bundle.stopCh = make(chan struct{})
 	bundle.initializedCollectors = map[string]struct{}{}
-	bundle.startedInformers = map[cache.Store]struct{}{}
+	bundle.startedInformers = map[cache.Store]string{}
 	bundle.Initialize()
 
 	_, err := bundle.runCfg.OrchestratorInformerFactory.InformerFactory.Core().V1().Nodes().Informer().AddEventHandler(&cache.ResourceEventHandlerFuncs{
@@ -543,7 +543,7 @@ func TestGetOrchestratorInformerFactoryHelmReleaseConfigMaps(t *testing.T) {
 	assert.ElementsMatch(t, []string{"regular"}, listConfigMaps(t))
 }
 
-func TestGetSenderStatsResourceCount(t *testing.T) {
+func TestGetSenderStatsResourceCounts(t *testing.T) {
 	newStore := func(names ...string) cache.Store {
 		store := cache.NewStore(cache.MetaNamespaceKeyFunc)
 		for _, name := range names {
@@ -554,11 +554,11 @@ func TestGetSenderStatsResourceCount(t *testing.T) {
 	shared := newStore("a", "b")
 	check := newCheck(mockconfig.New(t), nil, taggerfxmock.SetupFakeTagger(t)).(*OrchestratorCheck)
 	require.NoError(t, check.CommonConfigure(mocksender.CreateDefaultDemultiplexer(t), nil, nil, "test", "provider"))
-	check.collectorBundle = &CollectorBundle{startedInformers: map[cache.Store]struct{}{shared: {}, newStore("c"): {}}}
-	check.manifests = &manifestCollection{startedInformers: map[cache.Store]struct{}{shared: {}, newStore("d", "e", "f"): {}}}
+	check.collectorBundle = &CollectorBundle{startedInformers: map[cache.Store]string{shared: "nodes", newStore("c"): "jobs"}}
+	check.manifests = &manifestCollection{startedInformers: map[cache.Store]string{shared: "nodes", newStore("d", "e", "f"): "roles"}}
 
-	check.updateResourceCount()
+	check.updateResourceCounts()
 	stats, err := check.GetSenderStats()
 	require.NoError(t, err)
-	assert.Equal(t, int64(6), stats.ResourceCount)
+	assert.Equal(t, map[string]int{"nodes": 2, "jobs": 1, "roles": 3}, stats.ResourceCounts)
 }

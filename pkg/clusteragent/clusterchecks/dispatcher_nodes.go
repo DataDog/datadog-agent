@@ -90,10 +90,11 @@ func (d *dispatcher) processNodeStatus(nodeName, clientIP string, status types.N
 //
 // The store must be read-locked.
 func (d *dispatcher) getNodeToScheduleCheck(digest string, config integration.Config) (node string, anyNode bool) {
-	if _, measured := d.store.medianCost[d.checkGroup[config.Name]]; !measured || !d.advancedDispatching.Load() {
-		node = d.getNodeWithLessChecks(config.Name)
-	} else if d.configResources(digest, config) >= minResources {
+	advanced := d.advancedDispatching.Load()
+	if advanced && d.configResources(digest, config) >= minResources {
 		node = d.getNodeWithFewestResources(digest, config)
+	} else if _, measured := d.store.medianCost[d.checkGroup[config.Name]]; !measured || !advanced {
+		node = d.getNodeWithLessChecks(config.Name)
 	} else {
 		node = d.getLeastUtilizedNode(config.Name)
 	}

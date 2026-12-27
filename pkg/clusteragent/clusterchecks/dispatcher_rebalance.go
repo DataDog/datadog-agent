@@ -139,9 +139,10 @@ func (d *dispatcher) rebalance(force bool) ([]types.RebalanceResponse, error) {
 // unnecessary check schedules and unschedules. If the current runner is not
 // among the candidates, it chooses the runner that contains fewer checks.
 //
-// Checks that report holding many Kubernetes objects (KSM and orchestrator)
-// are placed before the others: memory is what limits them, so
-// they go to the runner that holds the fewest objects, see rebalanceResources.
+// With cluster_checks.resource_balancing_enabled, checks that hold many
+// Kubernetes objects (KSM and orchestrator) are placed before the others:
+// memory is what limits them, so they go to the runner whose objects take the
+// least of it, see costEstimator and rebalanceResources.
 //
 // Whatever the outcome, each runner left without any config then gets one from
 // a runner that holds several, regardless of stickiness and of the minimum
@@ -177,6 +178,9 @@ func (d *dispatcher) rebalanceUsingUtilization(force bool) []types.RebalanceResp
 	}()
 
 	currentConfigsDistribution := d.currentDistribution()
+	if d.refreshEstimates(currentConfigsDistribution) {
+		currentConfigsDistribution = d.currentDistribution()
+	}
 	d.updateConfigCosts()
 	d.updateConfigResources(currentConfigsDistribution)
 
@@ -363,10 +367,10 @@ func (d *dispatcher) rebalanceCohort(force bool, current configsDistribution, co
 	return moves
 }
 
-// minResources is the number of resources below which a config is balanced by
-// utilization, like the checks that don't report any, and the difference
-// between two runners below which it isn't worth listing resources again.
-const minResources = 1000
+// minResources is the memory cost, in KB, below which a config is balanced by
+// utilization, like the checks without cost, and the difference between two
+// runners below which it isn't worth listing resources again.
+const minResources = 10000
 
 // rebalanceResources spreads the configs that hold many resources, the largest
 // first, over the runners of a cohort. It returns the resulting placement, with
@@ -463,16 +467,25 @@ func (d *dispatcher) currentDistribution() configsDistribution {
 				conf := d.store.digestToConfig[digest]
 
 				workersNeeded := checkWorkersNeeded(checkID, conf, stats)
+				resources := d.resourceCost(conf.Name, stats.ResourceCounts)
 
 				// Pin if the check is explicitly excluded from rebalancing or if
 				// this instance has no execution time and holds few resources.
 				_, excluded := d.excludedChecksFromDispatching[conf.Name]
-				pinned := excluded || (workersNeeded == 0 && stats.ResourceCount < minResources)
+				pinned := excluded || (workersNeeded == 0 && resources < minResources)
 
 				distribution.addConfig(digest, conf.Name, workersNeeded, nodeName, pinned)
-				distribution.addResources(digest, stats.ResourceCount)
+				distribution.addResources(digest, resources)
+				if len(stats.ResourceCounts) > 0 {
+					distribution.configs[digest].Reported = true
+				}
 			}
 			nodeStoreInfo.RUnlock()
+		}
+	}
+	for digest, config := range distribution.configs {
+		if !config.Reported {
+			distribution.addResources(digest, d.store.estimates[digest].cost)
 		}
 	}
 
@@ -573,13 +586,16 @@ func (d *dispatcher) configCost(digest string, config integration.Config) float6
 }
 
 // updateConfigResources saves the resources reported by each config, used to
-// place configs until the next rebalance.
+// place configs until the next rebalance. The others keep their estimate.
 func (d *dispatcher) updateConfigResources(distribution configsDistribution) {
 	configResources := make(map[string]int)
 	byCheck := make(map[string][]int)
 	for digest, config := range distribution.configs {
+		if !config.Reported {
+			continue
+		}
+		configResources[digest] = config.Resources
 		if config.Resources > 0 {
-			configResources[digest] = config.Resources
 			byCheck[config.CheckName] = append(byCheck[config.CheckName], config.Resources)
 		}
 	}
@@ -596,14 +612,17 @@ func (d *dispatcher) updateConfigResources(distribution configsDistribution) {
 }
 
 // configResources returns the resources a config holds: reported at the last
-// rebalance, or else the median of the configs of the same check. It's 0 for
-// checks that don't report them. The store must be read-locked.
+// rebalance, or else estimated. While the estimate is incomplete, it's at least
+// the median of the configs of the same check. The store must be read-locked.
 func (d *dispatcher) configResources(digest string, config integration.Config) int {
-	resources, reported := d.store.configResources[digest]
-	if _, measured := d.store.configCost[digest]; reported || measured {
+	if resources, reported := d.store.configResources[digest]; reported {
 		return resources
 	}
-	return d.store.medianResources[config.Name]
+	estimate := d.store.estimates[digest]
+	if _, measured := d.store.configCost[digest]; estimate.complete || measured {
+		return estimate.cost
+	}
+	return max(estimate.cost, d.store.medianResources[config.Name])
 }
 
 func (d *dispatcher) applyDistribution(proposedDistribution configsDistribution, currentDistribution configsDistribution) []types.RebalanceResponse {

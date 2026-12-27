@@ -3595,20 +3595,24 @@ func testNodeKubeletPods() []*workloadmeta.KubernetesPod {
 	}
 }
 
-func TestKSMCheck_GetSenderStatsResourceCount(t *testing.T) {
-	newStore := func(uids ...string) cache.Store {
+func TestKSMCheck_GetSenderStatsResourceCounts(t *testing.T) {
+	newStore := func(resource string, uids ...string) cache.Store {
 		store := ksmstore.NewMetricsStore(func(interface{}) []metric.FamilyInterface { return nil }, "*v1.Pod")
+		store.Resource = resource
+		var objects []interface{}
 		for _, uid := range uids {
-			require.NoError(t, store.Add(&unstructured.Unstructured{Object: map[string]interface{}{"metadata": map[string]interface{}{"uid": uid}}}))
+			objects = append(objects, &unstructured.Unstructured{Object: map[string]interface{}{"metadata": map[string]interface{}{"uid": uid}}})
 		}
+		require.NoError(t, store.Replace(objects, "1"))
 		return store
 	}
 	check := newKSMCheck(core.NewCheckBase(CheckName), &KSMConfig{}, taggerfxmock.SetupFakeTagger(t), nil)
-	check.allStores = [][]cache.Store{{newStore("a", "b"), newStore("c")}, {newStore("a", "b", "c")}}
+	notSynced := ksmstore.NewMetricsStore(nil, "*v1.Node")
+	check.allStores = [][]cache.Store{{newStore("pods", "a", "b"), newStore("pods", "c")}, {newStore("pods_extended", "a", "b", "c")}, {newStore("jobs")}, {notSynced}}
 	require.NoError(t, check.CommonConfigure(mocksender.CreateDefaultDemultiplexer(t), nil, nil, "test", "provider"))
 
-	check.updateResourceCount()
+	check.updateResourceCounts()
 	stats, err := check.GetSenderStats()
 	require.NoError(t, err)
-	assert.Equal(t, int64(6), stats.ResourceCount)
+	assert.Equal(t, map[string]int{"pods": 3, "pods_extended": 3, "jobs": 0}, stats.ResourceCounts)
 }

@@ -8,8 +8,11 @@
 package clusterchecks
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -70,6 +73,9 @@ type dispatcher struct {
 	rebalanceMu                      sync.Mutex // the ticker and the rebalance API can run concurrently
 	shardingStrategies               []shardingStrategy
 	shards                           *shardTracker
+	// costEstimators has the checks to balance by the Kubernetes objects they
+	// hold. It is empty when resource balancing is disabled.
+	costEstimators map[string]costEstimator
 	// checkGroup maps each check claimed by a runner group to
 	// that group; runnerGroups is the set of declared groups.
 	checkGroup   map[string]string
@@ -208,6 +214,9 @@ func newDispatcher(tagger tagger.Component, healthPlatform healthplatformdef.Com
 		upperLimit: pkgconfigsetup.Datadog().GetFloat64("cluster_checks.stickiness_upper_limit"),
 		lowerLimit: pkgconfigsetup.Datadog().GetFloat64("cluster_checks.stickiness_lower_limit"),
 	}
+	if pkgconfigsetup.Datadog().GetBool("cluster_checks.resource_balancing_enabled") {
+		d.costEstimators = newCostEstimators()
+	}
 	advancedDispatchingEnabled := pkgconfigsetup.Datadog().GetBool("cluster_checks.advanced_dispatching_enabled")
 	if !advancedDispatchingEnabled {
 		d.setAdvancedDispatchingOffReason("disabled by cluster_checks.advanced_dispatching_enabled")
@@ -256,6 +265,7 @@ func (d *dispatcher) Schedule(configs []integration.Config) {
 		span.Finish()
 	}()
 
+	var toAdd []integration.Config
 	for _, c := range configs {
 		if _, found := d.excludedChecks[c.Name]; found {
 			log.Infof("Excluding check due to config: %s", c.Name)
@@ -291,9 +301,7 @@ func (d *dispatcher) Schedule(configs []integration.Config) {
 		}
 
 		if shards, handled := d.prepareShardSchedule(c); handled {
-			for _, patched := range shards {
-				d.add(patched)
-			}
+			toAdd = append(toAdd, shards...)
 			continue
 		}
 
@@ -303,7 +311,12 @@ func (d *dispatcher) Schedule(configs []integration.Config) {
 			failedConfigs++
 			continue
 		}
-		d.add(patched)
+		toAdd = append(toAdd, patched)
+	}
+
+	d.updateEstimates(toAdd)
+	for _, config := range d.byDescendingResources(toAdd) {
+		d.add(config)
 	}
 }
 
@@ -365,7 +378,11 @@ func (d *dispatcher) dispatchDangling() {
 	d.store.Lock()
 	defer d.store.Unlock()
 
-	for digest, c := range d.store.danglingConfigs {
+	digests := slices.SortedFunc(maps.Keys(d.store.danglingConfigs), func(a, b string) int {
+		return cmp.Or(cmp.Compare(d.configResources(b, d.store.danglingConfigs[b].config), d.configResources(a, d.store.danglingConfigs[a].config)), cmp.Compare(a, b))
+	})
+	for _, digest := range digests {
+		c := d.store.danglingConfigs[digest]
 		target, anyNode := d.getNodeToScheduleCheck(digest, c.config)
 		if target == "" {
 			log.Warnf("No eligible node to dispatch %s:%s on, will retry later", c.config.Name, digest)
@@ -406,6 +423,9 @@ func (d *dispatcher) reset() {
 	// clean up shards because if this pod becomes a leader again
 	// it should reschedule the check
 	d.shards.reset()
+	for _, estimator := range d.costEstimators {
+		estimator.reset()
+	}
 
 	d.store.Lock()
 	defer d.store.Unlock()

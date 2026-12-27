@@ -1288,7 +1288,7 @@ func TestCollectorBundleInitialize(t *testing.T) {
 				OrchestratorInformerFactory: getOrchestratorInformerFactory(apiClient, ""),
 			},
 		},
-		startedInformers: map[cache.Store]struct{}{},
+		startedInformers: map[cache.Store]string{},
 		stopCh:           stopCh,
 	}
 
@@ -1302,8 +1302,8 @@ func TestCollectorBundleInitialize(t *testing.T) {
 	expectedInitializedCollectors := map[string]struct{}{
 		"apps/v1/deployments": {},
 	}
-	expectedStartedInformers := map[cache.Store]struct{}{
-		cb.collectors[0].Source().(cache.SharedInformer).GetStore(): {},
+	expectedStartedInformers := map[cache.Store]string{
+		cb.collectors[0].Source().(cache.SharedInformer).GetStore(): "deployments",
 	}
 
 	require.Equal(t, expectedInitializedCollectors, cb.initializedCollectors)
@@ -1318,9 +1318,9 @@ func TestCollectorBundleInitialize(t *testing.T) {
 		"apps/v1/deployments": {},
 		"batch/v1/jobs":       {},
 	}
-	expectedStartedInformers = map[cache.Store]struct{}{
-		cb.collectors[0].Source().(cache.SharedInformer).GetStore(): {},
-		cb.collectors[1].Source().(cache.SharedInformer).GetStore(): {},
+	expectedStartedInformers = map[cache.Store]string{
+		cb.collectors[0].Source().(cache.SharedInformer).GetStore(): "deployments",
+		cb.collectors[1].Source().(cache.SharedInformer).GetStore(): "jobs",
 	}
 
 	require.Equal(t, expectedInitializedCollectors, cb.initializedCollectors)
@@ -1507,7 +1507,7 @@ func TestCollectorBundleInitializeWatchesCRDs(t *testing.T) {
 					OrchestratorInformerFactory: getOrchestratorInformerFactory(apiClient, ""),
 				},
 			},
-			startedInformers: map[cache.Store]struct{}{},
+			startedInformers: map[cache.Store]string{},
 			stopCh:           stopCh,
 		}
 
@@ -1708,7 +1708,7 @@ func testInitializeSendsDeletedNodes(t *testing.T, order []string) {
 			extraSyncTimeout:         defaultExtraSyncTimeout,
 			initializedCollectors:    map[string]struct{}{},
 			runCfg:                   runCfg,
-			startedInformers:         map[cache.Store]struct{}{},
+			startedInformers:         map[cache.Store]string{},
 			stopCh:                   stopCh,
 			terminatedResourceBundle: terminatedResources,
 		}
@@ -1767,7 +1767,7 @@ func TestInitializeHandlesEventSources(t *testing.T) {
 			collectors:               []k8s.Collector{collector},
 			initializedCollectors:    map[string]struct{}{},
 			runCfg:                   runCfg,
-			startedInformers:         map[cache.Store]struct{}{},
+			startedInformers:         map[cache.Store]string{},
 			stopCh:                   make(chan struct{}),
 			terminatedResourceBundle: terminatedResources,
 		}
@@ -1805,7 +1805,7 @@ func TestInitializeRunsThePodDeletionSource(t *testing.T) {
 			collectors:               []k8s.Collector{k8s.MustBuiltinCollector(utilTypes.TerminatedPodName, utilTypes.PodVersion, registry.Dependencies{})},
 			initializedCollectors:    map[string]struct{}{},
 			runCfg:                   runCfg,
-			startedInformers:         map[cache.Store]struct{}{},
+			startedInformers:         map[cache.Store]string{},
 			stopCh:                   make(chan struct{}),
 			terminatedResourceBundle: NewTerminatedResourceBundle(&OrchestratorCheck{}, runCfg, &ManifestBuffer{}),
 		}

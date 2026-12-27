@@ -220,7 +220,7 @@ func TestRenderClusterChecks(t *testing.T) {
 				Stats:   types.CLCRunnersStats{"redis:1": {IsClusterCheck: true, LastExecFailed: true}},
 			},
 			{Name: "kube-1", NodeType: types.NodeTypeCLCRunner, Group: "kube", LastHeartbeat: now.Unix() - 27},
-			{Name: "kube-2", NodeType: types.NodeTypeCLCRunner, Group: "kube", LastHeartbeat: now.Unix() - 20, Stats: types.CLCRunnersStats{"ksm:1": {ResourceCount: 1000}, "ksm:2": {ResourceCount: 500}}},
+			{Name: "kube-2", NodeType: types.NodeTypeCLCRunner, Group: "kube", LastHeartbeat: now.Unix() - 20, Stats: types.CLCRunnersStats{"ksm:1": {ResourceCounts: map[string]int{"pods": 1000}}, "ksm:2": {ResourceCounts: map[string]int{"nodes": 500}}}},
 			{Name: "rogue-1", NodeType: types.NodeTypeCLCRunner, Group: "foo", LastHeartbeat: now.Unix() - 1},
 		},
 	}
@@ -270,7 +270,7 @@ func TestRenderClusterChecksInstances(t *testing.T) {
 				{Config: integration.Config{Name: "http_check", Instances: []integration.Data{integration.Data("url: b")}}, InstanceIDs: []string{"http_check:2"}},
 			},
 			Stats: types.CLCRunnersStats{
-				"redis:1": {AverageExecutionTime: 1200, ResourceCount: 300, LastExecutionDate: now.UnixMilli() - 8000},
+				"redis:1": {AverageExecutionTime: 1200, ResourceCounts: map[string]int{"pods": 200, "nodes": 100}, LastExecutionDate: now.UnixMilli() - 8000},
 				"http_check:2": {
 					AverageExecutionTime: 50, LastExecFailed: true,
 					LastError: "connection refused\ntraceback...",

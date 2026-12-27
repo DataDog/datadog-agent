@@ -6,6 +6,7 @@ go_library(
     srcs = [
         "common.go",
         "doc.go",
+        "watched_resource.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster",
     visibility = ["//visibility:public"],
@@ -13,6 +14,7 @@ go_library(
         "//pkg/config/model",
         "//pkg/util/kubernetes/apiserver",
         "//pkg/util/kubernetes/apiserver/leaderelection",
+        "@io_k8s_apimachinery//pkg/runtime/schema",
     ],
 )
 

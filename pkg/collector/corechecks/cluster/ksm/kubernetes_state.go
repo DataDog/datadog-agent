@@ -344,7 +344,7 @@ type KSMCheck struct {
 	instance                   *KSMConfig
 	tagCache                   map[string]map[string]string
 	allStores                  [][]cache.Store
-	resourceCount              atomic.Int64
+	resourceCounts             atomic.Pointer[map[string]int]
 	telemetry                  *telemetryCache
 	tagger                     tagger.Component
 	cancel                     context.CancelFunc
@@ -552,14 +552,9 @@ func (k *KSMCheck) buildStores() error {
 		}
 
 		// Prepare the collectors for the resources specified in the configuration file.
-		collectors, err = filterUnknownCollectors(k.instance.Collectors, resources)
+		collectors, err = servedCollectors(k.instance.Collectors, resources)
 		if err != nil {
 			return err
-		}
-
-		// Enable the KSM default collectors if the config collectors list is empty.
-		if len(collectors) == 0 {
-			collectors = defaultCollectors()
 		}
 
 		builder.WithKubeClient(apiServerClient.InformerCl)
@@ -673,6 +668,16 @@ func discoverResources(client discovery.DiscoveryInterface) ([]*v1.APIResourceLi
 		}
 	}
 	return resources, nil
+}
+
+// servedCollectors returns the configured collectors that the API server serves,
+// or else the KSM default ones.
+func servedCollectors(configured []string, resources []*v1.APIResourceList) ([]string, error) {
+	collectors, err := filterUnknownCollectors(configured, resources)
+	if err == nil && len(collectors) == 0 {
+		collectors = defaultCollectors()
+	}
+	return collectors, err
 }
 
 func filterUnknownCollectors(collectors []string, resources []*v1.APIResourceList) ([]string, error) {
@@ -901,7 +906,7 @@ func shouldDropForMetadata(name string) bool {
 
 // Run runs the KSM check
 func (k *KSMCheck) Run() error {
-	defer k.updateResourceCount()
+	defer k.updateResourceCounts()
 
 	if err := k.initRetry.TriggerRetry(); err != nil {
 		return err.LastTryError
@@ -1014,23 +1019,25 @@ func (k *KSMCheck) Run() error {
 	return nil
 }
 
-// updateResourceCount is part of the run because the next one can replace the stores while the stats are read.
-func (k *KSMCheck) updateResourceCount() {
-	count := 0
+// updateResourceCounts is part of the run because the next one can replace the stores while the stats are read.
+func (k *KSMCheck) updateResourceCounts() {
+	counts := map[string]int{}
 	for _, stores := range k.allStores {
 		for _, store := range stores {
-			if metricsStore, ok := store.(*ksmstore.MetricsStore); ok {
-				count += metricsStore.Len()
+			if metricsStore, ok := store.(*ksmstore.MetricsStore); ok && metricsStore.HasSynced() {
+				counts[metricsStore.Resource] += metricsStore.Len()
 			}
 		}
 	}
-	k.resourceCount.Store(int64(count))
+	k.resourceCounts.Store(&counts)
 }
 
 // GetSenderStats returns the stats from the last run of the check, with the number of objects in its stores.
 func (k *KSMCheck) GetSenderStats() (stats.SenderStats, error) {
 	senderStats, err := k.CheckBase.GetSenderStats()
-	senderStats.ResourceCount = k.resourceCount.Load()
+	if counts := k.resourceCounts.Load(); counts != nil {
+		senderStats.ResourceCounts = *counts
+	}
 	return senderStats, err
 }
 
