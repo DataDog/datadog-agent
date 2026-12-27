@@ -51,6 +51,8 @@ import (
 	compdef "github.com/DataDog/datadog-agent/comp/def"
 	statsd "github.com/DataDog/datadog-agent/comp/dogstatsd/statsd/def"
 	statsdotel "github.com/DataDog/datadog-agent/comp/dogstatsd/statsd/otel"
+	connectionsforwarder "github.com/DataDog/datadog-agent/comp/forwarder/connectionsforwarder/def"
+	connectionsforwarderimpl "github.com/DataDog/datadog-agent/comp/forwarder/connectionsforwarder/impl"
 	defaultforwarder "github.com/DataDog/datadog-agent/comp/forwarder/defaultforwarder/def"
 	defaultforwarderfx "github.com/DataDog/datadog-agent/comp/forwarder/defaultforwarder/fx"
 	defaultforwarderimpl "github.com/DataDog/datadog-agent/comp/forwarder/defaultforwarder/impl"
@@ -310,6 +312,9 @@ func standaloneAgentFxOptions(params *cliParams) fx.Option {
 		// Local workloadmeta-backed tagger so the infraattributes processor can enrich
 		// spans with K8s tags (pod, namespace, deployment, ...) without a core agent
 		taggerfx.Module(),
+		// Forwarder for CNM payloads assembled by the Datadog exporter. Connected mode has
+		// none: the core agent's system-probe provides CNM there.
+		fx.Provide(newConnectionsForwarder),
 	)
 }
 
@@ -333,6 +338,23 @@ func connectedAgentFxOptions(params *cliParams) fx.Option {
 		// Remote tagger proxying tag lookups to core agent
 		remoteTaggerFx.Module(tagger.OptionalRemoteParams{Disable: isCmdPortNegative}, tagger.NewRemoteParams()),
 	)
+}
+
+// newConnectionsForwarder builds the process-intake forwarder for CNM payloads in standalone
+// mode. Its API key and site come from the Datadog exporter config. A failure returns nil,
+// which only disables CNM payloads.
+func newConnectionsForwarder(lc compdef.Lifecycle, cfg coreconfig.Component, logger log.Component, secretsComp secrets.Component) connectionsforwarder.Component {
+	provides, err := connectionsforwarderimpl.NewComponent(connectionsforwarderimpl.Requires{
+		Lifecycle: lc,
+		Config:    cfg,
+		Logger:    logger,
+		Secrets:   secretsComp,
+	})
+	if err != nil {
+		logger.Warnf("CNM payloads disabled: cannot create the connections forwarder: %v", err)
+		return nil
+	}
+	return provides.Comp
 }
 
 // newTraceConfig creates the trace config component.

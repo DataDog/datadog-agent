@@ -12,8 +12,10 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"go.uber.org/fx"
 
 	"github.com/DataDog/datadog-agent/cmd/otel-agent/subcommands"
+	connectionsforwarder "github.com/DataDog/datadog-agent/comp/forwarder/connectionsforwarder/def"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 )
 
@@ -53,7 +55,8 @@ func TestFxRun_Standalone(t *testing.T) {
 				ConfPaths: []string{"test_config.yaml"},
 			},
 		}
-		return runOTelAgentCommand(ctx, params)
+		// Standalone mode provides the forwarder for CNM payloads.
+		return runOTelAgentCommand(ctx, params, fx.Invoke(func(connectionsforwarder.Component) {}))
 	})
 }
 
