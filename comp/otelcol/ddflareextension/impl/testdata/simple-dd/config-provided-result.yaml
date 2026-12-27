@@ -6,6 +6,10 @@ exporters:
       fail_on_invalid_key: false
       key: "[REDACTED]"
       site: datadoghq.com
+    cnm:
+      enabled: false
+      interval: 0s
+      max_conns_per_message: 0
     force_attempt_http2: true
     host_metadata:
       enabled: true
