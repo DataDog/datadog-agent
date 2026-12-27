@@ -1,0 +1,24 @@
+---
+features:
+  - |
+    When otel-agent runs standalone (``DD_OTEL_STANDALONE=true``), the Datadog
+    exporter can turn the network metrics of OpenTelemetry eBPF Instrumentation
+    (OBI) into Cloud Network Monitoring (CNM) connections. Enable it in the
+    exporter configuration:
+
+    .. code-block:: yaml
+
+        exporters:
+          datadog:
+            cnm:
+              enabled: true
+
+    OBI's ``obi.network.*`` and ``obi.stat.tcp.*`` metrics then go to CNM instead
+    of being sent as metrics. OBI must export delta temporality
+    (``OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=delta``) and enable its
+    ``network`` and ``stats`` metric features; without ``stats``, no TCP
+    connections are reported. ``cnm::interval`` (default ``30s``) sets how often
+    connections are sent, and ``cnm::max_conns_per_message`` (default 600, at
+    most 1000) caps each payload. When otel-agent is connected to an Agent, it
+    fails to start with ``cnm`` enabled: use the Agent's Cloud Network Monitoring
+    instead.
