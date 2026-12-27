@@ -8,7 +8,9 @@ package cnm
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"net/netip"
 	"testing"
 	"time"
 
@@ -390,6 +392,72 @@ func TestClosedCounts(t *testing.T) {
 		closed[c.Laddr.Port] = c.LastTcpClosed
 	}
 	assert.Equal(t, map[int32]uint32{40010: 2, 40011: 3, 40012: 0}, closed)
+}
+
+// fakeContainers resolves local endpoints to containers and counts tag lookups.
+type fakeContainers struct {
+	endpoints map[netip.AddrPort]string
+	tags      map[string][]string
+	tagCalls  map[string]int
+}
+
+func (f *fakeContainers) ContainerForEndpoint(ep netip.AddrPort) (string, bool) {
+	id, ok := f.endpoints[ep]
+	return id, ok
+}
+
+func (f *fakeContainers) ContainerTags(id string) []string {
+	f.tagCalls[id]++
+	return f.tags[id]
+}
+
+func TestContainersFromResolver(t *testing.T) {
+	const client, server = "10.244.0.5", "10.244.0.6"
+	pods := map[string]any{attrK8sSrcNodeIP: nodeIP, attrK8sDstNodeIP: nodeIP}
+	ep := netip.MustParseAddrPort
+	containers := &fakeContainers{
+		endpoints: map[netip.AddrPort]string{
+			ep(client + ":50000"): "c-client",
+			ep(client + ":50001"): "c-client",
+			ep(server + ":8080"):  "c-server",
+			ep(remoteIP + ":80"):  "c-remote",
+		},
+		tags:     map[string][]string{"c-server": {"kube_namespace:cnm", "pod_name:server"}},
+		tagCalls: map[string]int{},
+	}
+	sub := &fakeSubmitter{}
+	a := newTestAssembler(t, sub, 600)
+	a.SetContainerResolver(containers)
+	a.ConsumeMetrics(newMetrics(t).
+		sum(metricFlowBytes, delta, 300, flow(client, 50000, server, 8080, "request", pods)).
+		sum(metricFlowBytes, delta, 200, flow(client, 50001, server, 8080, "request", pods)).
+		sum(metricFlowBytes, delta, 100, flow(nodeIP, 40000, remoteIP, 80, "request", nil)).md)
+	require.NoError(t, a.Flush(context.Background()))
+
+	cc := sub.messages(t)[0]
+	byEnds := map[string]*model.Connection{}
+	for _, c := range cc.Connections {
+		byEnds[fmt.Sprintf("%s:%d>%s:%d", c.Laddr.Ip, c.Laddr.Port, c.Raddr.Ip, c.Raddr.Port)] = c
+	}
+	require.Len(t, byEnds, 5)
+
+	clientEnd := byEnds[client+":50000>"+server+":8080"]
+	assert.Equal(t, "c-client", clientEnd.Laddr.ContainerId)
+	assert.Equal(t, "c-server", clientEnd.Raddr.ContainerId)
+	assert.Equal(t, int32(-1), clientEnd.LocalContainerTagsIndex, "c-client has no tags")
+
+	serverEnd := byEnds[server+":8080>"+client+":50000"]
+	assert.Equal(t, "c-server", serverEnd.Laddr.ContainerId)
+	assert.Equal(t, "c-client", serverEnd.Raddr.ContainerId)
+	assert.Equal(t, []string{"kube_namespace:cnm", "pod_name:server"}, cc.GetTags(int(serverEnd.LocalContainerTagsIndex)))
+	assert.Equal(t, serverEnd.LocalContainerTagsIndex, byEnds[server+":8080>"+client+":50001"].LocalContainerTagsIndex)
+	assert.Equal(t, 1, containers.tagCalls["c-server"], "tags are looked up once per message")
+
+	// A peer on another node isn't this host's, even if the resolver knows the address.
+	crossNode := byEnds[nodeIP+":40000>"+remoteIP+":80"]
+	assert.Empty(t, crossNode.Laddr.ContainerId)
+	assert.Empty(t, crossNode.Raddr.ContainerId)
+	assert.Equal(t, int32(-1), crossNode.LocalContainerTagsIndex)
 }
 
 func TestCumulativeCountersBecomeDeltas(t *testing.T) {

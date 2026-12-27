@@ -39,6 +39,13 @@ type Submitter interface {
 	SubmitConnections(payloads [][]byte, headers http.Header) error
 }
 
+// ContainerResolver maps local endpoints to the containers that own them, and containers to
+// their tags. DDOT's dogtel extension implements it from workloadmeta and the tagger.
+type ContainerResolver interface {
+	ContainerForEndpoint(netip.AddrPort) (string, bool)
+	ContainerTags(containerID string) []string
+}
+
 // Settings configures an Assembler.
 type Settings struct {
 	Interval           time.Duration
@@ -52,9 +59,10 @@ type Settings struct {
 // Assembler accumulates OBI metrics into per-connection records and submits one
 // CollectorConnections snapshot per interval.
 type Assembler struct {
-	set       Settings
-	startTime time.Time
-	now       func() time.Time
+	set        Settings
+	startTime  time.Time
+	now        func() time.Time
+	containers ContainerResolver // nil leaves container IDs empty
 
 	mu       sync.Mutex
 	window   *window
@@ -93,6 +101,11 @@ func NewAssembler(set Settings) (*Assembler, error) {
 		stop:      make(chan struct{}),
 		done:      make(chan struct{}),
 	}, nil
+}
+
+// SetContainerResolver sets how local endpoints map to containers. Call it before Start.
+func (a *Assembler) SetContainerResolver(r ContainerResolver) {
+	a.containers = r
 }
 
 // Start begins submitting a snapshot every interval.
@@ -406,7 +419,7 @@ func (a *Assembler) Flush(ctx context.Context) error {
 	a.groupID++
 	groupID := a.groupID
 	a.mu.Unlock()
-	payloads, err := encodeMessages(hostname, records, w.names, groupID, a.set.MaxConnsPerMessage)
+	payloads, err := encodeMessages(hostname, records, w.names, groupID, a.set.MaxConnsPerMessage, a.containers)
 	if err != nil {
 		return err
 	}

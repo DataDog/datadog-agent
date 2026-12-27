@@ -8,6 +8,9 @@ package datadogexporter
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
+	"strings"
 
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/consumer"
@@ -40,7 +43,22 @@ func (e *cnmMetricsExporter) Start(ctx context.Context, host component.Host) err
 	if err := e.Metrics.Start(ctx, host); err != nil {
 		return err
 	}
+	if r := containerResolver(host); r != nil {
+		e.asm.SetContainerResolver(r)
+	}
 	e.asm.Start()
+	return nil
+}
+
+// containerResolver returns the first extension, by ID, that resolves containers, such as
+// DDOT's dogtel extension.
+func containerResolver(host component.Host) cnm.ContainerResolver {
+	exts := host.GetExtensions()
+	for _, id := range slices.SortedFunc(maps.Keys(exts), func(a, b component.ID) int { return strings.Compare(a.String(), b.String()) }) {
+		if r, ok := exts[id].(cnm.ContainerResolver); ok {
+			return r
+		}
+	}
 	return nil
 }
 

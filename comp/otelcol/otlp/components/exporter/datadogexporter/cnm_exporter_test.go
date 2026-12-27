@@ -8,8 +8,11 @@ package datadogexporter
 import (
 	"context"
 	"net/http"
+	"net/netip"
 	"testing"
 	"time"
+
+	model "github.com/DataDog/agent-payload/v5/process"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -98,6 +101,39 @@ func TestCNMExporterDivertsOBIMetrics(t *testing.T) {
 	require.NoError(t, exp.Shutdown(context.Background()))
 	assert.Equal(t, 1, sub.calls)
 	assert.True(t, exp.Capabilities().MutatesData)
+}
+
+// resolverExtension resolves every endpoint to one container, like DDOT's dogtel extension.
+type resolverExtension struct {
+	component.StartFunc
+	component.ShutdownFunc
+}
+
+func (resolverExtension) ContainerForEndpoint(netip.AddrPort) (string, bool) { return "c1", true }
+func (resolverExtension) ContainerTags(string) []string                      { return nil }
+
+type hostWithExtensions map[component.ID]component.Component
+
+func (h hostWithExtensions) GetExtensions() map[component.ID]component.Component { return h }
+
+func TestCNMExporterUsesContainerResolverExtension(t *testing.T) {
+	sub := &recordingSubmitter{}
+	exp, _ := newTestCNMExporter(t, sub)
+	host := hostWithExtensions{component.MustNewID("dogtel"): resolverExtension{}}
+	require.NoError(t, exp.Start(context.Background(), host))
+
+	md := pmetric.NewMetrics()
+	addSum(md.ResourceMetrics().AppendEmpty().ScopeMetrics().AppendEmpty().Metrics(), "obi.network.flow.bytes", obiFlowAttrs())
+	require.NoError(t, exp.ConsumeMetrics(context.Background(), md))
+	require.NoError(t, exp.Shutdown(context.Background()))
+
+	require.Len(t, sub.payloads, 1)
+	msg, err := model.DecodeMessage(sub.payloads[0])
+	require.NoError(t, err)
+	cc, ok := msg.Body.(*model.CollectorConnections)
+	require.True(t, ok)
+	require.NotEmpty(t, cc.Connections)
+	assert.Equal(t, "c1", cc.Connections[0].Laddr.ContainerId)
 }
 
 func TestCNMExporterSkipsRegularPathWhenOnlyOBIMetrics(t *testing.T) {

@@ -47,7 +47,7 @@ func (a *Assembler) headers(hostname string, now time.Time) http.Header {
 
 // encodeMessages encodes records into CollectorConnections messages of at most maxPerMessage
 // connections each, sharing one group ID so the backend treats them as one snapshot.
-func encodeMessages(hostname string, records []record, names map[netip.Addr][]string, groupID int32, maxPerMessage int) ([][]byte, error) {
+func encodeMessages(hostname string, records []record, names map[netip.Addr][]string, groupID int32, maxPerMessage int, containers ContainerResolver) ([][]byte, error) {
 	groupSize := int32((len(records) + maxPerMessage - 1) / maxPerMessage)
 	payloads := make([][]byte, 0, groupSize)
 	for chunk := range slices.Chunk(records, maxPerMessage) {
@@ -61,8 +61,13 @@ func encodeMessages(hostname string, records []record, names map[netip.Addr][]st
 		// Index 0 is a placeholder, as in system-probe's payloads.
 		tags := model.NewV3TagEncoder()
 		tags.Encode([]string{"-"})
+		containerTags := make(map[string]int32)
 		for _, r := range chunk {
-			cc.Connections = append(cc.Connections, r.toProto())
+			c := r.toProto()
+			if containers != nil {
+				addContainers(c, r, containers, tags, containerTags)
+			}
+			cc.Connections = append(cc.Connections, c)
 		}
 		cc.HostTagsIndex = int32(tags.Encode(nil))
 		cc.EncodedTags = tags.Buffer()
@@ -123,6 +128,28 @@ func encodeDNS(cc *model.CollectorConnections, chunk []record, names map[netip.A
 	cc.EncodedDomainDatabase = db
 	cc.EncodedDnsLookups = mapped
 	return nil
+}
+
+// addContainers sets a connection's container IDs and its local container's tags. Standalone
+// DDOT has to carry the tags itself, since no process-agent sends container payloads.
+func addContainers(c *model.Connection, r record, containers ContainerResolver, tags model.TagEncoder, tagIndexes map[string]int32) {
+	if id, ok := containers.ContainerForEndpoint(r.key.local); ok {
+		c.Laddr.ContainerId = id
+		idx, seen := tagIndexes[id]
+		if !seen {
+			idx = -1
+			if t := containers.ContainerTags(id); len(t) > 0 {
+				idx = int32(tags.Encode(t))
+			}
+			tagIndexes[id] = idx
+		}
+		c.LocalContainerTagsIndex = idx
+	}
+	if r.agg.intraHost {
+		if id, ok := containers.ContainerForEndpoint(r.key.remote); ok {
+			c.Raddr.ContainerId = id
+		}
+	}
 }
 
 // encodeMessage frames cc as system-probe does: a V3 header for zstd-compressed protobuf
