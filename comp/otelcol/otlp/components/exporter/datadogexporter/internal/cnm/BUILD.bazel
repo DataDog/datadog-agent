@@ -1,0 +1,36 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+go_library(
+    name = "cnm",
+    srcs = [
+        "assembler.go",
+        "encode.go",
+        "obi.go",
+        "window.go",
+    ],
+    importpath = "github.com/DataDog/datadog-agent/comp/otelcol/otlp/components/exporter/datadogexporter/internal/cnm",
+    visibility = [
+        "//comp/otelcol/otlp/components/exporter/datadogexporter:__subpackages__",
+        "@@//:__subpackages__",
+    ],
+    deps = [
+        "//pkg/zstd",
+        "@com_github_datadog_agent_payload_v5//process",
+        "@io_opentelemetry_go_collector_pdata//pcommon",
+        "@io_opentelemetry_go_collector_pdata//pmetric",
+        "@org_uber_go_zap//:zap",
+    ],
+)
+
+dd_agent_go_test(
+    name = "cnm_test",
+    srcs = ["assembler_test.go"],
+    embed = [":cnm"],
+    deps = [
+        "@com_github_datadog_agent_payload_v5//process",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+        "@io_opentelemetry_go_collector_pdata//pmetric",
+    ],
+)

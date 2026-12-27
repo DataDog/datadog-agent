@@ -1,0 +1,365 @@
+// Unless explicitly stated otherwise all files in this repository are licensed
+// under the Apache License Version 2.0.
+// This product includes software developed at Datadog (https://www.datadoghq.com/).
+// Copyright 2016-present Datadog, Inc.
+
+package cnm
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"testing"
+	"time"
+
+	model "github.com/DataDog/agent-payload/v5/process"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/collector/pdata/pmetric"
+)
+
+const (
+	nodeIP   = "10.0.0.1"
+	remoteIP = "10.0.9.9"
+)
+
+type fakeSubmitter struct {
+	payloads [][]byte
+	headers  []http.Header
+	err      error
+}
+
+func (f *fakeSubmitter) SubmitConnections(payloads [][]byte, headers http.Header) error {
+	f.payloads = append(f.payloads, payloads...)
+	f.headers = append(f.headers, headers)
+	return f.err
+}
+
+func (f *fakeSubmitter) messages(t *testing.T) []*model.CollectorConnections {
+	t.Helper()
+	out := make([]*model.CollectorConnections, 0, len(f.payloads))
+	for _, p := range f.payloads {
+		msg, err := model.DecodeMessage(p)
+		require.NoError(t, err)
+		assert.Equal(t, model.MessageType(model.TypeCollectorConnections), msg.Header.Type)
+		// The CNM pipeline only processes this encoding.
+		assert.Equal(t, model.MessageEncodingZstd1xPB, msg.Header.Encoding)
+		cc, ok := msg.Body.(*model.CollectorConnections)
+		require.True(t, ok)
+		out = append(out, cc)
+	}
+	return out
+}
+
+func newTestAssembler(t *testing.T, sub Submitter, maxPerMessage int) *Assembler {
+	t.Helper()
+	a, err := NewAssembler(Settings{
+		Interval:           time.Hour,
+		MaxConnsPerMessage: maxPerMessage,
+		Hostname:           func(context.Context) (string, error) { return "test-host", nil },
+		Submitter:          sub,
+	})
+	require.NoError(t, err)
+	return a
+}
+
+// metricsBuilder builds OBI-shaped OTLP metrics.
+type metricsBuilder struct {
+	t  *testing.T
+	md pmetric.Metrics
+	ms pmetric.MetricSlice
+}
+
+func newMetrics(t *testing.T) *metricsBuilder {
+	md := pmetric.NewMetrics()
+	sm := md.ResourceMetrics().AppendEmpty().ScopeMetrics().AppendEmpty()
+	sm.Scope().SetName("go.opentelemetry.io/obi")
+	return &metricsBuilder{t: t, md: md, ms: sm.Metrics()}
+}
+
+func (b *metricsBuilder) sum(name string, temporality pmetric.AggregationTemporality, value float64, attrs map[string]any) *metricsBuilder {
+	m := b.ms.AppendEmpty()
+	m.SetName(name)
+	s := m.SetEmptySum()
+	s.SetIsMonotonic(true)
+	s.SetAggregationTemporality(temporality)
+	dp := s.DataPoints().AppendEmpty()
+	dp.SetDoubleValue(value)
+	require.NoError(b.t, dp.Attributes().FromRaw(attrs))
+	return b
+}
+
+func (b *metricsBuilder) rtt(sumSeconds float64, count uint64, attrs map[string]any) *metricsBuilder {
+	m := b.ms.AppendEmpty()
+	m.SetName(metricTCPRTT)
+	h := m.SetEmptyHistogram()
+	h.SetAggregationTemporality(pmetric.AggregationTemporalityDelta)
+	dp := h.DataPoints().AppendEmpty()
+	dp.SetSum(sumSeconds)
+	dp.SetCount(count)
+	require.NoError(b.t, dp.Attributes().FromRaw(attrs))
+	return b
+}
+
+// flow returns the attributes of a UDP flow, whose bytes come from flows; TCP bytes come from
+// obi.stat.tcp.io (see tcp).
+func flow(src string, srcPort int, dst string, dstPort int, direction string, extra map[string]any) map[string]any {
+	attrs := map[string]any{
+		attrOBIIP:      nodeIP,
+		attrTransport:  "UDP",
+		attrSrcAddress: src,
+		attrSrcPort:    srcPort,
+		attrDstAddress: dst,
+		attrDstPort:    dstPort,
+		attrDirection:  direction,
+	}
+	for k, v := range extra {
+		attrs[k] = v
+	}
+	return attrs
+}
+
+// tcp turns flow attributes into a TCP flow's.
+func tcp(attrs map[string]any) map[string]any {
+	attrs[attrTransport] = "TCP"
+	return attrs
+}
+
+func stat(src string, srcPort int, dst string, dstPort int, role string, extra map[string]any) map[string]any {
+	attrs := map[string]any{
+		attrOBIIP:      nodeIP,
+		attrSrcAddress: src,
+		attrSrcPort:    srcPort,
+		attrDstAddress: dst,
+		attrDstPort:    dstPort,
+		attrRole:       role,
+	}
+	for k, v := range extra {
+		attrs[k] = v
+	}
+	return attrs
+}
+
+const delta = pmetric.AggregationTemporalityDelta
+
+func TestIsCNMMetric(t *testing.T) {
+	assert.True(t, IsCNMMetric(metricFlowBytes))
+	assert.True(t, IsCNMMetric("obi.network.inter.zone.bytes"))
+	assert.True(t, IsCNMMetric(metricTCPRTT))
+	assert.False(t, IsCNMMetric("http.server.request.duration"))
+	assert.False(t, IsCNMMetric("obi.stat.other"))
+}
+
+func TestCrossNodeConnectionPairsDirectionalFlows(t *testing.T) {
+	sub := &fakeSubmitter{}
+	a := newTestAssembler(t, sub, 600)
+	a.ConsumeMetrics(newMetrics(t).
+		sum(metricFlowBytes, delta, 1000, flow(nodeIP, 40000, remoteIP, 80, "request", nil)).
+		sum(metricFlowPackets, delta, 10, flow(nodeIP, 40000, remoteIP, 80, "request", nil)).
+		sum(metricFlowBytes, delta, 5000, flow(remoteIP, 80, nodeIP, 40000, "response", nil)).
+		sum(metricFlowPackets, delta, 8, flow(remoteIP, 80, nodeIP, 40000, "response", nil)).md)
+	require.NoError(t, a.Flush(context.Background()))
+
+	msgs := sub.messages(t)
+	require.Len(t, msgs, 1)
+	cc := msgs[0]
+	assert.Equal(t, "test-host", cc.HostName)
+	assert.Equal(t, int32(1), cc.GroupId)
+	assert.Equal(t, int32(1), cc.GroupSize)
+	assert.True(t, cc.AgentConfiguration.NpmEnabled)
+	require.Len(t, cc.Connections, 1)
+	c := cc.Connections[0]
+	assert.Equal(t, &model.Addr{Ip: nodeIP, Port: 40000}, c.Laddr)
+	assert.Equal(t, &model.Addr{Ip: remoteIP, Port: 80}, c.Raddr)
+	assert.Equal(t, model.ConnectionType_udp, c.Type)
+	assert.Equal(t, model.ConnectionFamily_v4, c.Family)
+	assert.Equal(t, model.ConnectionDirection_outgoing, c.Direction)
+	assert.Equal(t, model.EphemeralPortState_ephemeralTrue, c.IsLocalPortEphemeral)
+	assert.Equal(t, uint64(1000), c.LastBytesSent)
+	assert.Equal(t, uint64(5000), c.LastBytesReceived)
+	assert.Equal(t, uint64(10), c.LastPacketsSent)
+	assert.Equal(t, uint64(8), c.LastPacketsReceived)
+	assert.False(t, c.IntraHost)
+	assert.Equal(t, int32(-1), c.TagsIdx)
+	assert.Equal(t, int32(-1), c.RouteIdx)
+}
+
+func TestSameNodePodsProduceBothEnds(t *testing.T) {
+	const client, server = "10.244.0.5", "10.244.0.6"
+	pods := map[string]any{attrK8sSrcNodeIP: nodeIP, attrK8sDstNodeIP: nodeIP}
+	sub := &fakeSubmitter{}
+	a := newTestAssembler(t, sub, 600)
+	a.ConsumeMetrics(newMetrics(t).
+		sum(metricFlowBytes, delta, 300, flow(client, 50000, server, 8080, "request", pods)).
+		sum(metricFlowBytes, delta, 700, flow(server, 8080, client, 50000, "response", pods)).md)
+	require.NoError(t, a.Flush(context.Background()))
+
+	conns := sub.messages(t)[0].Connections
+	require.Len(t, conns, 2)
+	byLocal := map[string]*model.Connection{}
+	for _, c := range conns {
+		byLocal[c.Laddr.Ip] = c
+		assert.True(t, c.IntraHost)
+	}
+	assert.Equal(t, model.ConnectionDirection_outgoing, byLocal[client].Direction)
+	assert.Equal(t, uint64(300), byLocal[client].LastBytesSent)
+	assert.Equal(t, uint64(700), byLocal[client].LastBytesReceived)
+	assert.Equal(t, model.ConnectionDirection_incoming, byLocal[server].Direction)
+	assert.Equal(t, uint64(700), byLocal[server].LastBytesSent)
+	assert.Equal(t, uint64(300), byLocal[server].LastBytesReceived)
+	assert.Equal(t, model.EphemeralPortState_ephemeralFalse, byLocal[server].IsLocalPortEphemeral)
+}
+
+func TestTCPStatsJoinConnection(t *testing.T) {
+	sub := &fakeSubmitter{}
+	a := newTestAssembler(t, sub, 600)
+	a.ConsumeMetrics(newMetrics(t).
+		// The flow says "response" from the local side, but the handshake role wins.
+		sum(metricFlowBytes, delta, 100, tcp(flow(nodeIP, 40000, remoteIP, 443, "response", nil))).
+		sum(metricFlowPackets, delta, 4, tcp(flow(nodeIP, 40000, remoteIP, 443, "response", nil))).
+		sum(metricTCPIO, delta, 600, stat(nodeIP, 40000, remoteIP, 443, "client", map[string]any{attrIODirection: "transmit"})).
+		sum(metricTCPIO, delta, 50, stat(nodeIP, 40000, remoteIP, 443, "client", map[string]any{attrIODirection: "receive"})).
+		sum(metricTCPRetransmits, delta, 3, stat(nodeIP, 40000, remoteIP, 443, "client", nil)).
+		sum(metricTCPSuccessful, delta, 1, stat(nodeIP, 40000, remoteIP, 443, "client", nil)).
+		sum(metricTCPFailed, delta, 2, stat(nodeIP, 40000, remoteIP, 443, "client", map[string]any{attrReason: "refused"})).
+		sum(metricTCPFailed, delta, 1, stat(nodeIP, 40000, remoteIP, 443, "client", map[string]any{attrReason: "unknown"})).
+		sum(metricTCPFailed, delta, 4, stat(nodeIP, 40000, remoteIP, 443, "client", map[string]any{attrReason: "other"})).
+		rtt(0.006, 3, stat(nodeIP, 40000, remoteIP, 443, "client", nil)).md)
+	require.NoError(t, a.Flush(context.Background()))
+
+	conns := sub.messages(t)[0].Connections
+	require.Len(t, conns, 1)
+	c := conns[0]
+	assert.Equal(t, model.ConnectionDirection_outgoing, c.Direction)
+	// Payload bytes come from the socket; the flow's bytes, which count headers, don't.
+	assert.Equal(t, uint64(600), c.LastBytesSent)
+	assert.Equal(t, uint64(50), c.LastBytesReceived)
+	assert.Equal(t, uint64(4), c.LastPacketsSent)
+	assert.Equal(t, uint32(3), c.LastRetransmits)
+	assert.Equal(t, uint32(1), c.LastTcpEstablished)
+	assert.Equal(t, map[uint32]uint32{111: 2, 125: 1}, c.TcpFailuresByErrCode)
+	assert.Equal(t, uint32(2000), c.Rtt) // 6 ms over 3 samples, in µs
+	assert.Equal(t, uint32(0), c.RttVar)
+}
+
+func TestFailedConnectionWithoutTrafficIsReported(t *testing.T) {
+	sub := &fakeSubmitter{}
+	a := newTestAssembler(t, sub, 600)
+	a.ConsumeMetrics(newMetrics(t).
+		sum(metricTCPFailed, delta, 1, stat(nodeIP, 41000, remoteIP, 9, "client", map[string]any{attrReason: "timed-out"})).md)
+	require.NoError(t, a.Flush(context.Background()))
+
+	conns := sub.messages(t)[0].Connections
+	require.Len(t, conns, 1)
+	assert.Equal(t, map[uint32]uint32{110: 1}, conns[0].TcpFailuresByErrCode)
+}
+
+func TestTCPFlowsWithoutSocketDataAreDropped(t *testing.T) {
+	sub := &fakeSubmitter{}
+	a := newTestAssembler(t, sub, 600)
+	a.ConsumeMetrics(newMetrics(t).
+		// SYN and RST to a closed port: packets on the wire, no socket.
+		sum(metricFlowPackets, delta, 2, tcp(flow(nodeIP, 40000, remoteIP, 9999, "request", nil))).
+		sum(metricFlowBytes, delta, 50, flow(nodeIP, 5000, remoteIP, 53, "request", nil)).md)
+	require.NoError(t, a.Flush(context.Background()))
+
+	conns := sub.messages(t)[0].Connections
+	require.Len(t, conns, 1)
+	assert.Equal(t, model.ConnectionType_udp, conns[0].Type)
+}
+
+func TestCumulativePointsAreSkipped(t *testing.T) {
+	sub := &fakeSubmitter{}
+	a := newTestAssembler(t, sub, 600)
+	a.ConsumeMetrics(newMetrics(t).
+		sum(metricFlowBytes, pmetric.AggregationTemporalityCumulative, 1000, flow(nodeIP, 40000, remoteIP, 80, "request", nil)).md)
+	require.NoError(t, a.Flush(context.Background()))
+	assert.Empty(t, sub.payloads)
+}
+
+func TestFlowsWithoutLocalEndpointAreSkipped(t *testing.T) {
+	sub := &fakeSubmitter{}
+	a := newTestAssembler(t, sub, 600)
+	attrs := flow("192.168.1.1", 40000, "192.168.1.2", 80, "request", nil)
+	delete(attrs, attrOBIIP)
+	a.ConsumeMetrics(newMetrics(t).sum(metricFlowBytes, delta, 1000, attrs).md)
+	require.NoError(t, a.Flush(context.Background()))
+	assert.Empty(t, sub.payloads)
+}
+
+func TestBatchingSharesGroup(t *testing.T) {
+	sub := &fakeSubmitter{}
+	a := newTestAssembler(t, sub, 2)
+	b := newMetrics(t)
+	for port := 40000; port < 40005; port++ {
+		b.sum(metricFlowBytes, delta, 10, flow(nodeIP, port, remoteIP, 80, "request", nil))
+	}
+	a.ConsumeMetrics(b.md)
+	require.NoError(t, a.Flush(context.Background()))
+
+	msgs := sub.messages(t)
+	require.Len(t, msgs, 3)
+	total := 0
+	for _, cc := range msgs {
+		assert.Equal(t, int32(1), cc.GroupId)
+		assert.Equal(t, int32(3), cc.GroupSize)
+		total += len(cc.Connections)
+	}
+	assert.Equal(t, 5, total)
+	require.Len(t, sub.headers, 1)
+	h := sub.headers[0]
+	assert.Equal(t, "test-host", h.Get(headerHostname))
+	assert.Equal(t, protobufContentType, h.Get(headerContentType))
+	assert.NotEmpty(t, h.Get(headerTimestamp))
+}
+
+func TestReverseDNSNamesForRemoteEndpoints(t *testing.T) {
+	const external = "52.1.2.3"
+	sub := &fakeSubmitter{}
+	a := newTestAssembler(t, sub, 600)
+	a.ConsumeMetrics(newMetrics(t).
+		sum(metricFlowBytes, delta, 10, flow(nodeIP, 40000, external, 443, "request", map[string]any{attrDstName: "api.example.com"})).
+		// A Kubernetes workload name is not a domain.
+		sum(metricFlowBytes, delta, 10, flow(nodeIP, 40001, remoteIP, 80, "request", map[string]any{attrDstName: "frontend", attrK8sDstName: "frontend-abc"})).md)
+	require.NoError(t, a.Flush(context.Background()))
+
+	cc := sub.messages(t)[0]
+	// GetDNS returns the first name, then any additional names.
+	first, more, err := cc.GetDNS(&model.Addr{Ip: external})
+	require.NoError(t, err)
+	assert.Equal(t, "api.example.com", first)
+	assert.Empty(t, more)
+	// No entry: the lookup table reports offset -1.
+	offset, _, err := model.GetDNSV2(cc.EncodedDnsLookups, remoteIP)
+	require.NoError(t, err)
+	assert.Equal(t, int32(-1), offset)
+}
+
+func TestFlushSkipsEmptyWindowAndReportsErrors(t *testing.T) {
+	sub := &fakeSubmitter{}
+	a := newTestAssembler(t, sub, 600)
+	require.NoError(t, a.Flush(context.Background()))
+	assert.Empty(t, sub.payloads)
+
+	a.set.Hostname = func(context.Context) (string, error) { return "", errors.New("no hostname") }
+	a.ConsumeMetrics(newMetrics(t).sum(metricFlowBytes, delta, 10, flow(nodeIP, 40000, remoteIP, 80, "request", nil)).md)
+	assert.ErrorContains(t, a.Flush(context.Background()), "no hostname")
+	assert.Empty(t, sub.payloads)
+}
+
+func TestShutdownFlushesWithoutStart(t *testing.T) {
+	sub := &fakeSubmitter{}
+	a := newTestAssembler(t, sub, 600)
+	a.ConsumeMetrics(newMetrics(t).sum(metricFlowBytes, delta, 10, flow(nodeIP, 40000, remoteIP, 80, "request", nil)).md)
+	require.NoError(t, a.Shutdown(context.Background()))
+	assert.Len(t, sub.payloads, 1)
+}
+
+func TestNewAssemblerValidatesSettings(t *testing.T) {
+	_, err := NewAssembler(Settings{Interval: time.Second, MaxConnsPerMessage: 1, Hostname: func(context.Context) (string, error) { return "", nil }})
+	assert.ErrorContains(t, err, "no submitter")
+	_, err = NewAssembler(Settings{Interval: time.Second, MaxConnsPerMessage: 1, Submitter: &fakeSubmitter{}})
+	assert.ErrorContains(t, err, "no hostname provider")
+	_, err = NewAssembler(Settings{MaxConnsPerMessage: 1, Submitter: &fakeSubmitter{}, Hostname: func(context.Context) (string, error) { return "", nil }})
+	assert.ErrorContains(t, err, "invalid interval")
+}
