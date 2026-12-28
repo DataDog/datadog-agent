@@ -925,7 +925,7 @@ func isGKEAutopilot() bool {
 }
 
 // supportsImageVolume reports whether the provisioned cluster can run pods using the
-// image_volume injection mode, which needs image volume SubPath support.
+// image_volume injection mode, which needs image volume support.
 func supportsImageVolume() bool {
 	switch getProvisionerType() {
 	case ProvisionerEKS, ProvisionerAKS, ProvisionerGKE, ProvisionerGKEAutopilot:
