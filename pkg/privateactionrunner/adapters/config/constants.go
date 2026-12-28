@@ -5,12 +5,16 @@
 
 package config
 
-import "time"
+import (
+	"time"
+
+	par "github.com/DataDog/datadog-agent/pkg/privateactionrunner"
+)
 
 const (
 	defaultHTTPClientTimeout = 30 * time.Second
 	// rshell commands belong to a namespace, currently only "rshell:" is supported.
-	RshellCommandNamespacePrefix = "rshell:"
+	RshellCommandNamespacePrefix = par.RShellCommandNamespacePrefix
 )
 
 // BundleInheritedAllowedAction represents an action that is automatically allowed

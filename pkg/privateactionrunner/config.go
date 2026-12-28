@@ -10,6 +10,7 @@ package privateactionrunner
 import (
 	"github.com/DataDog/datadog-agent/pkg/config/model"
 	configutils "github.com/DataDog/datadog-agent/pkg/config/utils"
+	"github.com/DataDog/datadog-agent/pkg/rshell/privilegedhelper"
 )
 
 const (
@@ -65,9 +66,9 @@ const (
 	RestrictedShellPrivilegedSocket         = "private_action_runner.restricted_shell.privileged.socket"
 	// Unset does not narrow elevation; an explicit empty list denies it.
 	RestrictedShellPrivilegedElevatableCommands = "private_action_runner.restricted_shell.privileged.elevatable_commands"
-	RShellCommandNamespacePrefix                = "rshell:"
-	RShellCommandAllowAllWildcard               = RShellCommandNamespacePrefix + "*"
-	RShellPathAllowAll                          = "/"
+	RShellCommandNamespacePrefix                = privilegedhelper.CommandNamespacePrefix
+	RShellCommandAllowAllWildcard               = privilegedhelper.CommandAllowAllWildcard
+	RShellPathAllowAll                          = privilegedhelper.PathAllowAll
 	RShellPrivilegedSocketDefault               = "/run/datadog/rshell-privileged.sock"
 
 	// Meant for internal usage

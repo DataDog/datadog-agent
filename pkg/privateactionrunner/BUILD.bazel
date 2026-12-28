@@ -16,6 +16,7 @@ go_library(
         "//pkg/config/setup/constants",
         "//pkg/config/utils",
         "//pkg/privateactionrunner/adapters/constants",
+        "//pkg/rshell/privilegedhelper",
     ],
 )
 
