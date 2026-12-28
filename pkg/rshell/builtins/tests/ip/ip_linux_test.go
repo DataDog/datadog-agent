@@ -721,14 +721,19 @@ func TestIPRouteShowLiveNetlinkFields(t *testing.T) {
 	if strings.TrimSpace(stdout) == "" {
 		t.Skip("host has no routes in RT_TABLE_MAIN")
 	}
-	// Every real Linux host with a configured non-loopback IPv4 interface has
-	// at least one kernel subnet route with "proto kernel scope link src ".
-	hasKernelRoute := strings.Contains(stdout, "proto kernel") &&
-		strings.Contains(stdout, "scope link") &&
-		strings.Contains(stdout, "src ")
-	hasDefaultRoute := strings.Contains(stdout, "default via ")
-	assert.True(t, hasKernelRoute || hasDefaultRoute,
-		"expected iproute2 netlink route fields in output, got:\n%s", stdout)
+	// If a kernel-managed subnet route is present, verify its rtnetlink fields.
+	if strings.Contains(stdout, "proto kernel") {
+		assert.Contains(t, stdout, "scope link", "expected scope link on kernel route:\n%s", stdout)
+		assert.Contains(t, stdout, "src ", "expected src on kernel route:\n%s", stdout)
+		return
+	}
+	// Otherwise accept any scope-link or proto-annotated route (e.g. a host whose
+	// main table only has "default dev wg0 scope link"); skip if the host's main
+	// table has no proto/scope-annotated routes at all.
+	if strings.Contains(stdout, "scope link") || strings.Contains(stdout, "proto ") {
+		return
+	}
+	t.Skipf("host RT_TABLE_MAIN has no proto/scope-annotated routes:\n%s", stdout)
 }
 
 // TestIPAddrBriefLivePeerSuffix verifies that on Linux, peer-linked interfaces

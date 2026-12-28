@@ -7,6 +7,7 @@ package ip
 
 import (
 	"bytes"
+	"errors"
 	"net"
 	"testing"
 
@@ -228,11 +229,92 @@ func TestFormatNetlinkRoute(t *testing.T) {
 			},
 			want: "default\n\tnexthop dev eth0 weight 1\n\tnexthop dev eth1 weight 1",
 		},
+		{
+			name: "nexthop_id_compat_mode_0",
+			route: procnetroute.NetlinkRoute{
+				Type:      procnetroute.RTNUnicast,
+				DstLen:    0,
+				Protocol:  procnetroute.RTProtStatic,
+				Scope:     procnetroute.RTScopeUniverse,
+				Metric:    100,
+				HasMetric: true,
+				NHID:      10,
+				HasNHID:   true,
+			},
+			want: "default nhid 10 proto static metric 100",
+		},
+		{
+			name: "nexthop_id_compat_mode_1",
+			route: procnetroute.NetlinkRoute{
+				Type:     procnetroute.RTNUnicast,
+				Dst:      "10.20.0.0",
+				DstLen:   24,
+				Gateway:  "192.168.1.1",
+				Iface:    "eth0",
+				Protocol: procnetroute.RTProtStatic,
+				Scope:    procnetroute.RTScopeUniverse,
+				NHID:     7,
+				HasNHID:  true,
+			},
+			want: "10.20.0.0/24 nhid 7 via 192.168.1.1 dev eth0 proto static",
+		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.want, formatNetlinkRoute(&tc.route, tc.fallbackDst))
+		})
+	}
+}
+
+func TestFormatCacheFlags(t *testing.T) {
+	// Verify iproute2 print_cache_flags exact names, ordering, lower-16 masking,
+	// and hex fallback for unrecognized upper-16 bits.
+	allKnown := procnetroute.RTMFCloned |
+		procnetroute.RTCFLocal |
+		procnetroute.RTCFReject |
+		procnetroute.RTCFMulticast |
+		procnetroute.RTCFBroadcast |
+		procnetroute.RTCFDNAT |
+		procnetroute.RTCFSNAT |
+		procnetroute.RTCFMasq |
+		procnetroute.RTCFDirectDst |
+		procnetroute.RTCFDirectSrc |
+		procnetroute.RTCFRedirected |
+		procnetroute.RTCFDoRedirect |
+		procnetroute.RTCFFast |
+		procnetroute.RTCFNotify |
+		procnetroute.RTCFTProxy
+
+	assert.Equal(t,
+		"local,reject,mc,brd,dst-nat,src-nat,masq,dst-direct,src-direct,redirected,redirect,fastroute,notify,proxy",
+		formatCacheFlags(allKnown),
+	)
+	assert.Equal(t, "local,src-direct,redirected,notify", formatCacheFlags(
+		procnetroute.RTMFCloned|procnetroute.RTCFNotify|procnetroute.RTCFRedirected|procnetroute.RTCFDirectSrc|procnetroute.RTCFLocal,
+	))
+	assert.Equal(t, "local,100000", formatCacheFlags(procnetroute.RTMFCloned|procnetroute.RTCFLocal|0x00100000))
+	assert.Equal(t, "", formatCacheFlags(procnetroute.RTMFCloned))
+}
+
+func TestRouteLookupErrorMessage(t *testing.T) {
+	tests := []struct {
+		name   string
+		err    error
+		want   string
+		wantOK bool
+	}{
+		{"unreachable", procnetroute.ErrRouteUnreachable, "network unreachable", true},
+		{"host_unreachable", procnetroute.ErrRouteHostUnreachable, "no route to host", true},
+		{"prohibited", procnetroute.ErrRouteProhibited, "permission denied", true},
+		{"invalid", procnetroute.ErrRouteInvalid, "invalid argument", true},
+		{"other", errors.New("socket failure"), "", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			msg, ok := routeLookupErrorMessage(tc.err)
+			assert.Equal(t, tc.wantOK, ok)
+			assert.Equal(t, tc.want, msg)
 		})
 	}
 }

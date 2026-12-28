@@ -18,8 +18,20 @@ import (
 var ErrNetlinkNotSupported = errors.New("procnetroute: rtnetlink is not supported on this platform")
 
 // ErrRouteUnreachable is returned by GetNetlinkRoute when the kernel reports
-// that no route exists to the requested destination (e.g. ENETUNREACH).
+// ENETUNREACH or returns no matching route for the requested destination.
 var ErrRouteUnreachable = errors.New("procnetroute: network unreachable")
+
+// ErrRouteHostUnreachable is returned by GetNetlinkRoute when the kernel
+// reports EHOSTUNREACH (e.g. an RTN_UNREACHABLE route matched).
+var ErrRouteHostUnreachable = errors.New("procnetroute: no route to host")
+
+// ErrRouteProhibited is returned by GetNetlinkRoute when the kernel reports
+// EACCES (e.g. an RTN_PROHIBIT policy route matched).
+var ErrRouteProhibited = errors.New("procnetroute: permission denied")
+
+// ErrRouteInvalid is returned by GetNetlinkRoute when the kernel reports
+// EINVAL (e.g. an RTN_BLACKHOLE route matched).
+var ErrRouteInvalid = errors.New("procnetroute: invalid argument")
 
 // ErrNetlinkDumpInterrupted is returned when the kernel sets NLM_F_DUMP_INTR
 // on a multipart netlink reply, indicating the table changed during enumeration.
@@ -58,6 +70,7 @@ const (
 	rtaMultipath = 9
 	rtaTable     = 15
 	rtaUID       = 25
+	rtaNHID      = 30
 
 	rtTableMain = 254
 
@@ -130,11 +143,18 @@ const (
 	RTMFCloned uint32 = 0x0200
 
 	RTCFNotify     uint32 = 0x00010000
+	RTCFDirectDst  uint32 = 0x00020000
 	RTCFRedirected uint32 = 0x00040000
+	RTCFTProxy     uint32 = 0x00080000
+	RTCFFast       uint32 = 0x00200000
+	RTCFMasq       uint32 = 0x00400000
+	RTCFSNAT       uint32 = 0x00800000
 	RTCFDoRedirect uint32 = 0x01000000
 	RTCFDirectSrc  uint32 = 0x04000000
+	RTCFDNAT       uint32 = 0x08000000
 	RTCFBroadcast  uint32 = 0x10000000
 	RTCFMulticast  uint32 = 0x20000000
+	RTCFReject     uint32 = 0x40000000
 	RTCFLocal      uint32 = 0x80000000
 )
 
@@ -162,6 +182,8 @@ type NetlinkRoute struct {
 	Flags     uint32
 	UID       uint32
 	HasUID    bool
+	NHID      uint32
+	HasNHID   bool
 	HasCache  bool
 	NextHops  []NetlinkNextHop
 }
@@ -337,6 +359,11 @@ func ParseNetlinkRoute(payload []byte, ifNames map[int]string, mainTableOnly boo
 			if len(val) == 4 {
 				r.UID = binary.NativeEndian.Uint32(val)
 				r.HasUID = true
+			}
+		case rtaNHID:
+			if len(val) == 4 {
+				r.NHID = binary.NativeEndian.Uint32(val)
+				r.HasNHID = true
 			}
 		}
 	})

@@ -285,3 +285,39 @@ func TestParseNetlinkRouteMultipath(t *testing.T) {
 	_, ok = ParseNetlinkRoute(malformed, ifNames, true)
 	assert.False(t, ok)
 }
+
+func TestParseNetlinkRouteNHID(t *testing.T) {
+	ifNames := map[int]string{2: "eth0"}
+
+	// nexthop_compat_mode=0: kernel emits RTA_NH_ID without RTA_OIF or RTA_GATEWAY.
+	compatOff := buildRouteMsg(afInet, 0, rtTableMain, RTProtStatic, RTScopeUniverse, RTNUnicast, 0,
+		func(b []byte) []byte { return appendU32Attr(b, rtaNHID, 42) },
+		func(b []byte) []byte { return appendU32Attr(b, rtaPriority, 100) },
+	)
+	r, ok := ParseNetlinkRoute(compatOff, ifNames, true)
+	require.True(t, ok)
+	assert.Equal(t, NetlinkRoute{
+		Type:      RTNUnicast,
+		DstLen:    0,
+		Protocol:  RTProtStatic,
+		Scope:     RTScopeUniverse,
+		Metric:    100,
+		HasMetric: true,
+		NHID:      42,
+		HasNHID:   true,
+	}, r)
+
+	// nexthop_compat_mode=1: kernel emits RTA_NH_ID alongside RTA_GATEWAY and RTA_OIF.
+	compatOn := buildRouteMsg(afInet, 24, rtTableMain, RTProtStatic, RTScopeUniverse, RTNUnicast, 0,
+		func(b []byte) []byte { return appendRTAttr(b, rtaDst, []byte{10, 20, 0, 0}) },
+		func(b []byte) []byte { return appendU32Attr(b, rtaNHID, 7) },
+		func(b []byte) []byte { return appendRTAttr(b, rtaGateway, []byte{192, 168, 1, 1}) },
+		func(b []byte) []byte { return appendU32Attr(b, rtaOIF, 2) },
+	)
+	r2, ok := ParseNetlinkRoute(compatOn, ifNames, true)
+	require.True(t, ok)
+	assert.True(t, r2.HasNHID)
+	assert.Equal(t, uint32(7), r2.NHID)
+	assert.Equal(t, "192.168.1.1", r2.Gateway)
+	assert.Equal(t, "eth0", r2.Iface)
+}

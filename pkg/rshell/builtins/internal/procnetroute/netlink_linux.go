@@ -12,15 +12,38 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
 
 const (
-	netlinkRecvBufSize    = 65536
-	netlinkRecvTimeoutSec = 5
-	netlinkSeq            = 1
+	netlinkRecvBufSize = 65536
+	netlinkRecvTimeout = 5 * time.Second
+	netlinkSeq         = 1
 )
+
+// netlinkRecvTimeval computes the SO_RCVTIMEO value for the next Recvfrom call,
+// clamping the remaining ctx deadline to netlinkRecvTimeout. Returns ok=false
+// when the deadline has already expired.
+func netlinkRecvTimeval(ctx context.Context, now time.Time) (unix.Timeval, bool) {
+	timeout := netlinkRecvTimeout
+	if deadline, ok := ctx.Deadline(); ok {
+		rem := deadline.Sub(now)
+		if rem <= 0 {
+			return unix.Timeval{}, false
+		}
+		if rem < timeout {
+			timeout = rem
+		}
+	}
+	tv := unix.NsecToTimeval(timeout.Nanoseconds())
+	if tv.Sec == 0 && tv.Usec == 0 {
+		// Linux interprets {0, 0} as an infinite timeout; clamp to 1µs.
+		tv.Usec = 1
+	}
+	return tv, true
+}
 
 func readLinkInfos(ctx context.Context) (map[int]string, map[int]string, error) {
 	body := make([]byte, ifInfoLen)
@@ -102,7 +125,14 @@ func netlinkRequest(
 		return nil, fmt.Errorf("procnetroute: bind netlink socket: %w", err)
 	}
 
-	tv := unix.Timeval{Sec: netlinkRecvTimeoutSec}
+	_, hasDeadline := ctx.Deadline()
+	tv, ok := netlinkRecvTimeval(ctx, time.Now())
+	if !ok {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return nil, context.DeadlineExceeded
+	}
 	if err := unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &tv); err != nil {
 		return nil, fmt.Errorf("procnetroute: set netlink recv timeout: %w", err)
 	}
@@ -126,11 +156,26 @@ func netlinkRequest(
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		if hasDeadline && reads > 0 {
+			tv, ok := netlinkRecvTimeval(ctx, time.Now())
+			if !ok {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				return nil, context.DeadlineExceeded
+			}
+			if err := unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &tv); err != nil {
+				return nil, fmt.Errorf("procnetroute: set netlink recv timeout: %w", err)
+			}
+		}
 
 		n, from, err := unix.Recvfrom(fd, buf, 0)
 		if err != nil {
 			if errors.Is(err, unix.EINTR) {
 				continue
+			}
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, ctxErr
 			}
 			return nil, fmt.Errorf("procnetroute: recv netlink reply: %w", err)
 		}
@@ -207,8 +252,14 @@ func consumeNetlinkDatagram(
 					posErrno := -errno
 					if msgType == rtmGetRoute && !expectMulti {
 						switch posErrno {
-						case int32(unix.ENETUNREACH), int32(unix.EHOSTUNREACH), int32(unix.EACCES), int32(unix.EINVAL):
+						case int32(unix.ENETUNREACH):
 							return false, ErrRouteUnreachable
+						case int32(unix.EHOSTUNREACH):
+							return false, ErrRouteHostUnreachable
+						case int32(unix.EACCES):
+							return false, ErrRouteProhibited
+						case int32(unix.EINVAL):
+							return false, ErrRouteInvalid
 						}
 					}
 					return false, fmt.Errorf("procnetroute: netlink error %d", posErrno)

@@ -48,13 +48,15 @@
 //	    "show" is the default command when no command is specified.
 //
 //	route [show|list]
-//	    Show the IPv4 routing table, read from /proc/net/route.
-//	    Only supported on Linux; returns an error on other platforms.
+//	    Show the IPv4 routing table (Linux only; queries rtnetlink RTM_GETROUTE
+//	    first and falls back to /proc/net/route). Returns an error on other
+//	    platforms.
 //
 //	route get ADDRESS
-//	    Show the route that would be used to reach ADDRESS, selected by
-//	    longest-prefix-match over the IPv4 routing table.
-//	    Only supported on Linux; returns an error on other platforms.
+//	    Show the route to ADDRESS (Linux only; queries rtnetlink RTM_GETROUTE
+//	    using the kernel's policy-routing lookup, falling back to
+//	    longest-prefix-match over /proc/net/route). Returns an error on other
+//	    platforms.
 //
 // BLOCKED FLAGS AND SUBCOMMANDS (exit 1 with an explanatory error)
 //
@@ -682,8 +684,8 @@ func routeGet(ctx context.Context, callCtx *builtins.CallContext, addr string) b
 			callCtx.Outf("%s\n", formatNetlinkRoute(nlRoute, addr))
 			return builtins.Result{}
 		}
-		if errors.Is(err, procnetroute.ErrRouteUnreachable) {
-			callCtx.Errf("ip: route get: network unreachable\n")
+		if msg, ok := routeLookupErrorMessage(err); ok {
+			callCtx.Errf("ip: route get: %s\n", msg)
 			return builtins.Result{Code: 1}
 		}
 		if ctx.Err() != nil {
@@ -756,6 +758,11 @@ func formatNetlinkRoute(r *procnetroute.NetlinkRoute, fallbackDst string) string
 			b.WriteByte('/')
 			b.WriteString(strconv.Itoa(int(r.DstLen)))
 		}
+	}
+
+	if r.HasNHID {
+		b.WriteString(" nhid ")
+		b.WriteString(strconv.FormatUint(uint64(r.NHID), 10))
 	}
 
 	if r.Gateway != "" {
@@ -944,28 +951,52 @@ func rtScopeName(s uint8) string {
 	}
 }
 
+func routeLookupErrorMessage(err error) (string, bool) {
+	switch {
+	case errors.Is(err, procnetroute.ErrRouteUnreachable):
+		return "network unreachable", true
+	case errors.Is(err, procnetroute.ErrRouteHostUnreachable):
+		return "no route to host", true
+	case errors.Is(err, procnetroute.ErrRouteProhibited):
+		return "permission denied", true
+	case errors.Is(err, procnetroute.ErrRouteInvalid):
+		return "invalid argument", true
+	default:
+		return "", false
+	}
+}
+
+var cacheFlagDefs = []struct {
+	bit  uint32
+	name string
+}{
+	{procnetroute.RTCFLocal, "local"},
+	{procnetroute.RTCFReject, "reject"},
+	{procnetroute.RTCFMulticast, "mc"},
+	{procnetroute.RTCFBroadcast, "brd"},
+	{procnetroute.RTCFDNAT, "dst-nat"},
+	{procnetroute.RTCFSNAT, "src-nat"},
+	{procnetroute.RTCFMasq, "masq"},
+	{procnetroute.RTCFDirectDst, "dst-direct"},
+	{procnetroute.RTCFDirectSrc, "src-direct"},
+	{procnetroute.RTCFRedirected, "redirected"},
+	{procnetroute.RTCFDoRedirect, "redirect"},
+	{procnetroute.RTCFFast, "fastroute"},
+	{procnetroute.RTCFNotify, "notify"},
+	{procnetroute.RTCFTProxy, "proxy"},
+}
+
 func formatCacheFlags(flags uint32) string {
+	rem := flags &^ 0xFFFF
 	var parts []string
-	if flags&procnetroute.RTCFRedirected != 0 {
-		parts = append(parts, "redirected")
+	for _, f := range cacheFlagDefs {
+		if rem&f.bit != 0 {
+			rem &^= f.bit
+			parts = append(parts, f.name)
+		}
 	}
-	if flags&procnetroute.RTCFNotify != 0 {
-		parts = append(parts, "notify")
-	}
-	if flags&procnetroute.RTCFDirectSrc != 0 {
-		parts = append(parts, "directsrc")
-	}
-	if flags&procnetroute.RTCFDoRedirect != 0 {
-		parts = append(parts, "redirect")
-	}
-	if flags&procnetroute.RTCFLocal != 0 {
-		parts = append(parts, "local")
-	}
-	if flags&procnetroute.RTCFBroadcast != 0 {
-		parts = append(parts, "brd")
-	}
-	if flags&procnetroute.RTCFMulticast != 0 {
-		parts = append(parts, "mc")
+	if rem != 0 {
+		parts = append(parts, strconv.FormatUint(uint64(rem), 16))
 	}
 	return strings.Join(parts, ",")
 }

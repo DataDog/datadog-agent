@@ -8,9 +8,11 @@
 package procnetroute
 
 import (
+	"context"
 	"encoding/binary"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -98,11 +100,75 @@ func TestConsumeNetlinkDatagram(t *testing.T) {
 		require.Error(t, err)
 	})
 
-	t.Run("single_lookup_unreachable", func(t *testing.T) {
-		dg := appendNLMsg(nil, nlmsgError, 0, netlinkSeq, statusBytes(-int32(syscall.ENETUNREACH)))
-		var replies [][]byte
-		done, err := consumeNetlinkDatagram(dg, rtmGetRoute, rtmNewRoute, false, &replies)
-		assert.False(t, done)
-		assert.ErrorIs(t, err, ErrRouteUnreachable)
+	t.Run("single_lookup_errnos", func(t *testing.T) {
+		cases := []struct {
+			name    string
+			errno   syscall.Errno
+			wantErr error
+		}{
+			{"enetunreach", syscall.ENETUNREACH, ErrRouteUnreachable},
+			{"ehostunreach", syscall.EHOSTUNREACH, ErrRouteHostUnreachable},
+			{"eacces", syscall.EACCES, ErrRouteProhibited},
+			{"einval", syscall.EINVAL, ErrRouteInvalid},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				dg := appendNLMsg(nil, nlmsgError, 0, netlinkSeq, statusBytes(-int32(tc.errno)))
+				var replies [][]byte
+				done, err := consumeNetlinkDatagram(dg, rtmGetRoute, rtmNewRoute, false, &replies)
+				assert.False(t, done)
+				assert.ErrorIs(t, err, tc.wantErr)
+			})
+		}
+	})
+}
+
+func TestNetlinkRecvTimeval(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+
+	t.Run("no_deadline_defaults_to_5s", func(t *testing.T) {
+		tv, ok := netlinkRecvTimeval(context.Background(), now)
+		require.True(t, ok)
+		assert.Equal(t, int64(5), int64(tv.Sec))
+		assert.Equal(t, int64(0), int64(tv.Usec))
+	})
+
+	t.Run("deadline_beyond_5s_clamped", func(t *testing.T) {
+		ctx, cancel := context.WithDeadline(context.Background(), now.Add(30*time.Second))
+		defer cancel()
+		tv, ok := netlinkRecvTimeval(ctx, now)
+		require.True(t, ok)
+		assert.Equal(t, int64(5), int64(tv.Sec))
+		assert.Equal(t, int64(0), int64(tv.Usec))
+	})
+
+	t.Run("deadline_within_5s_preserved", func(t *testing.T) {
+		ctx, cancel := context.WithDeadline(context.Background(), now.Add(1250*time.Millisecond))
+		defer cancel()
+		tv, ok := netlinkRecvTimeval(ctx, now)
+		require.True(t, ok)
+		assert.Equal(t, int64(1), int64(tv.Sec))
+		assert.Equal(t, int64(250_000), int64(tv.Usec))
+	})
+
+	t.Run("sub_microsecond_positive_never_zero", func(t *testing.T) {
+		ctx, cancel := context.WithDeadline(context.Background(), now.Add(500*time.Nanosecond))
+		defer cancel()
+		tv, ok := netlinkRecvTimeval(ctx, now)
+		require.True(t, ok)
+		assert.Equal(t, int64(0), int64(tv.Sec))
+		assert.Equal(t, int64(1), int64(tv.Usec))
+	})
+
+	t.Run("expired_deadline_rejected", func(t *testing.T) {
+		ctx, cancel := context.WithDeadline(context.Background(), now)
+		defer cancel()
+		_, ok := netlinkRecvTimeval(ctx, now)
+		assert.False(t, ok)
+
+		ctxPast, cancelPast := context.WithDeadline(context.Background(), now.Add(-time.Second))
+		defer cancelPast()
+		_, ok = netlinkRecvTimeval(ctxPast, now)
+		assert.False(t, ok)
 	})
 }
