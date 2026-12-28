@@ -6,10 +6,13 @@
 package xargs_test
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -503,4 +506,54 @@ func TestXargsNoStdinWithR(t *testing.T) {
 	stdout, _, code := cmdRun(t, "xargs -r", dir)
 	assert.Equal(t, 0, code)
 	assert.Equal(t, "", stdout)
+}
+
+// --- Child SIGPIPE (broken pipe) ---
+
+type errWriter struct{ err error }
+
+func (w errWriter) Write([]byte) (int, error) { return 0, w.err }
+
+// TestXargsPipelineHeadChildSigpipe verifies that when a downstream pipeline
+// consumer (head -n 1) closes the pipe early, xargs emits GNU xargs'
+// signal-13 diagnostic for the child and aborts instead of running all
+// remaining items.
+func TestXargsPipelineHeadChildSigpipe(t *testing.T) {
+	dir := t.TempDir()
+	// Generate ~300 KiB of lines (well above the 64 KiB OS pipe buffer) so
+	// xargs cannot finish before head -n 1 reads line 1 and closes the pipe.
+	pad := strings.Repeat("x", 290)
+	var sb strings.Builder
+	for i := 1; i <= 1000; i++ {
+		fmt.Fprintf(&sb, "%04d_%s\n", i, pad)
+	}
+	writeFile(t, dir, "lines.txt", sb.String())
+
+	stdout, stderr, code := cmdRun(t, "xargs -a lines.txt -n 1 echo | head -n 1", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, fmt.Sprintf("0001_%s\n", pad), stdout)
+	assert.Equal(t, "xargs: echo: terminated by signal 13\n", stderr)
+}
+
+// TestXargsChildBrokenPipeExits125AndAborts verifies deterministically that a
+// child EPIPE makes xargs report signal 13, exit 125, and stop before running
+// subsequent items.
+func TestXargsChildBrokenPipeExits125AndAborts(t *testing.T) {
+	dir := t.TempDir()
+	var errBuf bytes.Buffer
+	_, _, code := runScript(t, "printf '1\\n2\\n3\\n' | xargs -t -n 1 echo", dir,
+		interp.AllowedPaths([]string{dir}),
+		interp.StdIO(nil, errWriter{syscall.EPIPE}, &errBuf),
+	)
+	assert.Equal(t, 125, code)
+	assert.Equal(t, "echo 1\nxargs: echo: terminated by signal 13\n", errBuf.String())
+}
+
+// TestXargsChildExit141NotTreatedAsSigpipe verifies that a child exiting with
+// status 141 normally is still mapped to 123 (not misclassified as SIGPIPE).
+func TestXargsChildExit141NotTreatedAsSigpipe(t *testing.T) {
+	dir := t.TempDir()
+	_, stderr, code := cmdRun(t, "echo 141 | xargs exit", dir)
+	assert.Equal(t, 123, code)
+	assert.Empty(t, stderr)
 }

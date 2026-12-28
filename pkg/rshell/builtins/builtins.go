@@ -32,6 +32,12 @@ import (
 // continuing with status 1, matching bash's resource-cap DoS guard.
 var ErrVarStorageExceeded = errors.New("variable storage limit exceeded")
 
+// ErrChildBrokenPipe is returned by CallContext.RunCommand and
+// CallContext.RunCommandWithStdin when the child command wrote to a broken
+// stdout pipe (EPIPE on Unix, ERROR_BROKEN_PIPE/ERROR_NO_DATA on Windows),
+// modeling SIGPIPE termination of the child process.
+var ErrChildBrokenPipe = errors.New("terminated by signal 13")
+
 // MaxFileRemovalsPerRun is the cumulative number of files that may be removed
 // through CallContext.Remove across an entire Runner.Run call, including every
 // loop iteration, subshell, and pipeline stage. It exists because the
@@ -437,7 +443,8 @@ type CallContext struct {
 
 	// RunCommand executes a builtin command within the shell's sandbox.
 	// dir overrides the working directory for path resolution.
-	// Returns the command's exit code.
+	// Returns the command's exit code, or ErrChildBrokenPipe if the child
+	// encountered a broken stdout pipe (SIGPIPE).
 	RunCommand func(ctx context.Context, dir string, name string, args []string) (uint8, error)
 
 	// RunCommandWithStdin is like RunCommand but lets the caller supply a

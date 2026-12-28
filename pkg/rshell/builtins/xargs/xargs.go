@@ -67,7 +67,7 @@
 //	     when the context is cancelled mid-run.
 //	123  any sub-command exited 1..125
 //	124  any sub-command exited 255 (xargs stops immediately)
-//	125  sub-command failed to start
+//	125  sub-command killed by a signal (e.g. SIGPIPE) or failed to start
 //
 // Sandbox notes:
 //
@@ -807,6 +807,10 @@ func invokeCommand(ctx context.Context, callCtx *builtins.CallContext, o options
 		exitCode, err = callCtx.RunCommand(ctx, dir, finalCmd, finalArgs)
 	}
 	if err != nil {
+		if errors.Is(err, builtins.ErrChildBrokenPipe) {
+			callCtx.Errf("xargs: %s: terminated by signal 13\n", finalCmd)
+			return exitSubCmdNotStart, true
+		}
 		callCtx.Errf("xargs: %s: %s\n", finalCmd, err.Error())
 		// POSIX/GNU xargs distinguishes 127 (command not found) from 125
 		// (other fatal startup failure). The runner returns (127, err) for

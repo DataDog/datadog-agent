@@ -7,6 +7,7 @@ package find
 
 import (
 	"context"
+	"errors"
 	iofs "io/fs"
 	"math"
 	"strings"
@@ -342,6 +343,9 @@ func evalExecLike(ec *evalContext, e *expr, name, replacement, dir string) evalR
 	}
 	exitCode, err := ec.callCtx.RunCommand(ec.ctx, dir, cmd, args)
 	if err != nil {
+		if errors.Is(err, builtins.ErrChildBrokenPipe) {
+			return evalResult{matched: false}
+		}
 		ec.callCtx.Errf("find: '%s': %s\n", builtins.SafeOperand(cmd), err)
 		ec.failed = true
 		return evalResult{}
