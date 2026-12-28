@@ -6,10 +6,11 @@
 package elfstream
 
 import (
-	"debug/elf" //nolint:depguard // ELF encoding structs are not exposed by safeelf.
 	"errors"
 	"fmt"
 	"math"
+
+	"github.com/DataDog/datadog-agent/pkg/util/safeelf"
 )
 
 // planLayout sets the output header fields and every section offset. Output
@@ -30,7 +31,7 @@ func (s *ELFStream) assignSectionOffsets(inputSize int64) error {
 	var generated uint64 // Output bytes not copied from the input; none yet.
 	for i := 1; i < len(s.sections); i++ {
 		sec := &s.sections[i]
-		if sec.typ() == elf.SHT_NOBITS {
+		if sec.typ() == safeelf.SHT_NOBITS {
 			// Go ELF readers still read a NOBITS Size as a signed length.
 			if sec.header.Size > math.MaxInt64 {
 				return errors.New("omitted section size exceeds reader limit")
@@ -82,13 +83,13 @@ func (s *ELFStream) unmapSegments() (int, error) {
 	headersLoad := -1
 	for i := range s.programHeaders {
 		prog := &s.programHeaders[i]
-		coversHeaders := prog.Type == uint32(elf.PT_LOAD) && prog.Off == 0 && prog.Filesz >= hdr.Phoff+uint64(hdr.Phnum)*phdrSize
+		coversHeaders := prog.Type == uint32(safeelf.PT_LOAD) && prog.Off == 0 && prog.Filesz >= hdr.Phoff+uint64(hdr.Phnum)*phdrSize
 		if prog.Align != 0 && prog.Align&(prog.Align-1) != 0 {
 			return -1, errors.New("invalid program alignment")
 		}
-		if prog.Type == uint32(elf.PT_INTERP) {
+		if prog.Type == uint32(safeelf.PT_INTERP) {
 			// There is no interpreter path in the output; keep the slot.
-			*prog = elf.Prog64{Type: uint32(elf.PT_NULL)}
+			*prog = safeelf.Prog64{Type: uint32(safeelf.PT_NULL)}
 			continue
 		}
 		// Off and Vaddr must stay congruent modulo Align.
@@ -114,11 +115,11 @@ func (s *ELFStream) relocatePHDR(headersLoad int) error {
 	hdr := &s.elfHeader
 	for i := range s.programHeaders {
 		prog := &s.programHeaders[i]
-		if prog.Type != uint32(elf.PT_PHDR) {
+		if prog.Type != uint32(safeelf.PT_PHDR) {
 			continue
 		}
 		if headersLoad < 0 {
-			prog.Type = uint32(elf.PT_NULL)
+			prog.Type = uint32(safeelf.PT_NULL)
 			continue
 		}
 		headersSegment := s.programHeaders[headersLoad]

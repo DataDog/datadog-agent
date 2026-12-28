@@ -11,6 +11,7 @@ go_library(
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/util/elfstream",
     visibility = ["//visibility:public"],
+    deps = ["//pkg/util/safeelf"],
 )
 
 dd_agent_go_test(

@@ -6,9 +6,10 @@
 package elfstream
 
 import (
-	"debug/elf" //nolint:depguard // ELF encoding structs are not exposed by safeelf.
 	"fmt"
 	"strings"
+
+	"github.com/DataDog/datadog-agent/pkg/util/safeelf"
 )
 
 // selectSections decides which sections keep their bytes, resolving links
@@ -37,17 +38,17 @@ func (s *ELFStream) selectPrimarySections(keepNames []string) []bool {
 		sec := &s.sections[i]
 		typ := sec.typ()
 		switch typ {
-		case elf.SHT_NOBITS, elf.SHT_GNU_VERSYM, elf.SHT_GNU_VERDEF, elf.SHT_GNU_VERNEED:
+		case safeelf.SHT_NOBITS, safeelf.SHT_GNU_VERSYM, safeelf.SHT_GNU_VERDEF, safeelf.SHT_GNU_VERNEED:
 			// GNU version tables are never exported, even when named.
 			continue
 		}
-		if typ == elf.SHT_SYMTAB || i == int(s.elfHeader.Shstrndx) {
+		if typ == safeelf.SHT_SYMTAB || i == int(s.elfHeader.Shstrndx) {
 			selected[i] = true
 			continue
 		}
 		// objcopy's path removes .gdb_index too.
 		if sec.name != ".gdb_index" {
-			selected[i] = keepByName[sec.name] || isDebugSection(sec.name) || typ == elf.SHT_NOTE
+			selected[i] = keepByName[sec.name] || isDebugSection(sec.name) || typ == safeelf.SHT_NOTE
 		}
 	}
 	return selected
@@ -57,11 +58,11 @@ func (s *ELFStream) selectPrimarySections(keepNames []string) []bool {
 func (s *ELFStream) retainSymbolStrings(selected []bool) error {
 	for i := range s.sections {
 		sec := &s.sections[i]
-		if !selected[i] || (sec.typ() != elf.SHT_SYMTAB && sec.typ() != elf.SHT_DYNSYM) {
+		if !selected[i] || (sec.typ() != safeelf.SHT_SYMTAB && sec.typ() != safeelf.SHT_DYNSYM) {
 			continue
 		}
 		linkIndex := sec.header.Link
-		if linkIndex == 0 || linkIndex >= uint32(len(s.sections)) || s.sections[linkIndex].typ() != elf.SHT_STRTAB {
+		if linkIndex == 0 || linkIndex >= uint32(len(s.sections)) || s.sections[linkIndex].typ() != safeelf.SHT_STRTAB {
 			return fmt.Errorf("invalid symbol table %q", sec.name)
 		}
 		selected[linkIndex] = true
@@ -99,7 +100,7 @@ func (s *ELFStream) retainDebugRelocations(selected []bool) error {
 		if linkIndex >= uint32(len(s.sections)) || !selected[linkIndex] {
 			return fmt.Errorf("invalid or omitted relocation symbol table in section %d", i)
 		}
-		if typ := s.sections[linkIndex].typ(); typ != elf.SHT_SYMTAB && typ != elf.SHT_DYNSYM {
+		if typ := s.sections[linkIndex].typ(); typ != safeelf.SHT_SYMTAB && typ != safeelf.SHT_DYNSYM {
 			return fmt.Errorf("invalid relocation symbol table in section %d", i)
 		}
 	}
@@ -122,17 +123,17 @@ func (s *ELFStream) omitUnselectedSections(selected []bool) {
 
 // omit turns sec into NOBITS: its header stays, with no bytes in the output.
 func (sec *outputSection) omit() {
-	sec.header.Type = uint32(elf.SHT_NOBITS)
-	sec.header.Flags &^= uint64(elf.SHF_COMPRESSED)
+	sec.header.Type = uint32(safeelf.SHT_NOBITS)
+	sec.header.Flags &^= uint64(safeelf.SHF_COMPRESSED)
 	sec.inputSize = 0
 }
 
-func isRelocation(typ elf.SectionType) bool {
-	return typ == elf.SHT_REL || typ == shtRela
+func isRelocation(typ safeelf.SectionType) bool {
+	return typ == safeelf.SHT_REL || typ == shtRela
 }
 
-func isSymbolTable(typ elf.SectionType) bool {
-	return typ == elf.SHT_SYMTAB || typ == elf.SHT_DYNSYM
+func isSymbolTable(typ safeelf.SectionType) bool {
+	return typ == safeelf.SHT_SYMTAB || typ == safeelf.SHT_DYNSYM
 }
 
 func isDebugSection(name string) bool {

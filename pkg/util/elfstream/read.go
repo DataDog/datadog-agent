@@ -7,40 +7,41 @@ package elfstream
 
 import (
 	"context"
-	"debug/elf" //nolint:depguard // ELF encoding structs are not exposed by safeelf.
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"math"
 	"strings"
+
+	"github.com/DataDog/datadog-agent/pkg/util/safeelf"
 )
 
 // readByteOrder checks the identification bytes, which precede any
 // byte-order-dependent field.
 func readByteOrder(input io.ReaderAt) (binary.ByteOrder, error) {
-	var identification [elf.EI_NIDENT]byte
+	var identification [safeelf.EI_NIDENT]byte
 	if err := readFull(input, identification[:], 0); err != nil {
 		return nil, fmt.Errorf("read ELF identification: %w", err)
 	}
-	if string(identification[:4]) != elf.ELFMAG {
+	if string(identification[:4]) != safeelf.ELFMAG {
 		return nil, errors.New("not an ELF file")
 	}
-	switch elf.Class(identification[elf.EI_CLASS]) {
-	case elf.ELFCLASS64:
-	case elf.ELFCLASS32:
+	switch safeelf.Class(identification[safeelf.EI_CLASS]) {
+	case safeelf.ELFCLASS64:
+	case safeelf.ELFCLASS32:
 		return nil, unsupported("32-bit ELF")
 	default:
 		return nil, errors.New("invalid ELF class")
 	}
 	// EV_CURRENT is the only version ELF defines.
-	if identification[elf.EI_VERSION] != byte(elf.EV_CURRENT) {
+	if identification[safeelf.EI_VERSION] != byte(safeelf.EV_CURRENT) {
 		return nil, errors.New("invalid ELF identification version")
 	}
-	switch elf.Data(identification[elf.EI_DATA]) {
-	case elf.ELFDATA2LSB:
+	switch safeelf.Data(identification[safeelf.EI_DATA]) {
+	case safeelf.ELFDATA2LSB:
 		return binary.LittleEndian, nil
-	case elf.ELFDATA2MSB:
+	case safeelf.ELFDATA2MSB:
 		return binary.BigEndian, nil
 	default:
 		return nil, errors.New("invalid ELF byte order")
@@ -58,7 +59,7 @@ func readELF64(ctx context.Context, input io.ReaderAt, inputSize int64) (*ELFStr
 		return nil, err
 	}
 	hdr := &s.elfHeader
-	s.programHeaders = make([]elf.Prog64, hdr.Phnum)
+	s.programHeaders = make([]safeelf.Prog64, hdr.Phnum)
 	if len(s.programHeaders) != 0 {
 		if err := readTable(s.input, s.byteOrder, hdr.Phoff, s.programHeaders); err != nil {
 			return nil, fmt.Errorf("read program headers: %w", err)
@@ -78,12 +79,12 @@ func (s *ELFStream) readHeader() error {
 	}
 
 	hdr := &s.elfHeader
-	if hdr.Version != uint32(elf.EV_CURRENT) {
+	if hdr.Version != uint32(safeelf.EV_CURRENT) {
 		return fmt.Errorf("invalid ELF version %d", hdr.Version)
 	}
 	// Only linked executables and shared objects have the address layout this
 	// writer preserves; relocatable objects are not supported.
-	if elf.Type(hdr.Type) != elf.ET_EXEC && elf.Type(hdr.Type) != elf.ET_DYN {
+	if safeelf.Type(hdr.Type) != safeelf.ET_EXEC && safeelf.Type(hdr.Type) != safeelf.ET_DYN {
 		return unsupported("ELF type %d", hdr.Type)
 	}
 	// Tables are decoded with fixed ELF64 record sizes: smaller records can't
@@ -95,7 +96,7 @@ func (s *ELFStream) readHeader() error {
 		return unsupported("ELF header entry sizes")
 	}
 	// Extended section/program numbering is not implemented.
-	if hdr.Shnum == 0 || hdr.Shnum >= uint16(elf.SHN_LORESERVE) || hdr.Phnum == math.MaxUint16 {
+	if hdr.Shnum == 0 || hdr.Shnum >= uint16(safeelf.SHN_LORESERVE) || hdr.Phnum == math.MaxUint16 {
 		return unsupported("missing or extended section/program numbering")
 	}
 	if hdr.Shstrndx == 0 || hdr.Shstrndx >= hdr.Shnum {
@@ -108,19 +109,19 @@ func (s *ELFStream) readHeader() error {
 // whose bytes will be omitted: output keeps every slot so indices stay valid.
 func (s *ELFStream) readSections(ctx context.Context, inputSize int64) error {
 	hdr := &s.elfHeader
-	sectionHeaders := make([]elf.Section64, hdr.Shnum)
+	sectionHeaders := make([]safeelf.Section64, hdr.Shnum)
 	if err := readTable(s.input, s.byteOrder, hdr.Shoff, sectionHeaders); err != nil {
 		return fmt.Errorf("read section headers: %w", err)
 	}
 	// Slot zero must be the reserved null section. Without extended numbering,
 	// rejected above, its other fields are meaningless; post-link tools can leave
 	// stale values there, so write it zeroed.
-	if elf.SectionType(sectionHeaders[0].Type) != elf.SHT_NULL {
+	if safeelf.SectionType(sectionHeaders[0].Type) != safeelf.SHT_NULL {
 		return errors.New("invalid ELF null section")
 	}
-	sectionHeaders[0] = elf.Section64{}
+	sectionHeaders[0] = safeelf.Section64{}
 	nameTableHeader := sectionHeaders[hdr.Shstrndx]
-	if elf.SectionType(nameTableHeader.Type) != elf.SHT_STRTAB || nameTableHeader.Flags&uint64(elf.SHF_COMPRESSED) != 0 || nameTableHeader.Size == 0 {
+	if safeelf.SectionType(nameTableHeader.Type) != safeelf.SHT_STRTAB || nameTableHeader.Flags&uint64(safeelf.SHF_COMPRESSED) != 0 || nameTableHeader.Size == 0 {
 		return errors.New("invalid ELF section name table")
 	}
 	// Bound the allocation before reading the table.
@@ -169,7 +170,7 @@ func (s *ELFStream) readSections(ctx context.Context, inputSize int64) error {
 func (s *ELFStream) checkRetainedSections(inputSize int64) error {
 	for i := range s.sections {
 		sec := &s.sections[i]
-		if sec.typ() == elf.SHT_NOBITS {
+		if sec.typ() == safeelf.SHT_NOBITS {
 			continue
 		}
 		// Links must target input slots.
@@ -186,7 +187,7 @@ func (s *ELFStream) checkRetainedSections(inputSize int64) error {
 			return fmt.Errorf("section %d is outside the input", i)
 		}
 		// Compressed contents are copied as is; only the header must fit.
-		compressed := sec.header.Flags&uint64(elf.SHF_COMPRESSED) != 0
+		compressed := sec.header.Flags&uint64(safeelf.SHF_COMPRESSED) != 0
 		if compressed && sec.header.Size < chdrSize {
 			return fmt.Errorf("invalid compression header in section %d", i)
 		}
@@ -199,7 +200,7 @@ func (s *ELFStream) checkRetainedSections(inputSize int64) error {
 	return nil
 }
 
-func validSymbolTable(header elf.Section64) bool {
+func validSymbolTable(header safeelf.Section64) bool {
 	return header.Entsize == symSize && header.Size >= symSize && header.Size%symSize == 0 &&
 		uint64(header.Info) <= header.Size/symSize
 }

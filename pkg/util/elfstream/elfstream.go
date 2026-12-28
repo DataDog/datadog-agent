@@ -8,11 +8,12 @@ package elfstream
 
 import (
 	"context"
-	"debug/elf" //nolint:depguard // ELF encoding structs are not exposed by safeelf.
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
+
+	"github.com/DataDog/datadog-agent/pkg/util/safeelf"
 )
 
 // ErrUnsupported marks a well-formed ELF layout that this writer does not handle,
@@ -27,15 +28,15 @@ const (
 	streamBufferSize = 64 * 1024
 
 	// ELF64 record sizes. debug/elf only exports the symbol's.
-	ehdrSize = 64            // Elf64_Ehdr
-	phdrSize = 56            // Elf64_Phdr
-	shdrSize = 64            // Elf64_Shdr
-	symSize  = elf.Sym64Size // Elf64_Sym
-	chdrSize = 24            // Elf64_Chdr
+	ehdrSize = 64                // Elf64_Ehdr
+	phdrSize = 56                // Elf64_Phdr
+	shdrSize = 64                // Elf64_Shdr
+	symSize  = safeelf.Sym64Size // Elf64_Sym
+	chdrSize = 24                // Elf64_Chdr
 
-	// shtRela is elf.SHT_RELA under a name the misspell linter accepts, so the
+	// shtRela is safeelf.SHT_RELA under a name the misspell linter accepts, so the
 	// nolint stays in one place instead of on every use.
-	shtRela = elf.SHT_RELA //nolint:misspell
+	shtRela = safeelf.SHT_RELA //nolint:misspell
 
 	// maxAlignment bounds the zero padding a retained section can add.
 	maxAlignment = 1 << 20
@@ -58,13 +59,13 @@ type StreamOptions struct {
 
 // outputSection is one output section: its header and where its bytes come from.
 type outputSection struct {
-	header      elf.Section64 // Output header; Off is the output offset.
+	header      safeelf.Section64 // Output header; Off is the output offset.
 	name        string
 	inputOffset uint64 // Start of the input range to copy.
 	inputSize   uint64 // Length of the input range; 0 copies nothing.
 }
 
-func (sec *outputSection) typ() elf.SectionType { return elf.SectionType(sec.header.Type) }
+func (sec *outputSection) typ() safeelf.SectionType { return safeelf.SectionType(sec.header.Type) }
 
 // ELFStream writes a debug ELF in one forward pass. Keep its input unchanged
 // until writing is done. Code and data bytes are omitted unless selected;
@@ -73,8 +74,8 @@ func (sec *outputSection) typ() elf.SectionType { return elf.SectionType(sec.hea
 type ELFStream struct {
 	input          io.ReaderAt
 	byteOrder      binary.ByteOrder
-	elfHeader      elf.Header64
-	programHeaders []elf.Prog64
+	elfHeader      safeelf.Header64
+	programHeaders []safeelf.Prog64
 	sections       []outputSection
 	outputSize     uint64
 }
@@ -127,7 +128,7 @@ func (s *ELFStream) Write(ctx context.Context, output io.Writer) error {
 	copyBuffer := make([]byte, streamBufferSize)
 	for i := 1; i < len(s.sections); i++ {
 		sec := &s.sections[i]
-		if sec.typ() == elf.SHT_NOBITS {
+		if sec.typ() == safeelf.SHT_NOBITS {
 			continue
 		}
 		clear(copyBuffer) // Pad with zeros, not the previous section's bytes.
