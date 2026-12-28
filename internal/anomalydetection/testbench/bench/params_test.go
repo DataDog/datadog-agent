@@ -241,7 +241,7 @@ func TestLoadTestbenchLinearPipeline(t *testing.T) {
 	settings, err := LoadTestbenchParams(omittedPath)
 	require.NoError(t, err)
 	require.NotNil(t, settings.LinearPipeline)
-	require.False(t, settings.LinearPipeline.Enabled)
+	require.True(t, settings.LinearPipeline.Enabled)
 	require.InDelta(t, 0.25, settings.LinearPipeline.MinRelativeChange, 1e-12)
 	require.Nil(t, settings.LinearPipeline.ScanMW)
 	require.Nil(t, settings.LinearPipeline.HoltResidual)

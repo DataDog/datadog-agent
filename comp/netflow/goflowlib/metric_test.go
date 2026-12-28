@@ -6,11 +6,12 @@
 package goflowlib
 
 import (
+	"testing"
+
 	"github.com/DataDog/datadog-agent/pkg/metrics"
 	promClient "github.com/prometheus/client_model/go"
 	"github.com/stretchr/testify/assert"
 	"google.golang.org/protobuf/proto"
-	"testing"
 )
 
 func TestConvertMetric(t *testing.T) {

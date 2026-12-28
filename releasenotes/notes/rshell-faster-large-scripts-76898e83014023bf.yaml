@@ -1,0 +1,8 @@
+---
+enhancements:
+  - |
+    The Private Action Runner's restricted shell actions,
+    ``com.datadoghq.remoteaction.rshell.runCommand`` and
+    ``com.datadoghq.remoteaction.rshell.runRemediationCommand``, now scrub only
+    the part of a command kept for telemetry, so a 5 MiB script starts about 2
+    seconds sooner.

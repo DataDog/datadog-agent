@@ -8,7 +8,6 @@
 package quic
 
 import (
-	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -74,7 +73,7 @@ func handshakeInitials(t testing.TB, clientCurves, serverCurves []gotls.CurveID)
 		Certificates: []gotls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}, NextProtos: []string{"h3"}, MinVersion: gotls.VersionTLS13, CurvePreferences: serverCurves,
 	}})
 	cc.SetTransportParameters([]byte{})
-	ctx := context.Background()
+	ctx := t.Context()
 	require.NoError(t, cc.Start(ctx))
 	require.NoError(t, sc.Start(ctx))
 	defer cc.Close()

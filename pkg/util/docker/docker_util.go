@@ -14,7 +14,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -231,7 +231,8 @@ func (d *DockerUtil) ResolveImageName(ctx context.Context, image string) (string
 	return name, nil
 }
 
-// GetPreferredImageName returns preferred image name based on RepoTags and RepoDigests
+// GetPreferredImageName returns the cached name of the image of imageID, and on
+// a cache miss names it as UpdateImageName does and caches the name.
 func (d *DockerUtil) GetPreferredImageName(imageID string, repoTags []string, repoDigests []string) string {
 	d.Lock()
 	defer d.Unlock()
@@ -244,22 +245,36 @@ func (d *DockerUtil) cachedImageName(imageID string, repoTags []string, repoDige
 		return preferredName
 	}
 
-	var preferredName string
-	// Try RepoTags first and fall back to RepoDigest otherwise.
-	if len(repoTags) > 0 {
-		sort.Strings(repoTags)
-		preferredName = repoTags[0]
-	} else if len(repoDigests) > 0 {
-		// Digests formatted like quay.io/foo/bar@sha256:hash
-		sort.Strings(repoDigests)
-		sp := strings.SplitN(repoDigests[0], "@", 2)
-		preferredName = sp[0]
-	} else {
-		preferredName = imageID
-	}
-
+	preferredName := preferredImageName(imageID, repoTags, repoDigests)
 	d.imageNameBySha[imageID] = preferredName
 	return preferredName
+}
+
+// UpdateImageName names the image of imageID from repoTags and repoDigests,
+// caches the name for GetPreferredImageName and ResolveImageName, and returns
+// it.
+func (d *DockerUtil) UpdateImageName(imageID string, repoTags []string, repoDigests []string) string {
+	name := preferredImageName(imageID, repoTags, repoDigests)
+	d.Lock()
+	defer d.Unlock()
+	d.imageNameBySha[imageID] = name
+	return name
+}
+
+// preferredImageName returns the name of an image from the tags and digests it
+// is given: its first repo tag in sorted order, else the repository of its
+// first repo digest, else its ID.
+func preferredImageName(imageID string, repoTags []string, repoDigests []string) string {
+	switch {
+	case len(repoTags) > 0:
+		return slices.Min(repoTags)
+	case len(repoDigests) > 0:
+		// Digests read like quay.io/foo/bar@sha256:hash.
+		name, _, _ := strings.Cut(slices.Min(repoDigests), "@")
+		return name
+	default:
+		return imageID
+	}
 }
 
 // ForgetImageName drops the cached name of the image of imageID.

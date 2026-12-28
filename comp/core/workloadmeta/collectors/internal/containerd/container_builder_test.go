@@ -159,7 +159,7 @@ func TestBuildWorkloadMetaContainer(t *testing.T) {
 				State: workloadmeta.ContainerState{
 					Running:    true,
 					Status:     workloadmeta.ContainerStatusRunning,
-					StartedAt:  createdAt,
+					StartedAt:  time.Time{}, // Not available
 					CreatedAt:  createdAt,
 					FinishedAt: time.Time{}, // Not available
 				},
@@ -207,7 +207,7 @@ func TestBuildWorkloadMetaContainer(t *testing.T) {
 				State: workloadmeta.ContainerState{
 					Running:    true,
 					Status:     workloadmeta.ContainerStatusRunning,
-					StartedAt:  createdAt,
+					StartedAt:  time.Time{}, // Not available
 					CreatedAt:  createdAt,
 					FinishedAt: time.Time{}, // Not available
 				},
@@ -248,7 +248,7 @@ func TestBuildWorkloadMetaContainer(t *testing.T) {
 	workloadmetaStore := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() config.Component { return config.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 

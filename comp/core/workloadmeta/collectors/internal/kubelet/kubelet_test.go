@@ -8,7 +8,6 @@
 package kubelet
 
 import (
-	"context"
 	"maps"
 	"slices"
 	"sort"
@@ -53,7 +52,7 @@ func TestDisabledCLCRunner(t *testing.T) {
 		catalog:     workloadmeta.NodeAgent,
 	}
 
-	err := c.Start(context.Background(), nil)
+	err := c.Start(t.Context(), nil)
 	require.Error(t, err)
 	assert.True(t, pkgerrors.IsDisabled(err))
 }
@@ -71,13 +70,14 @@ func TestDisabledNodefilter(t *testing.T) {
 		nodefilterEnabled: func() bool { return true },
 	}
 
-	err := c.Start(context.Background(), nil)
+	err := c.Start(t.Context(), nil)
 	require.Error(t, err)
 	assert.True(t, pkgerrors.IsDisabled(err))
 }
 
 func TestPodParser(t *testing.T) {
 	creationTimestamp := time.Date(2025, time.January, 1, 12, 0, 0, 0, time.UTC)
+	hostUsers := false
 	startTime := creationTimestamp.Add(time.Minute)
 	conditionTransitionTime := creationTimestamp.Add(30 * time.Second)
 
@@ -106,6 +106,9 @@ func TestPodParser(t *testing.T) {
 			Spec: kubelet.Spec{
 				NodeName:          "test-node",
 				HostNetwork:       true,
+				HostPID:           true,
+				HostIPC:           true,
+				HostUsers:         &hostUsers,
 				PriorityClassName: "priorityClass",
 				Volumes: []kubelet.VolumeSpec{
 					{
@@ -406,6 +409,9 @@ func TestPodParser(t *testing.T) {
 		NodeName:                   "test-node",
 		HostIP:                     "192.168.1.10",
 		HostNetwork:                true,
+		HostPID:                    true,
+		HostIPC:                    true,
+		HostUsers:                  &hostUsers,
 		InitContainerStatuses: []workloadmeta.KubernetesContainerStatus{
 			{
 				ContainerID:  "docker://init-containerID",

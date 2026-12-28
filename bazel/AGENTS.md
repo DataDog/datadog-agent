@@ -44,7 +44,7 @@ expand `%workspace%` on `--remote_grpc_service_config`). CLI `--config=rbe` and
 enabling `--config=rbe` or a custom service config from `user.bazelrc` must pass the matching
 override on the CLI as well.
 
-The `.bazelrc` is managed by `@DataDog/agent-build`. Do not edit it without their review. Per-user options belong in
+The `.bazelrc` is managed by `@DataDog/agent-devx`. Do not edit it without their review. Per-user options belong in
 `user.bazelrc`, which is `.gitignore`d and auto-imported via `try-import %workspace%/user.bazelrc`.
 
 ## ADMS dependency mirror
@@ -139,11 +139,11 @@ Also save the exact command line, Bazel's exit code, the invocation ID and the r
 directory, and tell the user where it is. Do this only after the invocation has ended: the logs are incomplete while it
 runs. For a cache-miss comparison keep the logs of both runs. Different worktrees have separate files. The files can be
 large (the gRPC log of a cold build especially), so compress them before sharing. They contain internal paths, labels
-and digests: share them with `@DataDog/agent-build` only.
+and digests: share them with `@DataDog/agent-devx` only.
 
-### When to reach out to Agent Build
+### When to reach out to Agent DevX
 
-Preserve the files and report to `@DataDog/agent-build` (Slack: `#agent-build`) when you see any of:
+Preserve the files and report to `@DataDog/agent-devx` (Slack: `#agent-devx-ops`) when you see any of:
 
 - Performance problems: a build or test is slow, a critical path grew, or a command that used to be fast now spends its
   time in analysis, remote queueing, downloads, uploads or retries. Attach the preserved profile. Do not tune jobs,

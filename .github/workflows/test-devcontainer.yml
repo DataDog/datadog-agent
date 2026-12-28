@@ -90,8 +90,10 @@ jobs:
         fetch-tags: true
 
     - name: Disable ADMS on GitHub-hosted runners
-      # The workspace override is also visible inside the devcontainer.
-      run: printf '\ncommon --downloader_config=\n' >> user.bazelrc
+      # user.bazelrc is visible inside the devcontainer; BAZELISK_BASE_URL is forwarded via --remote-env.
+      run: |
+        printf '\ncommon --downloader_config=\n' >> user.bazelrc
+        echo "BAZELISK_BASE_URL=https://github.com/bazelbuild/bazel/releases/download" >>"$GITHUB_ENV"
 
     - name: Setup Node.js
       uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -129,7 +131,7 @@ jobs:
       run: npm install -g @devcontainers/cli@0.86.0
 
     - name: Start Dev Container
-      run: devcontainer up --workspace-folder .
+      run: devcontainer up --workspace-folder . --remote-env "BAZELISK_BASE_URL=$BAZELISK_BASE_URL"
 
     - name: Grant the dd user access to host Docker socket
       run: |
@@ -143,4 +145,4 @@ jobs:
         '
 
     - name: Test Agent build
-      run: devcontainer exec --workspace-folder . dda inv agent.hacky-dev-image-build --target-image=agent
+      run: devcontainer exec --workspace-folder . --remote-env "BAZELISK_BASE_URL=$BAZELISK_BASE_URL" dda inv agent.hacky-dev-image-build --target-image=agent

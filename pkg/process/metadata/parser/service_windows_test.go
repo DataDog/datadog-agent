@@ -23,6 +23,7 @@ func TestWindowsExtractServiceMetadata(t *testing.T) {
 	tests := []struct {
 		name                 string
 		cmdline              []string
+		exe                  string
 		useImprovedAlgorithm bool
 		expectedServiceTag   string
 	}{
@@ -45,6 +46,7 @@ func TestWindowsExtractServiceMetadata(t *testing.T) {
 			cmdline: []string{
 				"\"C:\\Program Files\\Java\\jdk-17.0.1\\bin\\java\"", "-Xmx4000m", "-Xms4000m", "-XX:ReservedCodeCacheSize=256m", "-jar", "myService.jar",
 			},
+			exe:                "java.exe",
 			expectedServiceTag: "process_context:myService",
 		},
 		{
@@ -53,6 +55,36 @@ func TestWindowsExtractServiceMetadata(t *testing.T) {
 				"C:\\Program Files\\Java\\jdk-17.0.1\\bin\\java.exe", "com.dog.myService",
 			},
 			expectedServiceTag: "process_context:myService",
+		},
+		{
+			name: "drive title that ends in the executable's path",
+			cmdline: []string{
+				"\"C:\\worker C:\\Java\\bin\\java.exe\"", "hunter2",
+			},
+			exe:                "C:\\Java\\bin\\java.exe",
+			expectedServiceTag: "process_context:worker",
+		},
+		{
+			name: "drive title that ends in a rooted path to the executable",
+			cmdline: []string{
+				"\"C:\\worker \\Java\\bin\\java.exe\"", "hunter2",
+			},
+			exe:                "C:\\Java\\bin\\java.exe",
+			expectedServiceTag: "process_context:worker",
+		},
+		{
+			name: "path with a declaration in a directory",
+			cmdline: []string{
+				"\"C:\\srv\\build=42\\bin\\server.exe\"", "-phunter2",
+			},
+			expectedServiceTag: "process_context:server",
+		},
+		{
+			name: "path with spaces and a declaration in a directory",
+			cmdline: []string{
+				"\"C:\\srv\\build=42\\My App\\server.exe\"", "-phunter2",
+			},
+			expectedServiceTag: "process_context:server",
 		},
 		{
 			name: "dotnet with exe extension and with improved algorithm",
@@ -79,6 +111,7 @@ func TestWindowsExtractServiceMetadata(t *testing.T) {
 			proc := procutil.Process{
 				Pid:     1,
 				Cmdline: tt.cmdline,
+				Exe:     tt.exe,
 			}
 			procsByPid := map[int32]*procutil.Process{proc.Pid: &proc}
 

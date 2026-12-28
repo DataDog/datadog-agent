@@ -10,7 +10,6 @@
 package ssi
 
 import (
-	"context"
 	_ "embed"
 	"fmt"
 	"testing"
@@ -612,7 +611,7 @@ func (v *ssiSuite) testDatadogInstrumentation() {
 	dynamicClient, err := dynamic.NewForConfig(v.Env().KubernetesCluster.KubernetesClient.K8sConfig)
 	require.NoError(v.T(), err)
 	resourceClient := dynamicClient.Resource(ddiAPMGVR).Namespace(ddiNamespace)
-	ctx := context.Background()
+	ctx := v.T().Context()
 
 	ddi := &datadoghq.DatadogInstrumentation{
 		TypeMeta: metav1api.TypeMeta{
@@ -908,7 +907,7 @@ func isGKEAutopilot() bool {
 }
 
 // supportsImageVolume reports whether the provisioned cluster can run pods using the
-// image_volume injection mode, which needs image volume SubPath support.
+// image_volume injection mode, which needs image volume support.
 func supportsImageVolume() bool {
 	switch getProvisionerType() {
 	case ProvisionerEKS, ProvisionerAKS, ProvisionerGKE, ProvisionerGKEAutopilot:

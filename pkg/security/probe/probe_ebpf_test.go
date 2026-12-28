@@ -39,6 +39,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/cgroup"
 	cgroupModel "github.com/DataDog/datadog-agent/pkg/security/resolvers/cgroup/model"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/hash"
+	"github.com/DataDog/datadog-agent/pkg/security/resolvers/inuse"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/mount"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/path"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/process"
@@ -788,6 +789,19 @@ func TestProcfsScript(t *testing.T) {
 			assert.Equal(t, tt.want, procfsScript(entry))
 		})
 	}
+}
+
+// TestCreditScript checks that the replay leaves the stats of a script to the
+// usage recorder, where one runs.
+func TestCreditScript(t *testing.T) {
+	p := &EBPFProbe{Resolvers: &resolvers.EBPFResolvers{}}
+	entry := &model.ProcessCacheEntry{}
+	entry.Pid, entry.ContainerContext.ContainerID = 42, "c1"
+	p.creditScript(entry, "/opt/app/daemon.py")
+	recorder := inuse.NewTestRecorder()
+	p.Resolvers.UsageRecorder = recorder
+	p.creditScript(entry, "/opt/app/daemon.py")
+	assert.Equal(t, map[uint32]string{42: "/opt/app/daemon.py"}, recorder.WaitingScripts())
 }
 
 type fakeContainerTagger struct {

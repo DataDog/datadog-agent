@@ -63,8 +63,7 @@ globs (`*`, `?`).
 - Exit 4 (wrong repo): the script is being run from outside the agent repo.
   Relay the error verbatim and stop — the user needs to `cd` into the repo.
 
-**Reading very large configs:** multi-sender configs (e.g.
-`uds_dogstatsd_20mb_12k_contexts_20_senders`, ~870 lines) are usually
+**Reading very large configs:** multi-sender configs are usually
 block-copies of one template with a few fields varying (typically only
 `seed`). Before a full `Read`, check size and duplication:
 

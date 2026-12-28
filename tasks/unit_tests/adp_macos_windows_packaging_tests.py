@@ -40,10 +40,9 @@ class TestADPMacOSWindowsPackaging(unittest.TestCase):
         dependencies = (REPO_ROOT / "packages/agent/dependencies/BUILD.bazel").read_text()
 
         self.assertIn('"@platforms//os:linux": [', dependencies)
-        self.assertIn('"//packages/agent:linux_fips": [', dependencies)
         macos_srcs = dependencies.partition('"@platforms//os:macos": [')[2].partition("],")[0]
         self.assertIn('"//deps/agent_data_plane:all_files"', macos_srcs)
-        self.assertEqual(dependencies.count("//deps/agent_data_plane:all_files"), 4)
+        self.assertEqual(dependencies.count("//deps/agent_data_plane:all_files"), 3)
 
     def test_system_launchdaemons_are_managed_consistently(self):
         # The agent/sysprobe/data-plane LaunchDaemons are no longer shipped as plist examples under

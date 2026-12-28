@@ -10,10 +10,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/benbjohnson/clock"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	cloudauthconfig "github.com/DataDog/datadog-agent/comp/core/delegatedauth/api/cloudauth/config"
 	"github.com/DataDog/datadog-agent/comp/core/delegatedauth/common"
@@ -21,9 +26,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/config/mock"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/util/aws/creds"
-	"github.com/benbjohnson/clock"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 func TestContextCancellationStopsRefresh(t *testing.T) {
@@ -36,7 +38,7 @@ func TestContextCancellationStopsRefresh(t *testing.T) {
 		// (select on ctx.Done and ticker) works correctly for context cancellation.
 
 		// Create a cancellable context
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(t.Context())
 
 		// Create a channel to signal when the goroutine exits
 		done := make(chan bool, 1)
@@ -114,7 +116,7 @@ func TestBackgroundRefreshContextHandling(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 
-				ctx, cancel := context.WithCancel(context.Background())
+				ctx, cancel := context.WithCancel(t.Context())
 				done := make(chan bool, 1)
 
 				// Start the goroutine
@@ -234,7 +236,7 @@ func TestAddInstanceRetriesStartupUntilSuccess(t *testing.T) {
 		APIKeyConfigKey:   "api_key",
 		AllowAsyncStartup: true,
 	}
-	require.NoError(t, comp.AddInstance(context.Background(), params))
+	require.NoError(t, comp.AddInstance(t.Context(), params))
 	assert.Equal(t, 1, <-calls)
 	select {
 	case call := <-calls:
@@ -293,7 +295,7 @@ func TestStartupRecoveryStopsWhenProviderDetectionIsTerminal(t *testing.T) {
 		startupRecoveries: make(map[string]*startupRecovery),
 		clock:             mockClock,
 	}
-	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
 	defer cancel()
 	require.NoError(t, comp.AddInstance(ctx, delegatedauth.InstanceParams{
 		Config:            mockConfig,
@@ -355,7 +357,7 @@ func TestAddInstanceReplacementStopsStartupRecovery(t *testing.T) {
 		APIKeyConfigKey:   "api_key",
 		AllowAsyncStartup: true,
 	}
-	require.NoError(t, comp.AddInstance(context.Background(), params))
+	require.NoError(t, comp.AddInstance(t.Context(), params))
 	assert.Equal(t, 1, <-calls)
 
 	comp.mu.RLock()
@@ -364,7 +366,7 @@ func TestAddInstanceReplacementStopsStartupRecovery(t *testing.T) {
 	require.NotNil(t, recovery)
 
 	params.AllowAsyncStartup = false
-	require.NoError(t, comp.AddInstance(context.Background(), params))
+	require.NoError(t, comp.AddInstance(t.Context(), params))
 	assert.Equal(t, 2, <-calls)
 	select {
 	case <-recovery.done:
@@ -407,7 +409,7 @@ func TestAddInstanceReplacementCancelsInFlightRecovery(t *testing.T) {
 		APIKeyConfigKey:   "api_key",
 		AllowAsyncStartup: true,
 	}
-	require.NoError(t, comp.AddInstance(context.Background(), params))
+	require.NoError(t, comp.AddInstance(t.Context(), params))
 
 	comp.mu.RLock()
 	recovery := comp.startupRecoveries["api_key"]
@@ -425,7 +427,7 @@ func TestAddInstanceReplacementCancelsInFlightRecovery(t *testing.T) {
 	<-recoveryStarted
 
 	params.AllowAsyncStartup = false
-	replacementCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+	replacementCtx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	go func() {
 		replacementDone <- comp.AddInstance(replacementCtx, params)
@@ -442,7 +444,7 @@ func TestAddInstanceReplacementCancelsInFlightRecovery(t *testing.T) {
 
 func TestReplaceInstancePreservesFallbackAfterStoppingOldInstance(t *testing.T) {
 	const directive = "DELA[second-org, aws, fallback=static-key]"
-	refreshCtx, refreshCancel := context.WithCancel(context.Background())
+	refreshCtx, refreshCancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	comp := &delegatedAuthComponent{
 		instances: map[string]*authInstance{
@@ -471,7 +473,7 @@ func TestReplaceInstancePreservesFallbackAfterStoppingOldInstance(t *testing.T) 
 		lastWrittenValue: directive,
 	}
 
-	require.NoError(t, comp.replaceInstance(context.Background(), "additional", replacement))
+	require.NoError(t, comp.replaceInstance(t.Context(), "additional", replacement))
 
 	assert.Equal(t, "key-written-during-shutdown", replacement.lastWrittenValue)
 }
@@ -498,7 +500,7 @@ func TestReplaceInstanceDoesNotCarryValueAcrossDirectives(t *testing.T) {
 		},
 		lastWrittenValue: newDirective,
 	}
-	require.NoError(t, comp.replaceInstance(context.Background(), "additional", replacement))
+	require.NoError(t, comp.replaceInstance(t.Context(), "additional", replacement))
 
 	assert.Equal(t, newDirective, replacement.lastWrittenValue)
 }
@@ -738,7 +740,7 @@ func TestDoneChannelClosedOnGoroutineExit(t *testing.T) {
 	// Test that the done channel is properly closed when the background goroutine exits.
 	// This ensures proper goroutine lifecycle signaling for instance replacement.
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 
 	// Simulate the goroutine pattern used in startBackgroundRefresh
@@ -776,7 +778,7 @@ func TestWaitingForOldGoroutineOnInstanceReplacement(t *testing.T) {
 		// Test that when replacing an instance, we properly wait for the old goroutine to exit.
 		// This prevents goroutine leaks when instances are rapidly reconfigured.
 
-		oldCtx, oldCancel := context.WithCancel(context.Background())
+		oldCtx, oldCancel := context.WithCancel(t.Context())
 		oldDone := make(chan struct{})
 
 		// Track goroutine execution
@@ -812,7 +814,7 @@ func TestWaitingForOldGoroutineOnInstanceReplacement(t *testing.T) {
 		oldCancel()
 
 		// Wait for the old goroutine to exit (simulating the select in AddInstance)
-		waitCtx, waitCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		waitCtx, waitCancel := context.WithTimeout(t.Context(), 2*time.Second)
 		defer waitCancel()
 
 		select {
@@ -844,7 +846,7 @@ func TestAddInstanceRespectsContextCancellation(t *testing.T) {
 	}
 
 	// Create an already-canceled context
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
 	// Use the configmock package for a proper mock config
@@ -868,13 +870,13 @@ func TestWaitForOldGoroutineRespectsContextCancellation(t *testing.T) {
 	existing := &authInstance{done: make(chan struct{}), refreshCancel: func() {}}
 	comp := &delegatedAuthComponent{instances: map[string]*authInstance{"api_key": existing}}
 
-	replacementCtx, cancelReplacement := context.WithCancel(context.Background())
+	replacementCtx, cancelReplacement := context.WithCancel(t.Context())
 	replacement := &authInstance{
 		refreshCtx:    replacementCtx,
 		refreshCancel: cancelReplacement,
 		done:          make(chan struct{}),
 	}
-	waitCtx, cancelWait := context.WithCancel(context.Background())
+	waitCtx, cancelWait := context.WithCancel(t.Context())
 	cancelWait()
 
 	require.ErrorIs(t, comp.replaceInstance(waitCtx, "api_key", replacement), context.Canceled)
@@ -888,9 +890,9 @@ func TestClosedOldGoroutineDoesNotHideContextCancellation(t *testing.T) {
 	existing := &authInstance{done: done, refreshCancel: func() {}}
 	comp := &delegatedAuthComponent{instances: map[string]*authInstance{"api_key": existing}}
 
-	replacementCtx, cancelReplacement := context.WithCancel(context.Background())
+	replacementCtx, cancelReplacement := context.WithCancel(t.Context())
 	replacement := &authInstance{refreshCtx: replacementCtx, refreshCancel: cancelReplacement}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
 	require.ErrorIs(t, comp.replaceInstance(ctx, "api_key", replacement), context.Canceled)
@@ -899,7 +901,7 @@ func TestClosedOldGoroutineDoesNotHideContextCancellation(t *testing.T) {
 }
 
 func TestRemoveInstanceWaitsForRefreshLoop(t *testing.T) {
-	refreshCtx, cancelRefresh := context.WithCancel(context.Background())
+	refreshCtx, cancelRefresh := context.WithCancel(t.Context())
 	existing := &authInstance{
 		refreshCtx:    refreshCtx,
 		refreshCancel: cancelRefresh,
@@ -911,7 +913,7 @@ func TestRemoveInstanceWaitsForRefreshLoop(t *testing.T) {
 	}()
 	comp := &delegatedAuthComponent{instances: map[string]*authInstance{"api_key": existing}}
 
-	require.NoError(t, comp.replaceInstance(context.Background(), "api_key", nil))
+	require.NoError(t, comp.replaceInstance(t.Context(), "api_key", nil))
 	assert.NotContains(t, comp.instances, "api_key")
 }
 
@@ -1543,7 +1545,7 @@ func TestAuthenticateRejectsRemovedAdditionalEndpointBeforeGeneratingProof(t *te
 			lastWrittenValue: "DELA[org-uuid, aws]",
 		}
 
-		_, err := (&delegatedAuthComponent{config: mockConfig}).authenticate(context.Background(), instance)
+		_, err := (&delegatedAuthComponent{config: mockConfig}).authenticate(t.Context(), instance)
 		require.ErrorIs(t, err, errWritebackTargetChanged)
 		assert.Zero(t, provider.calls)
 	})
@@ -1561,7 +1563,7 @@ func TestAuthenticateRejectsRemovedAdditionalEndpointBeforeGeneratingProof(t *te
 			lastWrittenValue: "DELA[org-uuid, aws]",
 		}
 
-		_, err := (&delegatedAuthComponent{config: mockConfig}).authenticate(context.Background(), instance)
+		_, err := (&delegatedAuthComponent{config: mockConfig}).authenticate(t.Context(), instance)
 		require.ErrorIs(t, err, errWritebackTargetChanged)
 		assert.Zero(t, provider.calls)
 	})
@@ -1817,7 +1819,7 @@ func TestMergeIntoAdditionalEndpointsListRejectsDestinationChange(t *testing.T) 
 		lastWrittenValue: "DELA[logs-org-uuid, aws]",
 	}
 	comp := &delegatedAuthComponent{config: mockConfig}
-	_, err := comp.authenticate(context.Background(), instance)
+	_, err := comp.authenticate(t.Context(), instance)
 	require.ErrorIs(t, err, errWritebackTargetChanged)
 	assert.Zero(t, instance.provider.(*failingProvider).calls)
 	require.ErrorIs(t, comp.mergeIntoAdditionalEndpointsList(instance, "resolved-key", false), errWritebackTargetChanged)
@@ -2025,7 +2027,7 @@ func TestAddInstanceWritesFallbackWhenNoCloudProviderDetected(t *testing.T) {
 		config:      mockConfig,
 	}
 
-	err := comp.AddInstance(context.Background(), delegatedauth.InstanceParams{
+	err := comp.AddInstance(t.Context(), delegatedauth.InstanceParams{
 		Config:                       mockConfig,
 		OrgUUID:                      "second-org-uuid",
 		APIKeyConfigKey:              "additional_endpoints[https://second-org.datadoghq.com][second-org-uuid]",
@@ -2057,7 +2059,7 @@ func TestAddInstanceWithoutFallbackSkipsSilentlyWhenNoCloudProviderDetected(t *t
 		config:      mockConfig,
 	}
 
-	err := comp.AddInstance(context.Background(), delegatedauth.InstanceParams{
+	err := comp.AddInstance(t.Context(), delegatedauth.InstanceParams{
 		Config:                       mockConfig,
 		OrgUUID:                      "second-org-uuid",
 		APIKeyConfigKey:              "additional_endpoints[https://second-org.datadoghq.com][second-org-uuid]",
@@ -2104,8 +2106,12 @@ func TestAddInstanceWritesFallbackWhenInitialFetchFails(t *testing.T) {
 		AllowAsyncStartup:            true,
 	}
 	comp.clock = clock.NewMock()
-	t.Cleanup(func() { require.NoError(t, comp.stopStartupRecovery(context.Background(), apiKeyConfigKey)) })
-	require.NoError(t, comp.AddInstance(context.Background(), params))
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second) //nolint:usetesting
+		defer cancel()
+		require.NoError(t, comp.stopStartupRecovery(ctx, apiKeyConfigKey))
+	})
+	require.NoError(t, comp.AddInstance(t.Context(), params))
 
 	got := mockConfig.GetStringMapStringSlice("additional_endpoints")
 	assert.Equal(t, []string{"static-fallback-key"}, got["https://second-org.datadoghq.com"],
@@ -2120,16 +2126,170 @@ func TestAddInstanceWritesFallbackWhenInitialFetchFails(t *testing.T) {
 	require.NotNil(t, recovery)
 	assert.Equal(t, cloudauthconfig.ProviderAWS, instance.providerName)
 	assert.Equal(t, "us-east-1", instance.providerRegion, "use the detected provider when none was supplied")
-	require.NoError(t, comp.AddInstance(context.Background(), params))
+	require.NoError(t, comp.AddInstance(t.Context(), params))
 	comp.mu.RLock()
 	assert.Same(t, instance, comp.instances[apiKeyConfigKey])
 	assert.Same(t, recovery, comp.startupRecoveries[apiKeyConfigKey])
 	comp.mu.RUnlock()
 
 	// The instance keeps the registration after recovery has stopped, too.
-	require.NoError(t, comp.stopStartupRecovery(context.Background(), apiKeyConfigKey))
-	require.NoError(t, comp.AddInstance(context.Background(), params))
+	require.NoError(t, comp.stopStartupRecovery(t.Context(), apiKeyConfigKey))
+	require.NoError(t, comp.AddInstance(t.Context(), params))
 	assert.Same(t, instance, comp.instances[apiKeyConfigKey])
+}
+
+// Endpoints share one startup deadline, so earlier hung exchanges can use it up before an instance's turn.
+func TestAddInstanceWritesFallbackWhenStartupDeadlineAlreadyPassed(t *testing.T) {
+	const directive = "DELA[second-org-uuid, oidc]"
+	listEntry := map[string]any{"host": "logs.second-org.datadoghq.com", "api_key": directive}
+	identity, ok := common.ListEntryIdentity(listEntry)
+	require.True(t, ok)
+
+	for name, test := range map[string]struct {
+		configKey  string
+		value      any
+		params     delegatedauth.InstanceParams
+		currentKey func(pkgconfigmodel.Reader) any
+	}{
+		"map shape": {
+			configKey: "additional_endpoints",
+			value:     map[string][]string{"https://second-org.datadoghq.com": {"static-key", directive}},
+			params: delegatedauth.InstanceParams{
+				AdditionalEndpointsConfigKey: "additional_endpoints",
+				AdditionalEndpointDomain:     "https://second-org.datadoghq.com",
+				AdditionalEndpointKeyIndex:   1,
+			},
+			currentKey: func(c pkgconfigmodel.Reader) any {
+				return c.GetStringMapStringSlice("additional_endpoints")["https://second-org.datadoghq.com"][1]
+			},
+		},
+		"list shape": {
+			configKey: "logs_config.additional_endpoints",
+			value:     []any{listEntry},
+			params: delegatedauth.InstanceParams{
+				AdditionalEndpointsListConfigKey: "logs_config.additional_endpoints",
+				AdditionalEndpointIdentity:       identity,
+			},
+			currentKey: func(c pkgconfigmodel.Reader) any {
+				entries, _ := common.NormalizeListShapeEntries(c.Get("logs_config.additional_endpoints"))
+				return entries[0].(map[string]any)["api_key"]
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mockConfig := mock.New(t)
+			mockConfig.SetInTest(test.configKey, test.value)
+			exchanges := 0
+			comp := &delegatedAuthComponent{
+				instances: make(map[string]*authInstance),
+				clock:     clock.NewMock(),
+				exchangeAPIKey: func(context.Context, *authInstance) (*string, error) {
+					exchanges++
+					key := "delegated-key"
+					return &key, nil
+				},
+			}
+			params := test.params
+			params.Config = mockConfig
+			params.OrgUUID = "second-org-uuid"
+			params.RefreshInterval = 60
+			params.APIKeyConfigKey = "second-org"
+			params.AdditionalEndpointDirective = directive
+			params.FallbackAPIKey = "fallback-key"
+			params.AllowAsyncStartup = true
+			params.ProviderConfig = &cloudauthconfig.OIDCProviderConfig{TokenFile: filepath.Join(t.TempDir(), "token")}
+
+			ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+			defer cancel()
+			require.NoError(t, comp.AddInstance(ctx, params))
+			t.Cleanup(func() {
+				require.NoError(t, comp.stopStartupRecovery(context.Background(), params.APIKeyConfigKey))
+				require.NoError(t, comp.replaceInstance(context.Background(), params.APIKeyConfigKey, nil))
+			})
+
+			assert.Equal(t, "fallback-key", test.currentKey(mockConfig))
+			assert.Zero(t, exchanges, "the exchange is left to the background recovery")
+			comp.mu.RLock()
+			recovery := comp.startupRecoveries[params.APIKeyConfigKey]
+			comp.mu.RUnlock()
+			require.NotNil(t, recovery)
+
+			require.NoError(t, comp.addInstanceOnce(context.Background(), params), "the recovery's attempt")
+			assert.Equal(t, 1, exchanges)
+			assert.Equal(t, "delegated-key", test.currentKey(mockConfig), "the delegated key replaces the fallback")
+		})
+	}
+}
+
+// The late fallback write replaces the directive, so a retry that finds no provider must look for the fallback key instead.
+func TestAddInstanceRecoveryStopsWithoutProviderAfterLateFallback(t *testing.T) {
+	const directive = "DELA[second-org-uuid, aws]"
+	listEntry := map[string]any{"host": "logs.second-org.datadoghq.com", "api_key": directive}
+	identity, ok := common.ListEntryIdentity(listEntry)
+	require.True(t, ok)
+
+	original := detectAWSCredentialSource
+	detectAWSCredentialSource = func(context.Context) (string, error) {
+		return "", errors.New("no AWS credentials found")
+	}
+	t.Cleanup(func() { detectAWSCredentialSource = original })
+
+	for name, test := range map[string]struct {
+		configKey  string
+		value      any
+		params     delegatedauth.InstanceParams
+		currentKey func(pkgconfigmodel.Reader) any
+	}{
+		"map shape": {
+			configKey: "additional_endpoints",
+			value:     map[string][]string{"https://second-org.datadoghq.com": {"static-key", directive}},
+			params: delegatedauth.InstanceParams{
+				AdditionalEndpointsConfigKey: "additional_endpoints",
+				AdditionalEndpointDomain:     "https://second-org.datadoghq.com",
+				AdditionalEndpointKeyIndex:   1,
+			},
+			currentKey: func(c pkgconfigmodel.Reader) any {
+				return c.GetStringMapStringSlice("additional_endpoints")["https://second-org.datadoghq.com"][1]
+			},
+		},
+		"list shape": {
+			configKey: "logs_config.additional_endpoints",
+			value:     []any{listEntry},
+			params: delegatedauth.InstanceParams{
+				AdditionalEndpointsListConfigKey: "logs_config.additional_endpoints",
+				AdditionalEndpointIdentity:       identity,
+			},
+			currentKey: func(c pkgconfigmodel.Reader) any {
+				entries, _ := common.NormalizeListShapeEntries(c.Get("logs_config.additional_endpoints"))
+				return entries[0].(map[string]any)["api_key"]
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mockConfig := mock.New(t)
+			mockConfig.SetInTest(test.configKey, test.value)
+			comp := &delegatedAuthComponent{instances: make(map[string]*authInstance), clock: clock.NewMock()}
+			params := test.params
+			params.Config = mockConfig
+			params.OrgUUID = "second-org-uuid"
+			params.RefreshInterval = 60
+			params.APIKeyConfigKey = "second-org"
+			params.AdditionalEndpointDirective = directive
+			params.FallbackAPIKey = "fallback-key"
+			params.AllowAsyncStartup = true
+
+			ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+			defer cancel()
+			require.NoError(t, comp.AddInstance(ctx, params))
+			t.Cleanup(func() {
+				require.NoError(t, comp.stopStartupRecovery(context.Background(), params.APIKeyConfigKey))
+			})
+			require.Equal(t, "fallback-key", test.currentKey(mockConfig))
+
+			require.ErrorIs(t, comp.addInstanceOnce(context.Background(), params), errDelegatedAuthDisabled, "the recovery's attempt")
+			assert.Equal(t, "fallback-key", test.currentKey(mockConfig))
+		})
+	}
 }
 
 func TestAddInstanceStopsAfterInitialFailureWhenAsyncStartupIsDisabled(t *testing.T) {
@@ -2140,7 +2300,7 @@ func TestAddInstanceStopsAfterInitialFailureWhenAsyncStartupIsDisabled(t *testin
 	mockConfig.SetInTest("logs_config.api_key", "static-key")
 	comp := &delegatedAuthComponent{instances: make(map[string]*authInstance)}
 
-	err := comp.AddInstance(context.Background(), delegatedauth.InstanceParams{
+	err := comp.AddInstance(t.Context(), delegatedauth.InstanceParams{
 		Config:          mockConfig,
 		ProviderConfig:  &cloudauthconfig.AWSProviderConfig{Region: "us-east-1"},
 		OrgUUID:         "logs-org",
@@ -2297,6 +2457,47 @@ func TestStatusPopulateInfo_StartupRecoveryIsReported(t *testing.T) {
 	assert.NotContains(t, buffer.String(), "<no value>")
 }
 
+func TestRejectedInstanceIsReported(t *testing.T) {
+	comp := NewComponent().Comp.(*delegatedAuthComponent)
+	comp.RejectInstance("api_key", errors.New("token_file is missing"))
+
+	var text, html bytes.Buffer
+	require.NoError(t, comp.Text(false, &text))
+	require.NoError(t, comp.HTML(false, &html))
+	for _, output := range []string{text.String(), html.String()} {
+		assert.Contains(t, output, "Status: Invalid configuration")
+		assert.Contains(t, output, "Error: token_file is missing")
+		assert.NotContains(t, output, "ot enabled")
+		assert.NotContains(t, output, "<no value>")
+	}
+
+	_, err := comp.GetWorkloadToken(context.Background(), "api_key", common.WorkloadTokenRequest{})
+	require.EqualError(t, err, `delegated auth instance "api_key" is unavailable: invalid configuration: token_file is missing`)
+}
+
+func TestRejectionDoesNotHideRegisteredInstance(t *testing.T) {
+	comp := NewComponent().Comp.(*delegatedAuthComponent)
+	comp.instances["api_key"] = &authInstance{}
+	comp.RejectInstance("api_key", errors.New("token_file is missing"))
+
+	stats := make(map[string]interface{})
+	comp.populateStatusInfo(stats)
+	assert.Equal(t, "Pending", stats["instances"].(map[string]map[string]interface{})["api_key"]["Status"])
+}
+
+func TestAddInstanceClearsRejection(t *testing.T) {
+	comp := NewComponent().Comp.(*delegatedAuthComponent)
+	comp.addInstanceAttempt = func(context.Context, delegatedauth.InstanceParams) error { return nil }
+	comp.RejectInstance("api_key", errors.New("token_file is missing"))
+	require.NoError(t, comp.AddInstance(context.Background(), delegatedauth.InstanceParams{
+		Config: mock.New(t), OrgUUID: "org-uuid", APIKeyConfigKey: "api_key",
+	}))
+
+	stats := make(map[string]interface{})
+	comp.populateStatusInfo(stats)
+	assert.Equal(t, false, stats["enabled"])
+}
+
 func TestStatusPopulateInfo_NoCredentialSourceBeforeFirstAttempt(t *testing.T) {
 	// LastCredentialSource is empty until a provider has been selected; the field should be omitted
 	// rather than rendered blank.
@@ -2331,7 +2532,7 @@ func TestInitializeIfNeeded_ConfiguredRegionDoesNotSkipDetection(t *testing.T) {
 	mockConfig.Set("delegated_auth.aws.region", "eu-central-1", pkgconfigmodel.SourceFile)
 
 	comp := &delegatedAuthComponent{instances: make(map[string]*authInstance)}
-	providerConfig, err := comp.initializeIfNeeded(context.Background(), delegatedauth.InstanceParams{
+	providerConfig, err := comp.initializeIfNeeded(t.Context(), delegatedauth.InstanceParams{
 		Config:          mockConfig,
 		OrgUUID:         "test-org",
 		APIKeyConfigKey: "api_key",
@@ -2358,7 +2559,7 @@ func TestInitializeIfNeededExplicitProviderSkipsDetection(t *testing.T) {
 	explicit := &cloudauthconfig.AWSProviderConfig{Region: "eu-central-1"}
 	comp := &delegatedAuthComponent{instances: make(map[string]*authInstance)}
 
-	providerConfig, err := comp.initializeIfNeeded(context.Background(), delegatedauth.InstanceParams{
+	providerConfig, err := comp.initializeIfNeeded(t.Context(), delegatedauth.InstanceParams{
 		Config:          mockConfig,
 		ProviderConfig:  explicit,
 		OrgUUID:         "test-org",
@@ -2386,7 +2587,7 @@ func TestInitializeIfNeeded_DetectionFailureIsRecorded(t *testing.T) {
 	mockConfig := mock.New(t)
 
 	comp := &delegatedAuthComponent{instances: make(map[string]*authInstance)}
-	providerConfig, err := comp.initializeIfNeeded(context.Background(), delegatedauth.InstanceParams{
+	providerConfig, err := comp.initializeIfNeeded(t.Context(), delegatedauth.InstanceParams{
 		Config:          mockConfig,
 		OrgUUID:         "test-org",
 		APIKeyConfigKey: "api_key",
@@ -2413,14 +2614,14 @@ func TestInitializeIfNeeded_DetectionTimeoutCanRetry(t *testing.T) {
 	comp := &delegatedAuthComponent{instances: make(map[string]*authInstance)}
 	params := delegatedauth.InstanceParams{Config: mockConfig, OrgUUID: "test-org", APIKeyConfigKey: "api_key"}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	providerConfig, err := comp.initializeIfNeeded(ctx, params)
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Nil(t, providerConfig)
 	assert.False(t, comp.initialized)
 
-	providerConfig, err = comp.initializeIfNeeded(context.Background(), params)
+	providerConfig, err = comp.initializeIfNeeded(t.Context(), params)
 	require.NoError(t, err)
 	require.NotNil(t, providerConfig)
 	assert.Equal(t, 2, calls)
@@ -2465,7 +2666,7 @@ func TestAddInstanceEndpointRegistration(t *testing.T) {
 						startupRecoveries: make(map[string]*startupRecovery),
 						clock:             clock.NewMock(),
 					}
-					t.Cleanup(func() { require.NoError(t, comp.stopStartupRecovery(context.Background(), params.APIKeyConfigKey)) })
+					t.Cleanup(func() { require.NoError(t, comp.stopStartupRecovery(context.Background(), params.APIKeyConfigKey)) }) //nolint:usetesting
 
 					var oldInstance *authInstance
 					if state != "recovery" {
@@ -2474,7 +2675,7 @@ func TestAddInstanceEndpointRegistration(t *testing.T) {
 							oldParams.TargetSite = "old.datadoghq.com"
 						}
 						oldInstance = newAuthInstance(oldParams, oldParams.ProviderConfig)
-						oldInstance.refreshCtx, oldInstance.refreshCancel = context.WithCancel(context.Background())
+						oldInstance.refreshCtx, oldInstance.refreshCancel = context.WithCancel(t.Context())
 						t.Cleanup(oldInstance.refreshCancel)
 						oldInstance.lastWrittenValue = "previously-resolved-key"
 						comp.instances[params.APIKeyConfigKey] = oldInstance
@@ -2496,7 +2697,7 @@ func TestAddInstanceEndpointRegistration(t *testing.T) {
 						return comp.replaceInstance(ctx, p.APIKeyConfigKey, newAuthInstance(p, p.ProviderConfig))
 					}
 
-					require.NoError(t, comp.AddInstance(context.Background(), params))
+					require.NoError(t, comp.AddInstance(t.Context(), params))
 					require.Empty(t, attempts, "unchanged registration must not fetch again")
 					comp.mu.RLock()
 					currentInstance := comp.instances[params.APIKeyConfigKey]
@@ -2514,7 +2715,7 @@ func TestAddInstanceEndpointRegistration(t *testing.T) {
 					}
 
 					tt.change(&params)
-					require.NoError(t, comp.AddInstance(context.Background(), params))
+					require.NoError(t, comp.AddInstance(t.Context(), params))
 					require.Len(t, attempts, 1, "changed route must re-register even with the same directive")
 					assert.Equal(t, params, attempts[0])
 					if state == "active" {
@@ -2533,7 +2734,7 @@ func TestAddInstanceEndpointRegistration(t *testing.T) {
 						assert.NotSame(t, recovery, currentRecovery)
 					}
 
-					require.NoError(t, comp.AddInstance(context.Background(), params))
+					require.NoError(t, comp.AddInstance(t.Context(), params))
 					assert.Len(t, attempts, 1, "unchanged replacement must also be reused")
 
 				})

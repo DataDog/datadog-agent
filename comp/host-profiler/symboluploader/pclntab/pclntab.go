@@ -297,12 +297,17 @@ func findGoFuncEnd(data []byte, version HeaderVersion) int {
 	return findGoFuncEnd120(data)
 }
 
-// findGoFuncInModuleData returns moduledata.gofunc, which sits immediately before
-// moduledata.epclntab (the end of the gopclntab).
-func findGoFuncInModuleData(moduleData []byte, epclntab uint64) (uint64, bool) {
+// findGoFuncInModuleData recovers the gofunc pointer immediately before epclntab.
+// Other section boundaries can equal epclntab, so only accept a preceding pointer
+// in [goFuncMin, epclntab).
+func findGoFuncInModuleData(moduleData []byte, goFuncMin, epclntab uint64) (uint64, bool) {
 	for off := ptrSize; off+ptrSize <= len(moduleData); off += ptrSize {
-		if binary.NativeEndian.Uint64(moduleData[off:]) == epclntab {
-			return binary.NativeEndian.Uint64(moduleData[off-ptrSize:]), true
+		if binary.NativeEndian.Uint64(moduleData[off:]) != epclntab {
+			continue
+		}
+		gofunc := binary.NativeEndian.Uint64(moduleData[off-ptrSize:])
+		if goFuncMin <= gofunc && gofunc < epclntab {
+			return gofunc, true
 		}
 	}
 	return 0, false
@@ -321,7 +326,13 @@ func findGoFuncVal(ef *pfelf.File, goPCLnTabInfo *GoPCLnTabInfo, runtimeFirstMod
 
 	if ef.Section(".go.module") != nil {
 		epclntab := goPCLnTabInfo.Address + uint64(len(goPCLnTabInfo.Data))
-		if goFuncVal, ok := findGoFuncInModuleData(moduleData, epclntab); ok {
+		// Since Go 1.26 the linker emits gofunc inside pclntab, right after functab.
+		// Do not round up to ptrSize: gofunc only has the max funcdata alignment.
+		goFuncMin := goPCLnTabInfo.Address + goPCLnTabInfo.Offsets.FuncTabOffset
+		if end := goPCLnTabInfo.funcTabEnd(); end > 0 {
+			goFuncMin = goPCLnTabInfo.Address + uint64(end)
+		}
+		if goFuncVal, ok := findGoFuncInModuleData(moduleData, goFuncMin, epclntab); ok {
 			return goFuncVal, nil
 		}
 		return 0, errors.New("could not locate gofunc in moduledata")
@@ -475,7 +486,8 @@ func (g *GoPCLnTabInfo) funcTabSize() int {
 	return maxFuncOffset + g.funcSize + npcdata*4 + nfuncdata*g.fieldSize
 }
 
-func (g *GoPCLnTabInfo) funcTabEndOffset() int {
+// funcTabEnd returns the unaligned offset of the end of functab, or -1.
+func (g *GoPCLnTabInfo) funcTabEnd() int {
 	if g.Version < ver116 {
 		return -1
 	}
@@ -484,7 +496,15 @@ func (g *GoPCLnTabInfo) funcTabEndOffset() int {
 	if funcTabSize == -1 {
 		return -1
 	}
-	return alignUp(int(g.Offsets.FuncTabOffset)+funcTabSize, ptrSize)
+	return int(g.Offsets.FuncTabOffset) + funcTabSize
+}
+
+func (g *GoPCLnTabInfo) funcTabEndOffset() int {
+	end := g.funcTabEnd()
+	if end == -1 {
+		return -1
+	}
+	return alignUp(end, ptrSize)
 }
 
 func (g *GoPCLnTabInfo) trimGoFunc(goFuncData []byte, goFuncAddr uint64, runtimeGcbitsSymbolValue libpf.SymbolValue) ([]byte, error) {

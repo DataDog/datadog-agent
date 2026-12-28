@@ -24,7 +24,7 @@ import (
 	instrumentationhandlers "github.com/DataDog/datadog-agent/comp/instrumentation/common"
 	admissioncommon "github.com/DataDog/datadog-agent/pkg/clusteragent/admission/common"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/autoinstrumentation"
-	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common"
+	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common/testutil"
 	configwebhook "github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/config"
 	rcmock "github.com/DataDog/datadog-agent/pkg/config/remote/client/mock"
 	"github.com/DataDog/datadog-agent/pkg/languagedetection/languagemodels"
@@ -59,7 +59,7 @@ var defaultLibraries = map[string]string{
 	"ruby":   "v2",
 }
 
-var defaultDeployments = []common.MockDeployment{
+var defaultDeployments = []testutil.MockDeployment{
 	{
 		ContainerName:  defaultTestContainer,
 		DeploymentName: "deployment",
@@ -108,14 +108,14 @@ func TestAutoinstrumentation(t *testing.T) {
 		config           map[string]any
 		pod              *corev1.Pod
 		namespaces       []workloadmeta.KubernetesMetadata
-		deployments      []common.MockDeployment
+		deployments      []testutil.MockDeployment
 		ddiTargetEntries map[ssi.DDICRTarget]ssi.DDIAPMConfig
 		remotePolicies   map[string]state.RawConfig
 		shouldMutate     bool
 		expected         *expected
 	}{
 		"default on-demand configuration should not mutate without a matching rule": {
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -130,7 +130,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     false,
 				"admission_controller.mutate_unlabelled": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -148,7 +148,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     false,
 				"admission_controller.mutate_unlabelled": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -182,7 +182,7 @@ func TestAutoinstrumentation(t *testing.T) {
 					"application",
 				},
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -203,7 +203,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     false,
 				"admission_controller.mutate_unlabelled": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -231,7 +231,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     false,
 				"admission_controller.mutate_unlabelled": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -259,7 +259,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     false,
 				"admission_controller.mutate_unlabelled": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -287,7 +287,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     false,
 				"admission_controller.mutate_unlabelled": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -315,7 +315,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     false,
 				"admission_controller.mutate_unlabelled": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -343,7 +343,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     false,
 				"admission_controller.mutate_unlabelled": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -371,7 +371,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     false,
 				"admission_controller.mutate_unlabelled": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -399,7 +399,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     false,
 				"admission_controller.mutate_unlabelled": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -433,7 +433,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     false,
 				"admission_controller.mutate_unlabelled": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -467,7 +467,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     false,
 				"admission_controller.mutate_unlabelled": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -488,7 +488,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     false,
 				"admission_controller.mutate_unlabelled": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -509,7 +509,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     false,
 				"admission_controller.mutate_unlabelled": true,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -530,7 +530,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     false,
 				"admission_controller.mutate_unlabelled": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -548,7 +548,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     true,
 				"admission_controller.mutate_unlabelled": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -571,7 +571,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     false,
 				"admission_controller.mutate_unlabelled": true,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -598,7 +598,7 @@ func TestAutoinstrumentation(t *testing.T) {
 					"java": "v2",
 				},
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -625,7 +625,7 @@ func TestAutoinstrumentation(t *testing.T) {
 			config: map[string]any{
 				"apm_config.instrumentation.enabled": true,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -647,7 +647,7 @@ func TestAutoinstrumentation(t *testing.T) {
 					"python": "v5",
 				},
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -671,7 +671,7 @@ func TestAutoinstrumentation(t *testing.T) {
 					"java": "default",
 				},
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -695,7 +695,7 @@ func TestAutoinstrumentation(t *testing.T) {
 					"foo",
 				},
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -712,7 +712,7 @@ func TestAutoinstrumentation(t *testing.T) {
 					"application",
 				},
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -734,7 +734,7 @@ func TestAutoinstrumentation(t *testing.T) {
 					"foo",
 				},
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -764,7 +764,7 @@ func TestAutoinstrumentation(t *testing.T) {
 					"application",
 				},
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -781,7 +781,7 @@ func TestAutoinstrumentation(t *testing.T) {
 					"foo",
 				},
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -803,7 +803,7 @@ func TestAutoinstrumentation(t *testing.T) {
 					"application",
 				},
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -826,7 +826,7 @@ func TestAutoinstrumentation(t *testing.T) {
 					"application",
 				},
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -847,7 +847,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     false,
 				"admission_controller.mutate_unlabelled": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -875,7 +875,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     false,
 				"admission_controller.mutate_unlabelled": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -905,7 +905,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     false,
 				"admission_controller.mutate_unlabelled": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -934,7 +934,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     false,
 				"admission_controller.mutate_unlabelled": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -955,7 +955,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     false,
 				"admission_controller.mutate_unlabelled": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -981,7 +981,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     false,
 				"admission_controller.mutate_unlabelled": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -999,7 +999,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     false,
 				"admission_controller.mutate_unlabelled": true,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -1022,7 +1022,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     false,
 				"admission_controller.mutate_unlabelled": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -1050,7 +1050,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     false,
 				"admission_controller.mutate_unlabelled": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -1079,7 +1079,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     false,
 				"admission_controller.mutate_unlabelled": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -1106,7 +1106,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"admission_controller.mutate_unlabelled":        false,
 				"apm_config.instrumentation.injector_image_tag": "1.2.3",
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -1137,7 +1137,7 @@ func TestAutoinstrumentation(t *testing.T) {
 					"application",
 				},
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -1169,7 +1169,7 @@ func TestAutoinstrumentation(t *testing.T) {
 					},
 				},
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -1203,7 +1203,7 @@ func TestAutoinstrumentation(t *testing.T) {
 					},
 				},
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -1246,7 +1246,7 @@ func TestAutoinstrumentation(t *testing.T) {
 					},
 				},
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -1280,7 +1280,7 @@ func TestAutoinstrumentation(t *testing.T) {
 					},
 				},
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -1294,7 +1294,7 @@ func TestAutoinstrumentation(t *testing.T) {
 			config: map[string]any{
 				"apm_config.instrumentation.enabled": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -1333,7 +1333,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     false,
 				"admission_controller.mutate_unlabelled": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -1384,7 +1384,7 @@ func TestAutoinstrumentation(t *testing.T) {
 					},
 				},
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -1430,7 +1430,7 @@ func TestAutoinstrumentation(t *testing.T) {
 					},
 				},
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -1463,7 +1463,7 @@ func TestAutoinstrumentation(t *testing.T) {
 					TracerConfigs:  []autoinstrumentation.TracerConfig{{Name: "DD_PROFILING_ENABLED", Value: "true"}},
 				}},
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -1516,7 +1516,7 @@ func TestAutoinstrumentation(t *testing.T) {
 			config: map[string]any{
 				"apm_config.instrumentation.enabled": true,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -1548,7 +1548,7 @@ func TestAutoinstrumentation(t *testing.T) {
 			config: map[string]any{
 				"apm_config.instrumentation.enabled": true,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -1590,7 +1590,7 @@ func TestAutoinstrumentation(t *testing.T) {
 					},
 				},
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -1628,7 +1628,7 @@ func TestAutoinstrumentation(t *testing.T) {
 					},
 				},
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -1653,7 +1653,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     false,
 				"admission_controller.mutate_unlabelled": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -1682,7 +1682,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     false,
 				"admission_controller.mutate_unlabelled": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -1710,7 +1710,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     false,
 				"admission_controller.mutate_unlabelled": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -1746,7 +1746,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				},
 				"admission_controller.mutate_unlabelled": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -1775,7 +1775,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     false,
 				"admission_controller.mutate_unlabelled": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -1810,7 +1810,7 @@ func TestAutoinstrumentation(t *testing.T) {
 					"environment": "env",
 				},
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -1846,7 +1846,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled": true,
 				"kube_resources_namespace":           "datadog-test",
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -1868,13 +1868,13 @@ func TestAutoinstrumentation(t *testing.T) {
 				"language_detection.reporting.enabled":                                     true,
 				"admission_controller.auto_instrumentation.inject_auto_detected_libraries": true,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
 				ParentName: "deployment-123",
 			}.Create(),
-			deployments: []common.MockDeployment{
+			deployments: []testutil.MockDeployment{
 				{
 					ContainerName:  defaultTestContainer,
 					DeploymentName: "deployment",
@@ -1902,13 +1902,13 @@ func TestAutoinstrumentation(t *testing.T) {
 				"language_detection.reporting.enabled":                                     true,
 				"admission_controller.auto_instrumentation.inject_auto_detected_libraries": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
 				ParentName: "deployment-123",
 			}.Create(),
-			deployments: []common.MockDeployment{
+			deployments: []testutil.MockDeployment{
 				{
 					ContainerName:  defaultTestContainer,
 					DeploymentName: "deployment",
@@ -1933,13 +1933,13 @@ func TestAutoinstrumentation(t *testing.T) {
 				"language_detection.reporting.enabled":                                     true,
 				"admission_controller.auto_instrumentation.inject_auto_detected_libraries": true,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
 				ParentName: "deployment-123",
 			}.Create(),
-			deployments: []common.MockDeployment{
+			deployments: []testutil.MockDeployment{
 				{
 					ContainerName:  defaultTestContainer,
 					DeploymentName: "deployment",
@@ -1963,7 +1963,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     false,
 				"admission_controller.mutate_unlabelled": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -1991,7 +1991,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":                              true,
 				"admission_controller.auto_instrumentation.init_security_context": `{"privileged":true}`,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -2016,7 +2016,7 @@ func TestAutoinstrumentation(t *testing.T) {
 					"foo",
 				},
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -2037,7 +2037,7 @@ func TestAutoinstrumentation(t *testing.T) {
 			config: map[string]any{
 				"apm_config.instrumentation.enabled": true,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -2073,7 +2073,7 @@ func TestAutoinstrumentation(t *testing.T) {
 			config: map[string]any{
 				"apm_config.instrumentation.enabled": true,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -2117,7 +2117,7 @@ func TestAutoinstrumentation(t *testing.T) {
 			config: map[string]any{
 				"apm_config.instrumentation.enabled": true,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -2157,7 +2157,7 @@ func TestAutoinstrumentation(t *testing.T) {
 			config: map[string]any{
 				"apm_config.instrumentation.enabled": true,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -2197,7 +2197,7 @@ func TestAutoinstrumentation(t *testing.T) {
 			config: map[string]any{
 				"apm_config.instrumentation.enabled": true,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -2269,7 +2269,7 @@ func TestAutoinstrumentation(t *testing.T) {
 			config: map[string]any{
 				"apm_config.instrumentation.enabled": true,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -2346,7 +2346,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"admission_controller.auto_instrumentation.init_resources.cpu":    "101m",
 				"admission_controller.auto_instrumentation.init_resources.memory": "301Mi",
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -2424,7 +2424,7 @@ func TestAutoinstrumentation(t *testing.T) {
 					"application",
 				},
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -2452,7 +2452,7 @@ func TestAutoinstrumentation(t *testing.T) {
 					"foo",
 				},
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -2476,7 +2476,7 @@ func TestAutoinstrumentation(t *testing.T) {
 					"environment": "env",
 				},
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -2511,7 +2511,7 @@ func TestAutoinstrumentation(t *testing.T) {
 					"environment": "env",
 				},
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -2544,7 +2544,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     false,
 				"admission_controller.mutate_unlabelled": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -2577,7 +2577,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     false,
 				"admission_controller.mutate_unlabelled": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -2613,7 +2613,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				},
 				"admission_controller.inject_config.mode": "hostip",
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -2639,7 +2639,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				},
 				"admission_controller.inject_config.mode": "hostip",
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -2655,7 +2655,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":                           true,
 				"admission_controller.auto_instrumentation.container_registry": "my-registry.example.com/datadog",
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -2683,7 +2683,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":            true,
 				"apm_config.instrumentation.injector_image_tag": "1.0.0",
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -2712,7 +2712,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     false,
 				"admission_controller.mutate_unlabelled": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -2757,7 +2757,7 @@ func TestAutoinstrumentation(t *testing.T) {
 					},
 				},
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -2785,7 +2785,7 @@ func TestAutoinstrumentation(t *testing.T) {
 					"application",
 				},
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -2814,7 +2814,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     false,
 				"admission_controller.mutate_unlabelled": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -2847,7 +2847,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     false,
 				"admission_controller.mutate_unlabelled": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -2886,7 +2886,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     false,
 				"admission_controller.mutate_unlabelled": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -2913,7 +2913,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     false,
 				"admission_controller.mutate_unlabelled": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -2935,7 +2935,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				"apm_config.instrumentation.enabled":     false,
 				"admission_controller.mutate_unlabelled": false,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -2966,8 +2966,8 @@ func TestAutoinstrumentation(t *testing.T) {
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
 			// Setup mocks.
-			mockConfig := common.FakeConfigWithValues(t, test.config)
-			mockMeta := common.FakeStoreWithDeployment(t, test.deployments)
+			mockConfig := testutil.FakeConfigWithValues(t, test.config)
+			mockMeta := testutil.FakeStoreWithDeployment(t, test.deployments)
 			mockDynamic := fake.NewSimpleDynamicClient(runtime.NewScheme())
 			// Disable gradual rollout for this test to use the NoOpResolver.
 			mockConfig.SetInTest("admission_controller.auto_instrumentation.gradual_rollout.enabled", false)
@@ -3054,11 +3054,11 @@ func TestAutoinstrumentation(t *testing.T) {
 }
 
 func TestAutoinstrumentation_LocalLibInjectionPerContainerOnlyMountsLibraryOnTargetContainer(t *testing.T) {
-	mockConfig := common.FakeConfigWithValues(t, map[string]any{
+	mockConfig := testutil.FakeConfigWithValues(t, map[string]any{
 		"apm_config.instrumentation.enabled":     false,
 		"admission_controller.mutate_unlabelled": false,
 	})
-	mockMeta := common.FakeStoreWithDeployment(t, defaultDeployments)
+	mockMeta := testutil.FakeStoreWithDeployment(t, defaultDeployments)
 	mockDynamic := fake.NewSimpleDynamicClient(runtime.NewScheme())
 	mockConfig.SetInTest("admission_controller.auto_instrumentation.gradual_rollout.enabled", false)
 
@@ -3069,7 +3069,7 @@ func TestAutoinstrumentation_LocalLibInjectionPerContainerOnlyMountsLibraryOnTar
 	webhook, err := autoinstrumentation.NewAutoInstrumentation(mockConfig, mockMeta, nil, false, nil, nil, nil)
 	require.NoError(t, err)
 
-	pod := common.FakePodSpec{
+	pod := testutil.FakePodSpec{
 		Name:       "app",
 		NS:         "application",
 		ParentKind: "replicaset",
@@ -3158,10 +3158,10 @@ func TestAPMContainerExclusionsPreserveConnections(t *testing.T) {
 							TracerConfigs: []autoinstrumentation.TracerConfig{{Name: "DD_TRACE_RATE_LIMIT", Value: "42"}},
 						}}
 					}
-					cfg := common.FakeConfigWithValues(t, values)
-					webhook, err := autoinstrumentation.NewAutoInstrumentation(cfg, common.FakeStoreWithDeployment(t, nil), &version.Info{GitVersion: "v1.35.0"}, false, nil, nil, nil)
+					cfg := testutil.FakeConfigWithValues(t, values)
+					webhook, err := autoinstrumentation.NewAutoInstrumentation(cfg, testutil.FakeStoreWithDeployment(t, nil), &version.Info{GitVersion: "v1.35.0"}, false, nil, nil, nil)
 					require.NoError(t, err)
-					pod := common.FakePodSpec{
+					pod := testutil.FakePodSpec{
 						Name: "app", NS: defaultNamespace,
 						Labels: map[string]string{admissioncommon.EnabledLabelKey: "true", "tags.datadoghq.com/env": "production"}, Annotations: annotations,
 						Containers:     []corev1.Container{{Name: "envoy"}, {Name: "istio-proxy"}, {Name: "envoy-helper"}},
@@ -3219,7 +3219,7 @@ func TestEnvVarsAlreadySet(t *testing.T) {
 		config             map[string]any
 		pod                *corev1.Pod
 		namespaces         []workloadmeta.KubernetesMetadata
-		deployments        []common.MockDeployment
+		deployments        []testutil.MockDeployment
 		expected           map[string]string
 		expectedContainers []string
 	}{
@@ -3227,7 +3227,7 @@ func TestEnvVarsAlreadySet(t *testing.T) {
 			config: map[string]any{
 				"apm_config.instrumentation.enabled": true,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -3244,7 +3244,7 @@ func TestEnvVarsAlreadySet(t *testing.T) {
 			config: map[string]any{
 				"apm_config.instrumentation.enabled": true,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -3272,7 +3272,7 @@ func TestEnvVarsAlreadySet(t *testing.T) {
 			config: map[string]any{
 				"apm_config.instrumentation.enabled": true,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -3301,8 +3301,8 @@ func TestEnvVarsAlreadySet(t *testing.T) {
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
 			// Setup mocks.
-			mockConfig := common.FakeConfigWithValues(t, test.config)
-			mockMeta := common.FakeStoreWithDeployment(t, test.deployments)
+			mockConfig := testutil.FakeConfigWithValues(t, test.config)
+			mockMeta := testutil.FakeStoreWithDeployment(t, test.deployments)
 			mockDynamic := fake.NewSimpleDynamicClient(runtime.NewScheme())
 			mockConfig.SetInTest("admission_controller.auto_instrumentation.gradual_rollout.enabled", false)
 
@@ -3341,7 +3341,7 @@ func TestSkippedDueToResources(t *testing.T) {
 		config              map[string]any
 		pod                 *corev1.Pod
 		namespaces          []workloadmeta.KubernetesMetadata
-		deployments         []common.MockDeployment
+		deployments         []testutil.MockDeployment
 		skipped             bool
 		expectedContainers  []string
 		expectedAnnotations map[string]string
@@ -3350,7 +3350,7 @@ func TestSkippedDueToResources(t *testing.T) {
 			config: map[string]any{
 				"apm_config.instrumentation.enabled": true,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -3370,7 +3370,7 @@ func TestSkippedDueToResources(t *testing.T) {
 			config: map[string]any{
 				"apm_config.instrumentation.enabled": true,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -3403,7 +3403,7 @@ func TestSkippedDueToResources(t *testing.T) {
 			config: map[string]any{
 				"apm_config.instrumentation.enabled": true,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -3434,7 +3434,7 @@ func TestSkippedDueToResources(t *testing.T) {
 			config: map[string]any{
 				"apm_config.instrumentation.enabled": true,
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -3469,7 +3469,7 @@ func TestSkippedDueToResources(t *testing.T) {
 				"admission_controller.auto_instrumentation.init_resources.cpu":    "101m",
 				"admission_controller.auto_instrumentation.init_resources.memory": "301Mi",
 			},
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Name:       defaultTestContainer,
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -3500,8 +3500,8 @@ func TestSkippedDueToResources(t *testing.T) {
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
 			// Setup mocks.
-			mockConfig := common.FakeConfigWithValues(t, test.config)
-			mockMeta := common.FakeStoreWithDeployment(t, test.deployments)
+			mockConfig := testutil.FakeConfigWithValues(t, test.config)
+			mockMeta := testutil.FakeStoreWithDeployment(t, test.deployments)
 			mockDynamic := fake.NewSimpleDynamicClient(runtime.NewScheme())
 			mockConfig.SetInTest("admission_controller.auto_instrumentation.gradual_rollout.enabled", false)
 

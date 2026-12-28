@@ -68,6 +68,28 @@ func withInformer(informer InformerFunc) resourceOption {
 	return func(r *Resource) { r.Watch.Informer = informer }
 }
 
+func metadataOnly() resourceOption {
+	return func(r *Resource) { r.Watch.MetadataOnly = true }
+}
+
+func withLabelSelector(selector string) resourceOption {
+	return func(r *Resource) { r.Watch.LabelSelector = selector }
+}
+
+func withFieldSelector(selector string) resourceOption {
+	return func(r *Resource) { r.Watch.FieldSelector = selector }
+}
+
+// withoutHelmReleases leaves out the ConfigMaps that Helm stores its releases in, when their own collector reports
+// them.
+func withoutHelmReleases() resourceOption {
+	return func(r *Resource) {
+		if pkgconfigsetup.Datadog().GetBool("orchestrator_explorer.helm_releases.configmaps.enabled") {
+			r.Watch.LabelSelector = NonHelmReleaseLabelSelector
+		}
+	}
+}
+
 // withEventSource replaces the informer with a source of events, for a resource that is not stored.
 func withEventSource(source EventSourceFunc) resourceOption {
 	return func(r *Resource) { r.Watch.EventSource = source }

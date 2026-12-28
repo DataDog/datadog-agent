@@ -205,40 +205,31 @@ func (s *instrumentedStorage) ListSeriesRefsInto(filter observerdef.SeriesFilter
 	return result
 }
 
-func (s *instrumentedStorage) SupportsAggregate(ref observerdef.SeriesRef, agg observerdef.Aggregate) bool {
-	if support, ok := s.inner.(seriesAggregateSupport); ok {
-		return support.SupportsAggregate(ref, agg)
-	}
-	return true
-}
-
-func (s *instrumentedStorage) GetSeriesRange(ref observerdef.SeriesRef, start, end int64, agg observerdef.Aggregate) *observerdef.Series {
+func (s *instrumentedStorage) GetSeriesRange(ref observerdef.SeriesRef, start, end int64) *observerdef.Series {
 	s.readCount++
-	result := s.inner.GetSeriesRange(ref, start, end, agg)
+	result := s.inner.GetSeriesRange(ref, start, end)
 
 	ch := newCallHasher()
 	ch.mixString("GetSeriesRange")
 	ch.mixInt64(start)
 	ch.mixInt64(end)
-	ch.mixInt64(int64(agg))
 	pts := ch.mixSeries(result)
 	s.pointCount += pts
 	s.callHashes = append(s.callHashes, ch.sum())
 	return result
 }
 
-func (s *instrumentedStorage) ForEachPoint(ref observerdef.SeriesRef, start, end int64, agg observerdef.Aggregate, fn func(*observerdef.Series, observerdef.Point)) bool {
+func (s *instrumentedStorage) ForEachPoint(ref observerdef.SeriesRef, start, end int64, fn func(*observerdef.Series, observerdef.Point)) bool {
 	s.readCount++
 
 	ch := newCallHasher()
 	ch.mixString("ForEachPoint")
 	ch.mixInt64(start)
 	ch.mixInt64(end)
-	ch.mixInt64(int64(agg))
 
 	var callPointCount int
 	var identityHashed bool
-	found := s.inner.ForEachPoint(ref, start, end, agg, func(series *observerdef.Series, p observerdef.Point) {
+	found := s.inner.ForEachPoint(ref, start, end, func(series *observerdef.Series, p observerdef.Point) {
 		if !identityHashed {
 			ch.mixSeriesIdentity(series.Namespace, series.Name, series.Tags)
 			identityHashed = true
@@ -272,16 +263,15 @@ func (s *instrumentedStorage) PointCountUpTo(ref observerdef.SeriesRef, endTime 
 	return result
 }
 
-func (s *instrumentedStorage) SumRange(ref observerdef.SeriesRef, start, end int64, agg observerdef.Aggregate) float64 {
+func (s *instrumentedStorage) SumRange(ref observerdef.SeriesRef, start, end int64) float64 {
 	s.readCount++
-	result := s.inner.SumRange(ref, start, end, agg)
+	result := s.inner.SumRange(ref, start, end)
 
 	ch := newCallHasher()
 	ch.mixString("SumRange")
 	ch.mixInt64(int64(ref))
 	ch.mixInt64(start)
 	ch.mixInt64(end)
-	ch.mixInt64(int64(agg))
 	ch.mixFloat64(result)
 	s.callHashes = append(s.callHashes, ch.sum())
 	return result

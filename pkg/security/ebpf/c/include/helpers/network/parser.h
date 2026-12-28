@@ -18,6 +18,15 @@ PARSE_FUNC(tcphdr)
 PARSE_FUNC(icmphdr)
 PARSE_FUNC(icmp6hdr)
 
+// is_l3_device returns 1 when the packets seen by the TC classifier don't have a link layer header (WireGuard, tun,
+// ipip, sit, ...): the packet data starts directly with the IP header. The constant is set on each cloned classifier
+// by the TC resolver, per direction since the incoming packets of IPsec devices (xfrm, vti) have an Ethernet header.
+static __always_inline int is_l3_device() {
+    u64 l3_device = 0;
+    LOAD_CONSTANT("tc_l3_device", l3_device);
+    return l3_device != 0;
+}
+
 static __always_inline struct packet_t *get_packet() {
     u32 key = PACKET_KEY;
     return bpf_map_lookup_elem(&packets, &key);
@@ -59,7 +68,10 @@ static __always_inline struct packet_t *parse_packet(struct __sk_buff *skb, int 
         return NULL;
     }
 
-    if (!(parse_ethhdr(skb, &c, &pkt->eth))) {
+    if (is_l3_device()) {
+        // no link layer header: the L3 protocol is only available in the skb metadata
+        pkt->eth.h_proto = skb->protocol;
+    } else if (!(parse_ethhdr(skb, &c, &pkt->eth))) {
         return NULL;
     }
 

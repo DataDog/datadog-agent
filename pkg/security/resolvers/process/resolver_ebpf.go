@@ -214,6 +214,27 @@ func markExecChainExited(entry *model.ProcessCacheEntry, exitTime time.Time) {
 	}
 }
 
+// applyReparent snapshots inherited SECL variables, moves target's parent edge
+// to newParent, and updates cached PPid along entry's exec chain. If entryCache
+// holds a distinct head sharing the same exec-chain root (for example, when
+// reparenting a transient procfs entry or an ancestor's fork-root), that cached
+// head is synchronized as well. Must be called with the lock held.
+func (p *EBPFResolver) applyReparent(entry, target, newParent *model.ProcessCacheEntry) {
+	head := p.entryCache[entry.Pid]
+	syncHead := head != nil && head != entry && execChainRoot(head) == target
+	if p.preReparentCb != nil {
+		p.preReparentCb(entry)
+		if syncHead {
+			p.preReparentCb(head)
+		}
+	}
+	target.Reparent(newParent)
+	updateExecChainPPid(entry, newParent.Pid)
+	if syncHead {
+		updateExecChainPPid(head, newParent.Pid)
+	}
+}
+
 // reparentTo looks up newPPid in the cache (falling back to procfs) and
 // reparents entry's exec-chain root to the resolved parent. Metrics are tracked
 // via callpathTag. Must be called with the lock held.
@@ -238,11 +259,7 @@ func (p *EBPFResolver) reparentTo(entry *model.ProcessCacheEntry, newPPid uint32
 			p.reparentFailedStats[callpathTag].Inc()
 			return nil
 		}
-		if p.preReparentCb != nil {
-			p.preReparentCb(entry)
-		}
-		target.Reparent(newParent)
-		updateExecChainPPid(entry, newParent.Pid)
+		p.applyReparent(entry, target, newParent)
 		p.reparentSuccessStats[callpathTag].Inc()
 	} else {
 		p.reparentFailedStats[callpathTag].Inc()
@@ -279,11 +296,7 @@ func (p *EBPFResolver) resolveParentFromProcfs(entry *model.ProcessCacheEntry, c
 			p.reparentFailedStats[callpathTag].Inc()
 			return
 		}
-		if p.preReparentCb != nil {
-			p.preReparentCb(entry)
-		}
-		target.Reparent(newParent)
-		updateExecChainPPid(entry, newPPidU32)
+		p.applyReparent(entry, target, newParent)
 		p.reparentSuccessStats[callpathTag].Inc()
 	} else {
 		p.reparentFailedStats[callpathTag].Inc()
@@ -756,6 +769,7 @@ func (p *EBPFResolver) enrichEventFromProcfs(entry *model.ProcessCacheEntry, pro
 		entry.FileCapabilities = readFileCapabilitiesFromProcfs(procExecPath, info.Inode)
 	}
 
+	entry.ProcfsReadTime = time.Now()
 	setPathname(&entry.FileEvent, pathnameStr)
 
 	// force mount from procfs/snapshot
@@ -1035,12 +1049,93 @@ func (p *EBPFResolver) insertForkEntry(entry *model.ProcessCacheEntry, inode uin
 	p.insertEntry(entry, cgroupContext, source)
 }
 
+// isMismatchedProcfsFallback reports whether entry comes from a /proc fallback
+// whose executable image does not match expectedInode for an exec occurring at
+// execTime: if the exec happened strictly after /proc was observed, entry
+// represents a legitimate earlier image (even if its creation hit a mismatch or
+// an intermediate exec was lost); otherwise it is mismatched when /proc already
+// disagreed with the event inode when entry was created, or when entry's
+// resolved inode disagrees with expectedInode.
+func isMismatchedProcfsFallback(entry *model.ProcessCacheEntry, expectedInode uint64, execTime time.Time) bool {
+	if entry.Source != model.ProcessCacheEntryFromProcFS {
+		return false
+	}
+	if !entry.ProcfsReadTime.IsZero() && !execTime.IsZero() && execTime.After(entry.ProcfsReadTime) {
+		return false
+	}
+	if entry.IsProcfsInodeMismatched {
+		return true
+	}
+	if expectedInode == 0 || entry.FileEvent.Inode == 0 || entry.FileEvent.Inode == expectedInode {
+		return false
+	}
+	return true
+}
+
 func (p *EBPFResolver) insertExecEntry(entry *model.ProcessCacheEntry, inode uint64, cgroupContext model.CGroupContext, source uint64) {
 	if entry.Pid == 0 {
 		return
 	}
 
 	prev := p.entryCache[entry.Pid]
+	if prev != nil && isMismatchedProcfsFallback(prev, inode, entry.ExecTime) {
+		// prev comes from a /proc fallback whose binary does not match the
+		// pre-exec image (for example, /proc was read after the process had
+		// already exec'd to a newer binary). Do not attach entry under prev,
+		// as that would invert the same-PID exec lineage. Skip any mismatched
+		// procfs fallback entries for this PID and link entry to the first
+		// trustworthy ancestor instead.
+		ancestor := prev
+		for iterations := 0; ancestor != nil && ancestor.Pid == entry.Pid && isMismatchedProcfsFallback(ancestor, inode, entry.ExecTime); iterations++ {
+			ancestor.StopExecution(entry.ExecTime)
+			ancestor = ancestor.Ancestor
+			if iterations >= tryReparentMaxIterations {
+				ancestor = nil
+				break
+			}
+		}
+
+		if ancestor != nil && ancestor.Pid == entry.Pid {
+			if inode != 0 && ancestor.FileEvent.Inode != inode {
+				entry.IsParentMissing = true
+				p.inodeErrStats[inodeErrTagExecParentMissing].Inc()
+			}
+
+			// check exec bomb, keep the ancestor entry and update it (only when the
+			// pre-exec inode is consistent so an A -> B -> A transition with a
+			// missing intermediate B is not collapsed into the earlier A entry)
+			if !entry.IsParentMissing && ancestor.Equals(entry) {
+				ancestor.ApplyExecTimeOf(entry)
+				p.entryCache[entry.Pid] = ancestor
+				return
+			}
+			ancestor.Exec(entry)
+		} else {
+			entry.IsParentMissing = true
+			p.inodeErrStats[inodeErrTagExecParentMissing].Inc()
+
+			if entry.PPid != 0 && entry.Pid != 1 && (ancestor == nil || ancestor.Pid != entry.PPid) {
+				if parent := p.entryCache[entry.PPid]; parent != nil && parent.Pid != entry.Pid {
+					ancestor = parent
+				}
+			}
+
+			if ancestor != nil {
+				// ancestor belongs to a different PID (the parent process);
+				// link without calling ancestor.Exec(entry) so we do not mark
+				// the parent process as having stopped executing.
+				entry.SetExecParent(ancestor)
+				entry.IsExecExec = false
+				entry.PPid = ancestor.Pid
+			} else {
+				entry.SetAsExec()
+			}
+		}
+
+		p.insertEntry(entry, cgroupContext, source)
+		return
+	}
+
 	if prev != nil {
 		if inode != 0 && prev.FileEvent.Inode != inode {
 			entry.IsParentMissing = true
@@ -2050,6 +2145,26 @@ func (p *EBPFResolver) syncKernelMaps(entry *model.ProcessCacheEntry) {
 	}
 }
 
+const procfsDeletedSuffix = " (deleted)"
+
+// sameExecutableImage reports whether prev and current refer to the same
+// executable image, using currentInode (the inode read from /proc before any
+// sanitization). It supports regular paths, unlinked binaries, and fileless
+// (memfd) entries (whose /proc/<pid>/exe readlink carries a " (deleted)" suffix).
+func sameExecutableImage(prev, current *model.ProcessCacheEntry, currentInode uint64) bool {
+	if currentInode == 0 || prev.FileEvent.Inode != currentInode {
+		return false
+	}
+	prevPath := strings.TrimSuffix(prev.FileEvent.PathnameStr, procfsDeletedSuffix)
+	currPath := strings.TrimSuffix(current.FileEvent.PathnameStr, procfsDeletedSuffix)
+	if currPath != "" || prevPath != "" {
+		return prevPath == currPath
+	}
+	prevBase := strings.TrimSuffix(prev.FileEvent.BasenameStr, procfsDeletedSuffix)
+	currBase := strings.TrimSuffix(current.FileEvent.BasenameStr, procfsDeletedSuffix)
+	return currBase != "" && prevBase == currBase
+}
+
 // newEntryFromProcfs creates a new process cache entry by snapshotting /proc for the provided pid
 func (p *EBPFResolver) newEntryFromProcfs(proc *process.Process, filledProc *utils.FilledProcess, inode uint64, source uint64, newEntryCb func(*model.ProcessCacheEntry, error)) *model.ProcessCacheEntry {
 	pid := uint32(proc.Pid)
@@ -2066,13 +2181,50 @@ func (p *EBPFResolver) newEntryFromProcfs(proc *process.Process, filledProc *uti
 	// it may happen if the activity is from a process (same pid) that was replaced since then.
 	if inode != 0 {
 		if entry.FileEvent.Inode != inode {
-			seclog.Debugf("inode mismatch, using inode from pid context %d: %d != %d", pid, entry.FileEvent.Inode, inode)
+			procfsInode := entry.FileEvent.Inode
+			seclog.Debugf("inode mismatch, using inode from pid context %d: %d != %d", pid, procfsInode, inode)
 
 			entry.FileEvent.Inode = inode
 			// The current executable is not the image observed by the event.
 			entry.FileCapabilities = model.FileCapabilities{}
 			entry.IsParentMissing = true
+			entry.IsProcfsInodeMismatched = true
 			p.inodeErrStats[inodeErrTagProcfsMismatch].Inc()
+
+			// If /proc still reports the same executable image as the cached entry
+			// for this PID, the process did not exec; the triggering event carried
+			// a stale or mismatched inode. Return a transient entry linked to prev's
+			// ancestor without overwriting entryCache[pid], linking entry as a
+			// same-PID exec of prev, or emitting a synthetic related exec event.
+			if prev := p.entryCache[pid]; prev != nil && sameExecutableImage(prev, entry, procfsInode) {
+				entry.Source = source
+				if prev.Ancestor != nil {
+					if prev.IsExec {
+						entry.SetExecParent(prev.Ancestor)
+						entry.IsExecExec = prev.IsExecExec
+					} else {
+						entry.SetForkParent(prev.Ancestor)
+					}
+					if prev.Ancestor.Pid != entry.Pid {
+						entry.PPid = prev.Ancestor.Pid
+					} else if prev.PPid != 0 {
+						entry.PPid = prev.PPid
+					}
+				} else {
+					if prev.IsExec {
+						entry.SetAsExec()
+					}
+					if prev.PPid != 0 {
+						entry.PPid = prev.PPid
+					}
+				}
+				entry.CGroup = prev.CGroup
+				entry.Process.ContainerContext = prev.Process.ContainerContext
+				if p.userSessionResolver != nil {
+					p.userSessionResolver.HandleSSHUserSessionFromPCE(entry)
+				}
+				return entry
+			}
 		}
 	}
 

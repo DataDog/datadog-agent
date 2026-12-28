@@ -19,6 +19,7 @@ import (
 type Mock struct {
 	GetWorkloadTokenFunc func(context.Context, string, common.WorkloadTokenRequest) (string, error)
 	AddInstanceFunc      func(context.Context, delegatedauth.InstanceParams) error
+	RejectInstanceFunc   func(string, error)
 }
 
 var _ delegatedauth.Component = (*Mock)(nil)
@@ -39,6 +40,13 @@ func (m *Mock) AddInstance(ctx context.Context, params delegatedauth.InstancePar
 		return m.AddInstanceFunc(ctx, params)
 	}
 	return nil
+}
+
+// RejectInstance calls the configured callback, or does nothing.
+func (m *Mock) RejectInstance(key string, reason error) {
+	if m.RejectInstanceFunc != nil {
+		m.RejectInstanceFunc(key, reason)
+	}
 }
 
 // GetWorkloadToken calls the mock function if set, otherwise reports unavailable.

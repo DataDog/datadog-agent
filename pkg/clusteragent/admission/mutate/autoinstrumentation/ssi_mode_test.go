@@ -20,7 +20,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/common"
-	mutatecommon "github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common"
+	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common/testutil"
 	"github.com/DataDog/dd-policy-engine/go/policies"
 )
 
@@ -29,7 +29,7 @@ func annotatedEnabledPod(namespace string, labels map[string]string) *corev1.Pod
 		labels = map[string]string{}
 	}
 	labels["admission.datadoghq.com/enabled"] = "true"
-	return mutatecommon.FakePodSpec{
+	return testutil.FakePodSpec{
 		NS:          namespace,
 		Labels:      labels,
 		Annotations: map[string]string{"admission.datadoghq.com/java-lib.version": "v1"},
@@ -185,7 +185,7 @@ apm_config:
 	wmeta := newMatchTestWmeta(t)
 	m := newMatchMutator(t, cfg, wmeta)
 
-	pod := mutatecommon.FakePodSpec{
+	pod := testutil.FakePodSpec{
 		NS: "application",
 		Labels: map[string]string{
 			"language":             "python",

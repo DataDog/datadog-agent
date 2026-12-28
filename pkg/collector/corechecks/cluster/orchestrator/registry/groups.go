@@ -25,6 +25,7 @@ const (
 	KubeAIAPIGroup         = "kubeai.org"
 	KServeAPIGroup         = "serving.kserve.io"
 	GAIEAPIGroup           = "inference.networking.k8s.io"
+	DRAAPIGroup            = "resource.k8s.io"
 
 	// Gateway API
 	GatewayAPIGroup = "gateway.networking.k8s.io"

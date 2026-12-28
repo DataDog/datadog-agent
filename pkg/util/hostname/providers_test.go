@@ -137,7 +137,7 @@ func TestFromConfigurationFalse(t *testing.T) {
 		expectedHostname: "hostname-from-file",
 		expectedProvider: "hostnameFile",
 	})
-	data, err := GetWithProvider(context.TODO())
+	data, err := GetWithProvider(t.Context())
 	assert.NoError(t, err)
 	assert.False(t, data.FromConfiguration())
 }
@@ -159,7 +159,7 @@ func TestFromConfigurationTrue(t *testing.T) {
 		expectedProvider: configProviderName,
 	})
 
-	data, err := GetWithProvider(context.TODO())
+	data, err := GetWithProvider(t.Context())
 	assert.NoError(t, err)
 	assert.True(t, data.FromConfiguration())
 }
@@ -339,7 +339,7 @@ func TestHostnamePrority(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			setupHostnameTest(t, tc)
 
-			data, err := GetWithProvider(context.TODO())
+			data, err := GetWithProvider(t.Context())
 			if tc.expectedProvider == "" {
 				assert.Error(t, err)
 			} else {

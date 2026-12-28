@@ -926,11 +926,10 @@ var (
 	errENOBUF = errors.New("ENOBUF")
 )
 
-// TODO: There is probably a more idiomatic way to do this
 func socketError(err error) error {
-	// reading a closed socket surfaces internal/poll's ErrFileClosing ("use of
-	// closed file"); that means the receive loop must exit
-	if strings.Contains(err.Error(), "closed file") {
+	// RawConn.Read returns os.ErrClosed starting in Go 1.28; older versions
+	// expose the internal poller's error instead.
+	if errors.Is(err, os.ErrClosed) || strings.Contains(err.Error(), "closed file") {
 		return errEOF
 	}
 

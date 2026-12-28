@@ -359,6 +359,10 @@ func TestConversions(t *testing.T) {
 					NamespaceLabels: map[string]string{
 						"a_label": "a_label_value",
 					},
+					HostNetwork: true,
+					HostPID:     true,
+					HostIPC:     true,
+					HostUsers:   new(false),
 				},
 			},
 			protoWorkloadmetaEvent: &pb.WorkloadmetaEvent{
@@ -426,6 +430,10 @@ func TestConversions(t *testing.T) {
 					NamespaceLabels: map[string]string{
 						"a_label": "a_label_value",
 					},
+					HostNetwork: true,
+					HostPID:     true,
+					HostIPC:     true,
+					HostUsers:   new(false),
 				},
 			},
 			expectsError: false,

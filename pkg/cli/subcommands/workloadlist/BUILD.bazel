@@ -15,7 +15,7 @@ go_library(
         "//comp/core/log/def",
         "//comp/core/workloadmeta/def",
         "//pkg/config/helper",
-        "//pkg/config/setup",
+        "//pkg/config/model",
         "//pkg/util/flavor",
         "//pkg/util/fxutil",
         "//pkg/util/json",

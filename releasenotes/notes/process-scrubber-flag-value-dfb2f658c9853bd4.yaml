@@ -1,0 +1,12 @@
+---
+security:
+  - |
+    Live Processes and process discovery now hide the value of a sensitive
+    flag when the argument before it matches a sensitive word. On Windows,
+    ``tasklist /u svc_secret /p hunter2`` showed ``hunter2``. On Windows and
+    macOS, ``mysql --password --api_key KEY`` showed ``KEY``, and so did the
+    same words within one argument on Linux, such as the script in
+    ``sh -c 'mysql --password --api_key KEY'``. Where they now hide such a
+    value, they also hide the word after a boolean flag that matches a
+    sensitive word, such as ``--host`` in
+    ``mysql --password --no-password-prompt --host db``.

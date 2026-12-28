@@ -1,0 +1,30 @@
+receivers:
+  otlp:
+
+exporters:
+  nop:
+
+extensions:
+  datadog:
+    api:
+      key: ggggg77777
+      site: datadoghq.com
+    deployment_type: gateway
+    gateway_service: monitoring/otel-agent-gateway-l2
+    gateway_destination: monitoring/otel-agent-gateway-l1
+
+service:
+  telemetry:
+    resource:
+      k8s.cluster.name: user-cluster
+  extensions: [datadog]
+  pipelines:
+    traces:
+      receivers: [nop]
+      exporters: [nop]
+    metrics:
+      receivers: [nop]
+      exporters: [nop]
+    logs:
+      receivers: [nop]
+      exporters: [nop]

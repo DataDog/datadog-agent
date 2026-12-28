@@ -1,0 +1,4 @@
+---
+fixes:
+  - |
+    Fix Cloud Workload Security trace correlation for Go 1.28 workloads that publish trace IDs in pprof labels on Linux amd64 and arm64.

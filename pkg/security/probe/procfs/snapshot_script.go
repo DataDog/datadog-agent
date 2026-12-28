@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	securejoin "github.com/cyphar/filepath-securejoin"
+	"golang.org/x/sys/unix"
 
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/security/utils"
@@ -68,7 +69,7 @@ func StatScript(pid uint32, script string) model.FileEvent {
 	if resolved, err := securejoin.SecureJoin(root, script); err == nil {
 		script = strings.TrimPrefix(resolved, root)
 	}
-	file := model.FileEvent{FileFields: statProcessFile(pid, script)}
+	file := model.FileEvent{FileFields: statFileFields(unix.AT_FDCWD, utils.ProcRootFilePath(pid, script), 0)}
 	file.SetPathnameStr(script)
 	file.SetBasenameStr(path.Base(script))
 	return file

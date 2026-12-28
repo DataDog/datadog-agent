@@ -9,7 +9,6 @@ package com_datadoghq_remoteaction_rshell
 
 import (
 	"bytes"
-	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -48,7 +47,7 @@ func TestRunCommandLogsOneSandboxWarningPerRun(t *testing.T) {
 		[]string{"rshell:echo"},
 		[]string{file, missing})
 
-	out, err := handler.Run(context.Background(), task, nil)
+	out, err := handler.Run(t.Context(), task, nil)
 
 	require.NoError(t, err)
 	result := out.(*RunCommandOutputs)
@@ -76,7 +75,7 @@ func TestRunCommandTruncatesSandboxWarningSummary(t *testing.T) {
 
 	task := makeTaskWithPaths("echo hello", []string{"rshell:echo"}, paths)
 
-	out, err := handler.Run(context.Background(), task, nil)
+	out, err := handler.Run(t.Context(), task, nil)
 
 	require.NoError(t, err)
 	result := out.(*RunCommandOutputs)
