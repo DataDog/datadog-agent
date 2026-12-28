@@ -1,0 +1,18 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+upgrade:
+  - |
+    ``dogstatsd_flush_incomplete_buckets`` now defaults to ``true``. On stop or
+    restart, DogStatsD drains queued packets and flushes the open aggregation
+    window instead of dropping it.
+    The final aggregator flush is bounded by ``aggregator_stop_timeout`` (2
+    seconds by default). Draining the queued packets is not bounded, so a large
+    backlog can make stop take longer.
+    To restore the previous behavior, set the option to ``false``, for example
+    with ``DD_DOGSTATSD_FLUSH_INCOMPLETE_BUCKETS=false``.
