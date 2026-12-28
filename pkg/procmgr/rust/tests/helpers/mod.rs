@@ -1933,8 +1933,7 @@ impl TestEnv {
             .send_signal(Signal::SIGTERM);
     }
 
-    /// Send SIGINT directly to the daemon PID, not to its process group, so child teardown runs
-    /// through the daemon's own signal handler.
+    /// Send SIGINT to the daemon and return at once, so a test can act while it shuts down.
     #[cfg(unix)]
     pub fn send_daemon_sigint(&mut self) {
         self.daemon
