@@ -206,6 +206,12 @@ func setupSensitiveCmdLines() []testCase {
 		{[]string{"java -1_password 1234"}, []string{"java", "-1_password", "********"}},
 		{[]string{"agent", "1_password:1234"}, []string{"agent", "1_password:********"}},
 		{[]string{"agent 1_password:1234"}, []string{"agent", "1_password:********"}},
+		// lowercased, Ⱥ grows from 2 bytes to 3, an invalid byte from 1 to 3, and ẞ shrinks from 3 to 2
+		{[]string{"sh", "ȺȺȺȺȺȺȺȺȺȺpassword", "V"}, []string{"sh", "ȺȺȺȺȺȺȺȺȺȺpassword", "********"}},
+		{[]string{"sh", "ȺȺȺȺȺȺȺȺȺȺapi_key=/run/x"}, []string{"sh", "ȺȺȺȺȺȺȺȺȺȺapi_key=********"}},
+		{[]string{"sh", "\xff\xff\xff\xff\xffpassword", "V"}, []string{"sh", "\xff\xff\xff\xff\xffpassword", "********"}},
+		{[]string{"cat", "ȺȺ/password", "notes"}, []string{"cat", "ȺȺ/password", "notes"}},
+		{[]string{"cat", "ẞẞẞ/password", "notes"}, []string{"cat", "ẞẞẞ/password", "notes"}},
 	}
 }
 
