@@ -120,7 +120,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/DataDog/datadog-agent/pkg/rshell/builtins"
 )
@@ -500,6 +499,27 @@ func compilePatterns(patterns []string, mode regexMode, ignoreCase, wordRegexp, 
 	return re, wordContRe, nil
 }
 
+// firstRuneLen returns the byte length of the first UTF-8 rune in non-empty b.
+func firstRuneLen(b []byte) int {
+	n := min(len(b), 4)
+	for i := range string(b[:n]) {
+		if i > 0 {
+			return i
+		}
+	}
+	return n
+}
+
+// lastRuneStart returns the byte offset of the last UTF-8 rune in non-empty b.
+func lastRuneStart(b []byte) int {
+	lim := max(0, len(b)-4)
+	last := 0
+	for i := range string(b[lim:]) {
+		last = i
+	}
+	return lim + last
+}
+
 // findAllWordMatches returns all non-overlapping submatch ranges of group 1
 // (the inner pattern) where each match is bounded by start/end of line or a
 // non-word rune, without consuming adjacent non-word runes across matches.
@@ -518,16 +538,14 @@ func findAllWordMatches(line []byte, firstRe, contRe *regexp.Regexp) [][]int {
 			if nextPos >= len(line) {
 				break
 			}
-			_, size := utf8.DecodeRune(line[nextPos:])
-			nextPos += size
+			nextPos += firstRuneLen(line[nextPos:])
 		}
 		if nextPos >= len(line) {
 			break
 		}
 		// Any subsequent match starts at >= nextPos (> 0), so it must be
 		// preceded by a non-word rune starting at or after prevStart.
-		_, prevSize := utf8.DecodeLastRune(line[:nextPos])
-		prevStart := nextPos - prevSize
+		prevStart := lastRuneStart(line[:nextPos])
 		subLoc := contRe.FindSubmatchIndex(line[prevStart:])
 		if subLoc == nil {
 			break

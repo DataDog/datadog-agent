@@ -394,6 +394,14 @@ func TestGrepWordRegexpPunctuation(t *testing.T) {
 	stdout, _, code = cmdRun(t, "printf 'é@é\\n€@€\\n' | grep -w '@'", dir)
 	assert.Equal(t, 0, code)
 	assert.Equal(t, "€@€\n", stdout)
+
+	stdout, _, code = cmdRun(t, "printf '€€€\\n' | grep -o -w '€'", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "€\n€\n€\n", stdout)
+
+	stdout, _, code = cmdRun(t, "printf '€a\\n€€a\\n' | grep -o -w -E 'a*'", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "a\na\n", stdout)
 }
 
 // --- Line regexp ---
