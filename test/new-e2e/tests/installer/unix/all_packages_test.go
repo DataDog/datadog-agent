@@ -279,10 +279,26 @@ func (s *packageBaseSuite) RunInstallScript(params ...string) {
 	}
 }
 
+// datadogCollectionSourceSHA256 pins, per datadog.dd version, the sha256 of the
+// upstream source archive
+// https://github.com/ansible-collections/Datadog/archive/refs/tags/<version>.tar.gz,
+// vendored in the E2E artifact bucket (s3://agent-e2e-s3-bucket) under
+// fleet/<datadogCollectionSourceFile>. It backs the fallback used when Ansible
+// Galaxy is down (incident 65288). When collectionVersion is bumped, ask
+// #agent-devx-help to vendor the new archive and add its sha256 here.
+var datadogCollectionSourceSHA256 = map[string]string{
+	"6.5.0": "f98262e6cab2f255888f9ba89e5c3f3bd822682c8a903220eff9c0d45dca6255",
+}
+
+// datadogCollectionSourceFile is the file name of the vendored datadog.dd source
+// archive for version.
+func datadogCollectionSourceFile(version string) string {
+	return fmt.Sprintf("ansible-collections-Datadog-%s.tar.gz", version)
+}
+
 // installDatadogCollection installs version of the datadog.dd Ansible collection
 // with the pre-baked ansible. It tries Ansible Galaxy first and, when Galaxy keeps
-// failing (galaxy.ansible.com outage, incident 65288), builds the collection from
-// the matching GitHub source tag instead.
+// failing, falls back to the source archive vendored in the E2E artifact bucket.
 func (s *packageBaseSuite) installDatadogCollection(ansiblePrefix, version string) {
 	var galaxyErr error
 	for i := 0; i < 3; i++ {
@@ -294,48 +310,46 @@ func (s *packageBaseSuite) installDatadogCollection(ansiblePrefix, version strin
 			return
 		}
 	}
-	s.T().Logf("failed to install datadog.dd:%s from Ansible Galaxy after 3 attempts, falling back to the GitHub source: %v", version, galaxyErr)
+	s.T().Logf("failed to install datadog.dd:%s from Ansible Galaxy after 3 attempts, falling back to the E2E artifact bucket: %v", version, galaxyErr)
 
-	if _, githubErr := s.Env().RemoteHost.Execute(datadogCollectionFromGitHubCmd(ansiblePrefix, version)); githubErr != nil {
+	if err := s.installDatadogCollectionFromArtifactBucket(ansiblePrefix, version); err != nil {
 		s.Require().FailNowf("failed to install the datadog.dd collection",
-			"Ansible Galaxy failed after 3 attempts, last error:\n%v\n\nGitHub source fallback failed:\n%v", galaxyErr, githubErr)
+			"Ansible Galaxy failed after 3 attempts, last error:\n%v\n\nE2E artifact bucket fallback failed:\n%v", galaxyErr, err)
 	}
 }
 
-// datadogCollectionFromGitHubCmd returns a shell command that downloads the
-// source of the datadog.dd collection for version from GitHub, builds it and
-// installs the built artifact. Tags have no "v" prefix, "v<version>" is only a
-// fallback. The collection has no Ansible dependencies, hence --no-deps, which
-// also keeps ansible-galaxy from contacting Galaxy.
-func datadogCollectionFromGitHubCmd(ansiblePrefix, version string) string {
+// installDatadogCollectionFromArtifactBucket downloads the vendored datadog.dd
+// source archive for version from the E2E artifact bucket, checks it against
+// its pinned sha256, then builds and installs the collection.
+func (s *packageBaseSuite) installDatadogCollectionFromArtifactBucket(ansiblePrefix, version string) error {
+	file := datadogCollectionSourceFile(version)
+	key := "fleet/" + file
+	checksum, ok := datadogCollectionSourceSHA256[version]
+	if !ok {
+		return fmt.Errorf("no pinned sha256 for datadog.dd %s: vendor its GitHub source archive at %s and add its sha256 to datadogCollectionSourceSHA256", version, key)
+	}
+	archive := "/tmp/" + file
+	if err := s.Env().RemoteHost.HostArtifactClient.Get(key, archive); err != nil {
+		return fmt.Errorf("downloading %s: %w", key, err)
+	}
+	_, err := s.Env().RemoteHost.Execute(datadogCollectionFromSourceCmd(ansiblePrefix, version, archive, checksum))
+	return err
+}
+
+// datadogCollectionFromSourceCmd returns a shell command that checks the
+// datadog.dd source archive against checksum, then builds and installs the
+// collection. The collection has no Ansible dependencies, hence --no-deps,
+// which also keeps ansible-galaxy from contacting Galaxy.
+func datadogCollectionFromSourceCmd(ansiblePrefix, version, archive, checksum string) string {
 	return fmt.Sprintf(`set -e
 dir=$(mktemp -d)
-trap 'rm -rf "$dir"' EXIT
-fetch() {
-	if command -v curl >/dev/null 2>&1; then
-		curl -fsSL --retry 3 -o "$2" "$1"
-	else
-		wget -nv --tries=3 -O "$2" "$1"
-	fi
-}
-fetched=
-for tag in %[2]s v%[2]s; do
-	url="https://github.com/ansible-collections/Datadog/archive/refs/tags/$tag.tar.gz"
-	echo "Downloading $url"
-	if fetch "$url" "$dir/source.tar.gz"; then
-		fetched=1
-		break
-	fi
-done
-if [ -z "$fetched" ]; then
-	echo "could not download the datadog.dd %[2]s source from GitHub" >&2
-	exit 1
-fi
+trap 'rm -rf "$dir" "%[3]s"' EXIT
+echo "%[4]s  %[3]s" | sha256sum -c -
 mkdir "$dir/source"
-tar -xzf "$dir/source.tar.gz" -C "$dir/source" --strip-components=1
+tar -xzf "%[3]s" -C "$dir/source" --strip-components=1
 %[1]sansible-galaxy collection build --output-path "$dir" "$dir/source"
 %[1]sansible-galaxy collection install -vvv --no-deps "$dir/datadog-dd-%[2]s.tar.gz"
-`, ansiblePrefix, version)
+`, ansiblePrefix, version, archive, checksum)
 }
 
 func envForceInstall(pkg string) string {
