@@ -7,7 +7,6 @@ package filterlistimpl
 
 import (
 	"slices"
-	"strings"
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
@@ -99,9 +98,8 @@ var coreChecksLeastUsed = []string{
 	"system.swap.cached",
 }
 
-// coreChecksFilterList returns the metric_filterlist_core_checks names to drop.
-// matchPrefix is the metric_filterlist_match_prefix value applied to them.
-func coreChecksFilterList(config config.Component, matchPrefix bool, log log.Component) []string {
+// coreChecksFilterList returns the names to drop, without the except_exact names.
+func coreChecksFilterList(config config.Component, log log.Component) []string {
 	n := config.GetInt("metric_filterlist_core_checks.remove_least_used")
 	switch n {
 	case 0:
@@ -115,15 +113,9 @@ func coreChecksFilterList(config config.Component, matchPrefix bool, log log.Com
 	keep := config.GetStringSlice("metric_filterlist_core_checks.except_exact")
 	names := make([]string, 0, n)
 	for _, name := range coreChecksLeastUsed[:n] {
-		if slices.Contains(keep, name) {
-			continue
+		if !slices.Contains(keep, name) {
+			names = append(names, name)
 		}
-		// As a prefix, name would also drop a longer kept name.
-		if matchPrefix && slices.ContainsFunc(keep, func(k string) bool { return strings.HasPrefix(k, name) }) {
-			log.Warnf("metric_filterlist_core_checks: keeping %q, because metric_filterlist_match_prefix would make it drop a name in except_exact", name)
-			continue
-		}
-		names = append(names, name)
 	}
 	return names
 }

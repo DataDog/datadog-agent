@@ -123,22 +123,21 @@ func TestCoreChecksExceptExactDoesNotOverrideMetricFilterList(t *testing.T) {
 	require.True(t, matcher.Test("system.cpu.guestnice.total"))
 }
 
-func TestCoreChecksExceptExactWithMatchPrefix(t *testing.T) {
+func TestCoreChecksIgnoreMatchPrefix(t *testing.T) {
 	matcher := newTestFilterList(t, map[string]interface{}{
+		"metric_filterlist":                               []string{"custom"},
 		"metric_filterlist_match_prefix":                  true,
 		"metric_filterlist_core_checks.remove_least_used": 80,
-		"metric_filterlist_core_checks.except_exact": []string{
-			"system.mem.slab_reclaimable",
-			"system.fs.file_handles.allocated_unused",
-		},
+		"metric_filterlist_core_checks.except_exact":      []string{"system.mem.slab_reclaimable"},
 	}).GetMetricFilterList()
 
-	// The shorter names are kept, so that as prefixes they do not drop the excepted names.
+	// The core check names match exactly.
+	require.True(t, matcher.Test("system.net.tcp.in_csum_errors"))
+	require.False(t, matcher.Test("system.net.tcp.in_csum_errors.count"))
+	require.True(t, matcher.Test("system.mem.slab"))
 	require.False(t, matcher.Test("system.mem.slab_reclaimable"))
-	require.False(t, matcher.Test("system.mem.slab"))
-	require.False(t, matcher.Test("system.fs.file_handles.allocated_unused"))
-	require.False(t, matcher.Test("system.fs.file_handles.allocated"))
-	require.True(t, matcher.Test("system.cpu.guestnice.total"))
+	// metric_filterlist entries still match as prefixes.
+	require.True(t, matcher.Test("custom.metric"))
 }
 
 func TestCoreChecksSurviveRemoteConfig(t *testing.T) {
@@ -162,4 +161,22 @@ func TestCoreChecksSurviveRemoteConfig(t *testing.T) {
 	require.False(t, matcher.Test("rc.metric"))
 	require.True(t, matcher.Test("system.cpu.guestnice.total"))
 	require.False(t, matcher.Test("system.cpu.guest.total"))
+}
+
+func TestCoreChecksIgnoreMatchPrefixWithRemoteConfig(t *testing.T) {
+	fl := newTestFilterList(t, map[string]interface{}{
+		"metric_filterlist_match_prefix":                  true,
+		"metric_filterlist_core_checks.remove_least_used": 50,
+	})
+	callback := func(string, state.ApplyStatus) {}
+
+	for _, updates := range []map[string]state.RawConfig{
+		{"config1": {Config: []byte(`{"blocked_metrics": {"by_name": {"values": [{"metric_name": "rc.metric"}]}}}`)}},
+		{},
+	} {
+		fl.onFilterListUpdateCallback(updates, callback)
+		matcher := fl.GetMetricFilterList()
+		require.True(t, matcher.Test("system.net.tcp.in_csum_errors"))
+		require.False(t, matcher.Test("system.net.tcp.in_csum_errors.count"))
+	}
 }

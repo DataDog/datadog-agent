@@ -90,7 +90,7 @@ func NewFilterList(log log.Component, config config.Component, telemetryComp tel
 	compiledTag := compileTagFilterList(tagFilterListEntries, log)
 	fl.setTagFilterList(compiledTag)
 
-	fl.SetMetricFilterList(filterlist, filterlistPrefix, metricPrefixRules)
+	fl.setMetricFilterList(filterlist, coreChecksFilterList(config, log), filterlistPrefix, metricPrefixRules)
 
 	return fl
 }
@@ -98,7 +98,6 @@ func NewFilterList(log log.Component, config config.Component, telemetryComp tel
 func loadMetricFilterListConfig(config config.Component, log log.Component) ([]string, bool, []metricname.PrefixRule) {
 	filterlist := config.GetStringSlice("metric_filterlist")
 	filterlistPrefix := config.GetBool("metric_filterlist_match_prefix")
-	filterlist = slices.Concat(filterlist, coreChecksFilterList(config, filterlistPrefix, log))
 	filterlist = normalizeMetricNames(filterlist, filterlistPrefix, log)
 
 	var metricPrefixEntries []MetricPrefixListEntry
@@ -204,9 +203,14 @@ func normalizeMetricNames(names []string, matchPrefix bool, log log.Component) [
 // SetMetricFilterList updates the metric-name filter on all running workers.
 // prefixRules must already be normalized.
 func (fl *FilterList) SetMetricFilterList(metricNames []string, matchPrefix bool, prefixRules []metricname.PrefixRule) {
-	fl.log.Debugf("SetMetricFilterList with %d metrics, %d prefix rules", len(metricNames), len(prefixRules))
+	fl.setMetricFilterList(metricNames, nil, matchPrefix, prefixRules)
+}
 
-	filterList, droppedRules := metricname.NewMatcherWithPrefixRules(metricNames, matchPrefix, prefixRules)
+// setMetricFilterList is SetMetricFilterList plus exactNames, which matchPrefix does not affect.
+func (fl *FilterList) setMetricFilterList(metricNames, exactNames []string, matchPrefix bool, prefixRules []metricname.PrefixRule) {
+	fl.log.Debugf("SetMetricFilterList with %d metrics, %d exact metrics, %d prefix rules", len(metricNames), len(exactNames), len(prefixRules))
+
+	filterList, droppedRules := metricname.NewMatcherWithExact(metricNames, matchPrefix, exactNames, prefixRules)
 	for _, prefix := range droppedRules {
 		fl.log.Warnf("metric_filterlist_prefix: dropping entry %q: covered by an unconditional metric_filterlist prefix", prefix)
 	}
@@ -239,7 +243,7 @@ func (fl *FilterList) restoreMetricFilterListFromConfig() {
 	fl.log.Debug("Restoring metric filterlist from config.")
 
 	metricNames, matchPrefix, prefixRules := loadMetricFilterListConfig(fl.config, fl.log)
-	fl.SetMetricFilterList(metricNames, matchPrefix, prefixRules)
+	fl.setMetricFilterList(metricNames, coreChecksFilterList(fl.config, fl.log), matchPrefix, prefixRules)
 }
 
 func (fl *FilterList) restoreTagFilterListFromConfig() {

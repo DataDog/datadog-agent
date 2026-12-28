@@ -47,7 +47,13 @@ func NewMatcher(data []string, matchPrefix bool) Matcher {
 // rules must already be normalized. The second return lists rules shadowed by
 // an unconditional prefix.
 func NewMatcherWithPrefixRules(data []string, matchPrefix bool, rules []PrefixRule) (Matcher, []string) {
-	var exact, prefixes []string
+	return NewMatcherWithExact(data, matchPrefix, nil, rules)
+}
+
+// NewMatcherWithExact is NewMatcherWithPrefixRules plus exactData, which matchPrefix does not affect.
+func NewMatcherWithExact(data []string, matchPrefix bool, exactData []string, rules []PrefixRule) (Matcher, []string) {
+	exact := slices.Clone(exactData)
+	var prefixes []string
 
 	for _, entry := range data {
 		if matchPrefix {

@@ -9701,6 +9701,8 @@ properties:
     description: |-
       Removes the least used metrics of the cpu, disk, file_handle, io, memory and network checks,
       in addition to metric_filterlist.
+    tags:
+    - template_section:Agent
     properties:
       remove_least_used:
         node_type: setting

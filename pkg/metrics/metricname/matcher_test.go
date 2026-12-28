@@ -32,6 +32,19 @@ func TestNewMatcher(t *testing.T) {
 	assert.Equal(t, []string{"a-b", "a_b"}, check([]string{"a-b", "a_b"}))
 }
 
+func TestNewMatcherWithExact(t *testing.T) {
+	exactData := []string{"c.exact", "a"}
+	m, _ := NewMatcherWithExact([]string{"a"}, true, exactData, nil)
+
+	// "a" is a prefix from data, so it also covers the exact "a".
+	assert.Equal(t, []string{"a"}, m.prefixes)
+	assert.Equal(t, []string{"c.exact"}, m.exact)
+	assert.True(t, m.Test("c.exact"))
+	assert.False(t, m.Test("c.exact.count"), "exactData ignores matchPrefix")
+	assert.True(t, m.Test("a.b"))
+	assert.Equal(t, []string{"c.exact", "a"}, exactData, "exactData is not modified")
+}
+
 // TestNewMatcherDoesNotRewritePrefixEntries guards the failure mode that
 // normalizing entries would reintroduce: normalizing a prefix entry as if it
 // were a complete metric name strips its trailing separator, which widens it.
