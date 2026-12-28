@@ -237,6 +237,115 @@ func TestParseKubeletPods_ContainerStateTimestamps(t *testing.T) {
 	assert.True(t, terminated.CreatedAt.IsZero(), "CreatedAt should stay zero, the kubelet does not report it")
 }
 
+// TestParseKubeletPods_ImageID checks that a docker-pullable:// image ID loses
+// its prefix and the tag of its repo digest, and other image IDs stay as given.
+func TestParseKubeletPods_ImageID(t *testing.T) {
+	const digest = "sha256:5bef08742407efd622d243692b79ba0055383bbce12900324f75e56f589aedb0"
+	for _, tc := range []struct {
+		name    string
+		imageID string
+		want    string
+	}{
+		{name: "repo digest", imageID: "docker-pullable://nginx@" + digest, want: "nginx@" + digest},
+		{name: "tag and digest", imageID: "docker-pullable://nginx:1.23.0@" + digest, want: "nginx@" + digest},
+		{name: "registry port, tag and digest", imageID: "docker-pullable://registry.local:5000/nginx:1.23.0@" + digest, want: "registry.local:5000/nginx@" + digest},
+		{name: "image ID", imageID: digest, want: digest},
+		{name: "containerd tag and digest", imageID: "docker.io/library/nginx:1.23.0@" + digest, want: "docker.io/library/nginx:1.23.0@" + digest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pod := &kubelet.Pod{
+				Metadata: kubelet.PodMetadata{
+					Name:      "test-pod",
+					Namespace: "default",
+					UID:       "test-uid-123",
+				},
+				Spec: kubelet.Spec{
+					Containers: []kubelet.ContainerSpec{{Name: "test-container", Image: "nginx:1.23.0"}},
+				},
+				Status: kubelet.Status{
+					Containers: []kubelet.ContainerStatus{{
+						Name:    "test-container",
+						ID:      "docker://abc123",
+						Image:   "nginx:1.23.0",
+						ImageID: tc.imageID,
+					}},
+				},
+			}
+
+			mockStore := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
+				core.MockBundle(),
+				workloadmetafxmock.MockModule(workloadmeta.NewParams()),
+			))
+			var container *workloadmeta.Container
+			var kubePod *workloadmeta.KubernetesPod
+			for _, event := range ParseKubeletPods([]*kubelet.Pod{pod}, false, mockStore) {
+				switch e := event.Entity.(type) {
+				case *workloadmeta.Container:
+					container = e
+				case *workloadmeta.KubernetesPod:
+					kubePod = e
+				}
+			}
+			require.NotNil(t, container)
+			assert.Equal(t, tc.want, container.Image.ID)
+			require.NotNil(t, kubePod)
+			require.Len(t, kubePod.Containers, 1)
+			assert.Equal(t, tc.want, kubePod.Containers[0].Image.ID)
+			assert.Equal(t, "nginx", container.Image.Name)
+			assert.Equal(t, "1.23.0", container.Image.Tag)
+		})
+	}
+}
+
+// TestParseKubeletPods_StatusImageID checks that a container named by its status
+// alone takes the tagless image ID, and the name and tag of the reported image,
+// latest by default.
+func TestParseKubeletPods_StatusImageID(t *testing.T) {
+	const digest = "sha256:5bef08742407efd622d243692b79ba0055383bbce12900324f75e56f589aedb0"
+	const configDigest = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+	for _, tc := range []struct {
+		name        string
+		statusImage string
+		imageID     string
+		wantID      string
+		wantName    string
+		wantTag     string
+	}{
+		{name: "pinned tag", statusImage: "nginx:1.23.0", imageID: "docker-pullable://nginx:1.23.0@" + digest, wantID: "nginx@" + digest, wantName: "nginx", wantTag: "1.23.0"},
+		{name: "pinned tag, status by ID", statusImage: digest, imageID: "docker-pullable://nginx:1.23.0@" + digest, wantID: "nginx@" + digest, wantName: "nginx", wantTag: "1.23.0"},
+		{name: "containerd repo digest, status by ID", statusImage: configDigest, imageID: "docker.io/library/nginx@" + digest, wantID: "docker.io/library/nginx@" + digest, wantName: "docker.io/library/nginx", wantTag: "latest"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pod := &kubelet.Pod{
+				Metadata: kubelet.PodMetadata{Name: "test-pod", Namespace: "default", UID: "test-uid-123"},
+				Status: kubelet.Status{
+					Containers: []kubelet.ContainerStatus{{
+						Name:    "test-container",
+						ID:      "docker://abc123",
+						Image:   tc.statusImage,
+						ImageID: tc.imageID,
+					}},
+				},
+			}
+
+			mockStore := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
+				core.MockBundle(),
+				workloadmetafxmock.MockModule(workloadmeta.NewParams()),
+			))
+			var container *workloadmeta.Container
+			for _, event := range ParseKubeletPods([]*kubelet.Pod{pod}, false, mockStore) {
+				if c, ok := event.Entity.(*workloadmeta.Container); ok {
+					container = c
+				}
+			}
+			require.NotNil(t, container)
+			assert.Equal(t, tc.wantID, container.Image.ID)
+			assert.Equal(t, tc.wantName, container.Image.Name)
+			assert.Equal(t, tc.wantTag, container.Image.Tag)
+		})
+	}
+}
+
 // TestParseKubeletPods_NamespaceMetadataFromCache tests that namespace labels and annotations
 // are applied to pods from cached namespace metadata entities
 func TestParseKubeletPods_NamespaceMetadataFromCache(t *testing.T) {

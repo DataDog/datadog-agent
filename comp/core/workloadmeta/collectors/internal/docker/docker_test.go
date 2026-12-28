@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -380,13 +379,7 @@ func (f *fakeImages) ImageHistory(_ context.Context, ref string) ([]image.Histor
 func (f *fakeImages) UpdateImageName(imageID string, repoTags []string, repoDigests []string) string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	name := imageID
-	switch {
-	case len(repoTags) > 0:
-		name = slices.Min(repoTags)
-	case len(repoDigests) > 0:
-		name, _, _ = strings.Cut(slices.Min(repoDigests), "@")
-	}
+	name := docker.PreferredImageName(imageID, repoTags, repoDigests)
 	if f.names == nil {
 		f.names = make(map[string]string)
 	}
@@ -551,6 +544,52 @@ func TestHandleImageEventPullMissingHolder(t *testing.T) {
 		assertReadsAt(t, images, len(imageRefreshDelays), advance)
 		assertImage(t, c.store, oldImageID, oldImageID)
 	})
+}
+
+// TestHandleImageEventDigestReference checks the name, tags and digest
+// references the collector stores for an image with digests in RepoTags.
+func TestHandleImageEventDigestReference(t *testing.T) {
+	ref := "busybox@" + newImageID
+	pinned := "busybox:1.36.1@" + newImageID
+	for _, tc := range []struct {
+		name        string
+		repoTags    []string
+		repoDigests []string
+		wantName    string
+		wantTags    []string
+		wantDigests []string
+	}{
+		{name: "digest reference", repoTags: []string{ref}, repoDigests: []string{ref}, wantName: "busybox", wantDigests: []string{ref}},
+		{name: "tag and digest in one reference", repoTags: []string{pinned}, repoDigests: []string{pinned}, wantName: "busybox", wantDigests: []string{ref}},
+		{name: "tag and digest in RepoTags alone", repoTags: []string{pinned}, wantName: "busybox", wantDigests: []string{ref}},
+		{name: "tag", repoTags: []string{ref, "busybox:1.36.1"}, repoDigests: []string{ref}, wantName: "busybox:1.36.1", wantTags: []string{"busybox:1.36.1"}, wantDigests: []string{ref}},
+		{name: "tag beside a tag and digest", repoTags: []string{"busybox:1.36.1", pinned}, repoDigests: []string{ref}, wantName: "busybox:1.36.1", wantTags: []string{"busybox:1.36.1"}, wantDigests: []string{ref}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			images := &fakeImages{}
+			c := newImageCollector(t, images)
+			inBubble(t, func(t *testing.T, _ func(time.Duration)) {
+				images.set(newImageID, &image.InspectResponse{ID: newImageID, RepoTags: tc.repoTags, RepoDigests: tc.repoDigests})
+				require.NoError(t, c.handleImageEvent(t.Context(), &docker.ImageEvent{ImageID: newImageID, Action: events.ActionPull}, nil))
+				img, err := c.store.GetImage(newImageID)
+				require.NoError(t, err)
+				assert.Equal(t, tc.wantName, img.Name)
+				assert.Equal(t, tc.wantDigests, img.RepoDigests)
+				byTag, _ := tagRecords(c)
+				if len(tc.wantTags) == 0 {
+					assert.Empty(t, img.RepoTags)
+					assert.Empty(t, byTag)
+					return
+				}
+				assert.Equal(t, tc.wantTags, img.RepoTags)
+				wantByTag := make(map[string]string)
+				for _, tag := range tc.wantTags {
+					wantByTag[tag] = newImageID
+				}
+				assert.Equal(t, wantByTag, byTag)
+			})
+		})
+	}
 }
 
 // TestHandleImageEventHolderGone checks that an image that lost a tag and that

@@ -26,6 +26,7 @@ import (
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	dderrors "github.com/DataDog/datadog-agent/pkg/errors"
 	"github.com/DataDog/datadog-agent/pkg/util/cache"
+	containersimage "github.com/DataDog/datadog-agent/pkg/util/containers/image"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/retry"
 	cerrdefs "github.com/containerd/errdefs"
@@ -245,7 +246,7 @@ func (d *DockerUtil) cachedImageName(imageID string, repoTags []string, repoDige
 		return preferredName
 	}
 
-	preferredName := preferredImageName(imageID, repoTags, repoDigests)
+	preferredName := PreferredImageName(imageID, repoTags, repoDigests)
 	d.imageNameBySha[imageID] = preferredName
 	return preferredName
 }
@@ -254,27 +255,49 @@ func (d *DockerUtil) cachedImageName(imageID string, repoTags []string, repoDige
 // caches the name for GetPreferredImageName and ResolveImageName, and returns
 // it.
 func (d *DockerUtil) UpdateImageName(imageID string, repoTags []string, repoDigests []string) string {
-	name := preferredImageName(imageID, repoTags, repoDigests)
+	name := PreferredImageName(imageID, repoTags, repoDigests)
 	d.Lock()
 	defer d.Unlock()
 	d.imageNameBySha[imageID] = name
 	return name
 }
 
-// preferredImageName returns the name of an image from the tags and digests it
-// is given: its first repo tag in sorted order, else the repository of its
-// first repo digest, else its ID.
-func preferredImageName(imageID string, repoTags []string, repoDigests []string) string {
-	switch {
-	case len(repoTags) > 0:
-		return slices.Min(repoTags)
-	case len(repoDigests) > 0:
-		// Digests read like quay.io/foo/bar@sha256:hash.
-		name, _, _ := strings.Cut(slices.Min(repoDigests), "@")
-		return name
-	default:
+// PreferredImageName returns the first tag of an image in sorted order, else
+// the repository of its first digest reference in sorted order, else imageID.
+func PreferredImageName(imageID string, repoTags []string, repoDigests []string) string {
+	if tags := TagRefs(repoTags); len(tags) > 0 {
+		return slices.Min(tags)
+	}
+	refs := DigestRefs(repoTags, repoDigests)
+	if len(refs) == 0 {
 		return imageID
 	}
+	repo, _, _ := strings.Cut(slices.Min(refs), "@")
+	return repo
+}
+
+// TagRefs returns, in a new slice, the refs that are tags. Docker's containerd
+// image store lists digest references in an image's RepoTags too.
+func TagRefs(refs []string) []string {
+	return slices.DeleteFunc(slices.Clone(refs), func(ref string) bool {
+		return strings.Contains(ref, "@")
+	})
+}
+
+// DigestRefs returns, in a new slice, the digest references in repoDigests
+// then repoTags, each once with its tag dropped, as the classic store has them.
+func DigestRefs(repoTags []string, repoDigests []string) []string {
+	var digests []string
+	for _, ref := range slices.Concat(repoDigests, repoTags) {
+		if !strings.Contains(ref, "@") {
+			continue
+		}
+		ref = containersimage.RepoDigest(ref)
+		if !slices.Contains(digests, ref) {
+			digests = append(digests, ref)
+		}
+	}
+	return digests
 }
 
 // ForgetImageName drops the cached name of the image of imageID.

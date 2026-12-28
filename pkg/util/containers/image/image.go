@@ -37,6 +37,17 @@ func SplitRepoTag(repoTag string) (string, string) {
 	return repoTag, ""
 }
 
+// RepoDigest returns ref with its tag dropped when ref holds a digest, the
+// form Docker's classic image store records, such as busybox@sha256:<d>.
+func RepoDigest(ref string) string {
+	name, digest, ok := strings.Cut(ref, "@")
+	if !ok {
+		return ref
+	}
+	repo, _ := SplitRepoTag(name)
+	return repo + "@" + digest
+}
+
 // SplitImageName splits a valid image name (from ResolveImageName) and returns:
 //   - the "long image name" with registry and prefix, without tag
 //   - the registry
