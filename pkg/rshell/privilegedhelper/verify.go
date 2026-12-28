@@ -8,9 +8,7 @@ package privilegedhelper
 import (
 	"errors"
 	"fmt"
-	"path"
 	"slices"
-	"strings"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -141,7 +139,7 @@ func (c *Credential) Verify(req ExecuteRequest, now time.Time) (*VerifiedCommand
 	agentPolicy := req.AgentPolicy
 	if agentPolicy != nil {
 		if agentPolicy.AllowedCommands != nil {
-			effectiveAllowedCommands = intersectCommands(effectiveAllowedCommands, agentPolicy.AllowedCommands)
+			effectiveAllowedCommands = IntersectAllowedCommands(effectiveAllowedCommands, agentPolicy.AllowedCommands)
 		}
 		if agentPolicy.AllowedPaths != nil {
 			effectiveAllowedPaths = intersectPaths(effectiveAllowedPaths, agentPolicy.AllowedPaths)
@@ -154,7 +152,7 @@ func (c *Credential) Verify(req ExecuteRequest, now time.Time) (*VerifiedCommand
 		}
 	}
 	if !c.trustBackendPolicy {
-		effectiveAllowedCommands = intersectCommands(effectiveAllowedCommands, c.AllowedCommands)
+		effectiveAllowedCommands = IntersectAllowedCommands(effectiveAllowedCommands, c.AllowedCommands)
 		effectiveAllowedPaths = intersectPaths(effectiveAllowedPaths, c.AllowedPaths)
 		effectiveAllowedSystemServices = intersectSystemServices(effectiveAllowedSystemServices, c.AllowedSystemServices)
 		effectiveElevatableCommands = intersectExact(effectiveElevatableCommands, c.ElevatableCommands)
@@ -252,126 +250,6 @@ func stringListField(inputs *structpb.Struct, name string) ([]string, error) {
 		result = append(result, value.StringValue)
 	}
 	return result, nil
-}
-
-func intersectCommands(requested, configured []string) []string {
-	if slices.Contains(configured, "rshell:*") {
-		result := make([]string, 0, len(requested))
-		for _, value := range requested {
-			if strings.HasPrefix(value, "rshell:") && value != "rshell:" && !slices.Contains(result, value) {
-				result = append(result, value)
-			}
-		}
-		return result
-	}
-	return intersectExact(requested, configured)
-}
-
-type pathPolicy struct {
-	value     string
-	readWrite bool
-}
-
-func parsePathPolicy(value string) pathPolicy {
-	policy := pathPolicy{value: value}
-	// Strip exactly one terminal access suffix, matching allowedpaths and
-	// Landlock: "/x:ro:rw" grants read-write on the directory "/x:ro".
-	if before, ok := strings.CutSuffix(value, ":rw"); ok {
-		policy.value = before
-		policy.readWrite = true
-	} else if before, ok := strings.CutSuffix(value, ":ro"); ok {
-		policy.value = before
-	}
-	policy.value = path.Clean(policy.value)
-	return policy
-}
-
-func containsPath(root, candidate string) bool {
-	return root == "/" || candidate == root || strings.HasPrefix(candidate, root+"/")
-}
-
-func intersectPaths(requested, configured []string) []string {
-	result := make([]string, 0, len(requested))
-	for _, requestedValue := range requested {
-		req := parsePathPolicy(requestedValue)
-		if !path.IsAbs(req.value) {
-			continue
-		}
-		for _, configuredValue := range configured {
-			cfg := parsePathPolicy(configuredValue)
-			if !path.IsAbs(cfg.value) {
-				continue
-			}
-			var narrower string
-			switch {
-			case containsPath(cfg.value, req.value):
-				narrower = req.value
-			case containsPath(req.value, cfg.value):
-				narrower = cfg.value
-			default:
-				continue
-			}
-			if req.readWrite && cfg.readWrite {
-				narrower += ":rw"
-			} else if strings.HasSuffix(narrower, ":ro") || strings.HasSuffix(narrower, ":rw") {
-				// Downstream parsers always treat a terminal suffix as an
-				// access mode, so a read-only directory literally named
-				// "x:rw" must keep an explicit ":ro" or it becomes a
-				// read-write grant on "x".
-				narrower += ":ro"
-			}
-			narrowerPolicy := parsePathPolicy(narrower)
-			existing := -1
-			for i, value := range result {
-				if parsePathPolicy(value).value == narrowerPolicy.value {
-					existing = i
-					break
-				}
-			}
-			if existing == -1 {
-				result = append(result, narrower)
-			} else if narrowerPolicy.readWrite {
-				// Each candidate is already the intersection of one signed
-				// and one local grant. If any candidate grants read-write,
-				// retain it when collapsing duplicate normalized paths.
-				// This prevents an earlier read-only duplicate from
-				// shadowing the mutually authorized write grant.
-				result[existing] = narrower
-			}
-		}
-	}
-	return result
-}
-
-// normalizeEffectivePaths merges duplicate paths, preferring read-write:
-// ["/:ro", "/:rw"] and ["/:rw", "/:ro"] both become ["/:rw"].
-// Parent and child paths remain distinct. Landlock rejects
-// ["/tmp:rw", "/tmp/readonly:ro"] because its additive grants cannot make a
-// child read-only beneath a writable parent.
-func normalizeEffectivePaths(values []string) []string {
-	if values == nil {
-		return nil
-	}
-	result := make([]string, 0, len(values))
-	indexes := make(map[string]int, len(values))
-	for _, value := range values {
-		policy := parsePathPolicy(value)
-		if !path.IsAbs(policy.value) {
-			// Preserve invalid paths for fail-closed sandbox validation.
-			result = append(result, value)
-			continue
-		}
-		index, exists := indexes[policy.value]
-		if !exists {
-			indexes[policy.value] = len(result)
-			result = append(result, value)
-			continue
-		}
-		if policy.readWrite {
-			result[index] = value
-		}
-	}
-	return result
 }
 
 func intersectExact(requested, configured []string) []string {

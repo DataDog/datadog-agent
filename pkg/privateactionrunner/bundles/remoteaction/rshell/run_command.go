@@ -146,7 +146,7 @@ func newRunCommandHandler(cfg RunCommandHandlerConfig, mode interp.Mode) *RunCom
 
 	services := cloneSystemServiceAllowlist(cfg.OperatorAllowedSystemServices)
 	return &RunCommandHandler{
-		operatorAllowedPaths:              reducePathListToBroadest(cleanPathList(cfg.OperatorAllowedPaths)),
+		operatorAllowedPaths:              privilegedhelper.ReducePathListToBroadest(privilegedhelper.CleanPathList(cfg.OperatorAllowedPaths)),
 		operatorAllowedCommands:           commands,
 		operatorAllowedSystemServices:     services,
 		disableCommandTelemetry:           cfg.DisableDetailedTelemetry,
@@ -174,8 +174,7 @@ func NewRunRemediationCommandHandler(cfg RunCommandHandlerConfig) *RunCommandHan
 // the signed task list limited to the rshell command namespace, narrowed by
 // agent-side commands.
 func (h *RunCommandHandler) filterAllowedCommands(backendAllowed []string) []string {
-	backendAllowed = onlyRshellPrefixedCommands(backendAllowed)
-	return intersectAllowedCommands(backendAllowed, h.operatorAllowedCommands)
+	return privilegedhelper.IntersectAllowedCommands(backendAllowed, h.operatorAllowedCommands)
 }
 
 // filterAllowedPaths returns the effective path allowlist passed to rshell:
@@ -187,8 +186,8 @@ func (h *RunCommandHandler) filterAllowedCommands(backendAllowed []string) []str
 //  4. Remove same-path read-only entries when a read-write entry exists. For example,
 //     if `/var/log:ro` and `/var/log:rw` both exist, only `/var/log:rw` is kept.
 func (h *RunCommandHandler) filterAllowedPaths(backend []string) []string {
-	backendPaths := cleanPathList(backend)
-	return intersectAllowedPathsByAccess(h.operatorAllowedPaths, backendPaths)
+	backendPaths := privilegedhelper.CleanPathList(backend)
+	return privilegedhelper.IntersectAllowedPathsByAccess(h.operatorAllowedPaths, backendPaths)
 }
 
 // backendSystemServiceGrants converts the backend policy into a deterministic

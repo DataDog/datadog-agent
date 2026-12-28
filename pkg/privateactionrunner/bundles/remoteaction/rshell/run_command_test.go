@@ -74,7 +74,7 @@ func systemServiceActions(actions ...string) *structpb.ListValue {
 func defaultRunCommandHandlerConfig() RunCommandHandlerConfig {
 	return RunCommandHandlerConfig{
 		OperatorAllowedPaths:    []string{par.RShellPathAllowAll},
-		OperatorAllowedCommands: []string{rShellCommandAllowAllWildcard},
+		OperatorAllowedCommands: []string{privilegedhelper.CommandAllowAllWildcard},
 	}
 }
 
@@ -114,7 +114,7 @@ func TestFilterAllowedCommandsUsesBackendPayload(t *testing.T) {
 		},
 		{
 			name:    "wildcard token itself is ignored",
-			backend: []string{rShellCommandAllowAllWildcard, "rshell:echo"},
+			backend: []string{privilegedhelper.CommandAllowAllWildcard, "rshell:echo"},
 			want:    []string{"rshell:echo"},
 		},
 		{
@@ -139,12 +139,12 @@ func TestFilterAllowedCommandsUsesBackendPayload(t *testing.T) {
 }
 
 func TestFilterAllowedCommandsDefaultOperatorPolicyEqualsBackendPolicy(t *testing.T) {
-	backend := []string{"rshell:echo", "rshell:cat", "evil:curl", "rshell:", rShellCommandAllowAllWildcard}
+	backend := []string{"rshell:echo", "rshell:cat", "evil:curl", "rshell:", privilegedhelper.CommandAllowAllWildcard}
 	handler := newDefaultRunCommandHandler()
 
 	got := handler.filterAllowedCommands(backend)
 
-	assert.Equal(t, onlyRshellPrefixedCommands(backend), got)
+	assert.Equal(t, privilegedhelper.FilterRshellCommands(backend), got)
 }
 
 func TestFilterAllowedCommandsIntersectsAgentAllowlist(t *testing.T) {
@@ -174,7 +174,7 @@ func TestFilterAllowedCommandsIntersectsAgentAllowlist(t *testing.T) {
 		},
 		{
 			name:     "agent wildcard leaves backend rshell commands intact",
-			agent:    []string{rShellCommandAllowAllWildcard},
+			agent:    []string{privilegedhelper.CommandAllowAllWildcard},
 			backend:  []string{"rshell:echo", "evil:cat", "rshell:cat"},
 			expected: []string{"rshell:echo", "rshell:cat"},
 		},
@@ -417,7 +417,7 @@ func TestFilterAllowedPathsDefaultOperatorPolicyEqualsReducedBackendPolicy(t *te
 
 	got := handler.filterAllowedPaths(backend)
 
-	assert.Equal(t, reducePathListToBroadest(cleanPathList(backend)), got)
+	assert.Equal(t, privilegedhelper.ReducePathListToBroadest(privilegedhelper.CleanPathList(backend)), got)
 }
 
 func TestFilterAllowedPathsIntersectsAgentAllowlistByAccess(t *testing.T) {
@@ -849,7 +849,7 @@ func TestBuildAgentPolicyOnlyAllowedCommandsConfiguredLeavesOtherAxesNil(t *test
 func TestBuildAgentPolicyOnlyElevatableCommandsConfiguredLeavesOtherAxesNil(t *testing.T) {
 	handler := NewRunCommandHandler(RunCommandHandlerConfig{
 		OperatorAllowedPaths:       []string{par.RShellPathAllowAll},
-		OperatorAllowedCommands:    []string{rShellCommandAllowAllWildcard},
+		OperatorAllowedCommands:    []string{privilegedhelper.CommandAllowAllWildcard},
 		OperatorElevatableCommands: []string{"rshell:journalctl", "rshell:systemctl"},
 	})
 
@@ -896,7 +896,7 @@ func TestBuildAgentPolicyAllAxesConfigured(t *testing.T) {
 func TestBuildAgentPolicyExplicitlyEmptyAllowedSystemServicesConfiguredIsKillSwitch(t *testing.T) {
 	handler := NewRunCommandHandler(RunCommandHandlerConfig{
 		OperatorAllowedPaths:          []string{par.RShellPathAllowAll},
-		OperatorAllowedCommands:       []string{rShellCommandAllowAllWildcard},
+		OperatorAllowedCommands:       []string{privilegedhelper.CommandAllowAllWildcard},
 		OperatorAllowedSystemServices: map[string][]string{},
 	})
 
@@ -1041,7 +1041,7 @@ func TestRunCommandLogsBackendAndEffectiveSystemServicePolicies(t *testing.T) {
 
 	handler := NewRunCommandHandler(RunCommandHandlerConfig{
 		OperatorAllowedPaths:    []string{par.RShellPathAllowAll},
-		OperatorAllowedCommands: []string{rShellCommandAllowAllWildcard},
+		OperatorAllowedCommands: []string{privilegedhelper.CommandAllowAllWildcard},
 		OperatorAllowedSystemServices: map[string][]string{
 			"mysql.service": {"read"},
 		},
@@ -1069,7 +1069,7 @@ func TestRunCommandLogsSettingsAtInfoLevel(t *testing.T) {
 
 	handler := NewRunCommandHandler(RunCommandHandlerConfig{
 		OperatorAllowedPaths:     []string{par.RShellPathAllowAll},
-		OperatorAllowedCommands:  []string{rShellCommandAllowAllWildcard},
+		OperatorAllowedCommands:  []string{privilegedhelper.CommandAllowAllWildcard},
 		DisableDetailedTelemetry: true,
 	})
 	task := makeTask("echo hello", []string{"rshell:echo"})

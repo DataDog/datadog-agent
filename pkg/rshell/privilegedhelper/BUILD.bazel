@@ -32,6 +32,7 @@ go_library(
         "credential_file_linux.go",
         "credential_file_other.go",
         "director_proof.go",
+        "policy.go",
         "protocol.go",
         "server.go",
         "verify.go",
@@ -58,6 +59,7 @@ dd_agent_go_test(
     name = "privilegedhelper_test",
     srcs = [
         "director_proof_test.go",
+        "policy_test.go",
         "protocol_test.go",
         "verify_ro_suffix_nonwindows_test.go",
         "verify_test.go",
