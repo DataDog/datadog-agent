@@ -749,7 +749,7 @@ func TestGrepMaxCountStdinPosition(t *testing.T) {
 		},
 		{
 			name:       "m1 on pipe does not error on unseekable stdin",
-			script:     "printf 'hit\\nafter\\n' | { grep -m1 hit; cat; }",
+			script:     "printf 'hit\\nafter\\n' | { grep -m1 hit; cat >/dev/null; }",
 			wantStdout: "hit\n",
 		},
 		{
