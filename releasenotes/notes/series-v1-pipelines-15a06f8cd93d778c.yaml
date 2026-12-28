@@ -1,0 +1,8 @@
+---
+enhancements:
+  - |
+    Series sent to the v1 intake (``use_v2_api.series: false``) now follow the
+    same per-endpoint routing as v2 and v3: the Multi-Region Failover
+    ``multi_region_failover.metric_allowlist`` applies,
+    ``experimental.metrics_endpoint_routing`` can be enabled, and autoscaling
+    failover metrics are sent to the Cluster Agent.

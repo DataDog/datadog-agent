@@ -74,16 +74,14 @@ func TestMetricsEndpointRoutingUnknownEndpoint(t *testing.T) {
 	}
 }
 
-func TestMetricsEndpointRoutingRequiresV2(t *testing.T) {
+func TestMetricsEndpointRoutingAllowsV1Series(t *testing.T) {
 	for _, field := range []string{"metric_allowlist", "metric_prefix_allowlist"} {
 		t.Run(field, func(t *testing.T) {
 			cfg := configmock.New(t)
 			cfg.SetInTest("use_v2_api.series", false)
+			cfg.SetInTest(MetricsEndpointRoutingKey+"."+field, map[string][]string{"https://app.datadoghq.com.": {}})
 			_, err := GetMultipleEndpoints(cfg)
 			require.NoError(t, err)
-			cfg.SetInTest(MetricsEndpointRoutingKey+"."+field, map[string][]string{"https://app.datadoghq.com": {}})
-			_, err = GetMultipleEndpoints(cfg)
-			require.ErrorContains(t, err, "requires use_v2_api.series")
 		})
 	}
 }

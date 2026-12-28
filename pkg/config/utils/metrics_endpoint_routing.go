@@ -36,10 +36,6 @@ func readMetricsEndpointRouting(c model.Reader, additional map[string][]string) 
 	routing.MetricAllowlist = readMetricAllowlist(c, "metric_allowlist")
 	routing.MetricPrefixAllowlist = readMetricAllowlist(c, "metric_prefix_allowlist")
 	routing.DogstatsdOnly = c.GetBool(MetricsEndpointRoutingKey + ".dogstatsd_only")
-	hasPolicies := len(routing.MetricAllowlist) > 0 || len(routing.MetricPrefixAllowlist) > 0
-	if hasPolicies && !c.GetBool("use_v2_api.series") {
-		return routing, fmt.Errorf("%s requires use_v2_api.series to be enabled", MetricsEndpointRoutingKey)
-	}
 	routing.PrimaryEndpointURL = GetInfraEndpoint(c)
 	for _, policies := range []map[string][]string{routing.MetricAllowlist, routing.MetricPrefixAllowlist} {
 		for endpoint := range policies {

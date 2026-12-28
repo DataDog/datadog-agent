@@ -65,7 +65,7 @@ func TestPayloadsBuilderV3(t *testing.T) {
 
 	pipelineConfig := PipelineConfig{
 		Filter: AllowAllFilter{},
-		V3:     true,
+		Format: FormatV3,
 	}
 	pipelineContext := &PipelineContext{}
 
@@ -170,7 +170,7 @@ func TestPayloadsBuilderV3_Unit(t *testing.T) {
 
 	pipelineConfig := PipelineConfig{
 		Filter: AllowAllFilter{},
-		V3:     true,
+		Format: FormatV3,
 	}
 	pipelineContext := &PipelineContext{}
 
@@ -247,7 +247,7 @@ func BenchmarkPayloadsBuilderV3(b *testing.B) {
 
 	pipelineConfig := PipelineConfig{
 		Filter: AllowAllFilter{},
-		V3:     true,
+		Format: FormatV3,
 	}
 	pipelineContext := &PipelineContext{}
 
@@ -282,7 +282,7 @@ func BenchmarkPayloadsBuilderV3SortedTags(b *testing.B) {
 				Tags:   tagset.NewCompositeTags(tags[:n/2], tags[n/2:]),
 				Points: []metrics.Point{{Ts: ts, Value: 3.14}},
 			}
-			pipelineConfig := PipelineConfig{Filter: AllowAllFilter{}, V3: true}
+			pipelineConfig := PipelineConfig{Filter: AllowAllFilter{}, Format: FormatV3}
 			pipelineContext := &PipelineContext{}
 			pb, err := newPayloadsBuilderV3(500_000, 2_000_000, 10_000, noopimpl.New(), pipelineConfig, pipelineContext)
 			if err != nil {
@@ -309,7 +309,7 @@ func BenchmarkPayloadsBuilderV3SortedTags(b *testing.B) {
 			Tags:   tagset.NewCompositeTags(unsorted[:7], unsorted[7:]),
 			Points: []metrics.Point{{Ts: ts, Value: 3.14}},
 		}
-		pipelineConfig := PipelineConfig{Filter: AllowAllFilter{}, V3: true}
+		pipelineConfig := PipelineConfig{Filter: AllowAllFilter{}, Format: FormatV3}
 		pipelineContext := &PipelineContext{}
 		pb, err := newPayloadsBuilderV3(500_000, 2_000_000, 10_000, noopimpl.New(), pipelineConfig, pipelineContext)
 		if err != nil {
@@ -361,7 +361,7 @@ func TestPayloadBuildersV3_Split(t *testing.T) {
 	}
 	pipelineConfig := PipelineConfig{
 		Filter: AllowAllFilter{},
-		V3:     true,
+		Format: FormatV3,
 	}
 	pipelineContext := &PipelineContext{}
 	pb, err := newPayloadsBuilderV3(208, 10000, 1000_0000, noopimpl.New(), pipelineConfig, pipelineContext)
@@ -405,7 +405,7 @@ func TestPayloadsBuilderV3_SplitTooBig(t *testing.T) {
 	}
 	pipelineConfig := PipelineConfig{
 		Filter: AllowAllFilter{},
-		V3:     true,
+		Format: FormatV3,
 	}
 	pipelineContext := &PipelineContext{}
 	pb, err := newPayloadsBuilderV3(200, 10000, 1000_0000, noopimpl.New(), pipelineConfig, pipelineContext)
@@ -447,7 +447,7 @@ func TestPayloadsBuilderV3_PointsLimit(t *testing.T) {
 
 	pipelineConfig := PipelineConfig{
 		Filter: AllowAllFilter{},
-		V3:     true,
+		Format: FormatV3,
 	}
 	pipelineContext := &PipelineContext{}
 	pb, err := newPayloadsBuilderV3(1000_0000, 1000_000, 10, noopimpl.New(), pipelineConfig, pipelineContext)
@@ -473,7 +473,7 @@ func TestPayloadsBuilderV3_ReservedSpace(t *testing.T) {
 
 	pipelineConfig := PipelineConfig{
 		Filter: AllowAllFilter{},
-		V3:     true,
+		Format: FormatV3,
 	}
 	pipelineContext := &PipelineContext{}
 	pb, err := newPayloadsBuilderV3(500, 2_000, 10_000, noopimpl.New(), pipelineConfig, pipelineContext)
@@ -487,7 +487,7 @@ func TestPayloadsBuilderV3_ReservedSpace(t *testing.T) {
 func TestPayloadsBuilderV3_Tags(t *testing.T) {
 	pipelineConfig := PipelineConfig{
 		Filter: AllowAllFilter{},
-		V3:     true,
+		Format: FormatV3,
 	}
 	pipelineContext := &PipelineContext{}
 	pb, err := newPayloadsBuilderV3(1000, 1000, 1000, noopimpl.New(), pipelineConfig, pipelineContext)
@@ -556,7 +556,7 @@ func TestPayloadsBuilderV3_Sketch(t *testing.T) {
 
 	pipelineConfig := PipelineConfig{
 		Filter: AllowAllFilter{},
-		V3:     true,
+		Format: FormatV3,
 	}
 	pipelineContext := &PipelineContext{}
 
@@ -722,7 +722,7 @@ func TestNewSeriesPayloadBuilderV3WithConfig(t *testing.T) {
 
 	pipelineConfig := PipelineConfig{
 		Filter: AllowAllFilter{},
-		V3:     true,
+		Format: FormatV3,
 	}
 	pb, err := newSeriesPayloadBuilderV3WithConfig(cfg, noopimpl.New(), pipelineConfig, &PipelineContext{})
 	require.NoError(t, err)
@@ -742,7 +742,7 @@ func TestNewSketchesPayloadBuilderV3WithConfig(t *testing.T) {
 
 		pipelineConfig := PipelineConfig{
 			Filter: AllowAllFilter{},
-			V3:     true,
+			Format: FormatV3,
 		}
 		pb, err := newSketchesPayloadBuilderV3WithConfig(cfg, noopimpl.New(), pipelineConfig, &PipelineContext{})
 		require.NoError(t, err)
@@ -762,7 +762,7 @@ func TestNewSketchesPayloadBuilderV3WithConfig(t *testing.T) {
 
 		pipelineConfig := PipelineConfig{
 			Filter: AllowAllFilter{},
-			V3:     true,
+			Format: FormatV3,
 		}
 		pb, err := newSketchesPayloadBuilderV3WithConfig(cfg, noopimpl.New(), pipelineConfig, &PipelineContext{})
 		require.NoError(t, err)

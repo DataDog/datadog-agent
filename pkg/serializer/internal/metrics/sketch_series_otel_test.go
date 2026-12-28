@@ -74,7 +74,7 @@ func TestSketchSeriesMarshalSplitCompressOtelHistograms(t *testing.T) {
 	compressor := metricscompression.NewComponent(metricscompression.Requires{Cfg: mockConfig}).Comp
 
 	t.Run("v3 writes all flavors", func(t *testing.T) {
-		v3 := PipelineConfig{Filter: AllowAllFilter{}, V3: true}
+		v3 := PipelineConfig{Filter: AllowAllFilter{}, Format: FormatV3}
 		pipelines := PipelineSet{v3: {}}
 		err := SketchSeriesList{SketchesSource: otelHistogramsSource()}.MarshalSplitCompressPipelines(mockConfig, compressor, pipelines, logmock.New(t))
 		require.NoError(t, err)

@@ -47,6 +47,7 @@ func sendRoutedMetrics(t *testing.T, version string, sketch bool, dogstatsdOnly 
 	cfg.SetInTest("dd_url", routingPrimary)
 	cfg.SetInTest("api_key", "fake-key")
 	cfg.SetInTest("additional_endpoints", map[string][]string{routingSecondary: {"fake-key"}, routingEmpty: {"fake-key"}, routingNoMatch: {"fake-key"}})
+	cfg.SetInTest("use_v2_api.series", version != "v1")
 	cfg.SetInTest("use_v3_api.series.enabled", strconv.FormatBool(version == "v3"))
 	cfg.SetInTest("use_v3_api.distributions.enabled", strconv.FormatBool(version == "v3"))
 	cfg.SetInTest("serializer_compressor_kind", "zstd")
@@ -82,8 +83,15 @@ func sendRoutedMetrics(t *testing.T, version string, sketch bool, dogstatsdOnly 
 		if sketch {
 			kind = metricsKindSketches
 		}
-		require.Equal(t, metricsEndpointFor(kind, version == "v3"), tx.Endpoint)
-		require.Equal(t, "application/x-protobuf", tx.Headers.Get("Content-Type"))
+		format, contentType := metricsserializer.FormatV2, "application/x-protobuf"
+		switch version {
+		case "v1":
+			format, contentType = metricsserializer.FormatV1, "application/json"
+		case "v3":
+			format = metricsserializer.FormatV3
+		}
+		require.Equal(t, metricsEndpointFor(kind, format), tx.Endpoint)
+		require.Equal(t, contentType, tx.Headers.Get("Content-Type"))
 	}).Return(nil)
 	if sketch {
 		source := metrics.NewSketchesSourceTest()
@@ -107,8 +115,11 @@ func sendRoutedMetrics(t *testing.T, version string, sketch bool, dogstatsdOnly 
 }
 
 func TestEndpointMetricRoutingPayloads(t *testing.T) {
-	for _, version := range []string{"v2", "v3"} {
+	for _, version := range []string{"v1", "v2", "v3"} {
 		for _, sketch := range []bool{false, true} {
+			if version == "v1" && sketch {
+				continue // sketches have no v1 format
+			}
 			t.Run(fmt.Sprintf("%s/sketch=%t", version, sketch), func(t *testing.T) {
 				allNames := []string{"critical.slo", "billing.latency", "normalized-metric", "other.metric", "literal-name"}
 				var sent []routedMetric
@@ -133,8 +144,11 @@ func TestEndpointMetricRoutingPayloads(t *testing.T) {
 }
 
 func TestEndpointMetricRoutingPayloadsDogstatsdOnly(t *testing.T) {
-	for _, version := range []string{"v2", "v3"} {
+	for _, version := range []string{"v1", "v2", "v3"} {
 		for _, sketch := range []bool{false, true} {
+			if version == "v1" && sketch {
+				continue // sketches have no v1 format
+			}
 			t.Run(fmt.Sprintf("%s/sketch=%t", version, sketch), func(t *testing.T) {
 				received := sendRoutedMetrics(t, version, sketch, true, []routedMetric{
 					{"critical.slo", metrics.MetricSourceDogstatsd},

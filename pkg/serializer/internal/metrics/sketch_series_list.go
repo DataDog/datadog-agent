@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"errors"
 	"expvar"
+	"fmt"
 
 	"github.com/richardartoul/molecule"
 
@@ -63,15 +64,18 @@ func (sl SketchSeriesList) MarshalSplitCompressPipelines(config config.Component
 	pbs := make([]sketchWriter, 0, len(pipelines))
 	for pipelineConfig, pipelineContext := range pipelines {
 		var pb sketchWriter
-		if !pipelineConfig.V3 {
+		switch pipelineConfig.Format {
+		case FormatV2:
 			bufferContext := marshaler.NewBufferContext()
 			pb = newPayloadsBuilder(bufferContext, config, strategy, logger, pipelineConfig, pipelineContext)
-		} else {
+		case FormatV3:
 			pbv3, err := newSketchesPayloadBuilderV3WithConfig(config, strategy, pipelineConfig, pipelineContext)
 			if err != nil {
 				return err
 			}
 			pb = pbv3
+		default:
+			return fmt.Errorf("unsupported sketch payload format %d", pipelineConfig.Format)
 		}
 
 		pbs = append(pbs, pb)

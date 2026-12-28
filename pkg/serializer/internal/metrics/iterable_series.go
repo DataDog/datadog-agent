@@ -113,28 +113,32 @@ type serieWriter interface {
 // MarshalSplitCompressPipelines uses the stream compressor to marshal and
 // compress series payloads, allowing multiple variants to be generated in a
 // single pass over the input data. If a compressed payload is larger than the
-// max, a new payload will be generated. This method returns a slice of
-// compressed protobuf marshaled MetricPayload objects.
+// max, a new payload will be generated. Each pipeline's payloads are added to
+// its context in the pipeline's format.
 func (series *IterableSeries) MarshalSplitCompressPipelines(config config.Component, strategy compression.Component, pipelines PipelineSet) error {
 	pbs := make([]serieWriter, 0, len(pipelines))
 	var sw serieWriter
 	for pipelineConfig, pipelineContext := range pipelines {
-		if !pipelineConfig.V3 {
+		switch pipelineConfig.Format {
+		case FormatV1:
+			sw = newSeriesPayloadBuilderV1(config, strategy, pipelineConfig, pipelineContext)
+		case FormatV2:
 			bufferContext := marshaler.NewBufferContext()
 			pb, err := series.NewPayloadsBuilder(bufferContext, config, strategy, pipelineConfig, pipelineContext)
 			if err != nil {
 				return err
 			}
 			sw = &pb
-			pbs = append(pbs, sw)
-		} else {
+		case FormatV3:
 			pb, err := newSeriesPayloadBuilderV3WithConfig(config, strategy, pipelineConfig, pipelineContext)
 			if err != nil {
 				return err
 			}
 			sw = pb
-			pbs = append(pbs, sw)
+		default:
+			return fmt.Errorf("unsupported series payload format %d", pipelineConfig.Format)
 		}
+		pbs = append(pbs, sw)
 		err := sw.startPayload()
 		if err != nil {
 			return err

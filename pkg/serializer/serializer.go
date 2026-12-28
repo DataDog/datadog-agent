@@ -190,11 +190,6 @@ func (s *Serializer) serializeStreamablePayload(payload marshaler.StreamJSONMars
 	return payloads, s.jsonExtraHeadersWithCompression, err
 }
 
-func (s *Serializer) serializeIterableStreamablePayload(payload marshaler.IterableStreamJSONMarshaler, policy stream.OnErrItemTooBigPolicy) (transaction.BytesPayloads, http.Header, error) {
-	payloads, err := s.seriesJSONPayloadBuilder.BuildWithOnErrItemTooBigPolicy(payload, policy)
-	return payloads, s.jsonExtraHeadersWithCompression, err
-}
-
 // SendEvents serializes a list of event and sends the payload to the forwarder
 func (s *Serializer) SendEvents(events event.Events) error {
 	if !s.enableEvents {
@@ -263,27 +258,21 @@ func (s *Serializer) SendIterableSeries(serieSource metrics.SerieSource) error {
 	}
 
 	seriesSerializer := metricsserializer.CreateIterableSeries(serieSource)
-	useV1API := !s.config.GetBool("use_v2_api.series")
-
-	var seriesBytesPayloads transaction.BytesPayloads
-	var extraHeaders http.Header
-	var err error
-
-	if useV1API {
-		seriesBytesPayloads, extraHeaders, err = s.serializeIterableStreamablePayload(seriesSerializer, stream.DropItemOnErrItemTooBig)
-		if err != nil {
-			return fmt.Errorf("dropping series payload: %s", err)
-		}
-		return s.Forwarder.SubmitV1Series(seriesBytesPayloads, extraHeaders)
-	}
-
 	pipelines := s.buildPipelines(metricsKindSeries)
-	err = seriesSerializer.MarshalSplitCompressPipelines(s.config, s.Strategy, pipelines)
+	err := seriesSerializer.MarshalSplitCompressPipelines(s.config, s.Strategy, pipelines)
 	if err != nil {
 		return fmt.Errorf("dropping series payload: %s", err)
 	}
 
-	return pipelines.Send(s.Forwarder, s.protobufExtraHeadersWithCompression)
+	return pipelines.Send(s.Forwarder, s.pipelineHeaders)
+}
+
+// pipelineHeaders returns the extra headers for payloads in the given format.
+func (s *Serializer) pipelineHeaders(format metricsserializer.PayloadFormat) http.Header {
+	if format == metricsserializer.FormatV1 {
+		return s.jsonExtraHeadersWithCompression
+	}
+	return s.protobufExtraHeadersWithCompression
 }
 
 func (s *Serializer) getFailoverAllowlist() metricsserializer.Filter {
@@ -347,7 +336,7 @@ func (s *Serializer) SendSketch(sketches metrics.SketchesSource) error {
 		return fmt.Errorf("dropping sketch payload: %v", err)
 	}
 
-	return pipelines.Send(s.Forwarder, s.protobufExtraHeadersWithCompression)
+	return pipelines.Send(s.Forwarder, s.pipelineHeaders)
 }
 
 // SendMetadata serializes a metadata payload and sends it to the forwarder
