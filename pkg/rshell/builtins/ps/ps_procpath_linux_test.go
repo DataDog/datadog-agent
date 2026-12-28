@@ -307,7 +307,7 @@ func TestProcPathCmdlineArgvNotLeaked(t *testing.T) {
 	)
 	procPath := writeFakeProcWithCmdline(t, 1, name, []byte(name+"\x00--token="+secret+"\x00--password=hunter2\x00"))
 
-	for _, script := range []string{"ps -e", "ps -A", "ps -ef", "ps -p 1", "ps -f -p 1"} {
+	for _, script := range []string{"ps -e", "ps -A", "ps -ef", "ps -p 1", "ps -f -p 1", "ps aux", "ps ax", "ps auxw"} {
 		t.Run(script, func(t *testing.T) {
 			stdout, stderr, code := runScriptWithProcPath(t, script, procPath)
 			require.Equalf(t, 0, code, "%s stderr: %s", script, stderr)
@@ -366,6 +366,46 @@ func TestProcPathUnsafeCommCannotForgeOutputRows(t *testing.T) {
 	stdout, stderr, code := runScriptWithProcPath(t, "ps -p 1 -o pid,comm", procPath)
 	require.Equalf(t, 0, code, "stderr: %s", stderr)
 	require.Equal(t, "PID COMMAND\n  1 safe)name?line??[31m?\n", stdout)
+}
+
+// TestProcPathFakeProcBSDAux verifies that `ps aux` renders the BSD
+// user-oriented columns with deterministic values from the fake proc tree.
+func TestProcPathFakeProcBSDAux(t *testing.T) {
+	procPath := writeFakeProc(t, 1, "fakeinit")
+
+	stdout, stderr, code := runScriptWithProcPath(t, "ps aux", procPath)
+	require.Equalf(t, 0, code, "stderr: %s", stderr)
+
+	lines := strings.Split(strings.TrimSpace(stdout), "\n")
+	require.Len(t, lines, 2)
+	require.Equal(t,
+		[]string{"USER", "PID", "%CPU", "%MEM", "VSZ", "RSS", "TTY", "STAT", "START", "TIME", "COMMAND"},
+		strings.Fields(lines[0]),
+	)
+	fields := strings.Fields(lines[1])
+	require.Len(t, fields, 11)
+	require.Equal(t, "1", fields[1])
+	require.Equal(t, "0.3", fields[2])
+	require.Equal(t, fmt.Sprintf("%.1f", 100*float64(256*os.Getpagesize()/1024)/1_048_576), fields[3])
+	require.Equal(t, "8192", fields[4])
+	require.Equal(t, strconv.Itoa(256*os.Getpagesize()/1024), fields[5])
+	require.Equal(t, "?", fields[6])
+	require.Equal(t, "S", fields[7])
+	require.Equal(t, "00:00:03", fields[9])
+	require.Equal(t, "fakeinit", fields[10])
+}
+
+// TestProcPathFakeProcBSDAOnlyFiltersTTY verifies that BSD `a` without `x`
+// filters out processes that do not have a controlling terminal.
+func TestProcPathFakeProcBSDAOnlyFiltersTTY(t *testing.T) {
+	procPath := writeFakeProc(t, 1, "nottyproc")
+
+	stdout, stderr, code := runScriptWithProcPath(t, "ps a", procPath)
+	require.Equalf(t, 0, code, "stderr: %s", stderr)
+
+	lines := strings.Split(strings.TrimSpace(stdout), "\n")
+	require.Len(t, lines, 1)
+	require.Equal(t, []string{"PID", "TTY", "STAT", "TIME", "COMMAND"}, strings.Fields(lines[0]))
 }
 
 // TestProcPathFakeProcSession ensures bare ps (no flags) reads from the custom

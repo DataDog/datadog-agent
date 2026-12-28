@@ -7,14 +7,21 @@
 //
 // ps — report process status
 //
-// Usage: ps [-e|-A] [-f] [-p PIDLIST] [-o FORMAT] [--sort SPEC] [--help]
+// Usage: ps [auxw] [-e|-A] [-f] [-p PIDLIST] [-o FORMAT] [--sort SPEC] [--help]
 //
 // Display information about running processes. By default shows processes in
-// the current session (ancestor chain from the current process). The CMD
-// column reports only the process comm/executable name; ps does not read or
-// expose process argv.
+// the current session (ancestor chain from the current process). The CMD /
+// COMMAND column reports only the process comm/executable name; ps does not
+// read or expose process argv.
 //
 // Accepted flags:
+//
+//	[auxw] (BSD-style option clusters without a leading dash)
+//	    a  Select processes with a controlling terminal (all processes with x).
+//	    u  User-oriented output format:
+//	       USER PID %CPU %MEM VSZ RSS TTY STAT START TIME COMMAND
+//	    x  Include processes without a controlling terminal (all processes).
+//	    w  Wide output (accepted as a no-op; columns are never truncated).
 //
 //	-e, -A
 //	    Select all processes.
@@ -81,8 +88,9 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 
 	return func(ctx context.Context, callCtx *builtins.CallContext, args []string) builtins.Result {
 		if *help {
-			callCtx.Out("Usage: ps [-e|-A] [-f] [-p PIDLIST] [-o FORMAT] [--sort SPEC]\n")
+			callCtx.Out("Usage: ps [auxw] [-e|-A] [-f] [-p PIDLIST] [-o FORMAT] [--sort SPEC]\n")
 			callCtx.Out("Report process status.\n\n")
+			callCtx.Out("BSD option clusters (no leading dash): a, u, x, w (e.g. ps aux)\n")
 			callCtx.Out("Safe format fields: pid,ppid,uid,state,tty,stime,time,comm,rss,vsz,pmem,pcpu,etime\n\n")
 			callCtx.Out("Field aliases: %cpu=pcpu, %mem=pmem\n\n")
 			fs.SetOutput(callCtx.Stdout)
@@ -114,7 +122,33 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 			}
 		}
 
-		metrics := requestedMetrics(columns, sortKeys, full)
+		// Parse bare BSD-style option clusters (e.g. ps aux, ps ax, ps auxw)
+		// appearing before any `--` end-of-options marker. Tokens containing
+		// unsupported or disclosure flags fall through to PID parsing and exit 1.
+		var bsd bsdOptions
+		dashIdx := fs.ArgsLenAtDash()
+		var pidArgs []string
+		for i, arg := range args {
+			if (dashIdx == -1 || i < dashIdx) && parseBSDOptionCluster(arg, &bsd) {
+				continue
+			}
+			pidArgs = append(pidArgs, arg)
+		}
+
+		var displayColumns []outputField
+		var displayHeaders map[outputField]string
+		switch {
+		case len(columns) > 0:
+			displayColumns = columns
+		case bsd.userFmt:
+			displayColumns = bsdUserColumns
+			displayHeaders = bsdHeaders
+		case !full && bsd.used:
+			displayColumns = bsdDefaultColumns
+			displayHeaders = bsdHeaders
+		}
+
+		metrics := requestedMetrics(displayColumns, sortKeys, full)
 
 		var procs []procinfo.ProcInfo
 		var err error
@@ -129,8 +163,8 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 		// positional args: ps -p '' 1 should still fail, not silently treat 1
 		// as the PID list (GNU ps rejects the empty -p value immediately).
 		effectivePIDList := *pidList
-		if len(args) > 0 {
-			for _, arg := range args {
+		if len(pidArgs) > 0 {
+			for _, arg := range pidArgs {
 				if effectivePIDList != "" {
 					effectivePIDList += " " + arg
 				} else if !pidFlagChanged {
@@ -154,14 +188,31 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 
 		pidMode := false
 		switch {
-		case showAll:
-			// -e / -A: all processes. Takes priority over -p because it is a
-			// superset; GNU ps treats selection options as additive (union), so
-			// -e -p <valid_or_missing> still returns all processes and exits 0.
+		case showAll || bsd.noTTY:
+			// -e / -A / BSD x (including ax / aux): all processes. Takes priority
+			// over -p because GNU ps treats selection options as additive (union),
+			// so -e -p <valid_or_missing> still returns all processes and exits 0.
 			procs, err = callCtx.Proc.ListAllWithMetrics(ctx, metrics)
 
+		case bsd.allWithTTY:
+			// BSD a (without x): all processes with a controlling terminal,
+			// unioned with any explicitly requested -p PIDs.
+			var all []procinfo.ProcInfo
+			all, err = callCtx.Proc.ListAllWithMetrics(ctx, metrics)
+			if err == nil {
+				pidSet := make(map[int]bool, len(parsedPIDs))
+				for _, pid := range parsedPIDs {
+					pidSet[pid] = true
+				}
+				for _, p := range all {
+					if (p.TTY != "" && p.TTY != "?") || pidSet[p.PID] {
+						procs = append(procs, p)
+					}
+				}
+			}
+
 		case len(parsedPIDs) > 0:
-			// -p only (no -e/-A): select specific PIDs.
+			// -p only (no -e/-A/a/x): select specific PIDs.
 			pidMode = true
 			procs, err = callCtx.Proc.GetByPIDsWithMetrics(ctx, parsedPIDs, metrics)
 
@@ -176,8 +227,8 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 		}
 
 		sortProcs(procs, sortKeys)
-		if len(columns) > 0 {
-			printCustomProcs(callCtx, procs, columns)
+		if len(displayColumns) > 0 {
+			printColumns(callCtx, procs, displayColumns, displayHeaders)
 		} else {
 			printProcs(callCtx, procs, full)
 		}
@@ -187,6 +238,43 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 		}
 		return builtins.Result{}
 	}
+}
+
+type bsdOptions struct {
+	used       bool
+	allWithTTY bool // a
+	noTTY      bool // x
+	userFmt    bool // u
+}
+
+// parseBSDOptionCluster parses a bare BSD-style option cluster (without leading
+// dash) into opts. Only the safe subset {a, u, x, w} is accepted; clusters
+// containing unsupported or disclosure flags (such as BSD 'e' for environment
+// or 'f' for forest) return false so they are rejected as invalid operands.
+func parseBSDOptionCluster(arg string, opts *bsdOptions) bool {
+	if arg == "" {
+		return false
+	}
+	var next bsdOptions
+	for i := range len(arg) {
+		switch arg[i] {
+		case 'a':
+			next.allWithTTY = true
+		case 'u':
+			next.userFmt = true
+		case 'x':
+			next.noTTY = true
+		case 'w':
+			// Wide output is a no-op because rshell does not truncate columns.
+		default:
+			return false
+		}
+	}
+	opts.used = true
+	opts.allWithTTY = opts.allWithTTY || next.allWithTTY
+	opts.noTTY = opts.noTTY || next.noTTY
+	opts.userFmt = opts.userFmt || next.userFmt
+	return true
 }
 
 // parsePIDs parses a comma- or whitespace-separated list of PIDs.

@@ -154,11 +154,52 @@ func requestedMetrics(columns []outputField, sortKeys []sortKey, full bool) proc
 	return metrics
 }
 
+var bsdUserColumns = []outputField{
+	fieldUID,
+	fieldPID,
+	fieldPCPU,
+	fieldPMem,
+	fieldVSZ,
+	fieldRSS,
+	fieldTTY,
+	fieldState,
+	fieldSTime,
+	fieldTime,
+	fieldComm,
+}
+
+var bsdDefaultColumns = []outputField{
+	fieldPID,
+	fieldTTY,
+	fieldState,
+	fieldTime,
+	fieldComm,
+}
+
+var bsdHeaders = map[outputField]string{
+	fieldUID:   "USER",
+	fieldState: "STAT",
+	fieldSTime: "START",
+}
+
 func printCustomProcs(callCtx *builtins.CallContext, procs []procinfo.ProcInfo, columns []outputField) {
+	printColumns(callCtx, procs, columns, nil)
+}
+
+func printColumns(
+	callCtx *builtins.CallContext,
+	procs []procinfo.ProcInfo,
+	columns []outputField,
+	headerOverrides map[outputField]string,
+) {
 	rows := make([][]string, 0, len(procs)+1)
 	header := make([]string, len(columns))
 	for i, column := range columns {
-		header[i] = fieldDefinitions[column].header
+		if override, ok := headerOverrides[column]; ok {
+			header[i] = override
+		} else {
+			header[i] = fieldDefinitions[column].header
+		}
 	}
 	rows = append(rows, header)
 	for _, proc := range procs {
