@@ -1225,3 +1225,121 @@ func TestResetRangeStateClearsNestedGroups(t *testing.T) {
 	assert.False(t, group.inRange)
 	assert.False(t, inner.inRange, "inRange must be cleared inside nested groups too")
 }
+
+func runProcessFilesHelper(t *testing.T, script string, suppressPrint bool, files map[string]string, operands []string) (stdout, stderr string, failed bool, err error) {
+	t.Helper()
+	prog, perr := parseScript(script, false)
+	require.NoError(t, perr)
+
+	var outBuf, errBuf bytes.Buffer
+	callCtx := &builtins.CallContext{
+		Stdout: &outBuf,
+		Stderr: &errBuf,
+		OpenFile: func(_ context.Context, path string, _ int, _ fs.FileMode) (io.ReadWriteCloser, error) {
+			content, ok := files[path]
+			if !ok {
+				return nil, os.ErrNotExist
+			}
+			return nopWriteCloser{strings.NewReader(content)}, nil
+		},
+		PortableErr: func(e error) string { return e.Error() },
+	}
+	eng := &engine{
+		callCtx:       callCtx,
+		prog:          prog,
+		labelMap:      buildLabelMap(prog),
+		suppressPrint: suppressPrint,
+	}
+	failed, _, err = eng.processFiles(context.Background(), callCtx, operands)
+	return outBuf.String(), errBuf.String(), failed, err
+}
+
+func TestProcessFilesDollarAddressWithEmptyAndMissingTrailingOperands(t *testing.T) {
+	files := map[string]string{
+		"a":      "a\n",
+		"b":      "b1\nb2\n",
+		"empty":  "",
+		"empty2": "",
+	}
+
+	t.Run("trailing empty file", func(t *testing.T) {
+		stdout, stderr, failed, err := runProcessFilesHelper(t, "$p", true, files, []string{"a", "empty"})
+		require.NoError(t, err)
+		assert.False(t, failed)
+		assert.Equal(t, "a\n", stdout)
+		assert.Empty(t, stderr)
+	})
+
+	t.Run("leading and multiple trailing empty files", func(t *testing.T) {
+		stdout, stderr, failed, err := runProcessFilesHelper(t, "$p", true, files, []string{"empty", "a", "empty", "empty2"})
+		require.NoError(t, err)
+		assert.False(t, failed)
+		assert.Equal(t, "a\n", stdout)
+		assert.Empty(t, stderr)
+	})
+
+	t.Run("all empty files", func(t *testing.T) {
+		stdout, stderr, failed, err := runProcessFilesHelper(t, "$p", true, files, []string{"empty", "empty2"})
+		require.NoError(t, err)
+		assert.False(t, failed)
+		assert.Empty(t, stdout)
+		assert.Empty(t, stderr)
+	})
+
+	t.Run("trailing missing file still matches dollar on previous file", func(t *testing.T) {
+		stdout, stderr, failed, err := runProcessFilesHelper(t, "$p", true, files, []string{"a", "missing"})
+		require.NoError(t, err)
+		assert.True(t, failed)
+		assert.Equal(t, "a\n", stdout)
+		assert.Contains(t, stderr, "missing")
+	})
+
+	t.Run("missing middle file skips to later non-empty file", func(t *testing.T) {
+		stdout, stderr, failed, err := runProcessFilesHelper(t, "$p", true, files, []string{"a", "missing", "b", "empty"})
+		require.NoError(t, err)
+		assert.True(t, failed)
+		assert.Equal(t, "b2\n", stdout)
+		assert.Contains(t, stderr, "missing")
+	})
+
+	t.Run("quit without dollar does not open trailing missing file", func(t *testing.T) {
+		stdout, stderr, failed, err := runProcessFilesHelper(t, "q", false, files, []string{"a", "missing"})
+		var qe *quitError
+		require.ErrorAs(t, err, &qe)
+		assert.Equal(t, uint8(0), qe.code)
+		assert.False(t, failed)
+		assert.Equal(t, "a\n", stdout)
+		assert.Empty(t, stderr)
+	})
+}
+
+func TestProcessFilesCancelledContextDuringDollarLookahead(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	prog, err := parseScript("$p", false)
+	require.NoError(t, err)
+
+	var outBuf, errBuf bytes.Buffer
+	callCtx := &builtins.CallContext{
+		Stdout: &outBuf,
+		Stderr: &errBuf,
+		OpenFile: func(_ context.Context, path string, _ int, _ fs.FileMode) (io.ReadWriteCloser, error) {
+			if path == "a" {
+				return nopWriteCloser{strings.NewReader("a\n")}, nil
+			}
+			cancel()
+			return nil, ctx.Err()
+		},
+		PortableErr: func(e error) string { return e.Error() },
+	}
+	eng := &engine{
+		callCtx:       callCtx,
+		prog:          prog,
+		labelMap:      buildLabelMap(prog),
+		suppressPrint: true,
+	}
+	failed, _, err := eng.processFiles(ctx, callCtx, []string{"a", "b"})
+	require.ErrorIs(t, err, context.Canceled)
+	assert.False(t, failed, "cancellation must not be recorded as a per-file open error")
+	assert.Empty(t, outBuf.String(), "$ must not fire when lookahead was aborted by cancellation")
+	assert.Empty(t, errBuf.String())
+}

@@ -1,0 +1,15 @@
+description: "The $ address matches the final data line even when followed by an empty file operand."
+setup:
+  files:
+    - path: a.txt
+      content: "a\n"
+    - path: empty.txt
+      content: ""
+input:
+  allowed_paths: ["$DIR"]
+  script: |+
+    sed -n '$p' a.txt empty.txt
+expect:
+  stdout: "a\n"
+  stderr: ""
+  exit_code: 0

@@ -1,0 +1,19 @@
+description: "The $ address matches the final data line across leading and multiple trailing empty file operands."
+setup:
+  files:
+    - path: empty1.txt
+      content: ""
+    - path: a.txt
+      content: "a1\na2\n"
+    - path: empty2.txt
+      content: ""
+    - path: empty3.txt
+      content: ""
+input:
+  allowed_paths: ["$DIR"]
+  script: |+
+    sed -n '$p' empty1.txt a.txt empty2.txt empty3.txt
+expect:
+  stdout: "a2\n"
+  stderr: ""
+  exit_code: 0

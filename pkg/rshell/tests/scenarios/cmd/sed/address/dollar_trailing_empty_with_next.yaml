@@ -1,0 +1,17 @@
+description: "N with $ address crosses file boundaries and matches when followed by an empty file."
+setup:
+  files:
+    - path: a.txt
+      content: "a\n"
+    - path: b.txt
+      content: "b\n"
+    - path: empty.txt
+      content: ""
+input:
+  allowed_paths: ["$DIR"]
+  script: |+
+    sed -n 'N;$p' a.txt b.txt empty.txt
+expect:
+  stdout: "a\nb\n"
+  stderr: ""
+  exit_code: 0
