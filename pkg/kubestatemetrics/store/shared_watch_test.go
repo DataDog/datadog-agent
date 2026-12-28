@@ -37,12 +37,13 @@ type fakeRun struct {
 	ctx       context.Context
 	sink      cache.Store
 	namespace string
+	excluded  []string
 }
 
-func (f *fakeWatch) start(ctx context.Context, sink cache.Store, namespace string) {
+func (f *fakeWatch) start(ctx context.Context, sink cache.Store, namespace string, excluded []string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.starts = append(f.starts, fakeRun{ctx: ctx, sink: sink, namespace: namespace})
+	f.starts = append(f.starts, fakeRun{ctx: ctx, sink: sink, namespace: namespace, excluded: excluded})
 }
 
 func (f *fakeWatch) runs() []fakeRun {

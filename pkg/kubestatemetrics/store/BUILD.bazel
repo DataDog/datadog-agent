@@ -5,6 +5,7 @@ go_library(
     name = "store",
     srcs = [
         "event_callbacks.go",
+        "namespace_exclusion.go",
         "shared_shard_stores.go",
         "shared_watch.go",
         "store.go",
@@ -19,6 +20,7 @@ go_library(
         "@io_k8s_api//core/v1:core",
         "@io_k8s_apimachinery//pkg/api/meta",
         "@io_k8s_apimachinery//pkg/apis/meta/v1:meta",
+        "@io_k8s_apimachinery//pkg/fields",
         "@io_k8s_apimachinery//pkg/types",
         "@io_k8s_client_go//tools/cache",
         "@io_k8s_kube_state_metrics_v2//pkg/metric",
@@ -28,6 +30,7 @@ go_library(
 dd_agent_go_test(
     name = "store_test",
     srcs = [
+        "namespace_exclusion_test.go",
         "shared_watch_test.go",
         "store_collection_test.go",
         "store_test.go",
@@ -47,6 +50,7 @@ dd_agent_go_test(
         "@io_k8s_api//core/v1:core",
         "@io_k8s_apimachinery//pkg/api/meta",
         "@io_k8s_apimachinery//pkg/apis/meta/v1:meta",
+        "@io_k8s_apimachinery//pkg/fields",
         "@io_k8s_apimachinery//pkg/types",
         "@io_k8s_client_go//tools/cache",
         "@io_k8s_kube_state_metrics_v2//pkg/metric",

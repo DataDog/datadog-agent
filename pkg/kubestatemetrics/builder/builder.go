@@ -473,8 +473,8 @@ func registerStoreFactory[T any](
 			NewStore: func() cache.Store {
 				return b.createStoreForType(composedMetricGenFuncs, expectedType)
 			},
-			Start: func(ctx context.Context, sink cache.Store, ns string) {
-				listWatch := listWatchFunc(client, ns, fieldSelector)
+			Start: func(ctx context.Context, sink cache.Store, ns string, excludedNamespaces []string) {
+				listWatch := listWatchFunc(client, ns, store.NamespaceExclusionFieldSelector(fieldSelector, excludedNamespaces))
 				b.startReflector(ctx, expectedType, sink, listWatch, useAPIServerCache)
 			},
 		},
@@ -742,8 +742,8 @@ func registerConfigMapMetadataFactory(
 		metricFamilies,
 		&corev1.ConfigMap{},
 		metadataClient,
-		func(client metadata.Interface, ns string, _ string) cache.ListerWatcher {
-			return createConfigMapListWatch(client, configMapGVR, ns)
+		func(client metadata.Interface, ns string, fieldSelector string) cache.ListerWatcher {
+			return createConfigMapListWatch(client, configMapGVR, ns, fieldSelector)
 		},
 		useAPIServerCache,
 	)
@@ -768,14 +768,14 @@ func generateConfigMapStores(
 	if b.namespaces.IsAllNamespaces() {
 		log.Infof("Using NamespaceAll for ConfigMap collection.")
 		store := store.NewMetricsStore(composedMetricGenFuncs, "configmap")
-		listWatcher := createConfigMapListWatch(metadataClient, gvr, v1.NamespaceAll)
+		listWatcher := createConfigMapListWatch(metadataClient, gvr, v1.NamespaceAll, "")
 		b.startReflector(b.ctx, &corev1.ConfigMap{}, store, listWatcher, useAPIServerCache)
 		return []cache.Store{store}, nil
 	}
 
 	for _, ns := range b.namespaces {
 		store := store.NewMetricsStore(composedMetricGenFuncs, "configmap")
-		listWatcher := createConfigMapListWatch(metadataClient, gvr, ns)
+		listWatcher := createConfigMapListWatch(metadataClient, gvr, ns, "")
 		b.startReflector(b.ctx, &corev1.ConfigMap{}, store, listWatcher, useAPIServerCache)
 		stores = append(stores, store)
 	}
@@ -783,9 +783,14 @@ func generateConfigMapStores(
 	return stores, nil
 }
 
-func createConfigMapListWatch(metadataClient metadata.Interface, gvr schema.GroupVersionResource, namespace string) *cache.ListWatch {
+// createConfigMapListWatch lists and watches ConfigMap metadata in namespace.
+// A non-empty fieldSelector replaces the one the reflector passes.
+func createConfigMapListWatch(metadataClient metadata.Interface, gvr schema.GroupVersionResource, namespace string, fieldSelector string) *cache.ListWatch {
 	return &cache.ListWatch{
 		ListWithContextFunc: func(ctx context.Context, options v1.ListOptions) (runtime.Object, error) {
+			if fieldSelector != "" {
+				options.FieldSelector = fieldSelector
+			}
 			result, err := metadataClient.Resource(gvr).Namespace(namespace).List(ctx, options)
 			if err != nil {
 				return nil, err
@@ -808,6 +813,9 @@ func createConfigMapListWatch(metadataClient metadata.Interface, gvr schema.Grou
 			return configMapList, nil
 		},
 		WatchFuncWithContext: func(ctx context.Context, options v1.ListOptions) (apiwatch.Interface, error) {
+			if fieldSelector != "" {
+				options.FieldSelector = fieldSelector
+			}
 			watcher, err := metadataClient.Resource(gvr).Namespace(namespace).Watch(ctx, options)
 			if err != nil {
 				return nil, err

@@ -288,8 +288,20 @@ flowchart TD
   metrics only report the latest state anyway. Deletes are kept, so the rollout tracker's delete
   callbacks still fire. A subscription is marked synced once its worker has applied a full list.
 - Cost: about *runners × resources* watches across the cluster, whatever the namespace count.
-  Each runner decodes every object of each watched resource and keeps only what its shards own.
-  The `namespaces` option filters client side; it does not narrow the watch.
+- **Namespace exclusions.** Each watch asks the API server to leave out the namespaces that no
+  local shard owns. It adds one `metadata.namespace!=<ns>` term per namespace to its field
+  selector; the terms are ANDed, so they express set exclusion. A runner then receives and decodes
+  roughly its own share of each namespaced resource. Namespaces outside the `namespaces` option
+  are excluded the same way.
+  - The namespaces are learned from the watch's own lists and events. The first list is
+    unfiltered, and the watch restarts once with the exclusions applied.
+  - Later changes restart the watch at most once every 5 minutes, because each restart relists.
+    A namespace created in the meantime still arrives and is dropped by the fan-out store, so
+    exclusions never hide objects a shard owns.
+  - At most 100 namespaces are excluded per watch: the API server checks each term for every
+    event and watcher, so a longer selector costs it more CPU than it saves. Beyond the cap, the
+    namespaces with the most objects are excluded and the rest are dropped client side.
+  - Cluster-scoped resources are never filtered.
 
 ```mermaid
 sequenceDiagram
@@ -380,9 +392,9 @@ A namespaced store is reported once with namespace `*` (shown as
   Pod watch (including `pods_extended`) only covers unscheduled pods (`spec.nodeName=`), because
   node Agents collect scheduled pods from their kubelet. The workloadmeta pod source used by
   `node_kubelet` does not apply to cluster check runners.
-- **Cost of shared watches.** Every runner decodes the whole cluster's stream for each watched
-  resource, and a relist briefly holds a full cluster-wide list in memory. This happens even when
-  `namespaces` restricts the check to a few namespaces.
+- **Cost of shared watches.** The first list of each watch is cluster-wide, and so is the stream
+  from namespaces beyond the 100-namespace exclusion cap. In both cases a runner decodes objects
+  that its shards do not own.
 - **Upstream coupling.** `expectedTypeToGroupKind` infers a collector's GroupKind from its Go
   type, because KSM's builder does not pass the collector identity. A KSM change that passes it
   through, or that lets several generators share one reflector, would simplify this package.
