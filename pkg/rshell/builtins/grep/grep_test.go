@@ -705,3 +705,40 @@ func TestGrepStdinDisplayName(t *testing.T) {
 	assert.Equal(t, 0, code)
 	assert.Equal(t, "file.txt:foo\n(standard input):foo\n", stdout)
 }
+
+// --- Carriage return (CRLF) preservation ---
+
+func TestGrepPreservesCarriageReturn(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "crlf.txt", "before\r\nhit\r\nafter\r\n")
+	writeFile(t, dir, "eof_cr.txt", "hit\r")
+
+	// Basic match preserves CR in emitted bytes.
+	stdout, stderr, code := cmdRun(t, "grep hit crlf.txt", dir)
+	assert.Equal(t, 0, code)
+	assert.Empty(t, stderr)
+	assert.Equal(t, "hit\r\n", stdout)
+
+	// Trailing CR at EOF without LF is preserved.
+	stdout, stderr, code = cmdRun(t, "grep hit eof_cr.txt", dir)
+	assert.Equal(t, 0, code)
+	assert.Empty(t, stderr)
+	assert.Equal(t, "hit\r\n", stdout)
+
+	// Context lines preserve CR.
+	stdout, stderr, code = cmdRun(t, "grep -C 1 hit crlf.txt", dir)
+	assert.Equal(t, 0, code)
+	assert.Empty(t, stderr)
+	assert.Equal(t, "before\r\nhit\r\nafter\r\n", stdout)
+
+	// End-of-line anchor and -x see the CR byte (matching GNU grep).
+	stdout, stderr, code = cmdRun(t, "grep 'hit$' crlf.txt", dir)
+	assert.Equal(t, 1, code)
+	assert.Empty(t, stderr)
+	assert.Empty(t, stdout)
+
+	stdout, stderr, code = cmdRun(t, "grep -x hit crlf.txt", dir)
+	assert.Equal(t, 1, code)
+	assert.Empty(t, stderr)
+	assert.Empty(t, stdout)
+}
