@@ -101,8 +101,8 @@
 //	    Recursive directory search is intentionally unsupported to keep
 //	    grep's sandbox surface minimal (file opens only; no directory
 //	    traversal). Combine find with grep (e.g. `find DIR -type f -exec
-//	    grep PATTERN {} \;` or `find DIR -type f | xargs grep PATTERN`) to
-//	    search directories recursively.
+//	    grep PATTERN {} \;` or `find DIR -type f -print0 | xargs -0 grep
+//	    PATTERN`) to search directories recursively.
 //
 // Exit codes:
 //
