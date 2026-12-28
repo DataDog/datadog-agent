@@ -108,7 +108,6 @@ const AUXILIARIES: &[&str] = &[
     "datadog-agent-process",
     "datadog-agent-sysprobe",
     "datadog-agent-security",
-    "datadog-agent-data-plane",
     "datadog-agent-par",
 ];
 
@@ -226,6 +225,24 @@ fn aio_otel_matches_the_s6_service() {
     );
     assert!(!otel.exit_with_supervisor);
     assert_shared_stdio(otel);
+}
+
+#[test]
+fn aio_data_plane_restarts_like_the_s6_service() {
+    let configs = load_shipped_catalog();
+    let data_plane = configs.get("datadog-agent-data-plane").expect("data-plane");
+
+    assert_eq!(data_plane.restart, RestartPolicy::OnFailure);
+    assert_eq!(data_plane.restart_delay(), 2.0);
+    assert_eq!(data_plane.max_restart_delay(), 2.0);
+    assert_eq!(
+        data_plane.start_limit_interval_sec,
+        Some(0),
+        "s6 restarts agent-data-plane without a limit"
+    );
+    assert!(!data_plane.exit_with_supervisor);
+    assert!(data_plane.command.starts_with('/'));
+    assert_shared_stdio(data_plane);
 }
 
 #[test]
@@ -1722,6 +1739,200 @@ fn default_entrypoint_selects_by_binary_and_marker() {
             "binary={binary_kind:?} marker={has_marker}"
         );
     }
+}
+
+/// Runs `data_plane_supervised` from the real script and reports whether it succeeded.
+#[cfg(unix)]
+fn run_data_plane_supervised(binary: &Path, catalog: &Path, shipped_down: &[&str]) -> bool {
+    std::process::Command::new("bash")
+        .env_remove("BASH_ENV")
+        .env_remove("ENV")
+        .arg("-c")
+        .arg(format!(
+            "set -euo pipefail\n{}\nif data_plane_supervised \"$@\"; then exit 0; fi\nexit 3",
+            entrypoint_function("data_plane_supervised")
+        ))
+        .arg("bash")
+        .arg(binary)
+        .arg(catalog)
+        .args(shipped_down)
+        .status()
+        .expect("bash runs")
+        .code()
+        .map(|code| {
+            assert!(code == 0 || code == 3, "unexpected exit code {code}");
+            code == 0
+        })
+        .expect("bash exits normally")
+}
+
+#[cfg(unix)]
+#[test]
+fn procmgr_all_in_one_marks_data_plane_supervised_only_when_it_can_start() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = private_tempdir();
+    let binary = dir.path().join("agent-data-plane");
+    let catalog = dir.path().join("aio");
+    fs::create_dir(&catalog).unwrap();
+
+    let yaml = catalog.join("datadog-agent-data-plane.yaml");
+    fs::write(&yaml, "").unwrap();
+    assert!(
+        !run_data_plane_supervised(&binary, &catalog, &[]),
+        "missing binary"
+    );
+
+    fs::write(&binary, "").unwrap();
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(
+        !run_data_plane_supervised(&binary, &catalog, &[]),
+        "binary is not executable"
+    );
+
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(run_data_plane_supervised(&binary, &catalog, &[]));
+    assert!(run_data_plane_supervised(
+        &binary,
+        &catalog,
+        &["trace", "otel"]
+    ));
+    assert!(
+        !run_data_plane_supervised(&binary, &catalog, &["trace", "data-plane"]),
+        "a down marker holds it"
+    );
+    assert!(
+        !run_data_plane_supervised(&catalog, &catalog, &[]),
+        "a directory is not a binary, although it passes -x"
+    );
+    for held in ["auto_start: false\n", "auto_start:  False # held\r\n"] {
+        fs::write(&yaml, held).unwrap();
+        assert!(
+            !run_data_plane_supervised(&binary, &catalog, &[]),
+            "the catalog entry starts stopped: {held:?}"
+        );
+    }
+    for started in ["auto_start: true\n", "# auto_start: false\n"] {
+        fs::write(&yaml, started).unwrap();
+        assert!(
+            run_data_plane_supervised(&binary, &catalog, &[]),
+            "the catalog entry starts: {started:?}"
+        );
+    }
+
+    fs::rename(&yaml, catalog.join("datadog-agent-data-plane.yml")).unwrap();
+    assert!(run_data_plane_supervised(&binary, &catalog, &[]));
+    fs::remove_file(catalog.join("datadog-agent-data-plane.yml")).unwrap();
+    assert!(
+        !run_data_plane_supervised(&binary, &catalog, &[]),
+        "missing catalog entry"
+    );
+}
+
+/// Runs the whole entrypoint: the marker has to reach dd-procmgrd's environment, a caller value
+/// must not survive when ADP is held, and a down file created by a cont-init hook counts.
+#[cfg(target_os = "linux")]
+#[test]
+fn procmgr_all_in_one_exports_data_plane_marker_after_cont_init() {
+    use std::os::unix::fs::PermissionsExt;
+
+    for hook_creates_down in [false, true] {
+        let root = private_tempdir();
+        let staging = root.path().join("staging");
+        let hooks = root.path().join("cont-init.d");
+        let services = root.path().join("services.d");
+        let catalog = root.path().join("aio");
+        create_private_staging_parent(&staging);
+        fs::create_dir(&hooks).unwrap();
+        fs::create_dir_all(services.join("data-plane")).unwrap();
+        fs::create_dir(&catalog).unwrap();
+        fs::write(
+            catalog.join("datadog-agent-data-plane.yaml"),
+            "command: /bin/true\nauto_start: true\n",
+        )
+        .unwrap();
+        let binary = root.path().join("adp");
+        fs::write(&binary, "").unwrap();
+        fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).unwrap();
+        if hook_creates_down {
+            fs::write(
+                hooks.join("90-down"),
+                format!(
+                    "#!/bin/sh\ntouch '{}/data-plane/down'\n",
+                    services.display()
+                ),
+            )
+            .unwrap();
+        }
+
+        let script = ENTRYPOINT_PROCMGR_ALL_IN_ONE
+            .replace("/etc/cont-init.d", &hooks.to_string_lossy())
+            .replace("/etc/services.d", &services.to_string_lossy())
+            .replace(
+                "/opt/datadog-agent/processes.d/aio",
+                &catalog.to_string_lossy(),
+            )
+            .replace(
+                "/opt/datadog-agent/embedded/bin/agent-data-plane",
+                &binary.to_string_lossy(),
+            )
+            .replace(
+                "exec /opt/datadog-agent/embedded/bin/dd-procmgrd",
+                "env; exit 0",
+            );
+        // A path that is not redirected would make the test read the host.
+        for path in [
+            "/etc/cont-init.d",
+            "/etc/services.d",
+            "/opt/datadog-agent/embedded/",
+            "/opt/datadog-agent/processes.d/",
+        ] {
+            assert!(!script.contains(path), "{path} is not redirected");
+        }
+        let entrypoint = root.path().join("procmgr-all-in-one");
+        fs::write(&entrypoint, script).unwrap();
+
+        let mut command = std::process::Command::new("bash");
+        command
+            .arg(&entrypoint)
+            .env_remove("BASH_ENV")
+            .env_remove("ENV")
+            // Always the opposite of the expected result, so the entrypoint has to replace it.
+            .env(
+                "DOCKER_DD_DATA_PLANE_SUPERVISED",
+                if hook_creates_down { "true" } else { "false" },
+            )
+            .env("TMPDIR", &staging);
+        let output = command.output().expect("run entrypoint");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "entrypoint failed\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+        let marker: Vec<&str> = stdout
+            .lines()
+            .filter(|line| line.starts_with("DOCKER_DD_DATA_PLANE_SUPERVISED="))
+            .collect();
+        let expected: &[&str] = if hook_creates_down {
+            &[]
+        } else {
+            &["DOCKER_DD_DATA_PLANE_SUPERVISED=true"]
+        };
+        assert_eq!(
+            marker, expected,
+            "hook_creates_down={hook_creates_down}\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+    }
+}
+
+/// `_default` only dispatches, so each all-in-one entrypoint has to set the marker itself.
+#[test]
+fn all_in_one_entrypoints_own_the_data_plane_marker() {
+    let export = "export DOCKER_DD_DATA_PLANE_SUPERVISED=true";
+    assert!(ENTRYPOINT_PROCMGR_ALL_IN_ONE.contains(export));
+    assert!(ENTRYPOINT_S6_ALL_IN_ONE.contains(export));
+    assert!(!ENTRYPOINT_DEFAULT.contains("DOCKER_DD_DATA_PLANE_SUPERVISED"));
 }
 
 #[test]

@@ -19,6 +19,7 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	awsdocker "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/docker"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/agent-metric-pipelines/common"
 )
 
 const (
@@ -218,16 +219,71 @@ func (s *procmgrAIODockerSuite) TestTraceCrashRestarts() {
 func (s *procmgrAIODockerSuite) TestDisabledAuxStaysSkipped() {
 	s.waitForAgentRunning(s.T(), 3*time.Minute)
 
-	dataPlane := s.describeProcess(s.T(), "datadog-agent-data-plane")
-	assertField(s.T(), dataPlane, "State", "Skipped")
-	assertField(s.T(), dataPlane, "Skip Reasons", "config_gate")
-
 	otel := s.describeProcess(s.T(), "datadog-agent-otel")
 	assertField(s.T(), otel, "State", "Skipped")
 	assertField(s.T(), otel, "Skip Reasons", "path_missing")
 
 	s.Equal("running", s.containerStatus(s.T()))
 	assertField(s.T(), s.describeProcess(s.T(), "datadog-agent"), "State", "Running")
+}
+
+// Stock image: the entrypoint marks ADP as supervised, so ADP serves DogStatsD without any setting.
+func (s *procmgrAIODockerSuite) TestDataPlaneServesDogStatsDByDefault() {
+	s.waitForAgentRunning(s.T(), 3*time.Minute)
+
+	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
+		assertField(c, s.describeProcess(c, "datadog-agent-data-plane"), "State", "Running")
+	}, 2*time.Minute, 2*time.Second)
+	common.AssertADPRunningDocker(s.T(), s.Env().RemoteHost, aioAgentContainer)
+}
+
+// When ADP does not start, the core Agent has to keep DogStatsD, or nothing serves UDP 8125.
+func (s *procmgrAIODockerSuite) TestCoreAgentKeepsDogStatsDWithoutDataPlane() {
+	image := s.agentImage(s.T())
+	for _, tc := range []struct {
+		name       string
+		args       string
+		skipReason string
+	}{
+		{"disabled", "-e DD_DATA_PLANE_ENABLED=false", "config_gate"},
+		// The entrypoint must clear the marker the caller sets, because the down file holds ADP.
+		// Without the marker the config gate closes too, so both reasons apply.
+		{"down", "-e DOCKER_DD_DATA_PLANE_SUPERVISED=true -v /dev/null:/etc/services.d/data-plane/down:ro", "auto_start_false, config_gate"},
+	} {
+		s.Run(tc.name, func() {
+			t := s.T()
+			name := "aio-no-data-plane-" + tc.name
+			s.removeContainerNowAndOnCleanup(t, name)
+			t.Cleanup(func() {
+				if t.Failed() {
+					logs, err := s.Env().RemoteHost.Execute("docker logs --tail 200 " + shSingleQuote(name) + " 2>&1")
+					t.Logf("container %s logs (err=%v):\n%s", name, err, logs)
+				}
+			})
+			s.Env().RemoteHost.MustExecute(fmt.Sprintf(
+				"docker run -d --name %s -e DD_API_KEY=%s -e DD_HOSTNAME=%s %s %s",
+				shSingleQuote(name),
+				shSingleQuote(aioThrowawayAPIKey),
+				shSingleQuote(aioBareHostname),
+				tc.args,
+				shSingleQuote(image),
+			))
+
+			require.EventuallyWithT(t, func(c *assert.CollectT) {
+				stdout, stderr, err := s.Env().Docker.Client.ExecuteCommandStdoutStdErr(
+					name,
+					"env", "DD_PM_SOCKET_PATH="+aioSocket, linuxCLIBin, "describe", "datadog-agent-data-plane",
+				)
+				require.NoError(c, err, stderr)
+				assertField(c, stdout, "State", "Skipped")
+				assertField(c, stdout, "Skip Reasons", tc.skipReason)
+
+				sockets := s.Env().RemoteHost.MustExecuteOn(c,
+					"docker exec "+shSingleQuote(name)+" ss -lnup 'sport = :8125'")
+				assert.Contains(c, sockets, `(("agent",`, "the core Agent should own UDP 8125")
+			}, 3*time.Minute, 2*time.Second)
+		})
+	}
 }
 
 // The image HEALTHCHECK interval is 30s, so a restart stays starting for at
@@ -1137,7 +1193,7 @@ EOS
 	s.Equal(uint64(0o1777), parsedMode&0o1777, "the image VOLUME must be sticky and world-writable (got %s)", statFields[1])
 
 	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
-		"docker run -d --name %s --read-only -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/etc/datadog-agent/datadog.yaml:ro -v %s:/host/proc:ro -v %s:/etc/cont-init.d/90-ok:ro %s",
+		"docker run -d --name %s --read-only -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/etc/datadog-agent/datadog.yaml:ro -v %s:/host/proc:ro -v %s:/etc/cont-init.d/90-ok:ro %s",
 		shSingleQuote(name),
 		shSingleQuote(aioThrowawayAPIKey),
 		shSingleQuote(aioBareHostname),

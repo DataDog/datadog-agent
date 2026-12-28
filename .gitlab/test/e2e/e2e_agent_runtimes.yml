@@ -51,6 +51,9 @@ new-e2e-agent-runtimes:
         - Dockerfiles/agent/s6-services/**/*
         - Dockerfiles/agent/init-stage3*
         - pkg/procmgr/**/*
+        # Sets the data_plane.enabled default that the procmgr gate mirrors.
+        - pkg/config/setup/config.go
+        - test/new-e2e/tests/agent-metric-pipelines/common/**/*
       compare_to: $COMPARE_TO_BRANCH
 
 new-e2e-agent-runtimes-procmgr-aio-docker:

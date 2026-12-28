@@ -16,9 +16,9 @@ upgrade:
 
     If the core Agent exits, the container now exits with the Agent's exit code
     instead of 0. Auxiliary processes (the shipped services other than the core
-    Agent, ``datadog-agent-action-executor``, and ``datadog-agent-otel``) now back
-    off up to 60 seconds while they keep exiting within 1 second of starting,
-    instead of retrying every 2 seconds. Set a container stop grace period of at
+    Agent, ``datadog-agent-action-executor``, ``datadog-agent-otel``, and
+    ``datadog-agent-data-plane``) now back off up to 60 seconds while they keep
+    exiting within 1 second of starting, instead of retrying every 2 seconds. Set a container stop grace period of at
     least 120 seconds to avoid a ``SIGKILL`` on shutdown, because processes can
     take up to 90 seconds to stop.
 

@@ -218,6 +218,8 @@ const UNBOUND_GATE_ENV_VARS: &[&str] = &[
     "AWS_EXECUTION_ENV",
     // Marks a containerized Agent.
     "DOCKER_DD_AGENT",
+    // Set by the container entrypoints that start Agent Data Plane.
+    "DOCKER_DD_DATA_PLANE_SUPERVISED",
 ];
 
 /// Environment variables that influence gate or logging resolution, for harnesses that
@@ -319,6 +321,8 @@ mod tests {
             "DD_INSTALL_DIR",
             "ECS_FARGATE",
             "AWS_EXECUTION_ENV",
+            "DOCKER_DD_AGENT",
+            "DOCKER_DD_DATA_PLANE_SUPERVISED",
         ] {
             assert!(
                 names.iter().any(|name| name == var),

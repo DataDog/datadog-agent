@@ -254,6 +254,29 @@ stage_for_configs() {
     fi
     stage_executes "$1" && chmod 0755 -- "$1" 2>/dev/null
 }
+# True when dd-procmgrd can start Agent Data Plane from the catalog in $2: the binary $1 is an
+# executable file, its catalog entry is readable and does not start stopped, and no shipped down
+# marker (the remaining arguments) holds it. /etc/services.d/data-plane/run is not checked, because
+# dd-procmgrd does not use it.
+data_plane_supervised() {
+    local binary="$1" catalog="$2/datadog-agent-data-plane" held file grep_status found=
+    # Same spellings as disable_auto_start.
+    local false_re='^auto_start:[[:space:]]+(false|False|FALSE)([[:space:]]+#.*|[[:space:]]*)$'
+    shift 2
+    [[ -f "$binary" && -x "$binary" ]] || return 1
+    for file in "$catalog.yaml" "$catalog.yml"; do
+        [[ -f "$file" ]] || continue
+        found=1
+        grep_status=0
+        grep -Eq -- "$false_re" "$file" || grep_status=$?
+        # Only 1 means that the line is absent. 2 means that the file cannot be read.
+        [[ $grep_status -eq 1 ]] || return 1
+    done
+    [[ -n "$found" ]] || return 1
+    for held in "$@"; do
+        [[ "$held" != data-plane ]] || return 1
+    done
+}
 is_valid_process_name() {
     local LC_ALL=C
     [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ && ${#1} -le 250 ]]
@@ -494,6 +517,13 @@ if [[ -n "$cleanup_dir" ]]; then
     else
         echo "warning: could not read /proc/sys/kernel/random/uuid; leaving staging cleanup disabled" >&2
     fi
+fi
+# data_plane.enabled defaults to true in a container only with this marker, for the core Agent and
+# for the dd-procmgrd gate. A value from the caller is cleared: with ADP held or missing, it would
+# make the core Agent give up DogStatsD with nothing to serve it.
+unset DOCKER_DD_DATA_PLANE_SUPERVISED
+if data_plane_supervised /opt/datadog-agent/embedded/bin/agent-data-plane "$DD_PM_CONFIG_DIR" "${shipped_down[@]}"; then
+    export DOCKER_DD_DATA_PLANE_SUPERVISED=true
 fi
 printf '===== STARTING dd-procmgrd =====\n'
 # set -e skips the EXIT trap when exec fails. execfail makes a failed exec return.

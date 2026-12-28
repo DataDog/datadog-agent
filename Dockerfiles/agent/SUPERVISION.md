@@ -30,7 +30,7 @@ A closed gate shows as `Skipped` with the reason.
 | `datadog-agent-sysprobe` | `system-probe` | `network_config.enabled`, `system_probe_config.enabled` or `runtime_security_config.enabled` in `system-probe.yaml`, or `software_inventory.enabled`, unless `system_probe_config.external` is set |
 | `datadog-agent-security` | `security-agent` | `compliance_config.enabled` or `runtime_security_config.enabled` |
 | `datadog-agent-otel` | `otel-agent` | Always. `otel-agent` exits 0 on its own when `otelcollector.enabled` is false. A missing or invalid `otel-config.yaml` fails before that check, so the process restarts every 2 seconds even when disabled. Add `/etc/services.d/otel/down` to keep it stopped |
-| `datadog-agent-data-plane` | `agent-data-plane` | `data_plane.enabled` |
+| `datadog-agent-data-plane` | `agent-data-plane` | `data_plane.enabled`, on by default (see [Agent Data Plane and DogStatsD](#agent-data-plane-and-dogstatsd)) |
 | `datadog-agent-par` | `privateactionrunner` | `private_action_runner.enabled` |
 | `datadog-agent-par-control` | `par-control` | The environment variable `DD_PRIVATE_ACTION_RUNNER_SPLIT_ENABLED` is `true` (the YAML key is not read in the container), unless `fips.enabled` is set |
 | `datadog-agent-action-executor` | `privateactionrunner` | Never at boot. `par-control` starts it on demand |
@@ -39,8 +39,9 @@ Auxiliary processes restart after a non-zero exit or a signal. The first wait is
 The delay doubles up to 60 seconds while the process exits within 1 second of starting, and
 returns to 2 seconds after a run of at least 1 second. A process that exits 0 stays stopped.
 The burst limit is 5 restarts in 10 seconds. With these delays, a crash loop does not reach it,
-so automatic restarts continue, up to 60 seconds apart. `datadog-agent-otel` always restarts
-2 seconds after a failure with no backoff and no burst limit, and still stays stopped on exit 0.
+so automatic restarts continue, up to 60 seconds apart. `datadog-agent-otel` and
+`datadog-agent-data-plane` always restart 2 seconds after a failure with no backoff and no burst
+limit, and still stay stopped on exit 0.
 `datadog-agent` and `datadog-agent-action-executor` never restart.
 
 Every process inherits the container `PATH`, except `datadog-agent-par-control` and `datadog-agent-action-executor`, which pin a narrower `PATH`. `DD_PM_*` variables are not passed to the processes, except `DD_PM_SOCKET_PATH`.
@@ -56,12 +57,39 @@ falls back to `/opt/datadog-agent/run/dd-procmgrd.sock`. Mount a private `emptyD
 `/var/run/datadog-procmgrd` on such pods to keep the socket on the default path, or set
 `DD_PM_SOCKET_PATH` to choose a specific path.
 
+## Agent Data Plane and DogStatsD
+
+`data_plane.enabled` defaults to true, and when it is true the core Agent hands DogStatsD to Agent
+Data Plane (ADP) instead of listening itself. In a container, the default only holds when the
+entrypoint starts ADP next to the core Agent. `procmgr-all-in-one` (the default) and
+`s6-all-in-one` then export `DOCKER_DD_DATA_PLANE_SUPERVISED=true` to every process.
+
+- `procmgr-all-in-one` sets it when the `agent-data-plane` binary and its catalog entry are in the
+  image, unless `/etc/services.d/data-plane/down` or `auto_start: false` in the catalog entry holds
+  ADP stopped. It ignores a value set on the container.
+- `s6-all-in-one` sets it when the image has a runnable `data-plane` service without a `down` file.
+
+Every other launch keeps `data_plane.enabled` defaulting to false, so the core Agent keeps
+DogStatsD: `ENTRYPOINT=agent`, `ENTRYPOINT=clusterchecks-agent`, a custom `agent run` command (as
+Helm and the Datadog Operator use), and the experimental `simple-all-in-one` entrypoint. The
+Windows container image doesn't set the variable either. An explicit `data_plane.enabled` always
+wins, for example `DD_DATA_PLANE_ENABLED=true` when ADP runs in its own container, or
+`DD_DATA_PLANE_ENABLED=false` to keep DogStatsD in the core Agent.
+
+Commands started with `docker exec` or `kubectl exec` don't inherit the entrypoint's environment,
+so they don't see `DOCKER_DD_DATA_PLANE_SUPERVISED`. The DogStatsD diagnostic commands
+(`agent dogstatsd`, `dogstatsd-capture`, `dogstatsd-replay`, `dogstatsd-stats`) then run against
+the core Agent's idle DogStatsD instead of reporting that ADP serves it, so they return empty
+results. Run them through `agent-data-plane` instead.
+
 ## Shipped down files
 
 A `down` file in a shipped directory under `/etc/services.d/` holds its catalog process
 stopped at start. The entrypoint stages a copy of the catalog in a directory for each launch,
 sets `auto_start` to `false` in the copy, and gives that copy to `dd-procmgrd`. Only
-`dd-procmgr start <process>` runs the process. The directories are `data-plane`, `otel`,
+`dd-procmgr start <process>` runs the process. For `data-plane`, the `down` file, or
+`auto_start: false` in its catalog entry, also makes `data_plane.enabled` default to false, so
+starting it by hand also needs `DD_DATA_PLANE_ENABLED=true` on the container. The directories are `data-plane`, `otel`,
 `privateactionrunner`, `process`, `security`, `sysprobe`, and `trace`. `privateactionrunner`
 covers `datadog-agent-par` and `datadog-agent-par-control`. The `agent` down file is ignored
 with a warning, because the core Agent always starts. A catalog file replaced in a derived
@@ -187,8 +215,8 @@ with code 0, so restart the container instead.
   `dd-procmgrd`. `dd-procmgr` replaces them.
 - Start, exit, and restart messages stay in the container output and are no longer appended
   to `/var/log/datadog/init.log`.
-- Auxiliary processes other than `datadog-agent-otel` back off up to 60 seconds when they keep
-  exiting within 1 second of starting. s6 restarted them every 2 seconds with no limit.
+- Auxiliary processes other than `datadog-agent-otel` and `datadog-agent-data-plane` back off up
+  to 60 seconds when they keep exiting within 1 second of starting. s6 restarted them every 2 seconds with no limit.
 
 ## Rolling back to s6
 
