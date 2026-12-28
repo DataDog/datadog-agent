@@ -89,11 +89,10 @@ func NewELFStream(ctx context.Context, input io.ReaderAt, inputSize int64, opts 
 	if err := s.checkRetainedSections(inputSize); err != nil {
 		return nil, err
 	}
-	inputPhoff := s.elfHeader.Phoff // planLayout moves the program headers.
-	if err := s.planLayout(inputSize); err != nil {
+	if err := s.planProgramHeaders(); err != nil {
 		return nil, err
 	}
-	if err := s.planProgramHeaders(inputPhoff); err != nil {
+	if err := s.planLayout(inputSize); err != nil {
 		return nil, err
 	}
 	// Some steps read nothing more and don't check ctx: don't return a plan
