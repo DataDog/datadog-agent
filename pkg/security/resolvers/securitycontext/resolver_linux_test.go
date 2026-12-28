@@ -366,7 +366,8 @@ func TestWorkloadmetaResolver_SeccompDefaultFollowsKubeletRestart(t *testing.T) 
 	writeKubelet("100", "--seccomp-default=false")
 	r := &WorkloadmetaResolver{wmeta: src}
 	_, sc := r.Resolve(containerutils.ContainerID("cid"))
-	assert.Nil(t, sc)
+	require.NotNil(t, sc)
+	assert.Nil(t, sc.Seccomp)
 
 	require.NoError(t, os.RemoveAll(filepath.Join(proc, "100")))
 	writeKubelet("200", "--seccomp-default")
@@ -490,4 +491,60 @@ func TestWorkloadmetaResolver_KeyFallsBackWhenReplicaSetIsNotDeploymentManaged(t
 		OwnerName:     "manually-created",
 		ContainerName: "worker",
 	}, key)
+}
+
+func TestWorkloadmetaResolver_HostNamespaces(t *testing.T) {
+	hostUsers := false
+	pod := newPod("web-abc", "frontend", nil)
+	pod.HostNetwork = true
+	pod.HostPID = true
+	pod.HostIPC = true
+	pod.HostUsers = &hostUsers
+	src := &fakeWmeta{
+		containers: map[string]*workloadmeta.Container{
+			"cid": {
+				EntityMeta:      workloadmeta.EntityMeta{Name: "nginx"},
+				SecurityContext: &workloadmeta.ContainerSecurityContext{Privileged: true},
+			},
+		},
+		pods: map[string]*workloadmeta.KubernetesPod{"cid": pod},
+	}
+	r := &WorkloadmetaResolver{wmeta: src, kubeletLookupTime: time.Now()}
+	_, sc := r.Resolve(containerutils.ContainerID("cid"))
+	require.NotNil(t, sc)
+	assert.True(t, sc.Privileged)
+	assert.True(t, sc.HostNetwork)
+	assert.True(t, sc.HostPID)
+	assert.True(t, sc.HostIPC)
+	require.NotNil(t, sc.HostUsers)
+	assert.False(t, *sc.HostUsers)
+
+	// the resolved value must not alias workloadmeta's
+	*sc.HostUsers = true
+	assert.False(t, hostUsers)
+}
+
+// A pod that declares no security context still gets an entry: its host
+// namespace fields are known, and everything else is unset.
+func TestWorkloadmetaResolver_PodWithoutSecurityContext(t *testing.T) {
+	src := &fakeWmeta{
+		containers: map[string]*workloadmeta.Container{
+			"cid": {EntityMeta: workloadmeta.EntityMeta{Name: "nginx"}},
+		},
+		pods: map[string]*workloadmeta.KubernetesPod{
+			"cid": newPod("web-abc", "frontend", nil),
+		},
+	}
+	r := &WorkloadmetaResolver{wmeta: src, kubeletLookupTime: time.Now()}
+	key, sc := r.Resolve(containerutils.ContainerID("cid"))
+	require.NotNil(t, sc)
+	assert.Equal(t, "frontend", key.Namespace)
+	assert.Equal(t, "nginx", key.ContainerName)
+	assert.False(t, sc.Privileged)
+	assert.Nil(t, sc.Seccomp)
+	assert.Nil(t, sc.RunAsNonRoot)
+	assert.False(t, sc.HostNetwork)
+	assert.False(t, sc.HostPID)
+	assert.False(t, sc.HostIPC)
+	assert.Nil(t, sc.HostUsers)
 }

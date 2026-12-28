@@ -159,7 +159,6 @@ type scopedAnomalyScorer struct {
 	scopedAnomalies   atomic.Uint64
 	hostAnomalies     atomic.Uint64
 	workloadAnomalies atomic.Uint64
-	ignoredAnomalies  atomic.Uint64
 	unscopedAnomalies atomic.Uint64
 
 	testHooks scopedScorerTestHooks
@@ -235,17 +234,14 @@ func hasWorkloadTagPrefix(tag string) bool {
 	}
 }
 
-func classifyAnomalyScope(anomaly observerdef.Anomaly, checkWorkloadTags bool) (severityeventsdef.ScopeKind, string, bool) {
+func classifyAnomalyScope(anomaly observerdef.Anomaly, checkWorkloadTags bool) (severityeventsdef.ScopeKind, string) {
 	return ClassifyAnomalyScope(anomaly, checkWorkloadTags)
 }
 
-// ClassifyAnomalyScope classifies an anomaly into service, workload, host, or ignored.
-func ClassifyAnomalyScope(anomaly observerdef.Anomaly, checkWorkloadTags bool) (severityeventsdef.ScopeKind, string, bool) {
-	if strings.HasPrefix(anomaly.Source.Name, "datadog.") {
-		return 0, "", true
-	}
+// ClassifyAnomalyScope classifies an anomaly into service, workload, or host.
+func ClassifyAnomalyScope(anomaly observerdef.Anomaly, checkWorkloadTags bool) (severityeventsdef.ScopeKind, string) {
 	if anomaly.Context != nil && anomaly.Context.Service != "" {
-		return severityeventsdef.ScopeKindService, anomaly.Context.Service, false
+		return severityeventsdef.ScopeKindService, anomaly.Context.Service
 	}
 	var service string
 	var hasWorkloadTag bool
@@ -260,12 +256,12 @@ func ClassifyAnomalyScope(anomaly observerdef.Anomaly, checkWorkloadTags bool) (
 		return false
 	})
 	if service != "" {
-		return severityeventsdef.ScopeKindService, service, false
+		return severityeventsdef.ScopeKindService, service
 	}
 	if anomaly.Context != nil || hasWorkloadTag {
-		return severityeventsdef.ScopeKindWorkload, "", false
+		return severityeventsdef.ScopeKindWorkload, ""
 	}
-	return severityeventsdef.ScopeKindHost, "", false
+	return severityeventsdef.ScopeKindHost, ""
 }
 
 // Name implements observerdef.Correlator.
@@ -281,22 +277,17 @@ func (router *scopedAnomalyScorer) ActiveScopeCount() int {
 }
 
 // drainDetailedAnomalyCounts returns and resets pending counts per routing bucket.
-func (router *scopedAnomalyScorer) drainDetailedAnomalyCounts() (scoped, host, workload, ignored, unscoped uint64) {
+func (router *scopedAnomalyScorer) drainDetailedAnomalyCounts() (scoped, host, workload, unscoped uint64) {
 	return router.scopedAnomalies.Swap(0),
 		router.hostAnomalies.Swap(0),
 		router.workloadAnomalies.Swap(0),
-		router.ignoredAnomalies.Swap(0),
 		router.unscopedAnomalies.Swap(0)
 }
 
 // ProcessAnomaly implements observerdef.Correlator.
 func (router *scopedAnomalyScorer) ProcessAnomaly(anomaly observerdef.Anomaly) {
 	checkWorkloadTags := router.cfg.HostScoringEnabled || router.cfg.WorkloadScoringEnabled
-	kind, service, ignore := classifyAnomalyScope(anomaly, checkWorkloadTags)
-	if ignore {
-		router.ignoredAnomalies.Add(1)
-		return
-	}
+	kind, service := classifyAnomalyScope(anomaly, checkWorkloadTags)
 	if kind == severityeventsdef.ScopeKindHost && !router.cfg.HostScoringEnabled {
 		router.unscopedAnomalies.Add(1)
 		return
@@ -560,7 +551,8 @@ func (s *anomalyScorer) isIdleForEviction() bool {
 		s.score.level == severityeventsdef.SeverityLow &&
 		len(s.pending) == 0 &&
 		len(s.late) == 0 &&
-		len(s.windowMap) == 0
+		len(s.refWindow) == 0 &&
+		len(s.strWindow) == 0
 }
 
 func (router *scopedAnomalyScorer) entryIsIdle(entry *scopedScorerEntry) bool {
@@ -717,7 +709,6 @@ func (router *scopedAnomalyScorer) Reset() {
 	router.scopedAnomalies.Store(0)
 	router.hostAnomalies.Store(0)
 	router.workloadAnomalies.Store(0)
-	router.ignoredAnomalies.Store(0)
 	router.unscopedAnomalies.Store(0)
 
 	if router.cfg.Gauges.enabled() {

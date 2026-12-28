@@ -42,6 +42,26 @@ normally (for example, the `trace-agent` will disable itself if `DD_APM_ENABLED`
 false). The `data-plane` service self-disables if the `agent-data-plane` binary is
 not bundled in the image.
 
+### Agent Data Plane and DogStatsD
+
+`data_plane.enabled` defaults to true, and when it is true the core Agent hands DogStatsD to ADP
+instead of listening itself. In a container, the default only holds when the entrypoint starts ADP
+next to the core Agent under s6: the default `/init` and `ENTRYPOINT=s6-all-in-one` export
+`DOCKER_DD_DATA_PLANE_SUPERVISED=true` to every service, unless the image has no `data-plane`
+service or `/etc/services.d/data-plane/down` holds it stopped. Every other launch keeps
+`data_plane.enabled` defaulting to false, so the core Agent keeps DogStatsD: `ENTRYPOINT=agent`,
+`ENTRYPOINT=clusterchecks-agent`, a custom `agent run` command (as Helm and the Datadog Operator
+use), and the experimental `simple-all-in-one` and `procmgr-all-in-one` entrypoints. The Windows
+container image doesn't set the variable either. An explicit `data_plane.enabled` always wins, for
+example `DD_DATA_PLANE_ENABLED=true` when ADP runs in its own container, or
+`DD_DATA_PLANE_ENABLED=false` to keep DogStatsD in the core Agent under `/init`.
+
+Commands started with `docker exec` or `kubectl exec` don't inherit the entrypoint's environment,
+so they don't see `DOCKER_DD_DATA_PLANE_SUPERVISED`. The DogStatsD diagnostic commands
+(`agent dogstatsd`, `dogstatsd-capture`, `dogstatsd-replay`, `dogstatsd-stats`) then run against
+the core Agent's idle DogStatsD instead of reporting that ADP serves it, so they return empty
+results. Run them through `agent-data-plane` instead.
+
 ## Useful commands
 
 Each agent runs as a separate service. You can use the

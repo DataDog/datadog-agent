@@ -1,0 +1,7 @@
+---
+security:
+  - |
+    In container commands, arguments and exec probes, the Cluster Agent now
+    hides the word after a hidden value that itself holds a sensitive word,
+    such as ``KEY`` in ``mysql --password --api_key KEY``. It sent that word
+    unredacted to the Orchestrator Explorer.

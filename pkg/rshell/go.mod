@@ -8,7 +8,7 @@ require (
 	github.com/DataDog/go-tuf v1.1.1-0.5.2
 	github.com/elastic/go-seccomp-bpf v1.6.0
 	github.com/godbus/dbus/v5 v5.2.4
-	github.com/klauspost/compress v1.20.5
+	github.com/klauspost/compress v1.21.0
 	github.com/landlock-lsm/go-landlock v0.11.2
 	github.com/pierrec/lz4/v4 v4.1.35
 	github.com/prometheus-community/pro-bing v0.9.1
@@ -21,7 +21,7 @@ require (
 	golang.org/x/tools v0.54.0
 	google.golang.org/protobuf v1.36.12
 	gopkg.in/yaml.v3 v3.0.1
-	mvdan.cc/sh/v3 v3.14.1
+	mvdan.cc/sh/v3 v3.15.0
 )
 
 require (

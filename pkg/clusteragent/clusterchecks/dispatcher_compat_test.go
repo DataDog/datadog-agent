@@ -23,6 +23,7 @@ import (
 	checkid "github.com/DataDog/datadog-agent/pkg/collector/check/id"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/config/setup/constants"
+	le "github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver/leaderelection/metrics"
 )
 
 // kubeGroups declares the "kube" runner group claiming the kube-family checks.
@@ -147,6 +148,8 @@ func TestDispatchRespectsRunnerGroups(t *testing.T) {
 func TestAddWithNoGroupWorkerDangles(t *testing.T) {
 	d := newGroupDispatcher(t, kubeGroups)
 	registerWorker(t, d, "agent-1", "10.0.0.1", types.NodeTypeNodeAgent, "")
+	gauge := danglingConfigs.WithValues(le.JoinLeaderValue, "kube")
+	initial := gauge.Get()
 
 	// The kube group has no live worker: the claimed config dangles instead
 	// of falling back to the general worker.
@@ -155,6 +158,7 @@ func TestAddWithNoGroupWorkerDangles(t *testing.T) {
 	d.store.RLock()
 	assert.Len(t, d.store.danglingConfigs, 1)
 	d.store.RUnlock()
+	assert.Equal(t, initial+1, gauge.Get())
 
 	// Once a kube worker registers, the dangling config is dispatched to it.
 	registerWorker(t, d, "kube-1", "10.0.0.2", types.NodeTypeCLCRunner, "kube")
@@ -163,6 +167,7 @@ func TestAddWithNoGroupWorkerDangles(t *testing.T) {
 	assert.Empty(t, d.store.danglingConfigs)
 	assert.Equal(t, "kube-1", d.store.digestToNode[config.Digest()])
 	d.store.RUnlock()
+	assert.Equal(t, initial, gauge.Get())
 
 	requireNotLocked(t, d.store)
 }

@@ -104,8 +104,11 @@ def rewrite_rpaths(ctx, inputs, rpath, relative = False):
     return outputs
 
 def _rewrite_rpath_impl(ctx):
+    if not ctx.attr.enabled:
+        return DefaultInfo(files = depset(ctx.files.inputs))
+
     install_dir = ctx.attr._install_dir[BuildSettingInfo].value
-    rpath = ctx.attr.rpath.format(install_dir = install_dir)
+    rpath = ctx.attr.rpath.format(install_dir = install_dir, **ctx.var)
     destination = ctx.attr.destination.format(install_dir = install_dir)
     inputs = [
         struct(
@@ -133,13 +136,17 @@ rewrite_rpath = rule(
         ),
         "rpath": attr.string(
             doc = """The new rpath. Defaults to <@@//:install_dir>/embedded/lib.
-            Supports '{install_dir}' variable.""",
+            Supports '{install_dir}' and Make variables from `toolchains` (e.g. '{EMBEDDED_LIB_DIRS}').""",
             default = EMBEDDED_LIB_DIR,
         ),
         "destination": attr.string(
             doc = """Directory where the inputs will be installed.
             Supports '{install_dir}' variable and is used only when relative rpaths are enabled.""",
             default = EMBEDDED_LIB_DIR,
+        ),
+        "enabled": attr.bool(
+            doc = "Whether to rewrite rpaths; when False, inputs are forwarded unchanged.",
+            default = True,
         ),
         "use_relative_rpaths": attr.bool(
             doc = "Whether rpaths should be relative.",

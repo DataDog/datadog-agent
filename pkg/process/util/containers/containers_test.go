@@ -954,6 +954,72 @@ func TestGetContainersInfraTags(t *testing.T) {
 	}
 }
 
+// TestGetContainersZeroStateTimestamps verifies the payload's Started/Created
+// fields when both timestamps are reported, when only one is (the other is
+// used), and when neither is (0).
+func TestGetContainersZeroStateTimestamps(t *testing.T) {
+	startedAt := time.Now().Add(-time.Hour).Round(time.Second).UTC()
+	createdAt := startedAt.Add(-10 * time.Minute)
+
+	tests := []struct {
+		name    string
+		state   workloadmeta.ContainerState
+		started int64
+		created int64
+	}{
+		{
+			name:    "both reported",
+			state:   workloadmeta.ContainerState{Running: true, Status: workloadmeta.ContainerStatusRunning, CreatedAt: createdAt, StartedAt: startedAt},
+			started: startedAt.Unix(),
+			created: createdAt.Unix(),
+		},
+		{
+			name:    "no start time, Created used for both",
+			state:   workloadmeta.ContainerState{Running: true, Status: workloadmeta.ContainerStatusRunning, CreatedAt: createdAt},
+			started: createdAt.Unix(),
+			created: createdAt.Unix(),
+		},
+		{
+			name:    "no creation time, Started used for both",
+			state:   workloadmeta.ContainerState{Running: true, Status: workloadmeta.ContainerStatusRunning, StartedAt: startedAt},
+			started: startedAt.Unix(),
+			created: startedAt.Unix(),
+		},
+		{
+			name:    "neither known",
+			state:   workloadmeta.ContainerState{Running: true, Status: workloadmeta.ContainerStatusRunning},
+			started: 0,
+			created: 0,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			metadataProvider := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
+				core.MockBundle(),
+				fx.Supply(context.Background()),
+				workloadmetafxmock.MockModule(workloadmeta.NewParams()),
+			))
+
+			fakeTagger := taggerfxmock.SetupFakeTaggerWithOverrides(t, map[string]interface{}{})
+			filter := workloadfilterfxmock.SetupMockFilter(t).GetContainerSharedMetricFilters()
+			containerProvider := NewContainerProvider(mock.NewMetricsProvider(), metadataProvider, filter, fakeTagger)
+
+			metadataProvider.Set(&workloadmeta.Container{
+				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "cID1"},
+				Runtime:  workloadmeta.ContainerRuntimeContainerd,
+				State:    tc.state,
+			})
+
+			processContainers, _, _, err := containerProvider.GetContainers(0, nil)
+			require.NoError(t, err)
+			require.Len(t, processContainers, 1)
+			assert.Equal(t, tc.started, processContainers[0].Started)
+			assert.Equal(t, tc.created, processContainers[0].Created)
+		})
+	}
+}
+
 func compareResults(a, b interface{}) string {
 	return cmp.Diff(a, b,
 		cmpopts.SortSlices(func(x, y interface{}) bool {

@@ -29,8 +29,13 @@ func (sv *stateView) ListSeries(filter observerdef.SeriesFilter) []observerdef.S
 }
 
 // GetSeriesRange returns points within a time range for a series.
-func (sv *stateView) GetSeriesRange(ref observerdef.SeriesRef, start, end int64, agg observerdef.Aggregate) *observerdef.Series {
-	return sv.engine.storage.GetSeriesRange(ref, start, end, agg)
+func (sv *stateView) GetSeriesRange(ref observerdef.SeriesRef, start, end int64) *observerdef.Series {
+	return sv.engine.storage.GetSeriesRange(ref, start, end)
+}
+
+// PointCountUpTo returns the retained logical point count through endTime.
+func (sv *stateView) PointCountUpTo(ref observerdef.SeriesRef, endTime int64) int {
+	return sv.engine.storage.PointCountUpTo(ref, endTime)
 }
 
 // ScenarioBounds returns the time bounds of stored data.
@@ -227,8 +232,7 @@ func (sv *stateView) MaxTimestamp() int64 {
 	return sv.engine.storage.MaxTimestamp()
 }
 
-// GetSeriesAll returns all points for a series from the beginning.
-// Equivalent to GetSeriesRange(ref, 0, MaxTimestamp, agg) but without needing the max.
-func (sv *stateView) GetSeriesAll(ref observerdef.SeriesRef, agg observerdef.Aggregate) *observerdef.Series {
-	return sv.engine.storage.GetSeriesRange(ref, 0, sv.engine.storage.MaxTimestamp(), agg)
+// GetSeriesMeta returns metadata for the given SeriesRef in O(1).
+func (sv *stateView) GetSeriesMeta(ref observerdef.SeriesRef) *observerdef.SeriesMeta {
+	return sv.engine.storage.GetSeriesMeta(ref)
 }

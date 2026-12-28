@@ -105,6 +105,11 @@ func (t *SystemProbeDataIssue) IssueType() string {
 	return SystemProbeDataIssueType
 }
 
+// IDPrefix returns the issue ID prefix that the Core Agent scopes to the host.
+func (t *SystemProbeDataIssue) IDPrefix() string {
+	return SystemProbeDataIssueID
+}
+
 // BuildIssue creates an issue from the context sent by a source-failure reporter.
 func (t *SystemProbeDataIssue) BuildIssue(context map[string]string) (*healthplatform.Issue, error) {
 	failures, err := DecodeSourceFailures(context)

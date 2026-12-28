@@ -36,7 +36,6 @@ go_deps = use_extension("@gazelle//:extensions.bzl", "go_deps")
 # Expose repos for legacy rules, inspired by https://github.com/bazel-contrib/bazel-gazelle/pull/2361
 inject_repo(
     go_deps,
-    com_google_protobuf = "protobuf",
     protobuf = "protobuf",
 )
 
@@ -68,8 +67,17 @@ go_deps.gazelle_override(
     path = "github.com/grpc-ecosystem/go-grpc-middleware/v2",
 )
 go_deps.gazelle_override(
+    build_extra_args = ["-build_tags=arm.7"],
+    path = "github.com/klauspost/compress",
+)
+go_deps.gazelle_override(
     build_extra_args = ["-build_tags=requirefips"],
     path = "go.opentelemetry.io/collector/config/configtls",
+)
+go_deps.gazelle_override(
+    # Upstream BUILD files need cc_grpc_library; regenerate pure Go targets from the shipped .pb.go files.
+    build_file_generation = "clean",
+    path = "github.com/openconfig/gnmi",
 )
 go_deps.gazelle_override(
     build_extra_args = ["-build_tags=trivy_no_javadb"],
@@ -146,6 +154,7 @@ use_repo(
     "com_github_datadog_go_tuf",
     "com_github_datadog_gohai",
     "com_github_datadog_jsonapi",
+    "com_github_datadog_libdd_rc_ffi_hosts_go",
     "com_github_datadog_sketches_go",
     "com_github_datadog_watermarkpodautoscaler_apis",
     "com_github_datadog_zstd",
@@ -303,6 +312,7 @@ use_repo(
     "com_github_open_telemetry_opentelemetry_collector_contrib_receiver_receivercreator",
     "com_github_open_telemetry_opentelemetry_collector_contrib_receiver_sqlserverreceiver",
     "com_github_open_telemetry_opentelemetry_collector_contrib_receiver_zipkinreceiver",
+    "com_github_openconfig_gnmi",
     "com_github_opencontainers_go_digest",
     "com_github_opencontainers_image_spec",
     "com_github_opencontainers_runtime_spec",
@@ -579,6 +589,14 @@ go_deps.module_override(
     path = "github.com/coreos/go-systemd/v22",
 )
 
+# libdd-rc's Go module links its native client library (header and Rust static
+# archive), which Bazel builds from the rc-x509-ffi crate (deps/libdd_rc).
+go_deps.module_override(
+    patch_strip = 1,
+    patches = ["//deps/libdd_rc:libddrcffi-cdeps.patch"],
+    path = "github.com/DataDog/libdd-rc/ffi-hosts/go",
+)
+
 # godror vendors the ODPI-C library (odpi/include, odpi/src, odpi/embed) as
 # plain Go source-tree files with no buildable .go files under the default
 # build tags, so Gazelle never generates a BUILD.bazel for those directories
@@ -622,6 +640,13 @@ go_deps.module_override(
     patch_strip = 1,
     patches = ["//bazel/patches:gopacket-pcap-libpcap-cdeps.patch"],
     path = "github.com/google/gopacket",
+)
+
+# Go 1.28 requires an explicit rune conversion for gorst's heading character.
+go_deps.module_override(
+    patch_strip = 1,
+    patches = ["//bazel/patches:gorst-go128-rune-conversion.patch"],
+    path = "github.com/hhatto/gorst",
 )
 
 inject_repo(go_deps, "systemd", "libpcap")

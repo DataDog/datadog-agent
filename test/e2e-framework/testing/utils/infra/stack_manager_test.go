@@ -336,6 +336,77 @@ func TestStackManager(t *testing.T) {
 		}()
 	})
 
+	t.Run("should-recreate-on-recreate-error", func(t *testing.T) {
+		t.Parallel()
+		mockWriter := &mockWriter{
+			logs: []string{},
+		}
+		mockDatadogEventSender := &mockDatadogEventSender{
+			events: []datadogV1.EventCreateRequest{},
+		}
+		stackName := "test-recreate"
+		stackUpCounter := 0
+		stack, result, err := stackManager.GetStackNoDeleteOnFailure(
+			ctx,
+			stackName,
+			func(*pulumi.Context) error {
+				stackUpCounter++
+				if stackUpCounter > 1 {
+					return nil
+				}
+				return errors.New("dial tcp 10.0.0.1:22: i/o timeout")
+			},
+			WithLogWriter(mockWriter),
+			WithDatadogEventSender(mockDatadogEventSender),
+		)
+		require.NoError(t, err)
+		require.NotNil(t, stack)
+		assert.NotNil(t, result)
+		defer func() {
+			err := stackManager.DeleteStack(ctx, stackName, mockWriter)
+			require.NoError(t, err)
+		}()
+		assert.Equal(t, 2, stackUpCounter)
+		assert.Len(t, filterLogs(mockWriter.logs, "Recreating stack on error during stack up"), 1)
+	})
+
+	t.Run("should-give-up-instead-of-recreating-without-recreate", func(t *testing.T) {
+		t.Parallel()
+		mockWriter := &mockWriter{
+			logs: []string{},
+		}
+		mockDatadogEventSender := &mockDatadogEventSender{
+			events: []datadogV1.EventCreateRequest{},
+		}
+		stackName := "test-without-recreate"
+		stackUpCounter := 0
+		stack, _, err := stackManager.GetStackNoDeleteOnFailure(
+			ctx,
+			stackName,
+			func(*pulumi.Context) error {
+				stackUpCounter++
+				if stackUpCounter > 1 {
+					return nil
+				}
+				return errors.New("dial tcp 10.0.0.1:22: i/o timeout")
+			},
+			WithLogWriter(mockWriter),
+			WithDatadogEventSender(mockDatadogEventSender),
+			WithoutReCreate(),
+		)
+		assert.ErrorContains(t, err, "dial tcp 10.0.0.1:22: i/o timeout")
+		require.NotNil(t, stack)
+		defer func() {
+			err := stackManager.DeleteStack(ctx, stackName, mockWriter)
+			require.NoError(t, err)
+		}()
+		assert.Equal(t, 1, stackUpCounter)
+		assert.Empty(t, filterLogs(mockWriter.logs, "Recreating stack on error during stack up"))
+		assert.Len(t, filterLogs(mockWriter.logs, "Not recreating stack on error during stack up"), 1)
+		require.Len(t, mockDatadogEventSender.events, 1)
+		assert.Contains(t, mockDatadogEventSender.events[0].Tags, "retry:NoRetry")
+	})
+
 	t.Run("should-return-retry-strategy-on-retriable-errors", func(t *testing.T) {
 		t.Parallel()
 
@@ -381,6 +452,41 @@ func TestStackManager(t *testing.T) {
 				errMessage:        "Failed to get route table object aks-agentpool-11552782-routetable from resource group MC_dd-agent-qa_ci-1610150873-4670-e2e-ssisuite-3ee33dbd6447d70c-aks-aks_westus2.",
 				expectedRetryType: ReCreate,
 			},
+			{
+				name:              "azure-aks-create-timeout",
+				errMessage:        aksStackUpError("error: operation timed out"),
+				expectedRetryType: ReCreate,
+			},
+			{
+				name:              "azure-aks-create-timeout-multi-error",
+				errMessage:        aksStackUpError("error: 1 error occurred:\n    \t* operation timed out"),
+				expectedRetryType: ReCreate,
+			},
+			{
+				name:              "azure-aks-create-in-progress",
+				errMessage:        aksStackUpError(aksOperationInProgressDiagnostic("create")),
+				expectedRetryType: ReCreate,
+			},
+			{
+				name:              "azure-aks-update-in-progress",
+				errMessage:        aksStackUpError(aksOperationInProgressDiagnostic("update")),
+				expectedRetryType: ReUp,
+			},
+			{
+				name:              "azure-aks-upgrade-in-progress",
+				errMessage:        aksStackUpError(aksOperationInProgressDiagnostic("upgrade")),
+				expectedRetryType: ReUp,
+			},
+			{
+				name:              "azure-aks-other-error",
+				errMessage:        aksStackUpError(`error: Status=400 Code="InvalidParameter" Message="Invalid parameter."`),
+				expectedRetryType: ReUp,
+			},
+			{
+				name:              "azure-other-resource-timeout",
+				errMessage:        "Diagnostics:\n  azure-native:network:VirtualNetwork (vnet):\n    error: operation timed out\n",
+				expectedRetryType: ReUp,
+			},
 		}
 
 		for _, te := range testErrors {
@@ -391,14 +497,39 @@ func TestStackManager(t *testing.T) {
 	})
 }
 
+// aksStackUpError returns the error of a stack up whose AKS cluster failed with the given diagnostic.
+func aksStackUpError(diagnostic string) string {
+	return "failed to run update: exit status 255\n\ncode: 255\nstdout: Updating (ci-2408950187-cspm-aks):\n\n" +
+		"Diagnostics:\n" +
+		"  azure-native:containerservice:ManagedCluster (az-aks):\n" +
+		"    " + diagnostic + "\n\n" +
+		"  pulumi:pulumi:Stack (e2e-ci-2408950187-cspm-aks):\n" +
+		"    error: update failed\n"
+}
+
+// aksOperationInProgressDiagnostic returns the 409 Azure sends when an operation of the given type
+// is already running on the AKS cluster.
+func aksOperationInProgressDiagnostic(operation string) string {
+	return `error: Status=409 Code="OperationNotAllowed" Message="{
+      "code": "OperationNotAllowed",
+      "details": null,
+      "message": "Operation is not allowed because there's an in-progress ` + operation + ` managed cluster operation (operation ID: 42755714-d374-4510-aefb-eada6e96fe89) on the managed cluster started on UTC 2026-12-01T13:29:29Z. Please wait for it to finish before starting a new operation, or check status with 'az aks operation show ...'. You may also use 'az aks operation-abort ...' to abort the ongoing operation.",
+      "subcode": "AnotherOperationInProgress"
+     }"`
+}
+
 func filterRetryOnErrorLogs(logs []string) []string {
-	retryOnErrorLogs := []string{}
+	return filterLogs(logs, "Retrying stack on error during stack up")
+}
+
+func filterLogs(logs []string, substr string) []string {
+	filtered := []string{}
 	for _, log := range logs {
-		if strings.Contains(log, "Retrying stack on error during stack up") {
-			retryOnErrorLogs = append(retryOnErrorLogs, log)
+		if strings.Contains(log, substr) {
+			filtered = append(filtered, log)
 		}
 	}
-	return retryOnErrorLogs
+	return filtered
 }
 
 func TestRecordStackName(t *testing.T) {

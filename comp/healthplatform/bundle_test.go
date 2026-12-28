@@ -8,6 +8,7 @@
 package healthplatform
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	healthplatformpayload "github.com/DataDog/agent-payload/v5/healthplatform"
@@ -40,11 +42,13 @@ import (
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues"
 	dogstatsdclientdrops "github.com/DataDog/datadog-agent/comp/healthplatform/issues/dogstatsdclientdrops"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/gpuenvironment"
+	remotehealth "github.com/DataDog/datadog-agent/comp/healthplatform/remotehealth/def"
 	runnerdef "github.com/DataDog/datadog-agent/comp/healthplatform/runner/def"
 	schedulerdef "github.com/DataDog/datadog-agent/comp/healthplatform/scheduler/def"
 	storedef "github.com/DataDog/datadog-agent/comp/healthplatform/store/def"
 	"github.com/DataDog/datadog-agent/pkg/aggregator"
 	"github.com/DataDog/datadog-agent/pkg/metrics"
+	"github.com/DataDog/datadog-agent/pkg/proto/pbgo/healthprovider"
 	"github.com/DataDog/datadog-agent/pkg/tagset"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 	hostuuid "github.com/DataDog/datadog-agent/pkg/util/uuid"
@@ -502,4 +506,47 @@ func TestAllModulesIssueNameMatchesBuiltIssueName(t *testing.T) {
 	for _, check := range startup {
 		assertTemplates(check)
 	}
+}
+
+func TestRemoteHealthProviderGroup(t *testing.T) {
+	initProcessGlobals()
+	synctest.Test(t, func(t *testing.T) {
+		fiClient, opts := storeTestEnv(t, t.TempDir(), func(cfg config.Component) {
+			cfg.SetInTest("remote_agent.registry.enabled", true)
+			cfg.SetInTest("health_platform.remote_poll_interval", time.Second)
+		})
+		var calls atomic.Int32
+		var recovered atomic.Bool
+		store := fxutil.Test[storedef.Component](t, opts,
+			fx.Provide(fx.Annotate(func() remotehealth.Provider {
+				return remotehealth.Provider{Collect: func(context.Context) []remotehealth.Snapshot {
+					calls.Add(1)
+					snapshot := remotehealth.Snapshot{Owner: "test-agent"}
+					if !recovered.Load() {
+						snapshot.Reports = []*healthprovider.HealthIssueReport{{
+							IssueName: gpuenvironment.SystemProbeDataIssueName,
+							Context: gpuenvironment.EncodeSourceFailures([]gpuenvironment.SystemProbeSourceFailure{{
+								Source: gpuenvironment.SystemProbeSourceEBPF, ErrorClass: gpuenvironment.SystemProbeErrorSourceUnavailable, Error: "probe failed",
+							}}),
+						}}
+					}
+					return []remotehealth.Snapshot{snapshot}
+				}}
+			}, fx.ResultTags(`group:"healthplatform_remote_provider"`))),
+		)
+		<-time.After(time.Second)
+		waitForReports()
+		require.Positive(t, calls.Load(), "the grouped provider must be polled")
+		id := issues.RemoteIssueID(gpuenvironment.SystemProbeDataIssueID, "test-agent", "my-hostname")
+		require.NotNil(t, store.GetIssue(id))
+		versions := receivedIssues(t, fiClient, id)
+		require.NotEmpty(t, versions)
+		require.Equal(t, healthplatformpayload.IssueState_ISSUE_STATE_ACTIVE, issueState(versions[len(versions)-1]))
+		recovered.Store(true)
+		<-time.After(time.Second)
+		waitForReports()
+		versions = receivedIssues(t, fiClient, id)
+		require.NotEmpty(t, versions)
+		require.Equal(t, healthplatformpayload.IssueState_ISSUE_STATE_RESOLVED, issueState(versions[len(versions)-1]))
+	})
 }

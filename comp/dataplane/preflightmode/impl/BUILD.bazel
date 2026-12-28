@@ -19,6 +19,7 @@ go_library(
         "spawnfailure_windows.go",
         "terminate_nix.go",
         "terminate_windows.go",
+        "workdir.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/comp/dataplane/preflightmode/impl",
     visibility = ["//visibility:public"],
@@ -190,6 +191,8 @@ dd_agent_go_test(
         "report_test.go",
         "secureworkdir_test.go",
         "spawnfailure_windows_test.go",
+        "workdir_nix_test.go",
+        "workdir_test.go",
     ],
     embed = [":impl"],
     deps = select({
@@ -247,6 +250,7 @@ dd_agent_go_test(
         ],
         "@rules_go//go/platform:windows": [
             "//comp/core/log/mock",
+            "//comp/core/telemetry/mock",
             "//pkg/config/mock",
             "//pkg/config/model",
             "@com_github_stretchr_testify//assert",

@@ -9,20 +9,24 @@ package tests
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"go.uber.org/atomic"
+	"golang.org/x/sys/unix"
 
 	"github.com/DataDog/datadog-agent/pkg/security/ebpf/kernel"
+	sprobe "github.com/DataDog/datadog-agent/pkg/security/probe"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model/sharedconsts"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/rules"
@@ -69,6 +73,118 @@ func TestReplay(t *testing.T) {
 		defer test.CloseTest()
 
 		assert.Eventually(t, func() bool { return gotEvent.Load() }, 10*time.Second, 100*time.Millisecond, "didn't get the event from snapshot")
+	})
+
+	// A FUSE file system whose daemon hangs holds each walk into it: that of the
+	// path of a file mapped ahead of the mount, and that of a script that a
+	// process waits to read. The replay gives the mapped file to the rules, and
+	// the script to the usage recorder, which waits for its stat.
+	t.Run("hung-mount", func(t *testing.T) {
+		if ebpfLessEnabled {
+			t.Skip("requires the eBPF process snapshot")
+		}
+		if testEnvironment == DockerEnvironment || utils.Getpid() != uint32(os.Getpid()) {
+			t.Skip("requires the test process PID to be visible through the host procfs")
+		}
+
+		dir := t.TempDir()
+		lib, script := filepath.Join(dir, "libhung.so"), filepath.Join(dir, "daemon.sh")
+		if err := os.WriteFile(lib, make([]byte, os.Getpagesize()), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Open(lib)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The inode is 0 before Linux 4.11, which lacks statx, in the replayed
+		// event too.
+		var stat unix.Statx_t
+		if err := unix.Statx(int(f.Fd()), "", unix.AT_EMPTY_PATH, unix.STATX_INO, &stat); err != nil && !errors.Is(err, unix.ENOSYS) {
+			t.Fatal(err)
+		}
+		mapping, err := unix.Mmap(int(f.Fd()), 0, os.Getpagesize(), unix.PROT_READ|unix.PROT_EXEC, unix.MAP_PRIVATE)
+		f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = unix.Munmap(mapping) }()
+
+		fuse, err := unix.Open("/dev/fuse", unix.O_RDWR|unix.O_CLOEXEC, 0)
+		if err != nil {
+			t.Skipf("requires FUSE: %v", err)
+		}
+		abort := sync.OnceFunc(func() { _ = unix.Close(fuse) })
+		defer func() { _ = unix.Unmount(dir, unix.MNT_DETACH) }()
+		defer abort()
+		if err := unix.Mount("hung", dir, "fuse", 0, fmt.Sprintf("fd=%d,rootmode=40000,user_id=0,group_id=0", fuse)); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("bash", script)
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			_ = cmd.Process.Kill()
+			abort()
+			_ = cmd.Wait()
+		}()
+
+		held := atomic.NewBool(false)
+		timer := time.AfterFunc(3*time.Minute, func() {
+			held.Store(true)
+			abort()
+		})
+		defer timer.Stop()
+		replayed := make(chan uint64, 1)
+		test, err := newTestModule(t, nil, []*rules.RuleDefinition{{
+			ID:         "test_rule_replay_hung_mount_mapping",
+			Expression: fmt.Sprintf(`event.source == "replay" && open.file.path == "%s"`, lib),
+		}, {
+			ID:         "test_rule_replay_hung_mount",
+			Expression: `open.file.path == "{{.Root}}/test-replay-hung-mount" && open.flags & O_CREAT != 0`,
+		}}, withStaticOpts(testOpts{
+			enableSBOMUsage: true,
+			ruleMatchHandler: func(_ *testModule, e *model.Event, r *rules.Rule) {
+				if r.ID == "test_rule_replay_hung_mount_mapping" {
+					select {
+					case replayed <- e.Open.File.Inode:
+					default:
+					}
+				}
+			},
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer test.CloseTest()
+		select {
+		case inode := <-replayed:
+			assert.Equal(t, stat.Ino, inode, "the replay gave another file for the mapping of %s", lib)
+		case <-time.After(10 * time.Second):
+			t.Errorf("the replay missed the mapping of %s", lib)
+		}
+		if err := test.reloadPolicies(); err != nil {
+			t.Fatal(err)
+		}
+		file, _, err := test.Path("test-replay-hung-mount")
+		if err != nil {
+			t.Fatal(err)
+		}
+		test.WaitSignalFromRule(t, func() error {
+			f, err := os.Create(file)
+			if err != nil {
+				return err
+			}
+			return f.Close()
+		}, func(_ *model.Event, r *rules.Rule) {
+			assertTriggeredRule(t, r, "test_rule_replay_hung_mount")
+		}, "test_rule_replay_hung_mount")
+		p, ok := test.probe.PlatformProbe.(*sprobe.EBPFProbe)
+		if !ok {
+			t.Fatal("the usage recorder runs with the eBPF probe")
+		}
+		assert.Equal(t, script, p.Resolvers.UsageRecorder.WaitingScripts()[uint32(cmd.Process.Pid)], "the replay missed the script of the process")
+		assert.False(t, held.Load(), "a hung path held the replay")
 	})
 
 	t.Run("process-credentials", func(t *testing.T) {

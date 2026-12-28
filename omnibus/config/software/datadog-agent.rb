@@ -18,11 +18,6 @@ unless do_repackage?
 
   dependency 'datadog-agent-integrations-py3'
 
-  host_distribution = ""
-  if not Omnibus::Config.host_distribution().nil?
-      host_distribution = "--//packages/agent:host_distribution=#{Omnibus::Config.host_distribution()}"
-  end
-
   dependencies_install_target = heroku_target? ? "//packages/heroku:install_dependencies" : "//packages/agent/dependencies:install"
   build do
       command "bazel run #{omnibazel_flags} -- #{dependencies_install_target} --destdir=#{install_dir}",
@@ -226,11 +221,7 @@ build do
 
   # System-probe
   if sysprobe_enabled? || osx_target? || (windows_target? && do_windows_sysprobe != "")
-    if linux_target?
-      command "bazel run #{omnibazel_flags} #{host_distribution} --//bazel/rules/ebpf:package_minimized_btfs=true //packages/agent/product:install_system_probe -- --destdir=\"#{install_dir}\"", env: env, :live_stream => Omnibus.logger.live_stream(:info)
-    else
-      command "bazel run #{omnibazel_flags} #{host_distribution} //packages/agent/product:install_system_probe -- --destdir=\"#{install_dir}\"", env: env, :live_stream => Omnibus.logger.live_stream(:info)
-    end
+    command "bazel run #{omnibazel_flags} //packages/agent/product:install_system_probe -- --destdir=\"#{install_dir}\"", env: env, :live_stream => Omnibus.logger.live_stream(:info)
   end
 
   # sd-agent (service discovery agent)
@@ -259,16 +250,6 @@ build do
   if cws_inst_support
     command "dda inv -- -e cws-instrumentation.build #{fips_args} --install-path=#{install_dir}", :env => env, :live_stream => Omnibus.logger.live_stream(:info)
     copy 'bin/cws-instrumentation/cws-instrumentation', "#{install_dir}/embedded/bin"
-  end
-
-# Secret Generic Connector
-  if !heroku_target?
-    command "dda inv -- -e secret-generic-connector.build #{fips_args} --install-path=#{install_dir}", :env => env, :live_stream => Omnibus.logger.live_stream(:info)
-    if windows_target?
-      copy 'bin/secret-generic-connector/secret-generic-connector.exe', "#{install_dir}/bin/agent"
-    else
-      copy 'bin/secret-generic-connector/secret-generic-connector', "#{install_dir}/embedded/bin"
-    end
   end
 
   if osx_target?

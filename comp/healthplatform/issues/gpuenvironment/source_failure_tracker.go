@@ -46,18 +46,34 @@ func (t *SourceFailureTracker) Record(source string, err error, now time.Time) {
 	t.sources[source] = state
 }
 
-// Failures returns persistent failures in source-name order, classified by their latest error.
-func (t *SourceFailureTracker) Failures(now time.Time, classify func(error) string) []SystemProbeSourceFailure {
+// Failures returns persistent failures in source-name order, omitting sources classified with an empty string.
+func (t *SourceFailureTracker) Failures(now time.Time, classify func(string, error) string) []SystemProbeSourceFailure {
 	var failures []SystemProbeSourceFailure
 	for source, state := range t.sources {
 		if now.Sub(state.since) >= SourceFailureThreshold {
+			errorClass := classify(source, state.err)
+			if errorClass == "" {
+				continue
+			}
 			failures = append(failures, SystemProbeSourceFailure{
 				Source:     source,
-				ErrorClass: classify(state.err),
+				ErrorClass: errorClass,
 				Error:      state.err.Error(),
 			})
 		}
 	}
 	slices.SortFunc(failures, func(a, b SystemProbeSourceFailure) int { return strings.Compare(a.Source, b.Source) })
 	return failures
+}
+
+// AnyFailing includes immature failures, omitting sources classified with an empty string.
+func (t *SourceFailureTracker) AnyFailing(classify func(string, error) string) bool {
+	if t != nil {
+		for source, state := range t.sources {
+			if classify(source, state.err) != "" {
+				return true
+			}
+		}
+	}
+	return false
 }

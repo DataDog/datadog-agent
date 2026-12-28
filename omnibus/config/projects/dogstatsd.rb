@@ -149,6 +149,9 @@ extra_package_file '/etc/init/datadog-dogstatsd.conf'
 extra_package_file '/lib/systemd/system/datadog-dogstatsd.service'
 extra_package_file '/etc/datadog-dogstatsd/'
 extra_package_file '/var/log/datadog/'
+if linux_target?
+  extra_package_file "#{install_dir}/.install_root"
+end
 
 exclude '\.git*'
 exclude 'bundler\/git'

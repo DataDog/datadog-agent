@@ -134,6 +134,26 @@ func TestConvert(t *testing.T) {
 			agentConfig:    "extensions/no-extensions/datadog-gateway/acfg.yaml",
 		},
 		{
+			name:           "extensions/no-extensions/dd-gw-topology",
+			provided:       "extensions/no-extensions/dd-gw-topology/config.yaml",
+			expectedResult: "extensions/no-extensions/dd-gw-topology/config-result.yaml",
+			agentConfig:    "extensions/no-extensions/dd-gw-topology/acfg.yaml",
+		},
+		// A user-declared datadog extension gets the gateway topology unless it sets
+		// it itself: wired as in the Helm gateway config, unwired as in the Operator's.
+		{
+			name:           "extensions/other-extensions/dd-gw-helm",
+			provided:       "extensions/other-extensions/dd-gw-helm/config.yaml",
+			expectedResult: "extensions/other-extensions/dd-gw-helm/config-result.yaml",
+			agentConfig:    "extensions/other-extensions/dd-gw-helm/acfg.yaml",
+		},
+		{
+			name:           "extensions/reuse-unwired/dd-gw-operator",
+			provided:       "extensions/reuse-unwired/dd-gw-operator/config.yaml",
+			expectedResult: "extensions/reuse-unwired/dd-gw-operator/config-result.yaml",
+			agentConfig:    "extensions/reuse-unwired/dd-gw-operator/acfg.yaml",
+		},
+		{
 			name:           "extensions/other-extensions/datadog",
 			provided:       "extensions/other-extensions/datadog/config.yaml",
 			expectedResult: "extensions/other-extensions/datadog/config-result.yaml",
@@ -482,6 +502,25 @@ func TestConvert(t *testing.T) {
 			provided:       "extensions/standalone/opamp-present/config.yaml",
 			expectedResult: "extensions/standalone/opamp-present/config-result.yaml",
 			agentConfig:    "extensions/standalone/opamp-present/acfg.yaml",
+		},
+		// gateway topology attributes on the injected opamp extension
+		{
+			name:           "extensions/standalone/opamp-gateway",
+			provided:       "extensions/standalone/opamp-gateway/config.yaml",
+			expectedResult: "extensions/standalone/opamp-gateway/config-result.yaml",
+			agentConfig:    "extensions/standalone/opamp-gateway/acfg.yaml",
+		},
+		{
+			name:           "extensions/standalone/opamp-daemonset",
+			provided:       "extensions/standalone/opamp-daemonset/config.yaml",
+			expectedResult: "extensions/standalone/opamp-daemonset/config-result.yaml",
+			agentConfig:    "extensions/standalone/opamp-daemonset/acfg.yaml",
+		},
+		{
+			name:           "extensions/standalone/opamp-user-defined",
+			provided:       "extensions/standalone/opamp-user-defined/config.yaml",
+			expectedResult: "extensions/standalone/opamp-user-defined/config-result.yaml",
+			agentConfig:    "extensions/standalone/opamp-user-defined/acfg.yaml",
 		},
 		{
 			name:           "extensions/standalone/dd-secret",

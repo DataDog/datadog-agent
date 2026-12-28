@@ -70,7 +70,7 @@ func (s *redisProtocolParsingSuite) TestLoadRedisBinary() {
 		t.Run(name, func(t *testing.T) {
 			cfg := getRedisDefaultTestConfiguration(protocolsUtils.TLSDisabled)
 			cfg.BPFDebug = debug
-			setupUSMTLSMonitor(t, cfg, useExistingConsumer)
+			setupUSMTLSMonitor(t, cfg)
 		})
 	}
 }
@@ -144,7 +144,7 @@ func testRedisDecoding(t *testing.T, isTLS bool, version int, trackResources boo
 
 	cfg := getRedisDefaultTestConfiguration(isTLS)
 	cfg.RedisTrackResources = trackResources
-	monitor := setupUSMTLSMonitor(t, cfg, useExistingConsumer)
+	monitor := setupUSMTLSMonitor(t, cfg)
 	if isTLS {
 		utils.WaitForProgramsToBeTraced(t, consts.USMModuleName, GoTLSAttacherName, os.Getpid(), utils.ManualTracingFallbackEnabled)
 	}

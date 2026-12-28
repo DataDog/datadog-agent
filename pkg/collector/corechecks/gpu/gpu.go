@@ -12,11 +12,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"hash/fnv"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,6 +26,7 @@ import (
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issues"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/gpuenvironment"
 	healthplatformstore "github.com/DataDog/datadog-agent/comp/healthplatform/store/def"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/sender"
@@ -72,6 +73,8 @@ var _ check.IssueAwareCheck = (*Check)(nil)
 // Check represents the GPU check that will be periodically executed via the Run() function
 type Check struct {
 	core.CheckBase
+	reportedCurrent     bool
+	checkedRestored     bool
 	resourcePublisher   *gpuresources.Publisher
 	readiness           *Readiness
 	collectors          []nvidia.Collector                   // collectors for NVML metrics
@@ -650,9 +653,18 @@ func (c *Check) syncSysprobeDataHealthIssue(now time.Time) {
 		return
 	}
 
+	currentID := scopedIssueID(gpuenvironment.SystemProbeDataIssueID, c.agentHostname())
+	if !c.checkedRestored {
+		c.reportedCurrent = slices.Contains(c.issueReporter.GetActiveIssueIDsByIssueName(gpuenvironment.SystemProbeDataIssueName), currentID)
+		c.checkedRestored = true
+	}
+	c.resolveIssuesByName(gpuenvironment.SystemProbeDataIssueName, currentID)
 	failures := c.sysprobeData.Failures(now, classifySysprobeError)
 	if len(failures) == 0 {
-		c.resolveIssuesByName(gpuenvironment.SystemProbeDataIssueName, "")
+		if c.reportedCurrent && !c.sysprobeData.AnyFailing(classifySysprobeError) {
+			_ = c.issueReporter.ResolveIssue(currentID)
+			c.reportedCurrent = false
+		}
 		return
 	}
 
@@ -663,23 +675,19 @@ func (c *Check) syncSysprobeDataHealthIssue(now time.Time) {
 		}
 		return
 	}
-	// The failures can be specific to this host, such as NVML errors, so the
-	// issue is scoped per host and not per Agent deployment.
-	issue.Id = scopedIssueID(gpuenvironment.SystemProbeDataIssueID, c.agentHostname())
-	c.resolveIssuesByName(gpuenvironment.SystemProbeDataIssueName, issue.Id)
-
-	if err := c.issueReporter.ReportIssue(issue); err != nil && logLimitCheck.ShouldLog() {
-		log.Warnf("failed to report GPU system-probe data health issue: %v", err)
+	issue.Id = currentID
+	if err := c.issueReporter.ReportIssue(issue); err != nil {
+		if logLimitCheck.ShouldLog() {
+			log.Warnf("failed to report GPU system-probe data health issue: %v", err)
+		}
+		return
 	}
+	c.reportedCurrent = true
 }
 
-// scopedIssueID returns base suffixed with a hash of scope. The backend
-// deduplicates Agent Health issues by ID alone, so the ID must include the host
-// or Agent deployment the issue applies to.
+// scopedIssueID scopes health issues to their host or Agent deployment.
 func scopedIssueID(base, scope string) string {
-	h := fnv.New64a()
-	_, _ = h.Write([]byte(scope))
-	return fmt.Sprintf("%s:%016x", base, h.Sum64())
+	return issues.HostScopedIssueID(base, scope)
 }
 
 // agentHostname returns the Agent hostname, or the OS hostname if it cannot be
@@ -700,11 +708,12 @@ func (c *Check) agentHostname() string {
 	return name
 }
 
-// resolveIssuesByName resolves all active issues named issueName except keepID.
-// Resolving by name also clears issues reported with a different scope, such
-// as before the Agent deployment was identified or before a restart.
+// resolveIssuesByName resolves active local issues named issueName except keepID, including older scopes.
 func (c *Check) resolveIssuesByName(issueName, keepID string) {
 	for _, id := range c.issueReporter.GetActiveIssueIDsByIssueName(issueName) {
+		if _, remote := issues.ParseRemoteIssueID(id); remote {
+			continue
+		}
 		if id != keepID {
 			_ = c.issueReporter.ResolveIssue(id)
 		}

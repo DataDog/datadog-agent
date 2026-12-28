@@ -18,6 +18,8 @@ import (
 	"gopkg.in/zorkian/go-datadog-api.v2"
 
 	datadogclientmock "github.com/DataDog/datadog-agent/comp/autoscaling/datadogclient/mock"
+	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
+	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
@@ -478,5 +480,32 @@ func TestQueryExternalMetricRejectsMultiExpressionQueriesRegardlessOfOrder(t *te
 			require.Equal(t, 20.0, points[validQueries[1]].Value)
 			require.True(t, points[validQueries[1]].Valid)
 		})
+	}
+}
+
+// TestDatadogRequestsInitializedToZero verifies that every datadog_requests
+// status is exposed from startup, before any request to Datadog was made.
+// Only presence is asserted: earlier tests in the package may have incremented
+// the counter.
+func TestDatadogRequestsInitializedToZero(t *testing.T) {
+	families, err := telemetryimpl.GetCompatComponent().Gather(telemetry.NoFilter)
+	require.NoError(t, err)
+
+	statuses := map[string]struct{}{}
+	for _, family := range families {
+		if family.GetName() != "datadog_requests" {
+			continue
+		}
+		for _, metric := range family.GetMetric() {
+			for _, label := range metric.GetLabel() {
+				if label.GetName() == "status" {
+					statuses[label.GetValue()] = struct{}{}
+				}
+			}
+		}
+	}
+	require.NotEmpty(t, statuses, "datadog_requests must be exposed before the first request to Datadog")
+	for _, status := range ddRequestStatuses {
+		require.Contains(t, statuses, status)
 	}
 }

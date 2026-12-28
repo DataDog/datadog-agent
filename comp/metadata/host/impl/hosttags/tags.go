@@ -260,6 +260,15 @@ func Get(ctx context.Context, cached bool, conf model.Reader, includeInfraMode b
 	return applyInfraModeFilter(t, includeInfraMode)
 }
 
+// GetCached returns the host tags stored by the last Get, or false if Get has not run. It never collects tags.
+func GetCached(includeInfraMode bool) (*Tags, bool) {
+	x, found := cache.Cache.Get(tagsCacheKey)
+	if !found {
+		return nil, false
+	}
+	return applyInfraModeFilter(x.(*Tags), includeInfraMode), true
+}
+
 // applyInfraModeFilter returns tags unchanged when includeInfraMode is true.
 // Otherwise it returns a shallow copy whose System list omits infra_mode:*.
 func applyInfraModeFilter(tags *Tags, includeInfraMode bool) *Tags {

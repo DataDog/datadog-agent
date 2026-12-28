@@ -24,7 +24,7 @@ import (
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	pkgconfighelper "github.com/DataDog/datadog-agent/pkg/config/helper"
-	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
+	"github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 	jsonutil "github.com/DataDog/datadog-agent/pkg/util/json"
@@ -94,7 +94,7 @@ func MakeCommand(globalParamsGetter func() GlobalParams) *cobra.Command {
 	return workloadListCommand
 }
 
-func workloadList(_ log.Component, client ipc.HTTPClient, cliParams *cliParams) error {
+func workloadList(_ log.Component, cfg config.Component, client ipc.HTTPClient, cliParams *cliParams) error {
 	// Validate search argument
 	var searchTerm string
 	if len(cliParams.args) > 1 {
@@ -104,7 +104,7 @@ func workloadList(_ log.Component, client ipc.HTTPClient, cliParams *cliParams) 
 	}
 
 	isJSONFormat := cliParams.json || cliParams.prettyJSON
-	url, err := workloadURL(cliParams.verboseList, searchTerm, isJSONFormat)
+	url, err := workloadURL(cfg, cliParams.verboseList, searchTerm, isJSONFormat)
 	if err != nil {
 		return err
 	}
@@ -136,18 +136,18 @@ func workloadList(_ log.Component, client ipc.HTTPClient, cliParams *cliParams) 
 	return nil
 }
 
-func workloadURL(verbose bool, search string, jsonFormat bool) (string, error) {
-	ipcAddress, err := pkgconfighelper.GetIPCAddress(pkgconfigsetup.Datadog())
+func workloadURL(cfg model.Reader, verbose bool, search string, jsonFormat bool) (string, error) {
+	ipcAddress, err := pkgconfighelper.GetIPCAddress(cfg)
 	if err != nil {
 		return "", err
 	}
 
 	var prefix string
 	if flavor.GetFlavor() == flavor.ClusterAgent {
-		addr := net.JoinHostPort(ipcAddress, strconv.Itoa(pkgconfigsetup.Datadog().GetInt("cluster_agent.cmd_port")))
+		addr := net.JoinHostPort(ipcAddress, strconv.Itoa(cfg.GetInt("cluster_agent.cmd_port")))
 		prefix = fmt.Sprintf("https://%s/workload-list", addr)
 	} else {
-		addr := net.JoinHostPort(ipcAddress, strconv.Itoa(pkgconfigsetup.Datadog().GetInt("cmd_port")))
+		addr := net.JoinHostPort(ipcAddress, strconv.Itoa(cfg.GetInt("cmd_port")))
 		prefix = fmt.Sprintf("https://%s/agent/workload-list", addr)
 	}
 

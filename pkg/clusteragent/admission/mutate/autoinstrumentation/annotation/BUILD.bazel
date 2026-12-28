@@ -24,7 +24,7 @@ dd_agent_go_test(
     include_default = False,
     deps = [
         ":annotation",
-        "//pkg/clusteragent/admission/mutate/common",
+        "//pkg/clusteragent/admission/mutate/common/testutil",
         "@com_github_stretchr_testify//require",
         "@io_k8s_api//core/v1:core",
         "@io_k8s_apimachinery//pkg/apis/meta/v1:meta",

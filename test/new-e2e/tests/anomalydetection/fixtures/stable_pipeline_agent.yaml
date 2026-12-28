@@ -21,3 +21,6 @@ anomaly_detection:
       enabled: false
   baseline_analysis:
     enabled: false
+# The observer reads the core Agent's DogStatsD, which ADP replaces by default.
+data_plane:
+  enabled: false

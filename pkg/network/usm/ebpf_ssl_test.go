@@ -66,7 +66,7 @@ func testArch(t *testing.T, arch string) {
 	libmmap := filepath.Join(curDir, "testdata", "site-packages", "ddtrace")
 	lib := filepath.Join(libmmap, "libssl.so."+arch)
 
-	monitor := setupUSMTLSMonitor(t, cfg, useExistingConsumer)
+	monitor := setupUSMTLSMonitor(t, cfg)
 	require.NotNil(t, monitor)
 
 	cmd, err := fileopener.OpenFromAnotherProcess(t, lib)
@@ -115,7 +115,7 @@ func TestSSLMapsCleaner(t *testing.T) {
 
 	utils.SkipIfTLSUnsupported(t, cfg)
 	// use the monitor and its eBPF manager to check and access SSL related maps
-	monitor := setupUSMTLSMonitor(t, cfg, reInitEventConsumer)
+	monitor := setupUSMTLSMonitor(t, cfg)
 	require.NotNil(t, monitor)
 
 	cleanProtocolMaps(t, "ssl", monitor.ebpfProgram.Manager.Manager)
@@ -238,7 +238,7 @@ func TestSSLMapsCleanup(t *testing.T) {
 	cfg := NewUSMEmptyConfig()
 	cfg.EnableNativeTLSMonitoring = true
 	cfg.EnableHTTPMonitoring = true
-	usmMonitor := setupUSMTLSMonitor(t, cfg, useExistingConsumer)
+	usmMonitor := setupUSMTLSMonitor(t, cfg)
 
 	_ = testutil.HTTPPythonServer(t, addressOfHTTPPythonServer, testutil.Options{
 		EnableTLS: true,
@@ -392,7 +392,7 @@ func TestFdBySSLBioMapLeak(t *testing.T) {
 	t.Cleanup(serverDone)
 
 	// Setup USM monitor
-	monitor := setupUSMTLSMonitor(t, cfg, useExistingConsumer)
+	monitor := setupUSMTLSMonitor(t, cfg)
 	require.NotNil(t, monitor)
 
 	// Get the fd_by_ssl_bio map
@@ -460,7 +460,7 @@ func TestSSLSockByCtxMultiThreadedLeak(t *testing.T) {
 	// short-lived linker, fails, and then skips the same library when the helper loads it.
 	helper := startSSLThreadPoolHelperDocker(t, serverHost, serverPort)
 
-	monitor := setupUSMTLSMonitor(t, cfg, useExistingConsumer)
+	monitor := setupUSMTLSMonitor(t, cfg)
 	require.NotNil(t, monitor)
 
 	sslSockMap, mapExists, err := monitor.ebpfProgram.Manager.GetMap(sslSockByCtxMap)
@@ -527,7 +527,7 @@ func TestSSLSockByCtxDeadPidCleaner(t *testing.T) {
 	cfg.EnableNativeTLSMonitoring = true
 	cfg.EnableUSMEventStream = false
 	utils.SkipIfTLSUnsupported(t, cfg)
-	monitor := setupUSMTLSMonitor(t, cfg, reInitEventConsumer)
+	monitor := setupUSMTLSMonitor(t, cfg)
 	require.NotNil(t, monitor)
 	cleanProtocolMaps(t, "ssl", monitor.ebpfProgram.Manager.Manager)
 

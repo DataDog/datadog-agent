@@ -138,27 +138,6 @@ func NewEBPFResolvers(config *config.Config, manager *manager.Manager, statsdCli
 		return nil, err
 	}
 
-	var usageRecorder *inuse.Recorder
-	if config.RuntimeSecurity.SBOMResolverUsageEnabled {
-		recorderConfig := inuse.DefaultConfig()
-		recorderConfig.Host = config.RuntimeSecurity.SBOMUsageHostEnabled
-		recorderConfig.ForwardInterval = config.RuntimeSecurity.SBOMResolverForwardInterval
-		recorderConfig.RunGap = config.RuntimeSecurity.SBOMResolverEnrichmentInterval
-		usageRecorder, err = inuse.New(recorderConfig, statsdClient, containerImage(opts.WorkloadMeta, tagsResolver))
-		if err != nil {
-			return nil, err
-		}
-		// A container can hold several cgroups, and goes with the last one.
-		remaining := func(id containerutils.ContainerID) bool {
-			return cgroupsResolver.GetCacheEntryContainerID(id) != nil
-		}
-		if err := cgroupsResolver.RegisterListener(cgroup.CGroupDeleted, func(entry *cgroupModel.CacheEntry) {
-			usageRecorder.OnCGroupDeleted(entry, remaining)
-		}); err != nil {
-			return nil, err
-		}
-	}
-
 	var mountResolver mount.ResolverInterface
 
 	var pathResolver path.ResolverInterface
@@ -177,6 +156,27 @@ func NewEBPFResolvers(config *config.Config, manager *manager.Manager, statsdCli
 	} else {
 		mountResolver = &mount.NoOpResolver{}
 		pathResolver = &path.NoOpResolver{}
+	}
+
+	var usageRecorder *inuse.Recorder
+	if config.RuntimeSecurity.SBOMResolverUsageEnabled {
+		recorderConfig := inuse.DefaultConfig()
+		recorderConfig.Host = config.RuntimeSecurity.SBOMUsageHostEnabled
+		recorderConfig.ForwardInterval = config.RuntimeSecurity.SBOMResolverForwardInterval
+		recorderConfig.RunGap = config.RuntimeSecurity.SBOMResolverEnrichmentInterval
+		usageRecorder, err = inuse.New(recorderConfig, statsdClient, containerImage(opts.WorkloadMeta, tagsResolver), mountResolver)
+		if err != nil {
+			return nil, err
+		}
+		// A container can hold several cgroups, and goes with the last one.
+		remaining := func(id containerutils.ContainerID) bool {
+			return cgroupsResolver.GetCacheEntryContainerID(id) != nil
+		}
+		if err := cgroupsResolver.RegisterListener(cgroup.CGroupDeleted, func(entry *cgroupModel.CacheEntry) {
+			usageRecorder.OnCGroupDeleted(entry, remaining)
+		}); err != nil {
+			return nil, err
+		}
 	}
 
 	processOpts := process.NewResolverOpts()
