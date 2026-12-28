@@ -12,9 +12,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -70,10 +72,11 @@ type Assembler struct {
 	localIPs map[netip.Addr]time.Time
 	groupID  int32
 
-	started  atomic.Bool
-	stopOnce sync.Once
-	stop     chan struct{}
-	done     chan struct{}
+	started       atomic.Bool
+	warnedMissing atomic.Bool // warned that OBI points lack needed attributes
+	stopOnce      sync.Once
+	stop          chan struct{}
+	done          chan struct{}
 }
 
 // NewAssembler returns an Assembler. Call Start to begin periodic submission.
@@ -280,6 +283,7 @@ func (a *Assembler) consumeMetric(m pmetric.Metric, producer string, seen bool, 
 
 // consumeCounter attributes one counter delta to the connection records it belongs to.
 func (a *Assembler) consumeCounter(name string, attrs pcommon.Map, v uint64) {
+	a.noteMissing(name, attrs)
 	proto, ok := transportOf(attrs)
 	if !ok && name != metricFlowBytes && name != metricFlowPackets {
 		// TCP stats carry no transport attribute.
@@ -373,6 +377,7 @@ func (a *Assembler) consumeFlow(name string, proto model.ConnectionType, src, ds
 }
 
 func (a *Assembler) consumeRTT(attrs pcommon.Map, sumSeconds float64, count uint64) {
+	a.noteMissing(metricTCPRTT, attrs)
 	src, okSrc := addrPortOf(attrs, attrSrcAddress, attrSrcPort)
 	dst, okDst := addrPortOf(attrs, attrDstAddress, attrDstPort)
 	if !okSrc || !okDst || (src.Port() == 0 && !clientWithoutPort(dst.Port(), stringOf(attrs, attrRole))) {
@@ -384,6 +389,13 @@ func (a *Assembler) consumeRTT(attrs pcommon.Map, sumSeconds float64, count uint
 	c.setRole(stringOf(attrs, attrRole))
 	c.rttSumMicros += sumSeconds * 1e6
 	c.rttCount += count
+}
+
+// noteMissing records the needed attributes a point lacks, until Flush has warned about them.
+func (a *Assembler) noteMissing(metric string, attrs pcommon.Map) {
+	if !a.warnedMissing.Load() {
+		a.window.noteMissing(attrs, neededAttrs(metric)...)
+	}
 }
 
 // Flush encodes and submits the current window as one snapshot.
@@ -402,6 +414,11 @@ func (a *Assembler) Flush(ctx context.Context) error {
 
 	if w.unattributed > 0 {
 		a.set.Logger.Debug("Skipped OBI points with no local endpoint", zap.Int("points", w.unattributed))
+	}
+	// OBI leaves most of these attributes out by default, and without them no connection forms.
+	if len(w.missingAttrs) > 0 && a.warnedMissing.CompareAndSwap(false, true) {
+		a.set.Logger.Warn("OBI metrics lack attributes that CNM needs; configure OBI to report them (see the cnm config)",
+			zap.Strings("attributes", slices.Sorted(maps.Keys(w.missingAttrs))))
 	}
 	w.pairNAT()
 	records := w.records()

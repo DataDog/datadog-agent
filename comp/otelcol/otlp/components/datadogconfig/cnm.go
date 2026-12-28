@@ -27,7 +27,9 @@ const (
 //
 // OBI must export delta temporality (OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=delta):
 // DDOT's cumulative-to-delta conversion drops each new connection's first point. TCP bytes
-// come from OBI's stats feature (obi.stat.tcp.io).
+// come from OBI's stats feature (obi.stat.tcp.io). OBI must also report attributes it leaves
+// out by default (obi.ip, transport, addresses, ports, and the TCP handshake role, failure
+// reason and I/O direction); selecting all attributes covers them.
 type CNMConfig struct {
 	// Enabled turns on CNM payload assembly.
 	Enabled bool `mapstructure:"enabled"`

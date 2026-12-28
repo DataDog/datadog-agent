@@ -19,6 +19,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/pmetric"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 const (
@@ -533,6 +535,31 @@ func TestFlowsWithoutLocalEndpointAreSkipped(t *testing.T) {
 	a.ConsumeMetrics(newMetrics(t).sum(metricFlowBytes, delta, 1000, attrs).md)
 	require.NoError(t, a.Flush(context.Background()))
 	assert.Empty(t, sub.payloads)
+}
+
+func TestMissingOBIAttributesWarnOnce(t *testing.T) {
+	core, logs := observer.New(zap.WarnLevel)
+	sub := &fakeSubmitter{}
+	a, err := NewAssembler(Settings{
+		Interval:           time.Hour,
+		MaxConnsPerMessage: 600,
+		Hostname:           func(context.Context) (string, error) { return "test-host", nil },
+		Submitter:          sub,
+		Logger:             zap.New(core),
+	})
+	require.NoError(t, err)
+	for range 2 {
+		// OBI's default attribute selection: flows without transport, addresses or ports, and
+		// stats without ports or the handshake role.
+		a.ConsumeMetrics(newMetrics(t).
+			sum(metricFlowBytes, delta, 100, map[string]any{attrOBIIP: nodeIP}).
+			sum(metricTCPRetransmits, delta, 1, map[string]any{attrSrcAddress: nodeIP, attrDstAddress: remoteIP}).md)
+		require.NoError(t, a.Flush(context.Background()))
+	}
+
+	assert.Empty(t, sub.payloads)
+	require.Equal(t, 1, logs.Len())
+	assert.Equal(t, []any{attrDstAddress, attrDstPort, attrRole, attrSrcAddress, attrSrcPort, attrTransport}, logs.All()[0].ContextMap()["attributes"])
 }
 
 func TestBatchingSharesGroup(t *testing.T) {

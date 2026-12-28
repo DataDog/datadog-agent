@@ -46,6 +46,28 @@ const (
 	attrK8sDstName   = "k8s.dst.name"
 )
 
+// Attributes the assembler needs on each kind of point. OBI leaves most of them out by default.
+var (
+	flowAttrs      = []string{attrOBIIP, attrTransport, attrSrcAddress, attrSrcPort, attrDstAddress, attrDstPort}
+	statAttrs      = []string{attrSrcAddress, attrSrcPort, attrDstAddress, attrDstPort, attrRole}
+	tcpIOAttrs     = []string{attrSrcAddress, attrSrcPort, attrDstAddress, attrDstPort, attrRole, attrIODirection}
+	tcpFailedAttrs = []string{attrSrcAddress, attrSrcPort, attrDstAddress, attrDstPort, attrRole, attrReason}
+)
+
+// neededAttrs returns the attributes the assembler needs on a metric's points.
+func neededAttrs(metric string) []string {
+	switch metric {
+	case metricFlowBytes, metricFlowPackets:
+		return flowAttrs
+	case metricTCPIO:
+		return tcpIOAttrs
+	case metricTCPFailed:
+		return tcpFailedAttrs
+	default:
+		return statAttrs
+	}
+}
+
 // Values of the TCP handshake role attribute.
 const (
 	roleClient = "client"

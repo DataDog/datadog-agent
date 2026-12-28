@@ -78,14 +78,25 @@ type window struct {
 	conns        map[connKey]*connAgg
 	names        map[netip.Addr][]string
 	flowAddrs    map[netip.Addr]struct{} // addresses seen on the wire
+	missingAttrs map[string]struct{}     // needed attributes that points lacked
 	unattributed int
 }
 
 func newWindow() *window {
 	return &window{
-		conns:     make(map[connKey]*connAgg),
-		names:     make(map[netip.Addr][]string),
-		flowAddrs: make(map[netip.Addr]struct{}),
+		conns:        make(map[connKey]*connAgg),
+		names:        make(map[netip.Addr][]string),
+		flowAddrs:    make(map[netip.Addr]struct{}),
+		missingAttrs: make(map[string]struct{}),
+	}
+}
+
+// noteMissing records which of keys a point lacks, to warn about OBI's attribute selection.
+func (w *window) noteMissing(attrs pcommon.Map, keys ...string) {
+	for _, k := range keys {
+		if _, ok := attrs.Get(k); !ok {
+			w.missingAttrs[k] = struct{}{}
+		}
 	}
 }
 
