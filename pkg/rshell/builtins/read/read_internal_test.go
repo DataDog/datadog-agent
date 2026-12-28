@@ -9,6 +9,8 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -67,7 +69,7 @@ func TestReadInput_GoroutinePath_EOFWithData(t *testing.T) {
 	const useGoroutinePoll = true
 	const charLimit = -1
 	const ignoreDelim = false
-	line, eof, err := readInput(ctx, r, '\n' /*raw=*/, true, charLimit, ignoreDelim, useGoroutinePoll)
+	line, _, eof, err := readInput(ctx, r, '\n' /*raw=*/, true, charLimit, ignoreDelim, useGoroutinePoll)
 	if err != nil {
 		t.Fatalf("readInput error: %v", err)
 	}
@@ -90,7 +92,7 @@ func TestReadInput_GoroutinePath_EOFWithDataNoDelim(t *testing.T) {
 	defer cancel()
 
 	r := &eofWithDataReader{data: []byte("abc")}
-	line, eof, err := readInput(ctx, r, '\n', true, -1, false, true)
+	line, _, eof, err := readInput(ctx, r, '\n', true, -1, false, true)
 	if err != nil {
 		t.Fatalf("readInput error: %v", err)
 	}
@@ -138,7 +140,7 @@ func TestReadInput_GoroutinePath_PartialUTF8OnTimeout(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
 
-	line, eof, err := readInput(ctx, r, '\n', true, -1, false, true)
+	line, _, eof, err := readInput(ctx, r, '\n', true, -1, false, true)
 	if err == nil {
 		t.Fatalf("expected deadline error, got nil")
 	}
@@ -147,5 +149,86 @@ func TestReadInput_GoroutinePath_PartialUTF8OnTimeout(t *testing.T) {
 	}
 	if got, want := []byte(line), []byte{0xc3}; !bytes.Equal(got, want) {
 		t.Fatalf("got line=%x, want %x (partial UTF-8 byte must be preserved)", got, want)
+	}
+}
+
+func TestReadInputAndSplitIFS_EscapedIFS(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		raw   bool
+		ifs   string
+		n     int
+		want  []string
+	}{
+		{
+			name:  "escaped space mid-field",
+			input: "left\\ right last\n",
+			ifs:   " \t\n",
+			n:     2,
+			want:  []string{"left right", "last"},
+		},
+		{
+			name:  "escaped trailing space",
+			input: "value\\ \n",
+			ifs:   " \t\n",
+			n:     1,
+			want:  []string{"value "},
+		},
+		{
+			name:  "escaped leading and trailing space surrounded by unescaped",
+			input: "  \\ value\\   \n",
+			ifs:   " \t\n",
+			n:     1,
+			want:  []string{" value "},
+		},
+		{
+			name:  "escaped tab",
+			input: "a\\\tb c\n",
+			ifs:   " \t\n",
+			n:     2,
+			want:  []string{"a\tb", "c"},
+		},
+		{
+			name:  "escaped multibyte UTF-8 IFS delimiter",
+			input: "a\\ébéc\n",
+			ifs:   "é",
+			n:     2,
+			want:  []string{"aéb", "c"},
+		},
+		{
+			name:  "escaped non-ws IFS delimiter and trailing delimiter",
+			input: "a\\::\n",
+			ifs:   ":",
+			n:     1,
+			want:  []string{"a:"},
+		},
+		{
+			name:  "raw mode leaves backslash literal and splits space",
+			input: "left\\ right last\n",
+			raw:   true,
+			ifs:   " \t\n",
+			n:     2,
+			want:  []string{"left\\", "right last"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			line, escaped, _, err := readInput(context.Background(), strings.NewReader(tc.input), '\n', tc.raw, -1, false, false)
+			if err != nil {
+				t.Fatalf("readInput error: %v", err)
+			}
+			if tc.raw && escaped != nil {
+				t.Fatalf("raw mode unexpectedly returned non-nil escape mask")
+			}
+			if escaped != nil && len(escaped) != len(line) {
+				t.Fatalf("len(escaped)=%d != len(line)=%d", len(escaped), len(line))
+			}
+			got := splitIFS(line, escaped, tc.ifs, tc.n)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("splitIFS() = %#v, want %#v", got, tc.want)
+			}
+		})
 	}
 }

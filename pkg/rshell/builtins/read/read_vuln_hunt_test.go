@@ -30,7 +30,7 @@ func (r infiniteByteReader) Read(p []byte) (int, error) {
 
 func TestVulnHuntBuiltinResourceExhaustion_BackslashContinuationConsumedCap(t *testing.T) {
 	input := strings.Repeat("\\\n", MaxReadBytes/2+2)
-	line, eof, err := readInput(t.Context(), strings.NewReader(input), '\n', false, -1, false, false)
+	line, _, eof, err := readInput(t.Context(), strings.NewReader(input), '\n', false, -1, false, false)
 	if err == nil {
 		t.Fatalf("expected consumed-input cap error, got line length=%d eof=%v", len(line), eof)
 	}
@@ -48,7 +48,7 @@ func TestVulnHuntBuiltinSpecialFiles_NULStreamConsumedCap(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		line, eof, err := readInput(ctx, infiniteByteReader{b: 0}, '\n', true, -1, false, false)
+		line, _, eof, err := readInput(ctx, infiniteByteReader{b: 0}, '\n', true, -1, false, false)
 		if line != "" {
 			done <- fmt.Errorf("NUL-only stream should not append data, got %q", line)
 			return

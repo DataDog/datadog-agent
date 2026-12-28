@@ -1,0 +1,36 @@
+description: |+
+  In non-raw mode, backslash-escaped IFS characters (both whitespace and
+  non-whitespace delimiters) are literal data and must not split fields or be
+  trimmed as leading/trailing IFS whitespace or trailing single delimiters.
+input:
+  script: |+
+    printf 'left\\ right last\n' | { read a b; printf '<%s><%s>\n' "$a" "$b"; }
+    printf 'value\\ \n'          | { read a; printf '<%s>\n' "$a"; }
+    printf '  \\ value\\   \n'   | { read a; printf '<%s>\n' "$a"; }
+    printf 'a\\:b:c\n'           | { IFS=: read a b; printf '<%s><%s>\n' "$a" "$b"; }
+    printf 'a\\:\n'              | { IFS=: read a; printf '<%s>\n' "$a"; }
+    printf 'a\\::\n'             | { IFS=: read a; printf '<%s>\n' "$a"; }
+    printf 'a \\: b : c\n'       | { IFS=' :' read a b; printf '<%s><%s>\n' "$a" "$b"; }
+    printf 'b\\ a,\n'            | { IFS=' ,' read a; printf '<%s>\n' "$a"; }
+    printf 'a\\ , \n'            | { IFS=' ,' read a; printf '<%s>\n' "$a"; }
+    printf 'a\\\\ b\n'           | { read a b; printf '<%s><%s>\n' "$a" "$b"; }
+    printf 'a\\\\ \n'            | { read a; printf '<%s>\n' "$a"; }
+    printf 'left\\ right last\n' | { read -r a b; printf '<%s><%s>\n' "$a" "$b"; }
+    printf 'value\\ \n'          | { read -r a; printf '<%s>\n' "$a"; }
+expect:
+  stdout: |+
+    <left right><last>
+    <value >
+    < value >
+    <a:b><c>
+    <a:>
+    <a:>
+    <a><: b : c>
+    <b a>
+    <a >
+    <a\><b>
+    <a\>
+    <left\><right last>
+    <value\>
+  stderr: ""
+  exit_code: 0
