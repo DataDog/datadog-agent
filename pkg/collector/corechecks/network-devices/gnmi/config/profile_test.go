@@ -638,7 +638,6 @@ func profileSelectorFields() []string {
 	var walk func(reflect.Type, string)
 	walk = func(typ reflect.Type, prefix string) {
 		for field := range typ.Fields() {
-			field := field
 			name := prefix + "." + field.Tag.Get("yaml")
 			switch field.Type.Kind() {
 			case reflect.Struct:
