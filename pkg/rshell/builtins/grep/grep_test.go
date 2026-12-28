@@ -412,6 +412,63 @@ func TestGrepMaxCountZero(t *testing.T) {
 	assert.Equal(t, "", stdout)
 }
 
+func TestGrepMaxCountAfterContextMatchingLine(t *testing.T) {
+	cases := []struct {
+		name    string
+		content string
+		cmd     string
+		want    string
+	}{
+		{
+			name:    "after context includes matching line",
+			content: "hit\nhit\nafter\nextra\n",
+			cmd:     "grep -m1 -A2 hit file.txt",
+			want:    "hit\nhit\nafter\n",
+		},
+		{
+			name:    "matching line in after context uses context separator",
+			content: "hit\nhit\nafter\nextra\n",
+			cmd:     "grep -n -m1 -A2 hit file.txt",
+			want:    "1:hit\n2-hit\n3-after\n",
+		},
+		{
+			name:    "C context preserves before and matching after context",
+			content: "pre1\npre2\nhit1\nhit2\nafter\nextra\n",
+			cmd:     "grep -n -m1 -C2 hit file.txt",
+			want:    "1-pre1\n2-pre2\n3:hit1\n4-hit2\n5-after\n",
+		},
+		{
+			name:    "m2 stops matching after second match and finishes after context",
+			content: "hit1\nmid\nhit2\nhit3\nafter\nextra\n",
+			cmd:     "grep -n -m2 -A2 hit file.txt",
+			want:    "1:hit1\n2-mid\n3:hit2\n4-hit3\n5-after\n",
+		},
+		{
+			name:    "invert match with m1 and after context",
+			content: "a\nb\nc\nd\n",
+			cmd:     "grep -n -m1 -A2 -v x file.txt",
+			want:    "1:a\n2-b\n3-c\n",
+		},
+		{
+			name:    "before context only stops after max count",
+			content: "pre1\npre2\nhit1\nhit2\nafter\n",
+			cmd:     "grep -n -m1 -B2 hit file.txt",
+			want:    "1-pre1\n2-pre2\n3:hit1\n",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeFile(t, dir, "file.txt", tc.content)
+			stdout, stderr, code := cmdRun(t, tc.cmd, dir)
+			assert.Equal(t, 0, code)
+			assert.Equal(t, "", stderr)
+			assert.Equal(t, tc.want, stdout)
+		})
+	}
+}
+
 // --- Context lines ---
 
 func TestGrepAfterContext(t *testing.T) {
