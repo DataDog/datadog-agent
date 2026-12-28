@@ -217,6 +217,16 @@ func TestNonWhitespaceIFSEmptyFieldsCountTowardLimit(t *testing.T) {
 	if stdout != "" || strings.Contains(stderr, "REACHED") || !strings.Contains(stderr, "expansion exceeds maximum field count") {
 		t.Fatalf("subst empty-field limit: stdout=%q, stderr=%q", stdout, stderr)
 	}
+
+	// Expanding a parameter followed by a command substitution in the same word
+	// must stay within the field budget at the exact argument limit.
+	stdout, stderr, err = runExpansionScript(t,
+		"IFS=:; P='a:b:c'; true {1..16380} $P$(printf ':d')\necho after",
+		AllowedCommands([]string{"rshell:true", "rshell:printf", "rshell:echo"}),
+	)
+	if err != nil || stdout != "after\n" || stderr != "" {
+		t.Fatalf("param+subst at limit: stdout=%q, stderr=%q, err=%v", stdout, stderr, err)
+	}
 }
 
 func TestCheckNonWhitespaceIFSAmbiguousRedirect(t *testing.T) {
@@ -225,22 +235,45 @@ func TestCheckNonWhitespaceIFSAmbiguousRedirect(t *testing.T) {
 		AllowedPaths([]string{dir}),
 		AllowedCommands([]string{"rshell:cat"}),
 	)
-	// Without the empty-field fix, the leading "|" is dropped and Check allows
-	// reading dir/input.txt instead of flagging an ambiguous redirect.
-	res := checkScript(t, runner, "IFS='|'\ntarget='|"+dir+"/input.txt'\ncat < $target\n")
-	if res.Status != CheckDenied {
-		t.Fatalf("status = %v, want %v (issues: %+v)", res.Status, CheckDenied, res.Issues)
+	cases := []struct {
+		name   string
+		script string
+	}{
+		{
+			// Without the empty-field fix, the leading "|" is dropped and Check allows
+			// reading dir/input.txt instead of flagging an ambiguous redirect.
+			name:   "leading delimiter",
+			script: "IFS='|'\ntarget='|" + dir + "/input.txt'\ncat < $target\n",
+		},
+		{
+			// Redirect checking stops after two fields, so a target expanding past
+			// MaxExpandedArgumentsPerCommand+2 fields must still be classified as
+			// deterministically ambiguous rather than requiring execution.
+			name:   "exceeds argument limit",
+			script: "IFS=:\ntarget='" + strings.Repeat(":", MaxExpandedArgumentsPerCommand+10) + "'\ncat < $target\n",
+		},
 	}
-	foundAmbiguous := false
-	for _, cmd := range res.Commands {
-		for _, issue := range cmd.Issues {
-			if issue.Code == CheckInvalidArguments && strings.Contains(issue.Message, "ambiguous redirect") {
-				foundAmbiguous = true
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res := checkScript(t, runner, tc.script)
+			if res.Status != CheckDenied {
+				t.Fatalf("status = %v, want %v (issues: %+v)", res.Status, CheckDenied, res.Issues)
 			}
-		}
-	}
-	if !foundAmbiguous {
-		t.Fatalf("expected ambiguous redirect issue in %+v", res.Commands)
+			if checkHasIssue(res, CheckRequiresExecution) {
+				t.Fatalf("unexpected CheckRequiresExecution in %+v", res.Commands)
+			}
+			foundAmbiguous := false
+			for _, cmd := range res.Commands {
+				for _, issue := range cmd.Issues {
+					if issue.Code == CheckInvalidArguments && strings.Contains(issue.Message, "ambiguous redirect") {
+						foundAmbiguous = true
+					}
+				}
+			}
+			if !foundAmbiguous {
+				t.Fatalf("expected ambiguous redirect issue in %+v", res.Commands)
+			}
+		})
 	}
 }
 

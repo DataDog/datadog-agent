@@ -57,21 +57,14 @@ func expandFieldsSeq(
 			if stop != nil && stop() {
 				return
 			}
-			fields, fieldCfg, err := splitWordFields(cfg, w, ifs, remaining, limitErr, stop)
-			if err != nil {
-				yield("", err)
-				return
+			for value, err := range splitWordFieldsSeq(cfg, w, ifs, remaining, limitErr, stop) {
+				if !yield(value, err) || err != nil {
+					return
+				}
+				remaining--
 			}
 			if stop != nil && stop() {
 				return
-			}
-			for _, field := range fields {
-				for value, err := range expand.FieldsSeq(fieldCfg, field) {
-					if !yield(value, err) || err != nil {
-						return
-					}
-					remaining--
-				}
 			}
 		}
 	}
@@ -95,109 +88,163 @@ func (e splitFieldEnv) Get(name string) expand.Variable {
 	return e.Environ.Get(name)
 }
 
-func splitWordFields(
+type expandedWordPart struct {
+	lit   *syntax.Lit
+	value string
+	split bool
+}
+
+// expandWordParts evaluates all parts of word left-to-right before any field
+// is yielded, preserving command-substitution execution order and budget checks.
+func expandWordParts(
+	baseCfg *expand.Config,
+	word *syntax.Word,
+	stop func() bool,
+) ([]expandedWordPart, error) {
+	expanded := make([]expandedWordPart, 0, len(word.Parts))
+	for _, part := range word.Parts {
+		switch part := part.(type) {
+		case *syntax.Lit:
+			expanded = append(expanded, expandedWordPart{lit: part})
+		case *syntax.SglQuoted, *syntax.DblQuoted:
+			value, err := expand.Literal(baseCfg, &syntax.Word{Parts: []syntax.WordPart{part}})
+			if err != nil {
+				return nil, err
+			}
+			if stop != nil && stop() {
+				return nil, nil
+			}
+			expanded = append(expanded, expandedWordPart{value: value})
+		case *syntax.ParamExp, *syntax.CmdSubst:
+			value, err := expand.Literal(baseCfg, &syntax.Word{Parts: []syntax.WordPart{part}})
+			if err != nil {
+				return nil, err
+			}
+			if stop != nil && stop() {
+				return nil, nil
+			}
+			expanded = append(expanded, expandedWordPart{value: value, split: true})
+		default:
+			return nil, fmt.Errorf("unsupported word part in field splitting: %T", part)
+		}
+	}
+	return expanded, nil
+}
+
+func splitWordFieldsSeq(
 	baseCfg *expand.Config,
 	word *syntax.Word,
 	ifs string,
 	maxFields int,
 	limitErr func() error,
 	stop func() bool,
-) ([]*syntax.Word, *expand.Config, error) {
-	cfg := *baseCfg
-	env := splitFieldEnv{Environ: cfg.Env, values: make(map[string]expand.Variable)}
-	cfg.Env = env
-	var fields []*syntax.Word
-	var parts []syntax.WordPart
-	// Whitespace immediately before a non-whitespace separator belongs to the
-	// same delimiter. Keep this state across adjacent expansions, including empty ones.
-	afterWhitespace := false
-	flush := func() error {
-		if len(fields) >= maxFields {
-			return limitErr()
-		}
-		if len(parts) == 0 {
-			parts = []syntax.WordPart{&syntax.SglQuoted{}}
-		}
-		fields = append(fields, &syntax.Word{Parts: parts})
-		parts = nil
-		return nil
-	}
-	addPart := func(part syntax.WordPart) {
-		if len(parts) == 0 {
-			// Only the original word's first literal may undergo tilde expansion.
-			parts = append(parts, &syntax.SglQuoted{})
-		}
-		parts = append(parts, part)
-		afterWhitespace = false
-	}
-	addValue := func(value string) {
-		if value == "" {
+) iter.Seq2[string, error] {
+	return func(yield func(string, error) bool) {
+		expanded, err := expandWordParts(baseCfg, word, stop)
+		if err != nil {
+			yield("", err)
 			return
 		}
-		name := "_rshell_field_" + strconv.Itoa(len(env.values))
-		env.values[name] = expand.Variable{Set: true, Kind: expand.String, Str: value}
-		addPart(&syntax.ParamExp{Param: &syntax.Lit{Value: name}})
-	}
-	for i, part := range word.Parts {
-		switch part.(type) {
-		case *syntax.Lit:
-			if i == 0 {
-				parts = append(parts, part)
-			} else {
-				addPart(part)
+		if stop != nil && stop() {
+			return
+		}
+		cfg := *baseCfg
+		env := splitFieldEnv{Environ: cfg.Env, values: make(map[string]expand.Variable)}
+		cfg.Env = env
+		var parts []syntax.WordPart
+		remaining := maxFields
+		// Whitespace immediately before a non-whitespace separator belongs to the
+		// same delimiter. Keep this state across adjacent expansions, including empty ones.
+		afterWhitespace := false
+		flush := func() bool {
+			if len(parts) == 0 {
+				parts = []syntax.WordPart{&syntax.SglQuoted{}}
 			}
-		case *syntax.SglQuoted, *syntax.DblQuoted:
-			value, err := expand.Literal(baseCfg, &syntax.Word{Parts: []syntax.WordPart{part}})
-			if err != nil {
-				return nil, nil, err
+			field := &syntax.Word{Parts: parts}
+			parts = nil
+			defer clear(env.values)
+			if remaining <= 0 {
+				yield("", limitErr())
+				return false
 			}
-			if stop != nil && stop() {
-				return nil, nil, nil
-			}
-			addPart(&syntax.SglQuoted{Value: value})
-		case *syntax.ParamExp, *syntax.CmdSubst:
-			value, err := expand.Literal(baseCfg, &syntax.Word{Parts: []syntax.WordPart{part}})
-			if err != nil {
-				return nil, nil, err
-			}
-			if stop != nil && stop() {
-				return nil, nil, nil
-			}
-			start := 0
-			for pos := 0; pos < len(value); {
-				r, size := utf8.DecodeRuneInString(value[pos:])
-				if !strings.ContainsRune(ifs, r) {
-					pos += size
-					continue
+			for value, err := range expand.FieldsSeq(&cfg, field) {
+				if err != nil {
+					yield("", err)
+					return false
 				}
-				addValue(value[start:pos])
-				if strings.ContainsRune(ifsWhitespace, r) {
-					if len(parts) > 0 {
-						if err := flush(); err != nil {
-							return nil, nil, err
-						}
-						afterWhitespace = true
-					}
+				if stop != nil && stop() {
+					return false
+				}
+				if remaining <= 0 {
+					yield("", limitErr())
+					return false
+				}
+				remaining--
+				if !yield(value, nil) {
+					return false
+				}
+			}
+			return true
+		}
+		addPart := func(part syntax.WordPart) {
+			if len(parts) == 0 {
+				// Only the original word's first literal may undergo tilde expansion.
+				parts = append(parts, &syntax.SglQuoted{})
+			}
+			parts = append(parts, part)
+			afterWhitespace = false
+		}
+		addValue := func(value string) {
+			if value == "" {
+				return
+			}
+			name := "_rshell_field_" + strconv.Itoa(len(env.values))
+			env.values[name] = expand.Variable{Set: true, Kind: expand.String, Str: value}
+			addPart(&syntax.ParamExp{Param: &syntax.Lit{Value: name}})
+		}
+		for i, part := range expanded {
+			switch {
+			case part.lit != nil:
+				if i == 0 {
+					parts = append(parts, part.lit)
 				} else {
-					if !afterWhitespace {
-						if err := flush(); err != nil {
-							return nil, nil, err
-						}
-					}
-					afterWhitespace = false
+					addPart(part.lit)
 				}
-				pos += size
-				start = pos
+			case !part.split:
+				addPart(&syntax.SglQuoted{Value: part.value})
+			default:
+				value := part.value
+				start := 0
+				for pos := 0; pos < len(value); {
+					r, size := utf8.DecodeRuneInString(value[pos:])
+					if !strings.ContainsRune(ifs, r) {
+						pos += size
+						continue
+					}
+					addValue(value[start:pos])
+					if strings.ContainsRune(ifsWhitespace, r) {
+						if len(parts) > 0 {
+							if !flush() {
+								return
+							}
+							afterWhitespace = true
+						}
+					} else {
+						if !afterWhitespace {
+							if !flush() {
+								return
+							}
+						}
+						afterWhitespace = false
+					}
+					pos += size
+					start = pos
+				}
+				addValue(value[start:])
 			}
-			addValue(value[start:])
-		default:
-			return nil, nil, fmt.Errorf("unsupported word part in field splitting: %T", part)
+		}
+		if len(parts) > 0 {
+			flush()
 		}
 	}
-	if len(parts) > 0 {
-		if err := flush(); err != nil {
-			return nil, nil, err
-		}
-	}
-	return fields, &cfg, nil
 }
