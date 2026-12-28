@@ -109,7 +109,7 @@ func TestKeysManagerUnsupportedKeyTypes(t *testing.T) {
 		{
 			name:      "ECDSA_P256 reports gov/FIPS unsupported message",
 			keyType:   types.KeyTypeECDSA_P256,
-			wantError: "unsupported key type ECDSA_P256: agent-based Private Action Runner is not yet supported on Datadog Government (US1-FED) / FIPS sites",
+			wantError: "unsupported key type ECDSA_P256: agent-based Private Action Runner is not yet supported on Datadog Government / FIPS sites",
 		},
 		{
 			name:      "unknown key type reports generic unsupported message",
