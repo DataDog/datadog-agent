@@ -37,26 +37,10 @@ var ErrRouteInvalid = errors.New("procnetroute: invalid argument")
 // on a multipart netlink reply, indicating the table changed during enumeration.
 var ErrNetlinkDumpInterrupted = errors.New("procnetroute: netlink dump interrupted")
 
-// Linux rtnetlink message, address-family, table, and attribute constants
-// (from linux/netlink.h, linux/rtnetlink.h, linux/if_link.h, linux/in_route.h).
+// Linux rtnetlink address-family, table, and attribute constants
+// (from linux/rtnetlink.h, linux/if_link.h).
 const (
-	afUnspec = 0
-	afInet   = 2
-
-	nlmsgError = 2
-	nlmsgDone  = 3
-
-	nlmFRequest  = 0x0001
-	nlmFMulti    = 0x0002
-	nlmFDumpIntr = 0x0010
-	nlmFRoot     = 0x0100
-	nlmFMatch    = 0x0200
-	nlmFDump     = nlmFRoot | nlmFMatch
-
-	rtmNewLink  = 16
-	rtmGetLink  = 18
-	rtmNewRoute = 24
-	rtmGetRoute = 26
+	afInet = 2
 
 	iflaIfname      = 3
 	iflaLink        = 5
@@ -74,7 +58,6 @@ const (
 
 	rtTableMain = 254
 
-	nlmsgHdrLen  = 16
 	ifInfoLen    = 16
 	rtMsgLen     = 12
 	rtAttrLen    = 4

@@ -21,6 +21,25 @@ const (
 	netlinkRecvBufSize = 65536
 	netlinkRecvTimeout = 5 * time.Second
 	netlinkSeq         = 1
+
+	// Linux netlink/rtnetlink message framing constants (from linux/netlink.h, linux/rtnetlink.h).
+	afUnspec = 0
+
+	nlmsgError  = 2
+	nlmsgDone   = 3
+	nlmsgHdrLen = 16
+
+	nlmFRequest  = 0x0001
+	nlmFMulti    = 0x0002
+	nlmFDumpIntr = 0x0010
+	nlmFRoot     = 0x0100
+	nlmFMatch    = 0x0200
+	nlmFDump     = nlmFRoot | nlmFMatch
+
+	rtmNewLink  = 16
+	rtmGetLink  = 18
+	rtmNewRoute = 24
+	rtmGetRoute = 26
 )
 
 // netlinkRecvTimeval computes the SO_RCVTIMEO value for the next Recvfrom call,
