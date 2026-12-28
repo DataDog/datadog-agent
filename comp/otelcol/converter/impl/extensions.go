@@ -156,9 +156,13 @@ func findExistingExtensionID(conf confmaputils.ConfMap, compName string) string 
 // It returns an error when conf has no usable service section to wire into, so
 // callers can surface the failure instead of silently dropping the extension.
 func wireExtensionIDToPipeline(conf confmaputils.ConfMap, extensionID string) error {
-	serviceMap, ok := confmaputils.Get[confmaputils.ConfMap](conf, "service")
+	serviceRaw, ok := conf["service"]
 	if !ok {
 		return errors.New("config has no service section")
+	}
+	serviceMap, ok := serviceRaw.(confmaputils.ConfMap)
+	if !ok {
+		return fmt.Errorf("service section is not a map (got %T)", serviceRaw)
 	}
 	extsRaw, ok := serviceMap["extensions"]
 	if ok {
