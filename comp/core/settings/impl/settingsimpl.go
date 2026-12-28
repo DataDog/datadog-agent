@@ -198,9 +198,18 @@ func (s *settingsRegistry) ListConfigurable(w http.ResponseWriter, _ *http.Reque
 func (s *settingsRegistry) GetValue(w http.ResponseWriter, r *http.Request) {
 	setting := r.PathValue("setting")
 
-	s.log.Infof("Got a request to read a setting value: %s", setting)
+	s.log.Debugf("Got a request to read a setting value: %s", setting)
 
 	val, err := s.GetRuntimeSetting(setting)
+	if _, notRuntime := err.(*settingsdef.SettingNotFoundError); notRuntime && s.config.IsKnown(setting) {
+		// Settings that are not runtime settings are only served when they hold a boolean or a number: these can't
+		// contain credentials, so they are safe to return without scrubbing. Other processes use this to read a
+		// feature flag without fetching and parsing the entire configuration.
+		switch v := s.config.Get(setting); v.(type) {
+		case bool, int, int32, int64, uint, uint32, uint64, float32, float64:
+			val, err = v, nil
+		}
+	}
 	if err != nil {
 		body, _ := json.Marshal(map[string]string{"error": err.Error()})
 		switch err.(type) {
