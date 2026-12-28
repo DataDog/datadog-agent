@@ -12,12 +12,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // obfuscateTestFile contains all the tests for JSON obfuscation
@@ -175,39 +177,82 @@ func FuzzObfuscateJSON(f *testing.F) {
 	})
 }
 
+func TestObfuscateJSONConcurrently(t *testing.T) {
+	cfg := &JSONConfig{
+		KeepValues: []string{"company_wallet_configuration_id", "status"},
+	}
+	o := newJSONObfuscator(cfg, NewObfuscator(Config{}))
+
+	cases := []struct {
+		in       string
+		expected string
+	}{
+		{
+			in:       `{"email":"dev@datadoghq.com","company_wallet_configuration_id":1}`,
+			expected: `{"email":"?","company_wallet_configuration_id":1}`,
+		},
+		{
+			in:       `{"user":{"name":"Alice","ssn":"123-45-6789"},"company_wallet_configuration_id":42,"status":"active"}`,
+			expected: `{"user":{"name":"?","ssn":"?"},"company_wallet_configuration_id":42,"status":"active"}`,
+		},
+		{
+			in:       `{"items":["secret-token-a","secret-token-b"],"nested":{"token":"xyz","status":{"code":200}}}`,
+			expected: `{"items":["?","?"],"nested":{"token":"?","status":{"code":200}}}`,
+		},
+		{
+			in:       `{"company_wallet_configuration_id":[10,20,30],"payload":{"secret":"classified","count":99}}`,
+			expected: `{"company_wallet_configuration_id":[10,20,30],"payload":{"secret":"?","count":"?"}}`,
+		},
+	}
+
+	// Use a bounded worker pool so the test stays well under the Go race detector's
+	// 8192 live goroutine limit while heavily stressing shared sync.Pool state.
+	workers := min(max(runtime.GOMAXPROCS(0)*4, 32), 64)
+	const iterationsPerWorker = 1000
+
+	var (
+		wg      sync.WaitGroup
+		errOnce sync.Once
+		firstEr error
+	)
+	start := make(chan struct{})
+	for w := range workers {
+		wg.Go(func() {
+			<-start
+			for i := range iterationsPerWorker {
+				tc := cases[(w+i)%len(cases)]
+				got := obfuscateJSONString(tc.in, o)
+				if got != tc.expected {
+					errOnce.Do(func() {
+						firstEr = fmt.Errorf("worker %d iter %d: mangled payload after obfuscation: got %q, want %q", w, i, got, tc.expected)
+					})
+					return
+				}
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+	require.NoError(t, firstEr)
+}
+
 func BenchmarkObfuscateJSONConcurrently(b *testing.B) {
 	var (
 		cfg = &JSONConfig{
 			KeepValues: []string{"company_wallet_configuration_id"},
 		}
-		o        = newJSONObfuscator(cfg, &Obfuscator{})
-		expected = "{\"email\":\"?\",\"company_wallet_configuration_id\":1}"
+		o        = newJSONObfuscator(cfg, NewObfuscator(Config{}))
+		in       = `{"email":"dev@datadoghq.com","company_wallet_configuration_id":1}`
+		expected = `{"email":"?","company_wallet_configuration_id":1}`
 	)
 
 	b.ReportAllocs()
-	for i := 0; i < b.N; i++ {
-		rs := make(chan string, 1)
-
-		// Concurrency issues were reproduced at 100 times, but we leave this at 100K
-		// to stress test the obfuscator.
-		const times = 100000
-		var wg sync.WaitGroup
-		for range times {
-			wg.Go(func() {
-				in := "{\"email\":\"dev@datadoghq.com\",\"company_wallet_configuration_id\":1}"
-				rs <- obfuscateJSONString(in, o)
-			})
-		}
-
-		for range times {
-			v := <-rs
-			if v == expected {
-				continue
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			if v := obfuscateJSONString(in, o); v != expected {
+				b.Errorf("mangled payload after obfuscation: %q", v)
+				return
 			}
-			b.Fatalf("mangled payload after obfuscation: %q", v)
 		}
-
-		wg.Wait()
-		close(rs)
-	}
+	})
 }

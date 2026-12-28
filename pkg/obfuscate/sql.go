@@ -308,8 +308,14 @@ func (o *Obfuscator) ObfuscateSQLString(in string) (*ObfuscatedQuery, error) {
 
 // ObfuscateSQLStringForDBMS quantizes and obfuscates the given input SQL query string for a specific DBMS.
 func (o *Obfuscator) ObfuscateSQLStringForDBMS(in string, dbms string) (*ObfuscatedQuery, error) {
-	if isSQLLexer(o.opts.SQL.ObfuscationMode) {
-		o.opts.SQL.DBMS = dbms
+	if isSQLLexer(o.opts.SQL.ObfuscationMode) && dbms != o.opts.SQL.DBMS {
+		opts := o.opts.SQL
+		opts.DBMS = dbms
+		optsStr := o.sqlOptsStr
+		if optsStr != "" {
+			optsStr += "\x00" + dbms
+		}
+		return o.ObfuscateSQLStringWithOptions(in, &opts, optsStr)
 	}
 	return o.ObfuscateSQLStringWithOptions(in, &o.opts.SQL, o.sqlOptsStr)
 }
