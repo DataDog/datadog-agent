@@ -1126,6 +1126,11 @@ impl YamlCache {
                 );
                 return None;
             }
+            // An explicit empty value disables fleet policies, as in Go. Joining it would
+            // resolve `datadog.yaml` against the working directory instead.
+            if dir.is_empty() {
+                return None;
+            }
             return Some(dir);
         }
         crate::platform::fleet_policies_dir_fallback().map(path_to_string)
@@ -2297,6 +2302,14 @@ process_config:
             "fleet_policies_dir: {dir}\n{ALL_PROCESS_GATES_OFF}"
         ));
         fx.assert_key(&agent, PROCESS_COLLECTION_KEY, true);
+    }
+
+    #[test]
+    fn empty_fleet_policies_dir_in_yaml_disables_fleet_policies() {
+        let fx = Gate::new();
+        let agent = fx.agent("fleet_policies_dir: \"\"\n");
+        let mut yaml = YamlCache::default();
+        assert_eq!(yaml.fleet_policies_dir(&agent), None);
     }
 
     #[test]
