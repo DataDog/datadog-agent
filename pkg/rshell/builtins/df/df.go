@@ -398,8 +398,13 @@ func filterMounts(mounts []diskstats.Mount, f *flags) []diskstats.Mount {
 		// pre-stat pass left it.
 		return mounts
 	}
+	type remoteKey struct {
+		devID  string
+		source string
+	}
 	total := f.total != nil && *f.total
 	seen := make(map[string]int, len(mounts))
+	var remoteSeen map[remoteKey]int
 	out := mounts[:0]
 	for _, m := range mounts {
 		// Mounts without a DevID (platform did not expose one) bypass
@@ -417,9 +422,20 @@ func filterMounts(mounts []diskstats.Mount, f *flags) []diskstats.Mount {
 		cur := out[idx]
 		if !total && !m.Local && !cur.Local && cur.Source != m.Source {
 			// GNU df: keep distinct remote mounts on the same device
-			// unless computing --total.
-			out = append(out, m)
-			continue
+			// unless computing --total, while still deduplicating
+			// repeated mounts of each remote source.
+			rk := remoteKey{devID: m.DevID, source: m.Source}
+			if rIdx, rOk := remoteSeen[rk]; rOk {
+				idx = rIdx
+				cur = out[idx]
+			} else {
+				if remoteSeen == nil {
+					remoteSeen = make(map[remoteKey]int)
+				}
+				remoteSeen[rk] = len(out)
+				out = append(out, m)
+				continue
+			}
 		}
 		targetNearerRoot := len(m.MountPoint) < len(cur.MountPoint)
 		sourceBelowRoot := cur.MountRoot != "" && m.MountRoot != "" && len(cur.MountRoot) < len(m.MountRoot)

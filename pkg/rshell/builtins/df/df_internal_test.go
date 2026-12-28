@@ -557,6 +557,23 @@ func TestFilterMounts_RealDeviceAndOvermountPrecedence(t *testing.T) {
 		outTotal := filterMounts(append([]diskstats.Mount(nil), in...), &flags{all: new(false), total: new(true)})
 		assert.Len(t, outTotal, 1, "remote duplicates collapsed when --total is set")
 	})
+
+	t.Run("repeated bind mounts of a second remote source are deduplicated", func(t *testing.T) {
+		in := []diskstats.Mount{
+			{Source: "nfs:/export/a", DevID: "0:40", MountRoot: "/", MountPoint: "/mnt/a", FSType: "nfs4", Local: false},
+			{Source: "nfs:/export/b", DevID: "0:40", MountRoot: "/", MountPoint: "/mnt/b/long", FSType: "nfs4", Local: false},
+			{Source: "nfs:/export/b", DevID: "0:40", MountRoot: "/", MountPoint: "/mnt/b", FSType: "nfs4", Local: false},
+		}
+		out := filterMounts(append([]diskstats.Mount(nil), in...), &flags{all: new(false), total: new(false)})
+		require.Len(t, out, 2, "A and B kept once each; duplicate bind mount of B deduplicated")
+		assert.Equal(t, "nfs:/export/a", out[0].Source)
+		assert.Equal(t, "/mnt/a", out[0].MountPoint)
+		assert.Equal(t, "nfs:/export/b", out[1].Source)
+		assert.Equal(t, "/mnt/b", out[1].MountPoint, "shorter mount point of B replaces earlier B in-place")
+
+		outTotal := filterMounts(append([]diskstats.Mount(nil), in...), &flags{all: new(false), total: new(true)})
+		assert.Len(t, outTotal, 1, "all remote mounts on same device collapsed when --total is set")
+	})
 }
 
 func TestBuildHeader(t *testing.T) {
