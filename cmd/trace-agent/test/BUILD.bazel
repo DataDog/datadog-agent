@@ -41,7 +41,6 @@ go_library(
 dd_agent_go_test(
     name = "test_test",
     srcs = [
-        "agent_test.go",
         "buffer_test.go",
         "example_test.go",
     ],

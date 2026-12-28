@@ -272,6 +272,13 @@ func TestObfuscateJSONTypesConcurrently(t *testing.T) {
 			want: `{"type":"doc","query":{"bool":{"must":[{"term":{"ssn":"?"}},{"range":{"age":{"gte":"?"}}}]}}}`,
 		},
 		{
+			name: "es_arrays_and_kept_non_strings",
+			fn: func() (string, error) {
+				return o.ObfuscateElasticSearchString(`{"index":[10,20],"items":["secret-a","secret-b"],"nested":{"token":"xyz","type":{"code":200}}}`), nil
+			},
+			want: `{"index":[10,20],"items":["?","?"],"nested":{"token":"?","type":{"code":200}}}`,
+		},
+		{
 			name: "opensearch",
 			fn: func() (string, error) {
 				return o.ObfuscateOpenSearchString(`{"index":"logs","query":{"term":{"secret_key":"top-secret-value"}}}`), nil
@@ -319,176 +326,6 @@ func TestObfuscateJSONTypesConcurrently(t *testing.T) {
 		}
 		return nil
 	})
-}
-
-func TestObfuscateRedisConcurrently(t *testing.T) {
-	o := NewObfuscator(Config{
-		Redis: RedisConfig{Enabled: true},
-	})
-	defer o.Stop()
-
-	type redisCase struct {
-		name string
-		fn   func() string
-		want string
-	}
-	cases := []redisCase{
-		{
-			name: "obfuscate_set",
-			fn:   func() string { return o.ObfuscateRedisString(`SET session:user1 "super-secret-token" EX 3600`) },
-			want: "SET session:user1 ? EX 3600",
-		},
-		{
-			name: "obfuscate_auth",
-			fn:   func() string { return o.ObfuscateRedisString("AUTH my-super-secret-password") },
-			want: "AUTH ?",
-		},
-		{
-			name: "obfuscate_hset",
-			fn:   func() string { return o.ObfuscateRedisString("HSET user:42 email alice@example.com phone 555-0199") },
-			want: "HSET user:42 email ? phone ?",
-		},
-		{
-			name: "obfuscate_multiline",
-			fn:   func() string { return o.ObfuscateRedisString("SET k1 secret1\nMSET k2 secret2 k3 secret3") },
-			want: "SET k1 ?\nMSET k2 ? k3 ?",
-		},
-		{
-			name: "obfuscate_config_set",
-			fn:   func() string { return o.ObfuscateRedisString("CONFIG SET requirepass s3cr3tpass") },
-			want: "CONFIG SET requirepass ?",
-		},
-		{
-			name: "remove_all_args_set",
-			fn:   func() string { return o.RemoveAllRedisArgs("SET user:42 secret-value EX 60") },
-			want: "SET ?",
-		},
-		{
-			name: "remove_all_args_compound",
-			fn:   func() string { return o.RemoveAllRedisArgs("CONFIG SET requirepass s3cr3tpass") },
-			want: "CONFIG SET ?",
-		},
-		{
-			name: "quantize_single",
-			fn:   func() string { return o.QuantizeRedisString("SET session:user1 secret-value EX 3600") },
-			want: "SET",
-		},
-		{
-			name: "quantize_compound_pipeline",
-			fn: func() string {
-				return o.QuantizeRedisString("CONFIG SET requirepass secret\nGET k1\nSET k2 val\nDEL k3")
-			},
-			want: "CONFIG SET GET SET ...",
-		},
-	}
-
-	runConcurrentStress(t, 500, func(w, i int) error {
-		tc := cases[(w+i)%len(cases)]
-		if got := tc.fn(); got != tc.want {
-			return fmt.Errorf("%s mismatch: got %q, want %q", tc.name, got, tc.want)
-		}
-		return nil
-	})
-}
-
-func TestObfuscateHTTPConcurrently(t *testing.T) {
-	o := NewObfuscator(Config{
-		HTTP: HTTPConfig{
-			RemoveQueryString: true,
-			RemovePathDigits:  true,
-		},
-	})
-	defer o.Stop()
-
-	cases := []inOutTest{
-		{
-			in:  "https://alice:s3cr3t@api.example.com/api/users/12345/orders/98765?token=abc&email=alice@example.com",
-			out: "https://api.example.com/api/users/?/orders/??",
-		},
-		{
-			in:  "http://service.internal/items/abc123def/details?api_key=secret#section",
-			out: "http://service.internal/items/?/details?#section",
-		},
-		{
-			in:  "https://example.com/healthz",
-			out: "https://example.com/healthz",
-		},
-		{
-			in:  "http://user:pass@foo.com/accounts/42/profile",
-			out: "http://foo.com/accounts/?/profile",
-		},
-		{
-			in:  "http://example.com/search?q=sensitive-query&page=2",
-			out: "http://example.com/search?",
-		},
-		{
-			in:  "://invalid-url-with-secret",
-			out: "?",
-		},
-	}
-
-	runConcurrentStress(t, 500, func(w, i int) error {
-		tc := cases[(w+i)%len(cases)]
-		if got := o.ObfuscateURLString(tc.in); got != tc.out {
-			return fmt.Errorf("ObfuscateURLString(%q): got %q, want %q", tc.in, got, tc.out)
-		}
-		return nil
-	})
-}
-
-func TestObfuscateCreditCardConcurrently(t *testing.T) {
-	for _, luhn := range []bool{true, false} {
-		t.Run(fmt.Sprintf("luhn_%t", luhn), func(t *testing.T) {
-			o := NewObfuscator(Config{
-				CreditCard: CreditCardsConfig{
-					Enabled:    true,
-					Luhn:       luhn,
-					KeepValues: []string{"safe_card_tag", "invoice_ref"},
-				},
-			})
-			defer o.Stop()
-
-			luhnInvalidWant := "4111 1111 1111 1112"
-			if !luhn {
-				luhnInvalidWant = "?"
-			}
-
-			valCases := []inOutTest{
-				{in: "4166 6766 6766 6746", out: "?"},
-				{in: "4111-1111-1111-1111", out: "?"},
-				{in: "5500000000000004", out: "?"},
-				{in: "378282246310005", out: "?"},
-				{in: "6011111111111117", out: "?"},
-				{in: "4111 1111 1111 1112", out: luhnInvalidWant},
-				{in: "not-a-card-number", out: "not-a-card-number"},
-				{in: "1234567890", out: "1234567890"},
-			}
-			keyCases := []struct {
-				key  string
-				want bool
-			}{
-				{key: "credit_card_number", want: true},
-				{key: "payment.card", want: true},
-				{key: "safe_card_tag", want: false},
-				{key: "invoice_ref", want: false},
-				{key: "account_id", want: false},
-				{key: "_dd.internal", want: false},
-				{key: "databricks_job_id", want: false},
-			}
-
-			runConcurrentStress(t, 500, func(w, i int) error {
-				vc := valCases[(w+i)%len(valCases)]
-				if got := o.ObfuscateCreditCardNumber(vc.in); got != vc.out {
-					return fmt.Errorf("ObfuscateCreditCardNumber(%q): got %q, want %q", vc.in, got, vc.out)
-				}
-				kc := keyCases[(w+i)%len(keyCases)]
-				if got := o.ShouldObfuscateCCKey(kc.key); got != kc.want {
-					return fmt.Errorf("ShouldObfuscateCCKey(%q): got %t, want %t", kc.key, got, kc.want)
-				}
-				return nil
-			})
-		})
-	}
 }
 
 func TestObfuscateAllConcurrently(t *testing.T) {

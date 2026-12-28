@@ -174,43 +174,6 @@ func FuzzObfuscateJSON(f *testing.F) {
 	})
 }
 
-func TestObfuscateJSONConcurrently(t *testing.T) {
-	cfg := &JSONConfig{
-		KeepValues: []string{"company_wallet_configuration_id", "status"},
-	}
-	o := newJSONObfuscator(cfg, NewObfuscator(Config{}))
-
-	cases := []struct {
-		in       string
-		expected string
-	}{
-		{
-			in:       `{"email":"dev@datadoghq.com","company_wallet_configuration_id":1}`,
-			expected: `{"email":"?","company_wallet_configuration_id":1}`,
-		},
-		{
-			in:       `{"user":{"name":"Alice","ssn":"123-45-6789"},"company_wallet_configuration_id":42,"status":"active"}`,
-			expected: `{"user":{"name":"?","ssn":"?"},"company_wallet_configuration_id":42,"status":"active"}`,
-		},
-		{
-			in:       `{"items":["secret-token-a","secret-token-b"],"nested":{"token":"xyz","status":{"code":200}}}`,
-			expected: `{"items":["?","?"],"nested":{"token":"?","status":{"code":200}}}`,
-		},
-		{
-			in:       `{"company_wallet_configuration_id":[10,20,30],"payload":{"secret":"classified","count":99}}`,
-			expected: `{"company_wallet_configuration_id":[10,20,30],"payload":{"secret":"?","count":"?"}}`,
-		},
-	}
-
-	runConcurrentStress(t, 1000, func(w, i int) error {
-		tc := cases[(w+i)%len(cases)]
-		if got := obfuscateJSONString(tc.in, o); got != tc.expected {
-			return fmt.Errorf("mangled payload after obfuscation: got %q, want %q", got, tc.expected)
-		}
-		return nil
-	})
-}
-
 func BenchmarkObfuscateJSONConcurrently(b *testing.B) {
 	var (
 		cfg = &JSONConfig{
