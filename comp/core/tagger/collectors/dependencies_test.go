@@ -162,6 +162,28 @@ func TestKueueWorkloadClaimMovingRetagsBothPods(t *testing.T) {
 	assert.Contains(t, mustTagInfo(t, got, podTaggerID("uid-b")).OrchestratorCardTags, "kueue_workload:job-a")
 }
 
+// A container reads the tags of its processes, found by its ID. A process that
+// changes container or loses its tag re-tags the container it was in before.
+func TestProcessChangeRetagsItsPreviousContainer(t *testing.T) {
+	const runTag = "training_run_id:run-1"
+	h := newDependencyTestHarness(t)
+	h.collector.promoteProcessTags = true
+	for _, id := range []string{"ctr-a", "ctr-b"} {
+		h.add(&workloadmeta.Container{EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: id}})
+	}
+
+	got := h.add(newProcessWithTags(1, "ctr-a", runTag))
+	assert.Contains(t, mustTagInfo(t, got, containerTaggerID("ctr-a")).LowCardTags, runTag)
+
+	got = h.add(newProcessWithTags(1, "ctr-b", runTag))
+	assert.NotContains(t, mustTagInfo(t, got, containerTaggerID("ctr-a")).LowCardTags, runTag)
+	assert.Contains(t, mustTagInfo(t, got, containerTaggerID("ctr-b")).LowCardTags, runTag)
+
+	got = h.add(newProcessWithTags(1, "ctr-b", "foo:bar"))
+	assert.NotContains(t, mustTagInfo(t, got, containerTaggerID("ctr-b")).LowCardTags, runTag)
+	assert.Empty(t, h.collector.dependencies.keys)
+}
+
 func TestDeletedPodIsNotRetagged(t *testing.T) {
 	h := newDependencyTestHarness(t)
 	pod := newKueuePod("pod-a", "ctr-a", "job-a")

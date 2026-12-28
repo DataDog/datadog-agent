@@ -75,9 +75,8 @@ func (d *dependencyIndex) forget(reader workloadmeta.EntityID) {
 }
 
 // changed returns the dependencies that an event changes: the entity itself,
-// and the keys it was found by before the event and after it. keys are the
-// keys of the entity in a set event. Workloadmeta sets an entity before
-// unsetting it, so the keys of an unset entity are the remembered ones.
+// the keys it was last found by, and keys, those of the entity in the event.
+// An unset entity's own keys matter when its set event was dropped.
 func (d *dependencyIndex) changed(ev workloadmeta.Event, keys []string) []dependency {
 	id := ev.Entity.GetID()
 	deps := []dependency{entityDependency(id)}
@@ -85,15 +84,15 @@ func (d *dependencyIndex) changed(ev workloadmeta.Event, keys []string) []depend
 		deps = append(deps, keyDependency(id.Kind, key))
 	}
 
-	if ev.Type != workloadmeta.EventTypeSet || len(keys) == 0 {
-		delete(d.keys, id)
-		return deps
-	}
-
 	for _, key := range keys {
 		deps = append(deps, keyDependency(id.Kind, key))
 	}
-	d.keys[id] = keys
+
+	if ev.Type == workloadmeta.EventTypeSet && len(keys) > 0 {
+		d.keys[id] = keys
+	} else {
+		delete(d.keys, id)
+	}
 	return deps
 }
 
