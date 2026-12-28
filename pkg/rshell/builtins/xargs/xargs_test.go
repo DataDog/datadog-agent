@@ -531,7 +531,7 @@ func TestXargsPipelineHeadChildSigpipe(t *testing.T) {
 
 	stdout, stderr, code := cmdRun(t, "xargs -a lines.txt -n 1 echo | head -n 1", dir)
 	assert.Equal(t, 0, code)
-	assert.Equal(t, fmt.Sprintf("0001_%s\n", pad), stdout)
+	assert.Equal(t, "0001_"+pad+"\n", stdout)
 	assert.Equal(t, "xargs: echo: terminated by signal 13\n", stderr)
 }
 

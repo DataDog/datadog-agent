@@ -164,13 +164,10 @@ func TestFindExecPipelineHeadNoSpuriousQuit(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir2, "sentinel.txt"), nil, 0o644))
 
 	pad := strings.Repeat("x", 2500)
-	script := fmt.Sprintf(
-		"find d1 d2 \\( -exec echo %s {} \\; -o -quit \\) -name sentinel.txt -exec cat missing_sentinel \\; | head -n 1",
-		pad,
-	)
+	script := "find d1 d2 \\( -exec echo " + pad + " {} \\; -o -quit \\) -name sentinel.txt -exec cat missing_sentinel \\; | head -n 1"
 	stdout, stderr, code := testutil.RunScript(t, script, dir, interp.AllowedPaths([]string{dir}))
 	assert.Equal(t, 0, code)
-	assert.Equal(t, fmt.Sprintf("%s d1\n", pad), stdout)
+	assert.Equal(t, pad+" d1\n", stdout)
 	assert.Contains(t, stderr, "missing_sentinel",
 		"find must finish d1 and reach d2/sentinel.txt without -o -quit firing on broken pipe")
 
