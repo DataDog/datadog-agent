@@ -1,10 +1,21 @@
 from __future__ import annotations
 
+import re
 import tempfile
 import unittest
 from pathlib import Path
 
-from tasks.renovate import _extract_call_names, _extract_urls, _parse_deps_dir, _parse_top_level_namespace
+from invoke.exceptions import Exit
+
+from tasks.renovate import (
+    ANSIBLE_COLLECTION_ARCHIVE_URLS,
+    ANSIBLE_COLLECTION_TEST_FILE,
+    _extract_call_names,
+    _extract_urls,
+    _parse_deps_dir,
+    _parse_top_level_namespace,
+    _pin_ansible_collection_hash,
+)
 
 
 class TestParseTopLevelNamespace(unittest.TestCase):
@@ -187,6 +198,107 @@ class TestSqliteIntegration(unittest.TestCase):
             urls,
             ["https://raw.githubusercontent.com/sqlite/sqlite/version-3.45.0/LICENSE.md"],
         )
+
+
+class TestPinAnsibleCollectionHash(unittest.TestCase):
+    OLD_SHA = "a" * 64
+    NEW_SHA = "b" * 64
+
+    def _go_file(self, version: str, entries: str) -> str:
+        return (
+            "package installer\n\n"
+            "var datadogCollectionSourceSHA256 = map[string]string{\n"
+            f"{entries}"
+            "}\n\n"
+            "func f() {\n"
+            "\tif collectionVersion == \"\" {\n"
+            f'\t\tcollectionVersion = "{version}"\n'
+            "\t}\n"
+            "}\n"
+        )
+
+    def _hasher(self):
+        calls = []
+
+        def hash_archive(urls):
+            calls.append(urls)
+            return self.NEW_SHA
+
+        return hash_archive, calls
+
+    def test_pins_bumped_version(self):
+        hash_archive, calls = self._hasher()
+        text = self._go_file("6.6.0", f'\t"6.5.0": "{self.OLD_SHA}",\n')
+
+        new_text = _pin_ansible_collection_hash(text, hash_archive)
+
+        self.assertEqual(new_text, self._go_file("6.6.0", f'\t"6.6.0": "{self.NEW_SHA}",\n'))
+        self.assertEqual(
+            calls,
+            [
+                [
+                    "https://github.com/ansible-collections/Datadog/archive/refs/tags/6.6.0.tar.gz",
+                    "https://github.com/ansible-collections/Datadog/archive/refs/tags/v6.6.0.tar.gz",
+                ]
+            ],
+        )
+
+    def test_pinned_version_is_left_alone(self):
+        hash_archive, calls = self._hasher()
+        text = self._go_file("6.5.0", f'\t"6.5.0": "{self.OLD_SHA}",\n')
+
+        self.assertEqual(_pin_ansible_collection_hash(text, hash_archive), text)
+        self.assertEqual(calls, [])
+
+    def test_pins_into_empty_map(self):
+        hash_archive, _ = self._hasher()
+        text = self._go_file("6.6.0", "")
+
+        new_text = _pin_ansible_collection_hash(text, hash_archive)
+
+        self.assertEqual(new_text, self._go_file("6.6.0", f'\t"6.6.0": "{self.NEW_SHA}",\n'))
+
+    def test_rejects_missing_version(self):
+        hash_archive, _ = self._hasher()
+        text = self._go_file("6.5.0", "").replace("collectionVersion = ", "collectionVersion := ")
+
+        with self.assertRaises(Exit):
+            _pin_ansible_collection_hash(text, hash_archive)
+
+    def test_rejects_missing_map(self):
+        hash_archive, _ = self._hasher()
+        text = self._go_file("6.5.0", "").replace("datadogCollectionSourceSHA256", "otherMap")
+
+        with self.assertRaises(Exit):
+            _pin_ansible_collection_hash(text, hash_archive)
+
+    def test_rejects_unexpected_map_content(self):
+        hash_archive, calls = self._hasher()
+        text = self._go_file("6.6.0", f'\t// a comment\n\t"6.5.0": "{self.OLD_SHA}",\n')
+
+        with self.assertRaises(Exit):
+            _pin_ansible_collection_hash(text, hash_archive)
+        self.assertEqual(calls, [])
+
+    def test_real_test_file_has_the_expected_shape(self):
+        # Guards the format the deps-tidy job rewrites. It doesn't require the
+        # current version to be pinned, so a Renovate bump doesn't fail here
+        # before deps-tidy pins it.
+        hash_archive, _ = self._hasher()
+        _pin_ansible_collection_hash(ANSIBLE_COLLECTION_TEST_FILE.read_text(), hash_archive)
+
+    def test_archive_urls_match_the_go_installer(self):
+        # The pinned sha256 is only valid for the archive the e2e host downloads:
+        # the Go installer script must try the same URLs, in the same order.
+        text = ANSIBLE_COLLECTION_TEST_FILE.read_text()
+        tags = re.findall(r"^for tag in (.+); do$", text, re.MULTILINE)
+        urls = re.findall(r'^\turl="([^"]+)"$', text, re.MULTILINE)
+        self.assertEqual(len(tags), 1, "expected 1 `for tag in ...; do` line in the Go installer script")
+        self.assertEqual(len(urls), 1, 'expected 1 `url="..."` line in the Go installer script')
+
+        version = "1.2.3"
+        go_urls = [urls[0].replace("$tag", tag.replace("%[2]s", version)) for tag in tags[0].split()]
+        self.assertEqual(go_urls, [url.format(version=version) for url in ANSIBLE_COLLECTION_ARCHIVE_URLS])
 
 
 if __name__ == "__main__":
