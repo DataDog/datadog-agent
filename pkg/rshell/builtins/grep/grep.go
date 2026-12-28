@@ -474,6 +474,8 @@ func compilePatterns(patterns []string, mode regexMode, ignoreCase, wordRegexp, 
 	if err != nil {
 		return nil, errors.New("invalid regular expression: " + err.Error())
 	}
+	// Match POSIX/GNU grep leftmost-longest semantics (observable with -o).
+	re.Longest()
 	return re, nil
 }
 

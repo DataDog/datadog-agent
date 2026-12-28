@@ -288,6 +288,55 @@ func TestGrepOnlyMatchingMultiple(t *testing.T) {
 	assert.Equal(t, "abc\nabc\n", stdout)
 }
 
+func TestGrepOnlyMatchingLeftmostLongest(t *testing.T) {
+	tests := []struct {
+		name   string
+		script string
+		want   string
+	}{
+		{
+			name:   "ERE overlapping alternation",
+			script: "printf 'ab\\n' | grep -Eo 'a|ab'",
+			want:   "ab\n",
+		},
+		{
+			name:   "fixed strings overlapping -e",
+			script: "printf 'ab\\n' | grep -Fo -e a -e ab",
+			want:   "ab\n",
+		},
+		{
+			name:   "BRE overlapping alternation",
+			script: `printf 'ab\n' | grep -Go 'a\|ab'`,
+			want:   "ab\n",
+		},
+		{
+			name:   "leftmost preferred over longer later match",
+			script: "printf 'aab\\n' | grep -Eo 'a|ab'",
+			want:   "a\nab\n",
+		},
+		{
+			name:   "empty pattern does not shadow non-empty match",
+			script: "printf 'ab\\n' | grep -Fo -e '' -e ab",
+			want:   "ab\n",
+		},
+		{
+			name:   "newline-delimited fixed strings",
+			script: "printf 'abc\\n' | grep -Fo $'a\\nab\\nabc'",
+			want:   "abc\n",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			stdout, stderr, code := cmdRun(t, tc.script, dir)
+			assert.Equal(t, 0, code)
+			assert.Equal(t, "", stderr)
+			assert.Equal(t, tc.want, stdout)
+		})
+	}
+}
+
 // --- Quiet mode ---
 
 func TestGrepQuiet(t *testing.T) {
