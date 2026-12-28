@@ -6,6 +6,7 @@
 package elfstream
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -65,6 +66,11 @@ func (s *ELFStream) retainSymbolStrings(selected []bool) error {
 		if linkIndex == 0 || linkIndex >= uint32(len(s.sections)) || s.sections[linkIndex].typ() != safeelf.SHT_STRTAB {
 			return fmt.Errorf("invalid symbol table %q", sec.name)
 		}
+		// Section names are appended to the name table during layout, which
+		// cannot also hold symbol names.
+		if linkIndex == uint32(s.elfHeader.Shstrndx) {
+			return unsupported("symbols share the section name table")
+		}
 		selected[linkIndex] = true
 	}
 	return nil
@@ -121,6 +127,56 @@ func (s *ELFStream) omitUnselectedSections(selected []bool) {
 	}
 }
 
+// applySections adds or replaces sections with supplied ranges, such as Go
+// tables.
+func (s *ELFStream) applySections(supplied []StreamSection) error {
+	for _, section := range supplied {
+		if section.Name == "" || strings.ContainsRune(section.Name, 0) {
+			return errors.New("invalid additional section name")
+		}
+		if section.Data == nil || section.Data.Size() < 0 {
+			return fmt.Errorf("invalid additional section %q data", section.Name)
+		}
+		replacement := outputSection{
+			name:     section.Name,
+			supplied: section.Data,
+			header: safeelf.Section64{
+				Type:      uint32(safeelf.SHT_PROGBITS),
+				Addr:      section.Address,
+				Size:      uint64(section.Data.Size()),
+				Addralign: 8,
+			},
+		}
+		existing := s.sectionIndex(section.Name)
+		if existing == -1 {
+			s.sections = append(s.sections, replacement)
+			continue
+		}
+		// Replaces the input section of that name, such as a Go binary's own
+		// .gopclntab, at the same index. Symbol, string and name tables can't be
+		// replaced: the plan still patches and appends into them.
+		if existing == int(s.elfHeader.Shstrndx) || isSymbolOrStringTable(s.sections[existing].typ()) {
+			return fmt.Errorf("cannot replace section %q", section.Name)
+		}
+		s.sections[existing] = replacement
+		s.omitRelocationsOf(existing)
+	}
+	return nil
+}
+
+// omitRelocationsOf omits kept relocations of section index, which describe the
+// input bytes, not the supplied ones. This is an edge case: it only happens when
+// a caller replaces a section that is also kept, such as a debug section. The
+// uploader only replaces .gopclntab, whose relocations are never kept.
+func (s *ELFStream) omitRelocationsOf(targetIndex int) {
+	for i := 1; i < len(s.sections); i++ {
+		sec := &s.sections[i]
+		if isRelocation(sec.typ()) && int(sec.header.Info) == targetIndex {
+			sec.omit()
+		}
+	}
+}
+
 // omit turns sec into NOBITS: its header stays, with no bytes in the output.
 func (sec *outputSection) omit() {
 	sec.header.Type = uint32(safeelf.SHT_NOBITS)
@@ -134,6 +190,10 @@ func isRelocation(typ safeelf.SectionType) bool {
 
 func isSymbolTable(typ safeelf.SectionType) bool {
 	return typ == safeelf.SHT_SYMTAB || typ == safeelf.SHT_DYNSYM
+}
+
+func isSymbolOrStringTable(typ safeelf.SectionType) bool {
+	return typ == safeelf.SHT_SYMTAB || typ == safeelf.SHT_DYNSYM || typ == safeelf.SHT_STRTAB
 }
 
 func isDebugSection(name string) bool {
