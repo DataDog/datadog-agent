@@ -70,9 +70,17 @@ FORCE=${AIXWATCH_FORCE_PAGES:-$((KILL * 2))}
 # Keep the two-stage design intact on tuned hosts: with vmo defaults
 # npswarn is 4x npskill so FORCE (2x npskill) sits below WARN, but a
 # tuned npskill or a bad override must not shadow the graceful pass.
+# The clamp must also stay strictly above the kernel kill threshold:
+# between KILL and WARN when that window is non-empty, else just above
+# KILL - never WARN/2, which drops below KILL whenever WARN <= 2*KILL.
 if [ "$FORCE" -ge "$WARN" ]; then
-    warn "force threshold $FORCE not below warn $WARN - clamping to $((WARN / 2))"
-    FORCE=$((WARN / 2))
+    _gap=$((WARN - KILL))
+    if [ "$_gap" -gt 1 ]; then
+        FORCE=$((KILL + _gap / 2))
+    else
+        FORCE=$((KILL + KILL / 8 + 1))
+    fi
+    warn "force threshold out of order (kill=$KILL, warn=$WARN) - set to $FORCE"
 fi
 
 # SIGDANGER (33 on AIX): the kernel broadcasts it when free paging space
@@ -196,10 +204,14 @@ while :; do
         fi
     fi
 
-    # The SRC calls in ensure_sshd block on srcmstr with no timeout; run
-    # them only after the paging check so a wedged srcmstr can never keep
-    # the guard from measuring.
-    ensure_sshd
+    # The SRC calls in ensure_sshd block on srcmstr with no timeout. Run
+    # them in the background so a wedged srcmstr can never keep the guard
+    # from measuring: at most one check is outstanding, and a new one is
+    # spawned only once the previous has finished.
+    if [ -z "${_sshd_pid:-}" ] || ! kill -0 "$_sshd_pid" 2>/dev/null; then
+        ensure_sshd &
+        _sshd_pid=$!
+    fi
 
     # Idle between heartbeats. wait returns early (>128) when a trapped
     # signal arrives, so SIGDANGER breaks the sleep immediately; otherwise
