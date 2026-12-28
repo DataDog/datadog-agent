@@ -47,7 +47,8 @@ func TestPrintfSimpleString(t *testing.T) {
 func TestPrintfNoArgs(t *testing.T) {
 	_, stderr, code := cmdRun(t, `printf`)
 	assert.Equal(t, 2, code)
-	assert.Contains(t, stderr, "printf:")
+	assert.Equal(t, "printf: usage: printf format [arguments]\n", stderr)
+	assert.NotContains(t, stderr, "[-v var]")
 }
 
 func TestPrintfFormatOnly(t *testing.T) {
@@ -397,7 +398,16 @@ func TestPrintfRejectedVFlag(t *testing.T) {
 func TestPrintfHelp(t *testing.T) {
 	stdout, _, code := cmdRun(t, `printf --help`)
 	assert.Equal(t, 2, code)
-	assert.Contains(t, stdout, "printf: usage:")
+	assert.Equal(t, "printf: usage: printf format [arguments]\n", stdout)
+	assert.NotContains(t, stdout, "[-v var]")
+}
+
+func TestPrintfHelpBuiltin(t *testing.T) {
+	stdout, stderr, code := cmdRun(t, `help printf`)
+	assert.Equal(t, 0, code)
+	assert.Empty(t, stderr)
+	assert.Contains(t, stdout, "printf: usage: printf format [arguments]")
+	assert.NotContains(t, stdout, "[-v var]")
 }
 
 func TestPrintfHelpShort(t *testing.T) {
@@ -405,6 +415,16 @@ func TestPrintfHelpShort(t *testing.T) {
 	_, stderr, code := cmdRun(t, `printf -h`)
 	assert.Equal(t, 2, code)
 	assert.Contains(t, stderr, "invalid option")
+	assert.Contains(t, stderr, "printf: usage: printf format [arguments]")
+	assert.NotContains(t, stderr, "[-v var]")
+}
+
+func TestPrintfInvalidLongOption(t *testing.T) {
+	_, stderr, code := cmdRun(t, `printf --foo`)
+	assert.Equal(t, 2, code)
+	assert.Contains(t, stderr, "invalid option")
+	assert.Contains(t, stderr, "printf: usage: printf format [arguments]")
+	assert.NotContains(t, stderr, "[-v var]")
 }
 
 // --- Format reuse edge cases ---
