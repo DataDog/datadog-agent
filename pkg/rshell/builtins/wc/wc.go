@@ -60,7 +60,6 @@ import (
 	"errors"
 	"io"
 	"os"
-	"slices"
 	"strconv"
 	"unicode"
 	"unicode/utf8"
@@ -156,14 +155,9 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 			files = []string{"-"}
 		}
 
-		hasStdin := stdinImplicit
-		if !hasStdin {
-			if slices.Contains(files, "-") {
-				hasStdin = true
-			}
-		}
-
 		var total counts
+		var regularTotal uint64
+		var hasNonRegular bool
 		var failed bool
 
 		type fileResult struct {
@@ -171,13 +165,12 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 			c    counts
 		}
 		results := make([]fileResult, 0, len(files))
-		hasNonRegular := hasStdin // stdin (pipe) is non-regular
 
 		for _, file := range files {
 			if ctx.Err() != nil {
 				break
 			}
-			c, err := countFile(ctx, callCtx, file)
+			c, regularSize, isRegular, err := countFile(ctx, callCtx, file)
 			if err != nil {
 				name := file
 				if file == "-" {
@@ -195,6 +188,10 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 					continue
 				}
 				hasNonRegular = true
+			} else if isRegular {
+				regularTotal += regularSize
+			} else {
+				hasNonRegular = true
 			}
 			results = append(results, fileResult{name: file, c: c})
 			total.lines += c.lines
@@ -206,14 +203,7 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 			}
 		}
 
-		width := fieldWidth(total, opts)
-		// GNU wc uses a minimum column width of 7 for non-regular files
-		// (stdin pipes, directories, devices, etc.) when two or more
-		// columns are printed or when multiple files are processed.
-		// With a single column and single file, no minimum is applied.
-		if hasNonRegular && (opts.numCols() >= 2 || len(files) > 1) && width < nonRegularMinWidth {
-			width = nonRegularMinWidth
-		}
+		width := fieldWidth(regularTotal, hasNonRegular, len(files), opts)
 
 		for _, fr := range results {
 			name := fr.name
@@ -234,25 +224,54 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 	}
 }
 
-func countFile(ctx context.Context, callCtx *builtins.CallContext, path string) (counts, error) {
+type fileStat interface {
+	Stat() (os.FileInfo, error)
+}
+
+func countFile(ctx context.Context, callCtx *builtins.CallContext, path string) (counts, uint64, bool, error) {
 	if path == "" {
-		return counts{}, errors.New("invalid zero-length file name")
+		return counts{}, 0, false, errors.New("invalid zero-length file name")
 	}
 	var rc io.ReadCloser
+	var st fileStat
 	if path == "-" {
 		if callCtx.Stdin == nil {
-			return counts{}, nil
+			return counts{}, 0, false, nil
 		}
+		st, _ = callCtx.Stdin.(fileStat)
 		rc = io.NopCloser(callCtx.Stdin)
 	} else {
 		f, err := callCtx.OpenFile(ctx, path, os.O_RDONLY, 0)
 		if err != nil {
-			return counts{}, err
+			return counts{}, 0, false, err
 		}
+		st, _ = f.(fileStat)
 		rc = f
 	}
 	defer rc.Close()
-	return countReader(ctx, rc)
+
+	var isRegular bool
+	var regularSize uint64
+	if st != nil {
+		if info, err := st.Stat(); err == nil && info.Mode().IsRegular() {
+			isRegular = true
+			if sz := info.Size(); sz > 0 {
+				regularSize = uint64(sz)
+			}
+		}
+	}
+
+	c, err := countReader(ctx, rc)
+	if err != nil {
+		return c, 0, false, err
+	}
+	if st == nil && path != "-" {
+		isRegular = true
+		if c.bytes > 0 {
+			regularSize = uint64(c.bytes)
+		}
+	}
+	return c, regularSize, isRegular, nil
 }
 
 func countReader(ctx context.Context, r io.Reader) (counts, error) {
@@ -381,64 +400,21 @@ func countReader(ctx context.Context, r io.Reader) (counts, error) {
 	return c, nil
 }
 
-func fieldWidth(total counts, opts options) int {
-	// GNU wc behaviour:
-	//   - When multiple columns are displayed, the field width is derived
-	//     from the largest count across ALL categories (lines, words,
-	//     chars, bytes) — even hidden ones. This keeps columns aligned
-	//     when only a subset is printed (e.g. "wc -lw").
-	//   - When only a single column is displayed, the field width equals
-	//     that column's own digit count (no padding from hidden counters).
-	//   - maxLineLen is only considered when -L is explicitly requested.
-	numCols := 0
-	if opts.showLines {
-		numCols++
+// fieldWidth computes the minimum column width matching GNU coreutils wc's
+// compute_number_width:
+//   - With a single column and at most one file, width is 1 (no padding).
+//   - Otherwise (multiple columns or multiple files), width is the decimal
+//     digit width of the total byte size across all regular files, with a
+//     minimum of 7 if any successfully inspected input is non-regular
+//     (stdin pipe, directory, device, etc.).
+func fieldWidth(regularTotal uint64, hasNonRegular bool, numFiles int, opts options) int {
+	if opts.numCols() == 1 && numFiles <= 1 {
+		return 1
 	}
-	if opts.showWords {
-		numCols++
+	w := len(strconv.FormatUint(regularTotal, 10))
+	if hasNonRegular && w < nonRegularMinWidth {
+		w = nonRegularMinWidth
 	}
-	if opts.showChars {
-		numCols++
-	}
-	if opts.showBytes {
-		numCols++
-	}
-	if opts.showMaxLineLen {
-		numCols++
-	}
-
-	var max int64
-	if numCols > 1 {
-		// Multi-column: use all standard categories for alignment.
-		max = total.lines
-		if total.words > max {
-			max = total.words
-		}
-		if total.chars > max {
-			max = total.chars
-		}
-		if total.bytes > max {
-			max = total.bytes
-		}
-		if opts.showMaxLineLen && total.maxLineLen > max {
-			max = total.maxLineLen
-		}
-	} else {
-		// Single column: width is just that column's value.
-		switch {
-		case opts.showLines:
-			max = total.lines
-		case opts.showWords:
-			max = total.words
-		case opts.showChars:
-			max = total.chars
-		case opts.showBytes:
-			max = total.bytes
-		case opts.showMaxLineLen:
-			max = total.maxLineLen
-		}
-	}
-	w := len(strconv.FormatInt(max, 10))
 	return w
 }
 

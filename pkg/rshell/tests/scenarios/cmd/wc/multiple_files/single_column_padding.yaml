@@ -1,0 +1,15 @@
+description: wc -l across multiple files pads columns using total regular-file byte size (matching GNU wc).
+setup:
+  files:
+    - path: a.txt
+      content: "hello world line one\nhello world line two\n"
+    - path: b.txt
+      content: "another somewhat longer line of text here\nand one more line of text here\n"
+input:
+  allowed_paths: ["$DIR"]
+  script: |+
+    wc -l a.txt b.txt
+expect:
+  stdout: "  2 a.txt\n  2 b.txt\n  4 total\n"
+  stderr: ""
+  exit_code: 0

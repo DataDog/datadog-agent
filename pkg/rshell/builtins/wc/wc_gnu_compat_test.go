@@ -6,6 +6,7 @@
 package wc_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -257,6 +258,48 @@ func TestGNUCompatVerticalTabThreeWords(t *testing.T) {
 	stdout, _, code := cmdRun(t, "wc -w file.txt", dir)
 	assert.Equal(t, 0, code)
 	assert.Equal(t, "3 file.txt\n", stdout)
+}
+
+// TestGNUCompatMultipleFilesSingleColumnPadding verifies that multi-file wc
+// computes column width from the total byte size across all regular files
+// (matching GNU coreutils compute_number_width), even when only a single
+// column like -l or -w is requested.
+func TestGNUCompatMultipleFilesSingleColumnPadding(t *testing.T) {
+	dir := t.TempDir()
+	// 19 lines, 57 words, 323 bytes; 122 lines, 366 words, 2074 bytes.
+	// Total lines = 141 (3 digits), total bytes = 2397 (4 digits) -> width 4.
+	writeFile(t, dir, "a.txt", strings.Repeat("hello world line\n", 19))
+	writeFile(t, dir, "b.txt", strings.Repeat("hello world line\n", 122))
+
+	stdout, _, code := cmdRun(t, "wc -l a.txt b.txt", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "  19 a.txt\n 122 b.txt\n 141 total\n", stdout)
+
+	stdout, _, code = cmdRun(t, "wc -w a.txt b.txt", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "  57 a.txt\n 366 b.txt\n 423 total\n", stdout)
+
+	// Single file + single column still uses width 1 (no leading padding).
+	stdout, _, code = cmdRun(t, "wc -l a.txt", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "19 a.txt\n", stdout)
+
+	// Missing file is ignored for width calculation (does not force width 7).
+	stdout, stderr, code := cmdRun(t, "wc -l missing.txt a.txt", dir)
+	assert.Equal(t, 1, code)
+	assert.Contains(t, stderr, "wc:")
+	assert.Equal(t, " 19 a.txt\n 19 total\n", stdout)
+
+	// Regular-file stdin uses its stat size rather than non-regular width 7.
+	stdout, _, code = cmdRun(t, "wc < a.txt", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, " 19  57 323\n", stdout)
+
+	// max-line-length does not inflate width beyond regular file byte size.
+	writeFile(t, dir, "tabs.txt", "\t\t\t\n")
+	stdout, _, code = cmdRun(t, "wc -lL tabs.txt", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "1 24 tabs.txt\n", stdout)
 }
 
 // TestGNUCompatRejectedFlag — unknown flag exits 1.
