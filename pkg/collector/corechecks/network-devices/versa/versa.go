@@ -167,6 +167,13 @@ func (v *VersaCheck) Run() error {
 	if err != nil {
 		return fmt.Errorf("error creating Versa client: %w", err)
 	}
+	// The client is new on every run, so end its Director session before the next run
+	// tries to log in.
+	defer func() {
+		if err := c.Logout(); err != nil {
+			log.Warnf("error logging out of the Versa Director session: %v", err)
+		}
+	}()
 
 	// Get all the organizations, so we can get the appliances
 	// for each. We should only need to get the top level organizations
