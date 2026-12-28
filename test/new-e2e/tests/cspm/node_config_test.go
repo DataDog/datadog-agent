@@ -72,7 +72,9 @@ type nodeConfig struct {
 			SkippedFlags           map[string]string `json:"skippedFlags"`
 		} `json:"kubeApiserver"`
 		KubeControllerManager *struct {
-			Kubeconfig *fileMeta `json:"kubeconfig"`
+			FeatureGates *string           `json:"feature-gates"`
+			Kubeconfig   *fileMeta         `json:"kubeconfig"`
+			SkippedFlags map[string]string `json:"skippedFlags"`
 		} `json:"kubeControllerManager"`
 		KubeProxy *struct {
 			Config *configFileMeta `json:"config"`

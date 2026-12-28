@@ -476,25 +476,15 @@ func (l *loader) foldOpenShiftConfig(flags map[string]string) bool {
 		values[f] = append(values[f], args[k]...)
 	}
 	// kube-apiserver parses these flags after its command line.
+	kinds := componentFlags["kube-apiserver"]
 	for f, v := range values {
 		if len(v) == 0 {
 			continue
 		}
-		cli, onCommandLine := flags[f]
-		switch {
-		case apiserverListFlags[f]:
-			if cli != "" {
-				v = append([]string{cli}, v...)
-			}
-			flags[f] = strings.Join(v, ",")
-		case f == "--service-account-issuer":
-			// The first issuer signs the tokens, and the others are accepted.
-			if !onCommandLine {
-				flags[f] = v[0]
-			}
-		default:
-			flags[f] = v[len(v)-1]
+		if cli, ok := flags[f]; ok {
+			v = append([]string{cli}, v...)
 		}
+		flags[f] = kinds[f].combine(v)
 	}
 	return true
 }
@@ -525,29 +515,145 @@ func (l *loader) openShiftKeyFiles(config string, names []string) []string {
 	return files
 }
 
-// apiserverListFlags are the kube-apiserver flags of several values, slices,
-// arrays and maps, to which pflag adds the values of each one given. Any other
-// flag takes the last value given.
-var apiserverListFlags = map[string]bool{
-	"--api-audiences":                        true,
-	"--authorization-mode":                   true,
-	"--cors-allowed-origins":                 true,
-	"--disable-admission-plugins":            true,
-	"--enable-admission-plugins":             true,
-	"--etcd-servers":                         true,
-	"--etcd-servers-overrides":               true,
-	"--feature-gates":                        true,
-	"--kubelet-preferred-address-types":      true,
-	"--requestheader-allowed-names":          true,
-	"--requestheader-extra-headers-prefix":   true,
-	"--requestheader-group-headers":          true,
-	"--requestheader-uid-headers":            true,
-	"--requestheader-username-headers":       true,
-	"--runtime-config":                       true,
-	"--strict-transport-security-directives": true,
-	"--tls-cipher-suites":                    true,
-	"--tls-sni-cert-key":                     true,
-	"--watch-cache-sizes":                    true,
+// A flagKind is the way a component combines the values of a flag given
+// several times.
+type flagKind int
+
+const (
+	lastValue  flagKind = iota // the last value
+	listValues                 // every value, as string slices add them up
+	mapValues                  // the pairs of every value, the last of a key winning
+	firstValue                 // the first value
+)
+
+// combine returns the value that a flag of kind k takes from values, one or
+// more, in the order the component reads them.
+func (k flagKind) combine(values []string) string {
+	switch k {
+	case listValues:
+		var list []string
+		for _, v := range values {
+			if v != "" {
+				list = append(list, v)
+			}
+		}
+		return strings.Join(list, ",")
+	case mapValues:
+		var keys []string
+		pairs := make(map[string]string)
+		for _, v := range values {
+			for pair := range strings.SplitSeq(v, ",") {
+				if strings.TrimSpace(pair) == "" {
+					continue
+				}
+				// A key ends at = or, in an eviction threshold, at <.
+				key := pair
+				if i := strings.IndexAny(pair, "=<"); i >= 0 {
+					key = pair[:i]
+				}
+				key = strings.TrimSpace(key)
+				if _, ok := pairs[key]; !ok {
+					keys = append(keys, key)
+				}
+				pairs[key] = pair
+			}
+		}
+		list := make([]string, len(keys))
+		for i, key := range keys {
+			list[i] = pairs[key]
+		}
+		return strings.Join(list, ",")
+	case firstValue:
+		return values[0]
+	}
+	return values[len(values)-1]
+}
+
+// componentFlags holds, by component, the kinds of the flags whose repeated
+// values the node combines. Any other flag keeps its last value.
+var componentFlags = map[string]map[string]flagKind{
+	"etcd": {
+		"--feature-gates": mapValues,
+	},
+	"kube-apiserver": {
+		"--admission-control":                    listValues,
+		"--api-audiences":                        listValues,
+		"--authorization-mode":                   listValues,
+		"--cors-allowed-origins":                 listValues,
+		"--disable-admission-plugins":            listValues,
+		"--enable-admission-plugins":             listValues,
+		"--etcd-servers":                         listValues,
+		"--etcd-servers-overrides":               listValues,
+		"--feature-gates":                        mapValues,
+		"--kubelet-preferred-address-types":      listValues,
+		"--requestheader-allowed-names":          listValues,
+		"--requestheader-extra-headers-prefix":   listValues,
+		"--requestheader-group-headers":          listValues,
+		"--requestheader-uid-headers":            listValues,
+		"--requestheader-username-headers":       listValues,
+		"--runtime-config":                       mapValues,
+		"--service-account-issuer":               firstValue, // the first signs the tokens
+		"--strict-transport-security-directives": listValues,
+		"--tls-cipher-suites":                    listValues,
+		"--watch-cache-sizes":                    listValues,
+	},
+	"kube-controller-manager": {
+		"--authorization-always-allow-paths":   listValues,
+		"--controllers":                        listValues,
+		"--feature-gates":                      mapValues,
+		"--requestheader-allowed-names":        listValues,
+		"--requestheader-extra-headers-prefix": listValues,
+		"--requestheader-group-headers":        listValues,
+		"--requestheader-uid-headers":          listValues,
+		"--requestheader-username-headers":     listValues,
+		"--tls-cipher-suites":                  listValues,
+	},
+	"kube-scheduler": {
+		"--authorization-always-allow-paths":   listValues,
+		"--feature-gates":                      mapValues,
+		"--requestheader-allowed-names":        listValues,
+		"--requestheader-extra-headers-prefix": listValues,
+		"--requestheader-group-headers":        listValues,
+		"--requestheader-uid-headers":          listValues,
+		"--requestheader-username-headers":     listValues,
+		"--tls-cipher-suites":                  listValues,
+	},
+	"kubelet": {
+		"--allowed-unsafe-sysctls":          listValues,
+		"--cluster-dns":                     listValues,
+		"--cpu-manager-policy-options":      mapValues,
+		"--enforce-node-allocatable":        listValues,
+		"--eviction-hard":                   mapValues,
+		"--eviction-minimum-reclaim":        mapValues,
+		"--eviction-soft":                   mapValues,
+		"--eviction-soft-grace-period":      mapValues,
+		"--feature-gates":                   mapValues,
+		"--kube-reserved":                   mapValues,
+		"--node-labels":                     mapValues,
+		"--qos-reserved":                    mapValues,
+		"--system-reserved":                 mapValues,
+		"--tls-cipher-suites":               listValues,
+		"--topology-manager-policy-options": mapValues,
+	},
+	"kube-proxy": {
+		"--feature-gates":      mapValues,
+		"--ipvs-exclude-cidrs": listValues,
+		"--nodeport-addresses": listValues,
+	},
+}
+
+// processComponents maps the name of each process that the loader reads to
+// the component it runs.
+var processComponents = map[string]string{
+	"etcd":                    "etcd",
+	"kube-apiserver":          "kube-apiserver",
+	"apiserver":               "kube-apiserver",
+	"kube-controller-manager": "kube-controller-manager",
+	"kube-controller":         "kube-controller-manager",
+	"controller-manager":      "kube-controller-manager",
+	"kube-scheduler":          "kube-scheduler",
+	"kubelet":                 "kubelet",
+	"kube-proxy":              "kube-proxy",
 }
 
 func (l *loader) getConfigFromPath(meta *K8sConfigFileMeta, path string) (map[string]interface{}, string, bool) {
@@ -1024,11 +1130,7 @@ func (l *loader) loadProcesses(ctx context.Context) []proc {
 			l.pushError(err)
 			continue
 		}
-		switch name {
-		case "etcd",
-			"kube-apiserver", "apiserver",
-			"kube-controller-manager", "kube-controller", "controller-manager",
-			"kube-scheduler", "kubelet", "kube-proxy":
+		if _, ok := processComponents[name]; ok {
 			cmdline, err := p.CmdlineSlice()
 			if err != nil {
 				l.pushError(err)
@@ -1099,35 +1201,40 @@ func (l *loader) parseDuration(v string) *time.Duration {
 
 func buildProc(name string, cmdline []string) proc {
 	p := proc{name: name}
-	if len(cmdline) > 1 {
-		cmdline = normalizeFlagNames(cmdline[1:])
-		p.flags = make(map[string]string)
-		pendingFlagValue := false
-		for i, arg := range cmdline {
-			if strings.HasPrefix(arg, "--") && len(arg) > 2 {
-				if pendingFlagValue {
-					p.flags[cmdline[i-1]] = "true"
-				}
-				pendingFlagValue = false
-				parts := strings.SplitN(arg, "=", 2)
-				if len(parts) == 2 {
-					p.flags[parts[0]] = parts[1]
-				} else {
-					p.flags[parts[0]] = ""
-					pendingFlagValue = true
-				}
-			} else {
-				if pendingFlagValue {
-					p.flags[cmdline[i-1]] = arg
-					pendingFlagValue = false
-				} else {
-					p.flags[arg] = ""
-				}
+	if len(cmdline) <= 1 {
+		return p
+	}
+	values := make(map[string][]string)
+	add := func(k, v string) {
+		values[k] = append(values[k], v)
+	}
+	pending := ""
+	for _, arg := range normalizeFlagNames(cmdline[1:]) {
+		switch {
+		case strings.HasPrefix(arg, "--") && len(arg) > 2:
+			if pending != "" {
+				add(pending, "true")
 			}
+			pending = ""
+			if k, v, ok := strings.Cut(arg, "="); ok {
+				add(k, v)
+			} else {
+				pending = arg
+			}
+		case pending != "":
+			add(pending, arg)
+			pending = ""
+		default:
+			add(arg, "")
 		}
-		if pendingFlagValue {
-			p.flags[cmdline[len(cmdline)-1]] = "true"
-		}
+	}
+	if pending != "" {
+		add(pending, "true")
+	}
+	kinds := componentFlags[processComponents[name]]
+	p.flags = make(map[string]string, len(values))
+	for k, v := range values {
+		p.flags[k] = kinds[k].combine(v)
 	}
 	return p
 }
