@@ -63,6 +63,9 @@ type PolicyRule struct {
 	// UsedBy includes policy information for all the policies that this rule is part of. These shouldn't change based when a rule is modified.
 	UsedBy      []PolicyInfo
 	EnableCount int // tracks the number of times the rule was enabled/disabled.It is only updated when merging conflicting rules.
+	// BaseActions snapshots the rule's initial actions before custom overrides modify them.
+	BaseActions    []*ActionDefinition
+	HasBaseActions bool
 }
 
 // AreActionsSupported returns true if the actions defined on the rule are supported given a list of enabled event types
@@ -150,6 +153,11 @@ func applyOverride(rd1, rd2 *PolicyRule) {
 		wasOverridden = true
 	} else {
 		if slices.Contains(rd2.Def.OverrideOptions.Fields, OverrideActionFields) {
+			if rd2.Policy.InternalType == CustomPolicyType && rd1.Policy.InternalType == CustomPolicyType &&
+				(rd2.Policy.supersedesOverride(rd1.Policy) || (!rd1.Policy.hasOverridePrecedence() && rd2.Def.Actions != nil && len(rd2.Def.Actions) == 0)) {
+				rd1.Def.Actions = slices.Clone(rd1.BaseActions)
+				wasOverridden = true
+			}
 			baseActions := rd1.Def.Actions
 			for _, action := range rd2.Def.Actions {
 				if slices.ContainsFunc(baseActions, func(a *ActionDefinition) bool {
@@ -184,12 +192,18 @@ func applyOverride(rd1, rd2 *PolicyRule) {
 
 // MergeWith merges rule r2 into r
 func (r *PolicyRule) MergeWith(r2 *PolicyRule) {
+	if !r.HasBaseActions && r2.Policy.InternalType == CustomPolicyType {
+		r.BaseActions = slices.Clone(r.Def.Actions)
+		r.HasBaseActions = true
+	}
 
 	if r2.Def.Disabled {
 		r.EnableCount--
 	} else {
 		r.EnableCount++
 	}
+
+	supersedes := r2.Policy.InternalType == CustomPolicyType && r2.Def.Combine == OverridePolicy && r2.Policy.supersedesOverride(r.Policy)
 
 	switch r2.Def.Combine {
 	case OverridePolicy:
@@ -202,7 +216,10 @@ func (r *PolicyRule) MergeWith(r2 *PolicyRule) {
 		}
 	}
 
-	if r.Def.Disabled {
+	if supersedes {
+		r.Def.Disabled = r2.Def.Disabled
+		r.Policy = r2.Policy
+	} else if r.Def.Disabled {
 		r.Def.Disabled = r2.Def.Disabled
 		r.Policy = r2.Policy
 	} else {
@@ -247,8 +264,29 @@ type PolicyInfo struct {
 	Version string
 	// ReplacePolicyID is the ID that this policy should replace
 	ReplacePolicyID string
+	// OverrideSpecificity is the target specificity of an override policy
+	OverrideSpecificity int
+	// UpdatedAt is the Unix timestamp (seconds) of the last update to an override policy
+	UpdatedAt int64
 	// IsInternal is true if the policy is internal
 	IsInternal bool
+}
+
+func (pi PolicyInfo) hasOverridePrecedence() bool {
+	return pi.OverrideSpecificity > 0 || pi.UpdatedAt > 0
+}
+
+func (pi PolicyInfo) supersedesOverride(other PolicyInfo) bool {
+	if !pi.hasOverridePrecedence() {
+		return false
+	}
+	if other.InternalType != CustomPolicyType {
+		return true
+	}
+	if pi.OverrideSpecificity != other.OverrideSpecificity {
+		return pi.OverrideSpecificity > other.OverrideSpecificity
+	}
+	return pi.UpdatedAt >= other.UpdatedAt
 }
 
 // Equals compares two PolicyInfo objects and returns true if they are equal
@@ -413,6 +451,12 @@ func LoadPolicyFromDefinition(info *PolicyInfo, def *PolicyDef, macroFilters []M
 		}
 		if def.Type != "" {
 			info.Type = def.Type
+		}
+		if def.OverrideSpecificity != 0 {
+			info.OverrideSpecificity = def.OverrideSpecificity
+		}
+		if def.UpdatedAt != 0 {
+			info.UpdatedAt = def.UpdatedAt
 		}
 	}
 

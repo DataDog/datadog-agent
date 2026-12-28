@@ -8,6 +8,7 @@ package rconfig
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"maps"
 	"os"
@@ -178,7 +179,7 @@ func (r *RCPolicyProvider) LoadPolicies(macroFilters []rules.MacroFilter, ruleFi
 	r.RLock()
 	defer r.RUnlock()
 
-	load := func(internalType rules.InternalPolicyType, id string, cfg []byte) error {
+	load := func(internalType rules.InternalPolicyType, id string, cfg []byte) (*rules.Policy, error) {
 		if r.dumpPolicies {
 			name, err := writePolicy(id, cfg)
 			if err != nil {
@@ -194,17 +195,17 @@ func (r *RCPolicyProvider) LoadPolicies(macroFilters []rules.MacroFilter, ruleFi
 			InternalType: internalType,
 		}
 		reader := bytes.NewReader(cfg)
-		policy, err := rules.LoadPolicy(pInfo, reader, macroFilters, ruleFilters)
-		if policy != nil {
-			policies = append(policies, policy)
-		}
-		return err
+		return rules.LoadPolicy(pInfo, reader, macroFilters, ruleFilters)
 	}
 
 	for _, cfgPath := range slices.Sorted(maps.Keys(r.lastDefaults)) {
 		rawConfig := r.lastDefaults[cfgPath]
 
-		if err := load(rules.DefaultPolicyType, rawConfig.Metadata.ID, rawConfig.Config); err != nil {
+		policy, err := load(rules.DefaultPolicyType, rawConfig.Metadata.ID, rawConfig.Config)
+		if policy != nil {
+			policies = append(policies, policy)
+		}
+		if err != nil {
 			r.client.UpdateApplyStatus(cfgPath, state.ApplyStatus{State: state.ApplyStateError, Error: err.Error()})
 			errs = multierror.Append(errs, err)
 		} else {
@@ -212,21 +213,55 @@ func (r *RCPolicyProvider) LoadPolicies(macroFilters []rules.MacroFilter, ruleFi
 		}
 	}
 
+	type loadedCustomPolicy struct {
+		cfgPath string
+		policy  *rules.Policy
+	}
+	customPolicies := make([]loadedCustomPolicy, 0, len(r.lastCustoms))
 	for _, cfgPath := range slices.Sorted(maps.Keys(r.lastCustoms)) {
 		rawConfig := r.lastCustoms[cfgPath]
 
-		if err := load(rules.CustomPolicyType, rawConfig.Metadata.ID, rawConfig.Config); err != nil {
+		policy, err := load(rules.CustomPolicyType, rawConfig.Metadata.ID, rawConfig.Config)
+		if policy != nil {
+			customPolicies = append(customPolicies, loadedCustomPolicy{cfgPath: cfgPath, policy: policy})
+		}
+		if err != nil {
 			r.client.UpdateApplyStatus(cfgPath, state.ApplyStatus{State: state.ApplyStateError, Error: err.Error()})
 			errs = multierror.Append(errs, err)
 		} else {
 			r.client.UpdateApplyStatus(cfgPath, state.ApplyStatus{State: state.ApplyStateAcknowledged})
 		}
+	}
+
+	slices.SortFunc(customPolicies, func(a, b loadedCustomPolicy) int {
+		var specA, specB int
+		var updatedA, updatedB int64
+		if a.policy.Def != nil {
+			specA = a.policy.Def.OverrideSpecificity
+			updatedA = a.policy.Def.UpdatedAt
+		}
+		if b.policy.Def != nil {
+			specB = b.policy.Def.OverrideSpecificity
+			updatedB = b.policy.Def.UpdatedAt
+		}
+		return cmp.Or(
+			cmp.Compare(specA, specB),
+			cmp.Compare(updatedA, updatedB),
+			cmp.Compare(a.cfgPath, b.cfgPath),
+		)
+	})
+	for _, cp := range customPolicies {
+		policies = append(policies, cp.policy)
 	}
 
 	for _, cfgPath := range slices.Sorted(maps.Keys(r.lastRemediations)) {
 		rawConfig := r.lastRemediations[cfgPath]
 
-		if err := load(rules.RemediationPolicyType, rawConfig.Metadata.ID, rawConfig.Config); err != nil {
+		policy, err := load(rules.RemediationPolicyType, rawConfig.Metadata.ID, rawConfig.Config)
+		if policy != nil {
+			policies = append(policies, policy)
+		}
+		if err != nil {
 			r.client.UpdateApplyStatus(cfgPath, state.ApplyStatus{State: state.ApplyStateError, Error: err.Error()})
 			errs = multierror.Append(errs, err)
 		} else {
