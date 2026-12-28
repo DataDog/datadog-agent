@@ -45,9 +45,10 @@ const (
 // IOCheck doesn't need additional fields
 type IOCheck struct {
 	core.CheckBase
-	blacklist          *regexp.Regexp
-	lowercaseDeviceTag bool
-	pdhQuery           *pdhutil.PdhQuery
+	blacklist           *regexp.Regexp
+	lowercaseDeviceTag  bool
+	collectQueueMetrics bool
+	pdhQuery            *pdhutil.PdhQuery
 	// maps metric to counter object
 	counters     map[string]pdhutil.PdhMultiInstanceCounter
 	counternames map[string]string

@@ -53,6 +53,7 @@ func (c *IOCheck) commonConfigure(senderManager sender.SenderManager, data integ
 		}
 	}
 	c.lowercaseDeviceTag = conf.LowercaseDeviceTag
+	c.collectQueueMetrics = conf.CollectQueueMetrics
 
 	return nil
 }
@@ -61,9 +62,10 @@ func (c *IOCheck) commonConfigure(senderManager sender.SenderManager, data integ
 // are pointers so that an explicitly empty device_exclude_re does not fall
 // back to the deprecated device_blacklist_re, only an absent one does.
 type ioConfig struct {
-	DeviceExcludeRe    *string `yaml:"device_exclude_re"`
-	DeviceBlacklistRe  *string `yaml:"device_blacklist_re"`
-	LowercaseDeviceTag bool    `yaml:"lowercase_device_tag"`
+	DeviceExcludeRe     *string `yaml:"device_exclude_re"`
+	DeviceBlacklistRe   *string `yaml:"device_blacklist_re"`
+	LowercaseDeviceTag  bool    `yaml:"lowercase_device_tag"`
+	CollectQueueMetrics bool    `yaml:"collect_queue_metrics"`
 }
 
 // Factory creates a new check factory

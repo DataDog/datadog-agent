@@ -1,0 +1,14 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+features:
+  - |
+    On Linux, the ``io`` check can now send the ``read_ahead_kb``,
+    ``optimal_io_size``, ``max_sectors_kb`` and ``nr_requests`` values from
+    ``/sys/block/<device>/queue/`` as ``system.io.queue.*`` gauges. Set
+    ``collect_queue_metrics: true`` in the check's ``init_config`` to enable it.

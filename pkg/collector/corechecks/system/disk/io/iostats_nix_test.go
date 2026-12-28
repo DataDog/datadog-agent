@@ -9,11 +9,15 @@ package io
 
 import (
 	"math"
+	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
 	"github.com/shirou/gopsutil/v4/disk"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/mocksender"
@@ -117,4 +121,43 @@ func TestIoStatsOverflow(t *testing.T) {
 	ioCheck.Run()
 
 	mock.AssertExpectations(t)
+}
+
+func TestIoStatsQueueMetrics(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("queue metrics are only collected on Linux")
+	}
+	sysDir := t.TempDir()
+	queueDir := filepath.Join(sysDir, "block", "sda", "queue")
+	require.NoError(t, os.MkdirAll(queueDir, 0o755))
+	for name, value := range map[string]string{"read_ahead_kb": "65536\n", "optimal_io_size": "33554432\n", "max_sectors_kb": "128\n", "nr_requests": "1023\n"} {
+		require.NoError(t, os.WriteFile(filepath.Join(queueDir, name), []byte(value), 0o644))
+	}
+	t.Setenv("HOST_SYS", sysDir)
+
+	ioCheck := new(IOCheck)
+	mock := mocksender.NewMockSender(t, ioCheck.ID())
+	require.NoError(t, ioCheck.Configure(mock.GetSenderManager(), integration.FakeConfigHash, nil, integration.Data("collect_queue_metrics: true\n"), "test", "provider"))
+	ioCounters = func(_ ...string) (map[string]disk.IOCountersStat, error) {
+		return currentStats, nil
+	}
+	swapMemory = SwapMemory
+
+	tags := []string{"device:sda", "device_name:sda"}
+	mock.On("Rate", "system.io.r_s", 41.0, "", tags).Return().Times(1)
+	mock.On("Rate", "system.io.w_s", 41.0, "", tags).Return().Times(1)
+	mock.On("Rate", "system.io.rrqm_s", 41.0, "", tags).Return().Times(1)
+	mock.On("Rate", "system.io.wrqm_s", 41.0, "", tags).Return().Times(1)
+	mock.On("Gauge", "system.io.queue.read_ahead_kb", 65536.0, "", tags).Return().Times(1)
+	mock.On("Gauge", "system.io.queue.optimal_io_size", 33554432.0, "", tags).Return().Times(1)
+	mock.On("Gauge", "system.io.queue.max_sectors_kb", 128.0, "", tags).Return().Times(1)
+	mock.On("Gauge", "system.io.queue.nr_requests", 1023.0, "", tags).Return().Times(1)
+	mock.On("Rate", "system.io.block_in", 23.0, "", []string(nil)).Return().Times(1)
+	mock.On("Rate", "system.io.block_out", 24.0, "", []string(nil)).Return().Times(1)
+	mock.On("Commit").Return().Times(1)
+
+	require.NoError(t, ioCheck.Run())
+
+	mock.AssertExpectations(t)
+	mock.AssertNumberOfCalls(t, "Gauge", 4)
 }
