@@ -27,7 +27,7 @@ import (
 const (
 	aioDockerContainer = "datadog-agent"
 	aioDockerCLI       = "/opt/datadog-agent/embedded/bin/dd-procmgr"
-	aioDockerSocket    = "/opt/datadog-agent/run/dd-procmgrd.sock"
+	aioDockerSocket    = "/var/run/datadog-procmgrd/dd-procmgrd.sock"
 	aioMonolithProcess = "datadog-agent-par"
 )
 
