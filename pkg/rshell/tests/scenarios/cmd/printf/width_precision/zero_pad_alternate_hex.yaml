@@ -1,0 +1,21 @@
+description: printf %#0<W>x and %#0<W>X include the 0x/0X prefix in the zero-padded width.
+input:
+  script: |+
+    printf '%#08x\n' 31
+    printf '%#08X\n' 31
+    printf '%0#8x\n' 31
+    printf '%#04x %#03x %#02x %#01x\n' 31 31 31 31
+    printf '%#04x %#03x\n' 1 1
+    printf '%#0*x|%#0*x\n' 8 31 -8 31
+    printf '%#08.4x|%#-08x\n' 31 31
+expect:
+  stdout: |+
+    0x00001f
+    0X00001F
+    0x00001f
+    0x1f 0x1f 0x1f 0x1f
+    0x01 0x1
+    0x00001f|0x1f    
+      0x001f|0x1f    
+  stderr: ""
+  exit_code: 0

@@ -475,10 +475,25 @@ func processSpecifier(callCtx *builtins.CallContext, s string, args []string, ar
 	if verb == 'o' || verb == 'u' || verb == 'x' || verb == 'X' {
 		flagStr = stripSignFlags(flagStr)
 	}
+	// Go's fmt adds the 0x/0X prefix outside the zero-padded width, whereas
+	// POSIX/Bash counts the 2-byte prefix inside the requested width.
+	goWidth := width
+	if (verb == 'x' || verb == 'X') && !hasPrecision &&
+		strings.ContainsRune(flagStr, '#') &&
+		strings.ContainsRune(flagStr, '0') &&
+		!strings.ContainsRune(flagStr, '-') {
+		if w, err := strconv.Atoi(width); err == nil && w > 0 {
+			if w <= 2 {
+				goWidth = ""
+			} else {
+				goWidth = strconv.Itoa(w - 2)
+			}
+		}
+	}
 	var goFmt strings.Builder
 	goFmt.WriteByte('%')
 	goFmt.WriteString(flagStr)
-	goFmt.WriteString(width)
+	goFmt.WriteString(goWidth)
 	if hasPrecision {
 		goFmt.WriteByte('.')
 		goFmt.WriteString(precision)

@@ -339,6 +339,32 @@ func TestPrintfFlagHashOctal(t *testing.T) {
 	assert.Equal(t, "0377\n", stdout)
 }
 
+func TestPrintfFlagHashZeroPadHex(t *testing.T) {
+	tests := []struct {
+		script string
+		want   string
+	}{
+		{`printf '%#08x\n' 31`, "0x00001f\n"},
+		{`printf '%#08X\n' 31`, "0X00001F\n"},
+		{`printf '%0#8x\n' 31`, "0x00001f\n"},
+		{`printf '%#04x %#03x %#02x %#01x\n' 31 31 31 31`, "0x1f 0x1f 0x1f 0x1f\n"},
+		{`printf '%#04x %#03x\n' 1 1`, "0x01 0x1\n"},
+		{`printf '%#0*x\n' 8 31`, "0x00001f\n"},
+		{`printf '%#0*x|\n' -8 31`, "0x1f    |\n"},
+		{`printf '%#0*x\n' 2 31`, "0x1f\n"},
+		{`printf '%#08.4x\n' 31`, "  0x001f\n"},
+		{`printf '%#08.*x\n' -1 31`, "0x00001f\n"},
+		{`printf '%#-08x|\n' 31`, "0x1f    |\n"},
+		{`printf '%#08x\n' 0`, "0x000000\n"},
+	}
+	for _, tc := range tests {
+		stdout, stderr, code := cmdRun(t, tc.script)
+		assert.Equal(t, 0, code, tc.script)
+		assert.Equal(t, "", stderr, tc.script)
+		assert.Equal(t, tc.want, stdout, tc.script)
+	}
+}
+
 // --- Numeric argument formats ---
 
 func TestPrintfNumericNegative(t *testing.T) {
