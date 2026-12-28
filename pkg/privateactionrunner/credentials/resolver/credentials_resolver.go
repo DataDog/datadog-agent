@@ -479,6 +479,9 @@ func validateAndReadFile(ctx context.Context, path string) ([]byte, error) {
 	if err != nil {
 		return nil, errCouldNotReadCredentialFile
 	}
+	if !stat.Mode().IsRegular() {
+		return nil, errCouldNotReadCredentialFile
+	}
 	if stat.Size() == 0 {
 		return nil, errors.New("the credentials file is empty")
 	}
