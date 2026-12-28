@@ -766,6 +766,7 @@ var builtinPerCommandSymbols = map[string][]string{
 		"io.NopCloser",            // 🟢 wraps a Reader with a no-op Close; no side effects.
 		"io.ReadCloser",           // 🟢 interface type; no side effects.
 		"io.Reader",               // 🟢 interface type; no side effects.
+		"os.FileInfo",             // 🟢 file metadata interface returned by Stat; no I/O side effects.
 		"os.O_RDONLY",             // 🟢 read-only file flag constant; cannot open files by itself.
 		"strconv.FormatInt",       // 🟢 int-to-string conversion; pure function, no I/O.
 		"syscall.EISDIR",          // 🟢 error number constant for "is a directory"; pure constant, no I/O.
