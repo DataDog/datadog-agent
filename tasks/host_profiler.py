@@ -30,14 +30,16 @@ BIN_PATH = os.path.join(BIN_DIR, bin_name("host-profiler"))
 
 
 def _get_profiler_agent_version(ctx):
-    """Return a profiler-specific AgentVersion string, or None to use the default.
+    """Return a profiler-specific PACKAGE_VERSION, or None to use the default.
+
+    URL-safe form: Bazel turns ".git." into "+git." for AgentVersion.
 
     Two deployment contexts are handled:
       - Nightly (same condition as nightly relenv trigger):
           DDR_WORKFLOW_ID set + CI_COMMIT_BRANCH == "main" + BUCKET_BRANCH in nightly set
-          → "7.79.0-nightly-git.101.89faa04"
+          → "7.79.0-nightly.git.101.89faa04"
       - Dev branch (BUCKET_BRANCH == "dev", covers both branch standalone and devtest):
-          → "7.79.0-devel-git.89faa04.<branch_slug>"
+          → "7.79.0-devel.git.89faa04.<branch_slug>"
           Uses release.json milestone + CI env vars directly so dev builds don't wait on setup_agent_version.
 
     Returns None for stable/beta/release builds and local builds.
@@ -59,11 +61,11 @@ def _get_profiler_agent_version(ctx):
     if is_nightly:
         major_version = milestone.split('.')[0]
         version, _, commits, git_sha, _ = query_version_cached(ctx, major_version)
-        return f"{version}-nightly-git.{commits}.{git_sha}"
+        return f"{version}-nightly.git.{commits}.{git_sha}"
 
     git_sha = os.environ.get("CI_COMMIT_SHA", "")[:7] or get_commit_sha(ctx, short=True)
     branch = os.environ.get("CI_COMMIT_REF_SLUG")
-    return f"{milestone}-devel-git.{git_sha}.{branch}"
+    return f"{milestone}-devel.git.{git_sha}.{branch}"
 
 
 @task
@@ -102,8 +104,6 @@ def build(ctx, enable_bazel=False, arch=None):
         ldflags, gcflags, env = get_build_flags(ctx)
         if not os.environ.get("DELVE"):
             ldflags += " -w"
-        if profiler_version := _get_profiler_agent_version(ctx):
-            ldflags += f" -X {REPO_PATH}/pkg/version.AgentVersion={profiler_version}"
 
         go_build(
             ctx,

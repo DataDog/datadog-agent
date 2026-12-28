@@ -10,6 +10,11 @@ from invoke.exceptions import Exit
 from tasks import host_profiler
 
 
+def _agent_version(package_version):
+    """Mirror _url_safe_to_standard() in bazel/rules/variables/variables.bzl."""
+    return package_version.replace(".git.", "+git.", 1)
+
+
 class TestGetProfilerAgentVersion(unittest.TestCase):
     def test_preview_version_returned_by_function_is_semver(self):
         with (
@@ -18,7 +23,7 @@ class TestGetProfilerAgentVersion(unittest.TestCase):
                 {
                     "BUCKET_BRANCH": "dev",
                     "CI_COMMIT_REF_SLUG": "hp-preview-1-0",
-                    "CI_COMMIT_SHA": "09ad4bc1234567890",
+                    "CI_COMMIT_SHA": "09123451234567890",
                 },
                 clear=True,
             ),
@@ -28,9 +33,9 @@ class TestGetProfilerAgentVersion(unittest.TestCase):
             version = host_profiler._get_profiler_agent_version(Mock())
 
         mock_query.assert_not_called()
-        self.assertEqual(version, "7.81.0-devel-git.09ad4bc.hp-preview-1-0")
-        # generated version should always be semver compliant (no '_' for example)
-        self.assertTrue(semver.VersionInfo.isvalid(version))
+        self.assertEqual(version, "7.81.0-devel.git.0912345.hp-preview-1-0")
+        # An all-digit SHA with a leading zero is only valid semver after the '+'
+        self.assertTrue(semver.VersionInfo.isvalid(_agent_version(version)))
 
     def test_nightly_version_uses_cached_version(self):
         with (
@@ -47,14 +52,14 @@ class TestGetProfilerAgentVersion(unittest.TestCase):
             patch.object(
                 host_profiler,
                 "query_version_cached",
-                return_value=("7.81.0", "devel", 356, "09ad4bc", "12345"),
+                return_value=("7.81.0", "devel", 356, "0912345", "12345"),
             ) as mock_query,
         ):
             version = host_profiler._get_profiler_agent_version(Mock())
 
         mock_query.assert_called_once()
-        self.assertEqual(version, "7.81.0-nightly-git.356.09ad4bc")
-        self.assertTrue(semver.VersionInfo.isvalid(version))
+        self.assertEqual(version, "7.81.0-nightly.git.356.0912345")
+        self.assertTrue(semver.VersionInfo.isvalid(_agent_version(version)))
 
 
 class TestHostProfilerPublish(unittest.TestCase):
@@ -82,16 +87,14 @@ class TestHostProfilerBuild(unittest.TestCase):
                 with (
                     patch.object(host_profiler, "BIN_DIR", tmpdir),
                     patch.object(host_profiler, "BIN_PATH", bin_path),
-                    patch.object(
-                        host_profiler, "_get_profiler_agent_version", return_value="7.81.0-devel-git.1.abc.br"
-                    ),
+                    patch.object(host_profiler, "_get_profiler_agent_version", return_value="7.81.0-devel.git.abc.br"),
                     patch.object(host_profiler, "build_binary_with_bazel") as mock_bazel_build,
                 ):
                     host_profiler.build(MockContext(), enable_bazel=True, arch=arch)
 
                 mock_bazel_build.assert_called_once_with(
                     "//cmd/host-profiler:host-profiler",
-                    args=[expected_platform_flag, "--repo_env=PACKAGE_VERSION=7.81.0-devel-git.1.abc.br"],
+                    args=[expected_platform_flag, "--repo_env=PACKAGE_VERSION=7.81.0-devel.git.abc.br"],
                     bin_path=bin_path,
                 )
                 self.assertTrue(os.path.exists(os.path.join(tmpdir, "dist", "host-profiler-config.yaml")))
