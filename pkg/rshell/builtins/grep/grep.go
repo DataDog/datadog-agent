@@ -452,15 +452,22 @@ func (p *patternSlice) Type() string { return "string" }
 // (Unicode letter, decimal digit, or underscore), matching GNU grep -w in UTF-8 locales.
 const nonWordChar = `[^\p{L}\p{Nd}_]`
 
+// maxWordAlts caps top-level alternation splitting in wordMatcher so large
+// multi-pattern invocations keep using a single combined regexp.
+const maxWordAlts = 16
+
 // wordMatcher finds non-overlapping leftmost-longest whole-word matches for -w -o.
-// startRe/contRe use Longest() to prefer longer alternatives at the same start
-// position; startEndRe/contEndRe break the end-of-line tie where a shorter match
-// plus a trailing non-word rune has the same overall byte length as a longer match
-// ending at $.
+// startRe and contRes use Longest() to prefer longer alternatives at the same
+// start position; startEndRe/contEndRe break the end-of-line tie where a shorter
+// match plus a trailing non-word rune has the same overall byte length as a
+// longer match ending at $.
+// Top-level alternatives are compiled into separate contRes so findAll can cache
+// each alternative's next match and skip dead or distant alternatives (e.g. a.*X
+// in a|a.*X) instead of rescanning the tail on every match.
 type wordMatcher struct {
 	startRe    *regexp.Regexp
 	startEndRe *regexp.Regexp
-	contRe     *regexp.Regexp
+	contRes    []*regexp.Regexp
 	contEndRe  *regexp.Regexp
 }
 
@@ -487,20 +494,195 @@ func compileWordMatcher(combined string, ignoreCase bool) (*wordMatcher, error) 
 	if err != nil {
 		return nil, err
 	}
-	contRe, err := compile(`(?:`+nonWordChar+`)(`+combined+`)(?:$|`+nonWordChar+`)`, true)
-	if err != nil {
-		return nil, err
-	}
 	contEndRe, err := compile(`^(?:`+nonWordChar+`)(?:`+combined+`)$`, false)
 	if err != nil {
 		return nil, err
 	}
+
+	var contRes []*regexp.Regexp
+	alts := splitTopLevelAlts(combined)
+	if len(alts) > 1 && len(alts) <= maxWordAlts {
+		contRes = make([]*regexp.Regexp, 0, len(alts))
+		for _, alt := range alts {
+			re, err := compile(`(?:`+nonWordChar+`)(`+alt+`)(?:$|`+nonWordChar+`)`, true)
+			if err != nil {
+				contRes = nil
+				break
+			}
+			contRes = append(contRes, re)
+		}
+	}
+	if len(contRes) == 0 {
+		contRe, err := compile(`(?:`+nonWordChar+`)(`+combined+`)(?:$|`+nonWordChar+`)`, true)
+		if err != nil {
+			return nil, err
+		}
+		contRes = []*regexp.Regexp{contRe}
+	}
+
 	return &wordMatcher{
 		startRe:    startRe,
 		startEndRe: startEndRe,
-		contRe:     contRe,
+		contRes:    contRes,
 		contEndRe:  contEndRe,
 	}, nil
+}
+
+// skipQuote returns the index after the matching \E for a \Q at expr[i:i+2],
+// or -1 if unclosed.
+func skipQuote(expr string, i int) int {
+	for j := i + 2; j+1 < len(expr); j++ {
+		if expr[j] == '\\' && expr[j+1] == 'E' {
+			return j + 2
+		}
+	}
+	return -1
+}
+
+// skipCharClass returns the index after the closing ']' for a '[' at expr[i].
+func skipCharClass(expr string, i int) int {
+	i++ // skip '['
+	if i < len(expr) && expr[i] == '^' {
+		i++
+	}
+	if i < len(expr) && expr[i] == ']' {
+		i++ // leading ']' is literal in RE2
+	}
+	for i < len(expr) {
+		switch expr[i] {
+		case '\\':
+			i += 2
+		case '[':
+			if i+1 < len(expr) && expr[i+1] == ':' {
+				j := i + 2
+				if j < len(expr) && expr[j] == '^' {
+					j++
+				}
+				for j < len(expr) && ((expr[j] >= 'a' && expr[j] <= 'z') || (expr[j] >= 'A' && expr[j] <= 'Z')) {
+					j++
+				}
+				if j+1 < len(expr) && expr[j] == ':' && expr[j+1] == ']' {
+					i = j + 2
+					continue
+				}
+			}
+			i++
+		case ']':
+			return i + 1
+		default:
+			i++
+		}
+	}
+	return len(expr)
+}
+
+// matchingCloseParen returns the index of the ')' matching '(' at openIdx, or -1.
+func matchingCloseParen(expr string, openIdx int) int {
+	depth := 0
+	for i := openIdx; i < len(expr); {
+		switch expr[i] {
+		case '\\':
+			if i+1 < len(expr) && expr[i+1] == 'Q' {
+				next := skipQuote(expr, i)
+				if next < 0 {
+					return -1
+				}
+				i = next
+			} else {
+				i += 2
+			}
+		case '[':
+			i = skipCharClass(expr, i)
+		case '(':
+			depth++
+			i++
+		case ')':
+			depth--
+			if depth == 0 {
+				return i
+			}
+			i++
+		default:
+			i++
+		}
+	}
+	return -1
+}
+
+// unwrapOuterGroup strips redundant outermost (...) or (?:...) groups enclosing
+// the entire expression with no flags or trailing quantifier.
+func unwrapOuterGroup(expr string) string {
+	for len(expr) >= 2 && expr[0] == '(' && expr[len(expr)-1] == ')' {
+		bodyStart := 1
+		if expr[1] == '?' {
+			if len(expr) < 4 || expr[2] != ':' {
+				break
+			}
+			bodyStart = 3
+		}
+		if matchingCloseParen(expr, 0) != len(expr)-1 {
+			break
+		}
+		expr = expr[bodyStart : len(expr)-1]
+	}
+	return expr
+}
+
+// splitTopLevelAlts splits expr on top-level '|' outside groups, character
+// classes, and \Q...\E quotes. Bails out on depth-0 standalone flag directives
+// like (?i) whose scope spans subsequent alternatives.
+func splitTopLevelAlts(expr string) []string {
+	expr = unwrapOuterGroup(expr)
+	var alts []string
+	start := 0
+	depth := 0
+	for i := 0; i < len(expr); {
+		switch expr[i] {
+		case '\\':
+			if i+1 < len(expr) && expr[i+1] == 'Q' {
+				next := skipQuote(expr, i)
+				if next < 0 {
+					return []string{expr}
+				}
+				i = next
+			} else {
+				i += 2
+			}
+		case '[':
+			i = skipCharClass(expr, i)
+		case '(':
+			if depth == 0 && i+1 < len(expr) && expr[i+1] == '?' {
+				j := i + 2
+				for j < len(expr) && (expr[j] == '-' || (expr[j] >= 'a' && expr[j] <= 'z') || (expr[j] >= 'A' && expr[j] <= 'Z')) {
+					j++
+				}
+				if j < len(expr) && expr[j] == ')' {
+					return []string{expr}
+				}
+			}
+			depth++
+			i++
+		case ')':
+			if depth == 0 {
+				return []string{expr}
+			}
+			depth--
+			i++
+		case '|':
+			if depth == 0 {
+				alts = append(alts, expr[start:i])
+				start = i + 1
+			}
+			i++
+		default:
+			i++
+		}
+	}
+	if depth != 0 || len(alts) == 0 {
+		return []string{expr}
+	}
+	alts = append(alts, expr[start:])
+	return alts
 }
 
 // compilePatterns builds a single regexp from one or more patterns.
@@ -568,28 +750,79 @@ func lastRuneStart(b []byte) int {
 // findAll returns all non-overlapping leftmost-longest submatch ranges of the
 // inner pattern where each match is bounded by start/end of line or a non-word
 // rune, without consuming adjacent non-word runes across matches.
-func (wm *wordMatcher) findAll(line []byte) [][]int {
-	var mStart, mEnd int
+func (wm *wordMatcher) findAll(ctx context.Context, line []byte) ([][]int, error) {
+	var matches [][]int
+	var nextPos, prevStart int
+
 	if loc := wm.startRe.FindSubmatchIndex(line); loc != nil {
-		mStart, mEnd = loc[2], loc[3]
+		mStart, mEnd := loc[2], loc[3]
 		if loc[1] == len(line) && mEnd < len(line) && wm.startEndRe.Match(line) {
 			mEnd = len(line)
 		}
-	} else if subLoc := wm.contRe.FindSubmatchIndex(line); subLoc != nil {
-		mStart, mEnd = subLoc[2], subLoc[3]
-		if subLoc[1] == len(line) && mEnd < len(line) && wm.contEndRe.Match(line[subLoc[0]:]) {
-			mEnd = len(line)
-		}
-	} else {
-		return nil
-	}
-
-	var matches [][]int
-	for {
 		matches = append(matches, []int{mStart, mEnd})
 
-		nextPos := mEnd
+		nextPos = mEnd
 		if mEnd == mStart {
+			if nextPos >= len(line) {
+				return matches, nil
+			}
+			nextPos += firstRuneLen(line[nextPos:])
+		}
+		if nextPos >= len(line) {
+			return matches, nil
+		}
+		// Any subsequent match starts at >= nextPos (> 0), so it must be
+		// preceded by a non-word rune starting at or after prevStart.
+		prevStart = lastRuneStart(line[:nextPos])
+	}
+
+	type altState struct {
+		start int
+		end   int
+		done  bool
+	}
+	var stateBuf [maxWordAlts]altState
+	states := stateBuf[:len(wm.contRes)]
+	for i := range states {
+		states[i].start = -1
+	}
+
+	for {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		bestStart, bestEnd := -1, -1
+		for i, re := range wm.contRes {
+			st := &states[i]
+			if st.done {
+				continue
+			}
+			if st.start < nextPos {
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				subLoc := re.FindSubmatchIndex(line[prevStart:])
+				if subLoc == nil {
+					st.done = true
+					continue
+				}
+				mStart, mEnd := prevStart+subLoc[2], prevStart+subLoc[3]
+				if prevStart+subLoc[1] == len(line) && mEnd < len(line) && wm.contEndRe.Match(line[prevStart+subLoc[0]:]) {
+					mEnd = len(line)
+				}
+				st.start, st.end = mStart, mEnd
+			}
+			if bestStart < 0 || st.start < bestStart || (st.start == bestStart && st.end > bestEnd) {
+				bestStart, bestEnd = st.start, st.end
+			}
+		}
+		if bestStart < 0 {
+			break
+		}
+		matches = append(matches, []int{bestStart, bestEnd})
+
+		nextPos = bestEnd
+		if bestEnd == bestStart {
 			if nextPos >= len(line) {
 				break
 			}
@@ -598,19 +831,9 @@ func (wm *wordMatcher) findAll(line []byte) [][]int {
 		if nextPos >= len(line) {
 			break
 		}
-		// Any subsequent match starts at >= nextPos (> 0), so it must be
-		// preceded by a non-word rune starting at or after prevStart.
-		prevStart := lastRuneStart(line[:nextPos])
-		subLoc := wm.contRe.FindSubmatchIndex(line[prevStart:])
-		if subLoc == nil {
-			break
-		}
-		mStart, mEnd = prevStart+subLoc[2], prevStart+subLoc[3]
-		if prevStart+subLoc[1] == len(line) && mEnd < len(line) && wm.contEndRe.Match(line[prevStart+subLoc[0]:]) {
-			mEnd = len(line)
-		}
+		prevStart = lastRuneStart(line[:nextPos])
 	}
-	return matches
+	return matches, nil
 }
 
 // convertPattern translates a pattern to Go RE2 syntax based on the mode.
@@ -804,7 +1027,11 @@ func grepFile(ctx context.Context, callCtx *builtins.CallContext, file string, o
 			if opts.onlyMatching && !opts.invertMatch {
 				var indices [][]int
 				if opts.wordMatcher != nil {
-					indices = opts.wordMatcher.findAll(lineBytes)
+					var err error
+					indices, err = opts.wordMatcher.findAll(ctx, lineBytes)
+					if err != nil {
+						return matchCount > 0, err
+					}
 				} else {
 					indices = opts.re.FindAllIndex(lineBytes, -1)
 				}

@@ -473,6 +473,48 @@ func TestGrepWordRegexpLongestMatch(t *testing.T) {
 			stdout: "@\n@\n@\n",
 			code:   0,
 		},
+		{
+			name:   "long alternative matches prefix then dies for tail",
+			script: "printf 'a a X a a \\n' | grep -owE 'a|a.*X'",
+			stdout: "a a X\na\na\n",
+			code:   0,
+		},
+		{
+			name:   "distant alternative cached until reached",
+			script: "printf 'a a a b X\\n' | grep -owE 'a|b.*X'",
+			stdout: "a\na\na\nb X\n",
+			code:   0,
+		},
+		{
+			name:   "pipe inside character class not split",
+			script: "printf 'a | b c\\n' | grep -owE '[a|b]|c'",
+			stdout: "a\n|\nb\nc\n",
+			code:   0,
+		},
+		{
+			name:   "leading closing bracket and pipe in character class",
+			script: "printf '] | a b\\n' | grep -owE '[]|a]|b'",
+			stdout: "]\n|\na\nb\n",
+			code:   0,
+		},
+		{
+			name:   "POSIX character class with pipe inside bracket",
+			script: "printf 'a | 1\\n' | grep -owE '[[:alpha:]|]|1'",
+			stdout: "a\n|\n1\n",
+			code:   0,
+		},
+		{
+			name:   "inline flag directive scope preserved across alternation",
+			script: "printf 'A B\\n' | grep -owE '(?i)a|b'",
+			stdout: "A\nB\n",
+			code:   0,
+		},
+		{
+			name:   "quoted literal pipe inside \\Q...\\E not split",
+			script: `printf 'a|b c\n' | grep -owE '\Qa|b\E|c'`,
+			stdout: "a|b\nc\n",
+			code:   0,
+		},
 	}
 
 	for _, tc := range cases {
@@ -482,6 +524,48 @@ func TestGrepWordRegexpLongestMatch(t *testing.T) {
 			assert.Equal(t, tc.stdout, stdout)
 			assert.Empty(t, stderr)
 		})
+	}
+}
+
+func TestGrepWordRegexpNoQuadraticScan(t *testing.T) {
+	dir := t.TempDir()
+	const repeats = 20000 // 40 KB line of repeated "a "
+	writeFile(t, dir, "long.txt", strings.Repeat("a ", repeats)+"\n")
+	want := strings.Repeat("a\n", repeats)
+
+	for _, pat := range []string{"a|a.*X", "(a|a.*X)", "a.*X|a"} {
+		t.Run(pat, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+
+			stdout, stderr, code := cmdRunCtx(ctx, t, "grep -owE '"+pat+"' long.txt", dir)
+			require.NoError(t, ctx.Err(), "grep -owE %q timed out on 40KB line", pat)
+			assert.Equal(t, 0, code)
+			assert.Empty(t, stderr)
+			assert.Equal(t, want, stdout)
+		})
+	}
+}
+
+func TestGrepWordRegexpFindAllContextCancel(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "long.txt", strings.Repeat("a ", 20000)+"\n")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	done := make(chan string, 1)
+	go func() {
+		stdout, _, _ := cmdRunCtx(ctx, t, "grep -owE 'a(.*X)?' long.txt", dir)
+		done <- stdout
+	}()
+
+	select {
+	case stdout := <-done:
+		assert.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
+		assert.Empty(t, stdout)
+	case <-time.After(2 * time.Second):
+		t.Fatal("grep -ow did not respect context cancellation inside findAll")
 	}
 }
 
