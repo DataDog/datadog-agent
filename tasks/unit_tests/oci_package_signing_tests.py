@@ -219,11 +219,11 @@ class TestOciPackageSigningScripts(unittest.TestCase):
 class _GitLabJob:
     extends: str | None = None
     needs: list[str] = field(default_factory=list)
-    rule_refs: list[str] = field(default_factory=list)
+    rules: list[str] = field(default_factory=list)
 
 
 def _parse_oci_gitlab_yml(text: str) -> dict[str, _GitLabJob]:
-    """Parse top-level GitLab job blocks (extends, needs, rules !reference) using stdlib only."""
+    """Parse top-level GitLab job blocks (extends, needs, rules) using stdlib only."""
     jobs: dict[str, _GitLabJob] = {}
     current_job: _GitLabJob | None = None
     current_list_key: str | None = None
@@ -267,9 +267,9 @@ def _parse_oci_gitlab_yml(text: str) -> dict[str, _GitLabJob]:
             continue
 
         if current_list_key == "rules" and stripped.startswith("- "):
-            m = re.match(r"^-\s+!reference\s+\[\s*([^\],]+)", stripped)
-            if m:
-                current_job.rule_refs.append(m.group(1).strip().strip('"\''))
+            item = stripped[2:].strip()
+            if item:
+                current_job.rules.append(item)
         elif current_list_key == "needs" and stripped.startswith("- "):
             item = stripped[2:].strip().strip('"\'')
             if item:
@@ -282,14 +282,17 @@ class TestOciPackageSigningGitLabConfig(unittest.TestCase):
     def test_sign_rules_match_deploy_rules_and_jobs(self):
         jobs = _parse_oci_gitlab_yml(OCI_YML.read_text(encoding="utf-8"))
 
-        deploy_rule_refs = [r for r in jobs[".deploy_packages_oci"].rule_refs if r != ".manual"]
-        sign_rule_refs = jobs[".sign_packages_oci"].rule_refs
-        self.assertIn(".on_deploy", deploy_rule_refs)
-        self.assertIn(".on_deploy_installer", deploy_rule_refs)
-        self.assertIn(".on_installer_or_e2e_changes", deploy_rule_refs)
-        self.assertIn(".except_light_pipeline", sign_rule_refs)
-        before_light = sign_rule_refs[: sign_rule_refs.index(".except_light_pipeline")]
-        self.assertEqual(before_light, deploy_rule_refs)
+        # Keep signing automatic (when: on_success) on every pipeline where deploy_*_oci
+        # can run — including manual PR pipelines — without pulling in manual rule templates.
+        self.assertEqual(
+            jobs[".sign_packages_oci"].rules,
+            [
+                "!reference [.on_deploy]",
+                "!reference [.on_deploy_installer]",
+                "!reference [.except_e2e_disabled]",
+                "when: on_success",
+            ],
+        )
 
         deploy_jobs = [name for name, cfg in jobs.items() if cfg.extends == ".deploy_packages_oci"]
         self.assertTrue(deploy_jobs)
