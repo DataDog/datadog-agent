@@ -6,3 +6,6 @@ fixes:
     ``serializer_max_payload_size`` and ``serializer_max_series_payload_size``.
     Previously, in Agent 7.88, which is built with Go 1.27, this estimate could
     be too small, so a payload could exceed its limit.
+    With gzip and the v3 metrics intake, ``serializer_max_series_payload_size``
+    and ``use_v3_api.distributions.max_compressed_payload_size`` must now be at
+    least 8,580 bytes.
