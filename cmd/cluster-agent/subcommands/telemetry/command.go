@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/DataDog/datadog-agent/cmd/cluster-agent/command"
+	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	clusterAgentFlare "github.com/DataDog/datadog-agent/pkg/flare/clusteragent"
 )
 
@@ -26,7 +27,7 @@ func Commands(globalParams *command.GlobalParams) []*cobra.Command {
 		Short: "Print the telemetry metrics exposed by the cluster agent",
 		Long:  ``,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			payload, err := clusterAgentFlare.QueryDCAMetrics()
+			payload, err := clusterAgentFlare.QueryDCAMetrics(pkgconfigsetup.Datadog())
 			if err != nil {
 				return err
 			}

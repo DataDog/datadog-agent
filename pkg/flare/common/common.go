@@ -24,7 +24,7 @@ import (
 	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
 	ipchttp "github.com/DataDog/datadog-agent/comp/core/ipc/httphelpers"
 	pkgconfighelper "github.com/DataDog/datadog-agent/pkg/config/helper"
-	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
+	"github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -40,8 +40,7 @@ type settingsWithoutSecrets interface {
 // MarshalDatadogRuntimeConfigDumpYAML returns a YAML snapshot of the runtime Datadog config for flares.
 // When the config supports AllSettingsWithoutSecrets, resolved secret-backend values are omitted;
 // otherwise it falls back to AllSettings().
-func MarshalDatadogRuntimeConfigDumpYAML() ([]byte, error) {
-	cfg := pkgconfigsetup.Datadog()
+func MarshalDatadogRuntimeConfigDumpYAML(cfg model.Reader) ([]byte, error) {
 	if m, ok := cfg.(settingsWithoutSecrets); ok {
 		return yaml.Marshal(m.AllSettingsWithoutSecrets())
 	}
@@ -49,8 +48,7 @@ func MarshalDatadogRuntimeConfigDumpYAML() ([]byte, error) {
 }
 
 // MarshalSystemProbeRuntimeConfigDumpYAML is like MarshalDatadogRuntimeConfigDumpYAML for system-probe config.
-func MarshalSystemProbeRuntimeConfigDumpYAML() ([]byte, error) {
-	cfg := pkgconfigsetup.SystemProbe()
+func MarshalSystemProbeRuntimeConfigDumpYAML(cfg model.Reader) ([]byte, error) {
 	if m, ok := cfg.(settingsWithoutSecrets); ok {
 		return yaml.Marshal(m.AllSettingsWithoutSecrets())
 	}
@@ -58,7 +56,7 @@ func MarshalSystemProbeRuntimeConfigDumpYAML() ([]byte, error) {
 }
 
 // GetConfigFiles copies configuration files to the flare archive.
-func GetConfigFiles(fb flaretypes.FlareBuilder, confSearchPaths map[string]string) {
+func GetConfigFiles(cfg model.Reader, fb flaretypes.FlareBuilder, confSearchPaths map[string]string) {
 	for prefix, filePath := range confSearchPaths {
 		fb.CopyDirTo(filePath, filepath.Join("etc", "confd", prefix), func(path string) bool { //nolint:errcheck
 			// ignore .example file
@@ -75,8 +73,8 @@ func GetConfigFiles(fb flaretypes.FlareBuilder, confSearchPaths map[string]strin
 		})
 	}
 
-	if pkgconfigsetup.Datadog().ConfigFileUsed() != "" {
-		mainConfpath := pkgconfigsetup.Datadog().ConfigFileUsed()
+	if cfg.ConfigFileUsed() != "" {
+		mainConfpath := cfg.ConfigFileUsed()
 		confDir := filepath.Dir(mainConfpath)
 
 		// zip up the config file that was actually used, if one exists
@@ -106,7 +104,7 @@ func GetDefaultLogFiles(fb flaretypes.FlareBuilder, logFileDir string) {
 // GetExpVar copies expvar files to the flare archive, including the trace-agent's
 // /debug/vars, fetched over TLS with the IPC client. No auth token is sent: the
 // endpoint is not authenticated.
-func GetExpVar(_ context.Context, fb flaretypes.FlareBuilder, client ipc.HTTPClient) error {
+func GetExpVar(_ context.Context, cfg model.Reader, fb flaretypes.FlareBuilder, client ipc.HTTPClient) error {
 	variables := make(map[string]interface{})
 	expvar.Do(func(kv expvar.KeyValue) {
 		variable := make(map[string]interface{})
@@ -129,7 +127,6 @@ func GetExpVar(_ context.Context, fb flaretypes.FlareBuilder, client ipc.HTTPCli
 		}
 	}
 
-	cfg := pkgconfigsetup.Datadog()
 	apmDebugPort := cfg.GetInt("apm_config.debug.port")
 	f := filepath.Join("expvar", "trace-agent")
 	addr := net.JoinHostPort(pkgconfighelper.APMDebugHost(cfg), strconv.Itoa(apmDebugPort))

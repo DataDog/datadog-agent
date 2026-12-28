@@ -66,8 +66,8 @@ func MakeCommand(globalParamsGetter func() GlobalParams) *cobra.Command {
 	return cmd
 }
 
-func run(_ log.Component, _ config.Component, cliParams *cliParams, client ipc.HTTPClient) error {
-	if err := clusterAgentFlare.GetClusterAgentConfigCheck(color.Output, cliParams.verbose, client); err != nil {
+func run(_ log.Component, cfg config.Component, cliParams *cliParams, client ipc.HTTPClient) error {
+	if err := clusterAgentFlare.GetClusterAgentConfigCheck(cfg, color.Output, cliParams.verbose, client); err != nil {
 		return fmt.Errorf("the agent ran into an error while checking config: %w", err)
 	}
 

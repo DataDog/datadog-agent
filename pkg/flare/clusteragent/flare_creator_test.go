@@ -37,7 +37,7 @@ func TestCreatorCreateWithArgs(t *testing.T) {
 
 	var capturedLocal bool
 	var capturedArgs flaretypes.FlareArgs
-	createDCAArchiveFunc = func(local bool, _, _ string, _ ProfileData, flareArgs flaretypes.FlareArgs, _ status.Component, _ diagnose.Component, _ ipc.Component) (string, error) {
+	createDCAArchiveFunc = func(_ pkgconfigmodel.Reader, local bool, _, _ string, _ ProfileData, flareArgs flaretypes.FlareArgs, _ status.Component, _ diagnose.Component, _ ipc.Component) (string, error) {
 		capturedLocal = local
 		capturedArgs = flareArgs
 		return tmpPath, nil

@@ -15,7 +15,7 @@ import (
 	"strings"
 
 	flaretypes "github.com/DataDog/datadog-agent/comp/core/flare/types"
-	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
+	"github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/flare/priviledged"
 	sysprobeclient "github.com/DataDog/datadog-agent/pkg/system-probe/api/client"
 	sysconfigtypes "github.com/DataDog/datadog-agent/pkg/system-probe/config/types"
@@ -33,29 +33,29 @@ var DatadogBinaries = []string{
 	"trace-agent",
 }
 
-func addSystemProbePlatformSpecificEntries(fb flaretypes.FlareBuilder) {
-	systemProbeConfigBPFDir := pkgconfigsetup.SystemProbe().GetString("system_probe_config.bpf_dir")
+func addSystemProbePlatformSpecificEntries(syscfg model.Reader, fb flaretypes.FlareBuilder) {
+	systemProbeConfigBPFDir := syscfg.GetString("system_probe_config.bpf_dir")
 	if systemProbeConfigBPFDir != "" {
 		fb.RegisterDirPerm(systemProbeConfigBPFDir)
 	}
 
-	sysprobeSocketLocation := priviledged.GetSystemProbeSocketPath()
+	sysprobeSocketLocation := priviledged.GetSystemProbeSocketPath(syscfg)
 	if sysprobeSocketLocation != "" {
 		fb.RegisterDirPerm(filepath.Dir(sysprobeSocketLocation))
 	}
 
 	_ = fb.AddFileFromFunc(filepath.Join("system-probe", "selinux_audit.log"), getLinuxAuditLogs)
 
-	if pkgconfigsetup.SystemProbe().GetBool("system_probe_config.enabled") {
-		_ = fb.AddFileFromFunc(filepath.Join("system-probe", "conntrack_cached.log"), getSystemProbeConntrackCached)
-		_ = fb.AddFileFromFunc(filepath.Join("system-probe", "conntrack_host.log"), getSystemProbeConntrackHost)
-		_ = fb.AddFileFromFunc(filepath.Join("system-probe", "ebpf_btf_loader.log"), getSystemProbeBTFLoaderInfo)
-		_ = fb.AddFileFromFunc(filepath.Join("system-probe", "dmesg.log"), priviledged.GetLinuxDmesg)
-		_ = fb.AddFileFromFunc(filepath.Join("system-probe", "selinux_sestatus.log"), getSystemProbeSelinuxSestatus)
-		_ = fb.AddFileFromFunc(filepath.Join("system-probe", "selinux_semodule_list.log"), getSystemProbeSelinuxSemoduleList)
+	if syscfg.GetBool("system_probe_config.enabled") {
+		_ = fb.AddFileFromFunc(filepath.Join("system-probe", "conntrack_cached.log"), func() ([]byte, error) { return getSystemProbeConntrackCached(syscfg) })
+		_ = fb.AddFileFromFunc(filepath.Join("system-probe", "conntrack_host.log"), func() ([]byte, error) { return getSystemProbeConntrackHost(syscfg) })
+		_ = fb.AddFileFromFunc(filepath.Join("system-probe", "ebpf_btf_loader.log"), func() ([]byte, error) { return getSystemProbeBTFLoaderInfo(syscfg) })
+		_ = fb.AddFileFromFunc(filepath.Join("system-probe", "dmesg.log"), func() ([]byte, error) { return priviledged.GetLinuxDmesg(syscfg) })
+		_ = fb.AddFileFromFunc(filepath.Join("system-probe", "selinux_sestatus.log"), func() ([]byte, error) { return getSystemProbeSelinuxSestatus(syscfg) })
+		_ = fb.AddFileFromFunc(filepath.Join("system-probe", "selinux_semodule_list.log"), func() ([]byte, error) { return getSystemProbeSelinuxSemoduleList(syscfg) })
 
-		if pkgconfigsetup.SystemProbe().GetBool("discovery.enabled") {
-			_ = fb.AddFileFromFunc(filepath.Join("system-probe", "discovery.log"), getSystemProbeDiscoveryState)
+		if syscfg.GetBool("discovery.enabled") {
+			_ = fb.AddFileFromFunc(filepath.Join("system-probe", "discovery.log"), func() ([]byte, error) { return getSystemProbeDiscoveryState(syscfg) })
 		}
 
 		// Copy the dynamic instrumentation tombstone file if it exists.
@@ -66,38 +66,38 @@ func addSystemProbePlatformSpecificEntries(fb flaretypes.FlareBuilder) {
 	}
 }
 
-func getSystemProbeConntrackCached() ([]byte, error) {
-	sysProbeClient := sysprobeclient.Get(priviledged.GetSystemProbeSocketPath())
+func getSystemProbeConntrackCached(syscfg model.Reader) ([]byte, error) {
+	sysProbeClient := sysprobeclient.Get(priviledged.GetSystemProbeSocketPath(syscfg))
 	url := sysprobeclient.ModuleURL(sysconfigtypes.NetworkTracerModule, "/debug/conntrack/cached")
 	return priviledged.GetHTTPData(sysProbeClient, url)
 }
 
-func getSystemProbeConntrackHost() ([]byte, error) {
-	sysProbeClient := sysprobeclient.Get(priviledged.GetSystemProbeSocketPath())
+func getSystemProbeConntrackHost(syscfg model.Reader) ([]byte, error) {
+	sysProbeClient := sysprobeclient.Get(priviledged.GetSystemProbeSocketPath(syscfg))
 	url := sysprobeclient.ModuleURL(sysconfigtypes.NetworkTracerModule, "/debug/conntrack/host")
 	return priviledged.GetHTTPData(sysProbeClient, url)
 }
 
-func getSystemProbeBTFLoaderInfo() ([]byte, error) {
-	sysProbeClient := sysprobeclient.Get(priviledged.GetSystemProbeSocketPath())
+func getSystemProbeBTFLoaderInfo(syscfg model.Reader) ([]byte, error) {
+	sysProbeClient := sysprobeclient.Get(priviledged.GetSystemProbeSocketPath(syscfg))
 	url := sysprobeclient.DebugURL("/ebpf_btf_loader_info")
 	return priviledged.GetHTTPData(sysProbeClient, url)
 }
 
-func getSystemProbeSelinuxSestatus() ([]byte, error) {
-	sysProbeClient := sysprobeclient.Get(priviledged.GetSystemProbeSocketPath())
+func getSystemProbeSelinuxSestatus(syscfg model.Reader) ([]byte, error) {
+	sysProbeClient := sysprobeclient.Get(priviledged.GetSystemProbeSocketPath(syscfg))
 	url := sysprobeclient.DebugURL("/selinux_sestatus")
 	return priviledged.GetHTTPData(sysProbeClient, url)
 }
 
-func getSystemProbeSelinuxSemoduleList() ([]byte, error) {
-	sysProbeClient := sysprobeclient.Get(priviledged.GetSystemProbeSocketPath())
+func getSystemProbeSelinuxSemoduleList(syscfg model.Reader) ([]byte, error) {
+	sysProbeClient := sysprobeclient.Get(priviledged.GetSystemProbeSocketPath(syscfg))
 	url := sysprobeclient.DebugURL("/selinux_semodule_list")
 	return priviledged.GetHTTPData(sysProbeClient, url)
 }
 
-func getSystemProbeDiscoveryState() ([]byte, error) {
-	sysProbeClient := sysprobeclient.Get(priviledged.GetSystemProbeSocketPath())
+func getSystemProbeDiscoveryState(syscfg model.Reader) ([]byte, error) {
+	sysProbeClient := sysprobeclient.Get(priviledged.GetSystemProbeSocketPath(syscfg))
 	url := sysprobeclient.ModuleURL(sysconfigtypes.DiscoveryModule, "/state")
 	return priviledged.GetHTTPData(sysProbeClient, url)
 }

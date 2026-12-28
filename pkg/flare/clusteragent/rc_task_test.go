@@ -79,7 +79,7 @@ func TestHandleRCFlareTask_CreateArchiveError(t *testing.T) {
 	origCreate := createDCAArchiveFunc
 	t.Cleanup(func() { createDCAArchiveFunc = origCreate })
 
-	createDCAArchiveFunc = func(_ bool, _, _ string, _ ProfileData, _ flaretypes.FlareArgs, _ status.Component, _ diagnose.Component, _ ipc.Component) (string, error) {
+	createDCAArchiveFunc = func(_ pkgconfigmodel.Reader, _ bool, _, _ string, _ ProfileData, _ flaretypes.FlareArgs, _ status.Component, _ diagnose.Component, _ ipc.Component) (string, error) {
 		return "", errors.New("archive creation failed")
 	}
 
@@ -103,7 +103,7 @@ func TestHandleRCFlareTask_SendError(t *testing.T) {
 	})
 
 	archivePath := filepath.Join(t.TempDir(), "fake-flare.zip")
-	createDCAArchiveFunc = func(_ bool, _, _ string, _ ProfileData, _ flaretypes.FlareArgs, _ status.Component, _ diagnose.Component, _ ipc.Component) (string, error) {
+	createDCAArchiveFunc = func(_ pkgconfigmodel.Reader, _ bool, _, _ string, _ ProfileData, _ flaretypes.FlareArgs, _ status.Component, _ diagnose.Component, _ ipc.Component) (string, error) {
 		return archivePath, nil
 	}
 	sendFlareFunc = func(_ pkgconfigmodel.Reader, _, _, _, _, _, _ string, _ flarehelpers.FlareSource) (string, error) {
@@ -137,7 +137,7 @@ func TestHandleRCFlareTask_HappyPath(t *testing.T) {
 	var capturedArchivePath, capturedCaseID, capturedUserHandle string
 	var capturedSource flarehelpers.FlareSource
 
-	createDCAArchiveFunc = func(_ bool, _, _ string, _ ProfileData, _ flaretypes.FlareArgs, _ status.Component, _ diagnose.Component, _ ipc.Component) (string, error) {
+	createDCAArchiveFunc = func(_ pkgconfigmodel.Reader, _ bool, _, _ string, _ ProfileData, _ flaretypes.FlareArgs, _ status.Component, _ diagnose.Component, _ ipc.Component) (string, error) {
 		return tmpPath, nil
 	}
 	getClusterAgentIdentityFunc = func() (string, string, string, error) {
@@ -188,7 +188,7 @@ func TestHandleRCFlareTask_RemovesArchiveOnSendError(t *testing.T) {
 	})
 
 	tmpDir := t.TempDir()
-	createDCAArchiveFunc = func(_ bool, _, _ string, _ ProfileData, _ flaretypes.FlareArgs, _ status.Component, _ diagnose.Component, _ ipc.Component) (string, error) {
+	createDCAArchiveFunc = func(_ pkgconfigmodel.Reader, _ bool, _, _ string, _ ProfileData, _ flaretypes.FlareArgs, _ status.Component, _ diagnose.Component, _ ipc.Component) (string, error) {
 		f, err := os.CreateTemp(tmpDir, "datadog-agent-*-info.zip")
 		if err != nil {
 			return "", err
@@ -239,7 +239,7 @@ func TestHandleRCFlareTask_SourceAndTagsForwarded(t *testing.T) {
 	tmpPath := tmpFile.Name()
 	t.Cleanup(func() { os.Remove(tmpPath) })
 
-	createDCAArchiveFunc = func(_ bool, _, _ string, _ ProfileData, _ flaretypes.FlareArgs, _ status.Component, _ diagnose.Component, _ ipc.Component) (string, error) {
+	createDCAArchiveFunc = func(_ pkgconfigmodel.Reader, _ bool, _, _ string, _ ProfileData, _ flaretypes.FlareArgs, _ status.Component, _ diagnose.Component, _ ipc.Component) (string, error) {
 		return tmpPath, nil
 	}
 
@@ -275,7 +275,7 @@ func TestHandleRCFlareTask_MalformedTagsIgnored(t *testing.T) {
 	tmpPath := tmpFile.Name()
 	t.Cleanup(func() { os.Remove(tmpPath) })
 
-	createDCAArchiveFunc = func(_ bool, _, _ string, _ ProfileData, _ flaretypes.FlareArgs, _ status.Component, _ diagnose.Component, _ ipc.Component) (string, error) {
+	createDCAArchiveFunc = func(_ pkgconfigmodel.Reader, _ bool, _, _ string, _ ProfileData, _ flaretypes.FlareArgs, _ status.Component, _ diagnose.Component, _ ipc.Component) (string, error) {
 		return tmpPath, nil
 	}
 
@@ -308,7 +308,7 @@ func TestHandleRCFlareTask_LogFile(t *testing.T) {
 
 	var capturedLogFile string
 	archivePath := filepath.Join(t.TempDir(), "fake-flare.zip")
-	createDCAArchiveFunc = func(_ bool, _, logFile string, _ ProfileData, _ flaretypes.FlareArgs, _ status.Component, _ diagnose.Component, _ ipc.Component) (string, error) {
+	createDCAArchiveFunc = func(_ pkgconfigmodel.Reader, _ bool, _, logFile string, _ ProfileData, _ flaretypes.FlareArgs, _ status.Component, _ diagnose.Component, _ ipc.Component) (string, error) {
 		capturedLogFile = logFile
 		return archivePath, nil
 	}
@@ -351,7 +351,7 @@ func TestHandleRCFlareTask_ProfilingArgs(t *testing.T) {
 	var capturedArgs flaretypes.FlareArgs
 
 	archivePath := filepath.Join(t.TempDir(), "fake-flare.zip")
-	createDCAArchiveFunc = func(_ bool, _, _ string, _ ProfileData, args flaretypes.FlareArgs, _ status.Component, _ diagnose.Component, _ ipc.Component) (string, error) {
+	createDCAArchiveFunc = func(_ pkgconfigmodel.Reader, _ bool, _, _ string, _ ProfileData, args flaretypes.FlareArgs, _ status.Component, _ diagnose.Component, _ ipc.Component) (string, error) {
 		capturedArgs = args
 		return archivePath, nil
 	}

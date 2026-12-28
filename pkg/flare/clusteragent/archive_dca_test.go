@@ -42,9 +42,10 @@ func TestGetAutoscalerList(t *testing.T) {
 		}
 	}))
 
-	setupClusterAgentIPCAddress(t, configmock.New(t), s.URL)
+	cfg := configmock.New(t)
+	setupClusterAgentIPCAddress(t, cfg, s.URL)
 
-	content, err := getDCAAutoscalerList(&flare.RemoteFlareProvider{IPC: ipcMock})
+	content, err := getDCAAutoscalerList(cfg, &flare.RemoteFlareProvider{IPC: ipcMock})
 	require.NoError(t, err)
 
 	// Parse the JSON response
@@ -82,9 +83,10 @@ func TestGetDCALocalAutoscalingWorkloadList(t *testing.T) {
 	}))
 	defer s.Close()
 
-	setupClusterAgentIPCAddress(t, configmock.New(t), s.URL)
+	cfg := configmock.New(t)
+	setupClusterAgentIPCAddress(t, cfg, s.URL)
 
-	content, err := getDCALocalAutoscalingWorkloadList(&flare.RemoteFlareProvider{IPC: ipcMock})
+	content, err := getDCALocalAutoscalingWorkloadList(cfg, &flare.RemoteFlareProvider{IPC: ipcMock})
 	require.NoError(t, err)
 
 	// Parse the JSON response
@@ -126,9 +128,10 @@ func TestGetDCALocalAutoscalingWorkloadListError(t *testing.T) {
 	}))
 	defer s.Close()
 
-	setupClusterAgentIPCAddress(t, configmock.New(t), s.URL)
+	cfg := configmock.New(t)
+	setupClusterAgentIPCAddress(t, cfg, s.URL)
 
-	_, err := getDCALocalAutoscalingWorkloadList(&flare.RemoteFlareProvider{IPC: ipcMock})
+	_, err := getDCALocalAutoscalingWorkloadList(cfg, &flare.RemoteFlareProvider{IPC: ipcMock})
 	assert.Error(t, err, "Should return an error when server responds with error")
 }
 
@@ -163,7 +166,8 @@ func TestGetClusterChecksMetadata(t *testing.T) {
 	}))
 	defer s.Close()
 
-	setupClusterAgentIPCAddress(t, configmock.New(t), s.URL)
+	cfg := configmock.New(t)
+	setupClusterAgentIPCAddress(t, cfg, s.URL)
 
 	// Test that we can retrieve cluster checks metadata from the endpoint
 	targetURL := url.URL{

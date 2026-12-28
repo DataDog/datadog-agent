@@ -36,7 +36,6 @@ go_library(
         "//pkg/config/helper",
         "//pkg/config/model",
         "//pkg/config/remote/flare",
-        "//pkg/config/setup",
         "//pkg/config/utils",
         "//pkg/flare/common",
         "//pkg/flare/priviledged",

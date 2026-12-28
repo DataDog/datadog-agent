@@ -30,8 +30,8 @@ import (
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/api/security"
 	pkgconfighelper "github.com/DataDog/datadog-agent/pkg/config/helper"
+	"github.com/DataDog/datadog-agent/pkg/config/model"
 	rcflare "github.com/DataDog/datadog-agent/pkg/config/remote/flare"
-	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	configUtils "github.com/DataDog/datadog-agent/pkg/config/utils"
 	"github.com/DataDog/datadog-agent/pkg/flare/common"
 	"github.com/DataDog/datadog-agent/pkg/flare/priviledged"
@@ -48,17 +48,18 @@ import (
 // RemoteFlareProvider is a struct that contains a SecureClient
 // It is used to make secure IPC requests to the agent
 type RemoteFlareProvider struct {
-	IPC ipc.Component
+	Config model.Reader
+	IPC    ipc.Component
 }
 
 // getProcessAPIAddress is an Alias to GetProcessAPIAddressPort using Datadog config
-func getProcessAPIAddressPort() (string, error) {
-	return pkgconfighelper.GetProcessAPIAddressPort(pkgconfigsetup.Datadog())
+func getProcessAPIAddressPort(cfg model.Reader) (string, error) {
+	return pkgconfighelper.GetProcessAPIAddressPort(cfg)
 }
 
 // ExtraFlareProviders returns flare providers that are not given via fx.
 // This function should only be called by the flare component.
-func ExtraFlareProviders(workloadmeta option.Option[workloadmeta.Component], ipc ipc.Component) []*flaretypes.FlareFiller {
+func ExtraFlareProviders(cfg, syscfg model.Reader, workloadmeta option.Option[workloadmeta.Component], ipc ipc.Component) []*flaretypes.FlareFiller {
 	/** WARNING
 	 *
 	 * When adding data to flares, carefully analyze what is being added and ensure that it contains no credentials
@@ -67,26 +68,29 @@ func ExtraFlareProviders(workloadmeta option.Option[workloadmeta.Component], ipc
 	 */
 
 	remote := &RemoteFlareProvider{
-		IPC: ipc,
+		Config: cfg,
+		IPC:    ipc,
 	}
 
 	providers := []*flaretypes.FlareFiller{
 		flaretypes.NewFiller(remote.provideExtraFiles),
-		flaretypes.NewFiller(provideSystemProbe),
+		flaretypes.NewFiller(func(ctx context.Context, fb flaretypes.FlareBuilder) error {
+			return provideSystemProbe(ctx, syscfg, fb)
+		}),
 		flaretypes.NewFiller(remote.provideConfigDump),
 		flaretypes.NewFiller(func(_ context.Context, fb flaretypes.FlareBuilder) error {
 			if !fb.IsLocal() {
 				return nil
 			}
-			return rcflare.CopyRemoteConfigDB(fb, pkgconfigsetup.Datadog().GetString("run_path"))
+			return rcflare.CopyRemoteConfigDB(fb, cfg.GetString("run_path"))
 		}),
-		flaretypes.NewFiller(getRegistryJSON),
-		flaretypes.NewFiller(getVersionHistory),
+		flaretypes.NewFiller(func(ctx context.Context, fb flaretypes.FlareBuilder) error { return getRegistryJSON(ctx, cfg, fb) }),
+		flaretypes.NewFiller(func(ctx context.Context, fb flaretypes.FlareBuilder) error { return getVersionHistory(ctx, cfg, fb) }),
 		flaretypes.NewFiller(func(ctx context.Context, fb flaretypes.FlareBuilder) error {
-			return common.GetExpVar(ctx, fb, ipc.GetClient())
+			return common.GetExpVar(ctx, cfg, fb, ipc.GetClient())
 		}),
-		flaretypes.NewFiller(provideInstallInfo),
-		flaretypes.NewFiller(provideAuthTokenPerm),
+		flaretypes.NewFiller(func(ctx context.Context, fb flaretypes.FlareBuilder) error { return provideInstallInfo(ctx, cfg, fb) }),
+		flaretypes.NewFiller(func(ctx context.Context, fb flaretypes.FlareBuilder) error { return provideAuthTokenPerm(ctx, cfg, fb) }),
 		flaretypes.NewFiller(provideContainers(workloadmeta)),
 		flaretypes.NewFiller(provideRuntimeDebugInfo),
 		flaretypes.NewFiller(getUlimitData),
@@ -96,8 +100,8 @@ func ExtraFlareProviders(workloadmeta option.Option[workloadmeta.Component], ipc
 	}
 
 	for filename, fromFunc := range map[string]func() ([]byte, error){
-		"envvars.log":                         common.GetEnvVars,
-		"connectivity/resolved_endpoints.txt": getEndpointDNS,
+		"envvars.log":                         func() ([]byte, error) { return common.GetEnvVars(cfg) },
+		"connectivity/resolved_endpoints.txt": func() ([]byte, error) { return getEndpointDNS(cfg) },
 	} {
 		providers = append(providers, flaretypes.NewFiller(
 			func(_ context.Context, fb flaretypes.FlareBuilder) error {
@@ -114,8 +118,7 @@ func ExtraFlareProviders(workloadmeta option.Option[workloadmeta.Component], ipc
 // getEndpointDNS resolves the hostnames of all configured agent endpoints.
 // The results can be used to determine whether the agent is using PrivateLink
 // (private IPs) vs. the public Datadog intake.
-func getEndpointDNS() ([]byte, error) {
-	cfg := pkgconfigsetup.Datadog()
+func getEndpointDNS(cfg model.Reader) ([]byte, error) {
 	endpointDescriptors, err := configUtils.GetMultipleEndpoints(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("could not get endpoints: %w", err)
@@ -187,13 +190,13 @@ func provideContainers(workloadmeta option.Option[workloadmeta.Component]) func(
 	}
 }
 
-func provideAuthTokenPerm(_ context.Context, fb flaretypes.FlareBuilder) error {
-	fb.RegisterFilePerm(security.GetAuthTokenFilepath(pkgconfigsetup.Datadog()))
+func provideAuthTokenPerm(_ context.Context, cfg model.Reader, fb flaretypes.FlareBuilder) error {
+	fb.RegisterFilePerm(security.GetAuthTokenFilepath(cfg))
 	return nil
 }
 
-func provideInstallInfo(_ context.Context, fb flaretypes.FlareBuilder) error {
-	fb.CopyFileTo(installinfo.GetFilePath(pkgconfigsetup.Datadog()), "install_info.log") //nolint:errcheck
+func provideInstallInfo(_ context.Context, cfg model.Reader, fb flaretypes.FlareBuilder) error {
+	fb.CopyFileTo(installinfo.GetFilePath(cfg), "install_info.log") //nolint:errcheck
 	return nil
 }
 
@@ -218,23 +221,28 @@ func getVPCSubnetsForHost() ([]byte, error) {
 	return buffer.Bytes(), nil
 }
 
-func provideSystemProbe(_ context.Context, fb flaretypes.FlareBuilder) error {
-	addSystemProbePlatformSpecificEntries(fb)
+func provideSystemProbe(_ context.Context, syscfg model.Reader, fb flaretypes.FlareBuilder) error {
+	// Some consumers, such as otel-agent flare, only use the component to send archives.
+	if syscfg == nil {
+		return nil
+	}
 
-	if pkgconfigsetup.SystemProbe().GetBool("system_probe_config.enabled") {
-		_ = fb.AddFileFromFunc(filepath.Join("expvar", "system-probe"), getSystemProbeStats)
-		_ = fb.AddFileFromFunc(filepath.Join("system-probe", "system_probe_telemetry.log"), getSystemProbeTelemetry)
-		_ = fb.AddFileFromFunc("system_probe_runtime_config_dump.yaml", getSystemProbeConfig)
+	addSystemProbePlatformSpecificEntries(syscfg, fb)
+
+	if syscfg.GetBool("system_probe_config.enabled") {
+		_ = fb.AddFileFromFunc(filepath.Join("expvar", "system-probe"), func() ([]byte, error) { return getSystemProbeStats(syscfg) })
+		_ = fb.AddFileFromFunc(filepath.Join("system-probe", "system_probe_telemetry.log"), func() ([]byte, error) { return getSystemProbeTelemetry(syscfg) })
+		_ = fb.AddFileFromFunc("system_probe_runtime_config_dump.yaml", func() ([]byte, error) { return getSystemProbeConfig(syscfg) })
 		_ = fb.AddFileFromFunc(filepath.Join("system-probe", "vpc_subnets.log"), getVPCSubnetsForHost)
-		_ = fb.AddFileFromFunc(filepath.Join("system-probe", "dyninst_goprocs.json"), getSystemProbeDyninstProcs)
-		_ = fb.AddFileFromFunc(filepath.Join("system-probe", "dyninst_stats.json"), getSystemProbeDyninstStats)
-		_ = fb.AddFileFromFunc(filepath.Join("system-probe", "dyninst_state.json"), getSystemProbeDyninstState)
-		_ = fb.AddFileFromFunc(filepath.Join("system-probe", "dyninst_diagnostics.json"), getSystemProbeDyninstDiagnostics)
-		_ = fb.AddFileFromFunc(filepath.Join("system-probe", "dyninst_config.json"), getSystemProbeDyninstConfig)
-		_ = fb.AddFileFromFunc(filepath.Join("system-probe", "dyninst_symdb.json"), getSystemProbeDyninstSymDB)
+		_ = fb.AddFileFromFunc(filepath.Join("system-probe", "dyninst_goprocs.json"), func() ([]byte, error) { return getSystemProbeDyninstProcs(syscfg) })
+		_ = fb.AddFileFromFunc(filepath.Join("system-probe", "dyninst_stats.json"), func() ([]byte, error) { return getSystemProbeDyninstStats(syscfg) })
+		_ = fb.AddFileFromFunc(filepath.Join("system-probe", "dyninst_state.json"), func() ([]byte, error) { return getSystemProbeDyninstState(syscfg) })
+		_ = fb.AddFileFromFunc(filepath.Join("system-probe", "dyninst_diagnostics.json"), func() ([]byte, error) { return getSystemProbeDyninstDiagnostics(syscfg) })
+		_ = fb.AddFileFromFunc(filepath.Join("system-probe", "dyninst_config.json"), func() ([]byte, error) { return getSystemProbeDyninstConfig(syscfg) })
+		_ = fb.AddFileFromFunc(filepath.Join("system-probe", "dyninst_symdb.json"), func() ([]byte, error) { return getSystemProbeDyninstSymDB(syscfg) })
 	} else {
 		// If system probe is disabled, we still want to include the system probe config file
-		_ = fb.AddFileFromFunc("system_probe_runtime_config_dump.yaml", func() ([]byte, error) { return common.MarshalSystemProbeRuntimeConfigDumpYAML() })
+		_ = fb.AddFileFromFunc("system_probe_runtime_config_dump.yaml", func() ([]byte, error) { return common.MarshalSystemProbeRuntimeConfigDumpYAML(syscfg) })
 	}
 	return nil
 }
@@ -247,26 +255,26 @@ func (r *RemoteFlareProvider) provideExtraFiles(_ context.Context, fb flaretypes
 	} else {
 		if !coreagent.ProcessChecksRunInCoreAgent() {
 			fb.AddFileFromFunc("process-agent_tagger-list.json", r.getProcessAgentTaggerList) //nolint:errcheck
-			r.getChecksFromProcessAgent(fb, getProcessAPIAddressPort)
+			r.getChecksFromProcessAgent(fb, func() (string, error) { return getProcessAPIAddressPort(r.Config) })
 		}
 	}
 	return nil
 }
 
-func getVersionHistory(_ context.Context, fb flaretypes.FlareBuilder) error {
-	fb.CopyFile(filepath.Join(pkgconfigsetup.Datadog().GetString("run_path"), "version-history.json")) //nolint:errcheck
+func getVersionHistory(_ context.Context, cfg model.Reader, fb flaretypes.FlareBuilder) error {
+	fb.CopyFile(filepath.Join(cfg.GetString("run_path"), "version-history.json")) //nolint:errcheck
 	return nil
 }
 
-func getRegistryJSON(_ context.Context, fb flaretypes.FlareBuilder) error {
-	fb.CopyFile(filepath.Join(pkgconfigsetup.Datadog().GetString("logs_config.run_path"), "registry.json")) //nolint:errcheck
+func getRegistryJSON(_ context.Context, cfg model.Reader, fb flaretypes.FlareBuilder) error {
+	fb.CopyFile(filepath.Join(cfg.GetString("logs_config.run_path"), "registry.json")) //nolint:errcheck
 	return nil
 }
 
-func getSystemProbeStats() ([]byte, error) {
+func getSystemProbeStats(syscfg model.Reader) ([]byte, error) {
 	// TODO: (components) - Temporary until we can use the status component to extract the system probe status from it.
 	stats := map[string]interface{}{}
-	systemprobeStatus.GetStatus(stats, priviledged.GetSystemProbeSocketPath())
+	systemprobeStatus.GetStatus(stats, priviledged.GetSystemProbeSocketPath(syscfg))
 	sysProbeBuf, err := yaml.Marshal(stats["systemProbeStats"])
 	if err != nil {
 		return nil, err
@@ -275,57 +283,57 @@ func getSystemProbeStats() ([]byte, error) {
 	return sysProbeBuf, nil
 }
 
-func getSystemProbeTelemetry() ([]byte, error) {
-	sysProbeClient := sysprobeclient.Get(priviledged.GetSystemProbeSocketPath())
+func getSystemProbeTelemetry(syscfg model.Reader) ([]byte, error) {
+	sysProbeClient := sysprobeclient.Get(priviledged.GetSystemProbeSocketPath(syscfg))
 	url := sysprobeclient.URL("/telemetry")
 	return getHTTPData(sysProbeClient, url)
 }
 
-func getSystemProbeConfig() ([]byte, error) {
-	sysProbeClient := sysprobeclient.Get(priviledged.GetSystemProbeSocketPath())
+func getSystemProbeConfig(syscfg model.Reader) ([]byte, error) {
+	sysProbeClient := sysprobeclient.Get(priviledged.GetSystemProbeSocketPath(syscfg))
 	url := sysprobeclient.URL("/config")
 	return getHTTPData(sysProbeClient, url)
 }
 
-func getSystemProbeDyninstProcs() ([]byte, error) {
-	sysProbeClient := sysprobeclient.Get(priviledged.GetSystemProbeSocketPath())
+func getSystemProbeDyninstProcs(syscfg model.Reader) ([]byte, error) {
+	sysProbeClient := sysprobeclient.Get(priviledged.GetSystemProbeSocketPath(syscfg))
 	url := sysprobeclient.URL("/dynamic_instrumentation/debug/goprocs")
 	return getHTTPData(sysProbeClient, url)
 }
 
-func getSystemProbeDyninstStats() ([]byte, error) {
-	sysProbeClient := sysprobeclient.Get(priviledged.GetSystemProbeSocketPath())
+func getSystemProbeDyninstStats(syscfg model.Reader) ([]byte, error) {
+	sysProbeClient := sysprobeclient.Get(priviledged.GetSystemProbeSocketPath(syscfg))
 	url := sysprobeclient.URL("/dynamic_instrumentation/debug/stats")
 	return getHTTPData(sysProbeClient, url)
 }
 
-func getSystemProbeDyninstState() ([]byte, error) {
-	sysProbeClient := sysprobeclient.Get(priviledged.GetSystemProbeSocketPath())
+func getSystemProbeDyninstState(syscfg model.Reader) ([]byte, error) {
+	sysProbeClient := sysprobeclient.Get(priviledged.GetSystemProbeSocketPath(syscfg))
 	url := sysprobeclient.URL("/dynamic_instrumentation/debug/state")
 	return getHTTPData(sysProbeClient, url)
 }
 
-func getSystemProbeDyninstDiagnostics() ([]byte, error) {
-	sysProbeClient := sysprobeclient.Get(priviledged.GetSystemProbeSocketPath())
+func getSystemProbeDyninstDiagnostics(syscfg model.Reader) ([]byte, error) {
+	sysProbeClient := sysprobeclient.Get(priviledged.GetSystemProbeSocketPath(syscfg))
 	url := sysprobeclient.URL("/dynamic_instrumentation/debug/diagnostics")
 	return getHTTPData(sysProbeClient, url)
 }
 
-func getSystemProbeDyninstConfig() ([]byte, error) {
-	sysProbeClient := sysprobeclient.Get(priviledged.GetSystemProbeSocketPath())
+func getSystemProbeDyninstConfig(syscfg model.Reader) ([]byte, error) {
+	sysProbeClient := sysprobeclient.Get(priviledged.GetSystemProbeSocketPath(syscfg))
 	url := sysprobeclient.URL("/dynamic_instrumentation/debug/config")
 	return getHTTPData(sysProbeClient, url)
 }
 
-func getSystemProbeDyninstSymDB() ([]byte, error) {
-	sysProbeClient := sysprobeclient.Get(priviledged.GetSystemProbeSocketPath())
+func getSystemProbeDyninstSymDB(syscfg model.Reader) ([]byte, error) {
+	sysProbeClient := sysprobeclient.Get(priviledged.GetSystemProbeSocketPath(syscfg))
 	url := sysprobeclient.URL("/dynamic_instrumentation/debug/symdb")
 	return getHTTPData(sysProbeClient, url)
 }
 
 // getProcessAgentFullConfig fetches process-agent runtime config as YAML and returns it to be added to  process_agent_runtime_config_dump.yaml
 func (r *RemoteFlareProvider) getProcessAgentFullConfig() ([]byte, error) {
-	addressPort, err := pkgconfighelper.GetProcessAPIAddressPort(pkgconfigsetup.Datadog())
+	addressPort, err := pkgconfighelper.GetProcessAPIAddressPort(r.Config)
 	if err != nil {
 		return nil, errors.New("wrong configuration to connect to process-agent")
 	}
@@ -350,7 +358,7 @@ func (r *RemoteFlareProvider) getChecksFromProcessAgent(fb flaretypes.FlareBuild
 	getCheck := func(checkName, setting string) {
 		filename := checkName + "_check_output.json"
 
-		if !pkgconfigsetup.Datadog().GetBool(setting) {
+		if !r.Config.GetBool(setting) {
 			fb.AddFile(filename, []byte(fmt.Sprintf("'%s' is disabled", setting))) //nolint:errcheck
 			return
 		}
@@ -372,7 +380,7 @@ func (r *RemoteFlareProvider) getChecksFromProcessAgent(fb flaretypes.FlareBuild
 }
 
 func (r *RemoteFlareProvider) getProcessAgentTaggerList() ([]byte, error) {
-	addressPort, err := pkgconfighelper.GetProcessAPIAddressPort(pkgconfigsetup.Datadog())
+	addressPort, err := pkgconfighelper.GetProcessAPIAddressPort(r.Config)
 	if err != nil {
 		return nil, errors.New("wrong configuration to connect to process-agent")
 	}

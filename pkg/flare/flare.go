@@ -10,7 +10,6 @@ import (
 
 	"github.com/DataDog/datadog-agent/comp/core/flare/helpers"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
-	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	"github.com/DataDog/datadog-agent/pkg/config/utils"
 	"github.com/DataDog/datadog-agent/pkg/util/hostname"
 )
@@ -19,5 +18,5 @@ import (
 // the 'Send' method of the flare component.
 func SendFlare(cfg pkgconfigmodel.Reader, archivePath string, caseID string, email string, source helpers.FlareSource) (string, error) {
 	flareHostname, _ := hostname.Get(context.Background())
-	return helpers.SendTo(cfg, archivePath, caseID, email, pkgconfigsetup.Datadog().GetString("api_key"), utils.GetInfraEndpoint(pkgconfigsetup.Datadog()), flareHostname, source)
+	return helpers.SendTo(cfg, archivePath, caseID, email, cfg.GetString("api_key"), utils.GetInfraEndpoint(cfg), flareHostname, source)
 }

@@ -138,7 +138,7 @@ func (a *Agent) makeFlare(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	logFile := pkgconfigsetup.Datadog().GetString("security_agent.log_file")
 
-	filePath, err := securityagent.CreateSecurityAgentArchive(false, logFile, a.statusComponent, a.ipc.GetClient())
+	filePath, err := securityagent.CreateSecurityAgentArchive(pkgconfigsetup.Datadog(), pkgconfigsetup.SystemProbe(), false, logFile, a.statusComponent, a.ipc.GetClient())
 	if err != nil || filePath == "" {
 		if err != nil {
 			log.Errorf("The flare failed to be created: %s", err)

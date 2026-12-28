@@ -9,11 +9,13 @@ package securityagent
 
 import (
 	"context"
+	"github.com/DataDog/datadog-agent/pkg/config/model"
 
 	flaretypes "github.com/DataDog/datadog-agent/comp/core/flare/types"
 )
 
-func addSecurityAgentPlatformSpecificEntries(_ context.Context, _ flaretypes.FlareBuilder) {}
+func addSecurityAgentPlatformSpecificEntries(_ context.Context, _ model.Reader, _ flaretypes.FlareBuilder) {
+}
 
 // only used in tests when running on linux
 var linuxKernelSymbols = getLinuxKernelSymbols //nolint:unused

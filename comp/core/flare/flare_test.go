@@ -36,6 +36,8 @@ import (
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
 	secrets "github.com/DataDog/datadog-agent/comp/core/secrets/def"
 	secretsmock "github.com/DataDog/datadog-agent/comp/core/secrets/mock"
+	sysprobeconfig "github.com/DataDog/datadog-agent/comp/core/sysprobeconfig/def"
+	sysprobeconfigmock "github.com/DataDog/datadog-agent/comp/core/sysprobeconfig/mock"
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	taggerfxmock "github.com/DataDog/datadog-agent/comp/core/tagger/fx-mock"
 	taggermock "github.com/DataDog/datadog-agent/comp/core/tagger/mock"
@@ -68,6 +70,7 @@ func getFlareWithParams(t *testing.T, params Params, overrides map[string]interf
 			t,
 			fx.Provide(func() log.Component { return logmock.New(t) }),
 			fx.Provide(func() config.Component { return config.NewMockWithOverrides(t, overrides) }),
+			fx.Provide(func() sysprobeconfig.Component { return sysprobeconfigmock.NewMock(t) }),
 			nooptelemetry.Module(),
 			hostnameimpl.MockModule(),
 			fx.Provide(func() secrets.Component { return secretsmock.New(t) }),
@@ -96,6 +99,7 @@ func getFlareComponent(t *testing.T, params Params, overrides map[string]interfa
 			t,
 			fx.Provide(func() log.Component { return logmock.New(t) }),
 			fx.Provide(func() config.Component { return config.NewMockWithOverrides(t, overrides) }),
+			fx.Provide(func() sysprobeconfig.Component { return sysprobeconfigmock.NewMock(t) }),
 			nooptelemetry.Module(),
 			hostnameimpl.MockModule(),
 			fx.Provide(func() secrets.Component { return secretsmock.New(t) }),

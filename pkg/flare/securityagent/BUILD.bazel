@@ -15,7 +15,7 @@ go_library(
         "//comp/core/flare/types",
         "//comp/core/ipc/def",
         "//comp/core/status",
-        "//pkg/config/setup",
+        "//pkg/config/model",
         "//pkg/flare/common",
         "//pkg/util/hostname",
         "//pkg/util/log",

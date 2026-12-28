@@ -223,7 +223,7 @@ func run(cliParams *cliParams, cfg config.Component, diagnoseComponent diagnose.
 			fmt.Fprintln(color.Output, color.RedString("The agent was unable to make a full flare: %s.", e.Error()))
 		}
 		fmt.Fprintln(color.Output, color.YellowString("Initiating flare locally, some logs will be missing."))
-		filePath, e = clusterAgentFlare.CreateDCAArchive(true, defaultpaths.GetDistPath(), logFile, profile, flaretypes.FlareArgs{}, nil, diagnoseComponent, ipc)
+		filePath, e = clusterAgentFlare.CreateDCAArchive(cfg, true, defaultpaths.GetDistPath(), logFile, profile, flaretypes.FlareArgs{}, nil, diagnoseComponent, ipc)
 		if e != nil {
 			fmt.Printf("The flare zipfile failed to be created: %s\n", e)
 			return e

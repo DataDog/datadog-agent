@@ -8,12 +8,13 @@
 package priviledged
 
 import (
+	"github.com/DataDog/datadog-agent/pkg/config/model"
 	sysprobeclient "github.com/DataDog/datadog-agent/pkg/system-probe/api/client"
 )
 
 // GetLinuxDmesg returns the dmesg output from the system probe
-func GetLinuxDmesg() ([]byte, error) {
-	sysProbeClient := sysprobeclient.Get(GetSystemProbeSocketPath())
+func GetLinuxDmesg(cfg model.Reader) ([]byte, error) {
+	sysProbeClient := sysprobeclient.Get(GetSystemProbeSocketPath(cfg))
 	url := sysprobeclient.DebugURL("/dmesg")
 	return GetHTTPData(sysProbeClient, url)
 }

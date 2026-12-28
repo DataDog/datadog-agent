@@ -55,7 +55,8 @@ func TestGoRoutines(t *testing.T) {
 	}))
 
 	remoteProvider := RemoteFlareProvider{
-		IPC: ipcComp,
+		Config: configmock.New(t),
+		IPC:    ipcComp,
 	}
 
 	content, err := remoteProvider.getHTTPCallContent(ts.URL)
@@ -79,7 +80,8 @@ func TestGetGoRoutineDump(t *testing.T) {
 
 	ipcComp := ipcmock.New(t)
 	remoteProvider := RemoteFlareProvider{
-		IPC: ipcComp,
+		Config: configmock.New(t),
+		IPC:    ipcComp,
 	}
 
 	content, err := remoteProvider.GetGoRoutineDump(port)
@@ -100,7 +102,7 @@ func TestRegistryJSON(t *testing.T) {
 	confMock.SetInTest("logs_config.run_path", filepath.Dir(srcDir))
 
 	mock := flarehelpers.NewFlareBuilderMock(t, false)
-	getRegistryJSON(context.Background(), mock)
+	getRegistryJSON(context.Background(), confMock, mock)
 
 	mock.AssertFileContent("mockfilecontent", "registry.json")
 }
@@ -143,7 +145,7 @@ func TestVersionHistory(t *testing.T) {
 	confMock.SetInTest("run_path", filepath.Dir(srcDir))
 
 	mock := flarehelpers.NewFlareBuilderMock(t, false)
-	getVersionHistory(context.Background(), mock)
+	getVersionHistory(context.Background(), confMock, mock)
 
 	mock.AssertFileContent("mockfilecontent", "version-history.json")
 }
@@ -177,7 +179,8 @@ process_config:
 
 	ipcComp := ipcmock.New(t)
 	remoteProvider := RemoteFlareProvider{
-		IPC: ipcComp,
+		Config: configmock.New(t),
+		IPC:    ipcComp,
 	}
 
 	t.Run("without process-agent running", func(t *testing.T) {
@@ -267,7 +270,8 @@ func TestProcessAgentChecks(t *testing.T) {
 		mock := flarehelpers.NewFlareBuilderMock(t, false)
 
 		remoteProvider := RemoteFlareProvider{
-			IPC: ipcComp,
+			Config: configmock.New(t),
+			IPC:    ipcComp,
 		}
 
 		// Use a hostname that will fail to resolve even with AppGate enabled,
@@ -303,10 +307,11 @@ func TestProcessAgentChecks(t *testing.T) {
 
 		mock := flarehelpers.NewFlareBuilderMock(t, false)
 		remoteProvider := RemoteFlareProvider{
-			IPC: ipcComp,
+			Config: configmock.New(t),
+			IPC:    ipcComp,
 		}
 
-		remoteProvider.getChecksFromProcessAgent(mock, getProcessAPIAddressPort)
+		remoteProvider.getChecksFromProcessAgent(mock, func() (string, error) { return getProcessAPIAddressPort(remoteProvider.Config) })
 
 		mock.AssertFileContent(string(expectedProcessesJSON), "process_check_output.json")
 		mock.AssertFileContent(string(expectedContainersJSON), "container_check_output.json")
@@ -326,10 +331,11 @@ func TestProcessAgentChecks(t *testing.T) {
 
 		mock := flarehelpers.NewFlareBuilderMock(t, false)
 		remoteProvider := RemoteFlareProvider{
-			IPC: ipcComp,
+			Config: configmock.New(t),
+			IPC:    ipcComp,
 		}
 
-		remoteProvider.getChecksFromProcessAgent(mock, getProcessAPIAddressPort)
+		remoteProvider.getChecksFromProcessAgent(mock, func() (string, error) { return getProcessAPIAddressPort(remoteProvider.Config) })
 
 		// if auth is not set, "no session token provided" would appear instead
 		mock.AssertFileContent("error collecting data for 'process_discovery_check_output.json': status code: 404, body: process_discovery check is not running or has not been scheduled yet", "process_discovery_check_output.json")

@@ -31,6 +31,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
+	sysprobeconfig "github.com/DataDog/datadog-agent/comp/core/sysprobeconfig/def"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	rcclienttypes "github.com/DataDog/datadog-agent/comp/remote-config/rcclient/types"
 	"github.com/DataDog/datadog-agent/pkg/config/model"
@@ -58,13 +59,14 @@ var sendToFunc func(model.Reader, string, string, string, string, string, string
 type dependencies struct {
 	fx.In
 
-	Log       log.Component
-	Config    config.Component
-	Params    Params
-	Providers []*types.FlareFiller `group:"flare"`
-	WMeta     option.Option[workloadmeta.Component]
-	IPC       ipc.Component
-	Hostname  hostnameinterface.Component
+	Log            log.Component
+	Config         config.Component
+	SysprobeConfig sysprobeconfig.Component `optional:"true"`
+	Params         Params
+	Providers      []*types.FlareFiller `group:"flare"`
+	WMeta          option.Option[workloadmeta.Component]
+	IPC            ipc.Component
+	Hostname       hostnameinterface.Component
 }
 
 type provides struct {
@@ -98,7 +100,7 @@ func newFlare(deps dependencies) provides {
 	// https://datadoghq.dev/datadog-agent/impl/framework/component/how-to/flare/.
 	f.providers = append(
 		f.providers,
-		pkgFlare.ExtraFlareProviders(deps.WMeta, deps.IPC)...,
+		pkgFlare.ExtraFlareProviders(deps.Config, deps.SysprobeConfig, deps.WMeta, deps.IPC)...,
 	)
 	f.providers = append(
 		f.providers,

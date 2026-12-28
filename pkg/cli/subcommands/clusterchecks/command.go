@@ -108,20 +108,20 @@ func bundleParams(globalParams GlobalParams, logLevel string) core.BundleParams 
 }
 
 //nolint:revive // TODO(CINT) Fix revive linter
-func run(_ log.Component, _ config.Component, cliParams *cliParams, client ipc.HTTPClient) error {
+func run(_ log.Component, cfg config.Component, cliParams *cliParams, client ipc.HTTPClient) error {
 	opts := clusterAgentFlare.ClusterChecksOptions{
 		CheckName: cliParams.checkName,
 		Verbose:   cliParams.verbose,
 		JSON:      cliParams.json,
 	}
-	if err := clusterAgentFlare.GetClusterChecks(color.Output, opts, client); err != nil {
+	if err := clusterAgentFlare.GetClusterChecks(cfg, color.Output, opts, client); err != nil {
 		return err
 	}
 	if cliParams.json {
 		return nil
 	}
 
-	return clusterAgentFlare.GetEndpointsChecks(color.Output, cliParams.checkName, client)
+	return clusterAgentFlare.GetEndpointsChecks(cfg, color.Output, cliParams.checkName, client)
 }
 
 func rebalance(_ log.Component, cfg config.Component, client ipc.HTTPClient, cliParams *cliParams) error {

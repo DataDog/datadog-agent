@@ -17,6 +17,7 @@ go_library(
         "//comp/core/ipc/fx",
         "//comp/core/log/def",
         "//comp/core/secrets/def",
+        "//pkg/config/setup",
         "//pkg/flare/securityagent",
         "//pkg/util/fxutil",
         "//pkg/util/input",
