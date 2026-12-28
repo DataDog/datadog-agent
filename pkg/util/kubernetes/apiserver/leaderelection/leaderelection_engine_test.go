@@ -8,7 +8,6 @@
 package leaderelection
 
 import (
-	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -41,11 +40,11 @@ func TestCreateLeaderTokenIfNotExists(t *testing.T) {
 			lockType:     rl.LeasesResourceLock,
 			expectsError: false,
 			verifyFunc: func(t *testing.T, client *fake.Clientset) {
-				_, err := client.CoordinationV1().Leases(tokenNamespace).Get(context.TODO(), tokenName, metav1.GetOptions{})
+				_, err := client.CoordinationV1().Leases(tokenNamespace).Get(t.Context(), tokenName, metav1.GetOptions{})
 				require.NoError(t, err)
 
 				// Regression test: check that it does not create a ConfigMap too
-				_, err = client.CoreV1().ConfigMaps(tokenNamespace).Get(context.TODO(), tokenName, metav1.GetOptions{})
+				_, err = client.CoreV1().ConfigMaps(tokenNamespace).Get(t.Context(), tokenName, metav1.GetOptions{})
 				require.True(t, errors.IsNotFound(err))
 			},
 		},
@@ -54,10 +53,10 @@ func TestCreateLeaderTokenIfNotExists(t *testing.T) {
 			lockType:     cmLock.ConfigMapsResourceLock,
 			expectsError: false,
 			verifyFunc: func(t *testing.T, client *fake.Clientset) {
-				_, err := client.CoreV1().ConfigMaps(tokenNamespace).Get(context.TODO(), tokenName, metav1.GetOptions{})
+				_, err := client.CoreV1().ConfigMaps(tokenNamespace).Get(t.Context(), tokenName, metav1.GetOptions{})
 				require.NoError(t, err)
 
-				_, err = client.CoordinationV1().Leases(tokenNamespace).Get(context.TODO(), tokenName, metav1.GetOptions{})
+				_, err = client.CoordinationV1().Leases(tokenNamespace).Get(t.Context(), tokenName, metav1.GetOptions{})
 				require.True(t, errors.IsNotFound(err))
 			},
 		},
@@ -72,12 +71,12 @@ func TestCreateLeaderTokenIfNotExists(t *testing.T) {
 					},
 					Spec: coordinationv1.LeaseSpec{},
 				}
-				_, err := client.CoordinationV1().Leases(tokenNamespace).Create(context.TODO(), lease, metav1.CreateOptions{})
+				_, err := client.CoordinationV1().Leases(tokenNamespace).Create(t.Context(), lease, metav1.CreateOptions{})
 				return err
 			},
 			expectsError: false,
 			verifyFunc: func(t *testing.T, client *fake.Clientset) {
-				_, err := client.CoordinationV1().Leases(tokenNamespace).Get(context.TODO(), tokenName, metav1.GetOptions{})
+				_, err := client.CoordinationV1().Leases(tokenNamespace).Get(t.Context(), tokenName, metav1.GetOptions{})
 				require.NoError(t, err)
 			},
 		},
@@ -91,12 +90,12 @@ func TestCreateLeaderTokenIfNotExists(t *testing.T) {
 						Namespace: tokenNamespace,
 					},
 				}
-				_, err := client.CoreV1().ConfigMaps(tokenNamespace).Create(context.TODO(), configMap, metav1.CreateOptions{})
+				_, err := client.CoreV1().ConfigMaps(tokenNamespace).Create(t.Context(), configMap, metav1.CreateOptions{})
 				return err
 			},
 			expectsError: false,
 			verifyFunc: func(t *testing.T, client *fake.Clientset) {
-				_, err := client.CoreV1().ConfigMaps(tokenNamespace).Get(context.TODO(), tokenName, metav1.GetOptions{})
+				_, err := client.CoreV1().ConfigMaps(tokenNamespace).Get(t.Context(), tokenName, metav1.GetOptions{})
 				require.NoError(t, err)
 			},
 		},
