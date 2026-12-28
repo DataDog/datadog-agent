@@ -1520,6 +1520,7 @@ CLOSURE_TAGS = {
     "github.com/DataDog/datadog-agent/pkg/network/protocols/quic": ["bpf", "clusterchecks", "docker", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/network/protocols/redis": ["bpf", "clusterchecks", "docker", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "npm", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/network/protocols/redis/debugging": ["bpf", "clusterchecks", "docker", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "npm", "requirefips", "serverless", "test"],
+    "github.com/DataDog/datadog-agent/pkg/network/protocols/redis/testutil": ["bpf", "clusterchecks", "docker", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "npm", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/network/protocols/telemetry": ["functionaltests", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/network/protocols/testutil": ["test"],
     "github.com/DataDog/datadog-agent/pkg/network/protocols/tls/gotls/testutil": ["bpf", "clusterchecks", "functionaltests", "goexperiment.systemcrypto", "npm", "requirefips", "serverless", "test"],

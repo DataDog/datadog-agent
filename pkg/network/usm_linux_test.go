@@ -16,6 +16,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/network/protocols/http"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols/kafka"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols/redis"
+	redistestutil "github.com/DataDog/datadog-agent/pkg/network/protocols/redis/testutil"
 	"github.com/DataDog/datadog-agent/pkg/process/util"
 )
 
@@ -122,7 +123,7 @@ func TestRedisStats(t *testing.T) {
 		DPort:  80,
 	}}
 
-	key := redis.NewKey(c.Source, c.Dest, c.SPort, c.DPort, redis.GetCommand, "test-key", false)
+	key := redistestutil.NewKey(c.Source, c.Dest, c.SPort, c.DPort, redis.GetCommand, "test-key", false)
 
 	redisStats := make(map[redis.Key]*redis.RequestStats)
 	redisStats[key] = &redis.RequestStats{
@@ -155,7 +156,7 @@ func TestRedisStatsWithMultipleClients(t *testing.T) {
 
 	getStats := func(keyName string) map[protocols.ProtocolType]interface{} {
 		redisStats := make(map[redis.Key]*redis.RequestStats)
-		key := redis.NewKey(c.Source, c.Dest, c.SPort, c.DPort, redis.GetCommand, keyName, false)
+		key := redistestutil.NewKey(c.Source, c.Dest, c.SPort, c.DPort, redis.GetCommand, keyName, false)
 		redisStats[key] = &redis.RequestStats{
 			ErrorToStats: map[bool]*redis.RequestStat{
 				false: {Count: 2},

@@ -23,6 +23,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/network/config"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols/redis"
+	redistestutil "github.com/DataDog/datadog-agent/pkg/network/protocols/redis/testutil"
 	protocolsUtils "github.com/DataDog/datadog-agent/pkg/network/protocols/testutil"
 	ebpftls "github.com/DataDog/datadog-agent/pkg/network/protocols/tls"
 	gotlstestutil "github.com/DataDog/datadog-agent/pkg/network/protocols/tls/gotls/testutil"
@@ -127,7 +128,7 @@ func (s *redisProtocolParsingSuite) TestDecoding() {
 
 func waitForRedisServer(t *testing.T, serverAddress string, enableTLS bool, version int) {
 	dialer := &net.Dialer{}
-	redisClient, err := redis.NewClient(serverAddress, dialer, enableTLS, version)
+	redisClient, err := redistestutil.NewClient(serverAddress, dialer, enableTLS, version)
 	require.NoError(t, err)
 	require.NotNil(t, redisClient)
 	defer redisClient.Close()
@@ -139,7 +140,7 @@ func waitForRedisServer(t *testing.T, serverAddress string, enableTLS bool, vers
 func testRedisDecoding(t *testing.T, isTLS bool, version int, trackResources bool) {
 	serverHost := "127.0.0.1"
 	serverAddress := net.JoinHostPort(serverHost, redisPort)
-	require.NoError(t, redis.RunServer(t, serverHost, redisPort, isTLS))
+	require.NoError(t, redistestutil.RunServer(t, serverHost, redisPort, isTLS))
 	waitForRedisServer(t, serverAddress, isTLS, version)
 
 	cfg := getRedisDefaultTestConfiguration(isTLS)
@@ -165,7 +166,7 @@ func testRedisDecoding(t *testing.T, isTLS bool, version int, trackResources boo
 			name: "set and get commands",
 			preMonitorSetup: func(t *testing.T, ctx redisTestContext) {
 				dialer := &net.Dialer{}
-				redisClient, err := redis.NewClient(ctx.serverAddress, dialer, isTLS, version)
+				redisClient, err := redistestutil.NewClient(ctx.serverAddress, dialer, isTLS, version)
 				require.NoError(t, err)
 				require.NotNil(t, redisClient)
 				require.NoError(t, redisClient.Ping(context.Background()).Err())
@@ -208,7 +209,7 @@ func testRedisDecoding(t *testing.T, isTLS bool, version int, trackResources boo
 			name: "ping command",
 			preMonitorSetup: func(t *testing.T, ctx redisTestContext) {
 				dialer := &net.Dialer{}
-				redisClient, err := redis.NewClient(ctx.serverAddress, dialer, isTLS, version)
+				redisClient, err := redistestutil.NewClient(ctx.serverAddress, dialer, isTLS, version)
 				require.NoError(t, err)
 				require.NotNil(t, redisClient)
 				require.NoError(t, redisClient.Ping(context.Background()).Err())
@@ -236,7 +237,7 @@ func testRedisDecoding(t *testing.T, isTLS bool, version int, trackResources boo
 			name: "ping command with message (bulk string response)",
 			preMonitorSetup: func(t *testing.T, ctx redisTestContext) {
 				dialer := &net.Dialer{}
-				redisClient, err := redis.NewClient(ctx.serverAddress, dialer, isTLS, version)
+				redisClient, err := redistestutil.NewClient(ctx.serverAddress, dialer, isTLS, version)
 				require.NoError(t, err)
 				require.NotNil(t, redisClient)
 				require.NoError(t, redisClient.Ping(context.Background()).Err())

@@ -5,8 +5,7 @@
 
 //go:build linux && bpf && test
 
-// Package redis provides a Redis client to interact with a Redis server.
-package redis
+package testutil
 
 import (
 	"fmt"
@@ -24,7 +23,9 @@ import (
 // RunServer runs a Redis server in a docker container
 func RunServer(t testing.TB, serverAddr, serverPort string, enableTLS bool) error {
 	t.Helper()
-	dir, _ := testutil.CurDir()
+	curDir, _ := testutil.CurDir()
+	// The docker-compose file and runner script stay in the parent package's testdata.
+	dir := filepath.Join(curDir, "..")
 
 	cert, _, err := testutil.GetCertsPaths()
 	require.NoError(t, err)

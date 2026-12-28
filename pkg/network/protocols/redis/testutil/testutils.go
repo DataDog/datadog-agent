@@ -5,19 +5,20 @@
 
 //go:build linux && bpf && test
 
-package redis
+package testutil
 
 import (
+	"github.com/DataDog/datadog-agent/pkg/network/protocols/redis"
 	"github.com/DataDog/datadog-agent/pkg/network/types"
 	"github.com/DataDog/datadog-agent/pkg/process/util"
 )
 
 // NewKey creates a new redis key
-func NewKey(saddr, daddr util.Address, sport, dport uint16, command CommandType, keyName string, truncated bool) Key {
-	return Key{
+func NewKey(saddr, daddr util.Address, sport, dport uint16, command redis.CommandType, keyName string, truncated bool) redis.Key {
+	return redis.Key{
 		ConnectionKey: types.NewConnectionKey(saddr, daddr, sport, dport),
 		Command:       command,
-		KeyName:       Interner.GetString(keyName),
+		KeyName:       redis.Interner.GetString(keyName),
 		Truncated:     truncated,
 	}
 }
