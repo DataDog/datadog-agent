@@ -50,6 +50,8 @@ func TestResolve(t *testing.T) {
 		{name: "Gov site with a commercial PAR site", goos: "linux", settings: map[string]any{"site": "DDOG-GOV.COM", par.RunnerSite: "datadoghq.com"}, want: Monolithic, wantErr: ErrGovUnsupported},
 		{name: "Gov PAR site override", goos: "linux", settings: map[string]any{par.RunnerSite: "DDOG-GOV.COM"}, want: Monolithic, wantErr: ErrGovUnsupported},
 		{name: "Gov PAR URL override", goos: "linux", settings: map[string]any{par.RunnerURL: "https://api.US2.ddog-gov.com"}, want: Monolithic, wantErr: ErrGovUnsupported},
+		{name: "Remote Config disabled", goos: "linux", settings: map[string]any{"remote_configuration.enabled": false}, want: Monolithic, wantErr: ErrRemoteConfigDisabled},
+		{name: "Gov takes precedence over Remote Config disabled", goos: "linux", settings: map[string]any{"site": "ddog-gov.com", "remote_configuration.enabled": false}, want: Monolithic, wantErr: ErrGovUnsupported},
 		{name: "FIPS takes precedence over Gov site", goos: "linux", builtFIPS: true, settings: map[string]any{"site": "ddog-gov.com"}, want: Monolithic, wantErr: ErrFIPSUnsupported},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -76,6 +78,7 @@ func TestResolve(t *testing.T) {
 func TestIsUnsupportedEnvironment(t *testing.T) {
 	require.True(t, IsUnsupportedEnvironment(ErrFIPSUnsupported))
 	require.True(t, IsUnsupportedEnvironment(ErrGovUnsupported))
+	require.True(t, IsUnsupportedEnvironment(ErrRemoteConfigDisabled))
 	require.True(t, IsUnsupportedEnvironment(fmt.Errorf("wrapped: %w", ErrGovUnsupported)))
 	require.False(t, IsUnsupportedEnvironment(errors.New("other")))
 	require.False(t, IsUnsupportedEnvironment(nil))

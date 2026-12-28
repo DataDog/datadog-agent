@@ -14,6 +14,7 @@ import (
 
 	configenv "github.com/DataDog/datadog-agent/pkg/config/env"
 	"github.com/DataDog/datadog-agent/pkg/config/model"
+	configutils "github.com/DataDog/datadog-agent/pkg/config/utils"
 	"github.com/DataDog/datadog-agent/pkg/fips"
 	par "github.com/DataDog/datadog-agent/pkg/privateactionrunner"
 )
@@ -46,15 +47,20 @@ var ErrFIPSUnsupported = errors.New("private action runner is not supported in F
 // ErrGovUnsupported is returned when PAR is started against a Datadog Government site.
 var ErrGovUnsupported = errors.New("private action runner is not supported on Datadog Government sites")
 
+// ErrRemoteConfigDisabled is returned when Remote Configuration is disabled:
+// PAR receives its task verification keys through it, so it could never run a task.
+var ErrRemoteConfigDisabled = errors.New("private action runner requires Remote Configuration; set remote_configuration.enabled: true (on Datadog Government sites and FIPS Agents it is off unless set explicitly)")
+
 // IsUnsupportedEnvironment reports whether err means PAR must not run in this
-// environment (FIPS mode or a Datadog Government site).
+// environment (FIPS mode, a Datadog Government site or Remote Configuration disabled).
 func IsUnsupportedEnvironment(err error) bool {
-	return errors.Is(err, ErrFIPSUnsupported) || errors.Is(err, ErrGovUnsupported)
+	return errors.Is(err, ErrFIPSUnsupported) || errors.Is(err, ErrGovUnsupported) || errors.Is(err, ErrRemoteConfigDisabled)
 }
 
 // EnsureSupported returns ErrFIPSUnsupported when the Agent runs in FIPS mode,
-// through a FIPS build, runtime FIPS mode or fips.enabled, and
-// ErrGovUnsupported when PAR targets a Datadog Government site.
+// through a FIPS build, runtime FIPS mode or fips.enabled,
+// ErrGovUnsupported when PAR targets a Datadog Government site, and
+// ErrRemoteConfigDisabled when Remote Configuration is disabled.
 func EnsureSupported(cfg model.Reader) error {
 	return ensureSupported(cfg, fips.BuiltForFIPS, fips.Enabled)
 }
@@ -75,6 +81,10 @@ func ensureSupported(cfg model.Reader, builtForFIPS func() bool, fipsEnabled fun
 	}
 	if targetsGov(cfg) {
 		return ErrGovUnsupported
+	}
+	// Fail before enrollment instead of enrolling a runner that waits forever for its keys.
+	if !configutils.IsRemoteConfigEnabled(cfg) {
+		return ErrRemoteConfigDisabled
 	}
 	return nil
 }

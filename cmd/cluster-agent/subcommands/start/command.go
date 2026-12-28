@@ -921,7 +921,8 @@ func startPrivateActionRunner(
 		return nil, err
 	}
 	if rcClient == nil {
-		return nil, errors.New("Remote config is disabled or failed to initialize, remote config is a required dependency for private action runner")
+		// Disabled Remote Config is rejected by EnsureSupported above.
+		return nil, errors.New("Remote Config client failed to initialize; the private action runner requires it")
 	}
 	if !config.GetBool("leader_election") {
 		return nil, errors.New("leader election is not enabled on the Cluster Agent. The private action runner needs leader election for identity coordination across replicas")

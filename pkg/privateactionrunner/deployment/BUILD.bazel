@@ -9,6 +9,7 @@ go_library(
     deps = [
         "//pkg/config/env",
         "//pkg/config/model",
+        "//pkg/config/utils",
         "//pkg/fips",
         "//pkg/privateactionrunner",
     ],
