@@ -276,6 +276,37 @@ func TestPrintStatsFractionalPacketLoss(t *testing.T) {
 }
 
 // ============================================================================
+// sendTimer
+// ============================================================================
+
+func TestSendTimerZeroProbes(t *testing.T) {
+	now := time.Unix(1000, 0)
+	st := &sendTimer{now: func() time.Time { return now }}
+	assert.Equal(t, time.Duration(0), st.elapsed())
+}
+
+func TestSendTimerSingleProbeIgnoresWait(t *testing.T) {
+	now := time.Unix(1000, 0)
+	st := &sendTimer{now: func() time.Time { return now }}
+	st.onSend(&probing.Packet{Seq: 0})
+	// Simulate 5s -W wait after the only probe was sent.
+	now = now.Add(5 * time.Second)
+	assert.Equal(t, time.Duration(0), st.elapsed())
+}
+
+func TestSendTimerMultipleProbesStopsAtLastSend(t *testing.T) {
+	now := time.Unix(1000, 0)
+	st := &sendTimer{now: func() time.Time { return now }}
+	for seq := range 4 {
+		st.onSend(&probing.Packet{Seq: seq})
+		now = now.Add(time.Second)
+	}
+	// Simulate extra RTT / -W wait after the 4th probe was sent.
+	now = now.Add(5 * time.Second)
+	assert.Equal(t, 3*time.Second, st.elapsed())
+}
+
+// ============================================================================
 // formatDNSError
 // ============================================================================
 

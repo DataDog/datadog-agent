@@ -267,6 +267,18 @@ func TestPingDNSFailureExitCodeAndFormat(t *testing.T) {
 		"expected iputils DNS failure message, got %q", stderr)
 }
 
+func TestPingAddressFamilyMismatchExitCodeAndFormat(t *testing.T) {
+	stdout, stderr, code := cmdRun(t, "ping -4 -c 1 -W 100ms ::1")
+	assert.Equal(t, 2, code)
+	assert.Empty(t, stdout)
+	assert.Equal(t, "ping: ::1: Address family for hostname not supported\n", stderr)
+
+	stdout, stderr, code = cmdRun(t, "ping -6 -c 1 -W 100ms 192.0.2.1")
+	assert.Equal(t, 2, code)
+	assert.Empty(t, stdout)
+	assert.Equal(t, "ping: 192.0.2.1: Address family for hostname not supported\n", stderr)
+}
+
 func TestPingStatisticsOutputFormat(t *testing.T) {
 	skipIfNoNet(t)
 	stdout, _, code := cmdRun(t, "ping -c 2 127.0.0.1")

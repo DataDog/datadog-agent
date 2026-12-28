@@ -79,7 +79,7 @@
 //
 //	0  At least one ICMP echo reply was received.
 //	1  No replies received, or the host was unreachable, or bad arguments.
-//	2  DNS resolution failure.
+//	2  DNS resolution or address-family mismatch failure.
 //
 // Output format (Linux iputils style):
 //
@@ -224,6 +224,30 @@ func (e *dnsLookupError) Unwrap() error {
 	return e.err
 }
 
+// sendTimer tracks the first and last probe send timestamps so the summary
+// "time" field matches Linux iputils (which stops at the last probe sent,
+// excluding the final RTT and any -W wait on lost probes).
+type sendTimer struct {
+	now       func() time.Time
+	firstSend time.Time
+	lastSend  time.Time
+}
+
+func (s *sendTimer) onSend(*probing.Packet) {
+	t := s.now()
+	if s.firstSend.IsZero() {
+		s.firstSend = t
+	}
+	s.lastSend = t
+}
+
+func (s *sendTimer) elapsed() time.Duration {
+	if s.firstSend.IsZero() {
+		return 0
+	}
+	return s.lastSend.Sub(s.firstSend)
+}
+
 // execPing resolves the host, sets up ICMP probing, and prints results.
 func execPing(ctx context.Context, callCtx *builtins.CallContext, host string, count int, wait, interval time.Duration, quiet, ipv4, ipv6 bool) builtins.Result {
 	pinger, err := buildPinger(ctx, host, count, wait, interval, ipv4, ipv6)
@@ -247,10 +271,11 @@ func execPing(ctx context.Context, callCtx *builtins.CallContext, host string, c
 	// numeric IP because buildPinger passes a resolved IP to probing.NewPinger.
 	printHeader(callCtx, host, pinger.IPAddr(), pinger.Size)
 
+	timer := &sendTimer{now: time.Now}
 	onRecv := makeOnRecv(callCtx, quiet)
+	pinger.OnSend = timer.onSend
 	pinger.OnRecv = onRecv
 
-	start := time.Now()
 	// Attempt unprivileged mode first.
 	pinger.SetPrivileged(false)
 	err = pinger.RunWithContext(ctx)
@@ -269,13 +294,14 @@ func execPing(ctx context.Context, callCtx *builtins.CallContext, host string, c
 			callCtx.Errf("ping: %v\n", err2)
 			return builtins.Result{Code: 1}
 		}
+		timer = &sendTimer{now: time.Now}
+		p2.OnSend = timer.onSend
 		p2.OnRecv = onRecv
 		p2.SetPrivileged(true)
-		start = time.Now()
 		err = p2.RunWithContext(ctx)
 		pinger = p2
 	}
-	elapsed := time.Since(start)
+	elapsed := timer.elapsed()
 
 	// Print statistics unconditionally — even on non-permission errors and
 	// context cancellation. This mirrors POSIX ping which always prints
@@ -312,11 +338,11 @@ func buildPinger(ctx context.Context, host string, count int, wait, interval tim
 	// because DNS-resolved IPv6 link-local addresses (the only case where zone
 	// matters) are extremely rare in practice.
 	// For numeric IP literals, use LookupIPAddr instead: parsing is instant
-	// (no DNS query is issued), preserves our custom "no ip6/ip4 address" error
-	// messages when the literal doesn't match the requested family, and (unlike
-	// LookupIP) preserves the zone identifier for scoped IP literals such as
-	// "fe80::1%eth0". net.ParseIP returns nil for scoped addresses, so we also
-	// detect them via isScopedIPLiteral.
+	// (no DNS query is issued), lets us report the iputils address-family
+	// mismatch error when the literal doesn't match the requested family, and
+	// (unlike LookupIP) preserves the zone identifier for scoped IP literals
+	// such as "fe80::1%eth0". net.ParseIP returns nil for scoped addresses, so
+	// we also detect them via isScopedIPLiteral.
 	// When no flag is given, use LookupIPAddr (dual-stack) and select below.
 	isNumericIP := net.ParseIP(host) != nil || isScopedIPLiteral(host)
 	var addrs []net.IPAddr
@@ -356,7 +382,7 @@ func buildPinger(ctx context.Context, host string, count int, wait, interval tim
 	// are indistinguishable from native IPv4 at the net.IP byte level — Go's
 	// net.ParseIP collapses both to the same 16-byte representation, and
 	// To4() returns non-nil for both.  As a result, "ping -6 ::ffff:x.x.x.x"
-	// behaves identically to "ping -6 x.x.x.x" and returns "no ip6 address".
+	// behaves identically to "ping -6 x.x.x.x" and reports an address-family mismatch.
 	// This is not fixable without tracking the original string form, and DNS
 	// AAAA records never return IPv4-mapped addresses in practice.
 	var resolved *net.IPAddr
@@ -387,11 +413,14 @@ func buildPinger(ctx context.Context, host string, count int, wait, interval tim
 		}
 	}
 	if resolved == nil {
-		family := "ip4"
-		if ipv6 {
-			family = "ip6"
+		msg := "Name or service not known"
+		if ipv4 || ipv6 {
+			msg = "Address family for hostname not supported"
 		}
-		return nil, fmt.Errorf("no %s address for host %q", family, host)
+		return nil, &dnsLookupError{
+			host: host,
+			err:  errors.New(msg),
+		}
 	}
 
 	// Reject broadcast and multicast destinations to prevent unintended DoS.

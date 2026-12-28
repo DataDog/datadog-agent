@@ -832,10 +832,10 @@ var builtinPerCommandSymbols = map[string][]string{
 		"syscall.EPROTONOSUPPORT",  // 🟢 POSIX errno constant for protocol not supported; pure constant, no I/O.
 		"time.Duration",            // 🟢 duration type alias (int64 nanoseconds); pure type, no I/O.
 		"time.Millisecond",         // 🟢 constant representing one millisecond; no side effects.
-		"time.Now",                 // 🟠 captures probe start time for elapsed-time statistics; read-only, no side effects.
+		"time.Now",                 // 🟠 captures probe send timestamps for elapsed-time statistics; read-only, no side effects.
 		"time.ParseDuration",       // 🟢 parses Go duration strings (e.g. "1s"); pure function, no I/O.
 		"time.Second",              // 🟢 constant representing one second; no side effects.
-		"time.Since",               // 🟠 computes elapsed probe duration for statistics output; read-only, no side effects.
+		"time.Time",                // 🟢 time value type for tracking first/last probe send timestamps; pure data, no side effects.
 		"github.com/prometheus-community/pro-bing.NewPinger",  // 🔴 creates an ICMP pinger; network I/O is the explicit purpose of this builtin.
 		"github.com/prometheus-community/pro-bing.NoopLogger", // 🟢 no-op logger that discards pro-bing internal messages; no side effects.
 		"github.com/prometheus-community/pro-bing.Packet",     // 🟢 ICMP packet descriptor struct (received packet data); pure data type, no I/O.
@@ -1325,14 +1325,13 @@ var builtinAllowedSymbols = []string{
 	"time.Millisecond",                                                     // 🟢 constant representing one millisecond; no side effects.
 	"time.Minute",                                                          // 🟢 constant representing one minute; no side effects.
 	"time.NewTimer",                                                        // 🟢 creates a timer that fires once after a duration; pure in-process scheduling, no I/O.
-	"time.Now",                                                             // 🟠 captures probe start time for elapsed-time statistics; read-only, no side effects.
+	"time.Now",                                                             // 🟠 captures probe send timestamps for elapsed-time statistics; read-only, no side effects.
 	"time.Parse",                                                           // 🟢 parses timestamps according to a caller-supplied layout; pure function, no I/O.
 	"time.ParseDuration",                                                   // 🟢 parses Go duration strings (e.g. "1s"); pure function, no I/O.
 	"time.ParseInLocation",                                                 // 🟢 parses timestamps in a caller-supplied location; pure function, no I/O.
 	"time.RFC3339",                                                         // 🟢 layout constant for formatting ntfs-du file created/modified times; pure constant.
 	"time.RFC3339Nano",                                                     // 🟢 standard RFC3339 timestamp layout with optional fractional seconds; pure constant.
 	"time.Second",                                                          // 🟢 constant representing one second; no side effects.
-	"time.Since",                                                           // 🟠 computes elapsed probe duration for statistics output; read-only, no side effects.
 	"time.Time",                                                            // 🟢 time value type; pure data, no side effects.
 	"time.Unix",                                                            // 🟢 constructs an absolute Time at Unix-epoch + (sec, nsec); pure constructor, no I/O or side effects.
 	"unicode.Cc",                                                           // 🟢 control character category range table; pure data, no I/O.
