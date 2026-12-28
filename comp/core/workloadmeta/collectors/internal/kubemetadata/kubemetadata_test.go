@@ -164,7 +164,7 @@ func TestDisabledCLCRunner(t *testing.T) {
 		cfg: cfg,
 	}
 
-	err := c.Start(context.Background(), nil)
+	err := c.Start(t.Context(), nil)
 	require.Error(t, err)
 	assert.True(t, pkgerrors.IsDisabled(err))
 }
@@ -218,7 +218,7 @@ func TestCollector_selectPullBasedProvider(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			provider, err := tt.collector.selectPullBasedProvider(context.TODO())
+			provider, err := tt.collector.selectPullBasedProvider(t.Context())
 			assert.NoError(t, err)
 			assert.IsType(t, tt.wantType, provider)
 		})
@@ -881,7 +881,7 @@ func TestKubeMetadataCollector_parsePods(t *testing.T) {
 				namespaceLastSeen:           make(map[string]time.Time),
 			}
 
-			got, err := c.parsePods(context.TODO(), tt.args.pods, make(map[workloadmeta.EntityID]struct{}))
+			got, err := c.parsePods(t.Context(), tt.args.pods, make(map[workloadmeta.EntityID]struct{}))
 			assert.True(t, (err != nil) == tt.wantErr)
 			assert.ElementsMatch(t, tt.want, got)
 		})

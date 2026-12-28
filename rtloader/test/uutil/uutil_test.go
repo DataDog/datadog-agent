@@ -28,7 +28,7 @@ func TestSubprocessOutputWrongArg(t *testing.T) {
 	// Reset memory counters
 	helpers.ResetMemoryStats()
 
-	code := fmt.Sprintf(`_util.subprocess_output()`)
+	code := `_util.subprocess_output()`
 	out, err := run(code)
 	if err != nil {
 		t.Fatal(err)
@@ -45,7 +45,7 @@ func TestSubprocessOutputEmptyList(t *testing.T) {
 	// Reset memory counters
 	helpers.ResetMemoryStats()
 
-	code := fmt.Sprintf(`_util.subprocess_output([])`)
+	code := `_util.subprocess_output([])`
 	out, err := run(code)
 	if err != nil {
 		t.Fatal(err)
@@ -228,7 +228,7 @@ func TestSubprocessOutputRaiseEmptyStdout(t *testing.T) {
 	helpers.ResetMemoryStats()
 
 	stdout = "" // setting empty output
-	code := fmt.Sprintf(`_util.subprocess_output(["ls"], True)`)
+	code := `_util.subprocess_output(["ls"], True)`
 	out, err := run(code)
 	if err != nil {
 		t.Fatal(err)
@@ -247,7 +247,7 @@ func TestSubprocessOutputRaiseException(t *testing.T) {
 
 	setException = true
 	exception = "THIS IS AN ERROR FROM GO"
-	code := fmt.Sprintf(`_util.subprocess_output(["ls"], False)`)
+	code := `_util.subprocess_output(["ls"], False)`
 	out, err := run(code)
 	if err != nil {
 		t.Fatal(err)
@@ -266,7 +266,7 @@ func TestSubprocessOutputRaiseEmptyException(t *testing.T) {
 
 	setException = true
 	exception = ""
-	code := fmt.Sprintf(`_util.subprocess_output(["ls"], False)`)
+	code := `_util.subprocess_output(["ls"], False)`
 	out, err := run(code)
 	if err != nil {
 		t.Fatal(err)
@@ -283,7 +283,7 @@ func TestGetSubprocessOutputEnv(t *testing.T) {
 	// Reset memory counters
 	helpers.ResetMemoryStats()
 
-	code := fmt.Sprintf(`_util.get_subprocess_output(["bash", "-c", "echo $BAZ"], False, env={'FOO': 'BAR', 'BAZ': 'QUX'})`)
+	code := `_util.get_subprocess_output(["bash", "-c", "echo $BAZ"], False, env={'FOO': 'BAR', 'BAZ': 'QUX'})`
 	_, err := run(code)
 	if err != nil {
 		t.Fatal(err)

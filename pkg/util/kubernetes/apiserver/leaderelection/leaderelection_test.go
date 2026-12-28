@@ -128,7 +128,7 @@ func TestNewLeaseAcquiring(t *testing.T) {
 			client := fake.NewSimpleClientset()
 
 			le := &LeaderEngine{
-				ctx:             context.Background(),
+				ctx:             t.Context(),
 				HolderIdentity:  "foo",
 				LeaseName:       leaseName,
 				LeaderNamespace: "default",
@@ -142,10 +142,10 @@ func TestNewLeaseAcquiring(t *testing.T) {
 			// Specific lease checks
 			switch tt.lockType {
 			case cmLock.ConfigMapsResourceLock:
-				_, err := client.CoreV1().ConfigMaps("default").Get(context.TODO(), leaseName, metav1.GetOptions{})
+				_, err := client.CoreV1().ConfigMaps("default").Get(t.Context(), leaseName, metav1.GetOptions{})
 				require.True(t, errors.IsNotFound(err))
 			case rl.LeasesResourceLock:
-				_, err := client.CoordinationV1().Leases("default").Get(context.TODO(), leaseName, metav1.GetOptions{})
+				_, err := client.CoordinationV1().Leases("default").Get(t.Context(), leaseName, metav1.GetOptions{})
 				require.True(t, errors.IsNotFound(err))
 			}
 			var err error
@@ -155,12 +155,12 @@ func TestNewLeaseAcquiring(t *testing.T) {
 			// Specific lease checks
 			switch tt.lockType {
 			case cmLock.ConfigMapsResourceLock:
-				newCm, err := client.CoreV1().ConfigMaps("default").Get(context.TODO(), leaseName, metav1.GetOptions{})
+				newCm, err := client.CoreV1().ConfigMaps("default").Get(t.Context(), leaseName, metav1.GetOptions{})
 				require.NoError(t, err)
 				require.Equal(t, newCm.Name, leaseName)
 				require.Nil(t, newCm.Annotations)
 			case rl.LeasesResourceLock:
-				newLease, err := client.CoordinationV1().Leases("default").Get(context.TODO(), leaseName, metav1.GetOptions{})
+				newLease, err := client.CoordinationV1().Leases("default").Get(t.Context(), leaseName, metav1.GetOptions{})
 				require.NoError(t, err)
 				require.Equal(t, newLease.Name, leaseName)
 				require.Nil(t, newLease.Annotations)
@@ -172,11 +172,11 @@ func TestNewLeaseAcquiring(t *testing.T) {
 			// Specific lease checks
 			switch tt.lockType {
 			case cmLock.ConfigMapsResourceLock:
-				Cm, err := client.CoreV1().ConfigMaps("default").Get(context.TODO(), leaseName, metav1.GetOptions{})
+				Cm, err := client.CoreV1().ConfigMaps("default").Get(t.Context(), leaseName, metav1.GetOptions{})
 				require.NoError(t, err)
 				require.Contains(t, Cm.Annotations[rl.LeaderElectionRecordAnnotationKey], "\"leaderTransitions\":1")
 			case rl.LeasesResourceLock:
-				lease, err := client.CoordinationV1().Leases("default").Get(context.TODO(), leaseName, metav1.GetOptions{})
+				lease, err := client.CoordinationV1().Leases("default").Get(t.Context(), leaseName, metav1.GetOptions{})
 				require.NoError(t, err)
 				require.NotNil(t, lease.Spec.LeaseTransitions)
 				require.Equal(t, int32(1), *lease.Spec.LeaseTransitions)
@@ -204,12 +204,12 @@ func TestSubscribe(t *testing.T) {
 			name:     "subscribe_config_map",
 			lockType: cmLock.ConfigMapsResourceLock,
 			getTokenFunc: func(client *fake.Clientset) error {
-				_, err := client.CoreV1().ConfigMaps("default").Get(context.TODO(), leaseName, metav1.GetOptions{})
+				_, err := client.CoreV1().ConfigMaps("default").Get(t.Context(), leaseName, metav1.GetOptions{})
 				t.Logf("2 %v", err)
 				return err
 			},
 			assertReleased: func(t *testing.T, client *fake.Clientset) {
-				cm, err := client.CoreV1().ConfigMaps("default").Get(context.TODO(), leaseName, metav1.GetOptions{})
+				cm, err := client.CoreV1().ConfigMaps("default").Get(t.Context(), leaseName, metav1.GetOptions{})
 				require.NoError(t, err)
 				var record rl.LeaderElectionRecord
 				require.NoError(t, json.Unmarshal([]byte(cm.Annotations[rl.LeaderElectionRecordAnnotationKey]), &record))
@@ -221,12 +221,12 @@ func TestSubscribe(t *testing.T) {
 			name:     "subscribe_lease",
 			lockType: rl.LeasesResourceLock,
 			getTokenFunc: func(client *fake.Clientset) error {
-				_, err := client.CoordinationV1().Leases("default").Get(context.TODO(), leaseName, metav1.GetOptions{})
+				_, err := client.CoordinationV1().Leases("default").Get(t.Context(), leaseName, metav1.GetOptions{})
 				t.Logf("2 %v", err)
 				return err
 			},
 			assertReleased: func(t *testing.T, client *fake.Clientset) {
-				lease, err := client.CoordinationV1().Leases("default").Get(context.TODO(), leaseName, metav1.GetOptions{})
+				lease, err := client.CoordinationV1().Leases("default").Get(t.Context(), leaseName, metav1.GetOptions{})
 				require.NoError(t, err)
 				require.NotNil(t, lease.Spec.HolderIdentity)
 				require.Empty(t, *lease.Spec.HolderIdentity)
@@ -237,7 +237,7 @@ func TestSubscribe(t *testing.T) {
 	} {
 		t.Run(fmt.Sprintf("case %d: %s", nb, tc.name), func(t *testing.T) {
 			client := fake.NewSimpleClientset()
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithCancel(t.Context())
 			le := &LeaderEngine{
 				ctx:             ctx,
 				HolderIdentity:  "foo",
@@ -368,14 +368,14 @@ func TestGetLeaderIPFollower_ConfigMap(t *testing.T) {
 						},
 					},
 				}
-				_, err := client.CoreV1().Endpoints("default").Create(context.TODO(), endpoints, metav1.CreateOptions{})
+				_, err := client.CoreV1().Endpoints("default").Create(t.Context(), endpoints, metav1.CreateOptions{})
 				require.NoError(t, err)
 			},
 			removeLeader: func(t *testing.T, client *fake.Clientset, serviceName string) {
-				storedEndpoints, err := client.CoreV1().Endpoints("default").Get(context.TODO(), serviceName, metav1.GetOptions{})
+				storedEndpoints, err := client.CoreV1().Endpoints("default").Get(t.Context(), serviceName, metav1.GetOptions{})
 				require.NoError(t, err)
 				storedEndpoints.Subsets[0].Addresses = storedEndpoints.Subsets[0].Addresses[0:1]
-				_, err = client.CoreV1().Endpoints("default").Update(context.TODO(), storedEndpoints, metav1.UpdateOptions{})
+				_, err = client.CoreV1().Endpoints("default").Update(t.Context(), storedEndpoints, metav1.UpdateOptions{})
 				require.NoError(t, err)
 			},
 		},
@@ -403,14 +403,14 @@ func TestGetLeaderIPFollower_ConfigMap(t *testing.T) {
 						},
 					},
 				}
-				_, err := client.DiscoveryV1().EndpointSlices("default").Create(context.TODO(), endpointSlice, metav1.CreateOptions{})
+				_, err := client.DiscoveryV1().EndpointSlices("default").Create(t.Context(), endpointSlice, metav1.CreateOptions{})
 				require.NoError(t, err)
 			},
 			removeLeader: func(t *testing.T, client *fake.Clientset, serviceName string) {
-				storedSlice, err := client.DiscoveryV1().EndpointSlices("default").Get(context.TODO(), serviceName+"-abc123", metav1.GetOptions{})
+				storedSlice, err := client.DiscoveryV1().EndpointSlices("default").Get(t.Context(), serviceName+"-abc123", metav1.GetOptions{})
 				require.NoError(t, err)
 				storedSlice.Endpoints = storedSlice.Endpoints[0:1]
-				_, err = client.DiscoveryV1().EndpointSlices("default").Update(context.TODO(), storedSlice, metav1.UpdateOptions{})
+				_, err = client.DiscoveryV1().EndpointSlices("default").Update(t.Context(), storedSlice, metav1.UpdateOptions{})
 				require.NoError(t, err)
 			},
 		},
@@ -426,7 +426,7 @@ func TestGetLeaderIPFollower_ConfigMap(t *testing.T) {
 			}
 
 			le := &LeaderEngine{
-				ctx:             context.Background(),
+				ctx:             t.Context(),
 				HolderIdentity:  "foo",
 				LeaseName:       leaseName,
 				ServiceName:     serviceName,
@@ -441,7 +441,7 @@ func TestGetLeaderIPFollower_ConfigMap(t *testing.T) {
 
 			// Create leader-election configmap with current node as follower
 			electionCM := makeLeaderCM(leaseName, "default", "bar", 120)
-			_, err := client.CoreV1().ConfigMaps("default").Create(context.TODO(), electionCM, metav1.CreateOptions{})
+			_, err := client.CoreV1().ConfigMaps("default").Create(t.Context(), electionCM, metav1.CreateOptions{})
 			require.NoError(t, err)
 
 			tc.setupEndpoints(t, client, serviceName)
@@ -451,7 +451,7 @@ func TestGetLeaderIPFollower_ConfigMap(t *testing.T) {
 			require.NoError(t, err)
 			err = le.EnsureLeaderElectionRuns()
 			require.NoError(t, err)
-			cm, err := client.CoreV1().ConfigMaps("default").Get(context.TODO(), leaseName, metav1.GetOptions{})
+			cm, err := client.CoreV1().ConfigMaps("default").Get(t.Context(), leaseName, metav1.GetOptions{})
 			require.NoError(t, err)
 			require.Contains(t, cm.Annotations[rl.LeaderElectionRecordAnnotationKey], "\"leaderTransitions\":1")
 
@@ -508,14 +508,14 @@ func TestGetLeaderIPFollower_Lease(t *testing.T) {
 						},
 					},
 				}
-				_, err := client.CoreV1().Endpoints("default").Create(context.TODO(), endpoints, metav1.CreateOptions{})
+				_, err := client.CoreV1().Endpoints("default").Create(t.Context(), endpoints, metav1.CreateOptions{})
 				require.NoError(t, err)
 			},
 			removeLeader: func(t *testing.T, client *fake.Clientset, serviceName string) {
-				storedEndpoints, err := client.CoreV1().Endpoints("default").Get(context.TODO(), serviceName, metav1.GetOptions{})
+				storedEndpoints, err := client.CoreV1().Endpoints("default").Get(t.Context(), serviceName, metav1.GetOptions{})
 				require.NoError(t, err)
 				storedEndpoints.Subsets[0].Addresses = storedEndpoints.Subsets[0].Addresses[0:1]
-				_, err = client.CoreV1().Endpoints("default").Update(context.TODO(), storedEndpoints, metav1.UpdateOptions{})
+				_, err = client.CoreV1().Endpoints("default").Update(t.Context(), storedEndpoints, metav1.UpdateOptions{})
 				require.NoError(t, err)
 			},
 		},
@@ -543,14 +543,14 @@ func TestGetLeaderIPFollower_Lease(t *testing.T) {
 						},
 					},
 				}
-				_, err := client.DiscoveryV1().EndpointSlices("default").Create(context.TODO(), endpointSlice, metav1.CreateOptions{})
+				_, err := client.DiscoveryV1().EndpointSlices("default").Create(t.Context(), endpointSlice, metav1.CreateOptions{})
 				require.NoError(t, err)
 			},
 			removeLeader: func(t *testing.T, client *fake.Clientset, serviceName string) {
-				storedSlice, err := client.DiscoveryV1().EndpointSlices("default").Get(context.TODO(), serviceName+"-abc123", metav1.GetOptions{})
+				storedSlice, err := client.DiscoveryV1().EndpointSlices("default").Get(t.Context(), serviceName+"-abc123", metav1.GetOptions{})
 				require.NoError(t, err)
 				storedSlice.Endpoints = storedSlice.Endpoints[0:1]
-				_, err = client.DiscoveryV1().EndpointSlices("default").Update(context.TODO(), storedSlice, metav1.UpdateOptions{})
+				_, err = client.DiscoveryV1().EndpointSlices("default").Update(t.Context(), storedSlice, metav1.UpdateOptions{})
 				require.NoError(t, err)
 			},
 		},
@@ -567,7 +567,7 @@ func TestGetLeaderIPFollower_Lease(t *testing.T) {
 			}
 
 			le := &LeaderEngine{
-				ctx:             context.Background(),
+				ctx:             t.Context(),
 				HolderIdentity:  "foo",
 				LeaseName:       leaseName,
 				ServiceName:     serviceName,
@@ -582,7 +582,7 @@ func TestGetLeaderIPFollower_Lease(t *testing.T) {
 
 			// Create leader-election lease with current node as follower
 			electionLease := makeLeaderLease(leaseName, "default", "bar", 120)
-			_, err := client.CoordinationV1().Leases("default").Create(context.TODO(), electionLease, metav1.CreateOptions{})
+			_, err := client.CoordinationV1().Leases("default").Create(t.Context(), electionLease, metav1.CreateOptions{})
 			require.NoError(t, err)
 
 			tc.setupEndpoints(t, client, serviceName)
@@ -592,7 +592,7 @@ func TestGetLeaderIPFollower_Lease(t *testing.T) {
 			require.NoError(t, err)
 			err = le.EnsureLeaderElectionRuns()
 			require.NoError(t, err)
-			lease, err := client.CoordinationV1().Leases("default").Get(context.TODO(), leaseName, metav1.GetOptions{})
+			lease, err := client.CoordinationV1().Leases("default").Get(t.Context(), leaseName, metav1.GetOptions{})
 			require.NoError(t, err)
 			require.NotNil(t, lease.Spec.LeaseTransitions)
 			require.Equal(t, int32(1), *lease.Spec.LeaseTransitions)
