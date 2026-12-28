@@ -12,7 +12,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 OCI_YML = REPO_ROOT / ".gitlab" / "deploy" / "deploy_packages" / "oci.yml"
-EXTRACT_SCRIPT = REPO_ROOT / "tools" / "ci" / "signing" / "extract_oci_package_refs.sh"
+EXTRACT_SCRIPT = REPO_ROOT / "tools" / "ci" / "signing" / "extract_oci_package_refs.py"
 SIGN_SCRIPT = REPO_ROOT / "tools" / "ci" / "signing" / "sign_oci_refs.sh"
 TEST_REPO = "registry.ddbuild.io/ci/remote-updates/datadog-agent"
 DIGEST_AMD64 = "sha256:" + "a" * 64
@@ -35,6 +35,32 @@ class TestOciPackageSigningScripts(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.tmp = Path(self._tmp.name)
+
+    def _run_extract(
+        self,
+        repo: str,
+        tar_path: Path,
+        expected_digest: str,
+        output_file: Path,
+        *,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [
+                str(EXTRACT_SCRIPT),
+                "--repo",
+                repo,
+                "--oci-tar",
+                str(tar_path),
+                "--expected-index-digest",
+                expected_digest,
+                "--output",
+                str(output_file),
+            ],
+            capture_output=True,
+            text=True,
+            check=check,
+        )
 
     def _make_ddsign_stub(self, exit_code: int = 0) -> tuple[dict[str, str], Path]:
         bin_dir = self.tmp / "bin"
@@ -66,10 +92,7 @@ class TestOciPackageSigningScripts(unittest.TestCase):
         signing_dir = self.tmp / "signing"
         ref_file = signing_dir / "deploy_agent_oci.ref"
 
-        subprocess.run(
-            [str(EXTRACT_SCRIPT), TEST_REPO, str(tar_path), index_digest, str(ref_file)],
-            check=True,
-        )
+        self._run_extract(TEST_REPO, tar_path, index_digest, ref_file, check=True)
 
         expected_refs = [
             f"{TEST_REPO}@{index_digest}",
@@ -94,11 +117,7 @@ class TestOciPackageSigningScripts(unittest.TestCase):
                 "manifests": [{"mediaType": "application/vnd.oci.image.manifest.v1+json", "digest": DIGEST_AMD64}],
             },
         )
-        res = subprocess.run(
-            [str(EXTRACT_SCRIPT), TEST_REPO, str(tar_path), "sha256:" + "0" * 64, str(self.tmp / "out.ref")],
-            capture_output=True,
-            text=True,
-        )
+        res = self._run_extract(TEST_REPO, tar_path, "sha256:" + "0" * 64, self.tmp / "out.ref")
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("local index.json digest", res.stderr)
 
@@ -111,35 +130,54 @@ class TestOciPackageSigningScripts(unittest.TestCase):
                 "manifests": [{"mediaType": "application/vnd.oci.image.index.v1+json", "digest": DIGEST_AMD64}],
             },
         )
-        res = subprocess.run(
-            [str(EXTRACT_SCRIPT), TEST_REPO, str(tar_path), index_digest, str(self.tmp / "out.ref")],
-            capture_output=True,
-            text=True,
-        )
+        res = self._run_extract(TEST_REPO, tar_path, index_digest, self.tmp / "out.ref")
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("nested index", res.stderr)
 
     def test_extract_rejects_empty_manifests(self):
         tar_path = self.tmp / "empty.oci.tar"
         index_digest = _write_oci_tar(tar_path, {"schemaVersion": 2, "manifests": []})
-        res = subprocess.run(
-            [str(EXTRACT_SCRIPT), TEST_REPO, str(tar_path), index_digest, str(self.tmp / "out.ref")],
-            capture_output=True,
-            text=True,
-        )
+        res = self._run_extract(TEST_REPO, tar_path, index_digest, self.tmp / "out.ref")
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("no child manifests", res.stderr)
 
     def test_extract_rejects_missing_index_json(self):
         tar_path = self.tmp / "noindex.oci.tar"
         _write_oci_tar(tar_path, None)
-        res = subprocess.run(
-            [str(EXTRACT_SCRIPT), TEST_REPO, str(tar_path), DIGEST_AMD64, str(self.tmp / "out.ref")],
-            capture_output=True,
-            text=True,
-        )
+        res = self._run_extract(TEST_REPO, tar_path, DIGEST_AMD64, self.tmp / "out.ref")
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("index.json not found", res.stderr)
+
+    def test_extract_rejects_invalid_child_digest(self):
+        tar_path = self.tmp / "badchild.oci.tar"
+        index_digest = _write_oci_tar(
+            tar_path,
+            {
+                "schemaVersion": 2,
+                "manifests": [{"mediaType": "application/vnd.oci.image.manifest.v1+json", "digest": "sha256:nothex"}],
+            },
+        )
+        res = self._run_extract(TEST_REPO, tar_path, index_digest, self.tmp / "out.ref")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("invalid child manifest digest", res.stderr)
+
+    def test_extract_rejects_repo_with_digest(self):
+        tar_path = self.tmp / "pkg.oci.tar"
+        index_digest = _write_oci_tar(
+            tar_path,
+            {
+                "schemaVersion": 2,
+                "manifests": [{"mediaType": "application/vnd.oci.image.manifest.v1+json", "digest": DIGEST_AMD64}],
+            },
+        )
+        res = self._run_extract(f"{TEST_REPO}@{DIGEST_AMD64}", tar_path, index_digest, self.tmp / "out.ref")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("without a digest", res.stderr)
+
+    def test_extract_rejects_missing_archive(self):
+        res = self._run_extract(TEST_REPO, self.tmp / "does-not-exist.oci.tar", DIGEST_AMD64, self.tmp / "out.ref")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("OCI archive not found", res.stderr)
 
     def test_sign_rejects_missing_ref_files(self):
         signing_dir = self.tmp / "empty_signing"
