@@ -86,7 +86,7 @@ var (
 // a given input. The chunks, and the data they reference, must not change until the plan has been
 // emitted: Emit marshals them then.
 //
-// Each chunk reports its size, computed without marshalling it (see MemberSize).
+// Each chunk reports its size, computed without marshalling it (see PackGroups and MemberSize).
 // The framework plans the split from these sizes, and checks them when the chunks are marshalled:
 // a chunk whose JSON differs in size from what it reported is an error, and the payload is
 // dropped. Chunks must therefore not share data that a trim step of another chunk changes.
