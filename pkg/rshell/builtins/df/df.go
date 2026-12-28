@@ -373,15 +373,21 @@ func makePreStatFilter(f *flags) diskstats.FilterFunc {
 
 // filterMounts applies post-stat filtering. The pre-stat filter
 // (makePreStatFilter) has already dropped mounts that don't match
-// -t/-x/-a/-l, so this pass is responsible for:
+// -t/-x/-a/-l, so this pass deduplicates mounts that share a kernel
+// device following GNU coreutils's filter_mount_list:
 //
-//  1. Deduplicating mounts that share a kernel device (matches GNU
-//     df: bind-mounts of the same filesystem are elided unless -a is
-//     given, and the entry with the *shortest* mount point is kept).
-//     This avoids `--total` double-counting overlay / kataShared
-//     bind-mounts of /etc/hosts, /etc/hostname, /etc/resolv.conf and
-//     keeps the canonical mount visible (e.g. /etc/hosts rather than
-//     /etc/resolv.conf).
+//  1. Unless -a is given, bind-mounts sharing a DevID are collapsed to
+//     one representative, preserving the output position of the first
+//     mount seen for that device.
+//  2. Remote mounts with different Source strings are both kept unless
+//     --total is set (so --total does not double-count them).
+//  3. A later mount replaces the current representative in-place when:
+//     - its Source contains '/' and the current representative's does
+//       not ("real" device beats pseudo source name), OR
+//     - its MountPoint is shorter AND its MountRoot is not deeper than
+//       the current representative's (target_nearer_root &&
+//       !source_below_root), OR
+//     - it overmounts the exact same MountPoint with a different Source.
 //
 // The result reuses the input slice's backing array; the caller must
 // not retain the original slice after this call. diskstats.List always
@@ -392,32 +398,47 @@ func filterMounts(mounts []diskstats.Mount, f *flags) []diskstats.Mount {
 		// pre-stat pass left it.
 		return mounts
 	}
-	// First pass: per device, find the index of the entry with the
-	// shortest mount point. Mounts without a DevID (rare; the
-	// platform did not expose one) bypass dedup entirely and are
-	// always kept.
-	keep := make(map[string]int, len(mounts))
-	for i, m := range mounts {
-		if m.DevID == "" {
-			continue
-		}
-		if cur, ok := keep[m.DevID]; !ok || len(m.MountPoint) < len(mounts[cur].MountPoint) {
-			keep[m.DevID] = i
-		}
-	}
-	// Second pass: emit the chosen entry (or all entries that had no
-	// DevID) in the original order.
+	total := f.total != nil && *f.total
+	seen := make(map[string]int, len(mounts))
 	out := mounts[:0]
-	for i, m := range mounts {
+	for _, m := range mounts {
+		// Mounts without a DevID (platform did not expose one) bypass
+		// dedup entirely and are always kept.
 		if m.DevID == "" {
 			out = append(out, m)
 			continue
 		}
-		if keep[m.DevID] == i {
+		idx, ok := seen[m.DevID]
+		if !ok {
+			seen[m.DevID] = len(out)
 			out = append(out, m)
+			continue
+		}
+		cur := out[idx]
+		if !total && !m.Local && !cur.Local && cur.Source != m.Source {
+			// GNU df: keep distinct remote mounts on the same device
+			// unless computing --total.
+			out = append(out, m)
+			continue
+		}
+		targetNearerRoot := len(m.MountPoint) < len(cur.MountPoint)
+		sourceBelowRoot := cur.MountRoot != "" && m.MountRoot != "" && len(cur.MountRoot) < len(m.MountRoot)
+		if (hasSlash(m.Source) && !hasSlash(cur.Source)) ||
+			(targetNearerRoot && !sourceBelowRoot) ||
+			(cur.Source != m.Source && cur.MountPoint == m.MountPoint) {
+			out[idx] = m
 		}
 	}
 	return out
+}
+
+func hasSlash(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] == '/' {
+			return true
+		}
+	}
+	return false
 }
 
 // overlappingType returns the first type string that appears in both

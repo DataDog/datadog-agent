@@ -31,6 +31,7 @@ func TestParseMountInfo_HappyPath(t *testing.T) {
 	assert.Len(t, mounts, 7)
 
 	assert.Equal(t, "/", mounts[0].MountPoint)
+	assert.Equal(t, "/", mounts[0].MountRoot)
 	assert.Equal(t, "ext4", mounts[0].FSType)
 	assert.Equal(t, "/dev/sda1", mounts[0].Source)
 	assert.Equal(t, "98:0", mounts[0].DevID, "DevID from mountinfo field 2")
@@ -128,10 +129,11 @@ func TestUnescapeMountField(t *testing.T) {
 
 func TestParseMountInfoLine_FieldsAfterSeparator(t *testing.T) {
 	// Optional fields between mount opts and the " - " separator.
-	line := "36 35 98:0 / / rw shared:1 master:2 - ext4 /dev/sda1 rw,errors=remount-ro"
+	line := "36 35 98:0 /sub\\040dir/root /mnt/target rw shared:1 master:2 - ext4 /dev/sda1 rw,errors=remount-ro"
 	m, ok := parseMountInfoLine(line)
 	assert.True(t, ok)
-	assert.Equal(t, "/", m.MountPoint)
+	assert.Equal(t, "/sub dir/root", m.MountRoot)
+	assert.Equal(t, "/mnt/target", m.MountPoint)
 	assert.Equal(t, "ext4", m.FSType)
 }
 

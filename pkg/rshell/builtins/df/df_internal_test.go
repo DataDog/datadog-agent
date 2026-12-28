@@ -494,6 +494,71 @@ func TestFilterMounts_EmptyDevIDNotDeduped(t *testing.T) {
 	assert.Len(t, out, 2)
 }
 
+// Regression test for DataDog/rshell#518: on container hosts with bind
+// mounts of the root device (/dev/root), GNU df does not blindly pick
+// the shortest mount point — it rejects a candidate whose MountRoot is
+// deeper than the current representative's (target_nearer_root &&
+// !source_below_root) and preserves the output slot of the first mount
+// seen for that device.
+func TestFilterMounts_BindMountSourceRootAndSlotOrder(t *testing.T) {
+	in := []diskstats.Mount{
+		{Source: "overlay", DevID: "0:50", MountRoot: "/", MountPoint: "/", FSType: "overlay", Local: true},
+		// First /dev/root mount establishes slot 1 in the output.
+		{Source: "/dev/root", DevID: "259:2", MountRoot: "/usr/libexec/docker/docker-init", MountPoint: "/usr/sbin/docker-init", FSType: "ext4", Local: true},
+		// Distinct device appearing between the first and winning /dev/root mounts.
+		{Source: "/dev/sdb1", DevID: "8:17", MountRoot: "/", MountPoint: "/data", FSType: "ext4", Local: true},
+		// Shorter MountPoint than /usr/sbin/docker-init, but deeper MountRoot → rejected.
+		{Source: "/dev/root", DevID: "259:2", MountRoot: "/var/lib/docker/containers/abc123/hosts", MountPoint: "/etc/hosts", FSType: "ext4", Local: true},
+		// Shorter MountPoint AND shallower MountRoot → replaces /usr/sbin/docker-init in slot 1.
+		{Source: "/dev/root", DevID: "259:2", MountRoot: "/pshim-artifacts", MountPoint: "/pshim-artifacts", FSType: "ext4", Local: true},
+		// Shortest MountPoint ("/var"), but deep Docker volume MountRoot → rejected (source_below_root).
+		{Source: "/dev/root", DevID: "259:2", MountRoot: "/var/lib/docker/volumes/0123456789abcdef/_data", MountPoint: "/var", FSType: "ext4", Local: true},
+	}
+	out := filterMounts(append([]diskstats.Mount(nil), in...), &flags{
+		all:   new(false),
+		total: new(false),
+	})
+	require.Len(t, out, 3)
+	assert.Equal(t, "/", out[0].MountPoint)
+	assert.Equal(t, "/pshim-artifacts", out[1].MountPoint, "must win over deeper-root /var and keep first-seen slot")
+	assert.Equal(t, "/data", out[2].MountPoint)
+}
+
+func TestFilterMounts_RealDeviceAndOvermountPrecedence(t *testing.T) {
+	t.Run("source with slash beats source without slash", func(t *testing.T) {
+		in := []diskstats.Mount{
+			{Source: "rootfs", DevID: "8:1", MountRoot: "/", MountPoint: "/", FSType: "ext4", Local: true},
+			{Source: "/dev/sda1", DevID: "8:1", MountRoot: "/", MountPoint: "/mnt/root", FSType: "ext4", Local: true},
+		}
+		out := filterMounts(append([]diskstats.Mount(nil), in...), &flags{all: new(false)})
+		require.Len(t, out, 1)
+		assert.Equal(t, "/dev/sda1", out[0].Source)
+		assert.Equal(t, "/mnt/root", out[0].MountPoint)
+	})
+
+	t.Run("overmount at same mountpoint with different source wins", func(t *testing.T) {
+		in := []diskstats.Mount{
+			{Source: "/dev/sda1", DevID: "8:1", MountRoot: "/", MountPoint: "/mnt", FSType: "ext4", Local: true},
+			{Source: "/dev/mapper/root", DevID: "8:1", MountRoot: "/", MountPoint: "/mnt", FSType: "ext4", Local: true},
+		}
+		out := filterMounts(append([]diskstats.Mount(nil), in...), &flags{all: new(false)})
+		require.Len(t, out, 1)
+		assert.Equal(t, "/dev/mapper/root", out[0].Source)
+	})
+
+	t.Run("distinct remote mounts kept unless --total", func(t *testing.T) {
+		in := []diskstats.Mount{
+			{Source: "nfs:/export/a", DevID: "0:40", MountRoot: "/", MountPoint: "/mnt/a", FSType: "nfs4", Local: false},
+			{Source: "nfs:/export/b", DevID: "0:40", MountRoot: "/", MountPoint: "/mnt/b", FSType: "nfs4", Local: false},
+		}
+		out := filterMounts(append([]diskstats.Mount(nil), in...), &flags{all: new(false), total: new(false)})
+		assert.Len(t, out, 2, "distinct remote sources kept without --total")
+
+		outTotal := filterMounts(append([]diskstats.Mount(nil), in...), &flags{all: new(false), total: new(true)})
+		assert.Len(t, outTotal, 1, "remote duplicates collapsed when --total is set")
+	})
+}
+
 func TestBuildHeader(t *testing.T) {
 	// Default block mode: Filesystem 1K-blocks Used Available Use% Mounted on.
 	h := buildHeader(false, false, false, unitsK)

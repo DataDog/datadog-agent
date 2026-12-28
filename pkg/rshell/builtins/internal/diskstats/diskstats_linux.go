@@ -243,6 +243,7 @@ func parseMountInfoLine(line string) (Mount, bool) {
 	}
 
 	devID := preFields[2] // mountinfo field 2 is "major:minor"
+	mountRoot := unescapeMountField(preFields[3])
 	mountPoint := unescapeMountField(preFields[4])
 	fsType := postFields[0]
 	source := unescapeMountField(postFields[1])
@@ -259,6 +260,7 @@ func parseMountInfoLine(line string) (Mount, bool) {
 	return Mount{
 		Source:     source,
 		DevID:      devID,
+		MountRoot:  mountRoot,
 		MountPoint: mountPoint,
 		FSType:     fsType,
 		Pseudo:     pseudo,
