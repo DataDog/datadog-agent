@@ -150,71 +150,76 @@ func TestObfuscateSQLConcurrently(t *testing.T) {
 		})
 	})
 
-	t.Run("sqllexer_for_dbms_cached", func(t *testing.T) {
-		o := NewObfuscator(Config{
-			SQL: SQLConfig{
-				ObfuscationMode: ObfuscateAndNormalize,
-				TableNames:      true,
-				CollectCommands: true,
-			},
-			Cache: CacheConfig{
-				Enabled: true,
-				MaxSize: 1024 * 1024,
-			},
-		})
-		defer o.Stop()
+	for _, cacheCfg := range []struct {
+		name  string
+		cache CacheConfig
+	}{
+		{name: "sqllexer_for_dbms_cached", cache: CacheConfig{Enabled: true, MaxSize: 1024 * 1024}},
+		{name: "sqllexer_for_dbms_uncached", cache: CacheConfig{Enabled: false}},
+	} {
+		t.Run(cacheCfg.name, func(t *testing.T) {
+			o := NewObfuscator(Config{
+				SQL: SQLConfig{
+					ObfuscationMode: ObfuscateAndNormalize,
+					TableNames:      true,
+					CollectCommands: true,
+				},
+				Cache: cacheCfg.cache,
+			})
+			defer o.Stop()
 
-		cases := []struct {
-			dbms      string
-			query     string
-			wantQuery string
-		}{
-			{
-				dbms:      "postgres",
-				query:     `SELECT * FROM "users" WHERE email = 'alice@example.com' AND id = 42`,
-				wantQuery: "SELECT * FROM users WHERE email = ? AND id = ?",
-			},
-			{
-				dbms:      "mysql",
-				query:     "SELECT * FROM `orders` WHERE customer = \"bob@example.com\" AND total > 100",
-				wantQuery: "SELECT * FROM orders WHERE customer = ? AND total > ?",
-			},
-			{
-				dbms:      "sqlserver",
-				query:     "SELECT [name] FROM [accounts] WHERE [ssn] = '123-45-6789' AND [id] = 7",
-				wantQuery: "SELECT name FROM accounts WHERE ssn = ? AND id = ?",
-			},
-			// Same query across different DBMSes: double-quoted string is a literal in MySQL
-			// but an identifier in PostgreSQL, verifying no cross-DBMS cache or DBMS aliasing.
-			{
-				dbms:      "mysql",
-				query:     `SELECT * FROM t WHERE col = "sensitive_val"`,
-				wantQuery: "SELECT * FROM t WHERE col = ?",
-			},
-			{
-				dbms:      "postgres",
-				query:     `SELECT * FROM t WHERE col = "sensitive_val"`,
-				wantQuery: "SELECT * FROM t WHERE col = sensitive_val",
-			},
-			{
-				dbms:      "",
-				query:     "DELETE FROM sessions WHERE token = 'tok_live_secret_999' AND expires < 1700000000",
-				wantQuery: "DELETE FROM sessions WHERE token = ? AND expires < ?",
-			},
-		}
+			cases := []struct {
+				dbms      string
+				query     string
+				wantQuery string
+			}{
+				{
+					dbms:      "postgres",
+					query:     `SELECT * FROM "users" WHERE email = 'alice@example.com' AND id = 42`,
+					wantQuery: "SELECT * FROM users WHERE email = ? AND id = ?",
+				},
+				{
+					dbms:      "mysql",
+					query:     "SELECT * FROM `orders` WHERE customer = \"bob@example.com\" AND total > 100",
+					wantQuery: "SELECT * FROM orders WHERE customer = ? AND total > ?",
+				},
+				{
+					dbms:      "sqlserver",
+					query:     "SELECT [name] FROM [accounts] WHERE [ssn] = '123-45-6789' AND [id] = 7",
+					wantQuery: "SELECT name FROM accounts WHERE ssn = ? AND id = ?",
+				},
+				// Same query across different DBMSes: double-quoted string is a literal in MySQL
+				// but an identifier in PostgreSQL, verifying no cross-DBMS cache or DBMS aliasing.
+				{
+					dbms:      "mysql",
+					query:     `SELECT * FROM t WHERE col = "sensitive_val"`,
+					wantQuery: "SELECT * FROM t WHERE col = ?",
+				},
+				{
+					dbms:      "postgres",
+					query:     `SELECT * FROM t WHERE col = "sensitive_val"`,
+					wantQuery: "SELECT * FROM t WHERE col = sensitive_val",
+				},
+				{
+					dbms:      "",
+					query:     "DELETE FROM sessions WHERE token = 'tok_live_secret_999' AND expires < 1700000000",
+					wantQuery: "DELETE FROM sessions WHERE token = ? AND expires < ?",
+				},
+			}
 
-		runConcurrentStress(t, 300, func(w, i int) error {
-			tc := cases[(w+i)%len(cases)]
-			oq, err := o.ObfuscateSQLStringForDBMS(tc.query, tc.dbms)
-			if err != nil {
-				return fmt.Errorf("ObfuscateSQLStringForDBMS(%q): %w", tc.dbms, err)
-			}
-			if oq.Query != tc.wantQuery {
-				return fmt.Errorf("dbms=%q query mismatch: got %q, want %q", tc.dbms, oq.Query, tc.wantQuery)
-			}
-			return nil
+			runConcurrentStress(t, 300, func(w, i int) error {
+				tc := cases[(w+i)%len(cases)]
+				oq, err := o.ObfuscateSQLStringForDBMS(tc.query, tc.dbms)
+				if err != nil {
+					return fmt.Errorf("ObfuscateSQLStringForDBMS(%q): %w", tc.dbms, err)
+				}
+				if oq.Query != tc.wantQuery {
+					return fmt.Errorf("dbms=%q query mismatch: got %q, want %q", tc.dbms, oq.Query, tc.wantQuery)
+				}
+				return nil
+			})
 		})
-	})
+	}
 }
 
 func TestObfuscateJSONTypesConcurrently(t *testing.T) {

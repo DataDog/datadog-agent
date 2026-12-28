@@ -312,7 +312,7 @@ func (o *Obfuscator) ObfuscateSQLStringForDBMS(in string, dbms string) (*Obfusca
 		opts := o.opts.SQL
 		opts.DBMS = dbms
 		optsStr := o.sqlOptsStr
-		if optsStr != "" {
+		if o.queryCache.Cache != nil && optsStr != "" {
 			optsStr += "\x00" + dbms
 		}
 		return o.ObfuscateSQLStringWithOptions(in, &opts, optsStr)
@@ -324,25 +324,27 @@ func (o *Obfuscator) ObfuscateSQLStringForDBMS(in string, dbms string) (*Obfusca
 // to quantize and obfuscate the given input SQL query string. Quantization removes some elements such as comments
 // and aliases and obfuscation attempts to hide sensitive information in strings and numbers by redacting them.
 func (o *Obfuscator) ObfuscateSQLStringWithOptions(in string, opts *SQLConfig, optsStr string) (oq *ObfuscatedQuery, err error) {
-	var optsStrError error
-	if optsStr == "" {
-		var optsBytes []byte
-		// Ideally we should never fallback to this because it's expensive
-		o.log.Warnf("falling back to JSON marshalling of SQLConfig options, this should be avoided if possible")
-		optsBytes, optsStrError = json.Marshal(opts)
-		optsStr = string(optsBytes)
-	}
-	if optsStrError == nil && o.queryCache.Cache != nil {
-		cacheKey := z.MemHashString(in) ^ z.MemHashString(optsStr)
-		if v, ok := o.queryCache.Get(cacheKey); ok {
-			return v.(*ObfuscatedQuery), nil
+	if o.queryCache.Cache != nil {
+		var optsStrError error
+		if optsStr == "" {
+			var optsBytes []byte
+			// Ideally we should never fallback to this because it's expensive
+			o.log.Warnf("falling back to JSON marshalling of SQLConfig options, this should be avoided if possible")
+			optsBytes, optsStrError = json.Marshal(opts)
+			optsStr = string(optsBytes)
 		}
-
-		defer func() {
-			if oq != nil && err == nil {
-				o.queryCache.Set(cacheKey, oq, oq.Cost())
+		if optsStrError == nil {
+			cacheKey := z.MemHashString(in) ^ z.MemHashString(optsStr)
+			if v, ok := o.queryCache.Get(cacheKey); ok {
+				return v.(*ObfuscatedQuery), nil
 			}
-		}()
+
+			defer func() {
+				if oq != nil && err == nil {
+					o.queryCache.Set(cacheKey, oq, oq.Cost())
+				}
+			}()
+		}
 	}
 
 	if opts.ObfuscationMode != "" {
