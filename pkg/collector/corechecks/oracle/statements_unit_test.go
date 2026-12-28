@@ -38,6 +38,7 @@ dbm: true
 propagate_agent_tags: false
 query_metrics:
   enabled: true
+  collect_procedure_context: false
 execution_plans:
   enabled: true
 `), []byte("{}"), "test", ""))

@@ -143,11 +143,14 @@ type OracleRow struct {
 	QueryHash string `json:"query_hash,omitempty"`
 
 	// Secondary dimensions
-	PlanHash string `json:"plan_hash,omitempty"`
-	PDBName  string `json:"pdb_name,omitempty"`
+	PlanHash            string `json:"plan_hash,omitempty"`
+	PDBName             string `json:"pdb_name,omitempty"`
+	SQLProgramName      string `json:"sql_program_name,omitempty"`
+	SQLProgramSignature string `json:"sql_program_signature,omitempty"`
 
 	OracleRowMonotonicCount
 	OracleRowGauge
+	SQLProgramID string `json:"sql_program_id,omitempty"`
 }
 
 //nolint:revive // TODO(DBM) Fix revive linter
@@ -172,10 +175,12 @@ type FQTDBMetadata struct {
 
 //nolint:revive // TODO(DBM) Fix revive linter
 type FQTDB struct {
-	Instance       string        `json:"instance"`
-	QuerySignature string        `json:"query_signature"`
-	Statement      string        `json:"statement"`
-	FQTDBMetadata  FQTDBMetadata `json:"metadata"`
+	ProcedureName      string        `json:"procedure_name,omitempty"`
+	ProcedureSignature string        `json:"procedure_signature,omitempty"`
+	Instance           string        `json:"instance"`
+	QuerySignature     string        `json:"query_signature"`
+	Statement          string        `json:"statement"`
+	FQTDBMetadata      FQTDBMetadata `json:"metadata"`
 }
 
 //nolint:revive // TODO(DBM) Fix revive linter
@@ -410,6 +415,8 @@ func (c *Check) StatementMetrics() (int, error) {
 		statementMetricsAll = append(statementMetricsAll, sqlIDMetrics...)
 		SQLCount = len(statementMetricsAll)
 
+		procedureDeltas, procedureMetadata := c.collectProcedureMetricDeltas(statementMetricsAll, lookback)
+
 		// query metrics cache
 		newCache := make(map[StatementMetricsKeyDB]StatementMetricsMonotonicCountDB, len(statementMetricsAll))
 
@@ -592,7 +599,7 @@ func (c *Check) StatementMetrics() (int, error) {
 				OracleRowGauge:          OracleRowGauge(statementMetricRow.StatementMetricsGaugeDB),
 			}
 
-			oracleRows = append(oracleRows, oracleRow)
+			oracleRows = append(oracleRows, partitionProcedureMetrics(oracleRow, cacheKey, procedureDeltas, procedureMetadata)...)
 			if trace {
 				log.Infof("%s qm_tracker payload: %+v", c.logPrompt, oracleRow)
 			}

@@ -152,6 +152,16 @@ s.machine,
 s.port,
 s.program,
 s.type,
+s.con_id,
+s.sql_exec_id,
+s.prev_exec_id,
+s.plsql_entry_object_id,
+s.plsql_entry_subprogram_id,
+s.plsql_object_id,
+s.plsql_subprogram_id,
+s.fixed_table_sequence,
+sq.program_id sql_program_id,
+sq.program_line# sql_program_line,
 s.sql_id,
 sq.force_matching_signature as force_matching_signature,
 sq.plan_hash_value sql_plan_hash_value,
@@ -211,8 +221,10 @@ v$sqlcommand comm
 WHERE
 sq.sql_id(+)   = s.sql_id
 AND sq.child_number(+) = s.sql_child_number
+AND sq.con_id(+) = s.con_id
 AND sq_prev.sql_id(+)   = s.prev_sql_id
 AND sq_prev.child_number(+) = s.prev_child_number
+AND sq_prev.con_id(+) = s.con_id
 AND ( sq.sql_text NOT LIKE '%DD_ACTIVITY_SAMPLING%' OR sq.sql_text is NULL )
 AND s.con_id = c.con_id(+)
 AND s.command = comm.command_type(+)`
@@ -231,6 +243,12 @@ const activityQueryActiveSessionHistory = `SELECT /*+ push_pred(sq) */ /* DD_ACT
 	s.port,
 	s.program,
 	s.session_type type,
+	s.con_id,
+	s.sql_exec_id,
+	s.plsql_entry_object_id,
+	s.plsql_entry_subprogram_id,
+	s.plsql_object_id,
+	s.plsql_subprogram_id,
 	s.sql_id,
 	sq.force_matching_signature as force_matching_signature,
 	sq.plan_hash_value sql_plan_hash_value,

@@ -63,13 +63,14 @@ type queryMetricsTrackerConfig struct {
 }
 
 type QueryMetricsConfig struct {
-	Enabled            bool                        `yaml:"enabled"`
-	CollectionInterval int64                       `yaml:"collection_interval"`
-	DBRowsLimit        int                         `yaml:"db_rows_limit"`
-	DisableLastActive  bool                        `yaml:"disable_last_active"`
-	Lookback           int64                       `yaml:"lookback"`
-	Trackers           []queryMetricsTrackerConfig `yaml:"trackers"`
-	MaxRunTime         int64                       `yaml:"max_run_time"`
+	CollectProcedureContext *bool                       `yaml:"collect_procedure_context"`
+	Enabled                 bool                        `yaml:"enabled"`
+	CollectionInterval      int64                       `yaml:"collection_interval"`
+	DBRowsLimit             int                         `yaml:"db_rows_limit"`
+	DisableLastActive       bool                        `yaml:"disable_last_active"`
+	Lookback                int64                       `yaml:"lookback"`
+	Trackers                []queryMetricsTrackerConfig `yaml:"trackers"`
+	MaxRunTime              int64                       `yaml:"max_run_time"`
 }
 
 //nolint:revive // TODO(DBM) Fix revive linter
