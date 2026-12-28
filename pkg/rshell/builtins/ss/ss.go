@@ -11,8 +11,9 @@
 //
 // Display information about network sockets. Reads kernel socket state
 // directly without executing any external binary. On Linux the data comes
-// from /proc/net/tcp, /proc/net/tcp6, /proc/net/udp, /proc/net/udp6, and
-// /proc/net/unix via os.Open directly (AllowedPaths sandbox is not used;
+// from /proc/net/tcp, /proc/net/tcp6, /proc/net/udp, /proc/net/udp6,
+// /proc/net/unix, and (for -s) /proc/net/sockstat, /proc/net/sockstat6, and
+// /proc/net/snmp via os.Open directly (AllowedPaths sandbox is not used;
 // the paths are derived from ProcPath, a hardcoded kernel pseudo-filesystem
 // root that is never derived from user input). On macOS kernel data is read
 // via syscall.SysctlRaw (no
@@ -326,27 +327,86 @@ func printEntry(callCtx *builtins.CallContext, opts options, e socketEntry) {
 	callCtx.Out(line + "\n")
 }
 
-// printSummary writes a summary of socket counts derived from the provided
-// entries.
-func printSummary(callCtx *builtins.CallContext, entries []socketEntry) {
-	var tcp4, tcp6, udp4, udp6, unix int
+// summaryStats holds the counters formatted by ss -s.
+type summaryStats struct {
+	totalSockets int64
+	tcpAlloc     int64
+	tcpEstab     int64
+	tcpOrphans   int64
+	tcpTimeWait  int64
+	tcp4InUse    int64
+	tcp6InUse    int64
+	udp4         int64
+	udp6         int64
+	raw4         int64
+	raw6         int64
+	frag4        int64
+	frag6        int64
+}
+
+// summaryFromEntries derives summaryStats from collected socket entries for
+// platforms without /proc/net/sockstat (macOS, Windows).
+func summaryFromEntries(entries []socketEntry) summaryStats {
+	s := summaryStats{totalSockets: int64(len(entries))}
 	for _, e := range entries {
 		switch e.kind {
 		case sockTCP4:
-			tcp4++
+			if e.state == "TIME-WAIT" {
+				s.tcpTimeWait++
+			} else {
+				s.tcp4InUse++
+				s.tcpAlloc++
+				if e.state == "ESTAB" {
+					s.tcpEstab++
+				}
+			}
 		case sockTCP6:
-			tcp6++
+			if e.state == "TIME-WAIT" {
+				s.tcpTimeWait++
+			} else {
+				s.tcp6InUse++
+				s.tcpAlloc++
+				if e.state == "ESTAB" {
+					s.tcpEstab++
+				}
+			}
 		case sockUDP4:
-			udp4++
+			s.udp4++
 		case sockUDP6:
-			udp6++
-		case sockUnix:
-			unix++
+			s.udp6++
 		}
 	}
-	total := tcp4 + tcp6 + udp4 + udp6 + unix
-	callCtx.Outf("Total: %d\n", total)
-	callCtx.Outf("TCP:   %d (ipv4: %d, ipv6: %d)\n", tcp4+tcp6, tcp4, tcp6)
-	callCtx.Outf("UDP:   %d (ipv4: %d, ipv6: %d)\n", udp4+udp6, udp4, udp6)
-	callCtx.Outf("Unix:  %d\n", unix)
+	return s
+}
+
+// formatSummary formats socket statistics in Linux iproute2 ss -s layout.
+func formatSummary(s summaryStats) string {
+	tcpInUse := s.tcp4InUse + s.tcp6InUse
+	tcpTotal := s.tcpAlloc + s.tcpTimeWait
+	tcpClosed := s.tcpAlloc - (tcpInUse - s.tcpTimeWait)
+	inet4 := s.raw4 + s.udp4 + s.tcp4InUse
+	inet6 := s.raw6 + s.udp6 + s.tcp6InUse
+
+	return fmt.Sprintf(
+		"Total: %d\n"+
+			"TCP:   %d (estab %d, closed %d, orphaned %d, timewait %d)\n\n"+
+			"Transport Total     IP        IPv6\n"+
+			"RAW\t  %-9d %-9d %-9d\n"+
+			"UDP\t  %-9d %-9d %-9d\n"+
+			"TCP\t  %-9d %-9d %-9d\n"+
+			"INET\t  %-9d %-9d %-9d\n"+
+			"FRAG\t  %-9d %-9d %-9d\n\n",
+		s.totalSockets,
+		tcpTotal, s.tcpEstab, tcpClosed, s.tcpOrphans, s.tcpTimeWait,
+		s.raw4+s.raw6, s.raw4, s.raw6,
+		s.udp4+s.udp6, s.udp4, s.udp6,
+		tcpInUse, s.tcp4InUse, s.tcp6InUse,
+		inet4+inet6, inet4, inet6,
+		s.frag4+s.frag6, s.frag4, s.frag6,
+	)
+}
+
+// printSummary writes socket statistics in Linux iproute2 ss -s format.
+func printSummary(callCtx *builtins.CallContext, s summaryStats) {
+	callCtx.Out(formatSummary(s))
 }

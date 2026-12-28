@@ -12,6 +12,7 @@
 package procnetsocket
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -202,4 +203,69 @@ func TestFormatIPv6SingleZeroGroupNotCompressed(t *testing.T) {
 	// Single zero group must not be compressed with ::
 	assert.NotContains(t, result, "::")
 	assert.Contains(t, result, ":0:")
+}
+
+// --- sockstat / sockstat6 / snmp ---
+
+func TestReadSockstat(t *testing.T) {
+	dir := writeProcNetSocketFile(t, "sockstat", ""+
+		"sockets: used 305\n"+
+		"TCP: inuse 135 orphan 2 tw 136 alloc 237 mem 10\n"+
+		"UDP: inuse 1 mem 1890\n"+
+		"UDPLITE: inuse 0\n"+
+		"RAW: inuse 4\n"+
+		"FRAG: inuse 6 memory 128\n")
+
+	got, err := ReadSockstat(context.Background(), dir)
+	require.NoError(t, err)
+	assert.Equal(t, Sockstat{
+		TotalSockets: 305,
+		TCPInUse:     135,
+		TCPOrphan:    2,
+		TCPTimeWait:  136,
+		TCPAlloc:     237,
+		UDPInUse:     1,
+		RAWInUse:     4,
+		FRAGInUse:    6,
+	}, got)
+}
+
+func TestReadSockstat6(t *testing.T) {
+	dir := writeProcNetSocketFile(t, "sockstat6", ""+
+		"TCP6: inuse 15\n"+
+		"UDP6: inuse 8\n"+
+		"UDPLITE6: inuse 0\n"+
+		"RAW6: inuse 5\n"+
+		"FRAG6: inuse 9 memory 256\n")
+
+	got, err := ReadSockstat6(context.Background(), dir)
+	require.NoError(t, err)
+	assert.Equal(t, Sockstat6{
+		TCPInUse:  15,
+		UDPInUse:  8,
+		RAWInUse:  5,
+		FRAGInUse: 9,
+	}, got)
+}
+
+func TestReadSNMPTCPCurrEstab(t *testing.T) {
+	dir := writeProcNetSocketFile(t, "snmp", ""+
+		"Ip: Forwarding DefaultTTL\n"+
+		"Ip: 1 64\n"+
+		"Tcp: RtoAlgorithm RtoMin RtoMax MaxConn ActiveOpens PassiveOpens AttemptFails EstabResets CurrEstab InSegs OutSegs RetransSegs InErrs OutRsts InCsumErrors\n"+
+		"Tcp: 1 200 120000 -1 7133453 1225123 22560 1003723 137 990417410 751724152 50191 23 7886213 0\n"+
+		"Udp: InDatagrams\n"+
+		"Udp: 42\n")
+
+	got, err := ReadSNMPTCPCurrEstab(context.Background(), dir)
+	require.NoError(t, err)
+	assert.Equal(t, int64(137), got)
+}
+
+func TestReadSNMPTCPCurrEstabMissingSectionReturnsZero(t *testing.T) {
+	dir := writeProcNetSocketFile(t, "snmp", "Ip: Forwarding\nIp: 1\n")
+
+	got, err := ReadSNMPTCPCurrEstab(context.Background(), dir)
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), got)
 }

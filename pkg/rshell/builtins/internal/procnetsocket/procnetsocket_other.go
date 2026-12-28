@@ -33,3 +33,15 @@ func readUDP6(_ context.Context, _ string) ([]SocketEntry, error) {
 func readUnix(_ context.Context, _ string) ([]SocketEntry, error) {
 	return nil, errors.New("socket reading is not supported on this platform")
 }
+
+func readSockstat(_ context.Context, _ string) (Sockstat, error) {
+	return Sockstat{}, errors.New("socket reading is not supported on this platform")
+}
+
+func readSockstat6(_ context.Context, _ string) (Sockstat6, error) {
+	return Sockstat6{}, errors.New("socket reading is not supported on this platform")
+}
+
+func readSNMPTCPCurrEstab(_ context.Context, _ string) (int64, error) {
+	return 0, errors.New("socket reading is not supported on this platform")
+}

@@ -77,7 +77,7 @@ func run(ctx context.Context, callCtx *builtins.CallContext, opts options) built
 	}
 
 	if opts.summary {
-		printSummary(callCtx, entries)
+		printSummary(callCtx, summaryFromEntries(entries))
 		return builtins.Result{}
 	}
 

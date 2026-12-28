@@ -34,15 +34,21 @@ func TestSSLinuxRun(t *testing.T) {
 	assert.Contains(t, stdout, "State")
 }
 
-// TestSSLinuxSummary verifies that -s (summary) produces a Total: line.
+// TestSSLinuxSummary verifies that -s (summary) produces iproute2-compatible
+// summary output.
 func TestSSLinuxSummary(t *testing.T) {
 	stdout, stderr, code := cmdRun(t, "ss -s")
 	assert.Equal(t, 0, code)
 	assert.Empty(t, stderr)
 	assert.Contains(t, stdout, "Total:")
 	assert.Contains(t, stdout, "TCP:")
-	assert.Contains(t, stdout, "UDP:")
-	assert.Contains(t, stdout, "Unix:")
+	assert.Contains(t, stdout, "Transport Total     IP        IPv6\n")
+	assert.Contains(t, stdout, "RAW\t  ")
+	assert.Contains(t, stdout, "UDP\t  ")
+	assert.Contains(t, stdout, "TCP\t  ")
+	assert.Contains(t, stdout, "INET\t  ")
+	assert.Contains(t, stdout, "FRAG\t  ")
+	assert.NotContains(t, stdout, "Unix:")
 }
 
 // TestSSLinuxNoHeader verifies that -H suppresses the header line.

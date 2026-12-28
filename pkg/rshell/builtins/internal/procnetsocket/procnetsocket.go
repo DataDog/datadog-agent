@@ -81,6 +81,26 @@ type SocketEntry struct {
 	HasExtended bool
 }
 
+// Sockstat holds summary socket counters parsed from /proc/net/sockstat.
+type Sockstat struct {
+	TotalSockets int64
+	TCPInUse     int64
+	TCPOrphan    int64
+	TCPTimeWait  int64
+	TCPAlloc     int64
+	UDPInUse     int64
+	RAWInUse     int64
+	FRAGInUse    int64
+}
+
+// Sockstat6 holds IPv6 summary socket counters parsed from /proc/net/sockstat6.
+type Sockstat6 struct {
+	TCPInUse  int64
+	UDPInUse  int64
+	RAWInUse  int64
+	FRAGInUse int64
+}
+
 // validateProcPath rejects any procPath that contains ".." components and
 // returns the cleaned path for use in subsequent file operations.
 // The check is applied to the ORIGINAL path (before filepath.Clean) so that
@@ -157,4 +177,40 @@ func ReadUnix(ctx context.Context, procPath string) ([]SocketEntry, error) {
 		return nil, err
 	}
 	return readUnix(ctx, clean)
+}
+
+// ReadSockstat reads procPath/net/sockstat and returns IPv4/global socket summary counters.
+//
+// Sandbox bypass: same rationale as ReadTCP4.
+// Defence-in-depth: same ".." guard as ReadTCP4.
+func ReadSockstat(ctx context.Context, procPath string) (Sockstat, error) {
+	clean, err := validateProcPath(procPath)
+	if err != nil {
+		return Sockstat{}, err
+	}
+	return readSockstat(ctx, clean)
+}
+
+// ReadSockstat6 reads procPath/net/sockstat6 and returns IPv6 socket summary counters.
+//
+// Sandbox bypass: same rationale as ReadTCP4.
+// Defence-in-depth: same ".." guard as ReadTCP4.
+func ReadSockstat6(ctx context.Context, procPath string) (Sockstat6, error) {
+	clean, err := validateProcPath(procPath)
+	if err != nil {
+		return Sockstat6{}, err
+	}
+	return readSockstat6(ctx, clean)
+}
+
+// ReadSNMPTCPCurrEstab reads procPath/net/snmp and returns the Tcp CurrEstab counter.
+//
+// Sandbox bypass: same rationale as ReadTCP4.
+// Defence-in-depth: same ".." guard as ReadTCP4.
+func ReadSNMPTCPCurrEstab(ctx context.Context, procPath string) (int64, error) {
+	clean, err := validateProcPath(procPath)
+	if err != nil {
+		return 0, err
+	}
+	return readSNMPTCPCurrEstab(ctx, clean)
 }

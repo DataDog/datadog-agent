@@ -164,3 +164,48 @@ func TestFilterEntryShowAllVsListenOnly(t *testing.T) {
 	assert.True(t, filterEntry(opts, socketEntry{kind: sockTCP4, state: "ESTAB"}),
 		"showAll should override listenOnly")
 }
+
+// --- formatSummary & summaryFromEntries ---
+
+func TestFormatSummaryMatchesIproute2(t *testing.T) {
+	got := formatSummary(summaryStats{
+		totalSockets: 305,
+		tcpAlloc:     237,
+		tcpEstab:     137,
+		tcpOrphans:   0,
+		tcpTimeWait:  136,
+		tcp4InUse:    135,
+		tcp6InUse:    15,
+		udp4:         1,
+	})
+	want := "Total: 305\n" +
+		"TCP:   373 (estab 137, closed 223, orphaned 0, timewait 136)\n\n" +
+		"Transport Total     IP        IPv6\n" +
+		"RAW\t  0         0         0        \n" +
+		"UDP\t  1         1         0        \n" +
+		"TCP\t  150       135       15       \n" +
+		"INET\t  151       136       15       \n" +
+		"FRAG\t  0         0         0        \n\n"
+	assert.Equal(t, want, got)
+}
+
+func TestSummaryFromEntries(t *testing.T) {
+	entries := []socketEntry{
+		{kind: sockTCP4, state: "ESTAB"},
+		{kind: sockTCP4, state: "TIME-WAIT"},
+		{kind: sockTCP6, state: "LISTEN"},
+		{kind: sockUDP4, state: "UNCONN"},
+		{kind: sockUDP6, state: "UNCONN"},
+		{kind: sockUnix, state: "ESTAB"},
+	}
+	got := formatSummary(summaryFromEntries(entries))
+	want := "Total: 6\n" +
+		"TCP:   3 (estab 1, closed 1, orphaned 0, timewait 1)\n\n" +
+		"Transport Total     IP        IPv6\n" +
+		"RAW\t  0         0         0        \n" +
+		"UDP\t  2         1         1        \n" +
+		"TCP\t  2         1         1        \n" +
+		"INET\t  4         2         2        \n" +
+		"FRAG\t  0         0         0        \n\n"
+	assert.Equal(t, want, got)
+}
