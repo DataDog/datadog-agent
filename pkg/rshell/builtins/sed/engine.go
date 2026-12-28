@@ -170,6 +170,7 @@ type lineReader struct {
 	hasNext       bool
 	totalRead     int64
 	isRegularFile bool
+	maxTotalRead  int64 // per-operand read limit for non-regular files; defaults to MaxTotalReadBytes when <= 0
 
 	// Multi-file state (nil in single-scanner mode).
 	ctx      context.Context
@@ -216,6 +217,8 @@ func (lr *lineReader) closeCurrent() {
 		lr.curCloser = nil
 	}
 	lr.sc = nil
+	lr.totalRead = 0
+	lr.isRegularFile = false
 }
 
 func (lr *lineReader) close() {
@@ -287,10 +290,18 @@ func (lr *lineReader) advance() bool {
 				}
 			}
 			if scanned {
-				lr.nextLine = lr.sc.Text()
-				lr.nextLineFile = lr.curFile
 				// Add +1 to account for the newline delimiter stripped by Scanner.
 				lr.totalRead += int64(len(lr.sc.Bytes())) + 1
+				if lr.files != nil {
+					if err := lr.checkLimit(); err != nil {
+						lr.callCtx.Errf("sed: %s: %s\n", lr.curFile, lr.callCtx.PortableErr(err))
+						lr.failed = true
+						lr.closeCurrent()
+						continue
+					}
+				}
+				lr.nextLine = lr.sc.Text()
+				lr.nextLineFile = lr.curFile
 				lr.hasNext = true
 				return true
 			}
@@ -336,7 +347,11 @@ func (lr *lineReader) isLast() bool {
 }
 
 func (lr *lineReader) checkLimit() error {
-	if !lr.isRegularFile && lr.totalRead > MaxTotalReadBytes {
+	limit := lr.maxTotalRead
+	if limit <= 0 {
+		limit = MaxTotalReadBytes
+	}
+	if !lr.isRegularFile && lr.totalRead > limit {
 		return errors.New("input too large: read limit exceeded")
 	}
 	return nil

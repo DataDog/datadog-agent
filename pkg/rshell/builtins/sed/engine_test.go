@@ -1413,3 +1413,184 @@ func TestProcessFilesCancelledContextDuringDollarLookahead(t *testing.T) {
 		assert.Empty(t, errBuf.String())
 	})
 }
+
+// trackedNonRegularFile is an io.ReadWriteCloser stub backed by a non-regular
+// mode (FIFO) that records when Close is called.
+type trackedNonRegularFile struct {
+	io.Reader
+	closed bool
+}
+
+func (*trackedNonRegularFile) Write(p []byte) (int, error) { return len(p), nil }
+func (f *trackedNonRegularFile) Close() error {
+	f.closed = true
+	return nil
+}
+func (*trackedNonRegularFile) Stat() (os.FileInfo, error) {
+	return fakeFileInfo{mode: fs.ModeNamedPipe}, nil
+}
+
+func TestMultiFileLineReaderReadLimitContinuesToNextFile(t *testing.T) {
+	ctx := context.Background()
+	var stdout, stderr bytes.Buffer
+	var fifo *trackedNonRegularFile
+	var fifoClosedBeforeNextOpen bool
+
+	callCtx := &builtins.CallContext{
+		Stdout:      &stdout,
+		Stderr:      &stderr,
+		PortableErr: func(err error) string { return err.Error() },
+		OpenFile: func(_ context.Context, path string, _ int, _ os.FileMode) (io.ReadWriteCloser, error) {
+			switch path {
+			case "fifo":
+				fifo = &trackedNonRegularFile{Reader: strings.NewReader("ok\n0123456789\nnever\n")}
+				return fifo, nil
+			case "after.txt":
+				fifoClosedBeforeNextOpen = fifo != nil && fifo.closed
+				return nopWriteCloser{strings.NewReader("after\n")}, nil
+			default:
+				return nil, fmt.Errorf("unexpected path: %s", path)
+			}
+		},
+	}
+
+	prog, err := parseScript("", false)
+	require.NoError(t, err)
+	eng := &engine{
+		callCtx:  callCtx,
+		prog:     prog,
+		labelMap: buildLabelMap(prog),
+	}
+
+	lr := newMultiFileLineReader(ctx, callCtx, []string{"fifo", "after.txt"})
+	lr.maxTotalRead = 10
+	defer lr.close()
+
+	require.NoError(t, eng.processLines(ctx, lr))
+	assert.True(t, lr.failed, "per-operand read-limit failure must record failed")
+	assert.True(t, fifoClosedBeforeNextOpen, "offending input must be closed before advancing to the next operand")
+	assert.Equal(t, "ok\nafter\n", stdout.String())
+	assert.Equal(t, "sed: fifo: input too large: read limit exceeded\n", stderr.String())
+}
+
+func TestMultiFileLineReaderReadLimitStdinContinuesToNextFile(t *testing.T) {
+	ctx := context.Background()
+	var stdout, stderr bytes.Buffer
+
+	callCtx := &builtins.CallContext{
+		Stdin:       strings.NewReader("ok\n0123456789\n"),
+		Stdout:      &stdout,
+		Stderr:      &stderr,
+		PortableErr: func(err error) string { return err.Error() },
+		OpenFile: func(_ context.Context, path string, _ int, _ os.FileMode) (io.ReadWriteCloser, error) {
+			require.Equal(t, "after.txt", path)
+			return nopWriteCloser{strings.NewReader("after\n")}, nil
+		},
+	}
+
+	prog, err := parseScript("", false)
+	require.NoError(t, err)
+	eng := &engine{
+		callCtx:  callCtx,
+		prog:     prog,
+		labelMap: buildLabelMap(prog),
+	}
+
+	lr := newMultiFileLineReader(ctx, callCtx, []string{"-", "after.txt"})
+	lr.maxTotalRead = 10
+	defer lr.close()
+
+	require.NoError(t, eng.processLines(ctx, lr))
+	assert.True(t, lr.failed)
+	assert.Equal(t, "ok\nafter\n", stdout.String())
+	assert.Equal(t, "sed: standard input: input too large: read limit exceeded\n", stderr.String())
+}
+
+func TestMultiFileLineReaderReadLimitDollarAndN(t *testing.T) {
+	t.Run("dollar lookahead skips overflowing operand to next file", func(t *testing.T) {
+		ctx := context.Background()
+		var stdout, stderr bytes.Buffer
+		var fifo *trackedNonRegularFile
+		var fifoClosedBeforeNextOpen bool
+
+		callCtx := &builtins.CallContext{
+			Stdout:      &stdout,
+			Stderr:      &stderr,
+			PortableErr: func(err error) string { return err.Error() },
+			OpenFile: func(_ context.Context, path string, _ int, _ os.FileMode) (io.ReadWriteCloser, error) {
+				switch path {
+				case "fifo":
+					fifo = &trackedNonRegularFile{Reader: strings.NewReader("ok\n0123456789\n")}
+					return fifo, nil
+				case "after.txt":
+					fifoClosedBeforeNextOpen = fifo != nil && fifo.closed
+					return nopWriteCloser{strings.NewReader("after\n")}, nil
+				default:
+					return nil, fmt.Errorf("unexpected path: %s", path)
+				}
+			},
+		}
+
+		prog, err := parseScript("$p", false)
+		require.NoError(t, err)
+		eng := &engine{
+			callCtx:       callCtx,
+			prog:          prog,
+			labelMap:      buildLabelMap(prog),
+			suppressPrint: true,
+		}
+
+		lr := newMultiFileLineReader(ctx, callCtx, []string{"fifo", "after.txt"})
+		lr.maxTotalRead = 10
+		defer lr.close()
+
+		require.NoError(t, eng.processLines(ctx, lr))
+		assert.True(t, lr.failed)
+		assert.True(t, fifoClosedBeforeNextOpen)
+		assert.Equal(t, "after\n", stdout.String())
+		assert.Equal(t, "sed: fifo: input too large: read limit exceeded\n", stderr.String())
+	})
+
+	t.Run("N command joins with next operand after read-limit failure", func(t *testing.T) {
+		ctx := context.Background()
+		var stdout, stderr bytes.Buffer
+		var fifo *trackedNonRegularFile
+		var fifoClosedBeforeNextOpen bool
+
+		callCtx := &builtins.CallContext{
+			Stdout:      &stdout,
+			Stderr:      &stderr,
+			PortableErr: func(err error) string { return err.Error() },
+			OpenFile: func(_ context.Context, path string, _ int, _ os.FileMode) (io.ReadWriteCloser, error) {
+				switch path {
+				case "fifo":
+					fifo = &trackedNonRegularFile{Reader: strings.NewReader("a\n0123456789\n")}
+					return fifo, nil
+				case "after.txt":
+					fifoClosedBeforeNextOpen = fifo != nil && fifo.closed
+					return nopWriteCloser{strings.NewReader("b\n")}, nil
+				default:
+					return nil, fmt.Errorf("unexpected path: %s", path)
+				}
+			},
+		}
+
+		prog, err := parseScript(`N; s/\n/:/`, false)
+		require.NoError(t, err)
+		eng := &engine{
+			callCtx:  callCtx,
+			prog:     prog,
+			labelMap: buildLabelMap(prog),
+		}
+
+		lr := newMultiFileLineReader(ctx, callCtx, []string{"fifo", "after.txt"})
+		lr.maxTotalRead = 8
+		defer lr.close()
+
+		require.NoError(t, eng.processLines(ctx, lr))
+		assert.True(t, lr.failed)
+		assert.True(t, fifoClosedBeforeNextOpen)
+		assert.Equal(t, "a:b\n", stdout.String())
+		assert.Equal(t, "sed: fifo: input too large: read limit exceeded\n", stderr.String())
+	})
+}
