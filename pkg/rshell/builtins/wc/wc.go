@@ -171,7 +171,7 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 			c    counts
 		}
 		results := make([]fileResult, 0, len(files))
-		hasNonRegular := hasStdin // stdin (pipe) is non-regular
+		hasNonRegular := hasStdin && !isRegularFile(callCtx.Stdin)
 
 		for _, file := range files {
 			if ctx.Err() != nil {
@@ -536,4 +536,21 @@ func printCounts(callCtx *builtins.CallContext, c counts, opts options, width in
 		callCtx.Outf(" %s", name)
 	}
 	callCtx.Out("\n")
+}
+
+// stater is implemented by readers backed by an OS file (e.g. *os.File or a
+// context-cancellation wrapper around one), even though io.Reader does not
+// expose Stat.
+type stater interface {
+	Stat() (os.FileInfo, error)
+}
+
+// isRegularFile reports whether r is backed by a regular file.
+func isRegularFile(r any) bool {
+	sf, ok := r.(stater)
+	if !ok {
+		return false
+	}
+	fi, err := sf.Stat()
+	return err == nil && fi != nil && fi.Mode().IsRegular()
 }

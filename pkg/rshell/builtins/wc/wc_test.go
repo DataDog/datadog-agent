@@ -276,6 +276,47 @@ func TestWcStdinDash(t *testing.T) {
 	assert.Equal(t, "      2       3       6 -\n", stdout)
 }
 
+func TestWcStdinRegularFileRedirect(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "f1.txt", "one\ntwo\n")
+	writeFile(t, dir, "f2.txt", "hello world\n")
+
+	t.Run("implicit_multi_col_flags", func(t *testing.T) {
+		stdout, stderr, code := cmdRun(t, "wc -lc < f1.txt", dir)
+		assert.Equal(t, 0, code)
+		assert.Empty(t, stderr)
+		assert.Equal(t, "2 8\n", stdout)
+	})
+
+	t.Run("implicit_default", func(t *testing.T) {
+		stdout, stderr, code := cmdRun(t, "wc < f1.txt", dir)
+		assert.Equal(t, 0, code)
+		assert.Empty(t, stderr)
+		assert.Equal(t, "2 2 8\n", stdout)
+	})
+
+	t.Run("explicit_dash", func(t *testing.T) {
+		stdout, stderr, code := cmdRun(t, "wc - < f1.txt", dir)
+		assert.Equal(t, 0, code)
+		assert.Empty(t, stderr)
+		assert.Equal(t, "2 2 8 -\n", stdout)
+	})
+
+	t.Run("dash_with_regular_file", func(t *testing.T) {
+		stdout, stderr, code := cmdRun(t, "wc - f2.txt < f1.txt", dir)
+		assert.Equal(t, 0, code)
+		assert.Empty(t, stderr)
+		assert.Equal(t, " 2  2  8 -\n 1  2 12 f2.txt\n 3  4 20 total\n", stdout)
+	})
+
+	t.Run("pipe_still_pads_width_7", func(t *testing.T) {
+		stdout, stderr, code := cmdRun(t, "cat f1.txt | wc -lc", dir)
+		assert.Equal(t, 0, code)
+		assert.Empty(t, stderr)
+		assert.Equal(t, "      2       8\n", stdout)
+	})
+}
+
 func TestWcNilStdin(t *testing.T) {
 	dir := t.TempDir()
 	stdout, _, code := runScript(t, "wc", dir)

@@ -1,0 +1,15 @@
+# Verify that GNU wc does not pad regular-file stdin redirects to width 7
+# the way it pads non-regular (pipe) stdin.
+description: wc does not pad regular-file stdin redirect to width 7.
+setup:
+  files:
+    - path: input.txt
+      content: "one\ntwo\n"
+input:
+  allowed_paths: ["$DIR"]
+  script: |+
+    wc -lc < input.txt
+expect:
+  stdout: "2 8\n"
+  stderr: ""
+  exit_code: 0
