@@ -1314,32 +1314,102 @@ func TestProcessFilesDollarAddressWithEmptyAndMissingTrailingOperands(t *testing
 }
 
 func TestProcessFilesCancelledContextDuringDollarLookahead(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	prog, err := parseScript("$p", false)
-	require.NoError(t, err)
+	t.Run("during open", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		prog, err := parseScript("$p", false)
+		require.NoError(t, err)
 
-	var outBuf, errBuf bytes.Buffer
-	callCtx := &builtins.CallContext{
-		Stdout: &outBuf,
-		Stderr: &errBuf,
-		OpenFile: func(_ context.Context, path string, _ int, _ fs.FileMode) (io.ReadWriteCloser, error) {
-			if path == "a" {
-				return nopWriteCloser{strings.NewReader("a\n")}, nil
-			}
-			cancel()
-			return nil, ctx.Err()
-		},
-		PortableErr: func(e error) string { return e.Error() },
-	}
-	eng := &engine{
-		callCtx:       callCtx,
-		prog:          prog,
-		labelMap:      buildLabelMap(prog),
-		suppressPrint: true,
-	}
-	failed, _, err := eng.processFiles(ctx, callCtx, []string{"a", "b"})
-	require.ErrorIs(t, err, context.Canceled)
-	assert.False(t, failed, "cancellation must not be recorded as a per-file open error")
-	assert.Empty(t, outBuf.String(), "$ must not fire when lookahead was aborted by cancellation")
-	assert.Empty(t, errBuf.String())
+		var outBuf, errBuf bytes.Buffer
+		callCtx := &builtins.CallContext{
+			Stdout: &outBuf,
+			Stderr: &errBuf,
+			OpenFile: func(_ context.Context, path string, _ int, _ fs.FileMode) (io.ReadWriteCloser, error) {
+				if path == "a" {
+					return nopWriteCloser{strings.NewReader("a\n")}, nil
+				}
+				cancel()
+				return nil, ctx.Err()
+			},
+			PortableErr: func(e error) string { return e.Error() },
+		}
+		eng := &engine{
+			callCtx:       callCtx,
+			prog:          prog,
+			labelMap:      buildLabelMap(prog),
+			suppressPrint: true,
+		}
+		failed, _, err := eng.processFiles(ctx, callCtx, []string{"a", "b"})
+		require.ErrorIs(t, err, context.Canceled)
+		assert.False(t, failed, "cancellation must not be recorded as a per-file open error")
+		assert.Empty(t, outBuf.String(), "$ must not fire when lookahead was aborted by cancellation")
+		assert.Empty(t, errBuf.String())
+	})
+
+	t.Run("during clean EOF on final empty operand", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		prog, err := parseScript("$p", false)
+		require.NoError(t, err)
+
+		var outBuf, errBuf bytes.Buffer
+		callCtx := &builtins.CallContext{
+			Stdout: &outBuf,
+			Stderr: &errBuf,
+			OpenFile: func(_ context.Context, path string, _ int, _ fs.FileMode) (io.ReadWriteCloser, error) {
+				if path == "a" {
+					return nopWriteCloser{strings.NewReader("a\n")}, nil
+				}
+				return nopWriteCloser{&cancelAfterNReads{
+					r:           strings.NewReader(""),
+					cancelAfter: 1,
+					cancel:      cancel,
+				}}, nil
+			},
+			PortableErr: func(e error) string { return e.Error() },
+		}
+		eng := &engine{
+			callCtx:       callCtx,
+			prog:          prog,
+			labelMap:      buildLabelMap(prog),
+			suppressPrint: true,
+		}
+		failed, _, err := eng.processFiles(ctx, callCtx, []string{"a", "empty"})
+		require.ErrorIs(t, err, context.Canceled)
+		assert.False(t, failed)
+		assert.Empty(t, outBuf.String(), "$ must not fire when cancellation happened during clean EOF")
+		assert.Empty(t, errBuf.String())
+	})
+
+	t.Run("during successful scan on next operand", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		prog, err := parseScript("$!p", false)
+		require.NoError(t, err)
+
+		var outBuf, errBuf bytes.Buffer
+		callCtx := &builtins.CallContext{
+			Stdout: &outBuf,
+			Stderr: &errBuf,
+			OpenFile: func(_ context.Context, path string, _ int, _ fs.FileMode) (io.ReadWriteCloser, error) {
+				if path == "a" {
+					return nopWriteCloser{strings.NewReader("a\n")}, nil
+				}
+				return nopWriteCloser{&cancelAfterNReads{
+					r:           strings.NewReader("b\n"),
+					cancelAfter: 1,
+					cancel:      cancel,
+				}}, nil
+			},
+			PortableErr: func(e error) string { return e.Error() },
+		}
+		eng := &engine{
+			callCtx:       callCtx,
+			prog:          prog,
+			labelMap:      buildLabelMap(prog),
+			suppressPrint: true,
+		}
+		failed, _, err := eng.processFiles(ctx, callCtx, []string{"a", "b"})
+		require.ErrorIs(t, err, context.Canceled)
+		assert.False(t, failed)
+		assert.Empty(t, outBuf.String(), "$! must not fire when cancellation happened during scan")
+		assert.Empty(t, errBuf.String())
+	})
 }

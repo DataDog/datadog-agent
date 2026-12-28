@@ -268,8 +268,25 @@ func (lr *lineReader) openNextFile() bool {
 func (lr *lineReader) advance() bool {
 	lr.peeked = true
 	for {
+		if lr.ctx != nil {
+			if ctxErr := lr.ctx.Err(); ctxErr != nil {
+				lr.fatalErr = ctxErr
+				lr.closeCurrent()
+				lr.hasNext = false
+				return false
+			}
+		}
 		if lr.sc != nil {
-			if lr.sc.Scan() {
+			scanned := lr.sc.Scan()
+			if lr.ctx != nil {
+				if ctxErr := lr.ctx.Err(); ctxErr != nil {
+					lr.fatalErr = ctxErr
+					lr.closeCurrent()
+					lr.hasNext = false
+					return false
+				}
+			}
+			if scanned {
 				lr.nextLine = lr.sc.Text()
 				lr.nextLineFile = lr.curFile
 				// Add +1 to account for the newline delimiter stripped by Scanner.
@@ -280,12 +297,6 @@ func (lr *lineReader) advance() bool {
 			if err := lr.sc.Err(); err != nil {
 				if lr.files == nil {
 					// Single-scanner mode: preserve sc so caller observes lr.sc.Err().
-					lr.hasNext = false
-					return false
-				}
-				if ctxErr := lr.ctx.Err(); ctxErr != nil {
-					lr.fatalErr = ctxErr
-					lr.closeCurrent()
 					lr.hasNext = false
 					return false
 				}
