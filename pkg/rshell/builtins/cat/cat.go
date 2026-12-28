@@ -190,6 +190,7 @@ type state struct {
 	showNonprinting bool
 	lineNum         int
 	prevBlank       bool
+	midLine         bool
 }
 
 func openReader(ctx context.Context, callCtx *builtins.CallContext, file string) (io.ReadCloser, error) {
@@ -260,16 +261,18 @@ func catLines(ctx context.Context, callCtx *builtins.CallContext, file string, s
 		line := sc.Bytes()
 		content, term := splitTerminator(line)
 		hasTerm := len(term) > 0
-		blank := len(content) == 0 && hasTerm
+		atLineStart := !st.midLine
+		blank := atLineStart && len(content) == 0 && hasTerm
 
 		if st.squeezeBlank && blank && st.prevBlank {
 			continue
 		}
 		st.prevBlank = blank
+		st.midLine = !hasTerm
 
 		out = out[:0]
 
-		if (st.numberNonblank && !blank) || st.number {
+		if atLineStart && ((st.numberNonblank && !blank) || st.number) {
 			out = appendNumber(out, st.lineNum)
 			st.lineNum++
 		}
