@@ -11,7 +11,6 @@ from tasks.build_tags import get_default_build_tags
 from tasks.libs.build.bazel import build_binary_with_bazel
 from tasks.libs.common.color import color_message
 from tasks.libs.common.constants import ALLOWED_REPO_NIGHTLY_BRANCHES
-from tasks.libs.common.git import get_commit_sha
 from tasks.libs.common.go import go_build
 from tasks.libs.common.utils import REPO_PATH, bin_name, get_build_flags
 from tasks.libs.releasing.json import get_current_milestone
@@ -63,7 +62,7 @@ def _get_profiler_agent_version(ctx):
         version, _, commits, git_sha, _ = query_version_cached(ctx, major_version)
         return f"{version}-nightly.git.{commits}.{git_sha}"
 
-    git_sha = os.environ.get("CI_COMMIT_SHA", "")[:7] or get_commit_sha(ctx, short=True)
+    git_sha = os.environ["CI_COMMIT_SHA"][:7]
     branch = os.environ.get("CI_COMMIT_REF_SLUG")
     return f"{milestone}-devel.git.{git_sha}.{branch}"
 

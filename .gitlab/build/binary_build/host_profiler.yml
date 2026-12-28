@@ -13,6 +13,7 @@
     - when: on_success
   needs: []
   script:
+    # Sets PACKAGE_VERSION for RC and stable. The task adds --config=release itself
     - !reference [.bazel:setup_release_flags]
     - dda inv -- -e host-profiler.build --enable-bazel --arch "$ARCH"
   artifacts:
