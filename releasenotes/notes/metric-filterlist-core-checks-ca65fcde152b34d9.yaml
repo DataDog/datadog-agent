@@ -1,0 +1,8 @@
+---
+features:
+  - |
+    Add the ``metric_filterlist_core_checks`` settings to remove the 50 or the 80
+    least used metrics of the cpu, disk, file_handle, io, memory and network checks.
+    Set ``metric_filterlist_core_checks.remove_least_used`` to ``50`` or ``80``.
+    To keep some of these metrics, list them in
+    ``metric_filterlist_core_checks.except_exact``.

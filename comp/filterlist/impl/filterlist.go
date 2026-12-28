@@ -98,6 +98,7 @@ func NewFilterList(log log.Component, config config.Component, telemetryComp tel
 func loadMetricFilterListConfig(config config.Component, log log.Component) ([]string, bool, []metricname.PrefixRule) {
 	filterlist := config.GetStringSlice("metric_filterlist")
 	filterlistPrefix := config.GetBool("metric_filterlist_match_prefix")
+	filterlist = slices.Concat(filterlist, coreChecksFilterList(config, filterlistPrefix, log))
 	filterlist = normalizeMetricNames(filterlist, filterlistPrefix, log)
 
 	var metricPrefixEntries []MetricPrefixListEntry
