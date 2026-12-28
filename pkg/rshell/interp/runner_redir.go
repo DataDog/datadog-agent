@@ -6,7 +6,6 @@
 package interp
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -85,6 +84,56 @@ func hdocLiteralPart(buf *strings.Builder, part syntax.WordPart) {
 	}
 }
 
+// stripDashHdocTabs returns a copy of w with leading tab characters removed
+// from each physical line of literal parts, matching POSIX/Bash <<- behavior.
+// Tabs following an expansion or non-tab character on the same line are
+// preserved, and tabs produced by expansions are untouched.
+func stripDashHdocTabs(w *syntax.Word) *syntax.Word {
+	if w == nil {
+		return nil
+	}
+	parts := make([]syntax.WordPart, 0, len(w.Parts))
+	atLineStart := true
+	for _, wp := range w.Parts {
+		lit, ok := wp.(*syntax.Lit)
+		if !ok {
+			parts = append(parts, wp)
+			atLineStart = false
+			continue
+		}
+		s := lit.Value
+		if len(s) == 0 {
+			continue
+		}
+		if (!atLineStart || s[0] != '\t') && !strings.Contains(s, "\n\t") {
+			parts = append(parts, lit)
+			atLineStart = s[len(s)-1] == '\n'
+			continue
+		}
+		var sb strings.Builder
+		for {
+			if atLineStart {
+				s = strings.TrimLeft(s, "\t")
+			}
+			nl := strings.IndexByte(s, '\n')
+			if nl < 0 {
+				if len(s) > 0 {
+					sb.WriteString(s)
+					atLineStart = false
+				}
+				break
+			}
+			sb.WriteString(s[:nl+1])
+			s = s[nl+1:]
+			atLineStart = true
+		}
+		if sb.Len() > 0 {
+			parts = append(parts, &syntax.Lit{Value: sb.String()})
+		}
+	}
+	return &syntax.Word{Parts: parts}
+}
+
 func (r *Runner) hdocReader(ctx context.Context, rd *syntax.Redirect) (*os.File, error) {
 	pr, pw, err := os.Pipe()
 	if err != nil {
@@ -94,113 +143,42 @@ func (r *Runner) hdocReader(ctx context.Context, rd *syntax.Redirect) (*os.File,
 	// as pipe writes may block once the buffer gets full.
 	// We still construct and buffer the entire heredoc first,
 	// as doing it concurrently would lead to different semantics and be racy.
-	quoted := isQuotedHdoc(rd)
-	expandWord := func(w *syntax.Word) (string, error) {
-		if quoted {
-			return hdocLiteral(w), nil
-		}
-		return r.document(w)
+	word := rd.Hdoc
+	if rd.Op == syntax.DashHdoc {
+		word = stripDashHdocTabs(word)
 	}
-	if rd.Op != syntax.DashHdoc {
-		// Fast pre-check: if the raw literal content already exceeds the
-		// limit, reject before the expensive expansion pass. This avoids
-		// timeouts on very large heredocs (e.g. under the race detector).
-		if hdocWordRawSize(rd.Hdoc) > MaxHeredocBytes {
-			pr.Close()
-			pw.Close()
-			err := &expansionLimitError{message: fmt.Sprintf(
-				"heredoc: content exceeds maximum size (%d bytes)", MaxHeredocBytes)}
-			r.expandErr(err)
-			return nil, err
-		}
-		hdoc, err := expandWord(rd.Hdoc)
-		if err != nil {
-			pr.Close()
-			pw.Close()
-			r.expandErr(err)
-			return nil, err
-		}
-		if len(hdoc) > MaxHeredocBytes {
-			pr.Close()
-			pw.Close()
-			err := &expansionLimitError{message: fmt.Sprintf(
-				"heredoc: content exceeds maximum size (%d bytes)", MaxHeredocBytes)}
-			r.expandErr(err)
-			return nil, err
-		}
-		if err := r.chargeExpansionBytes(int64(len(hdoc))); err != nil {
-			pr.Close()
-			pw.Close()
-			r.expandErr(err)
-			return nil, err
-		}
-		go func() {
-			defer pw.Close()
-			const chunkSize = 32 * 1024
-			data := []byte(hdoc)
-			for len(data) > 0 {
-				if ctx.Err() != nil {
-					return
-				}
-				n := min(chunkSize, len(data))
-				if _, err := pw.Write(data[:n]); err != nil {
-					return
-				}
-				data = data[n:]
-			}
-		}()
-		return pr, nil
-	}
-	var buf bytes.Buffer
-	var cur []syntax.WordPart
-	var hdocErr error
-	flushLine := func() {
-		if hdocErr != nil {
-			return
-		}
-		expanded, err := expandWord(&syntax.Word{Parts: cur})
-		cur = cur[:0]
-		if err != nil {
-			hdocErr = err
-			return
-		}
-		newLen := buf.Len() + len(expanded)
-		if buf.Len() > 0 {
-			newLen++ // account for the '\n' separator
-		}
-		if newLen > MaxHeredocBytes {
-			hdocErr = &expansionLimitError{message: fmt.Sprintf(
-				"heredoc: content exceeds maximum size (%d bytes)", MaxHeredocBytes)}
-			return
-		}
-		if buf.Len() > 0 {
-			buf.WriteByte('\n')
-		}
-		buf.WriteString(expanded)
-	}
-	for _, wp := range rd.Hdoc.Parts {
-		lit, ok := wp.(*syntax.Lit)
-		if !ok {
-			cur = append(cur, wp)
-			continue
-		}
-		for i, part := range strings.Split(lit.Value, "\n") {
-			if i > 0 {
-				flushLine()
-				cur = cur[:0]
-			}
-			part = strings.TrimLeft(part, "\t")
-			cur = append(cur, &syntax.Lit{Value: part})
-		}
-	}
-	flushLine()
-	if hdocErr != nil {
+	// Fast pre-check: if the raw literal content already exceeds the
+	// limit, reject before the expensive expansion pass. This avoids
+	// timeouts on very large heredocs (e.g. under the race detector).
+	if hdocWordRawSize(word) > MaxHeredocBytes {
 		pr.Close()
 		pw.Close()
-		r.expandErr(hdocErr)
-		return nil, hdocErr
+		err := &expansionLimitError{message: fmt.Sprintf(
+			"heredoc: content exceeds maximum size (%d bytes)", MaxHeredocBytes)}
+		r.expandErr(err)
+		return nil, err
 	}
-	if err := r.chargeExpansionBytes(int64(buf.Len())); err != nil {
+	var hdoc string
+	if isQuotedHdoc(rd) {
+		hdoc = hdocLiteral(word)
+	} else {
+		hdoc, err = r.document(word)
+		if err != nil {
+			pr.Close()
+			pw.Close()
+			r.expandErr(err)
+			return nil, err
+		}
+	}
+	if len(hdoc) > MaxHeredocBytes {
+		pr.Close()
+		pw.Close()
+		err := &expansionLimitError{message: fmt.Sprintf(
+			"heredoc: content exceeds maximum size (%d bytes)", MaxHeredocBytes)}
+		r.expandErr(err)
+		return nil, err
+	}
+	if err := r.chargeExpansionBytes(int64(len(hdoc))); err != nil {
 		pr.Close()
 		pw.Close()
 		r.expandErr(err)
@@ -209,7 +187,7 @@ func (r *Runner) hdocReader(ctx context.Context, rd *syntax.Redirect) (*os.File,
 	go func() {
 		defer pw.Close()
 		const chunkSize = 32 * 1024
-		data := buf.Bytes()
+		data := []byte(hdoc)
 		for len(data) > 0 {
 			if ctx.Err() != nil {
 				return

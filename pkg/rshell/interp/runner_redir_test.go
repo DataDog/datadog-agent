@@ -133,3 +133,100 @@ func TestRunnerRedir_FdCheckPreventsCommandSubstitution(t *testing.T) {
 	assert.True(t, errors.Is(statErr, os.ErrNotExist),
 		"command substitution inside 3> target must not execute; sentinel was created")
 }
+
+// TestRunnerRedir_DashHdocTabStripping verifies POSIX/Bash <<- tab stripping:
+// leading tabs on physical lines are removed before expansion, tabs following
+// expansions or non-tab characters on the same line are preserved, and tabs
+// produced by expansions are untouched.
+func TestRunnerRedir_DashHdocTabStripping(t *testing.T) {
+	cases := []struct {
+		name       string
+		script     string
+		wantStdout string
+	}{
+		{
+			name:       "tab after variable expansion",
+			script:     "x=first\ncat <<-EOF\n\t$x\tsecond\n\tEOF\n",
+			wantStdout: "first\tsecond\n",
+		},
+		{
+			name:       "variable at col 0 followed by tab",
+			script:     "x=first\ncat <<-EOF\n$x\tsecond\nEOF\n",
+			wantStdout: "first\tsecond\n",
+		},
+		{
+			name:       "empty variable before tab preserves tab",
+			script:     "x=\"\"\ncat <<-EOF\n\t$x\tafter\n\tEOF\n",
+			wantStdout: "\tafter\n",
+		},
+		{
+			name:       "multiple expansions separated by tabs",
+			script:     "a=1\nb=2\nc=3\ncat <<-EOF\n\t$a\t$b\t$c\n\tEOF\n",
+			wantStdout: "1\t2\t3\n",
+		},
+		{
+			name:       "command substitution followed by tab",
+			script:     "cat <<-EOF\n\t$(echo hi)\tafter\n\tEOF\n",
+			wantStdout: "hi\tafter\n",
+		},
+		{
+			name:       "tabs produced by variable expansion preserved",
+			script:     "x=$(printf '\\tline1\\n\\tline2')\ncat <<-EOF\n\t$x\n\tEOF\n",
+			wantStdout: "\tline1\n\tline2\n",
+		},
+		{
+			name:       "tabs produced by command substitution preserved",
+			script:     "cat <<-EOF\n\t$(printf '\\tfoo\\n\\tbar')\tbaz\n\tEOF\n",
+			wantStdout: "\tfoo\n\tbar\tbaz\n",
+		},
+		{
+			name:       "leading empty line preserved",
+			script:     "cat <<-EOF\n\n\thello\n\tEOF\n",
+			wantStdout: "\nhello\n",
+		},
+		{
+			name:       "leading tab-only line preserved as blank line",
+			script:     "cat <<-EOF\n\t\n\thello\n\tEOF\n",
+			wantStdout: "\nhello\n",
+		},
+		{
+			name:       "only a single tab-only line",
+			script:     "cat <<-EOF\n\t\n\tEOF\n",
+			wantStdout: "\n",
+		},
+		{
+			name:       "quoted delimiter preserves dollar and internal tab",
+			script:     "x=first\ncat <<-'EOF'\n\t$x\tsecond\n\tEOF\n",
+			wantStdout: "$x\tsecond\n",
+		},
+		{
+			name:       "line continuation after text preserves tab on next physical line",
+			script:     "cat <<-EOF\n\tfoo\\\n\tbar\n\tEOF\n",
+			wantStdout: "foo\tbar\n",
+		},
+		{
+			name:       "line continuation after only tabs strips next line tabs",
+			script:     "cat <<-EOF\n\t\\\n\tbar\n\tEOF\n",
+			wantStdout: "bar\n",
+		},
+		{
+			name:       "repeated execution in loop does not mutate AST",
+			script:     "for x in a b; do\ncat <<-EOF\n\t$x\tcol2\n\tEOF\ndone\n",
+			wantStdout: "a\tcol2\nb\tcol2\n",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			r, err := New(allowAllCommandsOpt(), StdIO(nil, &stdout, &stderr))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = r.Close() })
+
+			err = r.Run(context.Background(), parseScript(t, tc.script))
+			require.NoError(t, err, "stderr=%q", stderr.String())
+			assert.Equal(t, tc.wantStdout, stdout.String())
+			assert.Empty(t, stderr.String())
+		})
+	}
+}

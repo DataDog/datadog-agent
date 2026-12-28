@@ -1,0 +1,7 @@
+description: Heredoc-dash preserves tabs produced by variable and command expansions and leading empty lines.
+input:
+  script: "x=$(printf '\\tline1\\n\\tline2')\ncat <<-EOF\n\t\n\t$x\n\t$(printf '\\tindented')\tafter\n\tEOF\n"
+expect:
+  stdout: "\n\tline1\n\tline2\n\tindented\tafter\n"
+  stderr: ""
+  exit_code: 0
