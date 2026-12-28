@@ -141,6 +141,9 @@ func TestScrubberValueSpans(t *testing.T) {
 		{[]string{"--password", "\"a --token b c\""}, []string{"--password", "********"}},
 		{[]string{"--password", "--secret=", "x"}, []string{"--password", "********", "x"}},
 		{[]string{"--token", "secretname", "tokenfile", "abc"}, []string{"--token", "********", "tokenfile", "********"}},
+		{[]string{"--password", "--api_key", "tokenfile", "abc"}, []string{"--password", "********", "********", "********"}},
+		{[]string{"--password", "--api_key", "tokenfile", "secretname", "VALUE"}, []string{"--password", "********", "********", "********", "********"}},
+		{[]string{"--password", "secretX", "--token", "api_keyZ", "VALUE"}, []string{"--password", "********", "--token", "********", "********"}},
 	} {
 		assert.Equal(t, tt.want, scrubber.ScrubCommand(tt.in), "ScrubCommand(%q)", tt.in)
 	}
