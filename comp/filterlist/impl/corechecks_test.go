@@ -165,18 +165,27 @@ func TestCoreChecksSurviveRemoteConfig(t *testing.T) {
 
 func TestCoreChecksIgnoreMatchPrefixWithRemoteConfig(t *testing.T) {
 	fl := newTestFilterList(t, map[string]interface{}{
+		"metric_filterlist":                               []string{"local"},
 		"metric_filterlist_match_prefix":                  true,
 		"metric_filterlist_core_checks.remove_least_used": 50,
 	})
 	callback := func(string, state.ApplyStatus) {}
 
-	for _, updates := range []map[string]state.RawConfig{
-		{"config1": {Config: []byte(`{"blocked_metrics": {"by_name": {"values": [{"metric_name": "rc.metric"}]}}}`)}},
-		{},
-	} {
-		fl.onFilterListUpdateCallback(updates, callback)
-		matcher := fl.GetMetricFilterList()
-		require.True(t, matcher.Test("system.net.tcp.in_csum_errors"))
-		require.False(t, matcher.Test("system.net.tcp.in_csum_errors.count"))
-	}
+	// An update with only prefix rules keeps the local metric_filterlist_match_prefix.
+	fl.onFilterListUpdateCallback(map[string]state.RawConfig{
+		"config1": {Config: []byte(`{"metric_filterlist_prefix": {"by_prefix": {"values": [{"prefix": "rc.prefixed."}]}}}`)},
+	}, callback)
+	matcher := fl.GetMetricFilterList()
+	require.True(t, matcher.Test("rc.prefixed.metric"))
+	require.True(t, matcher.Test("local.metric"), "metric_filterlist_match_prefix is still on")
+	require.True(t, matcher.Test("system.net.tcp.in_csum_errors"))
+	require.False(t, matcher.Test("system.net.tcp.in_csum_errors.count"))
+
+	// No RC configuration: restore from the local config.
+	fl.onFilterListUpdateCallback(map[string]state.RawConfig{}, callback)
+	matcher = fl.GetMetricFilterList()
+	require.False(t, matcher.Test("rc.prefixed.metric"))
+	require.True(t, matcher.Test("local.metric"))
+	require.True(t, matcher.Test("system.net.tcp.in_csum_errors"))
+	require.False(t, matcher.Test("system.net.tcp.in_csum_errors.count"))
 }
