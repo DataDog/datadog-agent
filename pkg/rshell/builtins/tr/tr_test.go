@@ -12,10 +12,12 @@
 package tr_test
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -433,4 +435,54 @@ func TestTrFowler(t *testing.T) {
 	stdout, _, code := trRun(t, "aha", "ah -H")
 	assert.Equal(t, 0, code)
 	assert.Equal(t, "-H-", stdout)
+}
+
+// --- Broken pipe & write error handling ---
+
+type failingWriter struct{ err error }
+
+func (w failingWriter) Write([]byte) (int, error) { return 0, w.err }
+
+func TestTrBrokenPipeWithHead(t *testing.T) {
+	dir := t.TempDir()
+	// Write enough data (>512 KiB) to exceed OS pipe buffers so downstream head
+	// closes the pipe while both tr stages are still writing.
+	line := "hello   world   foo   bar\r\n"
+	writeFile(t, dir, "in.txt", strings.Repeat(line, 20000))
+
+	stdout, stderr, code := runScript(
+		t,
+		`cat in.txt | tr -d '\r' | tr -s ' ' | head -n 5`,
+		dir,
+		interp.AllowedPaths([]string{dir}),
+	)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, strings.Repeat("hello world foo bar\n", 5), stdout)
+	assert.Empty(t, stderr)
+}
+
+func TestTrWriteErrorHandling(t *testing.T) {
+	t.Run("broken pipe is silent", func(t *testing.T) {
+		var errBuf bytes.Buffer
+		_, _, code := runScript(
+			t,
+			"tr a b",
+			t.TempDir(),
+			interp.StdIO(strings.NewReader("aaaa\n"), failingWriter{syscall.EPIPE}, &errBuf),
+		)
+		assert.Equal(t, 0, code)
+		assert.Empty(t, errBuf.String())
+	})
+
+	t.Run("non-pipe write error is reported", func(t *testing.T) {
+		var errBuf bytes.Buffer
+		_, _, code := runScript(
+			t,
+			"tr a b",
+			t.TempDir(),
+			interp.StdIO(strings.NewReader("aaaa\n"), failingWriter{syscall.ENOSPC}, &errBuf),
+		)
+		assert.Equal(t, 1, code)
+		assert.Contains(t, errBuf.String(), "tr: write error:")
+	})
 }
