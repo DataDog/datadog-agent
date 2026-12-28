@@ -238,8 +238,7 @@ namespace Datadog.CustomActions.Native
                     svc.Refresh();
                     if (svc.Status != ServiceControllerStatus.Stopped && svc.Status != ServiceControllerStatus.StopPending)
                     {
-                        // Preserve .NET's handling of dependent services.
-                        svc.Stop();
+                        StopWithInactiveDependentRetry(new WindowsService(svc), timeout, stopwatch, log);
                     }
                     var remaining = timeout - stopwatch.Elapsed;
                     if (remaining <= TimeSpan.Zero)
@@ -288,6 +287,42 @@ namespace Datadog.CustomActions.Native
             {
                 originalProcess?.Dispose();
             }
+        }
+
+        // Keep .NET's dependent-service handling. If a dependent stops between its
+        // status check and stop command, refresh the cached list and try once more.
+        internal static void StopWithInactiveDependentRetry(IWindowsService service, TimeSpan timeout, Stopwatch stopwatch, Action<string> log)
+        {
+            try
+            {
+                service.Stop();
+            }
+            catch (Exception stopError) when (IsServiceNotActiveError(stopError))
+            {
+                service.Refresh();
+                if (service.Status == ServiceControllerStatus.Stopped || service.Status == ServiceControllerStatus.StopPending)
+                {
+                    return;
+                }
+                if (stopwatch.Elapsed >= timeout)
+                {
+                    throw;
+                }
+                log?.Invoke($"Stop of service {service.ServiceName} reported an inactive service: {stopError}; refreshing and retrying");
+                service.Stop();
+            }
+        }
+
+        internal static bool IsServiceNotActiveError(Exception error)
+        {
+            for (var current = error; current != null; current = current.InnerException)
+            {
+                if (current is Win32Exception win32 && win32.NativeErrorCode == 1062) // ERROR_SERVICE_NOT_ACTIVE
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private static bool IsTerminationAllowed()

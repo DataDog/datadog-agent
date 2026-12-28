@@ -1,7 +1,7 @@
 ---
 fixes:
   - |
-    Avoid a Windows Agent MSI stop failure when a service reaches Stopped despite
-    an error from its stop request. When a service remains active, attempt a
-    verified process fallback only if TerminatePolicy permits it and the MSI can
-    open the process for termination.
+    Retry a Windows Agent MSI service stop when a dependent becomes inactive
+    during the stop request. If the target is already stopped, continue without
+    an error; otherwise attempt a verified process fallback only when permitted
+    by TerminatePolicy and process permissions.

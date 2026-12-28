@@ -6,6 +6,7 @@ using Moq;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Linq;
 using System.ServiceProcess;
 using Xunit;
@@ -15,6 +16,88 @@ namespace CustomActions.Tests.Service
     public class ServiceCustomActionTests : ServiceCustomActionsTestSetup
     {
         public ServiceCustomActionsTestSetup Test { get; } = new();
+
+        [Theory]
+        [InlineData(1062, true)]  // ERROR_SERVICE_NOT_ACTIVE: stopped during .NET's dependent stop
+        [InlineData(1051, false)] // ERROR_DEPENDENT_SERVICES_RUNNING: a different error
+        [InlineData(1060, false)] // ERROR_SERVICE_DOES_NOT_EXIST
+        [InlineData(5, false)]    // access denied must not be retried
+        public void OnlyRetryAnInactiveServiceStop(int errorCode, bool expected)
+        {
+            var error = new InvalidOperationException("Cannot stop a dependent service", new Win32Exception(errorCode));
+            Assert.Equal(expected, Datadog.CustomActions.Native.ServiceController.IsServiceNotActiveError(error));
+        }
+
+        [Fact]
+        public void DoNotRetryAnExceptionBasedOnlyOnItsMessage()
+        {
+            Assert.False(Datadog.CustomActions.Native.ServiceController.IsServiceNotActiveError(
+                new InvalidOperationException("The service has not been started")));
+        }
+
+        [Fact]
+        public void RetryStopAfterDependentBecameInactive()
+        {
+            var service = new Mock<IWindowsService>();
+            service.SetupGet(s => s.ServiceName).Returns(Constants.AgentServiceName);
+            service.SetupGet(s => s.Status).Returns(ServiceControllerStatus.Running);
+            var attempts = 0;
+            service.Setup(s => s.Stop()).Callback(() =>
+            {
+                if (++attempts == 1)
+                {
+                    throw new InvalidOperationException("Cannot stop dd-procmgr-service", new Win32Exception(1062));
+                }
+            });
+            var messages = new List<string>();
+
+            Datadog.CustomActions.Native.ServiceController.StopWithInactiveDependentRetry(
+                service.Object, TimeSpan.FromMinutes(3), Stopwatch.StartNew(), messages.Add);
+
+            Assert.Equal(2, attempts);
+            service.Verify(s => s.Refresh(), Times.Once);
+            Assert.Contains(messages, message => message.Contains("retrying"));
+        }
+
+        [Fact]
+        public void AlreadyStoppedParentNeedsNoRetryAfterDependentError()
+        {
+            var service = new Mock<IWindowsService>();
+            service.SetupGet(s => s.Status).Returns(ServiceControllerStatus.Stopped);
+            service.Setup(s => s.Stop()).Throws(new InvalidOperationException("dependent stopped", new Win32Exception(1062)));
+
+            Datadog.CustomActions.Native.ServiceController.StopWithInactiveDependentRetry(
+                service.Object, TimeSpan.FromMinutes(3), Stopwatch.StartNew(), null);
+
+            service.Verify(s => s.Stop(), Times.Once);
+            service.Verify(s => s.Refresh(), Times.Once);
+        }
+
+        [Theory]
+        [InlineData(1051)]
+        [InlineData(5)]
+        public void DoNotRetryOtherStopErrors(int code)
+        {
+            var service = new Mock<IWindowsService>();
+            service.Setup(s => s.Stop()).Throws(new InvalidOperationException("cannot stop", new Win32Exception(code)));
+
+            Assert.Throws<InvalidOperationException>(() => Datadog.CustomActions.Native.ServiceController.StopWithInactiveDependentRetry(
+                service.Object, TimeSpan.FromMinutes(3), Stopwatch.StartNew(), null));
+            service.Verify(s => s.Stop(), Times.Once);
+            service.Verify(s => s.Refresh(), Times.Never);
+        }
+
+        [Fact]
+        public void DoNotRetryInactiveDependentAfterTimeout()
+        {
+            var service = new Mock<IWindowsService>();
+            service.SetupGet(s => s.Status).Returns(ServiceControllerStatus.Running);
+            service.Setup(s => s.Stop()).Throws(new InvalidOperationException("dependent stopped", new Win32Exception(1062)));
+
+            Assert.Throws<InvalidOperationException>(() => Datadog.CustomActions.Native.ServiceController.StopWithInactiveDependentRetry(
+                service.Object, TimeSpan.Zero, Stopwatch.StartNew(), null));
+            service.Verify(s => s.Stop(), Times.Once);
+        }
 
         [Theory]
         [InlineData(null, true)]
