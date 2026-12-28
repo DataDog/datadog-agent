@@ -134,6 +134,56 @@ func stripDashHdocTabs(w *syntax.Word) *syntax.Word {
 	return &syntax.Word{Parts: parts}
 }
 
+// expandDashHdoc expands a tab-stripped <<- heredoc one physical line at a
+// time so checkWordExpansionSize's per-CmdSubst intermediate reservation does
+// not accumulate across unrelated lines, while still bounding the total
+// expanded heredoc to MaxHeredocBytes.
+func (r *Runner) expandDashHdoc(word *syntax.Word) (string, error) {
+	if word == nil {
+		return "", nil
+	}
+	var buf strings.Builder
+	var cur []syntax.WordPart
+	flushLine := func() error {
+		if len(cur) == 0 {
+			return nil
+		}
+		expanded, err := r.document(&syntax.Word{Parts: cur}, MaxHeredocBytes-buf.Len())
+		cur = cur[:0]
+		if err != nil {
+			return err
+		}
+		buf.WriteString(expanded)
+		return nil
+	}
+	for _, wp := range word.Parts {
+		lit, ok := wp.(*syntax.Lit)
+		if !ok {
+			cur = append(cur, wp)
+			continue
+		}
+		s := lit.Value
+		for {
+			nl := strings.IndexByte(s, '\n')
+			if nl < 0 {
+				if len(s) > 0 {
+					cur = append(cur, &syntax.Lit{Value: s})
+				}
+				break
+			}
+			cur = append(cur, &syntax.Lit{Value: s[:nl+1]})
+			if err := flushLine(); err != nil {
+				return "", err
+			}
+			s = s[nl+1:]
+		}
+	}
+	if err := flushLine(); err != nil {
+		return "", err
+	}
+	return buf.String(), nil
+}
+
 func (r *Runner) hdocReader(ctx context.Context, rd *syntax.Redirect) (*os.File, error) {
 	pr, pw, err := os.Pipe()
 	if err != nil {
@@ -159,16 +209,19 @@ func (r *Runner) hdocReader(ctx context.Context, rd *syntax.Redirect) (*os.File,
 		return nil, err
 	}
 	var hdoc string
-	if isQuotedHdoc(rd) {
+	switch {
+	case isQuotedHdoc(rd):
 		hdoc = hdocLiteral(word)
-	} else {
-		hdoc, err = r.document(word)
-		if err != nil {
-			pr.Close()
-			pw.Close()
-			r.expandErr(err)
-			return nil, err
-		}
+	case rd.Op == syntax.DashHdoc:
+		hdoc, err = r.expandDashHdoc(word)
+	default:
+		hdoc, err = r.document(word, MaxHeredocBytes)
+	}
+	if err != nil {
+		pr.Close()
+		pw.Close()
+		r.expandErr(err)
+		return nil, err
 	}
 	if len(hdoc) > MaxHeredocBytes {
 		pr.Close()

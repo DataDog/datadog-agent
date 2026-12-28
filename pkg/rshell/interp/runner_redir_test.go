@@ -11,6 +11,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -229,4 +230,55 @@ func TestRunnerRedir_DashHdocTabStripping(t *testing.T) {
 			assert.Empty(t, stderr.String())
 		})
 	}
+}
+
+// TestRunnerRedir_DashHdocPerLineExpansionLimits verifies that <<- expands one
+// physical line at a time so per-CmdSubst intermediate reservations do not
+// accumulate across lines, while per-line intermediate limits and total
+// accumulated heredoc size limits are still enforced.
+func TestRunnerRedir_DashHdocPerLineExpansionLimits(t *testing.T) {
+	t.Run("many cmdsubst lines succeed", func(t *testing.T) {
+		const lines = 12
+		script := "cat <<-EOF\n" + strings.Repeat("\t$(echo x)\tcol2\n", lines) + "\tEOF\n"
+		want := strings.Repeat("x\tcol2\n", lines)
+
+		var stdout, stderr bytes.Buffer
+		r, err := New(allowAllCommandsOpt(), StdIO(nil, &stdout, &stderr))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = r.Close() })
+
+		err = r.Run(context.Background(), parseScript(t, script))
+		require.NoError(t, err, "stderr=%q", stderr.String())
+		assert.Equal(t, want, stdout.String())
+		assert.Empty(t, stderr.String())
+	})
+
+	t.Run("accumulated size across lines enforces MaxHeredocBytes", func(t *testing.T) {
+		value := strings.Repeat("x", 1<<20)
+		script := "cat <<-EOF\n" + strings.Repeat("\t$X\n", 11) + "\tEOF\necho SHOULD_NOT_RUN\n"
+
+		var stdout, stderr bytes.Buffer
+		r, err := New(allowAllCommandsOpt(), Env("X="+value), StdIO(nil, &stdout, &stderr))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = r.Close() })
+
+		err = r.Run(context.Background(), parseScript(t, script))
+		require.Error(t, err)
+		assert.Empty(t, stdout.String())
+		assert.Contains(t, stderr.String(), "heredoc: content exceeds maximum size")
+	})
+
+	t.Run("single line exceeding intermediate cmdsubst reservation still rejected", func(t *testing.T) {
+		script := "cat <<-EOF\n\t" + strings.Repeat("$(echo x)", 11) + "\n\tEOF\n"
+
+		var stdout, stderr bytes.Buffer
+		r, err := New(allowAllCommandsOpt(), StdIO(nil, &stdout, &stderr))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = r.Close() })
+
+		err = r.Run(context.Background(), parseScript(t, script))
+		require.Error(t, err)
+		assert.Empty(t, stdout.String())
+		assert.Contains(t, stderr.String(), "expansion exceeds maximum intermediate size")
+	})
 }

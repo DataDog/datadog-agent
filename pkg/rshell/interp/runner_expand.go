@@ -827,13 +827,13 @@ func (r *Runner) literalBounded(word *syntax.Word, limit int64, message string) 
 	return str
 }
 
-func (r *Runner) document(word *syntax.Word) (string, error) {
+func (r *Runner) document(word *syntax.Word, limit int) (string, error) {
 	message := fmt.Sprintf("heredoc: content exceeds maximum size (%d bytes)", MaxHeredocBytes)
-	if err := r.checkWordExpansionSize(word, MaxHeredocBytes, message); err != nil {
+	if err := r.checkWordExpansionSize(word, int64(limit), message); err != nil {
 		return "", err
 	}
 	str, err := expand.Document(r.ecfg, word)
-	if err == nil && len(str) > MaxHeredocBytes {
+	if err == nil && len(str) > limit {
 		err = &expansionLimitError{message: message}
 	}
 	if err != nil {
