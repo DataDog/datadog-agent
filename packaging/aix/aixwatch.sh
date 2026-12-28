@@ -43,10 +43,9 @@ DRYRUN=${AIXWATCH_DRYRUN:-0}
 SESSION_PATTERN=${AIXWATCH_SESSION_PATTERN:-"bash /tmp/aix_run_cmd_"}
 ORPHAN_PATTERN=${AIXWATCH_ORPHAN_PATTERN:-"/opt/dd-build"}
 
-# Heartbeat interval, and the grace period given to a TERM'd workload
-# before the watchdog forces or re-arms, in heartbeats.
+# Heartbeat interval; also the grace given to a TERM'd workload before
+# the watchdog escalates to SIGKILL.
 HEARTBEAT=30
-GRACE_TICKS=4
 
 # Lifecycle events go to syslog at notice; events an operator should
 # see in the syslog stream (preemptions, degradations) at warning.
@@ -142,7 +141,6 @@ preempt() {
 }
 
 ARMED=1
-TICKS=0
 log "aixwatch started (pid $$, warn=$WARN pages, force=$FORCE pages, dryrun=$DRYRUN)"
 
 while :; do
@@ -170,37 +168,25 @@ while :; do
     fi
 
     if [ -n "$f" ]; then
-        if [ "$ARMED" = 1 ]; then
-            if [ "$f" -lt "$FORCE" ]; then
-                preempt KILL "$f"
-                ARMED=0
-                TICKS=0
-            elif [ "$f" -lt "$WARN" ]; then
+        # Two-stage preemption: below FORCE, force-kill every heartbeat.
+        # Between FORCE and WARN, TERM once, then KILL on the next
+        # heartbeat if the TERMed workload did not recover us - one
+        # heartbeat is enough for a well-behaved process tree to stop.
+        # Any reading at or above WARN re-arms the graceful pass, so a
+        # fresh dip (e.g. the next CI job) always gets TERM first.
+        if [ "$f" -lt "$FORCE" ]; then
+            preempt KILL "$f"
+            ARMED=0
+        elif [ "$f" -lt "$WARN" ]; then
+            if [ "$ARMED" = 1 ]; then
                 preempt TERM "$f"
                 ARMED=0
-                TICKS=0
-            fi
-        else
-            TICKS=$((TICKS + 1))
-            if [ "$f" -lt "$FORCE" ]; then
+            else
                 preempt KILL "$f"
-                TICKS=0
-            elif [ "$f" -ge $((WARN * 2)) ]; then
-                log "recovered (free_ps=$f) - rearming"
-                ARMED=1
-            elif [ "$f" -lt "$WARN" ]; then
-                # Still below the warn line: if the earlier TERM has not
-                # recovered us within the grace period, force.
-                if [ "$TICKS" -ge "$GRACE_TICKS" ]; then
-                    preempt KILL "$f"
-                    TICKS=0
-                fi
-            elif [ "$TICKS" -ge "$GRACE_TICKS" ]; then
-                # Settled above the warn line without full recovery: rearm
-                # so the next dip gets a fresh graceful pass.
-                log "rearming after grace period (free_ps=$f)"
-                ARMED=1
             fi
+        elif [ "$ARMED" = 0 ]; then
+            log "recovered (free_ps=$f) - rearming"
+            ARMED=1
         fi
     fi
 
