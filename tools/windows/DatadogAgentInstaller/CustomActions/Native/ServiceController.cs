@@ -289,27 +289,39 @@ namespace Datadog.CustomActions.Native
             }
         }
 
-        // Keep .NET's dependent-service handling. If a dependent stops between its
-        // status check and stop command, refresh the cached list and try once more.
+        // Keep .NET's dependent-service handling. A dependent may stop between its
+        // status check and stop command; only retry that error while time remains.
         internal static void StopWithInactiveDependentRetry(IWindowsService service, TimeSpan timeout, Stopwatch stopwatch, Action<string> log)
         {
-            try
+            var inactiveErrors = 0;
+            while (true)
             {
-                service.Stop();
-            }
-            catch (Exception stopError) when (IsServiceNotActiveError(stopError))
-            {
-                service.Refresh();
-                if (service.Status == ServiceControllerStatus.Stopped || service.Status == ServiceControllerStatus.StopPending)
+                try
                 {
+                    service.Stop();
                     return;
                 }
-                if (stopwatch.Elapsed >= timeout)
+                catch (Exception stopError) when (IsServiceNotActiveError(stopError))
                 {
-                    throw;
+                    inactiveErrors++;
+                    var remaining = timeout - stopwatch.Elapsed;
+                    // The first retry can be immediate. Pace repeated errors to avoid
+                    // spinning if the dependent keeps changing state.
+                    if (inactiveErrors > 1 && remaining > TimeSpan.Zero)
+                    {
+                        Thread.Sleep(TimeSpan.FromMilliseconds(Math.Min(250, remaining.TotalMilliseconds)));
+                    }
+                    service.Refresh(); // Discard .NET's cached dependent-service list.
+                    if (service.Status == ServiceControllerStatus.Stopped || service.Status == ServiceControllerStatus.StopPending)
+                    {
+                        return;
+                    }
+                    if (stopwatch.Elapsed >= timeout)
+                    {
+                        throw;
+                    }
+                    log?.Invoke($"Stop of service {service.ServiceName} reported an inactive service: {stopError}; refreshing and retrying");
                 }
-                log?.Invoke($"Stop of service {service.ServiceName} reported an inactive service: {stopError}; refreshing and retrying");
-                service.Stop();
             }
         }
 

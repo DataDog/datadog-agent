@@ -60,10 +60,34 @@ namespace CustomActions.Tests.Service
         }
 
         [Fact]
-        public void AlreadyStoppedParentNeedsNoRetryAfterDependentError()
+        public void RetryAgainWhenMultipleDependentsBecomeInactive()
         {
             var service = new Mock<IWindowsService>();
-            service.SetupGet(s => s.Status).Returns(ServiceControllerStatus.Stopped);
+            service.SetupGet(s => s.ServiceName).Returns(Constants.AgentServiceName);
+            service.SetupGet(s => s.Status).Returns(ServiceControllerStatus.Running);
+            var attempts = 0;
+            service.Setup(s => s.Stop()).Callback(() =>
+            {
+                if (++attempts <= 2)
+                {
+                    throw new InvalidOperationException("Dependent stopped", new Win32Exception(1062));
+                }
+            });
+
+            Datadog.CustomActions.Native.ServiceController.StopWithInactiveDependentRetry(
+                service.Object, TimeSpan.FromMinutes(3), Stopwatch.StartNew(), null);
+
+            Assert.Equal(3, attempts);
+            service.Verify(s => s.Refresh(), Times.Exactly(2));
+        }
+
+        [Theory]
+        [InlineData(ServiceControllerStatus.Stopped)]
+        [InlineData(ServiceControllerStatus.StopPending)]
+        public void DoNotRetryParentAlreadyStoppingAfterDependentError(ServiceControllerStatus status)
+        {
+            var service = new Mock<IWindowsService>();
+            service.SetupGet(s => s.Status).Returns(status);
             service.Setup(s => s.Stop()).Throws(new InvalidOperationException("dependent stopped", new Win32Exception(1062)));
 
             Datadog.CustomActions.Native.ServiceController.StopWithInactiveDependentRetry(
