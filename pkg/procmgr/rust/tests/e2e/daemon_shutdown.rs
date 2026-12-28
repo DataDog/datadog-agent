@@ -7,8 +7,8 @@
 //! the environment, SIGTERM, or SIGINT. Also covers a stop that arrives during startup, and the
 //! staging directory cleanup that runs at shutdown.
 //!
-//! The `startup_stop` module drives the daemon directly with `DaemonHandle`, because it needs a
-//! FIFO to hold the daemon in the middle of its start pass. `TestEnv` does not expose that.
+//! The `startup_stop` module drives the daemon directly with `DaemonHandle`, because its daemons
+//! stop or fail before they are ready, and `TestEnv::start` waits for readiness.
 
 #[cfg(unix)]
 use crate::helpers::{ProcessExpect, ReloadExpect};
@@ -461,10 +461,7 @@ fn release_member(procmgr: &TestEnv) {
 #[cfg(unix)]
 fn stop_while_member_waits(procmgr: &mut TestEnv) -> std::process::ExitStatus {
     procmgr.send_daemon_sigterm();
-    assert!(
-        procmgr.daemon().wait_for_log_default(WAITING_FOR_GROUPS),
-        "the daemon should wait for the member's process group before cleanup"
-    );
+    procmgr.assert_daemon_log_line_contains(&[WAITING_FOR_GROUPS]);
     release_member(procmgr);
     procmgr
         .wait_for_daemon_exit(PROBE_TIMEOUT)
@@ -570,10 +567,7 @@ fn staging_dir_is_kept_when_a_member_outlives_the_group_wait() {
     wait_for_file(&procmgr.env_root().join("staging-member-ready"));
 
     procmgr.send_daemon_sigterm();
-    assert!(
-        procmgr.daemon().wait_for_log_default(WAITING_FOR_GROUPS),
-        "the daemon should wait for the member's process group before cleanup"
-    );
+    procmgr.assert_daemon_log_line_contains(&[WAITING_FOR_GROUPS]);
     let status = procmgr
         .wait_for_daemon_exit(PROBE_TIMEOUT)
         .expect("the daemon should exit once its group wait gives up");
@@ -635,13 +629,8 @@ fn staging_dir_in_a_writable_parent_is_refused_before_the_group_wait() {
     );
     procmgr
         .assert_daemon_log_line_contains(&["staging cleanup skipped", "writable by other users"]);
-    assert_eq!(
-        procmgr
-            .daemon()
-            .count_log_matches("staging cleanup waiting"),
-        0,
-        "a refused directory must not wait on process groups"
-    );
+    // A refused directory must not wait on process groups.
+    procmgr.assert_daemon_log_count("staging cleanup waiting", 0);
     assert!(staging.exists(), "a refused directory must be kept");
 
     // Let the member finish. It must still see the directory it was started in.
@@ -714,13 +703,8 @@ fn staging_dir_is_left_alone_without_the_opt_in() {
         "daemon should exit cleanly: {status:?}"
     );
     assert_eq!(read_probe_record(&procmgr), "at_stop=true after_wait=true");
-    assert_eq!(
-        procmgr
-            .daemon()
-            .count_log_matches("staging cleanup waiting"),
-        0,
-        "without the opt-in the daemon must not wait on process groups"
-    );
+    // Without the opt-in the daemon must not wait on process groups.
+    procmgr.assert_daemon_log_count("staging cleanup waiting", 0);
     assert!(
         // The name must match STAGING_TOKEN_FILE in src/platform/staging.rs.
         staging.join(".dd-procmgr-cleanup").is_file(),
@@ -794,13 +778,8 @@ fn staging_path_without_token_does_not_wait_for_surviving_member() {
         "daemon should exit cleanly: {status:?}"
     );
     procmgr.assert_daemon_log_line_contains(&["no cleanup token", staging_str.as_str()]);
-    assert_eq!(
-        procmgr
-            .daemon()
-            .count_log_matches("staging cleanup waiting"),
-        0,
-        "missing token must not trigger the group-exit wait"
-    );
+    // A missing token must not trigger the group-exit wait.
+    procmgr.assert_daemon_log_count("staging cleanup waiting", 0);
     assert!(
         staging.exists(),
         "without DD_PM_CLEANUP_TOKEN the staging directory must stay in place"
