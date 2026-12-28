@@ -1,6 +1,7 @@
 ---
 fixes:
   - |
-    Recover Windows Agent MSI upgrades and uninstalls when an Agent service stays
-    active after a failed or timed-out graceful stop, unless process termination is
-    disabled by TerminatePolicy.
+    Avoid a Windows Agent MSI stop failure when a service reaches Stopped despite
+    an error from its stop request. When a service remains active, attempt a
+    verified process fallback only if TerminatePolicy permits it and the MSI can
+    open the process for termination.
