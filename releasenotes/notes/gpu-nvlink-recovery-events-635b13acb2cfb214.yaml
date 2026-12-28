@@ -1,0 +1,10 @@
+---
+features:
+  - |
+    The GPU check now sends a ``gpu_nvlink_recovery`` event when the NVLink
+    recovery counters of a port grow. A failed recovery (the link was declared
+    down) is sent as an error event, a successful one as a low priority warning
+    event, and a recovery that started but has no result yet as an info event.
+    NVML has no notification for NVLink recoveries, so the events are derived
+    from the counters of the previous poll, and are only available on GPUs that
+    report them.

@@ -6,7 +6,6 @@
 package com_datadoghq_kubernetes_batch
 
 import (
-	"context"
 	"encoding/json"
 	"testing"
 
@@ -136,7 +135,7 @@ func TestUpdateCronJobSchedule(t *testing.T) {
 			}
 
 			handler := &UpdateCronJobScheduleHandler{client: client}
-			outputs, err := handler.Run(context.Background(), newBatchTestTask(inputs), nil)
+			outputs, err := handler.Run(t.Context(), newBatchTestTask(inputs), nil)
 			if test.wantErr {
 				require.Error(t, err)
 				assert.Nil(t, outputs)
@@ -144,8 +143,10 @@ func TestUpdateCronJobSchedule(t *testing.T) {
 			}
 
 			require.NoError(t, err)
-			output, ok := outputs.(*UpdateCronJobScheduleOutputs)
-			require.True(t, ok)
+			encoded, err := json.Marshal(outputs)
+			require.NoError(t, err)
+			var output UpdateCronJobScheduleOutputs
+			require.NoError(t, json.Unmarshal(encoded, &output))
 			assert.Equal(t, cronJobName, output.CronJob.Name)
 			assert.Equal(t, namespace, output.CronJob.Namespace)
 			assert.Equal(t, test.wantSchedule, output.CronJob.Spec.Schedule)

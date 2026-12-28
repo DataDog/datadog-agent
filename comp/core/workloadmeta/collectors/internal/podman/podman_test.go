@@ -9,7 +9,6 @@ package podman
 
 import (
 	"bytes"
-	"context"
 	"net"
 	"testing"
 	"time"
@@ -287,7 +286,7 @@ func TestPull(t *testing.T) {
 				seen:    make(map[workloadmeta.EntityID]struct{}),
 			}
 
-			err := podmanCollector.Pull(context.TODO())
+			err := podmanCollector.Pull(t.Context())
 
 			assert.NoError(t, err)
 			assert.Equal(t, test.expectedEvents, workloadmetaStore.notifiedEvents)
@@ -347,7 +346,7 @@ func TestPullMultipleClients(t *testing.T) {
 		seen:    make(map[workloadmeta.EntityID]struct{}),
 	}
 
-	err := podmanCollector.Pull(context.TODO())
+	err := podmanCollector.Pull(t.Context())
 	assert.NoError(t, err)
 
 	// Should get events for both containers
@@ -397,7 +396,7 @@ func TestPullAddsPodmanRootDirAnnotation(t *testing.T) {
 		seen:  make(map[workloadmeta.EntityID]struct{}),
 	}
 
-	err := podmanCollector.Pull(context.TODO())
+	err := podmanCollector.Pull(t.Context())
 	require.NoError(t, err)
 	require.Len(t, workloadmetaStore.notifiedEvents, 1)
 

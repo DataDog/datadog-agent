@@ -581,6 +581,88 @@ func TestConfigRetriverAutoscalingSettingsReconcile(t *testing.T) {
 	}, podAutoscalers)
 }
 
+func TestConfigRetrieverAutoscalingSettingsInvalidEntries(t *testing.T) {
+	testTime := time.Now()
+	store := autoscalingstore.NewStore[model.PodAutoscalerInternal]()
+	_, mockRCClient := newMockConfigRetriever(t, func() bool { return true }, store, clock.NewFakeClock(testTime))
+
+	newSpec := func(deployment string) *datadoghq.DatadogPodAutoscalerSpec {
+		return &datadoghq.DatadogPodAutoscalerSpec{
+			Owner: datadoghqcommon.DatadogPodAutoscalerRemoteOwner,
+			TargetRef: autoscalingv2.CrossVersionObjectReference{
+				APIVersion: "v1",
+				Kind:       "Deployment",
+				Name:       deployment,
+			},
+		}
+	}
+	object1Spec := newSpec("deploy1")
+	object2Spec := newSpec("deploy2")
+
+	// Initial valid update
+	stateCallbackCalled := 0
+	mockRCClient.Update(
+		data.ProductContainerAutoscalingSettings,
+		map[string]state.RawConfig{
+			"foo1": buildAutoscalingSettingsRawConfig(t, 1, model.AutoscalingSettingsList{
+				Settings: []model.AutoscalingSettings{
+					{Namespace: "ns", Name: "name1", Specs: &model.AutoscalingSpecs{V1Alpha2: object1Spec}},
+				},
+			}),
+		},
+		func(_ string, applyState state.ApplyStatus) {
+			stateCallbackCalled++
+			assert.Equal(t, state.ApplyStatus{State: state.ApplyStateAcknowledged}, applyState)
+		},
+	)
+	require.Equal(t, 1, stateCallbackCalled)
+	require.Equal(t, 1, store.Count())
+
+	// Update mixing a valid entry with invalid ones (no spec, missing name).
+	// Invalid entries must be discarded without crashing, valid ones still processed.
+	stateCallbackCalled = 0
+	mockRCClient.Update(
+		data.ProductContainerAutoscalingSettings,
+		map[string]state.RawConfig{
+			"foo2": buildAutoscalingSettingsRawConfig(t, 2, model.AutoscalingSettingsList{
+				Settings: []model.AutoscalingSettings{
+					{Namespace: "ns", Name: "name2", Specs: &model.AutoscalingSpecs{V1Alpha2: object2Spec}},
+					{Namespace: "ns", Name: "nospec"},
+					{Namespace: "ns", Specs: &model.AutoscalingSpecs{V1Alpha2: newSpec("deploy3")}},
+				},
+			}),
+		},
+		func(_ string, applyState state.ApplyStatus) {
+			stateCallbackCalled++
+			invalidErr := "received invalid PodAutoscaler from config id:, version: 2, config key: foo2, discarding"
+			assert.Equal(t, state.ApplyStatus{
+				State: state.ApplyStateError,
+				Error: invalidErr + "\n" + invalidErr,
+			}, applyState)
+		},
+	)
+	assert.Equal(t, 1, stateCallbackCalled)
+
+	// name1 is absent from the update but kept (not flagged deleted) because processing had errors.
+	// name2 is created; invalid entries are not stored.
+	object1Spec.RemoteVersion = pointer.Ptr[uint64](versionOffset + 1)
+	object2Spec.RemoteVersion = pointer.Ptr[uint64](versionOffset + 2)
+	model.AssertPodAutoscalersEqual(t, []model.FakePodAutoscalerInternal{
+		{
+			Namespace:         "ns",
+			Name:              "name1",
+			Spec:              object1Spec,
+			SettingsTimestamp: testTime,
+		},
+		{
+			Namespace:         "ns",
+			Name:              "name2",
+			Spec:              object2Spec,
+			SettingsTimestamp: testTime,
+		},
+	}, store.List(nil))
+}
+
 func buildAutoscalingSettingsRawConfig(t *testing.T, version uint64, autoscalingSettings model.AutoscalingSettingsList) state.RawConfig {
 	t.Helper()
 

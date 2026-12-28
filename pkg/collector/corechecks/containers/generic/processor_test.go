@@ -252,3 +252,44 @@ func TestProcessorRunPartialStats(t *testing.T) {
 	mockSender.AssertNumberOfCalls(t, "Rate", 0)
 	mockSender.AssertNumberOfCalls(t, "Gauge", 0)
 }
+
+// TestProcessorRunUptimeFallbacks verifies the uptime gauge across the
+// timestamp partitions: start time reported, creation-time fallback, and
+// neither known.
+func TestProcessorRunUptimeFallbacks(t *testing.T) {
+	tests := []struct {
+		name      string
+		startedAt time.Time
+		createdAt time.Time
+		expected  bool
+	}{
+		{name: "start time reported", startedAt: time.Now().Add(-2 * time.Second), expected: true},
+		{name: "no start time, falls back to creation", createdAt: time.Now().Add(-2 * time.Second), expected: true},
+		{name: "neither known", expected: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fakeTagger := taggerfxmock.SetupFakeTagger(t)
+			fakeTagger.SetTags(taggertypes.NewEntityID("container_id", "cID201"), "foo", []string{"container_id:cID201"}, nil, nil, nil)
+
+			container := CreateContainerMeta("containerd", "cID201")
+			container.State.StartedAt = tt.startedAt
+			container.State.CreatedAt = tt.createdAt
+
+			containersStats := map[string]mock.ContainerEntry{
+				"cID201": mock.GetFullSampleContainerEntry(),
+			}
+
+			mockSender, processor, _ := CreateTestProcessor(t, []*workloadmeta.Container{container}, containersStats, GenericMetricsAdapter{}, nil, fakeTagger, false)
+			err := processor.Run(mockSender, 0)
+			assert.NoError(t, err)
+
+			if tt.expected {
+				mockSender.AssertMetricInRange(t, "Gauge", "container.uptime", 0, 600, "", []string{"runtime:containerd", "container_id:cID201"})
+			} else {
+				mockSender.AssertMetricMissing(t, "Gauge", "container.uptime")
+			}
+		})
+	}
+}

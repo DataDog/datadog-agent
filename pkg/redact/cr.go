@@ -3,11 +3,11 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-//go:build kubeapiserver
-
 package redact
 
 import (
+	"encoding/json"
+	"io"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -15,6 +15,9 @@ import (
 
 // ScrubCRManifest scrubs sensitive information from a Custom Resource Manifest
 func ScrubCRManifest(r *unstructured.Unstructured, scrubber *DataScrubber) {
+	if r.GroupVersionKind().GroupKind().String() == "DatadogGenericResource.datadoghq.com" {
+		scrubDatadogGenericResourceJSONSpec(r, scrubber)
+	}
 	// Custom resources can store configuration outside spec, such as Kong's config.
 	// Metadata is processed separately. Preserve resource identity fields.
 	fields := make(map[string]interface{}, len(r.Object))
@@ -30,6 +33,75 @@ func ScrubCRManifest(r *unstructured.Unstructured, scrubber *DataScrubber) {
 	for key, value := range fields {
 		r.Object[key] = value
 	}
+}
+
+// scrubDatadogGenericResourceJSONSpec applies normal CR scrubbing to the JSON
+// encoded inside jsonSpec, retaining its string type and numeric precision.
+func scrubDatadogGenericResourceJSONSpec(r *unstructured.Unstructured, scrubber *DataScrubber) {
+	spec, ok := r.Object["spec"].(map[string]interface{})
+	if !ok {
+		return
+	}
+	raw, ok := spec["jsonSpec"].(string)
+	if !ok {
+		return
+	}
+
+	// Retain only a single JSON object, the one shape the Operator accepts. Any other input is opaque: a JSON
+	// string, for example, can hold another encoded document.
+	spec["jsonSpec"] = redactedSecret
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.UseNumber()
+	var value interface{}
+	if err := decoder.Decode(&value); err != nil {
+		return
+	}
+	if err := decoder.Decode(new(interface{})); err != io.EOF {
+		return
+	}
+	document, ok := value.(map[string]interface{})
+	if !ok {
+		return
+	}
+	if resourceType, _ := spec["type"].(string); strings.HasPrefix(resourceType, "synthetics_") {
+		scrubSyntheticsTest(document)
+	}
+	scrubMap(document, scrubber, false)
+	var encoded strings.Builder
+	encoder := json.NewEncoder(&encoded)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(document); err != nil {
+		return
+	}
+	spec["jsonSpec"] = strings.TrimSuffix(encoded.String(), "\n")
+}
+
+// scrubSyntheticsTest redacts every string and number in the config and steps of a Synthetics test. They
+// hold the credentials of the tested endpoint in headers, auth, certificates, proxies, variables, typed text
+// and assertion targets, whose keys the sensitive words do not match. The keys match without case, as the
+// Operator decodes them.
+func scrubSyntheticsTest(test map[string]interface{}) {
+	for key, item := range test {
+		if strings.EqualFold(key, "config") || strings.EqualFold(key, "steps") {
+			test[key] = redactStringsAndNumbers(item)
+		}
+	}
+}
+
+func redactStringsAndNumbers(value interface{}) interface{} {
+	switch v := value.(type) {
+	case string, json.Number:
+		return redactedSecret
+	case map[string]interface{}:
+		for key, item := range v {
+			v[key] = redactStringsAndNumbers(item)
+		}
+	case []interface{}:
+		for i, item := range v {
+			v[i] = redactStringsAndNumbers(item)
+		}
+	}
+	return value
 }
 
 // ScrubUnstructured scrubs the metadata and content of an unstructured object.
@@ -97,6 +169,8 @@ func scrubValue(v interface{}, scrubber *DataScrubber) {
 
 // scrubMap recursively scrubs sensitive values in a map
 func scrubMap(m map[string]interface{}, scrubber *DataScrubber, parentSensitive bool) {
+	scrubEmbeddedContainers(m, scrubber)
+
 	for k, v := range m {
 		lowerK := strings.ToLower(k)
 		isSensitiveKey := scrubber.ContainsSensitiveWord(lowerK)
@@ -125,6 +199,26 @@ func scrubMap(m map[string]interface{}, scrubber *DataScrubber, parentSensitive 
 		case []interface{}:
 			scrubSlice(val, scrubber, shouldRedact)
 		}
+	}
+}
+
+// Custom resources may embed container lists at arbitrary depths, without a
+// recognized workload kind. Scrub commands and probes before generic traversal
+// masks sensitive flags and loses their association with the following value.
+func scrubEmbeddedContainers(m map[string]interface{}, scrubber *DataScrubber) {
+	for _, field := range []string{"containers", "initContainers", "ephemeralContainers"} {
+		containers, found := m[field].([]interface{})
+		if !found {
+			continue
+		}
+		// Limit typed decoding to the container list so unrelated custom-resource
+		// fields cannot prevent scrubbing. The helper preserves unknown fields.
+		spec := map[string]interface{}{field: containers}
+		if err := scrubPodTemplateMap(map[string]interface{}{"spec": spec}, scrubber); err != nil {
+			m[field] = redactedSecret
+			continue
+		}
+		m[field] = spec[field]
 	}
 }
 

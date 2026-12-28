@@ -22,7 +22,6 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -34,7 +33,6 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/ebpf/ebpftest"
 	"github.com/DataDog/datadog-agent/pkg/ebpf/kernelbugs"
-	"github.com/DataDog/datadog-agent/pkg/eventmonitor/consumers"
 	consumerstestutil "github.com/DataDog/datadog-agent/pkg/eventmonitor/consumers/testutil"
 	"github.com/DataDog/datadog-agent/pkg/network/config"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols"
@@ -198,7 +196,7 @@ func (s *tlsSuite) TestHTTPSViaLibraryIntegration() {
 }
 
 func testHTTPSLibrary(t *testing.T, cfg *config.Config, fetchCmd, prefetchLibs []string) {
-	usmMonitor := setupUSMTLSMonitor(t, cfg, useExistingConsumer)
+	usmMonitor := setupUSMTLSMonitor(t, cfg)
 	// not ideal but, short process are hard to catch
 	utils.WaitForProgramsToBeTraced(t, consts.USMModuleName, UsmTLSAttacherName, prefetchLib(t, prefetchLibs...).Process.Pid, utils.ManualTracingFallbackDisabled)
 
@@ -297,7 +295,7 @@ func (s *tlsSuite) TestOpenSSLVersions() {
 	cfg := NewUSMEmptyConfig()
 	cfg.EnableNativeTLSMonitoring = true
 	cfg.EnableHTTPMonitoring = true
-	usmMonitor := setupUSMTLSMonitor(t, cfg, useExistingConsumer)
+	usmMonitor := setupUSMTLSMonitor(t, cfg)
 
 	addressOfHTTPPythonServer := "127.0.0.1:8001"
 	cmd := testutil.HTTPPythonServer(t, addressOfHTTPPythonServer, testutil.Options{
@@ -373,7 +371,7 @@ func (s *tlsSuite) TestOpenSSLVersionsSlowStart() {
 		missedRequests = append(missedRequests, requestFn())
 	}
 
-	usmMonitor := setupUSMTLSMonitor(t, cfg, reInitEventConsumer)
+	usmMonitor := setupUSMTLSMonitor(t, cfg)
 	// Giving the tracer time to install the hooks
 	utils.WaitForProgramsToBeTraced(t, consts.USMModuleName, UsmTLSAttacherName, cmd.Process.Pid, utils.ManualTracingFallbackEnabled)
 
@@ -622,7 +620,7 @@ func TestOldConnectionRegression(t *testing.T) {
 		cfg.EnableHTTPMonitoring = true
 		cfg.EnableGoTLSSupport = true
 		cfg.GoTLSExcludeSelf = false
-		usmMonitor := setupUSMTLSMonitor(t, cfg, useExistingConsumer)
+		usmMonitor := setupUSMTLSMonitor(t, cfg)
 
 		// Ensure this test program is being traced
 		utils.WaitForProgramsToBeTraced(t, consts.USMModuleName, GoTLSAttacherName, os.Getpid(), utils.ManualTracingFallbackEnabled)
@@ -695,7 +693,7 @@ func TestLimitListenerRegression(t *testing.T) {
 		// don't accidentally report a false positive based on client (`curl`)
 		// data as opposed to the GoTLS server with `netutils.LimitListener`
 		cfg.EnableNativeTLSMonitoring = false
-		usmMonitor := setupUSMTLSMonitor(t, cfg, useExistingConsumer)
+		usmMonitor := setupUSMTLSMonitor(t, cfg)
 
 		// Ensure this test program is being traced
 		utils.WaitForProgramsToBeTraced(t, consts.USMModuleName, GoTLSAttacherName, os.Getpid(), utils.ManualTracingFallbackEnabled)
@@ -762,7 +760,7 @@ func TestGoTLSWriteParsedOncePerCall(t *testing.T) {
 		cfg.EnableKafkaMonitoring = true
 		cfg.EnableGoTLSSupport = true
 		cfg.GoTLSExcludeSelf = false
-		usmMonitor := setupUSMTLSMonitor(t, cfg, useExistingConsumer)
+		usmMonitor := setupUSMTLSMonitor(t, cfg)
 		utils.WaitForProgramsToBeTraced(t, consts.USMModuleName, GoTLSAttacherName, os.Getpid(),
 			utils.ManualTracingFallbackEnabled)
 
@@ -852,7 +850,7 @@ func testHTTPGoTLSCaptureNewProcess(t *testing.T, cfg *config.Config, isHTTP2 bo
 		cfg.EnableHTTPMonitoring = true
 	}
 
-	usmMonitor := setupUSMTLSMonitor(t, cfg, useExistingConsumer)
+	usmMonitor := setupUSMTLSMonitor(t, cfg)
 
 	// This maps will keep track of whether the tracer saw this request already or not
 	reqs := make(requestsMap)
@@ -891,7 +889,7 @@ func testHTTPGoTLSCaptureAlreadyRunning(t *testing.T, cfg *config.Config, isHTTP
 	// spin-up goTLS client but don't issue requests yet
 	command, issueRequestsFn := gotlstestutil.NewGoTLSClient(t, serverAddr, expectedOccurrences, isHTTP2)
 
-	usmMonitor := setupUSMTLSMonitor(t, cfg, reInitEventConsumer)
+	usmMonitor := setupUSMTLSMonitor(t, cfg)
 
 	// This maps will keep track of whether the tracer saw this request already or not
 	reqs := make(requestsMap)
@@ -924,7 +922,7 @@ func testHTTPSGoTLSCaptureNewProcessContainer(t *testing.T, cfg *config.Config) 
 	cfg.EnableGoTLSSupport = true
 	cfg.EnableHTTPMonitoring = true
 
-	usmMonitor := setupUSMTLSMonitor(t, cfg, useExistingConsumer)
+	usmMonitor := setupUSMTLSMonitor(t, cfg)
 
 	require.NoError(t, gotlstestutil.RunServer(t, serverPort))
 	reqs := make(requestsMap)
@@ -958,7 +956,7 @@ func testHTTPSGoTLSCaptureAlreadyRunningContainer(t *testing.T, cfg *config.Conf
 	cfg.EnableGoTLSSupport = true
 	cfg.EnableHTTPMonitoring = true
 
-	usmMonitor := setupUSMTLSMonitor(t, cfg, reInitEventConsumer)
+	usmMonitor := setupUSMTLSMonitor(t, cfg)
 
 	reqs := make(requestsMap)
 	for i := 0; i < expectedOccurrences; i++ {
@@ -1026,39 +1024,6 @@ func (m requestsMap) String() string {
 	return result.String()
 }
 
-var (
-	// eventConsumerInstance is used to store the event consumer singleton
-	eventConsumerInstance *consumers.ProcessConsumer
-	// eventConsumerMutex is used to protect the event consumer singleton
-	eventConsumerMutex sync.Mutex
-)
-
-// initializeEventConsumerSingleton is used to initialize the event consumer singleton
-func initializeEventConsumerSingleton(t *testing.T) *consumers.ProcessConsumer {
-	eventConsumerMutex.Lock()
-	defer eventConsumerMutex.Unlock()
-
-	if eventConsumerInstance == nil {
-		eventConsumerInstance = consumerstestutil.NewTestProcessConsumer(t)
-	}
-	return eventConsumerInstance
-}
-
-// reinitializeEventConsumer is used to reinitialize the event consumer instance
-func reinitializeEventConsumer(t *testing.T) {
-	eventConsumerMutex.Lock()
-	defer eventConsumerMutex.Unlock()
-
-	eventConsumerInstance = consumerstestutil.NewTestProcessConsumer(t)
-}
-
-const (
-	// reInitEventConsumer is used to indicate that we should create a new consumer instance
-	reInitEventConsumer = true
-	// useExistingConsumer is used to indicate that we should use the existing consumer instance
-	useExistingConsumer = false
-)
-
 // bpfDebugValues returns the BPFDebug values that load distinct programs in
 // the current build mode: only runtime compilation adds -DDEBUG=1.
 func bpfDebugValues() map[string]bool {
@@ -1068,19 +1033,18 @@ func bpfDebugValues() map[string]bool {
 	return map[string]bool{"disabled": false}
 }
 
-func setupUSMTLSMonitor(t *testing.T, cfg *config.Config, reinit bool) *Monitor {
+func setupUSMTLSMonitor(t *testing.T, cfg *config.Config) *Monitor {
 	usmMonitor, err := NewMonitor(cfg, nil, nil)
 	require.NoError(t, err)
 	require.NoError(t, usmMonitor.Start())
-	if cfg.EnableUSMEventStream && usmconfig.NeedProcessMonitor(cfg) {
-		if reinit {
-			reinitializeEventConsumer(t)
-		} else {
-			monitor.InitializeEventConsumer(initializeEventConsumerSingleton(t))
-		}
-	}
 	t.Cleanup(usmMonitor.Stop)
 	t.Cleanup(utils.ResetDebugger)
+	if cfg.EnableUSMEventStream && usmconfig.NeedProcessMonitor(cfg) {
+		// One event monitor serves the whole test binary: starting and closing one per test
+		// frees hundreds of BPF programs at once, which can deadlock some 6.9+ kernels.
+		// Unsubscribe before usmMonitor.Stop so later tests don't get duplicate callbacks.
+		t.Cleanup(monitor.InitializeEventConsumer(consumerstestutil.SharedTestProcessConsumer(t)))
+	}
 	return usmMonitor
 }
 
@@ -1125,7 +1089,7 @@ func (s *tlsSuite) TestNodeJSTLS() {
 	cfg.EnableHTTPMonitoring = true
 	cfg.EnableNodeJSMonitoring = true
 
-	usmMonitor := setupUSMTLSMonitor(t, cfg, useExistingConsumer)
+	usmMonitor := setupUSMTLSMonitor(t, cfg)
 
 	if hasKernelBug {
 		testNodeJSSegfaultPrevention(t, usmMonitor, uint32(nodeJSPID), serverPort)
@@ -1225,7 +1189,7 @@ func (s *tlsSuite) TestNodeJSTLSWithLibnode() {
 	cfg.EnableHTTPMonitoring = true
 	cfg.EnableNodeJSMonitoring = true
 
-	usmMonitor := setupUSMTLSMonitor(t, cfg, useExistingConsumer)
+	usmMonitor := setupUSMTLSMonitor(t, cfg)
 
 	t.Log("Testing Node.js TLS monitoring with Ubuntu apt-installed Node.js (SSL symbols bundled in libnode.so)")
 
@@ -1264,7 +1228,7 @@ func (s *tlsSuite) TestOpenSSLTLSContainer() {
 	cfg.EnableHTTPMonitoring = true
 	cfg.EnableNativeTLSMonitoring = true
 
-	usmMonitor := setupUSMTLSMonitor(t, cfg, useExistingConsumer)
+	usmMonitor := setupUSMTLSMonitor(t, cfg)
 
 	if hasKernelBug {
 		testOpenSSLSegfaultBehavior(t, usmMonitor, uint32(pythonPID), serverPort)

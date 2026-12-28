@@ -374,6 +374,13 @@ class TestSchemaDefaults(unittest.TestCase):
             self.assertNotEqual(_violations(invalid, schema), [], invalid)
         with self.assertRaises(AssertionError):
             _violations("x", {"type": "string", "multipleOf": 2})
+        contains = {"type": "array", "contains": {"const": "logs"}}
+        self.assertEqual(_violations(["apm", "logs"], contains), [])
+        for invalid in ([], ["apm"]):
+            self.assertNotEqual(_violations(invalid, contains), [], invalid)
+        self.assertEqual(_violations(["a", "b"], {"uniqueItems": True}), [])
+        self.assertEqual(_violations(["a", "a"], {"uniqueItems": False}), [])
+        self.assertNotEqual(_violations(["a", "a"], {"uniqueItems": True}), [])
         root = {"$defs": {"duration": {"type": "string", "pattern": "^[0-9]+s$"}}}
         self.assertEqual(_violations("15s", {"$ref": "#/$defs/duration"}, root=root), [])
         self.assertNotEqual(_violations("15m", {"$ref": "#/$defs/duration"}, root=root), [])
@@ -438,6 +445,14 @@ def _violations(value, schema, location="#", root=None):
             if isinstance(value, list):
                 for i, item in enumerate(value):
                     errors += _violations(item, rule, f"{location}/{i}", root=root)
+        elif key == "contains":
+            if isinstance(value, list) and not any(not _violations(item, rule, location, root=root) for item in value):
+                errors.append(f"{location}: {value!r} has no item matching contains {rule!r}")
+        elif key == "uniqueItems":
+            if rule and isinstance(value, list):
+                encoded = [json.dumps(item, sort_keys=True) for item in value]
+                if len(set(encoded)) != len(encoded):
+                    errors.append(f"{location}: {value!r} has duplicate items")
         elif key == "properties":
             if isinstance(value, dict):
                 for name, sub in rule.items():

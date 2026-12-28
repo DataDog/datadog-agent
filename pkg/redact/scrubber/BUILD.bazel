@@ -1,0 +1,20 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+go_library(
+    name = "scrubber",
+    srcs = ["data_scrubber.go"],
+    importpath = "github.com/DataDog/datadog-agent/pkg/redact/scrubber",
+    visibility = ["//visibility:public"],
+    deps = ["//pkg/util/log"],
+)
+
+dd_agent_go_test(
+    name = "scrubber_test",
+    srcs = ["data_scrubber_test.go"],
+    embed = [":scrubber"],
+    deps = [
+        "//pkg/util/scrubber",
+        "@com_github_stretchr_testify//assert",
+    ],
+)

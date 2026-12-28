@@ -8,6 +8,7 @@ package engine
 import (
 	"cmp"
 	"slices"
+	"sort"
 	"strings"
 )
 
@@ -30,6 +31,13 @@ type Topology struct {
 	// AssumedTolerations are tolerated on top of Tolerations (from config),
 	// for taints every workload is known to tolerate.
 	AssumedTolerations []Toleration
+	// ExtendedResourceToleration tells whether a NoSchedule taint keyed on
+	// the GPU resource is tolerated, as the ExtendedResourceToleration
+	// admission plugin adds that toleration to the pods requesting the
+	// resource. True for KAI, which schedules the pods. False for Kueue: TAS
+	// places a workload from its pod template, before the pods exist, so the
+	// flavor must tolerate such a taint.
+	ExtendedResourceToleration bool
 }
 
 // Node is a node of the node group.
@@ -177,6 +185,9 @@ type Result struct {
 	Nodes       []NodeCount
 	Resources   []ResourceResult // sorted by resource, then GPU type
 	Overcommits []Overcommit     // sorted by node, then resource
+	// UntoleratedTaintKeys holds the sorted unique keys of the NoSchedule and
+	// NoExecute taints that caused nodes to be classified as NodeTainted.
+	UntoleratedTaintKeys []string
 }
 
 // NodeCount is the number of nodes in a state for a GPU resource and type. A
@@ -283,9 +294,10 @@ func Compute(t Topology, nodes []Node, alloc Allocations) Result {
 
 	var all []classified
 	var seen []unit
+	var taintKeys []string
 	counts := map[NodeCount]int{}
 	for _, n := range nodes {
-		c, ok := classify(n, levels, implicit, tols)
+		c, ok := classify(n, levels, implicit, tols, t.ExtendedResourceToleration)
 		if !ok {
 			continue
 		}
@@ -296,11 +308,22 @@ func Compute(t Topology, nodes []Node, alloc Allocations) Result {
 				// On a mixed node, only the unsupported resource has a mode
 				k.SlicingMode, k.SharingMode = c.slicing, c.sharing
 			}
+			if state == NodeTainted {
+				for _, taint := range n.Taints {
+					if !tolerated([]Taint{taint}, tols, r, t.ExtendedResourceToleration) {
+						taintKeys = append(taintKeys, taint.Key)
+					}
+				}
+			}
 			counts[k]++
 			if u := (unit{r, c.gpuTypes[r]}); !slices.Contains(seen, u) {
 				seen = append(seen, u)
 			}
 		}
+	}
+	if len(taintKeys) > 0 {
+		slices.Sort(taintKeys)
+		res.UntoleratedTaintKeys = slices.Compact(taintKeys)
 	}
 	for _, state := range NodeStates() {
 		for _, u := range seen {
@@ -315,9 +338,13 @@ func Compute(t Topology, nodes []Node, alloc Allocations) Result {
 			res.Nodes = append(res.Nodes, k)
 		}
 	}
-	slices.SortFunc(res.Nodes, func(a, b NodeCount) int {
+	// sort.Slice rather than slices.SortFunc, to keep the binary small: every
+	// generic instantiation over a value struct adds code. The comparators are
+	// total orders, so stability doesn't matter.
+	sort.Slice(res.Nodes, func(i, j int) bool {
+		a, b := res.Nodes[i], res.Nodes[j]
 		return cmp.Or(cmp.Compare(a.State, b.State), cmp.Compare(a.GPUResource, b.GPUResource),
-			cmp.Compare(a.GPUType, b.GPUType), cmp.Compare(a.SlicingMode, b.SlicingMode), cmp.Compare(a.SharingMode, b.SharingMode))
+			cmp.Compare(a.GPUType, b.GPUType), cmp.Compare(a.SlicingMode, b.SlicingMode), cmp.Compare(a.SharingMode, b.SharingMode)) < 0
 	})
 
 	for _, u := range units(all) {
@@ -326,8 +353,9 @@ func Compute(t Topology, nodes []Node, alloc Allocations) Result {
 		res.Resources = append(res.Resources, rr)
 		res.Overcommits = append(res.Overcommits, overcommits...)
 	}
-	slices.SortFunc(res.Overcommits, func(a, b Overcommit) int {
-		return cmp.Or(cmp.Compare(a.Node, b.Node), cmp.Compare(a.Resource, b.Resource))
+	sort.Slice(res.Overcommits, func(i, j int) bool {
+		a, b := res.Overcommits[i], res.Overcommits[j]
+		return cmp.Or(cmp.Compare(a.Node, b.Node), cmp.Compare(a.Resource, b.Resource)) < 0
 	})
 	return res
 }
@@ -435,7 +463,9 @@ func computeLevel(hosts []host, depth int, sizes []int) LevelResult {
 		}
 		lvl.DomainStats = append(lvl.DomainStats, *d)
 	}
-	slices.SortFunc(lvl.DomainStats, func(a, b Domain) int { return slices.Compare(a.Path, b.Path) })
+	sort.Slice(lvl.DomainStats, func(i, j int) bool {
+		return slices.Compare(lvl.DomainStats[i].Path, lvl.DomainStats[j].Path) < 0
+	})
 	return lvl
 }
 
@@ -458,6 +488,6 @@ func units(nodes []classified) []unit {
 			}
 		}
 	}
-	slices.SortFunc(out, compareUnits)
+	sort.Slice(out, func(i, j int) bool { return compareUnits(out[i], out[j]) < 0 })
 	return out
 }

@@ -61,8 +61,12 @@ var supportedDeviceTypes = map[string]bool{
 	"wlc":           true,
 }
 
-// ReportNetworkDeviceMetadata reports device metadata
-func (ms *MetricSender) ReportNetworkDeviceMetadata(config *checkconfig.CheckConfig, profile profiledefinition.ProfileDefinition, store *valuestore.ResultValueStore, origTags []string, origMetricTags []string, collectTime time.Time, deviceStatus devicemetadata.DeviceStatus, pingStatus devicemetadata.DeviceStatus, diagnoses []devicemetadata.DiagnosisMetadata) {
+// ReportNetworkDeviceMetadata reports device metadata.
+//
+// When the poll returned device values, it returns the identity fields it just collected, for
+// the caller to keep as the last known metadata. Otherwise it returns nil, and fills the device
+// identity fields from lastKnown when it is set.
+func (ms *MetricSender) ReportNetworkDeviceMetadata(config *checkconfig.CheckConfig, profile profiledefinition.ProfileDefinition, store *valuestore.ResultValueStore, origTags []string, origMetricTags []string, collectTime time.Time, deviceStatus devicemetadata.DeviceStatus, pingStatus devicemetadata.DeviceStatus, diagnoses []devicemetadata.DiagnosisMetadata, lastKnown *LastKnownDeviceMetadata) *LastKnownDeviceMetadata {
 	tags := utils.CopyStrings(origTags)
 	tags = sortutil.UniqInPlace(tags)
 
@@ -71,7 +75,14 @@ func (ms *MetricSender) ReportNetworkDeviceMetadata(config *checkconfig.CheckCon
 
 	metadataStore := buildMetadataStore(profile.Metadata, store)
 
-	devices := []devicemetadata.DeviceMetadata{buildNetworkDeviceMetadata(config.DeviceID, config.DeviceIDTags, config, profile, metadataStore, tags, deviceStatus, pingStatus)}
+	device := buildNetworkDeviceMetadata(config.DeviceID, config.DeviceIDTags, config, profile, metadataStore, tags, deviceStatus, pingStatus)
+	var collected *LastKnownDeviceMetadata
+	if hasDeviceValues(store) {
+		collected = newLastKnownDeviceMetadata(device, collectTime)
+	} else if lastKnown != nil {
+		lastKnown.applyTo(&device)
+	}
+	devices := []devicemetadata.DeviceMetadata{device}
 
 	interfaces := buildNetworkInterfacesMetadata(config.DeviceID, metadataStore)
 	ipAddresses := buildNetworkIPAddressesMetadata(config.DeviceID, metadataStore)
@@ -84,7 +95,7 @@ func (ms *MetricSender) ReportNetworkDeviceMetadata(config *checkconfig.CheckCon
 		payloadBytes, err := json.Marshal(payload)
 		if err != nil {
 			log.Errorf("Error marshalling device metadata: %s", err)
-			return
+			return collected
 		}
 		ms.sender.EventPlatformEvent(payloadBytes, eventplatform.EventTypeNetworkDevicesMetadata)
 	}
@@ -119,6 +130,13 @@ func (ms *MetricSender) ReportNetworkDeviceMetadata(config *checkconfig.CheckCon
 
 		ms.sender.Gauge(interfaceStatusMetric, 1, ms.hostname, interfaceTags)
 	}
+	return collected
+}
+
+// hasDeviceValues reports whether the poll read device level (scalar) values. It is false
+// when the device could not be polled, and true when only the table (column) fetch failed.
+func hasDeviceValues(store *valuestore.ResultValueStore) bool {
+	return store != nil && len(store.ScalarValues) > 0
 }
 
 func computeInterfaceStatus(adminStatus devicemetadata.IfAdminStatus, operStatus devicemetadata.IfOperStatus) devicemetadata.InterfaceStatus {

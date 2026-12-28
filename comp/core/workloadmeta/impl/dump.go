@@ -12,7 +12,7 @@ import (
 	"strings"
 
 	wmdef "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
-	"github.com/DataDog/datadog-agent/pkg/redact"
+	redactscrubber "github.com/DataDog/datadog-agent/pkg/redact/scrubber"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/scrubber"
 )
@@ -21,7 +21,7 @@ const redactedValue = "********"
 
 var (
 	// imageHistoryScrubber decides which build arg and ENV names are sensitive.
-	imageHistoryScrubber = redact.NewDefaultDataScrubber()
+	imageHistoryScrubber = redactscrubber.NewDefaultDataScrubber()
 
 	// pairListPrefix matches the start of a KEY=value list in layer history:
 	// "ARG K=V", "ENV K=V", "LABEL K=V" and "RUN |N K=V ... /bin/sh -c cmd",

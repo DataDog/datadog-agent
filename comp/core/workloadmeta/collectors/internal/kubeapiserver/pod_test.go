@@ -8,7 +8,6 @@
 package kubeapiserver
 
 import (
-	"context"
 	"strings"
 	"testing"
 	"time"
@@ -43,7 +42,7 @@ func Test_CollectEventsWithFullPod(t *testing.T) {
 	}
 
 	createResource := func(cl *fake.Clientset) error {
-		_, err := cl.CoreV1().Pods(metav1.NamespaceAll).Create(context.TODO(), &corev1.Pod{ObjectMeta: objectMeta}, metav1.CreateOptions{})
+		_, err := cl.CoreV1().Pods(metav1.NamespaceAll).Create(t.Context(), &corev1.Pod{ObjectMeta: objectMeta}, metav1.CreateOptions{})
 		return err
 	}
 	expected := workloadmeta.EventBundle{
@@ -86,7 +85,7 @@ func Test_CollectEventsWithMinimalPod(t *testing.T) {
 		fx.Provide(func() config.Component {
 			return config.NewMockWithOverrides(t, overrides)
 		}),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 

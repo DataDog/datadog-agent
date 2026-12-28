@@ -6,7 +6,6 @@
 package bench
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,6 +14,7 @@ import (
 	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
 	observerimpl "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/impl"
 	recorderdef "github.com/DataDog/datadog-agent/comp/anomalydetection/recorder/def"
+	"github.com/DataDog/datadog-agent/pkg/metrics"
 	"github.com/stretchr/testify/require"
 )
 
@@ -40,10 +40,9 @@ func TestPassthroughCorrelations(t *testing.T) {
 }
 
 func TestStreamingStorageUsesProductionPolicies(t *testing.T) {
-	settings, err := observerimpl.ParseSettingsFromJSON(map[string]json.RawMessage{
-		"bocpd": json.RawMessage(`{"enabled":true,"max_run_length":240}`),
-	})
-	require.NoError(t, err)
+	stable := observerimpl.DefaultStablePipelineConfig()
+	stable.BOCPD = &observerimpl.StableBOCPDConfig{WarmupPoints: 80, MaxRunLength: 240}
+	settings := observerimpl.ComponentSettings{UseMetricPipeline: true, StablePipeline: &stable}
 	cfg, err := streamingStorageCfg(settings, false)
 	require.NoError(t, err)
 	require.Equal(t, 240, cfg.MaxPointsPerSeries)
@@ -56,7 +55,7 @@ func TestStreamingStorageUsesProductionPolicies(t *testing.T) {
 	cfg.TrackAnomalyHistory = production.TrackAnomalyHistory
 	cfg.TrackDetectorOutputHistory = production.TrackDetectorOutputHistory
 	require.Equal(t, production, cfg)
-	require.Equal(t, int64(3616), cfg.PointRetentionSecs)
+	require.Equal(t, int64(240*15+16), cfg.PointRetentionSecs)
 	require.Positive(t, cfg.InactiveSeriesTTLSeconds)
 	require.Positive(t, cfg.InactiveSeriesCheckIntervalSeconds)
 
@@ -91,7 +90,7 @@ func (r *orderedReplayRecorder) IngestMetricSync(_ string, m observerdef.MetricV
 func (r *orderedReplayRecorder) IngestLogAndAdvance(_ string, l observerdef.LogView) {
 	r.events = append(r.events, fmt.Sprintf("log:%d", l.GetTimestampUnixMilli()))
 }
-func (*orderedReplayRecorder) AddTelemetry(string, float64, int64, []string) {}
+func (*orderedReplayRecorder) AddTelemetry(string, float64, int64, []string, metrics.MetricType) {}
 
 func TestRetainedReplayInterleavesRawObservations(t *testing.T) {
 	recorder := &orderedReplayRecorder{}
@@ -114,16 +113,17 @@ func TestRetainedReplayInterleavesRawObservations(t *testing.T) {
 
 func TestLoadTestbenchParamsInheritsReplayDefaults(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "params.json")
-	require.NoError(t, os.WriteFile(path, []byte(`{"components":{"bocpd":{"enabled":true}}}`), 0o600))
+	require.NoError(t, os.WriteFile(path, []byte(`{"components":{"log_failure":{"enabled":true}}}`), 0o600))
 	settings, err := LoadTestbenchParams(path)
 	require.NoError(t, err)
-	// Mirror the CLI's final defaulting pass. An enabled-only JSON entry must
-	// match toggling BOCPD directly, including the replay warmup configuration.
+	// An enabled-only JSON entry must inherit the replay defaults for log_failure
+	// and the metric pipeline, including the replay warmup configuration.
 	settings = observerimpl.ApplyTestbenchDefaults(settings)
-	expected := observerimpl.ApplyTestbenchDefaults(observerimpl.ComponentSettings{
-		Enabled: map[string]bool{"bocpd": true},
-	})
-	require.Equal(t, expected, settings)
+	require.True(t, settings.UseMetricPipeline)
+	require.True(t, settings.Enabled["log_failure"])
+	require.True(t, settings.Enabled["anomaly_scorer"])
+	require.NotNil(t, settings.StablePipeline)
+	require.NotNil(t, settings.LinearPipeline)
 }
 
 func TestLoadTestbenchParamsAnomalyCutoff(t *testing.T) {
@@ -166,11 +166,11 @@ func (*workflowResetRecorder) GetEffectiveConfig() (observerimpl.EffectiveObserv
 }
 
 func TestWorkflowSurvivesTestbenchReset(t *testing.T) {
-	for _, pipeline := range []bool{false, true} {
+	{
 		recorder := &workflowResetRecorder{}
 		tb := &Bench{
 			debug:    recorder,
-			settings: observerimpl.ComponentSettings{UseMetricPipeline: pipeline, Enabled: map[string]bool{}},
+			settings: observerimpl.ComponentSettings{UseMetricPipeline: true, Enabled: map[string]bool{}},
 		}
 		for _, streaming := range []bool{false, true} {
 			tb.config.StreamParquet = streaming
@@ -180,13 +180,17 @@ func TestWorkflowSurvivesTestbenchReset(t *testing.T) {
 		}
 		require.Len(t, recorder.settings, 4)
 		for _, settings := range recorder.settings {
-			require.Equal(t, pipeline, settings.UseMetricPipeline)
+			require.True(t, settings.UseMetricPipeline)
 		}
+		sawLogFailure := false
 		for _, entry := range tb.catalogEntries() {
-			if pipeline {
-				require.NotEqual(t, "detector", entry.Kind, "inactive legacy detectors are not UI controls")
+			if entry.Kind == "detector" {
+				require.Equal(t, observerimpl.LogFailureDetectorName, entry.Name,
+					"only log_failure is a UI-visible detector in metric pipeline mode")
+				sawLogFailure = true
 			}
 		}
+		require.True(t, sawLogFailure, "log_failure stays visible as a control in metric pipeline mode")
 	}
 }
 

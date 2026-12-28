@@ -1,0 +1,14 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    APM: The trace-agent ``/v0.6/stats`` endpoint now reads the request body
+    before decoding it, so memory used while decoding client stats is bounded
+    by the bytes received. Stats payloads larger than
+    ``apm_config.max_payload_size`` now get a ``413`` response instead of ``400``.

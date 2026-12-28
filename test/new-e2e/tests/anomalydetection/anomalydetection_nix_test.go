@@ -41,6 +41,9 @@ func TestAnomalyDetectionMetricsTriggered(t *testing.T) {
 	// language=yaml
 	agentConfig := `
 log_level: debug
+# The observer reads the core Agent's DogStatsD, which ADP replaces by default.
+data_plane:
+  enabled: false
 anomaly_detection:
   reporting:
     events:
@@ -58,10 +61,13 @@ anomaly_detection:
     enabled: false
     internal:
       enabled: false
-  detectors:
-    bocpd:
-      enabled: true
-      warmup_points: 5
+  metric_pipeline:
+    kind_matcher:
+      min_points: 5
+      max_points: 10
+    stable:
+      bocpd:
+        warmup_points: 5
   baseline_analysis:
     enabled: false
 `
@@ -181,6 +187,9 @@ logs:
 	// language=yaml
 	agentConfig := `
 log_level: debug
+# The observer reads the core Agent's DogStatsD, which ADP replaces by default.
+data_plane:
+  enabled: false
 logs_config:
   file_scan_period: 1
 anomaly_detection:
@@ -202,9 +211,13 @@ anomaly_detection:
       min_severity: ""  # plain file logs have no severity; accept all levels
     internal:
       enabled: false
-  detectors:
-    bocpd:
-      warmup_points: 20
+  metric_pipeline:
+    kind_matcher:
+      min_points: 5
+      max_points: 10
+    stable:
+      bocpd:
+        warmup_points: 20
   baseline_analysis:
     enabled: false
 `

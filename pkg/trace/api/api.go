@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	stdlog "log"
+	"math"
 	"mime"
 	"net"
 	"net/http"
@@ -950,10 +951,26 @@ type StatsProcessor interface {
 func (r *HTTPReceiver) handleStats(w http.ResponseWriter, req *http.Request) {
 	defer r.timing.Since("datadog.trace_agent.receiver.stats_process_ms", time.Now())
 
-	rd := apiutil.NewLimitedReader(req.Body, r.conf.MaxRequestBytes)
+	// Allow one byte past the limit so a body of exactly MaxRequestBytes reads to EOF.
+	limit := r.conf.MaxRequestBytes
+	if limit < math.MaxInt64 {
+		limit++
+	}
+	rd := apiutil.NewLimitedReader(req.Body, limit)
 	req.Header.Set("Accept", "application/msgpack")
 	in := &pb.ClientStatsPayload{}
-	if err := msgp.Decode(rd, in); err != nil {
+	var err error
+	if req.ContentLength > r.conf.MaxRequestBytes {
+		err = apiutil.ErrLimitedReaderLimitReached
+	} else {
+		// Decode from the buffered body: the streaming decoder allocates each string
+		// at its declared length before reading it.
+		var body []byte
+		if body, err = io.ReadAll(rd); err == nil {
+			_, err = in.UnmarshalMsg(body)
+		}
+	}
+	if err != nil {
 		log.Errorf("Error decoding pb.ClientStatsPayload: %v", err)
 		tags := append(r.tagStats(V06, req, "").AsTags(), "reason:decode")
 		_ = r.statsd.Count("datadog.trace_agent.receiver.stats_payload_rejected", 1, tags, 1)

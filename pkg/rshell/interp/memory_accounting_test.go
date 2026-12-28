@@ -7,7 +7,6 @@ package interp_test
 
 import (
 	"bytes"
-	"context"
 	"fmt"
 	"io"
 	"runtime"
@@ -47,7 +46,7 @@ func runMeasured(t *testing.T, script string, stdin io.Reader, stderr io.Writer,
 	runtime.GC()
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
-	_ = runner.Run(context.Background(), prog)
+	_ = runner.Run(t.Context(), prog)
 	runtime.ReadMemStats(&after)
 	return outBuf.String(), after.TotalAlloc - before.TotalAlloc
 }
@@ -66,7 +65,7 @@ func TestVULN4760BraceExpansionBoundedBeforeCommandGate(t *testing.T) {
 		stderr string
 	}{
 		"command not allowed": {"not_allowed {1..3000000}\n", "not_allowed: command not allowed"},
-		"command allowed":     {"echo {1..3000000}\n", "brace expansion would exceed"},
+		"command allowed":     {"echo {1..3000000}\n", "expansion exceeds maximum field count"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var stderr bytes.Buffer

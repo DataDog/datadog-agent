@@ -70,6 +70,7 @@ type ServiceExtractor struct {
 }
 
 type serviceMetadata struct {
+	// The tag is kept until cmdline changes. A process can change its comm, and an upgrade can move its exe.
 	cmdline        []string
 	serviceContext string
 }
@@ -103,14 +104,9 @@ func (d *ServiceExtractor) Extract(processes map[int32]*procutil.Process) {
 	serviceByPID := make(map[int32]*serviceMetadata)
 
 	for _, proc := range processes {
-		if meta, seen := d.serviceByPID[proc.Pid]; seen {
-			// check the service metadata is for the same process
-			if len(proc.Cmdline) == len(meta.cmdline) {
-				if len(proc.Cmdline) == 0 || proc.Cmdline[0] == meta.cmdline[0] {
-					serviceByPID[proc.Pid] = meta
-					continue
-				}
-			}
+		if meta, seen := d.serviceByPID[proc.Pid]; seen && slices.Equal(proc.Cmdline, meta.cmdline) {
+			serviceByPID[proc.Pid] = meta
+			continue
 		}
 		meta := d.extractServiceMetadata(proc)
 		if meta != nil {
@@ -132,13 +128,8 @@ func (d *ServiceExtractor) ExtractSingle(proc *procutil.Process) {
 	d.mtx.Lock()
 	defer d.mtx.Unlock()
 
-	if meta, seen := d.serviceByPID[proc.Pid]; seen {
-		// check the service metadata is for the same process
-		if len(proc.Cmdline) == len(meta.cmdline) {
-			if len(proc.Cmdline) == 0 || proc.Cmdline[0] == meta.cmdline[0] {
-				return
-			}
-		}
+	if meta, seen := d.serviceByPID[proc.Pid]; seen && slices.Equal(proc.Cmdline, meta.cmdline) {
+		return
 	}
 	meta := d.extractServiceMetadata(proc)
 	if meta != nil {
@@ -146,6 +137,10 @@ func (d *ServiceExtractor) ExtractSingle(proc *procutil.Process) {
 			log.Tracef("detected service metadata: %v", meta)
 		}
 		d.serviceByPID[proc.Pid] = meta
+	} else if slices.ContainsFunc(proc.Cmdline, func(arg string) bool { return arg != "" }) {
+		// drop the tag of an earlier command line, such as the parent's at a fork. A zombie has an
+		// empty command line and keeps its tag for its last connections.
+		delete(d.serviceByPID, proc.Pid)
 	}
 }
 
@@ -199,25 +194,15 @@ func (d *ServiceExtractor) extractServiceMetadata(process *procutil.Process) *se
 	if len(cmd) == 1 {
 		cmd = strings.Split(cmd[0], " ")
 	}
-	cmdOrig := cmd
-	envs, cmd := extractEnvsFromCommand(cmd)
+	meta := &serviceMetadata{cmdline: process.Cmdline}
+	envs, exe, args := splitCommand(cmd, process)
 	if len(envs) > 0 { // evaluate and skip the envs
 		svc, ok := ChooseServiceNameFromEnvs(envs)
 		if ok {
-			return &serviceMetadata{
-				cmdline:        cmdOrig,
-				serviceContext: "process_context:" + svc,
-			}
+			meta.serviceContext = "process_context:" + svc
+			return meta
 		}
 	}
-
-	if len(cmd) == 0 || len(cmd[0]) == 0 {
-		return nil
-	}
-	exe := cmd[0]
-
-	// trim any quotes from the executable
-	exe = strings.Trim(exe, "\"")
 
 	// Extract executable from commandline args
 	exe = trimColonRight(removeFilePath(exe))
@@ -226,12 +211,10 @@ func (d *ServiceExtractor) extractServiceMetadata(process *procutil.Process) *se
 	}
 
 	if contextFn, ok := binsWithContext[exe]; ok {
-		tag := contextFn(d, process, cmd[1:])
+		tag := contextFn(d, process, args)
 		if tag != "" {
-			return &serviceMetadata{
-				cmdline:        cmdOrig,
-				serviceContext: "process_context:" + tag,
-			}
+			meta.serviceContext = "process_context:" + tag
+			return meta
 		}
 	}
 
@@ -241,10 +224,8 @@ func (d *ServiceExtractor) extractServiceMetadata(process *procutil.Process) *se
 	}
 
 	if exe != "" {
-		return &serviceMetadata{
-			cmdline:        cmdOrig,
-			serviceContext: "process_context:" + exe,
-		}
+		meta.serviceContext = "process_context:" + exe
+		return meta
 	}
 	return nil
 }
@@ -269,6 +250,69 @@ func (d *ServiceExtractor) getWindowsServiceTags(pid int32) ([]string, error) {
 	return serviceTags, nil
 }
 
+// splitCommand returns the env var declarations before the command, the text that names the
+// process, with its quotes trimmed, and the arguments.
+func splitCommand(cmd []string, process *procutil.Process) (envs []string, exe string, args []string) {
+	for i, arg := range cmd {
+		arg = strings.Trim(arg, "\"")
+		exe, args = arg, cmd[i+1:]
+		// The executable's own path names the process, whatever its directories hold. What follows a
+		// colon in the file name can be a title, and what follows an =, a value.
+		if strings.EqualFold(arg, exePath(process)) && !strings.ContainsAny(removeFilePath(arg), ":=") {
+			return cmd[:i], exe, args
+		}
+		// A title is an argument with whitespace, other than a path to the executable, or one whose
+		// first word has a colon after its last slash. Its first word alone names the process.
+		word := firstWord(strings.TrimSpace(arg))
+		if strings.ContainsRune(removeFilePath(word), ':') || (word != arg && !namesExecutable(arg, process)) {
+			exe, args = word, nil
+		}
+		// a path to the executable can hold = in a directory, as in /srv/build=42/bin/server
+		if !strings.ContainsRune(exe, '=') || namesExecutable(exe, process) {
+			return cmd[:i], exe, args
+		}
+		// a title of several words that starts with a declaration gives no name
+		if len(strings.Fields(arg)) > 1 {
+			return cmd[:i+1], "", nil
+		}
+	}
+	return cmd, "", nil
+}
+
+// namesExecutable reports whether path reads as one path to the executable: its last element is the
+// executable's file name, with or without .exe, or, after a directory, the comm or one word ending
+// in .exe. A bare name must match the file name, since a process can copy its title into the comm.
+func namesExecutable(path string, process *procutil.Process) bool {
+	name := removeFilePath(path)
+	first, _, _ := strings.Cut(firstWord(path), "=")
+	if strings.ContainsRune(name, '=') || (name != path && removeFilePath(first) == first) {
+		return false // as in /srv/pass=hunter2, JAVA_HOME=/opt/java or worker bin/python3
+	}
+	for i, word := range strings.Fields(path) {
+		// another path or a word with a value, as in ./worker --dir=/srv/node /usr/bin/node
+		if i > 0 && (os.IsPathSeparator(word[0]) || filepath.IsAbs(word) || strings.ContainsRune(word, '=')) {
+			return false
+		}
+	}
+	file := removeFilePath(exePath(process))
+	return strings.EqualFold(name, file) || strings.EqualFold(name+".exe", file) ||
+		(name != path && (name == process.Comm || (firstWord(name) == name && strings.EqualFold(filepath.Ext(name), ".exe"))))
+}
+
+// exePath returns the path of the executable. Linux adds (deleted) to the link of one replaced
+// since the process started.
+func exePath(process *procutil.Process) string {
+	return strings.TrimSuffix(process.Exe, " (deleted)")
+}
+
+// firstWord returns s up to its first whitespace.
+func firstWord(s string) string {
+	if i := strings.IndexFunc(s, unicode.IsSpace); i >= 0 {
+		return s[:i]
+	}
+	return s
+}
+
 func removeFilePath(s string) string {
 	if s != "" {
 		return filepath.Base(s)
@@ -289,31 +333,20 @@ func isRuneLetterAt(s string, position int) bool {
 	return len(s) > position && unicode.IsLetter(rune(s[position]))
 }
 
-// extractEnvsFromCommand separates the env var declaration from the command + args part
-func extractEnvsFromCommand(cmd []string) ([]string, []string) {
-	pos := 0
-	for _, arg := range cmd {
-		if !strings.ContainsRune(arg, '=') {
-			break
-		}
-		pos++
-	}
-	return cmd[:pos], cmd[pos:]
-}
-
 // ChooseServiceNameFromEnvs extracts the service name from usual tracer env variables (DD_SERVICE, DD_TAGS).
+// A name ends at its first whitespace.
 // returns the service name, true if found, otherwise "", false
 func ChooseServiceNameFromEnvs(envs []string) (string, bool) {
 	for _, env := range envs {
 		if after, ok := strings.CutPrefix(env, "DD_SERVICE="); ok {
-			svc := after
+			svc := firstWord(after)
 			return svc, len(svc) > 0
 		}
 		if strings.HasPrefix(env, "DD_TAGS=") && strings.Contains(env, "service:") {
 			parts := strings.SplitSeq(strings.TrimPrefix(env, "DD_TAGS="), ",")
 			for p := range parts {
 				if after, ok := strings.CutPrefix(p, "service:"); ok {
-					svc := after
+					svc := firstWord(after)
 					return svc, len(svc) > 0
 				}
 			}

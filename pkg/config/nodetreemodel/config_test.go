@@ -2562,6 +2562,23 @@ d:
 	}
 }
 
+// A value under a deprecated name is coerced to the type of the new setting, as it is under the new name.
+func TestDeprecationCoercesType(t *testing.T) {
+	cfg := NewNodeTreeConfig("test", model.CoreSchema)
+	cfg.SetEnvPrefix("TEST")
+	cfg.BindEnvAndSetDefaultWithDeprecation("section.enabled", false, []string{"old.enabled"})
+	cfg.BuildSchema()
+
+	err := cfg.ReadConfig(strings.NewReader(`
+old:
+  enabled: "true"
+`))
+	require.NoError(t, err)
+
+	assert.Equal(t, true, cfg.Get("section.enabled"))
+	assert.Equal(t, model.SourceFile, cfg.GetSource("section.enabled"))
+}
+
 func TestDeprecationNestedMap(t *testing.T) {
 	cfg := NewNodeTreeConfig("test", model.CoreSchema)
 	cfg.SetEnvPrefix("TEST")

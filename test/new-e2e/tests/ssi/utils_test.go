@@ -45,7 +45,7 @@ func TestRestartUntilPodErrors(t *testing.T) {
 				})
 
 				start := time.Now()
-				_, err := restartUntil(context.Background(), client, "test", "app", func(*corev1.Pod) bool {
+				_, err := restartUntil(t.Context(), client, "test", "app", func(*corev1.Pod) bool {
 					t.Fatal("readiness must not be checked after a pod-operation error")
 					return false
 				})
@@ -61,7 +61,7 @@ func TestRestartUntilReplacementTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		client := fake.NewClientset(&corev1.Pod{ObjectMeta: v1.ObjectMeta{Name: "app-old", Namespace: "test"}})
 		start := time.Now()
-		_, err := restartUntil(context.Background(), client, "test", "app", func(*corev1.Pod) bool {
+		_, err := restartUntil(t.Context(), client, "test", "app", func(*corev1.Pod) bool {
 			t.Fatal("readiness must not be checked without a running replacement")
 			return false
 		})
@@ -95,7 +95,7 @@ func TestRestartUntilAdmissionConverges(t *testing.T) {
 			return true, nil, nil
 		})
 
-		pod, err := restartUntil(context.Background(), client, "test", "app", hasInstallType("app", "k8s_single_step"))
+		pod, err := restartUntil(t.Context(), client, "test", "app", hasInstallType("app", "k8s_single_step"))
 		require.NoError(t, err)
 		require.Equal(t, 2, restarts)
 		require.Equal(t, "app-2", pod.Name)

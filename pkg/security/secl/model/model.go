@@ -650,23 +650,25 @@ func (it *ProcessAncestorsIterator) Next(_ *eval.Context) *ProcessCacheEntry {
 
 // At returns the element at the given position
 func (it *ProcessAncestorsIterator) At(ctx *eval.Context, regID eval.RegisterID, pos int) *ProcessCacheEntry {
-	if entry := ctx.RegisterCache[regID]; entry != nil && entry.Pos == pos {
-		return entry.Value.(*ProcessCacheEntry)
+	i, ancestor := 0, ctx.Event.(*Event).ProcessContext.Ancestor
+
+	// resume from the cached position, if any, to keep a full iteration linear
+	entry := ctx.RegisterCache[regID]
+	if entry != nil && entry.Pos <= pos {
+		if cached, ok := entry.Value.(*ProcessCacheEntry); ok && cached != nil {
+			i, ancestor = entry.Pos, cached
+		}
 	}
 
-	var i int
-
-	ancestor := ctx.Event.(*Event).ProcessContext.Ancestor
-	for ancestor != nil {
+	for ; ancestor != nil; ancestor, i = ancestor.Ancestor, i+1 {
 		if i == pos {
-			ctx.RegisterCache[regID] = &eval.RegisterCacheEntry{
-				Pos:   pos,
-				Value: ancestor,
+			if entry == nil {
+				entry = &eval.RegisterCacheEntry{}
+				ctx.RegisterCache[regID] = entry
 			}
+			entry.Pos, entry.Value = pos, ancestor
 			return ancestor
 		}
-		ancestor = ancestor.Ancestor
-		i++
 	}
 
 	return nil

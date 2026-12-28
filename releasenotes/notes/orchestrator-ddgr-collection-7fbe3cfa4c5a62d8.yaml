@@ -1,0 +1,8 @@
+---
+enhancements:
+  - |
+    The Kubernetes Explorer now automatically collects
+    ``datadoghq.com/v1alpha1`` ``DatadogGenericResource`` resources when the
+    CRD is present and out-of-the-box custom resource collection is enabled.
+    With manifest scrubbing enabled, sensitive values in ``spec.jsonSpec`` are
+    now redacted, including the ``config`` and ``steps`` of Synthetics tests.
