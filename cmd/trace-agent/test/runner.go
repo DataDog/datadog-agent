@@ -51,12 +51,16 @@ func (s *Runner) Start() error {
 		// respect whatever the testing framework says
 		s.Verbose = testing.Verbose()
 	}
+	if err := s.backend.Start(); err != nil {
+		return err
+	}
 	agent, err := newAgentRunner(s.backend.srv.Addr, s.Verbose, false)
 	if err != nil {
+		_ = s.backend.Shutdown(time.Second)
 		return err
 	}
 	s.agent = agent
-	return s.backend.Start()
+	return nil
 }
 
 // StartAndBuildSecretBackend initializes the runner, creates the secret binary and starts the fake backend.
@@ -66,12 +70,24 @@ func (s *Runner) StartAndBuildSecretBackend() error {
 		// respect whatever the testing framework says
 		s.Verbose = testing.Verbose()
 	}
+	if err := s.backend.Start(); err != nil {
+		return err
+	}
 	agent, err := newAgentRunner(s.backend.srv.Addr, s.Verbose, true)
 	if err != nil {
+		_ = s.backend.Shutdown(time.Second)
 		return err
 	}
 	s.agent = agent
-	return s.backend.Start()
+	return nil
+}
+
+// BackendAddr returns the listening address (host:port) of the fake backend.
+func (s *Runner) BackendAddr() string {
+	if s.backend == nil {
+		return ""
+	}
+	return s.backend.srv.Addr
 }
 
 // Shutdown stops any running agent and shuts down the fake backend.

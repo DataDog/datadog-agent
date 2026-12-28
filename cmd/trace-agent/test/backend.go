@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -26,10 +27,6 @@ import (
 	"github.com/tinylib/msgp/msgp"
 	"google.golang.org/protobuf/proto"
 )
-
-// defaultBackendAddress is the default listening address for the fake
-// backend.
-const defaultBackendAddress = "localhost:8888"
 
 // defaultChannelSize is the default size of the buffered channel
 // receiving any payloads sent by the trace-agent to the backend.
@@ -56,7 +53,6 @@ func newFakeBackend(channelSize int) *fakeBackend {
 	mux.HandleFunc("/_health", fb.handleHealth)
 
 	fb.srv = http.Server{
-		Addr:    defaultBackendAddress,
 		Handler: mux,
 	}
 	return &fb
@@ -67,10 +63,15 @@ func (s *fakeBackend) Start() error {
 		// already running
 		return nil
 	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return fmt.Errorf("server: %w", err)
+	}
+	s.srv.Addr = fmt.Sprintf("localhost:%d", ln.Addr().(*net.TCPAddr).Port)
 	go func() {
 		s.started.Store(true)
 		defer s.started.Store(false)
-		if err := s.srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		if err := s.srv.Serve(ln); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("server: %v", err)
 		}
 	}()
