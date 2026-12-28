@@ -7,10 +7,12 @@
 package connectivity
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptrace"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -297,6 +299,13 @@ func checkEndpoints(ctx context.Context, endpoints []resolvedEndpoint, client *h
 		}
 	}
 
+	// Workers finish in any order, so sort to keep the result the same between runs
+	slices.SortFunc(diagnoses, func(a, b diagnose.Diagnosis) int {
+		return cmp.Or(
+			strings.Compare(a.Name, b.Name),
+			strings.Compare(a.Metadata["endpoint"], b.Metadata["endpoint"]),
+		)
+	})
 	return diagnoses, nil
 }
 
