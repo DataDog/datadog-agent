@@ -43,6 +43,8 @@ import (
 	"go.opentelemetry.io/ebpf-profiler/reporter"
 
 	"github.com/DataDog/datadog-agent/comp/host-profiler/symboluploader/symbol"
+	"github.com/DataDog/datadog-agent/comp/host-profiler/symboluploader/symbolcopier"
+	"github.com/DataDog/datadog-agent/pkg/util/elfstream"
 	elf "github.com/DataDog/datadog-agent/pkg/util/safeelf"
 	"github.com/DataDog/datadog-agent/pkg/zstd"
 )
@@ -186,7 +188,7 @@ func checkGoPCLnTab(t *testing.T, f *elf.File, checkGoFunc bool) {
 	}
 }
 
-func checkRequest(t *testing.T, req *http.Request, expectedSymbolSource symbol.Source, expectedGoPCLnTab bool) {
+func checkRequest(t *testing.T, req *http.Request, expectedSymbolSource symbol.Source, expectedGoPCLnTab, streamed bool) {
 	require.Equal(t, "POST", req.Method)
 	require.NotContains(t, req.Header, "Content-Encoding")
 
@@ -222,7 +224,11 @@ func checkRequest(t *testing.T, req *http.Request, expectedSymbolSource symbol.S
 	require.NoError(t, err)
 	require.True(t, bytes.HasPrefix(compressed, []byte{0x28, 0xb5, 0x2f, 0xfd}))
 	require.Empty(t, fhs[0].Header.Get("Content-Encoding"))
-	require.Equal(t, strconv.Itoa(len(compressed)), fhs[0].Header.Get("Content-Length"))
+	if streamed {
+		require.Empty(t, fhs[0].Header.Get("Content-Length"))
+	} else {
+		require.Equal(t, strconv.Itoa(len(compressed)), fhs[0].Header.Get("Content-Length"))
+	}
 	decoded, err := zstd.Decompress(nil, compressed)
 	require.NoError(t, err)
 	elfFile, err := elf.NewFile(bytes.NewReader(decoded))
@@ -308,6 +314,7 @@ var testEndpoints = []string{"a.com", "b.com", "c.com", "d.com", "e.com"}
 type uploaderOpts struct {
 	uploadDynamicSymbols bool
 	uploadGoPCLnTab      bool
+	streamSymbols        bool
 }
 
 func newTestUploader(ctx context.Context, opts uploaderOpts) (*DatadogSymbolUploader, error) {
@@ -324,6 +331,7 @@ func newTestUploader(ctx context.Context, opts uploaderOpts) (*DatadogSymbolUplo
 			Enabled:              true,
 			UploadDynamicSymbols: opts.uploadDynamicSymbols,
 			UploadGoPCLnTab:      opts.uploadGoPCLnTab,
+			StreamSymbols:        opts.streamSymbols,
 			SymbolQueryInterval:  0,
 			SymbolEndpoints:      endpoints,
 		},
@@ -519,6 +527,11 @@ func uploadReportCounts(t *testing.T, buf *bytes.Buffer) map[string]int {
 //nolint:tparallel
 func TestSymbolUpload(t *testing.T) {
 	t.Parallel()
+	t.Run("objcopy", func(t *testing.T) { testSymbolUpload(t, false) })
+	t.Run("stream", func(t *testing.T) { testSymbolUpload(t, true) })
+}
+
+func testSymbolUpload(t *testing.T, streamSymbols bool) {
 	httpmock.Activate()
 	defer httpmock.DeactivateAndReset()
 
@@ -539,7 +552,7 @@ func TestSymbolUpload(t *testing.T) {
 				require.Equal(t, 1, callCountInfo["POST "+buildSourcemapIntakeURL(e)])
 				select {
 				case req := <-channels[i]:
-					checkRequest(t, req, expectedSymbolSource, expectedGoPCLnTab)
+					checkRequest(t, req, expectedSymbolSource, expectedGoPCLnTab, streamSymbols)
 				default:
 					t.Fatalf("no captured upload for endpoint %s", buildSourcemapIntakeURL(e))
 				}
@@ -559,7 +572,7 @@ func TestSymbolUpload(t *testing.T) {
 	t.Run("No symbol upload if no symbols", func(t *testing.T) {
 		reports := captureUploadReports(t)
 		resetResponders(t)
-		uploader, err := newTestUploader(t.Context(), uploaderOpts{})
+		uploader, err := newTestUploader(t.Context(), uploaderOpts{streamSymbols: streamSymbols})
 		require.NoError(t, err)
 		uploader.Start(t.Context())
 
@@ -573,7 +586,7 @@ func TestSymbolUpload(t *testing.T) {
 	t.Run("Upload if symtab", func(t *testing.T) {
 		reports := captureUploadReports(t)
 		resetResponders(t)
-		uploader, err := newTestUploader(t.Context(), uploaderOpts{})
+		uploader, err := newTestUploader(t.Context(), uploaderOpts{streamSymbols: streamSymbols})
 		require.NoError(t, err)
 		uploader.Start(t.Context())
 
@@ -593,7 +606,7 @@ func TestSymbolUpload(t *testing.T) {
 	t.Run("Upload if debug info", func(t *testing.T) {
 		reports := captureUploadReports(t)
 		resetResponders(t)
-		uploader, err := newTestUploader(t.Context(), uploaderOpts{})
+		uploader, err := newTestUploader(t.Context(), uploaderOpts{streamSymbols: streamSymbols})
 		require.NoError(t, err)
 		uploader.Start(t.Context())
 
@@ -607,7 +620,7 @@ func TestSymbolUpload(t *testing.T) {
 	t.Run("No upload if dynamic symbols", func(t *testing.T) {
 		reports := captureUploadReports(t)
 		resetResponders(t)
-		uploader, err := newTestUploader(t.Context(), uploaderOpts{})
+		uploader, err := newTestUploader(t.Context(), uploaderOpts{streamSymbols: streamSymbols})
 		require.NoError(t, err)
 		uploader.Start(t.Context())
 
@@ -621,7 +634,7 @@ func TestSymbolUpload(t *testing.T) {
 	t.Run("Upload if dynamic symbols when enabled", func(t *testing.T) {
 		reports := captureUploadReports(t)
 		resetResponders(t)
-		uploader, err := newTestUploader(t.Context(), uploaderOpts{uploadDynamicSymbols: true})
+		uploader, err := newTestUploader(t.Context(), uploaderOpts{streamSymbols: streamSymbols, uploadDynamicSymbols: true})
 		require.NoError(t, err)
 		uploader.Start(t.Context())
 
@@ -635,7 +648,7 @@ func TestSymbolUpload(t *testing.T) {
 	t.Run("Upload pclntab when enabled", func(t *testing.T) {
 		reports := captureUploadReports(t)
 		resetResponders(t)
-		uploader, err := newTestUploader(t.Context(), uploaderOpts{uploadGoPCLnTab: true})
+		uploader, err := newTestUploader(t.Context(), uploaderOpts{streamSymbols: streamSymbols, uploadGoPCLnTab: true})
 		require.NoError(t, err)
 		uploader.Start(t.Context())
 
@@ -649,7 +662,7 @@ func TestSymbolUpload(t *testing.T) {
 	t.Run("Upload debug infos if pclntab is corrupted", func(t *testing.T) {
 		reports := captureUploadReports(t)
 		resetResponders(t)
-		uploader, err := newTestUploader(t.Context(), uploaderOpts{uploadGoPCLnTab: true})
+		uploader, err := newTestUploader(t.Context(), uploaderOpts{streamSymbols: streamSymbols, uploadGoPCLnTab: true})
 		require.NoError(t, err)
 		uploader.Start(t.Context())
 
@@ -663,7 +676,7 @@ func TestSymbolUpload(t *testing.T) {
 	t.Run("Upload dynamic symbols if pclntab is corrupted and only dyn sym when enabled", func(t *testing.T) {
 		reports := captureUploadReports(t)
 		resetResponders(t)
-		uploader, err := newTestUploader(t.Context(), uploaderOpts{uploadDynamicSymbols: true, uploadGoPCLnTab: true})
+		uploader, err := newTestUploader(t.Context(), uploaderOpts{streamSymbols: streamSymbols, uploadDynamicSymbols: true, uploadGoPCLnTab: true})
 		require.NoError(t, err)
 		uploader.Start(t.Context())
 
@@ -677,7 +690,7 @@ func TestSymbolUpload(t *testing.T) {
 	t.Run("No symbol upload if pclntab is corrupted and only dynsym", func(t *testing.T) {
 		reports := captureUploadReports(t)
 		resetResponders(t)
-		uploader, err := newTestUploader(t.Context(), uploaderOpts{uploadGoPCLnTab: true})
+		uploader, err := newTestUploader(t.Context(), uploaderOpts{streamSymbols: streamSymbols, uploadGoPCLnTab: true})
 		require.NoError(t, err)
 		uploader.Start(t.Context())
 
@@ -700,7 +713,7 @@ func TestSymbolUpload(t *testing.T) {
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
 				reports := captureUploadReports(t)
-				uploader, err := newTestUploader(t.Context(), uploaderOpts{})
+				uploader, err := newTestUploader(t.Context(), uploaderOpts{streamSymbols: streamSymbols})
 				require.NoError(t, err)
 				e, err := symbol.NewElfFromDisk(goExeSymtab)
 				require.NoError(t, err)
@@ -743,6 +756,12 @@ func TestElfFromMemoryMapping(t *testing.T) {
 		got, err := os.ReadFile(dump)
 		require.NoError(t, err)
 		assert.Equal(t, data, got)
+		// Streaming reads it from memory instead.
+		reader, size, err := e.SymbolReader()
+		require.NoError(t, err)
+		got, err = io.ReadAll(io.NewSectionReader(reader, 0, size))
+		require.NoError(t, err)
+		assert.Equal(t, data, got)
 
 		e.Close()
 		_, err = os.Stat(dump)
@@ -755,6 +774,36 @@ func TestElfFromMemoryMapping(t *testing.T) {
 		_, err := symbol.NewElfFromMapping(m, "", "", libpf.FileID{}, pr)
 		require.Error(t, err)
 	})
+}
+
+// A separate debug file holds the Go tables as NOBITS, so the stream reads them
+// from the executable.
+func TestSymbolStreamReadsGoTablesFromExecutable(t *testing.T) {
+	exe := buildGo(t, t.TempDir(), "stream_build_id", buildOptions{dynsym: true, symtab: true, debugInfos: true})
+	debugFile := exe + ".debug"
+	out, err := exec.CommandContext(t.Context(), "objcopy", "--only-keep-debug", exe, debugFile).CombinedOutput()
+	require.NoError(t, err, "%s", out)
+	e, err := symbol.NewElfFromDisk(exe)
+	require.NoError(t, err)
+	defer e.Close()
+	goInfo, err := e.GoPCLnTab()
+	require.NoError(t, err)
+	input, err := os.Open(debugFile)
+	require.NoError(t, err)
+	defer input.Close()
+	stat, err := input.Stat()
+	require.NoError(t, err)
+
+	stream, err := symbolcopier.NewSymbolStream(t.Context(), input, stat.Size(), e, goInfo, nil)
+	require.NoError(t, err)
+	var exported bytes.Buffer
+	require.NoError(t, stream.Write(t.Context(), &exported))
+	f, err := elf.NewFile(bytes.NewReader(exported.Bytes()))
+	require.NoError(t, err)
+	checkGoPCLnTab(t, f, true)
+	data, err := f.Section(".gopclntab").Data()
+	require.NoError(t, err)
+	require.Equal(t, goInfo.Data, data)
 }
 
 // Verify that the symbol uploader transport has the same exported fields as http.DefaultTransport
@@ -851,4 +900,64 @@ func TestNewDatadogSymbolUploaderPropagatesReportConfig(t *testing.T) {
 			require.Equal(t, tt.wantMax, uploader.reporter.errRep.maxPaths)
 		})
 	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// With one endpoint, streaming needs neither objcopy nor a temporary directory.
+// With more, a slow or failing endpoint doesn't hold back the others. Either
+// way, it reads the file that was inspected rather than its path, and reports
+// what it can't export.
+func TestStreamSymbols(t *testing.T) {
+	exe := buildGo(t, t.TempDir(), "stream_build_id", buildOptions{dynsym: true, symtab: true, debugInfos: true})
+	e, err := symbol.NewElfFromDisk(exe)
+	require.NoError(t, err)
+	defer e.Close()
+	require.NoError(t, os.Remove(exe))
+
+	reports := captureUploadReports(t)
+	t.Setenv("PATH", "")
+	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
+	uploader, err := newTestUploader(t.Context(), uploaderOpts{streamSymbols: true})
+	require.NoError(t, err)
+	requests := make(chan *http.Request, 1)
+	var received chan struct{} // Closed once the healthy endpoint has the whole body.
+	uploader.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if strings.Contains(req.URL.Host, testEndpoints[0]) {
+			<-received // Without reading the body.
+			return nil, errors.New("endpoint unavailable")
+		}
+		body, err := io.ReadAll(req.Body)
+		if err != nil {
+			return nil, err
+		}
+		req.Body = io.NopCloser(bytes.NewReader(body))
+		requests <- req
+		close(received)
+		return httpmock.NewStringResponse(http.StatusOK, ""), nil
+	})
+
+	received = make(chan struct{})
+	require.True(t, uploader.upload(t.Context(), e, []int{1}))
+	checkRequest(t, <-requests, symbol.SourceDebugInfo, false, true)
+	// Two endpoints need a temporary file.
+	require.False(t, uploader.upload(t.Context(), e, []int{0, 1}))
+
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	received = make(chan struct{})
+	require.False(t, uploader.upload(t.Context(), e, []int{0, 1}))
+	checkRequest(t, <-requests, symbol.SourceDebugInfo, false, true)
+	left, err := os.ReadDir(tmp)
+	require.NoError(t, err)
+	require.Empty(t, left)
+
+	// A test ELF without an open file makes planning panic.
+	missing := symbol.NewElfForTest("/missing", runtime.GOARCH, "build-id", "", libpf.FileID{})
+	require.False(t, uploader.upload(t.Context(), missing, []int{0}))
+	uploader.reportExtractError(missing, fmt.Errorf("unsupported input: %w", elfstream.ErrUnsupported))
+	uploader.reporter.flush()
+	require.Equal(t, map[string]int{reasonUploaded: 1, reasonExtractError: 2, reasonIntakeError: 1, reasonUnsupportedELF: 1}, uploadReportCounts(t, reports))
 }
