@@ -7,9 +7,10 @@ package softwareinventoryimpl
 
 import (
 	"encoding/json"
+	"testing"
+
 	"github.com/DataDog/datadog-agent/pkg/inventory/software"
 	"github.com/stretchr/testify/assert"
-	"testing"
 )
 
 func TestPayloadMarshalJSON(t *testing.T) {

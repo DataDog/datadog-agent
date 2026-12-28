@@ -8,7 +8,6 @@
 package custommetrics
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"testing"
@@ -30,7 +29,7 @@ func TestNewConfigMapStore(t *testing.T) {
 	}
 
 	client := fake.NewSimpleClientset()
-	_, err := client.CoreV1().ConfigMaps("default").Create(context.TODO(), cm, metav1.CreateOptions{})
+	_, err := client.CoreV1().ConfigMaps("default").Create(t.Context(), cm, metav1.CreateOptions{})
 	require.NoError(t, err)
 
 	// configmap already exists
@@ -156,7 +155,7 @@ func TestDeprecationStrategy(t *testing.T) {
 
 			// inject the mocked content
 			store.(*configMapStore).cm.Data = tt.toStore
-			_, err = client.CoreV1().ConfigMaps("default").Update(context.TODO(), store.(*configMapStore).cm, metav1.UpdateOptions{})
+			_, err = client.CoreV1().ConfigMaps("default").Update(t.Context(), store.(*configMapStore).cm, metav1.UpdateOptions{})
 			require.NoError(t, err)
 
 			// Confirm that we are able to isolate the deprecated templates
