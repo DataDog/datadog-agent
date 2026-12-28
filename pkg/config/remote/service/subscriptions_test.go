@@ -773,7 +773,7 @@ func TestSubscriptionInvalidRequests(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			client := runTestingService(t, service)
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			stream, err := client.CreateConfigSubscription(ctx)
 			require.NoError(t, err)
@@ -890,7 +890,7 @@ func TestSubscriptionsLimits(t *testing.T) {
 		o.maxConcurrentSubscriptions = 1
 	})
 	client := runTestingService(t, service)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	stream, err := client.CreateConfigSubscription(ctx)
 	require.NoError(t, err)
@@ -923,7 +923,7 @@ func TestTrackLimitPerSubscription(t *testing.T) {
 			o.maxTrackedRuntimeIDsPerSubscription = 2
 		})
 	client := runTestingService(t, service)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	stream, err := client.CreateConfigSubscription(ctx)
 	require.NoError(t, err)

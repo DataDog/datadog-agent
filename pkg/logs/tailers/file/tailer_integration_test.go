@@ -293,7 +293,7 @@ func TestAdaptiveSamplerFileCheckpointFakeintake(t *testing.T) {
 		}
 		stopTailer.Do(tailer.Stop)
 
-		flushCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		flushCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
 		provider.Flush(flushCtx)
 		stopProvider.Do(provider.Stop)

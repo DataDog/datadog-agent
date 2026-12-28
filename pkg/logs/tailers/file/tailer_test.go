@@ -649,7 +649,8 @@ func TestStructuredMessagePreserved(t *testing.T) {
 //     to validate that if there is a race condition, the goroutine will exit cleanly
 func TestNoGoLeakWithNonBlockingStop(t *testing.T) {
 	// Ignore all goroutines that exist before the test starts (background workers from logging, caching, etc.)
-	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
+	// On Windows, Go pools idle workers for synchronous file I/O.
+	defer goleak.VerifyNone(t, goleak.IgnoreCurrent(), goleak.IgnoreTopFunction("internal/poll.(*syncIOWorkerState).run"))
 
 	testDir := t.TempDir()
 	testPath := filepath.Join(testDir, "tailer.log")

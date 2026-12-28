@@ -7,10 +7,11 @@ package schema
 
 import (
 	"encoding/json"
+	"testing"
+
 	"github.com/DataDog/datadog-agent/pkg/networkdevice/profile/profiledefinition"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"testing"
 )
 
 func TestGenerateJSONSchemaIsInSync(t *testing.T) {

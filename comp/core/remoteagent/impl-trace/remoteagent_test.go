@@ -47,7 +47,7 @@ func newTestImpl(t *testing.T, providers ...func(context.Context, flarebuilder.F
 func TestGetFlareFilesRunsProviders(t *testing.T) {
 	resp, err := newTestImpl(t, func(_ context.Context, fb flarebuilder.FlareBuilder) error {
 		return fb.AddFile("provider.txt", []byte("provider data"))
-	}).GetFlareFiles(context.Background(), &pbcore.GetFlareFilesRequest{})
+	}).GetFlareFiles(t.Context(), &pbcore.GetFlareFilesRequest{})
 	if err != nil {
 		t.Fatalf("GetFlareFiles returned an error: %v", err)
 	}
@@ -115,7 +115,7 @@ func TestNewComponentRunsGroupedFlareProviders(t *testing.T) {
 	impl, ok := comp.(*remoteagentImpl)
 	require.True(t, ok, "the fx graph did not build the trace remote agent")
 
-	resp, err := impl.GetFlareFiles(context.Background(), &pbcore.GetFlareFilesRequest{})
+	resp, err := impl.GetFlareFiles(t.Context(), &pbcore.GetFlareFilesRequest{})
 	require.NoError(t, err)
 	require.Equal(t, "group content", string(resp.Files["group.txt"]), "the grouped flare provider was not collected, got %v", resp.Files)
 }

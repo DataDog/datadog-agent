@@ -139,7 +139,7 @@ func TestTCBlindHooks(t *testing.T) {
 			return event.IMDS.Type == "request" && event.IMDS.URL == testutils.IMDSSecurityCredentialsURL
 		}
 
-		if err := test.GetProbeEvent(sendIMDSRequest, isTestRequest, 5*time.Second, model.IMDSEventType); err != nil {
+		if err := test.GetProbeEvent(t.Context(), sendIMDSRequest, isTestRequest, 5*time.Second, model.IMDSEventType); err != nil {
 			t.Fatalf("the IMDS request wasn't captured before adding the foreign filters: %v", err)
 		}
 
@@ -154,7 +154,7 @@ func TestTCBlindHooks(t *testing.T) {
 			}
 		}
 
-		err = test.GetProbeEvent(sendIMDSRequest, isTestRequest, 3*time.Second, model.IMDSEventType)
+		err = test.GetProbeEvent(t.Context(), sendIMDSRequest, isTestRequest, 3*time.Second, model.IMDSEventType)
 		if _, ok := err.(ErrTimeout); !ok {
 			t.Fatalf("expected the foreign filters to hide the IMDS request from the classifiers, got: %v", err)
 		}
