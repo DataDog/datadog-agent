@@ -24,6 +24,7 @@ import (
 	"syscall"
 
 	rpmdb "github.com/knqyf263/go-rpmdb/pkg"
+	"golang.org/x/sys/unix"
 
 	sbomtypes "github.com/DataDog/datadog-agent/pkg/security/resolvers/sbom/types"
 	"github.com/DataDog/datadog-agent/pkg/security/seclog"
@@ -54,6 +55,9 @@ var rpmdbWALs = []string{
 // copied.
 const maxRpmdbCopies = 3
 
+// maxRpmdbSize bounds the size of an rpm database, and of its log, in bytes.
+const maxRpmdbSize = 1 << 30
+
 // testHookRpmdbCopied runs after each copy of an rpm database, for tests.
 var testHookRpmdbCopied = func() {}
 
@@ -77,7 +81,7 @@ func (s *rpmScanner) ListPackages(_ context.Context, root *os.Root) ([]sbomtypes
 		if err != nil {
 			return nil, fmt.Errorf("failed to copy rpmdb: %w", err)
 		}
-		defer os.RemoveAll(tempDir)
+		defer removeRpmdbCopy(tempDir)
 
 		db, err := rpmdb.Open(tempFilePath)
 		if err != nil {
@@ -163,7 +167,7 @@ func indexedRPMFiles(root *os.Root, installed []rpmdb.FileInfo, sized bool) []st
 // lists its files sorted by path.
 type rpmFileDir struct {
 	path string
-	root *os.Root
+	dir  *os.File
 	err  error
 }
 
@@ -174,23 +178,23 @@ func (d *rpmFileDir) replaced(root *os.Root, p string, size int64) bool {
 	if dir != d.path {
 		d.close()
 		d.path = dir
-		d.root, d.err = root.OpenRoot("." + dir)
+		d.dir, d.err = openDir(root, "."+dir)
 	}
-	var info fs.FileInfo
+	var st unix.Stat_t
 	err := d.err
 	if err == nil {
-		info, err = d.root.Lstat(name)
+		err = unix.Fstatat(int(d.dir.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW)
 	}
 	if err != nil {
 		return errors.Is(err, fs.ErrNotExist)
 	}
-	return !info.Mode().IsRegular() || info.Size() != size
+	return st.Mode&unix.S_IFMT != unix.S_IFREG || st.Size != size
 }
 
 func (d *rpmFileDir) close() {
-	if d.root != nil {
-		d.root.Close()
-		d.root = nil
+	if d.dir != nil {
+		d.dir.Close()
+		d.dir = nil
 	}
 }
 
@@ -229,17 +233,17 @@ func splitFileName(filename string) (name, ver, rel string, err error) {
 // returns the directory and the copy. rpmdb.Open opens a SQLite database
 // immutable, which skips its write-ahead log, so the copy has the log folded in.
 func copyRpmdb(root *os.Root, path string) (dir, db string, err error) {
-	dir, err = os.MkdirTemp("", "rpmdb-")
+	tmp, err := os.MkdirTemp("", "rpmdb-")
 	if err != nil {
 		return "", "", fmt.Errorf("failed to create temp dir: %w", err)
 	}
 	defer func() {
 		if err != nil {
-			os.RemoveAll(dir)
+			os.RemoveAll(tmp)
 		}
 	}()
 
-	db = filepath.Join(dir, filepath.Base(path))
+	db = filepath.Join(tmp, filepath.Base(path))
 	wal := path + "-wal"
 	for range maxRpmdbCopies {
 		before := [2]fileState{statFile(root, path), statFile(root, wal)}
@@ -266,9 +270,29 @@ func copyRpmdb(root *os.Root, path string) (dir, db string, err error) {
 				return "", "", fmt.Errorf("failed to fold the write-ahead log of %s: %w", path, err)
 			}
 		}
-		return dir, db, nil
+		return tmp, db, nil
 	}
 	return "", "", fmt.Errorf("rpm database %s kept changing while copied", path)
+}
+
+// removeRpmdbCopy removes dir, where copyRpmdb copied an rpm database, and
+// truncates its files first, as a file still open keeps its blocks.
+func removeRpmdbCopy(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		seclog.Debugf("failed to list the rpm database copy %s: %v", dir, err)
+	}
+	for _, entry := range entries {
+		// The seccomp profile the Operator gives system-probe denies
+		// truncate, so the file truncates through openat with O_TRUNC.
+		f, err := os.OpenFile(filepath.Join(dir, entry.Name()), os.O_WRONLY|os.O_TRUNC, 0)
+		if err != nil {
+			seclog.Debugf("failed to truncate the rpm database copy %s: %v", entry.Name(), err)
+			continue
+		}
+		f.Close()
+	}
+	os.RemoveAll(dir)
 }
 
 // fileState is the size and modification time of a file, which a write to the
@@ -405,21 +429,26 @@ func foldWAL(dbPath, walPath string) error {
 	return db.Close()
 }
 
-// copyFile copies the file at src in root to dst.
-func copyFile(root *os.Root, src, dst string) (err error) {
-	srcFile, err := root.Open(src)
+// copyFile copies the regular file at src in root, of at most maxRpmdbSize
+// bytes, to dst.
+func copyFile(root *os.Root, src, dst string) error {
+	srcFile, err := openRegular(root, src, maxRpmdbSize)
 	if err != nil {
 		return fmt.Errorf("failed to open source file %s: %w", src, err)
 	}
 	defer srcFile.Close()
+	return copyTo(srcFile, src, dst)
+}
 
+// copyTo copies srcFile, the database file at src, to the new file dst.
+func copyTo(srcFile *dbFile, src, dst string) (err error) {
 	dstFile, err := os.Create(dst)
 	if err != nil {
 		return fmt.Errorf("failed to create %s: %w", dst, err)
 	}
 	defer dstFile.Close()
 
-	if _, err = io.Copy(dstFile, srcFile); err != nil {
+	if _, err = io.Copy(dstFile, &srcFile.LimitedReader); err != nil {
 		return fmt.Errorf("failed to copy source file %s to %s: %w", src, dst, err)
 	}
 
