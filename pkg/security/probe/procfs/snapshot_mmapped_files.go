@@ -10,6 +10,7 @@ package procfs
 
 import (
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -18,7 +19,6 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/security/probe/procfs/procmaps"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
-	"github.com/DataDog/datadog-agent/pkg/security/utils"
 	"github.com/DataDog/datadog-agent/pkg/util/kernel"
 )
 
@@ -39,42 +39,49 @@ func GetMmapedFiles(pid uint32) ([]MmapedFile, error) {
 
 	mmapedFiles := make([]MmapedFile, 0, len(entries))
 	for _, entry := range entries {
-		var fields model.FileFields
-		if strings.HasSuffix(entry.Pathname, procmaps.DeletedSuffix) {
-			// A file replaced under the process is gone from its path, which
-			// procfs suffixes. The link of its mapping in map_files leads to
-			// the file, given CAP_SYS_ADMIN. The fields stay zero on an error
-			// of the stat, or for another inode than that of the line, which
-			// a mapping made since gives.
-			fields = statFileFields(kernel.HostProc(strconv.FormatUint(uint64(pid), 10), "map_files", fmt.Sprintf("%x-%x", entry.StartAddr, entry.EndAddr)))
-			if fields.Inode != entry.Inode {
-				fields = model.FileFields{}
-			}
-		} else {
-			fields = statProcessFile(pid, entry.Pathname)
-		}
 		mmapedFiles = append(mmapedFiles, MmapedFile{
 			Path:       entry.Pathname,
-			FileFields: fields,
+			FileFields: statMapping(pid, entry),
 		})
 	}
 
 	return mmapedFiles, nil
 }
 
-// statProcessFile returns the metadata of the file at path in the root of the
-// process pid. The root goes away when the process exits, so callers read the
-// metadata soon after they find the process. Best effort, zero values are
-// returned for a file that cannot be stat'ed.
-func statProcessFile(pid uint32, path string) model.FileFields {
-	return statFileFields(utils.ProcRootFilePath(pid, path))
+// statMapping returns the metadata of the file that the process pid maps at
+// entry, through its link in map_files, which takes CAP_SYS_ADMIN to follow and
+// leads to the file even once removed or hidden by a mount. The fields are zero
+// on an error, for a file of another path, which the process mapped at entry
+// since, and for a removed file of another inode than that of entry.
+func statMapping(pid uint32, entry procmaps.MapsEntry) model.FileFields {
+	link := kernel.HostProc(strconv.FormatUint(uint64(pid), 10), "map_files", fmt.Sprintf("%x-%x", entry.StartAddr, entry.EndAddr))
+	fd, err := unix.Open(link, unix.O_PATH|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return model.FileFields{}
+	}
+	defer unix.Close(fd)
+	// The process can map another file at entry at any time, on a mount of its own
+	// with an inode number of its choice, so one descriptor gives the path and the
+	// metadata.
+	if p, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(fd)); err != nil || p != entry.Pathname {
+		return model.FileFields{}
+	}
+	fields := statFileFields(fd, "", unix.AT_EMPTY_PATH)
+	if fields.Inode != entry.Inode && strings.HasSuffix(entry.Pathname, procmaps.DeletedSuffix) {
+		return model.FileFields{}
+	}
+	return fields
 }
 
-// statFileFields returns the metadata of the file at p, following a final
-// link, or zero values on an error.
-func statFileFields(p string) model.FileFields {
+// statx is unix.Statx, which tests replace.
+var statx = unix.Statx
+
+// statFileFields returns the metadata of the file that statx names by dirfd, p
+// and flags, or zero values on an error. AT_STATX_DONT_SYNC takes the attributes
+// that a file system such as NFS or FUSE caches, sparing the round trip.
+func statFileFields(dirfd int, p string, flags int) model.FileFields {
 	var fileStats unix.Statx_t
-	if err := unix.Statx(unix.AT_FDCWD, p, 0, unix.STATX_ALL, &fileStats); err != nil {
+	if err := statx(dirfd, p, flags|unix.AT_STATX_DONT_SYNC, unix.STATX_ALL, &fileStats); err != nil {
 		return model.FileFields{}
 	}
 

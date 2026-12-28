@@ -341,6 +341,21 @@ func (fi *Server) handlePARPublish(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
+// handlePARValidate answers the Agent's PAR startup-gate discovery request
+// (GET /api/v2/validate) with a valid API key that may enroll a runner.
+func (fi *Server) handlePARValidate(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"data": map[string]interface{}{
+			"type": "validate",
+			"attributes": map[string]interface{}{
+				"valid":          true,
+				"api_key_scopes": []string{"private_action_runner_enroll"},
+			},
+		},
+	})
+}
+
 func (fi *Server) handlePARHealthCheck(w http.ResponseWriter, _ *http.Request) {
 	fi.par.mu.Lock()
 	fi.par.healthCheckCalls++

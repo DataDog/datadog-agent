@@ -20,7 +20,10 @@ go_library(
 
 dd_agent_go_test(
     name = "types_test",
-    srcs = ["key_test.go"],
+    srcs = [
+        "key_test.go",
+        "task_test.go",
+    ],
     embed = [":types"],
     deps = [
         "//pkg/proto/pbgo/privateactionrunner/privateactions",

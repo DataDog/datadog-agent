@@ -1,0 +1,5 @@
+---
+fixes:
+  - |
+    Fix the container creation and start times reported by the Agent, which
+    were reported as each other in some instances.

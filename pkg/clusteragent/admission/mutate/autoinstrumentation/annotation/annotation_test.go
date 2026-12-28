@@ -16,7 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/autoinstrumentation/annotation"
-	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common"
+	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common/testutil"
 )
 
 func TestLibraryAnnotationFormat(t *testing.T) {
@@ -95,7 +95,7 @@ func TestGetAnnotation(t *testing.T) {
 		expected expected
 	}{
 		"existing annotation returns value": {
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Annotations: map[string]string{
 					"foo": "bar",
 				},
@@ -107,7 +107,7 @@ func TestGetAnnotation(t *testing.T) {
 			},
 		},
 		"empty value for key returns found value": {
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Annotations: map[string]string{
 					"foo": "",
 				},
@@ -119,7 +119,7 @@ func TestGetAnnotation(t *testing.T) {
 			},
 		},
 		"missing key returns not found": {
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Annotations: map[string]string{
 					"bar": "zed",
 				},
@@ -168,12 +168,12 @@ func TestSetAnnotation(t *testing.T) {
 		value string
 	}{
 		"annotation is set successfully": {
-			pod:   common.FakePodSpec{}.Create(),
+			pod:   testutil.FakePodSpec{}.Create(),
 			key:   "foo",
 			value: "bar",
 		},
 		"pod with annotations is extended successfully": {
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Annotations: map[string]string{
 					"foo": "bar",
 				},
@@ -182,7 +182,7 @@ func TestSetAnnotation(t *testing.T) {
 			value: "idk",
 		},
 		"pod with annotation with the same key is replaced": {
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				Annotations: map[string]string{
 					"foo": "bar",
 				},

@@ -37,7 +37,7 @@ func TestStateView_StorageAccess(t *testing.T) {
 			cpuHandle = m.Ref
 		}
 	}
-	series := sv.GetSeriesRange(cpuHandle, 0, 200, observerdef.AggregateAverage)
+	series := sv.GetSeriesRange(cpuHandle, 0, 200)
 	if series == nil {
 		t.Fatal("expected series data, got nil")
 	}
@@ -71,15 +71,16 @@ func TestStateView_Anomalies(t *testing.T) {
 	}
 
 	// Add some anomalies via the engine
+	ref1, ref2 := observerdef.SeriesRef(1), observerdef.SeriesRef(2)
 	e.acceptAnomaly(observerdef.Anomaly{
 		Source:       observerdef.SeriesDescriptor{Name: "cpu"},
-		SourceRef:    &observerdef.QueryHandle{Ref: 1, Aggregate: observerdef.AggregateAverage},
+		SourceRef:    &ref1,
 		DetectorName: "detector_a",
 		Timestamp:    100,
 	})
 	e.acceptAnomaly(observerdef.Anomaly{
 		Source:       observerdef.SeriesDescriptor{Name: "mem"},
-		SourceRef:    &observerdef.QueryHandle{Ref: 2, Aggregate: observerdef.AggregateAverage},
+		SourceRef:    &ref2,
 		DetectorName: "bocpd",
 		Timestamp:    101,
 	})
@@ -116,10 +117,11 @@ func TestStateView_Anomalies(t *testing.T) {
 	}
 
 	// AnomaliesForSource filters by SeriesDescriptor
-	diskDesc := observerdef.SeriesDescriptor{Name: "disk", Aggregate: observerdef.AggregateAverage}
+	diskDesc := observerdef.SeriesDescriptor{Name: "disk"}
+	ref3 := observerdef.SeriesRef(3)
 	e.acceptAnomaly(observerdef.Anomaly{
 		Source:       diskDesc,
-		SourceRef:    &observerdef.QueryHandle{Ref: 3, Aggregate: observerdef.AggregateAverage},
+		SourceRef:    &ref3,
 		DetectorName: "detector_a",
 		Timestamp:    102,
 	})
@@ -144,8 +146,8 @@ func TestStateView_DetectorOutputAnomaliesRetainsPrePipelineResults(t *testing.T
 	storage := newTimeSeriesStorage()
 	ref := storage.Add("ns", "cpu", 1, 100, nil).Ref
 	anomaly := observerdef.Anomaly{
-		Source:    observerdef.SeriesDescriptor{Namespace: "ns", Name: "cpu", Aggregate: observerdef.AggregateAverage},
-		SourceRef: &observerdef.QueryHandle{Ref: ref, Aggregate: observerdef.AggregateAverage},
+		Source:    observerdef.SeriesDescriptor{Namespace: "ns", Name: "cpu"},
+		SourceRef: &ref,
 		Timestamp: 100,
 	}
 	detector := &outputDetector{name: "detector_a", anomalies: []observerdef.Anomaly{anomaly}}
@@ -190,7 +192,7 @@ func TestLiveAnomalyTrackingIsBoundedAndDoesNotRetainHistory(t *testing.T) {
 	anomaly := func(ref observerdef.SeriesRef, timestamp int64) observerdef.Anomaly {
 		return observerdef.Anomaly{
 			Source:       observerdef.SeriesDescriptor{Name: "cpu"},
-			SourceRef:    &observerdef.QueryHandle{Ref: ref, Aggregate: observerdef.AggregateAverage},
+			SourceRef:    &ref,
 			DetectorName: "detector",
 			Timestamp:    timestamp,
 		}
@@ -224,7 +226,7 @@ func TestLiveAnomalyTrackingIsBoundedAndDoesNotRetainHistory(t *testing.T) {
 	if evicted[anomalyDedupEvictionReasonCapacity] != 1 {
 		t.Fatalf("capacity eviction telemetry = %d, expected 1", evicted[anomalyDedupEvictionReasonCapacity])
 	}
-	e.fanOutSeriesRemoval([]observerdef.SeriesRef{third.SourceRef.Ref})
+	e.fanOutSeriesRemoval([]observerdef.SeriesRef{*third.SourceRef})
 	if evicted[anomalyDedupEvictionReasonSeries] != 1 {
 		t.Fatalf("series eviction telemetry = %d, expected 1", evicted[anomalyDedupEvictionReasonSeries])
 	}
@@ -247,7 +249,7 @@ func TestLiveAnomalyDedupExpiresByEffectiveSeriesRetention(t *testing.T) {
 	}
 	anomaly := observerdef.Anomaly{
 		Source:       observerdef.SeriesDescriptor{Namespace: "logs", Name: "pattern.count"},
-		SourceRef:    &observerdef.QueryHandle{Ref: series.Ref, Aggregate: observerdef.AggregateAverage},
+		SourceRef:    &series.Ref,
 		DetectorName: "detector",
 		Timestamp:    100,
 	}
@@ -266,7 +268,7 @@ func TestLiveAnomalyDedupExpiresByEffectiveSeriesRetention(t *testing.T) {
 	defaultSeries := storage.Add("logs", "connection.errors", 1, 200, nil)
 	withDefaultRetention := observerdef.Anomaly{
 		Source:       observerdef.SeriesDescriptor{Namespace: "logs", Name: "connection.errors"},
-		SourceRef:    &observerdef.QueryHandle{Ref: defaultSeries.Ref, Aggregate: observerdef.AggregateAverage},
+		SourceRef:    &defaultSeries.Ref,
 		DetectorName: "detector",
 		Timestamp:    200,
 	}
@@ -291,9 +293,10 @@ func TestReplayAnomalyDedupDoesNotExpire(t *testing.T) {
 		storage:             newTimeSeriesStorage(),
 		trackAnomalyHistory: true,
 	})
+	ref1 := observerdef.SeriesRef(1)
 	anomaly := observerdef.Anomaly{
 		Source:       observerdef.SeriesDescriptor{Name: "cpu"},
-		SourceRef:    &observerdef.QueryHandle{Ref: 1, Aggregate: observerdef.AggregateAverage},
+		SourceRef:    &ref1,
 		DetectorName: "detector",
 		Timestamp:    100,
 	}
@@ -312,9 +315,10 @@ func TestResetForReplayConfiguresAnomalyHistory(t *testing.T) {
 	storageCfg.TrackAnomalyHistory = true
 	require.NoError(t, e.ResetForReplay(nil, nil, nil, nil, storageCfg, BaselineConfig{}))
 
+	ref1 := observerdef.SeriesRef(1)
 	anomaly := observerdef.Anomaly{
 		Source:       observerdef.SeriesDescriptor{Name: "cpu"},
-		SourceRef:    &observerdef.QueryHandle{Ref: 1, Aggregate: observerdef.AggregateAverage},
+		SourceRef:    &ref1,
 		DetectorName: "detector_a",
 		Timestamp:    100,
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	"github.com/DataDog/datadog-agent/comp/logs-library/diagnostic"
 	"github.com/DataDog/datadog-agent/comp/logs-library/metrics"
+	"github.com/DataDog/datadog-agent/comp/logs-library/quota"
 	"github.com/DataDog/datadog-agent/comp/logs-library/tagfilter"
 	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
@@ -55,6 +56,7 @@ type Processor struct {
 	configChan                chan failoverConfig
 	configChanMu              sync.Mutex // serializes the failover config updates sent on configChan
 	failoverConfig            failoverConfig
+	quotaEnforcer             *quota.Enforcer
 
 	// Telemetry
 	pipelineMonitor  metrics.PipelineMonitor
@@ -117,6 +119,12 @@ func NewForRouting(config pkgconfigmodel.Reader, inputChan, outputChan chan *mes
 	p := newProcessor(config, inputChan, outputChan, processingRules, tagFilters, encoder, diagnosticMessageReceiver, hostname, pipelineMonitor, instanceID, terminalLoss, false)
 	p.selectForRouting = selectForRouting
 	return p
+}
+
+// SetQuotaEnforcer makes the processor drop messages matching active quota rules.
+// Must be called before Start.
+func (p *Processor) SetQuotaEnforcer(e *quota.Enforcer) {
+	p.quotaEnforcer = e
 }
 
 // onLogsFailoverSettingChanged is called when any config value changes
@@ -247,28 +255,35 @@ func (p *Processor) processMessage(msg *message.Message) {
 		}
 	}
 
-	if toSend := p.applyRedactingRules(msg); toSend {
+	// Quotas run after the processing rules, so they see the source remap_source sends and only count logs
+	// the rules would have sent.
+	toSend := p.applyRedactingRules(msg)
+	var rendered []byte
+	if toSend {
+		p.resolveTagFilter(msg)
+		var dropped bool
+		dropped, rendered = p.dropByQuota(msg)
+		toSend = !dropped
+	}
+	if toSend {
 		metrics.LogsProcessed.Add(1)
 		metrics.TlmLogsProcessed.Inc()
 
 		if p.selectForRouting != nil {
-			// Prepare existing metadata while structured attributes are still available.
-			p.resolveTagFilter(msg)
 			if !p.selectForRouting(msg) {
 				forwarded = true // The callback owns exclusion or unresolved selection.
 				return
 			}
 		}
 
-		// render the message
-		rendered, err := msg.Render()
-		if err != nil {
-			log.Error("can't render the msg", err)
-			return
+		if rendered == nil {
+			var err error
+			if rendered, err = msg.Render(); err != nil {
+				log.Error("can't render the msg", err)
+				return
+			}
 		}
 		msg.SetRendered(rendered)
-
-		p.resolveTagFilter(msg)
 
 		// report this message to diagnostic receivers (e.g. `stream-logs` command)
 		p.diagnosticMessageReceiver.HandleMessage(msg, rendered, "")
@@ -506,6 +521,44 @@ func applyProcessingRules(msg *message.Message, processingRules []*config.Proces
 	}
 	msg.SetContent(content)
 	return true, nil // we want to send this message
+}
+
+// dropByQuota also returns msg's rendered bytes when it had to render them, so the caller does not render twice.
+func (p *Processor) dropByQuota(msg *message.Message) (bool, []byte) {
+	if p.quotaEnforcer == nil || !p.quotaEnforcer.Active() {
+		return false, nil
+	}
+	var rendered []byte
+	if _, raw := p.encoder.(*rawEncoder); raw {
+		var err error
+		if rendered, err = msg.Render(); err != nil {
+			rendered = nil
+		} else if isRFC5424Formatted(rendered) {
+			// The raw encoder sends an RFC5424 line as is, without the tags, service or source a quota matches on.
+			return false, rendered
+		}
+	}
+	return p.quotaEnforcer.CheckAs(msg, msg.Hostname, func() int64 { return p.sentSize(msg, rendered) }), rendered
+}
+
+// sentSize returns the uncompressed size of msg's encoded record, excluding batch framing. Other encoders than
+// JSON render and encode msg in place, so it must only be called on a message that is dropped. rendered is msg's
+// rendered content, or nil to render it here.
+func (p *Processor) sentSize(msg *message.Message, rendered []byte) int64 {
+	if rendered == nil {
+		var err error
+		if rendered, err = msg.Render(); err != nil {
+			return msg.Size()
+		}
+	}
+	if j, ok := p.encoder.(*jsonEncoder); ok {
+		return int64(j.encodedLen(msg, rendered, p.GetHostname(msg)))
+	}
+	msg.SetRendered(rendered)
+	if err := p.encoder.Encode(msg, p.GetHostname(msg)); err != nil {
+		return int64(len(rendered))
+	}
+	return int64(len(msg.GetContent()))
 }
 
 // GetHostname returns the hostname to applied the given log message

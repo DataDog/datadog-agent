@@ -1,0 +1,9 @@
+---
+fixes:
+  - |
+    ``agent dogstatsd-stats --file`` now exits with a nonzero code when it
+    cannot write the output file, for example because the directory does not
+    exist or is not writable. The error, including the file path and the
+    reason, is printed to standard error. Previously, the command printed the
+    error but exited with code 0, so scripts could treat a missing file as a
+    successful capture.

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"math"
 	"path"
+	"slices"
 	"strings"
 
 	"golang.org/x/sys/unix"
@@ -66,6 +67,9 @@ const (
 	leafBasenameSuffix
 )
 
+// inetFamilies are the families of the INET sockets
+var inetFamilies = []int{unix.AF_INET, unix.AF_INET6}
+
 // basenameApprover is the userspace form of struct basename_t: a one-byte type tag followed by
 // a fixed-length, NUL-padded value. MarshalBinary produces a byte-for-byte match with the kernel
 // struct so it can be used as a map key.
@@ -111,20 +115,89 @@ func (a basename) Weight() int {
 	}
 }
 
+// Report returns the test of the basename. The kernel reads at most
+// BasenameFilterSize-1 bytes of a name, a value of that size or longer is the
+// prefix of the names it approves.
+func (a basename) Report() rules.ApproverTest {
+	var test rules.ApproverTest
+	switch a.key.kind {
+	case leafBasenamePrefix:
+		test = rules.ApproverTest{Of: "basename", Op: rules.ApproverOpPrefix, Value: a.key.value, Details: map[string]interface{}{"kind": "leaf_basename_prefix"}}
+	case leafBasenameSuffix:
+		test = rules.ApproverTest{Of: "basename", Op: rules.ApproverOpSuffix, Value: a.key.value, Details: map[string]interface{}{"kind": "leaf_basename_suffix"}}
+	case parentBasename:
+		test = rules.ApproverTest{Of: "parent_basename", Op: rules.ApproverOpEq, Value: a.key.value, Details: map[string]interface{}{"kind": "parent_basename"}}
+	case leafBasename:
+		test = rules.ApproverTest{Of: "basename", Op: rules.ApproverOpEq, Value: a.key.value, Details: map[string]interface{}{"kind": "leaf_basename"}}
+	default:
+		// no op, the report rejects it
+		return rules.ApproverTest{Value: a.key.value, Details: map[string]interface{}{"kind": a.key.kind}}
+	}
+	if size := BasenameFilterSize - 1; len(a.key.value) >= size {
+		test.Op = rules.ApproverOpPrefix
+		if len(a.key.value) > size {
+			test.Value = a.key.value[:size]
+			test.Details["truncated"] = true
+		}
+	}
+	return test
+}
+
+// constantNames names the values of a field. Approvers hold a pointer to it, a
+// func isn't comparable.
+type constantNames struct {
+	of func(value int) string
+}
+
+// namedBy names the values of a field with the stringer of its type
+func namedBy[T interface {
+	~int | ~uint32 | ~uint64
+	String() string
+}]() *constantNames {
+	return &constantNames{of: func(value int) string {
+		// the stringers need the constants initialized
+		model.SECLConstants()
+		return T(value).String()
+	}}
+}
+
+// details returns the details of a test of a value, its name if it has one
+func (n *constantNames) details(value int) map[string]interface{} {
+	if n == nil {
+		return nil
+	}
+	if name := n.of(value); name != "" {
+		return map[string]interface{}{"names": name}
+	}
+	return nil
+}
+
 // bits approves the events whose flags have one of some bits set, the bits of a
 // table being ORed. No bits approves the events with no flags set.
 type bits struct {
 	table  string
 	bits   int
 	weight int
+	names  *constantNames
 }
 
 func (a bits) Weight() int { return a.weight }
+
+func (a bits) Report() rules.ApproverTest {
+	if a.bits == 0 {
+		return rules.ApproverTest{Op: rules.ApproverOpEq, Value: 0}
+	}
+	return rules.ApproverTest{Op: rules.ApproverOpAnyBit, Value: a.bits, Details: a.names.details(a.bits)}
+}
 
 // rdonly approves the events opening a file read-only.
 type rdonly struct{}
 
 func (rdonly) Weight() int { return 100 }
+
+func (rdonly) Report() rules.ApproverTest {
+	return rules.ApproverTest{Op: rules.ApproverOpNoBits, Value: unix.O_ACCMODE, Details: map[string]interface{}{"names": "O_ACCMODE"}}
+}
 
 // enum approves the events whose field has a value, the values of a table index
 // being ORed in a bitmask.
@@ -133,9 +206,14 @@ type enum struct {
 	index  uint32
 	value  int
 	weight int
+	names  *constantNames
 }
 
 func (a enum) Weight() int { return a.weight }
+
+func (a enum) Report() rules.ApproverTest {
+	return rules.ApproverTest{Op: rules.ApproverOpInMod64, Value: []int{a.value}, Details: a.names.details(a.value)}
+}
 
 // inetFamily approves the events of an INET socket, the family of a table
 // being AF_INET or AF_INET6.
@@ -145,6 +223,10 @@ type inetFamily struct {
 
 // less selective than one family
 func (inetFamily) Weight() int { return 40 }
+
+func (inetFamily) Report() rules.ApproverTest {
+	return rules.ApproverTest{Of: "family", Op: rules.ApproverOpInMod64, Value: slices.Clone(inetFamilies), Details: map[string]interface{}{"names": "AF_INET | AF_INET6"}}
+}
 
 const maxPortApprovers = 64
 
@@ -157,6 +239,10 @@ type port struct {
 
 func (a port) Weight() int { return a.weight }
 
+func (a port) Report() rules.ApproverTest {
+	return rules.ApproverTest{Op: rules.ApproverOpEq, Value: a.port}
+}
+
 // auid approves the events of the processes of an audit uid.
 type auid struct {
 	value int
@@ -164,8 +250,8 @@ type auid struct {
 
 func (auid) Weight() int { return 100 }
 
-func (a auid) Report() (eval.FieldValueType, interface{}) {
-	return eval.ScalarValueType, a.value
+func (a auid) Report() rules.ApproverTest {
+	return rules.ApproverTest{Op: rules.ApproverOpEq, Value: a.value}
 }
 
 // Intersect intersects the audit uid with another one or with a range.
@@ -193,8 +279,8 @@ type auidRange struct {
 
 func (auidRange) Weight() int { return 100 }
 
-func (a auidRange) Report() (eval.FieldValueType, interface{}) {
-	return eval.RangeValueType, rules.RangeFilterValue{Min: a.min, Max: a.max}
+func (a auidRange) Report() rules.ApproverTest {
+	return rules.ApproverTest{Op: rules.ApproverOpRange, Value: rules.RangeFilterValue{Min: a.min, Max: a.max}}
 }
 
 // Intersect intersects the range with another one or with an audit uid.
@@ -217,6 +303,10 @@ func (a auidRange) Intersect(other rules.Approver) ([]rules.Approver, bool) {
 type upperLayer struct{}
 
 func (upperLayer) Weight() int { return 50 }
+
+func (upperLayer) Report() rules.ApproverTest {
+	return rules.ApproverTest{Op: rules.ApproverOpEq, Value: true}
+}
 
 // the events approved on their audit uid bypass the discarders
 
@@ -294,14 +384,15 @@ var Extension = rules.ApproverModel(func(c rules.Comparison) ([]rules.Approver, 
 })
 
 // Bits approves the flags having one of some bits set. With zero, it approves
-// the flags having none set, `field == 0`.
-func Bits(table string, weight int, zero bool) rules.ApproverModel {
+// the flags having none set, `field == 0`. The report names the bits with
+// names, if any.
+func Bits(table string, weight int, zero bool, names *constantNames) rules.ApproverModel {
 	return rules.ApproverModel(func(c rules.Comparison) ([]rules.Approver, bool) {
 		if value, ok := c.AnyBits(); ok {
-			return approvers(bits{table: table, bits: value, weight: weight})
+			return approvers(bits{table: table, bits: value, weight: weight, names: names})
 		}
 		if mask, ok := c.NoBits(); ok && zero && mask == -1 {
-			return approvers(bits{table: table, weight: weight})
+			return approvers(bits{table: table, weight: weight, names: names})
 		}
 		return nil, false
 	})
@@ -316,12 +407,13 @@ var RdOnly = rules.ApproverModel(func(c rules.Comparison) ([]rules.Approver, boo
 	return nil, false
 })
 
-// Enum approves an enumeration field on its value.
-func Enum(table string, index uint32, weight int) rules.ApproverModel {
+// Enum approves an enumeration field on its value. The report names the value
+// with names, if any.
+func Enum(table string, index uint32, weight int, names *constantNames) rules.ApproverModel {
 	return rules.ApproverModel(func(c rules.Comparison) ([]rules.Approver, bool) {
 		// the fields are unsigned, a negative value is none of them
 		if value, ok := c.Int(); ok && value >= 0 {
-			return approvers(enum{table: table, index: index, value: value, weight: weight})
+			return approvers(enum{table: table, index: index, value: value, weight: weight, names: names})
 		}
 		return nil, false
 	})
@@ -374,6 +466,67 @@ var UpperLayer = rules.ApproverModel(func(c rules.Comparison) ([]rules.Approver,
 	return nil, false
 })
 
+// KernelApprovers takes all the approvers of the event type since the limits of
+// the kernel are on all its rules, even to convert the approvers of one rule.
+// It is idempotent, NewKFilters converting the approvers of the report again.
+func KernelApprovers(all rules.Approvers) func(rules.Approvers) rules.Approvers {
+	var (
+		ports  = make(map[string]map[int]struct{})
+		ranges *auidRange
+	)
+	for _, values := range all {
+		for _, value := range values {
+			switch a := value.Approver.(type) {
+			case port:
+				if ports[a.table] == nil {
+					ports[a.table] = make(map[int]struct{})
+				}
+				ports[a.table][a.port] = struct{}{}
+			case auidRange:
+				if ranges == nil {
+					ranges = &auidRange{min: a.min, max: a.max}
+				}
+				ranges.min, ranges.max = min(ranges.min, a.min), max(ranges.max, a.max)
+			}
+		}
+	}
+	if ranges != nil {
+		ranges.min, ranges.max = int(uint32(ranges.min)), int(uint32(ranges.max))
+	}
+
+	return func(approvers rules.Approvers) rules.Approvers {
+		if approvers == nil {
+			return nil
+		}
+		result := make(rules.Approvers, len(approvers))
+		for field, values := range approvers {
+			var (
+				kernelValues = make(rules.FilterValues, 0, len(values))
+				replaced     bool
+			)
+			for _, value := range values {
+				switch a := value.Approver.(type) {
+				case port:
+					if len(ports[a.table]) > maxPortApprovers {
+						value.Approver, replaced = inetFamily{table: a.familyTable}, true
+					}
+				case auidRange:
+					value.Approver, value.Value, replaced = *ranges, ranges.Report().Value, true
+				case auid:
+					a.value = int(uint32(a.value))
+					value.Approver, value.Value, replaced = a, a.Report().Value, true
+				}
+				kernelValues = append(kernelValues, value)
+			}
+			if replaced {
+				kernelValues = rules.FilterValues{}.Merge(kernelValues...)
+			}
+			result[field] = kernelValues
+		}
+		return result
+	}
+}
+
 // NewKFilters returns the kernel filters of the approvers of an event type.
 func NewKFilters(eventType eval.EventType, approvers rules.Approvers) (KFilters, error) {
 	event, err := model.ParseEvalEventType(eventType)
@@ -386,21 +539,14 @@ func NewKFilters(eventType eval.EventType, approvers rules.Approvers) (KFilters,
 		table string
 		index uint32
 	}
-	type portKey struct {
-		table       string
-		familyTable string
-	}
 	var (
-		kfilters    = newKFilters()
-		flags       = make(map[string]int)
-		noFlags     = make(map[string]bool)
-		enums       = make(map[enumKey]uint64)
-		ports       = make(map[portKey]map[int]struct{})
-		auids       *rules.RangeFilterValue
-		inetFamilys = []int{unix.AF_INET, unix.AF_INET6}
+		kfilters = newKFilters()
+		flags    = make(map[string]int)
+		noFlags  = make(map[string]bool)
+		enums    = make(map[enumKey]uint64)
 	)
 
-	for _, values := range approvers {
+	for _, values := range KernelApprovers(approvers)(approvers) {
 		for _, value := range values {
 			switch a := value.Approver.(type) {
 			case basename:
@@ -413,39 +559,20 @@ func NewKFilters(eventType eval.EventType, approvers rules.Approvers) (KFilters,
 			case enum:
 				enums[enumKey{a.table, a.index}] |= 1 << (a.value % 64)
 			case inetFamily:
-				for _, family := range inetFamilys {
+				for _, family := range inetFamilies {
 					enums[enumKey{a.table, 0}] |= 1 << (family % 64)
 				}
 			case port:
-				key := portKey{a.table, a.familyTable}
-				if ports[key] == nil {
-					ports[key] = make(map[int]struct{})
-				}
-				ports[key][a.port] = struct{}{}
+				kfilters.Add(&hashKFilter{approverType: FlagApproverType, tableName: a.table, tableKey: ebpf.Uint16MapItem(a.port), value: ebpf.BoolTrueMapItem})
 			case auid:
 				kfilters.Add(&eventMaskKFilter{approverType: AUIDApproverType, tableName: auidApproversTable, tableKey: ebpf.Uint32MapItem(a.value), eventMask: eventMask})
 			case auidRange:
-				if auids == nil {
-					auids = &rules.RangeFilterValue{Min: a.min, Max: a.max}
-				}
-				auids.Min, auids.Max = min(auids.Min, a.min), max(auids.Max, a.max)
+				kfilters.Add(&hashKFilter{approverType: AUIDApproverType, tableName: auidRangeApproversTable, tableKey: event, value: ebpf.NewUInt32RangeMapItem(uint32(a.min), uint32(a.max))})
 			case upperLayer:
 				kfilters.Add(&eventMaskKFilter{approverType: InUpperLayerApproverType, tableName: InUpperLayerApproverKernelMapName, tableKey: ebpf.Uint32MapItem(0), eventMask: eventMask, isArrayMap: true})
 			default:
 				return nil, fmt.Errorf("unknown approver %T of %s", value.Approver, value.Field)
 			}
-		}
-	}
-
-	for key, tablePorts := range ports {
-		if len(tablePorts) > maxPortApprovers {
-			for _, family := range inetFamilys {
-				enums[enumKey{key.familyTable, 0}] |= 1 << (family % 64)
-			}
-			continue
-		}
-		for p := range tablePorts {
-			kfilters.Add(&hashKFilter{approverType: FlagApproverType, tableName: key.table, tableKey: ebpf.Uint16MapItem(p), value: ebpf.BoolTrueMapItem})
 		}
 	}
 
@@ -458,9 +585,6 @@ func NewKFilters(eventType eval.EventType, approvers rules.Approvers) (KFilters,
 	}
 	for key, bitmask := range enums {
 		kfilters.Add(&arrayKFilter{approverType: FlagApproverType, tableName: key.table, index: key.index, value: ebpf.NewUint64FlagsMapItem(bitmask), zeroValue: ebpf.Uint64FlagsZeroMapItem})
-	}
-	if auids != nil {
-		kfilters.Add(&hashKFilter{approverType: AUIDApproverType, tableName: auidRangeApproversTable, tableKey: event, value: ebpf.NewUInt32RangeMapItem(uint32(auids.Min), uint32(auids.Max))})
 	}
 
 	return kfilters, nil

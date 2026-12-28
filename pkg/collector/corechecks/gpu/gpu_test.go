@@ -1716,7 +1716,7 @@ func TestRunEmitsSharedProcessTagsMultiGPUContainer(t *testing.T) {
 // collector requires, for the duration of the test.
 func withKAISchedulerEnabled(t *testing.T) {
 	t.Helper()
-	configmock.New(t).SetInTest("gpu.kai_scheduler.enabled", true)
+	configmock.New(t).SetInTest("gpu.schedulers.kai.gpu_sharing.enabled", true)
 }
 
 func TestEmitSharingFractionPerContainer(t *testing.T) {

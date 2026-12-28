@@ -15,7 +15,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/autoinstrumentation/annotation"
-	mutatecommon "github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common"
+	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common/testutil"
 	"github.com/DataDog/dd-policy-engine/go/policies"
 )
 
@@ -148,7 +148,7 @@ func TestOTelOperatorVeto(t *testing.T) {
 			for k, v := range test.labels {
 				labels[k] = v
 			}
-			pod := mutatecommon.FakePodSpec{NS: "ns", Labels: labels, Annotations: test.annotations}.Create()
+			pod := testutil.FakePodSpec{NS: "ns", Labels: labels, Annotations: test.annotations}.Create()
 
 			resolved := m.resolveTarget(pod)
 			if test.want == "" {
@@ -167,7 +167,7 @@ func TestOTelOperatorVeto(t *testing.T) {
 
 func TestOTelOperatorVeto_MutatePod(t *testing.T) {
 	m := newMatchMutator(t, rcSSIOnNoTargets, newMatchTestWmeta(t))
-	pod := mutatecommon.FakePodSpec{NS: "ns", Annotations: map[string]string{otelInjectJava: "true"}}.Create()
+	pod := testutil.FakePodSpec{NS: "ns", Annotations: map[string]string{otelInjectJava: "true"}}.Create()
 
 	// The webhook can be reinvoked: the result must be the same.
 	for range 2 {

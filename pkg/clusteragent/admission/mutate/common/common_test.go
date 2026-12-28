@@ -17,6 +17,8 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/dynamic"
+
+	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common/testutil"
 )
 
 func TestMutate(t *testing.T) {
@@ -164,12 +166,12 @@ func Test_injectEnv(t *testing.T) {
 		{
 			name: "1 container, 1 inject env",
 			args: args{
-				pod: FakePodWithContainer("foo-pod", FakeContainer("foo-container")),
-				env: fakeEnv("inject-me"),
+				pod: testutil.FakePodWithContainer("foo-pod", testutil.FakeContainer("foo-container")),
+				env: testutil.FakeEnv("inject-me"),
 			},
 			wantPodFunc: func() corev1.Pod {
-				pod := FakePodWithContainer("foo-pod", FakeContainer("foo-container"))
-				pod.Spec.Containers[0].Env = append([]corev1.EnvVar{fakeEnv("inject-me")}, pod.Spec.Containers[0].Env...)
+				pod := testutil.FakePodWithContainer("foo-pod", testutil.FakeContainer("foo-container"))
+				pod.Spec.Containers[0].Env = append([]corev1.EnvVar{testutil.FakeEnv("inject-me")}, pod.Spec.Containers[0].Env...)
 				return *pod
 			},
 			injected: true,
@@ -177,24 +179,24 @@ func Test_injectEnv(t *testing.T) {
 		{
 			name: "1 container, 0 inject env",
 			args: args{
-				pod: FakePodWithContainer("foo-pod", FakeContainer("foo-container")),
-				env: fakeEnv("foo-container-env-foo"),
+				pod: testutil.FakePodWithContainer("foo-pod", testutil.FakeContainer("foo-container")),
+				env: testutil.FakeEnv("foo-container-env-foo"),
 			},
 			wantPodFunc: func() corev1.Pod {
-				return *FakePodWithContainer("foo-pod", FakeContainer("foo-container"))
+				return *testutil.FakePodWithContainer("foo-pod", testutil.FakeContainer("foo-container"))
 			},
 			injected: false,
 		},
 		{
 			name: "2 container, 2 inject env",
 			args: args{
-				pod: FakePodWithContainer("foo-pod", FakeContainer("foo-container"), FakeContainer("bar-container")),
-				env: fakeEnv("inject-me"),
+				pod: testutil.FakePodWithContainer("foo-pod", testutil.FakeContainer("foo-container"), testutil.FakeContainer("bar-container")),
+				env: testutil.FakeEnv("inject-me"),
 			},
 			wantPodFunc: func() corev1.Pod {
-				pod := FakePodWithContainer("foo-pod", FakeContainer("foo-container"), FakeContainer("bar-container"))
-				pod.Spec.Containers[0].Env = append([]corev1.EnvVar{fakeEnv("inject-me")}, pod.Spec.Containers[0].Env...)
-				pod.Spec.Containers[1].Env = append([]corev1.EnvVar{fakeEnv("inject-me")}, pod.Spec.Containers[1].Env...)
+				pod := testutil.FakePodWithContainer("foo-pod", testutil.FakeContainer("foo-container"), testutil.FakeContainer("bar-container"))
+				pod.Spec.Containers[0].Env = append([]corev1.EnvVar{testutil.FakeEnv("inject-me")}, pod.Spec.Containers[0].Env...)
+				pod.Spec.Containers[1].Env = append([]corev1.EnvVar{testutil.FakeEnv("inject-me")}, pod.Spec.Containers[1].Env...)
 				return *pod
 			},
 			injected: true,
@@ -202,12 +204,12 @@ func Test_injectEnv(t *testing.T) {
 		{
 			name: "2 container, 1 inject env",
 			args: args{
-				pod: FakePodWithContainer("foo-pod", FakeContainer("foo-container"), FakeContainer("bar-container")),
-				env: fakeEnv("foo-container-env-foo"),
+				pod: testutil.FakePodWithContainer("foo-pod", testutil.FakeContainer("foo-container"), testutil.FakeContainer("bar-container")),
+				env: testutil.FakeEnv("foo-container-env-foo"),
 			},
 			wantPodFunc: func() corev1.Pod {
-				pod := FakePodWithContainer("foo-pod", FakeContainer("foo-container"), FakeContainer("bar-container"))
-				pod.Spec.Containers[1].Env = append([]corev1.EnvVar{fakeEnv("foo-container-env-foo")}, pod.Spec.Containers[1].Env...)
+				pod := testutil.FakePodWithContainer("foo-pod", testutil.FakeContainer("foo-container"), testutil.FakeContainer("bar-container"))
+				pod.Spec.Containers[1].Env = append([]corev1.EnvVar{testutil.FakeEnv("foo-container-env-foo")}, pod.Spec.Containers[1].Env...)
 				return *pod
 			},
 			injected: true,
@@ -215,12 +217,12 @@ func Test_injectEnv(t *testing.T) {
 		{
 			name: "init containers",
 			args: args{
-				pod: fakePodWithInitContainer("foo-pod", FakeContainer("foo-init-container")),
-				env: fakeEnv("inject-me"),
+				pod: testutil.FakePodWithInitContainer("foo-pod", testutil.FakeContainer("foo-init-container")),
+				env: testutil.FakeEnv("inject-me"),
 			},
 			wantPodFunc: func() corev1.Pod {
-				pod := fakePodWithInitContainer("foo-pod", FakeContainer("foo-init-container"))
-				pod.Spec.InitContainers[0].Env = append([]corev1.EnvVar{fakeEnv("inject-me")}, pod.Spec.InitContainers[0].Env...)
+				pod := testutil.FakePodWithInitContainer("foo-pod", testutil.FakeContainer("foo-init-container"))
+				pod.Spec.InitContainers[0].Env = append([]corev1.EnvVar{testutil.FakeEnv("inject-me")}, pod.Spec.InitContainers[0].Env...)
 				return *pod
 			},
 			injected: true,
@@ -250,7 +252,7 @@ func Test_addAnnotation(t *testing.T) {
 	}{
 		{
 			name:             "add annotation",
-			pod:              FakePod("foo"),
+			pod:              testutil.FakePod("foo"),
 			key:              "foo",
 			value:            "bar",
 			expected:         map[string]string{"foo": "bar"},
@@ -258,7 +260,7 @@ func Test_addAnnotation(t *testing.T) {
 		},
 		{
 			name:             "add annotation to existing",
-			pod:              FakePodWithAnnotations(map[string]string{"foo": "bar"}),
+			pod:              testutil.FakePodWithAnnotations(map[string]string{"foo": "bar"}),
 			key:              "baz",
 			value:            "qux",
 			expected:         map[string]string{"foo": "bar", "baz": "qux"},
@@ -266,7 +268,7 @@ func Test_addAnnotation(t *testing.T) {
 		},
 		{
 			name:             "add annotation to existing with same key",
-			pod:              FakePodWithAnnotations(map[string]string{"foo": "bar"}),
+			pod:              testutil.FakePodWithAnnotations(map[string]string{"foo": "bar"}),
 			key:              "foo",
 			value:            "qux",
 			expected:         map[string]string{"foo": "bar"},
@@ -301,7 +303,7 @@ func Test_injectVolume(t *testing.T) {
 		{
 			name: "nominal case",
 			args: args{
-				pod:         FakePod("foo"),
+				pod:         testutil.FakePod("foo"),
 				volume:      corev1.Volume{Name: "volumefoo"},
 				volumeMount: corev1.VolumeMount{Name: "volumefoo"},
 			},
@@ -310,7 +312,7 @@ func Test_injectVolume(t *testing.T) {
 		{
 			name: "volume exists",
 			args: args{
-				pod:         fakePodWithVolume("podfoo", "volumefoo", "/foo"),
+				pod:         testutil.FakePodWithVolume("podfoo", "volumefoo", "/foo"),
 				volume:      corev1.Volume{Name: "volumefoo"},
 				volumeMount: corev1.VolumeMount{Name: "volumefoo"},
 			},
@@ -319,7 +321,7 @@ func Test_injectVolume(t *testing.T) {
 		{
 			name: "volume mount exists",
 			args: args{
-				pod:         fakePodWithVolume("podfoo", "volumefoo", "/foo"),
+				pod:         testutil.FakePodWithVolume("podfoo", "volumefoo", "/foo"),
 				volume:      corev1.Volume{Name: "differentName"},
 				volumeMount: corev1.VolumeMount{Name: "volumefoo"},
 			},
@@ -328,7 +330,7 @@ func Test_injectVolume(t *testing.T) {
 		{
 			name: "mount path exists in one container",
 			args: args{
-				pod:         withContainer(fakePodWithVolume("podfoo", "volumefoo", "/foo"), "second-container"),
+				pod:         testutil.WithContainer(testutil.FakePodWithVolume("podfoo", "volumefoo", "/foo"), "second-container"),
 				volume:      corev1.Volume{Name: "differentName"},
 				volumeMount: corev1.VolumeMount{Name: "volumefoo", MountPath: "/foo"},
 			},
@@ -337,7 +339,7 @@ func Test_injectVolume(t *testing.T) {
 		{
 			name: "mount path exists",
 			args: args{
-				pod:         fakePodWithVolume("podfoo", "volumefoo", "/foo"),
+				pod:         testutil.FakePodWithVolume("podfoo", "volumefoo", "/foo"),
 				volume:      corev1.Volume{Name: "differentName"},
 				volumeMount: corev1.VolumeMount{Name: "differentName", MountPath: "/foo"},
 			},
@@ -346,7 +348,7 @@ func Test_injectVolume(t *testing.T) {
 		{
 			name: "mount path exists in one container",
 			args: args{
-				pod:         withContainer(fakePodWithVolume("podfoo", "volumefoo", "/foo"), "-second-container"),
+				pod:         testutil.WithContainer(testutil.FakePodWithVolume("podfoo", "volumefoo", "/foo"), "-second-container"),
 				volume:      corev1.Volume{Name: "differentName"},
 				volumeMount: corev1.VolumeMount{Name: "differentName", MountPath: "/foo"},
 			},
@@ -403,7 +405,7 @@ func TestMarkVolumeAsSafeToEvictForAutoscaler(t *testing.T) {
 			if test.currentSafeToEvictAnnotationValue != "" {
 				annotations["cluster-autoscaler.kubernetes.io/safe-to-evict-local-volumes"] = test.currentSafeToEvictAnnotationValue
 			}
-			pod := FakePodWithAnnotations(annotations)
+			pod := testutil.FakePodWithAnnotations(annotations)
 
 			MarkVolumeAsSafeToEvictForAutoscaler(pod, test.volumeToAdd)
 

@@ -1063,7 +1063,7 @@ func TestRuleSetAUDApprovers(t *testing.T) {
 			t.Fatalf("should get an approver`: %v", approvers)
 		}
 
-		rge := approvers["process.auid"][0].Value.(RangeFilterValue)
+		rge := approvers["process.auid"][0].Approver.Report().Value.(RangeFilterValue)
 		if rge.Min != 0 || rge.Max != 1000 {
 			t.Fatalf("unexpected range")
 		}
@@ -1079,7 +1079,7 @@ func TestRuleSetAUDApprovers(t *testing.T) {
 			t.Fatalf("should get an approver`: %v", approvers)
 		}
 
-		rge := approvers["process.auid"][0].Value.(RangeFilterValue)
+		rge := approvers["process.auid"][0].Approver.Report().Value.(RangeFilterValue)
 		if rge.Min != 0 || rge.Max != 999 {
 			t.Fatalf("unexpected range")
 		}
@@ -1095,7 +1095,7 @@ func TestRuleSetAUDApprovers(t *testing.T) {
 			t.Fatalf("should get an approver`: %v", approvers)
 		}
 
-		rge := approvers["process.auid"][0].Value.(RangeFilterValue)
+		rge := approvers["process.auid"][0].Approver.Report().Value.(RangeFilterValue)
 		if rge.Min != 1000 || rge.Max != math.MaxUint32-1 {
 			t.Fatalf("unexpected range")
 		}
@@ -1111,7 +1111,7 @@ func TestRuleSetAUDApprovers(t *testing.T) {
 			t.Fatalf("should get an approver`: %v", approvers)
 		}
 
-		rge := approvers["process.auid"][0].Value.(RangeFilterValue)
+		rge := approvers["process.auid"][0].Approver.Report().Value.(RangeFilterValue)
 		if rge.Min != 1001 || rge.Max != math.MaxUint32-1 {
 			t.Fatalf("unexpected range")
 		}
@@ -1128,7 +1128,7 @@ func TestRuleSetAUDApprovers(t *testing.T) {
 			t.Fatalf("should get an approver`: %v", approvers)
 		}
 
-		rge := approvers["process.auid"][0].Value.(RangeFilterValue)
+		rge := approvers["process.auid"][0].Approver.Report().Value.(RangeFilterValue)
 		if rge.Min != 1000 || rge.Max != math.MaxUint32-1 {
 			t.Fatalf("unexpected range")
 		}
@@ -1145,7 +1145,7 @@ func TestRuleSetAUDApprovers(t *testing.T) {
 			t.Fatalf("should get an approver`: %v", approvers)
 		}
 
-		rge := approvers["process.auid"][0].Value.(RangeFilterValue)
+		rge := approvers["process.auid"][0].Approver.Report().Value.(RangeFilterValue)
 		if rge.Min != 1001 || rge.Max != math.MaxUint32-1 {
 			t.Fatalf("unexpected range")
 		}

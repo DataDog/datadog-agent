@@ -152,6 +152,9 @@ func parsePod(pod *corev1.Pod, collectEphemeralContainers bool) []workloadmeta.C
 		RuntimeClass:               runtimeClass,
 		NodeName:                   pod.Spec.NodeName,
 		HostNetwork:                pod.Spec.HostNetwork,
+		HostPID:                    pod.Spec.HostPID,
+		HostIPC:                    pod.Spec.HostIPC,
+		HostUsers:                  pod.Spec.HostUsers,
 		HostIP:                     pod.Status.HostIP,
 		CreationTimestamp:          pod.CreationTimestamp.Time,
 		DeletionTimestamp:          deletionTimestamp,
@@ -256,17 +259,16 @@ func parsePodContainers(
 			ResizePolicy: resizePolicy,
 		})
 
+		// The Kubernetes API reports no container creation time.
 		containerState := workloadmeta.ContainerState{}
 		switch {
 		case status.State.Running != nil:
 			containerState.Running = true
 			containerState.Status = workloadmeta.ContainerStatusRunning
-			containerState.CreatedAt = status.State.Running.StartedAt.Time
 			containerState.StartedAt = status.State.Running.StartedAt.Time
 		case status.State.Terminated != nil:
 			containerState.Running = false
 			containerState.Status = workloadmeta.ContainerStatusStopped
-			containerState.CreatedAt = status.State.Terminated.StartedAt.Time
 			containerState.StartedAt = status.State.Terminated.StartedAt.Time
 			containerState.FinishedAt = status.State.Terminated.FinishedAt.Time
 		}

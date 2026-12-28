@@ -32,6 +32,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/autoinstrumentation/imageresolver"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/autoinstrumentation/libraryinjection"
 	mutatecommon "github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common"
+	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common/testutil"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/languagedetection/languagemodels"
@@ -178,7 +179,7 @@ func TestMutatePod(t *testing.T) {
 	}{
 		"a matching rule has single step enabled": {
 			configPath: "testdata/filter_simple_namespace.yaml",
-			in:         mutatecommon.FakePodWithNamespace("foo-service", "application"),
+			in:         testutil.FakePodWithNamespace("foo-service", "application"),
 			namespaces: []workloadmeta.KubernetesMetadata{
 				newTestNamespace("application", nil),
 			},
@@ -207,7 +208,7 @@ func TestMutatePod(t *testing.T) {
 				"apm_config.instrumentation.enabled":      true,
 				"apm_config.instrumentation.lib_versions": map[string]string{"python": "v3"},
 			},
-			in:                          mutatecommon.FakePodWithNamespace("foo-service", "application"),
+			in:                          testutil.FakePodWithNamespace("foo-service", "application"),
 			expectedInitContainerImages: []string{"registry/apm-inject:0", "registry/dd-lib-python-init:v3"},
 			expectedAnnotations:         map[string]string{annotation.InjectionSource: "inject-all"},
 		},
@@ -220,14 +221,14 @@ func TestMutatePod(t *testing.T) {
 			expectedEnv:                 map[string]string{"DD_INSTRUMENTATION_INSTALL_TYPE": "k8s_single_step"},
 		},
 		"remote policy records source and configuration": {
-			in:                          mutatecommon.FakePodSpec{NS: "application", Labels: map[string]string{"app": "foo"}}.Create(),
+			in:                          testutil.FakePodSpec{NS: "application", Labels: map[string]string{"app": "foo"}}.Create(),
 			remotePolicies:              []policies.Policy{podLabelPolicy("remote-python", "app", "foo", true, map[string]string{"python": "v3"})},
 			expectedInitContainerImages: []string{"registry/apm-inject:0", "registry/dd-lib-python-init:v3"},
 			expectedAnnotations:         map[string]string{annotation.InjectionSource: "remote-config", annotation.AppliedConfig: `{"name":"remote-python","ddTraceVersions":{"python":"v3"}}`},
 		},
 		"no matching rule does not mutate pod": {
 			configPath: "testdata/filter_simple_namespace.yaml",
-			in:         mutatecommon.FakePodWithNamespace("foo-service", "foo"),
+			in:         testutil.FakePodWithNamespace("foo-service", "foo"),
 			namespaces: []workloadmeta.KubernetesMetadata{
 				newTestNamespace("foo", nil),
 			},
@@ -237,7 +238,7 @@ func TestMutatePod(t *testing.T) {
 		// mutate further (e.g. must not append to LD_PRELOAD or add duplicate init containers).
 		"re-admission with init_container mode init container already present does not mutate": {
 			configPath: "testdata/filter_simple_namespace.yaml",
-			in: mutatecommon.FakePodSpec{
+			in: testutil.FakePodSpec{
 				NS: "application",
 				InitContainers: []corev1.Container{
 					{Name: "datadog-lib-python-init", Image: "registry/dd-lib-python-init:v3"},
@@ -250,7 +251,7 @@ func TestMutatePod(t *testing.T) {
 		},
 		"re-admission with image_volume mode init container already present does not mutate": {
 			configPath: "testdata/filter_simple_namespace.yaml",
-			in: mutatecommon.FakePodSpec{
+			in: testutil.FakePodSpec{
 				NS: "application",
 				InitContainers: []corev1.Container{
 					{Name: libraryinjection.InjectLDPreloadInitContainerName, Image: "registry/apm-inject:0"},
@@ -267,7 +268,7 @@ func TestMutatePod(t *testing.T) {
 		"re-admission with CSI mode instrumentation volume already present does not mutate": {
 			configPath: "testdata/filter_simple_namespace.yaml",
 			in: func() *corev1.Pod {
-				pod := mutatecommon.FakePodWithNamespace("foo-service", "application")
+				pod := testutil.FakePodWithNamespace("foo-service", "application")
 				pod.Spec.Volumes = append(pod.Spec.Volumes, corev1.Volume{Name: libraryinjection.InstrumentationVolumeName})
 				return pod
 			}(),
@@ -278,8 +279,8 @@ func TestMutatePod(t *testing.T) {
 		},
 		"tracer configs get applied": {
 			configPath: "testdata/filter_simple_configs.yaml",
-			in: mutatecommon.WithLabels(
-				mutatecommon.FakePodWithNamespace("foo-service", "application"),
+			in: testutil.WithLabels(
+				testutil.FakePodWithNamespace("foo-service", "application"),
 				map[string]string{"language": "python"},
 			),
 			namespaces: []workloadmeta.KubernetesMetadata{
@@ -309,7 +310,7 @@ func TestMutatePod(t *testing.T) {
 		},
 		"service name is applied when set in tracer configs": {
 			configPath: "testdata/filter_simple_service.yaml",
-			in: mutatecommon.FakePodSpec{
+			in: testutil.FakePodSpec{
 				Labels:     map[string]string{"language": "python"},
 				NS:         "application",
 				ParentKind: "replicaset",
@@ -330,7 +331,7 @@ func TestMutatePod(t *testing.T) {
 			configOverrides: map[string]any{
 				"apm_config.instrumentation.enabled": false,
 			},
-			in: mutatecommon.FakePodSpec{
+			in: testutil.FakePodSpec{
 				NS:         "application",
 				ParentKind: "replicaset",
 				ParentName: "web-bcdfg",
@@ -365,7 +366,7 @@ func TestMutatePod(t *testing.T) {
 			configOverrides: map[string]any{
 				"apm_config.instrumentation.disabled_namespaces": []string{"application"},
 			},
-			in: mutatecommon.FakePodSpec{
+			in: testutil.FakePodSpec{
 				NS:         "application",
 				ParentKind: "replicaset",
 				ParentName: "web-bcdfg",
@@ -491,7 +492,7 @@ func TestMutatePod_ReinvocationDropsConflictingLdSoPreloadMount(t *testing.T) {
 	f, err := NewTargetMutator(config, wmeta, imageresolver.NewNoOpResolver(), nil, nil, make(mockDDIProvider))
 	require.NoError(t, err)
 
-	pod := mutatecommon.FakePodWithNamespace("foo-service", "application")
+	pod := testutil.FakePodWithNamespace("foo-service", "application")
 	mutated, err := f.MutatePod(pod, pod.Namespace, nil)
 	require.NoError(t, err)
 	require.True(t, mutated)
@@ -817,7 +818,7 @@ func TestGetTargetFromCRD(t *testing.T) {
 		continueResolution bool
 	}{
 		"deployment owned pod gets CRD target": {
-			pod: mutatecommon.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				NS:         "application",
 				ParentKind: "replicaset",
 				ParentName: "web-bcdfg",
@@ -830,7 +831,7 @@ func TestGetTargetFromCRD(t *testing.T) {
 			},
 		},
 		"rollout owned pod gets CRD target": {
-			pod: mutatecommon.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				NS:         "application",
 				ParentKind: "replicaset",
 				ParentName: "web-rollout-bcdfg",
@@ -846,7 +847,7 @@ func TestGetTargetFromCRD(t *testing.T) {
 			},
 		},
 		"statefulset owned pod gets CRD target": {
-			pod: mutatecommon.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				NS:         "application",
 				ParentKind: "statefulset",
 				ParentName: "db",
@@ -858,7 +859,7 @@ func TestGetTargetFromCRD(t *testing.T) {
 			},
 		},
 		"job owned pod gets CRD target": {
-			pod: mutatecommon.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				NS:         "application",
 				ParentKind: "job",
 				ParentName: "batch-job",
@@ -870,7 +871,7 @@ func TestGetTargetFromCRD(t *testing.T) {
 			},
 		},
 		"cronjob owned job pod gets CRD target": {
-			pod: mutatecommon.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				NS:         "application",
 				ParentKind: "job",
 				ParentName: "nightly-28104120",
@@ -882,7 +883,7 @@ func TestGetTargetFromCRD(t *testing.T) {
 			},
 		},
 		"cronjob owned pod does not match generated job target": {
-			pod: mutatecommon.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				NS:         "application",
 				ParentKind: "job",
 				ParentName: "nightly-28104120",
@@ -892,7 +893,7 @@ func TestGetTargetFromCRD(t *testing.T) {
 			continueResolution: true,
 		},
 		"disabled CRD target stops resolution": {
-			pod: mutatecommon.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				NS:         "application",
 				ParentKind: "daemonset",
 				ParentName: "node-agent",
@@ -966,7 +967,7 @@ func TestGetTargetPrecedenceWithCRD(t *testing.T) {
 		},
 	}}))
 
-	pod := mutatecommon.FakePodSpec{
+	pod := testutil.FakePodSpec{
 		NS:         "application",
 		ParentKind: "replicaset",
 		ParentName: "web-bcdfg",
@@ -974,7 +975,7 @@ func TestGetTargetPrecedenceWithCRD(t *testing.T) {
 	}.Create()
 	require.Nil(t, mutator.getTarget(pod), "annotation opt-out should win over remote config")
 
-	pod = mutatecommon.FakePodSpec{
+	pod = testutil.FakePodSpec{
 		NS:         "application",
 		ParentKind: "replicaset",
 		ParentName: "web-bcdfg",
@@ -1271,7 +1272,7 @@ func TestLanguageDetection(t *testing.T) {
 		config                     map[string]any
 		configYAML                 string
 		pod                        *corev1.Pod
-		deployments                []mutatecommon.MockDeployment
+		deployments                []testutil.MockDeployment
 		expectNoMutation           bool
 		expectedInitContainerNames []string
 		expectedEnv                map[string]string
@@ -1283,11 +1284,11 @@ func TestLanguageDetection(t *testing.T) {
 				"language_detection.reporting.enabled":                                     true,
 				"admission_controller.auto_instrumentation.inject_auto_detected_libraries": true,
 			},
-			pod: mutatecommon.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				ParentKind: "replicaset",
 				ParentName: "deployment-123",
 			}.Create(),
-			deployments: []mutatecommon.MockDeployment{
+			deployments: []testutil.MockDeployment{
 				{
 					ContainerName:  "pod",
 					DeploymentName: "deployment",
@@ -1308,11 +1309,11 @@ func TestLanguageDetection(t *testing.T) {
 				"admission_controller.auto_instrumentation.inject_auto_detected_libraries": true,
 				"apm_config.instrumentation.lib_versions":                                  defaultLibraries,
 			},
-			pod: mutatecommon.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				ParentKind: "replicaset",
 				ParentName: "deployment-123",
 			}.Create(),
-			deployments: []mutatecommon.MockDeployment{
+			deployments: []testutil.MockDeployment{
 				{
 					ContainerName:  "pod",
 					DeploymentName: "deployment",
@@ -1346,11 +1347,11 @@ admission_controller:
   auto_instrumentation:
     inject_auto_detected_libraries: true
 `,
-			pod: mutatecommon.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				ParentKind: "replicaset",
 				ParentName: "deployment-123",
 			}.Create(),
-			deployments: []mutatecommon.MockDeployment{
+			deployments: []testutil.MockDeployment{
 				{
 					ContainerName:  "pod",
 					DeploymentName: "deployment",
@@ -1376,11 +1377,11 @@ admission_controller:
 				"language_detection.reporting.enabled":                                     false,
 				"admission_controller.auto_instrumentation.inject_auto_detected_libraries": false,
 			},
-			pod: mutatecommon.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				ParentKind: "replicaset",
 				ParentName: "deployment-123",
 			}.Create(),
-			deployments: []mutatecommon.MockDeployment{
+			deployments: []testutil.MockDeployment{
 				{
 					ContainerName:  "pod",
 					DeploymentName: "deployment",
@@ -1414,7 +1415,7 @@ admission_controller:
 			require.NoError(t, err)
 
 			// Create a mock meta.
-			wmeta := mutatecommon.FakeStoreWithDeployment(t, test.deployments)
+			wmeta := testutil.FakeStoreWithDeployment(t, test.deployments)
 
 			// Create the mutator.
 			m, err := NewTargetMutator(config, wmeta, imageResolver, nil, nil, nil)

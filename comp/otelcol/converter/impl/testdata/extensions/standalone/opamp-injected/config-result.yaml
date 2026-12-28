@@ -16,6 +16,9 @@ extensions:
         headers:
           DD-API-KEY: ggggg77777
     reports_raw_config: true
+    agent_description:
+      non_identifying_attributes:
+        dd.otelcol.deployment_type: daemonset
   dogtel/dd-autoconfigured:
 
 service:

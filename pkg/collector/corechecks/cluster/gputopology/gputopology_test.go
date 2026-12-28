@@ -59,10 +59,10 @@ func newEnv(t *testing.T, overrides map[string]interface{}) *env {
 	t.Helper()
 
 	cfgValues := map[string]interface{}{
-		"gpu_topology.enabled":               true,
-		"cluster_agent.kueue.enabled":        true,
-		"leader_election":                    true,
-		"gpu_topology.max_domains_per_level": 500,
+		"gpu.schedulers.topology.enabled":               true,
+		"cluster_agent.kueue.enabled":                   true,
+		"leader_election":                               true,
+		"gpu.schedulers.topology.max_domains_per_level": 500,
 	}
 	maps.Copy(cfgValues, overrides)
 	cfg := config.NewMockWithOverrides(t, cfgValues)
@@ -359,8 +359,8 @@ func TestKAIExampleA(t *testing.T) {
 
 func TestKAINodePools(t *testing.T) {
 	e := newEnv(t, map[string]interface{}{
-		"cluster_agent.kai_scheduler.enabled": true,
-		"gpu_topology.kai.node_pool_label":    "example.com/pool",
+		"cluster_agent.kai_scheduler.enabled":         true,
+		"gpu.schedulers.topology.kai.node_pool_label": "example.com/pool",
 	})
 	e.setKAITopology("racks", rackLabel, hostLabel)
 	e.setKAITopology("hosts", hostLabel)
@@ -369,7 +369,7 @@ func TestKAINodePools(t *testing.T) {
 	// The default node pool: nodes without the label
 	e.setNode("d1", rackNode("rack-1", "d1"), 8)
 	// KAI has no flavor tolerations: a pool taint is only tolerated through
-	// gpu_topology.assumed_tolerations, a GPU resource taint always is
+	// gpu.schedulers.topology.assumed_tolerations, a GPU resource taint always is
 	e.setNode("d2", rackNode("rack-1", "d2"), 8, func(n *workloadmeta.KubernetesNode) {
 		n.Taints = []workloadmeta.KubernetesNodeTaint{{Key: "dedicated", Value: "gpu", Effect: "NoSchedule"}}
 	})
@@ -539,7 +539,7 @@ func TestEachFlavorSelectsItsNodes(t *testing.T) {
 
 func TestUnsupportedAndUnusableNodes(t *testing.T) {
 	e := newEnv(t, map[string]interface{}{
-		"gpu_topology.assumed_tolerations": []interface{}{map[string]interface{}{"key": "maintenance", "operator": "Exists", "effect": "NoSchedule"}},
+		"gpu.schedulers.topology.assumed_tolerations": []interface{}{map[string]interface{}{"key": "maintenance", "operator": "Exists", "effect": "NoSchedule"}},
 	})
 	e.setTopology("default", rackLabel, hostLabel)
 	e.setFlavor("h100", "default", nil, workloadmeta.KubernetesPodToleration{Key: "dedicated", Operator: "Equal", Value: "ml", Effect: "NoSchedule"})
@@ -599,7 +599,7 @@ func TestUnsupportedAndUnusableNodes(t *testing.T) {
 }
 
 func TestDomainGPUsAreCappedPerLevel(t *testing.T) {
-	e := newEnv(t, map[string]interface{}{"gpu_topology.max_domains_per_level": 2})
+	e := newEnv(t, map[string]interface{}{"gpu.schedulers.topology.max_domains_per_level": 2})
 	e.exampleA()
 
 	got := e.run(t)
@@ -649,10 +649,10 @@ func TestConfigure(t *testing.T) {
 		values map[string]interface{}
 		skip   bool
 	}{
-		"gpu topology off": {map[string]interface{}{"gpu_topology.enabled": false, "cluster_agent.kueue.enabled": true}, true},
-		"no scheduler":     {map[string]interface{}{"gpu_topology.enabled": true}, true},
-		"kueue":            {map[string]interface{}{"gpu_topology.enabled": true, "cluster_agent.kueue.enabled": true}, false},
-		"kai":              {map[string]interface{}{"gpu_topology.enabled": true, "cluster_agent.kai_scheduler.enabled": true}, false},
+		"gpu topology off": {map[string]interface{}{"gpu.schedulers.topology.enabled": false, "cluster_agent.kueue.enabled": true}, true},
+		"no scheduler":     {map[string]interface{}{"gpu.schedulers.topology.enabled": true}, true},
+		"kueue":            {map[string]interface{}{"gpu.schedulers.topology.enabled": true, "cluster_agent.kueue.enabled": true}, false},
+		"kai":              {map[string]interface{}{"gpu.schedulers.topology.enabled": true, "cluster_agent.kai_scheduler.enabled": true}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := newCheck(nil, nil, config.NewMockWithOverrides(t, tt.values), &gate{})
@@ -666,7 +666,7 @@ func TestConfigure(t *testing.T) {
 	}
 
 	e := newEnv(t, map[string]interface{}{
-		"gpu_topology.assumed_tolerations": []interface{}{map[string]interface{}{"key": "k", "operator": "Exists", "effect": "NoSchedule"}},
+		"gpu.schedulers.topology.assumed_tolerations": []interface{}{map[string]interface{}{"key": "k", "operator": "Exists", "effect": "NoSchedule"}},
 	})
 	assert.Equal(t, "k", e.check.assumedTolerations[0].Key)
 	assert.Equal(t, "Exists", e.check.assumedTolerations[0].Operator)

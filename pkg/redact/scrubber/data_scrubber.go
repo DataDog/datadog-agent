@@ -170,7 +170,7 @@ func (ds *DataScrubber) ScrubSimpleCommand(cmd, args []string) ([]string, []stri
 			// agent --password > /password/secret ==> agent > --password ******** /password/secret
 
 			if matchIndex >= 0 {
-				before := cmd[:matchIndex] // /etc/vaultd/ from /etc/vaultd/secret/haproxy-crt.pem
+				before := lowerCmd[:matchIndex] // /etc/vaultd/ from /etc/vaultd/secret/haproxy-crt.pem
 				// skip paths /etc/vaultd/secrets/haproxy-crt.pem -> we don't want to match if one of the below chars are in before
 				if strings.ContainsAny(before, "/:=$") {
 					break
@@ -188,8 +188,9 @@ func (ds *DataScrubber) ScrubSimpleCommand(cmd, args []string) ([]string, []stri
 					// password 1234 password ******
 					nextReplacementIndex := index + 1
 					if nextReplacementIndex < len(newCmdline) {
+						// the loop reads the value as a key too, so in --password --api_key KEY, KEY
+						// is hidden
 						wordReplacesIndexes = append(wordReplacesIndexes, nextReplacementIndex)
-						index++
 					}
 					break
 				}

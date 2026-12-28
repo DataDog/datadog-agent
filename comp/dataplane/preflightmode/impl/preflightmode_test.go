@@ -63,8 +63,12 @@ const (
 	modeCrash            = "crash"
 	modePanic            = "panic"
 	modeIgnoreStopSignal = "ignore_stop_signal"
+	modeSlowStop         = "slow_stop"
 	modeNoListener       = "no_listener"
 )
+
+// slowStopDelay is how long the stand-in takes to exit after the stop signal in modeSlowStop.
+const slowStopDelay = 2 * time.Second
 
 func TestMain(m *testing.M) {
 	if os.Getenv(fakeEnabledVar) == "1" {
@@ -94,6 +98,7 @@ var (
 	siteInvalidAPIKey = fakeSite{file: "lib/saluki-components/src/common/datadog/validation.rs", line: 286}
 	siteMRFAdvisory   = fakeSite{file: "bin/agent-data-plane/src/cli/run.rs", line: 341}
 	siteCompatError   = fakeSite{file: "lib/agent-data-plane-config-system/src/compatibility.rs", line: 59}
+	siteWorkerOverdue = fakeSite{file: "lib/saluki-core/src/runtime/worker_state.rs", line: 409}
 )
 
 // adpLog writes one log record in ADP's JSON format, from siteDefault.
@@ -267,17 +272,32 @@ func runFakeDataPlane() int {
 			siteMRFAdvisory)
 	}
 
-	// The real binary only handles SIGINT; see the stopSignal comment in terminate_nix.go.
+	// Only SIGINT, like ADP 1.5.x and earlier; see requestStop in terminate_nix.go.
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGINT)
 
 	if mode == modeIgnoreStopSignal {
-		// Deliberately never returns: the component must escalate to a kill.
-		time.Sleep(2 * time.Minute)
-		return 0
+		// Swallows every stop signal, so the component must escalate to a kill. The timer only
+		// bounds how long the stand-in can outlive a test that failed to kill it.
+		giveUp := time.After(2 * time.Minute)
+		for {
+			select {
+			case <-sigs:
+			case <-giveUp:
+				return 0
+			}
+		}
 	}
 
 	<-sigs
+	if mode == modeSlowStop {
+		// A component overruns its shutdown timeout. The real binary halts it, logs which
+		// worker it halted, and then exits.
+		time.Sleep(slowStopDelay)
+		adpLogWith(os.Stderr, "WARN", "saluki_core::runtime::worker_state",
+			"Worker didn't stop within its shutdown timeout; halting it.", siteWorkerOverdue,
+			map[string]any{"worker_id": 16, "worker_name": "topology.primary.forwarders.dd_out"})
+	}
 	adpLog(os.Stdout, "INFO", "agent_data_plane::cli::run", "Agent Data Plane shut down successfully.")
 	return 0
 }
@@ -341,6 +361,15 @@ func setPreflightModeDuration(t *testing.T, cfg pkgconfigmodel.Config, d time.Du
 	cfg.Set(DataPlanePreflightModeDuration, d.String(), pkgconfigmodel.SourceAgentRuntime)
 }
 
+// setKillDeadlineTerms replaces adpStopBackstop and shutdownSlack for one test. With the real
+// values, every test that escalates to a kill would wait 20s.
+func setKillDeadlineTerms(t *testing.T, backstop, slack time.Duration) {
+	t.Helper()
+	originalBackstop, originalSlack := adpStopBackstop, shutdownSlack
+	adpStopBackstop, shutdownSlack = backstop, slack
+	t.Cleanup(func() { adpStopBackstop, shutdownSlack = originalBackstop, originalSlack })
+}
+
 // useFakeDataPlane points the component at this test binary and selects a behaviour.
 func useFakeDataPlane(t *testing.T, mode string) {
 	t.Helper()
@@ -366,12 +395,17 @@ func newHarness(t *testing.T, mode string, tweak func(pkgconfigmodel.Config)) *h
 	t.Helper()
 	useFakeDataPlane(t, mode)
 
-	cfg := configmock.New(t)
+	cfg := newPreflightConfig(t)
 	// The real window is 90s; every lifecycle test would pay that in wall clock.
 	setPreflightModeDuration(t, cfg, 3*time.Second)
 	cfg.Set("run_path", shortTempDir(t), pkgconfigmodel.SourceAgentRuntime)
+	// No fallback by default, so a test that breaks run_path sees that failure rather than a run
+	// in the host's real temporary directory. The fallback tests set their own.
+	useFallbackWorkDirParents(t)
 	cfg.Set("api_key", "0123456789abcdef0123456789abcdef", pkgconfigmodel.SourceFile)
 	cfg.Set(DataPlaneStopTimeout, 2, pkgconfigmodel.SourceAgentRuntime)
+	// The kill deadline is then 3s, which keeps the slack in play without the real 20s wait.
+	setKillDeadlineTerms(t, 0, time.Second)
 	if tweak != nil {
 		tweak(cfg)
 	}
@@ -631,11 +665,93 @@ func TestPreflightModeCrashes(t *testing.T) {
 	assert.Equal(t, 1.0, h.findingCount(t, findingErrorsInLog), "the crash logged an ERROR line")
 }
 
+// TestPreflightModeStopTimeout covers an ADP that never stops. It is killed at the kill deadline,
+// not at data_plane.stop_timeout.
 func TestPreflightModeStopTimeout(t *testing.T) {
 	h := newHarness(t, modeIgnoreStopSignal, nil)
+	require.Greater(t, h.comp.killDeadline(), h.comp.stopTimeout(),
+		"the test only proves the deadline is used if the two differ")
+
+	started := time.Now()
 	h.runToCompletion(t)
 
 	assert.Equal(t, 1.0, h.findingCount(t, findingStopTimeout))
+	assert.GreaterOrEqual(t, time.Since(started), h.comp.duration()+h.comp.killDeadline(),
+		"ADP was killed before the kill deadline")
+}
+
+// TestPreflightModeSlowStopIsNotKilled covers an ADP that overruns data_plane.stop_timeout but
+// exits before the kill deadline. That used to be killed and reported as stop_timeout. Now ADP
+// gets to halt the slow component and log it, and the run reports the warning, with the name of
+// the worker it halted.
+func TestPreflightModeSlowStopIsNotKilled(t *testing.T) {
+	h := newHarness(t, modeSlowStop, func(cfg pkgconfigmodel.Config) {
+		cfg.Set(DataPlaneStopTimeout, 1, pkgconfigmodel.SourceAgentRuntime)
+	})
+	// A deadline of 4s: the stand-in exits 1s after data_plane.stop_timeout and 2s before the
+	// deadline, which leaves room for a slow test host on both sides.
+	setKillDeadlineTerms(t, 0, 3*time.Second)
+	require.Greater(t, slowStopDelay, h.comp.stopTimeout())
+	require.Less(t, slowStopDelay, h.comp.killDeadline())
+
+	h.runToCompletion(t)
+
+	assert.Zero(t, h.findingCount(t, findingStopTimeout), "ADP exited before the kill deadline")
+	assert.Equal(t, string(findingWarningsInLog), h.result(t))
+	assert.Equal(t, []sourceLocation{{
+		file:       siteWorkerOverdue.file,
+		line:       strconv.Itoa(siteWorkerOverdue.line),
+		workerName: "topology.primary.forwarders.dd_out",
+	}}, h.findingLocations(t, findingWarningsInLog))
+}
+
+func TestPreflightModeKillDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		stopTimeout any
+		want        time.Duration
+	}{
+		// The Agent derives 4s from aggregator_stop_timeout + forwarder_stop_timeout.
+		{name: "the derived default is raised to the backstop", stopTimeout: 4, want: 20 * time.Second},
+		{name: "unset falls back to the default, then the backstop", stopTimeout: nil, want: 20 * time.Second},
+		{name: "zero falls back to the default, then the backstop", stopTimeout: 0, want: 20 * time.Second},
+		{name: "exactly the backstop", stopTimeout: 15, want: 20 * time.Second},
+		{name: "a longer timeout is honoured", stopTimeout: 25, want: 30 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := configmock.New(t)
+			if tc.stopTimeout != nil {
+				cfg.Set(DataPlaneStopTimeout, tc.stopTimeout, pkgconfigmodel.SourceFile)
+			}
+			d := &preflightModeComponent{config: cfg}
+			assert.Equal(t, tc.want, d.killDeadline())
+		})
+	}
+}
+
+func TestPreflightModeShutdownGrace(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		stopTimeout any
+		want        time.Duration
+	}{
+		// The kill deadline plus the probe's connect and write timeouts, with no second slack.
+		{name: "the derived default", stopTimeout: 4, want: 25 * time.Second},
+		{name: "unset", stopTimeout: nil, want: 25 * time.Second},
+		{name: "a timeout of 20s is the last one under the cap", stopTimeout: 20, want: 30 * time.Second},
+		{name: "a longer timeout is capped", stopTimeout: 60, want: maxShutdownGrace},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := configmock.New(t)
+			if tc.stopTimeout != nil {
+				cfg.Set(DataPlaneStopTimeout, tc.stopTimeout, pkgconfigmodel.SourceFile)
+			}
+			d := &preflightModeComponent{config: cfg}
+			assert.Equal(t, tc.want, d.shutdownGrace())
+			assert.GreaterOrEqual(t, d.shutdownGrace(), min(d.killDeadline(), maxShutdownGrace),
+				"stop must not give up on the run before terminate has had the chance to kill ADP")
+		})
+	}
 }
 
 // TestPreflightModePanicIsReported covers output that bypassed ADP's logger. A Rust panic goes
@@ -653,9 +769,9 @@ func TestPreflightModePanicIsReported(t *testing.T) {
 		h.findingLocations(t, findingErrorsInLog))
 }
 
-// TestPreflightModeStopsGracefully pins the stop signal. The real binary only handles SIGINT, so
-// sending SIGTERM would kill it outright and skip the graceful shutdown the pre-flight exists
-// to exercise.
+// TestPreflightModeStopsGracefully pins the stop signal. ADP 1.5.x and earlier only handle SIGINT,
+// so sending SIGTERM would kill them outright and skip the graceful shutdown the pre-flight exists
+// to exercise. The stand-in handles only SIGINT too.
 func TestPreflightModeStopsGracefully(t *testing.T) {
 	h := newHarness(t, modeNormal, nil)
 	h.runToCompletion(t)
@@ -899,7 +1015,7 @@ func TestPreflightModeInertWhenBinaryMissing(t *testing.T) {
 	resolveDataPlanePath = func() string { return missing }
 	t.Cleanup(func() { resolveDataPlanePath = old })
 
-	cfg := configmock.New(t)
+	cfg := newPreflightConfig(t)
 	cfg.Set("run_path", t.TempDir(), pkgconfigmodel.SourceAgentRuntime)
 	lc := &testLifecycle{}
 	tlm := telemetrymock.New(t)
@@ -978,7 +1094,7 @@ func TestPreflightModeReportsUnusableBinary(t *testing.T) {
 	resolveDataPlanePath = func() string { return notExecutable }
 	t.Cleanup(func() { resolveDataPlanePath = old })
 
-	cfg := configmock.New(t)
+	cfg := newPreflightConfig(t)
 	cfg.Set("run_path", t.TempDir(), pkgconfigmodel.SourceAgentRuntime)
 	lc := &testLifecycle{}
 	tlm := telemetrymock.New(t)
@@ -998,7 +1114,8 @@ func TestPreflightModeReportsUnusableBinary(t *testing.T) {
 
 // TestPreflightModeUnbindableSocketPath covers a run_path long enough that the socket cannot be
 // bound. Without the up-front check this surfaces from ADP as a bare "invalid argument",
-// which is not diagnosable from telemetry alone.
+// which is not diagnosable from telemetry alone. The harness configures no fallback, so the
+// failure is reported; TestPrepareWorkDirFallsBackFromALongSocketPath covers the fallback.
 func TestPreflightModeUnbindableSocketPath(t *testing.T) {
 	base := shortTempDir(t)
 	// Nest until run_path alone is past the limit.
@@ -1016,7 +1133,9 @@ func TestPreflightModeUnbindableSocketPath(t *testing.T) {
 }
 
 // TestPreflightModeUncreatableWorkDir covers a run_path the Agent cannot create the working
-// directory under, as on a read-only filesystem, and checks the error class is reported.
+// directory under for a reason other than a read-only filesystem or denied access, with no
+// fallback, and checks the error class is reported. Those two reasons are a skip instead; see
+// TestPreflightModeSkippedWithoutWritableDirectory.
 func TestPreflightModeUncreatableWorkDir(t *testing.T) {
 	// A regular file where run_path should be a directory: creating anything under it fails
 	// with ENOTDIR whatever user the test runs as, which a read-only mode would not.

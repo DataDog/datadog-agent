@@ -17,12 +17,15 @@ import (
 // kubelet.service unit. Returns the created LogSource for caller-managed teardown.
 // Only built when kubelet support is compiled in and the systemd build tag is set.
 func registerKubeletJournaldSource(logSources *sources.LogSources) *sources.LogSource {
+	falseValue := false
 	src := sources.NewLogSource("kubelet", &logsconfig.LogsConfig{
-		Type:               logsconfig.JournaldType,
-		ConfigID:           "kubelet",
-		Source:             "kubelet", // enables msg.Origin.Source() for log filter matching
-		IncludeSystemUnits: logsconfig.StringSliceField{"kubelet.service"},
-		Tags:               logsconfig.StringSliceField{"source:kubelet"},
+		Type:                          logsconfig.JournaldType,
+		ConfigID:                      "kubelet",
+		Source:                        "kubelet", // enables msg.Origin.Source() for log filter matching
+		IncludeSystemUnits:            logsconfig.StringSliceField{"kubelet.service"},
+		Tags:                          logsconfig.StringSliceField{"source:kubelet"},
+		ExperimentalAdaptiveSampling:  &logsconfig.SourceAdaptiveSamplingOptions{Enabled: &falseValue},
+		ExperimentalNoisyLogDetection: &falseValue,
 	})
 	logSources.AddSource(src)
 	logging.Infof("logssource registered kubelet journald source: config_id=%q include_units=%v tags=%v",

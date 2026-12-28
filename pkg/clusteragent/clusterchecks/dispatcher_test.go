@@ -590,7 +590,7 @@ func TestUnscheduleDanglingConfig(t *testing.T) {
 func TestRemoveConfigDanglingGauge(t *testing.T) {
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
 	dispatcher := newDispatcher(fakeTagger, nil)
-	gauge := danglingConfigs.WithValues(le.JoinLeaderValue)
+	gauge := danglingConfigs.WithValues(le.JoinLeaderValue, "")
 	initial := gauge.Get()
 
 	config := generateIntegration("dangling-gauge-check")
@@ -711,6 +711,7 @@ func TestPatchEndpointsConfiguration(t *testing.T) {
 		InitConfig:    integration.Data("{foo}"),
 		Instances:     []integration.Data{integration.Data("tags: [\"foo:bar\", \"bar:foo\"]")},
 		LogsConfig:    integration.Data("[{\"service\":\"any_service\",\"source\":\"any_source\"}]"),
+		PodNamespace:  "team-a",
 	}
 
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
@@ -725,6 +726,8 @@ func TestPatchEndpointsConfiguration(t *testing.T) {
 
 	assert.False(t, out.ClusterCheck)
 	assert.Len(t, out.ADIdentifiers, 1)
+	// Node agents rely on this namespace: the pod service they resolve endpoint checks against reports none.
+	assert.Equal(t, "team-a", out.PodNamespace)
 	require.Len(t, out.Instances, 1)
 
 	rawConfig := integration.RawMap{}
