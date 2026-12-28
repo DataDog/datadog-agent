@@ -134,10 +134,13 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
         RegisterServiceCtrlHandlerExW(name.as_ptr(), Some(ctrl_handler), std::ptr::null_mut())
     };
     if handle.is_null() {
-        // The logger is not initialized yet.
-        eprintln!(
-            "dd-procmgrd: RegisterServiceCtrlHandlerExW failed: {}",
-            unsafe { GetLastError() }
+        // The logger is not initialized yet. Ignore a stderr write error: eprintln! would panic,
+        // and a panic cannot unwind out of this extern "system" callback, so it would abort.
+        use std::io::Write as _;
+        let error = unsafe { GetLastError() };
+        let _ = writeln!(
+            std::io::stderr(),
+            "dd-procmgrd: RegisterServiceCtrlHandlerExW failed: {error}"
         );
         return;
     }
