@@ -1,0 +1,9 @@
+---
+enhancements:
+  - |
+    When the core Agent hands DogStatsD to the Agent Data Plane (ADP) and ADP
+    does not register with it within five minutes, the core Agent now logs a
+    warning and reports an Agent Health issue, so DogStatsD traffic isn't lost
+    silently. The issue is resolved once ADP registers. Start ADP next to the
+    core Agent, or set ``data_plane.enabled: false`` to temporarily keep
+    DogStatsD in the core Agent.
