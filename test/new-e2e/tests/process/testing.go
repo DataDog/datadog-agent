@@ -556,8 +556,11 @@ func assertAPIKeyStatus(collect *assert.CollectT, apiKey string, agentClient age
 		endpoints = statusMap.ProcessComponentStatus.Expvars.Map.Endpoints
 	}
 	found := false
-	for _, epKeys := range endpoints {
-		if slices.Contains(epKeys, apiKey[len(apiKey)-4:]) {
+	for _, endpointKeys := range endpoints {
+		if len(endpointKeys) == 0 {
+			continue
+		}
+		if slices.Contains(endpointKeys, apiKey[len(apiKey)-4:]) {
 			found = true
 		}
 	}
