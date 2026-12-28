@@ -53,6 +53,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/network/protocols/http/testutil"
 	usmhttp2 "github.com/DataDog/datadog-agent/pkg/network/protocols/http2"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols/kafka"
+	kafkatestutil "github.com/DataDog/datadog-agent/pkg/network/protocols/kafka/testutil"
 	protocolsmongo "github.com/DataDog/datadog-agent/pkg/network/protocols/mongo"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols/mysql"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols/postgres"
@@ -2581,7 +2582,7 @@ const (
 
 func testKafkaSketches(t *testing.T, tr *tracer.Tracer) {
 	serverAddress := net.JoinHostPort(localhost, kafkaPort)
-	require.NoError(t, kafka.RunServer(t, localhost, kafkaPort))
+	require.NoError(t, kafkatestutil.RunServer(t, localhost, kafkaPort))
 
 	topicName1 := fmt.Sprintf("test-topic-1-%d", time.Now().UnixNano())
 	topicName2 := fmt.Sprintf("test-topic-2-%d", time.Now().UnixNano())
@@ -2589,7 +2590,7 @@ func testKafkaSketches(t *testing.T, tr *tracer.Tracer) {
 	version := kversion.V3_4_0()
 	version.SetMaxKeyVersion(produceAPIKey, 10)
 	version.SetMaxKeyVersion(fetchAPIKey, 10)
-	client, err := kafka.NewClient(kafka.Options{
+	client, err := kafkatestutil.NewClient(kafkatestutil.Options{
 		ServerAddress: serverAddress,
 		CustomOptions: []kgo.Opt{kgo.MaxVersions(version)},
 	})

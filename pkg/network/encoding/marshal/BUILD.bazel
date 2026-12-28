@@ -118,6 +118,7 @@ dd_agent_go_test(
     ] + select({
         "@rules_go//go/platform:android": [
             "//pkg/network/protocols/kafka",
+            "//pkg/network/protocols/kafka/testutil",
             "//pkg/network/protocols/postgres",
             "//pkg/network/protocols/redis",
             "//pkg/util/common",
@@ -125,6 +126,7 @@ dd_agent_go_test(
         ],
         "@rules_go//go/platform:linux": [
             "//pkg/network/protocols/kafka",
+            "//pkg/network/protocols/kafka/testutil",
             "//pkg/network/protocols/postgres",
             "//pkg/network/protocols/redis",
             "//pkg/util/common",

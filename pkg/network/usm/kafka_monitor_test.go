@@ -38,6 +38,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/network/protocols"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols/http/testutil"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols/kafka"
+	kafkatestutil "github.com/DataDog/datadog-agent/pkg/network/protocols/kafka/testutil"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols/telemetry"
 	ebpftls "github.com/DataDog/datadog-agent/pkg/network/protocols/tls"
 	gotlsutils "github.com/DataDog/datadog-agent/pkg/network/protocols/tls/gotls/testutil"
@@ -121,7 +122,7 @@ func (s *KafkaProtocolParsingSuite) getTopicName() string {
 func TestKafkaProtocolParsing(t *testing.T) {
 	skipTestIfKernelNotSupported(t)
 	serverHost := "127.0.0.1"
-	require.NoError(t, kafka.RunServer(t, serverHost, kafkaPort))
+	require.NoError(t, kafkatestutil.RunServer(t, serverHost, kafkaPort))
 
 	ebpftest.TestBuildModes(t, usmtestutil.SupportedBuildModes(), "", func(t *testing.T) {
 		suite.Run(t, new(KafkaProtocolParsingSuite))
@@ -213,7 +214,7 @@ func (s *KafkaProtocolParsingSuite) testKafkaProtocolParsing(t *testing.T, tls b
 			},
 			testBody: func(t *testing.T, ctx *testContext, monitor *Monitor) {
 				topicName := ctx.extras["topic_name"].(string)
-				client, err := kafka.NewClient(kafka.Options{
+				client, err := kafkatestutil.NewClient(kafkatestutil.Options{
 					ServerAddress: ctx.targetAddress,
 					DialFn:        dialFn,
 
@@ -264,7 +265,7 @@ func (s *KafkaProtocolParsingSuite) testKafkaProtocolParsing(t *testing.T, tls b
 			},
 			testBody: func(t *testing.T, ctx *testContext, monitor *Monitor) {
 				topicName := ctx.extras["topic_name"].(string)
-				client, err := kafka.NewClient(kafka.Options{
+				client, err := kafkatestutil.NewClient(kafkatestutil.Options{
 					ServerAddress: ctx.targetAddress,
 					DialFn:        dialFn,
 					CustomOptions: []kgo.Opt{
@@ -302,7 +303,7 @@ func (s *KafkaProtocolParsingSuite) testKafkaProtocolParsing(t *testing.T, tls b
 			},
 			testBody: func(t *testing.T, ctx *testContext, monitor *Monitor) {
 				topicName := ctx.extras["topic_name"].(string)
-				client, err := kafka.NewClient(kafka.Options{
+				client, err := kafkatestutil.NewClient(kafkatestutil.Options{
 					ServerAddress: ctx.targetAddress,
 					DialFn:        dialFn,
 					CustomOptions: []kgo.Opt{
@@ -343,7 +344,7 @@ func (s *KafkaProtocolParsingSuite) testKafkaProtocolParsing(t *testing.T, tls b
 			},
 			testBody: func(t *testing.T, ctx *testContext, monitor *Monitor) {
 				topicName := ctx.extras["topic_name"].(string)
-				client, err := kafka.NewClient(kafka.Options{
+				client, err := kafkatestutil.NewClient(kafkatestutil.Options{
 					ServerAddress: ctx.targetAddress,
 					DialFn:        dialFn,
 					CustomOptions: []kgo.Opt{
@@ -393,7 +394,7 @@ func (s *KafkaProtocolParsingSuite) testKafkaProtocolParsing(t *testing.T, tls b
 			},
 			testBody: func(t *testing.T, ctx *testContext, monitor *Monitor) {
 				topicName := ctx.extras["topic_name"].(string)
-				client, err := kafka.NewClient(kafka.Options{
+				client, err := kafkatestutil.NewClient(kafkatestutil.Options{
 					ServerAddress: ctx.targetAddress,
 					DialFn:        dialFn,
 					CustomOptions: []kgo.Opt{
@@ -481,7 +482,7 @@ func (s *KafkaProtocolParsingSuite) testKafkaProtocolParsing(t *testing.T, tls b
 					t.Run(tt.name, func(t *testing.T) {
 						currentRawKernelTelemetry, err := kafka.GetKernelTelemetryMap(monitor.ebpfProgram.Manager.Manager)
 						require.NoError(t, err)
-						client, err := kafka.NewClient(kafka.Options{
+						client, err := kafkatestutil.NewClient(kafkatestutil.Options{
 							ServerAddress: ctx.targetAddress,
 							DialFn:        dialFn,
 							CustomOptions: []kgo.Opt{

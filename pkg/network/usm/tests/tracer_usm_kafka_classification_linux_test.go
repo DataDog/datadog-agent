@@ -22,6 +22,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/network/protocols"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols/kafka"
+	kafkatestutil "github.com/DataDog/datadog-agent/pkg/network/protocols/kafka/testutil"
 	"github.com/DataDog/datadog-agent/pkg/network/tracer"
 )
 
@@ -36,7 +37,7 @@ func buildProduceVersionTest(name string, version *kversion.Versions, targetAddr
 			},
 		},
 		preTracerSetup: func(t *testing.T, ctx testContext) {
-			produceClient, err := kafka.NewClient(kafka.Options{
+			produceClient, err := kafkatestutil.NewClient(kafkatestutil.Options{
 				ServerAddress: ctx.targetAddress,
 				DialFn:        dialer.DialContext,
 				CustomOptions: []kgo.Opt{kgo.MaxVersions(version)},
@@ -46,7 +47,7 @@ func buildProduceVersionTest(name string, version *kversion.Versions, targetAddr
 			require.NoError(t, produceClient.CreateTopic(ctx.extras["topic_name"].(string)))
 		},
 		postTracerSetup: func(t *testing.T, ctx testContext) {
-			produceClient := ctx.extras["produce_client"].(*kafka.Client)
+			produceClient := ctx.extras["produce_client"].(*kafkatestutil.Client)
 			record := &kgo.Record{Topic: ctx.extras["topic_name"].(string), Value: []byte("Hello Kafka!")}
 			ctxTimeout, cancel := context.WithTimeout(context.Background(), time.Second*5)
 			defer cancel()
@@ -68,7 +69,7 @@ func buildFetchVersionTest(name string, version *kversion.Versions, targetAddres
 			},
 		},
 		preTracerSetup: func(t *testing.T, ctx testContext) {
-			produceClient, err := kafka.NewClient(kafka.Options{
+			produceClient, err := kafkatestutil.NewClient(kafkatestutil.Options{
 				ServerAddress: ctx.targetAddress,
 				DialFn:        dialer.DialContext,
 				CustomOptions: []kgo.Opt{kgo.MaxVersions(version), kgo.ConsumeTopics(ctx.extras["topic_name"].(string))},
@@ -82,7 +83,7 @@ func buildFetchVersionTest(name string, version *kversion.Versions, targetAddres
 			defer cancel()
 			require.NoError(t, produceClient.Client.ProduceSync(ctxTimeout, record).FirstErr(), "record had a produce error while synchronously producing")
 
-			fetchClient, err := kafka.NewClient(kafka.Options{
+			fetchClient, err := kafkatestutil.NewClient(kafkatestutil.Options{
 				ServerAddress: ctx.targetAddress,
 				DialFn:        dialer.DialContext,
 				CustomOptions: []kgo.Opt{kgo.MaxVersions(version), kgo.ConsumeTopics(ctx.extras["topic_name"].(string))},
@@ -91,7 +92,7 @@ func buildFetchVersionTest(name string, version *kversion.Versions, targetAddres
 			ctx.extras["fetch_client"] = fetchClient
 		},
 		postTracerSetup: func(t *testing.T, ctx testContext) {
-			fetchClient := ctx.extras["fetch_client"].(*kafka.Client)
+			fetchClient := ctx.extras["fetch_client"].(*kafkatestutil.Client)
 			fetches := fetchClient.Client.PollFetches(context.Background())
 			require.Empty(t, fetches.Errors())
 			records := fetches.Records()
@@ -128,7 +129,7 @@ func testKafkaProtocolClassification(t *testing.T, tr *tracer.Tracer, clientHost
 	kafkaTeardown := func(_ *testing.T, ctx testContext) {
 		for key, val := range ctx.extras {
 			if strings.HasSuffix(key, "client") {
-				client := val.(*kafka.Client)
+				client := val.(*kafkatestutil.Client)
 				client.Client.Close()
 			}
 		}
@@ -136,7 +137,7 @@ func testKafkaProtocolClassification(t *testing.T, tr *tracer.Tracer, clientHost
 
 	serverAddress := net.JoinHostPort(serverHost, kafkaPort)
 	targetAddress := net.JoinHostPort(targetHost, kafkaPort)
-	require.NoError(t, kafka.RunServer(t, serverHost, kafkaPort))
+	require.NoError(t, kafkatestutil.RunServer(t, serverHost, kafkaPort))
 
 	tests := []protocolClassificationAttributes{
 		{
@@ -148,7 +149,7 @@ func testKafkaProtocolClassification(t *testing.T, tr *tracer.Tracer, clientHost
 				extras:        make(map[string]interface{}),
 			},
 			postTracerSetup: func(t *testing.T, ctx testContext) {
-				client, err := kafka.NewClient(kafka.Options{
+				client, err := kafkatestutil.NewClient(kafkatestutil.Options{
 					ServerAddress: ctx.targetAddress,
 					DialFn:        defaultDialer.DialContext,
 					CustomOptions: []kgo.Opt{kgo.MaxVersions(kversion.V1_0_0())},
@@ -170,7 +171,7 @@ func testKafkaProtocolClassification(t *testing.T, tr *tracer.Tracer, clientHost
 				},
 			},
 			preTracerSetup: func(t *testing.T, ctx testContext) {
-				client, err := kafka.NewClient(kafka.Options{
+				client, err := kafkatestutil.NewClient(kafkatestutil.Options{
 					ServerAddress: ctx.targetAddress,
 					DialFn:        defaultDialer.DialContext,
 					CustomOptions: []kgo.Opt{kgo.MaxVersions(kversion.V1_0_0())},
@@ -179,7 +180,7 @@ func testKafkaProtocolClassification(t *testing.T, tr *tracer.Tracer, clientHost
 				ctx.extras["client"] = client
 			},
 			postTracerSetup: func(t *testing.T, ctx testContext) {
-				client := ctx.extras["client"].(*kafka.Client)
+				client := ctx.extras["client"].(*kafkatestutil.Client)
 				require.NoError(t, client.CreateTopic(ctx.extras["topic_name"].(string)))
 			},
 			validation: validateProtocolConnection(&protocols.Stack{}),
@@ -196,7 +197,7 @@ func testKafkaProtocolClassification(t *testing.T, tr *tracer.Tracer, clientHost
 				},
 			},
 			preTracerSetup: func(t *testing.T, ctx testContext) {
-				client, err := kafka.NewClient(kafka.Options{
+				client, err := kafkatestutil.NewClient(kafkatestutil.Options{
 					ServerAddress: ctx.targetAddress,
 					DialFn:        defaultDialer.DialContext,
 					CustomOptions: []kgo.Opt{kgo.ClientID(""), kgo.MaxVersions(kversion.V1_0_0())},
@@ -206,7 +207,7 @@ func testKafkaProtocolClassification(t *testing.T, tr *tracer.Tracer, clientHost
 				require.NoError(t, client.CreateTopic(ctx.extras["topic_name"].(string)))
 			},
 			postTracerSetup: func(t *testing.T, ctx testContext) {
-				client := ctx.extras["client"].(*kafka.Client)
+				client := ctx.extras["client"].(*kafkatestutil.Client)
 				record := &kgo.Record{Topic: ctx.extras["topic_name"].(string), Value: []byte("Hello Kafka!")}
 				ctxTimeout, cancel := context.WithTimeout(context.Background(), time.Second*5)
 				defer cancel()
@@ -227,7 +228,7 @@ func testKafkaProtocolClassification(t *testing.T, tr *tracer.Tracer, clientHost
 				},
 			},
 			preTracerSetup: func(t *testing.T, ctx testContext) {
-				client, err := kafka.NewClient(kafka.Options{
+				client, err := kafkatestutil.NewClient(kafkatestutil.Options{
 					ServerAddress: ctx.targetAddress,
 					DialFn:        defaultDialer.DialContext,
 					CustomOptions: []kgo.Opt{kgo.ClientID(""), kgo.MaxVersions(kversion.V1_0_0())},
@@ -238,7 +239,7 @@ func testKafkaProtocolClassification(t *testing.T, tr *tracer.Tracer, clientHost
 				require.NoError(t, client.CreateTopic(ctx.extras["topic_name2"].(string)))
 			},
 			postTracerSetup: func(t *testing.T, ctx testContext) {
-				client := ctx.extras["client"].(*kafka.Client)
+				client := ctx.extras["client"].(*kafkatestutil.Client)
 				record1 := &kgo.Record{Topic: ctx.extras["topic_name1"].(string), Value: []byte("Hello Kafka!")}
 				record2 := &kgo.Record{Topic: ctx.extras["topic_name2"].(string), Value: []byte("Hello Kafka!")}
 				ctxTimeout, cancel := context.WithTimeout(context.Background(), time.Second*5)
@@ -262,7 +263,7 @@ func testKafkaProtocolClassification(t *testing.T, tr *tracer.Tracer, clientHost
 		// on older versions of kafka, test against old kafka server
 		if produceVersion < 8 {
 			version = kversion.V3_8_0()
-			targetPort = kafka.KafkaOldPort
+			targetPort = kafkatestutil.KafkaOldPort
 		}
 		require.LessOrEqual(t, int16(produceVersion), lo.Must(version.LookupMaxKeyVersion(produceAPIKey)), "produce version unsupported by kafka lib")
 		version.SetMaxKeyVersion(produceAPIKey, int16(produceVersion))
@@ -292,7 +293,7 @@ func testKafkaProtocolClassification(t *testing.T, tr *tracer.Tracer, clientHost
 		if fetchVersion < 8 {
 			// The lib version has to be rolled-back from 4.0 because they dropped support for old versions of produce and fetch
 			version = kversion.V3_8_0()
-			targetPort = kafka.KafkaOldPort
+			targetPort = kafkatestutil.KafkaOldPort
 		}
 		require.LessOrEqual(t, int16(fetchVersion), lo.Must(version.LookupMaxKeyVersion(fetchAPIKey)), "fetch version unsupported by kafka lib")
 		version.SetMaxKeyVersion(fetchAPIKey, int16(fetchVersion))

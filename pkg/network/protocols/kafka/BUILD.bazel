@@ -18,14 +18,11 @@ go_library(
     name = "kafka",
     srcs = [
         "api_version_counter.go",
-        "client.go",
         "kernel_telemetry.go",
         "model_linux.go",
         "protocol.go",
-        "server.go",
         "statkeeper.go",
         "stats.go",
-        "stats_testutil.go",
         "telemetry.go",
         "types_linux.go",
     ],
@@ -33,14 +30,7 @@ go_library(
     importpath = "github.com/DataDog/datadog-agent/pkg/network/protocols/kafka",
     tags = ["manual"],
     visibility = ["//visibility:public"],
-    deps = [
-        "//pkg/network/protocols/http/testutil",
-        "//pkg/util/testutil",
-        "//pkg/util/testutil/docker",
-        "@com_github_stretchr_testify//require",
-        "@com_github_twmb_franz_go//pkg/kgo",
-        "@com_github_twmb_franz_go_pkg_kadm//:kadm",
-    ] + select({
+    deps = select({
         "@rules_go//go/platform:android": [
             "//pkg/ebpf",
             "//pkg/network/config",
@@ -51,7 +41,6 @@ go_library(
             "//pkg/network/usm/buildmode",
             "//pkg/network/usm/config",
             "//pkg/network/usm/utils",
-            "//pkg/process/util",
             "//pkg/util/intern",
             "//pkg/util/log",
             "//pkg/util/sync",
@@ -71,7 +60,6 @@ go_library(
             "//pkg/network/usm/buildmode",
             "//pkg/network/usm/config",
             "//pkg/network/usm/utils",
-            "//pkg/process/util",
             "//pkg/util/intern",
             "//pkg/util/log",
             "//pkg/util/sync",

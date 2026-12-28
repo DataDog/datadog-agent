@@ -20,6 +20,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/network"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols/kafka"
+	kafkatestutil "github.com/DataDog/datadog-agent/pkg/network/protocols/kafka/testutil"
 	"github.com/DataDog/datadog-agent/pkg/process/util"
 )
 
@@ -52,7 +53,7 @@ func TestKafkaStats(t *testing.T) {
 func (s *KafkaSuite) TestFormatKafkaStats() {
 	t := s.T()
 
-	kafkaKey1 := kafka.NewKey(
+	kafkaKey1 := kafkatestutil.NewKey(
 		localhost,
 		localhost,
 		clientPort,
@@ -61,7 +62,7 @@ func (s *KafkaSuite) TestFormatKafkaStats() {
 		kafka.ProduceAPIKey,
 		apiVersion1,
 	)
-	kafkaKey2 := kafka.NewKey(
+	kafkaKey2 := kafkatestutil.NewKey(
 		localhost,
 		localhost,
 		clientPort,
@@ -144,7 +145,7 @@ func (s *KafkaSuite) TestKafkaIDCollisionRegression() {
 		}},
 	}
 
-	kafkaKey := kafka.NewKey(
+	kafkaKey := kafkatestutil.NewKey(
 		localhost,
 		localhost,
 		clientPort,
@@ -207,7 +208,7 @@ func (s *KafkaSuite) TestKafkaLocalhostScenario() {
 		}},
 	}
 
-	kafkaKey := kafka.NewKey(
+	kafkaKey := kafkatestutil.NewKey(
 		localhost,
 		localhost,
 		clientPort,
@@ -276,7 +277,7 @@ func generateBenchMarkPayloadKafka(entries uint16) network.Connections {
 	payload.Conns[0].SPort = 1112
 
 	for index := uint16(0); index < entries; index++ {
-		payload.USMData.Kafka[kafka.NewKey(
+		payload.USMData.Kafka[kafkatestutil.NewKey(
 			localhost,
 			localhost,
 			1112,
