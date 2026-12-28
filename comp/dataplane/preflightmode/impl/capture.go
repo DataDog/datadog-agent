@@ -113,7 +113,8 @@ type logRecord struct {
 	// log site alone is not enough to tell failures apart: ADP logs every incompatible
 	// configuration key from one site, and every child that fails to initialize from another.
 	// Each is only kept for records from the targets in subjectTargets, and is empty for any
-	// other record. See normalizeSubject.
+	// other record. See normalizeSubject. ConfigKey also tells apart the compatibility-check
+	// records in expectedAdvisories.
 	ConfigKey  subjectField `json:"key"`
 	WorkerName subjectField `json:"worker_name"`
 }
@@ -361,7 +362,12 @@ func parseRecord(line string) (logRecord, bool) {
 //     The check moved into the config system in ADP 1.7; before that it lived in the run command.
 //   - workerName: ADP's supervisor logs the name of a child that fails to initialize, or that
 //     exits and is restarted. Child names are string constants in ADP's source, joined with "/"
-//     when the failure comes from a nested supervisor.
+//     when the failure comes from a nested supervisor. ADP's worker state logs the full process
+//     name of a worker it halts because the worker, or its owner, overran its shutdown timeout:
+//     "Worker didn't stop within its shutdown timeout; halting it." and "Halting worker: its
+//     owner didn't stop within its shutdown timeout." A process name is constant segments joined
+//     with ".", such as "topology.primary.forwarders.dd_out". The one exception is the segment
+//     that endpointIOLoopSegment matches, which normalizeSubject collapses.
 //
 // The field names alone are not enough, because "key" in particular is generic: another log site
 // could use it for something an operator controls. Scoping by target keeps a new log site from
@@ -376,21 +382,40 @@ var subjectTargets = struct {
 	},
 	workerName: []string{
 		"saluki_core::runtime::supervisor",
+		"saluki_core::runtime::worker_state",
 	},
 }
 
 // subjectPattern is what a subject has to match to be reported. Config keys are dotted paths of
-// lowercase words, and worker names are words joined by "-" and "/". The set excludes tag
+// lowercase words, and worker names are words joined by "-", "/" and ".". The set excludes tag
 // punctuation for the same reason as sourceFilePattern.
 var subjectPattern = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
 
+// endpointIOLoopSegment matches the name segment of the forwarder's worker for one endpoint.
+//
+// ADP names that worker "endpoint_io_loop_" followed by the endpoint's host, folded into one
+// segment: dd_url "https://app.datadoghq.com" gives "endpoint_io_loop_app_datadoghq_com". The host
+// comes from dd_url or additional_endpoints, so it is operator-controlled, unbounded, and can be
+// an internal hostname. normalizeSubject replaces the segment with endpointIOLoopName, which is
+// enough to name the worker. A segment ends at "." (process names nest with it) or "/" (the
+// supervisor joins nested child names with it).
+var endpointIOLoopSegment = regexp.MustCompile(`(^|[./])endpoint_io_loop_[^./]*`)
+
+// endpointIOLoopName is what endpointIOLoopSegment is replaced with.
+const endpointIOLoopName = "endpoint_io_loop"
+
 // normalizeSubject returns the subject a record names, empty if the record is not from one of
 // targets or carries no subject, or sourceUnknown if the value it carries cannot be reported.
+//
+// The endpoint segment of a worker name is collapsed before the checks, so that a host that is
+// long or not ASCII still reports as endpointIOLoopName, not as sourceUnknown. The collapse
+// applies to config keys as well. No config key has such a segment, so it does not change them.
 func normalizeSubject(value subjectField, target string, targets []string) subjectField {
 	if !slices.Contains(targets, target) {
 		return ""
 	}
 	v := strings.TrimSpace(string(value))
+	v = endpointIOLoopSegment.ReplaceAllString(v, "${1}"+endpointIOLoopName)
 	if v == "" {
 		return ""
 	}
@@ -514,9 +539,10 @@ var expectedWarnings = []struct{ target, contains string }{
 	{target: "datadog_agent_runtime::env", contains: "Running in standalone mode"},      // ADP 1.8.0 and later
 }
 
-// isError reports whether the record is an error.
-func isError(r logRecord) bool {
-	return r.Level == levelError
+// isUnexpectedError reports whether the record is an error that is not an advisory. An advisory is
+// reported as findingConfigAdvisory instead.
+func isUnexpectedError(r logRecord) bool {
+	return r.Level == levelError && !isAdvisory(r)
 }
 
 // isUnexpectedWarning reports whether the record is a warning preflight mode did not provoke.
@@ -525,9 +551,9 @@ func isUnexpectedWarning(r logRecord) bool {
 	return r.Level == levelWarn && !isExpectedWarning(r) && !isAdvisory(r)
 }
 
-// hasErrors reports whether any record was an error.
-func hasErrors(records []logRecord) bool {
-	return slices.ContainsFunc(records, isError)
+// hasUnexpectedErrors reports whether any record was an error that is not an advisory.
+func hasUnexpectedErrors(records []logRecord) bool {
+	return slices.ContainsFunc(records, isUnexpectedError)
 }
 
 // hasUnexpectedWarnings reports whether any record was a warning preflight mode did not provoke.
@@ -547,11 +573,36 @@ func isExpectedWarning(r logRecord) bool {
 	return false
 }
 
-// expectedAdvisories are warnings that report an operator configuration problem which the Core
-// Agent has too, so they say nothing about whether ADP can replace it. They are matched on target
-// plus a message substring, like expectedWarnings, because the line numbers move between ADP
-// releases. A match is reported as findingConfigAdvisory instead of findingWarningsInLog.
-var expectedAdvisories = []struct{ target, contains string }{
+// advisory is one record listed in expectedAdvisories. It is matched on level, target and a
+// message substring, plus the config key for a record from the configuration compatibility check.
+type advisory struct {
+	level    string
+	target   string
+	contains string
+	// configKey, when set, must equal the record's ConfigKey. The compatibility check logs every
+	// key from one log site with one message, so without the key an entry would match every key.
+	configKey string
+}
+
+// matches reports whether r is the advisory's record.
+func (a advisory) matches(r logRecord) bool {
+	return r.Level == a.level &&
+		r.Target == a.target &&
+		strings.Contains(r.Signature, a.contains) &&
+		(a.configKey == "" || string(r.ConfigKey) == a.configKey)
+}
+
+// expectedAdvisories are records that report an operator configuration choice or problem which
+// the Core Agent handles the same way, or which ADP handles in a way that is safe. They say
+// nothing about whether ADP can replace the Core Agent. A match is reported as
+// findingConfigAdvisory instead of findingWarningsInLog or findingErrorsInLog.
+//
+// Entries are matched on target plus a message substring, like expectedWarnings, because the line
+// numbers move between ADP releases, and for the same reasons each entry names one exact target.
+// The substring is matched against the record's signature, so it must not contain anything the
+// scrubbers rewrite, such as a number or a path. Keep the entries for older ADP versions as long
+// as an Agent might bundle them.
+var expectedAdvisories = []advisory{
 	// Multi-Region Failover is enabled, but the failover API key or site is missing. The Core
 	// Agent does not start without a failover site or dd_url, so on a running Agent this means an
 	// empty multi_region_failover.api_key. The Core Agent then sends failover traffic with an
@@ -559,23 +610,46 @@ var expectedAdvisories = []struct{ target, contains string }{
 	// with the same text. The fragment names the missing settings, so that a different MRF
 	// warning from the same target still counts toward warnings_in_log.
 	{
+		level:  levelWarn,
 		target: "agent_data_plane::cli::run",
 		contains: "Multi-Region Failover is enabled, but multi_region_failover.api_key and one of " +
 			"multi_region_failover.dd_url or multi_region_failover.site are required",
 	},
+
+	// skip_ssl_validation is enabled. ADP honors it, as the Core Agent does, and says so. The
+	// FIPS build logs a different message.
+	{level: levelWarn, target: "saluki_components::common::datadog::io", contains: "TLS certificate validation is disabled for Datadog intake forwarding"},
+	{level: levelWarn, target: "saluki_components::common::datadog::io", contains: "Disabling TLS certificate validation in a FIPS build"},
+
+	// dogstatsd_mapper_profiles is invalid. Like the Core Agent, ADP keeps running and does not
+	// map metrics.
+	{level: levelWarn, target: "saluki_components::transforms::dogstatsd_mapper", contains: "Could not create metric mapper"},
+
+	// histogram_aggregates or histogram_percentiles has an entry that ADP does not know. Like the
+	// Core Agent, ADP skips the entry. ADP logs these at ERROR. After ADP 1.9, the log site is in
+	// the saluki-transform-kernels crate.
+	{level: levelError, target: "saluki_components::transforms::aggregate::config", contains: "in 'histogram_aggregates' is not implemented, skipping"},
+	{level: levelError, target: "saluki_components::transforms::aggregate::config", contains: "from 'histogram_percentiles' (skipping)"},
+	{level: levelError, target: "saluki_components::transforms::aggregate::config", contains: "'histogram_percentiles' must be between"},
+	{level: levelError, target: "saluki_transform_kernels::histogram", contains: "in 'histogram_aggregates' is not implemented, skipping"},
+	{level: levelError, target: "saluki_transform_kernels::histogram", contains: "from 'histogram_percentiles' (skipping)"},
+	{level: levelError, target: "saluki_transform_kernels::histogram", contains: "'histogram_percentiles' must be between"},
+
+	// min_tls_version is set. ADP applies it to Datadog intake forwarding. When it asks for TLS
+	// 1.0 or 1.1, which rustls does not support, ADP uses TLS 1.2 and logs a second warning, so
+	// one setting produces two records.
+	{level: levelWarn, target: "agent_data_plane_config_system::compatibility", contains: "Partially supported configuration key", configKey: "min_tls_version"},
+	{level: levelWarn, target: "saluki_components::common::datadog::config", contains: "Configured TLS minimum version is lower than rustls supports"},
+
+	// forwarder_low_prio_buffer_size is set. ADP does not implement it, but that is harmless: ADP
+	// bounds the low-priority retries by payload size instead of by count. Only this key is
+	// matched: the compatibility check logs every unsupported key with the same message.
+	{level: levelWarn, target: "agent_data_plane_config_system::compatibility", contains: "Unsupported configuration key", configKey: "forwarder_low_prio_buffer_size"},
 }
 
-// isAdvisory reports whether the record is a warning listed in expectedAdvisories.
+// isAdvisory reports whether the record is listed in expectedAdvisories.
 func isAdvisory(r logRecord) bool {
-	if r.Level != levelWarn {
-		return false
-	}
-	for _, e := range expectedAdvisories {
-		if r.Target == e.target && strings.Contains(r.Signature, e.contains) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(expectedAdvisories, func(a advisory) bool { return a.matches(r) })
 }
 
 // hasAdvisories reports whether any record was an advisory.
