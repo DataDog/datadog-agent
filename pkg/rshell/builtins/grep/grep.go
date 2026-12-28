@@ -120,6 +120,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/DataDog/datadog-agent/pkg/rshell/builtins"
 )
@@ -290,7 +291,7 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 		}
 
 		// Compile pattern(s).
-		re, err := compilePatterns(allPatterns, mode, *ignoreCase, *wordRegexp, *lineRegexp)
+		re, wordContRe, err := compilePatterns(allPatterns, mode, *ignoreCase, *wordRegexp, *lineRegexp, *onlyMatching)
 		if err != nil {
 			callCtx.Errf("grep: %s\n", err.Error())
 			return builtins.Result{Code: exitError}
@@ -322,6 +323,7 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 
 		opts := &grepOpts{
 			re:                re,
+			wordContRe:        wordContRe,
 			invertMatch:       *invertMatch,
 			count:             resolvedCount,
 			filesWithMatches:  resolvedFilesWithMatches,
@@ -386,6 +388,7 @@ const (
 
 type grepOpts struct {
 	re                *regexp.Regexp
+	wordContRe        *regexp.Regexp
 	invertMatch       bool
 	count             bool
 	filesWithMatches  bool
@@ -446,35 +449,92 @@ func (p *patternSlice) Set(val string) error {
 }
 func (p *patternSlice) Type() string { return "string" }
 
+// nonWordChar matches a single rune that is not a word-constituent character
+// (Unicode letter, decimal digit, or underscore), matching GNU grep -w in UTF-8 locales.
+const nonWordChar = `[^\p{L}\p{Nd}_]`
+
 // compilePatterns builds a single regexp from one or more patterns.
-func compilePatterns(patterns []string, mode regexMode, ignoreCase, wordRegexp, lineRegexp bool) (*regexp.Regexp, error) {
+// When wordRegexp && !lineRegexp && onlyMatching, it also returns a continuation
+// regexp used to find subsequent non-overlapping whole-word matches on the same line.
+func compilePatterns(patterns []string, mode regexMode, ignoreCase, wordRegexp, lineRegexp, onlyMatching bool) (*regexp.Regexp, *regexp.Regexp, error) {
 	var parts []string
 	for _, p := range patterns {
 		converted, err := convertPattern(p, mode)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		parts = append(parts, converted)
 	}
 
 	combined := strings.Join(parts, "|")
+	var contExpr string
 
-	if wordRegexp && !lineRegexp {
-		combined = `(?:\b)(?:` + combined + `)(?:\b)`
-	}
 	if lineRegexp {
 		combined = `^(?:` + combined + `)$`
+	} else if wordRegexp {
+		// GNU grep -w requires non-word neighbors (or line start/end), not \b transitions.
+		if onlyMatching {
+			contExpr = `(?:` + nonWordChar + `)(` + combined + `)(?:$|` + nonWordChar + `)`
+		}
+		combined = `(?:^|` + nonWordChar + `)(` + combined + `)(?:$|` + nonWordChar + `)`
 	}
 
 	if ignoreCase {
 		combined = "(?i)" + combined
+		if contExpr != "" {
+			contExpr = "(?i)" + contExpr
+		}
 	}
 
 	re, err := regexp.Compile(combined)
 	if err != nil {
-		return nil, errors.New("invalid regular expression: " + err.Error())
+		return nil, nil, errors.New("invalid regular expression: " + err.Error())
 	}
-	return re, nil
+	var wordContRe *regexp.Regexp
+	if contExpr != "" {
+		wordContRe, err = regexp.Compile(contExpr)
+		if err != nil {
+			return nil, nil, errors.New("invalid regular expression: " + err.Error())
+		}
+	}
+	return re, wordContRe, nil
+}
+
+// findAllWordMatches returns all non-overlapping submatch ranges of group 1
+// (the inner pattern) where each match is bounded by start/end of line or a
+// non-word rune, without consuming adjacent non-word runes across matches.
+func findAllWordMatches(line []byte, firstRe, contRe *regexp.Regexp) [][]int {
+	loc := firstRe.FindSubmatchIndex(line)
+	if loc == nil {
+		return nil
+	}
+	var matches [][]int
+	mStart, mEnd := loc[2], loc[3]
+	for {
+		matches = append(matches, []int{mStart, mEnd})
+
+		nextPos := mEnd
+		if mEnd == mStart {
+			if nextPos >= len(line) {
+				break
+			}
+			_, size := utf8.DecodeRune(line[nextPos:])
+			nextPos += size
+		}
+		if nextPos >= len(line) {
+			break
+		}
+		// Any subsequent match starts at >= nextPos (> 0), so it must be
+		// preceded by a non-word rune starting at or after prevStart.
+		_, prevSize := utf8.DecodeLastRune(line[:nextPos])
+		prevStart := nextPos - prevSize
+		subLoc := contRe.FindSubmatchIndex(line[prevStart:])
+		if subLoc == nil {
+			break
+		}
+		mStart, mEnd = prevStart+subLoc[2], prevStart+subLoc[3]
+	}
+	return matches
 }
 
 // convertPattern translates a pattern to Go RE2 syntax based on the mode.
@@ -666,7 +726,12 @@ func grepFile(ctx context.Context, callCtx *builtins.CallContext, file string, o
 
 			// Print the match.
 			if opts.onlyMatching && !opts.invertMatch {
-				indices := opts.re.FindAllIndex(lineBytes, -1)
+				var indices [][]int
+				if opts.wordContRe != nil {
+					indices = findAllWordMatches(lineBytes, opts.re, opts.wordContRe)
+				} else {
+					indices = opts.re.FindAllIndex(lineBytes, -1)
+				}
 				for _, idx := range indices {
 					if idx[0] == idx[1] {
 						continue // suppress empty matches (GNU grep behavior)

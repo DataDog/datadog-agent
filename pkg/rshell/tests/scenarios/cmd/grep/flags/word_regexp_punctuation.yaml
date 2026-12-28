@@ -1,0 +1,27 @@
+description: grep -w matches punctuation-only patterns bounded by non-word characters or line edges.
+setup:
+  files:
+    - path: file.txt
+      content: |+
+        @
+        x@y
+         @ 
+        @@
+        x@
+        @y
+        -@
+        @-
+      chmod: 0644
+input:
+  allowed_paths: ["$DIR"]
+  script: |+
+    grep -w '@' file.txt
+expect:
+  stdout: |+
+    @
+     @ 
+    @@
+    -@
+    @-
+  stderr: ""
+  exit_code: 0

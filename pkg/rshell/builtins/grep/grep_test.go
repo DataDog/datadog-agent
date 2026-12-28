@@ -325,6 +325,77 @@ func TestGrepWordRegexp(t *testing.T) {
 	assert.Equal(t, "foo\nbar foo baz\n", stdout)
 }
 
+func TestGrepWordRegexpPunctuation(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "punct.txt", "@\nx@y\n @ \n@@\nx@\n@y\n-@\n@-\n")
+	stdout, _, code := cmdRun(t, "grep -w '@' punct.txt", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "@\n @ \n@@\n-@\n@-\n", stdout)
+
+	stdout, _, code = cmdRun(t, "printf '@\\nx@y\\n' | grep -w @", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "@\n", stdout)
+
+	// Mixed word/punctuation patterns.
+	writeFile(t, dir, "mixed.txt", "a@\nxa@\na@y\n a@ \n-a@-\na@a@\n")
+	stdout, _, code = cmdRun(t, "grep -o -w 'a@' mixed.txt", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "a@\na@\na@\na@\n", stdout)
+
+	// Only-matching with adjacent non-word and word matches.
+	writeFile(t, dir, "adj.txt", "@@@\na b c\nfoo    bar\nx@y -@- z\n")
+	stdout, _, code = cmdRun(t, "grep -o -w '@' adj.txt", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "@\n@\n@\n@\n", stdout)
+
+	stdout, _, code = cmdRun(t, "grep -o -w -E 'a|b|c' adj.txt", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "a\nb\nc\n", stdout)
+
+	stdout, _, code = cmdRun(t, "grep -o -w ' ' adj.txt", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, " \n \n", stdout)
+
+	// Empty pattern and nullable patterns with -w.
+	writeFile(t, dir, "empty.txt", "\n \nfoo\nfoo bar\nfoo  bar\n@\n")
+	stdout, _, code = cmdRun(t, "grep -w '' empty.txt", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "\n \nfoo  bar\n@\n", stdout)
+
+	stdout, _, code = cmdRun(t, "printf ' a\\n  a\\n' | grep -o -w -E 'a*'", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "a\na\n", stdout)
+
+	// Alternation, greedy backtrack, anchors, -F, -x, and Unicode word chars.
+	stdout, _, code = cmdRun(t, "printf 'ab\\n' | grep -o -w -E 'a|ab'", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "ab\n", stdout)
+
+	stdout, _, code = cmdRun(t, "printf 'foo bar foo barx\\n' | grep -o -w -E 'foo.*bar'", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "foo bar\n", stdout)
+
+	stdout, _, code = cmdRun(t, "printf 'foo bar\\nfoobar\\nxbar\\n foo\\n' | grep -w -E '^foo|bar$'", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "foo bar\n", stdout)
+
+	stdout, _, code = cmdRun(t, "printf 'a.b\\nxa.by\\naxb\\n' | grep -F -w 'a.b'", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "a.b\n", stdout)
+
+	stdout, _, code = cmdRun(t, "printf '@\\nx@y\\n @ \\n' | grep -x -w '@'", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "@\n", stdout)
+
+	stdout, _, code = cmdRun(t, "printf 'café\\ncaf\\n' | grep -w 'caf'", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "caf\n", stdout)
+
+	stdout, _, code = cmdRun(t, "printf 'é@é\\n€@€\\n' | grep -w '@'", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "€@€\n", stdout)
+}
+
 // --- Line regexp ---
 
 func TestGrepLineRegexp(t *testing.T) {
