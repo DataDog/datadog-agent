@@ -10,6 +10,7 @@ import (
 	"compress/gzip"
 	"errors"
 	"io"
+	"math/rand/v2"
 	"testing"
 )
 
@@ -48,6 +49,10 @@ func FuzzGzipCompressBound(f *testing.F) {
 	f.Add([]byte(string(make([]byte, 1000))), gzip.DefaultCompression)
 	f.Add([]byte("The quick brown fox jumps over the lazy dog"), gzip.HuffmanOnly)
 	f.Add(bytes.Repeat([]byte("abcd"), 250), gzip.BestSpeed)
+	// Incompressible input spanning two 32 KiB blocks.
+	incompressible := make([]byte, 65535)
+	rand.NewChaCha8([32]byte{}).Read(incompressible)
+	f.Add(incompressible, gzip.BestCompression)
 
 	f.Fuzz(func(t *testing.T, data []byte, level int) {
 		// Clamp level to valid gzip range: HuffmanOnly (-2) to BestCompression (9)
