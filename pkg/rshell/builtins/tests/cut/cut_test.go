@@ -482,6 +482,30 @@ func TestCutRepeatedSelectionList(t *testing.T) {
 	}
 }
 
+func TestCutOptionParseOrdering(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "input.txt", "a:b\n")
+	wantListErr := "cut: only one list may be specified\nTry 'cut --help' for more information.\n"
+	wantDelimErr := "cut: the delimiter must be a single character\nTry 'cut --help' for more information.\n"
+	cases := []struct {
+		script     string
+		wantStderr string
+	}{
+		{"cut -b1 -b2 -d xy input.txt", wantListErr},
+		{"cut -d xy -b1 -b2 input.txt", wantDelimErr},
+		{"cut -b1 -d xy -b2 input.txt", wantDelimErr},
+		{"cut -d xy -d : -f 1 input.txt", wantDelimErr},
+	}
+	for _, tc := range cases {
+		t.Run(tc.script, func(t *testing.T) {
+			stdout, stderr, code := cmdRun(t, tc.script, dir)
+			assert.Equal(t, 1, code)
+			assert.Equal(t, "", stdout)
+			assert.Equal(t, tc.wantStderr, stderr)
+		})
+	}
+}
+
 // --- Coverage: chars complement ---
 
 func TestCutCharsComplement(t *testing.T) {
