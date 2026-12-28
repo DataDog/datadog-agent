@@ -34,16 +34,21 @@ fn status_fails_without_daemon() {
 /// becomes ready with no processes, and lists none.
 #[test]
 fn missing_config_dir_is_logged_and_lists_nothing() {
-    let env = TestEnv::with_missing_config_dir();
-    let config_dir = env.config_dir().display().to_string();
-    let procmgr = env.start();
+    let procmgr = TestEnv::with_missing_config_dir().start();
 
     let status = procmgr.require_status();
     status.assert_ready();
     status.assert_processes_count(StatusProcessesCount::zeros());
 
-    let message = format!("config directory {config_dir} does not exist, no processes to manage");
-    procmgr.assert_daemon_log_line_contains(&[&message]);
+    // The Windows service can set DD_LOG_LEVEL, which can hide this INFO line.
+    #[cfg(not(windows))]
+    {
+        let message = format!(
+            "config directory {} does not exist, no processes to manage",
+            procmgr.config_dir().display()
+        );
+        procmgr.assert_daemon_log_line_contains(&[&message]);
+    }
     procmgr.require_list().assert_empty();
 }
 
