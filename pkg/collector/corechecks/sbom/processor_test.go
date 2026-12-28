@@ -33,7 +33,6 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/DataDog/datadog-agent/comp/core"
 	configcomp "github.com/DataDog/datadog-agent/comp/core/config"
 	"github.com/DataDog/datadog-agent/comp/core/flare/helpers"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
@@ -50,6 +49,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/sbom"
 	"github.com/DataDog/datadog-agent/pkg/sbom/collectors/host"
 	sbomscanner "github.com/DataDog/datadog-agent/pkg/sbom/scanner"
+	"github.com/DataDog/datadog-agent/pkg/util/common"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 	"github.com/DataDog/datadog-agent/pkg/util/hostname"
 	pkglog "github.com/DataDog/datadog-agent/pkg/util/log"
@@ -829,15 +829,6 @@ func TestInUseFlagAccuracy(t *testing.T) {
 		sender.AssertEventPlatformEvent(t, encoded, eventplatform.EventTypeContainerSBOM)
 	}
 
-	if sbomscanner.GetGlobalScanner() == nil {
-		wmeta := fxutil.Test[option.Option[workloadmeta.Component]](t, fx.Options(
-			core.MockBundle(),
-			workloadmetafxmock.MockModule(workloadmeta.NewParams()),
-		))
-		_, err := sbomscanner.CreateGlobalScanner(cfg, wmeta)
-		assert.NoError(t, err)
-	}
-
 	makeBundle := func(events ...workloadmeta.Event) workloadmeta.EventBundle {
 		return workloadmeta.EventBundle{Events: events, Ch: make(chan struct{})}
 	}
@@ -1117,27 +1108,17 @@ func TestCorruptedSBOM(t *testing.T) {
 	cfg := configcomp.NewMockWithOverrides(t, map[string]interface{}{
 		"sbom.container_image.enabled": true,
 	})
-	if sbomscanner.GetGlobalScanner() == nil {
-		wmeta := fxutil.Test[option.Option[workloadmeta.Component]](t, fx.Options(
-			core.MockBundle(),
-			workloadmetafxmock.MockModule(workloadmeta.NewParams()),
-		))
-		_, err := sbomscanner.CreateGlobalScanner(cfg, wmeta)
-		assert.Nil(t, err)
-	}
-
-	store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
-		fx.Provide(func() log.Component { return logmock.New(t) }),
-		fx.Provide(func() configcomp.Component { return configcomp.NewMock(t) }),
-		fx.Supply(context.Background()),
-		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
-	))
-
-	sender := mocksender.NewMockSender(t, "")
-	sender.On("EventPlatformEvent", mock.Anything, mock.Anything).Return()
 
 	ensureBubbleGlobals(t)
 	synctest.Test(t, func(t *testing.T) {
+		store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
+			fx.Provide(func() log.Component { return logmock.New(t) }),
+			fx.Provide(func() configcomp.Component { return configcomp.NewMock(t) }),
+			fx.Supply(context.Background()),
+			workloadmetafxmock.MockModule(workloadmeta.NewParams()),
+		))
+		sender := mocksender.NewMockSender(t, "")
+		sender.On("EventPlatformEvent", mock.Anything, mock.Anything).Return()
 		p, err := newProcessor(store, workloadfilterfxmock.SetupMockFilter(t), sender, taggerfxmock.SetupFakeTagger(t), cfg, 1, 50*time.Millisecond, time.Second)
 		require.NoError(t, err)
 
@@ -1751,18 +1732,8 @@ func debPackage(properties ...*cyclonedx_v1_4.Property) *cyclonedx_v1_4.Componen
 // their runtime usage, the store it reads, and the entities it sends.
 func newImageGraceProcessor(t *testing.T) (*processor, workloadmetamock.Mock, <-chan *model.SBOMEntity) {
 	cfg := configcomp.NewMockWithOverrides(t, map[string]interface{}{
-		"sbom.cache_directory":         t.TempDir(),
 		"sbom.container_image.enabled": true,
 	})
-	if sbomscanner.GetGlobalScanner() == nil {
-		wmeta := fxutil.Test[option.Option[workloadmeta.Component]](t, fx.Options(
-			core.MockBundle(),
-			workloadmetafxmock.MockModule(workloadmeta.NewParams()),
-		))
-		_, err := sbomscanner.CreateGlobalScanner(cfg, wmeta)
-		require.NoError(t, err)
-	}
-
 	store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() configcomp.Component { return configcomp.NewMock(t) }),
@@ -2207,10 +2178,12 @@ func TestImageSBOMHidesUnobservedDuringWindow(t *testing.T) {
 	}
 }
 
-// ensureBubbleGlobals initializes, outside of any synctest bubble, the global
-// state whose background goroutines never stop (the hostname drift checker and
-// the workqueue of the global SBOM scanner). Created inside a bubble, they
-// would prevent synctest.Test from returning.
+// ensureBubbleGlobals makes, outside of any synctest bubble, what bubbles
+// share: the hostname and the global SBOM scanner, whose drift checker and
+// workqueue would keep synctest.Test from returning, and the done channel of
+// the Agent's main context. Create stores, fake taggers and mock senders in the
+// bubble: one beside it can make the health catalog close or send on a channel
+// of the bubble, a fatal error.
 func ensureBubbleGlobals(t *testing.T) {
 	t.Helper()
 
@@ -2218,17 +2191,15 @@ func ensureBubbleGlobals(t *testing.T) {
 	pkgconfigmock.New(t).SetInTest("hostname", "test-hostname")
 	_, _ = hostname.Get(t.Context())
 
+	ctx, _ := common.GetMainCtxCancel()
+	ctx.Done()
+
 	if sbomscanner.GetGlobalScanner() != nil {
 		return
 	}
 	cfg := configcomp.NewMockWithOverrides(t, map[string]interface{}{
-		"sbom.cache_directory":         t.TempDir(),
 		"sbom.container_image.enabled": true,
 	})
-	wmeta := fxutil.Test[option.Option[workloadmeta.Component]](t, fx.Options(
-		core.MockBundle(),
-		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
-	))
-	_, err := sbomscanner.CreateGlobalScanner(cfg, wmeta)
+	_, err := sbomscanner.CreateGlobalScanner(cfg, option.None[workloadmeta.Component]())
 	require.NoError(t, err)
 }
