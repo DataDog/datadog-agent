@@ -479,6 +479,43 @@ func TestGrepUnknownFlag(t *testing.T) {
 	assert.Contains(t, stderr, "grep:")
 }
 
+func TestGrepRecursiveFlagsRejected(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "sub"), 0755))
+	writeFile(t, dir, filepath.Join("sub", "file.txt"), "foo\n")
+
+	cases := []struct {
+		name     string
+		script   string
+		wantText string
+	}{
+		{"short -r", "grep -r foo sub", "invalid option -- 'r'"},
+		{"short -R", "grep -R foo sub", "invalid option -- 'R'"},
+		{"combined -Rn", "grep -Rn foo sub", "invalid option -- 'R'"},
+		{"long --recursive", "grep --recursive foo sub", "unrecognized option '--recursive'"},
+		{"long --dereference-recursive", "grep --dereference-recursive foo sub", "unrecognized option '--dereference-recursive'"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			stdout, stderr, code := cmdRun(t, tc.script, dir)
+			assert.Equal(t, 1, code)
+			assert.Equal(t, "", stdout)
+			assert.Contains(t, stderr, "grep:")
+			assert.Contains(t, stderr, tc.wantText)
+		})
+	}
+}
+
+func TestGrepHelpDocumentsUnsupportedRecursiveFlags(t *testing.T) {
+	dir := t.TempDir()
+	stdout, stderr, code := cmdRun(t, "grep --help", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "", stderr)
+	assert.Contains(t, stdout, "-r, -R, --recursive, --dereference-recursive")
+	assert.Contains(t, stdout, "not supported")
+}
+
 // --- Exit code semantics ---
 
 func TestGrepExitCodeMatchMultiFile(t *testing.T) {

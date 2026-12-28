@@ -8,4 +8,5 @@ expect:
   stdout_contains:
     - "Usage: grep"
     - "PATTERN"
+    - "recursive directory search (-r, -R, --recursive, --dereference-recursive) is not supported"
   exit_code: 0

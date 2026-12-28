@@ -1,0 +1,18 @@
+# Recursive directory search (-r/-R/--recursive/--dereference-recursive) is
+# intentionally not supported by grep to keep its sandbox surface limited to
+# file reads.
+description: grep rejects -R recursive search flag with exit code 1.
+skip_assert_against_bash: true
+setup:
+  files:
+    - path: sub/file.txt
+      content: "foo\n"
+input:
+  script: |+
+    grep -R foo sub
+expect:
+  stdout: |+
+  stderr: |+
+    grep: invalid option -- 'R'
+    Try 'grep --help' for more information.
+  exit_code: 1
