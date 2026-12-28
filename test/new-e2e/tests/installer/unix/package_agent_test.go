@@ -22,6 +22,7 @@ import (
 	scenec2 "github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/ec2"
 
 	awshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/install"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/procmgr"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/host"
 )
@@ -77,7 +78,7 @@ func (s *packageAgentSuite) TestInstall() {
 // packageAgentSuite Test* method (experiment lifecycle, NSS-user, FIPS, ...) into its own run.
 func (s *packageBaseSuite) testInstall() {
 	s.RunInstallScript("DD_REMOTE_UPDATES=true")
-	defer s.Purge()
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 	s.host.AssertPackageInstalledByPackageManager("datadog-agent")
 	s.waitForCoreUnitsActive()
 	s.host.WaitForUnitExited(s.T(), 0, processUnit)
@@ -115,7 +116,7 @@ func (s *packageBaseSuite) testInstall() {
 // reinstall keeps a user-edited embedded/etc/odbcinst.ini.
 func (s *packageAgentSuite) TestODBCDriverConfigSurvivesReinstall() {
 	s.RunInstallScript()
-	defer s.Purge()
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 	s.host.AssertPackageInstalledByPackageManager("datadog-agent")
 
 	agentDir := "/opt/datadog-agent"
@@ -219,7 +220,7 @@ restart: never
 // draining before its dependency receives SIGTERM, which only holds if systemd signals dd-procmgrd alone.
 func (s *packageAgentSuite) TestProcmgrStopsInDependencyOrder() {
 	s.RunInstallScript("DD_REMOTE_UPDATES=true")
-	defer s.Purge()
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 	if !procmgr.ProcmgrConfigured(s.T(), s.Env().RemoteHost) {
 		s.T().Skip("procmgr is not the active service manager")
 	}
@@ -281,7 +282,7 @@ func (s *packageAgentSuite) TestProcmgrStopsInDependencyOrder() {
 // TestPARStopTimeout checks that procmgr loads the PAR process definitions with a 70s stop_timeout.
 func (s *packageAgentSuite) TestPARStopTimeout() {
 	s.RunInstallScript("DD_REMOTE_UPDATES=true")
-	defer s.Purge()
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 	if !procmgr.ProcmgrConfigured(s.T(), s.Env().RemoteHost) {
 		s.T().Skip("procmgr is not the active service manager")
 	}
@@ -318,7 +319,7 @@ func (s *packageAgentSuite) TestPARStopTimeout() {
 
 func (s *packageAgentSuite) TestExperimentTimeout() {
 	s.RunInstallScript("DD_REMOTE_UPDATES=true")
-	defer s.Purge()
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 	s.host.AssertPackageInstalledByInstaller("datadog-agent")
 	s.host.WaitForUnitActive(s.T(), agentUnit, traceUnit)
 
@@ -366,7 +367,7 @@ func (s *packageAgentSuite) TestExperimentTimeout() {
 
 func (s *packageAgentSuite) TestExperimentIgnoringSigterm() {
 	s.RunInstallScript("DD_REMOTE_UPDATES=true")
-	defer s.Purge()
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 	s.host.AssertPackageInstalledByInstaller("datadog-agent")
 	s.host.WaitForUnitActive(s.T(), agentUnit, traceUnit)
 
@@ -429,7 +430,7 @@ func (s *packageAgentSuite) TestExperimentIgnoringSigterm() {
 
 func (s *packageAgentSuite) TestExperimentExits() {
 	s.RunInstallScript("DD_REMOTE_UPDATES=true")
-	defer s.Purge()
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 	s.host.AssertPackageInstalledByInstaller("datadog-agent")
 	s.host.WaitForUnitActive(s.T(), agentUnit, traceUnit)
 
@@ -480,7 +481,7 @@ func (s *packageAgentSuite) TestExperimentExits() {
 
 func (s *packageAgentSuite) TestExperimentStopped() {
 	s.RunInstallScript("DD_REMOTE_UPDATES=true")
-	defer s.Purge()
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 	s.host.AssertPackageInstalledByInstaller("datadog-agent")
 	s.host.WaitForUnitActive(s.T(), agentUnit, traceUnit)
 
@@ -525,7 +526,7 @@ func (s *packageAgentSuite) TestInstallWithGroupPreviouslyCreated() {
 	s.host.Run("sudo groupadd --system datadog")
 
 	s.RunInstallScript("DD_REMOTE_UPDATES=true")
-	defer s.Purge()
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 
 	assert.True(s.T(), s.host.UserExists("dd-agent"), "dd-agent user should exist")
 	assert.True(s.T(), s.host.GroupExists("dd-agent"), "dd-agent group should exist")
@@ -533,7 +534,7 @@ func (s *packageAgentSuite) TestInstallWithGroupPreviouslyCreated() {
 
 func (s *packageAgentSuite) TestNoWorldWritableFiles() {
 	s.RunInstallScript()
-	defer s.Purge()
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 
 	state := s.host.State()
 	for path, file := range state.FS {
@@ -695,7 +696,7 @@ func (s *packageAgentSuite) TestInstallWithNSSUser() {
 
 	// Step 4: Install the agent
 	s.RunInstallScript("DD_REMOTE_UPDATES=true")
-	defer s.Purge()
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 
 	// Step 5: Verify no new entries were added to /etc/passwd or /etc/group
 	finalPasswd := s.host.Run("cat /etc/passwd")
@@ -725,7 +726,7 @@ func (s *packageAgentSuite) TestInstallFips() {
 	}
 
 	s.RunInstallScript("DD_REMOTE_UPDATES=true", "DD_AGENT_FLAVOR=datadog-fips-agent")
-	defer s.Purge()
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 	s.host.AssertPackageInstalledByPackageManager("datadog-fips-agent")
 	s.waitForCoreUnitsActive()
 	s.host.WaitForUnitExited(s.T(), 0, processUnit)
@@ -763,7 +764,7 @@ func (s *packageAgentSuite) TestInstallFips() {
 
 func (s *packageAgentSuite) TestFleetUpgradeAndReboot() {
 	remote := s.Env().RemoteHost
-	defer s.Purge()
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 	defer func() {
 		if !s.T().Failed() {
 			return

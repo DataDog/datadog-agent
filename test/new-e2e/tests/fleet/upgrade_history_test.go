@@ -21,8 +21,8 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	awshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host"
-	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/agent"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/backend"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/install"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/suite"
 )
 
@@ -80,8 +80,8 @@ func TestFleetUpgradeHistory(t *testing.T) {
 
 func (s *upgradeHistorySuite) TestUpgrade() {
 	s.T().Logf("Upgrading %s directly to %s", s.sourceVersion, s.targetVersion)
-	s.Agent.MustInstall(agent.WithRemoteUpdates(), agent.WithStablePackageVersion(s.sourceVersion))
-	defer s.Agent.MustUninstall()
+	install.Agent(s.T(), s.Env(), install.WithRemoteUpdates(), install.WithStablePackageVersion(s.sourceVersion))
+	defer install.Uninstall(s.T(), s.Env())
 
 	assertPackageVersion := func(expected string) {
 		s.T().Helper()

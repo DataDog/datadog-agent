@@ -16,9 +16,9 @@ import (
 	e2eos "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
-	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/agent"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/backend"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/install"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/suite"
 )
 
@@ -35,8 +35,8 @@ func TestFleetUpgrade(t *testing.T) {
 }
 
 func (s *upgradeSuite) TestUpgrade() {
-	s.Agent.MustInstall(agent.WithRemoteUpdates(), agent.WithStablePackages())
-	defer s.Agent.MustUninstall()
+	install.Agent(s.T(), s.Env(), install.WithRemoteUpdates(), install.WithStablePackages())
+	defer install.Uninstall(s.T(), s.Env())
 
 	targetVersion := backend.LoadCatalog(s.T()).Latest(backend.BranchTesting, "datadog-agent")
 	originalVersion, err := s.Agent.Version()
@@ -58,8 +58,8 @@ func (s *upgradeSuite) TestUpgrade() {
 }
 
 func (s *upgradeSuite) TestUpgradeFailureTimeout() {
-	s.Agent.MustInstall(agent.WithRemoteUpdates(), agent.WithStablePackages())
-	defer s.Agent.MustUninstall()
+	install.Agent(s.T(), s.Env(), install.WithRemoteUpdates(), install.WithStablePackages())
+	defer install.Uninstall(s.T(), s.Env())
 	experimentTimeout := 60 * time.Second
 	s.Agent.MustSetExperimentTimeout(experimentTimeout)
 	defer s.Agent.MustUnsetExperimentTimeout()
@@ -82,8 +82,8 @@ func (s *upgradeSuite) TestUpgradeFailureTimeout() {
 }
 
 func (s *upgradeSuite) TestUpgradeFailureHealth() {
-	s.Agent.MustInstall(agent.WithRemoteUpdates(), agent.WithStablePackages())
-	defer s.Agent.MustUninstall()
+	install.Agent(s.T(), s.Env(), install.WithRemoteUpdates(), install.WithStablePackages())
+	defer install.Uninstall(s.T(), s.Env())
 
 	targetVersion := backend.LoadCatalog(s.T()).Latest(backend.BranchTesting, "datadog-agent")
 	originalVersion, err := s.Agent.Version()
@@ -104,8 +104,8 @@ func (s *upgradeSuite) TestUpgradeFailureHealth() {
 }
 
 func (s *upgradeSuite) TestIntegrationPreservationDebToOCI() {
-	s.Agent.MustInstall(agent.WithRemoteUpdates())
-	defer s.Agent.MustUninstall()
+	install.Agent(s.T(), s.Env(), install.WithRemoteUpdates())
+	defer install.Uninstall(s.T(), s.Env())
 	snapshotIntegrationState(s.T(), s.Env(), "DebToOCI: after MustInstall (pipeline DEB stable)")
 
 	err := s.Agent.InstallIntegration(thirdPartyIntegration)
@@ -151,8 +151,8 @@ func (s *upgradeSuite) TestIntegrationPreservationDebToOCI() {
 // state, then experiments from that OCI version to another OCI version and verifies the integration
 // is preserved throughout.
 func (s *upgradeSuite) TestIntegrationPreservationOCIToOCI() {
-	s.Agent.MustInstall(agent.WithRemoteUpdates(), agent.WithStablePackages())
-	defer s.Agent.MustUninstall()
+	install.Agent(s.T(), s.Env(), install.WithRemoteUpdates(), install.WithStablePackages())
+	defer install.Uninstall(s.T(), s.Env())
 	snapshotIntegrationState(s.T(), s.Env(), "OCIToOCI: after MustInstall (released OCI stable)")
 
 	testingVersion := backend.LoadCatalog(s.T()).Latest(backend.BranchTesting, "datadog-agent")
@@ -217,8 +217,8 @@ func (s *upgradeSuite) TestODBCConfigPreservedOnUpgrade() {
 	// pipeline OCI as experiment) because the ODBC save/restore code is new and not yet
 	// in a released stable binary. Once this fix ships as a stable release, rewrite this
 	// test to use WithStablePackages() + BranchTesting experiment, like other upgrade tests.
-	s.Agent.MustInstall(agent.WithRemoteUpdates())
-	defer s.Agent.MustUninstall()
+	install.Agent(s.T(), s.Env(), install.WithRemoteUpdates())
+	defer install.Uninstall(s.T(), s.Env())
 	_, err := s.Env().RemoteHost.Execute(`sudo sh -c 'printf "[ODBC]\nTrace=no\n" > /opt/datadog-agent/embedded/etc/odbc.ini'`)
 	s.Require().NoError(err)
 	_, err = s.Env().RemoteHost.Execute(`sudo sh -c 'printf "[ODBC Driver 18 for SQL Server]\nDescription=Microsoft ODBC Driver 18 for SQL Server\nDriver=/opt/microsoft/msodbcsql18/lib64/libmsodbcsql-18.6.so.1.1\nUsageCount=1\n\n[FreeTDS]\nDriver=/opt/datadog-agent/embedded/lib/libtdsodbc.so\n" > /opt/datadog-agent/embedded/etc/odbcinst.ini'`)
@@ -249,8 +249,8 @@ func (s *upgradeSuite) TestLogsRegistryPreservedOnUpgrade() {
 		s.T().Skip("Logs registry preservation is only relevant on Linux")
 	}
 	// Both packages must contain the save/restore hooks until they reach a stable release.
-	s.Agent.MustInstall(agent.WithRemoteUpdates())
-	defer s.Agent.MustUninstall()
+	install.Agent(s.T(), s.Env(), install.WithRemoteUpdates())
+	defer install.Uninstall(s.T(), s.Env())
 
 	// Log collection stays disabled so the auditor cannot rewrite this preservation fixture.
 	const registry = `{"Version":2,"Registry":{"file:/var/log/registry-preservation-test.log":{"LastUpdated":"2026-10-22T10:00:00Z","Offset":"12345","TailingMode":"beginning","IngestionTimestamp":1792663200000000000}}}`

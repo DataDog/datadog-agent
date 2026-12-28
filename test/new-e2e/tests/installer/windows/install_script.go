@@ -7,18 +7,15 @@ package installer
 
 import (
 	"cmp"
-	"fmt"
 	"maps"
-	"path/filepath"
 	"strings"
 
 	e2eos "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/install"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/components"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/e2e/client"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/optional"
-	"github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common/pipeline"
 )
 
@@ -82,44 +79,6 @@ func (b *baseInstaller) getBaseEnvVars() map[string]string {
 	return envVars
 }
 
-// copyFileURLsToHost handles a file:// URL by copying it to the remote host and returning the remote path.
-// If the URL is not a file:// URL, it returns the original URL unchanged.
-// Reuses the file extension of the original file since executables need .exe extension on Windows.
-func copyFileURLsToHost(host *components.RemoteHost, url string) (string, error) {
-	if !strings.HasPrefix(url, "file://") {
-		return url, nil
-	}
-	localPath := strings.TrimPrefix(url, "file://")
-	// Get the file extension from the local path
-	ext := filepath.Ext(localPath)
-	remotePath, err := common.GetTemporaryFile(host)
-	if err != nil {
-		return "", err
-	}
-	// Add the extension to the remote path
-	remotePath = remotePath + ext
-	host.CopyFile(localPath, remotePath)
-	return remotePath, nil
-}
-
-// prepareInstaller prepares the installer for execution by handling local file URLs.
-// If the URL is a local file (starts with file://), it copies the file to the remote host.
-// Returns the path to the installer on the remote host or the original URL if it's not a local file.
-func (b *baseInstaller) prepareInstaller(params Params) (string, error) {
-	installerURL, err := b.getInstallerURL(params)
-	if err != nil {
-		return "", err
-	}
-
-	// Handle local installer URL
-	installerPath, err := copyFileURLsToHost(b.host, installerURL)
-	if err != nil {
-		return "", err
-	}
-
-	return installerPath, nil
-}
-
 // prepareEnvVars prepares the environment variables for the installation.
 // It combines the base environment variables with any extra variables provided in params.
 // This is the base implementation that can be extended by specific installer types.
@@ -161,7 +120,7 @@ func (d *DatadogInstallExe) Run(opts ...Option) (string, error) {
 		return "", err
 	}
 
-	installerPath, err := d.prepareInstaller(params)
+	installerURL, err := d.getInstallerURL(params)
 	if err != nil {
 		return "", err
 	}
@@ -171,30 +130,5 @@ func (d *DatadogInstallExe) Run(opts ...Option) (string, error) {
 	// TODO: exe explicitly fails when this env var is set, but it doesn't appear used anywhere
 	delete(envVars, "DD_INSTALLER")
 
-	// Build the PowerShell command
-	var cmd string
-	if strings.HasPrefix(params.installerURL, "file://") {
-		cmd = fmt.Sprintf(`& "%s"`, installerPath)
-	} else {
-		// Enable TLS 1.2 for older Windows (e.g. Server 2016). Use explicit proxy from env when set
-		// (e.g. TestInstallAgentPackageWithProxy) so WebClient uses the proxy even if system proxy
-		// is not applied in the execution context.
-		cmd = fmt.Sprintf(`[System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072;
-			$tempFile = [System.IO.Path]::GetTempFileName() + ".exe";
-			$wc = New-Object System.Net.WebClient;
-			if ($env:DD_PROXY_HTTPS) { $wc.Proxy = [System.Net.WebProxy]::new($env:DD_PROXY_HTTPS) }
-			elseif ($env:DD_PROXY_HTTP) { $wc.Proxy = [System.Net.WebProxy]::new($env:DD_PROXY_HTTP) };
-			for ($i=0; $i -lt 3; $i++) {
-				try {
-					$wc.DownloadFile("%s", $tempFile);
-					break
-				} catch {
-					if ($i -eq 2) { throw }
-					Start-Sleep -Seconds 5
-				}
-			};
-			& $tempFile`, installerPath)
-	}
-
-	return d.host.Execute(cmd, client.WithEnvVariables(envVars))
+	return install.SetupExe(d.host, installerURL, envVars)
 }

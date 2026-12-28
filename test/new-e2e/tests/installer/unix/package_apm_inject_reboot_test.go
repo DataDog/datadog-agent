@@ -14,6 +14,7 @@ import (
 	"time"
 
 	e2eos "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/install"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -139,7 +140,7 @@ func (s *packageApmInjectSuite) TestSystemdServiceReboot() {
 	s.requireSystemd()
 
 	s.RunInstallScript("DD_APM_INSTRUMENTATION_ENABLED=host", "DD_APM_INSTRUMENTATION_LIBRARIES=python")
-	defer s.Purge()
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 
 	s.host.WaitForUnitActive(s.T(), "datadog-apm-inject.service", "datadog-agent.service", "datadog-agent-trace.service")
 	s.assertLDPreloadInstrumented(injectOCIPath)
@@ -205,7 +206,7 @@ func (s *packageApmInjectSuite) TestOlderAgentAPMInjectService() {
 		"DD_AGENT_MAJOR_VERSION=7",
 		"DD_AGENT_MINOR_VERSION="+agentMinorVersionBeforeAPMTmpfsSupport,
 	)
-	defer s.Purge()
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 	require.Equal(s.T(), agentVersionBeforeAPMTmpfsSupport, s.host.AgentStableVersion())
 
 	// An older selected installer must keep the service but make the hook use the
@@ -265,7 +266,7 @@ func (s *packageApmInjectSuite) TestAgentDowngradeReinstallsAPMInject() {
 	// last so a same-host retry cannot start with a dangling launcher.
 	defer host.Execute("sudo rm -f /etc/ld.so.preload") //nolint:errcheck
 	s.RunInstallScript("DD_APM_INSTRUMENTATION_ENABLED=host", "DD_APM_INSTRUMENTATION_LIBRARIES=python")
-	defer s.Purge()
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 
 	s.host.WaitForUnitActive(s.T(), "datadog-apm-inject.service", "datadog-agent.service", "datadog-agent-trace.service")
 	s.assertLDPreloadInstrumented(injectOCIPath)
@@ -350,7 +351,7 @@ func (s *packageApmInjectSuite) TestSystemdServiceRebootBrokenInjector() {
 	// part of the same boot transaction and exercise the service ordering.
 	s.Env().RemoteHost.MustExecute("sudo systemctl enable docker.service")
 	s.RunInstallScript("DD_APM_INSTRUMENTATION_ENABLED=host", "DD_APM_INSTRUMENTATION_LIBRARIES=python")
-	defer s.Purge()
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 
 	host := s.Env().RemoteHost
 	s.host.WaitForUnitActive(s.T(), "datadog-apm-inject.service")

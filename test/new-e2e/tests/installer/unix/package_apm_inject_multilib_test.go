@@ -12,6 +12,7 @@ import (
 	e2eos "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
 	scenec2 "github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/ec2"
 	awshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/install"
 	"github.com/stretchr/testify/require"
 )
 
@@ -115,7 +116,7 @@ func (s *packageApmInjectMultilibSuite) TestMultilibLauncher() {
 		"DD_APM_INSTRUMENTATION_LIBRARIES=python",
 		envForceVersion("datadog-apm-inject", releasedMultilibInjectorTag),
 	)
-	defer s.Purge()
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 
 	host := s.Env().RemoteHost
 	content, err := s.host.ReadFile("/etc/ld.so.preload")

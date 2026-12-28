@@ -18,8 +18,8 @@ import (
 	e2eos "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
-	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/agent"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/install"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/procmgr"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/suite"
 )
@@ -37,8 +37,8 @@ func TestFleetConfig(t *testing.T) {
 }
 
 func (s *configSuite) TestConfig() {
-	s.Agent.MustInstall()
-	defer s.Agent.MustUninstall()
+	install.Agent(s.T(), s.Env())
+	defer install.Uninstall(s.T(), s.Env())
 
 	err := s.Daemon.StartConfigExperiment("datadog-agent", daemon.ConfigOperations{
 		DeploymentID:   "123",
@@ -57,8 +57,8 @@ func (s *configSuite) TestConfig() {
 }
 
 func (s *configSuite) TestMultipleConfigs() {
-	s.Agent.MustInstall(agent.WithRemoteUpdates())
-	defer s.Agent.MustUninstall()
+	install.Agent(s.T(), s.Env(), install.WithRemoteUpdates())
+	defer install.Uninstall(s.T(), s.Env())
 
 	for i := 0; i < 3; i++ {
 		err := s.Daemon.StartConfigExperiment("datadog-agent", daemon.ConfigOperations{
@@ -106,8 +106,8 @@ func (s *configSuite) TestMultipleConfigs() {
 // other tags untouched. The new environment value is supplied as a typed jq
 // argument rather than being baked into the transform text.
 func (s *configSuite) TestConfigJQReplaceTag() {
-	s.Agent.MustInstall()
-	defer s.Agent.MustUninstall()
+	install.Agent(s.T(), s.Env())
+	defer install.Uninstall(s.T(), s.Env())
 
 	// Seed a realistic multi-tag config.
 	err := s.Daemon.StartConfigExperiment("datadog-agent", daemon.ConfigOperations{
@@ -172,8 +172,8 @@ func (s *configSuite) TestConfigJQReplaceTag() {
 }
 
 func (s *configSuite) TestConfigFailureCrash() {
-	s.Agent.MustInstall()
-	defer s.Agent.MustUninstall()
+	install.Agent(s.T(), s.Env())
+	defer install.Uninstall(s.T(), s.Env())
 
 	err := s.Daemon.StartConfigExperiment("datadog-agent", daemon.ConfigOperations{
 		DeploymentID:   "123",
@@ -187,8 +187,8 @@ func (s *configSuite) TestConfigFailureCrash() {
 }
 
 func (s *configSuite) TestConfigFailureTimeout() {
-	s.Agent.MustInstall()
-	defer s.Agent.MustUninstall()
+	install.Agent(s.T(), s.Env())
+	defer install.Uninstall(s.T(), s.Env())
 	s.Agent.MustSetExperimentTimeout(60 * time.Second)
 	defer s.Agent.MustUnsetExperimentTimeout()
 
@@ -229,8 +229,8 @@ func (s *configSuite) TestConfigFailureTimeout() {
 }
 
 func (s *configSuite) TestConfigFailureHealth() {
-	s.Agent.MustInstall()
-	defer s.Agent.MustUninstall()
+	install.Agent(s.T(), s.Env())
+	defer install.Uninstall(s.T(), s.Env())
 
 	err := s.Daemon.StartConfigExperiment("datadog-agent", daemon.ConfigOperations{
 		DeploymentID:   "123",
@@ -254,8 +254,8 @@ func (s *configSuite) TestConfigFilePermissions() {
 		s.T().Skip("Skipping file permission test on Windows (POSIX permissions not applicable)")
 	}
 
-	s.Agent.MustInstall()
-	defer s.Agent.MustUninstall()
+	install.Agent(s.T(), s.Env())
+	defer install.Uninstall(s.T(), s.Env())
 
 	// Configure multiple files with different permission requirements
 	nginxConfig := `{
@@ -335,8 +335,8 @@ func (s *configSuite) TestConfigFilePermissions() {
 }
 
 func (s *configSuite) TestConfigWithSecrets() {
-	s.Agent.MustInstall()
-	defer s.Agent.MustUninstall()
+	install.Agent(s.T(), s.Env())
+	defer install.Uninstall(s.T(), s.Env())
 
 	err := s.Daemon.StartConfigExperiment("datadog-agent", daemon.ConfigOperations{
 		DeploymentID:   "123",
@@ -357,8 +357,8 @@ func (s *configSuite) TestConfigWithSecrets() {
 }
 
 func (s *configSuite) TestSystemProbeConfig() {
-	s.Agent.MustInstall()
-	defer s.Agent.MustUninstall()
+	install.Agent(s.T(), s.Env())
+	defer install.Uninstall(s.T(), s.Env())
 
 	// Configure system-probe settings with runtime security
 	err := s.Daemon.StartConfigExperiment("datadog-agent", daemon.ConfigOperations{
@@ -399,8 +399,8 @@ func (s *configSuite) TestExperimentIntegrationLoaded() {
 		s.T().Skip("Skipping on Windows: experiment agent config paths are Linux-specific")
 	}
 
-	s.Agent.MustInstall()
-	defer s.Agent.MustUninstall()
+	install.Agent(s.T(), s.Env())
+	defer install.Uninstall(s.T(), s.Env())
 
 	nginxConfig := `{"init_config": {}, "instances": [{"nginx_status_url": "http://localhost:8080/nginx_status"}]}`
 	err := s.Daemon.StartConfigExperiment("datadog-agent", daemon.ConfigOperations{
@@ -442,8 +442,8 @@ func (s *configSuite) TestExperimentIntegrationLoaded() {
 // correctly preserves the stable_config_version and does not overwrite it
 // with the experiment deployment ID.
 func (s *configSuite) TestConfigRollbackDeploymentID() {
-	s.Agent.MustInstall()
-	defer s.Agent.MustUninstall()
+	install.Agent(s.T(), s.Env())
+	defer install.Uninstall(s.T(), s.Env())
 
 	// Get initial remote config state
 	initialState, err := s.Daemon.RemoteConfigStatus()
@@ -538,8 +538,8 @@ const ddotBrokenPatch = `{"exporters":{"debug":{"verbosity":"not-a-valid-verbosi
 // experiment, and verifies the collector runs the experiment config during the experiment and the
 // promoted config after promotion.
 func (s *configSuite) TestDDOTConfigUpdateAndPromote() {
-	s.Agent.MustInstall()
-	defer s.Agent.MustUninstall()
+	install.Agent(s.T(), s.Env())
+	defer install.Uninstall(s.T(), s.Env())
 
 	s.Installer.MustInstallExtension(getAgentPackageURL(s.T(), ""), "ddot")
 	defer func() { _, _ = s.Installer.RemoveExtension("datadog-agent", "ddot") }()
@@ -568,8 +568,8 @@ func (s *configSuite) TestDDOTConfigUpdateAndPromote() {
 // TestDDOTConfigUpdateRollback verifies that stopping a DDOT config experiment restores the stable
 // otel-config.yaml and the collector runs it again.
 func (s *configSuite) TestDDOTConfigUpdateRollback() {
-	s.Agent.MustInstall()
-	defer s.Agent.MustUninstall()
+	install.Agent(s.T(), s.Env())
+	defer install.Uninstall(s.T(), s.Env())
 
 	s.Installer.MustInstallExtension(getAgentPackageURL(s.T(), ""), "ddot")
 	defer func() { _, _ = s.Installer.RemoveExtension("datadog-agent", "ddot") }()
@@ -600,8 +600,8 @@ func (s *configSuite) TestDDOTConfigUpdateRollback() {
 // config must actually be applied to the running DDOT, proving the experiment collector reads the
 // experiment config rather than the stable one.
 func (s *configSuite) TestDDOTConfigBadConfigRollsBack() {
-	s.Agent.MustInstall()
-	defer s.Agent.MustUninstall()
+	install.Agent(s.T(), s.Env())
+	defer install.Uninstall(s.T(), s.Env())
 
 	s.Installer.MustInstallExtension(getAgentPackageURL(s.T(), ""), "ddot")
 	defer func() { _, _ = s.Installer.RemoveExtension("datadog-agent", "ddot") }()
@@ -638,8 +638,8 @@ func (s *configSuite) TestDDOTConfigFailureReportsFailedAndReverts() {
 		s.T().Skip("DDOT runs under dd-procmgrd with a separate experiment config directory only on Linux")
 	}
 
-	s.Agent.MustInstall()
-	defer s.Agent.MustUninstall()
+	install.Agent(s.T(), s.Env())
+	defer install.Uninstall(s.T(), s.Env())
 
 	s.Installer.MustInstallExtension(getAgentPackageURL(s.T(), ""), "ddot")
 	defer func() { _, _ = s.Installer.RemoveExtension("datadog-agent", "ddot") }()

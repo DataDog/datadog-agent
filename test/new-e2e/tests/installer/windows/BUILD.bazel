@@ -38,6 +38,7 @@ go_library(
         "//test/e2e-framework/testing/utils/e2e/client",
         "//test/e2e-framework/testing/utils/optional",
         "//test/new-e2e/tests/fleet/framework/daemon",
+        "//test/new-e2e/tests/fleet/framework/install",
         "//test/new-e2e/tests/fleet/framework/packages",
         "//test/new-e2e/tests/fleet/framework/procmgr",
         "//test/new-e2e/tests/installer/windows/consts",

@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -21,6 +20,7 @@ import (
 
 	awshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/e2e/client"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/install"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/procmgr"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/host"
 )
@@ -40,42 +40,26 @@ func testDDOT(os e2eos.Descriptor, arch e2eos.Architecture, method InstallMethod
 }
 
 func (s *packageDDOTSuite) RunInstallScriptWithError(params ...string) error {
-	hasOTelCollector := false
-	for _, param := range params {
-		if param == "DD_OTELCOLLECTOR_ENABLED=true" {
-			hasOTelCollector = true
-			break
-		}
-	}
-	if hasOTelCollector {
+	scriptURL := install.ScriptURL
+	if slices.Contains(params, "DD_OTELCOLLECTOR_ENABLED=true") {
 		// This is temporary until the install script is updated to support calling the installer script
-		scriptURLPrefix := "https://" + InstallerScriptBaseURL() + "/scripts/"
-		_, err := s.Env().RemoteHost.Execute(fmt.Sprintf(`%s bash -c "$(curl -L %sinstall.sh)" > /tmp/datadog-installer-stdout.log 2> /tmp/datadog-installer-stderr.log`, strings.Join(params, " "), scriptURLPrefix), client.WithEnvVariables(InstallScriptEnv(s.arch)))
-		return err
+		scriptURL = "https://" + InstallerScriptBaseURL() + "/scripts/install.sh"
 	}
-
-	_, err := s.Env().RemoteHost.Execute(strings.Join(params, " ")+" bash -c \"$(curl -L https://dd-agent.s3.amazonaws.com/scripts/install_script_agent7.sh)\"", client.WithEnvVariables(InstallScriptEnv(s.arch)))
-	return err
+	return install.Script(s.T(), s.Env().RemoteHost, scriptURL, s.installScriptEnv(params))
 }
 
 func (s *packageDDOTSuite) RunInstallScript(params ...string) {
-	switch s.installMethod {
-	case InstallMethodInstallScript:
-		// bugfix for https://major.io/p/systemd-in-fedora-22-failed-to-restart-service-access-denied/
-		if s.os.Flavor == e2eos.CentOS && s.os.Version == e2eos.CentOS7.Version {
-			s.Env().RemoteHost.MustExecute("sudo systemctl daemon-reexec")
-		}
-		err := s.RunInstallScriptWithError(params...)
-		require.NoErrorf(s.T(), err, "installer not properly installed. logs: \n%s\n%s", s.Env().RemoteHost.MustExecute("cat /tmp/datadog-installer-stdout.log || true"), s.Env().RemoteHost.MustExecute("cat /tmp/datadog-installer-stderr.log || true"))
-	default:
+	if s.installMethod != InstallMethodInstallScript {
 		s.Require().FailNow("unsupported install method")
 	}
+	err := s.RunInstallScriptWithError(params...)
+	require.NoErrorf(s.T(), err, "installer not properly installed. logs: \n%s\n%s", s.Env().RemoteHost.MustExecute("cat /tmp/datadog-installer-stdout.log || true"), s.Env().RemoteHost.MustExecute("cat /tmp/datadog-installer-stderr.log || true"))
 }
 
 func (s *packageDDOTSuite) TestInstallDDOTInstallScript() {
 	// Install agent and DDOT together via environment variable
 	s.RunInstallScript("DD_REMOTE_UPDATES=true", "DD_OTELCOLLECTOR_ENABLED=true", envForceInstall("datadog-agent"))
-	defer s.Purge()
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 
 	// Verify agent is installed
 	s.host.AssertPackageInstalledByInstaller("datadog-agent")
@@ -102,7 +86,7 @@ func (s *packageDDOTSuite) TestInstallDDOTInstallScript() {
 func (s *packageDDOTSuite) TestInstallDDOTLegacyPackageInstaller() {
 	// Install datadog-agent (base infrastructure)
 	s.RunInstallScript("DD_REMOTE_UPDATES=true", envForceInstall("datadog-agent"))
-	defer s.Purge()
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 	s.host.AssertPackageInstalledByInstaller("datadog-agent")
 
 	if procmgr.ProcmgrConfigured(s.T(), s.Env().RemoteHost) {
@@ -143,7 +127,7 @@ func (s *packageDDOTSuite) TestInstallDDOTLegacyPackageInstaller() {
 func (s *packageDDOTSuite) TestInstallDDOTWithoutDatadogYAML() {
 	testAPIKey := packages.APIKey()
 	testSite := "datadoghq.com"
-	defer s.Purge()
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 
 	// Step 1: install the agent via the standard install script
 	// and creates /etc/datadog-agent/datadog.yaml.
@@ -212,7 +196,7 @@ func (s *packageDDOTSuite) TestInstallDDOTWithoutDatadogYAML() {
 
 func (s *packageDDOTSuite) TestInstallDDOTSubcommand() {
 	// Install the base agent without DDOT.
-	defer s.Purge()
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 	s.RunInstallScript()
 	s.host.AssertPackageInstalledByInstaller("datadog-agent")
 	if procmgr.ProcmgrConfigured(s.T(), s.Env().RemoteHost) {

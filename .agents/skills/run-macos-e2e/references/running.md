@@ -20,8 +20,8 @@ The config suite is in another package, so it can't share those helpers. It read
 the same `LOCAL_VM`, `LOCAL_USER`, `LOCAL_ARCH` and `E2E_MACOS_LOCAL_DMG` variables in
 `TestFleetConfigMacOS`, starts its fakeintake through
 `byohost.LocalVMProvisioner(t, byohost.WithRemoteConfig())` (pinned to the framework's
-fixed Remote Config signing seed, or the Agent's TUF root validation fails), and installs through `agent.Agent.Install`
-(`test/new-e2e/tests/fleet/agent/install.go`). It clears the Remote Config
+fixed Remote Config signing seed, or the Agent's TUF root validation fails), and installs through `install.Agent`
+(`test/new-e2e/tests/fleet/framework/install/macos.go`). It clears the Remote Config
 store in `SetupSuite`, so a reused fakeintake (`E2E_DEV_MODE`) starts clean.
 
 Timings measured on an arm64 Parallels VM as of 2026-11: install ~4.5 min (15 tests,
