@@ -1,13 +1,15 @@
-description: Printf %s and %b width and precision count bytes rather than runes.
+description: Printf %s, %b, and %c width and precision count bytes rather than runes and space-pad with the 0 flag.
 input:
   script: |+
     printf '[%4s][%.2s][%.1s]\n' é éZ éZ | cat -v
     printf '[%-4s][%-4.2s][%4.2s]\n' é éZ éZ | cat -v
     printf '[%4b][%.2b][%-4.1b]\n' '\xc3\xa9' '\xc3\xa9Z' '\xc3\xa9Z' | cat -v
+    printf '[%05s][%05b][%05c]\n' é '\xc3\xa9' é | cat -v
 expect:
   stdout: |+
     [  M-CM-)][M-CM-)][M-C]
     [M-CM-)  ][M-CM-)  ][  M-CM-)]
     [  M-CM-)][M-CM-)][M-C   ]
+    [   M-CM-)][   M-CM-)][    M-C]
   stderr: ""
   exit_code: 0
