@@ -224,6 +224,9 @@ func processLoop(ctx context.Context, callCtx *builtins.CallContext, transform c
 			out = transform(out[:0], buf[:n])
 			if len(out) > 0 {
 				if _, werr := callCtx.Stdout.Write(out); werr != nil {
+					if builtins.IsBrokenPipe(werr) {
+						return builtins.Result{}
+					}
 					callCtx.Errf("tr: write error: %s\n", callCtx.PortableErr(werr))
 					return builtins.Result{Code: 1}
 				}
