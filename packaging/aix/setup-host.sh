@@ -173,6 +173,62 @@ else
     exit 1
 fi
 
+# ── Step 5d: aixwatch host guard ─────────────────────────────────────────────
+# Deploy the aixwatch watchdog (see aixwatch.sh): it preempts CI builds
+# before the kernel's paging-space killer takes down sshd/srcmstr, and
+# restarts sshd when its SRC subsystem dies. Idempotent: nothing restarts
+# when the deployed script is current, the inittab entry matches, and an
+# instance is running.
+AIXWATCH_INITTAB='aixwatch:2:respawn:/usr/local/sbin/aixwatch >/dev/null 2>&1'
+AIXWATCH_RESTART=0
+if cmp -s "$AGENT_SRC/packaging/aix/aixwatch.sh" /usr/local/sbin/aixwatch 2>/dev/null; then
+    log "aixwatch up to date"
+else
+    log "Installing aixwatch"
+    mkdir -p /usr/local/sbin
+    # Atomic replace: a plain cp truncates the same inode a running
+    # instance may still have open; a fresh inode via mv is safe. AIX
+    # jobs are serialized by resource_group, so the fixed temp name
+    # cannot race a second setup.
+    cp "$AGENT_SRC/packaging/aix/aixwatch.sh" /usr/local/sbin/aixwatch.new
+    chmod 750 /usr/local/sbin/aixwatch.new
+    mv -f /usr/local/sbin/aixwatch.new /usr/local/sbin/aixwatch
+    AIXWATCH_RESTART=1
+fi
+if [ "$(lsitab aixwatch 2>/dev/null || true)" != "$AIXWATCH_INITTAB" ]; then
+    log "Updating aixwatch inittab entry"
+    # rmitab drops any earlier form of the entry (e.g. a manually deployed
+    # dry-run one) before mkitab installs the canonical line.
+    rmitab aixwatch 2>/dev/null || true
+    mkitab "$AIXWATCH_INITTAB"
+    AIXWATCH_RESTART=1
+fi
+# An unchanged script and entry are not enough: if no instance is running
+# (it died and init did not restart it), restart too.
+# shellcheck disable=SC2009  # no pgrep on AIX
+if [ -z "$(ps -ef | grep "[/]usr/local/sbin/aixwatch" || true)" ]; then
+    log "aixwatch not running"
+    AIXWATCH_RESTART=1
+fi
+if [ "$AIXWATCH_RESTART" = 1 ]; then
+    # Kill any running instance first (old script or old entry) so it is
+    # not left double-running, then let init respawn from the current
+    # entry; telinit q also starts respawn entries with no live process.
+    # shellcheck disable=SC2009  # no pgrep on AIX
+    for _p in $(ps -ef | grep "[/]usr/local/sbin/aixwatch" | awk '{print $2}'); do
+        kill "$_p" 2>/dev/null || true
+    done
+    telinit q
+    # telinit q is asynchronous: give init a bounded moment to respawn
+    # before the verification step asserts a running process.
+    _n=0
+    # shellcheck disable=SC2009  # no pgrep on AIX
+    while [ -z "$(ps -ef | grep "[/]usr/local/sbin/aixwatch" || true)" ] && [ "$_n" -lt 10 ]; do
+        sleep 1
+        _n=$((_n + 1))
+    done
+fi
+
 # ── Step 6: verify ────────────────────────────────────────────────────────────
 log "=== Verification ==="
 
@@ -206,6 +262,8 @@ verify "gotestsum"  "$BUILD_DIR/bin/gotestsum --version 2>&1 | head -1" "gotests
 verify "cargo"      "/opt/freeware/lib/RustSDK/${RUST_VERSION}/bin/cargo --version" "cargo" || _rc=1
 verify "cargo-adp"  "/opt/freeware/lib/RustSDK/${SALUKI_RUST_VERSION}/bin/cargo --version" "cargo ${SALUKI_RUST_VERSION}" || _rc=1
 verify "mqm"        "lslpp -Lq mqm.base.runtime" "mqm.base.runtime"                     || _rc=1
+verify "aixwatch"   "lsitab aixwatch" "respawn:/usr/local/sbin/aixwatch"                || _rc=1
+verify "aixwatch-on" "ps -ef | grep '[/]usr/local/sbin/aixwatch'" "aixwatch"                 || _rc=1
 
 [ "$_rc" -eq 0 ] || { echo "ERROR: tool verification failed" >&2; exit 1; }
 
