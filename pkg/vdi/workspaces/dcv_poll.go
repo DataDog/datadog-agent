@@ -163,8 +163,10 @@ func (t *Tracker) PollDCV(log DCVLog, enqueue func(lifecycleevents.Event) error)
 	}
 	if chunk.Pending > maxDCVLineLength+1 {
 		st.Offset += int64(chunk.Pending)
-		st.SkipLine = true
-		poll.Skipped++
+		if !st.SkipLine {
+			st.SkipLine = true
+			poll.Skipped++
+		}
 	}
 	return poll, nil
 }

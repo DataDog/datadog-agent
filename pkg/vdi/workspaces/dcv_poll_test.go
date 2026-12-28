@@ -443,8 +443,13 @@ func TestDCVGapsRotationAndBounds(t *testing.T) {
 			}
 			if oversized {
 				require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
-				log.data = bytes.Repeat([]byte{'x'}, maxDCVLineLength+2)
+				log.data = bytes.Repeat([]byte{'x'}, 2*maxDCVRead+maxDCVLineLength+2)
 				require.Equal(t, DCVPoll{Skipped: 1}, pollFixtureDCV(t, tracker, log, enqueue))
+				require.Equal(t, int64(maxDCVRead), tracker.state.DCV.Offset)
+				require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue), "the same line still has no newline")
+				require.Equal(t, int64(2*maxDCVRead), tracker.state.DCV.Offset)
+				require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue), "the tail is still part of the same line")
+				require.Equal(t, int64(len(log.data)), tracker.state.DCV.Offset)
 			} else {
 				log.add(dcvOldConnect)
 				log.data = append(log.data, "old partial fixture line"...)
