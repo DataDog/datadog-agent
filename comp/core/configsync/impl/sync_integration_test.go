@@ -22,6 +22,10 @@ import (
 )
 
 func TestRunWithChan(t *testing.T) {
+	// Windows CI runners can stall for more than a second, so allow plenty of time.
+	// The checks return as soon as they pass.
+	const maxWait = 5 * time.Second
+
 	t.Run("success", func(t *testing.T) {
 		var called bool
 		handler := func(w http.ResponseWriter, _ *http.Request) {
@@ -30,6 +34,7 @@ func TestRunWithChan(t *testing.T) {
 		}
 
 		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
 		cs := makeConfigSyncWithServer(t, ctx, handler)
 
 		cs.Config.Set("key0", "value0", pkgconfigmodel.SourceFile)
@@ -39,8 +44,21 @@ func TestRunWithChan(t *testing.T) {
 
 		ch := make(chan time.Time, 1)
 		ch <- time.Now()
-		time.AfterFunc(500*time.Millisecond, cancel)
-		cs.runWithChan(ch)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			cs.runWithChan(ch)
+		}()
+
+		require.EventuallyWithT(t, func(t *assert.CollectT) {
+			assertConfigIsSet(t, cs.Config, "key1", "value1")
+			assertConfigIsSet(t, cs.Config, "key2", "value2")
+			assertConfigIsSet(t, cs.Config, "key3", "value3")
+		}, maxWait, 10*time.Millisecond)
+
+		// Wait for runWithChan to return so that the whole update has been applied.
+		cancel()
+		<-done
 
 		require.True(t, called)
 
@@ -77,14 +95,14 @@ func TestRunWithChan(t *testing.T) {
 			require.EventuallyWithT(t, func(t *assert.CollectT) {
 				assert.EqualValues(t, i, callnb.Load())
 				assert.Equal(t, "not-value1", cs.Config.GetString("key1"))
-			}, 200*time.Millisecond, 10*time.Millisecond)
+			}, maxWait, 10*time.Millisecond)
 		}
 
 		ch <- time.Now()
 		require.EventuallyWithT(t, func(t *assert.CollectT) {
 			assert.EqualValues(t, errnums+1, callnb.Load())
 			assertConfigIsSet(t, cs.Config, "key1", "value1")
-		}, 200*time.Millisecond, 10*time.Millisecond)
+		}, maxWait, 10*time.Millisecond)
 	})
 }
 
