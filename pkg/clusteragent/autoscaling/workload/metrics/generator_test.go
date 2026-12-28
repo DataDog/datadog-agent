@@ -432,15 +432,13 @@ func TestGeneratePodAutoscalerMetrics(t *testing.T) {
 			name: "extra tags from annotations and UST labels propagated to all metrics",
 			setupFunc: func() *model.PodAutoscalerInternal {
 				crd := &datadoghq.DatadogPodAutoscaler{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "test-dpa",
-						Namespace: "test-ns",
-						Annotations: map[string]string{
-							"ad.datadoghq.com/tags": `{"team":"autoscaling"}`,
-						},
-						Labels: map[string]string{
-							"tags.datadoghq.com/env": "prod",
-						},
+					Name:      "test-dpa",
+					Namespace: "test-ns",
+					Annotations: map[string]string{
+						"ad.datadoghq.com/tags": `{"team":"autoscaling"}`,
+					},
+					Labels: map[string]string{
+						"tags.datadoghq.com/env": "prod",
 					},
 				}
 				internal := model.FakePodAutoscalerInternal{
@@ -467,10 +465,8 @@ func TestGeneratePodAutoscalerMetrics(t *testing.T) {
 			name: "autoscaler conditions",
 			setupFunc: func() *model.PodAutoscalerInternal {
 				crd := &datadoghq.DatadogPodAutoscaler{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "test-dpa",
-						Namespace: "test-ns",
-					},
+					Name:      "test-dpa",
+					Namespace: "test-ns",
 					Status: datadoghqcommon.DatadogPodAutoscalerStatus{
 						Conditions: []datadoghqcommon.DatadogPodAutoscalerCondition{
 							{
@@ -1263,10 +1259,8 @@ func TestGeneratePodAutoscalerMetrics(t *testing.T) {
 			name: "horizontal desired replicas from status",
 			setupFunc: func() *model.PodAutoscalerInternal {
 				crd := &datadoghq.DatadogPodAutoscaler{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "test-dpa",
-						Namespace: "test-ns",
-					},
+					Name:      "test-dpa",
+					Namespace: "test-ns",
 					Spec: datadoghq.DatadogPodAutoscalerSpec{
 						TargetRef: v2.CrossVersionObjectReference{
 							Name: "test-deployment",
@@ -1307,10 +1301,8 @@ func TestGeneratePodAutoscalerMetrics(t *testing.T) {
 			name: "vertical desired resources from status",
 			setupFunc: func() *model.PodAutoscalerInternal {
 				crd := &datadoghq.DatadogPodAutoscaler{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "test-dpa",
-						Namespace: "test-ns",
-					},
+					Name:      "test-dpa",
+					Namespace: "test-ns",
 					Spec: datadoghq.DatadogPodAutoscalerSpec{
 						TargetRef: v2.CrossVersionObjectReference{
 							Name: "test-deployment",

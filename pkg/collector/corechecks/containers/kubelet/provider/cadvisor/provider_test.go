@@ -16,7 +16,6 @@ import (
 	"go.uber.org/fx"
 
 	"github.com/DataDog/datadog-agent/comp/core"
-	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/common/types"
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	taggerfxmock "github.com/DataDog/datadog-agent/comp/core/tagger/fx-mock"
 	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
@@ -156,11 +155,9 @@ func (suite *ProviderTestSuite) SetupTest() {
 	// Pin the flag so the default cAdvisor test set is deterministic across
 	// platforms — UseStatsSummaryAsSource=nil resolves to true on Windows.
 	config := &common.KubeletConfig{
-		OpenmetricsInstance: types.OpenmetricsInstance{
-			Tags:                 commontesting.InstanceTags,
-			SendHistogramBuckets: new(true),
-			Namespace:            common.KubeletMetricsPrefix,
-		},
+		Tags:                    commontesting.InstanceTags,
+		SendHistogramBuckets:    new(true),
+		Namespace:               common.KubeletMetricsPrefix,
 		UseStatsSummaryAsSource: new(false),
 	}
 	mockFilterStore := workloadfilterfxmock.SetupMockFilter(suite.T())

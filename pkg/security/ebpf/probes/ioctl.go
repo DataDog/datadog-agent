@@ -13,10 +13,8 @@ import manager "github.com/DataDog/ebpf-manager"
 func getIoctlProbes() []*manager.Probe {
 	return []*manager.Probe{
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_security_file_ioctl",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_security_file_ioctl",
 		},
 	}
 }

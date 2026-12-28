@@ -227,7 +227,7 @@ func TestImageSBOMStampedWithFileUsage(t *testing.T) {
 		p.processFileUsage()
 		require.Len(t, p.pendingFileUsage, 1)
 
-		gone := &workloadmeta.Container{EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "gone"}}
+		gone := &workloadmeta.Container{Kind: workloadmeta.KindContainer, ID: "gone"}
 		store.Set(gone)
 		notify(p, store, workloadmeta.Event{Type: workloadmeta.EventTypeUnset, Entity: gone})
 		assert.Empty(t, p.pendingFileUsage)
@@ -316,11 +316,11 @@ func TestImageSBOMStampedWithFileUsage(t *testing.T) {
 		p.processFileUsage()
 		receiveSBOM(t, sent)
 		second := "sha256:" + strings.Repeat("b", 64)
-		store.Set(&workloadmeta.ContainerImageMetadata{EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainerImageMetadata, ID: second}})
+		store.Set(&workloadmeta.ContainerImageMetadata{Kind: workloadmeta.KindContainerImageMetadata, ID: second})
 		store.Set(&workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "second"},
-			Image:    workloadmeta.ContainerImage{ID: second},
-			State:    workloadmeta.ContainerState{Running: true},
+			Kind: workloadmeta.KindContainer, ID: "second",
+			Image: workloadmeta.ContainerImage{ID: second},
+			State: workloadmeta.ContainerState{Running: true},
 		})
 		p.goneFileUsage[graceImageID] = usage.Merge(bashRan(usage.KeyImage, graceImageID, "gone"), pythonRan(usage.KeyImage, graceImageID, "gone"))
 		p.goneFileUsage[second] = usage.Merge(bashRan(usage.KeyImage, second, "gone too"), pythonRan(usage.KeyImage, second, "gone too"))
@@ -345,7 +345,7 @@ func TestImageSBOMStampedWithFileUsage(t *testing.T) {
 		runGraceImage(store)
 		notify(p, store, set(indexedImage(t)))
 		idle := "sha256:" + strings.Repeat("b", 64)
-		store.Set(&workloadmeta.ContainerImageMetadata{EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainerImageMetadata, ID: idle}})
+		store.Set(&workloadmeta.ContainerImageMetadata{Kind: workloadmeta.KindContainerImageMetadata, ID: idle})
 		p.goneFileUsage[graceImageID] = pythonRan(usage.KeyImage, graceImageID, "gone")
 		p.usageStream.Set(bashRan(usage.KeyImage, idle))
 
@@ -364,9 +364,9 @@ func TestImageSBOMStampedWithFileUsage(t *testing.T) {
 		notify(p, store, set(twoPackageImage(t)))
 		ctr := func(id string) *workloadmeta.Container {
 			return &workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: id},
-				Image:    workloadmeta.ContainerImage{ID: graceImageID},
-				State:    workloadmeta.ContainerState{Running: true},
+				Kind: workloadmeta.KindContainer, ID: id,
+				Image: workloadmeta.ContainerImage{ID: graceImageID},
+				State: workloadmeta.ContainerState{Running: true},
 			}
 		}
 		a, b := ctr("a"), ctr("b")
@@ -393,9 +393,9 @@ func TestImageSBOMStampedWithFileUsage(t *testing.T) {
 		p, store, sent := newImageGraceProcessor(t)
 		img := indexedImage(t)
 		store.Set(&workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "container"},
-			Image:    workloadmeta.ContainerImage{ID: img.RepoDigests[0]},
-			State:    workloadmeta.ContainerState{Running: true},
+			Kind: workloadmeta.KindContainer, ID: "container",
+			Image: workloadmeta.ContainerImage{ID: img.RepoDigests[0]},
+			State: workloadmeta.ContainerState{Running: true},
 		})
 		notify(p, store, set(img))
 		p.usageStream.Set(bashRan(usage.KeyImage, graceImageID, "container"))
@@ -418,9 +418,9 @@ func TestImageSBOMStampedWithFileUsage(t *testing.T) {
 		notify(p, store, set(twoPackageImage(t)))
 		ctr := func(id string, running bool) *workloadmeta.Container {
 			return &workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: id},
-				Image:    workloadmeta.ContainerImage{ID: graceImageID},
-				State:    workloadmeta.ContainerState{Running: running},
+				Kind: workloadmeta.KindContainer, ID: id,
+				Image: workloadmeta.ContainerImage{ID: graceImageID},
+				State: workloadmeta.ContainerState{Running: running},
 			}
 		}
 		notify(p, store, set(ctr("a", true)), set(ctr("b", true)))

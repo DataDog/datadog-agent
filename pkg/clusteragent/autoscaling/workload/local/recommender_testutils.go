@@ -78,14 +78,10 @@ func newFakePod(config fakePodConfig) *workloadmeta.KubernetesPod {
 	}
 
 	pod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   config.podName,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      config.podName,
-			Namespace: config.namespace,
-		},
+		Kind:           workloadmeta.KindKubernetesPod,
+		ID:             config.podName,
+		Name:           config.podName,
+		Namespace:      config.namespace,
 		Containers:     containers,
 		Phase:          config.phase,
 		Ready:          config.ready,

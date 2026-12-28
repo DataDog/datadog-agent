@@ -47,10 +47,10 @@ const (
 func newTestGKEPattern(_ *testing.T, client dynamic.Interface, logger log.Component, config appsecconfig.Config) (*gkeGatewayInjectionPattern, *record.FakeRecorder) {
 	recorder := record.NewFakeRecorder(100)
 	return &gkeGatewayInjectionPattern{
-		client:        client,
-		logger:        logger,
-		config:        config,
-		eventRecorder: eventRecorder{recorder: recorder},
+		client:   client,
+		logger:   logger,
+		config:   config,
+		recorder: recorder,
 	}, recorder
 }
 
@@ -115,20 +115,16 @@ func gkeListKinds() map[schema.GroupVersionResource]string {
 
 func defaultGKEConfig() appsecconfig.Config {
 	return appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Processor: appsecconfig.Processor{
-				ServiceName: testServiceName,
-				Namespace:   "ignored-by-gke",
-				Port:        testServicePort,
-			},
-			GKE: appsecconfig.GKE{
-				GatewayClasses: []string{"gke-l7-global-external-managed", "gke-l7-regional-external-managed"},
-			},
+		Processor: appsecconfig.Processor{
+			ServiceName: testServiceName,
+			Namespace:   "ignored-by-gke",
+			Port:        testServicePort,
 		},
-		Injection: appsecconfig.Injection{
-			CommonLabels:      map[string]string{"app": "datadog"},
-			CommonAnnotations: map[string]string{"managed-by": "datadog"},
+		GKE: appsecconfig.GKE{
+			GatewayClasses: []string{"gke-l7-global-external-managed", "gke-l7-regional-external-managed"},
 		},
+		CommonLabels:      map[string]string{"app": "datadog"},
+		CommonAnnotations: map[string]string{"managed-by": "datadog"},
 	}
 }
 

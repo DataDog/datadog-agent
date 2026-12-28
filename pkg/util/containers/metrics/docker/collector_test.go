@@ -96,10 +96,8 @@ func TestGetContainerIDForPID(t *testing.T) {
 	}
 
 	mockStore.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   "cID1",
-		},
+		Kind:    workloadmeta.KindContainer,
+		ID:      "cID1",
 		Runtime: workloadmeta.ContainerRuntimeDocker,
 		PID:     100,
 	})
@@ -111,10 +109,8 @@ func TestGetContainerIDForPID(t *testing.T) {
 
 	// Add an entry for PID 200, should not be picked up because full refresh is recent enough
 	mockStore.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   "cID2",
-		},
+		Kind:    workloadmeta.KindContainer,
+		ID:      "cID2",
 		Runtime: workloadmeta.ContainerRuntimeDocker,
 		PID:     200,
 	})
@@ -147,9 +143,7 @@ func Test_fillStatsFromSpec(t *testing.T) {
 			name: "Memory Limit set",
 			spec: &container.InspectResponse{
 				HostConfig: &container.HostConfig{
-					Resources: container.Resources{
-						Memory: 500,
-					},
+					Memory: 500,
 				},
 			},
 			expectedStats: &provider.ContainerStats{

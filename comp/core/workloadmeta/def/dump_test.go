@@ -25,11 +25,11 @@ func Test_filterStructuredResponse(t *testing.T) {
 			response: WorkloadDumpStructuredResponse{
 				Entities: map[string][]Entity{
 					"container": {
-						&Container{EntityID: EntityID{Kind: KindContainer, ID: "c1"}},
-						&Container{EntityID: EntityID{Kind: KindContainer, ID: "c2"}},
+						&Container{Kind: KindContainer, ID: "c1"},
+						&Container{Kind: KindContainer, ID: "c2"},
 					},
 					"kubernetes_pod": {
-						&KubernetesPod{EntityID: EntityID{Kind: KindKubernetesPod, ID: "p1"}},
+						&KubernetesPod{Kind: KindKubernetesPod, ID: "p1"},
 					},
 				},
 			},
@@ -42,13 +42,13 @@ func Test_filterStructuredResponse(t *testing.T) {
 			response: WorkloadDumpStructuredResponse{
 				Entities: map[string][]Entity{
 					"container": {
-						&Container{EntityID: EntityID{Kind: KindContainer, ID: "c1"}},
+						&Container{Kind: KindContainer, ID: "c1"},
 					},
 					"container_image_metadata": {
-						&ContainerImageMetadata{EntityID: EntityID{Kind: KindContainerImageMetadata, ID: "img1"}},
+						&ContainerImageMetadata{Kind: KindContainerImageMetadata, ID: "img1"},
 					},
 					"kubernetes_pod": {
-						&KubernetesPod{EntityID: EntityID{Kind: KindKubernetesPod, ID: "p1"}},
+						&KubernetesPod{Kind: KindKubernetesPod, ID: "p1"},
 					},
 				},
 			},
@@ -61,8 +61,8 @@ func Test_filterStructuredResponse(t *testing.T) {
 			response: WorkloadDumpStructuredResponse{
 				Entities: map[string][]Entity{
 					"container": {
-						&Container{EntityID: EntityID{Kind: KindContainer, ID: "nginx-123"}},
-						&Container{EntityID: EntityID{Kind: KindContainer, ID: "redis-456"}},
+						&Container{Kind: KindContainer, ID: "nginx-123"},
+						&Container{Kind: KindContainer, ID: "redis-456"},
 					},
 				},
 			},
@@ -75,7 +75,7 @@ func Test_filterStructuredResponse(t *testing.T) {
 			response: WorkloadDumpStructuredResponse{
 				Entities: map[string][]Entity{
 					"container": {
-						&Container{EntityID: EntityID{Kind: KindContainer, ID: "c1"}},
+						&Container{Kind: KindContainer, ID: "c1"},
 					},
 				},
 			},

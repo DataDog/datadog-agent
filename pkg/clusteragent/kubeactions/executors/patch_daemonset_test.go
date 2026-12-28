@@ -13,18 +13,15 @@ import (
 	kubeactions "github.com/DataDog/agent-payload/v5/kubeactions"
 	"github.com/stretchr/testify/assert"
 	appsv1 "k8s.io/api/apps/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	k8stypes "k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 )
 
 func TestPatchDaemonSetExecutor_Patch(t *testing.T) {
 	daemonset := &appsv1.DaemonSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "my-daemonset",
-			Namespace: "default",
-			UID:       k8stypes.UID("ds-uid-123"),
-		},
+		Name:      "my-daemonset",
+		Namespace: "default",
+		UID:       k8stypes.UID("ds-uid-123"),
 	}
 
 	clientset := fake.NewSimpleClientset(daemonset)
@@ -61,11 +58,9 @@ func TestPatchDaemonSetExecutor_Patch(t *testing.T) {
 
 func TestPatchDaemonSetExecutor_UIDMismatch(t *testing.T) {
 	daemonset := &appsv1.DaemonSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "my-daemonset",
-			Namespace: "default",
-			UID:       k8stypes.UID("real-uid"),
-		},
+		Name:      "my-daemonset",
+		Namespace: "default",
+		UID:       k8stypes.UID("real-uid"),
 	}
 
 	clientset := fake.NewSimpleClientset(daemonset)

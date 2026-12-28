@@ -35,10 +35,8 @@ import (
 func TestCronJobV1Beta1Handlers_BeforeCacheCheck(t *testing.T) {
 	resourceModel := &model.CronJob{}
 	resource := &batchv1beta1.CronJob{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-cronjob",
-			Namespace: "test-ns",
-		},
+		Name:      "test-cronjob",
+		Namespace: "test-ns",
 	}
 
 	ctx := processorstest.NewProcessorContextBeforeCacheCheck("batch", "cronjobs")
@@ -73,18 +71,16 @@ func TestCronJobV1Beta1Processor_Process(t *testing.T) {
 	cfg.KubeClusterName = "test-cluster"
 
 	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-			NodeType:         orchestrator.K8sCronJob,
-			Kind:             "CronJob",
-			APIVersion:       "batch/v1beta1",
-		},
-		APIClient: apiClient,
-		HostName:  "test-host",
+		Cfg:              cfg,
+		Clock:            clock.New(),
+		ClusterID:        "test-cluster-id",
+		MsgGroupID:       1,
+		ManifestProducer: true,
+		NodeType:         orchestrator.K8sCronJob,
+		Kind:             "CronJob",
+		APIVersion:       "batch/v1beta1",
+		APIClient:        apiClient,
+		HostName:         "test-host",
 	}
 
 	// Create processor and process cron jobs
@@ -154,19 +150,17 @@ func createTestCronJobV1Beta1(name, namespace string) *batchv1beta1.CronJob {
 	lastSuccessfulTime := metav1.NewTime(time.Date(2021, time.April, 16, 14, 30, 0, 0, time.UTC))
 
 	return &batchv1beta1.CronJob{
-		ObjectMeta: metav1.ObjectMeta{
-			Annotations: map[string]string{
-				"annotation": "my-annotation",
-			},
-			CreationTimestamp: creationTime,
-			Labels: map[string]string{
-				"app": "my-app",
-			},
-			Name:            name,
-			Namespace:       namespace,
-			ResourceVersion: "1205",
-			UID:             types.UID("0ff96226-578d-4679-b3c8-72e8a485c0ef"),
+		Annotations: map[string]string{
+			"annotation": "my-annotation",
 		},
+		CreationTimestamp: creationTime,
+		Labels: map[string]string{
+			"app": "my-app",
+		},
+		Name:            name,
+		Namespace:       namespace,
+		ResourceVersion: "1205",
+		UID:             types.UID("0ff96226-578d-4679-b3c8-72e8a485c0ef"),
 		Spec: batchv1beta1.CronJobSpec{
 			ConcurrencyPolicy:          batchv1beta1.ForbidConcurrent,
 			FailedJobsHistoryLimit:     new(int32(4)),

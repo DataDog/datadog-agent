@@ -721,8 +721,8 @@ func parseMetricType(name string) metrics.MetricType {
 func resolveParquetMetricHostAndTags(tags []string) (string, []string) {
 	var host string
 	for _, tag := range tags {
-		if strings.HasPrefix(tag, "host:") {
-			host = strings.TrimPrefix(tag, "host:")
+		if hostname, ok := strings.CutPrefix(tag, "host:"); ok {
+			host = hostname
 			break
 		}
 	}
@@ -1678,7 +1678,7 @@ func (tb *Bench) loadDemoScenario() error {
 	const totalSeconds = 70
 
 	if !tb.config.LogsOnly {
-		for t := 0; t < totalSeconds; t++ {
+		for t := range totalSeconds {
 			elapsed := float64(t)
 			timestamp := baseTimestamp + int64(t)
 
@@ -1713,7 +1713,7 @@ func (tb *Bench) loadDemoScenario() error {
 
 	// Generate demo log entries.
 	logMsgIdx := 0
-	for t := 0; t < totalSeconds; t++ {
+	for t := range totalSeconds {
 		elapsed := float64(t)
 		timestamp := baseTimestamp + int64(t)
 

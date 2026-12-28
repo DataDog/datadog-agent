@@ -141,15 +141,13 @@ func TestConvertImageToEvent(t *testing.T) {
 						Kind: workloadmeta.KindContainerImageMetadata,
 						ID:   "sha256:image123", // config digest (the image Id), sha256 normalized
 					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "myrepo/myimage:latest",
-						Namespace: "default",
-						Annotations: map[string]string{
-							"annotation1": "value1",
-						},
-						Labels: map[string]string{
-							"label1": "value1",
-						},
+					Name:      "myrepo/myimage:latest",
+					Namespace: "default",
+					Annotations: map[string]string{
+						"annotation1": "value1",
+					},
+					Labels: map[string]string{
+						"label1": "value1",
 					},
 					RepoTags:     []string{"myrepo/myimage:latest"},
 					RepoDigests:  []string{"myrepo/myimage@sha256:abc123"},
@@ -199,10 +197,8 @@ func TestConvertImageToEvent(t *testing.T) {
 						Kind: workloadmeta.KindContainerImageMetadata,
 						ID:   "sha256:image123", // image Id normalized to sha256, independent of repo digests
 					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "myrepo/myimage:latest",
-						Namespace: "default",
-					},
+					Name:        "myrepo/myimage:latest",
+					Namespace:   "default",
 					RepoTags:    []string{"myrepo/myimage:latest"},
 					RepoDigests: []string{},
 				},
@@ -221,14 +217,10 @@ func TestConvertImageToEvent(t *testing.T) {
 				Type:   workloadmeta.EventTypeSet,
 				Source: workloadmeta.SourceRuntime,
 				Entity: &workloadmeta.ContainerImageMetadata{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindContainerImageMetadata,
-						ID:   "sha256:image123",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "", // No name when no repo tags
-						Namespace: "default",
-					},
+					Kind:        workloadmeta.KindContainerImageMetadata,
+					ID:          "sha256:image123",
+					Name:        "", // No name when no repo tags
+					Namespace:   "default",
 					RepoTags:    []string{},
 					RepoDigests: []string{"myrepo/myimage@sha256:abc123"},
 				},

@@ -272,7 +272,7 @@ func TestApplyProfileOverrides(t *testing.T) {
 			expectedContainer: &corev1.Container{
 				Env: []corev1.EnvVar{
 					{Name: "ENV_VAR_1", ValueFrom: &corev1.EnvVarSource{
-						SecretKeyRef: &corev1.SecretKeySelector{Key: "secret-key", LocalObjectReference: corev1.LocalObjectReference{Name: "my-secret"}},
+						SecretKeyRef: &corev1.SecretKeySelector{Key: "secret-key", Name: "my-secret"},
 					}},
 					{Name: "ENV_VAR_2", Value: "value2"},
 				},
@@ -318,7 +318,7 @@ func TestApplyProfileOverrides(t *testing.T) {
 				Env: []corev1.EnvVar{
 					{Name: "EXISTING_VAR", Value: "existing_value"},
 					{Name: "ENV_VAR_1", ValueFrom: &corev1.EnvVarSource{
-						SecretKeyRef: &corev1.SecretKeySelector{Key: "secret-key", LocalObjectReference: corev1.LocalObjectReference{Name: "my-secret"}},
+						SecretKeyRef: &corev1.SecretKeySelector{Key: "secret-key", Name: "my-secret"},
 					}},
 					{Name: "ENV_VAR_2", Value: "value2"},
 				},

@@ -109,13 +109,11 @@ func TestRetentionForwardRangeExcludesMicrosecondBeforeSubMicrosecondLowerBound(
 func TestRetentionAppendSketchSeriesAndForwardRange(t *testing.T) {
 	retention := NewRetention(ringbuffer.Options{Capacity: 8, ShardCount: 1})
 	err := retention.AppendSketchSeries(t.Context(), ringbuffer.Source{Kind: ringbuffer.SourceDogStatsDBucketed}, &metrics.SketchSeries{
-		DistributionMetadata: metrics.DistributionMetadata{
-			Name:    "dist.metric",
-			Tags:    tagset.CompositeTagsFromSlice([]string{"env:test"}),
-			Host:    "host",
-			NoIndex: true,
-			Source:  metrics.MetricSourceDogstatsd,
-		},
+		Name:    "dist.metric",
+		Tags:    tagset.CompositeTagsFromSlice([]string{"env:test"}),
+		Host:    "host",
+		NoIndex: true,
+		Source:  metrics.MetricSourceDogstatsd,
 		Points: []metrics.SketchPoint{
 			{Ts: 10, Sketch: testSketchData(1, 3)},
 			{Ts: 20, Sketch: testSketchData(2, 4)},
@@ -157,7 +155,7 @@ func TestRetentionForwardRangeSketchOnlyDoesNotRequireScalarRing(t *testing.T) {
 	require.Nil(t, retention.buffer)
 
 	err := retention.AppendSketchSeries(t.Context(), ringbuffer.Source{Kind: ringbuffer.SourceDogStatsDBucketed}, &metrics.SketchSeries{
-		DistributionMetadata: metrics.DistributionMetadata{Name: "dist.metric"},
+		Name: "dist.metric",
 		Points: []metrics.SketchPoint{
 			{Ts: 20, Sketch: testSketchData(2, 4)},
 		},
@@ -177,7 +175,7 @@ func TestRetentionForwardRangeSketchOnlyDoesNotRequireScalarRing(t *testing.T) {
 func TestRetentionProjectsSketchPointsWithPlaceholderAverage(t *testing.T) {
 	retention := NewRetention(ringbuffer.Options{Capacity: 8, ShardCount: 1})
 	err := retention.AppendSketchSeries(t.Context(), ringbuffer.Source{Kind: ringbuffer.SourceDogStatsDBucketed}, &metrics.SketchSeries{
-		DistributionMetadata: metrics.DistributionMetadata{Name: "dist.metric"},
+		Name: "dist.metric",
 		Points: []metrics.SketchPoint{
 			{Ts: 10, Sketch: testSketchData(1, 5)},
 			{Ts: 20, Sketch: testSketchData(2, 6)},

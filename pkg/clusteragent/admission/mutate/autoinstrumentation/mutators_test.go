@@ -19,10 +19,8 @@ import (
 
 func TestVolumeMount(t *testing.T) {
 	mount := volumeMount{
-		VolumeMount: corev1.VolumeMount{
-			Name:      "volume",
-			MountPath: "/banana",
-		},
+		Name:      "volume",
+		MountPath: "/banana",
 	}
 
 	t.Run("initial volume mount", func(t *testing.T) {
@@ -67,9 +65,7 @@ func TestInitContainer(t *testing.T) {
 	}
 
 	c := initContainer{
-		Container: corev1.Container{
-			Name: "foo",
-		},
+		Name: "foo",
 		Mutators: []containerMutator{
 			containerResourceRequirements{resources},
 			containerSecurityContext{&corev1.SecurityContext{

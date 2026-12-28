@@ -568,9 +568,7 @@ func TestTelemetryBaselineSkipsSupersededRegistration(t *testing.T) {
 			started, release := make(chan struct{}), make(chan struct{})
 			calls := 0
 			old := &remoteAgentClient{
-				RegisteredAgent: remoteagent.RegisteredAgent{
-					Flavor: adpAgentFlavor, SanitizedDisplayName: "agent-data-plane", SessionID: "old", ProcessInstanceID: "process-a",
-				},
+				Flavor: adpAgentFlavor, SanitizedDisplayName: "agent-data-plane", SessionID: "old", ProcessInstanceID: "process-a",
 				registrationOrder: 1,
 				services:          []string{TelemetryServiceName},
 				TelemetryProviderClient: &baselineTelemetryClient{session: "old", get: func(context.Context) (string, error) {
@@ -605,9 +603,7 @@ func TestTelemetryBaselineSkipsSupersededRegistration(t *testing.T) {
 
 			raw := 100.0
 			newer := &remoteAgentClient{
-				RegisteredAgent: remoteagent.RegisteredAgent{
-					Flavor: adpAgentFlavor, SanitizedDisplayName: "agent-data-plane", SessionID: "new", ProcessInstanceID: "process-b",
-				},
+				Flavor: adpAgentFlavor, SanitizedDisplayName: "agent-data-plane", SessionID: "new", ProcessInstanceID: "process-b",
 				registrationOrder: 2,
 				services:          []string{TelemetryServiceName},
 				TelemetryProviderClient: &baselineTelemetryClient{session: "new", get: func(context.Context) (string, error) {

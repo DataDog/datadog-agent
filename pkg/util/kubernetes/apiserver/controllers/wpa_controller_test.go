@@ -191,15 +191,11 @@ func newFakeWPAController(t *testing.T, kubeClient kubernetes.Interface, client 
 func newFakeWatermarkPodAutoscaler(name, ns string, uid types.UID, metricName string, labels map[string]string) (obj *unstructured.Unstructured, wpa *v1alpha1.WatermarkPodAutoscaler) {
 	obj = &unstructured.Unstructured{}
 	wpa = &v1alpha1.WatermarkPodAutoscaler{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "WatermarkPodAutoscaler",
-			APIVersion: "datadoghq.com/v1alpha1",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: ns,
-			UID:       uid,
-		},
+		Kind:       "WatermarkPodAutoscaler",
+		APIVersion: "datadoghq.com/v1alpha1",
+		Name:       name,
+		Namespace:  ns,
+		UID:        uid,
 		Spec: v1alpha1.WatermarkPodAutoscalerSpec{
 			Metrics: []v1alpha1.MetricSpec{
 				{
@@ -564,11 +560,9 @@ func TestUnstructuredIntoWPA(t *testing.T) {
 			caseName: "All good",
 			obj:      wpa1,
 			expectedWpa: &v1alpha1.WatermarkPodAutoscaler{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "wpa-1",
-					Namespace: "ns",
-					UID:       "1234-abc",
-				},
+				Name:      "wpa-1",
+				Namespace: "ns",
+				UID:       "1234-abc",
 				Spec: v1alpha1.WatermarkPodAutoscalerSpec{
 					Tolerance: resource.MustParse("0"),
 					Metrics: []v1alpha1.MetricSpec{

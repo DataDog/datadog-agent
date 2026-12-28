@@ -130,7 +130,7 @@ func AcquireIdleInstance(ctx context.Context, region, profile, leaseBucket strin
 		return "", "", "", err
 	}
 
-	for attempt := 0; attempt < maxAcquireRetries; attempt++ {
+	for attempt := range maxAcquireRetries {
 		now := time.Now()
 
 		for _, id := range pool {
@@ -335,7 +335,7 @@ func replaceRootVolume(ctx context.Context, client *awsec2.Client, instanceID, s
 	}
 	taskID := createOut.ReplaceRootVolumeTask.ReplaceRootVolumeTaskId
 
-	for i := 0; i < replaceRootVolumeMaxPolls; i++ {
+	for range replaceRootVolumeMaxPolls {
 		describeOut, err := client.DescribeReplaceRootVolumeTasks(ctx, &awsec2.DescribeReplaceRootVolumeTasksInput{
 			ReplaceRootVolumeTaskIds: []string{*taskID},
 		})

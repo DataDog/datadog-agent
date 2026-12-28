@@ -330,7 +330,7 @@ func (e *exitStatus) fromHandlerError(err error) {
 func New(opts ...RunnerOption) (*Runner, error) {
 	registerBuiltins()
 	r := &Runner{
-		runnerConfig: runnerConfig{usedNew: true},
+		usedNew: true,
 	}
 	for _, opt := range opts {
 		if err := opt(r); err != nil {
@@ -1108,25 +1108,23 @@ func (r *Runner) subshell(background bool) *Runner {
 		r.Reset()
 	}
 	r2 := &Runner{
-		runnerConfig: r.runnerConfig,
-		runnerState: runnerState{
-			Dir:                r.Dir,
-			Params:             r.Params,
-			stdin:              r.stdin,
-			stdout:             r.stdout,
-			stderr:             r.stderr,
-			runStdin:           r.runStdin,
-			runStdout:          r.runStdout,
-			inPipeline:         r.inPipeline,
-			inPipelineStage:    r.inPipelineStage,
-			filename:           r.filename,
-			exit:               r.exit,
-			lastExit:           r.lastExit,
-			startTime:          r.startTime,
-			globReadDirCount:   r.globReadDirCount,
-			fileRemovalCount:   r.fileRemovalCount,
-			expansionByteCount: r.expansionByteCount,
-		},
+		runnerConfig:       r.runnerConfig,
+		Dir:                r.Dir,
+		Params:             r.Params,
+		stdin:              r.stdin,
+		stdout:             r.stdout,
+		stderr:             r.stderr,
+		runStdin:           r.runStdin,
+		runStdout:          r.runStdout,
+		inPipeline:         r.inPipeline,
+		inPipelineStage:    r.inPipelineStage,
+		filename:           r.filename,
+		exit:               r.exit,
+		lastExit:           r.lastExit,
+		startTime:          r.startTime,
+		globReadDirCount:   r.globReadDirCount,
+		fileRemovalCount:   r.fileRemovalCount,
+		expansionByteCount: r.expansionByteCount,
 	}
 	r2.writeEnv = newOverlayEnviron(r.writeEnv, background)
 	r2.fillExpandConfig(r.ectx)

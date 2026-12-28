@@ -76,7 +76,7 @@ func expectPayload(s *serializermock.MetricSerializer) *[]string {
 
 func pod(name string, labels map[string]string, phase string, containers ...workloadmeta.OrchestratorContainer) *workloadmeta.KubernetesPod {
 	return &workloadmeta.KubernetesPod{
-		EntityMeta: workloadmeta.EntityMeta{Name: name, Namespace: "datadog", Labels: labels},
+		Name: name, Namespace: "datadog", Labels: labels,
 		Phase:      phase,
 		Containers: containers,
 	}
@@ -84,8 +84,8 @@ func pod(name string, labels map[string]string, phase string, containers ...work
 
 func container(id string, running bool, health workloadmeta.ContainerHealth) *workloadmeta.Container {
 	return &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: id},
-		State:    workloadmeta.ContainerState{Running: running, Health: health},
+		Kind: workloadmeta.KindContainer, ID: id,
+		State: workloadmeta.ContainerState{Running: running, Health: health},
 	}
 }
 

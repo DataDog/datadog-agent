@@ -15,14 +15,10 @@ import (
 
 func container1(testTime time.Time) Container {
 	return Container{
-		EntityID: EntityID{
-			Kind: KindContainer,
-			ID:   "foo1",
-		},
-		EntityMeta: EntityMeta{
-			Name:      "foo1-name",
-			Namespace: "",
-		},
+		Kind:      KindContainer,
+		ID:        "foo1",
+		Name:      "foo1-name",
+		Namespace: "",
 		Ports: []ContainerPort{
 			{
 				Name:     "port1",
@@ -56,14 +52,10 @@ func container1(testTime time.Time) Container {
 
 func container2() Container {
 	return Container{
-		EntityID: EntityID{
-			Kind: KindContainer,
-			ID:   "foo1",
-		},
-		EntityMeta: EntityMeta{
-			Name:      "foo1-name",
-			Namespace: "",
-		},
+		Kind:      KindContainer,
+		ID:        "foo1",
+		Name:      "foo1-name",
+		Namespace: "",
 		Ports: []ContainerPort{
 			{
 				Port:     42000,
@@ -104,14 +96,10 @@ func TestMerge(t *testing.T) {
 	testTime := time.Now()
 
 	expectedContainer := Container{
-		EntityID: EntityID{
-			Kind: KindContainer,
-			ID:   "foo1",
-		},
-		EntityMeta: EntityMeta{
-			Name:      "foo1-name",
-			Namespace: "",
-		},
+		Kind:      KindContainer,
+		ID:        "foo1",
+		Name:      "foo1-name",
+		Namespace: "",
 		State: ContainerState{
 			Running:    true,
 			CreatedAt:  testTime,
@@ -207,12 +195,12 @@ func TestContainerImageMetadataMergeSBOM(t *testing.T) {
 
 	// dst has enriched SBOM, src has Trivy SBOM — dst must win.
 	dst := &ContainerImageMetadata{
-		EntityID: EntityID{Kind: KindContainerImageMetadata, ID: "img1"},
-		SBOM:     enrichedSBOM,
+		Kind: KindContainerImageMetadata, ID: "img1",
+		SBOM: enrichedSBOM,
 	}
 	src := &ContainerImageMetadata{
-		EntityID: EntityID{Kind: KindContainerImageMetadata, ID: "img1"},
-		SBOM:     trivySBOM,
+		Kind: KindContainerImageMetadata, ID: "img1",
+		SBOM: trivySBOM,
 	}
 	err := dst.Merge(src)
 	require.NoError(t, err)
@@ -221,12 +209,12 @@ func TestContainerImageMetadataMergeSBOM(t *testing.T) {
 
 	// dst has no SBOM, src has Trivy SBOM — src must propagate.
 	dst2 := &ContainerImageMetadata{
-		EntityID: EntityID{Kind: KindContainerImageMetadata, ID: "img2"},
-		SBOM:     nil,
+		Kind: KindContainerImageMetadata, ID: "img2",
+		SBOM: nil,
 	}
 	src2 := &ContainerImageMetadata{
-		EntityID: EntityID{Kind: KindContainerImageMetadata, ID: "img2"},
-		SBOM:     trivySBOM,
+		Kind: KindContainerImageMetadata, ID: "img2",
+		SBOM: trivySBOM,
 	}
 	err = dst2.Merge(src2)
 	require.NoError(t, err)

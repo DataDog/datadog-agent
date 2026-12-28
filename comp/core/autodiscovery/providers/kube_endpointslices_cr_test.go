@@ -15,7 +15,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	discv1 "k8s.io/api/discovery/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	discv1listers "k8s.io/client-go/listers/discovery/v1"
 	"k8s.io/client-go/tools/cache"
@@ -75,13 +74,11 @@ func newTestProvider(store serviceTracker, slices ...*discv1.EndpointSlice) *Kub
 
 func makeTestSlice(namespace, serviceName, uid string, endpoints []discv1.Endpoint) *discv1.EndpointSlice {
 	return &discv1.EndpointSlice{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      serviceName + "-" + uid,
-			Namespace: namespace,
-			UID:       types.UID(uid),
-			Labels: map[string]string{
-				kubernetesServiceNameLabelProvider: serviceName,
-			},
+		Name:      serviceName + "-" + uid,
+		Namespace: namespace,
+		UID:       types.UID(uid),
+		Labels: map[string]string{
+			kubernetesServiceNameLabelProvider: serviceName,
 		},
 		Endpoints: endpoints,
 	}

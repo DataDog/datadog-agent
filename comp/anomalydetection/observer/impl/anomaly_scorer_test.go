@@ -55,7 +55,7 @@ func makeAnomaly(detector string, ts int64, score *float64) observer.Anomaly {
 	}
 }
 
-func scorePtr(v float64) *float64 { return &v }
+func scorePtr(v float64) *float64 { return new(v) }
 
 func TestReadAnomalyScorerReorderingWindow(t *testing.T) {
 	const prefix = "anomaly_detection.anomaly_scorer."
@@ -285,13 +285,13 @@ func TestAnomalyLevel(t *testing.T) {
 		want     int
 	}{
 		{"holt_residual", scorePtr(0), 0}, // < 6 → VeryLow
-		{"holt_residual", scorePtr(5.9), 0},
+		{"holt_residual", new(5.9), 0},
 		{"holt_residual", scorePtr(6), 1}, // 6 ≤ … < 12 → Low
-		{"holt_residual", scorePtr(11.9), 1},
+		{"holt_residual", new(11.9), 1},
 		{"holt_residual", scorePtr(12), 2}, // Medium
-		{"holt_residual", scorePtr(19.9), 2},
+		{"holt_residual", new(19.9), 2},
 		{"holt_residual", scorePtr(20), 3}, // High
-		{"holt_residual", scorePtr(34.9), 3},
+		{"holt_residual", new(34.9), 3},
 		{"holt_residual", scorePtr(35), 4}, // XHigh
 		{"holt_residual", scorePtr(100), 4},
 		{"holt_residual", nil, 0},    // nil score → VeryLow
@@ -498,7 +498,7 @@ func TestEWMABasic(t *testing.T) {
 	cfg.WindowSecs = 1
 
 	s := NewAnomalyScorer(cfg)
-	f := scorePtr(20.0) // holt_residual level 3 → weight 2.0
+	f := new(20.0) // holt_residual level 3 → weight 2.0
 	s.ProcessAnomaly(makeAnomaly("holt_residual", 1000, f))
 	s.Advance(1000)
 
@@ -2030,9 +2030,9 @@ func episodeTestCfg() AnomalyScorerConfig {
 // Caller should call s.Advance(spikeSec+1) next to trigger de-escalation, and
 // read ActiveCorrelations() BEFORE that advance if it needs the closed episode.
 func seedAndCrossHighThreshold(s *anomalyScorer, t0 int64) int64 {
-	s.Advance(t0)                                                        // seed at Low
-	s.ProcessAnomaly(makeAnomaly("holt_residual", t0+1, scorePtr(40.0))) // spike
-	s.Advance(t0 + 1)                                                    // Low→High fires, episode opens
+	s.Advance(t0)                                                   // seed at Low
+	s.ProcessAnomaly(makeAnomaly("holt_residual", t0+1, new(40.0))) // spike
+	s.Advance(t0 + 1)                                               // Low→High fires, episode opens
 	return t0 + 1
 }
 
@@ -2392,7 +2392,7 @@ func TestEmptySeconds(t *testing.T) {
 	cfg.WindowSecs = 1
 	s := NewAnomalyScorer(cfg)
 
-	f := scorePtr(25.0) // level 3
+	f := new(25.0) // level 3
 	s.ProcessAnomaly(makeAnomaly("holt_residual", 1000, f))
 	s.Advance(1002) // advance covers seconds 1000, 1001, 1002
 

@@ -22,22 +22,18 @@ import (
 
 func makePod(name, namespace string, uid k8stypes.UID) *corev1.Pod {
 	return &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: namespace,
-			UID:       uid,
-		},
+		Name:      name,
+		Namespace: namespace,
+		UID:       uid,
 	}
 }
 
 func deletePodInputs(namespace, name, resourceID string, grace *int64) kubeactions.DeletePodInputs {
 	return kubeactions.DeletePodInputs{
-		ResourceRef: kubeactions.ResourceRef{
-			Kind:       "Pod",
-			Namespace:  namespace,
-			Name:       name,
-			ResourceID: resourceID,
-		},
+		Kind:               "Pod",
+		Namespace:          namespace,
+		Name:               name,
+		ResourceID:         resourceID,
 		GracePeriodSeconds: grace,
 	}
 }

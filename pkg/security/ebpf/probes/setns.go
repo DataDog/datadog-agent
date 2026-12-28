@@ -34,18 +34,14 @@ func getSetNSProbes(fentry bool) []*manager.Probe {
 	var probes []*manager.Probe
 
 	probes = append(probes, ExpandSyscallProbes(&manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID: SecurityAgentUID,
-		},
+		UID:             SecurityAgentUID,
 		SyscallFuncName: "setns",
 	}, fentry, EntryAndExit)...)
 
 	for _, hook := range nsInstallHooks {
 		probes = append(probes, &manager.Probe{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: hook,
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: hook,
 		})
 	}
 

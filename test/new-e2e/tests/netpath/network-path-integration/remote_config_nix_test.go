@@ -28,25 +28,23 @@ func TestLinuxRemoteConfigSuite(t *testing.T) {
 	)
 
 	e2e.Run(t, &linuxRemoteConfigTestSuite{
-		remoteConfigTestSuite: remoteConfigTestSuite{
-			platform:         remoteConfigPlatformLinux,
-			scheduledConfig:  linuxScheduledNetworkPathRCConfig,
-			localConfigCount: 2,
-			expectedPaths: []remoteConfigPathExpectation{
-				{
-					hostname:         "198.51.100.2",
-					protocol:         "UDP",
-					port:             0,
-					configSubstrings: []string{"hostname: 198.51.100.2", "protocol: UDP", "test_config_id: aaa-bbb-ccc", "test_config_name: E2E network paths"},
-					tags:             []string{"team:netpath", "env:e2e", "service:udp"},
-				},
-				{
-					hostname:         "198.51.100.2",
-					protocol:         "TCP",
-					port:             443,
-					configSubstrings: []string{"hostname: 198.51.100.2", "protocol: TCP", "port: 443", "test_config_id: aaa-bbb-ccc", "test_config_name: E2E network paths"},
-					tags:             []string{"team:netpath", "env:e2e", "service:tcp"},
-				},
+		platform:         remoteConfigPlatformLinux,
+		scheduledConfig:  linuxScheduledNetworkPathRCConfig,
+		localConfigCount: 2,
+		expectedPaths: []remoteConfigPathExpectation{
+			{
+				hostname:         "198.51.100.2",
+				protocol:         "UDP",
+				port:             0,
+				configSubstrings: []string{"hostname: 198.51.100.2", "protocol: UDP", "test_config_id: aaa-bbb-ccc", "test_config_name: E2E network paths"},
+				tags:             []string{"team:netpath", "env:e2e", "service:udp"},
+			},
+			{
+				hostname:         "198.51.100.2",
+				protocol:         "TCP",
+				port:             443,
+				configSubstrings: []string{"hostname: 198.51.100.2", "protocol: TCP", "port: 443", "test_config_id: aaa-bbb-ccc", "test_config_name: E2E network paths"},
+				tags:             []string{"team:netpath", "env:e2e", "service:tcp"},
 			},
 		},
 	}, e2e.WithProvisioner(awshost.Provisioner(

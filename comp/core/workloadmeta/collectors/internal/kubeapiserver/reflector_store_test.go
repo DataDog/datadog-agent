@@ -36,15 +36,13 @@ func Test_AddDelete_Deployment(t *testing.T) {
 	deploymentStore := newDeploymentReflectorStore(workloadmetaComponent, workloadmetaComponent.GetConfig())
 
 	deployment := appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-deployment",
-			Namespace: "test-namespace",
-			Labels: map[string]string{
-				"test-label": "test-value",
-			},
-			Annotations: map[string]string{
-				"test-annotation": "test-value",
-			},
+		Name:      "test-deployment",
+		Namespace: "test-namespace",
+		Labels: map[string]string{
+			"test-label": "test-value",
+		},
+		Annotations: map[string]string{
+			"test-annotation": "test-value",
 		},
 	}
 
@@ -66,16 +64,14 @@ func Test_AddDelete_Pod(t *testing.T) {
 	podStore := newPodReflectorStoreWithFullPodParser(workloadmetaComponent, workloadmetaComponent.GetConfig())
 
 	pod := corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-pod",
-			Namespace: "test-namespace",
-			UID:       "pod-uid",
-			Labels: map[string]string{
-				"test-label": "test-value",
-			},
-			Annotations: map[string]string{
-				"test-annotation": "test-value",
-			},
+		Name:      "test-pod",
+		Namespace: "test-namespace",
+		UID:       "pod-uid",
+		Labels: map[string]string{
+			"test-label": "test-value",
+		},
+		Annotations: map[string]string{
+			"test-annotation": "test-value",
 		},
 	}
 
@@ -97,16 +93,14 @@ func Test_AddDelete_MinimalPod(t *testing.T) {
 	podStore := newPodReflectorStoreWithMinimalPodParser(workloadmetaComponent, workloadmetaComponent.GetConfig())
 
 	pod := MinimalPod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-pod",
-			Namespace: "test-namespace",
-			UID:       "pod-uid",
-			Labels: map[string]string{
-				"test-label": "test-value",
-			},
-			Annotations: map[string]string{
-				"test-annotation": "test-value",
-			},
+		Name:      "test-pod",
+		Namespace: "test-namespace",
+		UID:       "pod-uid",
+		Labels: map[string]string{
+			"test-label": "test-value",
+		},
+		Annotations: map[string]string{
+			"test-annotation": "test-value",
 		},
 	}
 
@@ -140,14 +134,12 @@ func Test_AddDelete_PartialObjectMetadata(t *testing.T) {
 	}
 
 	partialObjMetadata := metav1.PartialObjectMetadata{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "test-object",
-			Labels: map[string]string{
-				"test-label": "test-value",
-			},
-			Annotations: map[string]string{
-				"test-annotation": "test-value",
-			},
+		Name: "test-object",
+		Labels: map[string]string{
+			"test-label": "test-value",
+		},
+		Annotations: map[string]string{
+			"test-annotation": "test-value",
 		},
 	}
 
@@ -172,13 +164,9 @@ func TestReplace(t *testing.T) {
 	t.Parallel()
 
 	testNodeEntity := workloadmeta.KubernetesNode{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesNode,
-			ID:   "test-node",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "test-node",
-		},
+		Kind: workloadmeta.KindKubernetesNode,
+		ID:   "test-node",
+		Name: "test-node",
 	}
 
 	workloadmetaComponent := mockedWorkloadmeta(t)
@@ -239,9 +227,7 @@ func TestReplace(t *testing.T) {
 	}
 
 	testNode := corev1.Node{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "test-node",
-		},
+		Name: "test-node",
 	}
 
 	// Wait until the goroutine has received the initial event that includes the
@@ -271,7 +257,7 @@ func TestAdd_FilteredOutAfterEmitted(t *testing.T) {
 	}
 
 	node := corev1.Node{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-node", UID: "node-uid"},
+		Name: "test-node", UID: "node-uid",
 	}
 
 	require.NoError(t, store.Add(&node))
@@ -296,11 +282,9 @@ func TestAdd_FilteredOutFromStart(t *testing.T) {
 	}
 
 	node := corev1.Node{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:   "test-node",
-			UID:    "node-uid",
-			Labels: map[string]string{"filtered": "true"},
-		},
+		Name:   "test-node",
+		UID:    "node-uid",
+		Labels: map[string]string{"filtered": "true"},
 	}
 
 	require.NoError(t, store.Add(&node))

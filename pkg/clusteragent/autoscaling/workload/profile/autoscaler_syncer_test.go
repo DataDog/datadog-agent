@@ -17,8 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/tools/cache"
 
 	datadoghqcommon "github.com/DataDog/datadog-operator/api/datadoghq/common"
@@ -43,7 +41,7 @@ func newTestSyncer() (*AutoscalerSyncer, *autoscalingstore.Store[model.PodAutosc
 
 func testRef(ns, name string) model.NamespacedObjectReference {
 	return model.NamespacedObjectReference{
-		GroupKind: schema.GroupKind{Group: "apps", Kind: "Deployment"},
+		Group: "apps", Kind: "Deployment",
 		Version:   "v1",
 		Namespace: ns,
 		Name:      name,
@@ -71,8 +69,8 @@ func testProfileWithWorkloads(name string, workloads []model.NamespacedObjectRef
 	}
 
 	pi, _ := model.NewPodAutoscalerProfileInternal(&datadoghq.DatadogPodAutoscalerClusterProfile{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Generation: 1},
-		Spec:       datadoghq.DatadogPodAutoscalerProfileSpec{Template: tmpl},
+		Name: name, Generation: 1,
+		Spec: datadoghq.DatadogPodAutoscalerProfileSpec{Template: tmpl},
 	})
 
 	if len(workloads) > 0 {
@@ -129,8 +127,8 @@ func TestAutoscalerSyncerUpdateDPAOnTemplateChange(t *testing.T) {
 		},
 	}
 	updatedProf, _ := model.NewPodAutoscalerProfileInternal(&datadoghq.DatadogPodAutoscalerClusterProfile{
-		ObjectMeta: metav1.ObjectMeta{Name: "high-cpu", Generation: 2},
-		Spec:       datadoghq.DatadogPodAutoscalerProfileSpec{Template: newTmpl},
+		Name: "high-cpu", Generation: 2,
+		Spec: datadoghq.DatadogPodAutoscalerProfileSpec{Template: newTmpl},
 	})
 	updatedProf.UpdateWorkloads([]model.NamespacedObjectReference{ref})
 	updatedProfItem, _ := profileStore.Get("high-cpu")
@@ -386,7 +384,7 @@ func TestAutoscalerSyncerInvalidProfileMarksExistingDPAsDeleted(t *testing.T) {
 
 	// Make the profile invalid by replacing with a freshly-constructed invalid one.
 	invalidProf, _ := model.NewPodAutoscalerProfileInternal(&datadoghq.DatadogPodAutoscalerClusterProfile{
-		ObjectMeta: metav1.ObjectMeta{Name: "high-cpu", Generation: 2},
+		Name: "high-cpu", Generation: 2,
 		Spec: datadoghq.DatadogPodAutoscalerProfileSpec{
 			Template: datadoghq.DatadogPodAutoscalerTemplate{
 				Constraints: &datadoghqcommon.DatadogPodAutoscalerConstraints{
@@ -593,8 +591,8 @@ func testProfileWithWorkloadsAndAnnotations(name string, workloads []model.Names
 	}
 
 	pi, _ := model.NewPodAutoscalerProfileInternal(&datadoghq.DatadogPodAutoscalerClusterProfile{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Generation: 1, Annotations: annotations},
-		Spec:       datadoghq.DatadogPodAutoscalerProfileSpec{Template: tmpl},
+		Name: name, Generation: 1, Annotations: annotations,
+		Spec: datadoghq.DatadogPodAutoscalerProfileSpec{Template: tmpl},
 	})
 
 	if len(workloads) > 0 {

@@ -342,7 +342,7 @@ func TestPublishedFabricSwitchMatchesREDAPLSchema(t *testing.T) {
 			var fields map[string]json.RawMessage
 			require.NoError(t, json.Unmarshal(event.Resource.FieldsJson, &fields))
 			if tc.name == "all collected fields" {
-				require.Len(t, fields, reflect.TypeOf(FabricSwitch{}).NumField(), "exercise every published field")
+				require.Len(t, fields, reflect.TypeFor[FabricSwitch]().NumField(), "exercise every published field")
 			}
 			requireMatchesContract(t, contract.source(), contract.Properties, fields)
 			require.JSONEq(t, strconv.Quote(event.Resource.Key), string(fields["id"]))

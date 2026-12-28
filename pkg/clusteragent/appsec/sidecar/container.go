@@ -98,21 +98,17 @@ func BuildExtProcProcessorContainer(config appsecconfig.Sidecar) corev1.Containe
 			Limits:   limits,
 		},
 		ReadinessProbe: &corev1.Probe{
-			ProbeHandler: corev1.ProbeHandler{
-				HTTPGet: &corev1.HTTPGetAction{
-					Path: "/",
-					Port: intstr.FromInt32(int32(config.HealthPort)),
-				},
+			HTTPGet: &corev1.HTTPGetAction{
+				Path: "/",
+				Port: intstr.FromInt32(int32(config.HealthPort)),
 			},
 			InitialDelaySeconds: 5,
 			PeriodSeconds:       10,
 		},
 		LivenessProbe: &corev1.Probe{
-			ProbeHandler: corev1.ProbeHandler{
-				HTTPGet: &corev1.HTTPGetAction{
-					Path: "/",
-					Port: intstr.FromInt32(int32(config.HealthPort)),
-				},
+			HTTPGet: &corev1.HTTPGetAction{
+				Path: "/",
+				Port: intstr.FromInt32(int32(config.HealthPort)),
 			},
 			InitialDelaySeconds: 15,
 			PeriodSeconds:       20,
@@ -210,21 +206,17 @@ func BuildExtProcProcessorContainerUDS(config appsecconfig.Sidecar) corev1.Conta
 			Limits:   limits,
 		},
 		ReadinessProbe: &corev1.Probe{
-			ProbeHandler: corev1.ProbeHandler{
-				HTTPGet: &corev1.HTTPGetAction{
-					Path: "/",
-					Port: intstr.FromInt32(int32(config.HealthPort)),
-				},
+			HTTPGet: &corev1.HTTPGetAction{
+				Path: "/",
+				Port: intstr.FromInt32(int32(config.HealthPort)),
 			},
 			InitialDelaySeconds: 5,
 			PeriodSeconds:       10,
 		},
 		LivenessProbe: &corev1.Probe{
-			ProbeHandler: corev1.ProbeHandler{
-				HTTPGet: &corev1.HTTPGetAction{
-					Path: "/",
-					Port: intstr.FromInt32(int32(config.HealthPort)),
-				},
+			HTTPGet: &corev1.HTTPGetAction{
+				Path: "/",
+				Port: intstr.FromInt32(int32(config.HealthPort)),
 			},
 			InitialDelaySeconds: 15,
 			PeriodSeconds:       20,
@@ -242,10 +234,8 @@ func EnsureSharedSocketVolume(pod *corev1.Pod) string {
 		}
 	}
 	pod.Spec.Volumes = append(pod.Spec.Volumes, corev1.Volume{
-		Name: SharedSocketVolumeName,
-		VolumeSource: corev1.VolumeSource{
-			EmptyDir: &corev1.EmptyDirVolumeSource{},
-		},
+		Name:     SharedSocketVolumeName,
+		EmptyDir: &corev1.EmptyDirVolumeSource{},
 	})
 	return SharedSocketVolumeName
 }

@@ -12,8 +12,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-
-	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
 )
 
 func TestGetReleasedImageTags(t *testing.T) {
@@ -37,11 +35,11 @@ func TestCatalogPreviousMinorVersions(t *testing.T) {
 		"7.83.0-1", "v7.85.0-1", "7.90.0-1", "8.86.0-1",
 		"7.86.3-rc.1-1", "7.86.3-devel.git.123-1",
 	} {
-		catalog.packages = append(catalog.packages, catalogEntry{PackageEntry: daemon.PackageEntry{Package: "datadog-agent", Version: version}, branch: BranchStable})
+		catalog.packages = append(catalog.packages, catalogEntry{Package: "datadog-agent", Version: version, branch: BranchStable})
 	}
 	catalog.packages = append(catalog.packages,
-		catalogEntry{PackageEntry: daemon.PackageEntry{Package: "other-package", Version: "7.86.4-1"}, branch: BranchStable},
-		catalogEntry{PackageEntry: daemon.PackageEntry{Package: "datadog-agent", Version: "7.86.5-1"}, branch: BranchTesting},
+		catalogEntry{Package: "other-package", Version: "7.86.4-1", branch: BranchStable},
+		catalogEntry{Package: "datadog-agent", Version: "7.86.5-1", branch: BranchTesting},
 	)
 	for _, tc := range []struct {
 		name     string
@@ -70,8 +68,8 @@ func TestCatalogPreviousMinorVersionsUnavailable(t *testing.T) {
 		{
 			name: "missing minor does not substitute an older release",
 			packages: []catalogEntry{
-				{PackageEntry: daemon.PackageEntry{Package: "datadog-agent", Version: "7.86.0-1"}, branch: BranchStable},
-				{PackageEntry: daemon.PackageEntry{Package: "datadog-agent", Version: "7.84.0-1"}, branch: BranchStable},
+				{Package: "datadog-agent", Version: "7.86.0-1", branch: BranchStable},
+				{Package: "datadog-agent", Version: "7.84.0-1", branch: BranchStable},
 			},
 			unavailable: true,
 		},
@@ -79,15 +77,15 @@ func TestCatalogPreviousMinorVersionsUnavailable(t *testing.T) {
 		{
 			name: "malformed catalog",
 			packages: []catalogEntry{
-				{PackageEntry: daemon.PackageEntry{Package: "datadog-agent", Version: "7.84.0-1"}, branch: BranchStable},
-				{PackageEntry: daemon.PackageEntry{Package: "datadog-agent", Version: "unknown"}, branch: BranchStable},
+				{Package: "datadog-agent", Version: "7.84.0-1", branch: BranchStable},
+				{Package: "datadog-agent", Version: "unknown", branch: BranchStable},
 			},
 		},
 		{
 			name: "no stable releases",
 			packages: []catalogEntry{
-				{PackageEntry: daemon.PackageEntry{Package: "datadog-agent", Version: "7.85.0-rc.1-1"}, branch: BranchStable},
-				{PackageEntry: daemon.PackageEntry{Package: "datadog-agent", Version: "7.85.0-1"}, branch: BranchTesting},
+				{Package: "datadog-agent", Version: "7.85.0-rc.1-1", branch: BranchStable},
+				{Package: "datadog-agent", Version: "7.85.0-1", branch: BranchTesting},
 			},
 		},
 	} {

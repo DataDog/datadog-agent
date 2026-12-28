@@ -476,28 +476,26 @@ type AnomalyScorerConfig struct {
 func DefaultAnomalyScorerConfig() AnomalyScorerConfig {
 	const window = 15
 	return AnomalyScorerConfig{
-		AnomalyScorerConfig: observerdef.AnomalyScorerConfig{
-			Alpha:                0.014,
-			SaturationK:          5.0,
-			WindowSecs:           window,
-			ReorderingWindowSecs: 600,
-			LateAnomalyBehavior:  lateAnomalyClamp,
-			ScoringAlgorithm:     ScoringAlgorithmMaxWeightSaturation,
-			LowThreshold:         0.15,
-			HighThreshold:        0.40,
-			MarginPct:            0.20,
-			// MaxBuckets intentionally left at zero: the trim logic defaults to WindowSecs.
-			DetectorThresholds: map[string][4]float64{
-				// tukey_biweight scores cap hard at ~50 across all scenarios.
-				// Calibrated: p25≈6, p50≈9, p75≈15, p90≈27, p99≈45 (3-scenario avg).
-				"tukey_biweight": {5, 8, 15, 30},
-				// holt_residual can reach 400+ (dns outliers) but 99% stay below ~75.
-				"holt_residual": {6, 12, 20, 35},
-				// scanmw / scanwelch scores are -log10(p-value), floored at 8.0.
-				// Calibrated: p25≈8.5, p50≈8.5–9.7, p90≈10–16, p99≈19–35.
-				"scanmw":    {8, 10, 15, 25},
-				"scanwelch": {8, 10, 15, 25},
-			},
+		Alpha:                0.014,
+		SaturationK:          5.0,
+		WindowSecs:           window,
+		ReorderingWindowSecs: 600,
+		LateAnomalyBehavior:  lateAnomalyClamp,
+		ScoringAlgorithm:     ScoringAlgorithmMaxWeightSaturation,
+		LowThreshold:         0.15,
+		HighThreshold:        0.40,
+		MarginPct:            0.20,
+		// MaxBuckets intentionally left at zero: the trim logic defaults to WindowSecs.
+		DetectorThresholds: map[string][4]float64{
+			// tukey_biweight scores cap hard at ~50 across all scenarios.
+			// Calibrated: p25≈6, p50≈9, p75≈15, p90≈27, p99≈45 (3-scenario avg).
+			"tukey_biweight": {5, 8, 15, 30},
+			// holt_residual can reach 400+ (dns outliers) but 99% stay below ~75.
+			"holt_residual": {6, 12, 20, 35},
+			// scanmw / scanwelch scores are -log10(p-value), floored at 8.0.
+			// Calibrated: p25≈8.5, p50≈8.5–9.7, p90≈10–16, p99≈19–35.
+			"scanmw":    {8, 10, 15, 25},
+			"scanwelch": {8, 10, 15, 25},
 		},
 		Logs:                      false,
 		CorrelationEvents:         false,

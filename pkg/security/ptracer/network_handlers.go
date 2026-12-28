@@ -130,12 +130,10 @@ func handleBind(tracer *Tracer, process *Process, msg *ebpfless.SyscallMsg, regs
 	if socketInfo.AddressFamily == unix.AF_UNIX {
 		msg.Type = ebpfless.SyscallTypeBind
 		msg.Bind = &ebpfless.BindSyscallMsg{
-			MsgSocketInfo: ebpfless.MsgSocketInfo{
-				AddressFamily: unix.AF_UNIX,
-				Addr:          net.IP{},
-				Port:          0,
-			},
-			Protocol: 0,
+			AddressFamily: unix.AF_UNIX,
+			Addr:          net.IP{},
+			Port:          0,
+			Protocol:      0,
 		}
 		return nil
 	}
@@ -147,12 +145,10 @@ func handleBind(tracer *Tracer, process *Process, msg *ebpfless.SyscallMsg, regs
 
 	msg.Type = ebpfless.SyscallTypeBind
 	msg.Bind = &ebpfless.BindSyscallMsg{
-		MsgSocketInfo: ebpfless.MsgSocketInfo{
-			AddressFamily: addr.af,
-			Addr:          addr.ip,
-			Port:          addr.port,
-		},
-		Protocol: socketInfo.Protocol,
+		AddressFamily: addr.af,
+		Addr:          addr.ip,
+		Port:          addr.port,
+		Protocol:      socketInfo.Protocol,
 	}
 
 	socketInfo.BoundToPort = addr.port
@@ -178,12 +174,10 @@ func handleConnect(tracer *Tracer, process *Process, msg *ebpfless.SyscallMsg, r
 
 	msg.Type = ebpfless.SyscallTypeConnect
 	msg.Connect = &ebpfless.ConnectSyscallMsg{
-		MsgSocketInfo: ebpfless.MsgSocketInfo{
-			AddressFamily: addr.af,
-			Addr:          addr.ip,
-			Port:          addr.port,
-		},
-		Protocol: m.Protocol,
+		AddressFamily: addr.af,
+		Addr:          addr.ip,
+		Port:          addr.port,
+		Protocol:      m.Protocol,
 	}
 
 	return nil
@@ -257,11 +251,9 @@ func handleAcceptRet(tracer *Tracer, process *Process, msg *ebpfless.SyscallMsg,
 	msg.Type = ebpfless.SyscallTypeAccept
 
 	msg.Accept = &ebpfless.AcceptSyscallMsg{
-		MsgSocketInfo: ebpfless.MsgSocketInfo{
-			AddressFamily: addr.af,
-			Addr:          addr.ip,
-			Port:          m.BoundToPort,
-		},
+		AddressFamily: addr.af,
+		Addr:          addr.ip,
+		Port:          m.BoundToPort,
 	}
 
 	return nil

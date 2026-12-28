@@ -478,9 +478,6 @@ func (fi *Server) handlePARStats(w http.ResponseWriter, _ *http.Request) {
 
 // parSplitFQN splits "com.foo.bar.actionName" into ("com.foo.bar", "actionName").
 func parSplitFQN(fqn string) (string, string) {
-	idx := strings.LastIndex(fqn, ".")
-	if idx < 0 {
-		return fqn, ""
-	}
-	return fqn[:idx], fqn[idx+1:]
+	actionNamespace, actionName, _ := strings.CutLast(fqn, ".")
+	return actionNamespace, actionName
 }

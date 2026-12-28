@@ -32,10 +32,8 @@ func GetOnDemandFuncNames() []string {
 // GetOnDemandRegularProbe returns the on-demand probe used for regular (non-sycall) function hooking
 func GetOnDemandRegularProbe() *manager.Probe {
 	return &manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID:          SecurityAgentUID,
-			EBPFFuncName: "hook_on_demand",
-		},
+		UID:             SecurityAgentUID,
+		EBPFFuncName:    "hook_on_demand",
 		KeepProgramSpec: true,
 	}
 }
@@ -43,10 +41,8 @@ func GetOnDemandRegularProbe() *manager.Probe {
 // GetOnDemandSyscallProbe returns the on-demand probe used for sycall function hooking
 func GetOnDemandSyscallProbe() *manager.Probe {
 	return &manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID:          SecurityAgentUID,
-			EBPFFuncName: "hook_on_demand_syscall",
-		},
+		UID:             SecurityAgentUID,
+		EBPFFuncName:    "hook_on_demand_syscall",
 		KeepProgramSpec: true,
 	}
 }

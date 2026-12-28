@@ -2302,8 +2302,8 @@ func columnKeysFromRows(rows []schemaRowDB) map[columnKey]struct{} {
 	keys := make(map[columnKey]struct{}, len(rows))
 	for _, r := range rows {
 		keys[columnKey{
-			tableKey: tableKey{conID: r.ConID, owner: r.Owner, table: r.TableName},
-			column:   r.ColumnName,
+			conID: r.ConID, owner: r.Owner, table: r.TableName,
+			column: r.ColumnName,
 		}] = struct{}{}
 	}
 	return keys

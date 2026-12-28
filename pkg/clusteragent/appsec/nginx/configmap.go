@@ -147,18 +147,14 @@ func createOrUpdateDDConfigMap(ctx context.Context, client dynamic.Interface, na
 	}
 
 	ddCM := &corev1.ConfigMap{
-		TypeMeta: metav1.TypeMeta{
-			APIVersion: "v1",
-			Kind:       "ConfigMap",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            ddName,
-			Namespace:       namespace,
-			Labels:          labels,
-			Annotations:     annotations,
-			OwnerReferences: ownerRefs,
-		},
-		Data: mergedData,
+		APIVersion:      "v1",
+		Kind:            "ConfigMap",
+		Name:            ddName,
+		Namespace:       namespace,
+		Labels:          labels,
+		Annotations:     annotations,
+		OwnerReferences: ownerRefs,
+		Data:            mergedData,
 	}
 
 	unstructuredCM, err := runtime.DefaultUnstructuredConverter.ToUnstructured(ddCM)

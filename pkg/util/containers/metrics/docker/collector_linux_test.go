@@ -241,9 +241,7 @@ func Test_computeCPULimit(t *testing.T) {
 			name: "Nano CPUs",
 			spec: &container.InspectResponse{
 				HostConfig: &container.HostConfig{
-					Resources: container.Resources{
-						NanoCPUs: 5000000000,
-					},
+					NanoCPUs: 5000000000,
 				},
 			},
 			expectedLimit: 500,
@@ -252,10 +250,8 @@ func Test_computeCPULimit(t *testing.T) {
 			name: "CFS Quotas with period",
 			spec: &container.InspectResponse{
 				HostConfig: &container.HostConfig{
-					Resources: container.Resources{
-						CPUPeriod: 10000,
-						CPUQuota:  5000,
-					},
+					CPUPeriod: 10000,
+					CPUQuota:  5000,
 				},
 			},
 			expectedLimit: 50,
@@ -264,9 +260,7 @@ func Test_computeCPULimit(t *testing.T) {
 			name: "CFS Quotas without period",
 			spec: &container.InspectResponse{
 				HostConfig: &container.HostConfig{
-					Resources: container.Resources{
-						CPUQuota: 5000,
-					},
+					CPUQuota: 5000,
 				},
 			},
 			expectedLimit: 5,
@@ -275,9 +269,7 @@ func Test_computeCPULimit(t *testing.T) {
 			name: "CPU Set",
 			spec: &container.InspectResponse{
 				HostConfig: &container.HostConfig{
-					Resources: container.Resources{
-						CpusetCpus: "0-2",
-					},
+					CpusetCpus: "0-2",
 				},
 			},
 			expectedLimit: 300,

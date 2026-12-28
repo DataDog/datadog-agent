@@ -137,10 +137,8 @@ func (c *collector) Pull(_ context.Context) error {
 		// Create container based on containerInfo + containerMetrics
 		containerEntity := &workloadmeta.Container{
 			EntityID: entityID,
-			EntityMeta: workloadmeta.EntityMeta{
-				Name: id,
-			},
-			Runtime: workloadmeta.ContainerRuntimeGarden,
+			Name:     id,
+			Runtime:  workloadmeta.ContainerRuntimeGarden,
 			State: workloadmeta.ContainerState{
 				StartedAt: currentTime.Add(-containerMetrics.Metrics.Age),
 				CreatedAt: currentTime.Add(-containerMetrics.Metrics.Age),

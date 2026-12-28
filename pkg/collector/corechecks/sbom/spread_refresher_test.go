@@ -57,10 +57,8 @@ func TestSpreadRefresherCoversEveryImage(t *testing.T) {
 
 			for i := range imageCount {
 				store.Set(&workloadmeta.ContainerImageMetadata{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindContainerImageMetadata,
-						ID:   fmt.Sprintf("sha256:%064d", i),
-					},
+					Kind: workloadmeta.KindContainerImageMetadata,
+					ID:   fmt.Sprintf("sha256:%064d", i),
 				})
 			}
 

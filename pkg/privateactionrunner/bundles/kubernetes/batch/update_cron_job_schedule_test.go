@@ -105,10 +105,8 @@ func TestUpdateCronJobSchedule(t *testing.T) {
 			client := fake.NewSimpleClientset()
 			if test.cronJobExists {
 				client = fake.NewSimpleClientset(&batchv1.CronJob{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      cronJobName,
-						Namespace: namespace,
-					},
+					Name:      cronJobName,
+					Namespace: namespace,
 					Spec: batchv1.CronJobSpec{
 						Schedule: originalSchedule,
 						Suspend:  new(test.initialSuspend),

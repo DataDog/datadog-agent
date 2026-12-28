@@ -41,11 +41,11 @@ var migProfileRegexp = regexp.MustCompile(`^(?:[0-9]+c\.)?([0-9]+g\.[0-9]+gb(?:[
 // already performs, and needs no privileges. Returns "" when the name does
 // not carry a recognizable profile.
 func ParseMIGProfileFromDeviceName(name string) string {
-	idx := strings.LastIndex(name, " MIG ")
-	if idx < 0 {
+	_, profile, ok := strings.CutLast(name, " MIG ")
+	if !ok {
 		return ""
 	}
-	m := migProfileRegexp.FindStringSubmatch(strings.TrimSpace(name[idx+len(" MIG "):]))
+	m := migProfileRegexp.FindStringSubmatch(strings.TrimSpace(profile))
 	if m == nil {
 		return ""
 	}

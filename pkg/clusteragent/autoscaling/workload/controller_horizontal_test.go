@@ -69,10 +69,8 @@ func (f *horizontalControllerFixture) runSync(ctx context.Context, fakePai *mode
 	// PodAutoscaler object is only used to attach events to the fake recorder
 	// The controller does not interact with the object itself
 	fakeAutoscaler := &datadoghq.DatadogPodAutoscaler{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      fakePai.Name,
-			Namespace: fakePai.Namespace,
-		},
+		Name:      fakePai.Name,
+		Namespace: fakePai.Namespace,
 	}
 
 	autoscalerInternal := fakePai.Build()
@@ -1610,7 +1608,7 @@ func TestHorizontalControllerForceReplicas(t *testing.T) {
 
 		scale, gr, scaleErr := f.scaler.get(t.Context(), fakePai.Namespace, fakePai.Spec.TargetRef.Name, expectedGVK)
 		_, err := f.controller.sync(t.Context(), &datadoghq.DatadogPodAutoscaler{
-			ObjectMeta: metav1.ObjectMeta{Name: fakePai.Name, Namespace: fakePai.Namespace},
+			Name: fakePai.Name, Namespace: fakePai.Namespace,
 		}, &autoscalerInternal, scale, gr, scaleErr)
 		require.NoError(f.t, err)
 		return autoscalerInternal
@@ -1724,7 +1722,7 @@ func TestHorizontalControllerForceReplicas(t *testing.T) {
 			autoscaler.SetActiveScalingValues(f.clock.Now(), horizontalSource, verticalSource)
 			scale, gr, scaleErr := f.scaler.get(t.Context(), fakePai.Namespace, fakePai.Spec.TargetRef.Name, expectedGVK)
 			_, err := f.controller.sync(t.Context(), &datadoghq.DatadogPodAutoscaler{
-				ObjectMeta: metav1.ObjectMeta{Name: fakePai.Name, Namespace: fakePai.Namespace},
+				Name: fakePai.Name, Namespace: fakePai.Namespace,
 			}, &autoscaler, scale, gr, scaleErr)
 			require.NoError(t, err)
 		}

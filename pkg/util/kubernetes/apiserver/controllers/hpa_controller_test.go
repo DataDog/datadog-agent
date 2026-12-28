@@ -75,11 +75,9 @@ func newFakeConfigMapStore(t *testing.T, ns, name string, metrics map[string]cus
 
 func newFakeHorizontalPodAutoscaler(name, ns string, uid string, metricName string, labels map[string]string) *autoscalingv2.HorizontalPodAutoscaler {
 	return &autoscalingv2.HorizontalPodAutoscaler{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: ns,
-			UID:       types.UID(uid),
-		},
+		Name:      name,
+		Namespace: ns,
+		UID:       types.UID(uid),
 		Spec: autoscalingv2.HorizontalPodAutoscalerSpec{
 			Metrics: []autoscalingv2.MetricSpec{
 				{
@@ -663,15 +661,11 @@ func TestAutoscalerControllerGC(t *testing.T) {
 				},
 			},
 			hpa: &autoscalingv2.HorizontalPodAutoscaler{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "foo",
-					Namespace: "default",
-					UID:       "1111",
-				},
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "HorizontalPodAutoscaler",
-					APIVersion: "v2",
-				},
+				Name:       "foo",
+				Namespace:  "default",
+				UID:        "1111",
+				Kind:       "HorizontalPodAutoscaler",
+				APIVersion: "v2",
 				Spec: autoscalingv2.HorizontalPodAutoscalerSpec{
 					Metrics: []autoscalingv2.MetricSpec{
 						{

@@ -1215,10 +1215,8 @@ func TestGetKernelDataReturnsUnwrappedErrors(t *testing.T) {
 		require.NoError(t, err)
 
 		enrichedLaunch := &enrichedKernelLaunch{
-			CudaKernelLaunch: gpuebpf.CudaKernelLaunch{
-				Kernel_addr: 42,
-			},
-			stream: stream,
+			Kernel_addr: 42,
+			stream:      stream,
 		}
 
 		_, err = enrichedLaunch.getKernelData()
@@ -1236,10 +1234,8 @@ func TestGetKernelDataReturnsUnwrappedErrors(t *testing.T) {
 		require.NoError(t, err)
 
 		enrichedLaunch := &enrichedKernelLaunch{
-			CudaKernelLaunch: gpuebpf.CudaKernelLaunch{
-				Kernel_addr: 42,
-			},
-			stream: stream,
+			Kernel_addr: 42,
+			stream:      stream,
 		}
 
 		_, err = enrichedLaunch.getKernelData()
@@ -1258,10 +1254,8 @@ func TestGetKernelDataReturnsUnwrappedErrors(t *testing.T) {
 		require.NoError(t, err)
 
 		enrichedLaunch := &enrichedKernelLaunch{
-			CudaKernelLaunch: gpuebpf.CudaKernelLaunch{
-				Kernel_addr: 42,
-			},
-			stream: stream,
+			Kernel_addr: 42,
+			stream:      stream,
 		}
 
 		_, err = enrichedLaunch.getKernelData()

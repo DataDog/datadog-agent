@@ -375,7 +375,7 @@ func Test_buildPayload_dpi(t *testing.T) {
 		ID:          100,
 		Name:        "HTTP",
 		Description: "Hypertext Transfer Protocol",
-		Metadata:    dpi.Metadata{Category: "browsing", ApplicationFamily: "encrypted"},
+		Category:    "browsing", ApplicationFamily: "encrypted",
 	}, "my-hostname", time.Now())
 	assert.Equal(t, payload.DPI{
 		ApplicationID:          100,
@@ -393,7 +393,7 @@ func Test_buildPayload_dpi(t *testing.T) {
 	assert.Equal(t, payload.DPI{ApplicationName: "ssl"}, flowPayload.DPI, "the application name reported on the flow is used without an application id")
 
 	flowWithBoth := common.Flow{FlowType: common.TypeNetFlow9, ExporterAddr: []byte{127, 0, 0, 1}, ApplicationID: 100, ApplicationName: "ssl"}
-	flowPayload = buildPayload(&flowWithBoth, dpi.Application{ID: 100, Name: "HTTP", Metadata: dpi.Metadata{Category: "browsing"}}, "my-hostname", time.Now())
+	flowPayload = buildPayload(&flowWithBoth, dpi.Application{ID: 100, Name: "HTTP", Category: "browsing"}, "my-hostname", time.Now())
 	assert.Equal(t, payload.DPI{ApplicationID: 100, ApplicationName: "HTTP", Category: "browsing"}, flowPayload.DPI, "a resolved application is never mixed with the application name reported on the flow")
 
 	flowPayload = buildPayload(&flowWithBoth, dpi.Application{}, "my-hostname", time.Now())

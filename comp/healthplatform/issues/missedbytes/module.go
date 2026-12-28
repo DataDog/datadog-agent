@@ -73,14 +73,12 @@ func (m *missedBytesModule) BuildIssue(context map[string]string) (*healthplatfo
 // so a logs-disabled agent still resolves an issue a prior run left.
 func (m *missedBytesModule) BuiltInPeriodicHealthCheck() *runnerdef.BuiltInPeriodicHealthCheck {
 	return &runnerdef.BuiltInPeriodicHealthCheck{
-		BuiltInHealthCheck: runnerdef.BuiltInHealthCheck{
-			Source: checkSource,
-			Fn: func() ([]runnerdef.IssueReport, error) {
-				if !logsEnabled(m.cfg) {
-					return nil, nil
-				}
-				return m.checker.Run()
-			},
+		Source: checkSource,
+		Fn: func() ([]runnerdef.IssueReport, error) {
+			if !logsEnabled(m.cfg) {
+				return nil, nil
+			}
+			return m.checker.Run()
 		},
 	}
 }

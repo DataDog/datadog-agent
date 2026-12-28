@@ -61,9 +61,7 @@ func TestInsertFileEvent(t *testing.T) {
 
 	for _, path := range pathToInserts {
 		event := &model.Event{
-			BaseEvent: model.BaseEvent{
-				FieldHandlers: &model.FakeFieldHandlers{},
-			},
+			FieldHandlers: &model.FakeFieldHandlers{},
 			Open: model.OpenEvent{
 				File: model.FileEvent{
 					IsPathnameStrResolved: true,
@@ -191,9 +189,7 @@ func newExecTestEventWithAncestors(lineage []model.Process) *model.Event {
 
 	// append systemd
 	cursor.Process = model.Process{
-		PIDContext: model.PIDContext{
-			Pid: 1,
-		},
+		Pid: 1,
 		FileEvent: model.FileEvent{
 			PathnameStr: "/bin/systemd",
 			FileFields: model.FileFields{
@@ -207,17 +203,13 @@ func newExecTestEventWithAncestors(lineage []model.Process) *model.Event {
 	lineageDup[0].Pid = nextPid(maxPid, !lineageDup[0].IsExecExec)
 
 	evt := &model.Event{
-		BaseEvent: model.BaseEvent{
-			Type:           uint32(model.ExecEventType),
-			FieldHandlers:  &model.FakeFieldHandlers{},
-			ProcessContext: &model.ProcessContext{},
-			ProcessCacheEntry: &model.ProcessCacheEntry{
-				ProcessContext: model.ProcessContext{
-					Process:  lineageDup[0],
-					Ancestor: ancestor,
-					Parent:   &ancestor.Process,
-				},
-			},
+		Type:           uint32(model.ExecEventType),
+		FieldHandlers:  &model.FakeFieldHandlers{},
+		ProcessContext: &model.ProcessContext{},
+		ProcessCacheEntry: &model.ProcessCacheEntry{
+			Process:  lineageDup[0],
+			Ancestor: ancestor,
+			Parent:   &ancestor.Process,
 		},
 		Exec: model.ExecEvent{
 			Process: &model.Process{},
@@ -677,7 +669,7 @@ func TestEvictUnusedNodes_ProcessCacheProtection(t *testing.T) {
 func TestInsertSyscalls_AccumulatingMask(t *testing.T) {
 	newSyscallsEvent := func(syscalls ...int) *model.Event {
 		evt := &model.Event{
-			BaseEvent: model.BaseEvent{FieldHandlers: &model.FakeFieldHandlers{}},
+			FieldHandlers: &model.FakeFieldHandlers{},
 		}
 		for _, s := range syscalls {
 			evt.Syscalls.Syscalls = append(evt.Syscalls.Syscalls, model.Syscall(s))
@@ -724,7 +716,7 @@ func TestInsertCapabilitiesUsageEvent_ReturnsTouchedNodes(t *testing.T) {
 	stats := NewActivityTreeNodeStats()
 	const tagID = uint64(1)
 
-	event := &model.Event{BaseEvent: model.BaseEvent{FieldHandlers: &model.FakeFieldHandlers{}}}
+	event := &model.Event{FieldHandlers: &model.FakeFieldHandlers{}}
 	event.CapabilitiesUsage.Attempted = (1 << unix.CAP_SYS_CHROOT) | (1 << unix.CAP_SYS_ADMIN)
 	event.CapabilitiesUsage.Used = 1 << unix.CAP_SYS_CHROOT
 	event.CapabilitiesUsage.AttemptedHostUserNS = 1 << unix.CAP_SYS_ADMIN
@@ -1126,13 +1118,11 @@ func TestActivityTree_UnattributedActivity(t *testing.T) {
 
 	newEvent := func(eventType model.EventType, timestamp time.Time) *model.Event {
 		evt := &model.Event{
-			BaseEvent: model.BaseEvent{
-				Type:              uint32(eventType),
-				Timestamp:         timestamp,
-				FieldHandlers:     &model.FakeFieldHandlers{},
-				ProcessContext:    &entry.ProcessContext,
-				ProcessCacheEntry: entry,
-			},
+			Type:              uint32(eventType),
+			Timestamp:         timestamp,
+			FieldHandlers:     &model.FakeFieldHandlers{},
+			ProcessContext:    &entry.ProcessContext,
+			ProcessCacheEntry: entry,
 		}
 		evt.Syscalls.Syscalls = []model.Syscall{1, 2}
 		return evt

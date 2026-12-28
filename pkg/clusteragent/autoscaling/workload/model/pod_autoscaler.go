@@ -246,10 +246,8 @@ func NewPodAutoscalerFromProfile(
 		namespace: ns,
 		name:      name,
 		upstreamCR: &datadoghq.DatadogPodAutoscaler{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: ns,
-				Name:      name,
-			},
+			Namespace: ns,
+			Name:      name,
 		},
 	}
 	pai.UpdateFromProfile(profileName, template, targetRef, templateHash, previewAnnotation)
@@ -353,10 +351,8 @@ func (p *PodAutoscalerInternal) UpdateFromSettings(podAutoscalerSpec *datadoghq.
 	// Spec() is always accessible without a separate spec field.
 	if p.upstreamCR == nil {
 		p.upstreamCR = &datadoghq.DatadogPodAutoscaler{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: p.namespace,
-				Name:      p.name,
-			},
+			Namespace: p.namespace,
+			Name:      p.name,
 		}
 	}
 	p.upstreamCR.Spec = *podAutoscalerSpec

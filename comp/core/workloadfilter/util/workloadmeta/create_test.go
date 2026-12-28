@@ -117,10 +117,8 @@ func TestResolveRootOwner(t *testing.T) {
 
 func TestCreatePodWithRootOwner(t *testing.T) {
 	pod := &workloadmeta.KubernetesPod{
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "my-app-6d4f5b7c8-abc12",
-			Namespace: "default",
-		},
+		Name:      "my-app-6d4f5b7c8-abc12",
+		Namespace: "default",
 		Owners: []workloadmeta.KubernetesPodOwner{
 			{Kind: "ReplicaSet", Name: "my-app-6d4f5b7c8", Controller: new(true)},
 		},
@@ -133,11 +131,9 @@ func TestCreatePodWithRootOwner(t *testing.T) {
 
 func TestCreatePodWithRolloutRootOwner(t *testing.T) {
 	pod := &workloadmeta.KubernetesPod{
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "my-rollout-9b8dc4bd6-abc12",
-			Namespace: "default",
-			Labels:    map[string]string{kubernetes.ArgoRolloutLabelKey: "9b8dc4bd6"},
-		},
+		Name:      "my-rollout-9b8dc4bd6-abc12",
+		Namespace: "default",
+		Labels:    map[string]string{kubernetes.ArgoRolloutLabelKey: "9b8dc4bd6"},
 		Owners: []workloadmeta.KubernetesPodOwner{
 			{Kind: "ReplicaSet", Name: "my-rollout-9b8dc4bd6", Controller: new(true)},
 		},
@@ -150,10 +146,8 @@ func TestCreatePodWithRolloutRootOwner(t *testing.T) {
 
 func TestCreatePodWithStrimziPodSetRootOwner(t *testing.T) {
 	pod := &workloadmeta.KubernetesPod{
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "my-cluster-kafka-0",
-			Namespace: "default",
-		},
+		Name:      "my-cluster-kafka-0",
+		Namespace: "default",
 		Owners: []workloadmeta.KubernetesPodOwner{
 			{Kind: "StrimziPodSet", Name: "my-cluster-kafka", Controller: new(true)},
 		},
@@ -166,10 +160,8 @@ func TestCreatePodWithStrimziPodSetRootOwner(t *testing.T) {
 
 func TestCreatePodWithWorkflowRootOwner(t *testing.T) {
 	pod := &workloadmeta.KubernetesPod{
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "whalesay",
-			Namespace: "argo",
-		},
+		Name:      "whalesay",
+		Namespace: "argo",
 		Owners: []workloadmeta.KubernetesPodOwner{
 			{Kind: "Workflow", Name: "whalesay", Controller: new(true)},
 		},
@@ -182,10 +174,8 @@ func TestCreatePodWithWorkflowRootOwner(t *testing.T) {
 
 func TestCreatePodWithCronWorkflowRootOwner(t *testing.T) {
 	pod := &workloadmeta.KubernetesPod{
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "hello-world-1697040000",
-			Namespace: "argo",
-		},
+		Name:      "hello-world-1697040000",
+		Namespace: "argo",
 		Owners: []workloadmeta.KubernetesPodOwner{
 			{Kind: "Workflow", Name: "hello-world-1697040000", Controller: new(true)},
 		},

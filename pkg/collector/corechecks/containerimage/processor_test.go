@@ -39,10 +39,8 @@ func TestProcessEvents(t *testing.T) {
 				{
 					Type: workloadmeta.EventTypeSet,
 					Entity: &workloadmeta.ContainerImageMetadata{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindContainerImageMetadata,
-							ID:   "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
-						},
+						Kind: workloadmeta.KindContainerImageMetadata,
+						ID:   "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
 						RepoTags: []string{
 							"datadog/agent:7-rc",
 							"datadog/agent:7.41.1-rc.1",
@@ -261,10 +259,8 @@ func TestProcessEvents(t *testing.T) {
 				{
 					Type: workloadmeta.EventTypeSet,
 					Entity: &workloadmeta.ContainerImageMetadata{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindContainerImageMetadata,
-							ID:   "sha256:ff5c1c9a1d939df9ef782c329eb88db50f3c5a80e7c9f90a30e549da6000adb6",
-						},
+						Kind: workloadmeta.KindContainerImageMetadata,
+						ID:   "sha256:ff5c1c9a1d939df9ef782c329eb88db50f3c5a80e7c9f90a30e549da6000adb6",
 						RepoTags: []string{
 							"artifactory.local:443/team/service:2.54.3",
 						},
@@ -313,10 +309,8 @@ func TestProcessEvents(t *testing.T) {
 				{
 					Type: workloadmeta.EventTypeSet,
 					Entity: &workloadmeta.ContainerImageMetadata{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindContainerImageMetadata,
-							ID:   "sha256:ff5c1c9a1d939df9ef782c329eb88db50f3c5a80e7c9f90a30e549da6000adb6",
-						},
+						Kind: workloadmeta.KindContainerImageMetadata,
+						ID:   "sha256:ff5c1c9a1d939df9ef782c329eb88db50f3c5a80e7c9f90a30e549da6000adb6",
 						RepoTags: []string{
 							"localhost:5000/service:1",
 						},
@@ -368,10 +362,8 @@ func TestProcessEvents(t *testing.T) {
 				{
 					Type: workloadmeta.EventTypeSet,
 					Entity: &workloadmeta.ContainerImageMetadata{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindContainerImageMetadata,
-							ID:   "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
-						},
+						Kind: workloadmeta.KindContainerImageMetadata,
+						ID:   "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
 						RepoTags: []string{
 							"gcr.io/datadoghq/agent:7-rc",
 							"public.ecr.aws/datadog/agent:7-rc",
@@ -526,10 +518,8 @@ func TestProcessEvents(t *testing.T) {
 				{
 					Type: workloadmeta.EventTypeSet,
 					Entity: &workloadmeta.ContainerImageMetadata{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindContainerImageMetadata,
-							ID:   "sha256:c3994bc6961024917ec0aeee02e62828108c21a52d87648e30f3080d9cbadc97",
-						},
+						Kind: workloadmeta.KindContainerImageMetadata,
+						ID:   "sha256:c3994bc6961024917ec0aeee02e62828108c21a52d87648e30f3080d9cbadc97",
 						RepoDigests: []string{
 							"registry.k8s.io/kube-apiserver@sha256:b9d7c117f8ac52bed4b13aeed973dc5198f9d93a926e6fe9e0b384f155baa902",
 						},

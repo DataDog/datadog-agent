@@ -230,15 +230,11 @@ func TestPodParser(t *testing.T) {
 	}
 
 	expectedContainer := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   "containerID",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "nginx-container",
-			Labels: map[string]string{
-				kubernetes.CriContainerNamespaceLabel: "namespace",
-			},
+		Kind: workloadmeta.KindContainer,
+		ID:   "containerID",
+		Name: "nginx-container",
+		Labels: map[string]string{
+			kubernetes.CriContainerNamespaceLabel: "namespace",
 		},
 		Image: workloadmeta.ContainerImage{
 			ID:        "5dbe7e1b6b9c",
@@ -276,15 +272,11 @@ func TestPodParser(t *testing.T) {
 	}
 
 	expectedEphemeralContainer := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   "ephemeral-container-id",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "ephemeral-container",
-			Labels: map[string]string{
-				kubernetes.CriContainerNamespaceLabel: "namespace",
-			},
+		Kind: workloadmeta.KindContainer,
+		ID:   "ephemeral-container-id",
+		Name: "ephemeral-container",
+		Labels: map[string]string{
+			kubernetes.CriContainerNamespaceLabel: "namespace",
 		},
 		Image: workloadmeta.ContainerImage{
 			ID:        "12345",
@@ -306,15 +298,11 @@ func TestPodParser(t *testing.T) {
 	}
 
 	expectedInitContainer := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   "init-containerID",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "init-container-name",
-			Labels: map[string]string{
-				kubernetes.CriContainerNamespaceLabel: "namespace",
-			},
+		Kind: workloadmeta.KindContainer,
+		ID:   "init-containerID",
+		Name: "init-container-name",
+		Labels: map[string]string{
+			kubernetes.CriContainerNamespaceLabel: "namespace",
 		},
 		Image: workloadmeta.ContainerImage{
 			ID:        "sha256:abcd1234",
@@ -336,19 +324,15 @@ func TestPodParser(t *testing.T) {
 	}
 
 	expectedPod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   "uniqueIdentifier",
+		Kind:      workloadmeta.KindKubernetesPod,
+		ID:        "uniqueIdentifier",
+		Name:      "TestPod",
+		Namespace: "namespace",
+		Annotations: map[string]string{
+			"annotationKey": "annotationValue",
 		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "TestPod",
-			Namespace: "namespace",
-			Annotations: map[string]string{
-				"annotationKey": "annotationValue",
-			},
-			Labels: map[string]string{
-				"labelKey": "labelValue",
-			},
+		Labels: map[string]string{
+			"labelKey": "labelValue",
 		},
 		Phase: "Running",
 		Owners: []workloadmeta.KubernetesPodOwner{

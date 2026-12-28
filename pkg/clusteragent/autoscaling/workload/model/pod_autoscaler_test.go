@@ -986,8 +986,8 @@ func TestContainerResourcesForStatus_WithRuntimeValues(t *testing.T) {
 func TestUpdateFromPodAutoscaler(t *testing.T) {
 	t.Run("annotation change", func(t *testing.T) {
 		dpa := &datadoghq.DatadogPodAutoscaler{
-			ObjectMeta: metav1.ObjectMeta{Name: "dpa", Namespace: "default", Generation: 1},
-			Spec:       datadoghq.DatadogPodAutoscalerSpec{Owner: datadoghqcommon.DatadogPodAutoscalerLocalOwner},
+			Name: "dpa", Namespace: "default", Generation: 1,
+			Spec: datadoghq.DatadogPodAutoscalerSpec{Owner: datadoghqcommon.DatadogPodAutoscalerLocalOwner},
 		}
 
 		pai := NewPodAutoscalerInternal(dpa)
@@ -1006,8 +1006,8 @@ func TestUpdateFromPodAutoscaler(t *testing.T) {
 
 	t.Run("status change", func(t *testing.T) {
 		dpa := &datadoghq.DatadogPodAutoscaler{
-			ObjectMeta: metav1.ObjectMeta{Name: "dpa", Namespace: "default", Generation: 1},
-			Spec:       datadoghq.DatadogPodAutoscalerSpec{Owner: datadoghqcommon.DatadogPodAutoscalerLocalOwner},
+			Name: "dpa", Namespace: "default", Generation: 1,
+			Spec: datadoghq.DatadogPodAutoscalerSpec{Owner: datadoghqcommon.DatadogPodAutoscalerLocalOwner},
 			Status: datadoghqcommon.DatadogPodAutoscalerStatus{
 				Horizontal: &datadoghqcommon.DatadogPodAutoscalerHorizontalStatus{
 					Target: &datadoghqcommon.DatadogPodAutoscalerHorizontalRecommendation{Replicas: 3},
@@ -1205,8 +1205,8 @@ func TestBuildStatusLocallyPaused(t *testing.T) {
 	}
 
 	pai := NewPodAutoscalerInternal(&datadoghq.DatadogPodAutoscaler{
-		ObjectMeta: metav1.ObjectMeta{Name: "dpa", Namespace: "default"},
-		Spec:       datadoghq.DatadogPodAutoscalerSpec{Owner: datadoghqcommon.DatadogPodAutoscalerLocalOwner},
+		Name: "dpa", Namespace: "default",
+		Spec: datadoghq.DatadogPodAutoscalerSpec{Owner: datadoghqcommon.DatadogPodAutoscalerLocalOwner},
 	})
 
 	active := findActive(pai.BuildStatus(metav1.Now(), nil))
@@ -1266,18 +1266,16 @@ func TestSetActiveScalingValues_NilSource_ClearsVertical(t *testing.T) {
 
 func BenchmarkUpdateFromPodAutoscaler(b *testing.B) {
 	dpa := &datadoghq.DatadogPodAutoscaler{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:       "burner-server",
-			Namespace:  "default",
-			Generation: 1,
-			Labels: map[string]string{
-				ProfileLabelKey: "default-profile",
-			},
-			Annotations: map[string]string{
-				PreviewAnnotationKey:           `{"burstable":true}`,
-				ProfileTemplateHashAnnotation:  "abc123def456",
-				CustomRecommenderAnnotationKey: `{"endpoint":"https://recommender.internal/v1"}`,
-			},
+		Name:       "burner-server",
+		Namespace:  "default",
+		Generation: 1,
+		Labels: map[string]string{
+			ProfileLabelKey: "default-profile",
+		},
+		Annotations: map[string]string{
+			PreviewAnnotationKey:           `{"burstable":true}`,
+			ProfileTemplateHashAnnotation:  "abc123def456",
+			CustomRecommenderAnnotationKey: `{"endpoint":"https://recommender.internal/v1"}`,
 		},
 		Spec: datadoghq.DatadogPodAutoscalerSpec{
 			Owner: datadoghqcommon.DatadogPodAutoscalerLocalOwner,

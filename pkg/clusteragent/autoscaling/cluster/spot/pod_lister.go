@@ -55,16 +55,12 @@ func coreV1PodToWLM(pod *corev1.Pod) *workloadmeta.KubernetesPod {
 		owners = append(owners, workloadmeta.KubernetesPodOwner{Kind: ref.Kind, Name: ref.Name, Group: gv.Group})
 	}
 	return &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   string(pod.UID),
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Namespace:   pod.Namespace,
-			Name:        pod.Name,
-			Labels:      maps.Clone(pod.Labels),
-			Annotations: maps.Clone(pod.Annotations),
-		},
+		Kind:              workloadmeta.KindKubernetesPod,
+		ID:                string(pod.UID),
+		Namespace:         pod.Namespace,
+		Name:              pod.Name,
+		Labels:            maps.Clone(pod.Labels),
+		Annotations:       maps.Clone(pod.Annotations),
 		Owners:            owners,
 		Phase:             string(pod.Status.Phase),
 		CreationTimestamp: pod.CreationTimestamp.Time,

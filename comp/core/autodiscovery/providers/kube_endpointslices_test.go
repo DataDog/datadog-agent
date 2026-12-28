@@ -21,7 +21,6 @@ import (
 	"github.com/stretchr/testify/require"
 	v1 "k8s.io/api/core/v1"
 	discv1 "k8s.io/api/discovery/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/informers"
@@ -44,10 +43,9 @@ func TestParseKubeServiceAnnotationsForEndpointSlices(t *testing.T) {
 		{
 			name: "valid annotations",
 			service: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					UID: types.UID("test"),
-					Annotations: map[string]string{
-						"ad.datadoghq.com/endpoints.checks": `{
+				UID: types.UID("test"),
+				Annotations: map[string]string{
+					"ad.datadoghq.com/endpoints.checks": `{
 							"http_check": {
 								"instances": [
 									{
@@ -58,10 +56,9 @@ func TestParseKubeServiceAnnotationsForEndpointSlices(t *testing.T) {
 								]
 							}
 						}`,
-					},
-					Name:      "myservice",
-					Namespace: "default",
 				},
+				Name:      "myservice",
+				Namespace: "default",
 			},
 			expectedOut: []configInfoSlices{
 				{
@@ -82,14 +79,12 @@ func TestParseKubeServiceAnnotationsForEndpointSlices(t *testing.T) {
 		{
 			name: "service without endpoint annotations",
 			service: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					UID: types.UID("test"),
-					Annotations: map[string]string{
-						"some.other.annotation": "value",
-					},
-					Name:      "myservice",
-					Namespace: "default",
+				UID: types.UID("test"),
+				Annotations: map[string]string{
+					"some.other.annotation": "value",
 				},
+				Name:      "myservice",
+				Namespace: "default",
 			},
 			expectedOut: nil,
 		},
@@ -142,12 +137,10 @@ func TestGenerateConfigFromSlice(t *testing.T) {
 			name:        "EndpointSlice without TargetRef",
 			resolveMode: "auto",
 			slice: &discv1.EndpointSlice{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "myservice-abc",
-					Namespace: "default",
-					Labels: map[string]string{
-						"kubernetes.io/service-name": "myservice",
-					},
+				Name:      "myservice-abc",
+				Namespace: "default",
+				Labels: map[string]string{
+					"kubernetes.io/service-name": "myservice",
 				},
 				Endpoints: []discv1.Endpoint{
 					{Addresses: []string{"10.0.0.1"}},
@@ -188,12 +181,10 @@ func TestGenerateConfigFromSlice(t *testing.T) {
 			name:        "EndpointSlice with TargetRef and auto mode",
 			resolveMode: "auto",
 			slice: &discv1.EndpointSlice{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "myservice-abc",
-					Namespace: "default",
-					Labels: map[string]string{
-						"kubernetes.io/service-name": "myservice",
-					},
+				Name:      "myservice-abc",
+				Namespace: "default",
+				Labels: map[string]string{
+					"kubernetes.io/service-name": "myservice",
 				},
 				Endpoints: []discv1.Endpoint{
 					{
@@ -250,12 +241,10 @@ func TestGenerateConfigFromSlice(t *testing.T) {
 			name:        "EndpointSlice with TargetRef but resolve=ip",
 			resolveMode: "ip",
 			slice: &discv1.EndpointSlice{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "myservice-abc",
-					Namespace: "default",
-					Labels: map[string]string{
-						"kubernetes.io/service-name": "myservice",
-					},
+				Name:      "myservice-abc",
+				Namespace: "default",
+				Labels: map[string]string{
+					"kubernetes.io/service-name": "myservice",
 				},
 				Endpoints: []discv1.Endpoint{
 					{
@@ -320,11 +309,9 @@ func TestGenerateConfigFromSliceConditions(t *testing.T) {
 	boolPtr := func(b bool) *bool { return &b }
 
 	slice := &discv1.EndpointSlice{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "myservice-abc",
-			Namespace: "default",
-			Labels:    map[string]string{"kubernetes.io/service-name": "myservice"},
-		},
+		Name:      "myservice-abc",
+		Namespace: "default",
+		Labels:    map[string]string{"kubernetes.io/service-name": "myservice"},
 		Endpoints: []discv1.Endpoint{
 			// Ready
 			{Addresses: []string{"10.0.0.1"}, Conditions: discv1.EndpointConditions{Ready: boolPtr(true)}},
@@ -355,26 +342,22 @@ func TestGenerateConfigFromSliceConditions(t *testing.T) {
 
 func TestEndpointSlice_InvalidateOnServiceAdd(t *testing.T) {
 	serviceWithoutEndpointAnnotations := &v1.Service{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "service-no-endpoint-annotations",
-			Namespace: "default",
-			UID:       types.UID("service-no-endpoint-annotations-uid"),
-			Annotations: map[string]string{
-				"some.annotation": "some-value",
-			},
+		Name:      "service-no-endpoint-annotations",
+		Namespace: "default",
+		UID:       types.UID("service-no-endpoint-annotations-uid"),
+		Annotations: map[string]string{
+			"some.annotation": "some-value",
 		},
 	}
 
 	serviceWithEndpointAnnotations := &v1.Service{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "service-with-endpoint-annotations",
-			Namespace: "default",
-			UID:       types.UID("service-with-endpoint-annotations-uid"),
-			Annotations: map[string]string{
-				"ad.datadoghq.com/endpoints.check_names":  "[\"http_check\"]",
-				"ad.datadoghq.com/endpoints.init_configs": "[{}]",
-				"ad.datadoghq.com/endpoints.instances":    "[{\"url\": \"http://%%host%%\"}]",
-			},
+		Name:      "service-with-endpoint-annotations",
+		Namespace: "default",
+		UID:       types.UID("service-with-endpoint-annotations-uid"),
+		Annotations: map[string]string{
+			"ad.datadoghq.com/endpoints.check_names":  "[\"http_check\"]",
+			"ad.datadoghq.com/endpoints.init_configs": "[{}]",
+			"ad.datadoghq.com/endpoints.instances":    "[{\"url\": \"http://%%host%%\"}]",
 		},
 	}
 
@@ -410,21 +393,17 @@ func TestEndpointSlice_InvalidateOnServiceAdd(t *testing.T) {
 
 func TestEndpointSlice_InvalidateOnServiceDelete(t *testing.T) {
 	service := &v1.Service{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "service-1",
-			Namespace: "default",
-			UID:       types.UID("service-1-uid"),
-		},
+		Name:      "service-1",
+		Namespace: "default",
+		UID:       types.UID("service-1-uid"),
 	}
 
 	serviceWithAnnotations := &v1.Service{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "service-2",
-			Namespace: "default",
-			UID:       types.UID("service-2-uid"),
-			Annotations: map[string]string{
-				"ad.datadoghq.com/endpoints.checks": `{"http_check": {"instances": [{"url": "http://%%host%%"}]}}`,
-			},
+		Name:      "service-2",
+		Namespace: "default",
+		UID:       types.UID("service-2-uid"),
+		Annotations: map[string]string{
+			"ad.datadoghq.com/endpoints.checks": `{"http_check": {"instances": [{"url": "http://%%host%%"}]}}`,
 		},
 	}
 
@@ -474,42 +453,34 @@ func TestEndpointSlice_InvalidateOnServiceDelete(t *testing.T) {
 
 func TestEndpointSlice_InvalidateOnServiceUpdate(t *testing.T) {
 	s88 := &v1.Service{
-		ObjectMeta: metav1.ObjectMeta{
-			ResourceVersion: "88",
-			Name:            "test-svc",
-			Namespace:       "default",
-		},
+		ResourceVersion: "88",
+		Name:            "test-svc",
+		Namespace:       "default",
 	}
 	s89 := &v1.Service{
-		ObjectMeta: metav1.ObjectMeta{
-			ResourceVersion: "89",
-			Name:            "test-svc",
-			Namespace:       "default",
-			Annotations: map[string]string{
-				"ad.datadoghq.com/endpoints.check_names":  "[\"http_check\"]",
-				"ad.datadoghq.com/endpoints.init_configs": "[{}]",
-				"ad.datadoghq.com/endpoints.instances":    "[{\"name\": \"My endpoint\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
-			},
+		ResourceVersion: "89",
+		Name:            "test-svc",
+		Namespace:       "default",
+		Annotations: map[string]string{
+			"ad.datadoghq.com/endpoints.check_names":  "[\"http_check\"]",
+			"ad.datadoghq.com/endpoints.init_configs": "[{}]",
+			"ad.datadoghq.com/endpoints.instances":    "[{\"name\": \"My endpoint\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
 		},
 	}
 	s90 := &v1.Service{
-		ObjectMeta: metav1.ObjectMeta{
-			ResourceVersion: "90",
-			Name:            "test-svc",
-			Namespace:       "default",
-			Annotations: map[string]string{
-				"ad.datadoghq.com/endpoints.check_names":  "[\"http_check\"]",
-				"ad.datadoghq.com/endpoints.init_configs": "[{}]",
-				"ad.datadoghq.com/endpoints.instances":    "[{\"name\": \"My endpoint\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
-			},
+		ResourceVersion: "90",
+		Name:            "test-svc",
+		Namespace:       "default",
+		Annotations: map[string]string{
+			"ad.datadoghq.com/endpoints.check_names":  "[\"http_check\"]",
+			"ad.datadoghq.com/endpoints.init_configs": "[{}]",
+			"ad.datadoghq.com/endpoints.instances":    "[{\"name\": \"My endpoint\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
 		},
 	}
 	s91 := &v1.Service{
-		ObjectMeta: metav1.ObjectMeta{
-			ResourceVersion: "91",
-			Name:            "test-svc",
-			Namespace:       "default",
-		},
+		ResourceVersion: "91",
+		Name:            "test-svc",
+		Namespace:       "default",
 	}
 	invalid := &v1.Pod{}
 
@@ -578,12 +549,10 @@ func TestEndpointSlice_InvalidateOnEndpointSliceUpdate(t *testing.T) {
 	portName := "http"
 
 	testService := &v1.Service{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-svc",
-			Namespace: "default",
-			Annotations: map[string]string{
-				"ad.datadoghq.com/endpoints.check_names": `["http_check"]`,
-			},
+		Name:      "test-svc",
+		Namespace: "default",
+		Annotations: map[string]string{
+			"ad.datadoghq.com/endpoints.check_names": `["http_check"]`,
 		},
 	}
 
@@ -596,24 +565,20 @@ func TestEndpointSlice_InvalidateOnEndpointSliceUpdate(t *testing.T) {
 		{
 			name: "Same resource version - no invalidation",
 			oldSlice: &discv1.EndpointSlice{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-					Namespace:       "default",
-					Labels: map[string]string{
-						"kubernetes.io/service-name": "test-svc",
-					},
+				ResourceVersion: "123",
+				Namespace:       "default",
+				Labels: map[string]string{
+					"kubernetes.io/service-name": "test-svc",
 				},
 				Endpoints: []discv1.Endpoint{
 					{Addresses: []string{"10.0.0.1"}},
 				},
 			},
 			newSlice: &discv1.EndpointSlice{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-					Namespace:       "default",
-					Labels: map[string]string{
-						"kubernetes.io/service-name": "test-svc",
-					},
+				ResourceVersion: "123",
+				Namespace:       "default",
+				Labels: map[string]string{
+					"kubernetes.io/service-name": "test-svc",
 				},
 				Endpoints: []discv1.Endpoint{
 					{Addresses: []string{"10.0.0.1"}},
@@ -624,12 +589,10 @@ func TestEndpointSlice_InvalidateOnEndpointSliceUpdate(t *testing.T) {
 		{
 			name: "Different resource version, same endpoints - no invalidation",
 			oldSlice: &discv1.EndpointSlice{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-					Namespace:       "default",
-					Labels: map[string]string{
-						"kubernetes.io/service-name": "test-svc",
-					},
+				ResourceVersion: "123",
+				Namespace:       "default",
+				Labels: map[string]string{
+					"kubernetes.io/service-name": "test-svc",
 				},
 				Endpoints: []discv1.Endpoint{
 					{Addresses: []string{"10.0.0.1"}},
@@ -640,12 +603,10 @@ func TestEndpointSlice_InvalidateOnEndpointSliceUpdate(t *testing.T) {
 				},
 			},
 			newSlice: &discv1.EndpointSlice{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "124",
-					Namespace:       "default",
-					Labels: map[string]string{
-						"kubernetes.io/service-name": "test-svc",
-					},
+				ResourceVersion: "124",
+				Namespace:       "default",
+				Labels: map[string]string{
+					"kubernetes.io/service-name": "test-svc",
 				},
 				Endpoints: []discv1.Endpoint{
 					{Addresses: []string{"10.0.0.1"}},
@@ -660,12 +621,10 @@ func TestEndpointSlice_InvalidateOnEndpointSliceUpdate(t *testing.T) {
 		{
 			name: "Endpoint added - invalidate",
 			oldSlice: &discv1.EndpointSlice{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-					Namespace:       "default",
-					Labels: map[string]string{
-						"kubernetes.io/service-name": "test-svc",
-					},
+				ResourceVersion: "123",
+				Namespace:       "default",
+				Labels: map[string]string{
+					"kubernetes.io/service-name": "test-svc",
 				},
 				Endpoints: []discv1.Endpoint{
 					{Addresses: []string{"10.0.0.1"}},
@@ -675,12 +634,10 @@ func TestEndpointSlice_InvalidateOnEndpointSliceUpdate(t *testing.T) {
 				},
 			},
 			newSlice: &discv1.EndpointSlice{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "124",
-					Namespace:       "default",
-					Labels: map[string]string{
-						"kubernetes.io/service-name": "test-svc",
-					},
+				ResourceVersion: "124",
+				Namespace:       "default",
+				Labels: map[string]string{
+					"kubernetes.io/service-name": "test-svc",
 				},
 				Endpoints: []discv1.Endpoint{
 					{Addresses: []string{"10.0.0.1"}},
@@ -695,12 +652,10 @@ func TestEndpointSlice_InvalidateOnEndpointSliceUpdate(t *testing.T) {
 		{
 			name: "IP address changed - invalidate",
 			oldSlice: &discv1.EndpointSlice{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-					Namespace:       "default",
-					Labels: map[string]string{
-						"kubernetes.io/service-name": "test-svc",
-					},
+				ResourceVersion: "123",
+				Namespace:       "default",
+				Labels: map[string]string{
+					"kubernetes.io/service-name": "test-svc",
 				},
 				Endpoints: []discv1.Endpoint{
 					{Addresses: []string{"10.0.0.1"}},
@@ -711,12 +666,10 @@ func TestEndpointSlice_InvalidateOnEndpointSliceUpdate(t *testing.T) {
 				},
 			},
 			newSlice: &discv1.EndpointSlice{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "124",
-					Namespace:       "default",
-					Labels: map[string]string{
-						"kubernetes.io/service-name": "test-svc",
-					},
+				ResourceVersion: "124",
+				Namespace:       "default",
+				Labels: map[string]string{
+					"kubernetes.io/service-name": "test-svc",
 				},
 				Endpoints: []discv1.Endpoint{
 					{Addresses: []string{"10.0.0.1"}},
@@ -769,12 +722,10 @@ func TestEndpointSlice_ConcurrentIsUpToDateAndInvalidate(t *testing.T) {
 	port80 := int32(80)
 
 	baseSlice := &discv1.EndpointSlice{
-		ObjectMeta: metav1.ObjectMeta{
-			ResourceVersion: "1",
-			Namespace:       "default",
-			Labels: map[string]string{
-				"kubernetes.io/service-name": "test-svc",
-			},
+		ResourceVersion: "1",
+		Namespace:       "default",
+		Labels: map[string]string{
+			"kubernetes.io/service-name": "test-svc",
 		},
 		Endpoints: []discv1.Endpoint{
 			{Addresses: []string{"10.0.0.1"}},
@@ -869,9 +820,7 @@ func TestHasEndpointSliceAnnotations(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			svc := &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					Annotations: tc.annotations,
-				},
+				Annotations: tc.annotations,
 			}
 			result := hasEndpointSliceAnnotations(svc)
 			assert.Equal(t, tc.expected, result)
@@ -891,13 +840,11 @@ func TestKubeEndpointSlicesHealthPlatformReporting(t *testing.T) {
 	const issueID = "ad-annotation:default/withErrors"
 
 	svc := &v1.Service{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "withErrors",
-			Namespace: "default",
-			UID:       "123",
-			Annotations: map[string]string{
-				"ad.datadoghq.com/endpoints.checks": `{"some_check": {"instances": [{"url" "%%host%%"}]}}`, // Invalid JSON (missing ":" after "url")
-			},
+		Name:      "withErrors",
+		Namespace: "default",
+		UID:       "123",
+		Annotations: map[string]string{
+			"ad.datadoghq.com/endpoints.checks": `{"some_check": {"instances": [{"url" "%%host%%"}]}}`, // Invalid JSON (missing ":" after "url")
 		},
 	}
 

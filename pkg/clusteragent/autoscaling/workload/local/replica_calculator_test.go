@@ -18,7 +18,6 @@ import (
 
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/clock"
 
 	datadoghqcommon "github.com/DataDog/datadog-operator/api/datadoghq/common"
@@ -175,14 +174,10 @@ func TestCalculateUtilizationPodResource(t *testing.T) {
 			name: "Pods with empty query results",
 			pods: []*workloadmeta.KubernetesPod{
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesPod,
-						ID:   "foo-bar",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "pod-name1",
-						Namespace: "default",
-					},
+					Kind:      workloadmeta.KindKubernetesPod,
+					ID:        "foo-bar",
+					Name:      "pod-name1",
+					Namespace: "default",
 					Containers: []workloadmeta.OrchestratorContainer{
 						{
 							ID: "container-id1",
@@ -203,14 +198,10 @@ func TestCalculateUtilizationPodResource(t *testing.T) {
 			name: "Pods with no corresponding metrics data",
 			pods: []*workloadmeta.KubernetesPod{
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesPod,
-						ID:   "foo-bar",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "pod-name1",
-						Namespace: "default",
-					},
+					Kind:      workloadmeta.KindKubernetesPod,
+					ID:        "foo-bar",
+					Name:      "pod-name1",
+					Namespace: "default",
 					Containers: []workloadmeta.OrchestratorContainer{
 						{
 							ID: "container-id1",
@@ -243,14 +234,10 @@ func TestCalculateUtilizationPodResource(t *testing.T) {
 			name: "Single pod and container",
 			pods: []*workloadmeta.KubernetesPod{
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesPod,
-						ID:   "foo-bar",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "pod-name1",
-						Namespace: "default",
-					},
+					Kind:      workloadmeta.KindKubernetesPod,
+					ID:        "foo-bar",
+					Name:      "pod-name1",
+					Namespace: "default",
 					Containers: []workloadmeta.OrchestratorContainer{
 						{
 							ID:   "container-id1",
@@ -289,14 +276,10 @@ func TestCalculateUtilizationPodResource(t *testing.T) {
 			name: "Single pod, multiple containers",
 			pods: []*workloadmeta.KubernetesPod{
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesPod,
-						ID:   "foo-bar",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "pod-name1",
-						Namespace: "default",
-					},
+					Kind:      workloadmeta.KindKubernetesPod,
+					ID:        "foo-bar",
+					Name:      "pod-name1",
+					Namespace: "default",
 					Containers: []workloadmeta.OrchestratorContainer{
 						{
 							ID:   "container-id1",
@@ -347,14 +330,10 @@ func TestCalculateUtilizationPodResource(t *testing.T) {
 			name: "Multiple single-container pods",
 			pods: []*workloadmeta.KubernetesPod{
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesPod,
-						ID:   "foo-bar",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "pod-name1",
-						Namespace: "default",
-					},
+					Kind:      workloadmeta.KindKubernetesPod,
+					ID:        "foo-bar",
+					Name:      "pod-name1",
+					Namespace: "default",
 					Containers: []workloadmeta.OrchestratorContainer{
 						{
 							ID:   "container-id1",
@@ -367,14 +346,10 @@ func TestCalculateUtilizationPodResource(t *testing.T) {
 					},
 				},
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesPod,
-						ID:   "foo-bar",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "pod-name2",
-						Namespace: "default",
-					},
+					Kind:      workloadmeta.KindKubernetesPod,
+					ID:        "foo-bar",
+					Name:      "pod-name2",
+					Namespace: "default",
 					Containers: []workloadmeta.OrchestratorContainer{
 						{
 							ID:   "container-id2",
@@ -422,14 +397,10 @@ func TestCalculateUtilizationPodResource(t *testing.T) {
 			name: "Query results missing pod",
 			pods: []*workloadmeta.KubernetesPod{
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesPod,
-						ID:   "foo-bar",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "pod-name1",
-						Namespace: "default",
-					},
+					Kind:      workloadmeta.KindKubernetesPod,
+					ID:        "foo-bar",
+					Name:      "pod-name1",
+					Namespace: "default",
 					Containers: []workloadmeta.OrchestratorContainer{
 						{
 							ID:   "container-id1",
@@ -442,14 +413,10 @@ func TestCalculateUtilizationPodResource(t *testing.T) {
 					},
 				},
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesPod,
-						ID:   "foo-bar",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "pod-name2",
-						Namespace: "default",
-					},
+					Kind:      workloadmeta.KindKubernetesPod,
+					ID:        "foo-bar",
+					Name:      "pod-name2",
+					Namespace: "default",
 					Containers: []workloadmeta.OrchestratorContainer{
 						{
 							ID:   "container-id2",
@@ -546,14 +513,10 @@ func TestCalculateUtilizationContainerResource(t *testing.T) {
 			name: "Pods with empty query results",
 			pods: []*workloadmeta.KubernetesPod{
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesPod,
-						ID:   "foo-bar",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "pod-name1",
-						Namespace: "default",
-					},
+					Kind:      workloadmeta.KindKubernetesPod,
+					ID:        "foo-bar",
+					Name:      "pod-name1",
+					Namespace: "default",
 					Containers: []workloadmeta.OrchestratorContainer{
 						{
 							ID: "container-id1",
@@ -574,14 +537,10 @@ func TestCalculateUtilizationContainerResource(t *testing.T) {
 			name: "Pods with no corresponding metrics data",
 			pods: []*workloadmeta.KubernetesPod{
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesPod,
-						ID:   "foo-bar",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "pod-name1",
-						Namespace: "default",
-					},
+					Kind:      workloadmeta.KindKubernetesPod,
+					ID:        "foo-bar",
+					Name:      "pod-name1",
+					Namespace: "default",
 					Containers: []workloadmeta.OrchestratorContainer{
 						{
 							ID: "container-id1",
@@ -614,14 +573,10 @@ func TestCalculateUtilizationContainerResource(t *testing.T) {
 			name: "Single pod and container",
 			pods: []*workloadmeta.KubernetesPod{
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesPod,
-						ID:   "foo-bar",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "pod-name1",
-						Namespace: "default",
-					},
+					Kind:      workloadmeta.KindKubernetesPod,
+					ID:        "foo-bar",
+					Name:      "pod-name1",
+					Namespace: "default",
 					Containers: []workloadmeta.OrchestratorContainer{
 						{
 							ID:   "container-id1",
@@ -660,14 +615,10 @@ func TestCalculateUtilizationContainerResource(t *testing.T) {
 			name: "Single pod, multiple containers",
 			pods: []*workloadmeta.KubernetesPod{
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesPod,
-						ID:   "foo-bar",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "pod-name1",
-						Namespace: "default",
-					},
+					Kind:      workloadmeta.KindKubernetesPod,
+					ID:        "foo-bar",
+					Name:      "pod-name1",
+					Namespace: "default",
 					Containers: []workloadmeta.OrchestratorContainer{
 						{
 							ID:   "container-id1",
@@ -718,14 +669,10 @@ func TestCalculateUtilizationContainerResource(t *testing.T) {
 			name: "Multiple single-container pods",
 			pods: []*workloadmeta.KubernetesPod{
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesPod,
-						ID:   "foo-bar",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "pod-name1",
-						Namespace: "default",
-					},
+					Kind:      workloadmeta.KindKubernetesPod,
+					ID:        "foo-bar",
+					Name:      "pod-name1",
+					Namespace: "default",
 					Containers: []workloadmeta.OrchestratorContainer{
 						{
 							ID:   "container-id1-1",
@@ -738,14 +685,10 @@ func TestCalculateUtilizationContainerResource(t *testing.T) {
 					},
 				},
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesPod,
-						ID:   "foo-bar",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "pod-name2",
-						Namespace: "default",
-					},
+					Kind:      workloadmeta.KindKubernetesPod,
+					ID:        "foo-bar",
+					Name:      "pod-name2",
+					Namespace: "default",
 					Containers: []workloadmeta.OrchestratorContainer{
 						{
 							ID:   "container-id1-2",
@@ -793,14 +736,10 @@ func TestCalculateUtilizationContainerResource(t *testing.T) {
 			name: "Query results missing pod",
 			pods: []*workloadmeta.KubernetesPod{
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesPod,
-						ID:   "foo-bar",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "pod-name1",
-						Namespace: "default",
-					},
+					Kind:      workloadmeta.KindKubernetesPod,
+					ID:        "foo-bar",
+					Name:      "pod-name1",
+					Namespace: "default",
 					Containers: []workloadmeta.OrchestratorContainer{
 						{
 							ID:   "container-id1",
@@ -813,14 +752,10 @@ func TestCalculateUtilizationContainerResource(t *testing.T) {
 					},
 				},
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesPod,
-						ID:   "foo-bar",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "pod-name2",
-						Namespace: "default",
-					},
+					Kind:      workloadmeta.KindKubernetesPod,
+					ID:        "foo-bar",
+					Name:      "pod-name2",
+					Namespace: "default",
 					Containers: []workloadmeta.OrchestratorContainer{
 						{
 							ID:   "container-id1-2",
@@ -957,14 +892,10 @@ func TestRecommend(t *testing.T) {
 			name: "Pods with empty query results",
 			pods: []*workloadmeta.KubernetesPod{
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesPod,
-						ID:   "foo-bar",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "pod-name1",
-						Namespace: "default",
-					},
+					Kind:      workloadmeta.KindKubernetesPod,
+					ID:        "foo-bar",
+					Name:      "pod-name1",
+					Namespace: "default",
 					Containers: []workloadmeta.OrchestratorContainer{
 						{
 							ID: "container-id1",
@@ -986,14 +917,10 @@ func TestRecommend(t *testing.T) {
 			name: "Pods with no corresponding metrics data",
 			pods: []*workloadmeta.KubernetesPod{
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesPod,
-						ID:   "foo-bar",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "pod-name1",
-						Namespace: "default",
-					},
+					Kind:      workloadmeta.KindKubernetesPod,
+					ID:        "foo-bar",
+					Name:      "pod-name1",
+					Namespace: "default",
 					Containers: []workloadmeta.OrchestratorContainer{
 						{
 							ID: "container-id1",
@@ -1027,14 +954,10 @@ func TestRecommend(t *testing.T) {
 			name: "Scale down expected",
 			pods: []*workloadmeta.KubernetesPod{
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesPod,
-						ID:   "foo-bar",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "pod-name1",
-						Namespace: "default",
-					},
+					Kind:      workloadmeta.KindKubernetesPod,
+					ID:        "foo-bar",
+					Name:      "pod-name1",
+					Namespace: "default",
 					Containers: []workloadmeta.OrchestratorContainer{
 						{
 							ID:   "container-id1",
@@ -1055,14 +978,10 @@ func TestRecommend(t *testing.T) {
 					},
 				},
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesPod,
-						ID:   "foo-bar-two",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "pod-name2",
-						Namespace: "default",
-					},
+					Kind:      workloadmeta.KindKubernetesPod,
+					ID:        "foo-bar-two",
+					Name:      "pod-name2",
+					Namespace: "default",
 					Containers: []workloadmeta.OrchestratorContainer{
 						{
 							ID:   "container-id1",
@@ -1075,14 +994,10 @@ func TestRecommend(t *testing.T) {
 					},
 				},
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesPod,
-						ID:   "foo-bar-two",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "pod-name3",
-						Namespace: "default",
-					},
+					Kind:      workloadmeta.KindKubernetesPod,
+					ID:        "foo-bar-two",
+					Name:      "pod-name3",
+					Namespace: "default",
 					Containers: []workloadmeta.OrchestratorContainer{
 						{
 							ID:   "container-id1",
@@ -1095,14 +1010,10 @@ func TestRecommend(t *testing.T) {
 					},
 				},
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesPod,
-						ID:   "foo-bar-two",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "pod-name4",
-						Namespace: "default",
-					},
+					Kind:      workloadmeta.KindKubernetesPod,
+					ID:        "foo-bar-two",
+					Name:      "pod-name4",
+					Namespace: "default",
 					Containers: []workloadmeta.OrchestratorContainer{
 						{
 							ID:   "container-id1",
@@ -1173,14 +1084,10 @@ func TestRecommend(t *testing.T) {
 			name: "Scale up expected",
 			pods: []*workloadmeta.KubernetesPod{
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesPod,
-						ID:   "foo-bar",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "pod-name1",
-						Namespace: "default",
-					},
+					Kind:      workloadmeta.KindKubernetesPod,
+					ID:        "foo-bar",
+					Name:      "pod-name1",
+					Namespace: "default",
 					Containers: []workloadmeta.OrchestratorContainer{
 						{
 							ID:   "container-id1",
@@ -1201,14 +1108,10 @@ func TestRecommend(t *testing.T) {
 					},
 				},
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesPod,
-						ID:   "foo-bar-two",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "pod-name2",
-						Namespace: "default",
-					},
+					Kind:      workloadmeta.KindKubernetesPod,
+					ID:        "foo-bar-two",
+					Name:      "pod-name2",
+					Namespace: "default",
 					Containers: []workloadmeta.OrchestratorContainer{
 						{
 							ID:   "container-id1",
@@ -1221,14 +1124,10 @@ func TestRecommend(t *testing.T) {
 					},
 				},
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesPod,
-						ID:   "foo-bar-three",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "pod-name3",
-						Namespace: "default",
-					},
+					Kind:      workloadmeta.KindKubernetesPod,
+					ID:        "foo-bar-three",
+					Name:      "pod-name3",
+					Namespace: "default",
 					Containers: []workloadmeta.OrchestratorContainer{
 						{
 							ID:   "container-id1",
@@ -1241,14 +1140,10 @@ func TestRecommend(t *testing.T) {
 					},
 				},
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesPod,
-						ID:   "foo-bar-four",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "pod-name4",
-						Namespace: "default",
-					},
+					Kind:      workloadmeta.KindKubernetesPod,
+					ID:        "foo-bar-four",
+					Name:      "pod-name4",
+					Namespace: "default",
 					Containers: []workloadmeta.OrchestratorContainer{
 						{
 							ID:   "container-id1",
@@ -1319,14 +1214,10 @@ func TestRecommend(t *testing.T) {
 			name: "Missing pod data reverses scaleDirection",
 			pods: []*workloadmeta.KubernetesPod{
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesPod,
-						ID:   "foo-bar",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "pod-name1",
-						Namespace: "default",
-					},
+					Kind:      workloadmeta.KindKubernetesPod,
+					ID:        "foo-bar",
+					Name:      "pod-name1",
+					Namespace: "default",
 					Containers: []workloadmeta.OrchestratorContainer{
 						{
 							ID:   "container-id1",
@@ -1339,14 +1230,10 @@ func TestRecommend(t *testing.T) {
 					},
 				},
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesPod,
-						ID:   "foo-bar",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "pod-name2",
-						Namespace: "default",
-					},
+					Kind:      workloadmeta.KindKubernetesPod,
+					ID:        "foo-bar",
+					Name:      "pod-name2",
+					Namespace: "default",
 					Containers: []workloadmeta.OrchestratorContainer{
 						{
 							ID:   "container-id1",
@@ -1359,14 +1246,10 @@ func TestRecommend(t *testing.T) {
 					},
 				},
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesPod,
-						ID:   "foo-bar",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "pod-name3",
-						Namespace: "default",
-					},
+					Kind:      workloadmeta.KindKubernetesPod,
+					ID:        "foo-bar",
+					Name:      "pod-name3",
+					Namespace: "default",
 					Containers: []workloadmeta.OrchestratorContainer{
 						{
 							ID:   "container-id1",
@@ -1379,14 +1262,10 @@ func TestRecommend(t *testing.T) {
 					},
 				},
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesPod,
-						ID:   "foo-bar",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "pod-name4",
-						Namespace: "default",
-					},
+					Kind:      workloadmeta.KindKubernetesPod,
+					ID:        "foo-bar",
+					Name:      "pod-name4",
+					Namespace: "default",
 					Containers: []workloadmeta.OrchestratorContainer{
 						{
 							ID:   "container-id1",
@@ -1438,14 +1317,10 @@ func TestRecommend(t *testing.T) {
 			name: "Missing pod data changes recommendation",
 			pods: []*workloadmeta.KubernetesPod{
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesPod,
-						ID:   "foo-bar",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "pod-name1",
-						Namespace: "default",
-					},
+					Kind:      workloadmeta.KindKubernetesPod,
+					ID:        "foo-bar",
+					Name:      "pod-name1",
+					Namespace: "default",
 					Containers: []workloadmeta.OrchestratorContainer{
 						{
 							ID:   "container-id1",
@@ -1458,14 +1333,10 @@ func TestRecommend(t *testing.T) {
 					},
 				},
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesPod,
-						ID:   "foo-bar-two",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "pod-name2",
-						Namespace: "default",
-					},
+					Kind:      workloadmeta.KindKubernetesPod,
+					ID:        "foo-bar-two",
+					Name:      "pod-name2",
+					Namespace: "default",
 					Containers: []workloadmeta.OrchestratorContainer{
 						{
 							ID:   "container-id2",
@@ -1478,14 +1349,10 @@ func TestRecommend(t *testing.T) {
 					},
 				},
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesPod,
-						ID:   "foo-bar-three",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "pod-name3",
-						Namespace: "default",
-					},
+					Kind:      workloadmeta.KindKubernetesPod,
+					ID:        "foo-bar-three",
+					Name:      "pod-name3",
+					Namespace: "default",
 					Containers: []workloadmeta.OrchestratorContainer{
 						{
 							ID:   "container-id1",
@@ -1498,14 +1365,10 @@ func TestRecommend(t *testing.T) {
 					},
 				},
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesPod,
-						ID:   "foo-bar-four",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "pod-name4",
-						Namespace: "default",
-					},
+					Kind:      workloadmeta.KindKubernetesPod,
+					ID:        "foo-bar-four",
+					Name:      "pod-name4",
+					Namespace: "default",
 					Containers: []workloadmeta.OrchestratorContainer{
 						{
 							ID:   "container-id1",
@@ -1705,15 +1568,11 @@ func TestCalculateHorizontalRecommendations(t *testing.T) {
 
 			dpaSpec := tc.dpaSpec
 			dpa := &datadoghq.DatadogPodAutoscaler{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "DatadogPodAutoscaler",
-					APIVersion: "datadoghq.com/v1alpha2",
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      deploymentName,
-					Namespace: ns,
-				},
-				Spec: dpaSpec,
+				Kind:       "DatadogPodAutoscaler",
+				APIVersion: "datadoghq.com/v1alpha2",
+				Name:       deploymentName,
+				Namespace:  ns,
+				Spec:       dpaSpec,
 				Status: datadoghqcommon.DatadogPodAutoscalerStatus{
 					Conditions: []datadoghqcommon.DatadogPodAutoscalerCondition{},
 				},

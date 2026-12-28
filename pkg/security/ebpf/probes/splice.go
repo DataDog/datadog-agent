@@ -13,35 +13,25 @@ import manager "github.com/DataDog/ebpf-manager"
 func getSpliceProbes(fentry bool) []*manager.Probe {
 	var spliceProbes = []*manager.Probe{
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "rethook_get_pipe_info",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "rethook_get_pipe_info",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_get_pipe_info",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_get_pipe_info",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_io_issue_sqe",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_io_issue_sqe",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "rethook_io_issue_sqe",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "rethook_io_issue_sqe",
 		},
 	}
 
 	spliceProbes = append(spliceProbes, ExpandSyscallProbes(&manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID: SecurityAgentUID,
-		},
+		UID:             SecurityAgentUID,
 		SyscallFuncName: "splice",
 	}, fentry, EntryAndExit)...)
 	return spliceProbes

@@ -140,10 +140,8 @@ func (n *nginxSidecarPattern) MutatePod(pod *corev1.Pod, ns string, client dynam
 
 	pod.Spec.Volumes = append(pod.Spec.Volumes, corev1.Volume{
 		Name: moduleVolumeName,
-		VolumeSource: corev1.VolumeSource{
-			EmptyDir: &corev1.EmptyDirVolumeSource{
-				SizeLimit: resource.NewScaledQuantity(50, resource.Mega),
-			},
+		EmptyDir: &corev1.EmptyDirVolumeSource{
+			SizeLimit: resource.NewScaledQuantity(50, resource.Mega),
 		},
 	})
 

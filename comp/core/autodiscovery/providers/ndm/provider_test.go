@@ -536,9 +536,9 @@ func (h *fakeBoth) Snapshot(docs map[string]json.RawMessage) map[string]error {
 }
 
 func TestUpdateBothRendersAndSnapshotsAHandlerThatDoesEach(t *testing.T) {
-	h := &fakeBoth{fakeHandler: fakeHandler{key: "snmp", configs: map[string][]integration.Config{
+	h := &fakeBoth{key: "snmp", configs: map[string][]integration.Config{
 		"path-a": {snmpConfig("10.0.0.1")},
-	}}}
+	}}
 	p := newTestProvider(t, h)
 	ch := p.Stream(t.Context())
 
@@ -677,7 +677,7 @@ func keysOf(docs map[string]json.RawMessage) []string {
 
 func TestUpdateKeepsBothReasonsWhenAHandlerDoingEachFailsAtBoth(t *testing.T) {
 	h := &fakeBoth{
-		fakeHandler: fakeHandler{key: "snmp", err: errors.New("render failed")},
+		key: "snmp", err: errors.New("render failed"),
 		snapshotErr: errors.New("snapshot failed"),
 	}
 	p := newTestProvider(t, h)

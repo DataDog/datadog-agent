@@ -3541,14 +3541,10 @@ func TestSkippedDueToResources(t *testing.T) {
 
 func newTestNamespace(name string, labels map[string]string) workloadmeta.KubernetesMetadata {
 	return workloadmeta.KubernetesMetadata{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesMetadata,
-			ID:   string(util.GenerateKubeMetadataEntityID("", "namespaces", "", name)),
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:   name,
-			Labels: labels,
-		},
+		Kind:   workloadmeta.KindKubernetesMetadata,
+		ID:     string(util.GenerateKubeMetadataEntityID("", "namespaces", "", name)),
+		Name:   name,
+		Labels: labels,
 	}
 }
 

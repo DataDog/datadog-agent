@@ -37,15 +37,13 @@ func TestCRDHandlers_ResourceList(t *testing.T) {
 	// Create processor context
 	cfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)
 	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-		},
-		APIClient: &apiserver.APIClient{},
-		HostName:  "test-host",
+		Cfg:              cfg,
+		Clock:            clock.New(),
+		ClusterID:        "test-cluster-id",
+		MsgGroupID:       1,
+		ManifestProducer: true,
+		APIClient:        &apiserver.APIClient{},
+		HostName:         "test-host",
 	}
 
 	// Convert list
@@ -115,15 +113,13 @@ func TestCRDHandlers_BuildManifestMessageBody(t *testing.T) {
 	cfg.KubeClusterName = "test-cluster"
 
 	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-		},
-		APIClient: &apiserver.APIClient{},
-		HostName:  "test-host",
+		Cfg:              cfg,
+		Clock:            clock.New(),
+		ClusterID:        "test-cluster-id",
+		MsgGroupID:       1,
+		ManifestProducer: true,
+		APIClient:        &apiserver.APIClient{},
+		HostName:         "test-host",
 	}
 
 	// Build manifest message body
@@ -148,17 +144,15 @@ func TestCRDHandlers_BeforeMarshalling(t *testing.T) {
 	// Create processor context
 	cfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)
 	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-			Kind:             "CustomResourceDefinition",
-			APIVersion:       "apiextensions.k8s.io/v1",
-		},
-		APIClient: &apiserver.APIClient{},
-		HostName:  "test-host",
+		Cfg:              cfg,
+		Clock:            clock.New(),
+		ClusterID:        "test-cluster-id",
+		MsgGroupID:       1,
+		ManifestProducer: true,
+		Kind:             "CustomResourceDefinition",
+		APIVersion:       "apiextensions.k8s.io/v1",
+		APIClient:        &apiserver.APIClient{},
+		HostName:         "test-host",
 	}
 
 	// Call BeforeMarshalling
@@ -178,15 +172,13 @@ func TestCRDHandlers_AfterMarshalling(t *testing.T) {
 	// Create processor context
 	cfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)
 	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-		},
-		APIClient: &apiserver.APIClient{},
-		HostName:  "test-host",
+		Cfg:              cfg,
+		Clock:            clock.New(),
+		ClusterID:        "test-cluster-id",
+		MsgGroupID:       1,
+		ManifestProducer: true,
+		APIClient:        &apiserver.APIClient{},
+		HostName:         "test-host",
 	}
 
 	// Test YAML
@@ -207,15 +199,13 @@ func TestCRDHandlers_ScrubBeforeExtraction(t *testing.T) {
 	// Create processor context
 	cfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)
 	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-		},
-		APIClient: &apiserver.APIClient{},
-		HostName:  "test-host",
+		Cfg:              cfg,
+		Clock:            clock.New(),
+		ClusterID:        "test-cluster-id",
+		MsgGroupID:       1,
+		ManifestProducer: true,
+		APIClient:        &apiserver.APIClient{},
+		HostName:         "test-host",
 	}
 
 	// Call ScrubBeforeExtraction
@@ -247,18 +237,16 @@ func TestCRDProcessor_Process(t *testing.T) {
 	cfg.KubeClusterName = "test-cluster"
 
 	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-			NodeType:         orchestrator.K8sCRD,
-			Kind:             "CustomResourceDefinition",
-			APIVersion:       "apiextensions.k8s.io/v1",
-		},
-		APIClient: apiClient,
-		HostName:  "test-host",
+		Cfg:              cfg,
+		Clock:            clock.New(),
+		ClusterID:        "test-cluster-id",
+		MsgGroupID:       1,
+		ManifestProducer: true,
+		NodeType:         orchestrator.K8sCRD,
+		Kind:             "CustomResourceDefinition",
+		APIVersion:       "apiextensions.k8s.io/v1",
+		APIClient:        apiClient,
+		HostName:         "test-host",
 	}
 
 	// Create processor and process custom resource definitions
@@ -348,17 +336,15 @@ func createTestCustomResourceDefinition(name string) *v1.CustomResourceDefinitio
 	creationTime := metav1.NewTime(time.Date(2021, time.April, 16, 14, 30, 0, 0, time.UTC))
 
 	return &v1.CustomResourceDefinition{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:              name,
-			UID:               "test-crd-uid-123",
-			ResourceVersion:   "1234",
-			CreationTimestamp: creationTime,
-			Labels: map[string]string{
-				"app": "my-app",
-			},
-			Annotations: map[string]string{
-				"annotation": "my-annotation",
-			},
+		Name:              name,
+		UID:               "test-crd-uid-123",
+		ResourceVersion:   "1234",
+		CreationTimestamp: creationTime,
+		Labels: map[string]string{
+			"app": "my-app",
+		},
+		Annotations: map[string]string{
+			"annotation": "my-annotation",
 		},
 		Spec: v1.CustomResourceDefinitionSpec{
 			Group: "example.com",

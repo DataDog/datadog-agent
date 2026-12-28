@@ -295,9 +295,8 @@ func TestGenerateConfig(t *testing.T) {
 		{
 			name: "v2 annotations",
 			entity: &workloadmeta.KubernetesPod{
-				EntityMeta: workloadmeta.EntityMeta{
-					Annotations: map[string]string{
-						"ad.datadoghq.com/apache.checks": `{
+				Annotations: map[string]string{
+					"ad.datadoghq.com/apache.checks": `{
 							"http_check": {
 								"instances": [
 									{
@@ -308,10 +307,9 @@ func TestGenerateConfig(t *testing.T) {
 								]
 							}
 						}`,
-						"ad.datadoghq.com/apache.check_names":  "[\"invalid\"]",
-						"ad.datadoghq.com/apache.init_configs": "[{}]",
-						"ad.datadoghq.com/apache.instances":    "[{}]",
-					},
+					"ad.datadoghq.com/apache.check_names":  "[\"invalid\"]",
+					"ad.datadoghq.com/apache.init_configs": "[{}]",
+					"ad.datadoghq.com/apache.instances":    "[{}]",
 				},
 				Containers: []workloadmeta.OrchestratorContainer{
 					{
@@ -336,15 +334,13 @@ func TestGenerateConfig(t *testing.T) {
 		{
 			name: "New + old, new takes over",
 			entity: &workloadmeta.KubernetesPod{
-				EntityMeta: workloadmeta.EntityMeta{
-					Annotations: map[string]string{
-						"ad.datadoghq.com/apache.check_names":                 "[\"http_check\"]",
-						"ad.datadoghq.com/apache.init_configs":                "[{}]",
-						"ad.datadoghq.com/apache.instances":                   "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
-						"service-discovery.datadoghq.com/apache.check_names":  "[\"invalid\"]",
-						"service-discovery.datadoghq.com/apache.init_configs": "[{}]",
-						"service-discovery.datadoghq.com/apache.instances":    "[{}]",
-					},
+				Annotations: map[string]string{
+					"ad.datadoghq.com/apache.check_names":                 "[\"http_check\"]",
+					"ad.datadoghq.com/apache.init_configs":                "[{}]",
+					"ad.datadoghq.com/apache.instances":                   "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
+					"service-discovery.datadoghq.com/apache.check_names":  "[\"invalid\"]",
+					"service-discovery.datadoghq.com/apache.init_configs": "[{}]",
+					"service-discovery.datadoghq.com/apache.instances":    "[{}]",
 				},
 				Containers: []workloadmeta.OrchestratorContainer{
 					{
@@ -369,15 +365,13 @@ func TestGenerateConfig(t *testing.T) {
 		{
 			name: "New annotation prefix, two templates",
 			entity: &workloadmeta.KubernetesPod{
-				EntityMeta: workloadmeta.EntityMeta{
-					Annotations: map[string]string{
-						"ad.datadoghq.com/apache.check_names":  "[\"http_check\"]",
-						"ad.datadoghq.com/apache.init_configs": "[{}]",
-						"ad.datadoghq.com/apache.instances":    "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
-						"ad.datadoghq.com/nginx.check_names":   "[\"http_check\"]",
-						"ad.datadoghq.com/nginx.init_configs":  "[{}]",
-						"ad.datadoghq.com/nginx.instances":     "[{\"name\": \"Other service\", \"url\": \"http://%%host_external%%\", \"timeout\": 1}]",
-					},
+				Annotations: map[string]string{
+					"ad.datadoghq.com/apache.check_names":  "[\"http_check\"]",
+					"ad.datadoghq.com/apache.init_configs": "[{}]",
+					"ad.datadoghq.com/apache.instances":    "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
+					"ad.datadoghq.com/nginx.check_names":   "[\"http_check\"]",
+					"ad.datadoghq.com/nginx.init_configs":  "[{}]",
+					"ad.datadoghq.com/nginx.instances":     "[{\"name\": \"Other service\", \"url\": \"http://%%host_external%%\", \"timeout\": 1}]",
 				},
 				Containers: []workloadmeta.OrchestratorContainer{
 					{
@@ -411,12 +405,10 @@ func TestGenerateConfig(t *testing.T) {
 		{
 			name: "Legacy annotation prefix, two checks in one template",
 			entity: &workloadmeta.KubernetesPod{
-				EntityMeta: workloadmeta.EntityMeta{
-					Annotations: map[string]string{
-						"service-discovery.datadoghq.com/apache.check_names":  "[\"apache\",\"http_check\"]",
-						"service-discovery.datadoghq.com/apache.init_configs": "[{},{}]",
-						"service-discovery.datadoghq.com/apache.instances":    "[{\"apache_status_url\": \"http://%%host%%/server-status?auto\"},{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
-					},
+				Annotations: map[string]string{
+					"service-discovery.datadoghq.com/apache.check_names":  "[\"apache\",\"http_check\"]",
+					"service-discovery.datadoghq.com/apache.init_configs": "[{},{}]",
+					"service-discovery.datadoghq.com/apache.instances":    "[{\"apache_status_url\": \"http://%%host%%/server-status?auto\"},{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
 				},
 				Containers: []workloadmeta.OrchestratorContainer{
 					{
@@ -446,13 +438,11 @@ func TestGenerateConfig(t *testing.T) {
 		{
 			name: "Custom check ID",
 			entity: &workloadmeta.KubernetesPod{
-				EntityMeta: workloadmeta.EntityMeta{
-					Annotations: map[string]string{
-						"ad.datadoghq.com/nginx.check.id":            "nginx-custom",
-						"ad.datadoghq.com/nginx-custom.check_names":  "[\"http_check\"]",
-						"ad.datadoghq.com/nginx-custom.init_configs": "[{}]",
-						"ad.datadoghq.com/nginx-custom.instances":    "[{\"name\": \"Other service\", \"url\": \"http://%%host_external%%\", \"timeout\": 1}]",
-					},
+				Annotations: map[string]string{
+					"ad.datadoghq.com/nginx.check.id":            "nginx-custom",
+					"ad.datadoghq.com/nginx-custom.check_names":  "[\"http_check\"]",
+					"ad.datadoghq.com/nginx-custom.init_configs": "[{}]",
+					"ad.datadoghq.com/nginx-custom.instances":    "[{\"name\": \"Other service\", \"url\": \"http://%%host_external%%\", \"timeout\": 1}]",
 				},
 				Containers: []workloadmeta.OrchestratorContainer{
 					{
@@ -475,13 +465,11 @@ func TestGenerateConfig(t *testing.T) {
 		{
 			name: "Custom check ID with Init Container",
 			entity: &workloadmeta.KubernetesPod{
-				EntityMeta: workloadmeta.EntityMeta{
-					Annotations: map[string]string{
-						"ad.datadoghq.com/nginx.check.id":            "nginx-custom",
-						"ad.datadoghq.com/nginx-custom.check_names":  "[\"http_check\"]",
-						"ad.datadoghq.com/nginx-custom.init_configs": "[{}]",
-						"ad.datadoghq.com/nginx-custom.instances":    "[{\"name\": \"Other service\", \"url\": \"http://%%host_external%%\", \"timeout\": 1}]",
-					},
+				Annotations: map[string]string{
+					"ad.datadoghq.com/nginx.check.id":            "nginx-custom",
+					"ad.datadoghq.com/nginx-custom.check_names":  "[\"http_check\"]",
+					"ad.datadoghq.com/nginx-custom.init_configs": "[{}]",
+					"ad.datadoghq.com/nginx-custom.instances":    "[{\"name\": \"Other service\", \"url\": \"http://%%host_external%%\", \"timeout\": 1}]",
 				},
 				InitContainers: []workloadmeta.OrchestratorContainer{
 					{
@@ -504,14 +492,12 @@ func TestGenerateConfig(t *testing.T) {
 		{
 			name: "Non-duplicate errors",
 			entity: &workloadmeta.KubernetesPod{
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:      "nginx-1752f8c774-wtjql",
-					Namespace: "testNamespace",
-					Annotations: map[string]string{
-						"ad.datadoghq.com/nonmatching.check_names":  "[\"http_check\"]",
-						"ad.datadoghq.com/nonmatching.init_configs": "[{}]",
-						"ad.datadoghq.com/nonmatching.instances":    "[{\"name\": \"Other service\", \"url\": \"http://%%host_external%%\", \"timeout\": 1}]",
-					},
+				Name:      "nginx-1752f8c774-wtjql",
+				Namespace: "testNamespace",
+				Annotations: map[string]string{
+					"ad.datadoghq.com/nonmatching.check_names":  "[\"http_check\"]",
+					"ad.datadoghq.com/nonmatching.init_configs": "[{}]",
+					"ad.datadoghq.com/nonmatching.instances":    "[{\"name\": \"Other service\", \"url\": \"http://%%host_external%%\", \"timeout\": 1}]",
 				},
 				Containers: []workloadmeta.OrchestratorContainer{
 					{
@@ -533,13 +519,11 @@ func TestGenerateConfig(t *testing.T) {
 		{
 			name: "One invalid config, one valid config",
 			entity: &workloadmeta.KubernetesPod{
-				EntityMeta: workloadmeta.EntityMeta{
-					Annotations: map[string]string{
-						"ad.datadoghq.com/nginx.check_names":  "[\"http_check\"]",
-						"ad.datadoghq.com/nginx.init_configs": "[{}]",
-						"ad.datadoghq.com/nginx.instances":    "[{\"name\": \"nginx\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
-						"ad.datadoghq.com/nginx.logs":         "[{\"source\": \"nginx\" \"service\": \"nginx\"}]", // invalid json
-					},
+				Annotations: map[string]string{
+					"ad.datadoghq.com/nginx.check_names":  "[\"http_check\"]",
+					"ad.datadoghq.com/nginx.init_configs": "[{}]",
+					"ad.datadoghq.com/nginx.instances":    "[{\"name\": \"nginx\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
+					"ad.datadoghq.com/nginx.logs":         "[{\"source\": \"nginx\" \"service\": \"nginx\"}]", // invalid json
 				},
 				Containers: []workloadmeta.OrchestratorContainer{
 					{
@@ -564,9 +548,7 @@ func TestGenerateConfig(t *testing.T) {
 		{
 			name: "bare container, container collect all",
 			entity: &workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{
-					ID: "3b8efe0c50e8",
-				},
+				ID:      "3b8efe0c50e8",
 				Runtime: workloadmeta.ContainerRuntimeDocker,
 			},
 			expectedConfigs: []integration.Config{
@@ -582,9 +564,8 @@ func TestGenerateConfig(t *testing.T) {
 		{
 			name: "check defined for ephemeral container",
 			entity: &workloadmeta.KubernetesPod{
-				EntityMeta: workloadmeta.EntityMeta{
-					Annotations: map[string]string{
-						"ad.datadoghq.com/apache.checks": `{
+				Annotations: map[string]string{
+					"ad.datadoghq.com/apache.checks": `{
 							"http_check": {
 								"instances": [
 									{
@@ -595,7 +576,6 @@ func TestGenerateConfig(t *testing.T) {
 								]
 							}
 						}`,
-					},
 				},
 				EphemeralContainers: []workloadmeta.OrchestratorContainer{ // Targeted by the annotation
 					{
@@ -637,10 +617,8 @@ func TestGenerateConfig(t *testing.T) {
 			if pod, ok := tt.entity.(*workloadmeta.KubernetesPod); ok {
 				for _, c := range pod.GetAllContainers() {
 					store.Set(&workloadmeta.Container{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindContainer,
-							ID:   c.ID,
-						},
+						Kind:    workloadmeta.KindContainer,
+						ID:      c.ID,
 						Runtime: workloadmeta.ContainerRuntimeDocker,
 					})
 				}
@@ -660,16 +638,12 @@ func TestGenerateConfig(t *testing.T) {
 
 func basicDockerContainer() *workloadmeta.Container {
 	return &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			ID:   "3b8efe0c50e8",
-			Kind: workloadmeta.KindContainer,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Labels: map[string]string{
-				"com.datadoghq.ad.check_names":  "[\"apache\",\"http_check\"]",
-				"com.datadoghq.ad.init_configs": "[{}, {}]",
-				"com.datadoghq.ad.instances":    "[{\"apache_status_url\": \"http://%%host%%/server-status?auto\"},{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
-			},
+		ID:   "3b8efe0c50e8",
+		Kind: workloadmeta.KindContainer,
+		Labels: map[string]string{
+			"com.datadoghq.ad.check_names":  "[\"apache\",\"http_check\"]",
+			"com.datadoghq.ad.init_configs": "[{}, {}]",
+			"com.datadoghq.ad.instances":    "[{\"apache_status_url\": \"http://%%host%%/server-status?auto\"},{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
 		},
 		Runtime: workloadmeta.ContainerRuntimeDocker,
 	}
@@ -677,16 +651,12 @@ func basicDockerContainer() *workloadmeta.Container {
 
 func basicDockerContainerSingleCheck() *workloadmeta.Container {
 	return &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			ID:   "3b8efe0c50e8",
-			Kind: workloadmeta.KindContainer,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Labels: map[string]string{
-				"com.datadoghq.ad.check_names":  "[\"apache\"]",
-				"com.datadoghq.ad.init_configs": "[{}]",
-				"com.datadoghq.ad.instances":    "[{\"apache_status_url\": \"http://%%host%%/server-status?auto\"}]",
-			},
+		ID:   "3b8efe0c50e8",
+		Kind: workloadmeta.KindContainer,
+		Labels: map[string]string{
+			"com.datadoghq.ad.check_names":  "[\"apache\"]",
+			"com.datadoghq.ad.init_configs": "[{}]",
+			"com.datadoghq.ad.instances":    "[{\"apache_status_url\": \"http://%%host%%/server-status?auto\"}]",
 		},
 		Runtime: workloadmeta.ContainerRuntimeDocker,
 	}

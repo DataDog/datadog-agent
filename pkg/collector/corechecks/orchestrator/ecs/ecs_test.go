@@ -212,13 +212,9 @@ func prepareTest(t *testing.T, v4 bool, env string) (*Check, *fakeWorkloadmetaSt
 
 func task(v4 bool, id string) *workloadmeta.ECSTask {
 	ecsTask := &workloadmeta.ECSTask{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindECSTask,
-			ID:   "arn:aws:ecs:us-east-1:123456789012:task/" + id,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "12345678-1234-1234-1234-123456789" + id,
-		},
+		Kind:        workloadmeta.KindECSTask,
+		ID:          "arn:aws:ecs:us-east-1:123456789012:task/" + id,
+		Name:        "12345678-1234-1234-1234-123456789" + id,
 		ClusterName: "ecs-cluster",
 		LaunchType:  workloadmeta.ECSLaunchTypeEC2,
 		Family:      "redis",
@@ -255,16 +251,12 @@ func task(v4 bool, id string) *workloadmeta.ECSTask {
 
 func container1(v4 bool) *workloadmeta.Container {
 	container := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   "938f6d263c464aa5985dc67ab7f38a7e-1714341083",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "log_router",
-			Labels: map[string]string{
-				"com.amazonaws.ecs.cluster":        "ecs-cluster",
-				"com.amazonaws.ecs.container-name": "log_router",
-			},
+		Kind: workloadmeta.KindContainer,
+		ID:   "938f6d263c464aa5985dc67ab7f38a7e-1714341083",
+		Name: "log_router",
+		Labels: map[string]string{
+			"com.amazonaws.ecs.cluster":        "ecs-cluster",
+			"com.amazonaws.ecs.container-name": "log_router",
 		},
 		Image: workloadmeta.ContainerImage{
 			RawName: "amazon/aws-for-fluent-bit:latest",
@@ -292,13 +284,9 @@ func container1(v4 bool) *workloadmeta.Container {
 
 func container2(v4 bool) *workloadmeta.Container {
 	container := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   "938f6d263c464aa5985dc67ab7f38a7e-1714341084",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "redis",
-		},
+		Kind: workloadmeta.KindContainer,
+		ID:   "938f6d263c464aa5985dc67ab7f38a7e-1714341084",
+		Name: "redis",
 	}
 
 	if v4 {

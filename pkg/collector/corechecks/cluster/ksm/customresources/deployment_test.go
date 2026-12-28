@@ -15,7 +15,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/kube-state-metrics/v2/pkg/metric"
 
@@ -72,11 +71,9 @@ func TestDeploymentRolloutGeneration_OngoingRollout(t *testing.T) {
 		// Create deployment with ongoing rollout (generation != observed generation)
 		replicas := int32(3)
 		deployment := &appsv1.Deployment{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:       "test-deployment",
-				Namespace:  "default",
-				Generation: 5,
-			},
+			Name:       "test-deployment",
+			Namespace:  "default",
+			Generation: 5,
 			Spec: appsv1.DeploymentSpec{
 				Replicas: &replicas,
 			},
@@ -118,11 +115,9 @@ func TestDeploymentRolloutGeneration_CompletedRollout(t *testing.T) {
 	// Create deployment with completed rollout
 	replicas := int32(3)
 	deployment := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:       "test-deployment",
-			Namespace:  "default",
-			Generation: 5,
-		},
+		Name:       "test-deployment",
+		Namespace:  "default",
+		Generation: 5,
 		Spec: appsv1.DeploymentSpec{
 			Replicas: &replicas,
 		},
@@ -162,11 +157,9 @@ func TestDeploymentRolloutGeneration_OngoingRollout_ReplicasMismatch(t *testing.
 	// This simulates node maintenance or pod rescheduling - should NOT be treated as rollout
 	replicas := int32(5)
 	deployment := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:       "test-deployment",
-			Namespace:  "default",
-			Generation: 3,
-		},
+		Name:       "test-deployment",
+		Namespace:  "default",
+		Generation: 3,
 		Spec: appsv1.DeploymentSpec{
 			Replicas: &replicas,
 		},
@@ -202,11 +195,9 @@ func TestDeploymentRolloutGeneration_NilReplicas(t *testing.T) {
 
 	// Create deployment with nil replicas (defaults to 1)
 	deployment := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:       "test-deployment",
-			Namespace:  "default",
-			Generation: 3,
-		},
+		Name:       "test-deployment",
+		Namespace:  "default",
+		Generation: 3,
 		Spec: appsv1.DeploymentSpec{
 			Replicas: nil, // nil defaults to 1
 		},

@@ -194,7 +194,7 @@ func TestToHPAv2(t *testing.T) {
 		got, err := ToHPAv2(v2beta2HPA)
 		require.NoError(t, err)
 		assert.Equal(t, &autoscalingv2.HorizontalPodAutoscaler{
-			TypeMeta:   metav1.TypeMeta{APIVersion: "autoscaling/v2beta2", Kind: "HorizontalPodAutoscaler"},
+			APIVersion: "autoscaling/v2beta2", Kind: "HorizontalPodAutoscaler",
 			ObjectMeta: objectMeta,
 			Spec: autoscalingv2.HorizontalPodAutoscalerSpec{
 				ScaleTargetRef: crossVersionObjectReference,
@@ -213,7 +213,7 @@ func TestToHPAv2(t *testing.T) {
 		got, err := ToHPAv2(v2beta1HPA)
 		require.NoError(t, err)
 		assert.Equal(t, &autoscalingv2.HorizontalPodAutoscaler{
-			TypeMeta:   metav1.TypeMeta{APIVersion: "autoscaling/v2beta1", Kind: "HorizontalPodAutoscaler"},
+			APIVersion: "autoscaling/v2beta1", Kind: "HorizontalPodAutoscaler",
 			ObjectMeta: objectMeta,
 			Spec: autoscalingv2.HorizontalPodAutoscalerSpec{
 				ScaleTargetRef: crossVersionObjectReference,

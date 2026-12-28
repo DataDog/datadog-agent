@@ -156,10 +156,8 @@ func runGpuHostSuite(t *testing.T, gpuSystem systemName) {
 	}
 
 	suite := &gpuHostSuite{
-		gpuBaseSuite: gpuBaseSuite[environments.Host]{
-			provisioner: provisioner,
-			systemData:  systemData,
-		},
+		provisioner: provisioner,
+		systemData:  systemData,
 	}
 
 	e2e.Run(t, suite, suiteParams...)
@@ -208,10 +206,8 @@ func runGpuK8sSuite(t *testing.T, gpuSystem systemName) {
 	}
 
 	suite := &gpuK8sSuite{
-		gpuBaseSuite: gpuBaseSuite[gpuK8sEnvironment]{
-			provisioner: provisioner,
-			systemData:  systemData,
-		},
+		provisioner: provisioner,
+		systemData:  systemData,
 	}
 
 	e2e.Run(t, suite, suiteParams...)

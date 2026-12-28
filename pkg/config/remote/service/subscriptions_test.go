@@ -1219,11 +1219,9 @@ func newTargetFiles(tf map[string][]byte) data.TargetFiles {
 	for path, content := range tf {
 		sha256Hash := sha256.Sum256([]byte(content))
 		targets[path] = data.TargetFileMeta{
-			FileMeta: data.FileMeta{
-				Length: int64(len(content)),
-				Hashes: data.Hashes{
-					"sha256": sha256Hash[:],
-				},
+			Length: int64(len(content)),
+			Hashes: data.Hashes{
+				"sha256": sha256Hash[:],
 			},
 		}
 	}

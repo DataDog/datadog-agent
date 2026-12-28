@@ -142,7 +142,7 @@ func gpuRemote(i int) fakeRemote {
 func newFakeGPU(i, linkCount int, dev *fakeLinkDevice) *safenvml.PhysicalDevice {
 	return &safenvml.PhysicalDevice{
 		SafeDevice: dev,
-		DeviceInfo: safenvml.DeviceInfo{UUID: gpuUUID(i), PCIBusID: gpuBDFString(i), NVLinkLinkCount: linkCount},
+		UUID:       gpuUUID(i), PCIBusID: gpuBDFString(i), NVLinkLinkCount: linkCount,
 	}
 }
 

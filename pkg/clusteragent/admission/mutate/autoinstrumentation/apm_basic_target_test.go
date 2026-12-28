@@ -14,7 +14,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/DataDog/dd-policy-engine/go/policies"
 
@@ -160,7 +159,7 @@ gpu:
 func TestAPMBasicTargetInjection(t *testing.T) {
 	const cfg = `{}`
 	m := newMatchMutator(t, cfg, newMatchTestWmeta(t))
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "web", Labels: apmBasicPodLabels}}
+	pod := &corev1.Pod{Namespace: "web", Labels: apmBasicPodLabels}
 
 	resolved := m.resolveTarget(pod)
 

@@ -15,7 +15,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"go.uber.org/fx"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes/fake"
 
@@ -112,13 +111,11 @@ func TestAutoInstrumentation(t *testing.T) {
 			name:   "disabled webhooks should not patch",
 			config: "testdata/all_disabled.yaml",
 			pod: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: "foo",
-					Labels: map[string]string{
-						"admission.datadoghq.com/enabled": "true",
-					},
-					Namespace: "foo",
+				Name: "foo",
+				Labels: map[string]string{
+					"admission.datadoghq.com/enabled": "true",
 				},
+				Namespace: "foo",
 				Spec: corev1.PodSpec{
 					Containers: []corev1.Container{
 						{
@@ -133,14 +130,12 @@ func TestAutoInstrumentation(t *testing.T) {
 			name:   "disabled webhooks should not patch, even with targets",
 			config: "testdata/all_disabled_targets.yaml",
 			pod: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: "foo",
-					Labels: map[string]string{
-						"admission.datadoghq.com/enabled": "true",
-						"app":                             "billing-service",
-					},
-					Namespace: "foo",
+				Name: "foo",
+				Labels: map[string]string{
+					"admission.datadoghq.com/enabled": "true",
+					"app":                             "billing-service",
 				},
+				Namespace: "foo",
 				Spec: corev1.PodSpec{
 					Containers: []corev1.Container{
 						{

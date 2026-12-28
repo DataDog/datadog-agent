@@ -39,20 +39,18 @@ func TestExtractStorageClass(t *testing.T) {
 					},
 				},
 			},
-			ObjectMeta: metav1.ObjectMeta{
-				Annotations: map[string]string{
-					"annotation": "my-annotation",
-				},
-				CreationTimestamp: creationTime,
-				Labels: map[string]string{
-					"app": "my-app",
-				},
-				Name:            "storage-class",
-				Namespace:       "",
-				ResourceVersion: "1234",
-				UID:             "c63d0b05-a340-46a6-9a38-1161ff1f9bea",
+			Annotations: map[string]string{
+				"annotation": "my-annotation",
 			},
-			Provisioner: "provisioner",
+			CreationTimestamp: creationTime,
+			Labels: map[string]string{
+				"app": "my-app",
+			},
+			Name:            "storage-class",
+			Namespace:       "",
+			ResourceVersion: "1234",
+			UID:             "c63d0b05-a340-46a6-9a38-1161ff1f9bea",
+			Provisioner:     "provisioner",
 		}
 
 		expected := &model.StorageClass{
@@ -111,19 +109,17 @@ func TestExtractStorageClass(t *testing.T) {
 			},
 			AllowVolumeExpansion: new(true),
 			MountOptions:         []string{"mount-option"},
-			ObjectMeta: metav1.ObjectMeta{
-				Annotations: map[string]string{
-					"annotation": "my-annotation",
-				},
-				CreationTimestamp: creationTime,
-				Labels: map[string]string{
-					"app": "my-app",
-				},
-				Name:            "storage-class",
-				Namespace:       "",
-				ResourceVersion: "1234",
-				UID:             "c63d0b05-a340-46a6-9a38-1161ff1f9bea",
+			Annotations: map[string]string{
+				"annotation": "my-annotation",
 			},
+			CreationTimestamp: creationTime,
+			Labels: map[string]string{
+				"app": "my-app",
+			},
+			Name:            "storage-class",
+			Namespace:       "",
+			ResourceVersion: "1234",
+			UID:             "c63d0b05-a340-46a6-9a38-1161ff1f9bea",
 			Parameters: map[string]string{
 				"foo": "bar",
 			},

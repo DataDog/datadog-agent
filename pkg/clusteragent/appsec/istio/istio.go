@@ -320,16 +320,12 @@ func (i *istioInjectionPattern) newFilter(namespace string) (istiov1alpha3.Envoy
 	}
 
 	return istiov1alpha3.EnvoyFilter{
-		TypeMeta: metav1.TypeMeta{
-			APIVersion: "networking.istio.io/v1alpha3",
-			Kind:       "EnvoyFilter",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        envoyFilterName,
-			Namespace:   namespace,
-			Labels:      i.config.CommonLabels,
-			Annotations: i.config.CommonAnnotations,
-		},
+		APIVersion:  "networking.istio.io/v1alpha3",
+		Kind:        "EnvoyFilter",
+		Name:        envoyFilterName,
+		Namespace:   namespace,
+		Labels:      i.config.CommonLabels,
+		Annotations: i.config.CommonAnnotations,
 		Spec: istionetworkingv1alpha3.EnvoyFilter{
 			ConfigPatches: []*istionetworkingv1alpha3.EnvoyFilter_EnvoyConfigObjectPatch{
 				httpFilterPatch,

@@ -92,10 +92,8 @@ func createSetEvent(
 
 func createDeletionEvent(containerID string, exitInfo *exitInfo) workloadmeta.CollectorEvent {
 	container := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   containerID,
-		},
+		Kind: workloadmeta.KindContainer,
+		ID:   containerID,
 	}
 
 	if exitInfo != nil {

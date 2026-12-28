@@ -117,10 +117,10 @@ func (c *nvlinkPLRCollector) getPortMetrics(port int) ([]Sample, error) {
 			}
 
 			samples = append(samples, &Metric{
-				baseSample: baseSample{priority: Medium, tags: tags},
-				Name:       field,
-				Value:      float64(value),
-				Type:       metrics.GaugeType,
+				priority: Medium, tags: tags,
+				Name:  field,
+				Value: float64(value),
+				Type:  metrics.GaugeType,
 			})
 		}
 	}
@@ -135,10 +135,10 @@ func (c *nvlinkPLRCollector) getPortMetrics(port int) ([]Sample, error) {
 			continue
 		}
 		samples = append(samples, &Metric{
-			baseSample: baseSample{priority: Medium, tags: tags},
-			Name:       name,
-			Value:      float64(value) / divisorToSeconds,
-			Type:       metrics.GaugeType,
+			priority: Medium, tags: tags,
+			Name:  name,
+			Value: float64(value) / divisorToSeconds,
+			Type:  metrics.GaugeType,
 		})
 	}
 	return samples, errors.Join(multiErr...)

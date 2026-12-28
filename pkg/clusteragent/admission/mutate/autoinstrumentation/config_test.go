@@ -62,8 +62,8 @@ var valueFromTracerConfigs = []TracerConfig{
 		Name: "DD_API_KEY",
 		ValueFrom: &corev1.EnvVarSource{
 			SecretKeyRef: &corev1.SecretKeySelector{
-				LocalObjectReference: corev1.LocalObjectReference{Name: "datadog-secret"},
-				Key:                  "api-key",
+				Name: "datadog-secret",
+				Key:  "api-key",
 			},
 		},
 	},
@@ -71,9 +71,9 @@ var valueFromTracerConfigs = []TracerConfig{
 		Name: "DD_ENV",
 		ValueFrom: &corev1.EnvVarSource{
 			ConfigMapKeyRef: &corev1.ConfigMapKeySelector{
-				LocalObjectReference: corev1.LocalObjectReference{Name: "datadog-config"},
-				Key:                  "env",
-				Optional:             new(true),
+				Name:     "datadog-config",
+				Key:      "env",
+				Optional: new(true),
 			},
 		},
 	},

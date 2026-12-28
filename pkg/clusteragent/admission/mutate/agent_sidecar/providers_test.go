@@ -14,7 +14,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
-	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	mutatecommon "github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common"
 )
@@ -95,10 +94,8 @@ func TestApplyProviderOverrides(t *testing.T) {
 				},
 			},
 			expectedPodAfterOverride: &corev1.Pod{
-				ObjectMeta: v1.ObjectMeta{
-					Annotations: map[string]string{
-						mutatecommon.K8sAutoscalerSafeToEvictVolumesAnnotation: "ddsockets",
-					},
+				Annotations: map[string]string{
+					mutatecommon.K8sAutoscalerSafeToEvictVolumesAnnotation: "ddsockets",
 				},
 				Spec: corev1.PodSpec{
 					ShareProcessNamespace: new(true),
@@ -150,10 +147,8 @@ func TestApplyProviderOverrides(t *testing.T) {
 					},
 					Volumes: []corev1.Volume{
 						{
-							Name: "ddsockets",
-							VolumeSource: corev1.VolumeSource{
-								EmptyDir: &corev1.EmptyDirVolumeSource{},
-							},
+							Name:     "ddsockets",
+							EmptyDir: &corev1.EmptyDirVolumeSource{},
 						},
 					},
 				},
@@ -193,21 +188,17 @@ func TestApplyProviderOverrides(t *testing.T) {
 					Volumes: []corev1.Volume{
 						{
 							Name: "datadog",
-							VolumeSource: corev1.VolumeSource{
-								HostPath: &corev1.HostPathVolumeSource{
-									Type: new(corev1.HostPathDirectoryOrCreate),
-									Path: "/var/run/datadog",
-								},
+							HostPath: &corev1.HostPathVolumeSource{
+								Type: new(corev1.HostPathDirectoryOrCreate),
+								Path: "/var/run/datadog",
 							},
 						},
 					},
 				},
 			},
 			expectedPodAfterOverride: &corev1.Pod{
-				ObjectMeta: v1.ObjectMeta{
-					Annotations: map[string]string{
-						mutatecommon.K8sAutoscalerSafeToEvictVolumesAnnotation: "ddsockets",
-					},
+				Annotations: map[string]string{
+					mutatecommon.K8sAutoscalerSafeToEvictVolumesAnnotation: "ddsockets",
 				},
 				Spec: corev1.PodSpec{
 					ShareProcessNamespace: new(true),
@@ -259,10 +250,8 @@ func TestApplyProviderOverrides(t *testing.T) {
 					},
 					Volumes: []corev1.Volume{
 						{
-							Name: "ddsockets",
-							VolumeSource: corev1.VolumeSource{
-								EmptyDir: &corev1.EmptyDirVolumeSource{},
-							},
+							Name:     "ddsockets",
+							EmptyDir: &corev1.EmptyDirVolumeSource{},
 						},
 					},
 				},
@@ -312,30 +301,24 @@ func TestApplyProviderOverrides(t *testing.T) {
 					Volumes: []corev1.Volume{
 						{
 							Name: "datadog-dogstatsd",
-							VolumeSource: corev1.VolumeSource{
-								HostPath: &corev1.HostPathVolumeSource{
-									Path: "/var/run/datadog/dsd.socket",
-									Type: new(corev1.HostPathSocket),
-								},
+							HostPath: &corev1.HostPathVolumeSource{
+								Path: "/var/run/datadog/dsd.socket",
+								Type: new(corev1.HostPathSocket),
 							},
 						},
 						{
 							Name: "datadog-trace-agent",
-							VolumeSource: corev1.VolumeSource{
-								HostPath: &corev1.HostPathVolumeSource{
-									Path: "/var/run/datadog/apm.socket",
-									Type: new(corev1.HostPathSocket),
-								},
+							HostPath: &corev1.HostPathVolumeSource{
+								Path: "/var/run/datadog/apm.socket",
+								Type: new(corev1.HostPathSocket),
 							},
 						},
 					},
 				},
 			},
 			expectedPodAfterOverride: &corev1.Pod{
-				ObjectMeta: v1.ObjectMeta{
-					Annotations: map[string]string{
-						mutatecommon.K8sAutoscalerSafeToEvictVolumesAnnotation: "ddsockets",
-					},
+				Annotations: map[string]string{
+					mutatecommon.K8sAutoscalerSafeToEvictVolumesAnnotation: "ddsockets",
 				},
 				Spec: corev1.PodSpec{
 					ShareProcessNamespace: new(true),
@@ -387,10 +370,8 @@ func TestApplyProviderOverrides(t *testing.T) {
 					},
 					Volumes: []corev1.Volume{
 						{
-							Name: "ddsockets",
-							VolumeSource: corev1.VolumeSource{
-								EmptyDir: &corev1.EmptyDirVolumeSource{},
-							},
+							Name:     "ddsockets",
+							EmptyDir: &corev1.EmptyDirVolumeSource{},
 						},
 					},
 				},

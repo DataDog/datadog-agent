@@ -154,10 +154,8 @@ type Connections struct {
 // NewConnections create a new Connections object
 func NewConnections(buffer *ClientBuffer) *Connections {
 	return &Connections{
-		BufferedData: BufferedData{
-			Conns:  buffer.Connections(),
-			buffer: buffer,
-		},
+		Conns:  buffer.Connections(),
+		buffer: buffer,
 	}
 }
 

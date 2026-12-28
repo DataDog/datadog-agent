@@ -42,14 +42,10 @@ func newTestProfileController() (*Controller, *autoscalingstore.Store[model.PodA
 
 func newTestProfile(name string, generation int64, template datadoghq.DatadogPodAutoscalerTemplate) *datadoghq.DatadogPodAutoscalerClusterProfile {
 	return &datadoghq.DatadogPodAutoscalerClusterProfile{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "DatadogPodAutoscalerProfile",
-			APIVersion: "datadoghq.com/v1alpha2",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:       name,
-			Generation: generation,
-		},
+		Kind:       "DatadogPodAutoscalerProfile",
+		APIVersion: "datadoghq.com/v1alpha2",
+		Name:       name,
+		Generation: generation,
 		Spec: datadoghq.DatadogPodAutoscalerProfileSpec{
 			Template: template,
 		},

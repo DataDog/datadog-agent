@@ -78,10 +78,10 @@ func nvlinkSample(device ddnvml.Device) ([]Sample, uint64, error) {
 			inactive++
 		}
 		samples = append(samples, &Metric{
-			baseSample: baseSample{tags: []string{nvlinkPortTag(i + 1)}},
-			Name:       "nvlink.link_up",
-			Value:      boolToFloat(isActive),
-			Type:       metrics.GaugeType,
+			tags:  []string{nvlinkPortTag(i + 1)},
+			Name:  "nvlink.link_up",
+			Value: boolToFloat(isActive),
+			Type:  metrics.GaugeType,
 		})
 	}
 
@@ -118,10 +118,10 @@ func processMemoryUsage(device ddnvml.Device, usage []processMemoryUsageData, pr
 		allWorkloadIDs = append(allWorkloadIDs, workloads...)
 
 		processSamples = append(processSamples, &Metric{
-			baseSample: baseSample{priority: priority, associatedWorkloads: workloads},
-			Name:       "process.memory.usage",
-			Value:      float64(usage.usedGpuMemory),
-			Type:       metrics.GaugeType,
+			priority: priority, associatedWorkloads: workloads,
+			Name:  "process.memory.usage",
+			Value: float64(usage.usedGpuMemory),
+			Type:  metrics.GaugeType,
 		})
 	}
 
@@ -170,10 +170,10 @@ func processMemoryUsage(device ddnvml.Device, usage []processMemoryUsageData, pr
 	devInfo := device.GetDeviceInfo()
 	if devInfo.Memory > 0 {
 		processSamples = append(processSamples, &Metric{
-			baseSample: baseSample{priority: metricLimitPriority, associatedWorkloads: allWorkloadIDs},
-			Name:       "memory.limit",
-			Value:      float64(devInfo.Memory),
-			Type:       metrics.GaugeType,
+			priority: metricLimitPriority, associatedWorkloads: allWorkloadIDs,
+			Name:  "memory.limit",
+			Value: float64(devInfo.Memory),
+			Type:  metrics.GaugeType,
 		})
 	}
 
@@ -257,10 +257,10 @@ func retiredPagesSample(device ddnvml.Device, cause nvml.PageRetirementCause, ca
 
 	return []Sample{
 		&Metric{
-			baseSample: baseSample{tags: []string{"cause:" + causeName}},
-			Name:       "retired_pages",
-			Value:      float64(count),
-			Type:       metrics.GaugeType,
+			tags:  []string{"cause:" + causeName},
+			Name:  "retired_pages",
+			Value: float64(count),
+			Type:  metrics.GaugeType,
 		},
 	}, 0, nil
 }
@@ -279,70 +279,70 @@ func sramEccErrorStatusSample(device ddnvml.Device) ([]Sample, uint64, error) {
 
 	samplesOut := []Sample{
 		&Metric{
-			baseSample: baseSample{tags: []string{"memory_location:sram"}},
-			Name:       "errors.ecc.corrected.total",
-			Value:      float64(status.AggregateCor),
-			Type:       metrics.GaugeType,
+			tags:  []string{"memory_location:sram"},
+			Name:  "errors.ecc.corrected.total",
+			Value: float64(status.AggregateCor),
+			Type:  metrics.GaugeType,
 		},
 		&Metric{
-			baseSample: baseSample{tags: []string{"memory_location:sram"}},
-			Name:       "errors.ecc.corrected.volatile",
-			Value:      float64(status.VolatileCor),
-			Type:       metrics.GaugeType,
+			tags:  []string{"memory_location:sram"},
+			Name:  "errors.ecc.corrected.volatile",
+			Value: float64(status.VolatileCor),
+			Type:  metrics.GaugeType,
 		},
 		&Metric{
-			baseSample: baseSample{tags: []string{"memory_location:sram", "error_subtype:parity"}},
-			Name:       "errors.ecc.sram.uncorrected_by_subtype.total",
-			Value:      float64(status.AggregateUncParity),
-			Type:       metrics.GaugeType,
+			tags:  []string{"memory_location:sram", "error_subtype:parity"},
+			Name:  "errors.ecc.sram.uncorrected_by_subtype.total",
+			Value: float64(status.AggregateUncParity),
+			Type:  metrics.GaugeType,
 		},
 		&Metric{
-			baseSample: baseSample{tags: []string{"memory_location:sram", "error_subtype:parity"}},
-			Name:       "errors.ecc.sram.uncorrected_by_subtype.volatile",
-			Value:      float64(status.VolatileUncParity),
-			Type:       metrics.GaugeType,
+			tags:  []string{"memory_location:sram", "error_subtype:parity"},
+			Name:  "errors.ecc.sram.uncorrected_by_subtype.volatile",
+			Value: float64(status.VolatileUncParity),
+			Type:  metrics.GaugeType,
 		},
 		&Metric{
-			baseSample: baseSample{tags: []string{"memory_location:sram", "error_subtype:secded"}},
-			Name:       "errors.ecc.sram.uncorrected_by_subtype.total",
-			Value:      float64(status.AggregateUncSecDed),
-			Type:       metrics.GaugeType,
+			tags:  []string{"memory_location:sram", "error_subtype:secded"},
+			Name:  "errors.ecc.sram.uncorrected_by_subtype.total",
+			Value: float64(status.AggregateUncSecDed),
+			Type:  metrics.GaugeType,
 		},
 		&Metric{
-			baseSample: baseSample{tags: []string{"memory_location:sram", "error_subtype:secded"}},
-			Name:       "errors.ecc.sram.uncorrected_by_subtype.volatile",
-			Value:      float64(status.VolatileUncSecDed),
-			Type:       metrics.GaugeType,
+			tags:  []string{"memory_location:sram", "error_subtype:secded"},
+			Name:  "errors.ecc.sram.uncorrected_by_subtype.volatile",
+			Value: float64(status.VolatileUncSecDed),
+			Type:  metrics.GaugeType,
 		},
 		&Metric{
-			baseSample: baseSample{tags: []string{"memory_location:l2_cache"}},
-			Name:       "errors.ecc.uncorrected.total",
-			Value:      float64(status.AggregateUncBucketL2),
-			Type:       metrics.GaugeType,
+			tags:  []string{"memory_location:l2_cache"},
+			Name:  "errors.ecc.uncorrected.total",
+			Value: float64(status.AggregateUncBucketL2),
+			Type:  metrics.GaugeType,
 		},
 		&Metric{
-			baseSample: baseSample{tags: []string{"memory_location:sm"}},
-			Name:       "errors.ecc.uncorrected.total",
-			Value:      float64(status.AggregateUncBucketSm),
-			Type:       metrics.GaugeType,
+			tags:  []string{"memory_location:sm"},
+			Name:  "errors.ecc.uncorrected.total",
+			Value: float64(status.AggregateUncBucketSm),
+			Type:  metrics.GaugeType,
 		},
 		&Metric{
-			baseSample: baseSample{tags: []string{"memory_location:pcie"}},
-			Name:       "errors.ecc.uncorrected.total",
-			Value:      float64(status.AggregateUncBucketPcie),
-			Type:       metrics.GaugeType,
+			tags:  []string{"memory_location:pcie"},
+			Name:  "errors.ecc.uncorrected.total",
+			Value: float64(status.AggregateUncBucketPcie),
+			Type:  metrics.GaugeType,
 		},
 		&Metric{
-			baseSample: baseSample{tags: []string{"memory_location:microcontroller"}},
-			Name:       "errors.ecc.uncorrected.total",
-			Value:      float64(status.AggregateUncBucketMcu),
-			Type:       metrics.GaugeType,
+			tags:  []string{"memory_location:microcontroller"},
+			Name:  "errors.ecc.uncorrected.total",
+			Value: float64(status.AggregateUncBucketMcu),
+			Type:  metrics.GaugeType,
 		},
 		&Metric{
-			baseSample: baseSample{tags: []string{"memory_location:other"}},
-			Name:       "errors.ecc.uncorrected.total",
-			Value:      float64(status.AggregateUncBucketOther),
-			Type:       metrics.GaugeType,
+			tags:  []string{"memory_location:other"},
+			Name:  "errors.ecc.uncorrected.total",
+			Value: float64(status.AggregateUncBucketOther),
+			Type:  metrics.GaugeType,
 		},
 		&Metric{
 			Name:  "errors.ecc.sram.threshold_exceeded",
@@ -388,10 +388,10 @@ func needsRecoverySample(device ddnvml.Device) ([]Sample, uint64, error) {
 	actionTag := recoveryActionTagValue(int64(action))
 
 	return []Sample{&Metric{
-		baseSample: baseSample{tags: []string{"recovery_action:" + actionTag}},
-		Name:       "device.needs_recovery",
-		Value:      boolToFloat(recoveryAction != nvml.GPU_RECOVERY_ACTION_NONE),
-		Type:       metrics.GaugeType,
+		tags:  []string{"recovery_action:" + actionTag},
+		Name:  "device.needs_recovery",
+		Value: boolToFloat(recoveryAction != nvml.GPU_RECOVERY_ACTION_NONE),
+		Type:  metrics.GaugeType,
 	}}, 0, nil
 }
 
@@ -466,10 +466,10 @@ func fabricHealthToSamples(info nvml.GpuFabricInfo_v3) []Sample {
 	}
 	for _, issue := range issues {
 		samples = append(samples, &Metric{
-			baseSample: baseSample{tags: []string{"fabric_issue:" + issue}},
-			Name:       "fabric.health.issue",
-			Value:      1,
-			Type:       metrics.GaugeType,
+			tags:  []string{"fabric_issue:" + issue},
+			Name:  "fabric.health.issue",
+			Value: 1,
+			Type:  metrics.GaugeType,
 		})
 	}
 	return samples
@@ -592,10 +592,10 @@ func clockThrottleReasonMetrics(reasons uint64) []Sample {
 	}
 
 	allSamples = append(allSamples, &Metric{
-		baseSample: baseSample{tags: []string{throttleReasonTag + ":" + throttledWhileActiveValueReason}},
-		Name:       "clock.throttled_while_active",
-		Value:      throttledWhileActiveValue,
-		Type:       metrics.GaugeType,
+		tags:  []string{throttleReasonTag + ":" + throttledWhileActiveValueReason},
+		Name:  "clock.throttled_while_active",
+		Value: throttledWhileActiveValue,
+		Type:  metrics.GaugeType,
 	})
 
 	return allSamples
@@ -647,10 +647,10 @@ func gridLicenseStatusSample(device ddnvml.Device) ([]Sample, uint64, error) {
 		}
 
 		samples = append(samples, &Metric{
-			baseSample: baseSample{tags: []string{vgpuProductTag + ":" + productTag}},
-			Name:       "vgpu.license_status",
-			Value:      boolToFloat(feature.FeatureState != 0),
-			Type:       metrics.GaugeType,
+			tags:  []string{vgpuProductTag + ":" + productTag},
+			Name:  "vgpu.license_status",
+			Value: boolToFloat(feature.FeatureState != 0),
+			Type:  metrics.GaugeType,
 		})
 	}
 
@@ -689,7 +689,7 @@ func createStatelessAPIs(deps *CollectorDependencies) []apiCallInfo {
 					return nil, 0, err
 				}
 				samples := []Sample{
-					&Metric{baseSample: baseSample{priority: Medium}, Name: "memory.free", Value: float64(memInfo.Free), Type: metrics.GaugeType},
+					&Metric{priority: Medium, Name: "memory.free", Value: float64(memInfo.Free), Type: metrics.GaugeType},
 					&Metric{Name: "memory.reserved", Value: float64(memInfo.Reserved), Type: metrics.GaugeType},
 				}
 				if memInfo.Total > 0 {
@@ -763,10 +763,10 @@ func createStatelessAPIs(deps *CollectorDependencies) []apiCallInfo {
 						multiErr = append(multiErr, fmt.Errorf("failed to get fan speed for fan %d: %w", i, err))
 					} else {
 						output = append(output, &Metric{
-							baseSample: baseSample{priority: Medium, tags: []string{"fan_index:" + strconv.Itoa(i)}},
-							Name:       "fan_speed",
-							Value:      float64(speed),
-							Type:       metrics.GaugeType,
+							priority: Medium, tags: []string{"fan_index:" + strconv.Itoa(i)},
+							Name:  "fan_speed",
+							Value: float64(speed),
+							Type:  metrics.GaugeType,
 						})
 					}
 				}
@@ -1007,10 +1007,10 @@ func createStatelessAPIs(deps *CollectorDependencies) []apiCallInfo {
 						tags := []string{"memory_location:" + memoryLocationName}
 						return []Sample{
 							&Metric{
-								baseSample: baseSample{tags: tags},
-								Name:       fmt.Sprintf("errors.ecc.%s.%s", errorTypeName, counterTypeName),
-								Value:      float64(count),
-								Type:       metrics.GaugeType,
+								tags:  tags,
+								Name:  fmt.Sprintf("errors.ecc.%s.%s", errorTypeName, counterTypeName),
+								Value: float64(count),
+								Type:  metrics.GaugeType,
 							},
 						}, 0, nil
 					},
@@ -1030,10 +1030,10 @@ func createStatelessAPIs(deps *CollectorDependencies) []apiCallInfo {
 				return nil, 0, errUnsupportedDevice
 			}
 			return []Sample{&Metric{
-				baseSample: baseSample{priority: Low},
-				Name:       "core.limit",
-				Value:      float64(cores),
-				Type:       metrics.GaugeType,
+				priority: Low,
+				Name:     "core.limit",
+				Value:    float64(cores),
+				Type:     metrics.GaugeType,
 			}}, 0, nil
 		},
 	})

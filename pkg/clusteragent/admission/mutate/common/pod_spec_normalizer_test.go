@@ -16,22 +16,16 @@ import (
 
 func TestNormalizeVolumes(t *testing.T) {
 	volA := corev1.Volume{
-		Name: "vol-a",
-		VolumeSource: corev1.VolumeSource{
-			EmptyDir: &corev1.EmptyDirVolumeSource{},
-		},
+		Name:     "vol-a",
+		EmptyDir: &corev1.EmptyDirVolumeSource{},
 	}
 	volB := corev1.Volume{
-		Name: "vol-b",
-		VolumeSource: corev1.VolumeSource{
-			EmptyDir: &corev1.EmptyDirVolumeSource{},
-		},
+		Name:     "vol-b",
+		EmptyDir: &corev1.EmptyDirVolumeSource{},
 	}
 	volADifferentSource := corev1.Volume{
-		Name: "vol-a",
-		VolumeSource: corev1.VolumeSource{
-			HostPath: &corev1.HostPathVolumeSource{Path: "/tmp"},
-		},
+		Name:     "vol-a",
+		HostPath: &corev1.HostPathVolumeSource{Path: "/tmp"},
 	}
 
 	tests := []struct {

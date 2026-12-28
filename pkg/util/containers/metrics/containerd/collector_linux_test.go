@@ -291,13 +291,9 @@ func TestGetContainerStats_Containerd(t *testing.T) {
 			))
 
 			workloadmetaStore.Set(&workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindContainer,
-					ID:   containerID,
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Namespace: "test-namespace",
-				},
+				Kind:      workloadmeta.KindContainer,
+				ID:        containerID,
+				Namespace: "test-namespace",
 			})
 
 			collector := containerdCollector{
@@ -389,13 +385,9 @@ func TestGetContainerNetworkStats_Containerd(t *testing.T) {
 			))
 
 			workloadmetaStore.Set(&workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindContainer,
-					ID:   containerID,
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Namespace: "test-namespace",
-				},
+				Kind:      workloadmeta.KindContainer,
+				ID:        containerID,
+				Namespace: "test-namespace",
 			})
 
 			collector := containerdCollector{

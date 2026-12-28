@@ -81,13 +81,9 @@ func (c *collector) getGPUDeviceInfo(device ddnvml.Device) (*workloadmeta.GPU, e
 		nvlinkVersion = "unknown"
 	}
 	gpuDeviceInfo := workloadmeta.GPU{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindGPU,
-			ID:   devInfo.UUID,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: devInfo.Name,
-		},
+		Kind:    workloadmeta.KindGPU,
+		ID:      devInfo.UUID,
+		Name:    devInfo.Name,
 		Vendor:  nvidiaVendor,
 		Device:  devInfo.Name,
 		GPUType: gpuutil.ExtractGPUType(devInfo.Name),
@@ -389,10 +385,8 @@ func (c *collector) Pull(ctx context.Context) error {
 				Source: workloadmeta.SourceNVML,
 				Type:   workloadmeta.EventTypeUnset,
 				Entity: &workloadmeta.GPU{
-					EntityID: workloadmeta.EntityID{
-						ID:   uuid,
-						Kind: workloadmeta.KindGPU,
-					},
+					ID:   uuid,
+					Kind: workloadmeta.KindGPU,
 				},
 			})
 		}
@@ -452,10 +446,8 @@ func (c *collector) createProcessEvents(pidToGPUs map[int][]string) []workloadme
 			Source: workloadmeta.SourceNVML,
 			Type:   workloadmeta.EventTypeSet,
 			Entity: &workloadmeta.Process{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindProcess,
-					ID:   strconv.Itoa(int(pid)),
-				},
+				Kind: workloadmeta.KindProcess,
+				ID:   strconv.Itoa(int(pid)),
 				Pid:  int32(pid),
 				GPUs: gpuEntityIDs,
 			},
@@ -473,10 +465,8 @@ func (c *collector) createProcessEvents(pidToGPUs map[int][]string) []workloadme
 			Source: workloadmeta.SourceNVML,
 			Type:   workloadmeta.EventTypeUnset,
 			Entity: &workloadmeta.Process{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindProcess,
-					ID:   strconv.Itoa(int(pid)),
-				},
+				Kind: workloadmeta.KindProcess,
+				ID:   strconv.Itoa(int(pid)),
 			},
 		})
 	}
@@ -626,10 +616,8 @@ func (c *collector) createContainerGPUEvents(deviceCache ddnvml.DeviceCache, kai
 			Source: workloadmeta.SourceNVML,
 			Type:   workloadmeta.EventTypeSet,
 			Entity: &workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindContainer,
-					ID:   container.ID,
-				},
+				Kind:         workloadmeta.KindContainer,
+				ID:           container.ID,
 				GPUDeviceIDs: uuids,
 				// Only KAI fractions carry a share; DRA devices are allocated
 				// to the container whole. Shared replicas carry their own
@@ -656,10 +644,8 @@ func (c *collector) createContainerGPUEvents(deviceCache ddnvml.DeviceCache, kai
 			Source: workloadmeta.SourceNVML,
 			Type:   workloadmeta.EventTypeUnset,
 			Entity: &workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindContainer,
-					ID:   id,
-				},
+				Kind: workloadmeta.KindContainer,
+				ID:   id,
 			},
 		})
 	}

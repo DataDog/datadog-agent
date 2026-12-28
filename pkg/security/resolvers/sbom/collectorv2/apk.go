@@ -58,15 +58,13 @@ func parseAPKDatabase(r io.Reader) []sbomtypes.PackageWithInstalledFiles {
 			return
 		}
 		packages = append(packages, sbomtypes.PackageWithInstalledFiles{
-			Package: sbomtypes.Package{
-				Name:       current.name,
-				Version:    current.version,
-				Epoch:      current.epoch,
-				Release:    current.release,
-				SrcVersion: current.version,
-				SrcEpoch:   current.epoch,
-				SrcRelease: current.release,
-			},
+			Name:           current.name,
+			Version:        current.version,
+			Epoch:          current.epoch,
+			Release:        current.release,
+			SrcVersion:     current.version,
+			SrcEpoch:       current.epoch,
+			SrcRelease:     current.release,
 			InstalledFiles: current.files,
 		})
 	}

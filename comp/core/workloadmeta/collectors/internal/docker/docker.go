@@ -351,14 +351,12 @@ func (c *collector) buildCollectorEvent(ctx context.Context, ev *docker.Containe
 		event.Type = workloadmeta.EventTypeSet
 		event.Entity = &workloadmeta.Container{
 			EntityID: entityID,
-			EntityMeta: workloadmeta.EntityMeta{
-				Name:   strings.TrimPrefix(container.Name, "/"),
-				Labels: container.Config.Labels,
-			},
-			Image:   extractImage(ctx, container, c.dockerUtil.ResolveImageNameFromContainer, c.store),
-			EnvVars: extractEnvVars(container.Config.Env),
-			Ports:   extractPorts(container),
-			Runtime: workloadmeta.ContainerRuntimeDocker,
+			Name:     strings.TrimPrefix(container.Name, "/"),
+			Labels:   container.Config.Labels,
+			Image:    extractImage(ctx, container, c.dockerUtil.ResolveImageNameFromContainer, c.store),
+			EnvVars:  extractEnvVars(container.Config.Env),
+			Ports:    extractPorts(container),
+			Runtime:  workloadmeta.ContainerRuntimeDocker,
 			State: workloadmeta.ContainerState{
 				Running:    container.State.Running,
 				Status:     extractStatus(container.State),
@@ -789,14 +787,10 @@ func (c *collector) getImageMetadata(ctx context.Context, imageID string, newSBO
 	}
 
 	return &workloadmeta.ContainerImageMetadata{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainerImageMetadata,
-			ID:   imgInspect.ID,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:   imageName,
-			Labels: labels,
-		},
+		Kind:         workloadmeta.KindContainerImageMetadata,
+		ID:           imgInspect.ID,
+		Name:         imageName,
+		Labels:       labels,
 		RepoTags:     imgInspect.RepoTags,
 		RepoDigests:  imgInspect.RepoDigests,
 		SizeBytes:    imgInspect.Size,

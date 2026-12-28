@@ -73,14 +73,10 @@ func TestGetContainers(t *testing.T) {
 	cID1Metrics.PIDs = []int{1, 2, 3}
 	metricsCollector.SetContainerEntry("cID1", cID1Metrics)
 	metadataProvider.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   "cID1",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "container1",
-			Namespace: "foo",
-		},
+		Kind:      workloadmeta.KindContainer,
+		ID:        "cID1",
+		Name:      "container1",
+		Namespace: "foo",
 		NetworkIPs: map[string]string{
 			"net1": "10.0.0.1",
 			"net2": "192.168.0.1",
@@ -112,22 +108,16 @@ func TestGetContainers(t *testing.T) {
 
 	// cID2 not running
 	metadataProvider.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   "cID2",
-		},
+		Kind: workloadmeta.KindContainer,
+		ID:   "cID2",
 	})
 
 	// cID3 missing metrics, still reported
 	metadataProvider.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   "cID3",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "container3",
-			Namespace: "foo",
-		},
+		Kind:      workloadmeta.KindContainer,
+		ID:        "cID3",
+		Name:      "container3",
+		Namespace: "foo",
 		NetworkIPs: map[string]string{
 			"net1": "10.0.0.3",
 			"net2": "192.168.0.3",
@@ -159,14 +149,10 @@ func TestGetContainers(t *testing.T) {
 	cID4Metrics.PIDs = []int{4, 5}
 	metricsCollector.SetContainerEntry("cID4", cID4Metrics)
 	metadataProvider.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   "cID4",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "container4",
-			Namespace: "foo",
-		},
+		Kind:      workloadmeta.KindContainer,
+		ID:        "cID4",
+		Name:      "container4",
+		Namespace: "foo",
 		NetworkIPs: map[string]string{
 			"net1": "10.0.0.4",
 			"net2": "192.168.0.4",
@@ -197,13 +183,9 @@ func TestGetContainers(t *testing.T) {
 	cID5Metrics.ContainerStats.Memory.CommitBytes = new(355.0)
 	metricsCollector.SetContainerEntry("cID5", cID5Metrics)
 	metadataProvider.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   "cID5",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "container5",
-		},
+		Kind: workloadmeta.KindContainer,
+		ID:   "cID5",
+		Name: "container5",
 		NetworkIPs: map[string]string{
 			"": "10.0.0.5",
 		},
@@ -226,13 +208,9 @@ func TestGetContainers(t *testing.T) {
 	// cID6 garden container missing tags
 	metricsCollector.SetContainerEntry("cID6", mock.GetFullSampleContainerEntry())
 	metadataProvider.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   "cID6",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "container6",
-		},
+		Kind: workloadmeta.KindContainer,
+		ID:   "cID6",
+		Name: "container6",
 		NetworkIPs: map[string]string{
 			"": "10.0.0.6",
 		},
@@ -258,16 +236,12 @@ func TestGetContainers(t *testing.T) {
 	cID7Metrics.PIDs = []int{1, 2, 3}
 	metricsCollector.SetContainerEntry("cID7", cID7Metrics)
 	metadataProvider.Set(&workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   "pod7",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "foobar-pod7",
-			Namespace: "default",
-			Annotations: map[string]string{
-				"ad.datadoghq.com/container7.exclude": `true`,
-			},
+		Kind:      workloadmeta.KindKubernetesPod,
+		ID:        "pod7",
+		Name:      "foobar-pod7",
+		Namespace: "default",
+		Annotations: map[string]string{
+			"ad.datadoghq.com/container7.exclude": `true`,
 		},
 		IP: "127.0.0.1",
 		Containers: []workloadmeta.OrchestratorContainer{
@@ -278,14 +252,10 @@ func TestGetContainers(t *testing.T) {
 		},
 	})
 	metadataProvider.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   "cID7",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "container7",
-			Namespace: "foo",
-		},
+		Kind:      workloadmeta.KindContainer,
+		ID:        "cID7",
+		Name:      "container7",
+		Namespace: "foo",
 		NetworkIPs: map[string]string{
 			"net1": "10.0.0.1",
 			"net2": "192.168.0.1",
@@ -743,15 +713,11 @@ func TestGetContainersExcludesFilteredContainers(t *testing.T) {
 	includedMetrics.PIDs = []int{1, 2}
 	metricsCollector.SetContainerEntry("included-id", includedMetrics)
 	metadataProvider.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   "included-id",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "included-container",
-			Namespace: "default",
-		},
-		Runtime: workloadmeta.ContainerRuntimeContainerd,
+		Kind:      workloadmeta.KindContainer,
+		ID:        "included-id",
+		Name:      "included-container",
+		Namespace: "default",
+		Runtime:   workloadmeta.ContainerRuntimeContainerd,
 		State: workloadmeta.ContainerState{
 			Running:   true,
 			Status:    workloadmeta.ContainerStatusRunning,
@@ -768,15 +734,11 @@ func TestGetContainersExcludesFilteredContainers(t *testing.T) {
 	excludedMetrics.PIDs = []int{3, 4}
 	metricsCollector.SetContainerEntry("excluded-id", excludedMetrics)
 	metadataProvider.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   "excluded-id",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "excluded-container-name",
-			Namespace: "default",
-		},
-		Runtime: workloadmeta.ContainerRuntimeContainerd,
+		Kind:      workloadmeta.KindContainer,
+		ID:        "excluded-id",
+		Name:      "excluded-container-name",
+		Namespace: "default",
+		Runtime:   workloadmeta.ContainerRuntimeContainerd,
 		State: workloadmeta.ContainerState{
 			Running:   true,
 			Status:    workloadmeta.ContainerStatusRunning,
@@ -793,16 +755,12 @@ func TestGetContainersExcludesFilteredContainers(t *testing.T) {
 	podExcludedMetrics.PIDs = []int{5, 6}
 	metricsCollector.SetContainerEntry("pod-excluded-id", podExcludedMetrics)
 	metadataProvider.Set(&workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   "excluded-pod",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "excluded-pod",
-			Namespace: "default",
-			Annotations: map[string]string{
-				"ad.datadoghq.com/pod-excluded-container.exclude": "true",
-			},
+		Kind:      workloadmeta.KindKubernetesPod,
+		ID:        "excluded-pod",
+		Name:      "excluded-pod",
+		Namespace: "default",
+		Annotations: map[string]string{
+			"ad.datadoghq.com/pod-excluded-container.exclude": "true",
 		},
 		Containers: []workloadmeta.OrchestratorContainer{
 			{
@@ -812,15 +770,11 @@ func TestGetContainersExcludesFilteredContainers(t *testing.T) {
 		},
 	})
 	metadataProvider.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   "pod-excluded-id",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "pod-excluded-container",
-			Namespace: "default",
-		},
-		Runtime: workloadmeta.ContainerRuntimeContainerd,
+		Kind:      workloadmeta.KindContainer,
+		ID:        "pod-excluded-id",
+		Name:      "pod-excluded-container",
+		Namespace: "default",
+		Runtime:   workloadmeta.ContainerRuntimeContainerd,
 		State: workloadmeta.ContainerState{
 			Running:   true,
 			Status:    workloadmeta.ContainerStatusRunning,
@@ -884,9 +838,9 @@ func TestGetContainersDoesNotPanicOnShortID(t *testing.T) {
 	// A running container with an empty ID is enough: the panic happened while
 	// logging the tagger error, before any metrics were gathered.
 	metadataProvider.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: ""},
-		Runtime:  workloadmeta.ContainerRuntimeContainerd,
-		State:    workloadmeta.ContainerState{Running: true, Status: workloadmeta.ContainerStatusRunning},
+		Kind: workloadmeta.KindContainer, ID: "",
+		Runtime: workloadmeta.ContainerRuntimeContainerd,
+		State:   workloadmeta.ContainerState{Running: true, Status: workloadmeta.ContainerStatusRunning},
 	})
 
 	assert.NotPanics(t, func() {
@@ -939,7 +893,7 @@ func TestGetContainersInfraTags(t *testing.T) {
 			containerProvider := NewContainerProvider(mock.NewMetricsProvider(), metadataProvider, filter, fakeTagger)
 
 			metadataProvider.Set(&workloadmeta.Container{
-				EntityID:      workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "cID1"},
+				Kind: workloadmeta.KindContainer, ID: "cID1",
 				Runtime:       workloadmeta.ContainerRuntimeContainerd,
 				CollectorTags: tc.collectorTags,
 				State:         workloadmeta.ContainerState{Running: true, Status: workloadmeta.ContainerStatusRunning},

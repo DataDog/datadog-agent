@@ -77,16 +77,14 @@ func TestRunnerWithRealTime(t *testing.T) {
 			}
 
 			runner := &runnerWithRealTime{
-				RunnerConfig: RunnerConfig{
-					CheckInterval:  10 * time.Second,
-					RtInterval:     2 * time.Second,
-					ExitChan:       exitChan,
-					RtIntervalChan: rtIntervalChan,
-					RtEnabled:      func() bool { return test.rtEnabled },
-					RunCheck:       runCheck,
-				},
-				newTicker:  func(time.Duration) *time.Ticker { return ticker },
-				stopTicker: func(_ *time.Ticker) {},
+				CheckInterval:  10 * time.Second,
+				RtInterval:     2 * time.Second,
+				ExitChan:       exitChan,
+				RtIntervalChan: rtIntervalChan,
+				RtEnabled:      func() bool { return test.rtEnabled },
+				RunCheck:       runCheck,
+				newTicker:      func(time.Duration) *time.Ticker { return ticker },
+				stopTicker:     func(_ *time.Ticker) {},
 			}
 
 			var wg sync.WaitGroup
@@ -120,17 +118,15 @@ func TestRunnerWithRealTime_ReconfigureInterval(t *testing.T) {
 	}
 
 	r := &runnerWithRealTime{
-		RunnerConfig: RunnerConfig{
-			CheckInterval: 10 * time.Second,
-			RtInterval:    2 * time.Second,
+		CheckInterval: 10 * time.Second,
+		RtInterval:    2 * time.Second,
 
-			ExitChan:       exitChan,
-			RtIntervalChan: rtIntervalChan,
-			RtEnabled:      func() bool { return true },
-			RunCheck:       func(_ RunOptions) {},
-		},
-		newTicker:  func(time.Duration) *time.Ticker { return ticker },
-		stopTicker: func(_ *time.Ticker) {},
+		ExitChan:       exitChan,
+		RtIntervalChan: rtIntervalChan,
+		RtEnabled:      func() bool { return true },
+		RunCheck:       func(_ RunOptions) {},
+		newTicker:      func(time.Duration) *time.Ticker { return ticker },
+		stopTicker:     func(_ *time.Ticker) {},
 	}
 
 	var wg sync.WaitGroup

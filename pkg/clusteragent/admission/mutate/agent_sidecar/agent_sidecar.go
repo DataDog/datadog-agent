@@ -502,10 +502,8 @@ func (w *Webhook) getDefaultSidecarTemplate() *corev1.Container {
 				Name: "DD_API_KEY",
 				ValueFrom: &corev1.EnvVarSource{
 					SecretKeyRef: &corev1.SecretKeySelector{
-						Key: "api-key",
-						LocalObjectReference: corev1.LocalObjectReference{
-							Name: "datadog-secret",
-						},
+						Key:  "api-key",
+						Name: "datadog-secret",
 					},
 				},
 			},
@@ -554,10 +552,8 @@ func (w *Webhook) getDefaultSidecarTemplate() *corev1.Container {
 			Name: "DD_CLUSTER_AGENT_AUTH_TOKEN",
 			ValueFrom: &corev1.EnvVarSource{
 				SecretKeyRef: &corev1.SecretKeySelector{
-					Key: "token",
-					LocalObjectReference: corev1.LocalObjectReference{
-						Name: "datadog-secret",
-					},
+					Key:  "token",
+					Name: "datadog-secret",
 				},
 			},
 		}, corev1.EnvVar{

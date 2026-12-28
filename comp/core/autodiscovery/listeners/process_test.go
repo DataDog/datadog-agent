@@ -96,11 +96,11 @@ func TestCreateProcessService(t *testing.T) {
 
 	// Worker process detection test processes
 	nginxMain := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindProcess, ID: "100"},
-		Pid:      100,
-		Ppid:     1, // Parent is init
-		Comm:     "nginx",
-		Cmdline:  []string{"/usr/sbin/nginx"},
+		Kind: workloadmeta.KindProcess, ID: "100",
+		Pid:     100,
+		Ppid:    1, // Parent is init
+		Comm:    "nginx",
+		Cmdline: []string{"/usr/sbin/nginx"},
 		Service: &workloadmeta.Service{
 			GeneratedName: "nginx",
 			TCPPorts:      []uint16{80},
@@ -108,11 +108,11 @@ func TestCreateProcessService(t *testing.T) {
 	}
 
 	nginxWorker := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindProcess, ID: "200"},
-		Pid:      200,
-		Ppid:     100, // Parent is nginxMain
-		Comm:     "nginx",
-		Cmdline:  []string{"/usr/sbin/nginx", "-g", "daemon off;"},
+		Kind: workloadmeta.KindProcess, ID: "200",
+		Pid:     200,
+		Ppid:    100, // Parent is nginxMain
+		Comm:    "nginx",
+		Cmdline: []string{"/usr/sbin/nginx", "-g", "daemon off;"},
 		Service: &workloadmeta.Service{
 			GeneratedName: "nginx",
 			TCPPorts:      []uint16{80},
@@ -120,11 +120,11 @@ func TestCreateProcessService(t *testing.T) {
 	}
 
 	pythonParent := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindProcess, ID: "100"},
-		Pid:      100,
-		Ppid:     1, // Parent is init
-		Comm:     "python",
-		Cmdline:  []string{"/usr/bin/python", "app.py"},
+		Kind: workloadmeta.KindProcess, ID: "100",
+		Pid:     100,
+		Ppid:    1, // Parent is init
+		Comm:    "python",
+		Cmdline: []string{"/usr/bin/python", "app.py"},
 		Service: &workloadmeta.Service{
 			GeneratedName: "python",
 			TCPPorts:      []uint16{8000},
@@ -132,11 +132,11 @@ func TestCreateProcessService(t *testing.T) {
 	}
 
 	redisProcess := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindProcess, ID: "200"},
-		Pid:      200,
-		Ppid:     100, // Parent is pythonParent
-		Comm:     "redis-server",
-		Cmdline:  []string{"/usr/bin/redis-server", "--port", "6379"},
+		Kind: workloadmeta.KindProcess, ID: "200",
+		Pid:     200,
+		Ppid:    100, // Parent is pythonParent
+		Comm:    "redis-server",
+		Cmdline: []string{"/usr/bin/redis-server", "--port", "6379"},
 		Service: &workloadmeta.Service{
 			GeneratedName: "redis",
 			TCPPorts:      []uint16{6379},
@@ -283,10 +283,8 @@ func TestCreateProcessService(t *testing.T) {
 
 func TestProcessServiceInterface(t *testing.T) {
 	process := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   "1234",
-		},
+		Kind: workloadmeta.KindProcess,
+		ID:   "1234",
 		Pid:  1234,
 		Comm: "redis-server",
 		Service: &workloadmeta.Service{
@@ -359,10 +357,8 @@ func TestProcessServiceInterface(t *testing.T) {
 
 func TestProcessServiceEqual(t *testing.T) {
 	process := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   "1234",
-		},
+		Kind: workloadmeta.KindProcess,
+		ID:   "1234",
 		Pid:  1234,
 		Comm: "redis-server",
 	}
@@ -409,9 +405,9 @@ func TestProcessServiceEqual(t *testing.T) {
 
 func TestProcessServiceFilterTemplates_DedupesStaticConfigs(t *testing.T) {
 	process := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindProcess, ID: "1234"},
-		Pid:      1234,
-		Service:  &workloadmeta.Service{GeneratedName: "redis"},
+		Kind: workloadmeta.KindProcess, ID: "1234",
+		Pid:     1234,
+		Service: &workloadmeta.Service{GeneratedName: "redis"},
 	}
 
 	mkSvc := func(idx *StaticConfigIndex) *ProcessService {
@@ -479,9 +475,9 @@ func TestProcessServiceFilterTemplates_DedupesStaticConfigs(t *testing.T) {
 
 func TestProcessServiceFilterTemplates_DropsDiscovery(t *testing.T) {
 	process := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindProcess, ID: "1234"},
-		Pid:      1234,
-		Service:  &workloadmeta.Service{GeneratedName: "redis"},
+		Kind: workloadmeta.KindProcess, ID: "1234",
+		Pid:     1234,
+		Service: &workloadmeta.Service{GeneratedName: "redis"},
 	}
 
 	mkSvc := func(idx *StaticConfigIndex) *ProcessService {
@@ -719,52 +715,52 @@ func TestIsMainProcessForService(t *testing.T) {
 		{
 			name: "ppid 0 - no parent",
 			process: &workloadmeta.Process{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindProcess, ID: "100"},
-				Pid:      100,
-				Ppid:     0,
-				Comm:     "nginx",
-				Service:  &workloadmeta.Service{GeneratedName: "nginx", TCPPorts: []uint16{80}},
+				Kind: workloadmeta.KindProcess, ID: "100",
+				Pid:     100,
+				Ppid:    0,
+				Comm:    "nginx",
+				Service: &workloadmeta.Service{GeneratedName: "nginx", TCPPorts: []uint16{80}},
 			},
 			expected: true,
 		},
 		{
 			name: "ppid 1 - init parent",
 			process: &workloadmeta.Process{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindProcess, ID: "100"},
-				Pid:      100,
-				Ppid:     1,
-				Comm:     "redis-server",
-				Service:  &workloadmeta.Service{GeneratedName: "redis", TCPPorts: []uint16{6379}},
+				Kind: workloadmeta.KindProcess, ID: "100",
+				Pid:     100,
+				Ppid:    1,
+				Comm:    "redis-server",
+				Service: &workloadmeta.Service{GeneratedName: "redis", TCPPorts: []uint16{6379}},
 			},
 			expected: true,
 		},
 		{
 			name: "non-existent parent",
 			process: &workloadmeta.Process{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindProcess, ID: "200"},
-				Pid:      200,
-				Ppid:     999,
-				Comm:     "postgres",
-				Service:  &workloadmeta.Service{GeneratedName: "postgres", TCPPorts: []uint16{5432}},
+				Kind: workloadmeta.KindProcess, ID: "200",
+				Pid:     200,
+				Ppid:    999,
+				Comm:    "postgres",
+				Service: &workloadmeta.Service{GeneratedName: "postgres", TCPPorts: []uint16{5432}},
 			},
 			expected: true,
 		},
 		{
 			name: "parent without service",
 			process: &workloadmeta.Process{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindProcess, ID: "300"},
-				Pid:      300,
-				Ppid:     200,
-				Comm:     "nginx",
-				Service:  &workloadmeta.Service{GeneratedName: "nginx", TCPPorts: []uint16{80}},
+				Kind: workloadmeta.KindProcess, ID: "300",
+				Pid:     300,
+				Ppid:    200,
+				Comm:    "nginx",
+				Service: &workloadmeta.Service{GeneratedName: "nginx", TCPPorts: []uint16{80}},
 			},
 			setupProcesses: []*workloadmeta.Process{
 				{
-					EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindProcess, ID: "200"},
-					Pid:      200,
-					Ppid:     1,
-					Comm:     "bash",
-					Service:  nil,
+					Kind: workloadmeta.KindProcess, ID: "200",
+					Pid:     200,
+					Ppid:    1,
+					Comm:    "bash",
+					Service: nil,
 				},
 			},
 			expected: true,
@@ -772,19 +768,19 @@ func TestIsMainProcessForService(t *testing.T) {
 		{
 			name: "different GeneratedName parent - main process",
 			process: &workloadmeta.Process{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindProcess, ID: "400"},
-				Pid:      400,
-				Ppid:     300,
-				Comm:     "redis-server",
-				Service:  &workloadmeta.Service{GeneratedName: "redis", TCPPorts: []uint16{6379}},
+				Kind: workloadmeta.KindProcess, ID: "400",
+				Pid:     400,
+				Ppid:    300,
+				Comm:    "redis-server",
+				Service: &workloadmeta.Service{GeneratedName: "redis", TCPPorts: []uint16{6379}},
 			},
 			setupProcesses: []*workloadmeta.Process{
 				{
-					EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindProcess, ID: "300"},
-					Pid:      300,
-					Ppid:     1,
-					Comm:     "python",
-					Service:  &workloadmeta.Service{GeneratedName: "python", TCPPorts: []uint16{8000}},
+					Kind: workloadmeta.KindProcess, ID: "300",
+					Pid:     300,
+					Ppid:    1,
+					Comm:    "python",
+					Service: &workloadmeta.Service{GeneratedName: "python", TCPPorts: []uint16{8000}},
 				},
 			},
 			expected: true,
@@ -792,19 +788,19 @@ func TestIsMainProcessForService(t *testing.T) {
 		{
 			name: "same comm different GeneratedName - different services",
 			process: &workloadmeta.Process{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindProcess, ID: "800"},
-				Pid:      800,
-				Ppid:     700,
-				Comm:     "python",
-				Service:  &workloadmeta.Service{GeneratedName: "flask", TCPPorts: []uint16{5000}},
+				Kind: workloadmeta.KindProcess, ID: "800",
+				Pid:     800,
+				Ppid:    700,
+				Comm:    "python",
+				Service: &workloadmeta.Service{GeneratedName: "flask", TCPPorts: []uint16{5000}},
 			},
 			setupProcesses: []*workloadmeta.Process{
 				{
-					EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindProcess, ID: "700"},
-					Pid:      700,
-					Ppid:     1,
-					Comm:     "python",
-					Service:  &workloadmeta.Service{GeneratedName: "supervisord", TCPPorts: []uint16{9001}},
+					Kind: workloadmeta.KindProcess, ID: "700",
+					Pid:     700,
+					Ppid:    1,
+					Comm:    "python",
+					Service: &workloadmeta.Service{GeneratedName: "supervisord", TCPPorts: []uint16{9001}},
 				},
 			},
 			expected: true,
@@ -812,19 +808,19 @@ func TestIsMainProcessForService(t *testing.T) {
 		{
 			name: "same comm same GeneratedName - worker",
 			process: &workloadmeta.Process{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindProcess, ID: "900"},
-				Pid:      900,
-				Ppid:     800,
-				Comm:     "python",
-				Service:  &workloadmeta.Service{GeneratedName: "myapp", TCPPorts: []uint16{8000}},
+				Kind: workloadmeta.KindProcess, ID: "900",
+				Pid:     900,
+				Ppid:    800,
+				Comm:    "python",
+				Service: &workloadmeta.Service{GeneratedName: "myapp", TCPPorts: []uint16{8000}},
 			},
 			setupProcesses: []*workloadmeta.Process{
 				{
-					EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindProcess, ID: "800"},
-					Pid:      800,
-					Ppid:     1,
-					Comm:     "python",
-					Service:  &workloadmeta.Service{GeneratedName: "myapp", TCPPorts: []uint16{8000}},
+					Kind: workloadmeta.KindProcess, ID: "800",
+					Pid:     800,
+					Ppid:    1,
+					Comm:    "python",
+					Service: &workloadmeta.Service{GeneratedName: "myapp", TCPPorts: []uint16{8000}},
 				},
 			},
 			expected: false,

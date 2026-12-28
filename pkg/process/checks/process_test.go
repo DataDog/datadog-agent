@@ -118,10 +118,8 @@ func mockContainerProvider(t *testing.T) proccontainers.ContainerProvider {
 
 func procToWLMProc(proc *procutil.Process) *workloadmeta.Process {
 	return &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   strconv.Itoa(int(proc.Pid)),
-		},
+		Kind:           workloadmeta.KindProcess,
+		ID:             strconv.Itoa(int(proc.Pid)),
 		Name:           proc.Name,
 		Pid:            proc.Pid,
 		Ppid:           proc.Ppid,

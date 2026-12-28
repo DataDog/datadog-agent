@@ -219,7 +219,7 @@ func (c *nvlinkFieldsCollector) Collect() ([]Sample, error) {
 
 		for _, port := range request.ports {
 			samples = append(samples, &Metric{
-				baseSample:          baseSample{priority: fieldValueMetric.priority, tags: []string{nvlinkPortTag(port)}},
+				priority: fieldValueMetric.priority, tags: []string{nvlinkPortTag(port)},
 				Name:                fieldValueMetric.name,
 				Value:               value,
 				Type:                fieldValueMetric.metricType,
@@ -248,7 +248,7 @@ func (c *nvlinkFieldsCollector) Collect() ([]Sample, error) {
 		}
 
 		samples = append(samples, &Metric{
-			baseSample:          baseSample{priority: metric.priority},
+			priority:            metric.priority,
 			Name:                metric.name + ".total",
 			Value:               total,
 			Type:                metric.metricType,

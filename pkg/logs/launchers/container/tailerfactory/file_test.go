@@ -102,14 +102,10 @@ func makeTestPod() (*workloadmeta.KubernetesPod, *workloadmeta.Container) {
 	podID := "poduuid"
 	containerID := "abc"
 	pod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			ID:   podID,
-			Kind: workloadmeta.KindKubernetesPod,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "podname",
-			Namespace: "podns",
-		},
+		ID:        podID,
+		Kind:      workloadmeta.KindKubernetesPod,
+		Name:      "podname",
+		Namespace: "podns",
 		Containers: []workloadmeta.OrchestratorContainer{
 			{
 				ID:   containerID,
@@ -122,10 +118,8 @@ func makeTestPod() (*workloadmeta.KubernetesPod, *workloadmeta.Container) {
 	}
 
 	container := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   containerID,
-		},
+		Kind: workloadmeta.KindContainer,
+		ID:   containerID,
 		Owner: &workloadmeta.EntityID{
 			Kind: workloadmeta.KindKubernetesPod,
 			ID:   podID,
@@ -148,14 +142,10 @@ func newWorkloadmetaMock(t *testing.T) workloadmetamock.Mock {
 
 func setPodmanContainerRootDir(wmeta workloadmetamock.Mock, containerID, rootDir string) {
 	wmeta.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   containerID,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Annotations: map[string]string{
-				pkglog.ContainerRootDirAnnotationKey: rootDir,
-			},
+		Kind: workloadmeta.KindContainer,
+		ID:   containerID,
+		Annotations: map[string]string{
+			pkglog.ContainerRootDirAnnotationKey: rootDir,
 		},
 		Runtime: workloadmeta.ContainerRuntimePodman,
 	})
@@ -383,10 +373,8 @@ func TestMakeFileSource_podman_without_annotation_errors_even_with_dbpath(t *tes
 
 	wmeta := newWorkloadmetaMock(t)
 	wmeta.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   "abc",
-		},
+		Kind:    workloadmeta.KindContainer,
+		ID:      "abc",
 		Runtime: workloadmeta.ContainerRuntimePodman,
 	})
 

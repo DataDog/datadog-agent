@@ -116,12 +116,10 @@ func (m *dockerPermissionsModule) BuildIssue(context map[string]string) (*health
 // Interval is 0 to use the default (15 minutes).
 func (m *dockerPermissionsModule) BuiltInPeriodicHealthCheck() *runnerdef.BuiltInPeriodicHealthCheck {
 	return &runnerdef.BuiltInPeriodicHealthCheck{
-		BuiltInHealthCheck: runnerdef.BuiltInHealthCheck{
-			Source: "docker",
-			Fn:     m.checker.Check,
-			// Check() also reports under SocketUnavailableIssueName, so pre-seed it for restart resolution.
-			IssueNames: []string{SocketUnavailableIssueName},
-		},
+		Source: "docker",
+		Fn:     m.checker.Check,
+		// Check() also reports under SocketUnavailableIssueName, so pre-seed it for restart resolution.
+		IssueNames: []string{SocketUnavailableIssueName},
 	}
 }
 

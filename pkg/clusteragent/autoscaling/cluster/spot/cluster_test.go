@@ -108,7 +108,7 @@ func (c *fakeCluster) AddOnDemandNode(name string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.nodes = append(c.nodes, &corev1.Node{
-		ObjectMeta: metav1.ObjectMeta{Name: name},
+		Name: name,
 	})
 }
 
@@ -117,10 +117,8 @@ func (c *fakeCluster) AddSpotNode(name string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.nodes = append(c.nodes, &corev1.Node{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:   name,
-			Labels: map[string]string{spot.SpotNodeLabelKey: spot.SpotNodeLabelValue},
-		},
+		Name:   name,
+		Labels: map[string]string{spot.SpotNodeLabelKey: spot.SpotNodeLabelValue},
 		Spec: corev1.NodeSpec{
 			Taints: []corev1.Taint{
 				{Key: spot.SpotNodeTaintKey, Value: spot.SpotNodeTaintValue, Effect: corev1.TaintEffectNoSchedule},
@@ -546,13 +544,11 @@ func randomSuffix(n int) string {
 // newPod builds a corev1.Pod with the given owner and labels.
 func newPod(namespace, ownerKind, ownerName string, labels map[string]string) *corev1.Pod {
 	return &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace:    namespace,
-			GenerateName: ownerName + "-",
-			Labels:       maps.Clone(labels),
-			OwnerReferences: []metav1.OwnerReference{
-				{APIVersion: "apps/v1", Kind: ownerKind, Name: ownerName},
-			},
+		Namespace:    namespace,
+		GenerateName: ownerName + "-",
+		Labels:       maps.Clone(labels),
+		OwnerReferences: []metav1.OwnerReference{
+			{APIVersion: "apps/v1", Kind: ownerKind, Name: ownerName},
 		},
 	}
 }
@@ -565,14 +561,12 @@ func wlmPodToCorePod(pod *workloadmeta.KubernetesPod) *corev1.Pod {
 		owners = append(owners, metav1.OwnerReference{APIVersion: apiVersion, Kind: owner.Kind, Name: owner.Name})
 	}
 	return &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            pod.Name,
-			Namespace:       pod.Namespace,
-			UID:             types.UID(pod.ID),
-			Annotations:     maps.Clone(pod.Annotations),
-			Labels:          maps.Clone(pod.Labels),
-			OwnerReferences: owners,
-		},
+		Name:            pod.Name,
+		Namespace:       pod.Namespace,
+		UID:             types.UID(pod.ID),
+		Annotations:     maps.Clone(pod.Annotations),
+		Labels:          maps.Clone(pod.Labels),
+		OwnerReferences: owners,
 		Status: corev1.PodStatus{
 			Phase: corev1.PodPhase(pod.Phase),
 		},

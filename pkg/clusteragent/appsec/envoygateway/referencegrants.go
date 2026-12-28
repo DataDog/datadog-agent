@@ -60,16 +60,12 @@ func (g *grantManager) AddNamespaceToGrant(ctx context.Context, namespace string
 	}
 
 	grant := gwapiv1beta1.ReferenceGrant{
-		TypeMeta: metav1.TypeMeta{
-			APIVersion: "gateway.networking.k8s.io/v1beta1",
-			Kind:       "ReferenceGrant",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        referenceGrantName(namespace),
-			Namespace:   g.namespace,
-			Labels:      g.commonLabels,
-			Annotations: g.commonAnnotations,
-		},
+		APIVersion:  "gateway.networking.k8s.io/v1beta1",
+		Kind:        "ReferenceGrant",
+		Name:        referenceGrantName(namespace),
+		Namespace:   g.namespace,
+		Labels:      g.commonLabels,
+		Annotations: g.commonAnnotations,
 		Spec: gwapiv1beta1.ReferenceGrantSpec{
 			From: []gwapiv1beta1.ReferenceGrantFrom{
 				{

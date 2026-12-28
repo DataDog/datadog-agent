@@ -165,16 +165,12 @@ func (p fixturePod) toWorkloadmetaPod(t *testing.T) *workloadmeta.KubernetesPod 
 	require.NoError(t, err, "fixture pod %s has an unparseable creationTimestamp %q", p.Metadata.Name, p.Metadata.CreationTimestamp)
 
 	return &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   p.Metadata.UID,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:        p.Metadata.Name,
-			Namespace:   p.Metadata.Namespace,
-			Labels:      p.Metadata.Labels,
-			Annotations: p.Metadata.Annotations,
-		},
+		Kind:              workloadmeta.KindKubernetesPod,
+		ID:                p.Metadata.UID,
+		Name:              p.Metadata.Name,
+		Namespace:         p.Metadata.Namespace,
+		Labels:            p.Metadata.Labels,
+		Annotations:       p.Metadata.Annotations,
 		Phase:             p.Status.Phase,
 		CreationTimestamp: createdAt,
 		Containers:        toOrchestrator(p.Status.ContainerStatuses),
@@ -206,7 +202,7 @@ func kaiFixtureDeviceCache(uuids ...string) *fakeDeviceCache {
 	devices := make([]ddnvml.Device, 0, len(uuids))
 	for _, uuid := range uuids {
 		devices = append(devices, &ddnvml.PhysicalDevice{
-			DeviceInfo:  ddnvml.DeviceInfo{UUID: uuid, Memory: kaiFixtureGPUMemory},
+			UUID: uuid, Memory: kaiFixtureGPUMemory,
 			MinorNumber: -1,
 		})
 	}
@@ -223,11 +219,9 @@ func storeWithPods(t *testing.T, pods ...*workloadmeta.KubernetesPod) workloadme
 		store.Set(pod)
 		for _, container := range slices.Concat(pod.Containers, pod.InitContainers) {
 			store.Set(&workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindContainer,
-					ID:   container.ID,
-				},
-				EntityMeta: workloadmeta.EntityMeta{Name: container.Name},
+				Kind: workloadmeta.KindContainer,
+				ID:   container.ID,
+				Name: container.Name,
 			})
 		}
 	}
@@ -364,9 +358,9 @@ func TestKAIGPUShares(t *testing.T) {
 		requestKey    = kaiContainerAnnotationPrefix + containerName + kaiGPUMemoryRequestSuffix
 	)
 	deviceCache := &fakeDeviceCache{devices: []ddnvml.Device{
-		&ddnvml.PhysicalDevice{DeviceInfo: ddnvml.DeviceInfo{UUID: uuidA, Memory: kaiFixtureGPUMemory}},
-		&ddnvml.PhysicalDevice{DeviceInfo: ddnvml.DeviceInfo{UUID: uuidB, Memory: kaiFixtureGPUMemory}},
-		&ddnvml.PhysicalDevice{DeviceInfo: ddnvml.DeviceInfo{UUID: uuidNoMemory}},
+		&ddnvml.PhysicalDevice{UUID: uuidA, Memory: kaiFixtureGPUMemory},
+		&ddnvml.PhysicalDevice{UUID: uuidB, Memory: kaiFixtureGPUMemory},
+		&ddnvml.PhysicalDevice{UUID: uuidNoMemory},
 	}}
 	share := func(fraction float64, memoryMiB uint64) workloadmeta.GPUShare {
 		return workloadmeta.GPUShare{Fraction: fraction, Memory: memoryMiB << 20}
@@ -504,7 +498,7 @@ func TestKAIGPUShares(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			pod := &workloadmeta.KubernetesPod{
-				EntityMeta: workloadmeta.EntityMeta{Name: "pod", Namespace: "ns", Annotations: test.annotations},
+				Name: "pod", Namespace: "ns", Annotations: test.annotations,
 			}
 
 			got := kaiGPUShares(pod, containerName, test.uuids, deviceCache)
@@ -633,13 +627,11 @@ func TestKAIFractionalGPUsDoesNotMarkADepartedGPUAsPending(t *testing.T) {
 // its group label and its GPU annotation.
 func reservationPod(name, group, uuid, phase string, createdAt time.Time) *workloadmeta.KubernetesPod {
 	return &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: name},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:        name,
-			Namespace:   "kai-resource-reservation",
-			Labels:      map[string]string{kaiGPUGroupLabel: group},
-			Annotations: map[string]string{kaiReservationGPUAnnotation: uuid},
-		},
+		Kind: workloadmeta.KindKubernetesPod, ID: name,
+		Name:              name,
+		Namespace:         "kai-resource-reservation",
+		Labels:            map[string]string{kaiGPUGroupLabel: group},
+		Annotations:       map[string]string{kaiReservationGPUAnnotation: uuid},
 		Phase:             phase,
 		CreationTimestamp: createdAt,
 	}
@@ -771,7 +763,7 @@ func TestKAIGPUGroups(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			pod := &workloadmeta.KubernetesPod{
-				EntityMeta: workloadmeta.EntityMeta{Labels: test.labels},
+				Labels: test.labels,
 			}
 			require.Equal(t, test.want, kaiGPUGroups(pod))
 		})
@@ -928,7 +920,7 @@ func TestKAIFractionContainerID(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			pod := &workloadmeta.KubernetesPod{
-				EntityMeta:     workloadmeta.EntityMeta{Annotations: test.annotations},
+				Annotations:    test.annotations,
 				Containers:     test.containers,
 				InitContainers: test.initContainers,
 			}
@@ -993,14 +985,12 @@ func TestCreateContainerGPUEventsPublishesKAIShares(t *testing.T) {
 
 func TestPullSetsSharingModeOfKAISharedGPUs(t *testing.T) {
 	reservationPod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "reservation-uid"},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:        "gpu-reservation-0",
-			Namespace:   "kai-resource-reservation",
-			Labels:      map[string]string{kaiGPUGroupLabel: "group-0"},
-			Annotations: map[string]string{kaiReservationGPUAnnotation: testutil.GPUUUIDs[0]},
-		},
-		Phase: "Running",
+		Kind: workloadmeta.KindKubernetesPod, ID: "reservation-uid",
+		Name:        "gpu-reservation-0",
+		Namespace:   "kai-resource-reservation",
+		Labels:      map[string]string{kaiGPUGroupLabel: "group-0"},
+		Annotations: map[string]string{kaiReservationGPUAnnotation: testutil.GPUUUIDs[0]},
+		Phase:       "Running",
 	}
 	sharingModes := func(t *testing.T, store workloadmeta.Component) []workloadmeta.GPUSharingMode {
 		var modes []workloadmeta.GPUSharingMode
@@ -1222,7 +1212,7 @@ func TestCreateContainerGPUEventsMergesKAIWithDRA(t *testing.T) {
 	}
 	// frac-a's container also holds a DRA device.
 	store.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
+		Kind: workloadmeta.KindContainer, ID: containerID,
 		ResolvedAllocatedResources: []workloadmeta.ContainerAllocatedResource{{
 			Name:       nvidiaDRADriver,
 			CdiDevices: []string{"k8s.gpu.nvidia.com/claim=" + claimUID + "-gpu-0"},
@@ -1231,7 +1221,7 @@ func TestCreateContainerGPUEventsMergesKAIWithDRA(t *testing.T) {
 
 	deviceCache := kaiFixtureDeviceCache()
 	deviceCache.devices = append(deviceCache.devices, &ddnvml.PhysicalDevice{
-		DeviceInfo:  ddnvml.DeviceInfo{UUID: draUUID},
+		UUID:        draUUID,
 		MinorNumber: 0,
 	})
 
@@ -1264,14 +1254,12 @@ func TestKAIAssignmentFailedTelemetry(t *testing.T) {
 	fixtures := allKAIFixturePods(t)
 	fractionPod := func(name string, annotations map[string]string, containers ...string) *workloadmeta.KubernetesPod {
 		pod := &workloadmeta.KubernetesPod{
-			EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: name},
-			EntityMeta: workloadmeta.EntityMeta{
-				Name:        name,
-				Namespace:   "kai-test",
-				Labels:      map[string]string{kaiGPUGroupLabel: fixtures["frac-a"].Labels[kaiGPUGroupLabel]},
-				Annotations: annotations,
-			},
-			Phase: podPhaseRunning,
+			Kind: workloadmeta.KindKubernetesPod, ID: name,
+			Name:        name,
+			Namespace:   "kai-test",
+			Labels:      map[string]string{kaiGPUGroupLabel: fixtures["frac-a"].Labels[kaiGPUGroupLabel]},
+			Annotations: annotations,
+			Phase:       podPhaseRunning,
 		}
 		for _, container := range containers {
 			pod.Containers = append(pod.Containers, workloadmeta.OrchestratorContainer{ID: name + "-" + container, Name: container})
@@ -1314,7 +1302,7 @@ func TestKAIAssignmentFailedTelemetry(t *testing.T) {
 		{name: "reservation pod without its GPU annotation yet", pods: []*workloadmeta.KubernetesPod{unannotated}},
 		{name: "named container not created yet", pods: withFixtures(notCreated)},
 		{name: "pod not managed by KAI", pods: withFixtures(&workloadmeta.KubernetesPod{
-			EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "plain"},
+			Kind: workloadmeta.KindKubernetesPod, ID: "plain",
 			Phase:      podPhaseRunning,
 			Containers: []workloadmeta.OrchestratorContainer{{ID: "plain-app", Name: "app"}, {ID: "plain-sidecar", Name: "sidecar"}},
 		})},

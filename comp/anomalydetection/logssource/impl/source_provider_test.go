@@ -33,10 +33,10 @@ func newTestSourceProvider() (*sourceProvider, *sources.LogSources) {
 
 func runningContainer(id, image string) *workloadmeta.Container {
 	return &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: id},
-		Image:    workloadmeta.ContainerImage{ShortName: image},
-		Runtime:  workloadmeta.ContainerRuntimeContainerd,
-		State:    workloadmeta.ContainerState{Running: true},
+		Kind: workloadmeta.KindContainer, ID: id,
+		Image:   workloadmeta.ContainerImage{ShortName: image},
+		Runtime: workloadmeta.ContainerRuntimeContainerd,
+		State:   workloadmeta.ContainerState{Running: true},
 		Owner: &workloadmeta.EntityID{
 			Kind: workloadmeta.KindKubernetesPod,
 			ID:   "test-pod-uid",
@@ -46,10 +46,10 @@ func runningContainer(id, image string) *workloadmeta.Container {
 
 func runningDockerContainer(id, image string) *workloadmeta.Container {
 	return &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: id},
-		Image:    workloadmeta.ContainerImage{ShortName: image},
-		Runtime:  workloadmeta.ContainerRuntimeDocker,
-		State:    workloadmeta.ContainerState{Running: true},
+		Kind: workloadmeta.KindContainer, ID: id,
+		Image:   workloadmeta.ContainerImage{ShortName: image},
+		Runtime: workloadmeta.ContainerRuntimeDocker,
+		State:   workloadmeta.ContainerState{Running: true},
 	}
 }
 
@@ -233,12 +233,10 @@ func TestHandleSet_SkipsAgentImage(t *testing.T) {
 
 func TestHandleSet_SkipsLogsExcludeAnnotation(t *testing.T) {
 	wmeta := &podAnnotationWmeta{pod: &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod-uid"},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "gensim-orchestrator-abc",
-			Annotations: map[string]string{
-				"ad.datadoghq.com/orchestrator.logs_exclude": "true",
-			},
+		Kind: workloadmeta.KindKubernetesPod, ID: "pod-uid",
+		Name: "gensim-orchestrator-abc",
+		Annotations: map[string]string{
+			"ad.datadoghq.com/orchestrator.logs_exclude": "true",
 		},
 	}}
 	logsFilter := &stubFilterBundle{excluded: true}

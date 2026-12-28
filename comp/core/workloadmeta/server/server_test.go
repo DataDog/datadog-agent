@@ -77,7 +77,7 @@ func TestStreamEntities(t *testing.T) {
 			}()
 
 			store.Set(&workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: testContainerID},
+				Kind: workloadmeta.KindContainer, ID: testContainerID,
 			})
 
 			synctest.Wait()
@@ -119,10 +119,10 @@ func TestStreamEntities(t *testing.T) {
 
 			// Store both a pod and a container
 			store.Set(&workloadmeta.KubernetesPod{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod-1"},
+				Kind: workloadmeta.KindKubernetesPod, ID: "pod-1",
 			})
 			store.Set(&workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: testContainerID},
+				Kind: workloadmeta.KindContainer, ID: testContainerID,
 			})
 
 			synctest.Wait()
@@ -163,7 +163,7 @@ func TestStreamEntities(t *testing.T) {
 			}()
 
 			store.Set(&workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "container-1"},
+				Kind: workloadmeta.KindContainer, ID: "container-1",
 			})
 
 			select {
@@ -231,7 +231,7 @@ func TestStreamEntities(t *testing.T) {
 			// Push the first event and wait for it to reach sendEvents (which
 			// confirms StreamEntities has subscribed and events are flowing).
 			store.Set(&workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "container-0"},
+				Kind: workloadmeta.KindContainer, ID: "container-0",
 			})
 			select {
 			case <-sendStarted:
@@ -243,7 +243,7 @@ func TestStreamEntities(t *testing.T) {
 			// first fills the queue, the second triggers the timeout.
 			for _, container := range []string{"container-1", "container-2"} {
 				store.Set(&workloadmeta.Container{
-					EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: container},
+					Kind: workloadmeta.KindContainer, ID: container,
 				})
 			}
 

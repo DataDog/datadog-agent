@@ -30,9 +30,9 @@ import (
 func podGroup(created time.Time) *kaiView {
 	return &kaiView{
 		KubernetesKAIPodGroup: &workloadmeta.KubernetesKAIPodGroup{
-			EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesKAIPodGroup, ID: "ns/pg"},
-			EntityMeta: workloadmeta.EntityMeta{Name: "pg", Namespace: "ns", UID: "uid-1"},
-			QueueName:  "research",
+			Kind: workloadmeta.KindKubernetesKAIPodGroup, ID: "ns/pg",
+			Name: "pg", Namespace: "ns", UID: "uid-1",
+			QueueName: "research",
 		},
 		KAIPodGroupEvents: &kubernetesresourceparsers.KAIPodGroupEvents{
 			PriorityClassName: "train",
@@ -174,7 +174,7 @@ func TestKAIAdmittedAfterEvictionWaitsFromTheEviction(t *testing.T) {
 
 func evictEvent(uid string, at time.Time, annotations map[string]string, message string) corev1.Event {
 	return corev1.Event{
-		ObjectMeta:     metav1.ObjectMeta{Annotations: annotations},
+		Annotations:    annotations,
 		InvolvedObject: corev1.ObjectReference{UID: k8stypes.UID(uid)},
 		LastTimestamp:  metav1.NewTime(at),
 		Message:        message,

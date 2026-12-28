@@ -1795,10 +1795,8 @@ func makeModelService(pid int32, name string) model.Service {
 
 func makeProcessEntityService(pid int32, name string, injectionState workloadmeta.InjectionState) *workloadmeta.Process {
 	return &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   strconv.Itoa(int(pid)),
-		},
+		Kind:           workloadmeta.KindProcess,
+		ID:             strconv.Itoa(int(pid)),
 		Pid:            pid,
 		InjectionState: injectionState,
 		Service: &workloadmeta.Service{
@@ -1836,10 +1834,8 @@ func makeProcessEntity(pid int32, createTime time.Time, language *languagemodels
 	}
 
 	return &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   strconv.Itoa(int(pid)),
-		},
+		Kind:           workloadmeta.KindProcess,
+		ID:             strconv.Itoa(int(pid)),
 		CreationTime:   time.UnixMilli(proc.Stats.CreateTime).UTC(),
 		Pid:            proc.Pid,
 		Ppid:           proc.Ppid,

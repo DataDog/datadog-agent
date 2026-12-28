@@ -16,10 +16,8 @@ import (
 
 func makeSampleNetflowPacket(fields []netflow.DataField) netflow.NFv9Packet {
 	flowSet := netflow.DataFlowSet{
-		FlowSetHeader: netflow.FlowSetHeader{
-			Id:     1,
-			Length: 10,
-		},
+		Id:     1,
+		Length: 10,
 		Records: []netflow.DataRecord{
 			{Values: fields},
 		},

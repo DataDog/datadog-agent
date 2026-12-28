@@ -719,11 +719,9 @@ func TestResolveTemplateForService_ReportsToHealthPlatform(t *testing.T) {
 	}
 
 	svc := &dummyServiceWithExtraConfigError{
-		dummyService: dummyService{
-			ID:            "docker://abc123",
-			ADIdentifiers: []string{"postgres"},
-			Hosts:         map[string]string{"main": "myhost"},
-		},
+		ID:            "docker://abc123",
+		ADIdentifiers: []string{"postgres"},
+		Hosts:         map[string]string{"main": "myhost"},
 	}
 
 	_, ok := cm.resolveTemplateForService(tpl, svc)

@@ -262,8 +262,8 @@ func TestImageEventKeepsSBOM(t *testing.T) {
 
 	layer := digest.FromString("layer")
 	configBlob, err := json.Marshal(ocispec.Image{
-		Platform: ocispec.Platform{OS: "linux", Architecture: "amd64"},
-		RootFS:   ocispec.RootFS{Type: "layers", DiffIDs: []digest.Digest{layer}},
+		OS: "linux", Architecture: "amd64",
+		RootFS: ocispec.RootFS{Type: "layers", DiffIDs: []digest.Digest{layer}},
 	})
 	require.NoError(t, err)
 	manifestBlob, err := json.Marshal(ocispec.Manifest{

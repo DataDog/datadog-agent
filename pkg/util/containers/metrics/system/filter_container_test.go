@@ -49,10 +49,8 @@ func TestHandleSetEvent(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			cf := newContainerFilter(nil)
 			cont := &workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindContainer,
-					ID:   tt.cid,
-				},
+				Kind:       workloadmeta.KindContainer,
+				ID:         tt.cid,
 				CgroupPath: tt.cgroupPath,
 			}
 			event := workloadmeta.Event{
@@ -70,10 +68,8 @@ func TestHandleSetEvent(t *testing.T) {
 func TestHandleUnsetEvent(t *testing.T) {
 	cf := newContainerFilter(nil)
 	cont := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   "redis",
-		},
+		Kind:       workloadmeta.KindContainer,
+		ID:         "redis",
 		CgroupPath: "/default/redis",
 	}
 	event := workloadmeta.Event{
@@ -99,10 +95,8 @@ func TestListenWorkloadmeta(t *testing.T) {
 	cf := newContainerFilter(wlm)
 	go cf.start()
 	cont := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   "redis",
-		},
+		Kind:       workloadmeta.KindContainer,
+		ID:         "redis",
 		CgroupPath: "/default/redis",
 	}
 

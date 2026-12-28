@@ -477,23 +477,17 @@ func collectConfigData(params *subcommands.GlobalParams) (*extensiontypes.Respon
 
 	// Build response
 	resp := &extensiontypes.Response{
-		BuildInfoResponse: extensiontypes.BuildInfoResponse{
-			AgentVersion:     version.AgentVersion,
-			AgentCommand:     "otel-agent",
-			AgentDesc:        "Datadog OTel Agent",
-			ExtensionVersion: "flare-command",
-			BYOC:             params.BYOC,
-		},
-		ConfigResponse: extensiontypes.ConfigResponse{
-			CustomerConfig:        customerConfig,
-			RuntimeConfig:         runtimeConfig,
-			RuntimeOverrideConfig: "", // TODO: support RemoteConfig
-			EnvConfig:             envConfig,
-		},
-		DebugSourceResponse: extensiontypes.DebugSourceResponse{
-			Sources: debugSources,
-		},
-		Environment: envVars,
+		AgentVersion:          version.AgentVersion,
+		AgentCommand:          "otel-agent",
+		AgentDesc:             "Datadog OTel Agent",
+		ExtensionVersion:      "flare-command",
+		BYOC:                  params.BYOC,
+		CustomerConfig:        customerConfig,
+		RuntimeConfig:         runtimeConfig,
+		RuntimeOverrideConfig: "", // TODO: support RemoteConfig
+		EnvConfig:             envConfig,
+		Sources:               debugSources,
+		Environment:           envVars,
 	}
 
 	return resp, nil

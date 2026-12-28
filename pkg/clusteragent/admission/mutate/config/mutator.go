@@ -439,11 +439,9 @@ func injectExternalDataEnvVar(pod *corev1.Pod) (injected bool) {
 func buildHostPathVolume(volumeName, hostpath string, path string, hostpathType corev1.HostPathType, readOnly bool) (corev1.Volume, corev1.VolumeMount) {
 	volume := corev1.Volume{
 		Name: volumeName,
-		VolumeSource: corev1.VolumeSource{
-			HostPath: &corev1.HostPathVolumeSource{
-				Path: hostpath,
-				Type: &hostpathType,
-			},
+		HostPath: &corev1.HostPathVolumeSource{
+			Path: hostpath,
+			Type: &hostpathType,
 		},
 	}
 
@@ -459,13 +457,11 @@ func buildHostPathVolume(volumeName, hostpath string, path string, hostpathType 
 func buildCSIVolume(volumeName, path string, csiVolumeType csiInjectionType, readOnly bool, csiDriver string) (corev1.Volume, corev1.VolumeMount) {
 	volume := corev1.Volume{
 		Name: volumeName,
-		VolumeSource: corev1.VolumeSource{
-			CSI: &corev1.CSIVolumeSource{
-				Driver:   csiDriver,
-				ReadOnly: new(readOnly),
-				VolumeAttributes: map[string]string{
-					"type": string(csiVolumeType),
-				},
+		CSI: &corev1.CSIVolumeSource{
+			Driver:   csiDriver,
+			ReadOnly: new(readOnly),
+			VolumeAttributes: map[string]string{
+				"type": string(csiVolumeType),
 			},
 		},
 	}

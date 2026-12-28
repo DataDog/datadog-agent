@@ -496,10 +496,9 @@ func TestGetSidecarPatterns(t *testing.T) {
 					},
 				},
 				patterns: map[appsecconfig.ProxyType]appsecconfig.InjectionPattern{
-					proxyType: &mockSidecarInjectionPattern{mockInjectionPattern: mockInjectionPattern{
+					proxyType: &mockSidecarInjectionPattern{
 						resource:  schema.GroupVersionResource{Group: "", Version: "v1", Resource: "pods"},
-						namespace: metav1.NamespaceAll,
-					}},
+						namespace: metav1.NamespaceAll},
 				},
 			}
 
@@ -945,7 +944,7 @@ func TestStartupCleanup_SiblingWithoutResources(t *testing.T) {
 			}
 
 			// The filter was created for the istio GatewayClass pattern, which is now disabled in favor of istio-gateway
-			config := appsecconfig.Config{Injection: appsecconfig.Injection{IstioNamespace: "istio-system"}}
+			config := appsecconfig.Config{IstioNamespace: "istio-system"}
 			pattern := istio.New(client, logger, config, record.NewFakeRecorder(10))
 			enabled := map[appsecconfig.ProxyType]struct{}{appsecconfig.ProxyTypeIstioGateway: {}}
 			if cleanupAllowed(ctx, logger, client, appsecconfig.ProxyTypeIstio, enabled) {
@@ -983,7 +982,7 @@ func TestCleanupPattern_MarksCleanupContext(t *testing.T) {
 		return obj
 	}
 	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), newClass("a"), newClass("b"))
-	pattern := &cleanupRecordingPattern{mockInjectionPattern: mockInjectionPattern{resource: gvr}}
+	pattern := &cleanupRecordingPattern{resource: gvr}
 
 	cleanupPattern(t.Context(), logmock.New(t), client, pattern)
 

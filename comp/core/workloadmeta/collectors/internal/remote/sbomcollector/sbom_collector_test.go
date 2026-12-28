@@ -129,8 +129,8 @@ func TestWorkloadmetaEventFromSBOMEventSet_DoesNotOverridePurl(t *testing.T) {
 
 	store := newFakeStore()
 	store.containers[containerID] = &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
-		Image:    workloadmeta.ContainerImage{ID: imageID},
+		Kind: workloadmeta.KindContainer, ID: containerID,
+		Image: workloadmeta.ContainerImage{ID: imageID},
 	}
 	store.images[imageID] = seedImageSBOM(t, imageID, workloadmeta.Success,
 		&cyclonedx_v1_4.Component{
@@ -181,8 +181,8 @@ func TestWorkloadmetaEventFromSBOMEventSet_DoesNotAddPurlWhenAbsent(t *testing.T
 
 	store := newFakeStore()
 	store.containers[containerID] = &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
-		Image:    workloadmeta.ContainerImage{ID: imageID},
+		Kind: workloadmeta.KindContainer, ID: containerID,
+		Image: workloadmeta.ContainerImage{ID: imageID},
 	}
 	store.images[imageID] = seedImageSBOM(t, imageID, workloadmeta.Success,
 		&cyclonedx_v1_4.Component{
@@ -240,10 +240,8 @@ func seedImageSBOM(t *testing.T, imageID string, status workloadmeta.SBOMStatus,
 	require.NoError(t, err)
 
 	return &workloadmeta.ContainerImageMetadata{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainerImageMetadata,
-			ID:   imageID,
-		},
+		Kind: workloadmeta.KindContainerImageMetadata,
+		ID:   imageID,
 		SBOM: compressed,
 	}
 }
@@ -267,8 +265,8 @@ func TestWorkloadmetaEventFromSBOMEventSet_HappyPath(t *testing.T) {
 
 	store := newFakeStore()
 	store.containers[containerID] = &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
-		Image:    workloadmeta.ContainerImage{ID: imageID},
+		Kind: workloadmeta.KindContainer, ID: containerID,
+		Image: workloadmeta.ContainerImage{ID: imageID},
 	}
 	existingImage := seedImageSBOM(t, imageID, workloadmeta.Success,
 		component("openssl", "1.1.1k", prop("trivy.layer", "sha256:abc")),
@@ -328,7 +326,7 @@ func TestWorkloadmetaEventFromSBOMEventSet_FallsBackToRepoDigest(t *testing.T) {
 
 	store := newFakeStore()
 	store.containers[containerID] = &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
+		Kind: workloadmeta.KindContainer, ID: containerID,
 		// Kubelet-style ID that does not match the store key.
 		Image: workloadmeta.ContainerImage{ID: repoDigest},
 	}
@@ -368,8 +366,8 @@ func TestWorkloadmetaEventFromSBOMEventSet_UnscannedSBOMSkipped(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			store := newFakeStore()
 			store.containers[containerID] = &workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
-				Image:    workloadmeta.ContainerImage{ID: imageID},
+				Kind: workloadmeta.KindContainer, ID: containerID,
+				Image: workloadmeta.ContainerImage{ID: imageID},
 			}
 			store.images[imageID] = seedImageSBOM(t, imageID, status, component("bash", "5.1"))
 
@@ -389,11 +387,11 @@ func TestWorkloadmetaEventFromSBOMEventSet_MissingExistingSBOM(t *testing.T) {
 
 	store := newFakeStore()
 	store.containers[containerID] = &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
-		Image:    workloadmeta.ContainerImage{ID: imageID},
+		Kind: workloadmeta.KindContainer, ID: containerID,
+		Image: workloadmeta.ContainerImage{ID: imageID},
 	}
 	store.images[imageID] = &workloadmeta.ContainerImageMetadata{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainerImageMetadata, ID: imageID},
+		Kind: workloadmeta.KindContainerImageMetadata, ID: imageID,
 		// No SBOM.
 	}
 
@@ -407,8 +405,8 @@ func TestWorkloadmetaEventFromSBOMEventSet_UnknownImage(t *testing.T) {
 
 	store := newFakeStore()
 	store.containers[containerID] = &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
-		Image:    workloadmeta.ContainerImage{ID: "unknown-image"},
+		Kind: workloadmeta.KindContainer, ID: containerID,
+		Image: workloadmeta.ContainerImage{ID: "unknown-image"},
 	}
 
 	event, err := workloadmetaEventFromSBOMEventSet(store, systemProbeMessage(t, containerID))
@@ -429,7 +427,7 @@ func TestWorkloadmetaEventFromSBOMEventSet_ContainerWithoutImageID(t *testing.T)
 
 	store := newFakeStore()
 	store.containers[containerID] = &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
+		Kind: workloadmeta.KindContainer, ID: containerID,
 		// Image.ID left empty.
 	}
 
@@ -533,7 +531,7 @@ func TestHandleResyncNotifiesEvents(t *testing.T) {
 		Type:   workloadmeta.EventTypeSet,
 		Source: workloadmeta.SourceRemoteSBOMCollector,
 		Entity: &workloadmeta.ContainerImageMetadata{
-			EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainerImageMetadata, ID: "sha256:image"},
+			Kind: workloadmeta.KindContainerImageMetadata, ID: "sha256:image",
 		},
 	}}
 
@@ -603,8 +601,8 @@ func TestForgetRemovedImages(t *testing.T) {
 func readyStore(t *testing.T, containerID, imageID string, status workloadmeta.SBOMStatus) *fakeStore {
 	store := newFakeStore()
 	store.containers[containerID] = &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
-		Image:    workloadmeta.ContainerImage{ID: imageID},
+		Kind: workloadmeta.KindContainer, ID: containerID,
+		Image: workloadmeta.ContainerImage{ID: imageID},
 	}
 	store.images[imageID] = seedImageSBOM(t, imageID, status, component("bash", "5.1"))
 	return store
@@ -675,8 +673,8 @@ func TestWorkloadmetaEventFromSBOMEventSet_OSFallbackSkipped(t *testing.T) {
 
 	store := newFakeStore()
 	store.containers[containerID] = &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
-		Image:    workloadmeta.ContainerImage{ID: imageID},
+		Kind: workloadmeta.KindContainer, ID: containerID,
+		Image: workloadmeta.ContainerImage{ID: imageID},
 	}
 	store.images[imageID] = osFallbackImage(seedImageSBOM(t, imageID, workloadmeta.Success, component("bash", "5.1")))
 
@@ -730,8 +728,8 @@ func TestPendingReportsWaitOutFailedScan(t *testing.T) {
 func TestPendingReportsMergeTheNewestOfAnImage(t *testing.T) {
 	store := readyStore(t, "first", "image", workloadmeta.Success)
 	store.containers["second"] = &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "second"},
-		Image:    workloadmeta.ContainerImage{ID: "image"},
+		Kind: workloadmeta.KindContainer, ID: "second",
+		Image: workloadmeta.ContainerImage{ID: "image"},
 	}
 	pending := newPendingReports()
 	pending.add(usedBash(t, "first"))
@@ -782,15 +780,15 @@ func TestPendingReportsDropReportsOlderThanAMerge(t *testing.T) {
 	require.Len(t, events, 1)
 
 	store.containers["second"] = &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "second"},
-		Image:    workloadmeta.ContainerImage{ID: "image"},
+		Kind: workloadmeta.KindContainer, ID: "second",
+		Image: workloadmeta.ContainerImage{ID: "image"},
 	}
 	assert.Empty(t, handler.pending.merge(store), "an older report merged over a newer one")
 	assert.Empty(t, handler.pending.list())
 
 	handler.pending.forget([]workloadmeta.Event{{
 		Type:   workloadmeta.EventTypeUnset,
-		Entity: &workloadmeta.ContainerImageMetadata{EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainerImageMetadata, ID: "image"}},
+		Entity: &workloadmeta.ContainerImageMetadata{Kind: workloadmeta.KindContainerImageMetadata, ID: "image"},
 	}})
 	assert.False(t, handler.pending.stale("image", 0), "a removed image kept the order of its merges")
 }
@@ -815,7 +813,7 @@ func TestPendingReportsForgetRemovedContainers(t *testing.T) {
 
 	pending.forget([]workloadmeta.Event{{
 		Type:   workloadmeta.EventTypeUnset,
-		Entity: &workloadmeta.Container{EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "container"}},
+		Entity: &workloadmeta.Container{Kind: workloadmeta.KindContainer, ID: "container"},
 	}})
 	assert.Empty(t, pending.list())
 }
@@ -878,8 +876,8 @@ func TestMergePendingReports(t *testing.T) {
 	))
 	store.Notify([]workloadmeta.CollectorEvent{
 		{Type: workloadmeta.EventTypeSet, Source: workloadmeta.SourceRuntime, Entity: &workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "container"},
-			Image:    workloadmeta.ContainerImage{ID: "image"},
+			Kind: workloadmeta.KindContainer, ID: "container",
+			Image: workloadmeta.ContainerImage{ID: "image"},
 		}},
 		{Type: workloadmeta.EventTypeSet, Source: workloadmeta.SourceTrivy, Entity: seedImageSBOM(t, "image", workloadmeta.Pending, component("bash", "5.1"))},
 	})

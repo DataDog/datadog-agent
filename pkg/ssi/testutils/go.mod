@@ -5,7 +5,6 @@ go 1.27.0
 require (
 	github.com/stretchr/testify v1.12.1
 	k8s.io/api v0.37.4
-	k8s.io/apimachinery v0.37.4
 )
 
 require (
@@ -21,6 +20,7 @@ require (
 	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
 	gopkg.in/inf.v0 v0.9.1 // indirect
+	k8s.io/apimachinery v0.37.4 // indirect
 	k8s.io/klog/v2 v2.140.0 // indirect
 	k8s.io/kube-openapi v0.0.0-20260821135717-be32def86098 // indirect
 	k8s.io/utils v0.0.0-20261203222508-229abab9d2c4 // indirect

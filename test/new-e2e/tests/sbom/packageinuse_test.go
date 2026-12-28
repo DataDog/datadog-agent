@@ -1052,7 +1052,7 @@ func startHostShell(t *testing.T, env *environments.Kubernetes) string {
 
 	privileged := true
 	pod, err := client.CoreV1().Pods(hostShellNamespace).Create(ctx, &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{GenerateName: "sbom-host-shell-"},
+		GenerateName: "sbom-host-shell-",
 		Spec: corev1.PodSpec{
 			NodeName:         agent.Spec.NodeName,
 			HostPID:          true,

@@ -34,10 +34,8 @@ import (
 func TestStatefulSetHandlers_BeforeCacheCheck(t *testing.T) {
 	resourceModel := &model.StatefulSet{}
 	resource := &appsv1.StatefulSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-sts",
-			Namespace: "test-ns",
-		},
+		Name:      "test-sts",
+		Namespace: "test-ns",
 	}
 
 	ctx := processorstest.NewProcessorContextBeforeCacheCheck("apps", "statefulsets")
@@ -73,18 +71,16 @@ func TestStatefulSetProcessor_Process(t *testing.T) {
 	cfg.KubeClusterName = "test-cluster"
 
 	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-			NodeType:         orchestrator.K8sStatefulSet,
-			Kind:             "StatefulSet",
-			APIVersion:       "apps/v1",
-		},
-		APIClient: apiClient,
-		HostName:  "test-host",
+		Cfg:              cfg,
+		Clock:            clock.New(),
+		ClusterID:        "test-cluster-id",
+		MsgGroupID:       1,
+		ManifestProducer: true,
+		NodeType:         orchestrator.K8sStatefulSet,
+		Kind:             "StatefulSet",
+		APIVersion:       "apps/v1",
+		APIClient:        apiClient,
+		HostName:         "test-host",
 	}
 
 	// Create processor and process statefulsets
@@ -153,19 +149,17 @@ func createTestStatefulSet() *appsv1.StatefulSet {
 	partitionInt32 := int32(2)
 
 	return &appsv1.StatefulSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            "test-statefulset",
-			Namespace:       "default",
-			UID:             "test-statefulset-uid",
-			ResourceVersion: "1224",
-			Labels: map[string]string{
-				"app": "test-app",
-			},
-			Annotations: map[string]string{
-				"test-annotation": "test-value",
-			},
-			CreationTimestamp: timestamp,
+		Name:            "test-statefulset",
+		Namespace:       "default",
+		UID:             "test-statefulset-uid",
+		ResourceVersion: "1224",
+		Labels: map[string]string{
+			"app": "test-app",
 		},
+		Annotations: map[string]string{
+			"test-annotation": "test-value",
+		},
+		CreationTimestamp: timestamp,
 		Spec: appsv1.StatefulSetSpec{
 			Replicas:             &testInt32,
 			ServiceName:          "test-service",

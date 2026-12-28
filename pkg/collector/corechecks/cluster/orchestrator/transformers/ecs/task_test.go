@@ -26,13 +26,9 @@ func TestExtractECSTask(t *testing.T) {
 
 	actual := ExtractECSTask(TaskWithContainers{
 		Task: &workloadmeta.ECSTask{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindECSTask,
-				ID:   "arn:aws:ecs:us-east-1:123456789012:task/12345678-1234-1234-1234-123456789012",
-			},
-			EntityMeta: workloadmeta.EntityMeta{
-				Name: "12345678-1234-1234-1234-123456789012",
-			},
+			Kind:          workloadmeta.KindECSTask,
+			ID:            "arn:aws:ecs:us-east-1:123456789012:task/12345678-1234-1234-1234-123456789012",
+			Name:          "12345678-1234-1234-1234-123456789012",
 			ClusterName:   "ecs-cluster",
 			AWSAccountID:  "123456789012",
 			Region:        "us-east-1",
@@ -64,16 +60,12 @@ func TestExtractECSTask(t *testing.T) {
 		},
 		Containers: []*workloadmeta.Container{
 			{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindContainer,
-					ID:   "938f6d263c464aa5985dc67ab7f38a7e-1714341083",
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name: "log_router",
-					Labels: map[string]string{
-						"com.amazonaws.ecs.cluster":        "ecs-cluster",
-						"com.amazonaws.ecs.container-name": "log_router",
-					},
+				Kind: workloadmeta.KindContainer,
+				ID:   "938f6d263c464aa5985dc67ab7f38a7e-1714341083",
+				Name: "log_router",
+				Labels: map[string]string{
+					"com.amazonaws.ecs.cluster":        "ecs-cluster",
+					"com.amazonaws.ecs.container-name": "log_router",
 				},
 				ECSContainer: &workloadmeta.ECSContainer{
 					DisplayName: "log_router_container",
@@ -100,13 +92,9 @@ func TestExtractECSTask(t *testing.T) {
 				},
 			},
 			{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindContainer,
-					ID:   "938f6d263c464aa5985dc67ab7f38a7e-1714341084",
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name: "redis",
-				},
+				Kind: workloadmeta.KindContainer,
+				ID:   "938f6d263c464aa5985dc67ab7f38a7e-1714341084",
+				Name: "redis",
 				Image: workloadmeta.ContainerImage{
 					RawName: "redis/redis:latest",
 					Name:    "redis/redis",

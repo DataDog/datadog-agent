@@ -298,13 +298,11 @@ func TestCustomResourceCollectorRunMaxCount(t *testing.T) {
 			dynamicClient := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), objects...)
 			dynamicInformerFactory := dynamicinformer.NewDynamicSharedInformerFactory(dynamicClient, 300*time.Second)
 			rcfg := &collectors.CollectorRunConfig{
-				K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
-					APIClient:                   &apiserver.APIClient{DynamicCl: dynamicClient},
-					OrchestratorInformerFactory: &collectors.OrchestratorInformerFactory{DynamicInformerFactory: dynamicInformerFactory},
-				},
-				ClusterID:   "test-cluster",
-				Config:      orchestratorconfig.NewDefaultOrchestratorConfig(nil),
-				MsgGroupRef: atomic.NewInt32(0),
+				APIClient:                   &apiserver.APIClient{DynamicCl: dynamicClient},
+				OrchestratorInformerFactory: &collectors.OrchestratorInformerFactory{DynamicInformerFactory: dynamicInformerFactory},
+				ClusterID:                   "test-cluster",
+				Config:                      orchestratorconfig.NewDefaultOrchestratorConfig(nil),
+				MsgGroupRef:                 atomic.NewInt32(0),
 			}
 
 			collector, err := NewCRCollectorForTest("mycustomresources", "example.com/v1")
@@ -356,7 +354,7 @@ func TestResourceCollectors(t *testing.T) {
 		return m
 	}
 	partialMeta := func(kind string, m metav1.ObjectMeta) *metav1.PartialObjectMetadata {
-		return &metav1.PartialObjectMetadata{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: kind}, ObjectMeta: m}
+		return &metav1.PartialObjectMetadata{APIVersion: "v1", Kind: kind, ObjectMeta: m}
 	}
 	helmLabels := map[string]string{"owner": "helm"}
 	helmMeta := meta("helm-in-configmaps")
@@ -766,8 +764,8 @@ func TestResourceCollectors(t *testing.T) {
 // trims Secrets, which happens when the shared informer was already started.
 func TestSecretCollectorFailsClosed(t *testing.T) {
 	secret := &metav1.PartialObjectMetadata{
-		TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Secret"},
-		ObjectMeta: metav1.ObjectMeta{Name: "secret", Namespace: "namespace", UID: "secret-uid", ResourceVersion: "1"},
+		APIVersion: "v1", Kind: "Secret",
+		Name: "secret", Namespace: "namespace", UID: "secret-uid", ResourceVersion: "1",
 	}
 	metadataScheme := runtime.NewScheme()
 	require.NoError(t, metav1.AddMetaToScheme(metadataScheme))
@@ -781,9 +779,7 @@ func TestSecretCollectorFailsClosed(t *testing.T) {
 	require.True(t, cache.WaitForCacheSync(stopCh, informer.HasSynced))
 
 	rcfg := &collectors.CollectorRunConfig{
-		K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
-			OrchestratorInformerFactory: &collectors.OrchestratorInformerFactory{SecretMetadataInformerFactory: metadataInformerFactory},
-		},
+		OrchestratorInformerFactory: &collectors.OrchestratorInformerFactory{SecretMetadataInformerFactory: metadataInformerFactory},
 	}
 	collector := MustBuiltinCollector(utilTypes.SecretName, utilTypes.SecretVersion, registry.Dependencies{})
 	collector.Init(rcfg)
@@ -818,11 +814,9 @@ func TestClusterCollector(t *testing.T) {
 
 	// Prepare two fake nodes
 	node1 := &corev1.Node{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            "node-1",
-			UID:             types.UID("node-1"),
-			ResourceVersion: "1",
-		},
+		Name:            "node-1",
+		UID:             types.UID("node-1"),
+		ResourceVersion: "1",
 		Status: corev1.NodeStatus{
 			NodeInfo: corev1.NodeSystemInfo{KubeletVersion: "v1.20.0"},
 			Allocatable: corev1.ResourceList{
@@ -845,10 +839,8 @@ func TestClusterCollector(t *testing.T) {
 
 	// kube-system namespace is required by the ClusterProcessor in order to compute creation timestamp
 	kubeSystemNS := &corev1.Namespace{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:              "kube-system",
-			CreationTimestamp: creationTime,
-		},
+		Name:              "kube-system",
+		CreationTimestamp: creationTime,
 	}
 
 	collector := MustBuiltinCollector(utilTypes.ClusterName, "", registry.Dependencies{})
@@ -917,14 +909,12 @@ func TestHelmReleaseConfigMapMessageBudget(t *testing.T) {
 
 	release := func(version, dataSize int) *corev1.ConfigMap {
 		return &corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:            fmt.Sprintf("sh.helm.release.v1.my-app.v%d", version),
-				Namespace:       "namespace",
-				UID:             types.UID(fmt.Sprintf("uid-%d", version)),
-				ResourceVersion: "1",
-				Labels:          map[string]string{"owner": "helm", "name": "my-app", "version": strconv.Itoa(version)},
-			},
-			Data: map[string]string{"release": strings.Repeat("x", dataSize)},
+			Name:            fmt.Sprintf("sh.helm.release.v1.my-app.v%d", version),
+			Namespace:       "namespace",
+			UID:             types.UID(fmt.Sprintf("uid-%d", version)),
+			ResourceVersion: "1",
+			Labels:          map[string]string{"owner": "helm", "name": "my-app", "version": strconv.Itoa(version)},
+			Data:            map[string]string{"release": strings.Repeat("x", dataSize)},
 		}
 	}
 
@@ -1058,19 +1048,17 @@ func terminatedPodsResource(t *testing.T) registry.Resource {
 
 func newTerminatedPodTestPod(name string, uid types.UID, resourceVersion string) *corev1.Pod {
 	return &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Annotations: map[string]string{
-				"annotation": "my-annotation",
-			},
-			CreationTimestamp: CreateTestTime(),
-			Labels: map[string]string{
-				"app": "my-app",
-			},
-			Name:            name,
-			Namespace:       "default",
-			ResourceVersion: resourceVersion,
-			UID:             uid,
+		Annotations: map[string]string{
+			"annotation": "my-annotation",
 		},
+		CreationTimestamp: CreateTestTime(),
+		Labels: map[string]string{
+			"app": "my-app",
+		},
+		Name:            name,
+		Namespace:       "default",
+		ResourceVersion: resourceVersion,
+		UID:             uid,
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{
 				{

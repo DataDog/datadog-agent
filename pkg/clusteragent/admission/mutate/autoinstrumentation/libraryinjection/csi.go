@@ -61,16 +61,14 @@ func (p *CSIProvider) InjectInjector(pod *corev1.Pod, cfg InjectorConfig) Mutati
 	// CSI volume for the injector image contents
 	patcher.AddVolume(corev1.Volume{
 		Name: InstrumentationVolumeName,
-		VolumeSource: corev1.VolumeSource{
-			CSI: &corev1.CSIVolumeSource{
-				Driver:   csiDriverName,
-				ReadOnly: new(true),
-				VolumeAttributes: map[string]string{
-					csiVolumeAttributeType:     csiVolumeTypeLibrary,
-					csiVolumeAttributePackage:  cfg.Package.Name,
-					csiVolumeAttributeRegistry: cfg.Package.Registry,
-					csiVolumeAttributeVersion:  cfg.Package.Version,
-				},
+		CSI: &corev1.CSIVolumeSource{
+			Driver:   csiDriverName,
+			ReadOnly: new(true),
+			VolumeAttributes: map[string]string{
+				csiVolumeAttributeType:     csiVolumeTypeLibrary,
+				csiVolumeAttributePackage:  cfg.Package.Name,
+				csiVolumeAttributeRegistry: cfg.Package.Registry,
+				csiVolumeAttributeVersion:  cfg.Package.Version,
 			},
 		},
 	})
@@ -83,13 +81,11 @@ func (p *CSIProvider) InjectInjector(pod *corev1.Pod, cfg InjectorConfig) Mutati
 	// CSI volume for /etc/ld.so.preload
 	patcher.AddVolume(corev1.Volume{
 		Name: EtcVolumeName,
-		VolumeSource: corev1.VolumeSource{
-			CSI: &corev1.CSIVolumeSource{
-				Driver:   csiDriverName,
-				ReadOnly: new(true),
-				VolumeAttributes: map[string]string{
-					csiVolumeAttributeType: csiVolumeTypeInjectorPreload,
-				},
+		CSI: &corev1.CSIVolumeSource{
+			Driver:   csiDriverName,
+			ReadOnly: new(true),
+			VolumeAttributes: map[string]string{
+				csiVolumeAttributeType: csiVolumeTypeInjectorPreload,
 			},
 		},
 	})
@@ -112,16 +108,14 @@ func (p *CSIProvider) InjectLibrary(pod *corev1.Pod, cfg LibraryConfig) Mutation
 	volumeName := "dd-lib-" + cfg.Language
 	patcher.AddVolume(corev1.Volume{
 		Name: volumeName,
-		VolumeSource: corev1.VolumeSource{
-			CSI: &corev1.CSIVolumeSource{
-				Driver:   csiDriverName,
-				ReadOnly: new(true),
-				VolumeAttributes: map[string]string{
-					csiVolumeAttributeType:     csiVolumeTypeLibrary,
-					csiVolumeAttributePackage:  cfg.Package.Name,
-					csiVolumeAttributeRegistry: cfg.Package.Registry,
-					csiVolumeAttributeVersion:  cfg.Package.Version,
-				},
+		CSI: &corev1.CSIVolumeSource{
+			Driver:   csiDriverName,
+			ReadOnly: new(true),
+			VolumeAttributes: map[string]string{
+				csiVolumeAttributeType:     csiVolumeTypeLibrary,
+				csiVolumeAttributePackage:  cfg.Package.Name,
+				csiVolumeAttributeRegistry: cfg.Package.Registry,
+				csiVolumeAttributeVersion:  cfg.Package.Version,
 			},
 		},
 	})

@@ -12,7 +12,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/version"
 
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/autoinstrumentation/annotation"
@@ -79,10 +78,8 @@ func TestGetProviderForPod(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			pod := &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "test-pod",
-					Namespace: "default",
-				},
+				Name:      "test-pod",
+				Namespace: "default",
 			}
 
 			if tt.annotationValue != nil {
@@ -111,12 +108,10 @@ func TestGetProviderForPod(t *testing.T) {
 
 func TestGetProviderForPod_ImageVolume_Compatibility(t *testing.T) {
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-pod",
-			Namespace: "default",
-			Annotations: map[string]string{
-				annotation.InjectionMode: "image_volume",
-			},
+		Name:      "test-pod",
+		Namespace: "default",
+		Annotations: map[string]string{
+			annotation.InjectionMode: "image_volume",
 		},
 	}
 

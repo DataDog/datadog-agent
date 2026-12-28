@@ -99,12 +99,11 @@ func TestModelHandlersWiring(t *testing.T) {
 			cfg.IsScrubbingEnabled = true
 			cfg.IsManifestCollectionEnabled = true
 			group, kind := groupAndKindOf(tc.scope)
-			ctx := &processors.K8sProcessorContext{BaseProcessorContext: processors.BaseProcessorContext{
+			ctx := &processors.K8sProcessorContext{
 				Cfg: cfg, ClusterID: "cluster-id", MsgGroupID: 3, CollectorTags: []string{"collector:tag"},
 				CollectorGroup: group, CollectorName: tc.name, Kind: kind, Clock: clock.New(), ManifestProducer: true,
 				// The existing processing records cache statistics by node type.
-				NodeType: orchestrator.K8sDeployment,
-			}}
+				NodeType: orchestrator.K8sDeployment}
 			if tc.podTemplate != nil {
 				tc.podTemplate(tc.resource).Spec.Containers = []corev1.Container{{Name: "app", Env: []corev1.EnvVar{{Name: "DB_PASSWORD", Value: "secret"}}}}
 			}
@@ -258,7 +257,7 @@ func expectedEntity(scope entityScope, ctx processors.ProcessorContext, r metav1
 // they return: the shared header fields and a list that holds the model.
 func expectedMessage(h processors.Handlers, m interface{}) model.MessageBody {
 	cfg := config.NewDefaultOrchestratorConfig(nil)
-	sample := h.BuildMessageBody(&processors.K8sProcessorContext{BaseProcessorContext: processors.BaseProcessorContext{Cfg: cfg}}, []interface{}{m}, 0)
+	sample := h.BuildMessageBody(&processors.K8sProcessorContext{Cfg: cfg}, []interface{}{m}, 0)
 	message := reflect.New(reflect.TypeOf(sample).Elem())
 	fields := message.Elem()
 	fields.FieldByName("ClusterName").SetString("cluster")

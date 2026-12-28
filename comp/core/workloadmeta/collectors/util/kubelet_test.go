@@ -256,16 +256,12 @@ func TestParseKubeletPods_NamespaceMetadataFromCache(t *testing.T) {
 
 	nsEntityID := GenerateKubeMetadataEntityID("", "namespaces", "", "test-namespace")
 	nsEntity := &workloadmeta.KubernetesMetadata{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesMetadata,
-			ID:   string(nsEntityID),
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:        "test-namespace",
-			Namespace:   "test-namespace",
-			Labels:      namespaceLabels,
-			Annotations: namespaceAnnotations,
-		},
+		Kind:        workloadmeta.KindKubernetesMetadata,
+		ID:          string(nsEntityID),
+		Name:        "test-namespace",
+		Namespace:   "test-namespace",
+		Labels:      namespaceLabels,
+		Annotations: namespaceAnnotations,
 		GVR: &schema.GroupVersionResource{
 			Group:    "",
 			Version:  "v1",

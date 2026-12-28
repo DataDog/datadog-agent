@@ -128,10 +128,8 @@ func TestRun(t *testing.T) {
 	mockStore.Push(workloadmeta.SourceKubeAPIServer, workloadmeta.Event{
 		Type: workloadmeta.EventTypeSet,
 		Entity: &workloadmeta.KubernetesDeployment{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindKubernetesDeployment,
-				ID:   "test-namespace/test-deployment",
-			},
+			Kind: workloadmeta.KindKubernetesDeployment,
+			ID:   "test-namespace/test-deployment",
 			InjectableLanguages: map[languagemodels.Container]languagemodels.LanguageSet{
 				*languagemodels.NewContainer("some-cont"):  {"java": {}},
 				*languagemodels.NewContainer("stale-cont"): {"java": {}, "python": {}},
@@ -141,10 +139,8 @@ func TestRun(t *testing.T) {
 	mockDeploymentEventToFail := workloadmeta.Event{
 		Type: workloadmeta.EventTypeSet,
 		Entity: &workloadmeta.KubernetesDeployment{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindKubernetesDeployment,
-				ID:   "test-namespace/" + longContNameDeploymentName,
-			},
+			Kind: workloadmeta.KindKubernetesDeployment,
+			ID:   "test-namespace/" + longContNameDeploymentName,
 			DetectedLanguages: map[languagemodels.Container]languagemodels.LanguageSet{
 				*languagemodels.NewContainer("some-cont"):            {"java": {}, "python": {}},
 				*languagemodels.NewInitContainer("python-ruby-init"): {"ruby": {}, "python": {}},
@@ -160,10 +156,8 @@ func TestRun(t *testing.T) {
 	mockDeploymentEventToSucceed := workloadmeta.Event{
 		Type: workloadmeta.EventTypeSet,
 		Entity: &workloadmeta.KubernetesDeployment{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindKubernetesDeployment,
-				ID:   "test-namespace/test-deployment",
-			},
+			Kind: workloadmeta.KindKubernetesDeployment,
+			ID:   "test-namespace/test-deployment",
 			DetectedLanguages: map[languagemodels.Container]languagemodels.LanguageSet{
 				*languagemodels.NewContainer("some-cont"):            {"java": {}, "python": {}},
 				*languagemodels.NewInitContainer("python-ruby-init"): {"ruby": {}, "python": {}},
@@ -217,10 +211,8 @@ func TestRun(t *testing.T) {
 	mockDeploymentEvent := workloadmeta.Event{
 		Type: workloadmeta.EventTypeSet,
 		Entity: &workloadmeta.KubernetesDeployment{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindKubernetesDeployment,
-				ID:   "test-namespace/test-deployment",
-			},
+			Kind: workloadmeta.KindKubernetesDeployment,
+			ID:   "test-namespace/test-deployment",
 			InjectableLanguages: map[languagemodels.Container]languagemodels.LanguageSet{
 				*languagemodels.NewContainer("some-cont"):            {"java": {}, "python": {}},
 				*languagemodels.NewInitContainer("python-ruby-init"): {"ruby": {}, "python": {}},
@@ -258,10 +250,8 @@ func TestRun(t *testing.T) {
 	mockDeploymentUnsetEvent := workloadmeta.Event{
 		Type: workloadmeta.EventTypeUnset,
 		Entity: &workloadmeta.KubernetesDeployment{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindKubernetesDeployment,
-				ID:   "test-namespace/test-deployment",
-			},
+			Kind: workloadmeta.KindKubernetesDeployment,
+			ID:   "test-namespace/test-deployment",
 		},
 	}
 
@@ -334,10 +324,8 @@ func TestPatcherRetriesFailedPatches(t *testing.T) {
 	mockDeploymentEventToFail := workloadmeta.Event{
 		Type: workloadmeta.EventTypeSet,
 		Entity: &workloadmeta.KubernetesDeployment{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindKubernetesDeployment,
-				ID:   ns + "/" + deploymentName,
-			},
+			Kind: workloadmeta.KindKubernetesDeployment,
+			ID:   ns + "/" + deploymentName,
 			DetectedLanguages: map[languagemodels.Container]languagemodels.LanguageSet{
 				*languagemodels.NewContainer("some-cont"):            {"java": {}, "python": {}},
 				*languagemodels.NewInitContainer("python-ruby-init"): {"ruby": {}, "python": {}},

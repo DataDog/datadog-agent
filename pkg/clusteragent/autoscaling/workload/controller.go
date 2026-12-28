@@ -480,13 +480,11 @@ func (c *Controller) handleScaling(ctx context.Context, podAutoscaler *datadoghq
 func (c *Controller) createPodAutoscaler(ctx context.Context, podAutoscalerInternal model.PodAutoscalerInternal) (int64, time.Time, error) {
 	log.Infof("Creating PodAutoscaler Spec: %s/%s", podAutoscalerInternal.Namespace(), podAutoscalerInternal.Name())
 	autoscalerObj := &datadoghq.DatadogPodAutoscaler{
-		TypeMeta: podAutoscalerMeta,
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: podAutoscalerInternal.Namespace(),
-			Name:      podAutoscalerInternal.Name(),
-		},
-		Spec:   *podAutoscalerInternal.Spec().DeepCopy(),
-		Status: podAutoscalerInternal.BuildStatus(metav1.NewTime(c.clock.Now()), nil),
+		TypeMeta:  podAutoscalerMeta,
+		Namespace: podAutoscalerInternal.Namespace(),
+		Name:      podAutoscalerInternal.Name(),
+		Spec:      *podAutoscalerInternal.Spec().DeepCopy(),
+		Status:    podAutoscalerInternal.BuildStatus(metav1.NewTime(c.clock.Now()), nil),
 	}
 
 	if podAutoscalerInternal.IsProfileManaged() {

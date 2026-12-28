@@ -71,10 +71,8 @@ func TestProcessEvents(t *testing.T) {
 				{
 					Type: workloadmeta.EventTypeSet,
 					Entity: &workloadmeta.ContainerImageMetadata{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindContainerImageMetadata,
-							ID:   "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
-						},
+						Kind: workloadmeta.KindContainerImageMetadata,
+						ID:   "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
 						RepoTags: []string{
 							"datadog/agent:7-rc",
 							"datadog/agent:7.41.1-rc.1",
@@ -244,10 +242,8 @@ func TestProcessEvents(t *testing.T) {
 				{
 					Type: workloadmeta.EventTypeSet,
 					Entity: &workloadmeta.ContainerImageMetadata{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindContainerImageMetadata,
-							ID:   "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
-						},
+						Kind: workloadmeta.KindContainerImageMetadata,
+						ID:   "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
 						RepoTags: []string{
 							"gcr.io/datadoghq/agent:7-rc",
 							"public.ecr.aws/datadog/agent:7-rc",
@@ -325,13 +321,9 @@ func TestProcessEvents(t *testing.T) {
 				{
 					Type: workloadmeta.EventTypeSet,
 					Entity: &workloadmeta.ContainerImageMetadata{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindContainerImageMetadata,
-							ID:   "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
-						},
-						EntityMeta: workloadmeta.EntityMeta{
-							Name: "my-image:latest",
-						},
+						Kind: workloadmeta.KindContainerImageMetadata,
+						ID:   "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
+						Name: "my-image:latest",
 						RepoTags: []string{
 							"my-image:latest",
 						},
@@ -401,10 +393,8 @@ func TestProcessEvents(t *testing.T) {
 				{
 					Type: workloadmeta.EventTypeSet,
 					Entity: &workloadmeta.ContainerImageMetadata{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindContainerImageMetadata,
-							ID:   "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
-						},
+						Kind:        workloadmeta.KindContainerImageMetadata,
+						ID:          "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
 						RepoTags:    []string{"datadog/agent:7-rc"},
 						RepoDigests: []string{"datadog/agent@sha256:052f1fdf4f9a7117d36a1838ab60782829947683007c34b69d4991576375c409"},
 						SBOM: mustCompressSBOM(t, &workloadmeta.SBOM{
@@ -421,10 +411,8 @@ func TestProcessEvents(t *testing.T) {
 				{
 					Type: workloadmeta.EventTypeSet,
 					Entity: &workloadmeta.Container{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindContainer,
-							ID:   "fb9843d6f3e4d9506b08f5ddada74262b7ebf1cf60edb49c71d6c856fd43b75a",
-						},
+						Kind: workloadmeta.KindContainer,
+						ID:   "fb9843d6f3e4d9506b08f5ddada74262b7ebf1cf60edb49c71d6c856fd43b75a",
 						Image: workloadmeta.ContainerImage{
 							ID: "datadog/agent@sha256:052f1fdf4f9a7117d36a1838ab60782829947683007c34b69d4991576375c409",
 						},
@@ -471,10 +459,8 @@ func TestProcessEvents(t *testing.T) {
 				{
 					Type: workloadmeta.EventTypeSet,
 					Entity: &workloadmeta.ContainerImageMetadata{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindContainerImageMetadata,
-							ID:   "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
-						},
+						Kind: workloadmeta.KindContainerImageMetadata,
+						ID:   "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
 						RepoTags: []string{
 							"datadog/agent:7-rc",
 							"datadog/agent:7.41.1-rc.1",
@@ -563,10 +549,8 @@ func TestProcessEvents(t *testing.T) {
 				{
 					Type: workloadmeta.EventTypeSet,
 					Entity: &workloadmeta.ContainerImageMetadata{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindContainerImageMetadata,
-							ID:   "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
-						},
+						Kind: workloadmeta.KindContainerImageMetadata,
+						ID:   "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
 						RepoTags: []string{
 							"datadog/agent:7-rc",
 							"datadog/agent:7.41.1-rc.1",
@@ -756,10 +740,8 @@ func TestInUseFlagAccuracy(t *testing.T) {
 	// second cannot be satisfied by the first.
 	imageWithSBOMVersion := func(version int32) *workloadmeta.ContainerImageMetadata {
 		return &workloadmeta.ContainerImageMetadata{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindContainerImageMetadata,
-				ID:   imageID,
-			},
+			Kind:        workloadmeta.KindContainerImageMetadata,
+			ID:          imageID,
 			RepoTags:    []string{"datadog/agent:7-rc"},
 			RepoDigests: []string{repoDigest},
 			SBOM: mustCompressSBOM(t, &workloadmeta.SBOM{
@@ -778,14 +760,14 @@ func TestInUseFlagAccuracy(t *testing.T) {
 	rescannedImageEntity := imageWithSBOMVersion(2)
 
 	runningContainer := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
-		Image:    workloadmeta.ContainerImage{ID: repoDigest},
-		State:    workloadmeta.ContainerState{Running: true},
+		Kind: workloadmeta.KindContainer, ID: containerID,
+		Image: workloadmeta.ContainerImage{ID: repoDigest},
+		State: workloadmeta.ContainerState{Running: true},
 	}
 	stoppedContainer := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
-		Image:    workloadmeta.ContainerImage{ID: repoDigest},
-		State:    workloadmeta.ContainerState{Running: false},
+		Kind: workloadmeta.KindContainer, ID: containerID,
+		Image: workloadmeta.ContainerImage{ID: repoDigest},
+		State: workloadmeta.ContainerState{Running: false},
 	}
 
 	makeExpectedSBOM := func(inUse bool, version int32) *model.SBOMEntity {
@@ -939,9 +921,9 @@ func TestInUseFlagAccuracy(t *testing.T) {
 
 			// Container uses the raw image config digest as its Image.ID (containerd style).
 			containerdContainer := &workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
-				Image:    workloadmeta.ContainerImage{ID: imageID}, // raw sha256, not repo digest
-				State:    workloadmeta.ContainerState{Running: true},
+				Kind: workloadmeta.KindContainer, ID: containerID,
+				Image: workloadmeta.ContainerImage{ID: imageID}, // raw sha256, not repo digest
+				State: workloadmeta.ContainerState{Running: true},
 			}
 
 			store.Set(imageEntity)
@@ -972,9 +954,9 @@ func TestInUseFlagAccuracy(t *testing.T) {
 
 			// The runtime is the only source: Image.ID is the config digest.
 			runtimeOnly := &workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
-				Image:    workloadmeta.ContainerImage{ID: imageID},
-				State:    workloadmeta.ContainerState{Running: true},
+				Kind: workloadmeta.KindContainer, ID: containerID,
+				Image: workloadmeta.ContainerImage{ID: imageID},
+				State: workloadmeta.ContainerState{Running: true},
 			}
 
 			store.Set(imageEntity)
@@ -1100,10 +1082,8 @@ func TestInUseFlagAccuracy(t *testing.T) {
 // nothing recovers.
 func TestCorruptedSBOM(t *testing.T) {
 	imageEntity := &workloadmeta.ContainerImageMetadata{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainerImageMetadata,
-			ID:   "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
-		},
+		Kind:        workloadmeta.KindContainerImageMetadata,
+		ID:          "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
 		RepoTags:    []string{"datadog/agent:7-rc"},
 		RepoDigests: []string{"datadog/agent@sha256:052f1fdf4f9a7117d36a1838ab60782829947683007c34b69d4991576375c409"},
 		SBOM: &workloadmeta.CompressedSBOM{
@@ -1512,8 +1492,8 @@ func TestProcfsScansRunningContainers(t *testing.T) {
 	var events []workloadmeta.Event
 	for id, running := range map[string]bool{"running": true, "stopped": false} {
 		ctr := &workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: id},
-			State:    workloadmeta.ContainerState{Running: running},
+			Kind: workloadmeta.KindContainer, ID: id,
+			State: workloadmeta.ContainerState{Running: running},
 		}
 		store.Set(ctr)
 		events = append(events, workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: ctr})
@@ -1724,7 +1704,7 @@ const graceImageID = "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda
 // listing components.
 func graceImage(t *testing.T, status workloadmeta.SBOMStatus, components ...*cyclonedx_v1_4.Component) *workloadmeta.ContainerImageMetadata {
 	return &workloadmeta.ContainerImageMetadata{
-		EntityID:    workloadmeta.EntityID{Kind: workloadmeta.KindContainerImageMetadata, ID: graceImageID},
+		Kind: workloadmeta.KindContainerImageMetadata, ID: graceImageID,
 		RepoTags:    []string{"datadog/agent:7"},
 		RepoDigests: []string{"datadog/agent@sha256:052f1fdf4f9a7117d36a1838ab60782829947683007c34b69d4991576375c409"},
 		SBOM: mustCompressSBOM(t, &workloadmeta.SBOM{
@@ -1791,10 +1771,10 @@ func newImageGraceProcessor(t *testing.T) (*processor, workloadmetamock.Mock, <-
 // runGraceImage starts a container of the image graceImageID.
 func runGraceImage(store workloadmetamock.Mock) *workloadmeta.Container {
 	container := &workloadmeta.Container{
-		EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "container"},
-		EntityMeta: workloadmeta.EntityMeta{Name: "container"},
-		Image:      workloadmeta.ContainerImage{ID: graceImageID},
-		State:      workloadmeta.ContainerState{Running: true},
+		Kind: workloadmeta.KindContainer, ID: "container",
+		Name:  "container",
+		Image: workloadmeta.ContainerImage{ID: graceImageID},
+		State: workloadmeta.ContainerState{Running: true},
 	}
 	store.Set(container)
 	return container

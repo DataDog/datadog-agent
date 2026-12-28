@@ -13,7 +13,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/autoinstrumentation/annotation"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common/testutil"
@@ -90,7 +89,7 @@ func TestOTelOperatorSource(t *testing.T) {
 	}
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
-			result := otelOperatorSource{}.resolve(&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Annotations: test.annotations}})
+			result := otelOperatorSource{}.resolve(&corev1.Pod{Annotations: test.annotations})
 			if test.wantReason == "" {
 				require.Equal(t, sourcePass, result.action)
 				return

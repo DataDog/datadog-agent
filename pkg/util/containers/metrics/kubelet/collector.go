@@ -106,9 +106,9 @@ func newKubeletCollector(_ *provider.Cache, wmeta workloadmeta.Component) (provi
 	}
 
 	collector := &kubeletCollector{
-		podContainerIDResolver: podContainerIDResolver{metadataStore: wmeta},
-		kubeletClient:          client,
-		statsCache:             *provider.NewCache(kubeletCacheGCInterval),
+		metadataStore: wmeta,
+		kubeletClient: client,
+		statsCache:    *provider.NewCache(kubeletCacheGCInterval),
 	}
 
 	return newCollectorMetadata(&provider.Collectors{

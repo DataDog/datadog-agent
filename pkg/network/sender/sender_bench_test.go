@@ -172,7 +172,7 @@ func BenchmarkBatchesTagCache(b *testing.B) {
 			for b.Loop() {
 				// batches sorts and annotates the connections, so start each run from the fixture.
 				copy(work, fixtureConns)
-				conns := &network.Connections{BufferedData: network.BufferedData{Conns: work}}
+				conns := &network.Connections{Conns: work}
 				payloadBytes = 0
 				for p := range d.batches(conns, 1) {
 					payloadBytes += len(p)

@@ -291,13 +291,11 @@ func (hc *HelmCheck) transformRelease(obj interface{}) (interface{}, error) {
 	}
 
 	cached := &cachedRelease{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:              object.GetName(),
-			Namespace:         object.GetNamespace(),
-			ResourceVersion:   object.GetResourceVersion(),
-			CreationTimestamp: object.GetCreationTimestamp(),
-		},
-		storage: storage,
+		Name:              object.GetName(),
+		Namespace:         object.GetNamespace(),
+		ResourceVersion:   object.GetResourceVersion(),
+		CreationTimestamp: object.GetCreationTimestamp(),
+		storage:           storage,
 	}
 	if !isManagedByHelm(object) {
 		return cached, nil

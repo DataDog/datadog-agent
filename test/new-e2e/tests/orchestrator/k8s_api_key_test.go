@@ -61,20 +61,16 @@ func (suite *k8sSuite) applySecret(namespace, name string, secretData map[string
 	// Check if the namespace exists, create it if not
 	if _, err := client.CoreV1().Namespaces().Get(suite.T().Context(), namespace, v1.GetOptions{}); err != nil {
 		_, err = client.CoreV1().Namespaces().Create(suite.T().Context(), &corev1.Namespace{
-			ObjectMeta: v1.ObjectMeta{
-				Name: namespace,
-			},
+			Name: namespace,
 		}, v1.CreateOptions{})
 		require.NoError(suite.T(), err)
 	}
 
 	secret := &corev1.Secret{
-		ObjectMeta: v1.ObjectMeta{
-			Name:      name,
-			Namespace: namespace,
-		},
-		Type: corev1.SecretTypeOpaque,
-		Data: secretData,
+		Name:      name,
+		Namespace: namespace,
+		Type:      corev1.SecretTypeOpaque,
+		Data:      secretData,
 	}
 
 	// Check if the secret already exists, update it if it does

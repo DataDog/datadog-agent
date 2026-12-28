@@ -90,8 +90,8 @@ func TestApplyTLSSettings(t *testing.T) {
 			// What rest.InClusterConfig builds once it can read the service
 			// account's CA.
 			clientConfig := &rest.Config{
-				Host:            "https://kubernetes.default.svc",
-				TLSClientConfig: rest.TLSClientConfig{CAFile: serviceAccountCA},
+				Host:   "https://kubernetes.default.svc",
+				CAFile: serviceAccountCA,
 			}
 
 			applyTLSSettings(cfg, clientConfig)

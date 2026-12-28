@@ -44,15 +44,11 @@ func (f *fakeWmeta) GetKubernetesPodForContainer(id string) (*workloadmeta.Kuber
 
 func newPod(id, namespace string, owners []workloadmeta.KubernetesPodOwner) *workloadmeta.KubernetesPod {
 	return &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   id,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      id,
-			Namespace: namespace,
-		},
-		Owners: owners,
+		Kind:      workloadmeta.KindKubernetesPod,
+		ID:        id,
+		Name:      id,
+		Namespace: namespace,
+		Owners:    owners,
 	}
 }
 

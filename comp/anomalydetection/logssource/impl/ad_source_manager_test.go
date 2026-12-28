@@ -122,12 +122,10 @@ func TestADSourceManagerAddSourceSkipsLogsExcludeAnnotation(t *testing.T) {
 	wmeta := &podAnnotationWmeta{
 		container: runningContainer("orchestrator-container", "alpine/k8s"),
 		pod: &workloadmeta.KubernetesPod{
-			EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod-uid"},
-			EntityMeta: workloadmeta.EntityMeta{
-				Name: "gensim-orchestrator-abc",
-				Annotations: map[string]string{
-					"ad.datadoghq.com/orchestrator.logs_exclude": "true",
-				},
+			Kind: workloadmeta.KindKubernetesPod, ID: "pod-uid",
+			Name: "gensim-orchestrator-abc",
+			Annotations: map[string]string{
+				"ad.datadoghq.com/orchestrator.logs_exclude": "true",
 			},
 		},
 	}
@@ -147,12 +145,10 @@ func TestADSourceManagerAddSourceKeepsLogsExcludeWhenRecordingDisabled(t *testin
 	wmeta := &podAnnotationWmeta{
 		container: runningContainer("orchestrator-container", "alpine/k8s"),
 		pod: &workloadmeta.KubernetesPod{
-			EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod-uid"},
-			EntityMeta: workloadmeta.EntityMeta{
-				Name: "gensim-orchestrator-abc",
-				Annotations: map[string]string{
-					"ad.datadoghq.com/orchestrator.logs_exclude": "true",
-				},
+			Kind: workloadmeta.KindKubernetesPod, ID: "pod-uid",
+			Name: "gensim-orchestrator-abc",
+			Annotations: map[string]string{
+				"ad.datadoghq.com/orchestrator.logs_exclude": "true",
 			},
 		},
 	}

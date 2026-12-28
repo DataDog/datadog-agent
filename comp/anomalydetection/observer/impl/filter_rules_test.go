@@ -1715,12 +1715,10 @@ func TestMetricTypeFilterRunsBeforeServiceFilter(t *testing.T) {
 	h.initTelemetryHandles()
 
 	sample := &typedTagsTrackingMetric{
-		tagsTrackingMetric: tagsTrackingMetric{
-			name:      "http.request.duration",
-			value:     12.5,
-			tags:      []string{"service:api"},
-			timestamp: 1000,
-		},
+		name:       "http.request.duration",
+		value:      12.5,
+		tags:       []string{"service:api"},
+		timestamp:  1000,
 		metricType: metrics.HistogramType,
 	}
 	assert.False(t, h.ObserveMetricAndReportDrop(sample, 42))

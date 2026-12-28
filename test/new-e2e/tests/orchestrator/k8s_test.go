@@ -177,16 +177,14 @@ func (suite *k8sSuite) TestTerminatedResource() {
 	// Check if the namespace exists, create it if not
 	if _, err := client.CoreV1().Namespaces().Get(suite.T().Context(), namespace, metav1.GetOptions{}); err != nil {
 		_, err = client.CoreV1().Namespaces().Create(suite.T().Context(), &corev1.Namespace{
-			ObjectMeta: metav1.ObjectMeta{
-				Name: namespace,
-			},
+			Name: namespace,
 		}, metav1.CreateOptions{})
 		require.NoError(suite.T(), err)
 	}
 
 	// create a deployment
 	deploy := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: deploymentName},
+		Name: deploymentName,
 		Spec: appsv1.DeploymentSpec{
 			Replicas: &replicas,
 			Selector: &metav1.LabelSelector{

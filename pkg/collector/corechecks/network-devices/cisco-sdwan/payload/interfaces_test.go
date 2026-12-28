@@ -8,8 +8,6 @@ package payload
 import (
 	"testing"
 
-	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/cisco-sdwan/client"
-
 	"github.com/stretchr/testify/require"
 
 	devicemetadata "github.com/DataDog/datadog-agent/pkg/networkdevice/metadata"
@@ -17,34 +15,30 @@ import (
 
 var testInterfaces = []CiscoInterface{
 	&VEdgeInterface{
-		InterfaceState: client.InterfaceState{
-			VmanageSystemIP: "10.0.0.1",
-			Ifname:          "test-interface",
-			Ifindex:         10,
-			SpeedMbps:       "1000",
-			IfOperStatus:    "Up",
-			IfAdminStatus:   "Down",
-			Desc:            "Description",
-			Hwaddr:          "00:01:02:03",
-			IPAddress:       "10.1.1.5/24",
-			EncapType:       "null",
-		},
+		VmanageSystemIP: "10.0.0.1",
+		Ifname:          "test-interface",
+		Ifindex:         10,
+		SpeedMbps:       "1000",
+		IfOperStatus:    "Up",
+		IfAdminStatus:   "Down",
+		Desc:            "Description",
+		Hwaddr:          "00:01:02:03",
+		IPAddress:       "10.1.1.5/24",
+		EncapType:       "null",
 	},
 	&CEdgeInterface{
-		CEdgeInterfaceState: client.CEdgeInterfaceState{
-			VmanageSystemIP: "10.0.0.2",
-			Ifname:          "test-interface",
-			Ifindex:         "10",
-			SpeedMbps:       "1000",
-			IfOperStatus:    "if-oper-state-ready",
-			IfAdminStatus:   "if-state-down",
-			Description:     "Description",
-			Hwaddr:          "00:01:02:03",
-			IPAddress:       "10.1.1.5",
-			Ipv4SubnetMask:  "255.255.255.0",
-			IPV6Address:     "2001:0000:130F:0000:0000:09C0:876A:130B",
-			InterfaceType:   "iana-iftype-ethernet-csmacd",
-		},
+		VmanageSystemIP: "10.0.0.2",
+		Ifname:          "test-interface",
+		Ifindex:         "10",
+		SpeedMbps:       "1000",
+		IfOperStatus:    "if-oper-state-ready",
+		IfAdminStatus:   "if-state-down",
+		Description:     "Description",
+		Hwaddr:          "00:01:02:03",
+		IPAddress:       "10.1.1.5",
+		Ipv4SubnetMask:  "255.255.255.0",
+		IPV6Address:     "2001:0000:130F:0000:0000:09C0:876A:130B",
+		InterfaceType:   "iana-iftype-ethernet-csmacd",
 	},
 }
 

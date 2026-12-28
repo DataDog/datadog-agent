@@ -40,23 +40,21 @@ func TestExtractIngress(t *testing.T) {
 					Rules: []netv1.IngressRule{
 						{
 							Host: "*.host.com",
-							IngressRuleValue: netv1.IngressRuleValue{
-								HTTP: &netv1.HTTPIngressRuleValue{Paths: []netv1.HTTPIngressPath{
-									{
-										Path:     "/*",
-										PathType: &pathType,
-										Backend: netv1.IngressBackend{
-											Service: &netv1.IngressServiceBackend{
-												Name: "service",
-												Port: netv1.ServiceBackendPort{
-													Number: 443,
-													Name:   "https",
-												},
+							HTTP: &netv1.HTTPIngressRuleValue{Paths: []netv1.HTTPIngressPath{
+								{
+									Path:     "/*",
+									PathType: &pathType,
+									Backend: netv1.IngressBackend{
+										Service: &netv1.IngressServiceBackend{
+											Name: "service",
+											Port: netv1.ServiceBackendPort{
+												Number: 443,
+												Name:   "https",
 											},
 										},
 									},
-								}},
-							},
+								},
+							}},
 						},
 					},
 					DefaultBackend: &netv1.IngressBackend{
@@ -184,23 +182,19 @@ func TestExtractIngressRules(t *testing.T) {
 			input: []netv1.IngressRule{
 				{
 					Host: "host1",
-					IngressRuleValue: netv1.IngressRuleValue{
-						HTTP: &netv1.HTTPIngressRuleValue{
-							Paths: []netv1.HTTPIngressPath{
-								{Path: "path1-1", PathType: &pathType1},
-								{Path: "path1-2", PathType: &pathType1},
-							},
+					HTTP: &netv1.HTTPIngressRuleValue{
+						Paths: []netv1.HTTPIngressPath{
+							{Path: "path1-1", PathType: &pathType1},
+							{Path: "path1-2", PathType: &pathType1},
 						},
 					},
 				},
 				{
 					Host: "host2",
-					IngressRuleValue: netv1.IngressRuleValue{
-						HTTP: &netv1.HTTPIngressRuleValue{
-							Paths: []netv1.HTTPIngressPath{
-								{Path: "path2-1", PathType: &pathType2},
-								{Path: "path2-2", PathType: &pathType2},
-							},
+					HTTP: &netv1.HTTPIngressRuleValue{
+						Paths: []netv1.HTTPIngressPath{
+							{Path: "path2-1", PathType: &pathType2},
+							{Path: "path2-2", PathType: &pathType2},
 						},
 					},
 				},

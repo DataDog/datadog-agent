@@ -322,8 +322,8 @@ func ClassifyDeletionEvent(event FileDeletionEvent, start, end SecurityLogCheckp
 func isControlledInstallerProcess(processName string) bool {
 	normalized := normalizeWindowsPath(processName)
 	name := normalized
-	if index := strings.LastIndex(normalized, `\`); index >= 0 {
-		name = normalized[index+1:]
+	if _, executableName, ok := strings.CutLast(normalized, `\`); ok {
+		name = executableName
 	}
 	return name == "msiexec.exe" || name == "dllhost.exe"
 }
