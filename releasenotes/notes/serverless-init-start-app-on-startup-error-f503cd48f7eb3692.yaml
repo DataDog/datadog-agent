@@ -1,0 +1,17 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    serverless-init no longer stops the customer's application when the agent
+    fails to start, as with an invalid ``DD_LOG_LEVEL`` value.
+    serverless-init logs the error and runs the application without Datadog
+    monitoring. In sidecar mode, serverless-init logs the error and runs until
+    it receives a termination signal. It does not answer on ``DD_HEALTH_PORT``,
+    so a health probe on that port fails. On AWS Lambda MicroVM,
+    serverless-init still exits with an error.
