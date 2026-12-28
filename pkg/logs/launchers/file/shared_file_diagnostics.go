@@ -36,8 +36,7 @@ type tailedFile struct {
 // reportSharedFiles puts a status message on the source of every tailer that reads the same file
 // as another one, since that file's logs are then sent once per tailer. This happens with two
 // paths to one file (symlink, hardlink), one path collected for several containers, and a tailer
-// draining a rotated file next to its replacement (copytruncate) or next to a tailer on the
-// rotated name.
+// draining a rotated file next to a tailer on the rotated name.
 func (s *Launcher) reportSharedFiles() {
 	previous := s.sharedFileMessages
 	s.sharedFileMessages = make(map[*tailer.Tailer]*config.Messages, len(previous))

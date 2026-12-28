@@ -22,21 +22,29 @@ import (
 // - removed and recreated
 // - truncated
 func (t *Tailer) DidRotate() (bool, error) {
+	rotation, err := t.DetectRotation()
+	return rotation != RotationNone, err
+}
+
+// DetectRotation checks whether the file has been log-rotated and distinguishes
+// a rename/recreate rotation from an in-place truncation on the same inode using
+// the same open/stat snapshot.
+func (t *Tailer) DetectRotation() (RotationType, error) {
 	f, err := t.fileOpener.OpenLogFile(t.fullpath)
 	if err != nil {
-		return false, fmt.Errorf("open %q: %w", t.fullpath, err)
+		return RotationNone, fmt.Errorf("open %q: %w", t.fullpath, err)
 	}
 	defer f.Close()
 	lastReadOffset := t.lastReadOffset.Load()
 
 	fi1, err := f.Stat()
 	if err != nil {
-		return false, fmt.Errorf("stat %q: %w", f.Name(), err)
+		return RotationNone, fmt.Errorf("stat %q: %w", f.Name(), err)
 	}
 
 	fi2, err := t.osFile.Stat()
 	if err != nil {
-		return true, nil
+		return RotationRecreated, nil
 	}
 
 	fileSize := fi1.Size()
@@ -48,10 +56,37 @@ func (t *Tailer) DidRotate() (bool, error) {
 	if recreated {
 		log.Debugf("File rotation detected due to recreation, f1: %+v, f2: %+v", fi1, fi2)
 		metrics.TlmRotationsNix.Inc("new_file")
-	} else if truncated {
+		return RotationRecreated, nil
+	}
+	if truncated {
 		log.Debugf("File rotation detected due to size change, lastReadOffset=%d, fileSize=%d", lastReadOffset, fileSize)
 		metrics.TlmRotationsNix.Inc("truncated")
+		return RotationTruncatedInPlace, nil
 	}
 
-	return recreated || truncated, nil
+	return RotationNone, nil
+}
+
+// IsSameFileAsPath reports whether the tailer's open file descriptor still
+// refers to the same underlying file currently at t.fullpath (for example,
+// after an in-place copytruncate rotation rather than a rename/recreate).
+func (t *Tailer) IsSameFileAsPath() bool {
+	if t.osFile == nil {
+		return false
+	}
+	f, err := t.fileOpener.OpenLogFile(t.fullpath)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+
+	fi1, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	fi2, err := t.osFile.Stat()
+	if err != nil {
+		return false
+	}
+	return os.SameFile(fi1, fi2)
 }

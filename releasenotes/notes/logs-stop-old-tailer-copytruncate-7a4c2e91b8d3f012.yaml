@@ -1,0 +1,9 @@
+---
+fixes:
+  - |
+    Stop the previous file tailer immediately after an in-place ``copytruncate``
+    rotation on Unix (except for fingerprinted sources using sequential handoff
+    under ``logs_config.unreliable_mount.enabled``) instead of keeping it open
+    for ``logs_config.close_timeout``, preventing duplicate log lines, mid-line
+    fragments, and spurious missed-byte warnings when new writes grow past the
+    previous read offset.
