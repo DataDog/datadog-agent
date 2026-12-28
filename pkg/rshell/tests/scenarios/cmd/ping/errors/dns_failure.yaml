@@ -1,0 +1,11 @@
+# DNS resolution failures match Linux iputils ping: exit code 2 and
+# "ping: <host>: <reason>" stderr formatting.
+description: "ping DNS failure exits 2 with iputils-style error message"
+input:
+  script: |+
+    ping -c 1 -W 1 no-such-host-xyzzy.invalid
+expect:
+  stdout: ""
+  stderr_contains: ["ping: no-such-host-xyzzy.invalid: "]
+  exit_code: 2
+skip_assert_against_bash: true

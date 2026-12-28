@@ -22,7 +22,7 @@ func cmdRunCtxFuzz(ctx context.Context, t *testing.T, script string) (string, st
 
 // FuzzPingFlags fuzzes flag argument parsing. The command is always directed
 // at an unresolvable host so DNS failure terminates the run quickly. The only
-// acceptable exit codes are 0 and 1; any other code or panic is a failure.
+// acceptable exit codes are 0, 1, and 2; any other code or panic is a failure.
 func FuzzPingFlags(f *testing.F) {
 	// Source A: implementation boundary values.
 	f.Add("-c", "1")
@@ -93,7 +93,7 @@ func FuzzPingFlags(f *testing.F) {
 		if t.Context().Err() != nil {
 			return
 		}
-		if code != 0 && code != 1 {
+		if code != 0 && code != 1 && code != 2 {
 			t.Errorf("unexpected exit code %d for script: %s", code, script)
 		}
 	})
@@ -161,7 +161,7 @@ func FuzzPingHostname(f *testing.F) {
 		if t.Context().Err() != nil {
 			return
 		}
-		if code != 0 && code != 1 {
+		if code != 0 && code != 1 && code != 2 {
 			t.Errorf("unexpected exit code %d for hostname: %q", code, hostname)
 		}
 	})

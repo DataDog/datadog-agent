@@ -79,15 +79,16 @@
 //
 //	0  At least one ICMP echo reply was received.
 //	1  No replies received, or the host was unreachable, or bad arguments.
+//	2  DNS resolution failure.
 //
-// Output format:
+// Output format (Linux iputils style):
 //
-//	PING host (ip): N data bytes
+//	PING host (ip) 56(84) bytes of data.
 //	N bytes from ip: icmp_seq=S ttl=T time=R ms
 //	...
 //	--- host ping statistics ---
-//	S packets transmitted, R received, X% packet loss
-//	round-trip min/avg/max/stddev = min/avg/max/stddev ms
+//	S packets transmitted, R received, X% packet loss, time Tms
+//	rtt min/avg/max/mdev = min/avg/max/mdev ms
 package ping
 
 import (
@@ -118,6 +119,8 @@ const (
 	maxWait         = 30 * time.Second
 	// icmpPayloadSize matches the POSIX standard ping payload (56 data bytes).
 	icmpPayloadSize = 56
+	// ipv4ICMPHeaderSize is the 20-byte IPv4 header plus 8-byte ICMP header.
+	ipv4ICMPHeaderSize = 28
 	// pingGracePeriod is added to the total deadline to allow the last reply
 	// to arrive after the final probe is sent.
 	pingGracePeriod = 5 * time.Second
@@ -206,11 +209,30 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 	}
 }
 
+// dnsLookupError wraps a DNS resolution failure so execPing can report it
+// with Linux iputils formatting and exit code 2.
+type dnsLookupError struct {
+	host string
+	err  error
+}
+
+func (e *dnsLookupError) Error() string {
+	return formatDNSError(e.host, e.err)
+}
+
+func (e *dnsLookupError) Unwrap() error {
+	return e.err
+}
+
 // execPing resolves the host, sets up ICMP probing, and prints results.
 func execPing(ctx context.Context, callCtx *builtins.CallContext, host string, count int, wait, interval time.Duration, quiet, ipv4, ipv6 bool) builtins.Result {
 	pinger, err := buildPinger(ctx, host, count, wait, interval, ipv4, ipv6)
 	if err != nil {
 		callCtx.Errf("ping: %v\n", err)
+		var dnsErr *dnsLookupError
+		if errors.As(err, &dnsErr) {
+			return builtins.Result{Code: 2}
+		}
 		return builtins.Result{Code: 1}
 	}
 
@@ -218,16 +240,17 @@ func execPing(ctx context.Context, callCtx *builtins.CallContext, host string, c
 	// If RunWithContext later fails for a non-permission reason, the header on
 	// stdout and the error on stderr is intentional — it mirrors what POSIX ping
 	// does and all ping scenarios are marked skip_assert_against_bash: true.
-	// pinger.Size is the ICMP echo body size (56 bytes); POSIX "data bytes" refers
-	// to this same field.  Pro-bing stores its timestamp and UUID within those
-	// 56 bytes, so the displayed count matches the on-wire ICMP payload size.
+	// pinger.Size is the ICMP echo body size (56 bytes); Pro-bing stores its
+	// timestamp and UUID within those 56 bytes, so the displayed count matches
+	// the on-wire ICMP payload size.
 	// Use host (the original argument) for display; pinger.Addr() returns the
 	// numeric IP because buildPinger passes a resolved IP to probing.NewPinger.
-	callCtx.Outf("PING %s (%s): %d data bytes\n", host, pinger.IPAddr(), pinger.Size)
+	printHeader(callCtx, host, pinger.IPAddr(), pinger.Size)
 
 	onRecv := makeOnRecv(callCtx, quiet)
 	pinger.OnRecv = onRecv
 
+	start := time.Now()
 	// Attempt unprivileged mode first.
 	pinger.SetPrivileged(false)
 	err = pinger.RunWithContext(ctx)
@@ -248,16 +271,18 @@ func execPing(ctx context.Context, callCtx *builtins.CallContext, host string, c
 		}
 		p2.OnRecv = onRecv
 		p2.SetPrivileged(true)
+		start = time.Now()
 		err = p2.RunWithContext(ctx)
 		pinger = p2
 	}
+	elapsed := time.Since(start)
 
 	// Print statistics unconditionally — even on non-permission errors and
 	// context cancellation. This mirrors POSIX ping which always prints
 	// partial statistics (with 0 received) before exiting, whether due to
 	// SIGINT, network-unreachable, or timeout.
 	stats := pinger.Statistics()
-	printStats(callCtx, host, stats)
+	printStats(callCtx, host, stats, elapsed)
 
 	if err != nil && ctx.Err() == nil {
 		callCtx.Errf("ping: %v\n", err)
@@ -299,7 +324,7 @@ func buildPinger(ctx context.Context, host string, count int, wait, interval tim
 	case ipv4 && !isNumericIP:
 		ips, err := net.DefaultResolver.LookupIP(ctx, "ip4", host)
 		if err != nil {
-			return nil, err
+			return nil, &dnsLookupError{host: host, err: err}
 		}
 		for _, ip := range ips {
 			addrs = append(addrs, net.IPAddr{IP: ip})
@@ -307,7 +332,7 @@ func buildPinger(ctx context.Context, host string, count int, wait, interval tim
 	case ipv6 && !isNumericIP:
 		ips, err := net.DefaultResolver.LookupIP(ctx, "ip6", host)
 		if err != nil {
-			return nil, err
+			return nil, &dnsLookupError{host: host, err: err}
 		}
 		for _, ip := range ips {
 			addrs = append(addrs, net.IPAddr{IP: ip})
@@ -316,7 +341,7 @@ func buildPinger(ctx context.Context, host string, count int, wait, interval tim
 		var err error
 		addrs, err = net.DefaultResolver.LookupIPAddr(ctx, host)
 		if err != nil {
-			return nil, err
+			return nil, &dnsLookupError{host: host, err: err}
 		}
 	}
 
@@ -449,17 +474,59 @@ func makeOnRecv(callCtx *builtins.CallContext, quiet bool) func(*probing.Packet)
 	}
 }
 
-// printStats writes the two summary lines that every ping run ends with.
+// printHeader writes the iputils-compatible opening line before probing starts.
+func printHeader(callCtx *builtins.CallContext, host string, ipAddr *net.IPAddr, payloadSize int) {
+	if ipAddr != nil && ipAddr.IP.To4() != nil {
+		callCtx.Outf("PING %s (%s) %d(%d) bytes of data.\n",
+			host, ipAddr, payloadSize, payloadSize+ipv4ICMPHeaderSize)
+		return
+	}
+	callCtx.Outf("PING %s (%s) %d data bytes\n", host, ipAddr, payloadSize)
+}
+
+// printStats writes the iputils-compatible summary lines that every ping run ends with.
 // host is the original argument (hostname or IP) for display in the footer.
-func printStats(callCtx *builtins.CallContext, host string, stats *probing.Statistics) {
+func printStats(callCtx *builtins.CallContext, host string, stats *probing.Statistics, elapsed time.Duration) {
 	callCtx.Outf("\n--- %s ping statistics ---\n", host)
-	callCtx.Outf("%d packets transmitted, %d received, %.1f%% packet loss\n",
-		stats.PacketsSent, stats.PacketsRecv, stats.PacketLoss)
+	ms := elapsed.Milliseconds()
+	if ms < 0 {
+		ms = 0
+	}
+	loss := stats.PacketLoss
+	if loss == 0 {
+		loss = 0 // avoid formatting -0
+	}
+	callCtx.Outf("%d packets transmitted, %d received, %.6g%% packet loss, time %dms\n",
+		stats.PacketsSent, stats.PacketsRecv, loss, ms)
 	if stats.PacketsRecv > 0 {
-		callCtx.Outf("round-trip min/avg/max/stddev = %.3f/%.3f/%.3f/%.3f ms\n",
+		callCtx.Outf("rtt min/avg/max/mdev = %.3f/%.3f/%.3f/%.3f ms\n",
 			durToMS(stats.MinRtt), durToMS(stats.AvgRtt),
 			durToMS(stats.MaxRtt), durToMS(stats.StdDevRtt))
 	}
+}
+
+// formatDNSError formats a DNS resolution error in Linux iputils style
+// ("<host>: <gai_strerror reason>").
+func formatDNSError(host string, err error) string {
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		switch {
+		case dnsErr.IsTemporary || dnsErr.IsTimeout:
+			return fmt.Sprintf("%s: Temporary failure in name resolution", host)
+		case dnsErr.IsNotFound:
+			return fmt.Sprintf("%s: Name or service not known", host)
+		}
+		if dnsErr.Server != "" {
+			return fmt.Sprintf("%s: Temporary failure in name resolution", host)
+		}
+		if dnsErr.Err != "" {
+			return fmt.Sprintf("%s: %s", host, dnsErr.Err)
+		}
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Sprintf("%s: Temporary failure in name resolution", host)
+	}
+	return fmt.Sprintf("%s: %v", host, err)
 }
 
 // printHelp writes the usage text to stdout.

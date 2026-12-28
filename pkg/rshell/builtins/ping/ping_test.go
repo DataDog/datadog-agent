@@ -132,7 +132,7 @@ func TestPingInterfaceFlagRejected(t *testing.T) {
 
 // ============================================================================
 // Flag acceptance — these tests verify flags are parsed without crashing.
-// They use a non-existent host so the actual ping fails fast with exit 1,
+// They use a non-existent host so the actual ping fails fast with exit 2 (DNS),
 // but the important thing is the flags are accepted (not rejected as unknown).
 // ============================================================================
 
@@ -255,20 +255,35 @@ func TestPingIntervalClamp(t *testing.T) {
 	assert.NotContains(t, stderr, "unknown flag")
 }
 
+func TestPingDNSFailureExitCodeAndFormat(t *testing.T) {
+	stdout, stderr, code := cmdRun(t, "ping -c 1 -W 1 no-such-host-xyzzy.invalid")
+	assert.Equal(t, 2, code)
+	assert.Empty(t, stdout)
+	assert.Contains(t, stderr, "ping: no-such-host-xyzzy.invalid: ")
+	assert.NotContains(t, stderr, "lookup ")
+	assert.True(t,
+		stderr == "ping: no-such-host-xyzzy.invalid: Name or service not known\n" ||
+			stderr == "ping: no-such-host-xyzzy.invalid: Temporary failure in name resolution\n",
+		"expected iputils DNS failure message, got %q", stderr)
+}
+
 func TestPingStatisticsOutputFormat(t *testing.T) {
 	skipIfNoNet(t)
 	stdout, _, code := cmdRun(t, "ping -c 2 127.0.0.1")
 	assert.Equal(t, 0, code)
+	assert.Contains(t, stdout, "PING 127.0.0.1 (127.0.0.1) 56(84) bytes of data.")
 	assert.Contains(t, stdout, "packets transmitted")
 	assert.Contains(t, stdout, "received")
-	assert.Contains(t, stdout, "packet loss")
+	assert.Contains(t, stdout, "0% packet loss, time ")
 	// Statistics include RTT when packets were received.
-	assert.Contains(t, stdout, "round-trip min/avg/max/stddev")
+	assert.Contains(t, stdout, "rtt min/avg/max/mdev = ")
 }
 
 func TestPingUnreachableHostExitCode(t *testing.T) {
 	skipIfNoNet(t)
-	// An unresolvable host should exit 1.
-	_, _, code := cmdRun(t, "ping -c 1 -W 1s no-such-host-xyzzy-invalid.example")
-	assert.Equal(t, 1, code)
+	// An unresolvable host should exit 2 (iputils DNS failure exit code).
+	_, stderr, code := cmdRun(t, "ping -c 1 -W 1s no-such-host-xyzzy-invalid.example")
+	assert.Equal(t, 2, code)
+	assert.Contains(t, stderr, "ping: no-such-host-xyzzy-invalid.example: ")
+	assert.NotContains(t, stderr, "lookup ")
 }
