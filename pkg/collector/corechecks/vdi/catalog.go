@@ -30,6 +30,10 @@ type objectDefinition struct {
 	counters []counterDefinition
 }
 
+// dcvSessionDurationCounter measures the DCV session, which outlives Windows
+// logons on WorkSpaces Personal, so it never carries the Windows user.
+const dcvSessionDurationCounter = "Session Duration sec"
+
 func gauge(counter, metric string) counterDefinition {
 	return counterDefinition{counter: counter, metric: metric, kind: gaugeMetric}
 }
@@ -85,7 +89,7 @@ var dcvObjects = []objectDefinition{
 	{
 		object: "DCV Server Sessions", prefix: "vdi.dcv.session", multiple: true,
 		counters: append([]counterDefinition{
-			gauge("Session Duration sec", "duration"),
+			gauge(dcvSessionDurationCounter, "duration"),
 			gauge("Total Pixels", "total_pixels"),
 			gauge("Display Count", "display_count"),
 		}, cloneCounters(serverCounters[2:])...),

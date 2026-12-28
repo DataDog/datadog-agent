@@ -1,0 +1,7 @@
+---
+features:
+  - |
+    Add opt-in session and connection enrichment for Amazon WorkSpaces
+    Personal to the Windows VDI check. Enable ``vdi.enabled`` and
+    ``vdi.dcv_enrichment_enabled`` in the Agent configuration to add
+    user, client, and transport details to supported DCV metrics.

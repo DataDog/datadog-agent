@@ -21,6 +21,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/aggregator/sender"
 	"github.com/DataDog/datadog-agent/pkg/collector/check"
 	core "github.com/DataDog/datadog-agent/pkg/collector/corechecks"
+	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	"github.com/DataDog/datadog-agent/pkg/metrics/servicecheck"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
@@ -91,7 +92,7 @@ func (c *checkImpl) Configure(senderManager sender.SenderManager, digest uint64,
 		if c.config.InventoryStaleTTL != nil && *c.config.InventoryStaleTTL < 0 {
 			return errors.New("inventory_stale_ttl must not be negative")
 		}
-		c.inventoryClient = newSystemProbeInventoryClient()
+		c.inventoryClient = newSystemProbeInventoryClient("/check", 0)
 		c.startedAt = c.now()
 		return nil
 	}
@@ -108,6 +109,14 @@ func (c *checkImpl) Configure(senderManager sender.SenderManager, digest uint64,
 	case "auto", "personal", "applications":
 	default:
 		return fmt.Errorf("invalid aws_workspaces.product %q", c.config.AWSWorkSpaces.Product)
+	}
+
+	if c.workSpacesProduct() == "personal" && pkgconfigsetup.Datadog().GetBool("vdi.dcv_enrichment_enabled") {
+		if c.config.InventoryStaleTTL != nil && *c.config.InventoryStaleTTL < 0 {
+			return errors.New("inventory_stale_ttl must not be negative")
+		}
+		c.inventoryClient = newSystemProbeInventoryClient(vdimodel.DCVInventoryEndpoint, 6*time.Second)
+		c.startedAt = c.now()
 	}
 
 	c.query, err = pdhutil.CreatePdhQuery()
@@ -148,6 +157,7 @@ func (c *checkImpl) Run() error {
 		return c.runAVD(s)
 	}
 
+	enrichment := c.readDCVInventory(s)
 	pdhHealthy := true
 	usableSamples := 0
 	if err := c.query.CollectQueryData(); err != nil {
@@ -166,7 +176,8 @@ func (c *checkImpl) Run() error {
 					continue
 				}
 				for instance, value := range values {
-					submitMetric(s, counter.def.kind, metricName, value, c.tagsForInstance(counter.object.object, instance))
+					tags := c.dcvMetricTags(counter, instance, enrichment)
+					submitMetric(s, counter.def.kind, metricName, value, tags)
 					usableSamples++
 				}
 			} else {
@@ -191,6 +202,9 @@ func (c *checkImpl) Run() error {
 		s.ServiceCheck("vdi.dcv.health", servicecheck.ServiceCheckOK, "", c.baseTags(), "")
 	} else {
 		s.ServiceCheck("vdi.dcv.health", servicecheck.ServiceCheckCritical, "", c.baseTags(), "Amazon DCV performance counter collection failed or was incomplete")
+	}
+	if enrichment != nil {
+		c.submitDCVCoverage(s, enrichment)
 	}
 	return nil
 }
@@ -236,14 +250,7 @@ func (c *checkImpl) baseTags() []string {
 		return []string{"vdi_provider:" + vdimodel.ProviderAzureVirtualDesktop, "vdi_protocol:" + vdimodel.ProtocolRDP}
 	}
 	tags := []string{"vdi_provider:" + vdimodel.ProviderAWSWorkSpaces, "vdi_protocol:" + vdimodel.ProtocolDCV}
-	product := c.config.AWSWorkSpaces.Product
-	if product == "auto" {
-		if os.Getenv("AppStream_Resource_Type") != "" {
-			product = "applications"
-		} else {
-			product = "personal"
-		}
-	}
+	product := c.workSpacesProduct()
 	tags = append(tags, "workspaces_product:"+product)
 	if product == "applications" {
 		for variable, tagName := range map[string]string{
@@ -257,6 +264,16 @@ func (c *checkImpl) baseTags() []string {
 		}
 	}
 	return deduplicate(tags)
+}
+
+func (c *checkImpl) workSpacesProduct() string {
+	if c.config.AWSWorkSpaces.Product != "auto" {
+		return c.config.AWSWorkSpaces.Product
+	}
+	if os.Getenv("AppStream_Resource_Type") != "" {
+		return "applications"
+	}
+	return "personal"
 }
 
 func submitMetric(s sender.Sender, kind metricType, name string, value float64, tags []string) {

@@ -53,12 +53,26 @@ type WindowsInventory struct {
 
 // Session describes a provider-scoped VDI session.
 type Session struct {
-	ID          string     `json:"id"`
-	Protocol    string     `json:"protocol,omitempty"`
-	User        string     `json:"user,omitempty"`
-	State       string     `json:"state,omitempty"`
-	LogonAt     *time.Time `json:"logon_at,omitempty"`
-	LastInputAt *time.Time `json:"last_input_at,omitempty"`
+	ID               string              `json:"id"`
+	Protocol         string              `json:"protocol,omitempty"`
+	User             string              `json:"user,omitempty"`
+	State            string              `json:"state,omitempty"`
+	LogonAt          *time.Time          `json:"logon_at,omitempty"`
+	LastInputAt      *time.Time          `json:"last_input_at,omitempty"`
+	WindowsSessionID *uint32             `json:"windows_session_id,omitempty"`
+	Connections      []DesktopConnection `json:"connections,omitempty"`
+}
+
+// DesktopConnection describes one authenticated client attachment.
+type DesktopConnection struct {
+	ConnectionID      string     `json:"connection_id"`
+	AuthenticatedUser string     `json:"authenticated_user,omitempty"`
+	Transport         string     `json:"transport,omitempty"`
+	ClientMode        string     `json:"client_mode,omitempty"`
+	UserAgent         string     `json:"user_agent,omitempty"`
+	ConnectedAt       *time.Time `json:"connected_at,omitempty"`
+	LastInteractionAt *time.Time `json:"last_interaction_at,omitempty"`
+	FirstFrameAt      *time.Time `json:"first_frame_at,omitempty"`
 }
 
 // ProviderInventory contains the sessions returned by one VDI provider.
@@ -73,3 +87,6 @@ type InventoryResponse struct {
 	Windows     WindowsInventory             `json:"windows"`
 	Providers   map[string]ProviderInventory `json:"providers"`
 }
+
+// DCVInventoryEndpoint returns AWS WorkSpaces inventory on the local VDI module.
+const DCVInventoryEndpoint = "/aws_workspaces"
