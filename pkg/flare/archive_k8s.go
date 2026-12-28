@@ -16,7 +16,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/DataDog/datadog-agent/pkg/config/helper"
-	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
+	"github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/redact"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/kubelet"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
@@ -26,14 +26,8 @@ const kubeletTimeout = 30 * time.Second
 
 var getKubeUtil = kubelet.GetKubeUtil
 
-// hasLocalKubelet reports whether this Agent can query a local Kubelet. A Cluster
-// Checks Runner is a Deployment replica, so it never has one: trying only logs a warning.
-func hasLocalKubelet() bool {
-	return !helper.IsCLCRunner(pkgconfigsetup.Datadog())
-}
-
-func getKubeletConfig() (data []byte, err error) {
-	if !hasLocalKubelet() {
+func getKubeletConfig(cfg model.Reader) (data []byte, err error) {
+	if helper.IsCLCRunner(cfg) {
 		return nil, nil
 	}
 
@@ -50,8 +44,8 @@ func getKubeletConfig() (data []byte, err error) {
 	return redact.ScrubKubeletConfig(data), err
 }
 
-func getKubeletPods() (data []byte, err error) {
-	if !hasLocalKubelet() {
+func getKubeletPods(cfg model.Reader) (data []byte, err error) {
+	if helper.IsCLCRunner(cfg) {
 		return nil, nil
 	}
 

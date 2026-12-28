@@ -16,12 +16,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
+	"github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/kubelet"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/kubelet/mock"
 )
 
 // The flare redacts the static pod URL and headers of the kubelet config.
 func TestGetKubeletConfig(t *testing.T) {
+	cfg := configmock.New(t)
 	ku := mock.NewKubeletMock()
 	ku.MockReplies["/configz"] = &mock.HTTPReplyMock{
 		Data:         []byte(`{"kubeletconfig":{"staticPodURL":"https://example.com/pods?sig=url-secret","staticPodURLHeader":{"Proxy-Authorization":["Basic header-secret"]}}}`),
@@ -30,7 +32,7 @@ func TestGetKubeletConfig(t *testing.T) {
 	getKubeUtil = func() (kubelet.KubeUtilInterface, error) { return ku, nil }
 	t.Cleanup(func() { getKubeUtil = kubelet.GetKubeUtil })
 
-	data, err := getKubeletConfig()
+	data, err := getKubeletConfig(cfg)
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"kubeletconfig":{"staticPodURL":"********","staticPodURLHeader":{"Proxy-Authorization":["********"]}}}`, string(data))
 }
@@ -48,12 +50,12 @@ func TestKubeletFilesSkippedOnCLCRunner(t *testing.T) {
 	}
 	t.Cleanup(func() { getKubeUtil = kubelet.GetKubeUtil })
 
-	for name, getFile := range map[string]func() ([]byte, error){
+	for name, getFile := range map[string]func(model.Reader) ([]byte, error){
 		"kubelet_config.yaml": getKubeletConfig,
 		"kubelet_pods.yaml":   getKubeletPods,
 	} {
 		t.Run(name, func(t *testing.T) {
-			data, err := getFile()
+			data, err := getFile(cfg)
 			require.NoError(t, err)
 			assert.Nil(t, data)
 		})
