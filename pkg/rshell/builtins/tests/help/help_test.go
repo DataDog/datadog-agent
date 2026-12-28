@@ -694,7 +694,9 @@ func TestAllBoolFlagsRejectExplicitValues(t *testing.T) {
 						"%s --%s=%s error wording", name, flag.Name, val)
 				}
 			}
-			if flag.Shorthand != "" && fs.ShorthandLookup(flag.Shorthand) != nil {
+			if flag.Shorthand != "" {
+				require.Same(t, flag, fs.ShorthandLookup(flag.Shorthand),
+					"%s flag %q/%q shorthand must be registered in FlagSet", name, flag.Name, flag.Shorthand)
 				_, _, parseErr := builtins.InspectArgs(name, []string{"-" + flag.Shorthand + "=true"})
 				require.Error(t, parseErr, "%s -%s=true must be rejected", name, flag.Shorthand)
 				assert.Equal(t, "invalid option -- '='", parseErr.Error(),
