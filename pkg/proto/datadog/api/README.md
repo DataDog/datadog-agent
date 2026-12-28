@@ -6,19 +6,19 @@ files, run the following from the repository root:
 dda inv protobuf.generate
 ```
 
-This task is essentially a wrapper around:
-```
-bazel run //:write_all
-```
+This task runs `bazel run` on every `write_pb_go` target (found by
+its `write_pb_go` tag), then `bazel run //:write_all` for the `go_msgp`
+and `go_mockgen` outputs.
 
-The above Bazel command makes sure all required tools (`protoc`,
-`protoc-gen-go`, etc.) are built hermetically, then runs them and
-writes their (re)generated outputs back into the source tree.
+Bazel builds all required tools (`protoc`, `protoc-gen-go`, etc.)
+hermetically, then runs them and writes their (re)generated outputs
+back into the source tree.
 
-To add generated files to its scope, declare the relevant rule
-(`write_pb_go`, `go_msgp`, `go_mockgen`, etc.) in the package's
-`BUILD.bazel` file and insert its label into `//:write_all`'s
-`additional_update_targets` in the root `BUILD.bazel` file.
+To add generated files to its scope, declare the relevant rule in the
+package's `BUILD.bazel` file. A `write_pb_go` target is picked up
+automatically. For `go_msgp`, `go_mockgen`, etc., also insert its label
+into `//:write_all`'s `additional_update_targets` in the root
+`BUILD.bazel` file.
 
 ### Notes
 

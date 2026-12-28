@@ -16,7 +16,31 @@ def generate(ctx, pre_commit=False):
     old_unstaged_proto_files = set(get_unstaged_files(ctx, re_filter=proto_file, include_deleted_files=True))
     old_untracked_proto_files = set(get_untracked_files(ctx, re_filter=proto_file))
 
+    # The msgp and mockgen outputs in pkg/proto are still listed in //:write_all.
     bazel("run", "//:write_all")
+
+    # protobuf defs
+    # Find all the instances created with bazel/rules/write_pb_go/defs.bzl
+    # This query captures too many things: the primary target + one for each .proto file.
+    # but write_source_files puts kwargs.tag in sub rules rather than just the top, so
+    # we need to filter out the extras.
+    result = bazel(
+        "query",
+        "--ui_event_filters=,+error,+fail",
+        """attr(tags,"write_pb_go",kind("_write_source_file",//...))""",
+        capture_output=True,
+        capture_stderr=False,
+    )
+    for target in result.split("\n"):
+        # We could look for the regex '.*_[0-9]+' and filter that, but this is good enough.
+        if target.endswith("_pb_go"):
+            _ = bazel(
+                "run",
+                "--ui_event_filters=,+error,+fail",
+                target,
+                capture_output=True,
+                capture_stderr=False,
+            )
 
     # Check the generated files were properly committed
     current_unstaged_proto_files = set(get_unstaged_files(ctx, re_filter=proto_file, include_deleted_files=True))
