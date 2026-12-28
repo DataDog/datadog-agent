@@ -67,6 +67,7 @@
 {"fn":"obfuscate","in":"BITFIELD key SET type offset","out":"BITFIELD key SET type offset"}
 {"fn":"obfuscate","in":"BITFIELD key SET i8 0 100 SET i8 8 200","out":"BITFIELD key SET i8 0 ? SET i8 8 ?"}
 {"fn":"obfuscate","in":"BITFIELD key set i8 0 100 INCRBY i8 0 5 OVERFLOW SAT SET u4 4 7 GET u4 4","out":"BITFIELD key set i8 0 ? INCRBY i8 0 5 OVERFLOW SAT SET u4 4 ? GET u4 4"}
+{"fn":"obfuscate","in":"BITFIELD key OVERFLOW FAIL SET u8 0 255 OVERFLOW WRAP INCRBY u8 0 1","out":"BITFIELD key OVERFLOW FAIL SET u8 0 ? OVERFLOW WRAP INCRBY u8 0 1"}
 {"fn":"obfuscate","in":"CONFIG SET parameter value","out":"CONFIG SET parameter ?"}
 {"fn":"obfuscate","in":"CONFIG foo bar baz","out":"CONFIG foo bar baz"}
 {"fn":"obfuscate","in":"GEOADD key longitude latitude member longitude latitude member longitude latitude member","out":"GEOADD key longitude latitude ? longitude latitude ? longitude latitude ?"}
@@ -143,6 +144,9 @@
 {"fn":"obfuscate","in":"GEOSEARCHSTORE dest src FROMMEMBER member BYRADIUS 10 km STOREDIST","out":"GEOSEARCHSTORE dest src FROMMEMBER ? BYRADIUS 10 km STOREDIST"}
 {"fn":"obfuscate","in":"GEOSEARCHSTORE frommember src FROMLONLAT 13.36 38.11 BYRADIUS 10 km","out":"GEOSEARCHSTORE frommember src FROMLONLAT 13.36 38.11 BYRADIUS 10 km"}
 {"fn":"obfuscate","in":"GEOSEARCH key FROMMEMBER","out":"GEOSEARCH key FROMMEMBER"}
+{"fn":"obfuscate","in":"GEOSEARCH key FROMMEMBER alice BYBOX 10 20 mi DESC COUNT 5 ANY WITHCOORD WITHDIST WITHHASH","out":"GEOSEARCH key FROMMEMBER ? BYBOX 10 20 mi DESC COUNT 5 ANY WITHCOORD WITHDIST WITHHASH"}
+{"fn":"obfuscate","in":"GEOSEARCH key FROMLONLAT -122.42 37.77 BYRADIUS 100 m","out":"GEOSEARCH key FROMLONLAT -122.42 37.77 BYRADIUS 100 m"}
+{"fn":"obfuscate","in":"GEOSEARCHSTORE dest src FROMMEMBER alice BYRADIUS 500 ft ASC COUNT 5 ANY STOREDIST","out":"GEOSEARCHSTORE dest src FROMMEMBER ? BYRADIUS 500 ft ASC COUNT 5 ANY STOREDIST"}
 {"fn":"obfuscate","in":"SENTINEL SET mymaster auth-pass s3cret","out":"SENTINEL SET mymaster auth-pass ?"}
 {"fn":"obfuscate","in":"sentinel set mymaster quorum 2 auth-pass s3cret","out":"sentinel set mymaster quorum ? auth-pass ?"}
 {"fn":"obfuscate","in":"SENTINEL CONFIG SET sentinel-pass s3cret","out":"SENTINEL CONFIG SET sentinel-pass ?"}
@@ -170,6 +174,7 @@
 {"fn":"obfuscate","in":"HSETEX fields KEEPTTL FIELDS 1 field value","out":"HSETEX fields KEEPTTL FIELDS 1 field ?"}
 {"fn":"obfuscate","in":"HSETEX key FIELDS 1 field","out":"HSETEX key FIELDS 1 field"}
 {"fn":"obfuscate","in":"HSETEX key FXX PXAT 1767225600000 FIELDS 1 field value","out":"HSETEX key FXX PXAT 1767225600000 FIELDS 1 field ?"}
+{"fn":"obfuscate","in":"HSETEX key FNX EXAT 1767225600 FIELDS 1 field value","out":"HSETEX key FNX EXAT 1767225600 FIELDS 1 field ?"}
 {"fn":"obfuscate","in":"HSETEX key FIELDS 1 field value EX 60","out":"HSETEX key FIELDS 1 field ? EX 60"}
 {"fn":"obfuscate","in":"hsetex key fields 2 f1 v1 f2 v2 fnx keepttl","out":"hsetex key fields 2 f1 ? f2 ? fnx keepttl"}
 {"fn":"obfuscate","in":"HSETEX key FIELDS 2 f1 v1 f2","out":"HSETEX key FIELDS 2 f1 ? f2"}
@@ -220,6 +225,7 @@
 {"fn":"obfuscate","in":"SSCAN k 0 MATCH a MATCH b","out":"SSCAN k 0 MATCH ? MATCH ?"}
 {"fn":"obfuscate","in":"ZRANGEBYLEX key [aaa (g LIMIT 0 10","out":"ZRANGEBYLEX key ? ? LIMIT 0 10"}
 {"fn":"obfuscate","in":"zrevrangebylex key (g [aaa","out":"zrevrangebylex key ? ?"}
+{"fn":"obfuscate","in":"ZREVRANGEBYLEX key [z [a LIMIT 0 10","out":"ZREVRANGEBYLEX key ? ? LIMIT 0 10"}
 {"fn":"obfuscate","in":"ZLEXCOUNT key - +","out":"ZLEXCOUNT key ? ?"}
 {"fn":"obfuscate","in":"ZREMRANGEBYLEX key [alpha [omega","out":"ZREMRANGEBYLEX key ? ?"}
 {"fn":"obfuscate","in":"ZRANGEBYLEX key","out":"ZRANGEBYLEX key"}
@@ -229,6 +235,8 @@
 {"fn":"obfuscate","in":"ZRANGE key 0 10 BYSCORE","out":"ZRANGE key 0 10 BYSCORE"}
 {"fn":"obfuscate","in":"ZRANGESTORE dst src [aaa (g BYLEX","out":"ZRANGESTORE dst src ? ? BYLEX"}
 {"fn":"obfuscate","in":"ZRANGESTORE dst src 0 -1","out":"ZRANGESTORE dst src 0 -1"}
+{"fn":"obfuscate","in":"ZRANGESTORE dst src (1 5 BYSCORE REV LIMIT 0 10","out":"ZRANGESTORE dst src (1 5 BYSCORE REV LIMIT 0 10"}
+{"fn":"obfuscate","in":"ZRANGESTORE dst src [z [a BYLEX REV LIMIT 0 10","out":"ZRANGESTORE dst src ? ? BYLEX REV LIMIT 0 10"}
 {"fn":"obfuscate","in":"ZRANGE key bylex bylex","out":"ZRANGE key bylex bylex"}
 {"fn":"obfuscate","in":"XADD stream KEEPREF * field value","out":"XADD stream KEEPREF * field ?"}
 {"fn":"obfuscate","in":"xadd stream nomkstream delref maxlen ~ 10 * f1 v1 f2 v2","out":"xadd stream nomkstream delref maxlen ~ 10 * f1 ? f2 ?"}
@@ -247,6 +255,8 @@
 {"fn":"obfuscate","in":"SET key value IFNE other-value","out":"SET key ? IFNE ?"}
 {"fn":"obfuscate","in":"set key value ifdne 7d1c4e2b9a3f6e80 pxat 1767225600000","out":"set key ? ifdne ? pxat 1767225600000"}
 {"fn":"obfuscate","in":"SET key value NX GET KEEPTTL","out":"SET key ? NX GET KEEPTTL"}
+{"fn":"obfuscate","in":"SET key value XX PX 1500","out":"SET key ? XX PX 1500"}
+{"fn":"obfuscate","in":"SET key value GET EXAT 1767225600","out":"SET key ? GET EXAT 1767225600"}
 {"fn":"obfuscate","in":"DELEX lock IFEQ owner-123","out":"DELEX lock IFEQ ?"}
 {"fn":"obfuscate","in":"DELEX lock IFDEQ 7d1c4e2b9a3f6e80","out":"DELEX lock IFDEQ ?"}
 {"fn":"obfuscate","in":"delex lock ifdne 7d1c4e2b9a3f6e80","out":"delex lock ifdne ?"}
@@ -254,6 +264,10 @@
 {"fn":"obfuscate","in":"GETEX key EX 60","out":"GETEX key EX 60"}
 {"fn":"obfuscate","in":"INCREX counter BYINT 5 SATURATE LBOUND 0 UBOUND 100 EX 60 ENX","out":"INCREX counter BYINT 5 SATURATE LBOUND 0 UBOUND 100 EX 60 ENX"}
 {"fn":"obfuscate","in":"MSETEX 2 user:1 alice@example.com user:2 bob@example.com nx ex 60","out":"MSETEX 2 user:1 ? user:2 ? nx ex 60"}
+{"fn":"obfuscate","in":"MSETEX 2 k1 v1 k2 v2 XX KEEPTTL","out":"MSETEX 2 k1 ? k2 ? XX KEEPTTL"}
+{"fn":"obfuscate","in":"msetex 1 k1 v1 pxat 1767225600000 xx","out":"msetex 1 k1 ? pxat 1767225600000 xx"}
+{"fn":"obfuscate","in":"MSETEX 1 k1 v1 PX 1500","out":"MSETEX 1 k1 ? PX 1500"}
+{"fn":"obfuscate","in":"MSETEX 1 k1 v1 EXAT 1767225600","out":"MSETEX 1 k1 ? EXAT 1767225600"}
 {"fn":"obfuscate","in":"MSETEX 1 k1 v1 k2 v2","out":"MSETEX 1 k1 ? ?"}
 {"fn":"obfuscate","in":"MSETEX 3 k1 v1 k2 v2","out":"MSETEX 3 ?"}
 {"fn":"obfuscate","in":"MSETEX 0 key value","out":"MSETEX 0 ?"}
@@ -278,6 +292,8 @@
 {"fn":"obfuscate","in":"ARMSET key 0 value1 5 value2","out":"ARMSET key 0 ? 5 ?"}
 {"fn":"obfuscate","in":"ARINSERT key value1 value2","out":"ARINSERT key ?"}
 {"fn":"obfuscate","in":"arop key 0 -1 match secret","out":"arop key 0 -1 match ?"}
+{"fn":"obfuscate","in":"AROP key 0 -1 SUM","out":"AROP key 0 -1 SUM"}
+{"fn":"obfuscate","in":"AROP key 0 -1 USED","out":"AROP key 0 -1 USED"}
 {"fn":"obfuscate","in":"ARGREP logs - + MATCH alice GLOB *@example.com RE ^bob OR LIMIT 10 WITHVALUES NOCASE","out":"ARGREP logs - + MATCH ? GLOB ? RE ? OR LIMIT 10 WITHVALUES NOCASE"}
 {"fn":"obfuscate","in":"argrep key 0 10 exact limit and match and","out":"argrep key 0 10 exact ? and match ?"}
 {"fn":"obfuscate","in":"ARGREP k 0 -1 EXACT foo UNKNOWN bar","out":"ARGREP k 0 -1 EXACT ? ?"}
@@ -286,6 +302,8 @@
 {"fn":"obfuscate","in":"HIMPORT PREPARE fieldset-name field1 field2","out":"HIMPORT PREPARE fieldset-name field1 field2"}
 {"fn":"obfuscate","in":"RESTORE-ASKING key 0 serialized-value REPLACE","out":"RESTORE-ASKING key 0 ? REPLACE"}
 {"fn":"obfuscate","in":"FUNCTION RESTORE serialized-value REPLACE","out":"FUNCTION RESTORE ? REPLACE"}
+{"fn":"obfuscate","in":"FUNCTION RESTORE serialized-value FLUSH","out":"FUNCTION RESTORE ? FLUSH"}
+{"fn":"obfuscate","in":"function restore serialized-value append","out":"function restore ? append"}
 {"fn":"obfuscate","in":"FUNCTION LOAD \"#!lua name=mylib\nredis.register_function('token', function() return 'hunter2' end)\"","out":"FUNCTION LOAD \"#!lua name=mylib\nredis.register_function('token', function() return 'hunter2' end)\""}
 {"fn":"obfuscate","in":"function load replace \"#!lua name=mylib\nredis.register_function('f', function() return 1 end)\"","out":"function load replace \"#!lua name=mylib\nredis.register_function('f', function() return 1 end)\""}
 {"fn":"obfuscate","in":"FUNCTION LOAD REPLACE","out":"FUNCTION LOAD REPLACE"}
@@ -375,6 +393,19 @@
 {"fn":"obfuscate","in":"client kill user alice user bob","out":"client kill user ? user ?"}
 {"fn":"obfuscate","in":"CLIENT KILL 10.0.0.1:52340","out":"CLIENT KILL 10.0.0.1:52340"}
 {"fn":"obfuscate","in":"CLIENT KILL USER","out":"CLIENT KILL USER"}
+{"fn":"obfuscate","in":"CLIENT KILL LADDR 127.0.0.1:6379 TYPE replica SKIPME no","out":"CLIENT KILL LADDR 127.0.0.1:6379 TYPE replica SKIPME no"}
+{"fn":"obfuscate","in":"CLIENT KILL ID 7 8 USER alice","out":"CLIENT KILL ID 7 8 USER ?"}
+{"fn":"obfuscate","in":"client kill not-user alice skipme yes","out":"client kill not-user ? skipme yes"}
+{"fn":"obfuscate","in":"CLIENT KILL NOT-ID 7 8 NOT-USER alice USER bob MAXAGE 3600","out":"CLIENT KILL NOT-ID 7 8 NOT-USER ? USER ? MAXAGE 3600"}
+{"fn":"obfuscate","in":"CLIENT KILL USER USER","out":"CLIENT KILL USER ?"}
+{"fn":"obfuscate","in":"CLIENT KILL SKIPME USER alice","out":"CLIENT KILL SKIPME USER ?"}
+{"fn":"obfuscate","in":"CLIENT KILL NAME user ADDR 10.0.0.1:52340","out":"CLIENT KILL NAME user ? 10.0.0.1:52340"}
+{"fn":"obfuscate","in":"CLIENT KILL NAME user USER alice","out":"CLIENT KILL NAME user ? ?"}
+{"fn":"obfuscate","in":"CLIENT LIST","out":"CLIENT LIST"}
+{"fn":"obfuscate","in":"CLIENT LIST ID 7 8","out":"CLIENT LIST ID 7 8"}
+{"fn":"obfuscate","in":"client list type replica","out":"client list type replica"}
+{"fn":"obfuscate","in":"CLIENT LIST USER alice ADDR 10.0.0.1:52340","out":"CLIENT LIST USER ? ADDR 10.0.0.1:52340"}
+{"fn":"obfuscate","in":"CLIENT LIST ID 7 8 NOT-USER alice","out":"CLIENT LIST ID 7 8 NOT-USER ?"}
 {"fn":"obfuscate","in":"CLIENT NO-EVICT ON","out":"CLIENT NO-EVICT ON"}
 {"fn":"obfuscate","in":"CLIENT NO-TOUCH ON","out":"CLIENT NO-TOUCH ON"}
 {"fn":"obfuscate","in":"CLIENT PAUSE 1000 WRITE","out":"CLIENT PAUSE 1000 WRITE"}
@@ -419,6 +450,7 @@
 {"fn":"obfuscate","in":"COMMAND COUNT","out":"COMMAND COUNT"}
 {"fn":"obfuscate","in":"COMMAND DOCS GET SET","out":"COMMAND DOCS GET SET"}
 {"fn":"obfuscate","in":"COMMAND HELP","out":"COMMAND HELP"}
+{"fn":"obfuscate","in":"CONFIG GET maxmemory requirepass","out":"CONFIG GET maxmemory requirepass"}
 {"fn":"obfuscate","in":"CONFIG HELP","out":"CONFIG HELP"}
 {"fn":"obfuscate","in":"CONFIG RESETSTAT","out":"CONFIG RESETSTAT"}
 {"fn":"obfuscate","in":"CONFIG REWRITE","out":"CONFIG REWRITE"}
@@ -427,10 +459,13 @@
 {"fn":"obfuscate","in":"DEBUG SLEEP 0","out":"DEBUG SLEEP 0"}
 {"fn":"obfuscate","in":"DECR key","out":"DECR key"}
 {"fn":"obfuscate","in":"DECRBY key 1","out":"DECRBY key 1"}
+{"fn":"obfuscate","in":"DEL key1 key2","out":"DEL key1 key2"}
 {"fn":"obfuscate","in":"DIGEST key","out":"DIGEST key"}
 {"fn":"obfuscate","in":"DISCARD","out":"DISCARD"}
 {"fn":"obfuscate","in":"DUMP key","out":"DUMP key"}
+{"fn":"obfuscate","in":"EXEC","out":"EXEC"}
 {"fn":"obfuscate","in":"EXISTS key1 key2","out":"EXISTS key1 key2"}
+{"fn":"obfuscate","in":"EXPIRE key 60 NX","out":"EXPIRE key 60 NX"}
 {"fn":"obfuscate","in":"EXPIREAT key 1767225600 NX","out":"EXPIREAT key 1767225600 NX"}
 {"fn":"obfuscate","in":"EXPIRETIME key","out":"EXPIRETIME key"}
 {"fn":"obfuscate","in":"FAILOVER TO 10.0.0.2 6379 TIMEOUT 5000","out":"FAILOVER TO 10.0.0.2 6379 TIMEOUT 5000"}
@@ -447,6 +482,7 @@
 {"fn":"obfuscate","in":"GETBIT key 0","out":"GETBIT key 0"}
 {"fn":"obfuscate","in":"GETDEL key","out":"GETDEL key"}
 {"fn":"obfuscate","in":"GETRANGE key 0 -1","out":"GETRANGE key 0 -1"}
+{"fn":"obfuscate","in":"HDEL user:1 email name","out":"HDEL user:1 email name"}
 {"fn":"obfuscate","in":"HEXISTS user:1 email","out":"HEXISTS user:1 email"}
 {"fn":"obfuscate","in":"HEXPIRE user:1 60 NX FIELDS 2 email name","out":"HEXPIRE user:1 60 NX FIELDS 2 email name"}
 {"fn":"obfuscate","in":"HEXPIREAT user:1 1767225600 GT FIELDS 1 email","out":"HEXPIREAT user:1 1767225600 GT FIELDS 1 email"}
@@ -512,6 +548,8 @@
 {"fn":"obfuscate","in":"MODULE UNLOAD mymodule","out":"MODULE UNLOAD mymodule"}
 {"fn":"obfuscate","in":"MONITOR","out":"MONITOR"}
 {"fn":"obfuscate","in":"MOVE key 1","out":"MOVE key 1"}
+{"fn":"obfuscate","in":"MULTI","out":"MULTI"}
+{"fn":"obfuscate","in":"MULTI\nSET k1 v1\nEXPIRE k1 60\nDEL k2\nEXEC","out":"MULTI\nSET k1 ?\nEXPIRE k1 60\nDEL k2\nEXEC"}
 {"fn":"obfuscate","in":"OBJECT ENCODING key","out":"OBJECT ENCODING key"}
 {"fn":"obfuscate","in":"OBJECT FREQ key","out":"OBJECT FREQ key"}
 {"fn":"obfuscate","in":"OBJECT HELP","out":"OBJECT HELP"}

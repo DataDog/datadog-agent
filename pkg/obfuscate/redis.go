@@ -149,14 +149,29 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 		}
 
 	case "CLIENT":
-		// Obfuscate the username of the USER filter, like ACL does.
+		// Obfuscate the username of the USER and NOT-USER filters, like ACL does.
 		// • CLIENT KILL ip:port
 		// • CLIENT KILL [ID client-id] [TYPE type] [USER username] [ADDR ip:port] [LADDR ip:port] [SKIPME yes|no] [MAXAGE maxage] ...
-		if strings.ToUpper(args[0]) == "KILL" {
-			for i := 1; i+1 < len(args); i += 2 {
-				if strings.ToUpper(args[i]) == "USER" {
-					args[i+1] = "?"
+		// • CLIENT LIST [TYPE type] [ID client-id [client-id ...]]
+		// Valkey adds more filters to both: ID and NOT-ID take several client
+		// IDs, NOT-USER takes a username, and CLIENT LIST takes USER too.
+		// • CLIENT KILL|LIST [ID client-id [client-id ...]] [USER username] [NOT-ID client-id [client-id ...]] [NOT-USER username] ...
+		// Filters aren't read as pairs, since a filter can take several
+		// values. The argument after every USER and NOT-USER is obfuscated
+		// instead, so that a malformed filter can't hide the username that
+		// follows.
+		switch strings.ToUpper(args[0]) {
+		case "KILL", "LIST":
+			afterUser := false
+			for i := 1; i < len(args); i++ {
+				// read the original argument before obfuscating it, so that a
+				// value spelled like USER, like a client named "user", can't
+				// hide the USER filter that follows it.
+				arg := strings.ToUpper(args[i])
+				if afterUser {
+					args[i] = "?"
 				}
+				afterUser = arg == "USER" || arg == "NOT-USER"
 			}
 		}
 

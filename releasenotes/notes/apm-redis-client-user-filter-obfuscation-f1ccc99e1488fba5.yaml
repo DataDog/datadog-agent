@@ -1,0 +1,9 @@
+---
+fixes:
+  - |
+    APM: Redis obfuscation now replaces every ``USER`` filter's username in
+    ``CLIENT KILL`` commands with ``?``, including after a filter that takes
+    several values, such as Valkey's ``ID client-id [client-id ...]``, or that
+    is missing its value. Usernames in ``CLIENT LIST`` filters are now replaced
+    too, and so are the usernames of Valkey's ``NOT-USER`` filter in both
+    commands.
