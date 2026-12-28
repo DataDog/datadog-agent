@@ -119,9 +119,10 @@ func (g *grpcServer) StreamConfigEvents(_ *pb.ConfigStreamRequest, stream pb.Age
 }
 
 type agentRunner struct {
-	mu     sync.RWMutex // guards pid and exitCh
-	pid    int          // agent pid, if running
-	exitCh <-chan error // receives cmd.Wait() result
+	mu       sync.RWMutex  // guards pid, exitDone, and exitErr
+	pid      int           // agent pid, if running
+	exitDone chan struct{} // closed once when cmd.Wait() finishes
+	exitErr  error         // result of cmd.Wait(), valid once exitDone is closed
 
 	port                 int         // agent receiver port
 	log                  *safeBuffer // agent log output
@@ -283,10 +284,11 @@ func (s *agentRunner) Run(conf []byte) error {
 		return fmt.Errorf("agent: error creating config: %v", err)
 	}
 	timeout := time.After(10 * time.Second)
-	exit := s.runAgentConfig(cfgPath)
+	done := s.runAgentConfig(cfgPath)
 	for {
 		select {
-		case err := <-exit:
+		case <-done:
+			_, err := s.Exited()
 			return fmt.Errorf("agent: %v, log output:\n%s", err, s.Log())
 		case <-timeout:
 			return fmt.Errorf("agent: timed out waiting for start, log:\n%s", s.Log())
@@ -344,28 +346,52 @@ func (s *agentRunner) Kill() {
 
 	s.mu.Lock()
 	s.pid = 0
-	s.exitCh = nil
+	s.exitDone = nil
+	s.exitErr = nil
 	s.mu.Unlock()
 }
 
 // Exited reports non-blockingly whether the currently running trace-agent process
-// has already exited, returning its Wait error if so.
+// has already exited, returning its Wait error if so. Repeated and concurrent
+// calls observe the same result until the agent is killed or restarted.
 func (s *agentRunner) Exited() (bool, error) {
 	s.mu.RLock()
-	ch := s.exitCh
-	s.mu.RUnlock()
-	if ch == nil {
+	defer s.mu.RUnlock()
+	if s.exitDone == nil {
 		return false, nil
 	}
 	select {
-	case err := <-ch:
-		return true, err
+	case <-s.exitDone:
+		return true, s.exitErr
 	default:
 		return false, nil
 	}
 }
 
-func (s *agentRunner) runAgentConfig(path string) <-chan error {
+func (s *agentRunner) watchExit(pid int, wait func() error) <-chan struct{} {
+	done := make(chan struct{})
+	s.mu.Lock()
+	s.pid = pid
+	s.exitDone = done
+	s.exitErr = nil
+	s.mu.Unlock()
+
+	go func() {
+		err := wait()
+		s.mu.Lock()
+		if s.exitDone == done {
+			s.exitErr = err
+		}
+		close(done)
+		s.mu.Unlock()
+		if s.verbose {
+			log.Printf("agent: killed")
+		}
+	}()
+	return done
+}
+
+func (s *agentRunner) runAgentConfig(path string) <-chan struct{} {
 	s.Kill()
 	cmd := exec.Command(filepath.Join(s.bindir, "trace-agent"), "--config", path)
 	s.log.Reset()
@@ -386,19 +412,7 @@ func (s *agentRunner) runAgentConfig(path string) <-chan error {
 		log.Print("error starting process: ", err)
 	}
 
-	ch := make(chan error, 1) // don't block
-	s.mu.Lock()
-	s.pid = cmd.Process.Pid
-	s.exitCh = ch
-	s.mu.Unlock()
-
-	go func() {
-		ch <- cmd.Wait()
-		if s.verbose {
-			log.Printf("agent: killed")
-		}
-	}()
-	return ch
+	return s.watchExit(cmd.Process.Pid, cmd.Wait)
 }
 
 // createConfigFile creates a config file from the given config, altering the
