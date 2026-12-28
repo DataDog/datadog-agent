@@ -322,6 +322,29 @@ type fieldCollector struct {
 	substSources int
 }
 
+// splitState tracks field-splitting boundaries across adjacent word parts.
+// splitFresh dominates splitOpen and splitAfterWS (starting from splitFresh
+// produces at least as many fields for any suffix), so it is the safe
+// upper-bound state when the preceding state is unknown.
+type splitState uint8
+
+const (
+	splitFresh   splitState = iota // before any field or after a non-whitespace IFS delimiter
+	splitOpen                      // inside an open field
+	splitAfterWS                   // after IFS whitespace that closed an open field
+)
+
+// deferNext describes a single field source from the part immediately after an
+// unquoted command substitution whose counting is deferred until the
+// substitution's output determines the splitState entering that part.
+type deferNext uint8
+
+const (
+	deferNone      deferNext = iota
+	deferIfNotOpen           // next part opens a field unless subst leaves splitOpen
+	deferIfFresh             // next part emits an empty field only if subst leaves splitFresh
+)
+
 // splitSubst is an unquoted command substitution of the word being expanded,
 // with what the static estimate assumed about its neighbours, so that its
 // output can be charged with the same field continuation the expander uses.
@@ -331,19 +354,20 @@ type splitSubst struct {
 	// largest alternative's sources are counted, so its output is charged
 	// in full, without continuation credits.
 	inBrace bool
-	// openBefore is whether a field is open before the substitution, as far
-	// as the static walk knows; prev is the index of an immediately
-	// preceding substitution, whose actual output decides that instead.
-	openBefore bool
-	prev       int
-	// deferredNext is whether the part after the substitution starts a new
-	// field unless the substitution leaves one open. The static walk does
+	// stateBefore is the split state before the substitution, as far as the
+	// static walk knows; prev is the index of an immediately preceding
+	// substitution, whose actual output decides that instead.
+	stateBefore splitState
+	prev        int
+	// deferredNext is whether the part after the substitution starts a field
+	// depending on the state the substitution leaves. The static walk does
 	// not count it; it is charged with the substitution's output, which runs
 	// before the expander reaches that part.
-	deferredNext bool
+	deferredNext deferNext
 
-	// ran and openAfter record the substitution's output once it has run.
-	ran, openAfter bool
+	// ran and stateAfter record the substitution's output once it has run.
+	ran        bool
+	stateAfter splitState
 }
 
 func (r *Runner) newFieldCollector(maxFields int) *fieldCollector {
@@ -430,7 +454,7 @@ func (c *fieldCollector) add(words ...*syntax.Word) (ok bool) {
 			return false
 		}
 
-		for field, err := range expand.FieldsSeq(c.r.ecfg, word) {
+		for field, err := range c.fieldsSeq(word, &estimatedWord, ifs) {
 			if err != nil {
 				if strings.HasPrefix(err.Error(), expansionLimitErrorPrefix) {
 					err = &expansionLimitError{message: err.Error()}
@@ -634,95 +658,124 @@ func (r *Runner) fieldSplitIFS() string {
 // alternative of a word with these parts can produce, not counting the output
 // of unquoted command substitutions, which are appended to splitSubsts.
 //
-// Every field the expander emits starts with a distinct "source": either an
-// unsplit part (a literal or a quoted part) or a run of non-IFS characters in
-// a split value, unless it continues the field the preceding part left open,
-// since adjacent parts concatenate. Counting sources therefore bounds the
-// field count without expanding the word. The one field an all-empty word can
-// still produce requires a quoted part, which is itself a source.
+// Every field emitted either opens from a literal/quoted/non-IFS part or is an
+// empty field emitted by a non-whitespace IFS delimiter in splitFresh state.
+// Counting those events therefore bounds the field count without expanding the
+// word. The one field an all-empty word can still produce requires a quoted
+// part, which opens a field.
 func (r *Runner) wordFieldSources(parts []syntax.WordPart, ifs string, splitSubsts *[]splitSubst) int {
-	sources, _ := r.partsFieldSources(parts, ifs, false, false, splitSubsts)
+	sources, _ := r.partsFieldSources(parts, ifs, splitFresh, false, splitSubsts)
 	return sources
 }
 
-// partsFieldSources counts the field sources of parts, given whether a field
-// is already open before them, and reports whether one is open after them.
-// When that is unknown it reports false, which can only overcount the
-// sources that follow.
-func (r *Runner) partsFieldSources(parts []syntax.WordPart, ifs string, open, inBrace bool, splitSubsts *[]splitSubst) (int, bool) {
+// partsFieldSources counts the field sources of parts starting from state and
+// returns the resulting splitState. When the state is unknown it returns
+// splitFresh, which can only overcount the sources that follow.
+func (r *Runner) partsFieldSources(parts []syntax.WordPart, ifs string, state splitState, inBrace bool, splitSubsts *[]splitSubst) (int, splitState) {
 	sources := 0
 	// afterSubst is the index of the substitution the previous part was, or
 	// -1 when the previous part was something else.
 	afterSubst := -1
 	for _, part := range parts {
-		counted := false
+		var deferKind deferNext
 		switch part := part.(type) {
 		case *syntax.ParamExp:
 			if part.Param != nil {
 				value := r.lookupVar(part.Param.Value).String()
-				n, closes, opens := splitFieldSources(value, ifs)
-				if n > 0 && open && !closes {
-					n-- // the first run continues the open field
+				if value == "" {
+					continue
 				}
-				counted = n > 0 && !closes
+				var n int
+				n, state, deferKind = splitFieldSources(value, ifs, state)
 				sources += n
-				if value != "" {
-					open = opens
-				}
 			}
 		case *syntax.CmdSubst:
 			*splitSubsts = append(*splitSubsts, splitSubst{
-				cs: part, inBrace: inBrace, openBefore: open, prev: afterSubst,
+				cs: part, inBrace: inBrace, stateBefore: state, prev: afterSubst,
 			})
 			afterSubst = len(*splitSubsts) - 1
-			open = false
+			state = splitFresh
 			continue
 		case *syntax.BraceExp:
 			// FieldsSeq expands each alternative as a separate word, so only
 			// the largest alternative is built at once.
-			largest, allOpen := 0, true
-			for _, elem := range part.Elems {
-				n, elemOpen := r.partsFieldSources(elem.Parts, ifs, open, true, splitSubsts)
+			largest := 0
+			outState := state
+			for i, elem := range part.Elems {
+				n, elemState := r.partsFieldSources(elem.Parts, ifs, state, true, splitSubsts)
 				largest = max(largest, n)
-				allOpen = allOpen && elemOpen
+				if i == 0 {
+					outState = elemState
+				} else if outState != elemState {
+					outState = splitFresh
+				}
 			}
 			sources += largest
-			open = allOpen
+			state = outState
 		default:
-			counted = !open
-			if !open {
+			if state != splitOpen {
 				sources++
+				deferKind = deferIfNotOpen
 			}
-			open = true
+			state = splitOpen
 		}
-		if afterSubst >= 0 && !inBrace && counted {
-			(*splitSubsts)[afterSubst].deferredNext = true
+		if afterSubst >= 0 && !inBrace && deferKind != deferNone {
+			(*splitSubsts)[afterSubst].deferredNext = deferKind
 			sources--
 		}
 		afterSubst = -1
 	}
-	return sources, open
+	return sources, state
 }
 
-// splitFieldSources counts the runs of non-IFS characters in s and reports
-// whether s starts with an IFS character (closing any open field) and whether
-// it ends inside a run (leaving a field open).
-func splitFieldSources(s, ifs string) (sources int, closes, opens bool) {
-	if ifs == "" {
-		return min(len(s), 1), false, s != ""
+// splitFieldSources counts the fields started or empty-emitted while splitting
+// s with ifs from state, returning the resulting state and how the first source
+// of s depends on an unknown preceding state (when called from splitFresh).
+func splitFieldSources(s, ifs string, state splitState) (sources int, next splitState, deferKind deferNext) {
+	if s == "" {
+		return 0, state, deferNone
 	}
-	inField := false
-	for i, c := range s {
-		isIFS := strings.ContainsRune(ifs, c)
-		if i == 0 {
-			closes = isIFS
+	if ifs == "" {
+		if state != splitOpen {
+			sources = 1
 		}
-		if !isIFS && !inField {
+		return sources, splitOpen, deferIfNotOpen
+	}
+	sawLeadingWS := false
+	firstResolved := false
+	for _, c := range s {
+		if !strings.ContainsRune(ifs, c) {
+			if !firstResolved {
+				firstResolved = true
+				if !sawLeadingWS {
+					deferKind = deferIfNotOpen
+				}
+			}
+			if state != splitOpen {
+				sources++
+				state = splitOpen
+			}
+			continue
+		}
+		if strings.ContainsRune(ifsWhitespace, c) {
+			if !firstResolved {
+				sawLeadingWS = true
+			}
+			if state == splitOpen {
+				state = splitAfterWS
+			}
+			continue
+		}
+		if !firstResolved {
+			firstResolved = true
+			deferKind = deferIfFresh
+		}
+		if state == splitFresh {
 			sources++
 		}
-		inField = !isIFS
+		state = splitFresh
 	}
-	return sources, closes, inField
+	return sources, state, deferKind
 }
 
 // chargeSplitSubstOutput charges the output of an unquoted command
@@ -771,27 +824,21 @@ func normalizeSubstOutput(out []byte) string {
 // substFieldSources counts the field sources the idx-th substitution's
 // normalized output adds, with the field continuation the expander applies
 // across adjacent parts: a first run continues a field left open before it,
-// and a deferred next part is a new source only if the output does not leave
-// a field open.
+// and a deferred next part is charged according to the state the output leaves.
 func (c *fieldCollector) substFieldSources(idx int, out, ifs string) int {
 	s := &c.splitSubsts[idx]
-	n, closes, opens := splitFieldSources(out, ifs)
 	if s.inBrace {
+		n, _, _ := splitFieldSources(out, ifs, splitFresh)
 		return n
 	}
-	before := s.openBefore
+	before := s.stateBefore
 	if s.prev >= 0 && c.splitSubsts[s.prev].ran {
-		before = c.splitSubsts[s.prev].openAfter
+		before = c.splitSubsts[s.prev].stateAfter
 	}
-	if n > 0 && before && !closes {
-		n--
-	}
-	after := before
-	if out != "" {
-		after = opens
-	}
-	s.ran, s.openAfter = true, after
-	if s.deferredNext && !after {
+	n, after, _ := splitFieldSources(out, ifs, before)
+	s.ran, s.stateAfter = true, after
+	if (s.deferredNext == deferIfNotOpen && after != splitOpen) ||
+		(s.deferredNext == deferIfFresh && after == splitFresh) {
 		n++
 	}
 	return n
