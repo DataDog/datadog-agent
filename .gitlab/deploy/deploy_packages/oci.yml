@@ -41,6 +41,7 @@
   stage: deploy_packages
   rules:
     - !reference [.on_deploy]
+    - !reference [.on_deploy_installer]
     - !reference [.on_installer_or_e2e_changes]
     - !reference [.except_light_pipeline]
     - when: on_success
