@@ -197,6 +197,37 @@ func TestFormatNetlinkRoute(t *testing.T) {
 			},
 			want: "10.0.0.0/24 dev eth0 proto 77 scope 123",
 		},
+		{
+			name: "ecmp_multipath_route",
+			route: procnetroute.NetlinkRoute{
+				Type:      procnetroute.RTNUnicast,
+				Dst:       "10.0.0.0",
+				DstLen:    24,
+				Protocol:  procnetroute.RTProtStatic,
+				Scope:     procnetroute.RTScopeUniverse,
+				Metric:    100,
+				HasMetric: true,
+				NextHops: []procnetroute.NetlinkNextHop{
+					{Gateway: "192.168.1.1", Iface: "eth0", Weight: 1},
+					{Gateway: "192.168.2.1", Iface: "eth1", Weight: 2, Flags: procnetroute.RTNHFOnlink | procnetroute.RTNHFLinkdown},
+				},
+			},
+			want: "10.0.0.0/24 proto static metric 100\n\tnexthop via 192.168.1.1 dev eth0 weight 1\n\tnexthop via 192.168.2.1 dev eth1 weight 2 onlink linkdown",
+		},
+		{
+			name: "ecmp_multipath_default_direct",
+			route: procnetroute.NetlinkRoute{
+				Type:     procnetroute.RTNUnicast,
+				DstLen:   0,
+				Protocol: procnetroute.RTProtBoot,
+				Scope:    procnetroute.RTScopeUniverse,
+				NextHops: []procnetroute.NetlinkNextHop{
+					{Iface: "eth0", Weight: 1},
+					{Iface: "eth1", Weight: 1},
+				},
+			},
+			want: "default\n\tnexthop dev eth0 weight 1\n\tnexthop dev eth1 weight 1",
+		},
 	}
 
 	for _, tc := range tests {

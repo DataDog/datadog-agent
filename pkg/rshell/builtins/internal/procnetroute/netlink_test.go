@@ -62,6 +62,22 @@ func buildRouteMsg(family, dstLen, table, proto, scope, rtype uint8, flags uint3
 func u32Ptr(v uint32) *uint32 { return &v }
 func i32Ptr(v int32) *int32   { return &v }
 
+func appendRTNexthop(buf []byte, flags, hops uint8, ifindex int32, attrs ...func([]byte) []byte) []byte {
+	nh := make([]byte, rtNexthopLen)
+	nh[2] = flags
+	nh[3] = hops
+	binary.NativeEndian.PutUint32(nh[4:8], uint32(ifindex))
+	for _, fn := range attrs {
+		nh = fn(nh)
+	}
+	binary.NativeEndian.PutUint16(nh[0:2], uint16(len(nh)))
+	aligned := (len(nh) + 3) &^ 3
+	if aligned > len(nh) {
+		nh = append(nh, make([]byte, aligned-len(nh))...)
+	}
+	return append(buf, nh...)
+}
+
 func TestParseLinkPeers(t *testing.T) {
 	msgs := [][]byte{
 		buildLinkMsg(1, "lo", u32Ptr(1), nil),                 // self-link -> no suffix
@@ -223,4 +239,49 @@ func TestParseNetlinkRouteSingleLookup(t *testing.T) {
 	assert.Equal(t, uint32(1000), lr.UID)
 	assert.True(t, lr.HasCache)
 	assert.NotZero(t, lr.Flags&RTCFLocal)
+}
+
+func TestParseNetlinkRouteMultipath(t *testing.T) {
+	ifNames := map[int]string{2: "eth0", 3: "eth1"}
+
+	var mp []byte
+	mp = appendRTNexthop(mp, 0, 0, 2,
+		func(b []byte) []byte { return appendRTAttr(b, rtaGateway, []byte{192, 168, 1, 1}) },
+	)
+	mp = appendRTNexthop(mp, uint8(RTNHFLinkdown|RTNHFOnlink), 2, 3,
+		func(b []byte) []byte { return appendRTAttr(b, rtaGateway, []byte{192, 168, 2, 1}) },
+	)
+	mp = appendRTNexthop(mp, 0, 0, 99) // direct nexthop without gateway, unknown ifindex
+
+	msg := buildRouteMsg(afInet, 24, rtTableMain, RTProtStatic, RTScopeUniverse, RTNUnicast, 0,
+		func(b []byte) []byte { return appendRTAttr(b, rtaDst, []byte{10, 0, 0, 0}) },
+		func(b []byte) []byte { return appendU32Attr(b, rtaPriority, 100) },
+		func(b []byte) []byte { return appendRTAttr(b, rtaMultipath, mp) },
+	)
+
+	r, ok := ParseNetlinkRoute(msg, ifNames, true)
+	require.True(t, ok)
+	assert.Equal(t, NetlinkRoute{
+		Type:      RTNUnicast,
+		Dst:       "10.0.0.0",
+		DstLen:    24,
+		Protocol:  RTProtStatic,
+		Scope:     RTScopeUniverse,
+		Metric:    100,
+		HasMetric: true,
+		NextHops: []NetlinkNextHop{
+			{Gateway: "192.168.1.1", Iface: "eth0", Weight: 1},
+			{Gateway: "192.168.2.1", Iface: "eth1", Weight: 3, Flags: RTNHFLinkdown | RTNHFOnlink},
+			{Iface: "if99", Weight: 1},
+		},
+	}, r)
+
+	// Empty or truncated RTA_MULTIPATH attribute is rejected rather than emitting
+	// a destination with no next hops.
+	malformed := buildRouteMsg(afInet, 24, rtTableMain, RTProtStatic, RTScopeUniverse, RTNUnicast, 0,
+		func(b []byte) []byte { return appendRTAttr(b, rtaDst, []byte{10, 0, 1, 0}) },
+		func(b []byte) []byte { return appendRTAttr(b, rtaMultipath, []byte{0x04, 0x00}) },
+	)
+	_, ok = ParseNetlinkRoute(malformed, ifNames, true)
+	assert.False(t, ok)
 }

@@ -27,6 +27,7 @@ go_library(
 dd_agent_go_test(
     name = "procnetroute_test",
     srcs = [
+        "netlink_linux_test.go",
         "netlink_test.go",
         "procnetroute_linux_vuln_hunt_test.go",
         "procnetroute_other_vuln_hunt_test.go",

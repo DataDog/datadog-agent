@@ -791,26 +791,30 @@ func formatNetlinkRoute(r *procnetroute.NetlinkRoute, fallbackDst string) string
 	}
 
 	if !isCloned {
-		if r.Flags&procnetroute.RTNHFDead != 0 {
-			b.WriteString(" dead")
-		}
-		if r.Flags&procnetroute.RTNHFOnlink != 0 {
-			b.WriteString(" onlink")
-		}
-		if r.Flags&procnetroute.RTNHFPervasive != 0 {
-			b.WriteString(" pervasive")
-		}
-		if r.Flags&procnetroute.RTNHFOffload != 0 {
-			b.WriteString(" offload")
-		}
-		if r.Flags&procnetroute.RTNHFLinkdown != 0 {
-			b.WriteString(" linkdown")
-		}
+		appendRTNHFlags(&b, r.Flags)
 	}
 
 	if r.HasUID {
 		b.WriteString(" uid ")
 		b.WriteString(strconv.FormatUint(uint64(r.UID), 10))
+	}
+
+	for i := range r.NextHops {
+		nh := &r.NextHops[i]
+		b.WriteString("\n\tnexthop")
+		if nh.Gateway != "" {
+			b.WriteString(" via ")
+			b.WriteString(nh.Gateway)
+		}
+		if nh.Iface != "" {
+			b.WriteString(" dev ")
+			b.WriteString(nh.Iface)
+		}
+		if nh.Weight > 0 {
+			b.WriteString(" weight ")
+			b.WriteString(strconv.Itoa(nh.Weight))
+		}
+		appendRTNHFlags(&b, nh.Flags)
 	}
 
 	if r.HasCache {
@@ -823,6 +827,24 @@ func formatNetlinkRoute(r *procnetroute.NetlinkRoute, fallbackDst string) string
 	}
 
 	return b.String()
+}
+
+func appendRTNHFlags(b *strings.Builder, flags uint32) {
+	if flags&procnetroute.RTNHFDead != 0 {
+		b.WriteString(" dead")
+	}
+	if flags&procnetroute.RTNHFOnlink != 0 {
+		b.WriteString(" onlink")
+	}
+	if flags&procnetroute.RTNHFPervasive != 0 {
+		b.WriteString(" pervasive")
+	}
+	if flags&procnetroute.RTNHFOffload != 0 {
+		b.WriteString(" offload")
+	}
+	if flags&procnetroute.RTNHFLinkdown != 0 {
+		b.WriteString(" linkdown")
+	}
 }
 
 func rtTypeName(t uint8) string {

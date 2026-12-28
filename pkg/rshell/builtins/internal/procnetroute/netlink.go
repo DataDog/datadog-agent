@@ -21,6 +21,10 @@ var ErrNetlinkNotSupported = errors.New("procnetroute: rtnetlink is not supporte
 // that no route exists to the requested destination (e.g. ENETUNREACH).
 var ErrRouteUnreachable = errors.New("procnetroute: network unreachable")
 
+// ErrNetlinkDumpInterrupted is returned when the kernel sets NLM_F_DUMP_INTR
+// on a multipart netlink reply, indicating the table changed during enumeration.
+var ErrNetlinkDumpInterrupted = errors.New("procnetroute: netlink dump interrupted")
+
 // Linux rtnetlink message, address-family, table, and attribute constants
 // (from linux/netlink.h, linux/rtnetlink.h, linux/if_link.h, linux/in_route.h).
 const (
@@ -30,11 +34,12 @@ const (
 	nlmsgError = 2
 	nlmsgDone  = 3
 
-	nlmFRequest = 0x0001
-	nlmFMulti   = 0x0002
-	nlmFRoot    = 0x0100
-	nlmFMatch   = 0x0200
-	nlmFDump    = nlmFRoot | nlmFMatch
+	nlmFRequest  = 0x0001
+	nlmFMulti    = 0x0002
+	nlmFDumpIntr = 0x0010
+	nlmFRoot     = 0x0100
+	nlmFMatch    = 0x0200
+	nlmFDump     = nlmFRoot | nlmFMatch
 
 	rtmNewLink  = 16
 	rtmGetLink  = 18
@@ -45,20 +50,22 @@ const (
 	iflaLink        = 5
 	iflaLinkNetNSID = 37
 
-	rtaDst      = 1
-	rtaOIF      = 4
-	rtaGateway  = 5
-	rtaPriority = 6
-	rtaPrefSrc  = 7
-	rtaTable    = 15
-	rtaUID      = 25
+	rtaDst       = 1
+	rtaOIF       = 4
+	rtaGateway   = 5
+	rtaPriority  = 6
+	rtaPrefSrc   = 7
+	rtaMultipath = 9
+	rtaTable     = 15
+	rtaUID       = 25
 
 	rtTableMain = 254
 
-	nlmsgHdrLen = 16
-	ifInfoLen   = 16
-	rtMsgLen    = 12
-	rtAttrLen   = 4
+	nlmsgHdrLen  = 16
+	ifInfoLen    = 16
+	rtMsgLen     = 12
+	rtAttrLen    = 4
+	rtNexthopLen = 8
 )
 
 // Route type constants (RTN_* from linux/rtnetlink.h).
@@ -131,6 +138,15 @@ const (
 	RTCFLocal      uint32 = 0x80000000
 )
 
+// NetlinkNextHop holds one ECMP next hop parsed from an RTA_MULTIPATH
+// attribute (struct rtnexthop and its nested attributes).
+type NetlinkNextHop struct {
+	Gateway string
+	Iface   string
+	Weight  int
+	Flags   uint32
+}
+
 // NetlinkRoute holds an IPv4 route entry parsed from an RTM_NEWROUTE message.
 type NetlinkRoute struct {
 	Type      uint8
@@ -147,6 +163,7 @@ type NetlinkRoute struct {
 	UID       uint32
 	HasUID    bool
 	HasCache  bool
+	NextHops  []NetlinkNextHop
 }
 
 // ReadLinkPeers queries Linux rtnetlink (RTM_GETLINK) and returns a map from
@@ -279,8 +296,10 @@ func ParseNetlinkRoute(payload []byte, ifNames map[int]string, mainTableOnly boo
 	}
 
 	var (
-		oif    int
-		hasOIF bool
+		oif          int
+		hasOIF       bool
+		multipathVal []byte
+		hasMultipath bool
 	)
 
 	walkRTAttrs(payload[rtMsgLen:], func(attrType uint16, val []byte) {
@@ -307,6 +326,9 @@ func ParseNetlinkRoute(payload []byte, ifNames map[int]string, mainTableOnly boo
 			if len(val) == 4 {
 				r.PrefSrc = formatIPv4Bytes(val)
 			}
+		case rtaMultipath:
+			multipathVal = val
+			hasMultipath = true
 		case rtaTable:
 			if len(val) == 4 {
 				table = binary.NativeEndian.Uint32(val)
@@ -326,14 +348,60 @@ func ParseNetlinkRoute(payload []byte, ifNames map[int]string, mainTableOnly boo
 	}
 
 	if hasOIF {
-		if name := ifNames[oif]; name != "" {
-			r.Iface = name
-		} else {
-			r.Iface = fmt.Sprintf("if%d", oif)
+		r.Iface = resolveIfaceName(oif, ifNames)
+	}
+
+	if hasMultipath {
+		r.NextHops = parseMultipathNexthops(multipathVal, ifNames)
+		if len(r.NextHops) == 0 {
+			return NetlinkRoute{}, false
 		}
 	}
 
 	return r, true
+}
+
+func resolveIfaceName(oif int, ifNames map[int]string) string {
+	if name := ifNames[oif]; name != "" {
+		return name
+	}
+	return fmt.Sprintf("if%d", oif)
+}
+
+func parseMultipathNexthops(buf []byte, ifNames map[int]string) []NetlinkNextHop {
+	var hops []NetlinkNextHop
+	for off := 0; off+rtNexthopLen <= len(buf); {
+		rtnhLen := int(binary.NativeEndian.Uint16(buf[off : off+2]))
+		rtnhFlags := buf[off+2]
+		rtnhHops := buf[off+3]
+		rtnhIfIndex := int(int32(binary.NativeEndian.Uint32(buf[off+4 : off+8])))
+		if rtnhLen < rtNexthopLen || rtnhLen > len(buf)-off {
+			break
+		}
+
+		nh := NetlinkNextHop{
+			Weight: int(rtnhHops) + 1,
+			Flags:  uint32(rtnhFlags),
+		}
+		if rtnhIfIndex > 0 {
+			nh.Iface = resolveIfaceName(rtnhIfIndex, ifNames)
+		}
+		if rtnhLen > rtNexthopLen {
+			walkRTAttrs(buf[off+rtNexthopLen:off+rtnhLen], func(attrType uint16, val []byte) {
+				if attrType == rtaGateway && len(val) == 4 {
+					nh.Gateway = formatIPv4Bytes(val)
+				}
+			})
+		}
+		hops = append(hops, nh)
+
+		aligned := (rtnhLen + 3) &^ 3
+		if aligned <= 0 || aligned > len(buf)-off {
+			break
+		}
+		off += aligned
+	}
+	return hops
 }
 
 func walkRTAttrs(buf []byte, fn func(attrType uint16, val []byte)) {

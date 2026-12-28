@@ -138,64 +138,100 @@ func netlinkRequest(
 			continue
 		}
 
-		for off := 0; off+nlmsgHdrLen <= n; {
-			nlLen := int(binary.NativeEndian.Uint32(buf[off : off+4]))
-			nlType := binary.NativeEndian.Uint16(buf[off+4 : off+6])
-			nlFlags := binary.NativeEndian.Uint16(buf[off+6 : off+8])
-			nlSeq := binary.NativeEndian.Uint32(buf[off+8 : off+12])
-			if nlLen < nlmsgHdrLen || nlLen > n-off {
-				break
-			}
-
-			payload := buf[off+nlmsgHdrLen : off+nlLen]
-
-			if nlSeq == netlinkSeq {
-				switch nlType {
-				case nlmsgDone:
-					return replies, nil
-				case nlmsgError:
-					if len(payload) < 4 {
-						return nil, errors.New("procnetroute: truncated netlink error message")
-					}
-					errno := int32(binary.NativeEndian.Uint32(payload[0:4]))
-					if errno == 0 {
-						if !expectMulti {
-							return replies, nil
-						}
-					} else {
-						posErrno := -errno
-						if msgType == rtmGetRoute && !expectMulti {
-							switch posErrno {
-							case int32(unix.ENETUNREACH), int32(unix.EHOSTUNREACH), int32(unix.EACCES), int32(unix.EINVAL):
-								return nil, ErrRouteUnreachable
-							}
-						}
-						return nil, fmt.Errorf("procnetroute: netlink error %d", posErrno)
-					}
-				case expectedReplyType:
-					if len(replies) >= MaxRoutes {
-						return nil, ErrMaxRoutes
-					}
-					cp := make([]byte, len(payload))
-					copy(cp, payload)
-					replies = append(replies, cp)
-					if !expectMulti && nlFlags&nlmFMulti == 0 {
-						return replies, nil
-					}
-				}
-			}
-
-			aligned := (nlLen + 3) &^ 3
-			if aligned <= 0 || aligned > n-off {
-				break
-			}
-			off += aligned
+		done, err := consumeNetlinkDatagram(
+			buf[:n],
+			msgType,
+			expectedReplyType,
+			expectMulti,
+			&replies,
+		)
+		if err != nil {
+			return nil, err
 		}
-
-		if !expectMulti && len(replies) > 0 {
+		if done {
 			return replies, nil
 		}
 	}
 
 	return nil, ErrMaxTotalLines
+}
+
+// consumeNetlinkDatagram parses netlink messages in datagram matching
+// netlinkSeq, appending expectedReplyType payloads to *replies. It returns
+// done=true when the transaction completes. For multipart dumps it rejects
+// NLM_F_DUMP_INTR and negative NLMSG_DONE status codes so callers can fall
+// back instead of returning an incomplete snapshot.
+func consumeNetlinkDatagram(
+	datagram []byte,
+	msgType uint16,
+	expectedReplyType uint16,
+	expectMulti bool,
+	replies *[][]byte,
+) (bool, error) {
+	for off := 0; off+nlmsgHdrLen <= len(datagram); {
+		nlLen := int(binary.NativeEndian.Uint32(datagram[off : off+4]))
+		nlType := binary.NativeEndian.Uint16(datagram[off+4 : off+6])
+		nlFlags := binary.NativeEndian.Uint16(datagram[off+6 : off+8])
+		nlSeq := binary.NativeEndian.Uint32(datagram[off+8 : off+12])
+		if nlLen < nlmsgHdrLen || nlLen > len(datagram)-off {
+			break
+		}
+
+		payload := datagram[off+nlmsgHdrLen : off+nlLen]
+
+		if nlSeq == netlinkSeq {
+			if expectMulti && nlFlags&nlmFDumpIntr != 0 {
+				return false, ErrNetlinkDumpInterrupted
+			}
+			switch nlType {
+			case nlmsgDone:
+				if len(payload) > 0 && len(payload) < 4 {
+					return false, errors.New("procnetroute: truncated netlink done message")
+				}
+				if len(payload) >= 4 {
+					if doneErr := int32(binary.NativeEndian.Uint32(payload[0:4])); doneErr < 0 {
+						return false, fmt.Errorf("procnetroute: netlink dump error %d", -doneErr)
+					}
+				}
+				return true, nil
+			case nlmsgError:
+				if len(payload) < 4 {
+					return false, errors.New("procnetroute: truncated netlink error message")
+				}
+				errno := int32(binary.NativeEndian.Uint32(payload[0:4]))
+				if errno == 0 {
+					if !expectMulti {
+						return true, nil
+					}
+				} else {
+					posErrno := -errno
+					if msgType == rtmGetRoute && !expectMulti {
+						switch posErrno {
+						case int32(unix.ENETUNREACH), int32(unix.EHOSTUNREACH), int32(unix.EACCES), int32(unix.EINVAL):
+							return false, ErrRouteUnreachable
+						}
+					}
+					return false, fmt.Errorf("procnetroute: netlink error %d", posErrno)
+				}
+			case expectedReplyType:
+				if len(*replies) >= MaxRoutes {
+					return false, ErrMaxRoutes
+				}
+				cp := make([]byte, len(payload))
+				copy(cp, payload)
+				*replies = append(*replies, cp)
+				if !expectMulti && nlFlags&nlmFMulti == 0 {
+					return true, nil
+				}
+			}
+		}
+
+		aligned := (nlLen + 3) &^ 3
+		if aligned <= 0 || aligned > len(datagram)-off {
+			break
+		}
+		off += aligned
+	}
+
+	return !expectMulti && len(*replies) > 0, nil
 }
