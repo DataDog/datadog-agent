@@ -480,8 +480,9 @@ func (f *boolSeqFlag) Type() string { return "bool" }
 
 // Note: pflag does NOT use an IsBoolFlag() method for flags registered via
 // VarP/VarPF. The mechanism that makes these flags accept no value argument
-// (e.g. "--quiet" rather than "--quiet=true") is NoOptDefVal = "true", set
-// at registration time. IsBoolFlag() is intentionally absent here to avoid
+// (e.g. bare "--quiet") while rejecting explicit "--quiet=<value>" (including
+// "--quiet=true") is NoOptDefVal = flagparser.NoArgSentinel, set at
+// registration time. IsBoolFlag() is intentionally absent here to avoid
 // misleading future readers into thinking it is the active mechanism.
 
 // scanLinesPreservingNewline is a bufio.SplitFunc that includes the line

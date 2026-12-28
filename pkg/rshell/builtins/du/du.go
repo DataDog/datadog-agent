@@ -180,20 +180,21 @@ type options struct {
 }
 
 // seqBool is a pflag.Value that records the sequence number of the most
-// recent Set(true) call. Multiple invocations of the same flag
+// recent bare-flag invocation. Multiple invocations of the same flag
 // (e.g. `-P -L -P`) each increment the shared counter, so the largest
 // lastSet across a group of mutually-exclusive flags identifies the
 // user's final choice.
 //
-// Set(false) — invoked via `--flag=false` — clears lastSet so the
-// resolver does not pick this flag based on position alone.
+// Flags are registered with NoOptDefVal = flagparser.NoArgSentinel; any
+// explicit `--flag=<value>` (including `=true` or `=false`) is rejected
+// by Set before modifying state.
 //
 // pflag.Visit only reports each flag once (at its first-set position),
 // which loses repeated occurrences. seqBool is the workaround.
 type seqBool struct {
 	val     bool
 	seq     *int // shared counter across all flags in this invocation
-	lastSet int  // 0 = never set, or explicitly cleared via `--flag=false`
+	lastSet int  // 0 = never set
 }
 
 func (b *seqBool) Set(s string) error {
