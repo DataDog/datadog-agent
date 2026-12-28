@@ -4,7 +4,7 @@ load("@bazel_skylib//rules:expand_template.bzl", "expand_template")
 load("@libffi_constants//:constants.bzl", "URL", "VERSION")
 load("@package_metadata//licenses/rules:license.bzl", "license")
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
-load("@rules_cc//cc:defs.bzl", "cc_library")
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_shared_library")
 
 package(
     default_package_metadata = [":package_metadata"],
@@ -303,4 +303,12 @@ cc_library(
     includes = ["."],
     linkstatic = True,
     visibility = ["//visibility:public"],
+)
+
+# Windows CPython ships libffi as libffi-8.dll next to _ctypes.pyd; Unix links :ffi statically.
+cc_shared_library(
+    name = "libffi-8",
+    target_compatible_with = ["@platforms//os:windows"],
+    visibility = ["//visibility:public"],
+    deps = [":ffi"],
 )

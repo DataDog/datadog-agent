@@ -1,0 +1,264 @@
+diff --git a/3rd_party/llvm-project/x.x/compiler-rt/compiler-rt.BUILD.bazel b/3rd_party/llvm-project/x.x/compiler-rt/compiler-rt.BUILD.bazel
+index fe094bd..bdd76ba 100644
+--- a/3rd_party/llvm-project/x.x/compiler-rt/compiler-rt.BUILD.bazel
++++ b/3rd_party/llvm-project/x.x/compiler-rt/compiler-rt.BUILD.bazel
+@@ -969,25 +969,38 @@ cc_library(
+ ###
+ 
+ SANITIZER_COMMON_CFLAGS = select({
+-    ":windows_msvc": [],
++    ":windows_msvc": [
++        "/clang:-fno-builtin",
++        "/clang:-fno-exceptions",
++        "/clang:-funwind-tables",
++        "/clang:-fno-stack-protector",
++        "/clang:-fno-lto",
++        "/clang:-fno-modules",
++        "/clang:-Wno-gnu",
++        "/clang:-Wno-variadic-macros",
++        "/clang:-Wno-c99-extensions",
++    ],
+     "@platforms//os:windows": [
+         "-fms-extensions",
+     ],
+     "//conditions:default": [
+         "-fPIC",
+     ],
+-}) + [
+-    "-fno-builtin",
+-    "-fno-exceptions",
+-    "-funwind-tables",
+-    "-fno-stack-protector",
+-    "-fvisibility=hidden",
+-    "-fno-lto",
+-    "-fno-modules",
+-    "-Wno-gnu",
+-    "-Wno-variadic-macros",
+-    "-Wno-c99-extensions",
+-] + select({
++}) + select({
++    ":windows_msvc": [],
++    "//conditions:default": [
++        "-fno-builtin",
++        "-fno-exceptions",
++        "-funwind-tables",
++        "-fno-stack-protector",
++        "-fvisibility=hidden",
++        "-fno-lto",
++        "-fno-modules",
++        "-Wno-gnu",
++        "-Wno-variadic-macros",
++        "-Wno-c99-extensions",
++    ],
++}) + select({
+     # Let the shared runtime flags choose the MSVC optimization level.
+     ":windows_msvc_debug": ["-DSANITIZER_DEBUG=1"],
+     ":windows_msvc_optimized": [],
+@@ -997,10 +1010,12 @@ SANITIZER_COMMON_CFLAGS = select({
+     ],
+     "//conditions:default": ["-O3"],
+ }) + select({
++    ":windows_msvc": [],
+     "@llvm//config:runtimes_optimization_mode_debug": [],
+     "//conditions:default": ["-gline-tables-only"],
+ }) + select({
+     # macOS uses the SDK libc++ on the default include path; don't strip it.
++    ":windows_msvc": ["/clang:-nostdinc++"],
+     "@platforms//os:macos": [],
+     "//conditions:default": ["-nostdinc++"],
+ })
+@@ -3225,9 +3240,15 @@ cc_library(
+         ":profile_headers_sources",
+         ":profile_interface_headers",
+     ],
+-    copts = SANITIZER_COMMON_CFLAGS + [
+-        "-fvisibility=hidden",
+-    ],
++    copts = SANITIZER_COMMON_CFLAGS + select({
++        ":windows_msvc": [],
++        "//conditions:default": ["-fvisibility=hidden"],
++    }),
++    # clang-cl links this archive implicitly, outside the ThinLTO backend graph.
++    features = select({
++        ":windows_msvc": ["-thin_lto"],
++        "//conditions:default": [],
++    }),
+     implementation_deps = [
+         ":sanitizers_interface_headers",
+     ] + select({
+diff --git a/runtimes/BUILD.bazel b/runtimes/BUILD.bazel
+index 6f4f38f..2e8ed50 100644
+--- a/runtimes/BUILD.bazel
++++ b/runtimes/BUILD.bazel
+@@ -80,6 +80,22 @@ selects.config_setting_group(
+     ],
+ )
+ 
++selects.config_setting_group(
++    name = "_windows_msvc",
++    match_any = [
++        "//platforms/config:windows_x86_64_msvc",
++        "//platforms/config:windows_aarch64_msvc",
++    ],
++)
++
++selects.config_setting_group(
++    name = "_profile_runtime_enabled_windows_msvc",
++    match_all = [
++        ":profile_runtime_enabled",
++        ":_windows_msvc",
++    ],
++)
++
+ config_setting(
+     name = "_ubsan_disabled",
+     flag_values = {"//config:ubsan_selected_config": "false"},
+@@ -291,6 +307,11 @@ resource_directory(
+             "//runtimes/compiler-rt:clang_rt.profile.static": "libclang_rt.profile",
+         },
+         "//conditions:default": {},
++    }) | select({
++        ":_profile_runtime_enabled_windows_msvc": {
++            "//runtimes/compiler-rt:clang_rt.profile.static": "clang_rt.profile",
++        },
++        "//conditions:default": {},
+     }) | select({
+         ":_ubsan_runtime_disabled": {},
+         "//conditions:default": {
+diff --git a/toolchain/args/BUILD.bazel b/toolchain/args/BUILD.bazel
+index 70bc270..d5cc3b0 100644
+--- a/toolchain/args/BUILD.bazel
++++ b/toolchain/args/BUILD.bazel
+@@ -1,4 +1,5 @@
+ load("@bazel_lib//:bzl_library.bzl", "bzl_library")
++load("@rules_cc//cc/toolchains:actions.bzl", "cc_action_type_set")
+ load("@rules_cc//cc/toolchains:args.bzl", "cc_args")
+ load("@rules_cc//cc/toolchains/impl:documented_api.bzl", "cc_args_list")
+ load("//toolchain/args:llvm_target_triple.bzl", "LLVM_TARGET_TRIPLE")
+@@ -934,6 +935,8 @@ cc_args(
+         "@rules_cc//cc/toolchains/actions:link_actions",
+     ],
+     args = select({
++        "//platforms/config:windows_x86_64_msvc": [],
++        "//platforms/config:windows_aarch64_msvc": [],
+         "@platforms//os:windows": [
+             "-Wl,-u,__llvm_profile_runtime",
+             "-Wl,/include:__llvm_profile_runtime",
+@@ -942,12 +945,20 @@ cc_args(
+     }),
+ )
+ 
++# Exclude raw assembly (:assemble) from FDO compile flags so .s files do not
++# fail under /WX or -Werror on unused profile arguments.
++cc_action_type_set(
++    name = "fdo_compile_actions",
++    actions = ["@rules_cc//cc/toolchains/actions:compile_actions"],
++    excludes = ["@rules_cc//cc/toolchains/actions:assemble"],
++)
++
+ # --fdo_instrument supplies a directory. Clang's frontend takes a filename,
+ # so use the same auto-merging pattern as IR instrumentation.
+ cc_args(
+     name = "fdo_instrument_args",
+     actions = [
+-        "@rules_cc//cc/toolchains/actions:compile_actions",
++        ":fdo_compile_actions",
+         "@rules_cc//cc/toolchains/actions:link_actions",
+     ],
+     args = select({
+@@ -983,7 +994,7 @@ cc_args(
+ cc_args(
+     name = "cs_fdo_instrument_args",
+     actions = [
+-        "@rules_cc//cc/toolchains/actions:compile_actions",
++        ":fdo_compile_actions",
+         "@rules_cc//cc/toolchains/actions:link_actions",
+     ],
+     args = [
+@@ -995,8 +1006,9 @@ cc_args(
+     requires_not_none = "@rules_cc//cc/toolchains/variables:cs_fdo_instrument_path",
+ )
+ 
+-# Under ThinLTO on macOS the thin link drops __llvm_profile_filename, so CS
+-# profiles go to ./default.profraw instead of the --cs_fdo_instrument directory.
++# Under ThinLTO on macOS and Windows MSVC the thin link drops
++# __llvm_profile_filename, so CS profiles go to ./default.profraw instead of
++# the --cs_fdo_instrument directory.
+ cc_args(
+     name = "cs_fdo_instrument_macos_linker_flags",
+     actions = [
+@@ -1004,6 +1016,14 @@ cc_args(
+     ],
+     args = select({
+         "@platforms//os:macos": ["-Wl,-u,___llvm_profile_filename"],
++        "//platforms/config:windows_x86_64_msvc": [
++            "/clang:-Xlinker",
++            "/clang:/include:__llvm_profile_filename",
++        ],
++        "//platforms/config:windows_aarch64_msvc": [
++            "/clang:-Xlinker",
++            "/clang:/include:__llvm_profile_filename",
++        ],
+         "//conditions:default": [],
+     }),
+ )
+@@ -1013,7 +1033,7 @@ cc_args(
+ cc_args(
+     name = "fdo_optimize_compile_args",
+     actions = [
+-        "@rules_cc//cc/toolchains/actions:compile_actions",
++        ":fdo_compile_actions",
+     ],
+     args = [
+         "-fprofile-use={fdo_profile_path}",
+diff --git a/toolchain/cc_toolchain.bzl b/toolchain/cc_toolchain.bzl
+index 548ded0..4d23036 100644
+--- a/toolchain/cc_toolchain.bzl
++++ b/toolchain/cc_toolchain.bzl
+@@ -61,7 +61,13 @@ def cc_toolchain(
+             "@llvm//toolchain:runtimes_none": [],
+             "@llvm//toolchain:runtimes_stage1": [],
+             "@llvm//toolchain:runtimes_stage1_hosted": [],
+-            "//conditions:default": ["@llvm//toolchain/features/clang_cl:compiler_policy_features"],
++            "//conditions:default": [
++                "@llvm//toolchain/features/clang_cl:compiler_policy_features",
++                "@llvm//toolchain/features:fdo_instrument",
++                "@llvm//toolchain/features:cs_fdo_instrument",
++                "@llvm//toolchain/features:fdo_optimize",
++                "@llvm//toolchain/features:cs_fdo_optimize",
++            ],
+         }),
+     )
+ 
+diff --git a/toolchain/features/msvc/BUILD.bazel b/toolchain/features/msvc/BUILD.bazel
+index 16e8fc0..653f2f8 100644
+--- a/toolchain/features/msvc/BUILD.bazel
++++ b/toolchain/features/msvc/BUILD.bazel
+@@ -26,7 +26,6 @@ _UNSUPPORTED_FEATURES = [
+     "coverage",
+     "dfsan",
+     "fission",
+-    "fdo_optimize",
+     "fully_static_link",
+     "fuzzer",
+     "gcc_coverage_map_format",
+@@ -49,7 +48,6 @@ _UNSUPPORTED_FEATURES = [
+ 
+ _UNSUPPORTED_LEGACY_FEATURES = {
+     "coverage": "@rules_cc//cc/toolchains/features/legacy:coverage",
+-    "fdo_optimize": "@rules_cc//cc/toolchains/features/legacy:fdo_optimize",
+     "fully_static_link": "@rules_cc//cc/toolchains/features/legacy:fully_static_link",
+     "gcc_coverage_map_format": "@rules_cc//cc/toolchains/features/legacy:gcc_coverage_map_format",
+     "llvm_coverage_map_format": "@rules_cc//cc/toolchains/features/legacy:llvm_coverage_map_format",
+diff --git a/toolchain/llvm/llvm.bzl b/toolchain/llvm/llvm.bzl
+index c5dcf7d..8dd9e83 100644
+--- a/toolchain/llvm/llvm.bzl
++++ b/toolchain/llvm/llvm.bzl
+@@ -205,6 +205,7 @@ def declare_llvm_targets(*, exec_os, exec_cpu, suffix = "", resource_dir_repo =
+         "@rules_cc//cc/toolchains/actions:lto_index_for_executable": ":clang-cl",
+         "@rules_cc//cc/toolchains/actions:lto_index_for_dynamic_library": ":clang-cl",
+         "@rules_cc//cc/toolchains/actions:lto_index_for_nodeps_dynamic_library": ":clang-cl",
++        "@rules_cc//cc/toolchains/actions:llvm_profdata": ":llvm-profdata",
+         "@rules_cc//cc/toolchains/actions:strip": ":llvm-strip",
+     }
+ 

@@ -3,17 +3,20 @@ load("@@//bazel/rules/dd_packaging:dd_collect_dependencies.bzl", "dd_collect_dep
 load("@@//compliance/rules:purl.bzl", "purl_for_generic")
 load("@@//deps/cpython:macros.bzl", "cpython_frozen_modules", "cpython_shared_modules")
 load("@@//deps/cpython:srcs.bzl", "BUILTIN_MODULES", "FROZEN_MODULES", "LIBEXPAT_SRCS", "LIBMPDEC_SRCS", "MACOS_SHARED_MODULES", "MODULE_SRCS", "OBJECT_SRCS", "PARSER_SRCS", "PLATFORMS", "PYTHON_SRCS", "SHARED_MODULES", "sysconfig_vars")
+load("@@//deps/cpython:windows.bzl", "WINDOWS_BUILTIN_MODULE_SRCS", "WINDOWS_COPTS", "WINDOWS_CORE_SRCS", "WINDOWS_DEFAULT_LIBS", "WINDOWS_MSVC_COMPATIBLE", "WINDOWS_SHARED_MODULES", "WINDOWS_VPATH", "windows_msvc_exec_tool", "windows_msvc_plain_shared_library", "windows_msvc_static_crt_binary", "windows_rc")
 load("@bazel_lib//lib:copy_to_directory.bzl", "copy_to_directory")
 load("@bazel_lib//lib:run_binary.bzl", "run_binary")
+load("@bazel_lib//lib:transitions.bzl", "platform_transition_filegroup")
 load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
 load("@bazel_skylib//rules:expand_template.bzl", "expand_template")
 load("@bazel_skylib//rules:select_file.bzl", "select_file")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@cpython_versions//:constants.bzl", "PYTHON_MAJOR_MINOR", "PYTHON_MAJOR_MINOR_FLAT", "PYTHON_SOURCE_URL", "PYTHON_VERSION")
-load("@openssl_constants//:constants.bzl", OPENSSL_VERSION = "VERSION")
+load("@llvm//rules/experimental:llvm_fdo_shared_library.bzl", "llvm_fdo_shared_library")
+load("@llvm//rules/experimental:llvm_workload.bzl", "llvm_workload")
 load("@package_metadata//licenses/rules:license.bzl", "license")
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
-load("@pythons_hub//:versions.bzl", "DEFAULT_PYTHON_VERSION")
+load("@platforms//host:constraints.bzl", "HOST_CONSTRAINTS")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_import", "cc_library", "cc_shared_library")
 load("@rules_pkg//pkg:install.bzl", "pkg_install")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_attributes", "pkg_filegroup", "pkg_files", "pkg_mklink", "strip_prefix")
@@ -34,6 +37,9 @@ package_metadata(
         package = "python3",
         version = PYTHON_VERSION,
     ),
+    # Symbolic macros defined in external repos (llvm_fdo_shared_library) inherit
+    # default_package_metadata and check visibility from their defining package.
+    visibility = ["//visibility:public"],
 )
 
 license(
@@ -47,8 +53,6 @@ license(
     text = "@@//third_party/licenses:text/Python-2.0",
     visibility = ["//visibility:public"],
 )
-
-DEFAULT_PYTHON = "@python_{}//:python3".format(DEFAULT_PYTHON_VERSION.replace(".", "_"))
 
 LINUX_SO = "libpython{}.so.1.0".format(PYTHON_MAJOR_MINOR)
 
@@ -79,148 +83,30 @@ EXT_SUFFIX = select({
 
 UNIX_SHARED_MODULES = SHARED_MODULES | MACOS_SHARED_MODULES
 
-# Keep in sync with the ones on repos.MODULE.bazel
-python_externals = {
-    "bzip2": "1.0.8",
-    "mpdecimal": "4.0.0",
-    "sqlite": "3.54.1.0",
-    "xz": "5.2.5",
-    "zlib": "1.3.1",
-    "libffi": "3.4.4",
-    "tcltk": "8.6.15.0",
-}
-
-# These rules will make it easier to get a reference to their folder via $(execpath)
-# and they add the version in the folder name (as some of the vcxproj stuff relies on that)
-[
-    copy_to_directory(
-        name = "{}_win_dir".format(dep),
-        srcs = ["@{}_win".format(dep)],
-        out = "{}-{}".format(dep, version),
-        include_external_repositories = ["*"],
-    )
-    for dep, version in python_externals.items()
-]
-
-# This sets up OpenSSL files in a layout such as the Python build system for Windows expects
-copy_to_directory(
-    name = "openssl-bin_win_dir",
-    srcs = ["@openssl"],
-    # TODO(team:agent-build): Single source of truth for dependency versions
-    out = "openssl-bin-{}/amd64".format(OPENSSL_VERSION),
-    include_external_repositories = ["*openssl*"],
-    # This reproduces the expected layout (libs at root, includes under `include`)
-    root_paths = [
-        "openssl/bin",
-        "openssl/lib",
-        "openssl",
-    ],
-)
-
-run_binary(
-    name = "python_win",
-    srcs = (
-        glob(
-            ["**"],
-            exclude = [
-                "**/*.pyc",
-                "BUILD.bazel",
-            ],
-        ) + [
-            "bzip2_win_dir",
-            "mpdecimal_win_dir",
-            "sqlite_win_dir",
-            "xz_win_dir",
-            "zlib_win_dir",
-            "libffi_win_dir",
-            "openssl-bin_win_dir",
-            "tcltk_win_dir",
-            DEFAULT_PYTHON,
-            # Hermetic compiler, SDK and MSBuild; nothing is taken from a host
-            # Visual Studio installation.
-            "@msvc_toolchains//msvc/tree:toolchain_tree",
-            "@msvc_toolchains//msvc/tree:version_marker",
-            "@msvc_toolchains//winsdk/tree:toolchain_tree",
-            "@msvc_toolchains//winsdk/tree:root_marker",
-            "@msvc_toolchains//msbuild:msbuild",
-            "@msvc_toolchains//msbuild:toolchain_tree",
-            "@msvc_toolchains//msbuild:vctargets_marker",
-        ]
-    ),
-    outs = [
-        "build/{}".format(file)
-        for file in [
-            "python.exe",
-            "python3.dll",
-            "python{}.dll".format(PYTHON_MAJOR_MINOR_FLAT),
-            "pythonw.exe",
-            "vcruntime140.dll",
-            "vcruntime140_1.dll",
-            "LICENSE.txt",
-        ]
-    ],
-    env = {
-        "PROCESSOR_ARCHITECTURE": "AMD64",
-        # Input and output paths
-        "SRCFILE": r"$(execpath LICENSE)",  # Any file at the root of the repo works here
-        "OUTDIR": "$(@D)/build",
-        # Paths to dependencies:
-        "BZ2_DIR": "$(execpath bzip2_win_dir)",
-        "MPDECIMAL_DIR": "$(execpath mpdecimal_win_dir)",
-        "SQLITE3_DIR": "$(execpath sqlite_win_dir)",
-        "XZ_DIR": "$(execpath xz_win_dir)",
-        "ZLIB_DIR": "$(execpath zlib_win_dir)",
-        "LIBFFI_DIR": "$(execpath libffi_win_dir)",
-        "OPENSSL_DIR": r"$(execpath openssl-bin_win_dir)",
-        "TCLTK_DIR": r"$(execpath tcltk_win_dir)\amd64",
-        "TCL_VERSION": python_externals["tcltk"],
-        "MSBUILD": "$(execpath @msvc_toolchains//msbuild:msbuild)",
-        "PYTHON_FOR_BUILD": "$(execpath {})".format(DEFAULT_PYTHON),
-        # Marker files; build_python.bat derives each toolchain root from them.
-        "VCTOOLS_VERSION_FILE": "$(execpath @msvc_toolchains//msvc/tree:version_marker)",
-        "WINSDK_MARKER": "$(execpath @msvc_toolchains//winsdk/tree:root_marker)",
-        "VCTARGETS_MARKER": "$(execpath @msvc_toolchains//msbuild:vctargets_marker)",
-    },
-    out_dirs = [
-        "build/{}".format(dir)
-        for dir in [
-            "DLLs",
-            "include",
-            "Lib",
-            "libs",
-            "Scripts",
-        ]
-    ],
-    target_compatible_with = ["@platforms//os:windows"],
-    tool = "build_python.bat",
-    visibility = ["//visibility:public"],
-)
-
-select_file(
-    name = "headers_win",
-    srcs = "python_win",
-    subpath = "build/include",
-)
-
-select_file(
+platform_transition_filegroup(
     name = "python_win_lib",
-    srcs = "python_win",
-    subpath = "build/python{}.dll".format(PYTHON_MAJOR_MINOR_FLAT),
+    srcs = [":win_libpython_pgo_shared"],
+    target_compatible_with = ["@platforms//os:windows"],
+    target_platform = "@@//bazel/platforms:windows_x86_64_msvc",
     visibility = ["//visibility:public"],
 )
 
 cc_import(
     name = "_python_dll",
-    shared_library = "build/python{}.dll".format(PYTHON_MAJOR_MINOR_FLAT),
+    shared_library = ":python_win_lib",
+    target_compatible_with = ["@platforms//os:windows"],
     visibility = ["//visibility:private"],
 )
 
-# The extra cc_library layer on top of the cc_import is needed so that
-# relative paths (like the one for the includes) are resolved correctly
+# Exposes CPython headers and python313.dll to Windows MinGW consumers (//rtloader:three).
 cc_library(
     name = "lib_win",
-    hdrs = [":headers_win"],
-    includes = ["build/include"],
+    hdrs = glob(["Include/**/*.h"]) + [":win_pyconfig_h"],
+    includes = [
+        "Include",
+        "win_include",
+    ],
+    target_compatible_with = ["@platforms//os:windows"],
     visibility = ["//visibility:public"],
     deps = [":_python_dll"],
 )
@@ -294,8 +180,8 @@ pkg_filegroup(
     name = "all_files",
     srcs = select({
         "@platforms//os:windows": [
-            # python_win is built via MSBuild (not cc_shared_library), so there
-            # are no dynamic_deps edges to walk from python_pkg: pull in the
+            # python_win is packaged via install_files_win rather than
+            # dd_cc_packaged, so pull in the
             # Windows OpenSSL payload (embedded3/include/openssl/,
             # embedded3/lib/*.lib, ...) explicitly, required for FIPS
             # cryptography source builds.
@@ -479,9 +365,10 @@ cc_binary(
 )
 
 # Frozen bytecode headers for FROZEN_MODULES, plus getpath which runs at startup.
+# Bytecode headers are platform-independent; on Windows hosts use the MSVC-built tool.
 cpython_frozen_modules(
     modules = FROZEN_MODULES + [("getpath", "Modules/getpath.py")],
-    tool = ":freeze_module",
+    tool = ":win_freeze_module_tool" if "@platforms//os:windows" in HOST_CONSTRAINTS else ":freeze_module",
 )
 
 # Computes sys.path at startup, relative to the executable or the configured home.
@@ -938,4 +825,750 @@ sh_test(
         "@@//deps/cpython:cxx_extension.cpp",
         "@@//deps/cpython:cxx_extension_test.py",
     ],
+)
+
+# =============================================================================
+# Native Bazel Windows x64 CPython build (hermetic-llvm clang-cl / MSVC ABI)
+# =============================================================================
+
+WIN_CORE_DEFINES = [
+    "NDEBUG",
+    "WIN32",
+    "_WIN64",
+    "_Py_HAVE_ZLIB",
+    'PY3_DLLNAME=L\\"python3\\"',
+    "Py_ENABLE_SHARED",
+    "Py_BUILD_CORE",
+    "Py_BUILD_CORE_BUILTIN",
+    "_USRDLL",
+    'MS_DLL_ID=\\"{}\\"'.format(PYTHON_MAJOR_MINOR),
+]
+
+copy_file(
+    name = "win_pyconfig_h",
+    src = "PC/pyconfig.h.in",
+    out = "win_include/pyconfig.h",
+    target_compatible_with = ["@platforms//os:windows"],
+)
+
+cc_library(
+    name = "win_headers",
+    hdrs = glob(["Include/**/*.h"]) + [":win_pyconfig_h"],
+    includes = [
+        "Include",
+        "win_include",
+    ],
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+)
+
+cc_library(
+    name = "win_internal_headers",
+    includes = [
+        "Include/internal",
+        "Include/internal/mimalloc",
+        "Objects",
+        "PC",
+        "Python",
+    ],
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+    textual_hdrs = glob([
+        "Modules/**/*.h",
+        "Objects/**/*.h",
+        "Objects/**/*.inc",
+        "Objects/mimalloc/**/*.c",
+        "Modules/_blake2/impl/*.c",
+        "Modules/_ssl/*.c",
+        "PC/**/*.h",
+        "Parser/**/*.h",
+        "Python/**/*.h",
+    ]),
+    deps = [":win_headers"],
+)
+
+# PC/msvcrtmodule.c includes <crtversion.h>, which hermetic-llvm's trimmed VCRuntime header set omits.
+select_file(
+    name = "win_msvc_crtversion_raw",
+    srcs = "@llvm//runtimes/msvc:msvc_include",
+    subpath = "/crtversion.h",
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+)
+
+copy_file(
+    name = "win_msvc_crtversion_h",
+    src = ":win_msvc_crtversion_raw",
+    out = "win_msvc_include/crtversion.h",
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+)
+
+cc_library(
+    name = "win_msvc_extra_headers",
+    hdrs = [":win_msvc_crtversion_h"],
+    includes = ["win_msvc_include"],
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+)
+
+cc_library(
+    name = "win_hacl_headers",
+    defines = [
+        "_BSD_SOURCE",
+        "_DEFAULT_SOURCE",
+    ],
+    includes = [
+        "Modules/_hacl/include",
+        "Modules/_hacl/internal",
+    ],
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+    textual_hdrs = glob(["Modules/_hacl/**/*.h"]),
+    deps = [":win_internal_headers"],
+)
+
+cc_library(
+    name = "win_expat_headers",
+    includes = ["Modules/expat"],
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+    textual_hdrs = glob(
+        ["Modules/expat/*.c"],
+        exclude = LIBEXPAT_SRCS,
+    ),
+    deps = [":win_internal_headers"],
+)
+
+cc_library(
+    name = "win_libmpdec_headers",
+    includes = [
+        "Modules/_decimal",
+        "Modules/_decimal/libmpdec",
+    ],
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+    textual_hdrs = glob([
+        "Modules/_decimal/**/*.h",
+        "Modules/_decimal/**/*.c",
+    ]),
+)
+
+cc_library(
+    name = "win_builtin_modules",
+    srcs = WINDOWS_BUILTIN_MODULE_SRCS,
+    copts = WINDOWS_COPTS,
+    local_defines = WIN_CORE_DEFINES + ["USE_ZLIB_CRC32"],
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+    deps = [
+        ":win_hacl_headers",
+        ":win_internal_headers",
+        ":win_msvc_extra_headers",
+        "@zlib",
+    ],
+    alwayslink = True,
+)
+
+cc_library(
+    name = "win_core_with_defines",
+    srcs = [
+        "Modules/getbuildinfo.c",
+        "Python/dynload_win.c",
+        "Python/getplatform.c",
+        "Python/sysmodule.c",
+    ],
+    copts = WINDOWS_COPTS,
+    local_defines = WIN_CORE_DEFINES + [
+        'GITBRANCH=\\"\\"',
+        'GITTAG=\\"\\"',
+        'GITVERSION=\\"\\"',
+        WINDOWS_VPATH,
+    ],
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+    deps = [":win_internal_headers"],
+    alwayslink = True,
+)
+
+cc_library(
+    name = "win_core",
+    srcs = PARSER_SRCS + OBJECT_SRCS + MODULE_SRCS + [
+        src
+        for src in PYTHON_SRCS
+        if src != "Python/frozenmain.c"
+    ] + WINDOWS_CORE_SRCS,
+    copts = WINDOWS_COPTS,
+    linkopts = WINDOWS_DEFAULT_LIBS + [
+        "bcrypt.lib",
+        "pathcch.lib",
+        "version.lib",
+        "ws2_32.lib",
+    ],
+    local_defines = WIN_CORE_DEFINES,
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+    deps = [
+        ":win_builtin_modules",
+        ":win_core_with_defines",
+        ":win_internal_headers",
+    ],
+    alwayslink = True,
+)
+
+cc_library(
+    name = "win_getpath_noop",
+    srcs = ["Modules/getpath_noop.c"],
+    copts = WINDOWS_COPTS,
+    local_defines = WIN_CORE_DEFINES,
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+    deps = [":win_internal_headers"],
+)
+
+cc_binary(
+    name = "win_freeze_module",
+    srcs = ["Programs/_freeze_module.c"],
+    copts = WINDOWS_COPTS,
+    data = [":win_vcruntime"],
+    local_defines = WIN_CORE_DEFINES,
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+    deps = [
+        ":win_core",
+        ":win_getpath_noop",
+    ],
+)
+
+windows_msvc_exec_tool(
+    name = "win_freeze_module_tool",
+    runtime_dlls = [":win_vcruntime"],
+    target = ":win_freeze_module",
+    target_compatible_with = ["@platforms//os:windows"],
+)
+
+cc_library(
+    name = "win_getpath",
+    srcs = ["Modules/getpath.c"],
+    copts = WINDOWS_COPTS,
+    local_defines = WIN_CORE_DEFINES + [
+        "PREFIX=NULL",
+        "EXEC_PREFIX=NULL",
+        "VERSION=NULL",
+        WINDOWS_VPATH,
+        'PYDEBUGEXT=\\"\\"',
+        'PLATLIBDIR=\\"DLLs\\"',
+    ],
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+    textual_hdrs = [":frozen_getpath"],
+    deps = [":win_internal_headers"],
+    alwayslink = True,
+)
+
+cc_library(
+    name = "win_frozen",
+    srcs = ["Python/frozen.c"],
+    copts = WINDOWS_COPTS,
+    local_defines = WIN_CORE_DEFINES,
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+    textual_hdrs = [":frozen_" + name for name, _ in FROZEN_MODULES],
+    deps = [":win_internal_headers"],
+    alwayslink = True,
+)
+
+PYTHON_WIN_FIELD3 = str(int(PYTHON_VERSION.split(".")[2]) * 1000 + 150)
+
+WIN_RC_HEADERS = [
+    "Include/cpython/modsupport.h",
+    "Include/modsupport.h",
+    "Include/patchlevel.h",
+    "PC/python_ver_rc.h",
+]
+
+windows_rc(
+    name = "win_libpython_res",
+    src = "PC/python_nt.rc",
+    data = ["PC/python.manifest"],
+    defines = [
+        "FIELD3=" + PYTHON_WIN_FIELD3,
+        'ORIGINAL_FILENAME="python{}.dll"'.format(PYTHON_MAJOR_MINOR_FLAT),
+    ],
+    headers = WIN_RC_HEADERS,
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+)
+
+cc_shared_library(
+    name = "win_libpython",
+    additional_linker_inputs = [":win_libpython_res"],
+    shared_lib_name = "python{}.dll".format(PYTHON_MAJOR_MINOR_FLAT),
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+    user_link_flags = ["$(execpath :win_libpython_res)"],
+    deps = [
+        ":win_core",
+        ":win_frozen",
+        ":win_getpath",
+    ],
+)
+
+cc_binary(
+    name = "win_python_pgo_driver",
+    srcs = ["@@//deps/cpython:pgo_driver_win.c"],
+    copts = WINDOWS_COPTS,
+    data = [":win_vcruntime"],
+    dynamic_deps = [":win_libpython"],
+    linkopts = [
+        "/STACK:2000000",
+        "/NODEFAULTLIB:python{}.lib".format(PYTHON_MAJOR_MINOR_FLAT),
+    ],
+    local_defines = [
+        "NDEBUG",
+        "WIN32",
+        "_WIN64",
+        'PY3_DLLNAME=L\\"python3\\"',
+        "_MBCS",
+    ],
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+    deps = [":win_headers"],
+)
+
+filegroup(
+    name = "win_libpython_import_library",
+    srcs = [":win_libpython"],
+    output_group = "interface_library",
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+)
+
+# Training-only .pyd extensions linked against the base (pre-PGO) python313.dll
+# import library so win_pgo_home has no cycle with win_libpython_pgo.
+[
+    cc_shared_library(
+        name = "win_pgo_module_" + name,
+        additional_linker_inputs = [":win_libpython_import_library"],
+        dynamic_deps = module.get("dynamic_deps", []),
+        shared_lib_name = "pgo_pyds/{}.pyd".format(name),
+        tags = ["manual"],
+        target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+        user_link_flags = [
+            "$(execpath :win_libpython_import_library)",
+            "/NODEFAULTLIB:python{}.lib".format(PYTHON_MAJOR_MINOR_FLAT),
+        ] + module.get("linkopts", []) + WINDOWS_DEFAULT_LIBS,
+        deps = [":win_module_{}_lib".format(name)],
+    )
+    for name, module in WINDOWS_SHARED_MODULES.items()
+]
+
+filegroup(
+    name = "win_pgo_shared_modules",
+    srcs = [":win_pgo_module_" + name for name in WINDOWS_SHARED_MODULES],
+    tags = ["manual"],
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+)
+
+# Self-contained runtime home (including Lib/test) staged as workload data for -m test --pgo.
+# Pinned upstream CPython tarball has no nested BUILD files, matching Unix Lib/** staging above.
+copy_to_directory(
+    name = "win_pgo_home",
+    srcs = [
+        ":win_pgo_shared_modules",
+        ":win_vcruntime",
+        "@libffi//:libffi-8",
+        "@openssl//:windows_dlls",
+        "@sqlite3",
+    ] + glob(
+        ["Lib/**"],
+        exclude = [
+            "Lib/**/*.pyc",
+            "Lib/**/__pycache__/**",
+            "Lib/ensurepip/**",
+            "Lib/idlelib/**",
+            "Lib/tkinter/**",
+            "Lib/turtle.py",
+            "Lib/turtledemo/**",
+        ],
+    ),
+    out = "win_pgo_home",
+    include_external_repositories = [
+        "*libffi*",
+        "*openssl*",
+        "*sqlite3*",
+    ],
+    replace_prefixes = {
+        "libffi-8.dll": "DLLs/libffi-8.dll",
+        "openssl/bin/": "DLLs/",
+        "pgo_pyds/": "DLLs/",
+        "sqlite3.dll": "DLLs/sqlite3.dll",
+        "vcruntime140.dll": "DLLs/vcruntime140.dll",
+        "vcruntime140_1.dll": "DLLs/vcruntime140_1.dll",
+    },
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+)
+
+llvm_workload(
+    name = "win_pgo_workload",
+    args = [
+        "--pgo-home",
+        "$(execpath :win_pgo_home)",
+        "-m",
+        "test",
+        "--pgo",
+    ],
+    data = [":win_pgo_home"],
+    env = {
+        "PYTHONDONTWRITEBYTECODE": "1",
+    },
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+)
+
+llvm_fdo_shared_library(
+    name = "win_libpython_pgo",
+    driver = ":win_python_pgo_driver",
+    target = ":win_libpython",
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+    workloads = [":win_pgo_workload"],
+)
+
+# Build the PGO-trained python313.dll on plain windows_x86_64_msvc so FIPS and non-FIPS
+# share one training action and one execution platform (python313.dll has no OpenSSL code).
+windows_msvc_plain_shared_library(
+    name = "win_libpython_pgo_shared",
+    target = ":win_libpython_pgo",
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+)
+
+filegroup(
+    name = "win_libpython_pgo_import_library",
+    srcs = [":win_libpython_pgo_shared"],
+    output_group = "interface_library",
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+)
+
+windows_rc(
+    name = "win_python_res",
+    src = "PC/python_exe.rc",
+    data = [
+        "PC/icons/python.ico",
+        "PC/python.manifest",
+    ],
+    defines = ["FIELD3=" + PYTHON_WIN_FIELD3],
+    headers = WIN_RC_HEADERS,
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+)
+
+cc_binary(
+    name = "win_python",
+    srcs = ["Programs/python.c"],
+    additional_linker_inputs = [
+        ":win_libpython_pgo_import_library",
+        ":win_python_res",
+    ],
+    copts = WINDOWS_COPTS,
+    linkopts = [
+        "$(execpath :win_libpython_pgo_import_library)",
+        "$(execpath :win_python_res)",
+        "/STACK:2000000",
+        "/NODEFAULTLIB:python{}.lib".format(PYTHON_MAJOR_MINOR_FLAT),
+    ],
+    local_defines = [
+        "NDEBUG",
+        "WIN32",
+        "_WIN64",
+        'PY3_DLLNAME=L\\"python3\\"',
+        "_MBCS",
+    ],
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+    deps = [":win_headers"],
+)
+
+windows_rc(
+    name = "win_pythonw_res",
+    src = "PC/pythonw_exe.rc",
+    data = [
+        "PC/icons/pythonw.ico",
+        "PC/python.manifest",
+    ],
+    defines = ["FIELD3=" + PYTHON_WIN_FIELD3],
+    headers = WIN_RC_HEADERS,
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+)
+
+cc_binary(
+    name = "win_pythonw",
+    srcs = ["PC/WinMain.c"],
+    additional_linker_inputs = [
+        ":win_libpython_pgo_import_library",
+        ":win_pythonw_res",
+    ],
+    copts = WINDOWS_COPTS,
+    linkopts = [
+        "$(execpath :win_libpython_pgo_import_library)",
+        "$(execpath :win_pythonw_res)",
+        "/SUBSYSTEM:WINDOWS",
+        "/STACK:2000000",
+        "/NODEFAULTLIB:python{}.lib".format(PYTHON_MAJOR_MINOR_FLAT),
+    ],
+    local_defines = [
+        "NDEBUG",
+        "WIN32",
+        "_WIN64",
+        'PY3_DLLNAME=L\\"python3\\"',
+    ],
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+    deps = [":win_headers"],
+)
+
+cc_library(
+    name = "win_python3dll_lib",
+    srcs = ["PC/python3dll.c"],
+    copts = WINDOWS_COPTS,
+    local_defines = [
+        "NDEBUG",
+        "WIN32",
+        "_WIN64",
+        'PYTHON_DLL_NAME=\\"python{}\\"'.format(PYTHON_MAJOR_MINOR_FLAT),
+    ],
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+)
+
+windows_rc(
+    name = "win_python3dll_res",
+    src = "PC/python_nt.rc",
+    data = ["PC/python.manifest"],
+    defines = [
+        "FIELD3=" + PYTHON_WIN_FIELD3,
+        'ORIGINAL_FILENAME="python3.dll"',
+    ],
+    headers = WIN_RC_HEADERS,
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+)
+
+cc_shared_library(
+    name = "win_python3dll",
+    additional_linker_inputs = [":win_python3dll_res"],
+    shared_lib_name = "python3.dll",
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+    user_link_flags = [
+        "$(execpath :win_python3dll_res)",
+        "/NOENTRY",
+    ],
+    deps = [":win_python3dll_lib"],
+)
+
+[
+    (
+        windows_rc(
+            name = "win_" + name + "_res",
+            src = "PC/pylauncher.rc",
+            data = [
+                icon,
+                "PC/launcher-usage.txt",
+                "PC/python.manifest",
+            ],
+            defines = [
+                "FIELD3=" + PYTHON_WIN_FIELD3,
+                icon_define,
+            ],
+            headers = WIN_RC_HEADERS,
+            target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+        ),
+        cc_binary(
+            name = "win_" + name + "_bin",
+            srcs = ["PC/venvlauncher.c"],
+            additional_linker_inputs = [":win_" + name + "_res"],
+            copts = WINDOWS_COPTS,
+            linkopts = [
+                "$(execpath :win_" + name + "_res)",
+                "pathcch.lib",
+                "/SUBSYSTEM:" + subsystem,
+            ] + WINDOWS_DEFAULT_LIBS,
+            local_defines = [
+                "NDEBUG",
+                "WIN32",
+                "_WIN64",
+                "_MBCS",
+                'EXENAME=L\\"{}\\"'.format(exe),
+                define,
+            ],
+            target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+            deps = [":win_headers"],
+        ),
+        windows_msvc_static_crt_binary(
+            name = "win_" + name,
+            target = ":win_" + name + "_bin",
+            target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+        ),
+    )
+    for name, exe, define, subsystem, icon_define, icon in [
+        ("venvlauncher", "python.exe", "_CONSOLE", "CONSOLE", "PY_ICON", "PC/icons/python.ico"),
+        ("venvwlauncher", "pythonw.exe", "_WINDOWS", "WINDOWS", "PYW_ICON", "PC/icons/pythonw.ico"),
+    ]
+]
+
+[
+    cc_library(
+        name = "win_module_{}_lib".format(name),
+        srcs = module["srcs"],
+        copts = WINDOWS_COPTS,
+        local_defines = [
+            "NDEBUG",
+            "WIN32",
+            "_WIN64",
+        ] + module.get("defines", []),
+        tags = ["manual"],
+        target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+        deps = [":win_internal_headers"] + module.get("deps", []),
+    )
+    for name, module in WINDOWS_SHARED_MODULES.items()
+]
+
+[
+    (
+        windows_rc(
+            name = "win_module_" + name + "_res",
+            src = "PC/python_nt.rc",
+            data = ["PC/python.manifest"],
+            defines = [
+                "FIELD3=" + PYTHON_WIN_FIELD3,
+                'ORIGINAL_FILENAME="{}.pyd"'.format(name),
+            ],
+            headers = WIN_RC_HEADERS,
+            tags = ["manual"],
+            target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+        ),
+        cc_shared_library(
+            name = "win_module_" + name,
+            additional_linker_inputs = [
+                ":win_libpython_pgo_import_library",
+                ":win_module_" + name + "_res",
+            ],
+            dynamic_deps = module.get("dynamic_deps", []),
+            shared_lib_name = name + ".pyd",
+            tags = ["manual"],
+            target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+            user_link_flags = [
+                "$(execpath :win_libpython_pgo_import_library)",
+                "$(execpath :win_module_" + name + "_res)",
+                "/NODEFAULTLIB:python{}.lib".format(PYTHON_MAJOR_MINOR_FLAT),
+            ] + module.get("linkopts", []) + WINDOWS_DEFAULT_LIBS,
+            deps = [":win_module_{}_lib".format(name)],
+        ),
+    )
+    for name, module in WINDOWS_SHARED_MODULES.items()
+]
+
+filegroup(
+    name = "win_shared_modules",
+    srcs = [":win_module_" + name for name in WINDOWS_SHARED_MODULES],
+    tags = ["manual"],
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+)
+
+filegroup(
+    name = "win_python3dll_import_library",
+    srcs = [":win_python3dll"],
+    output_group = "interface_library",
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+)
+
+[
+    (
+        select_file(
+            name = "win_" + dll + "_raw",
+            srcs = "@msvc_runtime//:vc_redist_x64",
+            subpath = "/" + dll,
+            target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+        ),
+        copy_file(
+            name = "win_" + dll,
+            src = ":win_" + dll + "_raw",
+            out = dll,
+            target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+        ),
+    )
+    for dll in [
+        "vcruntime140.dll",
+        "vcruntime140_1.dll",
+    ]
+]
+
+filegroup(
+    name = "win_vcruntime",
+    srcs = [
+        ":win_vcruntime140.dll",
+        ":win_vcruntime140_1.dll",
+    ],
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+)
+
+run_binary(
+    name = "win_license",
+    srcs = [
+        "LICENSE",
+        "PC/crtlicense.txt",
+    ],
+    outs = ["win_license/LICENSE.txt"],
+    args = [
+        "$(execpath win_license/LICENSE.txt)",
+        "$(execpath LICENSE)",
+        "$(execpath PC/crtlicense.txt)",
+    ],
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+    tool = "@@//deps/cpython:concat_files",
+)
+
+copy_to_directory(
+    name = "win_install",
+    srcs = [
+        ":win_libpython_pgo_import_library",
+        ":win_libpython_pgo_shared",
+        ":win_license",
+        ":win_pyconfig_h",
+        ":win_python",
+        ":win_python3dll",
+        ":win_python3dll_import_library",
+        ":win_pythonw",
+        ":win_shared_modules",
+        ":win_vcruntime",
+        ":win_venvlauncher",
+        ":win_venvwlauncher",
+        "@libffi//:libffi-8",
+        "@openssl//:windows_dlls",
+        "@sqlite3",
+    ] + glob(["Include/**/*.h"]) + glob(
+        # Pinned upstream CPython tarball has no nested BUILD files, matching Unix Lib/** staging above.
+        ["Lib/**"],
+        exclude = [
+            "Lib/**/*.pickle",
+            "Lib/**/*.pyc",
+            "Lib/**/__pycache__/**",
+            "Lib/**/test/**",
+            "Lib/**/tests/**",
+            "Lib/ensurepip/**",
+            "Lib/idlelib/**",
+            "Lib/tkinter/**",
+            "Lib/turtle.py",
+            "Lib/turtledemo/**",
+        ],
+    ),
+    out = "build",
+    include_external_repositories = [
+        "*libffi*",
+        "*openssl*",
+        "*sqlite3*",
+    ],
+    replace_prefixes = {
+        "Include/": "include/",
+        "libffi-8.dll": "DLLs/libffi-8.dll",
+        "openssl/bin/": "DLLs/",
+        "sqlite3.dll": "DLLs/sqlite3.dll",
+        "win_include/pyconfig.h": "include/pyconfig.h",
+        "win_libpython.if.lib": "libs/python{}.lib".format(PYTHON_MAJOR_MINOR_FLAT),
+        "win_license/": "",
+        "win_python.exe": "python.exe",
+        "win_python3dll.if.lib": "libs/python3.lib",
+        "win_pythonw.exe": "pythonw.exe",
+        "win_venvlauncher_bin.exe": "Lib/venv/scripts/nt/venvlauncher.exe",
+        "win_venvwlauncher_bin.exe": "Lib/venv/scripts/nt/venvwlauncher.exe",
+    } | {
+        name + ".pyd": "DLLs/{}.pyd".format(name)
+        for name in WINDOWS_SHARED_MODULES
+    },
+    target_compatible_with = WINDOWS_MSVC_COMPATIBLE,
+)
+
+platform_transition_filegroup(
+    name = "python_win",
+    srcs = [":win_install"],
+    target_compatible_with = ["@platforms//os:windows"],
+    target_platform = select({
+        "@@//bazel/platforms:fips": "@@//bazel/platforms:windows_x86_64_msvc_fips",
+        "//conditions:default": "@@//bazel/platforms:windows_x86_64_msvc",
+    }),
+    visibility = ["//visibility:public"],
 )

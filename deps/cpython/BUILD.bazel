@@ -6,6 +6,7 @@ load("@rules_python//python:py_test.bzl", "py_test")
 
 exports_files([
     "cxx_extension.cpp",
+    "pgo_driver_win.c",
     "cxx_extension_test.py",
     "python_test.py",
     "python_test.sh",
@@ -15,6 +16,12 @@ exports_files([
     "pyconfig-macos-arm64.h",
     "pyconfig-macos-x86_64.h",
 ])
+
+py_binary(
+    name = "concat_files",
+    srcs = ["concat_files.py"],
+    visibility = ["@cpython//:__pkg__"],
+)
 
 py_binary(
     name = "gen_sysconfigdata",
