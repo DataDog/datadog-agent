@@ -20,6 +20,11 @@ func (FilePattern) Weight() int { return 0 }
 // ApproverOnly returns whether the events it approves bypass the discarders
 func (FilePattern) ApproverOnly() bool { return false }
 
+// Report returns the test of the pattern
+func (a FilePattern) Report() rules.ApproverTest {
+	return rules.ApproverTest{Op: rules.ApproverOpGlob, Value: a.Pattern}
+}
+
 // filePatterns approves a file name on its value, read as a pattern
 var filePatterns = rules.ApproverModel(func(c rules.Comparison) ([]rules.Approver, bool) {
 	pattern, ok := c.Equal()

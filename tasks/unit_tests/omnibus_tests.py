@@ -315,7 +315,8 @@ class TestInstallDirForProject(unittest.TestCase):
             self.assertEqual(install_dir_for_project("dogstatsd"), "/opt/datadog-dogstatsd")
             self.assertEqual(install_dir_for_project("eudm"), "/opt/datadog-agent-eudm")
             self.assertEqual(install_dir_for_project("installer"), "/opt/datadog-installer")
-            self.assertEqual(install_dir_for_project("iot-agent"), "/opt/datadog-agent")
+        with self.assertRaises(NotImplementedError):
+            install_dir_for_project("iot-agent")
         with self.assertRaises(NotImplementedError):
             install_dir_for_project("not-a-real-project")
 
@@ -326,13 +327,41 @@ class TestInstallDirForProject(unittest.TestCase):
             self.assertEqual(install_dir_for_project("dogstatsd"), "C:/opt/datadog-dogstatsd")
             self.assertEqual(install_dir_for_project("eudm"), "C:/opt/datadog-agent-eudm")
             self.assertEqual(install_dir_for_project("installer"), "C:/opt/datadog-installer")
-            self.assertEqual(install_dir_for_project("iot-agent"), "C:/opt/datadog-agent")
 
     def test_install_dir_for_project_for_platform_overrides_host_platform(self):
         with mock.patch("tasks.libs.common.omnibus.platform.system", return_value="Linux"):
             self.assertEqual(install_dir_for_project("agent", for_platform="windows"), "C:/opt/datadog-agent")
         with mock.patch("tasks.libs.common.omnibus.platform.system", return_value="Windows"):
             self.assertEqual(install_dir_for_project("agent", for_platform="linux"), "/opt/datadog-agent")
+
+
+class TestOmnibusRejectsIot(unittest.TestCase):
+    def test_build_rejects_iot_flavor(self):
+        ctx = MockContextRaising(run={})
+        with mock.patch("tasks.omnibus.deps") as mock_deps:
+            with self.assertRaises(Exit) as cm:
+                omnibus.build(ctx, flavor="iot")
+        self.assertEqual(cm.exception.code, 1)
+        self.assertIn("//packages/iot", str(cm.exception))
+        mock_deps.assert_not_called()
+
+    def test_build_rejects_iot_target_project(self):
+        ctx = MockContextRaising(run={})
+        with mock.patch("tasks.omnibus.deps") as mock_deps:
+            with self.assertRaises(Exit) as cm:
+                omnibus.build(ctx, target_project="iot-agent")
+        self.assertEqual(cm.exception.code, 1)
+        self.assertIn("//packages/iot", str(cm.exception))
+        mock_deps.assert_not_called()
+
+    def test_manifest_rejects_iot_flavor(self):
+        ctx = MockContextRaising(run={})
+        with mock.patch("tasks.omnibus.bundle_install_omnibus") as mock_bundle:
+            with self.assertRaises(Exit) as cm:
+                omnibus.manifest(ctx, flavor="iot")
+        self.assertEqual(cm.exception.code, 1)
+        self.assertIn("//packages/iot", str(cm.exception))
+        mock_bundle.assert_not_called()
 
 
 class TestOmnibusInstall(unittest.TestCase):

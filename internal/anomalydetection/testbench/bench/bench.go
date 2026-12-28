@@ -1431,7 +1431,10 @@ func (tb *Bench) GetCompressedCorrelations(threshold float64) []observerimpl.Com
 		memberSources := make([]string, 0, len(corr.Anomalies))
 		seen := make(map[string]bool)
 		for _, a := range corr.Anomalies {
-			src := a.SourceRef.CompactID()
+			src := a.Source.Key()
+			if a.SourceRef != nil {
+				src = strconv.FormatUint(uint64(*a.SourceRef), 10)
+			}
 			if !seen[src] {
 				seen[src] = true
 				memberSources = append(memberSources, src)
@@ -1802,7 +1805,7 @@ func (tb *Bench) GetLogPatterns() []LogPatternInfo {
 			}
 			patterns[hash] = info
 		}
-		info.SeriesIDs = append(info.SeriesIDs, strconv.Itoa(int(m.Ref))+":count")
+		info.SeriesIDs = append(info.SeriesIDs, strconv.FormatUint(uint64(m.Ref), 10))
 	}
 
 	result := make([]LogPatternInfo, 0, len(patterns))

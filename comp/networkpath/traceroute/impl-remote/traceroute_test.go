@@ -10,7 +10,9 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -21,6 +23,7 @@ import (
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
 	"github.com/DataDog/datadog-agent/pkg/networkpath/payload"
 	"github.com/DataDog/datadog-agent/pkg/networkpath/traceroute/config"
+	"github.com/DataDog/datadog-agent/pkg/system-probe/api/module"
 )
 
 type mockRoundTripper struct {
@@ -411,6 +414,94 @@ func TestGetTracerouteURL(t *testing.T) {
 				actualValue := query.Get(key)
 				assert.Equal(t, expectedValue, actualValue, "Query parameter %s should match expected value", key)
 			}
+		})
+	}
+}
+
+// newSysProbeClient returns a client whose requests are served by a system-probe style module router
+// registering handler at pattern under namespace; any request landing outside that route fails the test.
+func newSysProbeClient(t *testing.T, namespace string, pattern string, handler http.HandlerFunc) *http.Client {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("request served outside the module route: %s", r.URL)
+		w.WriteHeader(http.StatusTeapot)
+	})
+	module.NewRouter(namespace, mux).HandleFunc(pattern, handler)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return &http.Client{Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "tcp", srv.Listener.Addr().String())
+		},
+	}}
+}
+
+func TestGetTracerouteHostIsSingleRouteSegment(t *testing.T) {
+	hosts := []string{
+		"example.com",
+		"192.0.2.1",
+		"fe80::1%eth0",
+		"a/b",
+		"../../config",
+		"../../debug/vars?x=1&",
+		"x?port=1",
+		"100%",
+		"%2e%2e",
+		"./x",
+	}
+	for _, host := range hosts {
+		t.Run(host, func(t *testing.T) {
+			var calls int
+			client := newSysProbeClient(t, "traceroute", "/traceroute/{host}", func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				assert.Equal(t, host, r.PathValue("host"))
+				assert.Equal(t, []string{"8080"}, r.URL.Query()["port"])
+				assert.Equal(t, []string{clientID}, r.URL.Query()["client_id"])
+				w.Write([]byte("{}"))
+			})
+			hostnameComponent, _ := hostnameinterface.NewMock("test-agent-hostname")
+			rt := &remoteTraceroute{sysprobeClient: client, log: logmock.New(t), hostname: hostnameComponent}
+
+			_, err := rt.Run(context.Background(), config.Config{DestHostname: host, DestPort: 8080, Protocol: payload.ProtocolTCP, MaxTTL: 1, Timeout: time.Second})
+			require.NoError(t, err)
+			assert.Equal(t, 1, calls)
+		})
+	}
+}
+
+func TestGetTracerouteStringParamsStayInTheirQueryValue(t *testing.T) {
+	protocol := payload.Protocol("TCP&port=1")
+	tcpMethod := payload.TCPMethod("syn&max_ttl=99")
+	var calls int
+	client := newSysProbeClient(t, "traceroute", "/traceroute/{host}", func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		query := r.URL.Query()
+		assert.Equal(t, []string{string(protocol)}, query["protocol"])
+		assert.Equal(t, []string{string(tcpMethod)}, query["tcp_method"])
+		assert.Equal(t, []string{"8080"}, query["port"])
+		assert.Equal(t, []string{"7"}, query["max_ttl"])
+		w.Write([]byte("{}"))
+	})
+	hostnameComponent, _ := hostnameinterface.NewMock("test-agent-hostname")
+	rt := &remoteTraceroute{sysprobeClient: client, log: logmock.New(t), hostname: hostnameComponent}
+
+	_, err := rt.Run(context.Background(), config.Config{DestHostname: "example.com", DestPort: 8080, Protocol: protocol, TCPMethod: tcpMethod, MaxTTL: 7, Timeout: time.Second})
+	require.NoError(t, err)
+	assert.Equal(t, 1, calls)
+}
+
+func TestGetTracerouteRejectsHostsWithoutAPathSegment(t *testing.T) {
+	for _, host := range []string{"", ".", ".."} {
+		t.Run(host, func(t *testing.T) {
+			client := &http.Client{Transport: &mockTransport{RoundTripFunc: func(req *http.Request) (*http.Response, error) {
+				t.Errorf("unexpected request to %s", req.URL)
+				return nil, io.EOF
+			}}}
+			hostnameComponent, _ := hostnameinterface.NewMock("test-agent-hostname")
+			rt := &remoteTraceroute{sysprobeClient: client, log: logmock.New(t), hostname: hostnameComponent}
+
+			_, err := rt.Run(context.Background(), config.Config{DestHostname: host, DestPort: 8080, Protocol: payload.ProtocolTCP})
+			require.ErrorContains(t, err, "invalid destination host")
 		})
 	}
 }

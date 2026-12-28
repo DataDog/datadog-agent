@@ -26,7 +26,7 @@ func TestScanWelch_NotEnoughPoints(t *testing.T) {
 		storage.Add("ns", "metric", 100, int64(i+1), nil)
 	}
 
-	result := d.Detect(storage, 10, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	result := d.Detect(storage, 10, observer.DetectionFilter{})
 	assert.Empty(t, result.Anomalies, "should not fire with fewer than MinPoints")
 }
 
@@ -45,7 +45,7 @@ func TestScanWelch_MinPointsBelowMinSegmentDoesNotPanic(t *testing.T) {
 		}
 
 		require.NotPanics(t, func() {
-			result := d.Detect(storage, 12, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+			result := d.Detect(storage, 12, observer.DetectionFilter{})
 			assert.Empty(t, result.Anomalies)
 		})
 	}
@@ -62,14 +62,14 @@ func TestScanWelch_DetectsStepChange(t *testing.T) {
 		storage.Add("ns", "metric", 200, int64(i+1), nil)
 	}
 
-	result := d.Detect(storage, 40, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	result := d.Detect(storage, 40, observer.DetectionFilter{})
 
 	require.NotEmpty(t, result.Anomalies, "should detect step change")
 	require.NotNil(t, result.Anomalies[0].LevelChange)
 	assert.InDelta(t, 50, result.Anomalies[0].LevelChange.BeforeMedian, 1)
 	assert.InDelta(t, 200, result.Anomalies[0].LevelChange.AfterMedian, 1)
 	title, description := observer.FormatAnomaly(result.Anomalies[0])
-	assert.Equal(t, "ScanWelch changepoint: metric:avg", title)
+	assert.Equal(t, "ScanWelch changepoint: metric", title)
 	assert.Contains(t, description, "increased")
 	require.NotNil(t, result.Anomalies[0].DebugInfo)
 	assert.Positive(t, result.Anomalies[0].DebugInfo.PValue)
@@ -87,10 +87,10 @@ func TestScanWelch_DetectsDownwardStepChange(t *testing.T) {
 	for i := 20; i < 40; i++ {
 		storage.Add("ns", "metric", 50, int64(i+1), nil)
 	}
-	result := d.Detect(storage, 40, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	result := d.Detect(storage, 40, observer.DetectionFilter{})
 	require.NotEmpty(t, result.Anomalies)
 	title, description := observer.FormatAnomaly(result.Anomalies[0])
-	assert.Equal(t, "ScanWelch changepoint: metric:avg", title)
+	assert.Equal(t, "ScanWelch changepoint: metric", title)
 	assert.Contains(t, description, "decreased")
 }
 
@@ -101,16 +101,16 @@ func TestScanWelch_IncrementalAdvance(t *testing.T) {
 	for i := range 20 {
 		storage.Add("ns", "metric", 50, int64(i+1), nil)
 	}
-	r1 := d.Detect(storage, 20, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	r1 := d.Detect(storage, 20, observer.DetectionFilter{})
 	assert.Empty(t, r1.Anomalies, "no anomaly in stable data")
 
 	for i := 20; i < 40; i++ {
 		storage.Add("ns", "metric", 200, int64(i+1), nil)
 	}
-	r2 := d.Detect(storage, 40, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	r2 := d.Detect(storage, 40, observer.DetectionFilter{})
 	require.NotEmpty(t, r2.Anomalies, "should detect step change on second advance")
 
-	r3 := d.Detect(storage, 40, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	r3 := d.Detect(storage, 40, observer.DetectionFilter{})
 	assert.Empty(t, r3.Anomalies, "no new data should produce no anomalies")
 }
 
@@ -125,13 +125,13 @@ func TestScanWelch_SegmentAdvancement(t *testing.T) {
 		storage.Add("ns", "metric", 200, int64(i+1), nil)
 	}
 
-	r1 := d.Detect(storage, 50, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	r1 := d.Detect(storage, 50, observer.DetectionFilter{})
 	require.NotEmpty(t, r1.Anomalies, "should detect first changepoint")
 
 	for i := 50; i < 90; i++ {
 		storage.Add("ns", "metric", 200, int64(i+1), nil)
 	}
-	r2 := d.Detect(storage, 90, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	r2 := d.Detect(storage, 90, observer.DetectionFilter{})
 	assert.Empty(t, r2.Anomalies, "stable post-change data should not re-fire")
 }
 
@@ -146,14 +146,14 @@ func TestScanWelch_TwoSequentialChanges(t *testing.T) {
 		storage.Add("ns", "metric", 200, int64(i+1), nil)
 	}
 
-	r1 := d.Detect(storage, 50, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	r1 := d.Detect(storage, 50, observer.DetectionFilter{})
 	require.NotEmpty(t, r1.Anomalies, "should detect first changepoint")
 
 	for i := 50; i < 80; i++ {
 		storage.Add("ns", "metric", 500, int64(i+1), nil)
 	}
 
-	r2 := d.Detect(storage, 80, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	r2 := d.Detect(storage, 80, observer.DetectionFilter{})
 	require.NotEmpty(t, r2.Anomalies, "should detect second changepoint after segment advancement")
 }
 
@@ -169,10 +169,10 @@ func TestScanWelch_DeterministicReplay(t *testing.T) {
 	}
 
 	d1 := makeDetector()
-	r1 := d1.Detect(storage, 40, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	r1 := d1.Detect(storage, 40, observer.DetectionFilter{})
 
 	d2 := makeDetector()
-	r2 := d2.Detect(storage, 40, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	r2 := d2.Detect(storage, 40, observer.DetectionFilter{})
 
 	require.Equal(t, len(r1.Anomalies), len(r2.Anomalies), "replay should produce same anomaly count")
 	for i := range r1.Anomalies {
@@ -188,7 +188,7 @@ func TestScanWelch_Reset(t *testing.T) {
 	for i := range 40 {
 		storage.Add("ns", "metric", 50, int64(i+1), nil)
 	}
-	d.Detect(storage, 40, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	d.Detect(storage, 40, observer.DetectionFilter{})
 	assert.NotEmpty(t, d.series, "should have state after detection")
 
 	d.Reset()
@@ -220,7 +220,7 @@ func TestScanWelch_PreloadedReplayFiresAsDataTimeAdvances(t *testing.T) {
 	// Replay: advance dataTime one bucket at a time over preloaded storage.
 	var fired bool
 	for dataTime := int64(1); dataTime <= 40; dataTime++ {
-		if len(d.Detect(storage, dataTime, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}}).Anomalies) > 0 {
+		if len(d.Detect(storage, dataTime, observer.DetectionFilter{}).Anomalies) > 0 {
 			fired = true
 		}
 	}
@@ -253,7 +253,7 @@ func TestScanWelch_OnsetLocalization_RightEdgeStep(t *testing.T) {
 		storage.Add("ns", "metric", 200, int64(i+1), nil)
 	}
 
-	result := d.Detect(storage, 60, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	result := d.Detect(storage, 60, observer.DetectionFilter{})
 	require.Len(t, result.Anomalies, 1, "should detect late step change")
 	assert.Equal(t, int64(50), result.Anomalies[0].Timestamp, "timestamp should land on first post-change point, not n-MinSegment")
 	require.NotNil(t, result.Anomalies[0].LevelChange)
@@ -275,7 +275,7 @@ func TestScanWelch_OnsetLocalization_SlightBaselineDriftBeforeStep(t *testing.T)
 		storage.Add("ns", "metric", 100.0, int64(i+1), nil)
 	}
 
-	result := d.Detect(storage, 60, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	result := d.Detect(storage, 60, observer.DetectionFilter{})
 	require.Len(t, result.Anomalies, 1, "should detect step after slight baseline drift")
 	assert.Equal(t, int64(41), result.Anomalies[0].Timestamp, "timestamp should land on the step")
 	require.NotNil(t, result.Anomalies[0].LevelChange)
@@ -308,7 +308,7 @@ func TestScanWelch_OnsetLocalization_GradualRampStopsAtFirstDeparture(t *testing
 		storage.Add("ns", "metric", 100.0, int64(i+1), nil)
 	}
 
-	result := d.Detect(storage, 60, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	result := d.Detect(storage, 60, observer.DetectionFilter{})
 	require.Len(t, result.Anomalies, 1, "should detect gradual ramp")
 	assert.Equal(t, int64(36), result.Anomalies[0].Timestamp, "timestamp should stop at first bucket departing baseline, not ramp midpoint")
 }
@@ -327,7 +327,7 @@ func TestScanWelch_OnsetLocalization_DownwardStepFreeze(t *testing.T) {
 		storage.Add("ns", "metric", 0.0, int64(i+1), nil)
 	}
 
-	result := d.Detect(storage, 60, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	result := d.Detect(storage, 60, observer.DetectionFilter{})
 	require.Len(t, result.Anomalies, 1, "should detect downward step / freeze")
 	assert.Equal(t, int64(41), result.Anomalies[0].Timestamp, "timestamp should land on first frozen point for downward shift")
 	require.NotNil(t, result.Anomalies[0].LevelChange)
@@ -353,7 +353,7 @@ func TestScanWelch_OnsetLocalization_IgnoresIsolatedPreFaultSpike(t *testing.T) 
 		storage.Add("ns", "metric", 100.0, int64(i+1), nil)
 	}
 
-	result := d.Detect(storage, 60, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	result := d.Detect(storage, 60, observer.DetectionFilter{})
 	require.Len(t, result.Anomalies, 1, "should detect sustained step despite pre-fault spike")
 	assert.Equal(t, int64(41), result.Anomalies[0].Timestamp, "timestamp should ignore isolated pre-fault spike and land on sustained onset")
 }

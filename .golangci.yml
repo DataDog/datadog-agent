@@ -73,6 +73,7 @@ linters:
         pkgconfigusage:
           files:
             - "**/comp/**"
+            - "**/pkg/cli/**"
             # Treat this list as a TODO for fixing issues with pkgconfigusage rule
             # DO NOT ADD NEW ENTRIES
             - "!**/comp/api/api/apiimpl/listener/common.go"
@@ -214,7 +215,7 @@ linters:
             - "!**/comp/trace/config/impl/setup.go"
           deny:
             - pkg: "github.com/DataDog/datadog-agent/pkg/config/setup"
-              desc: "github.com/DataDog/datadog-agent/pkg/config/setup should not be used inside comp folder. Use the config component instead, by declaring it as part of your component's dependencies."
+              desc: "github.com/DataDog/datadog-agent/pkg/config/setup must not be imported in these paths. Declare the config component as a dependency and pass its configuration to helpers."
         templates:
           deny:
             # see https://github.com/golang/go/issues/72895 for details

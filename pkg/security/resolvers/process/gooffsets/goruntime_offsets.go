@@ -17,6 +17,9 @@ var MinGoVersion = goversion.GoVersion{Major: 1, Minor: 13, Rev: 0}
 func GetGoRuntimeOffsets(version goversion.GoVersion, goarch string) (GoRuntimeOffsets, error) {
 	switch goarch {
 	case "amd64":
+		if version.AfterOrEqual(goversion.GoVersion{Major: 1, Minor: 28, Rev: -999}) {
+			return GoRuntimeOffsets{MOffset: 48, MGsignal: 72, Curg: 184, Labels: 320, HmapCount: 0, HmapLog2BucketCount: 0, HmapBuckets: 0}, nil
+		}
 		if version.AfterOrEqual(goversion.GoVersion{Major: 1, Minor: 26, Rev: 0}) {
 			return GoRuntimeOffsets{MOffset: 48, MGsignal: 72, Curg: 184, Labels: 352, HmapCount: 0, HmapLog2BucketCount: 0, HmapBuckets: 0}, nil
 		}
@@ -40,6 +43,9 @@ func GetGoRuntimeOffsets(version goversion.GoVersion, goarch string) (GoRuntimeO
 		}
 		return GoRuntimeOffsets{}, fmt.Errorf("unsupported version go%d.%d.%d (min supported: go%d.%d.%d)", version.Major, version.Minor, version.Rev, 1, 13, 0)
 	case "arm64":
+		if version.AfterOrEqual(goversion.GoVersion{Major: 1, Minor: 28, Rev: -999}) {
+			return GoRuntimeOffsets{MOffset: 48, MGsignal: 72, Curg: 184, Labels: 320, HmapCount: 0, HmapLog2BucketCount: 0, HmapBuckets: 0}, nil
+		}
 		if version.AfterOrEqual(goversion.GoVersion{Major: 1, Minor: 26, Rev: 0}) {
 			return GoRuntimeOffsets{MOffset: 48, MGsignal: 72, Curg: 184, Labels: 352, HmapCount: 0, HmapLog2BucketCount: 0, HmapBuckets: 0}, nil
 		}
@@ -68,4 +74,4 @@ func GetGoRuntimeOffsets(version goversion.GoVersion, goarch string) (GoRuntimeO
 }
 
 // MaxGoVersion is the first Go version newer than the ones the lookup table was generated from.
-var MaxGoVersion = goversion.GoVersion{Major: 1, Minor: 28, Rev: 0}
+var MaxGoVersion = goversion.GoVersion{Major: 1, Minor: 29, Rev: 0}

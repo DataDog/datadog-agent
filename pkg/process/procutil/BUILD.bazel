@@ -224,7 +224,10 @@ dd_agent_go_test(
 
 dd_agent_go_test(
     name = "data_scrubber_args_linux_test",
-    srcs = ["data_scrubber_args_linux_test.go"],
+    srcs = [
+        "data_scrubber_args_linux_test.go",
+        "data_scrubber_test.go",  # keep: TestScrubArgsKeepsScrubCommand uses its helpers
+    ],
     data = glob(["testdata/**"]),
     embed = [":procutil"],
     target_compatible_with = ["@platforms//os:linux"],

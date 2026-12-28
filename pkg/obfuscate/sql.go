@@ -70,6 +70,12 @@ func (f *metadataFinderFilter) Filter(token, lastToken TokenKind, buffer []byte)
 		case Update, Into:
 			// UPDATE [tableName]
 			// INSERT INTO [tableName]
+			if token != ID && token != DoubleQuotedString {
+				// not an identifier (e.g. a literal like IS DISTINCT FROM 'x' or
+				// TRIM(... FROM 'x'), a comment like INSERT INTO /* c */ t, or
+				// punctuation like FOR UPDATE;)
+				break
+			}
 			tableName := string(buffer)
 			if f.replaceDigits {
 				tableNameCopy := make([]byte, len(buffer))

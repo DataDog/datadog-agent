@@ -9,6 +9,7 @@ package orchestrator
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -31,8 +32,10 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	metadatafake "k8s.io/client-go/metadata/fake"
 	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/cache"
@@ -43,6 +46,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/aggregator/mocksender"
 	core "github.com/DataDog/datadog-agent/pkg/collector/corechecks"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/k8s"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/sources"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/discovery"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
 	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
@@ -156,14 +160,74 @@ func datadogMetric(name string) *unstructured.Unstructured {
 // fakeAPIServer is the API server of a test: its clients and the resources that its discovery returns.
 type fakeAPIServer struct {
 	client    *apiserver.APIClient
+	typed     *k8sfake.Clientset
+	dynamic   *dynamicfake.FakeDynamicClient
 	resources []*metav1.APIResourceList
 }
 
-func newFakeAPIServer(client *apiserver.APIClient, resources ...*metav1.APIResourceList) fakeAPIServer {
-	if client.MetadataInformerCl == nil {
-		client.MetadataInformerCl = metadatafake.NewSimpleMetadataClient(metadatafake.NewTestScheme())
+// fakeAPIServerScheme has the Go types of the objects that a fake API server serves.
+var fakeAPIServerScheme = func() *runtime.Scheme {
+	scheme := runtime.NewScheme()
+	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
+	utilruntime.Must(apiextensionsv1.AddToScheme(scheme))
+	return scheme
+}()
+
+// newFakeAPIServer returns an API server that serves objects, and whose discovery returns resources. The typed clients
+// have the built-in objects, which the existing pipeline watches alone, and the dynamic client every object,
+// unstructured, which both pipelines watch with the dedicated manifest pipeline.
+func newFakeAPIServer(t *testing.T, objects []runtime.Object, resources ...*metav1.APIResourceList) fakeAPIServer {
+	var typedObjects, crds, unstructuredObjects []runtime.Object
+	for _, obj := range objects {
+		switch o := obj.(type) {
+		case *unstructured.Unstructured:
+			unstructuredObjects = append(unstructuredObjects, o)
+		case *apiextensionsv1.CustomResourceDefinition:
+			crds = append(crds, o)
+			unstructuredObjects = append(unstructuredObjects, toUnstructured(t, o))
+		default:
+			typedObjects = append(typedObjects, o)
+			unstructuredObjects = append(unstructuredObjects, toUnstructured(t, o))
+		}
 	}
-	return fakeAPIServer{client: client, resources: resources}
+	listKinds := map[schema.GroupVersionResource]string{}
+	for _, list := range resources {
+		gv, err := schema.ParseGroupVersion(list.GroupVersion)
+		require.NoError(t, err)
+		for _, resource := range list.APIResources {
+			listKinds[gv.WithResource(resource.Name)] = resource.Kind + "List"
+		}
+	}
+
+	typed := k8sfake.NewClientset(typedObjects...)
+	dynamicClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), listKinds, unstructuredObjects...)
+	client := &apiserver.APIClient{
+		Cl:                 typed,
+		InformerCl:         typed,
+		CRDInformerClient:  crdfake.NewSimpleClientset(crds...), //nolint:staticcheck // SA1019 NewClientset has no type schema for CRDs
+		DynamicInformerCl:  dynamicClient,
+		MetadataInformerCl: metadatafake.NewSimpleMetadataClient(metadatafake.NewTestScheme()),
+	}
+	return fakeAPIServer{client: client, typed: typed, dynamic: dynamicClient, resources: resources}
+}
+
+// toUnstructured returns an object as the API server gives it to a dynamic informer.
+func toUnstructured(t *testing.T, obj runtime.Object) *unstructured.Unstructured {
+	gvks, _, err := fakeAPIServerScheme.ObjectKinds(obj)
+	require.NoError(t, err)
+	content, err := runtime.DefaultUnstructuredConverter.ToUnstructured(obj)
+	require.NoError(t, err)
+	u := &unstructured.Unstructured{Object: content}
+	u.SetGroupVersionKind(gvks[0])
+	return u
+}
+
+// delete deletes an object from the clients that serve it.
+func (s fakeAPIServer) delete(t *testing.T, gvr schema.GroupVersionResource, namespace, name string) {
+	if err := s.typed.Tracker().Delete(gvr, namespace, name); err != nil && !apierrors.IsNotFound(err) {
+		require.NoError(t, err)
+	}
+	require.NoError(t, s.dynamic.Resource(gvr).Namespace(namespace).Delete(context.Background(), name, metav1.DeleteOptions{}))
 }
 
 func apiResources(groupVersion string, resources ...metav1.APIResource) *metav1.APIResourceList {
@@ -188,16 +252,22 @@ func newPipelineTestCheck(t *testing.T, cfg *orchcfg.OrchestratorConfig, server 
 		apiClient:          server.client,
 	}
 	require.NoError(t, chk.CommonConfigure(mockSender.GetSenderManager(), nil, nil, "test", "provider"))
-	chk.orchestratorInformerFactory = getOrchestratorInformerFactory(server.client, "")
+	chk.orchestratorInformerFactory = newInformerFactory(cfg, server.client, instance.Namespace)
 
 	if !cfg.ManifestsOnly {
 		runCfg := newCollectorRunConfig(chk)
 		terminatedResourceRunCfg := *runCfg
 		terminatedResourceRunCfg.TerminatedResources = true
 		manifestBuffer := NewManifestBuffer(chk)
+		collectorDiscovery := discovery.NewDiscoveryCollector(func() ([]*metav1.APIGroup, []*metav1.APIResourceList, error) {
+			return nil, server.resources, nil
+		})
+		_, err := collectorDiscovery.Refresh()
+		require.NoError(t, err)
 		chk.collectorBundle = &CollectorBundle{
 			check:                    chk,
 			collectors:               collectorList,
+			collectorDiscovery:       collectorDiscovery,
 			runCfg:                   runCfg,
 			stopCh:                   chk.stopCh,
 			extraSyncTimeout:         defaultExtraSyncTimeout,
@@ -285,6 +355,8 @@ func clearGroupID(t *testing.T, message model.MessageBody) {
 		m.GroupId = 0
 	case *model.CollectorNamespace:
 		m.GroupId = 0
+	case *model.CollectorNode:
+		m.GroupId = 0
 	case *model.CollectorDeployment:
 		m.GroupId = 0
 	case *model.CollectorManifest:
@@ -331,14 +403,13 @@ var deletionTime = regexp.MustCompile(`"deletionTimestamp":"[^"]*"`)
 // TestManifestCollectionSendsLikeExistingPipeline checks that both pipelines together send what the existing pipeline
 // sends alone, and that manifests_only sends the same manifests and cache statistics without structured payloads.
 func TestManifestCollectionSendsLikeExistingPipeline(t *testing.T) {
-	client := k8sfake.NewClientset(
+	server := newFakeAPIServer(t, []runtime.Object{
 		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "kube-system", UID: "kube-system-uid", ResourceVersion: "1"}},
 		// Two nodes, so that the cache statistics count the cluster once and not its nodes.
 		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node", UID: "node-uid", ResourceVersion: "1"}},
 		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "other-node", UID: "other-node-uid", ResourceVersion: "1"}},
 		&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "deployment", Namespace: "default", UID: "deployment-uid", ResourceVersion: "1"}},
-	)
-	server := newFakeAPIServer(&apiserver.APIClient{Cl: client, InformerCl: client},
+	},
 		apiResources("v1", metav1.APIResource{Name: "namespaces", Kind: "Namespace"}, metav1.APIResource{Name: "nodes", Kind: "Node"}),
 		apiResources("apps/v1", metav1.APIResource{Name: "deployments", Kind: "Deployment", Namespaced: true}),
 	)
@@ -401,11 +472,12 @@ func TestManifestCollectionSendsDeletedObjects(t *testing.T) {
 		orchestrator.KubernetesResourceCache.Flush()
 		orchestrator.KubernetesManifestCache().Flush()
 		// The objects are being deleted, so that both pipelines send the same deletion time.
-		client := k8sfake.NewClientset(&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "deleted", Namespace: "default", UID: "deleted", ResourceVersion: "1", DeletionTimestamp: &deletionTimestamp}})
 		customResource := datadogMetric("deleted-metric")
 		customResource.SetDeletionTimestamp(&deletionTimestamp)
-		dynamicClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{metrics: "DatadogMetricList"}, customResource)
-		server := newFakeAPIServer(&apiserver.APIClient{Cl: client, InformerCl: client, DynamicInformerCl: dynamicClient},
+		server := newFakeAPIServer(t, []runtime.Object{
+			&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "deleted", Namespace: "default", UID: "deleted", ResourceVersion: "1", DeletionTimestamp: &deletionTimestamp}},
+			customResource,
+		},
 			apiResources("apps/v1", metav1.APIResource{Name: "deployments", Kind: "Deployment", Namespaced: true}),
 			apiResources(metrics.GroupVersion().String(), metav1.APIResource{Name: metrics.Resource, Kind: "DatadogMetric", Namespaced: true}),
 		)
@@ -417,11 +489,19 @@ func TestManifestCollectionSendsDeletedObjects(t *testing.T) {
 		)
 		runPipelines(t, chk, mockSender)
 
-		require.NoError(t, client.AppsV1().Deployments("default").Delete(context.Background(), "deleted", metav1.DeleteOptions{}))
-		require.NoError(t, dynamicClient.Resource(metrics).Namespace("default").Delete(context.Background(), "deleted-metric", metav1.DeleteOptions{}))
-		stores := []cache.Store{
-			chk.orchestratorInformerFactory.InformerFactory.Apps().V1().Deployments().Informer().GetStore(),
-			chk.orchestratorInformerFactory.DynamicInformerFactory.ForResource(metrics).Informer().GetStore(),
+		server.delete(t, appsv1.SchemeGroupVersion.WithResource("deployments"), "default", "deleted")
+		server.delete(t, metrics, "default", "deleted-metric")
+		// With the dedicated manifest pipeline, the informers are dynamic, not those of the typed factory.
+		var stores []cache.Store
+		if chk.manifests != nil {
+			for _, c := range chk.manifests.sortedCollectors() {
+				stores = append(stores, c.Informer().GetStore())
+			}
+		} else {
+			stores = []cache.Store{
+				chk.orchestratorInformerFactory.InformerFactory.Apps().V1().Deployments().Informer().GetStore(),
+				chk.orchestratorInformerFactory.DynamicInformerFactory.ForResource(metrics).Informer().GetStore(),
+			}
 		}
 		require.Eventually(t, func() bool {
 			return !slices.ContainsFunc(stores, func(store cache.Store) bool { return len(store.List()) > 0 })
@@ -463,14 +543,11 @@ func TestManifestCollectionSendsDeletedObjects(t *testing.T) {
 // manifests, against a fake API server, with and without the dedicated manifest pipeline. With it, the existing pipeline
 // skips them and the dedicated manifest pipeline sends the same payloads, and nothing on a run where no resource changed.
 func TestManifestCollectionRunsManifestOnlyCollectors(t *testing.T) {
-	client := k8sfake.NewClientset()
-	crdClient := crdfake.NewSimpleClientset(&apiextensionsv1.CustomResourceDefinition{ //nolint:staticcheck // SA1019 NewClientset has no type schema for CRDs
-		ObjectMeta: metav1.ObjectMeta{Name: "datadogmetrics.datadoghq.com", UID: "crd-uid", ResourceVersion: "1"},
-	})
-	customResource := datadogMetric("metric")
 	gvr := schema.GroupVersionResource{Group: "datadoghq.com", Version: "v1alpha1", Resource: "datadogmetrics"}
-	dynamicClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{gvr: "DatadogMetricList"}, customResource)
-	server := newFakeAPIServer(&apiserver.APIClient{Cl: client, InformerCl: client, CRDInformerClient: crdClient, DynamicInformerCl: dynamicClient},
+	server := newFakeAPIServer(t, []runtime.Object{
+		&apiextensionsv1.CustomResourceDefinition{ObjectMeta: metav1.ObjectMeta{Name: "datadogmetrics.datadoghq.com", UID: "crd-uid", ResourceVersion: "1"}},
+		datadogMetric("metric"),
+	},
 		apiResources("apiextensions.k8s.io/v1", metav1.APIResource{Name: utilTypes.CrdName, Kind: "CustomResourceDefinition"}),
 		apiResources(gvr.GroupVersion().String(), metav1.APIResource{Name: gvr.Resource, Kind: "DatadogMetric", Namespaced: true}),
 	)
@@ -504,13 +581,12 @@ func TestManifestCollectionRunsManifestOnlyCollectors(t *testing.T) {
 // the existing pipeline reports the collectors that it runs, and the dedicated manifest pipeline the others, which are
 // all of them with manifests_only.
 func TestManifestCollectionReportsSkippedCollectors(t *testing.T) {
-	client := k8sfake.NewClientset()
+	server := newFakeAPIServer(t, nil, apiResources("apps/v1", metav1.APIResource{Name: "deployments", Kind: "Deployment", Namespaced: true}))
 	metadataClient := metadatafake.NewSimpleMetadataClient(metadatafake.NewTestScheme())
 	metadataClient.PrependReactor("list", "deployments", func(k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, apierrors.NewForbidden(schema.GroupResource{Group: "apps", Resource: "deployments"}, "", nil)
 	})
-	server := newFakeAPIServer(&apiserver.APIClient{Cl: client, InformerCl: client, MetadataInformerCl: metadataClient},
-		apiResources("apps/v1", metav1.APIResource{Name: "deployments", Kind: "Deployment", Namespaced: true}))
+	server.client.MetadataInformerCl = metadataClient
 	instance := &OrchestratorInstance{Collectors: []string{utilTypes.DeploymentName}}
 
 	got := map[string][]string{}
@@ -542,8 +618,7 @@ func TestManifestCollectionReportsSkippedCollectors(t *testing.T) {
 // TestManifestCollectionReportsClusterFailures checks that a cluster that cannot be built is reported in the check
 // status, as the existing pipeline does, here because the API server has no kube-system namespace.
 func TestManifestCollectionReportsClusterFailures(t *testing.T) {
-	client := k8sfake.NewClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node", UID: "node-uid", ResourceVersion: "1"}})
-	server := newFakeAPIServer(&apiserver.APIClient{Cl: client, InformerCl: client},
+	server := newFakeAPIServer(t, []runtime.Object{&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node", UID: "node-uid", ResourceVersion: "1"}}},
 		apiResources("v1", metav1.APIResource{Name: "nodes", Kind: "Node"}))
 	instance := &OrchestratorInstance{Collectors: []string{utilTypes.ClusterName}}
 
@@ -571,20 +646,108 @@ func TestManifestCollectionReportsClusterFailures(t *testing.T) {
 	}
 }
 
+// TestPipelinesShareTheDynamicInformers checks that with the dedicated manifest pipeline, both pipelines list the same
+// dynamic informer, so that the check watches each resource once and not with the typed clients.
+func TestPipelinesShareTheDynamicInformers(t *testing.T) {
+	deps := registry.Dependencies{Tagger: taggerfxmock.SetupFakeTagger(t)}
+	server := newFakeAPIServer(t, []runtime.Object{
+		&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default", UID: "web-uid", ResourceVersion: "1"}},
+	},
+		apiResources("apps/v1", metav1.APIResource{Name: "deployments", Kind: "Deployment", Namespaced: true}))
+	instance := &OrchestratorInstance{Collectors: []string{utilTypes.DeploymentName}}
+	bundleCollector := k8s.MustBuiltinCollector(utilTypes.DeploymentName, utilTypes.DeploymentVersion, deps)
+	mockSender, chk := newPipelineTestCheck(t, newPipelineTestConfig(bothPipelines), server, instance, deps, bundleCollector)
+	sent := runPipelines(t, chk, mockSender)
+
+	type sharing struct{ Informers, DynamicLists, TypedLists, Metadata, Manifests int }
+	informers := map[sources.EventSource]struct{}{bundleCollector.Source(): {}}
+	for _, c := range chk.manifests.sortedCollectors() {
+		informers[c.Informer()] = struct{}{}
+	}
+	got := sharing{Informers: len(informers), Metadata: len(sent.Metadata), Manifests: len(sent.Manifests)}
+	for _, action := range server.dynamic.Actions() {
+		if action.GetVerb() == "list" && action.GetResource().Resource == "deployments" {
+			got.DynamicLists++
+		}
+	}
+	for _, action := range server.typed.Actions() {
+		if action.GetVerb() == "list" {
+			got.TypedLists++
+		}
+	}
+
+	if diff := cmp.Diff(sharing{Informers: 1, DynamicLists: 1, Metadata: 1, Manifests: 1}, got); diff != "" {
+		t.Errorf("informer sharing mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// TestPipelinesShareTheNodesInformer checks that the cluster and the nodes collectors of both pipelines list one
+// informer of the nodes, in every namespace although the check has one. The existing pipeline waits for the API
+// discovery to know the scope of the nodes.
+func TestPipelinesShareTheNodesInformer(t *testing.T) {
+	deps := registry.Dependencies{Tagger: taggerfxmock.SetupFakeTagger(t)}
+	server := newFakeAPIServer(t, []runtime.Object{
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "kube-system", UID: "kube-system-uid", ResourceVersion: "1"}},
+		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node", UID: "node-uid", ResourceVersion: "1"}},
+	},
+		apiResources("v1", metav1.APIResource{Name: "nodes", Kind: "Node"}))
+	instance := &OrchestratorInstance{Collectors: []string{utilTypes.ClusterName, utilTypes.NodeName}, Namespace: "default"}
+	bundleCollectors := []k8s.Collector{
+		k8s.MustBuiltinCollector(utilTypes.ClusterName, "", deps),
+		k8s.MustBuiltinCollector(utilTypes.NodeName, utilTypes.NodeVersion, deps),
+	}
+	mockSender, chk := newPipelineTestCheck(t, newPipelineTestConfig(bothPipelines), server, instance, deps, bundleCollectors...)
+	discoveryFails := true
+	chk.collectorBundle.collectorDiscovery = discovery.NewDiscoveryCollector(func() ([]*metav1.APIGroup, []*metav1.APIResourceList, error) {
+		if discoveryFails {
+			return nil, nil, errors.New("service unavailable")
+		}
+		return nil, server.resources, nil
+	})
+	_, _ = chk.collectorBundle.collectorDiscovery.Refresh()
+	chk.collectorBundle.Initialize()
+	discoveryFails = false
+	_, err := chk.collectorBundle.collectorDiscovery.Refresh()
+	require.NoError(t, err)
+	runPipelines(t, chk, mockSender)
+
+	type sharing struct {
+		Collectors, Informers int
+		NodeListNamespaces    []string
+	}
+	informers := map[sources.EventSource]struct{}{}
+	for _, c := range bundleCollectors {
+		informers[c.Source()] = struct{}{}
+	}
+	manifestCollectors := chk.manifests.sortedCollectors()
+	for _, c := range manifestCollectors {
+		informers[c.Informer()] = struct{}{}
+	}
+	got := sharing{Collectors: len(bundleCollectors) + len(manifestCollectors), Informers: len(informers)}
+	for _, action := range server.dynamic.Actions() {
+		if action.GetVerb() == "list" && action.GetResource().Resource == "nodes" {
+			got.NodeListNamespaces = append(got.NodeListNamespaces, action.GetNamespace())
+		}
+	}
+
+	if diff := cmp.Diff(sharing{Collectors: 4, Informers: 1, NodeListNamespaces: []string{""}}, got); diff != "" {
+		t.Errorf("nodes informer sharing mismatch (-want +got):\n%s", diff)
+	}
+}
+
 // TestManifestCollectionFlushesOnlyDeletions checks that the check sends the queued deletions when it stops leading
 // without running the collectors again: the cluster does not ask the API server for its version.
 func TestManifestCollectionFlushesOnlyDeletions(t *testing.T) {
-	client := k8sfake.NewClientset(
+	server := newFakeAPIServer(t, []runtime.Object{
 		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "kube-system", UID: "kube-system-uid", ResourceVersion: "1"}},
 		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node", UID: "node-uid", ResourceVersion: "1"}},
-	)
-	server := newFakeAPIServer(&apiserver.APIClient{Cl: client, InformerCl: client},
+	},
 		apiResources("v1", metav1.APIResource{Name: "nodes", Kind: "Node"}))
 	instance := &OrchestratorInstance{Collectors: []string{utilTypes.ClusterName}}
 	mockSender, chk := newPipelineTestCheck(t, newPipelineTestConfig(manifestsOnly), server, instance, registry.Dependencies{},
 		k8s.MustBuiltinCollector(utilTypes.ClusterName, "", registry.Dependencies{}))
 	versionLookups := func() int {
-		return len(slices.DeleteFunc(slices.Clone(client.Actions()), func(action k8stesting.Action) bool {
+		return len(slices.DeleteFunc(slices.Clone(server.typed.Actions()), func(action k8stesting.Action) bool {
 			return action.GetVerb() != "get" || action.GetResource().Resource != "version"
 		}))
 	}
@@ -600,10 +763,9 @@ func TestManifestCollectionFlushesOnlyDeletions(t *testing.T) {
 func TestManifestCollectionReaddsCollectors(t *testing.T) {
 	orchestrator.KubernetesManifestCache().Flush()
 	gvr := schema.GroupVersionResource{Group: "datadoghq.com", Version: "v1alpha1", Resource: "datadogmetrics"}
-	dynamicClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{gvr: "DatadogMetricList"}, datadogMetric("first"))
-	client := k8sfake.NewClientset()
 	served := apiResources(gvr.GroupVersion().String(), metav1.APIResource{Name: gvr.Resource, Kind: "DatadogMetric", Namespaced: true})
-	server := newFakeAPIServer(&apiserver.APIClient{Cl: client, InformerCl: client, DynamicInformerCl: dynamicClient}, served)
+	server := newFakeAPIServer(t, []runtime.Object{datadogMetric("first")}, served)
+	dynamicClient := server.dynamic
 	instance := &OrchestratorInstance{Collectors: []string{}, CRDCollectors: []string{gvr.GroupVersion().String() + "/" + gvr.Resource}}
 	mockSender, chk := newPipelineTestCheck(t, newPipelineTestConfig(manifestsOnly), server, instance, registry.Dependencies{})
 	resources := server.resources

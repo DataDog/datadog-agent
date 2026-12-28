@@ -10,6 +10,7 @@ package host
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"sync"
@@ -18,6 +19,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/DataDog/agent-payload/v5/cyclonedx_v1_4"
+	"github.com/shirou/gopsutil/v4/host"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/yusufpapurcu/wmi"
@@ -26,11 +29,13 @@ import (
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/sbom"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
+	"github.com/DataDog/datadog-agent/pkg/util/pointer"
+	"github.com/DataDog/datadog-agent/pkg/util/winutil"
 )
 
 // TestReportID checks that the ID of a Windows host report is set before its
-// SBOM, which the sbom check builds after it reads the ID, and that it follows
-// every field the SBOM lists, whatever the order of the hotfixes.
+// SBOM is built, as the sbom check reads it, and that it follows the fields
+// the SBOM lists, and those alone, whatever the order of the hotfixes.
 func TestReportID(t *testing.T) {
 	report := Report{
 		KBS:      []Win32_QuickFixEngineering{{HotFixID: "KB5034441"}, {HotFixID: "KB5035857"}},
@@ -46,8 +51,11 @@ func TestReportID(t *testing.T) {
 	assert.Equal(t, id, report.ID())
 
 	reordered := report
-	reordered.KBS = []Win32_QuickFixEngineering{{HotFixID: "KB5035857"}, {HotFixID: "KB5034441"}}
-	assert.Equal(t, id, reordered.ID(), "hotfixes in another order")
+	reordered.KBS = []Win32_QuickFixEngineering{
+		{HotFixID: "KB5035857", Name: "second", Status: "OK", Description: "Update"},
+		{HotFixID: "KB5034441", Name: "first", Status: "OK", Description: "Security Update"},
+	}
+	assert.Equal(t, id, reordered.ID(), "hotfixes in another order, with fields that the SBOM leaves out")
 
 	changes := map[string]func(*Report){
 		"version":  func(r *Report) { r.version = "10.0.26100" },
@@ -66,11 +74,50 @@ func TestReportID(t *testing.T) {
 		},
 		"field boundary": func(r *Report) { r.version, r.platform = r.version+r.platform, "" },
 	}
+	bare := report
+	bare.KBS = nil
 	for name, change := range changes {
-		changed := report
-		change(&changed)
-		assert.NotEqual(t, id, changed.ID(), name)
+		for _, base := range []Report{report, bare} {
+			changed := base
+			change(&changed)
+			assert.NotEqual(t, base.ID(), changed.ID(), "%s, from %d hotfixes", name, len(base.KBS))
+		}
 	}
+}
+
+// TestReportToCycloneDX checks that the SBOM of a Windows host lists the
+// operating system with its properties, then each hotfix by its ID.
+func TestReportToCycloneDX(t *testing.T) {
+	report := Report{
+		KBS: []Win32_QuickFixEngineering{
+			{Name: "first", HotFixID: "KB5034441", Description: "Security Update"},
+			{Name: "second", HotFixID: "KB5035857", Description: "Update"},
+		},
+		version:  "10.0.20348",
+		platform: "Windows Server 2022 Datacenter",
+		family:   "Server",
+		build:    "20348.2227",
+		arch:     "x86_64",
+	}
+	want := []*cyclonedx_v1_4.Component{
+		{
+			Type:    cyclonedx_v1_4.Classification_CLASSIFICATION_OPERATING_SYSTEM,
+			Name:    "windows",
+			Version: "10.0.20348",
+			Properties: []*cyclonedx_v1_4.Property{
+				{Name: "Platform", Value: pointer.Ptr("Windows Server 2022 Datacenter")},
+				{Name: "Family", Value: pointer.Ptr("Server")},
+				{Name: "Build", Value: pointer.Ptr("20348.2227")},
+				{Name: "Architecture", Value: pointer.Ptr("x86_64")},
+			},
+		},
+		{Type: cyclonedx_v1_4.Classification_CLASSIFICATION_FILE, Name: "KB5034441"},
+		{Type: cyclonedx_v1_4.Classification_CLASSIFICATION_FILE, Name: "KB5035857"},
+	}
+	assert.Equal(t, want, report.ToCycloneDX().GetComponents())
+
+	report.KBS = nil
+	assert.Equal(t, want[:1], report.ToCycloneDX().GetComponents(), "a host without hotfixes")
 }
 
 // TestQueryHotfixes checks that queryHotfixes returns what its query reads,
@@ -82,13 +129,13 @@ func TestReportID(t *testing.T) {
 func TestQueryHotfixes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := &Collector{running: make(chan struct{}, 1)}
-		kb := Win32_QuickFixEngineering{HotFixID: "KB5034441"}
-		read := hotfixes(kb)
-		queryCtx, endQueries := context.WithTimeout(t.Context(), time.Minute)
+		want := []Win32_QuickFixEngineering{{HotFixID: "KB5035857"}, {HotFixID: "KB5034441"}, {HotFixID: "KB5036909"}}
+		read := hotfixes(want...)
+		queryCtx, endQueries := context.WithTimeout(t.Context(), time.Hour)
 		defer endQueries()
 		kbs, err := c.queryHotfixes(queryCtx, read)
 		require.NoError(t, err)
-		assert.Equal(t, []Win32_QuickFixEngineering{kb}, kbs)
+		assert.Equal(t, want, kbs)
 
 		release := make(chan struct{})
 		releaseHung := sync.OnceFunc(func() { close(release) })
@@ -96,7 +143,7 @@ func TestQueryHotfixes(t *testing.T) {
 		started := make(chan struct{}, 2)
 		hung := func(_ string, dst interface{}, _ ...interface{}) error {
 			if p, ok := dst.(*[]Win32_QuickFixEngineering); ok {
-				*p = []Win32_QuickFixEngineering{kb}
+				*p = slices.Clone(want)
 			}
 			started <- struct{}{}
 			<-release
@@ -141,10 +188,10 @@ func TestQueryHotfixes(t *testing.T) {
 		assert.ErrorContains(t, err, "the WMI query of an earlier scan is still running")
 		require.Zero(t, len(started), "the second scan waits for the query of the first")
 
-		releaseHung()
+		time.AfterFunc(59*time.Minute, releaseHung)
 		kbs, err = c.queryHotfixes(queryCtx, read)
 		require.NoError(t, err, "a query runs once the hung one ends")
-		assert.Equal(t, []Win32_QuickFixEngineering{kb}, kbs)
+		assert.Equal(t, want, kbs)
 		synctest.Wait()
 		assert.Zero(t, len(started), "the second scan started a query after it ended")
 
@@ -157,7 +204,7 @@ func TestQueryHotfixes(t *testing.T) {
 		}
 		for range 20 {
 			_, err = c.queryHotfixes(ended, count)
-			assert.ErrorIs(t, err, context.Canceled)
+			require.Equal(t, context.Canceled, err, "the error of a scan that had ended")
 		}
 		synctest.Wait()
 		assert.Zero(t, queries.Load(), "scans that had ended started queries")
@@ -166,9 +213,9 @@ func TestQueryHotfixes(t *testing.T) {
 	})
 }
 
-// TestScan checks that a scan reports the hotfixes that WMI lists, the error
-// of a failed query, and an error that wraps the error of its context when the
-// query hangs. It runs in a synctest bubble, as TestQueryHotfixes does.
+// TestScan checks that a scan waits for a slow query, and returns the hotfixes
+// that WMI lists, the error alone of a query that fails after it read some, or
+// an error that wraps that of its context when the query hangs.
 func TestScan(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := &Collector{
@@ -179,15 +226,21 @@ func TestScan(t *testing.T) {
 			arch:     "x86_64",
 			running:  make(chan struct{}, 1),
 		}
-		kb := Win32_QuickFixEngineering{HotFixID: "KB5034441"}
-		setQuery(t, hotfixes(kb))
-		scanCtx, endScans := context.WithTimeout(t.Context(), time.Minute)
+		kbs := []Win32_QuickFixEngineering{{HotFixID: "KB5035857"}, {HotFixID: "KB5034441"}, {HotFixID: "KB5036909"}}
+		setQuery(t, func(query string, dst interface{}, args ...interface{}) error {
+			select {
+			case <-time.After(59 * time.Minute):
+			case <-t.Context().Done():
+			}
+			return hotfixes(kbs...)(query, dst, args...)
+		})
+		scanCtx, endScans := context.WithTimeout(t.Context(), time.Hour)
 		defer endScans()
 		result := c.Scan(scanCtx, nil)
-		require.NoError(t, result.Error)
+		require.NoError(t, result.Error, "a query that ends before the deadline of its scan")
 		assert.Equal(t, "wmi", result.GenerationMethod)
 		assert.Equal(t, &Report{
-			KBS:      []Win32_QuickFixEngineering{kb},
+			KBS:      kbs,
 			version:  c.version,
 			platform: c.platform,
 			family:   c.family,
@@ -196,7 +249,9 @@ func TestScan(t *testing.T) {
 		}, result.Report)
 
 		denied := errors.New("WBEM_E_ACCESS_DENIED")
-		setQuery(t, func(string, interface{}, ...interface{}) error { return denied })
+		setQuery(t, func(query string, dst interface{}, args ...interface{}) error {
+			return errors.Join(hotfixes(kbs...)(query, dst, args...), denied)
+		})
 		result = c.Scan(scanCtx, nil)
 		assert.ErrorIs(t, result.Error, denied)
 		assert.Nil(t, result.Report)
@@ -223,19 +278,26 @@ func TestScan(t *testing.T) {
 	})
 }
 
-// hotfixes returns a WMI query that lists kbs for the query of all the
-// hotfixes, and fails on another query or, as wmi.Query does, on a destination
-// passed by value.
+// hotfixQuery is the query of every hotfix, by properties of the WMI class
+// Win32_QuickFixEngineering.
+const hotfixQuery = "SELECT Name, Status, HotFixID, Description FROM Win32_QuickFixEngineering "
+
+// hotfixes returns a WMI query that lists kbs for hotfixQuery. It fails on
+// another query, on connection arguments, as the default namespace holds the
+// class, and, as wmi.Query does, on a destination passed by value.
 func hotfixes(kbs ...Win32_QuickFixEngineering) func(string, interface{}, ...interface{}) error {
-	return func(query string, dst interface{}, _ ...interface{}) error {
-		if query != wmi.CreateQuery(&[]Win32_QuickFixEngineering{}, "") {
-			return errors.New("query of another class or with a condition: " + query)
+	return func(query string, dst interface{}, args ...interface{}) error {
+		if query != hotfixQuery {
+			return errors.New("query other than that of every hotfix: " + query)
+		}
+		if len(args) != 0 {
+			return fmt.Errorf("query with connection arguments: %v", args)
 		}
 		p, ok := dst.(*[]Win32_QuickFixEngineering)
 		if !ok {
 			return errors.New("invalid entity type")
 		}
-		*p = kbs
+		*p = slices.Clone(kbs)
 		return nil
 	}
 }
@@ -248,13 +310,13 @@ func setQuery(t *testing.T, query func(string, interface{}, ...interface{}) erro
 }
 
 // TestInit checks that Init gives the scans of the host the timeout of the
-// configuration, as OS scans whatever analyzers the configuration names, and
-// readies the WMI query.
+// configuration, as OS scans whatever analyzers the configuration names,
+// readies the WMI query, and reads the operating system that they report.
 func TestInit(t *testing.T) {
 	var c Collector
 	cfg := config.NewMockWithOverrides(t, map[string]interface{}{
 		"sbom.host.scan_timeout": 42,
-		"sbom.host.analyzers":    []string{"os", "languages"},
+		"sbom.host.analyzers":    []string{"languages"},
 	})
 	require.NoError(t, c.Init(cfg, option.None[workloadmeta.Component]()))
 	assert.Equal(t, 42*time.Second, c.Options().Timeout)
@@ -265,5 +327,15 @@ func TestInit(t *testing.T) {
 	setQuery(t, func(string, interface{}, ...interface{}) error { return nil })
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	assert.NoError(t, c.Scan(ctx, nil).Error)
+	result := c.Scan(ctx, nil)
+	require.NoError(t, result.Error)
+	version, err := winutil.GetWindowsBuildString()
+	require.NoError(t, err)
+	platform, family, _, err := host.PlatformInformation()
+	require.NoError(t, err)
+	build, err := host.KernelVersion()
+	require.NoError(t, err)
+	arch, err := host.KernelArch()
+	require.NoError(t, err)
+	assert.Equal(t, &Report{version: version, platform: platform, family: family, build: build, arch: arch}, result.Report)
 }

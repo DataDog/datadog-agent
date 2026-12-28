@@ -191,9 +191,30 @@ func TestExtensionParser(t *testing.T) {
 	}
 }
 
-// /rp hides its value before the kubelet word reads a token such as
-// ManifestUrlRefresh before /rp.
+// /p, hidden as the value of a word that matches *secret*, still hides its
+// own value.
+func TestScrubWindowsArgumentAfterSecretWord(t *testing.T) {
+	scrubber := NewDefaultDataScrubber()
+	cmdline, _ := scrubber.ScrubCommand([]string{"tasklist", "/s", "host", "/u", "svc_secret", "/p", "hunter2"})
+	assert.Equal(t, []string{"tasklist", "/s", "host", "/u", "svc_secret", "********", "********"}, cmdline)
+	cmdline, _ = scrubber.ScrubCommand([]string{"tasklist", "/s", "host", "/u", "svc_secret", "/p", "secret", "hunter2"})
+	assert.Equal(t, []string{"tasklist", "/s", "host", "/u", "svc_secret", "********", "********", "********"}, cmdline)
+	cmdline, _ = scrubber.ScrubCommand([]string{"tasklist", "/u", "svc_secret", "/p", "\"pass word\""})
+	assert.Equal(t, []string{"tasklist", "/u", "svc_secret", "********", "********"}, cmdline)
+	cmdline, _ = scrubber.ScrubCommand([]string{"tasklist", "/u", "svc_secret", "/p\thunter2", "next"})
+	assert.Equal(t, []string{"tasklist", "/u", "svc_secret", "********\t********", "next"}, cmdline)
+	cmdline, _ = scrubber.ScrubCommand([]string{"tasklist", "/u", "svc_secret", "\"/p\"", "hunter2"})
+	assert.Equal(t, []string{"tasklist", "/u", "svc_secret", "********", "********"}, cmdline)
+}
+
+// /rp hides its value when a token such as ManifestUrlRefresh comes before it,
+// also in a loop over the patterns in their order, as pkg/procmgr/coat runs.
 func TestScrubKubeletWordBeforeWindowsArgument(t *testing.T) {
-	cmdline, _ := NewDefaultDataScrubber().ScrubCommand([]string{"schtasks", "/change", "/tn", "ManifestUrlRefresh", "/rp", "1234"})
-	assert.Equal(t, []string{"schtasks", "/change", "/tn", "ManifestUrlRefresh", "********", "********"}, cmdline)
+	scrubber := NewDefaultDataScrubber()
+	cmdline := []string{"schtasks", "/change", "/tn", "ManifestUrlRefresh", "/rp", "1234"}
+	want := []string{"schtasks", "/change", "/tn", "ManifestUrlRefresh", "********", "********"}
+	got, _ := scrubber.ScrubCommand(cmdline)
+	assert.Equal(t, want, got)
+	loop, _, _ := scrubCommandLoop(scrubber, cmdline)
+	assert.Equal(t, want, loop)
 }

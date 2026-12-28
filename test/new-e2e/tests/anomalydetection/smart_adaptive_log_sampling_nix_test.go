@@ -65,6 +65,9 @@ logs:
 	// language=yaml
 	agentConfig := `
 log_level: debug
+# The observer reads the core Agent's DogStatsD, which ADP replaces by default.
+data_plane:
+  enabled: false
 logs_config:
   file_scan_period: 1
   experimental_noisy_log_detection: true

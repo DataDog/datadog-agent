@@ -132,6 +132,17 @@ func SnapshotSelectors(fentry bool) []manager.ProbesSelector {
 	}
 }
 
+// HostUserNSCapabilitiesHooks lists the hooks that collect the capabilities checked against the initial user namespace
+var HostUserNSCapabilitiesHooks = []string{"hook_capable", "hook_netlink_capable"}
+
+func hostUserNSCapabilitiesSelectors() []manager.ProbesSelector {
+	selectors := make([]manager.ProbesSelector, 0, len(HostUserNSCapabilitiesHooks))
+	for _, funcName := range HostUserNSCapabilitiesHooks {
+		selectors = append(selectors, hookFunc(funcName))
+	}
+	return selectors
+}
+
 // GetCapabilitiesMonitoringSelectors returns the list of probes that should be activated for capabilities monitoring
 func GetCapabilitiesMonitoringSelectors() []manager.ProbesSelector {
 	return []manager.ProbesSelector{
@@ -154,10 +165,7 @@ func GetCapabilitiesMonitoringSelectors() []manager.ProbesSelector {
 				}},
 				// these only collect the caps checked against the initial/host user ns:
 				// capabilities monitoring still works if these cannot be attached, so they are best-effort
-				&manager.BestEffort{Selectors: []manager.ProbesSelector{
-					hookFunc("hook_capable"),
-					hookFunc("hook_netlink_capable"),
-				}},
+				&manager.BestEffort{Selectors: hostUserNSCapabilitiesSelectors()},
 			},
 		},
 	}

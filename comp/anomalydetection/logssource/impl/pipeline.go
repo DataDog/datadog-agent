@@ -45,7 +45,7 @@ func newObserverPipeline(
 		outputChan,
 		processingRules,
 		nil, // Tag filters are intake-only; AAD reads canonical Origin tags.
-		processor.PassthroughEncoder,
+		observerEncoder{},
 		&diagnostic.NoopMessageReceiver{},
 		hostname,
 		pipelineMonitor,
@@ -107,6 +107,17 @@ func (p *observerPipeline) Stop() {}
 // Flush implements pipeline.Provider.
 func (p *observerPipeline) Flush(ctx context.Context) {
 	p.proc.Flush(ctx)
+}
+
+// observerEncoder preserves rendered log content like PassthroughEncoder while
+// filling msg.Hostname from the resolved host so logs match metric host identity.
+type observerEncoder struct{}
+
+func (observerEncoder) Encode(msg *message.Message, hostname string) error {
+	if msg.Hostname == "" && hostname != "" {
+		msg.Hostname = hostname
+	}
+	return processor.PassthroughEncoder.Encode(msg, hostname)
 }
 
 // messageLogView adapts *message.Message to observer.LogView.

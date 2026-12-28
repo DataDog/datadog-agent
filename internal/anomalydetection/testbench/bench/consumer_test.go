@@ -182,12 +182,15 @@ func TestWorkflowSurvivesTestbenchReset(t *testing.T) {
 		for _, settings := range recorder.settings {
 			require.True(t, settings.UseMetricPipeline)
 		}
+		sawLogFailure := false
 		for _, entry := range tb.catalogEntries() {
 			if entry.Kind == "detector" {
 				require.Equal(t, observerimpl.LogFailureDetectorName, entry.Name,
 					"only log_failure is a UI-visible detector in metric pipeline mode")
+				sawLogFailure = true
 			}
 		}
+		require.True(t, sawLogFailure, "log_failure stays visible as a control in metric pipeline mode")
 	}
 }
 
