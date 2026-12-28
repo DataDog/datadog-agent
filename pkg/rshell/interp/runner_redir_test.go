@@ -133,3 +133,64 @@ func TestRunnerRedir_FdCheckPreventsCommandSubstitution(t *testing.T) {
 	assert.True(t, errors.Is(statErr, os.ErrNotExist),
 		"command substitution inside 3> target must not execute; sentinel was created")
 }
+
+// TestRunnerRedir_DashHdocPreservesLeadingEmptyLines verifies that <<-
+// heredocs strip only leading tabs and preserve leading empty lines (including
+// tab-only lines and lines that expand to empty), matching Bash/POSIX.
+func TestRunnerRedir_DashHdocPreservesLeadingEmptyLines(t *testing.T) {
+	cases := []struct {
+		name       string
+		script     string
+		wantStdout string
+	}{
+		{
+			name:       "empty body stays empty",
+			script:     "cat <<-EOF\n\tEOF\n",
+			wantStdout: "",
+		},
+		{
+			name:       "leading empty line before content",
+			script:     "cat <<-EOF\n\n\tvalue\n\tEOF\n",
+			wantStdout: "\nvalue\n",
+		},
+		{
+			name:       "multiple leading empty and tab-only lines",
+			script:     "cat <<-EOF\n\n\t\n\t\t\n\tvalue\n\tEOF\n",
+			wantStdout: "\n\n\nvalue\n",
+		},
+		{
+			name:       "single empty line only",
+			script:     "cat <<-EOF\n\n\tEOF\n",
+			wantStdout: "\n",
+		},
+		{
+			name:       "tab-only lines only",
+			script:     "cat <<-EOF\n\t\n\t\t\n\tEOF\n",
+			wantStdout: "\n\n",
+		},
+		{
+			name:       "quoted delimiter with leading empty line",
+			script:     "cat <<-'EOF'\n\n\tvalue\n\tEOF\n",
+			wantStdout: "\nvalue\n",
+		},
+		{
+			name:       "leading line expanding to empty",
+			script:     "EMPTY=\ncat <<-EOF\n\t$EMPTY\n\tvalue\n\tEOF\n",
+			wantStdout: "\nvalue\n",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			r, err := New(allowAllCommandsOpt(), StdIO(nil, &stdout, &stderr))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = r.Close() })
+
+			err = r.Run(context.Background(), parseScript(t, tc.script))
+			require.NoError(t, err, "stderr=%q", stderr.String())
+			assert.Equal(t, tc.wantStdout, stdout.String())
+			assert.Empty(t, stderr.String())
+		})
+	}
+}

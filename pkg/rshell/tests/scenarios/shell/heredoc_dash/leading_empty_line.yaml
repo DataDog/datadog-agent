@@ -1,0 +1,7 @@
+description: Heredoc-dash preserves a leading empty line before indented content.
+input:
+  script: "cat <<-EOF\n\n\tvalue\n\tEOF\n"
+expect:
+  stdout: "\nvalue\n"
+  stderr: ""
+  exit_code: 0
