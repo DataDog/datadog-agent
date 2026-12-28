@@ -541,19 +541,19 @@ func formatDNSError(host string, err error) string {
 	if errors.As(err, &dnsErr) {
 		switch {
 		case dnsErr.IsTemporary || dnsErr.IsTimeout:
-			return fmt.Sprintf("%s: Temporary failure in name resolution", host)
+			return host + ": Temporary failure in name resolution"
 		case dnsErr.IsNotFound:
-			return fmt.Sprintf("%s: Name or service not known", host)
+			return host + ": Name or service not known"
 		}
 		if dnsErr.Server != "" {
-			return fmt.Sprintf("%s: Temporary failure in name resolution", host)
+			return host + ": Temporary failure in name resolution"
 		}
 		if dnsErr.Err != "" {
-			return fmt.Sprintf("%s: %s", host, dnsErr.Err)
+			return host + ": " + dnsErr.Err
 		}
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Sprintf("%s: Temporary failure in name resolution", host)
+		return host + ": Temporary failure in name resolution"
 	}
 	return fmt.Sprintf("%s: %v", host, err)
 }
