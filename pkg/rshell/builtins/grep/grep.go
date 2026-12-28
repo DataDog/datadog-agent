@@ -551,8 +551,25 @@ func openReader(ctx context.Context, callCtx *builtins.CallContext, file string)
 	return callCtx.OpenFile(ctx, file, os.O_RDONLY, 0)
 }
 
+// byteCountReader wraps an io.Reader and counts total bytes read from it so
+// seekable stdin can be rewound when grep -m stops before EOF.
+type byteCountReader struct {
+	r     io.Reader
+	total int64
+}
+
+func (c *byteCountReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.total += int64(n)
+	return n, err
+}
+
 // grepFile searches a single file. Returns (matched, error).
 func grepFile(ctx context.Context, callCtx *builtins.CallContext, file string, opts *grepOpts) (bool, error) {
+	if opts.maxCount == 0 && !opts.filesWithoutMatch {
+		return false, nil
+	}
+
 	rc, err := openReader(ctx, callCtx, file)
 	if err != nil {
 		return false, err
@@ -567,6 +584,10 @@ func grepFile(ctx context.Context, callCtx *builtins.CallContext, file string, o
 		displayName = "(standard input)"
 	}
 
+	// Wrap rc before binary probing so cr.total tracks every byte pulled from
+	// the underlying stream (both probe read-ahead and scanner reads).
+	cr := &byteCountReader{r: rc}
+
 	// Binary detection: probe the first binaryProbeSize bytes before scanning
 	// so that binary status is known before any lines are emitted to stdout.
 	// GNU grep reads an initial chunk (≥32 KiB) for the same reason; we match
@@ -576,16 +597,16 @@ func grepFile(ctx context.Context, callCtx *builtins.CallContext, file string, o
 	// a pipe we get whatever bytes are immediately available.
 	const binaryProbeSize = 32 * 1024
 	isBinary := false
-	var reader io.Reader = rc
+	var reader io.Reader = cr
 	if !opts.textMode {
 		probeBuf := make([]byte, binaryProbeSize)
-		n, _ := rc.Read(probeBuf) // EOF is fine; err is handled by the scanner.
+		n, _ := cr.Read(probeBuf) // EOF is fine; err is handled by the scanner.
 		probeBuf = probeBuf[:n]
 		if containsNUL(probeBuf) {
 			isBinary = true
 		}
 		if n > 0 {
-			reader = io.MultiReader(bytes.NewReader(probeBuf), rc)
+			reader = io.MultiReader(bytes.NewReader(probeBuf), cr)
 		}
 	}
 
@@ -593,7 +614,16 @@ func grepFile(ctx context.Context, callCtx *builtins.CallContext, file string, o
 	buf := make([]byte, scanBufInit)
 	sc.Buffer(buf, MaxLineBytes)
 
+	var bytesConsumed int64
+	sc.Split(func(data []byte, atEOF bool) (advance int, token []byte, err error) {
+		advance, token, err = bufio.ScanLines(data, atEOF)
+		bytesConsumed += int64(advance)
+		return advance, token, err
+	})
+
 	var matchCount int
+	var lastMatchOffset int64
+	maxCountReached := false
 	lineNum := 0
 
 	// Context tracking. contextRequested is true when any -A/-B/-C flag was
@@ -619,6 +649,24 @@ func grepFile(ctx context.Context, callCtx *builtins.CallContext, file string, o
 			isBinary = true
 		}
 
+		// Once maxCount is reached, emit remaining -A lines unconditionally as
+		// trailing context without counting further matches (GNU grep behavior).
+		if maxCountReached {
+			if isBinary || afterRemaining <= 0 {
+				break
+			}
+			if afterGroupBytes+len(lineBytes) <= MaxContextBytes {
+				printContextLine(callCtx, displayName, lineNum, lineBytes, opts, '-')
+				lastPrintedLine = lineNum
+				afterGroupBytes += len(lineBytes)
+			}
+			afterRemaining--
+			if afterRemaining == 0 {
+				break
+			}
+			continue
+		}
+
 		matched := opts.re.Match(lineBytes)
 		if opts.invertMatch {
 			matched = !matched
@@ -631,17 +679,28 @@ func grepFile(ctx context.Context, callCtx *builtins.CallContext, file string, o
 			}
 
 			matchCount++
+			lastMatchOffset = bytesConsumed
 
 			if opts.quiet {
 				return true, nil
 			}
 
+			reachedLimit := opts.maxCount > 0 && matchCount >= opts.maxCount
+
 			if isBinary {
 				// For binary files, just count matches; don't print lines.
+				if reachedLimit {
+					maxCountReached = true
+					break
+				}
 				continue
 			}
 
 			if opts.count || opts.filesWithMatches || opts.filesWithoutMatch {
+				if reachedLimit {
+					maxCountReached = true
+					break
+				}
 				continue
 			}
 
@@ -683,6 +742,13 @@ func grepFile(ctx context.Context, callCtx *builtins.CallContext, file string, o
 			// Clear before buffer since we've consumed it.
 			beforeBuf = beforeBuf[:0]
 			beforeBufBytes = 0
+
+			if reachedLimit {
+				maxCountReached = true
+				if afterRemaining == 0 {
+					break
+				}
+			}
 		} else {
 			// Non-matching line: might be after-context or before-context.
 			if !isBinary && afterRemaining > 0 && !opts.quiet && !opts.count && !opts.filesWithMatches && !opts.filesWithoutMatch {
@@ -712,6 +778,20 @@ func grepFile(ctx context.Context, callCtx *builtins.CallContext, file string, o
 
 	if err := sc.Err(); err != nil {
 		return matchCount > 0, err
+	}
+
+	// On seekable stdin, rewind past any probe/scanner read-ahead (and any
+	// trailing -A context) to right after the last matching line, matching GNU grep.
+	if file == "-" && maxCountReached && !opts.quiet && !opts.filesWithMatches && !opts.filesWithoutMatch {
+		if rs, ok := callCtx.Stdin.(io.ReadSeeker); ok {
+			if excess := cr.total - lastMatchOffset; excess > 0 {
+				if _, err := rs.Seek(0, io.SeekCurrent); err == nil {
+					if _, err := rs.Seek(-excess, io.SeekCurrent); err != nil {
+						return matchCount > 0, err
+					}
+				}
+			}
+		}
 	}
 
 	// For binary files: emit "binary file matches" in line-printing mode only.

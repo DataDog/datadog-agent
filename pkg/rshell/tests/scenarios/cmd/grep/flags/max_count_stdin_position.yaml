@@ -1,0 +1,35 @@
+description: grep -m leaves seekable stdin positioned after the last matched line without over-consuming input.
+setup:
+  files:
+    - path: input.txt
+      content: |+
+        hit
+        after
+      chmod: 0644
+    - path: multi.txt
+      content: |+
+        hit1
+        mid
+        hit2
+        after
+      chmod: 0644
+input:
+  allowed_paths: ["$DIR"]
+  script: |+
+    { grep -m1 hit; cat; } < input.txt
+    { grep -m0 hit; cat; } < input.txt
+    { grep -m1 -A1 hit; printf -- '---\n'; cat; } < multi.txt
+expect:
+  stdout: |+
+    hit
+    after
+    hit
+    after
+    hit1
+    mid
+    ---
+    mid
+    hit2
+    after
+  stderr: ""
+  exit_code: 0
