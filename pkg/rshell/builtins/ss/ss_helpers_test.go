@@ -170,8 +170,9 @@ func TestFilterEntryShowAllVsListenOnly(t *testing.T) {
 func TestFormatSummaryMatchesIproute2(t *testing.T) {
 	got := formatSummary(summaryStats{
 		totalSockets: 305,
-		tcpAlloc:     237,
+		tcpTotal:     373,
 		tcpEstab:     137,
+		tcpClosed:    223,
 		tcpOrphans:   0,
 		tcpTimeWait:  136,
 		tcp4InUse:    135,
@@ -193,20 +194,24 @@ func TestSummaryFromEntries(t *testing.T) {
 	entries := []socketEntry{
 		{kind: sockTCP4, state: "ESTAB"},
 		{kind: sockTCP4, state: "TIME-WAIT"},
+		{kind: sockTCP4, state: "TIME-WAIT"},
+		{kind: sockTCP6, state: "TIME-WAIT"},
+		{kind: sockTCP4, state: "CLOSE"},
 		{kind: sockTCP6, state: "LISTEN"},
+		{kind: sockTCP6, state: "CLOSED"},
 		{kind: sockUDP4, state: "UNCONN"},
 		{kind: sockUDP6, state: "UNCONN"},
 		{kind: sockUnix, state: "ESTAB"},
 	}
 	got := formatSummary(summaryFromEntries(entries))
-	want := "Total: 6\n" +
-		"TCP:   3 (estab 1, closed 1, orphaned 0, timewait 1)\n\n" +
+	want := "Total: 10\n" +
+		"TCP:   7 (estab 1, closed 2, orphaned 0, timewait 3)\n\n" +
 		"Transport Total     IP        IPv6\n" +
-		"RAW\t  0         0         0        \n" +
+		"RAW\t  -         -         -        \n" +
 		"UDP\t  2         1         1        \n" +
 		"TCP\t  2         1         1        \n" +
 		"INET\t  4         2         2        \n" +
-		"FRAG\t  0         0         0        \n\n"
+		"FRAG\t  -         -         -        \n\n"
 	assert.Equal(t, want, got)
 }
 
@@ -219,13 +224,17 @@ func TestSummaryFromEntriesCountsCloseWaitAsEstab(t *testing.T) {
 		{kind: sockTCP4, state: "FIN-WAIT-1"},
 		{kind: sockTCP6, state: "LISTEN"},
 		{kind: sockTCP4, state: "TIME-WAIT"},
+		{kind: sockTCP4, state: "CLOSE"},
+		{kind: sockTCP6, state: "CLOSED"},
 		{kind: sockUnix, state: "CLOSE-WAIT"},
 	}
 	got := summaryFromEntries(entries)
-	assert.Equal(t, int64(8), got.totalSockets)
+	assert.Equal(t, int64(10), got.totalSockets)
+	assert.Equal(t, int64(9), got.tcpTotal)
 	assert.Equal(t, int64(4), got.tcpEstab)
+	assert.Equal(t, int64(2), got.tcpClosed)
 	assert.Equal(t, int64(3), got.tcp4InUse)
 	assert.Equal(t, int64(3), got.tcp6InUse)
-	assert.Equal(t, int64(6), got.tcpAlloc)
 	assert.Equal(t, int64(1), got.tcpTimeWait)
+	assert.True(t, got.unmeasuredRawFrag)
 }

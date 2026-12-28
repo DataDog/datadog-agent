@@ -12,7 +12,6 @@
 package procnetsocket
 
 import (
-	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -216,7 +215,7 @@ func TestReadSockstat(t *testing.T) {
 		"RAW: inuse 4\n"+
 		"FRAG: inuse 6 memory 128\n")
 
-	got, err := ReadSockstat(context.Background(), dir)
+	got, err := ReadSockstat(t.Context(), dir)
 	require.NoError(t, err)
 	assert.Equal(t, Sockstat{
 		TotalSockets: 305,
@@ -238,7 +237,7 @@ func TestReadSockstat6(t *testing.T) {
 		"RAW6: inuse 5\n"+
 		"FRAG6: inuse 9 memory 256\n")
 
-	got, err := ReadSockstat6(context.Background(), dir)
+	got, err := ReadSockstat6(t.Context(), dir)
 	require.NoError(t, err)
 	assert.Equal(t, Sockstat6{
 		TCPInUse:  15,
@@ -257,7 +256,7 @@ func TestReadSNMPTCPCurrEstab(t *testing.T) {
 		"Udp: InDatagrams\n"+
 		"Udp: 42\n")
 
-	got, err := ReadSNMPTCPCurrEstab(context.Background(), dir)
+	got, err := ReadSNMPTCPCurrEstab(t.Context(), dir)
 	require.NoError(t, err)
 	assert.Equal(t, int64(137), got)
 }
@@ -265,7 +264,7 @@ func TestReadSNMPTCPCurrEstab(t *testing.T) {
 func TestReadSNMPTCPCurrEstabMissingSectionReturnsZero(t *testing.T) {
 	dir := writeProcNetSocketFile(t, "snmp", "Ip: Forwarding\nIp: 1\n")
 
-	got, err := ReadSNMPTCPCurrEstab(context.Background(), dir)
+	got, err := ReadSNMPTCPCurrEstab(t.Context(), dir)
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), got)
 }

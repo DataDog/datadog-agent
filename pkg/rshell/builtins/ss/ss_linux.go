@@ -107,10 +107,12 @@ func runSummary(ctx context.Context, callCtx *builtins.CallContext) builtins.Res
 		callCtx.Errf("ss: %v\n", err)
 		return builtins.Result{Code: 1}
 	}
+	tcpInUse := s4.TCPInUse + s6.TCPInUse
 	printSummary(callCtx, summaryStats{
 		totalSockets: s4.TotalSockets,
-		tcpAlloc:     s4.TCPAlloc,
+		tcpTotal:     s4.TCPAlloc + s4.TCPTimeWait,
 		tcpEstab:     estab,
+		tcpClosed:    s4.TCPAlloc - (tcpInUse - s4.TCPTimeWait),
 		tcpOrphans:   s4.TCPOrphan,
 		tcpTimeWait:  s4.TCPTimeWait,
 		tcp4InUse:    s4.TCPInUse,

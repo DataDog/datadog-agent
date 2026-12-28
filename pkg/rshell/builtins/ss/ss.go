@@ -329,44 +329,46 @@ func printEntry(callCtx *builtins.CallContext, opts options, e socketEntry) {
 
 // summaryStats holds the counters formatted by ss -s.
 type summaryStats struct {
-	totalSockets int64
-	tcpAlloc     int64
-	tcpEstab     int64
-	tcpOrphans   int64
-	tcpTimeWait  int64
-	tcp4InUse    int64
-	tcp6InUse    int64
-	udp4         int64
-	udp6         int64
-	raw4         int64
-	raw6         int64
-	frag4        int64
-	frag6        int64
+	totalSockets      int64
+	tcpTotal          int64
+	tcpEstab          int64
+	tcpClosed         int64
+	tcpOrphans        int64
+	tcpTimeWait       int64
+	tcp4InUse         int64
+	tcp6InUse         int64
+	udp4              int64
+	udp6              int64
+	raw4              int64
+	raw6              int64
+	frag4             int64
+	frag6             int64
+	unmeasuredRawFrag bool
 }
 
 // summaryFromEntries derives summaryStats from collected socket entries for
 // platforms without /proc/net/sockstat (macOS, Windows).
 func summaryFromEntries(entries []socketEntry) summaryStats {
-	s := summaryStats{totalSockets: int64(len(entries))}
+	s := summaryStats{
+		totalSockets:      int64(len(entries)),
+		unmeasuredRawFrag: true,
+	}
 	for _, e := range entries {
 		switch e.kind {
-		case sockTCP4:
-			if e.state == "TIME-WAIT" {
+		case sockTCP4, sockTCP6:
+			s.tcpTotal++
+			switch e.state {
+			case "TIME-WAIT":
 				s.tcpTimeWait++
-			} else {
-				s.tcp4InUse++
-				s.tcpAlloc++
-				// RFC 4022 / Linux Tcp: CurrEstab counts both ESTABLISHED and CLOSE-WAIT.
-				if e.state == "ESTAB" || e.state == "CLOSE-WAIT" {
-					s.tcpEstab++
+			case "CLOSE", "CLOSED":
+				s.tcpClosed++
+			default:
+				if e.kind == sockTCP4 {
+					s.tcp4InUse++
+				} else {
+					s.tcp6InUse++
 				}
-			}
-		case sockTCP6:
-			if e.state == "TIME-WAIT" {
-				s.tcpTimeWait++
-			} else {
-				s.tcp6InUse++
-				s.tcpAlloc++
+				// RFC 4022 / Linux Tcp: CurrEstab counts both ESTABLISHED and CLOSE-WAIT.
 				if e.state == "ESTAB" || e.state == "CLOSE-WAIT" {
 					s.tcpEstab++
 				}
@@ -383,27 +385,32 @@ func summaryFromEntries(entries []socketEntry) summaryStats {
 // formatSummary formats socket statistics in Linux iproute2 ss -s layout.
 func formatSummary(s summaryStats) string {
 	tcpInUse := s.tcp4InUse + s.tcp6InUse
-	tcpTotal := s.tcpAlloc + s.tcpTimeWait
-	tcpClosed := s.tcpAlloc - (tcpInUse - s.tcpTimeWait)
 	inet4 := s.raw4 + s.udp4 + s.tcp4InUse
 	inet6 := s.raw6 + s.udp6 + s.tcp6InUse
+
+	rawLine := fmt.Sprintf("RAW\t  %-9d %-9d %-9d\n", s.raw4+s.raw6, s.raw4, s.raw6)
+	fragLine := fmt.Sprintf("FRAG\t  %-9d %-9d %-9d\n", s.frag4+s.frag6, s.frag4, s.frag6)
+	if s.unmeasuredRawFrag {
+		rawLine = fmt.Sprintf("RAW\t  %-9s %-9s %-9s\n", "-", "-", "-")
+		fragLine = fmt.Sprintf("FRAG\t  %-9s %-9s %-9s\n", "-", "-", "-")
+	}
 
 	return fmt.Sprintf(
 		"Total: %d\n"+
 			"TCP:   %d (estab %d, closed %d, orphaned %d, timewait %d)\n\n"+
 			"Transport Total     IP        IPv6\n"+
-			"RAW\t  %-9d %-9d %-9d\n"+
+			"%s"+
 			"UDP\t  %-9d %-9d %-9d\n"+
 			"TCP\t  %-9d %-9d %-9d\n"+
 			"INET\t  %-9d %-9d %-9d\n"+
-			"FRAG\t  %-9d %-9d %-9d\n\n",
+			"%s\n",
 		s.totalSockets,
-		tcpTotal, s.tcpEstab, tcpClosed, s.tcpOrphans, s.tcpTimeWait,
-		s.raw4+s.raw6, s.raw4, s.raw6,
+		s.tcpTotal, s.tcpEstab, s.tcpClosed, s.tcpOrphans, s.tcpTimeWait,
+		rawLine,
 		s.udp4+s.udp6, s.udp4, s.udp6,
 		tcpInUse, s.tcp4InUse, s.tcp6InUse,
 		inet4+inet6, inet4, inet6,
-		s.frag4+s.frag6, s.frag4, s.frag6,
+		fragLine,
 	)
 }
 
