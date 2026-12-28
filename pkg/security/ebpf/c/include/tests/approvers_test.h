@@ -327,11 +327,22 @@ int test_open_sample_excluded() {
     bpf_map_update_elem(&open_flags_rdonly_approver, &zero, &rdonly_approver, BPF_ANY);
     __builtin_memset(syscall, 0, sizeof(*syscall));
     syscall->type = EVENT_OPEN;
+    syscall->policy.mode = DENY;
     syscall->open.dentry = (struct dentry *)&dummy_dentry;
     syscall->open.file.path_key.ino = 2004;
     syscall->open.file.path_key.mount_id = 1;
     syscall->open.flags = O_RDONLY;
-    assert_equals(open_approvers(syscall), APPROVED, "rule-approved open on excluded cgroup must remain approved");
+    assert_equals(approve_open_syscall(syscall), APPROVED, "rule-approved open on excluded cgroup must remain approved");
+
+    set_test_pid_cgroup(pid, 18, allowed_cgroup);
+    __builtin_memset(syscall, 0, sizeof(*syscall));
+    syscall->type = EVENT_OPEN;
+    syscall->policy.mode = ACCEPT;
+    syscall->open.dentry = (struct dentry *)&dummy_dentry;
+    syscall->open.file.path_key.ino = 2007;
+    syscall->open.file.path_key.mount_id = 1;
+    assert_equals(approve_open_syscall(syscall), APPROVED, "accept-mode sampled open must stay approved");
+    assert_equals((syscall->resolver.flags & RESOLVER_FLAG_SAMPLED), RESOLVER_FLAG_SAMPLED, "accept-mode sampled open must set RESOLVER_FLAG_SAMPLED");
 
     return 1;
 }
@@ -356,24 +367,24 @@ int test_static_sampling_admission() {
     }
 
     baloum_sleep(SEC_TO_NS(2));
-    u16 fair_rate = 12;
-    for (int i = 0; i < 3; i++) {
-        assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, 1001, fair_rate, threshold), 1, "noisy pid under 1/4 budget should allow");
+    u16 fair_rate = 16;
+    for (int i = 0; i < 12; i++) {
+        assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, 1001, fair_rate, threshold), 1, "single pid on idle host should burst up to 3/4 budget");
     }
     for (int i = 0; i < 5; i++) {
-        assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, 1001, fair_rate, threshold), 0, "noisy pid above 1/4 budget should drop without starving others");
+        assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, 1001, fair_rate, threshold), 0, "noisy pid above reserve share should drop without starving others");
     }
-    for (u32 pid = 1002; pid <= 1004; pid++) {
-        for (int i = 0; i < 3; i++) {
-            assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, pid, fair_rate, threshold), 1, "other pids should still get their 1/4 budget");
+    for (u32 pid = 1002; pid <= 1003; pid++) {
+        for (int i = 0; i < 2; i++) {
+            assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, pid, fair_rate, threshold), 1, "other pids should still get their 1/8 reserve share");
         }
-        assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, pid, fair_rate, threshold), 0, "other pids should also stop at 1/4 budget");
+        assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, pid, fair_rate, threshold), 0, "other pids should also stop at reserve share");
     }
-    assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, 1005, fair_rate, threshold), 0, "fifth pid should hit global ceiling");
+    assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, 1004, fair_rate, threshold), 0, "fourth pid should hit global ceiling");
 
     baloum_sleep(SEC_TO_NS(2));
-    for (int i = 0; i < 3; i++) {
-        assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, 1005, fair_rate, threshold), 1, "global rejection must not consume per-pid budget");
+    for (int i = 0; i < 12; i++) {
+        assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, 1004, fair_rate, threshold), 1, "global rejection must not consume per-pid reserve");
     }
 
     {

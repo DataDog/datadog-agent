@@ -78,42 +78,40 @@ static __always_inline u8 sampling_limiter_allow(u32 limiter_key, u32 pid, u16 r
     if (rate == 0) {
         return 1;
     }
-    if (pid == 0) {
-        return global_limiter_allow(limiter_key, rate, 1);
-    }
 
-    u16 pid_rate = rate >= 4 ? (rate >> 2) : rate;
     u64 now = bpf_ktime_get_ns();
-    struct rate_limiter_ctx *pid_ctx = bpf_map_lookup_elem(&open_sample_pid_limiters, &pid);
-    if (pid_ctx != NULL) {
-        u64 period = get_current_period(pid_ctx);
-        u64 delta = now > period ? now - period : 0;
-        if (delta <= SEC_TO_NS(1) && get_counter(pid_ctx) >= (u32)pid_rate) {
-            return 0;
-        }
-    }
-
-    if (!global_limiter_allow(limiter_key, rate, 1)) {
+    struct rate_limiter_ctx *global_ctx = bpf_map_lookup_elem(&global_rate_limiters, &limiter_key);
+    if (!global_ctx) {
         return 0;
     }
 
-    pid_ctx = bpf_map_lookup_elem(&open_sample_pid_limiters, &pid);
-    if (pid_ctx == NULL) {
-        struct rate_limiter_ctx new_ctx = new_rate_limiter(now, 1);
-        if (bpf_map_update_elem(&open_sample_pid_limiters, &pid, &new_ctx, BPF_NOEXIST) < 0) {
-            pid_ctx = bpf_map_lookup_elem(&open_sample_pid_limiters, &pid);
-            if (pid_ctx != NULL) {
-                inc_counter(pid_ctx, 1);
-            }
-        }
-    } else {
-        u64 period = get_current_period(pid_ctx);
-        if (now > period && (now - period) > SEC_TO_NS(1)) {
+    u64 period = get_current_period(global_ctx);
+    if (period == 0 || (now > period && (now - period) > SEC_TO_NS(1))) {
+        *global_ctx = new_rate_limiter(now, 1);
+        return 1;
+    }
+
+    u32 global_count = get_counter(global_ctx);
+    if (global_count >= (u32)rate) {
+        return 0;
+    }
+
+    if (pid != 0 && rate >= 8 && global_count >= (u32)((rate >> 1) + (rate >> 3))) {
+        u32 pid_reserve = rate >> 3;
+        struct rate_limiter_ctx *pid_ctx = bpf_map_lookup_elem(&open_sample_pid_limiters, &pid);
+        if (pid_ctx == NULL) {
+            struct rate_limiter_ctx new_ctx = new_rate_limiter(now, 1);
+            bpf_map_update_elem(&open_sample_pid_limiters, &pid, &new_ctx, BPF_ANY);
+        } else if (now > get_current_period(pid_ctx) && (now - get_current_period(pid_ctx)) > SEC_TO_NS(1)) {
             *pid_ctx = new_rate_limiter(now, 1);
+        } else if (get_counter(pid_ctx) >= pid_reserve) {
+            return 0;
         } else {
             inc_counter(pid_ctx, 1);
         }
     }
+
+    inc_counter(global_ctx, 1);
     return 1;
 }
 
@@ -687,19 +685,7 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_open_sample(str
     u64 now = bpf_ktime_get_ns();
 
     struct sample_entry_t *existing = bpf_map_lookup_elem(&open_samples, &key);
-    if (existing != NULL) {
-        if (sample_entry_is_stale(existing, now)) {
-            if (!sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, pid, event_sampling_open_rate, (u8)event_sampling_open_threshold)) {
-                return DISCARDED;
-            }
-            existing->cookie = gen_sample_cookie();
-            existing->last_refresh_ns = now;
-            if (syscall != NULL) {
-                syscall->sample_cookie = existing->cookie;
-            }
-            monitor_event_sample_sampled(EVENT_OPEN);
-            return SAMPLED;
-        }
+    if (existing != NULL && !sample_entry_is_stale(existing, now)) {
         if (sample_refresh_period_ns > 0 && syscall != NULL &&
             (now - existing->last_refresh_ns) >= sample_refresh_period_ns) {
             existing->last_refresh_ns = now;
@@ -709,6 +695,7 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_open_sample(str
         return DISCARDED;
     }
 
+    u64 update_flags = existing != NULL ? BPF_ANY : BPF_NOEXIST;
     if (!sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, pid, event_sampling_open_rate, (u8)event_sampling_open_threshold)) {
         return DISCARDED;
     }
@@ -717,7 +704,7 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_open_sample(str
         .cookie = gen_sample_cookie(),
         .last_refresh_ns = now,
     };
-    if (bpf_map_update_elem(&open_samples, &key, &new_entry, BPF_NOEXIST) < 0) {
+    if (bpf_map_update_elem(&open_samples, &key, &new_entry, update_flags) < 0) {
         return DISCARDED;
     }
 
@@ -731,7 +718,7 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_open_sample(str
 }
 
 
-static enum SYSCALL_STATE __attribute__((always_inline)) open_approvers(struct syscall_cache_t *syscall) {
+static __always_inline enum SYSCALL_STATE open_rule_approvers(struct syscall_cache_t *syscall) {
     enum SYSCALL_STATE state = approve_by_auid(syscall, EVENT_OPEN);
     if (state == DISCARDED) {
         state = approve_by_in_upper_layer(EVENT_OPEN, &syscall->open.file);
@@ -742,11 +729,6 @@ static enum SYSCALL_STATE __attribute__((always_inline)) open_approvers(struct s
     if (state == DISCARDED) {
         state = approve_by_basename(syscall->open.dentry, EVENT_OPEN);
     }
-
-    if (state == DISCARDED && approve_open_sample(syscall->open.dentry, &syscall->open.file, syscall) == SAMPLED) {
-        return SAMPLED;
-    }
-
     return state;
 }
 
@@ -1011,6 +993,57 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_syscall_with_tg
 static enum SYSCALL_STATE __attribute__((always_inline)) approve_syscall(struct syscall_cache_t *syscall, enum SYSCALL_STATE (*check_approvers)(struct syscall_cache_t *syscall)) {
     u32 tgid = bpf_get_current_pid_tgid() >> 32;
     return approve_syscall_with_tgid(tgid, syscall, check_approvers);
+}
+
+static __always_inline enum SYSCALL_STATE approve_open_syscall(struct syscall_cache_t *syscall) {
+    u32 tgid = bpf_get_current_pid_tgid() >> 32;
+    u8 need_sample = 0;
+
+    if (syscall->policy.mode != DENY) {
+        monitor_event_approved(syscall->type, POLICY_APPROVER_TYPE);
+        syscall->state = APPROVED;
+        need_sample = (syscall->policy.mode == ACCEPT);
+    } else {
+        syscall->state = open_rule_approvers(syscall);
+        need_sample = (syscall->state == DISCARDED);
+    }
+
+    if (need_sample && approve_open_sample(syscall->open.dentry, &syscall->open.file, syscall) == SAMPLED) {
+        if (syscall->policy.mode == ACCEPT) {
+            syscall->resolver.flags |= RESOLVER_FLAG_SAMPLED;
+        } else {
+            syscall->state = SAMPLED;
+        }
+    }
+
+    if (syscall->policy.mode != DENY) {
+        return syscall->state;
+    }
+
+    if (syscall->state == DISCARDED) {
+        monitor_event_rejected(syscall->type);
+    }
+
+    u64 *cookie = bpf_map_lookup_elem(&traced_pids, &tgid);
+    if (cookie != NULL) {
+        u64 now = bpf_ktime_get_ns();
+        struct activity_dump_config *config = lookup_or_delete_traced_pid(tgid, now, cookie);
+        if (config != NULL) {
+            if (mask_has_event(config->event_mask, syscall->type) && activity_dump_rate_limiter_allow(config->events_rate, *cookie, now, 0)) {
+                if (syscall->state == DISCARDED) {
+                    syscall->resolver.flags |= RESOLVER_FLAG_SAVED_BY_ACTIVITY_DUMP;
+                }
+                syscall->state = ACCEPTED;
+            }
+        }
+    }
+
+    if (syscall->state == SAMPLED) {
+        syscall->resolver.flags |= RESOLVER_FLAG_SAVED_BY_ACTIVITY_DUMP;
+        syscall->state = ACCEPTED;
+    }
+
+    return syscall->state;
 }
 
 #endif
