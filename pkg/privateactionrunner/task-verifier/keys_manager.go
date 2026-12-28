@@ -149,6 +149,8 @@ func decode(rawConfig state.RawConfig) (types.DecodedKey, error) {
 		return decodeX509RSA(k)
 	case types.KeyTypeED25519:
 		return decodeED25519(k)
+	case types.KeyTypeECDSA_P256:
+		return nil, fmt.Errorf("unsupported key type %s: agent-based Private Action Runner is not yet supported on Datadog Government (US1-FED) / FIPS sites", k.KeyType)
 	default:
 		return nil, fmt.Errorf("unsupported key type: %s", k.KeyType)
 	}

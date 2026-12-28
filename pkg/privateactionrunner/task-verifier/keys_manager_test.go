@@ -99,3 +99,49 @@ func TestEagerKeysManagerReturnsDirectorProofAfterProviderAttached(t *testing.T)
 	require.NotNil(t, proof)
 	assert.Equal(t, wantProof.TargetPath, proof.TargetPath)
 }
+
+func TestKeysManagerUnsupportedKeyTypes(t *testing.T) {
+	tests := []struct {
+		name      string
+		keyType   types.KeyType
+		wantError string
+	}{
+		{
+			name:      "ECDSA_P256 reports gov/FIPS unsupported message",
+			keyType:   types.KeyTypeECDSA_P256,
+			wantError: "unsupported key type ECDSA_P256: agent-based Private Action Runner is not yet supported on Datadog Government (US1-FED) / FIPS sites",
+		},
+		{
+			name:      "unknown key type reports generic unsupported message",
+			keyType:   types.KeyType("UNKNOWN"),
+			wantError: "unsupported key type: UNKNOWN",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rawKey, err := json.Marshal(types.RawKey{KeyType: tc.keyType})
+			require.NoError(t, err)
+
+			const targetPath = "datadog/42/AP_RUNNER_KEYS/key-1/config"
+			var gotStatus state.ApplyStatus
+			manager := NewKeyManager(rcmock.New()).(*keysManager)
+			manager.AgentConfigUpdateCallback(map[string]state.RawConfig{
+				targetPath: {
+					Config: rawKey,
+					Metadata: state.Metadata{
+						ID:      "key-1",
+						Product: state.ProductActionPlatformRunnerKeys,
+					},
+				},
+			}, func(_ string, status state.ApplyStatus) {
+				gotStatus = status
+			})
+
+			assert.Equal(t, state.ApplyStateError, gotStatus.State)
+			assert.Equal(t, tc.wantError, gotStatus.Error)
+			key, _ := manager.GetKey("key-1")
+			assert.Nil(t, key)
+		})
+	}
+}
