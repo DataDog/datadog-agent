@@ -238,4 +238,7 @@ common:release --workspace_status_command=bazel/tools/workspace-status.bat
 common:boringcrypto --@rules_go//go/toolchain:sdk_name=boringcrypto
 
 # Local development options --------------------------------------------------------------------------------------------
+# TEMPORARY, do not merge: repeat this test to check that it is stable on Windows CI.
+test --runs_per_test=//comp/core/configsync/impl:impl_test@50
+
 try-import %workspace%/user.bazelrc
