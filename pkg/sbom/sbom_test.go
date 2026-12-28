@@ -207,11 +207,14 @@ type fallbackReport struct {
 	testReport
 	osFallback bool
 	timeout    bool
+	size       bool
 }
 
 func (r fallbackReport) OSFallback() bool { return r.osFallback }
 
 func (r fallbackReport) OSFallbackAfterTimeout() bool { return r.timeout }
+
+func (r fallbackReport) OSFallbackForSize() bool { return r.size }
 
 func TestIsOSFallback(t *testing.T) {
 	tests := []struct {
@@ -245,6 +248,24 @@ func TestIsOSFallbackAfterTimeout(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Equal(t, tt.want, IsOSFallbackAfterTimeout(tt.report))
+		})
+	}
+}
+
+func TestIsOSFallbackForSize(t *testing.T) {
+	tests := []struct {
+		name   string
+		report Report
+		want   bool
+	}{
+		{name: "nil report"},
+		{name: "report without the method", report: testReport{}},
+		{name: "fallback after a timeout", report: fallbackReport{osFallback: true, timeout: true}},
+		{name: "fallback for the size", report: fallbackReport{size: true}, want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, IsOSFallbackForSize(tt.report))
 		})
 	}
 }

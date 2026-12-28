@@ -1,0 +1,24 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+enhancements:
+  - |
+    When the Agent on Linux crashes or is killed during an SBOM scan, for
+    example because the scan took all of its memory, the restarted Agent reads
+    only the OS packages of that host, container or image. If it ends again
+    during such a scan, the next one skips that host, container or image and
+    reports a failed scan. Full scans resume after seven days (for an image or a
+    container, by the first start of the Agent after those days) or with another
+    version of the Agent. Each limited scan logs a warning that names the file
+    to remove to lift all limits. That file is in ``run_path``, which the Helm
+    chart and the Operator keep on a volume. The sidecar that the Cluster Agent
+    injects has a volume at ``run_path`` only with a read-only root filesystem
+    or with ``admission_controller.agent_sidecar.kubelet_api_logging.enabled``.
+    On ECS a crash ends the task. On EC2 instances, mount a host volume at
+    ``run_path`` to keep the limits of the host and its images. On Fargate the
+    next task has new containers, whose scans start again in full.

@@ -43,8 +43,8 @@ type Collector interface {
 	Type() ScanType
 	// Init initializes the collector
 	Init(config.Component, option.Option[workloadmeta.Component]) error
-	// Scan performs a scan
-	Scan(context.Context, sbom.ScanRequest) sbom.ScanResult
+	// Scan performs a scan with options that the scanner derives from Options
+	Scan(context.Context, sbom.ScanRequest, sbom.ScanOptions) sbom.ScanResult
 	// Channel returns the channel to send scan results
 	Channel() chan sbom.ScanResult
 	// Options returns the collector options
@@ -88,11 +88,4 @@ func GetHostScanner() Collector {
 // GetProcfsScanner returns the fargate scanner
 func GetProcfsScanner() Collector {
 	return Collectors[ProcfsCollector]
-}
-
-// An OSOnlyScanner is a Collector whose later scans can read the OS packages
-// of its target alone, as the scanner asks after an application scan of the
-// target ran out of time.
-type OSOnlyScanner interface {
-	ScanOSOnly()
 }

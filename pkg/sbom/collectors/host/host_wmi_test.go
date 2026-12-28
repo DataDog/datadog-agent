@@ -236,7 +236,7 @@ func TestScan(t *testing.T) {
 		})
 		scanCtx, endScans := context.WithTimeout(t.Context(), time.Hour)
 		defer endScans()
-		result := c.Scan(scanCtx, nil)
+		result := c.Scan(scanCtx, nil, sbom.ScanOptions{})
 		require.NoError(t, result.Error, "a query that ends before the deadline of its scan")
 		assert.Equal(t, "wmi", result.GenerationMethod)
 		assert.Equal(t, &Report{
@@ -252,7 +252,7 @@ func TestScan(t *testing.T) {
 		setQuery(t, func(query string, dst interface{}, args ...interface{}) error {
 			return errors.Join(hotfixes(kbs...)(query, dst, args...), denied)
 		})
-		result = c.Scan(scanCtx, nil)
+		result = c.Scan(scanCtx, nil, sbom.ScanOptions{})
 		assert.ErrorIs(t, result.Error, denied)
 		assert.Nil(t, result.Report)
 		assert.Equal(t, "wmi", result.GenerationMethod)
@@ -266,7 +266,7 @@ func TestScan(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
 		defer cancel()
 		done := make(chan sbom.ScanResult, 1)
-		go func() { done <- c.Scan(ctx, nil) }()
+		go func() { done <- c.Scan(ctx, nil, sbom.ScanOptions{}) }()
 		select {
 		case result = <-done:
 		case <-time.After(5 * time.Second):
@@ -327,7 +327,7 @@ func TestInit(t *testing.T) {
 	setQuery(t, func(string, interface{}, ...interface{}) error { return nil })
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	result := c.Scan(ctx, nil)
+	result := c.Scan(ctx, nil, sbom.ScanOptions{})
 	require.NoError(t, result.Error)
 	version, err := winutil.GetWindowsBuildString()
 	require.NoError(t, err)

@@ -119,13 +119,13 @@ func TestScanNothingFound(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := tt.root.write(t)
-			c := &Collector{
-				trivyCollector: trivy.NewCollectorForCLI(),
-				opts:           sbom.ScanOptions{Analyzers: []string{trivy.OSAnalyzers, trivy.LanguagesAnalyzers}},
-			}
-			c.timedOut.Store(tt.timedOut)
+			c := &Collector{trivyCollector: trivy.NewCollectorForCLI()}
 
-			result := c.Scan(t.Context(), NewScanRequest(dir))
+			result := c.Scan(t.Context(), NewScanRequest(dir), sbom.ScanOptions{
+				Analyzers:    []string{trivy.OSAnalyzers, trivy.LanguagesAnalyzers},
+				AfterTimeout: tt.timedOut,
+			})
+			assert.Equal(t, tt.timedOut, sbom.IsOSFallbackAfterTimeout(result.Report))
 			if tt.want == "" {
 				assert.NoError(t, result.Error)
 				return
@@ -160,7 +160,7 @@ func TestScanFirstTimeout(t *testing.T) {
 	// half of the deadline, and the OS scan fits in the other half.
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 	defer cancel()
-	result := c.Scan(ctx, NewScanRequest(dir))
+	result := c.Scan(ctx, NewScanRequest(dir), c.opts)
 	assert.ErrorIs(t, result.Error, ErrNothingFound)
 	assert.True(t, sbom.IsOSFallbackAfterTimeout(result.Report), "the application scan ran in time")
 }
@@ -172,7 +172,7 @@ func TestScanMissingRoot(t *testing.T) {
 		trivyCollector: trivy.NewCollectorForCLI(),
 		opts:           sbom.ScanOptions{Analyzers: []string{trivy.OSAnalyzers}},
 	}
-	result := c.Scan(t.Context(), NewScanRequest(filepath.Join(t.TempDir(), "missing")))
+	result := c.Scan(t.Context(), NewScanRequest(filepath.Join(t.TempDir(), "missing")), c.opts)
 	assert.ErrorIs(t, result.Error, trivy.ErrRootUnreadable)
 	assert.NotErrorIs(t, result.Error, ErrNothingFound)
 }

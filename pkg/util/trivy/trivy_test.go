@@ -26,6 +26,7 @@ import (
 	"time"
 
 	cdx "github.com/CycloneDX/cyclonedx-go"
+	"github.com/DataDog/agent-payload/v5/cyclonedx_v1_4"
 	"github.com/aquasecurity/trivy/pkg/fanal/analyzer"
 	"github.com/aquasecurity/trivy/pkg/fanal/artifact"
 	ftypes "github.com/aquasecurity/trivy/pkg/fanal/types"
@@ -38,6 +39,7 @@ import (
 
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
+	"github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/sbom"
 	"github.com/DataDog/datadog-agent/pkg/sbom/usage"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
@@ -1294,11 +1296,14 @@ func TestEncodeResults(t *testing.T) {
 // TestReportOSFallback checks that a report built from a fallback tells so,
 // and why, and carries the metadata property for the readers of the SBOM.
 func TestReportOSFallback(t *testing.T) {
-	for _, fb := range []fallback{noFallback, errorFallback, timeoutFallback} {
+	var failed *Report // of a failed scan
+	assert.False(t, failed.OSFallback() || failed.OSFallbackAfterTimeout() || failed.OSFallbackForSize())
+	for _, fb := range []fallback{noFallback, errorFallback, timeoutFallback, sizeFallback} {
 		report, err := newReport("id", &types.Report{ArtifactName: "root", ArtifactType: ftypes.TypeFilesystem}, cyclonedx.NewMarshaler(""), reportOptions{fallback: fb})
 		require.NoError(t, err)
-		assert.Equal(t, fb != noFallback, report.OSFallback(), "fallback %d", fb)
+		assert.Equal(t, fb == errorFallback || fb == timeoutFallback, report.OSFallback(), "fallback %d", fb)
 		assert.Equal(t, fb == timeoutFallback, report.OSFallbackAfterTimeout(), "fallback %d", fb)
+		assert.Equal(t, fb == sizeFallback, report.OSFallbackForSize(), "fallback %d", fb)
 
 		var values []string
 		for _, property := range report.ToCycloneDX().GetMetadata().GetProperties() {
@@ -1311,6 +1316,153 @@ func TestReportOSFallback(t *testing.T) {
 		} else {
 			assert.Empty(t, values)
 		}
+	}
+}
+
+// TestBuildReportSize checks that a report whose SBOM passes the size limit
+// lists the OS packages alone and tells so, and that one without OS packages, or
+// whose OS packages pass the limit, comes with an error that stops the retries.
+func TestBuildReportSize(t *testing.T) {
+	packages := func(prefix string, n int) []ftypes.Package {
+		pkgs := make([]ftypes.Package, n)
+		for i := range pkgs {
+			pkgs[i] = ftypes.Package{Name: fmt.Sprintf("%s-%d", prefix, i), Version: "1.2.3"}
+		}
+		return pkgs
+	}
+	const limit = 6000 // bytes, between the SBOM of 10 packages and that of 100
+	tests := []struct {
+		name     string
+		os, app  int // packages
+		fallback fallback
+		maxSize  int
+		want     int // packages, or 0 for an error
+	}{
+		{name: "both fit", os: 5, app: 5, maxSize: limit, want: 10},
+		{name: "application packages over the limit", os: 5, app: 100, maxSize: limit, want: 5},
+		{name: "application packages over the limit, no OS package", app: 100, maxSize: limit},
+		{name: "OS packages over the limit", os: 100, app: 5, maxSize: limit},
+		{name: "OS packages over the limit after a timeout", os: 100, fallback: timeoutFallback, maxSize: limit},
+		{name: "no limit", os: 5, app: 100, want: 105},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			results := types.Results{
+				{Target: "alpine", Class: types.ClassOSPkg, Packages: packages("os", tt.os)},
+				{Target: "package-lock.json", Class: types.ClassLangPkg, Type: ftypes.Npm, Packages: packages("app", tt.app)},
+			}
+			c := &Collector{config: collectorConfig{maxSize: tt.maxSize}, marshaler: cyclonedx.NewMarshaler("")}
+			// A container chooses the name of its scan.
+			name := "web\n" + strings.Repeat("a", 1000)
+			report, err := c.buildReport(&types.Report{ArtifactName: name, ArtifactType: ftypes.TypeContainerImage, Results: results}, "id", tt.fallback, time.Now(), false)
+			if tt.want == 0 {
+				assert.ErrorIs(t, err, sbom.ErrScanNotSupported)
+				assert.NotContains(t, err.Error(), "\n")
+				assert.Less(t, len(err.Error()), 500)
+				assert.Equal(t, tt.fallback == timeoutFallback, sbom.IsOSFallbackAfterTimeout(report), "the scanner reads a timeout in the report")
+				return
+			}
+			require.NoError(t, err)
+
+			var n int
+			for _, component := range report.ToCycloneDX().GetComponents() {
+				if component.GetType() == cyclonedx_v1_4.Classification_CLASSIFICATION_LIBRARY {
+					n++
+				}
+			}
+			assert.Equal(t, tt.want, n)
+			assert.Equal(t, tt.want == tt.os, report.OSFallbackForSize())
+			assert.Equal(t, "id", report.ID())
+		})
+	}
+}
+
+// TestCollectorMaxSize checks that an SBOM of the Agent fits a payload, that one
+// cut to its OS packages keeps its dependencies, its short bom-refs and its usage
+// index, and that the log tells of it. sbomgen, which prints its SBOMs, takes any
+// size.
+func TestCollectorMaxSize(t *testing.T) {
+	assert.Zero(t, NewCollectorForCLI().config.maxSize)
+
+	cfg := configmock.New(t)
+	cfg.Set("sbom.compute_dependencies", true, model.SourceAgentRuntime)
+	cfg.Set("sbom.simplify_bom_refs", true, model.SourceAgentRuntime)
+	cfg.Set("sbom.enrichment.usage.enabled", true, model.SourceAgentRuntime)
+	c, err := NewCollector(cfg)
+	require.NoError(t, err)
+	assert.Equal(t, 10<<20-64<<10, c.config.maxSize, "the intake takes 10 MiB, with the tags of the target")
+	const limit = 8000 // bytes, which an SBOM of 41 packages passes only with their usage
+	c.config.maxSize = limit
+
+	build := func(osCount, appCount int) (*Report, error) {
+		packages := func(kind string, n int) []ftypes.Package {
+			pkgs := make([]ftypes.Package, n)
+			for i := range pkgs {
+				name := fmt.Sprintf("%s-%d", kind, i)
+				pkgs[i] = ftypes.Package{ID: name, Name: name, Version: "1.2.3", Identifier: ftypes.PkgIdentifier{UID: name}, FilePath: "lib/" + name, InstalledFiles: []string{"lib/" + name}}
+			}
+			return pkgs
+		}
+		results := types.Results{
+			{Target: "alpine", Class: types.ClassOSPkg, Type: ftypes.Alpine, Packages: packages("os", osCount)},
+			{Target: "Node.js", Class: types.ClassLangPkg, Type: ftypes.NodePkg, Packages: packages("app", appCount)},
+		}
+		report := &types.Report{ArtifactName: "web\n1", ArtifactType: ftypes.TypeContainerImage, Results: results}
+		report.Metadata.OS = &ftypes.OS{Family: ftypes.Alpine, Name: "3.20.0"}
+		return c.buildReport(report, "id", noFallback, time.Now(), false)
+	}
+
+	for _, tt := range []struct {
+		name     string
+		os, apps int // packages
+		want     int // packages, or 0 for an error
+	}{
+		{name: "under the limit", os: 1, apps: 1, want: 2},
+		{name: "over the limit", os: 1, apps: 40, want: 1},
+		{name: "over the limit without OS packages", apps: 41},
+		{name: "over the limit with OS packages alone", os: 40, apps: 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			logger, err := log.LoggerFromWriterWithMinLevel(&logs, log.WarnLvl)
+			require.NoError(t, err)
+			log.SetupLogger(logger, "warn")
+			t.Cleanup(func() { log.SetupLogger(log.Disabled(), "off") })
+
+			over := fmt.Sprint("over the limit of ", limit)
+			report, err := build(tt.os, tt.apps)
+			if tt.want == 0 {
+				assert.ErrorIs(t, err, sbom.ErrScanNotSupported)
+				assert.ErrorContains(t, err, over)
+				return
+			}
+			require.NoError(t, err)
+			cut := tt.want == tt.os
+			// The scanner finds the method of report by its name.
+			assert.Equal(t, cut, sbom.IsOSFallbackForSize(report))
+			assert.Equal(t, cut, strings.Contains(logs.String(), over))
+			assert.NotContains(t, logs.String(), "web\n1", "a container writes this name")
+
+			bom, index := report.ToCycloneDX(), report.UsageIndex()
+			var refs, indexed []string // of the packages
+			for _, component := range bom.GetComponents() {
+				if component.GetType() == cyclonedx_v1_4.Classification_CLASSIFICATION_LIBRARY {
+					refs = append(refs, component.GetBomRef())
+				}
+				if component.GetType() == cyclonedx_v1_4.Classification_CLASSIFICATION_OPERATING_SYSTEM {
+					assert.Equal(t, "3.20.0", component.GetVersion(), "the version of the OS")
+				}
+			}
+			assert.Len(t, refs, tt.want)
+			assert.NotEmpty(t, bom.GetDependencies())
+			assert.Less(t, len(fmt.Sprint(refs)), 20, "long bom-refs")
+			require.NotNil(t, index)
+			assert.Equal(t, bom.GetSerialNumber(), index.Serial())
+			for i := range index.Len() {
+				indexed = append(indexed, index.Component(i).BOMRef)
+			}
+			assert.ElementsMatch(t, refs, indexed)
+		})
 	}
 }
 

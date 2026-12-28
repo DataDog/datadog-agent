@@ -1,4 +1,5 @@
 load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 # containerd.go uses //go:build containerd && trivy
 # gazelle:build_tags containerd,trivy
@@ -21,5 +22,42 @@ go_library(
         "//pkg/util/option",
         "//pkg/util/trivy",
         "@com_github_containerd_containerd_v2//client",
+    ],
+)
+
+dd_agent_go_test(
+    name = "containerd_test",
+    srcs = ["containerd_test.go"],
+    embed = [":containerd"],
+    gotags_sets = [[
+        "cel",
+        "containerd",
+        "trivy",
+    ]],
+    include_default = False,
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [
+        "//comp/core/config",
+        "//comp/core/log/def",
+        "//comp/core/log/mock",
+        "//comp/core/workloadmeta/def",
+        "//comp/core/workloadmeta/fx-mock",
+        "//comp/core/workloadmeta/mock",
+        "//pkg/sbom",
+        "//pkg/util/containerd",
+        "//pkg/util/containerd/fake",
+        "//pkg/util/fxutil",
+        "//pkg/util/option",
+        "//pkg/util/trivy",
+        "@com_github_containerd_containerd_v2//client",
+        "@com_github_containerd_containerd_v2//core/content",
+        "@com_github_containerd_containerd_v2//core/images",
+        "@com_github_containerd_containerd_v2//core/mount",
+        "@com_github_containerd_containerd_v2//core/snapshots",
+        "@com_github_opencontainers_go_digest//:go-digest",
+        "@com_github_opencontainers_image_spec//specs-go/v1:specs-go",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+        "@org_uber_go_fx//:fx",
     ],
 )

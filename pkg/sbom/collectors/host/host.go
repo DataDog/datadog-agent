@@ -17,7 +17,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"syscall"
 
 	"github.com/DataDog/agent-payload/v5/cyclonedx_v1_4"
@@ -44,9 +43,6 @@ type Collector struct {
 	opts           sbom.ScanOptions
 
 	closed bool
-
-	// timedOut is set once an application scan of the host ran out of time.
-	timedOut atomic.Bool
 }
 
 // Init initialize the host collector
@@ -62,12 +58,10 @@ func (c *Collector) Init(cfg config.Component, _ option.Option[workloadmeta.Comp
 }
 
 // Scan performs a scan
-func (c *Collector) Scan(ctx context.Context, request sbom.ScanRequest) sbom.ScanResult {
+func (c *Collector) Scan(ctx context.Context, request sbom.ScanRequest, opts sbom.ScanOptions) sbom.ScanResult {
 	path := request.ID() // for host request, ID == path
 	log.Infof("host scan request [%v]", path)
 
-	opts := c.opts
-	opts.AfterTimeout = c.timedOut.Load()
 	report, err := c.trivyCollector.ScanFilesystem(ctx, path, opts, true)
 	if err == nil {
 		// The report stays with the error: the scanner reads a timeout in it.
@@ -204,13 +198,4 @@ func readOSRelease(root, name string) ([]byte, error) {
 		return nil, fmt.Errorf("%s: not a regular file", path)
 	}
 	return io.ReadAll(io.LimitReader(f, maxOSRelease))
-}
-
-// ScanOSOnly makes the later scans of the host read its OS packages alone,
-// until the Agent restarts: its application scan ran out of time, and the
-// next one would too.
-func (c *Collector) ScanOSOnly() {
-	if !c.timedOut.Swap(true) {
-		log.Warnf("The application scan of the host ran out of time: the host SBOM lists its OS packages alone until the Agent restarts")
-	}
 }

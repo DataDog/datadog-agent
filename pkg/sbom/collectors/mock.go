@@ -41,8 +41,8 @@ func (m *MockCollector) Init(cfg config.Component, opt option.Option[workloadmet
 }
 
 // Scan performs a scan
-func (m *MockCollector) Scan(ctx context.Context, request sbom.ScanRequest) sbom.ScanResult {
-	args := m.Called(ctx, request)
+func (m *MockCollector) Scan(ctx context.Context, request sbom.ScanRequest, opts sbom.ScanOptions) sbom.ScanResult {
+	args := m.Called(ctx, request, opts)
 	return args.Get(0).(sbom.ScanResult)
 }
 

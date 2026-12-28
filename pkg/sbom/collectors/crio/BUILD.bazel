@@ -1,4 +1,5 @@
 load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 # crio.go uses //go:build crio && trivy
 # gazelle:build_tags crio,trivy
@@ -19,5 +20,33 @@ go_library(
         "//pkg/util/crio",
         "//pkg/util/option",
         "//pkg/util/trivy",
+    ],
+)
+
+dd_agent_go_test(
+    name = "crio_test",
+    srcs = ["crio_test.go"],
+    embed = [":crio"],
+    gotags_sets = [[
+        "crio",
+        "trivy",
+    ]],
+    include_default = False,
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [
+        "//comp/core/config",
+        "//comp/core/log/def",
+        "//comp/core/log/mock",
+        "//comp/core/workloadmeta/def",
+        "//comp/core/workloadmeta/fx-mock",
+        "//comp/core/workloadmeta/mock",
+        "//pkg/sbom",
+        "//pkg/util/crio",
+        "//pkg/util/fxutil",
+        "//pkg/util/option",
+        "//pkg/util/trivy",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+        "@org_uber_go_fx//:fx",
     ],
 )

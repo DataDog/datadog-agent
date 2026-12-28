@@ -869,7 +869,8 @@ func (p *processor) processImageSBOM(img *workloadmeta.ContainerImageMetadata, r
 
 	// An SBOM sent before the first container of the image runs leaves the
 	// image waiting, as the usage comes with that container. An SBOM of the
-	// OS packages alone leaves the full SBOM of a later scan waiting.
+	// OS packages alone that a later scan can replace leaves the SBOM of that
+	// scan waiting.
 	if p.usageEnrichment && cyclosbom.Status == workloadmeta.Success && !cyclosbom.OSFallback {
 		delete(p.heldImages, img.ID)
 		if inUse {
@@ -884,7 +885,8 @@ func (p *processor) processImageSBOM(img *workloadmeta.ContainerImageMetadata, r
 // packages merged into it, for usageGracePeriod at most, counted from the
 // first time it waited, and while usage can come. It waits when its index
 // holds an anchor, or, without an index, when it lists an OS package, which a
-// report of packages covers. An SBOM of the OS packages alone goes out at once.
+// report of packages covers. An SBOM of the OS packages alone that a later scan
+// can replace goes out at once.
 func (p *processor) imageWaitsForUsage(imgID string, s *workloadmeta.SBOM, inUse bool, now time.Time) bool {
 	if !p.usageEnrichment || !inUse || s.Status != workloadmeta.Success || s.OSFallback || !p.usageAvailable(now) {
 		return false

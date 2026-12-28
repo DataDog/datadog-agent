@@ -25,7 +25,8 @@ type ScanOptions struct {
 	Fast             bool
 	OverlayFsScan    bool
 	// AfterTimeout reads the OS packages alone, in place of an application
-	// scan of the target that ran out of time, and marks the SBOM so.
+	// scan of the target that ran out of time or that the Agent ended during,
+	// and marks the SBOM so.
 	AfterTimeout bool
 	// Products enables the Splunk and WebLogic analyzers in a scan with
 	// application analyzers. The host collector sets it.

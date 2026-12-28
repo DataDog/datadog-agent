@@ -664,7 +664,7 @@ func TestPendingReportsMerge(t *testing.T) {
 }
 
 // osFallbackImage marks the SBOM of img as listing the OS packages alone,
-// left by a scan that failed or ran out of time.
+// left by a scan that failed, ran out of time, or ended the Agent.
 func osFallbackImage(img *workloadmeta.ContainerImageMetadata) *workloadmeta.ContainerImageMetadata {
 	img.SBOM.OSFallback = true
 	return img

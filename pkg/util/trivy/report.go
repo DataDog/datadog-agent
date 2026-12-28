@@ -23,6 +23,7 @@ import (
 	"github.com/aquasecurity/trivy/pkg/sbom/cyclonedx"
 	sbomio "github.com/aquasecurity/trivy/pkg/sbom/io"
 	"github.com/aquasecurity/trivy/pkg/types"
+	"google.golang.org/protobuf/proto"
 )
 
 const imageCreatedPropertyKey = "datadog:image:Created"
@@ -33,6 +34,7 @@ type Report struct {
 	bom        *cyclonedx_v1_4.Bom
 	fallback   fallback
 	usageIndex *usage.Index
+	tracked    int // components that can get runtime usage
 }
 
 // A fallback tells why a report lists the OS packages alone, if it does.
@@ -41,7 +43,19 @@ type fallback int
 const (
 	noFallback      fallback = iota
 	errorFallback            // the application scan failed
-	timeoutFallback          // the application scan ran out of time
+	timeoutFallback          // the application scan ran out of time, or the Agent ended during it
+	sizeFallback             // the SBOM of the application scan passed the size limit
+)
+
+const (
+	// maxSBOMSize bounds the size of a report. The intake drops a payload of
+	// more than 10 MiB, of which 64 KiB are left to the tags of the target and
+	// to RunningReplaced.
+	maxSBOMSize = 10<<20 - 64<<10
+
+	// usageSize is the most bytes that LastSeenRunning, HasSetSuidBit and
+	// RunningAsRoot add to a component.
+	usageSize = 83
 )
 
 type reportOptions struct {
@@ -85,8 +99,9 @@ func newReport(id string, report *types.Report, marshaler cyclonedx.Marshaler, o
 	bom14, convertedRef := bomconvert.ConvertBOMWithRefs(bom, opts.simplifyBomRefs)
 
 	var index *usage.Index
+	var tracked int
 	if opts.usageIndex {
-		index = buildUsageIndex(report, refs, convertedRef, bom14.GetSerialNumber(), opts.scanStart, time.Now(), opts.mergedSbin)
+		index, tracked = buildUsageIndex(report, refs, convertedRef, bom14.GetSerialNumber(), opts.scanStart, time.Now(), opts.mergedSbin)
 		telemetry.SBOMUsageIndexSize.Observe(float64(index.Size()))
 	}
 
@@ -95,6 +110,7 @@ func newReport(id string, report *types.Report, marshaler cyclonedx.Marshaler, o
 		bom:        bom14,
 		fallback:   opts.fallback,
 		usageIndex: index,
+		tracked:    tracked,
 	}, nil
 }
 
@@ -128,6 +144,12 @@ func appendSBOMOSFallback(bom *cdx.BOM) {
 	})
 }
 
+// size returns the size of the SBOM of r in its protobuf form, once each
+// component that can get runtime usage holds it.
+func (r *Report) size() int {
+	return proto.Size(r.bom) + usageSize*r.tracked
+}
+
 // ToCycloneDX returns the report as a CycloneDX SBOM
 func (r *Report) ToCycloneDX() *cyclonedx_v1_4.Bom {
 	return r.bom
@@ -139,15 +161,23 @@ func (r *Report) ID() string {
 }
 
 // OSFallback reports whether the report lists the OS packages alone because
-// the scan with application analyzers failed or ran out of time.
+// the scan with application analyzers failed or ran out of time, or the Agent
+// ended during it.
 func (r *Report) OSFallback() bool {
-	return r != nil && r.fallback != noFallback
+	return r != nil && (r.fallback == errorFallback || r.fallback == timeoutFallback)
 }
 
 // OSFallbackAfterTimeout reports whether the report lists the OS packages
-// alone because the application scan ran out of time.
+// alone because the application scan ran out of time, or the Agent ended during
+// it.
 func (r *Report) OSFallbackAfterTimeout() bool {
 	return r != nil && r.fallback == timeoutFallback
+}
+
+// OSFallbackForSize reports whether the report lists the OS packages alone
+// because the SBOM of the application scan passed the size limit.
+func (r *Report) OSFallbackForSize() bool {
+	return r != nil && r.fallback == sizeFallback
 }
 
 // UsageIndex returns the usage index of the SBOM of the report, nil when the

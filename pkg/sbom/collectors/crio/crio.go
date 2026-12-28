@@ -73,8 +73,8 @@ func (c *Collector) Init(cfg config.Component, wmeta option.Option[workloadmeta.
 }
 
 // Scan performs the scan using CRI-O methods
-func (c *Collector) Scan(ctx context.Context, request sbom.ScanRequest) sbom.ScanResult {
-	if !c.opts.OverlayFsScan {
+func (c *Collector) Scan(ctx context.Context, request sbom.ScanRequest, opts sbom.ScanOptions) sbom.ScanResult {
+	if !opts.OverlayFsScan {
 		return sbom.ScanResult{Error: errors.New("overlayfs direct scan is not enabled, but required to scan CRI-O images")}
 	}
 
@@ -99,7 +99,7 @@ func (c *Collector) Scan(ctx context.Context, request sbom.ScanRequest) sbom.Sca
 	}
 
 	scanner := c.trivyCollector.ScanCRIOImageFromOverlayFS
-	report, err := scanner(ctx, imageMeta, c.crioClient, c.opts)
+	report, err := scanner(ctx, imageMeta, c.crioClient, opts)
 
 	scanResult := sbom.ScanResult{
 		Error:            err,
