@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
@@ -79,6 +80,24 @@ func TestContainerForEndpoint(t *testing.T) {
 		got, ok := e.ContainerForEndpoint(netip.MustParseAddrPort(ep))
 		assert.Equal(t, want, got, ep)
 		assert.Equal(t, want != "", ok, ep)
+	}
+}
+
+func TestContainerForEndpointSkipsCompletedPods(t *testing.T) {
+	wmeta := newTestWorkloadmeta(t)
+	// workloadmeta still lists a finished job pod whose IP the cluster gave to a new pod.
+	setPod(wmeta, "job", "10.42.0.9", false, map[string][]int{"c-job": {8080}})
+	job, err := wmeta.GetKubernetesPod("job")
+	require.NoError(t, err)
+	job.Phase = "Succeeded"
+	wmeta.Set(job)
+	setPod(wmeta, "web", "10.42.0.9", false, map[string][]int{"c-web": nil})
+	e := &dogtelExtension{workloadmeta: wmeta}
+
+	for _, ep := range []string{"10.42.0.9:8080", "10.42.0.9:45000"} {
+		got, ok := e.ContainerForEndpoint(netip.MustParseAddrPort(ep))
+		assert.True(t, ok, ep)
+		assert.Equal(t, "c-web", got, ep)
 	}
 }
 

@@ -40,7 +40,8 @@ func (e *dogtelExtension) ContainerTags(containerID string) []string {
 }
 
 // containerIndex maps local addresses to the containers that own them, from workloadmeta:
-// pod IPs (not host-network pods, which share the node's) and container network IPs.
+// pod IPs and container network IPs. Host-network pods share the node's IP, and the cluster
+// reuses the IPs of completed pods, which workloadmeta keeps listing, so neither is indexed.
 type containerIndex struct {
 	wmeta workloadmeta.Component
 	now   func() time.Time
@@ -87,7 +88,7 @@ func (x *containerIndex) rebuild() {
 	byAddr := make(map[netip.Addr][]addrOwner)
 	for _, pod := range x.wmeta.ListKubernetesPods() {
 		addr, err := netip.ParseAddr(pod.IP)
-		if pod.HostNetwork || err != nil {
+		if pod.HostNetwork || pod.Phase == "Succeeded" || pod.Phase == "Failed" || err != nil {
 			continue
 		}
 		for _, c := range pod.Containers {
