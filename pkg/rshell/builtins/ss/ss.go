@@ -356,7 +356,8 @@ func summaryFromEntries(entries []socketEntry) summaryStats {
 			} else {
 				s.tcp4InUse++
 				s.tcpAlloc++
-				if e.state == "ESTAB" {
+				// RFC 4022 / Linux Tcp: CurrEstab counts both ESTABLISHED and CLOSE-WAIT.
+				if e.state == "ESTAB" || e.state == "CLOSE-WAIT" {
 					s.tcpEstab++
 				}
 			}
@@ -366,7 +367,7 @@ func summaryFromEntries(entries []socketEntry) summaryStats {
 			} else {
 				s.tcp6InUse++
 				s.tcpAlloc++
-				if e.state == "ESTAB" {
+				if e.state == "ESTAB" || e.state == "CLOSE-WAIT" {
 					s.tcpEstab++
 				}
 			}

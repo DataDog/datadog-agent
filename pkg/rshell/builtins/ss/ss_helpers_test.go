@@ -209,3 +209,23 @@ func TestSummaryFromEntries(t *testing.T) {
 		"FRAG\t  0         0         0        \n\n"
 	assert.Equal(t, want, got)
 }
+
+func TestSummaryFromEntriesCountsCloseWaitAsEstab(t *testing.T) {
+	entries := []socketEntry{
+		{kind: sockTCP4, state: "ESTAB"},
+		{kind: sockTCP4, state: "CLOSE-WAIT"},
+		{kind: sockTCP6, state: "ESTAB"},
+		{kind: sockTCP6, state: "CLOSE-WAIT"},
+		{kind: sockTCP4, state: "FIN-WAIT-1"},
+		{kind: sockTCP6, state: "LISTEN"},
+		{kind: sockTCP4, state: "TIME-WAIT"},
+		{kind: sockUnix, state: "CLOSE-WAIT"},
+	}
+	got := summaryFromEntries(entries)
+	assert.Equal(t, int64(8), got.totalSockets)
+	assert.Equal(t, int64(4), got.tcpEstab)
+	assert.Equal(t, int64(3), got.tcp4InUse)
+	assert.Equal(t, int64(3), got.tcp6InUse)
+	assert.Equal(t, int64(6), got.tcpAlloc)
+	assert.Equal(t, int64(1), got.tcpTimeWait)
+}
