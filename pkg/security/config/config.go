@@ -429,7 +429,7 @@ type RuntimeSecurityConfig struct {
 	// default_value: true
 	EventSamplingOpenEnabled bool
 
-	// description: EventSamplingOpenRate defines the rate at which the agent should sample open events
+	// description: EventSamplingOpenRate defines the global per-second rate cap for sampled open events (each PID is capped at 1/4 of rates >= 4)
 	// visibility: private
 	// default_value: 500
 	EventSamplingOpenRate int

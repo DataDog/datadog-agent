@@ -90,6 +90,7 @@ var bpfMapNames = []string{
 	"ns_flow_to_netw",
 	"open_flags_appr",
 	"open_flags_rdon",
+	"open_sample_pid",
 	"open_samples",
 	"otel_attrs_gen_",
 	"otel_span_attrs",

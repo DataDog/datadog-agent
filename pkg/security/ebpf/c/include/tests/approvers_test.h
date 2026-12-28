@@ -344,15 +344,36 @@ int test_static_sampling_admission() {
 
     baloum_sleep(SEC_TO_NS(2));
     for (int i = 0; i < 10; i++) {
-        assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, rate, threshold), 1, "static limiter under rate should allow");
+        assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, 0, rate, threshold), 1, "static limiter under rate should allow");
     }
     for (int i = 0; i < 5; i++) {
-        assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, rate, threshold), 0, "static limiter above rate should drop");
+        assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, 0, rate, threshold), 0, "static limiter above rate should drop");
     }
 
     baloum_sleep(SEC_TO_NS(2));
     for (int i = 0; i < 15; i++) {
-        assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, 0, threshold), 1, "static limiter with rate == 0 should allow");
+        assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, 1001, 0, threshold), 1, "static limiter with rate == 0 should allow");
+    }
+
+    baloum_sleep(SEC_TO_NS(2));
+    u16 fair_rate = 12;
+    for (int i = 0; i < 3; i++) {
+        assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, 1001, fair_rate, threshold), 1, "noisy pid under 1/4 budget should allow");
+    }
+    for (int i = 0; i < 5; i++) {
+        assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, 1001, fair_rate, threshold), 0, "noisy pid above 1/4 budget should drop without starving others");
+    }
+    for (u32 pid = 1002; pid <= 1004; pid++) {
+        for (int i = 0; i < 3; i++) {
+            assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, pid, fair_rate, threshold), 1, "other pids should still get their 1/4 budget");
+        }
+        assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, pid, fair_rate, threshold), 0, "other pids should also stop at 1/4 budget");
+    }
+    assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, 1005, fair_rate, threshold), 0, "fifth pid should hit global ceiling");
+
+    baloum_sleep(SEC_TO_NS(2));
+    for (int i = 0; i < 3; i++) {
+        assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, 1005, fair_rate, threshold), 1, "global rejection must not consume per-pid budget");
     }
 
     {
@@ -378,20 +399,20 @@ int test_dynamic_sampling_admission() {
 
     baloum_sleep(SEC_TO_NS(2));
     for (int i = 0; i < 20; i++) {
-        assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, rate, threshold), 1, "Zone 1 below threshold should always allow");
+        assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, 0, rate, threshold), 1, "Zone 1 below threshold should always allow");
     }
 
     baloum_sleep(SEC_TO_NS(2));
     for (int i = 0; i < 10; i++) {
-        assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, rate, threshold), 1, "Zone 2 under rate should allow");
+        assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, 0, rate, threshold), 1, "Zone 2 under rate should allow");
     }
     for (int i = 0; i < 4; i++) {
-        assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, rate, threshold), 0, "Zone 2 above rate should drop");
+        assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, 0, rate, threshold), 0, "Zone 2 above rate should drop");
     }
 
     baloum_sleep(SEC_TO_NS(2));
     for (int i = 0; i < 3; i++) {
-        assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, rate, threshold), 0, "Zone 3 critical pressure must drop");
+        assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, 0, rate, threshold), 0, "Zone 3 critical pressure must drop");
     }
     {
         u32 k = EVENT_OPEN;
@@ -400,13 +421,13 @@ int test_dynamic_sampling_admission() {
         assert_equals(s->max_pressure, 100, "max_pressure should round 99.6% usage to 100");
         s->max_pressure = 0;
     }
-    assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, rate, threshold), 0, "Zone 3 >100% pressure must drop");
+    assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, 0, rate, threshold), 0, "Zone 3 >100% pressure must drop");
 
     // Verify rate == 0 remains unlimited in Zone 1 and Zone 2, while Zone 3 still drops.
     baloum_sleep(SEC_TO_NS(2));
-    assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, 0, threshold), 1, "rate == 0 in Zone 1 should allow");
-    assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, 0, threshold), 1, "rate == 0 in Zone 2 should allow");
-    assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, 0, threshold), 0, "rate == 0 in Zone 3 should still drop");
+    assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, 0, 0, threshold), 1, "rate == 0 in Zone 1 should allow");
+    assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, 0, 0, threshold), 1, "rate == 0 in Zone 2 should allow");
+    assert_equals(sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, 0, 0, threshold), 0, "rate == 0 in Zone 3 should still drop");
 
     u32 open_key = EVENT_OPEN;
     struct event_sample_stats_t *stats = bpf_map_lookup_elem(&fb_event_sample_stats, &open_key);

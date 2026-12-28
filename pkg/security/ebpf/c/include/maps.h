@@ -114,6 +114,7 @@ BPF_LRU_MAP(syscall_usage, u32, struct syscall_usage_t, 1) // max entries will b
 BPF_LRU_MAP(sock_cookie_pid, u64, u32, 1); // max entries will be overridden at runtime
 BPF_LRU_MAP(memfd_tracking, struct memfd_key_t, u32, 1024)
 BPF_LRU_MAP(open_samples, struct process_path_key_t, struct sample_entry_t, 1) // max entries will be overridden at runtime
+BPF_LRU_MAP(open_sample_pid_limiters, u32, struct rate_limiter_ctx, 1) // max entries will be overridden at runtime
 BPF_LRU_MAP(pid_path_keys, u32, struct path_key_t, 1) // max entries will be overridden at runtime
 BPF_LRU_MAP(bind_samples, struct bind_connect_sample_key_t, struct sample_entry_t, 1) // max entries will be overridden at runtime
 BPF_LRU_MAP(connect_samples, struct bind_connect_sample_key_t, struct sample_entry_t, 1) // max entries will be overridden at runtime

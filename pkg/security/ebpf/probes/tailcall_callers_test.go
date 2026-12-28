@@ -64,6 +64,11 @@ func TestAllMapSpecEditorsExcludedCgroups(t *testing.T) {
 			if tc.want {
 				assert.Equal(t, uint32(ExcludedCgroupsMaxEntries), editor.MaxEntries)
 			}
+			pidEditor, pidOK := editors["open_sample_pid_limiters"]
+			assert.Equal(t, tc.opts.EventSamplingOpenEnabled, pidOK)
+			if tc.opts.EventSamplingOpenEnabled {
+				assert.Equal(t, uint32(OpenSamplePidLimitersMaxEntries), pidEditor.MaxEntries)
+			}
 		})
 	}
 }

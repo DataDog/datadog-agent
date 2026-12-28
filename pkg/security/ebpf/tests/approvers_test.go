@@ -79,7 +79,7 @@ func TestOpenSampleExcluded(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			spec := loadColSpec(t)
-			for _, mapName := range []string{"open_samples", "pid_path_keys", "excluded_cgroups", "pid_cache", "proc_cache"} {
+			for _, mapName := range []string{"open_samples", "open_sample_pid_limiters", "pid_path_keys", "excluded_cgroups", "pid_cache", "proc_cache"} {
 				if m, ok := spec.Maps[mapName]; ok {
 					m.MaxEntries = 16
 				}
@@ -133,6 +133,9 @@ func TestStaticSamplingAdmission(t *testing.T) {
 	spec, err := ebpf.LoadCollectionSpecFromReader(reader)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if m, ok := spec.Maps["open_sample_pid_limiters"]; ok {
+		m.MaxEntries = 16
 	}
 
 	constants := map[string]uint64{

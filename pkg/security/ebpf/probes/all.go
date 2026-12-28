@@ -38,7 +38,8 @@ const (
 	ConnectSamplesMaxEntries = 10000
 	// ExcludedCgroupsMaxEntries sizes the excluded_cgroups LRU: it holds host/systemd cgroup
 	// inodes plus container cgroups whose v2 profile is excluded or disabled.
-	ExcludedCgroupsMaxEntries = 4096
+	ExcludedCgroupsMaxEntries       = 4096
+	OpenSamplePidLimitersMaxEntries = 4096
 )
 
 var (
@@ -315,6 +316,10 @@ func AllMapSpecEditors(numCPU int, opts MapSpecEditorOpts, kv *kernel.Version) m
 		}
 		editors["open_samples"] = manager.MapSpecEditor{
 			MaxEntries: OpenSamplesMaxEntries,
+			EditorFlag: manager.EditMaxEntries,
+		}
+		editors["open_sample_pid_limiters"] = manager.MapSpecEditor{
+			MaxEntries: OpenSamplePidLimitersMaxEntries,
 			EditorFlag: manager.EditMaxEntries,
 		}
 	}

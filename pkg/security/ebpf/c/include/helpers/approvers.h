@@ -74,11 +74,54 @@ static void __attribute__((always_inline)) monitor_event_sample_sampled(u64 even
     __sync_fetch_and_add(&stats->events_sampled, 1);
 }
 
-static __always_inline u8 sampling_admission_check(u64 event_type, u32 limiter_key, u16 rate, u8 threshold) {
+static __always_inline u8 sampling_limiter_allow(u32 limiter_key, u32 pid, u16 rate) {
+    if (rate == 0) {
+        return 1;
+    }
+    if (pid == 0) {
+        return global_limiter_allow(limiter_key, rate, 1);
+    }
+
+    u16 pid_rate = rate >= 4 ? (rate >> 2) : rate;
+    u64 now = bpf_ktime_get_ns();
+    struct rate_limiter_ctx *pid_ctx = bpf_map_lookup_elem(&open_sample_pid_limiters, &pid);
+    if (pid_ctx != NULL) {
+        u64 period = get_current_period(pid_ctx);
+        u64 delta = now > period ? now - period : 0;
+        if (delta <= SEC_TO_NS(1) && get_counter(pid_ctx) >= (u32)pid_rate) {
+            return 0;
+        }
+    }
+
+    if (!global_limiter_allow(limiter_key, rate, 1)) {
+        return 0;
+    }
+
+    pid_ctx = bpf_map_lookup_elem(&open_sample_pid_limiters, &pid);
+    if (pid_ctx == NULL) {
+        struct rate_limiter_ctx new_ctx = new_rate_limiter(now, 1);
+        if (bpf_map_update_elem(&open_sample_pid_limiters, &pid, &new_ctx, BPF_NOEXIST) < 0) {
+            pid_ctx = bpf_map_lookup_elem(&open_sample_pid_limiters, &pid);
+            if (pid_ctx != NULL) {
+                inc_counter(pid_ctx, 1);
+            }
+        }
+    } else {
+        u64 period = get_current_period(pid_ctx);
+        if (now > period && (now - period) > SEC_TO_NS(1)) {
+            *pid_ctx = new_rate_limiter(now, 1);
+        } else {
+            inc_counter(pid_ctx, 1);
+        }
+    }
+    return 1;
+}
+
+static __always_inline u8 sampling_admission_check(u64 event_type, u32 limiter_key, u32 pid, u16 rate, u8 threshold) {
     u64 dynamic_sampling_enabled = 0;
     LOAD_CONSTANT("dynamic_sampling_enabled", dynamic_sampling_enabled);
     if (!dynamic_sampling_enabled) {
-        return (rate == 0) || global_limiter_allow(limiter_key, rate, 1);
+        return sampling_limiter_allow(limiter_key, pid, rate);
     }
 
 #if USE_RING_BUFFER == 1
@@ -97,7 +140,7 @@ static __always_inline u8 sampling_admission_check(u64 event_type, u32 limiter_k
             if (pressure_pct < threshold) {
                 allowed = 1;
             } else if (pressure_pct < SAMPLING_PRESSURE_CRITICAL) {
-                allowed = (rate == 0) || global_limiter_allow(limiter_key, rate, 1);
+                allowed = sampling_limiter_allow(limiter_key, pid, rate);
             }
 
             // Look up the per-CPU stats entry after all helper calls so Clang never spills
@@ -122,7 +165,7 @@ static __always_inline u8 sampling_admission_check(u64 event_type, u32 limiter_k
     }
 #endif
 
-    return (rate == 0) || global_limiter_allow(limiter_key, rate, 1);
+    return sampling_limiter_allow(limiter_key, pid, rate);
 }
 
 // gen_sample_cookie returns a non-zero 64-bit cookie (0 is reserved as "unset").
@@ -233,7 +276,7 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_bind_connect_sa
     struct sample_entry_t *existing = bpf_map_lookup_elem(samples, &key);
     if (existing != NULL) {
         if (sample_entry_is_stale(existing, now)) {
-            if (!sampling_admission_check(event_type, limiter_key, rate, threshold)) {
+            if (!sampling_admission_check(event_type, limiter_key, 0, rate, threshold)) {
                 return DISCARDED;
             }
             existing->cookie = gen_sample_cookie();
@@ -253,7 +296,7 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_bind_connect_sa
         return DISCARDED;
     }
 
-    if (!sampling_admission_check(event_type, limiter_key, rate, threshold)) {
+    if (!sampling_admission_check(event_type, limiter_key, 0, rate, threshold)) {
         return DISCARDED;
     }
 
@@ -631,6 +674,7 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_open_sample(str
     };
     if (syscall_pid_tgid != 0 && syscall_pid_tgid != bpf_get_current_pid_tgid()) {
         key.ppid = pid;
+        key.padding = 1;
         struct proc_cache_t *pc = get_proc_cache(pid);
         if (pc != NULL) {
             __builtin_memcpy(&key.comm, &pc->entry.comm, sizeof(key.comm));
@@ -645,7 +689,7 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_open_sample(str
     struct sample_entry_t *existing = bpf_map_lookup_elem(&open_samples, &key);
     if (existing != NULL) {
         if (sample_entry_is_stale(existing, now)) {
-            if (!sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, event_sampling_open_rate, (u8)event_sampling_open_threshold)) {
+            if (!sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, pid, event_sampling_open_rate, (u8)event_sampling_open_threshold)) {
                 return DISCARDED;
             }
             existing->cookie = gen_sample_cookie();
@@ -665,7 +709,7 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_open_sample(str
         return DISCARDED;
     }
 
-    if (!sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, event_sampling_open_rate, (u8)event_sampling_open_threshold)) {
+    if (!sampling_admission_check(EVENT_OPEN, OPEN_SAMPLE_LIMITER, pid, event_sampling_open_rate, (u8)event_sampling_open_threshold)) {
         return DISCARDED;
     }
 
