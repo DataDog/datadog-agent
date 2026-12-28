@@ -146,11 +146,17 @@ func (s *ELFStream) readSections(ctx context.Context, inputSize int64) error {
 		if uint64(sectionHeader.Name) >= uint64(len(nameTable)) {
 			return fmt.Errorf("invalid section %d name", i)
 		}
-		nameLen := strings.IndexByte(nameTableText[int(sectionHeader.Name):], 0)
+		// Scan at most maxSectionNameLen+1 bytes, even when sections share a long name.
+		name := nameTableText[int(sectionHeader.Name):]
+		name = name[:min(len(name), maxSectionNameLen+1)]
+		nameLen := strings.IndexByte(name, 0)
+		if nameLen < 0 && len(name) > maxSectionNameLen {
+			return unsupported("section %d name exceeds %d bytes", i, maxSectionNameLen)
+		}
 		if nameLen < 0 {
 			return fmt.Errorf("invalid section %d name", i)
 		}
-		name := nameTableText[int(sectionHeader.Name) : int(sectionHeader.Name)+nameLen]
+		name = name[:nameLen]
 		s.sections[i] = outputSection{header: sectionHeader, name: name, inputOffset: sectionHeader.Off}
 	}
 	return nil

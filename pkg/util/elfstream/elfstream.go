@@ -45,6 +45,9 @@ const (
 	// maxSectionNames bounds the section-name table read into memory. It matches
 	// the profiler's own ELF reader (pfelf's maxBytesLargeSection).
 	maxSectionNames = 16 << 20
+	// maxSectionNameLen bounds each section name, so sections sharing one long
+	// name can't make the name scan quadratic. Real names are far shorter.
+	maxSectionNameLen = 4 << 10
 )
 
 // StreamOptions selects extra content. Debug sections, notes and static symbol

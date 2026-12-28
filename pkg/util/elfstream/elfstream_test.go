@@ -266,6 +266,13 @@ func TestELFStreamRejectsOversizedSectionNames(t *testing.T) {
 	r := &virtualELF{prefix: input, size: int64(len(input)) + maxSectionNames + 1}
 	require.ErrorIs(t, checkInput(t, r, r.size), ErrUnsupported)
 	require.Less(t, r.maxRead, 4096, "the oversized table must not be read")
+
+	// A single name over its bound is rejected too.
+	input = testELF(t, binary.LittleEndian)
+	names := append(append([]byte{0}, bytes.Repeat([]byte{'a'}, maxSectionNameLen+1)...), 0)
+	changeSection(t, input, 10, func(sh *elf.Section64) { sh.Off, sh.Size = uint64(len(input)), uint64(len(names)) })
+	input = append(input, names...)
+	require.ErrorIs(t, checkInput(t, bytes.NewReader(input), int64(len(input))), ErrUnsupported)
 }
 
 func TestELFStreamLargeSectionsUseBoundedReads(t *testing.T) {
@@ -551,7 +558,7 @@ func TestELFStreamSectionMetadata(t *testing.T) {
 
 func TestELFStreamSectionNames(t *testing.T) {
 	t.Parallel()
-	name := ".debug_" + string(bytes.Repeat([]byte("x"), 8192))
+	name := ".debug_" + string(bytes.Repeat([]byte("x"), 1024))
 	t.Run("input", func(t *testing.T) {
 		t.Parallel()
 		input := testELF(t, binary.LittleEndian)
