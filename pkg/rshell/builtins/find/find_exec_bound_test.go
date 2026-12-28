@@ -6,10 +6,13 @@
 package find_test
 
 import (
+	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -100,4 +103,80 @@ func TestFindExecNormalSubstitutionUnaffected(t *testing.T) {
 	stdout, stderr, code = testutil.RunScript(t, "find sub -name f.txt -execdir echo {} \\;", dir, opts...)
 	assert.Equal(t, 0, code, "stderr=%q", stderr)
 	assert.Equal(t, "./f.txt\n", stdout)
+}
+
+type epipeWriter struct{}
+
+func (epipeWriter) Write([]byte) (int, error) { return 0, syscall.EPIPE }
+
+// TestFindExecBrokenPipePreservesPredicateSemantics verifies that when a child
+// command run via find -exec hits a broken stdout pipe (EPIPE), find preserves
+// the child's exit code for predicate evaluation rather than unconditionally
+// treating the predicate as false.
+func TestFindExecBrokenPipePreservesPredicateSemantics(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("hello\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "z.txt"), []byte("world\n"), 0o644))
+
+	t.Run("echo returning 0 on EPIPE evaluates true and does not trigger -o -quit", func(t *testing.T) {
+		var errBuf bytes.Buffer
+		_, _, code := testutil.RunScript(t,
+			"find . \\( -exec echo {} \\; -o -quit \\) -name z.txt -exec cat missing_sentinel \\;",
+			dir,
+			interp.AllowedPaths([]string{dir}),
+			interp.StdIO(nil, epipeWriter{}, &errBuf),
+		)
+		assert.Equal(t, 0, code)
+		assert.Contains(t, errBuf.String(), "missing_sentinel",
+			"find must continue past EPIPE to visit z.txt instead of triggering -o -quit")
+	})
+
+	t.Run("child returning non-zero after EPIPE still evaluates false", func(t *testing.T) {
+		var errBuf bytes.Buffer
+		_, _, code := testutil.RunScript(t,
+			"find a.txt -exec cat missing_operand {} \\; -o -exec cat fallback_sentinel \\;",
+			dir,
+			interp.AllowedPaths([]string{dir}),
+			interp.StdIO(nil, epipeWriter{}, &errBuf),
+		)
+		assert.Equal(t, 0, code)
+		assert.Contains(t, errBuf.String(), "missing_operand")
+		assert.Contains(t, errBuf.String(), "fallback_sentinel",
+			"child returning non-zero alongside broken pipe must still take the -o fallback")
+	})
+}
+
+// TestFindExecPipelineHeadNoSpuriousQuit verifies the real pipeline case
+// `find ... -exec echo ... \; -o -quit | head -n 1`: once head -n 1 closes the
+// pipe and subsequent echo invocations hit SIGPIPE/EPIPE, find must still treat
+// echo (exit 0) as matched rather than executing -o -quit and stopping early.
+func TestFindExecPipelineHeadNoSpuriousQuit(t *testing.T) {
+	dir := t.TempDir()
+	dir1 := filepath.Join(dir, "d1")
+	dir2 := filepath.Join(dir, "d2")
+	require.NoError(t, os.Mkdir(dir1, 0o755))
+	require.NoError(t, os.Mkdir(dir2, 0o755))
+	// 150 files * ~2.5 KiB per echo line ≈ 375 KiB, well above the 64 KiB OS
+	// pipe buffer so head -n 1 closes the pipe while find is still in d1.
+	for i := range 150 {
+		require.NoError(t, os.WriteFile(filepath.Join(dir1, fmt.Sprintf("f%03d", i)), nil, 0o644))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir2, "sentinel.txt"), nil, 0o644))
+
+	pad := strings.Repeat("x", 2500)
+	script := fmt.Sprintf(
+		"find d1 d2 \\( -exec echo %s {} \\; -o -quit \\) -name sentinel.txt -exec cat missing_sentinel \\; | head -n 1",
+		pad,
+	)
+	stdout, stderr, code := testutil.RunScript(t, script, dir, interp.AllowedPaths([]string{dir}))
+	assert.Equal(t, 0, code)
+	assert.Equal(t, fmt.Sprintf("%s d1\n", pad), stdout)
+	assert.Contains(t, stderr, "missing_sentinel",
+		"find must finish d1 and reach d2/sentinel.txt without -o -quit firing on broken pipe")
+
+	// Also exercise the exact expression from the review comment.
+	stdout, stderr, code = testutil.RunScript(t, "find . -exec echo {} \\; -o -quit | head -n 1", dir, interp.AllowedPaths([]string{dir}))
+	assert.Equal(t, 0, code)
+	assert.Equal(t, ".\n", stdout)
+	assert.Empty(t, stderr)
 }

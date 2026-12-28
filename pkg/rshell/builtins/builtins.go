@@ -443,8 +443,9 @@ type CallContext struct {
 
 	// RunCommand executes a builtin command within the shell's sandbox.
 	// dir overrides the working directory for path resolution.
-	// Returns the command's exit code, or ErrChildBrokenPipe if the child
-	// encountered a broken stdout pipe (SIGPIPE).
+	// Returns the command's exit code. If the child encountered a broken
+	// stdout pipe (SIGPIPE), returns the child's exit code alongside
+	// ErrChildBrokenPipe.
 	RunCommand func(ctx context.Context, dir string, name string, args []string) (uint8, error)
 
 	// RunCommandWithStdin is like RunCommand but lets the caller supply a

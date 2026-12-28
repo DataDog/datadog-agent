@@ -1080,7 +1080,7 @@ func (r *Runner) call(ctx context.Context, pos syntax.Pos, args []string, setup 
 			}
 			result := cmdFn(ctx, child, cmdArgs)
 			if builtins.IsBrokenPipe(childOut.Err()) {
-				return 0, builtins.ErrChildBrokenPipe
+				return result.Code, builtins.ErrChildBrokenPipe
 			}
 			if result.Code == 0 {
 				if msg := builtins.WriteErrorMessage(cmdName, childOut.Err()); msg != "" {
