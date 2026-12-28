@@ -222,6 +222,10 @@ func (lr *lineReader) close() {
 	lr.closeCurrent()
 }
 
+func (lr *lineReader) openInputFile(file string) (io.ReadCloser, error) {
+	return lr.callCtx.OpenFile(lr.ctx, file, os.O_RDONLY, 0)
+}
+
 func (lr *lineReader) openNextFile() bool {
 	lr.closeCurrent()
 	for lr.fileIdx < len(lr.files) {
@@ -243,7 +247,7 @@ func (lr *lineReader) openNextFile() bool {
 			return true
 		}
 
-		f, err := lr.callCtx.OpenFile(lr.ctx, file, os.O_RDONLY, 0)
+		f, err := lr.openInputFile(file)
 		if err != nil {
 			if ctxErr := lr.ctx.Err(); ctxErr != nil {
 				lr.fatalErr = ctxErr

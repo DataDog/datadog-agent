@@ -571,7 +571,6 @@ var builtinPerCommandSymbols = map[string][]string{
 		"fmt.Sprintf",         // 🟢 string formatting; pure function, no I/O.
 		"io.Closer",           // 🟢 interface for releasing the identity-pinned read handle readAllBounded keeps open across -i's write-back; no capability by itself.
 		"io.EOF",              // 🟢 sentinel error value signaling normal end of input; pure constant.
-		"io.NopCloser",        // 🟢 wraps a Reader with a no-op Close; no side effects.
 		"io.ReadCloser",       // 🟢 interface type; no side effects.
 		"io.Reader",           // 🟢 interface type; parameter type for the shared scan-loop helper (processReader) shared by the streaming and -i paths; no side effects by itself.
 		"maps.Copy",           // 🟢 copies key-value pairs between in-memory maps; pure function, no I/O.
