@@ -7,9 +7,11 @@
 package installer
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -251,22 +253,13 @@ func (s *packageBaseSuite) RunInstallScript(params ...string) {
 		err := s.RunInstallScriptWithError(params...)
 		require.NoErrorf(s.T(), err, "installer not properly installed. logs: \n%s\n%s", s.Env().RemoteHost.MustExecute("cat /tmp/datadog-installer-stdout.log || true"), s.Env().RemoteHost.MustExecute("cat /tmp/datadog-installer-stderr.log || true"))
 	case InstallMethodAnsible:
-		// Install the datadog.dd collection with the pre-baked ansible, then install the agent
+		// Use the datadog.dd collection pre-baked with ansible, then install the agent
 		ansiblePrefix := s.ansiblePathPrefix(s.os)
 		collectionVersion := os.Getenv("E2E_DATADOG_DD_COLLECTION_VERSION")
 		if collectionVersion == "" {
 			collectionVersion = "6.5.0"
 		}
-		for i := 0; i < 3; i++ {
-			collectionInstallCmd := fmt.Sprintf("%sansible-galaxy collection install -vvv datadog.dd:%s", ansiblePrefix, collectionVersion)
-			if _, err := s.Env().RemoteHost.Execute(collectionInstallCmd); err == nil {
-				break
-			}
-			if i == 2 {
-				s.Require().FailNow("failed to install ansible-galaxy collection after 3 attempts")
-			}
-			time.Sleep(time.Second)
-		}
+		s.ensureDatadogCollection(ansiblePrefix, collectionVersion)
 
 		// Write the playbook. InstallScriptEnv sets datadog_installer_registry to the
 		// pipeline OCI registry (installtesting.datad0g.com), which
@@ -362,6 +355,59 @@ func (s *packageBaseSuite) ansiblePathPrefix(flavor e2eos.Descriptor) string {
 		s.T().Fatalf("no ansible pre-baked into the %s e2e AMI", flavor)
 		return ""
 	}
+}
+
+// ensureDatadogCollection makes the datadog.dd collection at version available
+// to the host's ansible. The e2e AMIs pre-bake it (ami-builder
+// precache_ansible.sh), so Ansible Galaxy is only contacted when the AMI holds
+// another version, e.g. after a Renovate bump that has not reached the AMIs yet.
+func (s *packageBaseSuite) ensureDatadogCollection(ansiblePrefix, version string) {
+	// Execute combines stdout and stderr: drop stderr so ansible warnings don't break the JSON.
+	output, err := s.Env().RemoteHost.Execute(fmt.Sprintf("%sansible-galaxy collection list datadog.dd --format json 2>/dev/null", ansiblePrefix))
+	var installed []string
+	if err == nil {
+		installed, err = collectionVersions(output, "datadog.dd")
+	}
+	if err == nil && slices.Contains(installed, version) {
+		s.T().Logf("datadog.dd %s is pre-baked on the host, skipping the Ansible Galaxy install", version)
+		return
+	}
+	if err != nil {
+		s.T().Logf("WARNING: cannot list the datadog.dd collections on the host: %v", err)
+	}
+	s.T().Logf("WARNING: datadog.dd %s is not pre-baked on the host (found %v): installing it at runtime from Ansible Galaxy, "+
+		"so this test depends on galaxy.ansible.com. Rebuild the e2e AMIs with this version (ami-builder precache_ansible.sh).", version, installed)
+
+	installCmd := fmt.Sprintf("%sansible-galaxy collection install -vvv datadog.dd:%s", ansiblePrefix, version)
+	for i := 0; i < 3; i++ {
+		if i > 0 {
+			time.Sleep(time.Second)
+		}
+		if _, err = s.Env().RemoteHost.Execute(installCmd); err == nil {
+			return
+		}
+	}
+	s.Require().FailNowf("failed to install ansible-galaxy collection after 3 attempts", "last error: %v", err)
+}
+
+// collectionVersions returns the versions of the fqcn collection in the output
+// of `ansible-galaxy collection list --format json`, which maps each collections
+// path to the collections it holds, e.g.
+// {"/usr/share/ansible/collections/ansible_collections": {"datadog.dd": {"version": "6.5.0"}}}
+func collectionVersions(listOutput, fqcn string) ([]string, error) {
+	var paths map[string]map[string]struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal([]byte(listOutput), &paths); err != nil {
+		return nil, fmt.Errorf("cannot parse ansible-galaxy collection list output %q: %w", listOutput, err)
+	}
+	var versions []string
+	for _, collections := range paths {
+		if c, ok := collections[fqcn]; ok {
+			versions = append(versions, c.Version)
+		}
+	}
+	return versions, nil
 }
 
 func (s *packageBaseSuite) writeAnsiblePlaybook(env map[string]string, params ...string) string {
