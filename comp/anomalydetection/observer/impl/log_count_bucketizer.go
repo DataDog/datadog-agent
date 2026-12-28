@@ -113,7 +113,7 @@ func (b *materializedLogCountBucketizer) observe(
 	}
 	anchor := timestamp
 	if namespace == LogErrorCountExtractorName {
-		// Use fixed boundaries across gaps without filling those gaps.
+		// Align buckets to fixed wall-clock boundaries.
 		anchor -= anchor % b.config.BucketSeconds
 	}
 	if state != nil {
@@ -151,7 +151,9 @@ func (b *materializedLogCountBucketizer) observe(
 		}
 	}
 
-	state.values[bucketEnd] += metric.Value
+	if metric.Value != 0 {
+		state.values[bucketEnd] += metric.Value
+	}
 
 	lastEnd := bucketEnd
 	activeThrough := timestamp + b.config.IdleTTLSeconds

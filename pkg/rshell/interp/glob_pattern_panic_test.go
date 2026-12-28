@@ -45,7 +45,7 @@ func TestBraceGeneratedInvalidGlobDoesNotPanic(t *testing.T) {
 			prog, err := ParseScript(script, "")
 			require.NoError(t, err)
 
-			rerr := r.Run(context.Background(), prog)
+			rerr := r.Run(t.Context(), prog)
 			// The run must terminate with a normal exit status, never the
 			// recovered-panic sentinel or any other non-ExitStatus error.
 			if rerr != nil {

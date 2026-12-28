@@ -266,6 +266,11 @@
         "enabled": false
       },
       {
+        "description": "Pause Bazel base image updates until the ddbuild mirror pins can be updated in sync",
+        "matchFileNames": ["deps/images/images.MODULE.bazel"],
+        "enabled": false
+      },
+      {
         "description": "Label Bazel base image digest bumps with dependencies-bazel so deps-tidy repins MODULE.bazel.lock",
         "matchFileNames": ["deps/images/images.MODULE.bazel"],
         "labels": ["dependencies", "dependencies-bazel", "changelog/no-changelog", "qa/no-code-change"]

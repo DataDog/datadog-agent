@@ -475,7 +475,7 @@ func (m *manifestCollection) newCollector(target discovery.Target) (watcher.Coll
 	return watcher.NewCluster(target, nodes, m.runCfg.APIClient.Cl, m.runCfg.ClusterID), nil
 }
 
-// newWatcher returns the watcher of a target, on the informer that the existing pipeline uses for it.
+// newWatcher returns the watcher of a target, on the informer that the check shares with the existing pipeline.
 func (m *manifestCollection) newWatcher(target discovery.Target) (*watcher.Watcher, error) {
 	informer, err := target.Resource.NewInformer(m.runCfg.OrchestratorInformerFactory, target.GVR)
 	if err != nil {

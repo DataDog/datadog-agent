@@ -24,7 +24,7 @@ import (
 func TestGetAPIKeyHonorsCanceledContext(t *testing.T) {
 	config := mock.New(t)
 	config.SetInTest("dd_url", "http://127.0.0.1:1")
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
 	_, err := GetAPIKey(ctx, config, "proof", "")
@@ -39,7 +39,7 @@ func TestGetAPIKeyRefusesPlaintextOIDCExchange(t *testing.T) {
 	config := mock.New(t)
 	config.SetInTest("dd_url", server.URL)
 
-	_, err := GetAPIKey(context.Background(), config, "oidc-header.payload.signature", "")
+	_, err := GetAPIKey(t.Context(), config, "oidc-header.payload.signature", "")
 
 	require.ErrorContains(t, err, "requires an HTTPS endpoint")
 	assert.Zero(t, requests.Load())
@@ -59,7 +59,7 @@ func TestGetAPIKeyDoesNotFollowRedirectsWithOIDCProof(t *testing.T) {
 
 	for name, targetSite := range map[string]string{"primary site": "", "explicit target site": server.URL} {
 		t.Run(name, func(t *testing.T) {
-			_, err := GetAPIKey(context.Background(), config, "oidc-header.payload.signature", targetSite)
+			_, err := GetAPIKey(t.Context(), config, "oidc-header.payload.signature", targetSite)
 
 			require.ErrorContains(t, err, "307")
 			assert.Zero(t, redirected.Load())
@@ -78,12 +78,12 @@ func TestGetAPIKeyVerifiesTLSForOIDCProofDespiteSkipSSLValidation(t *testing.T) 
 	config.SetInTest("dd_url", server.URL)
 	config.SetInTest("skip_ssl_validation", true)
 
-	_, err := GetAPIKey(context.Background(), config, "oidc-header.payload.signature", "")
+	_, err := GetAPIKey(t.Context(), config, "oidc-header.payload.signature", "")
 	require.ErrorContains(t, err, "certificate")
 	assert.Zero(t, requests.Load(), "the workload token reached an unverified server")
 
 	TrustOIDCExchangeCertificate(t, server.Certificate())
-	_, err = GetAPIKey(context.Background(), config, "oidc-header.payload.signature", "")
+	_, err = GetAPIKey(t.Context(), config, "oidc-header.payload.signature", "")
 	require.ErrorContains(t, err, "401")
 	assert.EqualValues(t, 1, requests.Load())
 }
@@ -99,7 +99,7 @@ func TestGetAPIKeyKeepsSkipSSLValidationForNonOIDCProofs(t *testing.T) {
 	config.SetInTest("dd_url", server.URL)
 	config.SetInTest("skip_ssl_validation", true)
 
-	_, _ = GetAPIKey(context.Background(), config, "aws-proof", "")
+	_, _ = GetAPIKey(t.Context(), config, "aws-proof", "")
 	assert.EqualValues(t, 1, requests.Load())
 }
 

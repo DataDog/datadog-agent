@@ -7,7 +7,7 @@ package observerimpl
 
 import (
 	"fmt"
-	"maps"
+	"slices"
 	"sync"
 	"testing"
 
@@ -18,16 +18,15 @@ import (
 )
 
 type pipelineStubDetector struct {
-	name               string
-	ref                observer.SeriesRef
-	ready              bool
-	calls              int
-	detected           []observer.MetricKind
-	types              []metrics.MetricType
-	aggregates         []observer.Aggregate
-	removed            []observer.SeriesRef
-	resetCalls         int
-	metricAggregations map[metrics.MetricType]observer.Aggregate
+	name        string
+	ref         observer.SeriesRef
+	ready       bool
+	calls       int
+	detected    []observer.MetricKind
+	types       []metrics.MetricType
+	removed     []observer.SeriesRef
+	resetCalls  int
+	metricTypes []metrics.MetricType
 }
 
 func (d *pipelineStubDetector) Name() string { return d.name }
@@ -39,20 +38,20 @@ func (d *pipelineStubDetector) Detect(
 	filter observer.DetectionFilter,
 ) observer.DetectionResult {
 	d.calls++
-	d.metricAggregations = maps.Clone(filter.MetricAggregations)
+	d.metricTypes = slices.Clone(filter.MetricTypes)
 	if filter.MetricKind != nil {
 		d.detected = append(d.detected, *filter.MetricKind)
 	}
 	if filter.MetricType != nil {
 		d.types = append(d.types, *filter.MetricType)
 	}
-	d.aggregates = append(d.aggregates, filter.Aggregations...)
 	if storage != nil && storage.GetSeriesMeta(d.ref) == nil {
 		return observer.DetectionResult{}
 	}
+	ref := d.ref
 	return observer.DetectionResult{Anomalies: []observer.Anomaly{{
 		Timestamp: 1,
-		SourceRef: &observer.QueryHandle{Ref: d.ref, Aggregate: observer.AggregateAverage},
+		SourceRef: &ref,
 	}}}
 }
 
@@ -64,9 +63,9 @@ func (d *pipelineStubDetector) Reset() { d.resetCalls++ }
 func newPipelineStub(kind observer.MetricKind, name string) (pipelineRegistration, *pipelineStubDetector) {
 	detector := &pipelineStubDetector{name: name, ready: true}
 	return pipelineRegistration{
-		kind:               kind,
-		metricAggregations: map[metrics.MetricType]observer.Aggregate{metrics.GaugeType: observer.AggregateAverage},
-		detector:           detector,
+		kind:        kind,
+		metricTypes: []metrics.MetricType{metrics.GaugeType},
+		detector:    detector,
 	}, detector
 }
 
@@ -137,9 +136,9 @@ func newScanMWPipelineWithMatcher(
 ) (*MetricPipeline, *ScanMWDetector) {
 	scan := NewScanMWDetector(cfg)
 	registration := pipelineRegistration{
-		kind:               observer.STABLE,
-		metricAggregations: map[metrics.MetricType]observer.Aggregate{metrics.GaugeType: observer.AggregateAverage},
-		detector:           scan,
+		kind:        observer.STABLE,
+		metricTypes: []metrics.MetricType{metrics.GaugeType},
+		detector:    scan,
 	}
 	p, err := newMetricPipeline(
 		[]pipelineRegistration{registration}, NewMetricKindMatcher(DefaultMetricKindMatcherConfig()),
@@ -155,9 +154,9 @@ func newScanMWPipeline(tb testing.TB, cfg ScanMWConfig) *MetricPipeline {
 		tb.Fatalf("build stable pipeline: %v", err)
 	}
 	p, err := newMetricPipeline([]pipelineRegistration{{
-		kind:               observer.STABLE,
-		metricAggregations: map[metrics.MetricType]observer.Aggregate{metrics.GaugeType: observer.AggregateAverage},
-		detector:           stable,
+		kind:        observer.STABLE,
+		metricTypes: []metrics.MetricType{metrics.GaugeType},
+		detector:    stable,
 	}}, NewMetricKindMatcher(DefaultMetricKindMatcherConfig()))
 	require.NoError(tb, err)
 	return p
@@ -185,7 +184,7 @@ func TestMetricPipelineStableAnomalyScoringAndFormatting(t *testing.T) {
 			}, DefaultStablePipelineConfig())
 			require.NoError(t, err)
 			pipeline, err := newMetricPipeline([]pipelineRegistration{{
-				kind: observer.STABLE, metricAggregations: map[metrics.MetricType]observer.Aggregate{metrics.GaugeType: observer.AggregateAverage}, detector: stable,
+				kind: observer.STABLE, metricTypes: []metrics.MetricType{metrics.GaugeType}, detector: stable,
 			}}, NewMetricKindMatcher(DefaultMetricKindMatcherConfig()))
 			require.NoError(t, err)
 			result := pipeline.Detect(nil, 1000, observer.DetectionFilter{})
@@ -215,12 +214,10 @@ func TestMetricPipelineRoutedDetection(t *testing.T) {
 	require.Equal(t, []observer.MetricKind{observer.STABLE}, stable.detected)
 	require.Equal(t, []observer.MetricKind{observer.LINEAR}, linear.detected)
 	require.Empty(t, stable.types)
-	require.Equal(t, map[metrics.MetricType]observer.Aggregate{metrics.GaugeType: observer.AggregateAverage}, stable.metricAggregations)
-	require.Empty(t, stable.aggregates)
+	require.Equal(t, []metrics.MetricType{metrics.GaugeType}, stable.metricTypes)
 
-	filter := observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateCount}}
+	filter := observer.DetectionFilter{MetricTypes: []metrics.MetricType{metrics.CountType}}
 	p.Detect(nil, 1, filter)
-	require.Empty(t, stable.aggregates)
 	require.Equal(t, 1, stable.calls)
 	require.Equal(t, 1, linear.calls)
 
@@ -297,17 +294,16 @@ func TestScanMWMetricPipelineRouting(t *testing.T) {
 	require.ElementsMatch(t, []observer.SeriesRef{stable, constant}, s.ListSeriesRefsInto(filter, nil))
 	result := p.Detect(s, 40, observer.DetectionFilter{})
 	require.Len(t, result.Anomalies, 1)
-	require.Equal(t, stable, result.Anomalies[0].SourceRef.Ref)
-	require.Equal(t, observer.AggregateAverage, result.Anomalies[0].SourceRef.Aggregate)
+	require.Equal(t, stable, *result.Anomalies[0].SourceRef)
 	require.Len(t, stablePipelineInnerScanMW(p).series, 2)
 	require.Contains(t, stablePipelineInnerScanMW(p).series,
-		scanmwStateKey{ref: stable, agg: observer.AggregateAverage})
+		stable)
 	require.Contains(t, stablePipelineInnerScanMW(p).series,
-		scanmwStateKey{ref: constant, agg: observer.AggregateAverage})
+		constant)
 	require.NotContains(t, stablePipelineInnerScanMW(p).series,
-		scanmwStateKey{ref: linear, agg: observer.AggregateAverage})
+		linear)
 	require.NotContains(t, stablePipelineInnerScanMW(p).series,
-		scanmwStateKey{ref: count, agg: observer.AggregateAverage})
+		count)
 }
 
 func enabledLinearPipelineConfig() *LinearPipelineConfig {
@@ -340,14 +336,14 @@ func TestDefaultMetricPipelineLinearRoutingAndCleanup(t *testing.T) {
 	series := []struct {
 		kind       observer.MetricKind
 		metricType metrics.MetricType
-		wantAgg    observer.Aggregate
+		wantEmit   bool
 		ref        observer.SeriesRef
 	}{
-		{kind: observer.LINEAR, metricType: metrics.GaugeType, wantAgg: observer.AggregateAverage},
-		{kind: observer.LINEAR, metricType: metrics.RateType, wantAgg: observer.AggregateAverage},
-		{kind: observer.LINEAR, metricType: metrics.CountType, wantAgg: observer.AggregateSum},
-		{kind: observer.LINEAR, metricType: metrics.CounterType, wantAgg: observer.AggregateSum},
-		{kind: observer.LINEAR, metricType: metrics.MonotonicCountType, wantAgg: observer.AggregateSum},
+		{kind: observer.LINEAR, metricType: metrics.GaugeType, wantEmit: true},
+		{kind: observer.LINEAR, metricType: metrics.RateType, wantEmit: true},
+		{kind: observer.LINEAR, metricType: metrics.CountType, wantEmit: true},
+		{kind: observer.LINEAR, metricType: metrics.CounterType, wantEmit: true},
+		{kind: observer.LINEAR, metricType: metrics.MonotonicCountType, wantEmit: true},
 		{kind: observer.STABLE, metricType: metrics.GaugeType},
 		{kind: observer.UNKNOWN, metricType: metrics.GaugeType},
 		{kind: observer.LINEAR, metricType: metrics.HistogramType},
@@ -371,22 +367,21 @@ func TestDefaultMetricPipelineLinearRoutingAndCleanup(t *testing.T) {
 		for _, anomaly := range p.Detect(s, ts-1, observer.DetectionFilter{}).Anomalies {
 			if anomaly.DetectorName == linear.Name() {
 				require.NotNil(t, anomaly.SourceRef)
-				emittedByRef[anomaly.SourceRef.Ref] = append(emittedByRef[anomaly.SourceRef.Ref], anomaly)
+				emittedByRef[*anomaly.SourceRef] = append(emittedByRef[*anomaly.SourceRef], anomaly)
 			}
 		}
 	}
-	require.Len(t, scanmw.series, 5, "slope ScanMW must retain only routable linear series with their configured aggregate")
+	require.Len(t, scanmw.series, 5, "slope ScanMW must retain only routable linear series")
 	for _, entry := range series {
-		if entry.wantAgg == observer.AggregateNone {
+		if !entry.wantEmit {
 			require.Empty(t, emittedByRef[entry.ref])
 			continue
 		}
 		require.NotEmpty(t, emittedByRef[entry.ref], "expected linear slope ScanMW anomaly for %v", entry.metricType)
 		for _, anomaly := range emittedByRef[entry.ref] {
-			require.Equal(t, entry.wantAgg, anomaly.SourceRef.Aggregate)
 			require.Equal(t, observer.LINEAR, anomaly.MetricKind)
 		}
-		require.Contains(t, scanmw.series, scanmwStateKey{ref: entry.ref, agg: entry.wantAgg})
+		require.Contains(t, scanmw.series, entry.ref)
 	}
 	require.True(t, scanmw.Ready())
 
@@ -419,11 +414,10 @@ func TestEngineMetricPipelineClassifiesAndDetectsLinearMetrics(t *testing.T) {
 	cases := []struct {
 		name       string
 		metricType metrics.MetricType
-		wantAgg    observer.Aggregate
 	}{
-		{name: "gauge", metricType: metrics.GaugeType, wantAgg: observer.AggregateAverage},
-		{name: "rate", metricType: metrics.RateType, wantAgg: observer.AggregateAverage},
-		{name: "monotonic_count", metricType: metrics.MonotonicCountType, wantAgg: observer.AggregateSum},
+		{name: "gauge", metricType: metrics.GaugeType},
+		{name: "rate", metricType: metrics.RateType},
+		{name: "monotonic_count", metricType: metrics.MonotonicCountType},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -463,7 +457,6 @@ func TestEngineMetricPipelineClassifiesAndDetectsLinearMetrics(t *testing.T) {
 			require.Equal(t, "linear_pipeline:scanmw", emitted[0].DetectorName)
 			require.Equal(t, observer.LINEAR, emitted[0].MetricKind)
 			require.NotNil(t, emitted[0].SourceRef)
-			require.Equal(t, tc.wantAgg, emitted[0].SourceRef.Aggregate)
 			e.Reset()
 			require.Empty(t, linearPipelineInnerScanMW(p).series)
 		})
@@ -497,7 +490,7 @@ func TestEngineMetricPipelineDetectsStableRateWithVariableDt(t *testing.T) {
 	require.NotEmpty(t, anomalies)
 	for _, anomaly := range anomalies {
 		require.Equal(t, observer.STABLE, anomaly.MetricKind)
-		require.Equal(t, observer.AggregateAverage, anomaly.SourceRef.Aggregate)
+		require.NotNil(t, anomaly.SourceRef)
 	}
 }
 
@@ -577,16 +570,17 @@ func newOneShotPipeline(t *testing.T, cfg StorageConfig) (*MetricPipeline, *time
 	stable, err := newStablePipeline(detector, DefaultStablePipelineConfig())
 	require.NoError(t, err)
 	p, err := newMetricPipeline([]pipelineRegistration{{
-		kind: observer.STABLE, metricAggregations: map[metrics.MetricType]observer.Aggregate{metrics.GaugeType: observer.AggregateAverage}, detector: stable,
+		kind: observer.STABLE, metricTypes: []metrics.MetricType{metrics.GaugeType}, detector: stable,
 	}}, NewMetricKindMatcher(observer.MetricKindMatcherConfig{MinPoints: 3, MaxPoints: 5, TransitionConfirmations: 3}))
 	require.NoError(t, err)
 	return p, s, detector, ref
 }
 
 func oneShotAnomaly(ref observer.SeriesRef, timestamp int64, after float64) observer.Anomaly {
+	sourceRef := ref
 	return observer.Anomaly{
 		Timestamp:   timestamp,
-		SourceRef:   &observer.QueryHandle{Ref: ref, Aggregate: observer.AggregateAverage},
+		SourceRef:   &sourceRef,
 		LevelChange: &observer.LevelChangeEvidence{BeforeMedian: 100, AfterMedian: after},
 	}
 }
@@ -994,11 +988,9 @@ func newTwoRouteBaselineEngine(t *testing.T, first observer.MetricKind, laterRea
 			s.SetSeriesKind(detector.ref, kind)
 		}
 		registrations = append(registrations, pipelineRegistration{
-			kind:     kind,
-			detector: detector,
-			metricAggregations: map[metrics.MetricType]observer.Aggregate{
-				metrics.GaugeType: observer.AggregateAverage,
-			},
+			kind:        kind,
+			detector:    detector,
+			metricTypes: []metrics.MetricType{metrics.GaugeType},
 		})
 	}
 	pipeline, err := newMetricPipeline(registrations, NewMetricKindMatcher(DefaultMetricKindMatcherConfig()))
@@ -1329,7 +1321,7 @@ func TestMetricPipelineAutoTypeFilterAndSetDetectors(t *testing.T) {
 
 	// Gauge-only pipeline plus LogFailureDetector exercises hasLogFailure adding CountType.
 	gaugeReg, _ := newPipelineStub(observer.STABLE, "scanmw")
-	gaugeReg.metricAggregations = map[metrics.MetricType]observer.Aggregate{metrics.GaugeType: observer.AggregateAverage}
+	gaugeReg.metricTypes = []metrics.MetricType{metrics.GaugeType}
 	gaugePipeline, err := newMetricPipeline([]pipelineRegistration{gaugeReg}, NewMetricKindMatcher(DefaultMetricKindMatcherConfig()))
 	require.NoError(t, err)
 	eng.SetDetectors([]detectorRegistration{
@@ -1369,4 +1361,19 @@ func TestMetricPipelineAutoTypeFilterAndSetDetectors(t *testing.T) {
 		}
 	}()
 	wg.Wait()
+}
+
+func TestMetricPipeline_EmptyMetricTypesSupportsAllTypes(t *testing.T) {
+	det := &pipelineStubDetector{name: "stub", ready: true}
+	p, err := newMetricPipeline([]pipelineRegistration{
+		{
+			kind:     observer.STABLE,
+			detector: det,
+		},
+	}, NewMetricKindMatcher(DefaultMetricKindMatcherConfig()))
+	require.NoError(t, err)
+
+	require.True(t, p.supportsMetricType(metrics.GaugeType))
+	require.True(t, p.supportsMetricType(metrics.CountType))
+	require.True(t, p.supportsMetricType(metrics.RateType))
 }

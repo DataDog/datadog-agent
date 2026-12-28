@@ -1,0 +1,78 @@
+---
+upgrade:
+  - |
+    For many processes that set a title, the ``process_context`` tag now gives
+    the title's first word: ``python: orders`` goes from ``orders`` to
+    ``python``. Live Processes and Service Discovery send the tag. Cloud Network
+    Monitoring and Universal Service Monitoring send it where
+    ``process_service_inference.enabled`` (under ``system_probe_config``, or
+    else ``service_monitoring_config``) is on, which is the default on Windows.
+    Where Universal Service Monitoring is off, ``discovery.service_map.enabled``
+    turns that setting on, and the discovery service map sends the tag. On
+    Linux, Cloud Network Monitoring, Universal Service Monitoring and the
+    discovery service map read titles when the Agent starts. In these three,
+    PostgreSQL on Debian and Ubuntu goes from ``main`` to ``postgres``, the
+    Node.js applications of PM2 from names such as ``api-gateway`` to ``node``,
+    and the Ruby and Node.js ones of Passenger from such names to ``Passenger``.
+
+    With arguments after it, an absolute path to the executable keeps its tag
+    when it has spaces, and now gives its own when it has an ``=`` in a
+    directory: ``/srv/build=42/bin/server serve`` goes from ``serve`` to
+    ``server``. Alone, that path goes from no tag to ``server``. On Linux, the
+    process's command name, which Linux cuts to 15 bytes and Node.js 23.8 and
+    later change, or its ``/proc/<pid>/exe`` link, where the Agent can read it,
+    must name the file. Otherwise ``/opt/My App/bin/node server.js`` goes from
+    ``node`` to ``My``. A path with a space and a colon or an ``=`` can give its
+    first word or lose the tag.
+
+    Before the upgrade, review the queries and monitors that use this tag or a
+    service name that Universal Service Monitoring or the discovery service map
+    takes from it. Data can come under the old value or the new one, or lose the
+    tag. A value that services now share can hide the failure of one. To tell
+    them apart in Universal Service Monitoring and the discovery service map,
+    name them with ``DD_SERVICE``, as
+    `How USM detects service names <https://docs.datadoghq.com/universal_service_monitoring/setup/#how-usm-detects-service-names>`_
+    describes. On Windows, the Agent can miss that name in a process that
+    started before the Agent did. The same holds on Linux where a title writes
+    over the environment, as Passenger's can. After the upgrade and every later
+    Agent start, restart the services whose ``DD_SERVICE`` name is missing.
+security:
+  - |
+    The ``process_context`` tag of a process could carry the flags and secrets
+    of its title, such as one set with ``exec -a``. With arguments after it,
+    ``worker --password hunter2`` went out whole, and
+    ``worker --password /hunter2`` gave ``hunter2``. A title or an executable's
+    path with an ``=`` could give the next argument. A title of several words
+    now gives its first word when arguments follow it. When that word sets a
+    variable, the tag gives the service that ``DD_SERVICE`` or ``DD_TAGS`` names
+    there, and is otherwise left out. A title that reads as the path to its
+    executable counts as that path. After an interpreter in a directory with an
+    ``=``, another argument can now go out:
+    ``/srv/build=42/bin/python3 -u app.py hunter2`` goes from ``u`` to
+    ``hunter2``.
+
+    Live Processes sends the tag, and so does Service Discovery, which
+    ``discovery.enabled`` turns on by default on Linux. Cloud Network Monitoring
+    and Universal Service Monitoring send it where
+    ``process_service_inference.enabled`` (under ``system_probe_config``, or
+    else ``service_monitoring_config``) is on, which is the default on Windows.
+    Where Universal Service Monitoring is off, ``discovery.service_map.enabled``
+    turns that setting on, and the discovery service map sends the tag.
+
+    Some later words still go out, such as ``hunter2`` in
+    ``python3 -u app.py hunter2`` and after the title ``app=orders``, and
+    ``horse`` where the title ``PGPASSWORD=correct horse`` stands alone. Rotate
+    the secrets that processes hold in their titles or arguments, and keep
+    secrets out of both.
+fixes:
+  - |
+    After an ``exec`` of the same program with the same number of arguments, a
+    process now gets the ``process_context`` tag of its new command line. It
+    kept the old tag, so on Linux ``python3 worker.py`` could carry the tag of
+    the ``python3 supervisor.py`` that started it. Live Processes and Service
+    Discovery could send that tag. So could Cloud Network Monitoring and
+    Universal Service Monitoring where ``process_service_inference.enabled``
+    (under ``system_probe_config``, or else ``service_monitoring_config``) was
+    on. The discovery service map could too, since
+    ``discovery.service_map.enabled`` turns that setting on where Universal
+    Service Monitoring is off.

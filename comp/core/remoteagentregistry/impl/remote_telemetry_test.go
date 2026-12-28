@@ -298,8 +298,8 @@ func gatheredCounter(t *testing.T, telemetryComp telemetry.Component, name strin
 // remote agent has been running for a long time when a (new) Core Agent starts.
 func TestTelemetryCoreAgentRestartDoesNotReportRemoteLifetimeCounters(t *testing.T) {
 	provides, lc, _, telemetryComp, ipcComp := buildComponent(t)
-	require.NoError(t, lc.Start(context.Background()))
-	defer lc.Stop(context.Background())
+	require.NoError(t, lc.Start(t.Context()))
+	defer lc.Stop(t.Context())
 
 	// The remote agent registers with the Core Agent that just started, holding the total it has accumulated.
 	server := registerTelemetryAgent(t, ipcComp, provides.Comp, "adp-process", counterText("adp_counter", 1_000_000))
@@ -316,8 +316,8 @@ func TestTelemetryCoreAgentRestartDoesNotReportRemoteLifetimeCounters(t *testing
 
 func TestTelemetryReRegistrationOfSameProcessKeepsCounting(t *testing.T) {
 	provides, lc, _, telemetryComp, ipcComp := buildComponent(t)
-	require.NoError(t, lc.Start(context.Background()))
-	defer lc.Stop(context.Background())
+	require.NoError(t, lc.Start(t.Context()))
+	defer lc.Stop(t.Context())
 
 	server := registerTelemetryAgent(t, ipcComp, provides.Comp, "adp-process", counterText("adp_counter", 500))
 	server.setPromText(counterText("adp_counter", 530))
@@ -336,8 +336,8 @@ func TestTelemetryReRegistrationOfSameProcessKeepsCounting(t *testing.T) {
 
 func TestTelemetryRemoteAgentRestartKeepsCountersMonotonic(t *testing.T) {
 	provides, lc, _, telemetryComp, ipcComp := buildComponent(t)
-	require.NoError(t, lc.Start(context.Background()))
-	defer lc.Stop(context.Background())
+	require.NoError(t, lc.Start(t.Context()))
+	defer lc.Stop(t.Context())
 
 	old := registerTelemetryAgent(t, ipcComp, provides.Comp, "first-process", counterText("adp_counter", 500))
 	old.setPromText(counterText("adp_counter", 530))
@@ -357,8 +357,8 @@ func TestTelemetryRemoteAgentRestartKeepsCountersMonotonic(t *testing.T) {
 
 func TestTelemetrySeriesAppearingLaterCountInFull(t *testing.T) {
 	provides, lc, _, telemetryComp, ipcComp := buildComponent(t)
-	require.NoError(t, lc.Start(context.Background()))
-	defer lc.Stop(context.Background())
+	require.NoError(t, lc.Start(t.Context()))
+	defer lc.Stop(t.Context())
 
 	server := registerTelemetryAgent(t, ipcComp, provides.Comp, "adp-process", counterText("adp_counter", 10))
 	server.setPromText(counterText("adp_counter", 10) + counterText("adp_errors", 3))
@@ -369,8 +369,8 @@ func TestTelemetrySeriesAppearingLaterCountInFull(t *testing.T) {
 
 func TestTelemetryHistogramIsRebased(t *testing.T) {
 	provides, lc, _, telemetryComp, ipcComp := buildComponent(t)
-	require.NoError(t, lc.Start(context.Background()))
-	defer lc.Stop(context.Background())
+	require.NoError(t, lc.Start(t.Context()))
+	defer lc.Stop(t.Context())
 
 	histogramText := func(a, b, count uint64, sum float64) string {
 		return fmt.Sprintf(`# TYPE adp_latency histogram
@@ -410,8 +410,8 @@ adp_latency_count %d
 
 func TestTelemetryGaugesAreNotRebased(t *testing.T) {
 	provides, lc, _, telemetryComp, ipcComp := buildComponent(t)
-	require.NoError(t, lc.Start(context.Background()))
-	defer lc.Stop(context.Background())
+	require.NoError(t, lc.Start(t.Context()))
+	defer lc.Stop(t.Context())
 
 	server := registerTelemetryAgent(t, ipcComp, provides.Comp, "adp-process", "# TYPE adp_gauge gauge\nadp_gauge 7\n")
 	families, err := telemetryComp.Gather(telemetry.NoFilter)
@@ -441,8 +441,8 @@ func TestTelemetryGaugesAreNotRebased(t *testing.T) {
 // A remote agent that never answers the baseline scrape must not hold up the regular scrapes.
 func TestTelemetryBaselineScrapeDoesNotBlockRegularScrapes(t *testing.T) {
 	provides, lc, _, _, ipcComp := buildComponent(t)
-	require.NoError(t, lc.Start(context.Background()))
-	defer lc.Stop(context.Background())
+	require.NoError(t, lc.Start(t.Context()))
+	defer lc.Stop(t.Context())
 	registry := provides.Comp.(*remoteAgentRegistry)
 
 	block := make(chan struct{})
@@ -475,8 +475,8 @@ func TestTelemetryBaselineScrapeDoesNotBlockRegularScrapes(t *testing.T) {
 
 func TestTelemetryBaselineScrapeToleratesRemoteAgentNotKnowingItsSessionYet(t *testing.T) {
 	provides, lc, _, telemetryComp, ipcComp := buildComponent(t)
-	require.NoError(t, lc.Start(context.Background()))
-	defer lc.Stop(context.Background())
+	require.NoError(t, lc.Start(t.Context()))
+	defer lc.Stop(t.Context())
 	registry := provides.Comp.(*remoteAgentRegistry)
 
 	server := buildRemoteAgent(t, ipcComp, "agent_data_plane", "Agent Data Plane", "123",
@@ -521,8 +521,8 @@ func TestTelemetryBaselineScrapeToleratesRemoteAgentNotKnowingItsSessionYet(t *t
 // the one that went away. If both were scraped, the series would change owner on every scrape.
 func TestTelemetryOnlyTheNewestRegistrationOfANameIsScraped(t *testing.T) {
 	provides, lc, _, telemetryComp, ipcComp := buildComponent(t)
-	require.NoError(t, lc.Start(context.Background()))
-	defer lc.Stop(context.Background())
+	require.NoError(t, lc.Start(t.Context()))
+	defer lc.Stop(t.Context())
 
 	old := registerTelemetryAgent(t, ipcComp, provides.Comp, "first-process", counterText("adp_counter", 100))
 	// The old process is still registered, and still answers with its own numbers.

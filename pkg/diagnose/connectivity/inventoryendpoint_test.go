@@ -351,13 +351,13 @@ func TestCheckGet(t *testing.T) {
 	client := &http.Client{}
 
 	// Test successful GET request
-	result, err := endpoint.checkGet(context.Background(), client)
+	result, err := endpoint.checkGet(t.Context(), client)
 	assert.NoError(t, err)
 	assert.Equal(t, "Success", result)
 
 	// Test with wrong API key
 	endpoint.apiKey = "wrong-api-key"
-	_, err = endpoint.checkGet(context.Background(), client)
+	_, err = endpoint.checkGet(t.Context(), client)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid status code: 401")
 }
@@ -400,7 +400,7 @@ func TestRun(t *testing.T) {
 
 	client := getClient(cfg, 2, logmock.New(t))
 
-	diagnoses, err := checkEndpoints(context.Background(), testEndpoints, client)
+	diagnoses, err := checkEndpoints(t.Context(), testEndpoints, client)
 	assert.NoError(t, err)
 	assert.Len(t, diagnoses, len(testEndpoints))
 	successCount := 0
@@ -414,4 +414,45 @@ func TestRun(t *testing.T) {
 	}
 	assert.Equal(t, 2, successCount)
 	assert.Equal(t, 1, failCount)
+}
+
+func TestCheckEndpointsSortedOrder(t *testing.T) {
+	cfg := configmock.New(t)
+
+	// Answer in reverse order (/c, then /b, then /a), so only the sort can put /a first
+	cDone := make(chan struct{})
+	bDone := make(chan struct{})
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/a":
+			<-bDone
+		case "/b":
+			<-cDone
+			defer close(bDone)
+		case "/c":
+			defer close(cDone)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer ts.Close()
+
+	endpoints := []resolvedEndpoint{
+		{name: "b", url: ts.URL + "/c", method: http.MethodHead},
+		{name: "b", url: ts.URL + "/b", method: http.MethodHead},
+		{name: "a", url: ts.URL + "/a", method: http.MethodHead},
+	}
+	client := getClient(cfg, len(endpoints), logmock.New(t))
+
+	diagnoses, err := checkEndpoints(context.Background(), endpoints, client)
+	assert.NoError(t, err)
+
+	var got []string
+	for _, d := range diagnoses {
+		got = append(got, d.Name+" "+d.Metadata["endpoint"])
+	}
+	assert.Equal(t, []string{
+		"a " + ts.URL + "/a",
+		"b " + ts.URL + "/b",
+		"b " + ts.URL + "/c",
+	}, got)
 }
