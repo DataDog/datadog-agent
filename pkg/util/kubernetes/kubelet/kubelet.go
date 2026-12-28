@@ -399,15 +399,13 @@ func (ku *KubeUtil) getLocalPodList(ctx context.Context) (*PodList, error) {
 		}
 	}
 
-	data, code, err := ku.QueryKubelet(ctx, kubeletPodPath)
+	body, err := ku.queryPodList(ctx)
 	if err != nil {
-		return nil, pkgErrors.NewRetriable("podlist", fmt.Errorf("error performing kubelet query %s%s: %w", ku.getKubeletClient().kubeletURL, kubeletPodPath, err))
+		return nil, pkgErrors.NewRetriable("podlist", err)
 	}
-	if code != http.StatusOK {
-		return nil, pkgErrors.NewRetriable("podlist", fmt.Errorf("unexpected status code %d on %s%s: %s", code, ku.getKubeletClient().kubeletURL, kubeletPodPath, string(data)))
-	}
+	defer body.Close()
 
-	err = ku.podUnmarshaller.Unmarshal(data, &pods)
+	err = ku.podUnmarshaller.Decode(body, &pods)
 	if err != nil {
 		return nil, pkgErrors.NewRetriable("podlist", fmt.Errorf("unable to unmarshal podlist, invalid or null: %w", err))
 	}
@@ -444,6 +442,21 @@ func (ku *KubeUtil) getLocalPodList(ctx context.Context) (*PodList, error) {
 	}
 
 	return &pods, nil
+}
+
+// queryPodList opens the pod list response. The caller must close it.
+func (ku *KubeUtil) queryPodList(ctx context.Context) (io.ReadCloser, error) {
+	kc := ku.getKubeletClient()
+	_, response, err := kc.queryResp(ctx, kubeletPodPath)
+	if err != nil {
+		return nil, fmt.Errorf("error performing kubelet query %s%s: %w", kc.kubeletURL, kubeletPodPath, err)
+	}
+	if response.StatusCode != http.StatusOK {
+		defer response.Body.Close()
+		data, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
+		return nil, fmt.Errorf("unexpected status code %d on %s%s: %s", response.StatusCode, kc.kubeletURL, kubeletPodPath, data)
+	}
+	return response.Body, nil
 }
 
 // addContainerResourcesData modifies the given pod list, populating the

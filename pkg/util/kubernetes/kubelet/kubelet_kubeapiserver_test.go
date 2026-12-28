@@ -9,10 +9,16 @@ package kubelet
 
 import (
 	"context"
+	"fmt"
+	"os"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
+	v1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	clientsetscheme "k8s.io/client-go/kubernetes/scheme"
 
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	pkglogsetup "github.com/DataDog/datadog-agent/pkg/util/log/setup"
@@ -78,6 +84,95 @@ func (suite *KubeletOrchestratorTestSuite) TestGetRawLocalPodList() {
 		actualUIDs = append(actualUIDs, string(p.UID))
 	}
 	require.ElementsMatch(suite.T(), expectedUIDs, actualUIDs)
+}
+
+func (suite *KubeletOrchestratorTestSuite) TestGetRawLocalPodListDoesNotBufferBody() {
+	podList := paddedPodList(32 << 20)
+	kubeutil := startKubeletWithPodList(suite.T(), podList)
+
+	var pods []*v1.Pod
+	var err error
+	allocated := allocatedBytes(func() {
+		pods, err = kubeutil.GetRawLocalPodList(context.Background())
+	})
+	require.NoError(suite.T(), err)
+	require.Len(suite.T(), pods, 1)
+	assert.Equal(suite.T(), "pod-uid", string(pods[0].UID))
+	assert.Less(suite.T(), allocated, uint64(len(podList)/4))
+}
+
+func (suite *KubeletOrchestratorTestSuite) TestGetRawLocalPodListLimitsMetadata() {
+	podList := fmt.Sprintf(`{"kind":"PodList","apiVersion":"v1","items":[
+		{"metadata":{"uid":"big","labels":%s,"annotations":%s},
+		 "spec":{"volumes":[{"name":"vol","ephemeral":{"volumeClaimTemplate":{"metadata":{"labels":%s,"annotations":%s},"spec":{}}}}]}},
+		{"metadata":{"uid":"small","labels":{"app":"a"}}}
+	]}`,
+		metadataJSON("label-", maxPodMetadataEntries+500),
+		metadataJSON("annotation-", maxPodMetadataEntries+1),
+		metadataJSON("template-label-", maxPodMetadataEntries+2),
+		metadataJSON("template-annotation-", maxPodMetadataEntries+3))
+	kubeutil := startKubeletWithPodList(suite.T(), []byte(podList))
+
+	pods, err := kubeutil.GetRawLocalPodList(context.Background())
+	require.NoError(suite.T(), err)
+	require.Len(suite.T(), pods, 2)
+
+	big := pods[0]
+	assertSmallestKeys(suite.T(), big.Labels, "label-", maxPodMetadataEntries)
+	assertSmallestKeys(suite.T(), big.Annotations, "annotation-", maxPodMetadataEntries)
+	template := big.Spec.Volumes[0].Ephemeral.VolumeClaimTemplate
+	assertSmallestKeys(suite.T(), template.Labels, "template-label-", maxPodMetadataEntries)
+	assertSmallestKeys(suite.T(), template.Annotations, "template-annotation-", maxPodMetadataEntries)
+
+	assert.Equal(suite.T(), map[string]string{"app": "a"}, pods[1].Labels)
+}
+
+// TestGetRawLocalPodListMatchesListDecoding checks that decoding pods one at a
+// time gives the same result as decoding the whole list at once.
+func (suite *KubeletOrchestratorTestSuite) TestGetRawLocalPodListMatchesListDecoding() {
+	for _, fixture := range []string{
+		"podlist_1.8-1.json",
+		"podlist_1.8-2.json",
+		"podlist_expired.json",
+		"podlist_null_pod.json",
+		"podlist_persistent_volume_claim.json",
+		"podlist_empty.json",
+	} {
+		suite.Run(fixture, func() {
+			podList, err := os.ReadFile("./testdata/" + fixture)
+			require.NoError(suite.T(), err)
+			decoded, err := runtime.Decode(clientsetscheme.Codecs.UniversalDecoder(v1.SchemeGroupVersion), podList)
+			require.NoError(suite.T(), err)
+			expected := []*v1.Pod{}
+			for i := range decoded.(*v1.PodList).Items {
+				expected = append(expected, &decoded.(*v1.PodList).Items[i])
+			}
+
+			ResetGlobalKubeUtil()
+			kubeutil := startKubeletWithPodList(suite.T(), podList)
+			pods, err := kubeutil.GetRawLocalPodList(context.Background())
+			require.NoError(suite.T(), err)
+			assert.Equal(suite.T(), expected, pods)
+		})
+	}
+}
+
+func (suite *KubeletOrchestratorTestSuite) TestGetRawLocalPodListRejectsInvalidDocument() {
+	for name, podList := range map[string]string{
+		"wrong kind":     `{"kind":"Pod","apiVersion":"v1","items":[]}`,
+		"missing kind":   `{"items":[]}`,
+		"truncated":      `{"kind":"PodList","apiVersion":"v1","items":[{"metadata":{"uid":"a"}}`,
+		"trailing data":  `{"kind":"PodList","apiVersion":"v1","items":[]}{}`,
+		"invalid pod":    `{"kind":"PodList","apiVersion":"v1","items":[{"metadata":"a"}]}`,
+		"not a pod list": `invalid file`,
+	} {
+		suite.Run(name, func() {
+			ResetGlobalKubeUtil()
+			kubeutil := startKubeletWithPodList(suite.T(), []byte(podList))
+			_, err := kubeutil.GetRawLocalPodList(context.Background())
+			assert.Error(suite.T(), err)
+		})
+	}
 }
 
 func TestKubeletOrchestratorTestSuite(t *testing.T) {

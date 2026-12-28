@@ -1,0 +1,9 @@
+---
+fixes:
+  - |
+    On Kubernetes, the Agent now decodes the kubelet pod list one pod at a time
+    instead of reading the whole response into memory first, and keeps at most
+    1000 labels and 1000 annotations per pod (the entries with the smallest
+    keys) in the pod metadata used for tagging, Autodiscovery, and the pod
+    check of the Orchestrator Explorer. This bounds the Agent's memory use on
+    nodes running pods with very large numbers of labels.

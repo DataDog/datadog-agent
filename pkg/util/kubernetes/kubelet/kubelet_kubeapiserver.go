@@ -11,10 +11,9 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"net/http"
 
+	jsoniter "github.com/json-iterator/go"
 	v1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 	clientsetscheme "k8s.io/client-go/kubernetes/scheme"
 	kubeletv1alpha1 "k8s.io/kubelet/pkg/apis/stats/v1alpha1"
 )
@@ -37,28 +36,60 @@ type KubeUtilInterface interface {
 
 // GetRawLocalPodList returns the unfiltered pod list from the kubelet
 func (ku *KubeUtil) GetRawLocalPodList(ctx context.Context) ([]*v1.Pod, error) {
-	data, code, err := ku.QueryKubelet(ctx, kubeletPodPath)
+	body, err := ku.queryPodList(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("error performing kubelet query %s%s: %w", ku.getKubeletClient().kubeletURL, kubeletPodPath, err)
+		return nil, err
 	}
-	if code != http.StatusOK {
-		return nil, fmt.Errorf("unexpected status code %d on %s%s: %s", code, ku.getKubeletClient().kubeletURL, kubeletPodPath, string(data))
-	}
+	defer body.Close()
 
-	podListData, err := runtime.Decode(clientsetscheme.Codecs.UniversalDecoder(v1.SchemeGroupVersion), data)
+	// Decode pods one at a time so that only one pod's raw JSON is held beyond
+	// the decoded list.
+	podDecoder := clientsetscheme.Codecs.UniversalDecoder(v1.SchemeGroupVersion)
+	var kind, apiVersion string
+	pods := []*v1.Pod{}
+	iter := jsoniter.Parse(jsoniter.ConfigDefault, body, podListReadBufferSize)
+	iter.ReadObjectCB(func(iter *jsoniter.Iterator, field string) bool {
+		switch field {
+		case "kind":
+			kind = iter.ReadString()
+		case "apiVersion":
+			apiVersion = iter.ReadString()
+		case "items":
+			iter.ReadArrayCB(func(iter *jsoniter.Iterator) bool {
+				pod := &v1.Pod{}
+				if _, _, err = podDecoder.Decode(iter.SkipAndReturnBytes(), nil, pod); err != nil {
+					return false
+				}
+				limitRawPodMetadata(pod)
+				pods = append(pods, pod)
+				return true
+			})
+		default:
+			iter.Skip()
+		}
+		return err == nil
+	})
+	if err == nil {
+		err = endOfDocument(iter)
+	}
+	if err == nil && (kind != "PodList" || apiVersion != "v1") {
+		err = fmt.Errorf("unexpected kind %q and apiVersion %q", kind, apiVersion)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("unable to decode the pod list: %w", err)
 	}
-	podList, ok := podListData.(*v1.PodList)
-	if !ok {
-		return nil, fmt.Errorf("pod list type assertion failed on %v", podListData)
-	}
-
-	// transform []v1.Pod in []*v1.Pod
-	pods := make([]*v1.Pod, len(podList.Items))
-	for i := range pods {
-		pods[i] = &podList.Items[i]
-	}
 
 	return pods, nil
+}
+
+func limitRawPodMetadata(pod *v1.Pod) {
+	pod.Labels = limitMetadata(pod.Labels)
+	pod.Annotations = limitMetadata(pod.Annotations)
+	for _, volume := range pod.Spec.Volumes {
+		if volume.Ephemeral != nil && volume.Ephemeral.VolumeClaimTemplate != nil {
+			template := volume.Ephemeral.VolumeClaimTemplate
+			template.Labels = limitMetadata(template.Labels)
+			template.Annotations = limitMetadata(template.Annotations)
+		}
+	}
 }

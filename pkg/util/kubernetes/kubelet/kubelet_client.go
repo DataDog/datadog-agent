@@ -191,7 +191,9 @@ func (kc *kubeletClient) rawQueryWithClient(ctx context.Context, client *http.Cl
 	return req, response, nil
 }
 
-func (kc *kubeletClient) query(ctx context.Context, path string) ([]byte, int, error) {
+// queryResp sends the query and returns the response. The caller must close
+// its body.
+func (kc *kubeletClient) queryResp(ctx context.Context, path string) (*http.Request, *http.Response, error) {
 	// Redirect pod list requests to the API server when `useAPIServer` is enabled
 	u := kc.kubeletURL
 	if kc.config.useAPIServer && path == kubeletPodPath {
@@ -199,7 +201,11 @@ func (kc *kubeletClient) query(ctx context.Context, path string) ([]byte, int, e
 		u = kc.config.apiServerHost
 	}
 
-	req, response, err := kc.rawQuery(ctx, u, path)
+	return kc.rawQuery(ctx, u, path)
+}
+
+func (kc *kubeletClient) query(ctx context.Context, path string) ([]byte, int, error) {
+	req, response, err := kc.queryResp(ctx, path)
 	if err != nil {
 		return nil, 0, err
 	}
