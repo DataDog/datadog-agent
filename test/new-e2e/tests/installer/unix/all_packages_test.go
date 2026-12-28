@@ -12,7 +12,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-	"time"
 
 	e2eos "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/ec2"
@@ -280,40 +279,30 @@ func (s *packageBaseSuite) RunInstallScript(params ...string) {
 }
 
 // datadogCollectionSourceSHA256 pins the sha256 of the GitHub source archive of
-// the datadog.dd collection, by version. It backs the fallback used when Ansible
-// Galaxy is down (incident 65288). When Renovate bumps collectionVersion, the
-// deps-tidy workflow runs `dda inv renovate.refresh-ansible-collection-hash`,
-// which replaces the map with the new version only. A version used through
+// the datadog.dd collection, by version. The GitHub source archive is the only
+// source the installer e2e tests build the collection from; Ansible Galaxy is
+// deliberately not contacted (incidents 65288 and 65305). When Renovate bumps
+// collectionVersion, the deps-tidy workflow runs
+// `dda inv renovate.refresh-ansible-collection-hash`, which replaces the map
+// with the new version only. A version used through
 // E2E_DATADOG_DD_COLLECTION_VERSION needs its sha256 added by hand.
 var datadogCollectionSourceSHA256 = map[string]string{
 	"6.5.0": "f98262e6cab2f255888f9ba89e5c3f3bd822682c8a903220eff9c0d45dca6255",
 }
 
 // installDatadogCollection installs version of the datadog.dd Ansible collection
-// with the pre-baked ansible. It tries Ansible Galaxy first and, when Galaxy keeps
-// failing, builds the collection from its checksum-pinned GitHub source archive.
+// with the pre-baked ansible, building it from its checksum-pinned GitHub source
+// archive. Ansible Galaxy is never used as a source (incident 65305).
 func (s *packageBaseSuite) installDatadogCollection(ansiblePrefix, version string) {
-	var galaxyErr error
-	for i := 0; i < 3; i++ {
-		if i > 0 {
-			time.Sleep(time.Second)
-		}
-		_, galaxyErr = s.Env().RemoteHost.Execute(fmt.Sprintf("%sansible-galaxy collection install -vvv datadog.dd:%s", ansiblePrefix, version))
-		if galaxyErr == nil {
-			return
-		}
-	}
-
 	checksum, ok := datadogCollectionSourceSHA256[version]
 	if !ok {
 		s.Require().FailNowf("failed to install the datadog.dd collection",
-			"Ansible Galaxy failed after 3 attempts, last error:\n%v\n\nNo GitHub source fallback: datadogCollectionSourceSHA256 has no sha256 for datadog.dd %s, add the sha256 of its GitHub source archive", galaxyErr, version)
+			"datadogCollectionSourceSHA256 has no sha256 for datadog.dd %s, add the sha256 of its GitHub source archive", version)
 	}
-	s.T().Logf("failed to install datadog.dd:%s from Ansible Galaxy after 3 attempts, falling back to the GitHub source: %v", version, galaxyErr)
 
 	if _, githubErr := s.Env().RemoteHost.Execute(datadogCollectionFromGitHubCmd(ansiblePrefix, version, checksum)); githubErr != nil {
 		s.Require().FailNowf("failed to install the datadog.dd collection",
-			"Ansible Galaxy failed after 3 attempts, last error:\n%v\n\nGitHub source fallback failed:\n%v", galaxyErr, githubErr)
+			"GitHub source archive installation failed:\n%v", githubErr)
 	}
 }
 

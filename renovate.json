@@ -459,7 +459,8 @@
           "collectionVersion = \"(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)\""
         ],
         "depNameTemplate": "datadog.dd",
-        "datasourceTemplate": "custom.ansible-galaxy-datadog-dd",
+        "packageNameTemplate": "ansible-collections/Datadog",
+        "datasourceTemplate": "github-tags",
         "versioningTemplate": "semver"
       },
       {
@@ -518,12 +519,6 @@
         "defaultRegistryUrlTemplate": "https://api.github.com/repos/DataDog/dd-apm-inject/releases",
         "transformTemplates": [
           "{\"releases\": $map($, function($v) { {\"version\": $replace($v.tag_name, /^v/, \"\") & \"-1\", \"releaseTimestamp\": $v.published_at, \"isStable\": $not($v.prerelease) } }) }"
-        ]
-      },
-      "ansible-galaxy-datadog-dd": {
-        "defaultRegistryUrlTemplate": "https://galaxy.ansible.com/api/v3/plugin/ansible/content/published/collections/index/datadog/dd/versions/?limit=50",
-        "transformTemplates": [
-          "{\"releases\": $map(data, function($v) { {\"version\": $v.version, \"releaseTimestamp\": $v.created_at } }) }"
         ]
       },
       "dd-apm-library-python": {

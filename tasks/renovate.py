@@ -574,8 +574,8 @@ def _replace_sha256_in_block(text: str, archive_name: str, new_sha: str) -> str:
 
 # The installer e2e tests pin the datadog.dd Ansible collection with a
 # Renovate-managed `collectionVersion = "x.y.z"` line, and pin the sha256 of its
-# GitHub source archive (their fallback when Ansible Galaxy is down) in the
-# `datadogCollectionSourceSHA256` map.
+# GitHub source archive (the only source the tests build the collection from;
+# Ansible Galaxy is not contacted) in the `datadogCollectionSourceSHA256` map.
 ANSIBLE_COLLECTION_TEST_FILE = REPO_ROOT / "test" / "new-e2e" / "tests" / "installer" / "unix" / "all_packages_test.go"
 ANSIBLE_COLLECTION_VERSION_RE = re.compile(r'collectionVersion = "(?P<version>[0-9]+\.[0-9]+\.[0-9]+)"')
 ANSIBLE_COLLECTION_SHA256_MAP_RE = re.compile(
@@ -598,8 +598,8 @@ def refresh_ansible_collection_hash(_: Context) -> None:
 
     Renovate bumps ``collectionVersion`` in
     test/new-e2e/tests/installer/unix/all_packages_test.go but cannot compute
-    the sha256 of the GitHub source archive the tests fall back to when Ansible
-    Galaxy is down. This task downloads the archive, hashes it and pins it in
+    the sha256 of the GitHub source archive the tests install the collection
+    from. This task downloads the archive, hashes it and pins it in
     ``datadogCollectionSourceSHA256``. It is invoked from
     ``.github/workflows/deps-tidy.yml`` on Renovate PRs labeled
     ``dependencies-ansible``.
