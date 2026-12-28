@@ -9700,7 +9700,8 @@ properties:
     visibility: public
     description: |-
       Removes the least used metrics of the cpu, disk, file_handle, io, memory and network checks,
-      in addition to metric_filterlist.
+      in addition to metric_filterlist. Metrics are matched by name, so a metric with the same name
+      from another source, such as DogStatsD, is also removed.
     tags:
     - template_section:Agent
     properties:
