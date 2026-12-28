@@ -165,7 +165,7 @@ func (r *statFSPathResolver) resolveRootFollowingSymlinks(
 			if err != nil {
 				return nil, "", false, os.ErrPermission
 			}
-			if isProcFSMagicLink(ar.root, partial, target) {
+			if isProcFSMagicLink(ar, partial, info, target) {
 				return nil, "", false, os.ErrPermission
 			}
 

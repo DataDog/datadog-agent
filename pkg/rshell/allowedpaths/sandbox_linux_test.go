@@ -123,3 +123,60 @@ func TestSandboxRejectsProcMagicLinksEvenWhenRootAllowed(t *testing.T) {
 	_, err = sb.Stat(ordinaryLink, "/")
 	require.NoError(t, err)
 }
+
+func TestIsProcFSMagicLinkAndRootClassification(t *testing.T) {
+	tmp := t.TempDir()
+	file, err := os.CreateTemp(tmp, "fd-target")
+	require.NoError(t, err)
+	defer file.Close()
+
+	ordinaryTarget := filepath.Join(tmp, "ordinary.txt")
+	require.NoError(t, os.WriteFile(ordinaryTarget, []byte("ok"), 0o644))
+	ordinaryLink := filepath.Join(tmp, "ordinary-link")
+	require.NoError(t, os.Symlink(ordinaryTarget, ordinaryLink))
+
+	procAlias := filepath.Join(tmp, "proc-alias")
+	require.NoError(t, os.Symlink("/proc", procAlias))
+
+	indirectMagic := filepath.Join(tmp, "indirect-magic")
+	require.NoError(t, os.Symlink("/proc/self/root", indirectMagic))
+
+	pid := os.Getpid()
+
+	// Root "/" exercises the cross-mount fsstat.IsProcFS path for /proc.
+	rootSB, _, err := New([]string{"/"})
+	require.NoError(t, err)
+	defer rootSB.Close()
+	require.Len(t, rootSB.roots, 1)
+	assert.Equal(t, procFSNo, rootSB.roots[0].procFS)
+
+	assert.True(t, rootSB.IsProcFSMagicLink("/proc/self/root", "/"))
+	assert.True(t, rootSB.IsProcFSMagicLink(fmt.Sprintf("/proc/%d/cwd", pid), "/"))
+	assert.True(t, rootSB.IsProcFSMagicLink("/proc/self/exe", "/"))
+	assert.True(t, rootSB.IsProcFSMagicLink(fmt.Sprintf("/proc/self/fd/%d", file.Fd()), "/"))
+	assert.True(t, rootSB.IsProcFSMagicLink(filepath.Join(procAlias, "self", "root"), "/"))
+
+	assert.False(t, rootSB.IsProcFSMagicLink("/proc/self", "/"))
+	assert.False(t, rootSB.IsProcFSMagicLink("/proc/self/stat", "/"))
+	assert.False(t, rootSB.IsProcFSMagicLink(ordinaryLink, "/"))
+	assert.False(t, rootSB.IsProcFSMagicLink(indirectMagic, "/"))
+
+	// Root "/proc" exercises the procFSYes same-device fast path.
+	procSB, _, err := New([]string{"/proc"})
+	require.NoError(t, err)
+	defer procSB.Close()
+	require.Len(t, procSB.roots, 1)
+	assert.Equal(t, procFSYes, procSB.roots[0].procFS)
+	assert.True(t, procSB.IsProcFSMagicLink("/proc/self/root", "/proc"))
+	assert.False(t, procSB.IsProcFSMagicLink("/proc/self", "/proc"))
+
+	// Root tmp exercises the procFSNo same-device fast path.
+	tmpSB, _, err := New([]string{tmp})
+	require.NoError(t, err)
+	defer tmpSB.Close()
+	require.Len(t, tmpSB.roots, 1)
+	assert.Equal(t, procFSNo, tmpSB.roots[0].procFS)
+	assert.False(t, tmpSB.IsProcFSMagicLink(ordinaryLink, tmp))
+	_, err = tmpSB.Stat(ordinaryLink, tmp)
+	require.NoError(t, err)
+}

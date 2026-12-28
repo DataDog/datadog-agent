@@ -16,6 +16,7 @@ dd_agent_go_test(
         "cd_bash_compat_test.go",
         "cd_fuzz_test.go",
         "cd_internal_test.go",
+        "cd_proc_linux_test.go",
         "cd_test.go",
         "cd_unix_test.go",
         "cd_windows_test.go",

@@ -289,6 +289,10 @@ func resolveSymlinks(ctx context.Context, callCtx *builtins.CallContext, path st
 		}
 
 		if filepath.IsAbs(target) {
+			if callCtx.IsProcFSMagicLink != nil && callCtx.IsProcFSMagicLink(ctx, candidate) {
+				out = candidate
+				continue
+			}
 			cleanedTarget := filepath.Clean(target)
 			// Container-style sandboxes mount the host filesystem at a
 			// prefix (e.g. /mnt/host). Symlink targets stored on disk

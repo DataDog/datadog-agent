@@ -269,6 +269,13 @@ type CallContext struct {
 	// shell's path restrictions.
 	ReadlinkFile func(ctx context.Context, path string) (string, error)
 
+	// IsProcFSMagicLink reports whether path is a Linux procfs magic link
+	// (such as /proc/<pid>/root, /proc/<pid>/cwd, /proc/<pid>/exe,
+	// /proc/<pid>/fd/*, or /proc/<pid>/map_files/*) whose readlink target
+	// belongs to the target process's mount namespace rather than the
+	// sandbox's roots. Always returns false on non-Linux platforms.
+	IsProcFSMagicLink func(ctx context.Context, path string) bool
+
 	// AccessFile checks whether the file at path is accessible with the given mode
 	// within the shell's path restrictions. Mode: 0x04=read, 0x02=write, 0x01=execute.
 	AccessFile func(ctx context.Context, path string, mode uint32) error

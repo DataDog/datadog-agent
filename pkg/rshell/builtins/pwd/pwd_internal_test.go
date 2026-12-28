@@ -362,3 +362,31 @@ func TestLogicalPathNoFilesystemAccess(t *testing.T) {
 	assert.Equal(t, "", stderr)
 	assert.Equal(t, 0, calls, "-L must not stat or readlink")
 }
+
+func TestResolveSymlinksDoesNotSpliceProcFSMagicLink(t *testing.T) {
+	absRoot := "/"
+	if filepath.Separator == '\\' {
+		absRoot = `C:\`
+	}
+	magicPath := filepath.Join(absRoot, "proc", "1", "root")
+	cc := &builtins.CallContext{
+		LstatFile: func(_ context.Context, p string) (iofs.FileInfo, error) {
+			if p == magicPath {
+				return &fakeFileInfo{mode: iofs.ModeSymlink}, nil
+			}
+			return &fakeFileInfo{mode: iofs.ModeDir}, nil
+		},
+		ReadlinkFile: func(_ context.Context, p string) (string, error) {
+			if p == magicPath {
+				return absRoot, nil
+			}
+			return "", errors.New("not a symlink")
+		},
+		IsProcFSMagicLink: func(_ context.Context, p string) bool {
+			return p == magicPath
+		},
+	}
+	out, err := resolveSymlinks(context.Background(), cc, magicPath)
+	require.NoError(t, err)
+	assert.Equal(t, magicPath, out)
+}

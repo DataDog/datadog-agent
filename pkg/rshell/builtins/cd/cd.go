@@ -108,6 +108,11 @@ const maxSymlinkHops = 40
 // errSymlinkLoop is returned when -P resolution exceeds maxSymlinkHops.
 var errSymlinkLoop = errors.New("too many levels of symbolic links")
 
+// errProcFSMagicLink is returned when -P encounters a Linux procfs magic
+// link whose absolute readlink target belongs to the target process's mount
+// namespace rather than the host sandbox roots. Matches os.Root's message.
+var errProcFSMagicLink = errors.New("path escapes from parent")
+
 // errNotDirectory is returned by resolvePath when ".." processing
 // requires a directory but the prefix is not one (e.g. `cd file/..`).
 // The same sentinel exists in interp/cd_support.go for the final
@@ -423,6 +428,9 @@ func resolvePath(ctx context.Context, callCtx *builtins.CallContext, absPath str
 		}
 
 		if filepath.IsAbs(target) {
+			if callCtx.IsProcFSMagicLink != nil && callCtx.IsProcFSMagicLink(ctx, candidate) {
+				return "", &os.PathError{Op: "chdir", Path: candidate, Err: errProcFSMagicLink}
+			}
 			cleanedTarget := filepath.Clean(target)
 			// Container-style sandboxes mount the host filesystem at
 			// a prefix (e.g. /mnt/host). Symlink targets stored on

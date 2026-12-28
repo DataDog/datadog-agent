@@ -886,6 +886,7 @@ var callCtxAllFields = []string{
 	"GetVar",
 	"HostPrefix",
 	"IsDirEmpty",
+	"IsProcFSMagicLink",
 	"LookupEnvVar",
 	"LstatFile",
 	"OpenDir",
@@ -949,6 +950,7 @@ var builtinPerCommandCallContextFields = map[string][]string{
 	"cd": {
 		"ChangeDir",
 		"HostPrefix",
+		"IsProcFSMagicLink",
 		"LookupEnvVar",
 		"LstatFile",
 		"PortableErr",
@@ -1029,6 +1031,7 @@ var builtinPerCommandCallContextFields = map[string][]string{
 	"pwd": {
 		"CanonicalizeRootPrefix",
 		"HostPrefix",
+		"IsProcFSMagicLink",
 		"LstatFile",
 		"ReadlinkFile",
 		"WorkDir",

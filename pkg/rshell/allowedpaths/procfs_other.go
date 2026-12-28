@@ -7,8 +7,20 @@
 
 package allowedpaths
 
-import "os"
+import (
+	"io/fs"
+	"os"
+)
 
-func isProcFSMagicLink(_ *os.Root, _, _ string) bool {
+func rootProcFSStatus(_ *os.Root) procFSStatus {
+	return procFSNo
+}
+
+func isProcFSMagicLink(_ *root, _ string, _ fs.FileInfo, _ string) bool {
+	return false
+}
+
+// IsProcFSMagicLink always returns false on non-Linux platforms.
+func (s *Sandbox) IsProcFSMagicLink(_, _ string) bool {
 	return false
 }

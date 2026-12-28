@@ -82,6 +82,24 @@ func read(root *os.Root, relPath string, requireDirectory bool) (Info, error) {
 	}, nil
 }
 
+// IsProcFS reports whether relPath beneath root resides on Linux procfs
+// without following a final symlink. It opens relPath with O_PATH (os.Root
+// adds O_NOFOLLOW) and calls fstatfs directly, avoiding the extra Lstat
+// identity checks and transient ErrPathChanged errors of Read.
+func IsProcFS(root *os.Root, relPath string) (bool, error) {
+	f, err := root.OpenFile(relPath, unix.O_PATH, 0)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close() //nolint:errcheck
+
+	var st unix.Statfs_t
+	if err := unix.Fstatfs(int(f.Fd()), &st); err != nil {
+		return false, err
+	}
+	return linuxTypeID(int64(st.Type)) == 0x9fa0, nil
+}
+
 func nonnegative(value int64) uint64 {
 	if value <= 0 {
 		return 0
