@@ -5,6 +5,7 @@ go_library(
     name = "sizeguard",
     srcs = [
         "markers.go",
+        "pack.go",
         "sizeguard.go",
         "trim.go",
     ],
@@ -16,6 +17,7 @@ go_library(
 dd_agent_go_test(
     name = "sizeguard_test",
     srcs = [
+        "pack_test.go",
         "sizeguard_benchmark_test.go",
         "sizeguard_test.go",
     ],
