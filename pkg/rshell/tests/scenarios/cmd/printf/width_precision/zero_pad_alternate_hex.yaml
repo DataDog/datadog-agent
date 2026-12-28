@@ -8,6 +8,9 @@ input:
     printf '%#04x %#03x\n' 1 1
     printf '%#0*x|%#0*x\n' 8 31 -8 31
     printf '%#08.4x|%#-08x\n' 31 31
+    printf '%#08x %#08X\n' 0 0
+    printf '%#0*x|%#0*x\n' 8 0 -8 0
+    printf '%#08.4x|%#-08x\n' 0 0
 expect:
   stdout: |+
     0x00001f
@@ -17,5 +20,8 @@ expect:
     0x01 0x1
     0x00001f|0x1f    
       0x001f|0x1f    
+    00000000 00000000
+    00000000|0       
+        0000|0       
   stderr: ""
   exit_code: 0

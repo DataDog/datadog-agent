@@ -475,25 +475,10 @@ func processSpecifier(callCtx *builtins.CallContext, s string, args []string, ar
 	if verb == 'o' || verb == 'u' || verb == 'x' || verb == 'X' {
 		flagStr = stripSignFlags(flagStr)
 	}
-	// Go's fmt adds the 0x/0X prefix outside the zero-padded width, whereas
-	// POSIX/Bash counts the 2-byte prefix inside the requested width.
-	goWidth := width
-	if (verb == 'x' || verb == 'X') && !hasPrecision &&
-		strings.ContainsRune(flagStr, '#') &&
-		strings.ContainsRune(flagStr, '0') &&
-		!strings.ContainsRune(flagStr, '-') {
-		if w, err := strconv.Atoi(width); err == nil && w > 0 {
-			if w <= 2 {
-				goWidth = ""
-			} else {
-				goWidth = strconv.Itoa(w - 2)
-			}
-		}
-	}
 	var goFmt strings.Builder
 	goFmt.WriteByte('%')
 	goFmt.WriteString(flagStr)
-	goFmt.WriteString(goWidth)
+	goFmt.WriteString(width)
 	if hasPrecision {
 		goFmt.WriteByte('.')
 		goFmt.WriteString(precision)
@@ -589,37 +574,47 @@ func processSpecifier(callCtx *builtins.CallContext, s string, args []string, ar
 		goFmt.WriteByte('d')
 		callCtx.Out(fmt.Sprintf(goFmt.String(), val))
 
-	case 'x':
+	case 'x', 'X':
 		arg := getStringArg(args, argIdx)
 		val, err := parseUintArg(arg)
+		hexFlags := flagStr
+		hexWidth := width
+		if val == 0 {
+			// POSIX/Bash omit the 0x/0X prefix for zero, retaining the full width.
+			hexFlags = strings.ReplaceAll(hexFlags, "#", "")
+		} else if !hasPrecision &&
+			strings.ContainsRune(hexFlags, '#') &&
+			strings.ContainsRune(hexFlags, '0') &&
+			!strings.ContainsRune(hexFlags, '-') {
+			// Go's fmt adds the 0x/0X prefix outside the zero-padded width, whereas
+			// POSIX/Bash counts the 2-byte prefix inside the requested width.
+			if w, werr := strconv.Atoi(width); werr == nil && w > 0 {
+				if w <= 2 {
+					hexWidth = ""
+				} else {
+					hexWidth = strconv.Itoa(w - 2)
+				}
+			}
+		}
+		var hexFmt strings.Builder
+		hexFmt.WriteByte('%')
+		hexFmt.WriteString(hexFlags)
+		hexFmt.WriteString(hexWidth)
+		if hasPrecision {
+			hexFmt.WriteByte('.')
+			hexFmt.WriteString(precision)
+		}
+		hexFmt.WriteByte(verb)
 		if err != nil && arg != "" {
 			if isRangeErr(err) {
 				callCtx.Errf("printf: warning: %s: Numerical result out of range\n", builtins.SafeOperand(arg))
 			} else {
 				callCtx.Errf("printf: '%s': invalid number\n", builtins.SafeOperand(arg))
 			}
-			goFmt.WriteByte('x')
-			callCtx.Out(fmt.Sprintf(goFmt.String(), val))
+			callCtx.Out(fmt.Sprintf(hexFmt.String(), val))
 			return false, i, !isRangeErr(err)
 		}
-		goFmt.WriteByte('x')
-		callCtx.Out(fmt.Sprintf(goFmt.String(), val))
-
-	case 'X':
-		arg := getStringArg(args, argIdx)
-		val, err := parseUintArg(arg)
-		if err != nil && arg != "" {
-			if isRangeErr(err) {
-				callCtx.Errf("printf: warning: %s: Numerical result out of range\n", builtins.SafeOperand(arg))
-			} else {
-				callCtx.Errf("printf: '%s': invalid number\n", builtins.SafeOperand(arg))
-			}
-			goFmt.WriteByte('X')
-			callCtx.Out(fmt.Sprintf(goFmt.String(), val))
-			return false, i, !isRangeErr(err)
-		}
-		goFmt.WriteByte('X')
-		callCtx.Out(fmt.Sprintf(goFmt.String(), val))
+		callCtx.Out(fmt.Sprintf(hexFmt.String(), val))
 
 	case 'e':
 		arg := getStringArg(args, argIdx)

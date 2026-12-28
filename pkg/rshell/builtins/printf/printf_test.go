@@ -355,7 +355,11 @@ func TestPrintfFlagHashZeroPadHex(t *testing.T) {
 		{`printf '%#08.4x\n' 31`, "  0x001f\n"},
 		{`printf '%#08.*x\n' -1 31`, "0x00001f\n"},
 		{`printf '%#-08x|\n' 31`, "0x1f    |\n"},
-		{`printf '%#08x\n' 0`, "0x000000\n"},
+		{`printf '%#08x\n' 0`, "00000000\n"},
+		{`printf '%#08X\n' 0`, "00000000\n"},
+		{`printf '%#x %#X\n' 0 0`, "0 0\n"},
+		{`printf '%#0*x|%#0*x\n' 8 0 -8 0`, "00000000|0       \n"},
+		{`printf '%#08.4x|%#-08x\n' 0 0`, "    0000|0       \n"},
 	}
 	for _, tc := range tests {
 		stdout, stderr, code := cmdRun(t, tc.script)
