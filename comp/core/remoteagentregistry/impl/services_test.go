@@ -7,6 +7,7 @@
 package remoteagentregistryimpl
 
 import (
+	"bytes"
 	"context"
 	"math"
 	"testing"
@@ -34,8 +35,7 @@ func TestGetRegisteredAgentStatuses(t *testing.T) {
 		}, nil),
 	)
 
-	statuses := component.GetRegisteredAgentStatuses()
-	t.Logf("statuses: %v\n", statuses[0])
+	statuses := component.getRegisteredAgentStatuses()
 	require.Len(t, statuses, 1)
 	require.Equal(t, "test-agent", statuses[0].Flavor)
 	require.Equal(t, "Test Agent", statuses[0].DisplayName)
@@ -1936,4 +1936,12 @@ func TestStatusProvider(t *testing.T) {
 	require.Equal(t, "1234", registeredAgentStatuses[0].PID)
 	require.Equal(t, "Test Agent", registeredAgentStatuses[0].DisplayName)
 	require.Equal(t, "test_value", registeredAgentStatuses[0].MainSection["test_key"])
+
+	var text bytes.Buffer
+	require.NoError(t, statusProvider.Provider.Text(false, &text))
+	require.Contains(t, text.String(), "test_key: test_value")
+
+	var html bytes.Buffer
+	require.NoError(t, statusProvider.Provider.HTML(false, &html))
+	require.Contains(t, html.String(), "test_value")
 }
