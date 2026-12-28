@@ -25,8 +25,9 @@ setup that the MSI is responsible for:
   `MODULESDIR`) into the registry under
   `HKLM:\SOFTWARE\Wow6432Node\OpenSSL-<version>-datadog-fips-agent`, and
   those paths exist on disk
-- `openssl.exe version -a` reports paths that match the registry values and
-  is compiled with `-DOSSL_WINCTX=datadog-fips-agent`
+- `openssl.exe version -a` reports paths that match the registry values
+- `openssl.exe list -providers` shows the FIPS provider active, SHA-256 works,
+  and MD5 is unavailable
 
 ## Related tests
 

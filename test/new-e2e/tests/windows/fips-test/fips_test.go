@@ -9,6 +9,7 @@ package fipstest
 import (
 	"fmt"
 	"path"
+	"regexp"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
@@ -128,11 +129,14 @@ func (s *fipsAgentSuite) TestOpenSSLPaths() {
 		}
 	}
 
-	// assert that openssl uses the paths from the registry
+	// assert that openssl uses the paths from the registry, which it only reads when built with
+	// OSSL_WINCTX=datadog-fips-agent (the AltDir suite installs outside the compiled-in paths).
+	// The "compiler:" line isn't checked: whether it echoes the -D flags depends on how OpenSSL is
+	// built (a native Bazel build doesn't). TestOpenSSLUsesFIPSProvider checks that the FIPS provider
+	// is actually in effect.
 	// Example output:
 	// 	OpenSSL 3.3.2 3 Sep 2024 (Library: OpenSSL 3.3.2 3 Sep 2024)
 	//  <snipped>
-	//  compiler: gcc <snipped> -DOSSL_WINCTX=datadog-fips-agent
 	//  OPENSSLDIR: "C:\Program Files\Datadog\Datadog Agent\embedded3\ssl"
 	//  ENGINESDIR: "C:\Program Files\Datadog\Datadog Agent\embedded3\lib\engines-3"
 	//  MODULESDIR: "C:\Program Files\Datadog\Datadog Agent\embedded3\lib\ossl-modules"
@@ -140,8 +144,37 @@ func (s *fipsAgentSuite) TestOpenSSLPaths() {
 	cmd := fmt.Sprintf(`& "%s" version -a`, openssl)
 	out, err := host.Execute(cmd)
 	require.NoError(s.T(), err)
-	assert.Contains(s.T(), out, `-DOSSL_WINCTX=datadog-fips-agent`, "Expected -DOSSL_WINCTX=datadog-fips-agent in openssl.exe output")
 	for name, expected := range expectedOpenSSLPaths {
 		assert.Contains(s.T(), out, fmt.Sprintf(`%s: "%s"`, name, expected), "Expected %s to be %s", name, expected)
 	}
+}
+
+// TestOpenSSLUsesFIPSProvider tests that the shipped OpenSSL runs with the FIPS provider in effect:
+// openssl.cnf is found through OPENSSLDIR, it activates the FIPS provider loaded from MODULESDIR
+// (in the AltDir suite, both only through the registry), the provider passes its self-tests, and
+// a non-approved algorithm is unavailable because only the FIPS and base providers are active.
+func (s *fipsAgentSuite) TestOpenSSLUsesFIPSProvider() {
+	host := s.Env().RemoteHost
+	openssl := path.Join(s.installPath, `embedded3\bin\openssl.exe`)
+
+	// Example output:
+	//  Providers:
+	//    base
+	//      name: OpenSSL Base Provider
+	//      version: 3.5.x
+	//      status: active
+	//    fips
+	//      name: OpenSSL FIPS Provider
+	//      version: 3.x.x
+	//      status: active
+	out, err := host.Execute(fmt.Sprintf(`& "%s" list -providers`, openssl))
+	require.NoError(s.T(), err)
+	assert.Regexp(s.T(), regexp.MustCompile(`(?m)^\s*fips\s*\r?\n\s*name: OpenSSL FIPS Provider\s*\r?\n\s*version: .*\r?\n\s*status: active`), out,
+		"Expected the FIPS provider to be active in openssl list -providers output")
+
+	// An approved digest works; MD5 fails because neither active provider (FIPS, base) implements it
+	_, err = host.Execute(fmt.Sprintf(`& "%s" dgst -sha256 "%s"`, openssl, openssl))
+	assert.NoError(s.T(), err, "SHA-256 should be available with the FIPS provider")
+	_, err = host.Execute(fmt.Sprintf(`& "%s" dgst -md5 "%s"`, openssl, openssl))
+	assert.Error(s.T(), err, "MD5 should be unavailable when only the FIPS and base providers are active")
 }
