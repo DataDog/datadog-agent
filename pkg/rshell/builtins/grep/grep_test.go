@@ -514,6 +514,7 @@ func TestGrepHelpDocumentsUnsupportedRecursiveFlags(t *testing.T) {
 	assert.Equal(t, "", stderr)
 	assert.Contains(t, stdout, "-r, -R, --recursive, --dereference-recursive")
 	assert.Contains(t, stdout, "not supported")
+	assert.Contains(t, stdout, "grep -H PATTERN")
 }
 
 // --- Exit code semantics ---

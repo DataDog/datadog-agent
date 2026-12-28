@@ -101,8 +101,8 @@
 //	    Recursive directory search is intentionally unsupported to keep
 //	    grep's sandbox surface minimal (file opens only; no directory
 //	    traversal). Combine find with grep (e.g. `find DIR -type f -exec
-//	    grep PATTERN {} \;` or `find DIR -type f -print0 | xargs -0 grep
-//	    PATTERN`) to search directories recursively.
+//	    grep -H PATTERN {} \;` or `find DIR -type f -print0 | xargs -0
+//	    grep -H PATTERN`) to search directories recursively.
 //
 // Exit codes:
 //
@@ -227,7 +227,7 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 			callCtx.Out("When FILE is -, read standard input. With no FILE, read standard input.\n\n")
 			fs.SetOutput(callCtx.Stdout)
 			fs.PrintDefaults()
-			callCtx.Out("\nNote: recursive directory search (-r, -R, --recursive, --dereference-recursive) is not supported; use find with grep instead.\n")
+			callCtx.Out("\nNote: recursive directory search (-r, -R, --recursive, --dereference-recursive) is not supported; use find with grep -H PATTERN instead.\n")
 			return builtins.Result{}
 		}
 
