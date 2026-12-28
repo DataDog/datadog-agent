@@ -1,5 +1,6 @@
 ---
 fixes:
   - |
-    Fix Windows Agent upgrades and uninstalls failing when a dependent service
-    stops during the installer's service shutdown.
+    Fix Windows Agent upgrades and uninstalls that fail with "The service has
+    not been started" when a dependent service stops just before the installer
+    tries to stop it.
