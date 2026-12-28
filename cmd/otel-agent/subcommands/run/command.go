@@ -56,6 +56,7 @@ import (
 	defaultforwarder "github.com/DataDog/datadog-agent/comp/forwarder/defaultforwarder/def"
 	defaultforwarderfx "github.com/DataDog/datadog-agent/comp/forwarder/defaultforwarder/fx"
 	defaultforwarderimpl "github.com/DataDog/datadog-agent/comp/forwarder/defaultforwarder/impl"
+	"github.com/DataDog/datadog-agent/comp/forwarder/defaultforwarder/transaction"
 	"github.com/DataDog/datadog-agent/comp/forwarder/orchestrator/orchestratorinterface"
 	logconfig "github.com/DataDog/datadog-agent/comp/logs/agent/config"
 	inventoryagentfx "github.com/DataDog/datadog-agent/comp/metadata/inventoryagent/fx"
@@ -341,8 +342,8 @@ func connectedAgentFxOptions(params *cliParams) fx.Option {
 }
 
 // newConnectionsForwarder builds the process-intake forwarder for CNM payloads in standalone
-// mode. Its API key and site come from the Datadog exporter config. A failure returns nil,
-// which only disables CNM payloads.
+// mode. Its API key and site come from the Datadog exporter config. If it can't be built, a
+// stand-in fails each CNM submission with the reason, so startup and other signals carry on.
 func newConnectionsForwarder(lc compdef.Lifecycle, cfg coreconfig.Component, logger log.Component, secretsComp secrets.Component) connectionsforwarder.Component {
 	provides, err := connectionsforwarderimpl.NewComponent(connectionsforwarderimpl.Requires{
 		Lifecycle: lc,
@@ -351,10 +352,18 @@ func newConnectionsForwarder(lc compdef.Lifecycle, cfg coreconfig.Component, log
 		Secrets:   secretsComp,
 	})
 	if err != nil {
-		logger.Warnf("CNM payloads disabled: cannot create the connections forwarder: %v", err)
-		return nil
+		// Only matters with cnm::enabled, where every submission reports it.
+		logger.Debugf("Cannot create the connections forwarder for CNM payloads: %v", err)
+		return unavailableForwarder{err: fmt.Errorf("connections forwarder unavailable: %w", err)}
 	}
 	return provides.Comp
+}
+
+// unavailableForwarder stands in for a connections forwarder that couldn't be built.
+type unavailableForwarder struct{ err error }
+
+func (f unavailableForwarder) SubmitConnectionChecks(transaction.BytesPayloads, http.Header) (chan defaultforwarder.Response, error) {
+	return nil, f.err
 }
 
 // newTraceConfig creates the trace config component.

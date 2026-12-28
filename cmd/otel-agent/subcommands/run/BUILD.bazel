@@ -53,6 +53,7 @@ go_library(
         "//comp/forwarder/defaultforwarder/def",
         "//comp/forwarder/defaultforwarder/fx",
         "//comp/forwarder/defaultforwarder/impl",
+        "//comp/forwarder/defaultforwarder/transaction",
         "//comp/forwarder/orchestrator/orchestratorinterface",
         "//comp/logs/agent/config",
         "//comp/metadata/inventoryagent/fx",

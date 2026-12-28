@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	coreconfig "github.com/DataDog/datadog-agent/comp/core/config"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
@@ -26,16 +27,21 @@ func TestNewConnectionsForwarderFromStandaloneConfig(t *testing.T) {
 	})
 
 	fwd := newConnectionsForwarder(compdef.NewTestLifecycle(t), cfg, logmock.New(t), secretsmock.New(t))
-	assert.NotNil(t, fwd)
+	require.NotNil(t, fwd)
+	_, standIn := fwd.(unavailableForwarder)
+	assert.False(t, standIn)
 }
 
-// A forwarder that cannot be built leaves CNM disabled instead of failing startup.
-func TestNewConnectionsForwarderFailureDisablesCNM(t *testing.T) {
+// A forwarder that cannot be built fails CNM submissions with the reason, instead of startup
+// with an error that only fits connected mode.
+func TestNewConnectionsForwarderFailureFailsSubmissions(t *testing.T) {
 	cfg := coreconfig.NewMockWithOverrides(t, map[string]interface{}{
 		"api_key":                       "0123456789abcdef0123456789abcdef",
 		"process_config.process_dd_url": "http://[::1",
 	})
 
 	fwd := newConnectionsForwarder(compdef.NewTestLifecycle(t), cfg, logmock.New(t), secretsmock.New(t))
-	assert.Nil(t, fwd)
+	require.NotNil(t, fwd)
+	_, err := fwd.SubmitConnectionChecks(nil, nil)
+	assert.ErrorContains(t, err, "connections forwarder unavailable")
 }
