@@ -378,6 +378,10 @@ It is built once at startup from all registered issue modules and shared by the 
 
 Package remote defines the remote health-platform issue loader component.
 
+### [comp/healthplatform/remotehealth](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/healthplatform/remotehealth)
+
+Package remotehealth reconciles health reports from registered remote agents.
+
 ### [comp/healthplatform/runner](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/healthplatform/runner)
 
 Package runner defines the interface for the health platform runner component.
@@ -769,6 +773,10 @@ Package rcstatus implements the core status component information provider inter
 ### [comp/remote-config/rctelemetryreporter](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/remote-config/rctelemetryreporter)
 
 Package rctelemetryreporter provides a component that sends RC-specific metrics to the DD backend.
+
+### [comp/remote-config/rcx509client](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/remote-config/rcx509client)
+
+Package rcx509client defines the Agent's Remote Config x509 client component.
 
 ## [comp/snmptraps](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/snmptraps) (Component Bundle)
 

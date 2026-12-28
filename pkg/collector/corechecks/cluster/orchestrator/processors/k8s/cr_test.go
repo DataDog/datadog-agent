@@ -392,6 +392,67 @@ func TestCRProcessor_KongPluginCredentials(t *testing.T) {
 	}
 }
 
+func TestCRProcessor_DatadogGenericResourceManifest(t *testing.T) {
+	const kind = "DatadogGenericResource"
+	const apiVersion = "datadoghq.com/v1alpha1"
+	const rawJSON = `{"config":{"request":{"headers":{"Authorization":"Bearer sentinel-ddgr-token"},"port":443},"assertions":[{"type":"body","operator":"validatesJSONPath","target":{"jsonPath":"$.code","operator":"is","targetValue":482913}}]},"id":9007199254740993,"password":"sentinel-ddgr-secret","public":"keep","query":"avg(last_5m):avg:custom.metric{*} > 2 && value < 5"}`
+	const scrubbedJSON = `{"config":{"assertions":[{"operator":"********","target":{"jsonPath":"********","operator":"********","targetValue":"********"},"type":"********"}],"request":{"headers":{"Authorization":"********"},"port":"********"}},"id":9007199254740993,"password":"********","public":"keep","query":"avg(last_5m):avg:custom.metric{*} > 2 && value < 5"}`
+	for _, tt := range []struct {
+		name             string
+		apiVersion       string
+		kind             string
+		scrubbingEnabled bool
+	}{
+		{name: "scrubbing enabled", apiVersion: apiVersion, kind: kind, scrubbingEnabled: true},
+		{name: "scrubbing disabled", apiVersion: apiVersion, kind: kind},
+		{name: "another API version", apiVersion: "datadoghq.com/v1", kind: kind, scrubbingEnabled: true},
+		{name: "another API group", apiVersion: "example.com/v1alpha1", kind: kind, scrubbingEnabled: true},
+		{name: "DatadogInstrumentation", apiVersion: apiVersion, kind: "DatadogInstrumentation", scrubbingEnabled: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			uid := t.Name()
+			orchestrator.KubernetesResourceCache.Delete(uid)
+			t.Cleanup(func() { orchestrator.KubernetesResourceCache.Delete(uid) })
+			resource := &unstructured.Unstructured{Object: map[string]interface{}{
+				"apiVersion": tt.apiVersion, "kind": tt.kind,
+				"metadata": map[string]interface{}{
+					"name": "example", "namespace": "default", "uid": uid, "resourceVersion": "1", "generation": int64(2),
+					"labels":      map[string]interface{}{"app": "synthetics"},
+					"annotations": map[string]interface{}{"example.com/config": "keep-annotation"},
+					"finalizers":  []interface{}{"example.com/finalizer"},
+				},
+				"spec":   map[string]interface{}{"type": "synthetics_api_test", "jsonSpec": rawJSON, "id": "existing-resource"},
+				"status": map[string]interface{}{"syncStatus": "OK", "id": "existing-resource", "state": "OK"},
+			}}
+			original := resource.DeepCopy()
+			expected := original.DeepCopy()
+			if tt.scrubbingEnabled && tt.kind == kind && tt.apiVersion != "example.com/v1alpha1" {
+				expected.Object["spec"].(map[string]interface{})["jsonSpec"] = scrubbedJSON
+			}
+			cfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)
+			cfg.IsScrubbingEnabled = tt.scrubbingEnabled
+			cfg.IsManifestCollectionEnabled = true
+			ctx := &processors.K8sProcessorContext{BaseProcessorContext: processors.BaseProcessorContext{
+				Cfg: cfg, Clock: clock.New(), ClusterID: "test-cluster-id", MsgGroupID: 1,
+				ManifestProducer: true, NodeType: orchestrator.K8sCR, Kind: tt.kind, APIVersion: tt.apiVersion,
+			}, APIClient: &apiserver.APIClient{}}
+			result, listed, processed := processors.NewProcessor(&CRHandlers{}).Process(ctx, []runtime.Object{resource})
+			require.Equal(t, 1, listed)
+			require.Equal(t, 1, processed)
+			require.Len(t, result.ManifestMessages, 1)
+			message, ok := result.ManifestMessages[0].(*model.CollectorManifestCR)
+			require.True(t, ok)
+			require.Len(t, message.Manifest.Manifests, 1)
+			var manifest map[string]interface{}
+			require.NoError(t, yaml.Unmarshal(message.Manifest.Manifests[0].Content, &manifest))
+			// Normalize Kubernetes integer metadata the same way as the decoded payload.
+			expected.Object["metadata"].(map[string]interface{})["generation"] = int(2)
+			assert.Equal(t, expected.Object, manifest)
+			assert.Equal(t, original, resource, "The informer resource must not change")
+		})
+	}
+}
+
 func createTestCustomResource(name, namespace string) *unstructured.Unstructured {
 	creationTime := metav1.NewTime(time.Date(2021, time.April, 16, 14, 30, 0, 0, time.UTC))
 

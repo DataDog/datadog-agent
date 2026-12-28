@@ -36,9 +36,13 @@ func RunLeaderElection() (string, error) {
 	return leaderEngine.GetLeader(), nil
 }
 
-// IsLeader tells whether this replica of the Cluster Agent is the leader. When
-// leader_election is off nobody is the leader, without an error, so that the
-// checks that only run on the leader send nothing.
+// IsLeader tells whether this replica of the Cluster Agent is the leader, for
+// the checks that only report from the leader (job_scheduler_events,
+// job_scheduler_goodput, gpu_topology). When leader_election is off, no replica
+// is the leader: it returns false and no error, and the caller warns about it
+// once. A replica that is not the leader returns false and no error. Any other
+// error means the leader is unknown: the caller must behave as a follower and
+// report the error.
 func IsLeader(cfg model.Reader) (bool, error) {
 	if !cfg.GetBool("leader_election") {
 		return false, nil

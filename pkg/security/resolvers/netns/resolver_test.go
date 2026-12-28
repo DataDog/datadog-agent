@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -39,6 +40,13 @@ func TestTCProbesLockOrder(t *testing.T) {
 	cfg := &config.Config{NetworkEnabled: true, NetworkIngressEnabled: true, NetworkRawPacketEnabled: true, NetworkTCXEnabled: true}
 	m := &manager.Manager{}
 	tcResolver := tc.NewResolver(cfg)
+	// the namespace handle below can't be used with netlink: without this stub, the link type lookup would fail before
+	// SetupNewTCClassifierWithNetNSHandle takes its locks and clones the programs
+	var l3DeviceLookups atomic.Int64
+	tcResolver.SetTestL3DeviceLookup(func(model.NetDevice, *os.File) (bool, error) {
+		l3DeviceLookups.Add(1)
+		return false, nil
+	})
 	nr, err := NewResolver(cfg, m, &statsd.NoOpClient{}, tcResolver)
 	require.NoError(t, err)
 
@@ -89,6 +97,9 @@ func TestTCProbesLockOrder(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("the network namespace and TC resolvers deadlocked")
 	}
+
+	// the programs are never attached, so each call resolves the link type and then clones them under the locks
+	assert.Positive(t, l3DeviceLookups.Load(), "SetupNewTCClassifierWithNetNSHandle never reached the program clones")
 }
 
 func TestKeepsNetworkNamespace(t *testing.T) {
@@ -96,6 +107,11 @@ func TestKeepsNetworkNamespace(t *testing.T) {
 	withMAC := func(name string) netlink.LinkAttrs {
 		a := attrs(name, 2)
 		a.HardwareAddr = net.HardwareAddr{0x02, 0x42, 0xac, 0x11, 0x00, 0x02}
+		return a
+	}
+	withEncap := func(name string, encapType string) netlink.LinkAttrs {
+		a := attrs(name, 2)
+		a.EncapType = encapType
 		return a
 	}
 
@@ -112,6 +128,11 @@ func TestKeepsNetworkNamespace(t *testing.T) {
 		{name: "ipip_fallback", device: &netlink.Iptun{LinkAttrs: attrs("tunl0", 3)}, expected: false},
 		{name: "sit_fallback", device: &netlink.Sittun{LinkAttrs: attrs("sit0", 4)}, expected: false},
 		{name: "ip6tnl_fallback", device: &netlink.Ip6tnl{LinkAttrs: attrs("ip6tnl0", 5)}, expected: false},
+		{name: "ipip_fallback_encap", device: &netlink.Iptun{LinkAttrs: withEncap("tunl0", "ipip")}, expected: false},
+		{name: "wireguard", device: &netlink.Wireguard{LinkAttrs: withEncap("wg0", "none")}, expected: true},
+		{name: "tun", device: &netlink.Tuntap{LinkAttrs: withEncap("tun0", "none")}, expected: true},
+		{name: "ppp", device: &netlink.Device{LinkAttrs: withEncap("ppp0", "ppp")}, expected: true},
+		{name: "ipip", device: &netlink.Iptun{LinkAttrs: withEncap("ipip1", "ipip")}, expected: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			assert.Equal(t, test.expected, nr.keepsNetworkNamespace(test.device))

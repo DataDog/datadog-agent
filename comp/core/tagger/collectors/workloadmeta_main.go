@@ -10,8 +10,6 @@ import (
 	"maps"
 	"strings"
 
-	"github.com/gobwas/glob"
-
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	taggerdef "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	k8smetadata "github.com/DataDog/datadog-agent/comp/core/tagger/k8s_metadata"
@@ -57,9 +55,14 @@ var CollectorPriorities = make(map[string]types.CollectorPriority)
 // WorkloadMetaCollector collects tags from the metadata in the workloadmeta
 // store.
 type WorkloadMetaCollector struct {
-	store        workloadmeta.Component
+	store        *trackingStore
 	cfg          config.Component
 	children     map[types.EntityID]map[types.EntityID]struct{}
+	dependencies *dependencyIndex
+	// lastEvents has the last set event of the entities that can be re-tagged
+	// without an event of their own. They're re-tagged from what that event
+	// had: for a partial unset, the entity as it was before the removal.
+	lastEvents   map[workloadmeta.EntityID]workloadmeta.Event
 	tagProcessor taggerdef.Processor
 
 	containerEnvAsTags              map[string]string
@@ -69,11 +72,11 @@ type WorkloadMetaCollector struct {
 	staticTags                    map[string][]string // for ECS, EKS Fargate, and DCA
 	k8sResourcesAnnotationsAsTags map[string]map[string]string
 	k8sResourcesLabelsAsTags      map[string]map[string]string
-	globContainerLabels           map[string]glob.Glob
-	globContainerEnvLabels        map[string]glob.Glob
-	globContainerImageAnnotations map[string]glob.Glob
-	globK8sResourcesAnnotations   map[string]map[string]glob.Glob
-	globK8sResourcesLabels        map[string]map[string]glob.Glob
+	globContainerLabels           map[string]k8smetadata.Glob
+	globContainerEnvLabels        map[string]k8smetadata.Glob
+	globContainerImageAnnotations map[string]k8smetadata.Glob
+	globK8sResourcesAnnotations   map[string]map[string]k8smetadata.Glob
+	globK8sResourcesLabels        map[string]map[string]k8smetadata.Glob
 
 	collectEC2ResourceTags            bool
 	collectPersistentVolumeClaimsTags bool
@@ -107,8 +110,8 @@ func (c *WorkloadMetaCollector) initContainerMetaAsTags(labelsAsTags, envAsTags,
 func (c *WorkloadMetaCollector) initK8sResourcesMetaAsTags(resourcesLabelsAsTags, resourcesAnnotationsAsTags map[string]map[string]string) {
 	c.k8sResourcesAnnotationsAsTags = map[string]map[string]string{}
 	c.k8sResourcesLabelsAsTags = map[string]map[string]string{}
-	c.globK8sResourcesAnnotations = map[string]map[string]glob.Glob{}
-	c.globK8sResourcesLabels = map[string]map[string]glob.Glob{}
+	c.globK8sResourcesAnnotations = map[string]map[string]k8smetadata.Glob{}
+	c.globK8sResourcesLabels = map[string]map[string]k8smetadata.Glob{}
 
 	for resource, labelsAsTags := range resourcesLabelsAsTags {
 		c.k8sResourcesLabelsAsTags[resource], c.globK8sResourcesLabels[resource] = k8smetadata.InitMetadataAsTags(labelsAsTags)
@@ -253,9 +256,11 @@ func (c *WorkloadMetaCollector) stream(ctx context.Context) {
 func NewWorkloadMetaCollector(ctx context.Context, cfg config.Component, store workloadmeta.Component, p taggerdef.Processor) *WorkloadMetaCollector {
 	c := &WorkloadMetaCollector{
 		tagProcessor:                      p,
-		store:                             store,
+		store:                             &trackingStore{Component: store},
 		cfg:                               cfg,
 		children:                          make(map[types.EntityID]map[types.EntityID]struct{}),
+		dependencies:                      newDependencyIndex(),
+		lastEvents:                        make(map[workloadmeta.EntityID]workloadmeta.Event),
 		staticTags:                        make(map[string][]string),
 		collectEC2ResourceTags:            cfg.GetBool("ecs_collect_resource_tags_ec2"),
 		collectPersistentVolumeClaimsTags: cfg.GetBool("kubernetes_persistent_volume_claims_as_tags"),

@@ -3,7 +3,7 @@ name: "Push Bazel Cache"
 on:
   push:
     branches: [main]
-    paths: ["**/*MODULE.bazel*"]
+    paths: ["**/*MODULE.bazel*", ".bazelversion", ".bazeliskrc"]
   workflow_dispatch:
 permissions: {}
 jobs:

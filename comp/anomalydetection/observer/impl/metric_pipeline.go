@@ -8,7 +8,7 @@ package observerimpl
 import (
 	"errors"
 	"fmt"
-	"maps"
+	"slices"
 	"time"
 
 	observer "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
@@ -23,12 +23,12 @@ type pipelineDetector interface {
 }
 
 // pipelineRegistration binds one detector instance to a fixed committed kind
-// with a type-to-aggregation policy shared by classification and detection.
+// with a metric-type policy shared by classification and detection.
 type pipelineRegistration struct {
-	kind               observer.MetricKind
-	metricAggregations map[metrics.MetricType]observer.Aggregate
-	detector           pipelineDetector
-	timing             detectorTiming
+	kind        observer.MetricKind
+	metricTypes []metrics.MetricType
+	detector    pipelineDetector
+	timing      detectorTiming
 }
 
 // metricPipelineSeriesState tracks matching progress without owning storage.
@@ -41,16 +41,17 @@ type metricPipelineSeriesState struct {
 
 // MetricPipeline routes gauges and increment counts by input type and committed kind.
 type MetricPipeline struct {
-	name          string
-	registrations []pipelineRegistration
-	byKind        map[observer.MetricKind]int
-	matcher       observer.MetricKindMatcher
-	window        observer.DetectorPointWindow
-	series        map[observer.SeriesRef]*metricPipelineSeriesState
-	cachedRefs    []observer.SeriesRef
-	cachedGen     uint64
-	scratch       []observer.Point
-	anomalyCutoff bool
+	name           string
+	registrations  []pipelineRegistration
+	byKind         map[observer.MetricKind]int
+	matcher        observer.MetricKindMatcher
+	window         observer.DetectorPointWindow
+	series         map[observer.SeriesRef]*metricPipelineSeriesState
+	cachedRefs     []observer.SeriesRef
+	cachedStatuses []seriesStatus
+	cachedGen      uint64
+	scratch        []observer.Point
+	anomalyCutoff  bool
 
 	kindTransitions metricKindTransitionCounts
 }
@@ -78,7 +79,7 @@ func newMetricPipeline(
 		if _, exists := p.byKind[registration.kind]; exists {
 			return nil, fmt.Errorf("metric pipeline has duplicate kind %s", registration.kind)
 		}
-		registration.metricAggregations = maps.Clone(registration.metricAggregations)
+		registration.metricTypes = slices.Clone(registration.metricTypes)
 		p.registrations = append(p.registrations, registration)
 		p.byKind[registration.kind] = len(p.registrations) - 1
 		if p.name == "metric_pipeline" {
@@ -92,7 +93,7 @@ func newMetricPipeline(
 // newDefaultMetricPipeline builds the kind-routed metric composition.
 // stableCfg and linearCfg may be nil to select their defaults (stable enabled,
 // linear disabled).
-func newDefaultMetricPipeline(stableCfg *StablePipelineConfig, linearCfg *LinearPipelineConfig, anomalyCutoff bool) (*MetricPipeline, error) {
+func newDefaultMetricPipeline(stableCfg *StablePipelineConfig, linearCfg *LinearPipelineConfig, kindMatcherCfg *observer.MetricKindMatcherConfig, anomalyCutoff bool) (*MetricPipeline, error) {
 	stableConfig := DefaultStablePipelineConfig()
 	if stableCfg != nil {
 		stableConfig = *stableCfg
@@ -112,18 +113,18 @@ func newDefaultMetricPipeline(stableCfg *StablePipelineConfig, linearCfg *Linear
 	if err := validateLinearPipelineConfig(linearConfig); err != nil {
 		return nil, fmt.Errorf("validate linear pipeline: %w", err)
 	}
-	metricAggregations := map[metrics.MetricType]observer.Aggregate{
-		metrics.GaugeType:          observer.AggregateAverage,
-		metrics.RateType:           observer.AggregateAverage,
-		metrics.CountType:          observer.AggregateSum,
-		metrics.CounterType:        observer.AggregateSum,
-		metrics.MonotonicCountType: observer.AggregateSum,
+	supportedTypes := []metrics.MetricType{
+		metrics.GaugeType,
+		metrics.RateType,
+		metrics.CountType,
+		metrics.CounterType,
+		metrics.MonotonicCountType,
 	}
 	registrations := []pipelineRegistration{
 		{
-			kind:               observer.STABLE,
-			detector:           stable,
-			metricAggregations: metricAggregations,
+			kind:        observer.STABLE,
+			detector:    stable,
+			metricTypes: supportedTypes,
 		},
 	}
 	if linearConfig.Enabled {
@@ -136,12 +137,16 @@ func newDefaultMetricPipeline(stableCfg *StablePipelineConfig, linearCfg *Linear
 			return nil, fmt.Errorf("build linear pipeline: %w", err)
 		}
 		registrations = append(registrations, pipelineRegistration{
-			kind:               observer.LINEAR,
-			detector:           linear,
-			metricAggregations: metricAggregations,
+			kind:        observer.LINEAR,
+			detector:    linear,
+			metricTypes: supportedTypes,
 		})
 	}
-	p, err := newMetricPipeline(registrations, NewMetricKindMatcher(DefaultMetricKindMatcherConfig()))
+	matcherConfig := DefaultMetricKindMatcherConfig()
+	if kindMatcherCfg != nil {
+		matcherConfig = *kindMatcherCfg
+	}
+	p, err := newMetricPipeline(registrations, NewMetricKindMatcher(matcherConfig))
 	if err != nil {
 		return nil, err
 	}
@@ -184,7 +189,7 @@ func (p *MetricPipeline) Ready() bool {
 // matcher keeps its own bounded classification window.
 func (p *MetricPipeline) DetectorPointWindow() observer.DetectorPointWindow { return p.window }
 
-// Detect runs each detector under its constructor-bound kind and aggregation policy.
+// Detect runs each detector under its constructor-bound kind and metric-type policy.
 func (p *MetricPipeline) Detect(
 	storage observer.StorageReader,
 	dataTime int64,
@@ -207,13 +212,13 @@ func (p *MetricPipeline) Detect(
 				result.Anomalies = append(result.Anomalies, anomaly)
 				continue
 			}
-			state := p.series[anomaly.SourceRef.Ref]
+			state := p.series[*anomaly.SourceRef]
 			if p.anomalyCutoff && state != nil && state.reactivated && anomaly.Timestamp <= state.outputAfter {
 				continue
 			}
 			if state == nil {
 				state = &metricPipelineSeriesState{}
-				p.series[anomaly.SourceRef.Ref] = state
+				p.series[*anomaly.SourceRef] = state
 			}
 			state.kindMatchFrom = max(state.kindMatchFrom, anomaly.Timestamp)
 			result.Anomalies = append(result.Anomalies, anomaly)
@@ -235,19 +240,19 @@ func (p *MetricPipeline) advanceKinds(storage *timeSeriesStorage, dataTime int64
 		p.cachedRefs = refs[:0]
 		for _, ref := range refs {
 			_, metricType, exists := storage.SeriesKindAndType(ref)
-			if _, supported := p.matchingAggregate(metricType); exists && supported {
+			if exists && p.supportsMetricType(metricType) {
 				p.cachedRefs = append(p.cachedRefs, ref)
 			}
 		}
 		p.cachedGen = generation
 	}
 
-	statuses := bulkSeriesStatus(storage, p.cachedRefs, dataTime)
+	p.cachedStatuses = bulkSeriesStatusInto(storage, p.cachedRefs, dataTime, p.cachedStatuses)
+	statuses := p.cachedStatuses
 	matcherWindow := p.matcher.Window()
 	for i, ref := range p.cachedRefs {
 		current, metricType, exists := storage.SeriesKindAndType(ref)
-		aggregate, supported := p.matchingAggregate(metricType)
-		if !exists || !supported {
+		if !exists || !p.supportsMetricType(metricType) {
 			continue
 		}
 		_, hasDetector := p.registrationFor(current, metricType)
@@ -260,7 +265,7 @@ func (p *MetricPipeline) advanceKinds(storage *timeSeriesStorage, dataTime int64
 			var expired bool
 			p.scratch, expired = storage.snapshotFirstPointsFrom(
 				ref, state.kindMatchFrom, dataTime, matcherWindow.MinPoints,
-				aggregate, p.scratch,
+				p.scratch,
 			)
 			if expired {
 				state.kindMatchFrom = 0
@@ -281,7 +286,7 @@ func (p *MetricPipeline) advanceKinds(storage *timeSeriesStorage, dataTime int64
 			}
 			_, p.scratch = collectLastPoints(
 				storage, ref, dataTime, matcherWindow.MaxPoints,
-				aggregate, p.scratch,
+				p.scratch,
 			)
 			if len(p.scratch) < matcherWindow.MinPoints {
 				continue
@@ -318,28 +323,25 @@ func (p *MetricPipeline) advanceKinds(storage *timeSeriesStorage, dataTime int64
 
 // Gauges retain classification even without detector registrations. Counter
 // classification is enabled by a registration for that input type.
-func (p *MetricPipeline) matchingAggregate(metricType metrics.MetricType) (observer.Aggregate, bool) {
+func (p *MetricPipeline) supportsMetricType(metricType metrics.MetricType) bool {
 	for _, registration := range p.registrations {
-		if aggregate, ok := registration.metricAggregations[metricType]; ok {
-			return aggregate, true
+		if len(registration.metricTypes) == 0 || slices.Contains(registration.metricTypes, metricType) {
+			return true
 		}
 	}
-	if metricType == metrics.GaugeType {
-		return observer.AggregateAverage, true
-	}
-	return 0, false
+	return metricType == metrics.GaugeType
 }
 
 func (p *MetricPipeline) supportedMetricTypes() metricTypeFilter {
-	// Gauges always retain classification in matchingAggregate even when unconfigured.
+	// Gauges always retain classification in supportsMetricType even when unconfigured.
 	gaugeBit, _ := metricTypeBit(metrics.GaugeType)
 	mask := metricTypeFilter(gaugeBit)
 	for _, registration := range p.registrations {
-		if len(registration.metricAggregations) == 0 {
+		if len(registration.metricTypes) == 0 {
 			// An empty policy accepts every metric type.
 			return 0
 		}
-		for metricType := range registration.metricAggregations {
+		for _, metricType := range registration.metricTypes {
 			bit, ok := metricTypeBit(metricType)
 			if !ok {
 				return 0
@@ -355,53 +357,39 @@ func (p *MetricPipeline) registrationFor(kind observer.MetricKind, metricType me
 	if !exists {
 		return 0, false
 	}
-	policy := p.registrations[index].metricAggregations
-	_, supported := policy[metricType]
-	return index, len(policy) == 0 || supported
+	policy := p.registrations[index].metricTypes
+	return index, len(policy) == 0 || slices.Contains(policy, metricType)
 }
 
 func pipelineDetectionFilter(registration *pipelineRegistration, filter observer.DetectionFilter) (observer.DetectionFilter, bool) {
 	if filter.MetricKind != nil && *filter.MetricKind != registration.kind {
 		return observer.DetectionFilter{}, false
 	}
-	policy := registration.metricAggregations
-	if len(filter.MetricAggregations) > 0 {
+	policy := registration.metricTypes
+	if len(filter.MetricTypes) > 0 {
 		if len(policy) == 0 {
-			policy = filter.MetricAggregations
+			policy = filter.MetricTypes
 		} else {
-			policy = make(map[metrics.MetricType]observer.Aggregate)
-			for metricType, aggregate := range registration.metricAggregations {
-				if requested, ok := filter.MetricAggregations[metricType]; ok && requested == aggregate {
-					policy[metricType] = aggregate
+			var intersected []metrics.MetricType
+			for _, metricType := range policy {
+				if slices.Contains(filter.MetricTypes, metricType) {
+					intersected = append(intersected, metricType)
 				}
 			}
-			if len(policy) == 0 {
+			if len(intersected) == 0 {
 				return observer.DetectionFilter{}, false
 			}
+			policy = intersected
 		}
 	}
-	if len(policy) > 0 {
-		matched := false
-		for metricType, aggregate := range policy {
-			if filter.MetricType != nil && *filter.MetricType != metricType {
-				continue
-			}
-			if len(filter.Aggregations) == 0 {
-				matched = true
-			}
-			for _, requested := range filter.Aggregations {
-				matched = matched || requested == aggregate
-			}
-		}
-		if !matched {
-			return observer.DetectionFilter{}, false
-		}
+	if len(policy) > 0 && filter.MetricType != nil && !slices.Contains(policy, *filter.MetricType) {
+		return observer.DetectionFilter{}, false
 	}
 	kind := registration.kind
 	return observer.DetectionFilter{
 		ExcludeNamespaces: filter.ExcludeNamespaces,
 		MetricKind:        &kind, MetricType: filter.MetricType,
-		Aggregations: filter.Aggregations, MetricAggregations: policy,
+		MetricTypes: policy,
 	}, true
 }
 

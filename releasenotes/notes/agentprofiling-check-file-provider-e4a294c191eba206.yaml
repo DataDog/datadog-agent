@@ -1,0 +1,14 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    The ``agentprofiling`` check can send a flare and stop the Agent, so it must now be
+    configured through a local configuration file, such as
+    ``conf.d/agentprofiling.d/conf.yaml``. Configurations from other sources, such as pod
+    annotations, are rejected. This applies to both the Agent and the Cluster Agent.

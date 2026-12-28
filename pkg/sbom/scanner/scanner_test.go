@@ -59,7 +59,9 @@ func receiveScanResult(t *testing.T, resultCh <-chan sbom.ScanResult, what strin
 }
 
 // TestMain makes the done channel of the Agent's main context, which
-// workloadmeta stores share, outside every synctest bubble.
+// workloadmeta stores share, outside every synctest bubble. Every test that
+// starts a Scanner stops it before it returns: a Scanner that stops removes the
+// temporary directory of Trivy, which the whole test binary shares.
 func TestMain(m *testing.M) {
 	ctx, _ := common.GetMainCtxCancel()
 	ctx.Done()
@@ -668,13 +670,13 @@ func TestTimeout(t *testing.T) {
 		{
 			name:    "host",
 			options: sbom.ScanOptionsFromConfigForHosts,
-			want:    10 * time.Minute,
+			want:    12 * time.Minute,
 		},
 		{
-			name:    "host with languages",
-			yaml:    "sbom: {host: {analyzers: [os, languages]}}",
+			name:    "host with os",
+			yaml:    "sbom: {host: {analyzers: [os]}}",
 			options: sbom.ScanOptionsFromConfigForHosts,
-			want:    12 * time.Minute,
+			want:    10 * time.Minute,
 		},
 		{
 			name:    "host with languages and a zero timeout",
@@ -691,19 +693,19 @@ func TestTimeout(t *testing.T) {
 		{
 			name:    "container image",
 			options: sbom.ScanOptionsFromConfigForContainers,
-			want:    10 * time.Minute,
+			want:    12 * time.Minute,
 		},
 		{
-			name:    "container image with languages",
-			yaml:    "sbom: {container_image: {analyzers: [os, languages]}}",
+			name:    "container image with os",
+			yaml:    "sbom: {container_image: {analyzers: [os]}}",
 			options: sbom.ScanOptionsFromConfigForContainers,
-			want:    12 * time.Minute,
+			want:    10 * time.Minute,
 		},
 		{
 			name:    "container image with a negative timeout",
 			yaml:    "sbom: {container_image: {scan_timeout: -1}}",
 			options: sbom.ScanOptionsFromConfigForContainers,
-			want:    defaultScanTimeout,
+			want:    defaultScanTimeout + sbom.OSFallbackTimeout,
 		},
 		{
 			name:    "zero options",
@@ -828,31 +830,32 @@ func (r countingReport) ToCycloneDX() *cyclonedx_v1_4.Bom {
 	return &cyclonedx_v1_4.Bom{}
 }
 
-// TestScanLeavesReportUnbuilt checks that the scanner leaves building the
-// BOM of a report to the sbom check: the Windows host report computes its ID
-// as it builds its BOM.
+// TestScanLeavesReportUnbuilt checks that the scanner leaves building the BOM
+// of a Windows host report to the sbom check, which skips it for a heartbeat.
 func TestScanLeavesReportUnbuilt(t *testing.T) {
-	var calls atomic.Int32
-	resultCh := make(chan sbom.ScanResult, 1)
-	mockCollector := collectors.NewMockCollector()
-	mockCollector.On("Options").Return(sbom.ScanOptions{})
-	mockCollector.On("Scan", mock.Anything, mock.Anything).Return(sbom.ScanResult{Report: countingReport{calls: &calls}})
-	mockCollector.On("Channel").Return(resultCh)
-	mockCollector.On("Shutdown")
-	mockCollector.On("Type").Return(collectors.HostScanType)
+	synctest.Test(t, func(t *testing.T) {
+		var calls atomic.Int32
+		resultCh := make(chan sbom.ScanResult, 1)
+		mockCollector := collectors.NewMockCollector()
+		mockCollector.On("Options").Return(sbom.ScanOptions{})
+		mockCollector.On("Scan", mock.Anything, mock.Anything).Return(sbom.ScanResult{Report: countingReport{calls: &calls}})
+		mockCollector.On("Channel").Return(resultCh)
+		mockCollector.On("Shutdown")
+		mockCollector.On("Type").Return(collectors.HostScanType)
 
-	scanner := NewScanner(configmock.New(t), map[string]collectors.Collector{"mock": mockCollector}, option.None[workloadmeta.Component]())
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	scanner.Start(ctx)
+		scanner := NewScanner(configmock.New(t), map[string]collectors.Collector{"mock": mockCollector}, option.None[workloadmeta.Component]())
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		scanner.Start(ctx)
 
-	require.NoError(t, scanner.Scan(sbom.ScanRequest(&scanRequest{collectorName: "mock", id: "host", scanRequestType: sbom.ScanFilesystemType})))
-	select {
-	case <-resultCh:
-	case <-time.After(5 * time.Second):
-		t.Fatal("no scan result")
-	}
-	assert.Zero(t, calls.Load())
+		require.NoError(t, scanner.Scan(sbom.ScanRequest(&scanRequest{collectorName: "mock", id: "host", scanRequestType: sbom.ScanFilesystemType})))
+		select {
+		case <-resultCh:
+		case <-time.After(5 * time.Second):
+			t.Fatal("no scan result")
+		}
+		assert.Zero(t, calls.Load())
+	})
 }
 
 // osOnlyCollector is a mock collector that tells whether the scanner asked it

@@ -50,8 +50,8 @@ type Report struct {
 	// ObservedSince is when the recording of the workload started, in unix
 	// seconds.
 	ObservedSince int64
-	// Truncated reports that the recorder reached its bound of keys, so that
-	// a file absent from Keys may have run.
+	// Truncated reports that the recorder left runs out, so that a file absent
+	// from Keys may have run.
 	Truncated bool
 
 	KeyKind      KeyKind

@@ -943,9 +943,9 @@ func TestNewCollectorReadsKAISchedulerSetting(t *testing.T) {
 	store := testutil.GetWorkloadMetaMock(t)
 
 	cfg := config.NewMock(t)
-	require.False(t, newCollector(store, cfg, noopsimpl.NewComponent()).kaiSchedulerEnabled, "gpu.kai_scheduler.enabled must default to off")
+	require.False(t, newCollector(store, cfg, noopsimpl.NewComponent()).kaiSchedulerEnabled, "gpu.schedulers.kai.gpu_sharing.enabled must default to off")
 
-	cfg.SetInTest("gpu.kai_scheduler.enabled", true)
+	cfg.SetInTest("gpu.schedulers.kai.gpu_sharing.enabled", true)
 	require.True(t, newCollector(store, cfg, noopsimpl.NewComponent()).kaiSchedulerEnabled)
 }
 
@@ -1017,7 +1017,7 @@ func TestPullSetsSharingModeOfKAISharedGPUs(t *testing.T) {
 		store.Set(reservationPod)
 		cfg := config.NewMock(t)
 		cfg.SetInTest("gpu.enabled", true)
-		cfg.SetInTest("gpu.kai_scheduler.enabled", kaiEnabled)
+		cfg.SetInTest("gpu.schedulers.kai.gpu_sharing.enabled", kaiEnabled)
 		return newCollector(store, cfg, noopsimpl.NewComponent()), store
 	}
 

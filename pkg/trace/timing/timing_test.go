@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -38,14 +39,17 @@ func TestTiming(t *testing.T) {
 	})
 
 	t.Run("autoreport", func(t *testing.T) {
-		stats.Reset()
-		set := newSet(stats)
-		set.Since("counter1", time.Now().Add(-1*time.Second))
-		set.autoreport(time.Millisecond)
-		set.Stop()
-		assert.EventuallyWithT(t, func(c *assert.CollectT) {
-			assert.Contains(c, stats.GetCountSummaries(), "counter1.count")
-		}, 5*time.Second, 10*time.Millisecond)
+		synctest.Test(t, func(t *testing.T) {
+			stats.Reset()
+			set := newSet(stats)
+			set.Since("counter1", time.Now().Add(-1*time.Second))
+			set.autoreport(time.Millisecond)
+			set.Stop()
+			// the reporting goroutine is in the bubble: once it is durably
+			// blocked the final report has been published
+			synctest.Wait()
+			assert.Contains(t, stats.GetCountSummaries(), "counter1.count")
+		})
 	})
 
 	t.Run("panic", func(_ *testing.T) {

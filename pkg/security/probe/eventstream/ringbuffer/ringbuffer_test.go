@@ -11,6 +11,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cilium/ebpf/ringbuf"
@@ -60,92 +61,98 @@ func waitForEnqueueBlocked(t *testing.T, q *byteQueue) {
 }
 
 func TestByteQueueBlocksUntilBytesFreed(t *testing.T) {
-	q := newByteQueue(1000)
-	t.Cleanup(q.close)
-	require.True(t, q.enqueue(&ringbuf.Record{RawSample: make([]byte, 400)}))
-	require.True(t, q.enqueue(&ringbuf.Record{RawSample: make([]byte, 400)}))
-
-	unblocked := make(chan struct{})
-	go func() {
+	synctest.Test(t, func(t *testing.T) {
+		q := newByteQueue(1000)
+		t.Cleanup(q.close)
 		require.True(t, q.enqueue(&ringbuf.Record{RawSample: make([]byte, 400)}))
-		close(unblocked)
-	}()
+		require.True(t, q.enqueue(&ringbuf.Record{RawSample: make([]byte, 400)}))
 
-	waitForEnqueueBlocked(t, q)
-	select {
-	case <-unblocked:
-		t.Fatal("enqueue returned while the queue was over budget")
-	default:
-	}
+		unblocked := make(chan struct{})
+		go func() {
+			require.True(t, q.enqueue(&ringbuf.Record{RawSample: make([]byte, 400)}))
+			close(unblocked)
+		}()
 
-	got, ok := q.dequeue()
-	require.True(t, ok)
-	require.Len(t, got.RawSample, 400)
+		waitForEnqueueBlocked(t, q)
+		select {
+		case <-unblocked:
+			t.Fatal("enqueue returned while the queue was over budget")
+		default:
+		}
 
-	select {
-	case <-unblocked:
-	case <-time.After(time.Second):
-		t.Fatal("enqueue did not proceed after bytes were freed")
-	}
+		got, ok := q.dequeue()
+		require.True(t, ok)
+		require.Len(t, got.RawSample, 400)
+
+		select {
+		case <-unblocked:
+		case <-time.After(time.Second):
+			t.Fatal("enqueue did not proceed after bytes were freed")
+		}
+	})
 }
 
 func TestByteQueueOversizedWaitsIfNotEmpty(t *testing.T) {
-	q := newByteQueue(100)
-	t.Cleanup(q.close)
-	require.True(t, q.enqueue(&ringbuf.Record{RawSample: make([]byte, 40)}))
+	synctest.Test(t, func(t *testing.T) {
+		q := newByteQueue(100)
+		t.Cleanup(q.close)
+		require.True(t, q.enqueue(&ringbuf.Record{RawSample: make([]byte, 40)}))
 
-	unblocked := make(chan struct{})
-	oversized := &ringbuf.Record{RawSample: make([]byte, 200)}
-	go func() {
-		require.True(t, q.enqueue(oversized))
-		close(unblocked)
-	}()
+		unblocked := make(chan struct{})
+		oversized := &ringbuf.Record{RawSample: make([]byte, 200)}
+		go func() {
+			require.True(t, q.enqueue(oversized))
+			close(unblocked)
+		}()
 
-	waitForEnqueueBlocked(t, q)
-	select {
-	case <-unblocked:
-		t.Fatal("oversized event was admitted while the queue was not empty")
-	default:
-	}
+		waitForEnqueueBlocked(t, q)
+		select {
+		case <-unblocked:
+			t.Fatal("oversized event was admitted while the queue was not empty")
+		default:
+		}
 
-	got, ok := q.dequeue()
-	require.True(t, ok)
-	require.Len(t, got.RawSample, 40)
+		got, ok := q.dequeue()
+		require.True(t, ok)
+		require.Len(t, got.RawSample, 40)
 
-	select {
-	case <-unblocked:
-	case <-time.After(time.Second):
-		t.Fatal("oversized event was not admitted after the queue became empty")
-	}
+		select {
+		case <-unblocked:
+		case <-time.After(time.Second):
+			t.Fatal("oversized event was not admitted after the queue became empty")
+		}
 
-	got, ok = q.dequeue()
-	require.True(t, ok)
-	require.Equal(t, oversized, got)
+		got, ok = q.dequeue()
+		require.True(t, ok)
+		require.Equal(t, oversized, got)
+	})
 }
 
 func TestByteQueueCloseUnblocksEnqueue(t *testing.T) {
-	q := newByteQueue(100)
-	t.Cleanup(q.close)
-	require.True(t, q.enqueue(&ringbuf.Record{RawSample: make([]byte, 80)}))
+	synctest.Test(t, func(t *testing.T) {
+		q := newByteQueue(100)
+		t.Cleanup(q.close)
+		require.True(t, q.enqueue(&ringbuf.Record{RawSample: make([]byte, 80)}))
 
-	done := make(chan bool, 1)
-	go func() {
-		done <- q.enqueue(&ringbuf.Record{RawSample: make([]byte, 80)})
-	}()
+		done := make(chan bool, 1)
+		go func() {
+			done <- q.enqueue(&ringbuf.Record{RawSample: make([]byte, 80)})
+		}()
 
-	waitForEnqueueBlocked(t, q)
-	select {
-	case admitted := <-done:
-		t.Fatalf("enqueue returned %v while the queue was full", admitted)
-	default:
-	}
+		waitForEnqueueBlocked(t, q)
+		select {
+		case admitted := <-done:
+			t.Fatalf("enqueue returned %v while the queue was full", admitted)
+		default:
+		}
 
-	q.close()
+		q.close()
 
-	select {
-	case admitted := <-done:
-		require.False(t, admitted)
-	case <-time.After(time.Second):
-		t.Fatal("enqueue was not unblocked by close")
-	}
+		select {
+		case admitted := <-done:
+			require.False(t, admitted)
+		case <-time.After(time.Second):
+			t.Fatal("enqueue was not unblocked by close")
+		}
+	})
 }

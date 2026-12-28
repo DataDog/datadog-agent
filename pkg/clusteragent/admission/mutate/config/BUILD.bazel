@@ -44,6 +44,7 @@ dd_agent_go_test(
         "//comp/core/config",
         "//pkg/clusteragent/admission/common",
         "//pkg/clusteragent/admission/mutate/common",
+        "//pkg/clusteragent/admission/mutate/common/testutil",
         "//pkg/util/kubernetes/apiserver/common/namespace",
         "//pkg/util/pointer",
         "@com_github_stretchr_testify//assert",

@@ -26,18 +26,22 @@ const RunningReplacedProperty = "datadog:usage:RunningReplaced"
 //   - An OS package that no key reaches gets them as "0", "false" and "false",
 //     the index holding all of its files, unless report is truncated.
 //   - Any other component keeps the properties of the scan.
+//   - A host component whose replaced build a process still runs gets
+//     RunningReplaced, the purl of that build, as replaced, the purls of the
+//     replaced builds of the host files by key, gives it.
 //
 // The usage properties bom carries go first, so that the result depends on
 // report alone, and the metadata of the result gets the ObservedSince of
 // report. Stamp leaves bom as it is: the result shares the components it
 // leaves unchanged. It returns bom itself when index or report is nil, or when
 // index describes another BOM.
-func Stamp(bom *cyclonedx_v1_4.Bom, index *usage.Index, report *usage.Report) *cyclonedx_v1_4.Bom {
+func Stamp(bom *cyclonedx_v1_4.Bom, index *usage.Index, report *usage.Report, replaced map[uint64][]string) *cyclonedx_v1_4.Bom {
 	if bom == nil || index == nil || report == nil || index.Serial() != bom.GetSerialNumber() {
 		return bom
 	}
 
-	used := usage.Join(index, report)
+	used := usage.JoinBuilds(index, report, replaced)
+	replacedBuilds := usage.RunningReplaced(index, report, replaced)
 	byRef := make(map[string]int, index.Len())
 	for i := range index.Len() {
 		byRef[index.Component(i).BOMRef] = i
@@ -70,19 +74,26 @@ func Stamp(bom *cyclonedx_v1_4.Bom, index *usage.Index, report *usage.Report) *c
 			seen[ref] = struct{}{}
 		}
 
-		var properties []*cyclonedx_v1_4.Property
 		i, indexed := byRef[ref]
+		var running []string
+		if indexed {
+			running = replacedBuilds[i]
+		}
+		var properties []*cyclonedx_v1_4.Property
 		switch {
 		case indexed && used[i].LastSeen != 0:
 			properties = usageProperties(comp.Properties, strconv.FormatInt(used[i].LastSeen, 10),
 				used[i].Flags&usage.FlagSetuid != 0, used[i].Flags&usage.FlagRoot != 0)
 		case indexed && index.Component(i).Class == usage.ClassOS && !report.Truncated:
 			properties = usageProperties(comp.Properties, "0", false, false)
-		case slices.ContainsFunc(comp.Properties, isUsageProperty):
+		case len(running) > 0 || slices.ContainsFunc(comp.Properties, isUsageProperty):
 			properties = slices.DeleteFunc(slices.Clone(comp.Properties), isUsageProperty)
 		default:
 			stamped.Components = append(stamped.Components, comp)
 			continue
+		}
+		for _, purl := range running {
+			properties = append(properties, property(RunningReplacedProperty, purl))
 		}
 		copied := copyComponent(comp)
 		copied.Properties = properties

@@ -77,6 +77,7 @@ pkg_filegroup(
     srcs = [
         ":all_files_checked",
         ":license_files",
+        "//packages/install_dir:install_root",
     ],
     package_variables = ":variables",
     prefix = "$(install_dir)",

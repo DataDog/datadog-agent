@@ -105,6 +105,22 @@ func main() {
 			result.BaselineServiceFPs, result.AvgBaselineFPPerService, result.RecoveryServiceFPs, result.AvgRecoveryFPPerService)
 		fmt.Printf("  Elevated %%:  %.2f%% (baseline %.2f%%, recovery quiet %.2f%%)\n",
 			result.ElevatedServiceTimePct, result.BaselineElevatedServiceTimePct, result.RecoveryQuietElevatedServiceTimePct)
+		hasActiveService := false
+		for _, svc := range result.PerService {
+			if svc.BaselineFPs == 0 && svc.RecoveryFPs == 0 && svc.ElevatedSeconds == 0 && svc.OnsetTimestamp == 0 {
+				continue
+			}
+			if !hasActiveService {
+				fmt.Printf("  Per-service (active):\n")
+				hasActiveService = true
+			}
+			fmt.Printf("    %-24s base_fp=%d rec_fp=%d elevated=%.1fs (%.2f%%)",
+				svc.Service, svc.BaselineFPs, svc.RecoveryFPs, svc.ElevatedSeconds, svc.ElevatedTimePct)
+			if svc.OnsetTimestamp > 0 {
+				fmt.Printf(" onset=%d", svc.OnsetTimestamp)
+			}
+			fmt.Println()
+		}
 		fmt.Println()
 		fmt.Printf("  F1:        %.4f\n", result.F1)
 		fmt.Printf("  Precision: %.4f\n", result.Precision)

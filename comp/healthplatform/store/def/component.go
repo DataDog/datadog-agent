@@ -75,6 +75,9 @@ type Component interface {
 	// ErrQueueFull.
 	ReportIssue(issue *healthplatformpayload.Issue) error
 
+	// ReconcileIssues reports issues for owner and, with resolveOmitted once the store restored, resolves the owner's other active or pending issues.
+	ReconcileIssues(owner string, issues []*healthplatformpayload.Issue, resolveOmitted bool) error
+
 	// =========================================================================
 	// Query Methods
 	// =========================================================================

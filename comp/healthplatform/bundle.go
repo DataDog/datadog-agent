@@ -39,6 +39,8 @@ import (
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/missedbytes"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/missingclcrunners"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/rofspermissions"
+	remotehealthdef "github.com/DataDog/datadog-agent/comp/healthplatform/remotehealth/def"
+	remotehealthfx "github.com/DataDog/datadog-agent/comp/healthplatform/remotehealth/fx"
 	runnerdef "github.com/DataDog/datadog-agent/comp/healthplatform/runner/def"
 	runnerfx "github.com/DataDog/datadog-agent/comp/healthplatform/runner/fx"
 	schedulerdef "github.com/DataDog/datadog-agent/comp/healthplatform/scheduler/def"
@@ -86,6 +88,7 @@ func Bundle(options ...Option) fxutil.BundleOptions {
 		rofspermissions.Module(),
 		fx.Provide(newSelfIdent),
 		registryfx.Module(),
+		remotehealthfx.Module(),
 		runnerfx.Module(),
 		schedulerfx.Module(),
 		forwarderfx.Module(),
@@ -130,6 +133,7 @@ func bootstrapBuiltInHealthChecks(
 	scheduler schedulerdef.Component,
 	store storedef.Component,
 	_ egressdef.Component,
+	_ remotehealthdef.Component,
 	lc fx.Lifecycle,
 ) {
 	if !cfg.GetBool("health_platform.enabled") {

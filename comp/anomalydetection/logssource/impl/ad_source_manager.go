@@ -55,6 +55,14 @@ func (m *adSourceManager) AddSource(src *sources.LogSource) {
 	if isContainerSource(src) && m.sp.isExcludedByLogsAnnotationID(src.Config.Identifier) {
 		return
 	}
+	// Disable adaptive sampling to avoid dropping logs and duplicating telemetry
+	// for the observer pipeline.
+	if src.Config != nil {
+		falseValue := false
+		src.Config.ExperimentalAdaptiveSampling = &logsconfig.SourceAdaptiveSamplingOptions{Enabled: &falseValue}
+		src.Config.ExperimentalNoisyLogDetection = &falseValue
+	}
+
 	// A rejected source (invalid config, OTTL that fails to compile) never
 	// collects logs, so it must not evict the working generic source.
 	if !m.logSources.AddSource(src) {

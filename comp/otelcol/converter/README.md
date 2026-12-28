@@ -85,6 +85,9 @@ extensions:
         headers:
           DD-API-KEY: <api_key>
     reports_raw_config: true
+    agent_description:
+      non_identifying_attributes:
+        dd.otelcol.deployment_type: daemonset
 ```
 
 Two settings adjust it:
@@ -93,6 +96,19 @@ Two settings adjust it:
 | --- | --- | --- |
 | `otelcollector.opamp.endpoint` | `""` | When set, used verbatim instead of the site-derived default. |
 | `otelcollector.opamp.reports_raw_config` | `true` | Reports the unexpanded configuration, so references such as `${env:FOO}` are preserved instead of being resolved. Fields typed as `configopaque` are redacted either way. |
+
+### Gateway Topology
+
+Fleet Automation draws the DaemonSet + Gateway topology by joining collectors on the k8s Service they forward to and the one fronting them, within a cluster. The converter reports this on the extension it injects, from the agent config:
+
+| Setting | `datadog/dd-autoconfigured` field | `opamp/dd-autoconfigured` non-identifying attribute |
+| --- | --- | --- |
+| `otelcollector.gateway.mode` | `deployment_type` (`gateway`, else `daemonset`) | `dd.otelcol.deployment_type` |
+| `otelcollector.gateway.service` | `gateway_service` | `dd.otelcol.gateway_service` |
+| `otelcollector.gateway.destination` | `gateway_destination` | `dd.otelcol.gateway_destination` |
+| `cluster_name`, else `otelcollector.standalone.telemetry_resource_cluster_name` | - | `k8s.cluster.name` |
+
+`otelcollector.gateway.service` is the k8s Service fronting a gateway collector, and `otelcollector.gateway.destination` the one a collector forwards to, both in `service` or `namespace/service` format (e.g. `monitoring/otel-agent-gateway`). A middle-layer gateway sets both. Empty settings are omitted. User-defined `datadog` and `opamp` extensions are left untouched: set these fields on them directly.
 
 ### API Key and API Site
 

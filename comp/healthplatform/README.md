@@ -52,6 +52,7 @@ The enum also retains three deprecated values for wire compatibility with older 
 The state machine in the store (`store/impl/store.go`):
 - Any `ReportIssue` call sets or keeps the issue `ACTIVE` and updates `LastSeen`.
 - `ResolveIssue` transitions to `RESOLVED` and sets `ResolvedAt`.
+- `ReconcileIssues(owner, issues, resolveOmitted)` reports issues for an owner and, with `resolveOmitted` after restore, resolves its omitted active or pending issues.
 - A resolved issue that is reported again resets to `ACTIVE` with a fresh `FirstSeen`.
 
 These calls never block their caller, since the store cannot know which callers are on a critical
@@ -214,3 +215,13 @@ COAT excludes zero-valued metrics, so resolved types with an active count of zer
 7. Expose `Module() fxutil.Module` using `fxutil.Component(fxutil.ProvideComponentConstructor(newModule))`, then add the package's `Module()` to `bundle.go`.
 8. Return an empty `Provides` to opt out at construction time; the registry filters nil group members. Config is available in the constructor, so environment and config gates are supported. Keep gates inside check functions when stale issues still need resolution.
 9. For a build-tagged module, expose an empty `Module()` with the opposite tag so the bundle can include it unconditionally.
+
+## Remote health reports
+
+The Remote Agent Registry (RaR) contributes a `remotehealth.Provider` through the `healthplatform_remote_provider` fx group for on-demand health queries; it does not cache reports or schedule health polls. The health platform's `remotehealth` component polls providers in that group every `health_platform.remote_poll_interval` (30s by default; non-positive values use 30s), when at least one provider has a non-nil `Collect` and the health store, issue registry and hostname are available and both `remote_agent.registry.enabled` and `health_platform.enabled` are enabled.
+
+It builds each report from the Core's registered template for its issue name, adds report tags, and assigns `issues.RemoteIssueID(template.IDPrefix(), flavor, host)`, formatted as `<prefix>:remote-<flavor>:<16-hex host hash>` and distinct from the GPU check's local ID. Templates without `IDPrefix()` can't be reported remotely. RaR drops results from sessions no longer registered under the same flavor and folds the remaining results into one snapshot per flavor. Remotehealth aggregates snapshots with the same owner across providers; the store holds ownership per `remotehealth:<flavor>` through `ReconcileIssues(owner, issues, true)`, resolving only that owner’s omitted active or pending issues; the reconcile owner is persisted with the issue in local state. If any session or issue build fails, the poll passes `resolveOmitted=false` to retain ownership without resolving omitted issues. Short registration gaps preserve issues, and refused reports retain existing ownership. Owners absent from snapshots for more than ten poll intervals (5 minutes by default) have their owned issues resolved.
+
+Polling starts with the component lifecycle; shutdown cancels and waits for an in-flight poll. Binaries without a callable provider do not poll.
+
+The GPU check preserves remote issues when resolving its local issues. With the registry disabled, system-probe's internal GPU sub-states are not reported; Core still reports failures it can observe directly.

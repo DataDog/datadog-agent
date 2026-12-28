@@ -14,6 +14,7 @@ import (
 	"os"
 	"strings"
 
+	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
 	observerimpl "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/impl"
 )
 
@@ -71,15 +72,16 @@ func ValidateParquetFormat(format ParquetFormat) error {
 // EffectiveConfig is the complete, self-contained, directly runnable --config
 // snapshot capturing every Observer and replay setting that affects replay output.
 type EffectiveConfig struct {
-	UseMetricPipeline bool                               `json:"use_metric_pipeline"`
-	AnomalyCutoff     *bool                              `json:"anomaly_cutoff,omitempty"`
-	Stable            *observerimpl.StablePipelineConfig `json:"stable,omitempty"`
-	Linear            *observerimpl.LinearPipelineConfig `json:"linear,omitempty"`
-	Components        map[string]map[string]any          `json:"components"`
-	LogTimeBuckets    observerimpl.LogCountBucketConfig  `json:"log_time_buckets"`
-	Baseline          observerimpl.BaselineConfig        `json:"baseline"`
-	Storage           observerimpl.StorageConfig         `json:"storage"`
-	Replay            EffectiveReplayConfig              `json:"replay"`
+	UseMetricPipeline bool                                 `json:"use_metric_pipeline"`
+	AnomalyCutoff     *bool                                `json:"anomaly_cutoff,omitempty"`
+	Stable            *observerimpl.StablePipelineConfig   `json:"stable,omitempty"`
+	Linear            *observerimpl.LinearPipelineConfig   `json:"linear,omitempty"`
+	KindMatcher       *observerdef.MetricKindMatcherConfig `json:"kind_matcher,omitempty"`
+	Components        map[string]map[string]any            `json:"components"`
+	LogTimeBuckets    observerimpl.LogCountBucketConfig    `json:"log_time_buckets"`
+	Baseline          observerimpl.BaselineConfig          `json:"baseline"`
+	Storage           observerimpl.StorageConfig           `json:"storage"`
+	Replay            EffectiveReplayConfig                `json:"replay"`
 }
 
 // TestbenchParamsFile is the top-level structure of a --config JSON payload used
@@ -87,10 +89,11 @@ type EffectiveConfig struct {
 // effective_config JSON conforms to this schema and can be passed directly back
 // to --config (as a file path, inline JSON object, or via stdin '-').
 type TestbenchParamsFile struct {
-	UseMetricPipeline bool                       `json:"use_metric_pipeline,omitempty"`
+	UseMetricPipeline *bool                      `json:"use_metric_pipeline,omitempty"`
 	AnomalyCutoff     *bool                      `json:"anomaly_cutoff,omitempty"`
 	Stable            json.RawMessage            `json:"stable,omitempty"`
 	Linear            json.RawMessage            `json:"linear,omitempty"`
+	KindMatcher       json.RawMessage            `json:"kind_matcher,omitempty"`
 	Components        map[string]json.RawMessage `json:"components"`
 	LogTimeBuckets    json.RawMessage            `json:"log_time_buckets,omitempty"`
 	Baseline          json.RawMessage            `json:"baseline,omitempty"`
@@ -172,7 +175,7 @@ func ParseTestbenchParamsBytes(data []byte) (LoadedTestbenchParams, error) {
 	}
 
 	var result LoadedTestbenchParams
-	settings.UseMetricPipeline = file.UseMetricPipeline
+	settings.UseMetricPipeline = file.UseMetricPipeline == nil || *file.UseMetricPipeline
 	settings.MetricPipelineAnomalyCutoff = file.AnomalyCutoff
 	if isJSONPresent(file.Stable) {
 		stablePipeline, err := observerimpl.ParseStablePipelineConfigJSON(file.Stable)
@@ -193,6 +196,15 @@ func ParseTestbenchParamsBytes(data []byte) (LoadedTestbenchParams, error) {
 	} else if settings.UseMetricPipeline && settings.LinearPipeline == nil {
 		linear := observerimpl.DefaultLinearPipelineConfig()
 		settings.LinearPipeline = &linear
+	}
+	if isJSONPresent(file.KindMatcher) {
+		kindMatcher, err := observerimpl.ParseKindMatcherConfigJSON(file.KindMatcher)
+		if err != nil {
+			return LoadedTestbenchParams{}, err
+		}
+		if kindMatcher != nil {
+			settings.KindMatcher = kindMatcher
+		}
 	}
 	if isJSONPresent(file.LogTimeBuckets) {
 		buckets := observerimpl.DefaultLogCountBucketConfig()

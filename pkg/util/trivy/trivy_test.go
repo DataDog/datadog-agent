@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"testing/synctest"
@@ -981,6 +982,180 @@ func TestScanPackageFiles(t *testing.T) {
 		slices.Sort(used)
 		assert.Equal(t, []string{"datadog-agent", "requests"}, used)
 	})
+}
+
+// TestScanFIFO checks that filesystem and overlay scans pass over the FIFOs,
+// whose open blocks until a writer comes, at paths that the scans read.
+func TestScanFIFO(t *testing.T) {
+	root := t.TempDir()
+	metadata := filepath.Join(root, "usr/lib/python3/dist-packages/requests-2.31.0.dist-info/METADATA")
+	require.NoError(t, os.MkdirAll(filepath.Dir(metadata), 0o755))
+	require.NoError(t, os.WriteFile(metadata, []byte("Metadata-Version: 2.1\nName: requests\nVersion: 2.31.0\n"), 0o644))
+	fifos := []string{
+		filepath.Join(filepath.Dir(metadata), "RECORD"),
+		filepath.Join(root, "var/lib/dpkg/available"),
+		filepath.Join(root, "etc/os-release"),
+		filepath.Join(root, "etc/hostname"),
+	}
+	for _, p := range fifos {
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+		require.NoError(t, syscall.Mkfifo(p, 0o644))
+	}
+	opts := sbom.ScanOptions{Analyzers: []string{OSAnalyzers, LanguagesAnalyzers}}
+	c := NewCollectorForCLI()
+	c.EnableUsageIndex()
+
+	for name, scan := range map[string]func() (*Report, error){
+		"filesystem": func() (*Report, error) { return c.ScanFilesystem(t.Context(), root, opts, true) },
+		"overlay":    func() (*Report, error) { return scanLayer(t.Context(), c, root, opts) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			var report *Report
+			var err error
+			require.False(t, opensFIFO(fifos, func() { report, err = scan() }), "the scan opened a FIFO")
+			require.NoError(t, err)
+			assert.Contains(t, componentNames(report), "requests")
+		})
+	}
+}
+
+// opensFIFO runs f and reports whether f opened one of fifos for reading. A
+// writer waits for that in its open of each FIFO, so it reports a blocking open
+// of f, and a nonblocking one only if the writer wakes before f returns.
+func opensFIFO(fifos []string, f func()) bool {
+	var opened, released atomic.Bool
+	var wg sync.WaitGroup
+	for _, p := range fifos {
+		wg.Go(func() {
+			w, err := os.OpenFile(p, os.O_WRONLY, 0)
+			if err != nil {
+				return
+			}
+			// A reader that f opened reads the end of the FIFO, and lets f
+			// go on, after this close alone.
+			if !released.Load() {
+				opened.Store(true)
+			}
+			w.Close()
+		})
+	}
+	f()
+	released.Store(true)
+	// These opens let the writers still waiting go.
+	var readers []*os.File
+	for _, p := range fifos {
+		if r, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NONBLOCK, 0); err == nil {
+			readers = append(readers, r)
+		}
+	}
+	wg.Wait()
+	for _, r := range readers {
+		r.Close()
+	}
+	return opened.Load()
+}
+
+// TestScanOverlayLongPath checks that an overlay scan passes over a file and a
+// directory whose paths fit in PATH_MAX inside the image and exceed it below
+// the directory of their layer.
+func TestScanOverlayLongPath(t *testing.T) {
+	dir := writeAlpineRoot(t)
+	root, err := os.OpenRoot(dir)
+	require.NoError(t, err)
+	defer root.Close()
+	deep := strings.Repeat(strings.Repeat("d", 200)+"/", 19)
+	for _, name := range []string{
+		deep + strings.Repeat("e", 250) + "/file",
+		deep + strings.Repeat("f", 250),
+	} {
+		require.Less(t, len("/"+name), 4096) // PATH_MAX
+		require.NoError(t, root.MkdirAll(filepath.Dir(name), 0o755))
+		require.NoError(t, root.WriteFile(name, nil, 0o644))
+	}
+
+	opts := sbom.ScanOptions{Analyzers: []string{OSAnalyzers, LanguagesAnalyzers}}
+	report, err := scanLayer(t.Context(), NewCollectorForCLI(), dir, opts)
+	require.NoError(t, err)
+	assert.Contains(t, componentNames(report), "musl")
+}
+
+// scanLayer returns the report of an overlay scan by c of an image whose one
+// layer is dir.
+func scanLayer(ctx context.Context, c *Collector, dir string, opts sbom.ScanOptions) (*Report, error) {
+	imgMeta := &workloadmeta.ContainerImageMetadata{
+		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainerImageMetadata, ID: "sha256:4444444444444444444444444444444444444444444444444444444444444444"},
+	}
+	layers := []ftypes.LayerPath{{DiffID: "sha256:5555555555555555555555555555555555555555555555555555555555555555", Path: dir}}
+	return c.scanOverlayFS(ctx, []string{dir}, layersContainer{newFakeContainer(layers, imgMeta)}, imgMeta, opts, noOpaqueDirs)
+}
+
+// componentNames returns the names of the components of r.
+func componentNames(r *Report) []string {
+	var names []string
+	for _, comp := range r.ToCycloneDX().GetComponents() {
+		names = append(names, comp.GetName())
+	}
+	return names
+}
+
+// TestScanPlantedRecord checks that a RECORD planted in a virtualenv claims
+// files of its own installation alone: a run of a file of another wheel still
+// credits that wheel, and a run of /usr/bin/sudo credits no wheel.
+func TestScanPlantedRecord(t *testing.T) {
+	site := "usr/lib/python3/dist-packages"
+	venv := "home/user/venv/lib/python3.12/site-packages"
+	for _, tt := range []struct {
+		name   string
+		record string // the planted RECORD
+		ran    string
+		want   []string
+	}{
+		{"another wheel", "/usr/lib/python3/dist-packages/requests/__init__.py,,\n", "/usr/lib/python3/dist-packages/requests/__init__.py", []string{"requests"}},
+		{"absolute path", "/usr/bin/sudo,,\n", "/usr/bin/sudo", nil},
+		{"path above the prefix", "../../../../../../usr/bin/sudo,,\n", "/usr/bin/sudo", nil},
+		{"absolute path through the prefix", "/home/user/venv/share/../../../../usr/bin/sudo,,\n", "/usr/bin/sudo", nil},
+		{"script of the virtualenv", "../../../bin/evil,,\n", "/home/user/venv/bin/evil", []string{"evil"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			for name, data := range map[string]string{
+				site + "/requests-2.31.0.dist-info/METADATA": "Metadata-Version: 2.1\nName: requests\nVersion: 2.31.0\n",
+				site + "/requests-2.31.0.dist-info/RECORD":   "requests/__init__.py,,\n",
+				venv + "/evil-1.0.dist-info/METADATA":        "Metadata-Version: 2.1\nName: evil\nVersion: 1.0\n",
+				venv + "/evil-1.0.dist-info/RECORD":          "evil/__init__.py,,\n" + tt.record,
+			} {
+				path := filepath.Join(root, name)
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+				require.NoError(t, os.WriteFile(path, []byte(data), 0o644))
+			}
+			c := NewCollectorForCLI()
+			c.EnableUsageIndex()
+			report, err := c.ScanFilesystem(t.Context(), root, sbom.ScanOptions{Analyzers: []string{OSAnalyzers, LanguagesAnalyzers}}, true)
+			require.NoError(t, err)
+			index := report.UsageIndex()
+			require.NotNil(t, index)
+			names := make(map[string]string)
+			for _, comp := range report.ToCycloneDX().GetComponents() {
+				names[comp.GetBomRef()] = comp.GetName()
+			}
+
+			ran := &usage.Report{KeyKind: usage.KeyHost}
+			ran.Keys = usage.AppendKeys(nil, tt.ran)
+			slices.Sort(ran.Keys)
+			for range ran.Keys {
+				ran.LastSeen = append(ran.LastSeen, 1)
+				ran.Flags = append(ran.Flags, 0)
+			}
+			require.NoError(t, ran.Validate())
+			var used []string
+			for i, u := range usage.Join(index, ran) {
+				if u.LastSeen != 0 {
+					used = append(used, names[index.Component(i).BOMRef])
+				}
+			}
+			assert.Equal(t, tt.want, used)
+		})
+	}
 }
 
 // layersContainer is the image of the layers of a fakeContainer, whose config

@@ -8,18 +8,18 @@
 package defaultforwarderimpl
 
 import (
-	"errors"
+	"fmt"
 	"net/http"
-	"strconv"
-	"sync"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
-	tmock "github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/atomic"
 
+	"github.com/DataDog/datadog-agent/comp/core/config"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
 	secretsmock "github.com/DataDog/datadog-agent/comp/core/secrets/mock"
 	"github.com/DataDog/datadog-agent/comp/forwarder/defaultforwarder/transaction"
@@ -55,379 +55,178 @@ func TestNewNoSSLWorker(t *testing.T) {
 	assert.True(t, w.Client.GetClient().Transport.(*http.Transport).TLSClientConfig.InsecureSkipVerify)
 }
 
-func TestWorkerStart(t *testing.T) {
-	highPrio := make(chan transaction.Transaction)
-	lowPrio := make(chan transaction.Transaction)
-	requeue := make(chan transaction.Transaction, 1)
+type testWorker struct {
+	*Worker
+	high     chan transaction.Transaction
+	low      chan transaction.Transaction
+	requeued chan transaction.Transaction
+	sender   *PointSuccessfullySentMock
+}
+
+// newTestWorker returns a worker whose requests go to transport and whose
+// three channels each buffer queueSize transactions.
+func newTestWorker(t *testing.T, cfg config.Component, concurrency concurrencyDomain, queueSize int, transport http.RoundTripper) testWorker {
+	high := make(chan transaction.Transaction, queueSize)
+	low := make(chan transaction.Transaction, queueSize)
+	requeued := make(chan transaction.Transaction, queueSize)
 	sender := &PointSuccessfullySentMock{}
-	mockConfig := mock.New(t)
 	log := logmock.New(t)
-	secrets := secretsmock.New(t)
-	concurrency := newTestConcurrencyDomain(1, 10)
-	w := NewWorker(mockConfig, log, secrets, highPrio, lowPrio, requeue, newBlockedEndpoints(mockConfig, log), sender, NewSharedConnection(log, false, concurrency, mockConfig, nil), concurrency)
+	w := NewWorker(cfg, log, secretsmock.New(t), high, low, requeued, newBlockedEndpoints(cfg, log), sender,
+		NewSharedConnection(log, false, concurrency, cfg, transport), concurrency)
+	return testWorker{Worker: w, high: high, low: low, requeued: requeued, sender: sender}
+}
 
-	mock := newTestTransaction()
-	mock.pointCount = 1
-	mock.On("Process", w.Client.GetClient()).Return(nil).Times(1)
-	mock.On("GetTarget").Return("").Times(1)
-	mock2 := newTestTransaction()
-	mock2.pointCount = 2
-	mock2.On("Process", w.Client.GetClient()).Return(nil).Times(1)
-	mock2.On("GetTarget").Return("").Times(1)
+func TestWorkerStart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		server := newTestServer(nil)
+		w := newTestWorker(t, mock.New(t), newTestConcurrencyDomain(1, 10), 1, server.transport())
 
-	w.Start()
+		w.Start()
+		w.high <- newTestHTTPTransaction("http://high", 1)
+		synctest.Wait()
+		w.low <- newTestHTTPTransaction("http://low", 2)
+		synctest.Wait()
+		w.Stop(false)
 
-	highPrio <- mock
-	<-mock.processed
-
-	mock.AssertExpectations(t)
-	mock.AssertNumberOfCalls(t, "Process", 1)
-
-	lowPrio <- mock2
-	<-mock2.processed
-
-	mock2.AssertExpectations(t)
-	mock2.AssertNumberOfCalls(t, "Process", 1)
-
-	// use Stop to wait for worker.process to update sender.count
-	w.Stop(false)
-
-	assert.Equal(t, int64(mock.pointCount+mock2.pointCount), sender.count.Load())
+		assert.Equal(t, 1, server.requestCount("high"))
+		assert.Equal(t, 1, server.requestCount("low"))
+		assert.Equal(t, int64(3), w.sender.count.Load())
+	})
 }
 
 func TestWorkerRetry(t *testing.T) {
-	highPrio := make(chan transaction.Transaction)
-	lowPrio := make(chan transaction.Transaction)
-	requeue := make(chan transaction.Transaction, 1)
-	mockConfig := mock.New(t)
-	log := logmock.New(t)
-	secrets := secretsmock.New(t)
-	concurrency := newTestConcurrencyDomain(1, 10)
-	w := NewWorker(mockConfig, log, secrets, highPrio, lowPrio, requeue, newBlockedEndpoints(mockConfig, log), &PointSuccessfullySentMock{}, NewSharedConnection(log, false, concurrency, mockConfig, nil), concurrency)
+	synctest.Test(t, func(t *testing.T) {
+		server := newTestServer(func(rw http.ResponseWriter, _ *http.Request) {
+			rw.WriteHeader(http.StatusInternalServerError)
+		})
+		w := newTestWorker(t, mock.New(t), newTestConcurrencyDomain(1, 10), 1, server.transport())
+		txn := newTestHTTPTransaction("http://intake", 1)
 
-	mock := newTestTransaction()
-	mock.On("Process", w.Client.GetClient()).Return(errors.New("some kind of error")).Times(1)
-	mock.On("GetTarget").Return("error_url").Times(1)
+		w.Start()
+		w.high <- txn
+		requeued := <-w.requeued
+		w.Stop(false)
 
-	w.Start()
-	highPrio <- mock
-	retryTransaction := <-requeue
-	w.Stop(false)
-	mock.AssertExpectations(t)
-	mock.AssertNumberOfCalls(t, "Process", 1)
-	mock.AssertNumberOfCalls(t, "GetTarget", 1)
-	assert.Equal(t, mock, retryTransaction)
-	assert.True(t, w.blockedList.isBlockForSend("error_url", time.Now()))
+		assert.Same(t, txn, requeued)
+		assert.Equal(t, 1, server.requestCount("intake"))
+		assert.True(t, w.blockedList.isBlockForSend(txn.GetTarget(), time.Now()))
+	})
 }
 
 func TestWorkerRetryBlockedTransaction(t *testing.T) {
-	highPrio := make(chan transaction.Transaction)
-	lowPrio := make(chan transaction.Transaction)
-	requeue := make(chan transaction.Transaction, 1)
-	mockConfig := mock.New(t)
-	log := logmock.New(t)
-	secrets := secretsmock.New(t)
-	concurrency := newTestConcurrencyDomain(1, 10)
-	w := NewWorker(mockConfig, log, secrets, highPrio, lowPrio, requeue, newBlockedEndpoints(mockConfig, log), &PointSuccessfullySentMock{}, NewSharedConnection(log, false, concurrency, mockConfig, nil), concurrency)
+	synctest.Test(t, func(t *testing.T) {
+		server := newTestServer(nil)
+		w := newTestWorker(t, mock.New(t), newTestConcurrencyDomain(1, 10), 1, server.transport())
+		txn := newTestHTTPTransaction("http://intake", 1)
+		w.blockedList.close(txn.GetTarget(), time.Now())
 
-	mock := newTestTransaction()
-	mock.On("GetTarget").Return("error_url").Times(1)
+		w.Start()
+		w.high <- txn
+		requeued := <-w.requeued
+		w.Stop(false)
 
-	w.blockedList.close("error_url", time.Now())
-	w.Start()
-	highPrio <- mock
-	retryTransaction := <-requeue
-	w.Stop(false)
-	mock.AssertExpectations(t)
-	mock.AssertNumberOfCalls(t, "Process", 0)
-	mock.AssertNumberOfCalls(t, "GetTarget", 1)
-	assert.Equal(t, mock, retryTransaction)
-	assert.True(t, w.blockedList.isBlockForSend("error_url", time.Now()))
+		assert.Same(t, txn, requeued)
+		assert.Equal(t, 0, server.totalRequests())
+		assert.True(t, w.blockedList.isBlockForSend(txn.GetTarget(), time.Now()))
+	})
 }
 
 func TestWorkerResetConnections(t *testing.T) {
-	highPrio := make(chan transaction.Transaction)
-	lowPrio := make(chan transaction.Transaction)
-	requeue := make(chan transaction.Transaction, 1)
-	mockConfig := mock.New(t)
-	log := logmock.New(t)
-	secrets := secretsmock.New(t)
-	concurrency := newTestConcurrencyDomain(1, 10)
-	connection := NewSharedConnection(log, false, concurrency, mockConfig, nil)
-	w := NewWorker(mockConfig, log, secrets, highPrio, lowPrio, requeue, newBlockedEndpoints(mockConfig, log), &PointSuccessfullySentMock{}, connection, concurrency)
+	synctest.Test(t, func(t *testing.T) {
+		before := newTestServer(nil)
+		after := newTestServer(nil)
+		w := newTestWorker(t, mock.New(t), newTestConcurrencyDomain(1, 10), 1, before.transport())
 
-	mock := newTestTransaction()
-	mock.On("Process", w.Client.GetClient()).Return(nil).Times(1)
-	mock.On("GetTarget").Return("").Times(1)
-
-	w.Start()
-
-	highPrio <- mock
-	<-mock.processed
-
-	mock.AssertExpectations(t)
-	mock.AssertNumberOfCalls(t, "Process", 1)
-
-	httpClientBefore := w.Client.GetClient()
-	connection.ResetClient()
-
-	// tricky to test here that "Process" is called with a new http client
-	mock2 := newTestTransactionWithoutClientAssert()
-	mock2.On("Process").Return(nil).Times(1)
-	mock2.On("GetTarget").Return("").Times(1)
-	highPrio <- mock2
-	<-mock2.processed
-	mock2.AssertExpectations(t)
-	mock2.AssertNumberOfCalls(t, "Process", 1)
-
-	assert.NotSame(t, httpClientBefore, w.Client.GetClient())
-
-	mock3 := newTestTransaction()
-	mock3.On("Process", w.Client.GetClient()).Return(nil).Times(1)
-	mock3.On("GetTarget").Return("").Times(1)
-	highPrio <- mock3
-	<-mock3.processed
-	mock3.AssertExpectations(t)
-	mock3.AssertNumberOfCalls(t, "Process", 1)
-
-	w.Stop(false)
-}
-
-func TestWorkerCancelsInFlight(t *testing.T) {
-	highPrio := make(chan transaction.Transaction, 1)
-	lowPrio := make(chan transaction.Transaction, 1)
-	requeue := make(chan transaction.Transaction, 1)
-
-	// Wait to ensure the server has fully started
-	stop := make(chan struct{}, 1)
-
-	// Wait to ensure the server has finished stopping
-	stopped := make(chan struct{}, 1)
-
-	mockConfig := mock.New(t)
-
-	log := logmock.New(t)
-	secrets := secretsmock.New(t)
-	concurrency := newTestConcurrencyDomain(1, 10)
-	w := NewWorker(mockConfig, log, secrets, highPrio, lowPrio, requeue, newBlockedEndpoints(mockConfig, log), &PointSuccessfullySentMock{}, NewSharedConnection(log, false, concurrency, mockConfig, nil), concurrency)
-
-	go func() {
 		w.Start()
-		<-stop
+		w.high <- newTestHTTPTransaction("http://intake", 1)
+		synctest.Wait()
+
+		clientBefore := w.Client.GetClient()
+		w.Client.transport = after.transport()
+		w.Client.ResetClient()
+
+		w.high <- newTestHTTPTransaction("http://intake", 1)
+		synctest.Wait()
 		w.Stop(false)
-		stopped <- struct{}{}
-	}()
 
-	var processedwg sync.WaitGroup
-	processedwg.Add(1)
-
-	mockTransaction := newTestTransaction()
-	mockTransaction.shouldBlock = true
-	mockTransaction.
-		On("Process", w.Client.GetClient()).
-		Run(func(_args tmock.Arguments) {
-			processedwg.Done()
-		}).
-		Return(errors.New("Cancelled")).Times(1)
-
-	mockTransaction.On("GetTarget").Return("").Times(1)
-
-	highPrio <- mockTransaction
-
-	processedwg.Wait()
-	stop <- struct{}{}
-
-	// Wait for the server to fully stop
-	<-stopped
-
-	select {
-	case requeued := <-requeue:
-		assert.Equal(t, mockTransaction, requeued)
-	default:
-		assert.Fail(t, "Transaction not requeued")
-	}
+		assert.NotSame(t, clientBefore, w.Client.GetClient())
+		assert.Equal(t, 1, before.requestCount("intake"))
+		assert.Equal(t, 1, after.requestCount("intake"), "requests after a reset must use the new client")
+	})
 }
 
 func TestWorkerStopRequeuesCanceledInflightHTTPTransactionOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		requestEntered := make(chan struct{})
-		releaseHandler := make(chan struct{})
-
-		listener := newPipeListener()
-		httpServer := &http.Server{Handler: http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-			close(requestEntered)
-			select {
-			case <-r.Context().Done():
-			case <-releaseHandler:
-			}
-		})}
-		go httpServer.Serve(listener) //nolint:errcheck
-		defer httpServer.Close()      //nolint:errcheck
-
-		highPrio := make(chan transaction.Transaction, 1)
-		lowPrio := make(chan transaction.Transaction, 1)
-		requeue := make(chan transaction.Transaction, 2)
-
-		mockConfig := mock.New(t)
-		log := logmock.New(t)
-		secrets := secretsmock.New(t)
-		concurrency := newTestConcurrencyDomain(1, 1)
-		w := NewWorker(mockConfig, log, secrets, highPrio, lowPrio, requeue,
-			newBlockedEndpoints(mockConfig, log), &PointSuccessfullySentMock{},
-			NewSharedConnection(log, false, concurrency, mockConfig, &http.Transport{DialContext: listener.dial}), concurrency)
-
-		txn := newTestHTTPTransaction("http://pipe", 1)
+		server := newTestServer(holdUntilCanceled)
+		w := newTestWorker(t, mock.New(t), newTestConcurrencyDomain(1, 1), 2, server.transport())
+		txn := newTestHTTPTransaction("http://intake", 1)
 
 		w.Start()
-		highPrio <- txn
-		<-requestEntered
+		w.high <- txn
+		synctest.Wait()
+		require.Equal(t, 1, server.requestCount("intake"), "the request should be in flight")
 
-		// Stop cancels workerCtx and blocks (requestWg.Wait()) until the
-		// in-flight request has actually aborted and been requeued, so the
-		// transaction is already in requeue by the time Stop returns.
+		// Stop cancels workerCtx and waits for the aborted request, so the
+		// transaction is already requeued when Stop returns.
 		w.Stop(false)
-		close(releaseHandler)
 
-		requeued := <-requeue
-		assert.Equal(t, txn, requeued)
-		assert.Equal(t, 0, len(requeue), "shutdown cancellation must not enqueue the same transaction twice")
+		require.Len(t, w.requeued, 1, "shutdown cancellation must requeue the transaction exactly once")
+		assert.Same(t, txn, <-w.requeued)
 		assert.False(t, w.blockedList.isBlockForSend(txn.GetTarget(), time.Now()), "shutdown cancellation is not an endpoint failure")
 	})
 }
 
 func TestWorkerStopDoesNotRequeueCompletedHTTPTransaction(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		listener := newPipeListener()
-		httpServer := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.WriteHeader(http.StatusOK)
-		})}
-		go httpServer.Serve(listener) //nolint:errcheck
-		defer httpServer.Close()      //nolint:errcheck
-
-		highPrio := make(chan transaction.Transaction, 1)
-		lowPrio := make(chan transaction.Transaction, 1)
-		requeue := make(chan transaction.Transaction, 1)
-		sender := &PointSuccessfullySentMock{}
-
-		mockConfig := mock.New(t)
-		log := logmock.New(t)
-		secrets := secretsmock.New(t)
-		concurrency := newTestConcurrencyDomain(1, 1)
-		w := NewWorker(mockConfig, log, secrets, highPrio, lowPrio, requeue,
-			newBlockedEndpoints(mockConfig, log), sender,
-			NewSharedConnection(log, false, concurrency, mockConfig, &http.Transport{DialContext: listener.dial}), concurrency)
-
-		txn := newTestHTTPTransaction("http://pipe", 3)
+		server := newTestServer(nil)
+		w := newTestWorker(t, mock.New(t), newTestConcurrencyDomain(1, 1), 1, server.transport())
 
 		w.Start()
-		highPrio <- txn
-
-		// Wait for the worker to pick up and finish processing the transaction
-		// (the handler responds immediately, so the bubble settles as soon as
-		// the whole request/response round trip is done) before calling Stop,
-		// which could otherwise race ahead of the Start goroutine dequeuing
-		// from highPrio.
+		w.high <- newTestHTTPTransaction("http://intake", 3)
 		synctest.Wait()
-
-		// Stop blocks until the in-flight request completes (requestWg.Wait()),
-		// so by the time it returns the point count is already updated.
 		w.Stop(false)
 
-		assert.Equal(t, int64(3), sender.count.Load(), "all points must be reported as successfully sent")
-		assert.Equal(t, 0, len(requeue), "successfully completed transaction must not be requeued")
+		assert.Equal(t, int64(3), w.sender.count.Load(), "all points must be reported as successfully sent")
+		assert.Empty(t, w.requeued, "successfully completed transaction must not be requeued")
 	})
 }
 
+// TestWorkerCancelsWaitingTransactions checks the default shutdown path with
+// the request semaphore exhausted: three transactions are in flight, a fourth
+// waits on the semaphore and a fifth is still queued in HighPrio when
+// Stop(true) is called.
 func TestWorkerCancelsWaitingTransactions(t *testing.T) {
-	highPrio := make(chan transaction.Transaction, 10)
-	lowPrio := make(chan transaction.Transaction, 10)
-	requeue := make(chan transaction.Transaction, 10)
+	synctest.Test(t, func(t *testing.T) {
+		const requests = 3
+		server := newTestServer(func(rw http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Host, "held") {
+				holdUntilCanceled(rw, r)
+			}
+		})
+		w := newTestWorker(t, mock.New(t), newTestConcurrencyDomain(requests, requests), 10, server.transport())
 
-	// Wait to ensure the server has fully started
-	stop := make(chan struct{}, 1)
-
-	// Wait to ensure the server has finished stopping
-	stopped := make(chan struct{}, 1)
-
-	mockConfig := mock.New(t)
-
-	log := logmock.New(t)
-
-	// Configure the worker to have 3 maximum concurrent requests
-	requests := 3
-	secrets := secretsmock.New(t)
-	concurrency := newTestConcurrencyDomain(requests, int64(requests))
-	w := NewWorker(mockConfig, log, secrets, highPrio, lowPrio, requeue, newBlockedEndpoints(mockConfig, log), &PointSuccessfullySentMock{}, NewSharedConnection(log, false, concurrency, mockConfig, nil), concurrency)
-
-	go func() {
 		w.Start()
-		<-stop
-		w.Stop(true)
-		stopped <- struct{}{}
-	}()
-
-	var processedwg sync.WaitGroup
-	processedwg.Add(requests)
-
-	// Create enough transactions that some will be waiting on the semaphore when we cancel.
-	transactions := []*testTransaction{}
-	for i := range 5 {
-		mockTransaction := newTestTransaction()
-
-		// The first three transactions will block when sent to ensure they are currently holding
-		// the semaphore when we want to stop the server. When we cancel the semaphore, these should
-		// exit with an error.
-		if i <= 3 {
-			mockTransaction.shouldBlock = true
-			mockTransaction.
-				On("Process", w.Client.GetClient()).
-				Run(func(_args tmock.Arguments) {
-					processedwg.Done()
-				}).
-				Return(errors.New("Cancelled")).Times(1)
-		} else {
-			// The other transactions succeed.
-			mockTransaction.On("Process", w.Client.GetClient()).Return(nil).Times(1)
+		for i := range requests {
+			w.high <- newTestHTTPTransaction(fmt.Sprintf("http://held%d", i), 1)
 		}
+		w.high <- newTestHTTPTransaction("http://waiting", 1)
+		w.high <- newTestHTTPTransaction("http://queued", 1)
+		synctest.Wait()
+		require.Len(t, w.high, 1, "only the last transaction should still be queued")
 
-		// Each transaction has a different target to ensure the block list doesn't prevent
-		// transactions being processed on too many errors for a target.
-		mockTransaction.On("GetTarget").Return("Target" + strconv.Itoa(i))
+		w.Stop(true)
 
-		transactions = append(transactions, mockTransaction)
-		highPrio <- mockTransaction
-	}
-
-	// Wait for three (the number of concurrent requests allowed) process calls to be made.
-	processedwg.Wait()
-
-	// Ensure the four possible transactions (three that have been processed, and one that doesn't get
-	// past the semaphore) have been processed by the `Start` loop.
-	for len(highPrio) > 1 {
-		time.Sleep(time.Nanosecond)
-	}
-
-	stop <- struct{}{}
-
-	// Wait for the server to fully stop
-	<-stopped
-
-	// The first three transactions get through the semaphore and are processed.
-	transactions[0].AssertNumberOfCalls(t, "Process", 1)
-	transactions[1].AssertNumberOfCalls(t, "Process", 1)
-	transactions[2].AssertNumberOfCalls(t, "Process", 1)
-	// The fourth transaction was waiting on the semaphore.
-	// The semaphore was cancelled so it gets requeued straight away.
-	transactions[3].AssertNumberOfCalls(t, "Process", 0)
-
-	// The final transaction is resent due to passing `purgeHighPrio=true` to
-	// the `Stop` function that will attempt to send anything waiting in the
-	// high priority queue.
-	transactions[4].AssertNumberOfCalls(t, "Process", 1)
-
-	// 4 transactions get requeued, the first three that were cancelled inflight
-	// and the fourth one that was stuck waiting on the MaxRequests semaphore.
-	assert.Equal(t, 4, len(requeue))
+		for i := range requests {
+			assert.Equal(t, 1, server.requestCount(fmt.Sprintf("held%d", i)))
+		}
+		// The semaphore wait is canceled, so the fourth transaction is
+		// requeued without being sent.
+		assert.Equal(t, 0, server.requestCount("waiting"))
+		// purgeHighPrio=true sends what is left in HighPrio.
+		assert.Equal(t, 1, server.requestCount("queued"))
+		// The three canceled in flight plus the one canceled on the semaphore.
+		assert.Len(t, w.requeued, 4)
+	})
 }
 
 func TestWorkerPurgeOnStop(t *testing.T) {
@@ -438,80 +237,46 @@ func TestWorkerPurgeOnStop(t *testing.T) {
 	//
 	// Stop closes stopChan and so is not idempotent; each subcase constructs
 	// a fresh Worker.
+	for _, waitForInflight := range []bool{false, true} {
+		t.Run(fmt.Sprintf("waitForInflight=%t", waitForInflight), func(t *testing.T) {
+			newPreClosedWorker := func(t *testing.T, server *testServer) testWorker {
+				cfg := mock.New(t)
+				cfg.SetInTest("forwarder_stop_wait_for_inflight", waitForInflight)
+				w := newTestWorker(t, cfg, newTestConcurrencyDomain(1, 10), 1, server.transport())
+				close(w.stopped)
+				w.high <- newTestHTTPTransaction("http://high", 1)
+				w.low <- newTestHTTPTransaction("http://low", 1)
+				return w
+			}
 
-	newPreClosedWorker := func() (*Worker, chan transaction.Transaction, chan transaction.Transaction) {
-		highPrio := make(chan transaction.Transaction, 1)
-		lowPrio := make(chan transaction.Transaction, 1)
-		requeue := make(chan transaction.Transaction, 1)
-		mockConfig := mock.New(t)
-		log := logmock.New(t)
-		secrets := secretsmock.New(t)
-		concurrency := newTestConcurrencyDomain(1, 10)
-		w := NewWorker(mockConfig, log, secrets, highPrio, lowPrio, requeue, newBlockedEndpoints(mockConfig, log), &PointSuccessfullySentMock{}, NewSharedConnection(log, false, concurrency, mockConfig, nil), concurrency)
-		close(w.stopped)
-		return w, highPrio, lowPrio
+			t.Run("without purge", func(t *testing.T) {
+				server := newTestServer(nil)
+				newPreClosedWorker(t, server).Stop(false)
+				assert.Equal(t, 0, server.totalRequests())
+			})
+
+			t.Run("with purge", func(t *testing.T) {
+				server := newTestServer(nil)
+				w := newPreClosedWorker(t, server)
+				w.Stop(true)
+				assert.Equal(t, 1, server.requestCount("high"))
+				assert.Equal(t, 0, server.requestCount("low"))
+				assert.Equal(t, int64(1), w.sender.count.Load(), "the purged transaction must be sent successfully")
+			})
+		})
 	}
-
-	t.Run("without purge", func(t *testing.T) {
-		w, highPrio, lowPrio := newPreClosedWorker()
-
-		mockTransaction := newTestTransaction()
-		mockTransaction.On("Process", w.Client.GetClient()).Return(nil).Times(1)
-		mockTransaction.On("GetTarget").Return("").Times(1)
-		highPrio <- mockTransaction
-
-		mockRetryTransaction := newTestTransaction()
-		mockRetryTransaction.On("Process", w.Client.GetClient()).Return(nil).Times(1)
-		mockRetryTransaction.On("GetTarget").Return("").Times(1)
-		lowPrio <- mockRetryTransaction
-
-		w.Stop(false)
-		mockTransaction.AssertNumberOfCalls(t, "Process", 0)
-		mockRetryTransaction.AssertNumberOfCalls(t, "Process", 0)
-	})
-
-	t.Run("with purge", func(t *testing.T) {
-		w, highPrio, lowPrio := newPreClosedWorker()
-
-		mockTransaction := newTestTransaction()
-		mockTransaction.On("Process", w.Client.GetClient()).Return(nil).Times(1)
-		mockTransaction.On("GetTarget").Return("").Times(1)
-		highPrio <- mockTransaction
-
-		mockRetryTransaction := newTestTransaction()
-		mockRetryTransaction.On("Process", w.Client.GetClient()).Return(nil).Times(1)
-		mockRetryTransaction.On("GetTarget").Return("").Times(1)
-		lowPrio <- mockRetryTransaction
-
-		w.Stop(true)
-		mockTransaction.AssertExpectations(t)
-		mockTransaction.AssertNumberOfCalls(t, "Process", 1)
-		mockRetryTransaction.AssertNumberOfCalls(t, "Process", 0)
-	})
 }
 
 func TestWorkerRequeueDropsTracksPointsDropped(t *testing.T) {
-	highPrio := make(chan transaction.Transaction)
-	lowPrio := make(chan transaction.Transaction)
-	requeue := make(chan transaction.Transaction, 1)
-	sender := &PointSuccessfullySentMock{}
-	mockConfig := mock.New(t)
-	log := logmock.New(t)
-	secrets := secretsmock.New(t)
-	concurrency := newTestConcurrencyDomain(1, 10)
-	w := NewWorker(mockConfig, log, secrets, highPrio, lowPrio, requeue, newBlockedEndpoints(mockConfig, log), sender, NewSharedConnection(log, false, concurrency, mockConfig, nil), concurrency)
+	w := newTestWorker(t, mock.New(t), newTestConcurrencyDomain(1, 10), 1, nil)
 
 	// Fill the requeue channel so the next requeue call falls into the default branch and drops.
-	filler := newTestTransaction()
-	requeue <- filler
+	w.requeued <- newTestHTTPTransaction("http://filler", 1)
 
-	dropped := newTestTransaction()
-	dropped.pointCount = 7
+	w.requeue(newTestHTTPTransaction("http://dropped", 7))
 
-	w.requeue(dropped)
-
-	assert.Equal(t, int64(7), sender.dropped.Load(), "points.dropped must reflect points lost when RequeueChan is full")
-	assert.Equal(t, int64(0), sender.count.Load(), "no points were successfully sent")
+	assert.Equal(t, int64(7), w.sender.dropped.Load(), "points.dropped must reflect points lost when RequeueChan is full")
+	assert.Equal(t, int64(0), w.sender.count.Load(), "no points were successfully sent")
 }
 
 type PointSuccessfullySentMock struct {
@@ -519,310 +284,152 @@ type PointSuccessfullySentMock struct {
 	dropped atomic.Int64
 }
 
-// TestWorkerStopDoesNotCancelInFlight verifies that when forwarder_stop_wait_for_inflight
-// is enabled and Worker.Stop is called while a transaction is in flight, Stop waits for
-// the transaction's Process call to return rather than cancelling its context.
-// The transaction completes successfully and is not requeued.
-func TestWorkerStopDoesNotCancelInFlight(t *testing.T) {
-	highPrio := make(chan transaction.Transaction, 1)
-	lowPrio := make(chan transaction.Transaction, 1)
-	requeue := make(chan transaction.Transaction, 1)
+// TestWorkerStopWaitsForInFlight pins the shutdown contract when
+// forwarder_stop_wait_for_inflight is enabled: Stop waits for an in-flight
+// request to complete instead of canceling it, with or without purgeHighPrio
+// (DefaultForwarder.Stop passes true).
+func TestWorkerStopWaitsForInFlight(t *testing.T) {
+	for _, purge := range []bool{false, true} {
+		t.Run(fmt.Sprintf("purgeHighPrio=%t", purge), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				release := make(chan struct{})
+				server := newTestServer(func(_ http.ResponseWriter, r *http.Request) {
+					select {
+					case <-release:
+					case <-r.Context().Done():
+						panic(http.ErrAbortHandler)
+					}
+				})
+				cfg := mock.New(t)
+				cfg.SetInTest("forwarder_stop_wait_for_inflight", true)
+				w := newTestWorker(t, cfg, newTestConcurrencyDomain(1, 10), 1, server.transport())
 
-	mockConfig := mock.New(t)
-	mockConfig.SetInTest("forwarder_stop_wait_for_inflight", true)
-	log := logmock.New(t)
-	secrets := secretsmock.New(t)
-	concurrency := newTestConcurrencyDomain(1, 10)
-	w := NewWorker(mockConfig, log, secrets, highPrio, lowPrio, requeue, newBlockedEndpoints(mockConfig, log), &PointSuccessfullySentMock{}, NewSharedConnection(log, false, concurrency, mockConfig, nil), concurrency)
+				w.Start()
+				w.high <- newTestHTTPTransaction("http://intake", 1)
+				synctest.Wait()
 
-	var processedwg sync.WaitGroup
-	processedwg.Add(1)
+				stopReturned := make(chan struct{})
+				go func() {
+					w.Stop(purge)
+					close(stopReturned)
+				}()
+				synctest.Wait()
+				select {
+				case <-stopReturned:
+					t.Fatal("Stop returned before the in-flight request completed")
+				default:
+				}
 
-	mockTransaction := newTestTransaction()
-	// release holds Process until the test closes the channel, simulating an
-	// in-flight HTTP request that hasn't yet returned a response.
-	mockTransaction.release = make(chan struct{})
-	mockTransaction.
-		On("Process", w.Client.GetClient()).
-		Run(func(_args tmock.Arguments) {
-			processedwg.Done()
-		}).
-		Return(nil).Times(1)
-	mockTransaction.On("GetTarget").Return("").Times(1)
+				close(release)
+				<-stopReturned
 
-	w.Start()
-	highPrio <- mockTransaction
-
-	// Wait until Process has been entered (i.e. the request is in flight).
-	processedwg.Wait()
-
-	stopReturned := make(chan struct{})
-	go func() {
-		w.Stop(false)
-		close(stopReturned)
-	}()
-
-	// Stop must block here while the request is held. 50 ms is well above
-	// scheduler noise but far below the 2 s forwarder_stop_timeout, so a
-	// regression that cancels in-flight requests is trivially detectable.
-	select {
-	case <-stopReturned:
-		t.Fatal("Stop returned before in-flight Process completed")
-	case <-time.After(50 * time.Millisecond):
-		// expected — Stop is waiting for in-flight to finish
+				assert.Equal(t, int64(1), w.sender.count.Load(), "the in-flight request must complete successfully")
+				assert.Empty(t, w.requeued, "successfully completed transaction must not be requeued")
+			})
+		})
 	}
-
-	close(mockTransaction.release)
-
-	<-stopReturned
-
-	mockTransaction.AssertExpectations(t)
-	mockTransaction.AssertNumberOfCalls(t, "Process", 1)
-	assert.Equal(t, 0, len(requeue), "successfully-completed transaction must not be requeued")
 }
 
 // TestWorkerStopWaitsForSemaphoreBlockedTransactions exercises the semaphore-contention
 // case during shutdown when forwarder_stop_wait_for_inflight is enabled. With
-// a limit of 3 concurrent requests and 5 queued transactions, the first three hold
-// the semaphore (held by `release` channels), the fourth is blocked acquiring the
-// semaphore, and the fifth remains in HighPrio when Stop(true) is called.
+// a limit of 3 concurrent requests and 5 queued transactions, the first three are
+// in flight, the fourth is blocked acquiring the semaphore, and the fifth remains
+// in HighPrio when Stop(true) is called.
 //
 // Stop must:
-//  1. Wait for all three in-flight Process calls to return (no cancellation).
+//  1. Wait for all three in-flight requests to return (no cancellation).
 //  2. Once the first three release the semaphore, the fourth (semaphore-blocked)
 //     transaction acquires it and completes.
-//  3. The purge loop runs HighPrio's remaining fifth transaction.
+//  3. The fifth is sent, by either the Start loop or the purge loop.
 //
 // All five complete successfully; nothing is requeued.
 func TestWorkerStopWaitsForSemaphoreBlockedTransactions(t *testing.T) {
-	highPrio := make(chan transaction.Transaction, 10)
-	lowPrio := make(chan transaction.Transaction, 10)
-	requeue := make(chan transaction.Transaction, 10)
+	synctest.Test(t, func(t *testing.T) {
+		const requests = 3
+		release := make(chan struct{})
+		server := newTestServer(func(_ http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Host, "held") {
+				<-release
+			}
+		})
+		cfg := mock.New(t)
+		cfg.SetInTest("forwarder_stop_wait_for_inflight", true)
+		w := newTestWorker(t, cfg, newTestConcurrencyDomain(requests, requests), 10, server.transport())
 
-	mockConfig := mock.New(t)
-	mockConfig.SetInTest("forwarder_stop_wait_for_inflight", true)
-	log := logmock.New(t)
+		hosts := []string{"held0", "held1", "held2", "waiting", "queued"}
+		w.Start()
+		for _, host := range hosts {
+			w.high <- newTestHTTPTransaction("http://"+host, 1)
+		}
+		synctest.Wait()
+		require.Len(t, w.high, 1, "only the last transaction should still be queued")
 
-	// Configure the worker to have 3 maximum concurrent requests
-	requests := 3
-	secrets := secretsmock.New(t)
-	concurrency := newTestConcurrencyDomain(requests, int64(requests))
-	w := NewWorker(mockConfig, log, secrets, highPrio, lowPrio, requeue, newBlockedEndpoints(mockConfig, log), &PointSuccessfullySentMock{}, NewSharedConnection(log, false, concurrency, mockConfig, nil), concurrency)
-
-	var inFlightWg sync.WaitGroup
-	inFlightWg.Add(requests)
-
-	// Create enough transactions that some will be waiting on the semaphore at Stop time.
-	transactions := []*testTransaction{}
-	for i := range 5 {
-		mockTransaction := newTestTransaction()
-
-		// The first three transactions hold the semaphore via a per-transaction
-		// release channel. The fourth blocks acquiring the semaphore (so Process
-		// never starts until one of the first three releases). The fifth stays
-		// in HighPrio for the purge loop to pick up.
-		if i < requests {
-			mockTransaction.release = make(chan struct{})
-			mockTransaction.
-				On("Process", w.Client.GetClient()).
-				Run(func(_args tmock.Arguments) {
-					inFlightWg.Done()
-				}).
-				Return(nil).Times(1)
-		} else {
-			mockTransaction.On("Process", w.Client.GetClient()).Return(nil).Times(1)
+		stopReturned := make(chan struct{})
+		go func() {
+			w.Stop(true)
+			close(stopReturned)
+		}()
+		synctest.Wait()
+		select {
+		case <-stopReturned:
+			t.Fatal("Stop returned before the in-flight requests completed")
+		default:
 		}
 
-		// Each transaction has a different target to ensure the block list doesn't prevent
-		// transactions being processed on too many errors for a target.
-		mockTransaction.On("GetTarget").Return("Target" + strconv.Itoa(i))
+		close(release)
+		<-stopReturned
 
-		transactions = append(transactions, mockTransaction)
-	}
-
-	w.Start()
-	for _, txn := range transactions {
-		highPrio <- txn
-	}
-
-	// Wait for three (the number of concurrent requests allowed) Process calls
-	// to actually be entered. At this point the semaphore is fully held.
-	inFlightWg.Wait()
-
-	// Ensure the Start loop has tried to pick up at least four transactions
-	// (the three in flight plus the fourth that is now blocked on the
-	// semaphore). The fifth must still be sitting in HighPrio when Stop runs
-	// so the purge loop can drain it.
-	for len(highPrio) > 1 {
-		time.Sleep(time.Millisecond)
-	}
-
-	stopReturned := make(chan struct{})
-	go func() {
-		w.Stop(true)
-		close(stopReturned)
-	}()
-
-	// Stop must NOT return while in-flight transactions are still held.
-	select {
-	case <-stopReturned:
-		t.Fatal("Stop returned before in-flight Process calls completed")
-	case <-time.After(50 * time.Millisecond):
-		// expected — Stop is blocked on requestWg.Wait()
-	}
-
-	// Release the three in-flight transactions. Once they return, the
-	// semaphore frees and the fourth (semaphore-blocked) transaction proceeds.
-	for i := range requests {
-		close(transactions[i].release)
-	}
-
-	<-stopReturned
-
-	// All five transactions ran their Process call successfully.
-	for i, txn := range transactions {
-		txn.AssertNumberOfCalls(t, "Process", 1)
-		assert.NoError(t, nil, "transaction %d", i)
-	}
-
-	// None of them requeued.
-	assert.Equal(t, 0, len(requeue), "no transactions should requeue under graceful shutdown")
-}
-
-// TestWorkerStopWaitsForInFlightHTTPRequest pins the shutdown contract when
-// forwarder_stop_wait_for_inflight is enabled: an in-flight transaction must
-// complete before Worker.Stop returns, even when purgeHighPrio=true (which is
-// what DefaultForwarder.Stop passes).
-func TestWorkerStopWaitsForInFlightHTTPRequest(t *testing.T) {
-	requestEntered := make(chan struct{})
-	releaseResponse := make(chan struct{})
-	var processed atomic.Bool
-
-	highPrio := make(chan transaction.Transaction, 1)
-	lowPrio := make(chan transaction.Transaction, 1)
-	requeue := make(chan transaction.Transaction, 1)
-	mockConfig := mock.New(t)
-	mockConfig.SetInTest("forwarder_stop_wait_for_inflight", true)
-	log := logmock.New(t)
-	secrets := secretsmock.New(t)
-	concurrency := newTestConcurrencyDomain(1, 10)
-	w := NewWorker(mockConfig, log, secrets, highPrio, lowPrio, requeue,
-		newBlockedEndpoints(mockConfig, log), &PointSuccessfullySentMock{},
-		NewSharedConnection(log, false, concurrency, mockConfig, nil), concurrency)
-
-	txn := newTestTransaction()
-	txn.On("GetTarget").Return("")
-	txn.
-		On("Process", w.Client.GetClient()).
-		Run(func(_ tmock.Arguments) {
-			close(requestEntered)
-			<-releaseResponse
-			processed.Store(true)
-		}).
-		Return(nil).Times(1)
-
-	w.Start()
-	highPrio <- txn
-	<-requestEntered // worker has picked up the transaction and HTTP is "in flight"
-
-	stopReturned := make(chan struct{})
-	go func() {
-		w.Stop(true) // purgeHighPrio=true mirrors what DefaultForwarder.Stop does
-		close(stopReturned)
-	}()
-
-	// Stop must block here until releaseResponse is closed.
-	select {
-	case <-stopReturned:
-		t.Fatal("Stop returned before in-flight request completed")
-	case <-time.After(50 * time.Millisecond):
-		// expected — Stop is waiting for in-flight to finish
-	}
-
-	close(releaseResponse)
-
-	<-stopReturned
-
-	assert.True(t, processed.Load(), "transaction must complete before Stop returns")
-	assert.Equal(t, 0, len(requeue), "successfully-completed transaction must not be requeued")
-	txn.AssertNumberOfCalls(t, "Process", 1)
+		for _, host := range hosts {
+			assert.Equal(t, 1, server.requestCount(host), host)
+		}
+		assert.Equal(t, int64(len(hosts)), w.sender.count.Load())
+		assert.Empty(t, w.requeued, "no transactions should requeue under graceful shutdown")
+	})
 }
 
 // TestWorkerStopCancelsContextRequeuesSemaphoreBlocked verifies the default shutdown path
 // (forwarder_stop_wait_for_inflight=false). With a limit of 1 concurrent request and one
-// transaction holding the single semaphore slot, a second transaction is blocked in
-// acquireRequestSemaphore. When Stop is called, workerCtx is cancelled immediately; the blocked
-// transaction receives a context.Canceled error from semaphore.Acquire and is requeued rather
-// than processed.
+// transaction in flight, a second transaction is blocked in acquireRequestSemaphore. Stop
+// cancels workerCtx immediately; the blocked transaction receives a context.Canceled error
+// from semaphore.Acquire and is requeued without being sent. The test server answers the
+// in-flight request only after the cancellation, and the test requires that transaction to
+// count as sent, not be requeued.
 func TestWorkerStopCancelsContextRequeuesSemaphoreBlocked(t *testing.T) {
-	highPrio := make(chan transaction.Transaction, 2)
-	lowPrio := make(chan transaction.Transaction, 1)
-	requeue := make(chan transaction.Transaction, 2)
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		server := newTestServer(func(_ http.ResponseWriter, r *http.Request) {
+			if r.URL.Host == "inflight" {
+				<-release
+			}
+		})
+		w := newTestWorker(t, mock.New(t), newTestConcurrencyDomain(1, 1), 2, server.transport())
 
-	mockConfig := mock.New(t)
-	// forwarder_stop_wait_for_inflight is intentionally left at its default (false) to exercise
-	// the cancel-on-stop path.
-	log := logmock.New(t)
-	secrets := secretsmock.New(t)
-	concurrency := newTestConcurrencyDomain(1, 1)
-	w := NewWorker(mockConfig, log, secrets, highPrio, lowPrio, requeue,
-		newBlockedEndpoints(mockConfig, log), &PointSuccessfullySentMock{},
-		NewSharedConnection(log, false, concurrency, mockConfig, nil), concurrency)
+		w.Start()
+		w.high <- newTestHTTPTransaction("http://inflight", 1)
+		synctest.Wait()
+		waiting := newTestHTTPTransaction("http://waiting", 1)
+		w.high <- waiting
+		synctest.Wait()
+		require.Empty(t, w.high, "the second transaction should be waiting on the semaphore")
 
-	// firstTxn holds the single semaphore slot until release is closed.
-	firstEntered := make(chan struct{})
-	release := make(chan struct{})
+		stopReturned := make(chan struct{})
+		go func() {
+			w.Stop(false)
+			close(stopReturned)
+		}()
+		// Stop has canceled workerCtx and is waiting for the in-flight request.
+		synctest.Wait()
+		require.Error(t, w.workerCtx.Err())
 
-	firstTxn := newTestTransaction()
-	firstTxn.release = release
-	firstTxn.
-		On("Process", w.Client.GetClient()).
-		Run(func(_ tmock.Arguments) {
-			close(firstEntered)
-		}).
-		Return(nil).Times(1)
-	firstTxn.On("GetTarget").Return("")
+		close(release)
+		<-stopReturned
 
-	// secondTxn will block on semaphore acquisition; it should be requeued, not processed.
-	secondTxn := newTestTransaction()
-	secondTxn.On("Process", w.Client.GetClient()).Return(nil).Maybe()
-	secondTxn.On("GetTarget").Return("").Maybe()
-
-	w.Start()
-	highPrio <- firstTxn
-	<-firstEntered // semaphore fully held
-
-	highPrio <- secondTxn // worker will pick this up then block on semaphore
-
-	// Wait deterministically until the worker has drained secondTxn from HighPrio
-	// (mirrors the polling pattern in TestWorkerStopWaitsForSemaphoreBlockedTransactions).
-	// Once HighPrio is empty, the worker is committed to processing secondTxn and is
-	// either entering or already inside semaphore.Acquire. A subsequent cancel()
-	// guarantees Acquire returns ctx.Err and callProcess requeues secondTxn.
-	for len(highPrio) > 0 {
-		time.Sleep(time.Millisecond)
-	}
-
-	// Stop with waitForInflight=false: cancels workerCtx immediately.
-	stopReturned := make(chan struct{})
-	go func() {
-		w.Stop(false)
-		close(stopReturned)
-	}()
-
-	// Wait for Stop's cancel() to propagate. Ensure cancel happens-before semaphore
-	// release, so the undocumented cancellation check in semaphore.Acquire after
-	// a successful acquisition is guaranteed to see it.
-	<-w.workerCtx.Done()
-
-	// Release the first in-flight transaction so requestWg.Wait() can complete.
-	close(release)
-
-	<-stopReturned
-
-	// secondTxn must have been requeued (context cancel → semaphore.Acquire error → requeue).
-	assert.Equal(t, 1, len(requeue), "semaphore-blocked transaction must be requeued when Stop cancels workerCtx")
-	firstTxn.AssertNumberOfCalls(t, "Process", 1)
+		assert.Equal(t, 1, server.requestCount("inflight"))
+		assert.Equal(t, 0, server.requestCount("waiting"), "semaphore-blocked transaction must not be sent")
+		assert.Equal(t, int64(1), w.sender.count.Load(), "the answered request must count as sent")
+		require.Len(t, w.requeued, 1, "only the semaphore-blocked transaction must be requeued")
+		assert.Same(t, waiting, <-w.requeued)
+	})
 }
 
 func (m *PointSuccessfullySentMock) OnPointSuccessfullySent(count int) {

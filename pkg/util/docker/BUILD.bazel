@@ -54,6 +54,7 @@ dd_agent_go_test(
         "event_pull_test.go",
         "event_stream_test.go",
         "host_tags_test.go",
+        "image_name_test.go",
         "inspect_ports_test.go",
         "rancher_test.go",
         "safe_info_test.go",
@@ -69,6 +70,7 @@ dd_agent_go_test(
     deps = [
         "//comp/core/workloadfilter/fx-mock",
         "//pkg/config/mock",
+        "@com_github_containerd_errdefs//:errdefs",
         "@com_github_moby_moby_api//types/container",
         "@com_github_moby_moby_api//types/events",
         "@com_github_moby_moby_api//types/network",

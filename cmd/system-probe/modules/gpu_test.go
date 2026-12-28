@@ -99,7 +99,32 @@ func TestGPUModulePRMReleaseWindowIsHealthy(t *testing.T) {
 	router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/gpu/prm-metrics", nil))
 	require.Equal(t, http.StatusServiceUnavailable, w.Code)
 	require.Contains(t, w.Body.String(), "release window active")
-	require.Empty(t, m.HealthReports(time.Now().Add(gpuenvironment.SourceFailureThreshold)))
+	require.Empty(t, m.HealthReports(time.Now()), "a short release window is below the failure threshold")
+
+	ddnvml.ReacquireNVML()
+	// The release shut the mocked library down; reinstall it so reacquiring doesn't load a real NVML.
+	ddnvml.WithMockNVML(t, lib)
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/gpu/prm-metrics", nil))
+	require.NotEqual(t, http.StatusServiceUnavailable, w.Code)
+	require.Empty(t, m.HealthReports(time.Now().Add(gpuenvironment.SourceFailureThreshold)), "NVML coming back clears the PRM failure")
+}
+
+func TestGPUModuleReportsPersistentPRMUnavailability(t *testing.T) {
+	m := &GPUMonitoringModule{coreConfig: newGPUHealthTestConfig(t), cfg: &gpuconfig.Config{Enabled: true, PRMEndpointEnabled: true}}
+	start := time.Now()
+	for elapsed := time.Duration(0); elapsed <= gpuenvironment.SourceFailureThreshold; elapsed += time.Minute {
+		m.healthMu.Lock()
+		m.recordLocked(gpuenvironment.SystemProbeSourcePRM, errors.New("NVML unavailable"), start.Add(elapsed))
+		m.healthMu.Unlock()
+	}
+	reports := m.HealthReports(start.Add(gpuenvironment.SourceFailureThreshold))
+	require.Len(t, reports, 1)
+	failures, err := gpuenvironment.DecodeSourceFailures(reports[0].Context)
+	require.NoError(t, err)
+	require.Equal(t, []gpuenvironment.SystemProbeSourceFailure{{
+		Source: gpuenvironment.SystemProbeSourcePRM, ErrorClass: gpuenvironment.SystemProbeErrorSourceUnavailable, Error: "NVML unavailable",
+	}}, failures)
 }
 
 func TestGPUModuleDriverEventsDisabledDoesNotPanic(t *testing.T) {
