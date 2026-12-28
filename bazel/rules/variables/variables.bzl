@@ -74,8 +74,8 @@ def compute_version_variables():
     # pipeline id.
     agent_version = _url_safe_to_standard(agent_version_url_safe.split(".pipeline.")[0])
 
-    # CI_COMMIT_SHA is set in every CI job, but only package builds set
-    # PACKAGE_VERSION: stamping it elsewhere would relink binaries on each commit.
+    # Embedding the commit forces a relink on every commit, so only do it for
+    # builds that set PACKAGE_VERSION.
     full_commit = (env_vars.CI_COMMIT_SHA or "") if env_vars.PACKAGE_VERSION else ""
 
     return {
@@ -141,8 +141,8 @@ Values provided:
     + "-1" on Windows, the install_dir basename for versioned installs,
     PACKAGE_VERSION otherwise. Also provided as the $(AGENT_PACKAGE_VERSION)
     make variable.
-  commit, full_commit: CI_COMMIT_SHA (short and full) in package builds, empty
-    otherwise.
+  commit, full_commit: CI_COMMIT_SHA (short and full) when PACKAGE_VERSION is
+    set, empty otherwise.
 """,
     attrs = {
         "etc_dir": attr.string(doc = "The config root on the target system."),

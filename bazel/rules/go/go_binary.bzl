@@ -14,8 +14,8 @@ placeholders, e.g. {"some/pkg.appVersion": "{agent_version}"}.
 The Go run directory (pkg/util/defaultpaths.runPath) is not set here: it is
 binary-specific, so callers that need it pass their own x_defs.
 
-Commit and FullCommit come from CI_COMMIT_SHA in package builds only (see
-compute_version_variables); elsewhere the //pkg/version placeholders remain.
+Commit and FullCommit come from CI_COMMIT_SHA when PACKAGE_VERSION is set (see
+compute_version_variables). Otherwise the //pkg/version placeholders remain.
 AgentPackageVersion and, on Linux, defaultpaths.defaultInstallPath follow
 //:install_dir, as invoke's --install-path does.
 """
