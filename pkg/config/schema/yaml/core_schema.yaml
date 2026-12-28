@@ -3846,6 +3846,11 @@ properties:
             type: string
             default: /var/run/cilium/cilium.sock
             comment: not exposed yet. Path to the local Cilium agent API unix socket, which the Cilium identities of pods are read from.
+          hubble_socket_path:
+            node_type: setting
+            type: string
+            default: /var/run/cilium/hubble.sock
+            comment: not exposed yet. Path to the local Hubble observer gRPC API unix socket, which the packets Cilium drops are read from. Cilium is detected on a node from it.
           identity_pull_interval:
             node_type: setting
             type: integer

@@ -1,0 +1,70 @@
+# gazelle:go_grpc_compilers @rules_go//proto:go_proto,//bazel/rules/go_proto_compiler:go_grpc_futureproof
+load("@protobuf//bazel:proto_library.bzl", "proto_library")
+load("@rules_go//go:def.bzl", "go_library")
+load("@rules_go//proto:def.bzl", "go_proto_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+load("//bazel/rules/write_pb_go:defs.bzl", "write_pb_go")
+
+# Trimmed copy of Cilium's public flow/observer protos (Apache-2.0), see the
+# header in hubble.proto.
+proto_library(
+    name = "hubble_proto",
+    srcs = ["hubble.proto"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "@protobuf//:timestamp_proto",
+        "@protobuf//:wrappers_proto",
+    ],
+)
+
+go_proto_library(
+    name = "hubble_go_proto",
+    compilers = [
+        "@rules_go//proto:go_proto",
+        "//bazel/rules/go_proto_compiler:go_grpc_futureproof",
+    ],
+    importpath = "github.com/DataDog/datadog-agent/pkg/util/cilium/hubble",
+    proto = ":hubble_proto",
+    visibility = ["//visibility:public"],
+)
+
+go_library(
+    name = "hubble",
+    srcs = [
+        "backoff.go",
+        "client.go",
+    ],
+    embed = [":hubble_go_proto"],
+    importpath = "github.com/DataDog/datadog-agent/pkg/util/cilium/hubble",
+    visibility = ["//visibility:public"],
+    deps = [
+        "@org_golang_google_grpc//:grpc",
+        "@org_golang_google_grpc//credentials/insecure",
+        "@org_golang_google_protobuf//types/known/timestamppb",
+    ],
+)
+
+write_pb_go(
+    name = "write_pb_go",
+    srcs = {
+        ":hubble_go_proto": [
+            "hubble.pb.go",
+            "hubble_grpc.pb.go",
+        ],
+    },
+)
+
+dd_agent_go_test(
+    name = "hubble_test",
+    srcs = [
+        "backoff_test.go",
+        "client_test.go",
+    ],
+    embed = [":hubble"],
+    deps = [
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+        "@org_golang_google_grpc//:grpc",
+        "@org_golang_google_protobuf//proto",
+    ],
+)

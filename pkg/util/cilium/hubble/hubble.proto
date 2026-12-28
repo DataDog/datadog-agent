@@ -1,0 +1,364 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright Authors of Hubble
+//
+// Third-Party notice: this file is a trimmed copy of two files from
+// github.com/cilium/cilium at tag v1.17.4 (Apache-2.0):
+//   - api/v1/flow/flow.proto (the Flow, Endpoint, IP, Layer4, TCP, UDP,
+//     Policy, Workload, CiliumEventType, FlowFilter, EventTypeFilter and
+//     LostEvent messages and the Verdict, TrafficDirection, DropReason and
+//     LostEventSource enums)
+//   - api/v1/observer/observer.proto (the Observer service and the
+//     GetFlowsRequest / GetFlowsResponse messages)
+// merged into a single file and a single proto package. Only the messages,
+// services and fields consumed by the Datadog Agent (see pkg/util/cilium/hubble)
+// are retained. Field numbers are preserved verbatim from upstream so that
+// decoding remains wire-compatible with upstream Hubble servers (unknown
+// fields are ignored by protobuf; the proto package name does not appear on
+// the wire, only the fully-qualified service method name does, which is
+// preserved as observer.Observer/GetFlows). Regenerate the checked-in Go
+// stubs with `bazel run //pkg/util/cilium/hubble:write_pb_go`; do not generate
+// them with a local protoc, as the output would differ from the one Bazel
+// compiles the library from and the write_pb_go diff tests would fail.
+
+syntax = "proto3";
+
+import "google/protobuf/timestamp.proto";
+import "google/protobuf/wrappers.proto";
+
+package observer;
+
+option go_package = "github.com/DataDog/datadog-agent/pkg/util/cilium/hubble";
+
+// Observer returns a stream of Flows depending on which filter the user want
+// to observe.
+service Observer {
+    // GetFlows returning structured data, meant to eventually obsolete GetLastNFlows.
+    rpc GetFlows(GetFlowsRequest) returns (stream GetFlowsResponse) {}
+}
+
+message GetFlowsRequest {
+    // follow sets when the server should continue to stream flows after
+    // printing the last N flows.
+    bool follow = 3;
+
+    // blacklist defines a list of filters which have to match for a flow to be
+    // excluded from the result.
+    // If multiple blacklist filters are specified, only one of them has to
+    // match for a flow to be excluded.
+    repeated FlowFilter blacklist = 5;
+
+    // whitelist defines a list of filters which have to match for a flow to be
+    // included in the result.
+    // If multiple whitelist filters are specified, only one of them has to
+    // match for a flow to be included.
+    // The whitelist and blacklist can both be specified. In such cases, the
+    // set of the returned flows is the set difference `whitelist - blacklist`.
+    // In other words, the result will contain all flows matched by the
+    // whitelist that are not also simultaneously matched by the blacklist.
+    repeated FlowFilter whitelist = 6;
+
+    // Since this time for returned flows. Incompatible with `number`.
+    google.protobuf.Timestamp since = 7;
+}
+
+// GetFlowsResponse contains either a flow or a notice of lost events. The
+// node_status response type (field 2) is left out: a local Hubble server,
+// unlike Hubble Relay, does not send it.
+message GetFlowsResponse {
+    oneof response_types {
+        Flow flow = 1;
+        // lost_events informs clients about events which got dropped due to
+        // a Hubble component being unavailable
+        LostEvent lost_events = 3;
+    }
+    // Timestamp at which this event was observed.
+    google.protobuf.Timestamp time = 1001;
+}
+
+// LostEvent is a message which notifies consumers about a loss of events
+// that happened before the events were captured by Hubble.
+message LostEvent {
+    // source is the location where events got lost.
+    LostEventSource source = 1;
+    // num_events_lost is the number of events that haven been lost at source.
+    uint64 num_events_lost = 2;
+    // cpu on which the event was lost if the source of lost events is
+    // PERF_EVENT_RING_BUFFER.
+    google.protobuf.Int32Value cpu = 3;
+}
+
+// LostEventSource is the location where events got lost.
+enum LostEventSource {
+    UNKNOWN_LOST_EVENT_SOURCE = 0;
+    // PERF_EVENT_RING_BUFFER indicates that events were dropped in the BPF
+    // perf event ring buffer, indicating that userspace agent did not keep up
+    // with the events produced by the datapath.
+    PERF_EVENT_RING_BUFFER = 1;
+    // OBSERVER_EVENTS_QUEUE indicates that events were dropped because the
+    // Hubble events queue was full, indicating that the Hubble observer did
+    // not keep up.
+    OBSERVER_EVENTS_QUEUE = 2;
+    // HUBBLE_RING_BUFFER indicates that the event was dropped because it could
+    // not be read from Hubble's ring buffer in time before being overwritten.
+    HUBBLE_RING_BUFFER = 3;
+}
+
+message Flow {
+    // time is when the flow was observed.
+    google.protobuf.Timestamp time = 1;
+
+    // verdict is the verdict of the flow.
+    Verdict verdict = 2;
+
+    // l3 is the IP layer of the flow.
+    IP IP = 5;
+
+    // l4 is the transport layer of the flow.
+    Layer4 l4 = 6;
+
+    // source is the source endpoint of the flow.
+    Endpoint source = 8;
+
+    // destination is the destination endpoint of the flow.
+    Endpoint destination = 9;
+
+    // event_type is the type of the datapath notification the flow was
+    // decoded from, e.g. a drop or a policy verdict notification.
+    CiliumEventType event_type = 19;
+
+    // traffic_direction of the connection, e.g. ingress or egress.
+    // It is the direction of the connection relative to the local endpoint
+    // (the one on the node reporting the flow), not of the packet: for a
+    // request, EGRESS means the local endpoint is the source and INGRESS that
+    // it is the destination, but for a reply (is_reply) the direction is
+    // inverted, so the local endpoint is the destination of an EGRESS reply
+    // and the source of an INGRESS reply.
+    TrafficDirection traffic_direction = 22;
+
+    // drop_reason_desc is the reason a DROPPED flow was dropped.
+    DropReason drop_reason_desc = 25;
+
+    // is_reply indicates that this was a packet (L4) or message (L7) in the
+    // reply direction. May be absent (in which case it is unknown whether it
+    // is a reply or not).
+    google.protobuf.BoolValue is_reply = 26;
+
+    // egress_denied_by are the policies denying the flow at egress, set when
+    // Hubble policy correlation is enabled.
+    repeated Policy egress_denied_by = 21004;
+
+    // ingress_denied_by are the policies denying the flow at ingress, set
+    // when Hubble policy correlation is enabled.
+    repeated Policy ingress_denied_by = 21005;
+}
+
+// CiliumEventType from which the flow originated.
+message CiliumEventType {
+    // type of event the flow originated from, i.e.
+    // github.com/cilium/cilium/pkg/monitor/api.MessageType*
+    int32 type = 1;
+    // sub_type may indicate more details depending on type, e.g.
+    // github.com/cilium/cilium/pkg/monitor/api.Drop*
+    int32 sub_type = 2;
+}
+
+message IP {
+    string source = 1;
+    string destination = 2;
+}
+
+message Layer4 {
+    oneof protocol {
+        TCP TCP = 1;
+        UDP UDP = 2;
+    }
+}
+
+message TCP {
+    uint32 source_port = 1;
+    uint32 destination_port = 2;
+}
+
+message UDP {
+    uint32 source_port = 1;
+    uint32 destination_port = 2;
+}
+
+message Policy {
+    string name = 1;
+    string namespace = 2;
+    // labels are the Cilium labels of the rules the policy was derived from,
+    // as "source:key=value". For a policy from a Kubernetes object they carry
+    // its UID, under io.cilium.k8s.policy.uid; Cilium's built-in rules have no
+    // such object and so no UID.
+    repeated string labels = 3;
+    string kind = 5;
+}
+
+message Workload {
+    string name = 1;
+    string kind = 2;
+}
+
+message Endpoint {
+    // ID is the numeric identity of the endpoint.
+    uint32 ID = 1;
+    // identity is the security identity of the endpoint.
+    uint32 identity = 2;
+    // namespace is the namespace of the endpoint.
+    string namespace = 3;
+    // labels in `foo=bar` format.
+    repeated string labels = 4;
+    // pod_name is the name of the pod this endpoint belongs to (empty for
+    // host, node, remote or service-IP endpoints).
+    string pod_name = 5;
+    // workloads are the workloads owning the pod, e.g. its Deployment.
+    repeated Workload workloads = 6;
+    // cluster_name is the name of the cluster the endpoint belongs to.
+    string cluster_name = 7;
+}
+
+// FlowFilter represent an individual flow filter. All fields are optional. If
+// multiple fields are set, then all fields must match for the filter to match.
+message FlowFilter {
+    // verdict filters flows by their verdict.
+    repeated Verdict verdict = 5;
+    // event_type filters flows by the type of the event they originated
+    // from.
+    repeated EventTypeFilter event_type = 6;
+    // reply filters flows based on the direction of the flow.
+    repeated bool reply = 15;
+    // traffic_direction filters flow by direction of the connection, e.g.
+    // ingress or egress.
+    repeated TrafficDirection traffic_direction = 30;
+}
+
+// EventTypeFilter is a filter describing a particular event type.
+message EventTypeFilter {
+    // type is the primary flow type as defined by:
+    // github.com/cilium/cilium/pkg/monitor/api.MessageType*
+    int32 type = 1;
+    // match_sub_type is set to true when matching on the sub_type should
+    // be done. This flag is required as 0 is a valid sub_type.
+    bool match_sub_type = 2;
+    // sub_type is the secondary type.
+    int32 sub_type = 3;
+}
+
+enum Verdict {
+    // UNKNOWN is used if there is no verdict for this flow event
+    VERDICT_UNKNOWN = 0;
+    // FORWARDED is used for flow events where the trace point has forwarded
+    // this packet or connection to the next processing entity.
+    FORWARDED = 1;
+    // DROPPED is used for flow events where the connection or packet has
+    // been dropped (e.g. due to a malformed packet, it being rejected by a
+    // network policy etc).
+    DROPPED = 2;
+    // ERROR is used for flow events where an error occurred during processing
+    ERROR = 3;
+    // AUDIT is used on policy verdict events in policy audit mode, to
+    // denominate flows that would have been dropped by policy if audit mode
+    // was turned off
+    AUDIT = 4;
+    // REDIRECTED is used for flow events which have been redirected to the proxy
+    REDIRECTED = 5;
+    // TRACED is used for flow events which have been observed at a trace point,
+    // but no particular verdict has been reached yet
+    TRACED = 6;
+    // TRANSLATED is used for flow events where an address has been translated
+    TRANSLATED = 7;
+}
+
+enum TrafficDirection {
+    TRAFFIC_DIRECTION_UNKNOWN = 0;
+    INGRESS = 1;
+    EGRESS = 2;
+}
+
+// DropReason mirrors Cilium's drop reasons, so that the Agent reports every
+// one of them by name rather than by number. The datapath spells them
+// negative (DROP_POLICY = -133); the API and these values are positive.
+//
+// Only POLICY_DENY (a deny rule matched) and POLICY_DENIED (no rule allows
+// the traffic) are policy verdicts: see netpolDenyKind, which classifies by
+// allowlist so that a reason added upstream is never misreported as one.
+enum DropReason {
+    DROP_REASON_UNKNOWN = 0;
+    INVALID_SOURCE_MAC = 130;
+    INVALID_DESTINATION_MAC = 131;
+    INVALID_SOURCE_IP = 132;
+    POLICY_DENIED = 133;
+    INVALID_PACKET_DROPPED = 134;
+    CT_TRUNCATED_OR_INVALID_HEADER = 135;
+    CT_MISSING_TCP_ACK_FLAG = 136;
+    CT_UNKNOWN_L4_PROTOCOL = 137;
+    CT_CANNOT_CREATE_ENTRY_FROM_PACKET = 138;
+    UNSUPPORTED_L3_PROTOCOL = 139;
+    MISSED_TAIL_CALL = 140;
+    ERROR_WRITING_TO_PACKET = 141;
+    UNKNOWN_L4_PROTOCOL = 142;
+    UNKNOWN_ICMPV4_CODE = 143;
+    UNKNOWN_ICMPV4_TYPE = 144;
+    UNKNOWN_ICMPV6_CODE = 145;
+    UNKNOWN_ICMPV6_TYPE = 146;
+    ERROR_RETRIEVING_TUNNEL_KEY = 147;
+    ERROR_RETRIEVING_TUNNEL_OPTIONS = 148;
+    INVALID_GENEVE_OPTION = 149;
+    UNKNOWN_L3_TARGET_ADDRESS = 150;
+    STALE_OR_UNROUTABLE_IP = 151;
+    NO_MATCHING_LOCAL_CONTAINER_FOUND = 152;
+    ERROR_WHILE_CORRECTING_L3_CHECKSUM = 153;
+    ERROR_WHILE_CORRECTING_L4_CHECKSUM = 154;
+    CT_MAP_INSERTION_FAILED = 155;
+    INVALID_IPV6_EXTENSION_HEADER = 156;
+    IP_FRAGMENTATION_NOT_SUPPORTED = 157;
+    SERVICE_BACKEND_NOT_FOUND = 158;
+    NO_TUNNEL_OR_ENCAPSULATION_ENDPOINT = 160;
+    FAILED_TO_INSERT_INTO_PROXYMAP = 161;
+    REACHED_EDT_RATE_LIMITING_DROP_HORIZON = 162;
+    UNKNOWN_CONNECTION_TRACKING_STATE = 163;
+    LOCAL_HOST_IS_UNREACHABLE = 164;
+    NO_CONFIGURATION_AVAILABLE_TO_PERFORM_POLICY_DECISION = 165;
+    UNSUPPORTED_L2_PROTOCOL = 166;
+    NO_MAPPING_FOR_NAT_MASQUERADE = 167;
+    UNSUPPORTED_PROTOCOL_FOR_NAT_MASQUERADE = 168;
+    FIB_LOOKUP_FAILED = 169;
+    ENCAPSULATION_TRAFFIC_IS_PROHIBITED = 170;
+    INVALID_IDENTITY = 171;
+    UNKNOWN_SENDER = 172;
+    NAT_NOT_NEEDED = 173;
+    IS_A_CLUSTERIP = 174;
+    FIRST_LOGICAL_DATAGRAM_FRAGMENT_NOT_FOUND = 175;
+    FORBIDDEN_ICMPV6_MESSAGE = 176;
+    DENIED_BY_LB_SRC_RANGE_CHECK = 177;
+    SOCKET_LOOKUP_FAILED = 178;
+    SOCKET_ASSIGN_FAILED = 179;
+    PROXY_REDIRECTION_NOT_SUPPORTED_FOR_PROTOCOL = 180;
+    POLICY_DENY = 181;
+    VLAN_FILTERED = 182;
+    INVALID_VNI = 183;
+    INVALID_TC_BUFFER = 184;
+    NO_SID = 185;
+    MISSING_SRV6_STATE = 186;
+    NAT46 = 187;
+    NAT64 = 188;
+    AUTH_REQUIRED = 189;
+    CT_NO_MAP_FOUND = 190;
+    SNAT_NO_MAP_FOUND = 191;
+    INVALID_CLUSTER_ID = 192;
+    UNSUPPORTED_PROTOCOL_FOR_DSR_ENCAP = 193;
+    NO_EGRESS_GATEWAY = 194;
+    UNENCRYPTED_TRAFFIC = 195;
+    TTL_EXCEEDED = 196;
+    NO_NODE_ID = 197;
+    DROP_RATE_LIMITED = 198;
+    IGMP_HANDLED = 199;
+    IGMP_SUBSCRIBED = 200;
+    MULTICAST_HANDLED = 201;
+    DROP_HOST_NOT_READY = 202;
+    DROP_EP_NOT_READY = 203;
+    DROP_NO_EGRESS_IP = 204;
+    DROP_PUNT_PROXY = 205;
+    DROP_FRAG_NOT_FOUND_WORLD = 207;
+}
