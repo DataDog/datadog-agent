@@ -119,8 +119,9 @@ func (g *grpcServer) StreamConfigEvents(_ *pb.ConfigStreamRequest, stream pb.Age
 }
 
 type agentRunner struct {
-	mu  sync.RWMutex // guards pid
-	pid int          // agent pid, if running
+	mu     sync.RWMutex // guards pid and exitCh
+	pid    int          // agent pid, if running
+	exitCh <-chan error // receives cmd.Wait() result
 
 	port                 int         // agent receiver port
 	log                  *safeBuffer // agent log output
@@ -151,7 +152,12 @@ func buildBinaries(verbose bool) error {
 	if verbose {
 		log.Printf("agent: installing in %s...", binpath)
 	}
-	cmd := utiltest.IsolatedGoBuildCmd(tmpDir, binpath, "-tags", "otlp", "github.com/DataDog/datadog-agent/cmd/trace-agent")
+	buildArgs := []string{"-tags", "otlp"}
+	if raceEnabled {
+		buildArgs = append(buildArgs, "-race")
+	}
+	buildArgs = append(buildArgs, "github.com/DataDog/datadog-agent/cmd/trace-agent")
+	cmd := utiltest.IsolatedGoBuildCmd(tmpDir, binpath, buildArgs...)
 	o, err := cmd.CombinedOutput()
 	if err != nil {
 		if verbose {
@@ -338,7 +344,25 @@ func (s *agentRunner) Kill() {
 
 	s.mu.Lock()
 	s.pid = 0
+	s.exitCh = nil
 	s.mu.Unlock()
+}
+
+// Exited reports non-blockingly whether the currently running trace-agent process
+// has already exited, returning its Wait error if so.
+func (s *agentRunner) Exited() (bool, error) {
+	s.mu.RLock()
+	ch := s.exitCh
+	s.mu.RUnlock()
+	if ch == nil {
+		return false, nil
+	}
+	select {
+	case err := <-ch:
+		return true, err
+	default:
+		return false, nil
+	}
 }
 
 func (s *agentRunner) runAgentConfig(path string) <-chan error {
@@ -346,16 +370,28 @@ func (s *agentRunner) runAgentConfig(path string) <-chan error {
 	cmd := exec.Command(filepath.Join(s.bindir, "trace-agent"), "--config", path)
 	s.log.Reset()
 	cmd.Stdout = s.log
-	cmd.Stderr = io.Discard
+	if raceEnabled {
+		cmd.Stderr = s.log
+		gorace := os.Getenv("GORACE")
+		if gorace == "" {
+			gorace = "halt_on_error=1"
+		} else if !strings.Contains(gorace, "halt_on_error") {
+			gorace += " halt_on_error=1"
+		}
+		cmd.Env = append(os.Environ(), "GORACE="+gorace)
+	} else {
+		cmd.Stderr = io.Discard
+	}
 	if err := cmd.Start(); err != nil {
 		log.Print("error starting process: ", err)
 	}
 
+	ch := make(chan error, 1) // don't block
 	s.mu.Lock()
 	s.pid = cmd.Process.Pid
+	s.exitCh = ch
 	s.mu.Unlock()
 
-	ch := make(chan error, 1) // don't block
 	go func() {
 		ch <- cmd.Wait()
 		if s.verbose {

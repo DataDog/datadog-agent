@@ -12,14 +12,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
-	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 // obfuscateTestFile contains all the tests for JSON obfuscation
@@ -205,35 +202,13 @@ func TestObfuscateJSONConcurrently(t *testing.T) {
 		},
 	}
 
-	// Use a bounded worker pool so the test stays well under the Go race detector's
-	// 8192 live goroutine limit while heavily stressing shared sync.Pool state.
-	workers := min(max(runtime.GOMAXPROCS(0)*4, 32), 64)
-	const iterationsPerWorker = 1000
-
-	var (
-		wg      sync.WaitGroup
-		errOnce sync.Once
-		firstEr error
-	)
-	start := make(chan struct{})
-	for w := range workers {
-		wg.Go(func() {
-			<-start
-			for i := range iterationsPerWorker {
-				tc := cases[(w+i)%len(cases)]
-				got := obfuscateJSONString(tc.in, o)
-				if got != tc.expected {
-					errOnce.Do(func() {
-						firstEr = fmt.Errorf("worker %d iter %d: mangled payload after obfuscation: got %q, want %q", w, i, got, tc.expected)
-					})
-					return
-				}
-			}
-		})
-	}
-	close(start)
-	wg.Wait()
-	require.NoError(t, firstEr)
+	runConcurrentStress(t, 1000, func(w, i int) error {
+		tc := cases[(w+i)%len(cases)]
+		if got := obfuscateJSONString(tc.in, o); got != tc.expected {
+			return fmt.Errorf("mangled payload after obfuscation: got %q, want %q", got, tc.expected)
+		}
+		return nil
+	})
 }
 
 func BenchmarkObfuscateJSONConcurrently(b *testing.B) {

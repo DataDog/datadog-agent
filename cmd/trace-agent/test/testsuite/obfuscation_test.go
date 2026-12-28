@@ -342,6 +342,9 @@ apm_config:
 				require.NoError(t, err)
 			}
 			assert.Len(t, seen, len(expected))
+			exited, exitErr := r.AgentExited()
+			require.Falsef(t, exited, "trace-agent exited unexpectedly (%v), log:\n%s", exitErr, r.AgentLog())
+			require.NotContains(t, r.AgentLog(), "WARNING: DATA RACE")
 		})
 	}
 }

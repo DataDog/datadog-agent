@@ -67,7 +67,7 @@ func (s *fakeBackend) Start() error {
 	if err != nil {
 		return fmt.Errorf("server: %w", err)
 	}
-	s.srv.Addr = fmt.Sprintf("localhost:%d", ln.Addr().(*net.TCPAddr).Port)
+	s.srv.Addr = ln.Addr().String()
 	go func() {
 		s.started.Store(true)
 		defer s.started.Store(false)

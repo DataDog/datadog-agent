@@ -128,6 +128,15 @@ func (s *Runner) KillAgent() {
 	s.agent.Kill()
 }
 
+// AgentExited reports non-blockingly whether the spawned trace-agent process
+// has already exited (for example due to a crash or race detector halt).
+func (s *Runner) AgentExited() (bool, error) {
+	if s.agent == nil {
+		return false, nil
+	}
+	return s.agent.Exited()
+}
+
 // Out returns a channel which will provide payloads received by the fake backend.
 // They can be of type pb.AgentPayload or agent.StatsPayload.
 func (s *Runner) Out() <-chan interface{} {
