@@ -14,6 +14,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/DataDog/datadog-agent/pkg/rshell/interp"
 )
 
 func TestWcSymlinkToFile(t *testing.T) {
@@ -32,4 +34,38 @@ func TestWcDanglingSymlink(t *testing.T) {
 	assert.Equal(t, 1, code)
 	assert.Equal(t, "", stdout)
 	assert.Contains(t, stderr, "wc:")
+}
+
+func TestWcNonRegularOperandPadding(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "input.txt", "one\ntwo\n")
+	opts := interp.AllowedPaths([]string{dir, "/dev"})
+
+	t.Run("regular_stdin_with_dev_null", func(t *testing.T) {
+		stdout, stderr, code := runScript(t, "wc - /dev/null < input.txt", dir, opts)
+		assert.Equal(t, 0, code)
+		assert.Empty(t, stderr)
+		assert.Equal(t, "      2       2       8 -\n      0       0       0 /dev/null\n      2       2       8 total\n", stdout)
+	})
+
+	t.Run("dev_null_with_regular_file", func(t *testing.T) {
+		stdout, stderr, code := runScript(t, "wc /dev/null input.txt", dir, opts)
+		assert.Equal(t, 0, code)
+		assert.Empty(t, stderr)
+		assert.Equal(t, "      0       0       0 /dev/null\n      2       2       8 input.txt\n      2       2       8 total\n", stdout)
+	})
+
+	t.Run("dev_null_only_multi_col", func(t *testing.T) {
+		stdout, stderr, code := runScript(t, "wc /dev/null", dir, opts)
+		assert.Equal(t, 0, code)
+		assert.Empty(t, stderr)
+		assert.Equal(t, "      0       0       0 /dev/null\n", stdout)
+	})
+
+	t.Run("dev_null_only_single_col", func(t *testing.T) {
+		stdout, stderr, code := runScript(t, "wc -l /dev/null", dir, opts)
+		assert.Equal(t, 0, code)
+		assert.Empty(t, stderr)
+		assert.Equal(t, "0 /dev/null\n", stdout)
+	})
 }

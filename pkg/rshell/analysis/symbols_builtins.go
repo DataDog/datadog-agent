@@ -759,14 +759,12 @@ var builtinPerCommandSymbols = map[string][]string{
 	"wc": {
 		"context.Context",         // 🟢 deadline/cancellation plumbing; pure interface, no side effects.
 		"errors.As",               // 🟢 error type assertion; pure function, no I/O.
-		"slices.Contains",         // 🟢 checks whether a slice contains a value; pure function, no I/O.
 		"errors.Is",               // 🟢 error comparison; pure function, no I/O.
 		"errors.New",              // 🟢 creates a simple error value; pure function, no I/O.
 		"io.EOF",                  // 🟢 sentinel error value; pure constant.
 		"io.NopCloser",            // 🟢 wraps a Reader with a no-op Close; no side effects.
 		"io.ReadCloser",           // 🟢 interface type; no side effects.
 		"io.Reader",               // 🟢 interface type; no side effects.
-		"os.FileInfo",             // 🟢 file metadata interface returned by Stat; no I/O side effects.
 		"os.O_RDONLY",             // 🟢 read-only file flag constant; cannot open files by itself.
 		"strconv.FormatInt",       // 🟢 int-to-string conversion; pure function, no I/O.
 		"syscall.EISDIR",          // 🟢 error number constant for "is a directory"; pure constant, no I/O.

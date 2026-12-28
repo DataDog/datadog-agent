@@ -60,7 +60,6 @@ import (
 	"errors"
 	"io"
 	"os"
-	"slices"
 	"strconv"
 	"unicode"
 	"unicode/utf8"
@@ -156,13 +155,6 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 			files = []string{"-"}
 		}
 
-		hasStdin := stdinImplicit
-		if !hasStdin {
-			if slices.Contains(files, "-") {
-				hasStdin = true
-			}
-		}
-
 		var total counts
 		var failed bool
 
@@ -171,13 +163,13 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 			c    counts
 		}
 		results := make([]fileResult, 0, len(files))
-		hasNonRegular := hasStdin && !isRegularFile(callCtx.Stdin)
+		var hasNonRegular bool
 
 		for _, file := range files {
 			if ctx.Err() != nil {
 				break
 			}
-			c, err := countFile(ctx, callCtx, file)
+			c, regular, err := countFile(ctx, callCtx, file)
 			if err != nil {
 				name := file
 				if file == "-" {
@@ -194,6 +186,8 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 				if !isErrIsDir(err) {
 					continue
 				}
+				hasNonRegular = true
+			} else if !regular {
 				hasNonRegular = true
 			}
 			results = append(results, fileResult{name: file, c: c})
@@ -234,25 +228,29 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 	}
 }
 
-func countFile(ctx context.Context, callCtx *builtins.CallContext, path string) (counts, error) {
+func countFile(ctx context.Context, callCtx *builtins.CallContext, path string) (counts, bool, error) {
 	if path == "" {
-		return counts{}, errors.New("invalid zero-length file name")
+		return counts{}, false, errors.New("invalid zero-length file name")
 	}
 	var rc io.ReadCloser
+	var regular bool
 	if path == "-" {
 		if callCtx.Stdin == nil {
-			return counts{}, nil
+			return counts{}, false, nil
 		}
+		regular = builtins.IsRegularFile(callCtx.Stdin)
 		rc = io.NopCloser(callCtx.Stdin)
 	} else {
 		f, err := callCtx.OpenFile(ctx, path, os.O_RDONLY, 0)
 		if err != nil {
-			return counts{}, err
+			return counts{}, false, err
 		}
+		regular = builtins.IsRegularFile(f)
 		rc = f
 	}
 	defer rc.Close()
-	return countReader(ctx, rc)
+	c, err := countReader(ctx, rc)
+	return c, regular, err
 }
 
 func countReader(ctx context.Context, r io.Reader) (counts, error) {
@@ -536,21 +534,4 @@ func printCounts(callCtx *builtins.CallContext, c counts, opts options, width in
 		callCtx.Outf(" %s", name)
 	}
 	callCtx.Out("\n")
-}
-
-// stater is implemented by readers backed by an OS file (e.g. *os.File or a
-// context-cancellation wrapper around one), even though io.Reader does not
-// expose Stat.
-type stater interface {
-	Stat() (os.FileInfo, error)
-}
-
-// isRegularFile reports whether r is backed by a regular file.
-func isRegularFile(r any) bool {
-	sf, ok := r.(stater)
-	if !ok {
-		return false
-	}
-	fi, err := sf.Stat()
-	return err == nil && fi != nil && fi.Mode().IsRegular()
 }
