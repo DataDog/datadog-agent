@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/netip"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	model "github.com/DataDog/agent-payload/v5/process"
@@ -487,31 +488,31 @@ func TestCumulativeCountersBecomeDeltas(t *testing.T) {
 }
 
 func TestCumulativeFirstPointCountsWhenSeriesIsNew(t *testing.T) {
-	cumulative := pmetric.AggregationTemporalityCumulative
-	existing := flow(nodeIP, 40000, remoteIP, 80, "request", nil)
-	split := flow(nodeIP, 40001, remoteIP, 80, "request", nil)
-	short := flow(nodeIP, 40002, remoteIP, 80, "request", nil)
-	sub := &fakeSubmitter{}
-	a := newTestAssembler(t, sub, 600)
-	now := a.startTime
-	a.now = func() time.Time { return now }
+	synctest.Test(t, func(t *testing.T) {
+		cumulative := pmetric.AggregationTemporalityCumulative
+		existing := flow(nodeIP, 40000, remoteIP, 80, "request", nil)
+		split := flow(nodeIP, 40001, remoteIP, 80, "request", nil)
+		short := flow(nodeIP, 40002, remoteIP, 80, "request", nil)
+		sub := &fakeSubmitter{}
+		a := newTestAssembler(t, sub, 600)
 
-	// The producer's first export can hold history from before the assembler started, even
-	// when it arrives split across calls.
-	a.ConsumeMetrics(newMetrics(t).sumAt(metricFlowBytes, cumulative, 1, 1000, existing).md)
-	a.ConsumeMetrics(newMetrics(t).sumAt(metricFlowBytes, cumulative, 1, 2000, split).md)
-	// A series missing from the producer's earlier exports is new, so all of it counts.
-	now = now.Add(10 * time.Second)
-	a.ConsumeMetrics(newMetrics(t).
-		sumAt(metricFlowBytes, cumulative, 1, 1000, existing).
-		sumAt(metricFlowBytes, cumulative, 1, 2000, split).
-		sumAt(metricFlowBytes, cumulative, 1, 300, short).md)
-	require.NoError(t, a.Flush(context.Background()))
+		// The producer's first export can hold history from before the assembler started, even
+		// when it arrives split across calls.
+		a.ConsumeMetrics(newMetrics(t).sumAt(metricFlowBytes, cumulative, 1, 1000, existing).md)
+		a.ConsumeMetrics(newMetrics(t).sumAt(metricFlowBytes, cumulative, 1, 2000, split).md)
+		// A series missing from the producer's earlier exports is new, so all of it counts.
+		time.Sleep(10 * time.Second)
+		a.ConsumeMetrics(newMetrics(t).
+			sumAt(metricFlowBytes, cumulative, 1, 1000, existing).
+			sumAt(metricFlowBytes, cumulative, 1, 2000, split).
+			sumAt(metricFlowBytes, cumulative, 1, 300, short).md)
+		require.NoError(t, a.Flush(context.Background()))
 
-	conns := sub.messages(t)[0].Connections
-	require.Len(t, conns, 1)
-	assert.Equal(t, int32(40002), conns[0].Laddr.Port)
-	assert.Equal(t, uint64(300), conns[0].LastBytesSent)
+		conns := sub.messages(t)[0].Connections
+		require.Len(t, conns, 1)
+		assert.Equal(t, int32(40002), conns[0].Laddr.Port)
+		assert.Equal(t, uint64(300), conns[0].LastBytesSent)
+	})
 }
 
 func TestCumulativeFirstPointCountsWhenProducerStartedLater(t *testing.T) {

@@ -63,7 +63,6 @@ type Settings struct {
 type Assembler struct {
 	set        Settings
 	startTime  time.Time
-	now        func() time.Time
 	containers ContainerResolver // nil leaves container IDs empty
 
 	mu       sync.Mutex
@@ -97,7 +96,6 @@ func NewAssembler(set Settings) (*Assembler, error) {
 	return &Assembler{
 		set:       set,
 		startTime: start,
-		now:       time.Now,
 		window:    newWindow(),
 		deltas:    newCumulativeTracker(start),
 		localIPs:  make(map[netip.Addr]time.Time),
@@ -148,7 +146,7 @@ func (a *Assembler) Shutdown(ctx context.Context) error {
 
 // ConsumeMetrics folds the CNM metrics of md into the current window. Other metrics are ignored.
 func (a *Assembler) ConsumeMetrics(md pmetric.Metrics) {
-	now := a.now()
+	now := time.Now()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	rms := md.ResourceMetrics()
@@ -400,7 +398,7 @@ func (a *Assembler) noteMissing(metric string, attrs pcommon.Map) {
 
 // Flush encodes and submits the current window as one snapshot.
 func (a *Assembler) Flush(ctx context.Context) error {
-	now := a.now()
+	now := time.Now()
 	a.mu.Lock()
 	w := a.window
 	a.window = newWindow()

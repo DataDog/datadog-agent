@@ -44,7 +44,6 @@ func (e *dogtelExtension) ContainerTags(containerID string) []string {
 // reuses the IPs of completed pods, which workloadmeta keeps listing, so neither is indexed.
 type containerIndex struct {
 	wmeta workloadmeta.Component
-	now   func() time.Time
 
 	mu      sync.Mutex
 	builtAt time.Time
@@ -57,7 +56,7 @@ type addrOwner struct {
 }
 
 func newContainerIndex(wmeta workloadmeta.Component) *containerIndex {
-	return &containerIndex{wmeta: wmeta, now: time.Now}
+	return &containerIndex{wmeta: wmeta}
 }
 
 // lookup returns the container that owns a local endpoint. A pod's containers share its IP,
@@ -65,7 +64,7 @@ func newContainerIndex(wmeta workloadmeta.Component) *containerIndex {
 func (x *containerIndex) lookup(ep netip.AddrPort) (string, bool) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	if x.byAddr == nil || x.now().Sub(x.builtAt) >= containerIndexTTL {
+	if x.byAddr == nil || time.Since(x.builtAt) >= containerIndexTTL {
 		x.rebuild()
 	}
 	owners := x.byAddr[ep.Addr().Unmap()]
@@ -107,7 +106,7 @@ func (x *containerIndex) rebuild() {
 			}
 		}
 	}
-	x.byAddr, x.builtAt = byAddr, x.now()
+	x.byAddr, x.builtAt = byAddr, time.Now()
 }
 
 func (x *containerIndex) declaredPorts(containerID string) []int {

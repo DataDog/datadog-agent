@@ -10,6 +10,7 @@ package dogtelextensionimpl
 import (
 	"net/netip"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -103,21 +104,21 @@ func TestContainerForEndpointSkipsCompletedPods(t *testing.T) {
 
 func TestContainerIndexRefreshesAfterTTL(t *testing.T) {
 	wmeta := newTestWorkloadmeta(t)
-	x := newContainerIndex(wmeta)
-	now := time.Now()
-	x.now = func() time.Time { return now }
-	ep := netip.MustParseAddrPort("10.42.0.9:80")
+	synctest.Test(t, func(t *testing.T) {
+		x := newContainerIndex(wmeta)
+		ep := netip.MustParseAddrPort("10.42.0.9:80")
 
-	_, ok := x.lookup(ep)
-	assert.False(t, ok)
-	setPod(wmeta, "late", "10.42.0.9", false, map[string][]int{"c-late": nil})
-	_, ok = x.lookup(ep)
-	assert.False(t, ok, "the index is reused within its TTL")
+		_, ok := x.lookup(ep)
+		assert.False(t, ok)
+		setPod(wmeta, "late", "10.42.0.9", false, map[string][]int{"c-late": nil})
+		_, ok = x.lookup(ep)
+		assert.False(t, ok, "the index is reused within its TTL")
 
-	now = now.Add(containerIndexTTL)
-	got, ok := x.lookup(ep)
-	assert.True(t, ok)
-	assert.Equal(t, "c-late", got)
+		time.Sleep(containerIndexTTL)
+		got, ok := x.lookup(ep)
+		assert.True(t, ok)
+		assert.Equal(t, "c-late", got)
+	})
 }
 
 func TestContainerTags(t *testing.T) {
