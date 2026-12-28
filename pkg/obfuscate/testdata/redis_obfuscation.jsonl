@@ -432,6 +432,14 @@
 {"fn":"obfuscate","in":"CLUSTER KEYSLOT user:1","out":"CLUSTER KEYSLOT user:1"}
 {"fn":"obfuscate","in":"CLUSTER LINKS","out":"CLUSTER LINKS"}
 {"fn":"obfuscate","in":"CLUSTER MEET 10.0.0.2 6379 16379","out":"CLUSTER MEET 10.0.0.2 6379 16379"}
+{"fn":"obfuscate","in":"CLUSTER MIGRATESLOTS SLOTSRANGE 0 100 NODE 07c37dfe","out":"CLUSTER MIGRATESLOTS SLOTSRANGE 0 100 NODE 07c37dfe"}
+{"fn":"obfuscate","in":"CLUSTER MIGRATESLOTS SLOTSRANGE 0 100 NODE 07c37dfe AUTH admin s3cret","out":"CLUSTER MIGRATESLOTS SLOTSRANGE 0 100 NODE 07c37dfe AUTH ?"}
+{"fn":"obfuscate","in":"cluster migrateslots slotsrange 0 100 node 07c37dfe auth admin s3cret","out":"cluster migrateslots slotsrange 0 100 node 07c37dfe auth ?"}
+{"fn":"obfuscate","in":"CLUSTER MIGRATESLOTS SLOTSRANGE 0 100 NODE 07c37dfe AUTH admin s3cret SLOTSRANGE 200 300 NODE 9f3a2b1c AUTH bob hunter2","out":"CLUSTER MIGRATESLOTS SLOTSRANGE 0 100 NODE 07c37dfe AUTH ?"}
+{"fn":"obfuscate","in":"CLUSTER MIGRATESLOTS SLOTSRANGE 0 100 NODE 07c37dfe SLOTSRANGE 200 300 400 500 NODE 9f3a2b1c AUTH admin s3cret","out":"CLUSTER MIGRATESLOTS SLOTSRANGE 0 100 NODE 07c37dfe SLOTSRANGE 200 300 400 500 NODE 9f3a2b1c AUTH ?"}
+{"fn":"obfuscate","in":"CLUSTER MIGRATESLOTS SLOTSRANGE 0 100 NODE 07c37dfe AUTH admin my s3cret","out":"CLUSTER MIGRATESLOTS SLOTSRANGE 0 100 NODE 07c37dfe AUTH ?"}
+{"fn":"obfuscate","in":"CLUSTER MIGRATESLOTS SLOTSRANGE 0 100 NODE 07c37dfe AUTH","out":"CLUSTER MIGRATESLOTS SLOTSRANGE 0 100 NODE 07c37dfe AUTH"}
+{"fn":"obfuscate","in":"CLUSTER MIGRATESLOTS","out":"CLUSTER MIGRATESLOTS"}
 {"fn":"obfuscate","in":"CLUSTER MIGRATION CANCEL ID 9f3a2b1c","out":"CLUSTER MIGRATION CANCEL ID 9f3a2b1c"}
 {"fn":"obfuscate","in":"CLUSTER MYID","out":"CLUSTER MYID"}
 {"fn":"obfuscate","in":"CLUSTER MYSHARDID","out":"CLUSTER MYSHARDID"}
@@ -464,6 +472,14 @@
 {"fn":"obfuscate","in":"DISCARD","out":"DISCARD"}
 {"fn":"obfuscate","in":"DUMP key","out":"DUMP key"}
 {"fn":"obfuscate","in":"EXEC","out":"EXEC"}
+{"fn":"obfuscate","in":"EXEC IFEQ lock:1 s3cret","out":"EXEC IFEQ lock:1 ?"}
+{"fn":"obfuscate","in":"exec ifne lock:1 s3cret","out":"exec ifne lock:1 ?"}
+{"fn":"obfuscate","in":"EXEC IFEQ k1 v1 NX k2 XX k3 IFNE k4 v4","out":"EXEC IFEQ k1 ? NX k2 XX k3 IFNE k4 ?"}
+{"fn":"obfuscate","in":"EXEC NX ifeq IFEQ nx s3cret","out":"EXEC NX ifeq IFEQ nx ?"}
+{"fn":"obfuscate","in":"EXEC IFEQ k1 IFEQ IFNE k2 v2","out":"EXEC IFEQ k1 ? IFNE k2 ?"}
+{"fn":"obfuscate","in":"EXEC IFEQ k1 my s3cret","out":"EXEC IFEQ k1 ? ?"}
+{"fn":"obfuscate","in":"EXEC IFGT k1 s3cret","out":"EXEC ?"}
+{"fn":"obfuscate","in":"EXEC IFEQ k1","out":"EXEC IFEQ k1"}
 {"fn":"obfuscate","in":"EXISTS key1 key2","out":"EXISTS key1 key2"}
 {"fn":"obfuscate","in":"EXPIRE key 60 NX","out":"EXPIRE key 60 NX"}
 {"fn":"obfuscate","in":"EXPIREAT key 1767225600 NX","out":"EXPIREAT key 1767225600 NX"}
@@ -563,6 +579,28 @@
 {"fn":"obfuscate","in":"PFDEBUG GETREG key","out":"PFDEBUG GETREG key"}
 {"fn":"obfuscate","in":"PFMERGE destkey sourcekey1 sourcekey2","out":"PFMERGE destkey sourcekey1 sourcekey2"}
 {"fn":"obfuscate","in":"PFSELFTEST","out":"PFSELFTEST"}
+{"fn":"obfuscate","in":"PHMSET tree app FIELDS 1 host s3cret","out":"PHMSET tree app FIELDS 1 host ?"}
+{"fn":"obfuscate","in":"phmset tree app fields 2 f1 v1 f2 v2 app/api fields 1 f3 v3","out":"phmset tree app fields 2 f1 ? f2 ? app/api fields 1 f3 ?"}
+{"fn":"obfuscate","in":"PHMSET tree fields FIELDS 1 FIELDS v1 fields FIELDS 1 f2 v2","out":"PHMSET tree fields FIELDS 1 FIELDS ? fields FIELDS 1 f2 ?"}
+{"fn":"obfuscate","in":"PHMSET tree app FIELDS 1 host my s3cret","out":"PHMSET tree app FIELDS 1 host ? ?"}
+{"fn":"obfuscate","in":"PHMSET tree app FIELDS 9 f1 v1 app/api FIELDS 1 f2 v2","out":"PHMSET tree app FIELDS 9 ?"}
+{"fn":"obfuscate","in":"PHMSET tree app FIELDS 1 f1 v1 app/api FIELDS f2 v2","out":"PHMSET tree app FIELDS 1 f1 ? app/api FIELDS f2 ?"}
+{"fn":"obfuscate","in":"PHMSET tree app FNX FIELDS 1 host s3cret","out":"PHMSET tree app ?"}
+{"fn":"obfuscate","in":"PHMSET tree app","out":"PHMSET tree app"}
+{"fn":"obfuscate","in":"PHSET tree app FIELDS 1 host s3cret","out":"PHSET tree app FIELDS 1 host ?"}
+{"fn":"obfuscate","in":"PHSET tree app FNX FIELDS 2 host local port 8080","out":"PHSET tree app FNX FIELDS 2 host ? port ?"}
+{"fn":"obfuscate","in":"phset tree app fxx fields 1 host s3cret","out":"phset tree app fxx fields 1 host ?"}
+{"fn":"obfuscate","in":"PHSET tree fnx FIELDS 1 host s3cret","out":"PHSET tree fnx FIELDS 1 host ?"}
+{"fn":"obfuscate","in":"PHSET tree app host s3cret","out":"PHSET tree app ?"}
+{"fn":"obfuscate","in":"PHSET tree FIELDS 1 host s3cret","out":"PHSET tree FIELDS ?"}
+{"fn":"obfuscate","in":"PHSET tree app FIELDS host s3cret","out":"PHSET tree app FIELDS host ?"}
+{"fn":"obfuscate","in":"PHSET tree app FIELDS 0 host s3cret","out":"PHSET tree app FIELDS 0 ?"}
+{"fn":"obfuscate","in":"PHSET tree app FIELDS 9223372036854775807 host s3cret","out":"PHSET tree app FIELDS 9223372036854775807 ?"}
+{"fn":"obfuscate","in":"PHSET tree app FIELDS 1 f1 v1 f2 v2","out":"PHSET tree app FIELDS 1 f1 ? ?"}
+{"fn":"obfuscate","in":"PHSET tree app FIELDS 1 f1 v1 app/api FIELDS 1 f2 v2","out":"PHSET tree app FIELDS 1 f1 ? ?"}
+{"fn":"obfuscate","in":"PHSET tree app FIELDS 1 host","out":"PHSET tree app FIELDS 1 ?"}
+{"fn":"obfuscate","in":"PHSET tree app FIELDS 1","out":"PHSET tree app FIELDS 1"}
+{"fn":"obfuscate","in":"PHSET tree app FXX","out":"PHSET tree app FXX"}
 {"fn":"obfuscate","in":"PSUBSCRIBE news.* events.*","out":"PSUBSCRIBE news.* events.*"}
 {"fn":"obfuscate","in":"PSYNC ? -1","out":"PSYNC ? -1"}
 {"fn":"obfuscate","in":"PTTL key","out":"PTTL key"}
