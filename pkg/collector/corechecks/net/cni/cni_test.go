@@ -78,7 +78,9 @@ func newTestCheck(t *testing.T) *Check {
 
 // newTestCNIState returns the state of testCNI, read by the given provider.
 func newTestCNIState(p provider.Provider) *cniState {
-	return &cniState{factory: testCNI, provider: p, drops: newDropTable(0, time.Now)}
+	s := newCNIState(testCNI, 0, time.Now)
+	s.provider = p
+	return s
 }
 
 // fakeProvider feeds the drops sent on its channel to its sink.

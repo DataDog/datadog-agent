@@ -29,14 +29,37 @@ import (
 
 // fakeSink records what a provider feeds it.
 type fakeSink struct {
-	mu    sync.Mutex
-	drops []provider.Drop
+	mu            sync.Mutex
+	drops         []provider.Drop
+	notifications []provider.DropNotification
+	lost          map[string]uint64
 }
 
 func (s *fakeSink) Drop(d provider.Drop) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.drops = append(s.drops, d)
+}
+
+func (s *fakeSink) DropNotification(n provider.DropNotification) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.notifications = append(s.notifications, n)
+}
+
+func (s *fakeSink) LostEvents(source string, count uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lost == nil {
+		s.lost = make(map[string]uint64)
+	}
+	s.lost[source] += count
+}
+
+func (s *fakeSink) lostEvents(source string) uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lost[source]
 }
 
 func (s *fakeSink) dropCount() int {
@@ -111,6 +134,16 @@ func (s *scriptedObserver) GetFlows(req *hubble.GetFlowsRequest, srv hubble.Obse
 
 func flowResponse(f *hubble.Flow) *hubble.GetFlowsResponse {
 	return &hubble.GetFlowsResponse{ResponseTypes: &hubble.GetFlowsResponse_Flow{Flow: f}}
+}
+
+func lostResponse(source hubble.LostEventSource, n uint64, ts time.Time) *hubble.GetFlowsResponse {
+	resp := &hubble.GetFlowsResponse{ResponseTypes: &hubble.GetFlowsResponse_LostEvents{
+		LostEvents: &hubble.LostEvent{Source: source, NumEventsLost: n},
+	}}
+	if !ts.IsZero() {
+		resp.Time = timestamppb.New(ts)
+	}
+	return resp
 }
 
 func nextRequest(t *testing.T, requests chan *hubble.GetFlowsRequest) *hubble.GetFlowsRequest {
@@ -215,4 +248,39 @@ func TestRunResumes(t *testing.T) {
 	resumed := nextRequest(t, requests).GetSince().AsTime()
 	assert.True(t, flowTime.Add(time.Second+time.Nanosecond).Equal(resumed), "the second stream resumes after the latest flow, not at %v", resumed)
 	assert.Equal(t, 1, sink.dropCount(), "only the drop is fed to the sink")
+}
+
+// TestRunCountsLostEventsOnce verifies that the lost events a resumed stream
+// delivers again, or that predate the reader, are not counted, while the lag
+// of every stream is.
+func TestRunCountsLostEventsOnce(t *testing.T) {
+	start := time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC)
+	flow := dropFlow(hubble.TrafficDirection_INGRESS)
+	flow.Time = timestamppb.New(start.Add(time.Minute))
+
+	beforeStart := lostResponse(hubble.LostEventSource_PERF_EVENT_RING_BUFFER, 100, start.Add(-time.Minute))
+	stored := lostResponse(hubble.LostEventSource_PERF_EVENT_RING_BUFFER, 3, start.Add(30*time.Second))
+	lag := lostResponse(hubble.LostEventSource_HUBBLE_RING_BUFFER, 5, time.Time{})
+
+	sockPath := tempSocketPath(t)
+	serveObserver(t, sockPath, &scriptedObserver{
+		scripts: [][]*hubble.GetFlowsResponse{
+			{beforeStart, stored, flowResponse(flow), lag},
+			// The resumed stream delivers the stored notices again.
+			{beforeStart, stored, lag},
+		},
+		requests: make(chan *hubble.GetFlowsRequest, 4),
+	})
+
+	p := &Provider{socketPath: sockPath, clock: func() time.Time { return start }}
+	sink := &fakeSink{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go p.Run(ctx, sink)
+
+	require.Eventually(t, func() bool { return sink.lostEvents("hubble_ring_buffer") == 10 },
+		10*time.Second, 20*time.Millisecond, "the lag of each stream is counted")
+	assert.Equal(t, uint64(3), sink.lostEvents("perf_event_ring_buffer"),
+		"a stored notice is counted once, and not at all if it predates the reader")
+	assert.Equal(t, 1, sink.dropCount())
 }

@@ -79,14 +79,22 @@ func (p *Provider) Run(ctx context.Context, sink provider.Sink) {
 
 	start := p.clock()
 	var latestFlow time.Time
+	lost := lostEventWatermark{latest: start}
 	handle := func(resp *hubble.GetFlowsResponse) {
 		if f := resp.GetFlow(); f != nil {
 			if ts := f.GetTime(); ts != nil && ts.AsTime().After(latestFlow) {
 				latestFlow = ts.AsTime()
 			}
+			if n, ok := notificationOf(f); ok {
+				sink.DropNotification(n)
+			}
 			if d, ok := dropOf(f); ok {
 				sink.Drop(d)
 			}
+			return
+		}
+		if l := resp.GetLostEvents(); l != nil && lost.isNew(l, resp.GetTime()) {
+			sink.LostEvents(lostEventSourceString(l.GetSource()), l.GetNumEventsLost())
 		}
 	}
 

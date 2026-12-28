@@ -149,6 +149,28 @@ What a CNI reports of its drops can be a lossy copy of what its datapath
 does, so the drops the check reports are lower bounds. See each provider's
 section for where it loses them.
 
+Two optional metrics measure that loss, for the CNIs whose provider can
+report them. A CNI whose provider does not report them has no such series.
+
+### `cni.drop_notifications`
+
+A count of every drop the CNI notifies, reported every flush **with the
+node's host**: those `cni.packet_drops` counts, and those it leaves out
+(drops not attributable to a pod of this node, reasons that delivered the
+packet, ...). It is made to be compared with the CNI's own count of drops,
+per node. Its tags:
+
+- `cni`,
+- `direction`: `ingress`, `egress` or `unknown`,
+- `drop_reason` and the provider's tags of the reason, as on
+  `cni.packet_drops`.
+
+### `cni.lost_events`
+
+A count of the events the CNI reports it lost on their way to the check,
+reported every flush with the node's host and tagged `cni` and
+`lost_event_source`, where they were lost. The sources are the provider's.
+
 ## Bounds and health
 
 - `cni.max_events_per_flush` (default 100): events sent per flush and CNI,
@@ -234,7 +256,49 @@ Cilium's own drop counter, `cilium_drop_count_total{reason, direction}`, is
 exact: the datapath bumps it in the same function that sends the drop
 notification. The check does not collect it: the `cilium` integration does,
 from the Cilium agent's Prometheus endpoint, which Cilium only serves with
-`prometheus.enabled` set in its chart.
+`prometheus.enabled` set in its chart. What the check reports is made to be
+compared with it.
+
+The Cilium provider reports both optional metrics:
+
+- `cni.drop_notifications` counts every drop notification Hubble delivers. A
+  policy verdict is not counted: Cilium counts its packet once, with its drop
+  notification. `reason` is what joins it with Cilium's counter, on `host`,
+  `reason` and `direction`. But for the events lost on the way, it matches
+  Cilium's counter. The rest of the gap is the drops Cilium counts without
+  notifying them: packets too big for a nodeport backend's path, answered
+  with an ICMP "fragmentation needed", and denied packets answered with an
+  ICMP rejection when Cilium is configured to. With Cilium's
+  `bpf-events-drop-enabled` option unset (it is set by default), no drop is
+  notified at all.
+- `cni.lost_events` counts the events Hubble reports it lost, by
+  `lost_event_source`: `perf_event_ring_buffer`, `observer_events_queue`,
+  `hubble_ring_buffer` (the check's own lag) or `unknown`. Hubble counts
+  events of every type, most of them traces of forwarded packets, so lost
+  events say where events were lost and bound the drops missed, but do not
+  count them. Hubble stores the notices of events lost before it, which it
+  delivers again to every stream reading over them, a resumed one included:
+  the provider counts each once, by its time, and not those from before it
+  started.
+
+### Measuring the gap
+
+With `<cilium drops>` the name `cilium_drop_count_total` is collected under
+(e.g. `cilium.drop_count.count` with the `cilium` integration):
+
+- the share of the node's drops that Hubble delivered, per reason:
+  `cni.drop_notifications{cni:cilium} / <cilium drops>` by `host`, `reason`,
+  `direction`. Below 1, events were lost; `cni.lost_events{cni:cilium}` by
+  `lost_event_source` says where.
+- the share of the delivered drops attributed to pods:
+  `cni.packet_drops{cni:cilium} / cni.drop_notifications{cni:cilium}` by
+  `host`, `reason` and `direction`.
+
+The node's drop rate itself comes from Cilium's counters alone:
+`cilium_drop_count_total / (cilium_drop_count_total +
+cilium_forward_count_total)` by `host` and `direction`. Both count packets at
+the hook that handled them, so a rate per direction is the share of the
+packets a node's hooks saw in that direction that they dropped.
 
 ### Proto stubs
 

@@ -5,6 +5,8 @@ go_library(
     name = "cilium",
     srcs = [
         "drops.go",
+        "lost_events.go",
+        "notifications.go",
         "provider.go",
         "reasons.go",
     ],
@@ -15,6 +17,7 @@ go_library(
         "//pkg/util/cilium/hubble",
         "//pkg/util/cni/provider",
         "//pkg/util/log",
+        "@org_golang_google_protobuf//types/known/timestamppb",
     ],
 )
 
@@ -22,6 +25,8 @@ dd_agent_go_test(
     name = "cilium_test",
     srcs = [
         "drops_test.go",
+        "lost_events_test.go",
+        "notifications_test.go",
         "provider_test.go",
     ],
     embed = [":cilium"],

@@ -34,3 +34,9 @@ features:
     and the reasons their name on Cilium's drop counter (``reason``). A packet
     dropped by policy is counted from its policy verdict notification, which
     requires Cilium's ``bpf-events-policy-verdict-enabled`` (its default).
+
+    To measure how much of a CNI's drops are reported, the check also counts,
+    for the CNIs that report them, every drop notification of the CNI
+    (``cni.drop_notifications``, by direction and reason, to compare with the
+    CNI's own drop counter) and the events lost on their way to the check
+    (``cni.lost_events``, by ``lost_event_source``). Cilium reports both.

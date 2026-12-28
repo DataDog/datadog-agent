@@ -8,6 +8,8 @@ go_library(
         "cni_nop.go",
         "config.go",
         "drops.go",
+        "lost_events.go",
+        "notifications.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/collector/corechecks/net/cni",
     visibility = ["//visibility:public"],
@@ -38,6 +40,7 @@ dd_agent_go_test(
     srcs = [
         "cni_test.go",
         "drops_test.go",
+        "notifications_test.go",
     ],
     embed = [":cni"],
     gotags_sets = [[

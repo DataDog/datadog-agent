@@ -20,10 +20,12 @@ import (
 // destination.
 type Direction string
 
-// Directions of a drop.
+// Directions of a drop. Only a drop notification can be of unknown
+// direction: a drop is attributed to a pod by its direction.
 const (
 	DirectionEgress  Direction = "egress"
 	DirectionIngress Direction = "ingress"
+	DirectionUnknown Direction = "unknown"
 )
 
 // DenyKind classifies a drop as a network policy verdict.
@@ -125,11 +127,29 @@ func (d *Drop) Local() *Endpoint {
 	return &d.Source
 }
 
+// DropNotification is a drop the CNI notified on this node, whether or not
+// it is reported as a Drop: replies, other protocols and the host's drops
+// included. Counting them per node measures how many of the CNI's drops the
+// provider received, against the CNI's own drop counter.
+type DropNotification struct {
+	Direction Direction
+	// Reason and ReasonTags are as on a Drop.
+	Reason     string
+	ReasonTags []string
+}
+
 // Sink receives what a provider reads. Its methods are safe for concurrent
-// use.
+// use. Only Drop is fed by every provider: the others report what only some
+// CNIs can say about the drops they did not deliver.
 type Sink interface {
 	// Drop records a dropped packet.
 	Drop(Drop)
+	// DropNotification records a drop notification of the CNI.
+	DropNotification(DropNotification)
+	// LostEvents records events the CNI reports it lost on their way to the
+	// provider, from the given source, e.g. a ring buffer. They bound the
+	// drops missed.
+	LostEvents(source string, count uint64)
 }
 
 // Provider reads a CNI plugin of this node.

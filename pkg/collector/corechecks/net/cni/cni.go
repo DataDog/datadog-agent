@@ -45,20 +45,47 @@ const (
 	metricDrops              = "cni.packet_drops"
 	metricDropsOverflow      = "cni.drops_overflow"
 	metricDropEventsOverflow = "cni.drop_events_overflow"
+	metricDropNotifications  = "cni.drop_notifications"
+	metricLostEvents         = "cni.lost_events"
 	serviceCheckUp           = "cni.up"
 
 	// cniTagKey is the tag naming the CNI of a series or event.
 	cniTagKey = "cni"
 )
 
-// cniState is a CNI the check reads, or waits for.
+// cniState is a CNI the check reads, or waits for. It is the sink its
+// provider feeds, tracking what the provider reads between flushes.
 type cniState struct {
 	factory provider.Factory
 	// provider is set once the CNI is detected on this node.
-	provider provider.Provider
-	// drops tracks the drops of the CNI between flushes. It is the sink the
-	// provider feeds.
-	drops *dropTable
+	provider      provider.Provider
+	drops         *dropTable
+	notifications *notificationTable
+	lost          *lostEventTable
+}
+
+func newCNIState(f provider.Factory, maxKeys int, clock func() time.Time) *cniState {
+	return &cniState{
+		factory:       f,
+		drops:         newDropTable(maxKeys, clock),
+		notifications: newNotificationTable(),
+		lost:          newLostEventTable(),
+	}
+}
+
+// Drop implements provider.Sink.
+func (s *cniState) Drop(d provider.Drop) {
+	s.drops.Drop(d)
+}
+
+// DropNotification implements provider.Sink.
+func (s *cniState) DropNotification(n provider.DropNotification) {
+	s.notifications.add(n)
+}
+
+// LostEvents implements provider.Sink.
+func (s *cniState) LostEvents(source string, count uint64) {
+	s.lost.add(source, count)
 }
 
 // cniTag returns the cni tag of the CNI.
@@ -162,7 +189,7 @@ func (c *Check) Run() error {
 
 	waiting := make([]*cniState, 0, len(c.factories))
 	for _, f := range c.factories {
-		waiting = append(waiting, &cniState{factory: f, drops: newDropTable(c.maxKeys, c.now)})
+		waiting = append(waiting, newCNIState(f, c.maxKeys, c.now))
 	}
 	var detected []*cniState
 	detect := func() {
@@ -182,7 +209,7 @@ func (c *Check) Run() error {
 			providers.Add(1)
 			go func() {
 				defer providers.Done()
-				p.Run(ctx, s.drops)
+				p.Run(ctx, s)
 			}()
 			return true
 		})
@@ -233,6 +260,8 @@ func (c *Check) flush(cnis []*cniState) {
 func (c *Check) report(s sender.Sender, cnis []*cniState) {
 	for _, cni := range cnis {
 		c.flushDrops(s, cni)
+		c.flushNotifications(s, cni)
+		c.flushLostEvents(s, cni)
 
 		tags := []string{cni.cniTag()}
 		if cni.provider.Healthy() {
