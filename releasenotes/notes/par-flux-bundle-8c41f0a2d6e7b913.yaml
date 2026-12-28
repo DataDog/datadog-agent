@@ -1,0 +1,16 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+features:
+  - |
+    The Cluster Agent's Private Action Runner can now drive Flux through the
+    new ``com.datadoghq.kubernetes.flux`` action bundle: get and list
+    Kustomizations, HelmReleases and sources, request a reconciliation
+    (optionally of the source first, or forced for a HelmRelease), and
+    suspend or resume them. Suspend and resume report when the parent
+    Kustomization sets ``spec.suspend`` from Git and would undo the change.
