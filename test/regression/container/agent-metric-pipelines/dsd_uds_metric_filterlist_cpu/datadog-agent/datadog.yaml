@@ -16,11 +16,6 @@ dogstatsd_socket: '/tmp/dsd.socket'
 # otherwise turns data_plane.enabled on and hands DogStatsD to ADP.
 data_plane.enabled: false
 
-# Keep the Agent Data Plane pre-flight process resident for the entire SMP run.
-# Its default 90-second shutdown otherwise creates a step change during a
-# replicate and adds noise to CPU measurements.
-data_plane.preflight_mode_duration: 30m
-
 # Tag stripping is only applied when ADP is enabled unless this is turned off.
 metric_tag_filterlist_adp_only: false
 

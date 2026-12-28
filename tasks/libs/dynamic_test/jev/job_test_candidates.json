@@ -1,7 +1,4 @@
 {
-  "new-e2e-adp-preflight-mode": [
-    "TestPreflightModeLinuxSuite"
-  ],
   "new-e2e-agent-configuration": [
     "TestApiSuite",
     "TestConfigRefreshLinuxSuite",

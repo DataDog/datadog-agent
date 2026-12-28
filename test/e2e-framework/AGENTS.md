@@ -392,8 +392,8 @@ constraints shape how a macOS suite must be wired into CI:
 
 Existing macOS suites: `tests/agent-platform/tests/macos_install_test.go`
 (installs by hand, `ec2.WithoutAgent()`), `tests/fleet/config_macos_test.go`
-(installs by hand) and `tests/agent-data-plane/preflight-mode` (stock
-provisioner with agentparams).
+(installs by hand) and `tests/agent-data-plane/macos-startup` (installs by
+hand, `ec2.WithoutAgent()`).
 
 ## Default image registry
 
