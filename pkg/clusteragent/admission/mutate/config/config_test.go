@@ -98,17 +98,166 @@ func TestInjectHostIP(t *testing.T) {
 }
 
 func TestInjectService(t *testing.T) {
-	pod := mutatecommon.FakePodWithContainer("foo-pod", corev1.Container{})
-	pod = mutatecommon.WithLabels(pod, map[string]string{"admission.datadoghq.com/enabled": "true", "admission.datadoghq.com/config.mode": "service"})
+	ns := namespace.GetMyNamespace()
+
+	tests := []struct {
+		name            string
+		existingEnv     []corev1.EnvVar
+		configOverrides map[string]interface{}
+		envClusterDom   string
+		expectedHost    string
+	}{
+		{
+			name:         "default injects FQDN with trailing dot",
+			expectedHost: "datadog." + ns + ".svc.cluster.local.",
+		},
+		{
+			name: "cluster_domain without trailing dot restores previous behavior",
+			configOverrides: map[string]interface{}{
+				"admission_controller.inject_config.cluster_domain": "cluster.local",
+			},
+			expectedHost: "datadog." + ns + ".svc.cluster.local",
+		},
+		{
+			name: "custom local service name and custom cluster domain with trailing dot",
+			configOverrides: map[string]interface{}{
+				"admission_controller.inject_config.local_service_name": "datadog-agent",
+				"admission_controller.inject_config.cluster_domain":     "my-cluster.internal.",
+			},
+			expectedHost: "datadog-agent." + ns + ".svc.my-cluster.internal.",
+		},
+		{
+			name: "custom cluster domain without trailing dot",
+			configOverrides: map[string]interface{}{
+				"admission_controller.inject_config.cluster_domain": "custom.local",
+			},
+			expectedHost: "datadog." + ns + ".svc.custom.local",
+		},
+		{
+			name:          "configured via environment variable without trailing dot",
+			envClusterDom: "cluster.local",
+			expectedHost:  "datadog." + ns + ".svc.cluster.local",
+		},
+		{
+			name: "invalid cluster domain falls back to default",
+			configOverrides: map[string]interface{}{
+				"admission_controller.inject_config.cluster_domain": "",
+			},
+			expectedHost: "datadog." + ns + ".svc.cluster.local.",
+		},
+		{
+			name:          "invalid cluster domain via environment variable falls back to default",
+			envClusterDom: "cluster..local",
+			expectedHost:  "datadog." + ns + ".svc.cluster.local.",
+		},
+		{
+			name: "cluster domain exceeding composed 253-byte hostname limit falls back to default",
+			configOverrides: map[string]interface{}{
+				"admission_controller.inject_config.cluster_domain": strings.Repeat("a", 63) + "." + strings.Repeat("b", 63) + "." + strings.Repeat("c", 63) + "." + strings.Repeat("d", 50),
+			},
+			expectedHost: "datadog." + ns + ".svc.cluster.local.",
+		},
+		{
+			name: "preserves user-provided DD_AGENT_HOST without trailing dot",
+			existingEnv: []corev1.EnvVar{
+				mutatecommon.FakeEnvWithValue("DD_AGENT_HOST", "datadog."+ns+".svc.cluster.local"),
+			},
+			expectedHost: "datadog." + ns + ".svc.cluster.local",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("DD_ADMISSION_CONTROLLER_INJECT_CONFIG_CLUSTER_DOMAIN", tt.envClusterDom)
+			pod := mutatecommon.FakePodWithContainer("foo-pod", corev1.Container{Env: tt.existingEnv})
+			pod.Spec.InitContainers = []corev1.Container{{Name: "init", Env: tt.existingEnv}}
+			pod = mutatecommon.WithLabels(pod, map[string]string{
+				"admission.datadoghq.com/enabled":     "true",
+				"admission.datadoghq.com/config.mode": "service",
+			})
+			datadogConfig := config.NewMockWithOverrides(t, tt.configOverrides)
+			filter, err := NewFilter(datadogConfig)
+			require.NoError(t, err)
+			mutator := NewMutator(NewMutatorConfig(datadogConfig), filter)
+			webhook := NewWebhook(datadogConfig, mutator)
+			injected, err := webhook.inject(pod, "", nil)
+			require.NoError(t, err)
+			require.True(t, injected)
+			for _, container := range append(pod.Spec.Containers, pod.Spec.InitContainers...) {
+				var agentHostValues []string
+				for _, env := range container.Env {
+					if env.Name == "DD_AGENT_HOST" {
+						agentHostValues = append(agentHostValues, env.Value)
+					}
+				}
+				assert.Equal(t, []string{tt.expectedHost}, agentHostValues, "container %s", container.Name)
+			}
+		})
+	}
+}
+
+func TestDefaultClusterDomainMatchesSchema(t *testing.T) {
+	t.Setenv("DD_ADMISSION_CONTROLLER_INJECT_CONFIG_CLUSTER_DOMAIN", "")
 	datadogConfig := config.NewMock(t)
-	filter, err := NewFilter(datadogConfig)
-	require.NoError(t, err)
-	mutator := NewMutator(NewMutatorConfig(datadogConfig), filter)
-	webhook := NewWebhook(datadogConfig, mutator)
-	injected, err := webhook.inject(pod, "", nil)
-	assert.Nil(t, err)
-	assert.True(t, injected)
-	assert.Contains(t, pod.Spec.Containers[0].Env, mutatecommon.FakeEnvWithValue("DD_AGENT_HOST", "datadog."+namespace.GetMyNamespace()+".svc.cluster.local"))
+	assert.Equal(t, defaultClusterDomain, datadogConfig.GetString("admission_controller.inject_config.cluster_domain"))
+}
+
+func TestServiceHostZeroValueClusterDomain(t *testing.T) {
+	mutator := NewMutator(&MutatorConfig{
+		mode:             service,
+		localServiceName: "datadog",
+	}, nil)
+	assert.Equal(t, "datadog."+namespace.GetMyNamespace()+".svc."+defaultClusterDomain, mutator.serviceHost())
+}
+
+func TestNormalizeClusterDomain(t *testing.T) {
+	prefixLen := len("datadog.default.svc.") // 20 bytes -> max cluster_domain length without trailing dot is 233
+	exactMaxDomain := strings.Repeat("a", 63) + "." + strings.Repeat("b", 63) + "." + strings.Repeat("c", 63) + "." + strings.Repeat("d", 41)
+	require.Equal(t, maxDNSHostnameLength-prefixLen, len(exactMaxDomain))
+	overMaxDomain := strings.Repeat("a", 63) + "." + strings.Repeat("b", 63) + "." + strings.Repeat("c", 63) + "." + strings.Repeat("d", 42)
+	require.Equal(t, maxDNSHostnameLength-prefixLen+1, len(overMaxDomain))
+
+	tests := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{name: "default with trailing dot", raw: "cluster.local.", want: "cluster.local."},
+		{name: "without trailing dot", raw: "cluster.local", want: "cluster.local"},
+		{name: "trimmed whitespace with trailing dot", raw: "  cluster.local.  ", want: "cluster.local."},
+		{name: "leading dot stripped", raw: ".cluster.local", want: "cluster.local"},
+		{name: "leading and trailing dot", raw: ".cluster.local.", want: "cluster.local."},
+		{name: "single label", raw: "local", want: "local"},
+		{name: "single label with trailing dot", raw: "local.", want: "local."},
+		{name: "hyphenated labels", raw: "k8s-prod-01.corp-east.internal.", want: "k8s-prod-01.corp-east.internal."},
+		{name: "uppercase preserved", raw: "Cluster.Local.", want: "Cluster.Local."},
+		{name: "max label length 63", raw: strings.Repeat("a", 63) + ".local", want: strings.Repeat("a", 63) + ".local"},
+		{name: "label length 64 invalid", raw: strings.Repeat("a", 64) + ".local", want: defaultClusterDomain},
+		{name: "composed hostname exact max length 253", raw: exactMaxDomain, want: exactMaxDomain},
+		{name: "composed hostname exact max length 253 with trailing dot", raw: exactMaxDomain + ".", want: exactMaxDomain + "."},
+		{name: "composed hostname exceeds max length 253", raw: overMaxDomain, want: defaultClusterDomain},
+		{name: "composed hostname exceeds max length 253 with trailing dot", raw: overMaxDomain + ".", want: defaultClusterDomain},
+		{name: "empty", raw: "", want: defaultClusterDomain},
+		{name: "whitespace only", raw: "   ", want: defaultClusterDomain},
+		{name: "single dot", raw: ".", want: defaultClusterDomain},
+		{name: "double dot", raw: "..", want: defaultClusterDomain},
+		{name: "double leading dot", raw: "..cluster.local", want: defaultClusterDomain},
+		{name: "double trailing dot", raw: "cluster.local..", want: defaultClusterDomain},
+		{name: "internal empty label", raw: "cluster..local", want: defaultClusterDomain},
+		{name: "leading hyphen", raw: "-cluster.local", want: defaultClusterDomain},
+		{name: "trailing hyphen", raw: "cluster-.local", want: defaultClusterDomain},
+		{name: "internal space", raw: "cluster .local", want: defaultClusterDomain},
+		{name: "port suffix rejected", raw: "cluster.local:8126", want: defaultClusterDomain},
+		{name: "url scheme rejected", raw: "http://cluster.local", want: defaultClusterDomain},
+		{name: "path rejected", raw: "cluster.local/foo", want: defaultClusterDomain},
+		{name: "exceeds max domain length", raw: strings.Repeat("a.", 127) + "a", want: defaultClusterDomain},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, normalizeClusterDomain(tt.raw, prefixLen))
+		})
+	}
 }
 
 func TestInjectEntityID(t *testing.T) {
