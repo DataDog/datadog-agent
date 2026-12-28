@@ -1575,7 +1575,7 @@ func IntArrayEquals(a *IntEvaluator, b *IntArrayEvaluator, state *State) (*BoolE
 
 	if a.EvalFnc == nil && b.EvalFnc == nil {
 		ea, eb := a.Value, b.Values
-		res, _ := arrayOp(nil, ea, eb)
+		res, _ := arrayOp(NewContext(nil), ea, eb)
 
 		return &BoolEvaluator{
 			Value:  res,
@@ -1662,7 +1662,7 @@ func BoolArrayEquals(a *BoolEvaluator, b *BoolArrayEvaluator, state *State) (*Bo
 
 	if a.EvalFnc == nil && b.EvalFnc == nil {
 		ea, eb := a.Value, b.Values
-		res, _ := arrayOp(nil, ea, eb)
+		res, _ := arrayOp(NewContext(nil), ea, eb)
 
 		return &BoolEvaluator{
 			Value:  res,
@@ -1749,7 +1749,7 @@ func IntArrayGreaterThan(a *IntEvaluator, b *IntArrayEvaluator, state *State) (*
 
 	if a.EvalFnc == nil && b.EvalFnc == nil {
 		ea, eb := a.Value, b.Values
-		res, _ := arrayOp(nil, ea, eb)
+		res, _ := arrayOp(NewContext(nil), ea, eb)
 
 		return &BoolEvaluator{
 			Value:  res,
@@ -1836,7 +1836,7 @@ func IntArrayGreaterOrEqualThan(a *IntEvaluator, b *IntArrayEvaluator, state *St
 
 	if a.EvalFnc == nil && b.EvalFnc == nil {
 		ea, eb := a.Value, b.Values
-		res, _ := arrayOp(nil, ea, eb)
+		res, _ := arrayOp(NewContext(nil), ea, eb)
 
 		return &BoolEvaluator{
 			Value:  res,
@@ -1923,7 +1923,7 @@ func IntArrayLesserThan(a *IntEvaluator, b *IntArrayEvaluator, state *State) (*B
 
 	if a.EvalFnc == nil && b.EvalFnc == nil {
 		ea, eb := a.Value, b.Values
-		res, _ := arrayOp(nil, ea, eb)
+		res, _ := arrayOp(NewContext(nil), ea, eb)
 
 		return &BoolEvaluator{
 			Value:  res,
@@ -2010,7 +2010,7 @@ func IntArrayLesserOrEqualThan(a *IntEvaluator, b *IntArrayEvaluator, state *Sta
 
 	if a.EvalFnc == nil && b.EvalFnc == nil {
 		ea, eb := a.Value, b.Values
-		res, _ := arrayOp(nil, ea, eb)
+		res, _ := arrayOp(NewContext(nil), ea, eb)
 
 		return &BoolEvaluator{
 			Value:  res,
@@ -2097,7 +2097,7 @@ func DurationArrayLesserThan(a *IntEvaluator, b *IntArrayEvaluator, state *State
 
 	if a.EvalFnc == nil && b.EvalFnc == nil {
 		ea, eb := a.Value, b.Values
-		res, _ := arrayOp(nil, ea, eb)
+		res, _ := arrayOp(NewContext(nil), ea, eb)
 
 		return &BoolEvaluator{
 			Value:  res,
@@ -2184,7 +2184,7 @@ func DurationArrayLesserOrEqualThan(a *IntEvaluator, b *IntArrayEvaluator, state
 
 	if a.EvalFnc == nil && b.EvalFnc == nil {
 		ea, eb := a.Value, b.Values
-		res, _ := arrayOp(nil, ea, eb)
+		res, _ := arrayOp(NewContext(nil), ea, eb)
 
 		return &BoolEvaluator{
 			Value:  res,
@@ -2271,7 +2271,7 @@ func DurationArrayGreaterThan(a *IntEvaluator, b *IntArrayEvaluator, state *Stat
 
 	if a.EvalFnc == nil && b.EvalFnc == nil {
 		ea, eb := a.Value, b.Values
-		res, _ := arrayOp(nil, ea, eb)
+		res, _ := arrayOp(NewContext(nil), ea, eb)
 
 		return &BoolEvaluator{
 			Value:  res,
@@ -2358,7 +2358,7 @@ func DurationArrayGreaterOrEqualThan(a *IntEvaluator, b *IntArrayEvaluator, stat
 
 	if a.EvalFnc == nil && b.EvalFnc == nil {
 		ea, eb := a.Value, b.Values
-		res, _ := arrayOp(nil, ea, eb)
+		res, _ := arrayOp(NewContext(nil), ea, eb)
 
 		return &BoolEvaluator{
 			Value:  res,
