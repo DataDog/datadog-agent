@@ -287,14 +287,14 @@ class TestPinAnsibleCollectionHash(unittest.TestCase):
         hash_archive, _ = self._hasher()
         _pin_ansible_collection_hash(ANSIBLE_COLLECTION_TEST_FILE.read_text(), hash_archive)
 
-    def test_archive_urls_match_the_go_fallback(self):
+    def test_archive_urls_match_the_go_installer(self):
         # The pinned sha256 is only valid for the archive the e2e host downloads:
-        # the Go fallback script must try the same URLs, in the same order.
+        # the Go installer script must try the same URLs, in the same order.
         text = ANSIBLE_COLLECTION_TEST_FILE.read_text()
         tags = re.findall(r"^for tag in (.+); do$", text, re.MULTILINE)
         urls = re.findall(r'^\turl="([^"]+)"$', text, re.MULTILINE)
-        self.assertEqual(len(tags), 1, "expected 1 `for tag in ...; do` line in the Go fallback script")
-        self.assertEqual(len(urls), 1, 'expected 1 `url="..."` line in the Go fallback script')
+        self.assertEqual(len(tags), 1, "expected 1 `for tag in ...; do` line in the Go installer script")
+        self.assertEqual(len(urls), 1, 'expected 1 `url="..."` line in the Go installer script')
 
         version = "1.2.3"
         go_urls = [urls[0].replace("$tag", tag.replace("%[2]s", version)) for tag in tags[0].split()]
