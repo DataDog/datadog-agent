@@ -3836,6 +3836,16 @@ properties:
         type: boolean
         default: false
         comment: not exposed yet. Enables CNI telemetry in the node agent. Each supported CNI is detected on its own, from its local API socket.
+      max_events_per_flush:
+        node_type: setting
+        type: integer
+        default: 100
+        comment: not exposed yet. Maximum drop events the cni check sends per flush and CNI; the rest are deferred to the next flushes, oldest first. 0 disables the cap.
+      max_keys:
+        node_type: setting
+        type: integer
+        default: 10000
+        comment: not exposed yet. Maximum groups of drops, and series of the drops metric, the cni check tracks at once per CNI; drops of new ones beyond it are left out and counted in cni.drop_events_overflow and cni.drops_overflow respectively. 0 disables the cap.
       cilium:
         node_type: section
         type: object

@@ -3,6 +3,7 @@ Agent checks. This file is both cmd/agent/dist/core_checks.bzl and tasks/checks.
 """
 
 AGENT_CORECHECKS = [
+    "cni",
     "container",
     "containerd",
     "container_image",

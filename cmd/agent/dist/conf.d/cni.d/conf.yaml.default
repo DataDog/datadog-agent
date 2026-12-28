@@ -1,0 +1,10 @@
+## The check is enabled and configured in datadog.yaml, under cni
+## (enabled, max_events_per_flush, max_keys, and the settings of each CNI),
+## or through the DD_CNI_* environment variables.
+init_config:
+
+instances:
+  - ## @param flush_interval_seconds - integer - optional - default: 15
+    ## How often the drops are reported: the drops metric, and one event per
+    ## group of similar drops since the previous flush.
+    flush_interval_seconds: 15
