@@ -71,12 +71,9 @@ fn critical_flag_takes_precedence_over_restart() {
     procmgr
         .wait_for_daemon_exit(DAEMON_EXIT_TIMEOUT)
         .expect("daemon should exit after the critical process does");
-    assert_eq!(
-        procmgr.daemon().count_log_matches("restart #"),
-        0,
-        "a critical process must never be scheduled for restart: {:?}",
-        procmgr.daemon().captured_logs()
-    );
+    procmgr.drain_daemon_output();
+    // A critical process must never be scheduled for restart.
+    procmgr.assert_daemon_log_count("restart #", 0);
 }
 
 #[test]
@@ -132,12 +129,9 @@ fn daemon_shutdown_does_not_fire_critical_logic() {
         status.signal()
     );
     assert!(wait_for_pid_gone(critical_pid, Duration::from_secs(10)));
-    assert_eq!(
-        procmgr.daemon().count_log_matches("critical process ended"),
-        0,
-        "shutdown must not be reported as a critical exit: {:?}",
-        procmgr.daemon().captured_logs()
-    );
+    procmgr.drain_daemon_output();
+    // Shutdown must not be reported as a critical exit.
+    procmgr.assert_daemon_log_count("critical process ended", 0);
 }
 
 #[test]
