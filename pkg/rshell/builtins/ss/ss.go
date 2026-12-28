@@ -58,7 +58,10 @@
 //	    Suppress the column header line.
 //
 //	-o, --options
-//	    Show per-socket timer information as a timer:(...) suffix.
+//	    Show per-socket timer information as a timer:(...) suffix when
+//	    populated by the platform collector. Currently none of the Linux,
+//	    macOS, or Windows collectors populate timer data, so -o is accepted
+//	    for compatibility and emits no extra output.
 //
 //	-e, --extended
 //	    Show extended socket information: UID and inode number per socket.
@@ -145,7 +148,9 @@ type socketEntry struct {
 	uid         uint32
 	inode       uint64
 	hasExtended bool
-	// Timer info (populated when -o is set).
+	// Timer info rendered as timer:(...) when -o is set. Only emitted when
+	// non-empty; currently none of the Linux, macOS, or Windows collectors
+	// populate this field.
 	timer string
 }
 
@@ -164,7 +169,7 @@ type options struct {
 	ipv6Only     bool // -6
 	summary      bool // -s
 	noHeader     bool // -H
-	showOptions  bool // -o
+	showOptions  bool // -o: emit timer:(...) when populated (currently unused by platform collectors)
 	extended     bool // -e
 }
 
@@ -183,7 +188,7 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 	ipv6 := fs.BoolP("ipv6", "6", false, "display only IPv6 sockets")
 	summary := fs.BoolP("summary", "s", false, "print summary statistics only")
 	noHeader := fs.BoolP("no-header", "H", false, "suppress column header")
-	showOpts := fs.BoolP("options", "o", false, "show timer information")
+	showOpts := fs.BoolP("options", "o", false, "show timer information when available (currently not populated by platform collectors)")
 	extended := fs.BoolP("extended", "e", false, "show extended socket info (uid, inode)")
 
 	return func(ctx context.Context, callCtx *builtins.CallContext, _ []string) builtins.Result {
