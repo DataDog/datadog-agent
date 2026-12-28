@@ -63,7 +63,7 @@ func TestSandboxRejectsProcMagicLinksEvenWhenRootAllowed(t *testing.T) {
 
 	for _, p := range magicPaths {
 		_, err := sb.Stat(p, "/")
-		assert.Error(t, err, "Stat(%s)", p)
+		require.Error(t, err, "Stat(%s)", p)
 		assert.Contains(t, err.Error(), "path escapes from parent", "Stat(%s)", p)
 
 		f, err := sb.Open(p, "/", os.O_RDONLY, 0)
