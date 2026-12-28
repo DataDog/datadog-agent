@@ -705,3 +705,143 @@ func TestGrepStdinDisplayName(t *testing.T) {
 	assert.Equal(t, 0, code)
 	assert.Equal(t, "file.txt:foo\n(standard input):foo\n", stdout)
 }
+
+// --- Max count stdin positioning ---
+
+func TestGrepMaxCountStdinPosition(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "in.txt", "hit\nafter\n")
+	writeFile(t, dir, "multi.txt", "hit1\nmid\nhit2\nafter\n")
+	writeFile(t, dir, "adj.txt", "hit1\nhit2\nafter\n")
+	writeFile(t, dir, "crlf.txt", "hit\r\nafter\r\n")
+	writeFile(t, dir, "nonl.txt", "hit\nafter")
+	writeFile(t, dir, "bin.txt", "a\x00b\nhit\nafter\n")
+
+	// Larger than the 32 KiB binary probe window so both probe read-ahead and
+	// scanner read-ahead beyond the probe window are tested.
+	pad := strings.Repeat("x", 100) + "\n"
+	largeEarly := "hit\n" + strings.Repeat(pad, 400)
+	writeFile(t, dir, "large_early.txt", largeEarly)
+	largeLate := strings.Repeat(pad, 400) + "hit\ntail\n"
+	writeFile(t, dir, "large_late.txt", largeLate)
+
+	tests := []struct {
+		name       string
+		script     string
+		wantStdout string
+		wantStderr string
+		wantCode   int
+	}{
+		{
+			name:       "m1 leaves stdin right after matched line",
+			script:     "{ grep -m1 hit; cat; } < in.txt",
+			wantStdout: "hit\nafter\n",
+		},
+		{
+			name:       "m0 consumes no stdin",
+			script:     "{ grep -m0 hit; cat; } < in.txt",
+			wantStdout: "hit\nafter\n",
+		},
+		{
+			name:       "m0 on pipe consumes no stdin",
+			script:     "printf 'hit\\nafter\\n' | { grep -m0 hit; cat; }",
+			wantStdout: "hit\nafter\n",
+		},
+		{
+			name:       "m1 on pipe does not error on unseekable stdin",
+			script:     "printf 'hit\\nafter\\n' | { grep -m1 hit; cat >/dev/null; }",
+			wantStdout: "hit\n",
+		},
+		{
+			name:       "m1 with explicit dash and repeated dash",
+			script:     "grep -m1 hit - - < multi.txt",
+			wantStdout: "(standard input):hit1\n(standard input):hit2\n",
+		},
+		{
+			name:       "m1 with after-context rewinds to right after match",
+			script:     "{ grep -m1 -A1 hit; printf -- '---\\n'; cat; } < multi.txt",
+			wantStdout: "hit1\nmid\n---\nmid\nhit2\nafter\n",
+		},
+		{
+			name:       "m1 with after-context treats subsequent matching lines as context",
+			script:     "{ grep -m1 -A2 -n hit; printf -- '---\\n'; cat; } < adj.txt",
+			wantStdout: "1:hit1\n2-hit2\n3-after\n---\nhit2\nafter\n",
+		},
+		{
+			name:       "m1 with count rewinds stdin",
+			script:     "{ grep -m1 -c hit; printf -- '---\\n'; cat; } < in.txt",
+			wantStdout: "1\n---\nafter\n",
+		},
+		{
+			name:       "m0 with count emits nothing and consumes no stdin",
+			script:     "{ grep -m0 -c hit; printf -- '---\\n'; cat; } < in.txt",
+			wantStdout: "---\nhit\nafter\n",
+		},
+		{
+			name:       "m1 with invert-match rewinds stdin",
+			script:     "{ grep -m1 -v hit; printf -- '---\\n'; cat; } < multi.txt",
+			wantStdout: "mid\n---\nhit2\nafter\n",
+		},
+		{
+			name:       "m1 with only-matching rewinds stdin",
+			script:     "{ grep -m1 -o hit; printf -- '---\\n'; cat; } < in.txt",
+			wantStdout: "hit\n---\nafter\n",
+		},
+		{
+			name:       "m1 with text mode rewinds stdin",
+			script:     "{ grep -m1 -a hit; printf -- '---\\n'; cat; } < bin.txt",
+			wantStdout: "hit\n---\nafter\n",
+		},
+		{
+			name:       "m1 with binary file rewinds stdin",
+			script:     "{ grep -m1 hit; printf -- '---\\n'; cat; } < bin.txt",
+			wantStdout: "---\nafter\n",
+			wantStderr: "grep: (standard input): binary file matches\n",
+		},
+		{
+			name:       "m1 with CRLF preserves exact offset",
+			script:     "{ grep -m1 hit; printf -- '---\\n'; cat; } < crlf.txt",
+			wantStdout: "hit\n---\nafter\r\n",
+		},
+		{
+			name:       "m1 with missing trailing newline on following line",
+			script:     "{ grep -m1 hit; printf -- '---\\n'; cat; } < nonl.txt",
+			wantStdout: "hit\n---\nafter",
+		},
+		{
+			name:       "m1 rewinds large probe read-ahead",
+			script:     "{ grep -m1 hit; cat; } < large_early.txt",
+			wantStdout: largeEarly,
+		},
+		{
+			name:       "m1 rewinds scanner read-ahead beyond probe window",
+			script:     "{ grep -m1 hit; printf -- '---\\n'; cat; } < large_late.txt",
+			wantStdout: "hit\n---\ntail\n",
+		},
+		{
+			name:       "m2 with fewer than 2 matches reads to EOF",
+			script:     "{ grep -m2 hit; printf -- '---\\n'; cat; } < in.txt",
+			wantStdout: "hit\n---\n",
+		},
+		{
+			name:       "m0 with files-without-match prints filename",
+			script:     "grep -m0 -L hit in.txt",
+			wantStdout: "in.txt\n",
+			wantCode:   1,
+		},
+		{
+			name:     "m0 on nonexistent file exits 1 without error",
+			script:   "grep -m0 hit does_not_exist.txt",
+			wantCode: 1,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			stdout, stderr, code := cmdRun(t, tc.script, dir)
+			assert.Equal(t, tc.wantCode, code)
+			assert.Equal(t, tc.wantStdout, stdout)
+			assert.Equal(t, tc.wantStderr, stderr)
+		})
+	}
+}

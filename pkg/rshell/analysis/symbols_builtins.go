@@ -235,6 +235,7 @@ var builtinPerCommandSymbols = map[string][]string{
 	},
 	"grep": {
 		"bufio.NewScanner",  // 🟢 line-by-line input reading (e.g. head, cat); no write or exec capability.
+		"bufio.ScanLines",   // 🟢 standard line-splitting function for bufio.Scanner; pure function, no I/O.
 		"bytes.IndexByte",   // 🟢 finds a byte in a byte slice; pure function, no I/O.
 		"bytes.NewReader",   // 🟢 wraps a byte slice as an io.Reader; pure in-memory, no I/O.
 		"context.Context",   // 🟢 deadline/cancellation plumbing; pure interface, no side effects.
@@ -242,7 +243,9 @@ var builtinPerCommandSymbols = map[string][]string{
 		"io.MultiReader",    // 🟢 combines multiple Readers into one sequential Reader; no I/O side effects.
 		"io.NopCloser",      // 🟢 wraps a Reader with a no-op Close; no side effects.
 		"io.ReadCloser",     // 🟢 interface type; no side effects.
+		"io.ReadSeeker",     // 🟢 interface type combining Reader and Seeker; no side effects.
 		"io.Reader",         // 🟢 interface type; no side effects.
+		"io.SeekCurrent",    // 🟢 whence constant for Seek(offset, SeekCurrent); pure constant.
 		"os.O_RDONLY",       // 🟢 read-only file flag constant; cannot open files by itself.
 		"regexp.Compile",    // 🟢 compiles a regular expression; pure function, no I/O. Uses RE2 engine (linear-time, no backtracking).
 		"regexp.QuoteMeta",  // 🟢 escapes all special regex characters in a string; pure function, no I/O.
@@ -1112,6 +1115,7 @@ var builtinAllowedSymbols = []string{
 	"bufio.NewReaderSize",         // 🟢 buffered reader with caller-supplied size; pure wrapper, no I/O capability of its own.
 	"bufio.NewScanner",            // 🟢 line-by-line input reading (e.g. head, cat); no write or exec capability.
 	"bufio.Reader",                // 🟢 buffered reader type; pure data, no side effects.
+	"bufio.ScanLines",             // 🟢 standard line-splitting function for bufio.Scanner; pure function, no I/O.
 	"bufio.Scanner",               // 🟢 scanner type for buffered input reading; no write or exec capability.
 	"bufio.SplitFunc",             // 🟢 type for custom scanner split functions; pure type, no I/O.
 	"bytes.Buffer",                // 🟢 in-memory buffer to capture command output; no I/O side effects.
