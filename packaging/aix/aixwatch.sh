@@ -2,76 +2,53 @@
 #
 # aixwatch - paging-space guard + sshd keep-alive for the AIX CI runner.
 #
-# Deployed to /usr/local/sbin/aixwatch by setup-host.sh and started by init
-# through an inittab respawn entry: init is the one process the paging-space
-# killer never takes down, so the watchdog always survives and is always
-# restarted.
+# Deployed to /usr/local/sbin/aixwatch by setup-host.sh, started by init
+# via inittab respawn (init is never taken down by the paging-space killer).
 #
-#   1. Preempt CI builds BEFORE the kernel's paging-space kill phase
-#      (PGSP_KILL) fires. The kernel kills whatever page-faults, with no
-#      grace: sshd, srcmstr, cron, ... are all fair game. We signal the
-#      CI process groups a warning-margin earlier, so the job fails - a
-#      failed job is cheap to retry, a dead host is not - while the host
-#      stays alive and reachable.
-#      The kernel broadcasts SIGDANGER at vmo npswarn and starts killing
-#      at vmo npskill; the graceful pass runs at npswarn, the force pass
-#      at twice npskill so it lands before the kernel phase, not at it.
-#      Triggers are caught instantly via the SIGDANGER broadcast, or via
-#      the 30s heartbeat as backup.
-#   2. Keep sshd alive: startsrc -s sshd whenever the SRC subsystem is
-#      not positively active (covers srcmstr death and SRC's
-#      2-restarts/20s limit).
-#
-# The only site-specific knowledge is the two patterns below; keep them
-# in sync with the CI tooling. Long term, run CI under a dedicated
-# non-root user and replace both patterns with a uid match.
+# Preempts CI work before the kernel's PGSP_KILL phase SIGKILLs whatever
+# page-faults (sshd, srcmstr, cron, ...): SIGTERM at vmo npswarn, SIGKILL
+# one heartbeat later if the dip persists, SIGKILL immediately below
+# 2 x npskill. Also startsrc's sshd when its SRC subsystem is not active.
 #
 # Env knobs:
-#   AIXWATCH_DRYRUN=1            log what would be killed, kill nothing
-#   AIXWATCH_SESSION_PATTERN=re  session-leader scripts (killed by pgid)
-#   AIXWATCH_ORPHAN_PATTERN=re   leftover CI processes (killed by pid)
-#   AIXWATCH_WARN_PAGES=N        graceful preemption threshold
-#   AIXWATCH_KILL_PAGES=N        kernel kill threshold (vmo npskill)
-#   AIXWATCH_FORCE_PAGES=N       force pass threshold (default 2x kill)
-#   AIXWATCH_LOG=path            log file
+#   AIXWATCH_DRYRUN=1    log what would be killed, kill nothing
+#   AIXWATCH_SESSION_PATTERN / AIXWATCH_ORPHAN_PATTERN   victim patterns
+#   AIXWATCH_WARN_PAGES / AIXWATCH_KILL_PAGES / AIXWATCH_FORCE_PAGES
+#   AIXWATCH_LOG         log file
 
 PATH=/usr/sbin:/usr/bin:/opt/freeware/bin
 export PATH
 
 LOG=${AIXWATCH_LOG:-/var/adm/aixwatch.log}
 DRYRUN=${AIXWATCH_DRYRUN:-0}
+# The two patterns are the only site-specific knowledge; keep them in sync
+# with the CI tooling.
 SESSION_PATTERN=${AIXWATCH_SESSION_PATTERN:-"bash /tmp/aix_run_cmd_"}
 ORPHAN_PATTERN=${AIXWATCH_ORPHAN_PATTERN:-"/opt/dd-build"}
 
-# Heartbeat interval; also the grace given to a TERM'd workload before
-# the watchdog escalates to SIGKILL.
+# Heartbeat interval; also the grace between SIGTERM and SIGKILL.
 HEARTBEAT=30
 
-# Lifecycle events go to syslog at notice; events an operator should
-# see in the syslog stream (preemptions, degradations) at warning.
+# Lifecycle events at syslog notice, preemptions and degradations at warning.
 log()  { _emit daemon.notice  "$*"; }
 warn() { _emit daemon.warning "$*"; }
 
 _emit() {
-    # Rotate at ~1 MiB so a wedged svmon (one log line per heartbeat)
-    # cannot grow the log without bound.
+    # Rotate at ~1 MiB so a wedged reader cannot grow the log forever.
     [ -f "$LOG" ] && [ "$(wc -c <"$LOG")" -gt 1048576 ] && mv "$LOG" "$LOG.old"
     echo "$(date '+%Y-%m-%dT%H:%M:%S') $2" >>"$LOG"
     logger -p "$1" "aixwatch: $2" 2>/dev/null
 }
 
-# Kernel thresholds, in 4K pages, read from vmo.
+# Kernel thresholds in 4K pages, from vmo: SIGDANGER at npswarn, the
+# kernel's SIGKILL phase at npskill.
 WARN=${AIXWATCH_WARN_PAGES:-$(vmo -o npswarn 2>/dev/null | awk '/npswarn/ {print $NF}')}
 KILL=${AIXWATCH_KILL_PAGES:-$(vmo -o npskill 2>/dev/null | awk '/npskill/ {print $NF}')}
 WARN=${WARN:-36864}
 KILL=${KILL:-9216}
 FORCE=${AIXWATCH_FORCE_PAGES:-$((KILL * 2))}
-# Keep the two-stage design intact on tuned hosts: with vmo defaults
-# npswarn is 4x npskill so FORCE (2x npskill) sits below WARN, but a
-# tuned npskill or a bad override must not shadow the graceful pass.
-# The clamp must also stay strictly above the kernel kill threshold:
-# between KILL and WARN when that window is non-empty, else just above
-# KILL - never WARN/2, which drops below KILL whenever WARN <= 2*KILL.
+# Clamp FORCE strictly between KILL and WARN (the default 2x KILL exceeds
+# WARN on tuned hosts); never below KILL, where the kernel kills first.
 if [ "$FORCE" -ge "$WARN" ]; then
     _gap=$((WARN - KILL))
     if [ "$_gap" -gt 1 ]; then
@@ -82,11 +59,8 @@ if [ "$FORCE" -ge "$WARN" ]; then
     warn "force threshold out of order (kill=$KILL, warn=$WARN) - set to $FORCE"
 fi
 
-# SIGDANGER (33 on AIX): the kernel broadcasts it when free paging space
-# crosses vmo npswarn. The handler only flags; the loop acts on the fresh
-# measurement right after the interrupted wait returns. Registering the
-# handler also makes the kernel's SIGKILL phase skip this process
-# (low_ps_handling=1).
+# SIGDANGER is broadcast at npswarn; the trap wakes the idle loop and
+# exempts this process from the kernel's SIGKILL phase (low_ps_handling=1).
 DANGER_TRIP=0
 trap 'DANGER_TRIP=1' DANGER
 
@@ -95,8 +69,7 @@ free_ps_pages() {
 }
 
 ensure_sshd() {
-    # Require a positive "active" status: an unreadable lssrc (dead
-    # srcmstr) must not read as healthy.
+    # An unreadable lssrc (dead srcmstr) must not read as healthy.
     _status=$(lssrc -s sshd 2>/dev/null | awk 'NR == 2 {print $NF}')
     if [ "$_status" != "active" ]; then
         if [ "$DRYRUN" = 1 ]; then
@@ -108,11 +81,8 @@ ensure_sshd() {
     fi
 }
 
-# Signal all CI work: process groups of live CI sessions (a whole session
-# shares one process group, so the compiler tree dies in one shot), plus
-# any leftover CI process - orphans of a session that already died, which
-# the group pass cannot see. The caller passes the measured free-page
-# count so the emergency path never forks svmon again just to log it.
+# Kill CI sessions by process group (a session shares one group), plus
+# orphans matching the build tree. Never fork svmon on this path.
 preempt() {
     sig=$1
     fps=$2
@@ -147,14 +117,11 @@ while :; do
     f=$(free_ps_pages)
     case $f in
         ''|*[!0-9]*)
-            # svmon failed to report a number - most likely under the very
-            # memory pressure this guard exists for. If the kernel's
-            # SIGDANGER flag is up, act on it; otherwise skip the heartbeat
-            # rather than act on a bogus reading.
+            # svmon unreadable, usually under the pressure we guard
+            # against: act only if the kernel flagged SIGDANGER.
             if [ "$DANGER_TRIP" = 1 ]; then
                 warn "free_ps unreadable but SIGDANGER received - acting"
-                # SIGDANGER is the warn-level broadcast, so the substituted
-                # reading must land in the TERM band, not the force band.
+                # SIGDANGER is warn-level: land in the TERM band.
                 f=$((WARN - 1))
             else
                 warn "free_ps unreadable - heartbeat skipped"
@@ -168,12 +135,8 @@ while :; do
     fi
 
     if [ -n "$f" ]; then
-        # Two-stage preemption: below FORCE, force-kill every heartbeat.
-        # Between FORCE and WARN, TERM once, then KILL on the next
-        # heartbeat if the TERMed workload did not recover us - one
-        # heartbeat is enough for a well-behaved process tree to stop.
-        # Any reading at or above WARN re-arms the graceful pass, so a
-        # fresh dip (e.g. the next CI job) always gets TERM first.
+        # KILL below FORCE; between FORCE and WARN, TERM once then KILL if
+        # the dip persists a heartbeat; at or above WARN, re-armed.
         if [ "$f" -lt "$FORCE" ]; then
             preempt KILL "$f"
             ARMED=0
@@ -190,20 +153,15 @@ while :; do
         fi
     fi
 
-    # The SRC calls in ensure_sshd block on srcmstr with no timeout. Run
-    # them in the background so a wedged srcmstr can never keep the guard
-    # from measuring: at most one check is outstanding, and a new one is
-    # spawned only once the previous has finished.
+    # SRC calls have no timeout: at most one background check outstanding,
+    # so a wedged srcmstr cannot stall the paging loop.
     if [ -z "${_sshd_pid:-}" ] || ! kill -0 "$_sshd_pid" 2>/dev/null; then
         ensure_sshd &
         _sshd_pid=$!
     fi
 
-    # Idle between heartbeats. wait returns early (>128) when a trapped
-    # signal arrives, so SIGDANGER breaks the sleep immediately; otherwise
-    # the poll above simply re-runs when the sleep expires. Only the
-    # interrupted path leaves the sleeper alive: on the normal one wait
-    # reaped it, and killing a freed PID could hit a reused one.
+    # wait wakes early (>128) on a trapped signal, so SIGDANGER interrupts
+    # the sleep; only then is the sleeper still alive to kill.
     sleep "$HEARTBEAT" & sleeper=$!
     wait "$sleeper" 2>/dev/null
     _rc=$?
