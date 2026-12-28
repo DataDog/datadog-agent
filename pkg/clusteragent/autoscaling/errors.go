@@ -45,6 +45,9 @@ const (
 	// ConditionReasonLimitedByConstraint indicates the recommendation was clamped by configured constraints
 	// (e.g. min/max replicas for horizontal, minAllowed/maxAllowed for vertical).
 	ConditionReasonLimitedByConstraint ConditionReasonType = "LimitedByConstraint"
+	// ConditionReasonLimitedByContainerLimit indicates recommended requests were above the limits of the
+	// containers and were capped to them, as Kubernetes rejects pods with requests above limits
+	ConditionReasonLimitedByContainerLimit ConditionReasonType = "LimitedByContainerLimit"
 	// ConditionReasonForcedByAnnotation is used when values are overridden by an ops annotation.
 	ConditionReasonForcedByAnnotation ConditionReasonType = "ForcedByAnnotation"
 	// ConditionReasonLimitedByScalingBehavior indicates scaling was limited by behavior settings
