@@ -452,27 +452,25 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 			suppressPrint: suppressPrint,
 		}
 
-		var failed bool
-		for i, file := range files {
-			if ctx.Err() != nil {
-				break
-			}
-			isLastFile := i == len(files)-1
-			if err := eng.processFile(ctx, callCtx, file, isLastFile); err != nil {
-				if qe, ok := errors.AsType[*quitError](err); ok {
-					// q command: print pattern space if requested, then exit.
-					return builtins.Result{Code: qe.code}
-				}
-				name := file
-				if file == "-" {
-					name = "standard input"
-				}
-				callCtx.Errf("sed: %s: %s\n", name, callCtx.PortableErr(err))
-				failed = true
-			}
+		if ctx.Err() != nil {
+			return builtins.Result{}
 		}
 
-		if failed {
+		lr := newMultiFileLineReader(ctx, callCtx, files)
+		defer lr.Close()
+
+		if err := eng.processLines(ctx, lr); err != nil {
+			if qe, ok := errors.AsType[*quitError](err); ok {
+				if lr.hadError {
+					return builtins.Result{Code: 1}
+				}
+				return builtins.Result{Code: qe.code}
+			}
+			callCtx.Errf("sed: %s: %s\n", lr.currentName(), callCtx.PortableErr(err))
+			return builtins.Result{Code: 1}
+		}
+
+		if lr.hadError {
 			return builtins.Result{Code: 1}
 		}
 		return builtins.Result{}

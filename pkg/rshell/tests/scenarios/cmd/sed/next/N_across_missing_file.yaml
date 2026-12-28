@@ -1,0 +1,17 @@
+description: The N command reports a missing intermediate file operand and continues joining with the next readable file.
+setup:
+  files:
+    - path: a.txt
+      content: "a\n"
+    - path: b.txt
+      content: "b\n"
+# skip: rshell reports exit code 1 and different error wording than GNU sed's exit code 2
+skip_assert_against_bash: true
+input:
+  allowed_paths: ["$DIR"]
+  script: |+
+    sed 'N; s/\n/:/' a.txt missing.txt b.txt
+expect:
+  stdout: "a:b\n"
+  stderr_contains: ["missing.txt"]
+  exit_code: 1

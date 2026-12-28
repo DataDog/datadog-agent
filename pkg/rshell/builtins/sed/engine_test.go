@@ -180,7 +180,6 @@ func TestBoundedBufferExactlyAtLimit(t *testing.T) {
 func TestResetForNewFileClearsLineState(t *testing.T) {
 	eng := &engine{
 		lineNum:      42,
-		lastLine:     true,
 		patternSpace: "leftover",
 		subMade:      true,
 		appendQueue:  []string{"queued"},
@@ -189,7 +188,6 @@ func TestResetForNewFileClearsLineState(t *testing.T) {
 	eng.resetForNewFile()
 
 	assert.Equal(t, int64(0), eng.lineNum)
-	assert.False(t, eng.lastLine)
 	assert.Equal(t, "", eng.patternSpace)
 	assert.False(t, eng.subMade)
 	assert.Empty(t, eng.appendQueue)
@@ -1224,4 +1222,40 @@ func TestResetRangeStateClearsNestedGroups(t *testing.T) {
 	assert.False(t, top.inRange)
 	assert.False(t, group.inRange)
 	assert.False(t, inner.inRange, "inRange must be cleared inside nested groups too")
+}
+
+func TestMultiFileLineReaderLazyOpenAndCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var opened []string
+	var stdout, stderr bytes.Buffer
+
+	callCtx := &builtins.CallContext{
+		Stdout: &stdout,
+		Stderr: &stderr,
+		OpenFile: func(_ context.Context, path string, _ int, _ os.FileMode) (io.ReadWriteCloser, error) {
+			opened = append(opened, path)
+			if path == "a.txt" {
+				return nopWriteCloser{strings.NewReader("a\n")}, nil
+			}
+			cancel()
+			return nil, context.Canceled
+		},
+	}
+
+	prog, err := parseScript(`N; s/\n/:/`, false)
+	require.NoError(t, err)
+	eng := &engine{
+		callCtx:  callCtx,
+		prog:     prog,
+		labelMap: buildLabelMap(prog),
+	}
+
+	lr := newMultiFileLineReader(ctx, callCtx, []string{"a.txt", "b.txt"})
+	defer lr.Close()
+
+	err = eng.processLines(ctx, lr)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, []string{"a.txt", "b.txt"}, opened)
+	assert.Empty(t, stdout.String(), "cancellation during N must not print pattern space as EOF")
+	assert.Empty(t, stderr.String(), "cancellation must not be reported as a per-file open error")
 }

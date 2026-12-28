@@ -1,0 +1,15 @@
+description: The N command appends the first line of the next file operand across file boundaries.
+setup:
+  files:
+    - path: a.txt
+      content: "a\n"
+    - path: b.txt
+      content: "b\n"
+input:
+  allowed_paths: ["$DIR"]
+  script: |+
+    sed 'N; s/\n/:/' a.txt b.txt
+expect:
+  stdout: "a:b\n"
+  stderr: ""
+  exit_code: 0

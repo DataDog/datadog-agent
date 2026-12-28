@@ -77,7 +77,7 @@ type engine struct {
 	labelMap      map[string]labelLocation // precomputed label locations for O(1) branch lookup
 	suppressPrint bool
 	lineNum       int64
-	lastLine      bool
+	lr            *lineReader // active lineReader during processLines (for lazy $ look-ahead)
 	patternSpace  string
 	holdSpace     string
 	// holdSpaceChomped mirrors patternSpaceChomped for the hold space: it
@@ -98,8 +98,6 @@ type engine struct {
 	subMade          bool           // set when s/// succeeds (cleared on new input line)
 	lastRe           *regexp.Regexp // last regex used (for empty pattern in s///)
 	emptyReErr       bool           // set when // address has no previous regex
-	isRegularFile    bool
-	isLastFile       bool // whether we are processing the last file in the argument list
 
 	// Missing-final-newline tracking, used only by -i (trackMissingNewline).
 	// The default streaming mode intentionally diverges from GNU sed here
@@ -155,46 +153,179 @@ func (eng *engine) writeLine(s string, chomped bool) {
 	eng.pendingMissingNewline = true
 }
 
-// lineReader wraps a scanner with one-line look-ahead so we can determine
-// whether the current line is the last one, while still allowing n/N commands
-// to consume lines from the same scanner.
+// lineReader wraps a scanner with lazy one-line look-ahead so we can determine
+// whether the current line is the last one ($), while allowing n/N commands
+// to consume lines across file operands as a single continuous stream
+// (matching GNU sed).
 type lineReader struct {
 	sc            *bufio.Scanner
+	rc            io.Closer // current open file handle in multi-file mode (nil for single-reader / stdin)
 	nextLine      string
+	nextFileName  string // operand name that produced nextLine
+	lineFileName  string // operand name that produced the most recently read line
 	hasNext       bool
 	totalRead     int64
 	isRegularFile bool
+
+	// Multi-file streaming state (nil files means single-reader mode, e.g. -i).
+	ctx         context.Context
+	callCtx     *builtins.CallContext
+	files       []string
+	nextFile    int
+	currentFile string
+	hadError    bool
+}
+
+func newLineScanner(rc io.Reader) *bufio.Scanner {
+	sc := bufio.NewScanner(rc)
+	buf := make([]byte, 4096)
+	sc.Buffer(buf, MaxLineBytes)
+	// Use a custom split function that only splits on \n (not \r\n).
+	// The default bufio.ScanLines strips \r from \r\n endings, but GNU sed
+	// preserves \r as part of the pattern space.
+	sc.Split(scanLinesPreserveCR)
+	return sc
 }
 
 func newLineReader(sc *bufio.Scanner, isRegular bool) *lineReader {
-	lr := &lineReader{sc: sc, isRegularFile: isRegular}
-	lr.advance() // prime the look-ahead
-	return lr
+	return &lineReader{sc: sc, isRegularFile: isRegular}
 }
 
-func (lr *lineReader) advance() bool {
-	if lr.sc.Scan() {
-		lr.nextLine = lr.sc.Text()
-		// Add +1 to account for the newline delimiter stripped by Scanner.
-		lr.totalRead += int64(len(lr.sc.Bytes())) + 1
-		lr.hasNext = true
+func newMultiFileLineReader(ctx context.Context, callCtx *builtins.CallContext, files []string) *lineReader {
+	return &lineReader{
+		ctx:     ctx,
+		callCtx: callCtx,
+		files:   files,
+	}
+}
+
+func (lr *lineReader) closeCurrent() {
+	if lr.rc != nil {
+		lr.rc.Close()
+		lr.rc = nil
+	}
+	lr.sc = nil
+}
+
+func (lr *lineReader) Close() {
+	lr.closeCurrent()
+}
+
+func formatOperandName(file string) string {
+	if file == "-" {
+		return "standard input"
+	}
+	return file
+}
+
+func (lr *lineReader) currentName() string {
+	if lr.lineFileName != "" {
+		return formatOperandName(lr.lineFileName)
+	}
+	return formatOperandName(lr.currentFile)
+}
+
+func (lr *lineReader) reportFileError(file string, err error) {
+	lr.callCtx.Errf("sed: %s: %s\n", formatOperandName(file), lr.callCtx.PortableErr(err))
+	lr.hadError = true
+}
+
+// peek ensures the one-line look-ahead buffer is populated if any further line
+// exists in the current reader or any remaining file operand. Look-ahead is
+// lazy so commands like q do not open subsequent file operands unnecessarily.
+func (lr *lineReader) peek() bool {
+	if lr.hasNext {
 		return true
 	}
-	lr.hasNext = false
-	return false
+	if lr.files == nil {
+		if lr.sc == nil {
+			return false
+		}
+		if lr.sc.Scan() {
+			lr.nextLine = lr.sc.Text()
+			// Add +1 to account for the newline delimiter stripped by Scanner.
+			lr.totalRead += int64(len(lr.sc.Bytes())) + 1
+			lr.hasNext = true
+			return true
+		}
+		return false
+	}
+
+	for {
+		if lr.ctx.Err() != nil {
+			return false
+		}
+		if lr.sc != nil {
+			if lr.sc.Scan() {
+				lr.nextLine = lr.sc.Text()
+				lr.nextFileName = lr.currentFile
+				// Add +1 to account for the newline delimiter stripped by Scanner.
+				lr.totalRead += int64(len(lr.sc.Bytes())) + 1
+				lr.hasNext = true
+				return true
+			}
+			scErr := lr.sc.Err()
+			failedFile := lr.currentFile
+			lr.closeCurrent()
+			if scErr != nil {
+				if lr.ctx.Err() != nil {
+					return false
+				}
+				lr.reportFileError(failedFile, scErr)
+			}
+		}
+
+		if lr.nextFile >= len(lr.files) {
+			return false
+		}
+		file := lr.files[lr.nextFile]
+		lr.nextFile++
+		lr.currentFile = file
+
+		if file == "-" {
+			if lr.callCtx.Stdin == nil {
+				continue
+			}
+			lr.isRegularFile = isRegularFile(lr.callCtx.Stdin)
+			lr.totalRead = 0
+			lr.rc = nil
+			lr.sc = newLineScanner(lr.callCtx.Stdin)
+		} else {
+			f, err := lr.callCtx.OpenFile(lr.ctx, file, os.O_RDONLY, 0)
+			if err != nil {
+				if lr.ctx.Err() != nil {
+					return false
+				}
+				lr.reportFileError(file, err)
+				continue
+			}
+			lr.isRegularFile = isRegularFile(f)
+			lr.totalRead = 0
+			lr.rc = f
+			lr.sc = newLineScanner(f)
+		}
+	}
 }
 
 func (lr *lineReader) readLine() (string, bool) {
-	if !lr.hasNext {
+	if !lr.peek() {
 		return "", false
 	}
 	line := lr.nextLine
-	lr.advance()
+	lr.lineFileName = lr.nextFileName
+	lr.hasNext = false
 	return line, true
 }
 
 func (lr *lineReader) isLast() bool {
-	return !lr.hasNext
+	return !lr.peek()
+}
+
+func (lr *lineReader) err() error {
+	if lr.sc != nil {
+		return lr.sc.Err()
+	}
+	return nil
 }
 
 func (lr *lineReader) checkLimit() error {
@@ -221,7 +352,6 @@ func (lr *lineReader) checkLimit() error {
 // confirms the empty pattern in b.txt still reuses a.txt's last regex.
 func (eng *engine) resetForNewFile() {
 	eng.lineNum = 0
-	eng.lastLine = false
 	eng.patternSpace = ""
 	eng.holdSpace = ""
 	eng.holdSpaceChomped = true
@@ -320,12 +450,6 @@ func (eng *engine) processFileInPlace(ctx context.Context, callCtx *builtins.Cal
 	}
 	defer readHandle.Close()
 
-	// The read is already fully bounded by readAllBounded above, so treat
-	// the in-memory reader as a regular-file source: lr.checkLimit's
-	// separate MaxTotalReadBytes cap exists for non-regular streaming
-	// sources (FIFOs, /dev/zero) that readAllBounded never sees here.
-	eng.isRegularFile = true
-
 	// Enable missing-final-newline tracking for this file: unlike the
 	// streaming mode's intentional divergence (see the engine struct's
 	// doc), -i must reproduce GNU sed's on-disk byte-for-byte, including a
@@ -339,7 +463,7 @@ func (eng *engine) processFileInPlace(ctx context.Context, callCtx *builtins.Cal
 	eng.callCtx = &bufferedCtx
 	defer func() { eng.callCtx = callCtx }()
 
-	processErr := eng.processReader(ctx, bytes.NewReader(original), true)
+	processErr := eng.processReader(ctx, bytes.NewReader(original))
 
 	var qe *quitError
 	isQuit := errors.As(processErr, &qe)
@@ -851,49 +975,18 @@ func (eng *engine) writeBack(ctx context.Context, callCtx *builtins.CallContext,
 	return fmt.Errorf("write failed, original content restored: %w", werr)
 }
 
-// processFile reads a single file and runs the sed script on each line.
-// isLastFile indicates whether this is the last file in the argument list;
-// the $ address only matches when it is the last line of the last file
-// (GNU sed treats multiple files as one continuous stream).
-func (eng *engine) processFile(ctx context.Context, callCtx *builtins.CallContext, file string, isLastFile bool) error {
-	var rc io.ReadCloser
-	if file == "-" {
-		if callCtx.Stdin == nil {
-			return nil
-		}
-		eng.isRegularFile = isRegularFile(callCtx.Stdin)
-		rc = io.NopCloser(callCtx.Stdin)
-	} else {
-		f, err := callCtx.OpenFile(ctx, file, os.O_RDONLY, 0)
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		eng.isRegularFile = isRegularFile(f)
-		rc = f
-	}
-
-	return eng.processReader(ctx, rc, isLastFile)
+// processReader runs the sed script over a single already-bounded in-memory
+// reader (used by -i's processFileInPlace, where readAllBounded has already
+// enforced the size cap so the source is treated as a regular file).
+func (eng *engine) processReader(ctx context.Context, rc io.Reader) error {
+	lr := newLineReader(newLineScanner(rc), true)
+	return eng.processLines(ctx, lr)
 }
 
-// processReader runs the sed script over every line produced by rc, which
-// must already reflect eng.isRegularFile correctly (processFile sets it from
-// the opened source; processFileInPlace hardcodes it to true since the
-// in-memory reader over the already fully-read original file behaves like a
-// regular file for MaxTotalReadBytes purposes — the size was already
-// bounded by readAllBounded before processReader ever runs).
-func (eng *engine) processReader(ctx context.Context, rc io.Reader, isLastFile bool) error {
-	eng.isLastFile = isLastFile
-
-	sc := bufio.NewScanner(rc)
-	buf := make([]byte, 4096)
-	sc.Buffer(buf, MaxLineBytes)
-	// Use a custom split function that only splits on \n (not \r\n).
-	// The default bufio.ScanLines strips \r from \r\n endings, but GNU sed
-	// preserves \r as part of the pattern space.
-	sc.Split(scanLinesPreserveCR)
-
-	lr := newLineReader(sc, eng.isRegularFile)
+// processLines runs the sed script over every line delivered by lr.
+func (eng *engine) processLines(ctx context.Context, lr *lineReader) error {
+	eng.lr = lr
+	defer func() { eng.lr = nil }()
 
 	for {
 		if ctx.Err() != nil {
@@ -902,6 +995,9 @@ func (eng *engine) processReader(ctx context.Context, rc io.Reader, isLastFile b
 
 		line, ok := lr.readLine()
 		if !ok {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			break
 		}
 		if err := lr.checkLimit(); err != nil {
@@ -910,32 +1006,27 @@ func (eng *engine) processReader(ctx context.Context, rc io.Reader, isLastFile b
 
 		eng.lineNum++
 		eng.patternSpace = line
-		eng.lastLine = lr.isLast() && isLastFile
 		eng.patternSpaceChomped = eng.computeChomped(lr)
 
-		err := eng.runCycle(ctx, lr)
-		if err != nil {
+		if err := eng.runCycle(ctx, lr); err != nil {
 			return err
 		}
 	}
 
-	if err := lr.sc.Err(); err != nil {
-		return err
-	}
-	return nil
+	return lr.err()
 }
 
 // computeChomped reports whether the line lr just delivered was terminated
 // by \n in the original source, for missing-final-newline tracking (see the
 // engine struct's doc). Always true unless trackMissingNewline is enabled
-// and this is genuinely the last line of the last file with an unterminated
-// final record — scanLinesPreserveCR only ever omits the newline for that
-// one physical line, at EOF.
+// and this is genuinely the last line with an unterminated final record —
+// scanLinesPreserveCR only ever omits the newline for that one physical line,
+// at EOF.
 func (eng *engine) computeChomped(lr *lineReader) bool {
 	if !eng.trackMissingNewline {
 		return true
 	}
-	return !(lr.isLast() && eng.isLastFile && eng.finalRecordUnterminated)
+	return !(lr.isLast() && eng.finalRecordUnterminated)
 }
 
 // runCycle executes the script for the current input line.
@@ -992,16 +1083,16 @@ func (eng *engine) execCmds(ctx context.Context, cmds []*sedCmd, startIdx int, l
 			continue
 		}
 
-		if !eng.addressMatch(cmd) {
-			if eng.emptyReErr {
-				eng.emptyReErr = false
-				return actionContinue, errors.New("no previous regular expression")
-			}
-			continue
+		matched := eng.addressMatch(cmd)
+		if ctx.Err() != nil {
+			return actionContinue, ctx.Err()
 		}
 		if eng.emptyReErr {
 			eng.emptyReErr = false
 			return actionContinue, errors.New("no previous regular expression")
+		}
+		if !matched {
+			continue
 		}
 
 		switch cmd.kind {
@@ -1117,12 +1208,13 @@ func (eng *engine) execCmds(ctx context.Context, cmds []*sedCmd, startIdx int, l
 				}
 				eng.lineNum++
 				eng.patternSpace = line
-				eng.lastLine = lr.isLast() && eng.isLastFile
 				eng.patternSpaceChomped = eng.computeChomped(lr)
 				eng.subMade = false // n loads a new input line; reset substitution state
 			} else {
+				if ctx.Err() != nil {
+					return actionContinue, ctx.Err()
+				}
 				// n already printed the pattern space; suppress auto-print.
-				eng.lastLine = eng.isLastFile
 				return actionDelete, nil
 			}
 
@@ -1143,12 +1235,14 @@ func (eng *engine) execCmds(ctx context.Context, cmds []*sedCmd, startIdx int, l
 					return actionContinue, errors.New("pattern space exceeded size limit")
 				}
 				eng.patternSpace += "\n" + line
-				eng.lastLine = lr.isLast() && eng.isLastFile
 				// N's newly appended line defines the pattern space's new
 				// trailing edge, so its own termination (not the
 				// previously-held line's) now governs chomped state.
 				eng.patternSpaceChomped = eng.computeChomped(lr)
 			} else {
+				if ctx.Err() != nil {
+					return actionContinue, ctx.Err()
+				}
 				if !eng.suppressPrint {
 					eng.writeLine(eng.patternSpace, eng.patternSpaceChomped)
 				}
@@ -1336,7 +1430,7 @@ func (eng *engine) matchAddr(addr *address) bool {
 		}
 		return eng.lineNum == addr.line
 	case addrLast:
-		return eng.lastLine
+		return eng.lr != nil && eng.lr.isLast()
 	case addrRegexp:
 		re := addr.re
 		if re == nil {
