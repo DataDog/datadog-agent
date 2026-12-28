@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,6 +8,7 @@ from pathlib import Path
 from invoke.exceptions import Exit
 
 from tasks.renovate import (
+    ANSIBLE_COLLECTION_ARCHIVE_URLS,
     ANSIBLE_COLLECTION_TEST_FILE,
     _extract_call_names,
     _extract_urls,
@@ -284,6 +286,19 @@ class TestPinAnsibleCollectionHash(unittest.TestCase):
         # before deps-tidy pins it.
         hash_archive, _ = self._hasher()
         _pin_ansible_collection_hash(ANSIBLE_COLLECTION_TEST_FILE.read_text(), hash_archive)
+
+    def test_archive_urls_match_the_go_fallback(self):
+        # The pinned sha256 is only valid for the archive the e2e host downloads:
+        # the Go fallback script must try the same URLs, in the same order.
+        text = ANSIBLE_COLLECTION_TEST_FILE.read_text()
+        tags = re.findall(r"^for tag in (.+); do$", text, re.MULTILINE)
+        urls = re.findall(r'^\turl="([^"]+)"$', text, re.MULTILINE)
+        self.assertEqual(len(tags), 1, "expected 1 `for tag in ...; do` line in the Go fallback script")
+        self.assertEqual(len(urls), 1, 'expected 1 `url="..."` line in the Go fallback script')
+
+        version = "1.2.3"
+        go_urls = [urls[0].replace("$tag", tag.replace("%[2]s", version)) for tag in tags[0].split()]
+        self.assertEqual(go_urls, [url.format(version=version) for url in ANSIBLE_COLLECTION_ARCHIVE_URLS])
 
 
 if __name__ == "__main__":

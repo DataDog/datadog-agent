@@ -283,7 +283,8 @@ func (s *packageBaseSuite) RunInstallScript(params ...string) {
 // the datadog.dd collection, by version. It backs the fallback used when Ansible
 // Galaxy is down (incident 65288). When Renovate bumps collectionVersion, the
 // deps-tidy workflow runs `dda inv renovate.refresh-ansible-collection-hash`,
-// which pins the new version here.
+// which replaces the map with the new version only. A version used through
+// E2E_DATADOG_DD_COLLECTION_VERSION needs its sha256 added by hand.
 var datadogCollectionSourceSHA256 = map[string]string{
 	"6.5.0": "f98262e6cab2f255888f9ba89e5c3f3bd822682c8a903220eff9c0d45dca6255",
 }
@@ -306,7 +307,7 @@ func (s *packageBaseSuite) installDatadogCollection(ansiblePrefix, version strin
 	checksum, ok := datadogCollectionSourceSHA256[version]
 	if !ok {
 		s.Require().FailNowf("failed to install the datadog.dd collection",
-			"Ansible Galaxy failed after 3 attempts, last error:\n%v\n\nNo GitHub source fallback: no pinned sha256 for datadog.dd %s, run `dda inv renovate.refresh-ansible-collection-hash`", galaxyErr, version)
+			"Ansible Galaxy failed after 3 attempts, last error:\n%v\n\nNo GitHub source fallback: datadogCollectionSourceSHA256 has no sha256 for datadog.dd %s, add the sha256 of its GitHub source archive", galaxyErr, version)
 	}
 	s.T().Logf("failed to install datadog.dd:%s from Ansible Galaxy after 3 attempts, falling back to the GitHub source: %v", version, galaxyErr)
 
