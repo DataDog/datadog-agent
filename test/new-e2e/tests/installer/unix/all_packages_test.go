@@ -257,16 +257,7 @@ func (s *packageBaseSuite) RunInstallScript(params ...string) {
 		if collectionVersion == "" {
 			collectionVersion = "6.5.0"
 		}
-		for i := 0; i < 3; i++ {
-			collectionInstallCmd := fmt.Sprintf("%sansible-galaxy collection install -vvv datadog.dd:%s", ansiblePrefix, collectionVersion)
-			if _, err := s.Env().RemoteHost.Execute(collectionInstallCmd); err == nil {
-				break
-			}
-			if i == 2 {
-				s.Require().FailNow("failed to install ansible-galaxy collection after 3 attempts")
-			}
-			time.Sleep(time.Second)
-		}
+		s.installDatadogCollection(ansiblePrefix, collectionVersion)
 
 		// Write the playbook. InstallScriptEnv sets datadog_installer_registry to the
 		// pipeline OCI registry (installtesting.datad0g.com), which
@@ -286,6 +277,65 @@ func (s *packageBaseSuite) RunInstallScript(params ...string) {
 	default:
 		s.Require().FailNow("unsupported install method")
 	}
+}
+
+// installDatadogCollection installs version of the datadog.dd Ansible collection
+// with the pre-baked ansible. It tries Ansible Galaxy first and, when Galaxy keeps
+// failing (galaxy.ansible.com outage, incident 65288), builds the collection from
+// the matching GitHub source tag instead.
+func (s *packageBaseSuite) installDatadogCollection(ansiblePrefix, version string) {
+	var galaxyErr error
+	for i := 0; i < 3; i++ {
+		if i > 0 {
+			time.Sleep(time.Second)
+		}
+		_, galaxyErr = s.Env().RemoteHost.Execute(fmt.Sprintf("%sansible-galaxy collection install -vvv datadog.dd:%s", ansiblePrefix, version))
+		if galaxyErr == nil {
+			return
+		}
+	}
+	s.T().Logf("failed to install datadog.dd:%s from Ansible Galaxy after 3 attempts, falling back to the GitHub source: %v", version, galaxyErr)
+
+	if _, githubErr := s.Env().RemoteHost.Execute(datadogCollectionFromGitHubCmd(ansiblePrefix, version)); githubErr != nil {
+		s.Require().FailNowf("failed to install the datadog.dd collection",
+			"Ansible Galaxy failed after 3 attempts, last error:\n%v\n\nGitHub source fallback failed:\n%v", galaxyErr, githubErr)
+	}
+}
+
+// datadogCollectionFromGitHubCmd returns a shell command that downloads the
+// source of the datadog.dd collection for version from GitHub, builds it and
+// installs the built artifact. Tags have no "v" prefix, "v<version>" is only a
+// fallback. The collection has no Ansible dependencies, hence --no-deps, which
+// also keeps ansible-galaxy from contacting Galaxy.
+func datadogCollectionFromGitHubCmd(ansiblePrefix, version string) string {
+	return fmt.Sprintf(`set -e
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+fetch() {
+	if command -v curl >/dev/null 2>&1; then
+		curl -fsSL --retry 3 -o "$2" "$1"
+	else
+		wget -nv --tries=3 -O "$2" "$1"
+	fi
+}
+fetched=
+for tag in %[2]s v%[2]s; do
+	url="https://github.com/ansible-collections/Datadog/archive/refs/tags/$tag.tar.gz"
+	echo "Downloading $url"
+	if fetch "$url" "$dir/source.tar.gz"; then
+		fetched=1
+		break
+	fi
+done
+if [ -z "$fetched" ]; then
+	echo "could not download the datadog.dd %[2]s source from GitHub" >&2
+	exit 1
+fi
+mkdir "$dir/source"
+tar -xzf "$dir/source.tar.gz" -C "$dir/source" --strip-components=1
+%[1]sansible-galaxy collection build --output-path "$dir" "$dir/source"
+%[1]sansible-galaxy collection install -vvv --no-deps "$dir/datadog-dd-%[2]s.tar.gz"
+`, ansiblePrefix, version)
 }
 
 func envForceInstall(pkg string) string {
