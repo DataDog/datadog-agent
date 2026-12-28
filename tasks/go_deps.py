@@ -6,6 +6,7 @@ import shutil
 import sys
 import tempfile
 from collections.abc import Iterable
+from os import path as os_path
 
 from invoke.context import Context
 from invoke.exceptions import Exit
@@ -571,9 +572,9 @@ def graph(
     res = ctx.run(cmd, env=env, hide='out')
     assert res
 
-    tmpfile = tempfile.mktemp(prefix="graph-")
+    tmpdir = tempfile.mkdtemp(prefix="graph-")
 
-    dotfile = tmpfile + ".dot"
+    dotfile = os_path.join(tmpdir, "graph.dot")
     print("Saving dot file in " + dotfile)
     with open(dotfile, "w") as f:
         f.write(res.stdout)
@@ -587,7 +588,7 @@ def graph(
             ),
         )
 
-    fmtfile = tmpfile + "." + fmt
+    fmtfile = os_path.join(tmpdir, f"graph.{fmt}")
     print(f"Rendering {fmt} in {fmtfile}")
     ctx.run(f"dot -T{fmt} -o {fmtfile} {dotfile}")
 
