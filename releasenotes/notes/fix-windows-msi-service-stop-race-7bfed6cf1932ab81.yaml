@@ -1,7 +1,5 @@
 ---
 fixes:
   - |
-    Retry a Windows Agent MSI service stop when a dependent becomes inactive
-    during the stop request. If the target is already stopped, continue without
-    an error; otherwise attempt a verified process fallback only when permitted
-    by TerminatePolicy and process permissions.
+    Fix Windows Agent upgrades and uninstalls failing when a dependent service
+    stops during the installer's service shutdown.
