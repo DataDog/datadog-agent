@@ -92,6 +92,33 @@ jobs:
           token: ${{ steps.setup.outputs.token }}
           commit-message: "[renovate skip] Auto-repin Bazel Rust lockfile and regenerate Rust licenses"
 
+  ansible_collection_tidy:
+    if: ${{ contains(fromJSON('["DataDog/datadog-agent", "ddoghq/datadog-agent"]'), github.repository) && github.event.pull_request.user.login == 'renovate[bot]' && github.actor == 'renovate[bot]' && contains(github.event.pull_request.labels.*.name, 'dependencies-ansible') && (github.event.action != 'labeled' || github.event.label.name == 'dependencies-ansible') }}
+    concurrency:
+      group: deps-tidy-ansible-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      id-token: write # Required for dd-octo-sts OIDC token
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.head_ref }}
+      - uses: ./.github/actions/deps-tidy-setup
+        id: setup
+      - name: Install dda
+        uses: ./.github/actions/install-dda
+        with:
+          features: legacy-tasks
+      - name: Pin the sha256 of the datadog.dd GitHub source archive
+        run: dda inv -- -e renovate.refresh-ansible-collection-hash
+      - uses: ./.github/actions/deps-tidy-push
+        with:
+          token: ${{ steps.setup.outputs.token }}
+          commit-message: "[renovate skip] Auto-pin datadog.dd GitHub source archive sha256"
+
   bazel_native_tidy:
     if: ${{ contains(fromJSON('["DataDog/datadog-agent", "ddoghq/datadog-agent"]'), github.repository) && github.event.pull_request.user.login == 'renovate[bot]' && github.actor == 'renovate[bot]' && contains(github.event.pull_request.labels.*.name, 'dependencies-bazel-native') && (github.event.action != 'labeled' || github.event.label.name == 'dependencies-bazel-native') }}
     concurrency:

@@ -234,6 +234,11 @@
         "groupName": "bouncycastle-fips"
       },
       {
+        "description": "Label datadog.dd collection bumps with dependencies-ansible so deps-tidy pins the sha256 of its GitHub source archive",
+        "matchDepNames": ["datadog.dd"],
+        "labels": ["dependencies", "dependencies-ansible", "changelog/no-changelog", "qa/no-code-change"]
+      },
+      {
         "matchManagers": ["bundler"],
         "matchDepNames": ["omnibus"],
         "enabled": false
