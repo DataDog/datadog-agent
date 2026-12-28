@@ -16,6 +16,8 @@ go_library(
         "portable.go",
         "portable_unix.go",
         "portable_windows.go",
+        "procfs_linux.go",
+        "procfs_other.go",
         "read_open_unix.go",
         "read_open_windows.go",
         "sandbox.go",

@@ -293,6 +293,12 @@ func (s *Sandbox) resolveRootFollowingSymlinks(absPath string, preserveLast bool
 			if err != nil {
 				return nil, "", false
 			}
+			// Do not dereference Linux procfs magic links (/proc/<pid>/root,
+			// cwd, exe, fd/*, map_files/*): their readlink string belongs to
+			// the target process's mount namespace, not the sandbox's roots.
+			if isProcFSMagicLink(ar.root, partial, target) {
+				return nil, "", false
+			}
 			// Resolve target to absolute path.
 			if !filepath.IsAbs(target) {
 				parentAbs := absPath

@@ -10,6 +10,7 @@ package allowedpaths
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -34,4 +35,91 @@ func TestOpenRegularRejectsProcPortalsOutsideAllowedPaths(t *testing.T) {
 		assert.Nil(t, handle, path)
 		assert.Error(t, err, path)
 	}
+}
+
+func TestSandboxRejectsProcMagicLinksEvenWhenRootAllowed(t *testing.T) {
+	tmp := t.TempDir()
+	file, err := os.CreateTemp(tmp, "fd-target")
+	require.NoError(t, err)
+	defer file.Close()
+
+	indirect := filepath.Join(tmp, "indirect-proc-root")
+	require.NoError(t, os.Symlink("/proc/self/root", indirect))
+
+	sb, _, err := New([]string{"/"})
+	require.NoError(t, err)
+	defer sb.Close()
+
+	pid := os.Getpid()
+	magicPaths := []string{
+		"/proc/self/root",
+		fmt.Sprintf("/proc/%d/root", pid),
+		"/proc/self/root/etc",
+		"/proc/self/cwd",
+		"/proc/self/exe",
+		fmt.Sprintf("/proc/self/fd/%d", file.Fd()),
+		indirect,
+	}
+
+	for _, p := range magicPaths {
+		_, err := sb.Stat(p, "/")
+		assert.Error(t, err, "Stat(%s)", p)
+		assert.Contains(t, err.Error(), "path escapes from parent", "Stat(%s)", p)
+
+		f, err := sb.Open(p, "/", os.O_RDONLY, 0)
+		if f != nil {
+			f.Close()
+		}
+		assert.Error(t, err, "Open(%s)", p)
+
+		d, err := sb.OpenDir(p, "/")
+		if d != nil {
+			d.Close()
+		}
+		assert.Error(t, err, "OpenDir(%s)", p)
+
+		assert.Error(t, sb.Access(p, "/", modeRead), "Access(%s)", p)
+		assert.Error(t, sb.CheckPath(p, "/", PathRead), "CheckPath(%s)", p)
+
+		_, err = sb.StatFS(p, "/")
+		assert.Error(t, err, "StatFS(%s)", p)
+	}
+
+	// Lstat through a procfs magic link as an intermediate component must fail.
+	_, err = sb.Lstat("/proc/self/root/etc", "/")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "path escapes from parent")
+
+	// Non-following operations on the symlink itself and ordinary relative
+	// procfs symlinks remain permitted.
+	info, err := sb.Lstat("/proc/self/root", "/")
+	require.NoError(t, err)
+	assert.NotZero(t, info.Mode()&os.ModeSymlink)
+
+	target, err := sb.Readlink("/proc/self/root", "/")
+	require.NoError(t, err)
+	assert.Equal(t, "/", target)
+
+	_, err = sb.Stat("/proc/self/stat", "/")
+	require.NoError(t, err)
+
+	_, err = sb.Stat("/proc/mounts", "/")
+	require.NoError(t, err)
+
+	// OpenRegular must also reject proc portals when "/" is allowed.
+	for _, p := range []string{"/proc/self/root/etc/passwd", fmt.Sprintf("/proc/self/fd/%d", file.Fd())} {
+		h, oerr := sb.OpenRegular(p, "/")
+		if h != nil {
+			h.Close()
+		}
+		assert.Error(t, oerr, "OpenRegular(%s)", p)
+	}
+
+	// Ordinary non-procfs absolute symlinks remain traversable.
+	ordinaryTarget := filepath.Join(tmp, "ordinary.txt")
+	require.NoError(t, os.WriteFile(ordinaryTarget, []byte("ok"), 0o644))
+	ordinaryLink := filepath.Join(tmp, "ordinary-link")
+	require.NoError(t, os.Symlink(ordinaryTarget, ordinaryLink))
+	_, err = sb.Stat(ordinaryLink, "/")
+	require.NoError(t, err)
 }
