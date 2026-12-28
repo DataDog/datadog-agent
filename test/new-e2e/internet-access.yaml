@@ -563,7 +563,7 @@ entries:
 - file: test/new-e2e/tests/installer/unix/all_packages_test.go
   function: TestPackages
   status: debt
-  reason: Runs apt upgrade curl and apt/dnf/yum/pip installs for ansible, the public install script, and installs the datadog.dd Ansible collection from galaxy.ansible.com, falling back to its GitHub source archive.
+  reason: Runs apt upgrade curl and apt/dnf/yum/pip installs for ansible, the public install script, and downloads the checksum-pinned datadog.dd Ansible collection source archive from GitHub.
 - file: test/new-e2e/tests/installer/unix/package_agent_fapolicyd_test.go
   function: TestPackageAgentFapolicyd
   status: debt
