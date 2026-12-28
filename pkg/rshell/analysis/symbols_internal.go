@@ -205,6 +205,7 @@ var internalPerPackageSymbols = map[string][]string{
 	"flagparser": {
 		"errors.New",                             // 🟢 creates a sentinel error (noArgBool.Set rejects explicit values); pure function, no I/O.
 		"github.com/spf13/pflag.ContinueOnError", // 🟢 pflag parsing-mode constant used to set up trial FlagSet; pure constant.
+		"github.com/spf13/pflag.Flag",            // 🟢 pflag Flag type used by PrintDefaults to temporarily clear NoArgSentinel; pure type, no I/O.
 		"github.com/spf13/pflag.FlagSet",         // 🟢 pflag FlagSet type used to trial-parse argv prefixes; pure type, no I/O.
 		"github.com/spf13/pflag.NewFlagSet",      // 🟢 constructs a throw-away FlagSet for trial-parsing; pure constructor, no I/O.
 		"io.Discard",                             // 🟢 silences trial.SetOutput so trial-parse failures don't leak to stderr; pure no-op writer.
@@ -455,6 +456,7 @@ var internalAllowedSymbols = []string{
 	"errors.Is",                              // 🟢 procinfo: checks whether an error in a chain matches a target; pure function, no I/O.
 	"errors.New",                             // 🟢 creates a sentinel error; pure function, no I/O.
 	"github.com/spf13/pflag.ContinueOnError", // 🟢 flagparser: pflag parsing-mode constant; pure constant, no I/O.
+	"github.com/spf13/pflag.Flag",            // 🟢 flagparser: pflag Flag type used by PrintDefaults to temporarily clear NoArgSentinel; pure type, no I/O.
 	"github.com/spf13/pflag.FlagSet",         // 🟢 flagparser: pflag FlagSet type used to trial-parse argv prefixes; pure type, no I/O.
 	"github.com/spf13/pflag.NewFlagSet",      // 🟢 flagparser: constructs a throw-away FlagSet for trial-parsing; pure constructor, no I/O.
 	"io.Discard",                             // 🟢 flagparser: silences trial.SetOutput so trial-parse failures don't leak to stderr; pure no-op writer.

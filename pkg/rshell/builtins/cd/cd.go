@@ -91,6 +91,7 @@ import (
 	"strings"
 
 	"github.com/DataDog/datadog-agent/pkg/rshell/builtins"
+	"github.com/DataDog/datadog-agent/pkg/rshell/builtins/internal/flagparser"
 )
 
 // Cmd is the cd builtin command descriptor.
@@ -118,18 +119,12 @@ var errNotDirectory = errors.New("not a directory")
 // errBoolSeqValue is returned by boolSeqFlag.Set when the user passes
 // an explicit value to -L / -P (e.g. `cd --physical=true`). Defined at
 // package scope so each invocation reuses the same error value rather
-// than allocating per-call.
-var errBoolSeqValue = errors.New("option doesn't allow an argument")
-
-// boolSeqSentinel is the NoOptDefVal we register for -L/-P. pflag passes
-// this exact string to Set when the user types the bare flag form
-// (`cd -P`). Any other value — including the literal "true" supplied via
-// `--physical=true` — fails the equality check in Set and is rejected
-// as "option doesn't allow an argument", matching bash.
-const boolSeqSentinel = "\x00rshell:cd:bare\x00"
+// than allocating per-call. Returning "flag does not allow an argument"
+// lets flagparser.RewriteError rewrite it to GNU getopt wording.
+var errBoolSeqValue = errors.New("flag does not allow an argument")
 
 func makeFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
-	helpFlag := fs.BoolP("help", "h", false, "print usage and exit")
+	helpFlag := flagparser.RegisterNoArgBool(fs, "help", "h", "print usage and exit")
 
 	// Disable interspersed flag parsing: once the directory operand
 	// is seen, any following token (including flag-shaped ones like
@@ -146,8 +141,8 @@ func makeFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 	var modeSeq int
 	logicalFlag := newBoolSeqFlag(&modeSeq)
 	physicalFlag := newBoolSeqFlag(&modeSeq)
-	fs.VarPF(logicalFlag, "logical", "L", "treat .. lexically; preserve symbolic links in the result (default)").NoOptDefVal = boolSeqSentinel
-	fs.VarPF(physicalFlag, "physical", "P", "resolve symbolic links before treating ..").NoOptDefVal = boolSeqSentinel
+	fs.VarPF(logicalFlag, "logical", "L", "treat .. lexically; preserve symbolic links in the result (default)").NoOptDefVal = flagparser.NoArgSentinel
+	fs.VarPF(physicalFlag, "physical", "P", "resolve symbolic links before treating ..").NoOptDefVal = flagparser.NoArgSentinel
 
 	return func(ctx context.Context, callCtx *builtins.CallContext, args []string) builtins.Result {
 		if *helpFlag {
@@ -530,7 +525,7 @@ func newBoolSeqFlag(seq *int) *boolSeqFlag {
 func (f *boolSeqFlag) String() string { return "false" }
 
 func (f *boolSeqFlag) Set(s string) error {
-	if s != boolSeqSentinel {
+	if s != flagparser.NoArgSentinel {
 		return errBoolSeqValue
 	}
 	*f.seq++

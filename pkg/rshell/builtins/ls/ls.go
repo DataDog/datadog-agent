@@ -88,6 +88,7 @@ import (
 	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/rshell/builtins"
+	"github.com/DataDog/datadog-agent/pkg/rshell/builtins/internal/flagparser"
 )
 
 // maxRecursionDepth limits how deep -R will recurse to prevent stack overflow.
@@ -111,25 +112,25 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 	// This lets us determine which sort flag (-S or -t) was specified last.
 	fs.SortFlags = false
 
-	_ = fs.BoolP("all", "a", false, "do not ignore entries starting with .")
-	_ = fs.BoolP("almost-all", "A", false, "do not ignore . and ..")
-	dirOnly := fs.BoolP("directory", "d", false, "list directories themselves, not their contents")
-	reverse := fs.BoolP("reverse", "r", false, "reverse order while sorting")
-	_ = fs.BoolP("sort-size", "S", false, "sort by file size, largest first")
-	_ = fs.BoolP("sort-time", "t", false, "sort by modification time, newest first")
-	classify := fs.BoolP("classify", "F", false, "append indicator to entries")
-	appendSlash := fs.BoolP("append-slash", "p", false, "append / indicator to directories")
-	recursive := fs.BoolP("recursive", "R", false, "list subdirectories recursively")
-	longFmt := fs.BoolP("long", "l", false, "use a long listing format")
-	humanReadable := fs.BoolP("human-readable", "h", false, "with -l, print human-readable sizes")
+	_ = flagparser.RegisterNoArgBool(fs, "all", "a", "do not ignore entries starting with .")
+	_ = flagparser.RegisterNoArgBool(fs, "almost-all", "A", "do not ignore . and ..")
+	dirOnly := flagparser.RegisterNoArgBool(fs, "directory", "d", "list directories themselves, not their contents")
+	reverse := flagparser.RegisterNoArgBool(fs, "reverse", "r", "reverse order while sorting")
+	_ = flagparser.RegisterNoArgBool(fs, "sort-size", "S", "sort by file size, largest first")
+	_ = flagparser.RegisterNoArgBool(fs, "sort-time", "t", "sort by modification time, newest first")
+	classify := flagparser.RegisterNoArgBool(fs, "classify", "F", "append indicator to entries")
+	appendSlash := flagparser.RegisterNoArgBool(fs, "append-slash", "p", "append / indicator to directories")
+	recursive := flagparser.RegisterNoArgBool(fs, "recursive", "R", "list subdirectories recursively")
+	longFmt := flagparser.RegisterNoArgBool(fs, "long", "l", "use a long listing format")
+	humanReadable := flagparser.RegisterNoArgBool(fs, "human-readable", "h", "with -l, print human-readable sizes")
 	// -1 is the default in non-terminal (always true here), accepted for compat.
-	_ = fs.BoolP("one", "1", false, "list one file per line")
+	_ = flagparser.RegisterNoArgBool(fs, "one", "1", "list one file per line")
 	// Pagination flags (long-only, non-standard).
 	offset := fs.Int("offset", 0, "skip first N entries (pagination)")
 	limit := fs.Int("limit", 0, "show at most N entries (capped at MaxDirEntries)")
 
 	// Help flag (long-only; -h is taken by --human-readable).
-	help := fs.Bool("help", false, "print usage and exit")
+	help := flagparser.RegisterNoArgBool(fs, "help", "", "print usage and exit")
 
 	return func(ctx context.Context, callCtx *builtins.CallContext, args []string) builtins.Result {
 		if *help {
@@ -137,7 +138,7 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 			callCtx.Out("List directory contents.\n")
 			callCtx.Out("List information about the FILEs (the current directory by default).\n\n")
 			fs.SetOutput(callCtx.Stdout)
-			fs.PrintDefaults()
+			flagparser.PrintDefaults(fs)
 			return builtins.Result{}
 		}
 

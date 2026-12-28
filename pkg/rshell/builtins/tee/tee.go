@@ -213,24 +213,8 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 			callCtx.Out("Usage: tee [OPTION]... [FILE]...\n")
 			callCtx.Out("Copy standard input to standard output, making a copy in each FILE.\n\n")
 
-			// RegisterNoArgBool uses an unforgeable NUL sentinel for bare
-			// flags. Clear it while rendering defaults so help output
-			// contains no NUL byte.
-			var saved []*builtins.Flag
-			fs.VisitAll(func(flag *builtins.Flag) {
-				if flag.NoOptDefVal == flagparser.NoArgSentinel {
-					saved = append(saved, flag)
-					flag.NoOptDefVal = ""
-				}
-			})
-			defer func() {
-				for _, flag := range saved {
-					flag.NoOptDefVal = flagparser.NoArgSentinel
-				}
-			}()
-
 			fs.SetOutput(callCtx.Stdout)
-			fs.PrintDefaults()
+			flagparser.PrintDefaults(fs)
 			return builtins.Result{}
 		}
 

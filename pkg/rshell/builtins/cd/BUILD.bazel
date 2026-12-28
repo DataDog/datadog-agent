@@ -6,7 +6,10 @@ go_library(
     srcs = ["cd.go"],
     importpath = "github.com/DataDog/datadog-agent/pkg/rshell/builtins/cd",
     visibility = ["//visibility:public"],
-    deps = ["//pkg/rshell/builtins"],
+    deps = [
+        "//pkg/rshell/builtins",
+        "//pkg/rshell/builtins/internal/flagparser",
+    ],
 )
 
 dd_agent_go_test(
@@ -23,6 +26,7 @@ dd_agent_go_test(
     embed = [":cd"],
     deps = [
         "//pkg/rshell/builtins",
+        "//pkg/rshell/builtins/internal/flagparser",
         "//pkg/rshell/builtins/testutil",
         "//pkg/rshell/interp",
         "@com_github_stretchr_testify//assert",

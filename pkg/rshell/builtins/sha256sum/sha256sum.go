@@ -182,21 +182,8 @@ func printHelp(callCtx *builtins.CallContext, fs *builtins.FlagSet) {
 	callCtx.Out("Print or check SHA-256 checksums.\n")
 	callCtx.Out("With no FILE, or when FILE is -, read standard input.\n\n")
 
-	var saved []*builtins.Flag
-	fs.VisitAll(func(flag *builtins.Flag) {
-		if flag.NoOptDefVal == flagparser.NoArgSentinel {
-			saved = append(saved, flag)
-			flag.NoOptDefVal = ""
-		}
-	})
-	defer func() {
-		for _, flag := range saved {
-			flag.NoOptDefVal = flagparser.NoArgSentinel
-		}
-	}()
-
 	fs.SetOutput(callCtx.Stdout)
-	fs.PrintDefaults()
+	flagparser.PrintDefaults(fs)
 }
 
 func generateDigests(ctx context.Context, callCtx *builtins.CallContext, paths []string) builtins.Result {

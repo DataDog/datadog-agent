@@ -45,6 +45,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/DataDog/datadog-agent/pkg/rshell/builtins"
+	"github.com/DataDog/datadog-agent/pkg/rshell/builtins/internal/flagparser"
 	"github.com/DataDog/datadog-agent/pkg/rshell/builtins/internal/sizeparse"
 )
 
@@ -78,17 +79,17 @@ type flags struct {
 func makeFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 	options := flags{
 		units:      fs.StringArrayP("unit", "u", nil, "show logs for exact UNIT (repeatable)"),
-		kernel:     fs.BoolP("dmesg", "k", false, "show current-boot kernel messages"),
-		boot:       fs.BoolP("boot", "b", false, "show messages from the current boot"),
+		kernel:     flagparser.RegisterNoArgBool(fs, "dmesg", "k", "show current-boot kernel messages"),
+		boot:       flagparser.RegisterNoArgBool(fs, "boot", "b", "show messages from the current boot"),
 		lines:      fs.StringP("lines", "n", "100", "show at most COUNT entries (maximum 1000)"),
 		since:      fs.StringP("since", "S", "", "show entries newer than TIME or lookback duration"),
 		output:     fs.StringP("output", "o", "short", "output format: escaped short or raw cat"),
-		usage:      fs.Bool("disk-usage", false, "show allocated journal storage and exit"),
-		rotate:     fs.Bool("rotate", false, "archive active journal files and wait for completion"),
+		usage:      flagparser.RegisterNoArgBool(fs, "disk-usage", "", "show allocated journal storage and exit"),
+		rotate:     flagparser.RegisterNoArgBool(fs, "rotate", "", "archive active journal files and wait for completion"),
 		vacuumSize: fs.String("vacuum-size", "", "remove oldest eligible archives until total allocated journal storage (active plus archived) is at or below SIZE; requires --vacuum-time"),
 		vacuumTime: fs.String("vacuum-time", "", "alone, remove archives older than AGE; with --vacuum-size, set the minimum deletion age"),
-		dryRun:     fs.Bool("dry-run", false, "report cleanup without deleting archives"),
-		help:       fs.BoolP("help", "h", false, "print usage and exit"),
+		dryRun:     flagparser.RegisterNoArgBool(fs, "dry-run", "", "report cleanup without deleting archives"),
+		help:       flagparser.RegisterNoArgBool(fs, "help", "h", "print usage and exit"),
 	}
 	return options.run(fs)
 }
@@ -100,7 +101,7 @@ func (options flags) run(fs *builtins.FlagSet) builtins.HandlerFunc {
 			callCtx.Out("Show a bounded selection of logs from the configured systemd target.\n")
 			callCtx.Out("Queries require exact unit scopes or the current-boot kernel scope.\n\n")
 			fs.SetOutput(callCtx.Stdout)
-			fs.PrintDefaults()
+			flagparser.PrintDefaults(fs)
 			return builtins.Result{}
 		}
 		if len(args) > 0 {

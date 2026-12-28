@@ -35,6 +35,7 @@ import (
 	"strings"
 
 	"github.com/DataDog/datadog-agent/pkg/rshell/builtins"
+	"github.com/DataDog/datadog-agent/pkg/rshell/builtins/internal/flagparser"
 	"github.com/DataDog/datadog-agent/pkg/rshell/internal/version"
 )
 
@@ -51,8 +52,8 @@ func printUsage(callCtx *builtins.CallContext) {
 }
 
 func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
-	helpFlag := fs.Bool("help", false, "print usage and exit")
-	allFlag := fs.Bool("all", false, "show commands disabled by policy with descriptions; ignored when a topic is given")
+	helpFlag := flagparser.RegisterNoArgBool(fs, "help", "", "print usage and exit")
+	allFlag := flagparser.RegisterNoArgBool(fs, "all", "", "show commands disabled by policy with descriptions; ignored when a topic is given")
 
 	return func(ctx context.Context, callCtx *builtins.CallContext, args []string) builtins.Result {
 		if *helpFlag {

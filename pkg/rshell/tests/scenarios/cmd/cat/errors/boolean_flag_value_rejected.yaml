@@ -1,0 +1,10 @@
+description: cat rejects --number=false (GNU no-argument refusal, regression for DataDog/rshell#661).
+input:
+  script: |+
+    cat --number=false
+expect:
+  stdout: ""
+  stderr: |+
+    cat: option '--number' doesn't allow an argument
+    Try 'cat --help' for more information.
+  exit_code: 1

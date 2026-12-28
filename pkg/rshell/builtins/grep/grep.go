@@ -122,6 +122,7 @@ import (
 	"strings"
 
 	"github.com/DataDog/datadog-agent/pkg/rshell/builtins"
+	"github.com/DataDog/datadog-agent/pkg/rshell/builtins/internal/flagparser"
 )
 
 // Cmd is the grep builtin command descriptor.
@@ -162,40 +163,40 @@ const (
 
 func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 	// Binary mode flag.
-	textMode := fs.BoolP("text", "a", false, "process binary file as if it were text")
+	textMode := flagparser.RegisterNoArgBool(fs, "text", "a", "process binary file as if it were text")
 
 	// Pattern mode flags.
-	extendedRegexp := fs.BoolP("extended-regexp", "E", false, "use extended regular expressions")
-	fixedStrings := fs.BoolP("fixed-strings", "F", false, "interpret pattern as fixed strings")
-	basicRegexp := fs.BoolP("basic-regexp", "G", false, "use basic regular expressions (default)")
+	extendedRegexp := flagparser.RegisterNoArgBool(fs, "extended-regexp", "E", "use extended regular expressions")
+	fixedStrings := flagparser.RegisterNoArgBool(fs, "fixed-strings", "F", "interpret pattern as fixed strings")
+	basicRegexp := flagparser.RegisterNoArgBool(fs, "basic-regexp", "G", "use basic regular expressions (default)")
 
 	// Matching flags.
-	ignoreCase := fs.BoolP("ignore-case", "i", false, "ignore case distinctions")
-	invertMatch := fs.BoolP("invert-match", "v", false, "select non-matching lines")
-	wordRegexp := fs.BoolP("word-regexp", "w", false, "match only whole words")
-	lineRegexp := fs.BoolP("line-regexp", "x", false, "match only whole lines")
+	ignoreCase := flagparser.RegisterNoArgBool(fs, "ignore-case", "i", "ignore case distinctions")
+	invertMatch := flagparser.RegisterNoArgBool(fs, "invert-match", "v", "select non-matching lines")
+	wordRegexp := flagparser.RegisterNoArgBool(fs, "word-regexp", "w", "match only whole words")
+	lineRegexp := flagparser.RegisterNoArgBool(fs, "line-regexp", "x", "match only whole lines")
 
 	// Output flags.
-	count := fs.BoolP("count", "c", false, "print only a count of matching lines per file")
+	count := flagparser.RegisterNoArgBool(fs, "count", "c", "print only a count of matching lines per file")
 	var outputSeq int
 	filesWithMatches := newOrderedBoolFlag(&outputSeq)
 	filesWithoutMatch := newOrderedBoolFlag(&outputSeq)
 	fs.VarP(filesWithMatches, "files-with-matches", "l", "print only names of files with matches")
 	fs.VarP(filesWithoutMatch, "files-without-match", "L", "print only names of files without matches")
-	fs.Lookup("files-with-matches").NoOptDefVal = "true"
-	fs.Lookup("files-without-match").NoOptDefVal = "true"
-	lineNumber := fs.BoolP("line-number", "n", false, "prefix output with line numbers")
+	fs.Lookup("files-with-matches").NoOptDefVal = flagparser.NoArgSentinel
+	fs.Lookup("files-without-match").NoOptDefVal = flagparser.NoArgSentinel
+	lineNumber := flagparser.RegisterNoArgBool(fs, "line-number", "n", "prefix output with line numbers")
 	var filenameSeq int
 	withFilename := newOrderedBoolFlag(&filenameSeq)
 	noFilename := newOrderedBoolFlag(&filenameSeq)
 	fs.VarP(withFilename, "with-filename", "H", "always print filename prefix")
 	fs.VarP(noFilename, "no-filename", "h", "suppress filename prefix")
-	fs.Lookup("with-filename").NoOptDefVal = "true"
-	fs.Lookup("no-filename").NoOptDefVal = "true"
-	onlyMatching := fs.BoolP("only-matching", "o", false, "print only the matched parts")
-	quiet := fs.BoolP("quiet", "q", false, "suppress all output")
-	_ = fs.Bool("silent", false, "alias for --quiet")
-	noMessages := fs.BoolP("no-messages", "s", false, "suppress error messages")
+	fs.Lookup("with-filename").NoOptDefVal = flagparser.NoArgSentinel
+	fs.Lookup("no-filename").NoOptDefVal = flagparser.NoArgSentinel
+	onlyMatching := flagparser.RegisterNoArgBool(fs, "only-matching", "o", "print only the matched parts")
+	quiet := flagparser.RegisterNoArgBool(fs, "quiet", "q", "suppress all output")
+	_ = flagparser.RegisterNoArgBool(fs, "silent", "", "alias for --quiet")
+	noMessages := flagparser.RegisterNoArgBool(fs, "no-messages", "s", "suppress error messages")
 	maxCount := fs.IntP("max-count", "m", -1, "stop after NUM matches per file")
 
 	// Context flags.
@@ -208,7 +209,7 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 	fs.VarP(&patterns, "regexp", "e", "use PATTERN as the pattern")
 
 	// Help flag (long-only; -h is taken by --no-filename).
-	help := fs.Bool("help", false, "print usage and exit")
+	help := flagparser.RegisterNoArgBool(fs, "help", "", "print usage and exit")
 
 	return func(ctx context.Context, callCtx *builtins.CallContext, args []string) builtins.Result {
 		if *help {
@@ -216,7 +217,7 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 			callCtx.Out("Search for PATTERN in each FILE.\n")
 			callCtx.Out("When FILE is -, read standard input. With no FILE, read standard input.\n\n")
 			fs.SetOutput(callCtx.Stdout)
-			fs.PrintDefaults()
+			flagparser.PrintDefaults(fs)
 			return builtins.Result{}
 		}
 
@@ -419,13 +420,8 @@ func (f *orderedBoolFlag) String() string {
 }
 
 func (f *orderedBoolFlag) Set(s string) error {
-	b, err := strconv.ParseBool(s)
-	if err != nil {
-		return err
-	}
-	if !b {
-		f.pos = 0
-		return nil
+	if s != flagparser.NoArgSentinel {
+		return errors.New("flag does not allow an argument")
 	}
 	*f.seq = *f.seq + 1
 	f.pos = *f.seq

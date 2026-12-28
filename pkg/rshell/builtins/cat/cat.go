@@ -73,6 +73,7 @@ import (
 	"os"
 
 	"github.com/DataDog/datadog-agent/pkg/rshell/builtins"
+	"github.com/DataDog/datadog-agent/pkg/rshell/builtins/internal/flagparser"
 )
 
 // Cmd is the cat builtin command descriptor.
@@ -94,17 +95,17 @@ const (
 )
 
 func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
-	help := fs.Bool("help", false, "print usage and exit")
-	number := fs.BoolP("number", "n", false, "number all output lines")
-	numberNonblank := fs.BoolP("number-nonblank", "b", false, "number non-blank output lines, overrides -n")
-	squeezeBlank := fs.BoolP("squeeze-blank", "s", false, "suppress repeated empty output lines")
-	showEnds := fs.BoolP("show-ends", "E", false, "display $ at end of each line")
-	showTabs := fs.BoolP("show-tabs", "T", false, "display TAB characters as ^I")
-	showNonprinting := fs.BoolP("show-nonprinting", "v", false, "use ^ and M- notation, except for LFD and TAB")
-	showAll := fs.BoolP("show-all", "A", false, "equivalent to -vET")
-	flagE := fs.BoolP("show-nonprinting-ends", "e", false, "equivalent to -vE")
-	flagT := fs.BoolP("show-nonprinting-tabs", "t", false, "equivalent to -vT")
-	_ = fs.BoolP("unbuffered", "u", false, "ignored")
+	help := flagparser.RegisterNoArgBool(fs, "help", "", "print usage and exit")
+	number := flagparser.RegisterNoArgBool(fs, "number", "n", "number all output lines")
+	numberNonblank := flagparser.RegisterNoArgBool(fs, "number-nonblank", "b", "number non-blank output lines, overrides -n")
+	squeezeBlank := flagparser.RegisterNoArgBool(fs, "squeeze-blank", "s", "suppress repeated empty output lines")
+	showEnds := flagparser.RegisterNoArgBool(fs, "show-ends", "E", "display $ at end of each line")
+	showTabs := flagparser.RegisterNoArgBool(fs, "show-tabs", "T", "display TAB characters as ^I")
+	showNonprinting := flagparser.RegisterNoArgBool(fs, "show-nonprinting", "v", "use ^ and M- notation, except for LFD and TAB")
+	showAll := flagparser.RegisterNoArgBool(fs, "show-all", "A", "equivalent to -vET")
+	flagE := flagparser.RegisterNoArgBool(fs, "show-nonprinting-ends", "e", "equivalent to -vE")
+	flagT := flagparser.RegisterNoArgBool(fs, "show-nonprinting-tabs", "t", "equivalent to -vT")
+	_ = flagparser.RegisterNoArgBool(fs, "unbuffered", "u", "ignored")
 
 	return func(ctx context.Context, callCtx *builtins.CallContext, files []string) builtins.Result {
 		if *help {
@@ -112,7 +113,7 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 			callCtx.Out("Concatenate FILE(s) to standard output.\n")
 			callCtx.Out("With no FILE, or when FILE is -, read standard input.\n\n")
 			fs.SetOutput(callCtx.Stdout)
-			fs.PrintDefaults()
+			flagparser.PrintDefaults(fs)
 			return builtins.Result{}
 		}
 

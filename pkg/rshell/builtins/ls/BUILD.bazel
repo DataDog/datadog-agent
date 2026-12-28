@@ -10,7 +10,10 @@ go_library(
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/rshell/builtins/ls",
     visibility = ["//visibility:public"],
-    deps = ["//pkg/rshell/builtins"],
+    deps = [
+        "//pkg/rshell/builtins",
+        "//pkg/rshell/builtins/internal/flagparser",
+    ],
 )
 
 dd_agent_go_test(

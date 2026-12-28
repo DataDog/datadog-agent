@@ -22,6 +22,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/DataDog/datadog-agent/pkg/rshell/builtins"
+	"github.com/DataDog/datadog-agent/pkg/rshell/builtins/internal/flagparser"
 )
 
 const (
@@ -51,14 +52,14 @@ type flags struct {
 }
 
 func makeFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
-	_ = fs.Bool("system", false, "operate on the configured system manager (accepted for compatibility)")
-	_ = fs.Bool("no-pager", false, "do not invoke a pager (accepted for compatibility)")
+	_ = flagparser.RegisterNoArgBool(fs, "system", "", "operate on the configured system manager (accepted for compatibility)")
+	_ = flagparser.RegisterNoArgBool(fs, "no-pager", "", "do not invoke a pager (accepted for compatibility)")
 	options := flags{
-		all:       fs.BoolP("all", "a", false, "include inactive read-authorized units in list-units"),
+		all:       flagparser.RegisterNoArgBool(fs, "all", "a", "include inactive read-authorized units in list-units"),
 		unitTypes: fs.StringArrayP("type", "t", nil, "list only unit TYPE (repeatable or comma-separated)"),
 		states:    fs.StringArray("state", nil, "list only unit STATE (repeatable or comma-separated)"),
-		noLegend:  fs.Bool("no-legend", false, "omit the list-units header and restriction summary"),
-		help:      fs.BoolP("help", "h", false, "print usage and exit"),
+		noLegend:  flagparser.RegisterNoArgBool(fs, "no-legend", "", "omit the list-units header and restriction summary"),
+		help:      flagparser.RegisterNoArgBool(fs, "help", "h", "print usage and exit"),
 	}
 	return options.run(fs)
 }
@@ -132,7 +133,7 @@ func printHelp(callCtx *builtins.CallContext, fs *builtins.FlagSet) {
 	callCtx.Out("enable/disable also reload the whole configured manager.\n\n")
 	callCtx.Out("Options are accepted only by the commands described in their help text:\n")
 	fs.SetOutput(callCtx.Stdout)
-	fs.PrintDefaults()
+	flagparser.PrintDefaults(fs)
 }
 
 func rejectFlags(callCtx *builtins.CallContext, fs *builtins.FlagSet, verb string, allowed ...string) (builtins.Result, bool) {

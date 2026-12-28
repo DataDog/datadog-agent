@@ -55,6 +55,7 @@ import (
 	"strings"
 
 	"github.com/DataDog/datadog-agent/pkg/rshell/builtins"
+	"github.com/DataDog/datadog-agent/pkg/rshell/builtins/internal/flagparser"
 )
 
 // Cmd is the pwd builtin command descriptor. Help is intentionally not
@@ -75,15 +76,8 @@ const maxSymlinkHops = 40
 // errSymlinkLoop is returned when -P resolution exceeds maxSymlinkHops.
 var errSymlinkLoop = errors.New("too many levels of symbolic links")
 
-// boolSeqSentinel is the NoOptDefVal we register for -L/-P. pflag passes
-// this exact string to Set when the user types the bare flag form
-// (`pwd -P`). Any other value — including the literal "true" supplied
-// via `--physical=true` — fails the equality check in Set and is
-// rejected as "option doesn't allow an argument", matching GNU.
-const boolSeqSentinel = "\x00rshell:pwd:bare\x00"
-
 func makeFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
-	helpFlag := fs.BoolP("help", "h", false, "print usage and exit")
+	helpFlag := flagparser.RegisterNoArgBool(fs, "help", "h", "print usage and exit")
 
 	// -L and -P share a sequence counter so that after parsing we can
 	// compare their pos fields to determine which appeared last on the
@@ -92,16 +86,11 @@ func makeFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 	// pflag.FlagSet.Visit because Visit walks in lexicographical (or
 	// declaration) order — never command-line order — which would make
 	// `-P -L` always pick the wrong mode.
-	//
-	// boolSeqFlag.Set also rejects explicit values (e.g. --logical=foo
-	// or --physical=false). NoOptDefVal="true" lets pflag accept the
-	// bare flag form; any other value yields an error, matching GNU
-	// `/bin/pwd --physical=false`.
 	var modeSeq int
 	logicalFlag := newBoolSeqFlag(&modeSeq)
 	physicalFlag := newBoolSeqFlag(&modeSeq)
-	fs.VarPF(logicalFlag, "logical", "L", "use the shell's working directory, even if it contains symlinks (default)").NoOptDefVal = boolSeqSentinel
-	fs.VarPF(physicalFlag, "physical", "P", "resolve all symlinks before printing the path").NoOptDefVal = boolSeqSentinel
+	fs.VarPF(logicalFlag, "logical", "L", "use the shell's working directory, even if it contains symlinks (default)").NoOptDefVal = flagparser.NoArgSentinel
+	fs.VarPF(physicalFlag, "physical", "P", "resolve all symlinks before printing the path").NoOptDefVal = flagparser.NoArgSentinel
 
 	return func(ctx context.Context, callCtx *builtins.CallContext, _ []string) builtins.Result {
 		if *helpFlag {
@@ -177,12 +166,12 @@ func newBoolSeqFlag(seq *int) *boolSeqFlag {
 func (f *boolSeqFlag) String() string { return "false" }
 
 func (f *boolSeqFlag) Set(s string) error {
-	// pflag passes NoOptDefVal (boolSeqSentinel) when the user types the
-	// bare flag form, and the user-supplied value for `--flag=value`.
-	// Reject anything that isn't the sentinel — including the literal
-	// "true", which GNU `/bin/pwd --physical=true` also rejects.
-	if s != boolSeqSentinel {
-		return errors.New("option doesn't allow an argument")
+	// pflag passes NoOptDefVal (flagparser.NoArgSentinel) when the user types
+	// the bare flag form, and the user-supplied value for `--flag=value`.
+	// Returning "flag does not allow an argument" lets flagparser.RewriteError
+	// translate to GNU getopt wording.
+	if s != flagparser.NoArgSentinel {
+		return errors.New("flag does not allow an argument")
 	}
 	*f.seq++
 	f.pos = *f.seq

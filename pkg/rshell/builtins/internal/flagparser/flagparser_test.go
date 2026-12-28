@@ -6,7 +6,9 @@
 package flagparser
 
 import (
+	"bytes"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/spf13/pflag"
@@ -257,5 +259,41 @@ func TestRewriteError(t *testing.T) {
 				t.Errorf("RewriteError(%q, %v) = %q, want %q", tt.in, tt.args, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestRegisterNoArgBoolAndPrintDefaults(t *testing.T) {
+	fs := pflag.NewFlagSet("demo", pflag.ContinueOnError)
+	verbose := RegisterNoArgBool(fs, "verbose", "v", "verbose output")
+	longOnly := RegisterNoArgBool(fs, "total", "", "print total")
+
+	if err := fs.Parse([]string{"-v", "--total"}); err != nil {
+		t.Fatalf("bare flags failed: %v", err)
+	}
+	if !*verbose || !*longOnly {
+		t.Fatalf("expected both flags true, got verbose=%v total=%v", *verbose, *longOnly)
+	}
+
+	for _, bad := range [][]string{{"--verbose=true"}, {"--verbose=false"}, {"-v=false"}, {"--total=true"}} {
+		fsBad := pflag.NewFlagSet("demo", pflag.ContinueOnError)
+		RegisterNoArgBool(fsBad, "verbose", "v", "verbose output")
+		RegisterNoArgBool(fsBad, "total", "", "print total")
+		err := fsBad.Parse(bad)
+		if err == nil {
+			t.Fatalf("expected error for %v, got nil", bad)
+		}
+		if !strings.Contains(err.Error(), "flag does not allow an argument") {
+			t.Fatalf("unexpected error for %v: %v", bad, err)
+		}
+	}
+
+	var buf bytes.Buffer
+	fs.SetOutput(&buf)
+	PrintDefaults(fs)
+	if strings.ContainsRune(buf.String(), '\x00') {
+		t.Fatalf("PrintDefaults leaked NUL byte into output: %q", buf.String())
+	}
+	if fs.Lookup("verbose").NoOptDefVal != NoArgSentinel || fs.Lookup("total").NoOptDefVal != NoArgSentinel {
+		t.Fatalf("PrintDefaults did not restore NoArgSentinel")
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/DataDog/datadog-agent/pkg/rshell/builtins"
+	"github.com/DataDog/datadog-agent/pkg/rshell/builtins/internal/flagparser"
 )
 
 const (
@@ -103,13 +104,13 @@ func (f *bindingFlag) Set(text string) error {
 }
 
 func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
-	compact := fs.BoolP("compact-output", "c", false, "produce compact JSON output")
-	rawOutput := fs.BoolP("raw-output", "r", false, "output strings without JSON quoting")
-	exitStatus := fs.BoolP("exit-status", "e", false, "set status from the last output value")
-	nullInput := fs.BoolP("null-input", "n", false, "use null as one input without reading files")
-	slurp := fs.BoolP("slurp", "s", false, "read all inputs into an array")
-	rawInput := fs.BoolP("raw-input", "R", false, "read each input line as a string")
-	help := fs.BoolP("help", "h", false, "print usage and exit")
+	compact := flagparser.RegisterNoArgBool(fs, "compact-output", "c", "produce compact JSON output")
+	rawOutput := flagparser.RegisterNoArgBool(fs, "raw-output", "r", "output strings without JSON quoting")
+	exitStatus := flagparser.RegisterNoArgBool(fs, "exit-status", "e", "set status from the last output value")
+	nullInput := flagparser.RegisterNoArgBool(fs, "null-input", "n", "use null as one input without reading files")
+	slurp := flagparser.RegisterNoArgBool(fs, "slurp", "s", "read all inputs into an array")
+	rawInput := flagparser.RegisterNoArgBool(fs, "raw-input", "R", "read each input line as a string")
+	help := flagparser.RegisterNoArgBool(fs, "help", "h", "print usage and exit")
 	collector := &bindingCollector{}
 	fs.Var(&bindingFlag{collector: collector}, "arg", "bind $NAME to string VALUE")
 	fs.Var(&bindingFlag{collector: collector, isJSON: true}, "argjson", "bind $NAME to JSON VALUE")
@@ -124,7 +125,7 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 			callCtx.Out("Process JSON using a bounded, read-only jq filter subset.\n")
 			callCtx.Out("With no FILE, or when FILE is -, read standard input.\n\n")
 			fs.SetOutput(callCtx.Stdout)
-			fs.PrintDefaults()
+			flagparser.PrintDefaults(fs)
 			return builtins.Result{}
 		}
 		for i, arg := range args {
@@ -273,7 +274,7 @@ func normalizeVariableArgs(args []string) []string {
 					break
 				}
 			}
-			if helpIndex >= 0 {
+			if helpIndex >= 0 && (helpIndex+1 == len(arg) || arg[helpIndex+1] != '=') {
 				if helpIndex > 1 {
 					out = append(out, "-"+arg[1:helpIndex])
 				}

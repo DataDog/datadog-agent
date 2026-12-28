@@ -459,29 +459,23 @@ func TestDuLastDereferenceFlagWins(t *testing.T) {
 	})
 }
 
-// TestDuExplicitFalseClearsFlag guards against the seqBool bug where
-// `--flag=false` still recorded a position in the last-wins sequence,
-// causing it to be picked even though the user explicitly disabled
-// the option.
-func TestDuExplicitFalseClearsFlag(t *testing.T) {
-	if !canSymlink() {
-		t.Skip("symlinks unavailable")
-	}
+// TestDuExplicitValueRejected guards against seqBool accepting `--flag=value`
+// forms (GNU du rejects explicit values on all no-argument boolean options).
+func TestDuExplicitValueRejected(t *testing.T) {
 	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "target"), make([]byte, 4096), 0o644))
-	require.NoError(t, os.Symlink("target", filepath.Join(dir, "link")))
-
-	// `du --dereference=false link` must NOT follow the symlink — the
-	// explicit false should cancel any -L-equivalent semantics.
-	stdout, _, code := cmdRun(t, "du --dereference=false -b link", dir)
-	assert.Equal(t, 0, code)
-	assert.NotEqual(t, "4096\tlink\n", stdout, "--dereference=false must not follow link")
-
-	// `du --bytes=false --apparent-size link` should NOT enable bytes
-	// mode (it should fall back to apparent-size in default kilobytes).
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "f.bin"), make([]byte, 1500), 0o644))
-	stdoutBytes, _, _ := cmdRun(t, "du --bytes=false --apparent-size f.bin", dir)
-	assert.NotEqual(t, "1500\tf.bin\n", stdoutBytes, "--bytes=false must not enable bytes mode")
+
+	for _, cmd := range []string{
+		"du --dereference=false -b f.bin",
+		"du --dereference=true f.bin",
+		"du --bytes=false --apparent-size f.bin",
+		"du --summarize=true f.bin",
+	} {
+		stdout, stderr, code := cmdRun(t, cmd, dir)
+		assert.Equal(t, 1, code, "command: %s", cmd)
+		assert.Empty(t, stdout, "command: %s", cmd)
+		assert.Contains(t, stderr, "doesn't allow an argument", "command: %s", cmd)
+	}
 }
 
 // TestDuRepeatedSizeFlagWins covers the same last-wins property for

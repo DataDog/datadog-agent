@@ -103,6 +103,7 @@ import (
 	"strings"
 
 	"github.com/DataDog/datadog-agent/pkg/rshell/builtins"
+	"github.com/DataDog/datadog-agent/pkg/rshell/builtins/internal/flagparser"
 )
 
 // Cmd is the ntfs-du builtin command descriptor.
@@ -164,7 +165,7 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 	// shape rather than alphabetical.
 	fs.SortFlags = false
 
-	apparent := fs.Bool("apparent-size", false, "report apparent (logical content) size instead of the default on-disk allocation; on-disk is the clusters actually used (\"size on disk\": reflects cluster rounding, sparse files, and compression)")
+	apparent := flagparser.RegisterNoArgBool(fs, "apparent-size", "", "report apparent (logical content) size instead of the default on-disk allocation; on-disk is the clusters actually used (\"size on disk\": reflects cluster rounding, sparse files, and compression)")
 	topFiles := fs.Int("top-files", 10, "report the N largest files (0 disables, max 1000)")
 	topExt := fs.Int("top-ext", 10, "report the N largest extensions by size (0 disables, max 64)")
 	maxDepth := fs.IntP("max-depth", "d", 1, "folder tree depth from the target (0 = no tree, max 16)")
@@ -176,7 +177,7 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 	findRegex := fs.StringArray("find-regex", nil, "find files whose basename matches this RE2 regex (repeatable)")
 	findLimit := fs.Int("find-limit", 100, "cap each --find query's results (max 1000)")
 	output := fs.String("output", "json", "output format (currently only \"json\")")
-	helpFlag := fs.BoolP("help", "h", false, "print usage and exit")
+	helpFlag := flagparser.RegisterNoArgBool(fs, "help", "h", "print usage and exit")
 
 	return func(ctx context.Context, callCtx *builtins.CallContext, args []string) builtins.Result {
 		// Validate explicitly-set flag values BEFORE the --help short-circuit,
@@ -249,7 +250,7 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 			callCtx.Out("volume by reading the raw $MFT.\n")
 			callCtx.Out("Windows only; requires Administrator. With no FOLDER, scans the\n")
 			callCtx.Out("root of the drive containing the current working directory.\n\n")
-			fs.PrintDefaults()
+			flagparser.PrintDefaults(fs)
 			return builtins.Result{}
 		}
 

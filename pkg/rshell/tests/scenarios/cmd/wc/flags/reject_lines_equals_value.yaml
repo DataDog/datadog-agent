@@ -1,0 +1,18 @@
+# wc -l / --lines is a no-argument option; explicit values are rejected.
+description: wc rejects --lines=true (GNU no-argument refusal).
+setup:
+  files:
+    - path: data.txt
+      content: "a\nb\n"
+input:
+  allowed_paths: ["$DIR"]
+  script: |+
+    wc --lines=true data.txt; echo "code:$?"
+expect:
+  stdout: |+
+    code:1
+  stderr: |+
+    wc: option '--lines' doesn't allow an argument
+    Try 'wc --help' for more information.
+  exit_code: 0
+skip_assert_against_bash: true

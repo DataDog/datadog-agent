@@ -57,6 +57,7 @@ import (
 	"strconv"
 
 	"github.com/DataDog/datadog-agent/pkg/rshell/builtins"
+	"github.com/DataDog/datadog-agent/pkg/rshell/builtins/internal/flagparser"
 )
 
 // Cmd is the head builtin command descriptor.
@@ -88,20 +89,21 @@ const MaxLineBytes = 1 << 20 // 1 MiB
 // returns a bound handler whose flag variables are captured by closure. The
 // framework calls Parse and passes positional arguments to the handler.
 func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
-	help := fs.BoolP("help", "h", false, "print usage and exit")
+	help := flagparser.RegisterNoArgBool(fs, "help", "h", "print usage and exit")
 
 	// quietFlag, silentFlag, and verboseFlag share a sequence counter so that
 	// after parsing we can determine which of -q/--quiet/--silent/-v/--verbose
 	// appeared last on the command line — the last flag wins, matching GNU head.
-	// NoOptDefVal is set to "true" so pflag treats these as boolean flags that
-	// can be given without a "=value" argument (e.g. "--quiet" not "--quiet=true").
+	// NoOptDefVal is the unforgeable NUL sentinel so pflag treats these as GNU
+	// no-argument boolean flags: bare "--quiet" works while "--quiet=true" /
+	// "--quiet=false" are rejected.
 	var headerSeq int
 	quietFlag := newBoolSeqFlag(&headerSeq)
 	silentFlag := newBoolSeqFlag(&headerSeq)
 	verboseFlag := newBoolSeqFlag(&headerSeq)
-	fs.VarPF(quietFlag, "quiet", "q", "never print file name headers").NoOptDefVal = "true"
-	fs.VarPF(silentFlag, "silent", "", "alias for --quiet").NoOptDefVal = "true"
-	fs.VarPF(verboseFlag, "verbose", "v", "always print file name headers").NoOptDefVal = "true"
+	fs.VarPF(quietFlag, "quiet", "q", "never print file name headers").NoOptDefVal = flagparser.NoArgSentinel
+	fs.VarPF(silentFlag, "silent", "", "alias for --quiet").NoOptDefVal = flagparser.NoArgSentinel
+	fs.VarPF(verboseFlag, "verbose", "v", "always print file name headers").NoOptDefVal = flagparser.NoArgSentinel
 
 	// linesFlag and bytesFlag share a sequence counter so that after parsing
 	// we can compare their pos fields to determine which appeared last on the
@@ -144,7 +146,7 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 			callCtx.Out("Print the first 10 lines of each FILE to standard output.\n")
 			callCtx.Out("With no FILE, or when FILE is -, read standard input.\n\n")
 			fs.SetOutput(callCtx.Stdout)
-			fs.PrintDefaults()
+			flagparser.PrintDefaults(fs)
 			return builtins.Result{}
 		}
 
@@ -464,12 +466,11 @@ func newBoolSeqFlag(seq *int) *boolSeqFlag {
 
 func (f *boolSeqFlag) String() string { return "false" }
 func (f *boolSeqFlag) Set(s string) error {
-	// GNU head rejects --quiet=<value> and --verbose=<value> with an error.
-	// With NoOptDefVal = "true", pflag calls Set("true") for bare --quiet and
-	// Set("<value>") when an explicit =<value> is given. We accept only "true"
-	// (the NoOptDefVal) and reject any other value to match GNU head behaviour.
-	if s != "true" {
-		return errors.New("option doesn't allow an argument")
+	// GNU head rejects --quiet=<value> and --verbose=<value> for every value,
+	// including =true. Returning "flag does not allow an argument" lets
+	// flagparser.RewriteError translate to GNU getopt wording.
+	if s != flagparser.NoArgSentinel {
+		return errors.New("flag does not allow an argument")
 	}
 	*f.seq++
 	f.pos = *f.seq

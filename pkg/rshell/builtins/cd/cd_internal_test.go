@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/DataDog/datadog-agent/pkg/rshell/builtins"
+	"github.com/DataDog/datadog-agent/pkg/rshell/builtins/internal/flagparser"
 )
 
 // absRoot is an absolute root suitable for tests on the host platform:
@@ -87,12 +88,12 @@ func TestBoolSeqFlagStringIsFalse(t *testing.T) {
 func TestBoolSeqFlagSetSentinelOnly(t *testing.T) {
 	seq := 0
 	f := newBoolSeqFlag(&seq)
-	assert.NoError(t, f.Set(boolSeqSentinel))
+	assert.NoError(t, f.Set(flagparser.NoArgSentinel))
 	assert.Equal(t, 1, f.pos)
 
 	// A second value increments.
 	g := newBoolSeqFlag(&seq)
-	assert.NoError(t, g.Set(boolSeqSentinel))
+	assert.NoError(t, g.Set(flagparser.NoArgSentinel))
 	assert.Equal(t, 2, g.pos)
 }
 

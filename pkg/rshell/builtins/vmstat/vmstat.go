@@ -81,6 +81,7 @@ import (
 	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/rshell/builtins"
+	"github.com/DataDog/datadog-agent/pkg/rshell/builtins/internal/flagparser"
 	"github.com/DataDog/datadog-agent/pkg/rshell/builtins/internal/procpath"
 	ivmstat "github.com/DataDog/datadog-agent/pkg/rshell/builtins/internal/vmstat"
 )
@@ -118,10 +119,10 @@ type flags struct {
 
 func makeFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 	f := &flags{
-		help:   fs.BoolP("help", "h", false, "print usage and exit"),
-		active: fs.BoolP("active", "a", false, "display active and inactive memory instead of buffers and cache"),
-		wide:   fs.BoolP("wide", "w", false, "use wider field widths"),
-		stats:  fs.BoolP("stats", "s", false, "display a full set of event-counter statistics, one per line"),
+		help:   flagparser.RegisterNoArgBool(fs, "help", "h", "print usage and exit"),
+		active: flagparser.RegisterNoArgBool(fs, "active", "a", "display active and inactive memory instead of buffers and cache"),
+		wide:   flagparser.RegisterNoArgBool(fs, "wide", "w", "use wider field widths"),
+		stats:  flagparser.RegisterNoArgBool(fs, "stats", "s", "display a full set of event-counter statistics, one per line"),
 		unit:   fs.StringP("unit", "S", "K", "scale memory and swap-rate columns by unit: k|K|m|M (1000|1024|1e6|2^20 bytes)"),
 	}
 
@@ -643,5 +644,5 @@ func printHelp(callCtx *builtins.CallContext, fs *builtins.FlagSet) {
 	callCtx.Out("With delay and count (whole seconds / positive row count), sample\n")
 	callCtx.Out("repeatedly for at most 29 seconds of total wait time.\n\n")
 	fs.SetOutput(callCtx.Stdout)
-	fs.PrintDefaults()
+	flagparser.PrintDefaults(fs)
 }

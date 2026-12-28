@@ -245,18 +245,16 @@ func (e *expressionSlice) Type() string { return "string" }
 
 // registerFlags sets up sed flags and returns the handler.
 func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
-	help := fs.BoolP("help", "h", false, "print usage and exit")
-	quiet := fs.BoolP("quiet", "n", false, "suppress automatic printing of pattern space")
-	fs.Lookup("quiet").NoOptDefVal = "true"
+	help := flagparser.RegisterNoArgBool(fs, "help", "h", "print usage and exit")
+	quiet := flagparser.RegisterNoArgBool(fs, "quiet", "n", "suppress automatic printing of pattern space")
 	// --silent is an alias for --quiet.
-	silent := fs.Bool("silent", false, "alias for --quiet")
-	fs.Lookup("silent").NoOptDefVal = "true"
+	silent := flagparser.RegisterNoArgBool(fs, "silent", "", "alias for --quiet")
 
 	var expressions expressionSlice
 	fs.VarP(&expressions, "expression", "e", "add script commands")
 
-	extendedE := fs.BoolP("regexp-extended", "E", false, "use extended regular expressions")
-	extendedR := fs.BoolP("regexp-extended-r", "r", false, "use extended regular expressions (GNU alias for -E)")
+	extendedE := flagparser.RegisterNoArgBool(fs, "regexp-extended", "E", "use extended regular expressions")
+	extendedR := flagparser.RegisterNoArgBool(fs, "regexp-extended-r", "r", "use extended regular expressions (GNU alias for -E)")
 	fs.Lookup("regexp-extended-r").Hidden = true
 
 	// inPlace uses RegisterNoArgBool (not fs.BoolP) so that an explicit
@@ -304,26 +302,8 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 			callCtx.Out("Usage: sed [OPTION]... [script] [FILE]...\n")
 			callCtx.Out("Stream editor for filtering and transforming text.\n")
 			callCtx.Out("With no FILE, or when FILE is -, read standard input.\n\n")
-
-			// RegisterNoArgBool (used for -i) sets an unforgeable NUL
-			// sentinel as NoOptDefVal; clear it while rendering defaults so
-			// pflag doesn't print a literal NUL byte in the "-i, --in-place
-			// [=...]" usage line (matches the logrotate/truncate pattern).
-			var saved []*builtins.Flag
-			fs.VisitAll(func(flag *builtins.Flag) {
-				if flag.NoOptDefVal == flagparser.NoArgSentinel {
-					saved = append(saved, flag)
-					flag.NoOptDefVal = ""
-				}
-			})
-			defer func() {
-				for _, flag := range saved {
-					flag.NoOptDefVal = flagparser.NoArgSentinel
-				}
-			}()
-
 			fs.SetOutput(callCtx.Stdout)
-			fs.PrintDefaults()
+			flagparser.PrintDefaults(fs)
 			return builtins.Result{}
 		}
 
