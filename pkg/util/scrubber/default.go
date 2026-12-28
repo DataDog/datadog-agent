@@ -6,12 +6,14 @@
 package scrubber
 
 import (
+	"bytes"
 	"fmt"
 	"math/bits"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 var (
@@ -364,6 +366,57 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 	)
 	privateKeyReplacer.LastUpdated = parseVersion("7.76.0")
 
+	// AWS credentials. Based on the Kingfisher AWS rules the Datadog laptop secret scanner uses. They show up as
+	// environment variables (`ENV AWS_SECRET_ACCESS_KEY=...`) in workload-list.log, on command lines
+	// (`--conf spark.hadoop.fs.s3a.secret.key=...`) and in JSON or YAML.
+	//
+	// The value of a key that names an AWS secret is masked no matter what it looks like. At most one quote opens
+	// it, so that the quotes of an empty value aren't taken for an opening quote and the syntax after them for the
+	// value. An unquoted value ends at a closing bracket or an `&`, which then stay in place, unless it is a whole
+	// ENC[] pattern, kept when ENC[] patterns are preserved.
+	awsSecretKeyNameReplacer := Replacer{
+		Regex: regexp.MustCompile(`(?i)(` + awsSecretKeyNames + `[\\"']*\s*(?::|=>|=)\s*(?:\\*["'])?)(?:ENC\[[^\]\n]*\]|[^\s"'\\,;&)\]}]+)`),
+		// matched against the lowercased key of data objects, see compileYAMLKeyRegex
+		YAMLKeyRegex: compileYAMLKeyRegex(awsSecretKeyNames),
+		// the key names are matched in any case, so are the hints
+		Hints:           []string{"secret", "session", "security"},
+		hintsIgnoreCase: true,
+		Repl:            []byte(`${1}` + defaultReplacement),
+		LastUpdated:     parseVersion("7.87.0"),
+	}
+	// A key name can also be followed by its value after whitespace only, as in a legacy Dockerfile
+	// `ENV AWS_SESSION_TOKEN <token>` or a `--aws-session-token <token>` flag, after which the value is masked no
+	// matter what it looks like. Prose also follows key names with whitespace (`AWS_SECRET_ACCESS_KEY is not set`),
+	// so after a bare key name only values that look like a credential are masked.
+	awsSecretKeyNameSpaceReplacer := Replacer{
+		Regex:           awsSecretKeyNameSpaceRegex,
+		Hints:           awsSecretKeyNameReplacer.Hints,
+		hintsIgnoreCase: true,
+		ReplFunc:        scrubAWSSecretKeyNameSpace,
+		LastUpdated:     parseVersion("7.87.0"),
+	}
+	// Access key IDs are not actually secret, but they make the secret next to them easy to find and use. The
+	// prefix is retained to identify the key type, and the last 4 characters are kept to identify the key.
+	awsAccessKeyIDReplacer := Replacer{
+		Regex:       regexp.MustCompile(`\b(` + awsAccessKeyIDPrefixes + `)[A-Z2-7]{12}([A-Z2-7]{4})\b`),
+		Hints:       awsAccessKeyIDPrefixHints,
+		Repl:        []byte(`${1}************${2}`),
+		LastUpdated: parseVersion("7.87.0"),
+	}
+	// A secret access key is 40 base64 characters. As such strings are common, only those shortly after an AWS
+	// keyword or an access key ID are masked, like Kingfisher's kingfisher.aws.2 rule does. The regex matches from
+	// the first keyword to the end of the line, so that one keyword can apply to several secrets.
+	awsSecretAccessKeyReplacer := Replacer{
+		Regex: awsSecretAccessKeyLineRegex,
+		// the keywords are matched in any case, so are the hints. The access key ID prefixes are not, but their
+		// hints in any case only make the regex run on a few more lines.
+		Hints:           []string{"aws", "amazon", "amzn", "a3t", "akia", "agpa", "aida", "aroa", "aipa", "anpa", "anva", "asia"},
+		hintsIgnoreCase: true,
+		// a match runs to the end of the line, so an ENC[] pattern in it must not keep the secrets before it
+		replFuncKeepingENC: scrubAWSSecretAccessKeys,
+		LastUpdated:        parseVersion("7.87.0"),
+	}
+
 	for _, replacer := range []Replacer{
 		delaFallbackReplacer,
 		hintedAPIKeyReplacer,
@@ -377,6 +430,12 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 		httpHeaderSecretReplacer,
 		exactKeyReplacer,
 		privateKeyReplacer,
+		// before the other value replacers so they mask a whole secret, and the key name one first so the others
+		// don't mask part of a value it masks whole
+		awsSecretKeyNameReplacer,
+		awsSecretKeyNameSpaceReplacer,
+		awsAccessKeyIDReplacer,
+		awsSecretAccessKeyReplacer,
 		apiKeyReplacerYAML,
 		apiKeyReplacer,
 		appKeyReplacerYAML,
@@ -715,3 +774,143 @@ func GetStrippedKeys() []string {
 func ClearStrippedKeys() {
 	DefaultScrubber.ClearStrippedKeys()
 }
+
+const (
+	// awsSecretKeyNames matches the names of the keys and variables that hold an AWS secret: AWS_SECRET_ACCESS_KEY,
+	// aws_secret_key, secretAccessKey, AWS_SESSION_TOKEN, SessionToken, AWS_SECURITY_TOKEN, fs.s3a.secret.key, ... A
+	// session token may have no AWS prefix, as in the SessionToken field of STS and SDK credentials. It is lowercase
+	// so that it can also match the lowercased keys of data objects.
+	awsSecretKeyNames = `(?:aws[_.-]?secret[_.-]?(?:access[_.-]?)?key|secret[_.-]?access[_.-]?key|(?:aws[_.-]?)?session[_.-]?token|aws[_.-]?security[_.-]?token|s3a[_.-]secret[_.-]key)`
+
+	// awsAccessKeyIDPrefixes are the prefixes of AWS access key IDs: AKIA for long-term keys, ASIA for temporary ones,
+	// and the prefixes of other IAM unique IDs Kingfisher also matches
+	awsAccessKeyIDPrefixes = `A3T[A-Z0-9]|AKIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA|ASIA`
+
+	// awsSecretKeywords matches an AWS keyword or an access key ID, after which a secret access key is masked
+	awsSecretKeywords = `\b(?i:aws|amazon|amzn)|\b(?:` + awsAccessKeyIDPrefixes + `)`
+
+	// awsSecretMaxDistance is the most characters between an awsSecretKeywords match and the delimiter before a
+	// secret access key, from Kingfisher
+	awsSecretMaxDistance = 64
+
+	// awsSecretMaxDistanceBytes is the most bytes awsSecretMaxDistance characters take in UTF-8
+	awsSecretMaxDistanceBytes = awsSecretMaxDistance * utf8.UTFMax
+
+	// awsSecretNonDelimiters are the characters that can't be the delimiter before or after a secret access key, from
+	// Kingfisher: the base64 characters of a secret, and characters that would make it part of a longer word
+	awsSecretNonDelimiters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_+!@#$%^&*()]./"
+)
+
+var (
+	awsAccessKeyIDPrefixHints = []string{"A3T", "AKIA", "AGPA", "AIDA", "AROA", "AIPA", "ANPA", "ANVA", "ASIA"}
+
+	// awsSecretKeywordRegex finds the AWS keywords and access key IDs of a line
+	awsSecretKeywordRegex = regexp.MustCompile(awsSecretKeywords)
+
+	// awsSecretAccessKeyLineRegex matches a line from its first AWS keyword or access key ID, see
+	// scrubAWSSecretAccessKeys
+	awsSecretAccessKeyLineRegex = regexp.MustCompile(`(?:` + awsSecretKeywords + `)[^\n]*`)
+
+	// awsSecretKeyNameSpaceRegex matches a key name that names an AWS secret, possibly after `--` or `ENV `
+	// (captured), whitespace, and a value, optionally quoted, possibly with an escaped quote as in JSON. The value runs to the next whitespace, quote,
+	// separator or bracket, so a secret is masked whole even when it has characters outside of base64. It doesn't
+	// start with `-`, so that the next flag after a flag without a value is not taken for its value. A whole ENC[]
+	// pattern is a value too, kept when ENC[] patterns are preserved.
+	awsSecretKeyNameSpaceRegex = regexp.MustCompile(
+		`((--|\b(?i:ENV)\s+)?(?i:` + awsSecretKeyNames + `)\s+(?:\\*["'])?)` +
+			`(ENC\[[^\]\n]*\]|[^\s"'\\,;&()\[\]{}<>-][^\s"'\\,;&()\[\]{}<>]*)`)
+)
+
+// scrubAWSSecretKeyNameSpace masks the value of an awsSecretKeyNameSpaceRegex match. After a flag or an ENV
+// instruction, any value is masked. After a bare key name, only a value that looks like a credential is: at least
+// 16 characters (session tokens are hundreds of characters long, secret access keys 40), with upper and lower case
+// letters, and a digit, `/` or `+`. Words like `RefreshCredentialsFailed` are left as is.
+func scrubAWSSecretKeyNameSpace(match []byte) []byte {
+	sub := awsSecretKeyNameSpaceRegex.FindSubmatchIndex(match)
+	if sub == nil {
+		return match
+	}
+	afterFlagOrENV := sub[4] >= 0
+	value := match[sub[6]:sub[7]]
+	if !afterFlagOrENV && (len(value) < 16 || !bytes.ContainsFunc(value, isASCIIUpper) ||
+		!bytes.ContainsFunc(value, isASCIILower) || !bytes.ContainsAny(value, "0123456789/+")) {
+		return match
+	}
+	masked := append([]byte{}, match[:sub[6]]...)
+	masked = append(masked, defaultReplacement...)
+	return append(masked, match[sub[7]:]...)
+}
+
+// scrubAWSSecretAccessKeys masks the secret access keys of a line that starts with an AWS keyword or an access key
+// ID: runs of exactly 40 base64 characters between delimiters, at most awsSecretMaxDistance characters after one of
+// the keywords of the line. Random secrets mix upper and lower case letters, so a run without both, like a
+// lowercase path or a hexadecimal hash, is left as is. With keepENC, so is a run in an ENC[] pattern, a secret
+// backend handle. The keywords and ENC[] patterns are visited in order along with the runs, in linear time.
+func scrubAWSSecretAccessKeys(line []byte, keepENC bool) []byte {
+	keywords := awsSecretKeywordRegex.FindAllIndex(line, -1)
+	var encs [][]int
+	if keepENC {
+		encs = encPattern.FindAllIndex(line, -1)
+	}
+	nextKeyword, nextENC := 0, 0 // the first keyword and ENC[] pattern not before the current run
+	lastKeywordEnd := -1         // the end of the last keyword before the current run, -1 if none
+	var masked []byte
+	copied := 0 // line[:copied] is in masked
+	for i := 0; i < len(line); {
+		if !isBase64Char(line[i]) {
+			i++
+			continue
+		}
+		start := i
+		for i < len(line) && isBase64Char(line[i]) {
+			i++
+		}
+		if start == 0 {
+			continue
+		}
+		// the delimiter is a character, of one byte or more
+		_, delimiterSize := utf8.DecodeLastRune(line[:start])
+		delimiter := start - delimiterSize
+		for nextKeyword < len(keywords) && keywords[nextKeyword][1] <= delimiter {
+			lastKeywordEnd = keywords[nextKeyword][1]
+			nextKeyword++
+		}
+		for nextENC < len(encs) && encs[nextENC][1] <= start {
+			nextENC++
+		}
+		secret := line[start:i]
+		if len(secret) != 40 || !isAWSSecretDelimiter(line[start-1]) ||
+			(i < len(line) && !isAWSSecretDelimiter(line[i])) ||
+			lastKeywordEnd < 0 || !withinAWSSecretDistance(line[lastKeywordEnd:delimiter]) ||
+			(nextENC < len(encs) && encs[nextENC][0] <= start) ||
+			!bytes.ContainsFunc(secret, isASCIIUpper) || !bytes.ContainsFunc(secret, isASCIILower) {
+			continue
+		}
+		masked = append(masked, line[copied:start]...)
+		masked = append(masked, defaultReplacement...)
+		copied = i
+	}
+	if masked == nil {
+		return line
+	}
+	return append(masked, line[copied:]...)
+}
+
+// withinAWSSecretDistance tells if between, the text between a keyword and the delimiter before a secret, is at most
+// awsSecretMaxDistance characters long. It counts at most awsSecretMaxDistanceBytes bytes, so that it takes constant
+// time per secret.
+func withinAWSSecretDistance(between []byte) bool {
+	if len(between) <= awsSecretMaxDistance {
+		return true
+	}
+	return len(between) <= awsSecretMaxDistanceBytes && utf8.RuneCount(between) <= awsSecretMaxDistance
+}
+
+func isBase64Char(c byte) bool {
+	return 'A' <= c && c <= 'Z' || 'a' <= c && c <= 'z' || '0' <= c && c <= '9' || c == '+' || c == '/'
+}
+
+func isAWSSecretDelimiter(c byte) bool { return strings.IndexByte(awsSecretNonDelimiters, c) < 0 }
+
+func isASCIIUpper(r rune) bool { return 'A' <= r && r <= 'Z' }
+func isASCIILower(r rune) bool { return 'a' <= r && r <= 'z' }
