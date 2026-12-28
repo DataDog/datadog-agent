@@ -552,8 +552,8 @@ func containerName(id string, pod ambientPod, ztunnel map[string]bool) string {
 
 // trimContainerRuntime strips the runtime prefix, as in containerd://<id>
 func trimContainerRuntime(id string) string {
-	if _, after, ok := strings.Cut(id, "://"); ok {
-		return after
+	if _, containerID, ok := strings.Cut(id, "://"); ok {
+		return containerID
 	}
 	return id
 }

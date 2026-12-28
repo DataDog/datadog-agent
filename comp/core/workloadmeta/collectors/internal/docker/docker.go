@@ -628,10 +628,8 @@ func (c *collector) dropImage(id string) {
 		Source: workloadmeta.SourceRuntime,
 		Type:   workloadmeta.EventTypeUnset,
 		Entity: &workloadmeta.ContainerImageMetadata{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindContainerImageMetadata,
-				ID:   id,
-			},
+			Kind: workloadmeta.KindContainerImageMetadata,
+			ID:   id,
 		},
 	}})
 }

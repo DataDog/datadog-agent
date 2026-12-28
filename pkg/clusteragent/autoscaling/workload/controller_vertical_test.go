@@ -1714,7 +1714,7 @@ func TestSync_RequestsAboveContainerLimits(t *testing.T) {
 				Containers: []datadoghqcommon.DatadogPodAutoscalerContainerConstraints{constraint},
 			}
 
-			dpa := &datadoghq.DatadogPodAutoscaler{ObjectMeta: metav1.ObjectMeta{Name: "ai", Namespace: "default"}}
+			dpa := &datadoghq.DatadogPodAutoscaler{Name: "ai", Namespace: "default"}
 			_, err := f.controller.sync(context.Background(), dpa, &ai, gvk, target)
 			require.NoError(t, err)
 			assert.Equal(t, wantRequests, gotRequests)

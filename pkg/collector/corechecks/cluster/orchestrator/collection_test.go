@@ -475,7 +475,7 @@ func TestManifestCollectionSendsDeletedObjects(t *testing.T) {
 		customResource := datadogMetric("deleted-metric")
 		customResource.SetDeletionTimestamp(&deletionTimestamp)
 		server := newFakeAPIServer(t, []runtime.Object{
-			&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "deleted", Namespace: "default", UID: "deleted", ResourceVersion: "1", DeletionTimestamp: &deletionTimestamp}},
+			&appsv1.Deployment{Name: "deleted", Namespace: "default", UID: "deleted", ResourceVersion: "1", DeletionTimestamp: &deletionTimestamp},
 			customResource,
 		},
 			apiResources("apps/v1", metav1.APIResource{Name: "deployments", Kind: "Deployment", Namespaced: true}),
@@ -545,7 +545,7 @@ func TestManifestCollectionSendsDeletedObjects(t *testing.T) {
 func TestManifestCollectionRunsManifestOnlyCollectors(t *testing.T) {
 	gvr := schema.GroupVersionResource{Group: "datadoghq.com", Version: "v1alpha1", Resource: "datadogmetrics"}
 	server := newFakeAPIServer(t, []runtime.Object{
-		&apiextensionsv1.CustomResourceDefinition{ObjectMeta: metav1.ObjectMeta{Name: "datadogmetrics.datadoghq.com", UID: "crd-uid", ResourceVersion: "1"}},
+		&apiextensionsv1.CustomResourceDefinition{Name: "datadogmetrics.datadoghq.com", UID: "crd-uid", ResourceVersion: "1"},
 		datadogMetric("metric"),
 	},
 		apiResources("apiextensions.k8s.io/v1", metav1.APIResource{Name: utilTypes.CrdName, Kind: "CustomResourceDefinition"}),
@@ -651,7 +651,7 @@ func TestManifestCollectionReportsClusterFailures(t *testing.T) {
 func TestPipelinesShareTheDynamicInformers(t *testing.T) {
 	deps := registry.Dependencies{Tagger: taggerfxmock.SetupFakeTagger(t)}
 	server := newFakeAPIServer(t, []runtime.Object{
-		&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default", UID: "web-uid", ResourceVersion: "1"}},
+		&appsv1.Deployment{Name: "web", Namespace: "default", UID: "web-uid", ResourceVersion: "1"},
 	},
 		apiResources("apps/v1", metav1.APIResource{Name: "deployments", Kind: "Deployment", Namespaced: true}))
 	instance := &OrchestratorInstance{Collectors: []string{utilTypes.DeploymentName}}
@@ -687,8 +687,8 @@ func TestPipelinesShareTheDynamicInformers(t *testing.T) {
 func TestPipelinesShareTheNodesInformer(t *testing.T) {
 	deps := registry.Dependencies{Tagger: taggerfxmock.SetupFakeTagger(t)}
 	server := newFakeAPIServer(t, []runtime.Object{
-		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "kube-system", UID: "kube-system-uid", ResourceVersion: "1"}},
-		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node", UID: "node-uid", ResourceVersion: "1"}},
+		&corev1.Namespace{Name: "kube-system", UID: "kube-system-uid", ResourceVersion: "1"},
+		&corev1.Node{Name: "node", UID: "node-uid", ResourceVersion: "1"},
 	},
 		apiResources("v1", metav1.APIResource{Name: "nodes", Kind: "Node"}))
 	instance := &OrchestratorInstance{Collectors: []string{utilTypes.ClusterName, utilTypes.NodeName}, Namespace: "default"}

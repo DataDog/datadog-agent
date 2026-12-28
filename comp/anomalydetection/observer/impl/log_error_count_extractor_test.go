@@ -506,14 +506,13 @@ func TestDeclaredErrorAdmissionRequiresErrorCountExtraction(t *testing.T) {
 	require.Equal(t, "error", (<-logsCh).log.status)
 
 	// Throttled below-minimum logs with GetService() set never call Tags().
-	view := &tagsCountingLogView{logObs: logObs{
+	view := &tagsCountingLogView{
 		source:      "docker",
 		service:     "checkout",
 		status:      "info",
 		content:     `2026-11-16 10:00:00 INFO routine request`,
 		timestampMs: 100_000,
-		tags:        []string{"service:checkout", "env:prod"},
-	}}
+		tags:        []string{"service:checkout", "env:prod"}}
 	for range 5 {
 		h.ObserveLog(view)
 	}

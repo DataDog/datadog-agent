@@ -314,8 +314,8 @@ func macosLaunchdPID(t require.TestingT, client *common.MacOSTestClient, label s
 
 	for line := range strings.SplitSeq(out, "\n") {
 		line = strings.TrimSpace(line)
-		if after, ok := strings.CutPrefix(line, "pid = "); ok {
-			pid, err := strconv.Atoi(after)
+		if pidText, ok := strings.CutPrefix(line, "pid = "); ok {
+			pid, err := strconv.Atoi(pidText)
 			require.NoError(t, err)
 			return pid
 		}

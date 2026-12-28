@@ -352,7 +352,7 @@ func isValidDNSDomain(domain string) bool {
 	if len(domain) == 0 || len(domain) > maxDNSHostnameLength {
 		return false
 	}
-	for _, label := range strings.Split(domain, ".") {
+	for label := range strings.SplitSeq(domain, ".") {
 		if len(label) == 0 || len(label) > 63 {
 			return false
 		}

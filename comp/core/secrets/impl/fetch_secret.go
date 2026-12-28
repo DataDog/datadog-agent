@@ -179,11 +179,11 @@ func (r *secretResolver) fetchSecretBackendVersion() (string, error) {
 // multi_secret_backends is set; the first token is the backend ID.
 func splitSecretHandle(handle string) (backendID, secretKey string) {
 	const delim = ";"
-	before, after, ok := strings.Cut(handle, delim)
+	backendID, secretKey, ok := strings.Cut(handle, delim)
 	if !ok {
 		return "", handle
 	}
-	return before, after
+	return backendID, secretKey
 }
 
 // resolveBackendConfig returns the type, config, and timeout for backendID in multi_secret_backends.

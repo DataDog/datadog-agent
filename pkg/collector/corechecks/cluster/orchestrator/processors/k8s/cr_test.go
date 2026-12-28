@@ -432,10 +432,9 @@ func TestCRProcessor_DatadogGenericResourceManifest(t *testing.T) {
 			cfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)
 			cfg.IsScrubbingEnabled = tt.scrubbingEnabled
 			cfg.IsManifestCollectionEnabled = true
-			ctx := &processors.K8sProcessorContext{BaseProcessorContext: processors.BaseProcessorContext{
+			ctx := &processors.K8sProcessorContext{
 				Cfg: cfg, Clock: clock.New(), ClusterID: "test-cluster-id", MsgGroupID: 1,
-				ManifestProducer: true, NodeType: orchestrator.K8sCR, Kind: tt.kind, APIVersion: tt.apiVersion,
-			}, APIClient: &apiserver.APIClient{}}
+				ManifestProducer: true, NodeType: orchestrator.K8sCR, Kind: tt.kind, APIVersion: tt.apiVersion, APIClient: &apiserver.APIClient{}}
 			result, listed, processed := processors.NewProcessor(&CRHandlers{}).Process(ctx, []runtime.Object{resource})
 			require.Equal(t, 1, listed)
 			require.Equal(t, 1, processed)

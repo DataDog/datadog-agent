@@ -134,10 +134,8 @@ func TestKubernetesPodJSONMarshaling(t *testing.T) {
 
 func TestKubernetesDeploymentJSONMarshaling(t *testing.T) {
 	deployment := &KubernetesDeployment{
-		EntityID: EntityID{
-			Kind: KindKubernetesDeployment,
-			ID:   "default/test-deployment",
-		},
+		Kind: KindKubernetesDeployment,
+		ID:   "default/test-deployment",
 		InjectableLanguages: languagemodels.ContainersLanguages{
 			*languagemodels.NewContainer("app"):     {languagemodels.Java: {}, languagemodels.Python: {}},
 			*languagemodels.NewInitContainer("app"): {languagemodels.Ruby: {}},

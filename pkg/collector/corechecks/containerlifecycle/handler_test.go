@@ -447,8 +447,8 @@ func TestContainerCreationHandlerHandle(t *testing.T) {
 		e0v := workloadmeta.Event{
 			Type: workloadmeta.EventTypeSet,
 			Entity: &workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{ID: "eva-lu-ator", Kind: workloadmeta.KindContainer},
-				State:    workloadmeta.ContainerState{StartedAt: now},
+				ID: "eva-lu-ator", Kind: workloadmeta.KindContainer,
+				State: workloadmeta.ContainerState{StartedAt: now},
 			},
 		}
 		les, err := h.Handle(e0v)

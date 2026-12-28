@@ -187,10 +187,8 @@ func HasTimeseriesLayout(endpoint Endpoint) bool {
 // shortQueryName returns the analytics query name without its arguments, for example
 // linkusage for linkusage(site,accckt,...).
 func shortQueryName(query string) string {
-	if before, _, ok := strings.Cut(query, "("); ok {
-		return before
-	}
-	return query
+	queryName, _, _ := strings.Cut(query, "(")
+	return queryName
 }
 
 func (client *Client) recordFallback(tenant, query string, reason FallbackReason) {

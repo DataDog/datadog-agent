@@ -375,8 +375,8 @@ func labelsToTags(labels, renameLabels map[string]string) []string {
 	var tags []string
 	for k, v := range labels {
 		tagKey := k
-		if after, ok := strings.CutPrefix(k, "__meta_"); ok {
-			tagKey = after
+		if metadataKey, ok := strings.CutPrefix(k, "__meta_"); ok {
+			tagKey = metadataKey
 		} else if strings.HasPrefix(k, "__") {
 			continue
 		}

@@ -232,8 +232,8 @@ func runtimeCommand(ctx context.Context, name string, args ...string) (string, e
 
 func runtimeContextRule(path string) string {
 	const fleetRoot = "/opt/datadog-packages/datadog-agent/"
-	if after, ok := strings.CutPrefix(path, fleetRoot); ok {
-		parts := strings.Split(after, "/")
+	if relativePath, ok := strings.CutPrefix(path, fleetRoot); ok {
+		parts := strings.Split(relativePath, "/")
 		if len(parts) == 2 && parts[1] == "run" {
 			return fleetRoot + "[^/]+/run(/.*)?"
 		}

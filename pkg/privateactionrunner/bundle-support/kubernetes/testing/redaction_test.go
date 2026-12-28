@@ -55,8 +55,8 @@ func TestGeneratedActionsRedactCommands(t *testing.T) {
 		for _, verb := range []string{"get", "list", "create", "update", "patch"} {
 			t.Run(name+"/"+verb, func(t *testing.T) {
 				pod := &corev1.Pod{
-					TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Pod"},
-					ObjectMeta: metav1.ObjectMeta{Name: "password-app", Namespace: "default"},
+					APIVersion: "v1", Kind: "Pod",
+					Name: "password-app", Namespace: "default",
 					Spec: corev1.PodSpec{Containers: []corev1.Container{{
 						Name: "app", Command: tt.command, Args: tt.args,
 					}}},
@@ -65,8 +65,8 @@ func TestGeneratedActionsRedactCommands(t *testing.T) {
 					w.Header().Set("Content-Type", "application/json")
 					if verb == "list" {
 						_ = json.NewEncoder(w).Encode(&corev1.PodList{
-							TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "PodList"},
-							ListMeta: metav1.ListMeta{Continue: "next-page"},
+							APIVersion: "v1", Kind: "PodList",
+							Continue: "next-page",
 							Items:    []corev1.Pod{*pod},
 						})
 					} else {
@@ -105,9 +105,9 @@ func TestGeneratedActionsRedactCommands(t *testing.T) {
 
 func TestCreatePodRedactsOutputAfterSendingOriginalValues(t *testing.T) {
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "app", Namespace: "default", Annotations: map[string]string{
+		Name: "app", Namespace: "default", Annotations: map[string]string{
 			"kubectl.kubernetes.io/last-applied-configuration": "sensitive-applied-value",
-		}},
+		},
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{{Name: "app", Env: []corev1.EnvVar{
 				{Name: "TOKEN", Value: "sensitive-env-value"},

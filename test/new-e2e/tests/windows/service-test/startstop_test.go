@@ -398,8 +398,8 @@ func (s *agentServiceDisabledProcessAgentSuite) TestProcessAgentNotRunningUnderP
 func procmgrDescribeField(output, label string) string {
 	prefix := label + ":"
 	for line := range strings.SplitSeq(output, "\n") {
-		if _, after, ok := strings.Cut(line, prefix); ok {
-			return strings.TrimSpace(after)
+		if _, value, ok := strings.Cut(line, prefix); ok {
+			return strings.TrimSpace(value)
 		}
 	}
 	return ""

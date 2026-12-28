@@ -1005,9 +1005,9 @@ func TestGetContainersZeroStateTimestamps(t *testing.T) {
 			containerProvider := NewContainerProvider(mock.NewMetricsProvider(), metadataProvider, filter, fakeTagger)
 
 			metadataProvider.Set(&workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "cID1"},
-				Runtime:  workloadmeta.ContainerRuntimeContainerd,
-				State:    tc.state,
+				Kind: workloadmeta.KindContainer, ID: "cID1",
+				Runtime: workloadmeta.ContainerRuntimeContainerd,
+				State:   tc.state,
 			})
 
 			processContainers, _, _, err := containerProvider.GetContainers(0, nil)

@@ -139,7 +139,7 @@ func TestLegacyTransform(t *testing.T) {
 			name:     "a resource with a processor gets its Go type, without type metadata",
 			resource: deployments,
 			obj:      deployment,
-			want:     &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "object", Namespace: "default"}},
+			want:     &appsv1.Deployment{Name: "object", Namespace: "default"},
 		},
 		{
 			name:     "a custom resource stays unstructured",
@@ -151,23 +151,21 @@ func TestLegacyTransform(t *testing.T) {
 			name:     "a ConfigMap redacts its sensitive metadata",
 			resource: configMaps,
 			obj:      &metav1.PartialObjectMetadata{ObjectMeta: sensitive()},
-			want: &metav1.PartialObjectMetadata{ObjectMeta: metav1.ObjectMeta{
+			want: &metav1.PartialObjectMetadata{
 				Name:        "object",
 				Namespace:   "default",
 				Labels:      map[string]string{"app": "web"},
-				Annotations: map[string]string{"kubectl.kubernetes.io/last-applied-configuration": "-"},
-			}},
+				Annotations: map[string]string{"kubectl.kubernetes.io/last-applied-configuration": "-"}},
 		},
 		{
 			name:     "a Secret drops its sensitive metadata",
 			resource: secrets,
 			obj:      &metav1.PartialObjectMetadata{ObjectMeta: sensitive()},
-			want: &metav1.PartialObjectMetadata{ObjectMeta: metav1.ObjectMeta{
+			want: &metav1.PartialObjectMetadata{
 				Name:        "object",
 				Namespace:   "default",
 				Labels:      map[string]string{"app": "web"},
-				Annotations: map[string]string{},
-			}},
+				Annotations: map[string]string{}},
 		},
 	}
 	for _, tt := range tests {

@@ -72,7 +72,7 @@ func buildSnippet(existingSnippet, ddDirectives string) string {
 
 // stripDDSnippet removes the DD-injected section (between markers, inclusive) from a snippet
 func stripDDSnippet(snippet string) string {
-	before, _, ok := strings.Cut(snippet, ddSnippetMarkerStart)
+	prefix, _, ok := strings.Cut(snippet, ddSnippetMarkerStart)
 	if !ok {
 		return snippet
 	}
@@ -85,7 +85,7 @@ func stripDDSnippet(snippet string) string {
 	if endIdx < len(snippet) && snippet[endIdx] == '\n' {
 		endIdx++
 	}
-	return before + snippet[endIdx:]
+	return prefix + snippet[endIdx:]
 }
 
 // validateConfigMapTarget enforces Kubernetes DNS-1123 naming on the namespace

@@ -699,8 +699,8 @@ func (s *linuxTestSuite) validateCapabilities() {
 func parseCapField(t *testing.T, status, field string) uint64 {
 	t.Helper()
 	for line := range strings.SplitSeq(status, "\n") {
-		if after, ok := strings.CutPrefix(line, field+":"); ok {
-			hexStr := strings.TrimSpace(after)
+		if fieldValue, ok := strings.CutPrefix(line, field+":"); ok {
+			hexStr := strings.TrimSpace(fieldValue)
 			val, err := strconv.ParseUint(hexStr, 16, 64)
 			require.NoErrorf(t, err, "failed to parse %s value %q", field, hexStr)
 			return val

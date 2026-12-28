@@ -887,16 +887,16 @@ func TestContainerResolverTaggingWindowFallbacks(t *testing.T) {
 	r := newContainerResolver(nil, time.Hour)
 
 	recentlyStarted := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "recent"},
-		State:    workloadmeta.ContainerState{StartedAt: time.Now().Add(-time.Minute)},
+		Kind: workloadmeta.KindContainer, ID: "recent",
+		State: workloadmeta.ContainerState{StartedAt: time.Now().Add(-time.Minute)},
 	}
 	creationOnly := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "creation-only"},
-		State:    workloadmeta.ContainerState{CreatedAt: time.Now().Add(-time.Minute)},
+		Kind: workloadmeta.KindContainer, ID: "creation-only",
+		State: workloadmeta.ContainerState{CreatedAt: time.Now().Add(-time.Minute)},
 	}
 	unknownStart := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "unknown"},
-		State:    workloadmeta.ContainerState{},
+		Kind: workloadmeta.KindContainer, ID: "unknown",
+		State: workloadmeta.ContainerState{},
 	}
 
 	r.process(workloadmeta.EventBundle{

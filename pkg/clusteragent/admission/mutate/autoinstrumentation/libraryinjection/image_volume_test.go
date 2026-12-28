@@ -186,7 +186,7 @@ func TestImageVolumeProvider_InjectLibrary_TargetsSingleContainer(t *testing.T) 
 
 func TestImageVolumeProvider_InjectInjectorAndLibrary_AppendsSymlinkCommand(t *testing.T) {
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-pod", Namespace: "default"},
+		Name: "test-pod", Namespace: "default",
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{
 				{Name: "app", Image: "my-app:latest"},

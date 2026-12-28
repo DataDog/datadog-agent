@@ -41,10 +41,6 @@ func (r scorerConfigReader) IsConfigured(key string) bool {
 
 // makeAnomaly is a test helper that creates an anomaly with the given detector,
 // timestamp, and optional score.
-func scorerTestRef(ref observer.SeriesRef) *observer.SeriesRef {
-	return &ref
-}
-
 func makeAnomaly(detector string, ts int64, score *float64) observer.Anomaly {
 	src := observer.SeriesDescriptor{
 		Namespace: "test",
@@ -184,7 +180,7 @@ func BenchmarkAnomalyScorerAdvance(b *testing.B) {
 			inputs := make([]observer.Anomaly, tc.series)
 			for i := range inputs {
 				inputs[i] = makeAnomaly(tc.detector, 0, scorePtr(20))
-				inputs[i].SourceRef = scorerTestRef(observer.SeriesRef(i + 1))
+				inputs[i].SourceRef = new(observer.SeriesRef(i + 1))
 			}
 			b.ReportAllocs()
 			b.ResetTimer()
@@ -388,7 +384,7 @@ func TestContributorWeight_IsContinuousAndBounded(t *testing.T) {
 func TestTopAnomalyBuffer_ExpiresAtFiveMinutes(t *testing.T) {
 	cfg := DefaultAnomalyScorerConfig().AnomalyScorerConfig
 	buffer := newTopAnomalyBuffer(10)
-	handle := scorerTestRef(42)
+	handle := new(observer.SeriesRef(42))
 	buffer.update(1000, []observer.Anomaly{{SourceRef: handle, DetectorName: "holt_residual", Score: scorePtr(40)}}, cfg)
 
 	buffer.update(1300, nil, cfg) // one catch-up advance reaches the five-minute boundary
@@ -401,9 +397,9 @@ func TestTopAnomalyBuffer_UsesScorerWeights(t *testing.T) {
 	cfg := DefaultAnomalyScorerConfig().AnomalyScorerConfig
 	buffer := newTopAnomalyBuffer(10)
 	buffer.update(1000, []observer.Anomaly{
-		{SourceRef: scorerTestRef(42), DetectorName: "holt_residual", Score: scorePtr(20)},
-		{SourceRef: scorerTestRef(7), DetectorName: "holt_residual", Score: scorePtr(40)},
-		{SourceRef: scorerTestRef(3), DetectorName: "holt_residual", Score: scorePtr(40)},
+		{SourceRef: new(observer.SeriesRef(42)), DetectorName: "holt_residual", Score: scorePtr(20)},
+		{SourceRef: new(observer.SeriesRef(7)), DetectorName: "holt_residual", Score: scorePtr(40)},
+		{SourceRef: new(observer.SeriesRef(3)), DetectorName: "holt_residual", Score: scorePtr(40)},
 	}, cfg)
 
 	if len(buffer.entries) != 3 {
@@ -424,12 +420,12 @@ func TestTopAnomalyBuffer_RejectsWeakCandidatesAndReplacesWeakest(t *testing.T) 
 	cfg := DefaultAnomalyScorerConfig().AnomalyScorerConfig
 	buffer := newTopAnomalyBuffer(2)
 	for i := 1; i <= buffer.capacity; i++ {
-		handle := scorerTestRef(observer.SeriesRef(i))
+		handle := new(observer.SeriesRef(i))
 		buffer.update(1000, []observer.Anomaly{{SourceRef: handle, DetectorName: "holt_residual", Score: scorePtr(8)}}, cfg)
 	}
-	weakHandle := scorerTestRef(99)
+	weakHandle := new(observer.SeriesRef(99))
 	buffer.update(1000, []observer.Anomaly{{SourceRef: weakHandle, DetectorName: "holt_residual", Score: scorePtr(8)}}, cfg)
-	strongHandle := scorerTestRef(100)
+	strongHandle := new(observer.SeriesRef(100))
 	buffer.update(1001, []observer.Anomaly{{SourceRef: strongHandle, DetectorName: "holt_residual", Score: scorePtr(40)}}, cfg)
 
 	if len(buffer.entries) != buffer.capacity {
@@ -778,7 +774,7 @@ func TestReplayLateInputsUsesNextAdvanceCutoff(t *testing.T) {
 	s.openEpisode = &observer.ActiveCorrelation{}
 	for _, sec := range []int64{cutoff - 1, cutoff, cutoff + 1} {
 		a := makeAnomaly("bocpd", sec, nil)
-		a.SourceRef = scorerTestRef(observer.SeriesRef(sec))
+		a.SourceRef = new(observer.SeriesRef(sec))
 		s.ProcessAnomaly(a)
 	}
 	require.Len(t, s.late, 3, "all three are in range at intake")
@@ -812,7 +808,7 @@ func TestReplayContributorExpiresFromScoringSecond(t *testing.T) {
 
 	for _, sec := range []int64{cutoff, cutoff + 1} {
 		a := makeAnomaly("bocpd", sec, nil)
-		a.SourceRef = scorerTestRef(observer.SeriesRef(sec))
+		a.SourceRef = new(observer.SeriesRef(sec))
 		s.ProcessAnomaly(a)
 	}
 	s.Advance(now)
@@ -837,7 +833,7 @@ func TestClampUsesOldestSecondOfNextAdvance(t *testing.T) {
 	// One arrival is already too old; another ages out before the next advance.
 	for _, sec := range []int64{1000, 1005, 1007} {
 		a := makeAnomaly("bocpd", sec, nil)
-		a.SourceRef = scorerTestRef(observer.SeriesRef(sec))
+		a.SourceRef = new(observer.SeriesRef(sec))
 		s.ProcessAnomaly(a)
 	}
 	s.Advance(1009)
@@ -1563,7 +1559,7 @@ func TestScorerHistoryCapturesOriginalRun(t *testing.T) {
 
 	scorer.Advance(1000)
 	anomaly := makeAnomaly("bocpd", 995, nil)
-	anomaly.SourceRef = scorerTestRef(42)
+	anomaly.SourceRef = new(observer.SeriesRef(42))
 	scorer.ProcessAnomaly(anomaly)
 	scorer.Advance(1030)
 
@@ -2652,7 +2648,7 @@ func TestEpisodeListsRepeatedFailureEvidenceOnce(t *testing.T) {
 	failure := func(ref observer.SeriesRef, ts int64) observer.Anomaly {
 		a := makeAnomaly(LogFailureDetectorName, ts, nil)
 		a.Evidence = observer.EvidenceFailure
-		a.SourceRef = scorerTestRef(ref)
+		a.SourceRef = new(ref)
 		return a
 	}
 	for sec := int64(1005); sec <= 1030; sec += 5 {
@@ -2679,7 +2675,7 @@ func failureAnomaly(detector string, ref observer.SeriesRef, ts int64, weight fl
 	a.Source.Name = fmt.Sprintf("series-%d", ref)
 	a.Evidence = observer.EvidenceFailure
 	a.FailureWeight = weight
-	a.SourceRef = scorerTestRef(ref)
+	a.SourceRef = new(ref)
 	return a
 }
 
@@ -2880,9 +2876,9 @@ func TestScorerStrideReplayAllOffsets(t *testing.T) {
 		endSec := lateSec + 20
 
 		a1 := makeAnomaly("bocpd", base+2, nil)
-		a1.SourceRef = scorerTestRef(1)
+		a1.SourceRef = new(observer.SeriesRef(1))
 		aLate := makeAnomaly("scanmw", lateSec, scorePtr(25))
-		aLate.SourceRef = scorerTestRef(2)
+		aLate.SourceRef = new(observer.SeriesRef(2))
 
 		chronological.ProcessAnomaly(a1)
 		chronological.ProcessAnomaly(aLate)
@@ -2923,7 +2919,7 @@ func TestScorerRecognizedPrecisionWithinStrideBucket(t *testing.T) {
 
 	// Period 1 at second 1006 (inside [1005, 1019] stride bucket), then returns to Low.
 	a1 := makeAnomaly("bocpd", 1006, nil)
-	a1.SourceRef = scorerTestRef(1)
+	a1.SourceRef = new(observer.SeriesRef(1))
 	s.ProcessAnomaly(a1)
 	for sec := int64(1005); sec <= 1012; sec++ {
 		s.Advance(sec)
@@ -2933,7 +2929,7 @@ func TestScorerRecognizedPrecisionWithinStrideBucket(t *testing.T) {
 
 	// Late anomaly at second 1010 in the same 15s bucket must trigger a new Medium discovery.
 	a2 := makeAnomaly("bocpd", 1010, nil)
-	a2.SourceRef = scorerTestRef(2)
+	a2.SourceRef = new(observer.SeriesRef(2))
 	s.ProcessAnomaly(a2)
 	s.Advance(1013)
 	require.True(t, s.replay.recognizedAt(1010, severityeventsdef.SeverityMedium))
@@ -2949,7 +2945,7 @@ func TestScorerWithTelemetry_FinalizedEWMA15sWindowEverySecond(t *testing.T) {
 	for sec := int64(1000); sec <= 1040; sec++ {
 		if sec%7 == 0 {
 			a := makeAnomaly("bocpd", sec, nil)
-			a.SourceRef = scorerTestRef(observer.SeriesRef(sec))
+			a.SourceRef = new(observer.SeriesRef(sec))
 			s.ProcessAnomaly(a)
 		}
 		s.Advance(sec)
@@ -2973,7 +2969,7 @@ func BenchmarkAnomalyScorerReordering(b *testing.B) {
 	inputs := make([]observer.Anomaly, 32)
 	for idx := range inputs {
 		inputs[idx] = makeAnomaly("scanmw", 0, scorePtr(20))
-		inputs[idx].SourceRef = scorerTestRef(observer.SeriesRef(idx + 1))
+		inputs[idx].SourceRef = new(observer.SeriesRef(idx + 1))
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -2997,7 +2993,7 @@ func BenchmarkScopedAnomalyScorerReplayMemory(b *testing.B) {
 		router := newScopedAnomalyScorer(cfg)
 		for svc := range 128 {
 			a := makeAnomaly("bocpd", 1000, nil)
-			a.SourceRef = scorerTestRef(observer.SeriesRef(svc + 1))
+			a.SourceRef = new(observer.SeriesRef(svc + 1))
 			a.Context = &observer.MetricContext{Service: fmt.Sprintf("svc-%d", svc)}
 			router.ProcessAnomaly(a)
 		}
@@ -3066,10 +3062,10 @@ func TestScorerNumericSourceRefWindowAndJournal(t *testing.T) {
 	hostScorer.deduplicateByMetricName = true
 	h1 := makeAnomaly("bocpd", 1000, nil)
 	h1.Source.Name = "system.cpu.user"
-	h1.SourceRef = scorerTestRef(1)
+	h1.SourceRef = new(observer.SeriesRef(1))
 	h2 := makeAnomaly("bocpd", 1000, nil)
 	h2.Source.Name = "system.cpu.user"
-	h2.SourceRef = scorerTestRef(2)
+	h2.SourceRef = new(observer.SeriesRef(2))
 	hostScorer.ProcessAnomaly(h1)
 	hostScorer.ProcessAnomaly(h2)
 	hostScorer.Advance(1000)

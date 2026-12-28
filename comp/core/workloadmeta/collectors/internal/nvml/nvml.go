@@ -794,11 +794,8 @@ func isMIGCapabilityDevice(path string) bool {
 // the string cdiClaimUID reads the UID out of.
 func cdiDeviceKey(cdiName string) string {
 	const marker = "claim="
-	_, after, ok := strings.Cut(cdiName, marker)
-	if !ok {
-		return ""
-	}
-	return after
+	_, deviceKey, _ := strings.Cut(cdiName, marker)
+	return deviceKey
 }
 
 // cdiClaimUID extracts the claim UID from a CDI device key of the form

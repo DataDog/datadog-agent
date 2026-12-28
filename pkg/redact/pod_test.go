@@ -588,10 +588,10 @@ func getScrubCases() map[string]struct {
 		},
 		"probe command that grows when lowercased": {
 			input: v1.Container{
-				LivenessProbe: &v1.Probe{ProbeHandler: v1.ProbeHandler{Exec: &v1.ExecAction{Command: []string{"sh", "ȺȺȺȺȺȺȺȺȺȺpassword", "hunter2"}}}},
+				LivenessProbe: &v1.Probe{Exec: &v1.ExecAction{Command: []string{"sh", "ȺȺȺȺȺȺȺȺȺȺpassword", "hunter2"}}},
 			},
 			expected: v1.Container{
-				LivenessProbe: &v1.Probe{ProbeHandler: v1.ProbeHandler{Exec: &v1.ExecAction{Command: []string{"sh", "ȺȺȺȺȺȺȺȺȺȺpassword", "********"}}}},
+				LivenessProbe: &v1.Probe{Exec: &v1.ExecAction{Command: []string{"sh", "ȺȺȺȺȺȺȺȺȺȺpassword", "********"}}},
 			},
 		},
 		"non sensitive CLI": {

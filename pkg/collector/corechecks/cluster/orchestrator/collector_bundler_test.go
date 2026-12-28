@@ -1898,9 +1898,9 @@ func TestDDGRCollectionSource(t *testing.T) {
 					inventory:           inventory.NewCollectorInventory(cfg, nil, nil),
 					activatedCollectors: make(map[string]struct{}),
 					runCfg: &collectors.CollectorRunConfig{
-						Config:                oc,
-						MsgGroupRef:           atomic.NewInt32(0),
-						K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{APIClient: createMockAPIClient()},
+						Config:      oc,
+						MsgGroupRef: atomic.NewInt32(0),
+						APIClient:   createMockAPIClient(),
 					},
 				}
 				cb.selectCollectors()

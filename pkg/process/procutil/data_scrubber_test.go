@@ -386,7 +386,7 @@ func TestScrubCommandKeepsLoop(t *testing.T) {
 		return false
 	}
 	r := rand.New(rand.NewPCG(1, 2))
-	for n := 0; n < 5000; n++ {
+	for range 5000 {
 		cmdline, markers := randomCmdline(r)
 		want, values, wantChanged := scrubCommandLoop(scrubber, cmdline)
 		got, gotChanged := scrubber.ScrubCommand(cmdline)

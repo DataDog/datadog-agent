@@ -294,8 +294,8 @@ func TestKAIPendingOnSeveralNodePoolsIsSentInNodePoolOrder(t *testing.T) {
 		var pools []string
 		for _, e := range out.events[1:] {
 			for _, tag := range e.Tags {
-				if after, ok := strings.CutPrefix(tag, "kai_nodepool:"); ok {
-					pools = append(pools, after)
+				if poolName, ok := strings.CutPrefix(tag, "kai_nodepool:"); ok {
+					pools = append(pools, poolName)
 				}
 			}
 		}

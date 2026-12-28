@@ -495,8 +495,8 @@ func (c *metricsClient) listObservedGPUMetricsForGPUConfig(config gpuspec.GPUCon
 		case item.MetricTagConfiguration != nil:
 			metricName = item.MetricTagConfiguration.GetId()
 		}
-		if after, ok := strings.CutPrefix(metricName, metricPrefix+"."); ok {
-			metrics[after] = struct{}{}
+		if shortName, ok := strings.CutPrefix(metricName, metricPrefix+"."); ok {
+			metrics[shortName] = struct{}{}
 		}
 	}
 
