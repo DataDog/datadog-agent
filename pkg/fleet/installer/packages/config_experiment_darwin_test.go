@@ -23,6 +23,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/config"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/db"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/embedded"
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/experiment"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/launchd"
 )
 
@@ -100,7 +101,7 @@ func TestStartConfigExperimentHandsOverToTheExperimentSet(t *testing.T) {
 	dir := stubJobDir(t)
 	stubDeadlinePath(t)
 
-	require.NoError(t, configExperiment{jobs: agentJobSet()}.Start(testHookContext(t)))
+	require.NoError(t, configExperiment{units: agentJobSet()}.Start(testHookContext(t)))
 
 	for _, label := range agentJobs {
 		content, err := os.ReadFile(filepath.Join(dir, label+"-exp.plist"))
@@ -209,9 +210,9 @@ func TestStartConfigExperimentRollsBackWhenTheExperimentFailsToBootstrap(t *test
 	dir := stubJobDir(t)
 	deadlinePath := stubDeadlinePath(t)
 	// The install wrote the stable definitions; an experiment only unloads those jobs.
-	require.NoError(t, agentJobSet().Write(launchd.Stable))
+	require.NoError(t, agentJobSet().Write(experiment.Stable))
 
-	err := configExperiment{jobs: agentJobSet()}.Start(testHookContext(t))
+	err := configExperiment{units: agentJobSet()}.Start(testHookContext(t))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "injected failure", "expected the original bootstrap failure to be reported, since the rollback itself succeeded")
 
@@ -252,7 +253,7 @@ func TestRestoreStableRetriesBeforeGivingUp(t *testing.T) {
 	stubJobDir(t)
 	stubDeadlinePath(t)
 
-	require.NoError(t, configExperiment{jobs: agentJobSet()}.restoreStable(testHookContext(t)))
+	require.NoError(t, configExperiment{units: agentJobSet()}.restoreStable(testHookContext(t)))
 	assert.Equal(t, len(agentJobs), attempts, "expected exactly one bootstrap attempt per job when nothing fails")
 }
 
@@ -286,7 +287,7 @@ func TestRestoreStableGivesUpAfterExhaustingRetries(t *testing.T) {
 	stubDeadlinePath(t)
 	require.NoError(t, experimentDeadline().Write(configExperimentDeadlineWindow))
 
-	err := configExperiment{jobs: agentJobSet()}.restoreStable(testHookContext(t))
+	err := configExperiment{units: agentJobSet()}.restoreStable(testHookContext(t))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), fmt.Sprintf("after %d attempts", configExperimentRestoreRetries))
 	assert.Equal(t, len(agentJobs)*configExperimentRestoreRetries, bootstrapAttempts, "expected every label's retries to stop at the configured bound")
@@ -317,7 +318,7 @@ func TestRestoreStableDoesNotRewriteAnUpToDateStableDefinition(t *testing.T) {
 		before[label] = info
 	}
 
-	require.NoError(t, configExperiment{jobs: agentJobSet()}.restoreStable(testHookContext(t)))
+	require.NoError(t, configExperiment{units: agentJobSet()}.restoreStable(testHookContext(t)))
 
 	for _, label := range agentJobs {
 		info, err := os.Stat(filepath.Join(dir, label+".plist"))
@@ -381,7 +382,7 @@ func TestRestoreStableRestoresEvenWhenRemovingTheExperimentFails(t *testing.T) {
 	stuck := filepath.Join(dir, agentJobs[0]+"-exp.plist")
 	require.NoError(t, os.MkdirAll(filepath.Join(stuck, "child"), 0755))
 
-	err := configExperiment{jobs: agentJobSet()}.restoreStable(testHookContext(t))
+	err := configExperiment{units: agentJobSet()}.restoreStable(testHookContext(t))
 
 	// The hand-back is done: the leftover definition is logged, and the supervisor removes it again
 	// before it exits.
@@ -409,7 +410,7 @@ func TestRestoreStableSwapsTheOtherLabelsWhenOneCannotBeUnloaded(t *testing.T) {
 	stubJobDir(t)
 	stubDeadlinePath(t)
 
-	err := configExperiment{jobs: agentJobSet()}.restoreStable(testHookContext(t))
+	err := configExperiment{units: agentJobSet()}.restoreStable(testHookContext(t))
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "com.datadoghq.sysprobe")
@@ -455,7 +456,7 @@ func TestRestoreStableStopsRetryingOnceCancelled(t *testing.T) {
 	hookCtx.Context = ctx
 
 	done := make(chan error, 1)
-	go func() { done <- configExperiment{jobs: agentJobSet()}.restoreStable(hookCtx) }()
+	go func() { done <- configExperiment{units: agentJobSet()}.restoreStable(hookCtx) }()
 	select {
 	case err := <-done:
 		require.Error(t, err)
@@ -481,7 +482,7 @@ func TestRestoreStableRetriesOnlyTheFailingLabel(t *testing.T) {
 	stubJobDir(t)
 	stubDeadlinePath(t)
 
-	require.NoError(t, configExperiment{jobs: agentJobSet()}.restoreStable(testHookContext(t)))
+	require.NoError(t, configExperiment{units: agentJobSet()}.restoreStable(testHookContext(t)))
 
 	assert.Equal(t, map[string]int{
 		"com.datadoghq.agent":      1,
@@ -514,7 +515,7 @@ func TestStartConfigExperimentRestoresTheStableSetWhenStoppingItFails(t *testing
 	stubJobDir(t)
 	stubDeadlinePath(t)
 
-	err := configExperiment{jobs: agentJobSet()}.Start(testHookContext(t))
+	err := configExperiment{units: agentJobSet()}.Start(testHookContext(t))
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "injected failure")

@@ -125,8 +125,8 @@ var (
 )
 
 // agentJobSet is the set the hooks swap, in the system domain. It excludes the installer daemon.
-func agentJobSet() launchd.JobSet {
-	return launchd.JobSet{Labels: agentJobs, Dir: launchdJobDir, Client: launchdClient()}
+func agentJobSet() launchdUnits {
+	return launchdUnits{launchd.JobSet{Labels: agentJobs, Dir: launchdJobDir, Client: launchdClient()}}
 }
 
 // installerJobSet is the installer daemon alone, in the system domain.

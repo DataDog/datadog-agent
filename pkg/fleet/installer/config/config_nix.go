@@ -133,12 +133,18 @@ func (d *Directories) RemoveExperiment(ctx context.Context) error {
 // It preserves the directory structure and file permissions.
 func copyDirectory(ctx context.Context, sourcePath, targetPath string) error {
 	cp := "cp"
+	args := []string{"-a"}
+	if runtime.GOOS == "aix" {
+		// AIX cp has no -a flag; -Rph is the equivalent (recursive, preserve,
+		// copy symlinks as links).
+		args = []string{"-Rph"}
+	}
 	if runtime.GOOS == "darwin" {
 		// The system cp: one earlier in PATH, such as Homebrew's coreutils, does not copy access
 		// control lists, extended attributes and file flags the same way.
 		cp = "/bin/cp"
 	}
-	cmd := telemetry.CommandContext(ctx, cp, "-a", sourcePath, targetPath)
+	cmd := telemetry.CommandContext(ctx, cp, append(args, sourcePath, targetPath)...)
 	if err := cmd.Run(); err != nil {
 		return err
 	}

@@ -3,9 +3,9 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-//go:build darwin
+//go:build !windows
 
-package launchd
+package experiment
 
 import (
 	"errors"
@@ -17,13 +17,12 @@ import (
 	"time"
 )
 
-// Deadline is a wall-clock bound on an experiment, persisted to disk so it survives a restart of
-// whichever process enforces it. It is the only coverage for an experiment that is alive but hung:
-// launchd reports a job that exits, nothing else.
+// Deadline is a wall-clock bound on an experiment, persisted so it survives a
+// restart of the process enforcing it. It is the only coverage for an experiment
+// that is alive but hung.
 //
-// The root unit supervisor and the experiment hooks act on what this file says, so it is only trusted when
-// it and the directory holding it are owned by OwnerUID and writable by nobody else: a file another
-// account could have planted or replaced is refused rather than read.
+// The supervisor and the hooks act on it, so it is only trusted when it and its
+// directory are owned by OwnerUID and writable by nobody else.
 type Deadline struct {
 	// Path is the file the deadline is persisted to.
 	Path string
@@ -32,8 +31,8 @@ type Deadline struct {
 	OwnerUID int
 }
 
-// checkOwnership verifies that info, the result of an Lstat or an Fstat, belongs to the deadline's
-// owner and is writable by no one else.
+// checkOwnership verifies that info belongs to the deadline's owner and is
+// writable by no one else.
 func (d Deadline) checkOwnership(path string, info os.FileInfo) error {
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
@@ -48,9 +47,8 @@ func (d Deadline) checkOwnership(path string, info os.FileInfo) error {
 	return nil
 }
 
-// checkDir verifies that the directory holding the deadline file is a real directory, owned by
-// the deadline's owner and writable by no one else, so nobody else can plant, swap or remove the
-// file in it.
+// checkDir verifies that the directory holding the deadline file is trusted, so
+// nobody else can plant, swap or remove the file in it.
 func (d Deadline) checkDir() error {
 	dir := filepath.Dir(d.Path)
 	info, err := os.Lstat(dir)
@@ -66,8 +64,8 @@ func (d Deadline) checkDir() error {
 	return nil
 }
 
-// readRaw returns the deadline file's content, or "" when it or its directory is absent. Only the
-// directory is checked: once nobody else can write to it, nobody else can plant or swap the file.
+// readRaw returns the deadline file's content, or "" when it or its directory is
+// absent.
 func (d Deadline) readRaw() (string, error) {
 	err := d.checkDir()
 	if err == nil {
@@ -83,10 +81,8 @@ func (d Deadline) readRaw() (string, error) {
 	return "", fmt.Errorf("could not read deadline file: %w", err)
 }
 
-// Write persists a deadline of now+window, to the nanosecond so that no two writes persist the
-// same value (see Read). The write goes to a temporary file in the same directory and is renamed
-// into place, matching the convention Job.Write uses for job definitions, so neither a reader nor a power
-// loss can leave a partially written deadline.
+// Write persists a deadline of now+window, to the nanosecond so that no two
+// writes persist the same value (see Read). It is renamed into place.
 func (d Deadline) Write(window time.Duration) error {
 	return d.write(time.Now().Add(window).Format(time.RFC3339Nano))
 }
@@ -118,8 +114,7 @@ func (d Deadline) write(deadline string) error {
 	return nil
 }
 
-// Clear removes the deadline file. It succeeds when the file is already absent, matching the
-// idempotency convention the rest of this package follows for teardown.
+// Clear removes the deadline file, and succeeds when it is already absent.
 func (d Deadline) Clear() error {
 	if err := os.Remove(d.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("could not remove deadline file: %w", err)
@@ -127,18 +122,16 @@ func (d Deadline) Clear() error {
 	return nil
 }
 
-// Read returns the deadline exactly as persisted, or "" when the file is absent. No two Writes
-// persist the same value, so it also identifies the experiment the deadline bounds: a process that
-// read it earlier can tell its own experiment apart from one started since.
+// Read returns the deadline exactly as persisted, or "" when the file is absent.
+// No two Writes persist the same value, so it identifies the experiment too.
 func (d Deadline) Read() (string, error) {
 	return d.readRaw()
 }
 
-// Expired reports whether the deadline has passed, is unparseable, is implausibly far in the
-// future by more than maxSkew -- the host's clock having moved backwards since the deadline was
-// written -- or cannot be read. All four are treated as expired: a hung experiment must not survive
-// a bound that cannot be checked. A missing file reports not expired, since there is nothing to
-// enforce.
+// Expired reports whether the deadline passed, cannot be read or parsed, or
+// lies implausibly far ahead (a clock that moved backwards): a hung experiment
+// must not survive a bound that cannot be checked. A missing file is not
+// expired.
 func (d Deadline) Expired(maxSkew time.Duration) (bool, error) {
 	raw, err := d.readRaw()
 	if err != nil {
