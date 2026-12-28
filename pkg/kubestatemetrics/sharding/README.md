@@ -300,8 +300,41 @@ flowchart TD
     exclusions never hide objects a shard owns.
   - At most 100 namespaces are excluded per watch: the API server checks each term for every
     event and watcher, so a longer selector costs it more CPU than it saves. Beyond the cap, the
-    namespaces with the most objects are excluded and the rest are dropped client side.
+    busiest namespaces are excluded and the rest are dropped client side. Busyness comes from the
+    cluster-wide namespace load when available; see [Namespace load](#namespace-load).
   - Cluster-scoped resources are never filtered.
+
+#### Namespace load
+
+A runner cannot rank namespaces well on its own: it stops seeing a namespace once it excludes it,
+and object counts from lists say nothing about churn. So each runner shares what it measures
+through the cluster checks status it already posts, and ranks with the merged view.
+
+- **Measure.** Per watch and namespace: the object count (from lists, adjusted by add and delete
+  events) and an exponentially decayed count of add, update and delete events (half-life 5
+  minutes). Score = objects + decayed events. Excluded namespaces keep frozen counts and are not
+  reported. A namespace with no object and a decayed count under 0.5 is dropped.
+- **Report.** `types.NodeStatus.NamespaceLoad` (`"namespace_load"`, optional): per kind
+  (`core/Pod`), the 200 busiest namespaces, as `{ns, objects, events}`. Sent at most once a minute,
+  only by `IsUpToDate` and only when a hash-sharded KSM watch exists, so other runners post the
+  same payload as before. Kinds are capped at 64.
+- **Merge (Cluster Agent).** Per kind and namespace, each field takes the max across runners. Every
+  runner that watches a namespace sees the same cluster-wide stream, so the reports repeat one
+  measurement and a sum would grow with the runner count; the max also picks the runner that owns,
+  and still sees, a namespace that others exclude. A runner's report is dropped after 5 minutes
+  without a new one, and when the runner expires. The reply
+  (`types.StatusResponse.NamespaceLoad`) carries the merged top 200 of the kinds that runner
+  reported, and only when it reported.
+- **Rank.** With a cluster-wide load less than 10 minutes old for the kind, an observed namespace
+  scores the higher of its local and cluster score, and an excluded one its cluster score (0 when
+  nobody reports it, so a deleted namespace loses its slot and the next list forgets it). Otherwise
+  the local scores rank, as before. Namespaces already excluded count double, so a near tie does
+  not cause a relist. Each reply asks every watch to re-rank, still at most once per 5 minutes.
+- **Compatibility.** Both fields are `omitempty`. An older Cluster Agent ignores the report and
+  returns none, and the runner falls back to local load. An older runner sends none and gets the
+  old reply.
+- **Limitation.** Load is keyed by kind, not by KSM configuration: instances watching the same kind
+  with different field selectors share one view.
 
 ```mermaid
 sequenceDiagram
@@ -369,6 +402,12 @@ agent ksm-sharding stores [--check-id <id>] [--json]
 
 A namespaced store is reported once with namespace `*` (shown as
 `<owned namespaces>`), and `Synced` reports whether its first full list has arrived.
+
+With `--json`, `namespace_load` lists, per shared watch of the check, the namespaces it excludes,
+whether it ranked them with the `cluster` or `local` load, the load it measures and reports
+(`local`) and the merged load from the Cluster Agent (`cluster`). On the Cluster Agent, the merged
+load of every runner is the `namespace_load` field of the cluster checks state
+(`datadog-cluster-agent clusterchecks --json`).
 
 ## Configuration reference
 

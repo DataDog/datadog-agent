@@ -122,6 +122,9 @@ func (d *dispatcher) getState(scrub bool) (types.StateResponse, error) {
 		Dispatching:       dispatching,
 		UnassignedReasons: unassignedReasons,
 	}
+	if d.namespaceLoad != nil {
+		response.NamespaceLoad = d.namespaceLoad.merged()
+	}
 
 	for _, snap := range nodeSnapshots {
 		configsWithIDs := make([]types.ConfigWithInstanceIDs, 0, len(snap.rawConfigs))

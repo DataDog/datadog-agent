@@ -39,6 +39,7 @@ func (k *KSMCheck) KSMShardingSnapshot() sharding.CheckSnapshot {
 	} else if shardStores != nil {
 		snapshot.State = "active"
 		snapshot.Stores = shardStores.Inventory()
+		snapshot.NamespaceLoad = shardStores.NamespaceLoad()
 	}
 	return snapshot
 }

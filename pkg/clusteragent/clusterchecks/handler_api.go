@@ -77,6 +77,9 @@ func (h *Handler) PostStatus(identifier, clientIP string, status types.NodeStatu
 	response := types.StatusResponse{
 		IsUpToDate: upToDate,
 	}
+	if status.NamespaceLoad != nil && h.dispatcher.namespaceLoad != nil {
+		response.NamespaceLoad = h.dispatcher.namespaceLoad.report(identifier, status.NamespaceLoad)
+	}
 	return response
 }
 

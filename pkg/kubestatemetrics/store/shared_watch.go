@@ -15,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/client-go/tools/cache"
 
+	"github.com/DataDog/datadog-agent/pkg/clusteragent/clusterchecks/types"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -128,6 +129,11 @@ type AcceptFunc func(namespace string) bool
 // owns, up to maxExcludedNamespaces of them. The namespaces are learned from
 // the watch's own lists and events, so the first list of a watch is
 // unfiltered, and the watch restarts once with the exclusions applied.
+//
+// Beyond the cap, the busiest namespaces are excluded. Each watch measures
+// the load of the namespaces it observes; the manager reports it to the
+// Cluster Agent, which merges the reports of every runner, and ranks with
+// that cluster-wide load when it has a recent one. See namespace_load.go.
 type SharedWatchManager struct {
 	ctx          context.Context
 	restartDelay time.Duration
@@ -138,6 +144,13 @@ type SharedWatchManager struct {
 
 	mu      sync.Mutex
 	watches map[string]*sharedWatch
+
+	now func() time.Time
+	// loadMu guards the cluster-wide load, per kind and namespace, received
+	// at clusterLoadsAt. It is never held while taking another lock.
+	loadMu         sync.Mutex
+	clusterLoads   map[string]map[string]types.NamespaceLoad
+	clusterLoadsAt time.Time
 }
 
 // NewSharedWatchManager returns a manager whose reflectors stop when ctx ends.
@@ -153,12 +166,15 @@ func newSharedWatchManager(ctx context.Context, restartDelay, idleTimeout time.D
 		maxExcludedNamespaces:    defaultMaxExcludedNamespaces,
 		exclusionRefreshInterval: defaultExclusionRefreshInterval,
 		watches:                  make(map[string]*sharedWatch),
+		now:                      time.Now,
 	}
 }
 
 // Subscribe routes objects from the watch identified by key to sink when
 // accept returns true for their namespace. Subscriptions with the same key
 // must watch the same data; start is only used when no reflector exists yet.
+// kind ("group/Kind") labels the namespace load the watch reports; an empty
+// kind reports nothing.
 //
 // A reflector has no object cache, so a subscriber joining a running watch is
 // served by restarting the reflector: its next list replaces every
@@ -167,7 +183,7 @@ func newSharedWatchManager(ctx context.Context, restartDelay, idleTimeout time.D
 // Each subscription applies events to its sink on its own goroutine, so
 // colocated shards generate metrics in parallel rather than one after another
 // on the reflector goroutine. The reflector never waits for a subscriber.
-func (m *SharedWatchManager) Subscribe(key string, start StartWatchFunc, accept AcceptFunc, sink cache.Store) *SharedWatchSubscription {
+func (m *SharedWatchManager) Subscribe(key, kind string, start StartWatchFunc, accept AcceptFunc, sink cache.Store) *SharedWatchSubscription {
 	sub := &SharedWatchSubscription{
 		accept: accept,
 		sink:   sink,
@@ -182,11 +198,12 @@ func (m *SharedWatchManager) Subscribe(key string, start StartWatchFunc, accept 
 	w, found := m.watches[key]
 	if !found {
 		w = &sharedWatch{
-			manager:         m,
-			key:             key,
-			start:           start,
-			subs:            make(map[*SharedWatchSubscription]struct{}),
-			namespaceCounts: make(map[string]int),
+			manager:    m,
+			key:        key,
+			kind:       kind,
+			start:      start,
+			subs:       make(map[*SharedWatchSubscription]struct{}),
+			namespaces: make(map[string]*namespaceLoad),
 		}
 		m.watches[key] = w
 	}
@@ -327,6 +344,7 @@ func (s *SharedWatchSubscription) Unsubscribe() {
 type sharedWatch struct {
 	manager *SharedWatchManager
 	key     string
+	kind    string
 	start   StartWatchFunc
 
 	// guarded by manager.mu
@@ -346,13 +364,13 @@ type sharedWatch struct {
 	subs       map[*SharedWatchSubscription]struct{}
 	generation uint64
 
-	// nsMu guards namespaceCounts and refreshPending. It is taken after mu
-	// when both are held. namespaceCounts maps each namespace seen in this
-	// watch to its object count in the last list. Excluded namespaces keep
-	// the count they had before they were excluded.
-	nsMu            sync.Mutex
-	namespaceCounts map[string]int
-	refreshPending  bool
+	// nsMu guards namespaces and refreshPending. It is taken after mu when
+	// both are held. namespaces maps each namespace seen in this watch to
+	// the load it observes there. Excluded namespaces keep the object count
+	// they had before they were excluded.
+	nsMu           sync.Mutex
+	namespaces     map[string]*namespaceLoad
+	refreshPending bool
 }
 
 // runLocked starts a new reflector generation. The caller holds manager.mu.
@@ -372,7 +390,7 @@ func (w *sharedWatch) runLocked() {
 	}
 	excluded := w.desiredExclusions()
 	w.nsMu.Lock()
-	w.exclusionInformed = len(w.namespaceCounts) > 0
+	w.exclusionInformed = len(w.namespaces) > 0
 	w.nsMu.Unlock()
 	w.excluded = excluded
 	w.excludedAt = time.Now()
@@ -393,7 +411,8 @@ func (w *sharedWatch) runLocked() {
 }
 
 // desiredExclusions returns the namespaces the reflector should leave out:
-// the known namespaces that no subscriber accepts.
+// the known namespaces that no subscriber accepts. The caller holds
+// manager.mu.
 func (w *sharedWatch) desiredExclusions() []string {
 	w.mu.RLock()
 	accepts := make([]AcceptFunc, 0, len(w.subs))
@@ -402,9 +421,8 @@ func (w *sharedWatch) desiredExclusions() []string {
 	}
 	w.mu.RUnlock()
 
-	w.nsMu.Lock()
-	defer w.nsMu.Unlock()
-	return namespacesToExclude(w.namespaceCounts, accepts, w.manager.maxExcludedNamespaces)
+	scores, _ := w.namespaceScores(w.manager.now())
+	return namespacesToExclude(scores, accepts, w.manager.maxExcludedNamespaces, w.excluded)
 }
 
 // requestExclusionRefreshLocked asks, without blocking, for the exclusions of
@@ -566,24 +584,29 @@ func (f *fanoutStore) route(kind watchOpKind, obj interface{}) error {
 			sub.notify()
 		}
 	}
-	if !accepted && kind == opAdd && namespace != "" {
-		f.recordUnownedNamespace(namespace)
+	if namespace != "" {
+		f.recordEvent(namespace, kind, accepted)
 	}
 	return nil
 }
 
-// recordUnownedNamespace notes a namespace that no subscriber owns. When it is
-// new to the watch, the reflector may be restarted to exclude it. The caller
-// holds watch.mu for reading.
-func (f *fanoutStore) recordUnownedNamespace(namespace string) {
+// recordEvent adds an event to the load of namespace. When no subscriber owns
+// a namespace new to the watch, the reflector may be restarted to exclude it.
+// The caller holds watch.mu for reading.
+func (f *fanoutStore) recordEvent(namespace string, kind watchOpKind, accepted bool) {
 	w := f.watch
+	now := w.manager.now()
 	w.nsMu.Lock()
 	defer w.nsMu.Unlock()
-	if _, known := w.namespaceCounts[namespace]; known {
-		return
+	load, known := w.namespaces[namespace]
+	if !known {
+		load = &namespaceLoad{}
+		w.namespaces[namespace] = load
 	}
-	w.namespaceCounts[namespace] = 1
-	w.requestExclusionRefreshLocked(f.generation)
+	load.recordEvent(kind, now)
+	if !known && !accepted {
+		w.requestExclusionRefreshLocked(f.generation)
+	}
 }
 
 // Add implements cache.Store.
@@ -632,8 +655,9 @@ func (f *fanoutStore) Replace(list []interface{}, resourceVersion string) error 
 
 // recordNamespaces replaces the known namespaces with those of a full list,
 // keeping the namespaces this generation excludes, since a list cannot show
-// them. It then asks for the exclusions to be refreshed. The caller holds
-// watch.mu for reading.
+// them, and the decayed event counts of the namespaces still listed. It then
+// asks for the exclusions to be refreshed. The caller holds watch.mu for
+// reading.
 func (f *fanoutStore) recordNamespaces(namespaces []string, valid []bool) {
 	counts := make(map[string]int)
 	for i, namespace := range namespaces {
@@ -645,13 +669,20 @@ func (f *fanoutStore) recordNamespaces(namespaces []string, valid []bool) {
 	w := f.watch
 	w.nsMu.Lock()
 	defer w.nsMu.Unlock()
-	for namespace := range w.namespaceCounts {
-		if _, excluded := f.excluded[namespace]; !excluded {
-			delete(w.namespaceCounts, namespace)
+	for namespace := range w.namespaces {
+		_, excluded := f.excluded[namespace]
+		_, listed := counts[namespace]
+		if !excluded && !listed {
+			delete(w.namespaces, namespace)
 		}
 	}
 	for namespace, count := range counts {
-		w.namespaceCounts[namespace] = count
+		load, known := w.namespaces[namespace]
+		if !known {
+			load = &namespaceLoad{}
+			w.namespaces[namespace] = load
+		}
+		load.objects = count
 	}
 	w.requestExclusionRefreshLocked(f.generation)
 }

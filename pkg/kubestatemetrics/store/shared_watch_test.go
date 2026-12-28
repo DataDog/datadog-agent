@@ -84,9 +84,9 @@ func TestSharedWatchRoutesObjectsToOwners(t *testing.T) {
 		watch := &fakeWatch{}
 		manager := newSharedWatchManager(t.Context(), time.Hour, time.Hour)
 		a, b := newCountingStore(), newCountingStore()
-		subA := manager.Subscribe("pods", watch.start, onlyNamespace("a"), a)
+		subA := manager.Subscribe("pods", "", watch.start, onlyNamespace("a"), a)
 		// b joins a running watch; its restart is far in the future here.
-		subB := manager.Subscribe("pods", watch.start, onlyNamespace("b"), b)
+		subB := manager.Subscribe("pods", "", watch.start, onlyNamespace("b"), b)
 
 		require.Len(t, watch.runs(), 1, "one reflector serves every subscriber of a key")
 		run := watch.latest(t)
@@ -126,7 +126,7 @@ func TestSharedWatchRoutesTombstonesByKey(t *testing.T) {
 		watch := &fakeWatch{}
 		manager := newSharedWatchManager(t.Context(), time.Hour, time.Hour)
 		a := newCountingStore()
-		manager.Subscribe("pods", watch.start, onlyNamespace("a"), a)
+		manager.Subscribe("pods", "", watch.start, onlyNamespace("a"), a)
 		run := watch.latest(t)
 
 		namespace, ok := objectNamespace(cache.DeletedFinalStateUnknown{Key: "a/1", Obj: pod("a", "1")})
@@ -147,14 +147,14 @@ func TestSharedWatchRestartsOnceForBatchedLateJoiners(t *testing.T) {
 		watch := &fakeWatch{}
 		manager := newSharedWatchManager(t.Context(), 20*time.Millisecond, time.Hour)
 		a := newCountingStore()
-		manager.Subscribe("pods", watch.start, onlyNamespace("a"), a)
+		manager.Subscribe("pods", "", watch.start, onlyNamespace("a"), a)
 		first := watch.latest(t)
 		require.NoError(t, first.sink.Replace([]interface{}{pod("a", "1")}, "1"))
 		synctest.Wait()
 
 		late := make([]*SharedWatchSubscription, 3)
 		for i := range late {
-			late[i] = manager.Subscribe("pods", watch.start, onlyNamespace(fmt.Sprintf("late-%d", i)), newCountingStore())
+			late[i] = manager.Subscribe("pods", "", watch.start, onlyNamespace(fmt.Sprintf("late-%d", i)), newCountingStore())
 		}
 		time.Sleep(20 * time.Millisecond)
 		synctest.Wait()
@@ -181,7 +181,7 @@ func TestSharedWatchStopsWhenIdle(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		watch := &fakeWatch{}
 		manager := newSharedWatchManager(t.Context(), time.Hour, 10*time.Millisecond)
-		sub := manager.Subscribe("pods", watch.start, onlyNamespace("a"), newCountingStore())
+		sub := manager.Subscribe("pods", "", watch.start, onlyNamespace("a"), newCountingStore())
 		run := watch.latest(t)
 
 		sub.Unsubscribe()
@@ -192,7 +192,7 @@ func TestSharedWatchStopsWhenIdle(t *testing.T) {
 		require.ErrorIs(t, run.ctx.Err(), context.Canceled)
 
 		// A new subscriber after the watch stopped starts a fresh reflector.
-		manager.Subscribe("pods", watch.start, onlyNamespace("a"), newCountingStore())
+		manager.Subscribe("pods", "", watch.start, onlyNamespace("a"), newCountingStore())
 		require.Len(t, watch.runs(), 2)
 		require.NoError(t, watch.latest(t).ctx.Err())
 	})
@@ -203,7 +203,7 @@ func TestSharedWatchStopsWithManagerContext(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		watch := &fakeWatch{}
 		manager := newSharedWatchManager(ctx, time.Hour, time.Hour)
-		manager.Subscribe("pods", watch.start, onlyNamespace("a"), newCountingStore())
+		manager.Subscribe("pods", "", watch.start, onlyNamespace("a"), newCountingStore())
 		cancel()
 		require.ErrorIs(t, watch.latest(t).ctx.Err(), context.Canceled)
 	})
@@ -453,8 +453,8 @@ func TestSharedWatchSlowSubscriberDoesNotDelayOthers(t *testing.T) {
 		manager := newSharedWatchManager(t.Context(), time.Hour, time.Hour)
 		slow := newRecordingStore()
 		fast := newCountingStore()
-		manager.Subscribe("pods", watch.start, acceptAll, slow)
-		manager.Subscribe("pods", watch.start, acceptAll, fast)
+		manager.Subscribe("pods", "", watch.start, acceptAll, slow)
+		manager.Subscribe("pods", "", watch.start, acceptAll, fast)
 		run := watch.latest(t)
 
 		// The slow worker is stuck on the first event. Far more events than
@@ -478,7 +478,7 @@ func TestSharedWatchMergesEventsPerObjectWhileBusy(t *testing.T) {
 		watch := &fakeWatch{}
 		manager := newSharedWatchManager(t.Context(), time.Hour, time.Hour)
 		slow := newRecordingStore()
-		manager.Subscribe("pods", watch.start, acceptAll, slow)
+		manager.Subscribe("pods", "", watch.start, acceptAll, slow)
 		run := watch.latest(t)
 
 		require.NoError(t, run.sink.Add(podVersion("a", "busy", "1")))
@@ -505,7 +505,7 @@ func TestSharedWatchReplaceSupersedesPendingEvents(t *testing.T) {
 		watch := &fakeWatch{}
 		manager := newSharedWatchManager(t.Context(), time.Hour, time.Hour)
 		slow := newRecordingStore()
-		sub := manager.Subscribe("pods", watch.start, acceptAll, slow)
+		sub := manager.Subscribe("pods", "", watch.start, acceptAll, slow)
 		run := watch.latest(t)
 
 		require.NoError(t, run.sink.Add(podVersion("a", "busy", "1")))

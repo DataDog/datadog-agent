@@ -288,6 +288,9 @@ func (d *dispatcher) expireNodes() {
 				}
 			}
 			delete(d.store.nodes, name)
+			if d.namespaceLoad != nil {
+				d.namespaceLoad.remove(name)
+			}
 
 			// Remove metrics linked to this node
 			nodeAgents.Dec(le.JoinLeaderValue)

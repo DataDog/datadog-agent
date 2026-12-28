@@ -33,9 +33,41 @@ type CheckSnapshot struct {
 	ShardCount    int         `json:"shard_count"`
 	ShardCriteria []string    `json:"shard_criteria"`
 	Stores        []StoreInfo `json:"stores"`
+	// NamespaceLoad describes, per shared watch this instance subscribes
+	// to, the namespace load it measures and the namespaces it excludes.
+	NamespaceLoad []WatchNamespaceLoad `json:"namespace_load,omitempty"`
 }
 
 // Inspector is an optional check interface used by the local Agent API.
 type Inspector interface {
 	KSMShardingSnapshot() CheckSnapshot
+}
+
+// Ways a shared watch ranks the namespaces it may exclude.
+const (
+	// RankedByClusterLoad ranks with the load merged across runners by the
+	// Cluster Agent.
+	RankedByClusterLoad = "cluster"
+	// RankedByLocalLoad ranks with the load this runner observes, when no
+	// recent cluster-wide load is available.
+	RankedByLocalLoad = "local"
+)
+
+// NamespaceWeight is the load measured in one namespace: its objects and a
+// decayed count of its add, update and delete events.
+type NamespaceWeight struct {
+	Namespace string  `json:"namespace"`
+	Objects   int     `json:"objects"`
+	Events    float64 `json:"events"`
+}
+
+// WatchNamespaceLoad describes how a shared watch ranks the namespaces it
+// excludes. Local lists the busiest namespaces it observes, the ones it
+// reports to the Cluster Agent; Cluster the load merged across runners.
+type WatchNamespaceLoad struct {
+	Kind     string            `json:"kind"`
+	RankedBy string            `json:"ranked_by"`
+	Excluded []string          `json:"excluded"`
+	Local    []NamespaceWeight `json:"local"`
+	Cluster  []NamespaceWeight `json:"cluster,omitempty"`
 }

@@ -39,6 +39,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/workloadmeta/collectors/util"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/sender"
+	cctypes "github.com/DataDog/datadog-agent/pkg/clusteragent/clusterchecks/types"
 	"github.com/DataDog/datadog-agent/pkg/collector/check"
 	core "github.com/DataDog/datadog-agent/pkg/collector/corechecks"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster"
@@ -1782,6 +1783,9 @@ func (k *KSMCheck) sendTelemetry(s sender.Sender) {
 func Factory(tagger tagger.Component, wmeta workloadmeta.Component) option.Option[func() check.Check] {
 	mainCtx, _ := pkgcommon.GetMainCtxCancel()
 	sharedWatches := ksmstore.NewSharedWatchManager(mainCtx)
+	// Report the namespace load of hash-sharded instances to the Cluster
+	// Agent with the cluster checks status. Without them it reports nothing.
+	cctypes.SetNamespaceLoadExchanger(sharedWatches)
 	return option.New(func() check.Check {
 		return newCheck(tagger, wmeta, sharedWatches)
 	})

@@ -31,15 +31,19 @@ func TestNamespaceExclusionFieldSelector(t *testing.T) {
 }
 
 func TestNamespacesToExclude(t *testing.T) {
-	counts := map[string]int{"": 7, "a": 1, "b": 5, "c": 3, "d": 3, "own": 9}
+	counts := map[string]float64{"": 7, "a": 1, "b": 5, "c": 3, "d": 3, "own": 9}
 	accepts := []AcceptFunc{onlyNamespace("own"), onlyNamespace("a")}
 
-	require.Equal(t, []string{"b", "c", "d"}, namespacesToExclude(counts, accepts, 10),
+	require.Equal(t, []string{"b", "c", "d"}, namespacesToExclude(counts, accepts, 10, nil),
 		"cluster-scoped objects and owned namespaces are never excluded")
-	require.Equal(t, []string{"b", "c"}, namespacesToExclude(counts, accepts, 2),
+	require.Equal(t, []string{"b", "c"}, namespacesToExclude(counts, accepts, 2, nil),
 		"over the limit, the namespaces with the most objects win, ties by name")
-	require.Nil(t, namespacesToExclude(counts, nil, 10), "a watch without subscribers excludes nothing")
-	require.Nil(t, namespacesToExclude(counts, accepts, 0))
+	require.Nil(t, namespacesToExclude(counts, nil, 10, nil), "a watch without subscribers excludes nothing")
+	require.Nil(t, namespacesToExclude(counts, accepts, 0, nil))
+	require.Equal(t, []string{"b", "d"}, namespacesToExclude(counts, accepts, 2, []string{"d"}),
+		"an excluded namespace keeps its slot against a slightly busier one")
+	require.Equal(t, []string{"b", "c"}, namespacesToExclude(counts, accepts, 2, []string{"a"}),
+		"an owned namespace is never excluded, even if it was")
 }
 
 func TestSharedWatchExcludesUnownedNamespaces(t *testing.T) {
@@ -48,7 +52,7 @@ func TestSharedWatchExcludesUnownedNamespaces(t *testing.T) {
 		manager := newSharedWatchManager(t.Context(), 10*time.Millisecond, time.Hour)
 		manager.exclusionRefreshInterval = time.Minute
 		a := newCountingStore()
-		manager.Subscribe("pods", watch.start, onlyNamespace("a"), a)
+		manager.Subscribe("pods", "", watch.start, onlyNamespace("a"), a)
 
 		first := watch.latest(t)
 		require.Empty(t, first.excluded, "nothing is known before the first list")
@@ -85,7 +89,7 @@ func TestSharedWatchExclusionRefreshIsRateLimited(t *testing.T) {
 		watch := &fakeWatch{}
 		manager := newSharedWatchManager(t.Context(), 10*time.Millisecond, time.Hour)
 		manager.exclusionRefreshInterval = time.Minute
-		manager.Subscribe("pods", watch.start, onlyNamespace("a"), newCountingStore())
+		manager.Subscribe("pods", "", watch.start, onlyNamespace("a"), newCountingStore())
 		require.NoError(t, watch.latest(t).sink.Replace([]interface{}{pod("a", "1"), pod("b", "1")}, "1"))
 		time.Sleep(10 * time.Millisecond)
 		synctest.Wait()
@@ -107,7 +111,7 @@ func TestSharedWatchExclusionsFollowSubscribers(t *testing.T) {
 		watch := &fakeWatch{}
 		manager := newSharedWatchManager(t.Context(), 10*time.Millisecond, time.Hour)
 		manager.exclusionRefreshInterval = time.Minute
-		manager.Subscribe("pods", watch.start, onlyNamespace("a"), newCountingStore())
+		manager.Subscribe("pods", "", watch.start, onlyNamespace("a"), newCountingStore())
 		require.NoError(t, watch.latest(t).sink.Replace([]interface{}{pod("a", "1"), pod("b", "1"), pod("c", "1")}, "1"))
 		time.Sleep(10 * time.Millisecond)
 		synctest.Wait()
@@ -115,7 +119,7 @@ func TestSharedWatchExclusionsFollowSubscribers(t *testing.T) {
 
 		// A subscriber that owns b joins: the restart stops excluding b.
 		b := newCountingStore()
-		subB := manager.Subscribe("pods", watch.start, onlyNamespace("b"), b)
+		subB := manager.Subscribe("pods", "", watch.start, onlyNamespace("b"), b)
 		time.Sleep(10 * time.Millisecond)
 		synctest.Wait()
 		run := watch.latest(t)
@@ -141,7 +145,7 @@ func TestSharedWatchNeverExcludesClusterScopedObjects(t *testing.T) {
 		watch := &fakeWatch{}
 		manager := newSharedWatchManager(t.Context(), 10*time.Millisecond, time.Hour)
 		nodes := newCountingStore()
-		manager.Subscribe("nodes", watch.start, func(string) bool { return true }, nodes)
+		manager.Subscribe("nodes", "", watch.start, func(string) bool { return true }, nodes)
 		require.NoError(t, watch.latest(t).sink.Replace([]interface{}{node("n1"), node("n2")}, "1"))
 		time.Sleep(time.Second)
 		synctest.Wait()
@@ -156,7 +160,7 @@ func TestSharedWatchCapsExcludedNamespaces(t *testing.T) {
 		manager := newSharedWatchManager(t.Context(), 10*time.Millisecond, time.Hour)
 		manager.maxExcludedNamespaces = 1
 		a := newCountingStore()
-		manager.Subscribe("pods", watch.start, onlyNamespace("a"), a)
+		manager.Subscribe("pods", "", watch.start, onlyNamespace("a"), a)
 		require.NoError(t, watch.latest(t).sink.Replace([]interface{}{pod("a", "1"), pod("b", "1"), pod("c", "1"), pod("c", "2")}, "1"))
 		time.Sleep(10 * time.Millisecond)
 		synctest.Wait()

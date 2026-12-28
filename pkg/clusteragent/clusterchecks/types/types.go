@@ -41,11 +41,17 @@ type NodeStatus struct {
 	LastChange int64    `json:"last_change"`
 	NodeType   NodeType `json:"node_type,omitempty"`
 	Group      string   `json:"group,omitempty"`
+	// NamespaceLoad is the namespace load observed by hash-sharded KSM, sent
+	// at most once a minute. Older Cluster Agents ignore it.
+	NamespaceLoad *NamespaceLoadReport `json:"namespace_load,omitempty"`
 }
 
 // StatusResponse holds the DCA response for a status report
 type StatusResponse struct {
 	IsUpToDate bool `json:"isuptodate"`
+	// NamespaceLoad is the namespace load merged across runners, only set in
+	// reply to a status that carried a NamespaceLoad.
+	NamespaceLoad *NamespaceLoadReport `json:"namespace_load,omitempty"`
 }
 
 // RebalanceResponse holds the DCA response for a rebalancing request
@@ -84,6 +90,9 @@ type StateResponse struct {
 	Dispatching *DispatchingState    `json:"dispatching,omitempty"`
 	// UnassignedReasons explains, per check name, why its dangling configs aren't dispatched.
 	UnassignedReasons map[string]string `json:"unassigned_reasons,omitempty"`
+	// NamespaceLoad is the namespace load reported by hash-sharded KSM
+	// runners, merged across them.
+	NamespaceLoad *NamespaceLoadReport `json:"namespace_load,omitempty"`
 }
 
 // DispatchingState describes how the Cluster Agent dispatches cluster checks

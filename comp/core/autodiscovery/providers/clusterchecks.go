@@ -29,6 +29,9 @@ import (
 const (
 	defaultGraceDuration = 60 * time.Second
 	postStatusTimeout    = time.Duration(5 * time.Second)
+	// namespaceLoadReportInterval spaces out the namespace load reports of
+	// hash-sharded KSM, which are larger than a plain status.
+	namespaceLoadReportInterval = time.Minute
 )
 
 // ClusterChecksConfigProvider implements the ConfigProvider interface
@@ -44,6 +47,9 @@ type ClusterChecksConfigProvider struct {
 	nodeType         types.NodeType
 	group            string
 	getClient        func() (clusteragent.DCAClientInterface, error)
+	// lastNamespaceLoadReport is when the namespace load was last sent.
+	lastNamespaceLoadReport time.Time
+	getLoadExchanger        func() types.NamespaceLoadExchanger
 }
 
 // NewClusterChecksConfigProvider returns a new ConfigProvider collecting
@@ -82,6 +88,7 @@ func newClusterChecksConfigProvider(heartbeatCtx context.Context, identifier str
 		nodeType:         types.NodeTypeCLCRunner,
 		identifier:       identifier,
 		getClient:        getClient,
+		getLoadExchanger: types.GetNamespaceLoadExchanger,
 	}
 
 	// Set nodeType based on config
@@ -149,8 +156,17 @@ func (c *ClusterChecksConfigProvider) IsUpToDate(ctx context.Context) (bool, err
 		NodeType:   c.nodeType,
 		Group:      c.group,
 	}
+	exchanger := c.namespaceLoadExchangerToReport()
+	if exchanger != nil {
+		status.NamespaceLoad = exchanger.NamespaceLoadReport()
+	}
 
 	reply, err := c.dcaClient.PostClusterCheckStatus(ctx, c.identifier, status)
+	if exchanger != nil && status.NamespaceLoad != nil {
+		// An older Cluster Agent or an error returns no merged load; the
+		// exchanger then falls back to local load once the last one expires.
+		exchanger.SetClusterNamespaceLoad(reply.NamespaceLoad)
+	}
 	if err != nil {
 		if c.withinGracePeriod() {
 			// Return true to keep the configs during the grace period
@@ -168,6 +184,18 @@ func (c *ClusterChecksConfigProvider) IsUpToDate(ctx context.Context) (bool, err
 		log.Infof("Not up to date with change %d", c.lastChange)
 	}
 	return reply.IsUpToDate, nil
+}
+
+// namespaceLoadExchangerToReport returns the namespace load exchanger when a
+// report is due, and records the report time. Without hash-sharded KSM no
+// exchanger is registered and the status is unchanged.
+func (c *ClusterChecksConfigProvider) namespaceLoadExchangerToReport() types.NamespaceLoadExchanger {
+	exchanger := c.getLoadExchanger()
+	if exchanger == nil || time.Since(c.lastNamespaceLoadReport) < namespaceLoadReportInterval {
+		return nil
+	}
+	c.lastNamespaceLoadReport = time.Now()
+	return exchanger
 }
 
 // Collect retrieves configurations the cluster-agent dispatched to this agent

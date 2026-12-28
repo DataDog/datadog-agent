@@ -19,8 +19,8 @@ const (
 	// API server to filter out. The API server checks each term of a field
 	// selector one after another for every event and every watcher, so a long
 	// list costs it more CPU than it saves by sending fewer events. Beyond the
-	// cap, the namespaces holding the most objects are excluded and the rest
-	// are still dropped by the fan-out store.
+	// cap, the busiest namespaces are excluded and the rest are still dropped
+	// by the fan-out store.
 	defaultMaxExcludedNamespaces = 100
 	// defaultExclusionRefreshInterval limits how often a change in the set of
 	// namespaces to exclude restarts a watch, because each restart relists.
@@ -44,27 +44,38 @@ func NamespaceExclusionFieldSelector(base string, excluded []string) string {
 	return strings.Join(terms, ",")
 }
 
-// namespacesToExclude returns the namespaces of counts that no accept function
-// accepts, at most limit of them, preferring the namespaces with the most
-// objects. The result is sorted by name so equal sets compare equal.
+// namespacesToExclude returns the namespaces of scores that no accept function
+// accepts, at most limit of them, preferring the busiest namespaces. The
+// namespaces in current, those already excluded, count excludedStickiness
+// times their score, so near ties do not swap them and relist. The result is
+// sorted by name so equal sets compare equal.
 //
 // Excluding a namespace only when no local subscriber accepts it keeps the
 // watch correct: every namespace a subscriber owns still reaches it.
 // Cluster-scoped objects have no namespace and are never excluded.
-func namespacesToExclude(counts map[string]int, accepts []AcceptFunc, limit int) []string {
+func namespacesToExclude(scores map[string]float64, accepts []AcceptFunc, limit int, current []string) []string {
 	if len(accepts) == 0 || limit <= 0 {
 		return nil
 	}
 	var candidates []string
-	for namespace := range counts {
+	for namespace := range scores {
 		if namespace == "" || slices.ContainsFunc(accepts, func(accept AcceptFunc) bool { return accept(namespace) }) {
 			continue
 		}
 		candidates = append(candidates, namespace)
 	}
 	if len(candidates) > limit {
+		rank := make(map[string]float64, len(candidates))
+		for _, namespace := range candidates {
+			rank[namespace] = scores[namespace]
+		}
+		for _, namespace := range current {
+			if score, ok := rank[namespace]; ok {
+				rank[namespace] = score * excludedStickiness
+			}
+		}
 		slices.SortFunc(candidates, func(a, b string) int {
-			if c := cmp.Compare(counts[b], counts[a]); c != 0 {
+			if c := cmp.Compare(rank[b], rank[a]); c != 0 {
 				return c
 			}
 			return strings.Compare(a, b)

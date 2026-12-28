@@ -8,6 +8,7 @@ package store
 import (
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 
 	corev1 "k8s.io/api/core/v1"
@@ -78,7 +79,7 @@ func NewSharedShardStores(manager *SharedWatchManager, registry *FactoryRegistry
 			}
 		}
 
-		entry.subscription = manager.Subscribe(factory.source.Fingerprint, factory.source.Start, accept, factory.source.NewStore())
+		entry.subscription = manager.Subscribe(factory.source.Fingerprint, key.groupKind, factory.source.Start, accept, factory.source.NewStore())
 		s.stores = append(s.stores, entry)
 	}
 	return s
@@ -137,6 +138,33 @@ func (s *SharedShardStores) Inventory() []sharding.StoreInfo {
 	s.mu.Unlock()
 	sortStoreInfos(stores)
 	return stores
+}
+
+// NamespaceLoad describes the namespace load measured by the shared watches
+// feeding these stores, and the namespaces each excludes.
+func (s *SharedShardStores) NamespaceLoad() []sharding.WatchNamespaceLoad {
+	s.mu.Lock()
+	var watches []*sharedWatch
+	for _, entry := range s.stores {
+		if w := entry.subscription.watch; w.kind != "" && !slices.Contains(watches, w) {
+			watches = append(watches, w)
+		}
+	}
+	s.mu.Unlock()
+	if len(watches) == 0 {
+		return nil
+	}
+
+	m := watches[0].manager
+	m.mu.Lock()
+	now := m.now()
+	loads := make([]sharding.WatchNamespaceLoad, 0, len(watches))
+	for _, w := range watches {
+		loads = append(loads, w.namespaceLoadSnapshot(now))
+	}
+	m.mu.Unlock()
+	slices.SortFunc(loads, func(a, b sharding.WatchNamespaceLoad) int { return strings.Compare(a.Kind, b.Kind) })
+	return loads
 }
 
 // Close unsubscribes every store. Close is idempotent.

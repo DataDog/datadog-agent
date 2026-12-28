@@ -88,6 +88,9 @@ type dispatcher struct {
 	// indexed ids guarantees a resolve is queued after each report. Only accessed
 	// from the dispatch goroutine (report in run()'s loop; teardown after it stops).
 	reportedMissingRunnerIDs map[string]struct{}
+	// namespaceLoad merges the namespace load reported by hash-sharded KSM
+	// runners. It is nil in tests that build a bare dispatcher.
+	namespaceLoad *namespaceLoadStore
 }
 
 // runnerGroup is an entry of cluster_checks.runner_groups.
@@ -145,6 +148,7 @@ func newDispatcher(tagger tagger.Component, healthPlatform healthplatformdef.Com
 		runnerJoined:             make(chan struct{}, 1),
 		healthPlatform:           healthPlatform,
 		reportedMissingRunnerIDs: make(map[string]struct{}),
+		namespaceLoad:            newNamespaceLoadStore(),
 	}
 	d.nodeExpirationSeconds = pkgconfigsetup.Datadog().GetInt64("cluster_checks.node_expiration_timeout")
 	d.unscheduledCheckThresholdSeconds = pkgconfigsetup.Datadog().GetInt64("cluster_checks.unscheduled_check_threshold")

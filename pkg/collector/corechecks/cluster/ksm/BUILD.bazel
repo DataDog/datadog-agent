@@ -25,6 +25,7 @@ go_library(
         "//comp/core/workloadmeta/collectors/util",
         "//comp/core/workloadmeta/def",
         "//pkg/aggregator/sender",
+        "//pkg/clusteragent/clusterchecks/types",
         "//pkg/collector/check",
         "//pkg/collector/corechecks",
         "//pkg/collector/corechecks/cluster",
