@@ -1092,6 +1092,38 @@ func TestDotDotAfterSymlinkLoopDenied(t *testing.T) {
 	assert.ErrorIs(t, err, os.ErrPermission)
 }
 
+// TestDotDotDivergedOutsideRootThenReentersSandbox verifies that walking
+// outside every configured root, popping back via "..", and re-entering an
+// allowed root still resolves a subsequent symlink before "..".
+func TestDotDotDivergedOutsideRootThenReentersSandbox(t *testing.T) {
+	parent := t.TempDir()
+	allowed := filepath.Join(parent, "allowed")
+	sub := filepath.Join(allowed, "sub")
+	other := filepath.Join(allowed, "other")
+	real := filepath.Join(other, "real")
+	require.NoError(t, os.MkdirAll(sub, 0o755))
+	require.NoError(t, os.MkdirAll(real, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(sub, "sibling.txt"), []byte("wrong"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(other, "sibling.txt"), []byte("correct"), 0o644))
+	require.NoError(t, os.Symlink(real, filepath.Join(sub, "link")))
+
+	sb, _, err := New([]string{allowed})
+	require.NoError(t, err)
+	defer sb.Close()
+
+	sep := string(filepath.Separator)
+	rawPath := parent + sep + "unrelated" + sep + "nested" + sep + ".." + sep + ".." + sep +
+		"allowed" + sep + "sub" + sep + "link" + sep + ".." + sep + "sibling.txt"
+
+	f, err := sb.Open(rawPath, allowed, os.O_RDONLY, 0)
+	require.NoError(t, err)
+	defer f.Close()
+
+	buf := make([]byte, 64)
+	n, _ := f.Read(buf)
+	assert.Equal(t, "correct", string(buf[:n]))
+}
+
 // --- Cross-root symlink tests ---
 
 // TestCrossRootSymlinkOpen verifies that a symlink in one allowed root

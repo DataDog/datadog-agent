@@ -504,7 +504,7 @@ func (s *Sandbox) Access(path string, cwd string, mode uint32) error {
 	if s == nil {
 		return &os.PathError{Op: "access", Path: path, Err: os.ErrPermission}
 	}
-	absPath, ok := s.resolveAbsPath(path, cwd, false)
+	absPath, ok := s.resolveAbsPath(path, cwd)
 	if !ok {
 		return &os.PathError{Op: "access", Path: path, Err: os.ErrPermission}
 	}
@@ -569,13 +569,91 @@ func splitComponents(path string) []string {
 	return out
 }
 
+// hasDotDotComponent reports whether path contains a ".." path component.
+// Uses os.IsPathSeparator so "/"-separated input on Windows matches native
+// separators without allocating a component slice.
+func hasDotDotComponent(path string) bool {
+	start := 0
+	for i := range len(path) {
+		if !os.IsPathSeparator(path[i]) {
+			continue
+		}
+		if i-start == 2 && path[start] == '.' && path[start+1] == '.' {
+			return true
+		}
+		start = i + 1
+	}
+	return len(path)-start == 2 && path[start] == '.' && path[start+1] == '.'
+}
+
+// resolveLexicalAbs resolves path against cwd purely lexically, matching
+// resolveAbsPath's rooted-without-drive handling on Windows. Used as the
+// fast path when path contains no ".." component.
+func resolveLexicalAbs(path, cwd string) string {
+	if filepath.IsAbs(path) {
+		return filepath.Clean(path)
+	}
+	if len(path) > 0 && os.IsPathSeparator(path[0]) {
+		return filepath.Join(filepath.VolumeName(cwd)+string(filepath.Separator), path)
+	}
+	return filepath.Join(cwd, path)
+}
+
+func countDotDot(parts []string) int {
+	n := 0
+	for _, p := range parts {
+		if p == ".." {
+			n++
+		}
+	}
+	return n
+}
+
+func splitAbsBase(p string) (string, []string) {
+	clean := filepath.Clean(p)
+	volume := filepath.VolumeName(clean)
+	rest := clean[len(volume):]
+	if len(rest) > 0 && os.IsPathSeparator(rest[0]) {
+		return volume + string(filepath.Separator), splitComponents(rest)
+	}
+	if clean == "." {
+		return "", nil
+	}
+	return volume, splitComponents(rest)
+}
+
+func joinAbsBase(base string, parts []string) string {
+	if len(parts) == 0 {
+		if base == "" {
+			return "."
+		}
+		return base
+	}
+	sep := string(filepath.Separator)
+	if base == "" {
+		return strings.Join(parts, sep)
+	}
+	if os.IsPathSeparator(base[len(base)-1]) {
+		return base + strings.Join(parts, sep)
+	}
+	return base + sep + strings.Join(parts, sep)
+}
+
+func prependComponents(prefix, rest []string) []string {
+	out := make([]string, 0, len(prefix)+len(rest))
+	out = append(out, prefix...)
+	out = append(out, rest...)
+	return out
+}
+
 // resolveAbsPath resolves path (joined against cwd when relative) to an
 // absolute path, walking one component at a time: ".." pops a level off
 // the location resolved *so far*, and any component found to be a symlink
 // through a configured sandbox root is followed before continuing, but only
 // when a later ".." in the path could actually pop through it — this
 // matches POSIX/kernel path-walk semantics for the case that matters while
-// leaving every other symlink component untouched for the existing
+// leaving every other symlink component (including the final component,
+// preserving lstat/readlink semantics) untouched for the existing
 // downstream resolution (os.Root's native escape detection,
 // resolveFollowingSymlinks's cross-root fallback) to handle exactly as
 // before, including their error messages.
@@ -584,37 +662,54 @@ func splitComponents(path string) []string {
 // Lstat can't be performed on them without bypassing the sandbox, and
 // resolve() rejects the resulting path downstream.
 //
-// When preserveLast is true, the final path component is never resolved
-// even if it is a symlink (matching lstat/readlink semantics).
-//
 // Returns ok=false if a component preceding ".." is missing, non-directory,
 // unreadable as a symlink, or exceeds maxSymlinkHops.
 //
 // Read-only operations only: write/delete operations (Open with write flags,
 // Truncate, TruncateToZeroIfAtLeast, WriteRegularFile, Remove) use the plain
 // lexical toAbs so writeopen's O_NOFOLLOW walk sees literal symlink names.
-func (s *Sandbox) resolveAbsPath(path, cwd string, preserveLast bool) (string, bool) {
+func (s *Sandbox) resolveAbsPath(path, cwd string) (string, bool) {
 	if s == nil {
 		return toAbs(path, cwd), true
 	}
+	if !hasDotDotComponent(path) {
+		return resolveLexicalAbs(path, cwd), true
+	}
 
-	var resolved string
+	var base string
+	var parts []string
 	var pending []string
 	if filepath.IsAbs(path) {
 		// Preserve the volume/drive (e.g. "C:" on Windows; empty on Unix).
 		volume := filepath.VolumeName(path)
-		resolved = volume + string(filepath.Separator)
+		base = volume + string(filepath.Separator)
 		pending = splitComponents(path[len(volume):])
 	} else if len(path) > 0 && os.IsPathSeparator(path[0]) {
-		resolved = filepath.VolumeName(cwd) + string(filepath.Separator)
+		base = filepath.VolumeName(cwd) + string(filepath.Separator)
 		pending = splitComponents(path)
 	} else {
-		resolved = cwd
+		base, parts = splitAbsBase(cwd)
 		pending = splitComponents(path)
 	}
 
+	dotDotRemaining := countDotDot(pending)
+	// divergedAt is the component stack depth at which the walked path was
+	// found to be neither inside nor an ancestor of any configured root;
+	// deeper extensions cannot match a root until ".." pops below it.
+	divergedAt := -1
 	hops := 0
 	for len(pending) > 0 {
+		if dotDotRemaining == 0 {
+			// No later ".." can pop through any remaining component; append
+			// them lexically for downstream os.Root / cross-root handling.
+			for _, rem := range pending {
+				if rem != "." {
+					parts = append(parts, rem)
+				}
+			}
+			break
+		}
+
 		c := pending[0]
 		pending = pending[1:]
 
@@ -622,26 +717,27 @@ func (s *Sandbox) resolveAbsPath(path, cwd string, preserveLast bool) (string, b
 		case ".":
 			continue
 		case "..":
-			resolved = filepath.Dir(resolved)
+			dotDotRemaining--
+			if len(parts) > 0 {
+				parts = parts[:len(parts)-1]
+			}
+			if divergedAt >= 0 && len(parts) < divergedAt {
+				divergedAt = -1
+			}
 			continue
 		}
 
-		isLast := len(pending) == 0
-		if preserveLast && isLast {
-			resolved = filepath.Join(resolved, c)
+		parts = append(parts, c)
+		if divergedAt >= 0 && len(parts) >= divergedAt {
 			continue
 		}
 
-		candidate := filepath.Join(resolved, c)
-		if !slices.Contains(pending, "..") {
-			// No later ".." can pop through this component; leave it
-			// unresolved for downstream os.Root / cross-root handling.
-			resolved = candidate
-			continue
-		}
+		candidate := joinAbsBase(base, parts)
 		ar, rel, ok := s.resolve(candidate)
 		if !ok {
-			resolved = candidate
+			if !s.isAncestorOfRoot(candidate) {
+				divergedAt = len(parts)
+			}
 			continue
 		}
 		info, err := ar.root.Lstat(rel)
@@ -650,12 +746,11 @@ func (s *Sandbox) resolveAbsPath(path, cwd string, preserveLast bool) (string, b
 			// instead of collapsing past a missing or inaccessible entry.
 			return "", false
 		}
-		if !isLast && !info.IsDir() && info.Mode()&fs.ModeSymlink == 0 {
+		if !info.IsDir() && info.Mode()&fs.ModeSymlink == 0 {
 			// The kernel rejects non-directory components before ".." with ENOTDIR.
 			return "", false
 		}
 		if info.Mode()&fs.ModeSymlink == 0 {
-			resolved = candidate
 			continue
 		}
 		if hops >= maxSymlinkHops {
@@ -667,30 +762,49 @@ func (s *Sandbox) resolveAbsPath(path, cwd string, preserveLast bool) (string, b
 		}
 		hops++
 
+		// Pop the symlink component itself; its target replaces it.
+		parts = parts[:len(parts)-1]
+		divergedAt = -1
+
 		if filepath.IsAbs(target) {
 			// In containers, host symlinks use host-absolute paths (e.g.
 			// /var/log/pods/...) without the mount prefix.
 			if s.hostPrefix != "" && target != s.hostPrefix && !strings.HasPrefix(target, s.hostPrefix+string(filepath.Separator)) {
 				prefixVol := filepath.VolumeName(s.hostPrefix)
-				resolved = prefixVol + string(filepath.Separator)
+				base = prefixVol + string(filepath.Separator)
+				parts = parts[:0]
 				prefixParts := splitComponents(s.hostPrefix[len(prefixVol):])
 				targetParts := splitComponents(target[len(filepath.VolumeName(target)):])
-				pending = append(append(prefixParts, targetParts...), pending...)
+				dotDotRemaining += countDotDot(prefixParts) + countDotDot(targetParts)
+				next := make([]string, 0, len(prefixParts)+len(targetParts)+len(pending))
+				next = append(next, prefixParts...)
+				next = append(next, targetParts...)
+				next = append(next, pending...)
+				pending = next
 			} else {
 				targetVolume := filepath.VolumeName(target)
-				resolved = targetVolume + string(filepath.Separator)
-				pending = append(splitComponents(target[len(targetVolume):]), pending...)
+				base = targetVolume + string(filepath.Separator)
+				parts = parts[:0]
+				targetParts := splitComponents(target[len(targetVolume):])
+				dotDotRemaining += countDotDot(targetParts)
+				pending = prependComponents(targetParts, pending)
 			}
 		} else if len(target) > 0 && os.IsPathSeparator(target[0]) {
-			resolved = filepath.VolumeName(resolved) + string(filepath.Separator)
-			pending = append(splitComponents(target), pending...)
+			base = filepath.VolumeName(base) + string(filepath.Separator)
+			parts = parts[:0]
+			targetParts := splitComponents(target)
+			dotDotRemaining += countDotDot(targetParts)
+			pending = prependComponents(targetParts, pending)
 		} else {
-			// Keep resolved as-is and prepend target components so any ".."
-			// inside a relative symlink target is also walked, not collapsed.
-			pending = append(splitComponents(target), pending...)
+			// Keep base/parts (parent dir of the symlink) as-is and prepend
+			// target components so any ".." inside a relative symlink target
+			// is also walked, not collapsed.
+			targetParts := splitComponents(target)
+			dotDotRemaining += countDotDot(targetParts)
+			pending = prependComponents(targetParts, pending)
 		}
 	}
-	return filepath.Clean(resolved), true
+	return filepath.Clean(joinAbsBase(base, parts)), true
 }
 
 // IsDevNull reports whether path refers to the platform's null device.
@@ -767,7 +881,7 @@ func (s *Sandbox) Open(path string, cwd string, flag int, perm os.FileMode) (io.
 		// writeopen's O_NOFOLLOW walk can detect and reject symlink targets.
 		absPath = toAbs(path, cwd)
 	} else {
-		absPath, ok = s.resolveAbsPath(path, cwd, false)
+		absPath, ok = s.resolveAbsPath(path, cwd)
 		if !ok {
 			return nil, &os.PathError{Op: "open", Path: path, Err: os.ErrPermission}
 		}
@@ -839,7 +953,7 @@ func (s *Sandbox) openRegular(path, cwd string, beforeOpen func()) (io.ReadWrite
 		return nil, &os.PathError{Op: "open", Path: path, Err: writeopen.ErrNotRegularFile}
 	}
 
-	absPath, ok := s.resolveAbsPath(path, cwd, false)
+	absPath, ok := s.resolveAbsPath(path, cwd)
 	if !ok {
 		return nil, &os.PathError{Op: "open", Path: path, Err: os.ErrPermission}
 	}
@@ -1671,7 +1785,7 @@ func (s *Sandbox) ReadDirForGlob(path string, cwd string) ([]fs.DirEntry, error)
 // maxEntries+1 to cap the read at the OS level; if the directory has more
 // entries than the limit an error is returned.
 func (s *Sandbox) readDirN(path string, cwd string, maxEntries int) ([]fs.DirEntry, error) {
-	absPath, ok := s.resolveAbsPath(path, cwd, false)
+	absPath, ok := s.resolveAbsPath(path, cwd)
 	if !ok {
 		return nil, &os.PathError{Op: "readdir", Path: path, Err: os.ErrPermission}
 	}
@@ -1722,7 +1836,7 @@ func (s *Sandbox) readDirN(path string, cwd string, maxEntries int) ([]fs.DirEnt
 // via ReadDir(n). The caller must close the returned handle when done.
 // Returns fs.ReadDirFile to expose only read-only directory methods.
 func (s *Sandbox) OpenDir(path string, cwd string) (fs.ReadDirFile, error) {
-	absPath, ok := s.resolveAbsPath(path, cwd, false)
+	absPath, ok := s.resolveAbsPath(path, cwd)
 	if !ok {
 		return nil, &os.PathError{Op: "opendir", Path: path, Err: os.ErrPermission}
 	}
@@ -1743,7 +1857,7 @@ func (s *Sandbox) OpenDir(path string, cwd string) (fs.ReadDirFile, error) {
 // entry. More efficient than reading all entries when only emptiness
 // needs to be determined.
 func (s *Sandbox) IsDirEmpty(path string, cwd string) (bool, error) {
-	absPath, ok := s.resolveAbsPath(path, cwd, false)
+	absPath, ok := s.resolveAbsPath(path, cwd)
 	if !ok {
 		return false, &os.PathError{Op: "readdir", Path: path, Err: os.ErrPermission}
 	}
@@ -1775,7 +1889,7 @@ func (s *Sandbox) IsDirEmpty(path string, cwd string) (bool, error) {
 // pages may overlap or miss entries. This is an acceptable tradeoff to achieve
 // O(n) memory regardless of offset value, where n = min(maxRead, entries).
 func (s *Sandbox) ReadDirLimited(path string, cwd string, offset, maxRead int) ([]fs.DirEntry, bool, error) {
-	absPath, ok := s.resolveAbsPath(path, cwd, false)
+	absPath, ok := s.resolveAbsPath(path, cwd)
 	if !ok {
 		return nil, false, &os.PathError{Op: "readdir", Path: path, Err: os.ErrPermission}
 	}
@@ -1871,7 +1985,7 @@ func (s *Sandbox) Stat(path string, cwd string) (fs.FileInfo, error) {
 		return os.Stat(os.DevNull)
 	}
 
-	absPath, ok := s.resolveAbsPath(path, cwd, false)
+	absPath, ok := s.resolveAbsPath(path, cwd)
 	if !ok {
 		return nil, &os.PathError{Op: "stat", Path: path, Err: os.ErrPermission}
 	}
@@ -1908,7 +2022,7 @@ func (s *Sandbox) Lstat(path string, cwd string) (fs.FileInfo, error) {
 		return os.Stat(os.DevNull)
 	}
 
-	absPath, ok := s.resolveAbsPath(path, cwd, true)
+	absPath, ok := s.resolveAbsPath(path, cwd)
 	if !ok {
 		return nil, &os.PathError{Op: "lstat", Path: path, Err: os.ErrPermission}
 	}
@@ -1938,7 +2052,7 @@ func (s *Sandbox) Lstat(path string, cwd string) (fs.FileInfo, error) {
 
 // Readlink returns the destination of a symbolic link within the sandbox.
 func (s *Sandbox) Readlink(path string, cwd string) (string, error) {
-	absPath, ok := s.resolveAbsPath(path, cwd, true)
+	absPath, ok := s.resolveAbsPath(path, cwd)
 	if !ok {
 		return "", &os.PathError{Op: "readlink", Path: path, Err: os.ErrPermission}
 	}

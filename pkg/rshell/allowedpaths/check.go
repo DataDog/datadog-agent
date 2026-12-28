@@ -38,7 +38,7 @@ func (s *Sandbox) CheckPath(path, cwd string, operation PathOperation) error {
 		return denied()
 	}
 	if operation == PathRead || operation == PathStat || operation == PathLstat {
-		abs, ok := s.resolveAbsPath(path, cwd, operation == PathLstat)
+		abs, ok := s.resolveAbsPath(path, cwd)
 		if !ok {
 			return denied()
 		}

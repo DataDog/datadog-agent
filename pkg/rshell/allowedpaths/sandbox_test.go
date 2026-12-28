@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -1757,4 +1758,119 @@ func TestNewMixedExistingAndNonexistent(t *testing.T) {
 	f, err = sb.Open(filepath.Join(dirB, "b.txt"), dirB, os.O_RDONLY, 0)
 	require.NoError(t, err, "second existing dir should work")
 	f.Close()
+}
+
+func TestHasDotDotComponent(t *testing.T) {
+	sep := string(filepath.Separator)
+	cases := []struct {
+		path string
+		want bool
+	}{
+		{"", false},
+		{".", false},
+		{"..", true},
+		{"...", false},
+		{"a" + sep + "b" + sep + "c", false},
+		{"a" + sep + "..b" + sep + "c", false},
+		{"a" + sep + "b.." + sep + "c", false},
+		{"a" + sep + ".." + sep + "b", true},
+		{"a" + sep + "..", true},
+		{".." + sep + "a", true},
+		{sep + "..", true},
+		{"a" + sep + sep + ".." + sep + sep + "b", true},
+	}
+	for _, tc := range cases {
+		assert.Equal(t, tc.want, hasDotDotComponent(tc.path), "path=%q", tc.path)
+	}
+}
+
+// TestResolveAbsPathDeepPathsLinear verifies that deeply nested paths — both
+// without ".." (fast path) and with ".." (early ".." with deep tail, or
+// outside-root deep path with trailing "..") — resolve with O(log N) slice
+// allocations rather than O(N) per-component filepath.Join rebuilds.
+func TestResolveAbsPathDeepPathsLinear(t *testing.T) {
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "sub")
+	require.NoError(t, os.Mkdir(sub, 0o755))
+
+	sb, _, err := New([]string{dir})
+	require.NoError(t, err)
+	defer sb.Close()
+
+	const depth = 4096
+	sep := string(filepath.Separator)
+	tail := strings.Repeat("a"+sep, depth) + "leaf"
+
+	// 1. Deep path without "..": hits the zero-split fast path.
+	wantNoDotDot := filepath.Join(dir, tail)
+	got, ok := sb.resolveAbsPath(tail, dir)
+	require.True(t, ok)
+	assert.Equal(t, wantNoDotDot, got)
+
+	allocsNoDotDot := testing.AllocsPerRun(5, func() {
+		_, _ = sb.resolveAbsPath(tail, dir)
+	})
+	assert.Less(t, allocsNoDotDot, float64(50), "fast path without .. should not allocate per component")
+
+	// 2. Early ".." followed by a deep tail without "..": exits the walk once
+	// the last ".." is consumed instead of rebuilding the path per component.
+	earlyDotDot := "sub" + sep + ".." + sep + tail
+	got, ok = sb.resolveAbsPath(earlyDotDot, dir)
+	require.True(t, ok)
+	assert.Equal(t, wantNoDotDot, got)
+
+	allocsEarlyDotDot := testing.AllocsPerRun(5, func() {
+		_, _ = sb.resolveAbsPath(earlyDotDot, dir)
+	})
+	assert.Less(t, allocsEarlyDotDot, float64(100), "deep tail after .. should not allocate per component")
+
+	// 3. Outside-root deep path with a trailing "..": marks divergence once
+	// and avoids rebuilding / re-resolving on every subsequent component.
+	outsideRoot := filepath.Join(filepath.Dir(dir), "definitely-outside-sandbox")
+	outsideDeep := outsideRoot + sep + strings.Repeat("a"+sep, depth) + ".."
+	wantOutside := filepath.Join(outsideRoot, strings.Repeat("a"+sep, depth-1))
+	got, ok = sb.resolveAbsPath(outsideDeep, dir)
+	require.True(t, ok)
+	assert.Equal(t, wantOutside, got)
+
+	allocsOutsideDeep := testing.AllocsPerRun(5, func() {
+		_, _ = sb.resolveAbsPath(outsideDeep, dir)
+	})
+	assert.Less(t, allocsOutsideDeep, float64(100), "outside-root deep path with .. should not allocate per component")
+}
+
+func BenchmarkResolveAbsPathDeepNoDotDot(b *testing.B) {
+	dir := b.TempDir()
+	sb, _, err := New([]string{dir})
+	require.NoError(b, err)
+	defer sb.Close()
+
+	sep := string(filepath.Separator)
+	deep := strings.Repeat("a"+sep, 2000) + "leaf"
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		if _, ok := sb.resolveAbsPath(deep, dir); !ok {
+			b.Fatal("unexpected failure")
+		}
+	}
+}
+
+func BenchmarkResolveAbsPathDeepWithDotDot(b *testing.B) {
+	dir := b.TempDir()
+	sub := filepath.Join(dir, "sub")
+	require.NoError(b, os.Mkdir(sub, 0o755))
+	sb, _, err := New([]string{dir})
+	require.NoError(b, err)
+	defer sb.Close()
+
+	sep := string(filepath.Separator)
+	deep := "sub" + sep + ".." + sep + strings.Repeat("a"+sep, 2000) + "leaf"
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		if _, ok := sb.resolveAbsPath(deep, dir); !ok {
+			b.Fatal("unexpected failure")
+		}
+	}
 }
