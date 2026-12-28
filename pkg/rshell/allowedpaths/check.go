@@ -31,7 +31,6 @@ func (s *Sandbox) CheckPath(path, cwd string, operation PathOperation) error {
 	if (operation == PathStat || operation == PathLstat) && IsDevNull(path) {
 		return nil // Stat and Lstat expose null-device metadata without a root.
 	}
-	abs := toAbs(path, cwd)
 	denied := func() error {
 		return &os.PathError{Op: string(operation), Path: path, Err: os.ErrPermission}
 	}
@@ -39,6 +38,10 @@ func (s *Sandbox) CheckPath(path, cwd string, operation PathOperation) error {
 		return denied()
 	}
 	if operation == PathRead || operation == PathStat || operation == PathLstat {
+		abs, ok := s.resolveAbsPath(path, cwd, operation == PathLstat)
+		if !ok {
+			return denied()
+		}
 		ar, rel, ok := s.resolve(abs)
 		if !ok {
 			return denied()
@@ -65,6 +68,7 @@ func (s *Sandbox) CheckPath(path, cwd string, operation PathOperation) error {
 	if s.readOnly {
 		return denied()
 	}
+	abs := toAbs(path, cwd)
 	var ar *root
 	var rel string
 	var ok bool

@@ -893,6 +893,205 @@ func TestSandboxSymlinkWriteDirectoryComponentReportsActionableError(t *testing.
 	assert.Equal(t, "target", string(got))
 }
 
+// TestDotDotAfterSymlinkFollowsKernelSemantics reproduces issue #561:
+// "link/../sibling.txt", where link is a directory symlink whose target's
+// parent differs from link's literal parent. A lexical filepath.Join/Clean
+// collapses ".." before examining the symlink, landing back in "sub" and
+// reading the wrong file. Kernel semantics follow the symlink first, then
+// apply ".." to the resolved target's parent ("other").
+func TestDotDotAfterSymlinkFollowsKernelSemantics(t *testing.T) {
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "sub")
+	other := filepath.Join(dir, "other")
+	real := filepath.Join(other, "real")
+	require.NoError(t, os.MkdirAll(sub, 0o755))
+	require.NoError(t, os.MkdirAll(real, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(sub, "sibling.txt"), []byte("wrong"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(other, "sibling.txt"), []byte("correct"), 0o644))
+	require.NoError(t, os.Symlink(real, filepath.Join(sub, "link")))
+	require.NoError(t, os.Symlink("sibling.txt", filepath.Join(other, "leaf_link")))
+
+	sb, _, err := New([]string{dir})
+	require.NoError(t, err)
+	defer sb.Close()
+
+	// Build raw path strings without filepath.Join so ".." isn't cleaned away.
+	sep := string(filepath.Separator)
+	rawFile := "sub" + sep + "link" + sep + ".." + sep + "sibling.txt"
+	rawLeafLink := "sub" + sep + "link" + sep + ".." + sep + "leaf_link"
+	rawDir := "sub" + sep + "link" + sep + ".."
+
+	f, err := sb.Open(rawFile, dir, os.O_RDONLY, 0)
+	require.NoError(t, err)
+	buf := make([]byte, 64)
+	n, _ := f.Read(buf)
+	require.NoError(t, f.Close())
+	assert.Equal(t, "correct", string(buf[:n]))
+
+	reg, err := sb.OpenRegular(rawFile, dir)
+	require.NoError(t, err)
+	n, _ = reg.Read(buf)
+	require.NoError(t, reg.Close())
+	assert.Equal(t, "correct", string(buf[:n]))
+
+	info, err := sb.Stat(rawFile, dir)
+	require.NoError(t, err)
+	assert.Equal(t, int64(len("correct")), info.Size())
+
+	assert.NoError(t, sb.Access(rawFile, dir, modeRead))
+	assert.NoError(t, sb.CheckPath(rawFile, dir, PathRead))
+
+	// Lstat/Readlink preserve the final symlink component after resolving ".."
+	linfo, err := sb.Lstat(rawLeafLink, dir)
+	require.NoError(t, err)
+	assert.NotZero(t, linfo.Mode()&os.ModeSymlink)
+
+	target, err := sb.Readlink(rawLeafLink, dir)
+	require.NoError(t, err)
+	assert.Equal(t, "sibling.txt", target)
+
+	entries, err := sb.ReadDir(rawDir, dir)
+	require.NoError(t, err)
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	assert.Contains(t, names, "real")
+	assert.Contains(t, names, "leaf_link")
+}
+
+// TestDotDotAfterSymlinkEscapeDenied verifies that when a symlink resolves
+// outside every configured root, a trailing ".." that would otherwise land
+// back inside the sandbox under lexical collapsing is still denied.
+func TestDotDotAfterSymlinkEscapeDenied(t *testing.T) {
+	dir := t.TempDir()
+	outside := t.TempDir()
+	require.NoError(t, os.Symlink(outside, filepath.Join(dir, "link")))
+	// A file that a lexical resolver would wrongly read via dir/link/../file.txt.
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "file.txt"), []byte("wrong"), 0o644))
+
+	sb, _, err := New([]string{dir})
+	require.NoError(t, err)
+	defer sb.Close()
+
+	sep := string(filepath.Separator)
+	rawPath := "link" + sep + ".." + sep + "file.txt"
+
+	_, err = sb.Open(rawPath, dir, os.O_RDONLY, 0)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, os.ErrPermission)
+
+	_, err = sb.OpenRegular(rawPath, dir)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, os.ErrPermission)
+
+	_, err = sb.Stat(rawPath, dir)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, os.ErrPermission)
+
+	err = sb.Access(rawPath, dir, modeRead)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, os.ErrPermission)
+
+	err = sb.CheckPath(rawPath, dir, PathRead)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, os.ErrPermission)
+}
+
+// TestDotDotAfterMissingComponentDenied verifies that a nonexistent
+// intermediate component before ".." fails rather than being silently popped.
+func TestDotDotAfterMissingComponentDenied(t *testing.T) {
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "sub")
+	other := filepath.Join(dir, "other")
+	real := filepath.Join(other, "real")
+	require.NoError(t, os.MkdirAll(sub, 0o755))
+	require.NoError(t, os.MkdirAll(real, 0o755))
+	require.NoError(t, os.Symlink(real, filepath.Join(sub, "link")))
+	require.NoError(t, os.WriteFile(filepath.Join(other, "file.txt"), []byte("wrong"), 0o644))
+
+	sb, _, err := New([]string{dir})
+	require.NoError(t, err)
+	defer sb.Close()
+
+	sep := string(filepath.Separator)
+	rawPath := "sub" + sep + "link" + sep + "missing" + sep + ".." + sep + ".." + sep + "file.txt"
+	_, err = sb.Open(rawPath, dir, os.O_RDONLY, 0)
+	require.Error(t, err)
+}
+
+// TestDotDotAfterNonDirectoryComponentDenied verifies that a regular file used
+// as an intermediate component before ".." is rejected rather than popped.
+func TestDotDotAfterNonDirectoryComponentDenied(t *testing.T) {
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "sub")
+	other := filepath.Join(dir, "other")
+	real := filepath.Join(other, "real")
+	require.NoError(t, os.MkdirAll(sub, 0o755))
+	require.NoError(t, os.MkdirAll(real, 0o755))
+	require.NoError(t, os.Symlink(real, filepath.Join(sub, "link")))
+	require.NoError(t, os.WriteFile(filepath.Join(real, "notadir"), []byte("file"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(other, "file.txt"), []byte("wrong"), 0o644))
+
+	sb, _, err := New([]string{dir})
+	require.NoError(t, err)
+	defer sb.Close()
+
+	sep := string(filepath.Separator)
+	rawPath := "sub" + sep + "link" + sep + "notadir" + sep + ".." + sep + ".." + sep + "file.txt"
+	_, err = sb.Open(rawPath, dir, os.O_RDONLY, 0)
+	require.Error(t, err)
+}
+
+// TestDotDotAfterRelativeSymlinkChainFollowsKernelSemantics verifies that a
+// relative symlink whose target itself contains a symlink followed by ".." is
+// walked component by component rather than lexically collapsed.
+func TestDotDotAfterRelativeSymlinkChainFollowsKernelSemantics(t *testing.T) {
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "sub")
+	other := filepath.Join(dir, "other")
+	real := filepath.Join(other, "real")
+	require.NoError(t, os.MkdirAll(sub, 0o755))
+	require.NoError(t, os.MkdirAll(real, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(sub, "file.txt"), []byte("wrong"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(other, "file.txt"), []byte("correct"), 0o644))
+	require.NoError(t, os.Symlink(real, filepath.Join(sub, "inner")))
+	// Relative symlink containing inner/.. — lexical Join would collapse inner/.. to sub.
+	require.NoError(t, os.Symlink("inner/../real", filepath.Join(sub, "outer")))
+
+	sb, _, err := New([]string{dir})
+	require.NoError(t, err)
+	defer sb.Close()
+
+	sep := string(filepath.Separator)
+	rawPath := "sub" + sep + "outer" + sep + ".." + sep + "file.txt"
+	f, err := sb.Open(rawPath, dir, os.O_RDONLY, 0)
+	require.NoError(t, err)
+	defer f.Close()
+
+	buf := make([]byte, 64)
+	n, _ := f.Read(buf)
+	assert.Equal(t, "correct", string(buf[:n]))
+}
+
+// TestDotDotAfterSymlinkLoopDenied verifies that a circular symlink preceding
+// ".." hits maxSymlinkHops and fails closed.
+func TestDotDotAfterSymlinkLoopDenied(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.Symlink("loop2", filepath.Join(dir, "loop1")))
+	require.NoError(t, os.Symlink("loop1", filepath.Join(dir, "loop2")))
+
+	sb, _, err := New([]string{dir})
+	require.NoError(t, err)
+	defer sb.Close()
+
+	sep := string(filepath.Separator)
+	rawPath := "loop1" + sep + ".." + sep + "file.txt"
+	_, err = sb.Open(rawPath, dir, os.O_RDONLY, 0)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, os.ErrPermission)
+}
+
 // --- Cross-root symlink tests ---
 
 // TestCrossRootSymlinkOpen verifies that a symlink in one allowed root
