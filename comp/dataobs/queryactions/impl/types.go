@@ -8,8 +8,11 @@ package queryactionsimpl
 // DOQueryPayload represents the RC config payload for a database integration instance.
 // QuerySpec.DBName is authoritative for execution routing and also selects the local Azure SQL
 // Database instance when several databases share a server hostname.
+const payloadKindTask = "task"
+
 type DOQueryPayload struct {
 	ConfigID     string       `json:"config_id"`
+	Kind         string       `json:"kind,omitempty"`
 	DBIdentifier DBIdentifier `json:"db_identifier"`
 	Queries      []QuerySpec  `json:"queries"`
 }

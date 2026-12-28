@@ -59,7 +59,7 @@ func (d *dispatcher) getState(scrub bool) (types.StateResponse, error) {
 		if unassignedReasons == nil {
 			unassignedReasons = make(map[string]string)
 		}
-		unassignedReasons[config.Name] = d.unassignedReason(config.Name)
+		unassignedReasons[config.Name] = d.unassignedReason(config)
 	}
 
 	nodeSnapshots := make([]nodeConfigsSnapshot, 0, len(d.store.nodes))
@@ -197,12 +197,15 @@ func (d *dispatcher) dispatchingState(advanced bool) *types.DispatchingState {
 
 // unassignedReason explains why a check's dangling configs aren't dispatched.
 // The store must be read-locked.
-func (d *dispatcher) unassignedReason(checkName string) string {
+func (d *dispatcher) unassignedReason(config integration.Config) string {
 	if len(d.store.nodes) == 0 {
 		return "no agent is reporting"
 	}
-	group := d.checkGroup[checkName]
+	group := d.checkGroup[config.Name]
 	if len(d.groupNodes(group)) > 0 {
+		if len(d.eligibleGroupNodes(config)) == 0 {
+			return "no eligible runner for this check"
+		}
 		return "waiting for the next dispatch attempt"
 	}
 	if group == "" {
@@ -219,6 +222,14 @@ func (d *dispatcher) addConfig(config integration.Config, targetNodeName string)
 
 // addConfigLocked must be called with the store locked.
 func (d *dispatcher) addConfigLocked(config integration.Config, targetNodeName string) bool {
+	// Final placement guard: reject placement onto an ineligible runner even if a caller
+	// passed an explicit target node.
+	if targetNodeName != "" {
+		if targetNode, found := d.store.getNodeStore(targetNodeName); found && !d.allowsPlacement(config, targetNode) {
+			targetNodeName = ""
+		}
+	}
+
 	// Register config
 	digest := config.Digest()
 	fastDigest := config.FastDigest()

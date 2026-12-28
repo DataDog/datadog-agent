@@ -147,6 +147,8 @@ import (
 	corev1 "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/tools/record"
 
+	doqueryactions "github.com/DataDog/datadog-agent/comp/dataobs/queryactions/def"
+	doqueryactionsfx "github.com/DataDog/datadog-agent/comp/dataobs/queryactions/fx"
 	dcametadata "github.com/DataDog/datadog-agent/comp/metadata/clusteragent/def"
 	dcametadatafx "github.com/DataDog/datadog-agent/comp/metadata/clusteragent/fx"
 	clusterchecksmetadata "github.com/DataDog/datadog-agent/comp/metadata/clusterchecks/def"
@@ -287,6 +289,7 @@ func Commands(globalParams *command.GlobalParams) []*cobra.Command {
 				dcametadatafx.Module(),
 
 				clusterchecksmetadatafx.Module(),
+				doqueryactionsfx.ClusterModule(),
 				ipcfx.ModuleReadWrite(),
 				remotetraceroutefx.Module(),
 				kubeactionsbundle.Bundle(),
@@ -336,6 +339,7 @@ func start(log log.Component,
 	kubeActions kubeactionscomp.Component,
 	autoscalingEndpointStatus *autoscalingrc.EndpointStatus,
 	gpuTopologyGate *gputopologygate.Gate,
+	doClusterQueryActions doqueryactions.ClusterComponent,
 ) error {
 	stopCh := make(chan struct{})
 
@@ -544,6 +548,7 @@ func start(log log.Component,
 	var rcClient *rcclient.Client
 	rcserv, isSet := rcService.Get()
 	rcEnabled := configUtils.IsRemoteConfigEnabled(config)
+	doClusterQueryActionsEnabled, _ := doClusterQueryActions.CheckPrerequisites(clusterID, rcEnabled && isSet)
 	if rcEnabled && isSet {
 		// We explicitly don't add the `ProductActionPlatformRunnerKeys` here as it will be added automatically from the subscribe call.
 		// Adding it here will create a race condition where the notification can be fired before the subscription
@@ -565,14 +570,21 @@ func start(log log.Component,
 		if config.GetBool("apm_config.instrumentation.on_demand") {
 			products = append(products, state.ProductApmPolicies)
 		}
+		if doClusterQueryActionsEnabled {
+			products = append(products, state.ProductDOQueryActions)
+		}
 
 		var err error
 		rcClient, err = initializeRemoteConfigClient(rcserv, config, clusterName, clusterID, products...)
 		if err != nil {
+			doClusterQueryActionsEnabled = false
 			log.Errorf("Failed to start remote-configuration: %v", err)
 		} else {
 			subscribeAgentConfig(rcClient, config)
 			subscribeAgentTask(rcClient, config, statusComponent, diagnoseComp, ipc)
+			if doClusterQueryActionsEnabled {
+				doClusterQueryActions.Subscribe(rcClient)
+			}
 			rcClient.Start()
 			defer func() {
 				rcClient.Close()
@@ -591,7 +603,11 @@ func start(log log.Component,
 
 	if config.GetBool("cluster_checks.enabled") {
 		// Start the cluster check Autodiscovery
-		clusterCheckHandler, err := setupClusterCheck(mainCtx, ac, taggerComp, healthPlatform)
+		var activeClusterQA doqueryactions.ClusterComponent
+		if doClusterQueryActionsEnabled {
+			activeClusterQA = doClusterQueryActions
+		}
+		clusterCheckHandler, err := setupClusterCheck(mainCtx, ac, taggerComp, healthPlatform, activeClusterQA)
 		if err == nil {
 			api.ModifyAPIRouter(func(r *http.ServeMux) {
 				dcav1.InstallChecksEndpoints(r, clusteragent.ServerContext{ClusterCheckHandler: clusterCheckHandler})
@@ -899,10 +915,16 @@ func setupInstrumentationCRDHandler(ac autodiscovery.Component, checkStore *inst
 	}
 }
 
-func setupClusterCheck(ctx context.Context, ac autodiscovery.Component, tagger tagger.Component, healthPlatform healthplatformdef.Component) (*pkgclusterchecks.Handler, error) {
+func setupClusterCheck(ctx context.Context, ac autodiscovery.Component, tagger tagger.Component, healthPlatform healthplatformdef.Component, clusterQA doqueryactions.ClusterComponent) (*pkgclusterchecks.Handler, error) {
 	handler, err := pkgclusterchecks.NewHandler(ac, tagger, healthPlatform)
 	if err != nil {
 		return nil, err
+	}
+	if clusterQA != nil {
+		handler.SetSchedulerWrapperFactory(clusterQA.SchedulerWrapperFactory())
+		handler.SetPlacementPredicate(clusterQA.PlacementPredicate())
+		handler.SetRunnerChangeCallback(clusterQA.OnRunnersChanged)
+		clusterQA.AttachRunnerSnapshots(handler.GetRunnerSnapshots)
 	}
 	go handler.Run(ctx)
 

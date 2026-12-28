@@ -146,6 +146,11 @@ func (c *component) decodeRCUpdates(updates map[string]state.RawConfig) map[stri
 	for path, rawConfig := range updates {
 		var update rcUpdate
 		update.err = json.Unmarshal(rawConfig.Config, &update.payload)
+		if update.err == nil && update.payload.Kind == payloadKindTask {
+			// One-off tasks share the DO_QUERY_ACTIONS product but have their own handler;
+			// leave them untouched here so we neither error nor overwrite their apply status.
+			continue
+		}
 		switch {
 		case update.err != nil:
 			c.log.Warnf("Failed to unmarshal DO_QUERY_ACTIONS config %s: %v", path, update.err)
@@ -647,7 +652,9 @@ func (c *component) reconcileBases(changes *integration.ConfigChanges) {
 		managed.remainder = remainder
 	}
 
-	// Bases no longer targeted by any DO config: unschedule the remainder, restore the original.
+	// Bases no longer targeted by any DO config: unschedule the remainder, and restore the
+	// original only if its originating provider still owns it (prevents resurrecting a
+	// cluster-check or replaced provider config after rebalance/withdrawal, e.g. SDOS-8).
 	for digest, managed := range c.managedBases {
 		if _, ok := desired[digest]; ok {
 			continue
@@ -655,9 +662,13 @@ func (c *component) reconcileBases(changes *integration.ConfigChanges) {
 		if managed.remainder != nil {
 			changes.Unschedule = append(changes.Unschedule, *managed.remainder)
 		}
-		changes.Schedule = append(changes.Schedule, managed.original)
 		delete(c.managedBases, digest)
-		c.log.Infof("Restored original integration config (digest %s); no Data Observability query actions target it", digest)
+		if c.providerStillOwnsBase(managed.original) {
+			changes.Schedule = append(changes.Schedule, managed.original)
+			c.log.Infof("Restored original integration config (digest %s); no Data Observability query actions target it", digest)
+		} else {
+			c.log.Infof("Skipped restoring integration config (digest %s, provider %q); originating provider no longer owns it", digest, managed.original.Provider)
+		}
 	}
 }
 
@@ -709,7 +720,7 @@ func (c *component) resolveBaseConfig(configID string, dbID *DBIdentifier, queri
 	c.activeConfigsMu.Unlock()
 
 	expectedIntegration, scopedByConfigID := integrationForConfigID(configID)
-	if alreadyActive && (!scopedByConfigID || existing.baseCfg.Name == expectedIntegration) {
+	if alreadyActive && (!scopedByConfigID || existing.baseCfg.Name == expectedIntegration) && c.providerStillOwnsBase(*existing.baseCfg) {
 		instance, identity, err := c.findMatchingInstance(existing.baseCfg, dbID, queries)
 		if instance != nil {
 			return existing.baseCfg, instance, identity, nil
@@ -735,11 +746,13 @@ func (c *component) baseConfigs(configID string) []integration.Config {
 	var previousDigest string
 	if existing, ok := c.activeConfigs[configID]; ok {
 		previousDigest = existing.baseCfg.Digest()
-		bases = append(bases, *existing.baseCfg)
+		if c.providerStillOwnsBase(*existing.baseCfg) {
+			bases = append(bases, *existing.baseCfg)
+		}
 		replaced[previousDigest] = true
 	}
 	for digest, managed := range c.managedBases {
-		if digest != previousDigest {
+		if digest != previousDigest && c.providerStillOwnsBase(managed.original) {
 			bases = append(bases, managed.original)
 		}
 		replaced[digest] = true
@@ -1337,4 +1350,28 @@ func validateOracleQueries(queries []QuerySpec) error {
 		}
 	}
 	return nil
+}
+
+// providerConfigOwnershipChecker is an optional read-only contract implemented by AutoConfig
+// to check whether an originating collecting provider still owns a cached base config.
+type providerConfigOwnershipChecker interface {
+	HasProviderConfig(provider string, fastDigest uint64) (owned bool, known bool)
+}
+
+// providerStillOwnsBase reports whether cfg's originating provider still owns cfg.
+// When provider ownership is not tracked (e.g. streaming providers or test mocks that do not
+// implement providerConfigOwnershipChecker), it conservatively returns true.
+func (c *component) providerStillOwnsBase(cfg integration.Config) bool {
+	if cfg.Provider == "" {
+		return true
+	}
+	checker, ok := c.ac.(providerConfigOwnershipChecker)
+	if !ok {
+		return true
+	}
+	owned, known := checker.HasProviderConfig(cfg.Provider, cfg.FastDigest())
+	if !known {
+		return true
+	}
+	return owned
 }

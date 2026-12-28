@@ -41,17 +41,30 @@ func (d *dispatcher) getClusterCheckConfigs(nodeName string) ([]integration.Conf
 // if the last configuration change matches the one sent by the node agent.
 func (d *dispatcher) processNodeStatus(nodeName, clientIP string, status types.NodeStatus) bool {
 	var warmingUp bool
+	var runnerChanged bool
 
 	d.store.Lock()
 	if !d.store.active {
 		warmingUp = true
 	}
+	existingNode, existed := d.store.getNodeStore(nodeName)
+	oldIP := ""
+	oldGroup := ""
+	if existed {
+		oldIP = existingNode.clientIP
+		oldGroup = existingNode.group
+	}
 	node := d.store.getOrCreateNodeStore(nodeName, clientIP)
 	d.updateGroup(nodeName, node, status.Group)
+	if !existed || node.clientIP != oldIP || node.group != oldGroup {
+		runnerChanged = true
+	}
 	d.store.Unlock()
 
 	node.Lock()
-	defer node.Unlock()
+	if node.nodetype != status.NodeType {
+		runnerChanged = true
+	}
 	node.heartbeat = timestampNow()
 	node.nodetype = status.NodeType
 
@@ -60,26 +73,30 @@ func (d *dispatcher) processNodeStatus(nodeName, clientIP string, status types.N
 		d.disableAdvancedDispatching()
 	}
 
-	// When we receive ExtraHeartbeatLastChangeValue, we only update heartbeat
-	if status.LastChange == types.ExtraHeartbeatLastChangeValue {
-		return true
-	}
-
-	if node.lastConfigChange == status.LastChange {
+	upToDate := false
+	switch {
+	case status.LastChange == types.ExtraHeartbeatLastChangeValue:
+		// When we receive ExtraHeartbeatLastChangeValue, we only update heartbeat
+		upToDate = true
+	case node.lastConfigChange == status.LastChange:
 		// Node-agent is up to date
-		return true
-	}
-	if warmingUp {
+		upToDate = true
+	case warmingUp:
 		// During the initial warmup phase, we are counting active nodes
 		// without dispatching configurations.
 		// We tell node-agents they are up to date to keep their cached
 		// configurations running while we finish the warmup phase.
-		return true
+		upToDate = true
+	default:
+		// Node-agent needs to pull updated configs
+		log.Infof("Node %s needs to poll config, cluster config version: %d, node config version: %d", nodeName, node.lastConfigChange, status.LastChange)
 	}
+	node.Unlock()
 
-	// Node-agent needs to pull updated configs
-	log.Infof("Node %s needs to poll config, cluster config version: %d, node config version: %d", nodeName, node.lastConfigChange, status.LastChange)
-	return false
+	if runnerChanged {
+		d.notifyRunnerChange()
+	}
+	return upToDate
 }
 
 // getNodeToScheduleCheck returns the node where a new check should be scheduled, and whether any node is registered.
@@ -96,11 +113,11 @@ func (d *dispatcher) processNodeStatus(nodeName, clientIP string, status types.N
 // node with fewer checks. It's because the number of checks is kept up to date.
 //
 // The store must be read-locked.
-func (d *dispatcher) getNodeToScheduleCheck(checkName string) (node string, anyNode bool) {
+func (d *dispatcher) getNodeToScheduleCheck(config integration.Config) (node string, anyNode bool) {
 	if d.advancedDispatching.Load() {
-		node = d.getRandomNode(checkName)
+		node = d.getRandomNode(config)
 	} else {
-		node = d.getNodeWithLessChecks(checkName)
+		node = d.getNodeWithLessChecks(config)
 	}
 	return node, len(d.store.nodes) > 0
 }
@@ -139,9 +156,27 @@ func (d *dispatcher) groupNodes(group string) []string {
 	return nodes
 }
 
+// eligibleGroupNodes returns the sorted nodes in config's runner group that pass
+// the optional placement predicate. The store must be read-locked.
+func (d *dispatcher) eligibleGroupNodes(config integration.Config) []string {
+	group := d.checkGroup[config.Name]
+	var nodes []string
+	for name, node := range d.store.nodes {
+		if node.group != group {
+			continue
+		}
+		if !d.allowsPlacement(config, node) {
+			continue
+		}
+		nodes = append(nodes, name)
+	}
+	sort.Strings(nodes)
+	return nodes
+}
+
 // getRandomNode must be called with the store read-locked.
-func (d *dispatcher) getRandomNode(checkName string) string {
-	nodes := d.groupNodes(d.checkGroup[checkName])
+func (d *dispatcher) getRandomNode(config integration.Config) string {
+	nodes := d.eligibleGroupNodes(config)
 	if len(nodes) == 0 {
 		return ""
 	}
@@ -150,12 +185,12 @@ func (d *dispatcher) getRandomNode(checkName string) string {
 }
 
 // getNodeWithLessChecks must be called with the store read-locked.
-func (d *dispatcher) getNodeWithLessChecks(checkName string) string {
+func (d *dispatcher) getNodeWithLessChecks(config integration.Config) string {
 	var selectedNode string
 	minNumChecks := 0
 
 	for name, store := range d.store.nodes {
-		if !d.accepts(store, checkName) {
+		if !d.accepts(store, config.Name) || !d.allowsPlacement(config, store) {
 			continue
 		}
 		if selectedNode == "" || len(store.digestToConfig) < minNumChecks {
@@ -172,9 +207,9 @@ func (d *dispatcher) getNodeWithLessChecks(checkName string) string {
 // dispatched to these nodes will be moved to the danglingConfigs map.
 func (d *dispatcher) expireNodes() {
 	cutoffTimestamp := timestampNow() - d.nodeExpirationSeconds
+	expiredAny := false
 
 	d.store.Lock()
-	defer d.store.Unlock()
 
 	initialNodeCount := len(d.store.nodes)
 
@@ -201,6 +236,7 @@ func (d *dispatcher) expireNodes() {
 				}
 			}
 			delete(d.store.nodes, name)
+			expiredAny = true
 
 			// Remove metrics linked to this node
 			nodeAgents.Dec(le.JoinLeaderValue)
@@ -213,6 +249,11 @@ func (d *dispatcher) expireNodes() {
 
 	if initialNodeCount != 0 && len(d.store.nodes) == 0 {
 		log.Warn("No nodes reporting, cluster checks will not run")
+	}
+	d.store.Unlock()
+
+	if expiredAny {
+		d.notifyRunnerChange()
 	}
 }
 

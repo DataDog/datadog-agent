@@ -892,3 +892,26 @@ func configType(c integration.Config) string {
 
 	return "unknown"
 }
+
+// HasProviderConfig reports whether a registered CollectingConfigProvider with the given
+// name currently owns a config matching fastDigest. known is false when no collecting
+// provider with that name is registered (e.g. streaming providers or mocks).
+func (ac *AutoConfig) HasProviderConfig(provider string, fastDigest uint64) (owned bool, known bool) {
+	if provider == "" {
+		return false, false
+	}
+	for _, cp := range ac.getConfigPollers() {
+		if cp.provider.String() != provider {
+			continue
+		}
+		has, tracked := cp.hasConfig(fastDigest)
+		if !tracked {
+			continue
+		}
+		known = true
+		if has {
+			return true, true
+		}
+	}
+	return false, known
+}

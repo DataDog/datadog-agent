@@ -5,4 +5,10 @@ go_library(
     srcs = ["component.go"],
     importpath = "github.com/DataDog/datadog-agent/comp/dataobs/queryactions/def",
     visibility = ["//visibility:public"],
+    deps = [
+        "//comp/core/autodiscovery/integration",
+        "//comp/core/autodiscovery/scheduler",
+        "//pkg/clusteragent/clusterchecks/types",
+        "//pkg/remoteconfig/state",
+    ],
 )

@@ -501,6 +501,7 @@ CLOSURE_TAGS = {
     "github.com/DataDog/datadog-agent/comp/core/workloadmeta/proto": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/comp/core/workloadmeta/server": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/comp/core/workloadmeta/telemetry": ["functionaltests", "serverless", "test"],
+    "github.com/DataDog/datadog-agent/comp/dataobs/queryactions/def": ["cel", "grpcnotrace", "test"],
     "github.com/DataDog/datadog-agent/comp/dataobs/queryactions/fx": ["cel", "clusterchecks", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "python", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/comp/dataobs/queryactions/impl": ["cel", "clusterchecks", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/comp/dataplane/preflightmode/fx": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "requirefips", "serverless", "test"],

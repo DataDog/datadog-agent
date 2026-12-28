@@ -48,17 +48,18 @@ type pluggableAutoConfig interface {
 
 // Handler is the glue holding all components for cluster-checks management
 type Handler struct {
-	autoconfig           pluggableAutoConfig
-	dispatcher           *dispatcher
-	leaderStatusFreq     time.Duration
-	warmupDuration       time.Duration
-	leaderStatusCallback types.LeaderIPCallback
-	leadershipChan       chan state
-	leaderForwarder      *api.LeaderForwarder
-	m                    sync.RWMutex // Below fields protected by the mutex
-	state                state
-	leaderIP             string
-	errCount             int
+	autoconfig              pluggableAutoConfig
+	dispatcher              *dispatcher
+	leaderStatusFreq        time.Duration
+	warmupDuration          time.Duration
+	leaderStatusCallback    types.LeaderIPCallback
+	leadershipChan          chan state
+	leaderForwarder         *api.LeaderForwarder
+	m                       sync.RWMutex // Below fields protected by the mutex
+	state                   state
+	schedulerWrapperFactory SchedulerWrapperFactory
+	leaderIP                string
+	errCount                int
 }
 
 // NewHandler returns a populated Handler
@@ -151,15 +152,22 @@ func (h *Handler) Run(ctx context.Context) {
 		log.Infof("Warmup finished, advanced dispatching mode: %v", h.dispatcher.advancedDispatching.Load())
 
 		dispatchCtx, dispatchCancel := context.WithCancel(ctx)
-		go h.runDispatch(ctx, dispatchCtx)
+		dispatchDone := make(chan struct{})
+		go func() {
+			defer close(dispatchDone)
+			h.runDispatch(ctx, dispatchCtx)
+		}()
 
-		// Wait until we lose leadership or exit
+		// Wait until we lose leadership or exit, and join the finished dispatch
+		// session before returning or starting a new leadership term so an old
+		// reset cannot race with a new session.
 		for {
 			var newState state
 
 			select {
 			case <-ctx.Done():
 				dispatchCancel()
+				<-dispatchDone
 				return
 			case newState = <-h.leadershipChan:
 				// Store leadership status
@@ -172,6 +180,7 @@ func (h *Handler) Run(ctx context.Context) {
 					tracer.SpanType("worker"))
 				lostSpan.Finish()
 				dispatchCancel()
+				<-dispatchDone
 				break // Return back to main loop start
 			}
 		}
@@ -183,17 +192,34 @@ func (h *Handler) Run(ctx context.Context) {
 // shutdown); ctx is the per-leadership-term context (also cancelled on
 // leadership loss).
 func (h *Handler) runDispatch(parentCtx, ctx context.Context) {
+	var target scheduler.Scheduler = h.dispatcher
+	h.m.RLock()
+	factory := h.schedulerWrapperFactory
+	h.m.RUnlock()
+
+	var wrapped scheduler.Scheduler
+	if factory != nil {
+		wrapped = factory(ctx, h.dispatcher)
+		if wrapped != nil {
+			target = wrapped
+		}
+	}
+
 	// Register our scheduler and ask for a config replay
-	h.autoconfig.AddScheduler(schedulerName, h.dispatcher, true)
+	h.autoconfig.AddScheduler(schedulerName, target, true)
 
 	// Run dispatcher loop - blocking until context is cancelled
 	h.dispatcher.run(ctx)
 
-	// RemoveScheduler must be called before reset() to close a race window: if autodiscovery
-	// fires a Schedule call between reset() clearing d.shards and RemoveScheduler stopping
-	// new calls, the tracker gets repopulated. On the next leadership cycle, prepareShardSchedule
-	// sees the config as already tracked and the check is silently dropped.
+	// RemoveScheduler must be called before stopping the wrapper and reset() to close a race
+	// window: if autodiscovery fires a Schedule call after reset(), state gets repopulated.
 	h.autoconfig.RemoveScheduler(schedulerName)
+
+	// Autodiscovery RemoveScheduler does not call Stop; explicitly stop and join any wrapper
+	// after deregistration and before resetting dispatcher state.
+	if wrapped != nil {
+		wrapped.Stop()
+	}
 
 	// On leadership loss (ctx cancelled but the handler is still alive), stop
 	// asserting the leader-gated missing-CLC-runners issue: egress is not

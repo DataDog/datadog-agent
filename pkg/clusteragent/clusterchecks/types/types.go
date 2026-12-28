@@ -179,3 +179,11 @@ type Workers struct {
 type WorkerInfo struct {
 	Utilization float64 `json:"Utilization"`
 }
+
+// RunnerSnapshot is a read-only point-in-time snapshot of a registered cluster-check runner.
+type RunnerSnapshot struct {
+	Name     string
+	ClientIP string
+	NodeType NodeType
+	Group    string
+}

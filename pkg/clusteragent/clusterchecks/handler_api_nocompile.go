@@ -13,6 +13,8 @@ import (
 	"errors"
 
 	autodiscovery "github.com/DataDog/datadog-agent/comp/core/autodiscovery/def"
+	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
+	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/scheduler"
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	healthplatformdef "github.com/DataDog/datadog-agent/comp/healthplatform/store/def"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/clusterchecks/types"
@@ -45,4 +47,24 @@ func (h *Handler) Run(_ context.Context) error {
 // GetStats not implemented
 func GetStats() (*types.Stats, error) {
 	return nil, ErrNotCompiled
+}
+
+// SchedulerWrapperFactory is a stub when clusterchecks is not compiled in.
+type SchedulerWrapperFactory func(ctx context.Context, downstream scheduler.Scheduler) scheduler.Scheduler
+
+// PlacementPredicate is a stub when clusterchecks is not compiled in.
+type PlacementPredicate func(config integration.Config, runner types.RunnerSnapshot) bool
+
+// SetSchedulerWrapperFactory is a no-op when clusterchecks is not compiled in.
+func (h *Handler) SetSchedulerWrapperFactory(_ SchedulerWrapperFactory) {}
+
+// SetPlacementPredicate is a no-op when clusterchecks is not compiled in.
+func (h *Handler) SetPlacementPredicate(_ PlacementPredicate) {}
+
+// SetRunnerChangeCallback is a no-op when clusterchecks is not compiled in.
+func (h *Handler) SetRunnerChangeCallback(_ func()) {}
+
+// GetRunnerSnapshots returns nil when clusterchecks is not compiled in.
+func (h *Handler) GetRunnerSnapshots() []types.RunnerSnapshot {
+	return nil
 }
