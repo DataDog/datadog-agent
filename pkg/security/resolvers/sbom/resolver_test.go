@@ -8,12 +8,14 @@
 package sbom
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"math"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -24,11 +26,14 @@ import (
 
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/security/config"
+	cgroupModel "github.com/DataDog/datadog-agent/pkg/security/resolvers/cgroup/model"
 	sbomtypes "github.com/DataDog/datadog-agent/pkg/security/resolvers/sbom/types"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/tags"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/containerutils"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
+	"github.com/DataDog/datadog-agent/pkg/security/secl/rules"
 	"github.com/DataDog/datadog-agent/pkg/security/utils"
+	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 // TestRefreshScanResetsStateForRescan checks that refreshing a workload clears
@@ -38,13 +43,10 @@ import (
 // without the reset the refresh re-scan is silently discarded and the package
 // fields keep reading the packages of the first scan.
 func TestRefreshScanResetsStateForRescan(t *testing.T) {
-	dataCache := newTestDataCache(t, 10)
-	r := &Resolver{
-		dataCache: dataCache,
-		scanChan:  make(chan *SBOM, 10),
-	}
+	r := newScanResolver(t)
+	dataCache := r.dataCache
 
-	sbom := NewSBOM("container-id", nil, "image:tag")
+	sbom := r.newSBOM("container-id", nil, "image:tag")
 	sbom.state.Store(computedState)
 	dataCache.unused.Add("image:tag", &Data{})
 
@@ -207,6 +209,62 @@ func TestEvictedSBOMStopsUnderItsLock(t *testing.T) {
 	})
 }
 
+// TestDeleteDuringScan checks that the deletion of a container returns while its
+// scan holds the lock of its SBOM, which stops once the scan is over.
+func TestDeleteDuringScan(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newCacheResolver(t)
+		sboms, err := simplelru.NewLRU(1, r.onSBOMEvicted)
+		if err != nil {
+			t.Fatalf("NewLRU: %v", err)
+		}
+		r.sboms = sboms
+		sbom := NewSBOM("container-id", nil, "image:tag")
+		sbom.state.Store(computedState)
+		sboms.Add(sbom.ContainerID, sbom)
+
+		sbom.Lock()
+		r.Delete(sbom.ContainerID)
+		if r.sboms.Len() != 0 || sbom.state.Load() == stoppedState {
+			t.Errorf("%d SBOMs and state %d during the scan, want none and %d", r.sboms.Len(), sbom.state.Load(), computedState)
+		}
+		sbom.Unlock()
+		synctest.Wait()
+
+		sbom.Lock()
+		defer sbom.Unlock()
+		if sbom.state.Load() != stoppedState {
+			t.Error("the SBOM kept running after its scan")
+		}
+	})
+}
+
+// TestRefreshDuringScan checks that the refresh of a container whose scan runs
+// leaves the lock of the other containers free, and queues a scan after it.
+func TestRefreshDuringScan(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newScanResolver(t)
+		sbom := r.newSBOM("container-id", nil, "image:tag")
+		defer sbom.stop()
+		sbom.state.Store(computedState)
+
+		sbom.Lock()
+		go r.refreshScan(sbom)
+		synctest.Wait()
+		if !r.sbomsLock.TryLock() {
+			t.Fatal("the refresh holds the lock of every container during the scan")
+		}
+		r.sbomsLock.Unlock()
+		sbom.Unlock()
+
+		time.Sleep(scanCheckInterval)
+		synctest.Wait()
+		if n := len(r.scanChan); n != 1 || sbom.state.Load() != pendingState {
+			t.Errorf("%d scans queued and state %d after the scan, want 1 and %d", n, sbom.state.Load(), pendingState)
+		}
+	})
+}
+
 // TestTriggerScanQueuesEveryWorkload checks that every SBOM entry the resolver
 // holds can wait for its scan, as at a start on a host of many containers.
 func TestTriggerScanQueuesEveryWorkload(t *testing.T) {
@@ -271,6 +329,168 @@ func TestAnalyzeWorkloadReusesCachedDataAsComputed(t *testing.T) {
 	}
 	if got := r.sbomsCacheMiss.Load(); got != 0 {
 		t.Errorf("cache misses = %d, want 0: the workload did not scan", got)
+	}
+}
+
+// captureWarnings returns the buffer that the test logs its warnings to.
+func captureWarnings(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var logs bytes.Buffer
+	logger, err := log.LoggerFromWriterWithMinLevelAndLvlMsgFormat(&logs, log.WarnLvl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := log.Default()
+	t.Cleanup(func() { log.SetupLogger(previous, "debug") })
+	log.SetupLogger(logger, "warn")
+	return &logs
+}
+
+// packagesNamed returns the packages of a scan that lists names.
+func packagesNamed(names ...string) []sbomtypes.PackageWithInstalledFiles {
+	var pkgs []sbomtypes.PackageWithInstalledFiles
+	for _, name := range names {
+		pkgs = append(pkgs, sbomtypes.PackageWithInstalledFiles{Package: sbomtypes.Package{Name: name}, InstalledFiles: []string{"/bin/" + name}})
+	}
+	return pkgs
+}
+
+// packageNames returns the names of the packages that sbom holds.
+func packageNames(sbom *SBOM) []string {
+	var names []string
+	for _, pkg := range sbom.data.packages {
+		names = append(names, pkg.Name)
+	}
+	return names
+}
+
+// TestKeeps checks which packages stay after a scan cut by its deadline.
+func TestKeeps(t *testing.T) {
+	// report lists a package for each number of files.
+	report := func(files ...int) []sbomtypes.PackageWithInstalledFiles {
+		pkgs := make([]sbomtypes.PackageWithInstalledFiles, len(files))
+		for i, n := range files {
+			pkgs[i].InstalledFiles = make([]string, n)
+		}
+		return pkgs
+	}
+	for _, tt := range []struct {
+		name    string
+		has     []int
+		partial bool
+		listed  []int
+		want    bool
+	}{
+		{"no package", nil, false, []int{1}, false},
+		{"whole scan", []int{1}, false, []int{1, 1}, true},
+		{"fewer packages", []int{1, 1}, true, []int{1}, true},
+		{"fewer packages with as many files", []int{1, 0}, true, []int{1}, true},
+		{"fewer packages with more files", []int{1, 1}, true, []int{5}, false},
+		{"as many packages with fewer files", []int{1, 1}, true, []int{1, 0}, true},
+		{"as many packages with more files", []int{1, 0}, true, []int{1, 1}, false},
+		{"as many packages and files", []int{1, 1}, true, []int{1, 1}, false},
+		{"more packages", []int{1}, true, []int{1, 0}, false},
+	} {
+		sbom := NewSBOM("container-id", nil, "image:tag")
+		sbom.setReport(report(tt.has...))
+		sbom.partial = tt.partial
+		if got := sbom.keeps(report(tt.listed...)); got != tt.want {
+			t.Errorf("%s: keeps() = %t, want %t", tt.name, got, tt.want)
+		}
+	}
+}
+
+// TestAnalyzeWorkloadOnCutScan checks that a container whose scan is cut by its
+// deadline gets the packages it listed, for itself alone, and that a later cut
+// scan replaces those of a shorter one and leaves those of a whole one.
+func TestAnalyzeWorkloadOnCutScan(t *testing.T) {
+	logs := captureWarnings(t)
+	r := newScanResolver(t)
+	r.sbomGenerations = atomic.NewUint64(0)
+	r.failedSBOMGenerations = atomic.NewUint64(0)
+	collector := &rootRecorder{}
+	r.sbomCollector = collector
+	r.scanWorkload = func(*SBOM) ([]sbomtypes.PackageWithInstalledFiles, error) {
+		return r.generateSBOM(t.TempDir())
+	}
+	policies := 0
+	r.SetPolicyGeneratorCallback(func(string, containerutils.ContainerID, *rules.PolicyDef) { policies++ })
+	sbom := NewSBOM("container-id", nil, "image:tag")
+	t.Cleanup(sbom.stop)
+
+	const holds, keeps = "holds what its cut scan listed", "keeps the packages of its last scan"
+	for _, step := range []struct {
+		name     string
+		shared   []string // by a whole scan of another container of the image
+		found    []string
+		err      error
+		want     []string
+		cached   int
+		policies int
+		log      string
+	}{
+		{"first scan cut", nil, []string{"a", "b"}, context.DeadlineExceeded, []string{"a", "b"}, 0, 0, holds},
+		{"fewer packages", nil, []string{"c"}, context.DeadlineExceeded, []string{"a", "b"}, 0, 0, keeps},
+		{"more packages", nil, []string{"a", "b", "c"}, context.DeadlineExceeded, []string{"a", "b", "c"}, 0, 0, holds},
+		{"whole scan of another container", []string{"y"}, nil, nil, []string{"y"}, 1, 0, ""},
+		{"cut after it", nil, []string{"a", "b", "c"}, context.DeadlineExceeded, []string{"y"}, 1, 0, keeps},
+		{"whole scan", nil, []string{"z"}, nil, []string{"z"}, 1, 1, ""},
+		{"cut after a whole scan", nil, []string{"a", "b", "c"}, context.DeadlineExceeded, []string{"z"}, 1, 1, keeps},
+	} {
+		collector.report = packagesNamed(step.found...)
+		collector.err = step.err
+		r.removeSBOMData("image:tag")
+		if step.shared != nil {
+			r.dataCache.unused.Add("image:tag", newData(packagesNamed(step.shared...), false))
+		}
+		sbom.state.Store(pendingState)
+		logs.Reset()
+
+		if err := r.analyzeWorkload(sbom); err != nil {
+			t.Fatalf("%s: analyzeWorkload: %v", step.name, err)
+		}
+		if got := packageNames(sbom); !sbom.IsComputed() || !slices.Equal(got, step.want) {
+			t.Errorf("%s: state = %d, packages = %v, want %v", step.name, sbom.state.Load(), got, step.want)
+		}
+		if used, unused := r.dataCache.lens(); used+unused != step.cached {
+			t.Errorf("%s: the cache holds %d scans, want %d", step.name, used+unused, step.cached)
+		}
+		if policies != step.policies {
+			t.Errorf("%s: the image got %d policies, want %d", step.name, policies, step.policies)
+		}
+		if got := logs.String(); !strings.Contains(got, step.log) || (step.log == "") != (got == "") {
+			t.Errorf("%s: logs = %q, want %q", step.name, got, step.log)
+		}
+	}
+}
+
+// TestDoScanOnCutScan checks that doScan returns what a scan cut by its deadline
+// listed in the root of the container.
+func TestDoScanOnCutScan(t *testing.T) {
+	pid := uint32(os.Getpid())
+	const id = containerutils.ContainerID("container-id")
+
+	r := newScanResolver(t)
+	r.findCGroup = func(uint32, uint32) (containerutils.ContainerID, utils.CGroupContext, string, error) {
+		return id, utils.CGroupContext{}, "", nil
+	}
+	r.hostRootDevice, r.hostRootInode = tempRoot(t)
+	r.sbomGenerations = atomic.NewUint64(0)
+	r.failedSBOMGenerations = atomic.NewUint64(0)
+	r.sbomCollector = &rootRecorder{
+		report: []sbomtypes.PackageWithInstalledFiles{{Package: sbomtypes.Package{Name: "gzip"}}},
+		err:    context.DeadlineExceeded,
+	}
+	container := model.ContainerContext{ContainerID: id}
+	sbom := NewSBOM(id, cgroupModel.NewCacheEntry(container, model.CGroupContext{}, pid), "image:tag")
+	t.Cleanup(sbom.stop)
+
+	report, err := r.doScan(sbom)
+	if !errors.Is(err, context.DeadlineExceeded) || len(report) != 1 {
+		t.Errorf("doScan() = %+v, %v, want the package listed and %v", report, err, context.DeadlineExceeded)
+	}
+	if want := isUsrMerged(utils.ProcRootPath(pid)); sbom.usrMerged != want {
+		t.Errorf("usrMerged = %t, want %t", sbom.usrMerged, want)
 	}
 }
 
@@ -408,12 +628,13 @@ func TestSetScanLeavesEmptyScanUncached(t *testing.T) {
 
 	sbom := NewSBOM("container-id", nil, "image-k")
 	t.Cleanup(sbom.stop)
+	before := sbom.data
 	sbom.Lock()
-	data := r.setScan(sbom, nil, "")
+	r.setScan(sbom, nil, "", true)
 	sbom.Unlock()
 
-	if sbom.data != data || sbom.cached {
-		t.Errorf("data = %p, cached = %v, want %p kept out of the cache", sbom.data, sbom.cached, data)
+	if sbom.data == before || sbom.cached {
+		t.Errorf("replaced the data: %v, cached = %v, want new data kept out of the cache", sbom.data != before, sbom.cached)
 	}
 	if _, ok := r.dataCache.acquire("image-k"); ok {
 		t.Errorf("the empty scan was cached")
@@ -446,30 +667,42 @@ func TestStopLeavesBusyRefresher(t *testing.T) {
 	refresher.Start()
 }
 
-// TestRefreshScanKeepsStoppedSBOM checks that a refresh still running after its
-// workload was deleted keeps the SBOM stopped and out of the scan queue, and
-// keeps the cached data of the image for its other containers.
-func TestRefreshScanKeepsStoppedSBOM(t *testing.T) {
-	dataCache := newTestDataCache(t, 10)
-	r := &Resolver{
-		dataCache: dataCache,
-		scanChan:  make(chan *SBOM, 10),
-	}
+// TestRefreshScanDeleted checks that a refresh still running after its container
+// was deleted leaves its SBOM as it is, stopped or about to stop, keeps the
+// cached data of the image for its other containers, and leaves the scan queue
+// to a container that is back under the same ID.
+func TestRefreshScanDeleted(t *testing.T) {
+	for _, state := range []int64{stoppedState, computedState} {
+		t.Run(fmt.Sprintf("state %d", state), func(t *testing.T) {
+			r := newScanResolver(t)
+			deleted := NewSBOM("container-id", nil, "image:tag")
+			t.Cleanup(deleted.stop)
+			deleted.state.Store(state)
+			r.dataCache.unused.Add("image:tag", &Data{})
+			r.refreshScan(deleted)
+			if n := len(r.scanChan); n != 0 {
+				t.Errorf("%d scans queued for the deleted container, want 0", n)
+			}
 
-	sbom := NewSBOM("container-id", nil, "image:tag")
-	sbom.stop()
-	dataCache.unused.Add("image:tag", &Data{})
+			again := r.newSBOM("container-id", nil, "image:tag")
+			t.Cleanup(again.stop)
 
-	r.refreshScan(sbom)
+			r.refreshScan(deleted)
+			if got := deleted.state.Load(); got != state {
+				t.Errorf("state = %d, want %d", got, state)
+			}
+			if _, ok := r.dataCache.peek("image:tag"); !ok {
+				t.Errorf("the deleted container dropped the cached data of its image")
+			}
 
-	if got := sbom.state.Load(); got != stoppedState {
-		t.Errorf("state = %d, want stoppedState (%d)", got, stoppedState)
-	}
-	if len(r.scanChan) != 0 {
-		t.Errorf("the deleted workload was queued for a scan")
-	}
-	if _, ok := dataCache.peek("image:tag"); !ok {
-		t.Errorf("the deleted workload dropped the cached data of its image")
+			r.refreshScan(again)
+			if n := len(r.scanChan); n != 1 {
+				t.Fatalf("%d scans queued, want 1", n)
+			}
+			if queued := <-r.scanChan; queued != again {
+				t.Errorf("the deleted container was queued for a scan")
+			}
+		})
 	}
 }
 
@@ -621,16 +854,17 @@ type noFingerprint struct{}
 func (noFingerprint) Fingerprint(string) string { return "" }
 
 // rootRecorder is a package scanner that records the root it was given and
-// finds the packages of report there.
+// finds the packages of report there, with the error err.
 type rootRecorder struct {
 	noFingerprint
 	root   string
 	report []sbomtypes.PackageWithInstalledFiles
+	err    error
 }
 
 func (s *rootRecorder) ScanInstalledPackages(_ context.Context, root string) ([]sbomtypes.PackageWithInstalledFiles, error) {
 	s.root = root
-	return s.report, nil
+	return s.report, s.err
 }
 
 // TestStartIndexesHostThroughInitRoot checks that the host packages are read
@@ -788,6 +1022,53 @@ func TestScanHostOnEmptyScan(t *testing.T) {
 	}
 }
 
+// TestScanHostOnCutScan checks that a scan of the host packages cut by its
+// deadline fills an empty index and replaces the packages of a shorter one, and
+// that it leaves those of a whole scan.
+func TestScanHostOnCutScan(t *testing.T) {
+	logs := captureWarnings(t)
+	r := newHostSBOMResolver(t)
+	r.sbomGenerations = atomic.NewUint64(0)
+	r.failedSBOMGenerations = atomic.NewUint64(0)
+	collector := &rootRecorder{}
+	r.sbomCollector = collector
+	r.hostSBOM.setReport(nil)
+	r.hostSBOM.state.Store(pendingState)
+
+	for _, step := range []struct {
+		name  string
+		found []string
+		err   error
+		want  []string
+		kept  bool
+	}{
+		{"first scan cut", []string{"a", "b"}, context.DeadlineExceeded, []string{"a", "b"}, false},
+		{"fewer packages", []string{"c"}, context.DeadlineExceeded, []string{"a", "b"}, true},
+		{"more packages", []string{"a", "b", "c"}, context.DeadlineExceeded, []string{"a", "b", "c"}, false},
+		{"whole scan", []string{"z"}, nil, []string{"z"}, false},
+		{"cut after a whole scan", []string{"a", "b", "c"}, context.DeadlineExceeded, []string{"z"}, true},
+	} {
+		collector.report = packagesNamed(step.found...)
+		collector.err = step.err
+		logs.Reset()
+
+		var want error
+		if step.kept {
+			want = context.DeadlineExceeded
+		}
+		if err := r.scanHost(); !errors.Is(err, want) {
+			t.Errorf("%s: scanHost() = %v, want %v", step.name, err, want)
+		}
+		if got := packageNames(r.hostSBOM); !r.hostSBOM.IsComputed() || !slices.Equal(got, step.want) {
+			t.Errorf("%s: state = %d, packages = %v, want %v", step.name, r.hostSBOM.state.Load(), got, step.want)
+		}
+		cut := step.err != nil && !step.kept
+		if got := strings.Contains(logs.String(), "the sbom of the host holds what its cut scan listed"); got != cut {
+			t.Errorf("%s: logs = %q", step.name, logs.String())
+		}
+	}
+}
+
 // fingerprinted is a package scanner finding the packages of report in a root
 // whose package databases have fingerprint.
 type fingerprinted struct {
@@ -796,6 +1077,40 @@ type fingerprinted struct {
 }
 
 func (s *fingerprinted) Fingerprint(string) string { return s.fingerprint }
+
+// TestRootFingerprint checks that the fingerprint of a container comes from a
+// process of the container on a root of its own.
+func TestRootFingerprint(t *testing.T) {
+	const id = containerutils.ContainerID("container-id")
+	pid := uint32(os.Getpid())
+	ownDev, ownIno := ownRoot(t)
+	otherDev, otherIno := tempRoot(t)
+	for _, tt := range []struct {
+		name     string
+		of       containerutils.ContainerID // container of the process
+		err      error                      // of the lookup of that container
+		dev, ino uint64                     // of the root of the host
+		want     string
+	}{
+		{"container", id, nil, otherDev, otherIno, "dbs"},
+		{"process of another container", "other", nil, otherDev, otherIno, ""},
+		{"process gone", id, os.ErrNotExist, otherDev, otherIno, ""},
+		{"process on the root of the host", id, nil, ownDev, ownIno, ""},
+	} {
+		r := &Resolver{sbomCollector: &fingerprinted{fingerprint: "dbs"}, hostRootDevice: tt.dev, hostRootInode: tt.ino}
+		r.findCGroup = func(p, _ uint32) (containerutils.ContainerID, utils.CGroupContext, string, error) {
+			if p != pid {
+				return "", utils.CGroupContext{}, "", os.ErrNotExist
+			}
+			return tt.of, utils.CGroupContext{}, "", tt.err
+		}
+		cgroup := cgroupModel.NewCacheEntry(model.ContainerContext{ContainerID: id}, model.CGroupContext{}, pid)
+		cgroup.AddPID(pid - 1) // gone, and looked up first
+		if got := r.rootFingerprint(NewSBOM(id, cgroup, "image:tag")); got != tt.want {
+			t.Errorf("%s: fingerprint = %q, want %q", tt.name, got, tt.want)
+		}
+	}
+}
 
 // TestRescanHostOnCheck checks that a check of the host package databases scans
 // the host packages again when the fingerprint of the databases changed since
@@ -943,7 +1258,7 @@ func TestDataKeyedByPackageDatabases(t *testing.T) {
 
 	upgraded := NewSBOM("upgraded", nil, "image")
 	t.Cleanup(upgraded.stop)
-	r.setScan(upgraded, report, "upgraded-dbs")
+	r.setScan(upgraded, report, "upgraded-dbs", true)
 
 	pristine := NewSBOM("pristine", nil, "image")
 	t.Cleanup(pristine.stop)
@@ -985,17 +1300,16 @@ func TestRescanKeepsScanOfOldDatabases(t *testing.T) {
 		{"databases unknown", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := newCacheResolver(t)
-			r.scanChan = make(chan *SBOM, 1)
+			r := newScanResolver(t)
 			report := []sbomtypes.PackageWithInstalledFiles{{
 				Package:        sbomtypes.Package{Name: "gzip"},
 				InstalledFiles: []string{"/usr/bin/gzip"},
 			}}
 
-			changed := NewSBOM("changed", nil, "image")
+			changed := r.newSBOM("changed", nil, "image")
 			t.Cleanup(changed.stop)
 			changed.Lock()
-			r.setScan(changed, report, "image-dbs")
+			r.setScan(changed, report, "image-dbs", true)
 			changed.Unlock()
 			changed.state.Store(computedState)
 
@@ -1053,7 +1367,7 @@ func TestRescanAfterPackageChange(t *testing.T) {
 
 			sbom := r.newSBOM("container-id", nil, "image:tag")
 			t.Cleanup(sbom.stop)
-			r.setScan(sbom, []sbomtypes.PackageWithInstalledFiles{coreutils, gzip("1ubuntu3")}, "")
+			r.setScan(sbom, []sbomtypes.PackageWithInstalledFiles{coreutils, gzip("1ubuntu3")}, "", true)
 			sbom.state.Store(computedState)
 
 			lookup := func(path string) *sbomtypes.Package {

@@ -63,7 +63,7 @@ Z:Q1yyy
 `
 
 func TestParseAPKDatabase(t *testing.T) {
-	pkgs := parseAPKDatabase(strings.NewReader(sampleAPKDatabase))
+	pkgs := parseAPKDatabase(strings.NewReader(sampleAPKDatabase), newBudget())
 	require.Len(t, pkgs, 2)
 
 	musl := pkgs[0]
@@ -94,18 +94,58 @@ func TestParseAPKDatabase(t *testing.T) {
 func TestParseAPKDatabaseNoTrailingNewline(t *testing.T) {
 	// File that doesn't end with an empty line — last package must still be captured
 	db := strings.TrimRight(sampleAPKDatabase, "\n")
-	pkgs := parseAPKDatabase(strings.NewReader(db))
+	pkgs := parseAPKDatabase(strings.NewReader(db), newBudget())
 	assert.Len(t, pkgs, 2)
 }
 
 func TestParseAPKDatabaseScanError(t *testing.T) {
 	db := sampleAPKDatabase + "\nP:huge\nT:" + strings.Repeat("x", bufio.MaxScanTokenSize) + "\n"
-	pkgs := parseAPKDatabase(strings.NewReader(db))
+	pkgs := parseAPKDatabase(strings.NewReader(db), newBudget())
 	assert.Len(t, pkgs, 2)
 }
 
+// TestParseAPKDatabaseBudget checks that each file costs the length of its
+// directory, that a doc costs nothing, and that the packages and files that fit
+// are listed.
+func TestParseAPKDatabaseBudget(t *testing.T) {
+	dir := strings.Repeat("d", 10*pkgCost)
+	db := "P:a\nV:1\nF:usr/share/man\nR:0\nF:" + dir + "\nR:1\nR:2\nR:3\n\nP:b\nV:1-r22\n\nP:c\nV:1\n\n"
+	b := &budget{left: 2*(fileCost+len(dir)+1) + 2*(pkgCost+2) + len("r22")}
+
+	pkgs := parseAPKDatabase(strings.NewReader(db), b)
+	require.Len(t, pkgs, 2)
+	assert.Equal(t, []string{"/" + dir + "/1", "/" + dir + "/2"}, pkgs[0].InstalledFiles)
+	assert.Equal(t, "b", pkgs[1].Name)
+	assert.Equal(t, &budget{refused: 2}, b)
+
+	b = &budget{left: 2 * (fileCost + len(dir) + 1)}
+	pkgs = parseAPKDatabase(strings.NewReader(db), b)
+	require.Len(t, pkgs, 1, "the files of a package leave no room for it")
+	assert.Len(t, pkgs[0].InstalledFiles, 2)
+	assert.Equal(t, &budget{refused: 3}, b)
+}
+
+// TestParseAPKDatabaseRootFile checks a file that its package lists before any
+// directory, after a package whose last directory holds docs.
+func TestParseAPKDatabaseRootFile(t *testing.T) {
+	db := "P:a\nV:1\nF:usr/share/man\nR:a\n\nP:b\nV:1\nR:b\n"
+	pkgs := parseAPKDatabase(strings.NewReader(db), newBudget())
+	require.Len(t, pkgs, 2)
+	assert.Empty(t, pkgs[0].InstalledFiles)
+	assert.Equal(t, []string{"/b"}, pkgs[1].InstalledFiles)
+}
+
+// TestParseAPKDatabaseAllocs checks that a file over the budget costs an
+// allocation, for its line, whatever the length of the path of its directory.
+func TestParseAPKDatabaseAllocs(t *testing.T) {
+	const files = 1000
+	db := "P:a\nV:1\nF:" + strings.Repeat("d", 60_000) + "\n" + strings.Repeat("R:a\n", files)
+	allocs := testing.AllocsPerRun(10, func() { parseAPKDatabase(strings.NewReader(db), &budget{}) })
+	assert.Less(t, allocs, 1.5*files)
+}
+
 func TestParseAPKDatabaseEmpty(t *testing.T) {
-	pkgs := parseAPKDatabase(strings.NewReader(""))
+	pkgs := parseAPKDatabase(strings.NewReader(""), newBudget())
 	assert.Empty(t, pkgs)
 }
 

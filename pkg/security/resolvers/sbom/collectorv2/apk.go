@@ -37,7 +37,9 @@ func (s *apkScanner) ListPackages(_ context.Context, root *os.Root) ([]sbomtypes
 	}
 	defer f.Close()
 
-	return parseAPKDatabase(f), nil
+	b := newBudget()
+	defer b.logRest(s.Name())
+	return parseAPKDatabase(f, b), nil
 }
 
 type apkPackage struct {
@@ -48,13 +50,22 @@ type apkPackage struct {
 	files   []string
 }
 
-func parseAPKDatabase(r io.Reader) []sbomtypes.PackageWithInstalledFiles {
+func parseAPKDatabase(r io.Reader, b *budget) []sbomtypes.PackageWithInstalledFiles {
 	var packages []sbomtypes.PackageWithInstalledFiles
 	var current apkPackage
 	var currentDir string
+	var doc bool // currentDir holds docs
 
 	finalize := func() {
 		if current.name == "" || current.version == "" {
+			return
+		}
+		cost := pkgCost + len(current.name) + len(current.version) + len(current.release)
+		if len(current.files) > 0 {
+			// The files took their part first, so their package fits.
+			cost = min(cost, b.left)
+		}
+		if !b.take(cost) {
 			return
 		}
 		packages = append(packages, sbomtypes.PackageWithInstalledFiles{
@@ -80,7 +91,7 @@ func parseAPKDatabase(r io.Reader) []sbomtypes.PackageWithInstalledFiles {
 		if line == "" {
 			finalize()
 			current = apkPackage{}
-			currentDir = ""
+			currentDir, doc = "", false
 			continue
 		}
 
@@ -101,9 +112,11 @@ func parseAPKDatabase(r io.Reader) []sbomtypes.PackageWithInstalledFiles {
 		case 'V':
 			current.epoch, current.version, current.release = parseAPKVersion(value)
 		case 'F':
-			currentDir = value
+			currentDir, doc = value, isDoc("/"+value+"/")
 		case 'R':
-			current.files = append(current.files, "/"+filepath.Join(currentDir, value))
+			if !doc && b.take(fileCost+len(currentDir)+len(value)) {
+				current.files = append(current.files, "/"+filepath.Join(currentDir, value))
+			}
 		}
 	}
 

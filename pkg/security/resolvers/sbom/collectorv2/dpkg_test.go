@@ -8,6 +8,7 @@
 package collectorv2
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"os"
@@ -104,6 +105,30 @@ func TestDpkgInstalledFiles(t *testing.T) {
 			want: map[string][]string{"a": {"/usr/bin/a"}},
 		},
 		{
+			name: "list of too many lines",
+			files: map[string]string{
+				"var/lib/dpkg/info/a.md5sums": "0  usr/bin/a\n",
+				"var/lib/dpkg/info/a.list":    strings.Repeat(strings.Repeat("x", 32)+"\n", maxListed/(fileCost+32)+1),
+			},
+			want: map[string][]string{"a": {"/usr/bin/a"}},
+		},
+		{
+			name: "list with a long line",
+			files: map[string]string{
+				"var/lib/dpkg/info/a.md5sums": "0  usr/bin/a\n",
+				"var/lib/dpkg/info/a.list":    "/.\n" + strings.Repeat("x", bufio.MaxScanTokenSize) + "\n/usr/bin/a\n",
+			},
+			want: map[string][]string{"a": {"/usr/bin/a"}},
+		},
+		{
+			name: "diversions of too many lines",
+			files: map[string]string{
+				"var/lib/dpkg/info/a.md5sums": "0  usr/bin/a\n",
+				"var/lib/dpkg/diversions":     "/usr/bin/a\n/usr/bin/a.distrib\n:\n" + strings.Repeat("\n", maxListed/fileCost),
+			},
+			want: map[string][]string{"a": {"/usr/bin/a.distrib"}},
+		},
+		{
 			name: "dot prefix",
 			files: map[string]string{
 				"var/lib/dpkg/info/gh.md5sums": "0  ./usr/bin/gh\n",
@@ -125,11 +150,206 @@ func TestDpkgInstalledFiles(t *testing.T) {
 			require.NoError(t, err)
 			defer root.Close()
 
-			got, err := (&dpkgScanner{}).listInstalledFiles(root)
+			got, err := (&dpkgScanner{}).listInstalledFiles(t.Context(), root, newBudget())
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got)
 		})
 	}
+}
+
+// TestDpkgBudget checks what a package, the name of its md5sums file, a file and
+// the new name of a diverted file cost, that a doc costs nothing, and that those
+// that fit are listed. A diverted file whose new name does not fit is left out,
+// since dpkg installed it under that name.
+func TestDpkgBudget(t *testing.T) {
+	to := "/" + strings.Repeat("d", 10*fileCost)
+	dir := writeRoot(t, map[string]string{
+		"var/lib/dpkg/status":         "Package: a\nVersion: 1\nSource: b (22)\n\nPackage: c\nVersion: 1\n",
+		"var/lib/dpkg/info/a.md5sums": "0  usr/share/doc/a\n0  ./usr/share/doc/a\n0  x\n0  x\n0  y\n0  y\n",
+		"var/lib/dpkg/diversions":     "/x\n" + to + "\n:\n/y\n" + to + "\nb\n",
+	})
+	root, err := os.OpenRoot(dir)
+	require.NoError(t, err)
+	defer root.Close()
+
+	b := &budget{left: pkgCost + len("a") + len("1") + len("b (22)")}
+	pkgs, err := (&dpkgScanner{}).parseStatusFile(t.Context(), root, statusPath, b)
+	require.NoError(t, err)
+	require.Len(t, pkgs, 1)
+	assert.Equal(t, "a", pkgs[0].Name)
+	assert.Equal(t, &budget{refused: 1}, b)
+
+	const md5sums = pkgCost + len("a.md5sums")
+	const file = fileCost + len("/x")
+	b = &budget{left: md5sums + 4*file + 2*len(to)}
+	files, err := (&dpkgScanner{}).listInstalledFiles(t.Context(), root, b)
+	require.NoError(t, err)
+	assert.Equal(t, map[string][]string{"a": {to, to}}, files)
+	assert.Equal(t, &budget{refused: 2}, b)
+
+	b = &budget{left: md5sums + 3*file}
+	files, err = (&dpkgScanner{}).listInstalledFiles(t.Context(), root, b)
+	require.NoError(t, err)
+	assert.Equal(t, map[string][]string{"a": {}}, files)
+	assert.Equal(t, &budget{refused: 4}, b)
+
+	b = &budget{left: md5sums - 1}
+	files, err = (&dpkgScanner{}).listInstalledFiles(t.Context(), root, b)
+	require.NoError(t, err)
+	assert.Empty(t, files, "a package without room for its name")
+	assert.Equal(t, &budget{left: md5sums - 1, refused: 1}, b)
+}
+
+// TestDpkgDirectoriesShareBudget checks that the packages of status and status.d,
+// and the files of info and status.d, take from one budget.
+func TestDpkgDirectoriesShareBudget(t *testing.T) {
+	root, err := os.OpenRoot(writeRoot(t, map[string]string{
+		"var/lib/dpkg/status":             "Package: a\nVersion: 1\n",
+		"var/lib/dpkg/status.d/b":         "Package: b\nVersion: 1\n",
+		"var/lib/dpkg/info/a.md5sums":     "0  x\n",
+		"var/lib/dpkg/status.d/b.md5sums": "0  x\n",
+	}))
+	require.NoError(t, err)
+	defer root.Close()
+
+	b := &budget{left: pkgCost + len("a") + len("1")}
+	pkgs, err := (&dpkgScanner{}).listInstalledPkgs(t.Context(), root, b)
+	require.NoError(t, err)
+	assert.Len(t, pkgs, 1)
+	assert.Equal(t, &budget{refused: 1}, b)
+
+	b = &budget{left: 2*(pkgCost+len("a.md5sums")) + fileCost + len("/x")}
+	files, err := (&dpkgScanner{}).listInstalledFiles(t.Context(), root, b)
+	require.NoError(t, err)
+	assert.Equal(t, map[string][]string{"a": {"/x"}, "b": nil}, files)
+	assert.Equal(t, &budget{refused: 1}, b)
+}
+
+// TestDpkgListPackagesBudget checks that the packages and their files take from
+// one budget of maxListed bytes.
+func TestDpkgListPackagesBudget(t *testing.T) {
+	const pkg, file = pkgCost + len("a") + len("1") + pkgCost + len("a.md5sums"), fileCost + len("/f")
+	const fit = (maxListed - pkg) / file
+	logs := captureLogs(t)
+	root, err := os.OpenRoot(writeRoot(t, map[string]string{
+		"var/lib/dpkg/status":         "Package: a\nVersion: 1\n",
+		"var/lib/dpkg/info/a.md5sums": strings.Repeat("0 f\n", fit+7),
+	}))
+	require.NoError(t, err)
+	defer root.Close()
+
+	pkgs, err := (&dpkgScanner{}).ListPackages(t.Context(), root)
+	require.NoError(t, err)
+	require.Len(t, pkgs, 1)
+	assert.Len(t, pkgs[0].InstalledFiles, fit)
+	assert.Contains(t, logs.String(), "dpkg: left out 7 packages and files")
+}
+
+// A countdown is a context that is done once its Err has run left times.
+type countdown struct {
+	context.Context
+	left int
+}
+
+func (c *countdown) Err() error {
+	if c.left == 0 {
+		return context.DeadlineExceeded
+	}
+	c.left--
+	return nil
+}
+
+// TestDpkgStatusPastDeadline checks that the packages read before the deadline
+// stay, and that each reader stops there.
+func TestDpkgStatusPastDeadline(t *testing.T) {
+	files := map[string]string{"var/lib/dpkg/status": strings.Repeat("Package: a\nVersion: 1\n\n", 4)}
+	for i := range readDirBatchSize + 1 {
+		files[fmt.Sprintf("var/lib/dpkg/status.d/b%d", i)] = strings.Repeat("Package: b\nVersion: 1\n\n", 4)
+	}
+	root, err := os.OpenRoot(writeRoot(t, files))
+	require.NoError(t, err)
+	defer root.Close()
+
+	logs := captureLogs(t)
+	pkgs, err := (&dpkgScanner{}).listInstalledPkgs(&countdown{t.Context(), 2}, root, newBudget())
+	require.NoError(t, err)
+	require.Len(t, pkgs, 2)
+	assert.Equal(t, "a", pkgs[1].Name)
+	assert.Contains(t, logs.String(), "stopped reading var/lib/dpkg/status past 2 packages")
+	assert.Contains(t, logs.String(), "stopped reading var/lib/dpkg/status.d/: ", "the files of status.d stay closed")
+	assert.Equal(t, 2, strings.Count(logs.String(), "stopped reading"))
+
+	logs.Reset()
+	const reads = 4 + 1 + 1 // four records, a file of status.d and its first record
+	pkgs, err = (&dpkgScanner{}).listInstalledPkgs(&countdown{t.Context(), reads}, root, newBudget())
+	require.NoError(t, err)
+	assert.Len(t, pkgs, 5)
+	assert.Equal(t, 2, strings.Count(logs.String(), "stopped reading"))
+}
+
+// TestDpkgWarnings checks that a scan logs maxWarnings warnings at most, each of
+// a bounded length, and the number of the others.
+func TestDpkgWarnings(t *testing.T) {
+	logs := captureLogs(t)
+	long := strings.Repeat("x", 1000)
+	root, err := os.OpenRoot(writeRoot(t, map[string]string{
+		"var/lib/dpkg/status":     strings.Repeat("Package: "+long+"\nVersion: "+long+":1\n\n", maxWarnings),
+		"var/lib/dpkg/status.d/a": "malformed\n",
+	}))
+	require.NoError(t, err)
+	defer root.Close()
+
+	pkgs, err := (&dpkgScanner{}).ListPackages(t.Context(), root)
+	require.NoError(t, err)
+	assert.Len(t, pkgs, maxWarnings)
+	assert.Equal(t, maxWarnings, strings.Count(logs.String(), "failed to parse dpkg package"))
+	assert.NotContains(t, logs.String(), "malformed")
+	assert.Contains(t, logs.String(), "dpkg: left out 11 more warnings")
+	for line := range strings.Lines(logs.String()) {
+		assert.Less(t, len(line), 500)
+	}
+}
+
+// TestDpkgWarningsOfFiles checks that the warnings of the files of packages count
+// against maxWarnings.
+func TestDpkgWarningsOfFiles(t *testing.T) {
+	logs := captureLogs(t)
+	long := strings.Repeat("x", 1<<20)
+	files := make(map[string]string)
+	for i := range maxWarnings {
+		files[fmt.Sprintf("var/lib/dpkg/status.d/long%d", i)] = long
+		files[fmt.Sprintf("var/lib/dpkg/status.d/dir%d/file", i)] = ""
+		files[fmt.Sprintf("var/lib/dpkg/info/a%d.md5sums", i)] = long
+		files[fmt.Sprintf("var/lib/dpkg/info/b%d.md5sums", i)] = "0  x\n"
+		files[fmt.Sprintf("var/lib/dpkg/info/b%d.list", i)] = long
+	}
+	root, err := os.OpenRoot(writeRoot(t, files))
+	require.NoError(t, err)
+	defer root.Close()
+
+	_, err = (&dpkgScanner{}).ListPackages(t.Context(), root)
+	require.NoError(t, err)
+	assert.Equal(t, maxWarnings+1, strings.Count(logs.String(), "[WARN]"))
+	assert.Contains(t, logs.String(), "dpkg: left out 30 more warnings")
+}
+
+// TestDpkgFilesPastDeadline checks that the files read before the deadline stay,
+// and that the reader of each directory stops there.
+func TestDpkgFilesPastDeadline(t *testing.T) {
+	databases := map[string]string{"var/lib/dpkg/status.d/d.md5sums": "0  x\n"}
+	for i := range readDirBatchSize + 1 {
+		databases[fmt.Sprintf("var/lib/dpkg/info/%d.md5sums", i)] = "0  x\n"
+	}
+	root, err := os.OpenRoot(writeRoot(t, databases))
+	require.NoError(t, err)
+	defer root.Close()
+
+	logs := captureLogs(t)
+	files, err := (&dpkgScanner{}).listInstalledFiles(&countdown{t.Context(), 1}, root, newBudget())
+	require.NoError(t, err)
+	assert.Len(t, files, 1)
+	assert.NotContains(t, files, "d")
+	assert.Equal(t, 2, strings.Count(logs.String(), "stopped reading"))
 }
 
 // TestDpkgListsPackagesByStatus checks which dpkg statuses list their package,
@@ -158,7 +378,7 @@ func TestDpkgListsPackagesByStatus(t *testing.T) {
 			require.NoError(t, err)
 			defer root.Close()
 
-			pkgs, err := (&dpkgScanner{}).parseStatusFile(root, statusPath)
+			pkgs, err := (&dpkgScanner{}).parseStatusFile(t.Context(), root, statusPath, newBudget())
 			require.NoError(t, err)
 			if !listed {
 				assert.Empty(t, pkgs)
@@ -204,7 +424,7 @@ func TestDpkgSkipsStatusDCopies(t *testing.T) {
 				"var/lib/dpkg/status.d/bash":     "Package: bash\nVersion: 5.2.37-1\n",
 				"var/lib/dpkg/info/bash.md5sums": "0  usr/bin/bash\n",
 			},
-			want: []string{"bash 5.2.37-2 [/usr/bin/bash]", "bash 5.2.37-1 [/usr/bin/bash]"},
+			want: []string{"bash 5.2.37-2 [/usr/bin/bash]", "bash 5.2.37-1 []"},
 		},
 	}
 

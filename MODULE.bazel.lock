@@ -3124,11 +3124,6 @@
           "version": "v0.0.0-20241115132648-6f4aee6ccd23"
         },
         {
-          "importpath": "github.com/knqyf263/go-rpmdb",
-          "sha256": "adfeaac23425304b07975362d3c0daf0c5d09d667599a7ee41a9b615cd53ef71",
-          "version": "v0.1.2-0.20250519070707-7e39c901d1c4"
-        },
-        {
           "importpath": "github.com/kouhin/envflag",
           "sha256": "712fa3be9c6393592749397b8acb8a327195b995f85b1d90b4ac09a15f8294ef",
           "version": "v0.0.0-20150818174321-0e9a86061649"

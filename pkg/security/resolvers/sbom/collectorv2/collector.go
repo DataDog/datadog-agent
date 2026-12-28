@@ -17,9 +17,11 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -41,6 +43,65 @@ var errFileSize = errors.New("file too large")
 // maxTextSize bounds the size of a dpkg or apk database file, in bytes. Real
 // ones run to a few MiB.
 const maxTextSize = 64 << 20
+
+// maxListed bounds what a scanner lists in a root, in bytes: fileCost plus its
+// path for each installed file other than a doc, the new name of a diverted one,
+// pkgCost plus its name and versions for each package, and pkgCost plus its name
+// for each dpkg md5sums file. A workstation with 2,247 packages and 233,747 files
+// takes 33 MB.
+const (
+	maxListed = 128 << 20
+	pkgCost   = 512
+	fileCost  = 64
+)
+
+// maxWarnings bounds the warnings of a scanner about the packages of a root, each
+// of which may have a malformed version.
+const maxWarnings = 10
+
+// scanTimeout bounds the scan of a root, as the resolver scans one workload at
+// a time. Past it, dpkg and rpm stop at the package they read.
+const scanTimeout = 5 * time.Minute
+
+// A budget is what is left of maxListed for a scanner. It counts its warnings.
+type budget struct {
+	left     int
+	refused  int
+	warnings int
+}
+
+func newBudget() *budget {
+	return &budget{left: maxListed}
+}
+
+// take takes n bytes for a package or a file, and reports whether they fit.
+func (b *budget) take(n int) bool {
+	if n > b.left {
+		b.refused++
+		return false
+	}
+	b.left -= n
+	return true
+}
+
+// warnf logs one of the first maxWarnings warnings, and counts the others.
+func (b *budget) warnf(format string, args ...any) {
+	b.warnings++
+	if b.warnings <= maxWarnings {
+		seclog.Warnf(format, args...)
+	}
+}
+
+// logRest logs the numbers of packages and files that take refused, and of
+// warnings past maxWarnings.
+func (b *budget) logRest(scanner string) {
+	if b.refused > 0 {
+		seclog.Warnf("%s: left out %d packages and files, since the others take %d MiB", scanner, b.refused, maxListed>>20)
+	}
+	if n := b.warnings - maxWarnings; n > 0 {
+		seclog.Warnf("%s: left out %d more warnings", scanner, n)
+	}
+}
 
 // errLinkEscapes reports a symbolic link with an absolute target, which os.Root
 // refuses as well.
@@ -180,7 +241,8 @@ func NewOSScanner() *OSScanner {
 	}
 }
 
-// ScanInstalledPackages scans the given rootfs and returns a list of installed packages
+// ScanInstalledPackages returns the packages installed in root. A scan cut by its
+// deadline returns those it listed, with the error of its context.
 func (s *OSScanner) ScanInstalledPackages(ctx context.Context, root string) ([]sbomtypes.PackageWithInstalledFiles, error) {
 	rootFS, err := os.OpenRoot(root)
 	if err != nil {
@@ -188,9 +250,12 @@ func (s *OSScanner) ScanInstalledPackages(ctx context.Context, root string) ([]s
 	}
 	defer rootFS.Close()
 
+	ctx, cancel := context.WithTimeout(ctx, scanTimeout)
+	defer cancel()
+
 	var pkgs []sbomtypes.PackageWithInstalledFiles
 	for _, scanner := range s.scanners {
-		result, err := scanner.ListPackages(ctx, rootFS)
+		result, err := listPackages(ctx, scanner, rootFS)
 		if err != nil {
 			if !errors.Is(err, os.ErrNotExist) {
 				seclog.Errorf("failed to list packages with %s scanner: %v", scanner.Name(), err)
@@ -201,16 +266,20 @@ func (s *OSScanner) ScanInstalledPackages(ctx context.Context, root string) ([]s
 	}
 
 	for i := range pkgs {
-		// The dpkg entries of the architectures of a package share one slice.
-		files := make([]string, 0, len(pkgs[i].InstalledFiles))
-		for _, file := range pkgs[i].InstalledFiles {
-			if !isDoc(file) {
-				files = append(files, file)
-			}
-		}
-		pkgs[i].InstalledFiles = files
+		pkgs[i].InstalledFiles = slices.DeleteFunc(pkgs[i].InstalledFiles, isDoc)
 	}
-	return pkgs, nil
+	return pkgs, ctx.Err()
+}
+
+// listPackages returns the packages that scanner lists in root. A panic of the
+// scanner is an error.
+func listPackages(ctx context.Context, scanner actualScanner, root *os.Root) (pkgs []sbomtypes.PackageWithInstalledFiles, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("panic: %v\n%s", r, debug.Stack())
+		}
+	}()
+	return scanner.ListPackages(ctx, root)
 }
 
 // docDirs hold the documentation and translations of packages, which processes

@@ -1,0 +1,4 @@
+---
+security:
+  - |
+    Improve how Workload Protection handles malformed package databases.

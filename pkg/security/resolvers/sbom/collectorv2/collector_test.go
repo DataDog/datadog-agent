@@ -8,6 +8,7 @@
 package collectorv2
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -24,6 +25,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
+
+	sbomtypes "github.com/DataDog/datadog-agent/pkg/security/resolvers/sbom/types"
+	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 func TestFingerprint(t *testing.T) {
@@ -403,8 +407,8 @@ func TestScanInstalledPackagesLeavesOutDocs(t *testing.T) {
 	assert.Equal(t, []string{"/bin/bash", "/usr/share/bash-completion/completions/bash"}, pkgs[0].InstalledFiles)
 }
 
-// TestScanInstalledPackagesLeavesOutDocsOfEachArchitecture checks that the dpkg
-// entries of a multiarch package, which share their files, keep them once each.
+// TestScanInstalledPackagesLeavesOutDocsOfEachArchitecture checks that the first
+// dpkg entry of a multiarch package holds the files of all its architectures.
 func TestScanInstalledPackagesLeavesOutDocsOfEachArchitecture(t *testing.T) {
 	dir := writeRoot(t, map[string]string{
 		"var/lib/dpkg/status": "Package: libc6\nStatus: install ok installed\nArchitecture: amd64\nVersion: 2.36-9\n\n" +
@@ -416,7 +420,103 @@ func TestScanInstalledPackagesLeavesOutDocsOfEachArchitecture(t *testing.T) {
 	pkgs, err := NewOSScanner().ScanInstalledPackages(context.Background(), dir)
 	require.NoError(t, err)
 	require.Len(t, pkgs, 2)
-	for _, pkg := range pkgs {
-		assert.ElementsMatch(t, []string{"/usr/lib/x86_64-linux-gnu/libc.so.6", "/usr/lib/i386-linux-gnu/libc.so.6"}, pkg.InstalledFiles)
+	assert.ElementsMatch(t, []string{"/usr/lib/x86_64-linux-gnu/libc.so.6", "/usr/lib/i386-linux-gnu/libc.so.6"}, pkgs[0].InstalledFiles)
+	assert.Empty(t, pkgs[1].InstalledFiles)
+}
+
+// captureLogs returns the buffer that the test logs to.
+func captureLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	logger, err := log.LoggerFromWriterWithMinLevelAndLvlMsgFormat(&buf, log.DebugLvl)
+	require.NoError(t, err)
+	previous := log.Default()
+	t.Cleanup(func() { log.SetupLogger(previous, "debug") })
+	log.SetupLogger(logger, "debug")
+	return &buf
+}
+
+// TestScanInstalledPackagesBounds checks that a scanner lists maxListed bytes
+// at most.
+func TestScanInstalledPackagesBounds(t *testing.T) {
+	const dirLen, files = 60_000, 3_000
+	logs := captureLogs(t)
+	dir := writeRoot(t, map[string]string{
+		"lib/apk/db/installed": "P:a\nV:1\nF:" + strings.Repeat("d", dirLen) + "\n" + strings.Repeat("R:f\n", files) + "\nP:b\nV:1\nF:bin\nR:b\n",
+	})
+
+	pkgs, err := NewOSScanner().ScanInstalledPackages(t.Context(), dir)
+	require.NoError(t, err)
+	require.Len(t, pkgs, 2)
+	const fit = maxListed / (fileCost + dirLen + 1)
+	assert.Len(t, pkgs[0].InstalledFiles, fit)
+	assert.Equal(t, []string{"/bin/b"}, pkgs[1].InstalledFiles)
+	assert.Equal(t, fmt.Sprintf("[WARN] apk: left out %d packages and files, since the others take 128 MiB\n", files-fit), logs.String())
+}
+
+// TestBudgetLogRest checks when a budget logs what it left out.
+func TestBudgetLogRest(t *testing.T) {
+	for _, tt := range []struct {
+		b    budget
+		want string
+	}{
+		{budget{warnings: maxWarnings}, ""},
+		{budget{refused: 1}, "[WARN] test: left out 1 packages and files, since the others take 128 MiB\n"},
+		{budget{warnings: maxWarnings + 1}, "[WARN] test: left out 1 more warnings\n"},
+	} {
+		logs := captureLogs(t)
+		tt.b.logRest("test")
+		assert.Equal(t, tt.want, logs.String())
 	}
+}
+
+// A scannerFunc is a scanner made of its ListPackages method.
+type scannerFunc func(context.Context, *os.Root) ([]sbomtypes.PackageWithInstalledFiles, error)
+
+func (scannerFunc) Name() string { return "test" }
+
+func (f scannerFunc) ListPackages(ctx context.Context, root *os.Root) ([]sbomtypes.PackageWithInstalledFiles, error) {
+	return f(ctx, root)
+}
+
+// TestScanInstalledPackagesAfterPanic checks that a scan keeps the packages of
+// the other scanners when one panics, and that each scanner gets a deadline.
+func TestScanInstalledPackagesAfterPanic(t *testing.T) {
+	want := []sbomtypes.PackageWithInstalledFiles{{Package: sbomtypes.Package{Name: "a"}}}
+	s := &OSScanner{scanners: []actualScanner{
+		scannerFunc(func(context.Context, *os.Root) ([]sbomtypes.PackageWithInstalledFiles, error) {
+			panic("malformed database")
+		}),
+		scannerFunc(func(ctx context.Context, _ *os.Root) ([]sbomtypes.PackageWithInstalledFiles, error) {
+			_, ok := ctx.Deadline()
+			assert.True(t, ok, "the scan has no deadline")
+			return want, nil
+		}),
+	}}
+
+	pkgs, err := s.ScanInstalledPackages(t.Context(), t.TempDir())
+	require.NoError(t, err)
+	assert.Equal(t, want, pkgs)
+
+	_, err = listPackages(t.Context(), s.scanners[0], nil)
+	assert.ErrorContains(t, err, "malformed database")
+}
+
+// TestScanInstalledPackagesPastDeadline checks that a scan past its deadline
+// returns the packages it has with an error, and that dpkg stops reading.
+func TestScanInstalledPackagesPastDeadline(t *testing.T) {
+	want := []sbomtypes.PackageWithInstalledFiles{{Package: sbomtypes.Package{Name: "a"}}}
+	s := &OSScanner{scanners: []actualScanner{
+		scannerFunc(func(context.Context, *os.Root) ([]sbomtypes.PackageWithInstalledFiles, error) {
+			return want, nil
+		}),
+		&dpkgScanner{},
+	}}
+	dir := writeRoot(t, map[string]string{"var/lib/dpkg/status": "Package: b\nVersion: 1\n"})
+	ctx, cancel := context.WithTimeout(t.Context(), 0)
+	defer cancel()
+
+	pkgs, err := s.ScanInstalledPackages(ctx, dir)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Equal(t, want, pkgs)
 }
