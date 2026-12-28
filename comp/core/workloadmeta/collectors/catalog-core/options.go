@@ -11,6 +11,7 @@ import (
 	"go.uber.org/fx"
 
 	"github.com/DataDog/datadog-agent/comp/core/workloadmeta/collectors/internal/amdgpu"
+	"github.com/DataDog/datadog-agent/comp/core/workloadmeta/collectors/internal/cilium"
 	cfcontainer "github.com/DataDog/datadog-agent/comp/core/workloadmeta/collectors/internal/cloudfoundry/container"
 	cfvm "github.com/DataDog/datadog-agent/comp/core/workloadmeta/collectors/internal/cloudfoundry/vm"
 	"github.com/DataDog/datadog-agent/comp/core/workloadmeta/collectors/internal/containerd"
@@ -28,6 +29,7 @@ import (
 
 func getCollectorOptions() []fx.Option {
 	return []fx.Option{
+		cilium.GetFxOptions(),
 		cfcontainer.GetFxOptions(),
 		cfvm.GetFxOptions(),
 		containerd.GetFxOptions(),

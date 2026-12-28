@@ -88,6 +88,8 @@ const (
 	KubeCronjob = "kube_cronjob"
 	// KubeService is the tag for the service name
 	KubeService = "kube_service"
+	// CiliumIdentity is the tag for the Cilium security identity of the pod
+	CiliumIdentity = "cilium_identity"
 	// KubeNamespace is the tag for the namespace name
 	KubeNamespace = "kube_namespace"
 	// KubePersistentVolumeClaim is the tag for the persistent volume name

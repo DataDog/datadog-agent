@@ -1,0 +1,682 @@
+[
+ {
+  "id": 491,
+  "spec": {
+   "label-configuration": {},
+   "options": {
+    "Debug": "Disabled",
+    "DebugLB": "Disabled",
+    "DebugPolicy": "Disabled",
+    "DropNotification": "Enabled",
+    "MonitorAggregationLevel": "Medium",
+    "PolicyAuditMode": "Disabled",
+    "PolicyVerdictNotification": "Enabled",
+    "SourceIPVerification": "Enabled",
+    "TraceNotification": "Enabled"
+   }
+  },
+  "status": {
+   "controllers": [
+    {
+     "configuration": {
+      "error-retry": true,
+      "error-retry-base": "2s",
+      "interval": "1s"
+     },
+     "name": "endpoint-491-regeneration-recovery",
+     "status": {
+      "last-failure-timestamp": "0001-01-01T00:00:00.000Z",
+      "last-success-timestamp": "0001-01-01T00:00:00.000Z"
+     },
+     "uuid": "6654d623-51d9-4878-b89a-e2236e4426a9"
+    },
+    {
+     "configuration": {
+      "error-retry": true,
+      "interval": "5m0s"
+     },
+     "name": "resolve-identity-491",
+     "status": {
+      "last-failure-timestamp": "0001-01-01T00:00:00.000Z",
+      "last-success-timestamp": "2026-10-22T17:31:34.299Z",
+      "success-count": 104
+     },
+     "uuid": "58e0e5f1-e8db-49e4-a670-0416375f51db"
+    },
+    {
+     "configuration": {
+      "error-retry": true,
+      "interval": "15m0s"
+     },
+     "name": "sync-policymap-491",
+     "status": {
+      "last-failure-timestamp": "0001-01-01T00:00:00.000Z",
+      "last-success-timestamp": "2026-10-22T17:26:37.316Z",
+      "success-count": 35
+     },
+     "uuid": "e699f6d5-31a6-453d-93a2-0492016a940c"
+    }
+   ],
+   "external-identifiers": {},
+   "health": {
+    "bpf": "OK",
+    "connected": true,
+    "overallHealth": "OK",
+    "policy": "OK"
+   },
+   "identity": {
+    "id": 1,
+    "labels": [
+     "reserved:host"
+    ]
+   },
+   "labels": {
+    "derived": [
+     "reserved:host"
+    ],
+    "realized": {},
+    "security-relevant": [
+     "reserved:host"
+    ]
+   },
+   "log": [
+    {
+     "code": "OK",
+     "message": "Successfully regenerated endpoint program (Reason: PeriodicRegeneration)",
+     "state": "ready",
+     "timestamp": "2026-10-22T17:31:27Z"
+    }
+   ],
+   "networking": {
+    "addressing": [
+     {}
+    ],
+    "host-mac": "0e:de:76:ca:d4:f0",
+    "interface-index": 13,
+    "interface-name": "cilium_host",
+    "mac": "0e:de:76:ca:d4:f0"
+   },
+   "policy": {
+    "proxy-statistics": [],
+    "realized": {
+     "allowed-egress-identities": [
+      0,
+      11,
+      12,
+      13,
+      14
+     ],
+     "allowed-ingress-identities": [
+      0,
+      11,
+      12,
+      13,
+      14
+     ],
+     "build": 5,
+     "denied-egress-identities": null,
+     "denied-ingress-identities": null,
+     "id": 1,
+     "l4": {
+      "egress": [],
+      "ingress": []
+     },
+     "policy-enabled": "none",
+     "policy-revision": 5
+    },
+    "spec": {
+     "allowed-egress-identities": [
+      0,
+      11,
+      12,
+      13,
+      14
+     ],
+     "allowed-ingress-identities": [
+      0,
+      11,
+      12,
+      13,
+      14
+     ],
+     "build": 5,
+     "denied-egress-identities": null,
+     "denied-ingress-identities": null,
+     "id": 1,
+     "l4": {
+      "egress": [],
+      "ingress": []
+     },
+     "policy-enabled": "none",
+     "policy-revision": 5
+    }
+   },
+   "realized": {
+    "label-configuration": {},
+    "options": {
+     "Debug": "Disabled",
+     "DebugLB": "Disabled",
+     "DebugPolicy": "Disabled",
+     "DropNotification": "Enabled",
+     "MonitorAggregationLevel": "Medium",
+     "PolicyAuditMode": "Disabled",
+     "PolicyVerdictNotification": "Enabled",
+     "SourceIPVerification": "Enabled",
+     "TraceNotification": "Enabled"
+    }
+   },
+   "state": "ready"
+  }
+ },
+ {
+  "id": 987,
+  "spec": {
+   "label-configuration": {},
+   "options": {
+    "Debug": "Disabled",
+    "DebugLB": "Disabled",
+    "DebugPolicy": "Disabled",
+    "DropNotification": "Enabled",
+    "MonitorAggregationLevel": "Medium",
+    "PolicyAuditMode": "Disabled",
+    "PolicyVerdictNotification": "Enabled",
+    "SourceIPVerification": "Enabled",
+    "TraceNotification": "Enabled"
+   }
+  },
+  "status": {
+   "controllers": [
+    {
+     "configuration": {
+      "error-retry": true,
+      "error-retry-base": "2s",
+      "interval": "1s"
+     },
+     "name": "endpoint-987-regeneration-recovery",
+     "status": {
+      "last-failure-timestamp": "0001-01-01T00:00:00.000Z",
+      "last-success-timestamp": "0001-01-01T00:00:00.000Z"
+     },
+     "uuid": "666b3875-9adb-4432-8a49-ea473ee115e5"
+    },
+    {
+     "configuration": {
+      "error-retry": true,
+      "interval": "5m0s"
+     },
+     "name": "resolve-identity-987",
+     "status": {
+      "last-failure-timestamp": "0001-01-01T00:00:00.000Z",
+      "last-success-timestamp": "2026-10-22T17:31:34.299Z",
+      "success-count": 104
+     },
+     "uuid": "dd83efd2-9d17-4bf4-8711-cfa6ad9f9c99"
+    },
+    {
+     "configuration": {
+      "error-retry": true,
+      "interval": "15m0s"
+     },
+     "name": "sync-policymap-987",
+     "status": {
+      "last-failure-timestamp": "0001-01-01T00:00:00.000Z",
+      "last-success-timestamp": "2026-10-22T17:26:37.694Z",
+      "success-count": 35
+     },
+     "uuid": "b4e9c4ed-3c77-4e26-968d-3e0b70785750"
+    }
+   ],
+   "external-identifiers": {},
+   "health": {
+    "bpf": "OK",
+    "connected": true,
+    "overallHealth": "OK",
+    "policy": "OK"
+   },
+   "identity": {
+    "id": 4,
+    "labels": [
+     "reserved:health"
+    ]
+   },
+   "labels": {
+    "realized": {},
+    "security-relevant": [
+     "reserved:health"
+    ]
+   },
+   "log": [
+    {
+     "code": "OK",
+     "message": "Successfully regenerated endpoint program (Reason: PeriodicRegeneration)",
+     "state": "ready",
+     "timestamp": "2026-10-22T17:31:27Z"
+    }
+   ],
+   "networking": {
+    "addressing": [
+     {
+      "ipv4": "10.244.3.2",
+      "ipv4-pool-name": "default"
+     }
+    ],
+    "host-mac": "8a:cc:64:8c:7d:82",
+    "interface-index": 16,
+    "interface-name": "lxc_health",
+    "mac": "1e:86:97:e0:d1:e8"
+   },
+   "policy": {
+    "proxy-policy-revision": 1,
+    "proxy-statistics": [],
+    "realized": {
+     "allowed-egress-identities": [
+      0,
+      11,
+      12,
+      13,
+      14
+     ],
+     "allowed-ingress-identities": [
+      0,
+      11,
+      12,
+      13,
+      14
+     ],
+     "build": 5,
+     "denied-egress-identities": null,
+     "denied-ingress-identities": null,
+     "id": 4,
+     "l4": {
+      "egress": [],
+      "ingress": []
+     },
+     "policy-enabled": "none",
+     "policy-revision": 5
+    },
+    "spec": {
+     "allowed-egress-identities": [
+      0,
+      11,
+      12,
+      13,
+      14
+     ],
+     "allowed-ingress-identities": [
+      0,
+      11,
+      12,
+      13,
+      14
+     ],
+     "build": 5,
+     "denied-egress-identities": null,
+     "denied-ingress-identities": null,
+     "id": 4,
+     "l4": {
+      "egress": [],
+      "ingress": []
+     },
+     "policy-enabled": "none",
+     "policy-revision": 5
+    }
+   },
+   "realized": {
+    "label-configuration": {},
+    "options": {
+     "Debug": "Disabled",
+     "DebugLB": "Disabled",
+     "DebugPolicy": "Disabled",
+     "DropNotification": "Enabled",
+     "MonitorAggregationLevel": "Medium",
+     "PolicyAuditMode": "Disabled",
+     "PolicyVerdictNotification": "Enabled",
+     "SourceIPVerification": "Enabled",
+     "TraceNotification": "Enabled"
+    }
+   },
+   "state": "ready"
+  }
+ },
+ {
+  "id": 2413,
+  "spec": {
+   "label-configuration": {},
+   "options": {
+    "Debug": "Disabled",
+    "DebugLB": "Disabled",
+    "DebugPolicy": "Disabled",
+    "DropNotification": "Enabled",
+    "MonitorAggregationLevel": "Medium",
+    "PolicyAuditMode": "Disabled",
+    "PolicyVerdictNotification": "Enabled",
+    "SourceIPVerification": "Enabled",
+    "TraceNotification": "Enabled"
+   }
+  },
+  "status": {
+   "controllers": [
+    {
+     "configuration": {
+      "error-retry": true,
+      "error-retry-base": "2s",
+      "interval": "1s"
+     },
+     "name": "endpoint-2413-regeneration-recovery",
+     "status": {
+      "last-failure-timestamp": "0001-01-01T00:00:00.000Z",
+      "last-success-timestamp": "0001-01-01T00:00:00.000Z"
+     },
+     "uuid": "232dc921-ccec-457c-9692-272ae0f99826"
+    },
+    {
+     "configuration": {
+      "error-retry": true,
+      "interval": "5m0s"
+     },
+     "name": "resolve-identity-2413",
+     "status": {
+      "last-failure-timestamp": "0001-01-01T00:00:00.000Z",
+      "last-success-timestamp": "2026-10-22T17:30:26.543Z",
+      "success-count": 103
+     },
+     "uuid": "1d331e06-51d2-4b9b-9568-65f246609466"
+    },
+    {
+     "configuration": {
+      "error-retry": true
+     },
+     "name": "resolve-labels-cilium-demo/b-f759d8cf8-xkjk4",
+     "status": {
+      "last-failure-timestamp": "0001-01-01T00:00:00.000Z",
+      "last-success-timestamp": "2026-10-21T17:39:01.746Z",
+      "success-count": 1
+     },
+     "uuid": "25ccd0fd-e892-49da-9e46-1154c9a1b02d"
+    },
+    {
+     "configuration": {
+      "error-retry": true,
+      "interval": "15m0s"
+     },
+     "name": "sync-policymap-2413",
+     "status": {
+      "last-failure-timestamp": "0001-01-01T00:00:00.000Z",
+      "last-success-timestamp": "2026-10-22T17:29:14.270Z",
+      "success-count": 35
+     },
+     "uuid": "440fab65-4204-4548-81f9-a4b5e851fa94"
+    },
+    {
+     "configuration": {
+      "error-retry": true,
+      "interval": "10s"
+     },
+     "name": "sync-to-k8s-ciliumendpoint (2413)",
+     "status": {
+      "last-failure-timestamp": "0001-01-01T00:00:00.000Z",
+      "last-success-timestamp": "2026-10-22T17:33:18.399Z",
+      "success-count": 3054
+     },
+     "uuid": "ddde1be9-53b7-4d07-8e98-c3355c998cab"
+    }
+   ],
+   "external-identifiers": {
+    "cni-attachment-id": "3fbbe1dd2e74df749f501ad9b30d819cf6a259508abef47ee1ff9608452d50a5:eth0"
+   },
+   "health": {
+    "bpf": "OK",
+    "connected": true,
+    "overallHealth": "OK",
+    "policy": "OK"
+   },
+   "identity": {
+    "id": 7497,
+    "labels": [
+     "k8s:app=b",
+     "k8s:demo=netpol",
+     "gen:io.cilium.k8s.named-ports=http.TCP.8080",
+     "k8s:io.cilium.k8s.namespace.labels.kubernetes.io/metadata.name=cilium-demo",
+     "k8s:io.cilium.k8s.policy.cluster=default",
+     "k8s:io.cilium.k8s.policy.serviceaccount=default",
+     "k8s:io.kubernetes.pod.namespace=cilium-demo"
+    ]
+   },
+   "labels": {
+    "derived": [
+     "k8s:pod-template-hash=f759d8cf8"
+    ],
+    "realized": {},
+    "security-relevant": [
+     "gen:io.cilium.k8s.named-ports=http.TCP.8080",
+     "k8s:app=b",
+     "k8s:demo=netpol",
+     "k8s:io.cilium.k8s.namespace.labels.kubernetes.io/metadata.name=cilium-demo",
+     "k8s:io.cilium.k8s.policy.cluster=default",
+     "k8s:io.cilium.k8s.policy.serviceaccount=default",
+     "k8s:io.kubernetes.pod.namespace=cilium-demo"
+    ]
+   },
+   "log": [
+    {
+     "code": "OK",
+     "message": "Successfully regenerated endpoint program (Reason: PeriodicRegeneration)",
+     "state": "ready",
+     "timestamp": "2026-10-22T17:31:27Z"
+    }
+   ],
+   "namedPorts": [
+    {
+     "name": "http",
+     "port": 8080,
+     "protocol": "TCP"
+    }
+   ],
+   "networking": {
+    "addressing": [
+     {
+      "ipv4": "10.244.3.104",
+      "ipv4-pool-name": "default"
+     }
+    ],
+    "container-interface-name": "eth0",
+    "host-mac": "22:e5:7d:f3:d5:10",
+    "interface-index": 18,
+    "interface-name": "lxc879713c618eb",
+    "mac": "5e:cf:6b:ed:4a:52"
+   },
+   "policy": {
+    "proxy-policy-revision": 5,
+    "proxy-statistics": [
+     {
+      "allocated-proxy-port": 43805,
+      "location": "egress",
+      "port": 53,
+      "protocol": "dns",
+      "statistics": {
+       "requests": {},
+       "responses": {}
+      }
+     },
+     {
+      "allocated-proxy-port": 43805,
+      "location": "egress",
+      "port": 53,
+      "protocol": "dns",
+      "statistics": {
+       "requests": {},
+       "responses": {}
+      }
+     }
+    ],
+    "realized": {
+     "allowed-egress-identities": null,
+     "allowed-ingress-identities": [
+      1
+     ],
+     "build": 5,
+     "denied-egress-identities": null,
+     "denied-ingress-identities": null,
+     "id": 7497,
+     "l4": {
+      "egress": [
+       {
+        "derived-from-rules": [
+         [
+          "k8s:io.cilium.k8s.policy.derived-from=CiliumNetworkPolicy",
+          "k8s:io.cilium.k8s.policy.name=allow-dns",
+          "k8s:io.cilium.k8s.policy.namespace=cilium-demo",
+          "k8s:io.cilium.k8s.policy.uid=f75101dc-f4a4-403a-90a0-5b83891a9a7f"
+         ]
+        ],
+        "rule": "{\"tier\":200,\"port\":53,\"protocol\":\"UDP\",\"l7-rules\":[{\"\\u0026LabelSelector{MatchLabels:map[string]string{any:k8s-app: kube-dns,k8s:io.cilium.k8s.policy.cluster: default,k8s:io.kubernetes.pod.namespace: kube-system,},MatchExpressions:[]LabelSelectorRequirement{},}\":{\"listenerPriority\":121,\"dns\":[{\"matchPattern\":\"*\"}]}}]}"
+       },
+       {
+        "derived-from-rules": [
+         [
+          "k8s:io.cilium.k8s.policy.derived-from=CiliumNetworkPolicy",
+          "k8s:io.cilium.k8s.policy.name=allow-dns",
+          "k8s:io.cilium.k8s.policy.namespace=cilium-demo",
+          "k8s:io.cilium.k8s.policy.uid=f75101dc-f4a4-403a-90a0-5b83891a9a7f"
+         ]
+        ],
+        "rule": "{\"tier\":200,\"port\":53,\"protocol\":\"TCP\",\"l7-rules\":[{\"\\u0026LabelSelector{MatchLabels:map[string]string{any:k8s-app: kube-dns,k8s:io.cilium.k8s.policy.cluster: default,k8s:io.kubernetes.pod.namespace: kube-system,},MatchExpressions:[]LabelSelectorRequirement{},}\":{\"listenerPriority\":121,\"dns\":[{\"matchPattern\":\"*\"}]}}]}"
+       }
+      ],
+      "ingress": [
+       {
+        "derived-from-rules": [
+         [
+          "k8s:io.cilium.k8s.policy.derived-from=CiliumNetworkPolicy",
+          "k8s:io.cilium.k8s.policy.name=b-ingress-from-a",
+          "k8s:io.cilium.k8s.policy.namespace=cilium-demo",
+          "k8s:io.cilium.k8s.policy.uid=8bc90821-c833-4e76-a07a-a44b05972af3"
+         ]
+        ],
+        "rule": "{\"tier\":200,\"port\":8080,\"protocol\":\"TCP\",\"l7-rules\":[{\"\\u0026LabelSelector{MatchLabels:map[string]string{any:app: a,k8s:io.cilium.k8s.policy.cluster: default,k8s:io.kubernetes.pod.namespace: cilium-demo,},MatchExpressions:[]LabelSelectorRequirement{},}\":null}]}",
+        "rules-by-selector": {
+         "&LabelSelector{MatchLabels:map[string]string{any:app: a,k8s:io.cilium.k8s.policy.cluster: default,k8s:io.kubernetes.pod.namespace: cilium-demo,},MatchExpressions:[]LabelSelectorRequirement{},}": [
+          [
+           "k8s:io.cilium.k8s.policy.derived-from=CiliumNetworkPolicy",
+           "k8s:io.cilium.k8s.policy.name=b-ingress-from-a",
+           "k8s:io.cilium.k8s.policy.namespace=cilium-demo",
+           "k8s:io.cilium.k8s.policy.uid=8bc90821-c833-4e76-a07a-a44b05972af3"
+          ]
+         ]
+        }
+       },
+       {
+        "derived-from-rules": [
+         [
+          "reserved:io.cilium.policy.derived-from=allow-localhost-ingress"
+         ]
+        ],
+        "rule": "{\"tier\":255,\"port\":0,\"protocol\":\"ANY\",\"l7-rules\":[{\"\\u0026LabelSelector{MatchLabels:map[string]string{reserved:host: ,},MatchExpressions:[]LabelSelectorRequirement{},}\":{\"priority\":10}}]}",
+        "rules-by-selector": {
+         "&LabelSelector{MatchLabels:map[string]string{reserved:host: ,},MatchExpressions:[]LabelSelectorRequirement{},}": [
+          [
+           "reserved:io.cilium.policy.derived-from=allow-localhost-ingress"
+          ]
+         ]
+        }
+       }
+      ]
+     },
+     "policy-enabled": "both",
+     "policy-revision": 5
+    },
+    "spec": {
+     "allowed-egress-identities": null,
+     "allowed-ingress-identities": [
+      1
+     ],
+     "build": 5,
+     "denied-egress-identities": null,
+     "denied-ingress-identities": null,
+     "id": 7497,
+     "l4": {
+      "egress": [
+       {
+        "derived-from-rules": [
+         [
+          "k8s:io.cilium.k8s.policy.derived-from=CiliumNetworkPolicy",
+          "k8s:io.cilium.k8s.policy.name=allow-dns",
+          "k8s:io.cilium.k8s.policy.namespace=cilium-demo",
+          "k8s:io.cilium.k8s.policy.uid=f75101dc-f4a4-403a-90a0-5b83891a9a7f"
+         ]
+        ],
+        "rule": "{\"tier\":200,\"port\":53,\"protocol\":\"UDP\",\"l7-rules\":[{\"\\u0026LabelSelector{MatchLabels:map[string]string{any:k8s-app: kube-dns,k8s:io.cilium.k8s.policy.cluster: default,k8s:io.kubernetes.pod.namespace: kube-system,},MatchExpressions:[]LabelSelectorRequirement{},}\":{\"listenerPriority\":121,\"dns\":[{\"matchPattern\":\"*\"}]}}]}"
+       },
+       {
+        "derived-from-rules": [
+         [
+          "k8s:io.cilium.k8s.policy.derived-from=CiliumNetworkPolicy",
+          "k8s:io.cilium.k8s.policy.name=allow-dns",
+          "k8s:io.cilium.k8s.policy.namespace=cilium-demo",
+          "k8s:io.cilium.k8s.policy.uid=f75101dc-f4a4-403a-90a0-5b83891a9a7f"
+         ]
+        ],
+        "rule": "{\"tier\":200,\"port\":53,\"protocol\":\"TCP\",\"l7-rules\":[{\"\\u0026LabelSelector{MatchLabels:map[string]string{any:k8s-app: kube-dns,k8s:io.cilium.k8s.policy.cluster: default,k8s:io.kubernetes.pod.namespace: kube-system,},MatchExpressions:[]LabelSelectorRequirement{},}\":{\"listenerPriority\":121,\"dns\":[{\"matchPattern\":\"*\"}]}}]}"
+       }
+      ],
+      "ingress": [
+       {
+        "derived-from-rules": [
+         [
+          "k8s:io.cilium.k8s.policy.derived-from=CiliumNetworkPolicy",
+          "k8s:io.cilium.k8s.policy.name=b-ingress-from-a",
+          "k8s:io.cilium.k8s.policy.namespace=cilium-demo",
+          "k8s:io.cilium.k8s.policy.uid=8bc90821-c833-4e76-a07a-a44b05972af3"
+         ]
+        ],
+        "rule": "{\"tier\":200,\"port\":8080,\"protocol\":\"TCP\",\"l7-rules\":[{\"\\u0026LabelSelector{MatchLabels:map[string]string{any:app: a,k8s:io.cilium.k8s.policy.cluster: default,k8s:io.kubernetes.pod.namespace: cilium-demo,},MatchExpressions:[]LabelSelectorRequirement{},}\":null}]}",
+        "rules-by-selector": {
+         "&LabelSelector{MatchLabels:map[string]string{any:app: a,k8s:io.cilium.k8s.policy.cluster: default,k8s:io.kubernetes.pod.namespace: cilium-demo,},MatchExpressions:[]LabelSelectorRequirement{},}": [
+          [
+           "k8s:io.cilium.k8s.policy.derived-from=CiliumNetworkPolicy",
+           "k8s:io.cilium.k8s.policy.name=b-ingress-from-a",
+           "k8s:io.cilium.k8s.policy.namespace=cilium-demo",
+           "k8s:io.cilium.k8s.policy.uid=8bc90821-c833-4e76-a07a-a44b05972af3"
+          ]
+         ]
+        }
+       },
+       {
+        "derived-from-rules": [
+         [
+          "reserved:io.cilium.policy.derived-from=allow-localhost-ingress"
+         ]
+        ],
+        "rule": "{\"tier\":255,\"port\":0,\"protocol\":\"ANY\",\"l7-rules\":[{\"\\u0026LabelSelector{MatchLabels:map[string]string{reserved:host: ,},MatchExpressions:[]LabelSelectorRequirement{},}\":{\"priority\":10}}]}",
+        "rules-by-selector": {
+         "&LabelSelector{MatchLabels:map[string]string{reserved:host: ,},MatchExpressions:[]LabelSelectorRequirement{},}": [
+          [
+           "reserved:io.cilium.policy.derived-from=allow-localhost-ingress"
+          ]
+         ]
+        }
+       }
+      ]
+     },
+     "policy-enabled": "both",
+     "policy-revision": 5
+    }
+   },
+   "realized": {
+    "label-configuration": {},
+    "options": {
+     "Debug": "Disabled",
+     "DebugLB": "Disabled",
+     "DebugPolicy": "Disabled",
+     "DropNotification": "Enabled",
+     "MonitorAggregationLevel": "Medium",
+     "PolicyAuditMode": "Disabled",
+     "PolicyVerdictNotification": "Enabled",
+     "SourceIPVerification": "Enabled",
+     "TraceNotification": "Enabled"
+    }
+   },
+   "state": "ready"
+  }
+ }
+]

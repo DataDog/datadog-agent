@@ -1,0 +1,167 @@
+[
+ {
+  "cidr": "10.244.1.121/32",
+  "hostIP": "172.18.0.4",
+  "identity": 8811,
+  "metadata": {
+   "name": "hubble-ui-7b5f75765b-m5kcj",
+   "namespace": "kube-system",
+   "source": "custom-resource"
+  }
+ },
+ {
+  "cidr": "10.244.2.230/32",
+  "hostIP": "172.18.0.6",
+  "identity": 9730,
+  "metadata": {
+   "name": "a-68b684b95d-p6j7l",
+   "namespace": "cilium-demo",
+   "source": "custom-resource"
+  }
+ },
+ {
+  "cidr": "10.244.2.57/32",
+  "hostIP": "172.18.0.6",
+  "identity": 6
+ },
+ {
+  "cidr": "10.244.3.2/32",
+  "hostIP": "172.18.0.3",
+  "identity": 4
+ },
+ {
+  "cidr": "172.18.0.6/32",
+  "identity": 6
+ },
+ {
+  "cidr": "10.244.1.30/32",
+  "hostIP": "172.18.0.4",
+  "identity": 4
+ },
+ {
+  "cidr": "10.244.3.104/32",
+  "hostIP": "172.18.0.3",
+  "identity": 7497,
+  "metadata": {
+   "name": "b-f759d8cf8-xkjk4",
+   "namespace": "cilium-demo",
+   "source": "custom-resource"
+  }
+ },
+ {
+  "cidr": "10.244.0.133/32",
+  "hostIP": "172.18.0.5",
+  "identity": 35303,
+  "metadata": {
+   "name": "c-5c988bf857-s8smx",
+   "namespace": "cilium-demo",
+   "source": "custom-resource"
+  }
+ },
+ {
+  "cidr": "172.18.0.4/32",
+  "identity": 6
+ },
+ {
+  "cidr": "10.244.0.32/32",
+  "hostIP": "172.18.0.5",
+  "identity": 3672,
+  "metadata": {
+   "name": "local-path-provisioner-75f7fc7dc5-tpdhq",
+   "namespace": "local-path-storage",
+   "source": "custom-resource"
+  }
+ },
+ {
+  "cidr": "10.244.1.132/32",
+  "hostIP": "172.18.0.4",
+  "identity": 33557,
+  "metadata": {
+   "name": "hubble-relay-6cd684f4dc-pffpx",
+   "namespace": "kube-system",
+   "source": "custom-resource"
+  }
+ },
+ {
+  "cidr": "10.244.1.125/32",
+  "hostIP": "172.18.0.4",
+  "identity": 35303,
+  "metadata": {
+   "name": "c-5c988bf857-ppkv2",
+   "namespace": "cilium-demo",
+   "source": "custom-resource"
+  }
+ },
+ {
+  "cidr": "172.18.0.3/32",
+  "identity": 1
+ },
+ {
+  "cidr": "10.244.0.66/32",
+  "hostIP": "172.18.0.5",
+  "identity": 4
+ },
+ {
+  "cidr": "10.244.1.0/24",
+  "hostIP": "172.18.0.4",
+  "identity": 2
+ },
+ {
+  "cidr": "172.18.0.5/32",
+  "identity": 7
+ },
+ {
+  "cidr": "10.244.1.124/32",
+  "hostIP": "172.18.0.4",
+  "identity": 6
+ },
+ {
+  "cidr": "10.244.0.0/24",
+  "hostIP": "172.18.0.5",
+  "identity": 2
+ },
+ {
+  "cidr": "10.244.0.96/32",
+  "hostIP": "172.18.0.5",
+  "identity": 52235,
+  "metadata": {
+   "name": "coredns-559f6c778d-8ppsf",
+   "namespace": "kube-system",
+   "source": "custom-resource"
+  }
+ },
+ {
+  "cidr": "10.244.0.241/32",
+  "hostIP": "172.18.0.5",
+  "identity": 6
+ },
+ {
+  "cidr": "0.0.0.0/0",
+  "identity": 2
+ },
+ {
+  "cidr": "10.244.2.0/24",
+  "hostIP": "172.18.0.6",
+  "identity": 2
+ },
+ {
+  "cidr": "10.244.3.47/32",
+  "hostIP": "172.18.0.3",
+  "identity": 1
+ },
+ {
+  "cidr": "10.244.2.34/32",
+  "hostIP": "172.18.0.6",
+  "identity": 4
+ },
+ {
+  "cidr": "10.244.0.148/32",
+  "hostIP": "172.18.0.5",
+  "identity": 52235,
+  "metadata": {
+   "name": "coredns-559f6c778d-p7ttq",
+   "namespace": "kube-system",
+   "source": "custom-resource"
+  }
+ }
+]

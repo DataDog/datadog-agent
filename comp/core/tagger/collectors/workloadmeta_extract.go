@@ -766,6 +766,11 @@ func (c *WorkloadMetaCollector) extractTagsFromPodEntity(pod *workloadmeta.Kuber
 		k8smetadata.AddMetadataAsTags(name, value, c.k8sResourcesAnnotationsAsTags["namespaces"], c.globK8sResourcesAnnotations["namespaces"], tagList)
 	}
 
+	// Cilium security identity: what Cilium network policies select pods by.
+	if pod.CiliumIdentity != "" {
+		tagList.AddOrchestrator(tags.CiliumIdentity, pod.CiliumIdentity)
+	}
+
 	// gpu requested vendor as tags
 	for _, gpuVendor := range pod.GPUVendorList {
 		tagList.AddLow(tags.KubeGPUVendor, gpuVendor)

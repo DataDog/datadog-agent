@@ -131,6 +131,10 @@ const (
 
 	// SourceKubeAPIServer represents metadata collected from the Kubernetes API Server
 	SourceKubeAPIServer Source = "kubeapiserver"
+
+	// SourceCilium represents metadata collected from the local Cilium agent
+	// API.
+	SourceCilium Source = "cilium"
 )
 
 // ContainerRuntime is the container runtime used by a container.
@@ -956,6 +960,12 @@ type KubernetesPod struct {
 	// AutoscalerKinds are the kinds of the autoscalers that target the pod's
 	// workload. Only set on node agents, by the kubemetadata collector.
 	AutoscalerKinds []AutoscalerKind `proto:"ignore"`
+
+	// CiliumIdentity is the Cilium security identity of the pod's endpoint,
+	// shared by all the pods with the same security-relevant labels: it is
+	// what Cilium network policies select pods by. Only set on node agents,
+	// by the Cilium collector.
+	CiliumIdentity string `proto:"ignore"`
 }
 
 // GetID implements Entity#GetID.
@@ -1057,6 +1067,10 @@ func (p KubernetesPod) String(verbose bool) string {
 		_, _ = fmt.Fprintln(&sb, "Host IPC:", p.HostIPC)
 		if p.HostUsers != nil {
 			_, _ = fmt.Fprintln(&sb, "Host Users:", *p.HostUsers)
+		}
+
+		if p.CiliumIdentity != "" {
+			_, _ = fmt.Fprintln(&sb, "Cilium Identity:", p.CiliumIdentity)
 		}
 
 		if len(p.InitContainerStatuses) > 0 {

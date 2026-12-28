@@ -867,6 +867,61 @@ func TestHandleKubePod(t *testing.T) {
 			},
 		},
 		{
+			name: "cilium identity",
+			pod: workloadmeta.KubernetesPod{
+				EntityID: podEntityID,
+				EntityMeta: workloadmeta.EntityMeta{
+					Name:      podName,
+					Namespace: podNamespace,
+				},
+				Containers: []workloadmeta.OrchestratorContainer{
+					{
+						ID:    noEnvContainerID,
+						Name:  containerName,
+						Image: image,
+					},
+				},
+				CiliumIdentity: "7497",
+			},
+			expected: []*types.TagInfo{
+				{
+					Source:       podSource,
+					EntityID:     podTaggerEntityID,
+					HighCardTags: []string{},
+					OrchestratorCardTags: []string{
+						"pod_name:" + podName,
+						"cilium_identity:7497",
+					},
+					LowCardTags: []string{
+						"kube_namespace:" + podNamespace,
+					},
+					StandardTags: []string{},
+				},
+				{
+					// The container inherits the identity.
+					Source:   podSource,
+					EntityID: noEnvContainerTaggerEntityID,
+					HighCardTags: []string{
+						"container_id:" + noEnvContainerID,
+						fmt.Sprintf("display_container_name:%s_%s", runtimeContainerName, podName),
+					},
+					OrchestratorCardTags: []string{
+						"pod_name:" + podName,
+						"cilium_identity:7497",
+					},
+					LowCardTags: []string{
+						"kube_namespace:" + podNamespace,
+						"kube_container_name:" + containerName,
+						"image_id:datadog/agent@sha256:a63d3f66fb2f69d955d4f2ca0b229385537a77872ffc04290acae65aed5317d2",
+						"image_name:datadog/agent",
+						"image_tag:latest",
+						"short_image:agent",
+					},
+					StandardTags: []string{},
+				},
+			},
+		},
+		{
 			name: "disable kube_service",
 			pod: workloadmeta.KubernetesPod{
 				EntityID: podEntityID,

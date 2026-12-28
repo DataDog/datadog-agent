@@ -1,0 +1,14 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+features:
+  - |
+    With ``cni.enabled`` set, the node Agent tags the pods of a node running
+    Cilium with their Cilium security identity, ``cilium_identity``, read
+    from the local Cilium agent API (``cni.cilium.api_socket_path``). The
+    identity is what Cilium network policies select pods by.

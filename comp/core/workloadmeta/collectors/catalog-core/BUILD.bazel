@@ -10,6 +10,7 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//comp/core/workloadmeta/collectors/internal/amdgpu",
+        "//comp/core/workloadmeta/collectors/internal/cilium",
         "//comp/core/workloadmeta/collectors/internal/cloudfoundry/container",
         "//comp/core/workloadmeta/collectors/internal/cloudfoundry/vm",
         "//comp/core/workloadmeta/collectors/internal/containerd",
