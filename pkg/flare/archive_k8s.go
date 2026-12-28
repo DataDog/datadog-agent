@@ -22,25 +22,27 @@ import (
 
 const kubeletTimeout = 30 * time.Second
 
+var getKubeUtil = kubelet.GetKubeUtil
+
 func getKubeletConfig() (data []byte, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), kubeletTimeout)
 	defer cancel()
 
-	ku, err := kubelet.GetKubeUtil()
+	ku, err := getKubeUtil()
 	if err != nil {
 		// If we can’t reach the kubelet, let’s do nothing
 		log.Debugf("Could not get kubelet client: %v", err)
 		return nil, nil
 	}
 	data, _, err = ku.QueryKubelet(ctx, "/configz")
-	return
+	return redact.ScrubKubeletConfig(data), err
 }
 
 func getKubeletPods() (data []byte, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), kubeletTimeout)
 	defer cancel()
 
-	ku, err := kubelet.GetKubeUtil()
+	ku, err := getKubeUtil()
 	if err != nil {
 		// If we can’t reach the kubelet, let’s do nothing
 		log.Debugf("Could not get kubelet client: %v", err)

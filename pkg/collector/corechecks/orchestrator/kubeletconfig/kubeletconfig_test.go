@@ -8,11 +8,13 @@
 package kubeletconfig
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
+	"github.com/twmb/murmur3"
 	"go.uber.org/fx"
 
 	"github.com/DataDog/agent-payload/v5/process"
@@ -37,7 +39,7 @@ import (
 var (
 	testHostName           = "test-host"
 	testNodeName           = "node"
-	staticRawKubeletConfig = []byte(`{"sample-key":"sample-value"}`)
+	staticRawKubeletConfig = []byte(`{"kubeletconfig":{"staticPodPath":"/etc/kubernetes/manifests","staticPodURL":"https://user:url-secret@example.com/pods","staticPodURLHeader":{"Authorization":["Bearer header-secret"]}}}`)
 )
 
 type fakeSender struct {
@@ -224,4 +226,6 @@ func (suite *KubeletConfigTestSuite) TestKubeletConfigCheck() {
 	require.Equal(suite.T(), "KubeletConfiguration", manifest.Kind)
 	require.Equal(suite.T(), "virtual.datadoghq.com/v1", manifest.ApiVersion)
 	require.Equal(suite.T(), testNodeName, manifest.NodeName)
+	require.JSONEq(suite.T(), `{"kubeletconfig":{"staticPodPath":"/etc/kubernetes/manifests","staticPodURL":"********","staticPodURLHeader":{"Authorization":["********"]}}}`, string(manifest.Content))
+	require.Equal(suite.T(), strconv.FormatUint(murmur3.Sum64(manifest.Content), 10), manifest.ResourceVersion)
 }

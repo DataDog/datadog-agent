@@ -1,0 +1,9 @@
+---
+security:
+  - |
+    The ``orchestrator_kubelet_config`` check of the Orchestrator Explorer
+    and the Agent flare now report ``********`` in place of the kubelet's
+    ``staticPodURL`` (``--manifest-url``) and of each value of
+    ``staticPodURLHeader`` (``--manifest-url-header``), which can hold
+    credentials. The check sent them as the kubelet served them on
+    ``/configz``, and flares masked only some of them.

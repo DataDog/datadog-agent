@@ -6,6 +6,7 @@ go_library(
     srcs = [
         "cr.go",
         "data_scrubber.go",
+        "kubelet.go",
         "metadata.go",
         "pod.go",
     ],
@@ -23,6 +24,7 @@ dd_agent_go_test(
     srcs = [
         "cr_test.go",
         "data_scrubber_test.go",
+        "kubelet_test.go",
         "pod_test.go",
     ],
     embed = [":redact"],
@@ -35,6 +37,7 @@ dd_agent_go_test(
     deps = [
         "//pkg/util/scrubber",
         "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
         "@io_k8s_api//core/v1:core",
         "@io_k8s_apimachinery//pkg/apis/meta/v1:meta",
         "@io_k8s_apimachinery//pkg/apis/meta/v1/unstructured",
