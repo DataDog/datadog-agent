@@ -15,8 +15,8 @@ use tonic::transport::Channel;
 #[command(name = "dd-procmgr", about = "CLI for dd-procmgrd process manager")]
 struct Cli {
     /// Override the daemon socket path (default: DD_PM_SOCKET_PATH, else the platform
-    /// default. On Unix, if that path is absent and the all-in-one socket exists, that
-    /// socket is used instead)
+    /// default. On Unix, if the platform default is absent and the fallback socket
+    /// /opt/datadog-agent/run/dd-procmgrd.sock exists, that socket is used instead)
     #[arg(long, global = true)]
     socket: Option<String>,
 
@@ -133,8 +133,11 @@ impl From<String> for CliError {
     }
 }
 
-/// The all-in-one entrypoint exports DD_PM_SOCKET_PATH with this path, which `docker exec`
-/// does not inherit.
+/// Fallback socket path when `/var/run/datadog-procmgrd/dd-procmgrd.sock` is absent.
+/// Used by `docker exec` / `kubectl exec` when an entrypoint falls back to `/opt/datadog-agent/run`
+/// (entrypoint-exported `DD_PM_SOCKET_PATH` is not inherited by exec sessions). Note that if
+/// `/opt/datadog-agent/run` is shared across containers, a stale or foreign socket there can be
+/// picked up while the container's own default socket is absent.
 #[cfg(unix)]
 const AIO_SOCKET_PATH: &str = "/opt/datadog-agent/run/dd-procmgrd.sock";
 

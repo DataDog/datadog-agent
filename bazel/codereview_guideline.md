@@ -70,7 +70,7 @@ non-reproducible extension inputs) and the lock was left obviously stale without
 
 This repo uses Bzlmod exclusively. Flag any new `WORKSPACE` or `WORKSPACE.bazel` file, or any `workspace()` call.
 Do **not** flag `load("@repo//...")` labels — these are normal Bzlmod usage and the repo relies on them extensively
-(e.g. `@gazelle//:def.bzl`, `@linux_headers//:defs.bzl`). Only flag a `load` if the repo it references is declared
+(e.g. `@gazelle//:def.bzl`, `@linux_headers_x86_64//:defs.bzl`). Only flag a `load` if the repo it references is declared
 solely in a `WORKSPACE` file and is absent from `MODULE.bazel`.
 
 ## `use_repo(...)` accuracy

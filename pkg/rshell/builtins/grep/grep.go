@@ -474,6 +474,8 @@ func compilePatterns(patterns []string, mode regexMode, ignoreCase, wordRegexp, 
 	if err != nil {
 		return nil, errors.New("invalid regular expression: " + err.Error())
 	}
+	// Match POSIX/GNU grep leftmost-longest semantics (observable with -o).
+	re.Longest()
 	return re, nil
 }
 
@@ -606,7 +608,14 @@ func grepFile(ctx context.Context, callCtx *builtins.CallContext, file string, o
 	lastPrintedLine := 0        // last line number we printed (for separator)
 	printedSeparator := false   // have we ever printed a match group?
 
-	for sc.Scan() {
+	for {
+		maxReached := opts.maxCount >= 0 && matchCount >= opts.maxCount
+		if maxReached && afterRemaining <= 0 {
+			break
+		}
+		if !sc.Scan() {
+			break
+		}
 		if ctx.Err() != nil {
 			return matchCount > 0, ctx.Err()
 		}
@@ -619,17 +628,21 @@ func grepFile(ctx context.Context, callCtx *builtins.CallContext, file string, o
 			isBinary = true
 		}
 
-		matched := opts.re.Match(lineBytes)
-		if opts.invertMatch {
-			matched = !matched
+		if maxReached && isBinary {
+			break
+		}
+
+		// Once -m is satisfied, remaining after-context lines are emitted as
+		// context even if they match the pattern (GNU grep behavior).
+		matched := false
+		if !maxReached {
+			matched = opts.re.Match(lineBytes)
+			if opts.invertMatch {
+				matched = !matched
+			}
 		}
 
 		if matched {
-			// Check max-count limit before incrementing/printing.
-			if opts.maxCount >= 0 && matchCount >= opts.maxCount {
-				break
-			}
-
 			matchCount++
 
 			if opts.quiet {
@@ -684,7 +697,8 @@ func grepFile(ctx context.Context, callCtx *builtins.CallContext, file string, o
 			beforeBuf = beforeBuf[:0]
 			beforeBufBytes = 0
 		} else {
-			// Non-matching line: might be after-context or before-context.
+			// Non-matching line (or trailing context after -m): might be
+			// after-context or before-context.
 			if !isBinary && afterRemaining > 0 && !opts.quiet && !opts.count && !opts.filesWithMatches && !opts.filesWithoutMatch {
 				if afterGroupBytes+len(lineBytes) <= MaxContextBytes {
 					printContextLine(callCtx, displayName, lineNum, lineBytes, opts, '-')
@@ -695,7 +709,7 @@ func grepFile(ctx context.Context, callCtx *builtins.CallContext, file string, o
 			}
 
 			// Add to before-context ring buffer.
-			if !isBinary && opts.beforeContext > 0 {
+			if !maxReached && !isBinary && opts.beforeContext > 0 {
 				// Evict oldest lines until both the line-count and aggregate
 				// byte limits are satisfied.
 				for len(beforeBuf) > 0 && (len(beforeBuf) >= opts.beforeContext || beforeBufBytes+len(lineBytes) > MaxContextBytes) {
