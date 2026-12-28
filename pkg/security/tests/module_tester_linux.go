@@ -164,6 +164,10 @@ runtime_security_config:
       - {{. -}}
       {{- end}}
 {{end}}
+{{if .AnomalyDetectionPerImageTag}}
+      anomaly_detection:
+        per_image_tag: true
+{{end}}
     node_eviction_timeout: {{ .SecurityProfileNodeEvictionTimeout }}
     anomaly_detection:
       enabled: {{ .EnableAnomalyDetection }}

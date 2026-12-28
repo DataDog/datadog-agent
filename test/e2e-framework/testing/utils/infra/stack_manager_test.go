@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -26,77 +25,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// TestMain sets up, under the test's TEST_TMPDIR, what the BUILD file's env can't, as it depends on that
-// path: the home dir the runner reads its config file from, which Bazel only sets on Unix (HOME), and a
-// writable Pulumi home and local backend, with the CLI Bazel gives (PULUMI_CLI) in the bin dir where the
-// stack manager looks for it.
-func TestMain(m *testing.M) {
-	tmp, cli := os.Getenv("TEST_TMPDIR"), os.Getenv("PULUMI_CLI")
-	if tmp == "" || cli == "" {
-		fmt.Fprintln(os.Stderr, "TEST_TMPDIR or PULUMI_CLI is not set: run with `bazel test`")
-		os.Exit(1)
-	}
-	pulumiHome := filepath.Join(tmp, "pulumi")
-	backend := filepath.Join(tmp, "backend")
-	if err := os.MkdirAll(backend, 0o700); err != nil {
-		panic(err)
-	}
-	// Runfiles are enabled on every OS (.bazelrc), so the runfile is under RUNFILES_DIR.
-	linkedCLI, err := linkCLI(filepath.Join(os.Getenv("RUNFILES_DIR"), filepath.FromSlash(cli)), filepath.Join(pulumiHome, "bin"))
-	if err != nil {
-		panic(err)
-	}
-	for key, value := range map[string]string{
-		"USERPROFILE":        tmp, // os.UserHomeDir on Windows, where Bazel sets no home dir
-		"TMPDIR":             tmp,
-		"TMP":                tmp,
-		"PULUMI_HOME":        pulumiHome,
-		"PULUMI_BACKEND_URL": "file://" + filepath.ToSlash(backend),
-	} {
-		if err := os.Setenv(key, value); err != nil {
-			panic(err)
-		}
-	}
-	// Initialize the local backend (.pulumi/meta.yaml and credentials.json) serially so parallel
-	// subtests don't race to create meta.yaml via rename, which fails with Access Denied on Windows.
-	loginCmd := exec.Command(linkedCLI, "login")
-	loginCmd.Env = append(os.Environ(), "PULUMI_SKIP_UPDATE_CHECK=true")
-	if out, err := loginCmd.CombinedOutput(); err != nil {
-		panic(fmt.Sprintf("pulumi login failed: %v\n%s", err, out))
-	}
-	os.Exit(m.Run())
-}
-
-// linkCLI hard-links cli into bin, as Pulumi fails to run through a symbolic link on Windows, or
-// copies it across volumes. It follows the symbolic links with os.Readlink rather than
-// filepath.EvalSymlinks, which fails on Windows across the junction Bazel makes of external repositories.
-func linkCLI(cli, bin string) (string, error) {
-	target := cli
-	for {
-		t, err := os.Readlink(target)
-		if err != nil {
-			break
-		}
-		// A relative target is relative to its link's directory, not the working directory.
-		if !filepath.IsAbs(t) {
-			t = filepath.Join(filepath.Dir(target), t)
-		}
-		target = t
-	}
-	if err := os.MkdirAll(bin, 0o700); err != nil {
-		return "", err
-	}
-	link := filepath.Join(bin, filepath.Base(cli))
-	if err := os.Link(target, link); err == nil {
-		return link, nil
-	}
-	content, err := os.ReadFile(target)
-	if err != nil {
-		return "", err
-	}
-	return link, os.WriteFile(link, content, 0o755)
-}
 
 type mockWriter struct {
 	logs []string
@@ -408,6 +336,77 @@ func TestStackManager(t *testing.T) {
 		}()
 	})
 
+	t.Run("should-recreate-on-recreate-error", func(t *testing.T) {
+		t.Parallel()
+		mockWriter := &mockWriter{
+			logs: []string{},
+		}
+		mockDatadogEventSender := &mockDatadogEventSender{
+			events: []datadogV1.EventCreateRequest{},
+		}
+		stackName := "test-recreate"
+		stackUpCounter := 0
+		stack, result, err := stackManager.GetStackNoDeleteOnFailure(
+			ctx,
+			stackName,
+			func(*pulumi.Context) error {
+				stackUpCounter++
+				if stackUpCounter > 1 {
+					return nil
+				}
+				return errors.New("dial tcp 10.0.0.1:22: i/o timeout")
+			},
+			WithLogWriter(mockWriter),
+			WithDatadogEventSender(mockDatadogEventSender),
+		)
+		require.NoError(t, err)
+		require.NotNil(t, stack)
+		assert.NotNil(t, result)
+		defer func() {
+			err := stackManager.DeleteStack(ctx, stackName, mockWriter)
+			require.NoError(t, err)
+		}()
+		assert.Equal(t, 2, stackUpCounter)
+		assert.Len(t, filterLogs(mockWriter.logs, "Recreating stack on error during stack up"), 1)
+	})
+
+	t.Run("should-give-up-instead-of-recreating-without-recreate", func(t *testing.T) {
+		t.Parallel()
+		mockWriter := &mockWriter{
+			logs: []string{},
+		}
+		mockDatadogEventSender := &mockDatadogEventSender{
+			events: []datadogV1.EventCreateRequest{},
+		}
+		stackName := "test-without-recreate"
+		stackUpCounter := 0
+		stack, _, err := stackManager.GetStackNoDeleteOnFailure(
+			ctx,
+			stackName,
+			func(*pulumi.Context) error {
+				stackUpCounter++
+				if stackUpCounter > 1 {
+					return nil
+				}
+				return errors.New("dial tcp 10.0.0.1:22: i/o timeout")
+			},
+			WithLogWriter(mockWriter),
+			WithDatadogEventSender(mockDatadogEventSender),
+			WithoutReCreate(),
+		)
+		assert.ErrorContains(t, err, "dial tcp 10.0.0.1:22: i/o timeout")
+		require.NotNil(t, stack)
+		defer func() {
+			err := stackManager.DeleteStack(ctx, stackName, mockWriter)
+			require.NoError(t, err)
+		}()
+		assert.Equal(t, 1, stackUpCounter)
+		assert.Empty(t, filterLogs(mockWriter.logs, "Recreating stack on error during stack up"))
+		assert.Len(t, filterLogs(mockWriter.logs, "Not recreating stack on error during stack up"), 1)
+		require.Len(t, mockDatadogEventSender.events, 1)
+		assert.Contains(t, mockDatadogEventSender.events[0].Tags, "retry:NoRetry")
+	})
+
 	t.Run("should-return-retry-strategy-on-retriable-errors", func(t *testing.T) {
 		t.Parallel()
 
@@ -453,6 +452,41 @@ func TestStackManager(t *testing.T) {
 				errMessage:        "Failed to get route table object aks-agentpool-11552782-routetable from resource group MC_dd-agent-qa_ci-1610150873-4670-e2e-ssisuite-3ee33dbd6447d70c-aks-aks_westus2.",
 				expectedRetryType: ReCreate,
 			},
+			{
+				name:              "azure-aks-create-timeout",
+				errMessage:        aksStackUpError("error: operation timed out"),
+				expectedRetryType: ReCreate,
+			},
+			{
+				name:              "azure-aks-create-timeout-multi-error",
+				errMessage:        aksStackUpError("error: 1 error occurred:\n    \t* operation timed out"),
+				expectedRetryType: ReCreate,
+			},
+			{
+				name:              "azure-aks-create-in-progress",
+				errMessage:        aksStackUpError(aksOperationInProgressDiagnostic("create")),
+				expectedRetryType: ReCreate,
+			},
+			{
+				name:              "azure-aks-update-in-progress",
+				errMessage:        aksStackUpError(aksOperationInProgressDiagnostic("update")),
+				expectedRetryType: ReUp,
+			},
+			{
+				name:              "azure-aks-upgrade-in-progress",
+				errMessage:        aksStackUpError(aksOperationInProgressDiagnostic("upgrade")),
+				expectedRetryType: ReUp,
+			},
+			{
+				name:              "azure-aks-other-error",
+				errMessage:        aksStackUpError(`error: Status=400 Code="InvalidParameter" Message="Invalid parameter."`),
+				expectedRetryType: ReUp,
+			},
+			{
+				name:              "azure-other-resource-timeout",
+				errMessage:        "Diagnostics:\n  azure-native:network:VirtualNetwork (vnet):\n    error: operation timed out\n",
+				expectedRetryType: ReUp,
+			},
 		}
 
 		for _, te := range testErrors {
@@ -463,14 +497,39 @@ func TestStackManager(t *testing.T) {
 	})
 }
 
+// aksStackUpError returns the error of a stack up whose AKS cluster failed with the given diagnostic.
+func aksStackUpError(diagnostic string) string {
+	return "failed to run update: exit status 255\n\ncode: 255\nstdout: Updating (ci-2408950187-cspm-aks):\n\n" +
+		"Diagnostics:\n" +
+		"  azure-native:containerservice:ManagedCluster (az-aks):\n" +
+		"    " + diagnostic + "\n\n" +
+		"  pulumi:pulumi:Stack (e2e-ci-2408950187-cspm-aks):\n" +
+		"    error: update failed\n"
+}
+
+// aksOperationInProgressDiagnostic returns the 409 Azure sends when an operation of the given type
+// is already running on the AKS cluster.
+func aksOperationInProgressDiagnostic(operation string) string {
+	return `error: Status=409 Code="OperationNotAllowed" Message="{
+      "code": "OperationNotAllowed",
+      "details": null,
+      "message": "Operation is not allowed because there's an in-progress ` + operation + ` managed cluster operation (operation ID: 42755714-d374-4510-aefb-eada6e96fe89) on the managed cluster started on UTC 2026-12-01T13:29:29Z. Please wait for it to finish before starting a new operation, or check status with 'az aks operation show ...'. You may also use 'az aks operation-abort ...' to abort the ongoing operation.",
+      "subcode": "AnotherOperationInProgress"
+     }"`
+}
+
 func filterRetryOnErrorLogs(logs []string) []string {
-	retryOnErrorLogs := []string{}
+	return filterLogs(logs, "Retrying stack on error during stack up")
+}
+
+func filterLogs(logs []string, substr string) []string {
+	filtered := []string{}
 	for _, log := range logs {
-		if strings.Contains(log, "Retrying stack on error during stack up") {
-			retryOnErrorLogs = append(retryOnErrorLogs, log)
+		if strings.Contains(log, substr) {
+			filtered = append(filtered, log)
 		}
 	}
-	return retryOnErrorLogs
+	return filtered
 }
 
 func TestRecordStackName(t *testing.T) {

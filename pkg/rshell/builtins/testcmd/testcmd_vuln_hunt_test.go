@@ -41,8 +41,7 @@ func runTestcmdScriptErr(ctx context.Context, t *testing.T, script, dir string, 
 
 	runErr = runner.Run(ctx, prog)
 	if runErr != nil {
-		var es interp.ExitStatus
-		if errors.As(runErr, &es) {
+		if es, ok := errors.AsType[interp.ExitStatus](runErr); ok {
 			exitCode = int(es)
 		} else {
 			exitCode = -1

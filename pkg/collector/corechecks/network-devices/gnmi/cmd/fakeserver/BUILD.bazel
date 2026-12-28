@@ -1,0 +1,18 @@
+load("@rules_go//go:def.bzl", "go_binary", "go_library")
+
+go_library(
+    name = "fakeserver_lib",
+    srcs = ["main.go"],
+    importpath = "github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/cmd/fakeserver",
+    visibility = ["//visibility:private"],
+    deps = [
+        "//pkg/collector/corechecks/network-devices/gnmi/internal/fakeserver",
+        "@com_github_openconfig_gnmi//proto/gnmi",
+    ],
+)
+
+go_binary(
+    name = "fakeserver",
+    embed = [":fakeserver_lib"],
+    visibility = ["//visibility:public"],
+)

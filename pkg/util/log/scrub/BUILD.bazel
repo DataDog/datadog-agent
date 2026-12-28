@@ -3,7 +3,10 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 go_library(
     name = "scrub",
-    srcs = ["scrub.go"],
+    srcs = [
+        "escape.go",
+        "scrub.go",
+    ],
     importpath = "github.com/DataDog/datadog-agent/pkg/util/log/scrub",
     visibility = ["//visibility:public"],
     deps = ["//pkg/util/scrubber"],
@@ -11,7 +14,10 @@ go_library(
 
 dd_agent_go_test(
     name = "scrub_test",
-    srcs = ["scrub_test.go"],
+    srcs = [
+        "escape_test.go",
+        "scrub_test.go",
+    ],
     embed = [":scrub"],
     deps = [
         "@com_github_stretchr_testify//assert",

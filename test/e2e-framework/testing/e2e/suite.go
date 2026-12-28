@@ -155,8 +155,6 @@ import (
 
 	"github.com/cenkalti/backoff/v7"
 
-	"gopkg.in/zorkian/go-datadog-api.v2"
-
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/resources/aws/ec2/pool"
@@ -194,9 +192,8 @@ var _ Suite[any] = &BaseSuite[any]{}
 type BaseSuite[Env any] struct {
 	suite.Suite
 
-	env           *Env
-	datadogClient *datadog.Client
-	params        suiteParams
+	env    *Env
+	params suiteParams
 
 	originalProvisioners provisioners.ProvisionerMap
 	currentProvisioners  provisioners.ProvisionerMap
@@ -356,11 +353,6 @@ func (bs *BaseSuite[Env]) EndTime() time.Time {
 	return bs.endTime
 }
 
-// DatadogClient returns a Datadog client that can be used to send telemtry info to dddev during e2e tests
-func (bs *BaseSuite[Env]) DatadogClient() *datadog.Client {
-	return bs.datadogClient
-}
-
 func (bs *BaseSuite[Env]) init(options []SuiteOption, self Suite[Env]) {
 	for _, o := range options {
 		o(&bs.params)
@@ -421,6 +413,11 @@ func (bs *BaseSuite[Env]) reconcileEnv(targetProvisioners provisioners.Provision
 	logger := newTestLogger(bs.T())
 	ctx, cancel := bs.providerContext(createTimeout)
 	defer cancel()
+	if bs.env != nil {
+		// Tests already use the environment (UpdateEnv, BeforeTest): if the update fails, they must
+		// fail with that error rather than run against an environment destroyed and recreated.
+		ctx = provisioners.WithExistingEnv(ctx)
+	}
 
 	newEnv, newEnvFields, newEnvValues, err := environments.CreateEnv[Env]()
 	if err != nil {
@@ -600,13 +597,6 @@ func (bs *BaseSuite[Env]) SetupSuite() {
 	}
 	bs.outputDir = sessionDirectory
 	utils.Logf(bs.T(), "Suite session output directory: %s", bs.outputDir)
-
-	// Setup Datadog Client to be used to send telemetry when writing e2e tests
-	apiKey, err := runner.GetProfile().SecretStore().Get(parameters.APIKey)
-	bs.Require().NoError(err)
-	appKey, err := runner.GetProfile().SecretStore().Get(parameters.APPKey)
-	bs.Require().NoError(err)
-	bs.datadogClient = datadog.NewClient(apiKey, appKey)
 
 	if err := bs.reconcileEnv(bs.originalProvisioners); err != nil {
 		// `panic()` is required to stop the execution of the test suite. Otherwise `testify.Suite` will keep on running suite tests.

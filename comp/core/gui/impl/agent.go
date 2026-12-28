@@ -18,6 +18,7 @@ import (
 
 	yaml "go.yaml.in/yaml/v3"
 
+	"github.com/DataDog/datadog-agent/comp/api/api/apiimpl/observability"
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	"github.com/DataDog/datadog-agent/comp/core/flare"
 	"github.com/DataDog/datadog-agent/comp/core/flare/helpers"
@@ -31,16 +32,16 @@ import (
 
 // Adds the specific handlers for /agent/ endpoints
 func agentHandler(r *http.ServeMux, flare flare.Component, statusComponent status.Component, config config.Component, hostname hostnameinterface.Component, startTimestamp int64, getToken func() string, sysprobeSocketPath string) {
-	r.HandleFunc("POST /ping", func(w http.ResponseWriter, _ *http.Request) { ping(w, startTimestamp) })
-	r.HandleFunc("POST /status/{type}", func(w http.ResponseWriter, r *http.Request) { getStatus(w, r, statusComponent) })
-	r.HandleFunc("POST /version", getVersion)
-	r.HandleFunc("POST /hostname", getHostname(hostname))
-	r.HandleFunc("POST /log/{flip}", func(w http.ResponseWriter, r *http.Request) { getLog(w, r, config) })
-	r.HandleFunc("POST /flare", func(w http.ResponseWriter, r *http.Request) { makeFlare(w, r, flare) })
-	r.HandleFunc("POST /restart", func(w http.ResponseWriter, r *http.Request) { restartAgent(w, r, getToken, sysprobeSocketPath) })
-	r.HandleFunc("POST /getConfig", func(w http.ResponseWriter, _ *http.Request) { getConfigFile(w, config) })
-	r.HandleFunc("GET /getConfig/{setting}", func(w http.ResponseWriter, r *http.Request) { getConfigSetting(w, r, config) })
-	r.HandleFunc("POST /setConfig", func(w http.ResponseWriter, r *http.Request) { setConfigFile(w, r, config) })
+	observability.WrapWithRouteTemplate(r, "POST", "/ping", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { ping(w, startTimestamp) }))
+	observability.WrapWithRouteTemplate(r, "POST", "/status/{type}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { getStatus(w, r, statusComponent) }))
+	observability.WrapWithRouteTemplate(r, "POST", "/version", http.HandlerFunc(getVersion))
+	observability.WrapWithRouteTemplate(r, "POST", "/hostname", http.HandlerFunc(getHostname(hostname)))
+	observability.WrapWithRouteTemplate(r, "POST", "/log/{flip}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { getLog(w, r, config) }))
+	observability.WrapWithRouteTemplate(r, "POST", "/flare", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { makeFlare(w, r, flare) }))
+	observability.WrapWithRouteTemplate(r, "POST", "/restart", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { restartAgent(w, r, getToken, sysprobeSocketPath) }))
+	observability.WrapWithRouteTemplate(r, "POST", "/getConfig", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { getConfigFile(w, config) }))
+	observability.WrapWithRouteTemplate(r, "GET", "/getConfig/{setting}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { getConfigSetting(w, r, config) }))
+	observability.WrapWithRouteTemplate(r, "POST", "/setConfig", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { setConfigFile(w, r, config) }))
 }
 
 // Sends a simple reply (for checking connection to server)

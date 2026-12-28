@@ -21,7 +21,7 @@ import (
 // first argument, which must be a struct pointer. The verifier turns that load into BPF_PROBE_MEM, which
 // JIT_ALWAYS_ON kernels reject when the JIT has no exception table support, even if kernel BTF exists.
 // Other kernels run such a program in the interpreter, so the trial also requires it to be JIT-compiled.
-var SupportsTPBTFProbeMem = funcs.MemoizeArgNoError(func(tracepoint string) error {
+var SupportsTPBTFProbeMem = funcs.MemoizeArgValue(func(tracepoint string) error {
 	spec := &ebpf.ProgramSpec{
 		Type:       ebpf.Tracing,
 		AttachType: ebpf.AttachTraceRawTp,
@@ -35,13 +35,11 @@ var SupportsTPBTFProbeMem = funcs.MemoizeArgNoError(func(tracepoint string) erro
 		},
 		License: "GPL",
 	}
-	prog, err := ebpf.NewProgramWithOptions(spec, ebpf.ProgramOptions{
-		LogDisabled: true,
-	})
+	prog, closer, err := FeatureCheck(spec)
 	if err != nil {
 		return err
 	}
-	defer prog.Close()
+	defer closer.Close()
 
 	if err := requireJIT(prog.Info()); err != nil {
 		return err

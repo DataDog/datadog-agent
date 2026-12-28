@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,6 +23,11 @@ import (
 )
 
 func noMsiProducts(string) ([]Product, error) { return nil, errProductNotFound }
+
+const (
+	staleAgentCode     = "{5FB6A849-C515-4C16-A32A-553CD5C106E1}"
+	installedAgentCode = "{BA59B6E3-5CB0-40F8-8F1F-5A31CF7CC012}"
+)
 
 func TestCheckAgentFlavor(t *testing.T) {
 	for _, tt := range []struct {
@@ -42,7 +48,7 @@ func TestCheckAgentFlavor(t *testing.T) {
 			findProducts := func(name string) ([]*Product, error) {
 				for _, installed := range tt.installed {
 					if installed == name {
-						return []*Product{{Code: "{test-product}"}}, nil
+						return []*Product{{Code: installedAgentCode}}, nil
 					}
 				}
 				return nil, errProductNotFound
@@ -67,19 +73,39 @@ func TestCheckAgentFlavorPropagatesLookupError(t *testing.T) {
 
 func TestCheckAgentFlavorConfirmsEachProductCode(t *testing.T) {
 	lookup := func(string) ([]*Product, error) {
-		return []*Product{{Code: "stale"}, {Code: "installed"}}, nil
+		return []*Product{{Code: staleAgentCode}, {Code: installedAgentCode}}, nil
 	}
 	t.Run("stale entry before installed product", func(t *testing.T) {
 		var checked []string
 		err := checkAgentFlavor(false, lookup, noMsiProducts, func(code string) (bool, error) {
 			checked = append(checked, code)
-			return code == "installed", nil
+			return code == installedAgentCode, nil
 		})
 		require.ErrorContains(t, err, "use the FIPS installer")
-		require.Equal(t, []string{"stale", "installed"}, checked)
+		require.Equal(t, []string{staleAgentCode, installedAgentCode}, checked)
+	})
+	t.Run("stop after first installed entry", func(t *testing.T) {
+		err := checkAgentFlavor(false, func(string) ([]*Product, error) {
+			return []*Product{{Code: installedAgentCode}, {Code: staleAgentCode}}, nil
+		}, noMsiProducts, func(code string) (bool, error) {
+			if code == staleAgentCode {
+				t.Fatal("must not query after finding an installed opposite flavor")
+			}
+			return true, nil
+		})
+		require.ErrorContains(t, err, "use the FIPS installer")
 	})
 	t.Run("only stale entries", func(t *testing.T) {
 		err := checkAgentFlavor(false, lookup, noMsiProducts, func(string) (bool, error) { return false, nil })
+		require.NoError(t, err)
+	})
+	t.Run("non-MSI Uninstall entries are not installed products", func(t *testing.T) {
+		err := checkAgentFlavor(false, func(string) ([]*Product, error) {
+			return []*Product{{Code: "non-MSI-key"}}, nil
+		}, noMsiProducts, func(string) (bool, error) {
+			t.Fatal("must not query non-MSI keys")
+			return true, nil
+		})
 		require.NoError(t, err)
 	})
 	t.Run("MSI query error", func(t *testing.T) {
@@ -91,10 +117,10 @@ func TestCheckAgentFlavorConfirmsEachProductCode(t *testing.T) {
 
 func TestCheckAgentFlavorCombinesProductCodeSources(t *testing.T) {
 	lookupRegistry := func(string) ([]*Product, error) { return nil, errProductNotFound }
-	lookupMsi := func(string) ([]Product, error) { return []Product{{Code: "msi-only"}}, nil }
+	lookupMsi := func(string) ([]Product, error) { return []Product{{Code: installedAgentCode}}, nil }
 	t.Run("MSI-only opposite flavor", func(t *testing.T) {
 		err := checkAgentFlavor(false, lookupRegistry, lookupMsi, func(code string) (bool, error) {
-			require.Equal(t, "msi-only", code)
+			require.Equal(t, installedAgentCode, code)
 			return true, nil
 		})
 		require.ErrorContains(t, err, "use the FIPS installer")
@@ -104,8 +130,8 @@ func TestCheckAgentFlavorCombinesProductCodeSources(t *testing.T) {
 	})
 	t.Run("duplicate code from both sources", func(t *testing.T) {
 		checked := 0
-		lookupRegistry := func(string) ([]*Product, error) { return []*Product{{Code: "same-code"}}, nil }
-		lookupMsi := func(string) ([]Product, error) { return []Product{{Code: "same-code"}}, nil }
+		lookupRegistry := func(string) ([]*Product, error) { return []*Product{{Code: installedAgentCode}}, nil }
+		lookupMsi := func(string) ([]Product, error) { return []Product{{Code: installedAgentCode}}, nil }
 		err := checkAgentFlavor(false, lookupRegistry, lookupMsi, func(string) (bool, error) {
 			checked++
 			return false, nil
@@ -120,7 +146,7 @@ func TestCheckAgentFlavorCombinesProductCodeSources(t *testing.T) {
 	})
 	t.Run("MSI match before enumeration failure still rejects", func(t *testing.T) {
 		enumErr := errors.New("later MSI query failed")
-		findMsi := func(string) ([]Product, error) { return []Product{{Code: "msi-only"}}, enumErr }
+		findMsi := func(string) ([]Product, error) { return []Product{{Code: installedAgentCode}}, enumErr }
 		err := checkAgentFlavor(false, lookupRegistry, findMsi, func(string) (bool, error) { return true, nil })
 		require.ErrorContains(t, err, "use the FIPS installer")
 	})
@@ -130,6 +156,73 @@ func TestCheckAgentFlavorCombinesProductCodeSources(t *testing.T) {
 		err := checkAgentFlavor(false, lookupRegistry, lookupMsi, func(string) (bool, error) { return false, nil })
 		require.ErrorIs(t, err, registryErr)
 	})
+}
+
+func TestInstalledAgentProductCodes(t *testing.T) {
+	old := staleAgentCode
+	current := installedAgentCode
+	for _, tc := range []struct {
+		name      string
+		arp       []*Product
+		msi       []Product
+		installed map[string]bool
+		want      []string
+	}{
+		{name: "uninstall-only ghosts do not trigger /x", arp: []*Product{{Code: old}}},
+		{name: "skip first ghost and select installed code", arp: []*Product{{Code: old}, {Code: current}}, msi: []Product{{Code: current}}, installed: map[string]bool{current: true}, want: []string{current}},
+		{name: "two distinct installed codes are observed for legacy fallback", arp: []*Product{{Code: current}}, msi: []Product{{Code: current}, {Code: old}}, installed: map[string]bool{old: true, current: true}, want: []string{current, old}},
+		{name: "MSI-only installed product", msi: []Product{{Code: old}}, installed: map[string]bool{old: true}, want: []string{old}},
+		{name: "non-MSI uninstall entry is ignored", arp: []*Product{{Code: "non-MSI-key"}, {Code: old}}},
+		{name: "duplicate ARP views", arp: []*Product{{Code: current}, {Code: current}}, msi: []Product{{Code: current}}, installed: map[string]bool{current: true}, want: []string{current}},
+		{name: "mixed-case duplicate codes", arp: []*Product{{Code: strings.ToLower(current)}}, msi: []Product{{Code: current}}, installed: map[string]bool{current: true}, want: []string{current}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := findInstalledAgentCodes("Datadog FIPS Agent", 0, func(string) ([]*Product, error) {
+				if len(tc.arp) == 0 {
+					return nil, errProductNotFound
+				}
+				return tc.arp, nil
+			}, func(string) ([]Product, error) {
+				if len(tc.msi) == 0 {
+					return nil, errProductNotFound
+				}
+				return tc.msi, nil
+			}, func(code string) (bool, error) { return tc.installed[code], nil })
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+	got, err := findInstalledAgentCodes("Datadog FIPS Agent", 0, func(string) ([]*Product, error) {
+		return []*Product{{Code: old}}, nil
+	}, noMsiProducts, func(string) (bool, error) { return true, nil })
+	require.NoError(t, err)
+	require.Equal(t, []string{old}, got) // The exact-name Uninstall entry supplies identity.
+
+	// Both callers check partial matches rather than treating an MSI
+	// enumeration error as a reason to discard them.
+	enumErr := errors.New("later MSI enumeration failed")
+	got, err = findInstalledAgentCodes("Datadog FIPS Agent", 0, func(string) ([]*Product, error) {
+		return nil, errProductNotFound
+	}, func(string) ([]Product, error) {
+		return []Product{{Code: current}}, enumErr
+	}, func(code string) (bool, error) { return code == current, nil })
+	require.NoError(t, err)
+	require.Equal(t, []string{current}, got)
+	got, err = findInstalledAgentCodes("Datadog FIPS Agent", 0, func(string) ([]*Product, error) {
+		return []*Product{{Code: old}}, nil
+	}, func(string) ([]Product, error) { return nil, enumErr }, func(code string) (bool, error) { return code == old, nil })
+	require.NoError(t, err)
+	require.Equal(t, []string{old}, got)
+
+	lookupErr := errors.New("MSI state unavailable")
+	_, err = findInstalledAgentCodes("Datadog Agent", 0, func(string) ([]*Product, error) {
+		return []*Product{{Code: old}}, nil
+	}, noMsiProducts, func(string) (bool, error) { return false, lookupErr })
+	require.ErrorIs(t, err, lookupErr)
+	_, err = findInstalledAgentCodes("Datadog Agent", 0, func(string) ([]*Product, error) {
+		return nil, lookupErr
+	}, noMsiProducts, func(string) (bool, error) { t.Fatal("unexpected MSI query"); return false, nil })
+	require.ErrorIs(t, err, lookupErr)
 }
 
 func TestFindMsiProductCodesByNameSkipsUnreadableProducts(t *testing.T) {
@@ -225,7 +318,8 @@ func TestCheckAgentFlavorUninstallRegistry(t *testing.T) {
 			require.NoError(t, root.Close())
 
 			for i, name := range tt.installed {
-				path := fmt.Sprintf(`%s\product-%d`, rootPath, i)
+				code := []string{staleAgentCode, installedAgentCode}[i]
+				path := rootPath + `\` + code
 				key, _, err := registry.CreateKey(registry.CURRENT_USER, path, registry.ALL_ACCESS)
 				require.NoError(t, err)
 				createdKeys = append(createdKeys, path)

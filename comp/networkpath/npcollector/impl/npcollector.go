@@ -10,7 +10,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"iter"
 	"net/netip"
 	"sync"
@@ -32,7 +31,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/networkfilter"
 	"github.com/DataDog/datadog-agent/pkg/networkpath/payload"
 	"github.com/DataDog/datadog-agent/pkg/networkpath/traceroute/config"
-	"github.com/DataDog/datadog-agent/pkg/util/cloudproviders/network"
 	utillog "github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -42,8 +40,6 @@ const (
 	reverseDNSLookupSuccessesMetricName = reverseDNSLookupMetricPrefix + "successes"
 	netpathConnsSkippedMetricName       = common.NetworkPathCollectorMetricPrefix + "schedule.conns_skipped"
 )
-
-var getVPCSubnetsForHost = network.GetVPCSubnetsForHost
 
 type npCollectorImpl struct {
 	// config related
@@ -60,6 +56,7 @@ type npCollectorImpl struct {
 	// Counters
 	receivedPathtestCount    *atomic.Uint64
 	processedTracerouteCount *atomic.Uint64
+	connsReceived            atomic.Uint64
 
 	// Pathtest store
 	pathtestStore          *pathteststore.Store
@@ -88,6 +85,7 @@ type npCollectorImpl struct {
 	filter                  *connfilter.ConnFilter
 	localIPs                *localIPCache
 	remoteConfigState       dynamicRemoteConfigState
+	vpcCache                vpcSubnetCache
 }
 
 func newNoopNpCollectorImpl() *npCollectorImpl {
@@ -281,90 +279,99 @@ func (s *npCollectorImpl) shouldSkipNetflowAgentSource(conn npmodel.NetworkPathC
 	return true
 }
 
-func (s *npCollectorImpl) getVPCSubnets() ([]netip.Prefix, error) {
+// getVPCSubnets returns the subnets to exclude as intra-VPC. ok is false until the first
+// lookup has succeeded, which is when no connection can be evaluated.
+func (s *npCollectorImpl) getVPCSubnets() ([]netip.Prefix, bool) {
 	if !s.collectorConfigs.disableIntraVPCCollection {
-		return nil, nil
+		return nil, true
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	vpcSubnets, err := getVPCSubnetsForHost(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("disable_intra_vpc_collection is enforced, but failed to get VPC subnets: %w", err)
-	}
-
-	return vpcSubnets, nil
+	return s.vpcCache.get()
 }
 
-func (s *npCollectorImpl) ScheduleNetworkPathTests(conns iter.Seq[npmodel.NetworkPathConnection]) {
-	if !s.collectorConfigs.connectionsMonitoringEnabled && !s.collectorConfigs.basicModeEnabled() {
+// refreshVPCSubnets reloads the VPC subnets, unless the feature is off.
+func (s *npCollectorImpl) refreshVPCSubnets() {
+	if !s.collectorConfigs.disableIntraVPCCollection {
 		return
 	}
+	if err := s.vpcCache.refresh(); err != nil {
+		s.logger.Errorf("disable_intra_vpc_collection is enforced, but failed to get VPC subnets: %s", err)
+	}
+}
 
-	// Standard Dynamic Tests take complete precedence when both modes are
-	// configured; basic is a fallback and must not schedule duplicate paths.
-	basicMode := !s.collectorConfigs.connectionsMonitoringEnabled
-	s.scheduleNetworkPathTests(payload.PathOriginNetworkTraffic, conns, basicMode)
+func (s *npCollectorImpl) NetworkPathFor(sourceHostname string, conn npmodel.NetworkPathConnection) (model.NetworkPath, bool) {
+	if !s.collectorConfigs.connectionsMonitoringEnabled && !s.collectorConfigs.basicModeEnabled() {
+		return model.NetworkPath{}, false
+	}
+	vpcSubnets, ok := s.getVPCSubnets()
+	if !ok {
+		return model.NetworkPath{}, false
+	}
+
+	s.connsReceived.Inc()
+	correlationKey, eligible := s.schedulePathForConn(conn, payload.PathOriginNetworkTraffic, sourceHostname, vpcSubnets)
+	return model.NetworkPath{TestEligible: eligible, CorrelationKey: correlationKey}, true
 }
 
 func (s *npCollectorImpl) ScheduleNetflowPathTests(conns iter.Seq[npmodel.NetworkPathConnection]) {
 	if !s.collectorConfigs.netflowMonitoringEnabled {
 		return
 	}
-	s.scheduleNetworkPathTests(payload.PathOriginNetflow, conns, false)
-}
-
-func (s *npCollectorImpl) scheduleNetworkPathTests(origin payload.PathOrigin, conns iter.Seq[npmodel.NetworkPathConnection], basicMode bool) {
-	var vpcSubnets []netip.Prefix
-	if origin == payload.PathOriginNetworkTraffic {
-		var err error
-		vpcSubnets, err = s.getVPCSubnets()
-		if err != nil {
-			s.logger.Errorf("Failed to get VPC subnets to skip: %s", err)
-			return
-		}
-	}
 
 	startTime := s.TimeNowFn()
+	connsReceived := 0
+	for conn := range conns {
+		connsReceived++
+		s.schedulePathForConn(conn, payload.PathOriginNetflow, "", nil)
+	}
+	_ = s.statsdClient.Count(common.NetworkPathCollectorMetricPrefix+"schedule.conns_received", int64(connsReceived), []string{}, 1)
+	_ = s.statsdClient.Gauge(common.NetworkPathCollectorMetricPrefix+"schedule.duration", s.TimeNowFn().Sub(startTime).Seconds(), nil, 1)
+}
+
+// schedulePathForConn evaluates one connection and, when policy admits it, schedules a
+// test for it. It returns the correlation key of that test and whether it was eligible.
+func (s *npCollectorImpl) schedulePathForConn(conn npmodel.NetworkPathConnection, origin payload.PathOrigin, sourceHostname string, vpcSubnets []netip.Prefix) (string, bool) {
+	// Standard Dynamic Tests take complete precedence when both modes are
+	// configured; basic is a fallback and must not schedule duplicate paths.
+	basicMode := origin == payload.PathOriginNetworkTraffic && !s.collectorConfigs.connectionsMonitoringEnabled
+	var basicNow time.Time
 	if basicMode {
-		// Close an already-expired window before accepting new observations.
+		basicNow = s.TimeNowFn()
+		// Close an already-expired window before accepting a new observation.
 		// Candidate admission is intentionally streaming: a periodic flush may
 		// split a snapshot being processed across adjacent windows. This is a
 		// known and accepted limitation of the best-effort basic selector.
-		s.flushBasicPaths(startTime)
+		s.flushBasicPaths(basicNow)
 	}
-	connCount := 0
-	for conn := range conns {
-		connCount++
-		evaluation := s.evaluateNetworkPathForConn(conn, origin, vpcSubnets)
-		if !evaluation.shouldSchedule {
-			s.logger.Tracef("Skipped connection: addr=%s, protocol=%s", conn.Dest, conn.Type)
-			continue
-		}
-		pathtest := s.makePathtest(conn, origin)
-		pathtest.TestConfigID = evaluation.testConfigID
-		pathtest.TestConfigName = evaluation.testConfigName
-		pathtest.Tags = evaluation.tags
-		if evaluation.testConfigID != "" {
-			pathtest.TestConfigSource = payload.TestConfigSourceRemote
-		}
-		// Filtering and basic ranking are separate steps: filtering determines
-		// eligibility and provenance, while basic ranking independently chooses
-		// among admitted paths and never changes the filter outcome.
-		if basicMode {
-			s.basicSelector.add(pathtest, saturatingAdd(conn.SentBytes, conn.RecvBytes), startTime)
-			continue
-		}
-		if origin == payload.PathOriginNetworkTraffic {
-			pathtest.DynamicTestProfile = payload.DynamicTestProfileStandard
-		}
 
-		if err := s.scheduleOne(&pathtest); err != nil {
-			s.logger.Errorf("Error scheduling pathtests: %s", err)
-		}
+	evaluation := s.evaluateNetworkPathForConn(conn, origin, vpcSubnets)
+	if !evaluation.shouldSchedule {
+		s.logger.Tracef("Skipped connection: addr=%s, protocol=%s", conn.Dest, conn.Type)
+		return "", false
 	}
-	_ = s.statsdClient.Count(common.NetworkPathCollectorMetricPrefix+"schedule.conns_received", int64(connCount), []string{}, 1)
-	_ = s.statsdClient.Gauge(common.NetworkPathCollectorMetricPrefix+"schedule.duration", s.TimeNowFn().Sub(startTime).Seconds(), nil, 1)
+	pathtest := s.makePathtest(conn, origin)
+	pathtest.TestConfigID = evaluation.testConfigID
+	pathtest.TestConfigName = evaluation.testConfigName
+	pathtest.Tags = evaluation.tags
+	if evaluation.testConfigID != "" {
+		pathtest.TestConfigSource = payload.TestConfigSourceRemote
+	}
+	pathtest.CorrelationKey = pathtest.MakeCorrelationKey(sourceHostname)
+
+	// Filtering and basic ranking are separate steps: filtering determines
+	// eligibility and provenance, while basic ranking independently chooses
+	// among admitted paths and never changes the filter outcome.
+	if basicMode {
+		s.basicSelector.add(pathtest, saturatingAdd(conn.SentBytes, conn.RecvBytes), basicNow)
+		return pathtest.CorrelationKey, true
+	}
+	if origin == payload.PathOriginNetworkTraffic {
+		pathtest.DynamicTestProfile = payload.DynamicTestProfileStandard
+	}
+
+	if err := s.scheduleOne(&pathtest); err != nil {
+		s.logger.Errorf("Error scheduling pathtests: %s", err)
+	}
+	return pathtest.CorrelationKey, true
 }
 
 func (s *npCollectorImpl) flushBasicPaths(now time.Time) {
@@ -411,6 +418,9 @@ func (s *npCollectorImpl) start() error {
 
 	s.logger.Info("Start NpCollector")
 
+	// Off the start path: the lookup can take seconds, and connections are only
+	// evaluated once it has succeeded.
+	go s.refreshVPCSubnets()
 	go s.listenPathtests()
 	go s.flushLoop()
 	go s.runWorkers()
@@ -503,6 +513,7 @@ func (s *npCollectorImpl) runTracerouteForPath(ptest *pathteststore.PathtestCont
 		path.SourceProduct = payload.SourceProductNetflow
 	}
 	path.CollectorType = payload.CollectorTypeAgent
+	path.CorrelationKey = ptest.Pathtest.CorrelationKey
 
 	// Perform reverse DNS lookup on destination and hop IPs
 	s.enrichPathWithRDNS(&path, ptest.Pathtest.Metadata.ReverseDNSHostname)
@@ -548,6 +559,9 @@ func (s *npCollectorImpl) flushWrapper(flushTime time.Time, lastFlushTime time.T
 		flushInterval := flushTime.Sub(lastFlushTime)
 		_ = s.statsdClient.Gauge(common.NetworkPathCollectorMetricPrefix+"flush.interval", flushInterval.Seconds(), []string{}, 1)
 	}
+
+	go s.refreshVPCSubnets()
+	_ = s.statsdClient.Count(common.NetworkPathCollectorMetricPrefix+"schedule.conns_received", int64(s.connsReceived.Swap(0)), []string{}, 1)
 
 	s.flushBasicPaths(s.TimeNowFn())
 	s.flush()

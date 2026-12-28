@@ -16,6 +16,12 @@ import (
 	observer "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
 )
 
+// gatedPipelineDetector is implemented by kind-routed pipelines that track
+// relative-change gate rejections for telemetry.
+type gatedPipelineDetector interface {
+	drainGatedRejections() uint64
+}
+
 // relativeChangeGateName identifies the relative-change gate in telemetry.
 const relativeChangeGateName = "relative_change"
 
@@ -150,6 +156,36 @@ func newStablePipeline(detector stableDetector, cfg StablePipelineConfig) (*Stab
 		gate = &relativeChangeGate{minChange: threshold}
 	}
 	return &StablePipeline{detector: detector, gate: gate}, nil
+}
+
+// effectiveConfig builds the post-normalization StablePipelineConfig lazily from
+// the live detector and gate. Kept alongside newStableDetector so detector
+// selection and effective-config resolution stay in sync.
+func (p *StablePipeline) effectiveConfig() StablePipelineConfig {
+	var cfg StablePipelineConfig
+	if p.gate != nil {
+		cfg.MinRelativeChange = p.gate.minChange
+	}
+	switch d := p.detector.(type) {
+	case *ScanMWDetector:
+		cfg.ScanMW = &StableScanMWConfig{
+			MinPoints:  d.config.MinPoints,
+			MaxPoints:  d.config.MaxPoints,
+			MinSegment: d.config.MinSegment,
+		}
+	case *ScanWelchDetector:
+		cfg.ScanWelch = &StableScanWelchConfig{
+			MinPoints:  d.config.MinPoints,
+			MaxPoints:  d.config.MaxPoints,
+			MinSegment: d.config.MinSegment,
+		}
+	case *BOCPDDetector:
+		cfg.BOCPD = &StableBOCPDConfig{
+			WarmupPoints: d.config.WarmupPoints,
+			MaxRunLength: d.config.MaxRunLength,
+		}
+	}
+	return cfg
 }
 
 // Name identifies the composed workflow and its detector, e.g.

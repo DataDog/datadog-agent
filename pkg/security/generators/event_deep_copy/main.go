@@ -1062,7 +1062,7 @@ func main() {
 		files = append(files, typesFile)
 	}
 	if extraSrcs != "" {
-		for _, p := range strings.Split(extraSrcs, ",") {
+		for p := range strings.SplitSeq(extraSrcs, ",") {
 			if p = strings.TrimSpace(p); p != "" {
 				files = append(files, p)
 			}

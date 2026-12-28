@@ -20,8 +20,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/network"
 )
 
-const testTaskARNTag = "task_arn:arn:aws:ecs:us-east-1:123456789012:task/cluster/0123456789abcdef"
-
 // noExpectedHostTags disables the expected host tags, which come from the environment (e.g. DD_TAGS).
 var noExpectedHostTags = map[string]interface{}{"system_probe_config.expected_tags_duration": 0}
 

@@ -38,6 +38,7 @@ import (
 
 // ControllerContext holds necessary context for the admission controllers
 type ControllerContext struct {
+	StartupCtx                   context.Context
 	LeadershipStateSubscribeFunc func() (notifChan <-chan struct{}, isLeaderFunc func() bool)
 	SecretInformers              informers.SharedInformerFactory
 	ValidatingInformers          informers.SharedInformerFactory
@@ -45,7 +46,6 @@ type ControllerContext struct {
 	DynamicInformer              dynamicinformer.DynamicSharedInformerFactory
 	Client                       kubernetes.Interface
 	StopCh                       chan struct{}
-	ValidatingStopCh             chan struct{}
 	Demultiplexer                demultiplexer.Component
 	FilterStore                  workloadfilter.Component
 	InstrumentationHandlers      []instrumentation.Handler
@@ -84,22 +84,12 @@ func StartControllers(ctx ControllerContext, datadogConfig config.Component, wme
 		secretConfig,
 	)
 
-	nsSelectorEnabled, err := useNamespaceSelector(ctx.Client.Discovery())
+	features, err := discoverAPIServerFeatures(ctx.StartupCtx, ctx.Client.Discovery())
 	if err != nil {
 		return webhooks, err
 	}
 
-	matchConditionsSupported, err := supportsMatchConditions(ctx.Client.Discovery())
-	if err != nil {
-		return webhooks, err
-	}
-
-	v1Enabled, err := UseAdmissionV1(ctx.Client.Discovery())
-	if err != nil {
-		return webhooks, err
-	}
-
-	webhookConfig := webhook.NewConfig(v1Enabled, nsSelectorEnabled, matchConditionsSupported, datadogConfig)
+	webhookConfig := webhook.NewConfig(features.v1Enabled, features.nsSelectorEnabled, features.matchConditionsSupported, datadogConfig)
 	webhookController := webhook.NewController(
 		ctx.Client,
 		ctx.SecretInformers.Core().V1().Secrets(),
@@ -124,15 +114,25 @@ func StartControllers(ctx ControllerContext, datadogConfig config.Component, wme
 	go secretController.Run(ctx.StopCh)
 	go webhookController.Run(ctx.StopCh)
 
+	validatingStopCh := make(chan struct{})
+	validatingSyncFailed := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.StopCh:
+		case <-validatingSyncFailed:
+		}
+		close(validatingStopCh)
+	}()
+
 	ctx.SecretInformers.Start(ctx.StopCh)
-	ctx.ValidatingInformers.Start(ctx.ValidatingStopCh)
+	ctx.ValidatingInformers.Start(validatingStopCh)
 	ctx.MutatingInformers.Start(ctx.StopCh)
 
 	informers := map[apiserver.InformerName]cache.SharedInformer{
 		apiserver.SecretsInformer: ctx.SecretInformers.Core().V1().Secrets().Informer(),
 	}
 
-	if v1Enabled {
+	if features.v1Enabled {
 		informers[apiserver.ValidatingWebhooksInformer] = ctx.ValidatingInformers.Admissionregistration().V1().ValidatingWebhookConfigurations().Informer()
 		informers[apiserver.MutatingWebhooksInformer] = ctx.MutatingInformers.Admissionregistration().V1().MutatingWebhookConfigurations().Informer()
 		getValidatingWebhookStatus = getValidatingWebhookStatusV1
@@ -157,5 +157,13 @@ func StartControllers(ctx ControllerContext, datadogConfig config.Component, wme
 		go admissionProbe.Run(probeCtx)
 	}
 
-	return webhooks, apiserver.SyncInformers(informers, 0)
+	// The controllers keep waiting for their caches after a sync timeout, so the
+	// webhook server is still started.
+	syncErrs := apiserver.SyncInformersReturnErrors(informers, 0)
+	if syncErrs[apiserver.ValidatingWebhooksInformer] != nil {
+		log.Debugf("Stopping the %s informer", apiserver.ValidatingWebhooksInformer)
+		close(validatingSyncFailed)
+	}
+
+	return webhooks, nil
 }

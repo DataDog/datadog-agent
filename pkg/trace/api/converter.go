@@ -15,11 +15,12 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/trace/log"
 	"github.com/DataDog/datadog-agent/pkg/trace/sampler"
 	"github.com/DataDog/datadog-agent/pkg/trace/semantics"
+	"github.com/DataDog/datadog-agent/pkg/trace/transform"
 )
 
 // isPromotedTag returns true if the key is a promoted tag that should be set as a field instead of an attribute
 func isPromotedTag(key string) bool {
-	return key == "env" || key == "version" || key == "component" || key == "span.kind"
+	return transform.IsIdxPromotedKey(key)
 }
 
 // ConvertToIdx converts a TracerPayload to the new string indexed TracerPayload format
@@ -175,21 +176,7 @@ func ConvertToIdx(payload *pb.TracerPayload, originPayloadVersion string) *idx.I
 			}
 			component := semantics.LookupString(reg, metaAccessor, semantics.ConceptComponent)
 			kindStr := semantics.LookupString(reg, metaAccessor, semantics.ConceptSpanKind)
-			var kind idx.SpanKind
-			switch kindStr {
-			case "server":
-				kind = idx.SpanKind_SPAN_KIND_SERVER
-			case "client":
-				kind = idx.SpanKind_SPAN_KIND_CLIENT
-			case "producer":
-				kind = idx.SpanKind_SPAN_KIND_PRODUCER
-			case "consumer":
-				kind = idx.SpanKind_SPAN_KIND_CONSUMER
-			case "internal":
-				kind = idx.SpanKind_SPAN_KIND_INTERNAL
-			default:
-				kind = idx.SpanKind_SPAN_KIND_INTERNAL // OTEL spec says default should be internal
-			}
+			kind := transform.IdxSpanKind(kindStr)
 			protoSpan := &idx.Span{
 				ServiceRef:   stringTable.Add(span.Service),
 				NameRef:      stringTable.Add(span.Name),

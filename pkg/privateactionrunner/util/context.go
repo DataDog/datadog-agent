@@ -14,11 +14,10 @@ import (
 	log "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/logging"
 )
 
-// CreateTimeoutContext creates a context with timeout if timeoutSeconds is provided and greater than 0.
+// CreateTimeoutContext applies a positive timeout to ctx.
 // Otherwise, it returns the original context with a no-op cancel function.
-func CreateTimeoutContext(ctx context.Context, timeoutSeconds *int32) (context.Context, context.CancelFunc) {
-	if timeoutSeconds != nil && *timeoutSeconds > 0 {
-		timeout := time.Duration(*timeoutSeconds) * time.Second
+func CreateTimeoutContext(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	if timeout > 0 {
 		return context.WithTimeout(ctx, timeout)
 	}
 	return ctx, func() {}
@@ -27,11 +26,11 @@ func CreateTimeoutContext(ctx context.Context, timeoutSeconds *int32) (context.C
 // HandleTimeoutError checks if an error occurred due to context deadline exceeded,
 // logs a warning if so, and returns whether a timeout occurred along with a formatted error message.
 // The timeout is the selected execution budget, which may be shorter than the global ceiling.
-func HandleTimeoutError(ctx context.Context, err error, timeoutSeconds *int32, logger log.Logger) (bool, error) {
-	if err != nil && timeoutSeconds != nil && *timeoutSeconds > 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+func HandleTimeoutError(ctx context.Context, err error, timeout time.Duration, logger log.Logger) (bool, error) {
+	if timeout > 0 && err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		logger.Warn("task execution timed out",
-			log.Int32("timeout_seconds", *timeoutSeconds))
-		return true, fmt.Errorf("task execution exceeded timeout of %d seconds", *timeoutSeconds)
+			log.Int32("timeout_seconds", int32(timeout/time.Second)))
+		return true, fmt.Errorf("task execution exceeded timeout of %d seconds", int64(timeout/time.Second))
 	}
 	return false, nil
 }

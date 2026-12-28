@@ -3,7 +3,10 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 go_library(
     name = "servicefilter",
-    srcs = ["filter.go"],
+    srcs = [
+        "annotation.go",
+        "filter.go",
+    ],
     importpath = "github.com/DataDog/datadog-agent/comp/anomalydetection/internal/servicefilter",
     visibility = [
         "//comp/anomalydetection:__subpackages__",
@@ -20,7 +23,10 @@ go_library(
 
 dd_agent_go_test(
     name = "servicefilter_test",
-    srcs = ["filter_test.go"],
+    srcs = [
+        "annotation_test.go",
+        "filter_test.go",
+    ],
     embed = [":servicefilter"],
     deps = [
         "//pkg/config/model",

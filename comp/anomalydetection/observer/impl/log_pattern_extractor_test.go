@@ -140,7 +140,8 @@ func TestLogPatternExtractorTelemetryTracksActivePatterns(t *testing.T) {
 	telComp := telemetryimpl.NewMock(t)
 
 	e := NewLogPatternExtractor(DefaultLogPatternExtractorConfig())
-	e.SetObserverTelemetry(newObserverTelemetry(telComp))
+	tel := newObserverTelemetry(telComp)
+	e.SetObserverTelemetry(tel)
 
 	// These use separate tag groups, so each creates one active pattern even
 	// though neither has reached the metric-emission threshold yet.
@@ -155,9 +156,11 @@ func TestLogPatternExtractorTelemetryTracksActivePatterns(t *testing.T) {
 		tags:    []string{"service:worker"},
 	})
 
+	tel.flush()
 	assert.Equal(t, 2.0, observerMetric(t, telComp, telemetryLogPatternExtractorPatternCount, nil).GetGauge().GetValue())
 
 	e.Reset()
+	tel.flush()
 	assert.Equal(t, 0.0, observerMetric(t, telComp, telemetryLogPatternExtractorPatternCount, nil).GetGauge().GetValue())
 }
 
@@ -205,7 +208,8 @@ func TestLogPatternExtractor_GarbageCollectRemovesStaleClusterAndContext(t *test
 	telComp := telemetryimpl.NewMock(t)
 
 	e := NewLogPatternExtractor(DefaultLogPatternExtractorConfig())
-	e.SetObserverTelemetry(newObserverTelemetry(telComp))
+	tel := newObserverTelemetry(telComp)
+	e.SetObserverTelemetry(tel)
 	e.config.MinClusterSizeBeforeEmit = 1
 	e.config.ClusterTimeToLiveSec = 10
 	// GC scheduling uses wall-clock seconds; 0 means the next ProcessLog can run
@@ -247,6 +251,7 @@ func TestLogPatternExtractor_GarbageCollectRemovesStaleClusterAndContext(t *test
 	// Only cluster B should remain in the tagged clusterer.
 	remaining := e.taggedClusterer.GetAllClusters()
 	require.Len(t, remaining, 1, "stale cluster should be removed from tagged clusterer")
+	tel.flush()
 	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryLogPatternExtractorPatternCount, nil).GetGauge().GetValue(),
 		"active-pattern telemetry should remove the stale cluster before counting its replacement")
 }
@@ -357,7 +362,8 @@ func TestLogPatternExtractor_LRUCapEvictsAndDropsContext(t *testing.T) {
 	cfg.MaxPatternsPerGroup = 2
 	cfg.MaxTagGroups = -1 // disable group cap so we test only per-group LRU
 	e := NewLogPatternExtractor(cfg)
-	e.SetObserverTelemetry(newObserverTelemetry(telComp))
+	tel := newObserverTelemetry(telComp)
+	e.SetObserverTelemetry(tel)
 
 	tags := []string{"service:api"}
 	// Three distinct shapes (different token counts → different signatures →
@@ -394,6 +400,7 @@ func TestLogPatternExtractor_LRUCapEvictsAndDropsContext(t *testing.T) {
 	require.Len(t, e.taggedClusterer.GetAllClusters(), 2, "cap holds at MaxPatternsPerGroup=2")
 	require.Len(t, e.taggedClusterer.patternEntries, 2)
 	require.Len(t, e.taggedClusterer.patternTouches, 2)
+	tel.flush()
 	assert.Equal(t, 2.0, observerMetric(t, telComp, telemetryLogPatternExtractorPatternCount, nil).GetGauge().GetValue(),
 		"active-pattern telemetry should track the LRU-bounded resident set")
 }
@@ -614,31 +621,25 @@ func TestEngine_LogPatternLRUEvictionFreesDetectorState(t *testing.T) {
 	})
 
 	// Storage shrunk to two series (LRU cap), so detector maps must now
-	// have at most two entries per agg too. Without the fan-out, they
+	// have at most two entries too. Without the fan-out, they
 	// would still hold three entries (one per series ever observed).
 	require.Equal(t, 2, storage.TotalSeriesCount(), "LRU should keep storage bounded")
 
-	// Each detector defaults to 2 aggregations (Average, Count). Before the
-	// fan-out fix, the maps held 3 series × 2 aggs = 6 entries even though
-	// only 2 series remained live. After the fix the engine drops the evicted
-	// ref's entries, so we expect at most 2 × 2 = 4 (and certainly fewer than
-	// the pre-eviction count, which had to grow first to detect the leak).
-	// Before the fan-out fix the maps held bocpdBefore entries (2 series ×
-	// 2 aggs = 4) and stayed there even after one of the series was evicted,
-	// because storage cleanup didn't propagate to detector state. After the
-	// fix, fanOutSeriesRemoval drops exactly the evicted ref's entries.
+	// Before the fan-out fix, the maps held 3 entries even though only 2 series
+	// remained live. After the fix, fanOutSeriesRemoval drops the evicted ref's
+	// entry so at most 2 entries remain.
 	require.Less(t, len(bocpd.series), bocpdBefore,
 		"BOCPD per-series map must shrink when storage evicts a series; without the fan-out it stays at %d", bocpdBefore)
-	require.LessOrEqual(t, len(bocpd.series), 2*len(defaultAggregations),
-		"BOCPD per-series map must not exceed live series × aggregations")
+	require.LessOrEqual(t, len(bocpd.series), 2,
+		"BOCPD per-series map must not exceed live series")
 	require.Less(t, len(scanmw.series), scanmwBefore,
 		"ScanMW per-series map must shrink when storage evicts a series; without the fan-out it stays at %d", scanmwBefore)
-	require.LessOrEqual(t, len(scanmw.series), 2*len(defaultAggregations),
-		"ScanMW per-series map must not exceed live series × aggregations")
+	require.LessOrEqual(t, len(scanmw.series), 2,
+		"ScanMW per-series map must not exceed live series")
 	require.Less(t, len(scanwelch.series), scanwelchBefore,
 		"ScanWelch per-series map must shrink when storage evicts a series; without the fan-out it stays at %d", scanwelchBefore)
-	require.LessOrEqual(t, len(scanwelch.series), 2*len(defaultAggregations),
-		"ScanWelch per-series map must not exceed live series \u00d7 aggregations")
+	require.LessOrEqual(t, len(scanwelch.series), 2,
+		"ScanWelch per-series map must not exceed live series")
 
 	// Sanity check the stateless detector: registering it alongside the
 	// stateful ones means the eviction fan-out above iterated over it. The
@@ -682,7 +683,7 @@ func TestLogPatternExtractor_TotalPatternLimit(t *testing.T) {
 	d := process("d", "WARN another shape", 999)
 	require.Equal(t, []string{a.Metrics[0].Name}, d.EvictedMetricNames)
 	require.Len(t, e.taggedClusterer.patternEntries, 2)
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		process("d", "WARN another shape", 1004)
 	}
 	require.Len(t, e.taggedClusterer.patternTouches, 2)

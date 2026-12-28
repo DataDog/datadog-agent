@@ -18,6 +18,7 @@ var errDeviceNotFound = errors.New("device not found")
 type testDevice struct {
 	arch         nvml.DeviceArchitecture
 	readWritePRM func(buffer *nvml.PRMTLV_v1) error
+	readCounters func(counters []nvml.PRMCounterId, port int) ([]nvml.PRMCounter_v1, error)
 }
 
 func (d *testDevice) GetArchitecture() (nvml.DeviceArchitecture, error) {
@@ -30,4 +31,12 @@ func (d *testDevice) ReadWritePRM_v1(buffer *nvml.PRMTLV_v1) error {
 		return nvml.ERROR_NOT_SUPPORTED
 	}
 	return d.readWritePRM(buffer)
+}
+
+//nolint:revive // Maintaining consistency with go-nvml API naming
+func (d *testDevice) ReadPRMCounters_v1(counters []nvml.PRMCounterId, port int) ([]nvml.PRMCounter_v1, error) {
+	if d.readCounters == nil {
+		return nil, nvml.ERROR_NOT_SUPPORTED
+	}
+	return d.readCounters(counters, port)
 }

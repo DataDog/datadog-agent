@@ -408,10 +408,7 @@ func buildJournalQueryFixtureWithLayout(t testing.TB, entries []journalQueryFixt
 			continue
 		}
 		data.arrayOffset = nextOffset
-		capacity := len(data.references) - 1
-		if capacity < 4 {
-			capacity = 4
-		}
+		capacity := max(len(data.references)-1, 4)
 		nextOffset = alignJournalTestSize(nextOffset + journalEntryArrayHeaderSize + capacity*arrayItemSize)
 		arrayCount++
 	}
@@ -463,10 +460,7 @@ func buildJournalQueryFixtureWithLayout(t testing.TB, entries []journalQueryFixt
 		copy(object[dataHeaderSize:], data.payload)
 
 		if data.arrayOffset != 0 {
-			capacity := len(data.references) - 1
-			if capacity < 4 {
-				capacity = 4
-			}
+			capacity := max(len(data.references)-1, 4)
 			array := contents[data.arrayOffset:]
 			array[0] = journalObjectEntryArray
 			binary.LittleEndian.PutUint64(array[8:16], uint64(journalEntryArrayHeaderSize+capacity*arrayItemSize))

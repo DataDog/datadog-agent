@@ -226,11 +226,9 @@ class TestE2ERetries(unittest.TestCase):
         self.result_json = self.tmpdir / "results.json"
         self.logs_folder = self.tmpdir / "logs"
         self.ctx = Context()
-        self.enterContext(patch("tasks.new_e2e_tests.shutil.which", return_value="/usr/bin/pulumi"))
         self.enterContext(patch("tasks.new_e2e_tests.running_in_ci", return_value=True))
         self.enterContext(patch("tasks.new_e2e_tests._stacks_cleaned_up_by_job", return_value=True))
         self.enterContext(patch("tasks.new_e2e_tests.tool.pulumi_env", return_value={}))
-        self.enterContext(patch("tasks.new_e2e_tests.tool.install_pulumi"))
         self.enterContext(patch("tasks.new_e2e_tests.schema_codegen"))
         self.enterContext(patch("tasks.new_e2e_tests.get_commit_sha", return_value="abcdef42"))
         self.enterContext(

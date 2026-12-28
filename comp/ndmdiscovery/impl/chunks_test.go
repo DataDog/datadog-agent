@@ -13,7 +13,7 @@ import (
 )
 
 func TestNewChunkPlanSlash26(t *testing.T) {
-	p, err := newChunkPlan("10.0.0.0/26", nil, 65536)
+	p, err := newChunkPlan("10.0.0.0/26", nil)
 	require.NoError(t, err)
 
 	assert.Equal(t, 1, p.chunkCount())
@@ -29,7 +29,7 @@ func TestNewChunkPlanSlash26(t *testing.T) {
 }
 
 func TestNewChunkPlanSlash24IsChunked(t *testing.T) {
-	p, err := newChunkPlan("10.0.0.0/24", nil, 65536)
+	p, err := newChunkPlan("10.0.0.0/24", nil)
 	require.NoError(t, err)
 
 	assert.Equal(t, 4, p.chunkCount())
@@ -42,7 +42,7 @@ func TestNewChunkPlanSlash24IsChunked(t *testing.T) {
 }
 
 func TestNewChunkPlanSlash16IsChunkedAndLazy(t *testing.T) {
-	p, err := newChunkPlan("10.0.0.0/16", nil, 65536)
+	p, err := newChunkPlan("10.0.0.0/16", nil)
 	require.NoError(t, err)
 
 	assert.Equal(t, 1024, p.chunkCount())
@@ -59,13 +59,13 @@ func TestNewChunkPlanSlash16IsChunkedAndLazy(t *testing.T) {
 }
 
 func TestNewChunkPlanPartialFinalChunk(t *testing.T) {
-	p, err := newChunkPlan("10.0.0.0/22", nil, 65536)
+	p, err := newChunkPlan("10.0.0.0/22", nil)
 	require.NoError(t, err)
 	assert.Equal(t, 16, p.chunkCount())
 	assert.Equal(t, 1024, p.totalAddresses())
 
 	// /27 is smaller than one chunk.
-	p2, err := newChunkPlan("10.0.0.0/27", nil, 65536)
+	p2, err := newChunkPlan("10.0.0.0/27", nil)
 	require.NoError(t, err)
 	assert.Equal(t, 1, p2.chunkCount())
 	assert.Equal(t, 32, p2.totalAddresses())
@@ -73,7 +73,7 @@ func TestNewChunkPlanPartialFinalChunk(t *testing.T) {
 }
 
 func TestNewChunkPlanSlash32(t *testing.T) {
-	p, err := newChunkPlan("10.0.0.7/32", nil, 65536)
+	p, err := newChunkPlan("10.0.0.7/32", nil)
 	require.NoError(t, err)
 
 	assert.Equal(t, 1, p.chunkCount())
@@ -85,7 +85,7 @@ func TestNewChunkPlanSlash32(t *testing.T) {
 }
 
 func TestChunkPlanExcludesIgnoredAddresses(t *testing.T) {
-	p, err := newChunkPlan("10.0.0.0/26", []string{"10.0.0.1", "10.0.0.2"}, 65536)
+	p, err := newChunkPlan("10.0.0.0/26", []string{"10.0.0.1", "10.0.0.2"})
 	require.NoError(t, err)
 
 	assert.Equal(t, 2, p.ignoredCount())
@@ -99,27 +99,34 @@ func TestChunkPlanExcludesIgnoredAddresses(t *testing.T) {
 }
 
 func TestChunkPlanIgnoresAddressesOutsideRange(t *testing.T) {
-	p, err := newChunkPlan("10.0.0.0/26", []string{"192.168.1.1"}, 65536)
+	p, err := newChunkPlan("10.0.0.0/26", []string{"192.168.1.1"})
 	require.NoError(t, err)
 	// Outside the range, so it does not count against progress.
 	assert.Equal(t, 0, p.ignoredCount())
 	assert.Len(t, p.chunk(0).Targets, 64)
 }
 
-func TestNewChunkPlanRejectsTooLargeRange(t *testing.T) {
-	_, err := newChunkPlan("10.0.0.0/12", nil, 65536)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "exceeds the maximum")
+func TestNewChunkPlanAcceptsSlash12(t *testing.T) {
+	p, err := newChunkPlan("10.0.0.0/12", nil)
+	require.NoError(t, err)
+
+	assert.Equal(t, 1<<20, p.totalAddresses())
+	assert.Equal(t, 1<<14, p.chunkCount())
+
+	last := p.chunk(1<<14 - 1)
+	require.Len(t, last.Targets, 64)
+	assert.Equal(t, "10.15.255.192", last.Targets[0])
+	assert.Equal(t, "10.15.255.255", last.Targets[63])
 }
 
 func TestNewChunkPlanRejectsInvalidInput(t *testing.T) {
-	_, err := newChunkPlan("not-a-cidr", nil, 65536)
+	_, err := newChunkPlan("not-a-cidr", nil)
 	require.Error(t, err)
 
-	_, err = newChunkPlan("2001:db8::/64", nil, 65536)
+	_, err = newChunkPlan("2001:db8::/64", nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "IPv4")
 
-	_, err = newChunkPlan("10.0.0.5/24", nil, 65536)
+	_, err = newChunkPlan("10.0.0.5/24", nil)
 	require.NoError(t, err, "a host bit set in the CIDR is masked, not rejected")
 }

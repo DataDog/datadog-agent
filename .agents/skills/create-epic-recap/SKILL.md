@@ -3,7 +3,7 @@ name: create-epic-recap
 description: "Use when an engineer or manager asks to recap, summarize, or post an update on a Jira Epic — a progress update for an in-progress Epic (how far along it is, what's shipped so far, what's next) or a resolution recap for a finished one. Gathers child-issue progress, merged GitHub PRs, release notes, and Epic/child comments, previews a stakeholder-ready recap, and posts only after approval."
 argument-hint: "<EPIC-KEY e.g. OTAGENT-820> [--dry-run]"
 model: sonnet
-allowed-tools: Bash, Read, Write, Glob, Grep, AskUserQuestion, mcp__atlassian__getJiraIssue, mcp__atlassian__searchJiraIssuesUsingJql, mcp__atlassian__getJiraIssueRemoteIssueLinks, mcp__atlassian__addCommentToJiraIssue, mcp__atlassian__getAccessibleAtlassianResources
+allowed-tools: Bash, Read, Write, Glob, Grep, AskUserQuestion, mcp__atlassian__getJiraIssue, mcp__atlassian__searchJiraIssuesUsingJql, mcp__atlassian__listJiraIssueComments, mcp__atlassian__addOrEditJiraIssueComment, mcp__atlassian__getAccessibleAtlassianResources
 ---
 
 Generate a recap for the Jira Epic **$ARGUMENTS**, aggregating child-issue progress, merged GitHub PRs, and release notes. The recap adapts to the Epic's state: a **progress update** while it's in flight (how far along it is, what's shipped so far, what's next) or a **resolution recap** once it's done — see *Determine the recap mode* in Step 2. Show a preview and post it as a comment on the Epic **only after explicit user approval**. This lets an engineer communicate progress or resolution to PMs and stakeholders without losing flow (motivation: [OTAGENT-1038](https://datadoghq.atlassian.net/browse/OTAGENT-1038)).
@@ -42,7 +42,7 @@ Saved draft to /tmp/OTAGENT-304-recap.md
 
 ## Step 2: Fetch the Epic
 
-Call the **Fetch issue** tool (see `references/runtime-tooling.md`) requesting fields `summary, description, status, issuetype, labels, assignee, reporter` **and the Epic's comments** (Cursor: `comment_limit: 20`; Claude Code: add `"comment"` to the `fields` array with `responseContentFormat: "markdown"`). See *Reading comments* in `references/runtime-tooling.md`.
+Call the **Fetch issue** tool (see `references/runtime-tooling.md`) requesting fields `summary, description, status, issuetype, labels, assignee, reporter` **and the Epic's comments** (Cursor: `comment_limit: 20`, Claude Code: a separate `listJiraIssueComments` call). See *Reading comments* in `references/runtime-tooling.md`.
 
 Validate:
 - If the issue cannot be found, stop and inform the user.
@@ -50,7 +50,7 @@ Validate:
 
 **Determine the recap mode** (`epic_mode`), used from here on to shape wording and sections:
 - If `--mode` was passed in Step 1, use it verbatim.
-- Otherwise auto-detect from the Epic's `status.category` (accept `status.statusCategory.key` too): category `Done` → `resolution`; anything else (`indeterminate`/In Progress, `new`/To Do) → `progress`.
+- Otherwise auto-detect from the Epic's `status.category` (accept `status.statusCategory.key` or `status.statusCategory.name` too). Category `Done` → `resolution`, anything else (`indeterminate`/In Progress, `new`/To Do) → `progress`.
 - `resolution` = the Epic is finished, produce a "Resolution recap". `progress` = the Epic is still in flight, produce a "Progress update" (how far along it is, what's shipped so far, what's next).
 
 **Read the Epic comments** you fetched: skim the most recent ones for context that is not in the description or PRs — decisions, scope changes, blockers, and (especially in `progress` mode) status updates on how far along the work is. Capture this as `epic_comment_context` for `{{summary}}` and the progress narrative.
@@ -59,21 +59,21 @@ Keep `summary`, `description`, `status`, `labels`, `epic_mode`, and `epic_commen
 
 ## Step 3: Fetch child issues
 
-Call the **Search children** tool with the Epic-children JQL (see `references/runtime-tooling.md`), `fields: summary, status, issuetype, assignee, labels`, limit `50`. On Claude Code, also request `customfield_10000` in this call so Step 4 Phase A2 counts come back for free. If the response spills to a file, parse with `jq`.
+Call the **Search children** tool with the Epic-children JQL (see `references/runtime-tooling.md`), `fields: summary, status, issuetype, assignee, labels`, limit `50`, and page until every child is in (Claude Code: pass `nextPageToken` until `isLast` is true). On Claude Code, also request `customfield_10000` in this call so Step 4 Phase A2 counts come back for free. If the response spills to a file, parse with `jq`.
 
-Collect each child's `key`, `summary`, `status.name`, and `status.category` (accept `status.statusCategory.key` too).
+Collect each child's `key`, `summary`, `status.name`, and `status.category` (accept `status.statusCategory.key` or `status.statusCategory.name` too).
 
 **Classify children by status category** into three buckets:
-- `done_children` — category `Done` (statuses like `Done`, `Closed`, `Resolved`).
-- `in_progress_children` — category `indeterminate` (In Progress, In Review, etc.).
-- `todo_children` — category `new` (To Do, Backlog, etc.).
+- `done_children`: category `Done` (statuses like `Done`, `Closed`, `Resolved`).
+- `in_progress_children`: category `indeterminate`, named `In Progress` (statuses like In Progress, In Review).
+- `todo_children`: category `new`, named `To Do` (statuses like To Do, Backlog).
 
 Compute progress counts for rendering: `done = len(done_children)`, `total = <count of all children>`, `percent = round(100 * done / total)` (guard against `total == 0`).
 
 - In **`resolution`** mode, PR discovery and the recap body are driven by `done_children`; unfinished items go into `skipped_children` and are only mentioned if asked (as before).
 - In **`progress`** mode, `done_children` still drive PR discovery (merged PRs), while `in_progress_children` and `todo_children` are surfaced in the `Progress` section as remaining work.
 
-**Read comments on the relevant child issues too** — useful context often lives only in task comments, so don't skip them. For each relevant child (in `resolution` mode: `done_children`; in `progress` mode: prioritise `in_progress_children`, then `done_children`), call the **Fetch issue** tool individually with `comment_limit` / `fields:["comment"]` and skim the latest comments. Do **not** request the `comment` field in the bulk *Search children* call (it blows up the response — see *Large responses* / *Reading comments* in `references/runtime-tooling.md`). Bound the work: cap at ~10 issues and the latest ~10 comments each; capture anything material as `child_comment_context`.
+**Read comments on the relevant child issues too**: useful context often lives only in task comments, so don't skip them. In `resolution` mode the relevant children are `done_children`. In `progress` mode, take `in_progress_children` first, then `done_children`. For each one, read its comments individually (Cursor: **Fetch issue** with `comment_limit`, Claude Code: `listJiraIssueComments`) and skim the latest ones. Do **not** request the `comment` field in the bulk *Search children* call (it blows up the response, see *Large responses* / *Reading comments* in `references/runtime-tooling.md`). Bound the work: cap at ~10 issues and the latest ~10 comments each, and capture anything material as `child_comment_context`.
 
 An empty list of completed children is fine — some Epics are resolved by PRs that reference the Epic key directly. Continue with just `<EPIC-KEY>` as the search term.
 
@@ -214,7 +214,7 @@ If `--dry-run` was set, skip the question and jump to Step 12 with `cancel` sema
 
 Call the **Post comment** tool (see `references/runtime-tooling.md`) with the rendered markdown from Step 9 (including the attribution footer). Do not set `visibility`/`commentVisibility` — this is a regular comment.
 
-**POST-action verification:** re-fetch the Epic (Cursor: `comment_limit=5`; Claude Code: `fields: ["comment"]`) and confirm the new comment is present (match the footer string `Generated by create-epic-recap`). If verification fails, surface the error and do not retry automatically.
+**POST-action verification:** re-fetch the Epic's latest comments (Cursor: **Fetch issue** with `comment_limit=5`, Claude Code: `listJiraIssueComments` with `orderBy: "-created"`, `maxResults: 5`) and confirm the new comment is present (its footer reads `Generated by` and links `create-epic-recap`). If verification fails, surface the error and do not retry automatically.
 
 On success, print:
 

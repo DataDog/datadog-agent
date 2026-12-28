@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/env"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/setup/common"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/setup/config"
 )
@@ -169,4 +170,19 @@ func TestSetConfigNetworkMonitoringKeepsSecurityProducts(t *testing.T) {
 	require.NotNil(t, s.Config.SystemProbeYAML)
 	assert.Equal(t, config.BoolToPtr(true), s.Config.SystemProbeYAML.RuntimeSecurityConfig.Enabled)
 	assert.Equal(t, config.BoolToPtr(true), s.Config.SystemProbeYAML.NetworkConfig.Enabled)
+}
+
+func TestSetConfigInstallerRegistries(t *testing.T) {
+	t.Setenv("DD_INSTALLER_REGISTRY_USERNAME", "user")
+	t.Setenv("DD_INSTALLER_REGISTRY_PASSWORD", "pass")
+
+	s := &common.Setup{}
+	setConfigInstallerRegistries(s)
+
+	assert.Equal(t, config.DatadogConfigInstallerRegistry{Username: "user", Password: "pass"}, s.Config.DatadogYAML.Installer.Registry)
+}
+
+func TestGetLibraryVersionIISRum(t *testing.T) {
+	e := &env.Env{ApmLibraries: map[env.ApmLibLanguage]env.ApmLibVersion{"iis-rum": ""}}
+	assert.Equal(t, "1", getLibraryVersion(e, common.DatadogAPMLibraryIISRumPackage))
 }

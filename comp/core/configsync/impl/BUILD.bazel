@@ -6,7 +6,6 @@ go_library(
     srcs = [
         "module.go",
         "sync.go",
-        "test_common.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/comp/core/configsync/impl",
     visibility = ["//visibility:public"],
@@ -15,21 +14,18 @@ go_library(
         "//comp/core/configsync/def",
         "//comp/core/ipc/def",
         "//comp/core/ipc/httphelpers",
-        "//comp/core/ipc/mock",
         "//comp/core/log/def",
-        "//comp/core/log/mock",
         "//comp/def",
         "//pkg/config/basic",
         "//pkg/config/helper",
         "//pkg/config/model",
-        "@com_github_stretchr_testify//assert",
-        "@com_github_stretchr_testify//require",
     ],
 )
 
 dd_agent_go_test(
     name = "impl_test",
     srcs = [
+        "common_test.go",
         "module_integration_test.go",
         "module_test.go",
         "sync_integration_test.go",

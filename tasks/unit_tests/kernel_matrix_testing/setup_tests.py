@@ -8,37 +8,9 @@ from unittest.mock import MagicMock, patch
 from invoke.context import Context, MockContext
 
 from tasks.kernel_matrix_testing.setup import _topological_sort_requirements, check_requirements
-from tasks.kernel_matrix_testing.setup.common import Pulumi
 from tasks.kernel_matrix_testing.setup.requirement import Requirement, RequirementState
 from tasks.kernel_matrix_testing.setup.utils import _patch_config_lines, ensure_options_in_config
 from tasks.libs.common.status import Status
-
-
-class TestPulumiRequirement(unittest.TestCase):
-    def test_pulumi_user_logged_in(self):
-        logged_out_output = """
-        Backend
-Name           pulumi.com
-URL            https://app.pulumi.com
-User           Unknown
-Organizations
-Token type     personal
-"""
-
-        with patch("tasks.kernel_matrix_testing.setup.common.bazel", return_value=logged_out_output):
-            self.assertEqual(Pulumi()._check_user_logged_in(MockContext()).state, Status.FAIL)
-
-        logged_in_output = """
-Backend
-Name           COMPNAME
-URL            file://~
-User           user.name
-Organizations
-Token type     personal
-"""
-
-        with patch("tasks.kernel_matrix_testing.setup.common.bazel", return_value=logged_in_output):
-            self.assertEqual(Pulumi()._check_user_logged_in(MockContext()).state, Status.OK)
 
 
 class MockContextWithTempFile:

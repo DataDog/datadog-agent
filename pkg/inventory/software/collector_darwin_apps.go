@@ -8,6 +8,7 @@
 package software
 
 import (
+	"context"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -37,35 +38,22 @@ func getLocalUsers() ([]string, []*Warning) {
 		return users, warnings
 	}
 
-	// Directories to skip - these are not real user home directories
-	skipDirs := map[string]bool{
-		"Shared":     true,
-		"Guest":      true,
-		".localized": true,
-	}
-
 	for _, entry := range entries {
-		if !entry.IsDir() {
+		if !entry.IsDir() || !isLocalUserDirName(entry.Name()) {
 			continue
 		}
 
-		name := entry.Name()
-
-		// Skip hidden directories (starting with .)
-		if strings.HasPrefix(name, ".") {
-			continue
-		}
-
-		// Skip known system directories
-		if skipDirs[name] {
-			continue
-		}
-
-		userPath := filepath.Join("/Users", name)
+		userPath := filepath.Join("/Users", entry.Name())
 		users = append(users, userPath)
 	}
 
 	return users, warnings
+}
+
+// isLocalUserDirName reports whether a directory directly under /Users is a real
+// user home directory rather than a hidden or shared system directory.
+func isLocalUserDirName(name string) bool {
+	return name != "" && !strings.HasPrefix(name, ".") && name != "Shared" && name != "Guest"
 }
 
 // appPkgLookup holds info needed for PKG install source lookup
@@ -140,98 +128,18 @@ func (c *applicationsCollector) Collect() ([]*Entry, []*Warning, error) {
 				return nil
 			}
 
-			// Don't descend into .app bundles - they're bundles, not folders to scan
-			// We'll process this .app and then skip its contents
-
-			infoPlistPath := filepath.Join(appPath, "Contents", "Info.plist")
-
-			// Check if Info.plist exists (valid app bundle)
-			if _, err := os.Stat(infoPlistPath); os.IsNotExist(err) {
-				return fs.SkipDir // Skip invalid bundles
+			entry, plistData, warning := buildAppBundleEntry(context.Background(), appPath, currentUsername)
+			if warning != nil {
+				warnings = append(warnings, warning)
 			}
+			if entry != nil {
+				entries = append(entries, entry)
+				itemsForPublisher = append(itemsForPublisher, entryWithPath{entry: entry, path: appPath, plistData: plistData})
 
-			plistData, err := readPlistFile(infoPlistPath)
-			if err != nil {
-				warnings = append(warnings, warnf("failed to read Info.plist for %s: %v", d.Name(), err))
-				return fs.SkipDir
-			}
-
-			// Get display name (prefer CFBundleDisplayName, fall back to CFBundleName)
-			displayName := plistData["CFBundleDisplayName"]
-			if displayName == "" {
-				displayName = plistData["CFBundleName"]
-			}
-			if displayName == "" {
-				// Use the app bundle name without .app extension
-				displayName = strings.TrimSuffix(d.Name(), ".app")
-			}
-
-			// Get version (prefer CFBundleShortVersionString, fall back to CFBundleVersion)
-			version := plistData["CFBundleShortVersionString"]
-			if version == "" {
-				version = plistData["CFBundleVersion"]
-			}
-
-			// Get bundle identifier as product code
-			bundleID := plistData["CFBundleIdentifier"]
-
-			// Get install date from file modification time
-			var installDate string
-			if info, err := os.Stat(appPath); err == nil {
-				installDate = info.ModTime().UTC().Format(time.RFC3339)
-			}
-
-			// Determine the software type and installation source
-			// Priority: 1) System app, 2) Mac App Store, 3) PKG installer, 4) Manual (drag-and-drop)
-			source := softwareTypeApp
-			installSource := installSourceManual
-			needsPkgLookup := false
-
-			// Check if this is an Apple system app (from /System/Applications)
-			if strings.HasPrefix(appPath, "/System/Applications/") {
-				source = softwareTypeSystemApp
-				installSource = "" // System apps are pre-installed, no install source
-			} else {
-				// Check if this is a Mac App Store app by looking for _MASReceipt folder
-				// MAS apps store their receipt inside the bundle, not in /var/db/receipts
-				masReceiptPath := filepath.Join(appPath, "Contents", "_MASReceipt", "receipt")
-				if _, err := os.Stat(masReceiptPath); err == nil {
-					source = softwareTypeMAS
-					installSource = installSourceMAS
+				// Queue for parallel pkgutil lookup if needed
+				if appNeedsPkgLookup(entry) {
+					itemsForPkgLookup = append(itemsForPkgLookup, appPkgLookup{entry: entry, appPath: appPath})
 				}
-				needsPkgLookup = true
-			}
-
-			// Determine architecture
-			is64Bit := runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64"
-
-			// Check bundle integrity
-			status := statusInstalled
-			brokenReason := checkAppBundleIntegrity(appPath, plistData)
-			if brokenReason != "" {
-				status = statusBroken
-			}
-
-			entry := &Entry{
-				DisplayName:   displayName,
-				Version:       version,
-				InstallDate:   installDate,
-				Source:        source,
-				ProductCode:   bundleID,
-				Status:        status,
-				BrokenReason:  brokenReason,
-				Is64Bit:       is64Bit,
-				InstallSource: installSource,
-				InstallPath:   appPath,
-				UserSID:       currentUsername, // Set username for per-user apps (empty for system-wide)
-			}
-
-			entries = append(entries, entry)
-			itemsForPublisher = append(itemsForPublisher, entryWithPath{entry: entry, path: appPath, plistData: plistData})
-
-			// Queue for parallel pkgutil lookup if needed
-			if needsPkgLookup {
-				itemsForPkgLookup = append(itemsForPkgLookup, appPkgLookup{entry: entry, appPath: appPath})
 			}
 
 			// Skip descending into the .app bundle (it's a bundle, not a folder to scan)
@@ -250,4 +158,94 @@ func (c *applicationsCollector) Collect() ([]*Entry, []*Warning, error) {
 	populatePublishersParallel(itemsForPublisher)
 
 	return entries, warnings, nil
+}
+
+// bundleVersion returns the version in an Info.plist: CFBundleShortVersionString,
+// falling back to CFBundleVersion.
+func bundleVersion(plistData map[string]string) string {
+	if version := plistData["CFBundleShortVersionString"]; version != "" {
+		return version
+	}
+	return plistData["CFBundleVersion"]
+}
+
+// buildAppBundleEntry builds the entry for one .app bundle from its Info.plist.
+// It returns a nil entry when the directory is not a valid bundle. Publisher and
+// PKG install source are filled in later, in bulk, by the caller.
+func buildAppBundleEntry(ctx context.Context, appPath, username string) (*Entry, map[string]string, *Warning) {
+	infoPlistPath := filepath.Join(appPath, "Contents", "Info.plist")
+
+	// Check if Info.plist exists (valid app bundle)
+	if _, err := os.Stat(infoPlistPath); os.IsNotExist(err) {
+		return nil, nil, nil
+	}
+
+	plistData, err := readPlistFileContext(ctx, infoPlistPath)
+	if err != nil {
+		return nil, nil, warnf("failed to read Info.plist for %s: %v", filepath.Base(appPath), err)
+	}
+
+	// Get display name (prefer CFBundleDisplayName, fall back to CFBundleName)
+	displayName := plistData["CFBundleDisplayName"]
+	if displayName == "" {
+		displayName = plistData["CFBundleName"]
+	}
+	if displayName == "" {
+		// Use the app bundle name without .app extension
+		displayName = strings.TrimSuffix(filepath.Base(appPath), ".app")
+	}
+
+	version := bundleVersion(plistData)
+
+	// Get install date from file modification time
+	var installDate string
+	if info, err := os.Stat(appPath); err == nil {
+		installDate = info.ModTime().UTC().Format(time.RFC3339)
+	}
+
+	// Determine the software type and installation source
+	// Priority: 1) System app, 2) Mac App Store, 3) PKG installer, 4) Manual (drag-and-drop)
+	source := softwareTypeApp
+	installSource := installSourceManual
+
+	// Check if this is an Apple system app (from /System/Applications)
+	if strings.HasPrefix(appPath, "/System/Applications/") {
+		source = softwareTypeSystemApp
+		installSource = "" // System apps are pre-installed, no install source
+	} else {
+		// Check if this is a Mac App Store app by looking for _MASReceipt folder
+		// MAS apps store their receipt inside the bundle, not in /var/db/receipts
+		masReceiptPath := filepath.Join(appPath, "Contents", "_MASReceipt", "receipt")
+		if _, err := os.Stat(masReceiptPath); err == nil {
+			source = softwareTypeMAS
+			installSource = installSourceMAS
+		}
+	}
+
+	// Check bundle integrity
+	status := statusInstalled
+	brokenReason := checkAppBundleIntegrity(appPath, plistData)
+	if brokenReason != "" {
+		status = statusBroken
+	}
+
+	return &Entry{
+		DisplayName:   displayName,
+		Version:       version,
+		InstallDate:   installDate,
+		Source:        source,
+		ProductCode:   plistData["CFBundleIdentifier"],
+		Status:        status,
+		BrokenReason:  brokenReason,
+		Is64Bit:       runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64",
+		InstallSource: installSource,
+		InstallPath:   appPath,
+		UserSID:       username, // Set username for per-user apps (empty for system-wide)
+	}, plistData, nil
+}
+
+// appNeedsPkgLookup reports whether the PKG receipt index can tell how the app was
+// installed. Apple system apps are pre-installed.
+func appNeedsPkgLookup(e *Entry) bool {
+	return e.Source != softwareTypeSystemApp
 }

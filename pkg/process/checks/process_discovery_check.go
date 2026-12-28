@@ -110,6 +110,7 @@ func (d *ProcessDiscoveryCheck) Run(nextGroupID func() int32, options *RunOption
 	}
 
 	procDiscoveries := pidMapToProcDiscoveries(procs, d.userProbe, d.scrubber)
+	d.scrubber.IncrementCacheAge()
 
 	// For no chunking, set max batch size as number of process discoveries to ensure one chunk
 	runMaxBatchSize := d.maxBatchSize

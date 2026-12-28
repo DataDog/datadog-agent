@@ -1,0 +1,27 @@
+syntax = "proto3";
+
+package datadog.remoteagent.health.v1;
+option go_package = "pkg/proto/pbgo/healthprovider"; // golang
+
+// Provider returns a remote agent's current health issue reports; the Core Agent builds the issues from its registered templates.
+service Provider {
+  // A successful response is complete; an empty response means no active issues, while an error does not mean absence.
+  rpc GetHealthIssues(datadog.remoteagent.health.v1.GetHealthIssuesRequest) returns (datadog.remoteagent.health.v1.GetHealthIssuesResponse);
+}
+
+message GetHealthIssuesRequest {}
+
+// HealthIssueReport says that an issue is active and carries the data its Core-side template needs.
+message HealthIssueReport {
+  // Name of the issue template registered in the Core Agent.
+  string issue_name = 1;
+  // Template variables.
+  map<string, string> context = 2;
+  // Tags appended to the template's default tags.
+  repeated string tags = 3;
+}
+
+message GetHealthIssuesResponse {
+  // At most one report per issue name.
+  repeated HealthIssueReport reports = 1;
+}

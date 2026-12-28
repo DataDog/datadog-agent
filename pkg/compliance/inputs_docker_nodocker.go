@@ -7,12 +7,17 @@
 
 package compliance
 
-import (
-	"context"
+import "context"
 
-	docker "github.com/moby/moby/client"
-)
+// DockerClient is a minimal stub interface used when built without the docker tag.
+type DockerClient interface {
+	Close() error
+}
 
-func newDockerClient(_ context.Context) (docker.APIClient, error) {
+func newDockerClient(_ context.Context) (DockerClient, error) {
+	return nil, ErrIncompatibleEnvironment
+}
+
+func (r *defaultResolver) resolveDocker(_ context.Context, _ InputSpecDocker) (interface{}, error) {
 	return nil, ErrIncompatibleEnvironment
 }

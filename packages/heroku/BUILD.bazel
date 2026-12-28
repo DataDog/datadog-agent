@@ -18,6 +18,7 @@ load("//compliance:package_licenses.bzl", "package_licenses")
 load("//packages/rules:agent_path.bzl", "etc_dir")
 load("//packages/rules:dd_pkg_deb.bzl", "dd_pkg_deb")
 load("//packages/rules:package_naming.bzl", "make_version", "package_name_variables")
+load("//packages/rules:project_license.bzl", "project_license")
 
 package(default_visibility = ["//packages:__subpackages__"])
 
@@ -133,9 +134,29 @@ pkg_filegroup(
     ],
 )
 
+project_license(
+    name = "project_license",
+    project = "agent-heroku",
+)
+
 package_licenses(
-    name = "license_files",
+    name = "collected_licenses",
     src = ":everything",
+)
+
+pkg_filegroup(
+    name = "license_files",
+    srcs = [
+        ":collected_licenses",
+        ":project_license",
+        "//packages:third_party_license_texts",
+    ],
+)
+
+pkg_install(
+    name = "license_files_install",
+    srcs = [":license_files"],
+    destdir_flag = "//:install_dir",
 )
 
 healthcheck_gate(
@@ -149,7 +170,6 @@ pkg_filegroup(
     srcs = [
         ":everything_checked",
         ":license_files",
-        "//packages:third_party_license_texts",
         "//packages/install_dir:install_root",
     ],
     package_variables = ":variables",

@@ -8,11 +8,13 @@ package apiimpl
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/http"
 
 	"go.uber.org/fx"
 
+	"github.com/DataDog/datadog-agent/comp/api/api/apiimpl/observability"
 	api "github.com/DataDog/datadog-agent/comp/api/api/def"
 	grpc "github.com/DataDog/datadog-agent/comp/api/grpcserver/def"
 	"github.com/DataDog/datadog-agent/comp/core/config"
@@ -24,7 +26,7 @@ import (
 // Module defines the fx options for this component.
 func Module() fxutil.Module {
 	return fxutil.Component(
-		fx.Provide(newAPIServer))
+		fx.Provide(newRequestRecorder, newAPIServer))
 }
 
 type apiServer struct {
@@ -34,7 +36,7 @@ type apiServer struct {
 	ipcAddr           net.Addr
 	cmdServer         *http.Server
 	ipcServer         *http.Server
-	telemetry         telemetry.Component
+	recorder          observability.TelemetryMiddlewareFactory
 	endpointProviders []api.EndpointProvider
 	grpcComponent     grpc.Component
 }
@@ -45,19 +47,27 @@ type dependencies struct {
 	Lc                fx.Lifecycle
 	IPC               ipc.Component
 	Cfg               config.Component
-	Telemetry         telemetry.Component
+	Recorder          observability.TelemetryMiddlewareFactory
 	EndpointProviders []api.EndpointProvider `group:"agent_endpoint"`
 	GrpcComponent     grpc.Component
 }
 
 var _ api.Component = (*apiServer)(nil)
 
+func newRequestRecorder(telemetry telemetry.Component, ipc ipc.Component) (observability.TelemetryMiddlewareFactory, error) {
+	getter, err := observability.AuthTagGetter(ipc.GetTLSServerConfig())
+	if err != nil {
+		return nil, fmt.Errorf("unable to load the IPC certificate: %w", err)
+	}
+	return observability.NewTelemetryMiddlewareFactory(telemetry, getter), nil
+}
+
 func newAPIServer(deps dependencies) api.Component {
 
 	server := apiServer{
 		ipc:               deps.IPC,
 		cfg:               deps.Cfg,
-		telemetry:         deps.Telemetry,
+		recorder:          deps.Recorder,
 		endpointProviders: fxutil.GetAndFilterGroup(deps.EndpointProviders),
 		grpcComponent:     deps.GrpcComponent,
 	}

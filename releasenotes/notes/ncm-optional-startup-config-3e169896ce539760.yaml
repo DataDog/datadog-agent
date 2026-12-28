@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    Fix Network Configuration Management checks incorrectly reporting failures
+    for device profiles without a startup configuration command, including
+    FortiOS, JunOS, AOS-W, PAN-OS, and TMOS.

@@ -12,8 +12,10 @@ import (
 	"hash/fnv"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/DataDog/datadog-agent/comp/core/tagger/tags"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/transformers"
 
@@ -215,6 +217,21 @@ func FillK8sPodResourceVersion(p *model.Pod) error {
 	p.Metadata.ResourceVersion = strconv.FormatUint(version, 10)
 
 	return nil
+}
+
+// AppendPodTags appends the tags of a pod to the tags of its model: its tagger tags, its status tag and, when the
+// tagger has no tags for the pod, the tags that the tagger would give.
+func AppendPodTags(podTags []string, p *corev1.Pod, status string, taggerTags []string) []string {
+	podTags = append(podTags, taggerTags...)
+	podTags = append(podTags, "pod_status:"+strings.ToLower(status))
+	if len(taggerTags) == 0 {
+		for _, volume := range p.Spec.Volumes {
+			if volume.PersistentVolumeClaim != nil && volume.PersistentVolumeClaim.ClaimName != "" {
+				podTags = append(podTags, fmt.Sprintf("%s:%s", tags.KubePersistentVolumeClaim, strings.ToLower(volume.PersistentVolumeClaim.ClaimName)))
+			}
+		}
+	}
+	return podTags
 }
 
 // computeStatus is mostly copied from kubernetes to match what users see in kubectl

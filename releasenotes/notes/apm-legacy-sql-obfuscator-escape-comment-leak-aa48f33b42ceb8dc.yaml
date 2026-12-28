@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    APM: Fix the legacy SQL obfuscator leaking string literal contents when it
+    misreads a backslash inside a string as an escape, or as a literal character,
+    and the rest of the string is then read as a comment.

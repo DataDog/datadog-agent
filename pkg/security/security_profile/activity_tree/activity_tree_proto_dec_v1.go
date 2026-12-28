@@ -318,18 +318,17 @@ func protoDecodeDNSNode(dn *adproto.DNSNode, getIDFromImageTag func(string) uint
 
 	pdn := &DNSNode{
 		MatchedRules: make([]*model.MatchedRule, 0, len(dn.MatchedRules)),
-		Requests:     make([]DNSRequestNode, 0, len(dn.Requests)),
-		NodeBase:     NewNodeBase(),
+		Requests:     make([]*DNSRequestNode, 0, len(dn.Requests)),
 	}
-
-	protoDecodeNodeBase(&pdn.NodeBase, dn.NodeBase, getIDFromImageTag)
 
 	for _, rule := range dn.MatchedRules {
 		pdn.MatchedRules = append(pdn.MatchedRules, protoDecodeProtoMatchedRule(rule))
 	}
 
 	for _, req := range dn.Requests {
-		pdn.Requests = append(pdn.Requests, protoDecodeDNSInfo(req))
+		request := protoDecodeDNSInfo(req)
+		protoDecodeNodeBase(&request.NodeBase, req.NodeBase, getIDFromImageTag)
+		pdn.Requests = append(pdn.Requests, request)
 	}
 
 	return pdn
@@ -417,12 +416,13 @@ func protoDecodeIMDSNode(in *adproto.IMDSNode, getIDFromImageTag func(string) ui
 	return node
 }
 
-func protoDecodeDNSInfo(ev *adproto.DNSInfo) DNSRequestNode {
+func protoDecodeDNSInfo(ev *adproto.DNSInfo) *DNSRequestNode {
 	if ev == nil {
-		return DNSRequestNode{}
+		return &DNSRequestNode{NodeBase: NewNodeBase()}
 	}
 
-	return DNSRequestNode{
+	return &DNSRequestNode{
+		NodeBase: NewNodeBase(),
 		Question: model.DNSQuestion{
 			Name:  ev.Name,
 			Type:  uint16(ev.Type),
@@ -508,7 +508,6 @@ func protoDecodeProtoSocket(sn *adproto.SocketNode, getIDFromImageTag func(strin
 	socketNode := &SocketNode{
 		Family: sn.Family,
 	}
-	socketNode.NodeBase = NewNodeBase()
 
 	for _, bindNode := range sn.GetBind() {
 		psn := &BindNode{
@@ -570,19 +569,17 @@ func ProtoDecodeTimestamp(nanos uint64) time.Time {
 	return time.Unix(0, int64(nanos))
 }
 
-// protoDecodeNodeBase restores the per image tag timestamps of a node and the last anomaly sent for it.
-// Profiles written before last_anomaly_sent existed decode it as 0: no anomaly was sent.
+// protoDecodeNodeBase restores the per image tag timestamps of a node and the last anomaly sent of each image tag.
 func protoDecodeNodeBase(nb *NodeBase, pnb *adproto.NodeBase, getIDFromImageTag func(string) uint64) {
 	if pnb == nil {
 		return
 	}
 	for tag, imageTagTimes := range pnb.Seen {
-		firstSeen := ProtoDecodeTimestamp(imageTagTimes.FirstSeen)
-		lastSeen := ProtoDecodeTimestamp(imageTagTimes.LastSeen)
-		nb.RecordWithTimestamps(getIDFromImageTag(tag), firstSeen, lastSeen)
-	}
-	if pnb.LastAnomalySent != 0 {
-		nb.RecordAnomalySent(ProtoDecodeTimestamp(pnb.LastAnomalySent))
+		id := getIDFromImageTag(tag)
+		nb.RecordWithTimestamps(id, ProtoDecodeTimestamp(imageTagTimes.FirstSeen), ProtoDecodeTimestamp(imageTagTimes.LastSeen))
+		if imageTagTimes.LastAnomalySent != 0 {
+			nb.RecordAnomalySentForImageTag(id, ProtoDecodeTimestamp(imageTagTimes.LastAnomalySent))
+		}
 	}
 }
 

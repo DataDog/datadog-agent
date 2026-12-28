@@ -119,7 +119,7 @@ func TestMessageRoutingEndToEnd(t *testing.T) {
 	p := createTestProviderWithFailover(t, 3)
 	defer p.Stop()
 
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		routerChan := p.NextPipelineChan()
 		msg := createTestMessage(fmt.Sprintf("msg-%d", i), fmt.Sprintf("tailer-%d", i%5))
 		select {
@@ -138,7 +138,7 @@ func TestMessageRoutingEndToEnd(t *testing.T) {
 func TestGracefulShutdownDrainsMessages(t *testing.T) {
 	p := createTestProviderWithFailover(t, 3)
 
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		routerChan := p.NextPipelineChan()
 		routerChan <- createTestMessage("test", "file:/test.log")
 	}

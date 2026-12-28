@@ -1,0 +1,15 @@
+---
+enhancements:
+  - |
+    An SBOM scan with application analyzers, such as ``languages``, that
+    fails now rescans the OS packages alone, as one that runs out of time
+    does, and reports them, marked with the ``datadog:scan:OSFallback``
+    metadata property, when that rescan succeeds. A host scan that hits an
+    I/O error on a failing disk, for example, still sends the OS packages of
+    the host when its package database stays readable. On a target without
+    an OS, such as an image built from scratch, the scan fails as before.
+    The Agent logs a warning with the error, and retries the full scan on
+    the backoff of a failure. After an application scan that runs out of
+    time, the Agent keeps the OS packages and stops retrying, since a retry
+    would run out of time too: an image keeps them until the Agent restarts,
+    and a host scans its OS packages alone until then.

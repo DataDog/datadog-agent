@@ -1,0 +1,47 @@
+load("@bazel_lib//lib:run_binary.bzl", "run_binary")
+load("@bazel_lib//lib:write_source_files.bzl", "write_source_file")
+load("@rules_go//go:def.bzl", "go_binary", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+go_library(
+    name = "pins_lib",
+    srcs = ["main.go"],
+    importpath = "github.com/DataDog/datadog-agent/pkg/util/trivy/pins",
+    visibility = ["//visibility:private"],
+    deps = ["@org_golang_x_mod//modfile"],
+)
+
+go_binary(
+    name = "pins",
+    embed = [":pins_lib"],
+    visibility = ["//visibility:public"],
+)
+
+# bazel run //pkg/util/trivy/pins:write_trivy_pins writes trivy_pins.txt, and
+# bazel test //pkg/util/trivy/pins:write_trivy_pins_test fails when it is stale.
+run_binary(
+    name = "gen_trivy_pins",
+    srcs = ["//:go.mod"],
+    outs = ["trivy_pins.txt.gen"],
+    args = [
+        "$(execpath //:go.mod)",
+        "$(execpath trivy_pins.txt.gen)",
+    ],
+    tool = ":pins",
+)
+
+write_source_file(
+    name = "write_trivy_pins",
+    in_file = ":gen_trivy_pins",
+    out_file = "trivy_pins.txt",
+)
+
+dd_agent_go_test(
+    name = "pins_test",
+    srcs = ["main_test.go"],
+    embed = [":pins_lib"],
+    deps = [
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)

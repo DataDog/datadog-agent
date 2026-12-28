@@ -22,6 +22,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners"
+	ddclient "github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/clients/datadog"
 	"github.com/DataDog/datadog-agent/test/fakeintake/aggregator"
 
 	"github.com/fatih/color"
@@ -32,6 +33,7 @@ import (
 
 type k8sSuite struct {
 	baseSuite[environments.Kubernetes]
+	datadogClient  *datadog.Client
 	newProvisioner func(helmValues string) provisioners.Provisioner
 	skipModes      []string
 }
@@ -39,6 +41,10 @@ type k8sSuite struct {
 func (suite *k8sSuite) SetupSuite() {
 	suite.baseSuite.SetupSuite()
 	suite.clusterName = suite.Env().KubernetesCluster.ClusterName
+
+	ddClient, err := ddclient.NewClient()
+	suite.Require().NoError(err)
+	suite.datadogClient = ddClient
 }
 
 func (suite *k8sSuite) TearDownSuite() {
@@ -208,7 +214,7 @@ func (suite *k8sSuite) TestSBOM() {
 				}
 
 				sendEvent := func(alertType, text string) {
-					if _, err := suite.DatadogClient().PostEvent(&datadog.Event{
+					if _, err := suite.datadogClient.PostEvent(&datadog.Event{
 						Title: pointer.Ptr(suite.T().Name()),
 						Text: pointer.Ptr(fmt.Sprintf(`%%%%%%
 	`+"```"+`

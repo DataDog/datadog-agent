@@ -10,6 +10,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -63,209 +64,213 @@ func (m *mockStream) RecvMsg(any) error            { return nil }
 func TestStreamEntities(t *testing.T) {
 	t.Run("streams events to the client", func(t *testing.T) {
 		store := newWorkloadmetaMock(t)
-		server := newTestServer(store)
-		testContainerID := "container-1"
-		ctx, cancel := context.WithCancel(context.TODO())
-		defer cancel()
-		stream := &mockStream{ctx: ctx}
+		synctest.Test(t, func(t *testing.T) {
+			server := newTestServer(store)
+			testContainerID := "container-1"
+			ctx, cancel := context.WithCancel(context.TODO())
+			defer cancel()
+			stream := &mockStream{ctx: ctx}
 
-		done := make(chan error, 1)
-		go func() {
-			done <- server.StreamEntities(&pb.WorkloadmetaStreamRequest{}, stream)
-		}()
+			done := make(chan error, 1)
+			go func() {
+				done <- server.StreamEntities(&pb.WorkloadmetaStreamRequest{}, stream)
+			}()
 
-		store.Set(&workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: testContainerID},
-		})
+			store.Set(&workloadmeta.Container{
+				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: testContainerID},
+			})
 
-		assert.Eventually(t, func() bool {
-			sent := stream.getSent()
-
+			synctest.Wait()
 			// The first Send is the initial snapshot from Subscribe (might be
 			// empty). Look for at least one response containing the test
 			// container ID.
-			for _, resp := range sent {
-				for _, ev := range resp.Events {
-					if ev.GetContainer().GetEntityId().GetId() == testContainerID {
-						return true
-					}
-				}
+			assert.True(t, sentContainer(stream, testContainerID))
+
+			cancel()
+			select {
+			case err := <-done:
+				assert.NoError(t, err)
+			case <-time.After(5 * time.Second):
+				t.Fatal("StreamEntities did not return after context cancellation")
 			}
-
-			return false
-		}, 5*time.Second, 50*time.Millisecond)
-
-		cancel()
-		select {
-		case err := <-done:
-			assert.NoError(t, err)
-		case <-time.After(5 * time.Second):
-			t.Fatal("StreamEntities did not return after context cancellation")
-		}
+		})
 	})
 
 	t.Run("filters events by kind", func(t *testing.T) {
 		store := newWorkloadmetaMock(t)
-		s := newTestServer(store)
-		testContainerID := "container-1"
-		ctx, cancel := context.WithCancel(context.TODO())
-		defer cancel()
-		stream := &mockStream{ctx: ctx}
+		synctest.Test(t, func(t *testing.T) {
+			s := newTestServer(store)
+			testContainerID := "container-1"
+			ctx, cancel := context.WithCancel(context.TODO())
+			defer cancel()
+			stream := &mockStream{ctx: ctx}
 
-		// Subscribe only to containers
-		req := &pb.WorkloadmetaStreamRequest{
-			Filter: &pb.WorkloadmetaFilter{
-				Kinds: []pb.WorkloadmetaKind{pb.WorkloadmetaKind_CONTAINER},
-			},
-		}
+			// Subscribe only to containers
+			req := &pb.WorkloadmetaStreamRequest{
+				Filter: &pb.WorkloadmetaFilter{
+					Kinds: []pb.WorkloadmetaKind{pb.WorkloadmetaKind_CONTAINER},
+				},
+			}
 
-		done := make(chan error, 1)
-		go func() {
-			done <- s.StreamEntities(req, stream)
-		}()
+			done := make(chan error, 1)
+			go func() {
+				done <- s.StreamEntities(req, stream)
+			}()
 
-		// Store both a pod and a container
-		store.Set(&workloadmeta.KubernetesPod{
-			EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod-1"},
-		})
-		store.Set(&workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: testContainerID},
-		})
+			// Store both a pod and a container
+			store.Set(&workloadmeta.KubernetesPod{
+				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod-1"},
+			})
+			store.Set(&workloadmeta.Container{
+				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: testContainerID},
+			})
 
-		assert.Eventually(t, func() bool {
+			synctest.Wait()
+			assert.True(t, sentContainer(stream, testContainerID))
+
+			// Verify that the filter worked and the pod was not sent
 			for _, resp := range stream.getSent() {
 				for _, ev := range resp.Events {
-					if ev.GetContainer().GetEntityId().GetId() == testContainerID {
-						return true
-					}
+					assert.Nil(t, ev.GetKubernetesPod())
 				}
 			}
-			return false
-		}, 5*time.Second, 50*time.Millisecond)
 
-		// Verify that the filter worked and the pod was not sent
-		for _, resp := range stream.getSent() {
-			for _, ev := range resp.Events {
-				assert.Nil(t, ev.GetKubernetesPod())
+			cancel()
+			select {
+			case err := <-done:
+				assert.NoError(t, err)
+			case <-time.After(5 * time.Second):
+				t.Fatal("StreamEntities did not return after context cancellation")
 			}
-		}
-
-		cancel()
-		select {
-		case err := <-done:
-			assert.NoError(t, err)
-		case <-time.After(5 * time.Second):
-			t.Fatal("StreamEntities did not return after context cancellation")
-		}
+		})
 	})
 
 	t.Run("returns error when send fails", func(t *testing.T) {
 		store := newWorkloadmetaMock(t)
-		s := newTestServer(store)
-		ctx, cancel := context.WithCancel(context.TODO())
-		defer cancel()
+		synctest.Test(t, func(t *testing.T) {
+			s := newTestServer(store)
+			ctx, cancel := context.WithCancel(context.TODO())
+			defer cancel()
 
-		stream := &mockStream{
-			ctx:      ctx,
-			sendFunc: func(*pb.WorkloadmetaStreamResponse) error { return errors.New("test error") },
-		}
+			stream := &mockStream{
+				ctx:      ctx,
+				sendFunc: func(*pb.WorkloadmetaStreamResponse) error { return errors.New("test error") },
+			}
 
-		done := make(chan error, 1)
-		go func() {
-			done <- s.StreamEntities(&pb.WorkloadmetaStreamRequest{}, stream)
-		}()
+			done := make(chan error, 1)
+			go func() {
+				done <- s.StreamEntities(&pb.WorkloadmetaStreamRequest{}, stream)
+			}()
 
-		store.Set(&workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "container-1"},
+			store.Set(&workloadmeta.Container{
+				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "container-1"},
+			})
+
+			select {
+			case err := <-done:
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "test error")
+			case <-time.After(5 * time.Second):
+				t.Fatal("StreamEntities did not return after send error")
+			}
 		})
-
-		select {
-		case err := <-done:
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), "test error")
-		case <-time.After(5 * time.Second):
-			t.Fatal("StreamEntities did not return after send error")
-		}
 	})
 
 	t.Run("returns without error when context is cancelled", func(t *testing.T) {
 		store := newWorkloadmetaMock(t)
-		s := newTestServer(store)
-		ctx, cancel := context.WithCancel(context.TODO())
-		stream := &mockStream{ctx: ctx}
+		synctest.Test(t, func(t *testing.T) {
+			s := newTestServer(store)
+			ctx, cancel := context.WithCancel(context.TODO())
+			stream := &mockStream{ctx: ctx}
 
-		done := make(chan error, 1)
-		go func() {
-			done <- s.StreamEntities(&pb.WorkloadmetaStreamRequest{}, stream)
-		}()
+			done := make(chan error, 1)
+			go func() {
+				done <- s.StreamEntities(&pb.WorkloadmetaStreamRequest{}, stream)
+			}()
 
-		cancel()
+			cancel()
 
-		select {
-		case err := <-done:
-			assert.NoError(t, err)
-		case <-time.After(time.Second):
-			t.Fatal("StreamEntities did not return after context cancellation")
-		}
+			select {
+			case err := <-done:
+				assert.NoError(t, err)
+			case <-time.After(time.Second):
+				t.Fatal("StreamEntities did not return after context cancellation")
+			}
+		})
 	})
 
 	t.Run("returns error when send queue is full", func(t *testing.T) {
 		store := newWorkloadmetaMock(t)
-		s := newTestServer(store)
-		s.sendQueueSize = 1 // Size 1 to test easily the queue full case
+		synctest.Test(t, func(t *testing.T) {
+			s := newTestServer(store)
+			s.sendQueueSize = 1 // Size 1 to test easily the queue full case
 
-		ctx, cancel := context.WithCancel(context.TODO())
-		defer cancel()
+			ctx, cancel := context.WithCancel(context.TODO())
+			defer cancel()
 
-		// Slow sender: takes longer than sendQueueTimeout to process each
-		// event, to fill the queue.
-		sendStarted := make(chan struct{}, 1)
-		stream := &mockStream{
-			ctx: ctx,
-			sendFunc: func(*pb.WorkloadmetaStreamResponse) error {
-				select {
-				case sendStarted <- struct{}{}:
-				default:
-				}
-				time.Sleep(2 * s.sendQueueTimeout)
-				return nil
-			},
-		}
+			// Slow sender: takes longer than sendQueueTimeout to process each
+			// event, to fill the queue.
+			sendStarted := make(chan struct{}, 1)
+			stream := &mockStream{
+				ctx: ctx,
+				sendFunc: func(*pb.WorkloadmetaStreamResponse) error {
+					select {
+					case sendStarted <- struct{}{}:
+					default:
+					}
+					time.Sleep(2 * s.sendQueueTimeout)
+					return nil
+				},
+			}
 
-		done := make(chan error, 1)
-		go func() {
-			done <- s.StreamEntities(&pb.WorkloadmetaStreamRequest{}, stream)
-		}()
+			done := make(chan error, 1)
+			go func() {
+				done <- s.StreamEntities(&pb.WorkloadmetaStreamRequest{}, stream)
+			}()
 
-		// Push the first event and wait for it to reach sendEvents (which
-		// confirms StreamEntities has subscribed and events are flowing).
-		store.Set(&workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "container-0"},
-		})
-		select {
-		case <-sendStarted:
-		case <-time.After(5 * time.Second):
-			t.Fatal("first event was not sent")
-		}
-
-		// Now sendEvents is blocked on the slow Send. Push 2 more events: the
-		// first fills the queue, the second triggers the timeout.
-		for _, container := range []string{"container-1", "container-2"} {
+			// Push the first event and wait for it to reach sendEvents (which
+			// confirms StreamEntities has subscribed and events are flowing).
 			store.Set(&workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: container},
+				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "container-0"},
 			})
-		}
+			select {
+			case <-sendStarted:
+			case <-time.After(5 * time.Second):
+				t.Fatal("first event was not sent")
+			}
 
-		select {
-		case err := <-done:
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), "send queue full")
-		case <-time.After(5 * time.Second):
-			t.Fatal("StreamEntities did not return after send queue timeout")
-		}
+			// Now sendEvents is blocked on the slow Send. Push 2 more events: the
+			// first fills the queue, the second triggers the timeout.
+			for _, container := range []string{"container-1", "container-2"} {
+				store.Set(&workloadmeta.Container{
+					EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: container},
+				})
+			}
+
+			select {
+			case err := <-done:
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "send queue full")
+			case <-time.After(5 * time.Second):
+				t.Fatal("StreamEntities did not return after send queue timeout")
+			}
+		})
 	})
 }
 
+func sentContainer(stream *mockStream, id string) bool {
+	for _, resp := range stream.getSent() {
+		for _, ev := range resp.Events {
+			if ev.GetContainer().GetEntityId().GetId() == id {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Create the store outside the synctest bubble: its start hook derives from the
+// process-wide main context, which must not be bound to a single bubble.
 func newWorkloadmetaMock(t *testing.T) workloadmetamock.Mock {
 	return fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		core.MockBundle(),

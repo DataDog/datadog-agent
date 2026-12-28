@@ -29,21 +29,52 @@ func StartEventMonitor(tb testing.TB, callback PreStartCallback) {
 	if !sysconfig.ProcessEventDataStreamSupported() {
 		tb.Skip("Process event data stream not supported on this kernel")
 	}
-	emconfig := emconfig.NewConfig()
-	secconfig, err := secconfig.NewConfig()
-	require.NoError(tb, err)
-
-	// disable the CWS part (similar to running USM/CNM only)
-	secmodule.DisableRuntimeSecurity(secconfig)
-
-	// Needed for the socket creation to work
-	require.NoError(tb, os.MkdirAll("/opt/datadog-agent/run/", 0755))
-
-	opts := eventmonitor.Opts{}
-	evm, err := eventmonitor.NewEventMonitor(emconfig, secconfig, "test-hostname", opts)
+	evm, err := newEventMonitor()
 	require.NoError(tb, err)
 	require.NoError(tb, evm.Init())
 	callback(tb, evm)
 	require.NoError(tb, evm.Start())
 	tb.Cleanup(evm.Close)
+}
+
+// NewStartedEventMonitor creates and starts an event monitor that is not tied to
+// any test. The caller owns it and must close it, or let it live until the test
+// binary exits. callback runs after Init and before Start, to register clients.
+//
+// Callers must check sysconfig.ProcessEventDataStreamSupported first.
+func NewStartedEventMonitor(callback func(evm *eventmonitor.EventMonitor) error) (*eventmonitor.EventMonitor, error) {
+	evm, err := newEventMonitor()
+	if err != nil {
+		return nil, err
+	}
+	if err := evm.Init(); err != nil {
+		return nil, err
+	}
+	if err := callback(evm); err != nil {
+		evm.Close()
+		return nil, err
+	}
+	if err := evm.Start(); err != nil {
+		evm.Close()
+		return nil, err
+	}
+	return evm, nil
+}
+
+func newEventMonitor() (*eventmonitor.EventMonitor, error) {
+	emconfig := emconfig.NewConfig()
+	secconfig, err := secconfig.NewConfig()
+	if err != nil {
+		return nil, err
+	}
+
+	// disable the CWS part (similar to running USM/CNM only)
+	secmodule.DisableRuntimeSecurity(secconfig)
+
+	// Needed for the socket creation to work
+	if err := os.MkdirAll("/opt/datadog-agent/run/", 0755); err != nil {
+		return nil, err
+	}
+
+	return eventmonitor.NewEventMonitor(emconfig, secconfig, "test-hostname", eventmonitor.Opts{})
 }

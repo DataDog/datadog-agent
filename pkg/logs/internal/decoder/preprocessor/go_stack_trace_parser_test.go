@@ -78,7 +78,6 @@ func TestGoValidRegisterLine_RealDumps(t *testing.T) {
 		{"riscv64 packed a0/a7", "a0 0x1\ta7 0x8"},
 	}
 	for _, tc := range cases {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			assert.True(t, goValidRegisterLine([]byte(tc.line)),
 				"expected to accept register line: %q", tc.line)
@@ -146,7 +145,6 @@ func TestGoValidRegisterLine_Injections(t *testing.T) {
 		{"valid pair with trailing space", "rax 0xff "},
 	}
 	for _, tc := range rejects {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			assert.False(t, goValidRegisterLine([]byte(tc.line)),
 				"expected to reject line: %q", tc.line)
@@ -223,7 +221,6 @@ func TestGoIsRegisterDumpStart_PerArchLeaders(t *testing.T) {
 		{"riscv64 (ra packed)", "ra 0xdeadbeef\tsp 0xff"},
 	}
 	for _, tc := range accepts {
-		tc := tc
 		t.Run("accept_"+tc.arch, func(t *testing.T) {
 			assert.True(t, goIsRegisterDumpStart([]byte(tc.line)),
 				"expected register-dump start for %s: %q", tc.arch, tc.line)
@@ -254,7 +251,6 @@ func TestGoIsRegisterDumpStart_PerArchLeaders(t *testing.T) {
 		{"empty", ""},
 	}
 	for _, tc := range rejects {
-		tc := tc
 		t.Run("reject_"+tc.name, func(t *testing.T) {
 			assert.False(t, goIsRegisterDumpStart([]byte(tc.line)),
 				"did not expect register-dump start: %q", tc.line)
@@ -275,7 +271,6 @@ func TestGoStackTraceParser_PerArchRegDumpAggregated(t *testing.T) {
 		{"riscv64", []string{"ra 0xdeadbeef\tsp 0xff", "gp 0x1\ttp 0x2", "pc 0x100\tt0 0x3"}},
 	}
 	for _, tc := range cases {
-		tc := tc
 		t.Run(tc.arch, func(t *testing.T) {
 			p := NewGoStackTraceParser()
 			require.True(t, p.IsStart([]byte("SIGSEGV: segmentation violation")))

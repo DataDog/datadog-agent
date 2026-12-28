@@ -81,7 +81,7 @@ func TestReportCheckEventsConcurrentStatusRead(t *testing.T) {
 		}
 	})
 
-	for i := 0; i < 2000; i++ {
+	for range 2000 {
 		event := &CheckEvent{
 			RuleID: "rule-1",
 			Result: CheckPassed,

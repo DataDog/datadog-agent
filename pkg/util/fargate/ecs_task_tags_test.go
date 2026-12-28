@@ -14,7 +14,10 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/tagger/types"
 )
 
-const testTaskARNTag = "task_arn:arn:aws:ecs:us-east-1:123456789012:task/cluster/0123456789abcdef"
+const (
+	testTaskARN    = "arn:aws:ecs:us-east-1:123456789012:task/cluster/0123456789abcdef"
+	testTaskARNTag = "task_arn:" + testTaskARN
+)
 
 type fakeGlobalTagger struct {
 	tags        []string
@@ -54,6 +57,13 @@ func TestECSTaskTagsElsewhere(t *testing.T) {
 			assert.False(t, tagger.called, "the tagger isn't queried")
 		})
 	}
+}
+
+func TestTaskARN(t *testing.T) {
+	// the ARN itself contains colons, so only the tag's prefix may be stripped
+	assert.Equal(t, testTaskARN, TaskARN([]string{"cluster_name:cluster", testTaskARNTag}))
+	assert.Empty(t, TaskARN([]string{"cluster_name:cluster", "task_family:web"}))
+	assert.Empty(t, TaskARN(nil))
 }
 
 func TestHasTaskARN(t *testing.T) {

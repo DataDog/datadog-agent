@@ -65,18 +65,29 @@ func getDockerSelfInspect(wmeta option.Option[workloadmeta.Component]) ([]byte, 
 	}
 	var out bytes.Buffer
 	json.Indent(&out, jsonStats, "", "\t") //nolint:errcheck
-	serialized := out.Bytes()
 
-	// replace all Image: sha256:xxx with a resolved image name
-	imgRx := regexp.MustCompile(`\"Image\": \"sha256:\w+"`)
-	replFunc := func(s []byte) []byte {
-		m := string(s[10 : len(s)-1])
-		shaResolvedInspect, _ := du.ResolveImageName(context.TODO(), m)
-		return []byte(shaResolvedInspect)
-	}
-	serialized = imgRx.ReplaceAllFunc(serialized, replFunc)
+	return resolveImageIDs(out.Bytes(), func(id string) (string, error) {
+		return du.ResolveImageName(context.TODO(), id)
+	}), nil
+}
 
-	return serialized, nil
+var imageIDField = regexp.MustCompile(`"Image": "(sha256:\w+)"`)
+
+// resolveImageIDs replaces the image ID of each "Image" field of an indented
+// JSON inspect with the name resolve gives it, and keeps the ID when resolve
+// fails or gives an empty name.
+func resolveImageIDs(inspect []byte, resolve func(string) (string, error)) []byte {
+	return imageIDField.ReplaceAllFunc(inspect, func(field []byte) []byte {
+		name, err := resolve(string(imageIDField.FindSubmatch(field)[1]))
+		if err != nil || name == "" {
+			return field
+		}
+		value, err := json.Marshal(name)
+		if err != nil {
+			return field
+		}
+		return append([]byte(`"Image": `), value...)
+	})
 }
 
 func getDockerPs() ([]byte, error) {

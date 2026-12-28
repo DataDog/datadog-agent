@@ -9,6 +9,7 @@ package common
 
 import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
@@ -32,7 +33,13 @@ type TypedHandlers[P TypedObject[P]] struct {
 
 // BeforeMarshalling sets the kind and the API version of the resource, which typed informers do not set.
 func (TypedHandlers[P]) BeforeMarshalling(ctx processors.ProcessorContext, resource, _ interface{}) (skip bool) {
-	objectKind := resource.(P).GetObjectKind()
+	SetTypeMeta(ctx, resource.(P))
+	return
+}
+
+// SetTypeMeta sets the kind and the API version of the collector of a context on a resource.
+func SetTypeMeta(ctx processors.ProcessorContext, r runtime.Object) {
+	objectKind := r.GetObjectKind()
 	// Typed resources embed TypeMeta, which keeps the API version as given instead of parsing it.
 	if typeMeta, ok := objectKind.(*metav1.TypeMeta); ok {
 		typeMeta.APIVersion = ctx.GetAPIVersion()
@@ -40,11 +47,14 @@ func (TypedHandlers[P]) BeforeMarshalling(ctx processors.ProcessorContext, resou
 		return
 	}
 	objectKind.SetGroupVersionKind(schema.FromAPIVersionAndKind(ctx.GetAPIVersion(), ctx.GetKind()))
-	return
 }
 
-// ResourceList converts a typed list of resources to a list of interfaces.
+// ResourceList converts a typed list of resources to a list of interfaces. The content of an informer is already a
+// list of interfaces.
 func (TypedHandlers[P]) ResourceList(_ processors.ProcessorContext, list interface{}) []interface{} {
+	if resources, ok := list.([]interface{}); ok {
+		return resources
+	}
 	resourceList := list.([]P)
 	resources := make([]interface{}, 0, len(resourceList))
 	for _, resource := range resourceList {
@@ -75,16 +85,27 @@ func (TypedHandlers[P]) ResourceVersion(_ processors.ProcessorContext, resource,
 
 // ScrubBeforeExtraction removes sensitive annotations and labels from the resource.
 func (TypedHandlers[P]) ScrubBeforeExtraction(_ processors.ProcessorContext, resource interface{}) {
-	r := resource.(P)
+	RedactMetadata(resource.(P))
+}
+
+// RedactMetadata replaces the values of the sensitive annotations and labels of a resource.
+func RedactMetadata(r metav1.Object) {
 	annotations, labels := r.GetAnnotations(), r.GetLabels()
 	redact.RemoveSensitiveAnnotationsAndLabels(annotations, labels)
-	// Some objects, such as unstructured ones, return copies of their maps.
-	r.SetAnnotations(annotations)
-	r.SetLabels(labels)
+	// Typed objects return their own maps, but unstructured ones return copies. Calling the setters through the
+	// interface would make the linker keep them for every API type of the binary.
+	if u, ok := r.(*unstructured.Unstructured); ok {
+		u.SetAnnotations(annotations)
+		u.SetLabels(labels)
+	}
 }
 
 // RuntimeObjectList converts a list of runtime objects, such as the one of a dynamic informer, to a list of interfaces.
+// The content of an informer is already a list of interfaces.
 func RuntimeObjectList(list interface{}) []interface{} {
+	if resources, ok := list.([]interface{}); ok {
+		return resources
+	}
 	resourceList := list.([]runtime.Object)
 	resources := make([]interface{}, 0, len(resourceList))
 	for _, resource := range resourceList {

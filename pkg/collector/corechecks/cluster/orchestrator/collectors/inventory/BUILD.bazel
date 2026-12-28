@@ -9,8 +9,7 @@ go_library(
         "//comp/core/config",
         "//comp/core/tagger/def",
         "//comp/core/workloadmeta/def",
-        "//pkg/collector/corechecks/cluster/orchestrator/collectors",
         "//pkg/collector/corechecks/cluster/orchestrator/collectors/k8s",
-        "//pkg/orchestrator",
+        "//pkg/collector/corechecks/cluster/orchestrator/registry",
     ],
 )

@@ -8,6 +8,8 @@ package usage
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 )
 
 // The flags of a key in a Report.
@@ -48,8 +50,8 @@ type Report struct {
 	// ObservedSince is when the recording of the workload started, in unix
 	// seconds.
 	ObservedSince int64
-	// Truncated reports that the recorder reached its bound of keys, so that
-	// a file absent from Keys may have run.
+	// Truncated reports that the recorder left runs out, so that a file absent
+	// from Keys may have run.
 	Truncated bool
 
 	KeyKind      KeyKind
@@ -124,4 +126,47 @@ func (r *Report) Validate() error {
 		}
 	}
 	return nil
+}
+
+// Merge returns the usage that reports give the workloads of one image: each
+// key with the latest time it ran and the flags of all its runs, truncated
+// when one of the reports is, and observed since the earliest of them. The
+// result takes the workload fields of the first report. Merge returns the
+// report itself when there is one, and nil when there is none.
+func Merge(reports ...*Report) *Report {
+	reports = slices.DeleteFunc(slices.Clone(reports), func(r *Report) bool { return r == nil })
+	switch len(reports) {
+	case 0:
+		return nil
+	case 1:
+		return reports[0]
+	}
+
+	type use struct {
+		lastSeen int64
+		flags    uint8
+	}
+	uses := make(map[uint64]use)
+	merged := &Report{
+		KeyKind:      reports[0].KeyKind,
+		ImageID:      reports[0].ImageID,
+		ContainerIDs: reports[0].ContainerIDs,
+	}
+	for _, r := range reports {
+		for i, key := range r.Keys {
+			u := uses[key]
+			uses[key] = use{max(u.lastSeen, r.LastSeen[i]), u.flags | r.Flags[i]}
+		}
+		merged.Truncated = merged.Truncated || r.Truncated
+		if r.ObservedSince != 0 && (merged.ObservedSince == 0 || r.ObservedSince < merged.ObservedSince) {
+			merged.ObservedSince = r.ObservedSince
+		}
+	}
+	merged.Keys = slices.Sorted(maps.Keys(uses))
+	merged.LastSeen = make([]int64, len(merged.Keys))
+	merged.Flags = make([]uint8, len(merged.Keys))
+	for i, key := range merged.Keys {
+		merged.LastSeen[i], merged.Flags[i] = uses[key].lastSeen, uses[key].flags
+	}
+	return merged
 }

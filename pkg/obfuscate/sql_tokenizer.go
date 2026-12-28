@@ -199,6 +199,7 @@ type SQLTokenizer struct {
 
 	literalEscapes bool // indicates we should not treat backslashes as escape characters
 	seenEscape     bool // indicates whether this tokenizer has seen an escape character within a string
+	seenComment    bool // indicates whether this tokenizer has scanned a comment
 
 	cfg *SQLConfig
 }
@@ -262,6 +263,9 @@ func (tkn *SQLTokenizer) setErr(format string, args ...interface{}) {
 
 // SeenEscape returns whether or not this tokenizer has seen an escape character within a scanned string
 func (tkn *SQLTokenizer) SeenEscape() bool { return tkn.seenEscape }
+
+// SeenComment returns whether or not this tokenizer has scanned a comment
+func (tkn *SQLTokenizer) SeenComment() bool { return tkn.seenComment }
 
 // Scan scans the tokenizer for the next token and returns
 // the token type and the token buffer.
@@ -574,7 +578,7 @@ func (tkn *SQLTokenizer) SkipBlank() {
 func toUpper(src, dst []byte) []byte {
 	dst = dst[:0]
 	isASCII, hasLower := true, false
-	for i := 0; i < len(src); i++ {
+	for i := range src {
 		c := src[i]
 		if c >= utf8.RuneSelf {
 			isASCII = false
@@ -591,7 +595,7 @@ func toUpper(src, dst []byte) []byte {
 			return src
 		}
 		dst = dst[:len(src)]
-		for i := 0; i < len(src); i++ {
+		for i := range src {
 			c := src[i]
 			if 'a' <= c && c <= 'z' {
 				c -= 'a' - 'A'
@@ -917,6 +921,7 @@ func (tkn *SQLTokenizer) scanString(delim rune, kind TokenKind) (TokenKind, []by
 }
 
 func (tkn *SQLTokenizer) scanCommentType1(_ string) (TokenKind, []byte) {
+	tkn.seenComment = true
 	for tkn.lastChar != EndChar {
 		if tkn.lastChar == '\n' {
 			tkn.advance()
@@ -928,6 +933,7 @@ func (tkn *SQLTokenizer) scanCommentType1(_ string) (TokenKind, []byte) {
 }
 
 func (tkn *SQLTokenizer) scanCommentType2() (TokenKind, []byte) {
+	tkn.seenComment = true
 	for {
 		if tkn.lastChar == '*' {
 			tkn.advance()

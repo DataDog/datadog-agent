@@ -45,6 +45,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/scrubber"
+	"github.com/DataDog/datadog-agent/pkg/util/secret"
 )
 
 const auditFileBasename = "secret-audit-file.json"
@@ -578,7 +579,7 @@ func (r *secretResolver) Resolve(data []byte, origin string, imageName string, k
 
 	w := &utils.Walker{
 		Resolver: func(path []string, value string) (string, error) {
-			if ok, handle := utils.IsEnc(value); ok {
+			if ok, handle := secret.ParseEnc(value); ok {
 				if !r.shouldResolvedSecret(handle, origin, imageName, kubeNamespace) {
 					return value, nil
 				}
@@ -634,7 +635,7 @@ func (r *secretResolver) Resolve(data []byte, origin string, imageName string, k
 		}
 
 		w.Resolver = func(_ []string, value string) (string, error) {
-			if ok, handle := utils.IsEnc(value); ok {
+			if ok, handle := secret.ParseEnc(value); ok {
 				if !r.shouldResolvedSecret(handle, origin, imageName, kubeNamespace) {
 					return value, nil
 				}
@@ -674,7 +675,7 @@ func (r *secretResolver) Resolve(data []byte, origin string, imageName string, k
 //
 // Why the difference? Integrations can restart to apply any secret change. The Agent cannot
 // partially restart, so we only notify for settings the code can update in-memory (currently
-// just API/APP keys).
+// API/APP keys and PAR credentials).
 //
 // To be noted: we send one notification per secret+origin unique pair.
 var (
@@ -685,14 +686,16 @@ var (
 		"system-probe.yaml",
 		"security-agent.yaml",
 	}
-	// allowListPaths restricts what config settings may be updated. Any secrets linked to a settings containing any of the
-	// following strings will be refreshed.
+	// allowListPaths restricts what config settings may be updated. A name without
+	// dots allows refresh when it matches any component of the setting's path.
 	//
 	// For example, allowing "additional_endpoints" will trigger notifications for:
 	//   - "additional_endpoints"
 	//   - "logs_config.additional_endpoints"
 	//   - "logs_config.additional_endpoints.url"
 	//   - ...
+	//
+	// Dot-separated paths allow refresh for the named subtree.
 	//
 	// NOTE: Related feature to `AuthorizedConfigPathsCore` in `comp/api/api/def/component.go`
 	allowListPaths = []string{
@@ -704,6 +707,7 @@ var (
 		"debugger_additional_endpoints",
 		"debugger_diagnostics_additional_endpoints",
 		"symdb_additional_endpoints",
+		"private_action_runner.credentials",
 	}
 )
 
@@ -716,7 +720,14 @@ func secretMatchesAllowlist(secretCtx secretContext) bool {
 	}
 
 	for _, allowedKey := range allowListPaths {
-		if slices.Contains(secretCtx.path, allowedKey) {
+		if !strings.Contains(allowedKey, ".") {
+			if slices.Contains(secretCtx.path, allowedKey) {
+				return true
+			}
+			continue
+		}
+		allowedPath := strings.Split(allowedKey, ".")
+		if len(secretCtx.path) >= len(allowedPath) && slices.Equal(allowedPath, secretCtx.path[:len(allowedPath)]) {
 			return true
 		}
 	}

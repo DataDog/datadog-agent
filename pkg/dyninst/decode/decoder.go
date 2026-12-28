@@ -490,12 +490,9 @@ func (s *message) init(
 		s.Duration = uint64(returnHeader.Ktime_ns - header.Ktime_ns)
 		s.Debugger.Snapshot.captures.Return = &decoder._return
 	} else {
-		// Check if we expected a return event but didn't get one. The
-		// reason is used to enrich rendering for @duration template
-		// segments (if any) — it is intentionally not emitted as a
-		// standalone EvaluationError, since callers that reference
-		// @duration already see a descriptive message in the template or
-		// via the captureExpression's absent-status path.
+		// Record why an expected return event is missing. Template
+		// evaluation reports this inline and as an evaluation error only
+		// when a segment actually references @duration.
 		pairingExpectation := output.EventPairingExpectation(
 			header.Event_pairing_expectation,
 		)
@@ -585,6 +582,9 @@ func (s *message) init(
 			_return:             &decoder._return,
 			template:            instance.Template,
 			returnMissingReason: returnMissingReason,
+		}
+		if err := decoder.messageData.evaluate(&s.Debugger.Snapshot.EvaluationErrors); err != nil {
+			return probe, fmt.Errorf("error evaluating message template: %w", err)
 		}
 		s.Message = &decoder.messageData
 	}

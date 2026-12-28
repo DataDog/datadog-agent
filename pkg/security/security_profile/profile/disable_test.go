@@ -26,7 +26,7 @@ import (
 // so the exact per-node content doesn't matter here.
 func processNodes(n int) []*activity_tree.ProcessNode {
 	nodes := make([]*activity_tree.ProcessNode, 0, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		nodes = append(nodes, &activity_tree.ProcessNode{
 			NodeBase: activity_tree.NewNodeBase(),
 			Process: activity_tree.ProcessInfo{

@@ -1,8 +1,8 @@
 load("@@//compliance/rules:purl.bzl", "purl_for_generic")
 load("@lua_constants//:constants.bzl", "URL", "VERSION")
+load("@package_metadata//licenses/rules:license.bzl", "license")
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@rules_cc//cc:defs.bzl", "cc_library")
-load("@rules_license//rules:license.bzl", "license")
 
 package(
     default_package_metadata = [":package_metadata"],
@@ -21,11 +21,11 @@ package_metadata(
     ),
 )
 
+# Copyright © 1994–2026 Lua.org, PUC-Rio.
 license(
     name = "license",
-    copyright_notice = "Copyright © 1994–2026 Lua.org, PUC-Rio.",
-    license_kinds = ["@rules_license//licenses/spdx:MIT"],
-    license_text = "license_file",
+    kind = "@package_metadata//licenses/spdx:MIT",
+    text = "license_file",
     visibility = ["//visibility:public"],
 )
 

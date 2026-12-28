@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    The deprecated system-probe setting
+    ``runtime_security_config.security_profile.anomaly_detection.auto_suppression.enabled``
+    now sets ``runtime_security_config.security_profile.auto_suppression.enabled``
+    where that is unset, and logs its deprecation. It had no effect since
+    Agent 7.51.0.

@@ -98,7 +98,7 @@ func TestCounterNormalization(t *testing.T) {
 			series := s.ListSeries(observer.WorkloadSeriesFilter())
 			require.Len(t, series, 1)
 			require.Equal(t, tc.metricType, series[0].MetricType, "retain the input type")
-			got := s.GetSeriesRange(series[0].Ref, 0, 100, observer.AggregateSum)
+			got := s.GetSeriesRange(series[0].Ref, 0, 100)
 			require.Equal(t, tc.want, got.Points)
 		})
 	}
@@ -125,11 +125,11 @@ func TestCounterNegativeMonotonicDoesNotEvictValidSeries(t *testing.T) {
 	continued := add(1, "valid", 120, 4)
 	require.False(t, continued.IsNew)
 	require.Equal(t, valid.Ref, continued.Ref)
-	require.Equal(t, []observer.Point{{Timestamp: 2, Value: 10}, {Timestamp: 4, Value: 10}}, s.GetSeriesRange(valid.Ref, 0, 4, observer.AggregateSum).Points)
+	require.Equal(t, []observer.Point{{Timestamp: 2, Value: 10}, {Timestamp: 4, Value: 10}}, s.GetSeriesRange(valid.Ref, 0, 4).Points)
 }
 
 func newCounterTestEngine(t testing.TB) *engine {
-	pipeline, err := newDefaultMetricPipeline(nil, true)
+	pipeline, err := newDefaultMetricPipeline(nil, nil, nil, true)
 	require.NoError(t, err)
 	return mustNewEngine(engineConfig{
 		storage: newDetectorTestStorage(), detectors: []detectorRegistration{{detector: pipeline}},
@@ -156,9 +156,10 @@ func TestCounterPipelineStableDetection(t *testing.T) {
 			case "bocpd":
 				cfg.BOCPD = &StableBOCPDConfig{}
 			}
-			pipeline, err := newDefaultMetricPipeline(&cfg, true)
+			linearOff := LinearPipelineConfig{Enabled: false}
+			pipeline, err := newDefaultMetricPipeline(&cfg, &linearOff, nil, true)
 			require.NoError(t, err)
-			require.Len(t, pipeline.registrations, 2)
+			require.Len(t, pipeline.registrations, 1)
 			e := mustNewEngine(engineConfig{storage: newDetectorTestStorage(), detectors: []detectorRegistration{{detector: pipeline}}})
 			types := []metrics.MetricType{metrics.GaugeType, metrics.CountType, metrics.CounterType, metrics.MonotonicCountType}
 			total := 1e6
@@ -191,14 +192,9 @@ func TestCounterPipelineStableDetection(t *testing.T) {
 				require.GreaterOrEqual(t, anomaly.Timestamp, int64(120), "steady activity must remain quiet")
 				require.Equal(t, observer.STABLE, anomaly.MetricKind)
 				require.NotNil(t, anomaly.SourceRef)
-				meta := e.storage.GetSeriesMeta(anomaly.SourceRef.Ref)
+				meta := e.storage.GetSeriesMeta(*anomaly.SourceRef)
 				require.NotNil(t, meta)
 				metricType := meta.MetricType
-				aggregate := observer.AggregateSum
-				if metricType == metrics.GaugeType {
-					aggregate = observer.AggregateAverage
-				}
-				require.Equal(t, aggregate, anomaly.SourceRef.Aggregate)
 				require.NotNil(t, anomaly.LevelChange)
 				require.InDelta(t, 101, anomaly.LevelChange.BeforeMedian, 2)
 				require.InDelta(t, 201, anomaly.LevelChange.AfterMedian, 2)
@@ -265,7 +261,7 @@ func TestCounterNormalizationOptInAndLifecycle(t *testing.T) {
 		ingestCounter(e, metrics.MonotonicCountType, 1, 100, 1)
 		ingestCounter(e, metrics.MonotonicCountType, 1, 110, 2)
 		series := e.storage.ListSeries(observer.WorkloadSeriesFilter())
-		require.Equal(t, []observer.Point{{Timestamp: 1, Value: 100}, {Timestamp: 2, Value: 110}}, e.storage.GetSeriesRange(series[0].Ref, 0, 3, observer.AggregateSum).Points)
+		require.Equal(t, []observer.Point{{Timestamp: 1, Value: 100}, {Timestamp: 2, Value: 110}}, e.storage.GetSeriesRange(series[0].Ref, 0, 3).Points)
 	})
 	t.Run("analysis reset retains previous reading", func(t *testing.T) {
 		e := newCounterTestEngine(t)
@@ -274,7 +270,7 @@ func TestCounterNormalizationOptInAndLifecycle(t *testing.T) {
 		e.Reset()
 		ingestCounter(e, metrics.MonotonicCountType, 1, 125, 3)
 		series := e.storage.ListSeries(observer.WorkloadSeriesFilter())
-		require.Equal(t, []observer.Point{{Timestamp: 2, Value: 10}, {Timestamp: 3, Value: 15}}, e.storage.GetSeriesRange(series[0].Ref, 0, 3, observer.AggregateSum).Points)
+		require.Equal(t, []observer.Point{{Timestamp: 2, Value: 10}, {Timestamp: 3, Value: 15}}, e.storage.GetSeriesRange(series[0].Ref, 0, 3).Points)
 	})
 	t.Run("capacity eviction removes previous reading", func(t *testing.T) {
 		e := newCounterTestEngine(t)
@@ -286,7 +282,7 @@ func TestCounterNormalizationOptInAndLifecycle(t *testing.T) {
 		ingestCounter(e, metrics.MonotonicCountType, 1, 1010, 5)
 		series := e.storage.ListSeries(observer.WorkloadSeriesFilter())
 		require.Len(t, series, 1)
-		require.Equal(t, []observer.Point{{Timestamp: 5, Value: 10}}, e.storage.GetSeriesRange(series[0].Ref, 0, 5, observer.AggregateSum).Points)
+		require.Equal(t, []observer.Point{{Timestamp: 5, Value: 10}}, e.storage.GetSeriesRange(series[0].Ref, 0, 5).Points)
 	})
 	t.Run("inactive first reading is evicted", func(t *testing.T) {
 		e := newCounterTestEngine(t)
@@ -299,7 +295,7 @@ func TestCounterNormalizationOptInAndLifecycle(t *testing.T) {
 		ingestCounter(e, metrics.MonotonicCountType, 1, 1010, 6)
 		series := e.storage.ListSeries(observer.WorkloadSeriesFilter())
 		require.Len(t, series, 1)
-		require.Equal(t, []observer.Point{{Timestamp: 6, Value: 10}}, e.storage.GetSeriesRange(series[0].Ref, 0, 6, observer.AggregateSum).Points)
+		require.Equal(t, []observer.Point{{Timestamp: 6, Value: 10}}, e.storage.GetSeriesRange(series[0].Ref, 0, 6).Points)
 	})
 }
 
@@ -378,7 +374,7 @@ func TestCounterReplayRetainsObservationTimes(t *testing.T) {
 			require.Len(t, series, 1)
 			require.Equal(t, len(tc.points), e.storage.PointCountUpTo(series[0].Ref, 100))
 			if len(tc.points) > 0 {
-				require.Equal(t, tc.points, e.storage.GetSeriesRange(series[0].Ref, 0, 100, observer.AggregateSum).Points)
+				require.Equal(t, tc.points, e.storage.GetSeriesRange(series[0].Ref, 0, 100).Points)
 			}
 			require.NoError(t, obs.ReplayStoredData())
 			require.Equal(t, streamEnd, e.lastAnalyzedDataTime)
@@ -395,7 +391,7 @@ func TestCounterLiveIngestionDoesNotRetainObservationHistory(t *testing.T) {
 }
 
 func TestCounterPipelineTiming(t *testing.T) {
-	pipeline, err := newDefaultMetricPipeline(nil, true)
+	pipeline, err := newDefaultMetricPipeline(nil, nil, nil, true)
 	require.NoError(t, err)
 	pipeline.registrations[0].timing.record(10 * time.Nanosecond)
 	pipeline.registrations[0].timing.record(20 * time.Nanosecond)
@@ -433,7 +429,7 @@ func TestCounterPipelineMaterializedLogCounts(t *testing.T) {
 	anomalies = append(anomalies, e.Advance(240).anomalies...)
 	require.NotEmpty(t, anomalies)
 	for _, anomaly := range anomalies {
-		require.Equal(t, observer.AggregateSum, anomaly.SourceRef.Aggregate)
+		require.NotNil(t, anomaly.SourceRef)
 		require.InDelta(t, 100, anomaly.LevelChange.BeforeMedian, 1)
 		require.InDelta(t, 200, anomaly.LevelChange.AfterMedian, 1)
 	}
@@ -447,12 +443,12 @@ func TestCounterNormalizationTypeAndRetention(t *testing.T) {
 	require.Zero(t, e.storage.PointCountUpTo(series[0].Ref, 1), "the first total is only a starting reading")
 	ingestCounter(e, metrics.CountType, 1, 9999, 2)
 	ingestCounter(e, metrics.MonotonicCountType, 1, 110, 3)
-	require.Equal(t, []observer.Point{{Timestamp: 3, Value: 10}}, e.storage.GetSeriesRange(series[0].Ref, 0, 3, observer.AggregateSum).Points)
+	require.Equal(t, []observer.Point{{Timestamp: 3, Value: 10}}, e.storage.GetSeriesRange(series[0].Ref, 0, 3).Points)
 	e.storage.cfg.MaxPointsPerSeries = 2
 	for second := int64(4); second <= 20; second++ {
 		ingestCounter(e, metrics.MonotonicCountType, 1, 110+float64(second-3)*10, second)
 	}
-	points := e.storage.GetSeriesRange(series[0].Ref, 0, 20, observer.AggregateSum).Points
+	points := e.storage.GetSeriesRange(series[0].Ref, 0, 20).Points
 	require.Len(t, points, 3, "two retained observations plus one pending second")
 	for _, point := range points {
 		require.Equal(t, 10.0, point.Value)
@@ -460,7 +456,7 @@ func TestCounterNormalizationTypeAndRetention(t *testing.T) {
 }
 
 func TestCounterPipelineSkipsExcludedNamespacesInAdvanceKinds(t *testing.T) {
-	pipeline, err := newDefaultMetricPipeline(nil, true)
+	pipeline, err := newDefaultMetricPipeline(nil, nil, nil, true)
 	require.NoError(t, err)
 	e := mustNewEngine(engineConfig{
 		storage: newDetectorTestStorage(),
@@ -493,4 +489,143 @@ func TestCounterPipelineSkipsExcludedNamespacesInAdvanceKinds(t *testing.T) {
 	includedKind, ok := e.storage.SeriesKind(includedSeries[0].Ref)
 	require.True(t, ok)
 	require.Equal(t, observer.STABLE, includedKind, "non-excluded series must still be classified")
+}
+
+func TestRateNormalization(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		values     []float64
+		timestamps []int64
+		want       []observer.Point
+	}{
+		{
+			name:       "variable dt",
+			values:     []float64{1000, 1100, 1400, 2000},
+			timestamps: []int64{10, 20, 35, 55},
+			want:       []observer.Point{{Timestamp: 20, Value: 10}, {Timestamp: 35, Value: 20}, {Timestamp: 55, Value: 30}},
+		},
+		{
+			name:       "offset independent",
+			values:     []float64{0, 100, 400, 1000},
+			timestamps: []int64{10, 20, 35, 55},
+			want:       []observer.Point{{Timestamp: 20, Value: 10}, {Timestamp: 35, Value: 20}, {Timestamp: 55, Value: 30}},
+		},
+		{
+			name:       "reset",
+			values:     []float64{1000, 1100, 20, 100},
+			timestamps: []int64{10, 20, 30, 40},
+			want:       []observer.Point{{Timestamp: 20, Value: 10}, {Timestamp: 40, Value: 8}},
+		},
+		{
+			name:       "explicit zero activity",
+			values:     []float64{1000, 1000},
+			timestamps: []int64{10, 20},
+			want:       []observer.Point{{Timestamp: 20, Value: 0}},
+		},
+		{
+			name:       "same second updates reference without dividing by zero",
+			values:     []float64{100, 120, 150, 250},
+			timestamps: []int64{10, 10, 10, 20},
+			want:       []observer.Point{{Timestamp: 20, Value: 10}},
+		},
+		{
+			name:       "same second reset preserves post-reset rate",
+			values:     []float64{100, 5, 55},
+			timestamps: []int64{10, 10, 20},
+			want:       []observer.Point{{Timestamp: 20, Value: 5}},
+		},
+		{
+			name:       "out of order does not rewind",
+			values:     []float64{100, 400, 200, 600},
+			timestamps: []int64{10, 30, 20, 40},
+			want:       []observer.Point{{Timestamp: 30, Value: 15}, {Timestamp: 40, Value: 20}},
+		},
+		{
+			name:       "invalid samples do not reset",
+			values:     []float64{100, math.NaN(), math.Inf(1), math.Inf(-1), -1, 200},
+			timestamps: []int64{10, 15, 16, 17, 18, 20},
+			want:       []observer.Point{{Timestamp: 20, Value: 10}},
+		},
+		{
+			name:       "sentinel MaxFloat64 rejected without corrupting state",
+			values:     []float64{100, math.MaxFloat64, -math.MaxFloat64, 200},
+			timestamps: []int64{10, 15, 16, 20},
+			want:       []observer.Point{{Timestamp: 20, Value: 10}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newDetectorTestStorage()
+			for idx, value := range tc.values {
+				s.addWithKeyAndHost("check", "requests.rate", "host", value, tc.timestamps[idx], tagset.CompositeTags{}, 1, metrics.RateType, 0, true)
+			}
+			series := s.ListSeries(observer.WorkloadSeriesFilter())
+			require.Len(t, series, 1)
+			require.Equal(t, metrics.RateType, series[0].MetricType, "retain the input type")
+			got := s.GetSeriesRange(series[0].Ref, 0, 100)
+			require.Equal(t, tc.want, got.Points)
+		})
+	}
+}
+
+func TestRateNegativeDoesNotEvictValidSeries(t *testing.T) {
+	s := newTimeSeriesStorageWith(StorageConfig{MaxSeries: 1})
+	add := func(key uint64, name string, value float64, timestamp int64) AddResult {
+		return s.addWithKeyAndHost("check", name, "host", value, timestamp, tagset.CompositeTags{}, key, metrics.RateType, 0, true)
+	}
+	valid := add(1, "valid", 100, 1)
+	add(1, "valid", 200, 11)
+	generation := s.SeriesGeneration()
+
+	rejected := add(2, "invalid", -5, 12)
+
+	require.Equal(t, observer.SeriesRef(-1), rejected.Ref)
+	require.False(t, rejected.IsNew)
+	require.Empty(t, rejected.CapacityEvictedRefs)
+	require.Equal(t, generation, s.SeriesGeneration())
+	require.Equal(t, []observer.Point{{Timestamp: 11, Value: 10}}, s.GetSeriesRange(valid.Ref, 0, 20).Points)
+}
+
+func TestRateTypeConflictAndEviction(t *testing.T) {
+	s := newDetectorTestStorage()
+	first := s.addWithKeyAndHost("check", "metric", "host", 100, 10, tagset.CompositeTags{}, 1, metrics.RateType, 0, true)
+	s.addWithKeyAndHost("check", "metric", "host", 999, 15, tagset.CompositeTags{}, 1, metrics.GaugeType, 0, true)
+	s.addWithKeyAndHost("check", "metric", "host", 999, 16, tagset.CompositeTags{}, 1, metrics.MonotonicCountType, 0, true)
+	s.addWithKeyAndHost("check", "metric", "host", 200, 20, tagset.CompositeTags{}, 1, metrics.RateType, 0, true)
+	require.Equal(t, []observer.Point{{Timestamp: 20, Value: 10}}, s.GetSeriesRange(first.Ref, 0, 30).Points)
+
+	s.RemoveSeriesByRefs([]observer.SeriesRef{first.Ref})
+	recreated := s.addWithKeyAndHost("check", "metric", "host", 50, 30, tagset.CompositeTags{}, 1, metrics.RateType, 0, true)
+	require.Zero(t, s.PointCountUpTo(recreated.Ref, 30), "eviction must clear rate state so re-admission seeds cleanly")
+	s.addWithKeyAndHost("check", "metric", "host", 150, 40, tagset.CompositeTags{}, 1, metrics.RateType, 0, true)
+	require.Equal(t, []observer.Point{{Timestamp: 40, Value: 10}}, s.GetSeriesRange(recreated.Ref, 0, 50).Points)
+}
+
+func TestRateReplayObservationTimestampsAndSeriesCountByKind(t *testing.T) {
+	filter, err := newDefaultMetricsFilterRules()
+	require.NoError(t, err)
+	e := newCounterTestEngine(t)
+	obs := &observerImpl{engine: e, metricFilter: filter}
+	samples := []observer.Point{
+		{Timestamp: 10, Value: 100},
+		{Timestamp: 10, Value: 120},
+		{Timestamp: 20, Value: 220},
+		{Timestamp: 30, Value: 5},
+		{Timestamp: 40, Value: 45},
+	}
+	for _, sample := range samples {
+		obs.IngestMetricSync("check", &metricObs{
+			name: "requests.rate", metricType: metrics.RateType,
+			value: sample.Value, timestamp: sample.Timestamp,
+		}, 1)
+	}
+	obs.FinishReplayStream()
+	require.Equal(t, []int64{10, 20, 30, 40}, e.storage.DataTimestamps())
+	series := e.storage.ListSeries(observer.WorkloadSeriesFilter())
+	require.Len(t, series, 1)
+	require.Equal(t, []observer.Point{{Timestamp: 20, Value: 10}, {Timestamp: 40, Value: 4}},
+		e.storage.GetSeriesRange(series[0].Ref, 0, 50).Points)
+
+	e.storage.SetSeriesKind(series[0].Ref, observer.STABLE)
+	counts := e.storage.SeriesCountByKind()
+	require.Equal(t, uint64(1), counts[observer.STABLE])
 }

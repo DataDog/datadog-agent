@@ -5,6 +5,7 @@ Helper for generating links to CI Visibility and CI Test Visibility
 from urllib.parse import quote
 
 from tasks.libs.ciproviders.gitlab_api import BASE_URL as GITLAB_BASE_URL
+from tasks.libs.common.constants import GITHUB_REPO_NAME
 
 CI_VISIBILITY_BASE_URL = "https://app.datadoghq.com/ci"
 CI_VISIBILITY_URL = f"{CI_VISIBILITY_BASE_URL}/pipeline-executions"
@@ -15,7 +16,7 @@ def get_pipeline_link_to_job_id(job_id: str):
     query_params = {
         "ci_level": "job",
         "@ci.job.id": job_id,
-        "@ci.pipeline.name": "DataDog/datadog-agent",
+        "@ci.pipeline.name": GITHUB_REPO_NAME,
     }
     query_string = to_query_string(query_params)
     quoted_query_string = quote(string=query_string, safe="")
@@ -30,7 +31,7 @@ def get_pipeline_link_to_job_on_main(job_name: str):
         # wrapping in double quotes
         "@ci.job.name": f'"{job_name}"',
         "@git.branch": "main",
-        "@ci.pipeline.name": "DataDog/datadog-agent",
+        "@ci.pipeline.name": GITHUB_REPO_NAME,
     }
     query_string = to_query_string(query_params)
     quoted_query_string = quote(string=query_string, safe="")
@@ -40,7 +41,7 @@ def get_pipeline_link_to_job_on_main(job_name: str):
 def get_test_link_to_job_id(job_id: str):
     query_params = {
         "test_level": "test",
-        "@ci.job.url": f"\"{GITLAB_BASE_URL}/DataDog/datadog-agent/-/jobs/{job_id}\"",
+        "@ci.job.url": f"\"{GITLAB_BASE_URL}/{GITHUB_REPO_NAME}/-/jobs/{job_id}\"",
         "@test.service": "datadog-agent",
     }
     query_string = to_query_string(query_params)

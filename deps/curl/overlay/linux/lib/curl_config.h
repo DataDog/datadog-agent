@@ -108,9 +108,6 @@
 /* disable netrc parsing */
 /* #undef CURL_DISABLE_NETRC */
 
-/* to disable NTLM support */
-/* #undef CURL_DISABLE_NTLM */
-
 /* if the OpenSSL configuration is not loaded automatically */
 /* #undef CURL_DISABLE_OPENSSL_AUTO_LOAD_CONFIG */
 
@@ -158,6 +155,9 @@
 
 /* Definition to make a library symbol externally visible. */
 #define CURL_EXTERN_SYMBOL __attribute__((__visibility__("default")))
+
+/* if zlib is available */
+#define CURL_HAVE_ZLIB 1
 
 /* MIT Kerberos version */
 /* #undef CURL_KRB5_VERSION */
@@ -228,6 +228,9 @@
 
 /* Define to 1 if you have the `eventfd' function. */
 #define HAVE_EVENTFD 1
+
+/* Define to 1 if you have the explicit_bzero function. */
+/* #undef HAVE_EXPLICIT_BZERO */
 
 /* Define to 1 if you have the `fchmod' function. */
 #define HAVE_FCHMOD 1
@@ -413,14 +416,8 @@
 /* Define to 1 if you have the `ssl' library (-lssl). */
 #define HAVE_LIBSSL 1
 
-/* if zlib is available */
-#define HAVE_LIBZ 1
-
 /* Define to 1 if you have the `zstd' library (-lzstd). */
 /* #undef HAVE_LIBZSTD */
-
-/* Define to 1 if you have the <linux/tcp.h> header file. */
-#define HAVE_LINUX_TCP_H 1
 
 /* Define to 1 if you have the <locale.h> header file. */
 #define HAVE_LOCALE_H 1
@@ -909,10 +906,6 @@
 
 /* if Watt-32 is in use */
 /* #undef USE_WATT32 */
-
-/* Define to 1 if you are building a Windows target with crypto API support.
-   */
-/* #undef USE_WIN32_CRYPTO */
 
 /* Define to 1 if you have the `normaliz' (WinIDN) library (-lnormaliz). */
 /* #undef USE_WIN32_IDN */

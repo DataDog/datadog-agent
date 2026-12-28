@@ -44,6 +44,7 @@ go_library(
     cdeps = select({
         "//packages/agent:dogstatsd_flavor": [],
         "//packages/agent:iot_flavor": [],
+        "@rules_go//go/platform:aix": [],
         "@rules_go//go/platform:windows": ["//rtloader:rtloader"],
         "//conditions:default": ["//rtloader:rtloader_dynamic"],
     }),

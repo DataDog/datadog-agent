@@ -71,14 +71,21 @@ func (pp *PulumiProvisioner[Env]) Provision(ctx context.Context, stackName strin
 
 // ProvisionEnv runs the Pulumi program with a given environment and returns the raw resources.
 func (pp *PulumiProvisioner[Env]) ProvisionEnv(ctx context.Context, stackName string, logger io.Writer, env *Env) (RawResources, error) {
+	options := []infra.GetStackOption{
+		infra.WithConfigMap(pp.configMap),
+		infra.WithLogWriter(logger),
+	}
+	if IsExistingEnv(ctx) {
+		options = append(options, infra.WithoutReCreate())
+	}
+
 	_, stackOutput, err := infra.GetStackManager().GetStackNoDeleteOnFailure(
 		ctx,
 		stackName,
 		func(ctx *pulumi.Context) error {
 			return pp.runFunc(ctx, env)
 		},
-		infra.WithConfigMap(pp.configMap),
-		infra.WithLogWriter(logger),
+		options...,
 	)
 
 	if err != nil {

@@ -27,8 +27,7 @@ const staleCursorCheckInterval = time.Hour
 
 // schedulerOptions are the agent-wide settings the scheduler needs.
 type schedulerOptions struct {
-	MaxAddresses int
-	Defaults     rangeDefaults
+	Defaults rangeDefaults
 	// Credentials resolves a range's credential ids once per cycle.
 	Credentials credentialStore
 }
@@ -127,9 +126,9 @@ func (s *scheduler) count() int {
 	return len(s.ranges)
 }
 
-// set adds or replaces a range. A range that is too large is rejected.
+// set adds or replaces a range. An invalid range is rejected.
 func (s *scheduler) set(cfg rangeConfig) error {
-	if _, err := newChunkPlan(cfg.NetworkAddress, cfg.IgnoredIPAddresses, s.opts.MaxAddresses); err != nil {
+	if _, err := newChunkPlan(cfg.NetworkAddress, cfg.IgnoredIPAddresses); err != nil {
 		return err
 	}
 
@@ -323,7 +322,7 @@ func (s *scheduler) runCycle(ctx context.Context, sr *scheduledRange, interval t
 	cfg := sr.cfg
 	id := cfg.AutodiscoveryID
 
-	plan, err := newChunkPlan(cfg.NetworkAddress, cfg.IgnoredIPAddresses, s.opts.MaxAddresses)
+	plan, err := newChunkPlan(cfg.NetworkAddress, cfg.IgnoredIPAddresses)
 	if err != nil {
 		s.log.Warnf("ndmdiscovery: skipping range %s: %v", id, err)
 		s.locked(func() { sr.prepared = []string{"skipped: " + err.Error()} })

@@ -1,0 +1,10 @@
+---
+fixes:
+  - |
+    CSM Misconfigurations: on OpenShift control plane nodes, the Kubernetes
+    node configuration now reports the kube-apiserver settings that OpenShift
+    keeps in the file given to ``--openshift-config``, such as the
+    authorization modes, the admission plugins, the audit log settings, the
+    service account keys and the TLS certificates. It reported the defaults
+    of these settings in their place, and the rules on them failed on every
+    OpenShift control plane node.

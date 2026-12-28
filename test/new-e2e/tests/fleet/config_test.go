@@ -19,9 +19,8 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/agent"
-	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/backend"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
-	fleethost "github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/host"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/procmgr"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/suite"
 )
 
@@ -41,15 +40,15 @@ func (s *configSuite) TestConfig() {
 	s.Agent.MustInstall()
 	defer s.Agent.MustUninstall()
 
-	err := s.Backend.StartConfigExperiment(backend.ConfigOperations{
+	err := s.Daemon.StartConfigExperiment("datadog-agent", daemon.ConfigOperations{
 		DeploymentID:   "123",
-		FileOperations: []backend.FileOperation{{FileOperationType: backend.FileOperationMergePatch, FilePath: "/datadog.yaml", Patch: []byte(`{"log_level": "debug"}`)}},
-	}, nil)
+		FileOperations: []daemon.FileOperation{{FileOperationType: daemon.FileOperationMergePatch, FilePath: "/datadog.yaml", Patch: []byte(`{"log_level": "debug"}`)}},
+	}, nil, daemon.WithRestartWait())
 	require.NoError(s.T(), err)
 	config, err := s.Agent.Configuration()
 	require.NoError(s.T(), err)
 	require.Equal(s.T(), "debug", config["log_level"])
-	err = s.Backend.PromoteConfigExperiment()
+	err = s.Daemon.PromoteConfigExperiment("datadog-agent", daemon.WithRestartWait())
 	require.NoError(s.T(), err)
 
 	config, err = s.Agent.Configuration()
@@ -62,16 +61,16 @@ func (s *configSuite) TestMultipleConfigs() {
 	defer s.Agent.MustUninstall()
 
 	for i := 0; i < 3; i++ {
-		err := s.Backend.StartConfigExperiment(backend.ConfigOperations{
+		err := s.Daemon.StartConfigExperiment("datadog-agent", daemon.ConfigOperations{
 			DeploymentID: fmt.Sprintf("123-%d", i),
-			FileOperations: []backend.FileOperation{
+			FileOperations: []daemon.FileOperation{
 				{
-					FileOperationType: backend.FileOperationMergePatch,
+					FileOperationType: daemon.FileOperationMergePatch,
 					FilePath:          "/datadog.yaml",
 					Patch:             []byte(fmt.Sprintf(`{"extra_tags": ["debug:step-%d"]}`, i)),
 				},
 			},
-		}, nil)
+		}, nil, daemon.WithRestartWait())
 		require.NoError(s.T(), err)
 		config, err := s.Agent.Configuration()
 		require.NoError(s.T(), err)
@@ -84,7 +83,7 @@ func (s *configSuite) TestMultipleConfigs() {
 			require.True(s.T(), ok, "tag %d is not a string", i)
 		}
 		require.Equal(s.T(), []string{fmt.Sprintf("debug:step-%d", i)}, extraTagsStrings)
-		err = s.Backend.PromoteConfigExperiment()
+		err = s.Daemon.PromoteConfigExperiment("datadog-agent", daemon.WithRestartWait())
 		require.NoError(s.T(), err)
 
 		config, err = s.Agent.Configuration()
@@ -111,18 +110,18 @@ func (s *configSuite) TestConfigJQReplaceTag() {
 	defer s.Agent.MustUninstall()
 
 	// Seed a realistic multi-tag config.
-	err := s.Backend.StartConfigExperiment(backend.ConfigOperations{
+	err := s.Daemon.StartConfigExperiment("datadog-agent", daemon.ConfigOperations{
 		DeploymentID: "jq-seed-tags",
-		FileOperations: []backend.FileOperation{
+		FileOperations: []daemon.FileOperation{
 			{
-				FileOperationType: backend.FileOperationMergePatch,
+				FileOperationType: daemon.FileOperationMergePatch,
 				FilePath:          "/datadog.yaml",
 				Patch:             []byte(`{"tags": ["env:staging", "team:fleet", "service:installer"]}`),
 			},
 		},
-	}, nil)
+	}, nil, daemon.WithRestartWait())
 	require.NoError(s.T(), err)
-	err = s.Backend.PromoteConfigExperiment()
+	err = s.Daemon.PromoteConfigExperiment("datadog-agent", daemon.WithRestartWait())
 	require.NoError(s.T(), err)
 
 	// Replace the env:staging tag with the production value, leaving every other
@@ -136,17 +135,17 @@ func (s *configSuite) TestConfigJQReplaceTag() {
 	// it). Keeping the transform free of spaces means the serialized operations
 	// JSON stays compact, so it survives the PowerShell -> installer.exe handoff.
 	// Any jq transform exercised on Windows must observe the same constraint.
-	err = s.Backend.StartConfigExperiment(backend.ConfigOperations{
+	err = s.Daemon.StartConfigExperiment("datadog-agent", daemon.ConfigOperations{
 		DeploymentID: "jq-replace-tag",
-		FileOperations: []backend.FileOperation{
+		FileOperations: []daemon.FileOperation{
 			{
-				FileOperationType: backend.FileOperationJQ,
+				FileOperationType: daemon.FileOperationJQ,
 				FilePath:          "/datadog.yaml",
 				Transform:         `.tags|=map(if(.==$old)then($new)else(.)end)`,
 				Arguments:         []byte(`{"old":"env:staging","new":"env:prod"}`),
 			},
 		},
-	}, nil)
+	}, nil, daemon.WithRestartWait())
 	require.NoError(s.T(), err)
 
 	assertTags := func(config map[string]any) {
@@ -164,7 +163,7 @@ func (s *configSuite) TestConfigJQReplaceTag() {
 	require.NoError(s.T(), err)
 	assertTags(config)
 
-	err = s.Backend.PromoteConfigExperiment()
+	err = s.Daemon.PromoteConfigExperiment("datadog-agent", daemon.WithRestartWait())
 	require.NoError(s.T(), err)
 
 	config, err = s.Agent.Configuration()
@@ -176,10 +175,10 @@ func (s *configSuite) TestConfigFailureCrash() {
 	s.Agent.MustInstall()
 	defer s.Agent.MustUninstall()
 
-	err := s.Backend.StartConfigExperiment(backend.ConfigOperations{
+	err := s.Daemon.StartConfigExperiment("datadog-agent", daemon.ConfigOperations{
 		DeploymentID:   "123",
-		FileOperations: []backend.FileOperation{{FileOperationType: backend.FileOperationMergePatch, FilePath: "/datadog.yaml", Patch: []byte(`{"log_level": "ENC[invalid_secret]"}`)}},
-	}, nil)
+		FileOperations: []daemon.FileOperation{{FileOperationType: daemon.FileOperationMergePatch, FilePath: "/datadog.yaml", Patch: []byte(`{"log_level": "ENC[invalid_secret]"}`)}},
+	}, nil, daemon.WithRestartWait())
 	require.NoError(s.T(), err)
 
 	config, err := s.Agent.Configuration()
@@ -193,19 +192,19 @@ func (s *configSuite) TestConfigFailureTimeout() {
 	s.Agent.MustSetExperimentTimeout(60 * time.Second)
 	defer s.Agent.MustUnsetExperimentTimeout()
 
-	err := s.Backend.StartConfigExperiment(backend.ConfigOperations{
+	err := s.Daemon.StartConfigExperiment("datadog-agent", daemon.ConfigOperations{
 		DeploymentID:   "123",
-		FileOperations: []backend.FileOperation{{FileOperationType: backend.FileOperationMergePatch, FilePath: "/datadog.yaml", Patch: []byte(`{"log_level": "debug"}`)}},
-	}, nil)
+		FileOperations: []daemon.FileOperation{{FileOperationType: daemon.FileOperationMergePatch, FilePath: "/datadog.yaml", Patch: []byte(`{"log_level": "debug"}`)}},
+	}, nil, daemon.WithRestartWait())
 	require.NoError(s.T(), err)
 	defer func() {
-		state, err := s.Backend.RemoteConfigStatusPackage("datadog-agent")
+		state, err := s.Daemon.RemoteConfigStatusPackage("datadog-agent")
 		if err != nil {
 			s.T().Logf("could not check config experiment state during cleanup: %v", err)
 			return
 		}
 		if state.ExperimentConfigVersion != "" {
-			if err := s.Backend.StopConfigExperiment(); err != nil {
+			if err := s.Daemon.StopConfigExperiment("datadog-agent", daemon.WithRestartWait()); err != nil {
 				s.T().Logf("could not stop config experiment during cleanup: %v", err)
 			}
 		}
@@ -222,7 +221,7 @@ func (s *configSuite) TestConfigFailureTimeout() {
 
 	if s.Env().RemoteHost.OSFamily == e2eos.WindowsFamily {
 		require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
-			state, err := s.Backend.RemoteConfigStatusPackage("datadog-agent")
+			state, err := s.Daemon.RemoteConfigStatusPackage("datadog-agent")
 			require.NoError(c, err)
 			require.Empty(c, state.ExperimentConfigVersion, "config experiment rollback should be complete")
 		}, 2*time.Minute, 5*time.Second)
@@ -233,16 +232,16 @@ func (s *configSuite) TestConfigFailureHealth() {
 	s.Agent.MustInstall()
 	defer s.Agent.MustUninstall()
 
-	err := s.Backend.StartConfigExperiment(backend.ConfigOperations{
+	err := s.Daemon.StartConfigExperiment("datadog-agent", daemon.ConfigOperations{
 		DeploymentID:   "123",
-		FileOperations: []backend.FileOperation{{FileOperationType: backend.FileOperationMergePatch, FilePath: "/datadog.yaml", Patch: []byte(`{"log_level": "debug"}`)}},
-	}, nil)
+		FileOperations: []daemon.FileOperation{{FileOperationType: daemon.FileOperationMergePatch, FilePath: "/datadog.yaml", Patch: []byte(`{"log_level": "debug"}`)}},
+	}, nil, daemon.WithRestartWait())
 	require.NoError(s.T(), err)
 	config, err := s.Agent.Configuration()
 	require.NoError(s.T(), err)
 	require.Equal(s.T(), "debug", config["log_level"])
 
-	err = s.Backend.StopConfigExperiment()
+	err = s.Daemon.StopConfigExperiment("datadog-agent", daemon.WithRestartWait())
 	require.NoError(s.T(), err)
 	config, err = s.Agent.Configuration()
 	require.NoError(s.T(), err)
@@ -268,26 +267,26 @@ func (s *configSuite) TestConfigFilePermissions() {
 		]
 	}`
 
-	err := s.Backend.StartConfigExperiment(backend.ConfigOperations{
+	err := s.Daemon.StartConfigExperiment("datadog-agent", daemon.ConfigOperations{
 		DeploymentID: "file-permissions",
-		FileOperations: []backend.FileOperation{
+		FileOperations: []daemon.FileOperation{
 			{
-				FileOperationType: backend.FileOperationMergePatch,
+				FileOperationType: daemon.FileOperationMergePatch,
 				FilePath:          "/datadog.yaml",
 				Patch:             []byte(`{"log_level": "debug"}`),
 			},
 			{
-				FileOperationType: backend.FileOperationMergePatch,
+				FileOperationType: daemon.FileOperationMergePatch,
 				FilePath:          "/application_monitoring.yaml",
 				Patch:             []byte(`{"enabled": true}`),
 			},
 			{
-				FileOperationType: backend.FileOperationMergePatch,
+				FileOperationType: daemon.FileOperationMergePatch,
 				FilePath:          "/conf.d/nginx.yaml",
 				Patch:             []byte(nginxConfig),
 			},
 		},
-	}, nil)
+	}, nil, daemon.WithRestartWait())
 	require.NoError(s.T(), err)
 
 	// Check datadog.yaml permissions (should be restricted: 640)
@@ -312,7 +311,7 @@ func (s *configSuite) TestConfigFilePermissions() {
 	assert.Equal(s.T(), "dd-agent", nginxPerms.Group, "integration configs should have group dd-agent")
 
 	// Promote and verify permissions persist
-	err = s.Backend.PromoteConfigExperiment()
+	err = s.Daemon.PromoteConfigExperiment("datadog-agent", daemon.WithRestartWait())
 	require.NoError(s.T(), err)
 
 	// Verify permissions after promotion
@@ -339,17 +338,17 @@ func (s *configSuite) TestConfigWithSecrets() {
 	s.Agent.MustInstall()
 	defer s.Agent.MustUninstall()
 
-	err := s.Backend.StartConfigExperiment(backend.ConfigOperations{
+	err := s.Daemon.StartConfigExperiment("datadog-agent", daemon.ConfigOperations{
 		DeploymentID:   "123",
-		FileOperations: []backend.FileOperation{{FileOperationType: backend.FileOperationMergePatch, FilePath: "/datadog.yaml", Patch: []byte(`{"log_level": "SEC[log_level]"}`)}},
+		FileOperations: []daemon.FileOperation{{FileOperationType: daemon.FileOperationMergePatch, FilePath: "/datadog.yaml", Patch: []byte(`{"log_level": "SEC[log_level]"}`)}},
 	}, map[string]string{
 		"log_level": "WARN",
-	})
+	}, daemon.WithRestartWait())
 	require.NoError(s.T(), err)
 	config, err := s.Agent.Configuration()
 	require.NoError(s.T(), err)
 	require.Equal(s.T(), "WARN", config["log_level"])
-	err = s.Backend.PromoteConfigExperiment()
+	err = s.Daemon.PromoteConfigExperiment("datadog-agent", daemon.WithRestartWait())
 	require.NoError(s.T(), err)
 
 	config, err = s.Agent.Configuration()
@@ -362,16 +361,16 @@ func (s *configSuite) TestSystemProbeConfig() {
 	defer s.Agent.MustUninstall()
 
 	// Configure system-probe settings with runtime security
-	err := s.Backend.StartConfigExperiment(backend.ConfigOperations{
+	err := s.Daemon.StartConfigExperiment("datadog-agent", daemon.ConfigOperations{
 		DeploymentID: "system-probe-config",
-		FileOperations: []backend.FileOperation{
+		FileOperations: []daemon.FileOperation{
 			{
-				FileOperationType: backend.FileOperationMergePatch,
+				FileOperationType: daemon.FileOperationMergePatch,
 				FilePath:          "/system-probe.yaml",
 				Patch:             []byte(`{"runtime_security_config": {"enabled": true}}`),
 			},
 		},
-	}, nil)
+	}, nil, daemon.WithRestartWait())
 	require.NoError(s.T(), err)
 
 	// Check agent is alive during experiment
@@ -382,7 +381,7 @@ func (s *configSuite) TestSystemProbeConfig() {
 	}, 60*time.Second, 5*time.Second)
 
 	// Promote the experiment
-	err = s.Backend.PromoteConfigExperiment()
+	err = s.Daemon.PromoteConfigExperiment("datadog-agent", daemon.WithRestartWait())
 	require.NoError(s.T(), err)
 
 	// Check agent is alive after promotion to stable
@@ -404,21 +403,21 @@ func (s *configSuite) TestExperimentIntegrationLoaded() {
 	defer s.Agent.MustUninstall()
 
 	nginxConfig := `{"init_config": {}, "instances": [{"nginx_status_url": "http://localhost:8080/nginx_status"}]}`
-	err := s.Backend.StartConfigExperiment(backend.ConfigOperations{
+	err := s.Daemon.StartConfigExperiment("datadog-agent", daemon.ConfigOperations{
 		DeploymentID: "integration-loaded-test",
-		FileOperations: []backend.FileOperation{
+		FileOperations: []daemon.FileOperation{
 			{
-				FileOperationType: backend.FileOperationMergePatch,
+				FileOperationType: daemon.FileOperationMergePatch,
 				FilePath:          "/datadog.yaml",
 				Patch:             []byte(`{}`),
 			},
 			{
-				FileOperationType: backend.FileOperationMergePatch,
+				FileOperationType: daemon.FileOperationMergePatch,
 				FilePath:          "/conf.d/nginx.yaml",
 				Patch:             []byte(nginxConfig),
 			},
 		},
-	}, nil)
+	}, nil, daemon.WithRestartWait())
 	require.NoError(s.T(), err)
 
 	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
@@ -428,7 +427,7 @@ func (s *configSuite) TestExperimentIntegrationLoaded() {
 		assert.True(c, nginxLoaded, "nginx check should be loaded from the experiment conf.d directory")
 	}, 60*time.Second, 5*time.Second)
 
-	err = s.Backend.PromoteConfigExperiment()
+	err = s.Daemon.PromoteConfigExperiment("datadog-agent", daemon.WithRestartWait())
 	require.NoError(s.T(), err)
 
 	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
@@ -447,7 +446,7 @@ func (s *configSuite) TestConfigRollbackDeploymentID() {
 	defer s.Agent.MustUninstall()
 
 	// Get initial remote config state
-	initialState, err := s.Backend.RemoteConfigStatus()
+	initialState, err := s.Daemon.RemoteConfigStatus()
 	require.NoError(s.T(), err)
 
 	// Find the datadog-agent package state
@@ -463,12 +462,12 @@ func (s *configSuite) TestConfigRollbackDeploymentID() {
 
 	// Start a config experiment with a known deployment ID
 	experimentDeploymentID := "test-rollback-deployment-123"
-	err = s.Backend.StartConfigExperiment(backend.ConfigOperations{
+	err = s.Daemon.StartConfigExperiment("datadog-agent", daemon.ConfigOperations{
 		DeploymentID: experimentDeploymentID,
-		FileOperations: []backend.FileOperation{
-			{FileOperationType: backend.FileOperationMergePatch, FilePath: "/datadog.yaml", Patch: []byte(`{"log_level": "debug"}`)},
+		FileOperations: []daemon.FileOperation{
+			{FileOperationType: daemon.FileOperationMergePatch, FilePath: "/datadog.yaml", Patch: []byte(`{"log_level": "debug"}`)},
 		},
-	}, nil)
+	}, nil, daemon.WithRestartWait())
 	require.NoError(s.T(), err)
 
 	// Verify config changed during experiment
@@ -477,7 +476,7 @@ func (s *configSuite) TestConfigRollbackDeploymentID() {
 	require.Equal(s.T(), "debug", config["log_level"])
 
 	// Verify remote config state shows experiment_config_version
-	experimentState, err := s.Backend.RemoteConfigStatus()
+	experimentState, err := s.Daemon.RemoteConfigStatus()
 	require.NoError(s.T(), err)
 
 	var agentStateAfterStart *daemon.RemoteConfigStatePackage
@@ -494,7 +493,7 @@ func (s *configSuite) TestConfigRollbackDeploymentID() {
 		"stable_config_version should not change during experiment")
 
 	// Stop the experiment (rollback)
-	err = s.Backend.StopConfigExperiment()
+	err = s.Daemon.StopConfigExperiment("datadog-agent", daemon.WithRestartWait())
 	require.NoError(s.T(), err)
 
 	// Verify config rolled back
@@ -503,7 +502,7 @@ func (s *configSuite) TestConfigRollbackDeploymentID() {
 	require.Equal(s.T(), "info", config["log_level"])
 
 	// Verify remote config state after rollback
-	rollbackState, err := s.Backend.RemoteConfigStatus()
+	rollbackState, err := s.Daemon.RemoteConfigStatus()
 	require.NoError(s.T(), err)
 
 	var agentStateAfterRollback *daemon.RemoteConfigStatePackage
@@ -546,10 +545,10 @@ func (s *configSuite) TestDDOTConfigUpdateAndPromote() {
 	defer func() { _, _ = s.Installer.RemoveExtension("datadog-agent", "ddot") }()
 	verifyDDOTRunning(s.T(), s.Agent)
 
-	err := s.Backend.StartConfigExperiment(backend.ConfigOperations{
+	err := s.Daemon.StartConfigExperiment("datadog-agent", daemon.ConfigOperations{
 		DeploymentID:   "ddot-config-1",
-		FileOperations: []backend.FileOperation{{FileOperationType: backend.FileOperationMergePatch, FilePath: "/otel-config.yaml", Patch: []byte(ddotCardinalityPatch)}},
-	}, nil)
+		FileOperations: []daemon.FileOperation{{FileOperationType: daemon.FileOperationMergePatch, FilePath: "/otel-config.yaml", Patch: []byte(ddotCardinalityPatch)}},
+	}, nil, daemon.WithRestartWait())
 	s.Require().NoError(err)
 
 	// The experiment config carries the patch and the collector is relaunched reading it.
@@ -557,7 +556,7 @@ func (s *configSuite) TestDDOTConfigUpdateAndPromote() {
 	verifyDDOTRunning(s.T(), s.Agent)
 	s.assertCollectorConfigPath(true)
 
-	err = s.Backend.PromoteConfigExperiment()
+	err = s.Daemon.PromoteConfigExperiment("datadog-agent", daemon.WithRestartWait())
 	s.Require().NoError(err)
 
 	// After promotion the collector runs the promoted config from the stable location.
@@ -578,15 +577,15 @@ func (s *configSuite) TestDDOTConfigUpdateRollback() {
 
 	stableBefore := s.readActiveOTelConfig(false)
 
-	err := s.Backend.StartConfigExperiment(backend.ConfigOperations{
+	err := s.Daemon.StartConfigExperiment("datadog-agent", daemon.ConfigOperations{
 		DeploymentID:   "ddot-config-rollback",
-		FileOperations: []backend.FileOperation{{FileOperationType: backend.FileOperationMergePatch, FilePath: "/otel-config.yaml", Patch: []byte(ddotCardinalityPatch)}},
-	}, nil)
+		FileOperations: []daemon.FileOperation{{FileOperationType: daemon.FileOperationMergePatch, FilePath: "/otel-config.yaml", Patch: []byte(ddotCardinalityPatch)}},
+	}, nil, daemon.WithRestartWait())
 	s.Require().NoError(err)
 	s.Require().Contains(s.readActiveOTelConfig(true), "cardinality: 1")
 	verifyDDOTRunning(s.T(), s.Agent)
 
-	err = s.Backend.StopConfigExperiment()
+	err = s.Daemon.StopConfigExperiment("datadog-agent", daemon.WithRestartWait())
 	s.Require().NoError(err)
 
 	// The stable otel-config.yaml is restored byte-for-byte and the collector is healthy on it again.
@@ -608,10 +607,10 @@ func (s *configSuite) TestDDOTConfigBadConfigRollsBack() {
 	defer func() { _, _ = s.Installer.RemoveExtension("datadog-agent", "ddot") }()
 	verifyDDOTRunning(s.T(), s.Agent)
 
-	err := s.Backend.StartConfigExperiment(backend.ConfigOperations{
+	err := s.Daemon.StartConfigExperiment("datadog-agent", daemon.ConfigOperations{
 		DeploymentID:   "ddot-config-broken",
-		FileOperations: []backend.FileOperation{{FileOperationType: backend.FileOperationMergePatch, FilePath: "/otel-config.yaml", Patch: []byte(ddotBrokenPatch)}},
-	}, nil)
+		FileOperations: []daemon.FileOperation{{FileOperationType: daemon.FileOperationMergePatch, FilePath: "/otel-config.yaml", Patch: []byte(ddotBrokenPatch)}},
+	}, nil, daemon.WithRestartWait())
 	s.Require().NoError(err)
 
 	// The broken experiment config reaches DDOT and prevents the collector from running.
@@ -622,7 +621,7 @@ func (s *configSuite) TestDDOTConfigBadConfigRollsBack() {
 			"DDOT should be unhealthy while running the broken experiment config")
 	}, 2*time.Minute, 5*time.Second)
 
-	err = s.Backend.StopConfigExperiment()
+	err = s.Daemon.StopConfigExperiment("datadog-agent", daemon.WithRestartWait())
 	s.Require().NoError(err)
 
 	// Rolling back restores the stable config and a healthy collector.
@@ -650,13 +649,13 @@ func (s *configSuite) TestDDOTConfigFailureReportsFailedAndReverts() {
 	s.assertReportedDDOTProcessState("running")
 
 	stableConfigBefore := s.readActiveOTelConfig(false)
-	stateBefore, err := s.Backend.RemoteConfigStatusPackage("datadog-agent")
+	stateBefore, err := s.Daemon.RemoteConfigStatusPackage("datadog-agent")
 	s.Require().NoError(err)
 
-	err = s.Backend.StartConfigExperiment(backend.ConfigOperations{
+	err = s.Daemon.StartConfigExperiment("datadog-agent", daemon.ConfigOperations{
 		DeploymentID:   "ddot-config-broken-revert",
-		FileOperations: []backend.FileOperation{{FileOperationType: backend.FileOperationMergePatch, FilePath: "/otel-config.yaml", Patch: []byte(ddotBrokenPatch)}},
-	}, nil)
+		FileOperations: []daemon.FileOperation{{FileOperationType: daemon.FileOperationMergePatch, FilePath: "/otel-config.yaml", Patch: []byte(ddotBrokenPatch)}},
+	}, nil, daemon.WithRestartWait())
 	s.Require().NoError(err)
 
 	s.Require().Contains(s.readActiveOTelConfig(true), "not-a-valid-verbosity")
@@ -669,16 +668,16 @@ func (s *configSuite) TestDDOTConfigFailureReportsFailedAndReverts() {
 
 	s.assertReportedDDOTProcessState("failed")
 
-	stateFailed, err := s.Backend.RemoteConfigStatusPackage("datadog-agent")
+	stateFailed, err := s.Daemon.RemoteConfigStatusPackage("datadog-agent")
 	s.Require().NoError(err)
 	s.Require().NotEmpty(stateFailed.ExperimentConfigVersion, "the host should still be in experiment")
 	s.Require().NotContains(s.readActiveOTelConfig(false), "not-a-valid-verbosity",
 		"the broken config must never reach the stable configuration")
 
-	err = s.Backend.StopConfigExperiment()
+	err = s.Daemon.StopConfigExperiment("datadog-agent", daemon.WithRestartWait())
 	s.Require().NoError(err)
 
-	stateReverted, err := s.Backend.RemoteConfigStatusPackage("datadog-agent")
+	stateReverted, err := s.Daemon.RemoteConfigStatusPackage("datadog-agent")
 	s.Require().NoError(err)
 	s.Require().Empty(stateReverted.ExperimentConfigVersion,
 		"experiment_config_version should be cleared by the revert")
@@ -696,7 +695,7 @@ func (s *configSuite) TestDDOTConfigFailureReportsFailedAndReverts() {
 // state every installer.refresh_interval (30s), so this polls well past one refresh.
 func (s *configSuite) assertReportedDDOTProcessState(want string) {
 	s.Require().EventuallyWithT(func(c *assert.CollectT) {
-		state, err := s.Backend.RemoteConfigStatusPackage("datadog-agent")
+		state, err := s.Daemon.RemoteConfigStatusPackage("datadog-agent")
 		if !assert.NoError(c, err) {
 			return
 		}
@@ -743,7 +742,7 @@ func (s *configSuite) assertCollectorConfigPath(experiment bool) {
 	}
 	// Config experiments only swap otel-config.yaml; the datadog-agent package/OCI tree never
 	// moves off stable, so dd-procmgr is always found under the stable install dir here.
-	s.Host.AssertProcessRunning(s.T(), ddotProcessName, fleethost.LinuxStableInstallDir)
+	procmgr.AssertProcessRunning(s.T(), s.Env().RemoteHost, ddotProcessName)
 	s.Require().EventuallyWithT(func(c *assert.CollectT) {
 		out, err := s.Env().RemoteHost.Execute(`sudo ps -eo args | grep '[o]tel-agent' | grep -o -- '--config [^ ]*' | head -1`)
 		assert.NoError(c, err)

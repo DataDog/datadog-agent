@@ -32,10 +32,19 @@ func (r scorerConfigReader) GetInt(key string) int                { return r.int
 func (r scorerConfigReader) GetFloat64(string) float64            { return 0 }
 func (r scorerConfigReader) GetString(key string) string          { return r.strings[key] }
 func (r scorerConfigReader) GetDuration(key string) time.Duration { return r.durations[key] }
-func (r scorerConfigReader) IsConfigured(string) bool             { return false }
+func (r scorerConfigReader) IsConfigured(key string) bool {
+	_, hasInt := r.ints[key]
+	_, hasDuration := r.durations[key]
+	_, hasString := r.strings[key]
+	return hasInt || hasDuration || hasString
+}
 
 // makeAnomaly is a test helper that creates an anomaly with the given detector,
 // timestamp, and optional score.
+func scorerTestRef(ref observer.SeriesRef) *observer.SeriesRef {
+	return &ref
+}
+
 func makeAnomaly(detector string, ts int64, score *float64) observer.Anomaly {
 	src := observer.SeriesDescriptor{
 		Namespace: "test",
@@ -58,14 +67,13 @@ func TestReadAnomalyScorerReorderingWindow(t *testing.T) {
 		duration time.Duration
 		want     int64
 	}{
-		{0, 0},
-		{-time.Second, 0},
-		{500 * time.Millisecond, 0},
-		{1500 * time.Millisecond, 0},
+		{-time.Second, 600},
+		{500 * time.Millisecond, 600},
+		{1500 * time.Millisecond, 600},
 		{time.Second, 1},
 		{3 * time.Minute, 180},
 		{time.Hour, 3600},
-		{time.Hour + time.Second, 0},
+		{time.Hour + time.Second, 600},
 	} {
 		t.Run(tc.duration.String(), func(t *testing.T) {
 			cfg := readAnomalyScorerConfig(scorerConfigReader{
@@ -87,14 +95,19 @@ func TestScorerUsesConfiguredReorderingWindow(t *testing.T) {
 	s.ProcessAnomaly(makeAnomaly("bocpd", 1001, nil))
 	s.ProcessAnomaly(makeAnomaly("bocpd", 1002, nil))
 	s.Advance(1004)
-	require.Len(t, s.replay.checkpoints, 4)
+	require.Len(t, s.replay.checkpointEWMA, 2)
+	require.Len(t, s.replay.checkpointFlags, 2)
 	require.NotContains(t, s.replay.journal, int64(1001))
 	require.Contains(t, s.replay.journal, int64(1002))
 
 	for _, seconds := range []int64{0, -1, 3601} {
 		cfg.ReorderingWindowSecs = seconds
 		s := NewAnomalyScorer(cfg).(*anomalyScorer)
-		require.Zero(t, s.ScoreState().Config.ReorderingWindowSecs)
+		want := seconds
+		if seconds < 0 || seconds > maxAnomalyReorderingWindowSecs {
+			want = 600
+		}
+		require.Equal(t, want, s.ScoreState().Config.ReorderingWindowSecs)
 	}
 }
 
@@ -118,7 +131,7 @@ func TestScorerZeroReorderingWindow(t *testing.T) {
 	for _, behavior := range []string{"clamp", "ignore"} {
 		t.Run(behavior, func(t *testing.T) {
 			cfg := DefaultAnomalyScorerConfig()
-			require.Zero(t, cfg.ReorderingWindowSecs)
+			cfg.ReorderingWindowSecs = 0
 			require.Equal(t, "clamp", cfg.LateAnomalyBehavior)
 			cfg.LateAnomalyBehavior = behavior
 			s := NewAnomalyScorer(cfg).(*anomalyScorer)
@@ -171,7 +184,7 @@ func BenchmarkAnomalyScorerAdvance(b *testing.B) {
 			inputs := make([]observer.Anomaly, tc.series)
 			for i := range inputs {
 				inputs[i] = makeAnomaly(tc.detector, 0, scorePtr(20))
-				inputs[i].SourceRef = &observer.QueryHandle{Ref: observer.SeriesRef(i + 1)}
+				inputs[i].SourceRef = scorerTestRef(observer.SeriesRef(i + 1))
 			}
 			b.ReportAllocs()
 			b.ResetTimer()
@@ -375,7 +388,7 @@ func TestContributorWeight_IsContinuousAndBounded(t *testing.T) {
 func TestTopAnomalyBuffer_ExpiresAtFiveMinutes(t *testing.T) {
 	cfg := DefaultAnomalyScorerConfig().AnomalyScorerConfig
 	buffer := newTopAnomalyBuffer(10)
-	handle := &observer.QueryHandle{Ref: 42, Aggregate: observer.AggregateAverage}
+	handle := scorerTestRef(42)
 	buffer.update(1000, []observer.Anomaly{{SourceRef: handle, DetectorName: "holt_residual", Score: scorePtr(40)}}, cfg)
 
 	buffer.update(1300, nil, cfg) // one catch-up advance reaches the five-minute boundary
@@ -388,9 +401,9 @@ func TestTopAnomalyBuffer_UsesScorerWeights(t *testing.T) {
 	cfg := DefaultAnomalyScorerConfig().AnomalyScorerConfig
 	buffer := newTopAnomalyBuffer(10)
 	buffer.update(1000, []observer.Anomaly{
-		{SourceRef: &observer.QueryHandle{Ref: 42, Aggregate: observer.AggregateAverage}, DetectorName: "holt_residual", Score: scorePtr(20)},
-		{SourceRef: &observer.QueryHandle{Ref: 7, Aggregate: observer.AggregateAverage}, DetectorName: "holt_residual", Score: scorePtr(40)},
-		{SourceRef: &observer.QueryHandle{Ref: 3, Aggregate: observer.AggregateAverage}, DetectorName: "holt_residual", Score: scorePtr(40)},
+		{SourceRef: scorerTestRef(42), DetectorName: "holt_residual", Score: scorePtr(20)},
+		{SourceRef: scorerTestRef(7), DetectorName: "holt_residual", Score: scorePtr(40)},
+		{SourceRef: scorerTestRef(3), DetectorName: "holt_residual", Score: scorePtr(40)},
 	}, cfg)
 
 	if len(buffer.entries) != 3 {
@@ -398,7 +411,7 @@ func TestTopAnomalyBuffer_UsesScorerWeights(t *testing.T) {
 	}
 	weights := make(map[observer.SeriesRef]float64, len(buffer.entries))
 	for _, entry := range buffer.entries {
-		weights[entry.handle.Ref] = entry.weight
+		weights[entry.ref] = entry.weight
 	}
 	if weights[3] != levelWeights[4] || weights[7] != levelWeights[4] || weights[42] != contributorWeight(
 		observer.Anomaly{DetectorName: "holt_residual", Score: scorePtr(20)}, cfg,
@@ -411,24 +424,24 @@ func TestTopAnomalyBuffer_RejectsWeakCandidatesAndReplacesWeakest(t *testing.T) 
 	cfg := DefaultAnomalyScorerConfig().AnomalyScorerConfig
 	buffer := newTopAnomalyBuffer(2)
 	for i := 1; i <= buffer.capacity; i++ {
-		handle := &observer.QueryHandle{Ref: observer.SeriesRef(i), Aggregate: observer.AggregateAverage}
+		handle := scorerTestRef(observer.SeriesRef(i))
 		buffer.update(1000, []observer.Anomaly{{SourceRef: handle, DetectorName: "holt_residual", Score: scorePtr(8)}}, cfg)
 	}
-	weakHandle := &observer.QueryHandle{Ref: 99, Aggregate: observer.AggregateAverage}
+	weakHandle := scorerTestRef(99)
 	buffer.update(1000, []observer.Anomaly{{SourceRef: weakHandle, DetectorName: "holt_residual", Score: scorePtr(8)}}, cfg)
-	strongHandle := &observer.QueryHandle{Ref: 100, Aggregate: observer.AggregateAverage}
+	strongHandle := scorerTestRef(100)
 	buffer.update(1001, []observer.Anomaly{{SourceRef: strongHandle, DetectorName: "holt_residual", Score: scorePtr(40)}}, cfg)
 
 	if len(buffer.entries) != buffer.capacity {
 		t.Fatalf("expected capacity %d, got %d", buffer.capacity, len(buffer.entries))
 	}
 	for _, entry := range buffer.entries {
-		if entry.handle == *weakHandle {
+		if entry.ref == *weakHandle {
 			t.Fatal("expected equal-weight tail candidate to be rejected")
 		}
 	}
 	for _, entry := range buffer.entries {
-		if entry.handle == *strongHandle && entry.weight == levelWeights[4] {
+		if entry.ref == *strongHandle && entry.weight == levelWeights[4] {
 			return
 		}
 	}
@@ -444,25 +457,25 @@ func TestTopAnomalyBuffer_CapacityTracksDisplayCount(t *testing.T) {
 
 func TestTopAnomalyBuffer_ContributorsAggregateSharesAndLimitResults(t *testing.T) {
 	buffer := newTopAnomalyBuffer(10)
-	average := observer.QueryHandle{Ref: 10, Aggregate: observer.AggregateAverage}
-	count := observer.QueryHandle{Ref: 20, Aggregate: observer.AggregateCount}
-	total := observer.QueryHandle{Ref: 30, Aggregate: observer.AggregateSum}
+	first := observer.SeriesRef(10)
+	second := observer.SeriesRef(20)
+	third := observer.SeriesRef(30)
 	buffer.entries = []topAnomaly{
-		{handle: average, weight: 3},
-		{handle: average, weight: 2},
-		{handle: count, weight: 3},
-		{handle: total, weight: 2},
+		{ref: first, weight: 3},
+		{ref: first, weight: 2},
+		{ref: second, weight: 3},
+		{ref: third, weight: 2},
 	}
 
 	contributors := buffer.contributors(2)
 	if len(contributors) != 2 {
 		t.Fatalf("expected two contributors, got %+v", contributors)
 	}
-	if contributors[0].Handle != average || contributors[0].Weight != 5 || math.Abs(contributors[0].Share-0.625) > 1e-9 {
-		t.Errorf("first contributor = %+v, want average with weight 5 and 62.5%% share", contributors[0])
+	if contributors[0].Ref != first || contributors[0].Weight != 5 || math.Abs(contributors[0].Share-0.625) > 1e-9 {
+		t.Errorf("first contributor = %+v, want ref 10 with weight 5 and 62.5%% share", contributors[0])
 	}
-	if contributors[1].Handle != count || contributors[1].Weight != 3 || math.Abs(contributors[1].Share-0.375) > 1e-9 {
-		t.Errorf("second contributor = %+v, want count with weight 3 and 37.5%% share", contributors[1])
+	if contributors[1].Ref != second || contributors[1].Weight != 3 || math.Abs(contributors[1].Share-0.375) > 1e-9 {
+		t.Errorf("second contributor = %+v, want ref 20 with weight 3 and 37.5%% share", contributors[1])
 	}
 }
 
@@ -741,8 +754,11 @@ func TestReplayLateInputsMatchesChronologicalScoring(t *testing.T) {
 		require.InDelta(t, expected.Ewma, actual.Ewma, 1e-10, "second %d", expected.Second)
 		actual.Ewma = expected.Ewma
 		require.Equal(t, expected, actual)
-		slot := replaySlot(expected.Second, len(reordered.replay.checkpoints))
-		require.Equal(t, chronological.replay.checkpoints[slot].state.level, reordered.replay.checkpoints[slot].state.level)
+		wantState, wantOK := chronological.replay.stateAt(expected.Second, cfg.AnomalyScorerConfig, chronological.algorithm)
+		gotState, gotOK := reordered.replay.stateAt(expected.Second, cfg.AnomalyScorerConfig, reordered.algorithm)
+		require.True(t, wantOK)
+		require.True(t, gotOK)
+		require.Equal(t, wantState.level, gotState.level)
 	}
 }
 
@@ -762,7 +778,7 @@ func TestReplayLateInputsUsesNextAdvanceCutoff(t *testing.T) {
 	s.openEpisode = &observer.ActiveCorrelation{}
 	for _, sec := range []int64{cutoff - 1, cutoff, cutoff + 1} {
 		a := makeAnomaly("bocpd", sec, nil)
-		a.SourceRef = &observer.QueryHandle{Ref: observer.SeriesRef(sec)}
+		a.SourceRef = scorerTestRef(observer.SeriesRef(sec))
 		s.ProcessAnomaly(a)
 	}
 	require.Len(t, s.late, 3, "all three are in range at intake")
@@ -796,7 +812,7 @@ func TestReplayContributorExpiresFromScoringSecond(t *testing.T) {
 
 	for _, sec := range []int64{cutoff, cutoff + 1} {
 		a := makeAnomaly("bocpd", sec, nil)
-		a.SourceRef = &observer.QueryHandle{Ref: observer.SeriesRef(sec)}
+		a.SourceRef = scorerTestRef(observer.SeriesRef(sec))
 		s.ProcessAnomaly(a)
 	}
 	s.Advance(now)
@@ -821,7 +837,7 @@ func TestClampUsesOldestSecondOfNextAdvance(t *testing.T) {
 	// One arrival is already too old; another ages out before the next advance.
 	for _, sec := range []int64{1000, 1005, 1007} {
 		a := makeAnomaly("bocpd", sec, nil)
-		a.SourceRef = &observer.QueryHandle{Ref: observer.SeriesRef(sec)}
+		a.SourceRef = scorerTestRef(observer.SeriesRef(sec))
 		s.ProcessAnomaly(a)
 	}
 	s.Advance(1009)
@@ -837,7 +853,7 @@ func TestClampUsesOldestSecondOfNextAdvance(t *testing.T) {
 	require.EqualValues(t, 1007, history.Inputs[2].ScoringSecond)
 	contributorSeconds := make(map[observer.SeriesRef]int64)
 	for _, entry := range s.topAnomalies.entries {
-		contributorSeconds[entry.handle.Ref] = entry.timestamp
+		contributorSeconds[entry.ref] = entry.timestamp
 	}
 	require.Equal(t, map[observer.SeriesRef]int64{1000: 1006, 1005: 1006, 1007: 1007}, contributorSeconds)
 }
@@ -1008,7 +1024,9 @@ func TestReplayKnownHighExtensionDoesNotReopen(t *testing.T) {
 }
 
 func TestReplayRemembersPreviouslyRecognizedHigh(t *testing.T) {
-	s := NewAnomalyScorer(highDiscoveryConfig()).(*anomalyScorer)
+	cfg := highDiscoveryConfig()
+	cfg.ScoringAlgorithm = ScoringAlgorithmMeanSaturation
+	s := NewAnomalyScorer(cfg).(*anomalyScorer)
 	listener := &collectingListener{}
 	mustSubscribeSeverityEvents(t, s, severityeventsdef.SeverityEventsConfiguration{}, listener)
 	s.ProcessAnomaly(makeAnomaly("bocpd", 1000, nil))
@@ -1022,14 +1040,17 @@ func TestReplayRemembersPreviouslyRecognizedHigh(t *testing.T) {
 		s.ProcessAnomaly(a)
 	}
 	s.Advance(1002)
-	slot := replaySlot(1000, len(s.replay.checkpoints))
-	require.Equal(t, severityeventsdef.SeverityMedium, s.replay.checkpoints[slot].state.level)
+	st, ok := s.replay.stateAt(1000, cfg.AnomalyScorerConfig, s.algorithm)
+	require.True(t, ok)
+	require.Equal(t, severityeventsdef.SeverityMedium, st.level)
 
 	strong := makeAnomaly("scanmw", 1000, scorePtr(30))
 	strong.Source.Name = "strong"
 	s.ProcessAnomaly(strong)
 	s.Advance(1003)
-	require.Equal(t, severityeventsdef.SeverityHigh, s.replay.checkpoints[slot].state.level)
+	st, ok = s.replay.stateAt(1000, cfg.AnomalyScorerConfig, s.algorithm)
+	require.True(t, ok)
+	require.Equal(t, severityeventsdef.SeverityHigh, st.level)
 	require.Len(t, listener.events, 2, "restoring the previously recognized period is not a new High")
 }
 
@@ -1219,6 +1240,7 @@ func TestReplayPrefersHighOverMediumDiscovery(t *testing.T) {
 
 func TestClampCatchupDoesNotDeliverProvisionalHigh(t *testing.T) {
 	cfg := highDiscoveryConfig()
+	cfg.ScoringAlgorithm = ScoringAlgorithmMeanSaturation
 	cfg.ReorderingWindowSecs = 3
 	cfg.LateAnomalyBehavior = "clamp"
 	s := NewAnomalyScorer(cfg).(*anomalyScorer)
@@ -1234,8 +1256,9 @@ func TestClampCatchupDoesNotDeliverProvisionalHigh(t *testing.T) {
 	s.Advance(1007)
 
 	// Clamping the weaker inputs to 1005 lowers the score below High.
-	slot := replaySlot(1005, len(s.replay.checkpoints))
-	require.Equal(t, severityeventsdef.SeverityMedium, s.replay.checkpoints[slot].state.level)
+	st, ok := s.replay.stateAt(1005, cfg.AnomalyScorerConfig, s.algorithm)
+	require.True(t, ok)
+	require.Equal(t, severityeventsdef.SeverityMedium, st.level)
 	require.False(t, s.replay.recognizedAt(1005, severityeventsdef.SeverityHigh))
 	for _, evt := range listener.events {
 		require.NotEqual(t, severityeventsdef.SeverityHigh, evt.ToLevel)
@@ -1260,6 +1283,131 @@ func TestReplayKeepsForwardHighTriggerWithEarlierCrossing(t *testing.T) {
 	require.Equal(t, severityeventsdef.SeverityHigh, listener.events[0].ToLevel)
 	require.EqualValues(t, 1002, listener.events[0].Timestamp)
 	require.EqualValues(t, 1001, listener.events[0].HistoricalTimestamp)
+}
+
+func TestReplayPullsBackOpenEpisodeHistoricalFirstSeen(t *testing.T) {
+	cfg := highDiscoveryConfig()
+	cfg.CorrelationEvents = true
+	cfg.WindowSecs = 10
+	cfg.CooldownSecs = 30
+	s := NewAnomalyScorer(cfg).(*anomalyScorer)
+
+	s.Advance(1000)
+	s.ProcessAnomaly(makeAnomaly("bocpd", 1010, nil))
+	s.Advance(1015)
+
+	started := s.PendingEvents()
+	require.Len(t, started, 1)
+	require.Equal(t, observer.CorrelatorEventEpisodeStarted, started[0].Kind)
+	require.Equal(t, int64(1010), started[0].Correlation.FirstSeen)
+	require.Equal(t, int64(1010), started[0].Correlation.HistoricalFirstSeen)
+
+	// Late backdated anomaly extends the same continuous High period back to 1005.
+	s.ProcessAnomaly(makeAnomaly("scanmw", 1005, scorePtr(30)))
+	s.Advance(1016)
+
+	require.Empty(t, s.PendingEvents(), "pullback must not emit a duplicate escalation event")
+	active := s.ActiveCorrelations()
+	require.Len(t, active, 1)
+	require.Equal(t, int64(1010), active[0].FirstSeen)
+	require.Equal(t, int64(1005), active[0].HistoricalFirstSeen)
+
+	// A second even earlier backdated anomaly pulls HistoricalFirstSeen back again.
+	s.ProcessAnomaly(makeAnomaly("scanmw", 1002, scorePtr(30)))
+	s.Advance(1017)
+
+	require.Empty(t, s.PendingEvents())
+	active = s.ActiveCorrelations()
+	require.Len(t, active, 1)
+	require.Equal(t, int64(1010), active[0].FirstSeen)
+	require.Equal(t, int64(1002), active[0].HistoricalFirstSeen)
+
+	// When the episode closes, EpisodeEnded carries the pulled-back onset.
+	s.Advance(1060)
+	ended := s.PendingEvents()
+	require.Len(t, ended, 1)
+	require.Equal(t, observer.CorrelatorEventEpisodeEnded, ended[0].Kind)
+	require.Equal(t, int64(1010), ended[0].Correlation.FirstSeen)
+	require.Equal(t, int64(1002), ended[0].Correlation.HistoricalFirstSeen)
+}
+
+func TestReplayDoesNotPullBackOpenEpisodeAcrossEarlierRecognizedPeriod(t *testing.T) {
+	cfg := highDiscoveryConfig()
+	cfg.CorrelationEvents = true
+	cfg.WindowSecs = 1
+	cfg.CooldownSecs = 3
+	s := NewAnomalyScorer(cfg).(*anomalyScorer)
+
+	// First High episode at 1000 opens and closes after cooldown expires.
+	s.ProcessAnomaly(makeAnomaly("bocpd", 1000, nil))
+	s.Advance(1005)
+	require.Len(t, s.PendingEvents(), 2)
+	require.Empty(t, s.ActiveCorrelations())
+
+	// Second High episode opens at 1010 and stays open during its cooldown.
+	s.ProcessAnomaly(makeAnomaly("bocpd", 1010, nil))
+	s.Advance(1010)
+	require.Len(t, s.PendingEvents(), 1)
+	active := s.ActiveCorrelations()
+	require.Len(t, active, 1)
+	require.Equal(t, int64(1010), active[0].HistoricalFirstSeen)
+
+	// Late anomalies bridge the earlier recognized High (1000) into the current episode (1010).
+	for sec := int64(1001); sec <= 1009; sec++ {
+		s.ProcessAnomaly(makeAnomaly("bocpd", sec, nil))
+	}
+	s.Advance(1011)
+
+	active = s.ActiveCorrelations()
+	require.Len(t, active, 1)
+	require.Equal(t, int64(1010), active[0].HistoricalFirstSeen, "must not pull back across an already-recognized earlier period")
+}
+
+func TestReplayPullsBackMediumThresholdEpisodeAcrossMediumToHigh(t *testing.T) {
+	cfg := highDiscoveryConfig()
+	cfg.CorrelationEvents = true
+	cfg.CorrelationEventThreshold = "medium"
+	cfg.WindowSecs = 10
+	cfg.CooldownSecs = 30
+	s := NewAnomalyScorer(cfg).(*anomalyScorer)
+
+	s.Advance(1000)
+	// Jump straight to High at 1010, opening a medium-or-higher episode.
+	s.ProcessAnomaly(makeAnomaly("bocpd", 1010, nil))
+	s.Advance(1011)
+	require.Len(t, s.PendingEvents(), 1)
+	active := s.ActiveCorrelations()
+	require.Len(t, active, 1)
+	require.Equal(t, int64(1010), active[0].HistoricalFirstSeen)
+
+	// Late Medium-strength anomaly at 1005 creates Medium (1005..1009) -> High (1010..).
+	s.ProcessAnomaly(mediumTestAnomaly(1005, "weak"))
+	s.Advance(1012)
+
+	require.Empty(t, s.PendingEvents())
+	active = s.ActiveCorrelations()
+	require.Len(t, active, 1)
+	require.Equal(t, int64(1010), active[0].FirstSeen)
+	require.Equal(t, int64(1005), active[0].HistoricalFirstSeen)
+}
+
+func TestAccumulateCorrelationsUpdatesEarlierHistoricalFirstSeen(t *testing.T) {
+	e := &engine{trackCorrelationHistory: true}
+	ep := observer.ActiveCorrelation{
+		Pattern:             "anomaly_scorer_high:1010",
+		FirstSeen:           1010,
+		LastUpdated:         1015,
+		HistoricalFirstSeen: 1010,
+	}
+	e.accumulateCorrelations([]observer.ActiveCorrelation{ep})
+
+	// Pullback moves HistoricalFirstSeen earlier without changing LastUpdated or Anomalies.
+	ep.HistoricalFirstSeen = 1005
+	e.accumulateCorrelations([]observer.ActiveCorrelation{ep})
+
+	acc := e.AccumulatedCorrelations()
+	require.Len(t, acc, 1)
+	require.Equal(t, int64(1005), acc[0].HistoricalFirstSeen)
 }
 
 // TestLateAnomalyBeforeFirstAdvance verifies that anomalies received before
@@ -1295,6 +1443,7 @@ func TestLateAnomalyBeforeFirstAdvance(t *testing.T) {
 
 func TestScorerChronologicalBaseline(t *testing.T) {
 	cfg := DefaultAnomalyScorerConfig()
+	cfg.ScoringAlgorithm = ScoringAlgorithmMeanSaturation
 	cfg.WindowSecs = 2
 	cfg.MaxBuckets = 8
 	cfg.Alpha = 0.5
@@ -1355,16 +1504,17 @@ func TestScorerReplayHistoryRetention(t *testing.T) {
 	cfg.ReorderingWindowSecs = 5
 	cfg.WindowSecs = 3
 	scorer := NewAnomalyScorer(cfg).(*anomalyScorer)
-	const first = int64(1000)
+	const first = int64(1005)
 
 	a := makeAnomaly("bocpd", first, nil)
 	scorer.ProcessAnomaly(a)
 	scorer.Advance(first)
 	h := scorer.replay
-	require.Len(t, h.checkpoints, int(cfg.ReorderingWindowSecs+1))
+	require.Len(t, h.checkpointEWMA, int((cfg.ReorderingWindowSecs-1)/replayCheckpointStrideSecs)+2)
 	require.Len(t, h.journal, 1)
-	require.Equal(t, scoringCheckpoint{second: first - 1, present: true},
-		h.checkpoints[replaySlot(first-1, len(h.checkpoints))])
+	cpState, cpOK := h.checkpointAt(floorDiv(first, h.stride))
+	require.True(t, cpOK)
+	require.Equal(t, scorer.score, cpState)
 
 	a.Timestamp++
 	scorer.ProcessAnomaly(a)
@@ -1374,13 +1524,12 @@ func TestScorerReplayHistoryRetention(t *testing.T) {
 
 	// Catch up through a quiet tail, wrapping the ring. The seed predates the
 	// first replayable second, whose evidence still includes the second input.
-	latest := first + 2 + cfg.ReorderingWindowSecs
+	latest := first + 2 + cfg.ReorderingWindowSecs + (h.stride - 1)
 	scorer.Advance(latest)
-	require.Equal(t, scoringCheckpoint{second: first + 2, state: boundary, present: true},
-		h.checkpoints[replaySlot(first+2, len(h.checkpoints))])
-	require.Equal(t, scoringCheckpoint{second: latest, state: scorer.score, present: true},
-		h.checkpoints[replaySlot(first+1, len(h.checkpoints))])
-	require.Equal(t, map[int64][]scoringInput{first + 1: {{series: seriesID(a), level: 2}}}, h.journal)
+	st, ok := h.stateAt(first+2, cfg.AnomalyScorerConfig, scorer.algorithm)
+	require.True(t, ok)
+	require.Equal(t, boundary, st)
+	require.Equal(t, map[int64][]scoringInput{first + 1: {{series: seriesID(a), level: 2, multiplier: 1}}}, h.journal)
 	require.Len(t, scorer.ScoreState().Buckets, int(cfg.WindowSecs))
 
 	scorer.Advance(latest + 1)
@@ -1388,9 +1537,11 @@ func TestScorerReplayHistoryRetention(t *testing.T) {
 
 	scorer.Reset()
 	require.Nil(t, scorer.replay)
-	scorer.Advance(latest + 2)
-	require.Equal(t, scoringCheckpoint{second: latest + 1, present: true},
-		scorer.replay.checkpoints[replaySlot(latest+1, len(scorer.replay.checkpoints))])
+	nextBoundary := floorDiv(latest+15, h.stride) * h.stride
+	scorer.Advance(nextBoundary)
+	cpState, cpOK = scorer.replay.checkpointAt(floorDiv(nextBoundary, h.stride))
+	require.True(t, cpOK)
+	require.Equal(t, scorer.score, cpState)
 }
 
 func TestScorerHistoryCapturesOriginalRun(t *testing.T) {
@@ -1412,7 +1563,7 @@ func TestScorerHistoryCapturesOriginalRun(t *testing.T) {
 
 	scorer.Advance(1000)
 	anomaly := makeAnomaly("bocpd", 995, nil)
-	anomaly.SourceRef = &observer.QueryHandle{Ref: 42, Aggregate: observer.AggregateAverage}
+	anomaly.SourceRef = scorerTestRef(42)
 	scorer.ProcessAnomaly(anomaly)
 	scorer.Advance(1030)
 
@@ -2316,7 +2467,7 @@ func TestPendingEvents_EpisodeStartedIncludesContributors(t *testing.T) {
 	s := newScorerWithTelemetry(cfg)
 
 	s.Advance(1000) // seed at Low
-	handle := observer.QueryHandle{Ref: 42, Aggregate: observer.AggregateAverage}
+	handle := observer.SeriesRef(42)
 	s.ProcessAnomaly(observer.Anomaly{
 		SourceRef:    &handle,
 		DetectorName: "holt_residual",
@@ -2333,7 +2484,7 @@ func TestPendingEvents_EpisodeStartedIncludesContributors(t *testing.T) {
 	if len(contributors) != 1 {
 		t.Fatalf("expected one contributor, got %+v", contributors)
 	}
-	if contributors[0].Handle != handle || contributors[0].Weight != 3 || contributors[0].Share != 1 {
+	if contributors[0].Ref != handle || contributors[0].Weight != 3 || contributors[0].Share != 1 {
 		t.Errorf("unexpected contributor: %+v", contributors[0])
 	}
 }
@@ -2501,7 +2652,7 @@ func TestEpisodeListsRepeatedFailureEvidenceOnce(t *testing.T) {
 	failure := func(ref observer.SeriesRef, ts int64) observer.Anomaly {
 		a := makeAnomaly(LogFailureDetectorName, ts, nil)
 		a.Evidence = observer.EvidenceFailure
-		a.SourceRef = &observer.QueryHandle{Ref: ref, Aggregate: observer.AggregateAverage}
+		a.SourceRef = scorerTestRef(ref)
 		return a
 	}
 	for sec := int64(1005); sec <= 1030; sec += 5 {
@@ -2528,15 +2679,17 @@ func failureAnomaly(detector string, ref observer.SeriesRef, ts int64, weight fl
 	a.Source.Name = fmt.Sprintf("series-%d", ref)
 	a.Evidence = observer.EvidenceFailure
 	a.FailureWeight = weight
-	a.SourceRef = &observer.QueryHandle{Ref: ref, Aggregate: observer.AggregateAverage}
+	a.SourceRef = scorerTestRef(ref)
 	return a
 }
 
-func TestFailureWeightFloorsInputWhileEvidenceIsFresh(t *testing.T) {
+func TestFailureWeightScalesContributionAndStacks(t *testing.T) {
 	cfg := DefaultAnomalyScorerConfig()
 	cfg.Alpha = 0.999999 // the EWMA tracks the per-second input
-	inputs := func(anomalies map[int64][]observer.Anomaly, secs ...int64) []float64 {
-		s := newAnomalyScorerBase(cfg)
+	inputs := func(algo string, anomalies map[int64][]observer.Anomaly, secs ...int64) []float64 {
+		c := cfg
+		c.ScoringAlgorithm = algo
+		s := newAnomalyScorerBase(c)
 		s.Advance(999)
 		var scores []float64
 		for _, sec := range secs {
@@ -2548,34 +2701,47 @@ func TestFailureWeightFloorsInputWhileEvidenceIsFresh(t *testing.T) {
 		}
 		return scores
 	}
-	medium := 1 - math.Exp(-1.0/5)
 	at := func(a ...observer.Anomaly) map[int64][]observer.Anomaly { return map[int64][]observer.Anomaly{1000: a} }
 	last := 1000 + cfg.WindowSecs - 1
 
-	boosted := inputs(at(failureAnomaly(LogFailureDetectorName, 1, 1000, 3)), 1000, last, last+1)
-	require.InDelta(t, 3*medium, boosted[0], 1e-4, "fresh failure evidence is floored at its weight")
-	require.Greater(t, boosted[0], cfg.HighThreshold, "the default weight floors above the High threshold")
-	require.InDelta(t, 3*medium, boosted[1], 1e-4, "the floor lasts while the evidence is in the window")
-	require.InDelta(t, 0, boosted[2], 1e-4, "the floor ends once the evidence leaves the window")
+	for _, algo := range []string{ScoringAlgorithmMaxWeightSaturation, ScoringAlgorithmMeanSaturation} {
+		// One Medium series (w=1.0) with multiplier=3 equals three concurrent Medium series.
+		want3x := 1.0 * (1 - math.Exp(-3.0/cfg.SaturationK))
+		boosted := inputs(algo, at(failureAnomaly(LogFailureDetectorName, 1, 1000, 3)), 1000, last, last+1)
+		require.InDelta(t, want3x, boosted[0], 1e-4, "algo=%s: 3x multiplier scales weightSum", algo)
+		require.InDelta(t, want3x, boosted[1], 1e-4, "algo=%s: multiplier lasts while evidence is in window", algo)
+		require.InDelta(t, 0, boosted[2], 1e-4, "algo=%s: contribution ends once evidence leaves window", algo)
 
-	require.InDelta(t, medium, inputs(at(failureAnomaly(LogFailureDetectorName, 1, 1000, 0)), 1000)[0], 1e-4,
-		"zero weight keeps the ordinary Medium contribution")
-	require.InDelta(t, 3*medium, inputs(at(failureAnomaly(LogFailureDetectorName, 1, 1000, 3), failureAnomaly(LogFailureDetectorName, 2, 1000, 3)), 1000)[0], 1e-4,
-		"more failing series cannot raise the floor")
-	require.InDelta(t, medium, inputs(at(makeAnomaly("bocpd", 1000, nil)), 1000)[0], 1e-4, "statistical evidence is not boosted")
+		// Zero multiplier defaults to 1.0 (unscaled).
+		want1x := 1.0 * (1 - math.Exp(-1.0/cfg.SaturationK))
+		require.InDelta(t, want1x, inputs(algo, at(failureAnomaly(LogFailureDetectorName, 1, 1000, 0)), 1000)[0], 1e-4,
+			"algo=%s: zero multiplier defaults to 1x", algo)
 
-	// Each failure detector carries its own weight; the largest fresh one applies.
-	mixed := inputs(map[int64][]observer.Anomaly{
-		1000: {failureAnomaly("metric_failure", 1, 1000, 6)},
-		1005: {failureAnomaly(LogFailureDetectorName, 2, 1005, 3)},
-	}, 1000, 1005, 1000+cfg.WindowSecs)
-	require.InDelta(t, 6*medium, mixed[1], 1e-4, "the larger fresh weight applies")
-	require.InDelta(t, 3*medium, mixed[2], 1e-4, "the smaller weight applies once the larger evidence expires")
+		// Stacks smoothly with concurrent anomalies (3x Medium + 1x Medium = 4x Medium).
+		want4x := 1.0 * (1 - math.Exp(-4.0/cfg.SaturationK))
+		stacked := inputs(algo, at(failureAnomaly(LogFailureDetectorName, 1, 1000, 3), makeAnomaly("bocpd", 1000, nil)), 1000)[0]
+		require.InDelta(t, want4x, stacked, 1e-4, "algo=%s: multiplied series stacks with concurrent anomalies", algo)
+
+		// Two multiplied series stack and expire independently.
+		mixed := inputs(algo, map[int64][]observer.Anomaly{
+			1000: {failureAnomaly(LogFailureDetectorName, 1, 1000, 3)},
+			1005: {failureAnomaly(LogFailureDetectorName, 2, 1005, 2)},
+		}, 1000, 1005, 1000+cfg.WindowSecs)
+		want5x := 1.0 * (1 - math.Exp(-5.0/cfg.SaturationK))
+		want2x := 1.0 * (1 - math.Exp(-2.0/cfg.SaturationK))
+		require.InDelta(t, want5x, mixed[1], 1e-4, "algo=%s: active multiplied series sum together", algo)
+		require.InDelta(t, want2x, mixed[2], 1e-4, "algo=%s: remaining multiplier applies after earlier series expires", algo)
+	}
+
+	// Contributor weight also scales by FailureWeight.
+	base := failureAnomaly(LogFailureDetectorName, 1, 1000, 1)
+	scaled := failureAnomaly(LogFailureDetectorName, 1, 1000, 3)
+	require.InDelta(t, 3*contributorWeight(base, cfg.AnomalyScorerConfig), contributorWeight(scaled, cfg.AnomalyScorerConfig), 1e-12)
 }
 
-// TestFailureWeightFloorSurvivesLateReplay checks that re-scoring seconds for
-// late failure evidence applies its floor, as chronological scoring does.
-func TestFailureWeightFloorSurvivesLateReplay(t *testing.T) {
+// TestFailureWeightSurvivesLateReplay checks that re-scoring seconds for
+// late weighted evidence matches chronological scoring.
+func TestFailureWeightSurvivesLateReplay(t *testing.T) {
 	cfg := DefaultAnomalyScorerConfig()
 	cfg.Alpha = 0.999999 // the EWMA tracks the per-second input
 	cfg.ReorderingWindowSecs = 5
@@ -2598,9 +2764,315 @@ func TestFailureWeightFloorSurvivesLateReplay(t *testing.T) {
 	late.Advance(1004)
 
 	want := scores(chronological)
-	require.InDelta(t, 3*(1-math.Exp(-1.0/5)), want[1003], 1e-4, "the floor is active")
+	// 1x bocpd (Medium, 1.0) + 3x log_failure (Medium, 3.0) = 4.0 weightSum.
+	require.InDelta(t, 1.0*(1-math.Exp(-4.0/5)), want[1003], 1e-4, "stacked multiplier is active")
 	got := scores(late)
 	for sec := int64(1000); sec <= 1004; sec++ {
 		require.InDelta(t, want[sec], got[sec], 1e-12, "second %d", sec)
 	}
+}
+
+func TestScoringAlgorithmsExactAndProperties(t *testing.T) {
+	const k = 5.0
+	// AAD-173 example: 5 Medium series, then add 1 VeryLow series.
+	fiveMedium := [5]int{0, 0, 5, 0, 0}
+	fiveMediumOneVeryLow := [5]int{1, 0, 5, 0, 0}
+
+	require.InDelta(t, 1.0*(1-math.Exp(-5.0/k)), computeScoreInput(fiveMedium, 5, 5.0, k, scoringAlgoMeanSaturation), 1e-12)
+	require.InDelta(t, (5.2/6.0)*(1-math.Exp(-6.0/k)), computeScoreInput(fiveMediumOneVeryLow, 6, 5.2, k, scoringAlgoMeanSaturation), 1e-12)
+	require.InDelta(t, 1.0*(1-math.Exp(-5.2/(1.0*k))), computeScoreInput(fiveMediumOneVeryLow, 6, 5.2, k, scoringAlgoMaxWeightSaturation), 1e-12)
+
+	// Mixed-level bins from lock-contention: [23, 22, 4, 8, 10], count=67, weightSum=65.6.
+	mixed := [5]int{23, 22, 4, 8, 10}
+	mixedWeightSum := 23*0.2 + 22*0.5 + 4*1.0 + 8*2.0 + 10*3.0
+	require.Less(t,
+		computeScoreInput(mixed, 67, mixedWeightSum, k, scoringAlgoMeanSaturation),
+		computeScoreInput(mixed, 67, mixedWeightSum, k, scoringAlgoMaxWeightSaturation),
+	)
+	require.InDelta(t, 3.0*(1-math.Exp(-mixedWeightSum/(3.0*k))), computeScoreInput(mixed, 67, mixedWeightSum, k, scoringAlgoMaxWeightSaturation), 1e-12)
+
+	// Monotonicity: adding a single anomaly at any level never decreases max_weight_saturation.
+	baseScore := computeScoreInput(fiveMedium, 5, 5.0, k, scoringAlgoMaxWeightSaturation)
+	for addLevel := range len(levelWeights) {
+		nextBins := fiveMedium
+		nextBins[addLevel]++
+		nextScore := computeScoreInput(nextBins, 6, 5.0+levelWeights[addLevel], k, scoringAlgoMaxWeightSaturation)
+		require.GreaterOrEqual(t, nextScore, baseScore, "addLevel=%d", addLevel)
+	}
+
+	// Homogeneous bins: mean_saturation and max_weight_saturation agree.
+	for level := range len(levelWeights) {
+		var bins [5]int
+		bins[level] = 4
+		wSum := 4 * levelWeights[level]
+		want := levelWeights[level] * (1 - math.Exp(-4.0/k))
+		for _, algo := range []scoringAlgorithm{
+			scoringAlgoMeanSaturation,
+			scoringAlgoMaxWeightSaturation,
+		} {
+			require.InDelta(t, want, computeScoreInput(bins, 4, wSum, k, algo), 1e-12, "level=%d algo=%d", level, algo)
+		}
+	}
+
+	// Noise cap: 50 VeryLow series stay <= 0.2 for both algorithms.
+	noiseBins := [5]int{50, 0, 0, 0, 0}
+	noiseSum := 50 * levelWeights[0]
+	for _, algo := range []scoringAlgorithm{
+		scoringAlgoMeanSaturation,
+		scoringAlgoMaxWeightSaturation,
+	} {
+		require.LessOrEqual(t, computeScoreInput(noiseBins, 50, noiseSum, k, algo), levelWeights[0]+1e-12, "algo=%d", algo)
+	}
+}
+
+func TestScorerScoringAlgorithmFallbackAndFailureWeight(t *testing.T) {
+	for _, algo := range []string{"", "unknown"} {
+		cfg := DefaultAnomalyScorerConfig()
+		cfg.ScoringAlgorithm = algo
+		s := NewAnomalyScorer(cfg).(*anomalyScorer)
+		require.Equal(t, ScoringAlgorithmMaxWeightSaturation, s.ScoreState().Config.ScoringAlgorithm)
+	}
+
+	// Weight multiplier applies cleanly under both scoring algorithms.
+	for _, algo := range []string{
+		ScoringAlgorithmMeanSaturation,
+		ScoringAlgorithmMaxWeightSaturation,
+	} {
+		cfg := DefaultAnomalyScorerConfig()
+		cfg.Alpha = 0.999999
+		cfg.ScoringAlgorithm = algo
+		s := newAnomalyScorerBase(cfg)
+		s.ProcessAnomaly(failureAnomaly(LogFailureDetectorName, 1, 1000, 3))
+		s.Advance(1001)
+		require.InDelta(t, 1.0*(1-math.Exp(-3.0/5)), s.buckets[0].Ewma, 1e-4, "algo=%s", algo)
+	}
+}
+
+func TestScorerScoringAlgorithmConfig(t *testing.T) {
+	const prefix = "anomaly_detection.anomaly_scorer."
+	for _, tc := range []struct{ input, want string }{
+		{"", ScoringAlgorithmMaxWeightSaturation},
+		{"unknown", ScoringAlgorithmMaxWeightSaturation},
+		{ScoringAlgorithmMeanSaturation, ScoringAlgorithmMeanSaturation},
+		{ScoringAlgorithmMaxWeightSaturation, ScoringAlgorithmMaxWeightSaturation},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			cfg := readAnomalyScorerConfig(scorerConfigReader{
+				strings: map[string]string{prefix + "scoring_algorithm": tc.input},
+			}, prefix)
+			require.Equal(t, tc.want, cfg.ScoringAlgorithm)
+		})
+	}
+}
+
+func TestScorerStrideReplayAllOffsets(t *testing.T) {
+	for offset := int64(0); offset < replayCheckpointStrideSecs; offset++ {
+		cfg := DefaultAnomalyScorerConfig()
+		cfg.ReorderingWindowSecs = 45
+		cfg.WindowSecs = 5
+		cfg.MaxBuckets = 100
+
+		chronological := NewAnomalyScorer(cfg).(*anomalyScorer)
+		reordered := NewAnomalyScorer(cfg).(*anomalyScorer)
+
+		const base = int64(1005)
+		lateSec := base + offset
+		endSec := lateSec + 20
+
+		a1 := makeAnomaly("bocpd", base+2, nil)
+		a1.SourceRef = scorerTestRef(1)
+		aLate := makeAnomaly("scanmw", lateSec, scorePtr(25))
+		aLate.SourceRef = scorerTestRef(2)
+
+		chronological.ProcessAnomaly(a1)
+		chronological.ProcessAnomaly(aLate)
+		for sec := base; sec <= endSec; sec++ {
+			chronological.Advance(sec)
+		}
+
+		reordered.ProcessAnomaly(a1)
+		for sec := base; sec <= endSec-2; sec++ {
+			reordered.Advance(sec)
+		}
+		reordered.ProcessAnomaly(aLate)
+		reordered.Advance(endSec - 1)
+		reordered.Advance(endSec)
+
+		want := chronological.ScoreState().Buckets
+		got := reordered.ScoreState().Buckets
+		require.Len(t, got, len(want), "offset=%d", offset)
+		for idx := range want {
+			require.InDelta(t, want[idx].Ewma, got[idx].Ewma, 1e-12, "offset=%d sec=%d", offset, want[idx].Second)
+		}
+	}
+}
+
+func TestScorerRecognizedPrecisionWithinStrideBucket(t *testing.T) {
+	cfg := DefaultAnomalyScorerConfig()
+	cfg.ReorderingWindowSecs = 30
+	cfg.WindowSecs = 3
+	cfg.Alpha = 0.99
+	cfg.SaturationK = 1
+	cfg.LowThreshold = 0.2
+	cfg.HighThreshold = 0.9
+	cfg.MarginPct = 0.0
+
+	s := NewAnomalyScorer(cfg).(*anomalyScorer)
+	listener := &collectingListener{}
+	mustSubscribeSeverityEvents(t, s, severityeventsdef.SeverityEventsConfiguration{}, listener)
+
+	// Period 1 at second 1006 (inside [1005, 1019] stride bucket), then returns to Low.
+	a1 := makeAnomaly("bocpd", 1006, nil)
+	a1.SourceRef = scorerTestRef(1)
+	s.ProcessAnomaly(a1)
+	for sec := int64(1005); sec <= 1012; sec++ {
+		s.Advance(sec)
+	}
+	require.True(t, s.replay.recognizedAt(1006, severityeventsdef.SeverityMedium))
+	require.False(t, s.replay.recognizedAt(1010, severityeventsdef.SeverityMedium))
+
+	// Late anomaly at second 1010 in the same 15s bucket must trigger a new Medium discovery.
+	a2 := makeAnomaly("bocpd", 1010, nil)
+	a2.SourceRef = scorerTestRef(2)
+	s.ProcessAnomaly(a2)
+	s.Advance(1013)
+	require.True(t, s.replay.recognizedAt(1010, severityeventsdef.SeverityMedium))
+	require.GreaterOrEqual(t, len(listener.events), 3)
+}
+
+func TestScorerWithTelemetry_FinalizedEWMA15sWindowEverySecond(t *testing.T) {
+	cfg := episodeTestCfg()
+	cfg.ReorderingWindowSecs = 30
+	gauge := newFinalizedGaugeRecorder()
+	s := newAnomalyScorerWithTelemetry(cfg, scorerGauges{ewmaFinalized: gauge})
+
+	for sec := int64(1000); sec <= 1040; sec++ {
+		if sec%7 == 0 {
+			a := makeAnomaly("bocpd", sec, nil)
+			a.SourceRef = scorerTestRef(observer.SeriesRef(sec))
+			s.ProcessAnomaly(a)
+		}
+		s.Advance(sec)
+	}
+	// First finalized second is 1000 when advance reaches 1030; 1030..1040 = 11 samples.
+	require.Len(t, gauge.sets, 11)
+	for idx, got := range gauge.sets {
+		st, ok := s.replay.stateAt(int64(1000+idx), cfg.AnomalyScorerConfig, s.algorithm)
+		require.True(t, ok)
+		require.InDelta(t, st.ewma, got, 1e-12)
+	}
+}
+
+func BenchmarkAnomalyScorerReordering(b *testing.B) {
+	cfg := DefaultAnomalyScorerConfig()
+	cfg.ReorderingWindowSecs = 600
+	scorer := NewAnomalyScorer(cfg)
+	const first = int64(1000)
+	scorer.Advance(first - 121)
+	scorer.Advance(first - 1)
+	inputs := make([]observer.Anomaly, 32)
+	for idx := range inputs {
+		inputs[idx] = makeAnomaly("scanmw", 0, scorePtr(20))
+		inputs[idx].SourceRef = scorerTestRef(observer.SeriesRef(idx + 1))
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for idx := 0; idx < b.N; idx++ {
+		sec := first + int64(idx)
+		for _, input := range inputs {
+			input.Timestamp = sec - 120
+			scorer.ProcessAnomaly(input)
+		}
+		scorer.Advance(sec)
+	}
+}
+
+func BenchmarkScopedAnomalyScorerReplayMemory(b *testing.B) {
+	cfg := ScopedAnomalyScorerConfig{
+		Scorer: DefaultAnomalyScorerConfig(),
+	}
+	cfg.Scorer.ReorderingWindowSecs = 600
+	b.ReportAllocs()
+	for idx := 0; idx < b.N; idx++ {
+		router := newScopedAnomalyScorer(cfg)
+		for svc := 0; svc < 128; svc++ {
+			a := makeAnomaly("bocpd", 1000, nil)
+			a.SourceRef = scorerTestRef(observer.SeriesRef(svc + 1))
+			a.Context = &observer.MetricContext{Service: fmt.Sprintf("svc-%d", svc)}
+			router.ProcessAnomaly(a)
+		}
+		router.Advance(1000)
+	}
+}
+
+func TestScorerPackedCheckpointRoundTrip(t *testing.T) {
+	for _, level := range []severityeventsdef.SeverityLevel{
+		severityeventsdef.SeverityLow,
+		severityeventsdef.SeverityMedium,
+		severityeventsdef.SeverityHigh,
+	} {
+		for _, initialized := range []bool{false, true} {
+			want := scoringState{ewma: 0.375, level: level, initialized: initialized}
+			got := unpackScoringState(want.ewma, packScoringStateFlags(want))
+			require.Equal(t, want, got)
+		}
+	}
+
+	h := newScorerReplayHistory(600, 15)
+	h.firstSecond = 990
+	require.Len(t, h.checkpointEWMA, 41)
+	require.Len(t, h.checkpointFlags, 41)
+	require.Len(t, h.recognized, 151)
+
+	for sec := int64(990); sec <= 1650; sec += 15 {
+		st := scoringState{ewma: float64(sec) / 1000.0, level: severityeventsdef.SeverityLevel((sec / 15) % 3), initialized: true}
+		h.saveCheckpoint(sec, st, true)
+	}
+	_, ok := h.checkpointAt(floorDiv(990, 15))
+	require.False(t, ok, "wrapped-out boundary must not be readable")
+	got, ok := h.checkpointAt(floorDiv(1650, 15))
+	require.True(t, ok)
+	require.Equal(t, 1.65, got.ewma)
+}
+
+func TestScorerNumericSourceRefWindowAndJournal(t *testing.T) {
+	cfg := DefaultAnomalyScorerConfig()
+	cfg.ReorderingWindowSecs = 30
+	cfg.WindowSecs = 5
+	cfg.MaxBuckets = 50
+
+	s := NewAnomalyScorer(cfg).(*anomalyScorer)
+	ref1 := observer.SeriesRef(42)
+	ref2 := observer.SeriesRef(43)
+	a1 := makeAnomaly("bocpd", 1000, nil)
+	a1.SourceRef = &ref1
+	a2 := makeAnomaly("scanmw", 1000, scorePtr(25))
+	a2.SourceRef = &ref2
+	s.ProcessAnomaly(a1)
+	s.ProcessAnomaly(a2)
+	s.Advance(1002)
+	require.Nil(t, s.strWindow, "ref-only anomalies must not allocate strWindow")
+	require.Len(t, s.refWindow, 2)
+
+	// Nil SourceRef falls back to strWindow and matches the refWindow score when distinct.
+	aNil := makeAnomaly("bocpd", 1001, nil)
+	s.ProcessAnomaly(aNil)
+	s.Advance(1003)
+	require.NotNil(t, s.strWindow)
+	require.Len(t, s.strWindow, 1)
+
+	// deduplicateByMetricName collapses per-tag series into strWindow.
+	hostScorer := newAnomalyScorerBase(cfg)
+	hostScorer.deduplicateByMetricName = true
+	h1 := makeAnomaly("bocpd", 1000, nil)
+	h1.Source.Name = "system.cpu.user"
+	h1.SourceRef = scorerTestRef(1)
+	h2 := makeAnomaly("bocpd", 1000, nil)
+	h2.Source.Name = "system.cpu.user"
+	h2.SourceRef = scorerTestRef(2)
+	hostScorer.ProcessAnomaly(h1)
+	hostScorer.ProcessAnomaly(h2)
+	hostScorer.Advance(1000)
+	require.Empty(t, hostScorer.refWindow)
+	require.Len(t, hostScorer.strWindow, 1)
 }

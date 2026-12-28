@@ -59,8 +59,7 @@ func dfRunFuzz(t *testing.T, script string) (string, string, int, error) {
 
 	exitCode := 0
 	if runErr := runner.Run(ctx, prog); runErr != nil {
-		var es interp.ExitStatus
-		if errors.As(runErr, &es) {
+		if es, ok := errors.AsType[interp.ExitStatus](runErr); ok {
 			exitCode = int(es)
 		}
 		// Any non-ExitStatus runtime error from the runner (glob

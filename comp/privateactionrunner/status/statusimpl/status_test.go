@@ -87,6 +87,7 @@ func TestStatusActionsAllowlist(t *testing.T) {
 			name:      "inherited actions and duplicates",
 			allowlist: []string{"com.datadoghq.script.runPredefinedScript", "com.datadoghq.http.request", "com.datadoghq.http.request"},
 			expected: []string{
+				"com.datadoghq.http.rawRequest",
 				"com.datadoghq.http.request",
 				"com.datadoghq.http.testConnection",
 				"com.datadoghq.script.enrichScript",
@@ -97,7 +98,7 @@ func TestStatusActionsAllowlist(t *testing.T) {
 		{
 			name:      "malformed entries",
 			allowlist: []string{"*", "request", "", ".request", "com.datadoghq.http.", "com.datadoghq.http.request"},
-			expected:  []string{"com.datadoghq.http.request", "com.datadoghq.http.testConnection"},
+			expected:  []string{"com.datadoghq.http.rawRequest", "com.datadoghq.http.request", "com.datadoghq.http.testConnection"},
 		},
 		{
 			name:      "only malformed entries",

@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    serverless-init now includes the ``env``, ``service``, and ``version`` values
+    from ``DD_ENV``, ``DD_SERVICE``, and ``DD_VERSION`` in the function tags it
+    sends with traces. Previously only ``DD_TAGS`` and ``DD_EXTRA_TAGS`` were
+    included, so Usage Attribution for Serverless APM (Managed Apps) showed no
+    ``env`` when it was set only through ``DD_ENV``.

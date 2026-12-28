@@ -212,8 +212,7 @@ func checkTegraStatsResult(output []byte, err error) error {
 	if err == nil {
 		return nil
 	}
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 		if len(output) == 0 {
 			return fmt.Errorf("tegrastats did not produce any output: %w. Stderr: %s", err, exitErr.Stderr)
 		}

@@ -174,7 +174,7 @@ func TestHandler_BouncerSuppressesDuplicates(t *testing.T) {
 	h = h.WithBouncerLoader(func() *Bouncer { return bouncer })
 
 	pc := uintptr(0xABCDEF)
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		r := slog.NewRecord(time.Now(), slog.LevelError, "same site", pc)
 		require.NoError(t, h.Handle(context.Background(), r))
 	}
@@ -208,7 +208,7 @@ func TestHandler_BouncerNilLoaderDropsRecord(t *testing.T) {
 	h = h.WithBouncerLoader(nil)
 
 	pc := uintptr(0xABCDEF)
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		r := slog.NewRecord(time.Now(), slog.LevelError, "same site", pc)
 		require.NoError(t, h.Handle(context.Background(), r))
 	}
@@ -257,7 +257,7 @@ func TestHandler_BouncerSuppressionAndCountDelivery(t *testing.T) {
 
 	logger := slog.New(h)
 
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		logger.Error("e")
 	}
 
@@ -279,7 +279,7 @@ func TestHandler_NeverBlocks_WhenNoSubmitter(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		for i := 0; i < total; i++ {
+		for range total {
 			_ = h.Handle(context.Background(), slog.NewRecord(time.Now(), slog.LevelError, "x", 0))
 		}
 	}()

@@ -39,6 +39,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/cgroup"
 	cgroupModel "github.com/DataDog/datadog-agent/pkg/security/resolvers/cgroup/model"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/hash"
+	"github.com/DataDog/datadog-agent/pkg/security/resolvers/inuse"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/mount"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/path"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/process"
@@ -790,6 +791,19 @@ func TestProcfsScript(t *testing.T) {
 	}
 }
 
+// TestCreditScript checks that the replay leaves the stats of a script to the
+// usage recorder, where one runs.
+func TestCreditScript(t *testing.T) {
+	p := &EBPFProbe{Resolvers: &resolvers.EBPFResolvers{}}
+	entry := &model.ProcessCacheEntry{}
+	entry.Pid, entry.ContainerContext.ContainerID = 42, "c1"
+	p.creditScript(entry, "/opt/app/daemon.py")
+	recorder := inuse.NewTestRecorder()
+	p.Resolvers.UsageRecorder = recorder
+	p.creditScript(entry, "/opt/app/daemon.py")
+	assert.Equal(t, map[uint32]string{42: "/opt/app/daemon.py"}, recorder.WaitingScripts())
+}
+
 type fakeContainerTagger struct {
 	tags []string
 }
@@ -1402,34 +1416,6 @@ func TestSelectTCAttachMode(t *testing.T) {
 				expectedMode = manager.TCAttachModeTCX
 			}
 			assert.Equal(t, expectedMode, tc.NewResolver(cfg).AttachMode())
-		})
-	}
-}
-
-func TestVerifyEnvironmentTCX(t *testing.T) {
-	for _, test := range []struct {
-		name            string
-		tcxUnsupported  bool
-		tcxConfigured   bool
-		expectedWarning bool
-	}{
-		{name: "requested and unsupported", tcxUnsupported: true, tcxConfigured: true, expectedWarning: true},
-		{name: "unsupported by default", tcxUnsupported: true},
-		{name: "requested and supported", tcxConfigured: true},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			p := &EBPFProbe{
-				config:         &config.Config{Probe: &pconfig.Config{NetworkTCXConfigured: test.tcxConfigured}},
-				kernelVersion:  &kernel.Version{},
-				pid:            utils.Getpid(),
-				tcxUnsupported: test.tcxUnsupported,
-			}
-
-			var warnings string
-			if err := p.VerifyEnvironment(); err != nil {
-				warnings = err.Error()
-			}
-			assert.Equal(t, test.expectedWarning, strings.Contains(warnings, "network.tcx.enabled"), warnings)
 		})
 	}
 }

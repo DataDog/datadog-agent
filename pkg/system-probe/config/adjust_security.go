@@ -21,11 +21,11 @@ func adjustSecurity(cfg model.Config) {
 
 	deprecateCustom(
 		cfg,
-		secNS("runtime_security_config.security_profile.anomaly_detection.auto_suppression.enabled"),
-		secNS("runtime_security_config.security_profile.auto_suppression.enabled"),
+		secNS("security_profile.anomaly_detection.auto_suppression.enabled"),
+		secNS("security_profile.auto_suppression.enabled"),
 		func(cfg model.Config) interface{} {
 			// convert old auto suppression parameter to the new one
-			return cfg.GetBool(secNS("runtime_security_config.security_profile.anomaly_detection.auto_suppression.enabled"))
+			return cfg.GetBool(secNS("security_profile.anomaly_detection.auto_suppression.enabled"))
 		},
 	)
 

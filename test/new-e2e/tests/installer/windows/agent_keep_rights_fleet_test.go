@@ -10,6 +10,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	winawshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host/windows"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/windows/consts"
 	windowscommon "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common"
 	windowsagent "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common/agent"
@@ -42,13 +43,8 @@ func (s *testAgentKeepRightsFleetSuite) createStableAgentWithKeepRights() (*Agen
 	previousVersion := "7.81.0"
 	previousVersionPackage := "7.81.0-1"
 
-	previousOCI, err := NewPackageConfig(
-		WithName(consts.AgentPackage),
-		WithVersion(previousVersion),
-		WithRegistry(consts.BetaS3OCIRegistry),
-		WithDevEnvOverrides("STABLE_AGENT"),
-	)
-	s.Require().NoError(err, "Failed to lookup OCI package for previous agent version")
+	previousOCI := packages.Package{Image: packages.AgentImage, Version: previousVersion, Registry: packages.BetaRegistry}
+	s.Require().NoError(previousOCI.ApplyDevEnvOverrides("STABLE_AGENT"), "Failed to lookup OCI package for previous agent version")
 
 	previousMSI, err := windowsagent.NewPackage(
 		windowsagent.WithVersion(previousVersionPackage),
@@ -100,7 +96,7 @@ func (s *testAgentKeepRightsFleetSuite) TestKeepRightsSurvivesFleetUpgrade() {
 	// Fleet-upgrade without passing DDAGENTUSER_KEEP_RIGHTS again.
 	s.MustStartExperimentCurrentVersion()
 	s.AssertSuccessfulAgentStartExperiment(s.CurrentAgentVersion().PackageVersion())
-	_, err = s.Installer().PromoteExperiment(consts.AgentPackage)
+	err = s.Daemon().PromoteExperiment(consts.AgentPackage)
 	s.Require().NoError(err, "daemon should respond to request")
 	s.AssertSuccessfulAgentPromoteExperiment(s.CurrentAgentVersion().PackageVersion())
 
@@ -142,7 +138,7 @@ func (s *testAgentKeepRightsFleetSuite) TestKeepRightsExplicitArgWinsOnFleetUpgr
 
 	s.MustStartExperimentCurrentVersion()
 	s.AssertSuccessfulAgentStartExperiment(s.CurrentAgentVersion().PackageVersion())
-	_, err = s.Installer().PromoteExperiment(consts.AgentPackage)
+	err = s.Daemon().PromoteExperiment(consts.AgentPackage)
 	s.Require().NoError(err, "daemon should respond to request")
 	s.AssertSuccessfulAgentPromoteExperiment(s.CurrentAgentVersion().PackageVersion())
 

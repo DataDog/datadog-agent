@@ -1,0 +1,14 @@
+---
+fixes:
+  - |
+    Cloud Network Monitoring on Linux no longer reports TLS version, cipher suite, and client
+    offered version tags from an earlier connection on the same address and port pair: a new
+    handshake replaces the tags of the previous one.
+  - |
+    Cloud Network Monitoring no longer aggregates short-lived connections with different TLS tags
+    into one connection when it rolls up ports, so each aggregated connection reports the TLS
+    version and cipher suite of the connections it aggregates. Connections without TLS tags are
+    still aggregated with any of them.
+  - |
+    Cloud Network Monitoring now reports SSL 3.0 connections with the ``tls.version:ssl_3.0`` and
+    ``tls.client_version:ssl_3.0`` tags.

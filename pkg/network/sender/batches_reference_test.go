@@ -26,6 +26,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/network"
 	"github.com/DataDog/datadog-agent/pkg/network/encoding/marshal"
 	"github.com/DataDog/datadog-agent/pkg/network/indexedset"
+	"github.com/DataDog/datadog-agent/pkg/network/protocols/tls"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/zstd"
 )
@@ -131,7 +132,7 @@ func (d *directSender) batchesReference(conns *network.Connections, groupID int3
 			for i := range connsChunk {
 				nc := &connsChunk[i]
 				builder.AddConnections(func(builder *model.ConnectionBuilder) {
-					d.encodeConnection(builder, nc, conns, routeSet, resolvConfSet)
+					d.encodeConnection(builder, nc, conns, routeSet, resolvConfSet, model.NetworkPath{}, false)
 					d.addContainerTagsReference(builder, nc.ContainerID.Source, tagsEncoder)
 					d.addRemoteServiceTags(builder, nc, remoteServiceResolver, tagsEncoder)
 					d.addTagsReference(builder, nc, tagsSet, usmEncoders, connectionsTagsEncoder)
@@ -193,6 +194,20 @@ func (d *directSender) addTagsReference(builder *model.ConnectionBuilder, nc *ne
 			dynamicTags = make(map[string]struct{})
 		}
 		maps.Copy(dynamicTags, encoderDynamicTags)
+	}
+	if nc.HasCertInfo() {
+		certInfo := nc.CertInfo.Value()
+		dynamicTags = mergeTags(dynamicTags, certInfo.GetDynamicTags())
+	}
+	if nc.HasPeerCertInfo() {
+		peerCertInfo := nc.PeerCertInfo.Value()
+		dynamicTags = mergeTags(dynamicTags, peerCertInfo.GetPeerDynamicTags())
+	}
+	if nc.IsPreexistingTLS(nc.StaticTags | staticTags) {
+		if dynamicTags == nil {
+			dynamicTags = make(map[string]struct{}, 1)
+		}
+		dynamicTags[tls.TagTLSPreexisting] = struct{}{}
 	}
 
 	// nc points into the shared connections buffer, so the encoder tags are merged locally

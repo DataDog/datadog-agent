@@ -15,7 +15,7 @@ type HttpBundle struct {
 	actions map[string]types.Action
 }
 
-func NewHttpBundle(cfg *config.Config, encryptionStore *encryptioncontext.Store) types.Bundle {
+func NewHttpBundle(cfg config.Config, encryptionStore *encryptioncontext.Store) types.Bundle {
 	return &HttpBundle{
 		actions: map[string]types.Action{
 			"request":            NewHttpRequestAction(cfg),

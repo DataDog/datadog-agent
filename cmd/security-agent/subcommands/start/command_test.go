@@ -47,7 +47,10 @@ func TestCommand(t *testing.T) {
 
 	// configstream is on by default, so the fx graph blocks until it seeds from a core agent.
 	configstreambootstrap.UseDynamicSchema(t)
-	fakeCore := configstreamtestutil.StartFakeCoreAgent(t, t.TempDir())
+	// With configstream active the disk config is skipped, so the hostname must
+	// arrive through the snapshot (the graph now resolves it at build time).
+	fakeCore := configstreamtestutil.StartFakeCoreAgent(t, t.TempDir(),
+		configstreamtestutil.WithSnapshotSettings(map[string]any{"hostname": "test"}))
 
 	for _, test := range tests {
 		fxutil.TestOneShotSubcommand(t,

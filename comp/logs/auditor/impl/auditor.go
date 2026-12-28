@@ -335,7 +335,7 @@ func (a *registryAuditor) run() {
 			}
 		case responseChan := <-a.flushRequestChan:
 			n := len(a.inputChan)
-			for i := 0; i < n; i++ {
+			for range n {
 				select {
 				case payload := <-a.inputChan:
 					for _, msg := range payload.MessageMetas {

@@ -53,7 +53,9 @@ func (basicLibConfigInjector) containerMutator() containerMutator {
 	return mutators
 }
 
-type libConfigInjector struct{}
+type libConfigInjector struct {
+	containerFilter containerFilter
+}
 
 func (l *libConfigInjector) podMutator(lang language) podMutator {
 	return podMutatorFunc(func(pod *corev1.Pod) error {
@@ -68,7 +70,9 @@ func (l *libConfigInjector) podMutator(lang language) podMutator {
 		}
 
 		for _, env := range c.ToEnvs() {
-			_ = mutatecommon.InjectEnv(pod, env)
+			if err := mutatePodContainers(pod, filteredContainerMutator(l.containerFilter, envVarMutator(env)), true); err != nil {
+				return err
+			}
 		}
 
 		return nil

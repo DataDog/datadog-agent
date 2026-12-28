@@ -198,7 +198,7 @@ def check(ctx, branch_name, reports_folder):
             if 'aarch64' in artifact or 'arm64' in artifact:
                 arch = "arm64"
             gate_short_name = f'{product["gate_prefix"]}_deb_{arch}'
-            report_filename = f'{gate_short_name}_{arch}_size_report_{os.environ["CI_COMMIT_SHORT_SHA"]}.yml'
+            report_filename = f'{gate_short_name}_size_report_{os.environ["CI_COMMIT_SHORT_SHA"]}.yml'
             _measure_package_local(
                 ctx=ctx,
                 package_path=artifact,
@@ -207,11 +207,6 @@ def check(ctx, branch_name, reports_folder):
                 build_job_name=os.environ['CI_JOB_NAME'],
                 debug=True,
                 filter=_filter_files,
-            )
-            # Upload the report to S3
-            bucket_base_path = "s3://dd-ci-artefacts-build-stable/datadog-agent/static_quality_gates/GATE_REPORTS/"
-            ctx.run(
-                f'aws s3 cp --only-show-errors --region us-east-1 --sse AES256 {report_filename} {bucket_base_path}/{report_filename}'
             )
 
             parent_report_file = tempfile.NamedTemporaryFile()

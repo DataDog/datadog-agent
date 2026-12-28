@@ -8,6 +8,8 @@ The Remote Agent currently supports these services:
 - **StatusProvider**: provides status details printed by the `agent status` command
 - **FlareProvider**: provides flare files inserted in the flare archive  
 - **TelemetryProvider**: provides telemetry data aggregated to the Core Agent telemetry component
+- **RemoteCommandProvider**: lists diagnostic commands and streams their output and exit status
+- **Health Provider** (`datadog.remoteagent.health.v1.Provider`): returns the process's active Agent Health issue reports; RaR transports on-demand queries, while health platform's `remotehealth` component polls, builds Core templates, reports host-scoped issues, and owns their IDs
 
 More services will be added in the future. Feel free to reach out to us (Agent-runtimes team) if you need any specific service.
 
@@ -45,6 +47,7 @@ func NewComponent(reqs Requires) (Provides, error) {
 
    // Register your services:
    pbcore.RegisterStatusProviderServer(remoteAgentServer.GetGRPCServer(), remoteagentImpl)
+   healthprovider.RegisterProviderServer(remoteAgentServer.GetGRPCServer(), remoteagentImpl)
    // ...
 }
 

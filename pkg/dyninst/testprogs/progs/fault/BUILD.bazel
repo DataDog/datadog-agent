@@ -1,9 +1,12 @@
 load("@rules_go//go:def.bzl", "go_binary", "go_library")
 
+package(default_package_metadata = ["//pkg/dyninst/testprogs/progs:package_metadata"])
+
 go_library(
     name = "fault_lib",
     srcs = ["main.go"],
     importpath = "github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/fault",
+    tags = ["manual"],
     target_compatible_with = select({
         "@platforms//os:windows": ["@platforms//:incompatible"],
         "//conditions:default": [],
@@ -14,18 +17,10 @@ go_library(
 go_binary(
     name = "fault",
     embed = [":fault_lib"],
+    tags = ["manual"],
     target_compatible_with = select({
         "@platforms//os:windows": ["@platforms//:incompatible"],
         "//conditions:default": [],
     }),
     visibility = ["//visibility:public"],
-)
-
-filegroup(
-    name = "srcs",
-    srcs = glob(
-        ["*.go"],
-        exclude = ["*_test.go"],
-    ),
-    visibility = ["//pkg/dyninst/testprogs/progs:__pkg__"],
 )

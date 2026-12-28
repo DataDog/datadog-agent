@@ -5,9 +5,11 @@ dd_agent_go_test(
     srcs = [
         "delegated_auth_test.go",
         "file_tailing_test.go",
+        "ottl_test.go",
     ],
     data = ["config/config.yaml"],
     embedsrcs = [
+        "config/agent.yaml",
         "config/config.yaml",
         "fixtures/delegated_auth_server.py",
     ],
@@ -19,6 +21,8 @@ dd_agent_go_test(
         "//test/e2e-framework/testing/environments",
         "//test/e2e-framework/testing/provisioners",
         "//test/e2e-framework/testing/provisioners/aws/host",
+        "//test/e2e-framework/testing/runner",
+        "//test/e2e-framework/testing/runner/parameters",
         "//test/fakeintake/aggregator",
         "//test/new-e2e/tests/agent-log-pipelines/utils",
         "@com_github_stretchr_testify//assert",

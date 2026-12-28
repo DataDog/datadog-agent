@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    A filesystem SBOM scan whose root becomes unreadable while it runs, as
+    before the scan of the OS packages that follows an application scan that
+    ran out of time, now reports a failed scan. It sent an SBOM without the
+    packages under the root, which removed them from the inventory.

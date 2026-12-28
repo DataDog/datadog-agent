@@ -22,7 +22,7 @@ import (
 
 // sshClient is a common interface between ssh.Client and RetryingSSHClient
 type sshClient interface {
-	NewSession() (*ssh.Session, error)
+	NewSessionContext(ctx context.Context) (*ssh.Session, error)
 }
 
 // errorStr converts an error to a string. It's just like e.Error() except that
@@ -32,6 +32,33 @@ func errorStr(e error) string {
 		return ""
 	}
 	return e.Error()
+}
+
+// newSessionCtx is client.NewSession, except that it returns when ctx ends.
+// ssh.Client.NewSession can't be canceled, so it runs in its own goroutine; a
+// session that arrives after ctx ended is closed.
+func newSessionCtx(ctx context.Context, client sshClient) (*ssh.Session, error) {
+	type result struct {
+		session *ssh.Session
+		err     error
+	}
+	// Buffered so the goroutine never blocks.
+	ch := make(chan result, 1)
+	go func() {
+		s, err := client.NewSessionContext(ctx)
+		ch <- result{s, err}
+	}()
+	select {
+	case r := <-ch:
+		return r.session, r.err
+	case <-ctx.Done():
+		go func() {
+			if r := <-ch; r.session != nil {
+				_ = r.session.Close()
+			}
+		}()
+		return nil, fmt.Errorf("unable to open session: %w", ctx.Err())
+	}
 }
 
 // ExecuteCommand runs a command and validates the output with its validation
@@ -44,6 +71,7 @@ func ExecuteCommand(ctx context.Context, conn *SSHConnection, cmd *profile.Plain
 	if err != nil {
 		return nil, err
 	}
+	cmd.Validator.ValidateResult(r)
 	return r, r.FormattedError()
 }
 
@@ -62,6 +90,9 @@ var (
 	// interactiveCommandTimeout bounds the command itself, including printing
 	// a large running config.
 	interactiveCommandTimeout = 5 * time.Minute
+	// nonInteractiveCommandTimeout bounds opening a session and running a
+	// non-interactive command or an SCP copy.
+	nonInteractiveCommandTimeout = 5 * time.Minute
 )
 
 // runInteractive runs the command in a shell session using the CLI dialect
@@ -121,32 +152,52 @@ func runInteractive(ctx context.Context, conn *SSHConnection, cmd *profile.Plain
 	return r, r.FormattedError()
 }
 
-// runMain runs the command, captures its output, and validates it.
+// runMain runs the command and captures its output. It does not validate the
+// output; callers apply cmd.Validator.
 func runMain(ctx context.Context, client sshClient, cmd *profile.PlainCommand) (*types.CommandResult, error) {
+	r, _, err := runMainDetailed(ctx, client, cmd)
+	return r, err
+}
+
+// runMainDetailed is like runMain, but also reports whether the command failed
+// for a reason other than the device rejecting it (e.g. the connection dropped
+// mid-command). The failure is still recorded in the result's Error.
+func runMainDetailed(ctx context.Context, client sshClient, cmd *profile.PlainCommand) (r *types.CommandResult, transportErr error, err error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	session, err := client.NewSession()
+	ctx, cancel := context.WithTimeout(ctx, nonInteractiveCommandTimeout)
+	defer cancel()
+	session, err := newSessionCtx(ctx, client)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer session.Close()
 
-	ch := make(chan *types.CommandResult, 1)
+	type outcome struct {
+		result    *types.CommandResult
+		transport error
+	}
+	ch := make(chan outcome, 1)
 	go func() {
 		output, err := session.CombinedOutput(cmd.Command)
-		ch <- &types.CommandResult{
+		var o outcome
+		o.result = &types.CommandResult{
 			CommandStr: cmd.Command,
 			Output:     string(output),
 			Error:      errorStr(err),
 		}
+		var exitErr *ssh.ExitError
+		if err != nil && !errors.As(err, &exitErr) {
+			o.transport = err
+		}
+		ch <- o
 	}()
 	select {
-	case r := <-ch:
-		cmd.Validator.ValidateResult(r)
-		return r, nil
+	case o := <-ch:
+		return o.result, o.transport, nil
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, nil, ctx.Err()
 	}
 }
 
@@ -160,7 +211,9 @@ func ExecuteSCP(ctx context.Context, client sshClient, cmd *profile.SCPCommand, 
 	if !filenameRE.MatchString(cmd.Filepath) {
 		return nil, fmt.Errorf("bad filename for scp: %q", cmd.Filepath)
 	}
-	session, err := client.NewSession()
+	ctx, cancel := context.WithTimeout(ctx, nonInteractiveCommandTimeout)
+	defer cancel()
+	session, err := newSessionCtx(ctx, client)
 	if err != nil {
 		return nil, err
 	}

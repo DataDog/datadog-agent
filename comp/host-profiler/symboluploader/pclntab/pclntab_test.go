@@ -38,7 +38,7 @@ func getGoToolChain(goMinorVersion int) string {
 		suffix = ".0"
 	}
 
-	if goMinorVersion == 27 {
+	if goMinorVersion == 28 {
 		suffix = "rc1"
 	}
 
@@ -154,7 +154,7 @@ func checkGoPCLnTabExtraction(t *testing.T, exe string, goMinorVersion int) {
 	textStart := getTextStart(ef)
 
 	if goMinorVersion >= 18 {
-		require.NotNil(t, goPCLnTabInfo.GoFuncAddr)
+		require.NotZero(t, goPCLnTabInfo.GoFuncAddr)
 		if textStart != 0 {
 			require.Equal(t, textStart, goPCLnTabInfo.TextStart.Address)
 		}
@@ -199,7 +199,7 @@ func TestGoPCLnTabExtraction(t *testing.T) {
 	tmpDir := t.TempDir()
 	goBinary, testDataDir, goEnv := goBuildConfig(t, tmpDir)
 	srcFile := "helloworld.go"
-	goMinorVersions := []int{3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27}
+	goMinorVersions := []int{3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28}
 	for _, goMinorVersion := range goMinorVersions {
 		for _, pie := range []bool{false, true} {
 			for _, linkexternal := range []bool{false, true} {

@@ -19,13 +19,14 @@ type AuthoredScripts struct {
 }
 
 // NewAuthoredScripts creates the bundle and subscribes its catalog to Remote Config.
-func NewAuthoredScripts(client rcclient.Client, agentHTTPClient *http.Client) (*AuthoredScripts, error) {
+// maxCacheBytes is the approximate artifact cache budget; values <= 0 disable eviction.
+func NewAuthoredScripts(client rcclient.Client, agentHTTPClient *http.Client, maxCacheBytes int64) (*AuthoredScripts, error) {
 	catalog, err := authoredscriptssupport.NewRemoteCatalog(client, state.ProductUpdaterCatalogDD)
 	if err != nil {
 		return nil, err
 	}
 	return &AuthoredScripts{
-		runAuthoredScript: NewRunAuthoredScriptHandler(catalog, agentHTTPClient),
+		runAuthoredScript: NewRunAuthoredScriptHandler(catalog, agentHTTPClient, maxCacheBytes),
 	}, nil
 }
 

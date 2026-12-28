@@ -1,0 +1,68 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+go_library(
+    name = "quic",
+    srcs = [
+        "hello.go",
+        "initial.go",
+        "monitor_linux.go",
+        "testutil.go",
+        "tracker.go",
+    ],
+    importpath = "github.com/DataDog/datadog-agent/pkg/network/protocols/quic",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//pkg/network/protocols/tls",
+        "@com_github_stretchr_testify//require",
+    ] + select({
+        "@rules_go//go/platform:android": [
+            "//comp/core/telemetry/impl",
+            "//pkg/ebpf",
+            "//pkg/ebpf/maps",
+            "//pkg/network/config",
+            "//pkg/network/ebpf",
+            "//pkg/network/ebpf/probes",
+            "//pkg/network/protocols",
+            "//pkg/util/kernel",
+            "//pkg/util/log",
+            "@com_github_cilium_ebpf//:ebpf",
+            "@com_github_cilium_ebpf//asm",
+            "@com_github_cilium_ebpf//features",
+            "@com_github_cilium_ebpf//perf",
+            "@com_github_datadog_ebpf_manager//:ebpf-manager",
+        ],
+        "@rules_go//go/platform:linux": [
+            "//comp/core/telemetry/impl",
+            "//pkg/ebpf",
+            "//pkg/ebpf/maps",
+            "//pkg/network/config",
+            "//pkg/network/ebpf",
+            "//pkg/network/ebpf/probes",
+            "//pkg/network/protocols",
+            "//pkg/util/kernel",
+            "//pkg/util/log",
+            "@com_github_cilium_ebpf//:ebpf",
+            "@com_github_cilium_ebpf//asm",
+            "@com_github_cilium_ebpf//features",
+            "@com_github_cilium_ebpf//perf",
+            "@com_github_datadog_ebpf_manager//:ebpf-manager",
+        ],
+        "//conditions:default": [],
+    }),
+)
+
+dd_agent_go_test(
+    name = "quic_test",
+    srcs = [
+        "fuzz_test.go",
+        "initial_test.go",
+        "tracker_test.go",
+    ],
+    embed = [":quic"],
+    gotags_sets = [["bpf"]],
+    deps = [
+        "//pkg/network/protocols/tls",
+        "@com_github_stretchr_testify//require",
+    ],
+)

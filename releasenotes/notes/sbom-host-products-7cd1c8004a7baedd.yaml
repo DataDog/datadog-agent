@@ -1,0 +1,23 @@
+---
+features:
+  - |
+    Linux host SBOM scans with the ``languages`` analyzer report Splunk
+    Universal Forwarder and Splunk Enterprise installs, and Oracle WebLogic
+    Server homes at the patch set update their inventory records, such as
+    ``14.1.2.0.260622``, or at their base release. The Agent takes the
+    version of each Splunk install from ``etc/splunk.version`` or the name
+    of its only manifest, and that of each WebLogic home from its
+    ``inventory`` directory.
+enhancements:
+  - |
+    On Debian and Ubuntu hosts and images, SBOM scans with the
+    ``languages`` analyzer report the language packages that Splunk
+    bundles in its debs. They include the Python packages of Splunk
+    Enterprise under ``/opt/splunk``, and the Go modules of the etcd and
+    traefik programs that Splunk Universal Forwarder 9.4.0 installs in
+    ``/opt/splunkforwarder/bin``.
+fixes:
+  - |
+    Fixed SBOM scans with the ``languages`` analyzer leaving out Oracle JDK 8
+    launchers such as 8u151, and reporting no vendor for Oracle JDK 8 and
+    JRE 8.

@@ -108,8 +108,7 @@ import (
 
 // isRangeErr returns true if err is a strconv range overflow error.
 func isRangeErr(err error) bool {
-	var ne *strconv.NumError
-	if errors.As(err, &ne) {
+	if ne, ok := errors.AsType[*strconv.NumError](err); ok {
 		return ne.Err == strconv.ErrRange
 	}
 	return false

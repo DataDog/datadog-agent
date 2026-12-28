@@ -1,0 +1,105 @@
+{
+  "firewall/filter": {
+    "rules": [
+      {
+        "action": "accept",
+        "description": "Allow established/related",
+        "id": 1000
+      }
+    ]
+  },
+  "interfaces": [
+    {
+      "identification": {
+        "id": "eth0",
+        "mac": "00:11:22:33:44:55",
+        "type": "ethernet"
+      },
+      "addresses": [
+        {
+          "cidr": "192.0.2.1/24"
+        }
+      ]
+    },
+    {
+      "identification": {
+        "id": "wgclt0",
+        "type": "wireguard"
+      },
+      "wireguard": {
+        "privateKey": "cHJpdmF0ZS1rZXktZXhhbXBsZS0wMTIzNDU2Nzg5YWI=",
+        "publicKey": "cHVibGljLWtleS1leGFtcGxlLTAxMjM0NTY3ODlhYg==",
+        "peers": [
+          {
+            "publicKey": "cGVlci1wdWJsaWMta2V5LWV4YW1wbGUtMDEyMzQ1Njc=",
+            "presharedKey": "cHJlLXNoYXJlZC1rZXktZXhhbXBsZS0wMTIzNDU2Nzg="
+          }
+        ]
+      }
+    }
+  ],
+  "services": {
+    "cloud": {
+      "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.example",
+      "apiKey": "example-api-key-value"
+    },
+    "dpiModule": {
+      "fingerprinting": {
+        "wifiListener": {
+          "enabled": true,
+          "key": "0123456789abcdef0123456789abcdef"
+        }
+      }
+    },
+    "ipsec": {
+      "tunnels": [
+        {
+          "name": "site-to-site-example",
+          "preSharedKey": "example-ipsec-preshared-key",
+          "psk": "example-short-psk"
+        }
+      ]
+    },
+    "openvpn": {
+      "passphrase": "example-openvpn-passphrase",
+      "passPhrase": "example-alt-passphrase"
+    },
+    "radius": {
+      "secret": "example-radius-secret",
+      "sharedSecret": "example-shared-secret",
+      "emptySecret": "",
+      "secondary": {
+        "secret": ""
+      }
+    },
+    "snmp": {
+      "enabled": true,
+      "community": "example-snmp-community",
+      "communityString": "example-snmp-community-string",
+      "users": [
+        {
+          "username": "lab-snmp-user",
+          "authPassPhrase": "example-auth-passphrase",
+          "privacyPassPhrase": "example-priv-passphrase",
+          "authPassword": "example-auth-password",
+          "privPassword": "example-priv-password"
+        }
+      ]
+    }
+  },
+  "system": {
+    "hostname": "udm-pro.example.local",
+    "timezone": "UTC",
+    "users": [
+      {
+        "username": "admin",
+        "password": "$6$rounds=5000$examplesalt$examplehashvalue"
+      },
+      {
+        "username": "readonly",
+        "password": ""
+      }
+    ]
+  },
+  "versionFormat": "2"
+}

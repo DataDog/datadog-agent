@@ -1,0 +1,10 @@
+---
+fixes:
+  - |
+    Network Configuration Management no longer blocks a check runner
+    indefinitely when a device accepts the SSH connection but never completes
+    the handshake, or stops responding while opening an SSH session or running
+    a command. The ``ssh.timeout`` setting now covers the SSH handshake as well
+    as the TCP connection, and these waits respect cancellation. Commands and
+    config copies time out after five minutes, and a rollback times out after
+    ten.

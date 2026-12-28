@@ -12,6 +12,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -302,9 +303,7 @@ func writeIdentitySecret(ctx context.Context, client kubernetes.Interface, ns, s
 	if existing.Labels == nil {
 		existing.Labels = map[string]string{}
 	}
-	for k, v := range labels {
-		existing.Labels[k] = v
-	}
+	maps.Copy(existing.Labels, labels)
 	if _, err = client.CoreV1().Secrets(ns).Update(opCtx, existing, metav1.UpdateOptions{}); err != nil {
 		return fmt.Errorf("failed to update existing secret: %w", err)
 	}

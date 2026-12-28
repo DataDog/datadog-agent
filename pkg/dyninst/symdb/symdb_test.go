@@ -75,24 +75,30 @@ func TestSymDB(t *testing.T) {
 	}
 }
 
-// Additional patch versions can be built with:
-// dda inv system-probe.build-dyninst-test-programs --programs=simple --toolchains=go1.23.11,go1.26.10,go1.27.2,go1.27.3
+// Additional patch versions are the module_metadata entries in
+// ../testprogs/toolchains.json. Build them with system-probe.build-dyninst-test-programs
+// using --programs=simple and --toolchains=<comma-separated versions>.
 // Run with dda inv test --targets=./pkg/dyninst/symdb --bazel-args='--test_tag_filters=' --test-args=-test.run=TestModuleMetadataCompatibility
 func TestModuleMetadataCompatibility(t *testing.T) {
-	for _, toolchain := range []string{"go1.23.11", "go1.26.10", "go1.27.2", "go1.27.3"} {
+	toolchains, err := testprogs.Toolchains()
+	require.NoError(t, err)
+	for _, toolchain := range toolchains {
+		if toolchain.ModuleMetadata == "" {
+			continue
+		}
 		for _, arch := range []string{testprogs.Amd64, testprogs.Arm64} {
-			cfg := testprogs.Config{GOARCH: arch, GOTOOLCHAIN: toolchain}
+			cfg := testprogs.Config{GOARCH: arch, GOTOOLCHAIN: toolchain.Version}
 			t.Run(cfg.String(), func(t *testing.T) {
 				binaryPath := testprogs.MustGetBinary(t, "simple", cfg)
-				if toolchain == "go1.27.3" {
-					require.NotEmpty(t, binaryPath, "Go 1.27.3 is required in the default fixture matrix")
+				if toolchain.ModuleMetadata == "required" {
+					require.NotEmpty(t, binaryPath, "%s is required in the default fixture matrix", toolchain.Version)
 				}
 				if binaryPath == "" {
-					t.Skip("build optional fixtures with dda inv system-probe.build-dyninst-test-programs --programs=simple --toolchains=go1.23.11,go1.26.10,go1.27.2,go1.27.3")
+					t.Skipf("build optional fixture with dda inv system-probe.build-dyninst-test-programs --programs=simple --toolchains=%s", toolchain.Version)
 				}
 				info, err := buildinfo.ReadFile(binaryPath)
 				require.NoError(t, err)
-				t.Logf("fixture compiler: %s", info.GoVersion)
+				require.Equal(t, toolchain.Version, info.GoVersion, "fixture must use its requested compiler")
 				obj, err := object.OpenElfFileWithDwarf(binaryPath)
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, obj.Close()) })

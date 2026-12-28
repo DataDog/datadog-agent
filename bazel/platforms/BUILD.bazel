@@ -101,6 +101,14 @@ platform(
 )
 
 platform(
+    name = "aix_ppc64",
+    constraint_values = [
+        "@platforms//os:aix",
+        "@platforms//cpu:ppc",
+    ],
+)
+
+platform(
     name = "fips_test_platform",
     testonly = True,
     constraint_values = [":fips"],

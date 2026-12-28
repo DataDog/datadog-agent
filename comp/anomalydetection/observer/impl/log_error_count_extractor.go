@@ -22,45 +22,124 @@ const LogErrorCountExtractorName = "log_error_count_extractor"
 
 const logErrorCountMetric = "log.errors.count"
 
-// LogErrorCountExtractor counts accepted error-or-higher logs across patterns.
-// Only errors contribute: log_failure counts error intervals and has no use for
-// zero history, so a scope that never errors creates no series or pending state.
-// The engine sums contributions into completed five-second intervals.
+// LogErrorCountExtractor counts error-or-higher logs into zero-compressed
+// five-second log.errors.count series per (host, service).
 type LogErrorCountExtractor struct{}
 
 // Name returns the extractor's storage namespace and catalog identifier.
 func (*LogErrorCountExtractor) Name() string { return LogErrorCountExtractorName }
 
+// errorCountKey identifies a (host, service) log.errors.count series for throttling.
+type errorCountKey struct {
+	host    string
+	service string
+}
+
+const errorCountMaxPendingSeries = 256
+
+// errorCountHeartbeatThrottle limits zero heartbeats to one per 5s bucket across
+// at most errorCountMaxPendingSeries keys. minBucket is a lower bound on all
+// entries so saturated overflow checks reject in O(1) until an entry expires.
+type errorCountHeartbeatThrottle struct {
+	entries      map[errorCountKey]int64
+	minBucket    int64
+	hasMinBucket bool
+}
+
+func (t *errorCountHeartbeatThrottle) allow(key errorCountKey, bucket int64) bool {
+	if last, ok := t.entries[key]; ok {
+		return last < bucket
+	}
+	if len(t.entries) < errorCountMaxPendingSeries {
+		return true
+	}
+	pruneBefore := bucket - defaultLogCountIdleTTLSeconds/defaultLogCountBucketSeconds
+	if t.hasMinBucket && t.minBucket >= pruneBefore {
+		return false
+	}
+	var newMin int64
+	hasNewMin := false
+	for k, last := range t.entries {
+		if last < pruneBefore {
+			delete(t.entries, k)
+			continue
+		}
+		if !hasNewMin || last < newMin {
+			newMin = last
+			hasNewMin = true
+		}
+	}
+	t.minBucket = newMin
+	t.hasMinBucket = hasNewMin
+	return len(t.entries) < errorCountMaxPendingSeries
+}
+
+func (t *errorCountHeartbeatThrottle) record(key errorCountKey, bucket int64) {
+	if t.entries == nil {
+		t.entries = make(map[errorCountKey]int64)
+	}
+	if _, exists := t.entries[key]; !exists && len(t.entries) >= errorCountMaxPendingSeries {
+		return
+	}
+	t.entries[key] = bucket
+	if !t.hasMinBucket || bucket < t.minBucket {
+		t.minBucket = bucket
+		t.hasMinBucket = true
+	}
+}
+
+func (t *errorCountHeartbeatThrottle) reset() {
+	clear(t.entries)
+	t.minBucket = 0
+	t.hasMinBucket = false
+}
+
+func extractErrorCountService(originService string, tags []string) string {
+	if originService != "" {
+		return originService
+	}
+	for _, tag := range tags {
+		if value, ok := strings.CutPrefix(tag, "service:"); ok && value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+func extractErrorCountServiceComposite(tags tagset.CompositeTags) string {
+	var service string
+	tags.Find(func(tag string) bool {
+		if value, ok := strings.CutPrefix(tag, "service:"); ok && value != "" {
+			service = value
+			return true
+		}
+		return false
+	})
+	return service
+}
+
+func errorCountTags(service string) tagset.CompositeTags {
+	if service == "" {
+		return tagset.CompositeTags{}
+	}
+	return tagset.CompositeTagsFromSlice([]string{"service:" + service})
+}
+
 // ProcessLog resolves service from GetService (falling back to service: tags),
-// sets MetricContext.Service, and preserves only matching service and env tags.
+// sets MetricContext.Service, and preserves the canonical service tag.
 func (*LogErrorCountExtractor) ProcessLog(log observerdef.LogView) observerdef.LogMetricsExtractorOutput {
 	severity, known := applicationLogSeverity(log)
 	if !known || logsfilter.BucketForStatus(severity) < logsfilter.ErrorPriority {
 		return observerdef.LogMetricsExtractorOutput{}
 	}
-	originService := log.GetService()
-	tags := make([]string, 0, 2)
-	var tagService string
-	for _, tag := range log.Tags() {
-		if value, ok := strings.CutPrefix(tag, "service:"); ok {
-			if tagService == "" {
-				tagService = value
-			}
-			if originService == "" || originService == value {
-				tags = append(tags, tag)
-			}
-		} else if strings.HasPrefix(tag, "env:") {
-			tags = append(tags, tag)
-		}
-	}
-	service := originService
+	service := log.GetService()
 	if service == "" {
-		service = tagService
+		service = extractErrorCountService("", log.Tags())
 	}
 	return observerdef.LogMetricsExtractorOutput{Metrics: []observerdef.MetricOutput{{
 		Name:       logErrorCountMetric,
 		Value:      1,
-		Tags:       tagset.CompositeTagsFromSlice(tags),
+		Tags:       errorCountTags(service),
 		MetricType: metrics.CountType,
 		HasContext: true,
 		Context: observerdef.MetricContext{
@@ -70,15 +149,15 @@ func (*LogErrorCountExtractor) ProcessLog(log observerdef.LogView) observerdef.L
 	}}}
 }
 
-// errorCountBucketizer is separate from pattern bucketization: error counts
-// must be summed even when optional pattern time buckets are disabled, and
-// must never inherit their speculative idle-zero TTL.
+// errorCountBucketizer sums error counts into fixed 5s buckets with idle-TTL
+// zero compression independently of optional pattern bucketization.
 func errorCountBucketizer(extractors []observerdef.LogMetricsExtractor) *materializedLogCountBucketizer {
 	if !hasLogErrorCountExtractor(extractors) {
 		return nil
 	}
 	return newMaterializedLogCountBucketizer(LogCountBucketConfig{
 		BucketSeconds:    defaultLogCountBucketSeconds,
+		IdleTTLSeconds:   defaultLogCountIdleTTLSeconds,
 		RetentionSeconds: defaultLogCountRetentionSeconds,
 	})
 }
@@ -176,14 +255,58 @@ func (h *handle) declaredErrorStatus(msg observerdef.LogView, status string, buc
 
 // hasErrorCountCapacity bounds pending state even if ingestion does not advance
 // data time. Shared storage separately bounds retained series and detector state.
-func (b *materializedLogCountBucketizer) hasErrorCountCapacity(seriesKey uint64, timestamp int64) bool {
-	const maxPendingSeries = 256
+func (b *materializedLogCountBucketizer) hasErrorCountCapacity(seriesKey uint64, timestamp int64, nonzero bool) bool {
 	const maxPendingBuckets = 2
 	state := b.series[seriesKey]
 	if state == nil {
-		return len(b.series) < maxPendingSeries
+		if len(b.series) < errorCountMaxPendingSeries {
+			return true
+		}
+		if !nonzero {
+			return false
+		}
+		// A late observation for an unseen series will be rejected by observe()
+		// without inserting state, so let observe() record the late point
+		// instead of evicting an active heartbeat scope.
+		if timestamp <= b.flushedThrough {
+			return true
+		}
+		// Never let quiet zero-only heartbeat series crowd out an actual error.
+		var evictKey uint64
+		var evictTime int64
+		found := false
+		for k, s := range b.series {
+			if len(s.values) > 0 {
+				continue
+			}
+			if !found || s.lastObserved < evictTime {
+				evictKey = k
+				evictTime = s.lastObserved
+				found = true
+			}
+		}
+		if !found {
+			return false
+		}
+		b.deleteSeries(evictKey)
+		return true
 	}
 	end := logCountBucketEnd(timestamp, state.anchor, b.config.BucketSeconds)
+	if !nonzero {
+		if len(state.intervals) < maxPendingBuckets {
+			return true
+		}
+		lastEnd := end
+		if activeThrough := timestamp + b.config.IdleTTLSeconds; activeThrough >= end {
+			lastEnd += ((activeThrough - end) / b.config.BucketSeconds) * b.config.BucketSeconds
+		}
+		for _, iv := range state.intervals {
+			if iv.lastEnd+b.config.BucketSeconds >= end && lastEnd+b.config.BucketSeconds >= iv.firstEnd {
+				return true
+			}
+		}
+		return false
+	}
 	_, exists := state.values[end]
 	return exists || len(state.values) < maxPendingBuckets
 }

@@ -668,7 +668,7 @@ func TestHorizontalControllerSyncScaleUpWithRules(t *testing.T) {
 		scaleReplicas:   105,
 	}
 
-	for i := 0; i < 6; i++ {
+	for i := range 6 {
 		f.clock.Step(defaultStepDuration)
 
 		args.currentReplicas = args.scaleReplicas
@@ -850,7 +850,7 @@ func TestHorizontalControllerSyncScaleDownWithRules(t *testing.T) {
 		scaleReplicas:   95,
 	}
 
-	for i := 0; i < 6; i++ {
+	for i := range 6 {
 		f.clock.Step(defaultStepDuration)
 
 		args.currentReplicas = args.scaleReplicas

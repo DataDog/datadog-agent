@@ -24,7 +24,7 @@ import (
 	workloadmetafxmock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/fx-mock"
 	workloadmetamock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/mock"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/autoinstrumentation/annotation"
-	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common"
+	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common/testutil"
 	"github.com/DataDog/datadog-agent/pkg/languagedetection/languagemodels"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 )
@@ -39,14 +39,14 @@ func TestGetOwnerNameAndKind(t *testing.T) {
 	}{
 		{
 			name:         "Pod with no parent",
-			pod:          common.FakePod("orphan-pod"),
+			pod:          testutil.FakePod("orphan-pod"),
 			expectedName: "",
 			expectedKind: "",
 			wantFound:    false,
 		},
 		{
 			name: "Pod with replicaset parent, and no deployment grandparent",
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				NS:         "default",
 				ParentKind: "replicaset",
 				ParentName: "dummy-rs",
@@ -57,7 +57,7 @@ func TestGetOwnerNameAndKind(t *testing.T) {
 		},
 		{
 			name: "Pod with replicaset parent, and deployment grandparent",
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				NS:         "default",
 				ParentKind: "replicaset",
 				ParentName: "dummy-rs-12344",

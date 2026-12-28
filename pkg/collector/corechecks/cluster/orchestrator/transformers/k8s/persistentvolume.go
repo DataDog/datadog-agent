@@ -83,20 +83,25 @@ func ExtractPersistentVolume(ctx processors.ProcessorContext, pv *corev1.Persist
 		message.Spec.Capacity[corev1.ResourceStorage.String()] = st.Value()
 	}
 
-	addAdditionalPersistentVolumeTags(message)
-
-	message.Tags = append(message.Tags, transformers.RetrieveUnifiedServiceTags(pv.ObjectMeta.Labels)...)
-	message.Tags = append(message.Tags, transformers.RetrieveTeamTag(pv.ObjectMeta.Labels, pv.ObjectMeta.Annotations)...)
+	message.Tags = append(message.Tags, persistentVolumeTags(pv, message.Spec.PersistentVolumeType)...)
 
 	return message
 }
 
-func addAdditionalPersistentVolumeTags(pvModel *model.PersistentVolume) {
-	additionalTags := []string{
-		"pv_phase:" + strings.ToLower(pvModel.Status.Phase),
-		"pv_type:" + strings.ToLower(pvModel.Spec.PersistentVolumeType),
+// PersistentVolumeTags returns the tags that the content of the resource gives: its phase and type tags, unified
+// service tags and team tag.
+func PersistentVolumeTags(pv *corev1.PersistentVolume) []string {
+	return persistentVolumeTags(pv, persistentVolumeType(pv.Spec.PersistentVolumeSource))
+}
+
+// persistentVolumeTags returns the tags of PersistentVolumeTags from the volume type, which ExtractPersistentVolume has
+// already computed.
+func persistentVolumeTags(pv *corev1.PersistentVolume, volumeType string) []string {
+	tags := []string{
+		"pv_phase:" + strings.ToLower(string(pv.Status.Phase)),
+		"pv_type:" + strings.ToLower(volumeType),
 	}
-	pvModel.Tags = append(pvModel.Tags, additionalTags...)
+	return append(tags, transformers.RetrieveResourceTags(pv.ObjectMeta.Labels, pv.ObjectMeta.Annotations)...)
 }
 
 func extractPVSelector(ls []corev1.NodeSelectorRequirement) []*model.LabelSelectorRequirement {
@@ -115,59 +120,72 @@ func extractPVSelector(ls []corev1.NodeSelectorRequirement) []*model.LabelSelect
 	return labelSelectors
 }
 
-func addVolumeSource(pvModel *model.PersistentVolume, volume corev1.PersistentVolumeSource) {
+// persistentVolumeType returns the type of the volume source of a persistent volume.
+func persistentVolumeType(volume corev1.PersistentVolumeSource) string {
 	switch {
 	case volume.Local != nil:
-		pvModel.Spec.PersistentVolumeType = "LocalVolume"
+		return "LocalVolume"
 	case volume.HostPath != nil:
-		pvModel.Spec.PersistentVolumeType = "HostPath"
+		return "HostPath"
 	case volume.GCEPersistentDisk != nil:
-		pvModel.Spec.PersistentVolumeType = "GCEPersistentDisk"
+		return "GCEPersistentDisk"
+	case volume.AWSElasticBlockStore != nil:
+		return "AWSElasticBlockStore"
+	case volume.Quobyte != nil:
+		return "Quobyte"
+	case volume.Cinder != nil:
+		return "Cinder"
+	case volume.PhotonPersistentDisk != nil:
+		return "PhotonPersistentDisk"
+	case volume.PortworxVolume != nil:
+		return "PortworxVolume"
+	case volume.ScaleIO != nil:
+		return "ScaleIO"
+	case volume.CephFS != nil:
+		return "CephFS"
+	case volume.StorageOS != nil:
+		return "StorageOS"
+	case volume.FC != nil:
+		return "FC"
+	case volume.AzureFile != nil:
+		return "AzureFile"
+	case volume.AzureDisk != nil:
+		return "AzureDisk"
+	case volume.FlexVolume != nil:
+		return "FlexVolume"
+	case volume.Flocker != nil:
+		return "Flocker"
+	case volume.CSI != nil:
+		return "CSI"
+	default:
+		return "<unknown>"
+	}
+}
+
+func addVolumeSource(pvModel *model.PersistentVolume, volume corev1.PersistentVolumeSource) {
+	pvModel.Spec.PersistentVolumeType = persistentVolumeType(volume)
+	// A persistent volume has one source, so the order of the cases does not matter.
+	switch {
+	case volume.GCEPersistentDisk != nil:
 		pvModel.Spec.PersistentVolumeSource = &model.PersistentVolumeSource{
 			GcePersistentDisk: extractGCEPersistentDiskVolumeSource(volume),
 		}
 	case volume.AWSElasticBlockStore != nil:
-		pvModel.Spec.PersistentVolumeType = "AWSElasticBlockStore"
 		pvModel.Spec.PersistentVolumeSource = &model.PersistentVolumeSource{
 			AwsElasticBlockStore: extractAWSElasticBlockStoreVolumeSource(volume),
 		}
-	case volume.Quobyte != nil:
-		pvModel.Spec.PersistentVolumeType = "Quobyte"
-	case volume.Cinder != nil:
-		pvModel.Spec.PersistentVolumeType = "Cinder"
-	case volume.PhotonPersistentDisk != nil:
-		pvModel.Spec.PersistentVolumeType = "PhotonPersistentDisk"
-	case volume.PortworxVolume != nil:
-		pvModel.Spec.PersistentVolumeType = "PortworxVolume"
-	case volume.ScaleIO != nil:
-		pvModel.Spec.PersistentVolumeType = "ScaleIO"
-	case volume.CephFS != nil:
-		pvModel.Spec.PersistentVolumeType = "CephFS"
-	case volume.StorageOS != nil:
-		pvModel.Spec.PersistentVolumeType = "StorageOS"
-	case volume.FC != nil:
-		pvModel.Spec.PersistentVolumeType = "FC"
 	case volume.AzureFile != nil:
-		pvModel.Spec.PersistentVolumeType = "AzureFile"
 		pvModel.Spec.PersistentVolumeSource = &model.PersistentVolumeSource{
 			AzureFile: extractAzureFilePersistentVolumeSource(volume),
 		}
 	case volume.AzureDisk != nil:
-		pvModel.Spec.PersistentVolumeType = "AzureDisk"
 		pvModel.Spec.PersistentVolumeSource = &model.PersistentVolumeSource{
 			AzureDisk: extractAzureDiskVolumeSource(volume),
 		}
-	case volume.FlexVolume != nil:
-		pvModel.Spec.PersistentVolumeType = "FlexVolume"
-	case volume.Flocker != nil:
-		pvModel.Spec.PersistentVolumeType = "Flocker"
 	case volume.CSI != nil:
-		pvModel.Spec.PersistentVolumeType = "CSI"
 		pvModel.Spec.PersistentVolumeSource = &model.PersistentVolumeSource{
 			Csi: extractCSIVolumeSource(volume),
 		}
-	default:
-		pvModel.Spec.PersistentVolumeType = "<unknown>"
 	}
 }
 

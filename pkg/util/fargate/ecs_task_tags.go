@@ -6,7 +6,6 @@
 package fargate
 
 import (
-	"slices"
 	"strings"
 
 	"github.com/DataDog/datadog-agent/comp/core/tagger/tags"
@@ -40,7 +39,17 @@ func ecsTaskTags(orchestrator OrchestratorName, tagger GlobalTagger) ([]string, 
 	return taskTags, true
 }
 
+// TaskARN returns the ARN in the task_arn tag of tagList, or an empty string if it has none.
+func TaskARN(tagList []string) string {
+	for _, tag := range tagList {
+		if arn, ok := strings.CutPrefix(tag, tags.TaskARN+":"); ok {
+			return arn
+		}
+	}
+	return ""
+}
+
 // HasTaskARN reports whether tagList includes a task_arn tag.
 func HasTaskARN(tagList []string) bool {
-	return slices.ContainsFunc(tagList, func(tag string) bool { return strings.HasPrefix(tag, tags.TaskARN+":") })
+	return TaskARN(tagList) != ""
 }

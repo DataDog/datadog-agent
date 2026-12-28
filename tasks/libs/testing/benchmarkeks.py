@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
 
+from tasks.libs.build.bazel import bazel
 from tasks.libs.common.color import Color, color_message
 from tasks.libs.common.utils import join_command
 
@@ -244,11 +245,10 @@ def resolve_baseline(ctx, base_branch: str, branch: str, fetch: bool = True) -> 
     )
 
     print(f"Listing the tags of {SOURCE_CLUSTER_AGENT_REPOSITORY}")
-    cluster_agent_tags = set(
-        _run_checked(
-            ctx, ["crane", "ls", SOURCE_CLUSTER_AGENT_REPOSITORY], f"list the tags of {SOURCE_CLUSTER_AGENT_REPOSITORY}"
-        ).split()
-    )
+    result = bazel("run", "//:crane", "ls", SOURCE_CLUSTER_AGENT_REPOSITORY, capture_output=True, ignore_errors=True)
+    if result.returncode != 0:
+        raise BaselineLookupError(f"Could not list the tags of {SOURCE_CLUSTER_AGENT_REPOSITORY}")
+    cluster_agent_tags = set(result.stdout.split())
     pipeline_ids = index_pipeline_ids(cluster_agent_tags)
 
     def commit_date(timestamp: int) -> str:
@@ -262,13 +262,13 @@ def resolve_baseline(ctx, base_branch: str, branch: str, fetch: bool = True) -> 
             yield commit
 
     def image_exists(ref: str) -> bool:
-        result = ctx.run(join_command(["crane", "digest", ref]), hide=True, warn=True)
-        if result.exited == 0:
+        result = bazel("run", "//:crane", "digest", ref, ignore_errors=True)
+        if result.returncode == 0:
             return True
         if is_missing_image_error(result.stderr):
             print(f"  {ref} not found")
             return False
-        raise BaselineLookupError(f"Could not check whether {ref} exists:\n{result.stderr}")
+        raise BaselineLookupError(f"Could not check whether {ref} exists")
 
     def images_exist(baseline) -> bool:
         # The tags of the Cluster Agent repository are already listed, unlike the ones of the Agent repository.

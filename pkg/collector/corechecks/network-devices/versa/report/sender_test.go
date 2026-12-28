@@ -8,16 +8,41 @@
 package report
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/aggregator/mocksender"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/versa/client"
+	ndmsender "github.com/DataDog/datadog-agent/pkg/networkdevice/sender"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 )
 
 // mockTimeNow mocks time.Now
+// syntheticNow is a clock shortly after the synthetic buckets these tests use, which start
+// at 2024-01-01T00:00:00Z, so their buckets are inside the dedupe horizon.
+var syntheticNow = time.Date(2024, 1, 1, 4, 0, 0, 0, time.UTC)
+
+// pinDedupeClock sets the shared sender's clock, which bounds the dedupe horizon, for the
+// rest of the test.
+func pinDedupeClock(t *testing.T, now time.Time) {
+	previous := ndmsender.TimeNow
+	ndmsender.TimeNow = func() time.Time { return now }
+	t.Cleanup(func() { ndmsender.TimeNow = previous })
+}
+
+// setTimeNow sets the versa report clock for the rest of the test.
+func setTimeNow(t *testing.T, now func() time.Time) {
+	previous := TimeNow
+	TimeNow = now
+	t.Cleanup(func() { TimeNow = previous })
+}
+
 var mockTimeNow = func() time.Time {
 	layout := "2006-01-02 15:04:05"
 	str := "2000-01-01 00:00:00"
@@ -223,7 +248,8 @@ func extractDurationComponents(d time.Duration) (years, days, hours, minutes, se
 }
 
 func TestSendDeviceMetrics(t *testing.T) {
-	TimeNow = mockTimeNow
+	setTimeNow(t, mockTimeNow)
+	pinDedupeClock(t, syntheticNow)
 	tests := []struct {
 		name            string
 		appliances      []client.Appliance
@@ -520,7 +546,7 @@ func TestSendDeviceMetrics(t *testing.T) {
 }
 
 func TestSendDirectorDeviceMetrics(t *testing.T) {
-	TimeNow = mockTimeNow
+	setTimeNow(t, mockTimeNow)
 	tests := []struct {
 		name            string
 		director        *client.DirectorStatus
@@ -1183,7 +1209,7 @@ func TestSendLinkStatusMetrics(t *testing.T) {
 				},
 			},
 			deviceNameToIDMap: map[string]string{
-				"test-branch-2B": "192.168.1.1",
+				"test-branch-2b": "192.168.1.1", // lowercased: device-name map keys are normalized
 			},
 			expectedMetrics: []expectedMetric{
 				{
@@ -1259,7 +1285,7 @@ func TestSendLinkStatusMetrics(t *testing.T) {
 			mockSender.On("Gauge", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
 
 			s := NewSender(mockSender, "default")
-			s.SendLinkStatusMetrics(tt.linkStatusMetrics, tt.deviceNameToIDMap)
+			s.SendLinkStatusMetrics("datadog", tt.linkStatusMetrics, tt.deviceNameToIDMap)
 
 			for _, metric := range tt.expectedMetrics {
 				mockSender.AssertMetric(t, "Gauge", metric.name, metric.value, "", metric.tags)
@@ -1294,7 +1320,7 @@ func TestSendApplicationsByApplianceMetrics(t *testing.T) {
 				},
 			},
 			deviceNameToIDMap: map[string]string{
-				"test-branch-2B": "192.168.1.1",
+				"test-branch-2b": "192.168.1.1", // lowercased: device-name map keys are normalized
 			},
 			expectedMetrics: []expectedMetric{
 				{
@@ -1471,7 +1497,7 @@ func TestSendTopUserMetrics(t *testing.T) {
 				},
 			},
 			deviceNameToIDMap: map[string]string{
-				"test-branch-2B": "192.168.1.1",
+				"test-branch-2b": "192.168.1.1", // lowercased: device-name map keys are normalized
 			},
 			expectedMetrics: []expectedMetric{
 				{
@@ -1650,7 +1676,7 @@ func TestSendAnalyticsInterfaceMetrics(t *testing.T) {
 				},
 			},
 			deviceNameToIDMap: map[string]string{
-				"test-branch-2B": "192.168.1.1",
+				"test-branch-2b": "192.168.1.1", // lowercased: device-name map keys are normalized
 			},
 			expectedMetrics: []expectedMetric{
 				{
@@ -1828,7 +1854,7 @@ func TestSendAnalyticsInterfaceMetrics(t *testing.T) {
 			mockSender.On("Gauge", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
 
 			s := NewSender(mockSender, "default")
-			s.SendAnalyticsInterfaceMetrics(tt.analyticsInterfaceMetrics, tt.deviceNameToIDMap)
+			s.SendAnalyticsInterfaceMetrics("datadog", tt.analyticsInterfaceMetrics, tt.deviceNameToIDMap)
 
 			for _, metric := range tt.expectedMetrics {
 				mockSender.AssertMetric(t, "Gauge", metric.name, metric.value, "", metric.tags)
@@ -1836,6 +1862,749 @@ func TestSendAnalyticsInterfaceMetrics(t *testing.T) {
 
 			// Verify no unexpected metrics were sent
 			mockSender.AssertNumberOfCalls(t, "Gauge", len(tt.expectedMetrics))
+		})
+	}
+}
+
+// TestSendAnalyticsInterfaceMetricsCaseInsensitiveDeviceLookup is a regression test for a defect
+// where an Analytics result whose site name differed in case from the Director's appliance name
+// passed device filtering (which matches case-insensitively) but then missed the device-tag
+// lookup (which was case-sensitive), so the metric was emitted with no device_id. Versa reports
+// the same device with inconsistent casing, so the device-name map is keyed lowercase and every
+// lookup normalizes.
+func TestSendAnalyticsInterfaceMetricsCaseInsensitiveDeviceLookup(t *testing.T) {
+	mockSender := mocksender.NewMockSender(t, "testID")
+	mockSender.On("Gauge", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+
+	// The Director reported this appliance as "Branch-1"; Analytics reports the site as "BRANCH-1"
+	deviceNameToIDMap := map[string]string{"branch-1": "10.0.0.1"}
+	analyticsInterfaceMetrics := []client.AnalyticsInterfaceMetrics{
+		{
+			Site:      "BRANCH-1",
+			AccessCkt: "WAN-1",
+			Interface: "ge-0/0/0",
+			RxUtil:    15.7,
+		},
+	}
+
+	s := NewSender(mockSender, "default")
+	s.SendAnalyticsInterfaceMetrics("datadog", analyticsInterfaceMetrics, deviceNameToIDMap)
+
+	mockSender.AssertMetric(t, "Gauge", versaMetricPrefix+"interface.rx_util", 15.7, "",
+		[]string{"site:BRANCH-1", "access_circuit:WAN-1", "interface:ge-0/0/0", "device_ip:10.0.0.1", "device_namespace:default"})
+}
+
+func TestSendSLAMetricsTableData(t *testing.T) {
+	mockSender := mocksender.NewMockSender(t, "testID")
+	mockSender.On("Gauge", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+
+	s := NewSender(mockSender, "default")
+	s.SendSLAMetrics("datadog", []client.SLAMetrics{
+		{
+			DrillKey:            "branch-1,hub-1,INET-1,INET-1,fc_nc",
+			LocalSite:           "branch-1",
+			RemoteSite:          "hub-1",
+			LocalAccessCircuit:  "INET-1",
+			RemoteAccessCircuit: "INET-1",
+			ForwardingClass:     "fc_nc",
+			Delay:               101,
+		},
+	}, map[string]string{"branch-1": "192.168.1.1"})
+
+	tags := []string{
+		"local_site:branch-1",
+		"remote_site:hub-1",
+		"local_access_circuit:INET-1",
+		"remote_access_circuit:INET-1",
+		"forwarding_class:fc_nc",
+		"device_ip:192.168.1.1",
+		"device_namespace:default",
+	}
+	// A tableData row carries no bucket timestamp, so it is still submitted at collection
+	// time as a plain gauge.
+	mockSender.AssertMetric(t, "Gauge", versaMetricPrefix+"sla.delay", 101, "", tags)
+	mockSender.AssertNumberOfCalls(t, "Gauge", 6)
+	mockSender.AssertNumberOfCalls(t, "GaugeWithTimestamp", 0)
+}
+
+func TestSendSLAMetricsTimeseries(t *testing.T) {
+	pinDedupeClock(t, syntheticNow)
+	setTimeNow(t, mockTimeNow)
+	mockSender := mocksender.NewMockSender(t, "testID")
+	mockSender.On("GaugeWithTimestamp", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+
+	buckets := []client.SLAMetrics{
+		{
+			DrillKey:            "branch-1,hub-1,INET-1,INET-1,fc_nc",
+			LocalSite:           "branch-1",
+			RemoteSite:          "hub-1",
+			LocalAccessCircuit:  "INET-1",
+			RemoteAccessCircuit: "INET-1",
+			ForwardingClass:     "fc_nc",
+			Delay:               99,
+			Timestamp:           1704067200000,
+		},
+		{
+			DrillKey:            "branch-1,hub-1,INET-1,INET-1,fc_nc",
+			LocalSite:           "branch-1",
+			RemoteSite:          "hub-1",
+			LocalAccessCircuit:  "INET-1",
+			RemoteAccessCircuit: "INET-1",
+			ForwardingClass:     "fc_nc",
+			Delay:               140,
+			Timestamp:           1704068100000,
+		},
+	}
+
+	s := NewSender(mockSender, "default")
+	s.SendSLAMetrics("datadog", buckets, map[string]string{"branch-1": "192.168.1.1"})
+
+	tags := []string{
+		"local_site:branch-1",
+		"remote_site:hub-1",
+		"local_access_circuit:INET-1",
+		"remote_access_circuit:INET-1",
+		"forwarding_class:fc_nc",
+		"device_ip:192.168.1.1",
+		"device_namespace:default",
+	}
+	// Every bucket keeps its own point rather than collapsing into one value per run.
+	mockSender.AssertMetricWithTimestamp(t, "GaugeWithTimestamp", versaMetricPrefix+"sla.delay", 99, "", tags, 1704067200)
+	mockSender.AssertMetricWithTimestamp(t, "GaugeWithTimestamp", versaMetricPrefix+"sla.delay", 140, "", tags, 1704068100)
+	mockSender.AssertNumberOfCalls(t, "GaugeWithTimestamp", 12)
+	mockSender.AssertNumberOfCalls(t, "Gauge", 0)
+
+	// A lookback window longer than the check interval re-reports buckets that have
+	// already been sent, so a second run of the same buckets emits nothing.
+	s.SendSLAMetrics("datadog", buckets, map[string]string{"branch-1": "192.168.1.1"})
+	mockSender.AssertNumberOfCalls(t, "GaugeWithTimestamp", 12)
+
+	// A newer bucket for the same path still goes out.
+	s.SendSLAMetrics("datadog", []client.SLAMetrics{{
+		DrillKey:            "branch-1,hub-1,INET-1,INET-1,fc_nc",
+		LocalSite:           "branch-1",
+		RemoteSite:          "hub-1",
+		LocalAccessCircuit:  "INET-1",
+		RemoteAccessCircuit: "INET-1",
+		ForwardingClass:     "fc_nc",
+		Delay:               98,
+		Timestamp:           1704069000000,
+	}}, map[string]string{"branch-1": "192.168.1.1"})
+	mockSender.AssertMetricWithTimestamp(t, "GaugeWithTimestamp", versaMetricPrefix+"sla.delay", 98, "", tags, 1704069000)
+	mockSender.AssertNumberOfCalls(t, "GaugeWithTimestamp", 18)
+}
+
+func TestSendCircuitQoSMetrics(t *testing.T) {
+	mockSender := mocksender.NewMockSender(t, "testID")
+	mockSender.On("Gauge", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+
+	s := NewSender(mockSender, "default")
+	s.SendCircuitQoSMetrics("datadog", []client.CircuitQoSMetrics{
+		{
+			DrillKey:            "branch-1,INET-1",
+			Site:                "branch-1",
+			AccessCircuit:       "INET-1",
+			BestEffortTx:        1000,
+			BestEffortTxDrop:    10,
+			BestEffortBandwidth: 8000,
+			VolumeTx:            1850,
+			TotalDrop:           10,
+			PercentDrop:         0.54,
+			Bandwidth:           14800,
+		},
+	}, map[string]string{"branch-1": "192.168.1.1"})
+
+	tags := []string{
+		"site:branch-1",
+		"access_circuit:INET-1",
+		"device_ip:192.168.1.1",
+		"device_namespace:default",
+	}
+	mockSender.AssertMetric(t, "Gauge", versaMetricPrefix+"circuit_qos.best_effort_tx", 1000, "", tags)
+	mockSender.AssertMetric(t, "Gauge", versaMetricPrefix+"circuit_qos.best_effort_tx_drop", 10, "", tags)
+	mockSender.AssertMetric(t, "Gauge", versaMetricPrefix+"circuit_qos.best_effort_bandwidth", 8000, "", tags)
+	mockSender.AssertMetric(t, "Gauge", versaMetricPrefix+"circuit_qos.volume_tx", 1850, "", tags)
+	mockSender.AssertMetric(t, "Gauge", versaMetricPrefix+"circuit_qos.total_drop", 10, "", tags)
+	mockSender.AssertMetric(t, "Gauge", versaMetricPrefix+"circuit_qos.percent_drop", 0.54, "", tags)
+	mockSender.AssertMetric(t, "Gauge", versaMetricPrefix+"circuit_qos.bandwidth", 14800, "", tags)
+	mockSender.AssertNumberOfCalls(t, "Gauge", 16)
+}
+
+// TestCircuitQoSMetricsEndToEnd runs the circuit QoS fixture through the real client,
+// parser and sender, so a column added to the query but not to the parser (or the other
+// way round) shows up as a missing or misplaced metric.
+func TestCircuitQoSMetricsEndToEnd(t *testing.T) {
+	mockAPI := client.SetupMockAPIServer()
+	defer mockAPI.Close()
+	// Record the metrics the client asks for, in order, before handing the request to
+	// the mock API, so the column order the parser relies on is pinned at the source.
+	var requestedMu sync.Mutex
+	var requested []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Query().Get("q"), "cos(") {
+			requestedMu.Lock()
+			requested = r.URL.Query()["metrics"]
+			requestedMu.Unlock()
+		}
+		mockAPI.Config.Handler.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	c, err := client.NewTestClient(server)
+	require.NoError(t, err)
+
+	metrics, err := c.GetCircuitQoSMetrics("datadog")
+	require.NoError(t, err)
+	require.Len(t, metrics, 1)
+	requestedMu.Lock()
+	defer requestedMu.Unlock()
+	require.Equal(t, []string{
+		"betx", "betxdrop", "eftx", "eftxdrop", "aftx", "aftxdrop", "nctx", "nctxdrop",
+		"bebandwidth", "efbandwidth", "afbandwidth", "ncbandwidth",
+		"volume-tx", "totaldrop", "percentdrop", "bandwidth",
+	}, requested)
+
+	mockSender := mocksender.NewMockSender(t, "testID")
+	mockSender.On("Gauge", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+	s := NewSender(mockSender, "default")
+	s.SendCircuitQoSMetrics("datadog", metrics, map[string]string{"test-branch-2b": "192.168.1.1"})
+
+	tags := []string{
+		"site:test-branch-2B",
+		"access_circuit:INET-1",
+		"device_ip:192.168.1.1",
+		"device_namespace:default",
+	}
+	expected := map[string]float64{
+		"best_effort_tx": 1000, "best_effort_tx_drop": 10,
+		"expedited_forward_tx": 500, "expedited_forward_drop": 0,
+		"assured_forward_tx": 300, "assured_forward_drop": 0,
+		"network_control_tx": 50, "network_control_drop": 0,
+		"best_effort_bandwidth": 8000, "expedited_forward_bw": 4000,
+		"assured_forward_bw": 2400, "network_control_bw": 400,
+		"volume_tx": 1850, "total_drop": 10, "percent_drop": 0.54, "bandwidth": 14800,
+	}
+	for name, value := range expected {
+		mockSender.AssertMetric(t, "Gauge", versaMetricPrefix+"circuit_qos."+name, value, "", tags)
+	}
+	mockSender.AssertNumberOfCalls(t, "Gauge", len(expected))
+}
+
+func slaBuckets(drillKey string, firstMillis int64, count int) []client.SLAMetrics {
+	out := make([]client.SLAMetrics, count)
+	for i := range out {
+		out[i] = client.SLAMetrics{
+			DrillKey:  drillKey,
+			LocalSite: "site-001", RemoteSite: "hub-001",
+			LocalAccessCircuit: "circuit-a", RemoteAccessCircuit: "circuit-a",
+			ForwardingClass: "fc_ef",
+			Delay:           float64(i),
+			Timestamp:       firstMillis + int64(i)*900000,
+		}
+	}
+	return out
+}
+
+// TestSendSLAMetricsDedupeAcrossOverlappingWindows models successive runs whose lookback
+// windows overlap: each run re-reports most buckets, and only the new ones go out.
+func TestSendSLAMetricsDedupeAcrossOverlappingWindows(t *testing.T) {
+	pinDedupeClock(t, syntheticNow)
+	setTimeNow(t, mockTimeNow)
+	mockSender := mocksender.NewMockSender(t, "testID")
+	mockSender.On("GaugeWithTimestamp", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+	s := NewSender(mockSender, "default")
+	const key = "site-001,hub-001,circuit-a,circuit-a,fc_ef"
+	// An hour before the default start, so the newest bucket is past the settle window.
+	const start = int64(1704067200000 - 3600000)
+
+	s.SendSLAMetrics("tenant-1", slaBuckets(key, start, 15), nil)
+	mockSender.AssertNumberOfCalls(t, "GaugeWithTimestamp", 15*6)
+
+	// Window slid by two buckets: thirteen already sent, two new.
+	s.SendSLAMetrics("tenant-1", slaBuckets(key, start+2*900000, 15), nil)
+	mockSender.AssertNumberOfCalls(t, "GaugeWithTimestamp", 17*6)
+
+	// Same window again: nothing new.
+	s.SendSLAMetrics("tenant-1", slaBuckets(key, start+2*900000, 15), nil)
+	mockSender.AssertNumberOfCalls(t, "GaugeWithTimestamp", 17*6)
+
+	// An older bucket arriving late is still refused.
+	s.SendSLAMetrics("tenant-1", slaBuckets(key, start, 1), nil)
+	mockSender.AssertNumberOfCalls(t, "GaugeWithTimestamp", 17*6)
+}
+
+// TestSendSLAMetricsDedupeIsTenantKeyed checks that the same drill key under two tenants
+// is tracked separately, so the second tenant is not mistaken for a resend.
+func TestSendSLAMetricsDedupeIsTenantKeyed(t *testing.T) {
+	pinDedupeClock(t, syntheticNow)
+	setTimeNow(t, mockTimeNow)
+	mockSender := mocksender.NewMockSender(t, "testID")
+	mockSender.On("GaugeWithTimestamp", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+	s := NewSender(mockSender, "default")
+	const key = "site-001,hub-001,circuit-a,circuit-a,fc_ef"
+	const start = int64(1704067200000)
+
+	s.SendSLAMetrics("tenant-1", slaBuckets(key, start, 4), nil)
+	s.SendSLAMetrics("tenant-2", slaBuckets(key, start, 4), nil)
+	mockSender.AssertNumberOfCalls(t, "GaugeWithTimestamp", 2*4*6)
+
+	s.SendSLAMetrics("tenant-1", slaBuckets(key, start, 4), nil)
+	s.SendSLAMetrics("tenant-2", slaBuckets(key, start, 4), nil)
+	mockSender.AssertNumberOfCalls(t, "GaugeWithTimestamp", 2*4*6)
+}
+
+func TestSendCircuitQoSMetricsSkipsUnsetPercentDrop(t *testing.T) {
+	mockSender := mocksender.NewMockSender(t, "testID")
+	mockSender.On("Gauge", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+	s := NewSender(mockSender, "default")
+	s.SendCircuitQoSMetrics("datadog", []client.CircuitQoSMetrics{{
+		DrillKey: "site-001,circuit-a", Site: "site-001", AccessCircuit: "circuit-a",
+		PercentDropUnset: true,
+	}}, nil)
+
+	mockSender.AssertNotCalled(t, "Gauge", versaMetricPrefix+"circuit_qos.percent_drop", mock.Anything, mock.Anything, mock.Anything)
+	mockSender.AssertNumberOfCalls(t, "Gauge", 15)
+}
+
+func TestSendPathQoSMetricsSkipsUnsetPercentDrop(t *testing.T) {
+	mockSender := mocksender.NewMockSender(t, "testID")
+	mockSender.On("Gauge", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+	s := NewSender(mockSender, "default")
+	s.SendPathQoSMetrics("datadog", []client.QoSMetrics{{
+		DrillKey: "site-001,site-002", LocalSiteName: "site-001", RemoteSiteName: "site-002",
+		PercentDropUnset: true,
+	}}, nil)
+
+	mockSender.AssertNotCalled(t, "Gauge", versaMetricPrefix+"qos.percent_drop", mock.Anything, mock.Anything, mock.Anything)
+	mockSender.AssertNumberOfCalls(t, "Gauge", 15)
+}
+
+// pathQoSTimeseriesBody builds a small timeseries pathcos response in the shape Versa
+// returns: percentdrop is zero in every bucket even though totaldrop is not.
+func pathQoSTimeseriesBody(t *testing.T) []byte {
+	buckets := []float64{1704067200000, 1704068100000, 1704069000000}
+	values := map[string][]float64{
+		"volume-tx":   {2000, 4000, 1000},
+		"totaldrop":   {10, 0, 5},
+		"percentdrop": {0, 0, 0},
+		"bandwidth":   {16000, 32000, 8000},
+	}
+	var series []map[string]any
+	for _, metric := range []string{
+		"betx", "betxdrop", "eftx", "eftxdrop", "aftx", "aftxdrop", "nctx", "nctxdrop",
+		"bebandwidth", "efbandwidth", "afbandwidth", "ncbandwidth",
+		"volume-tx", "totaldrop", "percentdrop", "bandwidth",
+	} {
+		v, ok := values[metric]
+		if !ok {
+			v = []float64{0, 0, 0}
+		}
+		var points [][]float64
+		for i, ts := range buckets {
+			points = append(points, []float64{ts, v[i]})
+		}
+		series = append(series, map[string]any{
+			"name": "site-001,site-002", "type": "data", "metric": metric, "metricName": metric, "data": points,
+		})
+	}
+	body, err := json.Marshal(map[string]any{"qTime": 1, "data": series})
+	require.NoError(t, err)
+	return body
+}
+
+// TestPathQoSTimeseriesPercentDropEndToEnd runs a timeseries pathcos response through the
+// client and sender and checks qos.percent_drop is computed rather than Versa's zero.
+func TestPathQoSTimeseriesPercentDropEndToEnd(t *testing.T) {
+	pinDedupeClock(t, syntheticNow)
+	mockAPI := client.SetupMockAPIServer()
+	defer mockAPI.Close()
+	body := pathQoSTimeseriesBody(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Query().Get("q"), "pathcos(") {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(body)
+			return
+		}
+		mockAPI.Config.Handler.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	c, err := client.NewTestClient(server, client.WithAnalyticsQueryType(client.QueryTypeTimeseries))
+	require.NoError(t, err)
+
+	metrics, err := c.GetPathQoSMetrics("datadog")
+	require.NoError(t, err)
+	// Three buckets, of which the newest is held back as still filling.
+	require.Len(t, metrics, 2)
+
+	setTimeNow(t, mockTimeNow)
+	mockSender := mocksender.NewMockSender(t, "testID")
+	mockSender.On("GaugeWithTimestamp", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	s := NewSender(mockSender, "default")
+	s.SendPathQoSMetrics("datadog", metrics, nil)
+
+	var percentDrops []float64
+	for _, call := range mockSender.Calls {
+		if call.Method == "GaugeWithTimestamp" && call.Arguments.String(0) == versaMetricPrefix+"qos.percent_drop" {
+			percentDrops = append(percentDrops, call.Arguments.Get(1).(float64))
+		}
+	}
+	// 10/2000 for the bucket with drops, and a real 0 for the bucket without.
+	require.Equal(t, []float64{0.005, 0}, percentDrops)
+}
+
+// The bandwidth senders submit timeseries entries at their bucket time and skip buckets an
+// earlier run already sent, keyed by tenant, as the SLA and QoS senders do.
+func TestSendBandwidthMetricsBucketsAndDedupe(t *testing.T) {
+	pinDedupeClock(t, syntheticNow)
+	setTimeNow(t, mockTimeNow)
+	const start = int64(1704067200000)
+	link := func(first, count int) []client.LinkUsageMetrics {
+		var out []client.LinkUsageMetrics
+		for i := first; i < first+count; i++ {
+			out = append(out, client.LinkUsageMetrics{DrillKey: "site-001,circuit-a", Site: "site-001", AccessCircuit: "circuit-a", VolumeTx: float64(i), Timestamp: start + int64(i)*900000})
+		}
+		return out
+	}
+	dia := []client.DIAMetrics{{DrillKey: "site-001,circuit-a,10.0.0.1", Site: "site-001", AccessCircuit: "circuit-a", IP: "10.0.0.1", Timestamp: start}}
+	iface := []client.AnalyticsInterfaceMetrics{{DrillKey: "site-001,circuit-a,eth-1", Site: "site-001", AccessCkt: "circuit-a", Interface: "eth-1", Timestamp: start}}
+
+	mockSender := mocksender.NewMockSender(t, "testID")
+	mockSender.On("GaugeWithTimestamp", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	s := NewSender(mockSender, "default")
+
+	s.SendLinkUsageMetrics("tenant-1", link(0, 3), nil)
+	mockSender.AssertNumberOfCalls(t, "GaugeWithTimestamp", 3*4)
+	mockSender.AssertCalled(t, "GaugeWithTimestamp", versaMetricPrefix+"link.volume_tx", 2.0, "", mock.Anything, float64(start+2*900000)/1000)
+	// Window slid by one bucket: two already sent, one new.
+	s.SendLinkUsageMetrics("tenant-1", link(1, 3), nil)
+	mockSender.AssertNumberOfCalls(t, "GaugeWithTimestamp", 4*4)
+	// The same drill key under another tenant is not a resend.
+	s.SendLinkUsageMetrics("tenant-2", link(0, 1), nil)
+	mockSender.AssertNumberOfCalls(t, "GaugeWithTimestamp", 5*4)
+
+	s.SendDIAMetrics("tenant-1", dia, nil)
+	s.SendDIAMetrics("tenant-1", dia, nil)
+	mockSender.AssertNumberOfCalls(t, "GaugeWithTimestamp", 5*4+4)
+
+	s.SendAnalyticsInterfaceMetrics("tenant-1", iface, nil)
+	s.SendAnalyticsInterfaceMetrics("tenant-1", iface, nil)
+	mockSender.AssertNumberOfCalls(t, "GaugeWithTimestamp", 5*4+4+8)
+}
+
+func TestSendLinkStatusMetricsBucketsAndDedupe(t *testing.T) {
+	pinDedupeClock(t, syntheticNow)
+	setTimeNow(t, mockTimeNow)
+	const start = int64(1704067200000)
+	status := []client.LinkStatusMetrics{
+		{DrillKey: "site-001,circuit-a", Site: "site-001", AccessCircuit: "circuit-a", Availability: 100, Timestamp: start},
+		{DrillKey: "site-001,circuit-a", Site: "site-001", AccessCircuit: "circuit-a", Availability: 50, Timestamp: start + 900000},
+	}
+	mockSender := mocksender.NewMockSender(t, "testID")
+	mockSender.On("GaugeWithTimestamp", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	s := NewSender(mockSender, "default")
+
+	s.SendLinkStatusMetrics("tenant-1", status, nil)
+	mockSender.AssertCalled(t, "GaugeWithTimestamp", versaMetricPrefix+"link.availability", 50.0, "", mock.Anything, float64(start+900000)/1000)
+	s.SendLinkStatusMetrics("tenant-1", status, nil)
+	mockSender.AssertNumberOfCalls(t, "GaugeWithTimestamp", 2)
+}
+
+func TestSendTunnelMetricsBucketsAndDedupe(t *testing.T) {
+	pinDedupeClock(t, syntheticNow)
+	setTimeNow(t, mockTimeNow)
+	const start = int64(1704067200000)
+	tunnels := []client.TunnelMetrics{
+		{DrillKey: "appliance-001,10.0.0.1", Appliance: "appliance-001", LocalIP: "10.0.0.1", RemoteIP: "10.1.0.1", VpnProfName: "profile-a", VolumeTx: 5, Timestamp: start},
+	}
+	mockSender := mocksender.NewMockSender(t, "testID")
+	mockSender.On("GaugeWithTimestamp", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	s := NewSender(mockSender, "default")
+
+	s.SendTunnelMetrics("tenant-1", tunnels, nil)
+	mockSender.AssertCalled(t, "GaugeWithTimestamp", versaMetricPrefix+"tunnel.volume_tx", 5.0, "", mock.Anything, float64(start)/1000)
+	s.SendTunnelMetrics("tenant-1", tunnels, nil)
+	mockSender.AssertNumberOfCalls(t, "GaugeWithTimestamp", 2)
+	s.SendTunnelMetrics("tenant-2", tunnels, nil)
+	mockSender.AssertNumberOfCalls(t, "GaugeWithTimestamp", 4)
+}
+
+func TestSendSiteMetricsBucketsAndDedupe(t *testing.T) {
+	pinDedupeClock(t, syntheticNow)
+	setTimeNow(t, mockTimeNow)
+	const start = int64(1704067200000)
+	sites := []client.SiteMetrics{
+		{Site: "site-001", Address: "1 Example Street", Availability: 100, Timestamp: start},
+		{Site: "site-001", Address: "1 Example Street", Availability: 90, Timestamp: start + 900000},
+	}
+	mockSender := mocksender.NewMockSender(t, "testID")
+	mockSender.On("GaugeWithTimestamp", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	s := NewSender(mockSender, "default")
+
+	s.SendSiteMetrics("tenant-1", sites, nil)
+	mockSender.AssertCalled(t, "GaugeWithTimestamp", versaMetricPrefix+"site.availability", 90.0, "", mock.Anything, float64(start+900000)/1000)
+	mockSender.AssertNumberOfCalls(t, "GaugeWithTimestamp", 2*5)
+	s.SendSiteMetrics("tenant-1", sites, nil)
+	mockSender.AssertNumberOfCalls(t, "GaugeWithTimestamp", 2*5)
+}
+
+func TestSendTimeseriesFallbacks(t *testing.T) {
+	mockSender := mocksender.NewMockSender(t, "testID")
+	mockSender.On("Count", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+	s := NewSender(mockSender, "default")
+
+	s.SendTimeseriesFallbacks([]client.Fallback{
+		{Tenant: "tenant-1", Query: "linkusage", Reason: client.FallbackKeyParts},
+		{Tenant: "tenant-1", Query: "slam", Reason: client.FallbackHTTPError},
+	})
+	mockSender.AssertMetric(t, "Count", versaMetricPrefix+"timeseries.fallback", 1, "", []string{"tenant:tenant-1", "query:linkusage", "reason:key_parts"})
+	mockSender.AssertMetric(t, "Count", versaMetricPrefix+"timeseries.fallback", 1, "", []string{"tenant:tenant-1", "query:slam", "reason:http_error"})
+	mockSender.AssertNumberOfCalls(t, "Count", 2)
+}
+
+// The dedupe watermarks must be in the unit IntegrationSender.expireTimeSent compares
+// against, epoch seconds. A millisecond watermark is always newer than its six hour
+// cutoff, so no key would ever expire and every entity ever seen would stay in the map.
+func TestBucketWatermarksAreStoredInSeconds(t *testing.T) {
+	pinDedupeClock(t, syntheticNow)
+	setTimeNow(t, mockTimeNow)
+	mockSender := mocksender.NewMockSender(t, "testID")
+	mockSender.On("GaugeWithTimestamp", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+
+	const drillKey = "branch-1,hub-1,INET-1,INET-1,fc_nc"
+	s := NewSender(mockSender, "default")
+	s.SendSLAMetrics("datadog", []client.SLAMetrics{{
+		DrillKey:            drillKey,
+		LocalSite:           "branch-1",
+		RemoteSite:          "hub-1",
+		LocalAccessCircuit:  "INET-1",
+		RemoteAccessCircuit: "INET-1",
+		ForwardingClass:     "fc_nc",
+		Delay:               99,
+		Timestamp:           1704067200000,
+	}}, nil)
+
+	key := ndmsender.GetMetricKey("sla_metrics", "datadog", drillKey)
+	require.False(t, s.ShouldSendEntry(key, 1704067200), "the bucket that was just sent must not be sent again")
+	require.True(t, s.ShouldSendEntry(key, 1704067201), "a watermark in milliseconds would swallow every later bucket")
+}
+
+// Complements TestBucketWatermarksAreStoredInSeconds: on both sender paths, a watermark
+// older than IntegrationSender's six hour expiration is removed on Commit, so the key of
+// an entity that stops reporting goes away, while a recent one is kept.
+func TestDedupeWatermarksExpire(t *testing.T) {
+	now := time.Date(2024, 1, 1, 12, 0, 0, 0, time.UTC)
+	previousVersaNow := TimeNow
+	TimeNow = func() time.Time { return now }
+	t.Cleanup(func() { TimeNow = previousVersaNow })
+	// clock is the shared sender's clock, which bounds the dedupe horizon and expires
+	// watermarks; the timeseries case advances it between sending and committing.
+	clock := now
+	previousNow := ndmsender.TimeNow
+	ndmsender.TimeNow = func() time.Time { return clock }
+	t.Cleanup(func() { ndmsender.TimeNow = previousNow })
+
+	recent := now.Add(-time.Hour)
+
+	mockSender := mocksender.NewMockSender(t, "testID")
+	mockSender.On("GaugeWithTimestamp", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	mockSender.On("Commit").Return()
+	s := NewSender(mockSender, "default")
+
+	t.Run("timeseries buckets", func(t *testing.T) {
+		// Buckets older than the horizon are never sent, so this one is sent 5 hours old
+		// and has aged past the expiration by the time of the Commit.
+		old := now.Add(-5 * time.Hour)
+		recent := now.Add(-time.Hour)
+		s.SendLinkUsageMetrics("tenant-1", []client.LinkUsageMetrics{
+			{DrillKey: "site-001,circuit-a", Site: "site-001", AccessCircuit: "circuit-a", Timestamp: old.UnixMilli()},
+			{DrillKey: "site-002,circuit-a", Site: "site-002", AccessCircuit: "circuit-a", Timestamp: recent.UnixMilli()},
+		}, nil)
+		oldKey := ndmsender.GetMetricKey("link_usage_metrics", "tenant-1", "site-001,circuit-a")
+		recentKey := ndmsender.GetMetricKey("link_usage_metrics", "tenant-1", "site-002,circuit-a")
+		// Before Commit both buckets are recorded as sent.
+		require.False(t, s.ShouldSendEntry(oldKey, float64(old.Unix())))
+		require.False(t, s.ShouldSendEntry(recentKey, float64(recent.Unix())))
+
+		clock = now.Add(2 * time.Hour)
+		s.Commit()
+		clock = now
+		require.True(t, s.ShouldSendEntry(oldKey, float64(old.Unix())), "the old watermark expired")
+		require.False(t, s.ShouldSendEntry(recentKey, float64(recent.Unix())), "the recent watermark is kept")
+	})
+
+	t.Run("hardware metrics", func(t *testing.T) {
+		// Appliances older than the horizon are never sent, so this one is sent 5 hours
+		// old and has aged past the expiration by the time of the Commit.
+		old := now.Add(-5 * time.Hour)
+		s.SendDeviceMetrics([]client.Appliance{
+			{IPAddress: "10.0.0.1", LastUpdatedTime: old.Format(versaTimestampFormat)},
+			{IPAddress: "10.0.0.2", LastUpdatedTime: recent.Format(versaTimestampFormat)},
+		})
+		oldKey := ndmsender.GetMetricKey("device_metrics", "10.0.0.1")
+		recentKey := ndmsender.GetMetricKey("device_metrics", "10.0.0.2")
+		require.False(t, s.ShouldSendEntry(oldKey, float64(old.Unix())))
+		require.False(t, s.ShouldSendEntry(recentKey, float64(recent.Unix())))
+
+		clock = now.Add(2 * time.Hour)
+		s.Commit()
+		clock = now
+		require.True(t, s.ShouldSendEntry(oldKey, float64(old.Unix())), "the old watermark expired")
+		require.False(t, s.ShouldSendEntry(recentKey, float64(recent.Unix())), "the recent watermark is kept")
+	})
+}
+
+// An appliance last updated before the dedupe horizon is not sent, since its watermark
+// would expire and it would be re-sent every run. A recent one is sent once across two
+// runs, and an unparsable time still sends at collection time.
+func TestDeviceMetricsOlderThanTheDedupeHorizonAreNotSent(t *testing.T) {
+	now := time.Date(2024, 1, 1, 12, 0, 0, 0, time.UTC)
+	setTimeNow(t, func() time.Time { return now })
+	pinDedupeClock(t, now)
+
+	mockSender := mocksender.NewMockSender(t, "testID")
+	mockSender.On("GaugeWithTimestamp", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	mockSender.On("Commit").Return()
+	s := NewSender(mockSender, "default")
+
+	appliances := []client.Appliance{
+		{IPAddress: "10.0.0.1", LastUpdatedTime: now.Add(-7 * time.Hour).Format(versaTimestampFormat), Hardware: client.Hardware{CPULoad: 1}},
+		{IPAddress: "10.0.0.2", LastUpdatedTime: now.Add(-time.Hour).Format(versaTimestampFormat), Hardware: client.Hardware{CPULoad: 2}},
+	}
+	for run := 0; run < 2; run++ {
+		s.SendDeviceMetrics(appliances)
+		s.Commit()
+	}
+	var cpu []float64
+	for _, call := range mockSender.Calls {
+		if call.Method == "GaugeWithTimestamp" && call.Arguments.String(0) == versaMetricPrefix+"cpu.usage" {
+			cpu = append(cpu, call.Arguments.Get(1).(float64))
+			require.Equal(t, float64(now.Add(-time.Hour).Unix()), call.Arguments.Get(4))
+		}
+	}
+	require.Equal(t, []float64{2}, cpu, "only the recent appliance, once")
+
+	s.SendDeviceMetrics([]client.Appliance{{IPAddress: "10.0.0.3", LastUpdatedTime: "invalid", Hardware: client.Hardware{CPULoad: 3}}})
+	mockSender.AssertCalled(t, "GaugeWithTimestamp", versaMetricPrefix+"cpu.usage", 3.0, "", mock.Anything, float64(now.Unix()))
+}
+
+// A bucket older than the dedupe horizon is never submitted, so a stalled entity inside a
+// longer lookback window, such as DIA's day, is not re-sent once its watermark expires.
+// A recent bucket is sent once across two polls.
+func TestBucketsOlderThanTheDedupeHorizonAreNotSent(t *testing.T) {
+	now := time.Date(2024, 1, 1, 12, 0, 0, 0, time.UTC)
+	previousVersaNow := TimeNow
+	TimeNow = func() time.Time { return now }
+	t.Cleanup(func() { TimeNow = previousVersaNow })
+	previousNow := ndmsender.TimeNow
+	ndmsender.TimeNow = func() time.Time { return now }
+	t.Cleanup(func() { ndmsender.TimeNow = previousNow })
+
+	mockSender := mocksender.NewMockSender(t, "testID")
+	mockSender.On("GaugeWithTimestamp", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	mockSender.On("Commit").Return()
+	s := NewSender(mockSender, "default")
+
+	stalled := []client.DIAMetrics{{DrillKey: "site-001,circuit-a", Site: "site-001", AccessCircuit: "circuit-a", IP: "10.0.0.1", VolumeTx: 1, Timestamp: now.Add(-7 * time.Hour).UnixMilli()}}
+	recent := []client.DIAMetrics{{DrillKey: "site-002,circuit-a", Site: "site-002", AccessCircuit: "circuit-a", IP: "10.0.0.2", VolumeTx: 2, Timestamp: now.Add(-time.Hour).UnixMilli()}}
+	for poll := 0; poll < 2; poll++ {
+		s.SendDIAMetrics("tenant-1", append(append([]client.DIAMetrics{}, stalled...), recent...), nil)
+		s.Commit()
+	}
+	for _, call := range mockSender.Calls {
+		if call.Method == "GaugeWithTimestamp" {
+			require.Equal(t, float64(now.Add(-time.Hour).Unix()), call.Arguments.Get(4), "only the recent bucket is sent")
+		}
+	}
+	mockSender.AssertNumberOfCalls(t, "GaugeWithTimestamp", 4)
+}
+
+// A closed bucket inside the settle window is re-sent on every run at the same timestamp,
+// so the later value replaces the earlier one; an older one is sent once. The watermark
+// is not moved back by a re-send.
+func TestSettleWindowResendsRecentlyClosedBuckets(t *testing.T) {
+	now := time.Date(2024, 1, 1, 12, 0, 0, 0, time.UTC)
+	setTimeNow(t, func() time.Time { return now })
+	pinDedupeClock(t, now)
+	mockSender := mocksender.NewMockSender(t, "testID")
+	mockSender.On("GaugeWithTimestamp", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	mockSender.On("Commit").Return()
+	s := NewSender(mockSender, "default")
+
+	bucket := func(key string, closedAgo time.Duration, value float64) client.LinkUsageMetrics {
+		closed := now.Add(-closedAgo)
+		return client.LinkUsageMetrics{DrillKey: key, Site: key, VolumeTx: value,
+			Timestamp: closed.Add(-15 * time.Minute).UnixMilli(), ClosedAt: closed.UnixMilli()}
+	}
+	volumes := func(key string) []float64 {
+		var out []float64
+		for _, call := range mockSender.Calls {
+			if call.Method == "GaugeWithTimestamp" && call.Arguments.String(0) == versaMetricPrefix+"link.volume_tx" && strings.Contains(strings.Join(call.Arguments.Get(3).([]string), ","), "site:"+key) {
+				out = append(out, call.Arguments.Get(1).(float64))
+			}
+		}
+		return out
+	}
+
+	s.SendLinkUsageMetrics("tenant-1", []client.LinkUsageMetrics{bucket("site-001", 3*time.Minute, 1), bucket("site-002", 20*time.Minute, 1)}, nil)
+	s.Commit()
+	s.SendLinkUsageMetrics("tenant-1", []client.LinkUsageMetrics{bucket("site-001", 3*time.Minute, 2), bucket("site-002", 20*time.Minute, 2)}, nil)
+	s.Commit()
+
+	require.Equal(t, []float64{1, 2}, volumes("site-001"), "closed 3 minutes ago: re-sent with the later value")
+	require.Equal(t, []float64{1}, volumes("site-002"), "closed 20 minutes ago: sent once")
+	for _, call := range mockSender.Calls {
+		if call.Method == "GaugeWithTimestamp" && strings.Contains(strings.Join(call.Arguments.Get(3).([]string), ","), "site:site-001") {
+			require.Equal(t, float64(now.Add(-18*time.Minute).Unix()), call.Arguments.Get(4), "same bucket timestamp")
+		}
+	}
+
+	// A newer bucket advances the watermark; re-sending the older settling one after it
+	// does not move it back.
+	newer := bucket("site-001", 0, 3)
+	s.SendLinkUsageMetrics("tenant-1", []client.LinkUsageMetrics{bucket("site-001", 3*time.Minute, 4), newer}, nil)
+	key := ndmsender.GetMetricKey("link_usage_metrics", "tenant-1", "site-001")
+	require.False(t, s.ShouldSendEntry(key, float64(newer.Timestamp)/1000))
+	s.SendLinkUsageMetrics("tenant-1", []client.LinkUsageMetrics{bucket("site-001", 3*time.Minute, 5)}, nil)
+	require.False(t, s.ShouldSendEntry(key, float64(newer.Timestamp)/1000), "watermark kept")
+}
+
+// The re-send is bounded on both sides: now-10m <= ClosedAt <= now. A close in the future,
+// from clock skew, or an unknown close (zero) is not replayed.
+func TestSettleWindowBounds(t *testing.T) {
+	now := time.Date(2024, 1, 1, 12, 0, 0, 0, time.UTC)
+	setTimeNow(t, func() time.Time { return now })
+	pinDedupeClock(t, now)
+	for name, tc := range map[string]struct {
+		timestamp int64 // zero means now-15m
+		closedAt  int64
+		resent    bool
+	}{
+		"closed exactly at the window start": {closedAt: now.Add(-settleWindow).UnixMilli(), resent: true},
+		"closed just before the window":      {closedAt: now.Add(-settleWindow).UnixMilli() - 1, resent: false},
+		"closed exactly now":                 {closedAt: now.UnixMilli(), resent: true},
+		"close in the future":                {closedAt: now.Add(time.Minute).UnixMilli(), resent: false},
+		"close unknown":                      {closedAt: 0, resent: false},
+		// A sparse 15 minute series (12:00, 12:30) closes 12:00 at 12:30; at 12:33 it
+		// is re-sent. Deliberate: see client.seriesCadence.
+		"sparse series close": {timestamp: now.Add(-33 * time.Minute).UnixMilli(), closedAt: now.Add(-3 * time.Minute).UnixMilli(), resent: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mockSender := mocksender.NewMockSender(t, "testID")
+			mockSender.On("GaugeWithTimestamp", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
+			mockSender.On("Commit").Return()
+			s := NewSender(mockSender, "default")
+			ts := tc.timestamp
+			if ts == 0 {
+				ts = now.Add(-15 * time.Minute).UnixMilli()
+			}
+			row := []client.LinkUsageMetrics{{DrillKey: "site-001", Site: "site-001", Timestamp: ts, ClosedAt: tc.closedAt}}
+			s.SendLinkUsageMetrics("tenant-1", row, nil)
+			s.Commit()
+			s.SendLinkUsageMetrics("tenant-1", row, nil)
+			want := 4
+			if tc.resent {
+				want = 8
+			}
+			mockSender.AssertNumberOfCalls(t, "GaugeWithTimestamp", want)
 		})
 	}
 }

@@ -185,9 +185,9 @@ func TestGetHostname(t *testing.T) {
 func TestGetHostnameSkipsRetryWhenProviderDisabled(t *testing.T) {
 	ctx := context.Background()
 
-	var calls int32
+	var calls atomic.Int32
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		atomic.AddInt32(&calls, 1)
+		calls.Add(1)
 		http.Error(w, "should not be called", http.StatusInternalServerError)
 	}))
 	defer ts.Close()
@@ -205,16 +205,16 @@ func TestGetHostnameSkipsRetryWhenProviderDisabled(t *testing.T) {
 	elapsed := time.Since(start)
 
 	require.Error(t, err)
-	require.Zero(t, atomic.LoadInt32(&calls), "IMDS should not be hit when Azure provider is disabled")
+	require.Zero(t, calls.Load(), "IMDS should not be hit when Azure provider is disabled")
 	require.Less(t, elapsed, hostnameFetchMaxElapsedTime, "must short-circuit instead of burning the full retry window")
 }
 
 func TestGetHostnameRetriesTransientIMDSFailure(t *testing.T) {
 	ctx := context.Background()
 
-	var calls int32
+	var calls atomic.Int32
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		if atomic.AddInt32(&calls, 1) <= 2 {
+		if calls.Add(1) <= 2 {
 			http.Error(w, "transient", http.StatusBadGateway)
 			return
 		}
@@ -239,7 +239,7 @@ func TestGetHostnameRetriesTransientIMDSFailure(t *testing.T) {
 	hostname, err := getHostnameWithConfig(ctx, mockConfig)
 	require.NoError(t, err)
 	require.Equal(t, "vm-name.my-resource-group", hostname)
-	require.GreaterOrEqual(t, atomic.LoadInt32(&calls), int32(3),
+	require.GreaterOrEqual(t, calls.Load(), int32(3),
 		"expected IMDS to be retried past the initial failure")
 }
 

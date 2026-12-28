@@ -83,7 +83,7 @@ func createSeriesPayload2(i int, timeDelta int64) *gogen.MetricPayload {
 
 func TestCreateEntitiesFromPayload(t *testing.T) {
 	numPayloads := 10
-	for i := 0; i < numPayloads; i++ {
+	for i := range numPayloads {
 		payload := createSeriesPayload(i, 100)
 		entities := createEntitiesFromPayload(payload)
 		assert.Equal(t, len(entities), 1)
@@ -124,7 +124,7 @@ func TestStoreAndPurgeEntities(t *testing.T) {
 		{Namespace: "test", Kind: "Deployment", Name: "nginx_test"},
 	})
 	for _, timeDelta := range []int64{100, 85, 70} {
-		for i := 0; i < numPayloads; i++ {
+		for i := range numPayloads {
 			payload := createSeriesPayload(i, timeDelta)
 			entities := createEntitiesFromPayload(payload)
 			store.SetEntitiesValues(entities)
@@ -167,7 +167,7 @@ func TestGetMetrics(t *testing.T) {
 		{Namespace: "test", Kind: "Deployment", Name: "nginx_test"},
 	})
 	for _, timeDelta := range []int64{100, 85, 80} {
-		for i := 0; i < numPayloads; i++ {
+		for i := range numPayloads {
 			payload := createSeriesPayload(i, timeDelta)
 			entities := createEntitiesFromPayload(payload)
 			store.SetEntitiesValues(entities)
@@ -313,7 +313,7 @@ func TestFilteringMixedEntities(t *testing.T) {
 	})
 
 	// Create mixed entities - some matching, some not
-	for i := 0; i < 50; i++ {
+	for i := range 50 {
 		// These match the target (namespace="test", kind=Deployment, name="redis_test")
 		payload := createSeriesPayload(i, 100)
 		entities := createEntitiesFromPayload(payload)
@@ -359,7 +359,7 @@ func TestDynamicTargetUpdates(t *testing.T) {
 	})
 
 	// Store redis entities
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		payload := createSeriesPayload(i, 100)
 		entities := createEntitiesFromPayload(payload)
 		store.SetEntitiesValues(entities)
@@ -377,7 +377,7 @@ func TestDynamicTargetUpdates(t *testing.T) {
 	})
 
 	// Store nginx entities
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		payload := createSeriesPayload2(i, 100)
 		entities := createEntitiesFromPayload(payload)
 		store.SetEntitiesValues(entities)

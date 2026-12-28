@@ -19,9 +19,9 @@ const _MetricKind_name = "CountGaugeHistogramDistribution"
 var _MetricKind_index = [...]uint8{0, 5, 10, 19, 31}
 
 func (i MetricKind) String() string {
-	idx := int(i) - 1
-	if i < 1 || idx >= len(_MetricKind_index)-1 {
+	if i < 1 || i > 4 {
 		return "MetricKind(" + strconv.FormatInt(int64(i), 10) + ")"
 	}
+	idx := uint64(i) - 1
 	return _MetricKind_name[_MetricKind_index[idx]:_MetricKind_index[idx+1]]
 }

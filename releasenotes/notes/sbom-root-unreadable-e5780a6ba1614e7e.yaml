@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    A filesystem SBOM scan of a root the Agent cannot read, such as a
+    ``HOST_ROOT`` closed to the Agent or the root of a container it cannot
+    trace, now reports a failed scan. It sent an empty SBOM, which removed
+    every package of the host or container from the inventory.

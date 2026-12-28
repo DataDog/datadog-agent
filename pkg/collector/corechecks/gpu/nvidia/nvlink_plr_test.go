@@ -22,16 +22,21 @@ import (
 )
 
 type fakePRMCache struct {
-	responses map[int]map[string]uint64
-	errors    map[int]error
-	requests  []model.PRMRequest
+	responses         map[int]map[string]uint64
+	recoveryResponses map[int]map[string]uint64
+	recoveryErrors    map[int]error
+	errors            map[int]error
+	requests          []model.PRMRequest
 }
 
 func (f *fakePRMCache) RegisterRequest(request model.PRMRequest) {
 	f.requests = append(f.requests, request)
 }
 
-func (f *fakePRMCache) GetCounters(_ string, port int) (map[string]uint64, error) {
+func (f *fakePRMCache) GetCounters(_ string, port, group int) (map[string]uint64, error) {
+	if group == prm.PPCNTGroupRecovery {
+		return f.recoveryResponses[port], f.recoveryErrors[port]
+	}
 	if err := f.errors[port]; err != nil {
 		return nil, err
 	}

@@ -1923,7 +1923,7 @@ func BenchmarkQueryCacheTippingPoint(b *testing.B) {
 			var idx atomic.Uint64
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				for n := 0; n < hitcount; n++ {
+				for range hitcount {
 					if _, err := fn(o, fmt.Sprintf(queryfmt, -1)); err != nil {
 						b.Fatal(err)
 					}
@@ -3228,6 +3228,78 @@ func TestSQLOracleQuotingDBMS(t *testing.T) {
 	assert.Equal(t, "SELECT ? FROM dual", oq.Query)
 }
 
+func TestSQLTableNamesSkipLiteralsAfterFrom(t *testing.T) {
+	for _, tt := range []struct {
+		in     string
+		out    string
+		tables string
+	}{
+		{
+			in:     "SELECT * FROM t WHERE a IS DISTINCT FROM 'hunter2'",
+			out:    "SELECT * FROM t WHERE a IS DISTINCT FROM ?",
+			tables: "t",
+		},
+		{
+			in:     "SELECT TRIM(BOTH 'x' FROM 'secretvalue')",
+			out:    "SELECT TRIM ( BOTH ? FROM ? )",
+			tables: "",
+		},
+		{
+			in:     "SELECT * FROM t WHERE a IS DISTINCT FROM $$hunter2$$",
+			out:    "SELECT * FROM t WHERE a IS DISTINCT FROM ?",
+			tables: "t",
+		},
+		{
+			in:     "INSERT INTO /* secret */ users (name) VALUES ('alice')",
+			out:    "INSERT INTO users ( name ) VALUES ( ? )",
+			tables: "",
+		},
+		{
+			in:     "UPDATE /* secret */ users SET name = 'alice'",
+			out:    "UPDATE users SET name = ?",
+			tables: "",
+		},
+		{
+			in:     "SELECT * FROM t FOR UPDATE;",
+			out:    "SELECT * FROM t FOR UPDATE",
+			tables: "t",
+		},
+		{
+			in:     "SELECT * INTO 'secret' FROM t",
+			out:    "SELECT * INTO ? FROM t",
+			tables: "t",
+		},
+		// must not regress: identifiers after FROM, JOIN, UPDATE and INTO are still table names
+		{
+			in:     "SELECT * FROM users u JOIN orders o ON u.id = o.uid WHERE u.name = 'x'",
+			out:    "SELECT * FROM users u JOIN orders o ON u.id = o.uid WHERE u.name = ?",
+			tables: "users,orders",
+		},
+		{
+			in:     "INSERT INTO users (name) VALUES ('alice')",
+			out:    "INSERT INTO users ( name ) VALUES ( ? )",
+			tables: "users",
+		},
+		{
+			in:     "UPDATE users SET name = 'alice'",
+			out:    "UPDATE users SET name = ?",
+			tables: "users",
+		},
+	} {
+		for _, dbms := range []string{"", DBMSMySQL, DBMSPostgres, DBMSSQLServer, DBMSOracle} {
+			t.Run(dbms+"/"+tt.in, func(t *testing.T) {
+				oq, err := NewObfuscator(Config{}).ObfuscateSQLStringWithOptions(tt.in, &SQLConfig{
+					DBMS:       dbms,
+					TableNames: true,
+				}, "")
+				require.NoError(t, err)
+				assert.Equal(t, tt.out, oq.Query)
+				assert.Equal(t, tt.tables, oq.Metadata.TablesCSV)
+			})
+		}
+	}
+}
+
 func TestSQLLiteralLeaksUnterminated(t *testing.T) {
 	// An unterminated Oracle alternative quoted string must fail closed rather
 	// than leak its contents.
@@ -3245,6 +3317,39 @@ func TestSQLLiteralLeaksUnterminated(t *testing.T) {
 			_, err := NewObfuscator(Config{}).ObfuscateSQLString(in)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "unexpected EOF in string")
+		})
+	}
+}
+
+func TestLiteralEscapesCommentLeak(t *testing.T) {
+	for _, c := range []struct {
+		initial bool
+		query   string
+		want    string
+	}{
+		{
+			false,
+			`SELECT * FROM t WHERE path = 'C:\' AND note = 'password hunter2 -- do not share'`,
+			`SELECT * FROM t WHERE path = ? AND note = ?`,
+		},
+		{
+			true,
+			`UPDATE users SET name = 'O\'Brien', address = '12 Main St Apt #5' WHERE id = 1`,
+			`UPDATE users SET name = ? address = ? WHERE id = ?`,
+		},
+		{
+			// a real comment after a backslash must still be removed
+			false,
+			`SELECT * FROM t WHERE name = 'O\'Brien' -- lookup`,
+			`SELECT * FROM t WHERE name = ?`,
+		},
+	} {
+		t.Run("", func(t *testing.T) {
+			o := NewObfuscator(Config{})
+			o.setSQLLiteralEscapes(c.initial)
+			oq, err := o.ObfuscateSQLString(c.query)
+			require.NoError(t, err)
+			assert.Equal(t, c.want, oq.Query)
 		})
 	}
 }

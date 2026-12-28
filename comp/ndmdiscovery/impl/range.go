@@ -46,9 +46,8 @@ func (c rangeConfig) equal(o rangeConfig) bool {
 
 // rangeDefaults are the agent-side defaults applied to a range.
 type rangeDefaults struct {
-	Namespace    string
-	IntervalSec  int
-	MaxAddresses int
+	Namespace   string
+	IntervalSec int
 }
 
 // parseRange validates and defaults one range. Its error is surfaced to the backend.
@@ -65,7 +64,7 @@ func parseRange(r ndmdiscovery.Range, def rangeDefaults, logger log.Component) (
 	if len(r.Probes) == 0 {
 		return rangeConfig{}, errors.New("probes must hold at least one probe")
 	}
-	if _, err := newChunkPlan(r.NetworkAddress, r.IgnoredIPAddresses, def.MaxAddresses); err != nil {
+	if _, err := newChunkPlan(r.NetworkAddress, r.IgnoredIPAddresses); err != nil {
 		return rangeConfig{}, err
 	}
 

@@ -1,8 +1,22 @@
-filegroup(
-    name = "srcs",
-    srcs = glob(
-        ["*.go"],
-        exclude = ["*_test.go"],
-    ),
-    visibility = ["//pkg/dyninst/testprogs/progs:__pkg__"],
+load("@rules_go//go:def.bzl", "go_binary", "go_library")
+
+package(default_package_metadata = ["//pkg/dyninst/testprogs/progs:package_metadata"])
+
+go_library(
+    name = "rc_tester_lib",
+    srcs = ["main.go"],
+    importpath = "github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/rc_tester",
+    tags = ["manual"],
+    visibility = ["//visibility:private"],
+    deps = [
+        "@dyninst_com_github_datadog_dd_trace_go_contrib_net_http_v2//:http",
+        "@dyninst_com_github_datadog_dd_trace_go_v2//ddtrace/tracer",
+    ],
+)
+
+go_binary(
+    name = "rc_tester",
+    embed = [":rc_tester_lib"],
+    tags = ["manual"],
+    visibility = ["//visibility:public"],
 )

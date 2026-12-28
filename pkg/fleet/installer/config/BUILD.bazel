@@ -22,6 +22,7 @@ go_library(
         "@in_yaml_go_yaml_v2//:yaml",
     ] + select({
         "@rules_go//go/platform:aix": [
+            "//pkg/fleet/installer/errors",
             "//pkg/fleet/installer/packages/file",
             "//pkg/fleet/installer/paths",
             "//pkg/fleet/installer/symlink",
@@ -29,6 +30,7 @@ go_library(
             "//pkg/util/log",
         ],
         "@rules_go//go/platform:android": [
+            "//pkg/fleet/installer/errors",
             "//pkg/fleet/installer/packages/file",
             "//pkg/fleet/installer/paths",
             "//pkg/fleet/installer/symlink",
@@ -37,6 +39,7 @@ go_library(
             "@org_golang_x_sys//unix",
         ],
         "@rules_go//go/platform:darwin": [
+            "//pkg/fleet/installer/errors",
             "//pkg/fleet/installer/packages/file",
             "//pkg/fleet/installer/paths",
             "//pkg/fleet/installer/symlink",
@@ -45,6 +48,7 @@ go_library(
             "@org_golang_x_sys//unix",
         ],
         "@rules_go//go/platform:dragonfly": [
+            "//pkg/fleet/installer/errors",
             "//pkg/fleet/installer/packages/file",
             "//pkg/fleet/installer/paths",
             "//pkg/fleet/installer/symlink",
@@ -52,6 +56,7 @@ go_library(
             "//pkg/util/log",
         ],
         "@rules_go//go/platform:freebsd": [
+            "//pkg/fleet/installer/errors",
             "//pkg/fleet/installer/packages/file",
             "//pkg/fleet/installer/paths",
             "//pkg/fleet/installer/symlink",
@@ -59,6 +64,7 @@ go_library(
             "//pkg/util/log",
         ],
         "@rules_go//go/platform:illumos": [
+            "//pkg/fleet/installer/errors",
             "//pkg/fleet/installer/packages/file",
             "//pkg/fleet/installer/paths",
             "//pkg/fleet/installer/symlink",
@@ -66,6 +72,7 @@ go_library(
             "//pkg/util/log",
         ],
         "@rules_go//go/platform:ios": [
+            "//pkg/fleet/installer/errors",
             "//pkg/fleet/installer/packages/file",
             "//pkg/fleet/installer/paths",
             "//pkg/fleet/installer/symlink",
@@ -74,6 +81,7 @@ go_library(
             "@org_golang_x_sys//unix",
         ],
         "@rules_go//go/platform:js": [
+            "//pkg/fleet/installer/errors",
             "//pkg/fleet/installer/packages/file",
             "//pkg/fleet/installer/paths",
             "//pkg/fleet/installer/symlink",
@@ -81,6 +89,7 @@ go_library(
             "//pkg/util/log",
         ],
         "@rules_go//go/platform:linux": [
+            "//pkg/fleet/installer/errors",
             "//pkg/fleet/installer/packages/file",
             "//pkg/fleet/installer/paths",
             "//pkg/fleet/installer/symlink",
@@ -89,6 +98,7 @@ go_library(
             "@org_golang_x_sys//unix",
         ],
         "@rules_go//go/platform:netbsd": [
+            "//pkg/fleet/installer/errors",
             "//pkg/fleet/installer/packages/file",
             "//pkg/fleet/installer/paths",
             "//pkg/fleet/installer/symlink",
@@ -96,6 +106,7 @@ go_library(
             "//pkg/util/log",
         ],
         "@rules_go//go/platform:openbsd": [
+            "//pkg/fleet/installer/errors",
             "//pkg/fleet/installer/packages/file",
             "//pkg/fleet/installer/paths",
             "//pkg/fleet/installer/symlink",
@@ -103,6 +114,7 @@ go_library(
             "//pkg/util/log",
         ],
         "@rules_go//go/platform:osx": [
+            "//pkg/fleet/installer/errors",
             "//pkg/fleet/installer/packages/file",
             "//pkg/fleet/installer/paths",
             "//pkg/fleet/installer/symlink",
@@ -110,6 +122,7 @@ go_library(
             "//pkg/util/log",
         ],
         "@rules_go//go/platform:plan9": [
+            "//pkg/fleet/installer/errors",
             "//pkg/fleet/installer/packages/file",
             "//pkg/fleet/installer/paths",
             "//pkg/fleet/installer/symlink",
@@ -117,6 +130,7 @@ go_library(
             "//pkg/util/log",
         ],
         "@rules_go//go/platform:qnx": [
+            "//pkg/fleet/installer/errors",
             "//pkg/fleet/installer/packages/file",
             "//pkg/fleet/installer/paths",
             "//pkg/fleet/installer/symlink",
@@ -124,6 +138,7 @@ go_library(
             "//pkg/util/log",
         ],
         "@rules_go//go/platform:solaris": [
+            "//pkg/fleet/installer/errors",
             "//pkg/fleet/installer/packages/file",
             "//pkg/fleet/installer/paths",
             "//pkg/fleet/installer/symlink",

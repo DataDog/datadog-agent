@@ -56,14 +56,6 @@ PRODUCTS = {
             'amd64': Build('bazel:package:fips:linux-amd64', ('agent_deb-x64-a7-fips', 'agent_rpm-x64-a7-fips')),
         },
     ),
-    'iot': Product(
-        'datadog-iot-agent',
-        '//packages/iot',
-        builds={
-            'amd64': Build('bazel:package:iot:linux-amd64', ('iot_agent_deb-x64', 'iot_agent_rpm-x64')),
-            'arm64': Build('bazel:package:iot:linux-arm64', ('iot_agent_deb-arm64', 'iot_agent_rpm-arm64')),
-        },
-    ),
     'heroku': Product(
         'datadog-heroku-agent',
         '//packages/heroku',

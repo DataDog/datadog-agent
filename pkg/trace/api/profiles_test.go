@@ -183,7 +183,7 @@ func TestProfilingEndpoints(t *testing.T) {
 		// endpoint must be deterministic across runs so behaviour does not
 		// depend on Go's map iteration order. Run several times to make a
 		// non-deterministic order detectable.
-		for i := 0; i < 10; i++ {
+		for range 10 {
 			cfg := config.New()
 			cfg.Endpoints[0].APIKey = "main_api_key"
 			cfg.ProfilingProxy = config.ProfilingProxyConfig{

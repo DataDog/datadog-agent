@@ -288,10 +288,7 @@ func (ctx *CWSPtracerCtx) sendMessagesLoop() error {
 }
 
 func (ctx *CWSPtracerCtx) handleClientConnection() {
-	ctx.wg.Add(1)
-	go func() {
-		defer ctx.wg.Done()
-
+	ctx.wg.Go(func() {
 		for {
 			// wait for the client to be ready or stopped
 			if err := ctx.waitClientToBeReady(); err != nil {
@@ -308,7 +305,7 @@ func (ctx *CWSPtracerCtx) handleClientConnection() {
 			logger.Debugf("try to reconnect to system-probe...")
 			ctx.tryReconnectClient()
 		}
-	}()
+	})
 
 }
 
@@ -358,6 +355,8 @@ func (ctx *CWSPtracerCtx) initCtxCommon() error {
 		Hello: &ebpfless.HelloMsg{
 			Mode:             ctx.opts.mode,
 			NSID:             getNSID(),
+			CGroupNSID:       getCGroupNSID(),
+			PID:              uint32(os.Getpid()),
 			ContainerContext: containerCtx,
 			CGroupID:         ctx.cgroupID,
 			EntrypointArgs:   ctx.Args,

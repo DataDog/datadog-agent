@@ -22,6 +22,7 @@ import (
 
 	logconfig "github.com/DataDog/datadog-agent/comp/logs/agent/config"
 	auditormock "github.com/DataDog/datadog-agent/comp/logs/auditor/mock"
+	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/logs/message"
 	"github.com/DataDog/datadog-agent/pkg/logs/sources"
 	"github.com/DataDog/datadog-agent/pkg/util/testutil/flake"
@@ -68,6 +69,7 @@ func (s *ReadEventsSuite) SetupSuite() {
 }
 
 func (s *ReadEventsSuite) SetupTest() {
+	configmock.New(s.T()).SetInTest("logs_config.quota_enforcement.enabled", true)
 	err := s.ti.InstallChannel(s.channelPath)
 	s.Require().NoError(err)
 	s.T().Cleanup(func() {
@@ -125,6 +127,7 @@ func (s *ReadEventsSuite) TestReadEvents() {
 	for i := uint(0); i < s.numEvents; i++ {
 		msg := <-msgChan
 		s.Require().NotEmpty(msg.GetContent(), "Message must not be empty")
+		s.Require().NoError(message.CheckTagSnapshot(msg.Origin))
 		totalEvents++
 	}
 	s.Require().Equal(s.numEvents, totalEvents, "Received %d/%d events", totalEvents, s.numEvents)

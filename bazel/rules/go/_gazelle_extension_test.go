@@ -6,6 +6,7 @@
 package dd_agent_go_test
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,10 +14,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bazelbuild/bazel-gazelle/config"
-	"github.com/bazelbuild/bazel-gazelle/language"
+	"github.com/bazel-contrib/bazel-gazelle/v2/compat"
+	"github.com/bazel-contrib/bazel-gazelle/v2/config"
+	"github.com/bazel-contrib/bazel-gazelle/v2/language"
+	"github.com/bazel-contrib/bazel-gazelle/v2/rule"
 	"github.com/bazelbuild/bazel-gazelle/merger"
-	"github.com/bazelbuild/bazel-gazelle/rule"
 	bzl "github.com/bazelbuild/buildtools/build"
 )
 
@@ -29,7 +31,35 @@ func makeGoTestResult(rules ...*rule.Rule) language.GenerateResult {
 }
 
 func newLang() *lang {
-	return NewLanguage().(*lang)
+	return NewV2().(*lang)
+}
+
+func newFakeLang(result language.GenerateResult) *lang {
+	return &lang{CompleteLanguage: compat.LanguageWithDefaults(&fakeGoLang{result: result})}
+}
+
+func kindsByName(kinds []rule.KindInfo) map[string]rule.KindInfo {
+	m := make(map[string]rule.KindInfo, len(kinds))
+	for _, k := range kinds {
+		m[k.Name] = k
+	}
+	return m
+}
+
+func generate(t *testing.T, l *lang, args language.GenerateArgs) language.GenerateResult {
+	t.Helper()
+	result, err := l.Generate(context.Background(), args)
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	return result
+}
+
+func configure(t *testing.T, l *lang, c *config.Config, rel string, f *rule.File) {
+	t.Helper()
+	if err := l.Configure(context.Background(), config.ConfigureArgs{Config: c, Rel: rel, File: f}); err != nil {
+		t.Fatalf("Configure: %v", err)
+	}
 }
 
 func attrGotagsSets(r *rule.Rule) [][]string {
@@ -318,26 +348,29 @@ func TestReplaceGoTests_MixedRules(t *testing.T) {
 // fakeGoLang stubs the embedded Go extension so GenerateRules can be tested
 // against a chosen GenerateResult without a real source-file scan.
 type fakeGoLang struct {
-	language.BaseLang
 	result language.GenerateResult
 }
 
-func (f *fakeGoLang) Kinds() map[string]rule.KindInfo {
-	return map[string]rule.KindInfo{
-		"go_library": {
+func (f *fakeGoLang) Name() string { return "go" }
+
+func (f *fakeGoLang) Kinds() []rule.KindInfo {
+	return []rule.KindInfo{
+		{
+			Name:           "go_library",
 			NonEmptyAttrs:  map[string]bool{"deps": true, "embed": true, "srcs": true},
 			MergeableAttrs: map[string]bool{"srcs": true, "embed": true, "importpath": true},
 			ResolveAttrs:   map[string]bool{"deps": true},
 		},
-		"go_test": {
+		{
+			Name:           "go_test",
 			MergeableAttrs: map[string]bool{"srcs": true, "embed": true},
 			ResolveAttrs:   map[string]bool{"deps": true},
 		},
 	}
 }
 
-func (f *fakeGoLang) GenerateRules(language.GenerateArgs) language.GenerateResult {
-	return f.result
+func (f *fakeGoLang) Generate(context.Context, language.GenerateArgs) (language.GenerateResult, error) {
+	return f.result, nil
 }
 
 // TestGenerateRules_OffDirectiveRevertsExistingConversion reproduces the
@@ -358,14 +391,14 @@ func TestGenerateRules_OffDirectiveRevertsExistingConversion(t *testing.T) {
 	fresh.SetAttr("srcs", []string{"pkg_test.go"})
 	fresh.SetAttr("embed", []string{":pkg"})
 
-	l := &lang{Language: &fakeGoLang{result: language.GenerateResult{
+	l := newFakeLang(language.GenerateResult{
 		Gen:     []*rule.Rule{fresh},
 		Imports: []interface{}{nil},
-	}}}
+	})
 	c := &config.Config{Exts: map[string]interface{}{extName: ddAgentGoTestConfig{enabled: false}}}
 
-	result := l.GenerateRules(language.GenerateArgs{Config: c, File: file})
-	merger.MergeFile(file, result.Empty, result.Gen, merger.PreResolve, l.Kinds(), nil)
+	result := generate(t, l, language.GenerateArgs{Config: c, File: file})
+	merger.MergeFile(file, result.Empty, result.Gen, merger.PreResolve, kindsByName(l.Kinds()), nil)
 
 	if len(file.Rules) != 1 {
 		t.Fatalf("expected 1 rule after merge, got %d: %v", len(file.Rules), file.Rules)
@@ -384,14 +417,14 @@ func TestGenerateRules_OffDirectiveNoOpWithoutExistingConversion(t *testing.T) {
 	fresh := rule.NewRule("go_test", "pkg_test")
 	fresh.SetAttr("srcs", []string{"pkg_test.go"})
 
-	l := &lang{Language: &fakeGoLang{result: language.GenerateResult{
+	l := newFakeLang(language.GenerateResult{
 		Gen:     []*rule.Rule{fresh},
 		Imports: []interface{}{nil},
-	}}}
+	})
 	c := &config.Config{Exts: map[string]interface{}{extName: ddAgentGoTestConfig{enabled: false}}}
 
-	result := l.GenerateRules(language.GenerateArgs{Config: c, File: file})
-	merger.MergeFile(file, result.Empty, result.Gen, merger.PreResolve, l.Kinds(), nil)
+	result := generate(t, l, language.GenerateArgs{Config: c, File: file})
+	merger.MergeFile(file, result.Empty, result.Gen, merger.PreResolve, kindsByName(l.Kinds()), nil)
 
 	if len(file.Rules) != 1 || file.Rules[0].Kind() != "go_test" {
 		t.Errorf("expected the untouched go_test to survive, got %v", file.Rules)
@@ -422,14 +455,14 @@ dd_agent_go_test(
 	fresh.SetAttr("srcs", []string{"pkg_test.go"})
 	fresh.SetAttr("embed", []string{":pkg"})
 
-	l := &lang{Language: &fakeGoLang{result: language.GenerateResult{
+	l := newFakeLang(language.GenerateResult{
 		Gen:     []*rule.Rule{fresh},
 		Imports: []interface{}{nil},
-	}}}
+	})
 	c := &config.Config{Exts: map[string]interface{}{extName: ddAgentGoTestConfig{enabled: false}}}
 
-	result := l.GenerateRules(language.GenerateArgs{Config: c, File: file})
-	merger.MergeFile(file, result.Empty, result.Gen, merger.PreResolve, l.Kinds(), nil)
+	result := generate(t, l, language.GenerateArgs{Config: c, File: file})
+	merger.MergeFile(file, result.Empty, result.Gen, merger.PreResolve, kindsByName(l.Kinds()), nil)
 
 	if len(file.Rules) != 1 || file.Rules[0].Kind() != "dd_agent_go_test" {
 		t.Errorf("expected the kept dd_agent_go_test rule to survive untouched, got %v", file.Rules)
@@ -465,14 +498,14 @@ dd_agent_go_test(
 	fresh.SetAttr("srcs", []string{"pkg_test.go"})
 	fresh.SetAttr("embed", []string{":pkg"})
 
-	l := &lang{Language: &fakeGoLang{result: language.GenerateResult{
+	l := newFakeLang(language.GenerateResult{
 		Gen:     []*rule.Rule{fresh},
 		Imports: []interface{}{nil},
-	}}}
+	})
 	c := &config.Config{Exts: map[string]interface{}{extName: ddAgentGoTestConfig{enabled: false}}}
 
-	result := l.GenerateRules(language.GenerateArgs{Config: c, File: file})
-	merger.MergeFile(file, result.Empty, result.Gen, merger.PreResolve, l.Kinds(), nil)
+	result := generate(t, l, language.GenerateArgs{Config: c, File: file})
+	merger.MergeFile(file, result.Empty, result.Gen, merger.PreResolve, kindsByName(l.Kinds()), nil)
 
 	if len(file.Rules) != 1 {
 		t.Fatalf("expected 1 rule after PreResolve merge, got %d: %v", len(file.Rules), file.Rules)
@@ -483,7 +516,7 @@ dd_agent_go_test(
 	// merges that back into the file at PostResolve.
 	fresh.SetAttr("deps", []string{"//fresh/dep"})
 
-	merger.MergeFile(file, nil, []*rule.Rule{fresh}, merger.PostResolve, l.Kinds(), nil)
+	merger.MergeFile(file, nil, []*rule.Rule{fresh}, merger.PostResolve, kindsByName(l.Kinds()), nil)
 
 	got := file.Rules[0].AttrStrings("deps")
 	want := []string{"//kept/dep", "//fresh/dep"}
@@ -496,11 +529,8 @@ dd_agent_go_test(
 }
 
 func TestLoads(t *testing.T) {
-	mal, ok := NewLanguage().(language.ModuleAwareLanguage)
-	if !ok {
-		t.Fatal("NewLanguage() does not implement ModuleAwareLanguage")
-	}
-	loads := mal.ApparentLoads(func(string) string { return "" })
+	l := newLang()
+	loads := l.ApparentLoads(func(string) string { return "" })
 	found := false
 	for _, li := range loads {
 		if li.Name == "//bazel/rules/go:dd_agent_go_test.bzl" {
@@ -514,14 +544,9 @@ func TestLoads(t *testing.T) {
 	if !found {
 		t.Error("dd_agent_go_test load not found in ApparentLoads()")
 	}
-	found = false
-	for _, li := range loads {
-		if strings.HasSuffix(li.Name, "//go:def.bzl") {
-			found = slices.Contains(li.Symbols, "go_source") && slices.Contains(li.Symbols, "go_library")
-		}
-	}
-	if !found {
-		t.Error("go_source not added to the rules_go load in ApparentLoads()")
+	kinds := kindsByName(l.Kinds())
+	if from := kinds["go_source"].LoadedFrom; from.Pkg != "go" || from.Name != "def.bzl" || from != kinds["go_library"].LoadedFrom {
+		t.Errorf("go_source LoadedFrom = %v, want the go_library one (%v)", from, kinds["go_library"].LoadedFrom)
 	}
 }
 
@@ -622,12 +647,12 @@ go_library(
 	run := func(f *rule.File) {
 		t.Helper()
 		lib := splitLibrary("a.go", "a_easyjson.go")
-		l := &lang{Language: &fakeGoLang{result: language.GenerateResult{
+		l := newFakeLang(language.GenerateResult{
 			Gen:     []*rule.Rule{lib},
 			Imports: []interface{}{nil},
-		}}}
-		result := l.GenerateRules(language.GenerateArgs{Config: c, File: f})
-		merger.MergeFile(f, result.Empty, result.Gen, merger.PreResolve, l.Kinds(), nil)
+		})
+		result := generate(t, l, language.GenerateArgs{Config: c, File: f})
+		merger.MergeFile(f, result.Empty, result.Gen, merger.PreResolve, kindsByName(l.Kinds()), nil)
 		// Resolve: the go_source carries the deps, the library has none left.
 		for _, r := range result.Gen {
 			r.DelAttr("deps")
@@ -635,7 +660,7 @@ go_library(
 				r.SetAttr("deps", []string{"//some/dep"})
 			}
 		}
-		merger.MergeFile(f, nil, result.Gen, merger.PostResolve, l.Kinds(), nil)
+		merger.MergeFile(f, nil, result.Gen, merger.PostResolve, kindsByName(l.Kinds()), nil)
 	}
 	assertSplit := func() {
 		t.Helper()
@@ -688,7 +713,7 @@ go_library(
 // mode accepts `# gazelle:dd_agent_go_test`, and that the Go extension's own
 // directives are still advertised.
 func TestKnownDirectives(t *testing.T) {
-	dirs := NewLanguage().(*lang).KnownDirectives()
+	dirs := newLang().KnownDirectives()
 	found := map[string]bool{}
 	for _, d := range dirs {
 		found[d] = true
@@ -709,7 +734,7 @@ func TestKnownDirectives(t *testing.T) {
 
 func TestConfigure_DefaultDisabled(t *testing.T) {
 	c := &config.Config{Exts: map[string]interface{}{}}
-	NewLanguage().(*lang).Configure(c, "some/pkg", nil)
+	configure(t, newLang(), c, "some/pkg", nil)
 
 	got, ok := c.Exts[extName].(ddAgentGoTestConfig)
 	if !ok {
@@ -725,7 +750,7 @@ func TestConfigure_DirectiveOn(t *testing.T) {
 	f.Directives = []rule.Directive{{Key: "dd_agent_go_test", Value: "on"}}
 
 	c := &config.Config{Exts: map[string]interface{}{}}
-	NewLanguage().(*lang).Configure(c, "some/pkg", f)
+	configure(t, newLang(), c, "some/pkg", f)
 
 	if !c.Exts[extName].(ddAgentGoTestConfig).enabled {
 		t.Error("expected enabled=true after directive on")
@@ -740,7 +765,7 @@ func TestConfigure_TagSets(t *testing.T) {
 	}
 
 	c := &config.Config{Exts: map[string]interface{}{}}
-	NewLanguage().(*lang).Configure(c, "some/pkg", f)
+	configure(t, newLang(), c, "some/pkg", f)
 
 	got := c.Exts[extName].(ddAgentGoTestConfig).tagSets
 	want := [][]string{tagsList("kubeapiserver"), tagsList("otlp", "zlib")}
@@ -755,7 +780,7 @@ func TestConfigure_DirectiveOff(t *testing.T) {
 	c := &config.Config{Exts: map[string]interface{}{extName: ddAgentGoTestConfig{enabled: true}}}
 	f := &rule.File{}
 	f.Directives = []rule.Directive{{Key: "dd_agent_go_test", Value: "off"}}
-	NewLanguage().(*lang).Configure(c, "some/pkg", f)
+	configure(t, newLang(), c, "some/pkg", f)
 
 	if c.Exts[extName].(ddAgentGoTestConfig).enabled {
 		t.Error("expected enabled=false after directive off")
@@ -766,16 +791,16 @@ func TestConfigure_DirectiveOff(t *testing.T) {
 // with no directive of its own keeps the value Gazelle cloned in from the
 // parent (here, "on"), rather than resetting to the disabled default.
 func TestConfigure_Inherits(t *testing.T) {
-	l := NewLanguage().(*lang)
+	l := newLang()
 
 	parent := &rule.File{}
 	parent.Directives = []rule.Directive{{Key: "dd_agent_go_test", Value: "on"}}
 	c := &config.Config{Exts: map[string]interface{}{}}
-	l.Configure(c, "some/pkg", parent)
+	configure(t, l, c, "some/pkg", parent)
 
 	// Gazelle clones the parent config (carrying c.Exts) before descending; the
 	// child then configures with no directive of its own.
-	l.Configure(c, "some/pkg/child", nil)
+	configure(t, l, c, "some/pkg/child", nil)
 
 	if !c.Exts[extName].(ddAgentGoTestConfig).enabled {
 		t.Error("expected enabled=true inherited from parent")
@@ -785,16 +810,16 @@ func TestConfigure_Inherits(t *testing.T) {
 // TestConfigure_OverridesInherited verifies a descendant can disable a subtree
 // that an ancestor turned on.
 func TestConfigure_OverridesInherited(t *testing.T) {
-	l := NewLanguage().(*lang)
+	l := newLang()
 
 	parent := &rule.File{}
 	parent.Directives = []rule.Directive{{Key: "dd_agent_go_test", Value: "on"}}
 	c := &config.Config{Exts: map[string]interface{}{}}
-	l.Configure(c, "some/pkg", parent)
+	configure(t, l, c, "some/pkg", parent)
 
 	child := &rule.File{}
 	child.Directives = []rule.Directive{{Key: "dd_agent_go_test", Value: "off"}}
-	l.Configure(c, "some/pkg/child", child)
+	configure(t, l, c, "some/pkg/child", child)
 
 	if c.Exts[extName].(ddAgentGoTestConfig).enabled {
 		t.Error("expected enabled=false after child disables with off")
@@ -1110,8 +1135,7 @@ func TestApplicableTagSets(t *testing.T) {
 // conversion. See TestDepsMerge_KeptItemSurvivesResolveUpdate for why
 // ResolveAttrs (not MergeableAttrs) is the correct attribute set for this.
 func TestKinds(t *testing.T) {
-	kinds := NewLanguage().(*lang).Kinds()
-	info, ok := kinds["dd_agent_go_test"]
+	info, ok := kindsByName(newLang().Kinds())["dd_agent_go_test"]
 	if !ok {
 		t.Fatal("dd_agent_go_test not in Kinds()")
 	}
@@ -1135,7 +1159,7 @@ func TestKinds(t *testing.T) {
 // It guards that a manually kept dep survives while a stale one is dropped and
 // a freshly resolved one is added — the same behavior go_test gets for free.
 func TestDepsMerge_KeptItemSurvivesResolveUpdate(t *testing.T) {
-	kinds := newLang().Kinds()
+	kinds := kindsByName(newLang().Kinds())
 
 	old := rule.NewRule("dd_agent_go_test", "pkg_test")
 	old.SetAttr("srcs", []string{"pkg_test.go"})

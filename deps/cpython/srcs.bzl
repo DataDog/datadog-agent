@@ -389,6 +389,7 @@ PLATFORMS = {
         "machdep": "linux",
         "multiarch": "aarch64-linux-gnu",
         "pyconfig": "@@//deps/cpython:pyconfig-linux-arm64.h",
+        "soabi": "cpython-{version_flat}-aarch64-linux-gnu".format(version_flat = PYTHON_MAJOR_MINOR_FLAT),
     },
     "@@//:linux_x86_64": {
         "ext_suffix": ".cpython-{version_flat}-x86_64-linux-gnu.so".format(version_flat = PYTHON_MAJOR_MINOR_FLAT),
@@ -397,6 +398,7 @@ PLATFORMS = {
         "machdep": "linux",
         "multiarch": "x86_64-linux-gnu",
         "pyconfig": "@@//deps/cpython:pyconfig-linux-x86_64.h",
+        "soabi": "cpython-{version_flat}-x86_64-linux-gnu".format(version_flat = PYTHON_MAJOR_MINOR_FLAT),
     },
     "@@//:macos_arm64": {
         "ext_suffix": ".cpython-{version_flat}-darwin.so".format(version_flat = PYTHON_MAJOR_MINOR_FLAT),
@@ -405,6 +407,7 @@ PLATFORMS = {
         "machdep": "darwin",
         "multiarch": "darwin",
         "pyconfig": "@@//deps/cpython:pyconfig-macos-arm64.h",
+        "soabi": "cpython-{version_flat}-darwin".format(version_flat = PYTHON_MAJOR_MINOR_FLAT),
     },
     "@@//:macos_x86_64": {
         "ext_suffix": ".cpython-{version_flat}-darwin.so".format(version_flat = PYTHON_MAJOR_MINOR_FLAT),
@@ -413,6 +416,16 @@ PLATFORMS = {
         "machdep": "darwin",
         "multiarch": "darwin",
         "pyconfig": "@@//deps/cpython:pyconfig-macos-x86_64.h",
+        "soabi": "cpython-{version_flat}-darwin".format(version_flat = PYTHON_MAJOR_MINOR_FLAT),
+    },
+    "@platforms//os:aix": {
+        "ext_suffix": ".cpython-{version_flat}.so".format(version_flat = PYTHON_MAJOR_MINOR_FLAT),
+        "gnu_type": "powerpc-ibm-aix7.3.2.0",
+        "libpython": "libpython{version}.so".format(version = PYTHON_MAJOR_MINOR),
+        "machdep": "aix",
+        "multiarch": "",
+        "pyconfig": "@@//deps/cpython:pyconfig-aix-ppc64.h",
+        "soabi": "cpython-{version_flat}".format(version_flat = PYTHON_MAJOR_MINOR_FLAT),
     },
 }
 
@@ -434,6 +447,23 @@ _SYSCONFIG_DARWIN_OVERRIDES = {
     "MACOSX_DEPLOYMENT_TARGET": "12.0",
     "PY3LIBRARY": "",
     "SYSLIBS": "",
+}
+
+# sysconfig values that differ on AIX.
+_SYSCONFIG_AIX_OVERRIDES = {
+    "AR": "ar -X64",
+    "ARFLAGS": "rcs",
+    "BLDSHARED": "gcc -maix64 -pthread -shared -Wl,-brtl -Wl,-berok",
+    "CC": "gcc -maix64 -pthread",
+    "CXX": "g++ -maix64 -pthread",
+    "INSTSONAME": "libpython{version}.so".format(version = PYTHON_MAJOR_MINOR),
+    "LDCXXSHARED": "g++ -maix64 -pthread -shared -Wl,-brtl -Wl,-berok",
+    "LDSHARED": "gcc -maix64 -pthread -shared -Wl,-brtl -Wl,-berok",
+    "LIBPL": "@PREFIX@/lib/python{version}/config-{version}".format(version = PYTHON_MAJOR_MINOR),
+    "LIBS": "-ldl",
+    "LINKCC": "gcc -maix64 -pthread",
+    "LINKFORSHARED": "",
+    "PY3LIBRARY": "",
 }
 
 def sysconfig_vars(platform):
@@ -508,7 +538,7 @@ def sysconfig_vars(platform):
         "Py_TRACE_REFS": 0,
         "SCRIPTDIR": "@PREFIX@/lib",
         "SHLIB_SUFFIX": ".so",
-        "SOABI": "cpython-{version_flat}-{multiarch}".format(version_flat = PYTHON_MAJOR_MINOR_FLAT, multiarch = multiarch),
+        "SOABI": platform["soabi"],
         "SYSLIBS": "-lm",
         "TZPATH": "/usr/share/zoneinfo:/usr/lib/zoneinfo:/usr/share/lib/zoneinfo:/etc/zoneinfo",
         "VERSION": PYTHON_MAJOR_MINOR,
@@ -519,4 +549,6 @@ def sysconfig_vars(platform):
     }
     if platform["machdep"] == "darwin":
         base.update(_SYSCONFIG_DARWIN_OVERRIDES)
+    if platform["machdep"] == "aix":
+        base.update(_SYSCONFIG_AIX_OVERRIDES)
     return base

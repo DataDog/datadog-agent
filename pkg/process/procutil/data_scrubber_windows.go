@@ -19,6 +19,10 @@ var (
 		"*secret*", "*credentials*", "stripetoken",
 		// windows arguments
 		"/p", "/rp",
+		// kubelet --manifest-url and --manifest-url-header, after /rp so that
+		// /rp hides its value first when a token such as ManifestUrlRefresh
+		// comes before it
+		"manifest*url*",
 	}
 
 	// note the `/` at the beginning of the regex.  it's not an escape or a typo

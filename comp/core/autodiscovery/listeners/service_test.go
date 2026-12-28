@@ -480,3 +480,30 @@ func TestServiceFilterTemplatesCCA(t *testing.T) {
 			filterDrops(&WorkloadService{}, noLogsTpl, logsTpl, ccaTpl))
 	})
 }
+
+func TestWorkloadServiceEqualExclusion(t *testing.T) {
+	container := &workloadmeta.Container{
+		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "foo"},
+		Runtime:  workloadmeta.ContainerRuntimeContainerd,
+	}
+
+	base := &WorkloadService{entity: container}
+	assert.True(t, base.Equal(&WorkloadService{entity: container}))
+	assert.False(t, base.Equal(&WorkloadService{entity: container, metricsExcluded: true}))
+	assert.False(t, base.Equal(&WorkloadService{entity: container, logsExcluded: true}))
+	assert.False(t, base.Equal(&WorkloadService{entity: container, imageName: "webapp"}))
+}
+
+func TestWorkloadServiceGetImageName(t *testing.T) {
+	container := &workloadmeta.Container{
+		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "foo"},
+		Runtime:  workloadmeta.ContainerRuntimeContainerd,
+	}
+	pod := &workloadmeta.KubernetesPod{
+		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "bar"},
+	}
+
+	assert.Equal(t, "webapp", (&WorkloadService{entity: container, imageName: "webapp"}).GetImageName())
+	assert.Equal(t, unknownContainerImageName, (&WorkloadService{entity: container}).GetImageName())
+	assert.Empty(t, (&WorkloadService{entity: pod}).GetImageName())
+}

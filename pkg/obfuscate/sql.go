@@ -70,6 +70,12 @@ func (f *metadataFinderFilter) Filter(token, lastToken TokenKind, buffer []byte)
 		case Update, Into:
 			// UPDATE [tableName]
 			// INSERT INTO [tableName]
+			if token != ID && token != DoubleQuotedString {
+				// not an identifier (e.g. a literal like IS DISTINCT FROM 'x' or
+				// TRIM(... FROM 'x'), a comment like INSERT INTO /* c */ t, or
+				// punctuation like FOR UPDATE;)
+				break
+			}
 			tableName := string(buffer)
 			if f.replaceDigits {
 				tableNameCopy := make([]byte, len(buffer))
@@ -361,6 +367,15 @@ func (o *Obfuscator) obfuscateSQLString(in string, opts *SQLConfig) (*Obfuscated
 			// on the next run we get it right in the first run.
 			o.setSQLLiteralEscapes(!lesc)
 			return out, nil
+		}
+	} else if err == nil && tok.SeenEscape() && tok.SeenComment() {
+		// The first attempt succeeded, but a misread backslash escape may have
+		// shifted a string boundary so that the rest of a string literal was
+		// scanned as a comment, leaking its contents. If the other escape mode
+		// also succeeds without seeing a comment, prefer that reading.
+		tok2 := NewSQLTokenizer(in, !lesc, opts)
+		if out2, err2 := attemptObfuscation(tok2); err2 == nil && !tok2.SeenComment() {
+			return out2, nil
 		}
 	}
 	return out, err

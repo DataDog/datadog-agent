@@ -23,18 +23,35 @@ func TestUsageStream(t *testing.T) {
 		assert.True(t, s.Available(start, wait))
 	})
 
-	t.Run("failed opens stop usage after wait", func(t *testing.T) {
+	t.Run("a loss stops usage after wait", func(t *testing.T) {
 		var s UsageStream
-		s.OpenFailed(start)
-		s.OpenFailed(start.Add(time.Minute))
-		assert.True(t, s.Available(start.Add(wait-time.Second), wait), "the failures count from the first")
+		s.Lost(start)
+		s.Lost(start.Add(time.Minute))
+		assert.True(t, s.Available(start.Add(wait-time.Second), wait), "the losses count from the first")
 		assert.False(t, s.Available(start.Add(wait), wait))
 
 		s.Reported()
-		assert.True(t, s.Available(start.Add(wait), wait), "a report ends the failures")
+		assert.True(t, s.Available(start.Add(wait), wait), "a report ends the loss")
 
-		s.OpenFailed(start.Add(wait))
-		assert.True(t, s.Available(start.Add(2*wait-time.Second), wait), "new failures count from the first of them")
+		s.Lost(start.Add(wait))
+		assert.True(t, s.Available(start.Add(2*wait-time.Second), wait), "a new loss counts from its start")
+	})
+
+	t.Run("the time out of reach adds up between streams", func(t *testing.T) {
+		var s UsageStream
+		s.Lost(start)
+		s.Opened(start.Add(wait / 2))
+		assert.True(t, s.Available(start.Add(3*wait), wait), "a stream waiting for its first report keeps usage coming")
+
+		s.Lost(start.Add(3 * wait))
+		assert.True(t, s.Available(start.Add(3*wait+wait/2-time.Second), wait), "the time of the stream stays out of the count")
+		assert.False(t, s.Available(start.Add(3*wait+wait/2), wait), "the times out of reach add up")
+
+		s.Opened(start.Add(4 * wait))
+		s.Reported()
+		s.Lost(start.Add(5 * wait))
+		assert.True(t, s.Available(start.Add(6*wait-time.Second), wait), "a report clears the time out of reach")
+		assert.False(t, s.Available(start.Add(6*wait), wait))
 	})
 
 	t.Run("an answer without the service stops usage", func(t *testing.T) {
@@ -42,12 +59,15 @@ func TestUsageStream(t *testing.T) {
 		assert.True(t, s.Unserved(), "the first answer is news")
 		assert.False(t, s.Unserved(), "the next ones are not")
 		assert.False(t, s.Available(start, wait))
+
+		s.Opened(start)
+		assert.False(t, s.Available(start, wait), "an open stream has yet to show the service")
 	})
 
 	t.Run("a report brings usage back", func(t *testing.T) {
 		var s UsageStream
 		s.Unserved()
-		s.OpenFailed(start)
+		s.Lost(start)
 		s.Reported()
 		assert.True(t, s.Available(start.Add(wait), wait))
 		assert.True(t, s.Unserved(), "an answer without the service is news again")

@@ -578,10 +578,17 @@ func TestProcessEvents(t *testing.T) {
 	pkgconfigmock.New(t).SetInTest("hostname", "test-hostname")
 	_, _ = hostname.Get(t.Context())
 
+	// Create the demultiplexer outside of the bubble too. Its aggregator registers
+	// with the process-wide health catalog, whose first registration creates the
+	// catalog's channel and goroutine. Created in a bubble, they would outlive it
+	// once the fake tagger's workloadmeta registers as well, and workloadmeta,
+	// running outside the bubble, would then close that channel: a fatal error.
+	demux := mocksender.CreateDefaultDemultiplexer(t)
+
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				sender := mocksender.NewMockSender(t, "")
+				sender := mocksender.NewMockSenderWithSenderManager("", demux)
 				sender.On("EventPlatformEvent", mock.Anything, mock.Anything).Return()
 
 				// Define a max size of 1 for the queue. With a size > 1, it's difficult to

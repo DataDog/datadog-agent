@@ -156,6 +156,7 @@ func (t *minimalTranslator) MapMetrics(ctx context.Context, md pmetric.Metrics, 
 				if c, ok := consumer.(HostConsumer); ok {
 					c.ConsumeHost(host)
 				}
+				consumeContainerSource(consumer, rattrs, host)
 			case source.AWSECSFargateKind:
 				if c, ok := consumer.(TagSetConsumer); ok {
 					c.ConsumeTagSet("fargate", []string{src.Tag()})
@@ -212,11 +213,7 @@ func (t *minimalTranslator) mapToDDFormat(ctx context.Context, md pmetric.Metric
 		originSubProduct:    OriginSubProductOTLP,
 		originProductDetail: originProductDetailFromScopeName(scopeName),
 	}
-	if _, skip := metricsWithoutUnits[md.Name()]; t.cfg.withUnits && !skip {
-		if unit, ok := t.unitMapper.Map(md.Unit()); ok {
-			baseDims.unit = unit
-		}
-	}
+	baseDims.unit = datadogUnit(t.cfg.withUnits, t.unitMapper, md)
 	if isUnsupportedMetric(md) {
 		// Skip unsupported metrics (cumulative monotonic sums, cumulative histograms)
 		// instead of returning an error that would stop the entire translation
@@ -225,6 +222,10 @@ func (t *minimalTranslator) mapToDDFormat(ctx context.Context, md pmetric.Metric
 			zap.String("type", md.Type().String()),
 		)
 		return nil
+	}
+	// Summaries are only sent as suffixed metrics.
+	if t.cfg.withMetricMetadata && md.Type() != pmetric.MetricTypeSummary {
+		consumeMetricMetadata(consumer, t.cfg.withUnits, t.unitMapper, md)
 	}
 	switch md.Type() {
 	case pmetric.MetricTypeGauge:

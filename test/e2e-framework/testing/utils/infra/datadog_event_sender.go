@@ -85,7 +85,7 @@ func (d *datadogEventSenderImpl) SendEvent(body datadogV1.EventCreateRequest) {
 		return
 	}
 
-	_, response, err := d.eventsAPI.CreateEvent(d.ctx, body)
+	_, response, err := d.eventsAPI.CreateEvent(d.ctx, body) //nolint:staticcheck // SA1019: v1 events API kept until these e2e helpers move to v2
 
 	if err != nil {
 		fmt.Fprintf(d.logger, "error when calling `EventsApi.CreateEvent`: %v", err)

@@ -78,6 +78,7 @@ dd_agent_go_test(
         "return_names_test.go",
         "runtime_recovery_probe_test.go",
         "snapshot_test.go",
+        "template_expression_test.go",
         "variable_name_test.go",
     ],
     data = glob(["testdata/**"]),

@@ -112,6 +112,12 @@ func NewServer(secretsLister corelisters.SecretLister) *Server {
 	return s
 }
 
+// Handler returns the handler that serves the registered webhooks, the same one that Run serves.
+// It has none of the listener and TLS of Run.
+func (s *Server) Handler() http.Handler {
+	return s.mux
+}
+
 // initDecoder sets the server's decoder.
 func (s *Server) initDecoder() {
 	scheme := runtime.NewScheme()
@@ -136,11 +142,9 @@ func (s *Server) Register(uri string, webhookName string, webhookType admicommon
 	})
 }
 
-// Run starts the kubernetes admission webhook server.
-func (s *Server) Run(mainCtx context.Context) error {
-	// Registered before listening so that a failure to start leaves the server unhealthy.
-	healthHandle := health.RegisterReadiness("admission-controller-webhook")
-
+// Run starts the kubernetes admission webhook server. healthHandle is only
+// read once the server listens, so that a failure to start leaves it unhealthy.
+func (s *Server) Run(mainCtx context.Context, healthHandle *health.Handle) error {
 	var tlsMinVersion uint16 = tls.VersionTLS13
 	if pkgconfigsetup.Datadog().GetBool("cluster_agent.allow_legacy_tls") {
 		tlsMinVersion = tls.VersionTLS10

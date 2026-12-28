@@ -175,6 +175,15 @@ type AdaptiveSamplerConfig struct {
 	// when no reader is registered yet. Only consulted when SmartSeverityProfilesEnabled
 	// is true. Left nil in tests that don't exercise smart severity profiles.
 	SeverityProvider func() (severityeventsdef.SeverityLevel, bool)
+	// SmartSeverityResolver returns an updated SmartSeverityState when the underlying
+	// source configuration changes, or false when unchanged.
+	SmartSeverityResolver func() (SmartSeverityState, bool)
+}
+
+// SmartSeverityState describes the smart severity profile configuration for a source.
+type SmartSeverityState struct {
+	Enabled  bool
+	Profiles [severityeventsdef.NumSeverityLevels]SamplerProfile
 }
 
 // SamplerProfile is a RateLimit/BurstSize pair for one SeverityLevel.
@@ -308,13 +317,49 @@ func (s *AdaptiveSampler) appendPatternHashTagIfEnabled(msg *message.Message, to
 	}
 }
 
-// applyProfileIfChanged switches RateLimit/BurstSize to the currently published
-// level, when SmartSeverityProfilesEnabled is set. Escalation grants every
-// pattern a fresh burst immediately. The first available Medium/High level is
-// also treated as an escalation from the base Low profile. De-escalation leaves
-// credits untouched, letting the refill-time clamp in processMatchedEntry
-// shrink them naturally.
-func (s *AdaptiveSampler) applyProfileIfChanged() {
+// syncSmartSeverityState refreshes SmartSeverityProfilesEnabled and Profiles when SmartSeverityResolver reports a source swap.
+func (s *AdaptiveSampler) syncSmartSeverityState() bool {
+	if s.config.SmartSeverityResolver == nil {
+		return false
+	}
+	next, changed := s.config.SmartSeverityResolver()
+	if !changed {
+		return false
+	}
+
+	low := next.Profiles[severityeventsdef.SeverityLow]
+	if !next.Enabled {
+		wasPassThrough := s.config.PassThrough
+		s.config.SmartSeverityProfilesEnabled = false
+		s.config.Profiles = next.Profiles
+		s.config.RateLimit = low.RateLimit
+		s.config.BurstSize = low.BurstSize
+		s.config.PassThrough = false
+		s.appliedLevel = severityeventsdef.SeverityLow
+		s.appliedLevelInitialized = false
+		if wasPassThrough {
+			for i := range s.entries {
+				s.entries[i].credits = s.config.BurstSize
+				s.entries[i].sampled = 0
+			}
+		}
+		return false
+	}
+
+	wasEnabled := s.config.SmartSeverityProfilesEnabled
+	s.config.SmartSeverityProfilesEnabled = true
+	s.config.Profiles = next.Profiles
+	if !wasEnabled || !s.appliedLevelInitialized {
+		s.config.RateLimit = low.RateLimit
+		s.config.BurstSize = low.BurstSize
+		s.config.PassThrough = false
+	}
+	s.applyProfileIfChanged(true)
+	return true
+}
+
+// applyProfileIfChanged switches RateLimit/BurstSize to the currently published level, forcing re-application when force is true.
+func (s *AdaptiveSampler) applyProfileIfChanged(force bool) {
 	if s.config.SeverityProvider == nil {
 		return
 	}
@@ -322,7 +367,7 @@ func (s *AdaptiveSampler) applyProfileIfChanged() {
 	if !ok {
 		return
 	}
-	if s.appliedLevelInitialized && level == s.appliedLevel {
+	if !force && s.appliedLevelInitialized && level == s.appliedLevel {
 		return
 	}
 
@@ -331,7 +376,7 @@ func (s *AdaptiveSampler) applyProfileIfChanged() {
 	profile := s.config.Profiles[level]
 	escalation := (wasInitialized && level > previousLevel) ||
 		(!wasInitialized && level > severityeventsdef.SeverityLow)
-	leavingPassThrough := wasInitialized && s.config.PassThrough && !profile.PassThrough
+	leavingPassThrough := s.config.PassThrough && !profile.PassThrough
 	s.config.RateLimit = profile.RateLimit
 	s.config.BurstSize = profile.BurstSize
 	s.config.PassThrough = profile.PassThrough
@@ -368,8 +413,8 @@ func (s *AdaptiveSampler) Process(msg *message.Message, tokens BorrowedTokens) *
 	if !msg.HasContent() {
 		return msg
 	}
-	if s.config.SmartSeverityProfilesEnabled {
-		s.applyProfileIfChanged()
+	if !s.syncSmartSeverityState() && s.config.SmartSeverityProfilesEnabled {
+		s.applyProfileIfChanged(false)
 	}
 	if s.config.IsSourceDisabled != nil && s.config.IsSourceDisabled() {
 		return msg

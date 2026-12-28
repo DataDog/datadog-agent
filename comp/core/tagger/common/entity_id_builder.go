@@ -51,3 +51,8 @@ func BuildTaggerEntityID(entityID workloadmeta.EntityID) types.EntityID {
 		return types.NewEntityID(types.EntityIDPrefix(entityID.Kind), entityID.ID)
 	}
 }
+
+// BuildAutoscaledWorkloadEntityID returns the tagger entity ID of an autoscaler target.
+func BuildAutoscaledWorkloadEntityID(target workloadmeta.AutoscalerTarget) types.EntityID {
+	return types.NewKubernetesAutoscaledWorkloadEntityID(string(target.Kind), target.Namespace, target.Name)
+}

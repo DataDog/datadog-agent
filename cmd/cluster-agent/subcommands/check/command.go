@@ -13,6 +13,7 @@ import (
 	wmcatalog "github.com/DataDog/datadog-agent/comp/core/workloadmeta/collectors/catalog-clusteragent"
 	"github.com/DataDog/datadog-agent/pkg/cli/subcommands/check"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/autoscalinggate"
+	"github.com/DataDog/datadog-agent/pkg/clusteragent/gputopologygate"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	pkgcommon "github.com/DataDog/datadog-agent/pkg/util/common"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver/leaderelection"
@@ -40,6 +41,9 @@ func Commands(globalParams *command.GlobalParams) []*cobra.Command {
 		// Required by the kubeapiserver collector, but never enabled in the
 		// "check" command because autoscaling doesn't run.
 		fx.Supply(autoscalinggate.New()),
+		// Tells the gpu_topology check when the kubeapiserver collector has
+		// listed everything it needs.
+		fx.Supply(gputopologygate.New()),
 	))
 
 	return []*cobra.Command{cmd}

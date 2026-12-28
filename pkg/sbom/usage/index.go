@@ -8,6 +8,7 @@ package usage
 import (
 	"cmp"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -97,27 +98,164 @@ type Usage struct {
 	Flags    uint8
 }
 
+// Owners returns the components of x that own key, by index.
+func (x *Index) Owners(key uint64) []int {
+	var owners []int
+	j, _ := slices.BinarySearch(x.keys, key)
+	for ; j < len(x.keys) && x.keys[j] == key; j++ {
+		owners = append(owners, int(x.owners[j]))
+	}
+	return owners
+}
+
+// A build names the build of a replaced file that an index lists.
+type build int
+
+const (
+	buildCurrent  build = iota // the build that replaced the file
+	buildReplaced              // the build that was replaced
+	buildUnknown               // either, the scan having run across the replacement
+)
+
+// buildOf returns the build of a file replaced at replacedAt, in unix seconds,
+// that x lists: the current one when its scan started after the replacement,
+// the replaced one when its scan ended before it. An index without the times
+// of its scan lists the current build.
+func (x *Index) buildOf(replacedAt int64) build {
+	switch {
+	case x.scanStart.IsZero() || x.scanStart.Unix() > replacedAt:
+		return buildCurrent
+	case x.scanEnd.Unix() < replacedAt:
+		return buildReplaced
+	}
+	return buildUnknown
+}
+
+// Owns reports whether a component of x owns key. x may be nil.
+func (x *Index) Owns(key uint64) bool {
+	return x != nil && len(x.Owners(key)) > 0
+}
+
+// ReplacedPurls returns the purls of the components of x that own the file of
+// rb, when x lists the build that a package replaced, its scan having ended
+// before the replacement, and reports whether it does. x may be nil.
+func (x *Index) ReplacedPurls(rb Replaced) ([]string, bool) {
+	if x == nil || x.buildOf(rb.ReplacedAt) != buildReplaced {
+		return nil, false
+	}
+	var purls []string
+	for _, o := range x.Owners(rb.Key) {
+		if purl := x.Component(o).PURL; purl != "" && !slices.Contains(purls, purl) {
+			purls = append(purls, purl)
+		}
+	}
+	slices.Sort(purls)
+	return purls, true
+}
+
 // Join returns the usage that the keys of r give each component of x, by the
 // index of the component: the latest time one of its keys ran, and the flags
-// of all of them. A key with several owners credits each.
+// of all of them. A key with several owners credits each. It is JoinBuilds
+// with no replaced build known.
 func Join(x *Index, r *Report) []Usage {
+	return JoinBuilds(x, r, nil)
+}
+
+// JoinBuilds returns the usage that the keys of r give each component of x,
+// as Join does. A key of a host file that a package replaced credits the
+// build x lists: the runs since the replacement when x lists the build that
+// replaced the file, and the runs of the replaced build when x lists that one.
+// When x was scanned across the replacement, the runs credit x either way.
+// When x lists the build that replaced the file, the runs of the replaced
+// build credit too the components of the key whose purls replaced, the purls
+// of the replaced builds by key, holds, as a module of the same version in
+// both builds of a binary, and all of them for a key outside replaced.
+func JoinBuilds(x *Index, r *Report, replaced map[uint64][]string) []Usage {
 	if x == nil {
 		return nil
 	}
 	u := make([]Usage, len(x.components))
-	for i, key := range r.Keys {
-		j, _ := slices.BinarySearch(x.keys, key)
-		for ; j < len(x.keys) && x.keys[j] == key; j++ {
-			o := x.owners[j]
-			u[o].LastSeen = max(u[o].LastSeen, r.LastSeen[i])
-			u[o].Flags |= r.Flags[i]
+	credit := func(key uint64, lastSeen int64, flags uint8) {
+		for _, o := range x.Owners(key) {
+			u[o].LastSeen = max(u[o].LastSeen, lastSeen)
+			u[o].Flags |= flags
 		}
+	}
+	leftOut := make(map[uint64]bool, len(r.Replaced))
+	for _, rb := range r.Replaced {
+		switch x.buildOf(rb.ReplacedAt) {
+		case buildReplaced:
+			// The runs since the replacement are of a build x leaves out.
+			leftOut[rb.Key] = true
+			credit(rb.Key, rb.LastSeen, rb.Flags)
+		case buildCurrent:
+			purls := replaced[rb.Key]
+			for _, o := range x.Owners(rb.Key) {
+				if len(purls) == 0 || slices.Contains(purls, x.Component(o).PURL) {
+					u[o].LastSeen = max(u[o].LastSeen, rb.LastSeen)
+					u[o].Flags |= rb.Flags
+				}
+			}
+		default:
+			credit(rb.Key, rb.LastSeen, rb.Flags)
+		}
+	}
+	for i, key := range r.Keys {
+		if leftOut[key] {
+			continue
+		}
+		credit(key, r.LastSeen[i], r.Flags[i])
 	}
 	return u
 }
 
+// RunningReplaced returns, by the index of a component of x, the purls of the
+// replaced builds of its files that processes still run, as replaced, the
+// purls of the replaced builds by key, names them: the other versions of the
+// package of the component, for x lists the build that replaced them.
+func RunningReplaced(x *Index, r *Report, replaced map[uint64][]string) map[int][]string {
+	if x == nil {
+		return nil
+	}
+	var running map[int][]string
+	for _, rb := range r.Replaced {
+		if !rb.StillRunning || x.buildOf(rb.ReplacedAt) != buildCurrent {
+			continue
+		}
+		for _, o := range x.Owners(rb.Key) {
+			own := x.Component(o).PURL
+			for _, purl := range replaced[rb.Key] {
+				if purl == own || purlName(purl) != purlName(own) || slices.Contains(running[o], purl) {
+					continue
+				}
+				if running == nil {
+					running = make(map[int][]string)
+				}
+				running[o] = append(running[o], purl)
+			}
+		}
+	}
+	for _, purls := range running {
+		slices.Sort(purls)
+	}
+	return running
+}
+
+// purlName returns purl without its version, qualifiers and subpath: the
+// package it names.
+func purlName(purl string) string {
+	if i := strings.IndexAny(purl, "@?#"); i >= 0 {
+		return purl[:i]
+	}
+	return purl
+}
+
 // A Builder builds an Index. The zero value is ready to use.
 type Builder struct {
+	// MergedSbin gives a path under /usr/sbin or /sbin the key of its
+	// /usr/bin form as well, for a root that links /usr/sbin to bin.
+	MergedSbin bool
+
 	components []Component
 	keys       []uint64
 	owners     []uint32
@@ -156,20 +294,46 @@ func (b *Builder) add(key uint64, p string, owner uint32) {
 // Build returns the index of the components added, for the BOM with the serial
 // number serial that a scan from scanStart to scanEnd produced. It leaves out
 // a key that two paths share, which would credit a component for the run of
-// another path. A path under one of mergedDirs also gets the key of its
-// usr-merged alias under /usr, and back, when no component claims the alias,
-// since processes reach either through the other on a usr-merged root.
+// another path. A path under one of mergedDirs also gets the keys of its
+// usr-merged aliases, under /usr and back, and from sbin to /usr/bin with
+// MergedSbin, when no component claims them, since processes reach either
+// through the other on a usr-merged root. An alias of paths of two
+// components, as /usr/bin/X is of /bin/X and /sbin/X, credits neither.
 func (b *Builder) Build(serial string, scanStart, scanEnd time.Time) *Index {
-	for i, n := 0, len(b.keys); i < n; i++ {
+	// alias is what an alias key stands for: its first path and owner, and
+	// whether others differ.
+	type alias struct {
+		path                  string
+		owner                 uint32
+		morePaths, moreOwners bool
+	}
+	aliases := make(map[uint64]*alias)
+	var aliasKeys []uint64
+	var aliasOwners []uint32
+	for i := range b.keys {
 		p := b.paths[b.keys[i]]
-		alias := pathAlias(p)
-		if p == "" || alias == "" {
+		if p == "" {
 			continue
 		}
-		key := Key(alias)
-		if _, claimed := b.paths[key]; !claimed {
+		for _, other := range pathAliases(p, b.MergedSbin) {
+			key := Key(other)
+			if _, claimed := b.paths[key]; claimed {
+				continue
+			}
+			if a, ok := aliases[key]; !ok {
+				aliases[key] = &alias{path: p, owner: b.owners[i]}
+			} else {
+				a.morePaths = a.morePaths || a.path != p
+				a.moreOwners = a.moreOwners || a.owner != b.owners[i]
+			}
+			aliasKeys = append(aliasKeys, key)
+			aliasOwners = append(aliasOwners, b.owners[i])
+		}
+	}
+	for i, key := range aliasKeys {
+		if a := aliases[key]; !a.morePaths || !a.moreOwners {
 			b.keys = append(b.keys, key)
-			b.owners = append(b.owners, b.owners[i])
+			b.owners = append(b.owners, aliasOwners[i])
 		}
 	}
 

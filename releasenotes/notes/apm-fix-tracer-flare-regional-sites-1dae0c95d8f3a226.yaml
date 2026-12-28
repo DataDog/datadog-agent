@@ -1,0 +1,4 @@
+---
+fixes:
+  - |
+    APM : Fix tracer flare URL resolution for regional Datadog sites configured via ``site`` (for example, ``us3.datadoghq.com``, ``us5.datadoghq.com``, ``us7.datadoghq.com``, and ``ap1.datadoghq.com``).

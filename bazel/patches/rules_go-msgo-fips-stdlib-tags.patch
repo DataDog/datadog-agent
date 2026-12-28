@@ -6,10 +6,11 @@ which is generated from upstream Go and omits Microsoft Go's FIPS tags
 GoStdlib compiles crypto/internal/backend/fips140/norequirefips.go instead of
 isrequirefips.go, causing FIPS binaries to silently start in non-FIPS mode when
 a FIPS-capable OpenSSL provider is unavailable instead of panicking.
-
+diff --git a/go/private/rules/transition.bzl b/go/private/rules/transition.bzl
+index 088bba0..0dbbf13 100644
 --- a/go/private/rules/transition.bzl
 +++ b/go/private/rules/transition.bzl
-@@ -495,6 +495,7 @@
+@@ -495,6 +495,7 @@ _TAG_AFFECTS_STDLIB = {
      "libfuzzer": None,
      "m68k": None,
      "math_big_pure_go": None,
@@ -17,7 +18,7 @@ a FIPS-capable OpenSSL provider is unavailable instead of panicking.
      "msan": None,
      "netcgo": None,
      "netgo": None,
-@@ -504,6 +505,7 @@
+@@ -504,6 +505,7 @@ _TAG_AFFECTS_STDLIB = {
      "osusergo": None,
      "purego": None,
      "race": None,

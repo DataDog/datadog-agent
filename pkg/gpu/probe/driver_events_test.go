@@ -342,9 +342,11 @@ func TestDriverEventSubscriberStop(t *testing.T) {
 	go subscriber.run()
 	queuedEvent := model.DriverEvent{DeviceUUID: "GPU-queued"}
 	subscriber.enqueue(queuedEvent)
+	require.NoError(t, subscriber.Err())
 
 	subscriber.Stop()
 	subscriber.Stop()
+	require.ErrorIs(t, subscriber.Err(), errDriverEventSubscriberStopped)
 
 	events, err := subscriber.GetAndFlush()
 	require.Equal(t, []model.DriverEvent{queuedEvent}, events)
@@ -362,11 +364,18 @@ func TestDriverEventSubscriberStopsAfterReaderError(t *testing.T) {
 	subscriber.records = reader.records
 	subscriber.done = make(chan struct{})
 	go subscriber.run()
+	queuedEvent := model.DriverEvent{DeviceUUID: "GPU-queued"}
+	subscriber.enqueue(queuedEvent)
+	require.NoError(t, subscriber.Err())
 
 	reader.errors <- errors.New("read failed")
 	<-subscriber.done
+	require.ErrorIs(t, subscriber.Err(), errDriverEventSubscriberStopped)
 
 	events, err := subscriber.GetAndFlush()
+	require.NoError(t, err)
+	require.Equal(t, []model.DriverEvent{queuedEvent}, events)
+	events, err = subscriber.GetAndFlush()
 	require.Empty(t, events)
 	require.ErrorIs(t, err, errDriverEventSubscriberStopped)
 }

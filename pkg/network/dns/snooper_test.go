@@ -573,8 +573,12 @@ func TestParsingError(t *testing.T) {
 	defer rdns.Close()
 
 	reverseDNS := rdns.(*dnsMonitor)
-	// Pass a byte array of size 1 which should result in parsing error
-	err = reverseDNS.processPacket(make([]byte, 1), &filter.AFPacketInfo{}, time.Now())
+	// Packets start at their IP header. Pass a complete IPv4 header with an
+	// invalid header length (IHL 0), which should result in a parsing error
+	// rather than a truncated packet.
+	malformed := make([]byte, 20)
+	malformed[0] = 0x40 // version 4, IHL 0
+	err = reverseDNS.processPacket(malformed, &filter.AFPacketInfo{}, time.Now())
 	require.NoError(t, err)
 	assert.True(t, cacheTelemetry.length.Load() == 0)
 	assert.True(t, snooperTelemetry.decodingErrors.Load() == 1)

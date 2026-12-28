@@ -8,8 +8,10 @@ package marshal
 import (
 	"runtime"
 	"testing"
+	"unique"
 
 	model "github.com/DataDog/agent-payload/v5/process"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go4.org/intern"
 
@@ -154,4 +156,43 @@ func TestFormatConnectionNetNSOriginalContainerID(t *testing.T) {
 			require.Equal(t, tt.want, got.NetnsOriginalContainerId)
 		})
 	}
+}
+
+// TestFormatConnectionCertTags checks that a connection with both a local and a peer certificate
+// gets the tags of both, under their own prefixes
+func TestFormatConnectionCertTags(t *testing.T) {
+	conns := &network.Connections{}
+	ipc := make(ipCache)
+	var conn network.ConnectionStats
+	conn.CertInfo = unique.Make(network.CertInfo{
+		Algorithms: network.CertAlgorithms{KeyAlgorithm: "rsa", KeySize: 2048, SignatureAlgorithm: "sha256-rsa"},
+	})
+	conn.PeerCertInfo = unique.Make(network.CertInfo{
+		Algorithms: network.CertAlgorithms{KeyAlgorithm: "ecdsa", Curve: "p256", SignatureAlgorithm: "ecdsa-sha256"},
+		IssuerAKI:  "0102",
+	})
+
+	tagsSet := indexedset.New[string](0)
+	streamer := NewProtoTestStreamer[*model.Connection]()
+	builder := model.NewConnectionBuilder(streamer)
+	FormatConnection(builder, &conn, nil, nil, newDNSFormatter(conns, ipc), ipc, newResolvConfFormatter(conns), tagsSet, 0)
+	got := streamer.Unwrap(t, &model.Connection{})
+
+	idx := make([]int32, len(got.Tags))
+	for i, tag := range got.Tags {
+		idx[i] = int32(tag)
+	}
+	tags := tagsSet.Subset(idx)
+	for _, want := range []string{
+		"tls_cert_key_algorithm:rsa",
+		"tls_cert_key_size:2048",
+		"tls_cert_signature_algorithm:sha256-rsa",
+		"tls_peer_cert_key_algorithm:ecdsa",
+		"tls_peer_cert_curve:p256",
+		"tls_peer_cert_signature_algorithm:ecdsa-sha256",
+		"tls_peer_cert_issuer_aki:0102",
+	} {
+		assert.Contains(t, tags, want)
+	}
+	assert.NotZero(t, got.TagsChecksum)
 }

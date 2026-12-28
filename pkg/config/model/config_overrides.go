@@ -5,19 +5,30 @@
 
 package model
 
+import (
+	"slices"
+	"sync"
+)
+
 var (
-	overrideFuncs = make([]func(Config), 0)
+	overrideFuncsMu sync.Mutex
+	overrideFuncs   = make([]func(Config), 0)
 )
 
 // AddOverrideFunc allows to add a custom logic to override configuration.
 // This method must be called before Load() to be effective.
 func AddOverrideFunc(f func(Config)) {
+	overrideFuncsMu.Lock()
+	defer overrideFuncsMu.Unlock()
 	overrideFuncs = append(overrideFuncs, f)
 }
 
 // ApplyOverrideFuncs calls overrideFuncs
 func ApplyOverrideFuncs(config Config) {
-	for _, f := range overrideFuncs {
+	overrideFuncsMu.Lock()
+	funcs := slices.Clone(overrideFuncs)
+	overrideFuncsMu.Unlock()
+	for _, f := range funcs {
 		f(config)
 	}
 }

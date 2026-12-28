@@ -37,10 +37,12 @@ dda inv anomalydetection.launch-testbench --headless-scenario <scenario> --confi
 The workflows are mutually exclusive. The pipeline owns its detector defaults;
 legacy detector toggles and parameters do not configure it. Baseline and scorer
 settings apply in both modes. Pipeline replays include the stable
-relative-change gate (5% default) and route linear metrics to Holt residual with
-its constructor defaults. Select the stable detector with a top-level
-`stable` object: `scanmw` (default), `scanwelch`, or `bocpd`. At most one
-detector block is allowed, and omitted fields use the production stable
+relative-change gate (5% default); linear routing is off by default and can be
+enabled with a top-level `linear` object (`{"enabled": true}`), which uses
+slope `scanmw` (25% `min_relative_change` slope gate) by default or
+`holt_residual` when explicitly selected. Select the stable detector with a
+top-level `stable` object: `scanmw` (default), `scanwelch`, or `bocpd`. At most
+one detector block is allowed per route, and omitted fields use the production
 defaults. The UI does not switch workflows.
 
 Local `eval-scenarios`, `eval-tp`, `eval-combinations`, `eval-bayesian`,
@@ -343,12 +345,12 @@ dda inv -- anomalydetection.launch-testbench --headless-scenario <scenario-name>
       "period_start": 1708201234,
       "period_end": 1708201500,
       "title": "Correlated anomalies at 1708201234",
-      "member_series": ["parquet|cpu.user:avg|host:web-1"],
+      "member_series": ["parquet|cpu.user|host:web-1"],
       "anomalies": [
         {
           "timestamp": 1708201234,
-          "source": "cpu.user:avg",
-          "source_series_id": "42:avg",
+          "source": "cpu.user",
+          "source_series_id": "42",
           "detector": "bocpd_detector"
         }
       ]
@@ -448,19 +450,23 @@ Use `scanmw`, `scanwelch`, or `bocpd` as the only detector block. Legacy
 #### `log_metrics_extractor`
 
 Uses the shared Logs tokenizer and frequency-ordered first matching within each
-source/service/env/host group. Count metrics emit from the first matching log;
-JSON numeric extraction is preserved. Representatives remain fixed until eviction.
+source/service/env/host group. Pattern count and JSON numeric metrics wait until
+a pattern reaches `min_cluster_size_before_emit` matching logs (default `5`).
+Representatives remain fixed until eviction.
 
 | Param | Default | Description |
 |-------|---------|-------------|
 | `min_token_match_ratio` | 0.6 | Shared tokenizer structural matching threshold |
 | `max_eval_bytes` | 4096 | Tokenized prefix length; testbench JSON config only |
+| `min_cluster_size_before_emit` | 5 | Minimum matching logs on a pattern before emitting metrics |
 
 The cache has internal limits of 3,000 representatives globally, 1,024 per group
 and 256 groups. Idle representatives expire on the next ingested log after four
 hours of data-time inactivity. These bounds are not exposed in Agent YAML or
 testbench JSON. Invalid thresholds use the 0.6 default. Eviction removes the
-associated storage and detector state through the engine cleanup path.
+associated storage and detector state through the engine cleanup path for
+patterns that reached `min_cluster_size_before_emit`; patterns evicted below the
+threshold skip eviction cleanup.
 
 #### `log_pattern_extractor`
 
@@ -573,7 +579,6 @@ These endpoints are available in interactive mode (not headless).
 - **Scenario Selection**: Load different scenarios from the sidebar
 - **Component Toggles**: Enable/disable detectors and correlators live
 - **Series Tree**: Browse and select time series to visualize
-- **Aggregation Types**: Switch between avg, count, and sum views
 - **Time Clusters**: View correlated anomaly groups
 - **Zoom/Pan**: Drag to zoom, middle-drag to pan on charts
 - **Split by Tag**: Split series by tag values for comparison

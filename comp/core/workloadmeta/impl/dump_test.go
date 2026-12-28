@@ -6,6 +6,7 @@
 package workloadmetaimpl
 
 import (
+	"encoding/json"
 	"testing"
 
 	v1 "github.com/opencontainers/image-spec/specs-go/v1"
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	wmdef "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
+	"github.com/DataDog/datadog-agent/pkg/languagedetection/languagemodels"
 )
 
 func TestDump(t *testing.T) {
@@ -432,4 +434,55 @@ func TestDumpScrubsImageHistory(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, leakyArg, img.Layers[1].History.CreatedBy)
 	})
+}
+
+func TestDumpStructuredDeploymentLanguagesJSON(t *testing.T) {
+	s := newWorkloadmetaObject(t)
+
+	entityID := wmdef.EntityID{
+		Kind: wmdef.KindKubernetesDeployment,
+		ID:   "default/my-deployment",
+	}
+
+	s.handleEvents([]wmdef.CollectorEvent{
+		{
+			Type:   wmdef.EventTypeSet,
+			Source: wmdef.SourceKubeAPIServer,
+			Entity: &wmdef.KubernetesDeployment{
+				EntityID: entityID,
+				InjectableLanguages: languagemodels.ContainersLanguages{
+					*languagemodels.NewContainer("app"):     {languagemodels.Java: {}},
+					*languagemodels.NewInitContainer("app"): {languagemodels.Python: {}},
+				},
+			},
+		},
+		{
+			Type:   wmdef.EventTypeSet,
+			Source: wmdef.SourceLanguageDetectionServer,
+			Entity: &wmdef.KubernetesDeployment{
+				EntityID: entityID,
+				DetectedLanguages: languagemodels.ContainersLanguages{
+					*languagemodels.NewContainer("app"): {languagemodels.Go: {}},
+				},
+			},
+		},
+	})
+
+	jsonBytes, err := wmdef.BuildWorkloadResponse(s, false, "", true)
+	require.NoError(t, err)
+
+	var response struct {
+		Entities map[string][]struct {
+			ID                  string
+			InjectableLanguages json.RawMessage
+			DetectedLanguages   json.RawMessage
+		}
+	}
+	require.NoError(t, json.Unmarshal(jsonBytes, &response))
+
+	deployments := response.Entities[string(wmdef.KindKubernetesDeployment)]
+	require.Len(t, deployments, 1)
+	assert.Equal(t, "default/my-deployment", deployments[0].ID)
+	assert.JSONEq(t, `{"app": {"java": {}}, "init.app": {"python": {}}}`, string(deployments[0].InjectableLanguages))
+	assert.JSONEq(t, `{"app": {"go": {}}}`, string(deployments[0].DetectedLanguages))
 }

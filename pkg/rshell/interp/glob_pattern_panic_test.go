@@ -49,8 +49,7 @@ func TestBraceGeneratedInvalidGlobDoesNotPanic(t *testing.T) {
 			// The run must terminate with a normal exit status, never the
 			// recovered-panic sentinel or any other non-ExitStatus error.
 			if rerr != nil {
-				var es ExitStatus
-				if !errors.As(rerr, &es) {
+				if _, ok := errors.AsType[ExitStatus](rerr); !ok {
 					t.Fatalf("expected a clean exit, got non-exit error %q (stderr=%q)", rerr, errb.String())
 				}
 			}
@@ -86,8 +85,7 @@ func TestValidGlobStillExpands(t *testing.T) {
 		prog, err := ParseScript(tc.script, "")
 		require.NoError(t, err)
 		if err := r.Run(context.Background(), prog); err != nil {
-			var es ExitStatus
-			if !errors.As(err, &es) {
+			if _, ok := errors.AsType[ExitStatus](err); !ok {
 				r.Close()
 				t.Fatalf("%q: unexpected error: %v", tc.script, err)
 			}

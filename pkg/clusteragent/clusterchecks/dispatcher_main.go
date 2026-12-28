@@ -22,6 +22,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/tagger/tags"
 	"github.com/DataDog/datadog-agent/comp/core/tagger/types"
 	workloadfilter "github.com/DataDog/datadog-agent/comp/core/workloadfilter/def"
+	healthplatformdef "github.com/DataDog/datadog-agent/comp/healthplatform/store/def"
 	cctypes "github.com/DataDog/datadog-agent/pkg/clusteragent/clusterchecks/types"
 	"github.com/DataDog/datadog-agent/pkg/config/model"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
@@ -73,6 +74,16 @@ type dispatcher struct {
 	// that group; runnerGroups is the set of declared groups.
 	checkGroup   map[string]string
 	runnerGroups map[string]struct{}
+	// healthPlatform reports/resolves the "missing cluster check runners"
+	// health issue. It is nil when health platform reporting is unavailable
+	// (e.g. the cloudfoundry cluster agent or unit tests).
+	healthPlatform healthplatformdef.Component
+	// reportedMissingRunnerIDs holds the issue ids this leader reported during the
+	// current term. ReportIssue is asynchronous, so a report may not yet appear in
+	// the store's active-id index when we clean up; resolving these alongside the
+	// indexed ids guarantees a resolve is queued after each report. Only accessed
+	// from the dispatch goroutine (report in run()'s loop; teardown after it stops).
+	reportedMissingRunnerIDs map[string]struct{}
 }
 
 // runnerGroup is an entry of cluster_checks.runner_groups.
@@ -123,10 +134,12 @@ func parseRunnerGroups(groups []runnerGroup) (checkGroup map[string]string, runn
 	return checkGroup, runnerGroups
 }
 
-func newDispatcher(tagger tagger.Component) *dispatcher {
+func newDispatcher(tagger tagger.Component, healthPlatform healthplatformdef.Component) *dispatcher {
 	d := &dispatcher{
-		store:  newClusterStore(),
-		shards: newShardTracker(),
+		store:                    newClusterStore(),
+		shards:                   newShardTracker(),
+		healthPlatform:           healthPlatform,
+		reportedMissingRunnerIDs: make(map[string]struct{}),
 	}
 	d.nodeExpirationSeconds = pkgconfigsetup.Datadog().GetInt64("cluster_checks.node_expiration_timeout")
 	d.unscheduledCheckThresholdSeconds = pkgconfigsetup.Datadog().GetInt64("cluster_checks.unscheduled_check_threshold")
@@ -215,6 +228,11 @@ func newDispatcher(tagger tagger.Component) *dispatcher {
 // Stop implements the scheduler.Scheduler interface
 // no-op for now
 func (d *dispatcher) Stop() {
+}
+
+// ExclusionScopes implements scheduler.Scheduler#ExclusionScopes.
+func (d *dispatcher) ExclusionScopes() []workloadfilter.Scope {
+	return []workloadfilter.Scope{workloadfilter.MetricsFilter}
 }
 
 // Schedule implements the scheduler.Scheduler interface
@@ -473,6 +491,11 @@ func (d *dispatcher) run(ctx context.Context) {
 	unscheduledCheckTicker := time.NewTicker(time.Duration(d.unscheduledCheckThresholdSeconds) * time.Second)
 	defer unscheduledCheckTicker.Stop()
 
+	// Give nodes a chance to (re-)report before evaluating runner health: the
+	// first tick fires one node-expiration window after warmup completes.
+	runnersHealthTicker := time.NewTicker(time.Duration(d.nodeExpirationSeconds) * time.Second)
+	defer runnersHealthTicker.Stop()
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -496,6 +519,9 @@ func (d *dispatcher) run(ctx context.Context) {
 					log.Infof("Skipping periodic rebalance: %v", err)
 				}
 			}
+		case <-runnersHealthTicker.C:
+			// Report/resolve the missing cluster check runners health issue
+			d.checkCLCRunnersHealth()
 		}
 	}
 }

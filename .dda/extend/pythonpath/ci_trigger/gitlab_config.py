@@ -104,11 +104,12 @@ def _deep_merge(base: dict, override: dict) -> dict:
     return merged
 
 
-def _include_paths(include, list_files: Callable[[], list[str]]) -> list[str]:
+def _include_paths(include, list_files: Callable[[], list[str]]) -> list[tuple[str, list | None]]:
+    """The local files an `include` pulls in, each with the `rules` of its include entry (or None)."""
     if include is None:
         return []
     entries = include if isinstance(include, list) else [include]
-    paths: list[str] = []
+    paths: list[tuple[str, list | None]] = []
     for entry in entries:
         if isinstance(entry, str):
             local = entry if not entry.startswith(("http://", "https://")) else None
@@ -120,21 +121,28 @@ def _include_paths(include, list_files: Callable[[], list[str]]) -> list[str]:
             # remote/project/template/component includes are not followed
             continue
         local = local.lstrip("/")
+        rules = entry.get("rules") if isinstance(entry, dict) else None
         if any(c in local for c in "*?["):
             # GitLab: `*` does not cross directories, `**` does.
             regex = re.compile(
                 "^" + re.escape(local).replace(r"\*\*", ".*").replace(r"\*", "[^/]*").replace(r"\?", "[^/]") + "$"
             )
-            paths.extend(sorted(p for p in list_files() if regex.match(p)))
+            paths.extend((p, rules) for p in sorted(p for p in list_files() if regex.match(p)))
         else:
-            paths.append(local)
+            paths.append((local, rules))
     return paths
 
 
 class GitlabConfig:
-    def __init__(self, raw: dict):
+    def __init__(self, raw: dict, include_rules: dict[str, list[tuple[list, ...]]] | None = None):
         self.raw = raw
         self._resolved: dict[str, dict] = {}
+        # Top-level key -> the ways its file was included: for each, the `include:rules` of the include entries
+        # it was pulled in through. The key is part of the pipeline when one of them is.
+        self._include_rules = include_rules or {}
+        # Keys merged from files included under different `include:rules`: which definition applies depends on
+        # which files the pipeline includes, so their merged definition can't be trusted
+        self.mixed_origins: frozenset[str] = frozenset()
 
     @classmethod
     def load(
@@ -144,9 +152,11 @@ class GitlabConfig:
         entry_point: str = ".gitlab-ci.yml",
     ) -> GitlabConfig:
         merged: dict = {}
+        # key -> [(file, include rules chain)], one entry per way the defining file was included
+        origins: dict[str, list[tuple[str, tuple[list, ...]]]] = {}
 
         # GitLab merges a file each time it is included, in order: the last inclusion wins.
-        def load_file(path: str, stack: tuple[str, ...] = ()) -> None:
+        def load_file(path: str, stack: tuple[str, ...] = (), include_rules: tuple[list, ...] = ()) -> None:
             path = str(PurePosixPath(path))
             if path in stack:
                 raise GitlabConfigError(f"include cycle: {' -> '.join((*stack, path))}")
@@ -158,20 +168,45 @@ class GitlabConfig:
             for document in documents:
                 if not isinstance(document, dict) or set(document) == {"spec"}:
                     continue
-                for included in _include_paths(document.get("include"), list_files):
-                    load_file(included, (*stack, path))
+                for included, rules in _include_paths(document.get("include"), list_files):
+                    load_file(
+                        included,
+                        (*stack, path),
+                        (*include_rules, rules) if rules is not None else include_rules,
+                    )
                 for key, value in document.items():
                     if key == "include":
                         continue
+                    origins.setdefault(key, []).append((path, include_rules))
                     if isinstance(value, dict) and isinstance(merged.get(key), dict):
                         merged[key] = _deep_merge(merged[key], value)
                     else:
                         merged[key] = value
 
         load_file(entry_point)
-        return cls(merged)
+        include_rules, mixed = {}, set()
+        for key, entries in origins.items():
+            chains = {repr(chain): chain for _, chain in entries}
+            if len({path for path, _ in entries}) > 1 and len(chains) > 1:
+                # Different files define the key under different conditions
+                mixed.add(key)
+            if all(chain for chain in chains.values()):
+                include_rules[key] = list(chains.values())
+        config = cls(merged, include_rules)
+        config.mixed_origins = frozenset(mixed)
+        return config
 
     # -- jobs -----------------------------------------------------------------
+
+    def include_rules(self, name: str) -> list[tuple[list, ...]]:
+        """How the file defining `name` was included: for each inclusion, its chain of `include:rules`.
+
+        Empty when the file is included unconditionally at least once.
+        """
+        return [
+            tuple(self._resolve_references(rules, ("include", name)) for rules in chain)
+            for chain in self._include_rules.get(name, [])
+        ]
 
     @property
     def job_names(self) -> list[str]:

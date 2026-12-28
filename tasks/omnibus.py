@@ -63,8 +63,10 @@ def omnibus_run_task(
             "overrides": overrides,
         }
 
+        run_env = {**env, "OMNIBUS_HOST_DISTRIBUTION": host_distribution} if host_distribution else env
+
         with gitlab_section(f"Running omnibus task {task}", collapsed=True):
-            ctx.run(cmd.format(**args), env=env, replace_env=True, err_stream=sys.stdout)
+            ctx.run(cmd.format(**args), env=run_env, replace_env=True, err_stream=sys.stdout)
 
 
 def _clear_agent_install_directory(agent_path):
@@ -160,7 +162,7 @@ def get_omnibus_env(
             env[key] = sha1
 
     if sys.platform == 'darwin':
-        env['MACOSX_DEPLOYMENT_TARGET'] = '12.0'  # https://docs.datadoghq.com/agent/supported_platforms/?tab=macos
+        env['MACOSX_DEPLOYMENT_TARGET'] = '13.0'  # https://docs.datadoghq.com/agent/supported_platforms/?tab=macos
 
         if not skip_sign:
             env['SIGN_MAC'] = 'true'
@@ -192,17 +194,8 @@ def get_omnibus_env(
 
 
 def _passthrough_env_for_os(starting_env: dict[str, str], platform: str) -> dict[str, str]:
-    expected_env = set(ENV_PASSHTROUGH) | set(OS_SPECIFIC_ENV_PASSTHROUGH[platform])
-
-    missing_env = expected_env - set(starting_env)
-    if missing_env:
-        warnings.warn(
-            f'Missing expected environment variables for Omnibus build: {missing_env}',
-            stacklevel=1,
-        )
-    passthrough_env = {k: v for k, v in starting_env.items() if k in expected_env}
-
-    return passthrough_env
+    allowed_env = set(ENV_PASSHTROUGH) | set(OS_SPECIFIC_ENV_PASSTHROUGH[platform])
+    return {k: v for k, v in starting_env.items() if k in allowed_env}
 
 
 # hardened-runtime needs to be set to False to build on MacOS < 10.13.6, as the -o runtime option is not supported.
@@ -237,6 +230,12 @@ def build(
     """
 
     flavor = AgentFlavor[flavor]
+    if flavor.is_iot() or target_project == "iot-agent":
+        raise Exit(
+            "IoT Agent packages are no longer built with Omnibus; build //packages/iot:{debian,rpm} with Bazel instead.",
+            code=1,
+        )
+
     durations = {}
     if not skip_deps:
         with timed(quiet=True) as durations['Deps']:
@@ -252,8 +251,6 @@ def build(
     if flavor != AgentFlavor.base and target_project not in ["agent", "ddot", "installer"]:
         print("flavors only make sense when building the agent, ddot or installer")
         raise Exit(code=1)
-    if flavor.is_iot():
-        target_project = "iot-agent"
 
     env = get_omnibus_env(
         ctx,
@@ -399,14 +396,17 @@ def manifest(
     go_mod_cache=None,
 ):
     flavor = AgentFlavor[flavor]
+    if flavor.is_iot():
+        raise Exit(
+            "IoT Agent packages are no longer built with Omnibus; build //packages/iot:{debian,rpm} with Bazel instead.",
+            code=1,
+        )
     # Omnibus path overrides can be configured by env vars, but explicit task args take precedence.
     base_dir = _resolve_omnibus_path_override(base_dir, "OMNIBUS_BASE_DIR")
     cache_dir = _resolve_omnibus_path_override(cache_dir, "OMNIBUS_CACHE_DIR")
 
     target_project = "agent"
-    if flavor.is_iot():
-        target_project = "iot-agent"
-    elif agent_binaries:
+    if agent_binaries:
         target_project = "agent-binaries"
 
     env = get_omnibus_env(

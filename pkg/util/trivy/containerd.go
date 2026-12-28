@@ -32,7 +32,6 @@ import (
 	dimage "github.com/moby/moby/api/types/image"
 	dclient "github.com/moby/moby/client"
 	"github.com/opencontainers/go-digest"
-	"github.com/opencontainers/image-spec/identity"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/samber/lo"
 
@@ -287,7 +286,7 @@ func (c *Collector) ScanContainerdImageFromSnapshotter(ctx context.Context, imgM
 	report, err := c.scanOverlayFS(ctx, lo.Map(layers, func(l ftypes.LayerPath, _ int) string { return l.Path }), &fakeContainerdContainer{
 		image:         fanalImage,
 		fakeContainer: newFakeContainer(layers, imgMeta),
-	}, imgMeta, scanOptions)
+	}, imgMeta, scanOptions, containerdOpaqueDirs)
 
 	return report, err
 }
@@ -367,18 +366,6 @@ func extractLayersFromOverlayFSMounts(mounts []mount.Mount) []string {
 	return layers
 }
 
-// computeChainIDs returns the chainID at each level of diffIDs, in
-// image-config (bottom-up) order. It copies first because
-// identity.ChainIDs mutates its argument in place.
-func computeChainIDs(diffIDs []digest.Digest) []digest.Digest {
-	if len(diffIDs) == 0 {
-		return nil
-	}
-	out := slices.Clone(diffIDs)
-	identity.ChainIDs(out)
-	return out
-}
-
 // snapshotterStat is the slice of snapshots.Snapshotter we use, kept
 // small so tests can stub it without the whole snapshotter surface.
 type snapshotterStat interface {
@@ -389,10 +376,10 @@ type snapshotterStat interface {
 // chain matches chainIDs, catching a snapshotter / image-config
 // disagreement before we pair LayerPaths off it.
 func verifyChainAgainstSnapshotter(ctx context.Context, s snapshotterStat, chainIDs []digest.Digest) error {
-	for i := len(chainIDs) - 1; i >= 0; i-- {
-		info, err := s.Stat(ctx, chainIDs[i].String())
+	for i, chainID := range slices.Backward(chainIDs) {
+		info, err := s.Stat(ctx, chainID.String())
 		if err != nil {
-			return fmt.Errorf("snapshotter stat for %s: %w", chainIDs[i], err)
+			return fmt.Errorf("snapshotter stat for %s: %w", chainID, err)
 		}
 		var wantParent string
 		if i > 0 {
@@ -400,7 +387,7 @@ func verifyChainAgainstSnapshotter(ctx context.Context, s snapshotterStat, chain
 		}
 		if info.Parent != wantParent {
 			return fmt.Errorf("%w: chainID %s has Parent=%q, expected %q",
-				errLayerChainMismatch, chainIDs[i], info.Parent, wantParent)
+				errLayerChainMismatch, chainID, info.Parent, wantParent)
 		}
 	}
 	return nil

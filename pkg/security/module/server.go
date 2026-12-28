@@ -30,6 +30,7 @@ import (
 	workloadfilter "github.com/DataDog/datadog-agent/comp/core/workloadfilter/def"
 	compression "github.com/DataDog/datadog-agent/comp/serializer/logscompression/def"
 	sbomapi "github.com/DataDog/datadog-agent/pkg/proto/pbgo/sbom"
+	"github.com/DataDog/datadog-agent/pkg/sbom/usage"
 	"github.com/DataDog/datadog-agent/pkg/security/common"
 	"github.com/DataDog/datadog-agent/pkg/security/config"
 	"github.com/DataDog/datadog-agent/pkg/security/events"
@@ -205,9 +206,16 @@ func mergeJSON(j1, j2 []byte) ([]byte, error) {
 type SBOMAPIServer struct {
 	sbomapi.UnimplementedSBOMCollectorServer
 
-	sboms    *sbomQueue
+	sboms    *sbomStreams
+	replayer usageReplayer // the usage recorder of the probe, if any
 	probe    *sprobe.Probe
 	stopChan chan struct{}
+}
+
+// usageReplayer hands a stream that opens the current usage report of every
+// workload, as the usage recorder does once its startup hold ends.
+type usageReplayer interface {
+	Replay(push func(*usage.Report))
 }
 
 // APIServer represents a gRPC server in charge of receiving events sent by
@@ -494,11 +502,9 @@ func (a *APIServer) Start(ctx context.Context) {
 		})
 		go a.securityAgentAPIClient.SendActivityDumps(ctx, a.activityDumps)
 	}
-	a.wg.Add(1)
-	go func() {
-		defer a.wg.Done()
+	a.wg.Go(func() {
 		a.start(ctx)
-	}()
+	})
 }
 
 // GetConfig returns config of the runtime security module required by the security agent
@@ -990,14 +996,23 @@ func NewAPIServer(cfg *config.RuntimeSecurityConfig, probe *sprobe.Probe, msgSen
 	return as, nil
 }
 
+// usageQueueSize and usageQueueKeys bound the usage reports waiting for each
+// SBOM stream and their keys: twice the workloads and the keys a usage
+// recorder holds, for the last reports of the workloads it lets go, so that
+// each workload keeps its place.
+const (
+	usageQueueSize = 2048
+	usageQueueKeys = 1 << 19
+)
+
 // NewSBOMAPIServer returns a new gRPC SBOM server
 func NewSBOMAPIServer(probe *sprobe.Probe, stopChan chan struct{}) *SBOMAPIServer {
 	as := &SBOMAPIServer{
 		probe:    probe,
-		sboms:    newSBOMQueue(100),
+		sboms:    newSBOMStreams(usageQueueSize, usageQueueKeys),
 		stopChan: stopChan,
 	}
 
-	as.collectSBOMS()
+	as.replayer = as.collectSBOMS()
 	return as
 }

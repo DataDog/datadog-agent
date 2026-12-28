@@ -47,6 +47,18 @@ const (
 	jvmContainerSupport               = " -XX:+UseContainerSupport"
 	defaultJavaBinPath                = "java"
 	defaultLogLevel                   = "info"
+
+	// serialFilterOption accepts the classes JMX over RMI, Open MBean data and common JDK exceptions use. Proxy
+	// stubs are checked by generated class name: com.sun.proxy on JDK 8-15, jdk.proxyN on JDK 16+.
+	serialFilterOption = "-Djdk.serialFilter=" +
+		"java.lang.*;java.lang.reflect.Proxy;com.sun.proxy.$Proxy*;jdk.proxy*;" +
+		"java.lang.reflect.InvocationTargetException;java.lang.reflect.UndeclaredThrowableException;" +
+		"java.math.*;java.util.*;java.util.concurrent.**;java.io.*;java.sql.*;" +
+		"java.rmi.*;java.rmi.dgc.*;java.rmi.server.RemoteObject;java.rmi.server.RemoteStub;" +
+		"java.rmi.server.RemoteObjectInvocationHandler;java.rmi.server.UID;java.rmi.server.ObjID;" +
+		"javax.management.**;javax.rmi.ssl.*;javax.net.ssl.*;" +
+		"java.security.GeneralSecurityException;javax.security.auth.login.*;" +
+		"!*"
 )
 
 var (
@@ -344,9 +356,16 @@ func (j *JMXFetch) Start(manage bool) error {
 		"SESSION_TOKEN="+j.ipcComp.GetAuthToken(),
 	)
 
-	// append JAVA_TOOL_OPTIONS to cmd Env
 	javaToolOptions := pkgconfigsetup.Datadog().GetString("jmx_java_tool_options")
-	if len(javaToolOptions) > 0 {
+	if javaToolOptions == "" {
+		javaToolOptions = os.Getenv("JAVA_TOOL_OPTIONS")
+	}
+	// The JVM applies JAVA_TOOL_OPTIONS before its command line and the last -D wins, so a jdk.serialFilter the
+	// operator sets anywhere replaces the default.
+	if !pkgconfigsetup.Datadog().GetBool("disable_jmx_serial_filter") {
+		javaToolOptions = strings.TrimSpace(serialFilterOption + " " + javaToolOptions)
+	}
+	if javaToolOptions != "" {
 		j.cmd.Env = append(j.cmd.Env, "JAVA_TOOL_OPTIONS="+javaToolOptions)
 	}
 
@@ -376,6 +395,11 @@ func (j *JMXFetch) Start(manage bool) error {
 	scan:
 		in := bufio.NewScanner(stderr)
 		for in.Scan() {
+			// The JVM reports JAVA_TOOL_OPTIONS on stderr at every start; Output may be JSON on stdout.
+			if strings.HasPrefix(in.Text(), "Picked up JAVA_TOOL_OPTIONS:") {
+				j.logger.JMXInfo(in.Text())
+				continue
+			}
 			_ = j.logger.JMXError(in.Text())
 		}
 		if errors.Is(in.Err(), bufio.ErrTooLong) {

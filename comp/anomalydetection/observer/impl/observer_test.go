@@ -95,16 +95,21 @@ func TestObserverResetConfiguresLogTimeBuckets(t *testing.T) {
 	t.Cleanup(func() { close(obs.metricsCh); close(obs.logsCh); <-done })
 	buckets := DefaultLogCountBucketConfig()
 	buckets.Enabled = true
+	lmeCfg := DefaultLogMetricsExtractorConfig()
+	lmeCfg.MinClusterSizeBeforeEmit = 1
 	for _, test := range []struct {
 		config  *LogCountBucketConfig
 		enabled bool
 	}{
 		{&buckets, true}, {nil, true}, {&LogCountBucketConfig{}, false},
 	} {
-		require.NoError(t, obs.Reset(ComponentSettings{LogCountBuckets: test.config}, StorageConfig{}))
+		require.NoError(t, obs.Reset(ComponentSettings{
+			LogCountBuckets: test.config,
+			configs:         map[string]any{LogMetricsExtractorName: lmeCfg},
+		}, StorageConfig{}))
 		obs.engine.IngestLog("logs", &logObs{timestampMs: 1000, content: "error request failed"})
 		obs.engine.Advance(10)
-		series := obs.engine.storage.AllSeries("log_metrics_extractor", observerdef.AggregateAverage)
+		series := obs.engine.storage.AllSeries("log_metrics_extractor")
 		require.Len(t, series, 1)
 		if test.enabled {
 			require.Equal(t, []observerdef.Point{{Timestamp: 5, Value: 1}, {Timestamp: 10, Value: 0}}, series[0].Points)
@@ -124,11 +129,11 @@ func TestSeriesDetectorAdapter_DoesNotReemitOutputsWithoutNewData(t *testing.T) 
 		}},
 	})
 
-	first := adapter.Detect(storage, 100, observerdef.DetectionFilter{Aggregations: []observerdef.Aggregate{observerdef.AggregateAverage}})
+	first := adapter.Detect(storage, 100, observerdef.DetectionFilter{})
 	if len(first.Anomalies) != 1 {
 		t.Fatalf("expected 1 anomaly on first detect, got %d", len(first.Anomalies))
 	}
-	second := adapter.Detect(storage, 101, observerdef.DetectionFilter{Aggregations: []observerdef.Aggregate{observerdef.AggregateAverage}})
+	second := adapter.Detect(storage, 101, observerdef.DetectionFilter{})
 	if len(second.Anomalies) != 0 {
 		t.Fatalf("expected 0 anomalies without new data, got %d", len(second.Anomalies))
 	}
@@ -144,14 +149,14 @@ func TestSeriesDetectorAdapter_ResetClearsVisibleCountCache(t *testing.T) {
 		}},
 	})
 
-	first := adapter.Detect(storage, 100, observerdef.DetectionFilter{Aggregations: []observerdef.Aggregate{observerdef.AggregateAverage}})
+	first := adapter.Detect(storage, 100, observerdef.DetectionFilter{})
 	if len(first.Anomalies) != 1 {
 		t.Fatalf("expected 1 anomaly on first detect, got %d", len(first.Anomalies))
 	}
 
 	adapter.Reset()
 
-	afterReset := adapter.Detect(storage, 100, observerdef.DetectionFilter{Aggregations: []observerdef.Aggregate{observerdef.AggregateAverage}})
+	afterReset := adapter.Detect(storage, 100, observerdef.DetectionFilter{})
 	if len(afterReset.Anomalies) != 1 {
 		t.Fatalf("expected 1 anomaly after reset, got %d", len(afterReset.Anomalies))
 	}
@@ -351,7 +356,9 @@ func TestHandleQueuesIsolateMetricAndLogBursts(t *testing.T) {
 
 func TestObserverFlushProcessesBothQueues(t *testing.T) {
 	storage := newTimeSeriesStorage()
-	extractor := NewLogMetricsExtractor(DefaultLogMetricsExtractorConfig())
+	lmeCfg := DefaultLogMetricsExtractorConfig()
+	lmeCfg.MinClusterSizeBeforeEmit = 1
+	extractor := NewLogMetricsExtractor(lmeCfg)
 	obs := &observerImpl{
 		engine: mustNewEngine(engineConfig{
 			storage:    storage,
@@ -386,7 +393,9 @@ func TestObserverRunDrainsRemainingQueue(t *testing.T) {
 		for _, remainingKind := range []string{"metrics", "logs"} {
 			t.Run(remainingKind+"_with_"+otherQueueState+"_other_queue", func(t *testing.T) {
 				storage := newTimeSeriesStorage()
-				extractor := NewLogMetricsExtractor(DefaultLogMetricsExtractorConfig())
+				lmeCfg := DefaultLogMetricsExtractorConfig()
+				lmeCfg.MinClusterSizeBeforeEmit = 1
+				extractor := NewLogMetricsExtractor(lmeCfg)
 				obs := &observerImpl{
 					engine: mustNewEngine(engineConfig{
 						storage:    storage,

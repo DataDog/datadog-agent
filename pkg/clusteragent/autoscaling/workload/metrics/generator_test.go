@@ -289,8 +289,8 @@ func metricsByName(metrics metricsstore.StructuredMetrics, name string) metricss
 func tagValue(tags []string, key string) string {
 	prefix := key + ":"
 	for _, tag := range tags {
-		if strings.HasPrefix(tag, prefix) {
-			return strings.TrimPrefix(tag, prefix)
+		if after, ok := strings.CutPrefix(tag, prefix); ok {
+			return after
 		}
 	}
 	return ""
@@ -300,8 +300,8 @@ func tagValues(tags []string, key string) []string {
 	prefix := key + ":"
 	var values []string
 	for _, tag := range tags {
-		if strings.HasPrefix(tag, prefix) {
-			values = append(values, strings.TrimPrefix(tag, prefix))
+		if after, ok := strings.CutPrefix(tag, prefix); ok {
+			values = append(values, after)
 		}
 	}
 	return values

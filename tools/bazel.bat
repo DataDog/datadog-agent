@@ -197,8 +197,9 @@ exit /b %errorlevel%
 :: until %TEMP% is cleared; a negative result is cached for 60s so a VPN
 :: reconnect is picked up quickly without re-probing on every build.
 :remote_cache_reachable
+set "_buildbarn_host=buildbarn-frontend-datadog-agent-cdc.us1.ddbuild.io"
 set "_dir=%TEMP%\datadog-agent"
-set "_probe=%_dir%\remote-cache-probe"
+set "_probe=%_dir%\remote-cache-probe-%_buildbarn_host%"
 if exist "%_probe%" (
   set "_r="
   set /p _r=<"%_probe%"
@@ -210,7 +211,7 @@ if exist "%_probe%" (
   )
 )
 if not exist "%_dir%" mkdir "%_dir%" >nul 2>&1
-curl.exe --silent --output NUL --connect-timeout 2 --max-time 4 "https://buildbarn-frontend-datadog-agent.us1.ddbuild.io/" >nul 2>&1
+curl.exe --silent --output NUL --connect-timeout 2 --max-time 4 "https://%_buildbarn_host%/" >nul 2>&1
 if !errorlevel! neq 0 (
   >"%_probe%" echo no
   exit /b 1

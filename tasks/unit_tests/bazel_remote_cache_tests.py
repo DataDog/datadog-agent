@@ -10,6 +10,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).parent.parent.parent
 SELECT_SH = REPO_ROOT / "bazel" / "tools" / "remote-cache-select.sh"
+BUILDBARN_HOST = "buildbarn-frontend-datadog-agent-cdc.us1.ddbuild.io"
 TOOLS_BAZEL = REPO_ROOT / "tools" / "bazel"
 GRPC_SERVICE_CONFIG = REPO_ROOT / "bazel" / "configs" / "remote_grpc_service_config.json"
 BASH = shutil.which("bash") or "/bin/bash"
@@ -43,7 +44,7 @@ class TestRemoteCacheSelect(unittest.TestCase):
     """
 
     def _probe_path(self, tmpdir: Path) -> Path:
-        return tmpdir / f"datadog-agent-{os.getuid()}" / "remote-cache-probe"
+        return tmpdir / f"datadog-agent-{os.getuid()}" / f"remote-cache-probe-{BUILDBARN_HOST}"
 
     def _run(
         self,

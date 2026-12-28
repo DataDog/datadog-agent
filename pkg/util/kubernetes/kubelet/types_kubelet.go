@@ -51,6 +51,9 @@ type PodOwner struct {
 // Spec contains fields for unmarshalling a Pod.Spec
 type Spec struct {
 	HostNetwork         bool                    `json:"hostNetwork,omitempty"`
+	HostPID             bool                    `json:"hostPID,omitempty"`
+	HostIPC             bool                    `json:"hostIPC,omitempty"`
+	HostUsers           *bool                   `json:"hostUsers,omitempty"`
 	NodeName            string                  `json:"nodeName,omitempty"`
 	InitContainers      []ContainerSpec         `json:"initContainers,omitempty"`
 	Containers          []ContainerSpec         `json:"containers,omitempty"`

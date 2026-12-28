@@ -15,14 +15,20 @@ import (
 // CleanOverride registers a function to clean the overrides vars and func from the configuration at the end of a test.
 func CleanOverride(t *testing.T) {
 	t.Cleanup(func() {
+		overrideFuncsMu.Lock()
+		defer overrideFuncsMu.Unlock()
 		overrideFuncs = make([]func(Config), 0)
 	})
 }
 
 // RestoreOverrideFuncs restores, at the end of the test, the override functions registered when it's called.
 func RestoreOverrideFuncs(t testing.TB) {
+	overrideFuncsMu.Lock()
 	saved := slices.Clone(overrideFuncs)
+	overrideFuncsMu.Unlock()
 	t.Cleanup(func() {
+		overrideFuncsMu.Lock()
+		defer overrideFuncsMu.Unlock()
 		overrideFuncs = saved
 	})
 }

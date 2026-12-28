@@ -109,10 +109,10 @@ func clientTelemetryTags(serie *metrics.Serie) (string, string) {
 	client := unknownTagValue
 	transport := unknownTagValue
 	serie.Tags.Find(func(tag string) bool {
-		if strings.HasPrefix(tag, dogStatsDClientLibraryTagPrefix) {
-			client = normalizeClientLibrary(strings.TrimPrefix(tag, dogStatsDClientLibraryTagPrefix))
-		} else if strings.HasPrefix(tag, dogStatsDClientTransportTagPrefix) {
-			transport = normalizeClientTransport(strings.TrimPrefix(tag, dogStatsDClientTransportTagPrefix))
+		if after, ok := strings.CutPrefix(tag, dogStatsDClientLibraryTagPrefix); ok {
+			client = normalizeClientLibrary(after)
+		} else if after, ok := strings.CutPrefix(tag, dogStatsDClientTransportTagPrefix); ok {
+			transport = normalizeClientTransport(after)
 		}
 		return client != unknownTagValue && transport != unknownTagValue
 	})

@@ -75,7 +75,7 @@ func TestRunAuthoredScriptExecutesPowerShellOnWindows(t *testing.T) {
 		URL:     "oci://registry.example.test/authored-script@sha256:" + windowsTestActionDigest,
 		SHA256:  windowsTestActionDigest,
 	}
-	resolver, err := authoredscriptssupport.NewArtifactResolver(t.TempDir(), windowsRunTestMaterializer{})
+	resolver, err := authoredscriptssupport.NewArtifactResolver(t.TempDir(), windowsRunTestMaterializer{}, 0)
 	require.NoError(t, err)
 	handler := &RunAuthoredScriptHandler{
 		catalog:          windowsRunTestCatalog{descriptor: descriptor},
@@ -88,7 +88,7 @@ func TestRunAuthoredScriptExecutesPowerShellOnWindows(t *testing.T) {
 		Inputs:   map[string]interface{}{"message": "hello from windows"},
 	}
 
-	output, err := handler.Run(context.Background(), task, nil)
+	output, err := handler.Run(t.Context(), task, nil)
 
 	require.NoError(t, err)
 	result := output.(*RunAuthoredScriptOutputs)

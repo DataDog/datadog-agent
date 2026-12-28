@@ -42,6 +42,7 @@ RPM_FIELDS = (
     'group',
     'url',
     'packager',
+    'prefixes',
     'summary',
     'description',
 )

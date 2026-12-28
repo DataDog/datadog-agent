@@ -8,7 +8,7 @@ package diagnostic
 import (
 	"sync"
 
-	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
+	hostnameinterface "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/logs/message"
 )
@@ -70,7 +70,7 @@ func (b *BufferedMessageReceiver) Stop() {
 // Clear empties buffered messages
 func (b *BufferedMessageReceiver) clear() {
 	l := len(b.inputChan)
-	for i := 0; i < l; i++ {
+	for range l {
 		<-b.inputChan
 	}
 }

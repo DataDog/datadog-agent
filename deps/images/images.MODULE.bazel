@@ -1,0 +1,22 @@
+images = use_extension("@rules_img//img:extensions.bzl", "images")
+
+REGISTRIES = [
+    "registry.ddbuild.io/images/mirror",
+    "index.docker.io",
+]
+
+images.pull(
+    name = "busybox",
+    digest = "sha256:80e38f9a1b39188b8bdb28879178edb322a4402b081a9aedda1924609decd6f6",
+    registries = REGISTRIES,
+    repository = "library/busybox",
+    tag = "1.38.0-musl",
+)
+images.pull(
+    name = "ubuntu",
+    digest = "sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18",
+    registries = REGISTRIES,
+    repository = "library/ubuntu",
+    tag = "24.04",
+)
+use_repo(images, "rules_img_images.bzl")

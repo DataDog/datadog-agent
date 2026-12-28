@@ -1,0 +1,8 @@
+---
+upgrade:
+  - |
+    APM : The long-deprecated ``apm_config.api_key`` setting has been fully
+    removed and is no longer honored. Before upgrading, check your Agent
+    configuration for ``api_key`` under ``apm_config`` and move it to the
+    top-level ``api_key`` setting, or set ``DD_API_KEY``. Traces now use the
+    top-level API key, including when it is refreshed at runtime.

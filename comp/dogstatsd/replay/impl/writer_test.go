@@ -129,15 +129,13 @@ func TestWriterRepeatedCapture(t *testing.T) {
 							require.NotSame(t, held.Buff, msg.Buff)
 							require.NotSame(t, held.Oob, msg.Oob)
 						}
-						producers.Add(1)
-						go func() {
-							defer producers.Done()
+						producers.Go(func() {
 							assert.True(t, writer.Enqueue(msg))
 							if msg != held {
 								manager.Put(msg.Buff)
 								oob.Put(msg.Oob)
 							}
-						}()
+						})
 					}
 					producers.Wait()
 					writer.StopAndWait(5 * time.Second)
@@ -192,9 +190,7 @@ func TestWriterConcurrentStart(t *testing.T) {
 		accepted := make(chan *captureSession, 32)
 		var wg sync.WaitGroup
 		for range 32 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				<-start
 				out := &testCaptureOutput{}
 				if s, err := writer.startCapture(out, time.Minute, false); err == nil {
@@ -202,7 +198,7 @@ func TestWriterConcurrentStart(t *testing.T) {
 				} else {
 					out.Close() // the rejected caller still owns its target
 				}
-			}()
+			})
 		}
 		close(start)
 		wg.Wait()

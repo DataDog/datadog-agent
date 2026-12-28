@@ -12,6 +12,7 @@ go_library(
     importpath = "github.com/DataDog/datadog-agent/test/new-e2e/tests/cws",
     visibility = ["//visibility:public"],
     deps = [
+        "//pkg/security/secl/schemas",
         "//test/e2e-framework/testing/e2e",
         "//test/e2e-framework/testing/environments",
         "//test/e2e-framework/testing/runner",
