@@ -177,6 +177,7 @@ var bsdDefaultColumns = []outputField{
 }
 
 var bsdHeaders = map[outputField]string{
+	// USER renders the numeric UID (usernames are not resolved).
 	fieldUID:   "USER",
 	fieldState: "STAT",
 	fieldSTime: "START",

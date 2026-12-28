@@ -396,16 +396,57 @@ func TestProcPathFakeProcBSDAux(t *testing.T) {
 }
 
 // TestProcPathFakeProcBSDAOnlyFiltersTTY verifies that BSD `a` without `x`
-// filters out processes that do not have a controlling terminal.
+// filters by raw tty_nr != 0: drops processes with tty_nr == 0 while keeping
+// both mapped terminals (e.g. pts/0) and unmapped tty majors (e.g. /dev/hvc0,
+// major 229, whose display name renders as "?").
 func TestProcPathFakeProcBSDAOnlyFiltersTTY(t *testing.T) {
-	procPath := writeFakeProc(t, 1, "nottyproc")
+	procPath := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(procPath, "stat"), []byte("cpu 0 0 0 0\nbtime 1000000000\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(procPath, "uptime"), []byte("1000.00 0.00\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(procPath, "meminfo"), []byte("MemTotal: 1048576 kB\n"), 0o644))
+
+	writeEntry := func(pid int, name string, ttyNr int64) {
+		pidDir := filepath.Join(procPath, strconv.Itoa(pid))
+		require.NoError(t, os.Mkdir(pidDir, 0o755))
+		stat := fmt.Sprintf(
+			"%d (%s) S 0 %d %d %d -1 4194560 0 0 0 0 200 100 0 0 20 0 1 0 100 8388608 256\n",
+			pid, name, pid, pid, ttyNr,
+		)
+		require.NoError(t, os.WriteFile(filepath.Join(pidDir, "stat"), []byte(stat), 0o644))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(pidDir, "status"),
+			[]byte("Name:\t"+name+"\nUid:\t1000 1000 1000 1000\n"),
+			0o644,
+		))
+	}
+
+	writeEntry(1, "nottyproc", 0)    // tty_nr == 0: no controlling terminal
+	writeEntry(2, "ptsproc", 136<<8) // /dev/pts/0: mapped tty major
+	writeEntry(3, "hvcproc", 229<<8) // /dev/hvc0: unmapped tty major (displays "?")
 
 	stdout, stderr, code := runScriptWithProcPath(t, "ps a", procPath)
 	require.Equalf(t, 0, code, "stderr: %s", stderr)
 
 	lines := strings.Split(strings.TrimSpace(stdout), "\n")
-	require.Len(t, lines, 1)
+	require.Len(t, lines, 3)
 	require.Equal(t, []string{"PID", "TTY", "STAT", "TIME", "COMMAND"}, strings.Fields(lines[0]))
+	require.NotContains(t, stdout, "nottyproc")
+	require.Contains(t, stdout, "pts/0")
+	require.Contains(t, stdout, "ptsproc")
+	require.Contains(t, stdout, "hvcproc")
+
+	// Also check ps au keeps both tty rows and renders numeric UID under USER.
+	stdoutAU, stderrAU, codeAU := runScriptWithProcPath(t, "ps au", procPath)
+	require.Equalf(t, 0, codeAU, "stderr: %s", stderrAU)
+	linesAU := strings.Split(strings.TrimSpace(stdoutAU), "\n")
+	require.Len(t, linesAU, 3)
+	require.Equal(t,
+		[]string{"USER", "PID", "%CPU", "%MEM", "VSZ", "RSS", "TTY", "STAT", "START", "TIME", "COMMAND"},
+		strings.Fields(linesAU[0]),
+	)
+	require.NotContains(t, stdoutAU, "nottyproc")
+	require.Contains(t, stdoutAU, "ptsproc")
+	require.Contains(t, stdoutAU, "hvcproc")
 }
 
 // TestProcPathFakeProcSession ensures bare ps (no flags) reads from the custom

@@ -325,3 +325,36 @@ func TestReadProcSanitizesUnsafeCommandCharacters(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "safe)name?line??[31m?", info.Cmd)
 }
+
+func TestReadProcHasTTY(t *testing.T) {
+	procPath := writeLinuxProcFixture(t)
+	writeWithTTY := func(pid int, ttyNr int64) {
+		pidPath := filepath.Join(procPath, strconv.Itoa(pid))
+		require.NoError(t, os.Mkdir(pidPath, 0o755))
+		stat := fmt.Sprintf(
+			"%d (proc-%d) S 1 %d %d %d -1 0 0 0 0 0 0 0 0 0 20 0 1 0 100 8388608 1\n",
+			pid, pid, pid, pid, ttyNr,
+		)
+		require.NoError(t, os.WriteFile(filepath.Join(pidPath, "stat"), []byte(stat), 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(pidPath, "status"), []byte("Uid:\t1000\n"), 0o644))
+	}
+
+	writeWithTTY(10, 0)      // no controlling terminal
+	writeWithTTY(11, 136<<8) // /dev/pts/0
+	writeWithTTY(12, 229<<8) // /dev/hvc0 (unmapped major)
+
+	noTTY, err := readProc(procPath, 10, 1_000_000_000, linuxMetricInputs{})
+	require.NoError(t, err)
+	require.False(t, noTTY.HasTTY)
+	require.Equal(t, "?", noTTY.TTY)
+
+	pts, err := readProc(procPath, 11, 1_000_000_000, linuxMetricInputs{})
+	require.NoError(t, err)
+	require.True(t, pts.HasTTY)
+	require.Equal(t, "pts/0", pts.TTY)
+
+	hvc, err := readProc(procPath, 12, 1_000_000_000, linuxMetricInputs{})
+	require.NoError(t, err)
+	require.True(t, hvc.HasTTY)
+	require.Equal(t, "?", hvc.TTY)
+}

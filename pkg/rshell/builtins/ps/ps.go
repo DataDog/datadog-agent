@@ -18,9 +18,10 @@
 //
 //	[auxw] (BSD-style option clusters without a leading dash)
 //	    a  Select processes with a controlling terminal (all processes with x).
-//	    u  User-oriented output format:
+//	    u  User-oriented output format (USER displays the numeric UID):
 //	       USER PID %CPU %MEM VSZ RSS TTY STAT START TIME COMMAND
-//	    x  Include processes without a controlling terminal (all processes).
+//	    x  Select all processes, including those without a controlling terminal
+//	       (even without a; unlike procps, does not filter by current UID).
 //	    w  Wide output (accepted as a no-op; columns are never truncated).
 //
 //	-e, -A
@@ -91,6 +92,7 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 			callCtx.Out("Usage: ps [auxw] [-e|-A] [-f] [-p PIDLIST] [-o FORMAT] [--sort SPEC]\n")
 			callCtx.Out("Report process status.\n\n")
 			callCtx.Out("BSD option clusters (no leading dash): a, u, x, w (e.g. ps aux)\n")
+			callCtx.Out("  Note: x alone selects all processes; w is a no-op; USER displays numeric UID\n")
 			callCtx.Out("Safe format fields: pid,ppid,uid,state,tty,stime,time,comm,rss,vsz,pmem,pcpu,etime\n\n")
 			callCtx.Out("Field aliases: %cpu=pcpu, %mem=pmem\n\n")
 			fs.SetOutput(callCtx.Stdout)
@@ -205,7 +207,7 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 					pidSet[pid] = true
 				}
 				for _, p := range all {
-					if (p.TTY != "" && p.TTY != "?") || pidSet[p.PID] {
+					if p.HasTTY || pidSet[p.PID] {
 						procs = append(procs, p)
 					}
 				}

@@ -51,7 +51,8 @@ type ProcInfo struct {
 	PPID      int
 	UID       string // username or numeric UID string
 	State     string // single char: R, S, D, Z, T, ...
-	TTY       string // "?" if no controlling terminal
+	TTY       string // "?" if no controlling terminal or unrecognized device
+	HasTTY    bool   // true when the process has a controlling terminal
 	CPU       int    // integer lifetime-average CPU percentage for -f's C column
 	STime     string // start time (HH:MM or Mon DD)
 	Time      string // cumulative CPU time HH:MM:SS
