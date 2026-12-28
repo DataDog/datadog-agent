@@ -16,6 +16,12 @@ input:
     printf '<%s>\n' {pre,post}${x}end
     x='a b'
     printf '<%s>\n' $x
+    x=
+    printf '<%s>\n' {1${x}..3}
+    printf '<%s>\n' \*.txt${x}
+    printf '<%s>\n' *.txt${x}
+    x=p:q
+    printf '<%s>\n' {$x,b}
 expect:
   stdout: |+
     <>
@@ -33,6 +39,13 @@ expect:
     <>
     <end>
     <a b>
+    <{1..3}>
+    <*.txt>
+    <a.txt>
+    <b.txt>
+    <p>
+    <q>
+    <b>
   stderr: |+
     once
   exit_code: 0

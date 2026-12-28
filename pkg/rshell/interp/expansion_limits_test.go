@@ -14,6 +14,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"mvdan.cc/sh/v3/expand"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 func runExpansionScript(t *testing.T, script string, opts ...RunnerOption) (string, string, error) {
@@ -274,6 +277,65 @@ func TestCheckNonWhitespaceIFSAmbiguousRedirect(t *testing.T) {
 				t.Fatalf("expected ambiguous redirect issue in %+v", res.Commands)
 			}
 		})
+	}
+}
+
+func TestForEachCheckFieldNonWhitespaceIFSBraces(t *testing.T) {
+	cases := []struct {
+		name   string
+		script string
+		env    []string
+		want   []string
+	}{
+		{
+			name:   "split expansion inside brace",
+			script: `echo {$x,b}`,
+			env:    []string{"IFS=:", "x=p:q"},
+			want:   []string{"p", "q", "b"},
+		},
+		{
+			name:   "vanished expansion does not re-run SplitBraces",
+			script: `echo {1${x}..3}`,
+			env:    []string{"IFS=:", "x="},
+			want:   []string{"{1..3}"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			prog, err := ParseScript(tc.script, "")
+			if err != nil {
+				t.Fatalf("ParseScript: %v", err)
+			}
+			call := prog.Stmts[0].Cmd.(*syntax.CallExpr)
+			word := call.Args[1]
+			cfg := &expand.Config{Env: expand.ListEnviron(tc.env...)}
+			var got []string
+			ok := forEachCheckField(cfg, word, func(field string, err error) bool {
+				if err != nil {
+					t.Fatalf("unexpected field error: %v", err)
+				}
+				got = append(got, field)
+				return true
+			})
+			if !ok {
+				t.Fatal("forEachCheckField returned ok=false")
+			}
+			if len(got) != len(tc.want) || strings.Join(got, "\x00") != strings.Join(tc.want, "\x00") {
+				t.Fatalf("fields = %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	// Check() keeps unquoted braces indeterminate rather than running path
+	// checks on unsplit brace fragments.
+	dir := t.TempDir()
+	runner := checkRunner(t,
+		AllowedPaths([]string{dir}),
+		AllowedCommands([]string{"rshell:cat"}),
+	)
+	res := checkScript(t, runner, "IFS=:; x=p:q; cat {$x,b}\n")
+	if res.Status != CheckIndeterminate || !checkHasIssue(res, CheckRequiresExecution) || checkHasIssue(res, CheckPathNotAllowed) {
+		t.Fatalf("Check with braces = %+v, want CheckIndeterminate without path denial", res)
 	}
 }
 

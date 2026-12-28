@@ -187,10 +187,6 @@ func splitWordFieldsSeq(
 			return true
 		}
 		addPart := func(part syntax.WordPart) {
-			if len(parts) == 0 {
-				// Only the original word's first literal may undergo tilde expansion.
-				parts = append(parts, &syntax.SglQuoted{})
-			}
 			parts = append(parts, part)
 			afterWhitespace = false
 		}
@@ -202,14 +198,31 @@ func splitWordFieldsSeq(
 			env.values[name] = expand.Variable{Set: true, Kind: expand.String, Str: value}
 			addPart(&syntax.ParamExp{Param: &syntax.Lit{Value: name}})
 		}
-		for i, part := range expanded {
+		// Avoid passing *syntax.Lit back into expand.FieldsSeq, which would run
+		// SplitBraces a second time on literals made adjacent by empty expansions.
+		// Backslash escapes become quoted parts; unescaped runs stay unquoted via
+		// splitFieldEnv so glob metacharacters still expand.
+		addLit := func(s string) {
+			if s == "" {
+				addPart(&syntax.SglQuoted{})
+				return
+			}
+			for {
+				i := strings.IndexByte(s, '\\')
+				if i < 0 || i == len(s)-1 {
+					addValue(s)
+					return
+				}
+				addValue(s[:i])
+				_, size := utf8.DecodeRuneInString(s[i+1:])
+				addPart(&syntax.SglQuoted{Value: s[i+1 : i+1+size]})
+				s = s[i+1+size:]
+			}
+		}
+		for _, part := range expanded {
 			switch {
 			case part.lit != nil:
-				if i == 0 {
-					parts = append(parts, part.lit)
-				} else {
-					addPart(part.lit)
-				}
+				addLit(part.lit.Value)
 			case !part.split:
 				addPart(&syntax.SglQuoted{Value: part.value})
 			default:

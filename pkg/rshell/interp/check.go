@@ -521,11 +521,17 @@ func forEachCheckField(cfg *expand.Config, word *syntax.Word, yield func(string,
 			ok = false
 		}
 	}()
+	if braceSplitWorkExceeds(word.Parts) {
+		yield("", braceWorkLimitError())
+		return
+	}
+	braceSplit := *word
+	syntax.SplitBraces(&braceSplit)
 	ifs := envFieldSplitIFS(cfg.Env)
 	limitErr := func() error {
 		return &expansionLimitError{message: "command expansion exceeds argument or byte limit"}
 	}
-	for field, err := range expandFieldsSeq(cfg, word, word, ifs, MaxExpandedArgumentsPerCommand+2, limitErr, nil) {
+	for field, err := range expandFieldsSeq(cfg, word, &braceSplit, ifs, MaxExpandedArgumentsPerCommand+2, limitErr, nil) {
 		if !yield(field, err) {
 			return
 		}
