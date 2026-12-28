@@ -207,11 +207,18 @@ func formatByteString(str, flags, width string, hasPrecision bool, precision str
 	if len(str) >= w {
 		return str
 	}
-	pad := strings.Repeat(" ", w-len(str))
+	var b strings.Builder
+	b.Grow(w)
 	if leftAlign {
-		return str + pad
+		b.WriteString(str)
 	}
-	return pad + str
+	for range w - len(str) {
+		b.WriteByte(' ')
+	}
+	if !leftAlign {
+		b.WriteString(str)
+	}
+	return b.String()
 }
 
 func run(ctx context.Context, callCtx *builtins.CallContext, args []string) builtins.Result {
