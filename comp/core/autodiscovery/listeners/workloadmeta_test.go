@@ -8,7 +8,6 @@
 package listeners
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -116,7 +115,7 @@ func newTestWorkloadmetaListener(t *testing.T) *testWorkloadmetaListener {
 		fx.Supply(log.Params{}),
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() config.Component { return config.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 
@@ -228,7 +227,7 @@ func newTestListenerWithWait(
 		t,
 		fx.Options(
 			core.MockBundle(),
-			fx.Supply(context.TODO()),
+			fx.Supply(t.Context()),
 			workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 		),
 	)

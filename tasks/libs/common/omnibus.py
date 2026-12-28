@@ -380,7 +380,7 @@ def send_cache_miss_event(ctx, pipeline_id, job_name, job_id):
 
 
 def install_dir_for_project(project, *, for_platform: str | None = None):
-    if project in {"agent", "agent-binaries", "ddot", "iot-agent"}:
+    if project in {"agent", "agent-binaries", "ddot"}:
         folder = 'datadog-agent'
     elif project == 'dogstatsd':
         folder = 'datadog-dogstatsd'

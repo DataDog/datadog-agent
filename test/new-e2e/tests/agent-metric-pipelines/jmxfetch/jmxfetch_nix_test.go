@@ -77,6 +77,8 @@ func testJMXFetchNix(t *testing.T, mtls bool, fips bool, adpEnabled bool) {
 	}
 	if adpEnabled {
 		agentOptions = append(agentOptions, common.WithADPEnabledDocker())
+	} else {
+		agentOptions = append(agentOptions, common.WithADPDisabledDocker())
 	}
 
 	stackName := fmt.Sprintf("jmxfetchnixtest-fips_%v-mtls_%v", fips, mtls)

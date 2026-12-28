@@ -17,7 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/pkg/metrics"
-	"github.com/DataDog/datadog-agent/pkg/util/compression/impl-noop"
+	noopimpl "github.com/DataDog/datadog-agent/pkg/util/compression/impl-noop"
 )
 
 type testExplicitPoint struct {
