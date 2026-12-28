@@ -290,7 +290,7 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 		}
 
 		// Compile pattern(s).
-		re, wordContRe, err := compilePatterns(allPatterns, mode, *ignoreCase, *wordRegexp, *lineRegexp, *onlyMatching)
+		re, wm, err := compilePatterns(allPatterns, mode, *ignoreCase, *wordRegexp, *lineRegexp, *onlyMatching)
 		if err != nil {
 			callCtx.Errf("grep: %s\n", err.Error())
 			return builtins.Result{Code: exitError}
@@ -322,7 +322,7 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 
 		opts := &grepOpts{
 			re:                re,
-			wordContRe:        wordContRe,
+			wordMatcher:       wm,
 			invertMatch:       *invertMatch,
 			count:             resolvedCount,
 			filesWithMatches:  resolvedFilesWithMatches,
@@ -387,7 +387,7 @@ const (
 
 type grepOpts struct {
 	re                *regexp.Regexp
-	wordContRe        *regexp.Regexp
+	wordMatcher       *wordMatcher
 	invertMatch       bool
 	count             bool
 	filesWithMatches  bool
@@ -452,10 +452,61 @@ func (p *patternSlice) Type() string { return "string" }
 // (Unicode letter, decimal digit, or underscore), matching GNU grep -w in UTF-8 locales.
 const nonWordChar = `[^\p{L}\p{Nd}_]`
 
+// wordMatcher finds non-overlapping leftmost-longest whole-word matches for -w -o.
+// startRe/contRe use Longest() to prefer longer alternatives at the same start
+// position; startEndRe/contEndRe break the end-of-line tie where a shorter match
+// plus a trailing non-word rune has the same overall byte length as a longer match
+// ending at $.
+type wordMatcher struct {
+	startRe    *regexp.Regexp
+	startEndRe *regexp.Regexp
+	contRe     *regexp.Regexp
+	contEndRe  *regexp.Regexp
+}
+
+func compileWordMatcher(combined string, ignoreCase bool) (*wordMatcher, error) {
+	prefix := ""
+	if ignoreCase {
+		prefix = "(?i)"
+	}
+	compile := func(expr string, longest bool) (*regexp.Regexp, error) {
+		re, err := regexp.Compile(prefix + expr)
+		if err != nil {
+			return nil, errors.New("invalid regular expression: " + err.Error())
+		}
+		if longest {
+			re.Longest()
+		}
+		return re, nil
+	}
+	startRe, err := compile(`^(`+combined+`)(?:$|`+nonWordChar+`)`, true)
+	if err != nil {
+		return nil, err
+	}
+	startEndRe, err := compile(`^(?:`+combined+`)$`, false)
+	if err != nil {
+		return nil, err
+	}
+	contRe, err := compile(`(?:`+nonWordChar+`)(`+combined+`)(?:$|`+nonWordChar+`)`, true)
+	if err != nil {
+		return nil, err
+	}
+	contEndRe, err := compile(`^(?:`+nonWordChar+`)(?:`+combined+`)$`, false)
+	if err != nil {
+		return nil, err
+	}
+	return &wordMatcher{
+		startRe:    startRe,
+		startEndRe: startEndRe,
+		contRe:     contRe,
+		contEndRe:  contEndRe,
+	}, nil
+}
+
 // compilePatterns builds a single regexp from one or more patterns.
-// When wordRegexp && !lineRegexp && onlyMatching, it also returns a continuation
-// regexp used to find subsequent non-overlapping whole-word matches on the same line.
-func compilePatterns(patterns []string, mode regexMode, ignoreCase, wordRegexp, lineRegexp, onlyMatching bool) (*regexp.Regexp, *regexp.Regexp, error) {
+// When wordRegexp && !lineRegexp && onlyMatching, it also returns a wordMatcher
+// used to find all non-overlapping leftmost-longest whole-word matches on a line.
+func compilePatterns(patterns []string, mode regexMode, ignoreCase, wordRegexp, lineRegexp, onlyMatching bool) (*regexp.Regexp, *wordMatcher, error) {
 	var parts []string
 	for _, p := range patterns {
 		converted, err := convertPattern(p, mode)
@@ -466,37 +517,31 @@ func compilePatterns(patterns []string, mode regexMode, ignoreCase, wordRegexp, 
 	}
 
 	combined := strings.Join(parts, "|")
-	var contExpr string
+	var wm *wordMatcher
 
 	if lineRegexp {
 		combined = `^(?:` + combined + `)$`
 	} else if wordRegexp {
 		// GNU grep -w requires non-word neighbors (or line start/end), not \b transitions.
 		if onlyMatching {
-			contExpr = `(?:` + nonWordChar + `)(` + combined + `)(?:$|` + nonWordChar + `)`
+			var err error
+			wm, err = compileWordMatcher(combined, ignoreCase)
+			if err != nil {
+				return nil, nil, err
+			}
 		}
 		combined = `(?:^|` + nonWordChar + `)(` + combined + `)(?:$|` + nonWordChar + `)`
 	}
 
 	if ignoreCase {
 		combined = "(?i)" + combined
-		if contExpr != "" {
-			contExpr = "(?i)" + contExpr
-		}
 	}
 
 	re, err := regexp.Compile(combined)
 	if err != nil {
 		return nil, nil, errors.New("invalid regular expression: " + err.Error())
 	}
-	var wordContRe *regexp.Regexp
-	if contExpr != "" {
-		wordContRe, err = regexp.Compile(contExpr)
-		if err != nil {
-			return nil, nil, errors.New("invalid regular expression: " + err.Error())
-		}
-	}
-	return re, wordContRe, nil
+	return re, wm, nil
 }
 
 // firstRuneLen returns the byte length of the first UTF-8 rune in non-empty b.
@@ -520,16 +565,26 @@ func lastRuneStart(b []byte) int {
 	return lim + last
 }
 
-// findAllWordMatches returns all non-overlapping submatch ranges of group 1
-// (the inner pattern) where each match is bounded by start/end of line or a
-// non-word rune, without consuming adjacent non-word runes across matches.
-func findAllWordMatches(line []byte, firstRe, contRe *regexp.Regexp) [][]int {
-	loc := firstRe.FindSubmatchIndex(line)
-	if loc == nil {
+// findAll returns all non-overlapping leftmost-longest submatch ranges of the
+// inner pattern where each match is bounded by start/end of line or a non-word
+// rune, without consuming adjacent non-word runes across matches.
+func (wm *wordMatcher) findAll(line []byte) [][]int {
+	var mStart, mEnd int
+	if loc := wm.startRe.FindSubmatchIndex(line); loc != nil {
+		mStart, mEnd = loc[2], loc[3]
+		if loc[1] == len(line) && mEnd < len(line) && wm.startEndRe.Match(line) {
+			mEnd = len(line)
+		}
+	} else if subLoc := wm.contRe.FindSubmatchIndex(line); subLoc != nil {
+		mStart, mEnd = subLoc[2], subLoc[3]
+		if subLoc[1] == len(line) && mEnd < len(line) && wm.contEndRe.Match(line[subLoc[0]:]) {
+			mEnd = len(line)
+		}
+	} else {
 		return nil
 	}
+
 	var matches [][]int
-	mStart, mEnd := loc[2], loc[3]
 	for {
 		matches = append(matches, []int{mStart, mEnd})
 
@@ -546,11 +601,14 @@ func findAllWordMatches(line []byte, firstRe, contRe *regexp.Regexp) [][]int {
 		// Any subsequent match starts at >= nextPos (> 0), so it must be
 		// preceded by a non-word rune starting at or after prevStart.
 		prevStart := lastRuneStart(line[:nextPos])
-		subLoc := contRe.FindSubmatchIndex(line[prevStart:])
+		subLoc := wm.contRe.FindSubmatchIndex(line[prevStart:])
 		if subLoc == nil {
 			break
 		}
 		mStart, mEnd = prevStart+subLoc[2], prevStart+subLoc[3]
+		if prevStart+subLoc[1] == len(line) && mEnd < len(line) && wm.contEndRe.Match(line[prevStart+subLoc[0]:]) {
+			mEnd = len(line)
+		}
 	}
 	return matches
 }
@@ -745,8 +803,8 @@ func grepFile(ctx context.Context, callCtx *builtins.CallContext, file string, o
 			// Print the match.
 			if opts.onlyMatching && !opts.invertMatch {
 				var indices [][]int
-				if opts.wordContRe != nil {
-					indices = findAllWordMatches(lineBytes, opts.re, opts.wordContRe)
+				if opts.wordMatcher != nil {
+					indices = opts.wordMatcher.findAll(lineBytes)
 				} else {
 					indices = opts.re.FindAllIndex(lineBytes, -1)
 				}

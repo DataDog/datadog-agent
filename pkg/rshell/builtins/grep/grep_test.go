@@ -404,6 +404,87 @@ func TestGrepWordRegexpPunctuation(t *testing.T) {
 	assert.Equal(t, "a\na\n", stdout)
 }
 
+func TestGrepWordRegexpLongestMatch(t *testing.T) {
+	dir := t.TempDir()
+
+	cases := []struct {
+		name   string
+		script string
+		stdout string
+		code   int
+	}{
+		{
+			name:   "empty alternative before non-empty on repeated punctuation",
+			script: "printf '@@@\\n' | grep -owE 'a*|@'",
+			stdout: "@\n@\n@\n",
+			code:   0,
+		},
+		{
+			name:   "single char end-of-line tie at start of line",
+			script: "printf '@\\n' | grep -owE 'a*|@'",
+			stdout: "@\n",
+			code:   0,
+		},
+		{
+			name:   "end-of-line tie on continuation after empty match",
+			script: "printf ' @\\n' | grep -owE 'a*|@'",
+			stdout: "@\n",
+			code:   0,
+		},
+		{
+			name:   "first match via continuation after word char",
+			script: "printf 'x@@@\\n' | grep -owE 'a*|@'",
+			stdout: "@\n@\n",
+			code:   0,
+		},
+		{
+			name:   "word char blocks punctuation match at boundary",
+			script: "printf 'x@\\n' | grep -owE 'a*|@'",
+			stdout: "",
+			code:   0,
+		},
+		{
+			name:   "continuation end check does not consume word-preceded prefix",
+			script: "printf 'a@@\\n' | grep -owE '@@|a*'",
+			stdout: "a\n",
+			code:   0,
+		},
+		{
+			name:   "longer non-empty alternative wins at end of line",
+			script: "printf 'a@\\n' | grep -owE 'a|a@'",
+			stdout: "a@\n",
+			code:   0,
+		},
+		{
+			name:   "multi-byte UTF-8 non-word end-of-line tie",
+			script: "printf 'a€\\n' | grep -owE 'a|a€'",
+			stdout: "a€\n",
+			code:   0,
+		},
+		{
+			name:   "longest alternative wins over earlier shorter non-empty alternative",
+			script: "printf '@@@\\n' | grep -owE 'a*|@|@@'",
+			stdout: "@@\n@\n",
+			code:   0,
+		},
+		{
+			name:   "start anchor in nullable alternative",
+			script: "printf '@@@\\n' | grep -owE '^a*|@'",
+			stdout: "@\n@\n@\n",
+			code:   0,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			stdout, stderr, code := cmdRun(t, tc.script, dir)
+			assert.Equal(t, tc.code, code)
+			assert.Equal(t, tc.stdout, stdout)
+			assert.Empty(t, stderr)
+		})
+	}
+}
+
 // --- Line regexp ---
 
 func TestGrepLineRegexp(t *testing.T) {
