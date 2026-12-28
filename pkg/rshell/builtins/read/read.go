@@ -1050,15 +1050,10 @@ func readInput(ctx context.Context, r io.Reader, delim byte, raw bool, charLimit
 //   - Bytes marked in escaped (from non-raw backslash escapes) are literal
 //     data and are never treated as IFS whitespace or delimiters.
 //   - When the input has more fields than n, the n-th field absorbs the
-//     remainder of the input verbatim, with only trailing IFS-whitespace
-//     stripped.
-//   - A single trailing non-whitespace IFS character is treated as the
-//     start of an empty trailing field that bash silently discards. We
-//     recognise this when the absorbed last field contains exactly one
-//     non-whitespace IFS character and that character is at the end —
-//     in which case it is stripped. With two or more non-whitespace IFS
-//     characters in the last field, none are stripped (matches bash:
-//     `IFS=: read a b` of `a:b:` → b="b"; of `a:b::` → b="b::").
+//     remainder of the input verbatim, with trailing IFS-whitespace stripped
+//     even if escaped (matching bash 5.3). When the remainder is a single
+//     field, escaped trailing IFS-whitespace is preserved and a lone trailing
+//     non-whitespace IFS delimiter is dropped.
 //   - When the input has fewer fields than n, the missing fields are "".
 func splitIFS(s string, escaped []bool, ifs string, n int) []string {
 	if n <= 0 {
@@ -1089,22 +1084,7 @@ func splitIFS(s string, escaped []bool, ifs string, n int) []string {
 		}
 		return end
 	}
-	trimTrailingWS := func(start, end int) int {
-		for end > start {
-			r, size := utf8.DecodeLastRuneInString(s[start:end])
-			if runeEscaped(end-size, size) || !inIFSWS(r) {
-				return end
-			}
-			end -= size
-		}
-		return start
-	}
-
-	start, end := 0, len(s)
-	start = trimLeadingWS(start, end)
-
-	fields := make([]string, 0, n)
-	for len(fields) < n-1 && start < end {
+	readField := func(start, end int) (wordEnd, nextStart int) {
 		// Read one field: until the first unescaped IFS character.
 		i := start
 		for i < end {
@@ -1114,60 +1094,49 @@ func splitIFS(s string, escaped []bool, ifs string, n int) []string {
 			}
 			i += size
 		}
-		fields = append(fields, s[start:i])
-		start = i
+		wordEnd = i
 
 		// Consume one separator: optional ifs-ws + at most one ifs-non-ws + optional ifs-ws.
-		start = trimLeadingWS(start, end)
-		if start < end {
-			r, size := utf8.DecodeRuneInString(s[start:end])
-			if !runeEscaped(start, size) && inIFSNonWS(r) {
-				start += size
-				start = trimLeadingWS(start, end)
+		nextStart = trimLeadingWS(wordEnd, end)
+		if nextStart < end {
+			r, size := utf8.DecodeRuneInString(s[nextStart:end])
+			if !runeEscaped(nextStart, size) && inIFSNonWS(r) {
+				nextStart += size
+				nextStart = trimLeadingWS(nextStart, end)
 			}
 		}
+		return wordEnd, nextStart
 	}
 
-	// Last field absorbs the remainder with trailing IFS-whitespace stripped.
-	end = trimTrailingWS(start, end)
+	start, end := 0, len(s)
+	start = trimLeadingWS(start, end)
 
-	// Strip a lone trailing non-ws IFS character only when removing it
-	// (along with any orphan IFS-whitespace between the data and the
-	// trailing separator) leaves a single-field absorbed remainder with
-	// NO unescaped IFS characters at all. Bash treats the trailing non-ws
-	// IFS char as the start of an empty trailing field that gets dropped
-	// only in this single-field shape; with multiple internal IFS
-	// chars (ws or non-ws) the absorbed remainder represents data
-	// from multiple fields and is preserved verbatim, including the
-	// trailing delim. Verified empirically against bash 5.2:
-	//
-	//   IFS=' ,' read a    <<< 'a,'      → a="a"   (strip)
-	//   IFS=' ,' read a    <<< 'a ,'     → a="a"   (strip; trailing ws collapses too)
-	//   IFS=' ,' read a    <<< 'b a,'    → a="b a," (preserve; internal ' ' is IFS-ws)
-	//   IFS=' ,' read a    <<< 'b,a,'    → a="b,a," (preserve; multiple non-ws IFS)
-	//   IFS=':'  read a    <<< 'b a:'    → a="b a"  (strip; ' ' is NOT IFS)
-	//   IFS=' :' read a b  <<< ' a : b : ' → b="b" (strip; absorbed "b" has no IFS)
-	//   IFS=' ,' read a b  <<< 'a b c,'  → b="b c," (preserve; absorbed has internal ' ')
-	if end > start {
-		r, size := utf8.DecodeLastRuneInString(s[start:end])
-		if !runeEscaped(end-size, size) && inIFSNonWS(r) {
-			candEnd := trimTrailingWS(start, end-size)
-			hasIFS := false
-			for i := start; i < candEnd; {
-				cr, csize := utf8.DecodeRuneInString(s[i:candEnd])
-				if !runeEscaped(i, csize) && inIFS(cr) {
-					hasIFS = true
-					break
-				}
-				i += csize
+	fields := make([]string, 0, n)
+	for len(fields) < n-1 && start < end {
+		wordEnd, nextStart := readField(start, end)
+		fields = append(fields, s[start:wordEnd])
+		start = nextStart
+	}
+
+	// Last field: if the remainder is a single field (at most one trailing
+	// separator and nothing after it), assign that word verbatim so escaped
+	// trailing IFS whitespace survives and a lone trailing non-ws IFS
+	// delimiter is dropped. When the remainder spans multiple fields, absorb
+	// it verbatim with trailing IFS whitespace stripped even if escaped
+	// (matches bash 5.3).
+	wordEnd, sepEnd := readField(start, end)
+	if sepEnd == end {
+		fields = append(fields, s[start:wordEnd])
+	} else {
+		for end > start {
+			r, size := utf8.DecodeLastRuneInString(s[start:end])
+			if !inIFSWS(r) {
+				break
 			}
-			if !hasIFS {
-				end = candEnd
-			}
+			end -= size
 		}
+		fields = append(fields, s[start:end])
 	}
-
-	fields = append(fields, s[start:end])
 
 	for len(fields) < n {
 		fields = append(fields, "")

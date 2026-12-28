@@ -204,6 +204,41 @@ func TestReadInputAndSplitIFS_EscapedIFS(t *testing.T) {
 			want:  []string{"a:"},
 		},
 		{
+			name:  "escaped trailing space stripped on multi-field remainder",
+			input: "a b\\ \n",
+			ifs:   " \t\n",
+			n:     1,
+			want:  []string{"a b"},
+		},
+		{
+			name:  "escaped trailing space stripped on multi-field remainder after first var",
+			input: "x a b\\ \n",
+			ifs:   " \t\n",
+			n:     2,
+			want:  []string{"x", "a b"},
+		},
+		{
+			name:  "escaped trailing space stripped after non-ws IFS in multi-field remainder",
+			input: "a b,\\ \n",
+			ifs:   " ,",
+			n:     1,
+			want:  []string{"a b,"},
+		},
+		{
+			name:  "escaped trailing space after lone non-ws IFS makes multi-field remainder",
+			input: "a,\\ \n",
+			ifs:   " ,",
+			n:     1,
+			want:  []string{"a,"},
+		},
+		{
+			name:  "escaped internal and trailing space stays single field",
+			input: "a\\ b\\ \n",
+			ifs:   " \t\n",
+			n:     1,
+			want:  []string{"a b "},
+		},
+		{
 			name:  "raw mode leaves backslash literal and splits space",
 			input: "left\\ right last\n",
 			raw:   true,
@@ -215,7 +250,7 @@ func TestReadInputAndSplitIFS_EscapedIFS(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			line, escaped, _, err := readInput(context.Background(), strings.NewReader(tc.input), '\n', tc.raw, -1, false, false)
+			line, escaped, _, err := readInput(t.Context(), strings.NewReader(tc.input), '\n', tc.raw, -1, false, false)
 			if err != nil {
 				t.Fatalf("readInput error: %v", err)
 			}

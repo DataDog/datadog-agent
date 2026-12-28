@@ -15,6 +15,11 @@ input:
     printf 'a\\ , \n'            | { IFS=' ,' read a; printf '<%s>\n' "$a"; }
     printf 'a\\\\ b\n'           | { read a b; printf '<%s><%s>\n' "$a" "$b"; }
     printf 'a\\\\ \n'            | { read a; printf '<%s>\n' "$a"; }
+    printf 'a b\\ \n'            | { read x; printf '<%s>\n' "$x"; }
+    printf 'x a b\\ \n'          | { read w x; printf '<%s><%s>\n' "$w" "$x"; }
+    printf 'a b,\\ \n'           | { IFS=' ,' read x; printf '<%s>\n' "$x"; }
+    printf 'a,\\ \n'             | { IFS=' ,' read x; printf '<%s>\n' "$x"; }
+    printf 'a\\ b\\ \n'          | { read x; printf '<%s>\n' "$x"; }
     printf 'left\\ right last\n' | { read -r a b; printf '<%s><%s>\n' "$a" "$b"; }
     printf 'value\\ \n'          | { read -r a; printf '<%s>\n' "$a"; }
 expect:
@@ -30,6 +35,11 @@ expect:
     <a >
     <a\><b>
     <a\>
+    <a b>
+    <x><a b>
+    <a b,>
+    <a,>
+    <a b >
     <left\><right last>
     <value\>
   stderr: ""
