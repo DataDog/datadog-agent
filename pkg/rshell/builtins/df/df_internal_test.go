@@ -574,6 +574,26 @@ func TestFilterMounts_RealDeviceAndOvermountPrecedence(t *testing.T) {
 		outTotal := filterMounts(append([]diskstats.Mount(nil), in...), &flags{all: new(false), total: new(true)})
 		assert.Len(t, outTotal, 1, "all remote mounts on same device collapsed when --total is set")
 	})
+
+	t.Run("interleaved remote sources compare against last kept entry", func(t *testing.T) {
+		// GNU coreutils devlist_for_dev returns seen_last (the most recently
+		// kept entry for that device). For A, B, A' on the same NFS device
+		// without --total, A' is compared against B (different source), so
+		// all 3 rows are kept.
+		in := []diskstats.Mount{
+			{Source: "nfs:/export/a", DevID: "0:40", MountRoot: "/", MountPoint: "/mnt/a1", FSType: "nfs4", Local: false},
+			{Source: "nfs:/export/b", DevID: "0:40", MountRoot: "/", MountPoint: "/mnt/b", FSType: "nfs4", Local: false},
+			{Source: "nfs:/export/a", DevID: "0:40", MountRoot: "/", MountPoint: "/mnt/a2", FSType: "nfs4", Local: false},
+		}
+		out := filterMounts(append([]diskstats.Mount(nil), in...), &flags{all: new(false), total: new(false)})
+		require.Len(t, out, 3, "A' compared against last-kept B has a different source and must be kept")
+		assert.Equal(t, "/mnt/a1", out[0].MountPoint)
+		assert.Equal(t, "/mnt/b", out[1].MountPoint)
+		assert.Equal(t, "/mnt/a2", out[2].MountPoint)
+
+		outTotal := filterMounts(append([]diskstats.Mount(nil), in...), &flags{all: new(false), total: new(true)})
+		assert.Len(t, outTotal, 1, "interleaved remote mounts collapsed when --total is set")
+	})
 }
 
 func TestBuildHeader(t *testing.T) {

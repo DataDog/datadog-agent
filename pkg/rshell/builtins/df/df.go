@@ -379,14 +379,15 @@ func makePreStatFilter(f *flags) diskstats.FilterFunc {
 //  1. Unless -a is given, bind-mounts sharing a DevID are collapsed to
 //     one representative, preserving the output position of the first
 //     mount seen for that device.
-//  2. Remote mounts with different Source strings are both kept unless
-//     --total is set (so --total does not double-count them).
+//  2. Remote mounts whose Source differs from the last kept mount for
+//     that DevID are kept unless --total is set (matching coreutils
+//     devlist_for_dev, while preventing --total from double-counting).
 //  3. A later mount replaces the current representative in-place when:
 //     - its Source contains '/' and the current representative's does
-//       not ("real" device beats pseudo source name), OR
+//     not ("real" device beats pseudo source name), OR
 //     - its MountPoint is shorter AND its MountRoot is not deeper than
-//       the current representative's (target_nearer_root &&
-//       !source_below_root), OR
+//     the current representative's (target_nearer_root &&
+//     !source_below_root), OR
 //     - it overmounts the exact same MountPoint with a different Source.
 //
 // The result reuses the input slice's backing array; the caller must
@@ -398,13 +399,8 @@ func filterMounts(mounts []diskstats.Mount, f *flags) []diskstats.Mount {
 		// pre-stat pass left it.
 		return mounts
 	}
-	type remoteKey struct {
-		devID  string
-		source string
-	}
 	total := f.total != nil && *f.total
 	seen := make(map[string]int, len(mounts))
-	var remoteSeen map[remoteKey]int
 	out := mounts[:0]
 	for _, m := range mounts {
 		// Mounts without a DevID (platform did not expose one) bypass
@@ -422,39 +418,21 @@ func filterMounts(mounts []diskstats.Mount, f *flags) []diskstats.Mount {
 		cur := out[idx]
 		if !total && !m.Local && !cur.Local && cur.Source != m.Source {
 			// GNU df: keep distinct remote mounts on the same device
-			// unless computing --total, while still deduplicating
-			// repeated mounts of each remote source.
-			rk := remoteKey{devID: m.DevID, source: m.Source}
-			if rIdx, rOk := remoteSeen[rk]; rOk {
-				idx = rIdx
-				cur = out[idx]
-			} else {
-				if remoteSeen == nil {
-					remoteSeen = make(map[remoteKey]int)
-				}
-				remoteSeen[rk] = len(out)
-				out = append(out, m)
-				continue
-			}
+			// unless computing --total, and advance the per-device
+			// last-kept index (matching coreutils devlist_for_dev).
+			seen[m.DevID] = len(out)
+			out = append(out, m)
+			continue
 		}
 		targetNearerRoot := len(m.MountPoint) < len(cur.MountPoint)
 		sourceBelowRoot := cur.MountRoot != "" && m.MountRoot != "" && len(cur.MountRoot) < len(m.MountRoot)
-		if (hasSlash(m.Source) && !hasSlash(cur.Source)) ||
+		if (strings.ContainsRune(m.Source, '/') && !strings.ContainsRune(cur.Source, '/')) ||
 			(targetNearerRoot && !sourceBelowRoot) ||
 			(cur.Source != m.Source && cur.MountPoint == m.MountPoint) {
 			out[idx] = m
 		}
 	}
 	return out
-}
-
-func hasSlash(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] == '/' {
-			return true
-		}
-	}
-	return false
 }
 
 // overlappingType returns the first type string that appears in both
