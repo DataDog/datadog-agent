@@ -308,8 +308,14 @@ namespace Datadog.CustomActions.Native
 
         internal static bool TerminatePolicyEnabled(object value)
         {
-            if (value is int dword) return dword == 1;
-            if (value is long qword) return qword == 1;
+            if (value is int dword)
+            {
+                return dword == 1;
+            }
+            if (value is long qword)
+            {
+                return qword == 1;
+            }
             return true;
         }
 
