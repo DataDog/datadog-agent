@@ -10592,7 +10592,7 @@ properties:
             default: false
             tags:
             - platform_only:windows
-            comment: Reads Amazon DCV 2026.0 (r25352) connection records from server.log through system-probe. Requires vdi_sessions.enabled.
+            comment: Reads Amazon DCV connection records from server.log through system-probe. Requires vdi_sessions.enabled.
   vector:
     node_type: section
     type: object

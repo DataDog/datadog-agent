@@ -70,7 +70,7 @@ func decode(t *testing.T, msg *message.Message) (attrs, vdi map[string]any) {
 	return attrs, object(object(object(attrs, "attributes"), "custom"), "vdi")
 }
 
-var privacyMarkers = []string{"PLACEHOLDER", "placeholder", "dcv-user-part", "192.0.2.10", "wsp-fixture", "no-error", "1000:2000", `"pid"`, `"3001"`, ":3001", dcvOldSuffix, dcvNewSuffix}
+var privacyMarkers = []string{"PLACEHOLDER", "placeholder", "dcv-user-part", "192.0.2.10", "192.0.2.20", "wsp-fixture", "prod-placeholder", "no-error", "evicted", "1000:2000", "5168:2000", `"pid"`, `"3001"`, ":3001", dcvOldSuffix, dcvNewSuffix}
 
 func dcvSubmit(fwd boundedForwarder) func(lifecycleevents.Event) error {
 	return func(ev lifecycleevents.Event) error { return lifecycleevents.Submit(fwd, "fixture-host", ev) }
@@ -205,7 +205,8 @@ func TestDCVAheadOfEventLogReplay(t *testing.T) {
 
 func TestDCVUnrecognizedLinesReportGap(t *testing.T) {
 	for _, tc := range []struct{ name, line string }{
-		{"unsupported build", strings.Replace(dcvOldConnect, " 25352 ", " 99999 ", 1)},
+		{"unknown client shape", dcvUnknownClient},
+		{"unsafe session ID", strings.Replace(dcvOldConnect, dcvSession, "unsafe/session", 1)},
 		{"invalid line", "invalid fixture record"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -214,7 +215,7 @@ func TestDCVUnrecognizedLinesReportGap(t *testing.T) {
 			fwd := boundedForwarder{queue: make(chan *message.Message, 1)}
 			enqueue := dcvSubmit(fwd)
 			require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
-			log.add(tc.line, dcvOldConnect)
+			log.add(tc.line, strings.Replace(dcvOldConnect, " 25352 ", " 99999 ", 1))
 			require.Equal(t, DCVPoll{Gap: true}, pollFixtureDCV(t, tracker, log, enqueue))
 			require.Len(t, fwd.queue, 1)
 			_, vdi := decode(t, <-fwd.queue)
@@ -279,6 +280,41 @@ func TestDCVDuplicatesRestartAndReplay(t *testing.T) {
 			require.Error(t, err)
 		})
 	}
+}
+
+func TestDCVPersonalDuplicatesRestartAndReplay(t *testing.T) {
+	tracker := newTracker(t, "", fixtureBoot)
+	log := &fixtureDCVLog{file: "fixture-log"}
+	var got []lifecycleevents.Event
+	enqueue := func(ev lifecycleevents.Event) error {
+		got = append(got, ev)
+		return nil
+	}
+	require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
+	before := snapshot(t, tracker)
+	log.add(dcvPersonalConnect, dcvPersonalConnect)
+	require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
+	require.Len(t, got, 1)
+	restored := newTracker(t, snapshot(t, tracker), fixtureBoot)
+	require.Empty(t, pollFixtureDCV(t, restored, log, enqueue))
+	require.Len(t, got, 1)
+	log.add(dcvPersonalDisconnect, dcvPersonalReconnect)
+	require.Empty(t, pollFixtureDCV(t, restored, log, enqueue))
+	require.Len(t, got, 3)
+	require.Equal(t, "connection.connected", got[0].EventType)
+	require.Equal(t, "connection.disconnected", got[1].EventType)
+	require.Equal(t, "connection.connected", got[2].EventType)
+	require.Equal(t, got[0].ConnectionUID, got[1].ConnectionUID)
+	require.NotEqual(t, got[0].ConnectionUID, got[2].ConnectionUID)
+	for _, ev := range got {
+		require.Equal(t, got[0].SessionUID, ev.SessionUID)
+		require.Nil(t, ev.User)
+	}
+
+	replayed := newTracker(t, before, fixtureBoot)
+	require.Empty(t, pollFixtureDCV(t, replayed, log, enqueue))
+	require.Len(t, got, 6)
+	require.Equal(t, got[:3], got[3:], "crash replay must resend the same identities")
 }
 
 func TestDCVContinuesAcrossEventLogReset(t *testing.T) {
@@ -354,7 +390,7 @@ func TestDCVGapsRotationAndBounds(t *testing.T) {
 		require.Nil(t, got[0].User)
 
 		log.file, log.data = "rotated-fixture-log", nil
-		log.add(dcvNewConnect)
+		log.add(dcvPersonalConnect)
 		require.Equal(t, DCVPoll{Gap: true}, pollFixtureDCV(t, tracker, log, enqueue))
 		require.Len(t, got, 1)
 		require.Equal(t, open, tracker.state.Open[2])
@@ -367,6 +403,11 @@ func TestDCVGapsRotationAndBounds(t *testing.T) {
 		require.Equal(t, DCVPoll{Gap: true}, pollFixtureDCV(t, tracker, log, enqueue))
 		require.Zero(t, tracker.state.DCV.Offset)
 		require.Len(t, got, 2)
+		log.add(dcvPersonalDisconnect)
+		require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
+		require.Len(t, got, 3)
+		require.Equal(t, "connection.disconnected", got[2].EventType)
+		require.Equal(t, got[1].ConnectionUID, got[2].ConnectionUID)
 		require.Equal(t, open, tracker.state.Open[2])
 	})
 

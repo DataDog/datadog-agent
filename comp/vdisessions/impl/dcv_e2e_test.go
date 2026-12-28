@@ -24,11 +24,19 @@ import (
 const fixtureDCVSession = "00000000-0000-4000-8000-000000000001"
 
 func fixtureDCVConnection(id int, connect bool) string {
-	action := "disconnected from session with ID " + fixtureDCVSession + " with reason fixture-reason"
+	reason := "fixture-reason"
 	if connect {
-		action = "connected to session with ID " + fixtureDCVSession
+		reason = ""
 	}
-	return fmt.Sprintf("2026-01-15 08:00:01,125000 [  1000:2000  ] 25352 INFO  session-manager - Client %d (user: RAW-USER-FIXTURE) %s [connection: 'raw-prefix-fixture-00000000-0000-4000-8000-%012x']\n", id, action, id)
+	return fixtureDCVConnectionLine(25352, fixtureDCVSession, "raw-prefix-fixture", id, reason)
+}
+
+func fixtureDCVConnectionLine(build int, session, prefix string, id int, reason string) string {
+	action := "connected to session with ID " + session
+	if reason != "" {
+		action = "disconnected from session with ID " + session + " with reason " + reason
+	}
+	return fmt.Sprintf("2026-01-15 08:00:01,125000 [  1000:2000  ] %d INFO  session-manager - Client %d (user: RAW-USER-FIXTURE) %s [connection: '%s-00000000-0000-4000-8000-%012x']\n", build, id, action, prefix, id)
 }
 
 func fixtureDCVBinding(id uint32) string {
@@ -79,7 +87,7 @@ func TestDCVConnectionEventsThroughSystemProbe(t *testing.T) {
 	enqueue := func(ev lifecycleevents.Event) error {
 		data, err := lifecycleevents.BuildPayload("fixture-host", ev)
 		require.NoError(t, err)
-		for _, marker := range []string{"RAW-USER-FIXTURE", "raw-prefix-fixture", "fixture-reason", "1000:2000", "pid: 3001", ",125000", `"pid"`, `"Time"`, "server.log"} {
+		for _, marker := range []string{"RAW-USER-FIXTURE", "raw-prefix-fixture", "prod-", "fixture-reason", "evicted", "1000:2000", "pid: 3001", ",125000", `"pid"`, `"Time"`, "server.log"} {
 			require.NotContains(t, string(data), marker)
 		}
 		types = append(types, ev.EventType)
@@ -148,4 +156,19 @@ func TestDCVConnectionEventsThroughSystemProbe(t *testing.T) {
 	require.Equal(t, "connection.connected", events[7].EventType)
 	require.Nil(t, events[7].User)
 	require.NotEqual(t, events[6].SessionUID, events[7].SessionUID)
+
+	input.log += fixtureDCVConnectionLine(25353, "console", "prod-placeholder-0", 260, "") +
+		fixtureDCVConnectionLine(25353, "console", "prod-placeholder-0", 260, "evicted") +
+		fixtureDCVConnectionLine(25353, "console", "prod-placeholder-0", 267, "")
+	require.Empty(t, poll())
+	require.Len(t, events, 11)
+	require.Equal(t, []string{"connection.connected", "connection.disconnected", "connection.connected"}, types[8:])
+	for _, ev := range events[8:] {
+		require.NotNil(t, ev.DCV)
+		require.Equal(t, "console", ev.DCV.SessionID)
+		require.Equal(t, events[8].SessionUID, ev.SessionUID)
+		require.Nil(t, ev.User)
+	}
+	require.Equal(t, events[8].ConnectionUID, events[9].ConnectionUID)
+	require.NotEqual(t, events[8].ConnectionUID, events[10].ConnectionUID)
 }

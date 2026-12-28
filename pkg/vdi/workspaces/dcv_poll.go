@@ -70,15 +70,18 @@ func (s *dcvState) valid() bool {
 		len(s.Connections) <= maxDCVConnections
 }
 
-var dcvID = regexp.MustCompile("^" + dcvUUID + "$")
+var (
+	dcvSessionID     = regexp.MustCompile("^" + dcvToken + "$")
+	dcvConnectionKey = regexp.MustCompile(`^[0-9a-f]{32}$`)
+)
 
 func validDCVRecord(r DCVRecord) bool {
-	if !dcvID.MatchString(r.DCVSessionID) {
+	if !dcvSessionID.MatchString(r.DCVSessionID) {
 		return false
 	}
 	switch r.Kind {
 	case DCVConnected, DCVDisconnected:
-		return dcvID.MatchString(r.ConnectionSuffix)
+		return dcvConnectionKey.MatchString(r.ConnectionKey)
 	default:
 		return false
 	}
@@ -169,7 +172,7 @@ func (t *Tracker) applyDCVLine(st *dcvState, line DCVLine, enqueue func(lifecycl
 
 func (t *Tracker) dcvEvent(st *dcvState, rec DCVRecord, poll *DCVPoll) (lifecycleevents.Event, bool) {
 	connectionID := strconv.FormatUint(rec.ConnectionID, 10)
-	connectionUID := uid("con_", st.Incarnation, t.bootUID, rec.DCVSessionID, connectionID, rec.ConnectionSuffix)
+	connectionUID := uid("con_", st.Incarnation, t.bootUID, rec.DCVSessionID, connectionID, rec.ConnectionKey)
 	connected := rec.Kind == DCVConnected
 	c, known := st.Connections[connectionUID]
 	if known && (connected || !c.Connected) {

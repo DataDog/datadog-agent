@@ -15,18 +15,33 @@ import (
 )
 
 const (
-	dcvSession   = "00000000-0000-4000-8000-000000000001"
-	dcvOldSuffix = "00000000-0000-4000-8000-0000000000a1"
-	dcvNewSuffix = "00000000-0000-4000-8000-0000000000b2"
+	dcvSession        = "00000000-0000-4000-8000-000000000001"
+	dcvOldSuffix      = "00000000-0000-4000-8000-0000000000a1"
+	dcvNewSuffix      = "00000000-0000-4000-8000-0000000000b2"
+	dcvOldValue       = "wsp-fixture-0-test-placeholder-" + dcvOldSuffix
+	dcvNewValue       = "wsp-fixture-0-test-placeholder-" + dcvNewSuffix
+	dcvPersonalValue  = "prod-placeholder-0-00000000-0000-4000-8000-0000000000c3"
+	dcvReconnectValue = "prod-placeholder-0-00000000-0000-4000-8000-0000000000d4"
 )
 
-// Synthetic DCV 2026.0 lines: reference literals and spacing, placeholder values only.
+// Synthetic DCV lines: reference literals and spacing, placeholder values only.
 var (
-	dcvOldConnect    = "2026-01-15 08:00:01,125000 [  1000:2000  ] 25352 INFO  session-manager - Client 3 (user: DCV-USER-PLACEHOLDER) connected to session with ID " + dcvSession + " [connection: 'wsp-fixture-0-test-placeholder-" + dcvOldSuffix + "']"
+	dcvOldConnect    = "2026-01-15 08:00:01,125000 [  1000:2000  ] 25352 INFO  session-manager - Client 3 (user: DCV-USER-PLACEHOLDER) connected to session with ID " + dcvSession + " [connection: '" + dcvOldValue + "']"
 	dcvBindingLine   = "2026-01-15 08:00:02,125000 [  1000:2000  ] 25352 INFO  agentlauncher - Agent of session '" + dcvSession + "' launched (mode: 'user', user: 'WINDOWS-USER-PLACEHOLDER', windows-session-id: 2, pid: 3001)"
-	dcvOldDisconnect = "2026-01-15 08:00:03,125000 [  1000:2000  ] 25352 INFO  session-manager - Client 3 (user: DCV-USER-PLACEHOLDER) disconnected from session with ID " + dcvSession + " with reason no-error [connection: 'wsp-fixture-0-test-placeholder-" + dcvOldSuffix + "']"
-	dcvNewConnect    = "2026-01-15 08:00:04,125000 [  1000:2000  ] 25352 INFO  session-manager - Client 7 (user: dcv-user-part-a:192.0.2.10) connected to session with ID " + dcvSession + " [connection: 'wsp-fixture-0-test-placeholder-" + dcvNewSuffix + "']"
-	dcvNewDisconnect = "2026-01-15 08:00:05,125000 [  1000:2000  ] 25352 INFO  session-manager - Client 7 (user: dcv-user-part-a:192.0.2.10) disconnected from session with ID " + dcvSession + " with reason no-error [connection: 'wsp-fixture-0-test-placeholder-" + dcvNewSuffix + "']"
+	dcvOldDisconnect = "2026-01-15 08:00:03,125000 [  1000:2000  ] 25352 INFO  session-manager - Client 3 (user: DCV-USER-PLACEHOLDER) disconnected from session with ID " + dcvSession + " with reason no-error [connection: '" + dcvOldValue + "']"
+	dcvNewConnect    = "2026-01-15 08:00:04,125000 [  1000:2000  ] 25352 INFO  session-manager - Client 7 (user: dcv-user-part-a:192.0.2.10) connected to session with ID " + dcvSession + " [connection: '" + dcvNewValue + "']"
+	dcvNewDisconnect = "2026-01-15 08:00:05,125000 [  1000:2000  ] 25352 INFO  session-manager - Client 7 (user: dcv-user-part-a:192.0.2.10) disconnected from session with ID " + dcvSession + " with reason no-error [connection: '" + dcvNewValue + "']"
+)
+
+var (
+	dcvPersonalConnect    = "2026-01-15 08:00:06,125000 [  5168:2000  ] 25353 INFO  session-manager - Client 260 (user: DCV-USER-PLACEHOLDER) connected to session with ID console [connection: '" + dcvPersonalValue + "']"
+	dcvPersonalDisconnect = "2026-01-15 08:00:07,125000 [  5168:2000  ] 25353 INFO  session-manager - Client 260 (user: DCV-USER-PLACEHOLDER) disconnected from session with ID console with reason evicted [connection: '" + dcvPersonalValue + "']"
+	dcvPersonalReconnect  = "2026-01-15 08:00:08,125000 [  5168:2000  ] 25353 INFO  session-manager - Client 267 (user: dcv-user-part-b:192.0.2.20) connected to session with ID console [connection: '" + dcvReconnectValue + "']"
+	dcvUnknownClient      = strings.Replace(dcvOldConnect, "connected to session", "authenticated for session", 1)
+
+	dcvPersonalConnectRecord    = DCVRecord{Kind: DCVConnected, Time: "2026-01-15 08:00:06,125000", DCVSessionID: "console", ConnectionID: 260, ConnectionKey: uid("", dcvPersonalValue)}
+	dcvPersonalDisconnectRecord = DCVRecord{Kind: DCVDisconnected, Time: "2026-01-15 08:00:07,125000", DCVSessionID: "console", ConnectionID: 260, ConnectionKey: uid("", dcvPersonalValue)}
+	dcvPersonalReconnectRecord  = DCVRecord{Kind: DCVConnected, Time: "2026-01-15 08:00:08,125000", DCVSessionID: "console", ConnectionID: 267, ConnectionKey: uid("", dcvReconnectValue)}
 )
 
 var dcvAccepted = []struct {
@@ -34,11 +49,18 @@ var dcvAccepted = []struct {
 	line string
 	want DCVRecord
 }{
-	{"old connect", dcvOldConnect, DCVRecord{Kind: DCVConnected, Time: "2026-01-15 08:00:01,125000", DCVSessionID: dcvSession, ConnectionID: 3, ConnectionSuffix: dcvOldSuffix}},
-	{"old disconnect", dcvOldDisconnect, DCVRecord{Kind: DCVDisconnected, Time: "2026-01-15 08:00:03,125000", DCVSessionID: dcvSession, ConnectionID: 3, ConnectionSuffix: dcvOldSuffix}},
-	{"new connect", dcvNewConnect, DCVRecord{Kind: DCVConnected, Time: "2026-01-15 08:00:04,125000", DCVSessionID: dcvSession, ConnectionID: 7, ConnectionSuffix: dcvNewSuffix}},
-	{"new disconnect", dcvNewDisconnect, DCVRecord{Kind: DCVDisconnected, Time: "2026-01-15 08:00:05,125000", DCVSessionID: dcvSession, ConnectionID: 7, ConnectionSuffix: dcvNewSuffix}},
-	{"uneven padding", strings.Replace(dcvOldConnect, "[  1000:2000  ]", "[  1000:200   ]", 1), DCVRecord{Kind: DCVConnected, Time: "2026-01-15 08:00:01,125000", DCVSessionID: dcvSession, ConnectionID: 3, ConnectionSuffix: dcvOldSuffix}},
+	{"old connect", dcvOldConnect, DCVRecord{Kind: DCVConnected, Time: "2026-01-15 08:00:01,125000", DCVSessionID: dcvSession, ConnectionID: 3, ConnectionKey: uid("", dcvOldValue)}},
+	{"old disconnect", dcvOldDisconnect, DCVRecord{Kind: DCVDisconnected, Time: "2026-01-15 08:00:03,125000", DCVSessionID: dcvSession, ConnectionID: 3, ConnectionKey: uid("", dcvOldValue)}},
+	{"new connect", dcvNewConnect, DCVRecord{Kind: DCVConnected, Time: "2026-01-15 08:00:04,125000", DCVSessionID: dcvSession, ConnectionID: 7, ConnectionKey: uid("", dcvNewValue)}},
+	{"new disconnect", dcvNewDisconnect, DCVRecord{Kind: DCVDisconnected, Time: "2026-01-15 08:00:05,125000", DCVSessionID: dcvSession, ConnectionID: 7, ConnectionKey: uid("", dcvNewValue)}},
+	{"uneven padding", strings.Replace(dcvOldConnect, "[  1000:2000  ]", "[  1000:200   ]", 1), DCVRecord{Kind: DCVConnected, Time: "2026-01-15 08:00:01,125000", DCVSessionID: dcvSession, ConnectionID: 3, ConnectionKey: uid("", dcvOldValue)}},
+	{"future build", strings.Replace(dcvOldConnect, " 25352 ", " 99999 ", 1), DCVRecord{Kind: DCVConnected, Time: "2026-01-15 08:00:01,125000", DCVSessionID: dcvSession, ConnectionID: 3, ConnectionKey: uid("", dcvOldValue)}},
+	{"uppercase session UUID", strings.Replace(dcvOldConnect, dcvSession, "A"+dcvSession[1:], 1), DCVRecord{Kind: DCVConnected, Time: "2026-01-15 08:00:01,125000", DCVSessionID: "A" + dcvSession[1:], ConnectionID: 3, ConnectionKey: uid("", dcvOldValue)}},
+	{"opaque connection", strings.Replace(dcvOldConnect, dcvOldValue, "Synthetic_Connection.1", 1), DCVRecord{Kind: DCVConnected, Time: "2026-01-15 08:00:01,125000", DCVSessionID: dcvSession, ConnectionID: 3, ConnectionKey: uid("", "Synthetic_Connection.1")}},
+	{"maximum length IDs", strings.Replace(strings.Replace(dcvOldConnect, dcvSession, strings.Repeat("s", 128), 1), dcvOldValue, strings.Repeat("c", 128), 1), DCVRecord{Kind: DCVConnected, Time: "2026-01-15 08:00:01,125000", DCVSessionID: strings.Repeat("s", 128), ConnectionID: 3, ConnectionKey: uid("", strings.Repeat("c", 128))}},
+	{"Personal connect", dcvPersonalConnect, dcvPersonalConnectRecord},
+	{"Personal disconnect", dcvPersonalDisconnect, dcvPersonalDisconnectRecord},
+	{"Personal reconnect", dcvPersonalReconnect, dcvPersonalReconnectRecord},
 }
 
 var dcvRejected = []struct {
@@ -53,8 +75,6 @@ var dcvRejected = []struct {
 	{"missing disconnect reason", strings.Replace(dcvOldDisconnect, " with reason no-error", "", 1), errInvalidDCVRecord},
 	{"unexpected connect reason", strings.Replace(dcvOldConnect, " [connection:", " with reason no-error [connection:", 1), errInvalidDCVRecord},
 	{"trailing text", dcvOldConnect + " DCV-USER-PLACEHOLDER", errInvalidDCVRecord},
-	{"missing suffix UUID", strings.Replace(dcvOldConnect, "-"+dcvOldSuffix, "", 1), errInvalidDCVRecord},
-	{"uppercase session UUID", strings.Replace(dcvOldConnect, dcvSession, "A"+dcvSession[1:], 1), errInvalidDCVRecord},
 	{"client ID overflow", strings.Replace(dcvOldConnect, "Client 3 ", "Client 18446744073709551616 ", 1), errInvalidDCVRecord},
 	{"closing parenthesis in user", strings.Replace(dcvOldConnect, "DCV-USER-PLACEHOLDER", "DCV)-USER-PLACEHOLDER", 1), errInvalidDCVRecord},
 	{"missing binding PID", strings.Replace(dcvBindingLine, ", pid: 3001", "", 1), errInvalidDCVRecord},
@@ -73,7 +93,10 @@ var dcvRejected = []struct {
 	{"system binding mode", strings.Replace(dcvBindingLine, "mode: 'user'", "mode: 'system'", 1), ErrIgnoredDCVRecord},
 	{"SYSTEM binding user", strings.Replace(dcvBindingLine, "WINDOWS-USER-PLACEHOLDER", "SYSTEM", 1), ErrIgnoredDCVRecord},
 	{"qualified SYSTEM binding user", strings.Replace(dcvBindingLine, "WINDOWS-USER-PLACEHOLDER", "NT AUTHORITY\\sYsTeM", 1), ErrIgnoredDCVRecord},
-	{"unverified build", strings.Replace(dcvOldConnect, " 25352 ", " 99999 ", 1), ErrUnsupportedDCVBuild},
+	{"Personal binding", strings.Replace(strings.Replace(dcvBindingLine, dcvSession, "console", 1), "25352", "25353", 1), ErrIgnoredDCVRecord},
+	{"oversized build", strings.Replace(dcvOldConnect, " 25352 ", " 12345678901 ", 1), errInvalidDCVRecord},
+	{"reason with a space", strings.Replace(dcvPersonalDisconnect, "evicted", "fixture reason", 1), errInvalidDCVRecord},
+	{"unknown client shape", dcvUnknownClient, errInvalidDCVRecord},
 }
 
 func TestParseDCVServerLogLine(t *testing.T) {
@@ -98,6 +121,25 @@ func TestParseDCVServerLogLineRejects(t *testing.T) {
 	}
 }
 
+func TestDCVRejectsUnsafeIDs(t *testing.T) {
+	for _, tc := range []struct{ name, token string }{
+		{"quote", "bad'id"},
+		{"dollar", "bad$id"},
+		{"slash", "bad/id"},
+		{"space", "bad id"},
+		{"empty", ""},
+		{"oversized", strings.Repeat("x", 129)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, id := range []string{dcvSession, dcvOldValue} {
+				rec, err := ParseDCVServerLogLine([]byte(strings.Replace(dcvOldConnect, id, tc.token, 1)))
+				require.ErrorIs(t, err, errInvalidDCVRecord)
+				require.Zero(t, rec)
+			}
+		})
+	}
+}
+
 func TestDCVParseKeepsSourceValuesOut(t *testing.T) {
 	check := func(t *testing.T, line string) {
 		t.Helper()
@@ -109,14 +151,12 @@ func TestDCVParseKeepsSourceValuesOut(t *testing.T) {
 				require.EqualError(t, err, "invalid DCV server.log record")
 			case errors.Is(err, ErrIgnoredDCVRecord):
 				require.EqualError(t, err, "ignored DCV server.log record")
-			case errors.Is(err, ErrUnsupportedDCVBuild):
-				require.EqualError(t, err, "unsupported DCV server.log build")
 			default:
 				t.Fatal("unexpected DCV error")
 			}
 			output += err.Error()
 		}
-		for _, token := range []string{"PLACEHOLDER", "placeholder", "dcv-user-part", "192.0.2.10", "wsp-fixture", "no-error", "1000:2000", "3001"} {
+		for _, token := range []string{"PLACEHOLDER", "placeholder", "dcv-user-part", "192.0.2.10", "192.0.2.20", "wsp-fixture", "prod-placeholder", "no-error", "evicted", "1000:2000", "5168:2000", "3001", dcvOldSuffix, dcvNewSuffix, dcvPersonalValue, dcvReconnectValue, "Synthetic_Connection.1"} {
 			require.NotContains(t, output, token)
 		}
 	}

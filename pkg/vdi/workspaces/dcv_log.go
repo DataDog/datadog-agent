@@ -21,38 +21,36 @@ const (
 	DCVDisconnected
 )
 
-// DCVRecord holds only allowlisted fields from one DCV 2026.0 server.log line.
+// DCVRecord holds only allowlisted fields from one DCV server.log line.
 // Time is the header token as written; it makes no zone or clock claim.
 type DCVRecord struct {
-	Kind             DCVRecordKind
-	Time             string `json:"-"`
-	DCVSessionID     string
-	ConnectionID     uint64 // numeric client ID
-	ConnectionSuffix string // trailing UUID of the opaque connection value
+	Kind          DCVRecordKind
+	Time          string `json:"-"`
+	DCVSessionID  string
+	ConnectionID  uint64 // numeric client ID
+	ConnectionKey string // digest of the opaque connection value, which never leaves system-probe
 }
 
 var (
 	// ErrIgnoredDCVRecord marks a well-formed line that is not a supported record.
 	ErrIgnoredDCVRecord = errors.New("ignored DCV server.log record")
-	// ErrUnsupportedDCVBuild marks a well-formed line from an unverified DCV build.
-	ErrUnsupportedDCVBuild = errors.New("unsupported DCV server.log build")
-	errInvalidDCVRecord    = errors.New("invalid DCV server.log record")
+	errInvalidDCVRecord = errors.New("invalid DCV server.log record")
 )
 
 const (
-	dcvReferenceBuild = "25352" // DCV 2026.0 (r25352)
-	maxDCVLineLength  = 4096
-	dcvUUID           = `[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`
-	dcvClientPart     = `^Client ([0-9]+) \(user: [^()\r\n]+\) `
-	dcvConnectionPart = ` \[connection: '[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*-(` + dcvUUID + `)'\]$`
+	maxDCVLineLength = 4096
+	maxDCVIDLength   = 128
+	dcvClientPart    = `^Client ([0-9]+) \(user: [^()\r\n]+\) `
 )
 
 var (
-	dcvHeader       = regexp.MustCompile(`^([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2},[0-9]{6}) \[ +[0-9]+:[0-9]+ +\] ([0-9]+) ([A-Za-z]+) +([A-Za-z-]+) - (.+)$`)
-	dcvClientPrefix = regexp.MustCompile(`^Client [0-9]+ `)
-	dcvConnect      = regexp.MustCompile(dcvClientPart + `connected to session with ID (` + dcvUUID + `)` + dcvConnectionPart)
-	dcvDisconnect   = regexp.MustCompile(dcvClientPart + `disconnected from session with ID (` + dcvUUID + `) with reason [A-Za-z0-9_-]+` + dcvConnectionPart)
-	dcvBinding      = regexp.MustCompile(`^Agent of session '` + dcvUUID + `' launched \(mode: '([a-z]+)', user: '([^'\r\n]+)', windows-session-id: ([0-9]+), pid: [0-9]+\)$`)
+	dcvToken          = `[A-Za-z0-9._-]{1,` + strconv.Itoa(maxDCVIDLength) + `}`
+	dcvConnectionPart = ` \[connection: '(` + dcvToken + `)'\]$`
+	dcvHeader         = regexp.MustCompile(`^([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2},[0-9]{6}) \[ +[0-9]+:[0-9]+ +\] ([0-9]{1,10}) ([A-Za-z]+) +([A-Za-z-]+) - (.+)$`)
+	dcvClientPrefix   = regexp.MustCompile(`^Client [0-9]+ `)
+	dcvConnect        = regexp.MustCompile(dcvClientPart + `connected to session with ID (` + dcvToken + `)` + dcvConnectionPart)
+	dcvDisconnect     = regexp.MustCompile(dcvClientPart + `disconnected from session with ID (` + dcvToken + `) with reason [A-Za-z0-9_-]+` + dcvConnectionPart)
+	dcvBinding        = regexp.MustCompile(`^Agent of session '` + dcvToken + `' launched \(mode: '([a-z]+)', user: '([^'\r\n]+)', windows-session-id: ([0-9]+), pid: [0-9]+\)$`)
 )
 
 // ParseDCVServerLogLine normalizes one complete line and never returns source data in errors.
@@ -65,9 +63,6 @@ func ParseDCVServerLogLine(line []byte) (DCVRecord, error) {
 	h := dcvHeader.FindStringSubmatch(s)
 	if h == nil {
 		return DCVRecord{}, errInvalidDCVRecord
-	}
-	if h[2] != dcvReferenceBuild {
-		return DCVRecord{}, ErrUnsupportedDCVBuild
 	}
 	at, level, logger, msg := h[1], h[3], h[4], h[5]
 	switch {
@@ -91,7 +86,7 @@ func parseDCVClient(at, msg string) (DCVRecord, error) {
 	if err != nil {
 		return DCVRecord{}, errInvalidDCVRecord
 	}
-	return DCVRecord{Kind: kind, Time: at, DCVSessionID: m[2], ConnectionID: id, ConnectionSuffix: m[3]}, nil
+	return DCVRecord{Kind: kind, Time: at, DCVSessionID: m[2], ConnectionID: id, ConnectionKey: uid("", m[3])}, nil
 }
 
 // ignoreDCVBinding preserves gap detection for malformed binding lines without retaining the mapping.

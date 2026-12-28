@@ -18,12 +18,11 @@ import (
 
 func TestScanDCVLog(t *testing.T) {
 	ignored := strings.Replace(dcvOldConnect, "session-manager", "ipc", 1)
-	unsupported := strings.Replace(dcvOldConnect, "25352", "25353", 1)
-	complete := strings.Join([]string{dcvBindingLine, dcvOldConnect, ignored, unsupported, "invalid fixture"}, "\r\n") + "\r\n"
+	complete := strings.Join([]string{dcvBindingLine, dcvOldConnect, ignored, dcvUnknownClient, "invalid fixture", dcvPersonalConnect, dcvPersonalDisconnect}, "\r\n") + "\r\n"
 	consumed, pending, lines := ScanDCVLog([]byte(complete+dcvOldDisconnect), false)
 	require.Equal(t, int64(len(complete)), consumed)
 	require.Equal(t, len(dcvOldDisconnect), pending)
-	require.Equal(t, []DCVLine{{Record: &dcvAccepted[0].want}, {Invalid: true}}, lines)
+	require.Equal(t, []DCVLine{{Record: &dcvAccepted[0].want}, {Invalid: true}, {Record: &dcvPersonalConnectRecord}, {Record: &dcvPersonalDisconnectRecord}}, lines)
 
 	consumed, pending, lines = ScanDCVLog([]byte("skipped fixture\n"+dcvOldConnect+"\n"), true)
 	require.Equal(t, int64(len("skipped fixture\n"+dcvOldConnect+"\n")), consumed)
@@ -72,12 +71,15 @@ func TestValidDCVChunk(t *testing.T) {
 		{"empty line", func(c *DCVLogChunk) { c.Lines[0] = DCVLine{} }},
 		{"both record and invalid", func(c *DCVLogChunk) { c.Lines[0].Invalid = true }},
 		{"unknown kind", func(c *DCVLogChunk) { c.Lines[0].Record.Kind = 0 }},
-		{"invalid session", func(c *DCVLogChunk) { c.Lines[0].Record.DCVSessionID = "prefix-" + dcvSession }},
-		{"invalid suffix", func(c *DCVLogChunk) { c.Lines[0].Record.ConnectionSuffix = dcvOldSuffix + "-tail" }},
+		{"session with space", func(c *DCVLogChunk) { c.Lines[0].Record.DCVSessionID = "bad id" }},
+		{"session with quote", func(c *DCVLogChunk) { c.Lines[0].Record.DCVSessionID = "bad'id" }},
+		{"oversized session", func(c *DCVLogChunk) { c.Lines[0].Record.DCVSessionID = strings.Repeat("x", 129) }},
+		{"non-hex key", func(c *DCVLogChunk) { c.Lines[0].Record.ConnectionKey = strings.Repeat("x", 32) }},
+		{"short key", func(c *DCVLogChunk) { c.Lines[0].Record.ConnectionKey = strings.Repeat("a", 31) }},
 		{"former binding kind", func(c *DCVLogChunk) { c.Lines[0].Record.Kind = 3 }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			record := dcvAccepted[0].want
+			record := dcvPersonalConnectRecord
 			chunk := DCVLogChunk{File: "fixture-log", Size: 20, Consumed: 10, Lines: []DCVLine{{Record: &record}}}
 			require.True(t, validDCVChunk(chunk, 20))
 			tc.change(&chunk)
@@ -87,7 +89,7 @@ func TestValidDCVChunk(t *testing.T) {
 }
 
 func TestServeDCVRead(t *testing.T) {
-	log := strings.Join([]string{dcvBindingLine, dcvNewConnect, "invalid private fixture", ""}, "\n")
+	log := strings.Join([]string{dcvBindingLine, dcvNewConnect, dcvPersonalConnect, dcvPersonalDisconnect, dcvPersonalReconnect, "invalid private fixture", ""}, "\n")
 	for _, tc := range []struct {
 		name    string
 		body    string
@@ -117,7 +119,7 @@ func TestServeDCVRead(t *testing.T) {
 			handler(response, httptest.NewRequest(http.MethodPost, "/dcv/read", strings.NewReader(tc.body)))
 			require.Equal(t, tc.status, response.Code)
 			require.Equal(t, tc.status != http.StatusBadRequest, called)
-			for _, marker := range []string{"(user:", "PLACEHOLDER", "dcv-user-part", "192.0.2.10", "wsp-fixture", "pid", "3001", "125000", "private", "server.log"} {
+			for _, marker := range []string{"(user:", "PLACEHOLDER", "dcv-user-part", "192.0.2.10", "192.0.2.20", "wsp-fixture", "prod-placeholder", "evicted", "pid", "3001", "125000", "private", "server.log", dcvNewSuffix} {
 				require.NotContains(t, response.Body.String(), marker)
 			}
 			if tc.status == http.StatusOK {
@@ -127,9 +129,12 @@ func TestServeDCVRead(t *testing.T) {
 				require.Equal(t, int64(len(log)), chunk.Consumed)
 				require.Zero(t, chunk.Pending)
 				require.NotContains(t, response.Body.String(), `"WindowsSessionID"`)
-				connection := dcvAccepted[2].want
-				connection.Time = ""
-				require.Equal(t, []DCVLine{{Record: &connection}, {Invalid: true}}, chunk.Lines)
+				want := make([]DCVLine, 0, 5)
+				for _, record := range []DCVRecord{dcvAccepted[2].want, dcvPersonalConnectRecord, dcvPersonalDisconnectRecord, dcvPersonalReconnectRecord} {
+					record.Time = ""
+					want = append(want, DCVLine{Record: &record})
+				}
+				require.Equal(t, append(want, DCVLine{Invalid: true}), chunk.Lines)
 			}
 		})
 	}
