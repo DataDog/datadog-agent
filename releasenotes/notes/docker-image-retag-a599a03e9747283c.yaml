@@ -1,0 +1,24 @@
+---
+upgrade:
+  - |
+    On Docker hosts, the Agent stops sending the payloads of an image left
+    with no tag and no repo digest, even while a container still runs it,
+    as it does after a restart. On the containerd image store, a pulled
+    image that loses its last tag also loses its repo digests, so the
+    Agent stops sending its SBOM and container image metadata, within
+    three minutes when a BuildKit build moves the tag. An image built or
+    loaded on the host that loses its last tag loses its container image
+    metadata, and its SBOM when
+    ``sbom.container_image.allow_missing_repodigest`` is on. To keep their
+    payloads, keep a tag on the images that containers run.
+fixes:
+  - |
+    On Docker hosts, the SBOMs and container image metadata of an image
+    now drop a tag once a pull, a build or ``docker tag`` moves the tag
+    to another image. They kept the tag until the Agent restarted. The
+    image name that the docker check, container events and container
+    tags report, and that the ``sbom.container_image.container_include``
+    and ``sbom.container_image.container_exclude`` settings match, now
+    follows the current tags of the image too, as it does after a
+    restart. Names follow tags while ``container_image.enabled`` is on,
+    its default.

@@ -39,7 +39,7 @@ var (
 func parseAndEnrichSingleMetricMessage(t *testing.T, message []byte, conf enrichConfig) (metrics.MetricSample, error) {
 	deps := newServerDeps(t)
 	stringInternerTelemetry := newSiTelemetry(false, deps.Telemetry)
-	parser := newParser(deps.Config, newFloat64ListPool(deps.Config, deps.Telemetry), 1, deps.WMeta, stringInternerTelemetry)
+	parser := newParser(deps.Config, newFloat64ListPool(deps.Config, deps.Telemetry), 1, deps.WMeta, stringInternerTelemetry, newInputLogLimit())
 	parsed, err := parser.parseMetricSample(message)
 	if err != nil {
 		return metrics.MetricSample{}, err
@@ -56,7 +56,7 @@ func parseAndEnrichSingleMetricMessage(t *testing.T, message []byte, conf enrich
 func parseAndEnrichMultipleMetricMessage(t *testing.T, message []byte, conf enrichConfig) ([]metrics.MetricSample, error) {
 	deps := newServerDeps(t)
 	stringInternerTelemetry := newSiTelemetry(false, deps.Telemetry)
-	parser := newParser(deps.Config, newFloat64ListPool(deps.Config, deps.Telemetry), 1, deps.WMeta, stringInternerTelemetry)
+	parser := newParser(deps.Config, newFloat64ListPool(deps.Config, deps.Telemetry), 1, deps.WMeta, stringInternerTelemetry, newInputLogLimit())
 	parsed, err := parser.parseMetricSample(message)
 	if err != nil {
 		return []metrics.MetricSample{}, err
@@ -69,7 +69,7 @@ func parseAndEnrichMultipleMetricMessage(t *testing.T, message []byte, conf enri
 func parseAndEnrichServiceCheckMessage(t *testing.T, message []byte, conf enrichConfig) (*servicecheck.ServiceCheck, error) {
 	deps := newServerDeps(t)
 	stringInternerTelemetry := newSiTelemetry(false, deps.Telemetry)
-	parser := newParser(deps.Config, newFloat64ListPool(deps.Config, deps.Telemetry), 1, deps.WMeta, stringInternerTelemetry)
+	parser := newParser(deps.Config, newFloat64ListPool(deps.Config, deps.Telemetry), 1, deps.WMeta, stringInternerTelemetry, newInputLogLimit())
 	parsed, err := parser.parseServiceCheck(message)
 	if err != nil {
 		return nil, err
@@ -80,7 +80,7 @@ func parseAndEnrichServiceCheckMessage(t *testing.T, message []byte, conf enrich
 func parseAndEnrichEventMessage(t *testing.T, message []byte, conf enrichConfig) (*event.Event, error) {
 	deps := newServerDeps(t)
 	stringInternerTelemetry := newSiTelemetry(false, deps.Telemetry)
-	parser := newParser(deps.Config, newFloat64ListPool(deps.Config, deps.Telemetry), 1, deps.WMeta, stringInternerTelemetry)
+	parser := newParser(deps.Config, newFloat64ListPool(deps.Config, deps.Telemetry), 1, deps.WMeta, stringInternerTelemetry, newInputLogLimit())
 	parsed, err := parser.parseEvent(message)
 	if err != nil {
 		return nil, err
@@ -1001,7 +1001,7 @@ func TestMetricFilterListShouldBlock(t *testing.T) {
 
 	deps := newServerDeps(t)
 	stringInternerTelemetry := newSiTelemetry(false, deps.Telemetry)
-	parser := newParser(deps.Config, newFloat64ListPool(deps.Config, deps.Telemetry), 1, deps.WMeta, stringInternerTelemetry)
+	parser := newParser(deps.Config, newFloat64ListPool(deps.Config, deps.Telemetry), 1, deps.WMeta, stringInternerTelemetry, newInputLogLimit())
 	parsed, err := parser.parseMetricSample(message)
 	assert.NoError(t, err)
 	samples := []metrics.MetricSample{}
@@ -1023,7 +1023,7 @@ func TestMetricFilterListPrefixEntry(t *testing.T) {
 
 	deps := newServerDeps(t)
 	stringInternerTelemetry := newSiTelemetry(false, deps.Telemetry)
-	parser := newParser(deps.Config, newFloat64ListPool(deps.Config, deps.Telemetry), 1, deps.WMeta, stringInternerTelemetry)
+	parser := newParser(deps.Config, newFloat64ListPool(deps.Config, deps.Telemetry), 1, deps.WMeta, stringInternerTelemetry, newInputLogLimit())
 
 	enrich := func(t *testing.T, message string) []metrics.MetricSample {
 		t.Helper()
@@ -1039,6 +1039,43 @@ func TestMetricFilterListPrefixEntry(t *testing.T) {
 	assert.Len(t, enrich(t, "other.metric.a:21|ms"), 1, "exact entry should not block by prefix")
 }
 
+// The listener sees a histogram under its base name, but the stored series
+// are the aggregates (`.avg`, `.max`, ...). An except_prefix naming the
+// histogram's own family (`custom.histogram.`) cannot match the base name, so
+// the listener must leave histograms to the time sampler, which filters the
+// aggregate names. Otherwise every aggregate the exception allows is dropped.
+func TestMetricFilterListPrefixEntryExceptHistogramAggregates(t *testing.T) {
+	filter, dropped := metricname.NewMatcherWithPrefixRules(
+		nil,
+		false,
+		[]metricname.PrefixRule{{
+			Prefix:       "custom.",
+			ExceptPrefix: []string{"custom.histogram."},
+		}},
+	)
+	assert.Empty(t, dropped)
+	conf := enrichConfig{
+		defaultHostname: "default",
+	}
+
+	deps := newServerDeps(t)
+	stringInternerTelemetry := newSiTelemetry(false, deps.Telemetry)
+	parser := newParser(deps.Config, newFloat64ListPool(deps.Config, deps.Telemetry), 1, deps.WMeta, stringInternerTelemetry, newInputLogLimit())
+
+	enrich := func(t *testing.T, message string) []metrics.MetricSample {
+		t.Helper()
+		parsed, err := parser.parseMetricSample([]byte(message))
+		require.NoError(t, err)
+		return enrichMetricSample([]metrics.MetricSample{}, parsed, "", 0, "", conf, &filter)
+	}
+
+	assert.Len(t, enrich(t, "custom.histogram:21|h"), 1, "histogram aggregates are excepted, should not block")
+	assert.Len(t, enrich(t, "custom.histogram:21|ms"), 1, "timing aggregates are excepted, should not block")
+	assert.Empty(t, enrich(t, "custom.histogram:21|d"), "distributions are stored under their own name, should block")
+	assert.Empty(t, enrich(t, "custom.histogram:21|g"), "gauges are stored under their own name, should block")
+	assert.Len(t, enrich(t, "custom.histogram.a:21|g"), 1, "excepted by prefix, should not block")
+}
+
 func TestServerlessModeShouldSetEmptyHostname(t *testing.T) {
 	conf := enrichConfig{
 		serverlessMode:  true,
@@ -1048,7 +1085,7 @@ func TestServerlessModeShouldSetEmptyHostname(t *testing.T) {
 	message := []byte("custom.metric.a:21|ms")
 	deps := newServerDeps(t)
 	stringInternerTelemetry := newSiTelemetry(false, deps.Telemetry)
-	parser := newParser(deps.Config, newFloat64ListPool(deps.Config, deps.Telemetry), 1, deps.WMeta, stringInternerTelemetry)
+	parser := newParser(deps.Config, newFloat64ListPool(deps.Config, deps.Telemetry), 1, deps.WMeta, stringInternerTelemetry, newInputLogLimit())
 	parsed, err := parser.parseMetricSample(message)
 	assert.NoError(t, err)
 	samples := []metrics.MetricSample{}
@@ -1066,7 +1103,7 @@ func TestMetricFilterListShouldNotBlock(t *testing.T) {
 	}
 	deps := newServerDeps(t)
 	stringInternerTelemetry := newSiTelemetry(false, deps.Telemetry)
-	parser := newParser(deps.Config, newFloat64ListPool(deps.Config, deps.Telemetry), 1, deps.WMeta, stringInternerTelemetry)
+	parser := newParser(deps.Config, newFloat64ListPool(deps.Config, deps.Telemetry), 1, deps.WMeta, stringInternerTelemetry, newInputLogLimit())
 	parsed, err := parser.parseMetricSample(message)
 	assert.NoError(t, err)
 	samples := []metrics.MetricSample{}

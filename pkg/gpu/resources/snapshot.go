@@ -54,7 +54,7 @@ func snapshot(hostname string, devices []safenvml.Device, peering map[string]Pee
 		}
 		fillPlacement(&d, info)
 		p := peering[d.UUID]
-		d.GPUPeers, d.UnresolvedNVLinks = p.GPUPeers, p.UnresolvedNVLinks
+		d.GPUPeers, d.Links = p.GPUPeers, p.Links
 		result = append(result, d)
 	}
 	return result

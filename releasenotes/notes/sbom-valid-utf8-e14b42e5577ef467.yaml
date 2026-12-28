@@ -1,0 +1,15 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    Fix the loss of SBOMs that held invalid UTF-8 in a package name,
+    maintainer, license, file path or scan error. Such an SBOM took the
+    other SBOMs of its payload down with it, or for a container image,
+    stayed pending. These strings now carry U+FFFD in place of the
+    invalid bytes.

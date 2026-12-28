@@ -53,7 +53,7 @@ func TestCompressorSimple(t *testing.T) {
 				[]byte("{["), []byte("]}"), []byte(","), compressor)
 			require.NoError(t, err)
 
-			for i := 0; i < 5; i++ {
+			for range 5 {
 				c.AddItem([]byte("A"))
 			}
 

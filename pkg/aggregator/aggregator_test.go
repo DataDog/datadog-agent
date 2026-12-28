@@ -366,7 +366,7 @@ func TestSeriesTooManyTags(t *testing.T) {
 			start := time.Now()
 
 			var tags []string
-			for i := 0; i < tagCount; i++ {
+			for i := range tagCount {
 				tags = append(tags, fmt.Sprintf("tag%d", i))
 			}
 
@@ -437,7 +437,7 @@ func TestDistributionsTooManyTags(t *testing.T) {
 				start := time.Now()
 
 				var tags []string
-				for i := 0; i < tagCount; i++ {
+				for i := range tagCount {
 					tags = append(tags, fmt.Sprintf("tag%d", i))
 				}
 
@@ -775,7 +775,7 @@ func flushSomeSamples(demux *AgentDemultiplexer) map[string]*metrics.Serie {
 
 	for v, timestamp := range timestamps {
 		value := float64(v + 1)
-		for i := 0; i < sampleCount; i++ {
+		for i := range sampleCount {
 			name := fmt.Sprintf("serie%d", i)
 
 			demux.AggregateSample(metrics.MetricSample{Name: name, Value: value, Mtype: metrics.CountType, Timestamp: timestamp})

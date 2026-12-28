@@ -101,6 +101,10 @@ func (c *recordingComponent) SubscribeScopedSeverityEvents(_ severityeventsdef.S
 	return severityeventsdef.ScopedSeverityEventsSubscription{Unsubscribe: func() {}}, nil
 }
 
+func (c *recordingComponent) WatchScope(_ severityeventsdef.ScopeKey) {}
+
+func (c *recordingComponent) UnwatchScope(_ severityeventsdef.ScopeKey) {}
+
 // TestTimeSamplerObserverHandle verifies that ObserveMetric is called for each
 // sample fed to the TimeSampler when an observerHandle is wired.
 func TestTimeSamplerObserverHandle(t *testing.T) {
@@ -117,7 +121,6 @@ func TestTimeSamplerObserverHandle(t *testing.T) {
 	}
 
 	for _, s := range samples {
-		s := s
 		sampler.sample(&s, s.Timestamp, matcher)
 	}
 

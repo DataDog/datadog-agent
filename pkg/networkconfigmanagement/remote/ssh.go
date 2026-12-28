@@ -9,8 +9,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"slices"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
@@ -78,12 +80,12 @@ func NewSSHConnector(ipAddress string, auth *ncmconfig.AuthCredentials) (Connect
 	}, nil
 }
 
-func ConnectOverSSH(device *ncmconfig.DeviceInstance) (Connection, error) {
+func ConnectOverSSH(ctx context.Context, device *ncmconfig.DeviceInstance) (Connection, error) {
 	c, err := NewSSHConnector(device.IPAddress, &device.Auth)
 	if err != nil {
 		return nil, err
 	}
-	return c.Connect()
+	return c.Connect(ctx)
 }
 
 func buildHostKeyCallback(config *ncmconfig.SSHConfig) (ssh.HostKeyCallback, error) {
@@ -182,9 +184,9 @@ func (c *SSHConnection) SetProfile(profile *profile.NCMProfile) {
 }
 
 // Connect establishes a new SSH connection to the specified IP address using the provided authentication credentials
-func (c *SSHConnector) Connect() (Connection, error) {
-	client, err := NewRetryingSSHClient(func() (*ssh.Client, error) {
-		return connectToHost(c.ipAddress, *c.auth)
+func (c *SSHConnector) Connect(ctx context.Context) (Connection, error) {
+	client, err := NewRetryingSSHClient(ctx, func(ctx context.Context) (*ssh.Client, error) {
+		return connectToHost(ctx, c.ipAddress, *c.auth)
 	})
 	if err != nil {
 		return nil, err
@@ -319,8 +321,12 @@ func (c *SSHConnection) Close() error {
 	return nil
 }
 
-// connectToHost establishes an SSH connection to the specified IP address using the provided authentication credentials
-func connectToHost(ipAddress string, auth ncmconfig.AuthCredentials) (*ssh.Client, error) {
+// connectToHost establishes an SSH connection to the specified IP address using the provided authentication credentials.
+// The SSH timeout bounds the TCP connect and the SSH handshake together, and
+// ctx can cancel either. ssh.Dial only applies the timeout to the TCP connect,
+// so a server that accepts the connection but never answers the handshake
+// would otherwise block forever.
+func connectToHost(ctx context.Context, ipAddress string, auth ncmconfig.AuthCredentials) (*ssh.Client, error) {
 	if auth.SSH == nil {
 		return nil, fmt.Errorf("SSH configuration is required (host verification) but not provided for device %s", ipAddress)
 	}
@@ -344,11 +350,47 @@ func connectToHost(ipAddress string, auth ncmconfig.AuthCredentials) (*ssh.Clien
 		HostKeyAlgorithms: auth.SSH.HostKeyAlgorithms,
 	}
 
-	host := fmt.Sprintf("%s:%s", ipAddress, auth.Port)
-	client, err := ssh.Dial(auth.Protocol, host, sshConfig)
+	host := net.JoinHostPort(ipAddress, auth.Port)
+	dialer := net.Dialer{Timeout: auth.SSH.Timeout}
+	conn, err := dialer.DialContext(ctx, auth.Protocol, host)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to %s: %w", host, err)
 	}
 
-	return client, nil
+	// A zero timeout means no timeout of its own, as with ssh.Dial; ctx still applies.
+	var deadline time.Time
+	if auth.SSH.Timeout > 0 {
+		deadline = time.Now().Add(auth.SSH.Timeout)
+	}
+	if d, ok := ctx.Deadline(); ok && (deadline.IsZero() || d.Before(deadline)) {
+		deadline = d
+	}
+	// ssh.NewClientConn can't be canceled, but closing the connection makes
+	// its reads and writes fail.
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	if err := conn.SetDeadline(deadline); err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("failed to connect to %s: %w", host, err)
+	}
+	c, chans, reqs, err := ssh.NewClientConn(conn, host, sshConfig)
+	if err != nil {
+		_ = conn.Close()
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			err = ctxErr
+		}
+		return nil, fmt.Errorf("failed to connect to %s: %w", host, err)
+	}
+	// stop reports whether the close hook was prevented from running. If it
+	// already ran, the connection is closed even though the handshake finished.
+	if !stop() {
+		_ = c.Close()
+		return nil, fmt.Errorf("failed to connect to %s: %w", host, ctx.Err())
+	}
+	// The deadline only covers the handshake; the connection is long-lived.
+	if err := conn.SetDeadline(time.Time{}); err != nil {
+		_ = c.Close()
+		return nil, fmt.Errorf("failed to connect to %s: %w", host, err)
+	}
+	return ssh.NewClient(c, chans, reqs), nil
 }

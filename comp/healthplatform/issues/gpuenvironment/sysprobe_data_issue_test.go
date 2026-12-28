@@ -11,9 +11,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
 
-func TestBuildSystemProbeDataIssue(t *testing.T) {
+func TestBuildSystemProbeDataIssueFromFailures(t *testing.T) {
 	tests := []struct {
 		name          string
 		failures      []SystemProbeSourceFailure
@@ -87,9 +88,13 @@ func TestBuildSystemProbeDataIssue(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			issue, err := NewSystemProbeDataIssue().BuildIssue(tt.failures)
+			issue, err := NewSystemProbeDataIssue().BuildIssueFromFailures(tt.failures)
 			require.NoError(t, err)
 			require.NotNil(t, issue)
+
+			fromContext, err := NewSystemProbeDataIssue().BuildIssue(EncodeSourceFailures(tt.failures))
+			require.NoError(t, err)
+			assert.True(t, proto.Equal(issue, fromContext), "context and list builders must produce identical issues")
 
 			assert.Empty(t, issue.Id)
 			assert.Equal(t, SystemProbeDataIssueName, issue.IssueName)
@@ -130,16 +135,16 @@ func TestBuildSystemProbeDataIssue(t *testing.T) {
 	}
 }
 
-func TestBuildSystemProbeDataIssueInvalidInput(t *testing.T) {
-	_, err := NewSystemProbeDataIssue().BuildIssue(nil)
+func TestBuildSystemProbeDataIssueFromFailuresInvalidInput(t *testing.T) {
+	_, err := NewSystemProbeDataIssue().BuildIssueFromFailures(nil)
 	require.Error(t, err)
 
-	_, err = NewSystemProbeDataIssue().BuildIssue([]SystemProbeSourceFailure{{Source: "unknown"}})
+	_, err = NewSystemProbeDataIssue().BuildIssueFromFailures([]SystemProbeSourceFailure{{Source: "unknown"}})
 	require.Error(t, err)
 }
 
-func TestBuildSystemProbeDataIssueTruncatesError(t *testing.T) {
-	issue, err := NewSystemProbeDataIssue().BuildIssue([]SystemProbeSourceFailure{
+func TestBuildSystemProbeDataIssueFromFailuresTruncatesError(t *testing.T) {
+	issue, err := NewSystemProbeDataIssue().BuildIssueFromFailures([]SystemProbeSourceFailure{
 		{Source: SystemProbeSourceEBPF, ErrorClass: SystemProbeErrorOther, Error: strings.Repeat("x", 2*maxSystemProbeErrorLength)},
 	})
 	require.NoError(t, err)

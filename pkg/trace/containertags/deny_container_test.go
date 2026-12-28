@@ -78,11 +78,11 @@ func TestDeniedContainers_Concurrency(t *testing.T) {
 
 	start := time.Now()
 
-	for i := 0; i < concurrentCount; i++ {
+	for i := range concurrentCount {
 		go func(i int) {
 			defer wg.Done()
 			now := start.Add(time.Second)
-			for j := 0; j < 50; j++ {
+			for range 50 {
 				id := "shared-id"
 				if i%2 == 0 {
 					id = "unique-id"

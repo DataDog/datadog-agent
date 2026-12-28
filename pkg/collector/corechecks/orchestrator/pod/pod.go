@@ -10,6 +10,7 @@ package pod
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/benbjohnson/clock"
 	"go.uber.org/atomic"
@@ -23,6 +24,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/aggregator/sender"
 	"github.com/DataDog/datadog-agent/pkg/collector/check"
 	core "github.com/DataDog/datadog-agent/pkg/collector/corechecks"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/manifest"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
 	k8sProcessors "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors/k8s"
 	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
@@ -62,6 +64,9 @@ type Check struct {
 	cfg          config.Component
 	tagger       tagger.Component
 	agentVersion *model.AgentVersion
+
+	// manifestBuilder builds the pod manifests in the dedicated manifest pipeline, when it is enabled.
+	manifestBuilder *manifest.Builder
 }
 
 // Factory creates a new check factory
@@ -116,8 +121,12 @@ func (c *Check) Configure(
 		return errors.New("orchestrator check is configured but the cluster name is empty")
 	}
 
-	if c.processor == nil {
+	// With manifests_only, the check sends only the manifests of the dedicated manifest pipeline.
+	if c.processor == nil && !c.config.ManifestsOnly {
 		c.processor = processors.NewProcessor(k8sProcessors.NewPodHandlers(c.cfg, c.store, c.tagger))
+	}
+	if c.manifestBuilder == nil && c.config.ManifestPipelineEnabled {
+		c.manifestBuilder = manifest.NewBuilder(c.cfg, c.store, c.tagger)
 	}
 
 	if c.sender == nil {
@@ -186,7 +195,7 @@ func (c *Check) Run() error {
 			MsgGroupID:       groupID,
 			NodeType:         orchestrator.K8sPod,
 			ClusterID:        c.clusterID,
-			ManifestProducer: true,
+			ManifestProducer: c.manifestBuilder == nil,
 			Kind:             kubernetes.PodKind,
 			APIVersion:       utilTypes.PodVersion,
 			CollectorGroup:   utilTypes.PodGroup,
@@ -198,15 +207,35 @@ func (c *Check) Run() error {
 		SystemInfo: c.systemInfo,
 	}
 
-	processResult, listed, processed := c.processor.Process(ctx, podList)
-	if processed == -1 {
-		return errors.New("unable to process pods: a panic occurred")
+	var manifestMessages []model.MessageBody
+	if !c.config.ManifestsOnly {
+		processResult, listed, processed := c.processor.Process(ctx, podList)
+		if processed == -1 {
+			return errors.New("unable to process pods: a panic occurred")
+		}
+
+		orchestrator.SetCacheStats(listed, processed, ctx.NodeType)
+
+		c.sender.OrchestratorMetadata(processResult.MetadataMessages, c.clusterID, int(orchestrator.K8sPod))
+		manifestMessages = processResult.ManifestMessages
 	}
-
-	orchestrator.SetCacheStats(listed, processed, ctx.NodeType)
-
-	c.sender.OrchestratorMetadata(processResult.MetadataMessages, c.clusterID, int(orchestrator.K8sPod))
-	c.sender.OrchestratorManifest(processResult.ManifestMessages, c.clusterID)
+	if c.manifestBuilder != nil {
+		// The dedicated manifest pipeline processes the pods again, with its own cache of sent pods.
+		ctx.ManifestProducer = true
+		pods := make([]manifest.Object, 0, len(podList))
+		for _, pod := range podList {
+			pods = append(pods, pod)
+		}
+		manifests, err := c.manifestBuilder.Build(ctx, pods)
+		if err != nil {
+			return fmt.Errorf("unable to process pod manifests: %w", err)
+		}
+		if c.config.ManifestsOnly {
+			orchestrator.SetCacheStats(len(podList), len(manifests), ctx.NodeType)
+		}
+		manifestMessages = c.manifestBuilder.Messages(ctx, manifests)
+	}
+	c.sender.OrchestratorManifest(manifestMessages, c.clusterID)
 
 	return nil
 }

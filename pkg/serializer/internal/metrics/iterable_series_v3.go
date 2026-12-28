@@ -188,7 +188,7 @@ func newSeriesPayloadBuilderV3WithConfig(
 	maxUncompressedSize := config.GetInt("serializer_max_series_uncompressed_payload_size")
 	maxPointsPerPayload := config.GetInt("serializer_max_series_points_per_payload")
 
-	if level := config.GetInt("serializer_experimental_use_v3_api.compression_level"); level > 0 {
+	if level := config.GetInt("use_v3_api.compression_level"); level > 0 {
 		compression = selector.NewCompressor(config.GetString("serializer_compressor_kind"), level)
 	}
 
@@ -208,21 +208,21 @@ func newSketchesPayloadBuilderV3WithConfig(
 	pipelineConfig PipelineConfig,
 	pipelineContext *PipelineContext,
 ) (*payloadsBuilderV3, error) {
-	maxCompressedSize := config.GetInt("serializer_experimental_use_v3_api.sketches.max_compressed_payload_size")
+	maxCompressedSize := config.GetInt("use_v3_api.distributions.max_compressed_payload_size")
 	if maxCompressedSize <= 0 {
 		maxCompressedSize = config.GetInt("serializer_max_payload_size")
 	}
-	maxUncompressedSize := config.GetInt("serializer_experimental_use_v3_api.sketches.max_uncompressed_payload_size")
+	maxUncompressedSize := config.GetInt("use_v3_api.distributions.max_uncompressed_payload_size")
 	if maxUncompressedSize <= 0 {
 		maxUncompressedSize = config.GetInt("serializer_max_uncompressed_payload_size")
 	}
-	maxPointsPerPayload := config.GetInt("serializer_experimental_use_v3_api.sketches.max_points_per_payload")
+	maxPointsPerPayload := config.GetInt("use_v3_api.distributions.max_points_per_payload")
 	// Unlike series, sketches point limit is disabled by default.
 	if maxPointsPerPayload <= 0 {
 		maxPointsPerPayload = math.MaxInt
 	}
 
-	if level := config.GetInt("serializer_experimental_use_v3_api.compression_level"); level > 0 {
+	if level := config.GetInt("use_v3_api.compression_level"); level > 0 {
 		compression = selector.NewCompressor(config.GetString("serializer_compressor_kind"), level)
 	}
 
@@ -302,7 +302,7 @@ func (pb *payloadsBuilderV3) finishPayload() error {
 
 		compressedPayloadSize := pb.payloadHeaderSizeBound
 		uncompressedMetricDataSize := 0
-		for i := 0; i < numberOfColumns; i++ {
+		for i := range numberOfColumns {
 			uncompressedLen := pb.compressor.UncompressedLen(i)
 			compressedBytes := pb.compressor.CompressedBytes(i)
 
@@ -323,7 +323,7 @@ func (pb *payloadsBuilderV3) finishPayload() error {
 			return err
 		}
 
-		for i := 0; i < numberOfColumns; i++ {
+		for i := range numberOfColumns {
 			uncompressedLen := pb.compressor.UncompressedLen(i)
 			compressedBytes := pb.compressor.CompressedBytes(i)
 
@@ -597,7 +597,7 @@ func (pb *payloadsBuilderV3) WriteDDSketch(meta metrics.DistributionMetadata, nu
 	}
 
 	pb.sketchStats = pb.sketchStats[:0]
-	for i := 0; i < numPoints; i++ {
+	for i := range numPoints {
 		// Must not hold k and n across loop iterations.
 		ts, cnt, min, max, sum, _, k, n := points.GetDDSketchPoint(i)
 		pb.sketchStats = append(pb.sketchStats, v3SketchStat{cnt: cnt, min: min, max: max, sum: sum})
@@ -697,7 +697,7 @@ func (pb *payloadsBuilderV3) WriteOtelExplicitHistogram(
 
 	pointKind := pointKindZero
 
-	for i := 0; i < numPoints; i++ {
+	for i := range numPoints {
 		_, haveMin, haveMax, haveSum, min, max, sum, _, bounds, _ := points.GetOtelExplicitHistogramPoint(i)
 
 		if haveSum {
@@ -722,7 +722,7 @@ func (pb *payloadsBuilderV3) WriteOtelExplicitHistogram(
 
 	pb.txn.Int64(columnType, typeValue)
 
-	for i := 0; i < numPoints; i++ {
+	for i := range numPoints {
 		ts, haveMin, haveMax, haveSum, min, max, sum, cnt, bounds, counts := points.GetOtelExplicitHistogramPoint(i)
 
 		pb.writePointCommon(ts)
@@ -817,7 +817,7 @@ func (pb *payloadsBuilderV3) WriteOtelExponentialHistogram(
 
 	pointKind := pointKindZero
 
-	for i := 0; i < numPoints; i++ {
+	for i := range numPoints {
 		_, haveMin, haveMax, haveSum, min, max, sum, zeroThr, _, _, _, _, _, _, _ := points.GetOtelExponentialHistogramPoint(i)
 
 		if haveMin {
@@ -840,7 +840,7 @@ func (pb *payloadsBuilderV3) WriteOtelExponentialHistogram(
 
 	pb.txn.Int64(columnType, typeValue)
 
-	for i := 0; i < numPoints; i++ {
+	for i := range numPoints {
 		ts, haveMin, haveMax, haveSum, min, max, sum, zeroThr, cnt, zeroCnt, scale, posOffs, negOffs, posCnt, negCnt := points.GetOtelExponentialHistogramPoint(i)
 
 		pb.writePointCommon(ts)

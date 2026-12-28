@@ -8,6 +8,7 @@
 package severityeventsimpl
 
 import (
+	"slices"
 	"sync/atomic"
 
 	severityeventsdef "github.com/DataDog/datadog-agent/comp/anomalydetection/severityevents/def"
@@ -140,25 +141,13 @@ func eventDirection(from, to severityeventsdef.SeverityLevel) severityeventsdef.
 // EventFilterMatches reports whether evt matches filter.
 func EventFilterMatches(f severityeventsdef.SeverityEventFilter, evt severityeventsdef.SeverityEvent) bool {
 	if len(f.FromLevels) > 0 {
-		found := false
-		for _, l := range f.FromLevels {
-			if evt.FromLevel == l {
-				found = true
-				break
-			}
-		}
+		found := slices.Contains(f.FromLevels, evt.FromLevel)
 		if !found {
 			return false
 		}
 	}
 	if len(f.ToLevels) > 0 {
-		found := false
-		for _, l := range f.ToLevels {
-			if evt.ToLevel == l {
-				found = true
-				break
-			}
-		}
+		found := slices.Contains(f.ToLevels, evt.ToLevel)
 		if !found {
 			return false
 		}

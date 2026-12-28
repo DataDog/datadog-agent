@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"sync"
 	"time"
@@ -163,12 +164,8 @@ func (e *egress) tick() {
 	// Merge: active entries win over resolved tombstones for the same ID
 	// (a recurrence after a resolve is more recent than the tombstone).
 	merged := make(map[string]*healthplatform.Issue, count+len(e.resolved))
-	for id, issue := range e.resolved {
-		merged[id] = issue
-	}
-	for id, issue := range active {
-		merged[id] = issue
-	}
+	maps.Copy(merged, e.resolved)
+	maps.Copy(merged, active)
 
 	ctx, cancel := context.WithTimeout(context.Background(), sendTimeout)
 	defer cancel()
@@ -208,8 +205,7 @@ func classifySendError(err error) string {
 	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &timeout) && timeout.Timeout()) {
 		return "timeout"
 	}
-	var status *forwarderdef.StatusCodeError
-	if errors.As(err, &status) {
+	if status, ok := errors.AsType[*forwarderdef.StatusCodeError](err); ok {
 		switch {
 		case status.Code >= 400 && status.Code < 500:
 			return "http_4xx"

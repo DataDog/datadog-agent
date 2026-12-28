@@ -70,6 +70,7 @@ go_library(
         "@rules_go//go/platform:windows": [
             "//pkg/util/winutil",
             "@org_golang_x_sys//windows",
+            "@org_golang_x_sys//windows/registry",
             "@org_golang_x_sys//windows/svc",
             "@org_golang_x_sys//windows/svc/mgr",
         ],

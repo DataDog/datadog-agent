@@ -44,8 +44,18 @@ type anomalyAPIStateView struct {
 func (v anomalyAPIStateView) ListSeries(observerdef.SeriesFilter) []observerdef.SeriesMeta {
 	return []observerdef.SeriesMeta{v.meta}
 }
-func (v anomalyAPIStateView) GetSeriesRange(observerdef.SeriesRef, int64, int64, observerdef.Aggregate) *observerdef.Series {
+func (v anomalyAPIStateView) GetSeriesMeta(ref observerdef.SeriesRef) *observerdef.SeriesMeta {
+	if v.meta.Ref != ref {
+		return nil
+	}
+	meta := v.meta
+	return &meta
+}
+func (v anomalyAPIStateView) GetSeriesRange(observerdef.SeriesRef, int64, int64) *observerdef.Series {
 	return &v.series
+}
+func (v anomalyAPIStateView) PointCountUpTo(observerdef.SeriesRef, int64) int {
+	return len(v.series.Points)
 }
 func (v anomalyAPIStateView) MaxTimestamp() int64 { return v.anomaly.Timestamp }
 func (v anomalyAPIStateView) Anomalies() []observerdef.Anomaly {
@@ -114,9 +124,10 @@ func TestScoresSnapshotPreventsStorageReplacement(t *testing.T) {
 }
 
 func TestScoresAPIUsesOriginalScorerHistory(t *testing.T) {
+	ref42 := observerdef.SeriesRef(42)
 	anomaly := observerdef.Anomaly{
 		Source:       observerdef.SeriesDescriptor{Name: "cpu.user"},
-		SourceRef:    &observerdef.QueryHandle{Ref: 42, Aggregate: observerdef.AggregateAverage},
+		SourceRef:    &ref42,
 		DetectorName: "scanmw",
 		Timestamp:    900,
 	}
@@ -177,9 +188,10 @@ func TestScoresAPIUsesOriginalScorerHistory(t *testing.T) {
 }
 
 func TestAnomalyAPIEndpointsRenderTextAndKeepSourceMetadata(t *testing.T) {
-	source := observerdef.SeriesDescriptor{Namespace: "ns", Name: "cpu.user", Host: "web-1", Tags: tagset.CompositeTagsFromSlice([]string{"env:prod"}), Aggregate: observerdef.AggregateAverage}
+	ref42 := observerdef.SeriesRef(42)
+	source := observerdef.SeriesDescriptor{Namespace: "ns", Name: "cpu.user", Host: "web-1", Tags: tagset.CompositeTagsFromSlice([]string{"env:prod"})}
 	anomaly := observerdef.Anomaly{
-		Source: source, SourceRef: &observerdef.QueryHandle{Ref: 42, Aggregate: observerdef.AggregateAverage},
+		Source: source, SourceRef: &ref42,
 		DetectorName: "scanmw", Timestamp: 50,
 		DebugInfo: &observerdef.AnomalyDebugInfo{BaselineMedian: 10, CurrentValue: 25, PValue: 1e-8, EffectSize: 0.85, DeviationSigma: 5},
 	}
@@ -191,8 +203,8 @@ func TestAnomalyAPIEndpointsRenderTextAndKeepSourceMetadata(t *testing.T) {
 	}
 	tb := &Bench{debug: anomalyAPIDebugView{state: state}}
 	api := NewBenchAPI(tb)
-	wantTitle := "ScanMW changepoint: cpu.user:avg"
-	wantDescription := "cpu.user:avg increased (pre_median=10.0000, post_median=25.0000, p=1.00e-08, effect=0.85, 5.0 MADs)"
+	wantTitle := "ScanMW changepoint: cpu.user"
+	wantDescription := "cpu.user increased (pre_median=10.0000, post_median=25.0000, p=1.00e-08, effect=0.85, 5.0 MADs)"
 
 	read := func(call func(http.ResponseWriter)) map[string]any {
 		t.Helper()
@@ -205,16 +217,16 @@ func TestAnomalyAPIEndpointsRenderTextAndKeepSourceMetadata(t *testing.T) {
 	}
 
 	for name, call := range map[string]func(http.ResponseWriter){
-		"numeric marker": func(w http.ResponseWriter) { api.handleNumericSeriesData(w, 42, "avg", "42:avg") },
+		"numeric marker": func(w http.ResponseWriter) { api.handleNumericSeriesData(w, 42, "42") },
 		"named marker": func(w http.ResponseWriter) {
-			api.handleSeriesDataForSeries(w, "ns", "cpu.user:avg", "web-1", source.Tags.UnsafeToReadOnlySliceString(), "42:avg")
+			api.handleSeriesDataForSeries(w, "ns", "cpu.user", "web-1", source.Tags.UnsafeToReadOnlySliceString(), "42")
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			response := read(call)
 			marker := response["anomalies"].([]any)[0].(map[string]any)
 			require.Equal(t, wantTitle, marker["title"])
-			require.Equal(t, "42:avg", marker["sourceSeriesId"])
+			require.Equal(t, "42", marker["sourceSeriesId"])
 			require.Equal(t, "web-1", response["host"])
 			require.Equal(t, []any{"env:prod"}, response["tags"])
 		})
@@ -276,24 +288,13 @@ func TestSeriesAPIUsesStoredMetricTypeForEverySource(t *testing.T) {
 					MetricTypes []string `json:"metricTypes"`
 				}
 				require.NoError(t, json.Unmarshal(response.Body.Bytes(), &series))
-				isCounter := metricType == metrics.CountType || metricType == metrics.CounterType || metricType == metrics.MonotonicCountType
-				wantViews := 2
-				if isCounter {
-					wantViews++
-				}
-				require.Len(t, series, wantViews)
-				ids := make([]string, 0, len(series))
+				require.Len(t, series, 1)
 				want := metricType.String()
 				if metricType == observerdef.UnknownType {
 					want = "Unknown"
 				}
-				for _, entry := range series {
-					require.Equal(t, []string{want}, entry.MetricTypes)
-					ids = append(ids, entry.ID)
-				}
-				if isCounter {
-					require.Contains(t, ids, "42:sum", "counter anomalies must resolve to a catalog series")
-				}
+				require.Equal(t, []string{want}, series[0].MetricTypes)
+				require.Equal(t, "42", series[0].ID)
 			})
 		}
 	}
@@ -494,6 +495,123 @@ func TestScoresReplayTimingModes(t *testing.T) {
 			t.Fatal("replay did not score the anomaly")
 		})
 	}
+}
+
+func TestMatchesReplayScopeAndMetricDedup(t *testing.T) {
+	hostAnomaly := observerdef.Anomaly{
+		Timestamp: 100,
+		Source: observerdef.SeriesDescriptor{
+			Name: "system.cpu.user",
+			Tags: tagset.CompositeTagsFromSlice([]string{"host:web-1"}),
+		},
+	}
+	workloadAnomaly := observerdef.Anomaly{
+		Timestamp: 100,
+		Source: observerdef.SeriesDescriptor{
+			Name: "container.cpu.usage",
+			Tags: tagset.CompositeTagsFromSlice([]string{"kube_namespace:default"}),
+		},
+	}
+	svcAnomaly := observerdef.Anomaly{
+		Timestamp: 100,
+		Source: observerdef.SeriesDescriptor{
+			Name: "trace.http.request",
+			Tags: tagset.CompositeTagsFromSlice([]string{"service:checkout"}),
+		},
+	}
+	ignoredAnomaly := observerdef.Anomaly{
+		Timestamp: 100,
+		Source: observerdef.SeriesDescriptor{
+			Name: "datadog.agent.cpu",
+			Tags: tagset.CompositeTagsFromSlice([]string{"service:datadog-agent"}),
+		},
+	}
+
+	require.True(t, matchesReplayScope(hostAnomaly, "global"))
+	require.True(t, matchesReplayScope(hostAnomaly, "host"))
+	require.False(t, matchesReplayScope(hostAnomaly, "workload"))
+	require.False(t, matchesReplayScope(hostAnomaly, "services"))
+	require.False(t, matchesReplayScope(hostAnomaly, "service:checkout"))
+
+	require.True(t, matchesReplayScope(workloadAnomaly, "workload"))
+	require.False(t, matchesReplayScope(workloadAnomaly, "host"))
+	require.False(t, matchesReplayScope(workloadAnomaly, "services"))
+
+	require.True(t, matchesReplayScope(svcAnomaly, "services"))
+	require.True(t, matchesReplayScope(svcAnomaly, "service:checkout"))
+	require.False(t, matchesReplayScope(svcAnomaly, "service:orders"))
+
+	require.True(t, matchesReplayScope(ignoredAnomaly, "global"))
+	require.False(t, matchesReplayScope(ignoredAnomaly, "host"))
+	require.True(t, matchesReplayScope(ignoredAnomaly, "services"))
+	require.True(t, matchesReplayScope(ignoredAnomaly, "service:datadog-agent"))
+
+	require.True(t, scopeUsesMetricDedup("host"))
+	require.False(t, scopeUsesMetricDedup("workload"))
+	require.False(t, scopeUsesMetricDedup("services"))
+	require.False(t, scopeUsesMetricDedup("global"))
+	require.False(t, scopeUsesMetricDedup("service:checkout"))
+}
+
+func TestHandleScoresScoped(t *testing.T) {
+	hostAnomaly := observerdef.Anomaly{
+		Timestamp: 100,
+		Source: observerdef.SeriesDescriptor{
+			Name: "system.cpu.user",
+			Tags: tagset.CompositeTagsFromSlice([]string{"host:web-1"}),
+		},
+	}
+	workloadAnomaly := observerdef.Anomaly{
+		Timestamp: 105,
+		Source: observerdef.SeriesDescriptor{
+			Name: "container.cpu.usage",
+			Tags: tagset.CompositeTagsFromSlice([]string{"kube_namespace:default"}),
+		},
+	}
+	svcAnomaly := observerdef.Anomaly{
+		Timestamp: 110,
+		Source: observerdef.SeriesDescriptor{
+			Name: "trace.http.request",
+			Tags: tagset.CompositeTagsFromSlice([]string{"service:checkout"}),
+		},
+	}
+
+	api := &BenchAPI{
+		tb: &Bench{
+			debug: anomalyAPIDebugView{
+				state: anomalyAPIStateView{
+					anomalies: []observerdef.Anomaly{hostAnomaly, workloadAnomaly, svcAnomaly},
+					scorer: observerimpl.ScorerHistory{
+						Available: true,
+						Arrivals:  []observerdef.Anomaly{hostAnomaly, workloadAnomaly, svcAnomaly},
+						Advances: []observerimpl.ScorerHistoryAdvance{
+							{DataTime: 100, ArrivalEnd: 1},
+							{DataTime: 105, ArrivalEnd: 2},
+							{DataTime: 110, ArrivalEnd: 3},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	recorder := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/scores/scoped", strings.NewReader(`{"mode":"change-point"}`))
+	api.handleScoresScoped(recorder, req)
+	require.Equal(t, http.StatusOK, recorder.Code)
+
+	var resp scopedTimelineResponse
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &resp))
+	require.True(t, resp.Available)
+	require.Equal(t, int64(100), resp.TimelineStart)
+	require.Equal(t, int64(110), resp.TimelineEnd)
+	require.Len(t, resp.Rows, 3)
+	require.Equal(t, "host", resp.Rows[0].ID)
+	require.Equal(t, 1, resp.Rows[0].AnomalyCount)
+	require.Equal(t, "workload", resp.Rows[1].ID)
+	require.Equal(t, 1, resp.Rows[1].AnomalyCount)
+	require.Equal(t, "service:checkout", resp.Rows[2].ID)
+	require.Equal(t, 1, resp.Rows[2].AnomalyCount)
 }
 
 func TestScoresReplayScoringAlgorithm(t *testing.T) {

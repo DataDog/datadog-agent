@@ -12,11 +12,13 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"runtime"
 	"slices"
 	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
+	"unique"
 
 	model "github.com/DataDog/agent-payload/v5/process"
 	"github.com/stretchr/testify/assert"
@@ -40,9 +42,12 @@ import (
 	npcollectorimpl "github.com/DataDog/datadog-agent/comp/networkpath/npcollector/impl"
 	npmodel "github.com/DataDog/datadog-agent/comp/networkpath/npcollector/model"
 	"github.com/DataDog/datadog-agent/pkg/config/env"
+	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	"github.com/DataDog/datadog-agent/pkg/eventmonitor"
 	"github.com/DataDog/datadog-agent/pkg/network"
 	"github.com/DataDog/datadog-agent/pkg/network/dns"
+	"github.com/DataDog/datadog-agent/pkg/network/protocols"
+	"github.com/DataDog/datadog-agent/pkg/network/protocols/tls"
 	"github.com/DataDog/datadog-agent/pkg/process/util"
 	"github.com/DataDog/datadog-agent/pkg/process/util/api"
 	evmodel "github.com/DataDog/datadog-agent/pkg/security/secl/model"
@@ -463,6 +468,92 @@ func TestNetworkConnectionTags(t *testing.T) {
 	require.EqualValues(t, expectedTags, foundTags)
 }
 
+func TestNetworkConnectionCertTags(t *testing.T) {
+	p := makeConnections(4)
+	p[0].CertInfo = unique.Make(network.CertInfo{
+		SerialNumber: "0a03",
+		Algorithms:   network.CertAlgorithms{KeyAlgorithm: "ecdsa", Curve: "p256", SignatureAlgorithm: "ecdsa-sha384"},
+	})
+	p[1].PeerCertInfo = unique.Make(network.CertInfo{
+		Algorithms: network.CertAlgorithms{KeyAlgorithm: "rsa", KeySize: 2048, SignatureAlgorithm: "sha256-rsa"},
+		IssuerAKI:  "e40fc638a8bdda66661fe7d5e28493c0e90d2064",
+	})
+	// p[2] has no certificate
+	// p[3] has TLS tags too, so both certs' tags are merged into the TLS tags' map
+	p[3].TLSTags = tls.Tags{ChosenVersion: 0x0304, CipherSuite: 0x1301}
+	p[3].CertInfo = p[0].CertInfo
+	p[3].PeerCertInfo = p[1].PeerCertInfo
+
+	d := mockDirectSender(t, nil)
+	conns := &network.Connections{BufferedData: network.BufferedData{Conns: p}}
+	payloads := slices.Collect(d.batches(conns, 1))
+	require.Len(t, payloads, 1)
+	m, err := model.DecodeMessage(payloads[0])
+	require.NoError(t, err)
+	c, ok := m.Body.(*model.CollectorConnections)
+	require.True(t, ok)
+	require.Len(t, c.Connections, 4)
+
+	assert.ElementsMatch(t, []string{
+		"tls_cert_serial:0a03",
+		"tls_cert_key_algorithm:ecdsa",
+		"tls_cert_curve:p256",
+		"tls_cert_signature_algorithm:ecdsa-sha384",
+	}, c.GetConnectionsTags(c.Connections[0].TagsIdx))
+	assert.ElementsMatch(t, []string{
+		"tls_peer_cert_key_algorithm:rsa",
+		"tls_peer_cert_key_size:2048",
+		"tls_peer_cert_signature_algorithm:sha256-rsa",
+		"tls_peer_cert_issuer_aki:e40fc638a8bdda66661fe7d5e28493c0e90d2064",
+		"tls_peer_chain_algs:rsa-2048_sha256-rsa",
+	}, c.GetConnectionsTags(c.Connections[1].TagsIdx))
+	assert.Empty(t, c.GetConnectionsTags(c.Connections[2].TagsIdx))
+	assert.ElementsMatch(t, []string{
+		"tls.version:tls_1.3",
+		"tls.cipher_suite_id:0x1301",
+		"tls_cert_serial:0a03",
+		"tls_cert_key_algorithm:ecdsa",
+		"tls_cert_curve:p256",
+		"tls_cert_signature_algorithm:ecdsa-sha384",
+		"tls_peer_cert_key_algorithm:rsa",
+		"tls_peer_cert_key_size:2048",
+		"tls_peer_cert_signature_algorithm:sha256-rsa",
+		"tls_peer_cert_issuer_aki:e40fc638a8bdda66661fe7d5e28493c0e90d2064",
+		"tls_peer_chain_algs:rsa-2048_sha256-rsa",
+	}, c.GetConnectionsTags(c.Connections[3].TagsIdx))
+}
+
+func TestNetworkConnectionTagsTLSPreexisting(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("pre-existing connections are not detected on Windows")
+	}
+
+	p := makeConnections(3)
+	for i := range p {
+		p[i].Type = network.TCP
+		p[i].ProtocolStack = protocols.Stack{Encryption: protocols.TLS}
+	}
+	// p[0] was already established when first seen and has no hello tags
+	p[1].Monotonic.TCPEstablished = 1
+	p[1].TLSTags = tls.Tags{ChosenVersion: 0x0304}
+	// p[2] is new and still mid-handshake
+	p[2].Monotonic.TCPEstablished = 1
+
+	d := mockDirectSender(t, nil)
+	conns := &network.Connections{BufferedData: network.BufferedData{Conns: p}}
+	payloads := slices.Collect(d.batches(conns, 1))
+	require.Len(t, payloads, 1)
+	m, err := model.DecodeMessage(payloads[0])
+	require.NoError(t, err)
+	c, ok := m.Body.(*model.CollectorConnections)
+	require.True(t, ok)
+	require.Len(t, c.Connections, 3)
+
+	assert.Contains(t, c.GetConnectionsTags(c.Connections[0].TagsIdx), tls.TagTLSPreexisting)
+	assert.NotContains(t, c.GetConnectionsTags(c.Connections[1].TagsIdx), tls.TagTLSPreexisting)
+	assert.NotContains(t, c.GetConnectionsTags(c.Connections[2].TagsIdx), tls.TagTLSPreexisting)
+}
+
 type fakeEventMonitor struct{}
 
 func (f *fakeEventMonitor) AddEventConsumerHandler(_ eventmonitor.EventConsumerHandler) error {
@@ -782,6 +873,46 @@ func TestResolveDestinationContainerIDsReattributedTunnelLegs(t *testing.T) {
 	assert.Equal(t, "pod-b", conns[0].ContainerID.Dest.Get().(string))
 	require.NotNil(t, conns[1].ContainerID.Dest)
 	assert.Equal(t, "pod-a", conns[1].ContainerID.Dest.Get().(string))
+}
+
+// TestContainerResolverTaggingWindowFallbacks verifies that a container
+// qualifies for the tagDuration window with a start time or only a creation
+// time, and does not with neither.
+func TestContainerResolverTaggingWindowFallbacks(t *testing.T) {
+	// Push the agent start time outside the tag window so only the
+	// containers' own timestamps can qualify them.
+	pkgconfigsetup.StartTime = time.Now().Add(-2 * time.Hour)
+	t.Cleanup(func() { pkgconfigsetup.StartTime = time.Now() })
+
+	r := newContainerResolver(nil, time.Hour)
+
+	recentlyStarted := &workloadmeta.Container{
+		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "recent"},
+		State:    workloadmeta.ContainerState{StartedAt: time.Now().Add(-time.Minute)},
+	}
+	creationOnly := &workloadmeta.Container{
+		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "creation-only"},
+		State:    workloadmeta.ContainerState{CreatedAt: time.Now().Add(-time.Minute)},
+	}
+	unknownStart := &workloadmeta.Container{
+		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "unknown"},
+		State:    workloadmeta.ContainerState{},
+	}
+
+	r.process(workloadmeta.EventBundle{
+		Ch: make(chan struct{}),
+		Events: []workloadmeta.Event{
+			{Type: workloadmeta.EventTypeSet, Entity: recentlyStarted},
+			{Type: workloadmeta.EventTypeSet, Entity: creationOnly},
+			{Type: workloadmeta.EventTypeSet, Entity: unknownStart},
+		},
+	})
+
+	assert.True(t, r.shouldTagContainer(intern.GetByString("recent")))
+	assert.True(t, r.shouldTagContainer(intern.GetByString("creation-only")),
+		"a container with only a creation time qualifies through the fallback")
+	assert.False(t, r.shouldTagContainer(intern.GetByString("unknown")),
+		"a container with neither timestamp must not enter the tag window")
 }
 
 // keyPerDestCollector keys every connection by its own destination, so a decoded

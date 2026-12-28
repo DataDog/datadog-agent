@@ -580,3 +580,70 @@ func TestNewDefaultProvider_DomainAllowlistReplacesHTTPAllowlist(t *testing.T) {
 			"private_action_runner.domain_allowlist": []string{host}})), redirector.URL, `domain "localhost" is not allowed`)
 	})
 }
+
+func TestNewDefaultProvider_HTTPAllowlistChecksRedirects(t *testing.T) {
+	var targetHits atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		targetHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(target.Close)
+	targetURL, err := url.Parse(target.URL)
+	require.NoError(t, err)
+	host := targetURL.Hostname()
+	// Same listener, named by a hostname that only some allowlists below list.
+	renamed := strings.Replace(target.URL, host, "localhost", 1)
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/away":
+			http.Redirect(w, r, renamed+"/info", http.StatusFound)
+		case "/moved":
+			http.Redirect(w, r, "/final", http.StatusFound)
+		default:
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	t.Cleanup(redirector.Close)
+
+	clients := func(t *testing.T, allowlist []string) map[string]HTTPClient {
+		provider := NewDefaultProvider(config.New(parconfigmock.New(map[string]any{"private_action_runner.http_allowlist": allowlist})))
+		defaultClient, err := provider.NewDefaultClient()
+		require.NoError(t, err)
+		customClient, err := provider.NewClient(&RunnerHttpClientConfig{})
+		require.NoError(t, err)
+		return map[string]HTTPClient{"default client": defaultClient, "custom client": customClient}
+	}
+
+	t.Run("refuses redirect to unlisted host", func(t *testing.T) {
+		for name, client := range clients(t, []string{host}) {
+			t.Run(name, func(t *testing.T) {
+				_, err := doGet(t, client, redirector.URL+"/away")
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "not allowed by runner policy")
+			})
+		}
+		assert.Zero(t, targetHits.Load(), "a redirect target outside http_allowlist must not be requested")
+	})
+
+	t.Run("follows redirect on the same host", func(t *testing.T) {
+		for name, client := range clients(t, []string{host}) {
+			t.Run(name, func(t *testing.T) {
+				status, err := doGet(t, client, redirector.URL+"/moved")
+				require.NoError(t, err)
+				assert.Equal(t, http.StatusOK, status)
+			})
+		}
+	})
+
+	t.Run("follows redirect to listed host", func(t *testing.T) {
+		before := targetHits.Load()
+		for name, client := range clients(t, []string{host, "localhost"}) {
+			t.Run(name, func(t *testing.T) {
+				status, err := doGet(t, client, redirector.URL+"/away")
+				require.NoError(t, err)
+				assert.Equal(t, http.StatusOK, status)
+			})
+		}
+		assert.Equal(t, before+2, targetHits.Load())
+	})
+}

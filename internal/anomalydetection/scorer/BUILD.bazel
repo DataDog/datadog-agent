@@ -8,6 +8,7 @@ go_library(
         "output_types.go",
         "score.go",
         "score_no_faults.go",
+        "score_scoped.go",
         "score_tp.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/internal/anomalydetection/scorer",
@@ -198,7 +199,9 @@ dd_agent_go_test(
     name = "scorer_test",
     srcs = [
         "score_no_faults_test.go",
+        "score_scoped_test.go",
         "score_test.go",
     ],
     embed = [":scorer_lib"],
+    deps = ["//internal/anomalydetection/scorer/scoring"],
 )

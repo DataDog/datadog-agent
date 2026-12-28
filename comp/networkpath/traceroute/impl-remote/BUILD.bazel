@@ -28,6 +28,7 @@ dd_agent_go_test(
         "//comp/core/log/mock",
         "//pkg/networkpath/payload",
         "//pkg/networkpath/traceroute/config",
+        "//pkg/system-probe/api/module",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ],

@@ -7,6 +7,11 @@ package procutil
 
 import (
 	"flag"
+	"fmt"
+	"math/rand/v2"
+	"runtime"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -312,6 +317,164 @@ func TestDisallowListedArgs(t *testing.T) {
 	}
 }
 
+// TestScrubCommandFlagValue checks that a flag that names a secret, hidden as
+// the value of the key before it, still hides its own value.
+func TestScrubCommandFlagValue(t *testing.T) {
+	scrubber := NewDefaultDataScrubber()
+	longFlag := "--" + strings.Repeat("x", maxFlagLen-len("--api_key")) + "api_key"
+	for _, tt := range []struct{ cmdline, want []string }{
+		{[]string{"mysql --password --api_key KEY"}, []string{"mysql", "--password", "********", "********"}},
+		{[]string{"app", "--password", "--secret", "--api_key", "KEY"}, []string{"app", "--password", "********", "********", "********"}},
+		{[]string{"app --password --api_key 'a b' next"}, []string{"app", "--password", "********", "********", "next"}},
+		{[]string{"app --password --api_key password hunter2"}, []string{"app", "--password", "********", "********", "********"}},
+		{[]string{"app", "--password", "--secret", "apikey", "KEY"}, []string{"app", "--password", "********", "********", "********"}},
+		{[]string{"agent", "--api_key", "my_api_key_prod", "--port", "8080"}, []string{"agent", "--api_key", "********", "--port", "8080"}},
+		{[]string{"mysql --password --api_key \"my key\""}, []string{"mysql", "--password", "********", "********"}},
+		{[]string{"mysql --password --api_key  KEY"}, []string{"mysql", "--password", "********", "", "********"}},
+		{[]string{"mysql --password --api_key\n    KEY"}, []string{"mysql", "--password", "********\n", "", "", "", "********"}},
+		{[]string{"app --password=--api_key input.txt"}, []string{"app", "--password=********", "input.txt"}},
+		{[]string{"app --secret --api_key:x next"}, []string{"app", "--secret", "********", "next"}},
+		{[]string{"mysql --password \"--api_key\" KEY"}, []string{"mysql", "--password", "********", "********"}},
+		{[]string{"\"app.exe\"", "\"--password\"", "\"--api_key\"", "\"KEY\""}, []string{"\"app.exe\"", "\"--password\"", "********", "********"}},
+		{[]string{"mysql --password \"-x password\" next"}, []string{"mysql", "--password", "********", "next"}},
+		{[]string{"mysql --password --api_key\tabc=def ghi"}, []string{"mysql", "--password", "********\t********", "ghi"}},
+		{[]string{"app --password:--api_key input.txt"}, []string{"app", "--password:********", "input.txt"}},
+		{[]string{"mysql --password --api_key\tKEY next"}, []string{"mysql", "--password", "********\t********", "next"}},
+		{[]string{"mysql --password --api_key KEY\tnext"}, []string{"mysql", "--password", "********", "********\tnext"}},
+		{[]string{"mysql --password \"--api_key\":KEY next"}, []string{"mysql", "--password", "********:********", "next"}},
+		{[]string{"mysql --password \"--api_key\"=KEY next"}, []string{"mysql", "--password", "********=********", "next"}},
+		{[]string{"mysql --password \"--api_key\"\"\" KEY next"}, []string{"mysql", "--password", "********\"\"", "********", "next"}},
+		{[]string{"mysql --password '--api_key' KEY"}, []string{"mysql", "--password", "********", "********"}},
+		{[]string{"mysql --password '\"--api_key KEY"}, []string{"mysql", "--password", "********", "********"}},
+		{[]string{"mysql --password \"--stripetoken\" KEY"}, []string{"mysql", "--password", "********", "********"}},
+		{[]string{`app.exe --password \"--api_key\" KEY`}, []string{"app.exe", "--password", "********", "********"}},
+		{[]string{"powershell -Command mysql --password `\"--api_key`\" KEY"}, []string{"powershell", "-Command", "mysql", "--password", "********", "********"}},
+		{[]string{"app --password " + longFlag + " KEY"}, []string{"app", "--password", "********", "********"}},
+	} {
+		got, changed := scrubber.ScrubCommand(tt.cmdline)
+		assert.Equal(t, tt.want, got, "ScrubCommand(%q)", tt.cmdline)
+		assert.True(t, changed, "ScrubCommand(%q) changed", tt.cmdline)
+	}
+}
+
+// TestScrubCommandReportsStars checks that a value that already reads ********
+// counts as found.
+func TestScrubCommandReportsStars(t *testing.T) {
+	cmdline := []string{"app", "--password", "********"}
+	got, changed := NewDefaultDataScrubber().ScrubCommand(cmdline)
+	assert.Equal(t, cmdline, got)
+	assert.True(t, changed)
+}
+
+// TestScrubCommandKeepsLoop checks that ScrubCommand hides each marker that
+// scrubCommandLoop hides, and scrubs as it does unless a value it hides is a
+// flag that names a secret.
+func TestScrubCommandKeepsLoop(t *testing.T) {
+	scrubber := NewDefaultDataScrubber()
+	// secretFlag reports whether a pattern reads f, v with its quotes trimmed,
+	// as a key at the start of " f x", for a v that holds no = or :.
+	secretFlag := func(v string) bool {
+		f := strings.Trim(v, quotes)
+		if !strings.HasPrefix(f, "-") && !strings.HasPrefix(f, "/") || strings.ContainsAny(v, "=:") {
+			return false
+		}
+		for _, p := range scrubber.SensitivePatterns {
+			if m := p.Re.FindStringIndex(" " + f + " x"); m != nil && m[0] == 0 {
+				return true
+			}
+		}
+		return false
+	}
+	r := rand.New(rand.NewPCG(1, 2))
+	for n := 0; n < 5000; n++ {
+		cmdline, markers := randomCmdline(r)
+		want, values, wantChanged := scrubCommandLoop(scrubber, cmdline)
+		got, gotChanged := scrubber.ScrubCommand(cmdline)
+		if gotChanged != wantChanged {
+			t.Fatalf("ScrubCommand(%q) changed = %v, want %v", cmdline, gotChanged, wantChanged)
+		}
+		assertHidesMarkers(t, "ScrubCommand", cmdline, got, want, markers)
+		if !slices.ContainsFunc(values, secretFlag) && !slices.Equal(got, want) {
+			t.Fatalf("ScrubCommand(%q) = %q, want %q", cmdline, got, want)
+		}
+	}
+}
+
+// scrubCommandLoop scrubs cmdline with one ReplaceAllString call per pattern,
+// each reading the line the calls before it left. It returns the values the
+// calls replaced too.
+func scrubCommandLoop(ds *DataScrubber, cmdline []string) (scrubbed, values []string, changed bool) {
+	raw := strings.Join(cmdline, " ")
+	lower := strings.ToLower(raw)
+	for _, pattern := range ds.SensitivePatterns {
+		if !strings.Contains(lower, pattern.FastCheck) {
+			continue
+		}
+		value := pattern.Re.SubexpIndex("value")
+		for _, m := range pattern.Re.FindAllStringSubmatch(raw, -1) {
+			values = append(values, m[value])
+			changed = true
+		}
+		raw = pattern.Re.ReplaceAllString(raw, "${key}${delimiter}********")
+	}
+	if !changed {
+		return cmdline, nil, false
+	}
+	return strings.Split(raw, " "), values, true
+}
+
+// randomCmdline returns a command line made by r of keys, quotes, delimiters,
+// blanks, and markers M0Z, M1Z, and so on, that the patterns read as values.
+func randomCmdline(r *rand.Rand) (cmdline, markers []string) {
+	words := []string{"--password", "password=", "password", "--api_key", "apikey", "-secret", "--\u017fecret", "--credentials", "--stripetoken", "/p", "-c", "sh", "x", "'", "\"", "\\", "`", "=", ":", " ", "\t", "\n"}
+	cmdline = make([]string, 1+r.IntN(5))
+	for i := range cmdline {
+		var b strings.Builder
+		for range 1 + r.IntN(5) {
+			if r.IntN(3) == 0 {
+				m := fmt.Sprintf("M%dZ", len(markers))
+				markers = append(markers, m)
+				b.WriteString(m)
+			} else {
+				b.WriteString(words[r.IntN(len(words))])
+			}
+			if r.IntN(2) == 0 {
+				b.WriteByte(' ')
+			}
+		}
+		cmdline[i] = b.String()
+	}
+	return cmdline, markers
+}
+
+// assertHidesMarkers checks that got, which name returned for cmdline, shows
+// only markers that want shows, and each of them whole.
+func assertHidesMarkers(t *testing.T, name string, cmdline, got, want, markers []string) {
+	t.Helper()
+	joinedWant, joinedGot := strings.Join(want, " "), strings.Join(got, " ")
+	shown := 0
+	for _, m := range markers {
+		if !strings.Contains(joinedGot, m) {
+			continue
+		}
+		if !strings.Contains(joinedWant, m) {
+			t.Fatalf("%s(%q) = %q shows %s, which %q hides", name, cmdline, got, m, want)
+		}
+		shown += len(m)
+	}
+	// Only markers hold M, Z and digits, so any more of them in the output
+	// belong to a marker shown in part.
+	kept := strings.Map(func(r rune) rune {
+		if r == 'M' || r == 'Z' || '0' <= r && r <= '9' {
+			return r
+		}
+		return -1
+	}, joinedGot)
+	if len(kept) != shown {
+		t.Fatalf("%s(%q) = %q shows part of a marker", name, cmdline, got)
+	}
+}
+
 func TestDisallowListedArgsWhenDisabled(t *testing.T) {
 	cases := []struct {
 		cmdline       []string
@@ -426,6 +589,57 @@ func TestScrubWithCache(t *testing.T) {
 	}
 	assert.Equal(t, len(testProcs), len(scrubber.seenProcess))
 	assert.Equal(t, sensible, len(scrubber.scrubbedCmdlines))
+}
+
+// TestScrubProcessCommandRescrub checks that a process whose command line
+// changes under the same pid and create time, as after an exec, is scrubbed
+// again.
+func TestScrubProcessCommandRescrub(t *testing.T) {
+	scrubber := NewDefaultDataScrubber()
+	p := &Process{Pid: 1, Stats: &Stats{CreateTime: 1}}
+	for _, tt := range []struct{ cmdline, want []string }{
+		{[]string{"sh", "wrapper.sh"}, []string{"sh", "wrapper.sh"}},
+		{[]string{"mysqld", "--user=mysql"}, []string{"mysqld", "--user=mysql"}},
+		{[]string{"mysqld", "--password=hunter2"}, []string{"mysqld", "--password=********"}},
+		{[]string{"mysqld", "--user=mysql"}, []string{"mysqld", "--user=mysql"}},
+		{[]string{"echo", "--pass", "word=hunter2"}, []string{"echo", "--pass", "word=hunter2"}},
+		{[]string{"echo", "--password=hunter2"}, []string{"echo", "--password=********"}},
+		{longCmdline("--port=1"), longCmdline("--port=1")},
+		{longCmdline("--password=hunter2"), longCmdline("--password=********")},
+	} {
+		p.Cmdline = tt.cmdline
+		assert.Equal(t, tt.want, scrubber.ScrubProcessCommand(p), "ScrubProcessCommand(%q)", tt.cmdline)
+	}
+}
+
+// TestScrubProcessCommandCacheHit checks that a known command line comes
+// from the cache: only the cache can hide its secret once the patterns go.
+func TestScrubProcessCommandCacheHit(t *testing.T) {
+	scrubber := NewDefaultDataScrubber()
+	p := &Process{Pid: 1, Stats: &Stats{CreateTime: 1}, Cmdline: []string{"mysqld", "--user=mysql"}}
+	assert.Equal(t, []string{"mysqld", "--user=mysql"}, scrubber.ScrubProcessCommand(p))
+	p.Cmdline = []string{"mysqld", "--password=hunter2"}
+	want := []string{"mysqld", "--password=********"}
+	assert.Equal(t, want, scrubber.ScrubProcessCommand(p))
+	scrubber.SensitivePatterns = nil
+	assert.Equal(t, want, scrubber.ScrubProcessCommand(p))
+}
+
+// longCmdline returns a command line of 101 arguments that ends with last.
+func longCmdline(last string) []string {
+	cmdline := []string{"app"}
+	for i := 1; i < 100; i++ {
+		cmdline = append(cmdline, fmt.Sprintf("--opt%d", i))
+	}
+	return append(cmdline, last)
+}
+
+// TestCmdlineSum checks that the sum tells arguments apart where their bytes
+// run together.
+func TestCmdlineSum(t *testing.T) {
+	assert.NotEqual(t, cmdlineSum([]string{"ab", "c"}), cmdlineSum([]string{"a", "bc"}))
+	assert.NotEqual(t, cmdlineSum([]string{"a b"}), cmdlineSum([]string{"a", "b"}))
+	assert.Equal(t, cmdlineSum([]string{"a", "bc"}), cmdlineSum([]string{"a", "bc"}))
 }
 
 func TestWordToFastChecker(t *testing.T) {
@@ -555,4 +769,57 @@ func benchmarkWithoutCache(b *testing.B) {
 		}
 	}
 	avoidOptimization = r
+}
+
+// BenchmarkScrubArgs compares scrubArgs with ScrubCommand on the command
+// lines of several arguments in setupTestProcessesForBench, the ones that
+// ScrubProcessCommand passes to scrubArgs on Linux.
+func BenchmarkScrubArgs(b *testing.B) {
+	customSensitiveWords := []string{
+		"*consul_token",
+		"*dd_password",
+		"*blocked_from_yaml",
+	}
+	scrubber := NewDefaultDataScrubber()
+	scrubber.AddCustomSensitiveWords(customSensitiveWords)
+	var cmdlines [][]string
+	for _, p := range setupTestProcessesForBench() {
+		if len(p.Cmdline) > 1 {
+			cmdlines = append(cmdlines, p.Cmdline)
+		}
+	}
+	for _, bm := range []struct {
+		name  string
+		scrub func([]string) ([]string, bool)
+	}{
+		{"ScrubCommand", scrubber.ScrubCommand},
+		{"scrubArgs", scrubber.scrubArgs},
+	} {
+		b.Run(bm.name, func(b *testing.B) {
+			var r []string
+			for n := 0; n < b.N; n++ {
+				for _, c := range cmdlines {
+					r, _ = bm.scrub(c)
+				}
+			}
+			avoidOptimization = r
+		})
+	}
+}
+
+func TestScrubProcessCommandArguments(t *testing.T) {
+	for i, tt := range []struct{ cmdline, linux, joined []string }{
+		{[]string{"agent --password my pass"}, []string{"agent", "--password", "********", "pass"}, []string{"agent", "--password", "********", "pass"}},
+		{[]string{"agent", "--password=my pass"}, []string{"agent", "--password=********"}, []string{"agent", "--password=********", "pass"}},
+		{[]string{"agent", "--password", "my pass"}, []string{"agent", "--password", "********"}, []string{"agent", "--password", "********", "pass"}},
+	} {
+		p := &Process{Pid: int32(i + 1), Cmdline: tt.cmdline, Stats: &Stats{CreateTime: 1}}
+		want := tt.joined
+		if runtime.GOOS == "linux" {
+			want = tt.linux
+		}
+		assert.Equal(t, want, NewDefaultDataScrubber().ScrubProcessCommand(p), "ScrubProcessCommand(%q)", tt.cmdline)
+		got, _ := NewDefaultDataScrubber().ScrubCommand(tt.cmdline)
+		assert.Equal(t, tt.joined, got, "ScrubCommand(%q)", tt.cmdline)
+	}
 }

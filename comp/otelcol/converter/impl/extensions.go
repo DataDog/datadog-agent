@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"go.opentelemetry.io/collector/confmap"
 	"go.uber.org/zap"
@@ -221,6 +222,76 @@ func (c *ddConverter) setDatadogExtensionHostname(ctx context.Context, conf *con
 			c.logger.Warn("Could not set the hostname on the datadog extension",
 				zap.String("extension", id), zap.Error(err))
 		}
+	}
+}
+
+// setDatadogExtensionTopology sets gateway_service and gateway_destination from
+// otelcollector.gateway.service and otelcollector.gateway.destination on every
+// datadog extension in conf that leaves them empty; an explicit value wins. It
+// covers user-declared extensions, which the converter otherwise reuses as is,
+// so that Fleet Automation can join collectors into a gateway topology. It must
+// only be called with a non-nil coreConfig.
+func (c *ddConverter) setDatadogExtensionTopology(conf *confmap.Conf) {
+	fields := map[string]string{
+		"gateway_service":     c.gatewayService(),
+		"gateway_destination": c.gatewayDestination(),
+	}
+	if fields["gateway_service"] == "" && fields["gateway_destination"] == "" {
+		return
+	}
+	for id, cfg := range findComps(conf.ToStringMap(), datadogName, "extensions") {
+		patch := map[string]any{}
+		for field, value := range fields {
+			if value == "" {
+				continue
+			}
+			if current, ok := cfg[field]; ok && current != nil && current != "" {
+				continue
+			}
+			patch[field] = value
+		}
+		if len(patch) == 0 {
+			continue
+		}
+		if err := conf.Merge(confmap.NewFromStringMap(map[string]any{
+			"extensions": map[string]any{id: patch},
+		})); err != nil && c.logger != nil {
+			c.logger.Warn("Could not set the gateway topology on the datadog extension",
+				zap.String("extension", id), zap.Error(err))
+		}
+	}
+}
+
+// setTelemetryResourceClusterName sets k8s.cluster.name in service::telemetry::resource
+// from the Agent's cluster_name when conf has a datadog extension. That extension
+// reports the collector's telemetry resource as its collector_resource_attributes,
+// which is where Fleet Automation reads the cluster name the gateway topology is
+// matched within. A k8s.cluster.name the user sets, even to null to drop it, wins.
+// The collector's own internal telemetry gets the attribute too. It must only be
+// called with a non-nil coreConfig.
+func (c *ddConverter) setTelemetryResourceClusterName(conf *confmap.Conf) {
+	clusterName := strings.TrimSpace(c.coreConfig.GetString("cluster_name"))
+	if clusterName == "" {
+		return
+	}
+	stringMapConf := conf.ToStringMap()
+	if len(findComps(stringMapConf, datadogName, "extensions")) == 0 {
+		return
+	}
+	service, _ := stringMapConf["service"].(map[string]any)
+	telemetry, _ := service["telemetry"].(map[string]any)
+	resource, _ := telemetry["resource"].(map[string]any)
+	if _, ok := resource[opampAttrK8sClusterName]; ok {
+		return
+	}
+	if err := conf.Merge(confmap.NewFromStringMap(map[string]any{
+		"service": map[string]any{
+			"telemetry": map[string]any{
+				"resource": map[string]any{opampAttrK8sClusterName: clusterName},
+			},
+		},
+	})); err != nil && c.logger != nil {
+		c.logger.Warn("Could not set k8s.cluster.name on the collector telemetry resource", zap.Error(err))
 	}
 }
 

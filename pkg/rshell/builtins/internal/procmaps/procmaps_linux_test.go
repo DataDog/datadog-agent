@@ -115,7 +115,7 @@ Private_Dirty:        50 kB
 
 func TestMaxMappingsCap(t *testing.T) {
 	var b []byte
-	for i := 0; i < MaxMappings+10; i++ {
+	for i := range MaxMappings + 10 {
 		start := i * 0x1000
 		end := start + 0x1000
 		b = append(b, []byte(hexRange(start, end)+" rw-p 00000000 00:00 0\n")...)

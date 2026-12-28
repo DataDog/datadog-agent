@@ -26,9 +26,7 @@ omnibus/
 │   ├── ddot-deb/
 │   ├── ddot-rpm/
 │   ├── installer-deb/
-│   ├── installer-rpm/
-│   ├── iot-agent-deb/
-│   └── iot-agent-rpm/
+│   └── installer-rpm/
 ├── resources/      ← Static assets (macOS entitlements, etc.)
 ├── files/          ← Static files bundled into packages
 ├── lib/            ← Ruby helpers (ostools.rb, project_helpers.rb, custom packagers)
@@ -43,7 +41,6 @@ Each `.rb` file defines one top-level distributable and its Bazel counterpart:
 |---|---|---|
 | `agent.rb` | `//packages/agent/linux:{debian,rpm}` | Mostly migrated |
 | `dogstatsd.rb` | `//packages/dogstatsd:{debian,rpm}` | Skeleton only |
-| `iot-agent.rb` | `//packages/iot:{debian,rpm}` | Skeleton only |
 | `ddot.rb` | `//packages/ddot:{debian,rpm}` | Binary and example config; FIPS, Windows and dependency version stamping pending |
 | `installer.rb` | *(not yet started)* | Not started |
 | `agent-binaries.rb` | *(not yet started)* | Not started |
@@ -60,7 +57,6 @@ Each `.rb` file fetches and builds one component. Key recipes and their Bazel eq
 | `python3.rb` | `//packages/install_dir/embedded:all_files` (via `@cpython`) |
 | `installer.rb` | *(pending)* |
 | `datadog-dogstatsd.rb` | *(pending — part of `//packages/dogstatsd`)* |
-| `datadog-iot-agent.rb` | *(pending — part of `//packages/iot`)* |
 | `datadog-otel-agent.rb` | `//packages/ddot:ddot_components` |
 
 ## How Omnibus Builds Work

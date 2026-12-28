@@ -1,0 +1,26 @@
+load("@rules_python//python:py_test.bzl", "py_test")
+
+py_test(
+    name = "depguard_test",
+    srcs = ["depguard_test.py"],
+    args = [
+        "$(rootpath @com_github_golangci_golangci_lint_v2//cmd/golangci-lint)",
+        "$(rootpath @go_work_sdk//:bin/go)",
+        "$(rootpath //:.golangci.yml)",
+    ],
+    data = [
+        "//:.golangci.yml",
+        "@com_github_golangci_golangci_lint_v2//cmd/golangci-lint",
+        "@go_work_sdk//:ROOT",
+        "@go_work_sdk//:bin/go",
+        "@go_work_sdk//:headers",
+        "@go_work_sdk//:libs",
+        "@go_work_sdk//:srcs",
+        "@go_work_sdk//:tools",
+    ],
+    target_compatible_with = select({
+        "@platforms//os:linux": [],
+        "@platforms//os:macos": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+)

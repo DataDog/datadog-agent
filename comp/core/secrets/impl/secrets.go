@@ -45,6 +45,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/scrubber"
+	"github.com/DataDog/datadog-agent/pkg/util/secret"
 )
 
 const auditFileBasename = "secret-audit-file.json"
@@ -578,7 +579,7 @@ func (r *secretResolver) Resolve(data []byte, origin string, imageName string, k
 
 	w := &utils.Walker{
 		Resolver: func(path []string, value string) (string, error) {
-			if ok, handle := utils.IsEnc(value); ok {
+			if ok, handle := secret.ParseEnc(value); ok {
 				if !r.shouldResolvedSecret(handle, origin, imageName, kubeNamespace) {
 					return value, nil
 				}
@@ -634,7 +635,7 @@ func (r *secretResolver) Resolve(data []byte, origin string, imageName string, k
 		}
 
 		w.Resolver = func(_ []string, value string) (string, error) {
-			if ok, handle := utils.IsEnc(value); ok {
+			if ok, handle := secret.ParseEnc(value); ok {
 				if !r.shouldResolvedSecret(handle, origin, imageName, kubeNamespace) {
 					return value, nil
 				}

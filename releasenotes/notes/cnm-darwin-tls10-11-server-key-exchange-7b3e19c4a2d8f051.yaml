@@ -1,0 +1,7 @@
+---
+enhancements:
+  - |
+    Cloud Network Monitoring on macOS now reads the ServerKeyExchange of TLS 1.0 and 1.1
+    connections, as it already did for TLS 1.2. Connections that use an ECDHE cipher suite
+    report the named curve in the ``tls.key_exchange_group`` tag, and those that use a DHE
+    cipher suite report the server's prime size in the ``tls.dhe_prime_bits`` tag.

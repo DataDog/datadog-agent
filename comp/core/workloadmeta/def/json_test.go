@@ -12,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/DataDog/datadog-agent/pkg/languagedetection/languagemodels"
 )
 
 func TestContainerJSONMarshaling(t *testing.T) {
@@ -128,6 +130,31 @@ func TestKubernetesPodJSONMarshaling(t *testing.T) {
 	assert.True(t, ok)
 	assert.Equal(t, "container-1", container["ID"])
 	assert.Equal(t, "nginx", container["Name"])
+}
+
+func TestKubernetesDeploymentJSONMarshaling(t *testing.T) {
+	deployment := &KubernetesDeployment{
+		EntityID: EntityID{
+			Kind: KindKubernetesDeployment,
+			ID:   "default/test-deployment",
+		},
+		InjectableLanguages: languagemodels.ContainersLanguages{
+			*languagemodels.NewContainer("app"):     {languagemodels.Java: {}, languagemodels.Python: {}},
+			*languagemodels.NewInitContainer("app"): {languagemodels.Ruby: {}},
+		},
+		DetectedLanguages: languagemodels.ContainersLanguages{
+			*languagemodels.NewContainer("app"): {languagemodels.Go: {}},
+		},
+	}
+
+	jsonBytes, err := json.Marshal(deployment)
+	require.NoError(t, err)
+
+	var result map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(jsonBytes, &result))
+
+	assert.JSONEq(t, `{"app": {"java": {}, "python": {}}, "init.app": {"ruby": {}}}`, string(result["InjectableLanguages"]))
+	assert.JSONEq(t, `{"app": {"go": {}}}`, string(result["DetectedLanguages"]))
 }
 
 func TestWorkloadDumpStructuredResponseJSONMarshaling(t *testing.T) {

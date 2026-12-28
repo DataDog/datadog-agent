@@ -7,7 +7,6 @@ go_library(
         "controller_util.go",
         "controllers.go",
         "hpa_controller.go",
-        "instrumentation_controller.go",
         "metadata_controller.go",
         "metadata_controller_nocompile.go",
         "names.go",
@@ -18,10 +17,8 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//comp/autoscaling/datadogclient/def",
-        "//comp/core/telemetry/def",
         "//comp/core/workloadmeta/def",
         "//pkg/clusteragent/autoscaling/custommetrics",
-        "//pkg/clusteragent/instrumentation",
         "//pkg/config/setup",
         "//pkg/errors",
         "//pkg/util/cache",

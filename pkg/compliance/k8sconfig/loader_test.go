@@ -1403,8 +1403,7 @@ func TestComponentFlags(t *testing.T) {
 		require.Contains(t, componentFlags, name)
 		kinds := componentFlags[name]
 		typ := reflect.TypeOf(config)
-		for i := range typ.NumField() {
-			f := typ.Field(i)
+		for f := range typ.Fields() {
 			flag, _, _ := strings.Cut(f.Tag.Get("json"), ",")
 			flag = "--" + flag
 			switch kind := kinds[flag]; {

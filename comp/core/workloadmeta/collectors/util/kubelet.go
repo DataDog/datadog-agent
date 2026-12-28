@@ -90,6 +90,7 @@ func ParseKubeletPods(pods []*kubelet.Pod, collectEphemeralContainers bool, stor
 			ephemeralContainerStatuses = convertContainerStatuses(pod.Status.EphemeralContainers)
 		}
 
+		podInitContainers = orderPodContainers(pod.Spec.InitContainers, podInitContainers)
 		podContainers = orderPodContainers(pod.Spec.Containers, podContainers)
 
 		GPUVendors := getGPUVendorsFromContainers(initContainerEvents, containerEvents)
@@ -156,6 +157,9 @@ func ParseKubeletPods(pods []*kubelet.Pod, collectEphemeralContainers bool, stor
 			NodeName:                   pod.Spec.NodeName,
 			HostIP:                     pod.Status.HostIP,
 			HostNetwork:                pod.Spec.HostNetwork,
+			HostPID:                    pod.Spec.HostPID,
+			HostIPC:                    pod.Spec.HostIPC,
+			HostUsers:                  pod.Spec.HostUsers,
 			InitContainerStatuses:      convertContainerStatuses(pod.Status.InitContainers),
 			ContainerStatuses:          convertContainerStatuses(pod.Status.Containers),
 			EphemeralContainerStatuses: ephemeralContainerStatuses,
@@ -292,16 +296,15 @@ func parsePodContainers(
 			})
 		}
 
+		// The kubelet API reports no container creation time.
 		containerState := workloadmeta.ContainerState{}
 		if st := container.State.Running; st != nil {
 			containerState.Running = true
 			containerState.Status = workloadmeta.ContainerStatusRunning
 			containerState.StartedAt = st.StartedAt
-			containerState.CreatedAt = st.StartedAt // CreatedAt not available
 		} else if st := container.State.Terminated; st != nil {
 			containerState.Running = false
 			containerState.Status = workloadmeta.ContainerStatusStopped
-			containerState.CreatedAt = st.StartedAt
 			containerState.StartedAt = st.StartedAt
 			containerState.FinishedAt = st.FinishedAt
 		}

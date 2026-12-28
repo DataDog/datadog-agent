@@ -288,10 +288,7 @@ func (ctx *CWSPtracerCtx) sendMessagesLoop() error {
 }
 
 func (ctx *CWSPtracerCtx) handleClientConnection() {
-	ctx.wg.Add(1)
-	go func() {
-		defer ctx.wg.Done()
-
+	ctx.wg.Go(func() {
 		for {
 			// wait for the client to be ready or stopped
 			if err := ctx.waitClientToBeReady(); err != nil {
@@ -308,7 +305,7 @@ func (ctx *CWSPtracerCtx) handleClientConnection() {
 			logger.Debugf("try to reconnect to system-probe...")
 			ctx.tryReconnectClient()
 		}
-	}()
+	})
 
 }
 

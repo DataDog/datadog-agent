@@ -25,8 +25,7 @@ func ExtractNetworkPolicy(ctx processors.ProcessorContext, n *networkingv1.Netwo
 		Spec:     extractNetworkPolicySpec(&n.Spec),
 	}
 
-	networkPolicy.Tags = append(networkPolicy.Tags, transformers.RetrieveUnifiedServiceTags(n.ObjectMeta.Labels)...)
-	networkPolicy.Tags = append(networkPolicy.Tags, transformers.RetrieveTeamTag(n.ObjectMeta.Labels, n.ObjectMeta.Annotations)...)
+	networkPolicy.Tags = append(networkPolicy.Tags, transformers.RetrieveResourceTags(n.ObjectMeta.Labels, n.ObjectMeta.Annotations)...)
 
 	return &networkPolicy
 }

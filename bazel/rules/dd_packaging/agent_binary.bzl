@@ -4,7 +4,7 @@ This macro centralizes the standard treatment a binary gets on its way into
 a distributable package.  For one binary it generates a three-target chain:
 
     <binary>
-      -> <name>_rpath      rewrite_rpath (enabled on linux_fips unless overridden)
+      -> <name>_rpath      rewrite_rpath (always enabled on linux_fips; opt-in via patch_rpath elsewhere)
       -> <name>_stripped   dd_strip_symbols: split into a stripped binary and
                            a debug-symbols file
       -> <name>            pkg_files installing the stripped binary
@@ -23,7 +23,7 @@ and intact Go providers.
 
 load("@rules_pkg//pkg:mappings.bzl", "pkg_attributes", "pkg_files")
 load("//bazel/rules/dd_strip:dd_strip.bzl", "dd_strip_symbols")
-load("//bazel/rules/rewrite_rpath:rewrite_rpath.bzl", "rewrite_rpath")
+load("//bazel/rules/rewrite_rpath:rewrite_rpath.bzl", "EMBEDDED_LIB_DIR", "rewrite_rpath")
 
 def _agent_binary_for_package_impl(
         name,
@@ -38,10 +38,6 @@ def _agent_binary_for_package_impl(
 
     The chain is: rpath rewrite -> strip/symbol-split -> pkg_files.
     """
-    enabled = True if patch_rpath else select({
-        "//packages/agent:linux_fips": True,
-        "//conditions:default": False,
-    })
 
     # pkg_files places the binary at <prefix>/<binary basename> (its
     # strip_prefix defaults to files_only), so the directory it installs
@@ -50,10 +46,18 @@ def _agent_binary_for_package_impl(
     rewrite_rpath(
         name = name + "_rpath",
         destination = "{install_dir}/" + prefix,
-        enabled = enabled,
+        enabled = True if patch_rpath else select({
+            "//packages/agent:linux_fips": True,
+            "//conditions:default": False,
+        }),
         inputs = [target],
+        rpath = select({
+            "//packages/agent:linux_fips": "{EMBEDDED_LIB_DIRS}",
+            "//conditions:default": EMBEDDED_LIB_DIR,
+        }),
         tags = ["manual"],
         target_compatible_with = target_compatible_with,
+        toolchains = ["@@//bazel/rules/variables"],
         use_relative_rpaths = use_relative_rpaths,
     )
 
@@ -100,7 +104,7 @@ When False (the default), rewriting is still enabled on //packages/agent:linux_f
             configurable = False,
         ),
         "use_relative_rpaths": attr.bool(
-            doc = """Forwarded to rewrite_rpath; only used when patch_rpath is True.""",
+            doc = """Forwarded to rewrite_rpath; only used when rpath rewriting is enabled.""",
             default = False,
         ),
         "target_compatible_with": attr.label_list(

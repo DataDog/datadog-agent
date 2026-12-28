@@ -14,7 +14,7 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/resources/gcp"
 )
 
-func NewLinuxInstance(e gcp.Environment, name string, imageName string, startupScript string, instanceType string, nestedVirt bool, labels map[string]string, opts ...pulumi.ResourceOption) (*compute.Instance, error) {
+func NewLinuxInstance(e gcp.Environment, name string, imageName string, startupScript string, instanceType string, nestedVirt bool, diskType string, labels map[string]string, opts ...pulumi.ResourceOption) (*compute.Instance, error) {
 
 	sshPublicKey, err := utils.GetSSHPublicKey(e.DefaultPublicKeyPath())
 	if err != nil {
@@ -58,6 +58,7 @@ func NewLinuxInstance(e gcp.Environment, name string, imageName string, startupS
 					"my_label": pulumi.String("value"),
 				},
 				Size: pulumi.Int(100),
+				Type: utils.StringPtr(diskType),
 			},
 		},
 		Metadata: metadata,

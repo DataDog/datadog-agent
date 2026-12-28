@@ -455,10 +455,7 @@ func compareKeyBytes(line []byte, cfg *uniqConfig) []byte {
 		s = skipFieldsBytesN(s, cfg.skipFields)
 	}
 	if cfg.skipChars > 0 && len(s) > 0 {
-		skip := cfg.skipChars
-		if skip > int64(len(s)) {
-			skip = int64(len(s))
-		}
+		skip := min(cfg.skipChars, int64(len(s)))
 		s = s[skip:]
 	}
 	if cfg.checkChars >= 0 && cfg.checkChars < int64(len(s)) {

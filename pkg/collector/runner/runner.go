@@ -121,7 +121,7 @@ func (r *Runner) addMissingWorkersLocked() {
 	}
 
 	workersToAdd := desiredNumWorkers - currentWorkers
-	for idx := 0; idx < workersToAdd; idx++ {
+	for range workersToAdd {
 		worker, err := r.newWorker(r.pendingChecksChan, false)
 		if err == nil {
 			r.workers[worker.ID] = worker

@@ -15,13 +15,6 @@ load("@dd_release_json//:release_json.bzl", "release_json")
 load("//bazel/rules/rewrite_rpath:rewrite_rpath.bzl", "EMBEDDED_LIB_DIR")
 load("//tasks:agent_payload_version.bzl", "AGENT_PAYLOAD_VERSION")
 
-# The location where the product should be installed on a user system.
-DEFAULT_PRODUCT_DIR = "/opt/datadog-agent"
-
-# The place we will install to if we run bazel pkg_install without a destdir.
-# We use /tmp for lack of a better safe space.
-DEFAULT_OUTPUT_CONFIG_DIR = "/tmp"
-
 DdBuildTimeInfo = provider(
     doc = "A dict of common build-time substitution values, computed once from " +
           "the build environment (env vars, release.json, build settings).",
@@ -124,9 +117,7 @@ def _variables_impl(ctx):
     values = {}
     values.update(compute_version_variables())
 
-    install_dir = DEFAULT_PRODUCT_DIR
-    if ctx.attr._install_dir and BuildSettingInfo in ctx.attr._install_dir:
-        install_dir = ctx.attr._install_dir[BuildSettingInfo].value
+    install_dir = ctx.attr._install_dir[BuildSettingInfo].value
     values["install_dir"] = install_dir
     embedded_lib_dirs = [EMBEDDED_LIB_DIR.format(install_dir = install_dir)]
 
@@ -145,15 +136,7 @@ def _variables_impl(ctx):
                 EMBEDDED_LIB_DIR.format(install_dir = paths.join(paths.dirname(install_dir), "stable")),
             )
     values["agent_package_version"] = agent_package_version
-
-    output_config_dir = DEFAULT_OUTPUT_CONFIG_DIR
-    if ctx.attr._output_config_dir and BuildSettingInfo in ctx.attr._output_config_dir:
-        output_config_dir = ctx.attr._output_config_dir[BuildSettingInfo].value.rstrip("/")
-    values["output_config_dir"] = output_config_dir
-
-    # TODO: decide if we should default etc to the output base or relative to install_dir.
-    # There are use cases for either. For now, we are relative to the output base.
-    values["etc_dir"] = output_config_dir + "/etc/datadog-agent"
+    values["etc_dir"] = ctx.attr.etc_dir
 
     return [
         DdBuildTimeInfo(values = values),
@@ -170,8 +153,7 @@ and version-stamping rules, and returns them as a DdBuildTimeInfo provider.
 
 Values provided:
   install_dir:  The value of the flag //:install_dir
-  output_config_dir: The value of the flag //:output_config_dir
-  etc_dir: output_config_dir + "/etc/datadog-agent"
+  etc_dir: The value of the etc_dir attribute
   build_version: The pipeline build version (PACKAGE_VERSION), raw.
   base_branch: Agent base branch from release.json.
   milestone: Next product milestone version from release.json.
@@ -186,8 +168,8 @@ Values provided:
     otherwise.
 """,
     attrs = {
+        "etc_dir": attr.string(doc = "The config root on the target system."),
         "_install_dir": attr.label(default = "//:install_dir"),
-        "_output_config_dir": attr.label(default = "//:output_config_dir"),
         "_windows": attr.label(default = "@platforms//os:windows"),
     },
 )

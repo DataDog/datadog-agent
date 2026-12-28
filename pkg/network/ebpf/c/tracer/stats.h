@@ -281,7 +281,11 @@ static __always_inline void update_conn_stats(conn_tuple_t *t, size_t sent_bytes
     }
     barrier_var(val);
 
-    SSL_report_cert(val);
+    // Connection setup (tcp_finish_connect, which can run in softirq, and accept) carries no
+    // handshake data, and the current task there needn't be the one inside the SSL call.
+    if (segs_type != PACKET_COUNT_NONE) {
+        SSL_report_cert(val);
+    }
 
     if (is_protocol_classification_supported()) {
         update_protocol_classification_information(t, val);

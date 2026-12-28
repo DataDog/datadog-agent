@@ -51,25 +51,29 @@ func ExtractDaemonSet(ctx processors.ProcessorContext, ds *appsv1.DaemonSet) *mo
 	}
 
 	if len(ds.Status.Conditions) > 0 {
-		dsConditions, conditionTags := extractDaemonSetConditions(ds)
-		daemonSet.Conditions = dsConditions
-		daemonSet.Tags = append(daemonSet.Tags, conditionTags...)
+		daemonSet.Conditions = extractDaemonSetConditions(ds)
 	}
 
 	daemonSet.Spec.ResourceRequirements = ExtractPodTemplateResourceRequirements(ds.Spec.Template)
 
-	daemonSet.Tags = append(daemonSet.Tags, transformers.RetrieveUnifiedServiceTags(ds.ObjectMeta.Labels)...)
-	daemonSet.Tags = append(daemonSet.Tags, transformers.RetrieveTeamTag(ds.ObjectMeta.Labels, ds.ObjectMeta.Annotations)...)
+	daemonSet.Tags = append(daemonSet.Tags, DaemonSetTags(ds)...)
 
 	return &daemonSet
 }
 
-// extractDaemonSetConditions iterates over daemonset conditions and returns:
-// - the payload representation of those conditions
-// - the list of tags that will enable pod filtering by condition
-func extractDaemonSetConditions(p *appsv1.DaemonSet) ([]*model.DaemonSetCondition, []string) {
+// DaemonSetTags returns the tags that the content of the resource gives: its condition tags, unified service tags and
+// team tag.
+func DaemonSetTags(p *appsv1.DaemonSet) []string {
+	var tags []string
+	for _, condition := range p.Status.Conditions {
+		tags = append(tags, createConditionTag(string(condition.Type), string(condition.Status)))
+	}
+	return append(tags, transformers.RetrieveResourceTags(p.ObjectMeta.Labels, p.ObjectMeta.Annotations)...)
+}
+
+// extractDaemonSetConditions returns the payload representation of the conditions.
+func extractDaemonSetConditions(p *appsv1.DaemonSet) []*model.DaemonSetCondition {
 	conditions := make([]*model.DaemonSetCondition, 0, len(p.Status.Conditions))
-	conditionTags := make([]string, 0, len(p.Status.Conditions))
 
 	for _, condition := range p.Status.Conditions {
 		c := &model.DaemonSetCondition{
@@ -83,10 +87,7 @@ func extractDaemonSetConditions(p *appsv1.DaemonSet) ([]*model.DaemonSetConditio
 		}
 
 		conditions = append(conditions, c)
-
-		conditionTag := createConditionTag(string(condition.Type), string(condition.Status))
-		conditionTags = append(conditionTags, conditionTag)
 	}
 
-	return conditions, conditionTags
+	return conditions
 }

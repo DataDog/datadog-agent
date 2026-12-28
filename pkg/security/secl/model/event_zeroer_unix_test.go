@@ -53,7 +53,7 @@ func unclearedSharedFields(e *Event) []string {
 func TestEventZeroer_SharedFieldsAlwaysCleared(t *testing.T) {
 	zero := NewEventZeroer()
 
-	for evtType := UnknownEventType; evtType < MaxAllEventType; evtType++ {
+	for evtType := range MaxAllEventType {
 		t.Run(evtType.String(), func(t *testing.T) {
 			e := createFullyPopulatedEvent()
 			e.Type = uint32(evtType)

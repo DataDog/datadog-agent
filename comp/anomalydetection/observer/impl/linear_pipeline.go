@@ -49,11 +49,11 @@ type LinearPipelineConfig struct {
 	HoltResidual *LinearHoltResidualConfig `json:"holt_residual,omitempty"`
 }
 
-// DefaultLinearPipelineConfig disables linear routing by default and configures
-// a 25% minimum relative slope change gate for slope ScanMW when enabled.
+// DefaultLinearPipelineConfig enables linear routing by default and configures
+// a 25% minimum relative slope change gate for slope ScanMW.
 func DefaultLinearPipelineConfig() LinearPipelineConfig {
 	return LinearPipelineConfig{
-		Enabled:           false,
+		Enabled:           true,
 		MinRelativeChange: defaultLinearMinRelativeChange,
 	}
 }
@@ -164,6 +164,30 @@ func newLinearPipeline(detector linearDetector, cfg LinearPipelineConfig) (*Line
 		gate = &relativeChangeGate{minChange: cfg.MinRelativeChange}
 	}
 	return &LinearPipeline{detector: detector, gate: gate}, nil
+}
+
+// effectiveConfig builds the post-normalization LinearPipelineConfig lazily from
+// the live detector. Kept alongside newLinearDetector so detector selection and
+// effective-config resolution stay in sync.
+func (p *LinearPipeline) effectiveConfig() LinearPipelineConfig {
+	cfg := LinearPipelineConfig{Enabled: true}
+	if p.gate != nil {
+		cfg.MinRelativeChange = p.gate.minChange
+	}
+	switch d := p.detector.(type) {
+	case *ScanMWDetector:
+		cfg.ScanMW = &LinearScanMWConfig{
+			MinPoints:  d.config.MinPoints,
+			MaxPoints:  d.config.MaxPoints,
+			MinSegment: d.config.MinSegment,
+		}
+	case *HoltResidualDetector:
+		cfg.HoltResidual = &LinearHoltResidualConfig{
+			WarmupPoints:   d.config.WarmupPoints,
+			ResidualWindow: d.config.ResidualWindow,
+		}
+	}
+	return cfg
 }
 
 // Name identifies the composed workflow and its detector, e.g.

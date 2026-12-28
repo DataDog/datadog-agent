@@ -276,7 +276,7 @@ func TestErrortrackingHealthIsIndependent(t *testing.T) {
 	require.True(t, a.newErrortrackingFlag().IsHealthy())
 
 	sndr.fail.Store(true)
-	for i := 0; i < maxConsecutiveFlushFailures; i++ {
+	for i := range maxConsecutiveFlushFailures {
 		assert.True(t, a.newErrortrackingFlag().IsHealthy(), "still healthy after %d failures", i)
 		a.SubmitErrorLog(errorLog("x"))
 		a.flushErrortracking(context.Background())
@@ -292,7 +292,7 @@ func TestErrortrackingHealthIsIndependent(t *testing.T) {
 
 	// Switching on again starts from a clean signal.
 	sndr.fail.Store(true)
-	for i := 0; i < maxConsecutiveFlushFailures; i++ {
+	for range maxConsecutiveFlushFailures {
 		a.SubmitErrorLog(errorLog("x"))
 		a.flushErrortracking(context.Background())
 	}
@@ -329,10 +329,8 @@ func TestSetErrortracking_ConcurrentToggleAndSubmit(t *testing.T) {
 
 	var producers sync.WaitGroup
 	stop := make(chan struct{})
-	for p := 0; p < 4; p++ {
-		producers.Add(1)
-		go func() {
-			defer producers.Done()
+	for range 4 {
+		producers.Go(func() {
 			for {
 				select {
 				case <-stop:
@@ -341,19 +339,17 @@ func TestSetErrortracking_ConcurrentToggleAndSubmit(t *testing.T) {
 					a.SubmitErrorLog(errortracking.ErrorLog{})
 				}
 			}
-		}()
+		})
 	}
 
 	var togglers sync.WaitGroup
-	for g := 0; g < 3; g++ {
-		togglers.Add(1)
-		go func() {
-			defer togglers.Done()
-			for i := 0; i < 50; i++ {
+	for range 3 {
+		togglers.Go(func() {
+			for i := range 50 {
 				setErrortrackingKey(a, i%2 == 0)
 				a.flushErrortracking(context.Background())
 			}
-		}()
+		})
 	}
 	togglers.Wait()
 	close(stop)

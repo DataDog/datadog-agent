@@ -81,7 +81,7 @@ func TestBoundedBufferCapacityNeverExceedsLimit(t *testing.T) {
 	for _, limit := range []int{0, 5, 65, 1001, 2*readChunkBytes + 3} {
 		t.Run(strconv.Itoa(limit), func(t *testing.T) {
 			b := &boundedBuffer{maxBytes: limit}
-			for i := 0; i < limit; i++ {
+			for range limit {
 				_, err := b.Write([]byte("x"))
 				require.NoError(t, err)
 				require.LessOrEqual(t, b.buf.Cap(), limit)
@@ -1152,7 +1152,7 @@ func TestProcessFileInPlaceCapturesCompleteOriginalOnEarlyQuit(t *testing.T) {
 	const trailingLines = 100_000
 	var sb strings.Builder
 	sb.WriteString("first\n")
-	for i := 0; i < trailingLines; i++ {
+	for range trailingLines {
 		sb.WriteString("the rest of the file that must still be captured for restore\n")
 	}
 	original := sb.String()

@@ -1,0 +1,64 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+enhancements:
+  - |
+    TLS certificate collection in Cloud Network Monitoring now takes the first
+    certificate a server sends as its certificate, so a CA certificate used as
+    the server certificate is reported. It reads RSA-PSS signature hashes,
+    version 1 certificates, and certificates with more than 24 extensions, and
+    names SHA-1, MD5, DSA, secp256k1, and Brainpool algorithms. The certificate
+    map is now sized by the new ``network_config.cert_collection_max_tracked_certs``
+    setting. When it is unset, the map is the larger of 4096 and
+    ``system_probe_config.max_tracked_connections`` divided by 32, the previous
+    size, so it never shrinks on upgrade. A set value is capped at the larger of
+    65536 and that previous size.
+upgrade:
+  - |
+    Each connection tracked by Cloud Network Monitoring takes 8 more bytes of
+    kernel memory (about 512 KB at the default
+    ``system_probe_config.max_tracked_connections``), whether or not TLS
+    certificate collection is enabled. The bytes hold a slot reserved for the
+    certificate the process receives, which nothing fills yet.
+  - |
+    With TLS certificate collection enabled in Cloud Network Monitoring, its
+    kernel maps grow from about 1.2 MB to about 6.7 MB at the default settings,
+    counting each entry's header:
+    4096 certificate entries instead of 2048, 8192 handshake states, and 8192
+    last-seen entries. Each certificate counted by
+    ``network_config.cert_collection_max_tracked_certs`` adds about 0.6 KB, and
+    the handshake state map holds 8192 states, about 4.2 MB, or
+    ``system_probe_config.max_tracked_connections`` divided by 32 if larger.
+    Both grow with ``system_probe_config.max_tracked_connections``: at 4194304
+    tracked connections the maps take about 148 MB instead of about 74 MB.
+    To keep the previous footprint there, set
+    ``network_config.cert_collection_max_tracked_certs`` to 4096, which gives
+    about 70 MB.
+  - |
+    Some TLS certificate tag values in Cloud Network Monitoring change.
+    RSA-PSS signatures include their hash, for example ``sha256-rsa-pss``
+    instead of ``rsa-pss``. Algorithms reported as ``oid-<dotted>`` are now
+    named, for example ``sha1-rsa``, ``dsa``, and ``brainpoolp256r1``.
+    ``tls_ca_*`` tags come from the first certificate sent after the server's
+    certificate. ``tls_cert_serial`` drops the leading ``00`` byte of a serial
+    whose high bit is set, matching ``openssl x509 -serial``.
+fixes:
+  - |
+    TLS certificate collection in Cloud Network Monitoring no longer drops the
+    certificate of a long-lived connection about 2 minutes after its handshake.
+  - |
+    Cloud Network Monitoring now sends TLS certificate tags when
+    ``network_config.direct_send`` is enabled, its default on Linux.
+  - |
+    Cloud Network Monitoring no longer merges connections with different TLS
+    certificates when it rolls up connections by port.
+  - |
+    TLS certificate collection in Cloud Network Monitoring now reads
+    certificates valid past 2049, whose dates RFC 5280 encodes as
+    GeneralizedTime, instead of dropping them, and reads UTCTime dates from
+    1950 to 1968 as such rather than as 2050 to 2068.

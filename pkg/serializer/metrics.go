@@ -7,11 +7,8 @@ package serializer
 
 import (
 	"fmt"
-	"math/rand/v2"
 	"slices"
 	"strings"
-
-	"github.com/google/uuid"
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	"github.com/DataDog/datadog-agent/comp/core/log/def"
@@ -50,12 +47,6 @@ func metricsUseV3(r resolver.DomainResolver, config config.Component, logger log
 		return false
 	}
 
-	if kind == metricsKindSketches && slices.Contains(
-		config.GetStringSlice("serializer_experimental_use_v3_api.sketches.endpoints"),
-		r.GetConfigName()) {
-		return true
-	}
-
 	endpointsKey := fmt.Sprintf("use_v3_api.%s.endpoints", kind)
 	endpoints := config.GetStringMapString(endpointsKey)
 	if value, ok := endpoints[r.GetConfigName()]; ok {
@@ -79,7 +70,7 @@ func (s *Serializer) warnZlibDisablesV3() {
 	s.zlibV3WarnOnce.Do(func() {
 		s.logger.Info(
 			"the active metrics compressor is zlib (deflate); disabling v3 metrics intake " +
-				"(use_v3_api.* and serializer_experimental_use_v3_api.*.endpoints are ignored). " +
+				"(use_v3_api.* settings are ignored). " +
 				"Switch to zstd to use the v3 endpoint.")
 	})
 }
@@ -106,64 +97,6 @@ func vectorSeriesUseV3(config config.Component) bool {
 	return config.GetBool("vector.metrics.use_v3_api.series")
 }
 
-// metricsShadowSampleRate returns the per-flush probability of also sending
-// this kind of metrics to v3beta as a validation shadow when v3 is not the
-// authoritative endpoint. Series shadowing is retired: the series rollout is
-// driven by use_v3_api.series, so it never samples.
-func metricsShadowSampleRate(config config.Component, kind metricsKind) float64 {
-	if kind == metricsKindSeries {
-		return 0
-	}
-	return config.GetFloat64("serializer_experimental_use_v3_api.sketches.shadow_sample_rate")
-}
-
-// v3BetaShadowEndpoint returns the v3beta shadow endpoint for a metrics kind,
-// with the sketches route overridable via beta_route.
-func v3BetaShadowEndpoint(config config.Component, kind metricsKind) transaction.Endpoint {
-	switch kind {
-	case metricsKindSeries:
-		return endpoints.V3BetaSeriesEndpoint
-	case metricsKindSketches:
-		route := config.GetString("serializer_experimental_use_v3_api.sketches.beta_route")
-		return transaction.Endpoint{Route: route, Name: endpoints.V3BetaSketchSeriesEndpoint.Name}
-	default:
-		panic("invalid metricsKind value")
-	}
-}
-
-// metricsShadowSites returns the list of Datadog sites for which v3beta shadow
-// sampling is enabled for this kind. Sites are matched against the resolved v2
-// destination via configutils.ExtractSiteFromURL. Defaults to US1 only.
-func metricsShadowSites(config config.Component, kind metricsKind) []string {
-	if kind == metricsKindSeries {
-		return nil
-	}
-	return config.GetStringSlice("serializer_experimental_use_v3_api.sketches.shadow_sites")
-}
-
-// metricsShadowAllowed reports whether the resolver targets a site that opts
-// into v3beta shadowing. It resolves the kind's v2 endpoint so that when v2
-// metrics are diverted to a non-Datadog destination (e.g. vector/OPW), the
-// resolved domain falls outside the allow list and shadowing is skipped.
-func metricsShadowAllowed(r resolver.DomainResolver, kind metricsKind, sites []string) bool {
-	site := configutils.ExtractSiteFromURL(r.Resolve(metricsEndpointFor(kind, false)))
-	if site == "" {
-		return false
-	}
-	return slices.Contains(sites, site)
-}
-
-// prng is the minimal pseudo-random source used by buildPipelines to make
-// per-flush sampling decisions. Tests inject a deterministic implementation.
-type prng interface {
-	Float64() float64
-}
-
-// stdRand delegates to math/rand/v2's package-level generator.
-type stdRand struct{}
-
-func (stdRand) Float64() float64 { return rand.Float64() }
-
 func metricsEndpointFor(kind metricsKind, useV3 bool) transaction.Endpoint {
 	switch kind {
 	case metricsKindSeries:
@@ -182,26 +115,16 @@ func metricsEndpointFor(kind metricsKind, useV3 bool) transaction.Endpoint {
 }
 
 func (s *Serializer) buildPipelines(kind metricsKind) metrics.PipelineSet {
-	return s.buildPipelinesRng(kind, stdRand{})
-}
-
-func (s *Serializer) buildPipelinesRng(kind metricsKind, rng prng) metrics.PipelineSet {
-	return s.buildPipelinesWithMRF(kind, rng, s.getFailoverAllowlist())
+	return s.buildPipelinesWithMRF(kind, s.getFailoverAllowlist())
 }
 
 // buildPipelinesWithMRF sends to the MRF domain through mrfFilter, or leaves the MRF
 // domain out when mrfFilter is nil.
-func (s *Serializer) buildPipelinesWithMRF(kind metricsKind, rng prng, mrfFilter metrics.Filter) metrics.PipelineSet {
+func (s *Serializer) buildPipelinesWithMRF(kind metricsKind, mrfFilter metrics.Filter) metrics.PipelineSet {
 	pipelines := metrics.PipelineSet{}
 
 	autoscalingFilter := s.getAutoscalingFailoverMetrics()
-	shadowRate := metricsShadowSampleRate(s.config, kind)
-	shadowSites := metricsShadowSites(s.config, kind)
-
 	zlib := s.zlibForcesV2()
-	if zlib {
-		shadowRate = 0
-	}
 
 	for _, resolver := range s.Forwarder.GetDomainResolvers() {
 		useV3 := metricsUseV3(resolver, s.config, s.logger, kind)
@@ -244,31 +167,11 @@ func (s *Serializer) buildPipelinesWithMRF(kind metricsKind, rng prng, mrfFilter
 				}
 				filter = endpointFilter
 			}
-			shadowV3 := !useV3 && metricsShadowAllowed(resolver, kind, shadowSites) && shadowRate > 0 && rng.Float64() < shadowRate
-			if shadowV3 {
-				dest.ValidationBatchID = s.genUUID()
-			}
-
 			conf := metrics.PipelineConfig{
 				Filter: filter,
 				V3:     useV3,
 			}
 			pipelines.Add(conf, dest)
-
-			// On a regular v2 route, send a sampled shadow copy to v3beta for
-			// intake-side validation. The same batchID correlates v2 and v3beta.
-			if shadowV3 {
-				sconf := metrics.PipelineConfig{
-					Filter: filter,
-					V3:     true,
-				}
-				sdest := metrics.PipelineDestination{
-					Resolver:          resolver,
-					Endpoint:          v3BetaShadowEndpoint(s.config, kind),
-					ValidationBatchID: dest.ValidationBatchID,
-				}
-				pipelines.Add(sconf, sdest)
-			}
 		}
 	}
 
@@ -281,7 +184,7 @@ func (s *Serializer) buildPipelinesWithMRF(kind metricsKind, rng prng, mrfFilter
 // The names are the ones matched against use_v3_api.distributions.endpoints.
 func (s *Serializer) SketchesV2Domains() []string {
 	var domains []string
-	for conf, ctx := range s.buildPipelinesWithMRF(metricsKindSketches, stdRand{}, metrics.AllowAllFilter{}) {
+	for conf, ctx := range s.buildPipelinesWithMRF(metricsKindSketches, metrics.AllowAllFilter{}) {
 		if conf.V3 {
 			continue
 		}
@@ -291,13 +194,4 @@ func (s *Serializer) SketchesV2Domains() []string {
 	}
 	slices.Sort(domains)
 	return slices.Compact(domains)
-}
-
-func (s *Serializer) genUUID() string {
-	uuid, err := uuid.NewV7()
-	if err != nil {
-		s.logger.Warnf("failed to generate payload batch id: %v", err)
-		return ""
-	}
-	return uuid.String()
 }

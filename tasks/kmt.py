@@ -6,6 +6,7 @@ import io
 import itertools
 import json
 import os
+import platform
 import re
 import shutil
 import sys
@@ -858,6 +859,8 @@ def prepare(
         stack = "ci"
         return _prepare(ctx, stack, component, arch_obj, packages, verbose, ci, compile_only)
 
+    _check_local_kmt_host(arch_obj)
+
     if stack is None:
         raise Exit("stack is required")
 
@@ -874,6 +877,19 @@ def prepare(
     _prepare(ctx, stack, component, arch_obj, packages, verbose, ci, compile_only, domains=domains)
 
 
+def _check_local_kmt_host(arch_obj: Arch) -> bool:
+    """Return True if local KMT builds must run in the compiler container, False to run natively."""
+    host_os = platform.system()
+    host_arch = Arch.local()
+    if host_arch.kmt_arch != arch_obj.kmt_arch:
+        raise Exit(
+            f"Building {arch_obj.kmt_arch} KMT bundles requires a matching {arch_obj.kmt_arch} host "
+            f"(detected {host_os} {host_arch.kmt_arch}). "
+            f"Run `dda inv kmt.prepare` / `dda inv kmt.test` from a matching {arch_obj.kmt_arch} host."
+        )
+    return host_os != "Linux"
+
+
 def _prepare(
     ctx: Context,
     stack: str,
@@ -885,42 +901,19 @@ def _prepare(
     compile_only=False,
     domains: list[LibvirtDomain] | None = None,
 ):
-    if not ci:
-        cc = get_compiler(ctx)
-
-    pkgs = ""
-    if packages:
-        pkgs = f"--packages {packages}"
-
-    inv_echo = "-e" if ctx.config.run["echo"] else ""
-
-    info(f"[+] Compiling artifacts for {arch_obj}, component = {component}")
-    if component == "security-agent":
-        if ci:
-            kmt_secagent_prepare(ctx, stack, arch_obj, packages, verbose, ci)
-        else:
-            cc.exec(
-                f"git config --global --add safe.directory {CONTAINER_AGENT_PATH} && dda inv -- {inv_echo} kmt.kmt-secagent-prepare --stack={stack} {pkgs} --arch={arch_obj.name}",
-                run_dir=CONTAINER_AGENT_PATH,
-                buildbarn_token=True,
-            )
-    elif component == "system-probe":
-        if ci:
-            kmt_sysprobe_prepare(ctx, arch_obj, ci=True)
-        else:
-            cc.exec(
-                f"git config --global --add safe.directory {CONTAINER_AGENT_PATH} && dda inv -- {inv_echo} kmt.kmt-sysprobe-prepare --stack={stack} {pkgs} --arch={arch_obj.name}",
-                run_dir=CONTAINER_AGENT_PATH,
-                buildbarn_token=True,
-            )
-    else:
-        raise Exit(f"Component can only be 'system-probe' or 'security-agent'. {component} not supported.")
-
-    info(f"[+] Preparing helper binaries for {arch_obj}")
-
     paths = KMTPaths(stack, arch_obj)
 
+    info(f"[+] Compiling artifacts for {arch_obj}, component = {component}")
+    if component not in ("security-agent", "system-probe"):
+        raise Exit(f"Component can only be 'system-probe' or 'security-agent'. {component} not supported.")
+
     if ci:
+        if component == "security-agent":
+            kmt_secagent_prepare(ctx, stack, arch_obj, packages, verbose, ci)
+        else:
+            kmt_sysprobe_prepare(ctx, arch_obj, ci=True)
+
+        info(f"[+] Preparing helper binaries for {arch_obj}")
         # In CI, these binaries are always present
         clang_path = CLANG_PATH_CI
 
@@ -935,20 +928,18 @@ def _prepare(
         for src, dst in copy_static_files.items():
             ctx.run(f"install -D {src} {dst}")
     else:
-        bazel(
-            "run",
-            f"//internal/tools:install_gotestsum_linux_{arch_obj.kmt_arch}",
-            "--",
-            f"--destdir={paths.dependencies / "go/bin"}",
-        )
-
-        # We cannot use the pre-built local clang binary, as it
-        # might not be built for the target architecture.
-        clang_path = paths.tools / "clang-bpf"
-        setup_runtime_clang(ctx, arch_obj, paths.tools)
-
-        # Later on, we will copy these binaries to the target VMs
-        # We do not copy them to the same locations we do in CI, as here we want arch-specific paths
+        use_container = _check_local_kmt_host(arch_obj)
+        paths.arch_dir.mkdir(exist_ok=True, parents=True)
+        bundle = "secagent" if component == "security-agent" else "sysprobe"
+        flags = [f"--//bazel/kmt:packages={packages}"] if component == "system-probe" and packages else []
+        target = f"//bazel/kmt:install_{bundle}_{arch_obj.kmt_arch}"
+        if use_container:
+            container_destdir = (Path(CONTAINER_AGENT_PATH) / paths.arch_dir.relative_to(paths.repo_root)).as_posix()
+            bazel_cmd = join_command(["bazel", "run", *flags, target, "--", f"--destdir={container_destdir}"])
+            get_compiler(ctx).exec(bazel_cmd, run_dir=CONTAINER_AGENT_PATH, buildbarn_token=True)
+        else:
+            bazel("run", *flags, target, "--", f"--destdir={paths.arch_dir}")
+        clang_path = paths.arch_dir / "opt/datadog-agent/embedded/bin/clang-bpf"
 
     if ci or compile_only:
         return
@@ -1357,6 +1348,8 @@ def test(
     info("[+] Detected architectures in target VMs: " + ", ".join(map(str, used_archs)))
 
     if not quick:
+        for arch in used_archs:
+            _check_local_kmt_host(arch)
         for arch in used_archs:
             info(f"[+] Preparing {component} for {arch}")
             _prepare(ctx, stack, component, arch, packages=packages, verbose=verbose, domains=domains)

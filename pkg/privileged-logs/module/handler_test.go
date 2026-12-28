@@ -58,7 +58,7 @@ func TestLogFileAccess(t *testing.T) {
 	assert.Equal(t, 0, b.Len(), "repeated access should not log again")
 	b.Reset()
 
-	for i := 0; i < 128; i++ {
+	for i := range 128 {
 		module.logFileAccess(fmt.Sprintf("/var/log/file%d.log", i))
 	}
 	module.logFileAccess(paths[0])

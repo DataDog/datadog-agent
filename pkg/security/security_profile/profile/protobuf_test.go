@@ -21,9 +21,14 @@ import (
 func TestUnattributedActivityRoundtrip(t *testing.T) {
 	in := newProfileWithSelector(t)
 	in.observedRollups = true
-	in.versionContexts["v1"] = &VersionContext{}
-	v1 := in.ActivityTree.GetOrInsertImageTag("v1")
 	now := time.Now()
+	// the header records the seen and the syscalls of its version on insertion, unattributed ones included
+	in.versionContexts["v1"] = &VersionContext{
+		FirstSeenNano: uint64(now.UnixNano()),
+		LastSeenNano:  uint64(now.UnixNano()),
+		Syscalls:      []uint32{42},
+	}
+	v1 := in.ActivityTree.GetOrInsertImageTag("v1")
 	ua := &activity_tree.ProcessNode{
 		NodeBase: activity_tree.NewNodeBase(),
 		Syscalls: map[int]*activity_tree.SyscallNode{42: activity_tree.NewSyscallNode(42, now, v1, activity_tree.Runtime)},
@@ -51,12 +56,14 @@ func TestUnattributedActivityRoundtrip(t *testing.T) {
 	t.Run("security profile", func(t *testing.T) {
 		pp, err := profileToSecurityProfileProto(in)
 		require.NoError(t, err)
-		assert.Equal(t, []uint32{42}, pp.ProfileContexts["v1"].Syscalls, "the syscalls of a version include the unattributed ones")
+		assert.Equal(t, []uint32{42}, pp.ProfileContexts["v1"].Syscalls, "the header keeps the syscalls of its version")
 
 		buf, err := in.EncodeSecurityProfileProtobuf()
 		require.NoError(t, err)
 
+		// decoded as a workload profile, so that the validation of the local storage runs
 		out := newProfileWithSelector(t)
+		out.observedRollups = true
 		require.NoError(t, out.DecodeSecurityProfileProtobuf(bytes.NewReader(buf.Bytes())))
 		assertDecoded(t, out)
 	})

@@ -704,7 +704,7 @@ include 'circular.conf'
 	t.Run("deep include chain", func(t *testing.T) {
 		// Create a chain of 12 includes (exceeds limit of 10)
 		const configPath = "/etc/postgresql/deep.conf"
-		for i := 0; i < 12; i++ {
+		for i := range 12 {
 			filename := filepath.Join(hostroot, "/etc/postgresql", "deep.conf")
 			if i > 0 {
 				filename = filepath.Join(hostroot, "/etc/postgresql", "level"+string(rune('0'+i))+".conf")

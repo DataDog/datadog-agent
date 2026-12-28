@@ -757,7 +757,7 @@ func (c *APIClient) IsAPIServerReady() (bool, bool, error) {
 
 	apiServerReady := false
 	etcdReady := false
-	for _, line := range strings.Split(string(body), "\n") {
+	for line := range strings.SplitSeq(string(body), "\n") {
 		switch {
 		case strings.Contains(line, "ready checked passed"):
 			apiServerReady = true

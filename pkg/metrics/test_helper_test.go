@@ -22,7 +22,7 @@ func TestAssertSketchSeriesEqual(t *testing.T) {
 		s := &quantile.Sketch{}
 		c := quantile.Default()
 
-		for i := 0; i < n; i++ {
+		for i := range n {
 			s.Insert(c, float64(i))
 		}
 

@@ -159,7 +159,7 @@ func TestBuildWorkloadMetaContainer(t *testing.T) {
 				State: workloadmeta.ContainerState{
 					Running:    true,
 					Status:     workloadmeta.ContainerStatusRunning,
-					StartedAt:  createdAt,
+					StartedAt:  time.Time{}, // Not available
 					CreatedAt:  createdAt,
 					FinishedAt: time.Time{}, // Not available
 				},
@@ -207,7 +207,7 @@ func TestBuildWorkloadMetaContainer(t *testing.T) {
 				State: workloadmeta.ContainerState{
 					Running:    true,
 					Status:     workloadmeta.ContainerStatusRunning,
-					StartedAt:  createdAt,
+					StartedAt:  time.Time{}, // Not available
 					CreatedAt:  createdAt,
 					FinishedAt: time.Time{}, // Not available
 				},

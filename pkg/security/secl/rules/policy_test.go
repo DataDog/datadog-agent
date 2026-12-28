@@ -1245,10 +1245,6 @@ func TestActionSetVariableInherited(t *testing.T) {
 	assert.True(t, set)
 }
 
-func stringPtr(input string) *string {
-	return &input
-}
-
 func fakeOpenEvent(path string, pce *model.ProcessCacheEntry) *model.Event {
 	event := model.NewFakeEvent()
 	event.Type = uint32(model.FileOpenEventType)
@@ -1280,7 +1276,7 @@ func TestActionSetVariableInheritedFilter(t *testing.T) {
 				Expression: `open.file.path == "/tmp/second" && ${process.correlation_key} in ["", ~"first_*"]`,
 				Actions: []*ActionDefinition{
 					{
-						Filter: stringPtr(`${process.correlation_key} != ""`),
+						Filter: new(`${process.correlation_key} != ""`),
 						Set: &SetDefinition{
 							Name:         "parent_correlation_keys",
 							DefaultValue: "",
@@ -1306,7 +1302,7 @@ func TestActionSetVariableInheritedFilter(t *testing.T) {
 				Expression: `open.file.path == "/tmp/third" && ${process.correlation_key} in ["", ~"first_*", ~"second_*"]`,
 				Actions: []*ActionDefinition{
 					{
-						Filter: stringPtr(`${process.correlation_key} != ""`),
+						Filter: new(`${process.correlation_key} != ""`),
 						Set: &SetDefinition{
 							Name:         "parent_correlation_keys",
 							DefaultValue: "",
@@ -1510,7 +1506,7 @@ func TestActionSetVariableScopeField(t *testing.T) {
 				Actions: []*ActionDefinition{
 					{
 						// This action should set the value or the correlation_key of the target process of the cgroup_write event
-						Filter: stringPtr(`${process.correlation_key} == ""`),
+						Filter: new(`${process.correlation_key} == ""`),
 						Set: &SetDefinition{
 							Name:         "correlation_key",
 							DefaultValue: "",
@@ -1522,7 +1518,7 @@ func TestActionSetVariableScopeField(t *testing.T) {
 					},
 					{
 						// This action should set the value or the correlation_key of the process doing the cgroup_write
-						Filter: stringPtr(`${process.correlation_key} == ""`),
+						Filter: new(`${process.correlation_key} == ""`),
 						Set: &SetDefinition{
 							Name:         "correlation_key",
 							DefaultValue: "",
@@ -1539,7 +1535,7 @@ func TestActionSetVariableScopeField(t *testing.T) {
 				Actions: []*ActionDefinition{
 					{
 						// This action should set the value or the correlation_key of the target process of the cgroup_write event
-						Filter: stringPtr(`${process.correlation_key} == "first"`),
+						Filter: new(`${process.correlation_key} == "first"`),
 						Set: &SetDefinition{
 							Name:         "parent_correlation_keys",
 							DefaultValue: "",
@@ -1552,7 +1548,7 @@ func TestActionSetVariableScopeField(t *testing.T) {
 					},
 					{
 						// This action should set the value or the correlation_key of the target process of the cgroup_write event
-						Filter: stringPtr(`${process.correlation_key} == "first"`),
+						Filter: new(`${process.correlation_key} == "first"`),
 						Set: &SetDefinition{
 							Name:         "correlation_key",
 							DefaultValue: "",
@@ -1564,7 +1560,7 @@ func TestActionSetVariableScopeField(t *testing.T) {
 					},
 					{
 						// This action should set the value or the correlation_key of the target process of the cgroup_write event
-						Filter: stringPtr(`${process.correlation_key} == "cgroup_write_first"`),
+						Filter: new(`${process.correlation_key} == "cgroup_write_first"`),
 						Set: &SetDefinition{
 							Name:         "parent_correlation_keys",
 							DefaultValue: "",
@@ -1576,7 +1572,7 @@ func TestActionSetVariableScopeField(t *testing.T) {
 					},
 					{
 						// This action should set the value or the correlation_key of the process doing the cgroup_write
-						Filter: stringPtr(`${process.correlation_key} == "cgroup_write_first"`),
+						Filter: new(`${process.correlation_key} == "cgroup_write_first"`),
 						Set: &SetDefinition{
 							Name:         "correlation_key",
 							DefaultValue: "",
@@ -1593,7 +1589,7 @@ func TestActionSetVariableScopeField(t *testing.T) {
 				Actions: []*ActionDefinition{
 					{
 						// This action should set the value or the correlation_key of the target process of the cgroup_write event
-						Filter: stringPtr(`${process.correlation_key} == "second"`),
+						Filter: new(`${process.correlation_key} == "second"`),
 						Set: &SetDefinition{
 							Name:         "parent_correlation_keys",
 							DefaultValue: "",

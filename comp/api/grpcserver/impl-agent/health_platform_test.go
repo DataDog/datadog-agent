@@ -20,38 +20,21 @@ import (
 	"google.golang.org/grpc/status"
 
 	remoteagentregistry "github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/def"
+	remoteagentregistrymock "github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/mock"
 	healthplatformstore "github.com/DataDog/datadog-agent/comp/healthplatform/store/def"
 	healthplatformmock "github.com/DataDog/datadog-agent/comp/healthplatform/store/mock"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
 )
 
-// stubRegistry is a minimal remoteagentregistry.Component for testing session validation.
+// stubRegistry embeds the shared no-op registry mock and only overrides RefreshRemoteAgent, which the server uses to
+// validate remote agent sessions.
 type stubRegistry struct {
+	remoteagentregistrymock.Registry
 	validSessions map[string]bool
-}
-
-func (r *stubRegistry) RegisterRemoteAgent(_ *remoteagentregistry.RegistrationData) (string, uint32, error) {
-	return "", 0, nil
 }
 
 func (r *stubRegistry) RefreshRemoteAgent(sessionID string) bool {
 	return r.validSessions[sessionID]
-}
-
-func (r *stubRegistry) ReportRemoteAgentEvent(_ string, _ []remoteagentregistry.RemoteAgentEvent) error {
-	return nil
-}
-
-func (r *stubRegistry) GetRegisteredAgents() []remoteagentregistry.RegisteredAgent { return nil }
-
-func (r *stubRegistry) GetRegisteredAgentStatuses() []remoteagentregistry.StatusData { return nil }
-
-func (r *stubRegistry) ListCommands(_ context.Context) []*pb.CommandProvider {
-	return nil
-}
-
-func (r *stubRegistry) ExecuteCommand(_ context.Context, _ *pb.ExecuteCommandRequest, _ func(*pb.ExecuteCommandResponse) error) error {
-	return nil
 }
 
 func serverWithStore(store healthplatformstore.Component) *serverSecure {

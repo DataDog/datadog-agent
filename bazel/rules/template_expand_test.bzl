@@ -9,6 +9,7 @@ def template_test_suite(name):
         name = name,
         tests = [
             _dd_expand_basics_test,
+            _dd_expand_etc_dir_linux_test,
             _dd_expand_package_info_test,
             _dd_expand_flags_in_vars_test,
         ],
@@ -55,7 +56,6 @@ def _basics_test_impl(env, target):
     # is that {} is around the builtins and the user table can use
     # whatever we like.
     action.substitutions().keys().contains_at_least([
-        "{output_config_dir}",
         "{install_dir}",
         "{etc_dir}",
         "{TARGET_CPU}",
@@ -78,6 +78,26 @@ def _basics_test_impl(env, target):
     install_dir = subject.actual.actions[0].substitutions.get("{install_dir}")
     install_dir_actual = env.ctx.attr._install_dir_actual[BuildSettingInfo].value
     env.expect.that_str(install_dir).equals(install_dir_actual)
+
+def _dd_expand_etc_dir_linux_test(name):
+    util.helper_target(
+        dd_agent_expand_template,
+        name = name + "_etc_dir_linux_test",
+        template = "ignored",
+        out = "etc_dir_linux_test.out",
+    )
+    analysis_test(
+        name = name,
+        impl = _etc_dir_linux_test_impl,
+        target = name + "_etc_dir_linux_test",
+        config_settings = {
+            "//command_line_option:platforms": str(Label("//bazel/platforms:linux_x86_64")),
+        },
+    )
+
+def _etc_dir_linux_test_impl(env, target):
+    etc_dir = target.actions[0].substitutions.get("{etc_dir}")
+    env.expect.that_str(etc_dir).equals("/etc/datadog-agent")
 
 def _dd_expand_package_info_test(name):
     util.helper_target(

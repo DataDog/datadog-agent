@@ -8,6 +8,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"runtime"
 	"strconv"
@@ -510,6 +511,82 @@ func TestEnableCertCollectionMapCleanerInterval(t *testing.T) {
 
 		assert.Equal(t, 42*time.Second, cfg.CertCollectionMapCleanerInterval)
 	})
+}
+
+func TestCertCollectionMaxTrackedCerts(t *testing.T) {
+	t.Run("default value", func(t *testing.T) {
+		mock.NewSystemProbe(t)
+		cfg := New()
+
+		assert.Equal(t, uint32(4096), cfg.CertCollectionMaxTrackedCerts)
+	})
+
+	t.Run("unset, scaled from max_tracked_connections", func(t *testing.T) {
+		mockSystemProbe := mock.NewSystemProbe(t)
+		mockSystemProbe.SetInTest("system_probe_config.max_tracked_connections", 524288)
+		cfg := New()
+
+		assert.Equal(t, uint32(16384), cfg.CertCollectionMaxTrackedCerts)
+	})
+
+	t.Run("unset, scaled past the cap for explicit values", func(t *testing.T) {
+		mockSystemProbe := mock.NewSystemProbe(t)
+		mockSystemProbe.SetInTest("system_probe_config.max_tracked_connections", 4194304)
+		cfg := New()
+
+		assert.Equal(t, uint32(131072), cfg.CertCollectionMaxTrackedCerts)
+	})
+
+	t.Run("set below max_tracked_connections/32", func(t *testing.T) {
+		mockSystemProbe := mock.NewSystemProbe(t)
+		mockSystemProbe.SetInTest("system_probe_config.max_tracked_connections", 524288)
+		mockSystemProbe.SetInTest("network_config.cert_collection_max_tracked_certs", 1024)
+		cfg := New()
+
+		assert.Equal(t, uint32(1024), cfg.CertCollectionMaxTrackedCerts)
+	})
+
+	t.Run("via YAML", func(t *testing.T) {
+		mockSystemProbe := mock.NewSystemProbe(t)
+		mockSystemProbe.SetInTest("network_config.cert_collection_max_tracked_certs", 1024)
+		cfg := New()
+
+		assert.Equal(t, uint32(1024), cfg.CertCollectionMaxTrackedCerts)
+	})
+
+	t.Run("via ENV variable", func(t *testing.T) {
+		mock.NewSystemProbe(t)
+		t.Setenv("DD_NETWORK_CONFIG_CERT_COLLECTION_MAX_TRACKED_CERTS", "2048")
+		cfg := New()
+
+		assert.Equal(t, uint32(2048), cfg.CertCollectionMaxTrackedCerts)
+	})
+
+	for _, tc := range []struct {
+		value      int
+		maxTracked int
+		expected   uint32
+	}{
+		{0, 0, 4096},
+		{-1, 0, 4096},
+		{1 << 30, 0, 1 << 16},
+		// with many tracked connections, out of range values never give less than leaving it unset
+		{0, 4194304, 131072},
+		{200000, 4194304, 131072},
+		{1 << 30, 4194304, 131072},
+		{100000, 4194304, 100000},
+	} {
+		t.Run(fmt.Sprintf("value %d with %d connections", tc.value, tc.maxTracked), func(t *testing.T) {
+			mockSystemProbe := mock.NewSystemProbe(t)
+			mockSystemProbe.SetInTest("network_config.cert_collection_max_tracked_certs", tc.value)
+			if tc.maxTracked != 0 {
+				mockSystemProbe.SetInTest("system_probe_config.max_tracked_connections", tc.maxTracked)
+			}
+			cfg := New()
+
+			assert.Equal(t, tc.expected, cfg.CertCollectionMaxTrackedCerts)
+		})
+	}
 }
 
 func TestEnableContainerStore(t *testing.T) {

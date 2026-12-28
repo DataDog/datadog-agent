@@ -675,8 +675,7 @@ func classifyURLError(err error) string {
 	inner := urlErr.Err
 
 	// DNS: *net.DNSError — check before OpError since DNSError is more specific.
-	var dnsErr *net.DNSError
-	if errors.As(inner, &dnsErr) {
+	if dnsErr, ok := errors.AsType[*net.DNSError](inner); ok {
 		if dnsErr.Timeout() {
 			return metrics.FailureCauseTimeout
 		}
@@ -684,16 +683,14 @@ func classifyURLError(err error) string {
 	}
 
 	// TCP connect errors: *net.OpError wrapping syscall errors.
-	var opErr *net.OpError
-	if errors.As(inner, &opErr) {
+	if opErr, ok := errors.AsType[*net.OpError](inner); ok {
 		if opErr.Op == "dial" || opErr.Op == "connect" {
 			return metrics.FailureCauseConnection
 		}
 	}
 
 	// TLS errors: tls.AlertError is a byte type, not a pointer.
-	var tlsAlert tls.AlertError
-	if errors.As(inner, &tlsAlert) {
+	if _, ok := errors.AsType[tls.AlertError](inner); ok {
 		return metrics.FailureCauseTLS
 	}
 

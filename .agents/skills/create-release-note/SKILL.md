@@ -53,7 +53,7 @@ This creates a file at `<directory>/notes/<topic>-<hash>.yaml` with a template.
 
 > **Always create the file with `reno`. The `<hash>` suffix is reno's unique note ID** — it must be a real, unique 16-character hex string that `reno` generates for you. Never hand-write a placeholder like `a1b2c3d4e5f6a7b8` or any sequential/guessed value: reno treats the suffix as the note's UID and fails `release-note-check` with a "UID collision" when two notes share one (this placeholder has broken `main` more than once).
 >
-> If `reno` is not installed, install it rather than creating the file by hand: `pip install reno` (see the [contributing guide](https://datadoghq.dev/datadog-agent/guidelines/contributing/#reno)). Only if you genuinely cannot install it, generate a real random suffix with `openssl rand -hex 8` and name the file `<topic>-<hash>.yaml` — never a placeholder.
+> If `reno` is not installed, install it rather than creating the file by hand: `pip install reno` (see the [contributing guide](https://datadoghq.dev/datadog-agent/contrib/#reno)). Only if you genuinely cannot install it, generate a real random suffix with `openssl rand -hex 8` and name the file `<topic>-<hash>.yaml` — never a placeholder.
 
 Then **replace the template content** with only the relevant section. Remove all unused sections (don't leave them commented out — reno template comments are noisy).
 
@@ -94,10 +94,10 @@ Release note content must follow these rules:
 
 ### Step 4: Verify
 
-Run the release note linter to validate:
+Validate the new file locally with the RST release note linter:
 
 ```bash
-dda inv linter.releasenote
+dda inv linter.rst-releasenotes --files=<path-to-new-note.yaml>
 ```
 
 This checks:
@@ -106,6 +106,10 @@ This checks:
 - No empty items
 - Valid RST formatting (no Markdown patterns)
 - No Markdown links `[text](url)`, headers `#`, or single-backtick code
+
+`dda inv linter.releasenote` checks whether a PR needs and contains a release
+note, then runs `reno lint`. It skips outside a PR context, so it does not
+replace the local file validation above.
 
 If linting fails, fix the issues and re-run.
 

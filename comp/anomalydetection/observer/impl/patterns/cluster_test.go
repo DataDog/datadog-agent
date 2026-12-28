@@ -663,7 +663,7 @@ func TestPatternClusterer_MaxClustersZeroIsUnbounded(t *testing.T) {
 	require.Equal(t, 0, pc.MaxClusters)
 	// Use distinct word counts to guarantee distinct signatures (canMergeTokenLists
 	// requires equal length); 50 unique cluster shapes.
-	for i := 0; i < 50; i++ {
+	for i := range 50 {
 		parts := make([]string, i+1)
 		for j := range parts {
 			parts[j] = fmt.Sprintf("word%c", 'a'+j%26)

@@ -515,7 +515,7 @@ func TestSketch(t *testing.T) {
 			exp  = &quantile.Sketch{}
 		)
 
-		for i := 0; i < bucketSize; i++ {
+		for i := range bucketSize {
 			v := float64(i)
 			insert(t, now, name, tags, host, v)
 			exp.Insert(quantile.Default(), v)

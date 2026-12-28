@@ -61,8 +61,7 @@ func metadataLookupFailure(err error) bool {
 	if err == nil {
 		return false
 	}
-	var statusCodeError *httputils.StatusCodeError
-	if errors.As(err, &statusCodeError) {
+	if statusCodeError, ok := errors.AsType[*httputils.StatusCodeError](err); ok {
 		return statusCodeError.StatusCode != http.StatusNotFound
 	}
 	return true

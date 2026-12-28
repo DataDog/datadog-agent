@@ -46,7 +46,7 @@ func (cpuMetricSender *cpuMetricSender) SendMetrics(sender sender.Sender, field 
 	}
 	cpus := strings.Split(cpuFields[0][1], ",")
 	inactiveCpus := 0
-	for i := 0; i < len(cpus); i++ {
+	for i := range cpus {
 		cpuTags := []string{fmt.Sprintf("cpu:%d", i)}
 		cpuAndFreqFields := regexFindStringSubmatchMap(cpuMetricSender.cpuUsageRegex, cpus[i])
 		if cpuAndFreqFields == nil {

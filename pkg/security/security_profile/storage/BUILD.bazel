@@ -21,7 +21,6 @@ go_library(
             "//pkg/security/seclog",
             "//pkg/security/security_profile/storage/backend",
             "@com_github_hashicorp_golang_lru_v2//simplelru",
-            "@org_uber_go_atomic//:atomic",
         ],
         "@rules_go//go/platform:linux": [
             "//pkg/security/metrics",
@@ -29,7 +28,6 @@ go_library(
             "//pkg/security/seclog",
             "//pkg/security/security_profile/storage/backend",
             "@com_github_hashicorp_golang_lru_v2//simplelru",
-            "@org_uber_go_atomic//:atomic",
         ],
         "//conditions:default": [],
     }),
@@ -45,17 +43,21 @@ dd_agent_go_test(
     deps = select({
         "@rules_go//go/platform:android": [
             "//pkg/security/config",
+            "//pkg/security/metrics",
             "//pkg/security/resolvers/cgroup/model",
             "//pkg/security/security_profile/profile",
             "@com_github_datadog_agent_payload_v5//cws/dumpsv1",
+            "@com_github_datadog_datadog_go_v5//statsd",
             "@com_github_stretchr_testify//assert",
             "@com_github_stretchr_testify//require",
         ],
         "@rules_go//go/platform:linux": [
             "//pkg/security/config",
+            "//pkg/security/metrics",
             "//pkg/security/resolvers/cgroup/model",
             "//pkg/security/security_profile/profile",
             "@com_github_datadog_agent_payload_v5//cws/dumpsv1",
+            "@com_github_datadog_datadog_go_v5//statsd",
             "@com_github_stretchr_testify//assert",
             "@com_github_stretchr_testify//require",
         ],

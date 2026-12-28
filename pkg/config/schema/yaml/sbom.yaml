@@ -42,8 +42,15 @@ properties:
         type: array
         default:
         - os
+        - languages
         items:
           type: string
+          enum:
+          - os
+          - languages
+        contains:
+          const: os
+        uniqueItems: true
         visibility: public
         description: |-
           Analyzers of the host scan, and of the container scans of an Agent
@@ -58,15 +65,17 @@ properties:
         node_type: setting
         type: integer
         default: 600
+        minimum: 1
+        maximum: 604800
         comment: Integer seconds
         visibility: public
         description: |-
-          Time limit of a host scan, and of a container scan of an Agent deployed
-          as a sidecar, in seconds. When a scan with the languages analyzer runs
-          out of it, the Agent spends up to two more minutes scanning the OS
-          packages alone and reports them.
+          Time limit of a host scan, in seconds. On Linux, it also limits the
+          container scans of an Agent deployed as a sidecar, and when a scan with
+          the languages analyzer runs out of it, the Agent spends up to two more
+          minutes scanning the OS packages alone and reports them.
         tags:
-        - platform_only:linux
+        - platform_only:linux,windows
   container_image:
     node_type: section
     type: object
@@ -99,8 +108,15 @@ properties:
         type: array
         default:
         - os
+        - languages
         items:
           type: string
+          enum:
+          - os
+          - languages
+        contains:
+          const: os
+        uniqueItems: true
         visibility: public
         description: |-
           Analyzers of the container image scan. os reads the packages of the OS
@@ -151,6 +167,8 @@ properties:
         node_type: setting
         type: integer
         default: 600
+        minimum: 1
+        maximum: 604800
         comment: Integer seconds
         visibility: public
         description: |-

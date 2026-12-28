@@ -13,6 +13,7 @@ import (
 	"net"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -150,62 +151,68 @@ func TestTickLogsOnForwarderError(t *testing.T) {
 }
 
 func TestLifecycleStartStop(t *testing.T) {
-	e := newTestEgress(t, storemock.New(t), forwardermock.New(t))
-	e.interval = 50 * time.Millisecond
+	synctest.Test(t, func(t *testing.T) {
+		e := newTestEgress(t, storemock.New(t), forwardermock.New(t))
+		e.interval = 50 * time.Millisecond
 
-	require.NoError(t, e.start(context.Background()))
-	time.Sleep(30 * time.Millisecond)
-	require.NoError(t, e.stop(context.Background()))
+		require.NoError(t, e.start(context.Background()))
+		time.Sleep(30 * time.Millisecond) // virtual: partway into the first tick
+		require.NoError(t, e.stop(context.Background()))
+	})
 }
 
 // TestTickFiresOnInterval verifies run()'s ticker loop actually repeats, not
 // just fires once — a property bundle_test.go's Eventually(count > 0) checks
 // don't cover, since they're satisfied by a single tick.
 func TestTickFiresOnInterval(t *testing.T) {
-	store := storemock.New(t, storemock.WithIssue(&healthplatformpayload.Issue{Id: "issue-1"}))
-	var sendCount atomic.Int32
-	fwd := forwardermock.New(t, forwardermock.WithSendFunc(func(_ context.Context, _ *healthplatformpayload.HealthReport) (int, error) {
-		sendCount.Add(1)
-		return 0, nil
-	}))
-	e := newTestEgress(t, store, fwd)
-	e.interval = 30 * time.Millisecond
+	synctest.Test(t, func(t *testing.T) {
+		store := storemock.New(t, storemock.WithIssue(&healthplatformpayload.Issue{Id: "issue-1"}))
+		var sendCount atomic.Int32
+		fwd := forwardermock.New(t, forwardermock.WithSendFunc(func(_ context.Context, _ *healthplatformpayload.HealthReport) (int, error) {
+			sendCount.Add(1)
+			return 0, nil
+		}))
+		e := newTestEgress(t, store, fwd)
+		e.interval = 30 * time.Millisecond
 
-	require.NoError(t, e.start(context.Background()))
-	require.Eventually(t, func() bool {
-		return sendCount.Load() >= 2
-	}, 2*time.Second, 10*time.Millisecond, "expected at least 2 ticks")
-	require.NoError(t, e.stop(context.Background()))
+		require.NoError(t, e.start(context.Background()))
+		require.Eventually(t, func() bool {
+			return sendCount.Load() >= 2
+		}, 2*time.Second, 10*time.Millisecond, "expected at least 2 ticks")
+		require.NoError(t, e.stop(context.Background()))
+	})
 }
 
 // TestErrorThenRecovery verifies a failing tick does not kill run()'s loop:
 // once the forwarder recovers, the next tick still fires and succeeds.
 func TestErrorThenRecovery(t *testing.T) {
-	store := storemock.New(t, storemock.WithIssue(&healthplatformpayload.Issue{Id: "issue-1"}))
-	var attempts atomic.Int32
-	var erroring atomic.Bool
-	erroring.Store(true)
-	var successes atomic.Int32
-	fwd := forwardermock.New(t, forwardermock.WithSendFunc(func(_ context.Context, _ *healthplatformpayload.HealthReport) (int, error) {
-		attempts.Add(1)
-		if erroring.Load() {
-			return 0, assert.AnError
-		}
-		successes.Add(1)
-		return 0, nil
-	}))
-	e := newTestEgress(t, store, fwd)
-	e.interval = 20 * time.Millisecond
+	synctest.Test(t, func(t *testing.T) {
+		store := storemock.New(t, storemock.WithIssue(&healthplatformpayload.Issue{Id: "issue-1"}))
+		var attempts atomic.Int32
+		var erroring atomic.Bool
+		erroring.Store(true)
+		var successes atomic.Int32
+		fwd := forwardermock.New(t, forwardermock.WithSendFunc(func(_ context.Context, _ *healthplatformpayload.HealthReport) (int, error) {
+			attempts.Add(1)
+			if erroring.Load() {
+				return 0, assert.AnError
+			}
+			successes.Add(1)
+			return 0, nil
+		}))
+		e := newTestEgress(t, store, fwd)
+		e.interval = 20 * time.Millisecond
 
-	require.NoError(t, e.start(context.Background()))
-	require.Eventually(t, func() bool { return attempts.Load() >= 1 }, 2*time.Second, 5*time.Millisecond)
+		require.NoError(t, e.start(context.Background()))
+		require.Eventually(t, func() bool { return attempts.Load() >= 1 }, 2*time.Second, 5*time.Millisecond)
 
-	erroring.Store(false)
+		erroring.Store(false)
 
-	require.Eventually(t, func() bool { return successes.Load() >= 1 }, 2*time.Second, 5*time.Millisecond,
-		"expected successful send after error recovery")
+		require.Eventually(t, func() bool { return successes.Load() >= 1 }, 2*time.Second, 5*time.Millisecond,
+			"expected successful send after error recovery")
 
-	require.NoError(t, e.stop(context.Background()))
+		require.NoError(t, e.stop(context.Background()))
+	})
 }
 
 func TestBuildReport(t *testing.T) {
@@ -417,7 +424,7 @@ func TestStatusStaysHealthyDuringIdlePeriodAfterSuccess(t *testing.T) {
 	// Simulate several more ticker cycles with nothing to report each time:
 	// each skip tick still refreshes lastAttemptAt, so Status stays healthy
 	// no matter how long the idle period lasts.
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		e.tick()
 	}
 
@@ -488,7 +495,7 @@ func TestStatusStaysUnhealthyWhenPersistentFailureOutlivesResolvedIssue(t *testi
 	store.ResolveIssue("issue-1")
 	drainResolved(e)
 
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		e.tick()
 	}
 

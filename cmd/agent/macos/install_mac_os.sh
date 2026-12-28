@@ -182,8 +182,8 @@ function prepare_dmg_file() {
 macos_full_version=$(sw_vers -productVersion)
 macos_major_version=$(echo "${macos_full_version}" | cut -d '.' -f 1)
 
-if [ "${macos_major_version}" -lt 12 ]; then
-    echo -e "${RED}Datadog Agent requires macOS 12.0 or later.${NC}\n"
+if [ "${macos_major_version}" -lt 13 ]; then
+    echo -e "${RED}Datadog Agent requires macOS 13.0 or later.${NC}\n"
     exit 1
 fi
 

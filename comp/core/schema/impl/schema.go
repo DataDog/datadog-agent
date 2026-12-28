@@ -24,6 +24,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/config/model"
 	pkgconfigschema "github.com/DataDog/datadog-agent/pkg/config/schema"
 	"github.com/DataDog/datadog-agent/pkg/util/scrubber"
+	"github.com/DataDog/datadog-agent/pkg/util/secret"
 )
 
 // Requires defines the dependencies of the schema component
@@ -288,5 +289,5 @@ func isNullMapEntry(data interface{}, location []string) bool {
 func isSecretPlaceholder(data interface{}, location []string) bool {
 	value, err := jsonpointer.Pointer(location).Eval(data)
 	text, ok := value.(string)
-	return err == nil && ok && scrubber.IsEnc(text)
+	return err == nil && ok && secret.IsEnc(text)
 }

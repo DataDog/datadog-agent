@@ -18,7 +18,7 @@ var (
 		[]string{le.JoinLeaderLabel}, "Number of node agents reporting.",
 		telemetry.Options{NoDoubleUnderscoreSep: true})
 	danglingConfigs = telemetryimpl.GetCompatComponent().NewGaugeWithOpts("cluster_checks", "configs_dangling",
-		[]string{le.JoinLeaderLabel}, "Number of check configurations not dispatched.",
+		[]string{le.JoinLeaderLabel, "runner_group"}, "Number of check configurations not dispatched, by the runner group they target.",
 		telemetry.Options{NoDoubleUnderscoreSep: true})
 	unscheduledCheck = telemetryimpl.GetCompatComponent().NewGaugeWithOpts("cluster_checks", "unscheduled_check",
 		[]string{le.JoinLeaderLabel, "config_name", "config_source"}, "Number of check configurations not scheduled.",

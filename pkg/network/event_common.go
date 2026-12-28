@@ -301,8 +301,11 @@ type ConnectionStats struct {
 	// NetNSOriginalContainerID is the container of the owning process when ContainerID.Source was
 	// reattributed to the container owning the socket's network namespace; nil otherwise.
 	NetNSOriginalContainerID *intern.Value
-	CertInfo                 unique.Handle[CertInfo]
-	DNSStats                 map[dns.Hostname]map[dns.QueryType]dns.Stats
+	// CertInfo is the certificate flight this host sent on the connection
+	CertInfo unique.Handle[CertInfo]
+	// PeerCertInfo is the certificate flight this host received on the connection
+	PeerCertInfo unique.Handle[CertInfo]
+	DNSStats     map[dns.Hostname]map[dns.QueryType]dns.Stats
 	// TCPFailures stores the number of failures for a POSIX error code
 	TCPFailures map[uint16]uint32
 
@@ -327,6 +330,10 @@ type ConnectionStats struct {
 	IsAssured        bool
 	IsClosed         bool
 	TCPECNNegotiated bool // true if ECN was negotiated on this connection (CO-RE/runtime only; false on prebuilt)
+	// HandshakeObserved is set when the tracer saw this TCP connection's handshake in other stats of the same
+	// socket: stats evicted while it was idle, or those of another process using it. Stats without TCPEstablished
+	// then do not make it look pre-existing.
+	HandshakeObserved bool
 }
 
 // Via has info about the routing decision for a flow
@@ -366,9 +373,14 @@ func (c ConnectionStats) IsEmpty() bool {
 		len(c.TCPFailures) == 0
 }
 
-// HasCertInfo returns whether the connection has a TLS cert associated
+// HasCertInfo returns whether the connection has a TLS cert this host sent associated
 func (c ConnectionStats) HasCertInfo() bool {
 	return c.CertInfo != unique.Handle[CertInfo]{}
+}
+
+// HasPeerCertInfo returns whether the connection has a TLS cert this host received associated
+func (c ConnectionStats) HasPeerCertInfo() bool {
+	return c.PeerCertInfo != unique.Handle[CertInfo]{}
 }
 
 // HasTag reports whether name is present on the connection tag list.

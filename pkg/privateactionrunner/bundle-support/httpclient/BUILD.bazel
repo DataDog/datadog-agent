@@ -23,6 +23,7 @@ dd_agent_go_test(
     srcs = [
         "http_helper_test.go",
         "httpclient_test.go",
+        "imds_blocker_authorizer_test.go",
     ],
     embed = [":httpclient"],
     deps = [

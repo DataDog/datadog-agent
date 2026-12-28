@@ -156,17 +156,33 @@ func (s *hostInstallUsageSuite) keepFlareOnFailure(flare fakeflare.Flare, newest
 	s.T().Logf("the files of the flare and the host SBOMs sent since %s are under %s", newest, dir)
 }
 
-// assertFlareHoldsLastSent checks that content, the host-sbom.json of a flare,
-// renders a host SBOM in fake intake scanned at newest or later.
-func (s *hostInstallUsageSuite) assertFlareHoldsLastSent(content string, newest time.Time) {
-	s.EventuallyWithTf(func(c *assert.CollectT) {
+// assertFlareHoldsLastSent checks that content, a flare's host-sbom.json, is a
+// host SBOM fake intake got from a scan since newest, and that log dates it.
+func (s *hostInstallUsageSuite) assertFlareHoldsLastSent(content, log string, newest time.Time) {
+	var generated time.Time
+	if !s.EventuallyWithTf(func(c *assert.CollectT) {
 		for _, sent := range sentHostSBOMs(c, s.Fakeintake, newest) {
 			if sent.rendering == content {
+				generated = sent.generated
 				return
 			}
 		}
 		assert.Failf(c, "no host SBOM matches", "fake intake holds no host SBOM scanned since %s that matches the flare's", newest)
-	}, 2*time.Minute, 10*time.Second, "the host SBOM of the flare is none that the Agent sent since %s", newest)
+	}, 2*time.Minute, 10*time.Second, "the host SBOM of the flare is none that the Agent sent since %s", newest) {
+		return
+	}
+	age := regexp.MustCompile(`(?m)^host-sbom\.json: scanned at (\S+?)(?:, last heartbeat at (\S+))?$`).FindStringSubmatch(log)
+	if !s.NotNilf(age, "the flare log dates no host SBOM:\n%s", log) {
+		return
+	}
+	scanned, err := time.Parse(time.RFC3339, age[1])
+	s.Require().NoError(err)
+	s.Truef(scanned.Equal(generated.Truncate(time.Second)), "the flare dates its host SBOM %s, scanned at %s", scanned, generated)
+	if age[2] != "" {
+		heartbeat, err := time.Parse(time.RFC3339, age[2])
+		s.Require().NoError(err)
+		s.Truef(heartbeat.After(scanned), "the last heartbeat at %s comes before the scan at %s", heartbeat, scanned)
+	}
 }
 
 // TestHostFlare checks that a flare carries the host SBOM the Agent sent last,
@@ -201,12 +217,14 @@ func (s *hostInstallUsageSuite) TestHostFlare() {
 	defer s.keepFlareOnFailure(flare, newest)
 	content, err := flare.GetFileContent("host-sbom.json")
 	s.Require().NoError(err, "the flare carries no host SBOM")
+	log, err := flare.GetFileContent("flare_creation.log")
+	s.Require().NoError(err)
 	var bom flareBOM
 	s.Require().NoError(json.Unmarshal([]byte(content), &bom))
 	if ts, _ := bom.lastSeenRunning("cron"); !s.Positivef(ts, "the host SBOM of the flare shows cron unused, as a scan before the runtime usage merges") {
 		return
 	}
-	s.assertFlareHoldsLastSent(content, newest)
+	s.assertFlareHoldsLastSent(content, log, newest)
 }
 
 // assertFlareKeepsSBOMAfterFailure checks that a flare after a failed host scan
@@ -220,5 +238,18 @@ func (s *hostInstallUsageSuite) assertFlareKeepsSBOMAfterFailure(root string) {
 	s.Regexp(`(?m)^host-sbom\.json: the host scan sent last failed: .*`+regexp.QuoteMeta(root), log)
 	content, err := flare.GetFileContent("host-sbom.json")
 	s.Require().NoError(err, "the flare dropped the host SBOM sent before the failed scan")
-	s.assertFlareHoldsLastSent(content, newest)
+	s.assertFlareHoldsLastSent(content, log, newest)
+}
+
+// assertFlareBeforeFirstSBOM checks that a flare taken before the first host
+// SBOM since stopped notes the wait and the failed scan of root in place of it.
+func (s *hostInstallUsageSuite) assertFlareBeforeFirstSBOM(root string, stopped time.Time) {
+	flare := s.requestFlare()
+	defer s.keepFlareOnFailure(flare, stopped)
+	_, err := flare.GetFile("host-sbom.json")
+	s.Error(err, "the flare holds a host SBOM, though none went out since the restart")
+	log, err := flare.GetFileContent("flare_creation.log")
+	s.Require().NoError(err)
+	s.Regexp(`(?m)^host-sbom\.json: the host scan sent last failed: .*`+regexp.QuoteMeta(root), log)
+	s.Regexp(`(?m)^host-sbom\.json: the first host SBOM has yet to go out$`, log)
 }

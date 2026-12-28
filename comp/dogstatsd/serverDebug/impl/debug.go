@@ -83,9 +83,8 @@ func newServerDebugCompat(l log.Component, cfg model.Reader) serverdebug.Compone
 		enabled: atomic.NewBool(false),
 		Stats:   make(map[ckey.ContextKey]metricStat),
 		metricsCounts: metricsCountBuckets{
-			counts:     [5]uint64{0, 0, 0, 0, 0},
-			metricChan: make(chan struct{}),
-			closeChan:  make(chan struct{}),
+			counts:    [5]uint64{0, 0, 0, 0, 0},
+			closeChan: make(chan struct{}),
 		},
 		keyGen: ckey.NewKeyGenerator(),
 		clock:  clock.New(),
@@ -101,8 +100,13 @@ type metricsCountBuckets struct {
 	counts     [5]uint64
 	bucketIdx  int
 	currentSec time.Time
-	metricChan chan struct{}
-	closeChan  chan struct{}
+	// pending counts samples received since the debug loop last added them to counts
+	pending   atomic.Uint64
+	closeChan chan struct{}
+}
+
+func (m *metricsCountBuckets) addPending() {
+	m.counts[m.bucketIdx] += m.pending.Swap(0)
 }
 
 // FormatDebugStats returns a printable version of debug stats.
@@ -182,7 +186,7 @@ func (d *serverDebugImpl) StoreMetricStats(sample metrics.MetricSample) {
 		d.dogstatsdDebugLogger.Infof(logMessage, ms.Name, ms.Tags, ms.Count, ms.LastSeen)
 	}
 
-	d.metricsCounts.metricChan <- struct{}{}
+	d.metricsCounts.pending.Inc()
 }
 
 // SetMetricStatsEnabled enables or disables metric stats
@@ -216,6 +220,7 @@ func (d *serverDebugImpl) enableMetricsStats() {
 		for {
 			select {
 			case <-ticker.C:
+				d.metricsCounts.addPending()
 				sec := d.clock.Now().Truncate(time.Second)
 				if sec.After(d.metricsCounts.currentSec) {
 					d.metricsCounts.currentSec = sec
@@ -231,8 +236,6 @@ func (d *serverDebugImpl) enableMetricsStats() {
 
 					d.metricsCounts.counts[d.metricsCounts.bucketIdx] = 0
 				}
-			case <-d.metricsCounts.metricChan:
-				d.metricsCounts.counts[d.metricsCounts.bucketIdx]++
 			case <-d.metricsCounts.closeChan:
 				return
 			}
@@ -271,7 +274,11 @@ func (d *serverDebugImpl) disableMetricsStats() {
 	if d.enabled.Load() {
 		d.enabled.Store(false)
 		d.metricsCounts.closeChan <- struct{}{}
+		// the debug loop stops touching counts once it receives on closeChan
+		d.metricsCounts.addPending()
 	}
+	d.Stats = make(map[ckey.ContextKey]metricStat)
+	d.tagsAccumulator = nil
 
 	d.log.Info("Disabling DogStatsD debug metrics stats.")
 }

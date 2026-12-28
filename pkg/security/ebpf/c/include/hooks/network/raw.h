@@ -48,13 +48,7 @@ TAIL_CALL_CLASSIFIER_FNC(raw_packet_sender, struct __sk_buff *skb) {
         return TC_ACT_UNSPEC;
     }
 
-    u64 rate = 10;
-    LOAD_CONSTANT("raw_packet_limiter_rate", rate);
-
-    if (!global_limiter_allow(RAW_PACKET_FILTER_LIMITER, rate, 1)) {
-        return TC_ACT_UNSPEC;
-    }
-
+    // the generated filter programs already applied the rate limit of the matching rule
     return send_raw_packet_event(skb, pkt, EVENT_RAW_PACKET_FILTER, TC_ACT_UNSPEC);
 }
 

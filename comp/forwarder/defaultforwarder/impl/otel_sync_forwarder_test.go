@@ -137,7 +137,6 @@ func TestOTelSyncForwarder_sendHTTPTransactions_PropagatesError(t *testing.T) {
 
 func TestOTelSyncForwarder_sendHTTPTransactions_PermanentErrorOnBadRequest(t *testing.T) {
 	for _, status := range []int{http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusForbidden} {
-		status := status
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			client := &http.Client{
 				Transport: handlerTransport(func(w http.ResponseWriter, _ *http.Request) {

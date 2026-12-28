@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 
@@ -95,9 +96,7 @@ func (c *Credential) withDirectorProof(material CredentialKey) (*Credential, err
 
 	credential := *c
 	credential.decodedKeys = make(map[string]verificationKey, len(c.decodedKeys)+1)
-	for id, key := range c.decodedKeys {
-		credential.decodedKeys[id] = key
-	}
+	maps.Copy(credential.decodedKeys, c.decodedKeys)
 	if err := addCredentialKey(credential.decodedKeys, CredentialKey{
 		ID:   config.Metadata.ID,
 		Type: remoteKey.KeyType,

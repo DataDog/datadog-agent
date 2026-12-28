@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/DataDog/datadog-agent/comp/core/telemetry/def"
+	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/comp/dogstatsd/packets"
 	pidmap "github.com/DataDog/datadog-agent/comp/dogstatsd/pidmap/def"
@@ -81,11 +81,9 @@ func NewUDSStreamListener(packetOut chan packets.Packets, sharedPacketPoolManage
 
 // Listen runs the intake loop. Should be called in its own goroutine
 func (l *UDSStreamListener) Listen() {
-	l.listenWg.Add(1)
-	go func() {
-		defer l.listenWg.Done()
+	l.listenWg.Go(func() {
 		l.listen()
-	}()
+	})
 }
 
 func (l *UDSStreamListener) listen() {

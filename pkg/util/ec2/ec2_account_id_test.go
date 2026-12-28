@@ -22,6 +22,7 @@ import (
 )
 
 func TestGetInstanceIdentity(t *testing.T) {
+	defer resetPackageVars()
 	ctx := context.Background()
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")

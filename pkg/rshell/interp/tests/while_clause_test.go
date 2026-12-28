@@ -47,8 +47,7 @@ func whileRunCtx(ctx context.Context, t *testing.T, script string) (string, stri
 	err = runner.Run(ctx, prog)
 	exitCode := 0
 	if err != nil {
-		var es interp.ExitStatus
-		if errors.As(err, &es) {
+		if es, ok := errors.AsType[interp.ExitStatus](err); ok {
 			exitCode = int(es)
 		} else if ctx.Err() == nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -190,11 +189,11 @@ func TestUntilInsideWhileWithContinue2(t *testing.T) {
 func TestDeeplyNestedWhile(t *testing.T) {
 	// 50 levels of nested while-true; innermost breaks all the way out.
 	var b strings.Builder
-	for i := 0; i < 50; i++ {
+	for range 50 {
 		b.WriteString("while true; do ")
 	}
 	b.WriteString("echo deep; break 50; ")
-	for i := 0; i < 50; i++ {
+	for range 50 {
 		b.WriteString("done; ")
 	}
 	b.WriteString("echo done")

@@ -19,7 +19,7 @@ func TestBufferedChan(t *testing.T) {
 	defer cancel()
 	c := NewBufferedChan(ctx, 10, 3)
 	go func() {
-		for n := 0; n < 10000; n++ {
+		for n := range 10000 {
 			require.True(t, c.Put(n))
 		}
 		c.Close()
@@ -62,7 +62,7 @@ func TestBufferedChanThreadSafety(t *testing.T) {
 		go func() {
 			// sleep-less producer: fills the channel and blocks in Put until the
 			// consumer drains, so the backpressure path runs on every execution
-			for n := 0; n < 3000; n++ {
+			for n := range 3000 {
 				if !c.Put(n) {
 					return
 				}
@@ -71,7 +71,7 @@ func TestBufferedChanThreadSafety(t *testing.T) {
 		}()
 
 		r := require.New(t)
-		for n := 0; n < 3000; n++ {
+		for n := range 3000 {
 			v, ok := c.Get()
 			r.True(ok)
 			r.Equal(n, v)

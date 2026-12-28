@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -6303,12 +6304,7 @@ func TestNewWorkloadMetaCollectorPublishesInfraTags(t *testing.T) {
 
 func hasOrchClusterIDTag(tagInfo *types.TagInfo, value string) bool {
 	want := tags.OrchClusterID + ":" + value
-	for _, tag := range tagInfo.LowCardTags {
-		if tag == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(tagInfo.LowCardTags, want)
 }
 
 // TestRefreshGlobalTags verifies the orch cluster ID tag gets corrected once it becomes available.
@@ -6409,7 +6405,7 @@ func TestRefreshGlobalTags_ConcurrentWithEventProcessing(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		defer close(refreshDone)
-		for i := 0; i < 20; i++ {
+		for range 20 {
 			collector.RefreshGlobalTags(context.Background())
 		}
 	}()
@@ -6538,7 +6534,7 @@ func assertTagInfoEqual(t *testing.T, expected *types.TagInfo, item *types.TagIn
 func assertTagInfoListEqual(t *testing.T, expectedUpdates []*types.TagInfo, updates []*types.TagInfo) {
 	t.Helper()
 	require.Equal(t, len(expectedUpdates), len(updates))
-	for i := 0; i < len(expectedUpdates); i++ {
+	for i := range expectedUpdates {
 		assertTagInfoEqual(t, expectedUpdates[i], updates[i])
 	}
 }
@@ -7541,7 +7537,7 @@ func TestKueuePodUIDTagsPropagate(t *testing.T) {
 				"unresolved": {kubernetes.KueueManagedLabelKey: "true"},
 				"queue-only": {kubernetes.KueueQueueNameLabelKey: "batch"},
 			} {
-				store.Set(&workloadmeta.KubernetesPod{
+				process(workloadmeta.EventTypeSet, &workloadmeta.KubernetesPod{
 					EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: id},
 					EntityMeta: workloadmeta.EntityMeta{Namespace: "team-a", Labels: labels},
 				})

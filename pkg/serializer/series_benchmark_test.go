@@ -25,11 +25,11 @@ import (
 
 func generateData(points int, items int, tags int) metrics.Series {
 	series := metrics.Series{}
-	for i := 0; i < items; i++ {
+	for i := range items {
 		series = append(series, &metrics.Serie{
 			Points: func() []metrics.Point {
 				ps := make([]metrics.Point, points)
-				for p := 0; p < points; p++ {
+				for p := range points {
 					ps[p] = metrics.Point{Ts: float64(p * i), Value: float64(p + i)}
 				}
 				return ps
@@ -40,7 +40,7 @@ func generateData(points int, items int, tags int) metrics.Series {
 			Host:     "localHost",
 			Tags: tagset.CompositeTagsFromSlice(func() []string {
 				ts := make([]string, tags)
-				for t := 0; t < tags; t++ {
+				for t := range tags {
 					ts[t] = fmt.Sprintf("tag%d:foobar", t)
 				}
 				return ts

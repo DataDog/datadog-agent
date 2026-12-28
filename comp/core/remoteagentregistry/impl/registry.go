@@ -32,6 +32,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/status"
 	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
+	remotehealth "github.com/DataDog/datadog-agent/comp/healthplatform/remotehealth/def"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
@@ -48,10 +49,11 @@ type Requires struct {
 
 // Provides defines the output of the remoteagentregistry component
 type Provides struct {
-	Comp          remoteagentregistry.Component
-	ExpvarSource  expvarcompat.Source
-	FlareProvider flaretypes.Provider
-	Status        status.InformationProvider
+	Comp           remoteagentregistry.Component
+	ExpvarSource   expvarcompat.Source
+	FlareProvider  flaretypes.Provider
+	Status         status.InformationProvider
+	HealthProvider remotehealth.Provider `group:"healthplatform_remote_provider"`
 }
 
 // NewComponent creates a new remoteagent component
@@ -64,10 +66,11 @@ func NewComponent(reqs Requires) Provides {
 	registry := newRegistry(reqs)
 
 	return Provides{
-		Comp:          registry,
-		ExpvarSource:  registry.getRemoteAgentExpvars,
-		FlareProvider: flaretypes.NewProviderWithTimeout(registry.fillFlare, registry.flareQueryTimeout),
-		Status:        status.NewInformationProvider(remoteagentregistryStatus.GetProvider(registry)),
+		Comp:           registry,
+		ExpvarSource:   registry.getRemoteAgentExpvars,
+		FlareProvider:  flaretypes.NewProviderWithTimeout(registry.fillFlare, registry.flareQueryTimeout),
+		Status:         status.NewInformationProvider(remoteagentregistryStatus.GetProvider(registry)),
+		HealthProvider: remotehealth.Provider{Collect: registry.collectHealth},
 	}
 }
 

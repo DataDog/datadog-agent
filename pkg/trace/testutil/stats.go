@@ -46,7 +46,7 @@ func BucketWithSpans(spans []*pb.Span) *pb.ClientStatsBucket {
 // RandomBucket returns a bucket made from n random spans, useful to run benchmarks and tests
 func RandomBucket(n int) *pb.ClientStatsBucket {
 	spans := make([]*pb.Span, 0, n)
-	for i := 0; i < n; i++ {
+	for range n {
 		spans = append(spans, RandomSpan())
 	}
 

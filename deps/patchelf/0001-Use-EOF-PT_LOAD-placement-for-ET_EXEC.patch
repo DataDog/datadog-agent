@@ -1,5 +1,5 @@
 From: Alex Lopez <alex.lopez@datadoghq.com>
-Subject: [PATCH] rewriteSections: use EOF PT_LOAD placement for ET_EXEC
+Subject: [PATCH] rewriteSections: use EOF PT_LOAD placement for ET_EXEC and skip sortPhdrs()
 
 Route ET_EXEC binaries through rewriteSectionsLibrary() instead of
 rewriteSectionsExecutable(). This appends a new RW PT_LOAD at EOF rather
@@ -13,6 +13,15 @@ than shifting the header LOAD downward, which avoids:
 
 Refuse to relocate the Program Header Table (relocatePht) on ET_EXEC so
 patched executables remain loadable on Linux kernels < 5.18 (e.g. CentOS 7).
+
+Because every newly allocated PT_LOAD is appended at max(p_vaddr + p_memsz),
+PT_LOAD ordering is already valid without resorting the entire PHT. Skip
+sortPhdrs() in rewriteHeaders() so:
+- the linker's original PHDR order is preserved (keeping PT_INTERP before
+  PT_LOAD, and keeping zero-address/zero-filesize PT_GNU_STACK and empty
+  PT_TLS after PT_LOAD so Go's debug/buildinfo / `go version -m` works),
+- newly appended RW PT_LOAD segments stay at phdrs.back() so repeated
+  updates reuse/expand them without leaking segments.
 ---
 --- a/src/patchelf.cc	2026-12-15 11:07:11
 +++ b/src/patchelf.cc	2026-12-15 11:07:11
@@ -41,3 +50,14 @@ patched executables remain loadable on Linux kernels < 5.18 (e.g. CentOS 7).
      } else error("unknown ELF type");
  }
  
+@@ -1366,10 +1366,6 @@
+         }
+     }
+ 
+-    if (!noSort) {
+-        sortPhdrs();
+-    }
+-
+     auto phoff = rdi(hdr()->e_phoff);
+     checkOffset(fileContents, phoff, phdrs.size() * sizeof(Elf_Phdr));
+     for (unsigned int i = 0; i < phdrs.size(); ++i)

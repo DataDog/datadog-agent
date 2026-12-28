@@ -11,7 +11,7 @@ go_library(
         "//pkg/config/utils",
         "//pkg/process/util/api/config",
         "//pkg/util/log",
-        "//pkg/util/scrubber",
+        "//pkg/util/secret",
     ],
 )
 
