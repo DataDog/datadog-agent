@@ -18,11 +18,12 @@ import (
 
 func TestScanDCVLog(t *testing.T) {
 	ignored := strings.Replace(dcvOldConnect, "session-manager", "ipc", 1)
-	complete := strings.Join([]string{dcvBindingLine, dcvOldConnect, ignored, dcvUnknownClient, "invalid fixture", dcvPersonalConnect, dcvPersonalDisconnect}, "\r\n") + "\r\n"
+	unknownNewBuild := strings.Replace(dcvUnknownClient, " 25352 ", " 25353 ", 1)
+	complete := strings.Join([]string{dcvBindingLine, dcvOldConnect, ignored, dcvUnknownClient, unknownNewBuild, "invalid fixture", dcvPersonalConnect, dcvPersonalDisconnect}, "\r\n") + "\r\n"
 	consumed, pending, lines := ScanDCVLog([]byte(complete+dcvOldDisconnect), false)
 	require.Equal(t, int64(len(complete)), consumed)
 	require.Equal(t, len(dcvOldDisconnect), pending)
-	require.Equal(t, []DCVLine{{Record: &dcvAccepted[0].want}, {Invalid: true}, {Record: &dcvPersonalConnectRecord}, {Record: &dcvPersonalDisconnectRecord}}, lines)
+	require.Equal(t, []DCVLine{{Record: &dcvAccepted[0].want}, {Skipped: 3, Build: "25353"}, {Record: &dcvPersonalConnectRecord}, {Record: &dcvPersonalDisconnectRecord}}, lines)
 
 	consumed, pending, lines = ScanDCVLog([]byte("skipped fixture\n"+dcvOldConnect+"\n"), true)
 	require.Equal(t, int64(len("skipped fixture\n"+dcvOldConnect+"\n")), consumed)
@@ -69,7 +70,13 @@ func TestValidDCVChunk(t *testing.T) {
 		{"too many bytes", func(c *DCVLogChunk) { c.Pending = 11 }},
 		{"too many lines", func(c *DCVLogChunk) { c.Consumed = 0 }},
 		{"empty line", func(c *DCVLogChunk) { c.Lines[0] = DCVLine{} }},
-		{"both record and invalid", func(c *DCVLogChunk) { c.Lines[0].Invalid = true }},
+		{"record and skip", func(c *DCVLogChunk) { c.Lines[0].Skipped = 1 }},
+		{"record and build", func(c *DCVLogChunk) { c.Lines[0].Build = "25353" }},
+		{"build without a skip", func(c *DCVLogChunk) { c.Lines[0] = DCVLine{Build: "25353"} }},
+		{"negative skip count", func(c *DCVLogChunk) { c.Lines[0] = DCVLine{Skipped: -1} }},
+		{"non-numeric build", func(c *DCVLogChunk) { c.Lines[0] = DCVLine{Skipped: 1, Build: "bad-build"} }},
+		{"oversized build", func(c *DCVLogChunk) { c.Lines[0] = DCVLine{Skipped: 1, Build: "12345678901"} }},
+		{"skips and records exceed consumed bytes", func(c *DCVLogChunk) { c.Lines = append(c.Lines, DCVLine{Skipped: 10}) }},
 		{"unknown kind", func(c *DCVLogChunk) { c.Lines[0].Record.Kind = 0 }},
 		{"session with space", func(c *DCVLogChunk) { c.Lines[0].Record.DCVSessionID = "bad id" }},
 		{"session with quote", func(c *DCVLogChunk) { c.Lines[0].Record.DCVSessionID = "bad'id" }},
@@ -134,7 +141,7 @@ func TestServeDCVRead(t *testing.T) {
 					record.Time = ""
 					want = append(want, DCVLine{Record: &record})
 				}
-				require.Equal(t, append(want, DCVLine{Invalid: true}), chunk.Lines)
+				require.Equal(t, append(want, DCVLine{Skipped: 1}), chunk.Lines)
 			}
 		})
 	}

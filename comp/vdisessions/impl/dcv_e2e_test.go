@@ -72,7 +72,8 @@ func (tr inProcessDCVTransport) RoundTrip(req *http.Request) (*http.Response, er
 func TestDCVConnectionEventsThroughSystemProbe(t *testing.T) {
 	input := fixtureDCVInput{file: "fixture-log"}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /debug/stats", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	stats := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }
+	mux.HandleFunc("GET /debug/stats", stats)
 	mux.HandleFunc("POST /vdi_sessions/dcv/read", workspaces.ServeDCVRead(func(req workspaces.DCVReadRequest) (workspaces.DCVLogChunk, error) {
 		return input.ReadFrom(req.Offset, req.Limit, req.SkipLine)
 	}))
@@ -127,6 +128,17 @@ func TestDCVConnectionEventsThroughSystemProbe(t *testing.T) {
 	require.Equal(t, checkpoint, afterFailure)
 	require.Len(t, events, 3)
 
+	missingRoute := http.NewServeMux()
+	missingRoute.HandleFunc("GET /debug/stats", stats)
+	missingClient := &http.Client{Transport: inProcessDCVTransport{handler: missingRoute}}
+	missingReader := sysprobeDCVLog{ctx: t.Context(), client: sysprobeclient.NewCheckClient(missingClient, missingClient)}
+	result, err = tracker.PollDCV(missingReader, enqueue)
+	require.ErrorIs(t, err, workspaces.ErrDCVUnavailable)
+	require.Empty(t, result)
+	afterFailure, err = tracker.Checkpoint()
+	require.NoError(t, err)
+	require.Equal(t, checkpoint, afterFailure)
+
 	input.err = nil
 	input.log += fixtureDCVConnection(7, true) + fixtureDCVConnection(7, false)
 	require.Empty(t, poll())
@@ -149,7 +161,7 @@ func TestDCVConnectionEventsThroughSystemProbe(t *testing.T) {
 
 	apply(workspaces.Logon, 8, 3)
 	input.file, input.log = "rotated-fixture-log", fixtureDCVBinding(8)+fixtureDCVConnection(9, true)
-	require.Equal(t, workspaces.DCVPoll{Gap: true}, poll())
+	require.Equal(t, workspaces.DCVPoll{Rotated: true}, poll())
 	require.Len(t, events, 7)
 	require.Empty(t, poll())
 	require.Len(t, events, 8)

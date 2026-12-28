@@ -45,6 +45,12 @@ func (l *fixtureDCVLog) ReadFrom(offset, limit int64, skipLine bool) (DCVLogChun
 	return decoded, err
 }
 
+type fixtureDCVChunk DCVLogChunk
+
+func (c fixtureDCVChunk) ReadFrom(int64, int64, bool) (DCVLogChunk, error) {
+	return DCVLogChunk(c), nil
+}
+
 func (l *fixtureDCVLog) add(lines ...string) {
 	for _, line := range lines {
 		l.data = append(l.data, line+"\r\n"...)
@@ -203,11 +209,11 @@ func TestDCVAheadOfEventLogReplay(t *testing.T) {
 	require.Equal(t, events[0].ConnectionUID, events[1].ConnectionUID)
 }
 
-func TestDCVUnrecognizedLinesReportGap(t *testing.T) {
-	for _, tc := range []struct{ name, line string }{
-		{"unknown client shape", dcvUnknownClient},
-		{"unsafe session ID", strings.Replace(dcvOldConnect, dcvSession, "unsafe/session", 1)},
-		{"invalid line", "invalid fixture record"},
+func TestDCVUnrecognizedLinesAreCounted(t *testing.T) {
+	for _, tc := range []struct{ name, line, build string }{
+		{"unknown client shape", dcvUnknownClient, "25352"},
+		{"unsafe session ID", strings.Replace(dcvOldConnect, dcvSession, "unsafe/session", 1), "25352"},
+		{"invalid line", "invalid fixture record", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tracker := newTracker(t, "", fixtureBoot)
@@ -216,7 +222,7 @@ func TestDCVUnrecognizedLinesReportGap(t *testing.T) {
 			enqueue := dcvSubmit(fwd)
 			require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
 			log.add(tc.line, strings.Replace(dcvOldConnect, " 25352 ", " 99999 ", 1))
-			require.Equal(t, DCVPoll{Gap: true}, pollFixtureDCV(t, tracker, log, enqueue))
+			require.Equal(t, DCVPoll{Skipped: 1, Build: tc.build}, pollFixtureDCV(t, tracker, log, enqueue))
 			require.Len(t, fwd.queue, 1)
 			_, vdi := decode(t, <-fwd.queue)
 			require.Equal(t, "connection.connected", vdi["event_type"])
@@ -377,9 +383,23 @@ func TestDCVGapsRotationAndBounds(t *testing.T) {
 		log.data = append(log.data, dcvOldConnect...)
 		log.err = errors.New("private fixture error marker")
 		poll, err := tracker.PollDCV(log, enqueue)
-		require.Equal(t, ErrDCVRead, err)
+		require.ErrorIs(t, err, ErrDCVRead)
 		require.Empty(t, poll)
 		require.Equal(t, before, snapshot(t, tracker))
+		log.err = ErrDCVUnavailable
+		poll, err = tracker.PollDCV(log, enqueue)
+		require.ErrorIs(t, err, ErrDCVUnavailable)
+		require.Empty(t, poll)
+		require.Equal(t, before, snapshot(t, tracker))
+		for _, chunk := range []fixtureDCVChunk{
+			{File: log.file, Size: int64(len(log.data)), Consumed: -1},
+			{File: log.file, Size: int64(len(log.data)), Consumed: int64(len(log.data))},
+		} {
+			poll, err = tracker.PollDCV(chunk, enqueue)
+			require.ErrorIs(t, err, ErrDCVResponse)
+			require.Empty(t, poll)
+			require.Equal(t, before, snapshot(t, tracker))
+		}
 		log.err = nil
 		require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
 		require.Equal(t, before, snapshot(t, tracker))
@@ -391,7 +411,7 @@ func TestDCVGapsRotationAndBounds(t *testing.T) {
 
 		log.file, log.data = "rotated-fixture-log", nil
 		log.add(dcvPersonalConnect)
-		require.Equal(t, DCVPoll{Gap: true}, pollFixtureDCV(t, tracker, log, enqueue))
+		require.Equal(t, DCVPoll{Rotated: true}, pollFixtureDCV(t, tracker, log, enqueue))
 		require.Len(t, got, 1)
 		require.Equal(t, open, tracker.state.Open[2])
 		require.Zero(t, tracker.state.DCV.Offset)
@@ -400,7 +420,7 @@ func TestDCVGapsRotationAndBounds(t *testing.T) {
 		require.Equal(t, "connection.connected", got[1].EventType)
 		require.Nil(t, got[1].User)
 		log.data = nil
-		require.Equal(t, DCVPoll{Gap: true}, pollFixtureDCV(t, tracker, log, enqueue))
+		require.Equal(t, DCVPoll{Rotated: true}, pollFixtureDCV(t, tracker, log, enqueue))
 		require.Zero(t, tracker.state.DCV.Offset)
 		require.Len(t, got, 2)
 		log.add(dcvPersonalDisconnect)
@@ -424,7 +444,7 @@ func TestDCVGapsRotationAndBounds(t *testing.T) {
 			if oversized {
 				require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
 				log.data = bytes.Repeat([]byte{'x'}, maxDCVLineLength+2)
-				require.Equal(t, DCVPoll{Gap: true}, pollFixtureDCV(t, tracker, log, enqueue))
+				require.Equal(t, DCVPoll{Skipped: 1}, pollFixtureDCV(t, tracker, log, enqueue))
 			} else {
 				log.add(dcvOldConnect)
 				log.data = append(log.data, "old partial fixture line"...)
@@ -491,7 +511,7 @@ func TestDCVGapsRotationAndBounds(t *testing.T) {
 		require.Len(t, got, maxDCVConnections)
 		require.Nil(t, got[0].User)
 		log.add(dcvOldConnect)
-		require.Equal(t, DCVPoll{Gap: true}, pollFixtureDCV(t, tracker, log, enqueue))
+		require.Equal(t, DCVPoll{Evicted: 1}, pollFixtureDCV(t, tracker, log, enqueue))
 		require.Len(t, got, maxDCVConnections+1)
 		require.Len(t, tracker.state.DCV.Connections, maxDCVConnections)
 		require.NotContains(t, tracker.state.DCV.Connections, got[0].ConnectionUID)

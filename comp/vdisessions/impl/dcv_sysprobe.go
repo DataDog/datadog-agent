@@ -8,6 +8,8 @@ package vdisessionsimpl
 
 import (
 	"context"
+	"errors"
+	"net/http"
 
 	sysprobeclient "github.com/DataDog/datadog-agent/pkg/system-probe/api/client"
 	"github.com/DataDog/datadog-agent/pkg/system-probe/config/types"
@@ -25,7 +27,11 @@ func (l sysprobeDCVLog) ReadFrom(offset, limit int64, skipLine bool) (workspaces
 	request := workspaces.DCVReadRequest{Offset: offset, Limit: limit, SkipLine: skipLine}
 	chunk, err := sysprobeclient.PostWithContext[workspaces.DCVLogChunk](ctx, l.client, "/dcv/read", request, types.VDISessionsModule)
 	if err != nil {
-		return workspaces.DCVLogChunk{}, workspaces.ErrDCVRead
+		var status *sysprobeclient.StatusCodeError
+		if errors.As(err, &status) && status.StatusCode == http.StatusServiceUnavailable {
+			return workspaces.DCVLogChunk{}, workspaces.ErrDCVRead
+		}
+		return workspaces.DCVLogChunk{}, workspaces.ErrDCVUnavailable
 	}
 	return chunk, nil
 }

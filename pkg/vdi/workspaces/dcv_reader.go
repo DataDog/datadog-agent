@@ -47,8 +47,13 @@ func ScanDCVLog(data []byte, skipLine bool) (consumed int64, pending int, lines 
 			lines = append(lines, DCVLine{Record: &record})
 		case errors.Is(err, ErrIgnoredDCVRecord):
 		default:
-			if len(lines) == 0 || !lines[len(lines)-1].Invalid {
-				lines = append(lines, DCVLine{Invalid: true})
+			if len(lines) == 0 || lines[len(lines)-1].Skipped == 0 {
+				lines = append(lines, DCVLine{})
+			}
+			marker := &lines[len(lines)-1]
+			marker.Skipped++
+			if build := dcvBuild(line); build != "" {
+				marker.Build = build
 			}
 		}
 	}

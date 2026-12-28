@@ -40,13 +40,14 @@ var (
 const (
 	maxDCVLineLength = 4096
 	maxDCVIDLength   = 128
+	dcvBuildPattern  = `[0-9]{1,10}`
 	dcvClientPart    = `^Client ([0-9]+) \(user: [^()\r\n]+\) `
 )
 
 var (
 	dcvToken          = `[A-Za-z0-9._-]{1,` + strconv.Itoa(maxDCVIDLength) + `}`
 	dcvConnectionPart = ` \[connection: '(` + dcvToken + `)'\]$`
-	dcvHeader         = regexp.MustCompile(`^([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2},[0-9]{6}) \[ +[0-9]+:[0-9]+ +\] ([0-9]{1,10}) ([A-Za-z]+) +([A-Za-z-]+) - (.+)$`)
+	dcvHeader         = regexp.MustCompile(`^([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2},[0-9]{6}) \[ +[0-9]+:[0-9]+ +\] (` + dcvBuildPattern + `) ([A-Za-z]+) +([A-Za-z-]+) - (.+)$`)
 	dcvClientPrefix   = regexp.MustCompile(`^Client [0-9]+ `)
 	dcvConnect        = regexp.MustCompile(dcvClientPart + `connected to session with ID (` + dcvToken + `)` + dcvConnectionPart)
 	dcvDisconnect     = regexp.MustCompile(dcvClientPart + `disconnected from session with ID (` + dcvToken + `) with reason [A-Za-z0-9_-]+` + dcvConnectionPart)
@@ -72,6 +73,16 @@ func ParseDCVServerLogLine(line []byte) (DCVRecord, error) {
 		return DCVRecord{}, ignoreDCVBinding(msg)
 	}
 	return DCVRecord{}, ErrIgnoredDCVRecord
+}
+
+func dcvBuild(line []byte) string {
+	s := strings.TrimSuffix(strings.TrimSuffix(string(line), "\n"), "\r")
+	if len(s) <= maxDCVLineLength {
+		if h := dcvHeader.FindStringSubmatch(s); h != nil {
+			return h[2]
+		}
+	}
+	return ""
 }
 
 func parseDCVClient(at, msg string) (DCVRecord, error) {
