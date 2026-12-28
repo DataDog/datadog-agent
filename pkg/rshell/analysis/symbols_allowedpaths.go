@@ -89,6 +89,8 @@ var allowedpathsAllowedSymbols = []string{
 	"syscall.ByHandleFileInformation",    // 🟢 Windows file identity structure; pure type for file metadata.
 	"syscall.EINVAL",                     // 🟢 "invalid argument" errno constant; pure constant. Used by Sandbox.Truncate to reject negative sizes.
 	"syscall.EISDIR",                     // 🟢 "is a directory" errno constant; pure constant.
+	"syscall.ELOOP",                      // 🟢 "too many levels of symbolic links" errno constant; pure constant. Returned when resolving ".." exceeds maxSymlinkHops.
+	"syscall.ENOTDIR",                    // 🟢 "not a directory" errno constant; pure constant. Returned when a non-directory component precedes "..".
 	"syscall.Errno",                      // 🟢 system call error number type; pure type.
 	"syscall.GetFileInformationByHandle", // 🟠 Windows API for file identity (vol serial + file index); read-only syscall.
 	"syscall.Handle",                     // 🟢 Windows file handle type; pure type alias.

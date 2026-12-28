@@ -998,9 +998,11 @@ func TestDotDotAfterSymlinkEscapeDenied(t *testing.T) {
 	assert.ErrorIs(t, err, os.ErrPermission)
 }
 
-// TestDotDotAfterMissingComponentDenied verifies that a nonexistent
-// intermediate component before ".." fails rather than being silently popped.
-func TestDotDotAfterMissingComponentDenied(t *testing.T) {
+// TestDotDotAfterMissingComponentReportsNotExist verifies that a nonexistent
+// intermediate component before ".." returns ENOENT (matching bash/kernel)
+// rather than EPERM, and that CheckPath still permits missing-component paths
+// whose lexical target lies inside an allowed root.
+func TestDotDotAfterMissingComponentReportsNotExist(t *testing.T) {
 	dir := t.TempDir()
 	sub := filepath.Join(dir, "sub")
 	other := filepath.Join(dir, "other")
@@ -1010,28 +1012,45 @@ func TestDotDotAfterMissingComponentDenied(t *testing.T) {
 	require.NoError(t, os.Symlink(real, filepath.Join(sub, "link")))
 	require.NoError(t, os.WriteFile(filepath.Join(other, "file.txt"), []byte("wrong"), 0o644))
 
-	sb, _, err := New([]string{dir})
+	sb, _, err := New([]string{dir + ":rw"})
 	require.NoError(t, err)
 	defer sb.Close()
+	sb.SetWritable()
 
 	sep := string(filepath.Separator)
 	rawPath := "sub" + sep + "link" + sep + "missing" + sep + ".." + sep + ".." + sep + "file.txt"
 	_, err = sb.Open(rawPath, dir, os.O_RDONLY, 0)
 	require.Error(t, err)
+	assert.ErrorIs(t, err, os.ErrNotExist)
+	assert.Equal(t, "no such file or directory", PortableErrMsg(err))
+
+	_, err = sb.Stat("missing"+sep+".."+sep+"file.txt", dir)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, os.ErrNotExist)
+
+	// CheckPath checks authorization, not existence.
+	assert.NoError(t, sb.CheckPath("missing"+sep+".."+sep+"file.txt", dir, PathRead))
+	assert.NoError(t, sb.CheckPath("missing"+sep+".."+sep+"file.txt", dir, PathWrite))
+	// A missing component whose lexical target escapes the sandbox is still denied.
+	assert.ErrorIs(t, sb.CheckPath("missing"+sep+".."+sep+".."+sep+"outside", dir, PathRead), os.ErrPermission)
+	assert.ErrorIs(t, sb.CheckPath("missing"+sep+".."+sep+".."+sep+"outside", dir, PathWrite), os.ErrPermission)
+	// A symlink traversed before the missing component is still denied for writes.
+	assert.ErrorIs(t, sb.CheckPath(rawPath, dir, PathWrite), writeopen.ErrSymlinkWriteTarget)
 }
 
-// TestDotDotAfterNonDirectoryComponentDenied verifies that a regular file used
-// as an intermediate component before ".." is rejected rather than popped.
-func TestDotDotAfterNonDirectoryComponentDenied(t *testing.T) {
+// TestDotDotAfterNonDirectoryComponentReportsNotDir verifies that a regular
+// file used as an intermediate component before ".." returns ENOTDIR (matching
+// bash/kernel) rather than EPERM.
+func TestDotDotAfterNonDirectoryComponentReportsNotDir(t *testing.T) {
 	dir := t.TempDir()
 	sub := filepath.Join(dir, "sub")
 	other := filepath.Join(dir, "other")
 	real := filepath.Join(other, "real")
 	require.NoError(t, os.MkdirAll(sub, 0o755))
 	require.NoError(t, os.MkdirAll(real, 0o755))
-	require.NoError(t, os.Symlink(real, filepath.Join(sub, "link")))
 	require.NoError(t, os.WriteFile(filepath.Join(real, "notadir"), []byte("file"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(other, "file.txt"), []byte("wrong"), 0o644))
+	require.NoError(t, os.Symlink(real, filepath.Join(sub, "link")))
 
 	sb, _, err := New([]string{dir})
 	require.NoError(t, err)
@@ -1041,6 +1060,11 @@ func TestDotDotAfterNonDirectoryComponentDenied(t *testing.T) {
 	rawPath := "sub" + sep + "link" + sep + "notadir" + sep + ".." + sep + ".." + sep + "file.txt"
 	_, err = sb.Open(rawPath, dir, os.O_RDONLY, 0)
 	require.Error(t, err)
+	assert.ErrorIs(t, err, syscall.ENOTDIR)
+
+	_, err = sb.Stat(rawPath, dir)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, syscall.ENOTDIR)
 }
 
 // TestDotDotAfterRelativeSymlinkChainFollowsKernelSemantics verifies that a
@@ -1074,9 +1098,9 @@ func TestDotDotAfterRelativeSymlinkChainFollowsKernelSemantics(t *testing.T) {
 	assert.Equal(t, "correct", string(buf[:n]))
 }
 
-// TestDotDotAfterSymlinkLoopDenied verifies that a circular symlink preceding
-// ".." hits maxSymlinkHops and fails closed.
-func TestDotDotAfterSymlinkLoopDenied(t *testing.T) {
+// TestDotDotAfterSymlinkLoopReportsELOOP verifies that a circular symlink
+// preceding ".." hits maxSymlinkHops and returns ELOOP.
+func TestDotDotAfterSymlinkLoopReportsELOOP(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.Symlink("loop2", filepath.Join(dir, "loop1")))
 	require.NoError(t, os.Symlink("loop1", filepath.Join(dir, "loop2")))
@@ -1089,7 +1113,284 @@ func TestDotDotAfterSymlinkLoopDenied(t *testing.T) {
 	rawPath := "loop1" + sep + ".." + sep + "file.txt"
 	_, err = sb.Open(rawPath, dir, os.O_RDONLY, 0)
 	require.Error(t, err)
+	assert.ErrorIs(t, err, syscall.ELOOP)
+
+	err = sb.CheckPath(rawPath, dir, PathRead)
+	require.Error(t, err)
 	assert.ErrorIs(t, err, os.ErrPermission)
+}
+
+func TestHasDotDotComponent(t *testing.T) {
+	cases := []struct {
+		path string
+		want bool
+	}{
+		{"", false},
+		{".", false},
+		{"..", true},
+		{"...", false},
+		{"a/b/c", false},
+		{"a/..b/c", false},
+		{"a/b../c", false},
+		{"a/../b", true},
+		{"a/..", true},
+		{"../a", true},
+		{"/..", true},
+		{"a//..//b", true},
+	}
+	for _, tc := range cases {
+		assert.Equal(t, tc.want, hasDotDotComponent(tc.path), "path=%q", tc.path)
+	}
+}
+
+// TestDotDotWriteAndRemoveAgreeWithPhysicalResolution verifies that write and
+// remove operations (Open with write flags, Truncate, TruncateToZeroIfAtLeast,
+// WriteRegularFile, Remove, CheckPath) fail closed on ".." operands whose
+// physical resolution diverges from or traverses a symlink, or encounters a
+// missing/non-directory component — preventing both read/write target mismatch
+// and FIFO pre-open guard bypasses.
+func TestDotDotWriteAndRemoveAgreeWithPhysicalResolution(t *testing.T) {
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "sub")
+	other := filepath.Join(dir, "other")
+	real := filepath.Join(other, "real")
+	require.NoError(t, os.MkdirAll(sub, 0o755))
+	require.NoError(t, os.MkdirAll(real, 0o755))
+
+	lexicalFile := filepath.Join(sub, "app.log")
+	physicalFile := filepath.Join(other, "app.log")
+	require.NoError(t, os.WriteFile(lexicalFile, []byte("lexical-original"), 0o644))
+	require.NoError(t, os.WriteFile(physicalFile, []byte("physical-original"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "notadir"), []byte("x"), 0o644))
+	require.NoError(t, os.Symlink(real, filepath.Join(sub, "link")))
+	require.NoError(t, os.Symlink("sub", filepath.Join(dir, "same_parent_link")))
+	require.NoError(t, os.Symlink("app.log", filepath.Join(dir, "leaf_link")))
+
+	// Readerless FIFO to verify write Open never blocks when ".." precedes it
+	// through a missing, non-dir, or symlink component.
+	fifoPath := filepath.Join(dir, "pipe")
+	require.NoError(t, syscall.Mkfifo(fifoPath, 0o644))
+
+	sb, _, err := New([]string{dir + ":rw"})
+	require.NoError(t, err)
+	defer sb.Close()
+	sb.SetWritable()
+
+	// 1. Different-parent symlink: sub/link/../app.log must be rejected by
+	// every write/remove primitive and leave BOTH files untouched.
+	rawDivergent := "sub/link/../app.log"
+	_, err = sb.Open(rawDivergent, dir, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	require.ErrorIs(t, err, writeopen.ErrSymlinkWriteTarget)
+
+	err = sb.Truncate(rawDivergent, dir, 0, false)
+	require.ErrorIs(t, err, writeopen.ErrSymlinkWriteTarget)
+
+	_, _, err = sb.TruncateToZeroIfAtLeast(rawDivergent, dir, 0, false)
+	require.ErrorIs(t, err, writeopen.ErrSymlinkWriteTarget)
+
+	mutated, err := sb.WriteRegularFile(context.Background(), rawDivergent, dir, []byte("mutated"), nil)
+	assert.False(t, mutated)
+	require.ErrorIs(t, err, writeopen.ErrSymlinkWriteTarget)
+
+	err = sb.Remove(rawDivergent, dir)
+	require.ErrorIs(t, err, writeopen.ErrSymlinkWriteTarget)
+
+	assert.ErrorIs(t, sb.CheckPath(rawDivergent, dir, PathWrite), writeopen.ErrSymlinkWriteTarget)
+	assert.ErrorIs(t, sb.CheckPath(rawDivergent, dir, PathRemove), writeopen.ErrSymlinkWriteTarget)
+
+	gotLexical, err := os.ReadFile(lexicalFile)
+	require.NoError(t, err)
+	assert.Equal(t, "lexical-original", string(gotLexical))
+	gotPhysical, err := os.ReadFile(physicalFile)
+	require.NoError(t, err)
+	assert.Equal(t, "physical-original", string(gotPhysical))
+
+	// 2. Same-parent symlink before ".." is also rejected for writes/removes.
+	_, err = sb.Open("same_parent_link/../out.txt", dir, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	require.ErrorIs(t, err, writeopen.ErrSymlinkWriteTarget)
+
+	// 3. FIFO guard bypass prevention: write Open on missing/../pipe,
+	// notadir/../pipe, and link/../pipe must fail immediately without blocking.
+	require.NoError(t, os.Symlink(real, filepath.Join(dir, "top_link")))
+	fifoCases := []struct {
+		name    string
+		operand string
+		wantErr error
+	}{
+		{"missing before dotdot", "missing/../pipe", os.ErrNotExist},
+		{"non-dir before dotdot", "notadir/../pipe", syscall.ENOTDIR},
+		{"symlink before dotdot", "top_link/../pipe", writeopen.ErrSymlinkWriteTarget},
+	}
+	for _, tc := range fifoCases {
+		t.Run(tc.name, func(t *testing.T) {
+			done := make(chan error, 1)
+			go func() {
+				f, openErr := sb.Open(tc.operand, dir, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+				if f != nil {
+					_ = f.Close()
+				}
+				done <- openErr
+			}()
+			select {
+			case openErr := <-done:
+				require.ErrorIs(t, openErr, tc.wantErr)
+			case <-time.After(2 * time.Second):
+				t.Fatalf("Open(%q) blocked on FIFO instead of failing closed", tc.operand)
+			}
+		})
+	}
+
+	// 4. Symlink escaping sandbox before ".." reports permission denied.
+	outside := t.TempDir()
+	require.NoError(t, os.Symlink(outside, filepath.Join(dir, "escape_link")))
+	_, err = sb.Open("escape_link/../out.txt", dir, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	require.ErrorIs(t, err, os.ErrPermission)
+
+	// 5. Real directory before ".." still works for write, truncate, rewrite,
+	// and remove (including removing a leaf symlink).
+	f, err := sb.Open("sub/../created.txt", dir, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	require.NoError(t, err)
+	_, err = f.Write([]byte("hello"))
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+
+	require.NoError(t, sb.Truncate("sub/../created.txt", dir, 2, false))
+	mutated, err = sb.WriteRegularFile(context.Background(), "sub/../created.txt", dir, []byte("updated"), nil)
+	require.NoError(t, err)
+	assert.True(t, mutated)
+
+	gotCreated, err := os.ReadFile(filepath.Join(dir, "created.txt"))
+	require.NoError(t, err)
+	assert.Equal(t, "updated", string(gotCreated))
+
+	require.NoError(t, sb.Remove("sub/../created.txt", dir))
+	_, err = os.Lstat(filepath.Join(dir, "created.txt"))
+	assert.ErrorIs(t, err, os.ErrNotExist)
+
+	require.NoError(t, sb.Remove("sub/../leaf_link", dir))
+	_, err = os.Lstat(filepath.Join(dir, "leaf_link"))
+	assert.ErrorIs(t, err, os.ErrNotExist)
+}
+
+// TestDotDotWithSymlinkedLogicalCwd verifies that logical cwd paths passing
+// through symlinks (both cross-root and in-root) are resolved before walking
+// ".." operands, matching kernel semantics for reads and failing closed for
+// writes/removes.
+func TestDotDotWithSymlinkedLogicalCwd(t *testing.T) {
+	// Cross-root symlink in cwd: roots /a and /b, /a/link -> /b,
+	// cwd = /a/link, operand = sub/../file (must open /b/file).
+	rootA := t.TempDir()
+	rootB := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(rootB, "sub"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(rootA, "file.txt"), []byte("wrong-a"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(rootB, "file.txt"), []byte("correct-b"), 0o644))
+	linkA := filepath.Join(rootA, "link")
+	require.NoError(t, os.Symlink(rootB, linkA))
+
+	sb, _, err := New([]string{rootA + ":rw", rootB + ":rw"})
+	require.NoError(t, err)
+	defer sb.Close()
+	sb.SetWritable()
+
+	f, err := sb.Open("sub/../file.txt", linkA, os.O_RDONLY, 0)
+	require.NoError(t, err)
+	data, err := io.ReadAll(f)
+	require.NoError(t, f.Close())
+	require.NoError(t, err)
+	assert.Equal(t, "correct-b", string(data))
+
+	// Popping above /b via ".." from logical cwd /a/link must NOT fall back to /a/file.txt.
+	_, err = sb.Open("../file.txt", linkA, os.O_RDONLY, 0)
+	require.ErrorIs(t, err, os.ErrPermission)
+
+	// In-root symlink in cwd: /dir/sub/link -> /dir/other/real,
+	// cwd = /dir/sub/link, operand = ../sibling.txt reads /dir/other/sibling.txt.
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "sub")
+	other := filepath.Join(dir, "other")
+	real := filepath.Join(other, "real")
+	require.NoError(t, os.MkdirAll(sub, 0o755))
+	require.NoError(t, os.MkdirAll(real, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(sub, "sibling.txt"), []byte("wrong-sub"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(other, "sibling.txt"), []byte("correct-other"), 0o644))
+	cwdLink := filepath.Join(sub, "link")
+	require.NoError(t, os.Symlink(real, cwdLink))
+
+	sb2, _, err := New([]string{dir + ":rw"})
+	require.NoError(t, err)
+	defer sb2.Close()
+	sb2.SetWritable()
+
+	f, err = sb2.Open("../sibling.txt", cwdLink, os.O_RDONLY, 0)
+	require.NoError(t, err)
+	data, err = io.ReadAll(f)
+	require.NoError(t, f.Close())
+	require.NoError(t, err)
+	assert.Equal(t, "correct-other", string(data))
+
+	// Write/remove with ".." from a symlinked logical cwd fails closed.
+	_, err = sb2.Open("../sibling.txt", cwdLink, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	require.ErrorIs(t, err, writeopen.ErrSymlinkWriteTarget)
+	err = sb2.Remove("../sibling.txt", cwdLink)
+	require.ErrorIs(t, err, writeopen.ErrSymlinkWriteTarget)
+}
+
+// TestDotDotHostPrefixClampsAtHostRoot verifies that when hostPrefix is set,
+// neither a host-absolute symlink target containing leading ".." (e.g.
+// "/../etc/secret") nor a relative symlink target with excess ".." components
+// can pop above hostPrefix into the container's own "/".
+func TestDotDotHostPrefixClampsAtHostRoot(t *testing.T) {
+	base := t.TempDir()
+	hostPrefix := filepath.Join(base, "host")
+	hostVarLog := filepath.Join(hostPrefix, "var", "log")
+	hostOtherReal := filepath.Join(hostVarLog, "other", "real")
+	require.NoError(t, os.MkdirAll(hostOtherReal, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(hostVarLog, "other", "target.log"), []byte("host-target"), 0o644))
+
+	// Also add a container-namespace root outside hostPrefix to verify host
+	// symlinks cannot pop out of hostPrefix into it.
+	containerRoot := filepath.Join(base, "container_etc")
+	require.NoError(t, os.MkdirAll(filepath.Join(containerRoot, "sub"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(containerRoot, "secret.txt"), []byte("container-secret"), 0o644))
+
+	// Host-absolute symlink with leading "/..": on the host, "/.." stays at "/".
+	require.NoError(t, os.Symlink("/../../var/log/other/real", filepath.Join(hostVarLog, "abs_dotdot")))
+	// Host-absolute symlink attempting to pop out of hostPrefix into container_etc.
+	require.NoError(t, os.Symlink("/../container_etc/sub", filepath.Join(hostVarLog, "abs_escape")))
+	// Relative symlink with excess ".." components reaching host root and then
+	// descending back into /var/log/other/real.
+	require.NoError(t, os.Symlink("../../../../../../var/log/other/real", filepath.Join(hostVarLog, "rel_dotdot")))
+	// Relative symlink attempting to pop above hostPrefix into container_etc.
+	require.NoError(t, os.Symlink("../../../container_etc/sub", filepath.Join(hostVarLog, "rel_escape")))
+
+	sb, _, err := New([]string{hostVarLog, containerRoot})
+	require.NoError(t, err)
+	defer sb.Close()
+	sb.SetHostPrefix(hostPrefix)
+
+	// Host-absolute "/../../var/log/other/real" + "/../target.log" stays under hostPrefix.
+	f, err := sb.Open("abs_dotdot/../target.log", hostVarLog, os.O_RDONLY, 0)
+	require.NoError(t, err)
+	data, err := io.ReadAll(f)
+	require.NoError(t, f.Close())
+	require.NoError(t, err)
+	assert.Equal(t, "host-target", string(data))
+
+	// Relative excess ".." stays clamped at hostPrefix.
+	f, err = sb.Open("rel_dotdot/../target.log", hostVarLog, os.O_RDONLY, 0)
+	require.NoError(t, err)
+	data, err = io.ReadAll(f)
+	require.NoError(t, f.Close())
+	require.NoError(t, err)
+	assert.Equal(t, "host-target", string(data))
+
+	// Neither host-absolute nor relative excess ".." can pop above hostPrefix
+	// into the container-namespace root.
+	_, err = sb.Open("abs_escape/../secret.txt", hostVarLog, os.O_RDONLY, 0)
+	require.ErrorIs(t, err, os.ErrPermission)
+
+	_, err = sb.Open("rel_escape/../secret.txt", hostVarLog, os.O_RDONLY, 0)
+	require.ErrorIs(t, err, os.ErrPermission)
 }
 
 // TestDotDotDivergedOutsideRootThenReentersSandbox verifies that walking

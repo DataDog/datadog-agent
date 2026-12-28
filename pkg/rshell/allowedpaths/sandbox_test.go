@@ -1760,30 +1760,6 @@ func TestNewMixedExistingAndNonexistent(t *testing.T) {
 	f.Close()
 }
 
-func TestHasDotDotComponent(t *testing.T) {
-	sep := string(filepath.Separator)
-	cases := []struct {
-		path string
-		want bool
-	}{
-		{"", false},
-		{".", false},
-		{"..", true},
-		{"...", false},
-		{"a" + sep + "b" + sep + "c", false},
-		{"a" + sep + "..b" + sep + "c", false},
-		{"a" + sep + "b.." + sep + "c", false},
-		{"a" + sep + ".." + sep + "b", true},
-		{"a" + sep + "..", true},
-		{".." + sep + "a", true},
-		{sep + "..", true},
-		{"a" + sep + sep + ".." + sep + sep + "b", true},
-	}
-	for _, tc := range cases {
-		assert.Equal(t, tc.want, hasDotDotComponent(tc.path), "path=%q", tc.path)
-	}
-}
-
 // TestResolveAbsPathDeepPathsLinear verifies that deeply nested paths — both
 // without ".." (fast path) and with ".." (early ".." with deep tail, or
 // outside-root deep path with trailing "..") — resolve with O(log N) slice
@@ -1803,8 +1779,8 @@ func TestResolveAbsPathDeepPathsLinear(t *testing.T) {
 
 	// 1. Deep path without "..": hits the zero-split fast path.
 	wantNoDotDot := filepath.Join(dir, tail)
-	got, ok := sb.resolveAbsPath(tail, dir)
-	require.True(t, ok)
+	got, err := sb.resolveAbsPath(tail, dir)
+	require.NoError(t, err)
 	assert.Equal(t, wantNoDotDot, got)
 
 	allocsNoDotDot := testing.AllocsPerRun(5, func() {
@@ -1815,8 +1791,8 @@ func TestResolveAbsPathDeepPathsLinear(t *testing.T) {
 	// 2. Early ".." followed by a deep tail without "..": exits the walk once
 	// the last ".." is consumed instead of rebuilding the path per component.
 	earlyDotDot := "sub" + sep + ".." + sep + tail
-	got, ok = sb.resolveAbsPath(earlyDotDot, dir)
-	require.True(t, ok)
+	got, err = sb.resolveAbsPath(earlyDotDot, dir)
+	require.NoError(t, err)
 	assert.Equal(t, wantNoDotDot, got)
 
 	allocsEarlyDotDot := testing.AllocsPerRun(5, func() {
@@ -1829,8 +1805,8 @@ func TestResolveAbsPathDeepPathsLinear(t *testing.T) {
 	outsideRoot := filepath.Join(filepath.Dir(dir), "definitely-outside-sandbox")
 	outsideDeep := outsideRoot + sep + strings.Repeat("a"+sep, depth) + ".."
 	wantOutside := filepath.Join(outsideRoot, strings.Repeat("a"+sep, depth-1))
-	got, ok = sb.resolveAbsPath(outsideDeep, dir)
-	require.True(t, ok)
+	got, err = sb.resolveAbsPath(outsideDeep, dir)
+	require.NoError(t, err)
 	assert.Equal(t, wantOutside, got)
 
 	allocsOutsideDeep := testing.AllocsPerRun(5, func() {
@@ -1850,8 +1826,8 @@ func BenchmarkResolveAbsPathDeepNoDotDot(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for range b.N {
-		if _, ok := sb.resolveAbsPath(deep, dir); !ok {
-			b.Fatal("unexpected failure")
+		if _, err := sb.resolveAbsPath(deep, dir); err != nil {
+			b.Fatalf("unexpected failure: %v", err)
 		}
 	}
 }
@@ -1869,8 +1845,8 @@ func BenchmarkResolveAbsPathDeepWithDotDot(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for range b.N {
-		if _, ok := sb.resolveAbsPath(deep, dir); !ok {
-			b.Fatal("unexpected failure")
+		if _, err := sb.resolveAbsPath(deep, dir); err != nil {
+			b.Fatalf("unexpected failure: %v", err)
 		}
 	}
 }

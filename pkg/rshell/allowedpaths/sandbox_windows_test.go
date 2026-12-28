@@ -126,3 +126,32 @@ func TestAccessExecAlwaysDeniedWindows(t *testing.T) {
 	// Windows has no POSIX execute bits — always denied.
 	assert.ErrorIs(t, sb.Access("data.txt", dir, 0x01), os.ErrPermission)
 }
+
+// TestDotDotAfterSymlinkIsLexicalWindows verifies that on Windows, ".."
+// collapses lexically (matching Win32 GetFullPathName semantics) rather than
+// following directory symlinks first.
+func TestDotDotAfterSymlinkIsLexicalWindows(t *testing.T) {
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "sub")
+	other := filepath.Join(dir, "other")
+	real := filepath.Join(other, "real")
+	require.NoError(t, os.MkdirAll(sub, 0o755))
+	require.NoError(t, os.MkdirAll(real, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(sub, "sibling.txt"), []byte("lexical"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(other, "sibling.txt"), []byte("physical"), 0o644))
+	if err := os.Symlink(real, filepath.Join(sub, "link")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	sb, _, err := New([]string{dir})
+	require.NoError(t, err)
+	defer sb.Close()
+
+	rawPath := `sub\link\..\sibling.txt`
+	f, err := sb.Open(rawPath, dir, os.O_RDONLY, 0)
+	require.NoError(t, err)
+	buf := make([]byte, 64)
+	n, _ := f.Read(buf)
+	require.NoError(t, f.Close())
+	assert.Equal(t, "lexical", string(buf[:n]))
+}
