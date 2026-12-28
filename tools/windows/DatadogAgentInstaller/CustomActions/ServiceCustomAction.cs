@@ -323,6 +323,14 @@ namespace Datadog.CustomActions
             return new ServiceCustomAction(new SessionWrapper(session), "ConfigureServices").ConfigureServicesRollback();
         }
 
+        // A dependent can disappear while the requested service is still running.
+        // Only treat error 1060 as success after checking the requested service.
+        private bool ServiceMissingOrStopped(string serviceName)
+        {
+            var status = _serviceController.ServiceStatus(serviceName);
+            return status == null || status == ServiceControllerStatus.Stopped;
+        }
+
         /// <summary>
         /// Stop any existing datadog services
         /// </summary>
@@ -420,9 +428,9 @@ namespace Datadog.CustomActions
                             _session.Log($"Service {service} not found");
                         }
                     }
-                    catch (Exception e) when (IsServiceDoesNotExistError(e))
+                    catch (Exception e) when (IsServiceDoesNotExistError(e) && ServiceMissingOrStopped(service))
                     {
-                        _session.Log($"Service {service} not found");
+                        _session.Log($"Service {service} already stopped or not found");
                         continue;
                     }
                     catch (Exception e)

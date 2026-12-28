@@ -238,7 +238,7 @@ namespace Datadog.CustomActions.Native
                     svc.Refresh();
                     if (svc.Status != ServiceControllerStatus.Stopped && svc.Status != ServiceControllerStatus.StopPending)
                     {
-                        StopWithInactiveDependentRetry(new WindowsService(svc), timeout, stopwatch, log);
+                        StopWithDependencyRaceRetry(new WindowsService(svc), timeout, stopwatch, log);
                     }
                     var remaining = timeout - stopwatch.Elapsed;
                     if (remaining <= TimeSpan.Zero)
@@ -289,11 +289,11 @@ namespace Datadog.CustomActions.Native
             }
         }
 
-        // Keep .NET's dependent-service handling. A dependent may stop between its
-        // status check and stop command; only retry that error while time remains.
-        internal static void StopWithInactiveDependentRetry(IWindowsService service, TimeSpan timeout, Stopwatch stopwatch, Action<string> log)
+        // Keep .NET's dependent-service handling. Re-enumerate if a dependent
+        // starts, stops, or disappears while .NET is stopping the service.
+        internal static void StopWithDependencyRaceRetry(IWindowsService service, TimeSpan timeout, Stopwatch stopwatch, Action<string> log)
         {
-            var inactiveErrors = 0;
+            var dependencyErrors = 0;
             while (true)
             {
                 try
@@ -301,13 +301,13 @@ namespace Datadog.CustomActions.Native
                     service.Stop();
                     return;
                 }
-                catch (Exception stopError) when (IsServiceNotActiveError(stopError))
+                catch (Exception stopError) when (IsRetryableServiceStopError(stopError))
                 {
-                    inactiveErrors++;
+                    dependencyErrors++;
                     var remaining = timeout - stopwatch.Elapsed;
                     // The first retry can be immediate. Pace repeated errors to avoid
                     // spinning if the dependent keeps changing state.
-                    if (inactiveErrors > 1 && remaining > TimeSpan.Zero)
+                    if (dependencyErrors > 1 && remaining > TimeSpan.Zero)
                     {
                         Thread.Sleep(TimeSpan.FromMilliseconds(Math.Min(250, remaining.TotalMilliseconds)));
                     }
@@ -320,16 +320,19 @@ namespace Datadog.CustomActions.Native
                     {
                         throw;
                     }
-                    log?.Invoke($"Stop of service {service.ServiceName} reported an inactive service: {stopError}; refreshing and retrying");
+                    log?.Invoke($"Stop of service {service.ServiceName} failed after a dependency changed: {stopError}; refreshing and retrying");
                 }
             }
         }
 
-        internal static bool IsServiceNotActiveError(Exception error)
+        internal static bool IsRetryableServiceStopError(Exception error)
         {
             for (var current = error; current != null; current = current.InnerException)
             {
-                if (current is Win32Exception win32 && win32.NativeErrorCode == 1062) // ERROR_SERVICE_NOT_ACTIVE
+                if (current is Win32Exception win32 &&
+                    (win32.NativeErrorCode == 1051 || // ERROR_DEPENDENT_SERVICES_RUNNING
+                     win32.NativeErrorCode == 1060 || // ERROR_SERVICE_DOES_NOT_EXIST
+                     win32.NativeErrorCode == 1062))  // ERROR_SERVICE_NOT_ACTIVE
                 {
                     return true;
                 }
