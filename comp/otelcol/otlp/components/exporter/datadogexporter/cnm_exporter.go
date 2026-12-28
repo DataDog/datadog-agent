@@ -14,6 +14,7 @@ import (
 
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/consumer"
+	"go.opentelemetry.io/collector/consumer/consumererror"
 	"go.opentelemetry.io/collector/exporter"
 	"go.opentelemetry.io/collector/pdata/pmetric"
 
@@ -66,21 +67,27 @@ func (e *cnmMetricsExporter) Shutdown(ctx context.Context) error {
 	return errors.Join(e.asm.Shutdown(ctx), e.Metrics.Shutdown(ctx))
 }
 
-// Capabilities reports that the exporter mutates data: CNM metrics are removed in place.
+// Capabilities reports that the exporter mutates data: CNM metrics are moved out of md.
 func (e *cnmMetricsExporter) Capabilities() consumer.Capabilities {
 	return consumer.Capabilities{MutatesData: true}
 }
 
+// ConsumeMetrics passes the other metrics on first, and folds the CNM ones into the assembler
+// unless that fails with a retryable error: the client then resends the whole request, which
+// would count them twice.
 func (e *cnmMetricsExporter) ConsumeMetrics(ctx context.Context, md pmetric.Metrics) error {
 	if !hasCNMMetrics(md) {
 		return e.Metrics.ConsumeMetrics(ctx, md)
 	}
-	e.asm.ConsumeMetrics(md)
-	removeCNMMetrics(md)
-	if md.ResourceMetrics().Len() == 0 {
-		return nil
+	cnmMD := splitCNMMetrics(md)
+	var err error
+	if md.ResourceMetrics().Len() > 0 {
+		err = e.Metrics.ConsumeMetrics(ctx, md)
 	}
-	return e.Metrics.ConsumeMetrics(ctx, md)
+	if err == nil || consumererror.IsPermanent(err) {
+		e.asm.ConsumeMetrics(cnmMD)
+	}
+	return err
 }
 
 func hasCNMMetrics(md pmetric.Metrics) bool {
@@ -99,13 +106,36 @@ func hasCNMMetrics(md pmetric.Metrics) bool {
 	return false
 }
 
-// removeCNMMetrics drops CNM metrics from md, along with the scopes and resources they empty.
-func removeCNMMetrics(md pmetric.Metrics) {
+// splitCNMMetrics moves the CNM metrics of md into a new Metrics under copies of their resources
+// and scopes, and drops the scopes and resources this empties from md.
+func splitCNMMetrics(md pmetric.Metrics) pmetric.Metrics {
+	out := pmetric.NewMetrics()
 	md.ResourceMetrics().RemoveIf(func(rm pmetric.ResourceMetrics) bool {
+		var outRM pmetric.ResourceMetrics
+		hasRM := false
 		rm.ScopeMetrics().RemoveIf(func(sm pmetric.ScopeMetrics) bool {
-			sm.Metrics().RemoveIf(func(m pmetric.Metric) bool { return cnm.IsCNMMetric(m.Name()) })
+			var outSM pmetric.ScopeMetrics
+			hasSM := false
+			sm.Metrics().RemoveIf(func(m pmetric.Metric) bool {
+				if !cnm.IsCNMMetric(m.Name()) {
+					return false
+				}
+				if !hasRM {
+					outRM, hasRM = out.ResourceMetrics().AppendEmpty(), true
+					rm.Resource().CopyTo(outRM.Resource())
+					outRM.SetSchemaUrl(rm.SchemaUrl())
+				}
+				if !hasSM {
+					outSM, hasSM = outRM.ScopeMetrics().AppendEmpty(), true
+					sm.Scope().CopyTo(outSM.Scope())
+					outSM.SetSchemaUrl(sm.SchemaUrl())
+				}
+				m.MoveTo(outSM.Metrics().AppendEmpty())
+				return true
+			})
 			return sm.Metrics().Len() == 0
 		})
 		return rm.ScopeMetrics().Len() == 0
 	})
+	return out
 }

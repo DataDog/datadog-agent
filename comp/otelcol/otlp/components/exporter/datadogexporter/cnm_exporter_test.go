@@ -7,6 +7,7 @@ package datadogexporter
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/netip"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/component/componenttest"
 	"go.opentelemetry.io/collector/consumer"
+	"go.opentelemetry.io/collector/consumer/consumererror"
 	"go.opentelemetry.io/collector/exporter/exportertest"
 	"go.opentelemetry.io/collector/pdata/pmetric"
 
@@ -49,6 +51,20 @@ func (s *sinkExporter) Capabilities() consumer.Capabilities { return consumer.Ca
 func (s *sinkExporter) ConsumeMetrics(_ context.Context, md pmetric.Metrics) error {
 	s.got = append(s.got, md)
 	return nil
+}
+
+// failingOnceExporter fails its first request with err, as a full sending queue does.
+type failingOnceExporter struct {
+	sinkExporter
+	err error
+}
+
+func (f *failingOnceExporter) ConsumeMetrics(ctx context.Context, md pmetric.Metrics) error {
+	if err := f.err; err != nil {
+		f.err = nil
+		return err
+	}
+	return f.sinkExporter.ConsumeMetrics(ctx, md)
 }
 
 func newTestCNMExporter(t *testing.T, sub cnm.Submitter) (*cnmMetricsExporter, *sinkExporter) {
@@ -134,6 +150,49 @@ func TestCNMExporterUsesContainerResolverExtension(t *testing.T) {
 	require.True(t, ok)
 	require.NotEmpty(t, cc.Connections)
 	assert.Equal(t, "c1", cc.Connections[0].Laddr.ContainerId)
+}
+
+func TestCNMExporterCountsAResentRequestOnce(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err      error
+		attempts int
+	}{
+		// The client resends the whole request after a retryable error...
+		"retryable error": {err: errors.New("sending queue is full"), attempts: 2},
+		// ...and drops it after a permanent one.
+		"permanent error": {err: consumererror.NewPermanent(errors.New("invalid metric")), attempts: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sub := &recordingSubmitter{}
+			exp, err := newCNMMetricsExporter(&failingOnceExporter{err: tc.err}, cnm.Settings{
+				Interval:           time.Hour,
+				MaxConnsPerMessage: 600,
+				Hostname:           func(context.Context) (string, error) { return "test-host", nil },
+				Submitter:          sub,
+			})
+			require.NoError(t, err)
+			for i := range tc.attempts {
+				md := pmetric.NewMetrics()
+				ms := md.ResourceMetrics().AppendEmpty().ScopeMetrics().AppendEmpty().Metrics()
+				addSum(ms, "obi.network.flow.bytes", obiFlowAttrs())
+				addSum(ms, "system.cpu.time", nil)
+				if err := exp.ConsumeMetrics(context.Background(), md); i == 0 {
+					assert.ErrorIs(t, err, tc.err)
+				} else {
+					assert.NoError(t, err)
+				}
+			}
+			require.NoError(t, exp.Shutdown(context.Background()))
+
+			require.Len(t, sub.payloads, 1)
+			msg, err := model.DecodeMessage(sub.payloads[0])
+			require.NoError(t, err)
+			cc, ok := msg.Body.(*model.CollectorConnections)
+			require.True(t, ok)
+			require.Len(t, cc.Connections, 1)
+			assert.Equal(t, uint64(100), cc.Connections[0].LastBytesSent)
+		})
+	}
 }
 
 func TestCNMExporterSkipsRegularPathWhenOnlyOBIMetrics(t *testing.T) {
