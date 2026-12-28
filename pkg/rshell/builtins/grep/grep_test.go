@@ -325,6 +325,250 @@ func TestGrepWordRegexp(t *testing.T) {
 	assert.Equal(t, "foo\nbar foo baz\n", stdout)
 }
 
+func TestGrepWordRegexpPunctuation(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "punct.txt", "@\nx@y\n @ \n@@\nx@\n@y\n-@\n@-\n")
+	stdout, _, code := cmdRun(t, "grep -w '@' punct.txt", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "@\n @ \n@@\n-@\n@-\n", stdout)
+
+	stdout, _, code = cmdRun(t, "printf '@\\nx@y\\n' | grep -w @", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "@\n", stdout)
+
+	// Mixed word/punctuation patterns.
+	writeFile(t, dir, "mixed.txt", "a@\nxa@\na@y\n a@ \n-a@-\na@a@\n")
+	stdout, _, code = cmdRun(t, "grep -o -w 'a@' mixed.txt", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "a@\na@\na@\na@\n", stdout)
+
+	// Only-matching with adjacent non-word and word matches.
+	writeFile(t, dir, "adj.txt", "@@@\na b c\nfoo    bar\nx@y -@- z\n")
+	stdout, _, code = cmdRun(t, "grep -o -w '@' adj.txt", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "@\n@\n@\n@\n", stdout)
+
+	stdout, _, code = cmdRun(t, "grep -o -w -E 'a|b|c' adj.txt", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "a\nb\nc\n", stdout)
+
+	stdout, _, code = cmdRun(t, "grep -o -w ' ' adj.txt", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, " \n \n", stdout)
+
+	// Empty pattern and nullable patterns with -w.
+	writeFile(t, dir, "empty.txt", "\n \nfoo\nfoo bar\nfoo  bar\n@\n")
+	stdout, _, code = cmdRun(t, "grep -w '' empty.txt", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "\n \nfoo  bar\n@\n", stdout)
+
+	stdout, _, code = cmdRun(t, "printf ' a\\n  a\\n' | grep -o -w -E 'a*'", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "a\na\n", stdout)
+
+	// Alternation, greedy backtrack, anchors, -F, -x, and Unicode word chars.
+	stdout, _, code = cmdRun(t, "printf 'ab\\n' | grep -o -w -E 'a|ab'", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "ab\n", stdout)
+
+	stdout, _, code = cmdRun(t, "printf 'foo bar foo barx\\n' | grep -o -w -E 'foo.*bar'", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "foo bar\n", stdout)
+
+	stdout, _, code = cmdRun(t, "printf 'foo bar\\nfoobar\\nxbar\\n foo\\n' | grep -w -E '^foo|bar$'", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "foo bar\n", stdout)
+
+	stdout, _, code = cmdRun(t, "printf 'a.b\\nxa.by\\naxb\\n' | grep -F -w 'a.b'", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "a.b\n", stdout)
+
+	stdout, _, code = cmdRun(t, "printf '@\\nx@y\\n @ \\n' | grep -x -w '@'", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "@\n", stdout)
+
+	stdout, _, code = cmdRun(t, "printf 'café\\ncaf\\n' | grep -w 'caf'", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "caf\n", stdout)
+
+	stdout, _, code = cmdRun(t, "printf 'é@é\\n€@€\\n' | grep -w '@'", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "€@€\n", stdout)
+
+	stdout, _, code = cmdRun(t, "printf '€€€\\n' | grep -o -w '€'", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "€\n€\n€\n", stdout)
+
+	stdout, _, code = cmdRun(t, "printf '€a\\n€€a\\n' | grep -o -w -E 'a*'", dir)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "a\na\n", stdout)
+}
+
+func TestGrepWordRegexpLongestMatch(t *testing.T) {
+	dir := t.TempDir()
+
+	cases := []struct {
+		name   string
+		script string
+		stdout string
+		code   int
+	}{
+		{
+			name:   "empty alternative before non-empty on repeated punctuation",
+			script: "printf '@@@\\n' | grep -owE 'a*|@'",
+			stdout: "@\n@\n@\n",
+			code:   0,
+		},
+		{
+			name:   "single char end-of-line tie at start of line",
+			script: "printf '@\\n' | grep -owE 'a*|@'",
+			stdout: "@\n",
+			code:   0,
+		},
+		{
+			name:   "end-of-line tie on continuation after empty match",
+			script: "printf ' @\\n' | grep -owE 'a*|@'",
+			stdout: "@\n",
+			code:   0,
+		},
+		{
+			name:   "first match via continuation after word char",
+			script: "printf 'x@@@\\n' | grep -owE 'a*|@'",
+			stdout: "@\n@\n",
+			code:   0,
+		},
+		{
+			name:   "word char blocks punctuation match at boundary",
+			script: "printf 'x@\\n' | grep -owE 'a*|@'",
+			stdout: "",
+			code:   0,
+		},
+		{
+			name:   "continuation end check does not consume word-preceded prefix",
+			script: "printf 'a@@\\n' | grep -owE '@@|a*'",
+			stdout: "a\n",
+			code:   0,
+		},
+		{
+			name:   "longer non-empty alternative wins at end of line",
+			script: "printf 'a@\\n' | grep -owE 'a|a@'",
+			stdout: "a@\n",
+			code:   0,
+		},
+		{
+			name:   "multi-byte UTF-8 non-word end-of-line tie",
+			script: "printf 'a€\\n' | grep -owE 'a|a€'",
+			stdout: "a€\n",
+			code:   0,
+		},
+		{
+			name:   "longest alternative wins over earlier shorter non-empty alternative",
+			script: "printf '@@@\\n' | grep -owE 'a*|@|@@'",
+			stdout: "@@\n@\n",
+			code:   0,
+		},
+		{
+			name:   "start anchor in nullable alternative",
+			script: "printf '@@@\\n' | grep -owE '^a*|@'",
+			stdout: "@\n@\n@\n",
+			code:   0,
+		},
+		{
+			name:   "long alternative matches prefix then dies for tail",
+			script: "printf 'a a X a a \\n' | grep -owE 'a|a.*X'",
+			stdout: "a a X\na\na\n",
+			code:   0,
+		},
+		{
+			name:   "distant alternative cached until reached",
+			script: "printf 'a a a b X\\n' | grep -owE 'a|b.*X'",
+			stdout: "a\na\na\nb X\n",
+			code:   0,
+		},
+		{
+			name:   "pipe inside character class not split",
+			script: "printf 'a | b c\\n' | grep -owE '[a|b]|c'",
+			stdout: "a\n|\nb\nc\n",
+			code:   0,
+		},
+		{
+			name:   "leading closing bracket and pipe in character class",
+			script: "printf '] | a b\\n' | grep -owE '[]|a]|b'",
+			stdout: "]\n|\na\nb\n",
+			code:   0,
+		},
+		{
+			name:   "POSIX character class with pipe inside bracket",
+			script: "printf 'a | 1\\n' | grep -owE '[[:alpha:]|]|1'",
+			stdout: "a\n|\n1\n",
+			code:   0,
+		},
+		{
+			name:   "inline flag directive scope preserved across alternation",
+			script: "printf 'A B\\n' | grep -owE '(?i)a|b'",
+			stdout: "A\nB\n",
+			code:   0,
+		},
+		{
+			name:   "quoted literal pipe inside \\Q...\\E not split",
+			script: `printf 'a|b c\n' | grep -owE '\Qa|b\E|c'`,
+			stdout: "a|b\nc\n",
+			code:   0,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			stdout, stderr, code := cmdRun(t, tc.script, dir)
+			assert.Equal(t, tc.code, code)
+			assert.Equal(t, tc.stdout, stdout)
+			assert.Empty(t, stderr)
+		})
+	}
+}
+
+func TestGrepWordRegexpNoQuadraticScan(t *testing.T) {
+	dir := t.TempDir()
+	const repeats = 20000 // 40 KB line of repeated "a "
+	writeFile(t, dir, "long.txt", strings.Repeat("a ", repeats)+"\n")
+	want := strings.Repeat("a\n", repeats)
+
+	for _, pat := range []string{"a|a.*X", "(a|a.*X)", "a.*X|a"} {
+		t.Run(pat, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+
+			stdout, stderr, code := cmdRunCtx(ctx, t, "grep -owE '"+pat+"' long.txt", dir)
+			require.NoError(t, ctx.Err(), "grep -owE %q timed out on 40KB line", pat)
+			assert.Equal(t, 0, code)
+			assert.Empty(t, stderr)
+			assert.Equal(t, want, stdout)
+		})
+	}
+}
+
+func TestGrepWordRegexpFindAllContextCancel(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "long.txt", strings.Repeat("a ", 20000)+"\n")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	done := make(chan string, 1)
+	go func() {
+		stdout, _, _ := cmdRunCtx(ctx, t, "grep -owE 'a(.*X)?' long.txt", dir)
+		done <- stdout
+	}()
+
+	select {
+	case stdout := <-done:
+		assert.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
+		assert.Empty(t, stdout)
+	case <-time.After(2 * time.Second):
+		t.Fatal("grep -ow did not respect context cancellation inside findAll")
+	}
+}
+
 // --- Line regexp ---
 
 func TestGrepLineRegexp(t *testing.T) {
