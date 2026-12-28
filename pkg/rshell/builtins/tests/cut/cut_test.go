@@ -459,6 +459,29 @@ func TestCutMultipleModes(t *testing.T) {
 	assert.Contains(t, stderr, "cut:")
 }
 
+func TestCutRepeatedSelectionList(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "input.txt", "abc\n")
+	wantStderr := "cut: only one list may be specified\nTry 'cut --help' for more information.\n"
+	cases := []string{
+		"cut -b 1 -b 2 input.txt",
+		"cut --bytes=1 --bytes=2 input.txt",
+		"cut -b 1 --bytes=2 input.txt",
+		"cut -c 1 -c 2 input.txt",
+		"cut -f 1 -f 2 input.txt",
+		"cut -b 1 -c 2 input.txt",
+		"cut -b 1 -b 2 --help",
+	}
+	for _, script := range cases {
+		t.Run(script, func(t *testing.T) {
+			stdout, stderr, code := cmdRun(t, script, dir)
+			assert.Equal(t, 1, code)
+			assert.Equal(t, "", stdout)
+			assert.Equal(t, wantStderr, stderr)
+		})
+	}
+}
+
 // --- Coverage: chars complement ---
 
 func TestCutCharsComplement(t *testing.T) {
