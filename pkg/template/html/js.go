@@ -144,7 +144,7 @@ func indirectToJSONMarshaler(a any) any {
 	}
 
 	v := reflect.ValueOf(a)
-	for !v.Type().Implements(jsonMarshalType) && v.Kind() == reflect.Pointer && !v.IsNil() {
+	for !v.Type().Implements(jsonMarshalType) && v.Kind() == reflect.Pointer && !v.IsNil() && v.Elem().CanInterface() {
 		v = v.Elem()
 	}
 	return v.Interface()
@@ -175,8 +175,6 @@ func jsValEscaper(args ...any) string {
 		}
 		a = fmt.Sprint(args...)
 	}
-	// TODO: detect cycles before calling Marshal which loops infinitely on
-	// cyclic data. This may be an unacceptable DoS risk.
 	b, err := json.Marshal(a)
 	if err != nil {
 		// While the standard JSON marshaler does not include user controlled
