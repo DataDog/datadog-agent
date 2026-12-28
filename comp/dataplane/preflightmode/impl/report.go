@@ -29,9 +29,10 @@ const (
 	findingOutputDropped finding = "output_dropped"  // the capture buffer overflowed
 	findingInterrupted   finding = "interrupted"     // the Agent shut down mid-run
 
-	// findingConfigAdvisory is an operator configuration problem that ADP logged and that the Core
-	// Agent has too. It is reported on the finding metric but never becomes the run's result,
-	// because it does not show that ADP would behave worse than the Agent. See expectedAdvisories.
+	// findingConfigAdvisory is an operator configuration choice or problem that ADP logged and that
+	// the Core Agent handles the same way, or that ADP handles safely. It is reported on the
+	// finding metric but never becomes the run's result, because it does not show that ADP would
+	// behave worse than the Agent. See expectedAdvisories.
 	findingConfigAdvisory finding = "config_advisory"
 )
 
@@ -181,7 +182,7 @@ func (o *outcome) reportedLocations(f finding) []sourceLocation {
 	var locations []sourceLocation
 	switch f {
 	case findingErrorsInLog:
-		locations = locationsOf(o.records, isError)
+		locations = locationsOf(o.records, isUnexpectedError)
 	case findingWarningsInLog:
 		locations = locationsOf(o.records, isUnexpectedWarning)
 	case findingConfigAdvisory:

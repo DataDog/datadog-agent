@@ -50,11 +50,21 @@ const (
 
 	// defaultStopTimeout is used when data_plane.stop_timeout is unset or nonsensical.
 	defaultStopTimeout = 10 * time.Second
-	// shutdownSlack is added on top of the bounds stop actually waits for.
-	shutdownSlack = 5 * time.Second
 	// maxShutdownGrace caps how long an Agent shutdown can be delayed by the pre-flight.
 	maxShutdownGrace = 30 * time.Second
 )
+
+// adpStopBackstop is the minimum time ADP gets to stop, before killDeadline adds shutdownSlack.
+// See killDeadline for how it was chosen.
+//
+// A var rather than a const only so tests can lower it. Nothing in production reassigns it.
+var adpStopBackstop = 15 * time.Second
+
+// shutdownSlack is added on top of the time ADP itself may take to stop. It lets ADP's own
+// timeouts expire, and ADP log them, before the Agent kills it.
+//
+// A var rather than a const only so tests can lower it. Nothing in production reassigns it.
+var shutdownSlack = 5 * time.Second
 
 // minPreflightModeDuration is the floor on how long ADP is left running, and the default
 // data_plane.preflight_mode_duration resolves to.
@@ -231,14 +241,22 @@ func (d *preflightModeComponent) stop(context.Context) error {
 // shutdownGrace bounds how long stop waits for an in-flight run to unwind.
 //
 // It is derived rather than fixed because the work it waits on is itself configurable:
-// terminate waits up to data_plane.stop_timeout, which ComputeDataPlaneStopTimeout derives
-// from aggregator_stop_timeout + forwarder_stop_timeout, and the run then still waits for
-// the probe. A fixed 10s was shorter than that for any operator who raised either timeout,
-// which meant the deferred cleanup and the report were skipped on every Agent shutdown.
+// terminate waits up to killDeadline, and the run then still waits for the probe, which can be
+// in the middle of a connect or a write when ADP exits. A fixed 10s was shorter than that for any
+// operator who raised aggregator_stop_timeout or forwarder_stop_timeout, which meant the
+// deferred cleanup and the report were skipped on every Agent shutdown.
 //
-// Capped so a pathological configuration cannot stall Agent shutdown indefinitely.
+// No slack is added here, because killDeadline already includes shutdownSlack. With the
+// defaults this is 25s, which is under maxShutdownGrace.
+//
+// Capped so a pathological configuration cannot stall Agent shutdown indefinitely. The cap is
+// 30s, which is well inside the default systemd TimeoutStopSec of 90s and the 5 minute fx stop
+// timeout (see TemporaryAppTimeouts), so the pre-flight does not use up the time the
+// Agent's other components need to stop. Only a data_plane.stop_timeout above 20s reaches the
+// cap. In that case stop returns before the run has unwound and removes the working directory
+// itself, and on Linux the kernel kills ADP when the Agent exits (see preflightProcAttr).
 func (d *preflightModeComponent) shutdownGrace() time.Duration {
-	grace := d.stopTimeout() + probeConnectTimeout + probeWriteTimeout + shutdownSlack
+	grace := d.killDeadline() + probeConnectTimeout + probeWriteTimeout
 	return min(grace, maxShutdownGrace)
 }
 
@@ -258,6 +276,29 @@ func (d *preflightModeComponent) stopTimeout() time.Duration {
 		timeout = defaultStopTimeout
 	}
 	return timeout
+}
+
+// killDeadline is how long terminate waits for ADP to exit before it kills it.
+//
+// It is deliberately longer than stopTimeout, because data_plane.stop_timeout does not bound how
+// long ADP takes to stop. ADP gives every topology component that same timeout, counted from
+// when ADP sees the signal, and only then halts a component that overruns it. Workers outside the
+// topology have their own timeout of about 5s, and an HTTP connection that is still draining can
+// take up to about 31s. A kill at exactly stopTimeout, on a timer that starts before ADP even
+// sees the signal, killed every ADP that overran by any margin. It reported stop_timeout on a
+// large share of the fleet, and it lost the warnings ADP logs when it halts an overrunning
+// component. Those warnings name the slow component.
+//
+// adpStopBackstop is the minimum time ADP gets, and shutdownSlack lets ADP's own timeouts expire,
+// and ADP log them, first. With the defaults this is 20s. 15s covers the worker timeout with room
+// to spare, and matches the topology timeout that a future ADP uses when data_plane.stop_timeout
+// is not set explicitly (DataDog/saluki#3770). ComputeDataPlaneStopTimeout keeps the Agent's
+// derived value at the default source, so ADP treats it as not set. 15s does not cover the
+// longest connection drain: an ADP that is still draining at the deadline is still killed and
+// reported as stop_timeout. The longer deadline costs nothing when ADP stops promptly, because
+// terminate returns as soon as ADP exits.
+func (d *preflightModeComponent) killDeadline() time.Duration {
+	return max(d.stopTimeout(), adpStopBackstop) + shutdownSlack
 }
 
 // workDir is the directory holding the generated config and the throwaway socket, or "" when
@@ -418,7 +459,7 @@ func (d *preflightModeComponent) run(ctx context.Context) {
 		o.add(findingOutputDropped)
 	}
 	o.records = records
-	if hasErrors(records) {
+	if hasUnexpectedErrors(records) {
 		o.add(findingErrorsInLog)
 	}
 	if hasUnexpectedWarnings(records) {
@@ -429,13 +470,16 @@ func (d *preflightModeComponent) run(ctx context.Context) {
 	}
 }
 
-// terminate stops ADP, escalating to a kill if it does not exit within the configured stop
-// timeout.
+// terminate stops ADP, escalating to a kill if it does not exit within killDeadline.
 //
 // The exit status is deliberately not interpreted: we asked the process to stop, so whether it
 // exited 0 or died from the signal says nothing about its health. Anything worth knowing is in
-// the log scan.
+// the log scan. That includes a slow stop: an ADP that overruns its own timeouts but exits before
+// the deadline logs which component it halted, and the scan reports that as warnings_in_log.
 func (d *preflightModeComponent) terminate(cmd *exec.Cmd, waitErr <-chan error, o *outcome) {
+	// Read once, so that the timer and the log message use the same deadline.
+	deadline := d.killDeadline()
+
 	if err := requestStop(cmd.Process); err != nil {
 		// Already gone, most likely; Wait below confirms.
 		d.log.Debugf("Could not signal the Agent Data Plane process: %v", err)
@@ -444,8 +488,8 @@ func (d *preflightModeComponent) terminate(cmd *exec.Cmd, waitErr <-chan error, 
 	select {
 	case <-waitErr: //nolint:errcheck // only reflects the signal that stopped ADP
 		return
-	case <-time.After(d.stopTimeout()):
-		d.log.Warnf("Agent Data Plane did not stop within %s, killing it", d.stopTimeout())
+	case <-time.After(deadline):
+		d.log.Warnf("Agent Data Plane did not stop within %s, killing it", deadline)
 		o.add(findingStopTimeout)
 		_ = cmd.Process.Kill()
 		<-waitErr //nolint:errcheck // only reflects the signal that stopped ADP
