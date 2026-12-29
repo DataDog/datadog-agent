@@ -1,0 +1,27 @@
+receivers:
+    otlp:
+
+exporters:
+    nop:
+
+extensions:
+    datadog:
+        api:
+            key: ggggg77777
+            site: datadoghq.com
+        deployment_type: gateway
+
+service:
+    telemetry:
+        resource:
+            k8s.cluster.name: user-cluster
+    pipelines:
+        traces:
+            receivers: [nop]
+            exporters: [nop]
+        metrics:
+            receivers: [nop]
+            exporters: [nop]
+        logs:
+            receivers: [nop]
+            exporters: [nop]

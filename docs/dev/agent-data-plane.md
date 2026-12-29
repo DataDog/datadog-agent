@@ -47,15 +47,16 @@ later one ships the result.
 
 ### What makes the run inert
 
-ADP gets a generated config file under `<run_path>/adp-preflight/datadog.yaml`. The base is the
-Agent's full resolved configuration (`AllSettings`), so ADP sees what it would really run
+ADP gets a generated config file, `datadog.yaml`, in the working directory (see
+[The working directory](#the-working-directory)), normally `<run_path>/adp-preflight`. The base
+is the Agent's full resolved configuration (`AllSettings`), so ADP sees what it would really run
 with, plus these overrides:
 
 - **Standalone mode**: `data_plane.standalone_mode: true`, with
   `remote_agent_enabled: false` and `use_new_config_stream_endpoint: false`. ADP neither
   registers as a remote agent nor pulls configuration over the config stream, so the preflight
   process cannot show up in `agent status`, flares or telemetry fan-out as if it were real.
-- **DogStatsD**: a throwaway unix socket at `<run_path>/adp-preflight/dsd.socket`, or a named
+- **DogStatsD**: a throwaway unix socket, `dsd.socket` in the working directory, or a named
   pipe `dd-adp-preflight-<pid>` on Windows. UDP, the stream socket and non-local traffic are
   all off, so the preflight process cannot receive customer traffic.
 - **`statsd_metric_namespace` is cleared** (note: `statsd_`, not `dogstatsd_`) — otherwise
@@ -131,17 +132,78 @@ The directory, not the file, is the thing secured — on a default MSI install
 `C:\ProgramData\Datadog` already propagates a restrictive ACL, but `run_path` is
 operator-configurable and most locations outside ProgramData grant `Users`.
 
+### The working directory
+
+The working directory holds the generated config and, on Linux and macOS, the DogStatsD socket.
+`prepareWorkDir` tries these candidates in order:
+
+1. `<run_path>/adp-preflight`. A stale copy from a killed run is removed first.
+2. A new, uniquely named `datadog-adp-preflight-*` directory in `os.TempDir()`: `$TMPDIR` or
+   `/tmp` on Linux and macOS, and the Agent account's `%TMP%` on Windows.
+
+Each candidate must pass the same checks: it is created, `secureWorkDir` restricts it, and the
+socket path under it must be within the unix socket length limit. A candidate that fails a check
+is removed, and the next one is tried. So a fallback has the same protection as the `run_path`
+directory, and a `run_path` too long for the socket also moves to the fallback.
+
+The fallback exists for read-only root filesystems. An ECS Fargate task with
+`readonlyRootFilesystem: true` makes `run_path` read-only, which made every pre-flight on such a
+task fail with `spawn_failed` at the `workdir` stage. Such tasks often mount a writable volume at
+`/tmp`.
+
+The fallback name is unique rather than fixed, because the temporary directory is usually shared
+and world-writable. `os.MkdirTemp` creates the directory atomically with mode `0700` and never
+reuses an existing one, so another account cannot create it in advance, and two Agents that share
+`/tmp` cannot collide. The cost is that a run killed before its cleanup leaves its fallback
+directory behind, because the next run cannot know its name.
+
+If every candidate fails because it is read-only or denies access, the run is reported as
+`skipped` with `skip_reason:no_writable_dir`, not as `spawn_failed`: the host gives the
+pre-flight nowhere to write, which says nothing about ADP. Any other failure, such as a
+directory that cannot be restricted, is still `spawn_failed`, with the stage and error class of
+the first such failure.
+
+The generated config still carries the operator's `run_path`, so ADP itself runs against the
+real, read-only `run_path`. ADP doesn't write to `run_path` at startup with the default
+configuration: it only uses it for the forwarder's on-disk retry queue, which the pre-flight
+turns off and which is off by default, and for on-demand DogStatsD captures and context dumps.
+
 ### Stopping ADP
 
-On Linux and macOS the stop signal is **SIGINT**, not SIGTERM. ADP only installs a handler
-for SIGINT (`/proc/<pid>/status` shows `SigCgt` without bit 15), so SIGTERM falls through to
-the default disposition and kills the process outright — losing the graceful shutdown the
-pre-flight is trying to exercise. SIGINT produces the full
+On Linux and macOS the stop signal is **SIGINT**, because every ADP version handles it. ADP
+1.6.0 and later handle SIGTERM too, and both signals start the same graceful shutdown
+(`wait_for_shutdown_signal` in saluki's `lib/saluki-app/src/util.rs`). ADP 1.5.x and earlier
+handle only SIGINT (`/proc/<pid>/status` shows `SigCgt` without bit 15), so there SIGTERM falls
+through to the default disposition and kills the process outright. That loses the graceful
+shutdown the pre-flight is trying to exercise. SIGINT produces the full
 `Topology received shutdown signal` → `Agent Data Plane shut down successfully` →
 `Agent Data Plane stopped.` sequence and exit status 0.
 
-If ADP does not exit within `data_plane.stop_timeout`, it is killed and `stop_timeout` is
-reported. The exit status itself is deliberately not interpreted at all: we asked the process
+If ADP does not exit within the kill deadline, it is killed and `stop_timeout` is reported.
+The deadline is `max(data_plane.stop_timeout, 15s) + 5s`, which is 20s with the defaults.
+`data_plane.stop_timeout` alone is too short, because it does not bound how long ADP takes to
+stop:
+
+- ADP gives every topology component that timeout, counted from when ADP sees the signal, and
+  halts a component only after it overruns. The Agent's timer starts first, so a kill at
+  exactly `data_plane.stop_timeout` killed every ADP that overran by any margin.
+- Workers outside the topology get about 5s, and an HTTP connection that is still draining can
+  take up to about 31s.
+- A future ADP (DataDog/saluki#3770) uses a 15s topology timeout when `data_plane.stop_timeout`
+  is not set explicitly. The Agent derives its value from `aggregator_stop_timeout +
+  forwarder_stop_timeout` at the default source, so ADP treats it as not set.
+
+The 5s of slack lets ADP's own timeouts expire first. An ADP that overruns but exits before the
+deadline logs which component it halted, and those records report as `warnings_in_log` with the
+`worker_name` tag (see [What gets reported](#what-gets-reported)). The longer deadline costs
+nothing when ADP stops promptly, because the Agent stops waiting as soon as ADP exits.
+
+When the Agent itself shuts down during a run, `stop` waits up to the kill deadline plus the
+probe's connect and write timeouts, 25s with the defaults, capped at 30s. The cap keeps the
+pre-flight well inside systemd's default `TimeoutStopSec` of 90s. Only a
+`data_plane.stop_timeout` above 20s reaches it.
+
+The exit status itself is deliberately not interpreted at all: we asked the process
 to stop, so whether it exited 0 or died from the signal says nothing about its health. That
 distinction is the difference between "ADP failed" and "we stopped ADP", and getting it wrong
 would flag every single run as a failure.
@@ -186,7 +248,7 @@ profile:
 
 | Metric | Meaning |
 |---|---|
-| `data_plane.preflight_mode_result{result}` | One value per run: `clean`, or the first finding that is not `config_advisory`. |
+| `data_plane.preflight_mode_result{result,skip_reason}` | One value per run: `clean`, `skipped`, or the first finding that is not `config_advisory`. `skip_reason` is only set when the result is `skipped`. |
 | `data_plane.preflight_mode_finding{finding,source_file,source_line,config_key,worker_name,spawn_stage,spawn_error}` | One increment per distinct finding, and for the findings that come from ADP's log, one per distinct log site and config key or worker name it was reported from. |
 | `data_plane.preflight_mode_duration_seconds` | Wall-clock length of the run. |
 
@@ -197,6 +259,14 @@ whichever flush first observes it, and later flushes send zero, which `zero_metr
 
 Findings: `spawn_failed`, `probe_failed`, `exited_early`, `stop_timeout`, `errors_in_log`,
 `warnings_in_log`, `output_dropped`, `interrupted`, `config_advisory`.
+
+`skipped` is a result, not a finding. It means that the pre-flight could not run on the host for
+a known, expected reason, so it says nothing about whether ADP would start. A skipped run reports
+no finding points. Skip reasons: `no_writable_dir` (see
+[The working directory](#the-working-directory)). Like the findings, they come from a closed set
+of constants, in `comp/dataplane/preflightmode/impl/report.go`. The conditions in
+[When it runs](#when-it-runs) are different: when one of them doesn't hold, nothing is reported
+at all.
 
 Every finding carries all six tags after `finding`, and a tag that does not apply is empty.
 `spawn_failed` is the only finding with `spawn_stage` and `spawn_error`: the step that failed,
@@ -222,13 +292,18 @@ A few log sites report many different failures, so the log site alone cannot tel
 For those, the finding also carries what the record names. `config_key` comes only from ADP's
 configuration compatibility check (target `agent_data_plane_config_system::compatibility`, or
 `agent_data_plane::cli::run` before ADP 1.7), which logs the key of each setting it warns about
-or rejects. `worker_name` comes only from `saluki_core::runtime::supervisor`, which logs the
-name of a child that fails to initialize or restarts. Both tags are empty for every other
-record, so a new log site cannot add values without a change to `subjectTargets` in
+or rejects. `worker_name` comes only from two targets. `saluki_core::runtime::supervisor` logs
+the name of a child that fails to initialize or restarts. `saluki_core::runtime::worker_state`
+logs the full process name of a worker that ADP halts because it overran its shutdown timeout,
+such as `topology.primary.forwarders.dd_out`. Both tags are empty for every other record, so a
+new log site cannot add values without a change to `subjectTargets` in
 `comp/dataplane/preflightmode/impl/capture.go`. The values stay bounded: config keys match ADP's
-generated classifier table, worker names are string constants in ADP's source, and no
-configuration value is ever shipped. A value that fails the character-set or length check
-reports `<unknown>`.
+generated classifier table, worker names are built from string constants in ADP's source, and
+no configuration value is ever shipped. The one exception is the forwarder's per-endpoint
+worker, which ADP names `endpoint_io_loop_<host>` after the host of `dd_url` or an
+`additional_endpoints` entry. That host is unbounded and can be an internal hostname, so the
+capture collapses any `endpoint_io_loop_*` segment to `endpoint_io_loop`. A value that fails the
+character-set or length check reports `<unknown>`.
 
 A finding logged from more than `maxReportedLocations` distinct locations reports the surplus
 under `<other>`, which bounds the cardinality one run can contribute. The cap keeps distinct log
@@ -252,8 +327,8 @@ from three places, or about three config keys from one place, ships three points
 runs that hit a finding at all comes from `preflight_mode_result`, or from grouping the finding
 metric by location.
 
-Apart from the log site, config key, and worker name, only the bounded enums above, spawn stage
-and error class included, are shipped.
+Apart from the log site, config key, and worker name, only the bounded enums above, spawn stage,
+error class and skip reason included, are shipped.
 ADP's actual error text is **not** yet sent anywhere — see the `TODO` on `report` in
 `comp/dataplane/preflightmode/impl/report.go`. The agent telemetry error-tracking pipeline
 deliberately ships PC-only telemetry with no message field, so shipping log text needs a new
@@ -308,14 +383,27 @@ by `data_plane.standalone_mode`; the list is `expectedWarnings` in `capture.go`,
 target plus a message substring so that an unrelated component cannot suppress a real
 warning by wording.
 
-Some warnings report an operator configuration problem that the Core Agent has too, so they say
-nothing about whether ADP can replace it. These are reported as `config_advisory`, with their log
-site, instead of `warnings_in_log`, and an advisory never becomes the run's result: a run whose
-only finding is an advisory reports `clean`. The list is `expectedAdvisories` in `capture.go`,
-matched like `expectedWarnings`. Today it holds the warning ADP logs when Multi-Region Failover is
-enabled without `multi_region_failover.api_key`, or without a failover site or `dd_url`. The Core
-Agent does not start without a failover site or `dd_url`, and with an empty failover API key it
-sends failover traffic with an empty key, so failover is broken on both.
+Some warnings and errors report an operator configuration choice or problem that the Core Agent
+handles the same way, or that ADP handles safely, so they say nothing about whether ADP can
+replace the Core Agent. These are reported as `config_advisory`, with their log site, instead of
+`warnings_in_log` or `errors_in_log`, and an advisory never becomes the run's result: a run whose
+only finding is an advisory reports `clean`. The list is `expectedAdvisories` in `capture.go`.
+Each entry matches on level, target, and a message substring, like `expectedWarnings`. An entry
+for the configuration compatibility check also matches on the config key, because the check logs
+every key from one site with one message. Today the list holds:
+
+- Multi-Region Failover enabled without `multi_region_failover.api_key`, or without a failover
+  site or `dd_url`. The Core Agent does not start without a failover site or `dd_url`, and with an
+  empty failover API key it sends failover traffic with an empty key, so failover is broken on
+  both.
+- `skip_ssl_validation` enabled. ADP honors it, as the Core Agent does.
+- Invalid `dogstatsd_mapper_profiles`. Like the Core Agent, ADP keeps running without mapping.
+- Unknown `histogram_aggregates` or `histogram_percentiles` entries, which ADP logs at ERROR. Like
+  the Core Agent, ADP skips them.
+- `min_tls_version`. ADP applies it, and uses TLS 1.2 when it asks for an older version, which
+  logs a second warning.
+- `forwarder_low_prio_buffer_size`. ADP does not implement it, but bounds low-priority retries by
+  payload size instead.
 
 > When choosing a fake API key for testing, avoid one character repeated 32 times
 > (`00000000...`). ADP treats those as placeholders and skips validation entirely, so no
@@ -372,7 +460,7 @@ docker run -d --name adppreflight -v $W:/adpconf:ro --tmpfs /adprun:rw,mode=0700
   registry.datadoghq.com/agent-data-plane:1.4.0 --config /adpconf/datadog.yaml run
 
 docker logs -f adppreflight                      # JSON records, one per line
-docker kill --signal=INT adppreflight            # graceful stop; SIGTERM will not work
+docker kill --signal=INT adppreflight            # graceful stop; SIGTERM kills 1.5.x and earlier outright
 ```
 
 To send the probe by hand (the image has perl but no nc):

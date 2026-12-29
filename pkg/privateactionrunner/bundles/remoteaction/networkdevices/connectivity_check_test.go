@@ -51,7 +51,7 @@ func TestConnectivityCheckHandlerRun(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			handler := NewConnectivityCheckHandler(encryptioncontext.NewStore(), ipcmock.New(t).GetClient())
 
-			res, err := handler.Run(context.Background(), makeConnectivityTask(tc.taskInputs), nil)
+			res, err := handler.Run(t.Context(), makeConnectivityTask(tc.taskInputs), nil)
 			require.Equal(t, tc.expectedResults, res)
 			require.ErrorContains(t, err, tc.expectedErr)
 		})
@@ -89,7 +89,7 @@ func TestConnectivityCheckHandlerTimeout(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			client := ipcmock.New(t).GetClient()
 			parentDeadline := time.Now().Add(time.Minute)
-			ctx, cancel := context.WithDeadline(context.Background(), parentDeadline)
+			ctx, cancel := context.WithDeadline(t.Context(), parentDeadline)
 			defer cancel()
 			before := time.Now()
 			handler := NewConnectivityCheckHandler(encryptioncontext.NewStore(), checkingIPCClient{
@@ -137,7 +137,7 @@ func TestConnectivityCheckHandlerForwardsTargetGroups(t *testing.T) {
 	}
 	handler := NewConnectivityCheckHandler(encryptioncontext.NewStore(), client)
 
-	res, err := handler.Run(context.Background(), makeConnectivityTask(map[string]any{
+	res, err := handler.Run(t.Context(), makeConnectivityTask(map[string]any{
 		"checks": []string{"snmp"},
 		"targetGroups": []map[string]any{
 			{"credentialIDs": []string{"cred-1"}, "targetIPs": []string{"10.0.0.1"}},
@@ -151,4 +151,45 @@ func TestConnectivityCheckHandlerForwardsTargetGroups(t *testing.T) {
 		{CredentialIDs: []string{"cred-1"}, TargetIPs: []string{"10.0.0.1"}},
 	}, sent.TargetGroups)
 	require.Equal(t, &connectivity.Result{Devices: []connectivity.DeviceResult{{IPAddress: "10.0.0.1"}}}, res)
+}
+
+// A newer backend can send checks and inputs this Agent does not know. They are
+// passed on or dropped, never a reason to fail the task.
+func TestConnectivityCheckHandlerAcceptsInputsFromANewerBackend(t *testing.T) {
+	client := &recordingIPCClient{
+		HTTPClient: ipcmock.New(t).GetClient(),
+		response:   []byte(`{"devices":[{"ipAddress":"10.0.0.1","pingResult":{"success":true,"failureReason":"none"}}],"unsupportedChecks":["ssh"]}`),
+	}
+	handler := NewConnectivityCheckHandler(encryptioncontext.NewStore(), client)
+
+	res, err := handler.Run(context.Background(), makeConnectivityTask(map[string]any{
+		"targetIPs":   []string{"10.0.0.1"},
+		"checks":      []string{"ping", "ssh"},
+		"pingOptions": map[string]any{"count": 1, "intervalMs": 100, "timeoutMs": 500},
+		"sshOptions":  map[string]any{"port": 22, "timeoutMs": 1000, "insecureSkipVerify": true},
+		"targetGroups": []map[string]any{
+			{"credentialIDs": []string{}, "sshCredentialIDs": []string{"ssh-1"}, "targetIPs": []string{"10.0.0.1"}},
+		},
+		"someFutureField": map[string]any{"nested": true},
+	}), nil)
+	require.NoError(t, err)
+
+	var sent connectivity.Request
+	require.NoError(t, json.Unmarshal(client.body, &sent))
+	require.Equal(t, []string{"ping", "ssh"}, sent.Checks, "the Agent decides which checks it supports")
+	require.Equal(t, []string{"10.0.0.1"}, sent.Targets)
+	result := res.(*connectivity.Result)
+	require.Len(t, result.Devices, 1)
+	require.Equal(t, []string{"ssh"}, result.UnsupportedChecks, "the Agent's skipped checks reach the action output")
+}
+
+func TestSecretInputsIgnoreCredentialKindsThisAgentDoesNotKnow(t *testing.T) {
+	var secrets secretInputs
+	err := json.Unmarshal([]byte(`{
+		"snmp": [{"id": "snmp-1", "version": "2c", "community": "public"}],
+		"ssh": [{"id": "ssh-1", "username": "netops", "password": "secret", "port": 22}]
+	}`), &secrets)
+
+	require.NoError(t, err)
+	require.Equal(t, []connectivity.SNMPCredential{{ID: "snmp-1", Version: "2c", Community: "public"}}, secrets.SNMP)
 }

@@ -225,7 +225,7 @@ func (b *Backend) GetKernelHeaders(directory string) error {
 		for _, dep := range dependencies.Depends {
 			if strings.Contains(dep, "linux") && strings.Contains(dep, "headers") {
 
-				depName := strings.Split(dep, " ")[0]
+				depName, _, _ := strings.Cut(dep, " ")
 				b.logger.Infof("Looking for dependency %s", dep)
 				query = &deb.FieldQuery{
 					Field:    "Name",
@@ -314,8 +314,8 @@ func NewBackend(target *types.Target, aptConfigDir string, logger types.Logger) 
 			arch:         debArch,
 		}
 
-		options := strings.Split(repo.Options, " ")
-		for _, opt := range options {
+		options := strings.SplitSeq(repo.Options, " ")
+		for opt := range options {
 			optName, optValue, found := strings.Cut(opt, "=")
 			if !found {
 				continue
@@ -414,8 +414,8 @@ func isSignedByUnreachableKey(repo *repository) bool {
 		return false
 	}
 
-	options := strings.Split(repo.Options, " ")
-	for _, opt := range options {
+	options := strings.SplitSeq(repo.Options, " ")
+	for opt := range options {
 		optName, optValue, found := strings.Cut(opt, "=")
 		if !found {
 			continue

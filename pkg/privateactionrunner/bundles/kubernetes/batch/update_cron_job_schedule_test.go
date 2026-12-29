@@ -6,7 +6,6 @@
 package com_datadoghq_kubernetes_batch
 
 import (
-	"context"
 	"encoding/json"
 	"testing"
 
@@ -20,7 +19,6 @@ import (
 
 	testhelpers "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundle-support/test"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestUpdateCronJobSchedule(t *testing.T) {
@@ -48,7 +46,7 @@ func TestUpdateCronJobSchedule(t *testing.T) {
 	}{
 		{
 			name:              "updates schedule without changing suspended state",
-			schedule:          pointer.Ptr("*/15 * * * *"),
+			schedule:          new("*/15 * * * *"),
 			initialSuspend:    true,
 			cronJobExists:     true,
 			wantSchedule:      "*/15 * * * *",
@@ -57,8 +55,8 @@ func TestUpdateCronJobSchedule(t *testing.T) {
 		},
 		{
 			name:              "updates schedule and suspends future runs",
-			schedule:          pointer.Ptr("0 2 * * *"),
-			suspend:           pointer.Ptr(true),
+			schedule:          new("0 2 * * *"),
+			suspend:           new(true),
 			cronJobExists:     true,
 			wantSchedule:      "0 2 * * *",
 			wantSuspend:       true,
@@ -67,16 +65,16 @@ func TestUpdateCronJobSchedule(t *testing.T) {
 		},
 		{
 			name:              "updates time zone with dry run",
-			timeZone:          pointer.Ptr("America/New_York"),
+			timeZone:          new("America/New_York"),
 			dryRun:            "All",
 			cronJobExists:     true,
 			wantSchedule:      originalSchedule,
-			wantTimeZone:      pointer.Ptr("America/New_York"),
+			wantTimeZone:      new("America/New_York"),
 			wantPatchTimeZone: true,
 		},
 		{
 			name:             "resumes future runs without changing schedule",
-			suspend:          pointer.Ptr(false),
+			suspend:          new(false),
 			initialSuspend:   true,
 			cronJobExists:    true,
 			wantSchedule:     originalSchedule,
@@ -84,7 +82,7 @@ func TestUpdateCronJobSchedule(t *testing.T) {
 		},
 		{
 			name:             "suspends future runs without changing schedule",
-			suspend:          pointer.Ptr(true),
+			suspend:          new(true),
 			cronJobExists:    true,
 			wantSchedule:     originalSchedule,
 			wantSuspend:      true,
@@ -97,7 +95,7 @@ func TestUpdateCronJobSchedule(t *testing.T) {
 		},
 		{
 			name:     "returns error when cron job does not exist",
-			schedule: pointer.Ptr("0 4 * * *"),
+			schedule: new("0 4 * * *"),
 			wantErr:  true,
 		},
 	}
@@ -107,13 +105,11 @@ func TestUpdateCronJobSchedule(t *testing.T) {
 			client := fake.NewSimpleClientset()
 			if test.cronJobExists {
 				client = fake.NewSimpleClientset(&batchv1.CronJob{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      cronJobName,
-						Namespace: namespace,
-					},
+					Name:      cronJobName,
+					Namespace: namespace,
 					Spec: batchv1.CronJobSpec{
 						Schedule: originalSchedule,
-						Suspend:  pointer.Ptr(test.initialSuspend),
+						Suspend:  new(test.initialSuspend),
 					},
 				})
 			}
@@ -136,7 +132,7 @@ func TestUpdateCronJobSchedule(t *testing.T) {
 			}
 
 			handler := &UpdateCronJobScheduleHandler{client: client}
-			outputs, err := handler.Run(context.Background(), newBatchTestTask(inputs), nil)
+			outputs, err := handler.Run(t.Context(), newBatchTestTask(inputs), nil)
 			if test.wantErr {
 				require.Error(t, err)
 				assert.Nil(t, outputs)
@@ -144,8 +140,10 @@ func TestUpdateCronJobSchedule(t *testing.T) {
 			}
 
 			require.NoError(t, err)
-			output, ok := outputs.(*UpdateCronJobScheduleOutputs)
-			require.True(t, ok)
+			encoded, err := json.Marshal(outputs)
+			require.NoError(t, err)
+			var output UpdateCronJobScheduleOutputs
+			require.NoError(t, json.Unmarshal(encoded, &output))
 			assert.Equal(t, cronJobName, output.CronJob.Name)
 			assert.Equal(t, namespace, output.CronJob.Namespace)
 			assert.Equal(t, test.wantSchedule, output.CronJob.Spec.Schedule)

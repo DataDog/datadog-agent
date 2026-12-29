@@ -746,9 +746,9 @@ func TestMetricPipelineGatedTelemetry(t *testing.T) {
 	stable, err := newStablePipeline(inner, DefaultStablePipelineConfig())
 	require.NoError(t, err)
 	registration := pipelineRegistration{
-		kind:               observer.STABLE,
-		metricAggregations: map[metrics.MetricType]observer.Aggregate{metrics.GaugeType: observer.AggregateAverage},
-		detector:           stable,
+		kind:        observer.STABLE,
+		metricTypes: []metrics.MetricType{metrics.GaugeType},
+		detector:    stable,
 	}
 	p, err := newMetricPipeline([]pipelineRegistration{registration}, NewMetricKindMatcher(DefaultMetricKindMatcherConfig()))
 	require.NoError(t, err)
@@ -781,9 +781,9 @@ func TestMetricPipelineGatedTelemetry(t *testing.T) {
 	linear, err := newLinearPipeline(linearInner, DefaultLinearPipelineConfig())
 	require.NoError(t, err)
 	linearReg := pipelineRegistration{
-		kind:               observer.LINEAR,
-		metricAggregations: map[metrics.MetricType]observer.Aggregate{metrics.GaugeType: observer.AggregateAverage},
-		detector:           linear,
+		kind:        observer.LINEAR,
+		metricTypes: []metrics.MetricType{metrics.GaugeType},
+		detector:    linear,
 	}
 	lp, err := newMetricPipeline([]pipelineRegistration{linearReg}, NewMetricKindMatcher(DefaultMetricKindMatcherConfig()))
 	require.NoError(t, err)

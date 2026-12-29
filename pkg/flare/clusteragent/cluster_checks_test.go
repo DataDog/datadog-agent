@@ -351,3 +351,33 @@ func TestGetClusterChecksDisabled(t *testing.T) {
 	require.NoError(t, GetClusterChecks(&jsonOut, ClusterChecksOptions{JSON: true}, nil))
 	assert.Empty(t, jsonOut.String())
 }
+
+func TestRenderEndpointsChecks(t *testing.T) {
+	configs := []integration.Config{
+		{Name: "redisdb", NodeName: "node-b", Provider: "kubernetes-endpoints", Source: "kube_endpoints:redis", Instances: []integration.Data{integration.Data("host: a"), integration.Data("host: b")}},
+		{Name: "nginx", NodeName: "node-a", Provider: "kubernetes-endpoints", Source: "kube_endpoints:nginx", Instances: []integration.Data{integration.Data("url: c")}},
+	}
+
+	var b bytes.Buffer
+	renderEndpointsChecks(&b, configs, "", false)
+	out := b.String()
+	assert.Regexp(t, `===== 2 Pod-backed Endpoints-Checks scheduled =====\nCheck\s+Instance ID \(unresolved\)\s+Node\s+Source\n`, out)
+	assert.Regexp(t, `nginx\s+nginx:\w+\s+node-a\s+kube_endpoints:nginx\nredisdb\s+redisdb:\w+\s+node-b\s+kube_endpoints:redis\nredisdb\s+redisdb:\w+\s+node-b\s+kube_endpoints:redis\n$`, out)
+	assert.NotContains(t, out, "host: a")
+
+	b.Reset()
+	renderEndpointsChecks(&b, configs, "nginx", false)
+	assert.Contains(t, b.String(), "nginx:")
+	assert.NotContains(t, b.String(), "redisdb")
+
+	b.Reset()
+	renderEndpointsChecks(&b, configs, "", true)
+	out = b.String()
+	assert.Contains(t, out, "=== redisdb check ===")
+	assert.Contains(t, out, "host: a")
+	assert.Contains(t, out, "State: dispatched to node-b")
+
+	b.Reset()
+	renderEndpointsChecks(&b, nil, "", false)
+	assert.Equal(t, "\n===== 0 Pod-backed Endpoints-Checks scheduled =====\n", b.String())
+}

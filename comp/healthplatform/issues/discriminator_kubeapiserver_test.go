@@ -39,18 +39,14 @@ func TestIssueDiscriminator_DeploymentIDWinsOverHostID(t *testing.T) {
 		Params: workloadmeta.NewParams(),
 	})
 	mockStore.Set(&workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   "self-pod-uid",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: testPodName,
-			// Mirror what selfident actually queries rather than assuming
-			// "default": GetMyNamespace falls back to "default" only when the
-			// serviceaccount namespace file is absent, which isn't true on a
-			// runner that itself lives in a Kubernetes pod.
-			Namespace: namespace.GetMyNamespace(),
-		},
+		Kind: workloadmeta.KindKubernetesPod,
+		ID:   "self-pod-uid",
+		Name: testPodName,
+		// Mirror what selfident actually queries rather than assuming
+		// "default": GetMyNamespace falls back to "default" only when the
+		// serviceaccount namespace file is absent, which isn't true on a
+		// runner that itself lives in a Kubernetes pod.
+		Namespace: namespace.GetMyNamespace(),
 		Owners: []workloadmeta.KubernetesPodOwner{
 			{Kind: "DaemonSet", Name: "datadog-agent", ID: "daemonset-uid-123"},
 		},

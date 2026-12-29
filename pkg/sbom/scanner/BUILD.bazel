@@ -3,7 +3,11 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 go_library(
     name = "scanner",
-    srcs = ["scanner.go"],
+    srcs = [
+        "cleanup.go",
+        "cleanup_no_trivy.go",
+        "scanner.go",
+    ],
     importpath = "github.com/DataDog/datadog-agent/pkg/sbom/scanner",
     visibility = ["//visibility:public"],
     deps = [
@@ -15,14 +19,19 @@ go_library(
         "//pkg/util/filesystem",
         "//pkg/util/log",
         "//pkg/util/option",
+        "@com_github_aquasecurity_trivy//pkg/x/os",
         "@io_k8s_client_go//util/workqueue",
     ],
 )
 
 dd_agent_go_test(
     name = "scanner_test",
-    srcs = ["scanner_test.go"],
+    srcs = [
+        "cleanup_test.go",
+        "scanner_test.go",
+    ],
     embed = [":scanner"],
+    gotags_sets = [["trivy"]],
     deps = [
         "//comp/core/config",
         "//comp/core/log/def",
@@ -38,6 +47,7 @@ dd_agent_go_test(
         "//pkg/util/filesystem",
         "//pkg/util/fxutil",
         "//pkg/util/option",
+        "@com_github_aquasecurity_trivy//pkg/x/os",
         "@com_github_datadog_agent_payload_v5//cyclonedx_v1_4",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//mock",

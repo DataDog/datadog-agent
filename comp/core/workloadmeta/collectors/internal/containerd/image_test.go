@@ -8,7 +8,6 @@
 package containerd
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"testing"
@@ -38,7 +37,6 @@ import (
 	workloadmetamock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/mock"
 	"github.com/DataDog/datadog-agent/pkg/util/containerd/fake"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestKnownImages(t *testing.T) {
@@ -260,12 +258,12 @@ func blobDescriptor(mediaType string, data []byte) ocispec.Descriptor {
 // scan.
 func TestImageEventKeepsSBOM(t *testing.T) {
 	const namespace = "k8s.io"
-	ctx := context.Background()
+	ctx := t.Context()
 
 	layer := digest.FromString("layer")
 	configBlob, err := json.Marshal(ocispec.Image{
-		Platform: ocispec.Platform{OS: "linux", Architecture: "amd64"},
-		RootFS:   ocispec.RootFS{Type: "layers", DiffIDs: []digest.Digest{layer}},
+		OS: "linux", Architecture: "amd64",
+		RootFS: ocispec.RootFS{Type: "layers", DiffIDs: []digest.Digest{layer}},
 	})
 	require.NoError(t, err)
 	manifestBlob, err := json.Marshal(ocispec.Manifest{
@@ -303,7 +301,7 @@ func TestImageEventKeepsSBOM(t *testing.T) {
 	store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() config.Component { return config.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 	provider, err := NewCollector(dependencies{Config: config.NewMock(t), FilterStore: workloadfilterfxmock.SetupMockFilter(t)})
@@ -346,8 +344,8 @@ func TestImageEventKeepsSBOM(t *testing.T) {
 				Component: &cyclonedx_v1_4.Component{
 					Name: repo,
 					Properties: []*cyclonedx_v1_4.Property{
-						{Name: "aquasecurity:trivy:RepoTag", Value: pointer.Ptr(tag)},
-						{Name: "aquasecurity:trivy:RepoDigest", Value: pointer.Ptr(repoDigest)},
+						{Name: "aquasecurity:trivy:RepoTag", Value: new(tag)},
+						{Name: "aquasecurity:trivy:RepoDigest", Value: new(repoDigest)},
 					},
 				},
 			},

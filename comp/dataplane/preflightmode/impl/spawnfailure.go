@@ -108,8 +108,7 @@ type spawnFailure struct {
 // the omission.
 func newSpawnFailure(err error) spawnFailure {
 	stage := spawnStageUnknown
-	var staged *stagedError
-	if errors.As(err, &staged) {
+	if staged, ok := errors.AsType[*stagedError](err); ok {
 		stage = staged.stage
 	}
 	return spawnFailure{stage: stage, class: classifySpawnError(err)}

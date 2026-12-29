@@ -8,7 +8,6 @@
 package external
 
 import (
-	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -46,7 +45,6 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/workload"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/workload/model"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestRecommenderClient_GetReplicaRecommendation(t *testing.T) {
@@ -74,17 +72,17 @@ func TestRecommenderClient_GetReplicaRecommendation(t *testing.T) {
 							PodResource: &datadoghqcommon.DatadogPodAutoscalerPodResourceObjective{
 								Name: corev1.ResourceCPU,
 								Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
-									Utilization: pointer.Ptr[int32](80),
+									Utilization: new(int32(80)),
 								},
 							},
 						},
 					},
 					Constraints: &datadoghqcommon.DatadogPodAutoscalerConstraints{
-						MinReplicas: pointer.Ptr[int32](2),
-						MaxReplicas: pointer.Ptr[int32](4),
+						MinReplicas: new(int32(2)),
+						MaxReplicas: new(int32(4)),
 					},
 				},
-				CurrentReplicas: pointer.Ptr[int32](3),
+				CurrentReplicas: new(int32(3)),
 				CustomRecommenderConfiguration: &model.RecommenderConfiguration{
 					Endpoint: "",
 					Settings: map[string]interface{}{
@@ -99,8 +97,8 @@ func TestRecommenderClient_GetReplicaRecommendation(t *testing.T) {
 			},
 			expectedRequest: &kubeAutoscaling.WorkloadRecommendationRequest{
 				State: &kubeAutoscaling.WorkloadState{
-					CurrentReplicas: pointer.Ptr[int32](3),
-					ReadyReplicas:   pointer.Ptr[int32](1),
+					CurrentReplicas: new(int32(3)),
+					ReadyReplicas:   new(int32(1)),
 					DesiredReplicas: 3,
 				},
 				Targets: []*kubeAutoscaling.WorkloadRecommendationTarget{
@@ -138,7 +136,7 @@ func TestRecommenderClient_GetReplicaRecommendation(t *testing.T) {
 							ContainerResource: &datadoghqcommon.DatadogPodAutoscalerContainerResourceObjective{
 								Name: corev1.ResourceMemory,
 								Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
-									Utilization: pointer.Ptr[int32](75),
+									Utilization: new(int32(75)),
 								},
 							},
 						},
@@ -177,7 +175,7 @@ func TestRecommenderClient_GetReplicaRecommendation(t *testing.T) {
 							PodResource: &datadoghqcommon.DatadogPodAutoscalerPodResourceObjective{
 								Name: corev1.ResourceCPU,
 								Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
-									Utilization: pointer.Ptr[int32](80),
+									Utilization: new(int32(80)),
 								},
 							},
 						},
@@ -186,7 +184,7 @@ func TestRecommenderClient_GetReplicaRecommendation(t *testing.T) {
 							ContainerResource: &datadoghqcommon.DatadogPodAutoscalerContainerResourceObjective{
 								Name: corev1.ResourceMemory,
 								Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
-									Utilization: pointer.Ptr[int32](75),
+									Utilization: new(int32(75)),
 								},
 							},
 						},
@@ -229,14 +227,14 @@ func TestRecommenderClient_GetReplicaRecommendation(t *testing.T) {
 							PodResource: &datadoghqcommon.DatadogPodAutoscalerPodResourceObjective{
 								Name: corev1.ResourceCPU,
 								Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
-									Utilization: pointer.Ptr[int32](80),
+									Utilization: new(int32(80)),
 								},
 							},
 						},
 					},
 					Constraints: &datadoghqcommon.DatadogPodAutoscalerConstraints{
-						MinReplicas: pointer.Ptr[int32](2),
-						MaxReplicas: pointer.Ptr[int32](4),
+						MinReplicas: new(int32(2)),
+						MaxReplicas: new(int32(4)),
 					},
 				},
 			},
@@ -259,14 +257,14 @@ func TestRecommenderClient_GetReplicaRecommendation(t *testing.T) {
 							PodResource: &datadoghqcommon.DatadogPodAutoscalerPodResourceObjective{
 								Name: corev1.ResourceCPU,
 								Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
-									Utilization: pointer.Ptr[int32](80),
+									Utilization: new(int32(80)),
 								},
 							},
 						},
 					},
 					Constraints: &datadoghqcommon.DatadogPodAutoscalerConstraints{
-						MinReplicas: pointer.Ptr[int32](2),
-						MaxReplicas: pointer.Ptr[int32](4),
+						MinReplicas: new(int32(2)),
+						MaxReplicas: new(int32(4)),
 					},
 				},
 				CustomRecommenderConfiguration: &model.RecommenderConfiguration{
@@ -292,14 +290,14 @@ func TestRecommenderClient_GetReplicaRecommendation(t *testing.T) {
 							PodResource: &datadoghqcommon.DatadogPodAutoscalerPodResourceObjective{
 								Name: corev1.ResourceCPU,
 								Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
-									Utilization: pointer.Ptr[int32](80),
+									Utilization: new(int32(80)),
 								},
 							},
 						},
 					},
 					Constraints: &datadoghqcommon.DatadogPodAutoscalerConstraints{
-						MinReplicas: pointer.Ptr[int32](2),
-						MaxReplicas: pointer.Ptr[int32](4),
+						MinReplicas: new(int32(2)),
+						MaxReplicas: new(int32(4)),
 					},
 				},
 				CustomRecommenderConfiguration: &model.RecommenderConfiguration{
@@ -325,7 +323,7 @@ func TestRecommenderClient_GetReplicaRecommendation(t *testing.T) {
 							PodResource: &datadoghqcommon.DatadogPodAutoscalerPodResourceObjective{
 								Name: corev1.ResourceCPU,
 								Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
-									Utilization: pointer.Ptr[int32](80),
+									Utilization: new(int32(80)),
 								},
 							},
 						},
@@ -340,7 +338,7 @@ func TestRecommenderClient_GetReplicaRecommendation(t *testing.T) {
 			},
 			serverResponse: &kubeAutoscaling.WorkloadRecommendationReply{
 				Error: &kubeAutoscaling.Error{
-					Code:    pointer.Ptr[int32](404),
+					Code:    new(int32(404)),
 					Message: "Not Found",
 				},
 			},
@@ -363,7 +361,7 @@ func TestRecommenderClient_GetReplicaRecommendation(t *testing.T) {
 							PodResource: &datadoghqcommon.DatadogPodAutoscalerPodResourceObjective{
 								Name: corev1.ResourceCPU,
 								Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
-									Utilization: pointer.Ptr[int32](80),
+									Utilization: new(int32(80)),
 								},
 							},
 						},
@@ -379,7 +377,7 @@ func TestRecommenderClient_GetReplicaRecommendation(t *testing.T) {
 			expectedError: "error from recommender: 200 Some random error",
 			serverResponse: &kubeAutoscaling.WorkloadRecommendationReply{
 				Error: &kubeAutoscaling.Error{
-					Code:    pointer.Ptr[int32](200),
+					Code:    new(int32(200)),
 					Message: "Some random error",
 				},
 			},
@@ -456,11 +454,11 @@ func TestRecommenderClient_GetReplicaRecommendation(t *testing.T) {
 			pw := workload.NewPodWatcher(nil, nil)
 			pw.HandleEvent(newFakeWLMPodEvent(tt.dpa.Namespace, tt.dpa.Spec.TargetRef.Name, "pod1", []string{"container-name1"}))
 
-			client, err := newRecommenderClient(context.Background(), fakeClock, pw, nil)
+			client, err := newRecommenderClient(t.Context(), fakeClock, pw, nil)
 			require.NoError(t, err)
 			client.client = server.Client()
 
-			result, err := client.GetReplicaRecommendation(context.Background(), "test-cluster", tt.dpa.Build())
+			result, err := client.GetReplicaRecommendation(t.Context(), "test-cluster", tt.dpa.Build())
 
 			if tt.expectedError != "" {
 				assert.EqualError(t, err, tt.expectedError)
@@ -576,14 +574,14 @@ func TestRecommenderClientTLSClientCertificateReload(t *testing.T) {
 	pw := workload.NewPodWatcher(nil, nil)
 	pw.HandleEvent(newFakeWLMPodEvent(dpa.Namespace, dpa.Spec.TargetRef.Name, "pod1", []string{"container"}))
 
-	client, err := newRecommenderClient(context.Background(), fakeClock, pw, &TLSFilesConfig{
+	client, err := newRecommenderClient(t.Context(), fakeClock, pw, &TLSFilesConfig{
 		CAFile:   caPath,
 		CertFile: clientCertPath,
 		KeyFile:  clientKeyPath,
 	})
 	require.NoError(t, err)
 
-	result, err := client.GetReplicaRecommendation(context.Background(), "test-cluster", dpa.Build())
+	result, err := client.GetReplicaRecommendation(t.Context(), "test-cluster", dpa.Build())
 	require.NoError(t, err)
 	require.NotNil(t, result)
 

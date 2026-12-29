@@ -256,16 +256,14 @@ func TestProcessorTestSuite(t *testing.T) {
 
 func TestSortedMarshal(t *testing.T) {
 	p := corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "test-pod",
-			Annotations: map[string]string{
-				"b-annotation":   "test",
-				"ab-annotation":  "test",
-				"a-annotation":   "test",
-				"ac-annotation":  "test",
-				"ba-annotation":  "test",
-				"1ab-annotation": "test",
-			},
+		Name: "test-pod",
+		Annotations: map[string]string{
+			"b-annotation":   "test",
+			"ab-annotation":  "test",
+			"a-annotation":   "test",
+			"ac-annotation":  "test",
+			"ba-annotation":  "test",
+			"1ab-annotation": "test",
 		},
 	}
 	json, err := json.Marshal(p)
@@ -330,16 +328,12 @@ func TestInsertDeletionTimestampIfPossible(t *testing.T) {
 		{
 			name: "object with existing DeletionTimestamp",
 			obj: &appsv1.ReplicaSet{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:              "rs",
-					DeletionTimestamp: &metav1.Time{Time: now.Add(-time.Hour)},
-				},
+				Name:              "rs",
+				DeletionTimestamp: &metav1.Time{Time: now.Add(-time.Hour)},
 			},
 			expected: &appsv1.ReplicaSet{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:              "rs",
-					DeletionTimestamp: &metav1.Time{Time: now.Add(-time.Hour)},
-				},
+				Name:              "rs",
+				DeletionTimestamp: &metav1.Time{Time: now.Add(-time.Hour)},
 			},
 		},
 		{
@@ -354,15 +348,11 @@ func TestInsertDeletionTimestampIfPossible(t *testing.T) {
 		{
 			name: "regular kubernetes object",
 			obj: &appsv1.ReplicaSet{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: "rs",
-				},
+				Name: "rs",
 			},
 			expected: &appsv1.ReplicaSet{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:              "rs",
-					DeletionTimestamp: &metav1.Time{Time: now},
-				},
+				Name:              "rs",
+				DeletionTimestamp: &metav1.Time{Time: now},
 			},
 		},
 	}

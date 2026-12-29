@@ -223,20 +223,16 @@ func protoDecodeFileEvent(fi *adproto.FileInfo) *model.FileEvent {
 	}
 
 	fe := &model.FileEvent{
-		FileFields: model.FileFields{
-			UID:   fi.Uid,
-			User:  fi.User,
-			GID:   fi.Gid,
-			Group: fi.Group,
-			Mode:  uint16(fi.Mode),
-			CTime: fi.Ctime,
-			MTime: fi.Mtime,
-			PathKey: model.PathKey{
-				MountID: fi.MountId,
-				Inode:   fi.Inode,
-			},
-			InUpperLayer: fi.InUpperLayer,
-		},
+		UID:           fi.Uid,
+		User:          fi.User,
+		GID:           fi.Gid,
+		Group:         fi.Group,
+		Mode:          uint16(fi.Mode),
+		CTime:         fi.Ctime,
+		MTime:         fi.Mtime,
+		MountID:       fi.MountId,
+		Inode:         fi.Inode,
+		InUpperLayer:  fi.InUpperLayer,
 		PathnameStr:   fi.Path,
 		BasenameStr:   fi.Basename,
 		Filesystem:    fi.Filesystem,
@@ -301,11 +297,9 @@ func protoDecodeOpenNode(openNode *adproto.OpenNode) *OpenNode {
 	}
 
 	pon := &OpenNode{
-		SyscallEvent: model.SyscallEvent{
-			Retval: openNode.Retval,
-		},
-		Flags: openNode.Flags,
-		Mode:  openNode.Mode,
+		Retval: openNode.Retval,
+		Flags:  openNode.Flags,
+		Mode:   openNode.Mode,
 	}
 
 	return pon

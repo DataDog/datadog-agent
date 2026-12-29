@@ -1,0 +1,27 @@
+# gazelle:ignore
+
+# The test source is kept as .go.in so the Go toolchain and Gazelle don't treat
+# this directory as a package of the Agent's Go module: it only builds through
+# Bazel, which links the native rc-x509 library.
+
+load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
+load("@rules_go//go:def.bzl", "go_test")
+
+copy_file(
+    name = "client_lifecycle_test_src",
+    src = "client_lifecycle_test.go.in",
+    out = "client_lifecycle_generated_test.go",
+)
+
+go_test(
+    name = "client_lifecycle_test",
+    srcs = [":client_lifecycle_test_src"],
+    # External Go links invoke dsymutil unless DWARF is disabled. The macOS
+    # amd64 runner's bundled dsymutil cannot execute under its host dyld; this
+    # smoke does not consume debug data, and release Agent binaries use -w too.
+    gc_linkopts = select({
+        "@platforms//os:macos": ["-w"],
+        "//conditions:default": [],
+    }),
+    deps = ["@com_github_datadog_libdd_rc_ffi_hosts_go//rcx509"],
+)

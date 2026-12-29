@@ -25,40 +25,28 @@ func TestBuildWorkloadResponse(t *testing.T) {
 
 	// Add test containers
 	container1 := &wmdef.Container{
-		EntityID: wmdef.EntityID{
-			Kind: wmdef.KindContainer,
-			ID:   "container-1",
-		},
-		EntityMeta: wmdef.EntityMeta{
-			Name:      "test-container-1",
-			Namespace: "default",
-		},
-		Hostname: "host1",
-		PID:      12345,
+		Kind:      wmdef.KindContainer,
+		ID:        "container-1",
+		Name:      "test-container-1",
+		Namespace: "default",
+		Hostname:  "host1",
+		PID:       12345,
 	}
 
 	container2 := &wmdef.Container{
-		EntityID: wmdef.EntityID{
-			Kind: wmdef.KindContainer,
-			ID:   "nginx-123",
-		},
-		EntityMeta: wmdef.EntityMeta{
-			Name:      "nginx",
-			Namespace: "default",
-		},
-		Hostname: "host2",
-		PID:      67890,
+		Kind:      wmdef.KindContainer,
+		ID:        "nginx-123",
+		Name:      "nginx",
+		Namespace: "default",
+		Hostname:  "host2",
+		PID:       67890,
 	}
 
 	pod := &wmdef.KubernetesPod{
-		EntityID: wmdef.EntityID{
-			Kind: wmdef.KindKubernetesPod,
-			ID:   "pod-1",
-		},
-		EntityMeta: wmdef.EntityMeta{
-			Name:      "test-pod",
-			Namespace: "default",
-		},
+		Kind:      wmdef.KindKubernetesPod,
+		ID:        "pod-1",
+		Name:      "test-pod",
+		Namespace: "default",
 	}
 
 	// Push entities to store using handleEvents (synchronous) like dump_test.go does

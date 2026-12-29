@@ -86,10 +86,11 @@ func TestApproversOfExpressions(t *testing.T) {
 				return
 			}
 
+			// the values the kernel tests, the auid ranges being bounded
 			values := make(map[eval.Field][]interface{})
 			for field, fieldValues := range approvers {
 				for _, value := range fieldValues {
-					values[field] = append(values[field], value.Value)
+					values[field] = append(values[field], value.Approver.Report().Value)
 				}
 			}
 			require.Equal(t, expected, values)
@@ -152,14 +153,34 @@ type testApprover struct {
 
 func (a testApprover) Weight() int        { return a.weight }
 func (a testApprover) ApproverOnly() bool { return a.approverOnly }
+func (a testApprover) Report() ApproverTest {
+	return ApproverTest{Op: ApproverOpEq, Value: a.value}
+}
 
 // testRangeApprover approves a range of values, bounded by the capability
 type testRangeApprover struct {
 	testApprover
 }
 
-func (a testRangeApprover) Report() (eval.FieldValueType, interface{}) {
-	return eval.RangeValueType, a.value
+func (a testRangeApprover) Report() ApproverTest {
+	return ApproverTest{Op: ApproverOpRange, Value: a.value}
+}
+
+// testValueType classifies a comparison for the capabilities
+func testValueType(c Comparison) eval.FieldValueType {
+	if _, ok := c.AnyBits(); ok && c.masked() {
+		return eval.BitmaskValueType
+	}
+	if _, _, ok := c.Range(); ok && c.Op != ast.ScalarEqual {
+		return eval.RangeValueType
+	}
+	if _, ok := c.Glob(); ok {
+		return eval.GlobValueType | eval.PatternValueType
+	}
+	if kind := c.Value.Kind(); kind == ast.IP || kind == ast.CIDR {
+		return eval.IPNetValueType
+	}
+	return eval.ScalarValueType
 }
 
 // testModel approves the comparisons of the fields of some capabilities. It
@@ -170,10 +191,7 @@ func testModel(caps ...testCap) ApproverModel {
 		if _, ok := c.AnyBits(); c.Op == ast.ScalarNotEqual && !ok || c.Op == ast.ScalarNotMatch || c.masked() && !ok {
 			return nil, false
 		}
-		valueType, value := c.report()
-		if valueType == eval.GlobValueType {
-			valueType |= eval.PatternValueType
-		}
+		valueType, value := testValueType(c), c.report()
 		for _, tc := range caps {
 			if tc.Field != c.Field || valueType&tc.Types == 0 || tc.Validate != nil && !tc.Validate(value) {
 				continue

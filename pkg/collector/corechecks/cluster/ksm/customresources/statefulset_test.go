@@ -117,11 +117,9 @@ func TestStatefulSetRolloutTracking_CompletedRollout(t *testing.T) {
 
 	// Create a StatefulSet with completed rollout
 	sts := &appsv1.StatefulSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:       statefulSetName,
-			Namespace:  namespace,
-			Generation: 2,
-		},
+		Name:       statefulSetName,
+		Namespace:  namespace,
+		Generation: 2,
 		Spec: appsv1.StatefulSetSpec{
 			Replicas: &replicas,
 		},

@@ -181,7 +181,7 @@ Both `scripts/fetch.sh` (VM) and `dda inv aws.eks.gensim.fetch` (EKS) run
   claiming complete coverage. Monitor `"success": false` in `episode.json` does not invalidate a recording.
 - **Log filtering (VM and EKS):** the observer's defaults drop logs below `warn` and rate-limit `info` logs
   (`anomaly_detection.logs.{containers,internal,kubelet}.min_severity=warn` and `.max_rate_medium_priority=100`, defined
-  in `pkg/config/setup/all_settings.go`). Left alone, a recording keeps only the `warn`/`error` rows and loses the
+  in `pkg/config/schema/yaml/core_schema.yaml`). Left alone, a recording keeps only the `warn`/`error` rows and loses the
   workloads' `info` access logs, while metrics look normal and validation still passes (at most a `coverage_warnings`
   entry). `assets/recorder-values.yaml` (VM) and `agent-values.yaml.tmpl` (EKS) therefore set
   `DD_ANOMALY_DETECTION_LOGS_{CONTAINERS,INTERNAL,KUBELET}_MIN_SEVERITY=info` and

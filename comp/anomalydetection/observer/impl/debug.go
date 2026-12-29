@@ -8,6 +8,7 @@ package observerimpl
 import (
 	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
 	severityeventsdef "github.com/DataDog/datadog-agent/comp/anomalydetection/severityevents/def"
+	"github.com/DataDog/datadog-agent/pkg/metrics"
 )
 
 // DebugView is a read-only introspection surface implemented by observerImpl.
@@ -38,7 +39,7 @@ type DebugView interface {
 	ExtractorCount() int
 	// AddTelemetry writes a data point into the engine's telemetry namespace.
 	// Used by the testbench to store per-detector timing stats for UI display.
-	AddTelemetry(name string, value float64, timestamp int64, tags []string)
+	AddTelemetry(name string, value float64, timestamp int64, tags []string, metricType metrics.MetricType)
 	// ReplayStoredData resets analysis state (preserving extractor context)
 	// then replays all data currently in storage through the scheduler in
 	// chronological order. Call after Flush(). It returns an error if the
@@ -72,7 +73,8 @@ type DebugView interface {
 type StateView interface {
 	// Storage
 	ListSeries(filter observerdef.SeriesFilter) []observerdef.SeriesMeta
-	GetSeriesRange(ref observerdef.SeriesRef, start, end int64, agg observerdef.Aggregate) *observerdef.Series
+	GetSeriesRange(ref observerdef.SeriesRef, start, end int64) *observerdef.Series
+	PointCountUpTo(ref observerdef.SeriesRef, endTime int64) int
 	ScenarioBounds() (start, end int64, ok bool)
 
 	// Anomalies (full history is available only when replay/debug tracking is enabled)
@@ -108,9 +110,7 @@ type StateView interface {
 	// Storage stats
 	TotalSeriesCount() int
 	TotalSampleCount(excludeNamespace string) int64
-
-	// GetSeriesAll returns all points for a series.
-	GetSeriesAll(ref observerdef.SeriesRef, agg observerdef.Aggregate) *observerdef.Series
+	GetSeriesMeta(ref observerdef.SeriesRef) *observerdef.SeriesMeta
 }
 
 // ComponentStateInfo describes a component currently active in the engine.

@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/kube-state-metrics/v2/pkg/metric"
 
@@ -70,11 +69,9 @@ func TestDaemonSetRolloutTracking_OngoingRollout(t *testing.T) {
 
 	// Create a DaemonSet with ongoing rollout (updatedNumberScheduled < desiredNumberScheduled)
 	ds := &appsv1.DaemonSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      daemonSetName,
-			Namespace: namespace,
-		},
-		Spec: appsv1.DaemonSetSpec{},
+		Name:      daemonSetName,
+		Namespace: namespace,
+		Spec:      appsv1.DaemonSetSpec{},
 		Status: appsv1.DaemonSetStatus{
 			DesiredNumberScheduled: 3,
 			UpdatedNumberScheduled: 2,
@@ -111,12 +108,10 @@ func TestDaemonSetRolloutTracking_CompletedRollout(t *testing.T) {
 
 	// Create a DaemonSet with completed rollout
 	ds := &appsv1.DaemonSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:       daemonSetName,
-			Namespace:  namespace,
-			Generation: 2,
-		},
-		Spec: appsv1.DaemonSetSpec{},
+		Name:       daemonSetName,
+		Namespace:  namespace,
+		Generation: 2,
+		Spec:       appsv1.DaemonSetSpec{},
 		Status: appsv1.DaemonSetStatus{
 			DesiredNumberScheduled: 3,
 			UpdatedNumberScheduled: 3,

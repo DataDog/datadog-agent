@@ -99,7 +99,6 @@ dd_agent_go_test(
         "//pkg/util/containerd/fake",
         "//pkg/util/fxutil",
         "//pkg/util/log",
-        "//pkg/util/pointer",
         "@com_github_containerd_containerd_api//events",
         "@com_github_containerd_containerd_v2//client",
         "@com_github_containerd_containerd_v2//core/containers",

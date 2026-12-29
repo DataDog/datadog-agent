@@ -24,7 +24,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/collector/check"
 	core "github.com/DataDog/datadog-agent/pkg/collector/corechecks"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/net/networkv2/nicinfo"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 const netstatTCPStats = `tcp:
@@ -106,7 +105,7 @@ func newFakeNetworkStats() *fakeNetworkStats {
 				media:    &ifMedia{status: ifmAvalid | ifmActive, active: 0x80},
 				ipackets: 50, ierrors: 1, iqdrops: 2, ibytes: 5000, opackets: 40, oerrors: 3, sendDrops: 6, obytes: 4000,
 				nic: nicinfo.Info{
-					Description: "Wi-Fi", PermanentMAC: "bc:d0:74:1e:bd:b7", Builtin: pointer.Ptr(true),
+					Description: "Wi-Fi", PermanentMAC: "bc:d0:74:1e:bd:b7", Builtin: new(true),
 					DriverClass: "AppleBCMWLANSkywalkInterface", Driver: "com.apple.DriverKit-AppleBCMWLAN",
 				},
 			},
@@ -116,7 +115,7 @@ func newFakeNetworkStats() *fakeNetworkStats {
 				media:    &ifMedia{status: ifmAvalid | ifmActive, active: ifmEther | ifmFdx | 16},
 				ipackets: 2, ibytes: 10, opackets: 2, obytes: 20,
 				nic: nicinfo.Info{
-					Description: "USB 10/100/1000 LAN", PermanentMAC: "00:e0:4c:68:01:02", Builtin: pointer.Ptr(false),
+					Description: "USB 10/100/1000 LAN", PermanentMAC: "00:e0:4c:68:01:02", Builtin: new(false),
 					Vendor: "Realtek", Model: "USB 10/100/1000 LAN", DriverClass: "AppleUserECM", Driver: "com.apple.DriverKit-AppleUserECM",
 				},
 			},
@@ -125,7 +124,7 @@ func newFakeNetworkStats() *fakeNetworkStats {
 				functionalType: functionalTypeWired, macAddress: "a4:fc:14:0d:5e:21", mtu: 1500,
 				media: &ifMedia{status: ifmAvalid, active: ifmEther | 2},
 				nic: nicinfo.Info{
-					Description: "Ethernet", PermanentMAC: "a4:fc:14:0d:5e:21", Builtin: pointer.Ptr(true),
+					Description: "Ethernet", PermanentMAC: "a4:fc:14:0d:5e:21", Builtin: new(true),
 					DriverClass: "AppleEthernetAquantiaAqtion", Driver: "com.apple.driver.AppleEthernetAquantiaAqtion", DriverVersion: "1.0.64",
 				},
 			},
@@ -134,7 +133,7 @@ func newFakeNetworkStats() *fakeNetworkStats {
 				functionalType: functionalTypeWired, macAddress: "42:52:1c:e5:c2:ec", mtu: 1500,
 				media: &ifMedia{status: ifmAvalid, active: ifmEther | 2},
 				nic: nicinfo.Info{
-					Description: "Ethernet Adapter (en4)", PermanentMAC: "42:52:1c:e5:c2:ec", Builtin: pointer.Ptr(false),
+					Description: "Ethernet Adapter (en4)", PermanentMAC: "42:52:1c:e5:c2:ec", Builtin: new(false),
 					DriverClass: "AppleUSBDeviceNCMData", Driver: "com.apple.driver.AppleUSBDeviceNCM", DriverVersion: "5.0.0",
 				},
 			},

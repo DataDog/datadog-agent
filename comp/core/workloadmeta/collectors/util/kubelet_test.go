@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -24,7 +25,6 @@ import (
 	workloadmetamock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/mock"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/kubelet"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestParseKubeletPods_OwnerAPIGroup(t *testing.T) {
@@ -56,7 +56,7 @@ func TestParseKubeletPods_OwnerAPIGroup(t *testing.T) {
 			entity, ok := events[0].Entity.(*workloadmeta.KubernetesPod)
 			require.True(t, ok)
 			assert.Equal(t, []workloadmeta.KubernetesPodOwner{{
-				Kind: "Model", Name: "my-model", ID: "model-uid", Group: tt.wantGroup, Controller: pointer.Ptr(true),
+				Kind: "Model", Name: "my-model", ID: "model-uid", Group: tt.wantGroup, Controller: new(true),
 			}}, entity.Owners)
 		})
 	}
@@ -163,6 +163,79 @@ func TestParseKubeletPods_InitContainerWithoutStatus(t *testing.T) {
 	assert.Empty(t, wmPod.InitContainers[1].ID)
 }
 
+// TestParseKubeletPods_ContainerStateTimestamps covers StartedAt/FinishedAt reported
+// as-is and CreatedAt left zero, since the kubelet API reports no creation time.
+func TestParseKubeletPods_ContainerStateTimestamps(t *testing.T) {
+	startedAt := time.Unix(1700000000, 0).UTC()
+	finishedAt := time.Unix(1700000100, 0).UTC()
+
+	pod := &kubelet.Pod{
+		Metadata: kubelet.PodMetadata{
+			Name:      "test-pod",
+			Namespace: "default",
+			UID:       "test-uid-timestamps",
+		},
+		Spec: kubelet.Spec{
+			Containers: []kubelet.ContainerSpec{
+				{Name: "running-container", Image: "nginx:1.23.0"},
+				{Name: "terminated-container", Image: "busybox:latest"},
+			},
+		},
+		Status: kubelet.Status{
+			Containers: []kubelet.ContainerStatus{
+				{
+					Name:    "running-container",
+					ID:      "containerd://running123",
+					Image:   "nginx:1.23.0",
+					ImageID: "nginx@sha256:abc123",
+					State: kubelet.ContainerState{
+						Running: &kubelet.ContainerStateRunning{StartedAt: startedAt},
+					},
+				},
+				{
+					Name:    "terminated-container",
+					ID:      "containerd://terminated456",
+					Image:   "busybox:latest",
+					ImageID: "busybox@sha256:def456",
+					State: kubelet.ContainerState{
+						Terminated: &kubelet.ContainerStateTerminated{
+							StartedAt:  startedAt,
+							FinishedAt: finishedAt,
+						},
+					},
+				},
+			},
+		},
+	}
+
+	mockStore := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
+		core.MockBundle(),
+		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
+	))
+	events := ParseKubeletPods([]*kubelet.Pod{pod}, false, mockStore)
+
+	states := make(map[string]workloadmeta.ContainerState)
+	for _, ev := range events {
+		if c, ok := ev.Entity.(*workloadmeta.Container); ok {
+			states[c.Name] = c.State
+		}
+	}
+	require.Len(t, states, 2)
+
+	running := states["running-container"]
+	assert.True(t, running.Running)
+	assert.Equal(t, workloadmeta.ContainerStatusRunning, running.Status)
+	assert.Equal(t, startedAt, running.StartedAt, "StartedAt should be reported as-is")
+	assert.True(t, running.CreatedAt.IsZero(), "CreatedAt should stay zero, the kubelet does not report it")
+
+	terminated := states["terminated-container"]
+	assert.False(t, terminated.Running)
+	assert.Equal(t, workloadmeta.ContainerStatusStopped, terminated.Status)
+	assert.Equal(t, startedAt, terminated.StartedAt, "StartedAt should be reported as-is")
+	assert.Equal(t, finishedAt, terminated.FinishedAt, "FinishedAt should be reported as-is")
+	assert.True(t, terminated.CreatedAt.IsZero(), "CreatedAt should stay zero, the kubelet does not report it")
+}
+
 // TestParseKubeletPods_NamespaceMetadataFromCache tests that namespace labels and annotations
 // are applied to pods from cached namespace metadata entities
 func TestParseKubeletPods_NamespaceMetadataFromCache(t *testing.T) {
@@ -183,16 +256,12 @@ func TestParseKubeletPods_NamespaceMetadataFromCache(t *testing.T) {
 
 	nsEntityID := GenerateKubeMetadataEntityID("", "namespaces", "", "test-namespace")
 	nsEntity := &workloadmeta.KubernetesMetadata{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesMetadata,
-			ID:   string(nsEntityID),
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:        "test-namespace",
-			Namespace:   "test-namespace",
-			Labels:      namespaceLabels,
-			Annotations: namespaceAnnotations,
-		},
+		Kind:        workloadmeta.KindKubernetesMetadata,
+		ID:          string(nsEntityID),
+		Name:        "test-namespace",
+		Namespace:   "test-namespace",
+		Labels:      namespaceLabels,
+		Annotations: namespaceAnnotations,
 		GVR: &schema.GroupVersionResource{
 			Group:    "",
 			Version:  "v1",
@@ -301,10 +370,10 @@ func TestExtractResources_InPlaceResize(t *testing.T) {
 					},
 				},
 			},
-			wantCPUReq:   pointer.Ptr(20.0),
-			wantCPULimit: pointer.Ptr(20.0),
-			wantMemReq:   pointer.Ptr(uint64(512 * 1024 * 1024)),
-			wantMemLimit: pointer.Ptr(uint64(512 * 1024 * 1024)),
+			wantCPUReq:   new(20.0),
+			wantCPULimit: new(20.0),
+			wantMemReq:   new(uint64(512 * 1024 * 1024)),
+			wantMemLimit: new(uint64(512 * 1024 * 1024)),
 			wantRawReqs: map[string]string{
 				"cpu":            "200m",
 				"memory":         "512Mi",
@@ -331,10 +400,10 @@ func TestExtractResources_InPlaceResize(t *testing.T) {
 				},
 			},
 			status:       &kubelet.ContainerStatus{Name: "c"},
-			wantCPUReq:   pointer.Ptr(10.0),
-			wantCPULimit: pointer.Ptr(20.0),
-			wantMemReq:   pointer.Ptr(uint64(256 * 1024 * 1024)),
-			wantMemLimit: pointer.Ptr(uint64(512 * 1024 * 1024)),
+			wantCPUReq:   new(10.0),
+			wantCPULimit: new(20.0),
+			wantMemReq:   new(uint64(256 * 1024 * 1024)),
+			wantMemLimit: new(uint64(512 * 1024 * 1024)),
 			wantRawReqs: map[string]string{
 				"cpu":    "100m",
 				"memory": "256Mi",
@@ -368,10 +437,10 @@ func TestExtractResources_InPlaceResize(t *testing.T) {
 					},
 				},
 			},
-			wantCPUReq:   pointer.Ptr(30.0),
-			wantCPULimit: pointer.Ptr(50.0),
-			wantMemReq:   pointer.Ptr(uint64(1024 * 1024 * 1024)),
-			wantMemLimit: pointer.Ptr(uint64(1024 * 1024 * 1024)),
+			wantCPUReq:   new(30.0),
+			wantCPULimit: new(50.0),
+			wantMemReq:   new(uint64(1024 * 1024 * 1024)),
+			wantMemLimit: new(uint64(1024 * 1024 * 1024)),
 			wantRawReqs: map[string]string{
 				"cpu":               "300m",
 				"memory":            "1Gi",

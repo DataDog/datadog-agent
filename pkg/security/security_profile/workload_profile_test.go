@@ -31,6 +31,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/security/config"
 	metricsPkg "github.com/DataDog/datadog-agent/pkg/security/metrics"
+	pconfig "github.com/DataDog/datadog-agent/pkg/security/probe/config"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/mount"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/path"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
@@ -2025,5 +2026,25 @@ func TestWorkloadProfile_Example(t *testing.T) {
 		assert.Equal(t, testImageName, dumps[tag].imageName)
 		assert.Equal(t, expected, wpRenderDump(dumps[tag].dump, t0), "the dump of %s", tag)
 		assert.Equal(t, wpHeader(t, p, tag).Syscalls, dumps[tag].dump.GetSyscalls(), "the dump of %s carries the syscalls of its header", tag)
+	}
+}
+
+// The dumps sent to the backend, one per image tag, say whether this Agent records every capability check.
+func TestWorkloadProfile_DumpsReportCapabilitiesMonitoring(t *testing.T) {
+	for _, monitored := range []bool{true, false} {
+		m, handler, _ := newWPDumpManager(t)
+		m.config.Probe = &pconfig.Config{
+			CapabilitiesMonitoringEnabled:           true,
+			CapabilitiesMonitoringHostUserNSEnabled: monitored,
+		}
+		wpInsert(t, m, wpOpen(wpTag1, time.Now(), "/tmp/a"))
+		wpInsert(t, m, wpOpen(wpTag2, time.Now(), "/tmp/b"))
+
+		m.persistAllProfiles()
+		dumps := handler.byTag()
+		require.Len(t, dumps, 2)
+		for tag, d := range dumps {
+			assert.Equal(t, monitored, d.dump.GetCapabilitiesMonitoring(), "dump of %s with the host user namespace hooks attached: %t", tag, monitored)
+		}
 	}
 }

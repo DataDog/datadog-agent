@@ -108,3 +108,30 @@
   {{- end }}
 {{- end }}
 {{- end }}
+{{- with .quotaEnforcement }}
+{{- if or .LastSync .Configs }}
+
+  =================
+  Quota Enforcement
+  =================
+    Last update: {{ .LastSync }}
+  {{- range .Configs }}
+{{ if .Error }}
+      Error: {{ .Error }}
+      {{- else if not .Quotas }}
+      No quotas
+      {{- end }}
+      {{- range .Quotas }}
+      ID: {{ .ID }}
+        Scope: {{ .Scope }}
+        {{- if .Error }}
+        State: {{ .State }}
+        Error: {{ .Error }}
+        {{- else }}
+        State: {{ .State }}  Expires: {{ .ExpiresAt }}
+        Dropped: {{ .DroppedEvents }} events, {{ .DroppedBytes }} bytes{{ if .LastDrop }} (last {{ .LastDrop }}){{ end }}
+        {{- end }}
+      {{- end }}
+  {{- end }}
+{{- end }}
+{{- end }}

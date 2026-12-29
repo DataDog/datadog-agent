@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"go.uber.org/atomic"
 	v1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 func makeCollector(bufferSize int) *EventCollector {
@@ -74,7 +73,7 @@ func TestEnqueue(t *testing.T) {
 // TestCheckpoint verifies the checkpoint tracks the highest delivered resourceVersion and round-trips through SetCheckpoint.
 func TestCheckpoint(t *testing.T) {
 	rvEvent := func(rv string) *v1.Event {
-		return &v1.Event{ObjectMeta: metav1.ObjectMeta{ResourceVersion: rv}}
+		return &v1.Event{ResourceVersion: rv}
 	}
 
 	t.Run("checkpoint is the highest drained resourceVersion", func(t *testing.T) {
@@ -96,24 +95,22 @@ func TestCheckpoint(t *testing.T) {
 func TestFilterEventListAfterResourceVersion(t *testing.T) {
 	t.Run("checkpoint filters each page and preserves pagination", func(t *testing.T) {
 		events := &v1.EventList{
-			ListMeta: metav1.ListMeta{
-				ResourceVersion: "100",
-				Continue:        "next-page",
-			},
+			ResourceVersion: "100",
+			Continue:        "next-page",
 			Items: []v1.Event{
-				{ObjectMeta: metav1.ObjectMeta{Name: "old", ResourceVersion: "9"}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "newer", ResourceVersion: "11"}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "equal", ResourceVersion: "10"}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "newest", ResourceVersion: "20"}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "invalid", ResourceVersion: "invalid"}},
+				{Name: "old", ResourceVersion: "9"},
+				{Name: "newer", ResourceVersion: "11"},
+				{Name: "equal", ResourceVersion: "10"},
+				{Name: "newest", ResourceVersion: "20"},
+				{Name: "invalid", ResourceVersion: "invalid"},
 			},
 		}
 
 		filterEventListAfterResourceVersion(events, 10)
 
 		assert.Equal(t, []v1.Event{
-			{ObjectMeta: metav1.ObjectMeta{Name: "newer", ResourceVersion: "11"}},
-			{ObjectMeta: metav1.ObjectMeta{Name: "newest", ResourceVersion: "20"}},
+			{Name: "newer", ResourceVersion: "11"},
+			{Name: "newest", ResourceVersion: "20"},
 		}, events.Items)
 		assert.Equal(t, "100", events.ResourceVersion)
 		assert.Equal(t, "next-page", events.Continue)
@@ -122,13 +119,11 @@ func TestFilterEventListAfterResourceVersion(t *testing.T) {
 	t.Run("no checkpoint skips the retained snapshot but preserves pagination", func(t *testing.T) {
 		remaining := int64(50)
 		events := &v1.EventList{
-			ListMeta: metav1.ListMeta{
-				ResourceVersion:    "100",
-				Continue:           "next-page",
-				RemainingItemCount: &remaining,
-			},
+			ResourceVersion:    "100",
+			Continue:           "next-page",
+			RemainingItemCount: &remaining,
 			Items: []v1.Event{
-				{ObjectMeta: metav1.ObjectMeta{Name: "retained", ResourceVersion: "99"}},
+				{Name: "retained", ResourceVersion: "99"},
 			},
 		}
 

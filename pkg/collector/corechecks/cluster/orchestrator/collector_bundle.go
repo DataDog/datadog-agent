@@ -124,15 +124,13 @@ func NewCollectorBundle(chk *OrchestratorCheck) *CollectorBundle {
 // newCollectorRunConfig returns the run configuration of the collectors of a check.
 func newCollectorRunConfig(chk *OrchestratorCheck) *collectors.CollectorRunConfig {
 	return &collectors.CollectorRunConfig{
-		K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
-			APIClient:                   chk.apiClient,
-			OrchestratorInformerFactory: chk.orchestratorInformerFactory,
-			Namespace:                   chk.instance.Namespace,
-		},
-		ClusterID:    chk.clusterID,
-		Config:       chk.orchestratorConfig,
-		MsgGroupRef:  chk.groupID,
-		AgentVersion: chk.agentVersion,
+		APIClient:                   chk.apiClient,
+		OrchestratorInformerFactory: chk.orchestratorInformerFactory,
+		Namespace:                   chk.instance.Namespace,
+		ClusterID:                   chk.clusterID,
+		Config:                      chk.orchestratorConfig,
+		MsgGroupRef:                 chk.groupID,
+		AgentVersion:                chk.agentVersion,
 	}
 }
 
@@ -365,6 +363,14 @@ func (cb *CollectorBundle) Initialize() {
 		collectorFullName := collector.Metadata().FullName()
 		if _, found := cb.initializedCollectors[collectorFullName]; found {
 			continue
+		}
+		// Like the watchers of the dedicated manifest pipeline, a dynamic informer takes its scope from the API
+		// discovery, so the collector waits for a discovery.
+		if cb.runCfg.Config.ManifestPipelineEnabled {
+			if !cb.collectorDiscovery.IsNotEmpty() {
+				continue
+			}
+			collector.SetClusterScoped(cb.collectorDiscovery.ClusterScoped(collector.GVR()))
 		}
 		cb.initializedCollectors[collectorFullName] = struct{}{}
 

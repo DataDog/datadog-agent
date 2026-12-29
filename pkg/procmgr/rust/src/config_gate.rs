@@ -10,8 +10,10 @@
 //! `cmd/agent/subcommands/run/dependent_services_windows.go`: start only when any
 //! configured key evaluates to true. A default install leaves those legacy SCM gates
 //! open (their schema defaults keep at least one term true). Gates that copy an
-//! Agent Data Plane check stay closed by default, since `data_plane.enabled` defaults
-//! to false.
+//! Agent Data Plane check are open by default too, since `data_plane.enabled` defaults
+//! to true (in a container, only when the entrypoint sets
+//! `DOCKER_DD_DATA_PLANE_SUPERVISED=true`); such entries also carry `condition_path_exists` on the
+//! ADP binary, which keeps them closed on installs that do not ship ADP.
 //!
 //! `condition_config_none` is the veto, for keys that have to be false rather than true.
 //! It cannot be expressed as an any-of term, and it is per entry because the same key can
@@ -174,6 +176,8 @@ const SYSTEM_PROBE_EXTERNAL_KEY: &str = "system_probe_config.external";
 const APM_ENABLED_KEY: &str = "apm_config.enabled";
 const APM_ERROR_TRACKING_STANDALONE_KEY: &str = "apm_config.error_tracking_standalone.enabled";
 const DATA_PLANE_ENABLED_KEY: &str = "data_plane.enabled";
+const CONTAINERIZED_ENV: &str = "DOCKER_DD_AGENT";
+const DATA_PLANE_SUPERVISED_ENV: &str = "DOCKER_DD_DATA_PLANE_SUPERVISED";
 const COMPLIANCE_CONFIG_KEY: &str = "compliance_config.enabled";
 const OTELCOLLECTOR_ENABLED_KEY: &str = "otelcollector.enabled";
 const PRIVATE_ACTION_RUNNER_ENABLED_KEY: &str = "private_action_runner.enabled";
@@ -280,7 +284,7 @@ const GATED_KEY_SPECS: &[GatedKeySpec] = &[
     GatedKeySpec {
         kind: GatedKey::DataPlaneEnabled,
         key: DATA_PLANE_ENABLED_KEY,
-        default: false,
+        default: true,
         fleet_policy_file: AGENT_POLICY,
     },
     // The all-in-one security-agent also runs for compliance-only. Windows omits this key.
@@ -513,6 +517,15 @@ impl GatedKeySpec {
         ) && yaml.end_user_device_at_load(base_path).possibly()
         {
             return true;
+        }
+        // Mirrors the container rule of defaultDataPlaneWhenNotRunnable in pkg/config/setup: the
+        // default is on only when the entrypoint marks ADP as supervised. That function also turns
+        // the default off when remote_agent.registry.enabled is false, which is not modeled here.
+        if self.kind == GatedKey::DataPlaneEnabled
+            && env_bindings::env_var_value(CONTAINERIZED_ENV).is_some()
+            && env_bindings::env_var_value(DATA_PLANE_SUPERVISED_ENV).as_deref() != Some("true")
+        {
+            return false;
         }
         self.default
     }
@@ -1114,6 +1127,11 @@ impl YamlCache {
                 log::warn!(
                     "config gate: fleet_policies_dir is an unresolved secret handle; skipping fleet policies"
                 );
+                return None;
+            }
+            // An explicit empty value disables fleet policies, as in Go. Joining it would
+            // resolve `datadog.yaml` against the working directory instead.
+            if dir.is_empty() {
                 return None;
             }
             return Some(dir);
@@ -2290,6 +2308,14 @@ process_config:
     }
 
     #[test]
+    fn empty_fleet_policies_dir_in_yaml_disables_fleet_policies() {
+        let fx = Gate::new();
+        let agent = fx.agent("fleet_policies_dir: \"\"\n");
+        let mut yaml = YamlCache::default();
+        assert_eq!(yaml.fleet_policies_dir(&agent), None);
+    }
+
+    #[test]
     fn fleet_policies_dir_can_come_from_system_probe_yaml() {
         let fx = Gate::new();
         let dir = fx.policy_dir(
@@ -2927,9 +2953,100 @@ process_config:
     // -------------------------------------------------------- Agent Data Plane keys
 
     #[test]
-    fn data_plane_enabled_defaults_off() {
+    fn data_plane_enabled_defaults_on() {
         let fx = Gate::new();
         let agent = fx.agent("# empty\n");
+        fx.assert_key(&agent, DATA_PLANE_ENABLED_KEY, true);
+    }
+
+    #[test]
+    fn data_plane_enabled_defaults_off_in_containers() {
+        let fx = Gate::new();
+        fx.env(CONTAINERIZED_ENV, "true");
+        let agent = fx.agent("# empty\n");
+        fx.assert_key(&agent, DATA_PLANE_ENABLED_KEY, false);
+    }
+
+    #[test]
+    fn data_plane_enabled_defaults_on_in_supervised_containers() {
+        let fx = Gate::new();
+        fx.env(CONTAINERIZED_ENV, "true");
+        fx.env(DATA_PLANE_SUPERVISED_ENV, "true");
+        let agent = fx.agent("# empty\n");
+        fx.assert_key(&agent, DATA_PLANE_ENABLED_KEY, true);
+    }
+
+    // Go compares the marker with "true" exactly.
+    #[test]
+    fn data_plane_supervised_marker_must_be_exactly_true() {
+        for value in ["1", "TRUE", "false", ""] {
+            let fx = Gate::new();
+            fx.env(CONTAINERIZED_ENV, "true");
+            fx.env(DATA_PLANE_SUPERVISED_ENV, value);
+            let agent = fx.agent("# empty\n");
+            fx.assert_key(&agent, DATA_PLANE_ENABLED_KEY, false);
+        }
+    }
+
+    #[test]
+    fn data_plane_enabled_explicit_false_wins_in_supervised_containers() {
+        {
+            let fx = Gate::new();
+            fx.env(CONTAINERIZED_ENV, "true");
+            fx.env(DATA_PLANE_SUPERVISED_ENV, "true");
+            let agent = fx.agent("data_plane:\n  enabled: false\n");
+            fx.assert_key(&agent, DATA_PLANE_ENABLED_KEY, false);
+        }
+        {
+            let fx = Gate::new();
+            fx.env(CONTAINERIZED_ENV, "true");
+            fx.env(DATA_PLANE_SUPERVISED_ENV, "true");
+            fx.env("DD_DATA_PLANE_ENABLED", "false");
+            let agent = fx.agent("# empty\n");
+            fx.assert_key(&agent, DATA_PLANE_ENABLED_KEY, false);
+        }
+    }
+
+    #[test]
+    fn fleet_policy_outranks_the_container_data_plane_default() {
+        for enabled in [true, false] {
+            let fx = Gate::new();
+            fx.env(CONTAINERIZED_ENV, "true");
+            // The marker gives the opposite default.
+            fx.env(
+                DATA_PLANE_SUPERVISED_ENV,
+                if enabled { "false" } else { "true" },
+            );
+            fx.fleet(
+                AGENT_POLICY,
+                &format!("data_plane:\n  enabled: {enabled}\n"),
+            );
+            let agent = fx.agent("# empty\n");
+            fx.assert_key(&agent, DATA_PLANE_ENABLED_KEY, enabled);
+        }
+    }
+
+    // Go treats an empty DOCKER_DD_AGENT as not containerized.
+    #[test]
+    fn data_plane_enabled_defaults_on_with_an_empty_container_marker() {
+        let fx = Gate::new();
+        fx.env(CONTAINERIZED_ENV, "");
+        let agent = fx.agent("# empty\n");
+        fx.assert_key(&agent, DATA_PLANE_ENABLED_KEY, true);
+    }
+
+    #[test]
+    fn data_plane_enabled_explicit_true_wins_in_containers() {
+        let fx = Gate::new();
+        fx.env(CONTAINERIZED_ENV, "true");
+        let agent = fx.agent("data_plane:\n  enabled: true\n");
+        fx.assert_key(&agent, DATA_PLANE_ENABLED_KEY, true);
+    }
+
+    #[test]
+    fn data_plane_enabled_resolves_false_from_yaml() {
+        let fx = Gate::new();
+        let agent = fx.agent("data_plane:\n  enabled: false\n");
         fx.assert_key(&agent, DATA_PLANE_ENABLED_KEY, false);
     }
 
@@ -2960,8 +3077,8 @@ process_config:
     fn agent_service_env_drives_data_plane_enabled() {
         let fx = Gate::new();
         let agent = fx.agent("# empty\n");
-        fx.service_env(&[("DD_DATA_PLANE_ENABLED", "true")]);
-        fx.assert_key(&agent, DATA_PLANE_ENABLED_KEY, true);
+        fx.service_env(&[("DD_DATA_PLANE_ENABLED", "false")]);
+        fx.assert_key(&agent, DATA_PLANE_ENABLED_KEY, false);
     }
 
     // -------------------------------- all-in-one compliance and OTel keys

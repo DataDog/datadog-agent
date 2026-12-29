@@ -1,8 +1,7 @@
 diff --git a/runtimes/glibc/BUILD.bazel b/runtimes/glibc/BUILD.bazel
-index 32c3228..323e7c0 100644
 --- a/runtimes/glibc/BUILD.bazel
 +++ b/runtimes/glibc/BUILD.bazel
-@@ -120,6 +120,19 @@ copy_to_directory(
+@@ -152,6 +152,19 @@
      visibility = ["//visibility:public"],
  )
  
@@ -23,29 +22,39 @@ index 32c3228..323e7c0 100644
      name = "glibc_headers_include_search_directory",
      actual = "@glibc//:glibc_headers_directory",
 diff --git a/toolchain/args/linux/BUILD.bazel b/toolchain/args/linux/BUILD.bazel
-index b3f76a5..6aef3ca 100644
 --- a/toolchain/args/linux/BUILD.bazel
 +++ b/toolchain/args/linux/BUILD.bazel
-@@ -114,6 +114,10 @@ cc_args(
-         # We need to support copts like -lc -ldl etc...
-         "-L{libc_library_search_path}",
- 
-+        # Searched after the stubs, so only -static links, which skip the
-+        # stubs' shared objects and linker scripts, resolve archives from it.
-+        "-L{libc_additional_library_search_path}",
-+
-         # In prevention of when all of those can be shared libraries.
-         "-Wl,--push-state",
-         "-Wl,--as-needed",
-@@ -126,9 +130,11 @@ cc_args(
-     ],
-     data = [
-         "//runtimes/glibc:glibc_library_search_directory",
-+        "//runtimes/glibc:glibc_additional_library_search_directory",
-     ],
-     format = {
-         "libc_library_search_path": "//runtimes/glibc:glibc_library_search_directory",
-+        "libc_additional_library_search_path": "//runtimes/glibc:glibc_additional_library_search_directory",
-     },
+@@ -158,10 +158,32 @@
+ # Clang selects libc. LLD resolves dependency requests from extracted
+ # runtime objects in the same directory as explicit -l options.
+ cc_args(
+-    name = "default_libs",
++    name = "libc_library_search_path",
+     actions = ["@rules_cc//cc/toolchains/actions:link_actions"],
+     args = ["-L{libc_library_search_path}"],
+     data = [":libc_library_search_directory"],
+     format = {"libc_library_search_path": ":libc_library_search_directory"},
+     target_compatible_with = ["@platforms//os:linux"],
  )
- 
++
++# Searched after the stubs, so only -static links, which skip the
++# stubs' shared objects and linker scripts, resolve archives from it.
++cc_args(
++    name = "glibc_additional_library_search_path",
++    actions = ["@rules_cc//cc/toolchains/actions:link_actions"],
++    args = ["-L{libc_additional_library_search_path}"],
++    data = ["//runtimes/glibc:glibc_additional_library_search_directory"],
++    format = {
++        "libc_additional_library_search_path": "//runtimes/glibc:glibc_additional_library_search_directory",
++    },
++    target_compatible_with = ["@platforms//os:linux"],
++)
++
++cc_args_list(
++    name = "default_libs",
++    args = [":libc_library_search_path"] + select({
++        "//platforms/config:gnu": [":glibc_additional_library_search_path"],
++        "//conditions:default": [],
++    }),
++    target_compatible_with = ["@platforms//os:linux"],
++)

@@ -116,10 +116,8 @@ func (f *daemonSetRolloutFactory) MetricFamilyGenerators() []generator.FamilyGen
 
 func (f *daemonSetRolloutFactory) ExpectedType() interface{} {
 	return &appsv1.DaemonSet{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "DaemonSet",
-			APIVersion: appsv1.SchemeGroupVersion.String(),
-		},
+		Kind:       "DaemonSet",
+		APIVersion: appsv1.SchemeGroupVersion.String(),
 	}
 }
 

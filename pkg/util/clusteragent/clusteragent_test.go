@@ -6,7 +6,6 @@
 package clusteragent
 
 import (
-	"context"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
@@ -323,7 +322,7 @@ func (suite *clusterAgentSuite) SetupTest() {
 func (suite *clusterAgentSuite) TestGetClusterAgentAuthTokenEmpty() {
 	suite.config.SetInTest("cluster_agent.auth_token", "")
 
-	_, err := security.CreateOrGetClusterAgentAuthToken(context.Background(), suite.config)
+	_, err := security.CreateOrGetClusterAgentAuthToken(suite.T().Context(), suite.config)
 	require.Nil(suite.T(), err, fmt.Sprintf("%v", err))
 }
 
@@ -935,9 +934,9 @@ func (suite *clusterAgentSuite) TestInitHTTPClientConcurrent() {
 	const iterations = 10
 
 	var wg sync.WaitGroup
-	for i := 0; i < goroutines; i++ {
+	for range goroutines {
 		wg.Go(func() {
-			for j := 0; j < iterations; j++ {
+			for range iterations {
 				_ = c.initHTTPClient()
 			}
 		})

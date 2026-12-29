@@ -27,9 +27,9 @@ import (
 func kueueWorkload(created time.Time, conditions ...workloadCondition) *kueueView {
 	return &kueueView{
 		KubernetesKueueWorkload: &workloadmeta.KubernetesKueueWorkload{
-			EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesKueueWorkload, ID: "team-a/job-1"},
-			EntityMeta: workloadmeta.EntityMeta{Name: "job-1", Namespace: "team-a", UID: "uid-1"},
-			QueueName:  "local",
+			Kind: workloadmeta.KindKubernetesKueueWorkload, ID: "team-a/job-1",
+			Name: "job-1", Namespace: "team-a", UID: "uid-1",
+			QueueName: "local",
 		},
 		KueueWorkloadEvents: &kubernetesresourceparsers.KueueWorkloadEvents{
 			CreationTimestamp: created,

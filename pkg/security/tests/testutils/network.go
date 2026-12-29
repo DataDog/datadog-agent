@@ -23,9 +23,7 @@ const (
 // CreateDummyInterface creates a dummy interface and attaches it to the provided IP
 func CreateDummyInterface(name string, cidr string) (*netlink.Dummy, error) {
 	dummy := &netlink.Dummy{
-		LinkAttrs: netlink.LinkAttrs{
-			Name: name,
-		},
+		Name: name,
 	}
 
 	// delete existing dummy interface

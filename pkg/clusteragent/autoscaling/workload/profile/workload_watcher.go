@@ -245,10 +245,8 @@ func (w *WorkloadWatcher) scanWorkloads(
 		}
 
 		result[profileName] = append(result[profileName], model.NamespacedObjectReference{
-			GroupKind: schema.GroupKind{
-				Group: gvkr.GroupVersionResource.Group,
-				Kind:  gvkr.Kind,
-			},
+			Group:     gvkr.GroupVersionResource.Group,
+			Kind:      gvkr.Kind,
 			Version:   gvkr.GroupVersionResource.Version,
 			Namespace: objMeta.Namespace,
 			Name:      objMeta.Name,

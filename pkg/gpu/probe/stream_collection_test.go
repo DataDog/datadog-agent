@@ -253,7 +253,7 @@ func TestStreamCollectionCleanReleasesPoolItems(t *testing.T) {
 	// Add kernel launches WITHOUT syncing them
 	ktimeLaunch := uint64(1000)
 	numLaunches := 5
-	for i := 0; i < numLaunches; i++ {
+	for range numLaunches {
 		launch := &gpuebpf.CudaKernelLaunch{
 			Header: gpuebpf.CudaEventHeader{
 				Type:      uint32(gpuebpf.CudaEventTypeKernelLaunch),

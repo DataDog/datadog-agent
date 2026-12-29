@@ -8,7 +8,6 @@
 package config
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -187,7 +186,7 @@ func TestWriteExperimentSkipsTheLegacyMigrationOnDarwin(t *testing.T) {
 		StablePath:     stableDirPath,
 		ExperimentPath: filepath.Join(t.TempDir(), "experiment"),
 	}
-	require.NoError(t, dirs.WriteExperiment(context.Background(), Operations{DeploymentID: "experiment-1"}))
+	require.NoError(t, dirs.WriteExperiment(t.Context(), Operations{DeploymentID: "experiment-1"}))
 
 	assertConfigV2(t, dirs.ExperimentPath)
 }
@@ -212,7 +211,7 @@ func TestConfigV2ToV3(t *testing.T) {
 
 	assertDeploymentID(t, dirs, "", "")
 
-	err = dirs.WriteExperiment(context.Background(), Operations{
+	err = dirs.WriteExperiment(t.Context(), Operations{
 		DeploymentID: "experiment-456",
 		FileOperations: []FileOperation{
 			{FileOperationType: FileOperationMergePatch, FilePath: "/datadog.yaml", Patch: []byte(`{"log_level": "info"}`)},
@@ -226,7 +225,7 @@ func TestConfigV2ToV3(t *testing.T) {
 	assertConfigV3(t, experimentDirPath)
 
 	// Promote
-	err = dirs.PromoteExperiment(context.Background())
+	err = dirs.PromoteExperiment(t.Context())
 	assert.NoError(t, err)
 	assertConfigV3(t, stableDirPath) // Make sure it changed
 
@@ -251,7 +250,7 @@ func TestConfigV2Rollback(t *testing.T) {
 		ExperimentPath: experimentDirPath,
 	}
 
-	err = dirs.WriteExperiment(context.Background(), Operations{
+	err = dirs.WriteExperiment(t.Context(), Operations{
 		DeploymentID: "experiment-456",
 		FileOperations: []FileOperation{
 			{FileOperationType: FileOperationMergePatch, FilePath: "/datadog.yaml", Patch: []byte(`{"log_level": "info"}`)},
@@ -265,12 +264,12 @@ func TestConfigV2Rollback(t *testing.T) {
 	assertDeploymentID(t, dirs, "", "experiment-456")
 
 	// Rollback
-	err = dirs.RemoveExperiment(context.Background())
+	err = dirs.RemoveExperiment(t.Context())
 	assert.NoError(t, err)
 	assertConfigV2(t, stableDirPath) // Make sure it's still v2
 
 	// Write again
-	err = dirs.WriteExperiment(context.Background(), Operations{
+	err = dirs.WriteExperiment(t.Context(), Operations{
 		DeploymentID: "experiment-789",
 		FileOperations: []FileOperation{
 			{FileOperationType: FileOperationMergePatch, FilePath: "/datadog.yaml", Patch: []byte(`{"log_level": "info"}`)},
@@ -281,7 +280,7 @@ func TestConfigV2Rollback(t *testing.T) {
 	assertConfigV3(t, experimentDirPath)
 
 	// Promote
-	err = dirs.PromoteExperiment(context.Background())
+	err = dirs.PromoteExperiment(t.Context())
 	assert.NoError(t, err)
 	assertConfigV3(t, stableDirPath) // Make sure it changed
 
@@ -309,7 +308,7 @@ func TestOperationApply_NestedPathsStayDisallowed(t *testing.T) {
 				Patch:             []byte(`{"foo": "bar"}`),
 			}
 
-			err = op.apply(context.Background(), root)
+			err = op.apply(t.Context(), root)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "not allowed")
 		})
@@ -333,7 +332,7 @@ func TestWriteExperimentRefusesAHardLinkedFile(t *testing.T) {
 	require.NoError(t, os.WriteFile(outside, []byte("secret: 1\n"), 0600))
 	require.NoError(t, os.Link(outside, filepath.Join(dirs.StablePath, "linked.yaml")))
 
-	err := dirs.WriteExperiment(context.Background(), Operations{DeploymentID: "experiment-1"})
+	err := dirs.WriteExperiment(t.Context(), Operations{DeploymentID: "experiment-1"})
 	require.ErrorContains(t, err, "refusing to copy linked.yaml")
 }
 
@@ -350,7 +349,7 @@ func TestWriteExperimentCopiesASingleLinkTree(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dirs.StablePath, "conf.d", "check.yaml"), nil, 0640))
 	require.NoError(t, os.Symlink("datadog.yaml", filepath.Join(dirs.StablePath, "link.yaml")))
 
-	require.NoError(t, dirs.WriteExperiment(context.Background(), Operations{DeploymentID: "experiment-1"}))
+	require.NoError(t, dirs.WriteExperiment(t.Context(), Operations{DeploymentID: "experiment-1"}))
 	content, err := os.ReadFile(filepath.Join(dirs.ExperimentPath, "datadog.yaml"))
 	require.NoError(t, err)
 	assert.Equal(t, "api_key: x\n", string(content))
@@ -363,9 +362,9 @@ func TestWriteExperimentCopiesASingleLinkTree(t *testing.T) {
 // the experiment path is the link to the stable directory, leaves the stable directory in place.
 func TestPromoteExperimentWithoutExperiment(t *testing.T) {
 	dirs := setupPromote(t)
-	require.NoError(t, dirs.RemoveExperiment(context.Background()))
+	require.NoError(t, dirs.RemoveExperiment(t.Context()))
 
-	require.Error(t, dirs.PromoteExperiment(context.Background()))
+	require.Error(t, dirs.PromoteExperiment(t.Context()))
 
 	info, err := os.Lstat(dirs.StablePath)
 	require.NoError(t, err)
@@ -384,7 +383,7 @@ func setupPromote(t *testing.T) *Directories {
 	require.NoError(t, os.Mkdir(dirs.StablePath, 0755))
 	require.NoError(t, os.WriteFile(filepath.Join(dirs.StablePath, deploymentIDFile), []byte("stable-1"), 0640))
 	require.NoError(t, os.WriteFile(filepath.Join(dirs.StablePath, "datadog.yaml"), []byte("log_level: info\n"), 0640))
-	require.NoError(t, dirs.WriteExperiment(context.Background(), Operations{
+	require.NoError(t, dirs.WriteExperiment(t.Context(), Operations{
 		DeploymentID: "experiment-1",
 		FileOperations: []FileOperation{
 			{FileOperationType: FileOperationMergePatch, FilePath: "/datadog.yaml", Patch: []byte(`{"log_level": "debug"}`)},
@@ -420,21 +419,21 @@ func overrideExchange(t *testing.T, exchange func(a, b string) error) {
 
 func TestPromoteExperimentExchanges(t *testing.T) {
 	dirs := setupPromote(t)
-	require.NoError(t, dirs.PromoteExperiment(context.Background()))
+	require.NoError(t, dirs.PromoteExperiment(t.Context()))
 	assertPromoted(t, dirs)
 }
 
 func TestPromoteExperimentFallsBackToRenames(t *testing.T) {
 	dirs := setupPromote(t)
 	overrideExchange(t, func(string, string) error { return errors.ErrUnsupported })
-	require.NoError(t, dirs.PromoteExperiment(context.Background()))
+	require.NoError(t, dirs.PromoteExperiment(t.Context()))
 	assertPromoted(t, dirs)
 }
 
 func TestPromoteExperimentReturnsExchangeErrors(t *testing.T) {
 	dirs := setupPromote(t)
 	overrideExchange(t, func(string, string) error { return syscall.EIO })
-	require.ErrorIs(t, dirs.PromoteExperiment(context.Background()), syscall.EIO)
+	require.ErrorIs(t, dirs.PromoteExperiment(t.Context()), syscall.EIO)
 	assertDeploymentID(t, dirs, "stable-1", "experiment-1")
 }
 
@@ -445,7 +444,7 @@ func TestPromoteExperimentRefusesAnIncompleteExperiment(t *testing.T) {
 	dirs := setupPromote(t)
 	require.NoError(t, os.Remove(filepath.Join(dirs.ExperimentPath, deploymentIDFile)))
 
-	require.Error(t, dirs.PromoteExperiment(context.Background()))
+	require.Error(t, dirs.PromoteExperiment(t.Context()))
 
 	assertDeploymentID(t, dirs, "stable-1", "")
 	content, err := os.ReadFile(filepath.Join(dirs.StablePath, "datadog.yaml"))

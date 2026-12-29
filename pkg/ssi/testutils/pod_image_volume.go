@@ -23,14 +23,21 @@ type imageVolumeInjectionValidator struct {
 
 func imageVolumeVolumeMounts(languages map[string]string) []corev1.VolumeMount {
 	// image_volume injection mounts:
-	// - injector image volume at /opt/datadog-packages/datadog-apm-inject (read-only, subPath)
-	// - /etc/ld.so.preload from an EmptyDir via SubPath (read-only)
-	// - one image volume per injected language under /opt/datadog/apm/library/<lang> (read-only, subPath)
+	// - injector image volume at /datadog-images/injector (read-only, no subPath)
+	// - /opt/datadog-packages/datadog-apm-inject from an EmptyDir via SubPath "injector" (read-only)
+	// - /etc/ld.so.preload from an EmptyDir via SubPath "ld.so.preload" (read-only)
+	// - one image volume per injected language at /datadog-images/lib/<lang> (read-only, no subPath)
+	// - /opt/datadog/apm/library from an EmptyDir via SubPath "libs" (read-only) when libraries are injected
 	expected := []corev1.VolumeMount{
 		{
 			Name:      "datadog-auto-instrumentation",
+			MountPath: "/datadog-images/injector",
+			ReadOnly:  true,
+		},
+		{
+			Name:      "datadog-auto-instrumentation-etc",
 			MountPath: "/opt/datadog-packages/datadog-apm-inject",
-			SubPath:   "opt/datadog-packages/datadog-apm-inject",
+			SubPath:   "injector",
 			ReadOnly:  true,
 		},
 		{
@@ -41,11 +48,19 @@ func imageVolumeVolumeMounts(languages map[string]string) []corev1.VolumeMount {
 		},
 	}
 
+	if len(languages) > 0 {
+		expected = append(expected, corev1.VolumeMount{
+			Name:      "datadog-auto-instrumentation-etc",
+			MountPath: "/opt/datadog/apm/library",
+			SubPath:   "libs",
+			ReadOnly:  true,
+		})
+	}
+
 	for lang := range languages {
 		expected = append(expected, corev1.VolumeMount{
 			Name:      "dd-lib-" + lang,
-			MountPath: "/opt/datadog/apm/library/" + lang,
-			SubPath:   "datadog-init/package",
+			MountPath: "/datadog-images/lib/" + lang,
 			ReadOnly:  true,
 		})
 	}

@@ -33,10 +33,8 @@ func Test_MetadataFakeClient(t *testing.T) {
 	createObjects := func() []runtime.Object {
 		return []runtime.Object{
 			&metav1.PartialObjectMetadata{
-				TypeMeta: metav1.TypeMeta{
-					APIVersion: "apps/v1",
-					Kind:       kubernetes.DeploymentKind,
-				},
+				APIVersion: "apps/v1",
+				Kind:       kubernetes.DeploymentKind,
 				ObjectMeta: objectMeta,
 			},
 		}
@@ -47,17 +45,13 @@ func Test_MetadataFakeClient(t *testing.T) {
 			{
 				Type: workloadmeta.EventTypeSet,
 				Entity: &workloadmeta.KubernetesMetadata{
-					EntityID: workloadmeta.EntityID{
-						ID:   string(util.GenerateKubeMetadataEntityID("apps", "deployments", "default", "test-app")),
-						Kind: workloadmeta.KindKubernetesMetadata,
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:        objectMeta.Name,
-						Namespace:   "default",
-						Labels:      objectMeta.Labels,
-						Annotations: objectMeta.Annotations,
-					},
-					GVR: &gvr,
+					ID:          string(util.GenerateKubeMetadataEntityID("apps", "deployments", "default", "test-app")),
+					Kind:        workloadmeta.KindKubernetesMetadata,
+					Name:        objectMeta.Name,
+					Namespace:   "default",
+					Labels:      objectMeta.Labels,
+					Annotations: objectMeta.Annotations,
+					GVR:         &gvr,
 				},
 				IsComplete: true,
 			},

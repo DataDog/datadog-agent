@@ -277,8 +277,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, webhookName stri
 	defer r.Body.Close()
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBytes))
 	if err != nil {
-		var maxBytesErr *http.MaxBytesError
-		if errors.As(err, &maxBytesErr) {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			reject(http.StatusRequestEntityTooLarge, "body_too_large")
 			log.Warnf("Request body exceeds %d bytes", maxBytes)
 			return

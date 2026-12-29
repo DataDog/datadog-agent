@@ -123,7 +123,7 @@ func (f metricTypeFilter) canonicalNames() []string {
 	if f.isTypeAllowed(observerdef.UnknownType) {
 		names = append(names, "Unknown")
 	}
-	for mt := metrics.MetricType(0); mt < metrics.NumMetricTypes; mt++ {
+	for mt := range metrics.NumMetricTypes {
 		if f.isTypeAllowed(mt) {
 			names = append(names, mt.String())
 		}

@@ -22,7 +22,7 @@ import (
 // SBOM of an image deleted during its scan, which its Set event would recreate.
 func TestProcessScanResultDropsDeletedImage(t *testing.T) {
 	image := func(id string) *workloadmeta.ContainerImageMetadata {
-		return &workloadmeta.ContainerImageMetadata{EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainerImageMetadata, ID: id}}
+		return &workloadmeta.ContainerImageMetadata{Kind: workloadmeta.KindContainerImageMetadata, ID: id}
 	}
 	store := &mockWorkloadmetaStore{existingImages: map[string]*workloadmeta.ContainerImageMetadata{"present": image("present")}}
 	c := collector{store: store}

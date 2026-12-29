@@ -24,13 +24,9 @@ type wmsMock struct {
 func (s *wmsMock) ListGPUs() []*workloadmeta.GPU {
 	return []*workloadmeta.GPU{
 		{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindGPU,
-				ID:   "GPU-12345678-1234-5678-1234-111111111111",
-			},
-			EntityMeta: workloadmeta.EntityMeta{
-				Name: "Tesla T4",
-			},
+			Kind:         workloadmeta.KindGPU,
+			ID:           "GPU-12345678-1234-5678-1234-111111111111",
+			Name:         "Tesla T4",
 			Index:        0,
 			Vendor:       "Nvidia",
 			Device:       "Tesla T4",
@@ -50,13 +46,9 @@ func (s *wmsMock) ListGPUs() []*workloadmeta.GPU {
 			ChildrenGPUUUIDs:   []string{"GPU-87654321-1234-5678-1234-222222222222"},
 		},
 		{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindGPU,
-				ID:   "GPU-87654321-1234-5678-1234-222222222222",
-			},
-			EntityMeta: workloadmeta.EntityMeta{
-				Name: "H100",
-			},
+			Kind:         workloadmeta.KindGPU,
+			ID:           "GPU-87654321-1234-5678-1234-222222222222",
+			Name:         "H100",
 			Index:        1,
 			Vendor:       "nvidia",
 			Device:       "H100",

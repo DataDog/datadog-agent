@@ -61,6 +61,10 @@ func NewDefaultDataScrubber() *DataScrubber {
 	return newDataScrubber
 }
 
+// valuePattern matches the value of a key: a quoted string, or the bytes up to
+// the first whitespace.
+const valuePattern = `(?P<value>("([^"]*)")|('([^']*)')|[^\s]*)`
+
 // CompileStringsToRegex compile each word in the slice into a regex pattern to match
 // against the cmdline arguments
 // The word must contain only word characters ([a-zA-z0-9_]) or wildcards *
@@ -103,7 +107,7 @@ func CompileStringsToRegex(words []string) []DataScrubberPattern {
 			continue
 		}
 
-		pattern := "(?P<key>( +| -{1,2})(?i)" + enhancedWord.String() + ")(?P<delimiter> +|=|:)(?P<value>(\"([^\"]*)\")|('([^']*)')|[^\\s]*)"
+		pattern := "(?P<key>( +| -{1,2})(?i)" + enhancedWord.String() + ")(?P<delimiter> +|=|:)" + valuePattern
 		r, err := regexp.Compile(pattern)
 		if err == nil {
 			compiledRegexps = append(compiledRegexps, DataScrubberPattern{
@@ -188,28 +192,16 @@ func (ds *DataScrubber) IncrementCacheAge() {
 }
 
 // ScrubCommand hides the argument value for any key which matches a "sensitive word" pattern.
+// When that value follows a space and is itself a flag of at most maxFlagLen bytes which
+// matches one, it hides the value after the flag too.
 // It returns the updated cmdline, as well as a boolean representing whether it was scrubbed
 func (ds *DataScrubber) ScrubCommand(cmdline []string) ([]string, bool) {
-	newCmdline := cmdline
-	rawCmdline := strings.Join(cmdline, " ")
-	lowerCaseCmdline := strings.ToLower(rawCmdline)
-	changed := false
-	for _, pattern := range ds.SensitivePatterns {
-		// fast check with direct pattern
-		if !strings.Contains(lowerCaseCmdline, pattern.FastCheck) {
-			continue
-		}
-
-		if pattern.Re.MatchString(rawCmdline) {
-			changed = true
-			rawCmdline = pattern.Re.ReplaceAllString(rawCmdline, "${key}${delimiter}********")
-		}
+	joined := strings.Join(cmdline, " ")
+	_, spans := ds.valueSpans(joined, false)
+	if spans == nil {
+		return cmdline, false
 	}
-
-	if changed {
-		newCmdline = strings.Split(rawCmdline, " ")
-	}
-	return newCmdline, changed
+	return strings.Split(hide(joined, spans), " "), true
 }
 
 // AddCustomSensitiveWords adds custom sensitive words on the DataScrubber object

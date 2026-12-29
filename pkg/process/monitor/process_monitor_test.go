@@ -96,7 +96,7 @@ func waitForProcessMonitor(t *testing.T, pm *ProcessMonitor) {
 func initializePM(t *testing.T, pm *ProcessMonitor, useEventStream bool) {
 	require.NoError(t, pm.Initialize(useEventStream))
 	if useEventStream {
-		InitializeEventConsumer(testutil.NewTestProcessConsumer(t))
+		t.Cleanup(InitializeEventConsumer(testutil.SharedTestProcessConsumer(t)))
 	}
 	waitForProcessMonitor(t, pm)
 }

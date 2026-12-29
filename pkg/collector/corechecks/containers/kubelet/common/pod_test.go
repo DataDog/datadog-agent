@@ -20,7 +20,6 @@ import (
 	workloadmetafxmock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/fx-mock"
 	workloadmetamock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/mock"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 var staticKubeletConfig = workloadmeta.KubeletConfigDocument{
@@ -36,11 +35,11 @@ var noneKubeletConfig = workloadmeta.KubeletConfigDocument{
 }
 
 var requestedWholeCores = workloadmeta.ContainerResources{
-	RequestedWholeCores: pointer.Ptr(true),
+	RequestedWholeCores: new(true),
 }
 
 var requestedPartialCores = workloadmeta.ContainerResources{
-	RequestedWholeCores: pointer.Ptr(false),
+	RequestedWholeCores: new(false),
 }
 
 var nilRequestedWholeCores = workloadmeta.ContainerResources{
@@ -74,10 +73,8 @@ func TestAppendKubeRequestedCPUManagementTag(t *testing.T) {
 			setupMock: func(mockStore workloadmetamock.Mock) {
 				// Set up kubelet with static policy
 				mockStore.Set(&workloadmeta.Kubelet{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubelet,
-						ID:   workloadmeta.KubeletID,
-					},
+					Kind:           workloadmeta.KindKubelet,
+					ID:             workloadmeta.KubeletID,
 					ConfigDocument: staticKubeletConfig,
 				})
 				// Don't set up container, so GetContainer will return nil
@@ -92,18 +89,14 @@ func TestAppendKubeRequestedCPUManagementTag(t *testing.T) {
 			setupMock: func(mockStore workloadmetamock.Mock) {
 				// Set up kubelet with static policy
 				mockStore.Set(&workloadmeta.Kubelet{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubelet,
-						ID:   workloadmeta.KubeletID,
-					},
+					Kind:           workloadmeta.KindKubelet,
+					ID:             workloadmeta.KubeletID,
 					ConfigDocument: staticKubeletConfig,
 				})
 				// Set up container with whole cores requested
 				mockStore.Set(&workloadmeta.Container{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindContainer,
-						ID:   "container-123",
-					},
+					Kind:      workloadmeta.KindContainer,
+					ID:        "container-123",
 					Resources: requestedWholeCores,
 				})
 			},
@@ -117,18 +110,14 @@ func TestAppendKubeRequestedCPUManagementTag(t *testing.T) {
 			setupMock: func(mockStore workloadmetamock.Mock) {
 				// Set up kubelet with none policy
 				mockStore.Set(&workloadmeta.Kubelet{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubelet,
-						ID:   workloadmeta.KubeletID,
-					},
+					Kind:           workloadmeta.KindKubelet,
+					ID:             workloadmeta.KubeletID,
 					ConfigDocument: noneKubeletConfig,
 				})
 				// Set up container with whole cores requested
 				mockStore.Set(&workloadmeta.Container{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindContainer,
-						ID:   "container-123",
-					},
+					Kind:      workloadmeta.KindContainer,
+					ID:        "container-123",
 					Resources: requestedWholeCores,
 				})
 			},
@@ -142,18 +131,14 @@ func TestAppendKubeRequestedCPUManagementTag(t *testing.T) {
 			setupMock: func(mockStore workloadmetamock.Mock) {
 				// Set up kubelet with static policy
 				mockStore.Set(&workloadmeta.Kubelet{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubelet,
-						ID:   workloadmeta.KubeletID,
-					},
+					Kind:           workloadmeta.KindKubelet,
+					ID:             workloadmeta.KubeletID,
 					ConfigDocument: staticKubeletConfig,
 				})
 				// Set up container with partial cores requested
 				mockStore.Set(&workloadmeta.Container{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindContainer,
-						ID:   "container-123",
-					},
+					Kind:      workloadmeta.KindContainer,
+					ID:        "container-123",
 					Resources: requestedPartialCores,
 				})
 			},
@@ -167,19 +152,15 @@ func TestAppendKubeRequestedCPUManagementTag(t *testing.T) {
 			setupMock: func(mockStore workloadmetamock.Mock) {
 				// Set up kubelet with static policy
 				mockStore.Set(&workloadmeta.Kubelet{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubelet,
-						ID:   workloadmeta.KubeletID,
-					},
+					Kind:           workloadmeta.KindKubelet,
+					ID:             workloadmeta.KubeletID,
 					ConfigDocument: staticKubeletConfig,
 				},
 				)
 				// Set up container with nil whole cores requested
 				mockStore.Set(&workloadmeta.Container{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindContainer,
-						ID:   "container-123",
-					},
+					Kind:      workloadmeta.KindContainer,
+					ID:        "container-123",
 					Resources: nilRequestedWholeCores,
 				})
 			},
@@ -193,19 +174,15 @@ func TestAppendKubeRequestedCPUManagementTag(t *testing.T) {
 			setupMock: func(mockStore workloadmetamock.Mock) {
 				// Set up kubelet with static policy
 				mockStore.Set(&workloadmeta.Kubelet{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubelet,
-						ID:   workloadmeta.KubeletID,
-					},
+					Kind:           workloadmeta.KindKubelet,
+					ID:             workloadmeta.KubeletID,
 					ConfigDocument: staticKubeletConfig,
 				},
 				)
 				// Set up container with whole cores requested
 				mockStore.Set(&workloadmeta.Container{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindContainer,
-						ID:   "container-123",
-					},
+					Kind:      workloadmeta.KindContainer,
+					ID:        "container-123",
 					Resources: requestedWholeCores,
 				})
 			},

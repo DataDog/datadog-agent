@@ -28,9 +28,8 @@ func TestPodManifests(t *testing.T) {
 	tagged := createTestPod("tagged", "default")
 	static := createTestPod("static", "kube-system")
 	static.Annotations[kubetypes.ConfigSourceAnnotationKey] = kubetypes.FileSource
-	static.Spec.Volumes = []corev1.Volume{{Name: "data", VolumeSource: corev1.VolumeSource{
-		PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "Data-Claim"},
-	}}}
+	static.Spec.Volumes = []corev1.Volume{{Name: "data",
+		PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "Data-Claim"}}}
 	for _, tc := range []struct {
 		name       string
 		pod        *corev1.Pod
@@ -47,11 +46,10 @@ func TestPodManifests(t *testing.T) {
 			cfg.KubeClusterName = "cluster"
 			cfg.IsScrubbingEnabled = true
 			cfg.IsManifestCollectionEnabled = true
-			ctx := &processors.K8sProcessorContext{BaseProcessorContext: processors.BaseProcessorContext{
+			ctx := &processors.K8sProcessorContext{
 				Cfg: cfg, ClusterID: "cluster-id", MsgGroupID: 3, CollectorTags: []string{"collector:tag"},
 				CollectorGroup: "", CollectorName: "pods", Kind: "Pod", Clock: clock.New(), ManifestProducer: true,
-				NodeType: orchestrator.K8sPod,
-			}, HostName: "host"}
+				NodeType: orchestrator.K8sPod, HostName: "host"}
 			tc.pod.Spec.Containers[0].Env = []corev1.EnvVar{{Name: "DB_PASSWORD", Value: "secret"}}
 			fakeTagger := processorstest.NewFakeTagger(tc.taggerTags)
 			assertSameManifests(t, ctx, NewPodHandlers(nil, nil, fakeTagger), manifest.NewBuilder(nil, nil, fakeTagger), tc.pod)

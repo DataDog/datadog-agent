@@ -14,10 +14,7 @@ go_library(
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/util/kubernetes",
     visibility = ["//visibility:public"],
-    deps = [
-        "//pkg/util/pointer",
-        "@io_k8s_apimachinery//pkg/api/resource",
-    ],
+    deps = ["@io_k8s_apimachinery//pkg/api/resource"],
 )
 
 dd_agent_go_test(
