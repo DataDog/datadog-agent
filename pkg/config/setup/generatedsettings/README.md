@@ -1,7 +1,7 @@
 # generatedsettings (committed snapshot)
 
 <!-- agent-version:start -->
-This snapshot was last regenerated from the config schema of Agent `7.88.0-rc.1`.
+This snapshot was last regenerated from the config schema of Agent `7.88.0-rc.2`.
 <!-- agent-version:end -->
 
 This directory is a committed snapshot of the Go module
