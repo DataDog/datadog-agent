@@ -11,9 +11,9 @@ from invoke.exceptions import Exit
 from tasks.renovate import (
     ANSIBLE_COLLECTION_ARCHIVE_URLS,
     ANSIBLE_COLLECTION_TEST_FILE,
+    _aws_s3_object_exists,
     _extract_call_names,
     _extract_urls,
-    _aws_s3_object_exists,
     _parse_deps_dir,
     _parse_top_level_namespace,
     _pin_ansible_collection_hash,
@@ -339,7 +339,7 @@ class TestPinnedAnsibleCollection(unittest.TestCase):
 
 class TestAwsS3ObjectExists(unittest.TestCase):
     def _run(self, **kwargs):
-        with mock.patch("tasks.renovate.subprocess.run", **kwargs) as run:
+        with mock.patch("tasks.renovate.subprocess.run", **kwargs):
             return _aws_s3_object_exists("bucket", "fleet/key.tar.gz")
 
     def test_existing_object(self):
