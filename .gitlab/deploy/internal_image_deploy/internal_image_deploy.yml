@@ -225,17 +225,39 @@ publish_internal_container_image-host_profiler_standalone_dev:
       fi
 
       SRC_BASE="registry.ddbuild.io/ci/datadog-agent/ddot-ebpf:v${CI_PIPELINE_ID}-${CI_COMMIT_SHORT_SHA}-7"
-      DEST_TAG="registry.ddbuild.io/ddot-ebpf:${RELEASE_TAG}"
+      DEST_REPO="registry.ddbuild.io/ddot-ebpf"
+      DEST_TAG="${DEST_REPO}:${RELEASE_TAG}"
 
-      docker buildx imagetools create \
-        --tag "${DEST_TAG}" \
-        --annotation "index:target=${INTERNAL_REPLICATION_TARGET}" \
-        --annotation "index:org.opencontainers.image.source=https://github.com/${CI_PROJECT_PATH}" \
-        --annotation "index:org.opencontainers.image.revision=${CI_COMMIT_SHA}" \
-        "${SRC_BASE}-amd64" \
-        "${SRC_BASE}-arm64"
+      # Re-label each arch manifest (replacing CI's target=none) and push by digest into DEST_REPO.
+      AMD64_REF=$(crane mutate \
+        -l "target=${INTERNAL_REPLICATION_TARGET}" \
+        --repo "${DEST_REPO}" \
+        "${SRC_BASE}-amd64")
+      ARM64_REF=$(crane mutate \
+        -l "target=${INTERNAL_REPLICATION_TARGET}" \
+        --repo "${DEST_REPO}" \
+        "${SRC_BASE}-arm64")
 
-      DIGEST=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "${DEST_TAG}")
+      # Assemble an OCI image index (unlike `docker buildx imagetools create` on Docker v2 inputs,
+      # `crane index append` emits an OCI index so index annotations are preserved).
+      crane index append \
+        -m "${AMD64_REF}" \
+        -m "${ARM64_REF}" \
+        -t "${DEST_TAG}"
+
+      # `crane mutate -a` does not support indexes, so stamp index annotations via `crane edit manifest`.
+      crane manifest "${DEST_TAG}" \
+        | jq --arg target "${INTERNAL_REPLICATION_TARGET}" \
+             --arg source "https://github.com/${CI_PROJECT_PATH}" \
+             --arg revision "${CI_COMMIT_SHA}" \
+             '.annotations = ((.annotations // {}) + {
+               "target": $target,
+               "org.opencontainers.image.source": $source,
+               "org.opencontainers.image.revision": $revision
+             })' \
+        | crane edit manifest "${DEST_TAG}"
+
+      DIGEST=$(crane digest "${DEST_TAG}")
       if [[ "${DIGEST}" != sha256:* ]]; then
         echo "Unexpected manifest digest '${DIGEST}' for ${DEST_TAG}" >&2
         exit 1
