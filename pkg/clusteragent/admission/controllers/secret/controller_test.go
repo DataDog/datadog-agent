@@ -193,11 +193,9 @@ func (f *fixture) populateCache(secrets ...*corev1.Secret) {
 
 func buildSecret(data map[string][]byte) *corev1.Secret {
 	return &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: cfg.GetNs(),
-			Name:      cfg.GetName(),
-		},
-		Data: data,
+		Namespace: cfg.GetNs(),
+		Name:      cfg.GetName(),
+		Data:      data,
 	}
 }
 

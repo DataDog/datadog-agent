@@ -22,7 +22,6 @@ import (
 	mutatecommon "github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver/common/namespace"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 // MutatorConfig contains the settings for the config injector.
@@ -353,7 +352,7 @@ func isValidDNSDomain(domain string) bool {
 	if len(domain) == 0 || len(domain) > maxDNSHostnameLength {
 		return false
 	}
-	for _, label := range strings.Split(domain, ".") {
+	for label := range strings.SplitSeq(domain, ".") {
 		if len(label) == 0 || len(label) > 63 {
 			return false
 		}
@@ -440,11 +439,9 @@ func injectExternalDataEnvVar(pod *corev1.Pod) (injected bool) {
 func buildHostPathVolume(volumeName, hostpath string, path string, hostpathType corev1.HostPathType, readOnly bool) (corev1.Volume, corev1.VolumeMount) {
 	volume := corev1.Volume{
 		Name: volumeName,
-		VolumeSource: corev1.VolumeSource{
-			HostPath: &corev1.HostPathVolumeSource{
-				Path: hostpath,
-				Type: &hostpathType,
-			},
+		HostPath: &corev1.HostPathVolumeSource{
+			Path: hostpath,
+			Type: &hostpathType,
 		},
 	}
 
@@ -460,13 +457,11 @@ func buildHostPathVolume(volumeName, hostpath string, path string, hostpathType 
 func buildCSIVolume(volumeName, path string, csiVolumeType csiInjectionType, readOnly bool, csiDriver string) (corev1.Volume, corev1.VolumeMount) {
 	volume := corev1.Volume{
 		Name: volumeName,
-		VolumeSource: corev1.VolumeSource{
-			CSI: &corev1.CSIVolumeSource{
-				Driver:   csiDriver,
-				ReadOnly: pointer.Ptr(readOnly),
-				VolumeAttributes: map[string]string{
-					"type": string(csiVolumeType),
-				},
+		CSI: &corev1.CSIVolumeSource{
+			Driver:   csiDriver,
+			ReadOnly: new(readOnly),
+			VolumeAttributes: map[string]string{
+				"type": string(csiVolumeType),
 			},
 		},
 	}

@@ -27,7 +27,7 @@ const testPodName = "dca-0"
 
 func newPodDeletionCostEngine(t *testing.T) (*LeaderEngine, *fake.Clientset) {
 	client := fake.NewClientset(&corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: testPodName, Namespace: namespace.GetMyNamespace(), Annotations: map[string]string{"keep": "me"}},
+		Name: testPodName, Namespace: namespace.GetMyNamespace(), Annotations: map[string]string{"keep": "me"},
 	})
 	return &LeaderEngine{
 		ctx:            t.Context(),

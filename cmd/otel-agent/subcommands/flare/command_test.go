@@ -261,16 +261,12 @@ func TestCreateOTelFlareFromRunningCollector(t *testing.T) {
 	debugHost := strings.TrimPrefix(debugServer.URL, "http://")
 
 	response := extensiontypes.Response{
-		BuildInfoResponse: extensiontypes.BuildInfoResponse{AgentCommand: "otel-agent", ExtensionVersion: "running-collector"},
-		ConfigResponse: extensiontypes.ConfigResponse{
-			CustomerConfig: "exporters:\n  datadog:\n    api:\n      key: ${env:DD_API_KEY}\n",
-			RuntimeConfig:  "exporters:\n  datadog:\n    api:\n      key: " + testAPIKey + "\nextensions:\n  zpages/dd-autoconfigured: {}\n",
-		},
-		DebugSourceResponse: extensiontypes.DebugSourceResponse{
-			Sources: map[string]extensiontypes.OTelFlareSource{
-				"pprof":                    {URLs: []string{debugHost + "/debug/pprof/heap"}},
-				"zpages/dd-autoconfigured": {URLs: []string{debugHost + "/debug/servicez", debugHost + "/debug/missing"}},
-			},
+		AgentCommand: "otel-agent", ExtensionVersion: "running-collector",
+		CustomerConfig: "exporters:\n  datadog:\n    api:\n      key: ${env:DD_API_KEY}\n",
+		RuntimeConfig:  "exporters:\n  datadog:\n    api:\n      key: " + testAPIKey + "\nextensions:\n  zpages/dd-autoconfigured: {}\n",
+		Sources: map[string]extensiontypes.OTelFlareSource{
+			"pprof":                    {URLs: []string{debugHost + "/debug/pprof/heap"}},
+			"zpages/dd-autoconfigured": {URLs: []string{debugHost + "/debug/servicez", debugHost + "/debug/missing"}},
 		},
 		Environment: map[string]string{"DD_API_KEY": testAPIKey, "DD_SITE": "datadoghq.eu", "SESSION_COOKIE": testSessionCookie},
 	}
@@ -495,11 +491,9 @@ func TestCreateOTelFlareJSONEnvironmentValue(t *testing.T) {
 // serialized: quoted JSON keys and YAML embedded in JSON strings.
 func TestScrubResponseStructuredSecrets(t *testing.T) {
 	data := &extensiontypes.Response{
-		ConfigResponse: extensiontypes.ConfigResponse{
-			CustomerConfig: noConfigProvided,
-			RuntimeConfig:  "exporters:\n  otlphttp:\n    headers:\n      password: hunter2\nreceivers:\n  otlp: {}\n",
-		},
-		Environment: map[string]string{"AWS_SECRET_ACCESS_KEY": "supersecret", "HOME": "/root"},
+		CustomerConfig: noConfigProvided,
+		RuntimeConfig:  "exporters:\n  otlphttp:\n    headers:\n      password: hunter2\nreceivers:\n  otlp: {}\n",
+		Environment:    map[string]string{"AWS_SECRET_ACCESS_KEY": "supersecret", "HOME": "/root"},
 	}
 
 	scrubbed, err := scrubResponse(data)

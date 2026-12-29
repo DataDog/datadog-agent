@@ -8,6 +8,7 @@ package aws
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -45,14 +46,11 @@ func (c *ssmMockClient) GetParametersByPath(_ context.Context, params *ssm.GetPa
 func (c *ssmMockClient) GetParameters(_ context.Context, params *ssm.GetParametersInput, _ ...func(*ssm.Options)) (*ssm.GetParametersOutput, error) {
 	outParameters := []types.Parameter{}
 	for key, value := range c.parameters {
-		for _, name := range params.Names {
-			if key == name {
-				outParameters = append(outParameters, types.Parameter{
-					Name:  aws.String(key),
-					Value: aws.String(value.(string)),
-				})
-				break
-			}
+		if slices.Contains(params.Names, key) {
+			outParameters = append(outParameters, types.Parameter{
+				Name:  aws.String(key),
+				Value: aws.String(value.(string)),
+			})
 		}
 	}
 

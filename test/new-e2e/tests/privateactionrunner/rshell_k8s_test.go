@@ -61,7 +61,7 @@ func TestPARRshellK8sSuite(t *testing.T) {
 func TestPARSplitRshellK8sSuite(t *testing.T) {
 	t.Parallel()
 	urn, keyB64 := generateTestRunnerIdentity(t)
-	suite := &parK8sSplitSuite{parK8sSuite: parK8sSuite{runnerURN: urn, privateKey: keyB64, splitEnabled: true}}
+	suite := &parK8sSplitSuite{runnerURN: urn, privateKey: keyB64, splitEnabled: true}
 	e2e.Run(t, suite, e2e.WithProvisioner(parK8sProvisioner(urn, keyB64, true)))
 }
 

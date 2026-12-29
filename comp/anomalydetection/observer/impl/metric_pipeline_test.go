@@ -974,9 +974,8 @@ func newTwoRouteBaselineEngine(t *testing.T, first observer.MetricKind, laterRea
 		if kind == observer.LINEAR {
 			name = "holt_residual"
 		}
-		detector := &pipelineBaselineTestDetector{baselineTestDetector: baselineTestDetector{
-			name: name, readyAtSec: laterReady, emitAfterSec: pipelineBaselineNever,
-		}}
+		detector := &pipelineBaselineTestDetector{
+			name: name, readyAtSec: laterReady, emitAfterSec: pipelineBaselineNever}
 		if kind == first {
 			detector.readyAtSec = 100
 			early = detector

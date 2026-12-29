@@ -42,8 +42,6 @@ const nativeHistogramsGate = "datadog.serializerexporter.NativeOTelHistograms"
 // OTel SDK default explicit bucket boundaries.
 var sdkDefaultBounds = []float64{0, 5, 10, 25, 50, 75, 100, 250, 500, 750, 1000, 2500, 5000, 7500, 10000}
 
-func optional(v float64) *float64 { return &v }
-
 type explicitCase struct {
 	name          string
 	bounds        []float64
@@ -72,28 +70,28 @@ type exponentialCase struct {
 // Shapes sent by real producers (OTel SDKs, Micrometer, Prometheus, StatsD and Datadog
 // receivers), plus points the exporter must drop.
 var explicitCases = []explicitCase{
-	{name: "explicit.sdk_default", bounds: sdkDefaultBounds, counts: []uint64{0, 3, 7, 12, 30, 25, 10, 6, 4, 2, 1, 0, 0, 0, 0, 1}, count: 101, sum: optional(23456.5), min: optional(1.25), max: optional(12000.75)},
-	{name: "explicit.seconds", bounds: []float64{0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10}, counts: []uint64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}, count: 120, sum: optional(93.123456789), min: optional(0.0011), max: optional(11.9)},
-	{name: "explicit.micrometer", counts: []uint64{7}, count: 7, sum: optional(42), max: optional(9)},
-	{name: "explicit.no_sum", bounds: []float64{0, 10}, counts: []uint64{1, 2, 3}, count: 6, min: optional(-5), max: optional(20)},
-	{name: "explicit.zero_sum_negative", bounds: []float64{-10, 0, 10}, counts: []uint64{2, 3, 1, 0}, count: 6, sum: optional(0), min: optional(-15), max: optional(7)},
-	{name: "explicit.summary_only", count: 3, sum: optional(6)},
+	{name: "explicit.sdk_default", bounds: sdkDefaultBounds, counts: []uint64{0, 3, 7, 12, 30, 25, 10, 6, 4, 2, 1, 0, 0, 0, 0, 1}, count: 101, sum: new(23456.5), min: new(1.25), max: new(12000.75)},
+	{name: "explicit.seconds", bounds: []float64{0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10}, counts: []uint64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}, count: 120, sum: new(93.123456789), min: new(0.0011), max: new(11.9)},
+	{name: "explicit.micrometer", counts: []uint64{7}, count: 7, sum: new(float64(42)), max: new(float64(9))},
+	{name: "explicit.no_sum", bounds: []float64{0, 10}, counts: []uint64{1, 2, 3}, count: 6, min: new(float64(-5)), max: new(float64(20))},
+	{name: "explicit.zero_sum_negative", bounds: []float64{-10, 0, 10}, counts: []uint64{2, 3, 1, 0}, count: 6, sum: new(float64(0)), min: new(float64(-15)), max: new(float64(7))},
+	{name: "explicit.summary_only", count: 3, sum: new(float64(6))},
 	{name: "explicit.full_width_count", count: math.MaxUint64},
-	{name: "explicit.nan", bounds: []float64{1}, counts: []uint64{1, 0}, count: 1, sum: optional(math.NaN()), min: optional(math.NaN()), max: optional(math.NaN())},
-	{name: "explicit.sum_overflow", bounds: []float64{1e300}, counts: []uint64{0, 2}, count: 2, sum: optional(math.Inf(1)), min: optional(1.5e308), max: optional(1.7e308)},
+	{name: "explicit.nan", bounds: []float64{1}, counts: []uint64{1, 0}, count: 1, sum: new(math.NaN()), min: new(math.NaN()), max: new(math.NaN())},
+	{name: "explicit.sum_overflow", bounds: []float64{1e300}, counts: []uint64{0, 2}, count: 2, sum: new(math.Inf(1)), min: new(1.5e308), max: new(1.7e308)},
 	{name: "explicit.unsorted_bounds", bounds: []float64{2, 1}, counts: []uint64{1, 1, 1}, count: 3, dropped: true},
 	{name: "explicit.no_recorded_value", bounds: []float64{1}, counts: []uint64{1, 1}, count: 2, noRecorded: true, dropped: true},
 	{name: "explicit.bucket_count_above_limit", bounds: []float64{1}, counts: []uint64{1, math.MaxInt32 + 1}, count: math.MaxInt32 + 2, dropped: true},
 }
 
 var exponentialCases = []exponentialCase{
-	{name: "exp.sdk_default", scale: 20, posOffset: 1_234_567, positive: denseCounts(160), count: sum(denseCounts(160)), sum: optional(98765.4321), min: optional(1.0002), max: optional(1.1)},
-	{name: "exp.dotnet_min_scale", scale: -11, positive: []uint64{5}, count: 5, sum: optional(1e30), min: optional(3), max: optional(5e29)},
-	{name: "exp.prometheus_native", scale: 3, zeroCount: 2, zeroThreshold: math.Ldexp(1, -128), posOffset: -5, positive: []uint64{1, 0, 0, 4}, negOffset: 2, negative: []uint64{3}, count: 10, sum: optional(12.5)},
-	{name: "exp.negative_only", scale: 1, negOffset: -1000, negative: []uint64{1, 2}, count: 3, sum: optional(-60), min: optional(-50), max: optional(-1)},
-	{name: "exp.zero_only", zeroCount: 9, count: 9, sum: optional(0), min: optional(0), max: optional(0)},
+	{name: "exp.sdk_default", scale: 20, posOffset: 1_234_567, positive: denseCounts(160), count: sum(denseCounts(160)), sum: new(98765.4321), min: new(1.0002), max: new(1.1)},
+	{name: "exp.dotnet_min_scale", scale: -11, positive: []uint64{5}, count: 5, sum: new(1e30), min: new(float64(3)), max: new(5e29)},
+	{name: "exp.prometheus_native", scale: 3, zeroCount: 2, zeroThreshold: math.Ldexp(1, -128), posOffset: -5, positive: []uint64{1, 0, 0, 4}, negOffset: 2, negative: []uint64{3}, count: 10, sum: new(12.5)},
+	{name: "exp.negative_only", scale: 1, negOffset: -1000, negative: []uint64{1, 2}, count: 3, sum: new(float64(-60)), min: new(float64(-50)), max: new(float64(-1))},
+	{name: "exp.zero_only", zeroCount: 9, count: 9, sum: new(float64(0)), min: new(float64(0)), max: new(float64(0))},
 	{name: "exp.offset_limits", scale: 0, posOffset: math.MaxInt32 - 1, positive: []uint64{1, 2}, negOffset: math.MinInt32, negative: []uint64{3}, count: 6},
-	{name: "exp.datadogreceiver", scale: 5, zeroThreshold: 1e-9, zeroCount: 1, posOffset: 10, positive: []uint64{4, 0, 6}, count: 11, sum: optional(31.75)},
+	{name: "exp.datadogreceiver", scale: 5, zeroThreshold: 1e-9, zeroCount: 1, posOffset: 10, positive: []uint64{4, 0, 6}, count: 11, sum: new(31.75)},
 	{name: "exp.offset_overflow", posOffset: math.MaxInt32, positive: []uint64{1, 1}, count: 2, dropped: true},
 	{name: "exp.nan_zero_threshold", zeroThreshold: math.NaN(), zeroCount: 1, count: 1, dropped: true},
 	{name: "exp.no_recorded_value", positive: []uint64{1}, count: 1, dropped: true, dataPointFlags: pmetric.DefaultDataPointFlags.WithNoRecordedValue(true)},

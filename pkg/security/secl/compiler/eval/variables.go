@@ -128,10 +128,8 @@ func (i *ScopedIntVariable) GetValue(ctx *Context, noFollowInheritance bool) (in
 // NewScopedIntVariable returns a new integer variable
 func NewScopedIntVariable(intFnc func(ctx *Context, noFollowInheritance bool) (int, bool), setFnc func(ctx *Context, value interface{}) error, opts VariableOpts) *ScopedIntVariable {
 	return &ScopedIntVariable{
-		settableVariable: settableVariable{
-			setFnc: setFnc,
-			opts:   opts,
-		},
+		setFnc: setFnc,
+		opts:   opts,
 		intFnc: intFnc,
 	}
 }
@@ -162,10 +160,8 @@ func (s *ScopedStringVariable) GetValue(ctx *Context, noFollowInheritance bool) 
 func NewScopedStringVariable(strFnc func(ctx *Context, noFollowInheritance bool) (string, bool), setFnc func(ctx *Context, value interface{}) error, opts VariableOpts) *ScopedStringVariable {
 	return &ScopedStringVariable{
 		strFnc: strFnc,
-		settableVariable: settableVariable{
-			setFnc: setFnc,
-			opts:   opts,
-		},
+		setFnc: setFnc,
+		opts:   opts,
 	}
 }
 
@@ -194,10 +190,8 @@ func (b *ScopedBoolVariable) GetValue(ctx *Context, noFollowInheritance bool) (i
 func NewScopedBoolVariable(boolFnc func(ctx *Context, noFollowInheritance bool) (bool, bool), setFnc func(ctx *Context, value interface{}) error, opts VariableOpts) *ScopedBoolVariable {
 	return &ScopedBoolVariable{
 		boolFnc: boolFnc,
-		settableVariable: settableVariable{
-			setFnc: setFnc,
-			opts:   opts,
-		},
+		setFnc:  setFnc,
+		opts:    opts,
 	}
 }
 
@@ -225,11 +219,9 @@ func (i *ScopedIPVariable) GetValue(ctx *Context, noFollowInheritance bool) (int
 // NewScopedIPVariable returns a new scoped IP variable
 func NewScopedIPVariable(ipFnc func(ctx *Context, noFollowInheritance bool) (net.IPNet, bool), setFnc func(ctx *Context, value interface{}) error, opts VariableOpts) *ScopedIPVariable {
 	return &ScopedIPVariable{
-		ipFnc: ipFnc,
-		settableVariable: settableVariable{
-			setFnc: setFnc,
-			opts:   opts,
-		},
+		ipFnc:  ipFnc,
+		setFnc: setFnc,
+		opts:   opts,
 	}
 }
 
@@ -275,10 +267,8 @@ func (s *ScopedStringArrayVariable) Append(ctx *Context, value interface{}) erro
 func NewScopedStringArrayVariable(strFnc func(ctx *Context, noFollowInheritance bool) ([]string, bool), setFnc func(ctx *Context, value interface{}) error, opts VariableOpts) *ScopedStringArrayVariable {
 	return &ScopedStringArrayVariable{
 		strFnc: strFnc,
-		settableVariable: settableVariable{
-			setFnc: setFnc,
-			opts:   opts,
-		},
+		setFnc: setFnc,
+		opts:   opts,
 	}
 }
 
@@ -324,10 +314,8 @@ func (v *ScopedIntArrayVariable) Append(ctx *Context, value interface{}) error {
 func NewScopedIntArrayVariable(intFnc func(ctx *Context, noFollowInheritance bool) ([]int, bool), setFnc func(ctx *Context, value interface{}) error, opts VariableOpts) *ScopedIntArrayVariable {
 	return &ScopedIntArrayVariable{
 		intFnc: intFnc,
-		settableVariable: settableVariable{
-			setFnc: setFnc,
-			opts:   opts,
-		},
+		setFnc: setFnc,
+		opts:   opts,
 	}
 }
 
@@ -372,11 +360,9 @@ func (i *ScopedIPArrayVariable) Append(ctx *Context, value interface{}) error {
 // NewScopedIPArrayVariable returns a new IP array variable
 func NewScopedIPArrayVariable(ipFnc func(ctx *Context, noFollowInheritance bool) ([]net.IPNet, bool), setFnc func(ctx *Context, value interface{}) error, opts VariableOpts) *ScopedIPArrayVariable {
 	return &ScopedIPArrayVariable{
-		ipFnc: ipFnc,
-		settableVariable: settableVariable{
-			setFnc: setFnc,
-			opts:   opts,
-		},
+		ipFnc:  ipFnc,
+		setFnc: setFnc,
+		opts:   opts,
 	}
 }
 
@@ -485,10 +471,8 @@ func (m *BoolVariable) SetVariableOpts(opts VariableOpts) {
 func NewIntVariable(value int, opts VariableOpts) *IntVariable {
 	return &IntVariable{
 		Value: value,
-		variableWithTTL: variableWithTTL{
-			ttl: opts.TTL,
-		},
-		opts: opts,
+		ttl:   opts.TTL,
+		opts:  opts,
 	}
 }
 
@@ -518,10 +502,8 @@ func (m *BoolVariable) Append(_ *Context, _ interface{}) error {
 func NewBoolVariable(value bool, opts VariableOpts) *BoolVariable {
 	return &BoolVariable{
 		Value: value,
-		variableWithTTL: variableWithTTL{
-			ttl: opts.TTL,
-		},
-		opts: opts,
+		ttl:   opts.TTL,
+		opts:  opts,
 	}
 }
 
@@ -588,10 +570,8 @@ func (m *StringVariable) Set(_ *Context, value interface{}) error {
 func NewStringVariable(value string, opts VariableOpts) *StringVariable {
 	return &StringVariable{
 		Value: value,
-		variableWithTTL: variableWithTTL{
-			ttl: opts.TTL,
-		},
-		opts: opts,
+		ttl:   opts.TTL,
+		opts:  opts,
 	}
 }
 
@@ -649,10 +629,8 @@ func (m *IPVariable) SetVariableOpts(opts VariableOpts) {
 func NewIPVariable(value net.IPNet, opts VariableOpts) *IPVariable {
 	return &IPVariable{
 		Value: value,
-		variableWithTTL: variableWithTTL{
-			ttl: opts.TTL,
-		},
-		opts: opts,
+		ttl:   opts.TTL,
+		opts:  opts,
 	}
 }
 

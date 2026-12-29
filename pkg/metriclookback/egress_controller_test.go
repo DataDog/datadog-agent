@@ -112,7 +112,7 @@ func TestEgressControllerDoesNotRetrySeriesAfterSketchFailure(t *testing.T) {
 		Timestamp: float64(from.Unix()),
 	}}))
 	require.NoError(t, retention.AppendSketchSeries(t.Context(), ringbuffer.Source{Kind: ringbuffer.SourceDogStatsDBucketed}, &metrics.SketchSeries{
-		DistributionMetadata: metrics.DistributionMetadata{Name: "target.sketch"},
+		Name: "target.sketch",
 		Points: []metrics.SketchPoint{{
 			Ts:     from.Unix(),
 			Sketch: testSketchData(1, 2),

@@ -940,7 +940,7 @@ func TestScanPackageFiles(t *testing.T) {
 
 	t.Run("overlay", func(t *testing.T) {
 		imgMeta := &workloadmeta.ContainerImageMetadata{
-			EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainerImageMetadata, ID: "sha256:4444444444444444444444444444444444444444444444444444444444444444"},
+			Kind: workloadmeta.KindContainerImageMetadata, ID: "sha256:4444444444444444444444444444444444444444444444444444444444444444",
 		}
 		layers := []ftypes.LayerPath{{DiffID: "sha256:5555555555555555555555555555555555555555555555555555555555555555", Path: root}}
 		c := NewCollectorForCLI()
@@ -1083,7 +1083,7 @@ func TestScanOverlayLongPath(t *testing.T) {
 // layer is dir.
 func scanLayer(ctx context.Context, c *Collector, dir string, opts sbom.ScanOptions) (*Report, error) {
 	imgMeta := &workloadmeta.ContainerImageMetadata{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainerImageMetadata, ID: "sha256:4444444444444444444444444444444444444444444444444444444444444444"},
+		Kind: workloadmeta.KindContainerImageMetadata, ID: "sha256:4444444444444444444444444444444444444444444444444444444444444444",
 	}
 	layers := []ftypes.LayerPath{{DiffID: "sha256:5555555555555555555555555555555555555555555555555555555555555555", Path: dir}}
 	return c.scanOverlayFS(ctx, []string{dir}, layersContainer{newFakeContainer(layers, imgMeta)}, imgMeta, opts, noOpaqueDirs)

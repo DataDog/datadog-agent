@@ -17,7 +17,6 @@ import (
 	"go.uber.org/fx"
 
 	"github.com/DataDog/datadog-agent/comp/core"
-	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/common/types"
 	taggerfxmock "github.com/DataDog/datadog-agent/comp/core/tagger/fx-mock"
 	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
 	workloadfilterfxmock "github.com/DataDog/datadog-agent/comp/core/workloadfilter/fx-mock"
@@ -299,9 +298,7 @@ func TestProvider_Provide(t *testing.T) {
 			}
 
 			config := &common.KubeletConfig{
-				OpenmetricsInstance: types.OpenmetricsInstance{
-					Tags: []string{"instance_tag:something"},
-				},
+				Tags:                  []string{"instance_tag:something"},
 				ProbesMetricsEndpoint: tt.probesEndpoint,
 			}
 

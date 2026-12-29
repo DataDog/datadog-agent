@@ -15,7 +15,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
-	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
@@ -33,7 +32,7 @@ func TestRestartUntilPodErrors(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				client := fake.NewClientset(&corev1.Pod{ObjectMeta: v1.ObjectMeta{Name: "app-old", Namespace: "test"}})
+				client := fake.NewClientset(&corev1.Pod{Name: "app-old", Namespace: "test"})
 				wantErr := errors.New("pod operation failed")
 				calls := 0
 				client.PrependReactor(tc.operation, "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
@@ -59,7 +58,7 @@ func TestRestartUntilPodErrors(t *testing.T) {
 
 func TestRestartUntilReplacementTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		client := fake.NewClientset(&corev1.Pod{ObjectMeta: v1.ObjectMeta{Name: "app-old", Namespace: "test"}})
+		client := fake.NewClientset(&corev1.Pod{Name: "app-old", Namespace: "test"})
 		start := time.Now()
 		_, err := restartUntil(t.Context(), client, "test", "app", func(*corev1.Pod) bool {
 			t.Fatal("readiness must not be checked without a running replacement")
@@ -73,7 +72,7 @@ func TestRestartUntilReplacementTimeout(t *testing.T) {
 
 func TestRestartUntilAdmissionConverges(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		client := fake.NewClientset(&corev1.Pod{ObjectMeta: v1.ObjectMeta{Name: "app-old", Namespace: "test"}})
+		client := fake.NewClientset(&corev1.Pod{Name: "app-old", Namespace: "test"})
 		pods := corev1.SchemeGroupVersion.WithResource("pods")
 		restarts := 0
 		client.PrependReactor("delete", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
@@ -81,7 +80,7 @@ func TestRestartUntilAdmissionConverges(t *testing.T) {
 			require.NoError(t, client.Tracker().Delete(pods, "test", name))
 			restarts++
 			pod := &corev1.Pod{
-				ObjectMeta: v1.ObjectMeta{Name: fmt.Sprintf("app-%d", restarts), Namespace: "test"},
+				Name: fmt.Sprintf("app-%d", restarts), Namespace: "test",
 				Spec: corev1.PodSpec{Containers: []corev1.Container{{
 					Name: "app",
 					Env:  []corev1.EnvVar{{Name: "DD_INSTRUMENTATION_INSTALL_TYPE", Value: "k8s_lib_injection"}},

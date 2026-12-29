@@ -192,10 +192,8 @@ func (suite *admissionProbeSuite) deployDisruptorPod(ctx context.Context, nodeNa
 	imagePullSecrets := suite.createImagePullSecret(ctx)
 
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      disruptorPodName,
-			Namespace: disruptorNamespace,
-		},
+		Name:      disruptorPodName,
+		Namespace: disruptorNamespace,
 		Spec: corev1.PodSpec{
 			NodeName:         nodeName,
 			HostPID:          hostPID,
@@ -284,11 +282,9 @@ func (suite *admissionProbeSuite) createImagePullSecret(ctx context.Context) []c
 	_ = client.CoreV1().Secrets(disruptorNamespace).Delete(ctx, name, metav1.DeleteOptions{})
 
 	_, err = client.CoreV1().Secrets(disruptorNamespace).Create(ctx, &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: disruptorNamespace,
-		},
-		Type: corev1.SecretTypeDockerConfigJson,
+		Name:      name,
+		Namespace: disruptorNamespace,
+		Type:      corev1.SecretTypeDockerConfigJson,
 		StringData: map[string]string{
 			corev1.DockerConfigJsonKey: dockerConfigJSON,
 		},

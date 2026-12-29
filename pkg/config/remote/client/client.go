@@ -823,7 +823,7 @@ func generateID() string {
 		panic(err)
 	}
 	id := make([]rune, idSize)
-	for i := 0; i < idSize; i++ {
+	for i := range idSize {
 		id[i] = idAlphabet[bytes[i]&63]
 	}
 	return string(id[:idSize])

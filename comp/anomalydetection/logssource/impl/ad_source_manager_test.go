@@ -52,7 +52,7 @@ func TestADSourceManagerAddSourceSkipsAgentSidecar(t *testing.T) {
 	wmeta.Set(runningContainer("profiler-container", "ddot-ebpf"))
 	// Sibling sidecar inside the running Agent's DaemonSet pod whose own image name has no agent keyword.
 	wmeta.Set(&workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "dd-agent-pod"},
+		Kind: workloadmeta.KindKubernetesPod, ID: "dd-agent-pod",
 		Owners: []workloadmeta.KubernetesPodOwner{
 			{Kind: "DaemonSet", Name: "datadog-agent"},
 		},
@@ -70,7 +70,7 @@ func TestADSourceManagerAddSourceSkipsAgentSidecar(t *testing.T) {
 
 	// User app sharing a Deployment pod with a dogstatsd sidecar must still be collected.
 	wmeta.Set(&workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "app-pod"},
+		Kind: workloadmeta.KindKubernetesPod, ID: "app-pod",
 		Owners: []workloadmeta.KubernetesPodOwner{
 			{Kind: "ReplicaSet", Name: "web-abc"},
 		},
@@ -122,12 +122,10 @@ func TestADSourceManagerAddSourceSkipsLogsExcludeAnnotation(t *testing.T) {
 	wmeta := &podAnnotationWmeta{
 		container: runningContainer("orchestrator-container", "alpine/k8s"),
 		pod: &workloadmeta.KubernetesPod{
-			EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod-uid"},
-			EntityMeta: workloadmeta.EntityMeta{
-				Name: "gensim-orchestrator-abc",
-				Annotations: map[string]string{
-					"ad.datadoghq.com/orchestrator.logs_exclude": "true",
-				},
+			Kind: workloadmeta.KindKubernetesPod, ID: "pod-uid",
+			Name: "gensim-orchestrator-abc",
+			Annotations: map[string]string{
+				"ad.datadoghq.com/orchestrator.logs_exclude": "true",
 			},
 		},
 	}
@@ -147,12 +145,10 @@ func TestADSourceManagerAddSourceKeepsLogsExcludeWhenRecordingDisabled(t *testin
 	wmeta := &podAnnotationWmeta{
 		container: runningContainer("orchestrator-container", "alpine/k8s"),
 		pod: &workloadmeta.KubernetesPod{
-			EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod-uid"},
-			EntityMeta: workloadmeta.EntityMeta{
-				Name: "gensim-orchestrator-abc",
-				Annotations: map[string]string{
-					"ad.datadoghq.com/orchestrator.logs_exclude": "true",
-				},
+			Kind: workloadmeta.KindKubernetesPod, ID: "pod-uid",
+			Name: "gensim-orchestrator-abc",
+			Annotations: map[string]string{
+				"ad.datadoghq.com/orchestrator.logs_exclude": "true",
 			},
 		},
 	}

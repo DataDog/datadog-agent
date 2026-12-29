@@ -84,7 +84,7 @@ func TestStackManager(t *testing.T) {
 	})
 
 	t.Run("should-retry-and-succeed", func(t *testing.T) {
-		for errCount := 0; errCount < stackUpMaxRetry; errCount++ {
+		for errCount := range stackUpMaxRetry {
 			errCount := errCount
 			t.Run(fmt.Sprintf("should-retry-and-succeed-%d", errCount), func(t *testing.T) {
 				t.Parallel()
@@ -119,12 +119,12 @@ func TestStackManager(t *testing.T) {
 				require.NotNil(t, result)
 				retryOnErrorLogs := filterRetryOnErrorLogs(mockWriter.logs)
 				assert.Len(t, retryOnErrorLogs, errCount, fmt.Sprintf("should have %d error logs", errCount))
-				for i := 0; i < errCount; i++ {
+				for i := range errCount {
 					assert.Contains(t, retryOnErrorLogs[i], "Retrying stack on error during stack up")
 					assert.Contains(t, retryOnErrorLogs[i], fmt.Sprintf("error %d", i+1))
 				}
 				assert.Len(t, mockDatadogEventSender.events, errCount+1)
-				for i := 0; i < errCount; i++ {
+				for i := range errCount {
 					assert.Contains(t, mockDatadogEventSender.events[i].Title, fmt.Sprintf("[E2E] Stack %s : error on Pulumi stack up", stackName))
 				}
 				assert.Contains(t, mockDatadogEventSender.events[len(mockDatadogEventSender.events)-1].Title, fmt.Sprintf("[E2E] Stack %s : success on Pulumi stack up", stackName))
@@ -164,12 +164,12 @@ func TestStackManager(t *testing.T) {
 
 		retryOnErrorLogs := filterRetryOnErrorLogs(mockWriter.logs)
 		assert.Len(t, retryOnErrorLogs, stackUpMaxRetry, fmt.Sprintf("should have %d logs", stackUpMaxRetry+1))
-		for i := 0; i < stackUpMaxRetry; i++ {
+		for i := range stackUpMaxRetry {
 			assert.Contains(t, retryOnErrorLogs[i], "Retrying stack on error during stack up")
 			assert.Contains(t, retryOnErrorLogs[i], fmt.Sprintf("error %d", i+1))
 		}
 		assert.Len(t, mockDatadogEventSender.events, stackUpMaxRetry+1, fmt.Sprintf("should have %d events", stackUpMaxRetry+1))
-		for i := 0; i < stackUpMaxRetry+1; i++ {
+		for i := range stackUpMaxRetry + 1 {
 			assert.Contains(t, mockDatadogEventSender.events[i].Title, fmt.Sprintf("[E2E] Stack %s : error on Pulumi stack up", stackName))
 		}
 		assert.Contains(t, mockDatadogEventSender.events[len(mockDatadogEventSender.events)-1].Tags, "retry:NoRetry")

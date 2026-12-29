@@ -36,13 +36,9 @@ func TestFilterDevicesForContainer(t *testing.T) {
 	deviceIndex := 2
 	gpuUUID := testutil.GPUUUIDs[deviceIndex]
 	container := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   containerID,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: containerID,
-		},
+		Kind: workloadmeta.KindContainer,
+		ID:   containerID,
+		Name: containerID,
 		ResolvedAllocatedResources: []workloadmeta.ContainerAllocatedResource{
 			{
 				Name: string(gpuutil.GpuNvidiaGeneric),
@@ -53,25 +49,17 @@ func TestFilterDevicesForContainer(t *testing.T) {
 
 	containerIDNoGpu := "abcdef2"
 	containerNoGpu := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   containerIDNoGpu,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: containerIDNoGpu,
-		},
+		Kind:                       workloadmeta.KindContainer,
+		ID:                         containerIDNoGpu,
+		Name:                       containerIDNoGpu,
 		ResolvedAllocatedResources: nil,
 	}
 
 	containerIDGke := "gke-1234567890"
 	containerGke := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   containerIDGke,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: containerIDGke,
-		},
+		Kind: workloadmeta.KindContainer,
+		ID:   containerIDGke,
+		Name: containerIDGke,
 		ResolvedAllocatedResources: []workloadmeta.ContainerAllocatedResource{
 			{
 				Name: string(gpuutil.GpuNvidiaGeneric),
@@ -175,13 +163,9 @@ func TestGetCurrentActiveGpuDevice(t *testing.T) {
 	// Create a container with a single GPU and add it to the store
 	containerID := "abcdef"
 	container := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   containerID,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: containerID,
-		},
+		Kind: workloadmeta.KindContainer,
+		ID:   containerID,
+		Name: containerID,
 	}
 
 	containerDeviceIndexes := []int32{1, 2, 3, 4}

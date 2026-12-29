@@ -27,7 +27,6 @@ go_library(
         "//pkg/util/kubernetes",
         "//pkg/util/kubernetes/kubelet",
         "//pkg/util/log",
-        "//pkg/util/pointer",
         "@io_k8s_apimachinery//pkg/runtime/schema",
     ],
 )
@@ -57,7 +56,6 @@ dd_agent_go_test(
         "//pkg/util/ecs/metadata/v3or4",
         "//pkg/util/fxutil",
         "//pkg/util/kubernetes/kubelet",
-        "//pkg/util/pointer",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
         "@io_k8s_apimachinery//pkg/api/resource",

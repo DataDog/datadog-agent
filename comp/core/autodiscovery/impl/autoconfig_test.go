@@ -1048,10 +1048,10 @@ func TestProcessUpdatedServiceExclusionChange(t *testing.T) {
 		controller := scheduler.NewControllerAndStart()
 
 		checks := &metricsRecordingScheduler{recordingScheduler{
-			MockScheduler: MockScheduler{scheduled: make(map[string]integration.Config)},
-			scope:         workloadfilter.MetricsFilter,
+			scheduled: make(map[string]integration.Config),
+			scope:     workloadfilter.MetricsFilter,
 		}}
-		logs := &recordingScheduler{MockScheduler: MockScheduler{scheduled: make(map[string]integration.Config)}}
+		logs := &recordingScheduler{scheduled: make(map[string]integration.Config)}
 		controller.Register("checks", checks, false)
 		controller.Register("logs", logs, false)
 

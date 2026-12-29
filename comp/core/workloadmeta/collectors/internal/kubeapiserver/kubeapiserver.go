@@ -501,13 +501,9 @@ func notifyKubeCapabilities(wlmetaStore workloadmeta.Component, versionInfo *ver
 			Type:   workloadmeta.EventTypeSet,
 			Source: workloadmeta.SourceKubeAPIServer,
 			Entity: &workloadmeta.KubeCapabilities{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubeCapabilities,
-					ID:   workloadmeta.KubeCapabilitiesID,
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name: workloadmeta.KubeCapabilitiesName,
-				},
+				Kind:         workloadmeta.KindKubeCapabilities,
+				ID:           workloadmeta.KubeCapabilitiesID,
+				Name:         workloadmeta.KubeCapabilitiesName,
 				Version:      versionInfo,
 				FeatureGates: featureGates,
 			},

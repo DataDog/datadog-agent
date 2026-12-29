@@ -33,7 +33,7 @@ func TestReportCheckEventsConcurrentStatusRead(t *testing.T) {
 		Params: workloadmeta.NewParams(),
 	})
 	wmetaMock.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
+		Kind: workloadmeta.KindContainer, ID: containerID,
 		Image: workloadmeta.ContainerImage{
 			ID:   "sha256:deadbeef",
 			Name: "redis",

@@ -640,11 +640,9 @@ func TestProcessEntityMerging(t *testing.T) {
 
 	// Now create Process entity from service discovery
 	serviceDiscoveryProcess := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   strconv.Itoa(int(pid)),
-		},
-		Pid: pid,
+		Kind: workloadmeta.KindProcess,
+		ID:   strconv.Itoa(int(pid)),
+		Pid:  pid,
 		Service: &workloadmeta.Service{
 			GeneratedName: "test-service",
 			TCPPorts:      []uint16{8080},
@@ -866,7 +864,7 @@ func (f *fakeDeviceCache) Cores(string) (uint64, error)                 { return
 
 func migChild(uuid string, gi, ci int) *ddnvml.MIGDevice {
 	return &ddnvml.MIGDevice{
-		DeviceInfo:        ddnvml.DeviceInfo{UUID: uuid},
+		UUID:              uuid,
 		MIGInstanceID:     gi,
 		ComputeInstanceID: ci,
 	}
@@ -885,7 +883,7 @@ func TestResolveMIGUUIDMatchesComputeInstance(t *testing.T) {
 
 	cache := &fakeDeviceCache{devices: []ddnvml.Device{
 		&ddnvml.PhysicalDevice{
-			DeviceInfo: ddnvml.DeviceInfo{UUID: "GPU-parent", Index: 0},
+			UUID: "GPU-parent", Index: 0,
 			MIGChildren: []*ddnvml.MIGDevice{
 				migChild(ci0UUID, 1, 0),
 				migChild(ci1UUID, 1, 1),
@@ -1277,7 +1275,7 @@ func TestResolveMIGUUIDFallsBackWhenComputeInstanceUnknown(t *testing.T) {
 
 	cache := &fakeDeviceCache{devices: []ddnvml.Device{
 		&ddnvml.PhysicalDevice{
-			DeviceInfo:  ddnvml.DeviceInfo{UUID: "GPU-parent", Index: 0},
+			UUID: "GPU-parent", Index: 0,
 			MIGChildren: []*ddnvml.MIGDevice{migChild(uuid, 1, -1)},
 		},
 	}}
@@ -1294,8 +1292,8 @@ func TestResolvePhysicalUUID(t *testing.T) {
 	// Without this, a container holding both a MIG device and a whole card
 	// would have only the MIG device published.
 	cache := &fakeDeviceCache{devices: []ddnvml.Device{
-		&ddnvml.PhysicalDevice{DeviceInfo: ddnvml.DeviceInfo{UUID: "GPU-zero", Index: 0}, MinorNumber: 0},
-		&ddnvml.PhysicalDevice{DeviceInfo: ddnvml.DeviceInfo{UUID: "GPU-one", Index: 1}, MinorNumber: 1},
+		&ddnvml.PhysicalDevice{UUID: "GPU-zero", Index: 0, MinorNumber: 0},
+		&ddnvml.PhysicalDevice{UUID: "GPU-one", Index: 1, MinorNumber: 1},
 		// A MIG child must never be returned for a physical device node.
 		migChild("MIG-child", 1, 0),
 	}}
@@ -1315,8 +1313,8 @@ func TestResolvePhysicalUUID(t *testing.T) {
 // another card in the field -- silently, with a plausible UUID.
 func TestResolvePhysicalUUIDMatchesMinorNotIndex(t *testing.T) {
 	cache := &fakeDeviceCache{devices: []ddnvml.Device{
-		&ddnvml.PhysicalDevice{DeviceInfo: ddnvml.DeviceInfo{UUID: "GPU-minor-7", Index: 0}, MinorNumber: 7},
-		&ddnvml.PhysicalDevice{DeviceInfo: ddnvml.DeviceInfo{UUID: "GPU-minor-0", Index: 7}, MinorNumber: 0},
+		&ddnvml.PhysicalDevice{UUID: "GPU-minor-7", Index: 0, MinorNumber: 7},
+		&ddnvml.PhysicalDevice{UUID: "GPU-minor-0", Index: 7, MinorNumber: 0},
 	}}
 
 	got, ok := resolvePhysicalUUID(cache, 7)
@@ -1333,7 +1331,7 @@ func TestResolvePhysicalUUIDMatchesMinorNotIndex(t *testing.T) {
 // falling back to Index would be the very confusion this matching avoids.
 func TestResolvePhysicalUUIDSkipsUnknownMinor(t *testing.T) {
 	cache := &fakeDeviceCache{devices: []ddnvml.Device{
-		&ddnvml.PhysicalDevice{DeviceInfo: ddnvml.DeviceInfo{UUID: "GPU-unknown", Index: 0}, MinorNumber: -1},
+		&ddnvml.PhysicalDevice{UUID: "GPU-unknown", Index: 0, MinorNumber: -1},
 	}}
 
 	_, ok := resolvePhysicalUUID(cache, 0)
@@ -1382,7 +1380,7 @@ devices:
 	card := func(children ...*ddnvml.MIGDevice) *fakeDeviceCache {
 		return &fakeDeviceCache{devices: []ddnvml.Device{
 			&ddnvml.PhysicalDevice{
-				DeviceInfo:  ddnvml.DeviceInfo{UUID: cardUUID, Index: 0},
+				UUID: cardUUID, Index: 0,
 				MIGChildren: children,
 			},
 		}}

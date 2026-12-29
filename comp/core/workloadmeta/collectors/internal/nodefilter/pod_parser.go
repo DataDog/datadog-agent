@@ -131,13 +131,11 @@ func parsePod(pod *corev1.Pod, collectEphemeralContainers bool) []workloadmeta.C
 	}
 
 	entity := &workloadmeta.KubernetesPod{
-		EntityID: podID,
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:        pod.Name,
-			Namespace:   pod.Namespace,
-			Annotations: pod.Annotations,
-			Labels:      pod.Labels,
-		},
+		EntityID:                   podID,
+		Name:                       pod.Name,
+		Namespace:                  pod.Namespace,
+		Annotations:                pod.Annotations,
+		Labels:                     pod.Labels,
 		Owners:                     owners,
 		PersistentVolumeClaimNames: pvcNames,
 		InitContainers:             initContainers,
@@ -283,15 +281,11 @@ func parsePodContainers(
 			Source: workloadmeta.SourceNodeOrchestrator,
 			Type:   workloadmeta.EventTypeSet,
 			Entity: &workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindContainer,
-					ID:   containerID,
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name: status.Name,
-					Labels: map[string]string{
-						kubernetes.CriContainerNamespaceLabel: namespace,
-					},
+				Kind: workloadmeta.KindContainer,
+				ID:   containerID,
+				Name: status.Name,
+				Labels: map[string]string{
+					kubernetes.CriContainerNamespaceLabel: namespace,
 				},
 				Image:        image,
 				EnvVars:      env,

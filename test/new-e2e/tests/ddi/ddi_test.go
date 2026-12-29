@@ -321,14 +321,10 @@ func newDatadogInstrumentation(namespace, instrumentationName, service string) (
 	}
 
 	return &datadoghq.DatadogInstrumentation{
-		TypeMeta: metav1.TypeMeta{
-			APIVersion: datadoghq.GroupVersion.String(),
-			Kind:       "DatadogInstrumentation",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      instrumentationName,
-			Namespace: namespace,
-		},
+		APIVersion: datadoghq.GroupVersion.String(),
+		Kind:       "DatadogInstrumentation",
+		Name:       instrumentationName,
+		Namespace:  namespace,
 		Spec: datadoghq.DatadogInstrumentationSpec{
 			TargetRef: autoscalingv2.CrossVersionObjectReference{
 				APIVersion: "apps/v1",
@@ -347,11 +343,9 @@ func newDatadogInstrumentation(namespace, instrumentationName, service string) (
 				Logs: []datadoghq.DatadogInstrumentationLogConfig{
 					{
 						ContainerName: containerName,
-						DatadogInstrumentationLogFields: datadoghq.DatadogInstrumentationLogFields{
-							Service: service,
-							Source:  logSource,
-							Tags:    []string{testTag},
-						},
+						Service:       service,
+						Source:        logSource,
+						Tags:          []string{testTag},
 					},
 				},
 			},

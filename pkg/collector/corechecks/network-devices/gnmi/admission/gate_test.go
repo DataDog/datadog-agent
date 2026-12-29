@@ -72,7 +72,7 @@ func waitForAdmit(t *testing.T, done <-chan error) error {
 
 func TestDeviceCapExceeded(t *testing.T) {
 	g, _, _ := newTestGate()
-	for i := 0; i < maxConfiguredDevices; i++ {
+	for range maxConfiguredDevices {
 		require.NoError(t, g.Admit(context.Background()))
 	}
 

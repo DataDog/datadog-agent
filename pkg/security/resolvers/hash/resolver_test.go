@@ -87,16 +87,10 @@ func TestResolver_ComputeHashes(t *testing.T) {
 			},
 			args: args{
 				event: &model.Event{
-					BaseEvent: model.BaseEvent{
-						FieldHandlers: &model.FakeFieldHandlers{},
-						Type:          uint32(model.ExecEventType),
-						ProcessContext: &model.ProcessContext{
-							Process: model.Process{
-								PIDContext: model.PIDContext{
-									Pid: pid,
-								},
-							},
-						},
+					FieldHandlers: &model.FakeFieldHandlers{},
+					Type:          uint32(model.ExecEventType),
+					ProcessContext: &model.ProcessContext{
+						Pid: pid,
 					},
 				},
 				file: &model.FileEvent{
@@ -122,16 +116,10 @@ func TestResolver_ComputeHashes(t *testing.T) {
 			},
 			args: args{
 				event: &model.Event{
-					BaseEvent: model.BaseEvent{
-						FieldHandlers: &model.FakeFieldHandlers{},
-						Type:          uint32(model.ExecEventType),
-						ProcessContext: &model.ProcessContext{
-							Process: model.Process{
-								PIDContext: model.PIDContext{
-									Pid: pid,
-								},
-							},
-						},
+					FieldHandlers: &model.FakeFieldHandlers{},
+					Type:          uint32(model.ExecEventType),
+					ProcessContext: &model.ProcessContext{
+						Pid: pid,
 					},
 				},
 				file: &model.FileEvent{
@@ -154,16 +142,10 @@ func TestResolver_ComputeHashes(t *testing.T) {
 			},
 			args: args{
 				event: &model.Event{
-					BaseEvent: model.BaseEvent{
-						FieldHandlers: &model.FakeFieldHandlers{},
-						Type:          uint32(model.ExecEventType),
-						ProcessContext: &model.ProcessContext{
-							Process: model.Process{
-								PIDContext: model.PIDContext{
-									Pid: pid,
-								},
-							},
-						},
+					FieldHandlers: &model.FakeFieldHandlers{},
+					Type:          uint32(model.ExecEventType),
+					ProcessContext: &model.ProcessContext{
+						Pid: pid,
 					},
 				},
 				file: &model.FileEvent{
@@ -189,16 +171,10 @@ func TestResolver_ComputeHashes(t *testing.T) {
 			},
 			args: args{
 				event: &model.Event{
-					BaseEvent: model.BaseEvent{
-						FieldHandlers: &model.FakeFieldHandlers{},
-						Type:          uint32(model.ExecEventType),
-						ProcessContext: &model.ProcessContext{
-							Process: model.Process{
-								PIDContext: model.PIDContext{
-									Pid: pid,
-								},
-							},
-						},
+					FieldHandlers: &model.FakeFieldHandlers{},
+					Type:          uint32(model.ExecEventType),
+					ProcessContext: &model.ProcessContext{
+						Pid: pid,
 					},
 				},
 				file: &model.FileEvent{
@@ -221,16 +197,10 @@ func TestResolver_ComputeHashes(t *testing.T) {
 			},
 			args: args{
 				event: &model.Event{
-					BaseEvent: model.BaseEvent{
-						FieldHandlers: &model.FakeFieldHandlers{},
-						Type:          uint32(model.ExecEventType),
-						ProcessContext: &model.ProcessContext{
-							Process: model.Process{
-								PIDContext: model.PIDContext{
-									Pid: pid,
-								},
-							},
-						},
+					FieldHandlers: &model.FakeFieldHandlers{},
+					Type:          uint32(model.ExecEventType),
+					ProcessContext: &model.ProcessContext{
+						Pid: pid,
 					},
 				},
 				file: &model.FileEvent{
@@ -347,16 +317,10 @@ func TestSSDeepCaching(t *testing.T) {
 
 	// First computation - should compute both MD5 and SSDEEP
 	event := &model.Event{
-		BaseEvent: model.BaseEvent{
-			FieldHandlers: &model.FakeFieldHandlers{},
-			Type:          uint32(model.ExecEventType),
-			ProcessContext: &model.ProcessContext{
-				Process: model.Process{
-					PIDContext: model.PIDContext{
-						Pid: pid,
-					},
-				},
-			},
+		FieldHandlers: &model.FakeFieldHandlers{},
+		Type:          uint32(model.ExecEventType),
+		ProcessContext: &model.ProcessContext{
+			Pid: pid,
 		},
 	}
 
@@ -667,16 +631,10 @@ func BenchmarkHashFunctions(b *testing.B) {
 
 				for i := 0; i < caseB.N; i++ {
 					got := resolver.ComputeHashesFromEvent(&model.Event{
-						BaseEvent: model.BaseEvent{
-							FieldHandlers: &model.FakeFieldHandlers{},
-							Type:          uint32(model.ExecEventType),
-							ProcessContext: &model.ProcessContext{
-								Process: model.Process{
-									PIDContext: model.PIDContext{
-										Pid: pid,
-									},
-								},
-							},
+						FieldHandlers: &model.FakeFieldHandlers{},
+						Type:          uint32(model.ExecEventType),
+						ProcessContext: &model.ProcessContext{
+							Pid: pid,
 						},
 					}, &model.FileEvent{
 						PathnameStr:           f.Name(),

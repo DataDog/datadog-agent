@@ -22,10 +22,8 @@ import (
 
 func TestNewConfigMapStore(t *testing.T) {
 	cm := &v1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "foo",
-			Namespace: "default",
-		},
+		Name:      "foo",
+		Namespace: "default",
 	}
 
 	client := fake.NewSimpleClientset()

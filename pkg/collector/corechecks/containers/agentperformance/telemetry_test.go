@@ -438,11 +438,9 @@ func newNodeAgentTestPod(podName string) *workloadmeta.KubernetesPod {
 
 func newTestPod(component string, podName string) *workloadmeta.KubernetesPod {
 	pod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod"},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:   podName,
-			Labels: map[string]string{},
-		},
+		Kind: workloadmeta.KindKubernetesPod, ID: "pod",
+		Name:   podName,
+		Labels: map[string]string{},
 	}
 	if component != "" {
 		pod.Labels[kubernetes.KubeAppComponentLabelKey] = component

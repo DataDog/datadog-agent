@@ -13,7 +13,6 @@ import (
 	"time"
 
 	v1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/DataDog/datadog-agent/pkg/redact"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/kubelet"
@@ -63,11 +62,9 @@ func getKubeletPods() (data []byte, err error) {
 
 	// Create a new pod list with the scrubbed pods
 	podList := &v1.PodList{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "PodList",
-			APIVersion: "v1",
-		},
-		Items: make([]v1.Pod, len(pods)),
+		Kind:       "PodList",
+		APIVersion: "v1",
+		Items:      make([]v1.Pod, len(pods)),
 	}
 	for i, pod := range pods {
 		podList.Items[i] = *pod

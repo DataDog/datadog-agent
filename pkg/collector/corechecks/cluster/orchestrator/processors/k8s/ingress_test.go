@@ -29,16 +29,13 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	orchestratorconfig "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestIngressHandlers_BeforeCacheCheck(t *testing.T) {
 	resourceModel := &model.Ingress{}
 	resource := &netv1.Ingress{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-ingress",
-			Namespace: "test-ns",
-		},
+		Name:      "test-ingress",
+		Namespace: "test-ns",
 	}
 
 	ctx := processorstest.NewProcessorContextBeforeCacheCheck("networking.k8s.io", "ingresses")
@@ -73,18 +70,16 @@ func TestIngressProcessor_Process(t *testing.T) {
 	cfg.KubeClusterName = "test-cluster"
 
 	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-			NodeType:         orchestrator.K8sIngress,
-			Kind:             "Ingress",
-			APIVersion:       "networking.k8s.io/v1",
-		},
-		APIClient: apiClient,
-		HostName:  "test-host",
+		Cfg:              cfg,
+		Clock:            clock.New(),
+		ClusterID:        "test-cluster-id",
+		MsgGroupID:       1,
+		ManifestProducer: true,
+		NodeType:         orchestrator.K8sIngress,
+		Kind:             "Ingress",
+		APIVersion:       "networking.k8s.io/v1",
+		APIClient:        apiClient,
+		HostName:         "test-host",
 	}
 
 	// Create processor and process ingresses
@@ -147,24 +142,22 @@ func createTestIngress(name, namespace string) *netv1.Ingress {
 	creationTime := metav1.NewTime(time.Date(2021, time.April, 16, 14, 30, 0, 0, time.UTC))
 
 	return &netv1.Ingress{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:              name,
-			Namespace:         namespace,
-			UID:               types.UID("e42e5adc-0749-11e8-a2b8-000c29dea4f6"),
-			ResourceVersion:   "1209",
-			CreationTimestamp: creationTime,
-			Labels: map[string]string{
-				"app": "my-app",
-			},
-			Annotations: map[string]string{
-				"annotation": "my-annotation",
-			},
+		Name:              name,
+		Namespace:         namespace,
+		UID:               types.UID("e42e5adc-0749-11e8-a2b8-000c29dea4f6"),
+		ResourceVersion:   "1209",
+		CreationTimestamp: creationTime,
+		Labels: map[string]string{
+			"app": "my-app",
+		},
+		Annotations: map[string]string{
+			"annotation": "my-annotation",
 		},
 		Spec: netv1.IngressSpec{
-			IngressClassName: pointer.Ptr("nginx"),
+			IngressClassName: new("nginx"),
 			DefaultBackend: &netv1.IngressBackend{
 				Resource: &v1.TypedLocalObjectReference{
-					APIGroup: pointer.Ptr("apiGroup"),
+					APIGroup: new("apiGroup"),
 					Kind:     "kind",
 					Name:     "name",
 				},
@@ -172,32 +165,30 @@ func createTestIngress(name, namespace string) *netv1.Ingress {
 			Rules: []netv1.IngressRule{
 				{
 					Host: "*.host.com",
-					IngressRuleValue: netv1.IngressRuleValue{
-						HTTP: &netv1.HTTPIngressRuleValue{
-							Paths: []netv1.HTTPIngressPath{
-								{
-									Path:     "/*",
-									PathType: &pathType,
-									Backend: netv1.IngressBackend{
-										Service: &netv1.IngressServiceBackend{
-											Name: "service",
-											Port: netv1.ServiceBackendPort{
-												Number: 443,
-												Name:   "https",
-											},
+					HTTP: &netv1.HTTPIngressRuleValue{
+						Paths: []netv1.HTTPIngressPath{
+							{
+								Path:     "/*",
+								PathType: &pathType,
+								Backend: netv1.IngressBackend{
+									Service: &netv1.IngressServiceBackend{
+										Name: "service",
+										Port: netv1.ServiceBackendPort{
+											Number: 443,
+											Name:   "https",
 										},
 									},
 								},
-								{
-									Path:     "/api/*",
-									PathType: &pathType,
-									Backend: netv1.IngressBackend{
-										Service: &netv1.IngressServiceBackend{
-											Name: "api-service",
-											Port: netv1.ServiceBackendPort{
-												Number: 8080,
-												Name:   "http",
-											},
+							},
+							{
+								Path:     "/api/*",
+								PathType: &pathType,
+								Backend: netv1.IngressBackend{
+									Service: &netv1.IngressServiceBackend{
+										Name: "api-service",
+										Port: netv1.ServiceBackendPort{
+											Number: 8080,
+											Name:   "http",
 										},
 									},
 								},
@@ -207,18 +198,16 @@ func createTestIngress(name, namespace string) *netv1.Ingress {
 				},
 				{
 					Host: "api.example.com",
-					IngressRuleValue: netv1.IngressRuleValue{
-						HTTP: &netv1.HTTPIngressRuleValue{
-							Paths: []netv1.HTTPIngressPath{
-								{
-									Path:     "/",
-									PathType: &pathType,
-									Backend: netv1.IngressBackend{
-										Service: &netv1.IngressServiceBackend{
-											Name: "api-service",
-											Port: netv1.ServiceBackendPort{
-												Number: 8080,
-											},
+					HTTP: &netv1.HTTPIngressRuleValue{
+						Paths: []netv1.HTTPIngressPath{
+							{
+								Path:     "/",
+								PathType: &pathType,
+								Backend: netv1.IngressBackend{
+									Service: &netv1.IngressServiceBackend{
+										Name: "api-service",
+										Port: netv1.ServiceBackendPort{
+											Number: 8080,
 										},
 									},
 								},

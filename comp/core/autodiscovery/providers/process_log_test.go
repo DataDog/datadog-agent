@@ -187,11 +187,9 @@ func TestProcessLogProviderEvents(t *testing.T) {
 	logPath := "/var/log/test.log"
 
 	process := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   "123",
-		},
-		Pid: 123,
+		Kind: workloadmeta.KindProcess,
+		ID:   "123",
+		Pid:  123,
 		Service: &workloadmeta.Service{
 			UST: workloadmeta.UST{
 				Service: "test-service",
@@ -252,11 +250,9 @@ func TestProcessLogProviderNoLogFile(t *testing.T) {
 	require.True(t, ok)
 
 	process := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   "123",
-		},
-		Pid: 123,
+		Kind: workloadmeta.KindProcess,
+		ID:   "123",
+		Pid:  123,
 		Service: &workloadmeta.Service{
 			UST: workloadmeta.UST{
 				Service: "test-service",
@@ -291,11 +287,9 @@ func TestProcessLogProviderMultipleLogSources(t *testing.T) {
 	logPath2 := "/var/log/test2.log"
 
 	process := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   "123",
-		},
-		Pid: 123,
+		Kind: workloadmeta.KindProcess,
+		ID:   "123",
+		Pid:  123,
 		Service: &workloadmeta.Service{
 			UST: workloadmeta.UST{
 				Service: "test-service",
@@ -342,11 +336,9 @@ func TestProcessLogProviderMultipleProcesses(t *testing.T) {
 	logPath2 := "/var/log/test2.log"
 
 	process1 := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   "123",
-		},
-		Pid: 123,
+		Kind: workloadmeta.KindProcess,
+		ID:   "123",
+		Pid:  123,
 		Service: &workloadmeta.Service{
 			UST: workloadmeta.UST{
 				Service: "test-service",
@@ -356,11 +348,9 @@ func TestProcessLogProviderMultipleProcesses(t *testing.T) {
 		},
 	}
 	process2 := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   "456",
-		},
-		Pid: 456,
+		Kind: workloadmeta.KindProcess,
+		ID:   "456",
+		Pid:  456,
 		Service: &workloadmeta.Service{
 			UST: workloadmeta.UST{
 				Service: "test-service-2",
@@ -435,11 +425,9 @@ func TestProcessLogProviderReferenceCounting(t *testing.T) {
 
 	// Create two processes with the same service name and log file
 	process1 := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   "123",
-		},
-		Pid: 123,
+		Kind: workloadmeta.KindProcess,
+		ID:   "123",
+		Pid:  123,
 		Service: &workloadmeta.Service{
 			UST: workloadmeta.UST{
 				Service: "test-service",
@@ -450,11 +438,9 @@ func TestProcessLogProviderReferenceCounting(t *testing.T) {
 	}
 
 	process2 := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   "456",
-		},
-		Pid: 456,
+		Kind: workloadmeta.KindProcess,
+		ID:   "456",
+		Pid:  456,
 		Service: &workloadmeta.Service{
 			UST: workloadmeta.UST{
 				Service: "test-service",
@@ -547,11 +533,9 @@ func TestProcessLogProviderUnscheduleNonExistent(t *testing.T) {
 	logPath := "/var/log/test.log"
 
 	process := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   "123",
-		},
-		Pid: 123,
+		Kind: workloadmeta.KindProcess,
+		ID:   "123",
+		Pid:  123,
 		Service: &workloadmeta.Service{
 			UST: workloadmeta.UST{
 				Service: "test-service",
@@ -586,11 +570,9 @@ func TestProcessLogProviderOneProcessMultipleLogFiles(t *testing.T) {
 	logPath2 := "/var/log/test2.log"
 
 	process := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   "123",
-		},
-		Pid: 123,
+		Kind: workloadmeta.KindProcess,
+		ID:   "123",
+		Pid:  123,
 		Service: &workloadmeta.Service{
 			UST: workloadmeta.UST{
 				Service: "test-service",
@@ -652,11 +634,9 @@ func TestProcessLogProviderProcessLogFilesChange(t *testing.T) {
 
 	// Initial process with log file 1
 	process1 := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   "123",
-		},
-		Pid: 123,
+		Kind: workloadmeta.KindProcess,
+		ID:   "123",
+		Pid:  123,
 		Service: &workloadmeta.Service{
 			UST: workloadmeta.UST{
 				Service: "test-service",
@@ -808,11 +788,9 @@ func TestProcessLogProviderFileReadabilityVerification(t *testing.T) {
 	nonReadableFile := "/non/existent/path/test.log"
 
 	process := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   "123",
-		},
-		Pid: 123,
+		Kind: workloadmeta.KindProcess,
+		ID:   "123",
+		Pid:  123,
 		Service: &workloadmeta.Service{
 			UST: workloadmeta.UST{
 				Service: "test-service",
@@ -904,11 +882,9 @@ func TestProcessLogProviderFileReadabilityWithPermissionDenied(t *testing.T) {
 	defer os.Chmod(tempFile.Name(), 0644) // Restore permissions for cleanup
 
 	process := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   "123",
-		},
-		Pid: 123,
+		Kind: workloadmeta.KindProcess,
+		ID:   "123",
+		Pid:  123,
 		Service: &workloadmeta.Service{
 			UST: workloadmeta.UST{
 				Service: "test-service",
@@ -1098,10 +1074,8 @@ func TestProcessLogProviderAgentExclude(t *testing.T) {
 			{
 				Type: workloadmeta.EventTypeSet,
 				Entity: &workloadmeta.Process{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindProcess,
-						ID:   "123",
-					},
+					Kind: workloadmeta.KindProcess,
+					ID:   "123",
 					Pid:  123,
 					Name: "agent",
 					Service: &workloadmeta.Service{
@@ -1115,10 +1089,8 @@ func TestProcessLogProviderAgentExclude(t *testing.T) {
 			{
 				Type: workloadmeta.EventTypeSet,
 				Entity: &workloadmeta.Process{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindProcess,
-						ID:   "456",
-					},
+					Kind: workloadmeta.KindProcess,
+					ID:   "456",
 					Pid:  456,
 					Name: "not-agent",
 					Service: &workloadmeta.Service{
@@ -1388,10 +1360,8 @@ func TestProcessLogProviderWithUSTTags(t *testing.T) {
 		)
 
 		process := &workloadmeta.Process{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindProcess,
-				ID:   "123",
-			},
+			Kind: workloadmeta.KindProcess,
+			ID:   "123",
 			Name: "webapp",
 			Pid:  pid,
 			Service: &workloadmeta.Service{
@@ -1449,10 +1419,10 @@ func TestProcessLogProviderWithUSTTags(t *testing.T) {
 		// Don't set up any tags for this process - tagger will return empty
 
 		process := &workloadmeta.Process{
-			EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindProcess, ID: "999"},
-			Name:     "webapp",
-			Pid:      pid,
-			Service:  &workloadmeta.Service{GeneratedName: "webapp", LogFiles: []string{logPath}},
+			Kind: workloadmeta.KindProcess, ID: "999",
+			Name:    "webapp",
+			Pid:     pid,
+			Service: &workloadmeta.Service{GeneratedName: "webapp", LogFiles: []string{logPath}},
 		}
 
 		evBundle := workloadmeta.EventBundle{

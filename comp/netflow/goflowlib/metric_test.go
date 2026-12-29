@@ -28,14 +28,14 @@ func TestConvertMetric(t *testing.T) {
 		{
 			name: "FEATURE ignore non allowed field",
 			metricFamily: &promClient.MetricFamily{
-				Name: proto.String("flow_decoder_count"),
+				Name: new("flow_decoder_count"),
 				Type: promClient.MetricType_COUNTER.Enum(),
 			},
 			metric: &promClient.Metric{
 				Counter: &promClient.Counter{Value: proto.Float64(10)},
 				Label: []*promClient.LabelPair{
-					{Name: proto.String("worker"), Value: proto.String("1")},
-					{Name: proto.String("notAllowedField"), Value: proto.String("1")},
+					{Name: new("worker"), Value: new("1")},
+					{Name: new("notAllowedField"), Value: new("1")},
 				},
 			},
 			expectedMetricType: metrics.MonotonicCountType,
@@ -47,15 +47,15 @@ func TestConvertMetric(t *testing.T) {
 		{
 			name: "FEATURE valueRemapper",
 			metricFamily: &promClient.MetricFamily{
-				Name: proto.String("flow_decoder_count"),
+				Name: new("flow_decoder_count"),
 				Type: promClient.MetricType_COUNTER.Enum(),
 			},
 			metric: &promClient.Metric{
 				Counter: &promClient.Counter{Value: proto.Float64(10)},
 				Label: []*promClient.LabelPair{
-					{Name: proto.String("name"), Value: proto.String("NetFlowV5")},
-					{Name: proto.String("worker"), Value: proto.String("1")},
-					{Name: proto.String("notAllowedField"), Value: proto.String("1")},
+					{Name: new("name"), Value: new("NetFlowV5")},
+					{Name: new("worker"), Value: new("1")},
+					{Name: new("notAllowedField"), Value: new("1")},
 				},
 			},
 			expectedMetricType: metrics.MonotonicCountType,
@@ -67,14 +67,14 @@ func TestConvertMetric(t *testing.T) {
 		{
 			name: "FEATURE keyRemapper",
 			metricFamily: &promClient.MetricFamily{
-				Name: proto.String("flow_process_nf_count"),
+				Name: new("flow_process_nf_count"),
 				Type: promClient.MetricType_COUNTER.Enum(),
 			},
 			metric: &promClient.Metric{
 				Counter: &promClient.Counter{Value: proto.Float64(10)},
 				Label: []*promClient.LabelPair{
-					{Name: proto.String("router"), Value: proto.String("1.2.3.4")},
-					{Name: proto.String("version"), Value: proto.String("5")},
+					{Name: new("router"), Value: new("1.2.3.4")},
+					{Name: new("version"), Value: new("5")},
 				},
 			},
 			expectedMetricType: metrics.MonotonicCountType,
@@ -86,14 +86,14 @@ func TestConvertMetric(t *testing.T) {
 		{
 			name: "FEATURE submit MonotonicCountType",
 			metricFamily: &promClient.MetricFamily{
-				Name: proto.String("flow_process_nf_count"),
+				Name: new("flow_process_nf_count"),
 				Type: promClient.MetricType_COUNTER.Enum(),
 			},
 			metric: &promClient.Metric{
 				Counter: &promClient.Counter{Value: proto.Float64(10)},
 				Label: []*promClient.LabelPair{
-					{Name: proto.String("router"), Value: proto.String("1.2.3.4")},
-					{Name: proto.String("version"), Value: proto.String("5")},
+					{Name: new("router"), Value: new("1.2.3.4")},
+					{Name: new("version"), Value: new("5")},
 				},
 			},
 			expectedMetricType: metrics.MonotonicCountType,
@@ -105,14 +105,14 @@ func TestConvertMetric(t *testing.T) {
 		{
 			name: "FEATURE submit GaugeType",
 			metricFamily: &promClient.MetricFamily{
-				Name: proto.String("flow_process_nf_count"),
+				Name: new("flow_process_nf_count"),
 				Type: promClient.MetricType_GAUGE.Enum(),
 			},
 			metric: &promClient.Metric{
 				Gauge: &promClient.Gauge{Value: proto.Float64(10)},
 				Label: []*promClient.LabelPair{
-					{Name: proto.String("router"), Value: proto.String("1.2.3.4")},
-					{Name: proto.String("version"), Value: proto.String("5")},
+					{Name: new("router"), Value: new("1.2.3.4")},
+					{Name: new("version"), Value: new("5")},
 				},
 			},
 			expectedMetricType: metrics.GaugeType,
@@ -124,15 +124,15 @@ func TestConvertMetric(t *testing.T) {
 		{
 			name: "REMAPPER remapCollectorType NetFlowV5",
 			metricFamily: &promClient.MetricFamily{
-				Name: proto.String("flow_decoder_count"),
+				Name: new("flow_decoder_count"),
 				Type: promClient.MetricType_COUNTER.Enum(),
 			},
 			metric: &promClient.Metric{
 				Counter: &promClient.Counter{Value: proto.Float64(10)},
 				Label: []*promClient.LabelPair{
-					{Name: proto.String("name"), Value: proto.String("NetFlowV5")},
-					{Name: proto.String("worker"), Value: proto.String("1")},
-					{Name: proto.String("notAllowedField"), Value: proto.String("1")},
+					{Name: new("name"), Value: new("NetFlowV5")},
+					{Name: new("worker"), Value: new("1")},
+					{Name: new("notAllowedField"), Value: new("1")},
 				},
 			},
 			expectedMetricType: metrics.MonotonicCountType,
@@ -144,15 +144,15 @@ func TestConvertMetric(t *testing.T) {
 		{
 			name: "REMAPPER remapCollectorType NetFlow",
 			metricFamily: &promClient.MetricFamily{
-				Name: proto.String("flow_decoder_count"),
+				Name: new("flow_decoder_count"),
 				Type: promClient.MetricType_COUNTER.Enum(),
 			},
 			metric: &promClient.Metric{
 				Counter: &promClient.Counter{Value: proto.Float64(10)},
 				Label: []*promClient.LabelPair{
-					{Name: proto.String("name"), Value: proto.String("NetFlow")},
-					{Name: proto.String("worker"), Value: proto.String("1")},
-					{Name: proto.String("notAllowedField"), Value: proto.String("1")},
+					{Name: new("name"), Value: new("NetFlow")},
+					{Name: new("worker"), Value: new("1")},
+					{Name: new("notAllowedField"), Value: new("1")},
 				},
 			},
 			expectedMetricType: metrics.MonotonicCountType,
@@ -164,15 +164,15 @@ func TestConvertMetric(t *testing.T) {
 		{
 			name: "REMAPPER remapFlowset DataFlowSet",
 			metricFamily: &promClient.MetricFamily{
-				Name: proto.String("flow_process_nf_flowset_sum"),
+				Name: new("flow_process_nf_flowset_sum"),
 				Type: promClient.MetricType_COUNTER.Enum(),
 			},
 			metric: &promClient.Metric{
 				Counter: &promClient.Counter{Value: proto.Float64(10)},
 				Label: []*promClient.LabelPair{
-					{Name: proto.String("router"), Value: proto.String("1.2.3.4")},
-					{Name: proto.String("type"), Value: proto.String("DataFlowSet")},
-					{Name: proto.String("version"), Value: proto.String("5")},
+					{Name: new("router"), Value: new("1.2.3.4")},
+					{Name: new("type"), Value: new("DataFlowSet")},
+					{Name: new("version"), Value: new("5")},
 				},
 			},
 			expectedMetricType: metrics.MonotonicCountType,
@@ -184,15 +184,15 @@ func TestConvertMetric(t *testing.T) {
 		{
 			name: "REMAPPER remapFlowset TemplateFlowSet",
 			metricFamily: &promClient.MetricFamily{
-				Name: proto.String("flow_process_nf_flowset_sum"),
+				Name: new("flow_process_nf_flowset_sum"),
 				Type: promClient.MetricType_COUNTER.Enum(),
 			},
 			metric: &promClient.Metric{
 				Counter: &promClient.Counter{Value: proto.Float64(10)},
 				Label: []*promClient.LabelPair{
-					{Name: proto.String("router"), Value: proto.String("1.2.3.4")},
-					{Name: proto.String("type"), Value: proto.String("TemplateFlowSet")},
-					{Name: proto.String("version"), Value: proto.String("5")},
+					{Name: new("router"), Value: new("1.2.3.4")},
+					{Name: new("type"), Value: new("TemplateFlowSet")},
+					{Name: new("version"), Value: new("5")},
 				},
 			},
 			expectedMetricType: metrics.MonotonicCountType,
@@ -204,15 +204,15 @@ func TestConvertMetric(t *testing.T) {
 		{
 			name: "REMAPPER remapFlowset OptionsTemplateFlowSet",
 			metricFamily: &promClient.MetricFamily{
-				Name: proto.String("flow_process_nf_flowset_sum"),
+				Name: new("flow_process_nf_flowset_sum"),
 				Type: promClient.MetricType_COUNTER.Enum(),
 			},
 			metric: &promClient.Metric{
 				Counter: &promClient.Counter{Value: proto.Float64(10)},
 				Label: []*promClient.LabelPair{
-					{Name: proto.String("router"), Value: proto.String("1.2.3.4")},
-					{Name: proto.String("type"), Value: proto.String("OptionsTemplateFlowSet")},
-					{Name: proto.String("version"), Value: proto.String("5")},
+					{Name: new("router"), Value: new("1.2.3.4")},
+					{Name: new("type"), Value: new("OptionsTemplateFlowSet")},
+					{Name: new("version"), Value: new("5")},
 				},
 			},
 			expectedMetricType: metrics.MonotonicCountType,
@@ -224,15 +224,15 @@ func TestConvertMetric(t *testing.T) {
 		{
 			name: "REMAPPER remapFlowset OptionsDataFlowSet",
 			metricFamily: &promClient.MetricFamily{
-				Name: proto.String("flow_process_nf_flowset_sum"),
+				Name: new("flow_process_nf_flowset_sum"),
 				Type: promClient.MetricType_COUNTER.Enum(),
 			},
 			metric: &promClient.Metric{
 				Counter: &promClient.Counter{Value: proto.Float64(10)},
 				Label: []*promClient.LabelPair{
-					{Name: proto.String("router"), Value: proto.String("1.2.3.4")},
-					{Name: proto.String("type"), Value: proto.String("OptionsDataFlowSet")},
-					{Name: proto.String("version"), Value: proto.String("5")},
+					{Name: new("router"), Value: new("1.2.3.4")},
+					{Name: new("type"), Value: new("OptionsDataFlowSet")},
+					{Name: new("version"), Value: new("5")},
 				},
 			},
 			expectedMetricType: metrics.MonotonicCountType,
@@ -244,15 +244,15 @@ func TestConvertMetric(t *testing.T) {
 		{
 			name: "REMAPPER remapFlowset UNKNOWN",
 			metricFamily: &promClient.MetricFamily{
-				Name: proto.String("flow_process_nf_flowset_sum"),
+				Name: new("flow_process_nf_flowset_sum"),
 				Type: promClient.MetricType_COUNTER.Enum(),
 			},
 			metric: &promClient.Metric{
 				Counter: &promClient.Counter{Value: proto.Float64(10)},
 				Label: []*promClient.LabelPair{
-					{Name: proto.String("router"), Value: proto.String("1.2.3.4")},
-					{Name: proto.String("type"), Value: proto.String("UNKNOWN")},
-					{Name: proto.String("version"), Value: proto.String("5")},
+					{Name: new("router"), Value: new("1.2.3.4")},
+					{Name: new("type"), Value: new("UNKNOWN")},
+					{Name: new("version"), Value: new("5")},
 				},
 			},
 			expectedMetricType: metrics.MonotonicCountType,
@@ -264,13 +264,13 @@ func TestConvertMetric(t *testing.T) {
 		{
 			name: "ERROR metric mapping not found",
 			metricFamily: &promClient.MetricFamily{
-				Name: proto.String("flow_unknown_metric"),
+				Name: new("flow_unknown_metric"),
 				Type: promClient.MetricType_COUNTER.Enum(),
 			},
 			metric: &promClient.Metric{
 				Counter: &promClient.Counter{Value: proto.Float64(10)},
 				Label: []*promClient.LabelPair{
-					{Name: proto.String("router"), Value: proto.String("1.2.3.4")},
+					{Name: new("router"), Value: new("1.2.3.4")},
 				},
 			},
 			expectedMetricType: 0,
@@ -282,13 +282,13 @@ func TestConvertMetric(t *testing.T) {
 		{
 			name: "ERROR metric mapping not found",
 			metricFamily: &promClient.MetricFamily{
-				Name: proto.String("flow_decoder_count"),
+				Name: new("flow_decoder_count"),
 				Type: promClient.MetricType_UNTYPED.Enum(),
 			},
 			metric: &promClient.Metric{
 				Counter: &promClient.Counter{Value: proto.Float64(10)},
 				Label: []*promClient.LabelPair{
-					{Name: proto.String("router"), Value: proto.String("1.2.3.4")},
+					{Name: new("router"), Value: new("1.2.3.4")},
 				},
 			},
 			expectedMetricType: 0,
@@ -300,14 +300,14 @@ func TestConvertMetric(t *testing.T) {
 		{
 			name: "METRIC flow_decoder_count",
 			metricFamily: &promClient.MetricFamily{
-				Name: proto.String("flow_decoder_count"),
+				Name: new("flow_decoder_count"),
 				Type: promClient.MetricType_COUNTER.Enum(),
 			},
 			metric: &promClient.Metric{
 				Counter: &promClient.Counter{Value: proto.Float64(10)},
 				Label: []*promClient.LabelPair{
-					{Name: proto.String("name"), Value: proto.String("NetFlowV5")},
-					{Name: proto.String("worker"), Value: proto.String("1")},
+					{Name: new("name"), Value: new("NetFlowV5")},
+					{Name: new("worker"), Value: new("1")},
 				},
 			},
 			expectedMetricType: metrics.MonotonicCountType,
@@ -319,14 +319,14 @@ func TestConvertMetric(t *testing.T) {
 		{
 			name: "METRIC flow_decoder_error_count",
 			metricFamily: &promClient.MetricFamily{
-				Name: proto.String("flow_decoder_error_count"),
+				Name: new("flow_decoder_error_count"),
 				Type: promClient.MetricType_COUNTER.Enum(),
 			},
 			metric: &promClient.Metric{
 				Counter: &promClient.Counter{Value: proto.Float64(10)},
 				Label: []*promClient.LabelPair{
-					{Name: proto.String("name"), Value: proto.String("NetFlowV5")},
-					{Name: proto.String("worker"), Value: proto.String("1")},
+					{Name: new("name"), Value: new("NetFlowV5")},
+					{Name: new("worker"), Value: new("1")},
 				},
 			},
 			expectedMetricType: metrics.MonotonicCountType,
@@ -338,14 +338,14 @@ func TestConvertMetric(t *testing.T) {
 		{
 			name: "METRIC flow_process_nf_count",
 			metricFamily: &promClient.MetricFamily{
-				Name: proto.String("flow_process_nf_count"),
+				Name: new("flow_process_nf_count"),
 				Type: promClient.MetricType_COUNTER.Enum(),
 			},
 			metric: &promClient.Metric{
 				Counter: &promClient.Counter{Value: proto.Float64(10)},
 				Label: []*promClient.LabelPair{
-					{Name: proto.String("router"), Value: proto.String("1.2.3.4")},
-					{Name: proto.String("version"), Value: proto.String("5")},
+					{Name: new("router"), Value: new("1.2.3.4")},
+					{Name: new("version"), Value: new("5")},
 				},
 			},
 			expectedMetricType: metrics.MonotonicCountType,
@@ -357,15 +357,15 @@ func TestConvertMetric(t *testing.T) {
 		{
 			name: "METRIC flow_process_nf_flowset_sum",
 			metricFamily: &promClient.MetricFamily{
-				Name: proto.String("flow_process_nf_flowset_sum"),
+				Name: new("flow_process_nf_flowset_sum"),
 				Type: promClient.MetricType_COUNTER.Enum(),
 			},
 			metric: &promClient.Metric{
 				Counter: &promClient.Counter{Value: proto.Float64(10)},
 				Label: []*promClient.LabelPair{
-					{Name: proto.String("router"), Value: proto.String("1.2.3.4")},
-					{Name: proto.String("type"), Value: proto.String("DataFlowSet")},
-					{Name: proto.String("version"), Value: proto.String("5")},
+					{Name: new("router"), Value: new("1.2.3.4")},
+					{Name: new("type"), Value: new("DataFlowSet")},
+					{Name: new("version"), Value: new("5")},
 				},
 			},
 			expectedMetricType: metrics.MonotonicCountType,
@@ -377,14 +377,14 @@ func TestConvertMetric(t *testing.T) {
 		{
 			name: "METRIC flow_process_nf_errors_count",
 			metricFamily: &promClient.MetricFamily{
-				Name: proto.String("flow_process_nf_errors_count"),
+				Name: new("flow_process_nf_errors_count"),
 				Type: promClient.MetricType_COUNTER.Enum(),
 			},
 			metric: &promClient.Metric{
 				Counter: &promClient.Counter{Value: proto.Float64(10)},
 				Label: []*promClient.LabelPair{
-					{Name: proto.String("router"), Value: proto.String("1.2.3.4")},
-					{Name: proto.String("error"), Value: proto.String("some-error")},
+					{Name: new("router"), Value: new("1.2.3.4")},
+					{Name: new("error"), Value: new("some-error")},
 				},
 			},
 			expectedMetricType: metrics.MonotonicCountType,
@@ -396,15 +396,15 @@ func TestConvertMetric(t *testing.T) {
 		{
 			name: "METRIC flow_traffic_bytes",
 			metricFamily: &promClient.MetricFamily{
-				Name: proto.String("flow_traffic_bytes"),
+				Name: new("flow_traffic_bytes"),
 				Type: promClient.MetricType_COUNTER.Enum(),
 			},
 			metric: &promClient.Metric{
 				Counter: &promClient.Counter{Value: proto.Float64(10)},
 				Label: []*promClient.LabelPair{
-					{Name: proto.String("remote_ip"), Value: proto.String("1.2.3.4")},
-					{Name: proto.String("local_port"), Value: proto.String("2000")},
-					{Name: proto.String("type"), Value: proto.String("NetFlowV5")},
+					{Name: new("remote_ip"), Value: new("1.2.3.4")},
+					{Name: new("local_port"), Value: new("2000")},
+					{Name: new("type"), Value: new("NetFlowV5")},
 				},
 			},
 			expectedMetricType: metrics.MonotonicCountType,
@@ -416,15 +416,15 @@ func TestConvertMetric(t *testing.T) {
 		{
 			name: "METRIC flow_traffic_packets",
 			metricFamily: &promClient.MetricFamily{
-				Name: proto.String("flow_traffic_packets"),
+				Name: new("flow_traffic_packets"),
 				Type: promClient.MetricType_COUNTER.Enum(),
 			},
 			metric: &promClient.Metric{
 				Counter: &promClient.Counter{Value: proto.Float64(10)},
 				Label: []*promClient.LabelPair{
-					{Name: proto.String("remote_ip"), Value: proto.String("1.2.3.4")},
-					{Name: proto.String("local_port"), Value: proto.String("2000")},
-					{Name: proto.String("type"), Value: proto.String("NetFlowV5")},
+					{Name: new("remote_ip"), Value: new("1.2.3.4")},
+					{Name: new("local_port"), Value: new("2000")},
+					{Name: new("type"), Value: new("NetFlowV5")},
 				},
 			},
 			expectedMetricType: metrics.MonotonicCountType,
@@ -436,14 +436,14 @@ func TestConvertMetric(t *testing.T) {
 		{
 			name: "METRIC flow_process_sf_count",
 			metricFamily: &promClient.MetricFamily{
-				Name: proto.String("flow_process_sf_count"),
+				Name: new("flow_process_sf_count"),
 				Type: promClient.MetricType_COUNTER.Enum(),
 			},
 			metric: &promClient.Metric{
 				Counter: &promClient.Counter{Value: proto.Float64(10)},
 				Label: []*promClient.LabelPair{
-					{Name: proto.String("router"), Value: proto.String("1.2.3.4")},
-					{Name: proto.String("version"), Value: proto.String("5")},
+					{Name: new("router"), Value: new("1.2.3.4")},
+					{Name: new("version"), Value: new("5")},
 				},
 			},
 			expectedMetricType: metrics.MonotonicCountType,
@@ -455,14 +455,14 @@ func TestConvertMetric(t *testing.T) {
 		{
 			name: "METRIC flow_process_sf_errors_count",
 			metricFamily: &promClient.MetricFamily{
-				Name: proto.String("flow_process_sf_errors_count"),
+				Name: new("flow_process_sf_errors_count"),
 				Type: promClient.MetricType_COUNTER.Enum(),
 			},
 			metric: &promClient.Metric{
 				Counter: &promClient.Counter{Value: proto.Float64(10)},
 				Label: []*promClient.LabelPair{
-					{Name: proto.String("router"), Value: proto.String("1.2.3.4")},
-					{Name: proto.String("error"), Value: proto.String("some-error")},
+					{Name: new("router"), Value: new("1.2.3.4")},
+					{Name: new("error"), Value: new("some-error")},
 				},
 			},
 			expectedMetricType: metrics.MonotonicCountType,

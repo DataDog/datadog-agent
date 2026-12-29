@@ -93,16 +93,12 @@ func (suite *AppsTestSuite) TestScaleStatefulSetHorizontally() {
 func createTestStatefulSet(name, namespace string) *appsv1.StatefulSet {
 	replicas := int32(1)
 	return &appsv1.StatefulSet{
-		TypeMeta: metav1.TypeMeta{
-			APIVersion: "apps/v1",
-			Kind:       "StatefulSet",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            name,
-			Namespace:       namespace,
-			Labels:          map[string]string{"app": "test"},
-			ResourceVersion: "1",
-		},
+		APIVersion:      "apps/v1",
+		Kind:            "StatefulSet",
+		Name:            name,
+		Namespace:       namespace,
+		Labels:          map[string]string{"app": "test"},
+		ResourceVersion: "1",
 		Spec: appsv1.StatefulSetSpec{
 			Replicas:    &replicas,
 			ServiceName: name,

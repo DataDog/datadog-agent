@@ -90,7 +90,7 @@ func TestHistogramSketches(t *testing.T) {
 		buckets := make([]uint64, N+2)
 		buckets[0] = 0
 		count := uint64(0)
-		for i := 0; i < N; i++ {
+		for i := range N {
 			bounds[i] = float64(i)
 			// the bucket with bounds (i, i+1) has the
 			// cdf delta between the bounds as a value.
@@ -314,7 +314,7 @@ func TestExactHistogramStats(t *testing.T) {
 				bounds := []float64{1_000, 10_000, 100_000}
 
 				dp := m.Histogram().DataPoints()
-				for i := 0; i < 2; i++ {
+				for i := range 2 {
 					p := dp.AppendEmpty()
 					p.ExplicitBounds().FromRaw(bounds)
 					counts := []uint64{0, 0, 0, 0}

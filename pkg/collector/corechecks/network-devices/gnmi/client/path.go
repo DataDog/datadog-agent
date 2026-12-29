@@ -6,6 +6,7 @@
 package client
 
 import (
+	"maps"
 	"strconv"
 	"strings"
 
@@ -89,9 +90,7 @@ func (p normalizedPath) cacheKey() CacheKey {
 	}
 	var elementKeys []map[string]string
 	for _, elem := range p.elements {
-		for name, value := range elem.keys {
-			keys[name] = value
-		}
+		maps.Copy(keys, elem.keys)
 	}
 	if len(keys) == 0 {
 		keys = nil

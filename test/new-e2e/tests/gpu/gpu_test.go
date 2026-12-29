@@ -156,10 +156,8 @@ func runGpuHostSuite(t *testing.T, gpuSystem systemName) {
 	}
 
 	suite := &gpuHostSuite{
-		gpuBaseSuite: gpuBaseSuite[environments.Host]{
-			provisioner: provisioner,
-			systemData:  systemData,
-		},
+		provisioner: provisioner,
+		systemData:  systemData,
 	}
 
 	e2e.Run(t, suite, suiteParams...)
@@ -208,10 +206,8 @@ func runGpuK8sSuite(t *testing.T, gpuSystem systemName) {
 	}
 
 	suite := &gpuK8sSuite{
-		gpuBaseSuite: gpuBaseSuite[gpuK8sEnvironment]{
-			provisioner: provisioner,
-			systemData:  systemData,
-		},
+		provisioner: provisioner,
+		systemData:  systemData,
 	}
 
 	e2e.Run(t, suite, suiteParams...)
@@ -511,7 +507,7 @@ func (v *gpuBaseSuite[Env]) TestGPUResourcesPublished() {
 	hostname := strings.TrimSpace(v.caps.Agent().Hostname())
 	v.Require().NotEmpty(hostname)
 	expected := make(map[string]gpuFields, len(uuids))
-	for _, line := range strings.Split(strings.TrimSpace(inventory), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(inventory), "\n") {
 		columns := strings.Split(line, ",")
 		v.Require().Len(columns, 4, "unexpected nvidia-smi inventory row: %q", line)
 		busID := strings.ToLower(strings.TrimSpace(columns[3]))

@@ -248,7 +248,7 @@ func TestAnalyzeWorkloadReusesCachedDataAsComputed(t *testing.T) {
 	}
 
 	dataCache.unused.Add("image:tag", newData([]sbomtypes.PackageWithInstalledFiles{{
-		Package:        sbomtypes.Package{Name: "shadow-utils"},
+		Name:           "shadow-utils",
 		InstalledFiles: []string{"/usr/bin/su"},
 	}}, false))
 
@@ -286,7 +286,7 @@ func TestAnalyzeWorkloadSkipsStoppedWorkload(t *testing.T) {
 	}
 
 	dataCache.unused.Add("image:tag", newData([]sbomtypes.PackageWithInstalledFiles{{
-		Package:        sbomtypes.Package{Name: "shadow-utils"},
+		Name:           "shadow-utils",
 		InstalledFiles: []string{"/usr/bin/su"},
 	}}, false))
 
@@ -551,7 +551,7 @@ func newHostSBOMResolver(t *testing.T) *Resolver {
 
 	r.hostSBOM = NewSBOM("", nil, "")
 	r.hostSBOM.setReport([]sbomtypes.PackageWithInstalledFiles{{
-		Package:        sbomtypes.Package{Name: "util-linux", Version: "2.40.4"},
+		Name: "util-linux", Version: "2.40.4",
 		InstalledFiles: []string{"/usr/bin/su", "/usr/share/doc/util-linux"},
 	}})
 	r.hostSBOM.state.Store(computedState)
@@ -591,7 +591,7 @@ func TestHostPackageVersion(t *testing.T) {
 	r := newHostSBOMResolver(t)
 	r.hostSBOM.usrMerged = true
 	r.hostSBOM.setReport([]sbomtypes.PackageWithInstalledFiles{{
-		Package:        sbomtypes.Package{Name: "openssh-server", Epoch: 1, Version: "9.9p1", Release: "3"},
+		Name: "openssh-server", Epoch: 1, Version: "9.9p1", Release: "3",
 		InstalledFiles: []string{"/lib/systemd/system/ssh.service"},
 	}})
 
@@ -709,16 +709,16 @@ func TestRefreshScanRescansHost(t *testing.T) {
 	r.failedSBOMGenerations = atomic.NewUint64(0)
 
 	utilLinux := sbomtypes.PackageWithInstalledFiles{
-		Package:        sbomtypes.Package{Name: "util-linux", Version: "2.40.4"},
+		Name: "util-linux", Version: "2.40.4",
 		InstalledFiles: []string{"/usr/bin/su"},
 	}
 	r.hostSBOM.setReport([]sbomtypes.PackageWithInstalledFiles{utilLinux, {
-		Package:        sbomtypes.Package{Name: "gzip", Version: "1.12"},
+		Name: "gzip", Version: "1.12",
 		InstalledFiles: []string{"/usr/bin/gzip"},
 	}})
 
 	r.sbomCollector = &rootRecorder{report: []sbomtypes.PackageWithInstalledFiles{utilLinux, {
-		Package:        sbomtypes.Package{Name: "gzip", Version: "1.13"},
+		Name: "gzip", Version: "1.13",
 		InstalledFiles: []string{"/usr/bin/gzip"},
 	}}}
 	r.refreshScan(r.hostSBOM)
@@ -757,7 +757,7 @@ func TestScanHostOnEmptyScan(t *testing.T) {
 		{
 			name: "packages indexed",
 			indexed: []sbomtypes.PackageWithInstalledFiles{{
-				Package:        sbomtypes.Package{Name: "util-linux", Version: "2.40.4"},
+				Name: "util-linux", Version: "2.40.4",
 				InstalledFiles: []string{"/usr/bin/su"},
 			}},
 			wantErr: true,
@@ -819,10 +819,10 @@ func TestRescanHostOnCheck(t *testing.T) {
 			r.sbomGenerations = atomic.NewUint64(0)
 			r.failedSBOMGenerations = atomic.NewUint64(0)
 			r.sbomCollector = &fingerprinted{
-				rootRecorder: rootRecorder{report: []sbomtypes.PackageWithInstalledFiles{{
-					Package:        sbomtypes.Package{Name: "gzip", Version: "1.13"},
+				report: []sbomtypes.PackageWithInstalledFiles{{
+					Name: "gzip", Version: "1.13",
 					InstalledFiles: []string{"/usr/bin/gzip"},
-				}}},
+				}},
 				fingerprint: "dbs",
 			}
 			r.hostFingerprint, r.hostScanned = tt.fingerprint, tt.scanned
@@ -859,7 +859,7 @@ func (s *writingScanner) Fingerprint(string) string { return s.fingerprint }
 func (s *writingScanner) ScanInstalledPackages(context.Context, string) ([]sbomtypes.PackageWithInstalledFiles, error) {
 	s.fingerprint = "written"
 	return []sbomtypes.PackageWithInstalledFiles{{
-		Package:        sbomtypes.Package{Name: "gzip", Version: "1.13"},
+		Name: "gzip", Version: "1.13",
 		InstalledFiles: []string{"/usr/bin/gzip"},
 	}}, nil
 }
@@ -896,7 +896,7 @@ func (s *blockingScanner) ScanInstalledPackages(context.Context, string) ([]sbom
 	s.started <- struct{}{}
 	<-s.release
 	return []sbomtypes.PackageWithInstalledFiles{{
-		Package:        sbomtypes.Package{Name: "gzip", Version: "1.13"},
+		Name: "gzip", Version: "1.13",
 		InstalledFiles: []string{"/usr/bin/gzip"},
 	}}, nil
 }
@@ -937,7 +937,7 @@ func TestScanHostHoldsScanLock(t *testing.T) {
 func TestDataKeyedByPackageDatabases(t *testing.T) {
 	r := &Resolver{dataCache: newTestDataCache(t, 10)}
 	report := []sbomtypes.PackageWithInstalledFiles{{
-		Package:        sbomtypes.Package{Name: "openssl", Version: "3.0.15"},
+		Name: "openssl", Version: "3.0.15",
 		InstalledFiles: []string{"/usr/bin/openssl"},
 	}}
 
@@ -988,7 +988,7 @@ func TestRescanKeepsScanOfOldDatabases(t *testing.T) {
 			r := newCacheResolver(t)
 			r.scanChan = make(chan *SBOM, 1)
 			report := []sbomtypes.PackageWithInstalledFiles{{
-				Package:        sbomtypes.Package{Name: "gzip"},
+				Name:           "gzip",
 				InstalledFiles: []string{"/usr/bin/gzip"},
 			}}
 
@@ -1020,12 +1020,12 @@ func TestRescanKeepsScanOfOldDatabases(t *testing.T) {
 // indexes the new packages, and that lookups find no package while it runs.
 func TestRescanAfterPackageChange(t *testing.T) {
 	coreutils := sbomtypes.PackageWithInstalledFiles{
-		Package:        sbomtypes.Package{Name: "coreutils", Version: "9.4", Release: "3ubuntu6"},
+		Name: "coreutils", Version: "9.4", Release: "3ubuntu6",
 		InstalledFiles: []string{"/usr/bin/cat"},
 	}
 	gzip := func(release string) sbomtypes.PackageWithInstalledFiles {
 		return sbomtypes.PackageWithInstalledFiles{
-			Package:        sbomtypes.Package{Name: "gzip", Version: "1.12", Release: release},
+			Name: "gzip", Version: "1.12", Release: release,
 			InstalledFiles: []string{"/usr/bin/gzip"},
 		}
 	}

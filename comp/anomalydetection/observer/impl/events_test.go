@@ -19,10 +19,6 @@ import (
 	reporterdef "github.com/DataDog/datadog-agent/comp/anomalydetection/reporter/def"
 )
 
-func testSeriesRef(ref observerdef.SeriesRef) *observerdef.SeriesRef {
-	return &ref
-}
-
 // collectingSink collects all events for test assertions.
 type collectingSink struct {
 	mu     sync.Mutex
@@ -201,8 +197,8 @@ func TestAdvanceEmitsAdvanceCompletedEvent(t *testing.T) {
 
 func TestAdvanceEmitsAnomalyCreatedEvents(t *testing.T) {
 	anomalies := []observerdef.Anomaly{
-		{Source: observerdef.SeriesDescriptor{Name: "cpu"}, SourceRef: testSeriesRef(1), DetectorName: "test", Timestamp: 99},
-		{Source: observerdef.SeriesDescriptor{Name: "mem"}, SourceRef: testSeriesRef(2), DetectorName: "test", Timestamp: 99},
+		{Source: observerdef.SeriesDescriptor{Name: "cpu"}, SourceRef: new(observerdef.SeriesRef(1)), DetectorName: "test", Timestamp: 99},
+		{Source: observerdef.SeriesDescriptor{Name: "mem"}, SourceRef: new(observerdef.SeriesRef(2)), DetectorName: "test", Timestamp: 99},
 	}
 
 	e := mustNewEngine(engineConfig{
@@ -725,8 +721,8 @@ func TestAnomalyDedupUsesSeriesRef(t *testing.T) {
 
 func TestAnomalyDedupKeyDistinguishesDetectors(t *testing.T) {
 	anomalies := []observerdef.Anomaly{
-		{Source: observerdef.SeriesDescriptor{Name: "cpu"}, SourceRef: testSeriesRef(1), DetectorName: "scanmw", Timestamp: 100},
-		{Source: observerdef.SeriesDescriptor{Name: "cpu"}, SourceRef: testSeriesRef(1), DetectorName: "scanwelch", Timestamp: 100},
+		{Source: observerdef.SeriesDescriptor{Name: "cpu"}, SourceRef: new(observerdef.SeriesRef(1)), DetectorName: "scanmw", Timestamp: 100},
+		{Source: observerdef.SeriesDescriptor{Name: "cpu"}, SourceRef: new(observerdef.SeriesRef(1)), DetectorName: "scanwelch", Timestamp: 100},
 	}
 	e := mustNewEngine(engineConfig{
 		storage: newTimeSeriesStorage(), trackAnomalyHistory: true,
@@ -752,8 +748,8 @@ func TestAnomalyFingerprintUsesSourceAndTime(t *testing.T) {
 
 func TestLogDerivedAnomaliesWithDifferentSourcesDoNotCollide(t *testing.T) {
 	anomalies := []observerdef.Anomaly{
-		{Source: observerdef.SeriesDescriptor{Namespace: "log_pattern_extractor", Name: "pattern.a.count"}, SourceRef: testSeriesRef(1), DetectorName: "log_detector", Timestamp: 100},
-		{Source: observerdef.SeriesDescriptor{Namespace: "log_pattern_extractor", Name: "pattern.b.count"}, SourceRef: testSeriesRef(2), DetectorName: "log_detector", Timestamp: 100},
+		{Source: observerdef.SeriesDescriptor{Namespace: "log_pattern_extractor", Name: "pattern.a.count"}, SourceRef: new(observerdef.SeriesRef(1)), DetectorName: "log_detector", Timestamp: 100},
+		{Source: observerdef.SeriesDescriptor{Namespace: "log_pattern_extractor", Name: "pattern.b.count"}, SourceRef: new(observerdef.SeriesRef(2)), DetectorName: "log_detector", Timestamp: 100},
 	}
 	e := mustNewEngine(engineConfig{
 		storage: newTimeSeriesStorage(), trackAnomalyHistory: true,
@@ -769,13 +765,13 @@ func TestAnomalyDedupIsConsistentAcrossHistoryAndEvents(t *testing.T) {
 	anomalies := []observerdef.Anomaly{
 		{
 			Source:       observerdef.SeriesDescriptor{Name: "cpu"},
-			SourceRef:    testSeriesRef(1),
+			SourceRef:    new(observerdef.SeriesRef(1)),
 			DetectorName: "test_detector",
 			Timestamp:    100,
 		},
 		{
 			Source:       observerdef.SeriesDescriptor{Name: "cpu"},
-			SourceRef:    testSeriesRef(1),
+			SourceRef:    new(observerdef.SeriesRef(1)),
 			DetectorName: "test_detector",
 			Timestamp:    100,
 		},

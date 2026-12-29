@@ -56,10 +56,8 @@ func (f *fakePodWmeta) sendUnset(podUIDs ...string) {
 		events = append(events, workloadmeta.Event{
 			Type: workloadmeta.EventTypeUnset,
 			Entity: &workloadmeta.KubernetesPod{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesPod,
-					ID:   uid,
-				},
+				Kind: workloadmeta.KindKubernetesPod,
+				ID:   uid,
 			},
 		})
 	}
@@ -136,17 +134,13 @@ func makeTestPod(uid, name string, annotations, labels map[string]string, contai
 		})
 	}
 	return &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   uid,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:        name,
-			Namespace:   "default",
-			Annotations: annotations,
-			Labels:      labels,
-		},
-		Containers: containers,
+		Kind:        workloadmeta.KindKubernetesPod,
+		ID:          uid,
+		Name:        name,
+		Namespace:   "default",
+		Annotations: annotations,
+		Labels:      labels,
+		Containers:  containers,
 	}
 }
 

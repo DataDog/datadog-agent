@@ -14,7 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/DataDog/datadog-agent/comp/core"
@@ -36,7 +35,7 @@ func mockedWorkloadmeta(t *testing.T) workloadmetamock.Mock {
 
 func podWithContainer(name string, uid types.UID, containerID string) *corev1.Pod {
 	return &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "test-namespace", UID: uid},
+		Name: name, Namespace: "test-namespace", UID: uid,
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{{Name: "c1"}},
 		},

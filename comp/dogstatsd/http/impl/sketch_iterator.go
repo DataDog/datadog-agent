@@ -54,12 +54,10 @@ type sketchIterator struct {
 
 func newSketchIterator(reader *stream.Reader, origin origin, hostname string, filterList metricname.Matcher) *sketchIterator {
 	return &sketchIterator{
-		iteratorCommon: iteratorCommon{
-			reader:     reader,
-			origin:     origin,
-			hostname:   hostname,
-			filterList: filterList,
-		},
+		reader:     reader,
+		origin:     origin,
+		hostname:   hostname,
+		filterList: filterList,
 	}
 }
 

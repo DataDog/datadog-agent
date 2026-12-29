@@ -372,10 +372,8 @@ func (c *OTTLContext) hasDuplicateNames(value *fastjson.Value) bool {
 	switch value.Type() {
 	case fastjson.TypeArray:
 		array, _ := value.Array()
-		for _, child := range array {
-			if c.hasDuplicateNames(child) {
-				return true
-			}
+		if slices.ContainsFunc(array, c.hasDuplicateNames) {
+			return true
 		}
 	case fastjson.TypeObject:
 		object, _ := value.Object()

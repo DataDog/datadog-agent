@@ -68,13 +68,11 @@ func startCompliance(ctx context.Context, senderManager sender.SenderManager, wm
 		RuleFilter: func(rule *compliance.Rule) bool {
 			return rule.HasScope(compliance.KubernetesClusterScope)
 		},
-		ResolverOptions: compliance.ResolverOptions{
-			Hostname:           hname,
-			HostRoot:           os.Getenv("HOST_ROOT"),
-			DockerProvider:     compliance.DefaultDockerProvider,
-			LinuxAuditProvider: compliance.DefaultLinuxAuditProvider,
-			KubernetesProvider: wrapKubernetesClient(apiCl, isLeader),
-		},
+		Hostname:           hname,
+		HostRoot:           os.Getenv("HOST_ROOT"),
+		DockerProvider:     compliance.DefaultDockerProvider,
+		LinuxAuditProvider: compliance.DefaultLinuxAuditProvider,
+		KubernetesProvider: wrapKubernetesClient(apiCl, isLeader),
 	})
 	err = agent.Start()
 	if err != nil {

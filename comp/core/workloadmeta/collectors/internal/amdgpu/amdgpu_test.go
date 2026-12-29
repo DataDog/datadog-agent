@@ -85,8 +85,8 @@ func TestPullReportsGPUEntities(t *testing.T) {
 	gpu, err := store.GetGPU("000074a1-0000-1000-80c0-ffee00c0ffee")
 	require.NoError(t, err)
 	assert.Equal(t, &workloadmeta.GPU{
-		EntityID:      workloadmeta.EntityID{Kind: workloadmeta.KindGPU, ID: "000074a1-0000-1000-80c0-ffee00c0ffee"},
-		EntityMeta:    workloadmeta.EntityMeta{Name: "AMD Instinct MI300X"},
+		Kind: workloadmeta.KindGPU, ID: "000074a1-0000-1000-80c0-ffee00c0ffee",
+		Name:          "AMD Instinct MI300X",
 		Vendor:        "amd",
 		Device:        "AMD Instinct MI300X",
 		GPUType:       "mi300x",

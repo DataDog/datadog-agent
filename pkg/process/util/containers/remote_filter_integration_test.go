@@ -218,16 +218,16 @@ func (e *remoteFilterEnv) addContainer(namespace, name string, labels map[string
 	podID := workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: containerID + "-pod-uid"}
 	e.containers[containerID] = namespace + "/" + name
 	e.wmeta.Set(&workloadmeta.Container{
-		EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
-		EntityMeta: workloadmeta.EntityMeta{Name: name},
-		Owner:      &podID,
-		Image:      workloadmeta.ContainerImage{RawName: name, Name: name, ShortName: name},
-		Runtime:    workloadmeta.ContainerRuntimeContainerd,
-		State:      workloadmeta.ContainerState{Running: true, Status: workloadmeta.ContainerStatusRunning},
+		Kind: workloadmeta.KindContainer, ID: containerID,
+		Name:    name,
+		Owner:   &podID,
+		Image:   workloadmeta.ContainerImage{RawName: name, Name: name, ShortName: name},
+		Runtime: workloadmeta.ContainerRuntimeContainerd,
+		State:   workloadmeta.ContainerState{Running: true, Status: workloadmeta.ContainerStatusRunning},
 	})
 	e.wmeta.Set(&workloadmeta.KubernetesPod{
-		EntityID:   podID,
-		EntityMeta: workloadmeta.EntityMeta{Name: name + "-pod", Namespace: namespace, Labels: labels},
+		EntityID: podID,
+		Name:     name + "-pod", Namespace: namespace, Labels: labels,
 		Containers: []workloadmeta.OrchestratorContainer{{ID: containerID, Name: name}},
 	})
 }

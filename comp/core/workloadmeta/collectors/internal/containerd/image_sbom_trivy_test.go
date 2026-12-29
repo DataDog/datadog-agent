@@ -103,7 +103,7 @@ func TestProcessScanResultLogLevel(t *testing.T) {
 
 			c.processScanResult(t.Context(), sbom.ScanResult{
 				ImgMeta: &workloadmeta.ContainerImageMetadata{
-					EntityMeta: workloadmeta.EntityMeta{Name: tt.imageName, Namespace: namespace},
+					Name: tt.imageName, Namespace: namespace,
 				},
 				Report: emptyReport{},
 			})

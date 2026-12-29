@@ -539,14 +539,12 @@ logs_config:
 	<-obs.subEntered
 
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for range 50 {
 			r := comp.AcquireScope(severityeventsdef.ScopeKeyForService("churn"))
 			r()
 		}
-	}()
+	})
 	keepKey := severityeventsdef.ScopeKeyForService("kept-until-fail")
 	releaseKeep := comp.AcquireScope(keepKey)
 	defer releaseKeep()
@@ -705,14 +703,12 @@ logs_config:
 	key := severityeventsdef.ScopeKeyForService("checkout")
 	var wg sync.WaitGroup
 	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for range 50 {
 				release := provides.Comp.AcquireScope(key)
 				release()
 			}
-		}()
+		})
 	}
 	wg.Wait()
 

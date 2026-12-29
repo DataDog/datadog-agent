@@ -326,7 +326,7 @@ func (s *spotSchedulingSuite) createTestNamespace() {
 		s.testNamespace = s.testNamespace[:63]
 	}
 	_, err := s.kubeClient.CoreV1().Namespaces().Create(s.T().Context(), &corev1.Namespace{
-		ObjectMeta: metav1.ObjectMeta{Name: s.testNamespace},
+		Name: s.testNamespace,
 	}, metav1.CreateOptions{})
 	s.Require().NoError(err)
 }

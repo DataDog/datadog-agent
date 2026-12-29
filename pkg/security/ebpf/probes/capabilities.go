@@ -16,46 +16,32 @@ import (
 func getCapabilitiesMonitoringProbes() []*manager.Probe {
 	return []*manager.Probe{
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_security_capable",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_security_capable",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "rethook_security_capable",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "rethook_security_capable",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_capable",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_capable",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_netlink_capable",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_netlink_capable",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_override_creds",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_override_creds",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_revert_creds",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_revert_creds",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "capabilities_usage_ticker",
-			},
+			UID:               SecurityAgentUID,
+			EBPFFuncName:      "capabilities_usage_ticker",
 			SampleFrequency:   1,
 			PerfEventType:     unix.PERF_TYPE_SOFTWARE,
 			PerfEventConfig:   unix.PERF_COUNT_SW_CPU_CLOCK,

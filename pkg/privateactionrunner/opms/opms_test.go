@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -521,9 +522,7 @@ func TestPublishTaskUpdateSendsSealedOAuth2Tokens(t *testing.T) {
 				require.NoError(t, json.Unmarshal(<-bodies, &request))
 				assert.Equal(t, test.wantID, request.Data.ID)
 				want := map[string]any{}
-				for k, v := range test.wantPayload {
-					want[k] = v
-				}
+				maps.Copy(want, test.wantPayload)
 				if sealed.value != nil {
 					want["systems_output"] = map[string]any{"sealed_oauth2_tokens": "c2VhbGVk"}
 				}

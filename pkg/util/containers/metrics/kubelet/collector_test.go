@@ -24,7 +24,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 	kutil "github.com/DataDog/datadog-agent/pkg/util/kubernetes/kubelet"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/kubelet/mock"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -44,14 +43,10 @@ func TestKubeletCollectorLinux(t *testing.T) {
 	// Has containers kubedns, prometheus-to-sd, sidecar, dnsmasq
 	setStatsSummaryFromFile(t, "./testdata/statsSummaryLinux.json", kubeletMock)
 	metadataStore.Set(&workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   "c84eb7fb-09f2-11ea-abb1-42010a84017a",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "kube-dns-5877696fb4-m6cvp",
-			Namespace: "kube-system",
-		},
+		Kind:      workloadmeta.KindKubernetesPod,
+		ID:        "c84eb7fb-09f2-11ea-abb1-42010a84017a",
+		Name:      "kube-dns-5877696fb4-m6cvp",
+		Namespace: "kube-system",
 		Containers: []workloadmeta.OrchestratorContainer{
 			{
 				ID:   "cID1",
@@ -69,8 +64,8 @@ func TestKubeletCollectorLinux(t *testing.T) {
 	})
 
 	kubeletCollector := &kubeletCollector{
-		kubeletClient:          kubeletMock,
-		podContainerIDResolver: podContainerIDResolver{metadataStore: metadataStore},
+		kubeletClient: kubeletMock,
+		metadataStore: metadataStore,
 	}
 
 	// On first `GetCoreContainerStats`, the full data is read and cache is filled
@@ -84,14 +79,14 @@ func TestKubeletCollectorLinux(t *testing.T) {
 	assert.Equal(t, &provider.ContainerStats{
 		Timestamp: expectedTime,
 		CPU: &provider.ContainerCPUStats{
-			Total: pointer.Ptr(194414788585.0),
+			Total: new(194414788585.0),
 		},
 		Memory: &provider.ContainerMemStats{
-			UsageTotal: pointer.Ptr(12713984.0),
-			RSS:        pointer.Ptr(12238848.0),
-			WorkingSet: pointer.Ptr(12713984.0),
-			Pgfault:    pointer.Ptr(13101.0),
-			Pgmajfault: pointer.Ptr(12.0),
+			UsageTotal: new(12713984.0),
+			RSS:        new(12238848.0),
+			WorkingSet: new(12713984.0),
+			Pgfault:    new(13101.0),
+			Pgmajfault: new(12.0),
 		},
 	}, cID1Stats)
 
@@ -102,14 +97,14 @@ func TestKubeletCollectorLinux(t *testing.T) {
 	assert.Equal(t, &provider.ContainerStats{
 		Timestamp: expectedTime,
 		CPU: &provider.ContainerCPUStats{
-			Total: pointer.Ptr(12460233103.0),
+			Total: new(12460233103.0),
 		},
 		Memory: &provider.ContainerMemStats{
-			UsageTotal: pointer.Ptr(6705152.0),
-			RSS:        pointer.Ptr(6119424.0),
-			WorkingSet: pointer.Ptr(6705152.0),
-			Pgfault:    pointer.Ptr(9603.0),
-			Pgmajfault: pointer.Ptr(42.0),
+			UsageTotal: new(6705152.0),
+			RSS:        new(6119424.0),
+			WorkingSet: new(6705152.0),
+			Pgfault:    new(9603.0),
+			Pgmajfault: new(42.0),
 		},
 	}, cID2Stats)
 
@@ -120,29 +115,29 @@ func TestKubeletCollectorLinux(t *testing.T) {
 	assert.Equal(t, &provider.ContainerStats{
 		Timestamp: expectedTime,
 		CPU: &provider.ContainerCPUStats{
-			Total: pointer.Ptr(139979939975.0),
+			Total: new(139979939975.0),
 		},
 		Memory: &provider.ContainerMemStats{
-			UsageTotal: pointer.Ptr(11325440.0),
-			RSS:        pointer.Ptr(10797056.0),
-			WorkingSet: pointer.Ptr(11325440.0),
-			Pgfault:    pointer.Ptr(7722.0),
-			Pgmajfault: pointer.Ptr(7.0),
+			UsageTotal: new(11325440.0),
+			RSS:        new(10797056.0),
+			WorkingSet: new(11325440.0),
+			Pgfault:    new(7722.0),
+			Pgmajfault: new(7.0),
 		},
 	}, cID3Stats)
 
 	// Test network stats
 	expectedPodNetworkStats := &provider.ContainerNetworkStats{
 		Timestamp: expectedTime,
-		BytesRcvd: pointer.Ptr(254942755.0),
-		BytesSent: pointer.Ptr(137422821.0),
+		BytesRcvd: new(254942755.0),
+		BytesSent: new(137422821.0),
 		Interfaces: map[string]provider.InterfaceNetStats{
 			"eth0": {
-				BytesRcvd: pointer.Ptr(254942755.0),
-				BytesSent: pointer.Ptr(137422821.0),
+				BytesRcvd: new(254942755.0),
+				BytesSent: new(137422821.0),
 			},
 		},
-		NetworkIsolationGroupID: pointer.Ptr(uint64(17659160645723176180)),
+		NetworkIsolationGroupID: new(uint64(17659160645723176180)),
 	}
 
 	cID3NetworkStats, err := kubeletCollector.GetContainerNetworkStats("", "cID3", time.Minute)
@@ -176,14 +171,10 @@ func TestKubeletCollectorWindows(t *testing.T) {
 	// Has containers trace-agent, agent, process-agent
 	setStatsSummaryFromFile(t, "./testdata/statsSummaryWindows.json", kubeletMock)
 	metadataStore.Set(&workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   "8ddf0e3f-ac6c-4d44-87d7-0bc41f6729ec",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "dd-datadog-lbvkl",
-			Namespace: "default",
-		},
+		Kind:      workloadmeta.KindKubernetesPod,
+		ID:        "8ddf0e3f-ac6c-4d44-87d7-0bc41f6729ec",
+		Name:      "dd-datadog-lbvkl",
+		Namespace: "default",
 		Containers: []workloadmeta.OrchestratorContainer{
 			{
 				ID:   "cID1",
@@ -193,8 +184,8 @@ func TestKubeletCollectorWindows(t *testing.T) {
 	})
 
 	kubeletCollector := &kubeletCollector{
-		kubeletClient:          kubeletMock,
-		podContainerIDResolver: podContainerIDResolver{metadataStore: metadataStore},
+		kubeletClient: kubeletMock,
+		metadataStore: metadataStore,
 	}
 
 	// On first `GetCoreContainerStats`, the full data is read and cache is filled
@@ -205,11 +196,11 @@ func TestKubeletCollectorWindows(t *testing.T) {
 	assert.Equal(t, &provider.ContainerStats{
 		Timestamp: expectedTime,
 		CPU: &provider.ContainerCPUStats{
-			Total: pointer.Ptr(9359375000.0),
+			Total: new(9359375000.0),
 		},
 		Memory: &provider.ContainerMemStats{
-			UsageTotal:        pointer.Ptr(65474560.0),
-			PrivateWorkingSet: pointer.Ptr(65474560.0),
+			UsageTotal:        new(65474560.0),
+			PrivateWorkingSet: new(65474560.0),
 		},
 	}, cID1Stats)
 }
@@ -226,14 +217,10 @@ func TestContainerIDForPodUIDAndContName(t *testing.T) {
 		{
 			name: "pod with container",
 			pod: &workloadmeta.KubernetesPod{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesPod,
-					ID:   "c84eb7fb-09f2-11ea-abb1-42010a84017a",
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:      "kube-dns-5877696fb4-m6cvp",
-					Namespace: "kube-system",
-				},
+				Kind:      workloadmeta.KindKubernetesPod,
+				ID:        "c84eb7fb-09f2-11ea-abb1-42010a84017a",
+				Name:      "kube-dns-5877696fb4-m6cvp",
+				Namespace: "kube-system",
 				Containers: []workloadmeta.OrchestratorContainer{
 					{
 						ID:   "cID1",
@@ -249,14 +236,10 @@ func TestContainerIDForPodUIDAndContName(t *testing.T) {
 		{
 			name: "pod with init container",
 			pod: &workloadmeta.KubernetesPod{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesPod,
-					ID:   "c84eb7fb-09f2-11ea-abb1-42010a84017a",
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:      "kube-dns-5877696fb4-m6cvp",
-					Namespace: "kube-system",
-				},
+				Kind:      workloadmeta.KindKubernetesPod,
+				ID:        "c84eb7fb-09f2-11ea-abb1-42010a84017a",
+				Name:      "kube-dns-5877696fb4-m6cvp",
+				Namespace: "kube-system",
 				InitContainers: []workloadmeta.OrchestratorContainer{
 					{
 						ID:   "cID1",
@@ -272,14 +255,10 @@ func TestContainerIDForPodUIDAndContName(t *testing.T) {
 		{
 			name: "pod with ephemeral container",
 			pod: &workloadmeta.KubernetesPod{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesPod,
-					ID:   "c84eb7fb-09f2-11ea-abb1-42010a84017a",
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:      "kube-dns-5877696fb4-m6cvp",
-					Namespace: "kube-system",
-				},
+				Kind:      workloadmeta.KindKubernetesPod,
+				ID:        "c84eb7fb-09f2-11ea-abb1-42010a84017a",
+				Name:      "kube-dns-5877696fb4-m6cvp",
+				Namespace: "kube-system",
 				EphemeralContainers: []workloadmeta.OrchestratorContainer{
 					{
 						ID:   "ephemeralID",
@@ -295,10 +274,8 @@ func TestContainerIDForPodUIDAndContName(t *testing.T) {
 		{
 			name: "native sidecar found without init flag",
 			pod: &workloadmeta.KubernetesPod{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesPod,
-					ID:   "c84eb7fb-09f2-11ea-abb1-42010a84017a",
-				},
+				Kind: workloadmeta.KindKubernetesPod,
+				ID:   "c84eb7fb-09f2-11ea-abb1-42010a84017a",
 				Containers: []workloadmeta.OrchestratorContainer{
 					{
 						ID:   "appID",
@@ -320,10 +297,8 @@ func TestContainerIDForPodUIDAndContName(t *testing.T) {
 		{
 			name: "init flag ignored for regular container",
 			pod: &workloadmeta.KubernetesPod{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesPod,
-					ID:   "c84eb7fb-09f2-11ea-abb1-42010a84017a",
-				},
+				Kind: workloadmeta.KindKubernetesPod,
+				ID:   "c84eb7fb-09f2-11ea-abb1-42010a84017a",
 				Containers: []workloadmeta.OrchestratorContainer{
 					{
 						ID:   "appID",
@@ -345,10 +320,8 @@ func TestContainerIDForPodUIDAndContName(t *testing.T) {
 		{
 			name: "init flag ignored for ephemeral container",
 			pod: &workloadmeta.KubernetesPod{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesPod,
-					ID:   "c84eb7fb-09f2-11ea-abb1-42010a84017a",
-				},
+				Kind: workloadmeta.KindKubernetesPod,
+				ID:   "c84eb7fb-09f2-11ea-abb1-42010a84017a",
 				EphemeralContainers: []workloadmeta.OrchestratorContainer{
 					{
 						ID:   "ephemeralID",
@@ -364,10 +337,8 @@ func TestContainerIDForPodUIDAndContName(t *testing.T) {
 		{
 			name: "container name not in pod",
 			pod: &workloadmeta.KubernetesPod{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesPod,
-					ID:   "c84eb7fb-09f2-11ea-abb1-42010a84017a",
-				},
+				Kind: workloadmeta.KindKubernetesPod,
+				ID:   "c84eb7fb-09f2-11ea-abb1-42010a84017a",
 				Containers: []workloadmeta.OrchestratorContainer{
 					{
 						ID:   "appID",
@@ -407,8 +378,8 @@ func TestContainerIDForPodUIDAndContName(t *testing.T) {
 			}
 
 			kubeletCollector := &kubeletCollector{
-				kubeletClient:          kubeletMock,
-				podContainerIDResolver: podContainerIDResolver{metadataStore: metadataStore},
+				kubeletClient: kubeletMock,
+				metadataStore: metadataStore,
 			}
 
 			cid, err := kubeletCollector.ContainerIDForPodUIDAndContName(tt.podUID, tt.contName, tt.initCont, time.Minute)
@@ -509,10 +480,8 @@ func TestNewKubeletCollector(t *testing.T) {
 				workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 			))
 			metadataStore.Set(&workloadmeta.KubernetesPod{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesPod,
-					ID:   "pod-uid",
-				},
+				Kind: workloadmeta.KindKubernetesPod,
+				ID:   "pod-uid",
 				Containers: []workloadmeta.OrchestratorContainer{
 					{ID: "container-id", Name: "app"},
 				},

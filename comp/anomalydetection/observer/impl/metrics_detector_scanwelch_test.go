@@ -246,7 +246,7 @@ func TestScanWelch_OnsetLocalization_RightEdgeStep(t *testing.T) {
 	d := testScanWelchDetector()
 	storage := newTimeSeriesStorage()
 
-	for i := 0; i < 49; i++ {
+	for i := range 49 {
 		storage.Add("ns", "metric", 50, int64(i+1), nil)
 	}
 	for i := 49; i < 60; i++ {
@@ -265,7 +265,7 @@ func TestScanWelch_OnsetLocalization_SlightBaselineDriftBeforeStep(t *testing.T)
 	d := testScanWelchDetector()
 	storage := newTimeSeriesStorage()
 
-	for i := 0; i < 30; i++ {
+	for i := range 30 {
 		storage.Add("ns", "metric", 10.0, int64(i+1), nil)
 	}
 	for i := 30; i < 40; i++ {
@@ -290,7 +290,7 @@ func TestScanWelch_OnsetLocalization_GradualRampStopsAtFirstDeparture(t *testing
 	d := testScanWelchDetector()
 	storage := newTimeSeriesStorage()
 
-	for i := 0; i < 30; i++ {
+	for i := range 30 {
 		val := 9.5
 		if i%2 == 1 {
 			val = 10.5
@@ -317,7 +317,7 @@ func TestScanWelch_OnsetLocalization_DownwardStepFreeze(t *testing.T) {
 	d := testScanWelchDetector()
 	storage := newTimeSeriesStorage()
 
-	for i := 0; i < 30; i++ {
+	for i := range 30 {
 		storage.Add("ns", "metric", 10.0, int64(i+1), nil)
 	}
 	for i := 30; i < 40; i++ {
@@ -339,7 +339,7 @@ func TestScanWelch_OnsetLocalization_IgnoresIsolatedPreFaultSpike(t *testing.T) 
 	d := testScanWelchDetector()
 	storage := newTimeSeriesStorage()
 
-	for i := 0; i < 30; i++ {
+	for i := range 30 {
 		storage.Add("ns", "metric", 10.0, int64(i+1), nil)
 	}
 	for i := 30; i < 40; i++ {

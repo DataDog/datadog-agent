@@ -165,10 +165,8 @@ func TestRetryLogic_Error(t *testing.T) {
 				// Store the image
 				imageID := "id"
 				workloadmetaStore.Set(&workloadmeta.ContainerImageMetadata{
-					EntityID: workloadmeta.EntityID{
-						ID:   imageID,
-						Kind: workloadmeta.KindContainerImageMetadata,
-					},
+					ID:   imageID,
+					Kind: workloadmeta.KindContainerImageMetadata,
 				})
 
 				// Create a mock collector
@@ -231,10 +229,8 @@ func TestRetryLogic_NotSupported(t *testing.T) {
 
 		imageID := "id"
 		workloadmetaStore.Set(&workloadmeta.ContainerImageMetadata{
-			EntityID: workloadmeta.EntityID{
-				ID:   imageID,
-				Kind: workloadmeta.KindContainerImageMetadata,
-			},
+			ID:   imageID,
+			Kind: workloadmeta.KindContainerImageMetadata,
 		})
 
 		cfg := configmock.New(t)
@@ -304,16 +300,12 @@ func TestRetryLogic_OSFallback(t *testing.T) {
 
 				imageID := "id"
 				workloadmetaStore.Set(&workloadmeta.ContainerImageMetadata{
-					EntityID: workloadmeta.EntityID{
-						ID:   imageID,
-						Kind: workloadmeta.KindContainerImageMetadata,
-					},
+					ID:   imageID,
+					Kind: workloadmeta.KindContainerImageMetadata,
 				})
 				workloadmetaStore.Set(&workloadmeta.Container{
-					EntityID: workloadmeta.EntityID{
-						ID:   imageID,
-						Kind: workloadmeta.KindContainer,
-					},
+					ID:    imageID,
+					Kind:  workloadmeta.KindContainer,
 					State: workloadmeta.ContainerState{Running: true},
 				})
 
@@ -377,10 +369,8 @@ func TestRetryLogic_ImageDeleted(t *testing.T) {
 		// Store the image
 		imageID := "id"
 		img := &workloadmeta.ContainerImageMetadata{
-			EntityID: workloadmeta.EntityID{
-				ID:   imageID,
-				Kind: workloadmeta.KindContainerImageMetadata,
-			},
+			ID:   imageID,
+			Kind: workloadmeta.KindContainerImageMetadata,
 		}
 		workloadmetaStore.Set(img)
 
@@ -483,8 +473,8 @@ func TestRetryLogic_ContainerStopped(t *testing.T) {
 		))
 		container := func(id string, running bool) *workloadmeta.Container {
 			return &workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: id},
-				State:    workloadmeta.ContainerState{Running: running},
+				Kind: workloadmeta.KindContainer, ID: id,
+				State: workloadmeta.ContainerState{Running: running},
 			}
 		}
 		workloadmetaStore.Set(container("running", true))
@@ -550,7 +540,7 @@ func TestProcessScanAttachesImage(t *testing.T) {
 	scanner := NewScanner(configmock.New(t), map[string]collectors.Collector{"mock": collector}, option.None[workloadmeta.Component]())
 	defer scanner.scanQueue.ShutDown()
 
-	imgMeta := &workloadmeta.ContainerImageMetadata{EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainerImageMetadata, ID: "id"}}
+	imgMeta := &workloadmeta.ContainerImageMetadata{Kind: workloadmeta.KindContainerImageMetadata, ID: "id"}
 	scanner.processScan(t.Context(), &scanRequest{collectorName: "mock", id: "id"}, imgMeta, collector)
 
 	result := <-resultCh
@@ -573,10 +563,8 @@ func TestRetryChannelFull(t *testing.T) {
 		// Store the image
 		imageID := "id"
 		workloadmetaStore.Set(&workloadmeta.ContainerImageMetadata{
-			EntityID: workloadmeta.EntityID{
-				ID:   imageID,
-				Kind: workloadmeta.KindContainerImageMetadata,
-			},
+			ID:   imageID,
+			Kind: workloadmeta.KindContainerImageMetadata,
 		})
 
 		// Create a mock collector
@@ -761,8 +749,8 @@ func TestImageScanPublishedSBOM(t *testing.T) {
 				))
 				image := func(s *workloadmeta.CompressedSBOM) *workloadmeta.ContainerImageMetadata {
 					return &workloadmeta.ContainerImageMetadata{
-						EntityID: workloadmeta.EntityID{ID: "id", Kind: workloadmeta.KindContainerImageMetadata},
-						SBOM:     s,
+						ID: "id", Kind: workloadmeta.KindContainerImageMetadata,
+						SBOM: s,
 					}
 				}
 				store.Set(image(tt.published))

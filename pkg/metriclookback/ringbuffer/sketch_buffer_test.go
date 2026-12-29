@@ -20,15 +20,15 @@ func TestSketchBufferRetainsContextPerPoint(t *testing.T) {
 	source := Source{Kind: SourceDogStatsDBucketed}
 
 	require.NoError(t, buffer.AppendSketchSeries(t.Context(), source, &metrics.SketchSeries{
-		DistributionMetadata: metrics.DistributionMetadata{Name: "dist.a"},
+		Name: "dist.a",
 		Points: []metrics.SketchPoint{
 			{Ts: 10, Sketch: testRetainedSketchData(1)},
 			{Ts: 11, Sketch: testRetainedSketchData(2)},
 		},
 	}))
 	require.NoError(t, buffer.AppendSketchSeries(t.Context(), source, &metrics.SketchSeries{
-		DistributionMetadata: metrics.DistributionMetadata{Name: "dist.b"},
-		Points:               []metrics.SketchPoint{{Ts: 12, Sketch: testRetainedSketchData(3)}},
+		Name:   "dist.b",
+		Points: []metrics.SketchPoint{{Ts: 12, Sketch: testRetainedSketchData(3)}},
 	}))
 
 	series := buffer.SketchSeriesBetween(time.Time{}, time.Time{})

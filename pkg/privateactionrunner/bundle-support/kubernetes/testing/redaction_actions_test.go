@@ -8,6 +8,7 @@ package testing
 import (
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"strings"
 	"testing"
@@ -64,9 +65,7 @@ func TestWorkloadActionsRedactResponses(t *testing.T) {
 				}`)
 			})
 			inputs := map[string]interface{}{"namespace": "default", "name": "password-app"}
-			for key, value := range tt.inputs {
-				inputs[key] = value
-			}
+			maps.Copy(inputs, tt.inputs)
 
 			output, err := tt.action.Run(t.Context(), generatedActionTask(inputs), credentials)
 			require.NoError(t, err)

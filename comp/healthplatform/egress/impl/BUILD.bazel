@@ -16,7 +16,6 @@ go_library(
         "//comp/healthplatform/forwarder/def",
         "//comp/healthplatform/store/def",
         "//pkg/util/flavor",
-        "//pkg/util/pointer",
         "//pkg/version",
         "@com_github_datadog_agent_payload_v5//healthplatform",
     ],

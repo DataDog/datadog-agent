@@ -53,7 +53,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/hostname"
 	pkglog "github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestProcessEvents(t *testing.T) {
@@ -72,10 +71,8 @@ func TestProcessEvents(t *testing.T) {
 				{
 					Type: workloadmeta.EventTypeSet,
 					Entity: &workloadmeta.ContainerImageMetadata{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindContainerImageMetadata,
-							ID:   "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
-						},
+						Kind: workloadmeta.KindContainerImageMetadata,
+						ID:   "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
 						RepoTags: []string{
 							"datadog/agent:7-rc",
 							"datadog/agent:7.41.1-rc.1",
@@ -92,7 +89,7 @@ func TestProcessEvents(t *testing.T) {
 						SBOM: mustCompressSBOM(t, &workloadmeta.SBOM{
 							CycloneDXBOM: &cyclonedx_v1_4.Bom{
 								SpecVersion: cyclonedx.SpecVersion1_4.String(),
-								Version:     pointer.Ptr(int32(42)),
+								Version:     new(int32(42)),
 								Components: []*cyclonedx_v1_4.Component{
 									{
 										Name: "Foo",
@@ -136,7 +133,7 @@ func TestProcessEvents(t *testing.T) {
 					Sbom: &model.SBOMEntity_Cyclonedx{
 						Cyclonedx: &cyclonedx_v1_4.Bom{
 							SpecVersion: "1.4",
-							Version:     pointer.Ptr(int32(42)),
+							Version:     new(int32(42)),
 							Components: []*cyclonedx_v1_4.Component{
 								{
 									Name: "Foo",
@@ -175,7 +172,7 @@ func TestProcessEvents(t *testing.T) {
 					Sbom: &model.SBOMEntity_Cyclonedx{
 						Cyclonedx: &cyclonedx_v1_4.Bom{
 							SpecVersion: "1.4",
-							Version:     pointer.Ptr(int32(42)),
+							Version:     new(int32(42)),
 							Components: []*cyclonedx_v1_4.Component{
 								{
 									Name: "Foo",
@@ -214,7 +211,7 @@ func TestProcessEvents(t *testing.T) {
 					Sbom: &model.SBOMEntity_Cyclonedx{
 						Cyclonedx: &cyclonedx_v1_4.Bom{
 							SpecVersion: "1.4",
-							Version:     pointer.Ptr(int32(42)),
+							Version:     new(int32(42)),
 							Components: []*cyclonedx_v1_4.Component{
 								{
 									Name: "Foo",
@@ -245,10 +242,8 @@ func TestProcessEvents(t *testing.T) {
 				{
 					Type: workloadmeta.EventTypeSet,
 					Entity: &workloadmeta.ContainerImageMetadata{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindContainerImageMetadata,
-							ID:   "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
-						},
+						Kind: workloadmeta.KindContainerImageMetadata,
+						ID:   "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
 						RepoTags: []string{
 							"gcr.io/datadoghq/agent:7-rc",
 							"public.ecr.aws/datadog/agent:7-rc",
@@ -260,7 +255,7 @@ func TestProcessEvents(t *testing.T) {
 						SBOM: mustCompressSBOM(t, &workloadmeta.SBOM{
 							CycloneDXBOM: &cyclonedx_v1_4.Bom{
 								SpecVersion: cyclonedx.SpecVersion1_4.String(),
-								Version:     pointer.Ptr(int32(42)),
+								Version:     new(int32(42)),
 								Components: []*cyclonedx_v1_4.Component{
 									{
 										Name: "Foo",
@@ -302,7 +297,7 @@ func TestProcessEvents(t *testing.T) {
 					Sbom: &model.SBOMEntity_Cyclonedx{
 						Cyclonedx: &cyclonedx_v1_4.Bom{
 							SpecVersion: "1.4",
-							Version:     pointer.Ptr(int32(42)),
+							Version:     new(int32(42)),
 							Components: []*cyclonedx_v1_4.Component{
 								{
 									Name: "Foo",
@@ -326,20 +321,16 @@ func TestProcessEvents(t *testing.T) {
 				{
 					Type: workloadmeta.EventTypeSet,
 					Entity: &workloadmeta.ContainerImageMetadata{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindContainerImageMetadata,
-							ID:   "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
-						},
-						EntityMeta: workloadmeta.EntityMeta{
-							Name: "my-image:latest",
-						},
+						Kind: workloadmeta.KindContainerImageMetadata,
+						ID:   "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
+						Name: "my-image:latest",
 						RepoTags: []string{
 							"my-image:latest",
 						},
 						SBOM: mustCompressSBOM(t, &workloadmeta.SBOM{
 							CycloneDXBOM: &cyclonedx_v1_4.Bom{
 								SpecVersion: cyclonedx.SpecVersion1_4.String(),
-								Version:     pointer.Ptr(int32(42)),
+								Version:     new(int32(42)),
 								Components: []*cyclonedx_v1_4.Component{
 									{
 										Name: "Foo",
@@ -378,7 +369,7 @@ func TestProcessEvents(t *testing.T) {
 					Sbom: &model.SBOMEntity_Cyclonedx{
 						Cyclonedx: &cyclonedx_v1_4.Bom{
 							SpecVersion: "1.4",
-							Version:     pointer.Ptr(int32(42)),
+							Version:     new(int32(42)),
 							Components: []*cyclonedx_v1_4.Component{
 								{
 									Name: "Foo",
@@ -402,16 +393,14 @@ func TestProcessEvents(t *testing.T) {
 				{
 					Type: workloadmeta.EventTypeSet,
 					Entity: &workloadmeta.ContainerImageMetadata{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindContainerImageMetadata,
-							ID:   "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
-						},
+						Kind:        workloadmeta.KindContainerImageMetadata,
+						ID:          "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
 						RepoTags:    []string{"datadog/agent:7-rc"},
 						RepoDigests: []string{"datadog/agent@sha256:052f1fdf4f9a7117d36a1838ab60782829947683007c34b69d4991576375c409"},
 						SBOM: mustCompressSBOM(t, &workloadmeta.SBOM{
 							CycloneDXBOM: &cyclonedx_v1_4.Bom{
 								SpecVersion: cyclonedx.SpecVersion1_4.String(),
-								Version:     pointer.Ptr(int32(42)),
+								Version:     new(int32(42)),
 							},
 							GenerationTime:     sbomGenerationTime,
 							GenerationDuration: 10 * time.Second,
@@ -422,10 +411,8 @@ func TestProcessEvents(t *testing.T) {
 				{
 					Type: workloadmeta.EventTypeSet,
 					Entity: &workloadmeta.Container{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindContainer,
-							ID:   "fb9843d6f3e4d9506b08f5ddada74262b7ebf1cf60edb49c71d6c856fd43b75a",
-						},
+						Kind: workloadmeta.KindContainer,
+						ID:   "fb9843d6f3e4d9506b08f5ddada74262b7ebf1cf60edb49c71d6c856fd43b75a",
 						Image: workloadmeta.ContainerImage{
 							ID: "datadog/agent@sha256:052f1fdf4f9a7117d36a1838ab60782829947683007c34b69d4991576375c409",
 						},
@@ -459,7 +446,7 @@ func TestProcessEvents(t *testing.T) {
 					Sbom: &model.SBOMEntity_Cyclonedx{
 						Cyclonedx: &cyclonedx_v1_4.Bom{
 							SpecVersion: "1.4",
-							Version:     pointer.Ptr(int32(42)),
+							Version:     new(int32(42)),
 						},
 					},
 					Status: model.SBOMStatus_SUCCESS,
@@ -472,10 +459,8 @@ func TestProcessEvents(t *testing.T) {
 				{
 					Type: workloadmeta.EventTypeSet,
 					Entity: &workloadmeta.ContainerImageMetadata{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindContainerImageMetadata,
-							ID:   "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
-						},
+						Kind: workloadmeta.KindContainerImageMetadata,
+						ID:   "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
 						RepoTags: []string{
 							"datadog/agent:7-rc",
 							"datadog/agent:7.41.1-rc.1",
@@ -564,10 +549,8 @@ func TestProcessEvents(t *testing.T) {
 				{
 					Type: workloadmeta.EventTypeSet,
 					Entity: &workloadmeta.ContainerImageMetadata{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindContainerImageMetadata,
-							ID:   "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
-						},
+						Kind: workloadmeta.KindContainerImageMetadata,
+						ID:   "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
 						RepoTags: []string{
 							"datadog/agent:7-rc",
 							"datadog/agent:7.41.1-rc.1",
@@ -757,16 +740,14 @@ func TestInUseFlagAccuracy(t *testing.T) {
 	// second cannot be satisfied by the first.
 	imageWithSBOMVersion := func(version int32) *workloadmeta.ContainerImageMetadata {
 		return &workloadmeta.ContainerImageMetadata{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindContainerImageMetadata,
-				ID:   imageID,
-			},
+			Kind:        workloadmeta.KindContainerImageMetadata,
+			ID:          imageID,
 			RepoTags:    []string{"datadog/agent:7-rc"},
 			RepoDigests: []string{repoDigest},
 			SBOM: mustCompressSBOM(t, &workloadmeta.SBOM{
 				CycloneDXBOM: &cyclonedx_v1_4.Bom{
 					SpecVersion: cyclonedx.SpecVersion1_4.String(),
-					Version:     pointer.Ptr(version),
+					Version:     new(version),
 				},
 				GenerationTime:     sbomTime,
 				GenerationDuration: time.Second,
@@ -779,14 +760,14 @@ func TestInUseFlagAccuracy(t *testing.T) {
 	rescannedImageEntity := imageWithSBOMVersion(2)
 
 	runningContainer := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
-		Image:    workloadmeta.ContainerImage{ID: repoDigest},
-		State:    workloadmeta.ContainerState{Running: true},
+		Kind: workloadmeta.KindContainer, ID: containerID,
+		Image: workloadmeta.ContainerImage{ID: repoDigest},
+		State: workloadmeta.ContainerState{Running: true},
 	}
 	stoppedContainer := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
-		Image:    workloadmeta.ContainerImage{ID: repoDigest},
-		State:    workloadmeta.ContainerState{Running: false},
+		Kind: workloadmeta.KindContainer, ID: containerID,
+		Image: workloadmeta.ContainerImage{ID: repoDigest},
+		State: workloadmeta.ContainerState{Running: false},
 	}
 
 	makeExpectedSBOM := func(inUse bool, version int32) *model.SBOMEntity {
@@ -801,7 +782,7 @@ func TestInUseFlagAccuracy(t *testing.T) {
 			GenerationDuration: durationpb.New(time.Second),
 			Sbom: &model.SBOMEntity_Cyclonedx{Cyclonedx: &cyclonedx_v1_4.Bom{
 				SpecVersion: "1.4",
-				Version:     pointer.Ptr(version),
+				Version:     new(version),
 			}},
 			Status: model.SBOMStatus_SUCCESS,
 		}
@@ -940,9 +921,9 @@ func TestInUseFlagAccuracy(t *testing.T) {
 
 			// Container uses the raw image config digest as its Image.ID (containerd style).
 			containerdContainer := &workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
-				Image:    workloadmeta.ContainerImage{ID: imageID}, // raw sha256, not repo digest
-				State:    workloadmeta.ContainerState{Running: true},
+				Kind: workloadmeta.KindContainer, ID: containerID,
+				Image: workloadmeta.ContainerImage{ID: imageID}, // raw sha256, not repo digest
+				State: workloadmeta.ContainerState{Running: true},
 			}
 
 			store.Set(imageEntity)
@@ -973,9 +954,9 @@ func TestInUseFlagAccuracy(t *testing.T) {
 
 			// The runtime is the only source: Image.ID is the config digest.
 			runtimeOnly := &workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
-				Image:    workloadmeta.ContainerImage{ID: imageID},
-				State:    workloadmeta.ContainerState{Running: true},
+				Kind: workloadmeta.KindContainer, ID: containerID,
+				Image: workloadmeta.ContainerImage{ID: imageID},
+				State: workloadmeta.ContainerState{Running: true},
 			}
 
 			store.Set(imageEntity)
@@ -1101,10 +1082,8 @@ func TestInUseFlagAccuracy(t *testing.T) {
 // nothing recovers.
 func TestCorruptedSBOM(t *testing.T) {
 	imageEntity := &workloadmeta.ContainerImageMetadata{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainerImageMetadata,
-			ID:   "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
-		},
+		Kind:        workloadmeta.KindContainerImageMetadata,
+		ID:          "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
 		RepoTags:    []string{"datadog/agent:7-rc"},
 		RepoDigests: []string{"datadog/agent@sha256:052f1fdf4f9a7117d36a1838ab60782829947683007c34b69d4991576375c409"},
 		SBOM: &workloadmeta.CompressedSBOM{
@@ -1185,7 +1164,7 @@ func newHostScan(createdAt time.Time) sbom.ScanResult {
 			bom: &cyclonedx_v1_4.Bom{Components: []*cyclonedx_v1_4.Component{{
 				Name:    "bash",
 				Version: "5.2.26-6.el10",
-				Purl:    pointer.Ptr("pkg:rpm/redhat/bash@5.2.26-6.el10"),
+				Purl:    new("pkg:rpm/redhat/bash@5.2.26-6.el10"),
 			}}},
 		},
 		CreatedAt: createdAt,
@@ -1218,9 +1197,9 @@ func TestProcessHostUsage(t *testing.T) {
 		Name:    "bash",
 		Version: "5.2.26-6.el10",
 		Properties: []*cyclonedx_v1_4.Property{
-			{Name: sbom.LastAccessProperty, Value: pointer.Ptr("1700000000")},
-			{Name: sbom.HasSetSuidBitProperty, Value: pointer.Ptr("false")},
-			{Name: sbom.RunningAsRootProperty, Value: pointer.Ptr("true")},
+			{Name: sbom.LastAccessProperty, Value: new("1700000000")},
+			{Name: sbom.HasSetSuidBitProperty, Value: new("false")},
+			{Name: sbom.RunningAsRootProperty, Value: new("true")},
 		},
 	}}}
 	scanned := time.Unix(1700000000, 0)
@@ -1288,7 +1267,7 @@ func TestHostSBOMForFlare(t *testing.T) {
 		data, err := os.ReadFile(filepath.Join(fb.Root, "host-sbom.json"))
 		require.NoError(t, err)
 		var lines []string
-		for _, line := range strings.Split(string(flareLog), "\n") {
+		for line := range strings.SplitSeq(string(flareLog), "\n") {
 			if strings.HasPrefix(line, "host-sbom.json: ") {
 				lines = append(lines, line)
 			}
@@ -1320,7 +1299,7 @@ func TestHostSBOMForFlare(t *testing.T) {
 	usage := &cyclonedx_v1_4.Bom{Components: []*cyclonedx_v1_4.Component{{
 		Name:       "bash",
 		Version:    "5.2.26-6.el10",
-		Properties: []*cyclonedx_v1_4.Property{{Name: sbom.LastAccessProperty, Value: pointer.Ptr("1700000000")}},
+		Properties: []*cyclonedx_v1_4.Property{{Name: sbom.LastAccessProperty, Value: new("1700000000")}},
 	}}}
 	// scan returns a successful scan, taken at createdAt, of a host holding
 	// packages, whose list hashes to id.
@@ -1513,8 +1492,8 @@ func TestProcfsScansRunningContainers(t *testing.T) {
 	var events []workloadmeta.Event
 	for id, running := range map[string]bool{"running": true, "stopped": false} {
 		ctr := &workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: id},
-			State:    workloadmeta.ContainerState{Running: running},
+			Kind: workloadmeta.KindContainer, ID: id,
+			State: workloadmeta.ContainerState{Running: running},
 		}
 		store.Set(ctr)
 		events = append(events, workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: ctr})
@@ -1543,9 +1522,9 @@ func TestHostSBOMWaitsForUsage(t *testing.T) {
 		Name:    "bash",
 		Version: "5.2.26-6.el10",
 		Properties: []*cyclonedx_v1_4.Property{
-			{Name: sbom.LastAccessProperty, Value: pointer.Ptr("1700000000")},
-			{Name: sbom.HasSetSuidBitProperty, Value: pointer.Ptr("false")},
-			{Name: sbom.RunningAsRootProperty, Value: pointer.Ptr("true")},
+			{Name: sbom.LastAccessProperty, Value: new("1700000000")},
+			{Name: sbom.HasSetSuidBitProperty, Value: new("false")},
+			{Name: sbom.RunningAsRootProperty, Value: new("true")},
 		},
 	}}}
 	scanned := time.Unix(1700000000, 0)
@@ -1725,7 +1704,7 @@ const graceImageID = "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda
 // listing components.
 func graceImage(t *testing.T, status workloadmeta.SBOMStatus, components ...*cyclonedx_v1_4.Component) *workloadmeta.ContainerImageMetadata {
 	return &workloadmeta.ContainerImageMetadata{
-		EntityID:    workloadmeta.EntityID{Kind: workloadmeta.KindContainerImageMetadata, ID: graceImageID},
+		Kind: workloadmeta.KindContainerImageMetadata, ID: graceImageID,
 		RepoTags:    []string{"datadog/agent:7"},
 		RepoDigests: []string{"datadog/agent@sha256:052f1fdf4f9a7117d36a1838ab60782829947683007c34b69d4991576375c409"},
 		SBOM: mustCompressSBOM(t, &workloadmeta.SBOM{
@@ -1741,7 +1720,7 @@ func debPackage(properties ...*cyclonedx_v1_4.Property) *cyclonedx_v1_4.Componen
 	return &cyclonedx_v1_4.Component{
 		Name:       "bash",
 		Version:    "5.2.15-2",
-		Purl:       pointer.Ptr("pkg:deb/debian/bash@5.2.15-2?arch=amd64"),
+		Purl:       new("pkg:deb/debian/bash@5.2.15-2?arch=amd64"),
 		Properties: properties,
 	}
 }
@@ -1792,10 +1771,10 @@ func newImageGraceProcessor(t *testing.T) (*processor, workloadmetamock.Mock, <-
 // runGraceImage starts a container of the image graceImageID.
 func runGraceImage(store workloadmetamock.Mock) *workloadmeta.Container {
 	container := &workloadmeta.Container{
-		EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "container"},
-		EntityMeta: workloadmeta.EntityMeta{Name: "container"},
-		Image:      workloadmeta.ContainerImage{ID: graceImageID},
-		State:      workloadmeta.ContainerState{Running: true},
+		Kind: workloadmeta.KindContainer, ID: "container",
+		Name:  "container",
+		Image: workloadmeta.ContainerImage{ID: graceImageID},
+		State: workloadmeta.ContainerState{Running: true},
 	}
 	store.Set(container)
 	return container
@@ -1838,9 +1817,9 @@ func assertNoSBOM(t *testing.T, sent <-chan *model.SBOMEntity) {
 // goes out as it is once the wait ends.
 func TestImageSBOMWaitsForUsage(t *testing.T) {
 	used := debPackage(
-		&cyclonedx_v1_4.Property{Name: sbom.LastAccessProperty, Value: pointer.Ptr("1700000000")},
-		&cyclonedx_v1_4.Property{Name: sbom.HasSetSuidBitProperty, Value: pointer.Ptr("false")},
-		&cyclonedx_v1_4.Property{Name: sbom.RunningAsRootProperty, Value: pointer.Ptr("true")},
+		&cyclonedx_v1_4.Property{Name: sbom.LastAccessProperty, Value: new("1700000000")},
+		&cyclonedx_v1_4.Property{Name: sbom.HasSetSuidBitProperty, Value: new("false")},
+		&cyclonedx_v1_4.Property{Name: sbom.RunningAsRootProperty, Value: new("true")},
 	)
 	set := func(entity workloadmeta.Entity) workloadmeta.Event {
 		return workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: entity}
@@ -2029,7 +2008,7 @@ func TestImageSBOMWaitsForUsage(t *testing.T) {
 		{name: "no OS package", inUse: true, img: graceImage(t, workloadmeta.Success, &cyclonedx_v1_4.Component{
 			Name:    "lodash",
 			Version: "4.17.21",
-			Purl:    pointer.Ptr("pkg:npm/lodash@4.17.21"),
+			Purl:    new("pkg:npm/lodash@4.17.21"),
 		})},
 		{name: "already enriched", inUse: true, img: graceImage(t, workloadmeta.Success, used)},
 	} {
@@ -2065,9 +2044,9 @@ func usageReport(since time.Time) *cyclonedx_v1_4.Bom {
 			Name:    name,
 			Version: "5.2",
 			Properties: []*cyclonedx_v1_4.Property{
-				{Name: sbom.LastAccessProperty, Value: pointer.Ptr(lastSeen)},
-				{Name: sbom.HasSetSuidBitProperty, Value: pointer.Ptr("false")},
-				{Name: sbom.RunningAsRootProperty, Value: pointer.Ptr("false")},
+				{Name: sbom.LastAccessProperty, Value: new(lastSeen)},
+				{Name: sbom.HasSetSuidBitProperty, Value: new("false")},
+				{Name: sbom.RunningAsRootProperty, Value: new("false")},
 			},
 		}
 	}
@@ -2075,7 +2054,7 @@ func usageReport(since time.Time) *cyclonedx_v1_4.Bom {
 	bom := &cyclonedx_v1_4.Bom{Components: []*cyclonedx_v1_4.Component{used("bash", "1700000000"), used("zsh", "0")}}
 	if !since.IsZero() {
 		bom.Metadata = &cyclonedx_v1_4.Metadata{Properties: []*cyclonedx_v1_4.Property{
-			{Name: sbom.UsageObservedSinceProperty, Value: pointer.Ptr(strconv.FormatInt(since.Unix(), 10))},
+			{Name: sbom.UsageObservedSinceProperty, Value: new(strconv.FormatInt(since.Unix(), 10))},
 		}}
 	}
 	return bom
@@ -2084,8 +2063,8 @@ func usageReport(since time.Time) *cyclonedx_v1_4.Bom {
 // shellPackages returns the rpm packages bash and zsh.
 func shellPackages() []*cyclonedx_v1_4.Component {
 	return []*cyclonedx_v1_4.Component{
-		{Name: "bash", Version: "5.2", Purl: pointer.Ptr("pkg:rpm/redhat/bash@5.2")},
-		{Name: "zsh", Version: "5.2", Purl: pointer.Ptr("pkg:rpm/redhat/zsh@5.2")},
+		{Name: "bash", Version: "5.2", Purl: new("pkg:rpm/redhat/bash@5.2")},
+		{Name: "zsh", Version: "5.2", Purl: new("pkg:rpm/redhat/zsh@5.2")},
 	}
 }
 
@@ -2139,7 +2118,7 @@ func TestHostSBOMHidesUnobservedDuringWindow(t *testing.T) {
 		p.clock = func() time.Time { return scanned.Add(2 * time.Hour) }
 		p.processHostUsage(usageReport(scanned))
 
-		packages := append(shellPackages(), &cyclonedx_v1_4.Component{Name: "fish", Version: "3.7", Purl: pointer.Ptr("pkg:rpm/redhat/fish@3.7")})
+		packages := append(shellPackages(), &cyclonedx_v1_4.Component{Name: "fish", Version: "3.7", Purl: new("pkg:rpm/redhat/fish@3.7")})
 		p.processHostScanResult(sbom.ScanResult{
 			Report:    hostReport{id: "sha256:packages", bom: &cyclonedx_v1_4.Bom{Components: packages}},
 			CreatedAt: scanned.Add(2 * time.Hour),

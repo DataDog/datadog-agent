@@ -40,7 +40,6 @@ import (
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/errors"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/autoscalers"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 const (
@@ -76,11 +75,9 @@ func newFakeConfigMapStore(t *testing.T, ns, name string, metrics map[string]cus
 
 func newFakeHorizontalPodAutoscaler(name, ns string, uid string, metricName string, labels map[string]string) *autoscalingv2.HorizontalPodAutoscaler {
 	return &autoscalingv2.HorizontalPodAutoscaler{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: ns,
-			UID:       types.UID(uid),
-		},
+		Name:      name,
+		Namespace: ns,
+		UID:       types.UID(uid),
 		Spec: autoscalingv2.HorizontalPodAutoscalerSpec{
 			Metrics: []autoscalingv2.MetricSpec{
 				{
@@ -346,7 +343,7 @@ func TestAutoscalerController(t *testing.T) {
 					makePoints(penTime, 14.123),
 					makePoints(0, 25.12),
 				},
-				Scope: pointer.Ptr("foo:bar"),
+				Scope: new("foo:bar"),
 			},
 		}
 
@@ -426,7 +423,7 @@ func TestAutoscalerController(t *testing.T) {
 					makePoints(penTime, 1.01),
 					makePoints(0, 0.902),
 				},
-				Scope: pointer.Ptr("dcos_version:2.1.9"),
+				Scope: new("dcos_version:2.1.9"),
 			},
 		}
 		mockedHPA.Annotations = makeAnnotations("nginx.net.request_per_s", map[string]string{"dcos_version": "2.1.9"})
@@ -664,15 +661,11 @@ func TestAutoscalerControllerGC(t *testing.T) {
 				},
 			},
 			hpa: &autoscalingv2.HorizontalPodAutoscaler{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "foo",
-					Namespace: "default",
-					UID:       "1111",
-				},
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "HorizontalPodAutoscaler",
-					APIVersion: "v2",
-				},
+				Name:       "foo",
+				Namespace:  "default",
+				UID:        "1111",
+				Kind:       "HorizontalPodAutoscaler",
+				APIVersion: "v2",
 				Spec: autoscalingv2.HorizontalPodAutoscalerSpec{
 					Metrics: []autoscalingv2.MetricSpec{
 						{

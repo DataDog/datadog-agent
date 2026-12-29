@@ -88,15 +88,11 @@ func TestCreateContainerService(t *testing.T) {
 	}
 
 	kubernetesContainer := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   "foo",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "foobar",
-			Labels: map[string]string{
-				"io.kubernetes.foo": "bar",
-			},
+		Kind: workloadmeta.KindContainer,
+		ID:   "foo",
+		Name: "foobar",
+		Labels: map[string]string{
+			"io.kubernetes.foo": "bar",
 		},
 		Image: workloadmeta.ContainerImage{
 			RawName:   "gcr.io/foobar:latest",
@@ -113,15 +109,11 @@ func TestCreateContainerService(t *testing.T) {
 	}
 
 	kubernetesExcludedContainer := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   "bar",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "barfoo",
-			Labels: map[string]string{
-				"io.kubernetes.foo": "bar",
-			},
+		Kind: workloadmeta.KindContainer,
+		ID:   "bar",
+		Name: "barfoo",
+		Labels: map[string]string{
+			"io.kubernetes.foo": "bar",
 		},
 		Image: workloadmeta.ContainerImage{
 			RawName:   "gcr.io/foobar:latest",
@@ -138,17 +130,13 @@ func TestCreateContainerService(t *testing.T) {
 	}
 
 	pod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   podID,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      podName,
-			Namespace: podNamespace,
-			Annotations: map[string]string{
-				fmt.Sprintf("ad.datadoghq.com/%s.exclude", kubernetesContainer.Name):         `false`,
-				fmt.Sprintf("ad.datadoghq.com/%s.exclude", kubernetesExcludedContainer.Name): `true`,
-			},
+		Kind:      workloadmeta.KindKubernetesPod,
+		ID:        podID,
+		Name:      podName,
+		Namespace: podNamespace,
+		Annotations: map[string]string{
+			fmt.Sprintf("ad.datadoghq.com/%s.exclude", kubernetesContainer.Name):         `false`,
+			fmt.Sprintf("ad.datadoghq.com/%s.exclude", kubernetesExcludedContainer.Name): `true`,
 		},
 		Containers: []workloadmeta.OrchestratorContainer{
 			{
@@ -188,13 +176,9 @@ container_exclude: image:gcr.io/excluded:.*
 	configmock.NewFromYAML(t, configYaml)
 
 	containerExcludedByContainerExclude := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   "excluded",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "excluded",
-		},
+		Kind: workloadmeta.KindContainer,
+		ID:   "excluded",
+		Name: "excluded",
 		Image: workloadmeta.ContainerImage{
 			RawName:   "gcr.io/excluded:latest",
 			ShortName: "excluded",
@@ -422,17 +406,13 @@ container_exclude: image:gcr.io/excluded:.*
 			name:      "pod check id accounted for in check names resolution",
 			container: kubernetesContainer,
 			pod: &workloadmeta.KubernetesPod{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesPod,
-					ID:   podID,
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:      podName,
-					Namespace: podNamespace,
-					Annotations: map[string]string{
-						"ad.datadoghq.com/bar.checks":      `{"postgresql": {}}`,
-						"ad.datadoghq.com/foobar.check.id": `bar`,
-					},
+				Kind:      workloadmeta.KindKubernetesPod,
+				ID:        podID,
+				Name:      podName,
+				Namespace: podNamespace,
+				Annotations: map[string]string{
+					"ad.datadoghq.com/bar.checks":      `{"postgresql": {}}`,
+					"ad.datadoghq.com/foobar.check.id": `bar`,
 				},
 				Containers: []workloadmeta.OrchestratorContainer{
 					{
@@ -507,11 +487,11 @@ func TestCreateContainerServiceImageName(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			listener, wlm := newContainerListener(t, taggerComponent)
 			container := &workloadmeta.Container{
-				EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
-				EntityMeta: workloadmeta.EntityMeta{Name: containerName},
-				Image:      tt.image,
-				State:      workloadmeta.ContainerState{Running: true},
-				Runtime:    workloadmeta.ContainerRuntimePodman,
+				Kind: workloadmeta.KindContainer, ID: containerID,
+				Name:    containerName,
+				Image:   tt.image,
+				State:   workloadmeta.ContainerState{Running: true},
+				Runtime: workloadmeta.ContainerRuntimePodman,
 			}
 			listener.Store().(workloadmetamock.Mock).Set(container)
 
@@ -591,10 +571,8 @@ func TestContainerAreTagsComplete(t *testing.T) {
 		{
 			name: "container complete",
 			container: &workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindContainer,
-					ID:   containerID,
-				},
+				Kind: workloadmeta.KindContainer,
+				ID:   containerID,
 			},
 			tagInfos: []*types.TagInfo{
 				{
@@ -609,10 +587,8 @@ func TestContainerAreTagsComplete(t *testing.T) {
 		{
 			name: "container incomplete",
 			container: &workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindContainer,
-					ID:   containerID,
-				},
+				Kind: workloadmeta.KindContainer,
+				ID:   containerID,
 			},
 			tagInfos: []*types.TagInfo{
 				{
@@ -627,10 +603,8 @@ func TestContainerAreTagsComplete(t *testing.T) {
 		{
 			name: "container not in tagger",
 			container: &workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindContainer,
-					ID:   "unknown-container",
-				},
+				Kind: workloadmeta.KindContainer,
+				ID:   "unknown-container",
 			},
 			tagInfos: []*types.TagInfo{},
 			expected: false,

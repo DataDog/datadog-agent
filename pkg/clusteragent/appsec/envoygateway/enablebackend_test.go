@@ -36,12 +36,10 @@ func newTestPatternForEnableBackend(t *testing.T, fakeRecorder *record.FakeRecor
 	)
 	eventRec := eventRecorder{recorder: fakeRecorder}
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Processor: appsecconfig.Processor{
-				ServiceName: "appsec-processor",
-				Namespace:   "datadog",
-				Port:        8080,
-			},
+		Processor: appsecconfig.Processor{
+			ServiceName: "appsec-processor",
+			Namespace:   "datadog",
+			Port:        8080,
 		},
 	}
 	pattern := &envoyGatewayInjectionPattern{

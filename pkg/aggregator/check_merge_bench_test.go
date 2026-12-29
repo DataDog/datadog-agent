@@ -132,7 +132,7 @@ func (h *benchHarness) commit(run int) {
 
 func (h *benchHarness) flush(run int) {
 	h.agg.flushSeriesAndSketches(flushTrigger{
-		trigger:      trigger{time: time.Unix(int64(benchBase(run))+7, 0)},
+		time:         time.Unix(int64(benchBase(run))+7, 0),
 		seriesSink:   benchSink{},
 		sketchesSink: benchSketchSink{},
 	})

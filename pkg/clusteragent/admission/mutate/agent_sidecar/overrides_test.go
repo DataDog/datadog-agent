@@ -13,8 +13,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
-
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestWithEnvOverrides(t *testing.T) {
@@ -168,8 +166,8 @@ func TestWithSecurityContextOverrides(t *testing.T) {
 			name: "no overrides",
 			baseContainer: &corev1.Container{
 				SecurityContext: &corev1.SecurityContext{
-					RunAsUser:              pointer.Ptr(int64(1000)),
-					ReadOnlyRootFilesystem: pointer.Ptr(true),
+					RunAsUser:              new(int64(1000)),
+					ReadOnlyRootFilesystem: new(true),
 				},
 			},
 			securityOverride: nil,
@@ -177,8 +175,8 @@ func TestWithSecurityContextOverrides(t *testing.T) {
 			expectMutated:    false,
 			containerAfterOverride: &corev1.Container{
 				SecurityContext: &corev1.SecurityContext{
-					RunAsUser:              pointer.Ptr(int64(1000)),
-					ReadOnlyRootFilesystem: pointer.Ptr(true),
+					RunAsUser:              new(int64(1000)),
+					ReadOnlyRootFilesystem: new(true),
 				},
 			},
 		},
@@ -186,19 +184,19 @@ func TestWithSecurityContextOverrides(t *testing.T) {
 			name: "apply overrides",
 			baseContainer: &corev1.Container{
 				SecurityContext: &corev1.SecurityContext{
-					ReadOnlyRootFilesystem: pointer.Ptr(true),
+					ReadOnlyRootFilesystem: new(true),
 				},
 			},
 			securityOverride: &corev1.SecurityContext{
-				RunAsUser:              pointer.Ptr(int64(1000)),
-				ReadOnlyRootFilesystem: pointer.Ptr(false),
+				RunAsUser:              new(int64(1000)),
+				ReadOnlyRootFilesystem: new(false),
 			},
 			expectError:   false,
 			expectMutated: true,
 			containerAfterOverride: &corev1.Container{
 				SecurityContext: &corev1.SecurityContext{
-					RunAsUser:              pointer.Ptr(int64(1000)),
-					ReadOnlyRootFilesystem: pointer.Ptr(false),
+					RunAsUser:              new(int64(1000)),
+					ReadOnlyRootFilesystem: new(false),
 				},
 			},
 		},
@@ -206,8 +204,8 @@ func TestWithSecurityContextOverrides(t *testing.T) {
 			name: "apply blank overrides",
 			baseContainer: &corev1.Container{
 				SecurityContext: &corev1.SecurityContext{
-					RunAsUser:              pointer.Ptr(int64(1000)),
-					ReadOnlyRootFilesystem: pointer.Ptr(true),
+					RunAsUser:              new(int64(1000)),
+					ReadOnlyRootFilesystem: new(true),
 				},
 			},
 			securityOverride: &corev1.SecurityContext{},

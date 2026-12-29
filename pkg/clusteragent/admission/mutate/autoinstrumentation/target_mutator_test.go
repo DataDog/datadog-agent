@@ -16,7 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
 	coreconfig "github.com/DataDog/datadog-agent/comp/core/config"
@@ -88,7 +87,7 @@ func TestHasAllowedTracerConfigPrefix(t *testing.T) {
 }
 
 func TestBuildInjectionPlansTracerConfigPrefix(t *testing.T) {
-	config := &Config{staticConfig: staticConfig{containerRegistry: "registry"}}
+	config := &Config{containerRegistry: "registry"}
 
 	t.Run("DD_ and OTEL_ prefixed tracer configs are accepted", func(t *testing.T) {
 		plans, err := buildInjectionPlans(config, []Target{
@@ -543,11 +542,9 @@ func TestShouldMutatePod(t *testing.T) {
 		"a matching rule gets mutated": {
 			configPath: "testdata/filter_no_default.yaml",
 			in: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "application",
-					Labels: map[string]string{
-						"language": "java",
-					},
+				Namespace: "application",
+				Labels: map[string]string{
+					"language": "java",
 				},
 			},
 			namespaces: []workloadmeta.KubernetesMetadata{
@@ -558,11 +555,9 @@ func TestShouldMutatePod(t *testing.T) {
 		"no matching rule is not mutated": {
 			configPath: "testdata/filter_no_default.yaml",
 			in: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "default",
-					Labels: map[string]string{
-						"app": "frontend",
-					},
+				Namespace: "default",
+				Labels: map[string]string{
+					"app": "frontend",
 				},
 			},
 			namespaces: []workloadmeta.KubernetesMetadata{
@@ -615,23 +610,19 @@ func TestGetTargetFromAnnotation(t *testing.T) {
 		"a pod with no annotations gets no values": {
 			configPath: "testdata/filter_limited.yaml",
 			in: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "foo",
-				},
+				Namespace: "foo",
 			},
 			expected: nil,
 		},
 		"a pod with an annotation gets a value": {
 			configPath: "testdata/filter_limited.yaml",
 			in: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "foo",
-					Labels: map[string]string{
-						common.EnabledLabelKey: "true",
-					},
-					Annotations: map[string]string{
-						"admission.datadoghq.com/python-lib.version": "v3",
-					},
+				Namespace: "foo",
+				Labels: map[string]string{
+					common.EnabledLabelKey: "true",
+				},
+				Annotations: map[string]string{
+					"admission.datadoghq.com/python-lib.version": "v3",
 				},
 			},
 			expected: &injectionPlan{
@@ -643,14 +634,12 @@ func TestGetTargetFromAnnotation(t *testing.T) {
 		"a pod with an annotation but disabled label gets no value": {
 			configPath: "testdata/filter_limited.yaml",
 			in: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "foo",
-					Labels: map[string]string{
-						common.EnabledLabelKey: "false",
-					},
-					Annotations: map[string]string{
-						"admission.datadoghq.com/python-lib.version": "v3",
-					},
+				Namespace: "foo",
+				Labels: map[string]string{
+					common.EnabledLabelKey: "false",
+				},
+				Annotations: map[string]string{
+					"admission.datadoghq.com/python-lib.version": "v3",
 				},
 			},
 			expected: nil,
@@ -658,15 +647,13 @@ func TestGetTargetFromAnnotation(t *testing.T) {
 		"a pod with a lib annotation and tracer-configs gets env vars": {
 			configPath: "testdata/filter_limited.yaml",
 			in: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "foo",
-					Labels: map[string]string{
-						common.EnabledLabelKey: "true",
-					},
-					Annotations: map[string]string{
-						"admission.datadoghq.com/python-lib.version":        "v3",
-						"admission.datadoghq.com/apm-inject.tracer-configs": `[{"name":"DD_PROFILING_ENABLED","value":"true"},{"name":"DD_DATA_JOBS_ENABLED","value":"true"}]`,
-					},
+				Namespace: "foo",
+				Labels: map[string]string{
+					common.EnabledLabelKey: "true",
+				},
+				Annotations: map[string]string{
+					"admission.datadoghq.com/python-lib.version":        "v3",
+					"admission.datadoghq.com/apm-inject.tracer-configs": `[{"name":"DD_PROFILING_ENABLED","value":"true"},{"name":"DD_DATA_JOBS_ENABLED","value":"true"}]`,
 				},
 			},
 			expected: &injectionPlan{
@@ -682,15 +669,13 @@ func TestGetTargetFromAnnotation(t *testing.T) {
 		"a pod with the inject-all annotation and tracer-configs gets env vars": {
 			configPath: "testdata/filter_limited.yaml",
 			in: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "foo",
-					Labels: map[string]string{
-						common.EnabledLabelKey: "true",
-					},
-					Annotations: map[string]string{
-						"admission.datadoghq.com/all-lib.version":           "latest",
-						"admission.datadoghq.com/apm-inject.tracer-configs": `[{"name":"DD_PROFILING_ENABLED","value":"true"}]`,
-					},
+				Namespace: "foo",
+				Labels: map[string]string{
+					common.EnabledLabelKey: "true",
+				},
+				Annotations: map[string]string{
+					"admission.datadoghq.com/all-lib.version":           "latest",
+					"admission.datadoghq.com/apm-inject.tracer-configs": `[{"name":"DD_PROFILING_ENABLED","value":"true"}]`,
 				},
 			},
 			expected: &injectionPlan{
@@ -702,15 +687,13 @@ func TestGetTargetFromAnnotation(t *testing.T) {
 		"tracer-configs entries without a DD_ or OTEL_ prefix are skipped": {
 			configPath: "testdata/filter_limited.yaml",
 			in: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "foo",
-					Labels: map[string]string{
-						common.EnabledLabelKey: "true",
-					},
-					Annotations: map[string]string{
-						"admission.datadoghq.com/python-lib.version":        "v3",
-						"admission.datadoghq.com/apm-inject.tracer-configs": `[{"name":"NOT_DD","value":"true"},{"name":"DD_PROFILING_ENABLED","value":"true"}]`,
-					},
+				Namespace: "foo",
+				Labels: map[string]string{
+					common.EnabledLabelKey: "true",
+				},
+				Annotations: map[string]string{
+					"admission.datadoghq.com/python-lib.version":        "v3",
+					"admission.datadoghq.com/apm-inject.tracer-configs": `[{"name":"NOT_DD","value":"true"},{"name":"DD_PROFILING_ENABLED","value":"true"}]`,
 				},
 			},
 			expected: &injectionPlan{
@@ -725,15 +708,13 @@ func TestGetTargetFromAnnotation(t *testing.T) {
 		"tracer-configs entries with an OTEL_ prefix are forwarded": {
 			configPath: "testdata/filter_limited.yaml",
 			in: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "foo",
-					Labels: map[string]string{
-						common.EnabledLabelKey: "true",
-					},
-					Annotations: map[string]string{
-						"admission.datadoghq.com/python-lib.version":        "v3",
-						"admission.datadoghq.com/apm-inject.tracer-configs": `[{"name":"OTEL_TRACES_EXPORTER","value":"otlp"},{"name":"DD_TRACE_OTEL_ENABLED","value":"true"}]`,
-					},
+				Namespace: "foo",
+				Labels: map[string]string{
+					common.EnabledLabelKey: "true",
+				},
+				Annotations: map[string]string{
+					"admission.datadoghq.com/python-lib.version":        "v3",
+					"admission.datadoghq.com/apm-inject.tracer-configs": `[{"name":"OTEL_TRACES_EXPORTER","value":"otlp"},{"name":"DD_TRACE_OTEL_ENABLED","value":"true"}]`,
 				},
 			},
 			expected: &injectionPlan{
@@ -749,15 +730,13 @@ func TestGetTargetFromAnnotation(t *testing.T) {
 		"malformed tracer-configs json is ignored": {
 			configPath: "testdata/filter_limited.yaml",
 			in: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "foo",
-					Labels: map[string]string{
-						common.EnabledLabelKey: "true",
-					},
-					Annotations: map[string]string{
-						"admission.datadoghq.com/python-lib.version":        "v3",
-						"admission.datadoghq.com/apm-inject.tracer-configs": `not json`,
-					},
+				Namespace: "foo",
+				Labels: map[string]string{
+					common.EnabledLabelKey: "true",
+				},
+				Annotations: map[string]string{
+					"admission.datadoghq.com/python-lib.version":        "v3",
+					"admission.datadoghq.com/apm-inject.tracer-configs": `not json`,
 				},
 			},
 			expected: &injectionPlan{
@@ -1005,11 +984,9 @@ func TestGetTargetLibraries(t *testing.T) {
 		"a rule without selectors applies as a default": {
 			configPath: "testdata/filter.yaml",
 			in: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "foo",
-					Labels: map[string]string{
-						"app": "frontend",
-					},
+				Namespace: "foo",
+				Labels: map[string]string{
+					"app": "frontend",
 				},
 			},
 			namespaces: []workloadmeta.KubernetesMetadata{
@@ -1024,11 +1001,9 @@ func TestGetTargetLibraries(t *testing.T) {
 		"a pod that matches no targets gets no values": {
 			configPath: "testdata/filter_no_default.yaml",
 			in: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "foo",
-					Labels: map[string]string{
-						"app": "frontend",
-					},
+				Namespace: "foo",
+				Labels: map[string]string{
+					"app": "frontend",
 				},
 			},
 			namespaces: []workloadmeta.KubernetesMetadata{
@@ -1039,11 +1014,9 @@ func TestGetTargetLibraries(t *testing.T) {
 		"a single service example matches rule": {
 			configPath: "testdata/filter.yaml",
 			in: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "billing-service",
-					Labels: map[string]string{
-						"app": "billing-service",
-					},
+				Namespace: "billing-service",
+				Labels: map[string]string{
+					"app": "billing-service",
 				},
 			},
 			namespaces: []workloadmeta.KubernetesMetadata{
@@ -1058,11 +1031,9 @@ func TestGetTargetLibraries(t *testing.T) {
 		"a java microservice service matches rule": {
 			configPath: "testdata/filter.yaml",
 			in: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "application",
-					Labels: map[string]string{
-						"language": "java",
-					},
+				Namespace: "application",
+				Labels: map[string]string{
+					"language": "java",
 				},
 			},
 			namespaces: []workloadmeta.KubernetesMetadata{
@@ -1077,11 +1048,9 @@ func TestGetTargetLibraries(t *testing.T) {
 		"a disabled namespace gets no tracers": {
 			configPath: "testdata/filter.yaml",
 			in: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "infra",
-					Labels: map[string]string{
-						"language": "java",
-					},
+				Namespace: "infra",
+				Labels: map[string]string{
+					"language": "java",
 				},
 			},
 			namespaces: []workloadmeta.KubernetesMetadata{
@@ -1092,10 +1061,8 @@ func TestGetTargetLibraries(t *testing.T) {
 		"namespace labels are used to match namespaces": {
 			configPath: "testdata/filter.yaml",
 			in: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "foo",
-					Labels:    map[string]string{},
-				},
+				Namespace: "foo",
+				Labels:    map[string]string{},
 			},
 			namespaces: []workloadmeta.KubernetesMetadata{
 				newTestNamespace("foo", map[string]string{
@@ -1112,10 +1079,8 @@ func TestGetTargetLibraries(t *testing.T) {
 		"misconfigured namespace labels gets no tracers": {
 			configPath: "testdata/filter_no_default.yaml",
 			in: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "bar",
-					Labels:    map[string]string{},
-				},
+				Namespace: "bar",
+				Labels:    map[string]string{},
 			},
 			namespaces: []workloadmeta.KubernetesMetadata{
 				newTestNamespace("foo", map[string]string{
@@ -1132,10 +1097,8 @@ func TestGetTargetLibraries(t *testing.T) {
 		"missing namespace in store falls through to the default target": {
 			configPath: "testdata/filter.yaml",
 			in: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "foo",
-					Labels:    map[string]string{},
-				},
+				Namespace: "foo",
+				Labels:    map[string]string{},
 			},
 			expected: &injectionPlan{
 				libraries: []libInfo{
@@ -1146,11 +1109,9 @@ func TestGetTargetLibraries(t *testing.T) {
 		"unset tracer versions applies all tracers": {
 			configPath: "testdata/filter.yaml",
 			in: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "application",
-					Labels: map[string]string{
-						"language": "unknown",
-					},
+				Namespace: "application",
+				Labels: map[string]string{
+					"language": "unknown",
 				},
 			},
 			namespaces: []workloadmeta.KubernetesMetadata{
@@ -1170,11 +1131,9 @@ func TestGetTargetLibraries(t *testing.T) {
 		"kube-system matches target because default namespaces are filtered at the webhook layer": {
 			configPath: "testdata/filter.yaml",
 			in: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "kube-system",
-					Labels: map[string]string{
-						"language": "java",
-					},
+				Namespace: "kube-system",
+				Labels: map[string]string{
+					"language": "java",
 				},
 			},
 			namespaces: []workloadmeta.KubernetesMetadata{
@@ -1189,9 +1148,7 @@ func TestGetTargetLibraries(t *testing.T) {
 		"enabled namespace gets converted to target": {
 			configPath: "testdata/enabled_namespaces.yaml",
 			in: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "application",
-				},
+				Namespace: "application",
 			},
 			namespaces: []workloadmeta.KubernetesMetadata{
 				newTestNamespace("application", nil),
@@ -1205,9 +1162,7 @@ func TestGetTargetLibraries(t *testing.T) {
 		"no targets with instrumentation enabled injects all SDKs": {
 			configPath: "testdata/instrumentation_enabled.yaml",
 			in: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "application",
-				},
+				Namespace: "application",
 			},
 			namespaces: []workloadmeta.KubernetesMetadata{
 				newTestNamespace("application", nil),
@@ -1449,14 +1404,10 @@ admission_controller:
 
 func newTestNamespace(name string, labels map[string]string) workloadmeta.KubernetesMetadata {
 	return workloadmeta.KubernetesMetadata{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesMetadata,
-			ID:   string(util.GenerateKubeMetadataEntityID("", "namespaces", "", name)),
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:   name,
-			Labels: labels,
-		},
+		Kind:   workloadmeta.KindKubernetesMetadata,
+		ID:     string(util.GenerateKubeMetadataEntityID("", "namespaces", "", name)),
+		Name:   name,
+		Labels: labels,
 	}
 }
 

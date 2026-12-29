@@ -209,7 +209,7 @@ gpu:
       type: annotation
 `
 	m := newMatchMutator(t, cfg, newMatchTestWmeta(t))
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "ml", Labels: gpuPodLabels}}
+	pod := &corev1.Pod{Namespace: "ml", Labels: gpuPodLabels}
 
 	resolved := m.resolveTarget(pod)
 
@@ -244,7 +244,7 @@ gpu:
       type: annotation
 `
 	m := newMatchMutator(t, cfg, newMatchTestWmeta(t))
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "ml", Labels: gpuPodLabels}}
+	pod := &corev1.Pod{Namespace: "ml", Labels: gpuPodLabels}
 
 	resolved := m.resolveTarget(pod)
 

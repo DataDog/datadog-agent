@@ -18,6 +18,7 @@ package mokka
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/pulumi/pulumi-kubernetes/sdk/v4/go/kubernetes"
@@ -108,9 +109,7 @@ func chartValues(params *Params) pulumi.Map {
 	if len(params.NodeSelector) > 0 {
 		values["nodeSelector"] = pulumi.ToStringMap(params.NodeSelector)
 	}
-	for k, v := range params.HelmValues {
-		values[k] = v
-	}
+	maps.Copy(values, params.HelmValues)
 	return values
 }
 

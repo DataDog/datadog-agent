@@ -301,12 +301,10 @@ func NewInheritedAccessRuleWithFlags(identity Identity, rights int, accessContro
 
 func newAccessRuleWithFlags(identity Identity, rights int, accessControlType int, inheritanceFlags int, propagationFlags int, isInherited bool) AccessRule {
 	return AccessRule{
-		AuthorizationRule: AuthorizationRule{
-			Identity:         identity,
-			InheritanceFlags: inheritanceFlags,
-			PropagationFlags: propagationFlags,
-			IsInherited:      isInherited,
-		},
+		Identity:          identity,
+		InheritanceFlags:  inheritanceFlags,
+		PropagationFlags:  propagationFlags,
+		IsInherited:       isInherited,
 		Rights:            rights,
 		AccessControlType: accessControlType,
 	}

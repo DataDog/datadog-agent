@@ -2264,7 +2264,7 @@ func TestScopeTagsDoNotAliasAcrossScopes(t *testing.T) {
 		rm := md.ResourceMetrics().AppendEmpty()
 		attrs := rm.Resource().Attributes()
 		attrs.PutStr("service.name", "svc")
-		for i := 0; i < 4; i++ {
+		for i := range 4 {
 			attrs.PutStr(fmt.Sprintf("unmapped.attribute.%d", i), "value")
 		}
 		for _, scopeName := range []string{scopeOne, scopeTwo} {
@@ -2628,7 +2628,7 @@ func createTestMetricWithAttributes(metricName string, metricType pmetric.Metric
 
 	if metricType != pmetric.MetricTypeHistogram {
 		dpsInt.EnsureCapacity(dataPoints)
-		for i := 0; i < dataPoints; i++ {
+		for i := range dataPoints {
 			startTs := int(getProcessStartTime()) + 1
 			dpInt := dpsInt.AppendEmpty()
 			for _, attr := range attributes {
@@ -2642,7 +2642,7 @@ func createTestMetricWithAttributes(metricName string, metricType pmetric.Metric
 	}
 
 	hpsCount.EnsureCapacity(dataPoints)
-	for i := 0; i < dataPoints; i++ {
+	for i := range dataPoints {
 		startTs := int(getProcessStartTime()) + 1
 		hpCount := hpsCount.AppendEmpty()
 		for _, attr := range attributes {

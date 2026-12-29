@@ -77,12 +77,10 @@ func ensureCACertConfigMapInNamespace(namespace string, caCertData map[string]st
 // createCACertConfigMap creates a new ConfigMap with CA cert data
 func createCACertConfigMap(namespace string, caCertData map[string]string, client kubernetes.Interface) error {
 	configMap := &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      configMapCAName,
-			Namespace: namespace,
-			Labels: map[string]string{
-				"agent.datadoghq.com/configmap-type": "cluster-agent-ca-cert",
-			},
+		Name:      configMapCAName,
+		Namespace: namespace,
+		Labels: map[string]string{
+			"agent.datadoghq.com/configmap-type": "cluster-agent-ca-cert",
 		},
 		Data: caCertData,
 	}

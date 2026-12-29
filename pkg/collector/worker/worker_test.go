@@ -138,13 +138,11 @@ func (c *testHACheck) IsHASupported() bool {
 
 func newHACheck(t *testing.T, id string, doErr bool, runFunc func(checkid.ID)) *testHACheck {
 	return &testHACheck{
-		testCheck: testCheck{
-			doErr:    doErr,
-			t:        t,
-			id:       id,
-			runFunc:  runFunc,
-			runCount: atomic.NewUint64(0),
-		},
+		doErr:    doErr,
+		t:        t,
+		id:       id,
+		runFunc:  runFunc,
+		runCount: atomic.NewUint64(0),
 	}
 }
 

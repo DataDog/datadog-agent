@@ -26,10 +26,8 @@ func (c *keyvaultMockClient) GetSecret(_ context.Context, secretName string, _ s
 		val := c.secrets[secretName].(string)
 		secretID := azsecrets.ID(secretName)
 		return azsecrets.GetSecretResponse{
-			Secret: azsecrets.Secret{
-				Value: &val,
-				ID:    &secretID,
-			},
+			Value: &val,
+			ID:    &secretID,
 		}, nil
 	}
 	return azsecrets.GetSecretResponse{}, secret.ErrKeyNotFound

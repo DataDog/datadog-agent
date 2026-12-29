@@ -11,7 +11,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	agentoutput "github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agent"
 	kubeoutput "github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/components"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/e2e/client"
@@ -274,9 +273,7 @@ func newReadinessTestEnvironment(objects ...runtime.Object) *Kubernetes {
 			KubernetesClient: &client.KubernetesClient{K8sClient: fake.NewSimpleClientset(objects...)},
 		},
 		Agent: &components.KubernetesAgent{
-			KubernetesAgentOutput: agentoutput.KubernetesAgentOutput{
-				LinuxNodeAgent: kubeoutput.KubernetesObjRefOutput{LabelSelectors: map[string]string{"app": "agent"}},
-			},
+			LinuxNodeAgent: kubeoutput.KubernetesObjRefOutput{LabelSelectors: map[string]string{"app": "agent"}},
 		},
 	}
 }
@@ -311,10 +308,9 @@ func inWorkloadNamespace(pod *corev1.Pod) *corev1.Pod {
 }
 
 func linuxNode(name string) *corev1.Node {
-	return &corev1.Node{ObjectMeta: metav1.ObjectMeta{
+	return &corev1.Node{
 		Name:   name,
-		Labels: map[string]string{"kubernetes.io/os": "linux"},
-	}}
+		Labels: map[string]string{"kubernetes.io/os": "linux"}}
 }
 
 func readyPod(name, app string, restartCount int32) *corev1.Pod {
@@ -327,11 +323,9 @@ func unreadyPod(name, app string, restartCount int32) *corev1.Pod {
 
 func podWithStatus(name, app string, ready bool, restartCount int32) *corev1.Pod {
 	return &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: agentNamespace,
-			Labels:    map[string]string{"app": app},
-		},
+		Name:      name,
+		Namespace: agentNamespace,
+		Labels:    map[string]string{"app": app},
 		Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{
 			Name:         app,
 			Ready:        ready,

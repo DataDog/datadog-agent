@@ -22,22 +22,18 @@ import (
 
 func restartInputs(namespace, name, resourceID string) kubeactions.RestartDeploymentInputs {
 	return kubeactions.RestartDeploymentInputs{
-		ResourceRef: kubeactions.ResourceRef{
-			Kind:       "Deployment",
-			Namespace:  namespace,
-			Name:       name,
-			ResourceID: resourceID,
-		},
+		Kind:       "Deployment",
+		Namespace:  namespace,
+		Name:       name,
+		ResourceID: resourceID,
 	}
 }
 
 func TestRestartDeploymentExecutor_Success(t *testing.T) {
 	deployment := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "my-deploy",
-			Namespace: "default",
-			UID:       k8stypes.UID("deploy-uid"),
-		},
+		Name:      "my-deploy",
+		Namespace: "default",
+		UID:       k8stypes.UID("deploy-uid"),
 	}
 	clientset := fake.NewSimpleClientset(deployment)
 	executor := NewRestartDeploymentExecutor(clientset)
@@ -54,11 +50,9 @@ func TestRestartDeploymentExecutor_Success(t *testing.T) {
 
 func TestRestartDeploymentExecutor_UIDMismatch(t *testing.T) {
 	deployment := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "my-deploy",
-			Namespace: "default",
-			UID:       k8stypes.UID("real-uid"),
-		},
+		Name:      "my-deploy",
+		Namespace: "default",
+		UID:       k8stypes.UID("real-uid"),
 	}
 	clientset := fake.NewSimpleClientset(deployment)
 	executor := NewRestartDeploymentExecutor(clientset)

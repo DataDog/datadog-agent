@@ -38,10 +38,8 @@ const testPollInterval = 10 * time.Millisecond
 
 func makeTestSecret(ns, name string) *corev1.Secret {
 	return &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: ns,
-		},
+		Name:      name,
+		Namespace: ns,
 		Data: map[string][]byte{
 			privateKeyField: []byte("test-key"),
 			urnField:        []byte("urn:test"),

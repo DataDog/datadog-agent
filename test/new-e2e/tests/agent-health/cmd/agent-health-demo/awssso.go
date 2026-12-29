@@ -47,8 +47,8 @@ var accountAdminRoleByAccount = map[string]string{
 // accountFromInfraEnv extracts the account name from an infra environment such
 // as "aws/agent-sandbox".
 func accountFromInfraEnv(infraEnv string) string {
-	if i := strings.LastIndex(infraEnv, "/"); i >= 0 {
-		return infraEnv[i+1:]
+	if _, account, ok := strings.CutLast(infraEnv, "/"); ok {
+		return account
 	}
 	return infraEnv
 }
