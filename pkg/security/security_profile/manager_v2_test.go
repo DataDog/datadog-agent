@@ -3195,3 +3195,91 @@ func TestCapabilitiesMonitored(t *testing.T) {
 	assert.False(t, newManager(true, true, model.ExecEventType).capabilitiesMonitored(), "capabilities not profiled")
 	assert.False(t, (&ManagerV2{}).capabilitiesMonitored(), "no config")
 }
+
+func TestManagerV2_ConcurrentTagsAccessNoRace(t *testing.T) {
+	m, _ := newInsertionTestManagerV2(t)
+	var anomalyMu sync.Mutex
+	m.sendAnomalyDetection = func(event *model.Event) {
+		anomalyMu.Lock()
+		defer anomalyMu.Unlock()
+		// Read every tag to expose any concurrent mutation of the underlying slice.
+		for _, tag := range event.SecurityProfileContext.Tags {
+			_ = len(tag)
+		}
+	}
+
+	makeContainerEvent := func(cid string, inode uint64, imageTag, suffix string, extraTags ...string) (*model.Event, *cgroupModel.CacheEntry) {
+		cgce := m.resolvers.CGroupResolver.Add(model.CGroupContext{
+			CGroupID:      containerutils.CGroupID("/docker/" + cid),
+			CGroupPathKey: model.PathKey{Inode: inode, MountID: 1},
+		})
+		ev := newTestEventV2(model.FileOpenEventType, imageTag, suffix)
+		ev.ProcessCacheEntry.ContainerContext.ContainerID = containerutils.ContainerID(cid)
+		ev.ProcessCacheEntry.CGroup = cgce.GetCGroupContext()
+		ev.ProcessCacheEntry.ContainerContext.Tags = append(ev.ProcessCacheEntry.ContainerContext.Tags, extraTags...)
+		return ev, cgce
+	}
+
+	seedEvent, _ := makeContainerEvent(testContainerID, 4242, "v1", "seed", "pod_name:seed-pod", "container_id:"+testContainerID)
+	p, _, _ := m.insertEventIntoProfile(seedEvent)
+	require.NotNil(t, p)
+
+	var wg sync.WaitGroup
+	// Concurrent event ingestion + anomaly emission (reads GetVersionContextTags) + version/instance tag updates
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := range 100 {
+			cid := fmt.Sprintf("%064x", 10+i%5)
+			ev, _ := makeContainerEvent(cid, uint64(5000+i%5), "v1", fmt.Sprintf("file-%d", i),
+				fmt.Sprintf("pod_name:pod-%d", i%5),
+				"container_id:"+cid,
+				fmt.Sprintf("pod_phase:phase-%d", i%2),
+				fmt.Sprintf("custom_tag:%d", i%20),
+			)
+			m.onEventTagsResolved(ev)
+		}
+	}()
+
+	// Concurrent FillProfileContextFromWorkloadID (verifies no lock-order inversion deadlock or race)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := range 100 {
+			var ctx model.SecurityProfileContext
+			m.FillProfileContextFromWorkloadID(containerutils.ContainerID(fmt.Sprintf("%064x", 10+i%5)), &ctx, "v1")
+			for _, tag := range ctx.Tags {
+				_ = len(tag)
+			}
+		}
+	}()
+
+	// Concurrent dump encoding, gRPC message serialization, tag reading, and heap size evaluation
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for range 50 {
+			_, _ = p.EncodeImageTagDumps(config.Protobuf, false)
+			_ = p.ToSecurityProfileMessage(m.resolvers.TimeResolver)
+			_ = p.GetDumpTags()
+			_ = p.ComputeHeapSize()
+		}
+	}()
+
+	// Concurrent cgroup deletion unlinking instances while tags are being read and merged
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := range 20 {
+			cid := fmt.Sprintf("%064x", 100+i)
+			ev, cgce := makeContainerEvent(cid, uint64(6000+i), "v1", fmt.Sprintf("ephemeral-%d", i),
+				fmt.Sprintf("pod_name:ephemeral-%d", i),
+				"container_id:"+cid,
+			)
+			m.onEventTagsResolved(ev)
+			m.onCGroupDeleted(cgce)
+		}
+	}()
+
+	wg.Wait()
+}

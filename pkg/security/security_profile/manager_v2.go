@@ -1546,8 +1546,8 @@ func (m *ManagerV2) onEventTagsResolved(event *model.Event) {
 	}
 
 	event.SecurityProfileContext.Name = profile.Metadata.Name
-	if profileContext, ok := profile.GetVersionContext(imageTag); ok {
-		event.SecurityProfileContext.Tags = profileContext.Tags
+	if tags, ok := profile.GetVersionContextTags(imageTag); ok {
+		event.SecurityProfileContext.Tags = tags
 	}
 
 	event.SecurityProfileContext.ProfileAlreadySent = profile.HasVersionBeenSent(insertedImageTag)
@@ -2467,21 +2467,26 @@ func (m *ManagerV2) FillProfileContextFromWorkloadID(id containerutils.WorkloadI
 
 	// Iterate through profiles and their instances to find matching workload
 	for _, prof := range m.profiles {
+		matched := false
 		prof.InstancesLock.Lock()
 		for _, instance := range prof.Instances {
-			instance.Lock()
+			instance.RLock()
 			if instance.GetWorkloadID() == id {
-				ctx.Name = prof.Metadata.Name
-				if tags, ok := prof.GetVersionContextTags(imageTag); ok {
-					ctx.Tags = tags
-				}
-				instance.Unlock()
-				prof.InstancesLock.Unlock()
-				return
+				matched = true
 			}
-			instance.Unlock()
+			instance.RUnlock()
+			if matched {
+				break
+			}
 		}
 		prof.InstancesLock.Unlock()
+		if matched {
+			ctx.Name = prof.Metadata.Name
+			if tags, ok := prof.GetVersionContextTags(imageTag); ok {
+				ctx.Tags = tags
+			}
+			return
+		}
 	}
 }
 
