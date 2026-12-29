@@ -14,7 +14,7 @@
     - &bazelversion_cache
       key:
         prefix: bazelversion-$CI_RUNNER_DESCRIPTION
-        files: [ .bazelversion ]
+        files: [ .bazelversion, .bazeliskrc ]
       paths:
         - .cache/bazelisk
         - .cache/bazel/*/install

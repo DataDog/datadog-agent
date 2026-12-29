@@ -12,6 +12,11 @@ import (
 	"strings"
 	"testing"
 
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/DataDog/datadog-agent/comp/anomalydetection/internal/servicefilter"
 	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
 	recorderdef "github.com/DataDog/datadog-agent/comp/anomalydetection/recorder/def"
@@ -25,9 +30,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/metrics"
 	"github.com/DataDog/datadog-agent/pkg/tagset"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
-	"time"
 )
 
 type testLifecycle struct {
@@ -469,7 +471,7 @@ anomaly_detection:
 	require.NoError(t, err)
 	for _, h := range lc.hooks {
 		if h.OnStart != nil {
-			require.NoError(t, h.OnStart(context.Background()))
+			require.NoError(t, h.OnStart(t.Context()))
 		}
 	}
 	t.Cleanup(func() {

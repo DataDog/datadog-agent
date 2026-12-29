@@ -108,15 +108,13 @@ func (l *GRPCServer) Start() error {
 	l.addr = listener.Addr()
 	log.Info("Process Entity WorkloadMeta gRPC server has started listening on", listener.Addr().String())
 
-	l.wg.Add(1)
-	go func() {
-		defer l.wg.Done()
+	l.wg.Go(func() {
 
 		err = l.server.Serve(listener)
 		if err != nil {
 			log.Error(err)
 		}
-	}()
+	})
 
 	return nil
 }

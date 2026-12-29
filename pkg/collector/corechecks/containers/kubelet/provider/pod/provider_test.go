@@ -19,7 +19,6 @@ import (
 	"go.uber.org/fx"
 
 	"github.com/DataDog/datadog-agent/comp/core"
-	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/common/types"
 	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameimpl"
 	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
 	ipcmock "github.com/DataDog/datadog-agent/comp/core/ipc/mock"
@@ -69,10 +68,8 @@ func (suite *ProviderTestSuite) SetupTest() {
 	}
 
 	config := &common.KubeletConfig{
-		OpenmetricsInstance: types.OpenmetricsInstance{
-			Tags:    []string{"instance_tag:something"},
-			Timeout: 10,
-		},
+		Tags:    []string{"instance_tag:something"},
+		Timeout: 10,
 	}
 
 	suite.tagger = fakeTagger
@@ -185,11 +182,9 @@ func (suite *ProviderTestSuite) TestAgentTerminationExitCode() {
 	suite.provider.tagger = fakeTagger
 
 	pod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "test-pod"},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:   "cluster-agent-pod",
-			Labels: map[string]string{kubernetes.KubeAppComponentLabelKey: "cluster-agent"},
-		},
+		Kind: workloadmeta.KindKubernetesPod, ID: "test-pod",
+		Name:   "cluster-agent-pod",
+		Labels: map[string]string{kubernetes.KubeAppComponentLabelKey: "cluster-agent"},
 	}
 	status := &workloadmeta.KubernetesContainerStatus{
 		Name: "cluster-agent",
@@ -392,10 +387,8 @@ func (suite *ProviderTestSuite) fillWorkloadmetaStore(testDataFile string) error
 	wmetaEvents = append(wmetaEvents, workloadmeta.CollectorEvent{
 		Type: workloadmeta.EventTypeSet,
 		Entity: &workloadmeta.KubeletMetrics{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindKubeletMetrics,
-				ID:   workloadmeta.KubeletMetricsID,
-			},
+			Kind:            workloadmeta.KindKubeletMetrics,
+			ID:              workloadmeta.KubeletMetricsID,
 			ExpiredPodCount: podList.ExpiredCount,
 		},
 	})

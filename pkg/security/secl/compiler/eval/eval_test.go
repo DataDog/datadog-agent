@@ -1107,6 +1107,38 @@ func TestRegister(t *testing.T) {
 	}
 }
 
+func TestRegisterLongList(t *testing.T) {
+	event := &testEvent{
+		process: testProcess{list: list.New()},
+	}
+	for i := range 150 {
+		event.process.list.PushBack(&testItem{key: i, value: fmt.Sprintf("item-%d", i)})
+	}
+
+	tests := []struct {
+		Expr     string
+		Expected bool
+	}{
+		{Expr: `process.list[A].key == 120`, Expected: true},
+		{Expr: `process.list[A].key == 149 && process.list[A].value == "item-149"`, Expected: true},
+		{Expr: `process.list[A].key == 120 && process.list[A].value == "item-121"`, Expected: false},
+		{Expr: `process.list[A].key == 150`, Expected: false},
+	}
+
+	for _, test := range tests {
+		ctx := NewContext(event)
+
+		result, _, err := eval(ctx, test.Expr)
+		if err != nil {
+			t.Fatalf("error while evaluating `%s`: %s", test.Expr, err)
+		}
+
+		if result != test.Expected {
+			t.Errorf("expected result `%t` not found, got `%t`\n%s", test.Expected, result, test.Expr)
+		}
+	}
+}
+
 func TestRegisterPartial(t *testing.T) {
 	event := &testEvent{
 		process: testProcess{},

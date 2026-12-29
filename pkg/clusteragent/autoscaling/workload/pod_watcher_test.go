@@ -30,16 +30,12 @@ import (
 func TestHandleSetEvent(t *testing.T) {
 	pw := NewPodWatcher(nil, nil)
 	pod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   "p1",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "pod1",
-			Namespace: "default",
-		},
-		Owners: []workloadmeta.KubernetesPodOwner{{Kind: kubernetes.ReplicaSetKind, Name: "deploymentName-766dbb7846"}},
-		Ready:  true,
+		Kind:      workloadmeta.KindKubernetesPod,
+		ID:        "p1",
+		Name:      "pod1",
+		Namespace: "default",
+		Owners:    []workloadmeta.KubernetesPodOwner{{Kind: kubernetes.ReplicaSetKind, Name: "deploymentName-766dbb7846"}},
+		Ready:     true,
 	}
 	event := workloadmeta.Event{
 		Type:   workloadmeta.EventTypeSet,
@@ -64,16 +60,12 @@ func TestHandleSetEvent(t *testing.T) {
 func TestHandleUnsetEvent(t *testing.T) {
 	pw := NewPodWatcher(nil, nil)
 	pod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   "p1",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "pod1",
-			Namespace: "default",
-		},
-		Owners: []workloadmeta.KubernetesPodOwner{{Kind: kubernetes.ReplicaSetKind, Name: "deploymentName-766dbb7846"}},
-		Ready:  true,
+		Kind:      workloadmeta.KindKubernetesPod,
+		ID:        "p1",
+		Name:      "pod1",
+		Namespace: "default",
+		Owners:    []workloadmeta.KubernetesPodOwner{{Kind: kubernetes.ReplicaSetKind, Name: "deploymentName-766dbb7846"}},
+		Ready:     true,
 	}
 	setEvent := workloadmeta.Event{
 		Type:   workloadmeta.EventTypeSet,
@@ -113,17 +105,13 @@ func TestHandleSetEventTerminalPods(t *testing.T) {
 	}
 	newPod := func(id string, phase corev1.PodPhase, ready bool) *workloadmeta.KubernetesPod {
 		return &workloadmeta.KubernetesPod{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindKubernetesPod,
-				ID:   id,
-			},
-			EntityMeta: workloadmeta.EntityMeta{
-				Name:      "pod-" + id,
-				Namespace: "default",
-			},
-			Owners: []workloadmeta.KubernetesPodOwner{{Kind: kubernetes.ReplicaSetKind, Name: "deploymentName-766dbb7846"}},
-			Phase:  string(phase),
-			Ready:  ready,
+			Kind:      workloadmeta.KindKubernetesPod,
+			ID:        id,
+			Name:      "pod-" + id,
+			Namespace: "default",
+			Owners:    []workloadmeta.KubernetesPodOwner{{Kind: kubernetes.ReplicaSetKind, Name: "deploymentName-766dbb7846"}},
+			Phase:     string(phase),
+			Ready:     ready,
 		}
 	}
 	set := func(pw *PodWatcherImpl, pod *workloadmeta.KubernetesPod) {
@@ -188,23 +176,19 @@ func TestPodWatcherStartStop(t *testing.T) {
 	wlm := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() config.Component { return config.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 	pw := NewPodWatcher(wlm, nil)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	go pw.Run(ctx)
 	pod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   "p1",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "pod1",
-			Namespace: "default",
-		},
-		Owners: []workloadmeta.KubernetesPodOwner{{Kind: kubernetes.ReplicaSetKind, Name: "deploymentName-766dbb7846"}},
-		Ready:  false,
+		Kind:      workloadmeta.KindKubernetesPod,
+		ID:        "p1",
+		Name:      "pod1",
+		Namespace: "default",
+		Owners:    []workloadmeta.KubernetesPodOwner{{Kind: kubernetes.ReplicaSetKind, Name: "deploymentName-766dbb7846"}},
+		Ready:     false,
 	}
 
 	wlm.Set(pod)
@@ -240,9 +224,7 @@ func TestResolveNamespacedPodOwner(t *testing.T) {
 		{
 			name: "pod owned by deployment",
 			pod: &workloadmeta.KubernetesPod{
-				EntityMeta: workloadmeta.EntityMeta{
-					Namespace: "default",
-				},
+				Namespace: "default",
 				Owners: []workloadmeta.KubernetesPodOwner{
 					{
 						Kind: kubernetes.ReplicaSetKind,
@@ -259,9 +241,7 @@ func TestResolveNamespacedPodOwner(t *testing.T) {
 		{
 			name: "pod owned by daemonset",
 			pod: &workloadmeta.KubernetesPod{
-				EntityMeta: workloadmeta.EntityMeta{
-					Namespace: "default",
-				},
+				Namespace: "default",
 				Owners: []workloadmeta.KubernetesPodOwner{
 					{
 						Kind: kubernetes.DaemonSetKind,
@@ -278,9 +258,7 @@ func TestResolveNamespacedPodOwner(t *testing.T) {
 		{
 			name: "pod owned by replica set",
 			pod: &workloadmeta.KubernetesPod{
-				EntityMeta: workloadmeta.EntityMeta{
-					Namespace: "default",
-				},
+				Namespace: "default",
 				Owners: []workloadmeta.KubernetesPodOwner{
 					{
 						Kind: kubernetes.ReplicaSetKind,
@@ -297,9 +275,7 @@ func TestResolveNamespacedPodOwner(t *testing.T) {
 		{
 			name: "pod owned by deployment directly",
 			pod: &workloadmeta.KubernetesPod{
-				EntityMeta: workloadmeta.EntityMeta{
-					Namespace: "default",
-				},
+				Namespace: "default",
 				Owners: []workloadmeta.KubernetesPodOwner{
 					{
 						Kind: kubernetes.DeploymentKind,
@@ -317,11 +293,9 @@ func TestResolveNamespacedPodOwner(t *testing.T) {
 		{
 			name: "pod owned by replicaset managed by rollout",
 			pod: &workloadmeta.KubernetesPod{
-				EntityMeta: workloadmeta.EntityMeta{
-					Namespace: "default",
-					Labels: map[string]string{
-						kubernetes.ArgoRolloutLabelKey: "9b8dc4bd6",
-					},
+				Namespace: "default",
+				Labels: map[string]string{
+					kubernetes.ArgoRolloutLabelKey: "9b8dc4bd6",
 				},
 				Owners: []workloadmeta.KubernetesPodOwner{
 					{
@@ -339,11 +313,9 @@ func TestResolveNamespacedPodOwner(t *testing.T) {
 		{
 			name: "pod owned by replicaset with rollout label but invalid name format",
 			pod: &workloadmeta.KubernetesPod{
-				EntityMeta: workloadmeta.EntityMeta{
-					Namespace: "default",
-					Labels: map[string]string{
-						kubernetes.ArgoRolloutLabelKey: "invalid",
-					},
+				Namespace: "default",
+				Labels: map[string]string{
+					kubernetes.ArgoRolloutLabelKey: "invalid",
 				},
 				Owners: []workloadmeta.KubernetesPodOwner{
 					{
@@ -361,9 +333,7 @@ func TestResolveNamespacedPodOwner(t *testing.T) {
 		{
 			name: "pod owned by statefulset",
 			pod: &workloadmeta.KubernetesPod{
-				EntityMeta: workloadmeta.EntityMeta{
-					Namespace: "default",
-				},
+				Namespace: "default",
 				Owners: []workloadmeta.KubernetesPodOwner{
 					{
 						Kind: kubernetes.StatefulSetKind,

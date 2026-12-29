@@ -1,5 +1,4 @@
 //go:build kubeapiserver
-// +build kubeapiserver
 
 /*
 Copyright 2017 The Kubernetes Authors.
@@ -70,12 +69,10 @@ func (cml *ConfigMapLock) Create(ctx context.Context, ler rl.LeaderElectionRecor
 		return err
 	}
 	cml.cm, err = cml.Client.ConfigMaps(cml.ConfigMapMeta.Namespace).Create(ctx, &v1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      cml.ConfigMapMeta.Name,
-			Namespace: cml.ConfigMapMeta.Namespace,
-			Annotations: map[string]string{
-				rl.LeaderElectionRecordAnnotationKey: string(recordBytes),
-			},
+		Name:      cml.ConfigMapMeta.Name,
+		Namespace: cml.ConfigMapMeta.Namespace,
+		Annotations: map[string]string{
+			rl.LeaderElectionRecordAnnotationKey: string(recordBytes),
 		},
 	}, metav1.CreateOptions{})
 	return err

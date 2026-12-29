@@ -18,15 +18,13 @@ import (
 
 var (
 	testConn = ConnectionStats{
-		ConnectionTuple: ConnectionTuple{
-			Pid:    123,
-			Type:   1,
-			Family: AFINET,
-			Source: util.AddressFromString("192.168.0.1"),
-			Dest:   util.AddressFromString("192.168.0.103"),
-			SPort:  123,
-			DPort:  35000,
-		},
+		Pid:    123,
+		Type:   1,
+		Family: AFINET,
+		Source: util.AddressFromString("192.168.0.1"),
+		Dest:   util.AddressFromString("192.168.0.103"),
+		SPort:  123,
+		DPort:  35000,
 		Monotonic: StatCounters{
 			SentBytes: 123123,
 			RecvBytes: 312312,
@@ -39,29 +37,25 @@ func TestBeautifyKey(t *testing.T) {
 	for _, c := range []ConnectionStats{
 		testConn,
 		{
-			ConnectionTuple: ConnectionTuple{
-				Pid:    345,
-				Type:   0,
-				Family: AFINET6,
-				Source: util.AddressFromNetIP(net.ParseIP("::7f00:35:0:1")),
-				Dest:   util.AddressFromNetIP(net.ParseIP("2001:db8::2:1")),
-				SPort:  4444,
-				DPort:  8888,
-			},
+			Pid:    345,
+			Type:   0,
+			Family: AFINET6,
+			Source: util.AddressFromNetIP(net.ParseIP("::7f00:35:0:1")),
+			Dest:   util.AddressFromNetIP(net.ParseIP("2001:db8::2:1")),
+			SPort:  4444,
+			DPort:  8888,
 			Cookie: 1,
 		},
 		{
-			ConnectionTuple: ConnectionTuple{
-				Pid:       32065,
-				Type:      0,
-				Family:    AFINET,
-				Source:    util.AddressFromString("172.21.148.124"),
-				Dest:      util.AddressFromString("130.211.21.187"),
-				SPort:     52012,
-				DPort:     443,
-				Direction: 2,
-			},
-			Cookie: 2,
+			Pid:       32065,
+			Type:      0,
+			Family:    AFINET,
+			Source:    util.AddressFromString("172.21.148.124"),
+			Dest:      util.AddressFromString("130.211.21.187"),
+			SPort:     52012,
+			DPort:     443,
+			Direction: 2,
+			Cookie:    2,
 		},
 	} {
 		bk := c.ByteKey(buf)
@@ -257,7 +251,7 @@ func BenchmarkByteKey(b *testing.B) {
 	buf := make([]byte, ConnectionByteKeyMaxLen)
 	addrA := util.AddressFromString("127.0.0.1")
 	addrB := util.AddressFromString("127.0.0.2")
-	c := ConnectionStats{ConnectionTuple: ConnectionTuple{Pid: 1, Dest: addrB, Family: 0, Type: 1, Source: addrA}}
+	c := ConnectionStats{Pid: 1, Dest: addrB, Family: 0, Type: 1, Source: addrA}
 
 	b.ReportAllocs()
 	b.ResetTimer()

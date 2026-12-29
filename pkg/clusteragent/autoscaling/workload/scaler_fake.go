@@ -13,7 +13,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/workload/model"
 	"github.com/stretchr/testify/mock"
 	autoscalingv1 "k8s.io/api/autoscaling/v1"
-	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
@@ -44,10 +43,8 @@ func (fs *fakeScaler) mockGet(pai model.FakePodAutoscalerInternal, specReplicas,
 
 	mockCall.Return(
 		&autoscalingv1.Scale{
-			ObjectMeta: v1.ObjectMeta{
-				Namespace: pai.Namespace,
-				Name:      pai.Spec.TargetRef.Name,
-			},
+			Namespace: pai.Namespace,
+			Name:      pai.Spec.TargetRef.Name,
 			Spec: autoscalingv1.ScaleSpec{
 				Replicas: specReplicas,
 			},
@@ -65,10 +62,8 @@ func (fs *fakeScaler) mockUpdate(pai model.FakePodAutoscalerInternal, specReplic
 		mock.Anything,
 		schema.GroupResource{Group: pai.TargetGVK.Group, Resource: pai.TargetGVK.Kind},
 		&autoscalingv1.Scale{
-			ObjectMeta: v1.ObjectMeta{
-				Namespace: pai.Namespace,
-				Name:      pai.Spec.TargetRef.Name,
-			},
+			Namespace: pai.Namespace,
+			Name:      pai.Spec.TargetRef.Name,
 			Spec: autoscalingv1.ScaleSpec{
 				Replicas: specReplicas,
 			},
@@ -84,10 +79,8 @@ func (fs *fakeScaler) mockUpdate(pai model.FakePodAutoscalerInternal, specReplic
 		return
 	}
 	mockCall.Return(&autoscalingv1.Scale{
-		ObjectMeta: v1.ObjectMeta{
-			Namespace: pai.Namespace,
-			Name:      pai.Spec.TargetRef.Name,
-		},
+		Namespace: pai.Namespace,
+		Name:      pai.Spec.TargetRef.Name,
 		Spec: autoscalingv1.ScaleSpec{
 			Replicas: specReplicas,
 		},

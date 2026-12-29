@@ -11,8 +11,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func (c *cgroupV2) GetIOStats(stats *IOStats) error {
@@ -25,10 +23,10 @@ func (c *cgroupV2) GetIOStats(stats *IOStats) error {
 	}
 
 	stats.Devices = make(map[string]DeviceIOStats)
-	stats.ReadBytes = pointer.Ptr(uint64(0))
-	stats.WriteBytes = pointer.Ptr(uint64(0))
-	stats.ReadOperations = pointer.Ptr(uint64(0))
-	stats.WriteOperations = pointer.Ptr(uint64(0))
+	stats.ReadBytes = new(uint64(0))
+	stats.WriteBytes = new(uint64(0))
+	stats.ReadOperations = new(uint64(0))
+	stats.WriteOperations = new(uint64(0))
 
 	if err := parseColumnStats(c.fr, c.pathFor("io.stat"), parseV2IOFn(stats)); err != nil {
 		reportError(err)
@@ -86,19 +84,19 @@ func parseV2IOFn(stats *IOStats) func([]string) error {
 			switch parts[0] {
 			case "rbytes":
 				written = true
-				stats.ReadBytes = pointer.Ptr(*stats.ReadBytes + val)
+				stats.ReadBytes = new(*stats.ReadBytes + val)
 				device.ReadBytes = &val
 			case "wbytes":
 				written = true
-				stats.WriteBytes = pointer.Ptr(*stats.WriteBytes + val)
+				stats.WriteBytes = new(*stats.WriteBytes + val)
 				device.WriteBytes = &val
 			case "rios":
 				written = true
-				stats.ReadOperations = pointer.Ptr(*stats.ReadOperations + val)
+				stats.ReadOperations = new(*stats.ReadOperations + val)
 				device.ReadOperations = &val
 			case "wios":
 				written = true
-				stats.WriteOperations = pointer.Ptr(*stats.WriteOperations + val)
+				stats.WriteOperations = new(*stats.WriteOperations + val)
 				device.WriteOperations = &val
 			case "rbps":
 				written = true

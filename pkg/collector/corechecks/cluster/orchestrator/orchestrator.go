@@ -213,7 +213,7 @@ func (o *OrchestratorCheck) Configure(senderManager sender.SenderManager, integr
 		return err
 	}
 
-	o.orchestratorInformerFactory = getOrchestratorInformerFactory(o.apiClient, o.instance.Namespace)
+	o.orchestratorInformerFactory = newInformerFactory(o.orchestratorConfig, o.apiClient, o.instance.Namespace)
 
 	// With manifests_only, the bundle sends nothing, so the check does not create it.
 	if !o.orchestratorConfig.ManifestsOnly {
@@ -329,6 +329,16 @@ func (o *OrchestratorCheck) Cancel() {
 	if o.manifests != nil {
 		o.manifests.Cancel()
 	}
+}
+
+// newInformerFactory returns the informers of the check. With the dedicated manifest pipeline, they are dynamic
+// informers that store the objects like the typed ones, and that both pipelines share.
+func newInformerFactory(cfg *orchcfg.OrchestratorConfig, apiClient *apiserver.APIClient, namespace string) *collectors.OrchestratorInformerFactory {
+	if !cfg.ManifestPipelineEnabled {
+		return getOrchestratorInformerFactory(apiClient, namespace)
+	}
+	clients := collectors.InformerClients{Dynamic: apiClient.DynamicInformerCl, Metadata: apiClient.MetadataInformerCl}
+	return &collectors.OrchestratorInformerFactory{Shared: collectors.NewSharedInformers(clients, namespace, defaultResyncInterval)}
 }
 
 func getOrchestratorInformerFactory(apiClient *apiserver.APIClient, namespace string) *collectors.OrchestratorInformerFactory {

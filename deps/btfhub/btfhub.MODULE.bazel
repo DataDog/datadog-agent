@@ -4,7 +4,7 @@ btfhub_archive = use_repo_rule("//deps/btfhub:btfhub.bzl", "btfhub_archive")
 
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 
-BTFHUB_ARCHIVE_COMMIT = "500b2845d534b06e69d5f063de808b50b1e566a9"
+BTFHUB_ARCHIVE_COMMIT = "d91da24cfc7722d4914fd41ddf7eb5f4e14406e7"
 
 btfhub_archive(
     name = "btfhub_archive",

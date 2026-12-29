@@ -105,6 +105,8 @@ enum TC_TAIL_CALL_KEYS {
 
 // see probes/rawpacket/pcap.go
 #define RAW_PACKET_MAX_TAIL_CALL 5
+// see MaxDropActionFilters in probes/rawpacket/bpffilter.go
+#define RAW_PACKET_MAX_FILTERS 256
 
 enum TC_RAWPACKET_KEYS {
     RAW_PACKET_FILTER,
@@ -376,8 +378,7 @@ enum link_target_dentry_origin {
 };
 
 enum global_rate_limiter_type {
-    RAW_PACKET_FILTER_LIMITER = 0,
-    RAW_PACKET_ACTION_LIMITER,
+    RAW_PACKET_ACTION_LIMITER = 0,
     OPEN_SAMPLE_LIMITER,
     CONNECT_SAMPLE_LIMITER,
     BIND_SAMPLE_LIMITER,

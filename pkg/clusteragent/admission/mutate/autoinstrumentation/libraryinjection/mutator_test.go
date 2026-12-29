@@ -15,7 +15,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/version"
 
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/autoinstrumentation/annotation"
@@ -96,9 +95,9 @@ func TestGetName(t *testing.T) {
 			name: "NoopProvider returns disabled",
 			provider: func() libraryinjection.LibraryInjectionProvider {
 				factory := libraryinjection.NewProviderFactory(libraryinjection.InjectionModeAuto)
-				pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{
+				pod := &corev1.Pod{Annotations: map[string]string{
 					annotation.InjectionMode: "image_volume",
-				}}}
+				}}
 				return factory.GetProviderForPod(pod, libraryinjection.LibraryInjectionConfig{
 					KubeServerVersion: &version.Info{GitVersion: "v1.30.9"},
 				})
@@ -216,12 +215,10 @@ func TestInjectAPMLibraries_Annotations_Auto_InitContainer(t *testing.T) {
 // but InjectedLibraries is not, and InjectionStatus is "skipped".
 func TestInjectAPMLibraries_Annotations_Skipped(t *testing.T) {
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-pod",
-			Namespace: "default",
-			Annotations: map[string]string{
-				annotation.InjectionMode: "image_volume",
-			},
+		Name:      "test-pod",
+		Namespace: "default",
+		Annotations: map[string]string{
+			annotation.InjectionMode: "image_volume",
 		},
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{{Name: "app"}},
@@ -347,12 +344,10 @@ func TestInjectAPMLibraries_InjectionStatus(t *testing.T) {
 		{
 			name: "injector skipped (incompatible k8s version) → skipped",
 			pod: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "test-pod",
-					Namespace: "default",
-					Annotations: map[string]string{
-						annotation.InjectionMode: string(libraryinjection.InjectionModeImageVolume),
-					},
+				Name:      "test-pod",
+				Namespace: "default",
+				Annotations: map[string]string{
+					annotation.InjectionMode: string(libraryinjection.InjectionModeImageVolume),
 				},
 				Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "app"}}},
 			},
@@ -441,12 +436,10 @@ func TestInjectAPMLibraries_CSIDriverStatus(t *testing.T) {
 
 func TestInjectAPMLibraries_StopsGracefullyWhenProviderUnavailable(t *testing.T) {
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-pod",
-			Namespace: "default",
-			Annotations: map[string]string{
-				annotation.InjectionMode: "image_volume",
-			},
+		Name:      "test-pod",
+		Namespace: "default",
+		Annotations: map[string]string{
+			annotation.InjectionMode: "image_volume",
 		},
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{{Name: "app"}},
@@ -497,7 +490,7 @@ func TestInjectAPMLibraries_ForeignLdSoPreloadMount(t *testing.T) {
 			t.Run(tt.name+" "+foreignPath, func(t *testing.T) {
 				foreignMount := corev1.VolumeMount{Name: "other-vendor-config", MountPath: foreignPath, SubPath: "ld.so.preload", ReadOnly: true}
 				pod := &corev1.Pod{
-					ObjectMeta: metav1.ObjectMeta{Name: "test-pod", Namespace: "default"},
+					Name: "test-pod", Namespace: "default",
 					Spec: corev1.PodSpec{
 						Containers: []corev1.Container{
 							{Name: "app", VolumeMounts: []corev1.VolumeMount{foreignMount}},

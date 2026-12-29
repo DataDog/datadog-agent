@@ -40,7 +40,7 @@ and the testbench use the same engine.
 | `def/component.go` | Component interface (GetHandle, DumpMetrics, SubscribeSeverityEvents) |
 | `def/types.go` | Handle, View types, Detector, Correlator, StorageReader, Anomaly, CorrelatorEvent, etc. |
 | `impl/engine.go` | Pipeline orchestration: ingest, advance, detect, correlate, replay |
-| `impl/storage.go` | In-memory bucketed time-series storage (1s buckets, read-time aggregation) |
+| `impl/storage.go` | In-memory append-only time-series storage (1s buckets, write-time folding) |
 | `impl/scheduler.go` | Scheduling policy: when to advance analysis |
 | `impl/observer.go` | Fx component: lifecycle, channel loop, handle creation, log tap |
 | `impl/component_catalog.go` | Registry of all detectors, correlators, extractors |
@@ -71,7 +71,11 @@ Registered in `impl/component_catalog.go`. Enabled by default unless noted:
 | Correlator | `anomaly_scorer` | off |
 
 `log_failure` sees container application logs only when `logs.containers.enabled`
-is true.
+is true. It wraps a dedicated increase-only `ScanMWDetector` (`log_failure:scanmw`)
+over always-alive, zero-compressed five-second `log.errors.count` buckets scoped
+per `(host, service)` (maintained by metric and log heartbeats). Default
+`failure_weight: 4` scales detections in the anomaly scorer's evidence sum and
+contributor ranking relative to ordinary `ScanMW` series (range `(0, 6]`).
 
 Toggle detectors/correlators/extractors via `anomaly_detection.detectors.<name>.enabled` in datadog.yaml.
 
@@ -79,12 +83,10 @@ Construct detectors with statistical config values; normalize once and reset onl
 runtime state.
 
 `Detector.Detect` takes a per-call `DetectionFilter`: independent kind/type
-restrictions and authoritative aggregation selection. Empty aggregations select
-average then count; explicit selections keep order, skipping duplicates and invalid
-values. Kind/type values and nil presence must stay constant per instance,
+restrictions. Kind/type values and nil presence must stay constant per instance,
 including resets; namespace exclusions are also fixed across calls. Equal-valued
-replacement pointers are allowed. Aggregations may vary per call. An optional `MetricAggregations` map selects input
-types and their per-series aggregate; the policy stays fixed per instance. Empty means
+replacement pointers are allowed. An optional `MetricTypes` slice selects input
+metric types; the policy stays fixed per instance. Empty means
 unrestricted workload detection; telemetry is always excluded. Filtering neither
 advances excluded state nor removes it; callers own reset/transition cleanup.
 Catalog registrations bind one filter per detector instance; no configuration
@@ -194,11 +196,13 @@ logs chronologically through the same scheduler as streaming. Pre-extracting all
 logs can evict earlier patterns before detection; analyzing metrics separately
 can make baseline qualification remove data before the actual replay.
 
-### Read-time aggregation
+### Single-value append-only storage
 
-Storage keeps sum/count summary stats per 1-second bucket.
-Aggregation kind (avg, sum, count) is chosen when reading, not when
-writing. Detectors can pick any aggregation without re-ingesting data.
+Storage keeps one folded value per 1-second bucket (`sum` for counter types,
+`avg` via latest-bucket sum/count for gauge, rate, and unknown types).
+Storage is append-only: writes older than a series' latest bucket are dropped
+so historical buckets never mutate (only eviction and retention trimming remove
+old points) and detectors can keep incremental computed state safely.
 
 With log time buckets enabled, completed log-count intervals are logical points:
 storage keeps nonzero counts and compact interval spans, generating zeros during
@@ -276,7 +280,7 @@ not gated. Engine resets clear kinds, and series eviction clears pipeline state.
 
 The default pipeline routes `STABLE` series to the configured stable pipeline.
 `LINEAR` routing is configured under `anomaly_detection.metric_pipeline.linear`
-(`enabled: false` by default; testbench params use `linear`). When enabled,
+(`enabled: true` by default; testbench params use `linear`). When enabled,
 `LINEAR` series route by default to a `LinearPipeline` wrapping slope
 `ScanMWDetector` (`linear_pipeline:scanmw`, running ScanMW on per-second slopes
 with a 25% `min_relative_change` slope gate and optional `linear.scanmw` window
@@ -284,9 +288,8 @@ overrides `min_points`, `max_points`, `min_segment`). `linear.holt_residual`
 (`warmup_points`, `residual_window`) selects `HoltResidualDetector`
 (`linear_pipeline:holt_residual`) as an explicit alternative.
 Each kind has one registration sharing
-the same type-to-aggregation policy for `GaugeType` and `RateType` (average) and
-`CountType`, `CounterType`, and `MonotonicCountType` (sum); `AggregateCount` counts
-submissions rather than event values. Other types remain unrouted.
+the same metric-type policy: `GaugeType` and `RateType` store average, and
+`CountType`, `CounterType`, and `MonotonicCountType` store sum. Other types remain unrouted.
 Each route starts baseline qualification when its own detector becomes ready;
 one route's readiness does not qualify another or wait for an absent kind.
 When `MetricPipeline` is active without legacy or custom metric detectors,
@@ -391,8 +394,8 @@ not embed a `correlationEmitter`.
 
 ### Detector-output deduplication vs replay history
 
-Every detector output must set `Anomaly.SourceRef` to its storage series and
-aggregate, including anomalies from log-derived metrics. The engine discards
+Every detector output must set `Anomaly.SourceRef` to its storage `SeriesRef`,
+including anomalies from log-derived metrics. The engine discards
 outputs without a reference. Display names are not deduplication identities.
 The standalone scorer can also accept inputs without storage references.
 
@@ -410,7 +413,7 @@ reported by `observer.anomaly_dedup.evicted{reason}`.
 Metric anomalies retain their `SeriesDescriptor` for source identity and output
 metadata, but carry no title or description. Detectors capture scalar evidence
 in `AnomalyDebugInfo`; output consumers call `observer/def.FormatAnomaly` only
-after deciding to render text. The dedup key uses the source ref, aggregate,
+after deciding to render text. The dedup key uses the source ref,
 detector name, and timestamp. Do not format text in detection,
 scoring, or deduplication.
 

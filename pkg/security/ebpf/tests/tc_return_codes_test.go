@@ -35,11 +35,12 @@ import (
 
 // struct __sk_buff offsets
 const (
-	skbLenOffset     = 0
-	skbIfindexOffset = 40
-	skbDataEndOffset = 80
-	skbSkOffset      = 168
-	skbSize          = 192
+	skbLenOffset      = 0
+	skbProtocolOffset = 16
+	skbIfindexOffset  = 40
+	skbDataEndOffset  = 80
+	skbSkOffset       = 168
+	skbSize           = 192
 )
 
 const (
@@ -73,6 +74,8 @@ type tcTestEnv struct {
 	features bool
 	// pid from the socket cookie, else from the current task on egress when features is set
 	cookiePid bool
+	// the classifiers are attached to a device without link layer header, the packets start with the IP header
+	l3Device bool
 }
 
 var tcTestEnvs = []tcTestEnv{
@@ -87,9 +90,9 @@ func (env tcTestEnv) constants() map[string]uint64 {
 		enabled = 1
 	}
 	return map[string]uint64{
+		"tc_l3_device":                          utils.BoolTouint64(env.l3Device),
 		"netns":                                 tcTestNetns,
 		"dns_port":                              uint64(utils.HostToNetworkShort(53)),
-		"raw_packet_limiter_rate":               10,
 		"raw_packet_filter":                     enabled,
 		"sched_cls_has_current_pid_tgid_helper": enabled,
 		"sk_lookup_pid_enabled":                 enabled,
@@ -297,6 +300,7 @@ func (r *tcTestRun) addRawPacketPrograms() {
 
 	filterOpts := rawpacket.DefaultProgOpts()
 	filterOpts.WithProgPrefix("raw_packet_filter_")
+	filterOpts.WithRateLimiter(r.loadMap("raw_packet_filter_rate_limiters").FD(), 10)
 	filters, err := rawpacket.FiltersToProgramSpecs(eventMap.FD(), router.FD(), tcTestRawPacketFilters, filterOpts)
 	require.NoError(r.t, err)
 
@@ -334,6 +338,8 @@ func (r *tcTestRun) updateMap(name string, key, value interface{}) {
 func (r *tcTestRun) run(prog string, packet []byte, ingress bool) int32 {
 	skb := make([]byte, skbSize)
 	binary.NativeEndian.PutUint32(skb[skbLenOffset:], uint32(len(packet)))
+	// skb->protocol holds the L3 protocol in network byte order
+	binary.BigEndian.PutUint16(skb[skbProtocolOffset:], r.l3Protocol(packet))
 	binary.NativeEndian.PutUint32(skb[skbIfindexOffset:], tcTestIfindex)
 	// skb->data stays 0: the classifiers only use packet pointers to compute bpf_skb_load_bytes offsets
 	binary.NativeEndian.PutUint32(skb[skbDataEndOffset:], uint32(len(packet)))
@@ -348,6 +354,26 @@ func (r *tcTestRun) run(prog string, packet []byte, ingress bool) int32 {
 	code, err := r.vm.RunProgram(&baloum.RawContext{Regs: regs}, prog, ebpf.SchedCLS)
 	require.NoError(r.t, err, "programs: %v", r.ran)
 	return int32(code)
+}
+
+// l3Protocol returns the L3 protocol of the packet, as the kernel sets it in skb->protocol
+func (r *tcTestRun) l3Protocol(packet []byte) uint16 {
+	if !r.env.l3Device {
+		if len(packet) < 14 {
+			return 0
+		}
+		return binary.BigEndian.Uint16(packet[12:14])
+	}
+	if len(packet) == 0 {
+		return 0
+	}
+	switch packet[0] >> 4 {
+	case 4:
+		return unix.ETH_P_IP
+	case 6:
+		return unix.ETH_P_IPV6
+	}
+	return 0
 }
 
 // ObserveInst implements baloum.Observer

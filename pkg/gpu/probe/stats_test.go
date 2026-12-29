@@ -69,14 +69,12 @@ func TestGetStatsWithOnlyCurrentStreamData(t *testing.T) {
 	stream.ended = false
 	stream.kernelLaunches = []*enrichedKernelLaunch{
 		{
-			CudaKernelLaunch: gpuebpf.CudaKernelLaunch{
-				Header:          gpuebpf.CudaEventHeader{Ktime_ns: uint64(startKtime), Pid_tgid: pidTgid, Stream_id: streamID},
-				Kernel_addr:     0,
-				Shared_mem_size: shmemSize,
-				Grid_size:       gpuebpf.Dim3{X: 1, Y: 1, Z: 1},
-				Block_size:      gpuebpf.Dim3{X: 1, Y: 1, Z: 1},
-			},
-			stream: stream,
+			Header:          gpuebpf.CudaEventHeader{Ktime_ns: uint64(startKtime), Pid_tgid: pidTgid, Stream_id: streamID},
+			Kernel_addr:     0,
+			Shared_mem_size: shmemSize,
+			Grid_size:       gpuebpf.Dim3{X: 1, Y: 1, Z: 1},
+			Block_size:      gpuebpf.Dim3{X: 1, Y: 1, Z: 1},
+			stream:          stream,
 		},
 	}
 
@@ -170,14 +168,12 @@ func TestGetStatsWithPastAndCurrentData(t *testing.T) {
 	stream.ended = false
 	stream.kernelLaunches = []*enrichedKernelLaunch{
 		{
-			CudaKernelLaunch: gpuebpf.CudaKernelLaunch{
-				Header:          gpuebpf.CudaEventHeader{Ktime_ns: uint64(startKtime), Pid_tgid: pidTgid, Stream_id: streamID},
-				Kernel_addr:     0,
-				Shared_mem_size: shmemSize,
-				Grid_size:       gpuebpf.Dim3{X: 1, Y: 1, Z: 1},
-				Block_size:      gpuebpf.Dim3{X: 1, Y: 1, Z: 1},
-			},
-			stream: stream,
+			Header:          gpuebpf.CudaEventHeader{Ktime_ns: uint64(startKtime), Pid_tgid: pidTgid, Stream_id: streamID},
+			Kernel_addr:     0,
+			Shared_mem_size: shmemSize,
+			Grid_size:       gpuebpf.Dim3{X: 1, Y: 1, Z: 1},
+			Block_size:      gpuebpf.Dim3{X: 1, Y: 1, Z: 1},
+			stream:          stream,
 		},
 	}
 
@@ -278,14 +274,12 @@ func TestCleanupInactiveAggregators(t *testing.T) {
 	stream := addStream(t, streamHandlers, pid, streamID, testutil.DefaultGpuUUID, "")
 	stream.kernelLaunches = []*enrichedKernelLaunch{
 		{
-			CudaKernelLaunch: gpuebpf.CudaKernelLaunch{
-				Header:          gpuebpf.CudaEventHeader{Ktime_ns: uint64(ktime), Pid_tgid: uint64(pid)<<32 + uint64(pid), Stream_id: streamID},
-				Kernel_addr:     0,
-				Shared_mem_size: 10,
-				Grid_size:       gpuebpf.Dim3{X: 1, Y: 1, Z: 1},
-				Block_size:      gpuebpf.Dim3{X: 1, Y: 1, Z: 1},
-			},
-			stream: stream,
+			Header:          gpuebpf.CudaEventHeader{Ktime_ns: uint64(ktime), Pid_tgid: uint64(pid)<<32 + uint64(pid), Stream_id: streamID},
+			Kernel_addr:     0,
+			Shared_mem_size: 10,
+			Grid_size:       gpuebpf.Dim3{X: 1, Y: 1, Z: 1},
+			Block_size:      gpuebpf.Dim3{X: 1, Y: 1, Z: 1},
+			stream:          stream,
 		},
 	}
 

@@ -201,13 +201,13 @@ func Run(ctx *pulumi.Context) error {
 		var installDep command.Command
 		seenEpisodes := make(map[string]bool)
 
-		pairs := strings.Split(episodes, ",")
-		for _, p := range pairs {
+		pairs := strings.SplitSeq(episodes, ",")
+		for p := range pairs {
 			p = strings.TrimSpace(p)
 			if p == "" {
 				continue
 			}
-			episode := strings.SplitN(p, ":", 2)[0]
+			episode, _, _ := strings.Cut(p, ":")
 			if seenEpisodes[episode] {
 				continue
 			}

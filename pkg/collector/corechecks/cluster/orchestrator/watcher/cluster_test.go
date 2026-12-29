@@ -46,10 +46,8 @@ func clusterNode(name, region string) *corev1.Node {
 		corev1.ResourceName("nvidia.com/gpu"): resource.MustParse("1"),
 	}
 	return &corev1.Node{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: name, UID: types.UID(name + "-uid"), ResourceVersion: "1",
-			Labels: map[string]string{labelInstanceType: "m5.large", labelRegionDeprecated: region},
-		},
+		Name: name, UID: types.UID(name + "-uid"), ResourceVersion: "1",
+		Labels: map[string]string{labelInstanceType: "m5.large", labelRegionDeprecated: region},
 		Status: corev1.NodeStatus{
 			NodeInfo: corev1.NodeSystemInfo{
 				KubeletVersion: "v1.33.0", Architecture: "arm64", OperatingSystem: "linux", OSImage: "Debian",
@@ -62,15 +60,15 @@ func clusterNode(name, region string) *corev1.Node {
 }
 
 // TestClusterManifests checks that the dedicated manifest pipeline sends the manifest of the existing cluster processor,
-// once while the nodes and the API server do not change.
+// once while the nodes and the API server do not change. Both pipelines buffer the cluster manifest with the others, so
+// the payload of the existing processor is not compared.
 func TestClusterManifests(t *testing.T) {
 	orchestrator.KubernetesResourceCache.Flush()
 	orchestrator.KubernetesManifestCache().Flush()
 	// The informer store is not ordered, so the nodes are not in name order.
 	nodes := []*corev1.Node{clusterNode("node-b", "eu-west-1"), clusterNode("node-a", "us-east-1")}
-	kubeSystem := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
-		Name: metav1.NamespaceSystem, CreationTimestamp: metav1.NewTime(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)),
-	}}
+	kubeSystem := &corev1.Namespace{
+		Name: metav1.NamespaceSystem, CreationTimestamp: metav1.NewTime(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))}
 	client := fake.NewClientset(nodes[0], nodes[1], kubeSystem)
 	client.Discovery().(*fakediscovery.FakeDiscovery).FakedServerVersion = &version.Info{GitVersion: "v1.33.1"}
 	informer := informers.NewSharedInformerFactory(client, 0).Core().V1().Nodes().Informer()
@@ -82,10 +80,8 @@ func TestClusterManifests(t *testing.T) {
 	cfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)
 	cfg.KubeClusterName = "test-cluster"
 	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg: cfg, Clock: clock.New(), ClusterID: "test-cluster-id", MsgGroupID: 1, ManifestProducer: true,
-			CollectorName: "clusters", Kind: "Cluster", NodeType: orchestrator.K8sCluster,
-		},
+		Cfg: cfg, Clock: clock.New(), ClusterID: "test-cluster-id", MsgGroupID: 1, ManifestProducer: true,
+		CollectorName: "clusters", Kind: "Cluster", NodeType: orchestrator.K8sCluster,
 		APIClient: &apiserver.APIClient{Cl: client},
 	}
 	existing, _, _, err := k8sProcessors.NewClusterProcessor().Process(ctx, nodes)
@@ -94,15 +90,20 @@ func TestClusterManifests(t *testing.T) {
 	cluster := NewCluster(discovery.Target{}, New(discovery.Target{}, informer, nil), client, "test-cluster-id")
 	require.Same(t, informer, cluster.Informer())
 	builder := manifest.NewBuilder(nil, nil, nil)
-	var got [][]model.MessageBody
+	require.Len(t, existing.ManifestMessages, 1)
+	var want []interface{}
+	for _, m := range existing.ManifestMessages[0].(*model.CollectorManifest).Manifests {
+		want = append(want, m)
+	}
+	var got [][]interface{}
 	for range 2 {
 		collection, err := cluster.Collect()
 		require.NoError(t, err)
 		manifests, err := builder.Build(ctx, collection.Objects)
 		require.NoError(t, err)
-		got = append(got, builder.Messages(ctx, manifests))
+		got = append(got, manifests)
 	}
-	if diff := cmp.Diff([][]model.MessageBody{existing.ManifestMessages, {}}, got, cmpopts.EquateEmpty()); diff != "" {
+	if diff := cmp.Diff([][]interface{}{want, {}}, got, cmpopts.EquateEmpty()); diff != "" {
 		t.Errorf("unexpected runs of the dedicated manifest pipeline (-want +got):\n%s", diff)
 	}
 

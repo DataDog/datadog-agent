@@ -155,8 +155,8 @@ func (selection Selection) Lists(target Target) bool {
 // lookup returns the registry entry of a collector name. A name with its group and version selects that version, and
 // a resource that the registry does not list is collected like a custom resource.
 func lookup(name string) (registry.Resource, error) {
-	i := strings.LastIndex(name, "/")
-	if i < 0 {
+	groupVersion, resource, ok := strings.CutLast(name, "/")
+	if !ok {
 		for _, entry := range registry.Resources() {
 			if entry.Resource != "" && entry.Resource == name {
 				return entry, nil
@@ -165,11 +165,10 @@ func lookup(name string) (registry.Resource, error) {
 		return registry.Resource{}, fmt.Errorf("unknown resource, use <group>/<version>/%s", name)
 	}
 
-	gv, err := schema.ParseGroupVersion(name[:i])
+	gv, err := schema.ParseGroupVersion(groupVersion)
 	if err != nil {
 		return registry.Resource{}, err
 	}
-	resource := name[i+1:]
 	if gv == (schema.GroupVersion{Version: "v1"}) && resource == "secrets" {
 		return registry.Resource{}, errors.New("secrets can contain sensitive data")
 	}

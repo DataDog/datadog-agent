@@ -190,7 +190,7 @@ func TestDebugStatsDisableClears(t *testing.T) {
 	d.SetMetricStatsEnabled(true)
 	t.Cleanup(func() { d.SetMetricStatsEnabled(false) })
 
-	for i := 0; i < 1000; i++ {
+	for i := range 1000 {
 		d.StoreMetricStats(metrics.MetricSample{Name: fmt.Sprintf("metric.%d", i), Tags: []string{"a"}})
 	}
 	require.Len(t, d.Stats, 1000)
@@ -217,7 +217,7 @@ func TestDebugStatsCountsAddedOnTick(t *testing.T) {
 	d.SetMetricStatsEnabled(true)
 
 	sample := metrics.MetricSample{Name: "some.metric"}
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		d.StoreMetricStats(sample)
 	}
 	// the first tick adds the 10 samples to the current bucket and starts a new second
@@ -226,7 +226,7 @@ func TestDebugStatsCountsAddedOnTick(t *testing.T) {
 		return d.metricsCounts.pending.Load() == 0
 	}, 5*time.Second, 10*time.Millisecond)
 
-	for i := 0; i < 20; i++ {
+	for range 20 {
 		d.StoreMetricStats(sample)
 	}
 	d.SetMetricStatsEnabled(false)

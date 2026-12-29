@@ -83,14 +83,14 @@ func TestClientsSeenActiveClientsRace(t *testing.T) {
 	var wg sync.WaitGroup
 	// Repeatedly mark the client as seen, like ClientGetConfigs does.
 	wg.Go(func() {
-		for i := 0; i < iterations; i++ {
+		for range iterations {
 			clients.seen(pbClient)
 		}
 	})
 
 	// Repeatedly fetch and marshal active clients, like refresh() does.
 	wg.Go(func() {
-		for i := 0; i < iterations; i++ {
+		for range iterations {
 			for _, active := range clients.activeClients() {
 				if _, err := proto.Marshal(active); err != nil {
 					t.Errorf("failed to marshal client: %v", err)

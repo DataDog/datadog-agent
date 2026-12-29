@@ -152,8 +152,8 @@ func (c *Check) locks() error {
 	}
 	payload := lockMetricsPayload{
 		OracleRows: oracleRows,
-	}
-	payload.metricsPayload = m
+
+		metricsPayload: m}
 
 	payloadBytes, err := json.Marshal(payload)
 	if err != nil {

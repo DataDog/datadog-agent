@@ -10,7 +10,6 @@ package common
 import (
 	"testing"
 
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 )
@@ -46,14 +45,14 @@ func TestLibConfig_ToEnvs(t *testing.T) {
 		{
 			name: "all",
 			fields: fields{
-				ServiceName:         pointer.Ptr("svc"),
-				Env:                 pointer.Ptr("dev"),
-				Tracing:             pointer.Ptr(true),
-				LogInjection:        pointer.Ptr(true),
-				HealthMetrics:       pointer.Ptr(true),
-				RuntimeMetrics:      pointer.Ptr(true),
-				TracingSamplingRate: pointer.Ptr(0.5),
-				TracingRateLimit:    pointer.Ptr(50),
+				ServiceName:         new("svc"),
+				Env:                 new("dev"),
+				Tracing:             new(true),
+				LogInjection:        new(true),
+				HealthMetrics:       new(true),
+				RuntimeMetrics:      new(true),
+				TracingSamplingRate: new(0.5),
+				TracingRateLimit:    new(50),
 				TracingTags:         []string{"k1:v1", "k2:v2"},
 				TracingServiceMapping: []TracingServiceMapEntry{{
 					FromKey: "svc1",
@@ -63,7 +62,7 @@ func TestLibConfig_ToEnvs(t *testing.T) {
 					ToName:  "svc4",
 				},
 				},
-				TracingAgentTimeout: pointer.Ptr(2),
+				TracingAgentTimeout: new(2),
 				TracingHeaderTags: []TracingHeaderTagEntry{
 					{
 						Header:  "X-Test-Header",
@@ -74,10 +73,10 @@ func TestLibConfig_ToEnvs(t *testing.T) {
 						TagName: "x.test.other.header",
 					},
 				},
-				TracingPartialFlushMinSpans:    pointer.Ptr(100),
-				TracingDebug:                   pointer.Ptr(true),
-				DataStreams:                    pointer.Ptr(true),
-				TracingLogLevel:                pointer.Ptr("DEBUG"),
+				TracingPartialFlushMinSpans:    new(100),
+				TracingDebug:                   new(true),
+				DataStreams:                    new(true),
+				TracingLogLevel:                new("DEBUG"),
 				TracingMethods:                 []string{"modA.method", "modB.method"},
 				TracingPropagationStyleInject:  []string{"Datadog", "B3", "W3C"},
 				TracingPropagationStyleExtract: []string{"W3C", "B3", "Datadog"},
@@ -164,8 +163,8 @@ func TestLibConfig_ToEnvs(t *testing.T) {
 		{
 			name: "only service and env",
 			fields: fields{
-				ServiceName: pointer.Ptr("svc"),
-				Env:         pointer.Ptr("dev"),
+				ServiceName: new("svc"),
+				Env:         new("dev"),
 			},
 			want: []corev1.EnvVar{
 				{

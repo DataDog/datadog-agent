@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/languagedetection/languagemodels"
@@ -30,26 +29,22 @@ func TestDeploymentParser_Parse(t *testing.T) {
 		{
 			name: "everything",
 			expected: &workloadmeta.KubernetesDeployment{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesDeployment,
-					ID:   "test-namespace/test-deployment",
+				Kind:      workloadmeta.KindKubernetesDeployment,
+				ID:        "test-namespace/test-deployment",
+				Env:       "env",
+				Service:   "service",
+				Version:   "version",
+				Name:      "test-deployment",
+				Namespace: "test-namespace",
+				Labels: map[string]string{
+					"test-label":                 "test-value",
+					"tags.datadoghq.com/env":     "env",
+					"tags.datadoghq.com/service": "service",
+					"tags.datadoghq.com/version": "version",
 				},
-				Env:     "env",
-				Service: "service",
-				Version: "version",
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:      "test-deployment",
-					Namespace: "test-namespace",
-					Labels: map[string]string{
-						"test-label":                 "test-value",
-						"tags.datadoghq.com/env":     "env",
-						"tags.datadoghq.com/service": "service",
-						"tags.datadoghq.com/version": "version",
-					},
-					Annotations: map[string]string{
-						"internal.dd.datadoghq.com/nginx-cont.detected_langs":      "go,java,  python  ",
-						"internal.dd.datadoghq.com/init.nginx-cont.detected_langs": "go,java,  python  ",
-					},
+				Annotations: map[string]string{
+					"internal.dd.datadoghq.com/nginx-cont.detected_langs":      "go,java,  python  ",
+					"internal.dd.datadoghq.com/init.nginx-cont.detected_langs": "go,java,  python  ",
 				},
 				InjectableLanguages: languagemodels.ContainersLanguages{
 					*languagemodels.NewInitContainer("nginx-cont"): {
@@ -66,67 +61,55 @@ func TestDeploymentParser_Parse(t *testing.T) {
 			},
 
 			deployment: &appsv1.Deployment{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "Deployment",
-					APIVersion: "apps/v1",
+				Kind:       "Deployment",
+				APIVersion: "apps/v1",
+				Name:       "test-deployment",
+				Namespace:  "test-namespace",
+				Labels: map[string]string{
+					"test-label":                 "test-value",
+					"tags.datadoghq.com/env":     "env",
+					"tags.datadoghq.com/service": "service",
+					"tags.datadoghq.com/version": "version",
 				},
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "test-deployment",
-					Namespace: "test-namespace",
-					Labels: map[string]string{
-						"test-label":                 "test-value",
-						"tags.datadoghq.com/env":     "env",
-						"tags.datadoghq.com/service": "service",
-						"tags.datadoghq.com/version": "version",
-					},
-					Annotations: map[string]string{
-						"internal.dd.datadoghq.com/nginx-cont.detected_langs":      "go,java,  python  ",
-						"internal.dd.datadoghq.com/init.nginx-cont.detected_langs": "go,java,  python  ",
-						"ignore-annotation": "ignore",
-					},
+				Annotations: map[string]string{
+					"internal.dd.datadoghq.com/nginx-cont.detected_langs":      "go,java,  python  ",
+					"internal.dd.datadoghq.com/init.nginx-cont.detected_langs": "go,java,  python  ",
+					"ignore-annotation": "ignore",
 				},
 			},
 		},
 		{
 			name: "only usm",
 			expected: &workloadmeta.KubernetesDeployment{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesDeployment,
-					ID:   "test-namespace/test-deployment",
+				Kind:      workloadmeta.KindKubernetesDeployment,
+				ID:        "test-namespace/test-deployment",
+				Name:      "test-deployment",
+				Namespace: "test-namespace",
+				Labels: map[string]string{
+					"test-label":                 "test-value",
+					"tags.datadoghq.com/env":     "env",
+					"tags.datadoghq.com/service": "service",
+					"tags.datadoghq.com/version": "version",
 				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:      "test-deployment",
-					Namespace: "test-namespace",
-					Labels: map[string]string{
-						"test-label":                 "test-value",
-						"tags.datadoghq.com/env":     "env",
-						"tags.datadoghq.com/service": "service",
-						"tags.datadoghq.com/version": "version",
-					},
-					Annotations: map[string]string{},
-				},
+				Annotations:         map[string]string{},
 				Env:                 "env",
 				Service:             "service",
 				Version:             "version",
 				InjectableLanguages: make(languagemodels.ContainersLanguages),
 			},
 			deployment: &appsv1.Deployment{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "Deployment",
-					APIVersion: "apps/v1",
+				Kind:       "Deployment",
+				APIVersion: "apps/v1",
+				Name:       "test-deployment",
+				Namespace:  "test-namespace",
+				Labels: map[string]string{
+					"test-label":                 "test-value",
+					"tags.datadoghq.com/env":     "env",
+					"tags.datadoghq.com/service": "service",
+					"tags.datadoghq.com/version": "version",
 				},
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "test-deployment",
-					Namespace: "test-namespace",
-					Labels: map[string]string{
-						"test-label":                 "test-value",
-						"tags.datadoghq.com/env":     "env",
-						"tags.datadoghq.com/service": "service",
-						"tags.datadoghq.com/version": "version",
-					},
-					Annotations: map[string]string{
-						"ignore-annotation": "ignore",
-					},
+				Annotations: map[string]string{
+					"ignore-annotation": "ignore",
 				},
 			},
 		},
@@ -134,20 +117,16 @@ func TestDeploymentParser_Parse(t *testing.T) {
 		{
 			name: "only languages",
 			expected: &workloadmeta.KubernetesDeployment{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesDeployment,
-					ID:   "test-namespace/test-deployment",
+				Kind:      workloadmeta.KindKubernetesDeployment,
+				ID:        "test-namespace/test-deployment",
+				Name:      "test-deployment",
+				Namespace: "test-namespace",
+				Labels: map[string]string{
+					"test-label": "test-value",
 				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:      "test-deployment",
-					Namespace: "test-namespace",
-					Labels: map[string]string{
-						"test-label": "test-value",
-					},
-					Annotations: map[string]string{
-						"internal.dd.datadoghq.com/nginx-cont.detected_langs":      "go,java,  python  ",
-						"internal.dd.datadoghq.com/init.nginx-cont.detected_langs": "go,java,  python  ",
-					},
+				Annotations: map[string]string{
+					"internal.dd.datadoghq.com/nginx-cont.detected_langs":      "go,java,  python  ",
+					"internal.dd.datadoghq.com/init.nginx-cont.detected_langs": "go,java,  python  ",
 				},
 				InjectableLanguages: languagemodels.ContainersLanguages{
 					*languagemodels.NewInitContainer("nginx-cont"): {
@@ -163,21 +142,17 @@ func TestDeploymentParser_Parse(t *testing.T) {
 				},
 			},
 			deployment: &appsv1.Deployment{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "Deployment",
-					APIVersion: "apps/v1",
+				Kind:       "Deployment",
+				APIVersion: "apps/v1",
+				Name:       "test-deployment",
+				Namespace:  "test-namespace",
+				Labels: map[string]string{
+					"test-label": "test-value",
 				},
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "test-deployment",
-					Namespace: "test-namespace",
-					Labels: map[string]string{
-						"test-label": "test-value",
-					},
-					Annotations: map[string]string{
-						"ignore-annotation": "ignore",
-						"internal.dd.datadoghq.com/nginx-cont.detected_langs":      "go,java,  python  ",
-						"internal.dd.datadoghq.com/init.nginx-cont.detected_langs": "go,java,  python  ",
-					},
+				Annotations: map[string]string{
+					"ignore-annotation": "ignore",
+					"internal.dd.datadoghq.com/nginx-cont.detected_langs":      "go,java,  python  ",
+					"internal.dd.datadoghq.com/init.nginx-cont.detected_langs": "go,java,  python  ",
 				},
 			},
 		},

@@ -66,8 +66,8 @@ func newKAIPodGroup(name string, options ...podGroupOption) *workloadmeta.Kubern
 		option(data)
 	}
 	return &workloadmeta.KubernetesKAIPodGroup{
-		EntityID:        workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesKAIPodGroup, ID: "ns/" + name},
-		EntityMeta:      workloadmeta.EntityMeta{Name: name, Namespace: "ns", UID: name},
+		Kind: workloadmeta.KindKubernetesKAIPodGroup, ID: "ns/" + name,
+		Name: name, Namespace: "ns", UID: name,
 		QueueName:       "team-a",
 		SchedulerEvents: data,
 	}
@@ -96,12 +96,10 @@ func modelSelector(product string) podOption {
 // kaiPod builds a running pod of the pg PodGroup that requests gpus GPUs.
 func kaiPod(podGroup string, index int, gpus string, options ...podOption) corev1.Pod {
 	pod := corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: fmt.Sprintf("%s-%d", podGroup, index), Namespace: "ns",
-			Annotations: map[string]string{kaiPodGroupAnnotation: podGroup},
-		},
-		Spec:   corev1.PodSpec{Containers: []corev1.Container{gpuContainer(gpus)}},
-		Status: corev1.PodStatus{Phase: corev1.PodRunning},
+		Name: fmt.Sprintf("%s-%d", podGroup, index), Namespace: "ns",
+		Annotations: map[string]string{kaiPodGroupAnnotation: podGroup},
+		Spec:        corev1.PodSpec{Containers: []corev1.Container{gpuContainer(gpus)}},
+		Status:      corev1.PodStatus{Phase: corev1.PodRunning},
 	}
 	for _, option := range options {
 		option(&pod)
@@ -318,7 +316,7 @@ func TestKAIJobFailureTimeClosesTheLastRetryWait(t *testing.T) {
 	pg := pgs(newKAIPodGroup("pg", ownedByJob))
 	r.run(0, pg, kaiPod("pg", 0, "2"))
 	var failed []corev1.Pod
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		failed = append(failed, kaiPod("pg", i, "2", phase(corev1.PodFailed), terminatedAt(10)))
 	}
 	// Running ended when the pods failed, 10 seconds into the interval.
@@ -481,7 +479,7 @@ func TestKAIOwnerJobReads(t *testing.T) {
 		r := newKAIRun(t)
 		var podGroups []*workloadmeta.KubernetesKAIPodGroup
 		var first []corev1.Pod
-		for i := 0; i < maxJobReadsPerRun; i++ {
+		for i := range maxJobReadsPerRun {
 			name := fmt.Sprintf("waiting%d", i)
 			podGroups = append(podGroups, newKAIPodGroup(name, ownedByJob))
 			first = append(first, kaiPod(name, 0, "1", phase(corev1.PodPending)))
@@ -527,7 +525,7 @@ func TestKAIReadsAtMostSomeJobsPerRun(t *testing.T) {
 	r := newKAIRun(t)
 	var podGroups []*workloadmeta.KubernetesKAIPodGroup
 	var pending []corev1.Pod
-	for i := 0; i < maxJobReadsPerRun+5; i++ {
+	for i := range maxJobReadsPerRun + 5 {
 		name := fmt.Sprintf("pg%d", i)
 		podGroups = append(podGroups, newKAIPodGroup(name, ownedByJob))
 		pending = append(pending, kaiPod(name, 0, "1", phase(corev1.PodPending)))

@@ -88,10 +88,8 @@ func (c *collector) Pull(_ context.Context) error {
 	}
 	containerEntity := &workloadmeta.Container{
 		EntityID: entityID,
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: c.nodeName,
-		},
-		Runtime: workloadmeta.ContainerRuntimeGarden,
+		Name:     c.nodeName,
+		Runtime:  workloadmeta.ContainerRuntimeGarden,
 	}
 
 	// init tags collection

@@ -54,9 +54,7 @@ func NewElfFromMapping(m *process.RawMapping, gnuBuildID, goBuildID string, file
 
 func NewElfForTest(path, arch, gnuBuildID, goBuildID string, fileID libpf.FileID) *Elf {
 	return &Elf{
-		elfWrapperWithSource: elfWrapperWithSource{
-			wrapper: &elfWrapper{filePath: path},
-		},
+		wrapper:    &elfWrapper{filePath: path},
 		arch:       arch,
 		gnuBuildID: gnuBuildID,
 		goBuildID:  goBuildID,
@@ -231,15 +229,13 @@ func (e *Elf) goPCLnTab() (*pclntab.GoPCLnTabInfo, error) {
 
 func newElf(wrapper *elfWrapper, fileID libpf.FileID, gnuBuildID, goBuildID string) (*Elf, error) {
 	elf := &Elf{
-		elfWrapperWithSource: elfWrapperWithSource{
-			wrapper:      wrapper,
-			symbolSource: wrapper.symbolSource(),
-		},
-		arch:       runtime.GOARCH,
-		isGolang:   wrapper.elfFile.IsGolang(),
-		fileID:     fileID,
-		gnuBuildID: gnuBuildID,
-		goBuildID:  goBuildID,
+		wrapper:      wrapper,
+		symbolSource: wrapper.symbolSource(),
+		arch:         runtime.GOARCH,
+		isGolang:     wrapper.elfFile.IsGolang(),
+		fileID:       fileID,
+		gnuBuildID:   gnuBuildID,
+		goBuildID:    goBuildID,
 	}
 
 	if elf.symbolSource < SourceDebugInfo {

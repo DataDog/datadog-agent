@@ -680,7 +680,7 @@ func (tb *Bench) addRawMetricTelemetry() {
 	}
 	sort.Slice(countOrdered, func(i, j int) bool { return countOrdered[i].Timestamp < countOrdered[j].Timestamp })
 	for _, e := range countOrdered {
-		tb.debug.AddTelemetry(telemetryTbInputMetricsCount, float64(e.Count), e.Timestamp, nil)
+		tb.debug.AddTelemetry(telemetryTbInputMetricsCount, float64(e.Count), e.Timestamp, nil, metrics.CountType)
 	}
 	cardOrdered := make([]byTimestampEntry, 0, len(byTimestampCardinality))
 	for ts, set := range byTimestampCardinality {
@@ -688,7 +688,7 @@ func (tb *Bench) addRawMetricTelemetry() {
 	}
 	sort.Slice(cardOrdered, func(i, j int) bool { return cardOrdered[i].Timestamp < cardOrdered[j].Timestamp })
 	for _, e := range cardOrdered {
-		tb.debug.AddTelemetry(telemetryTbInputMetricsCardinality, float64(e.Count), e.Timestamp, nil)
+		tb.debug.AddTelemetry(telemetryTbInputMetricsCardinality, float64(e.Count), e.Timestamp, nil, metrics.GaugeType)
 	}
 }
 
@@ -721,8 +721,8 @@ func parseMetricType(name string) metrics.MetricType {
 func resolveParquetMetricHostAndTags(tags []string) (string, []string) {
 	var host string
 	for _, tag := range tags {
-		if strings.HasPrefix(tag, "host:") {
-			host = strings.TrimPrefix(tag, "host:")
+		if hostname, ok := strings.CutPrefix(tag, "host:"); ok {
+			host = hostname
 			break
 		}
 	}
@@ -842,6 +842,7 @@ func (tb *Bench) captureEffectiveConfigLocked() error {
 		AnomalyCutoff:     obsCfg.MetricPipelineAnomalyCutoff,
 		Stable:            obsCfg.StablePipeline,
 		Linear:            obsCfg.LinearPipeline,
+		KindMatcher:       obsCfg.KindMatcher,
 		Components:        obsCfg.Components,
 		LogTimeBuckets:    obsCfg.LogCountBuckets,
 		Baseline:          obsCfg.Baseline,
@@ -921,8 +922,8 @@ func (tb *Bench) recordServiceTagsLocked(tags []string) {
 		tb.scenarioServices = make(map[string]struct{})
 	}
 	for _, tag := range tags {
-		if strings.HasPrefix(tag, "service:") {
-			svc := strings.TrimSpace(strings.TrimPrefix(tag, "service:"))
+		if value, ok := strings.CutPrefix(tag, "service:"); ok {
+			svc := strings.TrimSpace(value)
 			if svc != "" {
 				tb.scenarioServices[svc] = struct{}{}
 			}
@@ -954,8 +955,8 @@ func (tb *Bench) collectScenarioServicesLocked(sv observerimpl.StateView) []stri
 				continue
 			}
 			ref.Tags.ForEach(func(tag string) {
-				if strings.HasPrefix(tag, "service:") {
-					if svc := strings.TrimSpace(strings.TrimPrefix(tag, "service:")); svc != "" {
+				if value, ok := strings.CutPrefix(tag, "service:"); ok {
+					if svc := strings.TrimSpace(value); svc != "" {
 						set[svc] = struct{}{}
 					}
 				}
@@ -974,12 +975,9 @@ func (tb *Bench) collectScenarioServicesLocked(sv observerimpl.StateView) []stri
 // observer components.
 func (tb *Bench) catalogEntries() []observerimpl.CatalogEntry {
 	entries := observerimpl.TestbenchCatalogEntries()
-	if !tb.settings.UseMetricPipeline {
-		return entries
-	}
 	filtered := make([]observerimpl.CatalogEntry, 0, len(entries))
 	for _, entry := range entries {
-		if entry.Kind != "detector" {
+		if entry.Kind != "detector" || entry.Name == observerimpl.LogFailureDetectorName {
 			filtered = append(filtered, entry)
 		}
 	}
@@ -1188,7 +1186,7 @@ func (tb *Bench) feedRawObservations() {
 		} else {
 			entry := tb.rawLogs[logIndex]
 			tb.debug.IngestLogAndAdvance("parquet", entry)
-			tb.debug.AddTelemetry(telemetryTbInputLogsCount, 1, entry.GetTimestampUnixMilli()/1000, nil)
+			tb.debug.AddTelemetry(telemetryTbInputLogsCount, 1, entry.GetTimestampUnixMilli()/1000, nil, metrics.CountType)
 			logIndex++
 		}
 	}
@@ -1433,7 +1431,10 @@ func (tb *Bench) GetCompressedCorrelations(threshold float64) []observerimpl.Com
 		memberSources := make([]string, 0, len(corr.Anomalies))
 		seen := make(map[string]bool)
 		for _, a := range corr.Anomalies {
-			src := a.SourceRef.CompactID()
+			src := a.Source.Key()
+			if a.SourceRef != nil {
+				src = strconv.FormatUint(uint64(*a.SourceRef), 10)
+			}
 			if !seen[src] {
 				seen[src] = true
 				memberSources = append(memberSources, src)
@@ -1677,7 +1678,7 @@ func (tb *Bench) loadDemoScenario() error {
 	const totalSeconds = 70
 
 	if !tb.config.LogsOnly {
-		for t := 0; t < totalSeconds; t++ {
+		for t := range totalSeconds {
 			elapsed := float64(t)
 			timestamp := baseTimestamp + int64(t)
 
@@ -1712,7 +1713,7 @@ func (tb *Bench) loadDemoScenario() error {
 
 	// Generate demo log entries.
 	logMsgIdx := 0
-	for t := 0; t < totalSeconds; t++ {
+	for t := range totalSeconds {
 		elapsed := float64(t)
 		timestamp := baseTimestamp + int64(t)
 
@@ -1804,7 +1805,7 @@ func (tb *Bench) GetLogPatterns() []LogPatternInfo {
 			}
 			patterns[hash] = info
 		}
-		info.SeriesIDs = append(info.SeriesIDs, strconv.Itoa(int(m.Ref))+":count")
+		info.SeriesIDs = append(info.SeriesIDs, strconv.FormatUint(uint64(m.Ref), 10))
 	}
 
 	result := make([]LogPatternInfo, 0, len(patterns))

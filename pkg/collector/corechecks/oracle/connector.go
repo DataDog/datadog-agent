@@ -174,6 +174,6 @@ func openGoOraPool(connString string) (*sqlx.DB, error) {
 		return nil, err
 	}
 	connector := go_ora.NewConnector(connString).(*go_ora.OracleConnector)
-	connector.Dialer(&cleanupDialer{Dialer: net.Dialer{Timeout: options.ConnectTimeout}})
+	connector.Dialer(&cleanupDialer{Timeout: options.ConnectTimeout})
 	return sqlx.NewDb(sql.OpenDB(&cleanupConnector{Connector: connector}), common.GoOra), nil
 }

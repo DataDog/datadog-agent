@@ -13,34 +13,24 @@ import manager "github.com/DataDog/ebpf-manager"
 func getMMapProbes() []*manager.Probe {
 	return []*manager.Probe{
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_security_mmap_file",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_security_mmap_file",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_vm_mmap_pgoff",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_vm_mmap_pgoff",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "rethook_vm_mmap_pgoff",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "rethook_vm_mmap_pgoff",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_get_unmapped_area",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_get_unmapped_area",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook___get_unmapped_area",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook___get_unmapped_area",
 		},
 	}
 }

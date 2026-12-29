@@ -32,7 +32,8 @@ const (
 	emitterMetricTagName = "emitter"
 )
 
-func (ra *remoteAgentRegistry) GetRegisteredAgentStatuses() []remoteagentregistry.StatusData {
+// getRegisteredAgentStatuses queries every registered remote agent exposing the status service for its status details.
+func (ra *remoteAgentRegistry) getRegisteredAgentStatuses() []remoteagentregistry.StatusData {
 	client := func(ctx context.Context, remoteAgent *remoteAgentClient, opts ...grpc.CallOption) (*pb.GetStatusDetailsResponse, error) {
 		return remoteAgent.GetStatusDetails(ctx, &pb.GetStatusDetailsRequest{}, opts...)
 	}
@@ -75,7 +76,7 @@ func (ra *remoteAgentRegistry) collectHealth(ctx context.Context) []remotehealth
 		return agent.GetHealthIssues(ctx, &healthprovider.GetHealthIssuesRequest{}, opts...)
 	}
 	processor := func(agent remoteagentregistry.RegisteredAgent, response *healthprovider.GetHealthIssuesResponse, err error) healthResult {
-		out := healthResult{sessionID: agent.SessionID, Snapshot: remotehealth.Snapshot{Owner: agent.Flavor, Failed: err != nil}}
+		out := healthResult{sessionID: agent.SessionID, Owner: agent.Flavor, Failed: err != nil}
 		if err != nil {
 			log.Debugf("Failed to query %s for health: %v", agent.Flavor, err)
 			return out

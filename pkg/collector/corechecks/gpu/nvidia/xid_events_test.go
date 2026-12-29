@@ -17,7 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/gpu/model"
-	ddnvml "github.com/DataDog/datadog-agent/pkg/gpu/safenvml"
 )
 
 type xidMergerTestStep struct {
@@ -279,10 +278,8 @@ func TestXIDEventMerger(t *testing.T) {
 			steps: []xidMergerTestStep{{
 				queryTime: timestamp.Add(time.Second),
 				nvmlEvents: []observedDeviceEvent{{
-					DeviceEventData: ddnvml.DeviceEventData{
-						DeviceUUID: "GPU-1",
-						EventType:  nvml.EventMigConfigChange,
-					},
+					DeviceUUID: "GPU-1",
+					EventType:  nvml.EventMigConfigChange,
 					ObservedAt: timestamp,
 				}},
 				driverEvents: []model.DriverEvent{{
@@ -488,14 +485,12 @@ func TestXIDEventToSampleUsesNVMLFallbackText(t *testing.T) {
 
 func newObservedXIDEvent(deviceUUID string, xidCode uint64, timestamp time.Time, gpuInstanceID, computeInstanceID uint32) observedDeviceEvent {
 	return observedDeviceEvent{
-		DeviceEventData: ddnvml.DeviceEventData{
-			DeviceUUID:        deviceUUID,
-			EventType:         nvml.EventTypeXidCriticalError,
-			EventData:         xidCode,
-			GPUInstanceID:     gpuInstanceID,
-			ComputeInstanceID: computeInstanceID,
-		},
-		ObservedAt: timestamp,
+		DeviceUUID:        deviceUUID,
+		EventType:         nvml.EventTypeXidCriticalError,
+		EventData:         xidCode,
+		GPUInstanceID:     gpuInstanceID,
+		ComputeInstanceID: computeInstanceID,
+		ObservedAt:        timestamp,
 	}
 }
 

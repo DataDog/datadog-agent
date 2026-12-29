@@ -1,7 +1,7 @@
 // Copyright The OpenTelemetry Authors
 // SPDX-License-Identifier: Apache-2.0
 
-package config // import "github.com/DataDog/datadog-agent/comp/otelcol/otlp/components/datadogconfig"
+package config
 
 import (
 	"encoding"

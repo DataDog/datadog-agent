@@ -18,10 +18,16 @@ import (
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 )
 
+// updater fetches the config from the core agent using the component context.
 func (cs *configSync) updater() error {
+	return cs.update(cs.ctx)
+}
+
+// update fetches the config from the core agent using ctx and applies it.
+func (cs *configSync) update(ctx context.Context) error {
 	csURL := cs.url.String()
 	cs.Log.Debugf("Pulling new configuration from agent-core at '%s'", cs.url.String())
-	cfg, err := fetchConfig(cs.ctx, cs.client, csURL, cs.timeout)
+	cfg, err := fetchConfig(ctx, cs.client, csURL, cs.timeout)
 	if err != nil {
 		if cs.connected {
 			cs.Log.Warnf("Loosed connectivity to core-agent to fetch config: %v", err)

@@ -7,16 +7,14 @@
 
 package system
 
-import "github.com/DataDog/datadog-agent/pkg/util/pointer"
-
 func convertField(s *uint64, t **float64) {
 	if s != nil {
-		*t = pointer.Ptr(float64(*s))
+		*t = new(float64(*s))
 	}
 }
 
 func convertFieldAndUnit(s *uint64, t **float64, multiplier float64) {
 	if s != nil {
-		*t = pointer.Ptr(float64(*s) * multiplier)
+		*t = new(float64(*s) * multiplier)
 	}
 }

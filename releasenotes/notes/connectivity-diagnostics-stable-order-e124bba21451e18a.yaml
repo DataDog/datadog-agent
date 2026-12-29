@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    The Agent no longer resends the ``agent_metadata``
+    inventory payload when the connectivity diagnostics
+    return the same results in a different order.

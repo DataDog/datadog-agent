@@ -50,6 +50,7 @@ var validProducts = map[string]struct{}{
 	ProductDataSecurityDBScanTasks:      {},
 	ProductNDMConfig:                    {},
 	ProductAPMProfiling:                 {},
+	ProductAgentQuotasLogs:              {},
 }
 
 const (
@@ -69,6 +70,8 @@ const (
 	ProductAgentFailover = "AGENT_FAILOVER"
 	// ProductAgentTask is to receive agent task instruction, like a flare
 	ProductAgentTask = "AGENT_TASK"
+	// ProductAgentQuotasLogs is to receive log quota enforcement rules for the logs agent
+	ProductAgentQuotasLogs = "AGENT_QUOTAS_LOGS"
 	// ProductAPMSampling is the apm sampling product
 	ProductAPMSampling = "APM_SAMPLING"
 	// ProductAPMSemanticCoreDD is the employee-signed product that pushes

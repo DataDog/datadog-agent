@@ -347,7 +347,7 @@ func TestConfigureSystemDAllowIsIdempotent(t *testing.T) {
 	require.Equal(t, "[Scope]\nDeviceAllow=char-pts rwm\nDeviceAllow=char-nvidia rwm\nDeviceAllow=char-195 rwm\n\n", string(first))
 
 	// Re-applying the permissions, as done every cgroup_reapply_interval, does not grow the file
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		require.NoError(t, configureSystemDAllow(root, containerID))
 	}
 	again, err := os.ReadFile(path)
@@ -437,7 +437,7 @@ func TestConfigureSystemDAllowWithSeveralScopeSections(t *testing.T) {
 func createDeepCgroupStructure(depth int, numDirs int) []testutil.FakeCgroup {
 	cgroups := []testutil.FakeCgroup{}
 
-	for i := 0; i < numDirs; i++ {
+	for i := range numDirs {
 		cgroups = append(cgroups, testutil.FakeCgroup{
 			Name: fmt.Sprintf("test-cgroup-%d-%d", depth, i),
 			PIDs: []int{},

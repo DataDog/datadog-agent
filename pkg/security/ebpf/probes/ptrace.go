@@ -13,22 +13,16 @@ import manager "github.com/DataDog/ebpf-manager"
 func getPTraceProbes(fentry bool) []*manager.Probe {
 	var ptraceProbes []*manager.Probe
 	ptraceProbes = append(ptraceProbes, ExpandSyscallProbes(&manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID: SecurityAgentUID,
-		},
+		UID:             SecurityAgentUID,
 		SyscallFuncName: "ptrace",
 	}, fentry, EntryAndExit)...)
 	ptraceProbes = append(ptraceProbes, &manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID:          SecurityAgentUID,
-			EBPFFuncName: "hook_ptrace_check_attach",
-		},
+		UID:          SecurityAgentUID,
+		EBPFFuncName: "hook_ptrace_check_attach",
 	})
 	ptraceProbes = append(ptraceProbes, &manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID:          SecurityAgentUID,
-			EBPFFuncName: "hook_arch_ptrace",
-		},
+		UID:          SecurityAgentUID,
+		EBPFFuncName: "hook_arch_ptrace",
 	})
 	return ptraceProbes
 }

@@ -47,8 +47,7 @@ func (s awsStore) get(key StoreKey) (string, error) {
 	withDecryption := true
 	output, err := ssmClient.GetParameter(context.Background(), &ssm.GetParameterInput{Name: &awsKey, WithDecryption: &withDecryption})
 	if err != nil {
-		var notFoundError *ssmTypes.ParameterNotFound
-		if errors.As(err, &notFoundError) {
+		if _, ok := errors.AsType[*ssmTypes.ParameterNotFound](err); ok {
 			return "", ParameterNotFoundError{key: key}
 		}
 

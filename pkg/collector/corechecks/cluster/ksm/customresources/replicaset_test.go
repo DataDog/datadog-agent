@@ -73,16 +73,14 @@ func TestReplicaSetTracking(t *testing.T) {
 
 	// Create a ReplicaSet owned by a Deployment
 	rs := &appsv1.ReplicaSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:              "test-rs",
-			Namespace:         namespace,
-			CreationTimestamp: metav1.Time{Time: time.Now().Add(-5 * time.Minute)},
-			OwnerReferences: []metav1.OwnerReference{
-				{
-					Kind: "Deployment",
-					Name: deploymentName,
-					UID:  deploymentUID,
-				},
+		Name:              "test-rs",
+		Namespace:         namespace,
+		CreationTimestamp: metav1.Time{Time: time.Now().Add(-5 * time.Minute)},
+		OwnerReferences: []metav1.OwnerReference{
+			{
+				Kind: "Deployment",
+				Name: deploymentName,
+				UID:  deploymentUID,
 			},
 		},
 	}

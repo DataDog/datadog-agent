@@ -8,14 +8,12 @@
 package kubeactionsimpl
 
 import (
-	"context"
 	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	k8stypes "k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 
@@ -33,12 +31,10 @@ func mustJSON(v interface{}) json.RawMessage {
 
 func patchInputs(namespace, name, resourceID string, patch json.RawMessage, strategy string) kubeactions.PatchDeploymentInputs {
 	return kubeactions.PatchDeploymentInputs{
-		ResourceRef: kubeactions.ResourceRef{
-			Kind:       "Deployment",
-			Namespace:  namespace,
-			Name:       name,
-			ResourceID: resourceID,
-		},
+		Kind:          "Deployment",
+		Namespace:     namespace,
+		Name:          name,
+		ResourceID:    resourceID,
 		Patch:         patch,
 		PatchStrategy: strategy,
 	}
@@ -47,12 +43,10 @@ func patchInputs(namespace, name, resourceID string, patch json.RawMessage, stra
 func TestPatchDeploymentExecutor_ScaleReplicas(t *testing.T) {
 	replicas := int32(2)
 	deployment := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "my-deployment",
-			Namespace: "default",
-			UID:       k8stypes.UID("test-uid-123"),
-		},
-		Spec: appsv1.DeploymentSpec{Replicas: &replicas},
+		Name:      "my-deployment",
+		Namespace: "default",
+		UID:       k8stypes.UID("test-uid-123"),
+		Spec:      appsv1.DeploymentSpec{Replicas: &replicas},
 	}
 
 	clientset := fake.NewSimpleClientset(deployment)
@@ -61,18 +55,16 @@ func TestPatchDeploymentExecutor_ScaleReplicas(t *testing.T) {
 	in := patchInputs("default", "my-deployment", "test-uid-123",
 		mustJSON(map[string]interface{}{"spec": map[string]interface{}{"replicas": 5}}), "")
 
-	result := executor.Execute(context.Background(), in)
+	result := executor.Execute(t.Context(), in)
 	assert.Equal(t, kubeactions.StatusSuccess, result.Status)
 	assert.Contains(t, result.Message, "patched")
 }
 
 func TestPatchDeploymentExecutor_UIDMismatch(t *testing.T) {
 	deployment := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "my-deployment",
-			Namespace: "default",
-			UID:       k8stypes.UID("real-uid"),
-		},
+		Name:      "my-deployment",
+		Namespace: "default",
+		UID:       k8stypes.UID("real-uid"),
 	}
 
 	clientset := fake.NewSimpleClientset(deployment)
@@ -81,7 +73,7 @@ func TestPatchDeploymentExecutor_UIDMismatch(t *testing.T) {
 	in := patchInputs("default", "my-deployment", "wrong-uid",
 		mustJSON(map[string]interface{}{"spec": map[string]interface{}{"replicas": 5}}), "")
 
-	result := executor.Execute(context.Background(), in)
+	result := executor.Execute(t.Context(), in)
 	assert.Equal(t, kubeactions.StatusFailed, result.Status)
 	assert.Contains(t, result.Message, "UID mismatch")
 }
@@ -93,7 +85,7 @@ func TestPatchDeploymentExecutor_MissingNamespace(t *testing.T) {
 	in := patchInputs("", "my-deployment", "test-uid",
 		mustJSON(map[string]interface{}{"spec": map[string]interface{}{"replicas": 5}}), "")
 
-	result := executor.Execute(context.Background(), in)
+	result := executor.Execute(t.Context(), in)
 	assert.Equal(t, kubeactions.StatusFailed, result.Status)
 	// Namespace validation happens in the validator layer before the executor is called.
 	// With an empty namespace, the k8s API returns a not-found error.
@@ -106,7 +98,7 @@ func TestPatchDeploymentExecutor_MissingPatch(t *testing.T) {
 
 	in := patchInputs("default", "my-deployment", "test-uid", nil, "")
 
-	result := executor.Execute(context.Background(), in)
+	result := executor.Execute(t.Context(), in)
 	assert.Equal(t, kubeactions.StatusFailed, result.Status)
 	assert.Contains(t, result.Message, "patch is required")
 }
@@ -114,12 +106,10 @@ func TestPatchDeploymentExecutor_MissingPatch(t *testing.T) {
 func TestPatchDeploymentExecutor_WithMergeStrategy(t *testing.T) {
 	replicas := int32(2)
 	deployment := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "my-deployment",
-			Namespace: "default",
-			UID:       k8stypes.UID("test-uid-merge"),
-		},
-		Spec: appsv1.DeploymentSpec{Replicas: &replicas},
+		Name:      "my-deployment",
+		Namespace: "default",
+		UID:       k8stypes.UID("test-uid-merge"),
+		Spec:      appsv1.DeploymentSpec{Replicas: &replicas},
 	}
 
 	clientset := fake.NewSimpleClientset(deployment)
@@ -128,7 +118,7 @@ func TestPatchDeploymentExecutor_WithMergeStrategy(t *testing.T) {
 	in := patchInputs("default", "my-deployment", "test-uid-merge",
 		mustJSON(map[string]interface{}{"spec": map[string]interface{}{"replicas": 10}}), "merge")
 
-	result := executor.Execute(context.Background(), in)
+	result := executor.Execute(t.Context(), in)
 	assert.Equal(t, kubeactions.StatusSuccess, result.Status)
 	assert.Contains(t, result.Message, "patched")
 }
@@ -148,7 +138,7 @@ func TestPatchDeploymentExecutor_DeploymentNotFound(t *testing.T) {
 	in := patchInputs("default", "nonexistent", "test-uid",
 		mustJSON(map[string]interface{}{"spec": map[string]interface{}{"replicas": 5}}), "")
 
-	result := executor.Execute(context.Background(), in)
+	result := executor.Execute(t.Context(), in)
 	assert.Equal(t, kubeactions.StatusFailed, result.Status)
 	assert.Contains(t, result.Message, "failed to get deployment")
 }

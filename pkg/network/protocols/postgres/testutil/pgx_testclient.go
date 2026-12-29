@@ -96,7 +96,7 @@ func (c *PGXClient) SendBatch(queries ...string) error {
 	}
 	batchObj := c.DB.SendBatch(ctx, batch)
 	defer batchObj.Close()
-	for i := 0; i < len(queries); i++ {
+	for range queries {
 		_, err := batchObj.Exec()
 		if err != nil {
 			return err
