@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/component/componenttest"
@@ -89,14 +90,14 @@ func TestExtensionConfigConcurrentAccess(t *testing.T) {
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		for range 100 {
-			require.NoError(t, ext.NotifyConfigSnapshot(t.Context(), snapshot))
+			assert.NoError(t, ext.NotifyConfigSnapshot(t.Context(), snapshot))
 		}
 	})
 	wg.Go(func() {
 		for range 100 {
 			rr := httptest.NewRecorder()
 			ext.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/", nil))
-			require.Equal(t, http.StatusOK, rr.Code)
+			assert.Equal(t, http.StatusOK, rr.Code)
 		}
 	})
 	wg.Wait()

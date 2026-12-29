@@ -9,6 +9,7 @@ package hpflareextension
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"net"
 	"net/http"
 
@@ -53,5 +54,12 @@ func (s *server) serve() error {
 }
 
 func (s *server) shutdown(ctx context.Context) error {
-	return s.srv.Shutdown(ctx)
+	err := s.srv.Shutdown(ctx)
+	// Shutdown closes only the listeners that Serve tracks. Serve can start after Shutdown, so close the listener here too.
+	if s.listener != nil {
+		if cerr := s.listener.Close(); cerr != nil && !errors.Is(cerr, net.ErrClosed) {
+			err = errors.Join(err, cerr)
+		}
+	}
+	return err
 }
