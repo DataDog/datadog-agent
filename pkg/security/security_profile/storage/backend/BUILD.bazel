@@ -30,6 +30,8 @@ dd_agent_go_test(
     deps = [
         "//comp/logs/agent/config",
         "//pkg/config/mock",
+        "//pkg/security/metrics",
+        "@com_github_datadog_datadog_go_v5//statsd",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
         "@org_uber_go_atomic//:atomic",

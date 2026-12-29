@@ -77,15 +77,6 @@ func TestRunKeepsStateButSendsNothingWhenFollower(t *testing.T) {
 	sender.AssertNumberOfCalls(t, "Event", 1)
 }
 
-func TestIsLeaderIsFalseWithoutErrorWhenLeaderElectionIsOff(t *testing.T) {
-	cfg := configmock.NewMockWithOverrides(t, map[string]interface{}{"leader_election": false})
-
-	leader, err := isLeader(cfg)
-
-	require.NoError(t, err)
-	assert.False(t, leader)
-}
-
 func TestRunHandlesUpdatesAsAFollowerWhenTheLeaderIsUnknown(t *testing.T) {
 	failure := errors.New("no leader election")
 	c, sender := newTestCheck(t, func() (bool, error) { return false, failure })
@@ -128,7 +119,7 @@ func TestRunIgnoresEntitiesOfDisabledScheduler(t *testing.T) {
 	c, sender := newTestCheck(t, func() (bool, error) { return true, nil })
 	require.Nil(t, c.kai)
 	c.queue = []workloadmeta.Event{{Type: workloadmeta.EventTypeSet, Entity: &workloadmeta.KubernetesKAIPodGroup{
-		EntityMeta: workloadmeta.EntityMeta{UID: "pg-1"},
+		UID: "pg-1",
 	}}}
 
 	require.NoError(t, c.Run())

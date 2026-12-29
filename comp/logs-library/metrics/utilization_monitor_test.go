@@ -23,7 +23,7 @@ func TestUtilizationMonitorLifecycle(t *testing.T) {
 		um := newTelemetryUtilizationMonitorWithSampleRateAndClock("name", "instance", time.Second, clk, nil)
 
 		// Converge on 50% utilization: 500ms busy + 500ms idle per window.
-		for i := 0; i < 100; i++ {
+		for range 100 {
 			um.Start()
 			clk.Add(500 * time.Millisecond)
 			um.Stop()
@@ -34,7 +34,7 @@ func TestUtilizationMonitorLifecycle(t *testing.T) {
 		require.InDelta(t, 0.5, um.avg.Load(), 0.01)
 
 		// Converge on ~100% utilization: 990ms busy + 10ms idle per window.
-		for i := 0; i < 100; i++ {
+		for range 100 {
 			um.Start()
 			clk.Add(990 * time.Millisecond)
 			um.Stop()
@@ -45,7 +45,7 @@ func TestUtilizationMonitorLifecycle(t *testing.T) {
 		require.InDelta(t, 0.99, um.avg.Load(), 0.01)
 
 		// Converge on ~0% utilization: 1ms busy + 999ms idle per window.
-		for i := 0; i < 200; i++ {
+		for range 200 {
 			um.Start()
 			clk.Add(1 * time.Millisecond)
 			um.Stop()
@@ -60,7 +60,7 @@ func TestUtilizationMonitorLifecycle(t *testing.T) {
 
 // runBusyIterations drives the monitor at ~99% utilization for n 1s sample windows.
 func runBusyIterations(um *TelemetryUtilizationMonitor, clk *clock.Mock, n int) {
-	for i := 0; i < n; i++ {
+	for range n {
 		um.Start()
 		clk.Add(990 * time.Millisecond)
 		um.Stop()
@@ -71,7 +71,7 @@ func runBusyIterations(um *TelemetryUtilizationMonitor, clk *clock.Mock, n int) 
 
 // runIdleIterations drives the monitor at ~0.1% utilization for n 1s sample windows.
 func runIdleIterations(um *TelemetryUtilizationMonitor, clk *clock.Mock, n int) {
-	for i := 0; i < n; i++ {
+	for range n {
 		um.Start()
 		clk.Add(1 * time.Millisecond)
 		um.Stop()
@@ -87,7 +87,7 @@ func TestSample_BlockedComponentObserved(t *testing.T) {
 
 	um.Start() // never Stop
 
-	for i := 0; i < 40; i++ {
+	for range 40 {
 		clk.Add(time.Second)
 		um.sample(clk.Now())
 	}
@@ -102,7 +102,7 @@ func TestSample_IdleComponentStaysLow(t *testing.T) {
 	clk := clock.NewMock()
 	um := newTelemetryUtilizationMonitorWithSampleRateAndClock("comp", "0", time.Second, clk, nil)
 
-	for i := 0; i < 40; i++ {
+	for range 40 {
 		clk.Add(time.Second)
 		um.sample(clk.Now())
 	}

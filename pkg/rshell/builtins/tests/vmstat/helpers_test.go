@@ -9,7 +9,6 @@ package vmstat_test
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -36,11 +35,10 @@ func runScript(t *testing.T, script string) (stdout, stderr string, exitCode int
 		t.Fatal(err)
 	}
 	defer runner.Close()
-	runErr := runner.Run(context.Background(), prog)
+	runErr := runner.Run(t.Context(), prog)
 	code := 0
 	if runErr != nil {
-		var es interp.ExitStatus
-		if errors.As(runErr, &es) {
+		if es, ok := errors.AsType[interp.ExitStatus](runErr); ok {
 			code = int(es)
 		} else {
 			t.Fatalf("unexpected error: %v", runErr)

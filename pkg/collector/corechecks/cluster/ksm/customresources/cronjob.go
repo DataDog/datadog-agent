@@ -352,10 +352,8 @@ func wrapCronJobFunc(f func(*batchv1beta1.CronJob) *metric.Family) func(interfac
 
 func (f *cronjobv1beta1Factory) ExpectedType() interface{} {
 	return &batchv1beta1.CronJob{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "CronJob",
-			APIVersion: batchv1beta1.SchemeGroupVersion.String(),
-		},
+		Kind:       "CronJob",
+		APIVersion: batchv1beta1.SchemeGroupVersion.String(),
 	}
 }
 

@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    Delegated authentication (Workload Identity Federation) now works with AWS China
+    credentials. For ``cn-*`` regions, set in ``delegated_auth.aws.region`` or in
+    ``AWS_REGION`` / ``AWS_DEFAULT_REGION``, the Agent sends STS requests to the
+    ``amazonaws.com.cn`` domain, both when signing the identity proof and for the IRSA
+    ``AssumeRoleWithWebIdentity`` call.

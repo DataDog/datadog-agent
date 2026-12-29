@@ -390,7 +390,7 @@ func computeFilenameFromParts(parts [][]byte) string {
 	builder.Grow(prealloc)
 
 	// reverse iteration
-	for i := 0; i < len(parts); i++ {
+	for i := range parts {
 		j := len(parts) - 1 - i
 
 		builder.WriteRune('/')

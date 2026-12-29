@@ -7,7 +7,6 @@ package interp_test
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -59,7 +58,7 @@ func TestGrandchildInheritsParentOverriddenStdin(t *testing.T) {
 	defer runner.Close()
 	runner.Dir = dir
 
-	if err := runner.Run(context.Background(), prog); err != nil {
+	if err := runner.Run(t.Context(), prog); err != nil {
 		var es interp.ExitStatus
 		require.True(t, errors.As(err, &es), "unexpected error: %v", err)
 		require.EqualValues(t, 0, es)
@@ -68,7 +67,7 @@ func TestGrandchildInheritsParentOverriddenStdin(t *testing.T) {
 	// Both grandchildren must see an isolated empty stdin (0 bytes), not
 	// the leftover "x" payload still buffered in the outer pipe.
 	out := stdout.String()
-	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
+	for line := range strings.SplitSeq(strings.TrimRight(out, "\n"), "\n") {
 		assert.Equal(t, "0", strings.TrimSpace(line),
 			"grandchild wc reported non-zero bytes — stdin isolation broken (full output: %q)", out)
 	}

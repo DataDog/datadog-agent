@@ -15,7 +15,7 @@ import (
 
 func TestRateWindowResetAfterExpiry(t *testing.T) {
 	var w RateWindow
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		assert.True(t, w.Allow(1.0))
 	}
 	assert.False(t, w.Allow(1.0), "window should be full after 10 messages at 1/s")

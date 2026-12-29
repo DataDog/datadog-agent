@@ -25,13 +25,11 @@ func TestDNSKey(t *testing.T) {
 		{
 			name: "DNS port 53",
 			c: &ConnectionStats{
-				ConnectionTuple: ConnectionTuple{
-					DPort:  53,
-					Source: util.AddressFromString("1.2.3.4"),
-					Dest:   util.AddressFromString("5.6.7.8"),
-					SPort:  12345,
-					Type:   UDP,
-				},
+				DPort:  53,
+				Source: util.AddressFromString("1.2.3.4"),
+				Dest:   util.AddressFromString("5.6.7.8"),
+				SPort:  12345,
+				Type:   UDP,
 			},
 			allowedPorts: []int{53},
 			expectedOk:   true,
@@ -39,13 +37,11 @@ func TestDNSKey(t *testing.T) {
 		{
 			name: "Non-DNS port 80",
 			c: &ConnectionStats{
-				ConnectionTuple: ConnectionTuple{
-					DPort:  80,
-					Source: util.AddressFromString("1.2.3.4"),
-					Dest:   util.AddressFromString("5.6.7.8"),
-					SPort:  12345,
-					Type:   TCP,
-				},
+				DPort:  80,
+				Source: util.AddressFromString("1.2.3.4"),
+				Dest:   util.AddressFromString("5.6.7.8"),
+				SPort:  12345,
+				Type:   TCP,
 			},
 			allowedPorts: []int{53},
 			expectedOk:   false,
@@ -53,13 +49,11 @@ func TestDNSKey(t *testing.T) {
 		{
 			name: "Custom DNS port 5353",
 			c: &ConnectionStats{
-				ConnectionTuple: ConnectionTuple{
-					DPort:  5353,
-					Source: util.AddressFromString("1.2.3.4"),
-					Dest:   util.AddressFromString("5.6.7.8"),
-					SPort:  12345,
-					Type:   UDP,
-				},
+				DPort:  5353,
+				Source: util.AddressFromString("1.2.3.4"),
+				Dest:   util.AddressFromString("5.6.7.8"),
+				SPort:  12345,
+				Type:   UDP,
 			},
 			allowedPorts: []int{53, 5353},
 			expectedOk:   true,
@@ -67,13 +61,11 @@ func TestDNSKey(t *testing.T) {
 		{
 			name: "Custom DNS port 5353 not in allowed list",
 			c: &ConnectionStats{
-				ConnectionTuple: ConnectionTuple{
-					DPort:  5353,
-					Source: util.AddressFromString("1.2.3.4"),
-					Dest:   util.AddressFromString("5.6.7.8"),
-					SPort:  12345,
-					Type:   UDP,
-				},
+				DPort:  5353,
+				Source: util.AddressFromString("1.2.3.4"),
+				Dest:   util.AddressFromString("5.6.7.8"),
+				SPort:  12345,
+				Type:   UDP,
 			},
 			allowedPorts: []int{53},
 			expectedOk:   false,

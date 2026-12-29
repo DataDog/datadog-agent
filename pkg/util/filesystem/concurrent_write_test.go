@@ -215,7 +215,7 @@ func syncTestHandleMultipleConcurrentWrites(t *testing.T) {
 	results := make(chan string, numGoroutines)
 
 	// Start multiple goroutines to call FetchOrCreateArtifact in parallel
-	for i := 0; i < numGoroutines; i++ {
+	for i := range numGoroutines {
 		g.Go(func() error {
 			generator := func() string {
 				key := make([]byte, 32)
@@ -244,7 +244,7 @@ func syncTestHandleMultipleConcurrentWrites(t *testing.T) {
 	stringContent := string(content)
 
 	// Make sure that all goroutine produced the same output
-	for i := 0; i < numGoroutines; i++ {
+	for range numGoroutines {
 		readedArtifact := <-results
 		assert.Equal(t, stringContent, readedArtifact, "all goroutines should read the same final artifact")
 	}

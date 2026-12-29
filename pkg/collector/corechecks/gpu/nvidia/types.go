@@ -121,14 +121,12 @@ type Metric struct {
 // NewMetric creates a metric sample with its common sample metadata.
 func NewMetric(name string, value float64, metricType ddmetrics.MetricType, priority MetricPriority, tags []string, associatedWorkloads []workloadmeta.EntityID) *Metric {
 	return &Metric{
-		baseSample: baseSample{
-			priority:            priority,
-			tags:                slices.Clone(tags),
-			associatedWorkloads: slices.Clone(associatedWorkloads),
-		},
-		Name:  name,
-		Value: value,
-		Type:  metricType,
+		priority:            priority,
+		tags:                slices.Clone(tags),
+		associatedWorkloads: slices.Clone(associatedWorkloads),
+		Name:                name,
+		Value:               value,
+		Type:                metricType,
 	}
 }
 
@@ -173,16 +171,14 @@ type HistogramSample struct {
 // NewHistogramSample creates a histogram bucket sample with its common sample metadata.
 func NewHistogramSample(name string, value int64, bounds [2]float64, monotonic, flushFirstValue bool, priority MetricPriority, tags []string, associatedWorkloads []workloadmeta.EntityID) *HistogramSample {
 	return &HistogramSample{
-		baseSample: baseSample{
-			priority:            priority,
-			tags:                slices.Clone(tags),
-			associatedWorkloads: slices.Clone(associatedWorkloads),
-		},
-		Name:            name,
-		Value:           value,
-		Bounds:          bounds,
-		Monotonic:       monotonic,
-		FlushFirstValue: flushFirstValue,
+		priority:            priority,
+		tags:                slices.Clone(tags),
+		associatedWorkloads: slices.Clone(associatedWorkloads),
+		Name:                name,
+		Value:               value,
+		Bounds:              bounds,
+		Monotonic:           monotonic,
+		FlushFirstValue:     flushFirstValue,
 	}
 }
 
@@ -221,14 +217,12 @@ func NewEvent(e event.Event, occurredAt time.Time, priority MetricPriority, tags
 	e.Tags = slices.Clone(e.Tags)
 
 	return &Event{
-		baseSample: baseSample{
-			priority:            priority,
-			tags:                slices.Clone(tags),
-			associatedWorkloads: slices.Clone(associatedWorkloads),
-		},
-		event:      e,
-		occurredAt: occurredAt,
-		id:         nextEventID.Add(1),
+		priority:            priority,
+		tags:                slices.Clone(tags),
+		associatedWorkloads: slices.Clone(associatedWorkloads),
+		event:               e,
+		occurredAt:          occurredAt,
+		id:                  nextEventID.Add(1),
 	}
 }
 

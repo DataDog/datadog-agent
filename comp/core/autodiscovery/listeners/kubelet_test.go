@@ -35,15 +35,11 @@ const (
 
 func TestKubeletCreatePodService(t *testing.T) {
 	pod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   podID,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      podName,
-			Namespace: podNamespace,
-		},
-		IP: "127.0.0.1",
+		Kind:      workloadmeta.KindKubernetesPod,
+		ID:        podID,
+		Name:      podName,
+		Namespace: podNamespace,
+		IP:        "127.0.0.1",
 	}
 
 	taggerComponent := taggerfxmock.SetupFakeTagger(t)
@@ -114,31 +110,23 @@ func TestKubeletCreatePodService(t *testing.T) {
 
 func TestKubeletCreateContainerService(t *testing.T) {
 	pod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   podID,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      podName,
-			Namespace: podNamespace,
-		},
-		IP: "127.0.0.1",
+		Kind:      workloadmeta.KindKubernetesPod,
+		ID:        podID,
+		Name:      podName,
+		Namespace: podNamespace,
+		IP:        "127.0.0.1",
 	}
 
 	podWithAnnotations := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   podID,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      podName,
-			Namespace: podNamespace,
-			Annotations: map[string]string{
-				fmt.Sprintf("ad.datadoghq.com/%s.check.id", containerName): `customid`,
-				fmt.Sprintf("ad.datadoghq.com/%s.instances", "customid"):   `[{}]`,
-				fmt.Sprintf("ad.datadoghq.com/%s.check_names", "customid"): `["customcheck"]`,
-				fmt.Sprintf("ad.datadoghq.com/%s.exclude", containerName):  `false`,
-			},
+		Kind:      workloadmeta.KindKubernetesPod,
+		ID:        podID,
+		Name:      podName,
+		Namespace: podNamespace,
+		Annotations: map[string]string{
+			fmt.Sprintf("ad.datadoghq.com/%s.check.id", containerName): `customid`,
+			fmt.Sprintf("ad.datadoghq.com/%s.instances", "customid"):   `[{}]`,
+			fmt.Sprintf("ad.datadoghq.com/%s.check_names", "customid"): `["customcheck"]`,
+			fmt.Sprintf("ad.datadoghq.com/%s.exclude", containerName):  `false`,
 		},
 		IP: "127.0.0.1",
 	}
@@ -593,14 +581,10 @@ func TestProcessPodWithEphemeralContainer(t *testing.T) {
 	ephemeralContainerName := "debug-container"
 
 	pod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   podID,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      podName,
-			Namespace: podNamespace,
-		},
+		Kind:      workloadmeta.KindKubernetesPod,
+		ID:        podID,
+		Name:      podName,
+		Namespace: podNamespace,
 		EphemeralContainers: []workloadmeta.OrchestratorContainer{
 			{
 				ID:   ephemeralContainerID,
@@ -615,13 +599,9 @@ func TestProcessPodWithEphemeralContainer(t *testing.T) {
 	}
 
 	container := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   ephemeralContainerID,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: ephemeralContainerName,
-		},
+		Kind: workloadmeta.KindContainer,
+		ID:   ephemeralContainerID,
+		Name: ephemeralContainerName,
 		Image: workloadmeta.ContainerImage{
 			RawName:   "debug-image",
 			ShortName: "debug-image",
@@ -689,10 +669,8 @@ func TestAreTagsComplete(t *testing.T) {
 		{
 			name: "pod and container complete",
 			pod: &workloadmeta.KubernetesPod{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesPod,
-					ID:   podID,
-				},
+				Kind: workloadmeta.KindKubernetesPod,
+				ID:   podID,
 				Containers: []workloadmeta.OrchestratorContainer{
 					{
 						ID:   containerID,
@@ -719,10 +697,8 @@ func TestAreTagsComplete(t *testing.T) {
 		{
 			name: "pod incomplete",
 			pod: &workloadmeta.KubernetesPod{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesPod,
-					ID:   podID,
-				},
+				Kind: workloadmeta.KindKubernetesPod,
+				ID:   podID,
 			},
 			tagInfos: []*types.TagInfo{
 				{
@@ -737,10 +713,8 @@ func TestAreTagsComplete(t *testing.T) {
 		{
 			name: "container incomplete",
 			pod: &workloadmeta.KubernetesPod{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesPod,
-					ID:   podID,
-				},
+				Kind: workloadmeta.KindKubernetesPod,
+				ID:   podID,
 				Containers: []workloadmeta.OrchestratorContainer{
 					{
 						ID:   containerID,
@@ -767,10 +741,8 @@ func TestAreTagsComplete(t *testing.T) {
 		{
 			name: "container not in tagger",
 			pod: &workloadmeta.KubernetesPod{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesPod,
-					ID:   podID,
-				},
+				Kind: workloadmeta.KindKubernetesPod,
+				ID:   podID,
 				Containers: []workloadmeta.OrchestratorContainer{
 					{
 						ID:   "unknown-container",
@@ -791,10 +763,8 @@ func TestAreTagsComplete(t *testing.T) {
 		{
 			name: "container not started yet",
 			pod: &workloadmeta.KubernetesPod{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesPod,
-					ID:   podID,
-				},
+				Kind: workloadmeta.KindKubernetesPod,
+				ID:   podID,
 				Containers: []workloadmeta.OrchestratorContainer{
 					{
 						Name: "pending",
@@ -824,10 +794,8 @@ func TestAreTagsComplete(t *testing.T) {
 		{
 			name: "container not started yet and started container incomplete",
 			pod: &workloadmeta.KubernetesPod{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesPod,
-					ID:   podID,
-				},
+				Kind: workloadmeta.KindKubernetesPod,
+				ID:   podID,
 				Containers: []workloadmeta.OrchestratorContainer{
 					{
 						Name: "pending",

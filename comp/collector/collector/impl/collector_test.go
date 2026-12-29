@@ -10,6 +10,7 @@ package collectorimpl
 import (
 	"context"
 	"fmt"
+	"maps"
 	"sort"
 	"sync"
 	"testing"
@@ -119,7 +120,7 @@ func runInCollectorBubble(t *testing.T, f func(t *testing.T, c *collectorImpl)) 
 func TestCompletedOneTimeChecksDoNotGrowWorkerPool(t *testing.T) {
 	runInCollectorBubble(t, func(t *testing.T, c *collectorImpl) {
 		baseline := expvars.GetWorkerCount()
-		for i := 0; i < 50; i++ {
+		for i := range 50 {
 			ch := &oneTimeTestCheck{TestCheck: NewCheckUnique(checkid.ID(fmt.Sprintf("one-shot:%d", i)), "TestCheck")}
 			// Returning immediately lets the check finish before RunCheck returns.
 			close(ch.stop)
@@ -160,7 +161,7 @@ func TestFinishedOneTimeChecksKeepDynamicPoolMinimum(t *testing.T) {
 		require.Equal(t, 4, expvars.GetWorkerCount())
 
 		var oneShots []*oneTimeTestCheck
-		for i := 0; i < 6; i++ {
+		for i := range 6 {
 			ch := &oneTimeTestCheck{TestCheck: NewCheckUnique(checkid.ID(fmt.Sprintf("one-shot:%d", i)), "TestCheck")}
 			_, err := c.RunCheck(ch)
 			require.NoError(t, err)
@@ -168,7 +169,7 @@ func TestFinishedOneTimeChecksKeepDynamicPoolMinimum(t *testing.T) {
 		}
 		// 11 periodic checks need 10 workers. The pool already has 10, six of
 		// them busy with the interval-zero checks.
-		for i := 0; i < 11; i++ {
+		for i := range 11 {
 			_, err := c.RunCheck(NewCheckUnique(checkid.ID(fmt.Sprintf("periodic:%d", i)), "TestCheck"))
 			require.NoError(t, err)
 		}
@@ -182,7 +183,7 @@ func TestFinishedOneTimeChecksKeepDynamicPoolMinimum(t *testing.T) {
 		require.Equal(t, 10, expvars.GetWorkerCount())
 
 		// Workers that exit while the runner stops are not replaced.
-		c.stop(context.TODO())
+		c.stop(t.Context())
 		synctest.Wait()
 		require.Zero(t, expvars.GetWorkerCount())
 	})
@@ -208,7 +209,7 @@ func (suite *CollectorTestSuite) SetupTest() {
 // of the default test configuration.
 func newTestCollector(t *testing.T, overrides map[string]interface{}) *collectorImpl {
 	c := newUnstartedTestCollector(t, overrides)
-	c.start(context.TODO())
+	c.start(t.Context())
 	return c
 }
 
@@ -217,9 +218,7 @@ func newTestCollector(t *testing.T, overrides map[string]interface{}) *collector
 func newUnstartedTestCollector(t *testing.T, overrides map[string]interface{}) *collectorImpl {
 	hostname, _ := hostnameinterface.NewMock("my-hostname")
 	cfg := map[string]interface{}{"check_cancel_timeout": 500 * time.Millisecond}
-	for k, v := range overrides {
-		cfg[k] = v
-	}
+	maps.Copy(cfg, overrides)
 	return newCollector(dependencies{
 		Lc:               compdef.NewTestLifecycle(t),
 		Config:           config.NewMockWithOverrides(t, cfg),

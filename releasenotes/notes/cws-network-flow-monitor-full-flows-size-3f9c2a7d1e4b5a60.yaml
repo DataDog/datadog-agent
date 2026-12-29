@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    Workload Protection on Linux: system-probe no longer drops the network
+    flow monitor event of a process that reaches 128 tracked flows in one
+    period. The event was sent without its flows and failed to decode.

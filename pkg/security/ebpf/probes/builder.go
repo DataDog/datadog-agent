@@ -28,10 +28,8 @@ func hookFunc(funcName string, options ...psbOption) *manager.ProbeSelector {
 	}
 
 	return &manager.ProbeSelector{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID:          psb.uid,
-			EBPFFuncName: funcName,
-		},
+		UID:          psb.uid,
+		EBPFFuncName: funcName,
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -206,7 +207,7 @@ func jsonObject() *rapid.Generator[map[string]interface{}] {
 	return rapid.Custom(func(t *rapid.T) map[string]interface{} {
 		n := rapid.IntRange(0, 5).Draw(t, "numKeys")
 		m := make(map[string]interface{}, n)
-		for i := 0; i < n; i++ {
+		for i := range n {
 			key := jsonKey().Draw(t, fmt.Sprintf("k%d", i))
 			switch rapid.IntRange(0, 3).Draw(t, fmt.Sprintf("kind%d", i)) {
 			case 0:
@@ -364,12 +365,7 @@ func extractInputIDs(content []byte) []int {
 }
 
 func hasAggregatedJSONTag(em *message.Message) bool {
-	for _, tag := range em.ParsingExtra.Tags {
-		if tag == message.AggregatedJSONTag {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(em.ParsingExtra.Tags, message.AggregatedJSONTag)
 }
 
 // shapeGen draws a single op shape. Weighted toward Process ops over

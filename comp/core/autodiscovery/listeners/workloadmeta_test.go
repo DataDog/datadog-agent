@@ -8,7 +8,6 @@
 package listeners
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -116,7 +115,7 @@ func newTestWorkloadmetaListener(t *testing.T) *testWorkloadmetaListener {
 		fx.Supply(log.Params{}),
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() config.Component { return config.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 
@@ -129,10 +128,8 @@ func newTestWorkloadmetaListener(t *testing.T) *testWorkloadmetaListener {
 
 func TestProcessSetEntity(t *testing.T) {
 	pod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   "pod1",
-		},
+		Kind: workloadmeta.KindKubernetesPod,
+		ID:   "pod1",
 	}
 	svcID := "kubernetes_pod://pod1"
 
@@ -198,10 +195,8 @@ func TestProcessSetEntityAfterTagWaitTimeout(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		pod := &workloadmeta.KubernetesPod{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindKubernetesPod,
-				ID:   "pod1",
-			},
+			Kind: workloadmeta.KindKubernetesPod,
+			ID:   "pod1",
 		}
 
 		listener.processSetEntity(pod)
@@ -228,7 +223,7 @@ func newTestListenerWithWait(
 		t,
 		fx.Options(
 			core.MockBundle(),
-			fx.Supply(context.TODO()),
+			fx.Supply(t.Context()),
 			workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 		),
 	)
@@ -257,8 +252,8 @@ func TestAddServiceSendsUpdateAsOneEvent(t *testing.T) {
 	listener.updService = updSvc
 
 	container := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "foo"},
-		Runtime:  workloadmeta.ContainerRuntimeContainerd,
+		Kind: workloadmeta.KindContainer, ID: "foo",
+		Runtime: workloadmeta.ContainerRuntimeContainerd,
 	}
 	running := &WorkloadService{entity: container}
 	stopped := &WorkloadService{entity: container, metricsExcluded: true}

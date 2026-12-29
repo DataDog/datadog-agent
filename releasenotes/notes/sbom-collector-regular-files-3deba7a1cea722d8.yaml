@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    Fix the SBOM resolver of system-probe to read the package databases of
+    a container only from regular files of bounded size, outside procfs and
+    sysfs. It skips an rpm database over 1 GiB and a dpkg or apk file over
+    64 MiB.

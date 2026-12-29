@@ -593,8 +593,7 @@ func executeVerifiedCommand(ctx context.Context, command *privilegedhelper.Verif
 	runErr := runner.Run(ctx, program)
 	exitCode := 0
 	if runErr != nil {
-		var status interp.ExitStatus
-		if errors.As(runErr, &status) {
+		if status, ok := errors.AsType[interp.ExitStatus](runErr); ok {
 			exitCode = int(status)
 		} else {
 			return nil, runErr

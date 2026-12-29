@@ -100,7 +100,7 @@ func setupTracerConfig(s *common.Setup) {
 		case "DD_INJECT_NATIVE":
 			cfg.InjectNative = kv[1]
 		case "DD_GPU_ENABLED":
-			cfg.GPUEnabled = config.BoolToPtr(kv[1] == "true")
+			cfg.GPUEnabled = new(kv[1] == "true")
 		case "DD_TRACE_LOG_FILE":
 			cfg.TraceLogFile = kv[1]
 		case "DD_TRACE_LOG_LEVEL":
@@ -182,7 +182,7 @@ func shellQuote(value string) string {
 // NVML is initialized after the Databricks init script runs.
 func setupGPUCheck(s *common.Setup) {
 	s.Out.WriteString("Setting up GPU monitoring\n")
-	s.Config.DatadogYAML.GPUCheck.Enabled = config.BoolToPtr(true)
+	s.Config.DatadogYAML.GPUCheck.Enabled = new(true)
 	s.DelayedAgentRestartConfig.Scheduled = true
 	s.DelayedAgentRestartConfig.Delay = gpuRestartDelay
 	s.DelayedAgentRestartConfig.LogFile = gpuRestartLogFile
@@ -300,14 +300,14 @@ var (
 			Path:                   "/databricks/driver/logs/*.log",
 			Source:                 "driver_logs",
 			Service:                "databricks",
-			AutoMultiLineDetection: config.BoolToPtr(true),
+			AutoMultiLineDetection: new(true),
 		},
 		{
 			Type:                   "file",
 			Path:                   "/databricks/driver/logs/stderr",
 			Source:                 "driver_stderr",
 			Service:                "databricks",
-			AutoMultiLineDetection: config.BoolToPtr(true),
+			AutoMultiLineDetection: new(true),
 		},
 		{
 			Type:    "file",
@@ -317,7 +317,7 @@ var (
 			LogProcessingRules: []config.LogProcessingRule{
 				{Type: "multi_line", Name: "logger_multiline", Pattern: "(^\\+[-+]+\\n(\\|.*\\n)+\\+[-+]+$)|^(ERROR|INFO|DEBUG|WARN|CRITICAL|NOTSET|Traceback)"},
 			},
-			AutoMultiLineDetection: config.BoolToPtr(true),
+			AutoMultiLineDetection: new(true),
 		},
 	}
 	driverLogsStandardAccessMode = []config.IntegrationConfigLogs{
@@ -326,14 +326,14 @@ var (
 			Path:                   "/var/log/databricks_privileged/*.log",
 			Source:                 "driver_logs",
 			Service:                "databricks",
-			AutoMultiLineDetection: config.BoolToPtr(true),
+			AutoMultiLineDetection: new(true),
 		},
 		{
 			Type:                   "file",
 			Path:                   "/var/log/databricks_privileged/stderr",
 			Source:                 "driver_stderr",
 			Service:                "databricks",
-			AutoMultiLineDetection: config.BoolToPtr(true),
+			AutoMultiLineDetection: new(true),
 		},
 		{
 			Type:    "file",
@@ -343,7 +343,7 @@ var (
 			LogProcessingRules: []config.LogProcessingRule{
 				{Type: "multi_line", Name: "logger_multiline", Pattern: "(^\\+[-+]+\\n(\\|.*\\n)+\\+[-+]+$)|^(ERROR|INFO|DEBUG|WARN|CRITICAL|NOTSET|Traceback)"},
 			},
-			AutoMultiLineDetection: config.BoolToPtr(true),
+			AutoMultiLineDetection: new(true),
 		},
 	}
 	workerLogs = []config.IntegrationConfigLogs{
@@ -352,14 +352,14 @@ var (
 			Path:                   "/databricks/spark/work/*/*/stderr",
 			Source:                 "worker_stderr",
 			Service:                "databricks",
-			AutoMultiLineDetection: config.BoolToPtr(true),
+			AutoMultiLineDetection: new(true),
 		},
 		{
 			Type:                   "file",
 			Path:                   "/databricks/spark/work/*/*/stdout",
 			Source:                 "worker_stdout",
 			Service:                "databricks",
-			AutoMultiLineDetection: config.BoolToPtr(true),
+			AutoMultiLineDetection: new(true),
 		},
 	}
 	workerLogsStandardAccessMode = []config.IntegrationConfigLogs{
@@ -368,14 +368,14 @@ var (
 			Path:                   "/var/log/databricks_privileged/*/*/stderr",
 			Source:                 "worker_stderr",
 			Service:                "databricks",
-			AutoMultiLineDetection: config.BoolToPtr(true),
+			AutoMultiLineDetection: new(true),
 		},
 		{
 			Type:                   "file",
 			Path:                   "/var/log/databricks_privileged/*/*/stdout",
 			Source:                 "worker_stdout",
 			Service:                "databricks",
-			AutoMultiLineDetection: config.BoolToPtr(true),
+			AutoMultiLineDetection: new(true),
 		},
 	}
 )
@@ -385,7 +385,7 @@ func setupDatabricksLogs(s *common.Setup) {
 	var sparkIntegration config.IntegrationConfig
 	if os.Getenv("DB_IS_DRIVER") == "TRUE" {
 		if os.Getenv("DRIVER_LOGS_ENABLED") == "true" {
-			s.Config.DatadogYAML.LogsEnabled = config.BoolToPtr(true)
+			s.Config.DatadogYAML.LogsEnabled = new(true)
 			if os.Getenv("STANDARD_ACCESS_MODE") == "false" {
 				sparkIntegration.Logs = driverLogs
 				s.Span.SetTag("host_tag_set.driver_logs_enabled", "true")
@@ -396,7 +396,7 @@ func setupDatabricksLogs(s *common.Setup) {
 			}
 		}
 	} else if os.Getenv("WORKER_LOGS_ENABLED") == "true" {
-		s.Config.DatadogYAML.LogsEnabled = config.BoolToPtr(true)
+		s.Config.DatadogYAML.LogsEnabled = new(true)
 		if os.Getenv("STANDARD_ACCESS_MODE") == "false" {
 			sparkIntegration.Logs = workerLogs
 			s.Span.SetTag("host_tag_set.worker_logs_enabled", "true")
@@ -424,7 +424,7 @@ func setupPrivilegedLogs(s *common.Setup, sparkNode string) {
 	if s.Config.SystemProbeYAML == nil {
 		s.Config.SystemProbeYAML = &config.SystemProbeConfig{}
 	}
-	s.Config.SystemProbeYAML.PrivilegedLogsConfig.Enabled = config.BoolToPtr(true)
+	s.Config.SystemProbeYAML.PrivilegedLogsConfig.Enabled = new(true)
 
 	if err := os.MkdirAll("/var/log/databricks_privileged", 0755); err != nil {
 		log.Warnf("Failed to create /var/log/databricks_privileged directory: %v", err)

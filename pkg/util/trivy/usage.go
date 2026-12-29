@@ -179,12 +179,12 @@ func mergesSbin(root string) bool {
 // layersMergeSbin reports whether the image of layers, the bottom one first,
 // links usr/sbin to bin, as the top layer that holds usr/sbin tells.
 func layersMergeSbin(layers []string) bool {
-	for i := len(layers) - 1; i >= 0; i-- {
-		info, err := os.Lstat(filepath.Join(layers[i], "usr", "sbin"))
+	for _, layer := range slices.Backward(layers) {
+		info, err := os.Lstat(filepath.Join(layer, "usr", "sbin"))
 		if err != nil {
 			continue
 		}
-		return info.Mode()&os.ModeSymlink != 0 && mergesSbin(layers[i])
+		return info.Mode()&os.ModeSymlink != 0 && mergesSbin(layer)
 	}
 	return false
 }

@@ -1,0 +1,23 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    A Windows host SBOM scan whose WMI query of the installed hotfixes
+    hangs now stops after ``sbom.host.scan_timeout`` seconds, 600 by
+    default, logs the error and reports a failed scan. It waited for the
+    query for as long as the query hung, and the host sent no SBOM
+    meanwhile.
+upgrade:
+  - |
+    A Windows host SBOM scan now fails when its WMI query of the installed
+    hotfixes runs longer than ``sbom.host.scan_timeout`` seconds, 600 by
+    default. The Agent then logs ``the WMI query of the hotfixes is still
+    running``, and until that query ends, it logs ``the WMI query of an
+    earlier scan is still running`` for each later scan that times out.
+    Raise the setting on a host whose query is slow.

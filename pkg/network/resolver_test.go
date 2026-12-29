@@ -18,7 +18,7 @@ import (
 
 func TestResolveLocalConnections(t *testing.T) {
 	conns := []ConnectionStats{
-		{ConnectionTuple: ConnectionTuple{
+		{
 			Pid:       8579,
 			Source:    util.AddressFromString("172.29.132.189"),
 			SPort:     37432,
@@ -27,7 +27,6 @@ func TestResolveLocalConnections(t *testing.T) {
 			NetNS:     4026533024,
 			Type:      TCP,
 			Direction: OUTGOING,
-		},
 			ContainerID: struct {
 				Source *intern.Value
 				Dest   *intern.Value
@@ -36,7 +35,7 @@ func TestResolveLocalConnections(t *testing.T) {
 			},
 			IntraHost: true,
 		},
-		{ConnectionTuple: ConnectionTuple{
+		{
 			Pid:       8576,
 			Source:    util.AddressFromString("172.29.132.189"),
 			SPort:     46822,
@@ -45,7 +44,6 @@ func TestResolveLocalConnections(t *testing.T) {
 			NetNS:     4026533024,
 			Type:      TCP,
 			Direction: OUTGOING,
-		},
 			ContainerID: struct {
 				Source *intern.Value
 				Dest   *intern.Value
@@ -54,7 +52,7 @@ func TestResolveLocalConnections(t *testing.T) {
 			},
 			IntraHost: true,
 		},
-		{ConnectionTuple: ConnectionTuple{
+		{
 			Pid:       1342852,
 			Source:    util.AddressFromString("172.29.168.124"),
 			SPort:     8080,
@@ -63,7 +61,6 @@ func TestResolveLocalConnections(t *testing.T) {
 			NetNS:     4026533176,
 			Type:      TCP,
 			Direction: INCOMING,
-		},
 			ContainerID: struct {
 				Source *intern.Value
 				Dest   *intern.Value
@@ -72,7 +69,7 @@ func TestResolveLocalConnections(t *testing.T) {
 			},
 			IntraHost: true,
 		},
-		{ConnectionTuple: ConnectionTuple{
+		{
 			Pid:       1344818,
 			Source:    util.AddressFromString("172.29.168.124"),
 			SPort:     8080,
@@ -81,7 +78,6 @@ func TestResolveLocalConnections(t *testing.T) {
 			NetNS:     4026533176,
 			Type:      TCP,
 			Direction: INCOMING,
-		},
 			ContainerID: struct {
 				Source *intern.Value
 				Dest   *intern.Value
@@ -409,10 +405,9 @@ func TestResolveLoopbackConnections(t *testing.T) {
 func TestResolveReattributedTunnelLegs(t *testing.T) {
 	podA, podB := intern.GetByString("pod-a"), intern.GetByString("pod-b")
 	conn := func(src, dst string, sport, dport uint16, netns uint32, dir ConnectionDirection, cid *intern.Value) ConnectionStats {
-		c := ConnectionStats{ConnectionTuple: ConnectionTuple{
+		c := ConnectionStats{
 			Source: util.AddressFromString(src), SPort: sport, Dest: util.AddressFromString(dst), DPort: dport,
-			NetNS: netns, Type: TCP, Direction: dir,
-		}, IntraHost: true}
+			NetNS: netns, Type: TCP, Direction: dir, IntraHost: true}
 		c.ContainerID.Source = cid
 		c.NetNSOriginalContainerID = intern.GetByString("ztunnel")
 		return c

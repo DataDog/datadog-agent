@@ -20,8 +20,6 @@ import (
 	"github.com/cloudfoundry/go-cfclient/v3/resource"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 // testCCClient implements CCClientI for testing
@@ -146,7 +144,7 @@ func newTestCCCache(ctx context.Context, config CCCacheConfig) *CCCache {
 func setupCCCache(t *testing.T, refreshOnMiss bool) *CCCache {
 	t.Helper()
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 
 	config := newTestCCCacheConfig()
@@ -440,7 +438,7 @@ func (f *flakyCCClient) ListProcesses(_ int) ([]*resource.Process, error) {
 
 func newFlakyCCCache(t *testing.T, client *flakyCCClient) *CCCache {
 	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	config := newTestCCCacheConfig()
 	config.CCAPIClient = client
@@ -494,7 +492,7 @@ func TestCCCache_NoApplicationsServedUntilEveryInputFetched(t *testing.T) {
 
 func TestCCCache_RefreshOnMissBeforeEveryInputFetched(t *testing.T) {
 	client := &flakyCCClient{failures: map[string]int{"orgs": ccListAttempts}, calls: map[string]int{}, instances: 3}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	config := newTestCCCacheConfig()
 	config.CCAPIClient = client
@@ -585,8 +583,8 @@ func TestOrgsJSONCompatibility(t *testing.T) {
 		Suspended:     suspended,
 		Relationships: resource.QuotaRelationship{Quota: resource.ToOneRelationship{Data: &resource.Relationship{GUID: "quota_guid"}}},
 		Metadata: &resource.Metadata{
-			Labels:      map[string]*string{"label": pointer.Ptr("label_value")},
-			Annotations: map[string]*string{"annotation": pointer.Ptr("annotation_value")},
+			Labels:      map[string]*string{"label": new("label_value")},
+			Annotations: map[string]*string{"annotation": new("annotation_value")},
 		},
 		Resource: resource.Resource{GUID: "org_guid", CreatedAt: time.Date(2021, 3, 17, 10, 39, 43, 0, time.UTC)},
 	}

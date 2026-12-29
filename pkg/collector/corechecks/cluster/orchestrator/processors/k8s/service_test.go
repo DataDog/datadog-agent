@@ -34,10 +34,8 @@ import (
 func TestServiceHandlers_BeforeCacheCheck(t *testing.T) {
 	resourceModel := &model.Service{}
 	resource := &corev1.Service{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-service",
-			Namespace: "test-ns",
-		},
+		Name:      "test-service",
+		Namespace: "test-ns",
 	}
 
 	ctx := processorstest.NewProcessorContextBeforeCacheCheck("", "services")
@@ -73,18 +71,16 @@ func TestServiceProcessor_Process(t *testing.T) {
 	cfg.KubeClusterName = "test-cluster"
 
 	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-			NodeType:         orchestrator.K8sService,
-			Kind:             "Service",
-			APIVersion:       "v1",
-		},
-		APIClient: apiClient,
-		HostName:  "test-host",
+		Cfg:              cfg,
+		Clock:            clock.New(),
+		ClusterID:        "test-cluster-id",
+		MsgGroupID:       1,
+		ManifestProducer: true,
+		NodeType:         orchestrator.K8sService,
+		Kind:             "Service",
+		APIVersion:       "v1",
+		APIClient:        apiClient,
+		HostName:         "test-host",
 	}
 
 	// Create processor and process services
@@ -147,19 +143,17 @@ func createTestService() *corev1.Service {
 	creationTime := metav1.NewTime(time.Date(2021, time.April, 16, 14, 30, 0, 0, time.UTC))
 
 	return &corev1.Service{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            "test-service",
-			Namespace:       "default",
-			UID:             "test-service-uid",
-			ResourceVersion: "1222",
-			Labels: map[string]string{
-				"app": "test-app",
-			},
-			Annotations: map[string]string{
-				"test-annotation": "test-value",
-			},
-			CreationTimestamp: creationTime,
+		Name:            "test-service",
+		Namespace:       "default",
+		UID:             "test-service-uid",
+		ResourceVersion: "1222",
+		Labels: map[string]string{
+			"app": "test-app",
 		},
+		Annotations: map[string]string{
+			"test-annotation": "test-value",
+		},
+		CreationTimestamp: creationTime,
 		Spec: corev1.ServiceSpec{
 			Type:        corev1.ServiceTypeClusterIP,
 			ClusterIP:   "10.0.0.1",

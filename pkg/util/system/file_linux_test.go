@@ -22,7 +22,7 @@ func createFakeFDs(rootPath string, pid, numFDs int) error {
 		return err
 	}
 
-	for i := 0; i < numFDs; i++ {
+	for i := range numFDs {
 		if err := os.MkdirAll(filepath.Join(fdRootPath, strconv.Itoa(i)), 0o755); err != nil {
 			return err
 		}

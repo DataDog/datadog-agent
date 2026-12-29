@@ -29,16 +29,13 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	orchestratorconfig "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestCronJobV1Handlers_BeforeCacheCheck(t *testing.T) {
 	resourceModel := &model.CronJob{}
 	resource := &batchv1.CronJob{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-cronjob",
-			Namespace: "test-ns",
-		},
+		Name:      "test-cronjob",
+		Namespace: "test-ns",
 	}
 
 	ctx := processorstest.NewProcessorContextBeforeCacheCheck("batch", "cronjobs")
@@ -73,18 +70,16 @@ func TestCronJobV1Processor_Process(t *testing.T) {
 	cfg.KubeClusterName = "test-cluster"
 
 	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-			NodeType:         orchestrator.K8sCronJob,
-			Kind:             "CronJob",
-			APIVersion:       "batch/v1",
-		},
-		APIClient: apiClient,
-		HostName:  "test-host",
+		Cfg:              cfg,
+		Clock:            clock.New(),
+		ClusterID:        "test-cluster-id",
+		MsgGroupID:       1,
+		ManifestProducer: true,
+		NodeType:         orchestrator.K8sCronJob,
+		Kind:             "CronJob",
+		APIVersion:       "batch/v1",
+		APIClient:        apiClient,
+		HostName:         "test-host",
 	}
 
 	// Create processor and process cron jobs
@@ -154,26 +149,24 @@ func createTestCronJobV1(name, namespace string) *batchv1.CronJob {
 	lastSuccessfulTime := metav1.NewTime(time.Date(2021, time.April, 16, 14, 30, 0, 0, time.UTC))
 
 	return &batchv1.CronJob{
-		ObjectMeta: metav1.ObjectMeta{
-			Annotations: map[string]string{
-				"annotation": "my-annotation",
-			},
-			CreationTimestamp: creationTime,
-			Labels: map[string]string{
-				"app": "my-app",
-			},
-			Name:            name,
-			Namespace:       namespace,
-			ResourceVersion: "1204",
-			UID:             types.UID("0ff96226-578d-4679-b3c8-72e8a485c0ef"),
+		Annotations: map[string]string{
+			"annotation": "my-annotation",
 		},
+		CreationTimestamp: creationTime,
+		Labels: map[string]string{
+			"app": "my-app",
+		},
+		Name:            name,
+		Namespace:       namespace,
+		ResourceVersion: "1204",
+		UID:             types.UID("0ff96226-578d-4679-b3c8-72e8a485c0ef"),
 		Spec: batchv1.CronJobSpec{
 			ConcurrencyPolicy:          batchv1.ForbidConcurrent,
-			FailedJobsHistoryLimit:     pointer.Ptr(int32(4)),
+			FailedJobsHistoryLimit:     new(int32(4)),
 			Schedule:                   "*/5 * * * *",
-			StartingDeadlineSeconds:    pointer.Ptr(int64(120)),
-			SuccessfulJobsHistoryLimit: pointer.Ptr(int32(2)),
-			Suspend:                    pointer.Ptr(false),
+			StartingDeadlineSeconds:    new(int64(120)),
+			SuccessfulJobsHistoryLimit: new(int32(2)),
+			Suspend:                    new(false),
 			JobTemplate: batchv1.JobTemplateSpec{
 				Spec: batchv1.JobSpec{
 					Template: corev1.PodTemplateSpec{

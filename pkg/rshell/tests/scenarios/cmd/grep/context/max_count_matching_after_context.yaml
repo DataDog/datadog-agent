@@ -1,0 +1,16 @@
+description: grep -m1 -A2 emits matching lines inside the requested after-context span as context.
+setup:
+  files:
+    - path: input.txt
+      content: "hit\nhit\nafter\nextra\n"
+input:
+  allowed_paths: ["$DIR"]
+  script: |+
+    grep -n -m1 -A2 hit input.txt
+expect:
+  stdout: |+
+    1:hit
+    2-hit
+    3-after
+  stderr: ""
+  exit_code: 0

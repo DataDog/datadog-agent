@@ -13,5 +13,5 @@ test_fuzz:
     KUBERNETES_MEMORY_LIMIT: 64Gi
   script:
     - dda self dep sync -f legacy-tasks
-    - dda inv -- -e system-probe.object-files
+    - bazel run //pkg/ebpf:install_object_files -- --destdir="$CI_PROJECT_DIR"
     - dda inv -- build-and-upload-fuzz

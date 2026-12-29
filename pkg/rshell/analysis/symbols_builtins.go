@@ -62,7 +62,6 @@ var builtinPerCommandSymbols = map[string][]string{
 		"strings.ContainsRune",            // 🟢 checks if a rune is in a string; pure function, no I/O.
 		"strings.Cut",                     // 🟢 splits a string around the first separator; pure function, no I/O.
 		"strings.HasPrefix",               // 🟢 pure prefix check used to classify regular-expression errors; no I/O.
-		"strings.Index",                   // 🟢 substring search for awk index(); pure function, no I/O.
 		"strings.Join",                    // 🟢 concatenates a slice of strings with a separator; pure function, no I/O.
 		"strings.NewReader",               // 🟢 wraps a string as an io.Reader; pure in-memory, no I/O.
 		"strings.ReplaceAll",              // 🟢 removes nonnumeric zero-padding flags from awk printf formats; pure function, no I/O.
@@ -128,16 +127,17 @@ var builtinPerCommandSymbols = map[string][]string{
 		"context.Context", // 🟢 deadline/cancellation plumbing; pure interface, no side effects.
 	},
 	"cut": {
-		"bufio.NewScanner",  // 🟢 line-by-line input reading (e.g. head, cat); no write or exec capability.
-		"context.Context",   // 🟢 deadline/cancellation plumbing; pure interface, no side effects.
-		"io.NopCloser",      // 🟢 wraps a Reader with a no-op Close; no side effects.
-		"io.ReadCloser",     // 🟢 interface type; no side effects.
-		"math.MaxInt32",     // 🟢 integer constant; no side effects.
-		"os.O_RDONLY",       // 🟢 read-only file flag constant; cannot open files by itself.
-		"slices.SortFunc",   // 🟢 sorts a slice with a comparison function; pure function, no I/O.
-		"strconv.Atoi",      // 🟢 string-to-int conversion; pure function, no I/O.
-		"strings.IndexByte", // 🟢 finds byte in string; pure function, no I/O.
-		"strings.Split",     // 🟢 splits a string by separator into a slice; pure function, no I/O.
+		"bufio.NewScanner", // 🟢 line-by-line input reading (e.g. head, cat); no write or exec capability.
+		"context.Context",  // 🟢 deadline/cancellation plumbing; pure interface, no side effects.
+		"io.NopCloser",     // 🟢 wraps a Reader with a no-op Close; no side effects.
+		"io.ReadCloser",    // 🟢 interface type; no side effects.
+		"math.MaxInt32",    // 🟢 integer constant; no side effects.
+		"os.O_RDONLY",      // 🟢 read-only file flag constant; cannot open files by itself.
+		"slices.Contains",  // 🟢 checks whether a slice contains a value; pure function, no I/O.
+		"slices.SortFunc",  // 🟢 sorts a slice with a comparison function; pure function, no I/O.
+		"strconv.Atoi",     // 🟢 string-to-int conversion; pure function, no I/O.
+		"strings.Cut",      // 🟢 splits a string around the first separator; pure function, no I/O.
+		"strings.Split",    // 🟢 splits a string by separator into a slice; pure function, no I/O.
 	},
 	"df": {
 		"context.Context",    // 🟢 deadline/cancellation plumbing; pure interface, no side effects.
@@ -179,7 +179,7 @@ var builtinPerCommandSymbols = map[string][]string{
 	},
 	"find": {
 		"context.Context",                 // 🟢 deadline/cancellation plumbing; pure interface, no side effects.
-		"errors.As",                       // 🟢 error type assertion; pure function, no I/O.
+		"errors.AsType",                   // 🟢 generic error type assertion; pure function, no I/O.
 		"errors.Is",                       // 🟢 error comparison; pure function, no I/O.
 		"errors.New",                      // 🟢 creates a simple error value; pure function, no I/O.
 		"fmt.Errorf",                      // 🟢 error formatting; pure function, no I/O.
@@ -199,6 +199,7 @@ var builtinPerCommandSymbols = map[string][]string{
 		"math.Ceil",                       // 🟢 pure arithmetic; no side effects.
 		"math.Floor",                      // 🟢 pure arithmetic; no side effects.
 		"math.MaxInt64",                   // 🟢 integer constant; no side effects.
+		"maps.Copy",                       // 🟢 copies key-value pairs between in-memory maps; pure function, no I/O.
 		"os.IsNotExist",                   // 🟢 checks if error is "not exist"; pure function, no I/O.
 		"os.PathError",                    // 🟢 error type for path operations; pure type.
 		"path/filepath.Dir",               // 🟢 returns the directory component of a path; pure function, no I/O.
@@ -211,7 +212,7 @@ var builtinPerCommandSymbols = map[string][]string{
 		"strings.Contains",                // 🟢 substring search for {} detection in command validation; pure function, no I/O.
 		"strings.HasPrefix",               // 🟢 pure function for prefix matching; no I/O.
 		"strings.ReplaceAll",              // 🟢 replaces all {} occurrences in -exec/-execdir args; pure function, no I/O.
-		"strings.Split",                   // 🟢 splits a string by separator into a slice; pure function, no I/O.
+		"strings.SplitSeq",                // 🟢 iterates over string tokens without allocating a result slice; pure function, no I/O.
 		"strings.ToLower",                 // 🟢 converts string to lowercase; pure function, no I/O.
 		"time.Duration",                   // 🟢 duration type; pure integer alias, no I/O.
 		"time.Hour",                       // 🟢 constant representing one hour; no side effects.
@@ -301,6 +302,7 @@ var builtinPerCommandSymbols = map[string][]string{
 		"encoding/json.RawMessage",        // 🟢 holds one bounded top-level JSON value as raw bytes for framing validation.
 		"encoding/json.Unmarshal",         // 🟢 decodes a bounded filter string literal in memory; no filesystem or network I/O.
 		"errors.As",                       // 🟢 error type assertion; pure function, no I/O.
+		"errors.AsType",                   // 🟢 generic error type assertion; pure function, no I/O.
 		"errors.Is",                       // 🟢 error comparison; pure function, no I/O.
 		"errors.New",                      // 🟢 creates a simple error value; pure function, no I/O.
 		"fmt.Errorf",                      // 🟢 error formatting; pure function, no I/O.
@@ -370,6 +372,7 @@ var builtinPerCommandSymbols = map[string][]string{
 		"path/filepath.Rel",               // 🟢 computes a relative path lexically; pure function, no I/O.
 		"path/filepath.Separator",         // 🟢 OS path separator constant; pure constant, no I/O.
 		"runtime.GOOS",                    // 🟢 current OS name constant; pure constant, no I/O.
+		"slices.Contains",                 // 🟢 checks whether a slice contains a value; pure function, no I/O.
 		"slices.SortFunc",                 // 🟢 sorts a slice with a comparison function; pure function, no I/O.
 		"strconv.Atoi",                    // 🟢 string-to-int conversion; pure function, no I/O.
 		"strconv.Itoa",                    // 🟢 int-to-string conversion; pure function, no I/O.
@@ -377,7 +380,7 @@ var builtinPerCommandSymbols = map[string][]string{
 		"strings.Fields",                  // 🟢 splits a string on all whitespace; pure function, no I/O.
 		"strings.HasPrefix",               // 🟢 pure function for prefix matching; no I/O.
 		"strings.ReplaceAll",              // 🟢 replaces all occurrences of a substring; pure function, no I/O.
-		"strings.Split",                   // 🟢 splits a string by separator into a slice; pure function, no I/O.
+		"strings.SplitSeq",                // 🟢 iterates over string tokens without allocating a result slice; pure function, no I/O.
 		"strings.TrimSpace",               // 🟢 removes leading/trailing whitespace; pure function, no I/O.
 		"unicode.IsGraphic",               // 🟢 reports whether a rune is graphic (for output sanitization); pure function, no I/O.
 		"unicode/utf8.DecodeRuneInString", // 🟢 decodes the first UTF-8 rune in a string (for output sanitization); pure function, no I/O.
@@ -449,7 +452,7 @@ var builtinPerCommandSymbols = map[string][]string{
 		"strconv.ParseUint",     // 🟢 parses numeric UIDs for numeric sorting; pure function, no I/O.
 		"strings.Fields",        // 🟢 splits a string on all whitespace; pure function, no I/O.
 		"strings.ReplaceAll",    // 🟢 replaces all occurrences of a substring; pure function, no I/O.
-		"strings.Split",         // 🟢 splits a string by separator into a slice; pure function, no I/O.
+		"strings.SplitSeq",      // 🟢 iterates over string tokens without allocating a result slice; pure function, no I/O.
 		"strings.ToLower",       // 🟢 normalizes fixed format/sort field names; pure function, no I/O.
 		"strings.TrimPrefix",    // 🟢 removes a fixed error prefix before rendering; pure function, no I/O.
 		"strings.TrimSpace",     // 🟢 removes leading/trailing whitespace; pure function.
@@ -458,7 +461,7 @@ var builtinPerCommandSymbols = map[string][]string{
 	},
 	"printf": {
 		"context.Context",      // 🟢 deadline/cancellation plumbing; pure interface, no side effects.
-		"errors.As",            // 🟢 error type assertion; pure function, no I/O.
+		"errors.AsType",        // 🟢 generic error type assertion; pure function, no I/O.
 		"fmt.Sprintf",          // 🟢 string formatting; pure function, no I/O.
 		"math.Inf",             // 🟢 returns positive or negative infinity; pure function, no I/O.
 		"math.MaxUint64",       // 🟢 integer constant; no side effects.
@@ -547,6 +550,7 @@ var builtinPerCommandSymbols = map[string][]string{
 		"slices.SortStableFunc", // 🟢 stable sort with a comparison function; pure function, no I/O.
 		"strconv.Atoi",          // 🟢 string-to-int conversion; pure function, no I/O.
 		"strings.Builder",       // 🟢 efficient string concatenation; pure in-memory buffer, no I/O.
+		"strings.Cut",           // 🟢 splits a string around the first separator; pure function, no I/O.
 		"strings.IndexByte",     // 🟢 finds byte in string; pure function, no I/O.
 	},
 	"sed": {
@@ -560,6 +564,7 @@ var builtinPerCommandSymbols = map[string][]string{
 		"context.Context",     // 🟢 deadline/cancellation plumbing; pure interface, no side effects.
 		"context.WithTimeout", // 🟢 bounds -i's detached restore-on-failure write with its own cleanup deadline (restoreTimeout) so a stall on a slow/stalled backing store can't hang indefinitely; no I/O itself.
 		"errors.As",           // 🟢 error type assertion; pure function, no I/O.
+		"errors.AsType",       // 🟢 generic error type assertion; pure function, no I/O.
 		"errors.Is",           // 🟢 error comparison; used by readAllChunkedCancellable to detect a normal io.EOF; pure function, no I/O.
 		"errors.New",          // 🟢 creates a simple error value; pure function, no I/O.
 		"fmt.Errorf",          // 🟢 error formatting; pure function, no I/O.
@@ -569,6 +574,7 @@ var builtinPerCommandSymbols = map[string][]string{
 		"io.NopCloser",        // 🟢 wraps a Reader with a no-op Close; no side effects.
 		"io.ReadCloser",       // 🟢 interface type; no side effects.
 		"io.Reader",           // 🟢 interface type; parameter type for the shared scan-loop helper (processReader) shared by the streaming and -i paths; no side effects by itself.
+		"maps.Copy",           // 🟢 copies key-value pairs between in-memory maps; pure function, no I/O.
 		"os.FileInfo",         // 🟢 file metadata interface returned by Stat; no I/O side effects.
 		"os.O_RDONLY",         // 🟢 read-only file flag constant; cannot open files by itself.
 		"regexp.Compile",      // 🟢 compiles a regular expression; pure function, no I/O. Uses RE2 engine (linear-time, no backtracking).
@@ -595,7 +601,7 @@ var builtinPerCommandSymbols = map[string][]string{
 	},
 	"strings_cmd": {
 		"context.Context",   // 🟢 deadline/cancellation plumbing; pure interface, no side effects.
-		"errors.As",         // 🟢 error type assertion; pure function, no I/O.
+		"errors.AsType",     // 🟢 generic error type assertion; pure function, no I/O.
 		"errors.Is",         // 🟢 error comparison; pure function, no I/O.
 		"errors.New",        // 🟢 creates a simple error value; pure function, no I/O.
 		"fmt.Sprintf",       // 🟢 string formatting; pure function, no I/O.
@@ -753,6 +759,7 @@ var builtinPerCommandSymbols = map[string][]string{
 	"wc": {
 		"context.Context",         // 🟢 deadline/cancellation plumbing; pure interface, no side effects.
 		"errors.As",               // 🟢 error type assertion; pure function, no I/O.
+		"slices.Contains",         // 🟢 checks whether a slice contains a value; pure function, no I/O.
 		"errors.Is",               // 🟢 error comparison; pure function, no I/O.
 		"errors.New",              // 🟢 creates a simple error value; pure function, no I/O.
 		"io.EOF",                  // 🟢 sentinel error value; pure constant.
@@ -815,7 +822,7 @@ var builtinPerCommandSymbols = map[string][]string{
 		"math.MaxInt64",           // 🟢 maximum int64 constant; used to compute time.Duration overflow boundary.
 		"strconv.ParseFloat",      // 🟢 parses integer/float seconds for -W/-i flags; pure function, no I/O.
 		"strings.Contains",        // 🟢 substring search; pure function, no I/O.
-		"strings.IndexByte",       // 🟢 finds first occurrence of a byte in a string; pure function, no I/O.
+		"strings.Cut",             // 🟢 splits a string around the first separator; pure function, no I/O.
 		"strings.ToLower",         // 🟢 converts string to lowercase; pure function, no I/O.
 		"syscall.EACCES",          // 🟢 POSIX errno constant for permission denied; pure constant, no I/O.
 		"syscall.EPERM",           // 🟢 POSIX errno constant for operation not permitted; pure constant, no I/O.
@@ -1129,6 +1136,7 @@ var builtinAllowedSymbols = []string{
 	"encoding/json.RawMessage",    // 🟢 raw JSON byte slice type; pure data with no I/O capability.
 	"encoding/json.Unmarshal",     // 🟢 decodes bounded JSON data in memory; no filesystem or network I/O.
 	"errors.As",                   // 🟢 error type assertion; pure function, no I/O.
+	"errors.AsType",               // 🟢 generic error type assertion; pure function, no I/O.
 	"errors.Is",                   // 🟢 error comparison; pure function, no I/O.
 	"errors.New",                  // 🟢 creates a simple error value; pure function, no I/O.
 	"fmt.Errorf",                  // 🟢 error formatting; pure function, no I/O.
@@ -1165,6 +1173,7 @@ var builtinAllowedSymbols = []string{
 	"io.Reader",                                                            // 🟢 interface type; no side effects.
 	"io.SeekCurrent",                                                       // 🟢 whence constant for Seek(offset, SeekCurrent); pure constant.
 	"io.WriteString",                                                       // 🟠 writes a string to a writer; no filesystem access, delegates to Write.
+	"maps.Copy",                                                            // 🟢 copies key-value pairs between in-memory maps; pure function, no I/O.
 	"io.Writer",                                                            // 🟢 interface type for writing; no side effects.
 	"io/fs.DirEntry",                                                       // 🟢 interface type for directory entries; no side effects.
 	"io/fs.ErrPermission",                                                  // 🟢 sentinel error for permission denied; pure constant.
@@ -1247,6 +1256,7 @@ var builtinAllowedSymbols = []string{
 	"regexp/syntax.POSIX",                                                  // 🟢 parser mode restricting patterns to POSIX ERE syntax; pure constant.
 	"runtime.GOOS",                                                         // 🟢 current OS name constant; pure constant, no I/O.
 	"sort.Strings",                                                         // 🟢 sorts an in-memory string slice; pure transformation, no I/O.
+	"slices.Contains",                                                      // 🟢 checks whether a slice contains a value; pure function, no I/O.
 	"slices.Reverse",                                                       // 🟢 reverses a slice in-place; pure function, no I/O.
 	"slices.SortFunc",                                                      // 🟢 sorts a slice with a comparison function; pure function, no I/O.
 	"slices.SortStableFunc",                                                // 🟢 stable sort with a comparison function; pure function, no I/O.
@@ -1274,7 +1284,6 @@ var builtinAllowedSymbols = []string{
 	"strings.Fields",                                                       // 🟢 splits a string on whitespace into a slice; pure function, no I/O.
 	"strings.HasPrefix",                                                    // 🟢 pure function for prefix matching; no I/O.
 	"strings.HasSuffix",                                                    // 🟢 pure function for suffix matching; no I/O.
-	"strings.Index",                                                        // 🟢 substring search; pure function, no I/O.
 	"strings.IndexByte",                                                    // 🟢 finds byte in string; pure function, no I/O.
 	"strings.Join",                                                         // 🟢 concatenates a slice of strings with a separator; pure function, no I/O.
 	"strings.LastIndexByte",                                                // 🟢 finds the final byte occurrence in a string; pure function, no I/O.

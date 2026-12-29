@@ -7,15 +7,16 @@ package host
 
 import (
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/DataDog/agent-payload/v5/cyclonedx_v1_4"
+	model "github.com/DataDog/agent-payload/v5/sbom"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -23,7 +24,6 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	"github.com/DataDog/datadog-agent/comp/core/flare/helpers"
 	"github.com/DataDog/datadog-agent/pkg/sbom/collectors"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 // setHostCollector makes c the host collector until the test ends, or removes
@@ -50,7 +50,7 @@ func resetLastSent(t *testing.T) {
 	t.Helper()
 	reset := func() {
 		lastSent.Lock()
-		lastSent.sbom, lastSent.scanErr = nil, nil
+		lastSent.sbom, lastSent.scanned, lastSent.heartbeat, lastSent.scanErr = nil, time.Time{}, time.Time{}, nil
 		lastSent.Unlock()
 	}
 	reset()
@@ -90,22 +90,22 @@ func richBOM() *cyclonedx_v1_4.Bom {
 	scope := cyclonedx_v1_4.Scope_SCOPE_REQUIRED
 	return &cyclonedx_v1_4.Bom{
 		SpecVersion:  "1.4",
-		Version:      pointer.Ptr(int32(1)),
-		SerialNumber: pointer.Ptr("urn:uuid:3e671687-395b-41f5-a30f-a58921a69b79"),
+		Version:      new(int32(1)),
+		SerialNumber: new("urn:uuid:3e671687-395b-41f5-a30f-a58921a69b79"),
 		Metadata: &cyclonedx_v1_4.Metadata{
 			Timestamp: timestamppb.New(time.Date(2026, 12, 11, 8, 0, 0, 123, time.UTC)),
 			Component: &cyclonedx_v1_4.Component{Type: cyclonedx_v1_4.Classification_CLASSIFICATION_OPERATING_SYSTEM, Name: "ubuntu", Version: "24.04"},
 			Properties: []*cyclonedx_v1_4.Property{
-				{Name: "datadog:scan:OSFallback", Value: pointer.Ptr("true")},
+				{Name: "datadog:scan:OSFallback", Value: new("true")},
 				{Name: "empty"},
 			},
 		},
 		Components: []*cyclonedx_v1_4.Component{{
 			Type:    cyclonedx_v1_4.Classification_CLASSIFICATION_LIBRARY,
-			BomRef:  pointer.Ptr("1"),
+			BomRef:  new("1"),
 			Name:    "openssl",
 			Version: "3.0.2",
-			Purl:    pointer.Ptr("pkg:deb/ubuntu/openssl@3.0.2"),
+			Purl:    new("pkg:deb/ubuntu/openssl@3.0.2"),
 			Scope:   &scope,
 			Hashes:  []*cyclonedx_v1_4.Hash{{Alg: cyclonedx_v1_4.HashAlg_HASH_ALG_SHA_256, Value: "ab12"}},
 			Licenses: []*cyclonedx_v1_4.LicenseChoice{
@@ -113,8 +113,33 @@ func richBOM() *cyclonedx_v1_4.Bom {
 				{Choice: &cyclonedx_v1_4.LicenseChoice_License{License: &cyclonedx_v1_4.License{License: &cyclonedx_v1_4.License_Name{Name: "OpenSSL"}}}},
 				{Choice: &cyclonedx_v1_4.LicenseChoice_Expression{Expression: "MIT OR BSD-3-Clause"}},
 			},
-			Properties: []*cyclonedx_v1_4.Property{{Name: "aquasecurity:trivy:PkgType", Value: pointer.Ptr("ubuntu")}},
+			Properties: []*cyclonedx_v1_4.Property{{Name: "aquasecurity:trivy:PkgType", Value: new("ubuntu")}},
 		}},
+	}
+}
+
+// hostEntity returns the host entity of a scan at t: bom in full, or a
+// heartbeat when bom is nil.
+func hostEntity(bom *cyclonedx_v1_4.Bom, t time.Time) *model.SBOMEntity {
+	entity := &model.SBOMEntity{
+		Type:        model.SBOMSourceType_HOST_FILE_SYSTEM,
+		Status:      model.SBOMStatus_SUCCESS,
+		GeneratedAt: timestamppb.New(t),
+		Heartbeat:   bom == nil,
+	}
+	if bom != nil {
+		entity.Sbom = &model.SBOMEntity_Cyclonedx{Cyclonedx: bom}
+	}
+	return entity
+}
+
+// failedEntity returns the host entity of a scan at t that failed with msg.
+func failedEntity(msg string, t time.Time) *model.SBOMEntity {
+	return &model.SBOMEntity{
+		Type:        model.SBOMSourceType_HOST_FILE_SYSTEM,
+		Status:      model.SBOMStatus_FAILED,
+		GeneratedAt: timestamppb.New(t),
+		Sbom:        &model.SBOMEntity_Error{Error: msg},
 	}
 }
 
@@ -127,16 +152,23 @@ func flareJSON(t *testing.T, bom *cyclonedx_v1_4.Bom) string {
 }
 
 // TestProvideFlare checks that a flare carries the host SBOM sent last in
-// full, and notes the error of the last host scan when it failed.
+// full, with its age, and notes the error of the last host scan when it failed.
 func TestProvideFlare(t *testing.T) {
+	local := time.Local
+	time.Local = time.FixedZone("UTC+1", 3600)
+	t.Cleanup(func() { time.Local = local })
 	openssl, zlib, rich := testBOM("openssl"), testBOM("zlib"), richBOM()
-	type send struct {
-		bom *cyclonedx_v1_4.Bom
-		err error
+	// The scans start half a second past the minute, which the log drops.
+	at := func(minute int) time.Time { return time.Date(2026, 12, 16, 10, minute, 0, 5e8, time.UTC) }
+	full := func(bom *cyclonedx_v1_4.Bom, minute int) *model.SBOMEntity { return hostEntity(bom, at(minute)) }
+	heartbeat := func(minute int) *model.SBOMEntity { return hostEntity(nil, at(minute)) }
+	fail := func(minute int) *model.SBOMEntity { return failedEntity("rpmdb unreadable", at(minute)) }
+	scanned := func(minute int) string {
+		return "host-sbom.json: scanned at 2026-12-16T11:0" + strconv.Itoa(minute) + ":00+01:00"
 	}
-	full := func(bom *cyclonedx_v1_4.Bom) send { return send{bom: bom} }
-	fail := send{err: errors.New("rpmdb unreadable")}
-	heartbeat := send{}
+	beat := func(minute, then int) string {
+		return scanned(minute) + ", last heartbeat at 2026-12-16T11:0" + strconv.Itoa(then) + ":00+01:00"
+	}
 	const (
 		failed  = "host-sbom.json: the host scan sent last failed: rpmdb unreadable"
 		pending = "host-sbom.json: the first host SBOM has yet to go out"
@@ -146,54 +178,69 @@ func TestProvideFlare(t *testing.T) {
 		name      string
 		on, host  bool
 		collector bool
-		sent      []send
+		sent      []*model.SBOMEntity
 		want      *cyclonedx_v1_4.Bom // the host-sbom.json the flare holds, or nil
 		wantLog   []string            // the lines of the flare log on host-sbom.json
 	}{
 		{name: "SBOMs off", host: true, collector: true},
-		{name: "SBOMs off after a failed scan", host: true, collector: true, sent: []send{full(openssl), fail}},
+		{name: "SBOMs off after a failed scan", host: true, collector: true, sent: []*model.SBOMEntity{full(openssl, 0), fail(1)}},
 		{name: "host SBOM off", on: true, collector: true},
-		{name: "host SBOM off after a failed scan", on: true, collector: true, sent: []send{full(openssl), fail}},
+		{name: "host SBOM off after a failed scan", on: true, collector: true, sent: []*model.SBOMEntity{full(openssl, 0), fail(1)}},
 		{name: "no host collector", on: true, host: true},
-		{name: "no host collector after a failed scan", on: true, host: true, sent: []send{full(openssl), fail}},
+		{name: "no host collector after a failed scan", on: true, host: true, sent: []*model.SBOMEntity{full(openssl, 0), fail(1)}},
 		{
 			name: "before the first host SBOM", on: true, host: true, collector: true,
 			wantLog: []string{pending},
 		},
 		{
 			name: "host SBOM", on: true, host: true, collector: true,
-			sent: []send{full(rich)},
-			want: rich,
+			sent: []*model.SBOMEntity{full(rich, 0)},
+			want: rich, wantLog: []string{scanned(0)},
+		},
+		{
+			name: "heartbeat after a host SBOM", on: true, host: true, collector: true,
+			sent: []*model.SBOMEntity{full(openssl, 0), heartbeat(1)},
+			want: openssl, wantLog: []string{beat(0, 1)},
+		},
+		{
+			name: "host SBOM after a heartbeat", on: true, host: true, collector: true,
+			sent: []*model.SBOMEntity{full(openssl, 0), heartbeat(1), full(zlib, 2)},
+			want: zlib, wantLog: []string{scanned(2)},
 		},
 		{
 			name: "failed scan after a host SBOM", on: true, host: true, collector: true,
-			sent: []send{full(openssl), fail},
-			want: openssl, wantLog: []string{failed},
+			sent: []*model.SBOMEntity{full(openssl, 0), fail(1)},
+			want: openssl, wantLog: []string{failed, scanned(0)},
+		},
+		{
+			name: "failed scan after a heartbeat", on: true, host: true, collector: true,
+			sent: []*model.SBOMEntity{full(openssl, 0), heartbeat(1), fail(2)},
+			want: openssl, wantLog: []string{failed, beat(0, 1)},
 		},
 		{
 			name: "failed scan before any host SBOM", on: true, host: true, collector: true,
-			sent:    []send{fail},
+			sent:    []*model.SBOMEntity{fail(0)},
 			wantLog: []string{failed, pending},
 		},
 		{
 			name: "heartbeat after a failed scan", on: true, host: true, collector: true,
-			sent: []send{full(openssl), fail, heartbeat},
-			want: openssl,
+			sent: []*model.SBOMEntity{full(openssl, 0), fail(1), heartbeat(2)},
+			want: openssl, wantLog: []string{beat(0, 2)},
 		},
 		{
 			name: "host SBOM after a failed scan", on: true, host: true, collector: true,
-			sent: []send{full(openssl), fail, full(zlib)},
-			want: zlib,
+			sent: []*model.SBOMEntity{full(openssl, 0), fail(1), full(zlib, 2)},
+			want: zlib, wantLog: []string{scanned(2)},
 		},
 		{
 			name: "host SBOM that protobuf refuses", on: true, host: true, collector: true,
-			sent: []send{full(openssl), full(testBOM("caf\xe9"))},
-			want: openssl,
+			sent: []*model.SBOMEntity{full(openssl, 0), full(testBOM("caf\xe9"), 1)},
+			want: openssl, wantLog: []string{scanned(0)},
 		},
 		{
 			name: "host SBOM that protobuf refuses after a failed scan", on: true, host: true, collector: true,
-			sent: []send{full(openssl), fail, full(testBOM("caf\xe9"))},
-			want: openssl,
+			sent: []*model.SBOMEntity{full(openssl, 0), fail(1), full(testBOM("caf\xe9"), 2)},
+			want: openssl, wantLog: []string{scanned(0)},
 		},
 	}
 	for _, tt := range tests {
@@ -204,8 +251,8 @@ func TestProvideFlare(t *testing.T) {
 			} else {
 				setHostCollector(t, nil)
 			}
-			for _, s := range tt.sent {
-				RecordSent(s.bom, s.err)
+			for _, entity := range tt.sent {
+				RecordSent(entity)
 			}
 
 			fb, log := provide(t, hostConfig(t, tt.on, tt.host))
@@ -215,7 +262,7 @@ func TestProvideFlare(t *testing.T) {
 				fb.AssertNoFileExists("host-sbom.json")
 			}
 			var lines []string
-			for _, line := range strings.Split(log, "\n") {
+			for line := range strings.SplitSeq(log, "\n") {
 				if strings.HasPrefix(line, "host-sbom.json: ") {
 					lines = append(lines, line)
 				}
@@ -239,10 +286,13 @@ func TestRecordSentWhileFlaring(t *testing.T) {
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		for i := range 100 {
-			if i%3 == 0 {
-				RecordSent(nil, errors.New("scan failed"))
-			} else {
-				RecordSent(testBOM("openssl"), nil)
+			switch i % 3 {
+			case 0:
+				RecordSent(failedEntity("scan failed", time.Now()))
+			case 1:
+				RecordSent(hostEntity(nil, time.Now()))
+			default:
+				RecordSent(hostEntity(testBOM("openssl"), time.Now()))
 			}
 		}
 	})

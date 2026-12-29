@@ -13,23 +13,17 @@ import manager "github.com/DataDog/ebpf-manager"
 func getSignalProbes(fentry bool) []*manager.Probe {
 	var signalProbes = []*manager.Probe{
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "rethook_check_kill_permission",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "rethook_check_kill_permission",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_check_kill_permission",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_check_kill_permission",
 		},
 	}
 
 	signalProbes = append(signalProbes, ExpandSyscallProbes(&manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID: SecurityAgentUID,
-		},
+		UID:             SecurityAgentUID,
 		SyscallFuncName: "kill",
 	}, fentry, Entry)...)
 

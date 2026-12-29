@@ -31,7 +31,6 @@ dd_agent_go_test(
     include_default = False,
     deps = [
         "//pkg/util/ecs/metadata/testutil",
-        "//pkg/util/pointer",
         "@com_github_stretchr_testify//require",
     ],
 )

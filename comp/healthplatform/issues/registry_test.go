@@ -34,10 +34,8 @@ func (m *mockModuleWithCheck) BuildIssue(context map[string]string) (*healthplat
 }
 func (m *mockModuleWithCheck) BuiltInPeriodicHealthCheck() *runnerdef.BuiltInPeriodicHealthCheck {
 	return &runnerdef.BuiltInPeriodicHealthCheck{
-		BuiltInHealthCheck: runnerdef.BuiltInHealthCheck{
-			Source: "check-" + m.id,
-			Fn:     func() ([]runnerdef.IssueReport, error) { return nil, nil },
-		},
+		Source:   "check-" + m.id,
+		Fn:       func() ([]runnerdef.IssueReport, error) { return nil, nil },
 		Interval: 5 * time.Minute,
 	}
 }
@@ -197,7 +195,7 @@ func TestRegistryConcurrentAccess(t *testing.T) {
 	registry := NewRegistry()
 	var wg sync.WaitGroup
 
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
@@ -207,14 +205,12 @@ func TestRegistryConcurrentAccess(t *testing.T) {
 		}(i)
 	}
 
-	for i := 0; i < 10; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 10 {
+		wg.Go(func() {
 			registry.GetBuiltInPeriodicHealthChecks()
 			registry.GetBuiltInStartupHealthChecks()
 			registry.GetTemplate("Concurrent Issue 0")
-		}()
+		})
 	}
 
 	wg.Wait()

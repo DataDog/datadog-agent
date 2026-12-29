@@ -7,6 +7,7 @@ package interp
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/DataDog/datadog-agent/pkg/rshell/allowedpaths"
@@ -182,12 +183,10 @@ func (c *scriptChecker) arguments(entry *CommandCheck, args []string, elevated b
 		// before processing '..'. Ordinary file checks collapse '..' first,
 		// so they cannot establish this operand's authorization in either
 		// mode. Do not approve or deny it using that different resolution.
-		for _, component := range strings.Split(filepath.ToSlash(paths[0]), "/") {
-			if component == ".." {
-				entry.issue(CheckRequiresExecution, "cd parent traversal requires intermediate directory and symlink checks on the target")
-				entry.Issues[len(entry.Issues)-1].Path = paths[0]
-				return
-			}
+		if slices.Contains(strings.Split(filepath.ToSlash(paths[0]), "/"), "..") {
+			entry.issue(CheckRequiresExecution, "cd parent traversal requires intermediate directory and symlink checks on the target")
+			entry.Issues[len(entry.Issues)-1].Path = paths[0]
+			return
 		}
 	case "test", "[":
 		if entry.Command == "[" && len(paths) > 0 && paths[len(paths)-1] == "]" {

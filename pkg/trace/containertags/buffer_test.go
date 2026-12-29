@@ -362,17 +362,15 @@ func syncTestAsyncEnrichmentConcurrentMixedScenarios(t *testing.T) {
 	var totalExecuted atomic.Int64
 	var totalAsyncCalls atomic.Int64
 
-	for i := 0; i < 50; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for j := 0; j < 1000; j++ {
+	for range 50 {
+		wg.Go(func() {
+			for range 1000 {
 				cid := containerIDs[rand.Intn(len(containerIDs))]
 
 				totalAsyncCalls.Add(1)
 				ctb.AsyncEnrichment(cid, func([]string, error, *DebugInfo) { totalExecuted.Add(1) }, 100)
 			}
-		}()
+		})
 	}
 
 	time.Sleep(maxBufferDuration + time.Second) // advance time to allow ticker fires and container expiration

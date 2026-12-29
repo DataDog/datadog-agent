@@ -66,6 +66,7 @@ import (
 	"errors"
 	"io"
 	iofs "io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -83,8 +84,7 @@ func isNotExist(err error) bool {
 	}
 	// PortablePathError rewrites the inner error as a plain string;
 	// check for the canonical portable message.
-	var pe *os.PathError
-	if errors.As(err, &pe) {
+	if pe, ok := errors.AsType[*os.PathError](err); ok {
 		return pe.Err.Error() == "no such file or directory"
 	}
 	return false
@@ -176,10 +176,7 @@ optLoop:
 		callCtx.Errf("find: warning: -maxdepth %d exceeds safety limit %d; clamped to %d\n", maxDepth, maxTraversalDepth, maxTraversalDepth)
 		maxDepth = maxTraversalDepth
 	}
-	minDepth := pr.minDepth
-	if minDepth < 0 {
-		minDepth = 0
-	}
+	minDepth := max(pr.minDepth, 0)
 
 	// Post-parse validation: check -exec/-execdir commands are allowed.
 	// Commands containing {} are skipped here — the substituted name is
@@ -368,9 +365,7 @@ func walkPath(
 	quit := false
 	newerCache := map[string]time.Time{}
 	newerErrors := map[string]bool{}
-	for k, v := range opts.eagerNewerErrors {
-		newerErrors[k] = v
-	}
+	maps.Copy(newerErrors, opts.eagerNewerErrors)
 
 	// Stat the starting path.
 	var startInfo iofs.FileInfo
@@ -419,9 +414,7 @@ func walkPath(
 						return true, nil, nil
 					}
 					childAncestorIDs = make(map[builtins.FileID]string, len(ancestorIDs)+1)
-					for k, v := range ancestorIDs {
-						childAncestorIDs[k] = v
-					}
+					maps.Copy(childAncestorIDs, ancestorIDs)
 					childAncestorIDs[id] = path
 				}
 			}

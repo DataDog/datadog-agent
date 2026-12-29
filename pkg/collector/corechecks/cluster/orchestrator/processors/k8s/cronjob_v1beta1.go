@@ -12,7 +12,6 @@ import (
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors/common"
 	k8sTransformers "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/transformers/k8s"
-	"github.com/DataDog/datadog-agent/pkg/redact"
 
 	batchv1beta1 "k8s.io/api/batch/v1beta1"
 )
@@ -26,9 +25,6 @@ func NewCronJobV1Beta1Handlers(tagger tagger.Component) *CronJobV1Beta1Handlers 
 		Extract: k8sTransformers.ExtractCronJobV1Beta1,
 		Tags:    func(m *model.CronJob) *[]string { return &m.Tags },
 		YAML:    func(m *model.CronJob) *[]byte { return &m.Yaml },
-		Scrub: func(r *batchv1beta1.CronJob, s *redact.DataScrubber) {
-			redact.ScrubPodTemplateSpec(&r.Spec.JobTemplate.Spec.Template, s)
-		},
 		Message: func(h common.MessageHeader, models []*model.CronJob) model.MessageBody {
 			return &model.CollectorCronJob{
 				ClusterName:  h.ClusterName,

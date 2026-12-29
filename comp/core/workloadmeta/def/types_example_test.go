@@ -9,10 +9,8 @@ import "fmt"
 
 func getAnEntity() Entity {
 	return &Container{
-		EntityID: EntityID{
-			Kind: KindContainer,
-			ID:   "abc123",
-		},
+		Kind: KindContainer,
+		ID:   "abc123",
 		Image: ContainerImage{
 			Name: "cassandra",
 		},

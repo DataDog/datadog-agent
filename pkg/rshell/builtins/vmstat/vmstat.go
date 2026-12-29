@@ -616,10 +616,7 @@ func cpuPercents(cur ivmstat.Stats, prev *ivmstat.Stats) (us, sy, id, wa, st int
 	sy = pctFloat(sysT, total)
 	wa = pctFloat(waT, total)
 	st = pctFloat(stT, total)
-	id = 100 - us - sy - wa - st
-	if id < 0 {
-		id = 0
-	}
+	id = max(100-us-sy-wa-st, 0)
 	return us, sy, id, wa, st
 }
 

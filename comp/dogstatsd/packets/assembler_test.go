@@ -12,7 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/DataDog/datadog-agent/comp/core/telemetry/def"
+	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	mocktelemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/mock"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
@@ -175,7 +175,7 @@ func BenchmarkBufferFlush(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		pb, out := buildPacketAssembler(b, packetsTelemetryStore)
 
-		for i := 0; i < 100; i++ {
+		for range 100 {
 			pb.AddMessage(packet)
 
 			// let's empty the packets channel to make sure it is not blocking

@@ -11,7 +11,7 @@ import (
 	"net"
 	"syscall"
 
-	"github.com/DataDog/datadog-agent/comp/core/telemetry/def"
+	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/comp/dogstatsd/packets"
 	pidmap "github.com/DataDog/datadog-agent/comp/dogstatsd/pidmap/def"
@@ -78,11 +78,9 @@ func NewUDSDatagramListener(packetOut chan packets.Packets, sharedPacketPoolMana
 
 // Listen runs the intake loop. Should be called in its own goroutine
 func (l *UDSDatagramListener) Listen() {
-	l.listenWg.Add(1)
-	go func() {
-		defer l.listenWg.Done()
+	l.listenWg.Go(func() {
 		l.listen()
-	}()
+	})
 }
 
 func (l *UDSDatagramListener) listen() {

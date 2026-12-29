@@ -515,7 +515,7 @@ func TestSketch(t *testing.T) {
 			exp  = &quantile.Sketch{}
 		)
 
-		for i := 0; i < bucketSize; i++ {
+		for i := range bucketSize {
 			v := float64(i)
 			insert(t, now, name, tags, host, v)
 			exp.Insert(quantile.Default(), v)
@@ -525,12 +525,10 @@ func TestSketch(t *testing.T) {
 
 		_, flushed := flushSerie(sampler, now, false)
 		metrics.AssertSketchSeriesEqual(t, &metrics.SketchSeries{
-			DistributionMetadata: metrics.DistributionMetadata{
-				Name:     name,
-				Tags:     tagset.CompositeTagsFromSlice(tags),
-				Host:     host,
-				Interval: 10,
-			},
+			Name:     name,
+			Tags:     tagset.CompositeTagsFromSlice(tags),
+			Host:     host,
+			Interval: 10,
 			Points: []metrics.SketchPoint{
 				{
 					Sketch: exp,
@@ -576,11 +574,9 @@ func TestSketchBucketSampling(t *testing.T) {
 
 	assert.Equal(t, 1, len(flushed))
 	metrics.AssertSketchSeriesEqual(t, &metrics.SketchSeries{
-		DistributionMetadata: metrics.DistributionMetadata{
-			Name:     "test.metric.name",
-			Tags:     tagset.CompositeTagsFromSlice([]string{"a", "b"}),
-			Interval: 10,
-		},
+		Name:     "test.metric.name",
+		Tags:     tagset.CompositeTagsFromSlice([]string{"a", "b"}),
+		Interval: 10,
 		Points: []metrics.SketchPoint{
 			{Ts: 10000, Sketch: expSketch},
 			{Ts: 10010, Sketch: expSketch},
@@ -623,22 +619,18 @@ func TestSketchContextSampling(t *testing.T) {
 	})
 
 	metrics.AssertSketchSeriesEqual(t, &metrics.SketchSeries{
-		DistributionMetadata: metrics.DistributionMetadata{
-			Name:     "test.metric.name1",
-			Tags:     tagset.CompositeTagsFromSlice([]string{"a", "b"}),
-			Interval: 10,
-		},
+		Name:     "test.metric.name1",
+		Tags:     tagset.CompositeTagsFromSlice([]string{"a", "b"}),
+		Interval: 10,
 		Points: []metrics.SketchPoint{
 			{Ts: 10010, Sketch: expSketch},
 		},
 	}, flushed[0])
 
 	metrics.AssertSketchSeriesEqual(t, &metrics.SketchSeries{
-		DistributionMetadata: metrics.DistributionMetadata{
-			Name:     "test.metric.name2",
-			Tags:     tagset.CompositeTagsFromSlice([]string{"a", "c"}),
-			Interval: 10,
-		},
+		Name:     "test.metric.name2",
+		Tags:     tagset.CompositeTagsFromSlice([]string{"a", "c"}),
+		Interval: 10,
 		Points: []metrics.SketchPoint{
 			{Ts: 10010, Sketch: expSketch},
 		},
@@ -692,11 +684,9 @@ func TestBucketSamplingWithSketchAndSeries(t *testing.T) {
 	expSketch.Insert(quantile.Default(), 1)
 
 	metrics.AssertSketchSeriesEqual(t, &metrics.SketchSeries{
-		DistributionMetadata: metrics.DistributionMetadata{
-			Name:     "distribution.metric.name1",
-			Tags:     tagset.CompositeTagsFromSlice([]string{"a", "b"}),
-			Interval: 10,
-		},
+		Name:     "distribution.metric.name1",
+		Tags:     tagset.CompositeTagsFromSlice([]string{"a", "b"}),
+		Interval: 10,
 		Points: []metrics.SketchPoint{
 			{Ts: 12340.0, Sketch: expSketch},
 			{Ts: 12350.0, Sketch: expSketch},
@@ -848,11 +838,9 @@ func TestForcedFlush(t *testing.T) {
 	expSketch := &quantile.Sketch{}
 	expSketch.Insert(quantile.Default(), 1)
 	metrics.AssertSketchSeriesEqual(t, &metrics.SketchSeries{
-		DistributionMetadata: metrics.DistributionMetadata{
-			Name:     testSketch.Name,
-			Tags:     tagset.CompositeTags{},
-			Interval: 10,
-		},
+		Name:     testSketch.Name,
+		Tags:     tagset.CompositeTags{},
+		Interval: 10,
 		Points: []metrics.SketchPoint{
 			{Ts: 990.0, Sketch: expSketch},
 			{Ts: 1010.0, Sketch: expSketch},

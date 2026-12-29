@@ -24,7 +24,6 @@ import (
 	v1alpha2 "github.com/DataDog/datadog-operator/api/datadoghq/v1alpha2"
 
 	kubeAutoscaling "github.com/DataDog/agent-payload/v5/autoscaling/kubernetes"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 type sizeTestOptions struct {
@@ -157,7 +156,7 @@ func generateScalingPolicy(numRules int) *datadoghqcommon.DatadogPodAutoscalerSc
 	}
 
 	return &datadoghqcommon.DatadogPodAutoscalerScalingPolicy{
-		Strategy: pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerMaxChangeStrategySelect),
+		Strategy: new(datadoghqcommon.DatadogPodAutoscalerMaxChangeStrategySelect),
 		Rules:    rules,
 	}
 }
@@ -171,7 +170,7 @@ func generateTargets(numTargets int, containerName string) []datadoghqcommon.Dat
 				Name: corev1.ResourceMemory,
 				Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 					Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-					Utilization: pointer.Ptr[int32](80),
+					Utilization: new(int32(80)),
 				},
 				Container: containerName,
 			},
@@ -197,7 +196,7 @@ func generateContainerConstraints(opts sizeTestOptions) []datadoghqcommon.Datado
 	for i := range opts.numContainers {
 		constraints[i] = datadoghqcommon.DatadogPodAutoscalerContainerConstraints{
 			Name:    opts.containerNameFn(i),
-			Enabled: pointer.Ptr(true),
+			Enabled: new(true),
 			Requests: &datadoghqcommon.DatadogPodAutoscalerContainerResourceConstraints{
 				MinAllowed: generateResourceList(opts),
 				MaxAllowed: generateResourceList(opts),
@@ -216,7 +215,7 @@ func generateDatadogPodAutoscaler(opts sizeTestOptions) *v1alpha2.DatadogPodAuto
 			APIVersion: "apps/v1",
 		},
 		Owner:         datadoghqcommon.DatadogPodAutoscalerRemoteOwner,
-		RemoteVersion: pointer.Ptr[uint64](500000),
+		RemoteVersion: new(uint64(500000)),
 		Objectives:    generateTargets(opts.numObjectives, opts.containerNameFn(0)),
 		ApplyPolicy: &v1alpha2.DatadogPodAutoscalerApplyPolicy{
 			Mode: v1alpha2.DatadogPodAutoscalerApplyModeApply,
@@ -233,8 +232,8 @@ func generateDatadogPodAutoscaler(opts sizeTestOptions) *v1alpha2.DatadogPodAuto
 
 	if opts.includeVertical {
 		spec.Constraints = &datadoghqcommon.DatadogPodAutoscalerConstraints{
-			MinReplicas: pointer.Ptr[int32](100),
-			MaxReplicas: pointer.Ptr[int32](2000),
+			MinReplicas: new(int32(100)),
+			MaxReplicas: new(int32(2000)),
 			Containers:  generateContainerConstraints(opts),
 		}
 	}
@@ -285,13 +284,13 @@ func generateWorkloadValues(opts sizeTestOptions, now time.Time, hasError bool) 
 	if opts.includeHorizontal {
 		wv.Horizontal = &kubeAutoscaling.WorkloadHorizontalValues{
 			Auto: &kubeAutoscaling.WorkloadHorizontalData{
-				Replicas:  pointer.Ptr[int32](100),
+				Replicas:  new(int32(100)),
 				Timestamp: ts,
 			},
 		}
 		if opts.includeManualOverrides {
 			wv.Horizontal.Manual = &kubeAutoscaling.WorkloadHorizontalData{
-				Replicas:  pointer.Ptr[int32](100),
+				Replicas:  new(int32(100)),
 				Timestamp: ts,
 			}
 		}
@@ -316,7 +315,7 @@ func generateWorkloadValues(opts sizeTestOptions, now time.Time, hasError bool) 
 		errMsg := generatePaddedString(opts.errorMessageLength)
 		makeError := func() *kubeAutoscaling.Error {
 			return &kubeAutoscaling.Error{
-				Code:    pointer.Ptr[int32](500),
+				Code:    new(int32(500)),
 				Message: errMsg,
 			}
 		}

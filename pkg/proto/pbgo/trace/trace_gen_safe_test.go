@@ -21,7 +21,7 @@ func TestSafeV4Unmarshal(t *testing.T) {
 	var m runtime.MemStats
 	p := []Trace{}
 	var fuzzer = fuzz.NewWithSeed(1)
-	for j := 0; j < 10; j++ {
+	for range 10 {
 		t := []*Span{
 			{
 				Service:    "banana",

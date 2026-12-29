@@ -19,13 +19,17 @@ import (
 	"google.golang.org/grpc/status"
 
 	remoteagentregistry "github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/def"
+	remoteagentregistrymock "github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/mock"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
 )
 
-// fakeRemoteAgentRegistry is a minimal remoteagentregistry.Component used to exercise the gRPC handlers in isolation.
 type commandContextKey struct{}
 
+// fakeRemoteAgentRegistry embeds the shared no-op registry mock and only overrides the methods needed to exercise the
+// gRPC handlers in isolation.
 type fakeRemoteAgentRegistry struct {
+	remoteagentregistrymock.Registry
+
 	reportErr     error
 	gotSessionID  string
 	gotEvents     []remoteagentregistry.RemoteAgentEvent
@@ -51,24 +55,12 @@ func (s *fakeCommandStream) Send(frame *pb.ExecuteCommandResponse) error {
 	return nil
 }
 
-func (f *fakeRemoteAgentRegistry) RegisterRemoteAgent(*remoteagentregistry.RegistrationData) (string, uint32, error) {
-	return "", 0, nil
-}
-func (f *fakeRemoteAgentRegistry) RefreshRemoteAgent(string) bool { return true }
 func (f *fakeRemoteAgentRegistry) ReportRemoteAgentEvent(sessionID string, events []remoteagentregistry.RemoteAgentEvent) error {
 	f.gotSessionID = sessionID
 	f.gotEvents = events
 	return f.reportErr
 }
-func (f *fakeRemoteAgentRegistry) GetRegisteredAgents() []remoteagentregistry.RegisteredAgent {
-	return nil
-}
-func (f *fakeRemoteAgentRegistry) GetRegisteredAgentStatuses() []remoteagentregistry.StatusData {
-	return nil
-}
-func (f *fakeRemoteAgentRegistry) ListCommands(_ context.Context) []*pb.CommandProvider {
-	return nil
-}
+
 func (f *fakeRemoteAgentRegistry) ExecuteCommand(ctx context.Context, req *pb.ExecuteCommandRequest, send func(*pb.ExecuteCommandResponse) error) error {
 	f.gotCommandCtx = ctx
 	f.gotCommandReq = req
@@ -85,7 +77,7 @@ func TestReportRemoteAgentEventHandler(t *testing.T) {
 		fake := &fakeRemoteAgentRegistry{}
 		srv := &remoteAgentServer{remoteAgentRegistry: fake}
 
-		_, err := srv.ReportRemoteAgentEvent(context.Background(), &pb.ReportRemoteAgentEventRequest{
+		_, err := srv.ReportRemoteAgentEvent(t.Context(), &pb.ReportRemoteAgentEventRequest{
 			SessionId: "session-123",
 			Events: []*pb.Event{
 				{
@@ -109,7 +101,7 @@ func TestReportRemoteAgentEventHandler(t *testing.T) {
 		fake := &fakeRemoteAgentRegistry{reportErr: errors.New("no remote agent found with session ID")}
 		srv := &remoteAgentServer{remoteAgentRegistry: fake}
 
-		_, err := srv.ReportRemoteAgentEvent(context.Background(), &pb.ReportRemoteAgentEventRequest{SessionId: "missing"})
+		_, err := srv.ReportRemoteAgentEvent(t.Context(), &pb.ReportRemoteAgentEventRequest{SessionId: "missing"})
 		require.Error(t, err)
 		assert.Equal(t, codes.NotFound, status.Code(err))
 	})
@@ -117,7 +109,7 @@ func TestReportRemoteAgentEventHandler(t *testing.T) {
 	t.Run("returns Unimplemented when the registry is not enabled", func(t *testing.T) {
 		srv := &remoteAgentServer{remoteAgentRegistry: nil}
 
-		_, err := srv.ReportRemoteAgentEvent(context.Background(), &pb.ReportRemoteAgentEventRequest{})
+		_, err := srv.ReportRemoteAgentEvent(t.Context(), &pb.ReportRemoteAgentEventRequest{})
 		require.Error(t, err)
 		assert.Equal(t, codes.Unimplemented, status.Code(err))
 	})
@@ -128,7 +120,7 @@ func TestRemoteCommandProviderExecuteCommandForwardsContextAndFrames(t *testing.
 	registry := &fakeRemoteAgentRegistry{commandFrames: []*pb.ExecuteCommandResponse{{Frame: &pb.ExecuteCommandResponse_Stdout{Stdout: "output"}}}}
 	srv := &remoteCommandProviderServer{remoteAgentRegistry: registry}
 
-	ctx := context.WithValue(context.Background(), commandContextKey{}, "caller-context")
+	ctx := context.WithValue(t.Context(), commandContextKey{}, "caller-context")
 	stream := &fakeCommandStream{ctx: ctx}
 	err := srv.ExecuteCommand(request, stream)
 	require.NoError(t, err)
@@ -142,7 +134,7 @@ func TestRemoteCommandProviderPreservesRegistryStatus(t *testing.T) {
 	registry := &fakeRemoteAgentRegistry{commandErr: status.Error(codes.NotFound, "agent missing")}
 	srv := &remoteCommandProviderServer{remoteAgentRegistry: registry}
 
-	err := srv.ExecuteCommand(&pb.ExecuteCommandRequest{CommandPath: []string{"dogstatsd", "top"}, ProviderName: "missing"}, &fakeCommandStream{ctx: context.Background()})
+	err := srv.ExecuteCommand(&pb.ExecuteCommandRequest{CommandPath: []string{"dogstatsd", "top"}, ProviderName: "missing"}, &fakeCommandStream{ctx: t.Context()})
 	require.Error(t, err)
 	require.Equal(t, codes.NotFound, status.Code(err))
 }

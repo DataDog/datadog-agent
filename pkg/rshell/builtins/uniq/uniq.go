@@ -130,9 +130,13 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 	ignoreCase := fs.BoolP("ignore-case", "i", false, "ignore differences in case when comparing")
 	zeroTerminated := fs.BoolP("zero-terminated", "z", false, "line delimiter is NUL, not newline")
 
-	skipFieldsStr := fs.StringP("skip-fields", "f", "0", "avoid comparing the first N fields")
-	skipCharsStr := fs.StringP("skip-chars", "s", "0", "avoid comparing the first N characters")
-	checkCharsStr := fs.StringP("check-chars", "w", "", "compare no more than N characters")
+	var firstInvalidCount invalidCount
+	skipFieldsFlag := newCountFlag("0", 0, "invalid number of fields to skip", &firstInvalidCount)
+	skipCharsFlag := newCountFlag("0", 0, "invalid number of bytes to skip", &firstInvalidCount)
+	checkCharsFlag := newCountFlag("", -1, "invalid number of bytes to compare", &firstInvalidCount)
+	fs.VarP(skipFieldsFlag, "skip-fields", "f", "avoid comparing the first N fields")
+	fs.VarP(skipCharsFlag, "skip-chars", "s", "avoid comparing the first N characters")
+	fs.VarP(checkCharsFlag, "check-chars", "w", "compare no more than N characters")
 
 	allRepeatedStr := fs.StringP("all-repeated", "D", "", "print all duplicate lines; METHOD={none,prepend,separate}")
 	groupStr := fs.String("group", "", "show all input lines with group separators; METHOD={separate,prepend,append,both}")
@@ -143,28 +147,16 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 	return func(ctx context.Context, callCtx *builtins.CallContext, args []string) builtins.Result {
 		// Validate value-taker inputs BEFORE the --help short-circuit
 		// so that `uniq -f nope --help` exits with "invalid number of
-		// fields to skip" instead of printing help. GNU uniq runs these
-		// checks during option processing; the shared args-trim in
-		// builtins/builtins.go relies on this ordering to safely honour
-		// `--help` after value-taking flags. Default values ("0") pass
-		// the checks so `uniq --help` (no flags) still short-circuits.
-		skipFields, ok := parseNonNegativeInt(*skipFieldsStr)
-		if !ok {
-			callCtx.Errf("uniq: %s: invalid number of fields to skip\n", *skipFieldsStr)
+		// fields to skip" instead of printing help. GNU uniq validates
+		// each count option left-to-right during option processing and
+		// rejects invalid values even when overwritten by a later flag
+		// (e.g. `uniq -f wrong -f 0`). countFlag.Set captures the first
+		// invalid value across -f, -s, and -w in parse order; the
+		// shared args-trim in builtins/builtins.go relies on this
+		// ordering to safely honour `--help` after value-taking flags.
+		if firstInvalidCount.set {
+			callCtx.Errf("uniq: %s: %s\n", builtins.SafeOperand(firstInvalidCount.val), firstInvalidCount.label)
 			return builtins.Result{Code: 1}
-		}
-		skipChars, ok := parseNonNegativeInt(*skipCharsStr)
-		if !ok {
-			callCtx.Errf("uniq: %s: invalid number of bytes to skip\n", *skipCharsStr)
-			return builtins.Result{Code: 1}
-		}
-		checkChars := int64(-1)
-		if fs.Changed("check-chars") {
-			checkChars, ok = parseNonNegativeInt(*checkCharsStr)
-			if !ok {
-				callCtx.Errf("uniq: %s: invalid number of bytes to compare\n", *checkCharsStr)
-				return builtins.Result{Code: 1}
-			}
 		}
 
 		if *help {
@@ -254,9 +246,9 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 			repeated:       *repeated,
 			unique:         *unique,
 			ignoreCase:     *ignoreCase,
-			skipFields:     skipFields,
-			skipChars:      skipChars,
-			checkChars:     checkChars,
+			skipFields:     skipFieldsFlag.parsed,
+			skipChars:      skipCharsFlag.parsed,
+			checkChars:     checkCharsFlag.parsed,
 			delim:          delim,
 			useAllRepeated: useAllRepeated,
 			arMethod:       arMethod,
@@ -455,10 +447,7 @@ func compareKeyBytes(line []byte, cfg *uniqConfig) []byte {
 		s = skipFieldsBytesN(s, cfg.skipFields)
 	}
 	if cfg.skipChars > 0 && len(s) > 0 {
-		skip := cfg.skipChars
-		if skip > int64(len(s)) {
-			skip = int64(len(s))
-		}
+		skip := min(cfg.skipChars, int64(len(s)))
 		s = s[skip:]
 	}
 	if cfg.checkChars >= 0 && cfg.checkChars < int64(len(s)) {
@@ -497,6 +486,46 @@ func skipFieldsBytesN(s []byte, n int64) []byte {
 		}
 	}
 	return s[i:]
+}
+
+type invalidCount struct {
+	val   string
+	label string
+	set   bool
+}
+
+// countFlag is a pflag.Value for -f/--skip-fields, -s/--skip-chars, and
+// -w/--check-chars. Set returns nil so pflag.Parse never fails on a bad numeric
+// value (preserving `--help` short-circuiting and GNU error wording), while
+// recording the first invalid value seen across all three flags in parse order.
+type countFlag struct {
+	val      string
+	parsed   int64
+	label    string
+	firstErr *invalidCount
+}
+
+func newCountFlag(defaultVal string, defaultParsed int64, label string, firstErr *invalidCount) *countFlag {
+	return &countFlag{
+		val:      defaultVal,
+		parsed:   defaultParsed,
+		label:    label,
+		firstErr: firstErr,
+	}
+}
+
+func (f *countFlag) String() string { return f.val }
+func (f *countFlag) Type() string   { return "string" }
+func (f *countFlag) Set(s string) error {
+	f.val = s
+	if n, ok := parseNonNegativeInt(s); ok {
+		f.parsed = n
+	} else if !f.firstErr.set {
+		f.firstErr.val = s
+		f.firstErr.label = f.label
+		f.firstErr.set = true
+	}
+	return nil
 }
 
 func parseNonNegativeInt(s string) (int64, bool) {

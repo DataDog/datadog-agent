@@ -121,6 +121,7 @@ func (s *senderMock) sendLogsCalls() int {
 // Runner mock (TODO: use use mock.Mock)
 type runnerMock struct {
 	mock.Mock
+	ctx  context.Context
 	jobs []job
 }
 
@@ -134,15 +135,15 @@ func (r *runnerMock) start() {
 }
 
 func (r *runnerMock) stop() context.Context {
-	return context.Background()
+	return r.ctx
 }
 
 func (r *runnerMock) addJob(j job) {
 	r.jobs = append(r.jobs, j)
 }
 
-func newRunnerMock() runner {
-	return &runnerMock{}
+func newRunnerMock(ctx context.Context) runner {
+	return &runnerMock{ctx: ctx}
 }
 
 // ------------------------------
@@ -289,7 +290,7 @@ func getTestAtel(t *testing.T,
 	}
 
 	if runner == nil {
-		runner = newRunnerMock()
+		runner = newRunnerMock(t.Context())
 	}
 
 	cfg := configmock.NewFromYAML(t, YAMLConf)
@@ -343,7 +344,7 @@ agent_telemetry:
 
 	var atel *atel
 	assert.NotPanics(t, func() {
-		atel = createAtel(cfg, log, makeTelMock(t), &senderMock{}, &runnerMock{})
+		atel = createAtel(cfg, log, makeTelMock(t), &senderMock{}, newRunnerMock(t.Context()))
 	})
 	require.NotNil(t, atel)
 	require.NotNil(t, testQueue(atel))
@@ -351,7 +352,7 @@ agent_telemetry:
 }
 
 func TestCreateAtel_NegativeErrortrackingValuesFallbackToSafeDefaults(t *testing.T) {
-	runner := &runnerMock{}
+	runner := newRunnerMock(t.Context())
 	atel := getTestAtel(t, nil, `
 site: datadoghq.com
 agent_telemetry:
@@ -374,13 +375,13 @@ agent_telemetry:
 		atel.cancel()
 	})
 
-	errortrackingJob := findErrortrackingJob(t, runner)
+	errortrackingJob := findErrortrackingJob(t, runner.(*runnerMock))
 	assert.Equal(t, uint(defaultErrortrackingFlushIntervalSeconds), errortrackingJob.schedule.Period)
 	assert.Equal(t, uint(0), errortrackingJob.schedule.StartAfter)
 }
 
 func TestCreateAtel_ErrortrackingZeroValuesPreserveCurrentSemantics(t *testing.T) {
-	runner := &runnerMock{}
+	runner := newRunnerMock(t.Context())
 	atel := getTestAtel(t, nil, `
 site: datadoghq.com
 agent_telemetry:
@@ -404,7 +405,7 @@ agent_telemetry:
 		atel.cancel()
 	})
 
-	errortrackingJob := findErrortrackingJob(t, runner)
+	errortrackingJob := findErrortrackingJob(t, runner.(*runnerMock))
 	assert.Equal(t, uint(5), errortrackingJob.schedule.Period)
 	assert.Equal(t, uint(0), errortrackingJob.schedule.StartAfter)
 }
@@ -689,7 +690,7 @@ agent_telemetry:
 }
 
 func TestRun(t *testing.T) {
-	r := newRunnerMock()
+	r := newRunnerMock(t.Context())
 	a := getTestAtel(t, nil, getCommonYAMLConfig(true, "foo.bar"), nil, nil, r)
 	assert.True(t, a.enabled)
 
@@ -717,7 +718,7 @@ func TestReportMetricBasic(t *testing.T) {
 	counter.Inc("mycheck")
 
 	c := newClientMock()
-	r := newRunnerMock()
+	r := newRunnerMock(t.Context())
 	a := getTestAtel(t, tel, getCommonYAMLConfig(true, "foo.bar"), nil, c, r)
 	require.True(t, a.enabled)
 
@@ -748,7 +749,7 @@ func TestNoTagSpecifiedAggregationCounter(t *testing.T) {
 	counter.AddWithTags(30, map[string]string{"tag1": "a3", "tag2": "b3", "tag3": "c3"})
 
 	s := &senderMock{}
-	r := newRunnerMock()
+	r := newRunnerMock(t.Context())
 	a := getTestAtel(t, tel, c, s, nil, r)
 	require.True(t, a.enabled)
 
@@ -787,7 +788,7 @@ func TestNoTagSpecifiedExplicitAggregationGauge(t *testing.T) {
 	gauge.WithTags(map[string]string{"tag1": "a3", "tag2": "b3", "tag3": "c3"}).Set(30)
 
 	s := &senderMock{}
-	r := newRunnerMock()
+	r := newRunnerMock(t.Context())
 	a := getTestAtel(t, tel, c, s, nil, r)
 	require.True(t, a.enabled)
 
@@ -825,7 +826,7 @@ func TestNoTagSpecifiedImplicitAggregationGauge(t *testing.T) {
 	gauge.WithTags(map[string]string{"tag1": "a3", "tag2": "b3", "tag3": "c3"}).Set(30)
 
 	s := &senderMock{}
-	r := newRunnerMock()
+	r := newRunnerMock(t.Context())
 	a := getTestAtel(t, tel, c, s, nil, r)
 	require.True(t, a.enabled)
 
@@ -865,7 +866,7 @@ func TestNoTagSpecifiedAggregationHistogram(t *testing.T) {
 	hist.WithTags(map[string]string{"tag1": "a3", "tag2": "b3", "tag3": "c3"}).Observe(1003)
 
 	s := &senderMock{}
-	r := newRunnerMock()
+	r := newRunnerMock(t.Context())
 	a := getTestAtel(t, tel, c, s, nil, r)
 	require.True(t, a.enabled)
 
@@ -1055,7 +1056,7 @@ func TestAggregateTagsAliasBackwardCompat(t *testing.T) {
 	counter.AddWithTags(30, map[string]string{"tag1": "a2", "tag2": "b3"})
 
 	s := &senderMock{}
-	r := newRunnerMock()
+	r := newRunnerMock(t.Context())
 	a := getTestAtel(t, tel, c, s, nil, r)
 	require.True(t, a.enabled)
 
@@ -1096,7 +1097,7 @@ func TestTagSpecifiedAggregationCounter(t *testing.T) {
 	counter.AddWithTags(30, map[string]string{"tag1": "a2", "tag2": "b3", "tag3": "c3"})
 
 	s := &senderMock{}
-	r := newRunnerMock()
+	r := newRunnerMock(t.Context())
 	a := getTestAtel(t, tel, c, s, nil, r)
 	require.True(t, a.enabled)
 
@@ -1174,7 +1175,7 @@ func TestCounterDeltaCacheLabelKeyDoesNotCollideOnDelimiters(t *testing.T) {
     `
 
 	tel := makeTelMock(t)
-	a := getTestAtel(t, tel, config, makeSenderImpl(t, nil, config), nil, newRunnerMock())
+	a := getTestAtel(t, tel, config, makeSenderImpl(t, nil, config), nil, newRunnerMock(t.Context()))
 	require.True(t, a.enabled)
 
 	counter := tel.NewCounter("foo", "counter", []string{"a", "c"}, "")
@@ -1220,7 +1221,7 @@ func TestHistogramDeltaCacheLabelKeyDoesNotCollideOnDelimiters(t *testing.T) {
     `
 
 	tel := makeTelMock(t)
-	a := getTestAtel(t, tel, config, makeSenderImpl(t, nil, config), nil, newRunnerMock())
+	a := getTestAtel(t, tel, config, makeSenderImpl(t, nil, config), nil, newRunnerMock(t.Context()))
 	require.True(t, a.enabled)
 
 	histogram := tel.NewHistogram("foo", "histogram", []string{"a", "c"}, "", []float64{1})
@@ -1303,7 +1304,7 @@ func TestTagAggregateTotalCounter(t *testing.T) {
 	counter.AddWithTags(60, map[string]string{"tag1": "a3", "tag2": "b6", "tag3": "c6"})
 
 	s := &senderMock{}
-	r := newRunnerMock()
+	r := newRunnerMock(t.Context())
 	a := getTestAtel(t, tel, c, s, nil, r)
 	require.True(t, a.enabled)
 
@@ -1448,7 +1449,7 @@ func TestAggregateTotalDeltaStabilityOnTimeseriesCountChange(t *testing.T) {
 	counter.AddWithTags(100, map[string]string{"tag1": "a1", "tag2": "b1"})
 
 	s := &senderMock{}
-	r := newRunnerMock()
+	r := newRunnerMock(t.Context())
 	a := getTestAtel(t, tel, c, s, nil, r)
 	require.True(t, a.enabled)
 
@@ -1528,7 +1529,7 @@ func TestTwoProfilesOnTheSameScheduleGenerateSinglePayload(t *testing.T) {
 	counter2.AddWithTags(20, map[string]string{"tag1": "a1", "tag2": "b1", "tag3": "c1"})
 
 	s := makeSenderImpl(t, nil, c)
-	r := newRunnerMock()
+	r := newRunnerMock(t.Context())
 	a := getTestAtel(t, tel, c, s, nil, r)
 	require.True(t, a.enabled)
 
@@ -1564,7 +1565,7 @@ func TestOneProfileWithOneMetricMultipleContextsGenerateTwoPayloads(t *testing.T
 	counter1.AddWithTags(20, map[string]string{"tag1": "a2", "tag2": "b2", "tag3": "c2"})
 
 	s := makeSenderImpl(t, nil, c)
-	r := newRunnerMock()
+	r := newRunnerMock(t.Context())
 	a := getTestAtel(t, tel, c, s, nil, r)
 	require.True(t, a.enabled)
 
@@ -1639,7 +1640,7 @@ func TestOneProfileWithTwoMetricGenerateSinglePayloads(t *testing.T) {
 	counter2.AddWithTags(20, map[string]string{"tag1": "a1", "tag2": "b1", "tag3": "c1"})
 
 	s := makeSenderImpl(t, nil, c)
-	r := newRunnerMock()
+	r := newRunnerMock(t.Context())
 	a := getTestAtel(t, tel, c, s, nil, r)
 	require.True(t, a.enabled)
 
@@ -1840,7 +1841,7 @@ func TestGetAsJSONScrub(t *testing.T) {
 	counter3.AddWithTags(11, map[string]string{"text": "test"})
 
 	s := makeSenderImpl(t, nil, c)
-	r := newRunnerMock()
+	r := newRunnerMock(t.Context())
 	a := getTestAtel(t, tel, c, s, nil, r)
 	require.True(t, a.enabled)
 
@@ -1887,7 +1888,7 @@ func TestAdjustPrometheusCounterValueMultipleTags(t *testing.T) {
 	// setup and initiate atel
 	tel := makeTelMock(t)
 	s := makeSenderImpl(t, nil, c)
-	r := newRunnerMock()
+	r := newRunnerMock(t.Context())
 	a := getTestAtel(t, tel, c, s, nil, r)
 	require.True(t, a.enabled)
 
@@ -1995,7 +1996,7 @@ func TestAdjustPrometheusCounterValueMultipleTagValues(t *testing.T) {
 	// setup and initiate atel
 	tel := makeTelMock(t)
 	s := makeSenderImpl(t, nil, c)
-	r := newRunnerMock()
+	r := newRunnerMock(t.Context())
 	a := getTestAtel(t, tel, c, s, nil, r)
 	require.True(t, a.enabled)
 
@@ -2068,7 +2069,7 @@ func TestAdjustPrometheusCounterValueTagless(t *testing.T) {
 	// setup and initiate atel
 	tel := makeTelMock(t)
 	s := makeSenderImpl(t, nil, c)
-	r := newRunnerMock()
+	r := newRunnerMock(t.Context())
 	a := getTestAtel(t, tel, c, s, nil, r)
 	require.True(t, a.enabled)
 
@@ -2174,7 +2175,7 @@ func TestHistogramFloatUpperBoundNormalization(t *testing.T) {
 	// setup and initiate atel
 	tel := makeTelMock(t)
 	s := makeSenderImpl(t, nil, c)
-	r := newRunnerMock()
+	r := newRunnerMock(t.Context())
 	a := getTestAtel(t, tel, c, s, nil, r)
 	require.True(t, a.enabled)
 
@@ -2299,7 +2300,7 @@ func TestHistogramFloatUpperBoundNormalizationWithTags(t *testing.T) {
 	// setup and initiate atel
 	tel := makeTelMock(t)
 	s := makeSenderImpl(t, nil, c)
-	r := newRunnerMock()
+	r := newRunnerMock(t.Context())
 	a := getTestAtel(t, tel, c, s, nil, r)
 	require.True(t, a.enabled)
 
@@ -2415,7 +2416,7 @@ func TestHistogramFloatUpperBoundNormalizationWithMultivalueTags(t *testing.T) {
 	// setup and initiate atel
 	tel := makeTelMock(t)
 	s := makeSenderImpl(t, nil, c)
-	r := newRunnerMock()
+	r := newRunnerMock(t.Context())
 	a := getTestAtel(t, tel, c, s, nil, r)
 	require.True(t, a.enabled)
 
@@ -2664,7 +2665,7 @@ func TestHistogramPercentile(t *testing.T) {
 	// setup and initiate atel
 	tel := makeTelMock(t)
 	s := makeSenderImpl(t, nil, c)
-	r := newRunnerMock()
+	r := newRunnerMock(t.Context())
 	a := getTestAtel(t, tel, c, s, nil, r)
 	require.True(t, a.enabled)
 
@@ -2740,7 +2741,7 @@ func TestUsingPayloadCompressionInAgentTelemetrySender(t *testing.T) {
 	// setup and initiate atel
 	cl1 := newClientMock()
 	s1 := makeSenderImpl(t, cl1, cfg1)
-	r1 := newRunnerMock()
+	r1 := newRunnerMock(t.Context())
 	a1 := getTestAtel(t, tel, cfg1, s1, cl1, r1)
 	require.True(t, a1.enabled)
 
@@ -2765,7 +2766,7 @@ func TestUsingPayloadCompressionInAgentTelemetrySender(t *testing.T) {
 	// setup and initiate atel
 	cl2 := newClientMock()
 	s2 := makeSenderImpl(t, cl2, cfg2)
-	r2 := newRunnerMock()
+	r2 := newRunnerMock(t.Context())
 	a2 := getTestAtel(t, tel, cfg2, s2, cl2, r2)
 	require.True(t, a2.enabled)
 
@@ -2801,7 +2802,7 @@ func TestAggregatesCoreAndRemoteAgentSeriesOfSameMetric(t *testing.T) {
 	// setup and initiate atel
 	tel := makeTelMock(t)
 	s := makeSenderImpl(t, nil, c)
-	r := newRunnerMock()
+	r := newRunnerMock(t.Context())
 	a := getTestAtel(t, tel, c, s, nil, r)
 	require.True(t, a.enabled)
 
@@ -2848,7 +2849,7 @@ func TestExportsEveryMetricFamilyListedByAProfile(t *testing.T) {
 	// setup and initiate atel
 	tel := makeTelMock(t)
 	s := makeSenderImpl(t, nil, c)
-	r := newRunnerMock()
+	r := newRunnerMock(t.Context())
 	a := getTestAtel(t, tel, c, s, nil, r)
 	require.True(t, a.enabled)
 
@@ -2875,7 +2876,7 @@ func TestDefaultProfilesExportRARClientByteCounters(t *testing.T) {
 	counter.Add(100, "go", "uds", "agent-data-plane")
 
 	sender := &senderMock{}
-	runner := newRunnerMock()
+	runner := newRunnerMock(t.Context())
 	a := getTestAtel(t, tel, config, sender, nil, runner)
 	require.True(t, a.enabled)
 
@@ -2899,7 +2900,7 @@ func TestDefaultProfilesExportRARTransactionSuccessCounters(t *testing.T) {
 	successBytes.Add(1024, "remote-config", "/v1/transactions", "agent-data-plane")
 
 	sender := &senderMock{}
-	runner := newRunnerMock()
+	runner := newRunnerMock(t.Context())
 	a := getTestAtel(t, tel, config, sender, nil, runner)
 	require.True(t, a.enabled)
 
@@ -2982,7 +2983,7 @@ func TestDefaultProfilesExportGPUMetrics(t *testing.T) {
 	mappingFailurePct.Set(0)
 
 	sender := &senderMock{}
-	runner := newRunnerMock()
+	runner := newRunnerMock(t.Context())
 	a := getTestAtel(t, tel, config, sender, nil, runner)
 	require.True(t, a.enabled)
 
@@ -3127,7 +3128,7 @@ func TestDefaultProfilesExportHealthPlatformMetrics(t *testing.T) {
 	tel.NewCounter("health_platform", "issues_detected", []string{"issue_type", "severity"}, "").Inc("test_issue", "critical")
 
 	sender := &senderMock{}
-	runner := newRunnerMock()
+	runner := newRunnerMock(t.Context())
 	a := getTestAtel(t, tel, getCommonYAMLConfig(true, ""), sender, nil, runner)
 	require.True(t, a.enabled)
 	a.start()
@@ -3154,7 +3155,7 @@ func TestDefaultProfilesExportAppsecInjectorEnabledGauge(t *testing.T) {
 	tel.NewGauge("appsec_injector", "enabled", []string{"proxy_type", "mode"}, "").Set(1, "envoy-gateway", "sidecar")
 
 	sender := &senderMock{}
-	runner := newRunnerMock()
+	runner := newRunnerMock(t.Context())
 	a := getTestAtel(t, tel, getCommonYAMLConfig(true, ""), sender, nil, runner)
 	require.True(t, a.enabled)
 	a.start()
@@ -3175,7 +3176,7 @@ func TestDefaultProfilesExportAppsecInjectorWatchedChangesReasons(t *testing.T) 
 	counter.Add(2, "envoy-gateway", "added", "false", "Invalid")
 
 	sender := &senderMock{}
-	runner := newRunnerMock()
+	runner := newRunnerMock(t.Context())
 	a := getTestAtel(t, tel, getCommonYAMLConfig(true, ""), sender, nil, runner)
 	require.True(t, a.enabled)
 	a.start()
@@ -3250,8 +3251,9 @@ func TestAgentPerformanceProfilePreservesContainerTags(t *testing.T) {
 // timeseries summed into the others, which would collapse every distinct finding into one
 // meaningless number — and for source_file/source_line, every log site a finding was
 // reported from into one, and for config_key/worker_name, every key or worker a log site
-// named into one, and for spawn_stage/spawn_error, every way a spawn can fail into one. The
-// matching tripwires on the producing side are TestFindingsAreAllowlisted and
+// named into one, and for spawn_stage/spawn_error, every way a spawn can fail into one, and
+// for skip_reason, every reason a run was skipped into one. The matching tripwires on the
+// producing side are TestFindingsAreAllowlisted, TestSkipReasonsAreStable and
 // TestTelemetryNamesAreStable in comp/dataplane/preflightmode/impl.
 func TestDataPlanePreflightModeProfile(t *testing.T) {
 	cfg := configmock.NewFromYAML(t, defaultProfiles)
@@ -3269,7 +3271,7 @@ func TestDataPlanePreflightModeProfile(t *testing.T) {
 	require.NotNil(t, profile.Metric)
 
 	wantTags := map[string][]string{
-		"data_plane.preflight_mode_result":           {"result"},
+		"data_plane.preflight_mode_result":           {"result", "skip_reason"},
 		"data_plane.preflight_mode_finding":          {"finding", "source_file", "source_line", "config_key", "worker_name", "spawn_stage", "spawn_error"},
 		"data_plane.preflight_mode_duration_seconds": nil,
 	}
@@ -3326,7 +3328,7 @@ func TestDataPlanePreflightModeFindingExport(t *testing.T) {
 
 	// No profiles are configured, so the default profiles apply.
 	s := &senderMock{}
-	r := newRunnerMock()
+	r := newRunnerMock(t.Context())
 	a := getTestAtel(t, tel, "agent_telemetry:\n  enabled: true\n", s, nil, r)
 	require.True(t, a.enabled)
 	a.start()
@@ -3358,6 +3360,35 @@ func TestDataPlanePreflightModeFindingExport(t *testing.T) {
 	assert.Contains(t, metrics, key("errors_in_log", compat, "59", "otlp_config.receiver.protocols.http.tls.cert_pem", "", "", ""))
 	assert.Contains(t, metrics, key("errors_in_log", supervisor, "1421", "", "ctrl-pln/privileged-api", "", ""))
 	assert.Contains(t, metrics, key("spawn_failed", "", "", "", "", "workdir", "read_only"))
+}
+
+// TestDataPlanePreflightModeResultExport runs the preflight result metric through the real
+// default profile and the exporter. A skipped run must keep its skip_reason, and every other
+// result leaves it empty, so it is not sent.
+func TestDataPlanePreflightModeResultExport(t *testing.T) {
+	tel := makeTelMock(t)
+	result := tel.NewCounter("data_plane", "preflight_mode_result", []string{"result", "skip_reason"}, "")
+	result.Inc("clean", "")
+	result.Inc("skipped", "no_writable_dir")
+
+	// No profiles are configured, so the default profiles apply.
+	s := &senderMock{}
+	r := newRunnerMock(t.Context())
+	a := getTestAtel(t, tel, "agent_telemetry:\n  enabled: true\n", s, nil, r)
+	require.True(t, a.enabled)
+	a.start()
+	r.(*runnerMock).run()
+
+	var sent []*dto.Metric
+	for _, m := range s.sentMetrics {
+		if m.name == "data_plane.preflight_mode_result" {
+			sent = append(sent, m.metrics...)
+		}
+	}
+	metrics := makeStableMetricMap(sent)
+	require.Len(t, metrics, 2, "each result must be its own timeseries")
+	assert.Contains(t, metrics, "result:clean:")
+	assert.Contains(t, metrics, "result:skipped:skip_reason:no_writable_dir:")
 }
 
 func TestAgentTelemetryParseDefaultConfiguration(t *testing.T) {
@@ -3471,7 +3502,7 @@ func TestAgentTelemetrySendRegisteredEvent(t *testing.T) {
 	// setup and initiate atel
 	cl := newClientMock()
 	s := makeSenderImpl(t, cl, cfg)
-	r := newRunnerMock()
+	r := newRunnerMock(t.Context())
 	a := getTestAtel(t, nil, cfg, s, cl, r)
 	require.True(t, a.enabled)
 
@@ -3536,7 +3567,7 @@ func TestAgentTelemetrySendNonRegisteredEvent(t *testing.T) {
 	// setup and initiate atel
 	cl := newClientMock()
 	s := makeSenderImpl(t, cl, cfg)
-	r := newRunnerMock()
+	r := newRunnerMock(t.Context())
 	a := getTestAtel(t, nil, cfg, s, cl, r)
 	require.True(t, a.enabled)
 
@@ -3676,7 +3707,7 @@ func TestRemoteFlagHealthFollowsFlushFailures(t *testing.T) {
 	// Fewer than maxConsecutiveFlushFailures failures: still healthy, so a
 	// single transient intake error does not revert a debugging session.
 	sndr.fail = true
-	for i := 0; i < maxConsecutiveFlushFailures-1; i++ {
+	for i := range maxConsecutiveFlushFailures - 1 {
 		a.run(a.atelCfg.Profiles)
 		assert.True(t, h.IsHealthy(), "still healthy after %d failures", i+1)
 	}
@@ -3786,6 +3817,84 @@ func TestShippedTroubleshootingProfileIsGated(t *testing.T) {
 	assert.Contains(t, names, "transactions.retries")
 }
 
+type checksExecutionTimeSeries struct {
+	labels map[string]string
+	value  float64
+}
+
+// collectChecksExecutionTime loads the shipped profiles and returns the series agent telemetry
+// sends for checks.execution_time and checks.first_execution_time, keyed by metric name, with
+// the emitter label removed.
+func collectChecksExecutionTime(t *testing.T, tel telemetry.Component) map[string][]checksExecutionTimeSeries {
+	t.Helper()
+
+	sndr := &senderMock{}
+	a := getTestAtel(t, tel, getCommonYAMLConfig(true, "foo.bar"), sndr, nil, nil)
+	require.True(t, a.enabled, "default profiles must parse and compile")
+
+	_, err := a.loadPayloads(a.atelCfg.Profiles)
+	require.NoError(t, err)
+
+	collected := make(map[string][]checksExecutionTimeSeries)
+	for _, m := range sndr.sentMetrics {
+		if m.name != "checks.execution_time" && m.name != "checks.first_execution_time" {
+			continue
+		}
+		for _, dm := range m.metrics {
+			labels := metricLabels(dm)
+			delete(labels, emitterTagName)
+			collected[m.name] = append(collected[m.name], checksExecutionTimeSeries{labels, dm.GetGauge().GetValue()})
+		}
+	}
+	return collected
+}
+
+// With telemetry.checks_instance_id enabled, the checks execution time gauges carry check_id, the
+// opaque digest of the check instance's configuration (pkg/collector/check/stats). The shipped checks profile must preserve it so instances of the
+// same check are reported separately instead of having their gauges summed.
+func TestShippedChecksProfilePreservesCheckID(t *testing.T) {
+	tel := makeTelMock(t)
+	labels := []string{"check_name", "check_loader", "check_id"}
+	execTime := tel.NewGauge("checks", "execution_time", labels, "")
+	firstExecTime := tel.NewGauge("checks", "first_execution_time", labels, "")
+	execTime.Set(100, "kubernetes_state_core", "core", "9103e3e11e2837aa")
+	execTime.Set(200, "kubernetes_state_core", "core", "20c3d42f7b231654")
+	firstExecTime.Set(300, "kubernetes_state_core", "core", "9103e3e11e2837aa")
+	firstExecTime.Set(400, "kubernetes_state_core", "core", "20c3d42f7b231654")
+
+	collected := collectChecksExecutionTime(t, tel)
+
+	instance := func(id string, value float64) checksExecutionTimeSeries {
+		return checksExecutionTimeSeries{
+			labels: map[string]string{"check_name": "kubernetes_state_core", "check_loader": "core", "check_id": id},
+			value:  value,
+		}
+	}
+	assert.ElementsMatch(t, []checksExecutionTimeSeries{
+		instance("9103e3e11e2837aa", 100),
+		instance("20c3d42f7b231654", 200),
+	}, collected["checks.execution_time"])
+	assert.ElementsMatch(t, []checksExecutionTimeSeries{
+		instance("9103e3e11e2837aa", 300),
+		instance("20c3d42f7b231654", 400),
+	}, collected["checks.first_execution_time"])
+}
+
+// With telemetry.checks_instance_id disabled (the default) the gauges have no check_id label, and
+// the shipped checks profile must report them exactly as before: one series per check.
+func TestShippedChecksProfileWithoutCheckID(t *testing.T) {
+	tel := makeTelMock(t)
+	labels := []string{"check_name", "check_loader"}
+	tel.NewGauge("checks", "execution_time", labels, "").Set(100, "kubernetes_state_core", "core")
+	tel.NewGauge("checks", "first_execution_time", labels, "").Set(300, "kubernetes_state_core", "core")
+
+	collected := collectChecksExecutionTime(t, tel)
+
+	checkLabels := map[string]string{"check_name": "kubernetes_state_core", "check_loader": "core"}
+	assert.Equal(t, []checksExecutionTimeSeries{{checkLabels, 100}}, collected["checks.execution_time"])
+	assert.Equal(t, []checksExecutionTimeSeries{{checkLabels, 300}}, collected["checks.first_execution_time"])
+}
+
 // TestShippedIntakeRoutingProfile checks that the shipped intake-routing profile collects every
 // metric of comp/intakerouting, with its tags. The names and labels below must match
 // comp/intakerouting/impl/telemetry.go.
@@ -3853,7 +3962,7 @@ func TestZeroMetricExcludesZeroDeltas(t *testing.T) {
 
 	tel := makeTelMock(t)
 	s := makeSenderImpl(t, nil, c)
-	r := newRunnerMock()
+	r := newRunnerMock(t.Context())
 	a := getTestAtel(t, tel, c, s, nil, r)
 	require.True(t, a.enabled)
 
@@ -3895,7 +4004,7 @@ func TestZeroMetricHistogramDeltas(t *testing.T) {
 
 	tel := makeTelMock(t)
 	s := makeSenderImpl(t, nil, c)
-	r := newRunnerMock()
+	r := newRunnerMock(t.Context())
 	a := getTestAtel(t, tel, c, s, nil, r)
 	require.True(t, a.enabled)
 
@@ -3930,7 +4039,7 @@ func TestHistogramDeltaHandlesReset(t *testing.T) {
 
 	tel := makeTelMock(t)
 	s := makeSenderImpl(t, nil, c)
-	r := newRunnerMock()
+	r := newRunnerMock(t.Context())
 	a := getTestAtel(t, tel, c, s, nil, r)
 	require.True(t, a.enabled)
 

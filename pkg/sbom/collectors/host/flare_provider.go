@@ -13,8 +13,10 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"time"
 
 	"github.com/DataDog/agent-payload/v5/cyclonedx_v1_4"
+	model "github.com/DataDog/agent-payload/v5/sbom"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
@@ -28,19 +30,23 @@ type FlareProvider struct {
 	Config config.Component
 }
 
-// lastSent holds the last host SBOM sent in full, as gzipped CycloneDX
-// protobuf, and the error of the last host scan sent, when it failed.
+// lastSent holds the last host SBOM sent in full, gzipped, the times of its
+// scan and of the last heartbeat, and the error of a failed scan sent last.
 var lastSent struct {
 	sync.Mutex
-	sbom    []byte
-	scanErr error
+	sbom      []byte
+	scanned   time.Time
+	heartbeat time.Time
+	scanErr   error
 }
 
-// RecordSent keeps for flares bom, a host SBOM sent in full, or scanErr, the
-// error of a failed host scan, which a heartbeat (neither) or a bom clears.
-func RecordSent(bom *cyclonedx_v1_4.Bom, scanErr error) {
+// RecordSent keeps for flares what entity, a host entity the sbom check sent,
+// says of the host: a full SBOM, a heartbeat, or a failed scan.
+func RecordSent(entity *model.SBOMEntity) {
+	scanned := entity.GetGeneratedAt().AsTime()
+	failed := entity.GetStatus() == model.SBOMStatus_FAILED
 	var data []byte
-	if scanErr == nil && bom != nil {
+	if bom := entity.GetCyclonedx(); !failed && bom != nil {
 		var err error
 		if data, err = gzipSBOM(bom); err != nil {
 			log.Errorf("Unable to keep the host SBOM sent for flares: %v", err)
@@ -50,12 +56,14 @@ func RecordSent(bom *cyclonedx_v1_4.Bom, scanErr error) {
 	lastSent.Lock()
 	defer lastSent.Unlock()
 	switch {
-	case scanErr != nil:
-		lastSent.scanErr = fmt.Errorf("the host scan sent last failed: %w", scanErr)
-	case data == nil:
-		lastSent.scanErr = nil
+	case failed:
+		lastSent.scanErr = fmt.Errorf("the host scan sent last failed: %s", entity.GetError())
+	case entity.GetHeartbeat():
+		lastSent.heartbeat, lastSent.scanErr = scanned, nil
+	case data != nil:
+		lastSent.sbom, lastSent.scanned, lastSent.heartbeat, lastSent.scanErr = data, scanned, time.Time{}, nil
 	default:
-		lastSent.sbom, lastSent.scanErr = data, nil
+		lastSent.scanErr = nil
 	}
 }
 
@@ -94,15 +102,15 @@ func decodeSBOM(z []byte) ([]byte, error) {
 	return json.MarshalIndent(&bom, "", "  ")
 }
 
-// ProvideFlare adds the host SBOM the sbom check sent last, where the build and
-// the configuration scan the host, and logs why it is stale or missing.
+// ProvideFlare adds the host SBOM the sbom check sent last, where the build
+// and the configuration scan the host, and logs its age, failure or absence.
 func (p *FlareProvider) ProvideFlare(_ context.Context, fb flaretypes.FlareBuilder) error {
 	if !p.Config.GetBool("sbom.enabled") || !p.Config.GetBool("sbom.host.enabled") || collectors.GetHostScanner() == nil {
 		return nil
 	}
 
 	lastSent.Lock()
-	z, scanErr := lastSent.sbom, lastSent.scanErr
+	z, scanned, heartbeat, scanErr := lastSent.sbom, lastSent.scanned, lastSent.heartbeat, lastSent.scanErr
 	lastSent.Unlock()
 
 	if scanErr != nil {
@@ -116,5 +124,15 @@ func (p *FlareProvider) ProvideFlare(_ context.Context, fb flaretypes.FlareBuild
 	if err != nil {
 		return err
 	}
+	if heartbeat.IsZero() {
+		_ = fb.Logf("host-sbom.json: scanned at %s", stamp(scanned))
+	} else {
+		_ = fb.Logf("host-sbom.json: scanned at %s, last heartbeat at %s", stamp(scanned), stamp(heartbeat))
+	}
 	return fb.AddFileWithoutScrubbing("host-sbom.json", data)
+}
+
+// stamp formats t in local time, as the flare log gives its creation time.
+func stamp(t time.Time) string {
+	return t.Local().Format(time.RFC3339)
 }

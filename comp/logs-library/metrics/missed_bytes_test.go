@@ -156,7 +156,7 @@ func TestMissedBytesOverflowFoldsIntoSharedKey(t *testing.T) {
 	tr, _ := newTestMissedBytesTracker()
 
 	const overflow = 5
-	for i := 0; i < missedBytesMaxKeys+overflow; i++ {
+	for i := range missedBytesMaxKeys + overflow {
 		tr.record(fmt.Sprintf("source-%03d", i), "svc", 10)
 	}
 
@@ -219,11 +219,11 @@ func TestMissedBytesConcurrentRecord(t *testing.T) {
 	}()
 
 	var wg sync.WaitGroup
-	for g := 0; g < 16; g++ {
+	for g := range 16 {
 		wg.Add(1)
 		go func(g int) {
 			defer wg.Done()
-			for i := 0; i < 500; i++ {
+			for i := range 500 {
 				tr.record(fmt.Sprintf("source-%d", (g+i)%4), "svc", 3)
 			}
 		}(g)

@@ -75,7 +75,7 @@ func (c *SSHConnection) StartShell(ctx context.Context) (Shell, types.TypedError
 	)
 	resCh := make(chan result, 1) // buffered so the goroutine never blocks
 	go func() {
-		s, err := c.client.NewSession()
+		s, err := c.client.NewSessionContext(ctx)
 		if err != nil {
 			resCh <- result{err: types.WrapErrorf(types.ErrCannotConnect, "unable to open session to %q: %w", c.ipAddress, err)}
 			return

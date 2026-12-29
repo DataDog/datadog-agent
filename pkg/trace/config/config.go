@@ -172,6 +172,13 @@ func obfuscationMode(conf *AgentConfig, sqllexerEnabled bool) obfuscate.Obfuscat
 	return ""
 }
 
+// PeerK8sScopeEnabled reports whether the peer.k8s.* peer tags are enabled: PeerTagsK8sScope and
+// PeerTagsAggregation are on, and the Agent runs in Kubernetes. The tags are only added once
+// KubeClusterUID returns the cluster UID.
+func (c *AgentConfig) PeerK8sScopeEnabled() bool {
+	return c.PeerTagsAggregation && c.PeerTagsK8sScope && c.KubeClusterUID != nil
+}
+
 // EffectiveSQLObfuscationMode returns the SQL obfuscation mode the agent
 // actually uses at runtime. When SQLObfuscationMode is not explicitly set,
 // the mode is derived from feature flags (e.g. sqllexer → obfuscate_only).
@@ -433,7 +440,8 @@ type AgentConfig struct {
 	ComputeStatsBySpanKind bool          // enables/disables the computing of stats based on a span's `span.kind` field
 	PeerTags               []string      // additional tags to use for peer entity stats aggregation
 	// PeerTagsK8sScope enables the peer.k8s.cluster.uid and peer.k8s.namespace peer tags on stats of
-	// peers addressed by a fully qualified in-cluster hostname. It has no effect when PeerTagsAggregation is disabled.
+	// peers addressed by a Kubernetes service name, fully qualified or bare. It has no effect when
+	// PeerTagsAggregation is disabled. See PeerK8sScopeEnabled.
 	PeerTagsK8sScope bool
 	// KubeClusterUID returns the UID of the Kubernetes cluster the Agent runs in, or "" while it is
 	// not known. It must not block. It is nil outside of Kubernetes, which disables PeerTagsK8sScope.

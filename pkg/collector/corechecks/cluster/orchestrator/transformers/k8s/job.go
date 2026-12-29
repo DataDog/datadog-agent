@@ -57,15 +57,12 @@ func ExtractJob(ctx processors.ProcessorContext, j *batchv1.Job) *model.Job {
 	}
 
 	if len(j.Status.Conditions) > 0 {
-		jConditions, conditionTags := extractJobConditions(j)
-		job.Conditions = jConditions
-		job.Tags = append(job.Tags, conditionTags...)
+		job.Conditions = extractJobConditions(j)
 	}
 
 	job.Spec.ResourceRequirements = ExtractPodTemplateResourceRequirements(j.Spec.Template)
 
-	job.Tags = append(job.Tags, transformers.RetrieveUnifiedServiceTags(j.ObjectMeta.Labels)...)
-	job.Tags = append(job.Tags, transformers.RetrieveTeamTag(j.ObjectMeta.Labels, j.ObjectMeta.Annotations)...)
+	job.Tags = append(job.Tags, JobTags(j)...)
 
 	return &job
 }
@@ -79,12 +76,19 @@ func extractJobConditionMessage(conditions []batchv1.JobCondition) string {
 	return ""
 }
 
-// extractJobConditions iterates over job conditions and returns:
-// - the payload representation of those conditions
-// - the list of tags that will enable pod filtering by condition
-func extractJobConditions(p *batchv1.Job) ([]*model.JobCondition, []string) {
+// JobTags returns the tags that the content of the resource gives: its condition tags, unified service tags and
+// team tag.
+func JobTags(p *batchv1.Job) []string {
+	var tags []string
+	for _, condition := range p.Status.Conditions {
+		tags = append(tags, createConditionTag(string(condition.Type), string(condition.Status)))
+	}
+	return append(tags, transformers.RetrieveResourceTags(p.ObjectMeta.Labels, p.ObjectMeta.Annotations)...)
+}
+
+// extractJobConditions returns the payload representation of the conditions.
+func extractJobConditions(p *batchv1.Job) []*model.JobCondition {
 	conditions := make([]*model.JobCondition, 0, len(p.Status.Conditions))
-	conditionTags := make([]string, 0, len(p.Status.Conditions))
 
 	for _, condition := range p.Status.Conditions {
 		c := &model.JobCondition{
@@ -102,10 +106,7 @@ func extractJobConditions(p *batchv1.Job) ([]*model.JobCondition, []string) {
 		}
 
 		conditions = append(conditions, c)
-
-		conditionTag := createConditionTag(string(condition.Type), string(condition.Status))
-		conditionTags = append(conditionTags, conditionTag)
 	}
 
-	return conditions, conditionTags
+	return conditions
 }

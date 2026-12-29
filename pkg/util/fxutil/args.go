@@ -11,7 +11,7 @@ import (
 	"go.uber.org/fx"
 )
 
-var errorInterface = reflect.TypeOf((*error)(nil)).Elem()
+var errorInterface = reflect.TypeFor[error]()
 
 // delayedFxInvocation delays execution of a function, while allowing
 // Fx to provide its arguments.

@@ -356,7 +356,8 @@
   ],
   "new-e2e-containers: [--skip \"Test(Kind|EKS|OpenShiftVM|ECS|Docker|K8SCELFiltering|K8SLegacyFiltering)Suite\"]": [
     "TestAssertTags",
-    "TestClusterAgentBinarySuite"
+    "TestClusterAgentBinarySuite",
+    "TestConfigDiscoverySuite"
   ],
   "new-e2e-cspm: [--run TestCSPM]": [
     "TestCSPM"
@@ -420,7 +421,6 @@
     "TestDDI"
   ],
   "new-e2e-discovery": [
-    "TestConfigDiscoverySuite",
     "TestDockerTestSuite",
     "TestK8sTestSuite",
     "TestLinuxTestSuite",

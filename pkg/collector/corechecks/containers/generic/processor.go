@@ -158,8 +158,12 @@ func (p *Processor) run(sender sender.Sender, cacheValidity time.Duration) error
 }
 
 func (p *Processor) processContainer(sender sender.Sender, tags []string, container *workloadmeta.Container, containerStats *metrics.ContainerStats, collectionTime time.Time, ownerPod *workloadmeta.KubernetesPod) error {
-	if uptime := time.Since(container.State.StartedAt); uptime >= 0 {
-		p.sendMetric(sender.Gauge, "container.uptime", pointer.Ptr(uptime.Seconds()), tags)
+	// Skip the gauge when neither timestamp is known; the zero time would
+	// report the current era as uptime.
+	if startedAt := container.State.StartedAtOrCreatedAt(); !startedAt.IsZero() {
+		if uptime := time.Since(startedAt); uptime >= 0 {
+			p.sendMetric(sender.Gauge, "container.uptime", new(uptime.Seconds()), tags)
+		}
 	}
 
 	if containerStats == nil {
@@ -180,7 +184,7 @@ func (p *Processor) processContainer(sender sender.Sender, tags []string, contai
 		p.sendMetric(sender.Rate, "container.cpu.partial_stall", containerStats.CPU.PartialStallTime, tags)
 		// Convert CPU Limit to nanoseconds to allow easy percentage computation in the App.
 		if containerStats.CPU.Limit != nil {
-			p.sendMetric(sender.Gauge, "container.cpu.limit", pointer.Ptr(*containerStats.CPU.Limit*float64(time.Second/100)), tags)
+			p.sendMetric(sender.Gauge, "container.cpu.limit", new(*containerStats.CPU.Limit*float64(time.Second/100)), tags)
 		}
 	}
 
@@ -249,7 +253,7 @@ func (p *Processor) processContainer(sender sender.Sender, tags []string, contai
 	}
 
 	if container.RestartCount > 0 {
-		p.sendMetric(sender.Gauge, "container.restarts", pointer.Ptr(float64(container.RestartCount)), tags)
+		p.sendMetric(sender.Gauge, "container.restarts", new(float64(container.RestartCount)), tags)
 	}
 
 	return nil

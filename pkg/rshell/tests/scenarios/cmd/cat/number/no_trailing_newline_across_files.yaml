@@ -1,0 +1,15 @@
+description: cat -n does not insert extra line numbers across files lacking trailing newlines.
+setup:
+  files:
+    - path: a.txt
+      content: "alpha"
+    - path: b.txt
+      content: "beta\n\nomega\n"
+input:
+  allowed_paths: ["$DIR"]
+  script: |+
+    cat -n a.txt b.txt
+expect:
+  stdout: "     1\talphabeta\n     2\t\n     3\tomega\n"
+  stderr: ""
+  exit_code: 0

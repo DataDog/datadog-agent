@@ -7,8 +7,10 @@ package types
 
 import (
 	"crypto"
+	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
@@ -18,8 +20,9 @@ import (
 )
 
 const (
-	KeyTypeX509RSA KeyType = "X509_RSA"
-	KeyTypeED25519 KeyType = "ED25519"
+	KeyTypeX509RSA    KeyType = "X509_RSA"
+	KeyTypeED25519    KeyType = "ED25519"
+	KeyTypeECDSA_P256 KeyType = "ECDSA_P256"
 )
 
 type (
@@ -32,7 +35,7 @@ type RawKey struct {
 	Key     []byte  `json:"key"`
 }
 
-// we support x509RSA and ED25519 keys
+// we support X509_RSA, ED25519, and ECDSA_P256 keys
 type X509RSAKey struct {
 	KeyType KeyType
 	Key     *rsa.PublicKey
@@ -41,6 +44,11 @@ type X509RSAKey struct {
 type ED25519Key struct {
 	KeyType KeyType
 	Key     ed25519.PublicKey
+}
+
+type ECDSAP256Key struct {
+	KeyType KeyType
+	Key     *ecdsa.PublicKey
 }
 
 type DecodedKey interface {
@@ -66,10 +74,14 @@ type DirectorKeyProof struct {
 	TargetFile []byte   `json:"targetFile"`
 }
 
-func (key X509RSAKey) GetKeyType() KeyType { return key.KeyType }
-func (key ED25519Key) GetKeyType() KeyType { return key.KeyType }
+func (key X509RSAKey) GetKeyType() KeyType   { return key.KeyType }
+func (key ED25519Key) GetKeyType() KeyType   { return key.KeyType }
+func (key ECDSAP256Key) GetKeyType() KeyType { return key.KeyType }
 
 func (key X509RSAKey) Verify(data, signature []byte) error {
+	if key.Key == nil {
+		return errors.New("invalid signature")
+	}
 	err := rsa.VerifyPSS(key.Key, crypto.SHA256, data, signature, nil)
 	if err != nil {
 		return errors.New("invalid signature")
@@ -78,8 +90,26 @@ func (key X509RSAKey) Verify(data, signature []byte) error {
 }
 
 func (key ED25519Key) Verify(data, signature []byte) error {
+	// ed25519.Verify panics on a key of the wrong size.
+	if len(key.Key) != ed25519.PublicKeySize {
+		return errors.New("invalid signature")
+	}
 	valid := ed25519.Verify(key.Key, data, signature)
 	if !valid {
+		return errors.New("invalid signature")
+	}
+	return nil
+}
+
+func (key ECDSAP256Key) Verify(data, signature []byte) error {
+	if key.Key == nil {
+		return errors.New("invalid signature")
+	}
+	// data is SHA256(envelope.Data). Remote Config's ECDSA signer hashes its
+	// input again before signing, so the signed digest is
+	// SHA256(SHA256(envelope.Data)). Hash once more to match.
+	hash := sha256.Sum256(data)
+	if !ecdsa.VerifyASN1(key.Key, hash[:], signature) {
 		return errors.New("invalid signature")
 	}
 	return nil
@@ -92,12 +122,34 @@ func NewTaskVerificationKey(id string, key DecodedKey, proof *DirectorKeyProof) 
 	var publicKey any
 	switch decoded := key.(type) {
 	case *X509RSAKey:
+		if decoded == nil || decoded.Key == nil {
+			return nil, errors.New("verification public key is nil")
+		}
 		publicKey = decoded.Key
 	case X509RSAKey:
+		if decoded.Key == nil {
+			return nil, errors.New("verification public key is nil")
+		}
 		publicKey = decoded.Key
 	case *ED25519Key:
+		if decoded == nil || len(decoded.Key) != ed25519.PublicKeySize {
+			return nil, errors.New("verification public key is nil or malformed")
+		}
 		publicKey = decoded.Key
 	case ED25519Key:
+		if len(decoded.Key) != ed25519.PublicKeySize {
+			return nil, errors.New("verification public key is nil or malformed")
+		}
+		publicKey = decoded.Key
+	case *ECDSAP256Key:
+		if decoded == nil || decoded.Key == nil {
+			return nil, errors.New("verification public key is nil")
+		}
+		publicKey = decoded.Key
+	case ECDSAP256Key:
+		if decoded.Key == nil {
+			return nil, errors.New("verification public key is nil")
+		}
 		publicKey = decoded.Key
 	default:
 		return nil, fmt.Errorf("unsupported verification key type %T", key)
@@ -119,6 +171,9 @@ func (k KeyType) ToPbKeyType() privateactionspb.KeyType {
 	}
 	if k == KeyTypeED25519 {
 		return privateactionspb.KeyType_ED25519
+	}
+	if k == KeyTypeECDSA_P256 {
+		return privateactionspb.KeyType_ECDSA_P256
 	}
 	return privateactionspb.KeyType_KEY_TYPE_UNKNOWN
 }

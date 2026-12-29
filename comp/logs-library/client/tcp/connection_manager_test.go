@@ -59,13 +59,11 @@ func TestNewConnectionReturnsWhenContextCancelled(t *testing.T) {
 	ctx := destinationsCtx.Context()
 
 	wg := sync.WaitGroup{}
-	wg.Add(1)
-	go func() {
+	wg.Go(func() {
 		conn, err := connManager.NewConnection(ctx)
 		assert.Nil(t, conn)
 		assert.Error(t, err)
-		wg.Done()
-	}()
+	})
 
 	// This will cancel the context and should unblock new connection.
 	destinationsCtx.Stop()

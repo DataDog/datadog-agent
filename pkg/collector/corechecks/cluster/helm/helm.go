@@ -33,7 +33,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 const (
@@ -203,7 +202,7 @@ func (hc *HelmCheck) setupInformers() error {
 
 func (hc *HelmCheck) setSharedInformerFactory(apiClient *apiserver.APIClient) {
 	hc.informerFactory = apiClient.GetInformerWithOptions(
-		pointer.Ptr(hc.getInformersResyncPeriod()),
+		new(hc.getInformersResyncPeriod()),
 		informers.WithTweakListOptions(func(opts *metav1.ListOptions) {
 			opts.LabelSelector = labelSelector
 		}))
@@ -292,13 +291,11 @@ func (hc *HelmCheck) transformRelease(obj interface{}) (interface{}, error) {
 	}
 
 	cached := &cachedRelease{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:              object.GetName(),
-			Namespace:         object.GetNamespace(),
-			ResourceVersion:   object.GetResourceVersion(),
-			CreationTimestamp: object.GetCreationTimestamp(),
-		},
-		storage: storage,
+		Name:              object.GetName(),
+		Namespace:         object.GetNamespace(),
+		ResourceVersion:   object.GetResourceVersion(),
+		CreationTimestamp: object.GetCreationTimestamp(),
+		storage:           storage,
 	}
 	if !isManagedByHelm(object) {
 		return cached, nil

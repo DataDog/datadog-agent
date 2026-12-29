@@ -6,7 +6,6 @@
 package privateactionrunnerimpl
 
 import (
-	"context"
 	"errors"
 	"strconv"
 	"testing"
@@ -95,7 +94,7 @@ func TestStopCleansUpMetricsClient(t *testing.T) {
 			}
 			runner := newStartedRunnerForStopTest(metricsClient, tt.ownsClient)
 
-			err := runner.Stop(context.Background())
+			err := runner.Stop(t.Context())
 
 			if len(tt.wantErrs) == 0 {
 				require.NoError(t, err)

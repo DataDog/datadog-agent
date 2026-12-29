@@ -336,7 +336,7 @@ func TestSyslogOctetCountedStraddlesLimit(t *testing.T) {
 	// truncated. The final chunk completes the declared body, so it carries no
 	// trailing truncation marker.
 	lastIdx := len(contents) - 1
-	for i := 0; i < lastIdx; i++ {
+	for i := range lastIdx {
 		assert.True(t, truncated[i], "non-final chunk %d (%q) must be flagged truncated", i, contents[i])
 	}
 	assert.False(t, truncated[lastIdx], "final chunk (%q) must NOT be flagged truncated", contents[lastIdx])
@@ -477,10 +477,7 @@ func TestSyslogFramingIntegrationWithFramer(t *testing.T) {
 		t.Run(fmt.Sprintf("chunk_%d", chunkSize), func(t *testing.T) {
 			var chunks [][]byte
 			for i := 0; i < len(input); i += chunkSize {
-				end := i + chunkSize
-				if end > len(input) {
-					end = len(input)
-				}
+				end := min(i+chunkSize, len(input))
 				chunks = append(chunks, input[i:end])
 			}
 			got, _ := processSyslog(t, 4096, chunks)
@@ -602,7 +599,7 @@ func TestSyslogSplitTruncationFlags(t *testing.T) {
 			"expected %d split chunks plus the trailing message, got %d: %v", frameChunks, len(contents), contents)
 
 		frameLast := frameChunks - 1
-		for i := 0; i < frameLast; i++ {
+		for i := range frameLast {
 			assert.True(t, truncated[i], "non-final split chunk %d (%q) should be truncated", i, contents[i])
 		}
 		assert.False(t, truncated[frameLast], "final split chunk (%q) should NOT be truncated (never the last)", contents[frameLast])

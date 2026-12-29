@@ -170,7 +170,7 @@ func (s *installerScriptBaseSuite) RunInstallScriptWithError(url string, params 
 	// Download scripts -- add retries for network issues
 	var err error
 	maxRetries := 5
-	for i := 0; i < maxRetries; i++ {
+	for i := range maxRetries {
 		_, err = s.Env().RemoteHost.Execute(fmt.Sprintf("curl -L %s > install_script", url))
 		if err == nil {
 			break

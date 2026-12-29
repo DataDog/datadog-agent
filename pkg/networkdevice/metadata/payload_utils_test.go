@@ -31,22 +31,22 @@ func Test_batchPayloads(t *testing.T) {
 	}
 
 	var interfaces []InterfaceMetadata
-	for i := 0; i < 350; i++ {
+	for i := range 350 {
 		interfaces = append(interfaces, InterfaceMetadata{DeviceID: deviceID, Index: int32(i)})
 	}
 	var ipAddresses []IPAddressMetadata
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		ipAddresses = append(ipAddresses, IPAddressMetadata{InterfaceID: deviceID + ":1", IPAddress: "1.2.3.4", Prefixlen: 24})
 	}
 	var topologyLinks []TopologyLinkMetadata
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		topologyLinks = append(topologyLinks, TopologyLinkMetadata{
 			Local:  &TopologyLinkSide{Interface: &TopologyLinkInterface{ID: "a"}},
 			Remote: &TopologyLinkSide{Interface: &TopologyLinkInterface{ID: "b"}},
 		})
 	}
 	var vpnTunnels []VPNTunnelMetadata
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		vpnTunnels = append(vpnTunnels, VPNTunnelMetadata{
 			DeviceID:        deviceID,
 			InterfaceID:     deviceID + ":1",
@@ -57,14 +57,14 @@ func Test_batchPayloads(t *testing.T) {
 		})
 	}
 	var netflowExporters []NetflowExporter
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		netflowExporters = append(netflowExporters, NetflowExporter{
 			IPAddress: fmt.Sprintf("1.2.3.%d", i),
 			FlowType:  "netflow5",
 		})
 	}
 	var diagnoses []DiagnosisMetadata
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		diagnoses = append(diagnoses, DiagnosisMetadata{
 			ResourceID:   fmt.Sprintf("default:1.2.3.%d", i),
 			ResourceType: "device",

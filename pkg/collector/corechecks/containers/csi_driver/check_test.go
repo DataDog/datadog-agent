@@ -733,7 +733,7 @@ func TestCOATCountersAggregateAcrossPathsBoundedCache(t *testing.T) {
 		var b strings.Builder
 		b.WriteString("# TYPE datadog_csi_driver_node_publish_volume_attempts counter\n")
 		nPaths := 3 * n // 3 paths on run 1, 6 on run 2, ...
-		for i := 0; i < nPaths; i++ {
+		for i := range nPaths {
 			fmt.Fprintf(&b, "datadog_csi_driver_node_publish_volume_attempts{path=\"/var/lib/kubelet/pods/uid-%d/mount\",status=\"success\",type=\"DatadogInjectorPreload\"} 1\n", i)
 		}
 		w.WriteHeader(http.StatusOK)

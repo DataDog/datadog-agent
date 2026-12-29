@@ -154,18 +154,16 @@ func (c *Check) Run() error {
 
 		runStartTime := time.Now()
 		runConfig := &collectors.CollectorRunConfig{
-			ECSCollectorRunConfig: collectors.ECSCollectorRunConfig{
-				WorkloadmetaStore: c.workloadmetaStore,
-				AWSAccountID:      c.awsAccountID,
-				Region:            c.region,
-				ClusterName:       c.clusterName,
-				HostName:          c.hostName,
-				SystemInfo:        c.systemInfo,
-			},
-			Config:       c.config,
-			MsgGroupRef:  c.groupID,
-			ClusterID:    c.clusterID,
-			AgentVersion: c.agentVersion,
+			WorkloadmetaStore: c.workloadmetaStore,
+			AWSAccountID:      c.awsAccountID,
+			Region:            c.region,
+			ClusterName:       c.clusterName,
+			HostName:          c.hostName,
+			SystemInfo:        c.systemInfo,
+			Config:            c.config,
+			MsgGroupRef:       c.groupID,
+			ClusterID:         c.clusterID,
+			AgentVersion:      c.agentVersion,
 		}
 		result, err := collector.Run(runConfig)
 		if err != nil {

@@ -132,7 +132,7 @@ func (c *Collector) scanOverlayFS(ctx context.Context, layers []string, ctr ftyp
 	}
 
 	start := time.Now()
-	trivyReport, fb, err := scanWithOSFallback(ctx, imgMeta.ID, scanOptions, func(ctx context.Context, artifactOption artifact.Option) (*types.Report, error) {
+	trivyReport, fb, err := c.scanWithOSFallback(ctx, imgMeta.ID, scanOptions, func(ctx context.Context, artifactOption artifact.Option) (*types.Report, error) {
 		return ddtrivy.ScanOverlays(ctx, artifactOption, opaqueCache{Cache: trivycache.NewMemoryCache(), dirs: dirs}, ctr)
 	})
 	if err != nil {

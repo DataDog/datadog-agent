@@ -15,11 +15,11 @@ import (
 )
 
 func TestBufferedChan(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	c := NewBufferedChan(ctx, 10, 3)
 	go func() {
-		for n := 0; n < 10000; n++ {
+		for n := range 10000 {
 			require.True(t, c.Put(n))
 		}
 		c.Close()
@@ -35,7 +35,7 @@ func TestBufferedChan(t *testing.T) {
 }
 
 func TestBufferedChanContext(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	c := NewBufferedChan(ctx, 1, 1)
 	go func() {
 		cancel()
@@ -55,14 +55,14 @@ func TestBufferedChanContext(t *testing.T) {
 
 func TestBufferedChanThreadSafety(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(t.Context())
 		// cancel unblocks a producer stuck on a full channel if an assertion fails
 		defer cancel()
 		c := NewBufferedChan(ctx, 10, 3)
 		go func() {
 			// sleep-less producer: fills the channel and blocks in Put until the
 			// consumer drains, so the backpressure path runs on every execution
-			for n := 0; n < 3000; n++ {
+			for n := range 3000 {
 				if !c.Put(n) {
 					return
 				}
@@ -71,7 +71,7 @@ func TestBufferedChanThreadSafety(t *testing.T) {
 		}()
 
 		r := require.New(t)
-		for n := 0; n < 3000; n++ {
+		for n := range 3000 {
 			v, ok := c.Get()
 			r.True(ok)
 			r.Equal(n, v)
@@ -85,7 +85,7 @@ func TestBufferedChanThreadSafety(t *testing.T) {
 
 func TestBufferedChanWaitForValueTrue(t *testing.T) {
 	bufferSize := 3
-	c := NewBufferedChan(context.Background(), 10, bufferSize)
+	c := NewBufferedChan(t.Context(), 10, bufferSize)
 
 	go func() {
 		for i := 0; i <= bufferSize; i++ {
@@ -96,7 +96,7 @@ func TestBufferedChanWaitForValueTrue(t *testing.T) {
 }
 
 func TestBufferedChanWaitForValueFalse(t *testing.T) {
-	c := NewBufferedChan(context.Background(), 10, 3)
+	c := NewBufferedChan(t.Context(), 10, 3)
 
 	go func() {
 		c.Close()

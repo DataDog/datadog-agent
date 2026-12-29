@@ -345,10 +345,8 @@ func wrapPodFunc(f func(*v1.Pod) *metric.Family) func(interface{}) *metric.Famil
 // ExpectedType returns the type expected by the factory
 func (f *extendedPodFactory) ExpectedType() interface{} {
 	return &v1.Pod{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "Pod",
-			APIVersion: v1.SchemeGroupVersion.String(),
-		},
+		Kind:       "Pod",
+		APIVersion: v1.SchemeGroupVersion.String(),
 	}
 }
 

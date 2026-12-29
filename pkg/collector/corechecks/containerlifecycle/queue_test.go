@@ -6,14 +6,14 @@
 package containerlifecycle
 
 import (
-	"context"
 	"strconv"
 	"testing"
 
 	model "github.com/DataDog/agent-payload/v5/contlcycle"
+	"github.com/stretchr/testify/assert"
+
 	types "github.com/DataDog/datadog-agent/pkg/containerlifecycle"
 	"github.com/DataDog/datadog-agent/pkg/util/hostname"
-	"github.com/stretchr/testify/assert"
 )
 
 func fakeContainerEvent(objID string) LifecycleEvent {
@@ -35,7 +35,7 @@ func modelEvents(objIDs ...string) []*model.Event {
 }
 
 func TestSingleQueueAdd(t *testing.T) {
-	hname, _ := hostname.Get(context.TODO())
+	hname, _ := hostname.Get(t.Context())
 	commonChunkSize := 2
 
 	tests := []struct {
@@ -83,7 +83,7 @@ func TestBatching(t *testing.T) {
 	commonChunkSize := 2
 	queue := newQueue(commonChunkSize)
 
-	for i := int64(0); i < 10; i++ {
+	for i := range int64(10) {
 		queue.add(fakeContainerEvent(strconv.FormatInt(i, 10)))
 	}
 
@@ -91,7 +91,7 @@ func TestBatching(t *testing.T) {
 	assert.Len(t, data, 5)
 	assert.Len(t, queue.data, 0)
 
-	for i := int64(0); i < 5; i++ {
+	for i := range int64(5) {
 		assert.Len(t, data[i].Events, commonChunkSize)
 		assert.EqualValues(t, data[i].Events, modelEvents(strconv.FormatInt(2*i, 10), strconv.FormatInt(2*i+1, 10)))
 	}

@@ -5,6 +5,7 @@ import json
 import os
 import platform
 import re
+import shlex
 import shutil
 import string
 import sys
@@ -21,6 +22,7 @@ from invoke.tasks import task
 from tasks.bazel import bazel_build_with_bindir
 from tasks.build_tags import UNIT_TEST_TAGS, get_default_build_tags
 from tasks.flavor import FipsBackend
+from tasks.gotest import _minimize_bazel_patterns, _target_to_bazel_pattern
 from tasks.libs.build.bazel import bazel, build_binary_with_bazel
 from tasks.libs.build.ninja import NinjaWriter
 from tasks.libs.common.color import color_message
@@ -42,6 +44,7 @@ BIN_DIR = os.path.join(".", "bin", "system-probe")
 BIN_PATH = os.path.join(BIN_DIR, bin_name("system-probe"))
 
 BAZEL_TARGET = "//cmd/system-probe:system-probe"
+MACOS_TESTS_TARGET = "//cmd/system-probe:macos_tests"
 
 BPF_TAG = "bpf"
 BUNDLE_TAG = "ebpf_bindata"
@@ -330,10 +333,141 @@ def get_sysprobe_test_buildtags(is_windows, bundle_ebpf):
     return build_tags
 
 
-@task
+_GO_DURATION_RE = re.compile(r"^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$")
+_GO_TEST_BINARY_FLAGS = frozenset(
+    {
+        "bench",
+        "benchmem",
+        "benchtime",
+        "blockprofile",
+        "blockprofilerate",
+        "count",
+        "coverprofile",
+        "cpu",
+        "cpuprofile",
+        "failfast",
+        "fullpath",
+        "fuzz",
+        "fuzzminimizetime",
+        "fuzztime",
+        "list",
+        "memprofile",
+        "memprofilerate",
+        "mutexprofile",
+        "mutexprofilefraction",
+        "outputdir",
+        "paniconexit0",
+        "parallel",
+        "run",
+        "short",
+        "shuffle",
+        "skip",
+        "timeout",
+        "trace",
+        "v",
+    }
+)
+
+
+def _go_duration_seconds(value: str) -> int:
+    match = _GO_DURATION_RE.match(value.strip())
+    if not match or not any(match.groups()):
+        raise Exit(code=1, message=f"Invalid --timeout value {value!r}: expected Go duration like '5m' or '1h30m'")
+    hours, minutes, seconds = (int(group) if group else 0 for group in match.groups())
+    total = hours * 3600 + minutes * 60 + seconds
+    if total <= 0:
+        raise Exit(code=1, message=f"Invalid --timeout value {value!r}: duration must be greater than zero")
+    return total
+
+
+def _test_binary_flags(extra_arguments: str) -> list[str]:
+    """Rewrite `go test` testing flags into compiled test-binary `-test.<flag>` form."""
+    if not extra_arguments:
+        return []
+    flags: list[str] = []
+    for token in shlex.split(extra_arguments):
+        if token.startswith("--test."):
+            flags.append(token[1:])
+            continue
+        if token.startswith("-test."):
+            flags.append(token)
+            continue
+        if token.startswith("-"):
+            name, sep, value = token.lstrip("-").partition("=")
+            if name in _GO_TEST_BINARY_FLAGS:
+                flags.append(f"-test.{name}{sep}{value}")
+                continue
+        flags.append(token)
+    return flags
+
+
+def _test_macos(
+    packages: str | None,
+    bundle_ebpf: bool,
+    output_path: str | None,
+    run: str | None,
+    failfast: bool,
+    timeout: str | None,
+    extra_arguments: str,
+    bazel_args: str,
+    functional: bool,
+) -> None:
+    if output_path:
+        raise Exit(
+            code=1,
+            message="--output-path is not supported on macOS; use `bazel build` to build test binaries",
+        )
+    if bundle_ebpf:
+        raise Exit(code=1, message="--bundle-ebpf is Linux-only and not supported on macOS")
+
+    bazel_flags = ["--test_output=errors"]
+    if packages is None:
+        targets = [MACOS_TESTS_TARGET, BAZEL_TARGET]
+    else:
+        pkg_list = packages.split()
+        if not pkg_list:
+            raise Exit(code=1, message="--packages cannot be empty")
+        bazel_flags.append("--build_tests_only")
+        targets = _minimize_bazel_patterns([_target_to_bazel_pattern(p, recursive=False) for p in pkg_list])
+
+    if run:
+        bazel_flags.append(f"--test_arg=-test.run={run}")
+    if failfast:
+        bazel_flags.extend(["--test_arg=-test.failfast", "--notest_keep_going"])
+    if timeout is not None:
+        normalized_timeout = timeout.strip()
+        seconds = _go_duration_seconds(normalized_timeout)
+        bazel_flags.extend([f"--test_arg=-test.timeout={normalized_timeout}", f"--test_timeout={seconds}"])
+    binary_flags = _test_binary_flags(extra_arguments)
+    for flag in binary_flags:
+        bazel_flags.append(f"--test_arg={flag}")
+    if functional:
+        bazel_flags.append("--test_env=RUN_NSTAT_FUNCTIONAL_TEST=1")
+    if functional or any(f == "-test.count" or f.startswith("-test.count=") for f in binary_flags):
+        bazel_flags.append("--nocache_test_results")
+    if bazel_args:
+        bazel_flags.extend(shlex.split(bazel_args))
+
+    bazel("test", *bazel_flags, *targets)
+
+
+@task(
+    help={
+        "packages": "Space-separated Go packages to test (defaults to macOS native suite on macOS, TEST_PACKAGES elsewhere).",
+        "bundle_ebpf": "Embed eBPF bytecode into the test binary (Linux only).",
+        "output_path": "Compile tests into a binary at this path instead of running them (Linux/Windows only).",
+        "skip_object_files": "Skip rebuilding eBPF object files (no-op on macOS).",
+        "run": "Regular expression selecting tests to run.",
+        "failfast": "Stop after the first test failure.",
+        "timeout": "Go duration timeout for tests (for example '5m' or '1h30m').",
+        "extra_arguments": "Additional Go test flags (for example '-short -count=1').",
+        "bazel_args": "Additional flags passed directly to `bazel test` (macOS only).",
+        "functional": "Enable live nstat functional tests via RUN_NSTAT_FUNCTIONAL_TEST=1 (macOS only).",
+    }
+)
 def test(
     ctx,
-    packages=TEST_PACKAGES,
+    packages=None,
     bundle_ebpf=False,
     output_path=None,
     skip_object_files=False,
@@ -341,13 +475,37 @@ def test(
     failfast=False,
     timeout=None,
     extra_arguments="",
+    bazel_args="",
+    functional=False,
 ):
     """
-    Run tests on eBPF parts
-    If skip_object_files is set to True, this won't rebuild object files
+    Run tests on system-probe packages (native Bazel suite on macOS; eBPF/Windows go test elsewhere).
+    If skip_object_files is set to True, this won't rebuild object files.
     If output_path is set, we run `go test` with the flags `-c -o output_path`, which *compiles* the test suite
     into a single binary. This artifact is meant to be used in conjunction with e2e tests.
     """
+
+    if is_macos:
+        _test_macos(
+            packages=packages,
+            bundle_ebpf=bundle_ebpf,
+            output_path=output_path,
+            run=run,
+            failfast=failfast,
+            timeout=timeout,
+            extra_arguments=extra_arguments,
+            bazel_args=bazel_args,
+            functional=functional,
+        )
+        return
+
+    if functional:
+        raise Exit(code=1, message="--functional is only supported on macOS")
+    if bazel_args:
+        raise Exit(code=1, message="--bazel-args is only supported on macOS")
+
+    packages = packages or TEST_PACKAGES
+
     if os.getenv("GOPATH") is None:
         raise Exit(
             code=1,

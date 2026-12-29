@@ -277,10 +277,8 @@ func (f *vpaFactory) MetricFamilyGenerators() []generator.FamilyGenerator {
 
 func (f *vpaFactory) ExpectedType() interface{} {
 	return &vpav1.VerticalPodAutoscaler{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "VerticalPodAutoscaler",
-			APIVersion: vpav1.SchemeGroupVersion.String(),
-		},
+		Kind:       "VerticalPodAutoscaler",
+		APIVersion: vpav1.SchemeGroupVersion.String(),
 	}
 }
 

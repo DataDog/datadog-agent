@@ -14,7 +14,6 @@ import (
 	"net/http"
 
 	"github.com/DataDog/datadog-agent/comp/api/api/apiimpl/listener"
-	"github.com/DataDog/datadog-agent/comp/api/api/apiimpl/observability"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	pkglogsetup "github.com/DataDog/datadog-agent/pkg/util/log/setup"
 )
@@ -53,25 +52,17 @@ func (server *apiServer) startServers() error {
 		return fmt.Errorf("unable to get IPC address and port: %v", err)
 	}
 
-	authTagGetter, err := observability.AuthTagGetter(server.ipc.GetTLSServerConfig())
-	if err != nil {
-		return fmt.Errorf("unable to load the IPC certificate: %v", err)
-	}
-
-	// create the telemetry middleware
-	tmf := observability.NewTelemetryMiddlewareFactory(server.telemetry, authTagGetter)
-
 	// start the CMD server
 	if err := server.startCMDServer(
 		apiAddr,
-		tmf,
+		server.recorder,
 	); err != nil {
 		return fmt.Errorf("unable to start CMD API server: %v", err)
 	}
 
 	// start the IPC server
 	if ipcServerPath, enabled := listener.GetIPCServerPath(); enabled {
-		if err := server.startIPCServer(ipcServerPath, tmf); err != nil {
+		if err := server.startIPCServer(ipcServerPath, server.recorder); err != nil {
 			// if we fail to start the IPC server, we should stop the CMD server
 			server.stopServers()
 			return fmt.Errorf("unable to start IPC API server: %v", err)

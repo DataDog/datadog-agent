@@ -44,7 +44,7 @@ expand `%workspace%` on `--remote_grpc_service_config`). CLI `--config=rbe` and
 enabling `--config=rbe` or a custom service config from `user.bazelrc` must pass the matching
 override on the CLI as well.
 
-The `.bazelrc` is managed by `@DataDog/agent-build`. Do not edit it without their review. Per-user options belong in
+The `.bazelrc` is managed by `@DataDog/agent-devx`. Do not edit it without their review. Per-user options belong in
 `user.bazelrc`, which is `.gitignore`d and auto-imported via `try-import %workspace%/user.bazelrc`.
 
 ## ADMS dependency mirror
@@ -139,11 +139,11 @@ Also save the exact command line, Bazel's exit code, the invocation ID and the r
 directory, and tell the user where it is. Do this only after the invocation has ended: the logs are incomplete while it
 runs. For a cache-miss comparison keep the logs of both runs. Different worktrees have separate files. The files can be
 large (the gRPC log of a cold build especially), so compress them before sharing. They contain internal paths, labels
-and digests: share them with `@DataDog/agent-build` only.
+and digests: share them with `@DataDog/agent-devx` only.
 
-### When to reach out to Agent Build
+### When to reach out to Agent DevX
 
-Preserve the files and report to `@DataDog/agent-build` (Slack: `#agent-build`) when you see any of:
+Preserve the files and report to `@DataDog/agent-devx` (Slack: `#agent-devx-ops`) when you see any of:
 
 - Performance problems: a build or test is slow, a critical path grew, or a command that used to be fast now spends its
   time in analysis, remote queueing, downloads, uploads or retries. Attach the preserved profile. Do not tune jobs,
@@ -212,6 +212,10 @@ This repo uses **Bzlmod** (MODULE.bazel). WORKSPACE is fully removed in Bazel 9 
   (see `tools/ci/bazel_lint.py`, invoked by `.gitlab/build/bazel/lint.yml`). Prefer that over `--lockfile_mode=error`, which can miss stale cached
   repository checks and does not report discrepancies exhaustively. Only `registryFileHashes` sections are safe
   to resolve manually in merge conflicts.
+
+After resolving `go.sum` merge conflicts, run `bazel run //:go_work_tidy -- -diff` to check the
+result against CI. The write mode can leave checksum entries out of order when only their
+ordering changed. Apply the ordering shown by `-diff` and run the check again.
 
 ## Module extensions
 
@@ -309,6 +313,9 @@ bazel run //bazel/buildifier:test           # same check as CI
 Do not hand-write `BUILD.bazel` content that Gazelle can infer. A Gazelle extension's job is precisely to keep that
 content in sync with source files automatically. When a new language or generator is added to the binary, its rules
 become part of the same automated workflow — you do not need to know which extensions are loaded.
+
+Keep scratch Go modules and copied dependency trees outside the workspace. Gazelle indexes local Go packages even in
+Git-ignored directories, so a temporary copy under `bin/` can redirect external imports to unintended local labels.
 
 After deleting a package's last test file, check for an obsolete `dd_agent_go_test` rule: Gazelle can retain the macro
 and its stale source references. Remove the obsolete rule and its unused load explicitly.
@@ -1310,10 +1317,9 @@ Runtime compilation integrity hash files (`pkg/ebpf/bytecode/runtime/*.go`) are
 one locally: `bazel run //pkg/ebpf/bytecode:<name>_verify`.
 
 The eBPF target arch (x86_64 or aarch64) always comes from the target platform, never from a flag
-or the host. To stage objects for another arch, run `//pkg/ebpf:install_object_files_{arm64,x86_64}`
-(also `_baloum` and `install_debug_object_files`) instead of passing `--platforms` to the plain
-install: `--platforms` would build the installer for that arch too, which cannot run on this host.
-`ebpf_pkg_install` generates these variants. On an arm64 host, `install_object_files_x86_64` and
+or the host. To stage objects for another arch, pass `--platforms` to the plain install, or run
+`//pkg/ebpf:install_object_files_{arm64,x86_64}` (also `_baloum` and `install_debug_object_files`),
+which `ebpf_pkg_install` generates. `pkg_install` always builds its installer for the host platform. On an arm64 host, `install_object_files_x86_64` and
 `install_object_files_baloum_x86_64` fail at analysis: they include the native
 `detect-seccomp-bug` helper, which needs an x86_64 C toolchain.
 
@@ -1324,5 +1330,5 @@ Key Bazel macros:
 
 ## See also
 
-- [Rust in the Datadog Agent](../doc/guidelines/languages/RUST.md)
+- [Rust in the Datadog Agent](../doc/contrib/code/rust.md)
 - [eBPF Core Checks](../pkg/collector/corechecks/ebpf/AGENTS.md)

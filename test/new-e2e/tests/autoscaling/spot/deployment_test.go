@@ -277,12 +277,10 @@ func (s *spotSchedulingSuite) createDeployment(name string, replicas int32, conf
 	}
 
 	deploy := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        name,
-			Namespace:   s.testNamespace,
-			Labels:      deployLabels,
-			Annotations: annotations,
-		},
+		Name:        name,
+		Namespace:   s.testNamespace,
+		Labels:      deployLabels,
+		Annotations: annotations,
 		Spec: appsv1.DeploymentSpec{
 			Replicas: &replicas,
 			Selector: &metav1.LabelSelector{

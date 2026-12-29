@@ -28,13 +28,8 @@ func NewCRDHandlers() *CRDHandlers {
 
 // BuildManifestMessageBody builds the manifest payload body
 func (crd *CRDHandlers) BuildManifestMessageBody(ctx processors.ProcessorContext, resourceManifests []interface{}, groupSize int) model.MessageBody {
-	pctx := ctx.(*processors.K8sProcessorContext)
-	cm := common.ExtractModelManifests(ctx, resourceManifests, groupSize)
-	return &model.CollectorManifestCRD{
-		Manifest: cm,
-		// CRDs are manifests, CollectorTags should be added to the inner Manifests, not the outer (embedded) CollectorManifests
-		Tags: pctx.Cfg.ExtraTags,
-	}
+	// CRDs are manifests, CollectorTags should be added to the inner Manifests, not the outer (embedded) CollectorManifests
+	return common.ExtractCRDManifests(ctx, resourceManifests, groupSize)
 }
 
 // AfterMarshalling is a handler called after resource marshalling.

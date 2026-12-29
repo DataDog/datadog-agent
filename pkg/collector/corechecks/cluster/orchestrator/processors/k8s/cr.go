@@ -11,10 +11,10 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	model "github.com/DataDog/agent-payload/v5/process"
+	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors/common"
-	"github.com/DataDog/datadog-agent/pkg/redact"
 )
 
 // CRHandlers implements the Handlers interface for Kubernetes custom resources and generic resources.
@@ -22,6 +22,12 @@ type CRHandlers struct {
 	common.TypedHandlers[*unstructured.Unstructured]
 	// IsGenericResource is a flag to indicate if the resource is a generic resource.
 	IsGenericResource bool
+	tagger            tagger.Component
+}
+
+// NewCRHandlers creates the handlers of a custom resource, or of a generic resource without a payload envelope.
+func NewCRHandlers(tagger tagger.Component, isGenericResource bool) *CRHandlers {
+	return &CRHandlers{IsGenericResource: isGenericResource, tagger: tagger}
 }
 
 // BeforeMarshalling keeps the kind and the API version that unstructured objects get from the API server.
@@ -46,17 +52,11 @@ func (cr *CRHandlers) BuildMessageBody(ctx processors.ProcessorContext, resource
 
 //nolint:revive // TODO(CAPP) Fix revive linter
 func (cr *CRHandlers) BuildManifestMessageBody(ctx processors.ProcessorContext, resourceManifests []interface{}, groupSize int) model.MessageBody {
-	pctx := ctx.(*processors.K8sProcessorContext)
-	cm := common.ExtractModelManifests(ctx, resourceManifests, groupSize)
 	if cr.IsGenericResource {
-		return cm
+		return common.ExtractModelManifests(ctx, resourceManifests, groupSize)
 	}
-
-	return &model.CollectorManifestCR{
-		Manifest: cm,
-		// CRs are manifests, CollectorTags should be added to the inner Manifests, not the outer (embedded) CollectorManifests
-		Tags: pctx.Cfg.ExtraTags,
-	}
+	// CRs are manifests, CollectorTags should be added to the inner Manifests, not the outer (embedded) CollectorManifests
+	return common.ExtractCRManifests(ctx, resourceManifests, groupSize)
 }
 
 // ExtractResource returns the resource itself for manifest tag extraction.
@@ -80,7 +80,7 @@ func (cr *CRHandlers) ResourceList(_ processors.ProcessorContext, list interface
 //
 //nolint:revive // TODO(CAPP) Fix revive linter
 func (cr *CRHandlers) GetMetadataTags(ctx processors.ProcessorContext, resourceMetadataModel interface{}) []string {
-	return processors.GetAutoscalerTags(ctx.(*processors.K8sProcessorContext).Tagger, resourceMetadataModel)
+	return processors.GetAutoscalerTags(cr.tagger, resourceMetadataModel)
 }
 
 // ScrubBeforeExtraction is a handler called to redact the raw resource before
@@ -90,6 +90,6 @@ func (cr *CRHandlers) GetMetadataTags(ctx processors.ProcessorContext, resourceM
 func (cr *CRHandlers) ScrubBeforeExtraction(ctx processors.ProcessorContext, resource interface{}) {
 	cr.TypedHandlers.ScrubBeforeExtraction(ctx, resource)
 	if pctx := ctx.(*processors.K8sProcessorContext); pctx.Cfg.IsScrubbingEnabled {
-		redact.ScrubCRManifest(resource.(*unstructured.Unstructured), pctx.Cfg.Scrubber)
+		common.RedactSpec(resource, pctx.Cfg.Scrubber)
 	}
 }

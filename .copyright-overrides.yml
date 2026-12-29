@@ -19,6 +19,7 @@ code.cloudfoundry.org/*: Copyright (c) 2016-Present CloudFoundry.org Foundation,
 github.com/GoogleCloudPlatform/docker-credential-gcr: Copyright 2016 Google, Inc.
 github.com/Azure/azure-sdk-for-go: Copyright (c) Microsoft Corporation.
 github.com/Azure/go-autorest: Copyright 2015 Microsoft Corporation
+github.com/DataDog/libdd-rc/*: Copyright 2026-Present Datadog, Inc.
 github.com/aws/aws-lambda-go: Copyright 2017 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 github.com/aws/aws-sdk-go: ["Copyright 2015 Amazon.com, Inc. or its affiliates. All Rights Reserved.", "Copyright 2014-2015 Stripe, Inc."]
 github.com/aws/aws-sdk-go-v2: ["Copyright 2015 Amazon.com, Inc. or its affiliates. All Rights Reserved.", "Copyright 2014-2015 Stripe, Inc."]
@@ -149,6 +150,8 @@ bitbucket.org/atlassian/go-asap/v2: Copyright 2015 Atlassian Pty Ltd
 
 # https://github.com/jcmturner/gokrb5/NOTICE
 github.com/jcmturner/*: Copyright 2016, Jonathan Turner <jt@jtnet.co.uk>
+# go-krb5/krb5 is a fork of jcmturner/gokrb5 with no NOTICE of its own: https://github.com/go-krb5/krb5#credits
+github.com/go-krb5/krb5/*: Copyright 2016, Jonathan Turner <jt@jtnet.co.uk>
 
 # https://github.com/signalfx/com_signalfx_metrics_protobuf/README.md
 github.com/signalfx/com_signalfx_metrics_protobuf/*: Copyright © 2015-2017 SignalFx
@@ -208,6 +211,7 @@ github.com/xeipuuv/gojsonpointer: Copyright 2015 xeipuuv ( https://github.com/xe
 github.com/xeipuuv/gojsonreference: Copyright 2015 xeipuuv ( https://github.com/xeipuuv )
 github.com/xeipuuv/gojsonschema: Copyright 2015 xeipuuv
 github.com/open-policy-agent/opa: Copyright 2016 The OPA Authors.  All rights reserved.
+github.com/openconfig/gnmi/*: Copyright 2016 Google Inc. All Rights Reserved.
 github.com/containernetworking/*: Copyright 2019 CNI authors
 github.com/xanzy/ssh-agent: ["Copyright (c) 2014 David Mzareulyan", "Copyright 2015, Sander van Harmelen"]
 github.com/google/go-containerregistry:

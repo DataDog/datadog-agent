@@ -33,8 +33,8 @@ func CreateEnv[Env any]() (*Env, []reflect.StructField, []reflect.Value, error) 
 		}
 
 		importKeyFromTag := field.Tag.Get(importKey)
-		isImportable := field.Type.Implements(reflect.TypeOf((*components.Importable)(nil)).Elem())
-		isPtrImportable := reflect.PointerTo(field.Type).Implements(reflect.TypeOf((*components.Importable)(nil)).Elem())
+		isImportable := field.Type.Implements(reflect.TypeFor[components.Importable]())
+		isPtrImportable := reflect.PointerTo(field.Type).Implements(reflect.TypeFor[components.Importable]())
 
 		// Produce meaningful error in case we have an importKey but field is not importable
 		if importKeyFromTag != "" && !isImportable {
@@ -108,7 +108,7 @@ func BuildEnvFromResources(ctx common.Context, resources provisioners.RawResourc
 			}
 
 			// See if the component requires init
-			if initializable, ok := fieldValue.Interface().(common.Initializable); ok {
+			if initializable, ok := reflect.TypeAssert[common.Initializable](fieldValue); ok {
 				if err := initializable.Init(ctx); err != nil {
 					return fmt.Errorf("failed to init resource named: %s with key: %s, err: %w", field.Name, resourceKey, err)
 				}

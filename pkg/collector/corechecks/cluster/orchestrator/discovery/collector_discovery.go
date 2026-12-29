@@ -110,10 +110,12 @@ func (p *APIServerDiscoveryProvider) walkAPIResources(inventory *inventory.Colle
 			if !collector.Metadata().IsStable {
 				continue
 			}
+			collector.SetClusterScoped(!resource.Namespaced)
 
 			// The cluster is not an API resource: its collector comes with the nodes, when the inventory has one.
 			if collector.Metadata().NodeType == orchestrator.K8sNode {
 				if clusterCollector, err := inventory.CollectorForDefaultVersion(utilTypes.ClusterName); err == nil {
+					clusterCollector.SetClusterScoped(!resource.Namespaced)
 					p.addCollector(clusterCollector)
 				}
 			}

@@ -27,6 +27,7 @@ type testOpts struct {
 	securityProfileMaxImageTags             int
 	enableAnomalyDetection                  bool
 	anomalyDetectionEventCooldown           time.Duration
+	anomalyDetectionPerImageTag             bool
 	workloadProfileStorageDir               string
 	workloadProfilePersistencePeriod        time.Duration
 	workloadProfileEventTypes               []string
@@ -42,6 +43,7 @@ type testOpts struct {
 	disableRuntimeSecurity                  bool
 	enableSBOM                              bool
 	enableHostSBOM                          bool
+	enableSBOMUsage                         bool
 	preStartCallback                        func(test *testModule)
 	tagger                                  tags.Tagger
 	ruleMatchHandler                        func(*testModule, *model.Event, *rules.Rule)

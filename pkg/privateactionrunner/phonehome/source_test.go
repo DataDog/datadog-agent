@@ -9,9 +9,10 @@ package phonehome
 
 import (
 	"fmt"
-	phonehomedef "github.com/DataDog/datadog-agent/comp/privateactionrunner/phonehome/def"
 	"testing"
 	"time"
+
+	phonehomedef "github.com/DataDog/datadog-agent/comp/privateactionrunner/phonehome/def"
 
 	rcservice "github.com/DataDog/datadog-agent/comp/remote-config/rcservice/def"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"

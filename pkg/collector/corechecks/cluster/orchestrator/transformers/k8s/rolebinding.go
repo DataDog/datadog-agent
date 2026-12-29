@@ -26,8 +26,7 @@ func ExtractRoleBinding(ctx processors.ProcessorContext, rb *rbacv1.RoleBinding)
 		Subjects: extractSubjects(rb.Subjects),
 	}
 
-	msg.Tags = append(msg.Tags, transformers.RetrieveUnifiedServiceTags(rb.ObjectMeta.Labels)...)
-	msg.Tags = append(msg.Tags, transformers.RetrieveTeamTag(rb.ObjectMeta.Labels, rb.ObjectMeta.Annotations)...)
+	msg.Tags = append(msg.Tags, transformers.RetrieveResourceTags(rb.ObjectMeta.Labels, rb.ObjectMeta.Annotations)...)
 
 	return msg
 }
