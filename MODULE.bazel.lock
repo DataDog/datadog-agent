@@ -3750,8 +3750,8 @@
         },
         {
           "importpath": "github.com/DataDog/opentelemetry-ebpf-profiler",
-          "sha256": "d7be4a25f330df12e1831a2d7f7f69b6c130b2ddc758041cfbdadf8ec834801d",
-          "version": "v0.0.0-20261125130437-6aac10b0c867"
+          "sha256": "3e402d3465c19557fc164cb80eafb9b3a1239a0d80dfa9f8b715a04a7ddcc1d3",
+          "version": "v0.0.0-20261229145123-0528af4be432"
         },
         {
           "importpath": "go.opentelemetry.io/otel",
@@ -3801,12 +3801,12 @@
         {
           "importpath": "go.opentelemetry.io/proto/slim/otlp",
           "sha256": "3e9242e4112f161897917158c87d16700e438f6d9f734de3a29723d8d9a9ddb3",
-          "version": "v1.11.1"
+          "version": "v1.12.0"
         },
         {
           "importpath": "go.opentelemetry.io/proto/slim/otlp/processcontext/v1development",
-          "sha256": "a00f8e218d865940e7cf7610ffb1a20ab1f4d57dfc3535225d33c88f024566b4",
-          "version": "v0.4.1"
+          "sha256": "fbb8d140b45b33e3ca6052a59fd548a9f9200756c3092e3ff729f7aeff6f7095",
+          "version": "v0.5.0"
         },
         {
           "importpath": "go.temporal.io/api",
@@ -3900,8 +3900,8 @@
         },
         {
           "importpath": "golang.org/x/exp",
-          "sha256": "68c832adcb5a707f9c781a7bb5dc5fdcf651f0071ac86e9c0e6d93e68a46182e",
-          "version": "v0.0.0-20261206190424-7640f1e0f9bf"
+          "sha256": "bdfbf2bf944c81ffdb1b538c261693776c9f44382b27960b0ac789c8f917b747",
+          "version": "v0.0.0-20261221221335-b60be12c2001"
         },
         {
           "importpath": "golang.org/x/mod",
@@ -4182,6 +4182,11 @@
           "importpath": "github.com/Code-Hex/go-generics-cache",
           "sha256": "78fdedad348c54d7a881d8c316822f32c339942cfab47ef04af1e99c0585e922",
           "version": "v1.5.1"
+        },
+        {
+          "importpath": "github.com/DataDog/go-libddwaf/v5",
+          "sha256": "46eb57215e4a0c49c8d3908a708a69aa4fa9af939267289092a1967284fc47f7",
+          "version": "v5.1.0"
         },
         {
           "importpath": "github.com/DataDog/go-runtime-metrics-internal",
@@ -6261,7 +6266,7 @@
         {
           "importpath": "github.com/zeebo/xxh3",
           "sha256": "9bee4104d840c70abbc666f6f3f9a8e665ccb8149ec62f9673afc7f23d249114",
-          "version": "v1.2.0"
+          "version": "v1.2.1"
         },
         {
           "importpath": "github.com/zorkian/go-datadog-api",
@@ -6947,6 +6952,11 @@
           "importpath": "github.com/alecthomas/repr",
           "sha256": "2bf2cbe500e28f4ba81107985bf0f311221c5889aefb926d52306068894432b4",
           "version": "v0.5.2"
+        },
+        {
+          "importpath": "go.opentelemetry.io/proto/slim/otlp/profiles/v1development",
+          "sha256": "3283cae278d85f6923e8689d5e5bad5461df5786d0dbdf9b612404e9ffce33a2",
+          "version": "v0.5.0"
         },
         {
           "importpath": "gopkg.in/check.v1",
@@ -9850,8 +9860,8 @@
         },
         {
           "importpath": "github.com/open-telemetry/sig-profiling/profcheck",
-          "sha256": "e793bb66f3cf11efcb07d69dc7cae16d6314381e740236dd2110fd6f9cdb80b8",
-          "version": "v0.0.0-20261124133540-a052b66d5ecd"
+          "sha256": "060ea4d1cfcce255da2223eceab1d6078e4c0b1517c4dcfa552f2a3ea0be7778",
+          "version": "v0.0.0-20261216171343-06b617c9781e"
         },
         {
           "importpath": "github.com/openvex/go-vex",
@@ -10131,11 +10141,6 @@
         {
           "importpath": "go.opentelemetry.io/proto/slim/otlp/collector/profiles/v1development",
           "sha256": "9df4d4808f3e86603320865cb6b2cfea385a1012ff49d076fac1e5cd9e71cbc8",
-          "version": "v0.4.1"
-        },
-        {
-          "importpath": "go.opentelemetry.io/proto/slim/otlp/profiles/v1development",
-          "sha256": "d9a5247d299ed96bf734c41805fdedc131a8f1b8e6cac414de7d76c04c4bae45",
           "version": "v0.4.1"
         },
         {
