@@ -19,7 +19,6 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/net/networkv2/nicinfo"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 // TestParseIfmibData tests the layout of struct ifmibdata, and that a short buffer is an error.
@@ -130,14 +129,14 @@ func TestDarwinIfaceInfo(t *testing.T) {
 				name: "en7", ifType: unix.IFT_ETHER, functionalType: functionalTypeWired, macAddress: "02:00:00:00:00:01",
 				media: &ifMedia{status: ifmAvalid, active: ifmEther},
 				nic: nicinfo.Info{
-					Description: "USB 10/100/1000 LAN", PermanentMAC: "00:e0:4c:68:01:02", Builtin: pointer.Ptr(false),
+					Description: "USB 10/100/1000 LAN", PermanentMAC: "00:e0:4c:68:01:02", Builtin: new(false),
 					Vendor: "Realtek", Model: "USB 10/100/1000 LAN", DriverClass: "AppleUserECM",
 					Driver: "com.apple.DriverKit-AppleUserECM", DriverVersion: "1.0",
 				},
 			},
 			want: ifaceInfo{
 				name: "en7", description: "USB 10/100/1000 LAN", ifaceType: "ethernet", macAddress: "02:00:00:00:00:01",
-				permanentMacAddress: "00:e0:4c:68:01:02", link: linkStateDown, builtin: pointer.Ptr(false),
+				permanentMacAddress: "00:e0:4c:68:01:02", link: linkStateDown, builtin: new(false),
 				vendor: "Realtek", model: "USB 10/100/1000 LAN", driver: "com.apple.DriverKit-AppleUserECM", driverVersion: "1.0",
 			},
 		},

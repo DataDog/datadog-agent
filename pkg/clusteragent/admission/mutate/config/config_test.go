@@ -17,7 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 	admiv1 "k8s.io/api/admission/v1"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/serializer"
 
@@ -25,8 +24,8 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	admCommon "github.com/DataDog/datadog-agent/pkg/clusteragent/admission/common"
 	mutatecommon "github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common"
+	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common/testutil"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver/common/namespace"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func Test_injectionMode(t *testing.T) {
@@ -39,39 +38,39 @@ func Test_injectionMode(t *testing.T) {
 	}{
 		{
 			name:       "nominal case",
-			pod:        mutatecommon.FakePod("foo"),
+			pod:        testutil.FakePod("foo"),
 			globalMode: "hostip",
 			want:       "hostip",
 		},
 		{
 			name:       "custom mode #1: service",
-			pod:        mutatecommon.FakePodWithLabel("admission.datadoghq.com/config.mode", "service"),
+			pod:        testutil.FakePodWithLabel("admission.datadoghq.com/config.mode", "service"),
 			globalMode: "hostip",
 			want:       "service",
 		},
 		{
 			name:       "custom mode #2: socket",
-			pod:        mutatecommon.FakePodWithLabel("admission.datadoghq.com/config.mode", "socket"),
+			pod:        testutil.FakePodWithLabel("admission.datadoghq.com/config.mode", "socket"),
 			globalMode: "hostip",
 			want:       "socket",
 		},
 		{
 			name:       "custom mode #3: csi",
-			pod:        mutatecommon.FakePodWithLabel("admission.datadoghq.com/config.mode", "csi"),
+			pod:        testutil.FakePodWithLabel("admission.datadoghq.com/config.mode", "csi"),
 			csiEnabled: true,
 			globalMode: "hostip",
 			want:       "csi",
 		},
 		{
 			name:       "custom mode #4: csi but csi.enabled=false, should default to socket",
-			pod:        mutatecommon.FakePodWithLabel("admission.datadoghq.com/config.mode", "csi"),
+			pod:        testutil.FakePodWithLabel("admission.datadoghq.com/config.mode", "csi"),
 			csiEnabled: false,
 			globalMode: "csi",
 			want:       "socket",
 		},
 		{
 			name:       "invalid",
-			pod:        mutatecommon.FakePodWithLabel("admission.datadoghq.com/config.mode", "wrong"),
+			pod:        testutil.FakePodWithLabel("admission.datadoghq.com/config.mode", "wrong"),
 			globalMode: "hostip",
 			want:       "hostip",
 		},
@@ -84,8 +83,8 @@ func Test_injectionMode(t *testing.T) {
 }
 
 func TestInjectHostIP(t *testing.T) {
-	pod := mutatecommon.FakePodWithContainer("foo-pod", corev1.Container{})
-	pod = mutatecommon.WithLabels(pod, map[string]string{"admission.datadoghq.com/enabled": "true"})
+	pod := testutil.FakePodWithContainer("foo-pod", corev1.Container{})
+	pod = testutil.WithLabels(pod, map[string]string{"admission.datadoghq.com/enabled": "true"})
 	datadogConfig := config.NewMock(t)
 	filter, err := NewFilter(datadogConfig)
 	require.NoError(t, err)
@@ -94,7 +93,7 @@ func TestInjectHostIP(t *testing.T) {
 	injected, err := webhook.inject(pod, "", nil)
 	assert.Nil(t, err)
 	assert.True(t, injected)
-	assert.Contains(t, pod.Spec.Containers[0].Env, mutatecommon.FakeEnvWithFieldRefValue("DD_AGENT_HOST", "status.hostIP"))
+	assert.Contains(t, pod.Spec.Containers[0].Env, testutil.FakeEnvWithFieldRefValue("DD_AGENT_HOST", "status.hostIP"))
 }
 
 func TestInjectService(t *testing.T) {
@@ -160,7 +159,7 @@ func TestInjectService(t *testing.T) {
 		{
 			name: "preserves user-provided DD_AGENT_HOST without trailing dot",
 			existingEnv: []corev1.EnvVar{
-				mutatecommon.FakeEnvWithValue("DD_AGENT_HOST", "datadog."+ns+".svc.cluster.local"),
+				testutil.FakeEnvWithValue("DD_AGENT_HOST", "datadog."+ns+".svc.cluster.local"),
 			},
 			expectedHost: "datadog." + ns + ".svc.cluster.local",
 		},
@@ -169,9 +168,9 @@ func TestInjectService(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("DD_ADMISSION_CONTROLLER_INJECT_CONFIG_CLUSTER_DOMAIN", tt.envClusterDom)
-			pod := mutatecommon.FakePodWithContainer("foo-pod", corev1.Container{Env: tt.existingEnv})
+			pod := testutil.FakePodWithContainer("foo-pod", corev1.Container{Env: tt.existingEnv})
 			pod.Spec.InitContainers = []corev1.Container{{Name: "init", Env: tt.existingEnv}}
-			pod = mutatecommon.WithLabels(pod, map[string]string{
+			pod = testutil.WithLabels(pod, map[string]string{
 				"admission.datadoghq.com/enabled":     "true",
 				"admission.datadoghq.com/config.mode": "service",
 			})
@@ -268,14 +267,14 @@ func TestInjectEntityID(t *testing.T) {
 	}{
 		{
 			name: "inject pod uid",
-			env:  mutatecommon.FakeEnvWithFieldRefValue("DD_ENTITY_ID", "metadata.uid"),
+			env:  testutil.FakeEnvWithFieldRefValue("DD_ENTITY_ID", "metadata.uid"),
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			pod := mutatecommon.FakePodWithContainer("foo-pod", corev1.Container{
+			pod := testutil.FakePodWithContainer("foo-pod", corev1.Container{
 				Name: "cont-name",
 			})
-			pod = mutatecommon.WithLabels(pod, map[string]string{"admission.datadoghq.com/enabled": "true"})
+			pod = testutil.WithLabels(pod, map[string]string{"admission.datadoghq.com/enabled": "true"})
 			datadogConfig := config.NewMockWithOverrides(t, tt.configOverrides)
 			filter, err := NewFilter(datadogConfig)
 			require.NoError(t, err)
@@ -485,20 +484,16 @@ func TestInjectSocket(t *testing.T) {
 			expectedVolumes: []corev1.Volume{
 				{
 					Name: "datadog-apm",
-					VolumeSource: corev1.VolumeSource{
-						HostPath: &corev1.HostPathVolumeSource{
-							Path: "/var/run/datadog-apm",
-							Type: pointer.Ptr(corev1.HostPathDirectoryOrCreate),
-						},
+					HostPath: &corev1.HostPathVolumeSource{
+						Path: "/var/run/datadog-apm",
+						Type: new(corev1.HostPathDirectoryOrCreate),
 					},
 				},
 				{
 					Name: "datadog-dsd",
-					VolumeSource: corev1.VolumeSource{
-						HostPath: &corev1.HostPathVolumeSource{
-							Path: "/var/run/datadog-dsd",
-							Type: pointer.Ptr(corev1.HostPathDirectoryOrCreate),
-						},
+					HostPath: &corev1.HostPathVolumeSource{
+						Path: "/var/run/datadog-dsd",
+						Type: new(corev1.HostPathDirectoryOrCreate),
 					},
 				},
 			},
@@ -515,8 +510,8 @@ func TestInjectSocket(t *testing.T) {
 				},
 			},
 			expectedEnvs: []corev1.EnvVar{
-				mutatecommon.FakeEnvWithValue("DD_TRACE_AGENT_URL", "unix:///var/run/datadog/apm/apm.sock"),
-				mutatecommon.FakeEnvWithValue("DD_DOGSTATSD_URL", "unix:///var/run/datadog/dsd/dsd.socket"),
+				testutil.FakeEnvWithValue("DD_TRACE_AGENT_URL", "unix:///var/run/datadog/apm/apm.sock"),
+				testutil.FakeEnvWithValue("DD_DOGSTATSD_URL", "unix:///var/run/datadog/dsd/dsd.socket"),
 			},
 		},
 		{
@@ -529,11 +524,9 @@ func TestInjectSocket(t *testing.T) {
 			expectedVolumes: []corev1.Volume{
 				{
 					Name: "datadog",
-					VolumeSource: corev1.VolumeSource{
-						HostPath: &corev1.HostPathVolumeSource{
-							Path: "/var/run/datadog",
-							Type: pointer.Ptr(corev1.HostPathDirectoryOrCreate),
-						},
+					HostPath: &corev1.HostPathVolumeSource{
+						Path: "/var/run/datadog",
+						Type: new(corev1.HostPathDirectoryOrCreate),
 					},
 				},
 			},
@@ -545,8 +538,8 @@ func TestInjectSocket(t *testing.T) {
 				},
 			},
 			expectedEnvs: []corev1.EnvVar{
-				mutatecommon.FakeEnvWithValue("DD_TRACE_AGENT_URL", "unix:///var/run/datadog/apm.sock"),
-				mutatecommon.FakeEnvWithValue("DD_DOGSTATSD_URL", "unix:///var/run/datadog/dsd.socket"),
+				testutil.FakeEnvWithValue("DD_TRACE_AGENT_URL", "unix:///var/run/datadog/apm.sock"),
+				testutil.FakeEnvWithValue("DD_DOGSTATSD_URL", "unix:///var/run/datadog/dsd.socket"),
 			},
 		},
 		{
@@ -558,26 +551,22 @@ func TestInjectSocket(t *testing.T) {
 				{
 					Name: "datadog-dsd",
 
-					VolumeSource: corev1.VolumeSource{
-						CSI: &corev1.CSIVolumeSource{
-							ReadOnly: pointer.Ptr(true),
-							Driver:   "k8s.csi.datadoghq.com",
-							VolumeAttributes: map[string]string{
-								"type": string(csiDSDSocketDirectory),
-							},
+					CSI: &corev1.CSIVolumeSource{
+						ReadOnly: new(true),
+						Driver:   "k8s.csi.datadoghq.com",
+						VolumeAttributes: map[string]string{
+							"type": string(csiDSDSocketDirectory),
 						},
 					},
 				},
 				{
 					Name: "datadog-apm",
 
-					VolumeSource: corev1.VolumeSource{
-						CSI: &corev1.CSIVolumeSource{
-							ReadOnly: pointer.Ptr(true),
-							Driver:   "k8s.csi.datadoghq.com",
-							VolumeAttributes: map[string]string{
-								"type": string(csiAPMSocketDirectory),
-							},
+					CSI: &corev1.CSIVolumeSource{
+						ReadOnly: new(true),
+						Driver:   "k8s.csi.datadoghq.com",
+						VolumeAttributes: map[string]string{
+							"type": string(csiAPMSocketDirectory),
 						},
 					},
 				},
@@ -595,21 +584,21 @@ func TestInjectSocket(t *testing.T) {
 				},
 			},
 			expectedEnvs: []corev1.EnvVar{
-				mutatecommon.FakeEnvWithValue("DD_TRACE_AGENT_URL", "unix:///var/run/datadog/apm/apm.sock"),
-				mutatecommon.FakeEnvWithValue("DD_DOGSTATSD_URL", "unix:///var/run/datadog/dsd/dsd.socket"),
+				testutil.FakeEnvWithValue("DD_TRACE_AGENT_URL", "unix:///var/run/datadog/apm/apm.sock"),
+				testutil.FakeEnvWithValue("DD_DOGSTATSD_URL", "unix:///var/run/datadog/dsd/dsd.socket"),
 			},
 		},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			pod := mutatecommon.FakePodWithContainer("foo-pod", corev1.Container{})
+			pod := testutil.FakePodWithContainer("foo-pod", corev1.Container{})
 			mode := "socket"
 			if test.withCSIDriver {
 				mode = "csi"
 			}
 
-			pod = mutatecommon.WithLabels(pod, map[string]string{"admission.datadoghq.com/enabled": "true", "admission.datadoghq.com/config.mode": mode})
+			pod = testutil.WithLabels(pod, map[string]string{"admission.datadoghq.com/enabled": "true", "admission.datadoghq.com/config.mode": mode})
 
 			datadogConfig := config.NewMockWithOverrides(t, map[string]interface{}{
 				"csi.enabled":                  test.withCSIDriver,
@@ -672,20 +661,16 @@ func TestInjectSocket_VolumeTypeSocket(t *testing.T) {
 			expectedVolumes: []corev1.Volume{
 				{
 					Name: "datadog-dogstatsd",
-					VolumeSource: corev1.VolumeSource{
-						HostPath: &corev1.HostPathVolumeSource{
-							Path: "/var/run/datadog-dsd/dsd.socket",
-							Type: pointer.Ptr(corev1.HostPathSocket),
-						},
+					HostPath: &corev1.HostPathVolumeSource{
+						Path: "/var/run/datadog-dsd/dsd.socket",
+						Type: new(corev1.HostPathSocket),
 					},
 				},
 				{
 					Name: "datadog-trace-agent",
-					VolumeSource: corev1.VolumeSource{
-						HostPath: &corev1.HostPathVolumeSource{
-							Path: "/var/run/datadog-apm/apm.sock",
-							Type: pointer.Ptr(corev1.HostPathSocket),
-						},
+					HostPath: &corev1.HostPathVolumeSource{
+						Path: "/var/run/datadog-apm/apm.sock",
+						Type: new(corev1.HostPathSocket),
 					},
 				},
 			},
@@ -702,8 +687,8 @@ func TestInjectSocket_VolumeTypeSocket(t *testing.T) {
 				},
 			},
 			expectedEnvs: []corev1.EnvVar{
-				mutatecommon.FakeEnvWithValue("DD_TRACE_AGENT_URL", "unix:///var/run/datadog/apm.sock"),
-				mutatecommon.FakeEnvWithValue("DD_DOGSTATSD_URL", "unix:///var/run/datadog/dsd.socket"),
+				testutil.FakeEnvWithValue("DD_TRACE_AGENT_URL", "unix:///var/run/datadog/apm.sock"),
+				testutil.FakeEnvWithValue("DD_DOGSTATSD_URL", "unix:///var/run/datadog/dsd.socket"),
 			},
 		},
 		{
@@ -718,20 +703,16 @@ func TestInjectSocket_VolumeTypeSocket(t *testing.T) {
 			expectedVolumes: []corev1.Volume{
 				{
 					Name: "datadog-dogstatsd",
-					VolumeSource: corev1.VolumeSource{
-						HostPath: &corev1.HostPathVolumeSource{
-							Path: "/var/run/datadog-dsd/dsd.socket",
-							Type: pointer.Ptr(corev1.HostPathSocket),
-						},
+					HostPath: &corev1.HostPathVolumeSource{
+						Path: "/var/run/datadog-dsd/dsd.socket",
+						Type: new(corev1.HostPathSocket),
 					},
 				},
 				{
 					Name: "datadog-trace-agent",
-					VolumeSource: corev1.VolumeSource{
-						HostPath: &corev1.HostPathVolumeSource{
-							Path: "/var/run/datadog-apm/apm.sock",
-							Type: pointer.Ptr(corev1.HostPathSocket),
-						},
+					HostPath: &corev1.HostPathVolumeSource{
+						Path: "/var/run/datadog-apm/apm.sock",
+						Type: new(corev1.HostPathSocket),
 					},
 				},
 			},
@@ -748,8 +729,8 @@ func TestInjectSocket_VolumeTypeSocket(t *testing.T) {
 				},
 			},
 			expectedEnvs: []corev1.EnvVar{
-				mutatecommon.FakeEnvWithValue("DD_TRACE_AGENT_URL", "unix:///var/run/datadog/apm.sock"),
-				mutatecommon.FakeEnvWithValue("DD_DOGSTATSD_URL", "unix:///var/run/datadog/dsd.socket"),
+				testutil.FakeEnvWithValue("DD_TRACE_AGENT_URL", "unix:///var/run/datadog/apm.sock"),
+				testutil.FakeEnvWithValue("DD_DOGSTATSD_URL", "unix:///var/run/datadog/dsd.socket"),
 			},
 		},
 		{
@@ -762,25 +743,21 @@ func TestInjectSocket_VolumeTypeSocket(t *testing.T) {
 				{
 					Name: "datadog-dogstatsd",
 
-					VolumeSource: corev1.VolumeSource{
-						CSI: &corev1.CSIVolumeSource{
-							Driver:   "k8s.csi.datadoghq.com",
-							ReadOnly: pointer.Ptr(true),
-							VolumeAttributes: map[string]string{
-								"type": string(csiDSDSocket),
-							},
+					CSI: &corev1.CSIVolumeSource{
+						Driver:   "k8s.csi.datadoghq.com",
+						ReadOnly: new(true),
+						VolumeAttributes: map[string]string{
+							"type": string(csiDSDSocket),
 						},
 					},
 				},
 				{
 					Name: "datadog-trace-agent",
-					VolumeSource: corev1.VolumeSource{
-						CSI: &corev1.CSIVolumeSource{
-							Driver:   "k8s.csi.datadoghq.com",
-							ReadOnly: pointer.Ptr(true),
-							VolumeAttributes: map[string]string{
-								"type": string(csiAPMSocket),
-							},
+					CSI: &corev1.CSIVolumeSource{
+						Driver:   "k8s.csi.datadoghq.com",
+						ReadOnly: new(true),
+						VolumeAttributes: map[string]string{
+							"type": string(csiAPMSocket),
 						},
 					},
 				},
@@ -798,8 +775,8 @@ func TestInjectSocket_VolumeTypeSocket(t *testing.T) {
 				},
 			},
 			expectedEnvs: []corev1.EnvVar{
-				mutatecommon.FakeEnvWithValue("DD_TRACE_AGENT_URL", "unix:///var/run/datadog/apm.sock"),
-				mutatecommon.FakeEnvWithValue("DD_DOGSTATSD_URL", "unix:///var/run/datadog/dsd.socket"),
+				testutil.FakeEnvWithValue("DD_TRACE_AGENT_URL", "unix:///var/run/datadog/apm.sock"),
+				testutil.FakeEnvWithValue("DD_DOGSTATSD_URL", "unix:///var/run/datadog/dsd.socket"),
 			},
 		},
 	}
@@ -810,13 +787,13 @@ func TestInjectSocket_VolumeTypeSocket(t *testing.T) {
 			if test.withCSIDriver {
 				mode = "csi"
 			}
-			pod := mutatecommon.FakePodWithContainer("foo-pod", corev1.Container{})
+			pod := testutil.FakePodWithContainer("foo-pod", corev1.Container{})
 
 			labels := map[string]string{"admission.datadoghq.com/enabled": "true", "admission.datadoghq.com/config.mode": mode}
 			if test.typeSocketVolumesPodLabel {
 				labels["admission.datadoghq.com/config.type_socket_volumes"] = "true"
 			}
-			pod = mutatecommon.WithLabels(pod, labels)
+			pod = testutil.WithLabels(pod, labels)
 
 			datadogConfig := config.NewMockWithOverrides(t, map[string]interface{}{
 				"csi.enabled":                                            test.withCSIDriver,
@@ -853,12 +830,10 @@ func TestInjectSocket_VolumeTypeSocket(t *testing.T) {
 
 func TestInjectSocketWithConflictingVolumeAndInitContainer(t *testing.T) {
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "foo",
-			Labels: map[string]string{
-				"admission.datadoghq.com/enabled":     "true",
-				"admission.datadoghq.com/config.mode": "socket",
-			},
+		Name: "foo",
+		Labels: map[string]string{
+			"admission.datadoghq.com/enabled":     "true",
+			"admission.datadoghq.com/config.mode": "socket",
 		},
 		Spec: corev1.PodSpec{
 			InitContainers: []corev1.Container{
@@ -884,11 +859,9 @@ func TestInjectSocketWithConflictingVolumeAndInitContainer(t *testing.T) {
 			Volumes: []corev1.Volume{
 				{
 					Name: "foo",
-					VolumeSource: corev1.VolumeSource{
-						HostPath: &corev1.HostPathVolumeSource{
-							Path: "/var/run/datadog",
-							Type: pointer.Ptr(corev1.HostPathDirectoryOrCreate),
-						},
+					HostPath: &corev1.HostPathVolumeSource{
+						Path: "/var/run/datadog",
+						Type: new(corev1.HostPathDirectoryOrCreate),
 					},
 				},
 			},
@@ -929,8 +902,8 @@ func TestJSONPatchCorrectness(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			pod := mutatecommon.FakePodWithContainer("foo", mutatecommon.FakeContainer("container"))
-			mutatecommon.WithLabels(pod, map[string]string{admCommon.EnabledLabelKey: "true"})
+			pod := testutil.FakePodWithContainer("foo", testutil.FakeContainer("container"))
+			testutil.WithLabels(pod, map[string]string{admCommon.EnabledLabelKey: "true"})
 			podJSON, err := json.Marshal(pod)
 			assert.NoError(t, err)
 			datadogConfig := config.NewMockWithOverrides(t, tt.overrides)

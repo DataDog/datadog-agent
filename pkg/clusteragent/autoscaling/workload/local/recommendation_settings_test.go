@@ -15,8 +15,6 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	datadoghqcommon "github.com/DataDog/datadog-operator/api/datadoghq/common"
-
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestNewResourceRecommenderSettings(t *testing.T) {
@@ -42,7 +40,7 @@ func TestNewResourceRecommenderSettings(t *testing.T) {
 					Name: "cpu",
 					Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 						Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-						Utilization: pointer.Ptr(int32(80)),
+						Utilization: new(int32(80)),
 					},
 				},
 			},
@@ -62,7 +60,7 @@ func TestNewResourceRecommenderSettings(t *testing.T) {
 					Name: "memory",
 					Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 						Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-						Utilization: pointer.Ptr(int32(80)),
+						Utilization: new(int32(80)),
 					},
 				},
 			},
@@ -91,7 +89,7 @@ func TestNewResourceRecommenderSettings(t *testing.T) {
 					Name: "some-resource",
 					Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 						Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-						Utilization: pointer.Ptr(int32(80)),
+						Utilization: new(int32(80)),
 					},
 				},
 			},
@@ -120,7 +118,7 @@ func TestNewResourceRecommenderSettings(t *testing.T) {
 					Name: "cpu",
 					Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 						Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-						Utilization: pointer.Ptr(int32(0)),
+						Utilization: new(int32(0)),
 					},
 				},
 			},
@@ -135,7 +133,7 @@ func TestNewResourceRecommenderSettings(t *testing.T) {
 					Name: "cpu",
 					Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 						Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-						Utilization: pointer.Ptr(int32(80)),
+						Utilization: new(int32(80)),
 					},
 					Container: "container-foo",
 				},
@@ -157,7 +155,7 @@ func TestNewResourceRecommenderSettings(t *testing.T) {
 					Name: "memory",
 					Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 						Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-						Utilization: pointer.Ptr(int32(80)),
+						Utilization: new(int32(80)),
 					},
 					Container: "container-foo",
 				},
@@ -188,7 +186,7 @@ func TestNewResourceRecommenderSettings(t *testing.T) {
 					Name: "some-resource",
 					Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 						Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-						Utilization: pointer.Ptr(int32(80)),
+						Utilization: new(int32(80)),
 					},
 				},
 			},
@@ -218,7 +216,7 @@ func TestNewResourceRecommenderSettings(t *testing.T) {
 					Name: "cpu",
 					Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 						Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-						Utilization: pointer.Ptr(int32(0)),
+						Utilization: new(int32(0)),
 					},
 					Container: "container-foo",
 				},

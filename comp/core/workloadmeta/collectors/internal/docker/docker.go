@@ -41,7 +41,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/docker"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 const (
@@ -352,14 +351,12 @@ func (c *collector) buildCollectorEvent(ctx context.Context, ev *docker.Containe
 		event.Type = workloadmeta.EventTypeSet
 		event.Entity = &workloadmeta.Container{
 			EntityID: entityID,
-			EntityMeta: workloadmeta.EntityMeta{
-				Name:   strings.TrimPrefix(container.Name, "/"),
-				Labels: container.Config.Labels,
-			},
-			Image:   extractImage(ctx, container, c.dockerUtil.ResolveImageNameFromContainer, c.store),
-			EnvVars: extractEnvVars(container.Config.Env),
-			Ports:   extractPorts(container),
-			Runtime: workloadmeta.ContainerRuntimeDocker,
+			Name:     strings.TrimPrefix(container.Name, "/"),
+			Labels:   container.Config.Labels,
+			Image:    extractImage(ctx, container, c.dockerUtil.ResolveImageNameFromContainer, c.store),
+			EnvVars:  extractEnvVars(container.Config.Env),
+			Ports:    extractPorts(container),
+			Runtime:  workloadmeta.ContainerRuntimeDocker,
 			State: workloadmeta.ContainerState{
 				Running:    container.State.Running,
 				Status:     extractStatus(container.State),
@@ -383,7 +380,7 @@ func (c *collector) buildCollectorEvent(ctx context.Context, ev *docker.Containe
 			if err != nil {
 				log.Debugf("Cannot convert exit code %q: %v", exitCodeString, err)
 			} else {
-				exitCode = pointer.Ptr(exitCodeInt)
+				exitCode = new(exitCodeInt)
 			}
 		}
 
@@ -629,10 +626,8 @@ func (c *collector) dropImage(id string) {
 		Source: workloadmeta.SourceRuntime,
 		Type:   workloadmeta.EventTypeUnset,
 		Entity: &workloadmeta.ContainerImageMetadata{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindContainerImageMetadata,
-				ID:   id,
-			},
+			Kind: workloadmeta.KindContainerImageMetadata,
+			ID:   id,
 		},
 	}})
 }
@@ -792,14 +787,10 @@ func (c *collector) getImageMetadata(ctx context.Context, imageID string, newSBO
 	}
 
 	return &workloadmeta.ContainerImageMetadata{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainerImageMetadata,
-			ID:   imgInspect.ID,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:   imageName,
-			Labels: labels,
-		},
+		Kind:         workloadmeta.KindContainerImageMetadata,
+		ID:           imgInspect.ID,
+		Name:         imageName,
+		Labels:       labels,
 		RepoTags:     imgInspect.RepoTags,
 		RepoDigests:  imgInspect.RepoDigests,
 		SizeBytes:    imgInspect.Size,
@@ -939,8 +930,8 @@ func extractResources(container container.InspectResponse) workloadmeta.Containe
 		}
 	}
 
-	resources.GPURequest = pointer.Ptr(int64(numRequestedGPUs))
-	resources.GPULimit = pointer.Ptr(int64(numRequestedGPUs))
+	resources.GPURequest = new(int64(numRequestedGPUs))
+	resources.GPULimit = new(int64(numRequestedGPUs))
 
 	return resources
 }

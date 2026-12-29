@@ -63,8 +63,8 @@ func optionsPacket(records ...netflow.OptionsDataRecord) netflow.IPFIXPacket {
 		Version: 10,
 		FlowSets: []interface{}{
 			netflow.OptionsDataFlowSet{
-				FlowSetHeader: netflow.FlowSetHeader{Id: 257, Length: 20},
-				Records:       records,
+				Id: 257, Length: 20,
+				Records: records,
 			},
 		},
 	}
@@ -79,7 +79,7 @@ func TestDecodeApplications(t *testing.T) {
 	))
 	assert.Equal(t, []dpi.Application{
 		{ID: 100, Name: "HTTP", Description: "Hypertext Transfer Protocol"},
-		{ID: 100, Metadata: dpi.Metadata{
+		{ID: 100,
 			Category:            "browsing",
 			SubCategory:         "other",
 			ApplicationGroup:    "other",
@@ -89,8 +89,7 @@ func TestDecodeApplications(t *testing.T) {
 			TrafficClass:        "transactional-data",
 			BusinessRelevance:   "default",
 			ApplicationSet:      "general-browsing",
-			ApplicationFamily:   "encrypted",
-		}},
+			ApplicationFamily:   "encrypted"},
 	}, apps, "null padding is trimmed, fields of other enterprises are ignored and records without an id are skipped")
 }
 
@@ -131,7 +130,7 @@ func TestDecodeApplications_netflowV9(t *testing.T) {
 		Version: 9,
 		FlowSets: []interface{}{
 			netflow.OptionsDataFlowSet{
-				FlowSetHeader: netflow.FlowSetHeader{Id: 257, Length: 20},
+				Id: 257, Length: 20,
 				Records: []netflow.OptionsDataRecord{
 					{
 						ScopesValues: []netflow.DataField{systemScope},
@@ -168,7 +167,7 @@ func TestDecodeApplications_netflowV9(t *testing.T) {
 
 	assert.Equal(t, []dpi.Application{
 		{ID: 100, Name: "HTTP", Description: "Hypertext Transfer Protocol"},
-		{ID: 100, Metadata: dpi.Metadata{
+		{ID: 100,
 			Category:            "browsing",
 			SubCategory:         "other",
 			ApplicationGroup:    "other",
@@ -178,8 +177,7 @@ func TestDecodeApplications_netflowV9(t *testing.T) {
 			TrafficClass:        "transactional-data",
 			BusinessRelevance:   "default",
 			ApplicationSet:      "general-browsing",
-			ApplicationFamily:   "encrypted",
-		}},
+			ApplicationFamily:   "encrypted"},
 	}, DecodeApplications(packet), "the id is read from the option fields, Cisco fields are matched by their v9 numbers and scope values are ignored")
 }
 

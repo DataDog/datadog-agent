@@ -124,11 +124,9 @@ func (f *fixture) expectUpdateDatadogMetricStatusAction(datadogMetric *unstructu
 func newFakeDatadogMetric(ns, name, query string, status datadoghq.DatadogMetricStatus) (obj *unstructured.Unstructured, ddm *datadoghq.DatadogMetric) {
 	obj = &unstructured.Unstructured{}
 	ddm = &datadoghq.DatadogMetric{
-		TypeMeta: metaDDM,
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: ns,
-		},
+		TypeMeta:  metaDDM,
+		Name:      name,
+		Namespace: ns,
 		Spec: datadoghq.DatadogMetricSpec{
 			Query: query,
 		},

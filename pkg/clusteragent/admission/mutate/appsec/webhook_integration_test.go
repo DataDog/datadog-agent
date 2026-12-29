@@ -134,12 +134,10 @@ func newTestWebhook(patterns []appsecconfig.SidecarInjectionPattern) *Webhook {
 // newGatewayPod creates a pod that looks like it belongs to a gateway
 func newGatewayPod(name, namespace, gatewayClassName string) *corev1.Pod {
 	return &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: namespace,
-			Labels: map[string]string{
-				gatewayClassNamePodLabel: gatewayClassName,
-			},
+		Name:      name,
+		Namespace: namespace,
+		Labels: map[string]string{
+			gatewayClassNamePodLabel: gatewayClassName,
 		},
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{
@@ -194,10 +192,8 @@ func TestAppsecWebhookIntegration(t *testing.T) {
 		},
 		"pod without gateway class label should not be mutated": {
 			pod: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "regular-pod",
-					Namespace: testNamespace,
-				},
+				Name:      "regular-pod",
+				Namespace: testNamespace,
 				Spec: corev1.PodSpec{
 					Containers: []corev1.Container{
 						{Name: "app", Image: "nginx:latest"},

@@ -13,17 +13,13 @@ import manager "github.com/DataDog/ebpf-manager"
 func getSysCtlProbes(cgroup2MountPoint string) []*manager.Probe {
 	return []*manager.Probe{
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: SysCtlProbeFunctionName,
-			},
-			CGroupPath: cgroup2MountPoint,
+			UID:          SecurityAgentUID,
+			EBPFFuncName: SysCtlProbeFunctionName,
+			CGroupPath:   cgroup2MountPoint,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_proc_sys_call_handler",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_proc_sys_call_handler",
 		},
 	}
 }

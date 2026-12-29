@@ -6,7 +6,6 @@
 package hosttags
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -101,7 +100,7 @@ func TestHostTagProviderStripsInfraModeTag(t *testing.T) {
 			}
 			assert.Contains(t, tagList, "tag1:value1")
 
-			hostMetaTags := hostMetadataUtils.Get(context.TODO(), false, pkgconfigsetup.Datadog(), true).System
+			hostMetaTags := hostMetadataUtils.Get(t.Context(), false, pkgconfigsetup.Datadog(), true).System
 			assert.Contains(t, hostMetaTags, "infra_mode:"+mode)
 		})
 	}

@@ -12,7 +12,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/autoinstrumentation/libraryinjection"
 )
@@ -39,11 +38,11 @@ func TestPodPatcher_AddVolume(t *testing.T) {
 		{
 			name: "replace volume with same name",
 			existingVolumes: []corev1.Volume{
-				{Name: "vol1", VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/old"}}},
+				{Name: "vol1", HostPath: &corev1.HostPathVolumeSource{Path: "/old"}},
 			},
 			volumeToAdd: corev1.Volume{Name: "vol1", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
 			expectedVolumes: []corev1.Volume{
-				{Name: "vol1", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+				{Name: "vol1", EmptyDir: &corev1.EmptyDirVolumeSource{}},
 			},
 		},
 	}
@@ -51,8 +50,8 @@ func TestPodPatcher_AddVolume(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			pod := &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{Name: "test-pod"},
-				Spec:       corev1.PodSpec{Volumes: tt.existingVolumes},
+				Name: "test-pod",
+				Spec: corev1.PodSpec{Volumes: tt.existingVolumes},
 			}
 			patcher := libraryinjection.NewPodPatcher(pod, nil)
 			patcher.AddVolume(tt.volumeToAdd)
@@ -67,7 +66,7 @@ func TestPodPatcher_AddVolume(t *testing.T) {
 
 func TestPodPatcher_AddVolumeMount_WithFilter(t *testing.T) {
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-pod"},
+		Name: "test-pod",
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{
 				{Name: "app"},
@@ -99,7 +98,7 @@ func TestPodPatcher_AddVolumeMount_WithFilter(t *testing.T) {
 
 func TestPodPatcher_AddVolumeMount_Replaces(t *testing.T) {
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-pod"},
+		Name: "test-pod",
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{
 				{
@@ -124,7 +123,7 @@ func TestPodPatcher_AddVolumeMount_Replaces(t *testing.T) {
 
 func TestPodPatcher_AddVolumeMountWithTarget(t *testing.T) {
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-pod"},
+		Name: "test-pod",
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{
 				{Name: "app"},
@@ -144,7 +143,7 @@ func TestPodPatcher_AddVolumeMountWithTarget(t *testing.T) {
 
 func TestPodPatcher_AddEnvVar_DoesNotOverwrite(t *testing.T) {
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-pod"},
+		Name: "test-pod",
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{
 				{
@@ -167,7 +166,7 @@ func TestPodPatcher_AddEnvVar_DoesNotOverwrite(t *testing.T) {
 
 func TestPodPatcher_AddEnvVar_Prepends(t *testing.T) {
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-pod"},
+		Name: "test-pod",
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{
 				{
@@ -231,7 +230,7 @@ func TestPodPatcher_AddEnvVarWithJoin(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			pod := &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{Name: "test-pod"},
+				Name: "test-pod",
 				Spec: corev1.PodSpec{
 					Containers: []corev1.Container{
 						{Name: "app", Env: tt.existingEnv},
@@ -283,8 +282,8 @@ func TestPodPatcher_AddInitContainer(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			pod := &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{Name: "test-pod"},
-				Spec:       corev1.PodSpec{InitContainers: tt.existingInits},
+				Name: "test-pod",
+				Spec: corev1.PodSpec{InitContainers: tt.existingInits},
 			}
 
 			patcher := libraryinjection.NewPodPatcher(pod, nil)

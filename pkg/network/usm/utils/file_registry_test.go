@@ -38,7 +38,7 @@ func TestClearSanity(t *testing.T) {
 	path2, pathID2 := createTempTestFile(t, "foobar2")
 
 	path1Pids := make([]uint32, 0)
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		target := fmt.Sprintf("%s-%d", path1, i)
 		createSymlink(t, path1, target)
 		cmd, err := testutil.OpenFromAnotherProcess(t, target)
@@ -47,7 +47,7 @@ func TestClearSanity(t *testing.T) {
 		_ = r.Register(target, uint32(cmd.Process.Pid), verifyPIDInFilePath(t), verifyPIDInFilePath(t), IgnoreCB)
 	}
 	path2Pids := make([]uint32, 0)
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		target := fmt.Sprintf("%s-%d", path2, i)
 		createSymlink(t, path2, target)
 		cmd, err := testutil.OpenFromAnotherProcess(t, target)
@@ -83,7 +83,7 @@ func TestClearLeakedPathID(t *testing.T) {
 	path2, pathID2 := createTempTestFile(t, "foobar2")
 
 	path1Pids := make([]uint32, 0)
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		target := fmt.Sprintf("%s-%d", path1, i)
 		createSymlink(t, path1, target)
 		cmd, err := testutil.OpenFromAnotherProcess(t, target)

@@ -59,6 +59,13 @@ GOARCH=amd64 dda inv host-profiler.build
 GOARCH=arm64 dda inv host-profiler.build
 ```
 
+CI ships a static binary built with Bazel. To build the same target, optionally for another architecture:
+
+```bash
+dda inv host-profiler.build --enable-bazel
+dda inv host-profiler.build --enable-bazel --arch arm64
+```
+
 **Note**: This must be run on a Linux system or in a Linux build environment, as the binary includes Linux-specific eBPF dependencies.
 
 ## Development

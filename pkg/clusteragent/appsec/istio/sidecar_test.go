@@ -8,14 +8,12 @@
 package istio
 
 import (
-	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -37,18 +35,14 @@ func newTestIstioSidecarPattern(t *testing.T) *istioGatewaySidecarPattern {
 	client := dynamicfake.NewSimpleDynamicClient(scheme)
 
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Processor: appsecconfig.Processor{
-				ServiceName: "appsec-processor",
-				Namespace:   "datadog",
-				Port:        8080,
-			},
+		Processor: appsecconfig.Processor{
+			ServiceName: "appsec-processor",
+			Namespace:   "datadog",
+			Port:        8080,
 		},
-		Injection: appsecconfig.Injection{
-			IstioNamespace:    "istio-system",
-			CommonLabels:      map[string]string{"app": "datadog"},
-			CommonAnnotations: map[string]string{"managed-by": "datadog"},
-		},
+		IstioNamespace:    "istio-system",
+		CommonLabels:      map[string]string{"app": "datadog"},
+		CommonAnnotations: map[string]string{"managed-by": "datadog"},
 	}
 
 	basePattern := newTestIstioPattern(client, logger, config)
@@ -61,12 +55,10 @@ func newTestIstioSidecarPattern(t *testing.T) *istioGatewaySidecarPattern {
 // newTestPod creates a test pod with gateway class label
 func newTestPodForSidecar(name, namespace, gatewayClassName string) *corev1.Pod {
 	return &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: namespace,
-			Labels: map[string]string{
-				gatewayClassNamePodLabel: gatewayClassName,
-			},
+		Name:      name,
+		Namespace: namespace,
+		Labels: map[string]string{
+			gatewayClassNamePodLabel: gatewayClassName,
 		},
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{
@@ -80,7 +72,7 @@ func newTestPodForSidecar(name, namespace, gatewayClassName string) *corev1.Pod 
 }
 
 func TestSidecarPattern_Added_IsNoOp(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	pattern := newTestIstioSidecarPattern(t)
 
 	gwClass := newTestGatewayClass("istio", istioGatewayControllerName)
@@ -285,11 +277,9 @@ func TestSidecarPattern_IsPodEligible(t *testing.T) {
 		{
 			name: "not eligible when pod has no gateway class label",
 			pod: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "test-pod",
-					Namespace: "default",
-					Labels:    map[string]string{},
-				},
+				Name:      "test-pod",
+				Namespace: "default",
+				Labels:    map[string]string{},
 			},
 			setupMock: func(_ *dynamicfake.FakeDynamicClient) {
 				// Should not call get since label is missing

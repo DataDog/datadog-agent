@@ -81,11 +81,9 @@ func getSNMPTrapsRulesToCheck(config config.Component) []ruleToCheck {
 
 	return []ruleToCheck{
 		{
-			firewallRule: firewallRule{
-				protocol: "UDP",
-				destPort: config.GetString("network_devices.snmp_traps.port"),
-			},
-			source: "snmp_traps",
+			protocol: "UDP",
+			destPort: config.GetString("network_devices.snmp_traps.port"),
+			source:   "snmp_traps",
 		},
 	}
 }
@@ -114,11 +112,9 @@ func getNetflowRulesToCheck(config config.Component) []ruleToCheck {
 		}
 
 		rulesToCheck = append(rulesToCheck, ruleToCheck{
-			firewallRule: firewallRule{
-				protocol: "UDP",
-				destPort: strconv.FormatUint(uint64(destPort), 10),
-			},
-			source: fmt.Sprintf("netflow (%s)", flowTypeDetail.Name()),
+			protocol: "UDP",
+			destPort: strconv.FormatUint(uint64(destPort), 10),
+			source:   fmt.Sprintf("netflow (%s)", flowTypeDetail.Name()),
 		})
 	}
 	return rulesToCheck

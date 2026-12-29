@@ -39,11 +39,9 @@ func TestProcessArgsFlags(t *testing.T) {
 				ArgsEntry: &argsEntry,
 			},
 		},
-		BaseEvent: model.BaseEvent{
-			FieldHandlers: &EBPFFieldHandlers{
-				resolvers: &resolvers.EBPFResolvers{
-					ProcessResolver: resolver,
-				},
+		FieldHandlers: &EBPFFieldHandlers{
+			resolvers: &resolvers.EBPFResolvers{
+				ProcessResolver: resolver,
 			},
 		},
 	}
@@ -102,11 +100,9 @@ func TestProcessArgsOptions(t *testing.T) {
 				ArgsEntry: &argsEntry,
 			},
 		},
-		BaseEvent: model.BaseEvent{
-			FieldHandlers: &EBPFFieldHandlers{
-				resolvers: &resolvers.EBPFResolvers{
-					ProcessResolver: resolver,
-				},
+		FieldHandlers: &EBPFFieldHandlers{
+			resolvers: &resolvers.EBPFResolvers{
+				ProcessResolver: resolver,
 			},
 		},
 	}

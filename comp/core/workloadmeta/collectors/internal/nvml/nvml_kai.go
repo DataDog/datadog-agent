@@ -441,8 +441,8 @@ func (c *collector) kaiGPUGroupReservations(pods []*workloadmeta.KubernetesPod, 
 			continue
 		}
 		candidates = append(candidates, reservationCandidate{
-			kaiReservation: kaiReservation{uuid: uuid, createdAt: pod.CreationTimestamp},
-			group:          group,
+			uuid: uuid, createdAt: pod.CreationTimestamp,
+			group: group,
 		})
 	}
 	if len(candidates) == 0 {

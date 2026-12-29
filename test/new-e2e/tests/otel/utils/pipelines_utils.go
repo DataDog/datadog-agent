@@ -882,18 +882,16 @@ func createCalendarApp(ctx context.Context, s OTelTestSuite, ust bool, service s
 
 	otlpEndpoint := fmt.Sprintf("http://%v:4317", s.Env().Agent.LinuxNodeAgent.LabelSelectors["app"])
 	serviceSpec := &corev1.Service{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: name,
-			Labels: map[string]string{
-				"helm.sh/chart":                "calendar-rest-go-0.1.0",
-				"app.kubernetes.io/name":       name,
-				"app.kubernetes.io/instance":   name,
-				"app.kubernetes.io/version":    "0.15",
-				"app.kubernetes.io/managed-by": "Helm",
-			},
-			Annotations: map[string]string{
-				"openshift.io/deployment.name": "openshift",
-			},
+		Name: name,
+		Labels: map[string]string{
+			"helm.sh/chart":                "calendar-rest-go-0.1.0",
+			"app.kubernetes.io/name":       name,
+			"app.kubernetes.io/instance":   name,
+			"app.kubernetes.io/version":    "0.15",
+			"app.kubernetes.io/managed-by": "Helm",
+		},
+		Annotations: map[string]string{
+			"openshift.io/deployment.name": "openshift",
 		},
 		Spec: corev1.ServiceSpec{
 			Type: corev1.ServiceTypeClusterIP,
@@ -912,18 +910,16 @@ func createCalendarApp(ctx context.Context, s OTelTestSuite, ust bool, service s
 		},
 	}
 	deploymentSpec := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: name,
-			Labels: map[string]string{
-				"helm.sh/chart":                "calendar-rest-go-0.1.0",
-				"app.kubernetes.io/name":       name,
-				"app.kubernetes.io/instance":   name,
-				"app.kubernetes.io/version":    "0.15",
-				"app.kubernetes.io/managed-by": "Helm",
-			},
-			Annotations: map[string]string{
-				"openshift.io/deployment.name": "openshift",
-			},
+		Name: name,
+		Labels: map[string]string{
+			"helm.sh/chart":                "calendar-rest-go-0.1.0",
+			"app.kubernetes.io/name":       name,
+			"app.kubernetes.io/instance":   name,
+			"app.kubernetes.io/version":    "0.15",
+			"app.kubernetes.io/managed-by": "Helm",
+		},
+		Annotations: map[string]string{
+			"openshift.io/deployment.name": "openshift",
 		},
 		Spec: appsv1.DeploymentSpec{
 			Replicas: &replicas,
@@ -954,19 +950,15 @@ func createCalendarApp(ctx context.Context, s OTelTestSuite, ust bool, service s
 							ContainerPort: 9090,
 						}},
 						LivenessProbe: &corev1.Probe{
-							ProbeHandler: corev1.ProbeHandler{
-								HTTPGet: &corev1.HTTPGetAction{
-									Path: "/calendar",
-									Port: intstr.FromString("http"),
-								},
+							HTTPGet: &corev1.HTTPGetAction{
+								Path: "/calendar",
+								Port: intstr.FromString("http"),
 							},
 						},
 						ReadinessProbe: &corev1.Probe{
-							ProbeHandler: corev1.ProbeHandler{
-								HTTPGet: &corev1.HTTPGetAction{
-									Path: "/calendar",
-									Port: intstr.FromString("http"),
-								},
+							HTTPGet: &corev1.HTTPGetAction{
+								Path: "/calendar",
+								Port: intstr.FromString("http"),
 							},
 						},
 						Env: getCalendarAppEnvVars(name, otlpEndpoint, ust, service),

@@ -54,7 +54,7 @@ func main() {
 		log.Fatalf("could not read from stdin: %s", err)
 	}
 
-	for i := 0; i < reqCount; i++ {
+	for i := range reqCount {
 		req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("https://%s/%d/request-%d", serverAddr, http.StatusOK, i), nil)
 		if err != nil {
 			log.Fatalf("could not generate HTTP request: %s", err)

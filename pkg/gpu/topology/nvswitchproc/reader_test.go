@@ -22,8 +22,6 @@ func writeProcFile(t *testing.T, root, relPath, content string) {
 	require.NoError(t, os.WriteFile(full, []byte(content), 0o644))
 }
 
-func int32Ptr(v int32) *int32 { return &v }
-
 func TestReadAtPlatforms(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -59,10 +57,10 @@ func TestReadAtPlatforms(t *testing.T) {
 				writeProcFile(t, root, "driver/nvidia-nvswitch/devices/README", "ignored\n")
 			},
 			want: []Switch{
-				{PCIBusID: "0000:cf:00.0", UUID: "SWX-179F3529-BB47-9286-9084-5EFCD1CD5E00", BIOSVersion: "96.10.6d.00.01", PhysicalID: int32Ptr(0)},
-				{PCIBusID: "0000:d0:00.0", UUID: "SWX-BB65237F-7D01-C545-06B8-C78A6C366DD2", BIOSVersion: "96.10.6d.00.01", PhysicalID: int32Ptr(1)},
-				{PCIBusID: "0000:d1:00.0", UUID: "SWX-95693B77-8B75-774B-3BFF-4DE174A00EC5", BIOSVersion: "96.10.6d.00.01", PhysicalID: int32Ptr(2)},
-				{PCIBusID: "0000:d2:00.0", UUID: "SWX-30936E9C-B8CD-A986-AED2-6AAD9BE67715", BIOSVersion: "96.10.6d.00.01", PhysicalID: int32Ptr(3)},
+				{PCIBusID: "0000:cf:00.0", UUID: "SWX-179F3529-BB47-9286-9084-5EFCD1CD5E00", BIOSVersion: "96.10.6d.00.01", PhysicalID: new(int32(0))},
+				{PCIBusID: "0000:d0:00.0", UUID: "SWX-BB65237F-7D01-C545-06B8-C78A6C366DD2", BIOSVersion: "96.10.6d.00.01", PhysicalID: new(int32(1))},
+				{PCIBusID: "0000:d1:00.0", UUID: "SWX-95693B77-8B75-774B-3BFF-4DE174A00EC5", BIOSVersion: "96.10.6d.00.01", PhysicalID: new(int32(2))},
+				{PCIBusID: "0000:d2:00.0", UUID: "SWX-30936E9C-B8CD-A986-AED2-6AAD9BE67715", BIOSVersion: "96.10.6d.00.01", PhysicalID: new(int32(3))},
 			},
 		},
 		{
@@ -76,9 +74,9 @@ func TestReadAtPlatforms(t *testing.T) {
 					"BIOS Version: 92.10.18.00.01\nUUID: SWX-50EC9B42-6D1C-D841-AADB-8CA620D36598\nPhysical location ID: 000a\n")
 			},
 			want: []Switch{
-				{PCIBusID: "0000:80:1a.0", UUID: "SWX-41E2FC1E-79BD-74C1-1ED6-F83D65460D2D", BIOSVersion: "92.10.18.00.01", PhysicalID: int32Ptr(8)},
-				{PCIBusID: "0000:80:1b.0", UUID: "SWX-879E5B30-E0D8-3DF0-C1A8-23640572D501", BIOSVersion: "92.10.18.00.01", PhysicalID: int32Ptr(9)},
-				{PCIBusID: "0000:80:1c.0", UUID: "SWX-50EC9B42-6D1C-D841-AADB-8CA620D36598", BIOSVersion: "92.10.18.00.01", PhysicalID: int32Ptr(10)},
+				{PCIBusID: "0000:80:1a.0", UUID: "SWX-41E2FC1E-79BD-74C1-1ED6-F83D65460D2D", BIOSVersion: "92.10.18.00.01", PhysicalID: new(int32(8))},
+				{PCIBusID: "0000:80:1b.0", UUID: "SWX-879E5B30-E0D8-3DF0-C1A8-23640572D501", BIOSVersion: "92.10.18.00.01", PhysicalID: new(int32(9))},
+				{PCIBusID: "0000:80:1c.0", UUID: "SWX-50EC9B42-6D1C-D841-AADB-8CA620D36598", BIOSVersion: "92.10.18.00.01", PhysicalID: new(int32(10))},
 			},
 		},
 		{

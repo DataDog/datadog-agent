@@ -14,16 +14,13 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 
-	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
+	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common/testutil"
 )
 
 func TestVolumeMount(t *testing.T) {
 	mount := volumeMount{
-		VolumeMount: corev1.VolumeMount{
-			Name:      "volume",
-			MountPath: "/banana",
-		},
+		Name:      "volume",
+		MountPath: "/banana",
 	}
 
 	t.Run("initial volume mount", func(t *testing.T) {
@@ -68,25 +65,23 @@ func TestInitContainer(t *testing.T) {
 	}
 
 	c := initContainer{
-		Container: corev1.Container{
-			Name: "foo",
-		},
+		Name: "foo",
 		Mutators: []containerMutator{
 			containerResourceRequirements{resources},
 			containerSecurityContext{&corev1.SecurityContext{
-				Privileged: pointer.Ptr(true),
+				Privileged: new(true),
 			}},
 		},
 	}
 
-	pod := common.FakePod("pod")
+	pod := testutil.FakePod("pod")
 	require.NoError(t, c.mutatePod(pod))
 	require.Equal(t, []corev1.Container{
 		{
 			Name:      "foo",
 			Resources: resources,
 			SecurityContext: &corev1.SecurityContext{
-				Privileged: pointer.Ptr(true),
+				Privileged: new(true),
 			},
 		},
 	}, pod.Spec.InitContainers)

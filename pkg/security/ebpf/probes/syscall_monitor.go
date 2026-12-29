@@ -33,22 +33,16 @@ func SyscallUsageFunctionNames() []string {
 func getSyscallMonitorProbes() []*manager.Probe {
 	return []*manager.Probe{
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "sys_enter",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "sys_enter",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: SyscallUsageSysEnterFunctionName,
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: SyscallUsageSysEnterFunctionName,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: SyscallUsageTickerFunctionName,
-			},
+			UID:               SecurityAgentUID,
+			EBPFFuncName:      SyscallUsageTickerFunctionName,
 			SampleFrequency:   1,
 			PerfEventType:     unix.PERF_TYPE_SOFTWARE,
 			PerfEventConfig:   unix.PERF_COUNT_SW_CPU_CLOCK,
@@ -62,10 +56,8 @@ func SyscallUsageSelectors() []manager.ProbesSelector {
 	var selectors []manager.ProbesSelector
 	for _, funcName := range SyscallUsageFunctionNames() {
 		selectors = append(selectors, &manager.ProbeSelector{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: funcName,
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: funcName,
 		})
 	}
 	return selectors

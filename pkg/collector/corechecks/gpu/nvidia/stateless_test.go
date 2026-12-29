@@ -121,17 +121,17 @@ func TestAllECCAPIHandlers(t *testing.T) {
 		BThresholdExceeded:      112,
 	}
 	sramExpectedMetrics := []Metric{
-		{baseSample: baseSample{tags: []string{"memory_location:sram"}}, Name: "errors.ecc.corrected.total", Value: 101, Type: metrics.GaugeType},
-		{baseSample: baseSample{tags: []string{"memory_location:sram"}}, Name: "errors.ecc.corrected.volatile", Value: 102, Type: metrics.GaugeType},
-		{baseSample: baseSample{tags: []string{"memory_location:sram", "error_subtype:parity"}}, Name: "errors.ecc.sram.uncorrected_by_subtype.total", Value: 103, Type: metrics.GaugeType},
-		{baseSample: baseSample{tags: []string{"memory_location:sram", "error_subtype:parity"}}, Name: "errors.ecc.sram.uncorrected_by_subtype.volatile", Value: 104, Type: metrics.GaugeType},
-		{baseSample: baseSample{tags: []string{"memory_location:sram", "error_subtype:secded"}}, Name: "errors.ecc.sram.uncorrected_by_subtype.total", Value: 105, Type: metrics.GaugeType},
-		{baseSample: baseSample{tags: []string{"memory_location:sram", "error_subtype:secded"}}, Name: "errors.ecc.sram.uncorrected_by_subtype.volatile", Value: 106, Type: metrics.GaugeType},
-		{baseSample: baseSample{tags: []string{"memory_location:l2_cache"}}, Name: "errors.ecc.uncorrected.total", Value: 107, Type: metrics.GaugeType},
-		{baseSample: baseSample{tags: []string{"memory_location:sm"}}, Name: "errors.ecc.uncorrected.total", Value: 108, Type: metrics.GaugeType},
-		{baseSample: baseSample{tags: []string{"memory_location:pcie"}}, Name: "errors.ecc.uncorrected.total", Value: 109, Type: metrics.GaugeType},
-		{baseSample: baseSample{tags: []string{"memory_location:microcontroller"}}, Name: "errors.ecc.uncorrected.total", Value: 110, Type: metrics.GaugeType},
-		{baseSample: baseSample{tags: []string{"memory_location:other"}}, Name: "errors.ecc.uncorrected.total", Value: 111, Type: metrics.GaugeType},
+		{tags: []string{"memory_location:sram"}, Name: "errors.ecc.corrected.total", Value: 101, Type: metrics.GaugeType},
+		{tags: []string{"memory_location:sram"}, Name: "errors.ecc.corrected.volatile", Value: 102, Type: metrics.GaugeType},
+		{tags: []string{"memory_location:sram", "error_subtype:parity"}, Name: "errors.ecc.sram.uncorrected_by_subtype.total", Value: 103, Type: metrics.GaugeType},
+		{tags: []string{"memory_location:sram", "error_subtype:parity"}, Name: "errors.ecc.sram.uncorrected_by_subtype.volatile", Value: 104, Type: metrics.GaugeType},
+		{tags: []string{"memory_location:sram", "error_subtype:secded"}, Name: "errors.ecc.sram.uncorrected_by_subtype.total", Value: 105, Type: metrics.GaugeType},
+		{tags: []string{"memory_location:sram", "error_subtype:secded"}, Name: "errors.ecc.sram.uncorrected_by_subtype.volatile", Value: 106, Type: metrics.GaugeType},
+		{tags: []string{"memory_location:l2_cache"}, Name: "errors.ecc.uncorrected.total", Value: 107, Type: metrics.GaugeType},
+		{tags: []string{"memory_location:sm"}, Name: "errors.ecc.uncorrected.total", Value: 108, Type: metrics.GaugeType},
+		{tags: []string{"memory_location:pcie"}, Name: "errors.ecc.uncorrected.total", Value: 109, Type: metrics.GaugeType},
+		{tags: []string{"memory_location:microcontroller"}, Name: "errors.ecc.uncorrected.total", Value: 110, Type: metrics.GaugeType},
+		{tags: []string{"memory_location:other"}, Name: "errors.ecc.uncorrected.total", Value: 111, Type: metrics.GaugeType},
 		{Name: "errors.ecc.sram.threshold_exceeded", Value: 1, Type: metrics.GaugeType},
 	}
 
@@ -140,10 +140,10 @@ func TestAllECCAPIHandlers(t *testing.T) {
 	}
 	legacyMetric := func(errorType, counterType, memoryLocation string, value uint64) Metric {
 		return Metric{
-			baseSample: baseSample{tags: []string{"memory_location:" + memoryLocation}},
-			Name:       fmt.Sprintf("errors.ecc.%s.%s", errorType, counterType),
-			Value:      float64(value),
-			Type:       metrics.GaugeType,
+			tags:  []string{"memory_location:" + memoryLocation},
+			Name:  fmt.Sprintf("errors.ecc.%s.%s", errorType, counterType),
+			Value: float64(value),
+			Type:  metrics.GaugeType,
 		}
 	}
 
@@ -1094,8 +1094,7 @@ func TestClockThrottleReasonMetrics(t *testing.T) {
 			metricsOut := requireMetrics(t, clockThrottleReasonMetrics(test.reasons))
 
 			for _, metric := range metricsOut {
-				if strings.HasPrefix(metric.Name, "clock.throttle_reasons.") {
-					metricReason := strings.TrimPrefix(metric.Name, "clock.throttle_reasons.")
+				if metricReason, ok := strings.CutPrefix(metric.Name, "clock.throttle_reasons."); ok {
 
 					if metricReason == test.expectedReason {
 						require.Equal(t, 1.0, metric.Value, "expected metric %s to be 1.0", metric.Name)
@@ -1509,18 +1508,18 @@ func TestRecoveryActionTagValue(t *testing.T) {
 
 func TestMIGCoreLimit(t *testing.T) {
 	api := findAPICallByName(t, createStatelessAPIs(&CollectorDependencies{}), "mig_core_limit")
-	migParent := &safenvml.PhysicalDevice{DeviceInfo: safenvml.DeviceInfo{CoreCount: 7 * 132}, MIGChildren: []*safenvml.MIGDevice{{}}}
+	migParent := &safenvml.PhysicalDevice{CoreCount: 7 * 132, MIGChildren: []*safenvml.MIGDevice{{}}}
 
 	for _, tc := range []struct {
 		name      string
 		device    safenvml.Device
 		wantCores float64 // 0 when unsupported
 	}{
-		{name: "MIG device", device: &safenvml.MIGDevice{DeviceInfo: safenvml.DeviceInfo{CoreCount: 132}, Parent: migParent}, wantCores: 132},
+		{name: "MIG device", device: &safenvml.MIGDevice{CoreCount: 132, Parent: migParent}, wantCores: 132},
 		{name: "MIG parent", device: migParent, wantCores: 7 * 132},
-		{name: "MIG mode without MIG devices", device: &safenvml.PhysicalDevice{DeviceInfo: safenvml.DeviceInfo{CoreCount: 924}, HasMIGFeatureEnabled: true}, wantCores: 924},
+		{name: "MIG mode without MIG devices", device: &safenvml.PhysicalDevice{CoreCount: 924, HasMIGFeatureEnabled: true}, wantCores: 924},
 		// reported by the sampling collector
-		{name: "regular GPU", device: &safenvml.PhysicalDevice{DeviceInfo: safenvml.DeviceInfo{CoreCount: 16896}}},
+		{name: "regular GPU", device: &safenvml.PhysicalDevice{CoreCount: 16896}},
 		{name: "unknown core count", device: &safenvml.MIGDevice{Parent: migParent}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

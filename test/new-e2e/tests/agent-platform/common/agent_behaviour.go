@@ -83,7 +83,9 @@ func CheckAgentBehaviour(t *testing.T, client *TestClient) {
 		statusOutput := client.AgentClient.Status().Content
 		require.Contains(tt, statusOutput, "Forwarder")
 		require.Contains(tt, statusOutput, "Host Info")
-		require.Contains(tt, statusOutput, "DogStatsD")
+		// With data_plane.enabled, the default on hosts that ship ADP, the core Agent shows an Agent
+		// Data Plane section instead of its own DogStatsD section.
+		require.Regexp(tt, `DogStatsD|Agent Data Plane`, statusOutput)
 	})
 
 	t.Run("status command no errors", func(tt *testing.T) {

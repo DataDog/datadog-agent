@@ -95,7 +95,7 @@ func openRegular(root *os.Root, name string, limit int64) (*dbFile, error) {
 			if err != nil {
 				return nil, err
 			}
-			return &dbFile{LimitedReader: io.LimitedReader{R: f, N: info.Size()}, f: f}, nil
+			return &dbFile{R: f, N: info.Size(), f: f}, nil
 		case mode&fs.ModeSymlink != 0:
 			// os.Root opens the last element with O_NOFOLLOW, so O_PATH
 			// opens a link itself.
@@ -133,8 +133,7 @@ func reopen(p *os.File, name string) (*os.File, error) {
 	}
 	f, err := os.OpenFile(link, os.O_RDONLY|unix.O_NONBLOCK, 0)
 	if err != nil {
-		var pe *fs.PathError
-		if errors.As(err, &pe) {
+		if pe, ok := errors.AsType[*fs.PathError](err); ok {
 			err = pe.Err
 		}
 		return nil, &fs.PathError{Op: "open", Path: name, Err: err}

@@ -534,11 +534,9 @@ func TestActionSetVariableTTL(t *testing.T) {
 		event.Type = uint32(model.FileOpenEventType)
 		processCacheEntry := &model.ProcessCacheEntry{}
 		event.ProcessContext = &model.ProcessContext{
-			Process: model.Process{
-				ContainerContext: model.ContainerContext{
-					Releasable:  &model.Releasable{},
-					ContainerID: "0123456789abcdef",
-				},
+			ContainerContext: model.ContainerContext{
+				Releasable:  &model.Releasable{},
+				ContainerID: "0123456789abcdef",
 			},
 		}
 		event.ProcessCacheEntry = processCacheEntry
@@ -1188,13 +1186,7 @@ func TestActionSetVariableInherited(t *testing.T) {
 	event := model.NewFakeEvent()
 	event.Type = uint32(model.FileOpenEventType)
 	event.ProcessCacheEntry = &model.ProcessCacheEntry{
-		ProcessContext: model.ProcessContext{
-			Process: model.Process{
-				PIDContext: model.PIDContext{
-					Pid: 1,
-				},
-			},
-		},
+		Pid: 1,
 	}
 	event.SetFieldValue("open.file.path", "/tmp/guess")
 
@@ -1223,14 +1215,8 @@ func TestActionSetVariableInherited(t *testing.T) {
 	event2 := model.NewFakeEvent()
 	event2.Type = uint32(model.FileOpenEventType)
 	event2.ProcessCacheEntry = &model.ProcessCacheEntry{
-		ProcessContext: model.ProcessContext{
-			Process: model.Process{
-				PIDContext: model.PIDContext{
-					Pid: 2,
-				},
-			},
-			Ancestor: event.ProcessCacheEntry,
-		},
+		Pid:      2,
+		Ancestor: event.ProcessCacheEntry,
 	}
 	event2.SetFieldValue("open.file.path", "/tmp/guess2")
 
@@ -1477,14 +1463,8 @@ func TestActionSetVariableInheritedFilter(t *testing.T) {
 
 func newFakeProcessCacheEntry(pid uint32, ancestor *model.ProcessCacheEntry) *model.ProcessCacheEntry {
 	return &model.ProcessCacheEntry{
-		ProcessContext: model.ProcessContext{
-			Process: model.Process{
-				PIDContext: model.PIDContext{
-					Pid: pid,
-				},
-			},
-			Ancestor: ancestor,
-		},
+		Pid:      pid,
+		Ancestor: ancestor,
 	}
 }
 
@@ -1939,13 +1919,7 @@ func TestActionSetVariableJSONNumbers(t *testing.T) {
 		require.NoError(t, errs.ErrorOrNil())
 
 		pce := &model.ProcessCacheEntry{
-			ProcessContext: model.ProcessContext{
-				Process: model.Process{
-					PIDContext: model.PIDContext{
-						Pid: 42,
-					},
-				},
-			},
+			Pid: 42,
 		}
 		event := fakeOpenEvent("/tmp/test", pce)
 		event.ProcessContext = &pce.ProcessContext
@@ -4086,11 +4060,9 @@ func TestActionSetVariableLength(t *testing.T) {
 	event.Type = uint32(model.FileOpenEventType)
 	processCacheEntry := &model.ProcessCacheEntry{}
 	event.ProcessContext = &model.ProcessContext{
-		Process: model.Process{
-			ContainerContext: model.ContainerContext{
-				Releasable:  &model.Releasable{},
-				ContainerID: "0123456789abcdef",
-			},
+		ContainerContext: model.ContainerContext{
+			Releasable:  &model.Releasable{},
+			ContainerID: "0123456789abcdef",
 		},
 	}
 	event.ProcessCacheEntry = processCacheEntry

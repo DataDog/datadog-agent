@@ -23,6 +23,7 @@ dd_agent_go_test(
     srcs = [
         "key_test.go",
         "task_test.go",
+        "verification_key_test.go",
     ],
     embed = [":types"],
     deps = [

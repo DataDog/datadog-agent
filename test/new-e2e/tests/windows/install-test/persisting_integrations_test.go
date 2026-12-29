@@ -623,7 +623,7 @@ func (s *baseAgentMSISuite) checkIntegrationInstall(vm *components.RemoteHost, i
 	if !assert.True(s.T(), strings.Contains(out, integration), "third party integration should be installed") {
 		// Check the MSI log for known transient failure modes to aid investigation
 		if content, readErr := readMSILog(msiLogFile); readErr == nil {
-			for _, line := range strings.Split(content, "\n") {
+			for line := range strings.SplitSeq(content, "\n") {
 				if strings.Contains(line, "DownloadHTTPError") {
 					s.T().Logf("NOTE: %s: TUF DownloadHTTPError detected — the post-upgrade integration restore failed because the download service was temporarily unavailable. This is a transient infrastructure flake unrelated to the MSI code. For a permanent fix, contact agent-delivery/agent-integrations.\n  %s", filepath.Base(msiLogFile), strings.TrimSpace(line))
 				}

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 
 	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
@@ -255,10 +256,14 @@ func (tb *Bench) WriteObserverOutput(path string, verbose bool) error {
 			}
 			oc.Anomalies = make([]ObserverAnomaly, len(corr.Anomalies))
 			for j, a := range corr.Anomalies {
+				sourceSeriesID := ""
+				if a.SourceRef != nil {
+					sourceSeriesID = strconv.FormatUint(uint64(*a.SourceRef), 10)
+				}
 				oc.Anomalies[j] = ObserverAnomaly{
 					Timestamp:      a.Timestamp,
 					Source:         a.Source.String(),
-					SourceSeriesID: a.SourceRef.CompactID(),
+					SourceSeriesID: sourceSeriesID,
 					Detector:       a.DetectorName,
 					Evidence:       a.Evidence,
 				}
@@ -292,7 +297,7 @@ func (tb *Bench) WriteObserverOutput(path string, verbose bool) error {
 			if a.SourceRef == nil {
 				continue
 			}
-			accepted = append(accepted, ObserverAnomaly{Timestamp: a.Timestamp, Source: a.Source.Key(), SourceSeriesID: a.SourceRef.CompactID(), Detector: a.DetectorName, Evidence: a.Evidence})
+			accepted = append(accepted, ObserverAnomaly{Timestamp: a.Timestamp, Source: a.Source.Key(), SourceSeriesID: strconv.FormatUint(uint64(*a.SourceRef), 10), Detector: a.DetectorName, Evidence: a.Evidence})
 		}
 		sort.Slice(accepted, func(i, j int) bool {
 			if accepted[i].Timestamp != accepted[j].Timestamp {

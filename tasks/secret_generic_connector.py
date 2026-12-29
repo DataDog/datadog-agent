@@ -43,7 +43,7 @@ def build(
             raise NotImplementedError("--enable-bazel does not support --output-bin")
         if arch_suffix:
             raise NotImplementedError(
-                "--enable-bazel does not support --arch-suffix yet. Ask agent-build about this need"
+                "--enable-bazel does not support --arch-suffix yet. Ask agent-devx about this need"
             )
         if race:
             raise NotImplementedError("--enable-bazel does not support --race. Use bazel build directly.")

@@ -113,12 +113,12 @@ func TestGetAutoscalerTags(t *testing.T) {
 		},
 		{
 			name:     "missing namespace",
-			resource: &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: workloadName}},
+			resource: &appsv1.Deployment{Name: workloadName},
 			want:     nil,
 		},
 		{
 			name:     "missing name",
-			resource: &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Namespace: workloadNamespace}},
+			resource: &appsv1.Deployment{Namespace: workloadNamespace},
 			want:     nil,
 		},
 		{

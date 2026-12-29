@@ -13,70 +13,48 @@ import manager "github.com/DataDog/ebpf-manager"
 func getNetDeviceProbes() []*manager.Probe {
 	return []*manager.Probe{
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_rtnl_create_link",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_rtnl_create_link",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_register_netdevice",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_register_netdevice",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_dev_get_valid_name",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_dev_get_valid_name",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_dev_new_index",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_dev_new_index",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "rethook_dev_new_index",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "rethook_dev_new_index",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_dev_index_reserve",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_dev_index_reserve",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "rethook_dev_index_reserve",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "rethook_dev_index_reserve",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook___dev_get_by_index",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook___dev_get_by_index",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "rethook_register_netdevice",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "rethook_register_netdevice",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_dev_change_net_namespace",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_dev_change_net_namespace",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook___dev_change_net_namespace",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook___dev_change_net_namespace",
 		},
 	}
 }

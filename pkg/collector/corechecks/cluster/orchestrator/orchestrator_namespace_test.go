@@ -14,7 +14,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -52,7 +51,7 @@ func TestGetOrchestratorInformerFactoryNamespace(t *testing.T) {
 		return u
 	}
 	deployment := func(namespace string) *appsv1.Deployment {
-		return &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "app"}}
+		return &appsv1.Deployment{Namespace: namespace, Name: "app"}
 	}
 	client := fake.NewSimpleClientset(deployment("datadog"), deployment("other")) //nolint:staticcheck // matches the other tests
 	dynamicClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
@@ -159,10 +158,9 @@ func TestPermissionCheckUsesNamespace(t *testing.T) {
 		namespaces = append(namespaces, action.GetNamespace())
 		return false, nil, nil
 	})
-	cb := &CollectorBundle{runCfg: &collectors.CollectorRunConfig{K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
+	cb := &CollectorBundle{runCfg: &collectors.CollectorRunConfig{
 		APIClient: &apiserver.APIClient{DynamicCl: dynamicClient},
-		Namespace: "datadog",
-	}}}
+		Namespace: "datadog"}}
 
 	assert.False(t, cb.isForbidden(gvr, false))
 	assert.False(t, cb.isForbidden(gvr, true))

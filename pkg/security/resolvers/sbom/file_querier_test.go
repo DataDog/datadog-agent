@@ -19,10 +19,10 @@ import (
 // /usr/bin/mount) and kept distinct otherwise.
 func TestQueryFileUsrMerge(t *testing.T) {
 	report := []sbomtypes.PackageWithInstalledFiles{
-		{Package: sbomtypes.Package{Name: "mount"}, InstalledFiles: []string{"/bin/mount"}},
-		{Package: sbomtypes.Package{Name: "util-linux"}, InstalledFiles: []string{"/bin/su"}},
-		{Package: sbomtypes.Package{Name: "passwd"}, InstalledFiles: []string{"/usr/bin/passwd"}},
-		{Package: sbomtypes.Package{Name: "coreutils"}, InstalledFiles: []string{"/usr/bin/cat"}},
+		{Name: "mount", InstalledFiles: []string{"/bin/mount"}},
+		{Name: "util-linux", InstalledFiles: []string{"/bin/su"}},
+		{Name: "passwd", InstalledFiles: []string{"/usr/bin/passwd"}},
+		{Name: "coreutils", InstalledFiles: []string{"/usr/bin/cat"}},
 	}
 
 	backing := make([]sbomtypes.Package, len(report))
@@ -66,9 +66,9 @@ func TestQueryFileUsrMerge(t *testing.T) {
 // it did when the index was walked in report order.
 func TestQueryFileFirstOwnerWins(t *testing.T) {
 	report := []sbomtypes.PackageWithInstalledFiles{
-		{Package: sbomtypes.Package{Name: "filesystem"}, InstalledFiles: []string{"/usr/share/doc", "/usr/bin"}},
-		{Package: sbomtypes.Package{Name: "bash"}, InstalledFiles: []string{"/usr/bin/bash", "/usr/share/doc", "/usr/bin"}},
-		{Package: sbomtypes.Package{Name: "coreutils"}, InstalledFiles: []string{"/usr/bin", "/usr/bin/cat"}},
+		{Name: "filesystem", InstalledFiles: []string{"/usr/share/doc", "/usr/bin"}},
+		{Name: "bash", InstalledFiles: []string{"/usr/bin/bash", "/usr/share/doc", "/usr/bin"}},
+		{Name: "coreutils", InstalledFiles: []string{"/usr/bin", "/usr/bin/cat"}},
 	}
 
 	backing := make([]sbomtypes.Package, len(report))

@@ -290,10 +290,8 @@ func (c *kubernetesCapabilities[Env]) RunContainerWorkloadWithGPUs(image string,
 	}
 
 	jobSpec := &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      jobName,
-			Namespace: jobNamespace,
-		},
+		Name:      jobName,
+		Namespace: jobNamespace,
 		Spec: batchv1.JobSpec{
 			Template: corev1.PodTemplateSpec{
 				Spec: corev1.PodSpec{

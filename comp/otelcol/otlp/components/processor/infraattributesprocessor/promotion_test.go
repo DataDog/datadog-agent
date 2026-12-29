@@ -7,6 +7,7 @@ package infraattributesprocessor
 
 import (
 	"context"
+	"maps"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -313,7 +314,7 @@ func TestContainerTagPromotion(t *testing.T) {
 				return "test-host", nil
 			})
 			tp, err := factory.CreateTraces(
-				context.Background(),
+				t.Context(),
 				processortest.NewNopSettings(Type),
 				cfg,
 				next,
@@ -321,15 +322,13 @@ func TestContainerTagPromotion(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, tp)
 
-			ctx := context.Background()
+			ctx := t.Context()
 			require.NoError(t, tp.Start(ctx, nil))
 
 			td := ptrace.NewTraces()
 			rs := td.ResourceSpans().AppendEmpty()
 			in := map[string]any{"container.id": "test"}
-			for k, v := range tt.inResourceAttributes {
-				in[k] = v
-			}
+			maps.Copy(in, tt.inResourceAttributes)
 			//nolint:errcheck
 			rs.Resource().Attributes().FromRaw(in)
 			rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty().SetName("span")

@@ -86,7 +86,6 @@ dd_agent_go_test(
         "//pkg/util/containers/metrics/mock",
         "//pkg/util/docker",
         "//pkg/util/fxutil",
-        "//pkg/util/pointer",
         "@com_github_moby_moby_api//types/container",
         "@com_github_moby_moby_api//types/events",
         "@com_github_moby_moby_api//types/image",

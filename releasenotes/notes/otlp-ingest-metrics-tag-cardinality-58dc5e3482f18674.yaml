@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    OTLP ingest: ``otlp_config.metrics.tag_cardinality`` (``DD_OTLP_CONFIG_METRICS_TAG_CARDINALITY``)
+    is honored again. Since Agent 7.71 the setting was silently ignored and OTLP metrics
+    were always enriched with ``low`` cardinality container tags. If you set it to
+    ``orchestrator`` or ``high``, expect more tags, and possibly more custom metrics, after upgrading.

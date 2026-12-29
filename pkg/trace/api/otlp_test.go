@@ -6,7 +6,6 @@
 package api
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"sort"
@@ -296,7 +295,7 @@ func testOTLPMetrics(enableReceiveResourceSpansV2 bool, t *testing.T) {
 	}()
 	defer close(stop)
 
-	rcv.Export(context.Background(), req)
+	rcv.Export(t.Context(), req)
 
 	calls := stats.CountCalls
 	assert.Equal(5, len(calls))
@@ -326,7 +325,7 @@ func testOTLPNameRemapping(enableReceiveResourceSpansV2 bool, t *testing.T) {
 	cfg.OTLPReceiver.SpanNameRemappings = map[string]string{"libname.unspecified": "new"}
 	out := make(chan *PayloadV1, 1)
 	rcv := newOTLPTestReceiver(t, out, cfg, &statsd.NoOpClient{})
-	rcv.ReceiveResourceSpans(context.Background(), testutil.NewOTLPTracesRequest([]testutil.OTLPResourceSpan{
+	rcv.ReceiveResourceSpans(t.Context(), testutil.NewOTLPTracesRequest([]testutil.OTLPResourceSpan{
 		{
 			LibName:    "libname",
 			LibVersion: "1.2",
@@ -354,7 +353,7 @@ func TestOTLPSampleRateFromTracestate(t *testing.T) {
 	cfg := NewTestConfig(t)
 	out := make(chan *PayloadV1, 1)
 	rcv := NewOTLPReceiverV1(out, cfg, &statsd.NoOpClient{}, &timing.NoopReporter{})
-	rcv.ReceiveResourceSpans(context.Background(), testutil.NewOTLPTracesRequest([]testutil.OTLPResourceSpan{
+	rcv.ReceiveResourceSpans(t.Context(), testutil.NewOTLPTracesRequest([]testutil.OTLPResourceSpan{
 		{
 			LibName:    "libname",
 			LibVersion: "1.2",
@@ -812,7 +811,7 @@ func testOTLPSpanNameV2(enableReceiveResourceSpansV2 bool, t *testing.T) {
 	} {
 		t.Run("", func(t *testing.T) {
 			rspans := testutil.NewOTLPTracesRequest(tt.in).Traces().ResourceSpans().At(0)
-			rcv.ReceiveResourceSpans(context.Background(), rspans, http.Header{}, nil)
+			rcv.ReceiveResourceSpans(t.Context(), rspans, http.Header{}, nil)
 			timeout := time.After(500 * time.Millisecond)
 			select {
 			case <-timeout:
@@ -1012,7 +1011,7 @@ func TestOTLPReceiveStructuredBytes(t *testing.T) {
 				inputSpan.Attributes().PutStr("http.request.method", "GET")
 				inputSpan.Attributes().PutEmptyBytes("http.method").FromRaw([]byte{1})
 			}
-			_, err := rcv.ReceiveResourceSpans(context.Background(), rspans, http.Header{}, nil)
+			_, err := rcv.ReceiveResourceSpans(t.Context(), rspans, http.Header{}, nil)
 			require.NoError(t, err)
 			select {
 			case p := <-out:
@@ -1293,7 +1292,7 @@ func testOTLPReceiveResourceSpans(enableReceiveResourceSpansV2 bool, t *testing.
 					0x90a0b0c0d0e0f12: 0,
 					0x90a0b0c0d0e0f13: 1,
 				}
-				for i := 0; i < 4; i++ {
+				for i := range 4 {
 					traceID := out.Chunks[i].LegacyTraceID()
 					p, ok := traceIDPriority[traceID]
 					require.True(ok, fmt.Sprintf("%v trace ID not found", traceID))
@@ -1367,7 +1366,7 @@ func testOTLPReceiveResourceSpans(enableReceiveResourceSpansV2 bool, t *testing.
 		t.Run("", func(t *testing.T) {
 			rspans := testutil.NewOTLPTracesRequest(tt.in).Traces().ResourceSpans().At(0)
 			requireReceiverIdxParity(t, cfg, rspans, false)
-			rcv.ReceiveResourceSpans(context.Background(), rspans, http.Header{}, nil)
+			rcv.ReceiveResourceSpans(t.Context(), rspans, http.Header{}, nil)
 			timeout := time.After(500 * time.Millisecond)
 			select {
 			case <-timeout:
@@ -1383,7 +1382,7 @@ func testOTLPReceiveResourceSpans(enableReceiveResourceSpansV2 bool, t *testing.
 	testAndExpect := func(spans []testutil.OTLPResourceSpan, header http.Header, fn func(p *PayloadV1)) func(t *testing.T) {
 		return func(t *testing.T) {
 			rspans := testutil.NewOTLPTracesRequest(spans).Traces().ResourceSpans().At(0)
-			rcv.ReceiveResourceSpans(context.Background(), rspans, header, nil)
+			rcv.ReceiveResourceSpans(t.Context(), rspans, header, nil)
 			timeout := time.After(500 * time.Millisecond)
 			select {
 			case <-timeout:
@@ -1524,7 +1523,7 @@ func TestOTLPReceiveDoesNotHoistSDKOtlpExport(t *testing.T) {
 			},
 		},
 	}).Traces().ResourceSpans().At(0)
-	rcv.ReceiveResourceSpans(context.Background(), rspans, http.Header{}, nil)
+	rcv.ReceiveResourceSpans(t.Context(), rspans, http.Header{}, nil)
 
 	select {
 	case <-time.After(500 * time.Millisecond):
@@ -1588,7 +1587,7 @@ func TestOTLPReceiveLegacyOut(t *testing.T) {
 						Spans:      []*testutil.OTLPSpan{{Name: "first"}},
 					},
 				}).Traces().ResourceSpans().At(0)
-				_, err := rcv.ReceiveResourceSpans(context.Background(), rspans, http.Header{}, nil)
+				_, err := rcv.ReceiveResourceSpans(t.Context(), rspans, http.Header{}, nil)
 				require.NoError(t, err)
 				// ReceiveResourceSpans sends synchronously on the buffered channels, so the
 				// payload, if any, is already there.
@@ -1633,7 +1632,7 @@ func TestOTLPReceiveLegacyConstructor(t *testing.T) {
 					Spans:      []*testutil.OTLPSpan{{Name: "first"}},
 				},
 			}).Traces().ResourceSpans().At(0)
-			_, err := rcv.ReceiveResourceSpans(context.Background(), rspans, http.Header{}, nil)
+			_, err := rcv.ReceiveResourceSpans(t.Context(), rspans, http.Header{}, nil)
 			require.NoError(t, err)
 			require.Len(t, legacyOut, 1, "the deprecated constructor must send a legacy payload")
 			p := <-legacyOut
@@ -1801,7 +1800,7 @@ func testOTLPHostname(enableReceiveResourceSpansV2 bool, t *testing.T) {
 		if tt.span != "" {
 			rattr["_dd.hostname"] = tt.span
 		}
-		src, _ := rcv.ReceiveResourceSpans(context.Background(), testutil.NewOTLPTracesRequest([]testutil.OTLPResourceSpan{
+		src, _ := rcv.ReceiveResourceSpans(t.Context(), testutil.NewOTLPTracesRequest([]testutil.OTLPResourceSpan{
 			{
 				LibName:    "a",
 				LibVersion: "1.2",
@@ -1880,13 +1879,13 @@ func testOTLPReceiver(enableReceiveResourceSpansV2 bool, t *testing.T) {
 			cfg.Features["disable_receive_resource_spans_v2"] = struct{}{}
 		}
 		o := newOTLPTestReceiver(t, out, cfg, &statsd.NoOpClient{})
-		o.processRequest(context.Background(), http.Header(map[string][]string{
+		o.processRequest(t.Context(), http.Header(map[string][]string{
 			header.Lang:        {"go"},
 			header.ContainerID: {"containerdID"},
 		}), otlpTestTracesRequest)
 		ps := make([]*PayloadV1, 2)
 		timeout := time.After(time.Second / 2)
-		for i := 0; i < 2; i++ {
+		for i := range 2 {
 			select {
 			case p := <-out:
 				if !enableReceiveResourceSpansV2 {
@@ -4461,11 +4460,11 @@ func TestComputeTopLevelAndMeasured(t *testing.T) {
 
 func generateTraceRequest(traceCount int, spanCount int, attrCount int, attrLength int) ptraceotlp.ExportRequest {
 	traces := make([]testutil.OTLPResourceSpan, traceCount)
-	for k := 0; k < traceCount; k++ {
+	for k := range traceCount {
 		spans := make([]*testutil.OTLPSpan, spanCount)
-		for i := 0; i < spanCount; i++ {
+		for i := range spanCount {
 			attributes := make(map[string]interface{})
-			for j := 0; j < attrCount; j++ {
+			for j := range attrCount {
 				attributes["key_"+strconv.Itoa(j)] = strings.Repeat("x", attrLength)
 			}
 
@@ -4478,7 +4477,7 @@ func generateTraceRequest(traceCount int, spanCount int, attrCount int, attrLeng
 			}
 		}
 		rattributes := make(map[string]interface{})
-		for j := 0; j < attrCount; j++ {
+		for j := range attrCount {
 			rattributes["key_"+strconv.Itoa(j)] = strings.Repeat("x", attrLength)
 		}
 		rattributes["service.name"] = "test-service"
@@ -4533,7 +4532,7 @@ func benchmarkProcessRequest(enableReceiveResourceSpansV2 bool, b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		r.processRequest(context.Background(), metadata, largeTraces)
+		r.processRequest(b.Context(), metadata, largeTraces)
 	}
 	b.StopTimer()
 	end <- struct{}{}
@@ -4581,7 +4580,7 @@ func benchmarkProcessRequestTopLevel(enableReceiveResourceSpansV2 bool, b *testi
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		r.processRequest(context.Background(), metadata, largeTraces)
+		r.processRequest(b.Context(), metadata, largeTraces)
 	}
 	b.StopTimer()
 	end <- struct{}{}

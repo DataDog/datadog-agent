@@ -125,10 +125,9 @@ func TestRequireNoOwnLegacyTracerPayloads(t *testing.T) {
 }
 
 func newMetricSeries(host string, tags ...string) *aggregator.MetricSeries {
-	return &aggregator.MetricSeries{MetricPayload_MetricSeries: metricspb.MetricPayload_MetricSeries{
+	return &aggregator.MetricSeries{
 		Tags:      append([]string{"service:" + CalendarService}, tags...),
-		Resources: []*metricspb.MetricPayload_Resource{{Type: "host", Name: host}},
-	}}
+		Resources: []*metricspb.MetricPayload_Resource{{Type: "host", Name: host}}}
 }
 
 func TestOwnMetrics(t *testing.T) {

@@ -32,15 +32,14 @@ func TestCLCPodTagProviderAutoscalerTags(t *testing.T) {
 	tagger := processorstest.NewFakeTagger(map[taggertypes.EntityID][]string{
 		taggertypes.NewKubernetesAutoscaledWorkloadEntityID("statefulset", namespace, workloadName): {autoscalerTag},
 	})
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
+	pod := &corev1.Pod{
 		Name:      "web-0",
 		Namespace: namespace,
 		OwnerReferences: []metav1.OwnerReference{{
 			APIVersion: "apps/v1",
 			Kind:       "StatefulSet",
 			Name:       workloadName,
-		}},
-	}}
+		}}}
 	provider := NewPodTagProvider(cfg, nil, tagger)
 
 	tags, err := provider.GetTags(pod, taggertypes.LowCardinality)

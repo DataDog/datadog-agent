@@ -10,9 +10,10 @@ import (
 	"slices"
 	"testing"
 
+	"time"
+
 	apps "github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/apps"
 	kindfilelogger "github.com/DataDog/datadog-agent/test/new-e2e/tests/agent-log-pipelines/kindfilelogging"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -42,10 +43,8 @@ func (v *k8sCCAOffSuite) TestADAnnotations() {
 	testLogMessage := "Annotations pod"
 
 	jobSpec := &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "annotations-job",
-			Namespace: "default",
-		},
+		Name:      "annotations-job",
+		Namespace: "default",
 		Spec: batchv1.JobSpec{
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{
@@ -109,10 +108,8 @@ func (v *k8sCCAOffSuite) TestCCAOff() {
 	testLogMessage := "Test pod"
 
 	jobSpec := &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "cca-off-job",
-			Namespace: "default",
-		},
+		Name:      "cca-off-job",
+		Namespace: "default",
 		Spec: batchv1.JobSpec{
 			Template: corev1.PodTemplateSpec{
 				Spec: corev1.PodSpec{

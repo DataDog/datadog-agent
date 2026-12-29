@@ -30,9 +30,9 @@ import (
 	"go.uber.org/zap/zapcore"
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
-	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
+	hostnameinterface "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
-	"github.com/DataDog/datadog-agent/comp/core/telemetry/def"
+	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	"github.com/DataDog/datadog-agent/comp/otelcol/otlp/components/exporter/logsagentexporter"
 	"github.com/DataDog/datadog-agent/comp/otelcol/otlp/components/exporter/serializerexporter"
 	"github.com/DataDog/datadog-agent/comp/otelcol/otlp/components/processor/infraattributesprocessor"
@@ -157,6 +157,11 @@ type PipelineConfig struct {
 	// survive the metrics translator's allowlist and become metric tags for the Metrics
 	// pipeline. Without it, custom tags that are not known DD/OTel conventions are dropped.
 	MetricsInfraAttrsAsTags bool
+	// MetricsTagCardinality is the tagger cardinality ("none", "low",
+	// "orchestrator" or "high") the InfraAttributes processor uses for the
+	// Metrics pipeline, from otlp_config.metrics.tag_cardinality. Empty leaves
+	// the processor default (low).
+	MetricsTagCardinality string
 	// Logs contains configuration options for the logs
 	Logs map[string]interface{}
 	// Debug contains debug configurations.

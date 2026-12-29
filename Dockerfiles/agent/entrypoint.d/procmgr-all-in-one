@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Opt-in all-in-one supervisor: runs the cont-init scripts, then execs dd-procmgrd.
-# Unset ENTRYPOINT still runs /opt/entrypoints/_default (s6).
+# Runs the cont-init scripts, then execs dd-procmgrd. _default reaches this when ENTRYPOINT is unset,
+# dd-procmgrd is executable, and the catalog marker is present.
 set -euo pipefail
 
 # Executable copies are staged in the first directory that allows exec, each in a mktemp directory
@@ -254,6 +254,31 @@ stage_for_configs() {
     fi
     stage_executes "$1" && chmod 0755 -- "$1" 2>/dev/null
 }
+# True when dd-procmgrd can start Agent Data Plane from the catalog in $2: the binary $1 is an
+# executable file, its catalog entry mentions auto_start only in one auto_start: true line, and no
+# shipped down marker (the remaining arguments) holds it. YAML can spell false in ways that a regex
+# misses, and a second key makes dd-procmgrd reject the file, so any other mention outside a comment
+# line leaves DogStatsD in the core Agent. The rest of the entry is not validated.
+# /etc/services.d/data-plane/run is not checked, because dd-procmgrd does not use it.
+data_plane_supervised() {
+    local binary="$1" catalog="$2/datadog-agent-data-plane" held file mentions found=
+    # Same spellings as disable_auto_start.
+    local true_re='^auto_start:[[:space:]]+(true|True|TRUE)([[:space:]]+#.*|[[:space:]]*)$'
+    shift 2
+    [[ -f "$binary" && -x "$binary" ]] || return 1
+    for file in "$catalog.yaml" "$catalog.yml"; do
+        [[ -f "$file" ]] || continue
+        found=1
+        # Lines that name auto_start and are not whole-line comments. grep fails when there are none.
+        mentions=$(grep -Ec -- '^[[:space:]]*([^#[:space:]].*)?auto_start' "$file") || return 1
+        [[ "$mentions" -eq 1 ]] || return 1
+        grep -Eq -- "$true_re" "$file" || return 1
+    done
+    [[ -n "$found" ]] || return 1
+    for held in "$@"; do
+        [[ "$held" != data-plane ]] || return 1
+    done
+}
 is_valid_process_name() {
     local LC_ALL=C
     [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ && ${#1} -le 250 ]]
@@ -454,8 +479,34 @@ EOF
     fi
     export DD_PM_CONFIG_DIR=$processes_dir
 fi
-# The image VOLUME keeps this directory writable under Docker --read-only.
-export DD_PM_SOCKET_PATH="${DD_PM_SOCKET_PATH:-/opt/datadog-agent/run/dd-procmgrd.sock}"
+# Picks the default supervisor socket path when DD_PM_SOCKET_PATH is unset.
+# Prefers /var/run/datadog-procmgrd (container-private and an image VOLUME), falling back to
+# /opt/datadog-agent/run when /var/run/datadog-procmgrd is missing or not writable (for example
+# on read-only runtimes that do not mount image VOLUMEs writable without an explicit emptyDir).
+# Uses a real write probe rather than [ -w ] to verify actual file creation under read-only
+# mounts, LSM/MAC policies, and permission configurations.
+select_default_socket_path() {
+    local primary_dir="${1:-/var/run/datadog-procmgrd}"
+    local fallback_dir="${2:-/opt/datadog-agent/run}"
+    local probe
+    if [[ ! -d "$primary_dir" ]]; then
+        echo "warning: $primary_dir does not exist or is not a directory; falling back to $fallback_dir/dd-procmgrd.sock" >&2
+        printf '%s/dd-procmgrd.sock\n' "$fallback_dir"
+        return 0
+    fi
+    if probe=$(mktemp -- "$primary_dir/.dd-procmgrd-probe.XXXXXX" 2>/dev/null); then
+        rm -f -- "$probe"
+        printf '%s/dd-procmgrd.sock\n' "$primary_dir"
+        return 0
+    fi
+    echo "warning: $primary_dir is not writable; falling back to $fallback_dir/dd-procmgrd.sock" >&2
+    printf '%s/dd-procmgrd.sock\n' "$fallback_dir"
+}
+
+if [[ -z "${DD_PM_SOCKET_PATH:-}" ]]; then
+    DD_PM_SOCKET_PATH=$(select_default_socket_path)
+fi
+export DD_PM_SOCKET_PATH
 # Clear caller-supplied cleanup values so the daemon can only remove the staging directory created here.
 unset DD_PM_CLEANUP_DIR
 unset DD_PM_CLEANUP_TOKEN
@@ -468,6 +519,13 @@ if [[ -n "$cleanup_dir" ]]; then
     else
         echo "warning: could not read /proc/sys/kernel/random/uuid; leaving staging cleanup disabled" >&2
     fi
+fi
+# data_plane.enabled defaults to true in a container only with this marker, for the core Agent and
+# for the dd-procmgrd gate. A value from the caller is cleared: with ADP held or missing, it would
+# make the core Agent give up DogStatsD with nothing to serve it.
+unset DOCKER_DD_DATA_PLANE_SUPERVISED
+if data_plane_supervised /opt/datadog-agent/embedded/bin/agent-data-plane "$DD_PM_CONFIG_DIR" "${shipped_down[@]}"; then
+    export DOCKER_DD_DATA_PLANE_SUPERVISED=true
 fi
 printf '===== STARTING dd-procmgrd =====\n'
 # set -e skips the EXIT trap when exec fails. execfail makes a failed exec return.
