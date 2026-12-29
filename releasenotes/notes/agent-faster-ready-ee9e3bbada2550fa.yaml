@@ -1,0 +1,5 @@
+---
+enhancements:
+  - |
+    The Agent readiness probe now succeeds as soon as startup completes and all
+    components respond, instead of at least 15 seconds after the Agent starts.

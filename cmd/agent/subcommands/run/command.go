@@ -348,6 +348,7 @@ func run(log log.Component,
 	ncmComp option.Option[networkconfigmanagement.Component],
 	ndmDevices option.Option[ndmrcconfig.Component],
 	gpuReadiness *gpu.Readiness,
+	startupReadiness *health.Handle,
 ) error {
 	defer func() {
 		stopAgent(cfg, sysprobeConf)
@@ -418,6 +419,7 @@ func run(log log.Component,
 		ncmComp,
 		ndmDevices,
 		gpuReadiness,
+		startupReadiness,
 	); err != nil {
 		return err
 	}
@@ -551,6 +553,8 @@ func getSharedFxOption() fx.Option {
 		// Register GPU readiness before lifecycle hooks start the health probe server.
 		// OneShot resolves the run arguments during Fx construction.
 		fx.Provide(newGPUReadiness),
+		// Same for the Agent itself, so that it isn't ready until startAgent has registered every component.
+		fx.Provide(func() *health.Handle { return health.RegisterReadiness("agent-startup") }),
 		logs.Bundle(),
 		// Intake routing serves every telemetry type, so it is not part of the logs bundle.
 		intakeroutingfx.Module(),
@@ -669,6 +673,7 @@ func startAgent(
 	ncmComp option.Option[networkconfigmanagement.Component],
 	ndmDevices option.Option[ndmrcconfig.Component],
 	gpuReadiness *gpu.Readiness,
+	startupReadiness *health.Handle,
 ) error {
 	var err error
 
@@ -808,6 +813,7 @@ func startAgent(
 	// and not service running yet, and as such, the call will block or fail
 	startDependentServicesAsync(cfg, sysprobeConf)
 
+	startupReadiness.Deregister() //nolint:errcheck
 	return nil
 }
 
