@@ -1,0 +1,8 @@
+---
+features:
+  - |
+    The private action runner's ``http.request`` action can authenticate a PAR
+    OAuth2 connection's client to the token endpoint with a Basic auth header
+    or the request body. It can also get an
+    access token with the client credentials grant, using the connection's
+    client secret, each time a task runs.
