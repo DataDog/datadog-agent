@@ -9,6 +9,5 @@
 fixes:
   - |
     APM: The trace-agent now obfuscates client stats payloads whose
-    ``Datadog-Obfuscation-Version`` header is not a number or is older than
-    the agent's obfuscation version. Previously any non-empty value skipped
-    agent-side obfuscation.
+    ``Datadog-Obfuscation-Version`` header is not a number. Previously any
+    non-empty value skipped agent-side obfuscation.

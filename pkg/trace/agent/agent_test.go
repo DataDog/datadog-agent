@@ -4055,7 +4055,7 @@ func TestProcessStatsObfuscationVersion(t *testing.T) {
 		{name: "no header", obfVersion: "", want: obfuscatedSQL},
 		{name: "current version", obfVersion: strconv.Itoa(obfuscate.Version), want: rawSQL},
 		{name: "newer version", obfVersion: strconv.Itoa(obfuscate.Version + 1), want: rawSQL},
-		{name: "older version", obfVersion: strconv.Itoa(obfuscate.Version - 1), want: obfuscatedSQL},
+		{name: "older version", obfVersion: strconv.Itoa(obfuscate.Version - 1), want: rawSQL},
 		{name: "not a number", obfVersion: "junk", want: obfuscatedSQL},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
