@@ -59,8 +59,7 @@ func TestFlareServerRequiresClientCertificate(t *testing.T) {
 	srv := newServer("localhost:0", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}), m)
-	require.NoError(t, srv.listen())
-	go func() { _ = srv.serve() }()
+	require.NoError(t, srv.start(func(error) {}))
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second) //nolint:usetesting
 		defer cancel()

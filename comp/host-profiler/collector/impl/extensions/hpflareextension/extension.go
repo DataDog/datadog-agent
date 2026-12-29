@@ -99,17 +99,13 @@ func (ext *DDExtension) Start(_ context.Context, host component.Host) error {
 	ext.telemetry.Logger.Info("Starting DD Extension HTTP server", zap.String("url", ext.cfg.HTTPConfig.NetAddr.Endpoint))
 
 	// Bind in Start so that the collector gets the error, and so that an extension that does not start holds no port.
-	if err := ext.server.listen(); err != nil {
+	err := ext.server.start(func(err error) {
+		componentstatus.ReportStatus(host, componentstatus.NewFatalErrorEvent(err))
+		ext.telemetry.Logger.Info("DD Extension HTTP could not start", zap.String("err", err.Error()))
+	})
+	if err != nil {
 		return fmt.Errorf("hpflare extension could not listen on %s: %w", ext.cfg.HTTPConfig.NetAddr.Endpoint, err)
 	}
-
-	go func() {
-		if err := ext.server.serve(); err != nil && err != http.ErrServerClosed {
-			componentstatus.ReportStatus(host, componentstatus.NewFatalErrorEvent(err))
-			ext.telemetry.Logger.Info("DD Extension HTTP could not start", zap.String("err", err.Error()))
-		}
-	}()
-
 	return nil
 }
 

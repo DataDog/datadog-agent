@@ -70,12 +70,15 @@ func TestExtensionStartReturnsListenError(t *testing.T) {
 }
 
 // TestExtensionStartShutdownReleasesPort checks that the endpoint is free again after shutdown.
+// Shutdown right after Start can run before the serve goroutine, so repeat the cycle on one endpoint.
 func TestExtensionStartShutdownReleasesPort(t *testing.T) {
 	endpoint := freeEndpoint(t)
 
-	ext := newTestExtension(t, endpoint)
-	require.NoError(t, ext.Start(t.Context(), componenttest.NewNopHost()))
-	require.NoError(t, ext.Shutdown(t.Context()))
+	for range 20 {
+		ext := newTestExtension(t, endpoint)
+		require.NoError(t, ext.Start(t.Context(), componenttest.NewNopHost()))
+		require.NoError(t, ext.Shutdown(t.Context()))
+	}
 
 	l, err := net.Listen("tcp", endpoint)
 	require.NoError(t, err)
