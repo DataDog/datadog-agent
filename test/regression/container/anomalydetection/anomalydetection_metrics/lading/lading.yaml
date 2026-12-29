@@ -1,7 +1,8 @@
 generator:
   # DogStatsD counts and gauges, all timestamped, over a fixed set of 3000
-  # contexts.
-  - unix_datagram:
+  # contexts. Filtered out by processing_rules after tag-rule evaluation.
+  - id: dsd-3k-contexts
+    unix_datagram:
       seed: [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53,
              59, 61, 67, 71, 73, 79, 83, 89, 97, 101, 103, 107, 109, 113, 127, 131]
       path: "/tmp/dsd.socket"
@@ -47,6 +48,39 @@ generator:
             probability: 1.0
       bytes_per_second: "10 MiB"
       maximum_prebuild_cache_size_bytes: "500 MiB"
+
+  # Accepted DogStatsD stream matching service:api so Observer ingests metrics
+  # and runs detection alongside the high-volume filtered stream.
+  - id: dsd-api-accepted
+    unix_datagram:
+      seed: [3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59,
+             61, 67, 71, 73, 79, 83, 89, 97, 101, 103, 107, 109, 113, 127, 131, 137]
+      path: "/tmp/dsd.socket"
+      variant:
+        dogstatsd:
+          contexts:
+            constant: 100
+          tags_per_msg:
+            constant: 1
+          unique_tag_ratio: 1.0
+          tag_names:
+            - service
+          tag_values:
+            - api
+          multivalue_pack_probability: 0.0
+          kind_weights:
+            metric: 100
+            event: 0
+            service_check: 0
+          metric_weights:
+            count: 80
+            gauge: 20
+            timer: 0
+            distribution: 0
+            set: 0
+            histogram: 0
+      bytes_per_second: "512 KiB"
+      maximum_prebuild_cache_size_bytes: "50 MiB"
 
 blackhole:
   - http:

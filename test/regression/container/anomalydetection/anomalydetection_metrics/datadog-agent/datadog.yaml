@@ -7,3 +7,14 @@ telemetry.enabled: true
 telemetry.checks: '*'
 
 dogstatsd_socket: '/tmp/dsd.socket'
+
+anomaly_detection:
+  metrics:
+    processing_rules:
+      - type: include_at_match
+        name: keep_api
+        tags:
+          - service:api
+      - type: exclude_at_match
+        name: drop_all
+        name_pattern: "*"
