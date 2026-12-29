@@ -29,6 +29,9 @@ use windows_sys::Win32::Foundation::{
     ERROR_FAILED_SERVICE_CONTROLLER_CONNECT, ERROR_SERVICE_SPECIFIC_ERROR, GetLastError, NO_ERROR,
 };
 use windows_sys::Win32::System::Console::{CTRL_C_EVENT, SetConsoleCtrlHandler};
+use windows_sys::Win32::System::EventLog::{
+    DeregisterEventSource, EVENTLOG_ERROR_TYPE, RegisterEventSourceW, ReportEventW,
+};
 use windows_sys::Win32::System::Services::{
     RegisterServiceCtrlHandlerExW, SERVICE_ACCEPT_PRESHUTDOWN, SERVICE_ACCEPT_SHUTDOWN,
     SERVICE_ACCEPT_STOP, SERVICE_CONTROL_INTERROGATE, SERVICE_CONTROL_PRESHUTDOWN,
@@ -126,6 +129,33 @@ unsafe extern "system" fn ctrl_handler(
     }
 }
 
+/// Best-effort write to the Windows Application event log under `SERVICE_NAME`.
+/// Used when `service_main` fails before file logging is initialized, where SCM-launched
+/// processes have no stderr handle.
+fn report_startup_error_to_event_log(message: &str) {
+    let source = service_name_wide();
+    let handle = unsafe { RegisterEventSourceW(std::ptr::null(), source.as_ptr()) };
+    if handle.is_null() {
+        return;
+    }
+    let wide: Vec<u16> = message.encode_utf16().chain(std::iter::once(0)).collect();
+    let strings = [wide.as_ptr()];
+    unsafe {
+        ReportEventW(
+            handle,
+            EVENTLOG_ERROR_TYPE,
+            0,
+            0,
+            std::ptr::null_mut(),
+            strings.len() as u16,
+            0,
+            strings.as_ptr(),
+            std::ptr::null(),
+        );
+        let _ = DeregisterEventSource(handle);
+    }
+}
+
 /// Entry point called by SCM on a new thread via `StartServiceCtrlDispatcherW`.
 unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
     let name = service_name_wide();
@@ -134,14 +164,15 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
         RegisterServiceCtrlHandlerExW(name.as_ptr(), Some(ctrl_handler), std::ptr::null_mut())
     };
     if handle.is_null() {
-        // The logger is not initialized yet. Ignore a stderr write error: eprintln! would panic,
-        // and a panic cannot unwind out of this extern "system" callback, so it would abort.
+        // The logger is not initialized yet. Write to the Windows Application event log (SCM
+        // launches have no stderr handle), and also write to stderr while ignoring any write
+        // error: eprintln! would panic, and a panic cannot unwind out of this extern "system"
+        // callback, so it would abort.
         use std::io::Write as _;
         let error = unsafe { GetLastError() };
-        let _ = writeln!(
-            std::io::stderr(),
-            "dd-procmgrd: RegisterServiceCtrlHandlerExW failed: {error}"
-        );
+        let msg = format!("dd-procmgrd: RegisterServiceCtrlHandlerExW failed: {error}");
+        report_startup_error_to_event_log(&msg);
+        let _ = writeln!(std::io::stderr(), "{msg}");
         return;
     }
     STATUS_HANDLE.store(handle, Ordering::SeqCst);
@@ -250,7 +281,9 @@ pub fn run_as_service() -> Result<i32> {
         return run_console_fallback();
     }
 
-    bail!("StartServiceCtrlDispatcherW failed: error {err}");
+    let msg = format!("StartServiceCtrlDispatcherW failed: error {err}");
+    report_startup_error_to_event_log(&format!("dd-procmgrd: {msg}"));
+    bail!("{msg}");
 }
 
 /// Console Ctrl+C handler. Runs on an OS thread, so it works while the runtime is blocked.
