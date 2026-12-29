@@ -1360,8 +1360,8 @@ func (m *ManagerV2) onEventTagsResolved(event *model.Event) {
 	}
 
 	event.SecurityProfileContext.Name = profile.Metadata.Name
-	if profileContext, ok := profile.GetVersionContext(imageTag); ok {
-		event.SecurityProfileContext.Tags = profileContext.Tags
+	if tags, ok := profile.GetVersionContextTags(imageTag); ok {
+		event.SecurityProfileContext.Tags = tags
 	}
 
 	event.SecurityProfileContext.ProfileAlreadySent = profile.HasAlreadyBeenSent()
@@ -1610,10 +1610,19 @@ func (m *ManagerV2) insertEventIntoProfile(event *model.Event) (*profile.Profile
 		return nil, false, nil
 	}
 
-	workload := m.getOrCreateWorkload(event, selector, getWorkloadIDFromEvent(event))
+	// Use the current event's tag, not the profile's: a profile is shared across an image's tags.
+	imageTag := utils.GetTagValue("image_tag", event.ProcessContext.Process.ContainerContext.Tags)
+	hasImageTag := imageTag != ""
+	if !hasImageTag {
+		imageTag = "latest"
+	}
+
+	instanceSelector := cgroupModel.WorkloadSelector{Image: selector.Image, Tag: imageTag}
+	workloadID := getWorkloadIDFromEvent(event)
+	cacheEntry := m.getCacheEntryForEvent(event, workloadID)
 
 	// Get or create the profile for this workload
-	secprof, err := m.getOrCreateProfile(selector, event, workload)
+	secprof, err := m.getOrCreateProfileForEvent(selector, instanceSelector, event, cacheEntry, event.ProcessContext.Process.ContainerContext.Tags)
 	if err != nil {
 		return nil, false, nil
 	}
@@ -1625,17 +1634,14 @@ func (m *ManagerV2) insertEventIntoProfile(event *model.Event) (*profile.Profile
 		return nil, false, nil
 	}
 
-	// Use the current event's tag, not the profile's: a profile is shared across an image's tags.
-	imageTag := utils.GetTagValue("image_tag", event.ProcessContext.Process.ContainerContext.Tags)
-	if imageTag == "" {
+	if !hasImageTag {
 		seclog.Warnf("no image_tag for %s, falling back to 'latest'", secprof.GetSelectorStr())
-		imageTag = "latest"
 	}
 	// Evict surplus versions before the size check, since eviction can free enough space.
 	m.ensureVersionContext(secprof, imageTag, event.ProcessContext.Process.ContainerContext.Tags)
 
-	if workload != nil {
-		m.seedMountsForWorkload(secprof, workload, event)
+	if cacheEntry != nil {
+		m.seedMountsForCGroup(secprof, cacheEntry.GetCGroupInode(), event, imageTag)
 	}
 
 	// Check if profile has reached max size. V2 uses its own knob evaluated against the
@@ -1746,8 +1752,9 @@ func getWorkloadIDFromEvent(event *model.Event) containerutils.WorkloadID {
 	return nil
 }
 
-// getOrCreateWorkload creates a workload object from an event for tracking in profile Instances
-func (m *ManagerV2) getOrCreateWorkload(event *model.Event, selector cgroupModel.WorkloadSelector, workloadID containerutils.WorkloadID) *tags.Workload {
+// getCacheEntryForEvent resolves the live cgroup cache entry for an event's workloadID
+// without allocating a Workload object or filtering tags.
+func (m *ManagerV2) getCacheEntryForEvent(event *model.Event, workloadID containerutils.WorkloadID) *cgroupModel.CacheEntry {
 	cacheEntry := m.getCacheEntryForWorkload(workloadID)
 	if cacheEntry == nil && m.resolvers != nil && m.resolvers.CGroupResolver != nil {
 		if inode := event.ProcessContext.Process.CGroup.CGroupPathKey.Inode; inode != 0 {
@@ -1760,11 +1767,20 @@ func (m *ManagerV2) getOrCreateWorkload(event *model.Event, selector cgroupModel
 	if !cacheEntryMatchesWorkloadID(cacheEntry, workloadID) {
 		return nil
 	}
+	return cacheEntry
+}
+
+// getOrCreateWorkload creates a workload object from an event for tracking in profile Instances
+func (m *ManagerV2) getOrCreateWorkload(event *model.Event, selector cgroupModel.WorkloadSelector, workloadID containerutils.WorkloadID) *tags.Workload {
+	cacheEntry := m.getCacheEntryForEvent(event, workloadID)
+	if cacheEntry == nil {
+		return nil
+	}
 
 	return &tags.Workload{
 		GCroupCacheEntry: cacheEntry,
 		Selector:         selector,
-		Tags:             event.ProcessContext.Process.ContainerContext.Tags,
+		Tags:             profile.FilterInstanceTags(event.ProcessContext.Process.ContainerContext.Tags),
 	}
 }
 
@@ -1805,26 +1821,41 @@ func (m *ManagerV2) isWorkloadActive(workloadID containerutils.WorkloadID) bool 
 	return m.getCacheEntryForWorkload(workloadID) != nil
 }
 
-func (m *ManagerV2) addWorkloadInstance(prof *profile.Profile, workload *tags.Workload) bool {
-	if workload == nil {
-		return false
+func workloadIDFromCacheEntry(cacheEntry *cgroupModel.CacheEntry) containerutils.WorkloadID {
+	if id := cacheEntry.GetContainerID(); id != "" {
+		return id
+	}
+	if id := cacheEntry.GetCGroupID(); id != "" {
+		return id
+	}
+	return nil
+}
+
+// trackWorkloadInstance ensures cacheEntry is tracked in prof.Instances.
+// For an already-tracked instance, it checks under InstancesLock + w.RLock() without
+// allocating or taking prof.Lock(); if its selector tag or instance tags changed, it
+// returns needsTagUpdate=true so the caller can merge them outside m.profilesLock.
+func (m *ManagerV2) trackWorkloadInstance(prof *profile.Profile, cacheEntry *cgroupModel.CacheEntry, selector cgroupModel.WorkloadSelector, rawTags []string) (linked bool, needsTagUpdate bool) {
+	if cacheEntry == nil {
+		return false, false
 	}
 
-	prof.Lock()
-	defer prof.Unlock()
-	prof.InstancesLock.Lock()
-	defer prof.InstancesLock.Unlock()
+	workloadID := workloadIDFromCacheEntry(cacheEntry)
 
-	workloadID := workload.GetWorkloadID()
+	prof.InstancesLock.Lock()
 	for _, w := range prof.Instances {
 		if w.GetWorkloadID() == workloadID {
-			return false
+			w.RLock()
+			needsTagUpdate = ((w.Selector.Tag == "" || w.Selector.Tag == "*") && selector.Tag != "" && selector.Tag != "*") ||
+				profile.HasNewInstanceTags(w.Tags, rawTags)
+			w.RUnlock()
+			prof.InstancesLock.Unlock()
+			return false, needsTagUpdate
 		}
 	}
-	prof.Instances = append(prof.Instances, workload)
-	prof.Metadata.ContainerID = workload.GCroupCacheEntry.GetContainerID()
-	prof.Metadata.CGroupContext = workload.GCroupCacheEntry.GetCGroupContext()
-	return true
+	prof.InstancesLock.Unlock()
+
+	return prof.AddOrUpdateInstance(cacheEntry, selector, rawTags), false
 }
 
 // baseMountNamespaceFromEvent returns the mount namespace to treat as the workload's base,
@@ -1870,16 +1901,21 @@ func liveMountIDFromEvent(event *model.Event) uint32 {
 // namespace entered by the event's process. Later changes come from live mount
 // events.
 func (m *ManagerV2) seedMountsForWorkload(secprof *profile.Profile, workload *tags.Workload, event *model.Event) {
-	if workload == nil || !m.config.RuntimeSecurity.SecurityProfileV2EnabledFor(model.FileMountEventType) {
+	if workload == nil {
 		return
 	}
-
 	imageTag := utils.GetTagValue("image_tag", event.ProcessContext.Process.ContainerContext.Tags)
 	if imageTag == "" {
 		imageTag = "latest"
 	}
+	m.seedMountsForCGroup(secprof, workload.GCroupCacheEntry.GetCGroupInode(), event, imageTag)
+}
 
-	cgroupInode := workload.GCroupCacheEntry.GetCGroupInode()
+func (m *ManagerV2) seedMountsForCGroup(secprof *profile.Profile, cgroupInode uint64, event *model.Event, imageTag string) {
+	if !m.config.RuntimeSecurity.SecurityProfileV2EnabledFor(model.FileMountEventType) {
+		return
+	}
+
 	pid := event.ProcessContext.Process.Pid
 	liveMountID := liveMountIDFromEvent(event)
 
@@ -1970,42 +2006,38 @@ func (m *ManagerV2) unlinkWorkloadFromProfile(prof *profile.Profile, cgce *cgrou
 		return false, remaining
 	}
 
-	prof.Lock()
-	prof.InstancesLock.Lock()
-	removed := false
-	for i, w := range prof.Instances {
-		if w.GetWorkloadID() == workloadID {
-			prof.Instances = slices.Delete(prof.Instances, i, i+1)
-			removed = true
-			if n := len(prof.Instances); n > 0 {
-				activeEntry := prof.Instances[n-1].GCroupCacheEntry
-				prof.Metadata.ContainerID = activeEntry.GetContainerID()
-				prof.Metadata.CGroupContext = activeEntry.GetCGroupContext()
-			}
-			break
-		}
-	}
-	remaining := len(prof.Instances)
-	prof.InstancesLock.Unlock()
-	prof.Unlock()
-
-	return removed, remaining
+	return prof.RemoveInstance(workloadID)
 }
 
 // getOrCreateProfile retrieves an existing profile or creates a new one for the given selector.
 // It first tries to load the profile from local storage, and if not found, creates a new one.
 func (m *ManagerV2) getOrCreateProfile(selector cgroupModel.WorkloadSelector, event *model.Event, workload *tags.Workload) (*profile.Profile, error) {
-	secprof, linked, err := m.getOrCreateProfileLocked(selector, event, workload)
+	if workload == nil {
+		return m.getOrCreateProfileForEvent(selector, selector, event, nil, event.ProcessContext.Process.ContainerContext.Tags)
+	}
+	rawTags := workload.Tags
+	if len(rawTags) == 0 {
+		rawTags = event.ProcessContext.Process.ContainerContext.Tags
+	}
+	return m.getOrCreateProfileForEvent(selector, workload.Selector, event, workload.GCroupCacheEntry, rawTags)
+}
+
+func (m *ManagerV2) getOrCreateProfileForEvent(selector cgroupModel.WorkloadSelector, instanceSelector cgroupModel.WorkloadSelector, event *model.Event, cacheEntry *cgroupModel.CacheEntry, rawTags []string) (*profile.Profile, error) {
+	secprof, linked, needsTagUpdate, err := m.getOrCreateProfileLocked(selector, instanceSelector, event, cacheEntry, rawTags)
 	if err != nil {
 		return nil, err
 	}
-	if linked {
-		m.resolveAndSaveSecurityContext(secprof, workload.GCroupCacheEntry.GetContainerID())
+	// Update existing instance tags outside m.profilesLock so tag merges don't block other profiles.
+	if needsTagUpdate && cacheEntry != nil {
+		secprof.UpdateInstanceTags(workloadIDFromCacheEntry(cacheEntry), instanceSelector, rawTags)
+	}
+	if linked && cacheEntry != nil {
+		m.resolveAndSaveSecurityContext(secprof, cacheEntry.GetContainerID())
 	}
 	return secprof, nil
 }
 
-func (m *ManagerV2) getOrCreateProfileLocked(selector cgroupModel.WorkloadSelector, event *model.Event, workload *tags.Workload) (*profile.Profile, bool, error) {
+func (m *ManagerV2) getOrCreateProfileLocked(selector cgroupModel.WorkloadSelector, instanceSelector cgroupModel.WorkloadSelector, event *model.Event, cacheEntry *cgroupModel.CacheEntry, rawTags []string) (*profile.Profile, bool, bool, error) {
 	m.profilesLock.Lock()
 	defer m.profilesLock.Unlock()
 
@@ -2014,13 +2046,13 @@ func (m *ManagerV2) getOrCreateProfileLocked(selector cgroupModel.WorkloadSelect
 		containerName, imageName, podNamespace := utils.GetContainerFilterTags(event.ProcessContext.Process.ContainerContext.Tags)
 		if m.containerFilters != nil && m.containerFilters.IsExcluded(workloadfilter.CreateContainer("", containerName, imageName, workloadfilter.CreatePod("", "", podNamespace, nil, nil, nil))) {
 			seclog.Debugf("workload %s excluded by container filter (container=%s image=%s namespace=%s)", selector.String(), containerName, imageName, podNamespace)
-			return nil, false, errors.New("workload excluded")
+			return nil, false, false, errors.New("workload excluded")
 		}
 
 		imageTag := utils.GetTagValue("image_tag", event.ProcessContext.Process.ContainerContext.Tags)
 		if m.imageExcluder.IsExcluded(imageName, imageTag) {
 			seclog.Debugf("workload %s excluded by image filter (image=%s tag=%s)", selector.String(), imageName, imageTag)
-			return nil, false, errors.New("workload excluded")
+			return nil, false, false, errors.New("workload excluded")
 		}
 
 		// Try to load from local storage first
@@ -2038,8 +2070,9 @@ func (m *ManagerV2) getOrCreateProfileLocked(selector cgroupModel.WorkloadSelect
 	}
 
 	linked := false
+	needsTagUpdate := false
 	if secprof.IsEnabled() {
-		activeWorkload := workload != nil && !workload.GCroupCacheEntry.IsDeleted()
+		activeWorkload := cacheEntry != nil && !cacheEntry.IsDeleted()
 		m.pendingProfileRemovalsLock.Lock()
 		if activeWorkload {
 			if _, pending := m.pendingProfileRemovals[selector]; pending {
@@ -2052,11 +2085,11 @@ func (m *ManagerV2) getOrCreateProfileLocked(selector cgroupModel.WorkloadSelect
 		m.pendingProfileRemovalsLock.Unlock()
 
 		if activeWorkload {
-			linked = m.addWorkloadInstance(secprof, workload)
+			linked, needsTagUpdate = m.trackWorkloadInstance(secprof, cacheEntry, instanceSelector, rawTags)
 		}
 	}
 
-	return secprof, linked, nil
+	return secprof, linked, needsTagUpdate, nil
 }
 
 // pathPatternConfig returns the path-pattern merging configuration of v2
@@ -2211,21 +2244,26 @@ func (m *ManagerV2) FillProfileContextFromWorkloadID(id containerutils.WorkloadI
 
 	// Iterate through profiles and their instances to find matching workload
 	for _, prof := range m.profiles {
+		matched := false
 		prof.InstancesLock.Lock()
 		for _, instance := range prof.Instances {
-			instance.Lock()
+			instance.RLock()
 			if instance.GetWorkloadID() == id {
-				ctx.Name = prof.Metadata.Name
-				if tags, ok := prof.GetVersionContextTags(imageTag); ok {
-					ctx.Tags = tags
-				}
-				instance.Unlock()
-				prof.InstancesLock.Unlock()
-				return
+				matched = true
 			}
-			instance.Unlock()
+			instance.RUnlock()
+			if matched {
+				break
+			}
 		}
 		prof.InstancesLock.Unlock()
+		if matched {
+			ctx.Name = prof.Metadata.Name
+			if tags, ok := prof.GetVersionContextTags(imageTag); ok {
+				ctx.Tags = tags
+			}
+			return
+		}
 	}
 }
 
