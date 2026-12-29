@@ -6,9 +6,7 @@
 #
 # Each section note must be formatted as reStructuredText.
 ---
-enhancements:
+other:
   - |
     The Remote Configuration client now uses the default Agent HTTP idle
-    connection timeout of 45 seconds instead of 30 seconds. The client
-    keeps idle connections open longer, so it can open fewer new TLS
-    connections.
+    connection timeout of 45 seconds instead of 30 seconds.
