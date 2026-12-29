@@ -20,7 +20,8 @@ type server struct {
 	listener net.Listener
 }
 
-func newServer(endpoint string, handler http.Handler, ipcComp ipc.Component) (*server, error) {
+// newServer does not bind the endpoint. The collector can create an extension and never start it.
+func newServer(endpoint string, handler http.Handler, ipcComp ipc.Component) *server {
 	r := http.NewServeMux()
 	r.Handle("/", handler)
 
@@ -33,21 +34,21 @@ func newServer(endpoint string, handler http.Handler, ipcComp ipc.Component) (*s
 	s.TLSConfig = ipcComp.GetTLSServerConfig()
 	s.TLSConfig.ClientAuth = tls.RequireAndVerifyClientCert
 
-	listener, err := net.Listen("tcp", endpoint)
-	if err != nil {
-		return nil, err
-	}
-
-	tlsListener := tls.NewListener(listener, s.TLSConfig)
-
-	return &server{
-		srv:      s,
-		listener: tlsListener,
-	}, nil
-
+	return &server{srv: s}
 }
 
-func (s *server) start() error {
+// listen binds the endpoint. Call it before serve.
+func (s *server) listen() error {
+	listener, err := net.Listen("tcp", s.srv.Addr)
+	if err != nil {
+		return err
+	}
+	s.listener = tls.NewListener(listener, s.srv.TLSConfig)
+	return nil
+}
+
+// serve blocks until shutdown. It closes the listener when it returns.
+func (s *server) serve() error {
 	return s.srv.Serve(s.listener)
 }
 

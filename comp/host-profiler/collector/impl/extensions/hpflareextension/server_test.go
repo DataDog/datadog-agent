@@ -56,11 +56,11 @@ func generateUntrustedClientCert(t *testing.T) tls.Certificate {
 func TestFlareServerRequiresClientCertificate(t *testing.T) {
 	m := ipcmock.New(t)
 
-	srv, err := newServer("localhost:0", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := newServer("localhost:0", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}), m)
-	require.NoError(t, err)
-	go func() { _ = srv.start() }()
+	require.NoError(t, srv.listen())
+	go func() { _ = srv.serve() }()
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second) //nolint:usetesting
 		defer cancel()
@@ -71,7 +71,7 @@ func TestFlareServerRequiresClientCertificate(t *testing.T) {
 	authHeader := http.Header{"Authorization": []string{"Bearer " + m.GetAuthToken()}}
 
 	// The IPC HTTP client, as used by the flare provider: accepted
-	_, err = m.GetClient().Get(url)
+	_, err := m.GetClient().Get(url)
 	require.NoError(t, err)
 
 	// Untrusted certificate: handshake rejected. The callback is required to

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sync/atomic"
 
 	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
 	"go.opentelemetry.io/collector/component"
@@ -32,8 +33,9 @@ type Response struct {
 
 // DDExtension is a basic OpenTelemetry Collector extension.
 type DDExtension struct {
-	cfg       *Config
-	config    string
+	cfg *Config
+	// config is written by NotifyConfigSnapshot while the server goroutine reads it.
+	config    atomic.Pointer[string]
 	telemetry component.TelemetrySettings
 	server    *server
 }
@@ -58,27 +60,28 @@ func (ext *DDExtension) NotifyConfigSnapshot(_ context.Context, configSnapshot e
 	if err != nil {
 		return err
 	}
-	ext.config = string(enhancedBytes)
+	config := string(enhancedBytes)
+	ext.config.Store(&config)
 	return nil
 }
 
 // NewExtension creates a new instance of the extension.
 func NewExtension(cfg *Config, ipcComp ipc.Component, telemetry component.TelemetrySettings) (*DDExtension, error) {
-	var err error
 	ext := &DDExtension{
 		cfg:       cfg,
 		telemetry: telemetry,
 	}
-	ext.server, err = newServer(cfg.HTTPConfig.NetAddr.Endpoint, ext, ipcComp)
-	if err != nil {
-		return nil, err
-	}
+	ext.server = newServer(cfg.HTTPConfig.NetAddr.Endpoint, ext, ipcComp)
 	return ext, nil
 }
 
 func (ext *DDExtension) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
+	var config string
+	if c := ext.config.Load(); c != nil {
+		config = *c
+	}
 	j, err := json.MarshalIndent(Response{
-		Config: ext.config,
+		Config: config,
 	}, "", "  ")
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
@@ -95,8 +98,13 @@ func (ext *DDExtension) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 func (ext *DDExtension) Start(_ context.Context, host component.Host) error {
 	ext.telemetry.Logger.Info("Starting DD Extension HTTP server", zap.String("url", ext.cfg.HTTPConfig.NetAddr.Endpoint))
 
+	// Bind in Start so that the collector gets the error, and so that an extension that does not start holds no port.
+	if err := ext.server.listen(); err != nil {
+		return fmt.Errorf("hpflare extension could not listen on %s: %w", ext.cfg.HTTPConfig.NetAddr.Endpoint, err)
+	}
+
 	go func() {
-		if err := ext.server.start(); err != nil && err != http.ErrServerClosed {
+		if err := ext.server.serve(); err != nil && err != http.ErrServerClosed {
 			componentstatus.ReportStatus(host, componentstatus.NewFatalErrorEvent(err))
 			ext.telemetry.Logger.Info("DD Extension HTTP could not start", zap.String("err", err.Error()))
 		}
