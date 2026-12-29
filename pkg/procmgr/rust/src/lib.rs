@@ -88,11 +88,14 @@ fn run_with_host_inner(
 #[cfg(test)]
 mod daemon_host_tests {
     use super::*;
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
     struct RecordingHost {
         log_file: Option<PathBuf>,
         before_runtime_err: Option<&'static str>,
-        events: Vec<&'static str>,
+        /// Shared with the closures, which run while the host is mutably borrowed.
+        events: Rc<RefCell<Vec<&'static str>>>,
         exit_code: Option<i32>,
         saw_error: bool,
     }
@@ -107,7 +110,7 @@ mod daemon_host_tests {
         }
 
         fn before_runtime(&mut self) -> anyhow::Result<()> {
-            self.events.push("before_runtime");
+            self.events.borrow_mut().push("before_runtime");
             if let Some(msg) = self.before_runtime_err {
                 anyhow::bail!("{msg}");
             }
@@ -115,11 +118,11 @@ mod daemon_host_tests {
         }
 
         fn on_runtime_ready(&mut self) {
-            self.events.push("runtime_ready");
+            self.events.borrow_mut().push("runtime_ready");
         }
 
         fn on_exit(&mut self, result: &anyhow::Result<i32>) {
-            self.events.push("exit");
+            self.events.borrow_mut().push("exit");
             match result {
                 Ok(code) => self.exit_code = Some(*code),
                 Err(_) => self.saw_error = true,
@@ -133,25 +136,39 @@ mod daemon_host_tests {
         let mut host = RecordingHost {
             log_file: expected_log.clone(),
             before_runtime_err: None,
-            events: Vec::new(),
+            events: Rc::default(),
             exit_code: None,
             saw_error: false,
         };
+        let events = Rc::clone(&host.events);
         let mut seen_log = None;
 
         let code = run_with_host_inner(
             &mut host,
             |log_file| {
+                events.borrow_mut().push("init_logging");
                 seen_log = log_file;
                 Ok(())
             },
-            |_rt| Ok(42),
+            |_rt| {
+                events.borrow_mut().push("run_manager");
+                Ok(42)
+            },
         )
         .expect("run should succeed");
 
         assert_eq!(code, 42);
         assert_eq!(seen_log, expected_log);
-        assert_eq!(host.events, vec!["before_runtime", "runtime_ready", "exit"]);
+        assert_eq!(
+            *events.borrow(),
+            [
+                "init_logging",
+                "before_runtime",
+                "runtime_ready",
+                "run_manager",
+                "exit"
+            ]
+        );
         assert_eq!(host.exit_code, Some(42));
         assert!(!host.saw_error);
     }
@@ -161,7 +178,7 @@ mod daemon_host_tests {
         let mut host = RecordingHost {
             log_file: None,
             before_runtime_err: None,
-            events: Vec::new(),
+            events: Rc::default(),
             exit_code: None,
             saw_error: false,
         };
@@ -174,7 +191,7 @@ mod daemon_host_tests {
         .unwrap_err();
 
         assert!(err.to_string().contains("logger already set"));
-        assert!(host.events.is_empty());
+        assert!(host.events.borrow().is_empty());
     }
 
     #[test]
@@ -182,7 +199,7 @@ mod daemon_host_tests {
         let mut host = RecordingHost {
             log_file: None,
             before_runtime_err: Some("ctrl handler failed"),
-            events: Vec::new(),
+            events: Rc::default(),
             exit_code: None,
             saw_error: false,
         };
@@ -195,7 +212,7 @@ mod daemon_host_tests {
         .unwrap_err();
 
         assert!(err.to_string().contains("ctrl handler failed"));
-        assert_eq!(host.events, vec!["before_runtime"]);
+        assert_eq!(*host.events.borrow(), ["before_runtime"]);
     }
 
     #[test]
@@ -203,7 +220,7 @@ mod daemon_host_tests {
         let mut host = RecordingHost {
             log_file: None,
             before_runtime_err: None,
-            events: Vec::new(),
+            events: Rc::default(),
             exit_code: None,
             saw_error: false,
         };
@@ -212,7 +229,10 @@ mod daemon_host_tests {
             .unwrap_err();
 
         assert!(err.to_string().contains("manager failed"));
-        assert_eq!(host.events, vec!["before_runtime", "runtime_ready", "exit"]);
+        assert_eq!(
+            *host.events.borrow(),
+            ["before_runtime", "runtime_ready", "exit"]
+        );
         assert!(host.saw_error);
     }
 }

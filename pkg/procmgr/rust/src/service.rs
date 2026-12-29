@@ -43,6 +43,9 @@ use windows_sys::Win32::System::Services::{
 use crate::platform;
 
 const SERVICE_NAME: &str = "dd-procmgr-service";
+/// "The Service failed: %1". Must match the ID generated for `MSG_SERVICE_FAILED` (8, severity
+/// Error) in pkg/util/winutil/messagestrings/messagestrings.mc, which Bazel links into this binary.
+const MSG_SERVICE_FAILED: u32 = 0xC000_0008;
 /// SCM wait hint. Covers one default link (90s stop_timeout plus the 10s
 /// force-kill wait) with margin. Longer chains can exceed it. Advisory only
 /// (WINA-180). Shutdown has its own timeouts.
@@ -130,7 +133,7 @@ unsafe extern "system" fn ctrl_handler(
 }
 
 /// Best-effort write to the Windows Application event log under `SERVICE_NAME`.
-/// Used when `service_main` fails before file logging is initialized, where SCM-launched
+/// Used when SCM startup fails before file logging is initialized, where SCM-launched
 /// processes have no stderr handle.
 fn report_startup_error_to_event_log(message: &str) {
     let source = service_name_wide();
@@ -145,7 +148,7 @@ fn report_startup_error_to_event_log(message: &str) {
             handle,
             EVENTLOG_ERROR_TYPE,
             0,
-            0,
+            MSG_SERVICE_FAILED,
             std::ptr::null_mut(),
             strings.len() as u16,
             0,

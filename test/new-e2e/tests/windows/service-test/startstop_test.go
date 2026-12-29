@@ -625,7 +625,7 @@ func (s *baseStartStopSuite) TestAgentStopsAllServices() {
 	// check event log for N sets of start and stop messages from each service
 	for _, serviceName := range s.runningUserServices() {
 		providerName := serviceName
-		// skip services that don't register an Application event log provider
+		// skip services that don't write start and stop messages to the Application event log
 		if providerName == "Datadog Installer" || providerName == "dd-procmgr-service" {
 			continue
 		}
@@ -1112,7 +1112,7 @@ func (s *baseStartStopSuite) getAgentEventLogErrorsAndWarnings() ([]windowsCommo
 	providerNames := s.getInstalledUserServices()
 	// remove services that do not register an Application event log provider
 	providerNames = slices.DeleteFunc(providerNames, func(s string) bool {
-		return s == "Datadog Installer" || s == "dd-procmgr-service"
+		return s == "Datadog Installer"
 	})
 	providerNamesFilter := fmt.Sprintf(`"%s"`, strings.Join(providerNames, `","`))
 	filter := fmt.Sprintf(`@{ LogName='Application'; ProviderName=%s; Level=1,2,3 }`, providerNamesFilter)
