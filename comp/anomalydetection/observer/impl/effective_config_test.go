@@ -417,6 +417,10 @@ func TestStablePipelineEffectiveConfigRoundTrip(t *testing.T) {
 	scanMW := perturbConfig(t, StableScanMWConfig{MinPoints: 40, MaxPoints: 90, MinSegment: 8}, nil).(StableScanMWConfig)
 	scanWelch := perturbConfig(t, StableScanWelchConfig{MinPoints: 20, MaxPoints: 70, MinSegment: 6}, nil).(StableScanWelchConfig)
 	bocpd := perturbConfig(t, StableBOCPDConfig{WarmupPoints: 25, MaxRunLength: 100}, nil).(StableBOCPDConfig)
+	calmEnabled := true
+	calmDisabled := false
+	calmCfg := CalmSeriesGateConfig{Enabled: &calmEnabled, TTL: 25, MADMultiplier: 2.5, MaxCalmZ: 4.0, TailLen: 8}
+	calmOffCfg := CalmSeriesGateConfig{Enabled: &calmDisabled, TTL: 40, MADMultiplier: 2.0, MaxCalmZ: 3.5, TailLen: 8}
 
 	cases := []struct {
 		name        string
@@ -425,7 +429,8 @@ func TestStablePipelineEffectiveConfigRoundTrip(t *testing.T) {
 		expectExact bool
 	}{
 		{name: "default", cfg: DefaultStablePipelineConfig()},
-		{name: "scanmw", field: "ScanMW", cfg: StablePipelineConfig{MinRelativeChange: 0.1, ScanMW: &scanMW}, expectExact: true},
+		{name: "scanmw", field: "ScanMW", cfg: StablePipelineConfig{MinRelativeChange: 0.1, CalmSeriesGate: &calmCfg, ScanMW: &scanMW}, expectExact: true},
+		{name: "calm_gate_disabled", field: "CalmSeriesGate", cfg: StablePipelineConfig{MinRelativeChange: 0.1, CalmSeriesGate: &calmOffCfg, ScanMW: &scanMW}, expectExact: true},
 		{name: "scanwelch", field: "ScanWelch", cfg: StablePipelineConfig{MinRelativeChange: 0, ScanWelch: &scanWelch}, expectExact: true},
 		{name: "bocpd", field: "BOCPD", cfg: StablePipelineConfig{MinRelativeChange: 0.2, BOCPD: &bocpd}, expectExact: true},
 	}

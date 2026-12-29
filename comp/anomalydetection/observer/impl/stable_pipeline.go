@@ -52,6 +52,8 @@ type StablePipelineConfig struct {
 	// MinRelativeChange is the minimum relative change between the before and
 	// after medians required to emit an anomaly. Zero disables the gate.
 	MinRelativeChange float64 `json:"min_relative_change"`
+	// CalmSeriesGate configures hibernation for calm STABLE ScanMW series.
+	CalmSeriesGate *CalmSeriesGateConfig `json:"calm_series_gate,omitempty"`
 	// ScanMW selects ScanMW when non-nil. An empty block uses defaults.
 	ScanMW *StableScanMWConfig `json:"scanmw,omitempty"`
 	// ScanWelch selects ScanWelch when non-nil. An empty block uses defaults.
@@ -64,6 +66,7 @@ type StablePipelineConfig struct {
 func DefaultStablePipelineConfig() StablePipelineConfig {
 	return StablePipelineConfig{
 		MinRelativeChange: defaultStableMinRelativeChange,
+		CalmSeriesGate:    DefaultCalmSeriesGateConfig(),
 	}
 }
 
@@ -95,6 +98,9 @@ func ParseStablePipelineConfigJSON(raw []byte) (*StablePipelineConfig, error) {
 	if err := validateStableDetectorSelection(stable); err != nil {
 		return nil, err
 	}
+	if err := validateCalmSeriesGateConfig(stable.CalmSeriesGate); err != nil {
+		return nil, err
+	}
 	return &stable, nil
 }
 
@@ -103,13 +109,18 @@ func newStableDetector(cfg StablePipelineConfig) (stableDetector, error) {
 	if err := validateStableDetectorSelection(cfg); err != nil {
 		return nil, err
 	}
+	if err := validateCalmSeriesGateConfig(cfg.CalmSeriesGate); err != nil {
+		return nil, err
+	}
 	switch {
 	case cfg.ScanMW != nil:
-		return NewScanMWDetector(ScanMWConfig{
+		detector := NewScanMWDetector(ScanMWConfig{
 			MinPoints:  cfg.ScanMW.MinPoints,
 			MaxPoints:  cfg.ScanMW.MaxPoints,
 			MinSegment: cfg.ScanMW.MinSegment,
-		}), nil
+		})
+		detector.calmGate = NewCalmSeriesGate(cfg.CalmSeriesGate, cfg.MinRelativeChange, detector.config.MinSegment)
+		return detector, nil
 	case cfg.ScanWelch != nil:
 		return NewScanWelchDetector(ScanWelchConfig{
 			MinPoints:  cfg.ScanWelch.MinPoints,
@@ -122,7 +133,9 @@ func newStableDetector(cfg StablePipelineConfig) (stableDetector, error) {
 			MaxRunLength: cfg.BOCPD.MaxRunLength,
 		}, true), nil
 	default:
-		return NewScanMWDetector(DefaultScanMWConfig()), nil
+		detector := NewScanMWDetector(DefaultScanMWConfig())
+		detector.calmGate = NewCalmSeriesGate(cfg.CalmSeriesGate, cfg.MinRelativeChange, detector.config.MinSegment)
+		return detector, nil
 	}
 }
 
@@ -172,6 +185,16 @@ func (p *StablePipeline) effectiveConfig() StablePipelineConfig {
 			MinPoints:  d.config.MinPoints,
 			MaxPoints:  d.config.MaxPoints,
 			MinSegment: d.config.MinSegment,
+		}
+		if d.calmGate != nil {
+			enabled := d.calmGate.enabled
+			cfg.CalmSeriesGate = &CalmSeriesGateConfig{
+				Enabled:       &enabled,
+				TTL:           d.calmGate.ttl,
+				MADMultiplier: d.calmGate.madMultiplier,
+				MaxCalmZ:      d.calmGate.maxCalmZ,
+				TailLen:       d.calmGate.tailLen,
+			}
 		}
 	case *ScanWelchDetector:
 		cfg.ScanWelch = &StableScanWelchConfig{

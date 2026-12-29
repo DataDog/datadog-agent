@@ -288,3 +288,46 @@ func TestNewStableDetector_InvalidMinSegmentFallsBackWithWarning(t *testing.T) {
 	require.Equal(t, 10, scanwelch.config.MinSegment)
 	require.Contains(t, output.String(), "ScanWelch min_segment=15 exceeds half of max_points=20; using 10")
 }
+
+func TestStablePipeline_CalmGateIsolationAndMutedChangepoint(t *testing.T) {
+	// LINEAR and log_failure detectors must never have calmGate attached.
+	slopeDet := NewSlopeScanMWDetector(DefaultScanMWConfig())
+	assert.Nil(t, slopeDet.calmGate)
+	logFailureDet := NewLogFailureDetector()
+	assert.Nil(t, logFailureDet.detector.calmGate)
+
+	// STABLE ScanMW detector attaches calmGate by default.
+	cfg := DefaultStablePipelineConfig()
+	cfg.MinRelativeChange = 0.20 // 20% gate will mute a 10% median shift
+	cfg.CalmSeriesGate = &CalmSeriesGateConfig{TTL: 2}
+	det, err := newStableDetector(cfg)
+	require.NoError(t, err)
+	pipeline, err := newStablePipeline(det, cfg)
+	require.NoError(t, err)
+	scanmw, ok := det.(*ScanMWDetector)
+	require.True(t, ok)
+	require.NotNil(t, scanmw.calmGate)
+
+	storage := newTimeSeriesStorage()
+	var ref observer.SeriesRef
+	var emitted []observer.Anomaly
+	for ts := int64(1); ts <= 65; ts++ {
+		// Initial point at 130 makes winMax/winMin > 1.20 so calmRelBox stays inactive while preMAD stays 0.
+		val := 100.0
+		if ts == 1 {
+			val = 130.0
+		} else if ts > 32 {
+			// 10% median shift (100 -> 110): fires ScanMW changepoint, muted by 20% relativeChangeGate.
+			val = 110.0
+		}
+		ref = storage.Add("ns", "muted.metric", val, ts, nil).Ref
+		if ts >= 2 {
+			res := pipeline.Detect(storage, ts-1, observer.DetectionFilter{})
+			emitted = append(emitted, res.Anomalies...)
+		}
+	}
+	assert.Empty(t, emitted)
+	assert.Greater(t, pipeline.drainGatedRejections(), uint64(0))
+	assert.Greater(t, scanmw.series[ref].segmentStartTime, int64(0))
+	assert.False(t, scanmw.calmGate.IsSleeping(ref))
+}
