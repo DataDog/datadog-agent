@@ -46,11 +46,39 @@ namespace Datadog.CustomActions.Native
                 .Any(svc => svc.ServiceName.Equals(serviceName, StringComparison.InvariantCultureIgnoreCase));
         }
 
+        /// <summary>
+        /// Returns the current status of a service or driver, or null if SCM reports it does not exist.
+        /// </summary>
+        /// <remarks>
+        /// Opens the service by name instead of enumerating, so a service deleted between
+        /// enumeration and the status query is reported as missing rather than throwing.
+        /// OpenService accepts both Win32 services and kernel drivers.
+        /// </remarks>
         public ServiceControllerStatus? ServiceStatus(string serviceName)
         {
-            return Services
-                .FirstOrDefault(svc => svc.ServiceName.Equals(serviceName, StringComparison.InvariantCultureIgnoreCase))
-                ?.Status;
+            using var svc = new System.ServiceProcess.ServiceController(serviceName);
+            try
+            {
+                return svc.Status;
+            }
+            catch (InvalidOperationException e) when (HasWin32Error(e, ErrorServiceDoesNotExist))
+            {
+                return null;
+            }
+        }
+
+        private const int ErrorServiceDoesNotExist = 1060;
+
+        private static bool HasWin32Error(Exception error, int code)
+        {
+            for (var current = error; current != null; current = current.InnerException)
+            {
+                if (current is Win32Exception win32 && win32.NativeErrorCode == code)
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         public void SetCredentials(string serviceName, string username, string password)
@@ -182,6 +210,7 @@ namespace Datadog.CustomActions.Native
             var stopwatch = Stopwatch.StartNew();
             SafeWaitHandle originalProcess = null;
             uint originalPid = 0;
+            var terminationAllowed = false;
             try
             {
                 try
@@ -191,40 +220,10 @@ namespace Datadog.CustomActions.Native
                     {
                         return;
                     }
-                    // Like Fleet, accept a nonzero SCM PID in a pending state, but
-                    // retain a handle and verify the service still reports that PID.
-                    // The PID may become zero after a stop is requested.
-                    if (IsTerminationAllowed())
+                    terminationAllowed = IsTerminationAllowed();
+                    if (terminationAllowed)
                     {
-                        try
-                        {
-                            var initial = QueryServiceProcess(svc);
-                            if (CanTerminate(initial))
-                            {
-                                originalProcess = OpenProcess(ProcessTerminate | Synchronize | ProcessQueryLimitedInformation,
-                                    false, initial.ProcessId);
-                                if (originalProcess == null || originalProcess.IsInvalid)
-                                {
-                                    throw new Win32Exception(Marshal.GetLastWin32Error());
-                                }
-                                var confirmed = QueryServiceProcess(svc);
-                                if (confirmed.ServiceType != Win32OwnProcess || confirmed.ProcessId != initial.ProcessId)
-                                {
-                                    originalProcess.Dispose();
-                                    originalProcess = null;
-                                }
-                                else
-                                {
-                                    originalPid = initial.ProcessId;
-                                }
-                            }
-                        }
-                        catch (Exception e)
-                        {
-                            originalProcess?.Dispose();
-                            originalProcess = null;
-                            log?.Invoke($"Could not capture process for service {serviceName} before stopping: {e}");
-                        }
+                        TryCaptureServiceProcess(svc, ref originalProcess, ref originalPid, log);
                     }
                     svc.Refresh();
                     if (svc.Status == ServiceControllerStatus.Stopped)
@@ -233,7 +232,18 @@ namespace Datadog.CustomActions.Native
                     }
                     if (svc.Status == ServiceControllerStatus.StartPending)
                     {
-                        _ = WaitForStatusChange(svc, ServiceControllerStatus.StartPending, timeout).GetAwaiter().GetResult();
+                        var startWait = timeout - stopwatch.Elapsed;
+                        if (startWait <= TimeSpan.Zero)
+                        {
+                            throw new System.ServiceProcess.TimeoutException();
+                        }
+                        _ = WaitForStatusChange(svc, ServiceControllerStatus.StartPending, startWait).GetAwaiter().GetResult();
+                        // SCM may not publish a PID until the process starts, so capture
+                        // again before requesting the stop.
+                        if (terminationAllowed && originalProcess == null)
+                        {
+                            TryCaptureServiceProcess(svc, ref originalProcess, ref originalPid, log);
+                        }
                     }
                     svc.Refresh();
                     if (svc.Status != ServiceControllerStatus.Stopped && svc.Status != ServiceControllerStatus.StopPending)
@@ -327,17 +337,49 @@ namespace Datadog.CustomActions.Native
 
         internal static bool IsRetryableServiceStopError(Exception error)
         {
-            for (var current = error; current != null; current = current.InnerException)
+            return HasWin32Error(error, 1051) || // ERROR_DEPENDENT_SERVICES_RUNNING
+                   HasWin32Error(error, ErrorServiceDoesNotExist) ||
+                   HasWin32Error(error, 1062);   // ERROR_SERVICE_NOT_ACTIVE
+        }
+
+        // Like Fleet, accept a nonzero SCM PID in a pending state, but retain a
+        // handle and verify the service still reports that PID. The PID may become
+        // zero after a stop is requested, so the handle must be captured first.
+        private static void TryCaptureServiceProcess(System.ServiceProcess.ServiceController svc,
+            ref SafeWaitHandle originalProcess, ref uint originalPid, Action<string> log)
+        {
+            SafeWaitHandle handle = null;
+            try
             {
-                if (current is Win32Exception win32 &&
-                    (win32.NativeErrorCode == 1051 || // ERROR_DEPENDENT_SERVICES_RUNNING
-                     win32.NativeErrorCode == 1060 || // ERROR_SERVICE_DOES_NOT_EXIST
-                     win32.NativeErrorCode == 1062))  // ERROR_SERVICE_NOT_ACTIVE
+                var initial = QueryServiceProcess(svc);
+                if (!CanTerminate(initial))
                 {
-                    return true;
+                    return;
                 }
+                handle = OpenProcess(ProcessTerminate | Synchronize | ProcessQueryLimitedInformation,
+                    false, initial.ProcessId);
+                if (handle == null || handle.IsInvalid)
+                {
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                }
+                var confirmed = QueryServiceProcess(svc);
+                if (confirmed.ServiceType != Win32OwnProcess || confirmed.ProcessId != initial.ProcessId)
+                {
+                    return;
+                }
+                originalProcess = handle;
+                originalPid = initial.ProcessId;
+                handle = null;
+                log?.Invoke($"Captured process {originalPid} for service {svc.ServiceName}");
             }
-            return false;
+            catch (Exception e)
+            {
+                log?.Invoke($"Could not capture process for service {svc.ServiceName} before stopping: {e}");
+            }
+            finally
+            {
+                handle?.Dispose();
+            }
         }
 
         private static bool IsTerminationAllowed()
@@ -426,49 +468,68 @@ namespace Datadog.CustomActions.Native
 
         private static void TerminateServiceProcess(System.ServiceProcess.ServiceController svc, SafeWaitHandle originalProcess, uint pid, Action<string> log)
         {
-            var status = QueryServiceProcess(svc);
-            if (status.CurrentState == (uint)ServiceControllerStatus.Stopped)
-            {
-                return;
-            }
-            if (status.ServiceType != Win32OwnProcess)
-            {
-                throw new InvalidOperationException($"Service {svc.ServiceName} is not a dedicated user-mode process");
-            }
-
             // Only terminate a process whose handle was captured and verified before
             // stopping. SCM may no longer publish a PID in StopPending.
-            if (originalProcess == null || originalProcess.IsInvalid || pid == 0 || pid == (uint)Process.GetCurrentProcess().Id ||
-                (status.ProcessId != 0 && status.ProcessId != pid) ||
-                (status.ProcessId == 0 && status.CurrentState != (uint)ServiceControllerStatus.StopPending))
+            if (originalProcess == null || originalProcess.IsInvalid || pid == 0 || pid == (uint)Process.GetCurrentProcess().Id)
             {
-                throw new InvalidOperationException($"Cannot safely terminate service {svc.ServiceName}: PID changed or unavailable");
+                throw new InvalidOperationException($"Cannot safely terminate service {svc.ServiceName}: PID unavailable");
             }
 
+            // Recheck identity immediately before terminating through the held handle.
             var current = QueryServiceProcess(svc);
             if (current.CurrentState == (uint)ServiceControllerStatus.Stopped)
             {
                 return;
             }
-            if (current.ServiceType != Win32OwnProcess ||
-                (current.ProcessId != 0 && current.ProcessId != pid) ||
+            if (current.ServiceType != Win32OwnProcess)
+            {
+                throw new InvalidOperationException($"Service {svc.ServiceName} is not a dedicated user-mode process");
+            }
+            if ((current.ProcessId != 0 && current.ProcessId != pid) ||
                 (current.ProcessId == 0 && current.CurrentState != (uint)ServiceControllerStatus.StopPending))
             {
                 throw new InvalidOperationException($"Service {svc.ServiceName} changed process during stop");
             }
             log?.Invoke($"Terminating service {svc.ServiceName} process {pid}");
-            if (!TerminateProcess(originalProcess, 1))
+            TerminateAndWait(
+                () => TerminateProcess(originalProcess, 1),
+                Marshal.GetLastWin32Error,
+                milliseconds => WaitForSingleObject(originalProcess, milliseconds),
+                $"service {svc.ServiceName} process {pid}",
+                log);
+        }
+
+        internal const uint ProcessExitWaitMilliseconds = 30000;
+
+        /// <summary>
+        /// Terminates a process through a held handle and waits for it to exit.
+        /// </summary>
+        /// <remarks>
+        /// TerminateProcess fails with access denied if the process has already exited
+        /// while a handle to it is still open. On failure, treat a signaled handle as
+        /// success so the caller goes on to wait for SCM to report Stopped.
+        /// </remarks>
+        internal static void TerminateAndWait(Func<bool> terminate, Func<int> lastError, Func<uint, uint> wait,
+            string description, Action<string> log)
+        {
+            if (!terminate())
             {
-                throw new Win32Exception(Marshal.GetLastWin32Error());
+                var terminateError = lastError();
+                if (wait(0) == WaitObject0)
+                {
+                    log?.Invoke($"Termination of {description} failed with error {terminateError}, but the process has already exited");
+                    return;
+                }
+                throw new Win32Exception(terminateError);
             }
-            var waitResult = WaitForSingleObject(originalProcess, 30000);
+            var waitResult = wait(ProcessExitWaitMilliseconds);
             if (waitResult == WaitTimeout)
             {
-                throw new System.ServiceProcess.TimeoutException($"Timed out waiting for service {svc.ServiceName} process {pid} to exit");
+                throw new System.ServiceProcess.TimeoutException($"Timed out waiting for {description} to exit");
             }
             if (waitResult != WaitObject0)
             {
-                throw new Win32Exception(Marshal.GetLastWin32Error());
+                throw new Win32Exception(lastError());
             }
         }
 

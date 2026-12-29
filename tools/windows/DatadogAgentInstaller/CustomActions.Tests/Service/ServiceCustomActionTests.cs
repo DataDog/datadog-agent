@@ -170,6 +170,72 @@ namespace CustomActions.Tests.Service
             Assert.Equal(expected, Datadog.CustomActions.Native.ServiceController.CanTerminate(type, pid, ownPid));
         }
 
+        private const uint WaitObject0 = 0;
+        private const uint WaitTimeout = 258;
+        private const uint WaitFailed = 0xFFFFFFFF;
+
+        [Fact]
+        public void TerminateAndWait_TreatsAlreadyExitedProcessAsTerminated()
+        {
+            var waits = new List<uint>();
+            var messages = new List<string>();
+
+            Datadog.CustomActions.Native.ServiceController.TerminateAndWait(
+                () => false, () => 5, ms => { waits.Add(ms); return WaitObject0; }, "test process", messages.Add);
+
+            Assert.Equal(new uint[] { 0 }, waits);
+            Assert.Contains(messages, message => message.Contains("already exited"));
+        }
+
+        [Fact]
+        public void TerminateAndWait_PropagatesTerminateErrorWhenProcessStillRuns()
+        {
+            var error = Assert.Throws<Win32Exception>(() => Datadog.CustomActions.Native.ServiceController.TerminateAndWait(
+                () => false, () => 5, _ => WaitTimeout, "test process", null));
+
+            Assert.Equal(5, error.NativeErrorCode);
+        }
+
+        [Fact]
+        public void TerminateAndWait_WaitsForProcessExitAfterTerminate()
+        {
+            var waits = new List<uint>();
+
+            Datadog.CustomActions.Native.ServiceController.TerminateAndWait(
+                () => true, () => 0, ms => { waits.Add(ms); return WaitObject0; }, "test process", null);
+
+            Assert.Equal(new[] { Datadog.CustomActions.Native.ServiceController.ProcessExitWaitMilliseconds }, waits);
+        }
+
+        [Fact]
+        public void TerminateAndWait_TimesOutWhenProcessDoesNotExit()
+        {
+            Assert.Throws<System.ServiceProcess.TimeoutException>(() => Datadog.CustomActions.Native.ServiceController.TerminateAndWait(
+                () => true, () => 0, _ => WaitTimeout, "test process", null));
+        }
+
+        [Fact]
+        public void TerminateAndWait_PropagatesWaitFailure()
+        {
+            var error = Assert.Throws<Win32Exception>(() => Datadog.CustomActions.Native.ServiceController.TerminateAndWait(
+                () => true, () => 6, _ => WaitFailed, "test process", null));
+
+            Assert.Equal(6, error.NativeErrorCode);
+        }
+
+        [Fact]
+        public void ServiceStatus_ReturnsNullForMissingService()
+        {
+            Assert.Null(new Datadog.CustomActions.Native.ServiceController().ServiceStatus("dd-test-service-that-does-not-exist"));
+        }
+
+        [Fact]
+        public void ServiceStatus_ReturnsStatusForExistingService()
+        {
+            // RPC is always running on Windows, including containers.
+            Assert.Equal(ServiceControllerStatus.Running, new Datadog.CustomActions.Native.ServiceController().ServiceStatus("RpcSs"));
+        }
+
         [Fact]
         public void ReturnsTrue_ForWin32Exception1060()
         {
