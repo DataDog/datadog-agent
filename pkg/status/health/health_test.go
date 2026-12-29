@@ -7,6 +7,7 @@ package health
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -147,4 +148,112 @@ func TestCatalogWithOnceComponent(t *testing.T) {
 	status = cat.getStatus()
 	assert.Len(t, status.Healthy, 2)
 	assert.Contains(t, status.Healthy, "test1")
+}
+
+// startReader reads the health channel until it is told to stop.
+func startReader(handle *Handle) (stop func()) {
+	done := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-handle.C:
+			case <-done:
+				return
+			}
+		}
+	}()
+	return func() { close(done) }
+}
+
+func TestHealthyFromFirstRead(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		registerAt time.Duration
+		readAfter  time.Duration
+	}{
+		{name: "at start"},
+		{name: "registered between two pings", registerAt: 20 * time.Second},
+		{name: "first read after failed pings", readAfter: 50 * time.Second},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				cat := newCatalog()
+				first := cat.register("first")
+				defer cat.deregister(first) //nolint:errcheck
+				defer startReader(first)()
+
+				time.Sleep(tt.registerAt)
+				token := cat.register("test1")
+				defer cat.deregister(token) //nolint:errcheck
+				time.Sleep(tt.readAfter)
+				synctest.Wait()
+				assert.Equal(t, []string{"test1"}, cat.getStatus().Unhealthy)
+
+				defer startReader(token)()
+				synctest.Wait()
+				assert.Empty(t, cat.getStatus().Unhealthy)
+
+				// It must stay healthy across pings.
+				for range 60 {
+					time.Sleep(time.Second)
+					synctest.Wait()
+					assert.Empty(t, cat.getStatus().Unhealthy)
+				}
+			})
+		})
+	}
+}
+
+func TestUnhealthyAfterMissedPings(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cat := newCatalog()
+		token := cat.register("test1")
+		defer cat.deregister(token) //nolint:errcheck
+		stop := startReader(token)
+		time.Sleep(pingFrequency + time.Second)
+		stop()
+
+		// The pings at 30s and 45s fill the channel, and the one at 60s finds it full.
+		time.Sleep(43 * time.Second)
+		synctest.Wait()
+		assert.Empty(t, cat.getStatus().Unhealthy)
+		time.Sleep(time.Second)
+		synctest.Wait()
+		assert.Equal(t, []string{"test1"}, cat.getStatus().Unhealthy)
+
+		// Recovery is only reported by the next ping.
+		<-token.C
+		assert.Equal(t, []string{"test1"}, cat.getStatus().Unhealthy)
+		time.Sleep(pingFrequency)
+		synctest.Wait()
+		assert.Empty(t, cat.getStatus().Unhealthy)
+	})
+}
+
+func TestUnhealthyAfterSingleRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cat := newCatalog()
+		token := cat.register("test1")
+		defer cat.deregister(token) //nolint:errcheck
+		<-token.C
+		assert.Empty(t, cat.getStatus().Unhealthy)
+
+		time.Sleep(2*pingFrequency - time.Second)
+		synctest.Wait()
+		assert.Empty(t, cat.getStatus().Unhealthy)
+		time.Sleep(time.Second)
+		synctest.Wait()
+		assert.Equal(t, []string{"test1"}, cat.getStatus().Unhealthy)
+	})
+}
+
+func TestCheckerHealthyWhenFirstRegistrationIsLate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cat := newCatalog()
+		time.Sleep(time.Hour)
+		token := cat.register("test1")
+		defer cat.deregister(token) //nolint:errcheck
+		<-token.C
+		assert.Equal(t, Status{Healthy: []string{"healthcheck", "test1"}}, cat.getStatus())
+	})
 }
