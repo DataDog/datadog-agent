@@ -282,7 +282,7 @@ func profileToSecDumpProto(p *Profile) *adprotov1.SecDump {
 // profileToSecDumpProtoForImageTag converts the profile of one image tag of a Profile to a SecDump protobuf object.
 // The dump carries the header of the image tag: the service of its workloads, its tags, its first and last seen as
 // the start and end of the dump, and its syscalls.
-func profileToSecDumpProtoForImageTag(p *Profile, imageTag string) *adprotov1.SecDump {
+func profileToSecDumpProtoForImageTag(p *Profile, imageTag string, versionTags []string) *adprotov1.SecDump {
 	if p == nil {
 		return nil
 	}
@@ -293,7 +293,7 @@ func profileToSecDumpProtoForImageTag(p *Profile, imageTag string) *adprotov1.Se
 	if ctx, ok := p.versionContexts[imageTag]; ok {
 		metadata.Start = time.Unix(0, int64(ctx.FirstSeenNano))
 		metadata.End = time.Unix(0, int64(ctx.LastEditNano))
-		tags, _ = p.versionTagsLocked(imageTag)
+		tags = versionTags
 		syscalls = slices.Clone(ctx.Syscalls)
 	}
 
@@ -339,8 +339,8 @@ func secDumpProtoToProfile(p *Profile, ad *adprotov1.SecDump) {
 
 // encodeSecDumpProtobufForImageTagLocked encodes the profile of one image tag of a Profile to its SecDump protobuf
 // binary representation. The caller holds p's lock, and synced the tree.
-func (p *Profile) encodeSecDumpProtobufForImageTagLocked(imageTag string) (*bytes.Buffer, error) {
-	pad := profileToSecDumpProtoForImageTag(p, imageTag)
+func (p *Profile) encodeSecDumpProtobufForImageTagLocked(imageTag string, versionTags []string) (*bytes.Buffer, error) {
+	pad := profileToSecDumpProtoForImageTag(p, imageTag, versionTags)
 	defer pad.ReturnToVTPool()
 
 	raw, err := pad.MarshalVT()

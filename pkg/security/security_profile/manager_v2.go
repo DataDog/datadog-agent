@@ -1527,6 +1527,10 @@ func (m *ManagerV2) onEventTagsResolved(event *model.Event) {
 		return
 	}
 
+	if !m.config.RuntimeSecurity.AnomalyDetectionEnabled {
+		return
+	}
+
 	workloadID := getWorkloadIDFromEvent(event)
 	var imageTag string
 
@@ -1545,24 +1549,22 @@ func (m *ManagerV2) onEventTagsResolved(event *model.Event) {
 		imageTag = "latest"
 	}
 
+	if m.beforeAnomalyClaim != nil {
+		m.beforeAnomalyClaim()
+	}
+	if !m.claimAnomalyEmission(profile, insertedImageTag, event.GetEventType(), newActivity, activityNodes, now) {
+		return
+	}
+
 	event.SecurityProfileContext.Name = profile.Metadata.Name
 	if tags, ok := profile.GetVersionContextTags(imageTag); ok {
 		event.SecurityProfileContext.Tags = tags
 	}
-
 	event.SecurityProfileContext.ProfileAlreadySent = profile.HasVersionBeenSent(insertedImageTag)
 
-	if m.config.RuntimeSecurity.AnomalyDetectionEnabled {
-		if m.beforeAnomalyClaim != nil {
-			m.beforeAnomalyClaim()
-		}
-		if !m.claimAnomalyEmission(profile, insertedImageTag, event.GetEventType(), newActivity, activityNodes, now) {
-			return
-		}
-		// Flag as an anomaly so the serializer emits the sampled syscall (mirrors the V1 path).
-		event.AddToFlags(model.EventFlagsAnomalyDetectionEvent)
-		m.sendAnomalyDetection(event)
-	}
+	// Flag as an anomaly so the serializer emits the sampled syscall (mirrors the V1 path).
+	event.AddToFlags(model.EventFlagsAnomalyDetectionEvent)
+	m.sendAnomalyDetection(event)
 }
 
 func profileStatusTag(enabled bool) string {

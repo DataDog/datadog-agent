@@ -91,8 +91,9 @@ func HasNewInstanceTags(existing []string, rawTags []string) bool {
 }
 
 // MergeInstanceTags merges instance tags into dst for a single workload instance.
-// For each incoming instance tag, an existing entry with the same tag key is updated in place
-// (for example when pod_phase transitions), otherwise the tag is appended.
+// pod_phase transitions in place so stale phases are not retained; all other instance tags
+// are deduplicated by full "key:value" so multi-valued keys (such as multiple
+// kube_ownerref_name entries on a pod) are preserved and HasNewInstanceTags converges.
 func MergeInstanceTags(dst []string, tags []string) []string {
 	for _, tag := range tags {
 		if tag == "" {
@@ -102,21 +103,23 @@ func MergeInstanceTags(dst []string, tags []string) []string {
 		if _, ok := instanceTagKeys[key]; !ok {
 			continue
 		}
-		replaced := false
-		for i, existing := range dst {
-			if existing == tag {
-				replaced = true
-				break
+		if slices.Contains(dst, tag) {
+			continue
+		}
+		if key == coretags.PodPhase {
+			replaced := false
+			for i, existing := range dst {
+				if utils.GetTagName(existing) == coretags.PodPhase {
+					dst[i] = tag
+					replaced = true
+					break
+				}
 			}
-			if utils.GetTagName(existing) == key {
-				dst[i] = tag
-				replaced = true
-				break
+			if replaced {
+				continue
 			}
 		}
-		if !replaced {
-			dst = append(dst, tag)
-		}
+		dst = append(dst, tag)
 	}
 	return dst
 }
