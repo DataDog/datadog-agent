@@ -156,9 +156,13 @@ publish_internal_container_image-host_profiler_standalone:
   extends: .docker_trigger_base
   rules:
     - !reference [.except_light_pipeline]
-    # Set by `dda inv host-profiler.publish`.
-    - if: $PUBLISH_HOST_PROFILER_INTERNAL == "true"
+    # Explicit opt-in (`dda inv host-profiler.publish --via-images`) for full ddoghq/images pipeline (Nydus / PCI).
+    - if: $PUBLISH_HOST_PROFILER_INTERNAL_VIA_IMAGES == "true"
       when: on_success
+    # Fast dev publish (`publish_internal_container_image-host_profiler_standalone_dev`) handles `--internal` directly.
+    - if: '$BUCKET_BRANCH == "dev" && $PUBLISH_HOST_PROFILER_INTERNAL == "true"'
+      when: manual
+      allow_failure: true
     - !reference [.on_deploy_internal_or_internal_image_change_or_manual]
   needs:
     - job: docker_build_host_profiler_standalone_amd64
@@ -168,6 +172,77 @@ publish_internal_container_image-host_profiler_standalone:
   variables:
     <<: *host_profiler_standalone_variables
     TMPL_SRC_IMAGE_SUFFIX: "-7"
+
+# Fast internal dev publish: assembles and signs a multi-arch OCI index directly in
+# registry.ddbuild.io/ddot-ebpf without triggering the ~8m ddoghq/images child pipeline.
+# Suitable for staging / experimental / non-PCI deploys (e.g. k8s-resources dd-otel-host-profiler).
+# Release, nightly, main, and PCI/Nydus builds continue to use publish_internal_container_image-host_profiler_standalone.
+publish_internal_container_image-host_profiler_standalone_dev:
+  stage: internal_image_deploy
+  image: registry.ddbuild.io/ci/datadog-agent-buildimages/docker_x64$CI_IMAGE_DOCKER_X64_SUFFIX:$CI_IMAGE_DOCKER_X64
+  tags: ["arch:amd64", "specific:true"]
+  timeout: 15m
+  retry: 2
+  rules:
+    - !reference [.except_light_pipeline]
+    # Set by `dda inv host-profiler.publish` (--internal, the default).
+    - if: '$BUCKET_BRANCH == "dev" && $PUBLISH_HOST_PROFILER_INTERNAL == "true"'
+      when: on_success
+    - if: '$BUCKET_BRANCH == "dev"'
+      when: manual
+      allow_failure: true
+    - when: never
+  needs:
+    - job: docker_build_host_profiler_standalone_amd64
+      artifacts: false
+    - job: docker_build_host_profiler_standalone_arm64
+      artifacts: false
+  id_tokens:
+    # A job's own id_tokens replace the default ones: keep the CI identities token.
+    CI_IDENTITIES_GITLAB_ID_TOKEN:
+      aud: ci-identities
+    DDSIGN_ID_TOKEN:
+      aud: image-integrity
+  variables:
+    GIT_STRATEGY: none
+    INTERNAL_REPLICATION_TARGET: "staging"
+  script:
+    - |
+      set -euo pipefail
+
+      BASE_RELEASE_TAG="${CI_COMMIT_REF_NAME//\//-}"
+      # 63 is the k8s label value cap (matches .docker_trigger_base for BUCKET_BRANCH=dev).
+      tag_overhead=$(( 5 + ${#CI_COMMIT_SHORT_SHA} ))
+      tag_budget=$(( 63 - tag_overhead ))
+      if [ "${#BASE_RELEASE_TAG}" -gt "${tag_budget}" ]; then
+        BASE_RELEASE_TAG=$(printf '%s' "${BASE_RELEASE_TAG}" | cut -c"1-${tag_budget}" | sed 's/[-._]*$//')
+        echo "branch name is too long for a 63 character image tag, trimmed base to '${BASE_RELEASE_TAG}'"
+      fi
+      RELEASE_TAG="dev-${BASE_RELEASE_TAG}-${CI_COMMIT_SHORT_SHA}"
+      if [ "${#RELEASE_TAG}" -gt 63 ]; then
+        echo "RELEASE_TAG '${RELEASE_TAG}' is ${#RELEASE_TAG} characters, over the 63 character limit" >&2
+        exit 1
+      fi
+
+      SRC_BASE="registry.ddbuild.io/ci/datadog-agent/ddot-ebpf:v${CI_PIPELINE_ID}-${CI_COMMIT_SHORT_SHA}-7"
+      DEST_TAG="registry.ddbuild.io/ddot-ebpf:${RELEASE_TAG}"
+
+      docker buildx imagetools create \
+        --tag "${DEST_TAG}" \
+        --annotation "index:target=${INTERNAL_REPLICATION_TARGET}" \
+        --annotation "index:org.opencontainers.image.source=https://github.com/${CI_PROJECT_PATH}" \
+        --annotation "index:org.opencontainers.image.revision=${CI_COMMIT_SHA}" \
+        "${SRC_BASE}-amd64" \
+        "${SRC_BASE}-arm64"
+
+      DIGEST=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "${DEST_TAG}")
+      if [[ "${DIGEST}" != sha256:* ]]; then
+        echo "Unexpected manifest digest '${DIGEST}' for ${DEST_TAG}" >&2
+        exit 1
+      fi
+
+      ddsign sign "${DEST_TAG}@${DIGEST}"
+      echo "Published internal host-profiler image: ${DEST_TAG}@${DIGEST}"
 
 # DCA publish jobs
 publish_internal_dca_container_image:

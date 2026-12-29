@@ -127,11 +127,13 @@ def build(ctx, enable_bazel=False, arch=None):
 
 
 @task
-def publish(ctx, internal=False, devtest=False, git_ref=""):
+def publish(ctx, internal=False, via_images=False, devtest=False, git_ref=""):
     """
     Publish the host profiler image of a pushed branch from a reduced pipeline, without needing a PR.
 
-    --internal, the default when no target is given, publishes registry.ddbuild.io/ddot-ebpf:dev-<branch>-<sha>;
+    --internal, the default when no target is given, publishes registry.ddbuild.io/ddot-ebpf:dev-<branch>-<sha>
+    directly via publish_internal_container_image-host_profiler_standalone_dev (bypassing ddoghq/images).
+    --via-images publishes via the full ddoghq/images pipeline instead (Nydus / PCI-compliant builds);
     the tag is in the log of publish_internal_container_image-host_profiler_standalone.
     --devtest overwrites the shared ddot-ebpf-dev:devtest-latest (used by relenv candidate-experimental)
     and deploys it to the reliability devtest env.
@@ -140,9 +142,11 @@ def publish(ctx, internal=False, devtest=False, git_ref=""):
     from tasks.libs.common.git import get_current_branch
     from tasks.libs.pipeline.tools import trigger_agent_pipeline
 
-    # Read by the rules of publish_internal_container_image-host_profiler_standalone and dev_deploy-host-profiler-devtest.
+    # Read by the rules of publish_internal_container_image-host_profiler_standalone{,_dev} and dev_deploy-host-profiler-devtest.
     variables = {}
-    if internal or not devtest:
+    if via_images:
+        variables["PUBLISH_HOST_PROFILER_INTERNAL_VIA_IMAGES"] = "true"
+    elif internal or not devtest:
         variables["PUBLISH_HOST_PROFILER_INTERNAL"] = "true"
     if devtest:
         variables["DEPLOY_HOST_PROFILER_DEVTEST"] = "true"
