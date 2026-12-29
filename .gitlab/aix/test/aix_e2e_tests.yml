@@ -17,8 +17,9 @@
 #
 # The suites run on this Linux runner and reach the AIX host over SSH (the
 # .aix_remote before_script exports AIX_HOST/AIX_PORT/AIX_USER and loads the
-# SSH key). The fakeintake runs in a container on this runner (docker runner
-# image) and is forwarded to the VM over SSH by the byohost provisioner.
+# SSH key). The fakeintake runs in a container on this runner (docker-in-docker
+# runner, docker_x64 image) and is forwarded to the VM over SSH by the byohost
+# provisioner.
 #
 # The .bff built by package_aix-ppc64 is uploaded to the dd-agent-aixtesting
 # staging bucket's dev channel; the suites install it through the official
@@ -27,8 +28,11 @@ new-e2e-agent-platform-aix-ppc64:
   extends:
     - .bazel:defs:cache:progressive
     - .aix_remote
-  # the fakeintake container runs on this runner: docker-in-docker label,
-  # like the docker integration tests
+  # The byohost provisioner (test/e2e-framework/.../byohost/localvm.go) starts
+  # the fakeintake container on this runner with the docker CLI: the
+  # docker-in-docker label provides the daemon, and docker_x64 provides the CLI,
+  # which the linux build image inherited from .aix_remote lacks (like rshell:bash).
+  image: registry.ddbuild.io/ci/datadog-agent-buildimages/docker_x64$CI_IMAGE_DOCKER_X64_SUFFIX:$CI_IMAGE_DOCKER_X64
   tags: ["docker-in-docker:amd64"]
   stage: e2e
   timeout: 30m
