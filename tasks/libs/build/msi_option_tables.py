@@ -24,6 +24,14 @@ except ImportError:
 
 # The payload property carrying the marshalled options to the deferred custom action.
 MSI_OPTIONS_PAYLOAD = "dd_msi_options"
+# Deferred actions that must receive the marshalled MSI options payload.
+EXPECTED_MSI_OPTIONS_HANDOFF_ACTIONS = frozenset(
+    {
+        "InstallOciPackages",
+        "RunPreRemoveHook",
+        "RunPostInstallHook",
+    }
+)
 
 _ERROR_NO_MORE_ITEMS = 259
 _ERROR_MORE_DATA = 234
@@ -166,7 +174,12 @@ def validate_msi_option_tables(msi: str, option_manifest: str) -> None:
     if not options:
         raise MsiOptionTableError(f"MSI option manifest {option_manifest} lists no options")
 
-    with _msi_closing(msilib.OpenDatabase(msi, msilib.MSIDBOPEN_READONLY)) as db:
+    try:
+        db_handle = msilib.OpenDatabase(msi, msilib.MSIDBOPEN_READONLY)
+    except msilib.MSIError as e:
+        raise MsiOptionTableError(f"Could not open MSI database {msi}: {e}") from e
+
+    with _msi_closing(db_handle) as db:
         hidden = set((read_msi_property_value(msi, "MsiHiddenProperties") or "").split(";"))
         secure = set((read_msi_property_value(msi, "SecureCustomProperties") or "").split(";"))
         for option in options:
@@ -188,8 +201,11 @@ def validate_msi_option_tables(msi: str, option_manifest: str) -> None:
         if MSI_OPTIONS_PAYLOAD not in hidden:
             raise MsiOptionTableError("Deferred MSI option payload is not included in MsiHiddenProperties")
         handoff_actions = _msi_options_handoff_actions(db)
-        if not handoff_actions:
-            raise MsiOptionTableError(f"No CustomActionData handoff references {MSI_OPTIONS_PAYLOAD}")
+        missing_actions = sorted(EXPECTED_MSI_OPTIONS_HANDOFF_ACTIONS - set(handoff_actions))
+        if missing_actions:
+            raise MsiOptionTableError(
+                f"Missing CustomActionData handoff referencing {MSI_OPTIONS_PAYLOAD} for: {', '.join(missing_actions)}"
+            )
         for action_name in handoff_actions:
             action = _read_msi_row(db, "SELECT `Type` FROM `CustomAction` WHERE `Action` = ?", action_name)
             if not action:

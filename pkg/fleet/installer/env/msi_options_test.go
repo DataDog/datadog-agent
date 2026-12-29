@@ -17,7 +17,7 @@ func TestMSIOptionSecretsAreClassified(t *testing.T) {
 	for _, name := range []string{
 		envAPIKey, envAppKey, envAgentUserPassword, envRumClientToken,
 		envRegistryUsername, envRegistryPassword,
-		envDDHTTPProxy, envDDHTTPSProxy,
+		envMirror, envDDHTTPProxy, envDDHTTPSProxy,
 	} {
 		require.Contains(t, options, MSIOption{Name: name, Secret: true}, "%s must be marked secret", name)
 	}
@@ -73,6 +73,7 @@ func TestAgentIdentityOptionsAreIgnored(t *testing.T) {
 		envAgentMinorVersion,
 		envAgentDistChannel,
 		envAgentPipelineID,
+		envIsFromDaemon,
 		envDefaultPackageVersion + "_DATADOG_AGENT",
 		envDefaultPackageInstall + "_DATADOG_AGENT",
 	} {

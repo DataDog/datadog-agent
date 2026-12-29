@@ -509,25 +509,6 @@ def build_installer(ctx, vstudio_root=None, arch="x64", debug=False):
 
 
 @task
-def test_options(ctx, vstudio_root=None, arch="x64", debug=True):
-    """Build an MSI and verify generated option metadata in its actual tables."""
-    command = f"dda inv msi.build --arch={arch}"
-    if debug:
-        command += " --debug"
-    if vstudio_root:
-        command += f' --vstudio-root="{vstudio_root}"'
-    if not ctx.run(command, warn=True):
-        raise Exit("MSI build failed while testing option metadata", code=1)
-
-    env = _get_env(ctx)
-    build_outdir = build_out_dir(arch, _msbuild_configuration(debug=debug))
-    msi = os.path.join(build_outdir, _msi_output_name(env) + ".msi")
-    option_manifest = os.path.join(BUILD_SOURCE_DIR, "AgentCustomActions", "MsiOptionCatalog.json")
-    _validate_msi_option_tables(msi, option_manifest)
-    print("MSI option hidden/secure lists, absence of Property rows, and all MSI_OPTIONS handoff targets verified")
-
-
-@task
 def test(ctx, vstudio_root=None, arch="x64", debug=False):
     """
     Run the unit test for the MSI installer for the agent

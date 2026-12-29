@@ -36,6 +36,7 @@ namespace WixSetup.Tests
                 "DD_AGENT_MINOR_VERSION",
                 "DD_AGENT_DIST_CHANNEL",
                 "DD_AGENT_PIPELINE_ID",
+                "DD_INSTALLER_FROM_DAEMON",
                 "DD_INSTALLER_DEFAULT_PKG_VERSION_DATADOG_AGENT",
                 "DD_INSTALLER_DEFAULT_PKG_INSTALL_DATADOG_AGENT",
             })

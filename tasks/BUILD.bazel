@@ -2,6 +2,7 @@ load("@bazel_lib//lib:run_binary.bzl", "run_binary")
 load("@bazel_lib//lib:write_source_files.bzl", "write_source_file")
 load("@rules_python//python:py_binary.bzl", "py_binary")
 load("@rules_python//python:py_library.bzl", "py_library")
+load("@rules_python//python:py_test.bzl", "py_test")
 
 package(default_visibility = ["//visibility:private"])
 
@@ -78,6 +79,17 @@ py_binary(
     srcs = ["libs/build/msi_option_tables.py"],
     main = "libs/build/msi_option_tables.py",
     # Reads the MSI database through the Windows Installer API.
+    target_compatible_with = ["@platforms//os:windows"],
+)
+
+py_test(
+    name = "validate_msi_option_tables_test",
+    srcs = [
+        "libs/build/msi_option_tables.py",
+        "unit_tests/msi_option_tables_tests.py",
+    ],
+    imports = ["libs/build"],
+    main = "unit_tests/msi_option_tables_tests.py",
     target_compatible_with = ["@platforms//os:windows"],
 )
 
