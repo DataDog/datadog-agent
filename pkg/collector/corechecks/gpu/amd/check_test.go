@@ -373,7 +373,7 @@ func TestAMDProcessMemoryCarriesWorkloadTags(t *testing.T) {
 	check, mockSender := setupAMDCheckWithTagger(t, fakeTagger, fs.Root, nil, map[int]string{pid: "ctr-amd"})
 	wmetaMock, ok := check.wmeta.(workloadmetamock.Mock)
 	require.True(t, ok)
-	wmetaMock.Set(&workloadmeta.Container{EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "ctr-amd"}})
+	wmetaMock.Set(&workloadmeta.Container{Kind: workloadmeta.KindContainer, ID: "ctr-amd"})
 
 	require.NoError(t, check.Run())
 	gauges := emittedGauges(mockSender)
@@ -600,8 +600,8 @@ func TestAMDKubernetesAllocationsTagDeviceMetrics(t *testing.T) {
 
 	addPod := func(containerID string, resources ...workloadmeta.ContainerAllocatedResource) {
 		wmetaMock.Set(&workloadmeta.Container{
-			EntityID:                   workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
-			EntityMeta:                 workloadmeta.EntityMeta{Name: containerID},
+			Kind: workloadmeta.KindContainer, ID: containerID,
+			Name:                       containerID,
 			ResolvedAllocatedResources: resources,
 		})
 		fakeTagger.SetTags(taggertypes.NewEntityID(taggertypes.ContainerID, containerID), "fake", []string{"container_id:" + containerID}, nil, nil, nil)

@@ -30,11 +30,9 @@ func TestGetOrCreateClusterID(t *testing.T) {
 
 	// kube-system does exist
 	kubeNs := corev1.Namespace{
-		ObjectMeta: metav1.ObjectMeta{
-			ResourceVersion: "123",
-			UID:             "226430c6-5e57-11ea-91d5-42010a8400c6",
-			Name:            "kube-system",
-		},
+		ResourceVersion: "123",
+		UID:             "226430c6-5e57-11ea-91d5-42010a8400c6",
+		Name:            "kube-system",
 	}
 	client.Namespaces().Create(t.Context(), &kubeNs, metav1.CreateOptions{})
 

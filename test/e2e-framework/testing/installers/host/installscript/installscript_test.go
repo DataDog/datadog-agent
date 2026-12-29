@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	compfakeintake "github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/fakeintake"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/components"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 )
@@ -43,11 +42,9 @@ func TestSplitAgentVersion(t *testing.T) {
 
 func TestBuildAgentConfig(t *testing.T) {
 	env := &environments.Host{FakeIntake: &components.FakeIntake{
-		FakeintakeOutput: compfakeintake.FakeintakeOutput{
-			Scheme: "http",
-			Host:   "fakeintake.internal",
-			Port:   8080,
-		},
+		Scheme: "http",
+		Host:   "fakeintake.internal",
+		Port:   8080,
 	}}
 
 	config, err := buildAgentConfig(env, "test-api-key", "logs_enabled: true")

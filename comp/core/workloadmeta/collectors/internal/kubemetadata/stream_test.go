@@ -112,15 +112,11 @@ func TestStreamingProvider_run(t *testing.T) {
 		Type:   workloadmeta.EventTypeSet,
 		Source: workloadmeta.SourceNodeOrchestrator,
 		Entity: &workloadmeta.KubernetesPod{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindKubernetesPod,
-				ID:   podUID,
-			},
-			EntityMeta: workloadmeta.EntityMeta{
-				Name:      podName,
-				Namespace: namespace,
-			},
-			Ready: true,
+			Kind:      workloadmeta.KindKubernetesPod,
+			ID:        podUID,
+			Name:      podName,
+			Namespace: namespace,
+			Ready:     true,
 		},
 	}})
 
@@ -218,14 +214,10 @@ func TestStreamingProvider_handleWmetaPodEvents(t *testing.T) {
 				Type:   workloadmeta.EventTypeSet,
 				Source: workloadmeta.SourceClusterOrchestrator,
 				Entity: &workloadmeta.KubernetesPod{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesPod,
-						ID:   "uid-1",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "pod1",
-						Namespace: "default",
-					},
+					Kind:      workloadmeta.KindKubernetesPod,
+					ID:        "uid-1",
+					Name:      "pod1",
+					Namespace: "default",
 				},
 			}},
 			initialSeenPods: map[string]string{"default/pod1": "uid-1"},
@@ -266,14 +258,10 @@ func TestStreamingProvider_handleWmetaPodEvents(t *testing.T) {
 				Type:   workloadmeta.EventTypeSet,
 				Source: workloadmeta.SourceClusterOrchestrator,
 				Entity: &workloadmeta.KubernetesPod{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesPod,
-						ID:   "uid-3",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "pod3",
-						Namespace: "default",
-					},
+					Kind:      workloadmeta.KindKubernetesPod,
+					ID:        "uid-3",
+					Name:      "pod3",
+					Namespace: "default",
 				},
 			}},
 			initialSeenPods: map[string]string{"default/pod3": "uid-3"},
@@ -493,30 +481,22 @@ func TestStreamingProvider_handleDCAStreamUpdate(t *testing.T) {
 					Type:   workloadmeta.EventTypeSet,
 					Source: workloadmeta.SourceNodeOrchestrator,
 					Entity: &workloadmeta.KubernetesPod{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindKubernetesPod,
-							ID:   "uid-1",
-						},
-						EntityMeta: workloadmeta.EntityMeta{
-							Name:      "pod1",
-							Namespace: "default",
-						},
-						Ready: true,
+						Kind:      workloadmeta.KindKubernetesPod,
+						ID:        "uid-1",
+						Name:      "pod1",
+						Namespace: "default",
+						Ready:     true,
 					},
 				},
 				{
 					Type:   workloadmeta.EventTypeSet,
 					Source: workloadmeta.SourceNodeOrchestrator,
 					Entity: &workloadmeta.KubernetesPod{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindKubernetesPod,
-							ID:   "uid-2",
-						},
-						EntityMeta: workloadmeta.EntityMeta{
-							Name:      "pod2",
-							Namespace: "default",
-						},
-						Ready: true,
+						Kind:      workloadmeta.KindKubernetesPod,
+						ID:        "uid-2",
+						Name:      "pod2",
+						Namespace: "default",
+						Ready:     true,
 					},
 				},
 			},
@@ -611,30 +591,22 @@ func TestStreamingProvider_handleDCAStreamUpdate(t *testing.T) {
 					Type:   workloadmeta.EventTypeSet,
 					Source: workloadmeta.SourceNodeOrchestrator,
 					Entity: &workloadmeta.KubernetesPod{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindKubernetesPod,
-							ID:   "uid-1",
-						},
-						EntityMeta: workloadmeta.EntityMeta{
-							Name:      "pod1",
-							Namespace: "default",
-						},
-						Ready: true,
+						Kind:      workloadmeta.KindKubernetesPod,
+						ID:        "uid-1",
+						Name:      "pod1",
+						Namespace: "default",
+						Ready:     true,
 					},
 				},
 				{
 					Type:   workloadmeta.EventTypeSet,
 					Source: workloadmeta.SourceNodeOrchestrator,
 					Entity: &workloadmeta.KubernetesPod{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindKubernetesPod,
-							ID:   "uid-2",
-						},
-						EntityMeta: workloadmeta.EntityMeta{
-							Name:      "pod2",
-							Namespace: "default",
-						},
-						Ready: true,
+						Kind:      workloadmeta.KindKubernetesPod,
+						ID:        "uid-2",
+						Name:      "pod2",
+						Namespace: "default",
+						Ready:     true,
 					},
 				},
 			},
@@ -679,15 +651,11 @@ func TestStreamingProvider_handleDCAStreamUpdate(t *testing.T) {
 					Type:   workloadmeta.EventTypeSet,
 					Source: workloadmeta.SourceNodeOrchestrator,
 					Entity: &workloadmeta.KubernetesPod{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindKubernetesPod,
-							ID:   "uid-1",
-						},
-						EntityMeta: workloadmeta.EntityMeta{
-							Name:      "pod1",
-							Namespace: "default",
-						},
-						Ready: true,
+						Kind:      workloadmeta.KindKubernetesPod,
+						ID:        "uid-1",
+						Name:      "pod1",
+						Namespace: "default",
+						Ready:     true,
 					},
 				},
 			},
@@ -731,14 +699,10 @@ func TestStreamingProvider_handleDCAStreamUpdate(t *testing.T) {
 					Type:   workloadmeta.EventTypeSet,
 					Source: workloadmeta.SourceClusterOrchestrator,
 					Entity: &workloadmeta.KubernetesKueueQueue{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindKubernetesKueueQueue,
-							ID:   "localqueue/default/batch",
-						},
-						EntityMeta: workloadmeta.EntityMeta{
-							Name:      "batch",
-							Namespace: "default",
-						},
+						Kind:             workloadmeta.KindKubernetesKueueQueue,
+						ID:               "localqueue/default/batch",
+						Name:             "batch",
+						Namespace:        "default",
 						QueueType:        workloadmeta.KueueLocalQueue,
 						ClusterQueueName: "cluster-batch",
 					},
@@ -759,13 +723,9 @@ func TestStreamingProvider_handleDCAStreamUpdate(t *testing.T) {
 					Type:   workloadmeta.EventTypeSet,
 					Source: workloadmeta.SourceClusterOrchestrator,
 					Entity: &workloadmeta.KubernetesKueueResourceFlavor{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindKubernetesKueueResourceFlavor,
-							ID:   "a100",
-						},
-						EntityMeta: workloadmeta.EntityMeta{
-							Name: "a100",
-						},
+						Kind:               workloadmeta.KindKubernetesKueueResourceFlavor,
+						ID:                 "a100",
+						Name:               "a100",
 						NodeAffinityLabels: map[string]string{"nvidia.com/gpu.product": "NVIDIA-A100-SXM4-40GB"},
 					},
 				},
@@ -785,14 +745,10 @@ func TestStreamingProvider_handleDCAStreamUpdate(t *testing.T) {
 					Type:   workloadmeta.EventTypeSet,
 					Source: workloadmeta.SourceClusterOrchestrator,
 					Entity: &workloadmeta.KubernetesKueueWorkload{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindKubernetesKueueWorkload,
-							ID:   "default/job-sample",
-						},
-						EntityMeta: workloadmeta.EntityMeta{
-							Name:      "job-sample",
-							Namespace: "default",
-						},
+						Kind:             workloadmeta.KindKubernetesKueueWorkload,
+						ID:               "default/job-sample",
+						Name:             "job-sample",
+						Namespace:        "default",
 						QueueName:        "batch",
 						ClusterQueueName: "cluster-batch",
 						PodSetAssignments: []workloadmeta.KueuePodSetAssignment{
@@ -894,18 +850,18 @@ func TestStreamingProvider_handleDCAStreamUpdate_FlavorReenrichesJoinedPod(t *te
 			Type:   workloadmeta.EventTypeSet,
 			Source: workloadmeta.SourceNodeOrchestrator,
 			Entity: &workloadmeta.KubernetesPod{
-				EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "uid-joined"},
-				EntityMeta: workloadmeta.EntityMeta{Name: "pod-joined", Namespace: "default", Annotations: map[string]string{kubernetes.KueueWorkloadAnnotationKey: "job-sample"}},
-				Ready:      true,
+				Kind: workloadmeta.KindKubernetesPod, ID: "uid-joined",
+				Name: "pod-joined", Namespace: "default", Annotations: map[string]string{kubernetes.KueueWorkloadAnnotationKey: "job-sample"},
+				Ready: true,
 			},
 		},
 		{
 			Type:   workloadmeta.EventTypeSet,
 			Source: workloadmeta.SourceNodeOrchestrator,
 			Entity: &workloadmeta.KubernetesPod{
-				EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "uid-unrelated"},
-				EntityMeta: workloadmeta.EntityMeta{Name: "pod-unrelated", Namespace: "default"},
-				Ready:      true,
+				Kind: workloadmeta.KindKubernetesPod, ID: "uid-unrelated",
+				Name: "pod-unrelated", Namespace: "default",
+				Ready: true,
 			},
 		},
 	})
@@ -962,9 +918,9 @@ func TestStreamingProvider_KueueWorkloadTagsAfterWorkloadArrivesLate(t *testing.
 		Type:   workloadmeta.EventTypeSet,
 		Source: workloadmeta.SourceRuntime,
 		Entity: &workloadmeta.Container{
-			EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
-			EntityMeta: workloadmeta.EntityMeta{Name: "main"},
-			Owner:      &workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: podUID},
+			Kind: workloadmeta.KindContainer, ID: containerID,
+			Name:  "main",
+			Owner: &workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: podUID},
 		},
 	}})
 	require.Eventually(t, func() bool { return tags.get(containerEntityID) != nil }, 5*time.Second, 10*time.Millisecond)
@@ -990,14 +946,12 @@ func TestStreamingProvider_KueueWorkloadTagsAfterWorkloadArrivesLate(t *testing.
 	// The kubelet reports the pod to workloadmeta. The tagger tags it without
 	// the Workload tags, because the Workload is not in workloadmeta yet.
 	kubeletPod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: podUID},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:        "pod",
-			Namespace:   namespace,
-			Annotations: map[string]string{kubernetes.KueueWorkloadAnnotationKey: workloadName},
-		},
-		Containers: []workloadmeta.OrchestratorContainer{{ID: containerID, Name: "main"}},
-		Ready:      true,
+		Kind: workloadmeta.KindKubernetesPod, ID: podUID,
+		Name:        "pod",
+		Namespace:   namespace,
+		Annotations: map[string]string{kubernetes.KueueWorkloadAnnotationKey: workloadName},
+		Containers:  []workloadmeta.OrchestratorContainer{{ID: containerID, Name: "main"}},
+		Ready:       true,
 	}
 	wmetaMock.Notify([]workloadmeta.CollectorEvent{{
 		Type:   workloadmeta.EventTypeSet,
@@ -1089,25 +1043,19 @@ func TestStreamingProvider_podAffectedByKueueUpdate(t *testing.T) {
 	provider.dcaStream.drainPendingUpdate()
 
 	podWithWorkloadAnnotation := &workloadmeta.KubernetesPod{
-		EntityMeta: workloadmeta.EntityMeta{
-			Namespace:   "default",
-			Annotations: map[string]string{kubernetes.KueueWorkloadAnnotationKey: "job-sample"},
-		},
+		Namespace:   "default",
+		Annotations: map[string]string{kubernetes.KueueWorkloadAnnotationKey: "job-sample"},
 	}
 	podWithPodGroupLabel := &workloadmeta.KubernetesPod{
-		EntityMeta: workloadmeta.EntityMeta{
-			Namespace: "default",
-			Labels:    map[string]string{kubernetes.KueuePodGroupNameLabelKey: "job-sample"},
-		},
+		Namespace: "default",
+		Labels:    map[string]string{kubernetes.KueuePodGroupNameLabelKey: "job-sample"},
 	}
 	podWithPrebuiltWorkloadLabel := &workloadmeta.KubernetesPod{
-		EntityMeta: workloadmeta.EntityMeta{
-			Namespace: "default",
-			Labels:    map[string]string{kubernetes.KueuePrebuiltWorkloadNameKey: "job-sample"},
-		},
+		Namespace: "default",
+		Labels:    map[string]string{kubernetes.KueuePrebuiltWorkloadNameKey: "job-sample"},
 	}
 	podWithoutKueue := &workloadmeta.KubernetesPod{
-		EntityMeta: workloadmeta.EntityMeta{Namespace: "default"},
+		Namespace: "default",
 	}
 
 	tests := []struct {
@@ -1150,11 +1098,9 @@ func TestStreamingProvider_podAffectedByKueueUpdate(t *testing.T) {
 			// The tagger retags pods joined to their Workload by job-uid itself.
 			name: "managed pod joined only by job-uid is not re-enriched",
 			pod: &workloadmeta.KubernetesPod{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "managed-uid"},
-				EntityMeta: workloadmeta.EntityMeta{
-					Namespace: "default",
-					Labels:    map[string]string{kubernetes.KueueManagedLabelKey: "true"},
-				},
+				Kind: workloadmeta.KindKubernetesPod, ID: "managed-uid",
+				Namespace: "default",
+				Labels:    map[string]string{kubernetes.KueueManagedLabelKey: "true"},
 			},
 			update: streamUpdate{
 				updatedKueueWorkloads:       map[string]struct{}{"default/pod-worker-12345": {}},
@@ -1261,9 +1207,9 @@ func TestStreamingProvider_AutoscalerKinds(t *testing.T) {
 	provider.handleDCAStreamUpdate(provider.dcaStream.drainPendingUpdate(), seenPods)
 
 	kubeletPod := &workloadmeta.KubernetesPod{
-		EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "uid-a"},
-		EntityMeta: workloadmeta.EntityMeta{Name: "pod-a", Namespace: "default"},
-		Owners:     []workloadmeta.KubernetesPodOwner{{Kind: kubernetes.ReplicaSetKind, Name: "app-a-6b7d9c5f4"}},
+		Kind: workloadmeta.KindKubernetesPod, ID: "uid-a",
+		Name: "pod-a", Namespace: "default",
+		Owners: []workloadmeta.KubernetesPodOwner{{Kind: kubernetes.ReplicaSetKind, Name: "app-a-6b7d9c5f4"}},
 	}
 	wmetaMock.Notify([]workloadmeta.CollectorEvent{{
 		Type:   workloadmeta.EventTypeSet,
@@ -1607,15 +1553,13 @@ func TestStreamingProvider_KAIPodGroups(t *testing.T) {
 	podGroupA, err := wmetaMock.GetKubernetesKAIPodGroup("team-a/pg")
 	require.NoError(t, err)
 	assert.Equal(t, &workloadmeta.KubernetesKAIPodGroup{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesKAIPodGroup, ID: "team-a/pg"},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:        "pg",
-			Namespace:   "team-a",
-			UID:         "uid-a",
-			Labels:      map[string]string{"team": "a"},
-			Annotations: map[string]string{"owner": "a"},
-		},
-		QueueName: "queue-a",
+		Kind: workloadmeta.KindKubernetesKAIPodGroup, ID: "team-a/pg",
+		Name:        "pg",
+		Namespace:   "team-a",
+		UID:         "uid-a",
+		Labels:      map[string]string{"team": "a"},
+		Annotations: map[string]string{"owner": "a"},
+		QueueName:   "queue-a",
 	}, podGroupA)
 	podGroupB, err := wmetaMock.GetKubernetesKAIPodGroup("team-b/pg")
 	require.NoError(t, err)
@@ -1792,15 +1736,11 @@ func makePodSetEvent(uid, namespace, name string, ready bool) workloadmeta.Event
 	return workloadmeta.Event{
 		Type: workloadmeta.EventTypeSet,
 		Entity: &workloadmeta.KubernetesPod{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindKubernetesPod,
-				ID:   uid,
-			},
-			EntityMeta: workloadmeta.EntityMeta{
-				Name:      name,
-				Namespace: namespace,
-			},
-			Ready: ready,
+			Kind:      workloadmeta.KindKubernetesPod,
+			ID:        uid,
+			Name:      name,
+			Namespace: namespace,
+			Ready:     ready,
 		},
 	}
 }
@@ -1809,10 +1749,8 @@ func makePodUnsetEvent(uid string) workloadmeta.Event {
 	return workloadmeta.Event{
 		Type: workloadmeta.EventTypeUnset,
 		Entity: &workloadmeta.KubernetesPod{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindKubernetesPod,
-				ID:   uid,
-			},
+			Kind: workloadmeta.KindKubernetesPod,
+			ID:   uid,
 		},
 	}
 }

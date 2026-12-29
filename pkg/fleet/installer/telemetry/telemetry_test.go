@@ -86,10 +86,6 @@ func TestStartSpanFromUint64IDs(t *testing.T) {
 	require.Equal(t, span, spanFromCtx)
 }
 
-func strPtr(s string) *string {
-	return &s
-}
-
 func TestSpanFromEnv(t *testing.T) {
 	randTraceID := uint64(9)
 	tt := []struct {
@@ -101,7 +97,7 @@ func TestSpanFromEnv(t *testing.T) {
 	}{
 		{
 			name:             "no parent env",
-			envTraceID:       strPtr("100"),
+			envTraceID:       new("100"),
 			envParentID:      nil,
 			expectedTraceID:  randTraceID,
 			expectedParentID: 0,
@@ -109,28 +105,28 @@ func TestSpanFromEnv(t *testing.T) {
 		{
 			name:             "no trace env",
 			envTraceID:       nil,
-			envParentID:      strPtr("100"),
+			envParentID:      new("100"),
 			expectedTraceID:  randTraceID,
 			expectedParentID: 0,
 		},
 		{
 			name:             "traceID malformed",
-			envTraceID:       strPtr("not-a-number"),
-			envParentID:      strPtr("200"),
+			envTraceID:       new("not-a-number"),
+			envParentID:      new("200"),
 			expectedTraceID:  randTraceID,
 			expectedParentID: 0,
 		},
 		{
 			name:             "parentID malformed",
-			envTraceID:       strPtr("100"),
-			envParentID:      strPtr("not-a-number"),
+			envTraceID:       new("100"),
+			envParentID:      new("not-a-number"),
 			expectedTraceID:  randTraceID,
 			expectedParentID: 0,
 		},
 		{
 			name:             "inheritance",
-			envTraceID:       strPtr("100"),
-			envParentID:      strPtr("200"),
+			envTraceID:       new("100"),
+			envParentID:      new("200"),
 			expectedTraceID:  100,
 			expectedParentID: 200,
 		},
@@ -166,7 +162,7 @@ func TestSpanFromEnv(t *testing.T) {
 func TestLimit(t *testing.T) {
 	totalSpans := maxSpansInFlight + 2
 	ctx := t.Context()
-	for i := 0; i < totalSpans; i++ {
+	for range totalSpans {
 		_, ctx = StartSpanFromContext(ctx, "test")
 	}
 	assert.Len(t, globalTracer.spans, maxSpansInFlight)
@@ -202,7 +198,7 @@ func TestRemapOnFlush(t *testing.T) {
 	globalTracer = &tracer{spans: make(map[uint64]*Span)}
 
 	// traces with 2 spans
-	for i := 0; i < numTraces; i++ {
+	for range numTraces {
 		parentSpan, ctx := StartSpanFromContext(t.Context(), "parent")
 		childSpan, _ := StartSpanFromContext(ctx, "child")
 		childSpan.Finish(errors.New("test_error"))

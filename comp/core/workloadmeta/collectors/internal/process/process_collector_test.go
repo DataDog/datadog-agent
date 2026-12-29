@@ -1155,10 +1155,8 @@ func workloadmetaProcess(proc *procutil.Process, language *languagemodels.Langua
 		cid = owner.ID
 	}
 	wlmProc := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   strconv.Itoa(int(proc.Pid)),
-		},
+		Kind:         workloadmeta.KindProcess,
+		ID:           strconv.Itoa(int(proc.Pid)),
 		Pid:          proc.Pid,
 		Ppid:         proc.Ppid,
 		NsPid:        proc.NsPid,

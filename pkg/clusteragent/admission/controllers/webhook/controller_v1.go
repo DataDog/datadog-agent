@@ -260,9 +260,7 @@ func (c *ControllerV1) reconcile() error {
 // createValidatingWebhook creates a new ValidatingWebhookConfiguration object.
 func (c *ControllerV1) createValidatingWebhook(secret *corev1.Secret) error {
 	webhook := &admiv1.ValidatingWebhookConfiguration{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: c.config.getWebhookName(),
-		},
+		Name:     c.config.getWebhookName(),
 		Webhooks: c.newValidatingWebhooks(secret),
 	}
 
@@ -303,9 +301,7 @@ func (c *ControllerV1) deleteValidatingWebhook(webhook *admiv1.ValidatingWebhook
 // createMutatingWebhook creates a new MutatingWebhookConfiguration object.
 func (c *ControllerV1) createMutatingWebhook(secret *corev1.Secret) error {
 	webhook := &admiv1.MutatingWebhookConfiguration{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: c.config.getWebhookName(),
-		},
+		Name:     c.config.getWebhookName(),
 		Webhooks: c.newMutatingWebhooks(secret),
 	}
 
@@ -443,12 +439,10 @@ func (c *ControllerV1) getValidatingWebhookSkeleton(nameSuffix, path string, ope
 
 	for _, rule := range resources {
 		webhook.Rules = append(webhook.Rules, admiv1.RuleWithOperations{
-			Operations: operations,
-			Rule: admiv1.Rule{
-				APIGroups:   []string{rule.APIGroup},
-				APIVersions: []string{rule.APIVersion},
-				Resources:   rule.Resources,
-			},
+			Operations:  operations,
+			APIGroups:   []string{rule.APIGroup},
+			APIVersions: []string{rule.APIVersion},
+			Resources:   rule.Resources,
 		})
 	}
 
@@ -489,12 +483,10 @@ func (c *ControllerV1) getMutatingWebhookSkeleton(nameSuffix, path string, opera
 
 	for _, rule := range resources {
 		webhook.Rules = append(webhook.Rules, admiv1.RuleWithOperations{
-			Operations: operations,
-			Rule: admiv1.Rule{
-				APIGroups:   []string{rule.APIGroup},
-				APIVersions: []string{rule.APIVersion},
-				Resources:   rule.Resources,
-			},
+			Operations:  operations,
+			APIGroups:   []string{rule.APIGroup},
+			APIVersions: []string{rule.APIVersion},
+			Resources:   rule.Resources,
 		})
 	}
 

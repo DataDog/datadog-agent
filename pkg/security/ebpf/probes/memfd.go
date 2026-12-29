@@ -14,15 +14,11 @@ func getMemfdProbes(fentry bool) []*manager.Probe {
 	memfdProbes := appendSyscallProbes(nil, fentry, EntryAndExit, false, "memfd_create")
 	memfdProbes = append(memfdProbes,
 		&manager.Probe{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_memfd_fcntl",
-			}},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_memfd_fcntl"},
 		&manager.Probe{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_shmem_fcntl",
-			}},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_shmem_fcntl"},
 	)
 	return memfdProbes
 }

@@ -22,5 +22,5 @@ type linuxConfigSuite struct {
 func TestLinuxConfigSuite(t *testing.T) {
 	osOption := scenec2.WithEC2InstanceOptions(scenec2.WithOS(os.UbuntuDefault))
 	t.Parallel()
-	e2e.Run(t, &linuxConfigSuite{baseConfigSuite: baseConfigSuite{osOption: osOption}}, e2e.WithProvisioner(awshost.ProvisionerNoFakeIntake()))
+	e2e.Run(t, &linuxConfigSuite{osOption: osOption}, e2e.WithProvisioner(awshost.ProvisionerNoFakeIntake()))
 }

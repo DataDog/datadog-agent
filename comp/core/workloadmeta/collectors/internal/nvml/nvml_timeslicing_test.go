@@ -66,10 +66,8 @@ func timeSlicedContainer(id string, allocations ...allocatedResource) *workloadm
 		})
 	}
 	return &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   id,
-		},
+		Kind:                       workloadmeta.KindContainer,
+		ID:                         id,
 		ResolvedAllocatedResources: resources,
 	}
 }

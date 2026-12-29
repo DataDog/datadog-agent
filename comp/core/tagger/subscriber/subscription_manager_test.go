@@ -274,7 +274,7 @@ func TestConcurrentSubscribe(t *testing.T) {
 	const numGoroutines = 100
 	errChan := make(chan error, numGoroutines)
 
-	for i := 0; i < numGoroutines; i++ {
+	for i := range numGoroutines {
 		go func(id int) {
 			subID := fmt.Sprintf("sub-%d", id)
 			filter := types.NewFilterBuilder().Include(types.ContainerID).Build(types.LowCardinality)
@@ -284,7 +284,7 @@ func TestConcurrentSubscribe(t *testing.T) {
 	}
 
 	// Collect all errors
-	for i := 0; i < numGoroutines; i++ {
+	for range numGoroutines {
 		err := <-errChan
 		require.NoError(t, err, "Concurrent subscription should not fail")
 	}

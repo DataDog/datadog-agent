@@ -41,17 +41,13 @@ func newTestPatternWithBackendSupport(t *testing.T) (*envoyGatewayInjectionPatte
 	fakeRecorder := record.NewFakeRecorder(100)
 	eventRec := eventRecorder{recorder: fakeRecorder}
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Processor: appsecconfig.Processor{
-				ServiceName: "appsec-processor",
-				Namespace:   "datadog",
-				Port:        8080,
-			},
+		Processor: appsecconfig.Processor{
+			ServiceName: "appsec-processor",
+			Namespace:   "datadog",
+			Port:        8080,
 		},
-		Injection: appsecconfig.Injection{
-			CommonLabels:      map[string]string{"app": "datadog", "app.kubernetes.io/managed-by": appsecconfig.ManagedByLabelValue},
-			CommonAnnotations: map[string]string{"managed-by": "datadog"},
-		},
+		CommonLabels:      map[string]string{"app": "datadog", "app.kubernetes.io/managed-by": appsecconfig.ManagedByLabelValue},
+		CommonAnnotations: map[string]string{"managed-by": "datadog"},
 	}
 	pattern := &envoyGatewayInjectionPattern{
 		client:        client,

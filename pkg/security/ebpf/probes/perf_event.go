@@ -17,10 +17,8 @@ import (
 func GetPerfEventProbes() []*manager.Probe {
 	return []*manager.Probe{
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "network_stats_worker",
-			},
+			UID:               SecurityAgentUID,
+			EBPFFuncName:      "network_stats_worker",
 			SampleFrequency:   1,
 			PerfEventType:     unix.PERF_TYPE_SOFTWARE,
 			PerfEventConfig:   unix.PERF_COUNT_SW_CPU_CLOCK,

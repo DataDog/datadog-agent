@@ -65,9 +65,7 @@ func appendSyscallProbes(probes []*manager.Probe, fentry bool, flag int, compat 
 	for _, syscall := range syscalls {
 		probes = append(probes,
 			ExpandSyscallProbes(&manager.Probe{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					UID: SecurityAgentUID,
-				},
+				UID:             SecurityAgentUID,
 				SyscallFuncName: syscall,
 			}, fentry, flag, compat)...)
 	}
@@ -136,20 +134,16 @@ func AllProbes(fentry bool, cgroup2MountPoint string) []*manager.Probe {
 
 	allProbes = append(allProbes,
 		&manager.Probe{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "sys_exit",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "sys_exit",
 		},
 	)
 
 	// procfs fallback, used to get mount_id
 	allProbes = append(allProbes,
 		&manager.Probe{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_security_inode_getattr",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_security_inode_getattr",
 		},
 	)
 	allProbes = appendSyscallProbes(allProbes, fentry, EntryAndExit, false, "newfstatat")
@@ -498,7 +492,7 @@ func AllMapSpecEditors(numCPU int, opts MapSpecEditorOpts, kv *kernel.Version) m
 func AllPerfMaps() []*manager.PerfMap {
 	return []*manager.PerfMap{
 		{
-			Map: manager.Map{Name: "events"},
+			Name: "events",
 		},
 	}
 }
@@ -507,7 +501,7 @@ func AllPerfMaps() []*manager.PerfMap {
 func AllRingBuffers() []*manager.RingBuffer {
 	return []*manager.RingBuffer{
 		{
-			Map: manager.Map{Name: "events"},
+			Name: "events",
 		},
 	}
 }

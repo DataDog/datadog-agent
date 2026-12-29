@@ -204,7 +204,7 @@ func (s *dogtelTagParityTestSuite) TestLogTagParity() {
 			// ddtags lists the same tags in an order that may differ from one
 			// export to the next.
 			if ddtags, ok := attrs["ddtags"].(string); ok {
-				for _, tag := range strings.Split(ddtags, ",") {
+				for tag := range strings.SplitSeq(ddtags, ",") {
 					if !strings.HasPrefix(tag, tagParityCollectorAttr+":") {
 						items.add(collector, key, "ddtags."+tag)
 					}

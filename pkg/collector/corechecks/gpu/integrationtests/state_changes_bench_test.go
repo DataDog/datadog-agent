@@ -57,9 +57,7 @@ func fieldsCollectors(b *testing.B, devices []safenvml.Device) []nvidia.Collecto
 func runInBackground(f func()) (stop func()) {
 	done := make(chan struct{})
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for {
 			select {
 			case <-done:
@@ -68,7 +66,7 @@ func runInBackground(f func()) (stop func()) {
 				f()
 			}
 		}
-	}()
+	})
 	return func() {
 		close(done)
 		wg.Wait()

@@ -39,17 +39,15 @@ func NewAPITailer(kubeutil kubelet.KubeUtilInterface, containerID, containerName
 		ContainerName: containerName,
 		PodName:       podName,
 		PodNamespace:  podNamespace,
-		base: base{
-			ContainerID: containerID,
-			source:      source,
-			pipeline:    pipeline,
-			readTimeout: readTimeout,
-			registry:    registry,
-			tagger:      tagger,
-			ctx:         nil,
-			cancel:      nil,
-			stopped:     nil,
-		},
+		ContainerID:   containerID,
+		source:        source,
+		pipeline:      pipeline,
+		readTimeout:   readTimeout,
+		registry:      registry,
+		tagger:        tagger,
+		ctx:           nil,
+		cancel:        nil,
+		stopped:       nil,
 	}
 }
 

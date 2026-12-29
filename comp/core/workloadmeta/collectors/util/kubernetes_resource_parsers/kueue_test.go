@@ -44,17 +44,13 @@ func TestKueueQueueParser(t *testing.T) {
 				},
 			},
 			expected: &workloadmeta.KubernetesKueueQueue{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesKueueQueue,
-					ID:   "localqueue/team-a/local-a",
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:        "local-a",
-					Namespace:   "team-a",
-					Labels:      map[string]string{"team": "a"},
-					Annotations: map[string]string{"owner": "batch"},
-					UID:         "uid-local-a",
-				},
+				Kind:             workloadmeta.KindKubernetesKueueQueue,
+				ID:               "localqueue/team-a/local-a",
+				Name:             "local-a",
+				Namespace:        "team-a",
+				Labels:           map[string]string{"team": "a"},
+				Annotations:      map[string]string{"owner": "batch"},
+				UID:              "uid-local-a",
 				QueueType:        workloadmeta.KueueLocalQueue,
 				ClusterQueueName: "cluster-a",
 			},
@@ -71,14 +67,10 @@ func TestKueueQueueParser(t *testing.T) {
 				},
 			},
 			expected: &workloadmeta.KubernetesKueueQueue{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesKueueQueue,
-					ID:   "clusterqueue//cluster-a",
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name: "cluster-a",
-					UID:  "uid-cluster-a",
-				},
+				Kind:             workloadmeta.KindKubernetesKueueQueue,
+				ID:               "clusterqueue//cluster-a",
+				Name:             "cluster-a",
+				UID:              "uid-cluster-a",
 				QueueType:        workloadmeta.KueueClusterQueue,
 				ClusterQueueName: "cluster-a",
 			},
@@ -112,16 +104,12 @@ func TestKueueResourceFlavorParser(t *testing.T) {
 	}
 
 	expected := &workloadmeta.KubernetesKueueResourceFlavor{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesKueueResourceFlavor,
-			ID:   "a100",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:        "a100",
-			Labels:      map[string]string{"team": "ml"},
-			Annotations: map[string]string{"owner": "batch"},
-			UID:         "uid-a100",
-		},
+		Kind:        workloadmeta.KindKubernetesKueueResourceFlavor,
+		ID:          "a100",
+		Name:        "a100",
+		Labels:      map[string]string{"team": "ml"},
+		Annotations: map[string]string{"owner": "batch"},
+		UID:         "uid-a100",
 		NodeAffinityLabels: map[string]string{
 			"nvidia.com/gpu.product": "NVIDIA-A100-SXM4-40GB",
 		},
@@ -164,14 +152,10 @@ func TestKueueResourceFlavorParserTopologyAwareScheduling(t *testing.T) {
 	tolerationSeconds := int64(300)
 
 	expected := &workloadmeta.KubernetesKueueResourceFlavor{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesKueueResourceFlavor,
-			ID:   "tas-flavor",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "tas-flavor",
-			UID:  "uid-tas-flavor",
-		},
+		Kind: workloadmeta.KindKubernetesKueueResourceFlavor,
+		ID:   "tas-flavor",
+		Name: "tas-flavor",
+		UID:  "uid-tas-flavor",
 		NodeAffinityLabels: map[string]string{
 			"cloud.provider.com/node-group": "tas-group",
 		},
@@ -245,15 +229,11 @@ func TestKueueTopologyParser(t *testing.T) {
 			}
 
 			expected := &workloadmeta.KubernetesKueueTopology{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesKueueTopology,
-					ID:   "default",
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:   "default",
-					Labels: map[string]string{"team": "ml"},
-					UID:    "uid-default",
-				},
+				Kind:   workloadmeta.KindKubernetesKueueTopology,
+				ID:     "default",
+				Name:   "default",
+				Labels: map[string]string{"team": "ml"},
+				UID:    "uid-default",
 				Levels: test.expected,
 			}
 
@@ -339,17 +319,13 @@ func TestKueueWorkloadParser(t *testing.T) {
 	}
 
 	expected := &workloadmeta.KubernetesKueueWorkload{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesKueueWorkload,
-			ID:   "team-a/job-sample-df83f",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:        "job-sample-df83f",
-			Namespace:   "team-a",
-			Labels:      map[string]string{"team": "a"},
-			Annotations: map[string]string{"owner": "batch"},
-			UID:         "uid-workload",
-		},
+		Kind:             workloadmeta.KindKubernetesKueueWorkload,
+		ID:               "team-a/job-sample-df83f",
+		Name:             "job-sample-df83f",
+		Namespace:        "team-a",
+		Labels:           map[string]string{"team": "a"},
+		Annotations:      map[string]string{"owner": "batch"},
+		UID:              "uid-workload",
 		QueueName:        "gpu",
 		ClusterQueueName: "team-a-gpu",
 		SchedulerEvents: &KueueWorkloadEvents{

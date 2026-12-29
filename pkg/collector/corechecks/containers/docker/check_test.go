@@ -31,7 +31,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/containers/metrics/mock"
 	dockerUtil "github.com/DataDog/datadog-agent/pkg/util/docker"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestDockerCheckGenericPart(t *testing.T) {
@@ -336,7 +335,7 @@ func TestProcess_CPUSharesMetric(t *testing.T) {
 		"cID100": { // container with CPU shares (cgroups v1)
 			ContainerStats: &metrics.ContainerStats{
 				CPU: &metrics.ContainerCPUStats{
-					Shares: pointer.Ptr(1024.0),
+					Shares: new(1024.0),
 				},
 			},
 		},
@@ -347,14 +346,14 @@ func TestProcess_CPUSharesMetric(t *testing.T) {
 			// the new non-linear mapping.
 			ContainerStats: &metrics.ContainerStats{
 				CPU: &metrics.ContainerCPUStats{
-					Weight: pointer.Ptr(100.0),
+					Weight: new(100.0),
 				},
 			},
 		},
 		"cID102": { // shares/weight not available
 			ContainerStats: &metrics.ContainerStats{
 				CPU: &metrics.ContainerCPUStats{
-					Total: pointer.Ptr(100.0),
+					Total: new(100.0),
 				},
 			},
 		},

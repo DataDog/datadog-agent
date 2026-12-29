@@ -598,7 +598,7 @@ func TestMapNumberMetrics_RateAttributeWarnings(t *testing.T) {
 		mapper := newLossLessMapper(cfg, logger)
 
 		slice := pmetric.NewNumberDataPointSlice()
-		for i := 0; i < 3; i++ {
+		for i := range 3 {
 			dp := slice.AppendEmpty()
 			dp.SetIntValue(int64(i + 1))
 			dp.SetTimestamp(pcommon.Timestamp(uint64(i+1) * 1_000_000_000))

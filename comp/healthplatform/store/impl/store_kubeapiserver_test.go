@@ -54,14 +54,10 @@ func newSelfPodWorkloadmeta(t *testing.T) workloadmetamock.Mock {
 // "daemonset-uid-123", to wmeta.
 func setSelfDaemonSetPod(wmeta workloadmetamock.Mock) {
 	wmeta.Set(&workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   "self-pod-uid",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      testSelfPodName,
-			Namespace: namespace.GetMyNamespace(),
-		},
+		Kind:      workloadmeta.KindKubernetesPod,
+		ID:        "self-pod-uid",
+		Name:      testSelfPodName,
+		Namespace: namespace.GetMyNamespace(),
 		Owners: []workloadmeta.KubernetesPodOwner{
 			{Kind: "DaemonSet", Name: "datadog-agent", ID: "daemonset-uid-123"},
 		},

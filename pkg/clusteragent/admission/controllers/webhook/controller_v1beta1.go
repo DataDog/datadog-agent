@@ -261,9 +261,7 @@ func (c *ControllerV1beta1) reconcile() error {
 // createValidatingWebhook creates a new ValidatingWebhookConfiguration object.
 func (c *ControllerV1beta1) createValidatingWebhook(secret *corev1.Secret) error {
 	webhook := &admiv1beta1.ValidatingWebhookConfiguration{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: c.config.getWebhookName(),
-		},
+		Name:     c.config.getWebhookName(),
 		Webhooks: c.newValidatingWebhooks(secret),
 	}
 
@@ -304,9 +302,7 @@ func (c *ControllerV1beta1) deleteValidatingWebhook(webhook *admiv1beta1.Validat
 // createMutatingWebhook creates a new MutatingWebhookConfiguration object.
 func (c *ControllerV1beta1) createMutatingWebhook(secret *corev1.Secret) error {
 	webhook := &admiv1beta1.MutatingWebhookConfiguration{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: c.config.getWebhookName(),
-		},
+		Name:     c.config.getWebhookName(),
 		Webhooks: c.newMutatingWebhooks(secret),
 	}
 
@@ -446,12 +442,10 @@ func (c *ControllerV1beta1) getValidatingWebhookSkeleton(nameSuffix, path string
 
 	for _, rule := range resources {
 		webhook.Rules = append(webhook.Rules, admiv1beta1.RuleWithOperations{
-			Operations: operations,
-			Rule: admiv1beta1.Rule{
-				APIGroups:   []string{rule.APIGroup},
-				APIVersions: []string{rule.APIVersion},
-				Resources:   rule.Resources,
-			},
+			Operations:  operations,
+			APIGroups:   []string{rule.APIGroup},
+			APIVersions: []string{rule.APIVersion},
+			Resources:   rule.Resources,
 		})
 	}
 
@@ -492,12 +486,10 @@ func (c *ControllerV1beta1) getMutatingWebhookSkeleton(nameSuffix, path string, 
 
 	for _, rule := range resources {
 		webhook.Rules = append(webhook.Rules, admiv1beta1.RuleWithOperations{
-			Operations: operations,
-			Rule: admiv1beta1.Rule{
-				APIGroups:   []string{rule.APIGroup},
-				APIVersions: []string{rule.APIVersion},
-				Resources:   rule.Resources,
-			},
+			Operations:  operations,
+			APIGroups:   []string{rule.APIGroup},
+			APIVersions: []string{rule.APIVersion},
+			Resources:   rule.Resources,
 		})
 	}
 

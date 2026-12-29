@@ -12,9 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/version"
-	"k8s.io/utils/ptr"
 
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/autoinstrumentation/annotation"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/autoinstrumentation/libraryinjection"
@@ -48,31 +46,31 @@ func TestGetProviderForPod(t *testing.T) {
 		{
 			name:             "annotation overrides default: init_container -> csi",
 			defaultMode:      libraryinjection.InjectionModeInitContainer,
-			annotationValue:  ptr.To("csi"),
+			annotationValue:  new("csi"),
 			expectedProvider: "CSIProvider",
 		},
 		{
 			name:             "annotation overrides default: csi -> init_container",
 			defaultMode:      libraryinjection.InjectionModeCSI,
-			annotationValue:  ptr.To("init_container"),
+			annotationValue:  new("init_container"),
 			expectedProvider: "InitContainerProvider",
 		},
 		{
 			name:             "annotation auto uses AutoProvider",
 			defaultMode:      libraryinjection.InjectionModeInitContainer,
-			annotationValue:  ptr.To("auto"),
+			annotationValue:  new("auto"),
 			expectedProvider: "AutoProvider",
 		},
 		{
 			name:             "unknown mode falls back to auto",
 			defaultMode:      libraryinjection.InjectionModeCSI,
-			annotationValue:  ptr.To("unknown_mode"),
+			annotationValue:  new("unknown_mode"),
 			expectedProvider: "AutoProvider",
 		},
 		{
 			name:             "empty annotation uses default",
 			defaultMode:      libraryinjection.InjectionModeCSI,
-			annotationValue:  ptr.To(""),
+			annotationValue:  new(""),
 			expectedProvider: "CSIProvider",
 		},
 	}
@@ -80,10 +78,8 @@ func TestGetProviderForPod(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			pod := &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "test-pod",
-					Namespace: "default",
-				},
+				Name:      "test-pod",
+				Namespace: "default",
 			}
 
 			if tt.annotationValue != nil {
@@ -112,12 +108,10 @@ func TestGetProviderForPod(t *testing.T) {
 
 func TestGetProviderForPod_ImageVolume_Compatibility(t *testing.T) {
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-pod",
-			Namespace: "default",
-			Annotations: map[string]string{
-				annotation.InjectionMode: "image_volume",
-			},
+		Name:      "test-pod",
+		Namespace: "default",
+		Annotations: map[string]string{
+			annotation.InjectionMode: "image_volume",
 		},
 	}
 

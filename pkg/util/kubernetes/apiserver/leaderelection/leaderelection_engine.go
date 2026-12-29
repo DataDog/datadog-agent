@@ -110,13 +110,9 @@ func (le *LeaderEngine) createLeaderTokenIfNotExists() error {
 			}
 
 			_, err = le.coordClient.Leases(le.LeaderNamespace).Create(context.TODO(), &coordv1.Lease{
-				TypeMeta: metav1.TypeMeta{
-					Kind: "Lease",
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      le.LeaseName,
-					Namespace: le.LeaderNamespace,
-				},
+				Kind:      "Lease",
+				Name:      le.LeaseName,
+				Namespace: le.LeaderNamespace,
 			}, metav1.CreateOptions{})
 			if err != nil && !errors.IsConflict(err) && !errors.IsAlreadyExists(err) {
 				return err
@@ -132,12 +128,8 @@ func (le *LeaderEngine) createLeaderTokenIfNotExists() error {
 		}
 
 		_, err = le.coreClient.ConfigMaps(le.LeaderNamespace).Create(context.TODO(), &v1.ConfigMap{
-			TypeMeta: metav1.TypeMeta{
-				Kind: "ConfigMap",
-			},
-			ObjectMeta: metav1.ObjectMeta{
-				Name: le.LeaseName,
-			},
+			Kind: "ConfigMap",
+			Name: le.LeaseName,
 		}, metav1.CreateOptions{})
 		if err != nil && !errors.IsConflict(err) && !errors.IsAlreadyExists(err) {
 			return err

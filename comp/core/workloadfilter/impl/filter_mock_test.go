@@ -60,9 +60,7 @@ func TestNewMock_UsesMockConfig(t *testing.T) {
 	// Does not exclude by default
 	container := workloadmetafilter.CreateContainer(
 		&workloadmeta.Container{
-			EntityMeta: workloadmeta.EntityMeta{
-				Name: "included-container",
-			},
+			Name: "included-container",
 		},
 		nil,
 	)
@@ -73,9 +71,7 @@ func TestNewMock_UsesMockConfig(t *testing.T) {
 	// Verify that the mock config is used
 	container = workloadmetafilter.CreateContainer(
 		&workloadmeta.Container{
-			EntityMeta: workloadmeta.EntityMeta{
-				Name: "excluded-container",
-			},
+			Name: "excluded-container",
 		},
 		nil,
 	)

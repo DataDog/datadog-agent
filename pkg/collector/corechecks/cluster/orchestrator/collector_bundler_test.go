@@ -124,9 +124,7 @@ func TestImportBuiltinCollectors(t *testing.T) {
 		},
 		inventory: inventory.NewCollectorInventory(cfg, nil, nil),
 		runCfg: &collectors.CollectorRunConfig{
-			K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
-				APIClient: createMockAPIClient(),
-			},
+			APIClient: createMockAPIClient(),
 		},
 	}
 
@@ -163,9 +161,7 @@ func TestGetDatadogCustomResourceCollectors(t *testing.T) {
 		collectorDiscovery: collectorDiscovery,
 		inventory:          inventory.NewCollectorInventory(mockconfig.New(t), nil, nil),
 		runCfg: &collectors.CollectorRunConfig{
-			K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
-				APIClient: createMockAPIClient(),
-			},
+			APIClient: createMockAPIClient(),
 		},
 	}
 
@@ -1281,11 +1277,9 @@ func TestCollectorBundleInitialize(t *testing.T) {
 		collectors:            []k8s.Collector{k8s.MustBuiltinCollector(utilTypes.DeploymentName, utilTypes.DeploymentVersion, registry.Dependencies{})},
 		initializedCollectors: map[string]struct{}{},
 		runCfg: &collectors.CollectorRunConfig{
-			Config: &orchcfg.OrchestratorConfig{},
-			K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
-				APIClient:                   apiClient,
-				OrchestratorInformerFactory: getOrchestratorInformerFactory(apiClient, ""),
-			},
+			Config:                      &orchcfg.OrchestratorConfig{},
+			APIClient:                   apiClient,
+			OrchestratorInformerFactory: getOrchestratorInformerFactory(apiClient, ""),
 		},
 		startedInformers: map[cache.Store]struct{}{},
 		stopCh:           stopCh,
@@ -1500,11 +1494,9 @@ func TestCollectorBundleInitializeWatchesCRDs(t *testing.T) {
 			extraSyncTimeout:      defaultExtraSyncTimeout,
 			initializedCollectors: map[string]struct{}{},
 			runCfg: &collectors.CollectorRunConfig{
-				Config: &orchcfg.OrchestratorConfig{},
-				K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
-					APIClient:                   apiClient,
-					OrchestratorInformerFactory: getOrchestratorInformerFactory(apiClient, ""),
-				},
+				Config:                      &orchcfg.OrchestratorConfig{},
+				APIClient:                   apiClient,
+				OrchestratorInformerFactory: getOrchestratorInformerFactory(apiClient, ""),
 			},
 			startedInformers: map[cache.Store]struct{}{},
 			stopCh:           stopCh,
@@ -1515,7 +1507,7 @@ func TestCollectorBundleInitializeWatchesCRDs(t *testing.T) {
 		require.False(t, cb.crdsChanged.Load())
 
 		crd := &apiextensionsv1.CustomResourceDefinition{
-			ObjectMeta: v1.ObjectMeta{Name: "datadogmetrics.datadoghq.com"},
+			Name: "datadogmetrics.datadoghq.com",
 			Spec: apiextensionsv1.CustomResourceDefinitionSpec{
 				Group:    "datadoghq.com",
 				Versions: []apiextensionsv1.CustomResourceDefinitionVersion{{Name: "v1alpha1", Served: true}},
@@ -1610,9 +1602,7 @@ func newRetryTestBundle(t *testing.T, configured []string, discoverCollectors bo
 		discoveryRetrier:   newRetrier(collectionInterval, maxDiscoveryRetryDelay),
 		inventory:          inventory.NewCollectorInventory(cfg, nil, nil),
 		runCfg: &collectors.CollectorRunConfig{
-			K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
-				APIClient: createMockAPIClient(),
-			},
+			APIClient: createMockAPIClient(),
 		},
 	}
 }
@@ -1674,7 +1664,7 @@ func TestInitializeSendsDeletedNodes(t *testing.T) {
 
 func testInitializeSendsDeletedNodes(t *testing.T, order []string) {
 	synctest.Test(t, func(t *testing.T) {
-		node := &corev1.Node{ObjectMeta: v1.ObjectMeta{Name: "node", UID: "node-uid", ResourceVersion: "1"}}
+		node := &corev1.Node{Name: "node", UID: "node-uid", ResourceVersion: "1"}
 		client := k8sfake.NewClientset(node)
 		apiClient := &apiserver.APIClient{Cl: client, InformerCl: client}
 		stopCh := make(chan struct{})
@@ -1694,11 +1684,9 @@ func testInitializeSendsDeletedNodes(t *testing.T, order []string) {
 			}
 		}
 		runCfg := &collectors.CollectorRunConfig{
-			Config: &orchcfg.OrchestratorConfig{MaxPerMessage: 10},
-			K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
-				APIClient:                   apiClient,
-				OrchestratorInformerFactory: getOrchestratorInformerFactory(apiClient, ""),
-			},
+			Config:                      &orchcfg.OrchestratorConfig{MaxPerMessage: 10},
+			APIClient:                   apiClient,
+			OrchestratorInformerFactory: getOrchestratorInformerFactory(apiClient, ""),
 		}
 		terminatedResources := NewTerminatedResourceBundle(&OrchestratorCheck{}, runCfg, &ManifestBuffer{})
 		terminatedResources.Enable()
@@ -1773,7 +1761,7 @@ func TestInitializeHandlesEventSources(t *testing.T) {
 		cb.Initialize()
 		synctest.Wait()
 		for _, handler := range source.handlers {
-			handler.OnDelete(&corev1.Pod{ObjectMeta: v1.ObjectMeta{Name: "pod"}})
+			handler.OnDelete(&corev1.Pod{Name: "pod"})
 		}
 
 		type result struct {
@@ -1797,8 +1785,8 @@ func TestInitializeRunsThePodDeletionSource(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		client := k8sfake.NewClientset()
 		runCfg := &collectors.CollectorRunConfig{
-			K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{APIClient: &apiserver.APIClient{Cl: client}},
-			Config:                &orchcfg.OrchestratorConfig{MaxPerMessage: 10},
+			APIClient: &apiserver.APIClient{Cl: client},
+			Config:    &orchcfg.OrchestratorConfig{MaxPerMessage: 10},
 		}
 		cb := CollectorBundle{
 			collectors:               []k8s.Collector{k8s.MustBuiltinCollector(utilTypes.TerminatedPodName, utilTypes.PodVersion, registry.Dependencies{})},
@@ -1898,9 +1886,9 @@ func TestDDGRCollectionSource(t *testing.T) {
 					inventory:           inventory.NewCollectorInventory(cfg, nil, nil),
 					activatedCollectors: make(map[string]struct{}),
 					runCfg: &collectors.CollectorRunConfig{
-						Config:                oc,
-						MsgGroupRef:           atomic.NewInt32(0),
-						K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{APIClient: createMockAPIClient()},
+						Config:      oc,
+						MsgGroupRef: atomic.NewInt32(0),
+						APIClient:   createMockAPIClient(),
 					},
 				}
 				cb.selectCollectors()

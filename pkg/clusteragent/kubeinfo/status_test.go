@@ -34,13 +34,9 @@ func newWorkloadmeta(t *testing.T) workloadmetamock.Mock {
 
 func kubeCapabilities(serverVersion *version.Info) *workloadmeta.KubeCapabilities {
 	return &workloadmeta.KubeCapabilities{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubeCapabilities,
-			ID:   workloadmeta.KubeCapabilitiesID,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: workloadmeta.KubeCapabilitiesName,
-		},
+		Kind:    workloadmeta.KindKubeCapabilities,
+		ID:      workloadmeta.KubeCapabilitiesID,
+		Name:    workloadmeta.KubeCapabilitiesName,
 		Version: serverVersion,
 	}
 }

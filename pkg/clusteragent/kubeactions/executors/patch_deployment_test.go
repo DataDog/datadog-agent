@@ -14,7 +14,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"google.golang.org/protobuf/types/known/structpb"
 	appsv1 "k8s.io/api/apps/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	k8stypes "k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 )
@@ -31,11 +30,9 @@ func mustNewValue(v interface{}) *structpb.Value {
 func TestPatchDeploymentExecutor_ScaleReplicas(t *testing.T) {
 	replicas := int32(2)
 	deployment := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "my-deployment",
-			Namespace: "default",
-			UID:       k8stypes.UID("test-uid-123"),
-		},
+		Name:      "my-deployment",
+		Namespace: "default",
+		UID:       k8stypes.UID("test-uid-123"),
 		Spec: appsv1.DeploymentSpec{
 			Replicas: &replicas,
 		},
@@ -69,11 +66,9 @@ func TestPatchDeploymentExecutor_ScaleReplicas(t *testing.T) {
 
 func TestPatchDeploymentExecutor_UIDMismatch(t *testing.T) {
 	deployment := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "my-deployment",
-			Namespace: "default",
-			UID:       k8stypes.UID("real-uid"),
-		},
+		Name:      "my-deployment",
+		Namespace: "default",
+		UID:       k8stypes.UID("real-uid"),
 	}
 
 	clientset := fake.NewSimpleClientset(deployment)
@@ -153,11 +148,9 @@ func TestPatchDeploymentExecutor_MissingPatch(t *testing.T) {
 func TestPatchDeploymentExecutor_WithMergeStrategy(t *testing.T) {
 	replicas := int32(2)
 	deployment := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "my-deployment",
-			Namespace: "default",
-			UID:       k8stypes.UID("test-uid-merge"),
-		},
+		Name:      "my-deployment",
+		Namespace: "default",
+		UID:       k8stypes.UID("test-uid-merge"),
 		Spec: appsv1.DeploymentSpec{
 			Replicas: &replicas,
 		},

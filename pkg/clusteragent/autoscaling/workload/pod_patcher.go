@@ -12,7 +12,6 @@ import (
 	"fmt"
 
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/record"
 
@@ -200,11 +199,9 @@ func (pa podPatcher) observedPodCallback(ctx context.Context, pod *workloadmeta.
 	}
 
 	podObj := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      pod.Name,
-			Namespace: pod.Namespace,
-			UID:       types.UID(pod.ID),
-		},
+		Name:      pod.Name,
+		Namespace: pod.Namespace,
+		UID:       types.UID(pod.ID),
 	}
 
 	pa.eventRecorder.AnnotatedEventf(podObj,

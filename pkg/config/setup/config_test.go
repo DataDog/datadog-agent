@@ -1992,7 +1992,7 @@ func TestSanitizeDataPlaneConfig(t *testing.T) {
 		{
 			name:                  "windows procmgr disabled resets true to false",
 			goos:                  "windows",
-			processManagerEnabled: boolPtr(false),
+			processManagerEnabled: new(false),
 			initialValue:          true,
 			wantValue:             false,
 			wantSource:            pkgconfigmodel.SourceAgentRuntime,
@@ -2000,7 +2000,7 @@ func TestSanitizeDataPlaneConfig(t *testing.T) {
 		{
 			name:                  "windows procmgr disabled locks false via SourceAgentRuntime",
 			goos:                  "windows",
-			processManagerEnabled: boolPtr(false),
+			processManagerEnabled: new(false),
 			initialValue:          false,
 			wantValue:             false,
 			wantSource:            pkgconfigmodel.SourceAgentRuntime,
@@ -2008,7 +2008,7 @@ func TestSanitizeDataPlaneConfig(t *testing.T) {
 		{
 			name:                  "windows procmgr disabled bypass: force-enable=true preserves true",
 			goos:                  "windows",
-			processManagerEnabled: boolPtr(false),
+			processManagerEnabled: new(false),
 			forceEnable:           "true",
 			initialValue:          true,
 			wantValue:             true,
@@ -2024,7 +2024,7 @@ func TestSanitizeDataPlaneConfig(t *testing.T) {
 		{
 			name:                  "windows clears runtime lock when procmgr enabled after fleet merge",
 			goos:                  "windows",
-			processManagerEnabled: boolPtr(true),
+			processManagerEnabled: new(true),
 			initialValue:          true,
 			wantValue:             true,
 			wantSource:            pkgconfigmodel.SourceFleetPolicies,
@@ -2184,7 +2184,7 @@ func TestSanitizeDataPlaneConfigNotRunnable(t *testing.T) {
 			name:       "explicit true is kept when ADP is not installed",
 			goos:       "linux",
 			installed:  false,
-			explicit:   boolPtr(true),
+			explicit:   new(true),
 			wantValue:  true,
 			wantSource: pkgconfigmodel.SourceFile,
 		},
@@ -2192,7 +2192,7 @@ func TestSanitizeDataPlaneConfigNotRunnable(t *testing.T) {
 			name:       "explicit false is kept when ADP is installed",
 			goos:       "linux",
 			installed:  true,
-			explicit:   boolPtr(false),
+			explicit:   new(false),
 			wantValue:  false,
 			wantSource: pkgconfigmodel.SourceFile,
 		},
@@ -2250,8 +2250,8 @@ func TestSanitizeDataPlaneConfigInContainers(t *testing.T) {
 		// No Windows entrypoint sets the marker yet.
 		{name: "windows default turns off without the marker", goos: "windows", installed: true, wantValue: false},
 		// Helm and the Operator run ADP in its own container and set this explicitly.
-		{name: "explicit true is kept without the marker", goos: "linux", explicit: boolPtr(true), wantValue: true},
-		{name: "explicit false is kept with the marker", goos: "linux", supervised: true, installed: true, explicit: boolPtr(false), wantValue: false},
+		{name: "explicit true is kept without the marker", goos: "linux", explicit: new(true), wantValue: true},
+		{name: "explicit false is kept with the marker", goos: "linux", supervised: true, installed: true, explicit: new(false), wantValue: false},
 	}
 
 	for _, tt := range tests {
@@ -2357,10 +2357,6 @@ func TestApplyKubernetesContainerDefaults(t *testing.T) {
 		assert.False(t, config.GetBool("apm_config.apm_non_local_traffic"))
 		assert.False(t, config.GetBool("jmx_use_container_support"))
 	})
-}
-
-func boolPtr(b bool) *bool {
-	return &b
 }
 
 // gpu.kai_scheduler.enabled moved to gpu.schedulers.kai.gpu_sharing.enabled; the former name must keep working.

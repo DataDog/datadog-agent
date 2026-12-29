@@ -686,7 +686,7 @@ func (r *Recorder) RecordScript(pc *model.ProcessContext, path string) {
 	if id == "" && !r.cfg.Host {
 		return
 	}
-	run := scriptRun{scriptKey: scriptKey{pid: pc.Pid, path: path}, at: r.now()}
+	run := scriptRun{pid: pc.Pid, path: path, at: r.now()}
 	run.pc.PIDContext, run.pc.Credentials, run.pc.Source = pc.PIDContext, pc.Credentials, pc.Source
 
 	r.mu.Lock()

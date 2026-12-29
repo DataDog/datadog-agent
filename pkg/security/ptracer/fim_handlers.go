@@ -292,11 +292,9 @@ func handleOpenAt(tracer *Tracer, process *Process, msg *ebpfless.SyscallMsg, re
 
 	msg.Type = ebpfless.SyscallTypeOpen
 	msg.Open = &ebpfless.OpenSyscallMsg{
-		FileSyscallMsg: ebpfless.FileSyscallMsg{
-			Filename: filename,
-			Mode:     uint32(tracer.ReadArgUint64(regs, 3)),
-		},
-		Flags: uint32(tracer.ReadArgUint64(regs, 2)),
+		Filename: filename,
+		Mode:     uint32(tracer.ReadArgUint64(regs, 3)),
+		Flags:    uint32(tracer.ReadArgUint64(regs, 2)),
 	}
 
 	return fillFileMetadata(tracer, filename, &msg.Open.FileSyscallMsg, disableStats)
@@ -322,11 +320,9 @@ func handleOpenAt2(tracer *Tracer, process *Process, msg *ebpfless.SyscallMsg, r
 
 	msg.Type = ebpfless.SyscallTypeOpen
 	msg.Open = &ebpfless.OpenSyscallMsg{
-		FileSyscallMsg: ebpfless.FileSyscallMsg{
-			Filename: filename,
-			Mode:     uint32(binary.NativeEndian.Uint64(howData[8:16])),
-		},
-		Flags: uint32(binary.NativeEndian.Uint64(howData[:8])),
+		Filename: filename,
+		Mode:     uint32(binary.NativeEndian.Uint64(howData[8:16])),
+		Flags:    uint32(binary.NativeEndian.Uint64(howData[:8])),
 	}
 
 	return fillFileMetadata(tracer, filename, &msg.Open.FileSyscallMsg, disableStats)
@@ -345,11 +341,9 @@ func handleOpen(tracer *Tracer, process *Process, msg *ebpfless.SyscallMsg, regs
 
 	msg.Type = ebpfless.SyscallTypeOpen
 	msg.Open = &ebpfless.OpenSyscallMsg{
-		FileSyscallMsg: ebpfless.FileSyscallMsg{
-			Filename: filename,
-			Mode:     uint32(tracer.ReadArgUint64(regs, 2)),
-		},
-		Flags: uint32(tracer.ReadArgUint64(regs, 1)),
+		Filename: filename,
+		Mode:     uint32(tracer.ReadArgUint64(regs, 2)),
+		Flags:    uint32(tracer.ReadArgUint64(regs, 1)),
 	}
 
 	return fillFileMetadata(tracer, filename, &msg.Open.FileSyscallMsg, disableStats)
@@ -368,11 +362,9 @@ func handleCreat(tracer *Tracer, process *Process, msg *ebpfless.SyscallMsg, reg
 
 	msg.Type = ebpfless.SyscallTypeOpen
 	msg.Open = &ebpfless.OpenSyscallMsg{
-		FileSyscallMsg: ebpfless.FileSyscallMsg{
-			Filename: filename,
-			Mode:     uint32(tracer.ReadArgUint64(regs, 1)),
-		},
-		Flags: unix.O_CREAT | unix.O_WRONLY | unix.O_TRUNC,
+		Filename: filename,
+		Mode:     uint32(tracer.ReadArgUint64(regs, 1)),
+		Flags:    unix.O_CREAT | unix.O_WRONLY | unix.O_TRUNC,
 	}
 
 	return fillFileMetadata(tracer, filename, &msg.Open.FileSyscallMsg, disableStats)
@@ -387,10 +379,8 @@ func handleMemfdCreate(tracer *Tracer, process *Process, msg *ebpfless.SyscallMs
 
 	msg.Type = ebpfless.SyscallTypeOpen
 	msg.Open = &ebpfless.OpenSyscallMsg{
-		FileSyscallMsg: ebpfless.FileSyscallMsg{
-			Filename: filename,
-		},
-		Flags: uint32(tracer.ReadArgUint64(regs, 1)),
+		Filename: filename,
+		Flags:    uint32(tracer.ReadArgUint64(regs, 1)),
 	}
 	return nil
 }
@@ -410,9 +400,7 @@ func handleNameToHandleAt(tracer *Tracer, process *Process, msg *ebpfless.Syscal
 
 	msg.Type = ebpfless.SyscallTypeOpen
 	msg.Open = &ebpfless.OpenSyscallMsg{
-		FileSyscallMsg: ebpfless.FileSyscallMsg{
-			Filename: filename,
-		},
+		Filename: filename,
 	}
 	return nil
 }
@@ -433,10 +421,8 @@ func handleOpenByHandleAt(tracer *Tracer, process *Process, msg *ebpfless.Syscal
 	}
 	msg.Type = ebpfless.SyscallTypeOpen
 	msg.Open = &ebpfless.OpenSyscallMsg{
-		FileSyscallMsg: ebpfless.FileSyscallMsg{
-			Filename: val.pathName,
-		},
-		Flags: uint32(tracer.ReadArgUint64(regs, 2)),
+		Filename: val.pathName,
+		Flags:    uint32(tracer.ReadArgUint64(regs, 2)),
 	}
 	return fillFileMetadata(tracer, val.pathName, &msg.Open.FileSyscallMsg, disableStats)
 }

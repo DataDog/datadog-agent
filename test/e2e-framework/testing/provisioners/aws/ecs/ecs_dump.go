@@ -196,8 +196,8 @@ func dumpContainerLog(ctx context.Context, client *awsecs.Client, logsClient *cl
 	// The stream name ECS derives is {prefix}/{containerName}/{taskID}; the
 	// task ID is the last path segment of the task ARN.
 	taskID := taskArn
-	if idx := strings.LastIndex(taskArn, "/"); idx >= 0 {
-		taskID = taskArn[idx+1:]
+	if _, taskName, ok := strings.CutLast(taskArn, "/"); ok {
+		taskID = taskName
 	}
 	streamName := fmt.Sprintf("%s/%s/%s", streamPrefix, containerName, taskID)
 

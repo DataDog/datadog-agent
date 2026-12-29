@@ -24,7 +24,7 @@ func (tcr *Resolver) AddTestProgram(key ProgramKey, programID uint32) {
 	tcr.programs[key] = programEntry{
 		programID: programID,
 		probe: &manager.Probe{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{UID: key.Key(), EBPFFuncName: key.FuncName},
+			UID: key.Key(), EBPFFuncName: key.FuncName,
 		},
 	}
 	ddebpf.AddProgramNameMapping(programID, key.FuncName, "cws")

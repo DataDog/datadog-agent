@@ -443,7 +443,7 @@ func TestChildCreationWaitTimeoutInitializesContextWithoutExec(t *testing.T) {
 
 		h.ctx.sendSyscallMsg(h.child, &ebpfless.SyscallMsg{
 			Type: ebpfless.SyscallTypeOpen,
-			Open: &ebpfless.OpenSyscallMsg{FileSyscallMsg: ebpfless.FileSyscallMsg{Filename: "/first-file"}},
+			Open: &ebpfless.OpenSyscallMsg{Filename: "/first-file"},
 		})
 		require.Len(t, h.messages, 1)
 		require.NotNil(t, h.messages[0].Exec)

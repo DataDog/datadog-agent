@@ -73,16 +73,14 @@ func TestControllerRevisionTracking(t *testing.T) {
 
 	// Create a ControllerRevision owned by a StatefulSet
 	cr := &appsv1.ControllerRevision{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:              "test-sts-revision-1",
-			Namespace:         namespace,
-			CreationTimestamp: metav1.Time{Time: time.Now().Add(-5 * time.Minute)},
-			OwnerReferences: []metav1.OwnerReference{
-				{
-					Kind: "StatefulSet",
-					Name: statefulSetName,
-					UID:  statefulSetUID,
-				},
+		Name:              "test-sts-revision-1",
+		Namespace:         namespace,
+		CreationTimestamp: metav1.Time{Time: time.Now().Add(-5 * time.Minute)},
+		OwnerReferences: []metav1.OwnerReference{
+			{
+				Kind: "StatefulSet",
+				Name: statefulSetName,
+				UID:  statefulSetUID,
 			},
 		},
 		Revision: 1,

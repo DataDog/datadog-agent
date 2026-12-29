@@ -182,14 +182,12 @@ func (suite *kindSuite) TestKubeAIInferenceTagsOnContainerMetric() {
 	suite.Require().NoError(err)
 	pods := k8sClient.CoreV1().Pods(model.GetNamespace())
 	pod, err := pods.Create(ctx, &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			GenerateName: "kubeai-model-",
-			// A conflicting label verifies that the workload name comes from the owner.
-			Labels: map[string]string{"kubeai.org/model": "wrong-label-name"},
-			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(model, schema.GroupVersionKind{
-				Group: "kubeai.org", Version: "v1", Kind: "Model",
-			})},
-		},
+		GenerateName: "kubeai-model-",
+		// A conflicting label verifies that the workload name comes from the owner.
+		Labels: map[string]string{"kubeai.org/model": "wrong-label-name"},
+		OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(model, schema.GroupVersionKind{
+			Group: "kubeai.org", Version: "v1", Kind: "Model",
+		})},
 		Spec: *deployment.Spec.Template.Spec.DeepCopy(),
 	}, metav1.CreateOptions{})
 	suite.Require().NoError(err)

@@ -232,18 +232,14 @@ func TestRun(t *testing.T) {
 			name: "no secrets or configmaps owned by Helm",
 			secrets: []*v1.Secret{
 				{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:   "some_secret",
-						Labels: map[string]string{"owner": "not-helm"},
-					},
+					Name:   "some_secret",
+					Labels: map[string]string{"owner": "not-helm"},
 				},
 			},
 			configmaps: []*v1.ConfigMap{
 				{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:   "some_configmap",
-						Labels: map[string]string{"owner": "not-helm"},
-					},
+					Name:   "some_configmap",
+					Labels: map[string]string{"owner": "not-helm"},
 				},
 			},
 		},
@@ -780,8 +776,8 @@ func TestCachedReleaseTombstone(t *testing.T) {
 
 func TestTransformInvalidRelease(t *testing.T) {
 	for _, obj := range []interface{}{
-		&v1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "bad", Labels: map[string]string{"owner": "helm"}}, Data: map[string]string{"release": "invalid"}},
-		&v1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "bad", Labels: map[string]string{"owner": "helm"}}, Data: map[string][]byte{"release": []byte("invalid")}},
+		&v1.ConfigMap{Name: "bad", Labels: map[string]string{"owner": "helm"}, Data: map[string]string{"release": "invalid"}},
+		&v1.Secret{Name: "bad", Labels: map[string]string{"owner": "helm"}, Data: map[string][]byte{"release": []byte("invalid")}},
 	} {
 		check := newCheck().(*HelmCheck)
 		transformed, err := check.transformRelease(obj)
@@ -804,14 +800,12 @@ func secretForRelease(rls *release, creationTS time.Time) (*v1.Secret, error) {
 	}
 
 	return &v1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			// The name is not important for this test. We only need to make
-			// sure that there are no collisions.
-			Name:              fmt.Sprintf("%s.%d", rls.Name, rls.Version),
-			Labels:            map[string]string{"owner": "helm"},
-			CreationTimestamp: metav1.NewTime(creationTS),
-		},
-		Data: map[string][]byte{"release": []byte(encodedRel)},
+		// The name is not important for this test. We only need to make
+		// sure that there are no collisions.
+		Name:              fmt.Sprintf("%s.%d", rls.Name, rls.Version),
+		Labels:            map[string]string{"owner": "helm"},
+		CreationTimestamp: metav1.NewTime(creationTS),
+		Data:              map[string][]byte{"release": []byte(encodedRel)},
 	}, nil
 }
 
@@ -824,13 +818,11 @@ func configMapForRelease(rls *release) (*v1.ConfigMap, error) {
 	}
 
 	return &v1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{
-			// The name is not important for this test. We only need to make
-			// sure that there are no collisions.
-			Name:   fmt.Sprintf("%s.%d", rls.Name, rls.Version),
-			Labels: map[string]string{"owner": "helm"},
-		},
-		Data: map[string]string{"release": encodedRel},
+		// The name is not important for this test. We only need to make
+		// sure that there are no collisions.
+		Name:   fmt.Sprintf("%s.%d", rls.Name, rls.Version),
+		Labels: map[string]string{"owner": "helm"},
+		Data:   map[string]string{"release": encodedRel},
 	}, nil
 }
 

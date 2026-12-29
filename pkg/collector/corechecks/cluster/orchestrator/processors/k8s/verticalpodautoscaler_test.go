@@ -38,10 +38,8 @@ import (
 func TestVerticalPodAutoscalerHandlers_BeforeCacheCheck(t *testing.T) {
 	resourceModel := &model.VerticalPodAutoscaler{}
 	resource := &v1.VerticalPodAutoscaler{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-vpa",
-			Namespace: "test-ns",
-		},
+		Name:      "test-vpa",
+		Namespace: "test-ns",
 	}
 
 	ctx := processorstest.NewProcessorContextBeforeCacheCheck("autoscaling.k8s.io", "verticalpodautoscalers")
@@ -77,18 +75,16 @@ func TestVerticalPodAutoscalerProcessor_Process(t *testing.T) {
 	cfg.KubeClusterName = "test-cluster"
 
 	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-			NodeType:         orchestrator.K8sVerticalPodAutoscaler,
-			Kind:             "VerticalPodAutoscaler",
-			APIVersion:       "autoscaling.k8s.io/v1",
-		},
-		APIClient: apiClient,
-		HostName:  "test-host",
+		Cfg:              cfg,
+		Clock:            clock.New(),
+		ClusterID:        "test-cluster-id",
+		MsgGroupID:       1,
+		ManifestProducer: true,
+		NodeType:         orchestrator.K8sVerticalPodAutoscaler,
+		Kind:             "VerticalPodAutoscaler",
+		APIVersion:       "autoscaling.k8s.io/v1",
+		APIClient:        apiClient,
+		HostName:         "test-host",
 	}
 
 	// Create processor and process vpas
@@ -161,19 +157,17 @@ func createTestVerticalPodAutoscaler() *v1.VerticalPodAutoscaler {
 	controlledValues := v1.ContainerControlledValuesRequestsAndLimits
 
 	return &v1.VerticalPodAutoscaler{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            "test-vpa",
-			Namespace:       "default",
-			UID:             "test-vpa-uid",
-			ResourceVersion: "1226",
-			Labels: map[string]string{
-				"app": "test-app",
-			},
-			Annotations: map[string]string{
-				"test-annotation": "test-value",
-			},
-			CreationTimestamp: creationTime,
+		Name:            "test-vpa",
+		Namespace:       "default",
+		UID:             "test-vpa-uid",
+		ResourceVersion: "1226",
+		Labels: map[string]string{
+			"app": "test-app",
 		},
+		Annotations: map[string]string{
+			"test-annotation": "test-value",
+		},
+		CreationTimestamp: creationTime,
 		Spec: v1.VerticalPodAutoscalerSpec{
 			TargetRef: &autoscaling.CrossVersionObjectReference{
 				Kind: "Deployment",

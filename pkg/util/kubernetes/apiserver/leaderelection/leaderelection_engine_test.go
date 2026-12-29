@@ -65,11 +65,9 @@ func TestCreateLeaderTokenIfNotExists(t *testing.T) {
 			lockType: rl.LeasesResourceLock,
 			setupFunc: func(client *fake.Clientset) error {
 				lease := &coordinationv1.Lease{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      tokenName,
-						Namespace: tokenNamespace,
-					},
-					Spec: coordinationv1.LeaseSpec{},
+					Name:      tokenName,
+					Namespace: tokenNamespace,
+					Spec:      coordinationv1.LeaseSpec{},
 				}
 				_, err := client.CoordinationV1().Leases(tokenNamespace).Create(t.Context(), lease, metav1.CreateOptions{})
 				return err
@@ -85,10 +83,8 @@ func TestCreateLeaderTokenIfNotExists(t *testing.T) {
 			lockType: cmLock.ConfigMapsResourceLock,
 			setupFunc: func(client *fake.Clientset) error {
 				configMap := &corev1.ConfigMap{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      tokenName,
-						Namespace: tokenNamespace,
-					},
+					Name:      tokenName,
+					Namespace: tokenNamespace,
 				}
 				_, err := client.CoreV1().ConfigMaps(tokenNamespace).Create(t.Context(), configMap, metav1.CreateOptions{})
 				return err

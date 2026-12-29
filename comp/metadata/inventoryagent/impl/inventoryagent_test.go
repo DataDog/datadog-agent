@@ -1348,9 +1348,9 @@ func TestSubmittedPayloadFullConfiguration(t *testing.T) {
 	}{
 		{name: "default", wantFull: true},
 		{name: "setting disabled", yaml: "inventories_full_configuration_enabled: false\n", wantFull: false},
-		{name: "remote flag drop", dropFlag: pointer(true), wantFull: false},
-		{name: "remote flag drop, setting enabled in file", yaml: "inventories_full_configuration_enabled: true\n", dropFlag: pointer(true), wantFull: true},
-		{name: "remote flag keep, setting disabled in file", yaml: "inventories_full_configuration_enabled: false\n", dropFlag: pointer(false), wantFull: false},
+		{name: "remote flag drop", dropFlag: new(true), wantFull: false},
+		{name: "remote flag drop, setting enabled in file", yaml: "inventories_full_configuration_enabled: true\n", dropFlag: new(true), wantFull: true},
+		{name: "remote flag keep, setting disabled in file", yaml: "inventories_full_configuration_enabled: false\n", dropFlag: new(false), wantFull: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1389,5 +1389,3 @@ func TestSubmittedPayloadFullConfiguration(t *testing.T) {
 		})
 	}
 }
-
-func pointer[T any](v T) *T { return &v }

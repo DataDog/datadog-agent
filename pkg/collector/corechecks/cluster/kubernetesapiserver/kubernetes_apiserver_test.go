@@ -13,7 +13,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	v1 "k8s.io/api/core/v1"
-	obj "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	taggerfxmock "github.com/DataDog/datadog-agent/comp/core/tagger/fx-mock"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/mocksender"
@@ -38,9 +37,7 @@ func TestParseComponentStatus(t *testing.T) {
 				Conditions: []v1.ComponentCondition{
 					expectedComp,
 				},
-				ObjectMeta: obj.ObjectMeta{
-					Name: "Zookeeper",
-				},
+				Name: "Zookeeper",
 			},
 		},
 	}
@@ -51,9 +48,7 @@ func TestParseComponentStatus(t *testing.T) {
 				Conditions: []v1.ComponentCondition{
 					unExpectedComp,
 				},
-				ObjectMeta: obj.ObjectMeta{
-					Name: "",
-				},
+				Name: "",
 			},
 		},
 	}
@@ -64,9 +59,7 @@ func TestParseComponentStatus(t *testing.T) {
 				Conditions: []v1.ComponentCondition{
 					unHealthyComp,
 				},
-				ObjectMeta: obj.ObjectMeta{
-					Name: "ETCD",
-				},
+				Name: "ETCD",
 			},
 		},
 	}
@@ -76,9 +69,7 @@ func TestParseComponentStatus(t *testing.T) {
 				Conditions: []v1.ComponentCondition{
 					unExpectedStatus,
 				},
-				ObjectMeta: obj.ObjectMeta{
-					Name: "DCA",
-				},
+				Name: "DCA",
 			},
 		},
 	}

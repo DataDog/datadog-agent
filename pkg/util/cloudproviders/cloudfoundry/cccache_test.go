@@ -20,8 +20,6 @@ import (
 	"github.com/cloudfoundry/go-cfclient/v3/resource"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 // testCCClient implements CCClientI for testing
@@ -585,8 +583,8 @@ func TestOrgsJSONCompatibility(t *testing.T) {
 		Suspended:     suspended,
 		Relationships: resource.QuotaRelationship{Quota: resource.ToOneRelationship{Data: &resource.Relationship{GUID: "quota_guid"}}},
 		Metadata: &resource.Metadata{
-			Labels:      map[string]*string{"label": pointer.Ptr("label_value")},
-			Annotations: map[string]*string{"annotation": pointer.Ptr("annotation_value")},
+			Labels:      map[string]*string{"label": new("label_value")},
+			Annotations: map[string]*string{"annotation": new("annotation_value")},
 		},
 		Resource: resource.Resource{GUID: "org_guid", CreatedAt: time.Date(2021, 3, 17, 10, 39, 43, 0, time.UTC)},
 	}

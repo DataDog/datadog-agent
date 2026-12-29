@@ -318,10 +318,8 @@ func TestCollector_createUnsetEvent(t *testing.T) {
 				ID:   "pod-uid-123",
 			},
 			wantEntity: &workloadmeta.KubernetesPod{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesPod,
-					ID:   "pod-uid-123",
-				},
+				Kind: workloadmeta.KindKubernetesPod,
+				ID:   "pod-uid-123",
 			},
 		},
 		{
@@ -331,10 +329,8 @@ func TestCollector_createUnsetEvent(t *testing.T) {
 				ID:   "/namespaces//my-namespace",
 			},
 			wantEntity: &workloadmeta.KubernetesMetadata{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesMetadata,
-					ID:   "/namespaces//my-namespace",
-				},
+				Kind: workloadmeta.KindKubernetesMetadata,
+				ID:   "/namespaces//my-namespace",
 			},
 		},
 	}
@@ -424,14 +420,10 @@ func TestKubeMetadataCollector_parsePods(t *testing.T) {
 					Type:   workloadmeta.EventTypeSet,
 					Source: workloadmeta.SourceClusterOrchestrator,
 					Entity: &workloadmeta.KubernetesPod{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindKubernetesPod,
-							ID:   "foouid",
-						},
-						EntityMeta: workloadmeta.EntityMeta{
-							Name:      "foo",
-							Namespace: "default",
-						},
+						Kind:         workloadmeta.KindKubernetesPod,
+						ID:           "foouid",
+						Name:         "foo",
+						Namespace:    "default",
 						KubeServices: []string{"svc1", "svc2"},
 						NamespaceLabels: map[string]string{
 							"label": "value",
@@ -442,18 +434,14 @@ func TestKubeMetadataCollector_parsePods(t *testing.T) {
 					Type:   workloadmeta.EventTypeSet,
 					Source: workloadmeta.SourceClusterOrchestrator,
 					Entity: &workloadmeta.KubernetesMetadata{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindKubernetesMetadata,
-							ID:   "/namespaces//default",
+						Kind:      workloadmeta.KindKubernetesMetadata,
+						ID:        "/namespaces//default",
+						Name:      "default",
+						Namespace: "",
+						Labels: map[string]string{
+							"label": "value",
 						},
-						EntityMeta: workloadmeta.EntityMeta{
-							Name:      "default",
-							Namespace: "",
-							Labels: map[string]string{
-								"label": "value",
-							},
-							Annotations: map[string]string{},
-						},
+						Annotations: map[string]string{},
 						GVR: &k8sschema.GroupVersionResource{
 							Group:    "",
 							Version:  "v1",
@@ -486,14 +474,10 @@ func TestKubeMetadataCollector_parsePods(t *testing.T) {
 					Type:   workloadmeta.EventTypeSet,
 					Source: workloadmeta.SourceClusterOrchestrator,
 					Entity: &workloadmeta.KubernetesPod{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindKubernetesPod,
-							ID:   "foouid",
-						},
-						EntityMeta: workloadmeta.EntityMeta{
-							Name:      "foo",
-							Namespace: "default",
-						},
+						Kind:         workloadmeta.KindKubernetesPod,
+						ID:           "foouid",
+						Name:         "foo",
+						Namespace:    "default",
 						KubeServices: []string{},
 					},
 				},
@@ -501,16 +485,12 @@ func TestKubeMetadataCollector_parsePods(t *testing.T) {
 					Type:   workloadmeta.EventTypeSet,
 					Source: workloadmeta.SourceClusterOrchestrator,
 					Entity: &workloadmeta.KubernetesMetadata{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindKubernetesMetadata,
-							ID:   "/namespaces//default",
-						},
-						EntityMeta: workloadmeta.EntityMeta{
-							Name:        "default",
-							Namespace:   "",
-							Labels:      map[string]string{},
-							Annotations: map[string]string{},
-						},
+						Kind:        workloadmeta.KindKubernetesMetadata,
+						ID:          "/namespaces//default",
+						Name:        "default",
+						Namespace:   "",
+						Labels:      map[string]string{},
+						Annotations: map[string]string{},
 						GVR: &k8sschema.GroupVersionResource{
 							Group:    "",
 							Version:  "v1",
@@ -549,14 +529,10 @@ func TestKubeMetadataCollector_parsePods(t *testing.T) {
 					Type:   workloadmeta.EventTypeSet,
 					Source: workloadmeta.SourceClusterOrchestrator,
 					Entity: &workloadmeta.KubernetesPod{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindKubernetesPod,
-							ID:   "foouid",
-						},
-						EntityMeta: workloadmeta.EntityMeta{
-							Name:      "foo",
-							Namespace: "default",
-						},
+						Kind:         workloadmeta.KindKubernetesPod,
+						ID:           "foouid",
+						Name:         "foo",
+						Namespace:    "default",
 						KubeServices: []string{"svc1", "svc2"},
 						NamespaceLabels: map[string]string{
 							"label": "value",
@@ -567,18 +543,14 @@ func TestKubeMetadataCollector_parsePods(t *testing.T) {
 					Type:   workloadmeta.EventTypeSet,
 					Source: workloadmeta.SourceClusterOrchestrator,
 					Entity: &workloadmeta.KubernetesMetadata{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindKubernetesMetadata,
-							ID:   "/namespaces//default",
+						Kind:      workloadmeta.KindKubernetesMetadata,
+						ID:        "/namespaces//default",
+						Name:      "default",
+						Namespace: "",
+						Labels: map[string]string{
+							"label": "value",
 						},
-						EntityMeta: workloadmeta.EntityMeta{
-							Name:      "default",
-							Namespace: "",
-							Labels: map[string]string{
-								"label": "value",
-							},
-							Annotations: map[string]string{},
-						},
+						Annotations: map[string]string{},
 						GVR: &k8sschema.GroupVersionResource{
 							Group:    "",
 							Version:  "v1",
@@ -625,14 +597,10 @@ func TestKubeMetadataCollector_parsePods(t *testing.T) {
 					Type:   workloadmeta.EventTypeSet,
 					Source: workloadmeta.SourceClusterOrchestrator,
 					Entity: &workloadmeta.KubernetesPod{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindKubernetesPod,
-							ID:   "foouid",
-						},
-						EntityMeta: workloadmeta.EntityMeta{
-							Name:      "foo",
-							Namespace: "default",
-						},
+						Kind:         workloadmeta.KindKubernetesPod,
+						ID:           "foouid",
+						Name:         "foo",
+						Namespace:    "default",
 						KubeServices: []string{"svc1", "svc2"},
 						NamespaceLabels: map[string]string{
 							"label": "value",
@@ -646,19 +614,15 @@ func TestKubeMetadataCollector_parsePods(t *testing.T) {
 					Type:   workloadmeta.EventTypeSet,
 					Source: workloadmeta.SourceClusterOrchestrator,
 					Entity: &workloadmeta.KubernetesMetadata{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindKubernetesMetadata,
-							ID:   "/namespaces//default",
+						Kind:      workloadmeta.KindKubernetesMetadata,
+						ID:        "/namespaces//default",
+						Name:      "default",
+						Namespace: "",
+						Labels: map[string]string{
+							"label": "value",
 						},
-						EntityMeta: workloadmeta.EntityMeta{
-							Name:      "default",
-							Namespace: "",
-							Labels: map[string]string{
-								"label": "value",
-							},
-							Annotations: map[string]string{
-								"annotation": "value",
-							},
+						Annotations: map[string]string{
+							"annotation": "value",
 						},
 						GVR: &k8sschema.GroupVersionResource{
 							Group:    "",
@@ -706,14 +670,10 @@ func TestKubeMetadataCollector_parsePods(t *testing.T) {
 					Type:   workloadmeta.EventTypeSet,
 					Source: workloadmeta.SourceClusterOrchestrator,
 					Entity: &workloadmeta.KubernetesPod{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindKubernetesPod,
-							ID:   "foouid",
-						},
-						EntityMeta: workloadmeta.EntityMeta{
-							Name:      "foo",
-							Namespace: "default",
-						},
+						Kind:         workloadmeta.KindKubernetesPod,
+						ID:           "foouid",
+						Name:         "foo",
+						Namespace:    "default",
 						KubeServices: []string{"svc1", "svc2"},
 						NamespaceLabels: map[string]string{
 							"label": "value",
@@ -724,19 +684,15 @@ func TestKubeMetadataCollector_parsePods(t *testing.T) {
 					Type:   workloadmeta.EventTypeSet,
 					Source: workloadmeta.SourceClusterOrchestrator,
 					Entity: &workloadmeta.KubernetesMetadata{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindKubernetesMetadata,
-							ID:   "/namespaces//default",
+						Kind:      workloadmeta.KindKubernetesMetadata,
+						ID:        "/namespaces//default",
+						Name:      "default",
+						Namespace: "",
+						Labels: map[string]string{
+							"label": "value",
 						},
-						EntityMeta: workloadmeta.EntityMeta{
-							Name:      "default",
-							Namespace: "",
-							Labels: map[string]string{
-								"label": "value",
-							},
-							Annotations: map[string]string{
-								"annotation": "value",
-							},
+						Annotations: map[string]string{
+							"annotation": "value",
 						},
 						GVR: &k8sschema.GroupVersionResource{
 							Group:    "",
@@ -772,14 +728,10 @@ func TestKubeMetadataCollector_parsePods(t *testing.T) {
 					Type:   workloadmeta.EventTypeSet,
 					Source: workloadmeta.SourceClusterOrchestrator,
 					Entity: &workloadmeta.KubernetesPod{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindKubernetesPod,
-							ID:   "foouid",
-						},
-						EntityMeta: workloadmeta.EntityMeta{
-							Name:      "foo",
-							Namespace: "default",
-						},
+						Kind:         workloadmeta.KindKubernetesPod,
+						ID:           "foouid",
+						Name:         "foo",
+						Namespace:    "default",
 						KubeServices: []string{"svc1", "svc2"},
 					},
 				},
@@ -787,16 +739,12 @@ func TestKubeMetadataCollector_parsePods(t *testing.T) {
 					Type:   workloadmeta.EventTypeSet,
 					Source: workloadmeta.SourceClusterOrchestrator,
 					Entity: &workloadmeta.KubernetesMetadata{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindKubernetesMetadata,
-							ID:   "/namespaces//default",
-						},
-						EntityMeta: workloadmeta.EntityMeta{
-							Name:        "default",
-							Namespace:   "",
-							Labels:      map[string]string{},
-							Annotations: map[string]string{},
-						},
+						Kind:        workloadmeta.KindKubernetesMetadata,
+						ID:          "/namespaces//default",
+						Name:        "default",
+						Namespace:   "",
+						Labels:      map[string]string{},
+						Annotations: map[string]string{},
 						GVR: &k8sschema.GroupVersionResource{
 							Group:    "",
 							Version:  "v1",
@@ -821,14 +769,10 @@ func TestKubeMetadataCollector_parsePods(t *testing.T) {
 					Type:   workloadmeta.EventTypeSet,
 					Source: workloadmeta.SourceClusterOrchestrator,
 					Entity: &workloadmeta.KubernetesPod{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindKubernetesPod,
-							ID:   "foouid",
-						},
-						EntityMeta: workloadmeta.EntityMeta{
-							Name:      "foo",
-							Namespace: "default",
-						},
+						Kind:         workloadmeta.KindKubernetesPod,
+						ID:           "foouid",
+						Name:         "foo",
+						Namespace:    "default",
 						KubeServices: []string{},
 					},
 				},
@@ -836,16 +780,12 @@ func TestKubeMetadataCollector_parsePods(t *testing.T) {
 					Type:   workloadmeta.EventTypeSet,
 					Source: workloadmeta.SourceClusterOrchestrator,
 					Entity: &workloadmeta.KubernetesMetadata{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindKubernetesMetadata,
-							ID:   "/namespaces//default",
-						},
-						EntityMeta: workloadmeta.EntityMeta{
-							Name:        "default",
-							Namespace:   "",
-							Labels:      map[string]string{},
-							Annotations: map[string]string{},
-						},
+						Kind:        workloadmeta.KindKubernetesMetadata,
+						ID:          "/namespaces//default",
+						Name:        "default",
+						Namespace:   "",
+						Labels:      map[string]string{},
+						Annotations: map[string]string{},
 						GVR: &k8sschema.GroupVersionResource{
 							Group:    "",
 							Version:  "v1",

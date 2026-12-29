@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/DataDog/datadog-agent/pkg/ssi/testutils"
 )
@@ -21,10 +20,8 @@ func TestPodValidator(t *testing.T) {
 	}{
 		"ensure annotations match expected": {
 			in: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Annotations: map[string]string{
-						"foo": "bar",
-					},
+				Annotations: map[string]string{
+					"foo": "bar",
 				},
 			},
 			require: func(t *testing.T, v *testutils.PodValidator) {

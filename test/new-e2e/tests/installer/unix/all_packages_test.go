@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -102,21 +103,11 @@ func shouldRunFlavor(onlyFlavors []e2eos.Descriptor, flavor e2eos.Descriptor) bo
 	if len(onlyFlavors) == 0 {
 		return true
 	}
-	for _, f := range onlyFlavors {
-		if f == flavor {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(onlyFlavors, flavor)
 }
 
 func shouldSkipInstallMethod(methods []InstallMethodOption, method InstallMethodOption) bool {
-	for _, m := range methods {
-		if m == method {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(methods, method)
 }
 
 func TestPackages(t *testing.T) {

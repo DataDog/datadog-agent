@@ -895,9 +895,7 @@ func (p *EBPFResolver) statFile(filename string) (uint64, []byte, error) {
 
 	// push to allocate the entry
 	fileFields := model.FileFields{
-		PathKey: model.PathKey{
-			Inode: stat.Ino,
-		},
+		Inode: stat.Ino,
 	}
 
 	data := make([]byte, model.FileFieldsSize)

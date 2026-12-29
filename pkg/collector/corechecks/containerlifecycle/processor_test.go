@@ -123,10 +123,8 @@ func TestProcessContainer(t *testing.T) {
 	now := time.Now()
 	exitCode := int64(1)
 	podContainer := workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			ID:   "cont1",
-			Kind: workloadmeta.KindContainer,
-		},
+		ID:   "cont1",
+		Kind: workloadmeta.KindContainer,
 		State: workloadmeta.ContainerState{
 			FinishedAt: now,
 			ExitCode:   &exitCode,

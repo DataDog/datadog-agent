@@ -133,7 +133,7 @@ chmod 0600 /dropins/sub/20-e2e.conf
 	dirType := corev1.HostPathDirectory
 	root := int64(0)
 	writer := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{GenerateName: "write-kubelet-dropins-"},
+		GenerateName: "write-kubelet-dropins-",
 		Spec: corev1.PodSpec{
 			NodeName:         node,
 			RestartPolicy:    corev1.RestartPolicyNever,
@@ -147,10 +147,10 @@ chmod 0600 /dropins/sub/20-e2e.conf
 			}},
 			Volumes: []corev1.Volume{{
 				Name: "dropins",
-				VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{
+				HostPath: &corev1.HostPathVolumeSource{
 					Path: kubeletConfigDir,
 					Type: &dirType,
-				}},
+				},
 			}},
 		},
 	}

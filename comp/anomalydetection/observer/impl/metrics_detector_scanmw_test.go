@@ -357,7 +357,7 @@ func TestSlopeScanMW_WindowAndSlopeDetection(t *testing.T) {
 		s := newDetectorTestStorage()
 		var ts int64 = 100
 		val := 500.0
-		for i := 0; i < 45; i++ {
+		for i := range 45 {
 			dt := int64(15)
 			if i%3 == 0 {
 				dt = 30
@@ -428,7 +428,7 @@ func TestScanMW_OnsetLocalization_RightEdgeStep(t *testing.T) {
 	d := testScanMWDetector()
 	storage := newTimeSeriesStorage()
 
-	for i := 0; i < 49; i++ {
+	for i := range 49 {
 		storage.Add("ns", "metric", 50, int64(i+1), nil)
 	}
 	for i := 49; i < 60; i++ {
@@ -452,7 +452,7 @@ func TestScanMW_OnsetLocalization_SlightBaselineDriftBeforeStep(t *testing.T) {
 	d := testScanMWDetector()
 	storage := newTimeSeriesStorage()
 
-	for i := 0; i < 30; i++ {
+	for i := range 30 {
 		storage.Add("ns", "metric", 10.0, int64(i+1), nil)
 	}
 	for i := 30; i < 40; i++ {
@@ -483,7 +483,7 @@ func TestScanMW_OnsetLocalization_GradualRampStopsAtFirstDeparture(t *testing.T)
 	d := testScanMWDetector()
 	storage := newTimeSeriesStorage()
 
-	for i := 0; i < 30; i++ {
+	for i := range 30 {
 		val := 9.5
 		if i%2 == 1 {
 			val = 10.5
@@ -514,7 +514,7 @@ func TestScanMW_OnsetLocalization_DownwardStepFreeze(t *testing.T) {
 	d := testScanMWDetector()
 	storage := newTimeSeriesStorage()
 
-	for i := 0; i < 30; i++ {
+	for i := range 30 {
 		storage.Add("ns", "metric", 10.0, int64(i+1), nil)
 	}
 	for i := 30; i < 40; i++ {
@@ -540,7 +540,7 @@ func TestScanMW_OnsetLocalization_IgnoresIsolatedPreFaultSpike(t *testing.T) {
 	d := testScanMWDetector()
 	storage := newTimeSeriesStorage()
 
-	for i := 0; i < 30; i++ {
+	for i := range 30 {
 		storage.Add("ns", "metric", 10.0, int64(i+1), nil)
 	}
 	for i := 30; i < 40; i++ {

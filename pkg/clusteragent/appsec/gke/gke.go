@@ -313,9 +313,9 @@ func (g *gkeGatewayInjectionPattern) newGCPTrafficExtension(gateway *unstructure
 // New returns a new InjectionPattern for GKE Gateway.
 func New(client dynamic.Interface, logger log.Component, config appsecconfig.Config, eventRecorderInstance record.EventRecorder) appsecconfig.InjectionPattern {
 	return &gkeGatewayInjectionPattern{
-		client:        client,
-		logger:        logger,
-		config:        config,
-		eventRecorder: eventRecorder{recorder: eventRecorderInstance},
+		client:   client,
+		logger:   logger,
+		config:   config,
+		recorder: eventRecorderInstance,
 	}
 }

@@ -76,18 +76,14 @@ func TestAdded_SuccessfulCreation(t *testing.T) {
 	client := dynamicfake.NewSimpleDynamicClient(scheme)
 
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Processor: appsecconfig.Processor{
-				ServiceName: "appsec-processor",
-				Namespace:   "datadog",
-				Port:        8080,
-			},
+		Processor: appsecconfig.Processor{
+			ServiceName: "appsec-processor",
+			Namespace:   "datadog",
+			Port:        8080,
 		},
-		Injection: appsecconfig.Injection{
-			IstioNamespace:    "istio-system",
-			CommonLabels:      map[string]string{"app": "datadog"},
-			CommonAnnotations: map[string]string{"managed-by": "datadog"},
-		},
+		IstioNamespace:    "istio-system",
+		CommonLabels:      map[string]string{"app": "datadog"},
+		CommonAnnotations: map[string]string{"managed-by": "datadog"},
 	}
 
 	pattern := newTestIstioPattern(client, logger, config)
@@ -123,16 +119,12 @@ func TestAdded_FilterAlreadyExists(t *testing.T) {
 	client := dynamicfake.NewSimpleDynamicClient(scheme, existingFilter)
 
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Processor: appsecconfig.Processor{
-				ServiceName: "appsec-processor",
-				Namespace:   "datadog",
-				Port:        8080,
-			},
+		Processor: appsecconfig.Processor{
+			ServiceName: "appsec-processor",
+			Namespace:   "datadog",
+			Port:        8080,
 		},
-		Injection: appsecconfig.Injection{
-			IstioNamespace: "istio-system",
-		},
+		IstioNamespace: "istio-system",
 	}
 
 	pattern := newTestIstioPattern(client, logger, config)
@@ -159,16 +151,12 @@ func TestAdded_NonIstioGatewayClass(t *testing.T) {
 	client := dynamicfake.NewSimpleDynamicClient(scheme)
 
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Processor: appsecconfig.Processor{
-				ServiceName: "appsec-processor",
-				Namespace:   "datadog",
-				Port:        8080,
-			},
+		Processor: appsecconfig.Processor{
+			ServiceName: "appsec-processor",
+			Namespace:   "datadog",
+			Port:        8080,
 		},
-		Injection: appsecconfig.Injection{
-			IstioNamespace: "istio-system",
-		},
+		IstioNamespace: "istio-system",
 	}
 
 	pattern := newTestIstioPattern(client, logger, config)
@@ -195,16 +183,12 @@ func TestAdded_MissingControllerName(t *testing.T) {
 	client := dynamicfake.NewSimpleDynamicClient(scheme)
 
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Processor: appsecconfig.Processor{
-				ServiceName: "appsec-processor",
-				Namespace:   "datadog",
-				Port:        8080,
-			},
+		Processor: appsecconfig.Processor{
+			ServiceName: "appsec-processor",
+			Namespace:   "datadog",
+			Port:        8080,
 		},
-		Injection: appsecconfig.Injection{
-			IstioNamespace: "istio-system",
-		},
+		IstioNamespace: "istio-system",
 	}
 
 	pattern := newTestIstioPattern(client, logger, config)
@@ -236,16 +220,12 @@ func TestAdded_GetFilterError(t *testing.T) {
 	client := dynamicfake.NewSimpleDynamicClient(scheme)
 
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Processor: appsecconfig.Processor{
-				ServiceName: "appsec-processor",
-				Namespace:   "datadog",
-				Port:        8080,
-			},
+		Processor: appsecconfig.Processor{
+			ServiceName: "appsec-processor",
+			Namespace:   "datadog",
+			Port:        8080,
 		},
-		Injection: appsecconfig.Injection{
-			IstioNamespace: "istio-system",
-		},
+		IstioNamespace: "istio-system",
 	}
 
 	pattern := newTestIstioPattern(client, logger, config)
@@ -271,16 +251,12 @@ func TestAdded_FilterCreationError(t *testing.T) {
 	client := dynamicfake.NewSimpleDynamicClient(scheme)
 
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Processor: appsecconfig.Processor{
-				ServiceName: "appsec-processor",
-				Namespace:   "datadog",
-				Port:        8080,
-			},
+		Processor: appsecconfig.Processor{
+			ServiceName: "appsec-processor",
+			Namespace:   "datadog",
+			Port:        8080,
 		},
-		Injection: appsecconfig.Injection{
-			IstioNamespace: "istio-system",
-		},
+		IstioNamespace: "istio-system",
 	}
 
 	pattern := newTestIstioPattern(client, logger, config)
@@ -309,16 +285,12 @@ func TestDeleted_SuccessfulDeletion(t *testing.T) {
 	client := newFakeDynamicClient(scheme, existingFilter)
 
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Processor: appsecconfig.Processor{
-				ServiceName: "appsec-processor",
-				Namespace:   "datadog",
-				Port:        8080,
-			},
+		Processor: appsecconfig.Processor{
+			ServiceName: "appsec-processor",
+			Namespace:   "datadog",
+			Port:        8080,
 		},
-		Injection: appsecconfig.Injection{
-			IstioNamespace: "istio-system",
-		},
+		IstioNamespace: "istio-system",
 	}
 
 	pattern := newTestIstioPattern(client, logger, config)
@@ -348,16 +320,12 @@ func TestDeleted_FilterAlreadyDeleted(t *testing.T) {
 	client := newFakeDynamicClient(scheme) // No existing filter
 
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Processor: appsecconfig.Processor{
-				ServiceName: "appsec-processor",
-				Namespace:   "datadog",
-				Port:        8080,
-			},
+		Processor: appsecconfig.Processor{
+			ServiceName: "appsec-processor",
+			Namespace:   "datadog",
+			Port:        8080,
 		},
-		Injection: appsecconfig.Injection{
-			IstioNamespace: "istio-system",
-		},
+		IstioNamespace: "istio-system",
 	}
 
 	pattern := newTestIstioPattern(client, logger, config)
@@ -385,16 +353,12 @@ func TestDeleted_NonIstioGatewayClass(t *testing.T) {
 	client := dynamicfake.NewSimpleDynamicClient(scheme)
 
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Processor: appsecconfig.Processor{
-				ServiceName: "appsec-processor",
-				Namespace:   "datadog",
-				Port:        8080,
-			},
+		Processor: appsecconfig.Processor{
+			ServiceName: "appsec-processor",
+			Namespace:   "datadog",
+			Port:        8080,
 		},
-		Injection: appsecconfig.Injection{
-			IstioNamespace: "istio-system",
-		},
+		IstioNamespace: "istio-system",
 	}
 
 	pattern := newTestIstioPattern(client, logger, config)
@@ -422,16 +386,12 @@ func TestDeleted_MissingControllerName(t *testing.T) {
 	client := dynamicfake.NewSimpleDynamicClient(scheme)
 
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Processor: appsecconfig.Processor{
-				ServiceName: "appsec-processor",
-				Namespace:   "datadog",
-				Port:        8080,
-			},
+		Processor: appsecconfig.Processor{
+			ServiceName: "appsec-processor",
+			Namespace:   "datadog",
+			Port:        8080,
 		},
-		Injection: appsecconfig.Injection{
-			IstioNamespace: "istio-system",
-		},
+		IstioNamespace: "istio-system",
 	}
 
 	pattern := newTestIstioPattern(client, logger, config)
@@ -464,16 +424,12 @@ func TestDeleted_GetFilterError(t *testing.T) {
 	client := newFakeDynamicClient(scheme)
 
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Processor: appsecconfig.Processor{
-				ServiceName: "appsec-processor",
-				Namespace:   "datadog",
-				Port:        8080,
-			},
+		Processor: appsecconfig.Processor{
+			ServiceName: "appsec-processor",
+			Namespace:   "datadog",
+			Port:        8080,
 		},
-		Injection: appsecconfig.Injection{
-			IstioNamespace: "istio-system",
-		},
+		IstioNamespace: "istio-system",
 	}
 
 	pattern := newTestIstioPattern(client, logger, config)
@@ -506,9 +462,7 @@ func TestDeleted_OtherIstioGatewayClassExists(t *testing.T) {
 		newTestGatewayClass("envoy", "envoy.io/gateway-controller"))
 
 	config := appsecconfig.Config{
-		Injection: appsecconfig.Injection{
-			IstioNamespace: "istio-system",
-		},
+		IstioNamespace: "istio-system",
 	}
 	pattern := newTestIstioPattern(client, logger, config)
 	filters := client.Resource(filterGVR).Namespace("istio-system")
@@ -563,9 +517,7 @@ func TestDeleted_OptedOutResourcesDoNotKeepFilter(t *testing.T) {
 			}
 
 			config := appsecconfig.Config{
-				Injection: appsecconfig.Injection{
-					IstioNamespace: "istio-system",
-				},
+				IstioNamespace: "istio-system",
 			}
 			pattern := newTestIstioPattern(client, logmock.New(t), config)
 
@@ -600,16 +552,12 @@ func TestDeleted_CleanupMode_WithNativeGateways(t *testing.T) {
 	client := newFakeDynamicClient(scheme, existingFilter)
 
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Processor: appsecconfig.Processor{
-				ServiceName: "appsec-processor",
-				Namespace:   "datadog",
-				Port:        8080,
-			},
+		Processor: appsecconfig.Processor{
+			ServiceName: "appsec-processor",
+			Namespace:   "datadog",
+			Port:        8080,
 		},
-		Injection: appsecconfig.Injection{
-			IstioNamespace: "istio-system",
-		},
+		IstioNamespace: "istio-system",
 	}
 
 	pattern := newTestIstioPattern(client, logger, config)
@@ -646,16 +594,12 @@ func TestDeleted_FilterDeletionError(t *testing.T) {
 	client := newFakeDynamicClient(scheme, existingFilter)
 
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Processor: appsecconfig.Processor{
-				ServiceName: "appsec-processor",
-				Namespace:   "datadog",
-				Port:        8080,
-			},
+		Processor: appsecconfig.Processor{
+			ServiceName: "appsec-processor",
+			Namespace:   "datadog",
+			Port:        8080,
 		},
-		Injection: appsecconfig.Injection{
-			IstioNamespace: "istio-system",
-		},
+		IstioNamespace: "istio-system",
 	}
 
 	pattern := newTestIstioPattern(client, logger, config)
@@ -693,7 +637,7 @@ func TestDeleted_OnlyDeletesEnvoyFilterCreatedByInjector(t *testing.T) {
 				filter := newTestEnvoyFilter("istio-system")
 				filter.SetLabels(tc.labels)
 				client := newFakeDynamicClient(runtime.NewScheme(), filter)
-				config := appsecconfig.Config{Injection: appsecconfig.Injection{IstioNamespace: "istio-system"}}
+				config := appsecconfig.Config{IstioNamespace: "istio-system"}
 
 				var err error
 				if kind == "gatewayclass" {

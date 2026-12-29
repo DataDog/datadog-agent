@@ -23,7 +23,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/fargate"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 const (
@@ -186,10 +185,10 @@ func convertNetworkStats(ecsStats *v4.ContainerStatsV4) *provider.ContainerNetwo
 	var totalPacketsRcvd, totalPacketsSent, totalBytesRcvd, totalBytesSent uint64
 	for iface, statsPerInterface := range ecsStats.Networks {
 		iStats := provider.InterfaceNetStats{
-			BytesSent:   pointer.Ptr(float64(statsPerInterface.TxBytes)),
-			PacketsSent: pointer.Ptr(float64(statsPerInterface.TxPackets)),
-			BytesRcvd:   pointer.Ptr(float64(statsPerInterface.RxBytes)),
-			PacketsRcvd: pointer.Ptr(float64(statsPerInterface.RxPackets)),
+			BytesSent:   new(float64(statsPerInterface.TxBytes)),
+			PacketsSent: new(float64(statsPerInterface.TxPackets)),
+			BytesRcvd:   new(float64(statsPerInterface.RxBytes)),
+			PacketsRcvd: new(float64(statsPerInterface.RxPackets)),
 		}
 		stats.Interfaces[iface] = iStats
 
@@ -199,10 +198,10 @@ func convertNetworkStats(ecsStats *v4.ContainerStatsV4) *provider.ContainerNetwo
 		totalBytesSent += statsPerInterface.TxBytes
 	}
 
-	stats.PacketsRcvd = pointer.Ptr(float64(totalPacketsRcvd))
-	stats.PacketsSent = pointer.Ptr(float64(totalPacketsSent))
-	stats.BytesRcvd = pointer.Ptr(float64(totalBytesRcvd))
-	stats.BytesSent = pointer.Ptr(float64(totalBytesSent))
+	stats.PacketsRcvd = new(float64(totalPacketsRcvd))
+	stats.PacketsSent = new(float64(totalPacketsSent))
+	stats.BytesRcvd = new(float64(totalBytesRcvd))
+	stats.BytesSent = new(float64(totalBytesSent))
 
 	return stats
 }
@@ -213,9 +212,9 @@ func convertCPUStats(cpuStats *v4.CPUStats) *provider.ContainerCPUStats {
 	}
 
 	return &provider.ContainerCPUStats{
-		Total:  pointer.Ptr(float64(cpuStats.Usage.Total)),
-		System: pointer.Ptr(float64(cpuStats.Usage.Kernelmode)),
-		User:   pointer.Ptr(float64(cpuStats.Usage.Usermode)),
+		Total:  new(float64(cpuStats.Usage.Total)),
+		System: new(float64(cpuStats.Usage.Kernelmode)),
+		User:   new(float64(cpuStats.Usage.Usermode)),
 	}
 }
 
@@ -225,14 +224,14 @@ func convertMemoryStats(memStats *v4.MemStats) *provider.ContainerMemStats {
 	}
 
 	cMemStats := &provider.ContainerMemStats{
-		UsageTotal: pointer.Ptr(float64(memStats.Usage)),
-		RSS:        pointer.Ptr(float64(memStats.Details.RSS)),
-		Cache:      pointer.Ptr(float64(memStats.Details.Cache)),
-		Pgfault:    pointer.Ptr(float64(memStats.Details.PgFault)), // ECS returns only PgFault. Should it be mapped to pgfault or pgmajfault ?
+		UsageTotal: new(float64(memStats.Usage)),
+		RSS:        new(float64(memStats.Details.RSS)),
+		Cache:      new(float64(memStats.Details.Cache)),
+		Pgfault:    new(float64(memStats.Details.PgFault)), // ECS returns only PgFault. Should it be mapped to pgfault or pgmajfault ?
 	}
 
 	if memStats.Limit > 0 && memStats.Limit < ecsUnsetMemoryLimit {
-		cMemStats.Limit = pointer.Ptr(float64(memStats.Limit))
+		cMemStats.Limit = new(float64(memStats.Limit))
 	}
 
 	return cMemStats
@@ -268,21 +267,21 @@ func convertIOStats(ioStats *v4.IOStats) *provider.ContainerIOStats {
 	}
 
 	return &provider.ContainerIOStats{
-		ReadBytes:       pointer.Ptr(float64(readBytes)),
-		WriteBytes:      pointer.Ptr(float64(writeBytes)),
-		ReadOperations:  pointer.Ptr(float64(readOp)),
-		WriteOperations: pointer.Ptr(float64(writeOp)),
+		ReadBytes:       new(float64(readBytes)),
+		WriteBytes:      new(float64(writeBytes)),
+		ReadOperations:  new(float64(readOp)),
+		WriteOperations: new(float64(writeOp)),
 	}
 }
 
 func fillFromSpec(containerStats *provider.ContainerStats, taskSpec *v4.Task) {
 	taskCPULimit := taskSpec.Limits[cpuKey]
 	if taskCPULimit != 0 && containerStats.CPU != nil {
-		containerStats.CPU.Limit = pointer.Ptr(taskCPULimit * 100) // vCPU to percentage (0-N00%)
+		containerStats.CPU.Limit = new(taskCPULimit * 100) // vCPU to percentage (0-N00%)
 	}
 
 	taskMemoryLimit := taskSpec.Limits[memoryKey]
 	if taskMemoryLimit != 0 && containerStats.Memory != nil && containerStats.Memory.Limit == nil {
-		containerStats.Memory.Limit = pointer.Ptr(taskMemoryLimit * 1024 * 1024) // Megabytes to bytes
+		containerStats.Memory.Limit = new(taskMemoryLimit * 1024 * 1024) // Megabytes to bytes
 	}
 }

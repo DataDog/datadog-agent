@@ -46,7 +46,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/autoscalers"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 var scheme = kscheme.Scheme
@@ -192,15 +191,11 @@ func newFakeWPAController(t *testing.T, kubeClient kubernetes.Interface, client 
 func newFakeWatermarkPodAutoscaler(name, ns string, uid types.UID, metricName string, labels map[string]string) (obj *unstructured.Unstructured, wpa *v1alpha1.WatermarkPodAutoscaler) {
 	obj = &unstructured.Unstructured{}
 	wpa = &v1alpha1.WatermarkPodAutoscaler{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "WatermarkPodAutoscaler",
-			APIVersion: "datadoghq.com/v1alpha1",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: ns,
-			UID:       uid,
-		},
+		Kind:       "WatermarkPodAutoscaler",
+		APIVersion: "datadoghq.com/v1alpha1",
+		Name:       name,
+		Namespace:  ns,
+		UID:        uid,
 		Spec: v1alpha1.WatermarkPodAutoscalerSpec{
 			Metrics: []v1alpha1.MetricSpec{
 				{
@@ -248,7 +243,7 @@ func TestWPAController(t *testing.T) {
 					makePoints(penTime, 14.123),
 					makePoints(0, 25.12),
 				},
-				Scope: pointer.Ptr("foo:bar"),
+				Scope: new("foo:bar"),
 			},
 		}
 
@@ -375,7 +370,7 @@ func TestWPAController(t *testing.T) {
 					makePoints(penTime, 1.01),
 					makePoints(0, 0.902),
 				},
-				Scope: pointer.Ptr("dcos_version:2.1.9"),
+				Scope: new("dcos_version:2.1.9"),
 			},
 		}
 
@@ -565,11 +560,9 @@ func TestUnstructuredIntoWPA(t *testing.T) {
 			caseName: "All good",
 			obj:      wpa1,
 			expectedWpa: &v1alpha1.WatermarkPodAutoscaler{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "wpa-1",
-					Namespace: "ns",
-					UID:       "1234-abc",
-				},
+				Name:      "wpa-1",
+				Namespace: "ns",
+				UID:       "1234-abc",
 				Spec: v1alpha1.WatermarkPodAutoscalerSpec{
 					Tolerance: resource.MustParse("0"),
 					Metrics: []v1alpha1.MetricSpec{

@@ -128,10 +128,8 @@ func newTestWorkloadmetaListener(t *testing.T) *testWorkloadmetaListener {
 
 func TestProcessSetEntity(t *testing.T) {
 	pod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   "pod1",
-		},
+		Kind: workloadmeta.KindKubernetesPod,
+		ID:   "pod1",
 	}
 	svcID := "kubernetes_pod://pod1"
 
@@ -197,10 +195,8 @@ func TestProcessSetEntityAfterTagWaitTimeout(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		pod := &workloadmeta.KubernetesPod{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindKubernetesPod,
-				ID:   "pod1",
-			},
+			Kind: workloadmeta.KindKubernetesPod,
+			ID:   "pod1",
 		}
 
 		listener.processSetEntity(pod)
@@ -256,8 +252,8 @@ func TestAddServiceSendsUpdateAsOneEvent(t *testing.T) {
 	listener.updService = updSvc
 
 	container := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "foo"},
-		Runtime:  workloadmeta.ContainerRuntimeContainerd,
+		Kind: workloadmeta.KindContainer, ID: "foo",
+		Runtime: workloadmeta.ContainerRuntimeContainerd,
 	}
 	running := &WorkloadService{entity: container}
 	stopped := &WorkloadService{entity: container, metricsExcluded: true}

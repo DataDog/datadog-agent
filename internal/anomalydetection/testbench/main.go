@@ -494,7 +494,7 @@ func loadCLIComponentSettings(configFile, enableStr, disableStr, onlyStr string,
 		overrides := make(map[string]bool)
 		if onlyStr != "" {
 			onlySet := make(map[string]bool)
-			for _, name := range strings.Split(onlyStr, ",") {
+			for name := range strings.SplitSeq(onlyStr, ",") {
 				name = strings.TrimSpace(name)
 				if name != "" {
 					onlySet[name] = true
@@ -508,7 +508,7 @@ func loadCLIComponentSettings(configFile, enableStr, disableStr, onlyStr string,
 			}
 		} else {
 			if enableStr != "" {
-				for _, name := range strings.Split(enableStr, ",") {
+				for name := range strings.SplitSeq(enableStr, ",") {
 					name = strings.TrimSpace(name)
 					if name != "" {
 						overrides[name] = true
@@ -516,7 +516,7 @@ func loadCLIComponentSettings(configFile, enableStr, disableStr, onlyStr string,
 				}
 			}
 			if disableStr != "" {
-				for _, name := range strings.Split(disableStr, ",") {
+				for name := range strings.SplitSeq(disableStr, ",") {
 					name = strings.TrimSpace(name)
 					if name != "" {
 						overrides[name] = false

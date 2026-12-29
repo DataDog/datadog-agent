@@ -78,13 +78,9 @@ func TestMetadataControllerSyncEndpoints(t *testing.T) {
 			workloadmeta.Event{
 				Type: workloadmeta.EventTypeSet,
 				Entity: &workloadmeta.KubernetesNode{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesNode,
-						ID:   nodeName,
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name: nodeName,
-					},
+					Kind: workloadmeta.KindKubernetesNode,
+					ID:   nodeName,
+					Name: nodeName,
 				},
 			},
 		)
@@ -106,7 +102,7 @@ func TestMetadataControllerSyncEndpoints(t *testing.T) {
 			"one service on multiple nodes",
 			false,
 			&corev1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "svc1"},
+				Namespace: "default", Name: "svc1",
 				Subsets: []corev1.EndpointSubset{
 					{
 						Addresses: []corev1.EndpointAddress{
@@ -133,7 +129,7 @@ func TestMetadataControllerSyncEndpoints(t *testing.T) {
 			"pod added to service",
 			false,
 			&corev1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "svc1"},
+				Namespace: "default", Name: "svc1",
 				Subsets: []corev1.EndpointSubset{
 					{
 						Addresses: []corev1.EndpointAddress{
@@ -162,7 +158,7 @@ func TestMetadataControllerSyncEndpoints(t *testing.T) {
 			"pod deleted from service",
 			false,
 			&corev1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "svc1"},
+				Namespace: "default", Name: "svc1",
 				Subsets: []corev1.EndpointSubset{
 					{
 						Addresses: []corev1.EndpointAddress{
@@ -189,7 +185,7 @@ func TestMetadataControllerSyncEndpoints(t *testing.T) {
 			"pod deleted from service and node clears",
 			false,
 			&corev1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "svc1"},
+				Namespace: "default", Name: "svc1",
 				Subsets: []corev1.EndpointSubset{
 					{
 						Addresses: []corev1.EndpointAddress{
@@ -210,7 +206,7 @@ func TestMetadataControllerSyncEndpoints(t *testing.T) {
 			"pod added back to service",
 			false,
 			&corev1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "svc1"},
+				Namespace: "default", Name: "svc1",
 				Subsets: []corev1.EndpointSubset{
 					{
 						Addresses: []corev1.EndpointAddress{
@@ -237,7 +233,7 @@ func TestMetadataControllerSyncEndpoints(t *testing.T) {
 			"add service for existing pod",
 			false,
 			&corev1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "svc2"},
+				Namespace: "default", Name: "svc2",
 				Subsets: []corev1.EndpointSubset{
 					{
 						Addresses: []corev1.EndpointAddress{
@@ -263,7 +259,7 @@ func TestMetadataControllerSyncEndpoints(t *testing.T) {
 			"delete service with pods on multiple nodes",
 			true,
 			&corev1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "svc1"},
+				Namespace: "default", Name: "svc1",
 			},
 			map[string]apiv1.NamespacesPodsStringsSet{
 				"node1": {
@@ -277,12 +273,10 @@ func TestMetadataControllerSyncEndpoints(t *testing.T) {
 			"add endpoints for leader election",
 			false,
 			&corev1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "default",
-					Name:      "leader-election",
-					Annotations: map[string]string{
-						"control-plane.alpha.kubernetes.io/leader": `{"holderIdentity":"foo"}`,
-					},
+				Namespace: "default",
+				Name:      "leader-election",
+				Annotations: map[string]string{
+					"control-plane.alpha.kubernetes.io/leader": `{"holderIdentity":"foo"}`,
 				},
 			},
 			map[string]apiv1.NamespacesPodsStringsSet{ // no changes to cluster metadata
@@ -297,12 +291,10 @@ func TestMetadataControllerSyncEndpoints(t *testing.T) {
 			"update endpoints for leader election",
 			false,
 			&corev1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "default",
-					Name:      "leader-election",
-					Annotations: map[string]string{
-						"control-plane.alpha.kubernetes.io/leader": `{"holderIdentity":"bar"}`,
-					},
+				Namespace: "default",
+				Name:      "leader-election",
+				Annotations: map[string]string{
+					"control-plane.alpha.kubernetes.io/leader": `{"holderIdentity":"bar"}`,
 				},
 			},
 			map[string]apiv1.NamespacesPodsStringsSet{ // no changes to cluster metadata
@@ -317,7 +309,7 @@ func TestMetadataControllerSyncEndpoints(t *testing.T) {
 			"delete every service",
 			true,
 			&corev1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "svc2"},
+				Namespace: "default", Name: "svc2",
 			},
 			map[string]apiv1.NamespacesPodsStringsSet{},
 		},
@@ -396,13 +388,9 @@ func TestMetadataControllerSyncEndpointSlices(t *testing.T) {
 			workloadmeta.Event{
 				Type: workloadmeta.EventTypeSet,
 				Entity: &workloadmeta.KubernetesNode{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesNode,
-						ID:   nodeName,
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name: nodeName,
-					},
+					Kind: workloadmeta.KindKubernetesNode,
+					ID:   nodeName,
+					Name: nodeName,
 				},
 			},
 		)
@@ -425,24 +413,20 @@ func TestMetadataControllerSyncEndpointSlices(t *testing.T) {
 			false,
 			[]*discv1.EndpointSlice{
 				{
-					ObjectMeta: metav1.ObjectMeta{
-						Namespace:       "default",
-						Name:            "svc1-slice1",
-						Labels:          map[string]string{"kubernetes.io/service-name": "svc1"},
-						ResourceVersion: "v1",
-					},
+					Namespace:       "default",
+					Name:            "svc1-slice1",
+					Labels:          map[string]string{"kubernetes.io/service-name": "svc1"},
+					ResourceVersion: "v1",
 					Endpoints: []discv1.Endpoint{
 						newFakeEndpoint("node1", pod1),
 						newFakeEndpoint("node2", pod2),
 					},
 				},
 				{
-					ObjectMeta: metav1.ObjectMeta{
-						Namespace:       "default",
-						Name:            "svc1-slice2",
-						Labels:          map[string]string{"kubernetes.io/service-name": "svc1"},
-						ResourceVersion: "v1",
-					},
+					Namespace:       "default",
+					Name:            "svc1-slice2",
+					Labels:          map[string]string{"kubernetes.io/service-name": "svc1"},
+					ResourceVersion: "v1",
 					Endpoints: []discv1.Endpoint{
 						newFakeEndpoint("node3", pod3),
 					},
@@ -472,12 +456,10 @@ func TestMetadataControllerSyncEndpointSlices(t *testing.T) {
 			false,
 			[]*discv1.EndpointSlice{
 				{
-					ObjectMeta: metav1.ObjectMeta{
-						Namespace:       "default",
-						Name:            "svc2-slice1",
-						Labels:          map[string]string{"kubernetes.io/service-name": "svc2"},
-						ResourceVersion: "v1",
-					},
+					Namespace:       "default",
+					Name:            "svc2-slice1",
+					Labels:          map[string]string{"kubernetes.io/service-name": "svc2"},
+					ResourceVersion: "v1",
 					Endpoints: []discv1.Endpoint{
 						newFakeEndpoint("node1", pod1),
 					},
@@ -507,12 +489,10 @@ func TestMetadataControllerSyncEndpointSlices(t *testing.T) {
 			false,
 			[]*discv1.EndpointSlice{
 				{
-					ObjectMeta: metav1.ObjectMeta{
-						Namespace:       "default",
-						Name:            "svc2-slice1",
-						Labels:          map[string]string{"kubernetes.io/service-name": "svc2"},
-						ResourceVersion: "v2",
-					},
+					Namespace:       "default",
+					Name:            "svc2-slice1",
+					Labels:          map[string]string{"kubernetes.io/service-name": "svc2"},
+					ResourceVersion: "v2",
 					Endpoints: []discv1.Endpoint{
 						newFakeEndpoint("node1", pod1),
 						newFakeEndpoint("node2", pod2),
@@ -543,12 +523,10 @@ func TestMetadataControllerSyncEndpointSlices(t *testing.T) {
 			false,
 			[]*discv1.EndpointSlice{
 				{
-					ObjectMeta: metav1.ObjectMeta{
-						Namespace:       "default",
-						Name:            "svc2-slice1",
-						Labels:          map[string]string{"kubernetes.io/service-name": "svc2"},
-						ResourceVersion: "v3",
-					},
+					Namespace:       "default",
+					Name:            "svc2-slice1",
+					Labels:          map[string]string{"kubernetes.io/service-name": "svc2"},
+					ResourceVersion: "v3",
 					Endpoints: []discv1.Endpoint{
 						newFakeEndpoint("node2", pod2),
 					},
@@ -578,20 +556,16 @@ func TestMetadataControllerSyncEndpointSlices(t *testing.T) {
 			true,
 			[]*discv1.EndpointSlice{
 				{
-					ObjectMeta: metav1.ObjectMeta{
-						Namespace:       "default",
-						Name:            "svc1-slice1",
-						Labels:          map[string]string{"kubernetes.io/service-name": "svc1"},
-						ResourceVersion: "v2",
-					},
+					Namespace:       "default",
+					Name:            "svc1-slice1",
+					Labels:          map[string]string{"kubernetes.io/service-name": "svc1"},
+					ResourceVersion: "v2",
 				},
 				{
-					ObjectMeta: metav1.ObjectMeta{
-						Namespace:       "default",
-						Name:            "svc1-slice2",
-						Labels:          map[string]string{"kubernetes.io/service-name": "svc1"},
-						ResourceVersion: "v2",
-					},
+					Namespace:       "default",
+					Name:            "svc1-slice2",
+					Labels:          map[string]string{"kubernetes.io/service-name": "svc1"},
+					ResourceVersion: "v2",
 				},
 			},
 			map[string]apiv1.NamespacesPodsStringsSet{
@@ -696,9 +670,7 @@ func TestMetadataController(t *testing.T) {
 	require.NoError(t, err)
 
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: metav1.NamespaceDefault,
-		},
+		Namespace: metav1.NamespaceDefault,
 		Spec: corev1.PodSpec{
 			NodeName: node.Name,
 			Containers: []corev1.Container{
@@ -853,13 +825,11 @@ func newFakeMetadataController(client kubernetes.Interface, wmeta workloadmeta.C
 
 func newFakePod(namespace, name, uid, ip string) corev1.Pod {
 	return corev1.Pod{
-		TypeMeta: metav1.TypeMeta{Kind: "Pod"},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: namespace,
-			UID:       types.UID(uid),
-		},
-		Status: corev1.PodStatus{PodIP: ip},
+		Kind:      "Pod",
+		Name:      name,
+		Namespace: namespace,
+		UID:       types.UID(uid),
+		Status:    corev1.PodStatus{PodIP: ip},
 	}
 }
 

@@ -910,7 +910,7 @@ func TestEnrichTagsInodeResolution(t *testing.T) {
 	fakeTagger.SetTags(types.NewEntityID(types.ContainerID, containerID), "host", []string{"container-low"}, nil, nil, nil)
 
 	metaCollector := &inodeRecordingMetaCollector{
-		MetaCollector: collectormock.MetaCollector{CIDFromInode: map[uint64]string{inode: containerID}},
+		CIDFromInode: map[uint64]string{inode: containerID},
 	}
 	mockMetricsProvider := collectormock.NewMetricsProvider()
 	mockMetricsProvider.RegisterMetaCollector(metaCollector)

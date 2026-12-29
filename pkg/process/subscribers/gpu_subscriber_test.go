@@ -41,10 +41,8 @@ func TestGPUDetection(t *testing.T) {
 					Type:   workloadmeta.EventTypeSet,
 					Source: workloadmeta.SourceRuntime,
 					Entity: &workloadmeta.Container{
-						EntityID: workloadmeta.EntityID{
-							ID:   "123",
-							Kind: workloadmeta.KindContainer,
-						},
+						ID:   "123",
+						Kind: workloadmeta.KindContainer,
 					},
 				},
 			},
@@ -57,10 +55,8 @@ func TestGPUDetection(t *testing.T) {
 					Type:   workloadmeta.EventTypeSet,
 					Source: workloadmeta.SourceRuntime,
 					Entity: &workloadmeta.GPU{
-						EntityID: workloadmeta.EntityID{
-							ID:   "1",
-							Kind: workloadmeta.KindGPU,
-						},
+						ID:   "1",
+						Kind: workloadmeta.KindGPU,
 					},
 				},
 			},
@@ -73,20 +69,16 @@ func TestGPUDetection(t *testing.T) {
 					Type:   workloadmeta.EventTypeSet,
 					Source: workloadmeta.SourceRuntime,
 					Entity: &workloadmeta.GPU{
-						EntityID: workloadmeta.EntityID{
-							ID:   "1",
-							Kind: workloadmeta.KindGPU,
-						},
+						ID:   "1",
+						Kind: workloadmeta.KindGPU,
 					},
 				},
 				{
 					Type:   workloadmeta.EventTypeSet,
 					Source: workloadmeta.SourceRuntime,
 					Entity: &workloadmeta.GPU{
-						EntityID: workloadmeta.EntityID{
-							ID:   "2",
-							Kind: workloadmeta.KindGPU,
-						},
+						ID:   "2",
+						Kind: workloadmeta.KindGPU,
 					},
 				},
 			},
@@ -99,20 +91,16 @@ func TestGPUDetection(t *testing.T) {
 					Type:   workloadmeta.EventTypeSet,
 					Source: workloadmeta.SourceRuntime,
 					Entity: &workloadmeta.Container{
-						EntityID: workloadmeta.EntityID{
-							ID:   "123",
-							Kind: workloadmeta.KindContainer,
-						},
+						ID:   "123",
+						Kind: workloadmeta.KindContainer,
 					},
 				},
 				{
 					Type:   workloadmeta.EventTypeSet,
 					Source: workloadmeta.SourceRuntime,
 					Entity: &workloadmeta.GPU{
-						EntityID: workloadmeta.EntityID{
-							ID:   "1",
-							Kind: workloadmeta.KindGPU,
-						},
+						ID:   "1",
+						Kind: workloadmeta.KindGPU,
 					},
 				},
 			},
@@ -125,20 +113,16 @@ func TestGPUDetection(t *testing.T) {
 					Type:   workloadmeta.EventTypeSet,
 					Source: workloadmeta.SourceRuntime,
 					Entity: &workloadmeta.GPU{
-						EntityID: workloadmeta.EntityID{
-							ID:   "1",
-							Kind: workloadmeta.KindGPU,
-						},
+						ID:   "1",
+						Kind: workloadmeta.KindGPU,
 					},
 				},
 				{
 					Type:   workloadmeta.EventTypeSet,
 					Source: workloadmeta.SourceRuntime,
 					Entity: &workloadmeta.Container{
-						EntityID: workloadmeta.EntityID{
-							ID:   "123",
-							Kind: workloadmeta.KindContainer,
-						},
+						ID:   "123",
+						Kind: workloadmeta.KindContainer,
 					},
 				},
 			},
@@ -185,10 +169,8 @@ func TestGetGPUTags(t *testing.T) {
 			name:        "No detected gpu",
 			detectedGPU: false,
 			gpus: []workloadmeta.GPU{{
-				EntityID: entityID,
-				EntityMeta: workloadmeta.EntityMeta{
-					Name: entityID.ID,
-				},
+				EntityID:   entityID,
+				Name:       entityID.ID,
 				Vendor:     "nvidia",
 				Device:     "tesla-v100",
 				ActivePIDs: []int{1234},
@@ -206,22 +188,16 @@ func TestGetGPUTags(t *testing.T) {
 			detectedGPU: true,
 			gpus: []workloadmeta.GPU{
 				{
-					EntityID: entityID,
-					EntityMeta: workloadmeta.EntityMeta{
-						Name: entityID.ID,
-					},
+					EntityID:   entityID,
+					Name:       entityID.ID,
 					Vendor:     "nvidia",
 					Device:     "tesla-v100",
 					ActivePIDs: []int{1234},
 				},
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindGPU,
-						ID:   "gpu-2",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name: "gpu-2",
-					},
+					Kind:       workloadmeta.KindGPU,
+					ID:         "gpu-2",
+					Name:       "gpu-2",
 					Vendor:     "nvidia",
 					Device:     "tesla-v105",
 					ActivePIDs: []int{185},
@@ -245,22 +221,16 @@ func TestGetGPUTags(t *testing.T) {
 			detectedGPU: true,
 			gpus: []workloadmeta.GPU{
 				{
-					EntityID: entityID,
-					EntityMeta: workloadmeta.EntityMeta{
-						Name: entityID.ID,
-					},
+					EntityID:   entityID,
+					Name:       entityID.ID,
 					Vendor:     "nvidia",
 					Device:     "tesla-v100",
 					ActivePIDs: []int{1234, 185},
 				},
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindGPU,
-						ID:   "gpu-2",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name: "gpu-2",
-					},
+					Kind:       workloadmeta.KindGPU,
+					ID:         "gpu-2",
+					Name:       "gpu-2",
 					Vendor:     "nvidia",
 					Device:     "tesla-v105",
 					ActivePIDs: []int{185},

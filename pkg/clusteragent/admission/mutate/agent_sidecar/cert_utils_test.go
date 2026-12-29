@@ -42,11 +42,9 @@ func TestEnsureCACertConfigMapInNamespace(t *testing.T) {
 		{
 			name: "no-op when ConfigMap is up-to-date",
 			existingCM: &corev1.ConfigMap{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      configMapCAName,
-					Namespace: "test-ns",
-				},
-				Data: caCertData,
+				Name:      configMapCAName,
+				Namespace: "test-ns",
+				Data:      caCertData,
 			},
 			caCertData:   caCertData,
 			expectError:  false,
@@ -55,11 +53,9 @@ func TestEnsureCACertConfigMapInNamespace(t *testing.T) {
 		{
 			name: "updates ConfigMap when data is stale",
 			existingCM: &corev1.ConfigMap{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      configMapCAName,
-					Namespace: "test-ns",
-				},
-				Data: caCertData,
+				Name:      configMapCAName,
+				Namespace: "test-ns",
+				Data:      caCertData,
 			},
 			caCertData:   updatedCACertData,
 			expectError:  false,

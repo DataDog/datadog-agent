@@ -94,10 +94,8 @@ func TestPull(t *testing.T) {
 				Type:   workloadmeta.EventTypeSet,
 				Source: workloadmeta.SourceRuntime,
 				Entity: &workloadmeta.ECSTask{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindECSTask,
-						ID:   "test-task",
-					},
+					Kind: workloadmeta.KindECSTask,
+					ID:   "test-task",
 				},
 			},
 		}, nil

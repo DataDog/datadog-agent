@@ -176,10 +176,8 @@ func TestBuildCollectorEvent(t *testing.T) {
 				Type:   workloadmeta.EventTypeUnset,
 				Source: workloadmeta.SourceRuntime,
 				Entity: &workloadmeta.Container{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindContainer,
-						ID:   containerID,
-					},
+					Kind: workloadmeta.KindContainer,
+					ID:   containerID,
 					State: workloadmeta.ContainerState{
 						ExitCode:   &exitCode,
 						FinishedAt: exitTime,

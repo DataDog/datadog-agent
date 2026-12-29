@@ -76,14 +76,12 @@ func (m *gpuPodResourcesModule) BuildIssue(context map[string]string) (*healthpl
 // issue left by a previous run.
 func (m *gpuPodResourcesModule) BuiltInPeriodicHealthCheck() *runnerdef.BuiltInPeriodicHealthCheck {
 	return &runnerdef.BuiltInPeriodicHealthCheck{
-		BuiltInHealthCheck: runnerdef.BuiltInHealthCheck{
-			Source: checkSource,
-			Fn: func() ([]runnerdef.IssueReport, error) {
-				if !m.cfg.GetBool("gpu.enabled") || !env.IsKubernetes() {
-					return nil, nil
-				}
-				return m.checker.Run()
-			},
+		Source: checkSource,
+		Fn: func() ([]runnerdef.IssueReport, error) {
+			if !m.cfg.GetBool("gpu.enabled") || !env.IsKubernetes() {
+				return nil, nil
+			}
+			return m.checker.Run()
 		},
 	}
 }

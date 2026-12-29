@@ -55,24 +55,18 @@ func newMockStore(t *testing.T) workloadmetamock.Mock {
 
 func setSelfPod(mockStore workloadmetamock.Mock, owners []workloadmeta.KubernetesPodOwner) {
 	mockStore.Set(&workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   "self-pod-uid",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      testPodName,
-			Namespace: testNamespace,
-		},
-		Owners: owners,
+		Kind:      workloadmeta.KindKubernetesPod,
+		ID:        "self-pod-uid",
+		Name:      testPodName,
+		Namespace: testNamespace,
+		Owners:    owners,
 	})
 }
 
 func setSelfContainer(mockStore workloadmetamock.Mock) {
 	mockStore.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   testContainerID,
-		},
+		Kind: workloadmeta.KindContainer,
+		ID:   testContainerID,
 		Owner: &workloadmeta.EntityID{
 			Kind: workloadmeta.KindKubernetesPod,
 			ID:   "self-pod-uid",
@@ -227,7 +221,7 @@ func TestDeploymentID_ResolvedOnce(t *testing.T) {
 	assert.Equal(t, "daemonset-uid-123", s.DeploymentID())
 
 	mockStore.Unset(&workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "self-pod-uid"},
+		Kind: workloadmeta.KindKubernetesPod, ID: "self-pod-uid",
 	})
 
 	// Cached from the first resolution; does not re-query workloadmeta.

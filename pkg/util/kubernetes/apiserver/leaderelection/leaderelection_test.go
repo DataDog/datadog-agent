@@ -38,10 +38,8 @@ func makeLeaderLease(name, namespace, leaderIdentity string, leaseDuration int) 
 	renewtime := metav1.NewMicroTime(time.Now().Add(time.Duration(leaseDuration) * time.Second))
 	leasetransition := int32(1)
 	return &coordinationv1.Lease{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: namespace,
-		},
+		Name:      name,
+		Namespace: namespace,
 		Spec: coordinationv1.LeaseSpec{
 			HolderIdentity:       &leaderIdentity,
 			LeaseDurationSeconds: &duration,
@@ -63,12 +61,10 @@ func makeLeaderCM(name, namespace, leaderIdentity string, leaseDuration int) *v1
 	b, _ := json.Marshal(&record)
 
 	return &v1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: namespace,
-			Annotations: map[string]string{
-				"control-plane.alpha.kubernetes.io/leader": string(b),
-			},
+		Name:      name,
+		Namespace: namespace,
+		Annotations: map[string]string{
+			"control-plane.alpha.kubernetes.io/leader": string(b),
 		},
 	}
 }
@@ -349,10 +345,8 @@ func TestGetLeaderIPFollower_ConfigMap(t *testing.T) {
 			useEndpointSlices: false,
 			setupEndpoints: func(t *testing.T, client *fake.Clientset, serviceName string) {
 				endpoints := &v1.Endpoints{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      serviceName,
-						Namespace: "default",
-					},
+					Name:      serviceName,
+					Namespace: "default",
 					Subsets: []v1.EndpointSubset{
 						{
 							Addresses: []v1.EndpointAddress{
@@ -385,11 +379,9 @@ func TestGetLeaderIPFollower_ConfigMap(t *testing.T) {
 			setupEndpoints: func(t *testing.T, client *fake.Clientset, serviceName string) {
 				nodeName := "test-node"
 				endpointSlice := &discv1.EndpointSlice{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      serviceName + "-abc123",
-						Namespace: "default",
-						Labels:    map[string]string{apiserver.KubernetesServiceNameLabel: serviceName},
-					},
+					Name:      serviceName + "-abc123",
+					Namespace: "default",
+					Labels:    map[string]string{apiserver.KubernetesServiceNameLabel: serviceName},
 					Endpoints: []discv1.Endpoint{
 						{
 							Addresses: []string{"1.1.1.1"},
@@ -489,10 +481,8 @@ func TestGetLeaderIPFollower_Lease(t *testing.T) {
 			useEndpointSlices: false,
 			setupEndpoints: func(t *testing.T, client *fake.Clientset, serviceName string) {
 				endpoints := &v1.Endpoints{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      serviceName,
-						Namespace: "default",
-					},
+					Name:      serviceName,
+					Namespace: "default",
 					Subsets: []v1.EndpointSubset{
 						{
 							Addresses: []v1.EndpointAddress{
@@ -525,11 +515,9 @@ func TestGetLeaderIPFollower_Lease(t *testing.T) {
 			setupEndpoints: func(t *testing.T, client *fake.Clientset, serviceName string) {
 				nodeName := "test-node"
 				endpointSlice := &discv1.EndpointSlice{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      serviceName + "-abc123",
-						Namespace: "default",
-						Labels:    map[string]string{apiserver.KubernetesServiceNameLabel: serviceName},
-					},
+					Name:      serviceName + "-abc123",
+					Namespace: "default",
+					Labels:    map[string]string{apiserver.KubernetesServiceNameLabel: serviceName},
 					Endpoints: []discv1.Endpoint{
 						{
 							Addresses: []string{"1.1.1.1"},

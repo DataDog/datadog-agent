@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -100,9 +101,7 @@ func newTestSyncSender(t *testing.T, intakeURL string, overrides map[string]inte
 		"logs_config.logs_dd_url": u.Host,
 		"logs_config.logs_no_ssl": true,
 	}
-	for k, v := range overrides {
-		settings[k] = v
-	}
+	maps.Copy(settings, overrides)
 	s, err := NewSyncSender(Dependencies{
 		Log:          logmock.New(t),
 		Config:       configComponent.NewMockWithOverrides(t, settings),

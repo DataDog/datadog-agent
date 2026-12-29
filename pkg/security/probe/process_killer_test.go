@@ -172,19 +172,13 @@ func craftKillRule(t *testing.T, id, scope string) (*rules.Rule, *rules.RuleSet)
 func craftFakeEvent(containerID, executable string, pid uint32) *model.Event {
 	event := model.NewFakeEvent()
 	event.ProcessCacheEntry = &model.ProcessCacheEntry{
-		ProcessContext: model.ProcessContext{
-			Process: model.Process{
-				ContainerContext: model.ContainerContext{
-					ContainerID: containerutils.ContainerID(containerID),
-				},
-				FileEvent: model.FileEvent{
-					PathnameStr: executable,
-				},
-				PIDContext: model.PIDContext{
-					Pid: pid,
-				},
-			},
+		ContainerContext: model.ContainerContext{
+			ContainerID: containerutils.ContainerID(containerID),
 		},
+		FileEvent: model.FileEvent{
+			PathnameStr: executable,
+		},
+		Pid: pid,
 	}
 	event.ProcessContext = &event.ProcessCacheEntry.ProcessContext
 	event.Type = uint32(model.ExitEventType) // don't matter
@@ -193,9 +187,7 @@ func craftFakeEvent(containerID, executable string, pid uint32) *model.Event {
 			FileEvent: model.FileEvent{
 				PathnameStr: executable,
 			},
-			PIDContext: model.PIDContext{
-				Pid: pid,
-			},
+			Pid: pid,
 		},
 	}
 	return event

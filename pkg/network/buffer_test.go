@@ -16,7 +16,7 @@ func BenchmarkBuffer(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		buffer := NewConnectionBuffer(256, 256)
-		for i := 0; i < 512; i++ {
+		for i := range 512 {
 			conn := buffer.Next()
 			conn.Pid = uint32(i)
 		}

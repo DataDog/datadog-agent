@@ -113,10 +113,10 @@ func TestUseEndpointSlicesCached(t *testing.T) {
 		expected      bool
 	}{
 		{name: "config disabled", configEnabled: false, cached: nil, expected: false},
-		{name: "config disabled ignores cache", configEnabled: false, cached: ptrBool(true), expected: false},
+		{name: "config disabled ignores cache", configEnabled: false, cached: new(true), expected: false},
 		{name: "nothing cached defaults to true", configEnabled: true, cached: nil, expected: true},
-		{name: "cached true", configEnabled: true, cached: ptrBool(true), expected: true},
-		{name: "cached false", configEnabled: true, cached: ptrBool(false), expected: false},
+		{name: "cached true", configEnabled: true, cached: new(true), expected: true},
+		{name: "cached false", configEnabled: true, cached: new(false), expected: false},
 	}
 
 	for _, tt := range tests {
@@ -133,5 +133,3 @@ func TestUseEndpointSlicesCached(t *testing.T) {
 		})
 	}
 }
-
-func ptrBool(b bool) *bool { return &b }

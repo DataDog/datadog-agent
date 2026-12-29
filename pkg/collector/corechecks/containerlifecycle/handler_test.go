@@ -41,8 +41,8 @@ func emptyStore() *ownerStore { return &ownerStore{} }
 // TestContainerTerminationHandlerCanHandle tests the CanHandle method for the ContainerTerminationHandler.
 func TestContainerTerminationHandlerCanHandle(t *testing.T) {
 	h := NewContainerTerminationHandler(emptyStore())
-	cont := &workloadmeta.Container{EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer}}
-	pod := &workloadmeta.KubernetesPod{EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod}}
+	cont := &workloadmeta.Container{Kind: workloadmeta.KindContainer}
+	pod := &workloadmeta.KubernetesPod{Kind: workloadmeta.KindKubernetesPod}
 
 	tests := []struct {
 		subdomain string
@@ -70,7 +70,7 @@ func TestContainerTerminationHandlerHandle(t *testing.T) {
 		h := NewContainerTerminationHandler(emptyStore())
 		ev := workloadmeta.Event{
 			Type:   workloadmeta.EventTypeUnset,
-			Entity: &workloadmeta.KubernetesPod{EntityID: workloadmeta.EntityID{ID: "ben-bitdiddle"}},
+			Entity: &workloadmeta.KubernetesPod{ID: "ben-bitdiddle"},
 		}
 		_, err := h.Handle(ev)
 		assert.Error(t, err)
@@ -80,7 +80,7 @@ func TestContainerTerminationHandlerHandle(t *testing.T) {
 		h := NewContainerTerminationHandler(emptyStore())
 		ev := workloadmeta.Event{
 			Type:   workloadmeta.EventTypeUnset,
-			Entity: &workloadmeta.Container{EntityID: workloadmeta.EntityID{ID: "alyssa-hacker", Kind: workloadmeta.KindContainer}},
+			Entity: &workloadmeta.Container{ID: "alyssa-hacker", Kind: workloadmeta.KindContainer},
 		}
 		les, err := h.Handle(ev)
 		require.NoError(t, err)
@@ -99,8 +99,8 @@ func TestContainerTerminationHandlerHandle(t *testing.T) {
 		ev := workloadmeta.Event{
 			Type: workloadmeta.EventTypeUnset,
 			Entity: &workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{ID: "lem-tweakit", Kind: workloadmeta.KindContainer},
-				State:    workloadmeta.ContainerState{FinishedAt: now, ExitCode: &exitCode},
+				ID: "lem-tweakit", Kind: workloadmeta.KindContainer,
+				State: workloadmeta.ContainerState{FinishedAt: now, ExitCode: &exitCode},
 			},
 		}
 		les, err := h.Handle(ev)
@@ -119,7 +119,7 @@ func TestContainerTerminationHandlerHandle(t *testing.T) {
 		}))
 		ev := workloadmeta.Event{
 			Type:   workloadmeta.EventTypeUnset,
-			Entity: &workloadmeta.Container{EntityID: workloadmeta.EntityID{ID: "louis-reasoner", Kind: workloadmeta.KindContainer}},
+			Entity: &workloadmeta.Container{ID: "louis-reasoner", Kind: workloadmeta.KindContainer},
 		}
 		les, err := h.Handle(ev)
 		require.NoError(t, err)
@@ -134,7 +134,7 @@ func TestContainerTerminationHandlerHandle(t *testing.T) {
 		}))
 		ev := workloadmeta.Event{
 			Type:   workloadmeta.EventTypeUnset,
-			Entity: &workloadmeta.Container{EntityID: workloadmeta.EntityID{ID: "eva-lu-ator", Kind: workloadmeta.KindContainer}},
+			Entity: &workloadmeta.Container{ID: "eva-lu-ator", Kind: workloadmeta.KindContainer},
 		}
 		les, err := h.Handle(ev)
 		require.NoError(t, err)
@@ -145,8 +145,8 @@ func TestContainerTerminationHandlerHandle(t *testing.T) {
 // TestPodTerminationHandlerCanHandle tests the CanHandle method for the PodTerminationHandler.
 func TestPodTerminationHandlerCanHandle(t *testing.T) {
 	h := &PodTerminationHandler{}
-	pod := &workloadmeta.KubernetesPod{EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod}}
-	cont := &workloadmeta.Container{EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer}}
+	pod := &workloadmeta.KubernetesPod{Kind: workloadmeta.KindKubernetesPod}
+	cont := &workloadmeta.Container{Kind: workloadmeta.KindContainer}
 
 	tests := []struct {
 		subdomain string
@@ -171,7 +171,7 @@ func TestPodTerminationHandlerHandle(t *testing.T) {
 	t.Run("entity type wrong", func(t *testing.T) {
 		ev := workloadmeta.Event{
 			Type:   workloadmeta.EventTypeUnset,
-			Entity: &workloadmeta.Container{EntityID: workloadmeta.EntityID{ID: "alyssa-hacker"}},
+			Entity: &workloadmeta.Container{ID: "alyssa-hacker"},
 		}
 		_, err := h.Handle(ev)
 		assert.Error(t, err)
@@ -180,7 +180,7 @@ func TestPodTerminationHandlerHandle(t *testing.T) {
 	t.Run("finish time zero", func(t *testing.T) {
 		ev := workloadmeta.Event{
 			Type:   workloadmeta.EventTypeUnset,
-			Entity: &workloadmeta.KubernetesPod{EntityID: workloadmeta.EntityID{ID: "ben-bitdiddle", Kind: workloadmeta.KindKubernetesPod}},
+			Entity: &workloadmeta.KubernetesPod{ID: "ben-bitdiddle", Kind: workloadmeta.KindKubernetesPod},
 		}
 		les, err := h.Handle(ev)
 		require.NoError(t, err)
@@ -194,7 +194,7 @@ func TestPodTerminationHandlerHandle(t *testing.T) {
 		ev := workloadmeta.Event{
 			Type: workloadmeta.EventTypeUnset,
 			Entity: &workloadmeta.KubernetesPod{
-				EntityID:   workloadmeta.EntityID{ID: "lem-tweakit", Kind: workloadmeta.KindKubernetesPod},
+				ID: "lem-tweakit", Kind: workloadmeta.KindKubernetesPod,
 				FinishedAt: now,
 			},
 		}
@@ -207,8 +207,8 @@ func TestPodTerminationHandlerHandle(t *testing.T) {
 // TestTaskTerminationHandlerCanHandle tests the CanHandle method for the TaskTerminationHandler.
 func TestTaskTerminationHandlerCanHandle(t *testing.T) {
 	h := &TaskTerminationHandler{}
-	task := &workloadmeta.ECSTask{EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindECSTask}}
-	cont := &workloadmeta.Container{EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer}}
+	task := &workloadmeta.ECSTask{Kind: workloadmeta.KindECSTask}
+	cont := &workloadmeta.Container{Kind: workloadmeta.KindContainer}
 
 	tests := []struct {
 		subdomain string
@@ -233,7 +233,7 @@ func TestTaskTerminationHandlerHandle(t *testing.T) {
 	t.Run("entity type wrong", func(t *testing.T) {
 		ev := workloadmeta.Event{
 			Type:   workloadmeta.EventTypeUnset,
-			Entity: &workloadmeta.Container{EntityID: workloadmeta.EntityID{ID: "ben-bitdiddle"}},
+			Entity: &workloadmeta.Container{ID: "ben-bitdiddle"},
 		}
 		_, err := h.Handle(ev)
 		assert.Error(t, err)
@@ -243,7 +243,7 @@ func TestTaskTerminationHandlerHandle(t *testing.T) {
 		ev := workloadmeta.Event{
 			Type: workloadmeta.EventTypeUnset,
 			Entity: &workloadmeta.ECSTask{
-				EntityID:   workloadmeta.EntityID{ID: "louis-reasoner", Kind: workloadmeta.KindECSTask},
+				ID: "louis-reasoner", Kind: workloadmeta.KindECSTask,
 				LaunchType: workloadmeta.ECSLaunchTypeEC2,
 			},
 		}
@@ -260,7 +260,7 @@ func TestTaskTerminationHandlerHandle(t *testing.T) {
 		ev := workloadmeta.Event{
 			Type: workloadmeta.EventTypeUnset,
 			Entity: &workloadmeta.ECSTask{
-				EntityID:   workloadmeta.EntityID{ID: "eva-lu-ator", Kind: workloadmeta.KindECSTask},
+				ID: "eva-lu-ator", Kind: workloadmeta.KindECSTask,
 				LaunchType: workloadmeta.ECSLaunchTypeFargate,
 			},
 		}
@@ -273,8 +273,8 @@ func TestTaskTerminationHandlerHandle(t *testing.T) {
 // TestPodCreationHandlerCanHandle tests the CanHandle method for the PodCreationHandler.
 func TestPodCreationHandlerCanHandle(t *testing.T) {
 	h := NewPodCreationHandler()
-	pod := &workloadmeta.KubernetesPod{EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod}}
-	cont := &workloadmeta.Container{EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer}}
+	pod := &workloadmeta.KubernetesPod{Kind: workloadmeta.KindKubernetesPod}
+	cont := &workloadmeta.Container{Kind: workloadmeta.KindContainer}
 
 	tests := []struct {
 		subdomain string
@@ -300,7 +300,7 @@ func TestPodCreationHandlerHandle(t *testing.T) {
 		h := NewPodCreationHandler()
 		ev := workloadmeta.Event{
 			Type:   workloadmeta.EventTypeSet,
-			Entity: &workloadmeta.Container{EntityID: workloadmeta.EntityID{ID: "ben-bitdiddle"}},
+			Entity: &workloadmeta.Container{ID: "ben-bitdiddle"},
 		}
 		_, err := h.Handle(ev)
 		assert.Error(t, err)
@@ -310,7 +310,7 @@ func TestPodCreationHandlerHandle(t *testing.T) {
 		h := NewPodCreationHandler()
 		ev := workloadmeta.Event{
 			Type:   workloadmeta.EventTypeSet,
-			Entity: &workloadmeta.KubernetesPod{EntityID: workloadmeta.EntityID{ID: "alyssa-hacker", Kind: workloadmeta.KindKubernetesPod}},
+			Entity: &workloadmeta.KubernetesPod{ID: "alyssa-hacker", Kind: workloadmeta.KindKubernetesPod},
 		}
 		les, err := h.Handle(ev)
 		require.NoError(t, err)
@@ -325,7 +325,7 @@ func TestPodCreationHandlerHandle(t *testing.T) {
 		ev := workloadmeta.Event{
 			Type: workloadmeta.EventTypeSet,
 			Entity: &workloadmeta.KubernetesPod{
-				EntityID:          workloadmeta.EntityID{ID: "lem-tweakit", Kind: workloadmeta.KindKubernetesPod},
+				ID: "lem-tweakit", Kind: workloadmeta.KindKubernetesPod,
 				CreationTimestamp: now,
 			},
 		}
@@ -338,7 +338,7 @@ func TestPodCreationHandlerHandle(t *testing.T) {
 		h := NewPodCreationHandler()
 		ev := workloadmeta.Event{
 			Type:   workloadmeta.EventTypeSet,
-			Entity: &workloadmeta.KubernetesPod{EntityID: workloadmeta.EntityID{ID: "louis-reasoner", Kind: workloadmeta.KindKubernetesPod}},
+			Entity: &workloadmeta.KubernetesPod{ID: "louis-reasoner", Kind: workloadmeta.KindKubernetesPod},
 		}
 		_, err := h.Handle(ev)
 		require.NoError(t, err)
@@ -368,8 +368,8 @@ func TestPodCreationHandlerHandle(t *testing.T) {
 // TestContainerCreationHandlerCanHandle tests the CanHandle method for the ContainerCreationHandler.
 func TestContainerCreationHandlerCanHandle(t *testing.T) {
 	h := NewContainerCreationHandler(emptyStore())
-	cont := &workloadmeta.Container{EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer}}
-	pod := &workloadmeta.KubernetesPod{EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod}}
+	cont := &workloadmeta.Container{Kind: workloadmeta.KindContainer}
+	pod := &workloadmeta.KubernetesPod{Kind: workloadmeta.KindKubernetesPod}
 
 	tests := []struct {
 		subdomain string
@@ -395,7 +395,7 @@ func TestContainerCreationHandlerHandle(t *testing.T) {
 		h := NewContainerCreationHandler(emptyStore())
 		ev := workloadmeta.Event{
 			Type:   workloadmeta.EventTypeSet,
-			Entity: &workloadmeta.KubernetesPod{EntityID: workloadmeta.EntityID{ID: "ben-bitdiddle"}},
+			Entity: &workloadmeta.KubernetesPod{ID: "ben-bitdiddle"},
 		}
 		_, err := h.Handle(ev)
 		assert.Error(t, err)
@@ -406,8 +406,8 @@ func TestContainerCreationHandlerHandle(t *testing.T) {
 		ev := workloadmeta.Event{
 			Type: workloadmeta.EventTypeSet,
 			Entity: &workloadmeta.Container{
-				EntityID:   workloadmeta.EntityID{ID: "alyssa-hacker", Kind: workloadmeta.KindContainer},
-				EntityMeta: workloadmeta.EntityMeta{Name: "alyssa-container"},
+				ID: "alyssa-hacker", Kind: workloadmeta.KindContainer,
+				Name: "alyssa-container",
 			},
 		}
 		les, err := h.Handle(ev)
@@ -427,8 +427,8 @@ func TestContainerCreationHandlerHandle(t *testing.T) {
 		ev := workloadmeta.Event{
 			Type: workloadmeta.EventTypeSet,
 			Entity: &workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{ID: "lem-tweakit", Kind: workloadmeta.KindContainer},
-				State:    workloadmeta.ContainerState{CreatedAt: now},
+				ID: "lem-tweakit", Kind: workloadmeta.KindContainer,
+				State: workloadmeta.ContainerState{CreatedAt: now},
 			},
 		}
 		les, err := h.Handle(ev)
@@ -447,8 +447,8 @@ func TestContainerCreationHandlerHandle(t *testing.T) {
 		e0v := workloadmeta.Event{
 			Type: workloadmeta.EventTypeSet,
 			Entity: &workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{ID: "eva-lu-ator", Kind: workloadmeta.KindContainer},
-				State:    workloadmeta.ContainerState{StartedAt: now},
+				ID: "eva-lu-ator", Kind: workloadmeta.KindContainer,
+				State: workloadmeta.ContainerState{StartedAt: now},
 			},
 		}
 		les, err := h.Handle(e0v)
@@ -461,7 +461,7 @@ func TestContainerCreationHandlerHandle(t *testing.T) {
 		h := NewContainerCreationHandler(emptyStore())
 		ev := workloadmeta.Event{
 			Type:   workloadmeta.EventTypeSet,
-			Entity: &workloadmeta.Container{EntityID: workloadmeta.EntityID{ID: "louis-reasoner", Kind: workloadmeta.KindContainer}},
+			Entity: &workloadmeta.Container{ID: "louis-reasoner", Kind: workloadmeta.KindContainer},
 		}
 		_, err := h.Handle(ev)
 		require.NoError(t, err)
@@ -517,8 +517,8 @@ func TestContainerCreationHandlerHandle(t *testing.T) {
 // TestPodStateHandlerCanHandle tests the CanHandle method for the PodStateHandler.
 func TestPodStateHandlerCanHandle(t *testing.T) {
 	h := NewPodStateHandler()
-	pod := &workloadmeta.KubernetesPod{EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod}}
-	cont := &workloadmeta.Container{EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer}}
+	pod := &workloadmeta.KubernetesPod{Kind: workloadmeta.KindKubernetesPod}
+	cont := &workloadmeta.Container{Kind: workloadmeta.KindContainer}
 
 	tests := []struct {
 		subdomain string
@@ -542,7 +542,7 @@ func TestPodStateHandlerHandle(t *testing.T) {
 		h := NewPodStateHandler()
 		ev := workloadmeta.Event{
 			Type:   workloadmeta.EventTypeSet,
-			Entity: &workloadmeta.Container{EntityID: workloadmeta.EntityID{ID: "ben-bitdiddle"}},
+			Entity: &workloadmeta.Container{ID: "ben-bitdiddle"},
 		}
 		_, err := h.Handle(ev)
 		assert.Error(t, err)
@@ -552,7 +552,7 @@ func TestPodStateHandlerHandle(t *testing.T) {
 		h := NewPodStateHandler()
 		ev := workloadmeta.Event{
 			Type:   workloadmeta.EventTypeSet,
-			Entity: &workloadmeta.KubernetesPod{EntityID: workloadmeta.EntityID{ID: "alyssa-hacker", Kind: workloadmeta.KindKubernetesPod}},
+			Entity: &workloadmeta.KubernetesPod{ID: "alyssa-hacker", Kind: workloadmeta.KindKubernetesPod},
 		}
 		les, err := h.Handle(ev)
 		require.NoError(t, err)
@@ -565,8 +565,8 @@ func TestPodStateHandlerHandle(t *testing.T) {
 		ev := workloadmeta.Event{
 			Type: workloadmeta.EventTypeSet,
 			Entity: &workloadmeta.KubernetesPod{
-				EntityID: workloadmeta.EntityID{ID: "lem-tweakit", Kind: workloadmeta.KindKubernetesPod},
-				Phase:    "Pending",
+				ID: "lem-tweakit", Kind: workloadmeta.KindKubernetesPod,
+				Phase: "Pending",
 				Conditions: []workloadmeta.KubernetesPodCondition{
 					{Type: "Ready", Status: "False", LastTransitionTime: now},
 				},

@@ -70,17 +70,13 @@ func (p kaiPodGroupParser) Parse(obj interface{}) workloadmeta.Entity {
 	}
 
 	return &workloadmeta.KubernetesKAIPodGroup{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesKAIPodGroup,
-			ID:   workloadmeta.GenerateKAIPodGroupEntityID(u.GetNamespace(), u.GetName()),
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:        u.GetName(),
-			Namespace:   u.GetNamespace(),
-			Labels:      u.GetLabels(),
-			Annotations: annotations,
-			UID:         string(u.GetUID()),
-		},
+		Kind:            workloadmeta.KindKubernetesKAIPodGroup,
+		ID:              workloadmeta.GenerateKAIPodGroupEntityID(u.GetNamespace(), u.GetName()),
+		Name:            u.GetName(),
+		Namespace:       u.GetNamespace(),
+		Labels:          u.GetLabels(),
+		Annotations:     annotations,
+		UID:             string(u.GetUID()),
 		QueueName:       stringField(spec, "queue"),
 		SchedulerEvents: events,
 	}
@@ -147,10 +143,8 @@ func (p kaiTopologyParser) Parse(obj interface{}) workloadmeta.Entity {
 	}
 
 	return &workloadmeta.KubernetesKAITopology{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesKAITopology,
-			ID:   workloadmeta.GenerateKAITopologyEntityID(meta.Name),
-		},
+		Kind:       workloadmeta.KindKubernetesKAITopology,
+		ID:         workloadmeta.GenerateKAITopologyEntityID(meta.Name),
 		EntityMeta: meta,
 		Levels:     topologyLevelNodeLabels(u),
 	}

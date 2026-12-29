@@ -17,7 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/setup/common"
-	"github.com/DataDog/datadog-agent/pkg/fleet/installer/setup/config"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/telemetry"
 )
 
@@ -122,7 +121,7 @@ func TestSetupOpenLineage_Enabled(t *testing.T) {
 	s := newTestSetup(t)
 	setupOpenLineage(s)
 
-	assert.Equal(t, config.BoolToPtr(true), tracerConfigEmr.DataJobsOpenLineageEnabled)
+	assert.Equal(t, new(true), tracerConfigEmr.DataJobsOpenLineageEnabled)
 	assert.Equal(t, "curl", capturedCmd)
 	expectedURL := "https://repo1.maven.org/maven2/io/openlineage/openlineage-spark_2.12/1.49.0/openlineage-spark_2.12-1.49.0.jar"
 	assert.Contains(t, capturedArgs, expectedURL)
@@ -166,7 +165,7 @@ func TestSetupOpenLineage_JarAlreadyPresent(t *testing.T) {
 	setupOpenLineage(s)
 
 	// Tracer flag should still be set
-	assert.Equal(t, config.BoolToPtr(true), tracerConfigEmr.DataJobsOpenLineageEnabled)
+	assert.Equal(t, new(true), tracerConfigEmr.DataJobsOpenLineageEnabled)
 	// But no download should have been attempted
 	assert.False(t, commandCalled)
 }
@@ -199,7 +198,7 @@ func TestSetupOpenLineage_CustomJarPath(t *testing.T) {
 	s := newTestSetup(t)
 	setupOpenLineage(s)
 
-	assert.Equal(t, config.BoolToPtr(true), tracerConfigEmr.DataJobsOpenLineageEnabled)
+	assert.Equal(t, new(true), tracerConfigEmr.DataJobsOpenLineageEnabled)
 	assert.Equal(t, "cp", capturedCmd)
 	assert.Equal(t, customJar, capturedArgs[0])
 }

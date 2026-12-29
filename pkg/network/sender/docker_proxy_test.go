@@ -105,49 +105,45 @@ func TestDockerProxyFiltering(t *testing.T) {
 
 	// (1) This represents the *outgoing* connection from redis client to redis server (via host IP)
 	// It should be *kept*
-	c1 := network.ConnectionStats{ConnectionTuple: network.ConnectionTuple{
+	c1 := network.ConnectionStats{
 		Pid:       24296,
 		Source:    util.AddressFromString(redisClientIP),
 		SPort:     redisClientPort,
 		Dest:      util.AddressFromString(redisServerHostIP),
 		DPort:     redisServerHostPort,
-		Direction: network.OUTGOING,
-	}}
+		Direction: network.OUTGOING}
 
 	// (2) This represents the *incoming* connection on redis server from redis client (via host IP)
 	// It should be *kept*
-	c2 := network.ConnectionStats{ConnectionTuple: network.ConnectionTuple{
+	c2 := network.ConnectionStats{
 		Pid:       dockerProxyPID,
 		Source:    util.AddressFromString(redisServerHostIP),
 		SPort:     redisServerHostPort,
 		Dest:      util.AddressFromString(redisClientIP),
 		DPort:     redisClientPort,
-		Direction: network.INCOMING,
-	}}
+		Direction: network.INCOMING}
 
 	// (3) This represents the *outgoing* connection from docker-proxy to redis server
 	// It should be *dropped*
-	c3 := network.ConnectionStats{ConnectionTuple: network.ConnectionTuple{
+	c3 := network.ConnectionStats{
 		Pid:       dockerProxyPID,
 		Source:    util.AddressFromString(dockerProxyIP),
 		SPort:     dockerProxyPort,
 		Dest:      util.AddressFromString(redisServerContainerIP),
 		DPort:     redisServerPort,
-		Direction: network.OUTGOING,
-	}}
+		Direction: network.OUTGOING}
 
 	// (4) This represents the *incoming* connection on redis server from docker proxy
 	// It should be *dropped*
-	c4 := network.ConnectionStats{ConnectionTuple: network.ConnectionTuple{
+	c4 := network.ConnectionStats{
 		Pid:       23233,
 		Source:    util.AddressFromString(redisServerContainerIP),
 		SPort:     redisServerPort,
 		Dest:      util.AddressFromString(dockerProxyIP),
 		DPort:     dockerProxyPort,
-		Direction: network.INCOMING,
-	}}
+		Direction: network.INCOMING}
 
-	conns := &network.Connections{BufferedData: network.BufferedData{Conns: []network.ConnectionStats{c1, c2, c3, c4}}}
+	conns := &network.Connections{Conns: []network.ConnectionStats{c1, c2, c3, c4}}
 	dpf.FilterProxies(conns)
 	require.Len(t, conns.Conns, 2)
 	assert.Equal(t, c1, conns.Conns[0])
@@ -159,20 +155,20 @@ func TestDockerProxyEvents(t *testing.T) {
 	dpf.pidAliveFunc = func(_ int) bool { return true }
 	// ensure connections are filtered out
 	dpf.process(&process{Pid: 10, Cmdline: dockerProxyCmdLine("127.0.0.2", "9999", "tcp"), EventType: model.ExecEventType})
-	c0 := network.ConnectionStats{ConnectionTuple: network.ConnectionTuple{Pid: 10, Source: util.AddressFromString("127.0.0.2"), SPort: 10000, Dest: util.AddressFromString("127.0.0.2"), DPort: 9999}}
-	c1 := network.ConnectionStats{ConnectionTuple: network.ConnectionTuple{Pid: 11, Source: util.AddressFromString("127.0.0.2"), SPort: 9999, Dest: util.AddressFromString("127.0.0.2"), DPort: 10000}}
-	conns := &network.Connections{BufferedData: network.BufferedData{Conns: []network.ConnectionStats{c0, c1}}}
+	c0 := network.ConnectionStats{Pid: 10, Source: util.AddressFromString("127.0.0.2"), SPort: 10000, Dest: util.AddressFromString("127.0.0.2"), DPort: 9999}
+	c1 := network.ConnectionStats{Pid: 11, Source: util.AddressFromString("127.0.0.2"), SPort: 9999, Dest: util.AddressFromString("127.0.0.2"), DPort: 10000}
+	conns := &network.Connections{Conns: []network.ConnectionStats{c0, c1}}
 	dpf.FilterProxies(conns)
 	require.Empty(t, conns.Conns)
 
 	// send exit event and ensure next iteration of FilterProxies still filters them out
 	dpf.process(&process{Pid: 10, EventType: model.ExitEventType})
-	conns = &network.Connections{BufferedData: network.BufferedData{Conns: []network.ConnectionStats{c0, c1}}}
+	conns = &network.Connections{Conns: []network.ConnectionStats{c0, c1}}
 	dpf.FilterProxies(conns)
 	require.Empty(t, conns.Conns)
 
 	// another filter run should not filter anything
-	conns = &network.Connections{BufferedData: network.BufferedData{Conns: []network.ConnectionStats{c0, c1}}}
+	conns = &network.Connections{Conns: []network.ConnectionStats{c0, c1}}
 	dpf.FilterProxies(conns)
 	require.Len(t, conns.Conns, 2)
 }
@@ -181,15 +177,15 @@ func TestDockerProxyPIDOverwrite(t *testing.T) {
 	dpf := newDockerProxyFilter(logmock.New(t))
 	dpf.pidAliveFunc = func(_ int) bool { return true }
 	dpf.process(&process{Pid: 10, Cmdline: dockerProxyCmdLine("127.0.0.2", "9999", "tcp"), EventType: model.ExecEventType})
-	c0 := network.ConnectionStats{ConnectionTuple: network.ConnectionTuple{Pid: 10, Source: util.AddressFromString("127.0.0.2"), SPort: 10000, Dest: util.AddressFromString("127.0.0.2"), DPort: 9999}}
-	c1 := network.ConnectionStats{ConnectionTuple: network.ConnectionTuple{Pid: 11, Source: util.AddressFromString("127.0.0.2"), SPort: 9999, Dest: util.AddressFromString("127.0.0.2"), DPort: 10000}}
-	conns := &network.Connections{BufferedData: network.BufferedData{Conns: []network.ConnectionStats{c0, c1}}}
+	c0 := network.ConnectionStats{Pid: 10, Source: util.AddressFromString("127.0.0.2"), SPort: 10000, Dest: util.AddressFromString("127.0.0.2"), DPort: 9999}
+	c1 := network.ConnectionStats{Pid: 11, Source: util.AddressFromString("127.0.0.2"), SPort: 9999, Dest: util.AddressFromString("127.0.0.2"), DPort: 10000}
+	conns := &network.Connections{Conns: []network.ConnectionStats{c0, c1}}
 	dpf.FilterProxies(conns)
 	require.Empty(t, conns.Conns)
 
 	// new process with same PID as previous docker-proxy
 	dpf.process(&process{Pid: 10, Cmdline: []string{"/usr/bin/true"}})
-	conns = &network.Connections{BufferedData: network.BufferedData{Conns: []network.ConnectionStats{c0, c1}}}
+	conns = &network.Connections{Conns: []network.ConnectionStats{c0, c1}}
 	dpf.FilterProxies(conns)
 	require.Empty(t, conns.Conns)
 }
@@ -198,13 +194,13 @@ func TestDockerProxyDeadProcess(t *testing.T) {
 	dpf := newDockerProxyFilter(logmock.New(t))
 	dpf.pidAliveFunc = func(_ int) bool { return false }
 	dpf.process(&process{Pid: 10, Cmdline: dockerProxyCmdLine("127.0.0.2", "9999", "tcp"), EventType: model.ExecEventType})
-	c0 := network.ConnectionStats{ConnectionTuple: network.ConnectionTuple{Pid: 10, Source: util.AddressFromString("127.0.0.2"), SPort: 10000, Dest: util.AddressFromString("127.0.0.2"), DPort: 9999}}
-	c1 := network.ConnectionStats{ConnectionTuple: network.ConnectionTuple{Pid: 11, Source: util.AddressFromString("127.0.0.2"), SPort: 9999, Dest: util.AddressFromString("127.0.0.2"), DPort: 10000}}
-	conns := &network.Connections{BufferedData: network.BufferedData{Conns: []network.ConnectionStats{c0, c1}}}
+	c0 := network.ConnectionStats{Pid: 10, Source: util.AddressFromString("127.0.0.2"), SPort: 10000, Dest: util.AddressFromString("127.0.0.2"), DPort: 9999}
+	c1 := network.ConnectionStats{Pid: 11, Source: util.AddressFromString("127.0.0.2"), SPort: 9999, Dest: util.AddressFromString("127.0.0.2"), DPort: 10000}
+	conns := &network.Connections{Conns: []network.ConnectionStats{c0, c1}}
 	dpf.FilterProxies(conns)
 	require.Empty(t, conns.Conns)
 
-	conns = &network.Connections{BufferedData: network.BufferedData{Conns: []network.ConnectionStats{c0, c1}}}
+	conns = &network.Connections{Conns: []network.ConnectionStats{c0, c1}}
 	dpf.FilterProxies(conns)
 	require.Len(t, conns.Conns, 2)
 }

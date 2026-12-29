@@ -30,22 +30,18 @@ func createTestConfigMap(name string) *metav1.PartialObjectMetadata {
 
 	cm := &metav1.PartialObjectMetadata{
 		// The metadata API reports objects as PartialObjectMetadata.
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "PartialObjectMetadata",
-			APIVersion: "meta.k8s.io/v1",
+		Kind:              "PartialObjectMetadata",
+		APIVersion:        "meta.k8s.io/v1",
+		Name:              name,
+		Namespace:         "test-namespace",
+		UID:               "test-configmap-uid-123",
+		ResourceVersion:   "1234",
+		CreationTimestamp: creationTime,
+		Labels: map[string]string{
+			"app": "my-app",
 		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:              name,
-			Namespace:         "test-namespace",
-			UID:               "test-configmap-uid-123",
-			ResourceVersion:   "1234",
-			CreationTimestamp: creationTime,
-			Labels: map[string]string{
-				"app": "my-app",
-			},
-			Annotations: map[string]string{
-				"annotation": "my-annotation",
-			},
+		Annotations: map[string]string{
+			"annotation": "my-annotation",
 		},
 	}
 	cm.ManagedFields = []metav1.ManagedFieldsEntry{
@@ -56,18 +52,16 @@ func createTestConfigMap(name string) *metav1.PartialObjectMetadata {
 
 func newConfigMapProcessorContext(cfg *orchestratorconfig.OrchestratorConfig) *processors.K8sProcessorContext {
 	return &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-			Kind:             "ConfigMap",
-			APIVersion:       "v1",
-			NodeType:         orchestrator.K8sConfigMap,
-		},
-		APIClient: &apiserver.APIClient{Cl: fake.NewClientset()},
-		HostName:  "test-host",
+		Cfg:              cfg,
+		Clock:            clock.New(),
+		ClusterID:        "test-cluster-id",
+		MsgGroupID:       1,
+		ManifestProducer: true,
+		Kind:             "ConfigMap",
+		APIVersion:       "v1",
+		NodeType:         orchestrator.K8sConfigMap,
+		APIClient:        &apiserver.APIClient{Cl: fake.NewClientset()},
+		HostName:         "test-host",
 	}
 }
 

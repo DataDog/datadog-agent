@@ -140,9 +140,7 @@ func (c *cache) snapshot() []CachedValue {
 func (c *cache) replace(other *cache) {
 	other.mu.RLock()
 	entries := make(map[string]storedEntry, len(other.entries))
-	for id, stored := range other.entries {
-		entries[id] = stored
-	}
+	maps.Copy(entries, other.entries)
 	byLookup := maps.Clone(other.byLookup)
 	other.mu.RUnlock()
 

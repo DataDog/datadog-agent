@@ -60,11 +60,9 @@ func (p *ImageVolumeProvider) InjectInjector(pod *corev1.Pod, cfg InjectorConfig
 	// Image volume for the injector image contents
 	patcher.AddVolume(corev1.Volume{
 		Name: InstrumentationVolumeName,
-		VolumeSource: corev1.VolumeSource{
-			Image: &corev1.ImageVolumeSource{
-				Reference:  cfg.Package.FullRef(),
-				PullPolicy: corev1.PullIfNotPresent,
-			},
+		Image: &corev1.ImageVolumeSource{
+			Reference:  cfg.Package.FullRef(),
+			PullPolicy: corev1.PullIfNotPresent,
 		},
 	})
 
@@ -122,11 +120,9 @@ func (p *ImageVolumeProvider) InjectLibrary(pod *corev1.Pod, cfg LibraryConfig) 
 	volumeName := "dd-lib-" + cfg.Language
 	patcher.AddVolume(corev1.Volume{
 		Name: volumeName,
-		VolumeSource: corev1.VolumeSource{
-			Image: &corev1.ImageVolumeSource{
-				Reference:  cfg.Package.FullRef(),
-				PullPolicy: corev1.PullIfNotPresent,
-			},
+		Image: &corev1.ImageVolumeSource{
+			Reference:  cfg.Package.FullRef(),
+			PullPolicy: corev1.PullIfNotPresent,
 		},
 	})
 

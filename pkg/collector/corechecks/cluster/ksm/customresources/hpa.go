@@ -412,10 +412,8 @@ func (f *hpav2Factory) MetricFamilyGenerators() []generator.FamilyGenerator {
 // "horizontalpodautoscalers" store.
 func (f *hpav2Factory) ExpectedType() interface{} {
 	return &autoscalingv2.HorizontalPodAutoscaler{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "HorizontalPodAutoscaler",
-			APIVersion: hpav2beta2GVR.GroupVersion().String(),
-		},
+		Kind:       "HorizontalPodAutoscaler",
+		APIVersion: hpav2beta2GVR.GroupVersion().String(),
 	}
 }
 
@@ -547,10 +545,8 @@ func (f *extendedHPAFactory) MetricFamilyGenerators() []generator.FamilyGenerato
 
 func (f *extendedHPAFactory) ExpectedType() interface{} {
 	return &autoscalingv2.HorizontalPodAutoscaler{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "HorizontalPodAutoscaler",
-			APIVersion: autoscalingv2.SchemeGroupVersion.String(),
-		},
+		Kind:       "HorizontalPodAutoscaler",
+		APIVersion: autoscalingv2.SchemeGroupVersion.String(),
 	}
 }
 

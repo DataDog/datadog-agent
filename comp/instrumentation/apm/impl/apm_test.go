@@ -25,10 +25,8 @@ import (
 
 func newAPMDDI(crName, crNamespace, targetKind, targetName string, apm *datadoghq.DatadogInstrumentationAPMConfig) *datadoghq.DatadogInstrumentation {
 	return &datadoghq.DatadogInstrumentation{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      crName,
-			Namespace: crNamespace,
-		},
+		Name:      crName,
+		Namespace: crNamespace,
 		Spec: datadoghq.DatadogInstrumentationSpec{
 			TargetRef: autoscalingv2.CrossVersionObjectReference{
 				Kind: targetKind,
