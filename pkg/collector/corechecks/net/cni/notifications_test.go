@@ -43,7 +43,7 @@ func TestFlushNotifications(t *testing.T) {
 	}
 	var got []string
 	for _, call := range callsOf(s, "Count") {
-		require.Equal(t, "cni.drop_notifications", call.String(0))
+		require.Equal(t, "kubernetes.cni.drop_notifications", call.String(0))
 		got = append(got, series(call.Get(1).(float64), call.String(2), call.Get(3).([]string)))
 	}
 	assert.ElementsMatch(t, []string{
@@ -72,8 +72,8 @@ func TestFlushLostEvents(t *testing.T) {
 	s.SetupAcceptAll()
 	c.flushLostEvents(s, cni)
 
-	s.AssertMetric(t, "Count", "cni.lost_events", 7, "node-1", []string{"cni:cilium", "lost_event_source:perf_event_ring_buffer"})
-	s.AssertMetric(t, "Count", "cni.lost_events", 5, "node-1", []string{"cni:cilium", "lost_event_source:hubble_ring_buffer"})
+	s.AssertMetric(t, "Count", "kubernetes.cni.lost_events", 7, "node-1", []string{"cni:cilium", "lost_event_source:perf_event_ring_buffer"})
+	s.AssertMetric(t, "Count", "kubernetes.cni.lost_events", 5, "node-1", []string{"cni:cilium", "lost_event_source:hubble_ring_buffer"})
 	require.Len(t, callsOf(s, "Count"), 2)
 
 	again := mocksender.NewMockSender(t, "lost-events-test-again")
@@ -95,6 +95,6 @@ func TestReportWithoutOptionalCapabilities(t *testing.T) {
 	c.report(s, []*cniState{cni})
 
 	for _, call := range callsOf(s, "Count") {
-		assert.Equal(t, "cni.packet_drops", call.String(0))
+		assert.Equal(t, "kubernetes.cni.packet_drops", call.String(0))
 	}
 }

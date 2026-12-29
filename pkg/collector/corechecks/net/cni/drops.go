@@ -32,12 +32,12 @@ import (
 //     samples of the pods and IPs involved. Events are stored by volume
 //     rather than by tag combination, so they carry the detail;
 //   - as a count metric with low-cardinality tags only, for monitors: its
-//     contexts multiply by every tag value, so it carries no port, remote
-//     end or denying policy name. Of the local end it carries the workload
-//     and the provider's tags, which add next to nothing: the pods of a
-//     workload share them. It carries the node's host: every node reports
-//     drops, and the backend does not add up the points several nodes write
-//     to one series.
+//     contexts multiply by every tag value, so it carries no port or remote
+//     end. Of the local end it carries the namespace, the workload and the
+//     provider's tags, which add next to nothing: the pods of a workload
+//     share them. It carries the node's host: every node reports drops, and
+//     the backend does not add up the points several nodes write to one
+//     series.
 // See README.md.
 
 // maxDropSamples bounds the distinct pod names and IPs an event names for
@@ -93,9 +93,9 @@ type dropGroupKey struct {
 	// "<kind>/<ns>/<name>" references joined with commas. They name the
 	// policies in the event text, where a UID is not readable on its own.
 	DeniedBy string
-	// PolicyUIDs are the UIDs of those same policies, as in metricKey: the
+	// PolicyTags are the tags of those same policies, as in metricKey: the
 	// join key between an event and the metric counting the same deny.
-	PolicyUIDs string
+	PolicyTags string
 }
 
 // metricKey is what the drops metric is split by. It carries no remote end:
@@ -104,21 +104,18 @@ type dropGroupKey struct {
 // FQDN identity is allocated per node). The remote end is on the events
 // instead.
 type metricKey struct {
-	// LocalTags are the provider tags of the local end, joined with
-	// tagSeparator, e.g. its Cilium identity: the join key to the policies
-	// selecting it, which attribute the drops no policy denied.
-	LocalTags string
-	// Workload is the workload owning the local end, which names the drops
-	// without a lookup of the provider tags.
-	Workload   provider.Workload
+	// Local is the local end. Its namespace and workload name the drops, and
+	// its provider tags, e.g. its Cilium identity, are the join key to the
+	// policies selecting it, which attribute the drops no policy denied.
+	Local      groupEndpoint
 	Direction  provider.Direction
 	Reason     string
 	ReasonTags string
 	DenyKind   provider.DenyKind
-	// PolicyUIDs are the UIDs of the Kubernetes policies the CNI names as
-	// denying the packet, sorted and joined with commas. Only an explicit
+	// PolicyTags are the tags of the policies the CNI names as denying the
+	// packet (see policyTags), joined with tagSeparator. Only an explicit
 	// deny has them.
-	PolicyUIDs string
+	PolicyTags string
 }
 
 // podKey identifies a pod of this node.
@@ -205,16 +202,15 @@ func (dt *dropTable) Drop(d provider.Drop) {
 // metric: a drop with a new metric key while the count table is full is not.
 func (dt *dropTable) observe(d provider.Drop, now time.Time) bool {
 	local := d.Local()
-	uids := policyUIDs(d.DeniedBy)
+	policies := joinTags(policyTags(d.DeniedBy))
 	reasonTags := joinTags(d.ReasonTags)
 	metric := metricKey{
-		LocalTags:  joinTags(local.Tags),
-		Workload:   local.Workload,
+		Local:      groupEndpointOf(*local),
 		Direction:  d.Direction,
 		Reason:     d.Reason,
 		ReasonTags: reasonTags,
 		DenyKind:   d.DenyKind,
-		PolicyUIDs: uids,
+		PolicyTags: policies,
 	}
 	group := dropGroupKey{
 		Src:        groupEndpointOf(d.Source),
@@ -226,7 +222,7 @@ func (dt *dropTable) observe(d provider.Drop, now time.Time) bool {
 		ReasonTags: reasonTags,
 		DenyKind:   d.DenyKind,
 		DeniedBy:   policyRefs(d.DeniedBy),
-		PolicyUIDs: uids,
+		PolicyTags: policies,
 	}
 
 	dt.mu.Lock()
@@ -333,20 +329,6 @@ func podName(e provider.Endpoint) string {
 	return e.Namespace + "/" + e.PodName
 }
 
-// policyUIDs returns the UIDs of the policies, sorted, deduplicated and
-// joined with commas to keep keys comparable. A policy without a Kubernetes
-// object has none.
-func policyUIDs(policies []provider.Policy) string {
-	uids := make([]string, 0, len(policies))
-	for _, p := range policies {
-		if p.UID != "" {
-			uids = append(uids, p.UID)
-		}
-	}
-	slices.Sort(uids)
-	return strings.Join(slices.Compact(uids), ",")
-}
-
 // policyRefs returns the policies as sorted, deduplicated
 // "<kind>/<namespace>/<name>" references, joined with commas.
 func policyRefs(policies []provider.Policy) string {
@@ -377,19 +359,36 @@ var workloadTagKeys = map[string]string{
 	"replicaset":  tags.KubeReplicaSet,
 	"job":         tags.KubeJob,
 	"cronjob":     tags.KubeCronjob,
+	"rollout":     tags.KubeArgoRollout,
 }
 
-// workloadTags returns the tags of a workload under prefix, e.g.
-// "src_kube_deployment:web". A kind the tagger has no key for falls back to
-// "<prefix>workload_kind" and "<prefix>workload_name".
+// workloadTags returns the tags of a workload under prefix:
+// "<prefix>workload_kind" and "<prefix>workload_name", the same keys whatever
+// the kind, and for a kind the tagger has a key for, its alias under that
+// key, e.g. "client_kube_deployment:web".
 func workloadTags(prefix string, w provider.Workload) []string {
 	if w.Name == "" {
 		return nil
 	}
-	if key, ok := workloadTagKeys[w.Kind]; ok {
-		return []string{prefix + key + ":" + w.Name}
+	out := []string{prefix + "workload_name:" + w.Name}
+	if w.Kind != "" {
+		out = append(out, prefix+"workload_kind:"+w.Kind)
 	}
-	return []string{prefix + "workload_kind:" + w.Kind, prefix + "workload_name:" + w.Name}
+	if key, ok := workloadTagKeys[w.Kind]; ok {
+		out = append(out, prefix+key+":"+w.Name)
+	}
+	return out
+}
+
+// endpointTags returns the tags of an end of a drop under prefix: the entity
+// of an end that is not a pod, or the namespace, workload and provider tags
+// of a pod.
+func endpointTags(prefix string, e groupEndpoint) []string {
+	if e.Entity != "" {
+		return []string{prefix + "entity:" + e.Entity}
+	}
+	out := append([]string{prefix + tags.KubeNamespace + ":" + e.Namespace}, workloadTags(prefix, e.Workload)...)
+	return append(out, prefixed(prefix, splitTags(e.Tags))...)
 }
 
 // prefixed returns the tags under prefix.
@@ -408,39 +407,47 @@ func reasonTags(reason, providerTags string) []string {
 	return append([]string{"drop_reason:" + reason}, splitTags(providerTags)...)
 }
 
-// policyUIDTags identifies the policies the CNI reports as denying the
-// packet, every one of which alone denies it, by the same netpol_policy_uid
-// on the metric and the events: an event and the series counting the same
-// deny join on it directly, with no name to normalize.
+// policyTags returns the sorted, deduplicated tags identifying the policies
+// the CNI reports as denying the packet, every one of which alone denies it,
+// alike on the metric and the events:
+//   - netpol_policy, its "<kind>/<namespace>/<name>", or "<kind>/<name>" for a
+//     cluster-wide policy. A policy of unknown kind has none, as a namespaced
+//     one would read as cluster-wide;
+//   - netpol_policy_uid, the UID of its Kubernetes object, if it has one.
 //
-// A packet several policies denied carries a netpol_policy_uid tag for each,
-// so that every one of their counts is exact: each of them denied it. The
-// metric still counts it once, as a single series holding both values, but
-// adding up a breakdown by netpol_policy_uid therefore exceeds the total.
-func policyUIDTags(policyUIDs string) []string {
+// A packet several policies denied carries the tags of each, so that every
+// one of their counts is exact: each of them denied it. The metric still
+// counts it once, as a single series holding all the values, but adding up a
+// breakdown by policy therefore exceeds the total.
+func policyTags(policies []provider.Policy) []string {
 	var out []string
-	for _, uid := range splitList(policyUIDs) {
-		out = append(out, "netpol_policy_uid:"+uid)
+	for _, p := range policies {
+		if ref := p.Ref(); ref != "" && p.Kind != "" {
+			out = append(out, "netpol_policy:"+ref)
+		}
+		if p.UID != "" {
+			out = append(out, "netpol_policy_uid:"+p.UID)
+		}
 	}
-	return out
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // dropMetricTags returns the tags of a series of the drops metric: what it
 // takes to count drops per policy and per local workload and rank them, and
-// no more. The remote end, the port and the policy names are on the events.
+// no more. The remote end and the port are on the events.
 func dropMetricTags(cniTag string, key metricKey) []string {
 	out := []string{cniTag, "direction:" + string(key.Direction)}
 	out = append(out, reasonTags(key.Reason, key.ReasonTags)...)
-	out = append(out, splitTags(key.LocalTags)...)
-	out = append(out, workloadTags("", key.Workload)...)
+	out = append(out, endpointTags("", key.Local)...)
 	if key.DenyKind != "" {
 		out = append(out, "netpol_deny:"+string(key.DenyKind))
 	}
-	return append(out, policyUIDTags(key.PolicyUIDs)...)
+	return append(out, splitTags(key.PolicyTags)...)
 }
 
 // localDropTagKeys are the tagger tags of the local pod reported with its
-// drop events, under the prefix of its side.
+// drop events, under the prefix of its side and without one.
 var localDropTagKeys = []string{
 	tags.KubeService,
 	tags.Env,
@@ -476,13 +483,13 @@ func (c *Check) localPodTags(pk podKey) []string {
 	return out
 }
 
-// sidePrefix returns the tag prefix of the local end of a drop.
-func sidePrefix(direction provider.Direction) string {
-	if direction == provider.DirectionIngress {
-		return "dst_"
-	}
-	return "src_"
-}
+// Tag prefixes of the ends of a drop, as in Cloud Network Monitoring: the
+// client opened the connection. Replies are not reported as drops, so the
+// source of a drop is always the client.
+const (
+	clientPrefix = "client_"
+	serverPrefix = "server_"
+)
 
 // dropEventTags returns the tags of the event of a group of drops: what was
 // dropped, why, the policies responsible, both ends, and the sampled pods
@@ -498,29 +505,28 @@ func dropEventTags(cniTag string, key dropGroupKey, g dropGroup, localTags []str
 	if key.DenyKind != "" {
 		out = append(out, "netpol_deny:"+string(key.DenyKind))
 	}
-	// The local pod's tags are repeated under a stable local_ prefix as well
-	// as the side-dependent one, so that the drops of a pod can be selected
-	// without knowing which side of them it is on.
-	prefix := sidePrefix(key.Direction)
-	for _, t := range localTags {
-		out = append(out, prefix+t, "local_"+t)
+	out = append(out, splitTags(key.PolicyTags)...)
+
+	// The tags of the local pod are on the events twice: under the prefix of
+	// its side, and without a prefix as on the metric, so that one filter
+	// selects the drops of a pod on both without knowing which side it is on.
+	local, prefix := key.Src, clientPrefix
+	if key.Direction == provider.DirectionIngress {
+		local, prefix = key.Dst, serverPrefix
 	}
-	out = append(out, policyUIDTags(key.PolicyUIDs)...)
+	out = append(out, endpointTags("", local)...)
+	out = append(out, localTags...)
+	out = append(out, prefixed(prefix, localTags)...)
+
 	for _, end := range []struct {
 		prefix    string
 		endpoint  groupEndpoint
 		pods, ips samples
 	}{
-		{"src_", key.Src, g.srcPods, g.srcIPs},
-		{"dst_", key.Dst, g.dstPods, g.dstIPs},
+		{clientPrefix, key.Src, g.srcPods, g.srcIPs},
+		{serverPrefix, key.Dst, g.dstPods, g.dstIPs},
 	} {
-		if end.endpoint.Entity != "" {
-			out = append(out, end.prefix+"entity:"+end.endpoint.Entity)
-		} else {
-			out = append(out, end.prefix+"kube_namespace:"+end.endpoint.Namespace)
-			out = append(out, workloadTags(end.prefix, end.endpoint.Workload)...)
-			out = append(out, prefixed(end.prefix, splitTags(end.endpoint.Tags))...)
-		}
+		out = append(out, endpointTags(end.prefix, end.endpoint)...)
 		for _, pod := range end.pods.values {
 			if _, name, ok := strings.Cut(pod, "/"); ok {
 				out = append(out, end.prefix+"pod_name:"+name)

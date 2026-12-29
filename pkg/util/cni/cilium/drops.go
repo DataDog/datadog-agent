@@ -11,6 +11,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/util/cilium/hubble"
 	"github.com/DataDog/datadog-agent/pkg/util/cni/provider"
+	"github.com/DataDog/datadog-agent/pkg/util/kubernetes"
 )
 
 // identityTagKey is the tag of the Cilium identity of a pod end, the key
@@ -163,11 +164,28 @@ func entityOf(e *hubble.Endpoint) string {
 	return "unknown"
 }
 
+// rolloutLabelPrefix is the label of the pods of an Argo Rollout, as Cilium
+// writes it among the labels of an identity.
+const rolloutLabelPrefix = "k8s:" + kubernetes.ArgoRolloutLabelKey + "="
+
+// workloadOf returns the workload owning a pod end. Cilium resolves a
+// ReplicaSet to its Deployment, but not to its Argo Rollout: it names the
+// ReplicaSet, whose name changes with every deploy. The labels of the
+// identity tell the two apart, unless Cilium is configured to leave that one
+// out of identities.
 func workloadOf(e *hubble.Endpoint) provider.Workload {
-	if w := e.GetWorkloads(); len(w) > 0 {
-		return provider.Workload{Kind: strings.ToLower(w[0].GetKind()), Name: w[0].GetName()}
+	w := e.GetWorkloads()
+	if len(w) == 0 {
+		return provider.Workload{}
 	}
-	return provider.Workload{}
+	kind, name := w[0].GetKind(), w[0].GetName()
+	for _, l := range e.GetLabels() {
+		if hash, ok := strings.CutPrefix(l, rolloutLabelPrefix); ok {
+			kind, name = kubernetes.ResolvePodRootOwner(kind, name, map[string]string{kubernetes.ArgoRolloutLabelKey: hash})
+			break
+		}
+	}
+	return provider.Workload{Kind: strings.ToLower(kind), Name: name}
 }
 
 // policyUIDLabel is the Cilium label holding the UID of the Kubernetes

@@ -12,31 +12,37 @@ features:
     set, the node Agent reads the CNI plugins of its node and reports the
     packets they drop under the same metrics whatever the CNI, every series
     and event tagged with the CNI it comes from (``cni``). Cilium is
-    supported, read from its local Hubble API and detected on a node from
-    the Hubble socket (``cni.cilium.hubble_socket_path``).
+    supported, read from its local Hubble API and detected on a node from the
+    Hubble socket (``cni.cilium.hubble_socket_path``).
 
     Events bundle similar drops, between the same ends, on the same port and
     protocol, in the same direction, for the same reason and denying
     policies, since the previous flush (every 15 seconds by default); they
-    carry both ends' namespaces and workloads, samples of the pods and IPs
-    involved, and the UID of every policy the CNI names as denying the drops
-    (``netpol_policy_uid``, the same tag the metric carries, so that an event
-    and the series counting the same deny join on it; the policies are named
-    in the event's text). The ``cni.packet_drops`` count only carries the
-    drop reason (``drop_reason``), the direction (``direction``), the local
-    pod's workload, the kind of policy deny (``netpol_deny``) and, for drops
-    by deny rules, the denying policies, and the node's host: every node
-    reports the drops of its own pods, and the series of a workload with pods
-    on several nodes must stay apart for their counts to add up.
+    carry both ends' namespaces and workloads, under the prefixes ``client_``
+    and ``server_``, samples of the pods and IPs involved, and the name and
+    UID of every policy the CNI names as denying the drops (``netpol_policy``
+    and ``netpol_policy_uid``, the same tags the metric carries, so that an
+    event and the series counting the same deny join on them). The
+    ``kubernetes.cni.packet_drops`` count only carries the drop reason
+    (``drop_reason``), the direction (``direction``), the local pod's
+    namespace (``kube_namespace``) and workload (``workload_kind``,
+    ``workload_name`` and the matching tag such as ``kube_deployment``),
+    which the events carry without a prefix too, the kind of policy deny
+    (``netpol_deny``) and, for drops by deny rules, the denying policies, and
+    the node's host: every node reports the drops of its own pods, and the
+    series of a workload with pods on several nodes must stay apart for their
+    counts to add up.
 
     For Cilium, the pod ends also carry their Cilium identity
-    (``cilium_identity``, ``src_cilium_identity``, ``dst_cilium_identity``),
-    and the reasons their name on Cilium's drop counter (``reason``). A packet
-    dropped by policy is counted from its policy verdict notification, which
-    requires Cilium's ``bpf-events-policy-verdict-enabled`` (its default).
+    (``cilium_identity``, ``client_cilium_identity``,
+    ``server_cilium_identity``), and the reasons their name on Cilium's drop
+    counter (``reason``). A packet dropped by policy is counted from its
+    policy verdict notification, which requires Cilium's
+    ``bpf-events-policy-verdict-enabled`` (its default).
 
     To measure how much of a CNI's drops are reported, the check also counts,
     for the CNIs that report them, every drop notification of the CNI
-    (``cni.drop_notifications``, by direction and reason, to compare with the
-    CNI's own drop counter) and the events lost on their way to the check
-    (``cni.lost_events``, by ``lost_event_source``). Cilium reports both.
+    (``kubernetes.cni.drop_notifications``, by direction and reason, to
+    compare with the CNI's own drop counter) and the events lost on their way
+    to the check (``kubernetes.cni.lost_events``, by ``lost_event_source``).
+    Cilium reports both.

@@ -95,6 +95,19 @@ func TestDropOf(t *testing.T) {
 		assert.Empty(t, d.Destination.Tags)
 	})
 
+	t.Run("a pod of an Argo Rollout is named by it, not by its ReplicaSet", func(t *testing.T) {
+		f := dropFlow(hubble.TrafficDirection_INGRESS)
+		f.Destination.Workloads = []*hubble.Workload{{Kind: "ReplicaSet", Name: "web-6d4cf56db6"}}
+		d, ok := dropOf(f)
+		require.True(t, ok)
+		assert.Equal(t, provider.Workload{Kind: "replicaset", Name: "web-6d4cf56db6"}, d.Destination.Workload, "a ReplicaSet of its own")
+
+		f.Destination.Labels = []string{"k8s:app=web", "k8s:rollouts-pod-template-hash=6d4cf56db6"}
+		d, ok = dropOf(f)
+		require.True(t, ok)
+		assert.Equal(t, provider.Workload{Kind: "rollout", Name: "web"}, d.Destination.Workload)
+	})
+
 	for name, mutate := range map[string]func(*hubble.Flow){
 		"not dropped":                 func(f *hubble.Flow) { f.Verdict = hubble.Verdict_FORWARDED },
 		"a reply":                     func(f *hubble.Flow) { f.IsReply = wrapperspb.Bool(true) },

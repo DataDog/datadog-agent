@@ -9,6 +9,7 @@ package cni
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -60,25 +61,40 @@ func explicitDeny(policies ...provider.Policy) provider.Drop {
 }
 
 func TestWorkloadTags(t *testing.T) {
-	assert.Equal(t, []string{"src_kube_deployment:web"}, workloadTags("src_", provider.Workload{Kind: "deployment", Name: "web"}))
-	assert.Equal(t, []string{"dst_kube_stateful_set:db"}, workloadTags("dst_", provider.Workload{Kind: "statefulset", Name: "db"}))
-	assert.Equal(t, []string{"dst_kube_daemon_set:agent"}, workloadTags("dst_", provider.Workload{Kind: "daemonset", Name: "agent"}))
-	assert.Equal(t, []string{"dst_kube_cronjob:backup"}, workloadTags("dst_", provider.Workload{Kind: "cronjob", Name: "backup"}))
-	assert.Equal(t, []string{"src_workload_kind:rollout", "src_workload_name:web"},
-		workloadTags("src_", provider.Workload{Kind: "rollout", Name: "web"}), "a kind without a tagger key falls back")
-	assert.Empty(t, workloadTags("src_", provider.Workload{}))
+	for kind, alias := range map[string]string{
+		"deployment":  "kube_deployment",
+		"statefulset": "kube_stateful_set",
+		"daemonset":   "kube_daemon_set",
+		"cronjob":     "kube_cronjob",
+		"rollout":     "kube_argo_rollout",
+	} {
+		assert.ElementsMatch(t, []string{"client_workload_kind:" + kind, "client_workload_name:web", "client_" + alias + ":web"},
+			workloadTags("client_", provider.Workload{Kind: kind, Name: "web"}))
+	}
+	assert.ElementsMatch(t, []string{"workload_kind:clone", "workload_name:web"},
+		workloadTags("", provider.Workload{Kind: "clone", Name: "web"}), "a kind without a tagger key has no alias")
+	assert.Equal(t, []string{"workload_name:web"}, workloadTags("", provider.Workload{Name: "web"}), "no empty kind")
+	assert.Empty(t, workloadTags("client_", provider.Workload{}))
 }
 
-func TestPolicyKeys(t *testing.T) {
+func TestPolicyTags(t *testing.T) {
 	policies := []provider.Policy{
 		{Kind: "CiliumNetworkPolicy", Namespace: "demo", Name: "c-deny", UID: "b-uid"},
 		{Kind: "CiliumClusterwideNetworkPolicy", Name: "deny-all", UID: "a-uid"},
 		{Kind: "CiliumNetworkPolicy", Namespace: "demo", Name: "c-deny", UID: "b-uid"}, // duplicate
+		{Namespace: "demo", Name: "no-kind", UID: "c-uid"},                             // would read as cluster-wide
 		{Name: "built-in"}, // no Kubernetes object, no UID
 	}
-	assert.Equal(t, "a-uid,b-uid", policyUIDs(policies), "sorted and deduplicated")
-	assert.Equal(t, "CiliumClusterwideNetworkPolicy/deny-all,CiliumNetworkPolicy/demo/c-deny,built-in", policyRefs(policies))
-	assert.Empty(t, policyUIDs(nil))
+	want := []string{
+		"netpol_policy:CiliumClusterwideNetworkPolicy/deny-all",
+		"netpol_policy:CiliumNetworkPolicy/demo/c-deny",
+		"netpol_policy_uid:a-uid", "netpol_policy_uid:b-uid", "netpol_policy_uid:c-uid",
+	}
+	assert.Equal(t, want, policyTags(policies), "sorted and deduplicated")
+	slices.Reverse(policies)
+	assert.Equal(t, want, policyTags(policies), "whatever the order the CNI names them in")
+	assert.Equal(t, "CiliumClusterwideNetworkPolicy/deny-all,CiliumNetworkPolicy/demo/c-deny,built-in,demo/no-kind", policyRefs(policies))
+	assert.Empty(t, policyTags(nil))
 }
 
 func TestDropTable(t *testing.T) {
@@ -208,17 +224,18 @@ func TestFlushDrops(t *testing.T) {
 
 		counts := callsOf(s, "Count")
 		require.Len(t, counts, 1)
-		assert.Equal(t, "cni.packet_drops", counts[0].String(0))
+		assert.Equal(t, "kubernetes.cni.packet_drops", counts[0].String(0))
 		assert.Equal(t, 2.0, counts[0].Get(1))
 		assert.Equal(t, "node-1", counts[0].String(2),
 			"on the node's host: every node writes the series of a workload it runs pods of, and the backend would keep one of their points")
 		assert.ElementsMatch(t, []string{
 			"cni:cilium", "direction:ingress", "drop_reason:policy_denied", "reason:Policy denied",
 			// The local end's provider tags, which the policies isolating
-			// the pod are joined to, its workload, and the kind of deny. No
-			// remote end: it would square the contexts.
-			"cilium_identity:35303", "kube_deployment:c", "netpol_deny:implicit",
-		}, counts[0].Get(3), "no remote end, port or policy name tag; the host tags come with the host")
+			// the pod are joined to, its namespace and workload, and the kind
+			// of deny. No remote end: it would square the contexts.
+			"cilium_identity:35303", "kube_namespace:demo",
+			"workload_kind:deployment", "workload_name:c", "kube_deployment:c", "netpol_deny:implicit",
+		}, counts[0].Get(3), "no remote end or port tag; the host tags come with the host")
 
 		events := callsOf(s, "Event")
 		require.Len(t, events, 1)
@@ -237,14 +254,17 @@ func TestFlushDrops(t *testing.T) {
 		assert.ElementsMatch(t, []string{
 			"cni:cilium", "direction:ingress", "drop_reason:policy_denied", "reason:Policy denied", "dst_port:8080", "protocol:tcp",
 			"netpol_deny:implicit",
-			// The local pod's tags, under the side-dependent prefix and the
-			// stable one.
-			"dst_kube_service:c-svc", "dst_env:prod",
-			"local_kube_service:c-svc", "local_env:prod",
-			"src_kube_namespace:demo", "src_kube_deployment:a", "src_cilium_identity:9730",
-			"src_pod_name:a-1", "src_pod_name:a-2", "src_ip:10.0.1.1", "src_ip:10.0.1.2",
-			"dst_kube_namespace:demo", "dst_kube_deployment:c", "dst_cilium_identity:35303",
-			"dst_pod_name:c-1", "dst_ip:10.0.0.3",
+			// The local pod's tags, under the prefix of its side and
+			// without one, as on the metric.
+			"server_kube_service:c-svc", "server_env:prod",
+			"kube_service:c-svc", "env:prod",
+			"kube_namespace:demo", "workload_kind:deployment", "workload_name:c", "kube_deployment:c", "cilium_identity:35303",
+			"client_kube_namespace:demo", "client_cilium_identity:9730",
+			"client_workload_kind:deployment", "client_workload_name:a", "client_kube_deployment:a",
+			"client_pod_name:a-1", "client_pod_name:a-2", "client_ip:10.0.1.1", "client_ip:10.0.1.2",
+			"server_kube_namespace:demo", "server_cilium_identity:35303",
+			"server_workload_kind:deployment", "server_workload_name:c", "server_kube_deployment:c",
+			"server_pod_name:c-1", "server_ip:10.0.0.3",
 		}, ev.Tags)
 
 		for _, args := range callsOf(s, "MonotonicCount") {
@@ -253,7 +273,19 @@ func TestFlushDrops(t *testing.T) {
 		}
 	})
 
-	t.Run("an explicit deny carries the UID of every policy that denied it", func(t *testing.T) {
+	t.Run("the local end of an egress drop is the client", func(t *testing.T) {
+		s := flushDropsOf(t, t0, testDrop(provider.DirectionEgress))
+
+		metricTags := callsOf(s, "Count")[0].Get(3).([]string)
+		assert.Contains(t, metricTags, "workload_name:a")
+		ev := callsOf(s, "Event")[0].Get(0).(event.Event)
+		assert.Subset(t, ev.Tags, metricTags, "a filter on the metric's tags selects its events")
+		assert.Contains(t, ev.Tags, "client_workload_name:a")
+		assert.Contains(t, ev.Tags, "server_workload_name:c")
+		assert.NotContains(t, ev.Tags, "workload_name:c", "the remote end is only under its prefix")
+	})
+
+	t.Run("an explicit deny carries the name and UID of every policy that denied it", func(t *testing.T) {
 		s := flushDropsOf(t, t0, explicitDeny(
 			provider.Policy{Kind: "CiliumNetworkPolicy", Namespace: "demo", Name: "c-deny", UID: "c-deny-uid"},
 			provider.Policy{Kind: "CiliumClusterwideNetworkPolicy", Name: "deny-a", UID: "deny-a-uid"},
@@ -263,31 +295,31 @@ func TestFlushDrops(t *testing.T) {
 		require.Len(t, counts, 1, "a packet two policies denied is still one series, counted once")
 		assert.Equal(t, 1.0, counts[0].Get(1))
 		metricTags := counts[0].Get(3).([]string)
-		// Both UIDs ride on the one series, so each policy's own count is
-		// exact. Adding up a breakdown by netpol_policy_uid therefore exceeds
-		// the total, which is what an ungrouped query reports.
+		// Both policies ride on the one series, so each one's own count is
+		// exact. Adding up a breakdown by policy therefore exceeds the total,
+		// which is what an ungrouped query reports.
+		assert.Contains(t, metricTags, "netpol_policy:CiliumNetworkPolicy/demo/c-deny")
+		assert.Contains(t, metricTags, "netpol_policy:CiliumClusterwideNetworkPolicy/deny-a", "cluster-wide: no namespace")
 		assert.Contains(t, metricTags, "netpol_policy_uid:c-deny-uid")
 		assert.Contains(t, metricTags, "netpol_policy_uid:deny-a-uid")
 		assert.Contains(t, metricTags, "netpol_deny:explicit")
 
-		// The event joins to those same series on the same tag, so a reader
-		// does not have to bridge a policy name to its UID to reconcile them.
+		// The event joins to those same series on the same tags.
 		ev := callsOf(s, "Event")[0].Get(0).(event.Event)
-		assert.Contains(t, ev.Tags, "netpol_policy_uid:c-deny-uid")
-		assert.Contains(t, ev.Tags, "netpol_policy_uid:deny-a-uid")
-		assert.NotContains(t, strings.Join(ev.Tags, ","), "netpol_denied_by:",
-			"the policies are named in the event text, not on a name-keyed tag")
+		assert.Subset(t, ev.Tags, metricTags)
 		assert.NotContains(t, ev.Text, "No rule allows it.")
 		assert.Contains(t, ev.Text, "Denied by: CiliumClusterwideNetworkPolicy/deny-a, CiliumNetworkPolicy/demo/c-deny",
-			"the names stay in the text, where a reader needs them")
+			"the text names them too")
 	})
 
-	t.Run("a policy without a UID is named but not tagged", func(t *testing.T) {
+	t.Run("a policy without a UID is only tagged by name", func(t *testing.T) {
 		s := flushDropsOf(t, t0, explicitDeny(provider.Policy{Kind: "CiliumNetworkPolicy", Namespace: "demo", Name: "c-deny"}))
 
-		assert.NotContains(t, strings.Join(callsOf(s, "Count")[0].Get(3).([]string), ","), "netpol_policy_uid:")
 		ev := callsOf(s, "Event")[0].Get(0).(event.Event)
-		assert.NotContains(t, strings.Join(ev.Tags, ","), "netpol_policy_uid:")
+		for _, tags := range [][]string{callsOf(s, "Count")[0].Get(3).([]string), ev.Tags} {
+			assert.Contains(t, tags, "netpol_policy:CiliumNetworkPolicy/demo/c-deny")
+			assert.NotContains(t, strings.Join(tags, ","), "netpol_policy_uid:")
+		}
 		assert.Contains(t, ev.Text, "Denied by: CiliumNetworkPolicy/demo/c-deny")
 	})
 
@@ -297,7 +329,7 @@ func TestFlushDrops(t *testing.T) {
 		assert.Contains(t, metricTags, "netpol_deny:implicit")
 		assert.Contains(t, metricTags, "cilium_identity:35303",
 			"no policy denied it, so it is attributed through the identity the policies select")
-		assert.NotContains(t, metricTags, "netpol_policy_uid:", "no policy denied it")
+		assert.NotContains(t, metricTags, "netpol_policy", "no policy denied it")
 	})
 
 	t.Run("a drop that is not a policy verdict has no deny kind", func(t *testing.T) {
@@ -310,7 +342,7 @@ func TestFlushDrops(t *testing.T) {
 		assert.NotContains(t, strings.Join(metricTags, ","), "reason:Policy", "no provider reason tag")
 	})
 
-	t.Run("a local pod without a workload is still counted, untagged", func(t *testing.T) {
+	t.Run("a local pod without a workload is still counted, with its namespace", func(t *testing.T) {
 		d := testDrop(provider.DirectionIngress)
 		d.Destination.Workload = provider.Workload{}
 		s := flushDropsOf(t, t0, d)
@@ -320,7 +352,8 @@ func TestFlushDrops(t *testing.T) {
 		metricTags := strings.Join(counts[0].Get(3).([]string), ",")
 		assert.Contains(t, metricTags, "cilium_identity:35303")
 		assert.NotContains(t, metricTags, "kube_deployment:", "no workload, no workload tag")
-		assert.NotContains(t, metricTags, "workload_", "no fallback tags either")
+		assert.NotContains(t, metricTags, "workload_", "no kind or name either")
+		assert.Contains(t, metricTags, "kube_namespace:demo")
 	})
 
 	t.Run("a non-pod end is named by its entity", func(t *testing.T) {
@@ -329,13 +362,13 @@ func TestFlushDrops(t *testing.T) {
 		s := flushDropsOf(t, t0, d)
 
 		metricTags := callsOf(s, "Count")[0].Get(3).([]string)
-		assert.NotContains(t, strings.Join(metricTags, ","), "src_", "the remote end is on the events only")
+		assert.NotContains(t, strings.Join(metricTags, ","), "client_", "the remote end is on the events only")
 		assert.NotContains(t, strings.Join(metricTags, ","), "_ip:", "no IP on the metric")
 
 		ev := callsOf(s, "Event")[0].Get(0).(event.Event)
-		assert.Contains(t, ev.Tags, "src_entity:world")
-		assert.Contains(t, ev.Tags, "src_ip:93.184.216.34")
-		assert.NotContains(t, strings.Join(ev.Tags, ","), "src_kube_namespace")
+		assert.Contains(t, ev.Tags, "client_entity:world")
+		assert.Contains(t, ev.Tags, "client_ip:93.184.216.34")
+		assert.NotContains(t, strings.Join(ev.Tags, ","), "client_kube_namespace")
 		assert.Equal(t, "Cilium dropped TCP/8080 from world to demo/c (policy_denied)", ev.Title)
 	})
 

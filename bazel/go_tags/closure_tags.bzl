@@ -1852,7 +1852,7 @@ CLOSURE_TAGS = {
     "github.com/DataDog/datadog-agent/pkg/util/cloudproviders/oracle": ["clusterchecks", "goexperiment.systemcrypto", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/util/cloudproviders/tencent": ["clusterchecks", "goexperiment.systemcrypto", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/util/clusteragent": ["cel", "clusterchecks", "goexperiment.systemcrypto", "grpcnotrace", "requirefips", "serverless", "test"],
-    "github.com/DataDog/datadog-agent/pkg/util/cni/cilium": ["grpcnotrace", "test"],
+    "github.com/DataDog/datadog-agent/pkg/util/cni/cilium": ["grpcnotrace", "kubeapiserver", "kubelet", "test"],
     "github.com/DataDog/datadog-agent/pkg/util/cni/provider": ["test"],
     "github.com/DataDog/datadog-agent/pkg/util/common": ["test"],
     "github.com/DataDog/datadog-agent/pkg/util/compression/impl-gzip": ["test"],

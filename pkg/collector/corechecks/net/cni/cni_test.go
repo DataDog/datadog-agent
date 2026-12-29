@@ -183,13 +183,13 @@ func TestUp(t *testing.T) {
 	down := mocksender.NewMockSender(t, "cni-down")
 	down.SetupAcceptAll()
 	c.report(down, cnis)
-	down.AssertServiceCheck(t, "cni.up", servicecheck.ServiceCheckCritical, "node-1", []string{"cni:cilium"}, "cannot read the drops of Cilium")
+	down.AssertServiceCheck(t, "kubernetes.cni.up", servicecheck.ServiceCheckCritical, "node-1", []string{"cni:cilium"}, "cannot read the drops of Cilium")
 
 	p.healthy.Store(true)
 	up := mocksender.NewMockSender(t, "cni-up")
 	up.SetupAcceptAll()
 	c.report(up, cnis)
-	up.AssertServiceCheck(t, "cni.up", servicecheck.ServiceCheckOK, "node-1", []string{"cni:cilium"}, "")
+	up.AssertServiceCheck(t, "kubernetes.cni.up", servicecheck.ServiceCheckOK, "node-1", []string{"cni:cilium"}, "")
 }
 
 // TestRunReportsDetectedCNI drives the full check loop with a provider
@@ -206,7 +206,7 @@ func TestRunReportsDetectedCNI(t *testing.T) {
 	assert.Eventually(t, func() bool { return len(callsOf(s, "Event")) == 1 }, 10*time.Second, 20*time.Millisecond)
 	assert.Eventually(t, func() bool {
 		for _, args := range callsOf(s, "Count") {
-			if args.String(0) == "cni.packet_drops" {
+			if args.String(0) == "kubernetes.cni.packet_drops" {
 				return true
 			}
 		}

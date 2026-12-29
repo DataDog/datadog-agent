@@ -3845,7 +3845,7 @@ properties:
         node_type: setting
         type: integer
         default: 10000
-        comment: not exposed yet. Maximum groups of drops, and series of the drops metric, the cni check tracks at once per CNI; drops of new ones beyond it are left out and counted in cni.drop_events_overflow and cni.drops_overflow respectively. 0 disables the cap.
+        comment: not exposed yet. Maximum groups of drops, and series of the drops metric, the cni check tracks at once per CNI; drops of new ones beyond it are left out and counted in kubernetes.cni.drop_events_overflow and kubernetes.cni.drops_overflow respectively. 0 disables the cap.
       cilium:
         node_type: section
         type: object

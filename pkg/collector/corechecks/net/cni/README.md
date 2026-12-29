@@ -44,7 +44,7 @@ those their CNI reports as dropped after delivering them.
 Counts are of packets: a TCP client retries an unanswered SYN about 6 times
 by default. They are lower bounds: see [Accuracy](#accuracy).
 
-## `cni.packet_drops`
+## `kubernetes.cni.packet_drops`
 
 A count of the dropped packets, reported every flush
 (`flush_interval_seconds`, default 15s), **with the node's host**, and with
@@ -66,45 +66,53 @@ The tags:
 - the provider's tags of the **local** end, the pod of this node the drop is
   attributed to, e.g. its Cilium identity.
 
-  Only the local end is tagged. A `src` x `dst` product would multiply the
+  Only the local end is tagged. A client x server product would multiply the
   contexts by the square of the workloads, and a remote end can be named
   differently by every node. The remote end is on the events.
-- the workload of the **local** end, under the tagger's key for its kind
+- `kube_namespace`, the namespace of the **local** end,
+- the workload of the **local** end, as the CNI names it: `workload_kind`
+  (lowercase, e.g. `deployment`) and `workload_name`, the same keys whatever
+  the kind, and an alias under the tagger's key for its kind
   (`kube_deployment`, `kube_stateful_set`, `kube_daemon_set`,
-  `kube_replica_set`, `kube_job`, `kube_cronjob`; else `workload_kind` and
-  `workload_name`), as the CNI names it. It is the key spans and the tagger
-  use, so one filter selects a workload's drops and its traces alike. It
-  barely adds contexts. Absent when the CNI names no workload for the pod.
+  `kube_replica_set`, `kube_job`, `kube_cronjob`, `kube_argo_rollout`), if it
+  has one. The alias is the key spans and the tagger use, so one filter
+  selects a workload's drops and its traces alike. Absent when the CNI names
+  no workload for the pod.
 - `netpol_deny`, only for a policy verdict: `explicit` when a deny rule
   matched, `implicit` when no rule allows the traffic. Every other reason
   carries no `netpol_deny`, so a reason only adjacent to policy is never
   counted as a deny.
-- `netpol_policy_uid`, only for an `explicit` deny: the UID of each
-  Kubernetes policy the CNI names as denying the packet. It is the UID of
-  the policy's own resource, so drops aggregate per policy exactly, across a
-  rename or a delete and recreate.
+- `netpol_policy` and `netpol_policy_uid`, only for an `explicit` deny: each
+  policy the CNI names as denying the packet. `netpol_policy` is its
+  `<kind>/<namespace>/<name>`, e.g. `CiliumNetworkPolicy/demo/c-deny`, or
+  `<kind>/<name>` for a cluster-wide policy. `netpol_policy_uid` is the UID
+  of its Kubernetes object, which tells apart a policy from another recreated
+  under its name.
 
-  It is absent when the CNI names no policy, and for a policy with no
+  Both are absent when the CNI names no policy, `netpol_policy` for a policy
+  whose kind it does not name, and `netpol_policy_uid` for a policy with no
   Kubernetes object behind it. `netpol_deny:explicit` still distinguishes
   those drops from a default deny, so they are not misread as traffic no rule
   allows.
 
-  An `implicit` deny never has one: no policy denied the packet, it was
+  An `implicit` deny never has them: no policy denied the packet, it was
   denied by the absence of an allow across the policies isolating the pod.
 
-  If several policies deny the same packet, its one series carries a
-  `netpol_policy_uid` for each, so every policy's own count is exact. An
-  ungrouped query still counts the packet once, but adding up a breakdown by
-  `netpol_policy_uid` therefore exceeds the total.
+  If several policies deny the same packet, its one series carries the tags
+  of each, so every policy's own count is exact. An ungrouped query still
+  counts the packet once, but adding up a breakdown by policy therefore
+  exceeds the total. The tags do not say which UID is which policy's.
 
 Its contexts multiply by every tag value and by the nodes reporting each of
 them, so it carries no remote end or port: the rest is on the events. The
-host tags, among which the cluster name and the tags configured for the
-Agent, come with the host.
+namespace, workload and policy names add next to none: they come with the
+provider's tags of the end (a Cilium identity normally covers one namespace)
+and with the policy's UID. The host tags, among which the cluster name and
+the tags configured for the Agent, come with the host.
 
 The table of counted drops is capped by `cni.max_keys`; the packets left out
-are counted in `cni.drops_overflow`, so the authoritative total is
-`sum(cni.packet_drops) + cni.drops_overflow`.
+are counted in `kubernetes.cni.drops_overflow`, so the authoritative total is
+`sum(kubernetes.cni.packet_drops) + kubernetes.cni.drops_overflow`.
 
 ## Events
 
@@ -126,19 +134,21 @@ An event, `Cilium dropped TCP/8080 from demo/a to demo/c (policy_deny)`, has:
   packet count is not one of them: it would be a tag value per distinct
   count, and the metric is what aggregates drops. The events carry it in
   their text, for a reader of one;
-- for each end, `src_` or `dst_`: `<p>kube_namespace`, the workload under the
-  tagger's key for its kind and the provider's tags of the end under the same
-  prefix for a pod, or `<p>entity` (e.g. `world`, `host`), and the sampled
-  `<p>pod_name` and `<p>ip`;
+- for each end, under the prefix `client_` (the source, which opened the
+  connection: replies are not reported) or `server_` (the destination), as in
+  Cloud Network Monitoring: `<p>kube_namespace`, the workload tags of the
+  metric and the provider's tags of the end for a pod, or `<p>entity` (e.g.
+  `world`, `host`), and the sampled `<p>pod_name` and `<p>ip`;
+- the namespace, workload and provider's tags of the local end without a
+  prefix, exactly as on the metric, so that one filter selects both;
 - the dropping pod's low-cardinality tagger tags among `kube_service`,
   `env`, `service`, `version`, `kube_app_name`, `kube_app_instance`,
   `kube_app_component` and `kube_app_part_of`, under the prefix of its side
-  and, repeated, under a stable `local_` prefix, so that the drops of a pod
-  can be selected without knowing which side of them it is on;
-- `netpol_policy_uid`, as on the metric. The event and the series counting
-  the same deny carry the same tag, so they join on it directly, with no
-  policy name to normalize. The policies are named, as `<kind>/<ns>/<name>`,
-  in the event's text, which is where a reader needs them.
+  and, repeated, without a prefix, so that the drops of a pod can be selected
+  without knowing which side of them it is on;
+- `netpol_policy` and `netpol_policy_uid`, as on the metric: the event and
+  the series counting the same deny join on them. The event's text names the
+  policies too.
 
 Events are sent with the node's hostname, source and event type `cni`, and
 an aggregation key stable per CNI and group.
@@ -152,10 +162,10 @@ section for where it loses them.
 Two optional metrics measure that loss, for the CNIs whose provider can
 report them. A CNI whose provider does not report them has no such series.
 
-### `cni.drop_notifications`
+### `kubernetes.cni.drop_notifications`
 
 A count of every drop the CNI notifies, reported every flush **with the
-node's host**: those `cni.packet_drops` counts, and those it leaves out
+node's host**: those `kubernetes.cni.packet_drops` counts, and those it leaves out
 (drops not attributable to a pod of this node, reasons that delivered the
 packet, ...). It is made to be compared with the CNI's own count of drops,
 per node. Its tags:
@@ -163,9 +173,9 @@ per node. Its tags:
 - `cni`,
 - `direction`: `ingress`, `egress` or `unknown`,
 - `drop_reason` and the provider's tags of the reason, as on
-  `cni.packet_drops`.
+  `kubernetes.cni.packet_drops`.
 
-### `cni.lost_events`
+### `kubernetes.cni.lost_events`
 
 A count of the events the CNI reports it lost on their way to the check,
 reported every flush with the node's host and tagged `cni` and
@@ -177,9 +187,9 @@ reported every flush with the node's host and tagged `cni` and
   oldest first; the rest are deferred to the next flushes.
 - `cni.max_keys` (default 10000): groups and metric series tracked at once
   per CNI, separately; drops of new ones beyond it are counted in
-  `cni.drop_events_overflow` and `cni.drops_overflow`, so a full group table
+  `kubernetes.cni.drop_events_overflow` and `kubernetes.cni.drops_overflow`, so a full group table
   does not lose metric counts.
-- `cni.up`: service check, per node and detected CNI, reporting whether its
+- `kubernetes.cni.up`: service check, per node and detected CNI, reporting whether its
   provider is reading it.
 
 ## Instance configuration
@@ -227,6 +237,10 @@ Its provider-specific tags:
 `policy_denied` only: `auth_required` is a pending mutual authentication
 rather than a deny, and `no_configuration_available_to_perform_policy_decision`
 and `drop_ep_not_ready` report a broken enforcement path, not a verdict.
+An Argo Rollout's pods are reported under it (`workload_kind:rollout`) from
+their `rollouts-pod-template-hash` label, as Cilium names their ReplicaSet,
+whose name changes with every deploy. Cilium must keep that label in its
+identities, as it does by default; without it, the ReplicaSet is reported.
 `netpol_policy_uid` is taken from the `io.cilium.k8s.policy.uid` label of the
 policies the verdict names, which Hubble only names with policy correlation
 enabled.
@@ -261,7 +275,7 @@ compared with it.
 
 The Cilium provider reports both optional metrics:
 
-- `cni.drop_notifications` counts every drop notification Hubble delivers. A
+- `kubernetes.cni.drop_notifications` counts every drop notification Hubble delivers. A
   policy verdict is not counted: Cilium counts its packet once, with its drop
   notification. `reason` is what joins it with Cilium's counter, on `host`,
   `reason` and `direction`. But for the events lost on the way, it matches
@@ -271,7 +285,7 @@ The Cilium provider reports both optional metrics:
   ICMP rejection when Cilium is configured to. With Cilium's
   `bpf-events-drop-enabled` option unset (it is set by default), no drop is
   notified at all.
-- `cni.lost_events` counts the events Hubble reports it lost, by
+- `kubernetes.cni.lost_events` counts the events Hubble reports it lost, by
   `lost_event_source`: `perf_event_ring_buffer`, `observer_events_queue`,
   `hubble_ring_buffer` (the check's own lag) or `unknown`. Hubble counts
   events of every type, most of them traces of forwarded packets, so lost
@@ -287,11 +301,11 @@ With `<cilium drops>` the name `cilium_drop_count_total` is collected under
 (e.g. `cilium.drop_count.count` with the `cilium` integration):
 
 - the share of the node's drops that Hubble delivered, per reason:
-  `cni.drop_notifications{cni:cilium} / <cilium drops>` by `host`, `reason`,
-  `direction`. Below 1, events were lost; `cni.lost_events{cni:cilium}` by
+  `kubernetes.cni.drop_notifications{cni:cilium} / <cilium drops>` by `host`, `reason`,
+  `direction`. Below 1, events were lost; `kubernetes.cni.lost_events{cni:cilium}` by
   `lost_event_source` says where.
 - the share of the delivered drops attributed to pods:
-  `cni.packet_drops{cni:cilium} / cni.drop_notifications{cni:cilium}` by
+  `kubernetes.cni.packet_drops{cni:cilium} / kubernetes.cni.drop_notifications{cni:cilium}` by
   `host`, `reason` and `direction`.
 
 The node's drop rate itself comes from Cilium's counters alone:

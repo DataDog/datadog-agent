@@ -42,12 +42,12 @@ const (
 
 	// Metrics and service check of the check, every one tagged with the CNI
 	// they come from (cniTagKey).
-	metricDrops              = "cni.packet_drops"
-	metricDropsOverflow      = "cni.drops_overflow"
-	metricDropEventsOverflow = "cni.drop_events_overflow"
-	metricDropNotifications  = "cni.drop_notifications"
-	metricLostEvents         = "cni.lost_events"
-	serviceCheckUp           = "cni.up"
+	metricDrops              = "kubernetes.cni.packet_drops"
+	metricDropsOverflow      = "kubernetes.cni.drops_overflow"
+	metricDropEventsOverflow = "kubernetes.cni.drop_events_overflow"
+	metricDropNotifications  = "kubernetes.cni.drop_notifications"
+	metricLostEvents         = "kubernetes.cni.lost_events"
+	serviceCheckUp           = "kubernetes.cni.up"
 
 	// cniTagKey is the tag naming the CNI of a series or event.
 	cniTagKey = "cni"
