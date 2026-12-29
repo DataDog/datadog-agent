@@ -6,6 +6,7 @@
 package privateactionrunner
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,11 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	awsdocker "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/docker"
+)
+
+const (
+	parSplitAgentContainer = "datadog-agent"
+	parSplitS6Container    = "datadog-agent-s6"
 )
 
 type dockerPARSplitSuite struct {
@@ -37,8 +43,6 @@ func TestDockerPARSplitSuite(t *testing.T) {
 
 	e2e.Run(t, suite, e2e.WithProvisioner(awsdocker.Provisioner(
 		awsdocker.WithRunOptions(scendocker.WithAgentOptions(
-			// This suite checks the s6 split topology. The default entrypoint now runs dd-procmgrd.
-			dockeragentparams.WithAgentServiceEnvVariable("ENTRYPOINT", pulumi.String("s6-all-in-one")),
 			dockeragentparams.WithAgentServiceEnvVariable("DD_PRIVATE_ACTION_RUNNER_ENABLED", pulumi.String("true")),
 			dockeragentparams.WithAgentServiceEnvVariable("DD_PRIVATE_ACTION_RUNNER_SPLIT_ENABLED", pulumi.String("true")),
 			dockeragentparams.WithAgentServiceEnvVariable("DD_PM_SOCKET_PATH", pulumi.String("/opt/datadog-agent/run/dd-procmgrd.sock")),
@@ -53,17 +57,65 @@ func TestDockerPARSplitSuite(t *testing.T) {
 	)))
 }
 
+// BeforeTest removes any leftover fallback container and ensures the provisioned Agent
+// is running, so retries or interrupted runs on the same host start from a clean state.
+func (s *dockerPARSplitSuite) BeforeTest(suiteName, testName string) {
+	s.BaseSuite.BeforeTest(suiteName, testName)
+	s.Env().RemoteHost.MustExecute("docker rm -fv " + parSplitS6Container + " >/dev/null 2>&1 || true")
+	s.Env().RemoteHost.MustExecute("docker start " + parSplitAgentContainer)
+}
+
 func (s *dockerPARSplitSuite) TestAllInOneTopologyExecutesTask() {
+	s.runSplitTask(parSplitAgentContainer, "dd-procmgrd")
+}
+
+// Keeps the s6 path covered while ENTRYPOINT=s6-all-in-one is supported.
+func (s *dockerPARSplitSuite) TestS6AllInOneTopologyExecutesTask() {
+	t := s.T()
+	// Register restoration before stopping so a mid-stop SSH failure still restarts the Agent.
+	t.Cleanup(func() {
+		s.Env().RemoteHost.MustExecuteOn(t, "docker start "+parSplitAgentContainer)
+	})
+	// Both containers share one runner URN, so only one may poll fakeintake.
+	s.Env().RemoteHost.MustExecute("docker stop " + parSplitAgentContainer)
+
+	t.Cleanup(func() {
+		if t.Failed() {
+			logs, err := s.Env().RemoteHost.Execute("docker logs --tail 200 " + parSplitS6Container + " 2>&1")
+			if err != nil {
+				t.Logf("failed to collect logs for %s: %v\n%s", parSplitS6Container, err, logs)
+			} else {
+				t.Logf("%s logs:\n%s", parSplitS6Container, logs)
+			}
+		}
+		s.Env().RemoteHost.MustExecuteOn(t, "docker rm -fv "+parSplitS6Container+" >/dev/null 2>&1 || true")
+	})
+	// The env file keeps the suite's API key and runner key out of the command line. A container
+	// left by an interrupted earlier run is removed first, so the fixed name does not collide.
+	s.Env().RemoteHost.MustExecute(fmt.Sprintf(`bash -s <<'EOS'
+set -euo pipefail
+env_file=$(mktemp)
+trap 'rm -f "$env_file"' EXIT
+docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' %[1]s >"$env_file"
+image=$(docker inspect -f '{{.Config.Image}}' %[1]s)
+docker rm -fv %[2]s >/dev/null 2>&1 || true
+docker run -d --name %[2]s --env-file "$env_file" -e ENTRYPOINT=s6-all-in-one "$image"
+EOS
+`, parSplitAgentContainer, parSplitS6Container))
+
+	s.runSplitTask(parSplitS6Container, "s6-svscan")
+}
+
+func (s *dockerPARSplitSuite) runSplitTask(container, mainComm string) {
 	client := s.Env().FakeIntake.Client()
 	s.Require().NoError(client.FlushPAR())
-	s.waitForContainerProcessState("datadog-agent", parControlProcess, "Running", 2*time.Minute)
-	// par-control is Running only after s6 stage 2, so the main process is s6-svscan.
+	s.waitForContainerProcessState(container, parControlProcess, "Running", 2*time.Minute)
 	// pid: host makes a PID 1 check meaningless. .State.Pid is the host PID.
 	pid := strings.TrimSpace(s.Env().RemoteHost.MustExecute(
-		"docker inspect -f '{{.State.Pid}}' datadog-agent"))
+		"docker inspect -f '{{.State.Pid}}' " + container))
 	comm := strings.TrimSpace(s.Env().RemoteHost.MustExecute("cat /proc/" + pid + "/comm"))
-	s.Equal("s6-svscan", comm, "the s6-all-in-one entrypoint's main process should be s6-svscan")
-	_, stderr, err := s.Env().Docker.Client.ExecuteCommandStdoutStdErr("datadog-agent", "/par-probe.sh")
+	s.Equal(mainComm, comm, "unexpected main process in %s", container)
+	_, stderr, err := s.Env().Docker.Client.ExecuteCommandStdoutStdErr(container, "/par-probe.sh")
 	s.Require().NoError(err, stderr)
 
 	s.Require().EventuallyWithT(func(c *assert.CollectT) {
@@ -79,7 +131,7 @@ func (s *dockerPARSplitSuite) TestAllInOneTopologyExecutesTask() {
 		"command":         "echo par-split-docker-e2e",
 		"allowedCommands": []string{"rshell:echo"},
 	}))
-	s.waitForContainerProcessState("datadog-agent", parExecutorProcess, "Running", 2*time.Minute)
+	s.waitForContainerProcessState(container, parExecutorProcess, "Running", 2*time.Minute)
 	// Publish updates until the cold executor's RC subscription receives the key.
 	s.Require().EventuallyWithT(func(c *assert.CollectT) {
 		require.NoError(c, client.RCAddConfig("", runnerKeysRCProduct, s.signingKey.id, s.signingKey.id, s.signingKey.config))
