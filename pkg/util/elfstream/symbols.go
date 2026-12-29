@@ -184,7 +184,7 @@ func (s *ELFStream) findMarkerOffsets(ctx context.Context, strtab *outputSection
 // symbol named like each marker, and returns the markers it handled.
 func (s *ELFStream) patchMarkerSymbols(ctx context.Context, symtab *outputSection, markerOffsets map[uint32]string, markers map[string]safeelf.Sym64) (map[string]bool, error) {
 	handled := make(map[string]bool)
-	if symtab.inputSize == 0 {
+	if symtab.inputSize == 0 || len(markerOffsets) == 0 {
 		return handled, nil
 	}
 	reader := bufio.NewReaderSize(io.NewSectionReader(s.input, int64(symtab.inputOffset), int64(symtab.inputSize)), streamBufferSize)
@@ -233,11 +233,10 @@ func (s *ELFStream) appendMissingMarkers(symtab, strtab *outputSection, requeste
 		strtab.appended = append(strtab.appended, marker.Name...)
 		strtab.appended = append(strtab.appended, 0)
 		strtab.header.Size += uint64(len(marker.Name)) + 1
-		var encoded bytes.Buffer
-		if err := binary.Write(&encoded, s.byteOrder, target); err != nil {
+		var err error
+		if symtab.appended, err = binary.Append(symtab.appended, s.byteOrder, target); err != nil {
 			return err
 		}
-		symtab.appended = append(symtab.appended, encoded.Bytes()...)
 		symtab.header.Size += symSize
 		handled[marker.Name] = true
 	}

@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -124,7 +125,7 @@ func TestELFStreamRejectsInvalidMarkers(t *testing.T) {
 	}{
 		"empty_name":      {opts: marker(func(sym *StreamSymbol) { sym.Name = "" })},
 		"embedded_null":   {opts: marker(func(sym *StreamSymbol) { sym.Name = "marker\x00suffix" })},
-		"long_name":       {opts: marker(func(sym *StreamSymbol) { sym.Name = string(bytes.Repeat([]byte("x"), streamBufferSize+1)) })},
+		"long_name":       {opts: marker(func(sym *StreamSymbol) { sym.Name = strings.Repeat("x", streamBufferSize+1) })},
 		"missing_section": {opts: marker(func(sym *StreamSymbol) { sym.Section = ".missing" })},
 		"null_section":    {opts: marker(func(sym *StreamSymbol) { sym.Section = "" })},
 		"before_section":  {opts: marker(func(sym *StreamSymbol) { sym.Value = 0x401000 - 1 })},

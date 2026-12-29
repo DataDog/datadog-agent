@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 
 	"github.com/DataDog/datadog-agent/pkg/util/safeelf"
 )
@@ -145,12 +146,7 @@ func NewELFStream(ctx context.Context, input io.ReaderAt, inputSize int64, opts 
 }
 
 func (s *ELFStream) sectionIndex(name string) int {
-	for i := range s.sections {
-		if s.sections[i].name == name {
-			return i
-		}
-	}
-	return -1
+	return slices.IndexFunc(s.sections, func(sec outputSection) bool { return sec.name == name })
 }
 
 // Size is the exact number of ELF bytes Write will emit.
@@ -172,6 +168,17 @@ func (s *ELFStream) Write(ctx context.Context, output io.Writer) error {
 		}
 	}
 	copyBuffer := make([]byte, streamBufferSize)
+	copyRange := func(source io.ReaderAt, offset, length uint64) error {
+		n, err := io.CopyBuffer(out, io.NewSectionReader(source, int64(offset), int64(length)), copyBuffer)
+		// CopyBuffer treats EOF as success; a truncated range must fail.
+		if err == nil && uint64(n) != length {
+			err = io.ErrUnexpectedEOF
+		}
+		if err == nil && out.ctx.Err() != nil {
+			return out.ctx.Err()
+		}
+		return err
+	}
 	for i := 1; i < len(s.sections); i++ {
 		sec := &s.sections[i]
 		if sec.typ() == safeelf.SHT_NOBITS {
@@ -182,17 +189,6 @@ func (s *ELFStream) Write(ctx context.Context, output io.Writer) error {
 			if _, err := out.Write(copyBuffer[:min(uint64(len(copyBuffer)), sec.header.Off-out.position)]); err != nil {
 				return err
 			}
-		}
-		copyRange := func(source io.ReaderAt, offset, length uint64) error {
-			n, err := io.CopyBuffer(out, io.NewSectionReader(source, int64(offset), int64(length)), copyBuffer)
-			// CopyBuffer treats EOF as success; a truncated range must fail.
-			if err == nil && uint64(n) != length {
-				err = io.ErrUnexpectedEOF
-			}
-			if err == nil && out.ctx.Err() != nil {
-				return out.ctx.Err()
-			}
-			return err
 		}
 		var copied uint64
 		for _, override := range sec.symbolOverrides {
