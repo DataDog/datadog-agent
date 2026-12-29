@@ -713,7 +713,9 @@ def _aws_s3_object_exists(bucket: str, key: str) -> bool:
     # answers 403 (not 404) to HeadObject on a key that does not exist yet.
     # Treat that as absent and let the checksum-verified conditional PUT report
     # any real permission or write failure.
-    if any(token in error for token in ("404", "Not Found", "NotFound", "NoSuchKey", "403", "Forbidden", "AccessDenied")):
+    if any(
+        token in error for token in ("404", "Not Found", "NotFound", "NoSuchKey", "403", "Forbidden", "AccessDenied")
+    ):
         return False
     raise Exit(f"aws s3api head-object failed for s3://{bucket}/{key}: {error.strip()}")
 

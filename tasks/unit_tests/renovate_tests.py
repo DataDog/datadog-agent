@@ -347,17 +347,23 @@ class TestAwsS3ObjectExists(unittest.TestCase):
         self.assertTrue(self._run(return_value=result))
 
     def test_missing_object_404(self):
-        result = mock.Mock(returncode=254, stdout="", stderr="An error occurred (404) when calling the HeadObject operation: Not Found")
+        result = mock.Mock(
+            returncode=254, stdout="", stderr="An error occurred (404) when calling the HeadObject operation: Not Found"
+        )
         self.assertFalse(self._run(return_value=result))
 
     def test_missing_object_403_without_list_bucket(self):
         # HeadObject on a missing key returns 403 when the caller lacks
         # s3:ListBucket (the collection writer role only has Get/PutObject).
-        result = mock.Mock(returncode=254, stdout="", stderr="An error occurred (403) when calling the HeadObject operation: Forbidden")
+        result = mock.Mock(
+            returncode=254, stdout="", stderr="An error occurred (403) when calling the HeadObject operation: Forbidden"
+        )
         self.assertFalse(self._run(return_value=result))
 
     def test_access_denied_is_treated_as_absent(self):
-        result = mock.Mock(returncode=254, stdout="", stderr="An error occurred (AccessDenied) when calling the HeadObject operation")
+        result = mock.Mock(
+            returncode=254, stdout="", stderr="An error occurred (AccessDenied) when calling the HeadObject operation"
+        )
         self.assertFalse(self._run(return_value=result))
 
     def test_other_error_aborts(self):
