@@ -1638,8 +1638,8 @@ fn default_entrypoint_execs_procmgr_all_in_one() {
     );
 }
 
-/// Runs the real `_default` under bash with stub entrypoints, for every combination of the
-/// `dd-procmgrd` binary and the catalog marker. Only both together select procmgr.
+/// Runs the real `_default` under bash with stub entrypoints, across the `dd-procmgrd` binary and
+/// catalog marker states. Only both together select procmgr.
 #[cfg(unix)]
 #[test]
 fn default_entrypoint_selects_by_binary_and_marker() {

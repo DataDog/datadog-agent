@@ -82,6 +82,10 @@ Windows container image doesn't set the variable either. An explicit `data_plane
 wins, for example `DD_DATA_PLANE_ENABLED=true` when ADP runs in its own container, or
 `DD_DATA_PLANE_ENABLED=false` to keep DogStatsD in the core Agent.
 
+With `remote_agent.registry.enabled: false` and `data_plane.enabled` left at its default, the core
+Agent keeps DogStatsD, but ADP can restart every 2 seconds without a limit. Set
+`DD_DATA_PLANE_ENABLED=false` in that case.
+
 Commands started with `docker exec` or `kubectl exec` don't inherit the entrypoint's environment,
 so they don't see `DOCKER_DD_DATA_PLANE_SUPERVISED`. The DogStatsD diagnostic commands
 (`agent dogstatsd`, `dogstatsd-capture`, `dogstatsd-replay`, `dogstatsd-stats`) then run against
@@ -103,6 +107,11 @@ with a warning, because the core Agent always starts. A catalog file replaced in
 image must keep a top-level `auto_start: true` or `auto_start: false` line (a YAML boolean,
 optionally followed by a `#` comment), or startup stops with an error when its `down` file is
 present.
+
+An explicit `data_plane.enabled: true` (or `DD_DATA_PLANE_ENABLED=true`) still hands DogStatsD to
+ADP, so with ADP held down by its `down` file nothing serves UDP 8125. To keep DogStatsD in the core
+Agent, set `DD_DATA_PLANE_ENABLED=false`. The legacy `DD_ADP_ENABLED=true` also stops the core Agent
+from serving DogStatsD, even with `DD_DATA_PLANE_ENABLED=false`, so unset it too.
 
 ## Staged catalog
 

@@ -1241,9 +1241,8 @@ func (s *procmgrAIODockerSuite) TestNonRootUserRunsProcmgr() {
 	s.removeContainerNowAndOnCleanup(t, name)
 	t.Cleanup(func() {
 		if t.Failed() {
-			if logs, err := s.Env().RemoteHost.Execute("docker logs --tail 200 " + shSingleQuote(name) + " 2>&1"); err == nil {
-				t.Logf("logs for %s:\n%s", name, logs)
-			}
+			logs, err := s.Env().RemoteHost.Execute("docker logs --tail 200 " + shSingleQuote(name) + " 2>&1")
+			t.Logf("logs for %s (err=%v):\n%s", name, err, logs)
 		}
 	})
 	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
@@ -1277,9 +1276,8 @@ func (s *procmgrAIODockerSuite) TestExplicitProcmgrEntrypointRunsProcmgrd() {
 	s.removeContainerNowAndOnCleanup(t, name)
 	t.Cleanup(func() {
 		if t.Failed() {
-			if logs, err := s.Env().RemoteHost.Execute("docker logs --tail 200 " + shSingleQuote(name) + " 2>&1"); err == nil {
-				t.Logf("logs for %s:\n%s", name, logs)
-			}
+			logs, err := s.Env().RemoteHost.Execute("docker logs --tail 200 " + shSingleQuote(name) + " 2>&1")
+			t.Logf("logs for %s (err=%v):\n%s", name, err, logs)
 		}
 	})
 	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
@@ -1316,9 +1314,8 @@ func (s *procmgrAIODockerSuite) TestRollbackEntrypointRunsS6() {
 	s.removeContainerNowAndOnCleanup(t, name)
 	t.Cleanup(func() {
 		if t.Failed() {
-			if logs, err := s.Env().RemoteHost.Execute("docker logs --tail 200 " + shSingleQuote(name) + " 2>&1"); err == nil {
-				t.Logf("logs for %s:\n%s", name, logs)
-			}
+			logs, err := s.Env().RemoteHost.Execute("docker logs --tail 200 " + shSingleQuote(name) + " 2>&1")
+			t.Logf("logs for %s (err=%v):\n%s", name, err, logs)
 		}
 	})
 	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
@@ -1342,6 +1339,7 @@ func (s *procmgrAIODockerSuite) TestRollbackEntrypointRunsS6() {
 			"docker exec "+shSingleQuote(name)+" sh -c 'grep -lx agent /proc/[0-9]*/comm 2>/dev/null | head -n 1'"))
 		assert.NotEmpty(c, agent, "the core Agent should run under s6")
 	}, 2*time.Minute, 2*time.Second)
+	common.AssertADPRunningDocker(t, s.Env().RemoteHost, name)
 }
 
 func (s *procmgrAIODockerSuite) waitForAgentRunning(t require.TestingT, timeout time.Duration) {
