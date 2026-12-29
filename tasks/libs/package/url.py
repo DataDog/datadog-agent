@@ -1,3 +1,4 @@
+import os
 import tempfile
 import xml.etree.ElementTree as ET
 
@@ -58,22 +59,23 @@ def get_rpm_package_url(ctx: Context, pipeline_id: int, package_name: str, arch:
     location = primary.find('{*}location')
     assert location is not None, f"Could not find location for primary data in {repomd_url}"
 
-    filename = tempfile.mktemp()
     primary_url = f"{packages_url}/{location.get('href')}"
-    download(primary_url, filename)
-    res = ctx.run(f"gunzip --stdout {filename}", hide=True)
-    assert res
+    with tempfile.TemporaryDirectory() as tmpdir:
+        filename = os.path.join(tmpdir, "primary.xml.gz")
+        download(primary_url, filename)
+        res = ctx.run(f"gunzip --stdout {filename}", hide=True)
+        assert res
 
-    primary = ET.fromstring(res.stdout.strip())
-    for package in primary.findall('.//{*}package'):
-        if package.get('type') != 'rpm':
-            continue
-        name = package.find('{*}name')
-        if name is None or name.text != package_name:
-            continue
-        location = package.find('{*}location')
-        assert location is not None, f"Could not find location for {package_name} in {primary_url}"
-        return f"{packages_url}/{location.get('href')}"
+        primary = ET.fromstring(res.stdout.strip())
+        for package in primary.findall('.//{*}package'):
+            if package.get('type') != 'rpm':
+                continue
+            name = package.find('{*}name')
+            if name is None or name.text != package_name:
+                continue
+            location = package.find('{*}location')
+            assert location is not None, f"Could not find location for {package_name} in {primary_url}"
+            return f"{packages_url}/{location.get('href')}"
     raise Exit(code=1, message=f"Could not find package {package_name} in {primary_url}")
 
 
