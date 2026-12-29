@@ -6,6 +6,7 @@ import shutil
 import sys
 import tempfile
 from collections.abc import Iterable
+# Rename because `os` is already a local variable in `def graph` where `os.path` is called.
 from os import path as os_path
 
 from invoke.context import Context
