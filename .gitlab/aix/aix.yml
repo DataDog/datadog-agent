@@ -85,6 +85,11 @@ deploy_packages_aix-ppc64:
     - job: package_aix-ppc64
       artifacts: true
   rules:
+    # TESTING ONLY (revert before merging): the packaging job is skipped on the
+    # branches iterating on the AIX e2e fixes; this job needs its artifact,
+    # so skip it there too, or the pipeline config is invalid.
+    - if: '$CI_COMMIT_BRANCH == "dd/bits/fix-aix-e2e-fakeintake-docker-api-1229" || $CI_COMMIT_BRANCH == "pgimalac/aix-e2e-fix"'
+      when: never
     - !reference [.except_light_pipeline]
     - if: $BUCKET_BRANCH =~ /^(nightly|beta|stable)$/
       allow_failure: true
