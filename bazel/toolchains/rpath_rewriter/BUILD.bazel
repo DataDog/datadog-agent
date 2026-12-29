@@ -20,14 +20,12 @@ toolchain_type(
 
 patchelf_rpath_rewriter(
     name = "patchelf_rpath_rewriter",
-    patchelf = "@patchelf//:patchelf",
-    readelf = "//bazel/tools:readelf",
+    elfrpath = "//bazel/tools/elfrpath",
 )
 
 patchelf_tree_rpath_rewriter(
     name = "patchelf_tree_rpath_rewriter",
-    patchelf = "@patchelf//:patchelf",
-    readelf = "//bazel/tools:readelf",
+    elfrpath = "//bazel/tools/elfrpath",
 )
 
 rpath_rewriter_toolchain(
@@ -164,7 +162,7 @@ run_binary(
         "$@",
     ],
     target_compatible_with = ["@platforms//os:linux"],
-    tool = "@patchelf",
+    tool = "//bazel/tools/elfrpath",
 )
 
 rewrite_rpath(
