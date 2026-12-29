@@ -18,6 +18,7 @@ import (
 	adprotov1 "github.com/DataDog/agent-payload/v5/cws/dumpsv1"
 	cgroupModel "github.com/DataDog/datadog-agent/pkg/security/resolvers/cgroup/model"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/tags"
+	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 )
 
 func TestIsInstanceTag(t *testing.T) {
@@ -87,6 +88,19 @@ func TestMergeInstanceTags(t *testing.T) {
 		"container_id:cid-1",
 		"kube_replica_set:rs-1",
 	}, got)
+
+	// Unchanged instance tags (even mixed with non-instance tags) report no update needed.
+	assert.False(t, HasNewInstanceTags(got, []string{
+		"image_name:nginx",
+		"service:web",
+		"pod_name:pod-1",
+		"pod_phase:running",
+		"container_id:cid-1",
+	}))
+	assert.True(t, HasNewInstanceTags(got, []string{
+		"pod_name:pod-1",
+		"pod_phase:succeeded",
+	}))
 }
 
 func TestVersionContextAddTagsFiltersInstanceTags(t *testing.T) {
@@ -190,23 +204,41 @@ func TestComputeHeapSizeIncludesTags(t *testing.T) {
 	p.EnsureVersion("v1", []string{"image_name:gcr.io/org/app", "image_tag:v1", "service:app"}, 4)
 	sizeWithVersionTags := p.ComputeHeapSize()
 	assert.Greater(t, sizeWithVersionTags, int64(0), "version tags must contribute to ComputeHeapSize")
+	assert.Equal(t, p.tagsHeapSizeLocked(), sizeWithVersionTags, "incremental tagsHeapSize must match full scan")
 
-	inst := &tags.Workload{
-		Selector: cgroupModel.WorkloadSelector{Image: selector.Image, Tag: "v1"},
-		Tags:     []string{"pod_name:app-pod-1", "container_id:deadbeef0123456789"},
-	}
-	p.Instances = append(p.Instances, inst)
+	ce := cgroupModel.NewCacheEntry(
+		model.ContainerContext{ContainerID: "deadbeef0123456789"},
+		model.CGroupContext{CGroupID: "/docker/deadbeef0123456789"},
+		1,
+	)
+	instSelector := cgroupModel.WorkloadSelector{Image: selector.Image, Tag: "v1"}
+	require.True(t, p.AddOrUpdateInstance(ce, instSelector, []string{"image_name:gcr.io/org/app", "pod_name:app-pod-1", "pod_phase:pending", "container_id:deadbeef0123456789"}))
 	sizeWithInstanceTags := p.ComputeHeapSize()
 	assert.Greater(t, sizeWithInstanceTags, sizeWithVersionTags, "running instance tags must contribute to ComputeHeapSize")
+	assert.Equal(t, p.tagsHeapSizeLocked(), sizeWithInstanceTags)
 
-	// Removing the instance drops its tag footprint.
-	p.Instances = nil
+	// Updating instance tags updates the incremental heap size accurately.
+	p.UpdateInstanceTags(ce.GetContainerID(), instSelector, []string{"pod_phase:running", "kube_replica_set:app-rs-1"})
+	sizeAfterUpdate := p.ComputeHeapSize()
+	assert.Greater(t, sizeAfterUpdate, sizeWithInstanceTags)
+	assert.Equal(t, p.tagsHeapSizeLocked(), sizeAfterUpdate)
+
+	// Removing the instance drops its tag footprint back to version tags only.
+	removed, remaining := p.RemoveInstance(ce.GetContainerID())
+	require.True(t, removed)
+	assert.Zero(t, remaining)
 	assert.Equal(t, sizeWithVersionTags, p.ComputeHeapSize())
+	assert.Equal(t, p.tagsHeapSizeLocked(), p.ComputeHeapSize())
+
+	// Evicting a version subtracts its tag footprint.
+	p.EnsureVersion("v2", []string{"image_name:gcr.io/org/app", "image_tag:v2"}, 1)
+	assert.Equal(t, p.tagsHeapSizeLocked(), p.ComputeHeapSize())
 
 	// Disabling the profile frees both version and instance tags and brings ComputeHeapSize back to 0.
-	p.Instances = append(p.Instances, inst)
+	require.True(t, p.AddOrUpdateInstance(ce, cgroupModel.WorkloadSelector{Image: selector.Image, Tag: "v2"}, []string{"pod_name:app-pod-2"}))
+	inst := p.Instances[0]
 	p.Disable()
 	assert.Equal(t, int64(0), p.ComputeHeapSize())
-	assert.Empty(t, p.versionContexts["v1"].Tags)
+	assert.Empty(t, p.versionContexts["v2"].Tags)
 	assert.Empty(t, inst.Tags)
 }

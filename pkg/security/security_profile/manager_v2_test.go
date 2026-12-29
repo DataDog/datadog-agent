@@ -3284,7 +3284,17 @@ func TestManagerV2_ConcurrentTagsAccessNoRace(t *testing.T) {
 		defer wg.Done()
 		for range 50 {
 			_, _ = p.EncodeImageTagDumps(config.Protobuf, false)
-			_ = p.ToSecurityProfileMessage(m.resolvers.TimeResolver)
+			msg := p.ToSecurityProfileMessage(m.resolvers.TimeResolver)
+			for _, inst := range msg.Instances {
+				for _, tag := range inst.Tags {
+					_ = len(tag)
+				}
+			}
+			for _, ctx := range msg.ProfileContexts {
+				for _, tag := range ctx.Tags {
+					_ = len(tag)
+				}
+			}
 			_ = p.GetDumpTags()
 			_ = p.ComputeHeapSize()
 		}
@@ -3306,4 +3316,42 @@ func TestManagerV2_ConcurrentTagsAccessNoRace(t *testing.T) {
 	}()
 
 	wg.Wait()
+}
+
+func BenchmarkManagerV2_insertEventIntoProfile_ManyInstances(b *testing.B) {
+	const numInstances = 50
+	m, _ := newInsertionTestManagerV2(b)
+
+	events := make([]*model.Event, numInstances)
+	for i := range numInstances {
+		cid := fmt.Sprintf("%064x", 1000+i)
+		cgce := m.resolvers.CGroupResolver.Add(model.CGroupContext{
+			CGroupID:      containerutils.CGroupID("/docker/" + cid),
+			CGroupPathKey: model.PathKey{Inode: uint64(10000 + i), MountID: 1},
+		})
+		ev := newTestEventV2(model.FileOpenEventType, "v1", "known")
+		ev.ProcessCacheEntry.ContainerContext.ContainerID = containerutils.ContainerID(cid)
+		ev.ProcessCacheEntry.CGroup = cgce.GetCGroupContext()
+		ev.ProcessCacheEntry.ContainerContext.Tags = append(ev.ProcessCacheEntry.ContainerContext.Tags,
+			"service:web",
+			"env:prod",
+			"kube_namespace:default",
+			"kube_deployment:web",
+			fmt.Sprintf("pod_name:web-pod-%d", i),
+			"container_id:"+cid,
+			"container_name:web",
+			"pod_phase:running",
+			"kube_replica_set:web-rs-1",
+		)
+		events[i] = ev
+		// Warm up profile, instances, and activity tree so the benchmark measures steady-state events.
+		p, _, _ := m.insertEventIntoProfile(ev)
+		require.NotNil(b, p)
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := range b.N {
+		m.insertEventIntoProfile(events[i%numInstances])
+	}
 }

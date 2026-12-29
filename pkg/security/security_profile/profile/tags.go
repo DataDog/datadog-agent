@@ -78,17 +78,36 @@ func FilterOutInstanceTags(tags []string) []string {
 	return out
 }
 
+// HasNewInstanceTags reports whether rawTags contains any instance tag not already present
+// in existing. It performs no allocations and is used as a hot-path guard before taking
+// write locks or merging tags.
+func HasNewInstanceTags(existing []string, rawTags []string) bool {
+	for _, tag := range rawTags {
+		if IsInstanceTag(tag) && !slices.Contains(existing, tag) {
+			return true
+		}
+	}
+	return false
+}
+
 // MergeInstanceTags merges instance tags into dst for a single workload instance.
 // For each incoming instance tag, an existing entry with the same tag key is updated in place
 // (for example when pod_phase transitions), otherwise the tag is appended.
 func MergeInstanceTags(dst []string, tags []string) []string {
 	for _, tag := range tags {
-		if !IsInstanceTag(tag) {
+		if tag == "" {
 			continue
 		}
 		key := utils.GetTagName(tag)
+		if _, ok := instanceTagKeys[key]; !ok {
+			continue
+		}
 		replaced := false
 		for i, existing := range dst {
+			if existing == tag {
+				replaced = true
+				break
+			}
 			if utils.GetTagName(existing) == key {
 				dst[i] = tag
 				replaced = true
