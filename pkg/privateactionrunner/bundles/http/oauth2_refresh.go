@@ -40,6 +40,7 @@ const (
 	oauth2ClientCredentialsFailedMessage  = "The OAuth2 access token of this connection could not be requested. Check that the runner can reach the connection's token URL."
 
 	oauth2ClientSecretRejectedMessage = "The connection's token endpoint rejected its client ID and secret (invalid_client). Check the client secret and how the connection sends its client credentials: Basic auth header or request body."
+	oauth2PublicClientRejectedMessage = "The connection's token endpoint rejected its client ID (invalid_client). The connection has no client secret, so check the client ID and that the identity provider allows it as a public client."
 )
 
 // oauth2TokenResponseHPKEInfo keeps sealed OAuth2 token responses from opening as
@@ -262,6 +263,8 @@ func (h *Handler) applyOAuth2Refresh(ctx context.Context, task *types.Task, cred
 	}
 	refresh := credential.OAuth2Refresh
 	switch {
+	case errors.Is(err, errOAuth2ClientRejected) && refresh.ClientSecret == "":
+		return nil, "", util.NewPARErrorWithDisplayError(aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR, err, oauth2PublicClientRejectedMessage)
 	case errors.Is(err, errOAuth2ClientRejected):
 		return nil, "", util.NewPARErrorWithDisplayError(aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR, err, oauth2ClientSecretRejectedMessage)
 	case refresh.GrantType == privateconnection.OAuth2GrantClientCredentials:

@@ -353,8 +353,9 @@ func TestRequestAuthenticatesOAuth2Client(t *testing.T) {
 		clientSecret      string
 		sentAuthorization string
 		sentForm          url.Values
-		wrongMethod       bool
 		wantKeepsTokens   bool
+		// wantRejectedMessage is set when the token server must answer invalid_client.
+		wantRejectedMessage string
 	}{
 		{name: "refresh with Basic", grantType: privateconnection.OAuth2GrantRefreshToken, clientAuth: privateconnection.OAuth2ClientSecretBasic,
 			clientSecret: clientSecret, sentAuthorization: basicAuthorization,
@@ -375,11 +376,14 @@ func TestRequestAuthenticatesOAuth2Client(t *testing.T) {
 			sentForm:     url.Values{"grant_type": {"client_credentials"}, "client_id": {clientID}, "client_secret": {clientSecret}}},
 		{name: "client credentials with the wrong method", grantType: privateconnection.OAuth2GrantClientCredentials, clientAuth: privateconnection.OAuth2ClientSecretPost,
 			clientSecret: clientSecret, sentAuthorization: basicAuthorization,
-			sentForm: url.Values{"grant_type": {"client_credentials"}}, wrongMethod: true},
+			sentForm: url.Values{"grant_type": {"client_credentials"}}, wantRejectedMessage: oauth2ClientSecretRejectedMessage},
 		{name: "refresh with the wrong method", grantType: privateconnection.OAuth2GrantRefreshToken, clientAuth: privateconnection.OAuth2ClientSecretBasic,
-			clientSecret: clientSecret,
-			sentForm:     url.Values{"grant_type": {"refresh_token"}, "refresh_token": {testRefreshToken}, "client_id": {clientID}, "client_secret": {clientSecret}},
-			wrongMethod:  true, wantKeepsTokens: true},
+			clientSecret:        clientSecret,
+			sentForm:            url.Values{"grant_type": {"refresh_token"}, "refresh_token": {testRefreshToken}, "client_id": {clientID}, "client_secret": {clientSecret}},
+			wantRejectedMessage: oauth2ClientSecretRejectedMessage, wantKeepsTokens: true},
+		{name: "refresh of a public client the token server rejects", grantType: privateconnection.OAuth2GrantRefreshToken, clientAuth: privateconnection.OAuth2ClientSecretPost,
+			sentForm:            url.Values{"grant_type": {"refresh_token"}, "refresh_token": {testRefreshToken}, "client_id": {clientID}, "client_secret": {clientSecret}},
+			wantRejectedMessage: oauth2PublicClientRejectedMessage, wantKeepsTokens: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			idp := strictTokenServer(t, test.sentAuthorization, test.sentForm)
@@ -406,11 +410,11 @@ func TestRequestAuthenticatesOAuth2Client(t *testing.T) {
 
 			require.Equal(t, 1, idp.calls())
 			assert.Equal(t, test.wantKeepsTokens, len(task.SystemsOutput().GetSealedOAuth2Tokens()) > 0)
-			if test.wrongMethod {
+			if test.wantRejectedMessage != "" {
 				require.Error(t, err)
 				parErr := util.DefaultPARError(err)
 				assert.Equal(t, aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR, parErr.ErrorCode)
-				assert.Equal(t, oauth2ClientSecretRejectedMessage, parErr.ExternalMessage)
+				assert.Equal(t, test.wantRejectedMessage, parErr.ExternalMessage)
 				assert.NotContains(t, err.Error(), clientSecret)
 				assert.Zero(t, api.calls(), "the user's request must not be sent")
 				return
