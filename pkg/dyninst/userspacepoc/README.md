@@ -17,8 +17,10 @@ uprobes and no ptrace are involved. Instead:
   and consumes the events (see [The agent side](#the-agent-side)).
 
 It is part of the repository's main module, because `cmd/dnagent` reuses
-dyninst's packages, but it is built with plain `go build` rather than the
-repository's tooling. Nothing in the agent proper depends on it.
+dyninst's packages. Its tools and test programs are built with plain
+`go build` rather than the repository's tooling. The core Agent links
+`agentprobes` and `handoff` when it is built with the `bpf` tag (see
+[In the core Agent](#in-the-core-agent)).
 
 Live Debugger probes go through dyninst's own pipeline (irgen, the stack-machine compiler, the loader's serialization,
   the decoder). The dyninst event program, `pkg/dyninst/ebpf/event.c`, is
@@ -76,12 +78,12 @@ Where else they differ:
 | Loaded by | `LD_PRELOAD`, or the SSI injector's plugin (`DD_INJECT_PLUGINS=go`). A static binary needs a launcher that switches it to cgo mode, on x86-64 only. | The tracer, with the pure-Go loader (`goload`); cgo and static builds, on both architectures |
 | When it patches | Once, at startup: in its constructors, or at the first `pthread_create` where constructors do not run (musl), while Go has one thread | Any time, into live code, as probes arrive, under Go's stop of the world (`runtime.stopTheWorld`, from the control goroutine; see [How a probe is installed](#how-a-probe-is-installed)) |
 | Probe kinds | Function entry, after the stack check, so that a restart through `morestack` does not run it twice. A span ends at an entry hook on the function called next (`finishRequest`); exit trampolines, which replaced return addresses, were dropped. | Entry, line and return probes (returns patch the start of each epilogue; panics are seen through `runtime.recovery`) |
-| Instructions displaced | PC-relative branches and loads relocated, on both architectures | amd64 adjusts RIP-relative operands and emulates calls, other branches make the site refused; arm64 emulates `B`, `BL`, `BLR`, conditional branches, `ADR` and `ADRP` at a line, and refuses literal loads, and any PC-relative instruction between an entry site and its injection PC |
+| Instructions displaced | PC-relative branches and loads relocated, on both architectures | amd64 adjusts RIP-relative operands, re-encodes direct and conditional jumps with a rel32, emulates calls, and refuses indirect jumps, calls through memory, `JCXZ`, the `LOOP` forms and traps; arm64 emulates `B`, `BL`, `BLR`, conditional branches, `ADR` and `ADRP` at a line, and refuses literal loads, and any PC-relative instruction between an entry site and its injection PC |
 | Writing code | `mprotect` of text to RWX around the write; trampolines on RWX pages | Writes through `/proc/thread-self/mem`; trampolines on double-mapped memfd pages, so no page is ever writable and executable |
 | Struct offsets | From Go's type metadata in the binary (Go 1.20 to 1.28), so it needs no DWARF | From DWARF |
 | What runs in the hook | Handwritten C handlers, one per integration, which read Go memory with plain `memcpy` | dyninst's event program, compiled natively, so captures match eBPF's |
 | Register state | General registers saved; the handlers are ordinary C | General registers and flags saved; the runtime is built and checked to use no FP or vector register (see [Trampolines](#trampolines)) |
-| Faults | A bad pointer in a handler crashes the program | Guarded reads, aborted runs, a watchdog, probes disabled after repeated faults (see [Fault isolation](#fault-isolation-and-agent-crashes)) |
+| Faults | A bad pointer in a handler crashes the program | Guarded reads, aborted runs, a watchdog, a probe disabled at its first aborted run (the fault limit, 1 by default) (see [Fault isolation](#fault-isolation-and-agent-crashes)) |
 | Who decides what to hook | The library, from its list of integrations | The core Agent, from Remote Config: it compiles the probes and decodes the events |
 
 Both need something in the process to cooperate: the injector or
@@ -106,12 +108,14 @@ runtime should become a plugin of `libdd_go_hook` or stay separate is open.
 | `run-dn.sh` | Builds everything and runs `dnagent` against `testprog`: `./run-dn.sh [agent secs] [target secs]`. `TARGET_FLAGS` and `AGENT_FLAGS` pass extra flags through (`AGENT_FLAGS=-toggle-interval=1ms` removes and restores the patches every millisecond); the target is a static binary, or a cgo one with `LOAD=cgo`, and starts the runtime with `goload`. |
 | `cmd/benchprog`, `run-bench.sh` | The cost of a hit, with the runtime and with eBPF (`dnagent -ebpf`). See [Cost of a probe hit](#cost-of-a-probe-hit-compared-to-ebpf). |
 | `run-faults.sh`, `run-crash.sh` | `dnagent` and `testprog` with misbehaving probe runs, and with an agent that dies with probes installed. See [Fault isolation](#fault-isolation-and-agent-crashes). |
-| `handoff` | How a process gives its runtime to the agent: one message on the agent's Unix socket with a hello (runtime ID, service, tags) and two descriptors. See [Handing the runtime to the agent](#handing-the-runtime-to-the-agent). |
+| `handoff` | How a process gives its runtime to the agent: one message on the agent's Unix socket with a hello (runtime ID, service, environment, version and git metadata) and two descriptors. See [Handing the runtime to the agent](#handing-the-runtime-to-the-agent). |
 | `tracerprobes` | The tracer's whole part: a hook dd-trace-go calls when Dynamic Instrumentation starts, which loads the runtime and hands it over. |
 | `agentprobes` | The agent's part, for each process that hands over its runtime: follows its Remote Config, compiles, installs, decodes, uploads snapshots, statuses and symbols. It runs in the core Agent (`cmd/agent/subcommands/run/liveprobes.go`) and in `cmd/fakeagent`. See [The agent side](#the-agent-side). |
 | `cmd/fakeagent`, `run-tracer.sh` | A stand-in core Agent: serves probes through Remote Config, runs `agentprobes` on the probes socket, and checks what reaches its intake; the script runs it against `testprog`. |
 | `cmd/weblog` | The system-tests Go weblog's debugger endpoints, with the tracer and `tracerprobes`. See [system-tests](#system-tests). |
 | `cmd/linestat` | Classifies the line starts of a Go binary by the patch a line probe would get there. See [Line probes](#line-probes). |
+| `cmd/sizeprobe` | Links chosen parts of the probe machinery, by build tag, so that their binary size can be measured. See [Binary size](#binary-size). |
+| `internal/fpcheck` | Reads the frame pointer a Go function saved on entry, for `cmd/testprog`'s check that entry code leaves that slot alone. |
 | `run-chaos.sh`, `soak.sh`, `cmd/chaos` | The chaos test and the soak loop over it. See [The chaos test](#the-chaos-test). |
 | `run-real.sh`, `realprog/`, `cmd/sigstorm` | The chaos agent against a real program (etcd, TiDB, CockroachDB), and a signal flood for any process. |
 
@@ -177,8 +181,8 @@ sequenceDiagram
   participant RT as Runtime
   participant AG as Agent
   TR->>GL: Start(image)
+  GL->>GL: find stopTheWorld (Go 1.21 to 1.27), or refuse
   GL->>GL: map the segments, relocate
-  GL->>GL: find stopTheWorld (Go 1.21 or later), or refuse
   GL->>RT: call dynpoc_start on the C stack
   RT->>RT: membarrier SYNC_CORE (Linux 4.16 or later), or refuse
   RT->>RT: create and seal the shared memory, start the watchdog thread
@@ -495,7 +499,7 @@ stateDiagram-v2
 
 The runtime has no thread that changes program text: the control goroutine
 does, with Go's world stopped by Go's own `runtime.stopTheWorld`.
-- **Requirements.** Go 1.21 or later, and Linux 4.16 or later (`membarrier`
+- **Requirements.** Go 1.21 to 1.27, and Linux 4.16 or later (`membarrier`
   with `SYNC_CORE`). The runtime refuses to start without either:
   `goload.Start` fails, and the tracer runs without probes. dd-trace-go
   requires a newer Go anyway (v2.2.3's `go.mod` says 1.23, v2.12.0's 1.26),
@@ -788,7 +792,7 @@ Decisions and what they leave out:
 - The shared memory's PID is the target's in its own PID namespace, and
   `SO_PEERCRED`'s is in the agent's, so the agent does not compare them.
 - The executable's load bias comes from the runtime: `AT_PHDR` less the
-  `PT_PHDR` address (protocol version 12). PIE executables are not tested.
+  `PT_PHDR` address (since protocol version 12). PIE executables are not tested.
 
 ## The stress target
 
@@ -839,7 +843,8 @@ so that the next one finds what the runtime restored when the dead
 agent's connection ended.
 
 `STORM=1` adds to the target's workload:
-- floods of SIGURG to each of its threads, every 20µs;
+- floods of SIGURG to its threads, every 20µs: to all of them on every
+  third pass, and to a seventh of them on the others;
 - floods of signals it handles itself (SIGUSR1, SIGUSR2, SIGCHLD, SIGWINCH);
 - GOMAXPROCS switching between 1 and the CPU count, a 5% GC target,
   `debug.FreeOSMemory` and goroutine profiles.
@@ -951,12 +956,12 @@ What makes sure the chaos is about probes that run:
   12-20M program runs and writes 12M events. It overflows the rings: in a
   20s flood the output ring dropped 4.7M records and the drop-notice ring
   (16 KiB, as on the eBPF path) 697K, which the agent's summary prints.
-  When both an entry and its drop notice are lost, the return that follows
-  has no entry to pair with: `pkg/dyninst/eventbuf` keeps it until its
+  Before the PoC took the fix of PR #63801 (see below), an
+  entry whose event was lost left a return with no entry to pair with: `pkg/dyninst/eventbuf` keeps it until its
   budget evicts it, and logs "panic-unwound range hit key ... with 1
   return fragments already present" for each later panic on that
   goroutine whose range covers it (up to 700K lines in a flood run). The
-  eBPF path has the same rings and the same buffer, so it would do the
+  eBPF path on main has the same rings, buffer and program, so it does the
   same under such a load; nothing here is PoC-specific.
 - The agent fails a run that had any decode error, and one in which a
   detach gave up waiting for a run in progress.
@@ -1056,11 +1061,13 @@ it. The eBPF path runs the same decoder on the same captures. The real-program
 runs on TiDB now ask for a depth of 3, as the UI does by default
 (`-max-reference-depth` of the chaos agent). That makes the captured graphs
 smaller, but it does not bound the output: the decoder follows any pointer
-whose target was captured, along paths longer than the depth. The product's
-fix is a bound on the size of a snapshot's encoding (PR #63800).
+whose target was captured, along paths longer than the depth. The fix,
+which the PoC has taken (PR #63800, not yet on main), bounds the size of a
+snapshot's encoding: past 512 KiB, the decoder stops following references
+and marks what it leaves out `pruned`.
 
 At a depth of 3, a TiDB run still grew the chaos agent to 25 GB. This was a
-different decoder bug. irgen gives channel types a size of 0: Go's DWARF
+different decoder bug. irgen gave channel types a size of 0: Go's DWARF
 describes a channel as a typedef with no byte size. The decoder renders a
 slice of zero-sized elements one element per unit of the slice's length, and
 nothing bounds that length. The capture records no bytes for zero-sized
@@ -1071,8 +1078,8 @@ captured header held text (`utf8mb4_general_c`, a collation name), not a
 slice header, which gave a length of 7.4e18. The decoder wrote elements until
 the kernel killed the agent. The decoder now lists at most 100 elements of a
 zero-sized type, with a `collectionSize` reason for the rest (in
-`pkg/dyninst/decode`, for the product too). Channels still have a size of 0
-in the IR. The chaos agent now fails once its resident memory passes
+`pkg/dyninst/decode`, for the product too), and irgen gives a channel the
+size of a pointer (PR #63807; both fixes are in the PoC, not yet on main). The chaos agent now fails once its resident memory passes
 `-max-rss-mib` (8 GiB by default). Before failing, it logs the goroutines'
 stacks and the probe being decoded, and writes a heap profile to
 `-heap-profile` if that is set. Each round logs any snapshot over 1 MiB, and
@@ -1086,15 +1093,16 @@ its summary): a few hundred in a 90-second run. In every one checked, the
 entry's event never reached the agent, and the run had dropped records
 because the output ring was full (the agent stalled, or a flood outran
 it). The probe program inserts a call's in-progress slot before it
-submits the entry's event, and an entry whose event is dropped before any
-fragment was sent sends no drop notification. So the call's return finds
-the slot and sends a return event that nothing pairs with. The buffer holds
+submits the entry's event, and an entry whose event was dropped before any
+fragment was sent sent no drop notification. So the call's return found
+the slot and sent a return event that nothing paired with. The buffer held
 it, and each later recovered panic on the goroutine whose unwound range
-covers its depth logs the error again. The eBPF path does the same:
-system-probe's periodic `EvictOlderThan`, which the PoC's sink does not
-call, frees such records, but they log the error until then. A fix (remove
-the slot, or send a drop notification, when the entry's event is dropped)
-is left for the product. One arm64 run logged a single such return with no
+covered its depth logged the error again. The eBPF path on main does the
+same: system-probe's periodic `EvictOlderThan`, which the PoC's sink does
+not call, frees such records, but they log the error until then. The PoC
+has taken the fix (PR #63801, not yet on main): when none of an entry
+event's fragments reached the agent, the program removes the call's slot
+(`forget_dropped_entry_call`), so its return sends nothing. One arm64 run logged a single such return with no
 ring drops counted, while the agent kept losing its lease; its cause is
 not known.
 
@@ -1619,8 +1627,12 @@ Decisions and differences from the kernel path:
 - Return probes and the `runtime.recovery` probe are on, as with eBPF (see
   [Return probes](#return-probes)). Line probes work on both architectures
   (see [Line probes](#line-probes)).
-- Float arguments are reported as unavailable, as with eBPF (the program
-  sees only general-purpose registers).
+- The program reads only general-purpose registers, as with eBPF. A
+  `float32` or `float64` argument held only in a register is left out of
+  the snapshot. A value with a piece in a floating-point register, such
+  as a struct with a float field or a complex number, is reported as
+  unavailable (the fix of PR #63812, which the PoC has taken; before it,
+  such a value also cut off the arguments after it).
 - Hash-map values are not reclaimed RCU-style: a deleted slot can be reused
   while another thread still holds a pointer to it.
 - The program's statistics maps (`stats_buf`, `metrics_buf`) are in the
@@ -2016,7 +2028,8 @@ flags it, and the agent unpatches it. The probe's last signal, PC and
 fault address are kept for the agent to report.
 
 **Testing.** `dnagent -inject` makes every Nth run misbehave (the
-injection points are compiled into the runtime and enabled per probe):
+injection points are compiled into `libdynpoc-test.so` only, and enabled
+per probe):
 
 | Case | What the run does |
 |---|---|
@@ -2346,8 +2359,9 @@ connections, tracks each process's runtime ID, and for each process:
 - when the process disconnects, stops; when the agent stops, removes the
   probes first.
 
-In the core Agent, `Serve` would run in process, with the Remote Config
-service's subscription and the trace agent's intake. `cmd/fakeagent` hosts
+In the core Agent, `Serve` runs in process, with the subscription on the
+Agent's own Remote Config gRPC server and the trace agent's intake (see
+[In the core Agent](#in-the-core-agent)). `cmd/fakeagent` hosts
 it the same way: the subscription is dyninst's `MockAgentRCServer` over an
 in-process gRPC connection (as dyninst's end-to-end test does), and the
 uploads go to its own intake.
@@ -2477,9 +2491,9 @@ With `DD_LIVE_PROBES_ENABLED=true`, the core Agent runs `agentprobes.Serve`
 `DD_LIVE_PROBES_SOCKET` (by default `/var/run/datadog/live-probes.sock`),
 follows the subscription on its own Remote Config gRPC server (the IPC
 address and port, with the IPC TLS configuration), and uploads to the trace
-agent at `http://127.0.0.1:<apm_config.receiver_port>`. Nothing else
-changes in the Agent, and a tracer that hands its runtime over needs no
-system-probe. The trace agent is still needed: it relays the tracer's
+agent at `http://127.0.0.1:<apm_config.receiver_port>`. Apart from the
+inventory field below, nothing else changes in the Agent, and a tracer
+that hands its runtime over needs no system-probe. The trace agent is still needed: it relays the tracer's
 Remote Config polls and takes the uploads.
 
 The Live Debugger UI (web-ui) and its backend (debugger-edge-api) only let
@@ -2510,8 +2524,10 @@ Shortcuts:
 - `DD_LIVE_PROBES_ENABLED` and `DD_LIVE_PROBES_SOCKET` are environment
   variables read directly, not settings in the configuration schema.
 - dyninst builds only with the `bpf` build tag, so the Agent has to be
-  built with it (`--build-include=...,bpf`); without the tag, live probes
-  are not compiled in and the variables do nothing.
+  built with it (`--build-include=...,bpf`). Without the tag, live probes
+  are not compiled in, but `DD_LIVE_PROBES_ENABLED` still turns the
+  inventory field on (`comp/metadata/inventoryagent` has no build tag), so
+  such an Agent reports a feature it does not serve.
 - The inventory field reports live probes and system-probe's Dynamic
   Instrumentation as one feature.
 - `agentprobes` logs with the standard `log` package, which the Agent
