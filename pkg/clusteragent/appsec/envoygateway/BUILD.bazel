@@ -35,7 +35,6 @@ go_library(
         "@io_k8s_sigs_gateway_api//apis/v1:apis",
         "@io_k8s_sigs_gateway_api//apis/v1beta1",
         "@io_k8s_sigs_yaml//:yaml",
-        "@io_k8s_utils//ptr",
     ],
 )
 
@@ -74,6 +73,5 @@ dd_agent_go_test(
         "@io_k8s_client_go//dynamic/fake",
         "@io_k8s_client_go//testing",
         "@io_k8s_client_go//tools/record",
-        "@io_k8s_utils//ptr",
     ],
 )

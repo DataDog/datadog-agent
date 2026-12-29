@@ -7,7 +7,6 @@ package ec2
 
 import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
 	"github.com/pulumi/pulumi/sdk/v3/go/pulumi"
 )
@@ -64,7 +63,7 @@ func WithOS(osDesc os.Descriptor) VMOption {
 // Version defaults to latest
 func WithOSArch(osDesc os.Descriptor, arch os.Architecture) VMOption {
 	return func(p *vmArgs) error {
-		p.osInfo = utils.Pointer(osDesc.WithArch(arch))
+		p.osInfo = new(osDesc.WithArch(arch))
 		return nil
 	}
 }
@@ -72,7 +71,7 @@ func WithOSArch(osDesc os.Descriptor, arch os.Architecture) VMOption {
 // WithAMI sets the AMI directly, skipping resolve process. `supportedOS` and `arch` must match the AMI requirements.
 func WithAMI(ami string, osDesc os.Descriptor, arch os.Architecture) VMOption {
 	return func(p *vmArgs) error {
-		p.osInfo = utils.Pointer(osDesc.WithArch(arch))
+		p.osInfo = new(osDesc.WithArch(arch))
 		p.ami = ami
 		return nil
 	}

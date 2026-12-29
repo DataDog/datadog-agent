@@ -11,6 +11,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"slices"
 
 	"github.com/DataDog/agent-payload/v5/cyclonedx_v1_4"
@@ -19,7 +20,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/sbom"
 
 	"github.com/DataDog/datadog-agent/pkg/util/option"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 	"github.com/DataDog/datadog-agent/pkg/util/winutil"
 	"github.com/shirou/gopsutil/v4/host"
 	"github.com/yusufpapurcu/wmi"
@@ -52,18 +52,18 @@ func (r *Report) ToCycloneDX() *cyclonedx_v1_4.Bom {
 	osProperties := []*cyclonedx_v1_4.Property{
 		{
 			Name:  "Platform",
-			Value: pointer.Ptr(r.platform),
+			Value: new(r.platform),
 		},
 		{
 			Name:  "Family",
-			Value: pointer.Ptr(r.family),
+			Value: new(r.family),
 		}, {
 			Name:  "Build",
-			Value: pointer.Ptr(r.build),
+			Value: new(r.build),
 		},
 		{
 			Name:  "Architecture",
-			Value: pointer.Ptr(r.arch),
+			Value: new(r.arch),
 		},
 	}
 
@@ -118,10 +118,18 @@ type Collector struct {
 
 	closed bool
 	arch   string
+
+	// running holds a token while a WMI query of the hotfixes runs, which can
+	// outlive the scan that started it.
+	running chan struct{}
 }
 
 // Init initialize the host collector
-func (c *Collector) Init(_ config.Component, _ option.Option[workloadmeta.Component]) (err error) {
+func (c *Collector) Init(cfg config.Component, _ option.Option[workloadmeta.Component]) (err error) {
+	c.opts = sbom.ScanOptionsFromConfigForHosts(cfg)
+	// The WMI report lists the OS and its hotfixes alone.
+	c.opts.Analyzers = []string{"os"}
+	c.running = make(chan struct{}, 1)
 	if c.version, err = winutil.GetWindowsBuildString(); err != nil {
 		return err
 	}
@@ -143,11 +151,12 @@ func (c *Collector) Init(_ config.Component, _ option.Option[workloadmeta.Compon
 	return err
 }
 
+// wmiQuery runs a WMI query. Tests replace it.
+var wmiQuery = wmi.Query
+
 // Scan performs a scan
-func (c *Collector) Scan(_ context.Context, _ sbom.ScanRequest) sbom.ScanResult {
-	report := Report{version: c.version, platform: c.platform, family: c.family, build: c.build, arch: c.arch}
-	q := wmi.CreateQuery(&report.KBS, "")
-	err := wmi.Query(q, &report.KBS)
+func (c *Collector) Scan(ctx context.Context, _ sbom.ScanRequest) sbom.ScanResult {
+	kbs, err := c.queryHotfixes(ctx, wmiQuery)
 	if err != nil {
 		return sbom.ScanResult{
 			GenerationMethod: "wmi",
@@ -156,8 +165,36 @@ func (c *Collector) Scan(_ context.Context, _ sbom.ScanRequest) sbom.ScanResult 
 	}
 
 	return sbom.ScanResult{
-		Error:            err,
-		Report:           &report,
+		Report:           &Report{KBS: kbs, version: c.version, platform: c.platform, family: c.family, build: c.build, arch: c.arch},
 		GenerationMethod: "wmi",
+	}
+}
+
+// queryHotfixes returns the hotfixes that query reads from WMI and the error of
+// query, or, if ctx ends first, an error that matches the error of ctx, as a
+// WMI provider can hang.
+func (c *Collector) queryHotfixes(ctx context.Context, query func(string, interface{}, ...interface{}) error) ([]Win32_QuickFixEngineering, error) {
+	// select picks at random among ready cases, so this check keeps a scan
+	// whose context has ended from starting a query.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	running := c.running
+	select {
+	case running <- struct{}{}:
+	case <-ctx.Done():
+		return nil, fmt.Errorf("the WMI query of an earlier scan is still running: %w", ctx.Err())
+	}
+	var kbs []Win32_QuickFixEngineering
+	done := make(chan error, 1)
+	go func() {
+		defer func() { <-running }()
+		done <- query(wmi.CreateQuery(&kbs, ""), &kbs)
+	}()
+	select {
+	case err := <-done:
+		return kbs, err
+	case <-ctx.Done():
+		return nil, fmt.Errorf("the WMI query of the hotfixes is still running: %w", ctx.Err())
 	}
 }

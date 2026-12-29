@@ -36,10 +36,8 @@ func getMockedKubeClient(objects ...runtime.Object) dynamic.Interface {
 func TestKubernetesCluster(t *testing.T) {
 	kubeClient := getMockedKubeClient(
 		&corev1.Namespace{
-			ObjectMeta: metav1.ObjectMeta{
-				UID:  "my-cluster",
-				Name: "kube-system",
-			},
+			UID:  "my-cluster",
+			Name: "kube-system",
 		},
 		newMyObj("testns1", "dummy1", "100"),
 		newMyObj("testns2", "dummy1", "101"),
@@ -214,15 +212,11 @@ type MyObjList struct {
 
 func newMyObj(namespace, name, uid string) runtime.Object {
 	return &MyObj{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "MyObj",
-			APIVersion: "dd.compliance.com/v1",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: namespace,
-			UID:       types.UID(uid),
-		},
+		Kind:       "MyObj",
+		APIVersion: "dd.compliance.com/v1",
+		Name:       name,
+		Namespace:  namespace,
+		UID:        types.UID(uid),
 		Spec: MyObjSpec{
 			StringAttribute: "foo",
 			BoolAttribute:   true,

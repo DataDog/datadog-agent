@@ -241,7 +241,7 @@ func TestLoadTestbenchLinearPipeline(t *testing.T) {
 	settings, err := LoadTestbenchParams(omittedPath)
 	require.NoError(t, err)
 	require.NotNil(t, settings.LinearPipeline)
-	require.False(t, settings.LinearPipeline.Enabled)
+	require.True(t, settings.LinearPipeline.Enabled)
 	require.InDelta(t, 0.25, settings.LinearPipeline.MinRelativeChange, 1e-12)
 	require.Nil(t, settings.LinearPipeline.ScanMW)
 	require.Nil(t, settings.LinearPipeline.HoltResidual)
@@ -296,8 +296,7 @@ func TestEffectiveConfig_ObserverSchemaParity(t *testing.T) {
 
 func jsonFieldNames(rt reflect.Type) map[string]bool {
 	names := make(map[string]bool, rt.NumField())
-	for i := 0; i < rt.NumField(); i++ {
-		field := rt.Field(i)
+	for field := range rt.Fields() {
 		if !field.IsExported() {
 			continue
 		}

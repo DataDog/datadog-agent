@@ -33,9 +33,7 @@ import (
 func TestNamespaceHandlers_BeforeCacheCheck(t *testing.T) {
 	resourceModel := &model.Namespace{}
 	resource := &corev1.Namespace{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "test-namespace",
-		},
+		Name: "test-namespace",
 	}
 
 	ctx := processorstest.NewProcessorContextBeforeCacheCheck("", "namespaces")
@@ -70,18 +68,16 @@ func TestNamespaceProcessor_Process(t *testing.T) {
 	cfg.KubeClusterName = "test-cluster"
 
 	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-			NodeType:         orchestrator.K8sNamespace,
-			Kind:             "Namespace",
-			APIVersion:       "v1",
-		},
-		APIClient: apiClient,
-		HostName:  "test-host",
+		Cfg:              cfg,
+		Clock:            clock.New(),
+		ClusterID:        "test-cluster-id",
+		MsgGroupID:       1,
+		ManifestProducer: true,
+		NodeType:         orchestrator.K8sNamespace,
+		Kind:             "Namespace",
+		APIVersion:       "v1",
+		APIClient:        apiClient,
+		HostName:         "test-host",
 	}
 
 	// Create processor and process namespaces
@@ -144,19 +140,17 @@ func createTestNamespace(name string) *corev1.Namespace {
 	creationTime := metav1.NewTime(time.Date(2021, time.April, 16, 14, 30, 0, 0, time.UTC))
 
 	return &corev1.Namespace{
-		ObjectMeta: metav1.ObjectMeta{
-			Annotations: map[string]string{
-				"annotation": "my-annotation",
-			},
-			CreationTimestamp: creationTime,
-			Labels: map[string]string{
-				"app": "my-app",
-			},
-			Name:            name,
-			ResourceVersion: "1212",
-			Finalizers:      []string{"final", "izers"},
-			UID:             types.UID("e42e5adc-0749-11e8-a2b8-000c29dea4f6"),
+		Annotations: map[string]string{
+			"annotation": "my-annotation",
 		},
+		CreationTimestamp: creationTime,
+		Labels: map[string]string{
+			"app": "my-app",
+		},
+		Name:            name,
+		ResourceVersion: "1212",
+		Finalizers:      []string{"final", "izers"},
+		UID:             types.UID("e42e5adc-0749-11e8-a2b8-000c29dea4f6"),
 		Status: corev1.NamespaceStatus{
 			Phase: "Active",
 			Conditions: []corev1.NamespaceCondition{

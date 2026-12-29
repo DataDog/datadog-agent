@@ -91,7 +91,7 @@ func TestPullWithV1Parser(t *testing.T) {
 			c.collectResourceTags = test.collectResourceTags
 			c.taskCollectionParser = c.parseTasksFromV1Endpoint
 
-			err := c.Pull(context.TODO())
+			err := c.Pull(t.Context())
 			require.NoError(t, err)
 
 			taskTags := c.resourceTags[entityID].tags

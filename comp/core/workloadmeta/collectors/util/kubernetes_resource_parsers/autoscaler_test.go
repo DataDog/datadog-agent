@@ -269,14 +269,10 @@ func TestNewAutoscalerParserUnsupportedKind(t *testing.T) {
 
 func newAutoscaler(id string, kind workloadmeta.AutoscalerKind, targetKind workloadmeta.AutoscalerTargetKind, targetName string) *workloadmeta.KubernetesAutoscaler {
 	return &workloadmeta.KubernetesAutoscaler{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesAutoscaler,
-			ID:   id,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "my-autoscaler",
-			Namespace: "my-ns",
-		},
+		Kind:           workloadmeta.KindKubernetesAutoscaler,
+		ID:             id,
+		Name:           "my-autoscaler",
+		Namespace:      "my-ns",
 		AutoscalerKind: kind,
 		TargetKind:     targetKind,
 		TargetName:     targetName,

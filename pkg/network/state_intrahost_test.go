@@ -37,13 +37,12 @@ func TestSNATIntraHost(t *testing.T) {
 }
 
 func CreateConnectionStat(source string, dest string, SPort uint16, DPort uint16, connType ConnectionType) ConnectionStats {
-	return ConnectionStats{ConnectionTuple: ConnectionTuple{
+	return ConnectionStats{
 		Source: util.AddressFromString(source),
 		Dest:   util.AddressFromString(dest),
 		SPort:  SPort,
 		DPort:  DPort,
-		Type:   connType,
-	}}
+		Type:   connType}
 }
 
 func AddIPTranslationToConnection(conn *ConnectionStats, ReplSrcIP string, ReplDstIP string, ReplSrcPort uint16, ReplDstPort uint16) {

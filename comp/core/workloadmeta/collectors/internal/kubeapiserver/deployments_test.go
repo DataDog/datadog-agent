@@ -8,7 +8,6 @@
 package kubeapiserver
 
 import (
-	"context"
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -30,17 +29,13 @@ func Test_DeploymentsFakeKubernetesClient(t *testing.T) {
 			name: "has env label",
 			createResource: func(cl *fake.Clientset) error {
 				_, err := cl.AppsV1().Deployments("test-namespace").Create(
-					context.TODO(),
+					t.Context(),
 					&appsv1.Deployment{
-						TypeMeta: metav1.TypeMeta{
-							APIVersion: "apps/v1",
-							Kind:       "Deployment",
-						},
-						ObjectMeta: metav1.ObjectMeta{
-							Name:      "test-deployment",
-							Namespace: "test-namespace",
-							Labels:    map[string]string{"test-label": "test-value", "tags.datadoghq.com/env": "env"},
-						}},
+						APIVersion: "apps/v1",
+						Kind:       "Deployment",
+						Name:       "test-deployment",
+						Namespace:  "test-namespace",
+						Labels:     map[string]string{"test-label": "test-value", "tags.datadoghq.com/env": "env"}},
 					metav1.CreateOptions{},
 				)
 				return err
@@ -50,15 +45,11 @@ func Test_DeploymentsFakeKubernetesClient(t *testing.T) {
 					{
 						Type: workloadmeta.EventTypeSet,
 						Entity: &workloadmeta.KubernetesDeployment{
-							EntityID: workloadmeta.EntityID{
-								ID:   "test-namespace/test-deployment",
-								Kind: workloadmeta.KindKubernetesDeployment,
-							},
-							EntityMeta: workloadmeta.EntityMeta{
-								Name:      "test-deployment",
-								Namespace: "test-namespace",
-								Labels:    map[string]string{"test-label": "test-value", "tags.datadoghq.com/env": "env"},
-							},
+							ID:                  "test-namespace/test-deployment",
+							Kind:                workloadmeta.KindKubernetesDeployment,
+							Name:                "test-deployment",
+							Namespace:           "test-namespace",
+							Labels:              map[string]string{"test-label": "test-value", "tags.datadoghq.com/env": "env"},
 							Env:                 "env",
 							InjectableLanguages: make(languagemodels.ContainersLanguages),
 						},
@@ -72,19 +63,15 @@ func Test_DeploymentsFakeKubernetesClient(t *testing.T) {
 			name: "has language annotation",
 			createResource: func(cl *fake.Clientset) error {
 				_, err := cl.AppsV1().Deployments("test-namespace").Create(
-					context.TODO(),
+					t.Context(),
 					&appsv1.Deployment{
-						TypeMeta: metav1.TypeMeta{
-							APIVersion: "apps/v1",
-							Kind:       "Deployment",
-						},
-						ObjectMeta: metav1.ObjectMeta{
-							Name:      "test-deployment",
-							Namespace: "test-namespace",
-							Annotations: map[string]string{"test-label": "test-value",
-								"internal.dd.datadoghq.com/nginx.detected_langs":      "go,java",
-								"internal.dd.datadoghq.com/init.redis.detected_langs": "go,python"},
-						}},
+						APIVersion: "apps/v1",
+						Kind:       "Deployment",
+						Name:       "test-deployment",
+						Namespace:  "test-namespace",
+						Annotations: map[string]string{"test-label": "test-value",
+							"internal.dd.datadoghq.com/nginx.detected_langs":      "go,java",
+							"internal.dd.datadoghq.com/init.redis.detected_langs": "go,python"}},
 					metav1.CreateOptions{},
 				)
 				return err
@@ -94,17 +81,13 @@ func Test_DeploymentsFakeKubernetesClient(t *testing.T) {
 					{
 						Type: workloadmeta.EventTypeSet,
 						Entity: &workloadmeta.KubernetesDeployment{
-							EntityID: workloadmeta.EntityID{
-								ID:   "test-namespace/test-deployment",
-								Kind: workloadmeta.KindKubernetesDeployment,
-							},
-							EntityMeta: workloadmeta.EntityMeta{
-								Name:      "test-deployment",
-								Namespace: "test-namespace",
-								Annotations: map[string]string{"test-label": "test-value",
-									"internal.dd.datadoghq.com/nginx.detected_langs":      "go,java",
-									"internal.dd.datadoghq.com/init.redis.detected_langs": "go,python",
-								},
+							ID:        "test-namespace/test-deployment",
+							Kind:      workloadmeta.KindKubernetesDeployment,
+							Name:      "test-deployment",
+							Namespace: "test-namespace",
+							Annotations: map[string]string{"test-label": "test-value",
+								"internal.dd.datadoghq.com/nginx.detected_langs":      "go,java",
+								"internal.dd.datadoghq.com/init.redis.detected_langs": "go,python",
 							},
 							InjectableLanguages: languagemodels.ContainersLanguages{
 								*languagemodels.NewContainer("nginx"): {

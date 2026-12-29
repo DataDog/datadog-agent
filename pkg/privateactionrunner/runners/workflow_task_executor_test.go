@@ -112,7 +112,7 @@ func TestWorkflowTaskExecutorPrepareTaskPreservesDequeueMetadataAndResolvesCrede
 		ledger:       newTaskLedger("", nil),
 	}
 
-	got, failureTask, err := executor.PrepareTask(context.Background(), dequeuedTask)
+	got, failureTask, err := executor.PrepareTask(t.Context(), dequeuedTask)
 
 	require.NoError(t, err)
 	require.NotNil(t, got)
@@ -137,7 +137,7 @@ func TestWorkflowTaskExecutorPrepareTaskReturnsOriginalTaskWhenVerificationFails
 		resolver:     credentialResolver,
 	}
 
-	got, failureTask, err := executor.PrepareTask(context.Background(), dequeuedTask)
+	got, failureTask, err := executor.PrepareTask(t.Context(), dequeuedTask)
 
 	require.ErrorIs(t, err, verifyErr)
 	assert.Nil(t, got)
@@ -159,7 +159,7 @@ func TestWorkflowTaskExecutorPrepareTaskReturnsUnwrappedTaskWhenCredentialResolu
 		resolver:     &fakeCredentialResolver{err: resolveErr},
 	}
 
-	got, failureTask, err := executor.PrepareTask(context.Background(), dequeuedTask)
+	got, failureTask, err := executor.PrepareTask(t.Context(), dequeuedTask)
 
 	require.ErrorIs(t, err, resolveErr)
 	assert.Nil(t, got)
@@ -184,20 +184,20 @@ func TestWorkflowTaskExecutorPrepareTaskRefusesAlreadyAcceptedTask(t *testing.T)
 	}
 	executor := newExecutor("signed-task")
 
-	_, _, err := executor.PrepareTask(context.Background(), newWorkflowTask("wrapper-task", "b", "a", "job-1"))
+	_, _, err := executor.PrepareTask(t.Context(), newWorkflowTask("wrapper-task", "b", "a", "job-1"))
 	require.NoError(t, err)
 
-	got, failureTask, err := executor.PrepareTask(context.Background(), newWorkflowTask("wrapper-task", "b", "a", "job-2"))
+	got, failureTask, err := executor.PrepareTask(t.Context(), newWorkflowTask("wrapper-task", "b", "a", "job-2"))
 	require.ErrorContains(t, err, errTaskAlreadyAccepted.Error())
 	assert.Nil(t, got)
 	require.NotNil(t, failureTask)
 	assert.Equal(t, "job-2", failureTask.Data.Attributes.JobId)
 
 	// A new process sharing the ledger directory still refuses the task.
-	_, _, err = newExecutor("signed-task").PrepareTask(context.Background(), newWorkflowTask("wrapper-task", "b", "a", "job-3"))
+	_, _, err = newExecutor("signed-task").PrepareTask(t.Context(), newWorkflowTask("wrapper-task", "b", "a", "job-3"))
 	require.ErrorContains(t, err, errTaskAlreadyAccepted.Error())
 
-	_, _, err = newExecutor("other-signed-task").PrepareTask(context.Background(), newWorkflowTask("wrapper-task", "b", "a", "job-4"))
+	_, _, err = newExecutor("other-signed-task").PrepareTask(t.Context(), newWorkflowTask("wrapper-task", "b", "a", "job-4"))
 	require.NoError(t, err)
 }
 
@@ -213,11 +213,11 @@ func TestWorkflowTaskExecutorPrepareTaskDoesNotRecordTaskRefusedEarlier(t *testi
 		ledger:       newTaskLedger(t.TempDir(), nil),
 	}
 
-	_, _, err := executor.PrepareTask(context.Background(), newWorkflowTask("wrapper-task", "b", "a", "job-1"))
+	_, _, err := executor.PrepareTask(t.Context(), newWorkflowTask("wrapper-task", "b", "a", "job-1"))
 	require.Error(t, err)
 
 	resolver.err = nil
-	_, _, err = executor.PrepareTask(context.Background(), newWorkflowTask("wrapper-task", "b", "a", "job-2"))
+	_, _, err = executor.PrepareTask(t.Context(), newWorkflowTask("wrapper-task", "b", "a", "job-2"))
 	require.NoError(t, err)
 }
 
@@ -237,12 +237,12 @@ func TestWorkflowTaskExecutorEnforcesAuthoredScriptAllowlist(t *testing.T) {
 	task := newWorkflowTask("task-id", bundleID, actionName, "job-id")
 	prepared := &PreparedWorkflowTask{Task: task}
 
-	_, err := executor.RunTask(context.Background(), prepared)
+	_, err := executor.RunTask(t.Context(), prepared)
 	require.ErrorContains(t, err, "not allowlisted")
 	assert.False(t, action.called)
 
 	executor.config = newTaskConfig(t, map[string]sets.Set[string]{bundleID: sets.New(actionName)}, 0)
-	output, err := executor.RunTask(context.Background(), prepared)
+	output, err := executor.RunTask(t.Context(), prepared)
 	require.NoError(t, err)
 	assert.Equal(t, "executed", output)
 	assert.True(t, action.called)
@@ -288,7 +288,7 @@ func TestWorkflowTaskExecutorRoutesNativeExecutionFQN(t *testing.T) {
 			task := newWorkflowTask("task-id", publicBundle, actionName, "job-id")
 			task.Data.Attributes.ExecutionFQN = tt.executionFQN
 
-			output, err := executor.RunTask(context.Background(), &PreparedWorkflowTask{Task: task})
+			output, err := executor.RunTask(t.Context(), &PreparedWorkflowTask{Task: task})
 			if tt.wantError != "" {
 				require.ErrorContains(t, err, tt.wantError)
 				assert.Nil(t, output)
@@ -347,7 +347,7 @@ func TestWorkflowTaskExecutorRoutesNewPublicActionToAuthoredScript(t *testing.T)
 			task := newWorkflowTask("task-id", publicBundle, actionName, "job-id")
 			task.Data.Attributes.ExecutionFQN = executionFQN
 
-			output, err := executor.RunTask(context.Background(), &PreparedWorkflowTask{Task: task})
+			output, err := executor.RunTask(t.Context(), &PreparedWorkflowTask{Task: task})
 			if tt.wantError != "" {
 				require.ErrorContains(t, err, tt.wantError)
 				assert.Nil(t, output)
@@ -373,7 +373,7 @@ func TestWorkflowRunnerPublishesFailureWhenTaskPreparationFails(t *testing.T) {
 		DequeueTaskFn: func(_ context.Context) (*types.Task, time.Duration, error) {
 			return dequeuedTask, 0, nil
 		},
-		PublishFailureFn: func(_ context.Context, _ actionsclientpb.Client, taskID, jobID, actionFQN string, errorCode aperrorpb.ActionPlatformErrorCode, _, _ string) error {
+		PublishFailureFn: func(_ context.Context, _ actionsclientpb.Client, taskID, jobID, actionFQN string, errorCode aperrorpb.ActionPlatformErrorCode, _, _ string, _ *types.SystemsOutput) error {
 			assert.Equal(t, "wrapper-task", taskID)
 			assert.Equal(t, "job-id", jobID)
 			assert.Equal(t, "wrapper-bundle.wrapper-action", actionFQN)
@@ -391,7 +391,7 @@ func TestWorkflowRunnerPublishesFailureWhenTaskPreparationFails(t *testing.T) {
 	}
 	done := make(chan struct{})
 	go func() {
-		runner.run(context.Background())
+		runner.run(t.Context())
 		close(done)
 	}()
 
@@ -420,7 +420,7 @@ func TestWorkflowRunner_StartHeartbeat_StopsOnJobNotFound(t *testing.T) {
 
 	done := make(chan struct{})
 	go func() {
-		runner.startHeartbeat(context.Background(), task, log.FromContext(context.Background()))
+		runner.startHeartbeat(t.Context(), task, log.FromContext(t.Context()))
 		close(done)
 	}()
 
@@ -465,7 +465,7 @@ func TestPrepareTaskRejectsActionBeforeResolvingCredentials(t *testing.T) {
 			if test.allowed {
 				executor.config = newTaskConfig(t, map[string]sets.Set[string]{"com.datadoghq.http": sets.New("sendRequest"), "com.datadoghq.mongodb": sets.New("find")}, 0)
 			}
-			prepared, failureTask, err := executor.PrepareTask(context.Background(), newWorkflowTask("wrapper", "com.datadoghq.http", "sendRequest", "job-id"))
+			prepared, failureTask, err := executor.PrepareTask(t.Context(), newWorkflowTask("wrapper", "com.datadoghq.http", "sendRequest", "job-id"))
 			require.ErrorContains(t, err, test.wantError)
 			assert.Nil(t, prepared)
 			assert.Same(t, unwrapped, failureTask)
@@ -565,7 +565,7 @@ func TestWorkflowTaskExecutorRunPreparedUsesDefaultTimeoutCappedByConfig(t *test
 			}
 
 			before := time.Now()
-			output, err := executor.RunPrepared(context.Background(), &PreparedWorkflowTask{Task: task})
+			output, err := executor.RunPrepared(t.Context(), &PreparedWorkflowTask{Task: task})
 			after := time.Now()
 
 			require.NoError(t, err)
@@ -641,7 +641,7 @@ func TestWorkflowTaskExecutorConnectivityCheckTimeout(t *testing.T) {
 					task.Data.Attributes.Inputs["timeout"] = tc.inputTimeout
 				}
 				logger := &executionLogger{}
-				ctx := log.ContextWithLogger(context.Background(), logger)
+				ctx := log.ContextWithLogger(t.Context(), logger)
 				if tc.parentTimeout > 0 {
 					var cancel context.CancelFunc
 					ctx, cancel = context.WithTimeout(ctx, tc.parentTimeout)
@@ -727,7 +727,7 @@ func TestWorkflowTaskExecutorOmitsSensitiveErrorsFromCompletionLog(t *testing.T)
 			logger := &executionLogger{}
 			task := newWorkflowTask("task-id", bundleID, actionName, "job-id")
 
-			_, err := executor.RunTask(log.ContextWithLogger(context.Background(), logger), &PreparedWorkflowTask{Task: task})
+			_, err := executor.RunTask(log.ContextWithLogger(t.Context(), logger), &PreparedWorkflowTask{Task: task})
 
 			if tc.wantLevel == "warn" {
 				require.ErrorContains(t, err, "token=secret", "the task result keeps the original error")
@@ -741,6 +741,63 @@ func TestWorkflowTaskExecutorOmitsSensitiveErrorsFromCompletionLog(t *testing.T)
 				assert.NotContains(t, completion.fields, "error")
 			} else {
 				assert.Equal(t, tc.wantError, completion.fields["error"])
+			}
+		})
+	}
+}
+
+type systemsOutputAction struct {
+	err error
+}
+
+func (a *systemsOutputAction) Run(_ context.Context, task *types.Task, _ *privateconnection.PrivateCredentials) (interface{}, error) {
+	if task.SystemsOutput() == nil {
+		return nil, errors.New("the runner must send the systems output")
+	}
+	task.SystemsOutput().SealedOAuth2Tokens = []byte("sealed-tokens")
+	return "executed", a.err
+}
+
+func TestWorkflowRunnerPublishesSystemsOutput(t *testing.T) {
+	const bundleID, actionName = "com.datadoghq.http", "request"
+	for _, test := range []struct {
+		name      string
+		actionErr error
+	}{
+		{name: "success"},
+		{name: "failure", actionErr: errors.New("request failed")},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var successTokens, failureTokens []byte
+			runner := &WorkflowRunner{
+				heartbeatInterval: time.Hour,
+				opmsClient: &testopms.FakeOpmsClient{
+					PublishSuccessFn: func(_ context.Context, _ actionsclientpb.Client, _, _, _ string, _ interface{}, _ string, output *types.SystemsOutput) error {
+						successTokens = output.GetSealedOAuth2Tokens()
+						return nil
+					},
+					PublishFailureFn: func(_ context.Context, _ actionsclientpb.Client, _, _, _ string, _ aperrorpb.ActionPlatformErrorCode, _, _ string, output *types.SystemsOutput) error {
+						failureTokens = output.GetSealedOAuth2Tokens()
+						return nil
+					},
+				},
+				taskExecutor: &WorkflowTaskExecutor{
+					registry: &privatebundles.Registry{Bundles: map[string]types.Bundle{
+						bundleID: &fakeBundle{action: &systemsOutputAction{err: test.actionErr}},
+					}},
+					config:        newTaskConfig(t, map[string]sets.Set[string]{bundleID: sets.New(actionName)}, 0),
+					metricsClient: &statsd.NoOpClient{},
+				},
+			}
+
+			runner.handleTask(context.Background(), &PreparedWorkflowTask{Task: newWorkflowTask("task-id", bundleID, actionName, "job-id")})
+
+			if test.actionErr == nil {
+				assert.Equal(t, []byte("sealed-tokens"), successTokens)
+				assert.Empty(t, failureTokens)
+			} else {
+				assert.Empty(t, successTokens)
+				assert.Equal(t, []byte("sealed-tokens"), failureTokens)
 			}
 		})
 	}

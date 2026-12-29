@@ -820,6 +820,19 @@ func (m *ManagerV2) persistAllProfilesLocal() {
 	}
 }
 
+// capabilitiesMonitored reports whether profiles record every capability their
+// workloads use. Without the capable and netlink_capable hooks, the checks
+// against the initial user namespace are not recorded, which reads like a
+// workload that made none.
+func (m *ManagerV2) capabilitiesMonitored() bool {
+	if m.config == nil || m.config.Probe == nil || m.config.RuntimeSecurity == nil {
+		return false
+	}
+	return m.config.Probe.CapabilitiesMonitoringEnabled &&
+		m.config.Probe.CapabilitiesMonitoringHostUserNSEnabled &&
+		m.config.RuntimeSecurity.SecurityProfileV2EnabledFor(model.CapabilitiesEventType)
+}
+
 // persistProfile encodes and persists a single profile to all configured storage backends
 func (m *ManagerV2) persistProfile(p *profile.Profile) error {
 	return m.persistProfileWithOptions(p, false, true)
@@ -828,9 +841,12 @@ func (m *ManagerV2) persistProfile(p *profile.Profile) error {
 func (m *ManagerV2) persistProfileWithOptions(p *profile.Profile, localOnly bool, markSent bool) error {
 	enabled := p.IsEnabled()
 
+	capabilitiesMonitored := m.capabilitiesMonitored()
+
+	p.Lock()
+	p.CapabilitiesMonitoring = capabilitiesMonitored
 	// Group sibling files into patterns before encoding, even in
 	// directories below the insert-time fan-out threshold.
-	p.Lock()
 	if p.ActivityTree != nil {
 		p.FinalizePatternsLocked()
 		m.retargetSampleCookies(p, p.ActivityTree.Stats.TakeMovedNodes())
@@ -1707,20 +1723,20 @@ func (m *ManagerV2) SendStats() error {
 	for src := range m.eventMetrics {
 		for _, em := range m.eventMetrics[src] {
 			if value := em.eventsImmediate.Swap(0); value > 0 {
-				tags := append(em.tags[:len(em.tags):len(em.tags)], "resolution:immediate")
+				tags := append(slices.Clip(em.tags), "resolution:immediate")
 				if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2EventsReceived, int64(value), tags, 1.0); err != nil {
 					return err
 				}
 			}
 			if value := em.eventsDelayed.Swap(0); value > 0 {
-				tags := append(em.tags[:len(em.tags):len(em.tags)], "resolution:delayed")
+				tags := append(slices.Clip(em.tags), "resolution:delayed")
 				if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2EventsReceived, int64(value), tags, 1.0); err != nil {
 					return err
 				}
 			}
 			if value := em.eventsDropped.Swap(0); value > 0 {
-				// Full slice expression: the append must not write into em.tags' backing array.
-				tags := append(em.tags[:len(em.tags):len(em.tags)], "reason:stale_timeout")
+				// Clip prevents append from writing into em.tags' backing array.
+				tags := append(slices.Clip(em.tags), "reason:stale_timeout")
 				if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2TagResolutionEventsDropped, int64(value), tags, 1.0); err != nil {
 					return err
 				}

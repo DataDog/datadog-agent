@@ -59,10 +59,10 @@ func newEnv(t *testing.T, overrides map[string]interface{}) *env {
 	t.Helper()
 
 	cfgValues := map[string]interface{}{
-		"gpu_topology.enabled":               true,
-		"cluster_agent.kueue.enabled":        true,
-		"leader_election":                    true,
-		"gpu_topology.max_domains_per_level": 500,
+		"gpu.schedulers.topology.enabled":               true,
+		"cluster_agent.kueue.enabled":                   true,
+		"leader_election":                               true,
+		"gpu.schedulers.topology.max_domains_per_level": 500,
 	}
 	maps.Copy(cfgValues, overrides)
 	cfg := config.NewMockWithOverrides(t, cfgValues)
@@ -151,16 +151,16 @@ func containsAll(list, want []string) bool {
 
 func (e *env) setTopology(name string, levels ...string) {
 	e.wmeta.Set(&workloadmeta.KubernetesKueueTopology{
-		EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesKueueTopology, ID: name},
-		EntityMeta: workloadmeta.EntityMeta{Name: name},
-		Levels:     levels,
+		Kind: workloadmeta.KindKubernetesKueueTopology, ID: name,
+		Name:   name,
+		Levels: levels,
 	})
 }
 
 func (e *env) setFlavor(name, topology string, nodeLabels map[string]string, tolerations ...workloadmeta.KubernetesPodToleration) {
 	e.wmeta.Set(&workloadmeta.KubernetesKueueResourceFlavor{
-		EntityID:           workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesKueueResourceFlavor, ID: name},
-		EntityMeta:         workloadmeta.EntityMeta{Name: name},
+		Kind: workloadmeta.KindKubernetesKueueResourceFlavor, ID: name,
+		Name:               name,
 		NodeAffinityLabels: nodeLabels,
 		TopologyName:       topology,
 		Tolerations:        tolerations,
@@ -171,8 +171,8 @@ type nodeOption func(*workloadmeta.KubernetesNode)
 
 func (e *env) setNode(name string, labels map[string]string, gpus int64, options ...nodeOption) {
 	n := &workloadmeta.KubernetesNode{
-		EntityID:       workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesNode, ID: name},
-		EntityMeta:     workloadmeta.EntityMeta{Name: name, Labels: labels},
+		Kind: workloadmeta.KindKubernetesNode, ID: name,
+		Name: name, Labels: labels,
 		Conditions:     []workloadmeta.KubernetesNodeCondition{{Type: "Ready", Status: "True"}},
 		GPUCapacity:    map[string]int64{nvidiaGPU: gpus},
 		GPUAllocatable: map[string]int64{nvidiaGPU: gpus},
@@ -187,10 +187,10 @@ func (e *env) setNode(name string, labels map[string]string, gpus int64, options
 // container.
 func gpuPod(name, node, phase string, gpus int64) *workloadmeta.KubernetesPod {
 	return &workloadmeta.KubernetesPod{
-		EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: name},
-		EntityMeta: workloadmeta.EntityMeta{Name: name, Namespace: "default"},
-		NodeName:   node,
-		Phase:      phase,
+		Kind: workloadmeta.KindKubernetesPod, ID: name,
+		Name: name, Namespace: "default",
+		NodeName: node,
+		Phase:    phase,
 		Containers: []workloadmeta.OrchestratorContainer{{
 			Name:      "main",
 			Resources: workloadmeta.ContainerResources{GPURequests: map[string]int64{nvidiaGPU: gpus}},
@@ -313,9 +313,9 @@ const kaiPoolLabel = "kai.scheduler/node-pool"
 
 func (e *env) setKAITopology(name string, levels ...string) {
 	e.wmeta.Set(&workloadmeta.KubernetesKAITopology{
-		EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesKAITopology, ID: name},
-		EntityMeta: workloadmeta.EntityMeta{Name: name},
-		Levels:     levels,
+		Kind: workloadmeta.KindKubernetesKAITopology, ID: name,
+		Name:   name,
+		Levels: levels,
 	})
 }
 
@@ -359,8 +359,8 @@ func TestKAIExampleA(t *testing.T) {
 
 func TestKAINodePools(t *testing.T) {
 	e := newEnv(t, map[string]interface{}{
-		"cluster_agent.kai_scheduler.enabled": true,
-		"gpu_topology.kai.node_pool_label":    "example.com/pool",
+		"cluster_agent.kai_scheduler.enabled":         true,
+		"gpu.schedulers.topology.kai.node_pool_label": "example.com/pool",
 	})
 	e.setKAITopology("racks", rackLabel, hostLabel)
 	e.setKAITopology("hosts", hostLabel)
@@ -369,7 +369,7 @@ func TestKAINodePools(t *testing.T) {
 	// The default node pool: nodes without the label
 	e.setNode("d1", rackNode("rack-1", "d1"), 8)
 	// KAI has no flavor tolerations: a pool taint is only tolerated through
-	// gpu_topology.assumed_tolerations, a GPU resource taint always is
+	// gpu.schedulers.topology.assumed_tolerations, a GPU resource taint always is
 	e.setNode("d2", rackNode("rack-1", "d2"), 8, func(n *workloadmeta.KubernetesNode) {
 		n.Taints = []workloadmeta.KubernetesNodeTaint{{Key: "dedicated", Value: "gpu", Effect: "NoSchedule"}}
 	})
@@ -492,18 +492,18 @@ func TestPodsAreFilteredByTheCheck(t *testing.T) {
 	e.wmeta.Set(gpuPod("failed", "n1", "Failed", 4))
 	e.wmeta.Set(gpuPod("other-node", "n2", "Running", 4))
 	e.wmeta.Set(&workloadmeta.KubernetesPod{
-		EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "cpu"},
-		EntityMeta: workloadmeta.EntityMeta{Name: "cpu"},
+		Kind: workloadmeta.KindKubernetesPod, ID: "cpu",
+		Name:       "cpu",
 		NodeName:   "n1",
 		Phase:      "Running",
 		Containers: []workloadmeta.OrchestratorContainer{{Name: "main"}},
 	})
 	// max(2 + 1 sidecar, init 3 + 1 sidecar started before it) = 4
 	e.wmeta.Set(&workloadmeta.KubernetesPod{
-		EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "sidecar"},
-		EntityMeta: workloadmeta.EntityMeta{Name: "sidecar"},
-		NodeName:   "n1",
-		Phase:      "Running",
+		Kind: workloadmeta.KindKubernetesPod, ID: "sidecar",
+		Name:     "sidecar",
+		NodeName: "n1",
+		Phase:    "Running",
 		InitContainers: []workloadmeta.OrchestratorContainer{
 			{Name: "sidecar", RestartPolicy: "Always", Resources: workloadmeta.ContainerResources{GPURequests: map[string]int64{nvidiaGPU: 1}}},
 			{Name: "init", Resources: workloadmeta.ContainerResources{GPURequests: map[string]int64{nvidiaGPU: 3}}},
@@ -539,7 +539,7 @@ func TestEachFlavorSelectsItsNodes(t *testing.T) {
 
 func TestUnsupportedAndUnusableNodes(t *testing.T) {
 	e := newEnv(t, map[string]interface{}{
-		"gpu_topology.assumed_tolerations": []interface{}{map[string]interface{}{"key": "maintenance", "operator": "Exists", "effect": "NoSchedule"}},
+		"gpu.schedulers.topology.assumed_tolerations": []interface{}{map[string]interface{}{"key": "maintenance", "operator": "Exists", "effect": "NoSchedule"}},
 	})
 	e.setTopology("default", rackLabel, hostLabel)
 	e.setFlavor("h100", "default", nil, workloadmeta.KubernetesPodToleration{Key: "dedicated", Operator: "Equal", Value: "ml", Effect: "NoSchedule"})
@@ -599,7 +599,7 @@ func TestUnsupportedAndUnusableNodes(t *testing.T) {
 }
 
 func TestDomainGPUsAreCappedPerLevel(t *testing.T) {
-	e := newEnv(t, map[string]interface{}{"gpu_topology.max_domains_per_level": 2})
+	e := newEnv(t, map[string]interface{}{"gpu.schedulers.topology.max_domains_per_level": 2})
 	e.exampleA()
 
 	got := e.run(t)
@@ -649,10 +649,10 @@ func TestConfigure(t *testing.T) {
 		values map[string]interface{}
 		skip   bool
 	}{
-		"gpu topology off": {map[string]interface{}{"gpu_topology.enabled": false, "cluster_agent.kueue.enabled": true}, true},
-		"no scheduler":     {map[string]interface{}{"gpu_topology.enabled": true}, true},
-		"kueue":            {map[string]interface{}{"gpu_topology.enabled": true, "cluster_agent.kueue.enabled": true}, false},
-		"kai":              {map[string]interface{}{"gpu_topology.enabled": true, "cluster_agent.kai_scheduler.enabled": true}, false},
+		"gpu topology off": {map[string]interface{}{"gpu.schedulers.topology.enabled": false, "cluster_agent.kueue.enabled": true}, true},
+		"no scheduler":     {map[string]interface{}{"gpu.schedulers.topology.enabled": true}, true},
+		"kueue":            {map[string]interface{}{"gpu.schedulers.topology.enabled": true, "cluster_agent.kueue.enabled": true}, false},
+		"kai":              {map[string]interface{}{"gpu.schedulers.topology.enabled": true, "cluster_agent.kai_scheduler.enabled": true}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := newCheck(nil, nil, config.NewMockWithOverrides(t, tt.values), &gate{})
@@ -666,7 +666,7 @@ func TestConfigure(t *testing.T) {
 	}
 
 	e := newEnv(t, map[string]interface{}{
-		"gpu_topology.assumed_tolerations": []interface{}{map[string]interface{}{"key": "k", "operator": "Exists", "effect": "NoSchedule"}},
+		"gpu.schedulers.topology.assumed_tolerations": []interface{}{map[string]interface{}{"key": "k", "operator": "Exists", "effect": "NoSchedule"}},
 	})
 	assert.Equal(t, "k", e.check.assumedTolerations[0].Key)
 	assert.Equal(t, "Exists", e.check.assumedTolerations[0].Operator)
@@ -701,7 +701,7 @@ func TestEmittedMetricsFollowTheSpec(t *testing.T) {
 		require.Truef(t, found, "%s isn't in cluster_metrics.yaml", name)
 		expected, _, err := gpuspec.ExpectedTagsForMetric(specs.Tags, metricSpec)
 		require.NoError(t, err)
-		for _, tag := range strings.Split(tagList, ",") {
+		for tag := range strings.SplitSeq(tagList, ",") {
 			tagName, value, _ := strings.Cut(tag, ":")
 			tagSpec, found := expected[tagName]
 			if !assert.Truef(t, found, "%s: tag %s isn't declared", name, tagName) {

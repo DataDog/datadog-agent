@@ -18,6 +18,12 @@ const scrubReplacement = "********"
 // identifiers such as AWS_SECRET_ACCESS_KEY or DB_PASSWORD are still caught.
 const sensitiveKeyWords = `(?:pass(?:word)?|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|credential|private[_-]?key|privatekey|client[_-]?secret|session[_-]?id|sessionid)`
 
+// keyEqualsPrefix and flagSpacePrefix are the key halves of reKeyEquals and reFlagSpace.
+const (
+	keyEqualsPrefix = `[\w-]*` + sensitiveKeyWords + `[\w-]*\s*[:=]\s*`
+	flagSpacePrefix = `-{1,2}[\w-]*` + sensitiveKeyWords + `[\w-]*\s+`
+)
+
 // valueAlt matches the value half of a key/value pair: a double-quoted
 // string, a single-quoted string, or a bare token. The bare alternative
 // stops before whitespace and before '@' so it cannot swallow the rest of a
@@ -29,6 +35,9 @@ const sensitiveKeyWords = `(?:pass(?:word)?|pwd|secret|token|api[_-]?key|apikey|
 // character from the scrubbed output instead of merely redacting the value.
 const valueAlt = `("[^"]*"|'[^']*'|[^\s@"'\\]+)`
 
+// The secret patterns below must not span whitespace outside a quoted value following
+// keyEqualsPrefix or flagSpacePrefix: commandTagCut relies on it to scrub only a prefix of a
+// command.
 var (
 	// reURLCreds matches credentials embedded in a URL
 	// (scheme://user:pass@host), redacting only the password half so the
@@ -52,13 +61,13 @@ var (
 	// reKeyEquals matches `key=value` or `key:value` where key contains a
 	// sensitive keyword, covering env assignments (API_KEY=x), JSON-ish
 	// fragments, and glued long-flag values (--password=x).
-	reKeyEquals = regexp.MustCompile(`(?i)([\w-]*` + sensitiveKeyWords + `[\w-]*\s*[:=]\s*)` + valueAlt)
+	reKeyEquals = regexp.MustCompile(`(?i)(` + keyEqualsPrefix + `)` + valueAlt)
 
 	// reFlagSpace matches a `-flag value` / `--flag value` pair where flag
 	// contains a sensitive keyword and the value is a separate, space
 	// delimited argument (--password hunter2). Restricted to arguments that
 	// start with a dash so plain-English text is not mistaken for a flag.
-	reFlagSpace = regexp.MustCompile(`(?i)(-{1,2}[\w-]*` + sensitiveKeyWords + `[\w-]*\s+)` + valueAlt)
+	reFlagSpace = regexp.MustCompile(`(?i)(` + flagSpacePrefix + `)` + valueAlt)
 
 	// reAWSAccessKey matches a bare AWS access key ID literal.
 	reAWSAccessKey = regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`)
@@ -105,4 +114,25 @@ func scrubCommandText(text string) string {
 	text = reAWSAccessKey.ReplaceAllString(text, scrubReplacement)
 	text = reJWT.ReplaceAllString(text, scrubReplacement)
 	return text
+}
+
+var (
+	// reQuotedValueStart matches the prefix of reKeyEquals or reFlagSpace followed by the quote of a
+	// quoted value, the only value that can span whitespace.
+	reQuotedValueStart = regexp.MustCompile(`(?i)(?:` + keyEqualsPrefix + `|` + flagSpacePrefix + `)["']`)
+
+	// reTrailingToken matches the token, a run of bytes \S matches, that ends a text, if any.
+	reTrailingToken = regexp.MustCompile(`\S*$`)
+)
+
+// commandTagCut returns the length of the longest prefix of text, of at most limit bytes, that
+// splits no token and holds no quoted value after a sensitive key, even a closed one, because an
+// earlier scrub pass can remove the quote that closes it. No secret pattern spans past such a
+// prefix, whatever the scrub passes remove from it, so scrubbing it alone redacts all it holds.
+func commandTagCut(text string, limit int) int {
+	cut := min(limit, reTrailingToken.FindStringIndex(text[:limit+1])[0])
+	if quoted := reQuotedValueStart.FindStringIndex(text[:cut]); quoted != nil {
+		cut = reTrailingToken.FindStringIndex(text[:quoted[1]])[0]
+	}
+	return cut
 }

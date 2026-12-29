@@ -42,9 +42,6 @@ func (m *Registry) ReportRemoteAgentEvent(_ string, _ []remoteagentregistry.Remo
 // GetRegisteredAgents returns nil.
 func (m *Registry) GetRegisteredAgents() []remoteagentregistry.RegisteredAgent { return nil }
 
-// GetRegisteredAgentStatuses returns nil.
-func (m *Registry) GetRegisteredAgentStatuses() []remoteagentregistry.StatusData { return nil }
-
 // ListCommands returns nil.
 func (m *Registry) ListCommands(_ context.Context) []*pb.CommandProvider {
 	return nil

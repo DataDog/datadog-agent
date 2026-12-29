@@ -12,6 +12,7 @@ go_library(
     deps = [
         "//pkg/privateactionrunner/adapters/constants",
         "//pkg/privateactionrunner/libs/connection",
+        "//pkg/privateactionrunner/libs/encryptioncontext",
         "//pkg/proto/pbgo/privateactionrunner/privateactions",
     ],
 )

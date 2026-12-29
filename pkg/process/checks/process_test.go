@@ -6,7 +6,6 @@
 package checks
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -104,7 +103,7 @@ func mockContainerProvider(t *testing.T) proccontainers.ContainerProvider {
 	metadataProvider := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		core.MockBundle(),
 		hostnameimpl.MockModule(),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
@@ -119,10 +118,8 @@ func mockContainerProvider(t *testing.T) proccontainers.ContainerProvider {
 
 func procToWLMProc(proc *procutil.Process) *workloadmeta.Process {
 	return &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   strconv.Itoa(int(proc.Pid)),
-		},
+		Kind:           workloadmeta.KindProcess,
+		ID:             strconv.Itoa(int(proc.Pid)),
 		Name:           proc.Name,
 		Pid:            proc.Pid,
 		Ppid:           proc.Ppid,

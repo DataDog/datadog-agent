@@ -183,7 +183,7 @@ func (p *Provider) appendPodTagsToVolumeMetrics(metricFam *prom.MetricFamily, se
 		metric := &metricFam.Samples[i]
 		pvcName := metric.Metric["persistentvolumeclaim"]
 		namespace := metric.Metric["namespace"]
-		filterablePod := workloadmetafilter.CreatePod(&workloadmeta.KubernetesPod{EntityMeta: workloadmeta.EntityMeta{Namespace: namespace}})
+		filterablePod := workloadmetafilter.CreatePod(&workloadmeta.KubernetesPod{Namespace: namespace})
 		if pvcName == "" || namespace == "" || p.podFilter.IsExcluded(filterablePod) {
 			continue
 		}

@@ -15,7 +15,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	v1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
 	adtypes "github.com/DataDog/datadog-agent/comp/core/autodiscovery/common/types"
@@ -26,22 +25,20 @@ import (
 
 func TestProcessService(t *testing.T) {
 	ksvc := &v1.Service{
-		ObjectMeta: metav1.ObjectMeta{
-			ResourceVersion: "123",
-			UID:             types.UID("test"),
-			Labels: map[string]string{
-				"tags.datadoghq.com/env":     "dev",
-				"tags.datadoghq.com/version": "1.0.0",
-				"tags.datadoghq.com/service": "my-http-service",
-			},
-			Annotations: map[string]string{
-				"ad.datadoghq.com/service.check_names":  "[\"http_check\"]",
-				"ad.datadoghq.com/service.init_configs": "[{}]",
-				"ad.datadoghq.com/service.instances":    "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
-			},
-			Name:      "myservice",
-			Namespace: "default",
+		ResourceVersion: "123",
+		UID:             types.UID("test"),
+		Labels: map[string]string{
+			"tags.datadoghq.com/env":     "dev",
+			"tags.datadoghq.com/version": "1.0.0",
+			"tags.datadoghq.com/service": "my-http-service",
 		},
+		Annotations: map[string]string{
+			"ad.datadoghq.com/service.check_names":  "[\"http_check\"]",
+			"ad.datadoghq.com/service.init_configs": "[{}]",
+			"ad.datadoghq.com/service.instances":    "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
+		},
+		Name:      "myservice",
+		Namespace: "default",
 		Spec: v1.ServiceSpec{
 			ClusterIP: "10.0.0.1",
 			Ports: []v1.ServicePort{
@@ -91,22 +88,16 @@ func TestServicesDiffer(t *testing.T) {
 	}{
 		"Same resversion": {
 			first: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-				},
+				ResourceVersion: "123",
 			},
 			second: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-				},
+				ResourceVersion: "123",
 			},
 			result: false,
 		},
 		"Change resversion, same spec": {
 			first: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-				},
+				ResourceVersion: "123",
 				Spec: v1.ServiceSpec{
 					ClusterIP: "10.0.0.1",
 					Ports: []v1.ServicePort{
@@ -116,9 +107,7 @@ func TestServicesDiffer(t *testing.T) {
 				},
 			},
 			second: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "124",
-				},
+				ResourceVersion: "124",
 				Spec: v1.ServiceSpec{
 					ClusterIP: "10.0.0.1",
 					Ports: []v1.ServicePort{
@@ -131,9 +120,7 @@ func TestServicesDiffer(t *testing.T) {
 		},
 		"Change IP": {
 			first: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-				},
+				ResourceVersion: "123",
 				Spec: v1.ServiceSpec{
 					ClusterIP: "10.0.0.1",
 					Ports: []v1.ServicePort{
@@ -143,9 +130,7 @@ func TestServicesDiffer(t *testing.T) {
 				},
 			},
 			second: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "124",
-				},
+				ResourceVersion: "124",
 				Spec: v1.ServiceSpec{
 					ClusterIP: "10.0.0.10",
 					Ports: []v1.ServicePort{
@@ -158,9 +143,7 @@ func TestServicesDiffer(t *testing.T) {
 		},
 		"Change port number": {
 			first: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-				},
+				ResourceVersion: "123",
 				Spec: v1.ServiceSpec{
 					ClusterIP: "10.0.0.1",
 					Ports: []v1.ServicePort{
@@ -170,9 +153,7 @@ func TestServicesDiffer(t *testing.T) {
 				},
 			},
 			second: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "124",
-				},
+				ResourceVersion: "124",
 				Spec: v1.ServiceSpec{
 					ClusterIP: "10.0.0.1",
 					Ports: []v1.ServicePort{
@@ -185,9 +166,7 @@ func TestServicesDiffer(t *testing.T) {
 		},
 		"Remove port": {
 			first: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-				},
+				ResourceVersion: "123",
 				Spec: v1.ServiceSpec{
 					ClusterIP: "10.0.0.1",
 					Ports: []v1.ServicePort{
@@ -197,9 +176,7 @@ func TestServicesDiffer(t *testing.T) {
 				},
 			},
 			second: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "124",
-				},
+				ResourceVersion: "124",
 				Spec: v1.ServiceSpec{
 					ClusterIP: "10.0.0.1",
 					Ports: []v1.ServicePort{
@@ -211,9 +188,7 @@ func TestServicesDiffer(t *testing.T) {
 		},
 		"Add annotation": {
 			first: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-				},
+				ResourceVersion: "123",
 				Spec: v1.ServiceSpec{
 					ClusterIP: "10.0.0.1",
 					Ports: []v1.ServicePort{
@@ -222,13 +197,11 @@ func TestServicesDiffer(t *testing.T) {
 				},
 			},
 			second: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "124",
-					Annotations: map[string]string{
-						"ad.datadoghq.com/service.check_names":  "[\"http_check\"]",
-						"ad.datadoghq.com/service.init_configs": "[{}]",
-						"ad.datadoghq.com/service.instances":    "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
-					},
+				ResourceVersion: "124",
+				Annotations: map[string]string{
+					"ad.datadoghq.com/service.check_names":  "[\"http_check\"]",
+					"ad.datadoghq.com/service.init_configs": "[{}]",
+					"ad.datadoghq.com/service.instances":    "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
 				},
 				Spec: v1.ServiceSpec{
 					ClusterIP: "10.0.0.1",
@@ -241,13 +214,11 @@ func TestServicesDiffer(t *testing.T) {
 		},
 		"Remove annotation": {
 			first: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-					Annotations: map[string]string{
-						"ad.datadoghq.com/service.check_names":  "[\"http_check\"]",
-						"ad.datadoghq.com/service.init_configs": "[{}]",
-						"ad.datadoghq.com/service.instances":    "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
-					},
+				ResourceVersion: "123",
+				Annotations: map[string]string{
+					"ad.datadoghq.com/service.check_names":  "[\"http_check\"]",
+					"ad.datadoghq.com/service.init_configs": "[{}]",
+					"ad.datadoghq.com/service.instances":    "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
 				},
 				Spec: v1.ServiceSpec{
 					ClusterIP: "10.0.0.1",
@@ -257,9 +228,7 @@ func TestServicesDiffer(t *testing.T) {
 				},
 			},
 			second: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "124",
-				},
+				ResourceVersion: "124",
 				Spec: v1.ServiceSpec{
 					ClusterIP: "10.0.0.1",
 					Ports: []v1.ServicePort{
@@ -271,56 +240,46 @@ func TestServicesDiffer(t *testing.T) {
 		},
 		"Add standard tags": {
 			first: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-					Labels: map[string]string{
-						"tags.datadoghq.com/env":     "dev",
-						"tags.datadoghq.com/version": "1.0.0",
-					},
+				ResourceVersion: "123",
+				Labels: map[string]string{
+					"tags.datadoghq.com/env":     "dev",
+					"tags.datadoghq.com/version": "1.0.0",
 				},
 			},
 			second: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "124",
-					Labels: map[string]string{
-						"tags.datadoghq.com/env":     "dev",
-						"tags.datadoghq.com/version": "1.0.0",
-						"tags.datadoghq.com/service": "my-http-service",
-					},
+				ResourceVersion: "124",
+				Labels: map[string]string{
+					"tags.datadoghq.com/env":     "dev",
+					"tags.datadoghq.com/version": "1.0.0",
+					"tags.datadoghq.com/service": "my-http-service",
 				},
 			},
 			result: true,
 		},
 		"Remove standard tags": {
 			first: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-					Labels: map[string]string{
-						"tags.datadoghq.com/env":     "dev",
-						"tags.datadoghq.com/version": "1.0.0",
-						"tags.datadoghq.com/service": "my-http-service",
-					},
+				ResourceVersion: "123",
+				Labels: map[string]string{
+					"tags.datadoghq.com/env":     "dev",
+					"tags.datadoghq.com/version": "1.0.0",
+					"tags.datadoghq.com/service": "my-http-service",
 				},
 			},
 			second: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "124",
-					Labels: map[string]string{
-						"tags.datadoghq.com/env": "dev",
-					},
+				ResourceVersion: "124",
+				Labels: map[string]string{
+					"tags.datadoghq.com/env": "dev",
 				},
 			},
 			result: true,
 		},
 		"Same standard tags": {
 			first: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-					Labels: map[string]string{
-						"tags.datadoghq.com/env":     "dev",
-						"tags.datadoghq.com/version": "1.0.0",
-						"tags.datadoghq.com/service": "my-http-service",
-					},
+				ResourceVersion: "123",
+				Labels: map[string]string{
+					"tags.datadoghq.com/env":     "dev",
+					"tags.datadoghq.com/version": "1.0.0",
+					"tags.datadoghq.com/service": "my-http-service",
 				},
 				Spec: v1.ServiceSpec{
 					ClusterIP: "10.0.0.1",
@@ -330,13 +289,11 @@ func TestServicesDiffer(t *testing.T) {
 				},
 			},
 			second: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "124",
-					Labels: map[string]string{
-						"tags.datadoghq.com/env":     "dev",
-						"tags.datadoghq.com/version": "1.0.0",
-						"tags.datadoghq.com/service": "my-http-service",
-					},
+				ResourceVersion: "124",
+				Labels: map[string]string{
+					"tags.datadoghq.com/env":     "dev",
+					"tags.datadoghq.com/version": "1.0.0",
+					"tags.datadoghq.com/service": "my-http-service",
 				},
 				Spec: v1.ServiceSpec{
 					ClusterIP: "10.0.0.1",
@@ -349,32 +306,24 @@ func TestServicesDiffer(t *testing.T) {
 		},
 		"Add non-standard label": {
 			first: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-				},
+				ResourceVersion: "123",
 			},
 			second: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "124",
-					Labels: map[string]string{
-						"team": "container-platform",
-					},
+				ResourceVersion: "124",
+				Labels: map[string]string{
+					"team": "container-platform",
 				},
 			},
 			result: true,
 		},
 		"Add non-AD annotation": {
 			first: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-				},
+				ResourceVersion: "123",
 			},
 			second: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "124",
-					Annotations: map[string]string{
-						"team": "container-platform",
-					},
+				ResourceVersion: "124",
+				Annotations: map[string]string{
+					"team": "container-platform",
 				},
 			},
 			result: true,
@@ -397,15 +346,13 @@ func TestShouldIgnore(t *testing.T) {
 			name:      "no targetAll, with dd annotations",
 			targetAll: false,
 			ksvc: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					Annotations: map[string]string{
-						"ad.datadoghq.com/service.check_names":  "[\"http_check\"]",
-						"ad.datadoghq.com/service.init_configs": "[{}]",
-						"ad.datadoghq.com/service.instances":    "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
-					},
-					Name:      "myservice",
-					Namespace: "default",
+				Annotations: map[string]string{
+					"ad.datadoghq.com/service.check_names":  "[\"http_check\"]",
+					"ad.datadoghq.com/service.init_configs": "[{}]",
+					"ad.datadoghq.com/service.instances":    "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
 				},
+				Name:      "myservice",
+				Namespace: "default",
 			},
 			want: false,
 		},
@@ -413,13 +360,11 @@ func TestShouldIgnore(t *testing.T) {
 			name:      "no targetAll, with prom annotations",
 			targetAll: false,
 			ksvc: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					Annotations: map[string]string{
-						"prometheus.io/scrape": "true",
-					},
-					Name:      "myservice",
-					Namespace: "default",
+				Annotations: map[string]string{
+					"prometheus.io/scrape": "true",
 				},
+				Name:      "myservice",
+				Namespace: "default",
 			},
 			want: false,
 		},
@@ -427,11 +372,9 @@ func TestShouldIgnore(t *testing.T) {
 			name:      "with targetAll, no annotations",
 			targetAll: true,
 			ksvc: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					Annotations: map[string]string{},
-					Name:        "myservice",
-					Namespace:   "default",
-				},
+				Annotations: map[string]string{},
+				Name:        "myservice",
+				Namespace:   "default",
 			},
 			want: false,
 		},
@@ -439,11 +382,9 @@ func TestShouldIgnore(t *testing.T) {
 			name:      "no targetAll, no annotations",
 			targetAll: false,
 			ksvc: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					Annotations: map[string]string{},
-					Name:        "myservice",
-					Namespace:   "default",
-				},
+				Annotations: map[string]string{},
+				Name:        "myservice",
+				Namespace:   "default",
 			},
 			want: true,
 		},
@@ -471,19 +412,17 @@ func TestHasFilterKubeServices(t *testing.T) {
 		{
 			name: "metrics excluded is true",
 			ksvc: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-					UID:             types.UID("test"),
-					Labels: map[string]string{
-						"tags.datadoghq.com/env":     "dev",
-						"tags.datadoghq.com/version": "1.0.0",
-						"tags.datadoghq.com/service": "my-http-service",
-					},
-					Annotations: map[string]string{
-						"ad.datadoghq.com/service.check_names":  "[\"http_check\"]",
-						"ad.datadoghq.com/service.init_configs": "[{}]",
-						"ad.datadoghq.com/service.instances":    "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
-					},
+				ResourceVersion: "123",
+				UID:             types.UID("test"),
+				Labels: map[string]string{
+					"tags.datadoghq.com/env":     "dev",
+					"tags.datadoghq.com/version": "1.0.0",
+					"tags.datadoghq.com/service": "my-http-service",
+				},
+				Annotations: map[string]string{
+					"ad.datadoghq.com/service.check_names":  "[\"http_check\"]",
+					"ad.datadoghq.com/service.init_configs": "[{}]",
+					"ad.datadoghq.com/service.instances":    "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
 				},
 				Spec: v1.ServiceSpec{
 					ClusterIP: "10.0.0.1",
@@ -501,19 +440,17 @@ func TestHasFilterKubeServices(t *testing.T) {
 		{
 			name: "metrics excluded is false",
 			ksvc: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-					UID:             types.UID("test"),
-					Labels: map[string]string{
-						"tags.datadoghq.com/env":     "dev",
-						"tags.datadoghq.com/version": "1.0.0",
-						"tags.datadoghq.com/service": "my-http-service",
-					},
-					Annotations: map[string]string{
-						"ad.datadoghq.com/service.check_names":  "[\"http_check\"]",
-						"ad.datadoghq.com/service.init_configs": "[{}]",
-						"ad.datadoghq.com/service.instances":    "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
-					},
+				ResourceVersion: "123",
+				UID:             types.UID("test"),
+				Labels: map[string]string{
+					"tags.datadoghq.com/env":     "dev",
+					"tags.datadoghq.com/version": "1.0.0",
+					"tags.datadoghq.com/service": "my-http-service",
+				},
+				Annotations: map[string]string{
+					"ad.datadoghq.com/service.check_names":  "[\"http_check\"]",
+					"ad.datadoghq.com/service.init_configs": "[{}]",
+					"ad.datadoghq.com/service.instances":    "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
 				},
 				Spec: v1.ServiceSpec{
 					ClusterIP: "10.0.0.1",
@@ -531,19 +468,17 @@ func TestHasFilterKubeServices(t *testing.T) {
 		{
 			name: "metrics excluded is true with logs filter",
 			ksvc: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-					UID:             types.UID("test"),
-					Labels: map[string]string{
-						"tags.datadoghq.com/env":     "dev",
-						"tags.datadoghq.com/version": "1.0.0",
-						"tags.datadoghq.com/service": "my-http-service",
-					},
-					Annotations: map[string]string{
-						"ad.datadoghq.com/service.check_names":  "[\"http_check\"]",
-						"ad.datadoghq.com/service.init_configs": "[{}]",
-						"ad.datadoghq.com/service.instances":    "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
-					},
+				ResourceVersion: "123",
+				UID:             types.UID("test"),
+				Labels: map[string]string{
+					"tags.datadoghq.com/env":     "dev",
+					"tags.datadoghq.com/version": "1.0.0",
+					"tags.datadoghq.com/service": "my-http-service",
+				},
+				Annotations: map[string]string{
+					"ad.datadoghq.com/service.check_names":  "[\"http_check\"]",
+					"ad.datadoghq.com/service.init_configs": "[{}]",
+					"ad.datadoghq.com/service.instances":    "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
 				},
 				Spec: v1.ServiceSpec{
 					ClusterIP: "10.0.0.1",
@@ -561,19 +496,17 @@ func TestHasFilterKubeServices(t *testing.T) {
 		{
 			name: "metrics excluded is false with logs filter",
 			ksvc: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-					UID:             types.UID("test"),
-					Labels: map[string]string{
-						"tags.datadoghq.com/env":     "dev",
-						"tags.datadoghq.com/version": "1.0.0",
-						"tags.datadoghq.com/service": "my-http-service",
-					},
-					Annotations: map[string]string{
-						"ad.datadoghq.com/service.check_names":  "[\"http_check\"]",
-						"ad.datadoghq.com/service.init_configs": "[{}]",
-						"ad.datadoghq.com/service.instances":    "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
-					},
+				ResourceVersion: "123",
+				UID:             types.UID("test"),
+				Labels: map[string]string{
+					"tags.datadoghq.com/env":     "dev",
+					"tags.datadoghq.com/version": "1.0.0",
+					"tags.datadoghq.com/service": "my-http-service",
+				},
+				Annotations: map[string]string{
+					"ad.datadoghq.com/service.check_names":  "[\"http_check\"]",
+					"ad.datadoghq.com/service.init_configs": "[{}]",
+					"ad.datadoghq.com/service.instances":    "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
 				},
 				Spec: v1.ServiceSpec{
 					ClusterIP: "10.0.0.1",
@@ -591,19 +524,17 @@ func TestHasFilterKubeServices(t *testing.T) {
 		{
 			name: "global excluded is true",
 			ksvc: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-					UID:             types.UID("test"),
-					Labels: map[string]string{
-						"tags.datadoghq.com/env":     "dev",
-						"tags.datadoghq.com/version": "1.0.0",
-						"tags.datadoghq.com/service": "my-http-service",
-					},
-					Annotations: map[string]string{
-						"ad.datadoghq.com/service.check_names":  "[\"http_check\"]",
-						"ad.datadoghq.com/service.init_configs": "[{}]",
-						"ad.datadoghq.com/service.instances":    "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
-					},
+				ResourceVersion: "123",
+				UID:             types.UID("test"),
+				Labels: map[string]string{
+					"tags.datadoghq.com/env":     "dev",
+					"tags.datadoghq.com/version": "1.0.0",
+					"tags.datadoghq.com/service": "my-http-service",
+				},
+				Annotations: map[string]string{
+					"ad.datadoghq.com/service.check_names":  "[\"http_check\"]",
+					"ad.datadoghq.com/service.init_configs": "[{}]",
+					"ad.datadoghq.com/service.instances":    "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
 				},
 				Spec: v1.ServiceSpec{
 					ClusterIP: "10.0.0.1",
@@ -621,19 +552,17 @@ func TestHasFilterKubeServices(t *testing.T) {
 		{
 			name: "global excluded is false",
 			ksvc: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-					UID:             types.UID("test"),
-					Labels: map[string]string{
-						"tags.datadoghq.com/env":     "dev",
-						"tags.datadoghq.com/version": "1.0.0",
-						"tags.datadoghq.com/service": "my-http-service",
-					},
-					Annotations: map[string]string{
-						"ad.datadoghq.com/service.check_names":  "[\"http_check\"]",
-						"ad.datadoghq.com/service.init_configs": "[{}]",
-						"ad.datadoghq.com/service.instances":    "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
-					},
+				ResourceVersion: "123",
+				UID:             types.UID("test"),
+				Labels: map[string]string{
+					"tags.datadoghq.com/env":     "dev",
+					"tags.datadoghq.com/version": "1.0.0",
+					"tags.datadoghq.com/service": "my-http-service",
+				},
+				Annotations: map[string]string{
+					"ad.datadoghq.com/service.check_names":  "[\"http_check\"]",
+					"ad.datadoghq.com/service.init_configs": "[{}]",
+					"ad.datadoghq.com/service.instances":    "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
 				},
 				Spec: v1.ServiceSpec{
 					ClusterIP: "10.0.0.1",
@@ -677,11 +606,9 @@ func TestKubeServiceFiltering(t *testing.T) {
 		{
 			name: "normal service - not excluded",
 			service: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "normal-service",
-					Namespace: "default",
-					UID:       types.UID("normal-uid"),
-				},
+				Name:      "normal-service",
+				Namespace: "default",
+				UID:       types.UID("normal-uid"),
 				Spec: v1.ServiceSpec{
 					ClusterIP: "10.0.0.1",
 					Ports: []v1.ServicePort{
@@ -695,11 +622,9 @@ func TestKubeServiceFiltering(t *testing.T) {
 		{
 			name: "service in excluded namespace - metrics excluded",
 			service: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "service-in-excluded-ns",
-					Namespace: "excluded-namespace",
-					UID:       types.UID("excluded-ns-uid"),
-				},
+				Name:      "service-in-excluded-ns",
+				Namespace: "excluded-namespace",
+				UID:       types.UID("excluded-ns-uid"),
 				Spec: v1.ServiceSpec{
 					ClusterIP: "10.0.0.2",
 					Ports: []v1.ServicePort{
@@ -713,11 +638,9 @@ func TestKubeServiceFiltering(t *testing.T) {
 		{
 			name: "globally excluded service",
 			service: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "global-excluded",
-					Namespace: "default",
-					UID:       types.UID("global-excluded-uid"),
-				},
+				Name:      "global-excluded",
+				Namespace: "default",
+				UID:       types.UID("global-excluded-uid"),
 				Spec: v1.ServiceSpec{
 					ClusterIP: "10.0.0.3",
 					Ports: []v1.ServicePort{
@@ -731,15 +654,13 @@ func TestKubeServiceFiltering(t *testing.T) {
 		{
 			name: "service with AD annotations - metrics excluded",
 			service: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "ad-excluded",
-					Namespace: "default",
-					UID:       types.UID("ad-excluded-uid"),
-					Annotations: map[string]string{
-						"ad.datadoghq.com/service.check_names": "[\"http_check\"]",
-						"ad.datadoghq.com/metrics_exclude":     "true",
-						"ad.datadoghq.com/exclude":             "false",
-					},
+				Name:      "ad-excluded",
+				Namespace: "default",
+				UID:       types.UID("ad-excluded-uid"),
+				Annotations: map[string]string{
+					"ad.datadoghq.com/service.check_names": "[\"http_check\"]",
+					"ad.datadoghq.com/metrics_exclude":     "true",
+					"ad.datadoghq.com/exclude":             "false",
 				},
 				Spec: v1.ServiceSpec{
 					ClusterIP: "10.0.0.4",
@@ -754,14 +675,12 @@ func TestKubeServiceFiltering(t *testing.T) {
 		{
 			name: "service with global AD exclusion",
 			service: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "ad-global-excluded",
-					Namespace: "default",
-					UID:       types.UID("ad-global-excluded-uid"),
-					Annotations: map[string]string{
-						"ad.datadoghq.com/service.check_names": "[\"http_check\"]",
-						"ad.datadoghq.com/exclude":             "true",
-					},
+				Name:      "ad-global-excluded",
+				Namespace: "default",
+				UID:       types.UID("ad-global-excluded-uid"),
+				Annotations: map[string]string{
+					"ad.datadoghq.com/service.check_names": "[\"http_check\"]",
+					"ad.datadoghq.com/exclude":             "true",
 				},
 				Spec: v1.ServiceSpec{
 					ClusterIP: "10.0.0.5",
@@ -809,13 +728,11 @@ func TestKubeServiceUpdateSendsServiceUpdate(t *testing.T) {
 	}
 
 	ksvc := &v1.Service{
-		ObjectMeta: metav1.ObjectMeta{
-			UID:             types.UID("svc-1"),
-			Name:            "mysvc",
-			Namespace:       "default",
-			ResourceVersion: "1",
-			Labels:          map[string]string{"tags.datadoghq.com/env": "prod"},
-		},
+		UID:             types.UID("svc-1"),
+		Name:            "mysvc",
+		Namespace:       "default",
+		ResourceVersion: "1",
+		Labels:          map[string]string{"tags.datadoghq.com/env": "prod"},
 	}
 	l.createService(ksvc)
 	require.Len(t, newSvc, 1)

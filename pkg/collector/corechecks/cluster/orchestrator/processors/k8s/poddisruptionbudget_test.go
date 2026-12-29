@@ -34,10 +34,8 @@ import (
 func TestPodDisruptionBudgetHandlers_BeforeCacheCheck(t *testing.T) {
 	resourceModel := &model.PodDisruptionBudget{}
 	resource := &policyv1.PodDisruptionBudget{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-pdb",
-			Namespace: "test-ns",
-		},
+		Name:      "test-pdb",
+		Namespace: "test-ns",
 	}
 
 	ctx := processorstest.NewProcessorContextBeforeCacheCheck("policy", "poddisruptionbudgets")
@@ -73,18 +71,16 @@ func TestPodDisruptionBudgetProcessor_Process(t *testing.T) {
 	cfg.KubeClusterName = "test-cluster"
 
 	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-			NodeType:         orchestrator.K8sPodDisruptionBudget,
-			Kind:             "PodDisruptionBudget",
-			APIVersion:       "policy/v1",
-		},
-		APIClient: apiClient,
-		HostName:  "test-host",
+		Cfg:              cfg,
+		Clock:            clock.New(),
+		ClusterID:        "test-cluster-id",
+		MsgGroupID:       1,
+		ManifestProducer: true,
+		NodeType:         orchestrator.K8sPodDisruptionBudget,
+		Kind:             "PodDisruptionBudget",
+		APIVersion:       "policy/v1",
+		APIClient:        apiClient,
+		HostName:         "test-host",
 	}
 
 	// Create processor and process pod disruption budgets
@@ -156,17 +152,15 @@ func createTestPodDisruptionBudget() *policyv1.PodDisruptionBudget {
 	t1 := metav1.NewTime(time.Date(2021, time.April, 16, 14, 31, 0, 0, time.UTC))
 
 	return &policyv1.PodDisruptionBudget{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            "test-pdb",
-			Namespace:       "default",
-			UID:             "test-pdb-uid",
-			ResourceVersion: "1218",
-			Labels: map[string]string{
-				"app": "test-app",
-			},
-			Annotations: map[string]string{
-				"test-annotation": "test-value",
-			},
+		Name:            "test-pdb",
+		Namespace:       "default",
+		UID:             "test-pdb-uid",
+		ResourceVersion: "1218",
+		Labels: map[string]string{
+			"app": "test-app",
+		},
+		Annotations: map[string]string{
+			"test-annotation": "test-value",
 		},
 		Spec: policyv1.PodDisruptionBudgetSpec{
 			MinAvailable:   &iOSI,

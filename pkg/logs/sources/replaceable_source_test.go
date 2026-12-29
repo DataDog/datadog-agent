@@ -77,20 +77,16 @@ func TestReplaceableSourceOnReplace(t *testing.T) {
 		var wg sync.WaitGroup
 
 		for range 4 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				for range 100 {
 					s := NewLogSource("app", &config.LogsConfig{Service: "svc"})
 					src.Replace(s)
 				}
-			}()
+			})
 		}
 
 		for range 4 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				for range 100 {
 					unsub := src.OnReplace(func() {
 						_ = src.Config()
@@ -100,7 +96,7 @@ func TestReplaceableSourceOnReplace(t *testing.T) {
 					unsub()
 					unsub()
 				}
-			}()
+			})
 		}
 
 		wg.Wait()

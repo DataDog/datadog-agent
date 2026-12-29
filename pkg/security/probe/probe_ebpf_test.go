@@ -39,6 +39,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/cgroup"
 	cgroupModel "github.com/DataDog/datadog-agent/pkg/security/resolvers/cgroup/model"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/hash"
+	"github.com/DataDog/datadog-agent/pkg/security/resolvers/inuse"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/mount"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/path"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/process"
@@ -285,47 +286,47 @@ func TestSameProcessAsCached(t *testing.T) {
 	selfPid := uint32(os.Getpid())
 
 	t.Run("self pid with matching cached inode and forktime returns true", func(t *testing.T) {
-		pr := &model.Process{PIDContext: model.PIDContext{Pid: selfPid}}
+		pr := &model.Process{Pid: selfPid}
 		pr.FileEvent.Inode = selfInode
 		pr.ForkTime = selfStart
 		assert.True(t, sameProcessAsCached(pr))
 	})
 
 	t.Run("zero forktime degrades to inode-only and returns true", func(t *testing.T) {
-		pr := &model.Process{PIDContext: model.PIDContext{Pid: selfPid}}
+		pr := &model.Process{Pid: selfPid}
 		pr.FileEvent.Inode = selfInode
 		assert.True(t, sameProcessAsCached(pr))
 	})
 
 	t.Run("self pid with mismatching cached inode returns false", func(t *testing.T) {
-		pr := &model.Process{PIDContext: model.PIDContext{Pid: selfPid}}
+		pr := &model.Process{Pid: selfPid}
 		pr.FileEvent.Inode = 0xdeadbeef
 		pr.ForkTime = selfStart
 		assert.False(t, sameProcessAsCached(pr))
 	})
 
 	t.Run("self pid with mismatching cached forktime returns false", func(t *testing.T) {
-		pr := &model.Process{PIDContext: model.PIDContext{Pid: selfPid}}
+		pr := &model.Process{Pid: selfPid}
 		pr.FileEvent.Inode = selfInode
 		pr.ForkTime = selfStart.Add(-time.Hour)
 		assert.False(t, sameProcessAsCached(pr))
 	})
 
 	t.Run("self pid with forktime just outside tolerance returns false", func(t *testing.T) {
-		pr := &model.Process{PIDContext: model.PIDContext{Pid: selfPid}}
+		pr := &model.Process{Pid: selfPid}
 		pr.FileEvent.Inode = selfInode
 		pr.ForkTime = selfStart.Add(startTimeTolerance + time.Second)
 		assert.False(t, sameProcessAsCached(pr))
 	})
 
 	t.Run("zero cached inode returns false", func(t *testing.T) {
-		pr := &model.Process{PIDContext: model.PIDContext{Pid: selfPid}}
+		pr := &model.Process{Pid: selfPid}
 		pr.ForkTime = selfStart
 		assert.False(t, sameProcessAsCached(pr))
 	})
 
 	t.Run("nonexistent pid returns false", func(t *testing.T) {
-		pr := &model.Process{PIDContext: model.PIDContext{Pid: uint32(math.MaxInt32)}}
+		pr := &model.Process{Pid: uint32(math.MaxInt32)}
 		pr.FileEvent.Inode = selfInode
 		pr.ForkTime = selfStart
 		assert.False(t, sameProcessAsCached(pr))
@@ -396,20 +397,18 @@ func TestEnrichRuleEventSelfPID(t *testing.T) {
 
 	ev := &model.Event{}
 	ev.ProcessContext = &model.ProcessContext{
-		Process: model.Process{
-			PIDContext:    model.PIDContext{Pid: uint32(os.Getpid())},
-			Argv0:         os.Args[0],
-			ForkTime:      selfStart,
-			ArgsTruncated: true,
-			ArgsEntry: &model.ArgsEntry{
-				Values:    []string{os.Args[0], "fake-truncat..."},
-				Truncated: true,
-			},
-			EnvsTruncated: true,
-			EnvsEntry: &model.EnvsEntry{
-				Values:    []string{"FAKE_TRUNCATED_ENV=..."},
-				Truncated: true,
-			},
+		Pid:           uint32(os.Getpid()),
+		Argv0:         os.Args[0],
+		ForkTime:      selfStart,
+		ArgsTruncated: true,
+		ArgsEntry: &model.ArgsEntry{
+			Values:    []string{os.Args[0], "fake-truncat..."},
+			Truncated: true,
+		},
+		EnvsTruncated: true,
+		EnvsEntry: &model.EnvsEntry{
+			Values:    []string{"FAKE_TRUNCATED_ENV=..."},
+			Truncated: true,
 		},
 	}
 	ev.ProcessContext.Process.FileEvent.Inode = selfInode
@@ -450,15 +449,13 @@ func TestEnrichRuleEventGonePID(t *testing.T) {
 
 	ev := &model.Event{}
 	ev.ProcessContext = &model.ProcessContext{
-		Process: model.Process{
-			PIDContext:    model.PIDContext{Pid: uint32(math.MaxInt32)},
-			Comm:          "definitely-not-a-real-process",
-			Argv0:         "/no/such/binary",
-			ArgsTruncated: true,
-			ArgsEntry:     &model.ArgsEntry{Values: []string{fakeArg}, Truncated: true},
-			EnvsTruncated: true,
-			EnvsEntry:     &model.EnvsEntry{Values: []string{fakeEnv}, Truncated: true},
-		},
+		Pid:           uint32(math.MaxInt32),
+		Comm:          "definitely-not-a-real-process",
+		Argv0:         "/no/such/binary",
+		ArgsTruncated: true,
+		ArgsEntry:     &model.ArgsEntry{Values: []string{fakeArg}, Truncated: true},
+		EnvsTruncated: true,
+		EnvsEntry:     &model.EnvsEntry{Values: []string{fakeEnv}, Truncated: true},
 	}
 	ev.ProcessContext.Process.FileEvent.Inode = 0xdeadbeef
 	origArgsEntry := ev.ProcessContext.Process.ArgsEntry
@@ -486,16 +483,14 @@ func TestEnrichRuleEventExeMismatch(t *testing.T) {
 
 	ev := &model.Event{}
 	ev.ProcessContext = &model.ProcessContext{
-		Process: model.Process{
-			PIDContext:    model.PIDContext{Pid: uint32(os.Getpid())},
-			Comm:          "totally-different-binary",
-			Argv0:         "/nope/binary",
-			ForkTime:      selfStartTime(t),
-			ArgsTruncated: true,
-			ArgsEntry:     &model.ArgsEntry{Values: []string{fakeArg}, Truncated: true},
-			EnvsTruncated: true,
-			EnvsEntry:     &model.EnvsEntry{Values: []string{fakeEnv}, Truncated: true},
-		},
+		Pid:           uint32(os.Getpid()),
+		Comm:          "totally-different-binary",
+		Argv0:         "/nope/binary",
+		ForkTime:      selfStartTime(t),
+		ArgsTruncated: true,
+		ArgsEntry:     &model.ArgsEntry{Values: []string{fakeArg}, Truncated: true},
+		EnvsTruncated: true,
+		EnvsEntry:     &model.EnvsEntry{Values: []string{fakeEnv}, Truncated: true},
 	}
 	ev.ProcessContext.Process.FileEvent.Inode = 0xdeadbeef
 	origArgsEntry := ev.ProcessContext.Process.ArgsEntry
@@ -526,16 +521,14 @@ func TestEnrichRuleEventForkTimeMismatch(t *testing.T) {
 
 	ev := &model.Event{}
 	ev.ProcessContext = &model.ProcessContext{
-		Process: model.Process{
-			PIDContext:    model.PIDContext{Pid: uint32(os.Getpid())},
-			Comm:          "stale-incarnation",
-			Argv0:         os.Args[0],
-			ForkTime:      staleStart,
-			ArgsTruncated: true,
-			ArgsEntry:     &model.ArgsEntry{Values: []string{fakeArg}, Truncated: true},
-			EnvsTruncated: true,
-			EnvsEntry:     &model.EnvsEntry{Values: []string{fakeEnv}, Truncated: true},
-		},
+		Pid:           uint32(os.Getpid()),
+		Comm:          "stale-incarnation",
+		Argv0:         os.Args[0],
+		ForkTime:      staleStart,
+		ArgsTruncated: true,
+		ArgsEntry:     &model.ArgsEntry{Values: []string{fakeArg}, Truncated: true},
+		EnvsTruncated: true,
+		EnvsEntry:     &model.EnvsEntry{Values: []string{fakeEnv}, Truncated: true},
 	}
 	ev.ProcessContext.Process.FileEvent.Inode = selfInode
 	origArgsEntry := ev.ProcessContext.Process.ArgsEntry
@@ -788,6 +781,19 @@ func TestProcfsScript(t *testing.T) {
 			assert.Equal(t, tt.want, procfsScript(entry))
 		})
 	}
+}
+
+// TestCreditScript checks that the replay leaves the stats of a script to the
+// usage recorder, where one runs.
+func TestCreditScript(t *testing.T) {
+	p := &EBPFProbe{Resolvers: &resolvers.EBPFResolvers{}}
+	entry := &model.ProcessCacheEntry{}
+	entry.Pid, entry.ContainerContext.ContainerID = 42, "c1"
+	p.creditScript(entry, "/opt/app/daemon.py")
+	recorder := inuse.NewTestRecorder()
+	p.Resolvers.UsageRecorder = recorder
+	p.creditScript(entry, "/opt/app/daemon.py")
+	assert.Equal(t, map[uint32]string{42: "/opt/app/daemon.py"}, recorder.WaitingScripts())
 }
 
 type fakeContainerTagger struct {
@@ -1278,13 +1284,11 @@ func TestResolveMountSourcePath(t *testing.T) {
 			ev := model.NewFakeEvent()
 			ev.FieldHandlers = fh
 			ev.Mount = model.MountEvent{
-				Mount: model.Mount{
-					MountID:        tc.mountID,
-					ParentPathKey:  model.PathKey{MountID: tc.parentMountID},
-					BindSrcMountID: tc.bindSrcMountID,
-					MountPointStr:  tc.mountPointStr,
-					RootStr:        tc.rootStr,
-				},
+				MountID:        tc.mountID,
+				ParentPathKey:  model.PathKey{MountID: tc.parentMountID},
+				BindSrcMountID: tc.bindSrcMountID,
+				MountPointStr:  tc.mountPointStr,
+				RootStr:        tc.rootStr,
 			}
 			require.NoError(t, mr.Insert(ev.Mount.Mount))
 
@@ -1309,13 +1313,11 @@ func TestResolveMountPathsAfterFailedLookup(t *testing.T) {
 	ev := model.NewFakeEvent()
 	ev.FieldHandlers = fh
 	ev.Mount = model.MountEvent{
-		Mount: model.Mount{
-			MountID:        11,
-			ParentPathKey:  model.PathKey{MountID: 1},
-			BindSrcMountID: 10,
-			MountPointStr:  "/dst",
-			RootStr:        "/src",
-		},
+		MountID:        11,
+		ParentPathKey:  model.PathKey{MountID: 1},
+		BindSrcMountID: 10,
+		MountPointStr:  "/dst",
+		RootStr:        "/src",
 	}
 
 	assert.Empty(t, fh.ResolveMountPointPath(ev, &ev.Mount))

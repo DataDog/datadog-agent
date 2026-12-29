@@ -215,7 +215,7 @@ func ExpandSyscallProbesSelector(UID string, section string, fentry bool, flag i
 	}
 
 	for _, esection := range expandSyscallSections(section, fentry, flag, compat...) {
-		selector := &manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{UID: UID, EBPFFuncName: getFunctionNameFromSection(esection)}}
+		selector := &manager.ProbeSelector{UID: UID, EBPFFuncName: getFunctionNameFromSection(esection)}
 		selectors = append(selectors, selector)
 	}
 

@@ -33,22 +33,31 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// sbomgenCmd returns the command that runs sbomgen with args.
+// sbomgenCmd returns the command that runs sbomgen with args, in a TMPDIR
+// of its own that sbomgen must leave empty.
 func sbomgenCmd(t *testing.T, args ...string) *exec.Cmd {
 	t.Helper()
 	exe, err := os.Executable()
 	require.NoError(t, err)
+	tmp := t.TempDir()
+	t.Cleanup(func() {
+		entries, err := os.ReadDir(tmp)
+		require.NoError(t, err)
+		var names []string
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		assert.Empty(t, names, "left in TMPDIR")
+	})
 	cmd := exec.Command(exe, args...)
-	// Trivy leaves a directory in TMPDIR at each scan.
-	cmd.Env = append(os.Environ(), runMainEnv+"=1", "TMPDIR="+t.TempDir())
+	cmd.Env = append(os.Environ(), runMainEnv+"=1", "TMPDIR="+tmp)
 	return cmd
 }
 
 // exitCode returns the exit status of a command whose Run returned err.
 func exitCode(t *testing.T, err error) int {
 	t.Helper()
-	var exit *exec.ExitError
-	if errors.As(err, &exit) {
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
 		return exit.ExitCode()
 	}
 	require.NoError(t, err)
@@ -149,6 +158,7 @@ func TestOutput(t *testing.T) {
 			args := slices.Concat(tt.args, []string{"--analyzers", "os", "--cpuprofile", profile, "fs", root})
 			code, stdout, stderr := runSbomgen(t, args...)
 			require.Equal(t, 0, code, "stderr: %s", stderr)
+			assert.NotContains(t, stderr, "Error:")
 			assert.True(t, strings.HasSuffix(stdout, "\n"), "stdout: %s", stdout)
 			bom, ok := strings.CutPrefix(stdout, "sbom: ")
 			require.True(t, ok, "stdout: %s", stdout)

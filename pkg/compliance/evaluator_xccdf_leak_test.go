@@ -24,5 +24,6 @@ func TestOSCAPIOEvaluateStopsGoroutines(t *testing.T) {
 	if want := []string{"a_pass passed", "d_fail failed"}; !slices.Equal(got, want) {
 		t.Errorf("evaluate(%q) = %q, want %q", ids, got, want)
 	}
-	goleak.VerifyNone(t, ignore)
+	// On Windows, Go pools idle workers for synchronous pipe I/O.
+	goleak.VerifyNone(t, ignore, goleak.IgnoreTopFunction("internal/poll.(*syncIOWorkerState).run"))
 }

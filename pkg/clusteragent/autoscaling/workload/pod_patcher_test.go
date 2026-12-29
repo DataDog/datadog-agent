@@ -8,12 +8,10 @@
 package workload
 
 import (
-	"context"
 	"errors"
 	"testing"
 
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
@@ -220,11 +218,9 @@ func patcherTestStoreWithData() *store {
 		Namespace: "ns1",
 		Name:      "autoscaler-burstable",
 		UpstreamCR: &datadoghq.DatadogPodAutoscaler{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace:   "ns1",
-				Name:        "autoscaler-burstable",
-				Annotations: map[string]string{model.PreviewAnnotationKey: `{"burstable":true}`},
-			},
+			Namespace:   "ns1",
+			Name:        "autoscaler-burstable",
+			Annotations: map[string]string{model.PreviewAnnotationKey: `{"burstable":true}`},
 			Spec: datadoghq.DatadogPodAutoscalerSpec{
 				TargetRef: autoscalingv2.CrossVersionObjectReference{
 					Kind:       "Deployment",
@@ -261,7 +257,7 @@ func patcherTestStoreWithData() *store {
 			},
 			Constraints: &datadoghqcommon.DatadogPodAutoscalerConstraints{
 				Containers: []datadoghqcommon.DatadogPodAutoscalerContainerConstraints{
-					{Name: "*", Enabled: pointer.Ptr(true)},
+					{Name: "*", Enabled: new(true)},
 				},
 			},
 		},
@@ -505,7 +501,7 @@ func TestPatcherApplyRecommendations(t *testing.T) {
 				Spec: corev1.PodSpec{
 					InitContainers: []corev1.Container{{
 						Name:          "init-sidecar-container",
-						RestartPolicy: pointer.Ptr(corev1.ContainerRestartPolicyAlways),
+						RestartPolicy: new(corev1.ContainerRestartPolicyAlways),
 						Resources: corev1.ResourceRequirements{
 							Limits:   corev1.ResourceList{"cpu": resource.MustParse("100m")},
 							Requests: corev1.ResourceList{"memory": resource.MustParse("64Mi")},
@@ -539,7 +535,7 @@ func TestPatcherApplyRecommendations(t *testing.T) {
 					InitContainers: []corev1.Container{
 						{
 							Name:          "init-sidecar-container",
-							RestartPolicy: pointer.Ptr(corev1.ContainerRestartPolicyAlways),
+							RestartPolicy: new(corev1.ContainerRestartPolicyAlways),
 							Resources: corev1.ResourceRequirements{
 								Limits:   corev1.ResourceList{"cpu": resource.MustParse("300m")},
 								Requests: corev1.ResourceList{"memory": resource.MustParse("128Mi")},
@@ -571,7 +567,7 @@ func TestPatcherApplyRecommendations(t *testing.T) {
 				Spec: corev1.PodSpec{
 					InitContainers: []corev1.Container{{
 						Name:          "init-sidecar-container",
-						RestartPolicy: pointer.Ptr(corev1.ContainerRestartPolicyAlways),
+						RestartPolicy: new(corev1.ContainerRestartPolicyAlways),
 					}},
 					Containers: []corev1.Container{{
 						Name: "main-container",
@@ -600,7 +596,7 @@ func TestPatcherApplyRecommendations(t *testing.T) {
 				Spec: corev1.PodSpec{
 					InitContainers: []corev1.Container{{
 						Name:          "init-sidecar-container",
-						RestartPolicy: pointer.Ptr(corev1.ContainerRestartPolicyAlways),
+						RestartPolicy: new(corev1.ContainerRestartPolicyAlways),
 						Resources: corev1.ResourceRequirements{
 							Limits:   corev1.ResourceList{"cpu": resource.MustParse("300m")},
 							Requests: corev1.ResourceList{"memory": resource.MustParse("128Mi")},
@@ -635,7 +631,7 @@ func TestPatcherApplyRecommendations(t *testing.T) {
 				Spec: corev1.PodSpec{
 					InitContainers: []corev1.Container{{
 						Name:          "init-sidecar-container",
-						RestartPolicy: pointer.Ptr(corev1.ContainerRestartPolicyAlways),
+						RestartPolicy: new(corev1.ContainerRestartPolicyAlways),
 						Resources: corev1.ResourceRequirements{
 							Limits:   corev1.ResourceList{"cpu": resource.MustParse("300m")},
 							Requests: corev1.ResourceList{"memory": resource.MustParse("128Mi")},
@@ -668,7 +664,7 @@ func TestPatcherApplyRecommendations(t *testing.T) {
 				Spec: corev1.PodSpec{
 					InitContainers: []corev1.Container{{
 						Name:          "init-sidecar-container",
-						RestartPolicy: pointer.Ptr(corev1.ContainerRestartPolicyAlways),
+						RestartPolicy: new(corev1.ContainerRestartPolicyAlways),
 						Resources: corev1.ResourceRequirements{
 							Limits:   corev1.ResourceList{"cpu": resource.MustParse("300m")},
 							Requests: corev1.ResourceList{"memory": resource.MustParse("128Mi")},
@@ -765,7 +761,7 @@ func TestPatcherApplyRecommendations(t *testing.T) {
 				Spec: corev1.PodSpec{
 					InitContainers: []corev1.Container{{
 						Name:          "init-sidecar-container",
-						RestartPolicy: pointer.Ptr(corev1.ContainerRestartPolicyAlways),
+						RestartPolicy: new(corev1.ContainerRestartPolicyAlways),
 						Resources: corev1.ResourceRequirements{
 							Limits:   corev1.ResourceList{"cpu": resource.MustParse("200m")},
 							Requests: corev1.ResourceList{"memory": resource.MustParse("128Mi")},
@@ -798,7 +794,7 @@ func TestPatcherApplyRecommendations(t *testing.T) {
 				Spec: corev1.PodSpec{
 					InitContainers: []corev1.Container{{
 						Name:          "init-sidecar-container",
-						RestartPolicy: pointer.Ptr(corev1.ContainerRestartPolicyAlways),
+						RestartPolicy: new(corev1.ContainerRestartPolicyAlways),
 						Resources: corev1.ResourceRequirements{
 							Limits:   corev1.ResourceList{"cpu": resource.MustParse("400m")},
 							Requests: corev1.ResourceList{"memory": resource.MustParse("256Mi")},
@@ -1058,15 +1054,13 @@ func TestFindAutoscaler(t *testing.T) {
 		{
 			name: "Pod with directly deployment owner should return nil",
 			pod: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "ns",
-					Name:      "pod1",
-					OwnerReferences: []metav1.OwnerReference{
-						{
-							Kind:       "Deployment",
-							Name:       "deployment",
-							APIVersion: "apps/v1",
-						},
+				Namespace: "ns",
+				Name:      "pod1",
+				OwnerReferences: []metav1.OwnerReference{
+					{
+						Kind:       "Deployment",
+						Name:       "deployment",
+						APIVersion: "apps/v1",
 					},
 				},
 			},
@@ -1076,15 +1070,13 @@ func TestFindAutoscaler(t *testing.T) {
 		{
 			name: "Pod with owner but no matching autoscaler should return nil",
 			pod: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "ns",
-					Name:      "pod1",
-					OwnerReferences: []metav1.OwnerReference{
-						{
-							Kind:       "ReplicaSet",
-							Name:       "rs1",
-							APIVersion: "apps/v1",
-						},
+				Namespace: "ns",
+				Name:      "pod1",
+				OwnerReferences: []metav1.OwnerReference{
+					{
+						Kind:       "ReplicaSet",
+						Name:       "rs1",
+						APIVersion: "apps/v1",
 					},
 				},
 			},
@@ -1094,15 +1086,13 @@ func TestFindAutoscaler(t *testing.T) {
 		{
 			name: "Pod with owner and matching autoscaler should return the autoscaler",
 			pod: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "ns1",
-					Name:      "pod1",
-					OwnerReferences: []metav1.OwnerReference{
-						{
-							Kind:       "ReplicaSet",
-							Name:       "test-deployment-968f49d86",
-							APIVersion: "apps/v1",
-						},
+				Namespace: "ns1",
+				Name:      "pod1",
+				OwnerReferences: []metav1.OwnerReference{
+					{
+						Kind:       "ReplicaSet",
+						Name:       "test-deployment-968f49d86",
+						APIVersion: "apps/v1",
 					},
 				},
 			},
@@ -1112,15 +1102,13 @@ func TestFindAutoscaler(t *testing.T) {
 		{
 			name: "Pod with owner and multiple matching autoscalers should return an error",
 			pod: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "ns2",
-					Name:      "pod2",
-					OwnerReferences: []metav1.OwnerReference{
-						{
-							Kind:       "ReplicaSet",
-							Name:       "duplicate-target",
-							APIVersion: "apps/v1",
-						},
+				Namespace: "ns2",
+				Name:      "pod2",
+				OwnerReferences: []metav1.OwnerReference{
+					{
+						Kind:       "ReplicaSet",
+						Name:       "duplicate-target",
+						APIVersion: "apps/v1",
 					},
 				},
 			},
@@ -1130,15 +1118,13 @@ func TestFindAutoscaler(t *testing.T) {
 		{
 			name: "Pod with owner and multiple matching autoscalers with different apply policies should return the Apply autoscaler",
 			pod: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "ns5",
-					Name:      "pod5",
-					OwnerReferences: []metav1.OwnerReference{
-						{
-							Kind:       "ReplicaSet",
-							Name:       "mixed-mode-target",
-							APIVersion: "apps/v1",
-						},
+				Namespace: "ns5",
+				Name:      "pod5",
+				OwnerReferences: []metav1.OwnerReference{
+					{
+						Kind:       "ReplicaSet",
+						Name:       "mixed-mode-target",
+						APIVersion: "apps/v1",
 					},
 				},
 			},
@@ -1148,10 +1134,8 @@ func TestFindAutoscaler(t *testing.T) {
 		{
 			name: "Pod without owner",
 			pod: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "ns2",
-					Name:      "pod2",
-				},
+				Namespace: "ns2",
+				Name:      "pod2",
 			},
 			expectedAutoscalerID: "",
 			expectedError:        nil,
@@ -1159,19 +1143,17 @@ func TestFindAutoscaler(t *testing.T) {
 		{
 			name: "Pod owned by replicaset managed by rollout",
 			pod: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "ns3",
-					Name:      "pod3",
-					OwnerReferences: []metav1.OwnerReference{
-						{
-							Kind:       "ReplicaSet",
-							Name:       "my-rollout-9b8dc4bd6",
-							APIVersion: "apps/v1",
-						},
+				Namespace: "ns3",
+				Name:      "pod3",
+				OwnerReferences: []metav1.OwnerReference{
+					{
+						Kind:       "ReplicaSet",
+						Name:       "my-rollout-9b8dc4bd6",
+						APIVersion: "apps/v1",
 					},
-					Labels: map[string]string{
-						kubernetes.ArgoRolloutLabelKey: "9b8dc4bd6",
-					},
+				},
+				Labels: map[string]string{
+					kubernetes.ArgoRolloutLabelKey: "9b8dc4bd6",
 				},
 			},
 			expectedAutoscalerID: "ns3/autoscaler1",
@@ -1180,15 +1162,13 @@ func TestFindAutoscaler(t *testing.T) {
 		{
 			name: "Pod owned by statefulset",
 			pod: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "ns4",
-					Name:      "my-statefulset-0",
-					OwnerReferences: []metav1.OwnerReference{
-						{
-							Kind:       kubernetes.StatefulSetKind,
-							Name:       "my-statefulset",
-							APIVersion: "apps/v1",
-						},
+				Namespace: "ns4",
+				Name:      "my-statefulset-0",
+				OwnerReferences: []metav1.OwnerReference{
+					{
+						Kind:       kubernetes.StatefulSetKind,
+						Name:       "my-statefulset",
+						APIVersion: "apps/v1",
 					},
 				},
 			},
@@ -1363,6 +1343,57 @@ func TestPatchContainerResources(t *testing.T) {
 			expectedLimits:   corev1.ResourceList{"memory": resource.MustParse("512Mi")},
 			expectedRequests: corev1.ResourceList{"cpu": resource.MustParse("250m"), "memory": resource.MustParse("256Mi")},
 		},
+		{
+			name: "requests above the container limits are capped when the recommendation has no limits",
+			recommendation: datadoghqcommon.DatadogPodAutoscalerContainerResources{
+				Name:     "test-container",
+				Requests: corev1.ResourceList{"cpu": resource.MustParse("2"), "memory": resource.MustParse("2Gi")},
+			},
+			container: &corev1.Container{
+				Name: "test-container",
+				Resources: corev1.ResourceRequirements{
+					Limits:   corev1.ResourceList{"cpu": resource.MustParse("1"), "memory": resource.MustParse("1Gi")},
+					Requests: corev1.ResourceList{"cpu": resource.MustParse("500m"), "memory": resource.MustParse("512Mi")},
+				},
+			},
+			expectedPatched:  true,
+			expectedLimits:   corev1.ResourceList{"cpu": resource.MustParse("1"), "memory": resource.MustParse("1Gi")},
+			expectedRequests: corev1.ResourceList{"cpu": resource.MustParse("1"), "memory": resource.MustParse("1Gi")},
+		},
+		{
+			name: "removed CPU limit does not cap the CPU request, memory is still capped",
+			recommendation: datadoghqcommon.DatadogPodAutoscalerContainerResources{
+				Name:     "test-container",
+				Limits:   corev1.ResourceList{"cpu": removeLimitSentinel},
+				Requests: corev1.ResourceList{"cpu": resource.MustParse("2"), "memory": resource.MustParse("2Gi")},
+			},
+			container: &corev1.Container{
+				Name: "test-container",
+				Resources: corev1.ResourceRequirements{
+					Limits: corev1.ResourceList{"cpu": resource.MustParse("1"), "memory": resource.MustParse("1Gi")},
+				},
+			},
+			expectedPatched:  true,
+			expectedLimits:   corev1.ResourceList{"memory": resource.MustParse("1Gi")},
+			expectedRequests: corev1.ResourceList{"cpu": resource.MustParse("2"), "memory": resource.MustParse("1Gi")},
+		},
+		{
+			name: "existing request is lowered to a recommended limit below it",
+			recommendation: datadoghqcommon.DatadogPodAutoscalerContainerResources{
+				Name:   "test-container",
+				Limits: corev1.ResourceList{"memory": resource.MustParse("512Mi")},
+			},
+			container: &corev1.Container{
+				Name: "test-container",
+				Resources: corev1.ResourceRequirements{
+					Limits:   corev1.ResourceList{"memory": resource.MustParse("1Gi")},
+					Requests: corev1.ResourceList{"memory": resource.MustParse("1Gi")},
+				},
+			},
+			expectedPatched:  true,
+			expectedLimits:   corev1.ResourceList{"memory": resource.MustParse("512Mi")},
+			expectedRequests: corev1.ResourceList{"memory": resource.MustParse("512Mi")},
+		},
 	}
 
 	for _, tt := range tests {
@@ -1439,7 +1470,7 @@ func TestPatchPod(t *testing.T) {
 					InitContainers: []corev1.Container{
 						{
 							Name:          "init-sidecar",
-							RestartPolicy: pointer.Ptr(corev1.ContainerRestartPolicyAlways),
+							RestartPolicy: new(corev1.ContainerRestartPolicyAlways),
 							Resources: corev1.ResourceRequirements{
 								Limits:   corev1.ResourceList{"cpu": resource.MustParse("100m")},
 								Requests: corev1.ResourceList{"memory": resource.MustParse("64Mi")},
@@ -1598,14 +1629,12 @@ func TestObservedPodCallback(t *testing.T) {
 	)
 
 	pod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{ID: "uid-123"},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      podName,
-			Namespace: namespace,
-			Annotations: map[string]string{
-				model.AutoscalerIDAnnotation:     autoscalerID,
-				model.RecommendationIDAnnotation: recoID,
-			},
+		ID:        "uid-123",
+		Name:      podName,
+		Namespace: namespace,
+		Annotations: map[string]string{
+			model.AutoscalerIDAnnotation:     autoscalerID,
+			model.RecommendationIDAnnotation: recoID,
 		},
 	}
 
@@ -1621,7 +1650,7 @@ func TestObservedPodCallback(t *testing.T) {
 			eventRecorder: fakeRecorder,
 		}
 
-		pa.observedPodCallback(context.Background(), pod)
+		pa.observedPodCallback(t.Context(), pod)
 
 		// Verify the patch was applied via the fake client actions
 		actions := fakeCl.Actions()
@@ -1650,7 +1679,7 @@ func TestObservedPodCallback(t *testing.T) {
 			eventRecorder: fakeRecorder,
 		}
 
-		pa.observedPodCallback(context.Background(), pod)
+		pa.observedPodCallback(t.Context(), pod)
 
 		assert.Empty(t, fakeCl.Actions(), "expected no API calls when not leader")
 		assert.Empty(t, fakeRecorder.Events, "expected no events when not leader")
@@ -1748,15 +1777,13 @@ func TestApplyRecommendations_NonSidecarInitContainers(t *testing.T) {
 	item.Upsert(pai, "test")
 
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: "ns1",
-			Name:      "pod1",
-			OwnerReferences: []metav1.OwnerReference{{
-				Kind:       "ReplicaSet",
-				Name:       "init-deploy-968f49d86",
-				APIVersion: "apps/v1",
-			}},
-		},
+		Namespace: "ns1",
+		Name:      "pod1",
+		OwnerReferences: []metav1.OwnerReference{{
+			Kind:       "ReplicaSet",
+			Name:       "init-deploy-968f49d86",
+			APIVersion: "apps/v1",
+		}},
 		Spec: corev1.PodSpec{
 			InitContainers: []corev1.Container{{
 				Name: "setup-init",

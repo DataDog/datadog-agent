@@ -140,7 +140,7 @@ func errorMetric(errType string) datadogV2.MetricPayload {
 				Type:   datadogV2.METRICINTAKETYPE_COUNT.Ptr(),
 				Points: []datadogV2.MetricPoint{
 					{
-						Timestamp: datadog.PtrInt64(time.Now().Unix()),
+						Timestamp: new(time.Now().Unix()),
 						Value:     datadog.PtrFloat64(1),
 					},
 				},

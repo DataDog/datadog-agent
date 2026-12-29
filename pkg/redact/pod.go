@@ -3,14 +3,17 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-//go:build kubeapiserver
-
 package redact
 
 import (
 	v1 "k8s.io/api/core/v1"
 
 	"github.com/DataDog/datadog-agent/pkg/util/log"
+)
+
+const (
+	redactedAnnotationValue = "-"
+	redactedSecret          = "********"
 )
 
 // RemoveSensitiveAnnotationsAndLabels redacts sensitive annotations and labels like the whole

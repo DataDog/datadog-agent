@@ -30,19 +30,15 @@ func TestConvertWorkloadmetaPodToK8sPod(t *testing.T) {
 	now := time.Now()
 
 	wmetaPod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   "12345",
+		Kind:      workloadmeta.KindKubernetesPod,
+		ID:        "12345",
+		Name:      "test-pod",
+		Namespace: "default",
+		Annotations: map[string]string{
+			"annotation-key": "annotation-value",
 		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "test-pod",
-			Namespace: "default",
-			Annotations: map[string]string{
-				"annotation-key": "annotation-value",
-			},
-			Labels: map[string]string{
-				"label-key": "label-value",
-			},
+		Labels: map[string]string{
+			"label-key": "label-value",
 		},
 		Owners: []workloadmeta.KubernetesPodOwner{
 			{
@@ -141,25 +137,17 @@ func TestConvertWorkloadmetaPodToK8sPod(t *testing.T) {
 	}
 
 	wmetaInitContainer := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   "init-container-id",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "init-container",
-			Namespace: "default",
-		},
+		Kind:      workloadmeta.KindContainer,
+		ID:        "init-container-id",
+		Name:      "init-container",
+		Namespace: "default",
 	}
 
 	wmetaContainer := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   "main-container-id",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "main-container",
-			Namespace: "default",
-		},
+		Kind:      workloadmeta.KindContainer,
+		ID:        "main-container-id",
+		Name:      "main-container",
+		Namespace: "default",
 		EnvVars: map[string]string{
 			"SOME_ENV": "some_env_value",
 		},
@@ -194,27 +182,23 @@ func TestConvertWorkloadmetaPodToK8sPod(t *testing.T) {
 	}
 
 	expectedPod := &corev1.Pod{
-		TypeMeta: metav1.TypeMeta{
-			Kind: "Pod",
+		Kind:              "Pod",
+		Name:              "test-pod",
+		UID:               types.UID("12345"),
+		Namespace:         "default",
+		CreationTimestamp: metav1.NewTime(now),
+		DeletionTimestamp: &metav1.Time{Time: now},
+		Annotations: map[string]string{
+			"annotation-key": "annotation-value",
 		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:              "test-pod",
-			UID:               types.UID("12345"),
-			Namespace:         "default",
-			CreationTimestamp: metav1.NewTime(now),
-			DeletionTimestamp: &metav1.Time{Time: now},
-			Annotations: map[string]string{
-				"annotation-key": "annotation-value",
-			},
-			Labels: map[string]string{
-				"label-key": "label-value",
-			},
-			OwnerReferences: []metav1.OwnerReference{
-				{
-					Kind:       "ReplicaSet",
-					Name:       "rs1",
-					Controller: new(true),
-				},
+		Labels: map[string]string{
+			"label-key": "label-value",
+		},
+		OwnerReferences: []metav1.OwnerReference{
+			{
+				Kind:       "ReplicaSet",
+				Name:       "rs1",
+				Controller: new(true),
 			},
 		},
 		Spec: corev1.PodSpec{
@@ -273,11 +257,9 @@ func TestConvertWorkloadmetaPodToK8sPod(t *testing.T) {
 			Volumes: []corev1.Volume{
 				{
 					Name: "volume1",
-					VolumeSource: corev1.VolumeSource{
-						PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
-							ClaimName: "some-claim",
-							ReadOnly:  true,
-						},
+					PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
+						ClaimName: "some-claim",
+						ReadOnly:  true,
 					},
 				},
 			},

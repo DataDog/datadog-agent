@@ -505,14 +505,12 @@ func createConfigMapListWatch(metadataClient metadata.Interface, gvr schema.Grou
 			configMapList := &corev1.ConfigMapList{}
 			for _, item := range result.Items {
 				configMapList.Items = append(configMapList.Items, corev1.ConfigMap{
-					ObjectMeta: v1.ObjectMeta{
-						Name:            item.GetName(),
-						Namespace:       item.GetNamespace(),
-						UID:             item.GetUID(),
-						ResourceVersion: item.GetResourceVersion(),
-						Labels:          item.GetLabels(),
-						Annotations:     item.GetAnnotations(),
-					},
+					Name:            item.GetName(),
+					Namespace:       item.GetNamespace(),
+					UID:             item.GetUID(),
+					ResourceVersion: item.GetResourceVersion(),
+					Labels:          item.GetLabels(),
+					Annotations:     item.GetAnnotations(),
 				})
 			}
 
@@ -535,14 +533,12 @@ func createConfigMapListWatch(metadataClient metadata.Interface, gvr schema.Grou
 				}
 
 				configMap := &corev1.ConfigMap{
-					ObjectMeta: v1.ObjectMeta{
-						Name:            partialObject.GetName(),
-						Namespace:       partialObject.GetNamespace(),
-						UID:             partialObject.GetUID(),
-						ResourceVersion: partialObject.GetResourceVersion(),
-						Labels:          partialObject.GetLabels(),
-						Annotations:     partialObject.GetAnnotations(),
-					},
+					Name:            partialObject.GetName(),
+					Namespace:       partialObject.GetNamespace(),
+					UID:             partialObject.GetUID(),
+					ResourceVersion: partialObject.GetResourceVersion(),
+					Labels:          partialObject.GetLabels(),
+					Annotations:     partialObject.GetAnnotations(),
 				}
 
 				event.Object = configMap

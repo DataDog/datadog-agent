@@ -4,10 +4,9 @@ import threading
 
 
 class MetricsHandler(http.server.BaseHTTPRequestHandler):
-    # The real krakend metrics endpoint. Deliberately NOT on 9090 (see
-    # below) so that the test proves discover_config actually probes
-    # and picks the right port among several exposed ones, rather
-    # than trivially succeeding because there's only one candidate.
+    # The real krakend metrics endpoint, on krakend's discovery port_hints
+    # port (9090). Config discovery only probes an integration's hinted
+    # ports, so this must stay on 9090 for krakend to be discovered.
     BODY = (
         b"# HELP krakend_requests_total Total requests.\n"
         b"# TYPE krakend_requests_total counter\n"
@@ -29,10 +28,10 @@ class MetricsHandler(http.server.BaseHTTPRequestHandler):
 
 
 class DummyHandler(http.server.BaseHTTPRequestHandler):
-    # A decoy endpoint on krakend's default metrics port (9090) that
-    # is NOT valid krakend/openmetrics output. If config discovery
-    # picked a port blindly instead of probing and validating each
-    # candidate, it would pick this one and the test would fail.
+    # A decoy endpoint on an unhinted port (9091) that is NOT valid
+    # krakend/openmetrics output. The container exposes it alongside
+    # 9090, so if config discovery picked an exposed port other than
+    # krakend's hinted one, it would pick this one and the test would fail.
     BODY = b"not krakend metrics\n"
 
     def do_GET(self):
@@ -71,8 +70,8 @@ class HaproxyMetricsHandler(http.server.BaseHTTPRequestHandler):
 
 
 for port, handler in (
-    (9090, DummyHandler),
-    (9091, MetricsHandler),
+    (9090, MetricsHandler),
+    (9091, DummyHandler),
     (8404, HaproxyMetricsHandler),
 ):
     threading.Thread(

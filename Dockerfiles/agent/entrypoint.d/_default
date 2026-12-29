@@ -1,4 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# s6 starts the data-plane service next to the core Agent, and S6_KEEP_ENV passes this environment
+# to every service, so data_plane.enabled defaults to true for all of them. Not when the image has
+# no runnable data-plane service, or a down file holds it stopped.
+if [[ -f /etc/services.d/data-plane/run && -x /etc/services.d/data-plane/run && ! -e /etc/services.d/data-plane/down ]]; then
+    export DOCKER_DD_DATA_PLANE_SUPERVISED=true
+fi
+
 exec /init

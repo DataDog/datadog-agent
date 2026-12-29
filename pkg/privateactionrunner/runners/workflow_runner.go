@@ -35,8 +35,8 @@ import (
 const (
 	minBackoff               = time.Second
 	maxBackoff               = 3 * time.Minute
-	waitBeforeRetry          = 5 * time.Minute
-	maxAttempts              = 20
+	retryCooldown            = 5 * time.Minute
+	retryAttemptsPerCycle    = 20
 	defaultPollInterval      = time.Second
 	defaultHeartbeatInterval = 20 * time.Second
 )
@@ -161,12 +161,12 @@ func (n *WorkflowRunner) run(parentCtx context.Context) {
 
 	logger.Info("Starting loop")
 
-	breaker := util.NewCircuitBreaker(
+	retry := util.NewBackoffRetry(
 		"wf-par-polling",
 		minBackoff,
 		maxBackoff,
-		waitBeforeRetry,
-		maxAttempts,
+		retryCooldown,
+		retryAttemptsPerCycle,
 	)
 
 	for {
@@ -179,7 +179,7 @@ func (n *WorkflowRunner) run(parentCtx context.Context) {
 
 		var task *types.Task
 		var retryAfterDuration time.Duration
-		breaker.Do(
+		retry.Do(
 			pollCtx,
 			func() error {
 				dequeuedTask, retryAfter, err := n.opmsClient.DequeueTask(pollCtx)
@@ -294,6 +294,7 @@ func (n *WorkflowRunner) publishFailure(ctx context.Context, task *types.Task, e
 		inputError.ErrorCode,
 		inputError.Message,
 		inputError.ExternalMessage,
+		task.SystemsOutput(),
 	)
 	if err != nil {
 		logger.Error("publish failure error: unable to publish workflow task failure", log.ErrorField(err))
@@ -314,6 +315,7 @@ func (n *WorkflowRunner) publishSuccess(ctx context.Context, task *types.Task, o
 		task.GetFQN(),
 		output,
 		"",
+		task.SystemsOutput(),
 	)
 	if err != nil {
 		logger.Error("publish success error: unable to publish workflow task success", log.ErrorField(err))

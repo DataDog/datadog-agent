@@ -111,6 +111,16 @@ func (c *ntmConfig) processDeprecation(tree *nodeImpl, deprecatedValues map[stri
 			if val, ok := deprecatedValues[oldName]; ok {
 				// deprecated names are sorted by priority, we stop backporting the value after finding one
 				if alreadyFound == "" {
+					// Coerce the value to the type of the new setting, as loadYamlInto does for
+					// settings under their current name (e.g. a quoted "true" for a boolean). Maps are left
+					// as they are.
+					if val != nil {
+						if defaultNode := c.leafAtPathFromNode(newName, c.defaults); defaultNode != missingLeaf {
+							if converted, err := basic.ConvertToDefaultType(val, defaultNode.Get(), false); err == nil {
+								val = converted
+							}
+						}
+					}
 					tree.setAt(newName, val, source, copyOnWrite) // nolint:errcheck
 					alreadyFound = oldName
 					c.warnings = append(c.warnings,

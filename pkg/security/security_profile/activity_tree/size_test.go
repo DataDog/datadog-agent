@@ -63,7 +63,7 @@ func newSizeTestProcessNode(name string) *ProcessNode {
 // newFileOpenEvent returns the smallest event payload that drives InsertFileEvent.
 func newFileOpenEvent(path string) *model.Event {
 	return &model.Event{
-		BaseEvent: model.BaseEvent{FieldHandlers: &model.FakeFieldHandlers{}},
+		FieldHandlers: &model.FakeFieldHandlers{},
 		Open: model.OpenEvent{
 			File: model.FileEvent{IsPathnameStrResolved: true, PathnameStr: path},
 		},
@@ -72,7 +72,7 @@ func newFileOpenEvent(path string) *model.Event {
 
 func newDNSEvent(name string, qtype uint16) *model.Event {
 	return &model.Event{
-		BaseEvent: model.BaseEvent{FieldHandlers: &model.FakeFieldHandlers{}},
+		FieldHandlers: &model.FakeFieldHandlers{},
 		DNS: model.DNSEvent{
 			Question: model.DNSQuestion{Name: name, Type: qtype},
 		},
@@ -81,7 +81,7 @@ func newDNSEvent(name string, qtype uint16) *model.Event {
 
 func newBindEvent(port uint16) *model.Event {
 	return &model.Event{
-		BaseEvent: model.BaseEvent{FieldHandlers: &model.FakeFieldHandlers{}},
+		FieldHandlers: &model.FakeFieldHandlers{},
 		Bind: model.BindEvent{
 			Addr:       model.IPPortContext{Port: port},
 			AddrFamily: unix.AF_INET,
@@ -317,26 +317,26 @@ func TestSizeBytes_TagCycleNeverDrifts(t *testing.T) {
 	dnsEvt := newDNSEvent("datadoghq.com", 1)
 	bindEvt := newBindEvent(8080)
 	connectEvt := &model.Event{
-		BaseEvent: model.BaseEvent{FieldHandlers: &model.FakeFieldHandlers{}},
+		FieldHandlers: &model.FakeFieldHandlers{},
 		Connect: model.ConnectEvent{
 			Addr:       model.IPPortContext{Port: 443},
 			AddrFamily: unix.AF_INET,
 		},
 	}
 	syscallEvt := &model.Event{
-		BaseEvent: model.BaseEvent{FieldHandlers: &model.FakeFieldHandlers{}},
-		Syscalls:  model.SyscallsEvent{Syscalls: []model.Syscall{unix.SYS_OPENAT}},
+		FieldHandlers: &model.FakeFieldHandlers{},
+		Syscalls:      model.SyscallsEvent{Syscalls: []model.Syscall{unix.SYS_OPENAT}},
 	}
 	imdsEvt := &model.Event{
-		BaseEvent: model.BaseEvent{FieldHandlers: &model.FakeFieldHandlers{}},
-		IMDS:      model.IMDSEvent{Type: "request", URL: "http://169.254.169.254/latest/meta-data/"},
+		FieldHandlers: &model.FakeFieldHandlers{},
+		IMDS:          model.IMDSEvent{Type: "request", URL: "http://169.254.169.254/latest/meta-data/"},
 	}
 	capEvt := &model.Event{
-		BaseEvent:         model.BaseEvent{FieldHandlers: &model.FakeFieldHandlers{}},
+		FieldHandlers:     &model.FakeFieldHandlers{},
 		CapabilitiesUsage: model.CapabilitiesEvent{Attempted: 1 << unix.CAP_NET_ADMIN},
 	}
 	flowEvt := &model.Event{
-		BaseEvent: model.BaseEvent{FieldHandlers: &model.FakeFieldHandlers{}},
+		FieldHandlers: &model.FakeFieldHandlers{},
 		NetworkFlowMonitor: model.NetworkFlowMonitorEvent{
 			Device: model.NetworkDeviceContext{IfIndex: 1},
 			Flows:  []model.Flow{{L4Protocol: unix.IPPROTO_TCP}},

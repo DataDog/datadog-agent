@@ -1,3 +1,4 @@
+import os
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -15,13 +16,13 @@ from tasks.libs.package.url import (
 
 
 class TestGetRpmPackageUrl(unittest.TestCase):
-    @patch('tempfile.mktemp')
-    @patch('tasks.libs.common.download.download')
+    @patch('tempfile.TemporaryDirectory')
+    @patch('tasks.libs.package.url.download')
     @patch('requests.get')
-    def test_get_rpm_package_url_amd64(self, mock_get, mock_download, mock_mktemp):
+    def test_get_rpm_package_url_amd64(self, mock_get, mock_download, mock_tempdir):
         # Setup mocks
-        # Mock tempfile.mktemp
-        mock_mktemp.return_value = "/tmp/fake_temp_file"
+        # Mock tempfile.TemporaryDirectory
+        mock_tempdir.return_value.__enter__.return_value = "/tmp/fake_temp_dir"
 
         # Mock download to do nothing - we'll just verify it was called with the correct parameters
         def download_side_effect(url, filename):
@@ -79,15 +80,17 @@ class TestGetRpmPackageUrl(unittest.TestCase):
         mock_get.assert_any_call(repomd_url, timeout=None)
 
         # Verify gunzip was called
-        ctx.run.assert_called_once_with("gunzip --stdout /tmp/fake_temp_file", hide=True)
+        ctx.run.assert_called_once_with(
+            f"gunzip --stdout {os.path.join('/tmp/fake_temp_dir', 'primary.xml.gz')}", hide=True
+        )
 
-    @patch('tempfile.mktemp')
-    @patch('tasks.libs.common.download.download')
+    @patch('tempfile.TemporaryDirectory')
+    @patch('tasks.libs.package.url.download')
     @patch('requests.get')
-    def test_get_rpm_package_url_arm64(self, mock_get, mock_download, mock_mktemp):
+    def test_get_rpm_package_url_arm64(self, mock_get, mock_download, mock_tempdir):
         # Setup mocks
-        # Mock tempfile.mktemp
-        mock_mktemp.return_value = "/tmp/fake_temp_file"
+        # Mock tempfile.TemporaryDirectory
+        mock_tempdir.return_value.__enter__.return_value = "/tmp/fake_temp_dir"
 
         # Mock download to do nothing - we'll just verify it was called with the correct parameters
         def download_side_effect(url, filename):
@@ -140,12 +143,14 @@ class TestGetRpmPackageUrl(unittest.TestCase):
         mock_get.assert_any_call(repomd_url, timeout=None)
 
         # Verify gunzip was called
-        ctx.run.assert_called_once_with("gunzip --stdout /tmp/fake_temp_file", hide=True)
+        ctx.run.assert_called_once_with(
+            f"gunzip --stdout {os.path.join('/tmp/fake_temp_dir', 'primary.xml.gz')}", hide=True
+        )
 
-    @patch('tempfile.mktemp')
-    @patch('tasks.libs.common.download.download')
+    @patch('tempfile.TemporaryDirectory')
+    @patch('tasks.libs.package.url.download')
     @patch('requests.get')
-    def test_get_rpm_package_url_no_primary_data(self, mock_get, mock_download, mock_mktemp):
+    def test_get_rpm_package_url_no_primary_data(self, mock_get, mock_download, mock_tempdir):
         # Mock download to do nothing
         def download_side_effect(url, filename):
             pass
@@ -179,10 +184,10 @@ class TestGetRpmPackageUrl(unittest.TestCase):
         repomd_url = f"{packages_url}/repodata/repomd.xml"
         self.assertTrue(f"Could not find primary data in {repomd_url}" in str(context.exception))
 
-    @patch('tempfile.mktemp')
-    @patch('tasks.libs.common.download.download')
+    @patch('tempfile.TemporaryDirectory')
+    @patch('tasks.libs.package.url.download')
     @patch('requests.get')
-    def test_get_rpm_package_url_no_location(self, mock_get, mock_download, mock_mktemp):
+    def test_get_rpm_package_url_no_location(self, mock_get, mock_download, mock_tempdir):
         # Mock download to do nothing
         def download_side_effect(url, filename):
             pass
@@ -216,13 +221,13 @@ class TestGetRpmPackageUrl(unittest.TestCase):
         repomd_url = f"{packages_url}/repodata/repomd.xml"
         self.assertTrue(f"Could not find location for primary data in {repomd_url}" in str(context.exception))
 
-    @patch('tempfile.mktemp')
-    @patch('tasks.libs.common.download.download')
+    @patch('tempfile.TemporaryDirectory')
+    @patch('tasks.libs.package.url.download')
     @patch('requests.get')
-    def test_get_rpm_package_url_package_not_found(self, mock_get, mock_download, mock_mktemp):
+    def test_get_rpm_package_url_package_not_found(self, mock_get, mock_download, mock_tempdir):
         # Setup mocks
-        # Mock tempfile.mktemp
-        mock_mktemp.return_value = "/tmp/fake_temp_file"
+        # Mock tempfile.TemporaryDirectory
+        mock_tempdir.return_value.__enter__.return_value = "/tmp/fake_temp_dir"
 
         # Mock download to do nothing
         def download_side_effect(url, filename):

@@ -56,10 +56,8 @@ func TestGPUMokkaK8sSuite(t *testing.T) {
 	}
 
 	suite := &gpuMokkaK8sSuite{
-		gpuBaseSuite: gpuBaseSuite[environments.Kubernetes]{
-			provisioner: provisioner,
-			systemData:  mokkaT4System,
-		},
+		provisioner: provisioner,
+		systemData:  mokkaT4System,
 	}
 
 	e2e.Run(t, suite, suiteParams...)
@@ -132,7 +130,7 @@ func startGPUPod(s *e2e.BaseSuite[environments.Kubernetes], podName string, gpus
 	kubeClient := s.Env().KubernetesCluster.Client()
 
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: podName, Namespace: jobNamespace},
+		Name: podName, Namespace: jobNamespace,
 		Spec: corev1.PodSpec{
 			RestartPolicy: corev1.RestartPolicyNever,
 			Containers: []corev1.Container{{

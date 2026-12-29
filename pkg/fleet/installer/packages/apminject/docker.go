@@ -235,7 +235,7 @@ func (a *InjectorInstaller) verifyDockerRuntime(ctx context.Context) (err error)
 
 	currentRuntime := ""
 	maxRetries := 10
-	for i := 0; i < maxRetries; i++ {
+	for i := range maxRetries {
 		if i > 0 {
 			time.Sleep(2 * time.Second)
 		}

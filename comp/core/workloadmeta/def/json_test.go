@@ -12,21 +12,19 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/DataDog/datadog-agent/pkg/languagedetection/languagemodels"
 )
 
 func TestContainerJSONMarshaling(t *testing.T) {
 	// Create a sample container
 	container := &Container{
-		EntityID: EntityID{
-			Kind: KindContainer,
-			ID:   "test-container-123",
-		},
-		EntityMeta: EntityMeta{
-			Name:      "test-container",
-			Namespace: "default",
-			Labels: map[string]string{
-				"app": "test",
-			},
+		Kind:      KindContainer,
+		ID:        "test-container-123",
+		Name:      "test-container",
+		Namespace: "default",
+		Labels: map[string]string{
+			"app": "test",
 		},
 		Hostname: "test-host",
 		Image: ContainerImage{
@@ -76,14 +74,10 @@ func TestContainerJSONMarshaling(t *testing.T) {
 func TestKubernetesPodJSONMarshaling(t *testing.T) {
 	// Create a sample pod
 	pod := &KubernetesPod{
-		EntityID: EntityID{
-			Kind: KindKubernetesPod,
-			ID:   "test-pod-123",
-		},
-		EntityMeta: EntityMeta{
-			Name:      "test-pod",
-			Namespace: "default",
-		},
+		Kind:          KindKubernetesPod,
+		ID:            "test-pod-123",
+		Name:          "test-pod",
+		Namespace:     "default",
 		Phase:         "Running",
 		Ready:         true,
 		IP:            "10.0.0.1",
@@ -130,19 +124,38 @@ func TestKubernetesPodJSONMarshaling(t *testing.T) {
 	assert.Equal(t, "nginx", container["Name"])
 }
 
+func TestKubernetesDeploymentJSONMarshaling(t *testing.T) {
+	deployment := &KubernetesDeployment{
+		Kind: KindKubernetesDeployment,
+		ID:   "default/test-deployment",
+		InjectableLanguages: languagemodels.ContainersLanguages{
+			*languagemodels.NewContainer("app"):     {languagemodels.Java: {}, languagemodels.Python: {}},
+			*languagemodels.NewInitContainer("app"): {languagemodels.Ruby: {}},
+		},
+		DetectedLanguages: languagemodels.ContainersLanguages{
+			*languagemodels.NewContainer("app"): {languagemodels.Go: {}},
+		},
+	}
+
+	jsonBytes, err := json.Marshal(deployment)
+	require.NoError(t, err)
+
+	var result map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(jsonBytes, &result))
+
+	assert.JSONEq(t, `{"app": {"java": {}, "python": {}}, "init.app": {"ruby": {}}}`, string(result["InjectableLanguages"]))
+	assert.JSONEq(t, `{"app": {"go": {}}}`, string(result["DetectedLanguages"]))
+}
+
 func TestWorkloadDumpStructuredResponseJSONMarshaling(t *testing.T) {
 	// Create a sample response
 	response := WorkloadDumpStructuredResponse{
 		Entities: map[string][]Entity{
 			"container": {
 				&Container{
-					EntityID: EntityID{
-						Kind: KindContainer,
-						ID:   "test-123",
-					},
-					EntityMeta: EntityMeta{
-						Name: "test-container",
-					},
+					Kind:     KindContainer,
+					ID:       "test-123",
+					Name:     "test-container",
 					Hostname: "test-host",
 				},
 			},

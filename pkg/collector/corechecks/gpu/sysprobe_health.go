@@ -20,8 +20,7 @@ import (
 
 // classifySysprobeError returns an empty class for failures reported by system-probe itself.
 func classifySysprobeError(source string, err error) string {
-	var statusErr *sysprobeclient.StatusCodeError
-	if errors.As(err, &statusErr) {
+	if statusErr, ok := errors.AsType[*sysprobeclient.StatusCodeError](err); ok {
 		switch statusErr.StatusCode {
 		case http.StatusNotFound:
 			return gpuenvironment.SystemProbeErrorModuleNotLoaded

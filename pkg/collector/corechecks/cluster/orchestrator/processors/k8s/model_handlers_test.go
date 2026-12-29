@@ -99,12 +99,11 @@ func TestModelHandlersWiring(t *testing.T) {
 			cfg.IsScrubbingEnabled = true
 			cfg.IsManifestCollectionEnabled = true
 			group, kind := groupAndKindOf(tc.scope)
-			ctx := &processors.K8sProcessorContext{BaseProcessorContext: processors.BaseProcessorContext{
+			ctx := &processors.K8sProcessorContext{
 				Cfg: cfg, ClusterID: "cluster-id", MsgGroupID: 3, CollectorTags: []string{"collector:tag"},
 				CollectorGroup: group, CollectorName: tc.name, Kind: kind, Clock: clock.New(), ManifestProducer: true,
 				// The existing processing records cache statistics by node type.
-				NodeType: orchestrator.K8sDeployment,
-			}}
+				NodeType: orchestrator.K8sDeployment}
 			if tc.podTemplate != nil {
 				tc.podTemplate(tc.resource).Spec.Containers = []corev1.Container{{Name: "app", Env: []corev1.EnvVar{{Name: "DB_PASSWORD", Value: "secret"}}}}
 			}
@@ -146,8 +145,8 @@ func handlersOf[H processors.Handlers](newHandlers func(tagger.Component) H) fun
 }
 
 // assertSameManifests checks that the builder of the dedicated manifest pipeline sends the manifest payloads of the
-// handlers of a kind in the existing processing, then nothing while the resource does not change. It returns the
-// manifests.
+// handlers of a kind in the existing processing, without the envelope of the custom resource definitions, then nothing
+// while the resource does not change. It returns the manifests.
 func assertSameManifests(t *testing.T, ctx *processors.K8sProcessorContext, h processors.Handlers, b *manifest.Builder, resource metav1.Object) []interface{} {
 	t.Helper()
 	orchestrator.KubernetesResourceCache.Flush()
@@ -165,19 +164,24 @@ func assertSameManifests(t *testing.T, ctx *processors.K8sProcessorContext, h pr
 	if err != nil {
 		t.Fatal(err)
 	}
-	if diff := cmp.Diff([][]model.MessageBody{existing.ManifestMessages, {}}, [][]model.MessageBody{b.Messages(ctx, manifests), b.Messages(ctx, again)}, cmpopts.EquateEmpty()); diff != "" {
+	want := existing.ManifestMessages
+	for i, m := range want {
+		if crd, ok := m.(*model.CollectorManifestCRD); ok {
+			want[i] = crd.Manifest
+		}
+	}
+	if diff := cmp.Diff([][]model.MessageBody{want, {}}, [][]model.MessageBody{b.Messages(ctx, manifests), b.Messages(ctx, again)}, cmpopts.EquateEmpty()); diff != "" {
 		t.Errorf("manifest payloads of two runs mismatch (-existing +dedicated pipeline):\n%s", diff)
 	}
 	return manifests
 }
 
 // TestPlainHandlersManifests checks that the builder of the dedicated manifest pipeline gives the manifests of
-// the kinds without a structured payload: no tags, no field-manager history, and the envelope of the custom resource
-// definitions.
+// the kinds without a structured payload: no tags and no field-manager history.
 func TestPlainHandlersManifests(t *testing.T) {
 	helmRelease := &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: "sh.helm.release.v1.app.v1", Namespace: "default", UID: "helm-uid", ResourceVersion: "1"},
-		Data:       map[string]string{"release": "payload"},
+		Name: "sh.helm.release.v1.app.v1", Namespace: "default", UID: "helm-uid", ResourceVersion: "1",
+		Data: map[string]string{"release": "payload"},
 	}
 	for _, tc := range []struct {
 		name     string
@@ -197,11 +201,10 @@ func TestPlainHandlersManifests(t *testing.T) {
 			cfg := config.NewDefaultOrchestratorConfig([]string{"extra:tag"})
 			cfg.IsScrubbingEnabled = true
 			cfg.IsManifestCollectionEnabled = true
-			ctx := &processors.K8sProcessorContext{BaseProcessorContext: processors.BaseProcessorContext{
+			ctx := &processors.K8sProcessorContext{
 				Cfg: cfg, ClusterID: "cluster-id", MsgGroupID: 3, CollectorTags: []string{"collector:tag"},
 				CollectorGroup: "group", CollectorName: tc.name, Kind: tc.kind, Clock: clock.New(), ManifestProducer: true,
-				NodeType: tc.nodeType,
-			}}
+				NodeType: tc.nodeType}
 			// The labels, the tagger tags and the field-manager history that the manifests of these kinds leave out.
 			tc.resource.SetLabels(map[string]string{"tags.datadoghq.com/service": "service", "team": "team"})
 			tc.resource.SetManagedFields([]metav1.ManagedFieldsEntry{{Manager: "kubectl"}})
@@ -254,7 +257,7 @@ func expectedEntity(scope entityScope, ctx processors.ProcessorContext, r metav1
 // they return: the shared header fields and a list that holds the model.
 func expectedMessage(h processors.Handlers, m interface{}) model.MessageBody {
 	cfg := config.NewDefaultOrchestratorConfig(nil)
-	sample := h.BuildMessageBody(&processors.K8sProcessorContext{BaseProcessorContext: processors.BaseProcessorContext{Cfg: cfg}}, []interface{}{m}, 0)
+	sample := h.BuildMessageBody(&processors.K8sProcessorContext{Cfg: cfg}, []interface{}{m}, 0)
 	message := reflect.New(reflect.TypeOf(sample).Elem())
 	fields := message.Elem()
 	fields.FieldByName("ClusterName").SetString("cluster")
@@ -263,9 +266,9 @@ func expectedMessage(h processors.Handlers, m interface{}) model.MessageBody {
 	fields.FieldByName("GroupSize").SetInt(2)
 	fields.FieldByName("Tags").Set(reflect.ValueOf([]string{"extra:tag", "collector:tag"}))
 	models := reflect.Append(reflect.MakeSlice(reflect.SliceOf(reflect.TypeOf(m)), 0, 1), reflect.ValueOf(m))
-	for i := range fields.NumField() {
-		if fields.Field(i).Type() == models.Type() {
-			fields.Field(i).Set(models)
+	for _, field := range fields.Fields() {
+		if field.Type() == models.Type() {
+			field.Set(models)
 		}
 	}
 	return message.Interface().(model.MessageBody)

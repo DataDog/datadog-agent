@@ -17,7 +17,6 @@ import (
 
 	"github.com/DataDog/agent-payload/v5/cyclonedx_v1_4"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func Test_UpdateSBOMRepoMetadata(t *testing.T) {
@@ -76,8 +75,8 @@ func Test_UpdateSBOMRepoMetadata(t *testing.T) {
 						Metadata: &cyclonedx_v1_4.Metadata{
 							Component: &cyclonedx_v1_4.Component{
 								Properties: []*cyclonedx_v1_4.Property{
-									{Name: trivydx.Namespace + trivycore.PropertyRepoDigest, Value: pointer.Ptr("digest2")},
-									{Name: trivydx.Namespace + trivycore.PropertyRepoTag, Value: pointer.Ptr("tag2")},
+									{Name: trivydx.Namespace + trivycore.PropertyRepoDigest, Value: new("digest2")},
+									{Name: trivydx.Namespace + trivycore.PropertyRepoTag, Value: new("tag2")},
 								},
 							},
 						},
@@ -92,10 +91,10 @@ func Test_UpdateSBOMRepoMetadata(t *testing.T) {
 					Metadata: &cyclonedx_v1_4.Metadata{
 						Component: &cyclonedx_v1_4.Component{
 							Properties: []*cyclonedx_v1_4.Property{
-								{Name: trivydx.Namespace + trivycore.PropertyRepoDigest, Value: pointer.Ptr("digest1")},
-								{Name: trivydx.Namespace + trivycore.PropertyRepoDigest, Value: pointer.Ptr("digest2")},
-								{Name: trivydx.Namespace + trivycore.PropertyRepoTag, Value: pointer.Ptr("tag1")},
-								{Name: trivydx.Namespace + trivycore.PropertyRepoTag, Value: pointer.Ptr("tag2")},
+								{Name: trivydx.Namespace + trivycore.PropertyRepoDigest, Value: new("digest1")},
+								{Name: trivydx.Namespace + trivycore.PropertyRepoDigest, Value: new("digest2")},
+								{Name: trivydx.Namespace + trivycore.PropertyRepoTag, Value: new("tag1")},
+								{Name: trivydx.Namespace + trivycore.PropertyRepoTag, Value: new("tag2")},
 							},
 						},
 					},
@@ -111,8 +110,8 @@ func Test_UpdateSBOMRepoMetadata(t *testing.T) {
 						Metadata: &cyclonedx_v1_4.Metadata{
 							Component: &cyclonedx_v1_4.Component{
 								Properties: []*cyclonedx_v1_4.Property{
-									{Name: trivydx.Namespace + trivycore.PropertyRepoTag, Value: pointer.Ptr("tag1")},
-									{Name: trivydx.Namespace + trivycore.PropertyRepoDigest, Value: pointer.Ptr("digest1")},
+									{Name: trivydx.Namespace + trivycore.PropertyRepoTag, Value: new("tag1")},
+									{Name: trivydx.Namespace + trivycore.PropertyRepoDigest, Value: new("digest1")},
 								},
 							},
 						},
@@ -127,8 +126,8 @@ func Test_UpdateSBOMRepoMetadata(t *testing.T) {
 					Metadata: &cyclonedx_v1_4.Metadata{
 						Component: &cyclonedx_v1_4.Component{
 							Properties: []*cyclonedx_v1_4.Property{
-								{Name: trivydx.Namespace + trivycore.PropertyRepoDigest, Value: pointer.Ptr("digest1")},
-								{Name: trivydx.Namespace + trivycore.PropertyRepoTag, Value: pointer.Ptr("tag1")},
+								{Name: trivydx.Namespace + trivycore.PropertyRepoDigest, Value: new("digest1")},
+								{Name: trivydx.Namespace + trivycore.PropertyRepoTag, Value: new("tag1")},
 							},
 						},
 					},
@@ -144,8 +143,8 @@ func Test_UpdateSBOMRepoMetadata(t *testing.T) {
 						Metadata: &cyclonedx_v1_4.Metadata{
 							Component: &cyclonedx_v1_4.Component{
 								Properties: []*cyclonedx_v1_4.Property{
-									{Name: trivydx.Namespace + trivycore.PropertyRepoTag, Value: pointer.Ptr("tag1")},
-									{Name: trivydx.Namespace + trivycore.PropertyRepoDigest, Value: pointer.Ptr("digest1")},
+									{Name: trivydx.Namespace + trivycore.PropertyRepoTag, Value: new("tag1")},
+									{Name: trivydx.Namespace + trivycore.PropertyRepoDigest, Value: new("digest1")},
 								},
 							},
 						},
@@ -159,7 +158,7 @@ func Test_UpdateSBOMRepoMetadata(t *testing.T) {
 					Metadata: &cyclonedx_v1_4.Metadata{
 						Component: &cyclonedx_v1_4.Component{
 							Properties: []*cyclonedx_v1_4.Property{
-								{Name: trivydx.Namespace + trivycore.PropertyRepoDigest, Value: pointer.Ptr("digest1")},
+								{Name: trivydx.Namespace + trivycore.PropertyRepoDigest, Value: new("digest1")},
 							},
 						},
 					},
@@ -175,9 +174,9 @@ func Test_UpdateSBOMRepoMetadata(t *testing.T) {
 						Metadata: &cyclonedx_v1_4.Metadata{
 							Component: &cyclonedx_v1_4.Component{
 								Properties: []*cyclonedx_v1_4.Property{
-									{Name: trivydx.Namespace + trivycore.PropertyRepoTag, Value: pointer.Ptr("tag1")},
-									{Name: "prop1", Value: pointer.Ptr("tag1")},
-									{Name: trivydx.Namespace + trivycore.PropertyRepoDigest, Value: pointer.Ptr("digest1")},
+									{Name: trivydx.Namespace + trivycore.PropertyRepoTag, Value: new("tag1")},
+									{Name: "prop1", Value: new("tag1")},
+									{Name: trivydx.Namespace + trivycore.PropertyRepoDigest, Value: new("digest1")},
 								},
 							},
 						},
@@ -191,8 +190,8 @@ func Test_UpdateSBOMRepoMetadata(t *testing.T) {
 					Metadata: &cyclonedx_v1_4.Metadata{
 						Component: &cyclonedx_v1_4.Component{
 							Properties: []*cyclonedx_v1_4.Property{
-								{Name: trivydx.Namespace + trivycore.PropertyRepoDigest, Value: pointer.Ptr("digest1")},
-								{Name: "prop1", Value: pointer.Ptr("tag1")},
+								{Name: trivydx.Namespace + trivycore.PropertyRepoDigest, Value: new("digest1")},
+								{Name: "prop1", Value: new("tag1")},
 							},
 						},
 					},

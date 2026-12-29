@@ -19,65 +19,47 @@ import (
 func getSocketProbes(fentry bool, cgroup2MountPoint string) []*manager.Probe {
 	socketProbes := []*manager.Probe{
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_sock_create",
-			},
-			CGroupPath: cgroup2MountPoint,
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_sock_create",
+			CGroupPath:   cgroup2MountPoint,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_sock_release",
-			},
-			CGroupPath: cgroup2MountPoint,
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_sock_release",
+			CGroupPath:   cgroup2MountPoint,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_post_bind4",
-			},
-			CGroupPath: cgroup2MountPoint,
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_post_bind4",
+			CGroupPath:   cgroup2MountPoint,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_post_bind6",
-			},
-			CGroupPath: cgroup2MountPoint,
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_post_bind6",
+			CGroupPath:   cgroup2MountPoint,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_connect4",
-			},
-			CGroupPath: cgroup2MountPoint,
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_connect4",
+			CGroupPath:   cgroup2MountPoint,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_connect6",
-			},
-			CGroupPath: cgroup2MountPoint,
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_connect6",
+			CGroupPath:   cgroup2MountPoint,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_io_socket",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_io_socket",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "rethook_io_socket",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "rethook_io_socket",
 		},
 	}
 
 	socketProbes = append(socketProbes, ExpandSyscallProbes(&manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID: SecurityAgentUID,
-		},
+		UID:             SecurityAgentUID,
 		SyscallFuncName: "socket",
 	}, fentry, EntryAndExit)...)
 	return socketProbes

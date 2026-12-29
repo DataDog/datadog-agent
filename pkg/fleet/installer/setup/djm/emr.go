@@ -32,10 +32,10 @@ var (
 	emrInfoPath       = "/mnt/var/lib/info"
 	openLineageJARDir = "/usr/lib/spark/jars"
 	tracerConfigEmr   = config.APMConfigurationDefault{
-		DataJobsEnabled:               config.BoolToPtr(true),
-		IntegrationsEnabled:           config.BoolToPtr(false),
+		DataJobsEnabled:               new(true),
+		IntegrationsEnabled:           new(false),
 		DataJobsCommandPattern:        ".*org.apache.spark.deploy.*",
-		DataJobsSparkAppNameAsService: config.BoolToPtr(true),
+		DataJobsSparkAppNameAsService: new(true),
 	}
 )
 
@@ -73,19 +73,19 @@ func SetupEmr(s *common.Setup) error {
 		return fmt.Errorf("failed to get hostname: %w", err)
 	}
 	s.Config.DatadogYAML.Hostname = hostname
-	s.Config.DatadogYAML.DJM.Enabled = config.BoolToPtr(true)
+	s.Config.DatadogYAML.DJM.Enabled = new(true)
 
 	if os.Getenv("DD_DATA_STREAMS_ENABLED") == "true" {
 		s.Out.WriteString("Propagating variable DD_DATA_STREAMS_ENABLED=true to tracer configuration\n")
-		tracerConfigEmr.DataStreamsEnabled = config.BoolToPtr(true)
+		tracerConfigEmr.DataStreamsEnabled = new(true)
 	}
 	if os.Getenv("DD_TRACE_DEBUG") == "true" {
 		s.Out.WriteString("Enabling Datadog Java Tracer DEBUG logs on DD_TRACE_DEBUG=true\n")
-		tracerConfigEmr.TraceDebug = config.BoolToPtr(true)
+		tracerConfigEmr.TraceDebug = new(true)
 	}
 	if enabled, err := strconv.ParseBool(os.Getenv("DD_DATA_JOBS_SPARK_SPAN_LINKS_ENABLED")); err == nil {
 		s.Out.WriteString(fmt.Sprintf("Propagating variable DD_DATA_JOBS_SPARK_SPAN_LINKS_ENABLED=%t to tracer configuration\n", enabled))
-		tracerConfigEmr.DataJobsSparkSpanLinksEnabled = config.BoolToPtr(enabled)
+		tracerConfigEmr.DataJobsSparkSpanLinksEnabled = new(enabled)
 	}
 	setupOpenLineage(s)
 	s.Config.ApplicationMonitoringYAML = &config.ApplicationMonitoringConfig{
@@ -219,7 +219,7 @@ func setupOpenLineage(s *common.Setup) {
 		return
 	}
 	s.Out.WriteString("Enabling OpenLineage integration\n")
-	tracerConfigEmr.DataJobsOpenLineageEnabled = config.BoolToPtr(true)
+	tracerConfigEmr.DataJobsOpenLineageEnabled = new(true)
 	s.Span.SetTag("host_tag_set.openlineage_enabled", "true")
 
 	// Check if an OpenLineage JAR is already on the classpath
@@ -279,7 +279,7 @@ func detectScalaVariant(s *common.Setup) string {
 }
 
 func enableEmrLogs(s *common.Setup) {
-	s.Config.DatadogYAML.LogsEnabled = config.BoolToPtr(true)
+	s.Config.DatadogYAML.LogsEnabled = new(true)
 	loadLogProcessingRules(s)
 	// Load the existing integration config and add logs section to it
 	sparkIntegration := s.Config.IntegrationConfigs["spark.d/conf.yaml"]

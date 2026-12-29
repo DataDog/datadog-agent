@@ -17,7 +17,6 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/security/utils"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 // tagEncoding is the image tags of an encoding of an activity tree.
@@ -385,11 +384,11 @@ func fileInfoToProto(fi *FileInfo) *adproto.FileInfo {
 		Filesystem:        escape(fi.Filesystem),
 		PackageName:       fi.PkgName,
 		PackageVersion:    fi.PkgVersion,
-		PackageEpoch:      pointer.Ptr(uint32(fi.PkgEpoch)),
-		PackageRelease:    pointer.Ptr(fi.PkgRelease),
+		PackageEpoch:      new(uint32(fi.PkgEpoch)),
+		PackageRelease:    new(fi.PkgRelease),
 		PackageSrcVersion: fi.PkgSrcVersion,
-		PackageSrcEpoch:   pointer.Ptr(uint32(fi.PkgSrcEpoch)),
-		PackageSrcRelease: pointer.Ptr(fi.PkgSrcRelease),
+		PackageSrcEpoch:   new(uint32(fi.PkgSrcEpoch)),
+		PackageSrcRelease: new(fi.PkgSrcRelease),
 		Hashes:            make([]string, len(fi.Hashes)),
 		HashState:         adproto.HashState(fi.HashState),
 	}

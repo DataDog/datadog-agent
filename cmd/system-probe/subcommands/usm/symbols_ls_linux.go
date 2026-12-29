@@ -246,7 +246,7 @@ func parseVerneed(verneedData, dynstrData []byte, versionStrings map[uint16]stri
 
 		// Parse auxiliary version entries
 		auxOffsetRead := offset + int(aux)
-		for i := uint16(0); i < cnt; i++ {
+		for range cnt {
 			if auxOffsetRead+readSize > len(verneedData) {
 				break
 			}

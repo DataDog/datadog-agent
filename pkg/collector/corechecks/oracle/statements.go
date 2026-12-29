@@ -828,12 +828,12 @@ func (c *Check) StatementMetrics() (int, error) {
 		queryRowHeartbeat := QueryRow{QuerySignature: heartbeatStatement}
 
 		oracleRow := OracleRow{
-			QueryRow:                queryRowHeartbeat,
-			SQLText:                 heartbeatStatement,
-			QueryHash:               "heartbeatQH",
-			PlanHash:                "hearbeatPH",
-			PDBName:                 c.getFullPDBName("heartbeatPDB"),
-			OracleRowMonotonicCount: OracleRowMonotonicCount{Executions: 1, ElapsedTime: 1},
+			QueryRow:   queryRowHeartbeat,
+			SQLText:    heartbeatStatement,
+			QueryHash:  "heartbeatQH",
+			PlanHash:   "hearbeatPH",
+			PDBName:    c.getFullPDBName("heartbeatPDB"),
+			Executions: 1, ElapsedTime: 1,
 		}
 		oracleRows = append(oracleRows, oracleRow)
 	}

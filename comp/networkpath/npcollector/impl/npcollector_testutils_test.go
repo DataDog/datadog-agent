@@ -112,7 +112,7 @@ func setFailingTestLocalIPs(npCollector *npCollectorImpl, err error) {
 
 func createConns(numberOfConns int) []npmodel.NetworkPathConnection {
 	var conns []npmodel.NetworkPathConnection
-	for i := 0; i < numberOfConns; i++ {
+	for i := range numberOfConns {
 		conns = append(conns, npmodel.NetworkPathConnection{
 			Source:    netip.MustParseAddrPort(fmt.Sprintf("10.0.0.%d:30000", i)),
 			Dest:      netip.MustParseAddrPort(fmt.Sprintf("10.0.1.%d:80", i)),
@@ -130,7 +130,7 @@ func createBenchmarkConns(numberOfConns int, tcpPercent int) []npmodel.NetworkPa
 		connType = model.ConnectionType_tcp
 	}
 	var conns []npmodel.NetworkPathConnection
-	for i := 0; i < numberOfConns; i++ {
+	for i := range numberOfConns {
 		conns = append(conns, npmodel.NetworkPathConnection{
 			Source:    netip.MustParseAddrPort(fmt.Sprintf("127.0.0.%d:30000", i)),
 			Dest:      netip.MustParseAddrPort(fmt.Sprintf("%s:%d", randomPublicIP(), int32(port))),

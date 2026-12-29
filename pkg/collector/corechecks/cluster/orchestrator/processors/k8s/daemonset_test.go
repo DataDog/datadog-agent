@@ -35,10 +35,8 @@ import (
 func TestDaemonSetHandlers_BeforeCacheCheck(t *testing.T) {
 	resourceModel := &model.DaemonSet{}
 	resource := &appsv1.DaemonSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-ds",
-			Namespace: "test-ns",
-		},
+		Name:      "test-ds",
+		Namespace: "test-ns",
 	}
 
 	ctx := processorstest.NewProcessorContextBeforeCacheCheck("apps", "daemonsets")
@@ -73,18 +71,16 @@ func TestDaemonSetProcessor_Process(t *testing.T) {
 	cfg.KubeClusterName = "test-cluster"
 
 	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-			NodeType:         orchestrator.K8sDaemonSet,
-			Kind:             "DaemonSet",
-			APIVersion:       "apps/v1",
-		},
-		APIClient: apiClient,
-		HostName:  "test-host",
+		Cfg:              cfg,
+		Clock:            clock.New(),
+		ClusterID:        "test-cluster-id",
+		MsgGroupID:       1,
+		ManifestProducer: true,
+		NodeType:         orchestrator.K8sDaemonSet,
+		Kind:             "DaemonSet",
+		APIVersion:       "apps/v1",
+		APIClient:        apiClient,
+		HostName:         "test-host",
 	}
 
 	// Create processor and process daemon sets
@@ -148,19 +144,17 @@ func createTestDaemonSet(name, namespace string) *appsv1.DaemonSet {
 	testIntOrStrPercent := intstr.FromString("1%")
 
 	return &appsv1.DaemonSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Annotations: map[string]string{
-				"annotation": "my-annotation",
-			},
-			CreationTimestamp: creationTime,
-			Labels: map[string]string{
-				"app": "my-app",
-			},
-			Name:            name,
-			Namespace:       namespace,
-			ResourceVersion: "1206",
-			UID:             types.UID("e42e5adc-0749-11e8-a2b8-000c29dea4f6"),
+		Annotations: map[string]string{
+			"annotation": "my-annotation",
 		},
+		CreationTimestamp: creationTime,
+		Labels: map[string]string{
+			"app": "my-app",
+		},
+		Name:            name,
+		Namespace:       namespace,
+		ResourceVersion: "1206",
+		UID:             types.UID("e42e5adc-0749-11e8-a2b8-000c29dea4f6"),
 		Spec: appsv1.DaemonSetSpec{
 			MinReadySeconds: 5,
 			UpdateStrategy: appsv1.DaemonSetUpdateStrategy{

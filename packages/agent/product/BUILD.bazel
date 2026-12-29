@@ -47,7 +47,7 @@ pkg_filegroup(
 
         # TODO: //pkg/discovery/module/rust
         # TODO: cacerts
-        # TODO: integrations on macOS, Windows and Linux FIPS (cryptography and psycopg need the FIPS OpenSSL)
+        # TODO: integrations on macOS and Windows (verify cryptography and psycopg use FIPS OpenSSL on Linux FIPS)
     ] + select({
         "@platforms//os:linux": [
             ":conf_dir_files",
@@ -56,15 +56,6 @@ pkg_filegroup(
             ":system_probe_files",
             ":system_probe_install_dir_files",
             "//deps/agent_integrations:all_files",
-            "//pkg/discovery/module/rust:all_files",
-            "//pkg/procmgr/rust:all_files",
-        ],
-        "//packages/agent:linux_fips": [
-            ":conf_dir_files",
-            ":cws_instrumentation_binary",
-            ":installer_binary",
-            ":system_probe_files",
-            ":system_probe_install_dir_files",
             "//pkg/discovery/module/rust:all_files",
             "//pkg/procmgr/rust:all_files",
         ],

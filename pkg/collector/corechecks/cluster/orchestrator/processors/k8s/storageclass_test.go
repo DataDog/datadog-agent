@@ -21,7 +21,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	orchestratorconfig "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 
 	model "github.com/DataDog/agent-payload/v5/process"
 	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
@@ -37,9 +36,7 @@ import (
 func TestStorageClassHandlers_BeforeCacheCheck(t *testing.T) {
 	resourceModel := &model.StorageClass{}
 	resource := &storagev1.StorageClass{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "test-storageclass",
-		},
+		Name: "test-storageclass",
 	}
 
 	ctx := processorstest.NewProcessorContextBeforeCacheCheck("storage.k8s.io", "storageclasses")
@@ -75,18 +72,16 @@ func TestStorageClassProcessor_Process(t *testing.T) {
 	cfg.KubeClusterName = "test-cluster"
 
 	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-			NodeType:         orchestrator.K8sStorageClass,
-			Kind:             "StorageClass",
-			APIVersion:       "storage.k8s.io/v1",
-		},
-		APIClient: apiClient,
-		HostName:  "test-host",
+		Cfg:              cfg,
+		Clock:            clock.New(),
+		ClusterID:        "test-cluster-id",
+		MsgGroupID:       1,
+		ManifestProducer: true,
+		NodeType:         orchestrator.K8sStorageClass,
+		Kind:             "StorageClass",
+		APIVersion:       "storage.k8s.io/v1",
+		APIClient:        apiClient,
+		HostName:         "test-host",
 	}
 
 	// Create processor and process storageclasses
@@ -159,26 +154,24 @@ func createTestStorageClass() *storagev1.StorageClass {
 	creationTime := metav1.NewTime(time.Date(2021, time.April, 16, 14, 30, 0, 0, time.UTC))
 
 	return &storagev1.StorageClass{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            "test-storageclass",
-			UID:             "test-storageclass-uid",
-			ResourceVersion: "1225",
-			Labels: map[string]string{
-				"app": "test-app",
-			},
-			Annotations: map[string]string{
-				"test-annotation": "test-value",
-			},
-			CreationTimestamp: creationTime,
+		Name:            "test-storageclass",
+		UID:             "test-storageclass-uid",
+		ResourceVersion: "1225",
+		Labels: map[string]string{
+			"app": "test-app",
 		},
-		Provisioner: "test-provisioner",
+		Annotations: map[string]string{
+			"test-annotation": "test-value",
+		},
+		CreationTimestamp: creationTime,
+		Provisioner:       "test-provisioner",
 		Parameters: map[string]string{
 			"foo": "bar",
 		},
-		ReclaimPolicy:        pointer.Ptr(corev1.PersistentVolumeReclaimRetain),
+		ReclaimPolicy:        new(corev1.PersistentVolumeReclaimRetain),
 		MountOptions:         []string{"mount-option"},
-		AllowVolumeExpansion: pointer.Ptr(true),
-		VolumeBindingMode:    pointer.Ptr(storagev1.VolumeBindingWaitForFirstConsumer),
+		AllowVolumeExpansion: new(true),
+		VolumeBindingMode:    new(storagev1.VolumeBindingWaitForFirstConsumer),
 		AllowedTopologies: []corev1.TopologySelectorTerm{
 			{
 				MatchLabelExpressions: []corev1.TopologySelectorLabelRequirement{
