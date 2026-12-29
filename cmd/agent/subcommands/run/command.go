@@ -581,6 +581,7 @@ func getSharedFxOption() fx.Option {
 		networkconfigmanagementfx.Module(),
 		ndmConnectivityCheckModule(),
 		ndmRemoteConfigModules(),
+		liveProbesModules(),
 		collectorimpl.Module(),
 		fx.Provide(func(demux demultiplexer.Component, hostname hostnameinterface.Component) (ddgostatsd.ClientInterface, error) {
 			return aggregator.NewStatsdDirect(demux, hostname)
