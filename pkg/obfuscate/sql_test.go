@@ -1325,6 +1325,15 @@ func TestObfuscatorDBMSBehavior(t *testing.T) {
 			},
 		},
 		{
+			// a misread backslash escape turns '#' inside out; # must not swallow the quote
+			`select * from files where path = 'C:\' and token = 'hunter2' and REPLACE(code, '#', '') = 'abc'`,
+			`select * from files where path = ? and token = ? and REPLACE ( code, ? ) = ?`,
+			"",
+			SQLConfig{
+				DBMS: DBMSSQLServer,
+			},
+		},
+		{
 			"SELECT * from [db_users] where [id] = @1",
 			"SELECT * from db_users where id = @1",
 			"db_users",
