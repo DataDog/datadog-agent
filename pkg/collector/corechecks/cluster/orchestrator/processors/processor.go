@@ -18,7 +18,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	model "github.com/DataDog/agent-payload/v5/process"
-	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator/config"
@@ -147,8 +146,6 @@ type K8sProcessorContext struct {
 	HostName   string
 	SystemInfo *model.SystemInfo
 	NodeName   string
-	// Tagger also serves dynamically discovered resources, whose handlers are not constructed with a tagger.
-	Tagger tagger.Component
 }
 
 // ECSProcessorContext holds ECS resource processing attributes
@@ -407,7 +404,7 @@ func ChunkManifest(ctx ProcessorContext, buildManifestBody func(ctx ProcessorCon
 	chunkCount := len(chunks)
 	manifestMessages := make([]model.MessageBody, 0, chunkCount)
 
-	for i := 0; i < chunkCount; i++ {
+	for i := range chunkCount {
 		manifestMessages = append(manifestMessages, buildManifestBody(ctx, chunks[i], chunkCount))
 	}
 
@@ -422,7 +419,7 @@ func ChunkMetadata(ctx ProcessorContext, p *Processor, resourceMetadataModels, r
 
 	chunkCount := len(chunks)
 	metadataMessages := make([]model.MessageBody, 0, chunkCount)
-	for i := 0; i < chunkCount; i++ {
+	for i := range chunkCount {
 		metadataMessages = append(metadataMessages, p.h.BuildMessageBody(ctx, chunks[i], chunkCount))
 	}
 

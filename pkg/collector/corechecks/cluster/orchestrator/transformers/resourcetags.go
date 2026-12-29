@@ -67,3 +67,8 @@ func RetrieveTeamTag(labels map[string]string, annotations map[string]string) []
 
 	return nil
 }
+
+// RetrieveResourceTags returns the unified service tags and the team tag of a resource.
+func RetrieveResourceTags(labels map[string]string, annotations map[string]string) []string {
+	return append(RetrieveUnifiedServiceTags(labels), RetrieveTeamTag(labels, annotations)...)
+}

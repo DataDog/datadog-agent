@@ -134,16 +134,14 @@ func isRetryableBodyReadError(err error) bool {
 	}
 
 	// Check for specific connection errors during body read
-	var opErr *net.OpError
-	if errors.As(err, &opErr) {
+	if opErr, ok := errors.AsType[*net.OpError](err); ok {
 		if opErr.Op == "read" {
 			return true
 		}
 	}
 
 	// Check for network-level errors that might be transient
-	var netErr net.Error
-	if errors.As(err, &netErr) {
+	if netErr, ok := errors.AsType[net.Error](err); ok {
 		return netErr.Timeout()
 	}
 

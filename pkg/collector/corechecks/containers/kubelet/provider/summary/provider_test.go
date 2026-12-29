@@ -8,7 +8,6 @@
 package summary
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -19,7 +18,6 @@ import (
 	"github.com/stretchr/testify/suite"
 	"go.uber.org/fx"
 
-	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/common/types"
 	configcomp "github.com/DataDog/datadog-agent/comp/core/config"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
@@ -351,9 +349,7 @@ func TestProvider_Provide(t *testing.T) {
 			setFakeStatsSummary(t, kubeletMock, tt.response.code, tt.response.err)
 
 			config := &common.KubeletConfig{
-				OpenmetricsInstance: types.OpenmetricsInstance{
-					Tags: []string{"instance_tag:something"},
-				},
+				Tags: []string{"instance_tag:something"},
 				EnabledRates: []string{ //default
 					"diskio.io_service_bytes.stats.total",
 					"network[\\.].._bytes",
@@ -395,7 +391,7 @@ func creatFakeStore(t *testing.T) workloadmetamock.Mock {
 	store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() configcomp.Component { return configcomp.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 
@@ -404,11 +400,9 @@ func creatFakeStore(t *testing.T) workloadmetamock.Mock {
 		ID:   "foobar",
 	}
 	pod := &workloadmeta.KubernetesPod{
-		EntityID: podEntityID,
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "datadog-agent-1234",
-			Namespace: "default",
-		},
+		EntityID:  podEntityID,
+		Name:      "datadog-agent-1234",
+		Namespace: "default",
 		Containers: []workloadmeta.OrchestratorContainer{
 			{
 				ID:   "agent-01",
@@ -440,11 +434,9 @@ func creatFakeStore(t *testing.T) workloadmetamock.Mock {
 		ID:   "d2dfd16e-e829-4f66-91d5-f9233ca7332b",
 	}
 	pendingPod := &workloadmeta.KubernetesPod{
-		EntityID: pendingPodEntityID,
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "long-running-init",
-			Namespace: "default",
-		},
+		EntityID:  pendingPodEntityID,
+		Name:      "long-running-init",
+		Namespace: "default",
 		InitContainers: []workloadmeta.OrchestratorContainer{
 			{
 				ID:   "80bd9ebe296615341c68d571e843d800fb4a75bef696d858065572ab4e49920b",
@@ -544,10 +536,8 @@ func (suite *FilteringTestSuite) createProviderWithFilters() {
 
 	// Create provider with the current config
 	config := &common.KubeletConfig{
-		OpenmetricsInstance: types.OpenmetricsInstance{
-			Tags:      []string{"instance_tag:something"},
-			Namespace: common.KubeletMetricsPrefix,
-		},
+		Tags:                    []string{"instance_tag:something"},
+		Namespace:               common.KubeletMetricsPrefix,
 		UseStatsSummaryAsSource: &[]bool{true}[0],
 	}
 	suite.provider = NewProvider(suite.workloadFilter, config, suite.store, fakeTagger)
@@ -603,18 +593,14 @@ func (suite *FilteringTestSuite) setupFilteredTestData() {
 		}
 
 		wmPod := &workloadmeta.KubernetesPod{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindKubernetesPod,
-				ID:   pod.UID,
-			},
-			EntityMeta: workloadmeta.EntityMeta{
-				Name:        pod.Name,
-				Namespace:   pod.Namespace,
-				Annotations: pod.Annotations,
-				Labels:      pod.Labels,
-			},
-			Containers: containers,
-			Phase:      pod.Phase,
+			Kind:        workloadmeta.KindKubernetesPod,
+			ID:          pod.UID,
+			Name:        pod.Name,
+			Namespace:   pod.Namespace,
+			Annotations: pod.Annotations,
+			Labels:      pod.Labels,
+			Containers:  containers,
+			Phase:       pod.Phase,
 		}
 		mockStore.Set(wmPod)
 	}
@@ -762,21 +748,17 @@ func TestStaticPodUIDMismatchFallback(t *testing.T) {
 	store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() configcomp.Component { return configcomp.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 
 	start := time.Unix(105, 0)
 	staticPod := &workloadmeta.KubernetesPod{
 		StartTime: &start,
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   canonicalUID,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "kube-apiserver-test-node",
-			Namespace: "kube-system",
-		},
+		Kind:      workloadmeta.KindKubernetesPod,
+		ID:        canonicalUID,
+		Name:      "kube-apiserver-test-node",
+		Namespace: "kube-system",
 		Containers: []workloadmeta.OrchestratorContainer{
 			{
 				ID:   "apiserver-container-01",
@@ -808,9 +790,7 @@ func TestStaticPodUIDMismatchFallback(t *testing.T) {
 	mockFilterStore := workloadfilterfxmock.SetupMockFilter(t)
 	config := &common.KubeletConfig{
 		UseStatsSummaryAsSource: &[]bool{true}[0],
-		OpenmetricsInstance: types.OpenmetricsInstance{
-			Tags: []string{"instance_tag:test"},
-		},
+		Tags:                    []string{"instance_tag:test"},
 	}
 	provider := NewProvider(mockFilterStore, config, store, fakeTagger)
 
@@ -850,7 +830,7 @@ func TestProvider_WindowsMemoryUsage(t *testing.T) {
 	store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() configcomp.Component { return configcomp.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
@@ -862,14 +842,10 @@ func TestProvider_WindowsMemoryUsage(t *testing.T) {
 			[]string{"kube_container_name:" + name}, nil, nil, nil)
 	}
 	store.Set(&workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   "windows-pod-uid",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "datadog-agent-windows-abcde",
-			Namespace: "datadog",
-		},
+		Kind:       workloadmeta.KindKubernetesPod,
+		ID:         "windows-pod-uid",
+		Name:       "datadog-agent-windows-abcde",
+		Namespace:  "datadog",
 		Containers: podContainers,
 		Phase:      "Running",
 	})
@@ -888,9 +864,7 @@ func TestProvider_WindowsMemoryUsage(t *testing.T) {
 	mockSender.SetupAcceptAll()
 
 	config := &common.KubeletConfig{
-		OpenmetricsInstance: types.OpenmetricsInstance{
-			Tags: []string{"instance_tag:something"},
-		},
+		Tags:                    []string{"instance_tag:something"},
 		UseStatsSummaryAsSource: &[]bool{true}[0],
 	}
 	p := NewProvider(workloadfilterfxmock.SetupMockFilter(t), config, store, fakeTagger)

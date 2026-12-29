@@ -7,10 +7,12 @@
 package connectivity
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptrace"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -222,10 +224,8 @@ func checkEndpoints(ctx context.Context, endpoints []resolvedEndpoint, client *h
 
 	// Start workers
 	var wg sync.WaitGroup
-	for i := 0; i < workerCount; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range workerCount {
+		wg.Go(func() {
 			for endpoint := range endpointChan {
 				select {
 				case <-ctx.Done():
@@ -267,7 +267,7 @@ func checkEndpoints(ctx context.Context, endpoints []resolvedEndpoint, client *h
 					return
 				}
 			}
-		}()
+		})
 	}
 
 	// Send all endpoints to workers
@@ -299,6 +299,13 @@ func checkEndpoints(ctx context.Context, endpoints []resolvedEndpoint, client *h
 		}
 	}
 
+	// Workers finish in any order, so sort to keep the result the same between runs
+	slices.SortFunc(diagnoses, func(a, b diagnose.Diagnosis) int {
+		return cmp.Or(
+			strings.Compare(a.Name, b.Name),
+			strings.Compare(a.Metadata["endpoint"], b.Metadata["endpoint"]),
+		)
+	})
 	return diagnoses, nil
 }
 

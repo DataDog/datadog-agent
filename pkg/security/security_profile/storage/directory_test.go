@@ -11,13 +11,17 @@ package storage
 import (
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	adprotov1 "github.com/DataDog/agent-payload/v5/cws/dumpsv1"
+	"github.com/DataDog/datadog-go/v5/statsd"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/pkg/security/config"
+	"github.com/DataDog/datadog-agent/pkg/security/metrics"
 	cgroupModel "github.com/DataDog/datadog-agent/pkg/security/resolvers/cgroup/model"
 	"github.com/DataDog/datadog-agent/pkg/security/security_profile/profile"
 )
@@ -304,4 +308,40 @@ func TestDirectoryPersistWithoutImageTags(t *testing.T) {
 	_, err = os.Stat(filepath.Join(d.directoryPath, "no-image-tags."+request.Format.String()))
 	assert.ErrorIs(t, err, os.ErrNotExist)
 	assert.Zero(t, d.profiles.Len())
+}
+
+// countRecorder records the counts sent through Count, per tags.
+type countRecorder struct {
+	statsd.NoOpClient
+	counts map[string]int64
+}
+
+func (r *countRecorder) Count(name string, value int64, tags []string, _ float64) error {
+	slices.Sort(tags)
+	r.counts[name+"|"+strings.Join(tags, ",")] += value
+	return nil
+}
+
+// A profile evicted by the LRU is counted as deleted with its workload and the max_profiles reason, once.
+func TestDirectoryDeletedTelemetry(t *testing.T) {
+	testDir := t.TempDir()
+	d, err := NewDirectory(testDir, 1)
+	require.NoError(t, err)
+
+	request := config.StorageRequest{Type: config.LocalStorage, Format: config.Profile, OutputDirectory: testDir}
+	for _, p := range []*profileWithSelector{newProfileWithSelector("profile1", "image1", "tag1"), newProfileWithSelector("profile2", "image2", "tag2")} {
+		b, err := p.profile.Encode(request.Format)
+		require.NoError(t, err)
+		require.NoError(t, d.Persist(request, p.profile, b))
+	}
+
+	recorder := &countRecorder{counts: map[string]int64{}}
+	d.SendDeletedTelemetry(recorder, metrics.MetricSecurityProfileV2LocalStorageProfilesDeleted)
+	assert.Equal(t, map[string]int64{
+		metrics.MetricSecurityProfileV2LocalStorageProfilesDeleted + "|profile_image_name:image1,profile_image_tag:tag1,reason:max_profiles": 1,
+	}, recorder.counts)
+
+	recorder.counts = map[string]int64{}
+	d.SendDeletedTelemetry(recorder, metrics.MetricSecurityProfileV2LocalStorageProfilesDeleted)
+	assert.Empty(t, recorder.counts, "a deletion is sent once")
 }

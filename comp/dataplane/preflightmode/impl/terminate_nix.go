@@ -14,10 +14,11 @@ import (
 
 // requestStop asks ADP to shut down gracefully.
 //
-// SIGINT, not SIGTERM: ADP (agent-data-plane 1.4.0) only installs a handler for SIGINT —
-// /proc/<pid>/status reports SigCgt without bit 15 — so SIGTERM falls through to the default
-// disposition and kills it outright, losing the graceful shutdown the pre-flight exists to
-// exercise. Verified against the released binary, not inferred.
+// SIGINT, because every ADP version handles it. ADP 1.6.0 and later handle SIGTERM as well, and
+// both signals start the same graceful shutdown (wait_for_shutdown_signal in saluki's
+// lib/saluki-app/src/util.rs). ADP 1.5.x and earlier handle only SIGINT: there SIGTERM falls
+// through to the default disposition and kills the process outright, which loses the graceful
+// shutdown the pre-flight exists to exercise.
 func requestStop(p *os.Process) error {
 	return p.Signal(syscall.SIGINT)
 }

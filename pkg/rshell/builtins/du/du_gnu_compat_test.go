@@ -28,7 +28,7 @@ import (
 // returns its leading integer.
 func extractSize(t *testing.T, stdout, suffix string) int64 {
 	t.Helper()
-	for _, line := range strings.Split(stdout, "\n") {
+	for line := range strings.SplitSeq(stdout, "\n") {
 		if strings.HasSuffix(line+"\n", suffix) {
 			return parseLeadingInt(t, line)
 		}

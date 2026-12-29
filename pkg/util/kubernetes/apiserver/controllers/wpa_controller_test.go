@@ -46,7 +46,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/autoscalers"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 var scheme = kscheme.Scheme
@@ -192,15 +191,11 @@ func newFakeWPAController(t *testing.T, kubeClient kubernetes.Interface, client 
 func newFakeWatermarkPodAutoscaler(name, ns string, uid types.UID, metricName string, labels map[string]string) (obj *unstructured.Unstructured, wpa *v1alpha1.WatermarkPodAutoscaler) {
 	obj = &unstructured.Unstructured{}
 	wpa = &v1alpha1.WatermarkPodAutoscaler{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "WatermarkPodAutoscaler",
-			APIVersion: "datadoghq.com/v1alpha1",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: ns,
-			UID:       uid,
-		},
+		Kind:       "WatermarkPodAutoscaler",
+		APIVersion: "datadoghq.com/v1alpha1",
+		Name:       name,
+		Namespace:  ns,
+		UID:        uid,
 		Spec: v1alpha1.WatermarkPodAutoscalerSpec{
 			Metrics: []v1alpha1.MetricSpec{
 				{
@@ -248,7 +243,7 @@ func TestWPAController(t *testing.T) {
 					makePoints(penTime, 14.123),
 					makePoints(0, 25.12),
 				},
-				Scope: pointer.Ptr("foo:bar"),
+				Scope: new("foo:bar"),
 			},
 		}
 
@@ -284,7 +279,7 @@ func TestWPAController(t *testing.T) {
 
 		hctrl.runControllerLoop(stop)
 
-		res, err := wpaClient.Resource(gvrWPA).Namespace(namespace).Get(context.TODO(), wpaName, metav1.GetOptions{})
+		res, err := wpaClient.Resource(gvrWPA).Namespace(namespace).Get(t.Context(), wpaName, metav1.GetOptions{})
 		require.NoError(t, err)
 
 		wpaDecoded := &v1alpha1.WatermarkPodAutoscaler{}
@@ -328,7 +323,7 @@ func TestWPAController(t *testing.T) {
 		require.Equal(t, map[string]string{"foo": "bar"}, storedExternal.External[0].Labels)
 
 		retrier := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-			resWPA, errWPA := wpaClient.Resource(gvrWPA).Namespace(namespace).Get(context.TODO(), wpaName, metav1.GetOptions{})
+			resWPA, errWPA := wpaClient.Resource(gvrWPA).Namespace(namespace).Get(t.Context(), wpaName, metav1.GetOptions{})
 			require.NoError(t, errWPA)
 
 			metrics, found, err := unstructured.NestedSlice(resWPA.Object, "spec", "metrics")
@@ -358,7 +353,7 @@ func TestWPAController(t *testing.T) {
 			err = unstructured.SetNestedField(resWPA.Object, annotations["kubectl.kubernetes.io/last-applied-configuration"], "metadata", "annotations", "kubectl.kubernetes.io/last-applied-configuration")
 			require.NoError(t, err)
 
-			res, updateErr := wpaClient.Resource(gvrWPA).Namespace(namespace).Update(context.TODO(), resWPA, metav1.UpdateOptions{})
+			res, updateErr := wpaClient.Resource(gvrWPA).Namespace(namespace).Update(t.Context(), resWPA, metav1.UpdateOptions{})
 			err = UnstructuredIntoWPA(res, wpaDecoded)
 			require.NoError(t, err)
 
@@ -375,7 +370,7 @@ func TestWPAController(t *testing.T) {
 					makePoints(penTime, 1.01),
 					makePoints(0, 0.902),
 				},
-				Scope: pointer.Ptr("dcos_version:2.1.9"),
+				Scope: new("dcos_version:2.1.9"),
 			},
 		}
 
@@ -412,7 +407,7 @@ func TestWPAController(t *testing.T) {
 		require.Equal(t, map[string]string{"dcos_version": "2.1.9"}, storedExternal.External[0].Labels)
 
 		// Verify that a Delete removes the Data from the Global Store
-		err = wpaClient.Resource(gvrWPA).Namespace(namespace).Delete(context.TODO(), wpaName, metav1.DeleteOptions{})
+		err = wpaClient.Resource(gvrWPA).Namespace(namespace).Delete(t.Context(), wpaName, metav1.DeleteOptions{})
 		require.NoError(t, err)
 		synctest.Wait()
 		storedExternal, err = store.ListAllExternalMetricValues()
@@ -524,7 +519,7 @@ func TestWPAGC(t *testing.T) {
 			hctrl, _ := newFakeAutoscalerController(t, client, alwaysLeader, datadogClientComp)
 			hctrl.wpaEnabled = true
 			inf := wpa_informers.NewDynamicSharedInformerFactory(wpaCl, 0)
-			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+			ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 			defer cancel()
 			inf.WaitForCacheSync(ctx.Done())
 			hctrl.enableWPA(inf)
@@ -565,11 +560,9 @@ func TestUnstructuredIntoWPA(t *testing.T) {
 			caseName: "All good",
 			obj:      wpa1,
 			expectedWpa: &v1alpha1.WatermarkPodAutoscaler{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "wpa-1",
-					Namespace: "ns",
-					UID:       "1234-abc",
-				},
+				Name:      "wpa-1",
+				Namespace: "ns",
+				UID:       "1234-abc",
 				Spec: v1alpha1.WatermarkPodAutoscalerSpec{
 					Tolerance: resource.MustParse("0"),
 					Metrics: []v1alpha1.MetricSpec{

@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"unicode/utf8"
+
+	"github.com/DataDog/datadog-agent/pkg/util/secret"
 )
 
 var (
@@ -443,6 +445,13 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 		LastUpdated:        parseVersion("7.88.0"),
 	}
 
+	imageHistoryCreatedByReplacer := Replacer{
+		Regex:       imageHistoryBlockRegex,
+		Hints:       []string{imageHistoryCreatedByPrefix},
+		ReplFunc:    scrubImageHistoryBlocks,
+		LastUpdated: parseVersion("7.88.0"),
+	}
+
 	singleLineReplacers := []Replacer{
 		delaFallbackReplacer,
 		hintedAPIKeyReplacer,
@@ -511,6 +520,7 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 
 	for _, replacer := range []Replacer{
 		snmpMultilineReplacer,
+		imageHistoryCreatedByReplacer,
 		certReplacer,
 	} {
 		scrubber.AddReplacer(MultiLine, replacer)
@@ -794,7 +804,7 @@ func scrubAllLeafValues(data interface{}) interface{} {
 	case string:
 		// Preserve ENC[] secret-backend placeholders, matching ScrubDataObj's
 		// handling of ENC values elsewhere so flares keep useful diagnostics.
-		if IsEnc(v) {
+		if secret.IsEnc(v) {
 			return v
 		}
 		return defaultReplacement

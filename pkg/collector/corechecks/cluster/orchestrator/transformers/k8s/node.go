@@ -90,24 +90,24 @@ func ExtractNode(ctx processors.ProcessorContext, n *corev1.Node) *model.Node {
 		})
 	}
 
-	addAdditionalNodeTags(msg)
-
-	msg.Tags = append(msg.Tags, transformers.RetrieveUnifiedServiceTags(n.ObjectMeta.Labels)...)
-	msg.Tags = append(msg.Tags, transformers.RetrieveTeamTag(n.ObjectMeta.Labels, n.ObjectMeta.Annotations)...)
+	msg.Tags = append(msg.Tags, nodeTags(n, msg.Status.Status, roles)...)
 
 	return msg
 }
 
-func addAdditionalNodeTags(nodeModel *model.Node) {
-	// Add node status tags.
-	additionalTags := convertNodeStatusToTags(nodeModel.Status.Status)
+// NodeTags returns the tags that the content of the resource gives: its status and role tags, unified service tags and
+// team tag.
+func NodeTags(n *corev1.Node) []string {
+	return nodeTags(n, computeNodeStatus(n), findNodeRoles(n.Labels))
+}
 
-	// Add node role tag.
-	for _, role := range nodeModel.Roles {
-		additionalTags = append(additionalTags, fmt.Sprintf("%s:%s", kubernetes.KubeNodeRoleTagName, strings.ToLower(role)))
+// nodeTags returns the tags of NodeTags from the status and roles of a node, which ExtractNode has already computed.
+func nodeTags(n *corev1.Node, status string, roles []string) []string {
+	tags := convertNodeStatusToTags(status)
+	for _, role := range roles {
+		tags = append(tags, fmt.Sprintf("%s:%s", kubernetes.KubeNodeRoleTagName, strings.ToLower(role)))
 	}
-
-	nodeModel.Tags = append(nodeModel.Tags, additionalTags...)
+	return append(tags, transformers.RetrieveResourceTags(n.ObjectMeta.Labels, n.ObjectMeta.Annotations)...)
 }
 
 // computeNodeStatus is mostly copied from kubernetes to match what users see in kubectl

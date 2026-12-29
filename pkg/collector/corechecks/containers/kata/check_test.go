@@ -219,7 +219,7 @@ func TestProcessContainerEvents_MultiContainerPodAndUnset(t *testing.T) {
 		return workloadmeta.Event{
 			Type: workloadmeta.EventTypeSet,
 			Entity: &workloadmeta.Container{
-				EntityID:  workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
+				Kind: workloadmeta.KindContainer, ID: containerID,
 				SandboxID: sandboxID,
 			},
 		}
@@ -229,7 +229,7 @@ func TestProcessContainerEvents_MultiContainerPodAndUnset(t *testing.T) {
 		return workloadmeta.Event{
 			Type: workloadmeta.EventTypeUnset,
 			Entity: &workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
+				Kind: workloadmeta.KindContainer, ID: containerID,
 			},
 		}
 	}
@@ -371,7 +371,7 @@ func TestRun_ProcessesEventsWhileScrapeIsBlocked(t *testing.T) {
 				Events: []workloadmeta.Event{{
 					Type: workloadmeta.EventTypeSet,
 					Entity: &workloadmeta.Container{
-						EntityID:  workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
+						Kind: workloadmeta.KindContainer, ID: containerID,
 						SandboxID: "sb",
 					},
 				}},

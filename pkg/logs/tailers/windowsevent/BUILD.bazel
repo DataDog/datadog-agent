@@ -10,8 +10,10 @@ go_library(
         "@rules_go//go/platform:windows": [
             "//comp/core/telemetry/def",
             "//comp/logs-library/processor",
+            "//comp/logs/agent/config",
             "//comp/logs/auditor/def",
             "//comp/publishermetadatacache/def",
+            "//pkg/config/setup",
             "//pkg/logs/internal/decoder",
             "//pkg/logs/message",
             "//pkg/logs/sources",
@@ -36,6 +38,7 @@ dd_agent_go_test(
         "@rules_go//go/platform:windows": [
             "//comp/logs/agent/config",
             "//comp/logs/auditor/mock",
+            "//pkg/config/mock",
             "//pkg/logs/message",
             "//pkg/logs/sources",
             "//pkg/util/log",

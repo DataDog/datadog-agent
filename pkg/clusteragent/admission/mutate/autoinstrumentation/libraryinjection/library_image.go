@@ -33,9 +33,9 @@ func NewLibraryImageFromFullRef(fullRef string, canonicalVersion string) Library
 
 	// First, split registry from name+version on the last "/"
 	nameWithVersion := fullRef
-	if idx := strings.LastIndex(fullRef, "/"); idx != -1 {
-		img.Registry = fullRef[:idx]
-		nameWithVersion = fullRef[idx+1:]
+	if registry, imageRef, ok := strings.CutLast(fullRef, "/"); ok {
+		img.Registry = registry
+		nameWithVersion = imageRef
 	}
 
 	// Then extract version (tag or digest) from name

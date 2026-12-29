@@ -10,5 +10,6 @@ go_library(
 go_binary(
     name = "gotls_client",
     embed = [":gotls_client_lib"],
+    pure = "on",  # static binary for minimal/Alpine KMT containers
     visibility = ["//visibility:public"],
 )

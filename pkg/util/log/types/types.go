@@ -73,6 +73,16 @@ type LoggerInterface interface {
 	// Criticalf formats message according to format specifier
 	// and writes to log with level = Critical.
 	Criticalf(format string, params ...interface{}) error
+
+	// Log writes message to the log with the given level, reporting the
+	// origin of the entry extraDepth frames below Log's own caller, and
+	// attaching the context key/value pairs to the record.
+	Log(level LogLevel, extraDepth int, message string, context ...interface{})
+
+	// Logf formats message according to the format specifier and logs it
+	// with the given level, reporting the origin extraDepth frames below
+	// Logf's own caller.
+	Logf(level LogLevel, extraDepth int, format string, params ...interface{})
 }
 
 // LogLevel is the type of log levels

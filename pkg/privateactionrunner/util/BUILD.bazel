@@ -4,7 +4,7 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 go_library(
     name = "util",
     srcs = [
-        "circuit_breaker.go",
+        "backoff_retry.go",
         "context.go",
         "error.go",
         "http_retry.go",

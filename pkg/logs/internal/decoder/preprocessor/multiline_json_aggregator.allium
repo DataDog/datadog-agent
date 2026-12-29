@@ -498,12 +498,13 @@ surface JSONAggregation {
 -- Behavioural limitation: MidTokenSplitNotAggregated
 --
 -- The aggregator's input contract assumes chunk boundaries fall
--- between JSON tokens. A chunk boundary that lands mid-token
--- (mid-string, mid-number, mid-keyword) cannot be reliably
--- resumed by the IncrementalJSONValidator: the underlying
--- json.Decoder does not support resuming Token() reads after
--- ErrUnexpectedEOF in the middle of a token, so the validator
--- returns Invalid on the next Write that completes the token.
+-- between JSON tokens. While Go 1.27's jsontext-backed json.Decoder
+-- can resume mid-string or mid-keyword Token() reads across two chunks
+-- when each chunk completes at least one token, general mid-token
+-- splits still cannot be reliably resumed by IncrementalJSONValidator:
+-- mid-number splits consume the numeric prefix as a complete number at
+-- EOF (rendering the suffix invalid on the next Write), and any
+-- intermediate chunk that completes zero tokens returns Invalid.
 -- The aggregator then takes the FlushOnInvalid path: every
 -- buffered message and the incoming message are emitted
 -- unmodified in arrival order; no aggregation occurs and no

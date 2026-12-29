@@ -8,17 +8,22 @@ go_library(
     srcs = [
         "sbom.go",
         "usage.go",
+        "usage_flare.go",
+        "usage_proto.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/sbom",
     visibility = ["//visibility:public"],
     deps = [
         "//comp/core/config",
+        "//comp/core/flare/types",
         "//comp/core/workloadmeta/def",
         "//pkg/config/model",
+        "//pkg/proto/pbgo/sbom",
         "//pkg/sbom/types",
         "//pkg/sbom/usage",
         "//pkg/util/log",
         "@com_github_datadog_agent_payload_v5//cyclonedx_v1_4",
+        "@com_github_hashicorp_golang_lru_v2//simplelru",
     ],
 )
 
@@ -26,16 +31,19 @@ dd_agent_go_test(
     name = "sbom_test",
     srcs = [
         "sbom_test.go",
+        "usage_store_test.go",
         "usage_test.go",
     ],
     embed = [":sbom"],
     deps = [
         "//comp/core/workloadmeta/def",
         "//pkg/config/mock",
+        "//pkg/proto/pbgo/sbom",
         "//pkg/sbom/usage",
         "//pkg/util/log",
         "@com_github_datadog_agent_payload_v5//cyclonedx_v1_4",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
+        "@org_golang_google_protobuf//proto",
     ],
 )

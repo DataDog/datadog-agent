@@ -43,9 +43,14 @@ func ExtractStorageClass(ctx processors.ProcessorContext, sc *storagev1.StorageC
 		msg.VolumeBindingMode = string(*sc.VolumeBindingMode)
 	}
 
-	msg.Tags = append(msg.Tags, transformers.RetrieveTeamTag(sc.ObjectMeta.Labels, sc.ObjectMeta.Annotations)...)
+	msg.Tags = append(msg.Tags, StorageClassTags(sc)...)
 
 	return msg
+}
+
+// StorageClassTags returns the tags that the content of the resource gives: its team tag.
+func StorageClassTags(sc *storagev1.StorageClass) []string {
+	return transformers.RetrieveTeamTag(sc.ObjectMeta.Labels, sc.ObjectMeta.Annotations)
 }
 
 func extractStorageClassTopologies(topologySelectors []corev1.TopologySelectorTerm) *model.StorageClassTopologies {

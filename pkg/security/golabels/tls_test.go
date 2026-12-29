@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/ebpf-profiler/libpf/pfelf"
 
+	"github.com/DataDog/datadog-agent/pkg/network/go/dwarfutils"
 	"github.com/DataDog/datadog-agent/pkg/util/safeelf"
 )
 
@@ -84,6 +85,23 @@ func hasSymtab(t *testing.T, path string) bool {
 
 	_, err = f.Symbols()
 	return err == nil
+}
+
+func TestResolveLabelsOffsetMatchesFixture(t *testing.T) {
+	if runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" {
+		t.Skip("Go labels are supported on amd64 and arm64")
+	}
+	path := goLabelsTestBinary(t, t.TempDir(), "labels", goLabelsFixtureNoCGO, false, []string{"CGO_ENABLED=0"})
+	f, err := safeelf.Open(path)
+	require.NoError(t, err)
+	defer f.Close()
+	debug, err := f.DWARF()
+	require.NoError(t, err)
+	expected, err := dwarfutils.NewTypeFinder(debug).FindStructFieldOffset("runtime.g", "labels")
+	require.NoError(t, err)
+	layout, _, err := ResolveLayout(path)
+	require.NoError(t, err)
+	require.EqualValues(t, expected, layout.offsets.Labels)
 }
 
 // TestExtractTLSGOffset checks that the g TLS offset is recovered identically

@@ -293,7 +293,7 @@ class TestWarnRemovedSetting(unittest.TestCase):
             "  - To rename or move a setting, please use the native solution provided by the schema: list the old name "
             "in `renamed_from` on the new setting. The Agent keeps reading the old name from configuration files and "
             "environment variables, with a deprecation warning. See the [schema documentation for `renamed_from`]"
-            "(https://datadoghq.dev/datadog-agent/reference/agent-schema/keywords/#renamed_from).",
+            "(https://datadoghq.dev/datadog-agent/impl/framework/config/reference/keyword/#renamed_from).",
         )
 
     def test_other_checks_ignore_removed_settings(self):

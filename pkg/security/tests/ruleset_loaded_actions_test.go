@@ -170,7 +170,7 @@ func TestRulesetLoadedRejectedActions(t *testing.T) {
 	})
 
 	t.Run("unserializable-set-values", func(t *testing.T) {
-		// serialized as `.nan` and as a mapping with an integer key in the policy YAML
+		// serialized as `.nan` and as a mapping with a boolean key in the policy YAML
 		ruleState := reloadAndGetRuleState(t, test, []*rules.RuleDefinition{{
 			ID:         "test_rejected_unserializable_values",
 			Expression: neverExecutedExpression,
@@ -184,7 +184,7 @@ func TestRulesetLoadedRejectedActions(t *testing.T) {
 				{
 					Set: &rules.SetDefinition{
 						Name:  "map_value",
-						Value: map[interface{}]interface{}{1: "a"},
+						Value: map[interface{}]interface{}{true: "a"},
 					},
 				},
 			},
@@ -197,7 +197,7 @@ func TestRulesetLoadedRejectedActions(t *testing.T) {
 			assert.NotEmpty(t, action.Message)
 		}
 		assert.Equal(t, "NaN", ruleState.Actions[0].Set.Value)
-		assert.Equal(t, "map[1:a]", ruleState.Actions[1].Set.Value)
+		assert.Equal(t, "map[true:a]", ruleState.Actions[1].Set.Value)
 	})
 
 	t.Run("null-action", func(t *testing.T) {

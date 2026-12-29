@@ -268,7 +268,7 @@ func processFile(ctx context.Context, callCtx *builtins.CallContext, file string
 		}
 
 		n, readErr := rc.Read(buf)
-		for i := 0; i < n; i++ {
+		for i := range n {
 			b := buf[i]
 			if isPrintable(b) {
 				if len(current) == 0 {
@@ -348,8 +348,7 @@ func fmtFileError(name string, err error) string {
 
 // innerErrMsg extracts the innermost error message, unwrapping PathError.
 func innerErrMsg(err error) string {
-	var pe *os.PathError
-	if errors.As(err, &pe) {
+	if pe, ok := errors.AsType[*os.PathError](err); ok {
 		return pe.Err.Error()
 	}
 	return err.Error()

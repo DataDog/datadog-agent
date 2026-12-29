@@ -34,7 +34,6 @@ trap {
 Invoke-BuildScript `
     -BuildOutOfSource $BuildOutOfSource `
     -InstallDeps $InstallDeps `
-    -InstallTestingDeps $InstallDeps `
     -CheckGoVersion $CheckGoVersion `
     -Command {
 

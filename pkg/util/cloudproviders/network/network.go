@@ -131,7 +131,6 @@ func raceNetworkIDProviders(ctx context.Context) (string, error) {
 
 	results := make(chan networkIDResult, len(providers))
 	for _, p := range providers {
-		p := p
 		go func() {
 			log.Debugf("GetNetworkID trying %s", p.name)
 			networkID, err := p.fn(ctx)

@@ -54,6 +54,18 @@ func TestPARStatsTrackRunnerRequestsAndFlush(t *testing.T) {
 	assertPARStats(t, fi, 0, 0, 0)
 }
 
+func TestPARValidateAllowsEnrollmentScope(t *testing.T) {
+	fi := NewServer()
+
+	recorder := httptest.NewRecorder()
+	fi.handlePARValidate(recorder, httptest.NewRequest(http.MethodGet, "/api/v2/validate", nil))
+
+	require.Equal(t, http.StatusOK, recorder.Code)
+	assert.JSONEq(t,
+		`{"data":{"type":"validate","attributes":{"valid":true,"api_key_scopes":["private_action_runner_enroll"]}}}`,
+		recorder.Body.String())
+}
+
 func assertPARStats(t *testing.T, fi *Server, wantDequeues, wantHealthChecks, wantEnrollments int) {
 	t.Helper()
 	recorder := httptest.NewRecorder()

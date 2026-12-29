@@ -20,6 +20,8 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/DataDog/datadog-agent/pkg/security/metrics"
+	"github.com/DataDog/datadog-agent/pkg/security/resolvers/tc"
+	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/security/tests/statsdclient"
 )
 
@@ -105,6 +107,16 @@ func TestClassifyTCClassifierError(t *testing.T) {
 			name:     "unknown",
 			err:      multierror.Append(nil, cloneErr(errors.New("something else"))).ErrorOrNil(),
 			expected: errorClassUnknown,
+		},
+		{
+			name:     "link type not resolved",
+			err:      fmt.Errorf("%w of %+v: %w", tc.ErrLinkType, model.NetDevice{IfIndex: 3, NetNS: 4026531840}, unix.ENOBUFS),
+			expected: errorClassLinkType,
+		},
+		{
+			name:     "link type of a device that vanishes",
+			err:      fmt.Errorf("%w of %+v: %w", tc.ErrLinkType, model.NetDevice{IfIndex: 3, NetNS: 4026531840}, unix.ENODEV),
+			expected: errorClassNoSuchDevice,
 		},
 		{
 			name: "link not found before a tcx attach",

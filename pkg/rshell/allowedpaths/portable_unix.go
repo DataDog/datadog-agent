@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"slices"
 	"syscall"
 )
 
@@ -167,11 +168,8 @@ func effectiveHasPerm(info fs.FileInfo, checkRead, checkWrite, checkExec bool) b
 			// Check supplementary groups — the process may belong to
 			// additional groups beyond the primary GID.
 			if groups, err := os.Getgroups(); err == nil {
-				for _, g := range groups {
-					if int(st.Gid) == g {
-						ownerBits = 0070
-						break
-					}
+				if slices.Contains(groups, int(st.Gid)) {
+					ownerBits = 0070
 				}
 			}
 		}

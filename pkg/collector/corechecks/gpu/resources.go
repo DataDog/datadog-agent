@@ -38,11 +38,17 @@ func (c *Check) configureResources() error {
 	if err != nil {
 		return fmt.Errorf("create GPU resource publisher: %w", err)
 	}
-	deviceProvider, err := gpuresources.NewDeviceProvider(c.deviceCache, options)
+	fabricSwitchProvider, err := gpuresources.NewFabricSwitchProvider(options)
+	if err != nil {
+		return fmt.Errorf("create fabric switch resource provider: %w", err)
+	}
+	deviceProvider, err := gpuresources.NewDeviceProvider(c.deviceCache, options,
+		gpuresources.WithSwitchLookup(fabricSwitchProvider.SwitchesByBDF))
 	if err != nil {
 		return fmt.Errorf("create GPU device resource provider: %w", err)
 	}
 	publisher.RegisterProvider(gpuresources.PriorityGPUDevice, deviceProvider)
+	publisher.RegisterProvider(gpuresources.PriorityFabricSwitch, fabricSwitchProvider)
 	c.resourcePublisher = publisher
 	return nil
 }

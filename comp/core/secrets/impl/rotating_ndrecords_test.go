@@ -245,7 +245,7 @@ func TestRotateWithExistingFiles(t *testing.T) {
 	// create 3 files that match the rotated pattern
 	ext := filepath.Ext(tmpFileName)
 	prefix := strings.TrimSuffix(tmpFileName, ext)
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		filename := fmt.Sprintf("%s.%06d%s", prefix, i, ext)
 		os.WriteFile(filename, []byte(" "), 0640)
 	}
@@ -282,7 +282,7 @@ func TestRemoveOldFiles(t *testing.T) {
 	// create 5 files that match the rotated pattern, set their mtime
 	ext := filepath.Ext(tmpFileName)
 	prefix := strings.TrimSuffix(tmpFileName, ext)
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		filename := fmt.Sprintf("%s.%06d%s", prefix, i, ext)
 		os.WriteFile(filename, []byte(" "), 0640)
 		os.Chtimes(filename, time.Now(), mockClock.Now())

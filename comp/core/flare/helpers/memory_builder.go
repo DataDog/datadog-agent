@@ -8,6 +8,7 @@ package helpers
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -61,9 +62,7 @@ func (fb *MemoryFlareBuilder) Files() map[string][]byte {
 	defer fb.mu.Unlock()
 
 	files := make(map[string][]byte, len(fb.files)+2)
-	for name, content := range fb.files {
-		files[name] = content
-	}
+	maps.Copy(files, fb.files)
 	if len(fb.logs) > 0 {
 		files[creationLogFileName] = []byte(strings.Join(fb.logs, "\n") + "\n")
 	}

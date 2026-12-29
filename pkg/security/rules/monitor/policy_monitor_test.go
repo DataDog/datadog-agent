@@ -71,10 +71,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy A",
-						Source: "test",
-					},
+					Name:   "Policy A",
+					Source: "test",
 					Status: PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
@@ -118,10 +116,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy A",
-						Source: "test",
-					},
+					Name:   "Policy A",
+					Source: "test",
 					Status: PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
@@ -178,10 +174,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy A",
-						Source: "test",
-					},
+					Name:   "Policy A",
+					Source: "test",
 					Status: PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
@@ -231,10 +225,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy A",
-						Source: "test",
-					},
+					Name:   "Policy A",
+					Source: "test",
 					Status: PolicyStatusFullyRejected,
 					Rules: []*RuleState{
 						{
@@ -259,10 +251,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Empty Policy",
-						Source: "test",
-					},
+					Name:    "Empty Policy",
+					Source:  "test",
 					Status:  PolicyStatusError,
 					Message: rules.ErrPolicyIsEmpty.Error(),
 				},
@@ -306,10 +296,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy A",
-						Source: "test",
-					},
+					Name:   "Policy A",
+					Source: "test",
 					Status: PolicyStatusFullyRejected,
 					Rules: []*RuleState{
 						{
@@ -327,10 +315,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 					},
 				},
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy B",
-						Source: "test",
-					},
+					Name:   "Policy B",
+					Source: "test",
 					Status: PolicyStatusFullyRejected,
 					Rules: []*RuleState{
 						{
@@ -381,10 +367,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy A",
-						Source: "test",
-					},
+					Name:   "Policy A",
+					Source: "test",
 					Status: PolicyStatusPartiallyLoaded,
 					Rules: []*RuleState{
 						{
@@ -401,10 +385,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 					},
 				},
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy B",
-						Source: "test",
-					},
+					Name:   "Policy B",
+					Source: "test",
 					Status: PolicyStatusFullyRejected,
 					Rules: []*RuleState{
 						{
@@ -442,10 +424,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy A",
-						Source: "test",
-					},
+					Name:   "Policy A",
+					Source: "test",
 					Status: PolicyStatusPartiallyFiltered,
 					Rules: []*RuleState{
 						{
@@ -491,10 +471,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy A",
-						Source: "test",
-					},
+					Name:   "Policy A",
+					Source: "test",
 					Status: PolicyStatusFullyFiltered,
 					Rules: []*RuleState{
 						{
@@ -547,10 +525,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy A",
-						Source: "test",
-					},
+					Name:   "Policy A",
+					Source: "test",
 					Status: PolicyStatusFullyFiltered,
 					Rules: []*RuleState{
 						{
@@ -604,10 +580,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy A",
-						Source: "test",
-					},
+					Name:   "Policy A",
+					Source: "test",
 					Status: PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
@@ -671,10 +645,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy A",
-						Source: "test",
-					},
+					Name:   "Policy A",
+					Source: "test",
 					Status: PolicyStatusFullyFiltered,
 					Rules: []*RuleState{
 						{
@@ -696,10 +668,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 					},
 				},
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy B",
-						Source: "test",
-					},
+					Name:   "Policy B",
+					Source: "test",
 					Status: PolicyStatusPartiallyFiltered,
 					Rules: []*RuleState{
 						{
@@ -780,10 +750,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy A",
-						Source: "test",
-					},
+					Name:   "Policy A",
+					Source: "test",
 					Status: PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
@@ -801,10 +769,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 					},
 				},
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy B",
-						Source: "test",
-					},
+					Name:   "Policy B",
+					Source: "test",
 					Status: PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
@@ -863,10 +829,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy A",
-						Source: "test",
-					},
+					Name:   "Policy A",
+					Source: "test",
 					Status: PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
@@ -877,10 +841,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 					},
 				},
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy B",
-						Source: "test",
-					},
+					Name:   "Policy B",
+					Source: "test",
 					Status: PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
@@ -930,10 +892,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy A",
-						Source: "test",
-					},
+					Name:   "Policy A",
+					Source: "test",
 					Status: PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
@@ -950,10 +910,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 					},
 				},
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy B",
-						Source: "test",
-					},
+					Name:   "Policy B",
+					Source: "test",
 					Status: PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
@@ -1006,10 +964,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy A",
-						Source: "test",
-					},
+					Name:   "Policy A",
+					Source: "test",
 					Status: PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
@@ -1068,10 +1024,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy A",
-						Source: "test",
-					},
+					Name:   "Policy A",
+					Source: "test",
 					Status: PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
@@ -1096,10 +1050,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 					},
 				},
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy B",
-						Source: "test",
-					},
+					Name:   "Policy B",
+					Source: "test",
 					Status: PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
@@ -1204,12 +1156,10 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:    "Policy A",
-						Source:  "test",
-						Version: "0.0.1",
-					},
-					Status: PolicyStatusLoaded,
+					Name:    "Policy A",
+					Source:  "test",
+					Version: "0.0.1",
+					Status:  PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
 							ID:         "rule_a",
@@ -1248,12 +1198,10 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 					},
 				},
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:    "Policy B",
-						Source:  "test",
-						Version: "0.0.2",
-					},
-					Status: PolicyStatusLoaded,
+					Name:    "Policy B",
+					Source:  "test",
+					Version: "0.0.2",
+					Status:  PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
 							ID:         "rule_a",
@@ -1293,12 +1241,10 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 					},
 				},
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:    "Policy C",
-						Source:  "test",
-						Version: "0.0.3",
-					},
-					Status: PolicyStatusLoaded,
+					Name:    "Policy C",
+					Source:  "test",
+					Version: "0.0.3",
+					Status:  PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
 							ID:         "rule_a",
@@ -1477,12 +1423,10 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:    "Custom-B",
-						Source:  "test",
-						Version: "0.0.2",
-					},
-					Status: PolicyStatusLoaded,
+					Name:    "Custom-B",
+					Source:  "test",
+					Version: "0.0.2",
+					Status:  PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
 							ID:         "rule_a",
@@ -1550,12 +1494,10 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 					},
 				},
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:    "Custom-C",
-						Source:  "test",
-						Version: "0.0.1",
-					},
-					Status: PolicyStatusLoaded,
+					Name:    "Custom-C",
+					Source:  "test",
+					Version: "0.0.1",
+					Status:  PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
 							ID:         "rule_a",
@@ -1623,12 +1565,10 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 					},
 				},
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:    "Default-A",
-						Source:  "test",
-						Version: "0.0.3",
-					},
-					Status: PolicyStatusLoaded,
+					Name:    "Default-A",
+					Source:  "test",
+					Version: "0.0.3",
+					Status:  PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
 							ID:         "rule_a",
@@ -1840,12 +1780,10 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:    "Custom-B",
-						Source:  "test",
-						Version: "0.0.2",
-					},
-					Status: PolicyStatusLoaded,
+					Name:    "Custom-B",
+					Source:  "test",
+					Version: "0.0.2",
+					Status:  PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
 							ID:         "rule_a",
@@ -1889,12 +1827,10 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 					},
 				},
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:    "Custom-C",
-						Source:  "test",
-						Version: "0.0.1",
-					},
-					Status: PolicyStatusLoaded,
+					Name:    "Custom-C",
+					Source:  "test",
+					Version: "0.0.1",
+					Status:  PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
 							ID:         "rule_a",
@@ -1938,12 +1874,10 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 					},
 				},
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:    "Default-A",
-						Source:  "test",
-						Version: "0.0.3",
-					},
-					Status: PolicyStatusLoaded,
+					Name:    "Default-A",
+					Source:  "test",
+					Version: "0.0.3",
+					Status:  PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
 							ID:         "rule_a",
@@ -2024,10 +1958,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy A",
-						Source: "test",
-					},
+					Name:   "Policy A",
+					Source: "test",
 					Status: PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
@@ -2083,12 +2015,10 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:    "Policy A",
-						Version: "0.0.1",
-						Source:  "test",
-					},
-					Status: PolicyStatusFullyRejected,
+					Name:    "Policy A",
+					Version: "0.0.1",
+					Source:  "test",
+					Status:  PolicyStatusFullyRejected,
 					Rules: []*RuleState{
 						{
 							ID:         "rule_a",
@@ -2143,12 +2073,10 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:    "Policy A",
-						Version: "0.0.1",
-						Source:  "test",
-					},
-					Status: PolicyStatusFullyRejected,
+					Name:    "Policy A",
+					Version: "0.0.1",
+					Source:  "test",
+					Status:  PolicyStatusFullyRejected,
 					Rules: []*RuleState{
 						{
 							ID:         "rule_a",
@@ -2193,10 +2121,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 				},
 				expectedPolicyStates: []*PolicyState{
 					{
-						PolicyMetadata: PolicyMetadata{
-							Name:   "Policy A",
-							Source: "test",
-						},
+						Name:   "Policy A",
+						Source: "test",
 						Status: PolicyStatusPartiallyLoaded,
 						Rules: []*RuleState{
 							{
@@ -2240,10 +2166,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 				},
 				expectedPolicyStates: []*PolicyState{
 					{
-						PolicyMetadata: PolicyMetadata{
-							Name:   "Policy A",
-							Source: "test",
-						},
+						Name:   "Policy A",
+						Source: "test",
 						Status: PolicyStatusPartiallyFiltered,
 						Rules: []*RuleState{
 							{
@@ -2293,10 +2217,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 				},
 				expectedPolicyStates: []*PolicyState{
 					{
-						PolicyMetadata: PolicyMetadata{
-							Name:   "Policy A",
-							Source: "test",
-						},
+						Name:   "Policy A",
+						Source: "test",
 						Status: PolicyStatusPartiallyFiltered,
 						Rules: []*RuleState{
 							{
@@ -2365,7 +2287,7 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			rs := rules.NewRuleSet(m, eventCtor, ruleOpts, evalOpts)
 			loader := rules.NewPolicyLoader(newTestPolicyProvider(tc.policies...))
 			filteredRules, errs := rs.LoadPolicies(loader, rules.PolicyLoaderOpts{MacroFilters: macroFilters, RuleFilters: ruleFilters})
-			policyStates := NewPoliciesState(rs, filteredRules, errs, false)
+			policyStates := NewPoliciesState(rs, filteredRules, errs, false, nil)
 
 			assert.True(t, gocmp.Equal(tc.expectedPolicyStates, policyStates), gocmp.Diff(tc.expectedPolicyStates, policyStates))
 		})
@@ -2393,7 +2315,7 @@ func TestRulesetLoadedEventUnserializableSetValues(t *testing.T) {
 						{
 							Set: &rules.SetDefinition{
 								Name:  "map_value",
-								Value: map[interface{}]interface{}{1: "a"},
+								Value: map[interface{}]interface{}{true: "a"},
 							},
 						},
 					},
@@ -2407,7 +2329,7 @@ func TestRulesetLoadedEventUnserializableSetValues(t *testing.T) {
 	loader := rules.NewPolicyLoader(newTestPolicyProvider(policy))
 	filteredRules, errs := rs.LoadPolicies(loader, rules.PolicyLoaderOpts{})
 
-	evt := RulesetLoadedEvent{Policies: NewPoliciesState(rs, filteredRules, errs, false)}
+	evt := RulesetLoadedEvent{Policies: NewPoliciesState(rs, filteredRules, errs, false, nil)}
 	data, err := evt.ToJSON()
 	require.NoError(t, err)
 
@@ -2426,7 +2348,7 @@ func TestRulesetLoadedEventUnserializableSetValues(t *testing.T) {
 		assert.IsType(t, "", action.Set.Value)
 	}
 	assert.Equal(t, "NaN", rule.Actions[0].Set.Value)
-	assert.Equal(t, "map[1:a]", rule.Actions[1].Set.Value)
+	assert.Equal(t, "map[true:a]", rule.Actions[1].Set.Value)
 }
 
 type testPolicyProvider struct {

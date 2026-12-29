@@ -9,7 +9,6 @@ package com_datadoghq_remoteaction_rshell
 
 import (
 	"bytes"
-	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -48,7 +47,7 @@ func TestRunCommandLogsOneSandboxWarningPerRun(t *testing.T) {
 		[]string{"rshell:echo"},
 		[]string{file, missing})
 
-	out, err := handler.Run(context.Background(), task, nil)
+	out, err := handler.Run(t.Context(), task, nil)
 
 	require.NoError(t, err)
 	result := out.(*RunCommandOutputs)
@@ -76,7 +75,7 @@ func TestRunCommandTruncatesSandboxWarningSummary(t *testing.T) {
 
 	task := makeTaskWithPaths("echo hello", []string{"rshell:echo"}, paths)
 
-	out, err := handler.Run(context.Background(), task, nil)
+	out, err := handler.Run(t.Context(), task, nil)
 
 	require.NoError(t, err)
 	result := out.(*RunCommandOutputs)
@@ -84,7 +83,7 @@ func TestRunCommandTruncatesSandboxWarningSummary(t *testing.T) {
 	logs := logBuffer.String()
 
 	var warnLine, debugLine string
-	for _, line := range strings.Split(logs, "\n") {
+	for line := range strings.SplitSeq(logs, "\n") {
 		if strings.Contains(line, "[WARN] rshell sandbox:") {
 			require.Empty(t, warnLine, "more than one sandbox warning line: %s", logs)
 			warnLine = line

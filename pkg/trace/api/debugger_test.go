@@ -192,7 +192,7 @@ func TestDebuggerProxyHandler(t *testing.T) {
 		var numCalls atomic.Int32
 		conf := getConf()
 		srvs := make([]*httptest.Server, 0, numEndpoints)
-		for i := 0; i < numEndpoints; i++ {
+		for i := range numEndpoints {
 			srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {
 				ddtags := req.URL.Query().Get("ddtags")
 				assert.Equal(t, "host:myhost,default_env:test,agent_version:v1", ddtags, "got unexpected additional tags")
@@ -223,7 +223,7 @@ func TestDebuggerProxyHandler(t *testing.T) {
 		numEndpoints := 2
 		conf := getConf()
 		srvs := make([]*httptest.Server, 0, numEndpoints)
-		for i := 0; i < numEndpoints; i++ {
+		for i := range numEndpoints {
 			var srv *httptest.Server
 
 			if i == 0 {
@@ -259,7 +259,7 @@ func TestDebuggerProxyHandler(t *testing.T) {
 		numEndpoints := 10
 		conf := getConf()
 		srvs := make([]*httptest.Server, 0, numEndpoints)
-		for i := 0; i < numEndpoints; i++ {
+		for i := range numEndpoints {
 			var srv *httptest.Server
 
 			if i == 0 {

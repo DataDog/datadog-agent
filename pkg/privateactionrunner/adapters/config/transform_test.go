@@ -9,6 +9,7 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -251,6 +252,36 @@ func TestConfigActionTimeouts(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, tc.wantDefault, int32(cfg.TaskTimeout()/time.Second))
 			require.Equal(t, tc.wantCeiling, int32(cfg.MaxTaskTimeout()/time.Second))
+		})
+	}
+}
+
+func TestConfigManagedScriptsMaxCacheSize(t *testing.T) {
+	ptrInt64 := func(v int64) *int64 { return &v }
+	for _, tc := range []struct {
+		name      string
+		sizeMiB   *int64
+		wantBytes int64
+		wantError bool
+	}{
+		{name: "unset defaults to 4 GiB", wantBytes: int64(4 << 30)},
+		{name: "custom size in MiB", sizeMiB: ptrInt64(512), wantBytes: int64(512 << 20)},
+		{name: "zero disables eviction", sizeMiB: ptrInt64(0), wantBytes: 0},
+		{name: "negative disables eviction", sizeMiB: ptrInt64(-10), wantBytes: 0},
+		{name: "overflow rejected", sizeMiB: ptrInt64(math.MaxInt64/(1<<20) + 1), wantError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mockConfig := configmock.New(t)
+			if tc.sizeMiB != nil {
+				mockConfig.SetInTest(par.ManagedScriptsMaxCacheSizeMiB, *tc.sizeMiB)
+			}
+			err := Validate(mockConfig)
+			if tc.wantError {
+				require.ErrorContains(t, err, par.ManagedScriptsMaxCacheSizeMiB)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantBytes, New(mockConfig).ManagedScriptsMaxCacheBytes())
 		})
 	}
 }

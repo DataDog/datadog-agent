@@ -268,15 +268,15 @@ func extractMetricsFromRecord(rec arrow.Record) ([]fgmMetric, error) {
 	}
 	var labelCols []labelCol
 	for i, field := range schema.Fields() {
-		if strings.HasPrefix(field.Name, "l_") {
+		if label, ok := strings.CutPrefix(field.Name, "l_"); ok {
 			if c, ok := rec.Column(i).(*array.String); ok {
-				labelCols = append(labelCols, labelCol{strings.TrimPrefix(field.Name, "l_"), c})
+				labelCols = append(labelCols, labelCol{label, c})
 			}
 		}
 	}
 
 	metrics := make([]fgmMetric, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		tags := make(map[string]string)
 		var runID, metricName, metricType string
 		var valueFloat *float64
@@ -914,7 +914,7 @@ func readLogParquetFile(filePath string, logs *[]recorderdef.LogData) {
 		serviceCol := getStr("Service")
 		tagsCol := getLst("Tags")
 
-		for i := 0; i < n; i++ {
+		for i := range n {
 			entry := recorderdef.LogData{}
 			if runIDCol != nil {
 				entry.Source = runIDCol.Value(i)

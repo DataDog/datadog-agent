@@ -37,16 +37,12 @@ func (p nodeParser) Parse(obj interface{}) workloadmeta.Entity {
 	}
 
 	entity := &workloadmeta.KubernetesNode{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesNode,
-			ID:   node.Name,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:        node.Name,
-			Labels:      node.Labels,
-			Annotations: node.Annotations,
-			UID:         string(node.UID),
-		},
+		Kind:        workloadmeta.KindKubernetesNode,
+		ID:          node.Name,
+		Name:        node.Name,
+		Labels:      node.Labels,
+		Annotations: node.Annotations,
+		UID:         string(node.UID),
 		Status: workloadmeta.KubernetesNodeStatus{
 			KubeletVersion:          node.Status.NodeInfo.KubeletVersion,
 			KernelVersion:           node.Status.NodeInfo.KernelVersion,

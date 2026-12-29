@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+
+	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common/testutil"
 )
 
 func TestMultiMutator(t *testing.T) {
@@ -28,31 +30,31 @@ func TestMultiMutator(t *testing.T) {
 		},
 		{
 			name:            "one mutator, no error, no mutation",
-			mutators:        []Mutator{&MockMutator{ShoudErr: false, ShouldMutate: false}},
+			mutators:        []Mutator{&testutil.MockMutator{ShoudErr: false, ShouldMutate: false}},
 			expectedMutated: false,
 			expectedErr:     false,
 		},
 		{
 			name:            "one mutator, no error, mutation",
-			mutators:        []Mutator{&MockMutator{ShoudErr: false, ShouldMutate: true}},
+			mutators:        []Mutator{&testutil.MockMutator{ShoudErr: false, ShouldMutate: true}},
 			expectedMutated: true,
 			expectedErr:     false,
 		},
 		{
 			name:            "one mutator, error",
-			mutators:        []Mutator{&MockMutator{ShoudErr: true, ShouldMutate: false}},
+			mutators:        []Mutator{&testutil.MockMutator{ShoudErr: true, ShouldMutate: false}},
 			expectedMutated: false,
 			expectedErr:     true,
 		},
 		{
 			name:            "two mutators, no error, no mutation",
-			mutators:        []Mutator{&MockMutator{ShoudErr: false, ShouldMutate: false}, &MockMutator{ShoudErr: false, ShouldMutate: false}},
+			mutators:        []Mutator{&testutil.MockMutator{ShoudErr: false, ShouldMutate: false}, &testutil.MockMutator{ShoudErr: false, ShouldMutate: false}},
 			expectedMutated: false,
 			expectedErr:     false,
 		},
 		{
 			name:            "two mutators, no error, first mutates",
-			mutators:        []Mutator{&MockMutator{ShoudErr: false, ShouldMutate: true}, &MockMutator{ShoudErr: false, ShouldMutate: false}},
+			mutators:        []Mutator{&testutil.MockMutator{ShoudErr: false, ShouldMutate: true}, &testutil.MockMutator{ShoudErr: false, ShouldMutate: false}},
 			expectedMutated: true,
 			expectedErr:     false,
 		},

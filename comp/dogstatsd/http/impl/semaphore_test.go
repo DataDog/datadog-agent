@@ -28,7 +28,7 @@ func TestSemaphore(t *testing.T) {
 			sem := newSemaphore(size)
 			require.Nil(t, sem)
 
-			for i := 0; i < 100; i++ {
+			for range 100 {
 				require.True(t, sem.acquire())
 			}
 			sem.release() // must not block or panic

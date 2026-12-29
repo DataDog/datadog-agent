@@ -57,7 +57,7 @@ func TestBlacklisterDenyingRule(t *testing.T) {
 
 func TestCompileRules(t *testing.T) {
 	filter := NewBlacklister([]string{"[123", "]123", "{6}"})
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		resource := testutil.RandomSpanResource()
 		stat := pb.ClientGroupedStats{Resource: resource}
 		result, _ := filter.AllowsString(resource)

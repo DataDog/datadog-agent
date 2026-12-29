@@ -84,15 +84,15 @@ func visibleMount(mounts []*mountinfo.Info, name string) *mountinfo.Info {
 	if cur == nil {
 		return nil
 	}
-	dir := ""
-	for _, elem := range strings.Split(strings.TrimPrefix(name, "/"), "/") {
+	var dir strings.Builder
+	for elem := range strings.SplitSeq(strings.TrimPrefix(name, "/"), "/") {
 		if elem == "" {
 			continue
 		}
-		dir += "/" + elem
+		dir.WriteString("/" + elem)
 		for _, m := range mounts {
-			if m.Parent == cur.ID && m.ID != cur.ID && m.Mountpoint == dir {
-				cur = topMount(mounts, m, dir)
+			if m.Parent == cur.ID && m.ID != cur.ID && m.Mountpoint == dir.String() {
+				cur = topMount(mounts, m, dir.String())
 				break
 			}
 		}

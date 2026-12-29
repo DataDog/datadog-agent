@@ -74,7 +74,7 @@ func main() {
 func parseFlags() config {
 	cfg := config{}
 	flag.StringVar(&cfg.metadataPath, "metadata-path", "", "Path to integrations-core gpu/metadata.csv")
-	flag.IntVar(&cfg.defaultInterval, "default-interval", 16, "Interval value to write to metadata.csv for all GPU metrics")
+	flag.IntVar(&cfg.defaultInterval, "default-interval", 16, "Interval value to write to metadata.csv for all GPU device metrics (cluster metrics get none)")
 	flag.BoolVar(&cfg.includeHistograms, "include-histograms", false, "Include histogram metrics in metadata.csv")
 	flag.Parse()
 	return cfg
@@ -168,7 +168,7 @@ func updateMetadataEntries(entries map[string]metadataEntry, cfg config) (map[st
 		return nil, fmt.Errorf("load metrics spec: %w", err)
 	}
 
-	for metricName, metricSpec := range specs.Metrics.Metrics {
+	for metricName, metricSpec := range specs.AllMetrics() {
 		if metricSpec.Metadata == nil {
 			return nil, fmt.Errorf("metric %q missing metadata", metricName)
 		}
@@ -201,6 +201,10 @@ func updateMetadataEntries(entries map[string]metadataEntry, cfg config) (map[st
 			return nil, fmt.Errorf("map metric type for %q: %w", metricName, err)
 		}
 		entry.Interval = strconv.Itoa(cfg.defaultInterval)
+		if specs.IsClusterMetric(metricName) {
+			// Cluster metrics are unweighted gauges: no interval
+			entry.Interval = ""
+		}
 		entry.Description = metricSpec.Metadata.Description
 
 		entries[prefixedMetricName] = entry

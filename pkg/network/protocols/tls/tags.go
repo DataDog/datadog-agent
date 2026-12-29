@@ -17,12 +17,12 @@ const (
 	TagTLSCipherSuiteID = "tls.cipher_suite_id:"
 	TagTLSClientVersion = "tls.client_version:"
 	// TagTLSKeyExchangeGroup is the key exchange group, as a NamedGroup code point: the TLS 1.3 key_share group or the
-	// TLS 1.2 ECDHE named curve
+	// TLS 1.0 to 1.2 ECDHE named curve
 	TagTLSKeyExchangeGroup = "tls.key_exchange_group:"
 	// TagTLSClientOfferedGroup is a post-quantum or hybrid group the client offered in its ClientHello
 	// supported_groups extension, as a NamedGroup code point
 	TagTLSClientOfferedGroup = "tls.client_offered_group:"
-	// TagTLSDHEPrimeBits is the bit length of the TLS 1.2 DHE prime, in decimal
+	// TagTLSDHEPrimeBits is the bit length of the TLS 1.0 to 1.2 DHE prime, in decimal
 	TagTLSDHEPrimeBits = "tls.dhe_prime_bits:"
 	// TagTLSAlert is the description code of a plaintext fatal alert sent during the handshake, i.e. a rejected handshake
 	TagTLSAlert = "tls.alert:"
@@ -124,9 +124,9 @@ type Tags struct {
 	CipherSuite     uint16
 	OfferedVersions uint8
 	// KeyExchangeGroup is the key exchange group the server chose: the ServerHello key_share group in TLS 1.3, or
-	// the ServerKeyExchange named curve for a TLS 1.2 ECDHE suite
+	// the ServerKeyExchange named curve for a TLS 1.0 to 1.2 ECDHE suite
 	KeyExchangeGroup uint16
-	// DHEPrimeBits is the bit length of the ServerKeyExchange dh_p for a TLS 1.2 DHE suite
+	// DHEPrimeBits is the bit length of the ServerKeyExchange dh_p for a TLS 1.0 to 1.2 DHE suite
 	DHEPrimeBits uint16
 	// AlertDescription is the description of the first plaintext fatal alert of the handshake, or 0 if none
 	AlertDescription uint8

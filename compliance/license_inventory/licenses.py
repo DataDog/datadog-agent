@@ -7,6 +7,7 @@ license texts (COPYING, LICENSE, ...). It gives no legal opinion. A file that
 says nothing gets no license here; the caller decides what it inherits.
 """
 
+import collections
 import os
 import re
 
@@ -196,23 +197,86 @@ def normalize(text):
     return _SPACE_RE.sub(" ", text).lower()
 
 
+def _spdx_tag_expressions(text):
+    for m in _SPDX_TAG_RE.finditer(text):
+        yield m.group(1).strip().rstrip("*/").strip()
+
+
+def spdx_conjunctions(text):
+    """The SPDX-License-Identifier expressions in a text that join licenses with AND.
+
+    detect() lists an expression's ids without its operators, so "MIT AND GPL-2.0-only"
+    reads like a choice. These are kept as written so that they can be listed.
+    """
+    return [e for e in _spdx_tag_expressions(text) if any(t.upper() == "AND" for t in _SPDX_TOKEN_RE.findall(e))]
+
+
 def _spdx_tag_ids(text):
     ids = []
-    for m in _SPDX_TAG_RE.finditer(text):
-        expr = m.group(1).strip().rstrip("*/").strip()
-        tokens = _SPDX_TOKEN_RE.findall(expr)
-        i = 0
-        while i < len(tokens):
-            tok = tokens[i]
-            if tok.upper() in _SPDX_OPERATORS:
-                if tok.upper() == "WITH" and ids and i + 1 < len(tokens):
-                    ids[-1] = ids[-1] + " WITH " + tokens[i + 1]
-                    i += 1
-                i += 1
-                continue
-            ids.append(tok)
-            i += 1
+    for expr in _spdx_tag_expressions(text):
+        ids.extend(expression_ids(expr))
     return ids
+
+
+def expression_ids(expr):
+    """'(MIT OR Apache-2.0) AND GPL-2.0-only WITH x' -> ['MIT', 'Apache-2.0', 'GPL-2.0-only WITH x']."""
+    ids = []
+    tokens = _SPDX_TOKEN_RE.findall(expr)
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok.upper() in _SPDX_OPERATORS:
+            if tok.upper() == "WITH" and ids and i + 1 < len(tokens):
+                ids[-1] = ids[-1] + " WITH " + tokens[i + 1]
+                i += 1
+            i += 1
+            continue
+        ids.append(tok)
+        i += 1
+    return ids
+
+
+def conjuncts(expr):
+    """The parts of an SPDX expression joined by a top-level AND, each as the ids it offers.
+
+    '(MIT OR GPL-2.0-only) AND BSD-3-Clause' -> [['MIT', 'GPL-2.0-only'], ['BSD-3-Clause']].
+    """
+    return [expression_ids(" ".join(p)) for p in _and_parts(re.findall(r"\(|\)|[^\s()]+", expr))]
+
+
+def _and_parts(tokens):
+    """Split tokens on top-level AND, unwrapping parentheses around a whole part first.
+
+    '(MIT AND GPL-2.0-only)' splits like 'MIT AND GPL-2.0-only'.
+    """
+    while tokens and tokens[0] == "(" and _closing(tokens, 0) == len(tokens) - 1:
+        tokens = tokens[1:-1]
+    parts, depth, start = [], 0, 0
+    for i, tok in enumerate(tokens):
+        if tok == "(":
+            depth += 1
+        elif tok == ")":
+            depth -= 1
+        elif depth == 0 and tok.upper() == "AND":
+            parts.append(tokens[start:i])
+            start = i + 1
+    parts.append(tokens[start:])
+    parts = [p for p in parts if p]
+    if len(parts) == 1:
+        return parts
+    return [q for p in parts for q in _and_parts(p)]
+
+
+def _closing(tokens, open_at):
+    depth = 0
+    for i in range(open_at, len(tokens)):
+        if tokens[i] == "(":
+            depth += 1
+        elif tokens[i] == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+    return -1
 
 
 def _granted(norm, start):
@@ -340,8 +404,14 @@ def is_binary(data):
     return b"\0" in data[:8192]
 
 
+Scan = collections.namedtuple("Scan", ["licenses", "binary", "conjunctions"])
+
+
 def scan_file(path, is_license_text=None):
-    """Scan one file. Returns (spdx_ids, is_binary); missing files give ([], False)."""
+    """Scan one file. Returns a Scan; a missing file gives Scan([], False, []).
+
+    conjunctions are the file's SPDX-License-Identifier expressions that use AND.
+    """
     if is_license_text is None:
         is_license_text = is_license_file_name(os.path.basename(path))
     limit = LICENSE_FILE_SCAN_BYTES if is_license_text else SOURCE_SCAN_BYTES
@@ -349,7 +419,8 @@ def scan_file(path, is_license_text=None):
         with open(path, "rb") as f:
             data = f.read(limit)
     except OSError:
-        return [], False
+        return Scan([], False, [])
     if is_binary(data):
-        return [], True
-    return detect(data.decode("utf-8", errors="replace")), False
+        return Scan([], True, [])
+    text = data.decode("utf-8", errors="replace")
+    return Scan(detect(text), False, spdx_conjunctions(text))

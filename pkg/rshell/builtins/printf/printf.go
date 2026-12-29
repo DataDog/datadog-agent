@@ -108,12 +108,13 @@ import (
 
 // isRangeErr returns true if err is a strconv range overflow error.
 func isRangeErr(err error) bool {
-	var ne *strconv.NumError
-	if errors.As(err, &ne) {
+	if ne, ok := errors.AsType[*strconv.NumError](err); ok {
 		return ne.Err == strconv.ErrRange
 	}
 	return false
 }
+
+const usage = "printf: usage: printf format [arguments]"
 
 // Cmd is the printf builtin command descriptor.
 // printf uses NoFlags because its arguments (format string and data) can look
@@ -121,7 +122,7 @@ func isRangeErr(err error) bool {
 var Cmd = builtins.Command{
 	Name:        "printf",
 	Description: "format and print data",
-	Help:        `printf: usage: printf [-v var] format [arguments]`,
+	Help:        usage,
 	MakeFlags:   builtins.NoFlags(run),
 }
 
@@ -187,7 +188,7 @@ func run(ctx context.Context, callCtx *builtins.CallContext, args []string) buil
 	if len(args) > 0 {
 		switch {
 		case args[0] == "--help":
-			callCtx.Out("printf: usage: printf [-v var] format [arguments]\n")
+			callCtx.Out(usage + "\n")
 			return builtins.Result{Code: 2}
 		case args[0] == "-v":
 			callCtx.Errf("printf: -v: not supported in restricted shell\n")
@@ -198,19 +199,19 @@ func run(ctx context.Context, callCtx *builtins.CallContext, args []string) buil
 			// Unknown single-dash flag (e.g. -h, -f, -z).
 			// Bash rejects these with "invalid option" and exit 2.
 			callCtx.Errf("printf: %c%c: invalid option\n", args[0][0], args[0][1])
-			callCtx.Errf("printf: usage: printf [-v var] format [arguments]\n")
+			callCtx.Errf("%s\n", usage)
 			return builtins.Result{Code: 2}
 		case len(args[0]) > 2 && args[0][0] == '-' && args[0][1] == '-':
 			// Unknown long flag (e.g. --follow, --foo).
 			// Bash rejects these with "--: invalid option" and exit 2.
 			callCtx.Errf("printf: --: invalid option\n")
-			callCtx.Errf("printf: usage: printf [-v var] format [arguments]\n")
+			callCtx.Errf("%s\n", usage)
 			return builtins.Result{Code: 2}
 		}
 	}
 
 	if len(args) == 0 {
-		callCtx.Errf("printf: usage: printf [-v var] format [arguments]\n")
+		callCtx.Errf("%s\n", usage)
 		return builtins.Result{Code: 2}
 	}
 

@@ -73,14 +73,14 @@ func TestDetectMultipleDockerHeader(t *testing.T) {
 	fr := NewFramer(outputFn, DockerStream, 900000)
 
 	var input []byte
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		input = append(input, getDummyHeader(4+i%4)...) // docker header
 		input = append(input, []byte(fmt.Sprintf("2018-06-14T18:27:03.246999277Z app logs %d\n", i))...)
 	}
 	msg := message.NewMessage(input, nil, "", 0)
 	fr.Process(msg)
 
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		data := []byte(fmt.Sprintf("2018-06-14T18:27:03.246999277Z app logs %d", i))
 		assert.Equal(t, dummyHeaderContent(4+i%4, data), []byte(gotContent[i]))
 		assert.Equal(t, len(data)+8+1, gotLens[i])

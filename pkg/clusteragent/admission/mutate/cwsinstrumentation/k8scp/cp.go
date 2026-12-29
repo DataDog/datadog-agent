@@ -18,7 +18,6 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/cli-runtime/pkg/genericiooptions"
 
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/metrics"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/cwsinstrumentation/k8sexec"
@@ -97,12 +96,10 @@ func (o *Copy) copyToPod(localFile string, remoteFile string, pod *corev1.Pod, c
 	}(localFile, remoteFile, writer)
 
 	streamOptions := k8sexec.StreamOptions{
-		IOStreams: genericiooptions.IOStreams{
-			In:     reader,
-			Out:    o.Out,
-			ErrOut: o.ErrOut,
-		},
-		Stdin: true,
+		In:     reader,
+		Out:    o.Out,
+		ErrOut: o.ErrOut,
+		Stdin:  true,
 	}
 
 	start := time.Now()

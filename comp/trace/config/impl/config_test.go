@@ -356,7 +356,7 @@ func TestConfigHostname(t *testing.T) {
 			func(t testing.TB, app *fx.App) {
 				require.NotNil(t, app)
 
-				ctx := context.Background()
+				ctx := t.Context()
 				err := app.Start(ctx)
 				defer app.Stop(ctx)
 
@@ -2784,6 +2784,34 @@ func buildConfigComponentAndCoreFromYAML(t *testing.T, setHostnameInConfig bool,
 
 	coreConfig := configcomp.NewMockFromYAMLFile(t, yamlPath)
 	return buildComponent(t, setHostnameInConfig, coreConfig), coreConfig
+}
+
+func TestSiteIsNormalized(t *testing.T) {
+	config := buildConfigComponentFromOverrides(t, true, map[string]interface{}{"site": " US5.DatadogHQ.com\n"})
+	cfg := config.Object()
+	require.NotNil(t, cfg)
+
+	assert.Equal(t, "us5.datadoghq.com", cfg.Site)
+}
+
+func TestOPMValidateURL(t *testing.T) {
+	for name, tt := range map[string]struct {
+		settings map[string]interface{}
+		expected string
+	}{
+		"default site":     {nil, "https://api.datadoghq.com./api/v2/validate"},
+		"configured site":  {map[string]interface{}{"site": "us5.datadoghq.com"}, "https://api.us5.datadoghq.com./api/v2/validate"},
+		"dd_url on a site": {map[string]interface{}{"dd_url": "https://app.datadoghq.eu"}, "https://api.datadoghq.eu/api/v2/validate"},
+		"dd_url proxy":     {map[string]interface{}{"dd_url": "https://proxy.example.com:3834"}, "https://proxy.example.com:3834/api/v2/validate"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			config := buildConfigComponentFromOverrides(t, true, tt.settings)
+			cfg := config.Object()
+			require.NotNil(t, cfg)
+
+			assert.Equal(t, tt.expected, cfg.OPMValidateURL)
+		})
+	}
 }
 
 func buildConfigComponentFromOverrides(t *testing.T, setHostnameInConfig bool, settings map[string]interface{}) Component {

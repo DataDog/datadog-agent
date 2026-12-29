@@ -12,6 +12,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -268,13 +269,11 @@ func writeIdentitySecret(ctx context.Context, client kubernetes.Interface, ns, s
 	}
 
 	newSecret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: ns,
-			Name:      secretName,
-			Labels:    labels,
-		},
-		Type: corev1.SecretTypeOpaque,
-		Data: data,
+		Namespace: ns,
+		Name:      secretName,
+		Labels:    labels,
+		Type:      corev1.SecretTypeOpaque,
+		Data:      data,
 	}
 
 	// Bound the apiserver calls so a stalled admission webhook, missing RBAC, or
@@ -302,9 +301,7 @@ func writeIdentitySecret(ctx context.Context, client kubernetes.Interface, ns, s
 	if existing.Labels == nil {
 		existing.Labels = map[string]string{}
 	}
-	for k, v := range labels {
-		existing.Labels[k] = v
-	}
+	maps.Copy(existing.Labels, labels)
 	if _, err = client.CoreV1().Secrets(ns).Update(opCtx, existing, metav1.UpdateOptions{}); err != nil {
 		return fmt.Errorf("failed to update existing secret: %w", err)
 	}

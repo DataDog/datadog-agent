@@ -28,7 +28,7 @@ FIXTURE_SUFFIX = "_contract.json"
 
 # Resource types the Agent publishes, one fixture each. Add a type here in the PR that starts
 # publishing it.
-RESOURCE_TYPES = ("gpu_device",)
+RESOURCE_TYPES = ("gpu_device", "gpu_fabric_switch")
 GENERATED_BY = "dda inv gpu.sync-redapl-contract"
 CONTENT_HASH_KEY = "content_sha256"
 

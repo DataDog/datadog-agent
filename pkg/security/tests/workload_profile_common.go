@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -187,6 +188,21 @@ func getWorkloadProfile(t *testing.T, test *testModule, selector cgroupModel.Wor
 type workloadProfileAnomaly struct {
 	eventType model.EventType
 	json      string
+}
+
+// workloadProfileDNSQueryTypeRe extracts the query type of the DNS question of an anomaly
+var workloadProfileDNSQueryTypeRe = regexp.MustCompile(`"question":\{[^}]*"type":"([^"]+)"`)
+
+// workloadProfileAnomalyNode returns the key of the profile node an anomaly was sent for, among the nodes of its
+// activity: the query type for a DNS request, as each query type is a node of its own, and "" otherwise
+func workloadProfileAnomalyNode(anomaly workloadProfileAnomaly) string {
+	if anomaly.eventType != model.DNSEventType {
+		return ""
+	}
+	if match := workloadProfileDNSQueryTypeRe.FindStringSubmatch(anomaly.json); match != nil {
+		return match[1]
+	}
+	return ""
 }
 
 var sentinelCounter atomic.Uint64

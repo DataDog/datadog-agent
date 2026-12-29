@@ -9,7 +9,6 @@ package listeners
 
 import (
 	v1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	workloadfilter "github.com/DataDog/datadog-agent/comp/core/workloadfilter/def"
@@ -20,12 +19,10 @@ import (
 // CreateDummyKubeService creates a dummy KubeServiceService for testing purposes.
 func CreateDummyKubeService(name, namespace string, annotations, labels map[string]string) *KubeServiceService {
 	ksvc := &v1.Service{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        name,
-			Namespace:   namespace,
-			Annotations: annotations,
-			Labels:      labels,
-		},
+		Name:        name,
+		Namespace:   namespace,
+		Annotations: annotations,
+		Labels:      labels,
 		Spec: v1.ServiceSpec{
 			ClusterIP: "10.0.0.1",
 			Ports: []v1.ServicePort{
@@ -60,28 +57,20 @@ func CreateDummyContainerService(ctn *workloadmeta.Container, tagger tagger.Comp
 // CreateDummyPod creates a dummy KubernetesPod for testing purposes.
 func CreateDummyPod(name, namespace string, annotations map[string]string) *workloadmeta.KubernetesPod {
 	return &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   "pod-id",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:        name,
-			Namespace:   namespace,
-			Annotations: annotations,
-		},
+		Kind:        workloadmeta.KindKubernetesPod,
+		ID:          "pod-id",
+		Name:        name,
+		Namespace:   namespace,
+		Annotations: annotations,
 	}
 }
 
 // CreateDummyContainer creates a dummy Container for testing purposes.
 func CreateDummyContainer(name, image string) *workloadmeta.Container {
 	return &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   "container-id",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: name,
-		},
+		Kind: workloadmeta.KindContainer,
+		ID:   "container-id",
+		Name: name,
 		Image: workloadmeta.ContainerImage{
 			RawName: image,
 		},

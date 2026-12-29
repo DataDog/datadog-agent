@@ -137,7 +137,7 @@ func TestGetEnvVariableFromBuffer(t *testing.T) {
 func TestFindMemFdFilePath(t *testing.T) {
 	const memFdName = "dd_test_memfd_search"
 
-	for i := 0; i < fdChunkSize+16; i++ {
+	for range fdChunkSize + 16 {
 		f, err := os.Open(os.DevNull)
 		require.NoError(t, err)
 		t.Cleanup(func() { f.Close() })

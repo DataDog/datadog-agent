@@ -5,6 +5,7 @@
 # gazelle:resolve go gopkg.in/DataDog/dd-trace-go.v1/ddtrace/tracer @dyninst_in_gopkg_datadog_dd_trace_go_v1//ddtrace/tracer
 
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
+load("@rules_pkg//pkg:install.bzl", "pkg_install")
 load(":testprogs.bzl", "dyninst_testprogs_binaries")
 load(":testprogs_test.bzl", "dyninst_fixture_test_suite")
 
@@ -36,4 +37,11 @@ dyninst_testprogs_binaries(
         "sample": "//pkg/dyninst/testprogs/progs/sample",
         "simple": "//pkg/dyninst/testprogs/progs/simple",
     },
+)
+
+pkg_install(
+    name = "install_testprogs_binaries",
+    srcs = [":testprogs_binaries"],
+    tags = ["manual"],
+    visibility = ["//visibility:public"],
 )

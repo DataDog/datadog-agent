@@ -821,7 +821,7 @@ func generateDistribution(t *testing.T, now time.Time, generator func(i int) int
 	c.spanConcentrator.oldestTs = alignedNow - int64(c.spanConcentrator.bufferLen)*c.bsize
 	// Build a trace with stats representing the distribution given by the generator
 	spans := []*pb.Span{}
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		spans = append(spans, testSpan(now, uint64(i)+1, 0, generator(i), 0, "A1", "resource1", 0, nil))
 	}
 	traceutil.ComputeTopLevel(spans)

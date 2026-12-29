@@ -65,7 +65,7 @@ Run `uname -sm` first. Results only hold for the OS, kernel, and architecture th
    cover kernels or patch levels outside the images, or cluster behavior. Don't use it as the
    development loop. Read [`TESTING_GOTCHAS.md`](TESTING_GOTCHAS.md) before trusting a CI result.
 4. **Cluster and cloud behavior** (DaemonSets, service meshes, real intake) needs E2E or manual QA:
-   `doc/how-to/test/e2e/` and `doc/how-to/test/manual-qa/`.
+   `doc/dev/test/e2e/` and `doc/dev/test/qa/`.
 
 If no suitable target exists, say so and ask the user for one. Never report a change as tested because
 it typechecks.

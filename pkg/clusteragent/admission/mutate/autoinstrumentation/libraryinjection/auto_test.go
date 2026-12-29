@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/version"
 
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/autoinstrumentation/libraryinjection"
@@ -38,7 +37,7 @@ func (f fakeCSIDriverWatcher) IsAPMEnabled() bool { return f.registered && f.apm
 
 func newPod() *corev1.Pod {
 	return &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-pod", Namespace: "default"},
+		Name: "test-pod", Namespace: "default",
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{{Name: "app", Image: "my-app:latest"}},
 		},

@@ -45,7 +45,7 @@ func TestLsofHappyPathShowsPathWithinAllowedPaths(t *testing.T) {
 	// Other fds of the test binary (cwd, root, txt, stdin, ...) legitimately
 	// fall outside dir and are correctly redacted; only the row for the file
 	// this test created must be unrestricted.
-	for _, line := range strings.Split(stdout, "\n") {
+	for line := range strings.SplitSeq(stdout, "\n") {
 		if strings.Contains(line, path) && strings.Contains(line, "(restricted)") {
 			t.Errorf("row for %q unexpectedly shows (restricted) even though it is inside AllowedPaths:\n%s", path, stdout)
 		}

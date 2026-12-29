@@ -11,6 +11,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 	"unique"
@@ -153,10 +154,8 @@ type Connections struct {
 // NewConnections create a new Connections object
 func NewConnections(buffer *ClientBuffer) *Connections {
 	return &Connections{
-		BufferedData: BufferedData{
-			Conns:  buffer.Connections(),
-			buffer: buffer,
-		},
+		Conns:  buffer.Connections(),
+		buffer: buffer,
 	}
 }
 
@@ -301,8 +300,11 @@ type ConnectionStats struct {
 	// NetNSOriginalContainerID is the container of the owning process when ContainerID.Source was
 	// reattributed to the container owning the socket's network namespace; nil otherwise.
 	NetNSOriginalContainerID *intern.Value
-	CertInfo                 unique.Handle[CertInfo]
-	DNSStats                 map[dns.Hostname]map[dns.QueryType]dns.Stats
+	// CertInfo is the certificate flight this host sent on the connection
+	CertInfo unique.Handle[CertInfo]
+	// PeerCertInfo is the certificate flight this host received on the connection
+	PeerCertInfo unique.Handle[CertInfo]
+	DNSStats     map[dns.Hostname]map[dns.QueryType]dns.Stats
 	// TCPFailures stores the number of failures for a POSIX error code
 	TCPFailures map[uint16]uint32
 
@@ -370,9 +372,14 @@ func (c ConnectionStats) IsEmpty() bool {
 		len(c.TCPFailures) == 0
 }
 
-// HasCertInfo returns whether the connection has a TLS cert associated
+// HasCertInfo returns whether the connection has a TLS cert this host sent associated
 func (c ConnectionStats) HasCertInfo() bool {
 	return c.CertInfo != unique.Handle[CertInfo]{}
+}
+
+// HasPeerCertInfo returns whether the connection has a TLS cert this host received associated
+func (c ConnectionStats) HasPeerCertInfo() bool {
+	return c.PeerCertInfo != unique.Handle[CertInfo]{}
 }
 
 // HasTag reports whether name is present on the connection tag list.
@@ -415,12 +422,7 @@ func (c *ConnectionStats) hasInternedTag(tag *intern.Value) bool {
 	if c == nil {
 		return false
 	}
-	for _, existing := range c.Tags {
-		if existing == tag {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(c.Tags, tag)
 }
 
 func (c *ConnectionStats) addInternedTag(tag *intern.Value) {

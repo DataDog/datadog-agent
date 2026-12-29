@@ -155,7 +155,7 @@ func TestObserver_FinishReplayStreamConcurrentWithRunNoRace(t *testing.T) {
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		for idx := 0; idx < 200; idx++ {
+		for idx := range 200 {
 			obs.logsCh <- observation{
 				source: "logs",
 				log: &logObs{
@@ -170,7 +170,7 @@ func TestObserver_FinishReplayStreamConcurrentWithRunNoRace(t *testing.T) {
 	}()
 	go func() {
 		defer wg.Done()
-		for idx := 0; idx < 50; idx++ {
+		for range 50 {
 			obs.FinishReplayStream()
 		}
 	}()
@@ -273,9 +273,7 @@ func TestTelemetryBatcher_ShardedAtomicCounterLazyAndConcurrent(t *testing.T) {
 	const perWorker = 500
 	stopFlush := make(chan struct{})
 	var flushWg sync.WaitGroup
-	flushWg.Add(1)
-	go func() {
-		defer flushWg.Done()
+	flushWg.Go(func() {
 		for {
 			select {
 			case <-stopFlush:
@@ -284,14 +282,14 @@ func TestTelemetryBatcher_ShardedAtomicCounterLazyAndConcurrent(t *testing.T) {
 				batch.FlushAll()
 			}
 		}
-	}()
+	})
 
 	var wg sync.WaitGroup
 	wg.Add(workers)
-	for worker := 0; worker < workers; worker++ {
+	for worker := range workers {
 		go func(id int) {
 			defer wg.Done()
-			for iter := 0; iter < perWorker; iter++ {
+			for iter := range perWorker {
 				sharded.Add(uint64(id*13+iter), 1)
 			}
 		}(worker)
@@ -748,9 +746,9 @@ func TestMetricPipelineGatedTelemetry(t *testing.T) {
 	stable, err := newStablePipeline(inner, DefaultStablePipelineConfig())
 	require.NoError(t, err)
 	registration := pipelineRegistration{
-		kind:               observer.STABLE,
-		metricAggregations: map[metrics.MetricType]observer.Aggregate{metrics.GaugeType: observer.AggregateAverage},
-		detector:           stable,
+		kind:        observer.STABLE,
+		metricTypes: []metrics.MetricType{metrics.GaugeType},
+		detector:    stable,
 	}
 	p, err := newMetricPipeline([]pipelineRegistration{registration}, NewMetricKindMatcher(DefaultMetricKindMatcherConfig()))
 	require.NoError(t, err)
@@ -783,9 +781,9 @@ func TestMetricPipelineGatedTelemetry(t *testing.T) {
 	linear, err := newLinearPipeline(linearInner, DefaultLinearPipelineConfig())
 	require.NoError(t, err)
 	linearReg := pipelineRegistration{
-		kind:               observer.LINEAR,
-		metricAggregations: map[metrics.MetricType]observer.Aggregate{metrics.GaugeType: observer.AggregateAverage},
-		detector:           linear,
+		kind:        observer.LINEAR,
+		metricTypes: []metrics.MetricType{metrics.GaugeType},
+		detector:    linear,
 	}
 	lp, err := newMetricPipeline([]pipelineRegistration{linearReg}, NewMetricKindMatcher(DefaultMetricKindMatcherConfig()))
 	require.NoError(t, err)

@@ -44,7 +44,7 @@ func generatePolicyJSON(output, rulesDir string) error {
 		ExpandedStruct: true,
 		Mapper: func(t reflect.Type) *jsonschema.Schema {
 			switch t {
-			case reflect.TypeOf(rules.HumanReadableDuration{}), reflect.TypeOf(time.Duration(0)):
+			case reflect.TypeFor[rules.HumanReadableDuration](), reflect.TypeFor[time.Duration]():
 				return &jsonschema.Schema{
 					OneOf: []*jsonschema.Schema{
 						{

@@ -286,13 +286,13 @@ func TestGlobManyStarSegments(t *testing.T) {
 	// Pattern: a*a*a*a*...*a*a*b (20 star-separated 'a' segments ending with 'b').
 	// The file has no 'b', so every segment match attempt must backtrack.
 	segments := make([]string, 21)
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		segments[i] = "a"
 	}
 	segments[20] = "b"
 	pattern := "echo " + strings.Join(segments, "*")
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
 	stderr, exitCode := testutil.RunScriptDiscardCtx(ctx, t, pattern, dir, interp.AllowedPaths([]string{dir}))
@@ -337,7 +337,7 @@ func TestGlobDeepNestedStarSlash(t *testing.T) {
 
 	pattern := "echo */*/*/*/*"
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 
 	stderr, exitCode := testutil.RunScriptDiscardCtx(ctx, t, pattern, dir, interp.AllowedPaths([]string{dir}))
@@ -366,13 +366,13 @@ func TestGlobBacktrackingWorstCase(t *testing.T) {
 	// Pattern with 15 star-separated 'a' segments ending in 'b'.
 	// This is the classic ReDoS-like pattern for glob matchers.
 	segments := make([]string, 16)
-	for i := 0; i < 15; i++ {
+	for i := range 15 {
 		segments[i] = "a"
 	}
 	segments[15] = "b"
 	pattern := "echo " + strings.Join(segments, "*")
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
 	stderr, exitCode := testutil.RunScriptDiscardCtx(ctx, t, pattern, dir, interp.AllowedPaths([]string{dir}))

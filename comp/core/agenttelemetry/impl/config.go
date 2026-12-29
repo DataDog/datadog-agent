@@ -8,6 +8,7 @@ package agenttelemetryimpl
 import (
 	_ "embed"
 	"fmt"
+	"slices"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -279,10 +280,8 @@ func compileMetric(p *Profile, m *MetricConfig) error {
 	// AggregateTotal synthesizes total=<timeseries count>; preserving a source
 	// total tag could emit two series with the same metric name and tags.
 	if m.AggregateTotal {
-		for _, tag := range tags {
-			if tag == "total" {
-				return fmt.Errorf("profile '%s' metric '%s' cannot preserve reserved tag 'total' when aggregate_total is enabled", p.Name, m.Name)
-			}
+		if slices.Contains(tags, "total") {
+			return fmt.Errorf("profile '%s' metric '%s' cannot preserve reserved tag 'total' when aggregate_total is enabled", p.Name, m.Name)
 		}
 	}
 	m.preserveTagsMap = make(map[string]any)

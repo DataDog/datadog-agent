@@ -8,10 +8,10 @@ package com_datadoghq_kubernetes_watermarkpodautoscaler
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 
 	"github.com/DataDog/watermarkpodautoscaler/apis/datadoghq/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
@@ -123,11 +123,9 @@ func (suite *WatermarkPodAutoscalerTestSuite) TestUpdateWatermarkAutoscalerLimit
 			if test.wpaExists {
 				minimumReplicas := int32(2)
 				objects = append(objects, &v1alpha1.WatermarkPodAutoscaler{
-					TypeMeta: metav1.TypeMeta{
-						APIVersion: v1alpha1.GroupVersion.String(),
-						Kind:       "WatermarkPodAutoscaler",
-					},
-					ObjectMeta: metav1.ObjectMeta{Name: wpaName, Namespace: namespace},
+					APIVersion: v1alpha1.GroupVersion.String(),
+					Kind:       "WatermarkPodAutoscaler",
+					Name:       wpaName, Namespace: namespace,
 					Spec: v1alpha1.WatermarkPodAutoscalerSpec{
 						MinReplicas: &minimumReplicas,
 						MaxReplicas: 10,
@@ -138,9 +136,7 @@ func (suite *WatermarkPodAutoscalerTestSuite) TestUpdateWatermarkAutoscalerLimit
 			client := dynamicfake.NewSimpleDynamicClient(scheme, objects...)
 			handler := &UpdateWatermarkAutoscalerLimitsHandler{client: client}
 			inputs := map[string]any{"namespace": namespace, "name": wpaName}
-			for key, value := range test.inputs {
-				inputs[key] = value
-			}
+			maps.Copy(inputs, test.inputs)
 
 			outputs, err := handler.Run(testContext, newTestTask(inputs), newTestCredentials())
 
@@ -149,8 +145,10 @@ func (suite *WatermarkPodAutoscalerTestSuite) TestUpdateWatermarkAutoscalerLimit
 				suite.Nil(outputs)
 			} else {
 				suite.Require().NoError(err)
-				output, ok := outputs.(*UpdateWatermarkAutoscalerLimitsOutputs)
-				suite.Require().True(ok)
+				encoded, err := json.Marshal(outputs)
+				suite.Require().NoError(err)
+				var output UpdateWatermarkAutoscalerLimitsOutputs
+				suite.Require().NoError(json.Unmarshal(encoded, &output))
 				suite.Require().NotNil(output.WatermarkPodAutoscaler.Spec.MinReplicas)
 				suite.Equal(test.expectedMinimum, *output.WatermarkPodAutoscaler.Spec.MinReplicas)
 				suite.Equal(test.expectedMaximum, output.WatermarkPodAutoscaler.Spec.MaxReplicas)
@@ -204,15 +202,11 @@ func (suite *WatermarkPodAutoscalerTestSuite) TestUpdateWatermarkAutoscalerLimit
 		suite.Require().NoError(v1alpha1.AddToScheme(scheme))
 		minimumReplicas := int32(2)
 		return dynamicfake.NewSimpleDynamicClient(scheme, &v1alpha1.WatermarkPodAutoscaler{
-			TypeMeta: metav1.TypeMeta{
-				APIVersion: v1alpha1.GroupVersion.String(),
-				Kind:       "WatermarkPodAutoscaler",
-			},
-			ObjectMeta: metav1.ObjectMeta{
-				Name:            wpaName,
-				Namespace:       namespace,
-				ResourceVersion: resourceVersion,
-			},
+			APIVersion:      v1alpha1.GroupVersion.String(),
+			Kind:            "WatermarkPodAutoscaler",
+			Name:            wpaName,
+			Namespace:       namespace,
+			ResourceVersion: resourceVersion,
 			Spec: v1alpha1.WatermarkPodAutoscalerSpec{
 				MinReplicas: &minimumReplicas,
 				MaxReplicas: 10,
@@ -235,9 +229,7 @@ func (suite *WatermarkPodAutoscalerTestSuite) TestUpdateWatermarkAutoscalerLimit
 	runWith := func(client *dynamicfake.FakeDynamicClient, extra map[string]any) (interface{}, error) {
 		handler := &UpdateWatermarkAutoscalerLimitsHandler{client: client}
 		inputs := map[string]any{"namespace": namespace, "name": wpaName}
-		for key, value := range extra {
-			inputs[key] = value
-		}
+		maps.Copy(inputs, extra)
 		return handler.Run(testContext, newTestTask(inputs), newTestCredentials())
 	}
 

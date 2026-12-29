@@ -6,6 +6,7 @@
 package trace
 
 import (
+	"maps"
 	"testing"
 
 	"github.com/DataDog/datadog-agent/pkg/proto/pbgo/trace/idx"
@@ -1240,7 +1241,7 @@ func createBenchmarkPayload(numSpans int, unusedStringRatio float64) *AgentPaylo
 
 	// Per-span strings (service, name, resource, type)
 	spanStrings := []string{}
-	for i := 0; i < numSpans; i++ {
+	for i := range numSpans {
 		spanStrings = append(spanStrings,
 			"service-"+string(rune('a'+i%26)),
 			"operation-"+string(rune('a'+i%26)),
@@ -1255,7 +1256,7 @@ func createBenchmarkPayload(numSpans int, unusedStringRatio float64) *AgentPaylo
 
 	// Add unused strings
 	unusedStrings := make([]string, unusedCount)
-	for i := 0; i < unusedCount; i++ {
+	for i := range unusedCount {
 		unusedStrings[i] = "unused-string-that-was-removed-from-trace-" + string(rune('0'+i%10))
 	}
 
@@ -1267,7 +1268,7 @@ func createBenchmarkPayload(numSpans int, unusedStringRatio float64) *AgentPaylo
 
 	// Create spans referencing the span strings
 	spans := make([]*idx.Span, numSpans)
-	for i := 0; i < numSpans; i++ {
+	for i := range numSpans {
 		baseIdx := uint32(len(baseStrings) + i*4)
 		spans[i] = &idx.Span{
 			ServiceRef:  baseIdx,
@@ -1492,9 +1493,7 @@ func cloneAgentPayload(src *AgentPayload) *AgentPayload {
 
 	if src.Tags != nil {
 		dst.Tags = make(map[string]string, len(src.Tags))
-		for k, v := range src.Tags {
-			dst.Tags[k] = v
-		}
+		maps.Copy(dst.Tags, src.Tags)
 	}
 
 	if src.IdxTracerPayloads != nil {
@@ -1932,7 +1931,7 @@ func BenchmarkPrepared_Attributes(b *testing.B) {
 	tp := template.IdxTracerPayloads[0]
 	for _, span := range tp.Chunks[0].Spans {
 		span.Attributes = make(map[uint32]*idx.AnyValue, 8)
-		for k := 0; k < 8; k++ {
+		for k := range 8 {
 			tp.Strings = append(tp.Strings, "attr-"+string(rune('a'+k)), "value-"+string(rune('a'+k)))
 			n := uint32(len(tp.Strings))
 			span.Attributes[n-2] = &idx.AnyValue{Value: &idx.AnyValue_StringValueRef{StringValueRef: n - 1}}

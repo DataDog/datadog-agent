@@ -179,9 +179,17 @@ log "psutil==$PSUTIL_VERSION installed successfully"
 # The libxml2 headers are under include/libxml2/ so we add that path explicitly.
 
 log "Installing lxml==$LXML_VERSION (C extension, bundled libxml2/libxslt)"
+# A cached wheel (or an already-installed copy) can still import the old
+# Toolbox archive names after the native libraries change. --no-binary alone
+# does not prevent pip from reusing a locally built wheel.
 CFLAGS="-maix64 -I$EMBEDDED_DESTDIR/include/libxml2" \
 LDFLAGS="-maix64 -Wl,-brtl -L$EMBEDDED_DESTDIR/lib" \
-    $PIP install --no-binary lxml "lxml==$LXML_VERSION"
+    $PIP install --no-cache-dir --force-reinstall --no-binary lxml "lxml==$LXML_VERSION"
+# lxml's setup finds libxslt through the build host's pkg-config, so confirm
+# that it linked the embedded libraries: no stored path, and every import
+# shipped in the package or part of base AIX.
+sh "$SCRIPT_DIR/../lib/check-xcoff-imports.sh" "$STAGING/opt/datadog-agent" \
+    "$EMBEDDED_DESTDIR/lib/python${PYTHON_MAJ_MIN}/site-packages/lxml"
 log "lxml==$LXML_VERSION installed successfully"
 
 # ─── Step 4: cryptography (Rust/PyO3 extension) ───────────────────────────────
@@ -233,7 +241,7 @@ else
     # ARFLAGS="" prevents the cc-rs "ar -cru cq" double-operation conflict.
     log "Pre-installing maturin (required for --no-build-isolation cryptography build)"
     ARFLAGS="" \
-        $PIP install "maturin>=1,<2"
+        $PIP install "maturin==1.16.0"
     log "maturin installed"
 
     # Throwaway pip cache: the default one may hold a wheel built by an older

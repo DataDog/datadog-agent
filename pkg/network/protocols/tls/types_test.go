@@ -353,6 +353,11 @@ func TestOfferedPQGroupBit(t *testing.T) {
 		uint16(tls.CurveP256): 0,
 		0x0100:                0,
 		0x0a0a:                0,
+		// Unassigned code points near the two ranges
+		0x11E8: 0,
+		0x11F0: 0,
+		0x0105: 0,
+		0x0203: 0,
 	} {
 		if got := OfferedPQGroupBit(group); got != bit {
 			t.Errorf("OfferedPQGroupBit(0x%04X) = 0x%X; want 0x%X", group, got, bit)
@@ -366,7 +371,7 @@ func TestHasHandshakeTags(t *testing.T) {
 	if empty.HasHandshakeTags() {
 		t.Error("empty tags reported as handshake tags")
 	}
-	typ := reflect.TypeOf(Tags{})
+	typ := reflect.TypeFor[Tags]()
 	for i := 0; i < typ.NumField(); i++ {
 		name := typ.Field(i).Name
 		t.Run(name, func(t *testing.T) {

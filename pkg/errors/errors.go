@@ -108,8 +108,7 @@ func IsTimeout(err error) bool {
 }
 
 func reasonForError(err error) errorReason {
-	var agentErr *AgentError
-	if errors.As(err, &agentErr) {
+	if agentErr, ok := errors.AsType[*AgentError](err); ok {
 		return agentErr.errorReason
 	}
 	return unknownError

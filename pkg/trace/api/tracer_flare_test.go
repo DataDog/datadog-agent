@@ -74,47 +74,168 @@ func mockGetServerlessFlareEndpoint(url *url.URL, _ string) *url.URL {
 }
 
 func TestGetServerlessFlareEndpoint(t *testing.T) {
-	agentVersion := "7.50.0-devel+git.488.be5861b"
-	t.Run("url without subdomain", func(t *testing.T) {
-		site := "datadoghq.com"
-		testURL, err := url.Parse(site)
+	const defaultAgentVersion = "7.50.0-devel+git.488.be5861b"
 
-		getServerlessFlareEndpoint(testURL, agentVersion)
-		assert.Nil(t, err)
-		assert.Equal(t, "https://7-50-0-flare.datadoghq.com/api/ui/support/serverless/flare", testURL.String())
-	})
+	tests := []struct {
+		name         string
+		site         string
+		agentVersion string
+		expected     string
+	}{
+		// Bare root and regional sites
+		{
+			name:         "bare root datadoghq.com",
+			site:         "datadoghq.com",
+			agentVersion: defaultAgentVersion,
+			expected:     "https://7-50-0-flare.datadoghq.com/api/ui/support/serverless/flare",
+		},
+		{
+			name:         "bare root datadoghq.eu",
+			site:         "datadoghq.eu",
+			agentVersion: defaultAgentVersion,
+			expected:     "https://7-50-0-flare.datadoghq.eu/api/ui/support/serverless/flare",
+		},
+		{
+			name:         "bare root ddog-gov.com",
+			site:         "ddog-gov.com",
+			agentVersion: defaultAgentVersion,
+			expected:     "https://7-50-0-flare.ddog-gov.com/api/ui/support/serverless/flare",
+		},
+		{
+			name:         "bare regional us3",
+			site:         "us3.datadoghq.com",
+			agentVersion: defaultAgentVersion,
+			expected:     "https://7-50-0-flare.us3.datadoghq.com/api/ui/support/serverless/flare",
+		},
+		{
+			name:         "bare regional us5",
+			site:         "us5.datadoghq.com",
+			agentVersion: defaultAgentVersion,
+			expected:     "https://7-50-0-flare.us5.datadoghq.com/api/ui/support/serverless/flare",
+		},
+		{
+			name:         "bare regional us7",
+			site:         "us7.datadoghq.com",
+			agentVersion: defaultAgentVersion,
+			expected:     "https://7-50-0-flare.us7.datadoghq.com/api/ui/support/serverless/flare",
+		},
+		{
+			name:         "bare regional ap1",
+			site:         "ap1.datadoghq.com",
+			agentVersion: defaultAgentVersion,
+			expected:     "https://7-50-0-flare.ap1.datadoghq.com/api/ui/support/serverless/flare",
+		},
+		{
+			name:         "bare regional ap2",
+			site:         "ap2.datadoghq.com",
+			agentVersion: defaultAgentVersion,
+			expected:     "https://7-50-0-flare.ap2.datadoghq.com/api/ui/support/serverless/flare",
+		},
+		{
+			name:         "bare regional datad0g.com",
+			site:         "us7.datad0g.com",
+			agentVersion: defaultAgentVersion,
+			expected:     "https://7-50-0-flare.us7.datad0g.com/api/ui/support/serverless/flare",
+		},
+		{
+			name:         "bare root datad0g.eu",
+			site:         "datad0g.eu",
+			agentVersion: defaultAgentVersion,
+			expected:     "https://7-50-0-flare.datad0g.eu/api/ui/support/serverless/flare",
+		},
 
-	t.Run("url with subdomain", func(t *testing.T) {
-		site := "https://app.datadoghq.com/test"
-		testURL, err := url.Parse(site)
-		assert.Nil(t, err)
+		// Input normalization
+		{
+			name:         "uppercase bare regional site",
+			site:         "US7.datadoghq.com",
+			agentVersion: defaultAgentVersion,
+			expected:     "https://7-50-0-flare.us7.datadoghq.com/api/ui/support/serverless/flare",
+		},
+		{
+			name:         "trailing dot bare regional site",
+			site:         "us7.datadoghq.com.",
+			agentVersion: defaultAgentVersion,
+			expected:     "https://7-50-0-flare.us7.datadoghq.com/api/ui/support/serverless/flare",
+		},
+		{
+			name:         "uppercase and trailing dot full app URL",
+			site:         "https://APP.US7.DATADOGHQ.COM./test",
+			agentVersion: defaultAgentVersion,
+			expected:     "https://7-50-0-flare.us7.datadoghq.com/api/ui/support/serverless/flare",
+		},
 
-		getServerlessFlareEndpoint(testURL, agentVersion)
-		assert.Nil(t, err)
-		assert.Equal(t, "https://7-50-0-flare.datadoghq.com/api/ui/support/serverless/flare", testURL.String())
-	})
+		// Bare app.<site> without scheme
+		{
+			name:         "bare app root site",
+			site:         "app.datadoghq.com",
+			agentVersion: defaultAgentVersion,
+			expected:     "https://7-50-0-flare.datadoghq.com/api/ui/support/serverless/flare",
+		},
+		{
+			name:         "bare app regional site",
+			site:         "app.us7.datadoghq.com",
+			agentVersion: defaultAgentVersion,
+			expected:     "https://7-50-0-flare.us7.datadoghq.com/api/ui/support/serverless/flare",
+		},
 
-	t.Run("url with subdomain, custom dd domain", func(t *testing.T) {
-		site := "https://us3.datadoghq.com/test"
-		testURL, err := url.Parse(site)
-		assert.Nil(t, err)
+		// Full https://app.<site>/test URLs
+		{
+			name:         "full app root URL",
+			site:         "https://app.datadoghq.com/test",
+			agentVersion: defaultAgentVersion,
+			expected:     "https://7-50-0-flare.datadoghq.com/api/ui/support/serverless/flare",
+		},
+		{
+			name:         "full app regional URL",
+			site:         "https://app.us7.datadoghq.com/test",
+			agentVersion: defaultAgentVersion,
+			expected:     "https://7-50-0-flare.us7.datadoghq.com/api/ui/support/serverless/flare",
+		},
 
-		getServerlessFlareEndpoint(testURL, agentVersion)
-		assert.Nil(t, err)
-		// Don't change custom domain
-		assert.Equal(t, "https://us3.datadoghq.com/api/ui/support/serverless/flare", testURL.String())
-	})
+		// Preserved explicit and custom URLs
+		{
+			name:         "explicit regional URL without app subdomain",
+			site:         "https://us3.datadoghq.com/test",
+			agentVersion: defaultAgentVersion,
+			expected:     "https://us3.datadoghq.com/api/ui/support/serverless/flare",
+		},
+		{
+			name:         "custom proxy domain URL",
+			site:         "https://datadog.random.com/test",
+			agentVersion: defaultAgentVersion,
+			expected:     "https://datadog.random.com/api/ui/support/serverless/flare",
+		},
 
-	t.Run("url with subdomain, custom domain", func(t *testing.T) {
-		site := "https://datadog.random.com/test"
-		testURL, err := url.Parse(site)
-		assert.Nil(t, err)
+		// Unparseable agentVersion fallback
+		{
+			name:         "non-semver agentVersion falls back to app.<site>",
+			site:         "us7.datadoghq.com",
+			agentVersion: "devel",
+			expected:     "https://app.us7.datadoghq.com/api/ui/support/serverless/flare",
+		},
+		{
+			name:         "empty agentVersion falls back to app.<site>",
+			site:         "us7.datadoghq.com",
+			agentVersion: "",
+			expected:     "https://app.us7.datadoghq.com/api/ui/support/serverless/flare",
+		},
+		{
+			name:         "unparseable agentVersion normalizes uppercase full app URL",
+			site:         "https://APP.US7.DATADOGHQ.COM./test",
+			agentVersion: "devel",
+			expected:     "https://app.us7.datadoghq.com/api/ui/support/serverless/flare",
+		},
+	}
 
-		getServerlessFlareEndpoint(testURL, agentVersion)
-		assert.Nil(t, err)
-		// Don't change custom domain
-		assert.Equal(t, "https://datadog.random.com/api/ui/support/serverless/flare", testURL.String())
-	})
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			testURL, err := url.Parse(tc.site)
+			require.NoError(t, err)
+
+			got := getServerlessFlareEndpoint(testURL, tc.agentVersion)
+			assert.Equal(t, tc.expected, got.String())
+		})
+	}
 }
 
 func TestTracerFlareProxyHandler(t *testing.T) {
@@ -182,6 +303,34 @@ func TestTracerFlareProxyHandler(t *testing.T) {
 		receiver := newTestReceiverFromConfig(cfg)
 		receiver.tracerFlareHandler().ServeHTTP(rec, req)
 		require.Equal(t, http.StatusBadGateway, rec.Code)
+	})
+
+	t.Run("bare regional site", func(t *testing.T) {
+		var forwardedReq *http.Request
+		cfg := newTestReceiverConfigNoPort()
+		cfg.Site = " us7.datadoghq.com "
+		cfg.AgentVersion = "7.50.0-devel+git.488.be5861b"
+		receiver := newTestReceiverFromConfig(cfg)
+		handler := receiver.tracerFlareHandler()
+		handler.(*httputil.ReverseProxy).Transport.(*tracerFlareTransport).rt = roundTripperMock(func(req *http.Request) (*http.Response, error) {
+			forwardedReq = req
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     make(http.Header),
+				Body:       http.NoBody,
+			}, nil
+		})
+
+		req, err := http.NewRequest(http.MethodPost, "http://localhost:8126/tracer_flare/v1", nil)
+		require.NoError(t, err)
+		rec := httptest.NewRecorder()
+
+		handler.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.NotNil(t, forwardedReq)
+		assert.Equal(t, "https://7-50-0-flare.us7.datadoghq.com/api/ui/support/serverless/flare", forwardedReq.URL.String())
+		assert.Equal(t, "7-50-0-flare.us7.datadoghq.com", forwardedReq.Host)
+		assert.Equal(t, "test", forwardedReq.Header.Get("DD-API-KEY"))
 	})
 
 }

@@ -8,14 +8,14 @@
 package autoinstrumentation
 
 import (
+	"maps"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/autoinstrumentation/annotation"
-	mutatecommon "github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common"
+	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common/testutil"
 	"github.com/DataDog/dd-policy-engine/go/policies"
 )
 
@@ -89,7 +89,7 @@ func TestOTelOperatorSource(t *testing.T) {
 	}
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
-			result := otelOperatorSource{}.resolve(&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Annotations: test.annotations}})
+			result := otelOperatorSource{}.resolve(&corev1.Pod{Annotations: test.annotations})
 			if test.wantReason == "" {
 				require.Equal(t, sourcePass, result.action)
 				return
@@ -145,10 +145,8 @@ func TestOTelOperatorVeto(t *testing.T) {
 				require.NoError(t, m.SetRemotePolicies(test.policies))
 			}
 			labels := map[string]string{"app": "web"}
-			for k, v := range test.labels {
-				labels[k] = v
-			}
-			pod := mutatecommon.FakePodSpec{NS: "ns", Labels: labels, Annotations: test.annotations}.Create()
+			maps.Copy(labels, test.labels)
+			pod := testutil.FakePodSpec{NS: "ns", Labels: labels, Annotations: test.annotations}.Create()
 
 			resolved := m.resolveTarget(pod)
 			if test.want == "" {
@@ -167,7 +165,7 @@ func TestOTelOperatorVeto(t *testing.T) {
 
 func TestOTelOperatorVeto_MutatePod(t *testing.T) {
 	m := newMatchMutator(t, rcSSIOnNoTargets, newMatchTestWmeta(t))
-	pod := mutatecommon.FakePodSpec{NS: "ns", Annotations: map[string]string{otelInjectJava: "true"}}.Create()
+	pod := testutil.FakePodSpec{NS: "ns", Annotations: map[string]string{otelInjectJava: "true"}}.Create()
 
 	// The webhook can be reinvoked: the result must be the same.
 	for range 2 {

@@ -20,7 +20,7 @@ import (
 
 func newProfilingConfig(runtimeEnabled bool) *config.Config {
 	return &config.Config{
-		Probe: &pconfig.Config{NetworkEnabled: true, EventStreamUseSyscallTaskStorage: true},
+		Probe: &pconfig.Config{NetworkEnabled: true, CapabilitiesMonitoringEnabled: true, EventStreamUseSyscallTaskStorage: true},
 		RuntimeSecurity: &config.RuntimeSecurityConfig{
 			RuntimeEnabled:           runtimeEnabled,
 			ActivityDumpEnabled:      true,
@@ -43,6 +43,7 @@ func TestUpdateEventMonitorOptsDisablesProfilingWithoutRuntimeSecurity(t *testin
 	assert.False(t, cfg.RuntimeSecurity.SecurityProfileV2Enabled)
 	assert.False(t, cfg.RuntimeSecurity.SysCtlEnabled)
 	assert.False(t, cfg.Probe.NetworkEnabled)
+	assert.False(t, cfg.Probe.CapabilitiesMonitoringEnabled)
 	assert.False(t, cfg.Probe.EventStreamUseSyscallTaskStorage)
 }
 
@@ -54,6 +55,7 @@ func TestUpdateEventMonitorOptsKeepsProfilingWithRuntimeSecurity(t *testing.T) {
 	assert.True(t, cfg.RuntimeSecurity.ActivityDumpEnabled)
 	assert.True(t, cfg.RuntimeSecurity.SecurityProfileEnabled)
 	assert.True(t, cfg.RuntimeSecurity.SecurityProfileV2Enabled)
+	assert.True(t, cfg.Probe.CapabilitiesMonitoringEnabled)
 	assert.True(t, cfg.Probe.EventStreamUseSyscallTaskStorage)
 }
 

@@ -1,0 +1,9 @@
+---
+features:
+  - |
+    Network Configuration Management now includes built-in collection-only
+    profiles for Ubiquiti UniFi devices: ``unifi-os`` for UniFi OS consoles
+    (such as UDM-Pro) and ``unifi`` for adopted UniFi switches and access
+    points (USW and UAP). Both profiles automatically redact sensitive fields
+    such as passwords, pre-shared keys, SNMP credentials, RADIUS secrets, VPN
+    private keys, and tokens.

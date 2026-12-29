@@ -78,7 +78,7 @@ func TestRunProviders(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		RunProviders(context.Background(), logger, fb, []*flaretypes.FlareFiller{ok, failing, slow, later}, 10*time.Millisecond)
+		RunProviders(t.Context(), logger, fb, []*flaretypes.FlareFiller{ok, failing, slow, later}, 10*time.Millisecond)
 		close(release)
 
 		files := fb.Files()
@@ -108,7 +108,7 @@ func TestCollect(t *testing.T) {
 		return fb.AddFile("collect.txt", []byte("collected"))
 	})
 
-	files, err := Collect(context.Background(), synctestLogger{}, []*flaretypes.FlareFiller{provider}, time.Second)
+	files, err := Collect(t.Context(), synctestLogger{}, []*flaretypes.FlareFiller{provider}, time.Second)
 	if err != nil {
 		t.Fatalf("Collect returned an error: %v", err)
 	}

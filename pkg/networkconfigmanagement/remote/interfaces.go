@@ -15,7 +15,7 @@ import (
 
 // Connector is an interface that can connect to a device execute commands on a device
 type Connector interface {
-	Connect() (Connection, error)
+	Connect(ctx context.Context) (Connection, error)
 }
 
 // Connection is an active connection that can fetch data from a device

@@ -15,7 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
@@ -24,7 +23,7 @@ import (
 	workloadmetafxmock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/fx-mock"
 	workloadmetamock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/mock"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/autoinstrumentation/annotation"
-	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common"
+	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common/testutil"
 	"github.com/DataDog/datadog-agent/pkg/languagedetection/languagemodels"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 )
@@ -39,14 +38,14 @@ func TestGetOwnerNameAndKind(t *testing.T) {
 	}{
 		{
 			name:         "Pod with no parent",
-			pod:          common.FakePod("orphan-pod"),
+			pod:          testutil.FakePod("orphan-pod"),
 			expectedName: "",
 			expectedKind: "",
 			wantFound:    false,
 		},
 		{
 			name: "Pod with replicaset parent, and no deployment grandparent",
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				NS:         "default",
 				ParentKind: "replicaset",
 				ParentName: "dummy-rs",
@@ -57,7 +56,7 @@ func TestGetOwnerNameAndKind(t *testing.T) {
 		},
 		{
 			name: "Pod with replicaset parent, and deployment grandparent",
-			pod: common.FakePodSpec{
+			pod: testutil.FakePodSpec{
 				NS:         "default",
 				ParentKind: "replicaset",
 				ParentName: "dummy-rs-12344",
@@ -89,10 +88,8 @@ func TestGetLibListFromDeploymentAnnotations(t *testing.T) {
 	//java, js, python, dotnet, ruby
 
 	mockStore.Set(&workloadmeta.KubernetesDeployment{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesDeployment,
-			ID:   "default/dummy",
-		},
+		Kind: workloadmeta.KindKubernetesDeployment,
+		ID:   "default/dummy",
 		InjectableLanguages: languagemodels.ContainersLanguages{
 			*languagemodels.NewContainer("container-1"): {"java": {}, "js": {}},
 			*languagemodels.NewContainer("container-2"): {"python": {}},
@@ -100,10 +97,8 @@ func TestGetLibListFromDeploymentAnnotations(t *testing.T) {
 	})
 
 	mockStore.Set(&workloadmeta.KubernetesDeployment{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesDeployment,
-			ID:   "custom/dummy",
-		},
+		Kind: workloadmeta.KindKubernetesDeployment,
+		ID:   "custom/dummy",
 		InjectableLanguages: languagemodels.ContainersLanguages{
 			*languagemodels.NewContainer("container-1"): {"ruby": {}, "python": {}},
 			*languagemodels.NewContainer("container-2"): {"java": {}},
@@ -181,19 +176,15 @@ func assertEqualLibInjection(actualLibs []libInfo, expectedLibs []libInfo) bool 
 func TestAPMInjectionMutatorSetsStatusOnConfigError(t *testing.T) {
 	mutator := &mutatorCore{
 		config: &Config{
-			staticConfig: staticConfig{
-				Instrumentation:   &InstrumentationConfig{},
-				containerRegistry: "docker.io/datadog",
-				registryAllowList: []string{"docker.io/datadog"},
-			},
+			Instrumentation:   &InstrumentationConfig{},
+			containerRegistry: "docker.io/datadog",
+			registryAllowList: []string{"docker.io/datadog"},
 		},
 	}
 
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-pod",
-			Namespace: "default",
-		},
+		Name:      "test-pod",
+		Namespace: "default",
 	}
 
 	config := extractedPodLibInfo{
@@ -219,19 +210,15 @@ func TestAPMInjectionMutatorSetsStatusOnConfigError(t *testing.T) {
 func TestBuildLibraryInjectionConfigRejectsImplicitLibraryRegistryWhenAllowListIsSet(t *testing.T) {
 	mutator := &mutatorCore{
 		config: &Config{
-			staticConfig: staticConfig{
-				Instrumentation:   &InstrumentationConfig{},
-				containerRegistry: "docker.io/datadog",
-				registryAllowList: []string{"docker.io/datadog"},
-			},
+			Instrumentation:   &InstrumentationConfig{},
+			containerRegistry: "docker.io/datadog",
+			registryAllowList: []string{"docker.io/datadog"},
 		},
 	}
 
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-pod",
-			Namespace: "default",
-		},
+		Name:      "test-pod",
+		Namespace: "default",
 	}
 
 	config := extractedPodLibInfo{

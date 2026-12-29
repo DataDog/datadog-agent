@@ -43,7 +43,7 @@ func BenchmarkLazyAnomalyText(b *testing.B) {
 			}
 			series := observer.Series{Namespace: "ns", Name: "metric", Points: points}
 			detector := NewScanMWDetector(DefaultScanMWConfig())
-			_, _, found := detector.scanMW(points, &series, observer.AggregateAverage)
+			_, _, found := detector.scanMW(points, &series)
 			if found != tc.step {
 				b.Fatalf("fixture emitted=%v, want %v", found, tc.step)
 			}
@@ -52,7 +52,7 @@ func BenchmarkLazyAnomalyText(b *testing.B) {
 			b.ResetTimer()
 			emitted := 0
 			for i := 0; i < b.N; i++ {
-				anomaly, _, found := detector.scanMW(points, &series, observer.AggregateAverage)
+				anomaly, _, found := detector.scanMW(points, &series)
 				benchmarkLazyTextAnomalySink = anomaly
 				if found {
 					emitted++

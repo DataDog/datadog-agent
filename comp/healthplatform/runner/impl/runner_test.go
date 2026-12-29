@@ -217,7 +217,7 @@ func TestRunConcurrent(t *testing.T) {
 	const n = 10
 	callCount := int32(0)
 
-	for i := 0; i < n; i++ {
+	for i := range n {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()

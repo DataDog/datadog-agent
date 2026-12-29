@@ -126,16 +126,19 @@ typedef struct {
     __u8 tcp_flags;
 } skb_info_t;
 
-// Parses the headers with one load per field. Prebuilt always uses this; runtime-compiled builds use it only when
-// bpf_skb_load_bytes is unavailable.
+// Parses the headers with one load per field. With ethernet set, the frame starts with an Ethernet header, which
+// gives the network protocol. Otherwise it starts at its network header, as on a SOCK_DGRAM packet socket, and the
+// network protocol comes from skb->protocol. ethernet must be a compile-time constant, so that each caller compiles
+// to the parse for its own case only.
 // On older kernels, clang can generate Wunused-function warnings on static inline functions defined in
 // header files, even if they are later used in source files. __maybe_unused prevents that issue
-__maybe_unused static __always_inline __u64 read_conn_tuple_skb_fields(struct __sk_buff *skb, skb_info_t *info, conn_tuple_t *tup) {
+__maybe_unused static __always_inline __u64 __read_conn_tuple_skb_fields(struct __sk_buff *skb, skb_info_t *info, conn_tuple_t *tup, const bool ethernet) {
+    const __u32 l3_off = ethernet ? ETH_HLEN : 0;
     bpf_memset(info, 0, sizeof(skb_info_t));
-    info->data_off = ETH_HLEN;
+    info->data_off = l3_off;
 
-    __u16 l3_proto = __load_half(skb, offsetof(struct ethhdr, h_proto));
-    info->data_end = ETH_HLEN;
+    __u16 l3_proto = ethernet ? __load_half(skb, offsetof(struct ethhdr, h_proto)) : bpf_ntohs((__u16)skb->protocol);
+    info->data_end = l3_off;
     __u8 l4_proto = 0;
     switch (l3_proto) {
     case ETH_P_IP:
@@ -190,6 +193,23 @@ __maybe_unused static __always_inline __u64 read_conn_tuple_skb_fields(struct __
     }
 
     return 1;
+}
+
+// Parses the headers of an Ethernet frame with one load per field. Prebuilt always uses this; runtime-compiled
+// builds use it only when bpf_skb_load_bytes is unavailable.
+// On older kernels, clang can generate Wunused-function warnings on static inline functions defined in
+// header files, even if they are later used in source files. __maybe_unused prevents that issue
+__maybe_unused static __always_inline __u64 read_conn_tuple_skb_fields(struct __sk_buff *skb, skb_info_t *info, conn_tuple_t *tup) {
+    return __read_conn_tuple_skb_fields(skb, info, tup, true);
+}
+
+// Same as read_conn_tuple_skb_fields, for a packet that starts at its network header rather than at an Ethernet
+// header: the packets of a SOCK_DGRAM packet socket, whose link-layer header the kernel removes, if the device has
+// one, before running the socket filter. The network protocol comes from skb->protocol.
+// On older kernels, clang can generate Wunused-function warnings on static inline functions defined in
+// header files, even if they are later used in source files. __maybe_unused prevents that issue
+__maybe_unused static __always_inline __u64 read_conn_tuple_skb_l3(struct __sk_buff *skb, skb_info_t *info, conn_tuple_t *tup) {
+    return __read_conn_tuple_skb_fields(skb, info, tup, false);
 }
 
 #ifndef COMPILE_PREBUILT

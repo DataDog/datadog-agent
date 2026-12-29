@@ -1009,7 +1009,7 @@ func parseFilter(e *model.SetSockOptEvent) []bpf.RawInstruction {
 	sizeToRead := int(e.SizeToRead)
 	actualNumberOfFilters := sizeToRead / filterSize
 	rawFilter := e.RawFilter
-	for i := 0; i < actualNumberOfFilters; i++ {
+	for i := range actualNumberOfFilters {
 		offset := i * filterSize
 
 		Code := binary.NativeEndian.Uint16(rawFilter[offset : offset+2])

@@ -1,0 +1,18 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+upgrade:
+  - |
+    When ``GUI_host`` is set to ``localhost`` (the default), the Agent GUI now binds
+    both IPv4 (``127.0.0.1``) and IPv6 (``::1``) loopback addresses on ``GUI_port``
+    (default ``5002`` on Windows and macOS, disabled on Linux) when both address
+    families are available on the host. If another service already binds ``GUI_port``
+    on either loopback address, the Agent GUI fails to start.
+
+    To revert to IPv4-only binding, set ``GUI_host: 127.0.0.1`` in ``datadog.yaml``
+    (or set the ``DD_GUI_HOST=127.0.0.1`` environment variable) and restart the Agent.

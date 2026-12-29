@@ -30,23 +30,19 @@ func TestKAIPodGroupParserFixtures(t *testing.T) {
 	require.NoError(t, list.UnmarshalJSON(jsonList))
 	require.NotEmpty(t, list.Items)
 
-	podGroup := NewKAIPodGroupParser(true).Parse(&list.Items[0]).(*workloadmeta.KubernetesKAIPodGroup)
+	podGroup := NewKAIPodGroupParser(true, false).Parse(&list.Items[0]).(*workloadmeta.KubernetesKAIPodGroup)
 	assert.Equal(t, &workloadmeta.KubernetesKAIPodGroup{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesKAIPodGroup,
-			ID:   "kai-test/pg-frac-a-efc71a63-bdb9-4f0b-b95a-7309efddf661",
+		Kind:      workloadmeta.KindKubernetesKAIPodGroup,
+		ID:        "kai-test/pg-frac-a-efc71a63-bdb9-4f0b-b95a-7309efddf661",
+		Name:      "pg-frac-a-efc71a63-bdb9-4f0b-b95a-7309efddf661",
+		Namespace: "kai-test",
+		Labels:    map[string]string{"kai.scheduler/queue": "default-queue"},
+		Annotations: map[string]string{
+			"gpu-fraction":                     "0.5",
+			"kai.scheduler/top-owner-metadata": "name: frac-a\nuid: efc71a63-bdb9-4f0b-b95a-7309efddf661\ngroup: \"\"\nversion: v1\nkind: Pod\n",
+			"runai/shared-gpu-configmap":       "frac-a-jb6btbp-shared-gpu",
 		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "pg-frac-a-efc71a63-bdb9-4f0b-b95a-7309efddf661",
-			Namespace: "kai-test",
-			Labels:    map[string]string{"kai.scheduler/queue": "default-queue"},
-			Annotations: map[string]string{
-				"gpu-fraction":                     "0.5",
-				"kai.scheduler/top-owner-metadata": "name: frac-a\nuid: efc71a63-bdb9-4f0b-b95a-7309efddf661\ngroup: \"\"\nversion: v1\nkind: Pod\n",
-				"runai/shared-gpu-configmap":       "frac-a-jb6btbp-shared-gpu",
-			},
-			UID: "355f982a-d7b8-4ef4-ab6e-232bb97a6ad2",
-		},
+		UID:       "355f982a-d7b8-4ef4-ab6e-232bb97a6ad2",
 		QueueName: "default-queue",
 		SchedulerEvents: &KAIPodGroupEvents{
 			CreationTimestamp: time.Date(2026, 10, 14, 14, 49, 10, 0, time.UTC),
@@ -86,7 +82,7 @@ func TestKAIPodGroupParserSchedulingState(t *testing.T) {
 		},
 	}
 
-	podGroup := NewKAIPodGroupParser(true).Parse(&unstructured.Unstructured{Object: obj}).(*workloadmeta.KubernetesKAIPodGroup)
+	podGroup := NewKAIPodGroupParser(true, false).Parse(&unstructured.Unstructured{Object: obj}).(*workloadmeta.KubernetesKAIPodGroup)
 
 	events := podGroup.SchedulerEvents.(*KAIPodGroupEvents)
 	assert.Equal(t, time.Date(2026, 10, 14, 14, 49, 10, 0, time.UTC), events.LastStartTime)
@@ -120,7 +116,7 @@ func TestKAIPodGroupParserMalformedTimes(t *testing.T) {
 		"spec": map[string]interface{}{"queue": "research"},
 	}
 
-	podGroup := NewKAIPodGroupParser(true).Parse(&unstructured.Unstructured{Object: obj}).(*workloadmeta.KubernetesKAIPodGroup)
+	podGroup := NewKAIPodGroupParser(true, false).Parse(&unstructured.Unstructured{Object: obj}).(*workloadmeta.KubernetesKAIPodGroup)
 
 	events := podGroup.SchedulerEvents.(*KAIPodGroupEvents)
 	assert.True(t, events.LastStartTime.IsZero())
@@ -147,7 +143,7 @@ func TestKAIPodGroupParserInvalidQueue(t *testing.T) {
 				"spec": test.spec,
 			}
 
-			podGroup := NewKAIPodGroupParser(true).Parse(&unstructured.Unstructured{Object: obj}).(*workloadmeta.KubernetesKAIPodGroup)
+			podGroup := NewKAIPodGroupParser(true, false).Parse(&unstructured.Unstructured{Object: obj}).(*workloadmeta.KubernetesKAIPodGroup)
 			assert.Equal(t, "ns/pg", podGroup.ID)
 			assert.Empty(t, podGroup.QueueName)
 		})
@@ -170,15 +166,41 @@ func TestKAIPodGroupParserWithoutEventsLeavesOutStatusFields(t *testing.T) {
 		},
 	}
 
-	with := NewKAIPodGroupParser(true).Parse(&unstructured.Unstructured{Object: obj}).(*workloadmeta.KubernetesKAIPodGroup)
+	with := NewKAIPodGroupParser(true, false).Parse(&unstructured.Unstructured{Object: obj}).(*workloadmeta.KubernetesKAIPodGroup)
 	withEvents := with.SchedulerEvents.(*KAIPodGroupEvents)
 	assert.False(t, withEvents.LastStartTime.IsZero())
 	assert.False(t, withEvents.LastEvictionTime.IsZero())
 	assert.Len(t, withEvents.SchedulingConditions, 1)
 
-	without := NewKAIPodGroupParser(false).Parse(&unstructured.Unstructured{Object: obj}).(*workloadmeta.KubernetesKAIPodGroup)
+	without := NewKAIPodGroupParser(false, false).Parse(&unstructured.Unstructured{Object: obj}).(*workloadmeta.KubernetesKAIPodGroup)
 	assert.Nil(t, without.SchedulerEvents)
 	assert.NotContains(t, without.Annotations, kaiLastStartAnnotation)
+}
+
+func TestKAIPodGroupParserGoodput(t *testing.T) {
+	obj := map[string]interface{}{
+		"metadata": map[string]interface{}{
+			"name": "pg", "namespace": "ns", "uid": "uid-1",
+			"ownerReferences": []interface{}{
+				map[string]interface{}{"apiVersion": "kubeflow.org/v1", "kind": "PyTorchJob", "name": "other", "uid": "u1"},
+				map[string]interface{}{"apiVersion": "batch/v1", "kind": "Job", "name": "train", "uid": "u2"},
+			},
+		},
+		"spec": map[string]interface{}{"minMember": int64(4), "queue": "team-a"},
+	}
+
+	podGroup := NewKAIPodGroupParser(false, true).Parse(&unstructured.Unstructured{Object: obj}).(*workloadmeta.KubernetesKAIPodGroup)
+
+	goodput := podGroup.SchedulerEvents.(*KAIPodGroupEvents).Goodput
+	require.NotNil(t, goodput)
+	assert.Equal(t, int32(4), goodput.MinMember)
+	assert.Equal(t, "train", goodput.OwnerJob)
+	assert.Equal(t, "u2", goodput.OwnerJobUID)
+
+	delete(obj, "spec")
+	delete(obj["metadata"].(map[string]interface{}), "ownerReferences")
+	bare := NewKAIPodGroupParser(false, true).Parse(&unstructured.Unstructured{Object: obj}).(*workloadmeta.KubernetesKAIPodGroup)
+	assert.Equal(t, &KAIPodGroupGoodput{MinMember: 1}, bare.SchedulerEvents.(*KAIPodGroupEvents).Goodput, "minMember defaults to 1")
 }
 
 func TestKAITopologyParser(t *testing.T) {
@@ -204,15 +226,11 @@ func TestKAITopologyParser(t *testing.T) {
 	}
 
 	expected := &workloadmeta.KubernetesKAITopology{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesKAITopology,
-			ID:   "gb200",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:   "gb200",
-			Labels: map[string]string{"team": "ml"},
-			UID:    "uid-gb200",
-		},
+		Kind:   workloadmeta.KindKubernetesKAITopology,
+		ID:     "gb200",
+		Name:   "gb200",
+		Labels: map[string]string{"team": "ml"},
+		UID:    "uid-gb200",
 		// Coarsest first, malformed levels skipped, aliases ignored
 		Levels: []string{
 			"cloud.provider.com/topology-block",

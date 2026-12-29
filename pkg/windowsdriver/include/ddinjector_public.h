@@ -40,6 +40,7 @@
 #define DRIVER_COUNTERS_VERSION_1 1
 #define DRIVER_COUNTERS_VERSION_2 2
 #define DRIVER_COUNTERS_VERSION_3 3
+#define DRIVER_COUNTERS_VERSION_4 4
 
 //
 // Structure Definitions
@@ -114,6 +115,29 @@ typedef struct _COUNTER_REQUEST {
     LONG64 ProcessesSignaturePolicyUnknown; \
     LONG64 ProcessesSkippedShortName;
 
+/**
+ * @brief V4 counter fields - crashes during injection split by exit status.
+ * All three are subsets of v2.CrashesDuringInjection, which still counts every
+ * crash during injection. The rest of that total is "other".
+ * CrashesDuringInjectionLoaderError counts STATUS_DLL_NOT_FOUND (0xC0000135),
+ * STATUS_INVALID_IMAGE_FORMAT (0xC000007B), STATUS_ENTRYPOINT_NOT_FOUND
+ * (0xC0000139), STATUS_ORDINAL_NOT_FOUND (0xC0000138) and
+ * STATUS_INVALID_IMAGE_NOT_MZ (0xC000012F).
+ * CrashesDuringInjectionTerminated counts processes ended from outside (kill,
+ * Ctrl+C, debugger exit) during creation: STATUS_PROCESS_IS_TERMINATING
+ * (0xC000010A), STATUS_CONTROL_C_EXIT (0xC000013A), STATUS_DEBUGGER_INACTIVE
+ * (0xC0000354) and exit code -1 (0xFFFFFFFF, e.g. Process.Kill or Stop-Process).
+ * CrashesDuringInjectionAccessDenied counts STATUS_ACCESS_DENIED (0xC0000022),
+ * most likely our DLL refused by an ACL, a restricted token or an EDR.
+ * AppLocker and WDAC blocks (0xC0000361.., 0xC0000428) stay in other.
+ * STATUS_DLL_INIT_FAILED (0xC0000142) stays in other on purpose: it is ambiguous
+ * (desktop heap exhaustion or Ctrl+Break).
+ */
+#define DRIVER_COUNTERS_V4_FIELDS \
+    LONG64 CrashesDuringInjectionLoaderError; \
+    LONG64 CrashesDuringInjectionTerminated; \
+    LONG64 CrashesDuringInjectionAccessDenied;
+
 //
 // Counter Structure Definitions
 //
@@ -160,6 +184,27 @@ typedef struct _DRIVER_COUNTERS_V3 {
         DRIVER_COUNTERS_V3_FIELDS
     } v3;
 } DRIVER_COUNTERS_V3, *PDRIVER_COUNTERS_V3;
+
+/**
+ * @brief Driver performance and diagnostic counters (Version 4).
+ *
+ * @details
+ * Preserves the exact V3 binary prefix and appends the V4 fields in their own
+ * member. Access pattern: counters.vN.<field>, where N is the version that
+ * introduced the field.
+ */
+typedef struct _DRIVER_COUNTERS_V4 {
+    DRIVER_COUNTERS_V1 v1;
+    struct {
+        DRIVER_COUNTERS_V2_FIELDS
+    } v2;
+    struct {
+        DRIVER_COUNTERS_V3_FIELDS
+    } v3;
+    struct {
+        DRIVER_COUNTERS_V4_FIELDS
+    } v4;
+} DRIVER_COUNTERS_V4, *PDRIVER_COUNTERS_V4;
 
 /*
  * A future version appends one vN member holding its own field macro after the

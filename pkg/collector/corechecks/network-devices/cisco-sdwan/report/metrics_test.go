@@ -123,12 +123,10 @@ func TestSendInterfaceMetrics(t *testing.T) {
 
 	interfaceMap := map[string]payload.CiscoInterface{
 		"10.0.0.1:interface-1": &payload.VEdgeInterface{
-			InterfaceState: client.InterfaceState{
-				Ifindex:       10,
-				SpeedMbps:     "500",
-				IfOperStatus:  "Up",
-				IfAdminStatus: "Up",
-			},
+			Ifindex:       10,
+			SpeedMbps:     "500",
+			IfOperStatus:  "Up",
+			IfAdminStatus: "Up",
 		},
 	}
 

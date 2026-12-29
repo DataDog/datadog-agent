@@ -5,6 +5,7 @@ go_library(
     name = "kfilters",
     srcs = [
         "approvers.go",
+        "approvers_others.go",
         "kfilters.go",
         "kfilters_bpf.go",
         "models.go",

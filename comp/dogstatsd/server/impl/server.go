@@ -313,26 +313,24 @@ func newServerCompat(cfg model.ReaderWriter, log log.Component, hostname hostnam
 		Debug:                   debug,
 		originTelemetry: cfg.GetBool("telemetry.enabled") &&
 			cfg.GetBool("telemetry.dogstatsd_origin"),
-		tCapture:             capture,
-		pidMap:               pidMap,
-		cachedOriginCounters: make(map[string]cachedOriginCounter),
-		ServerlessMode:       serverless,
-		enrichConfig: enrichConfig{
-			metricPrefix:              metricPrefix,
-			metricPrefixBlacklist:     metricPrefixBlacklist,
-			entityIDPrecedenceEnabled: entityIDPrecedenceEnabled,
-			defaultHostname:           defaultHostname,
-			serverlessMode:            serverless,
-			infraTagger:               infraTagger,
-			enableTimingUnit:          cfg.GetBool("dogstatsd_set_timing_unit"),
-		},
-		wmeta:                   wmeta,
-		telemetry:               telemetrycomp,
-		filterList:              filterList,
-		tlmProcessed:            dogstatsdTelemetryCount,
-		tlmProcessedOk:          dogstatsdTelemetryCount.WithValues("metrics", "ok", ""),
-		tlmProcessedError:       dogstatsdTelemetryCount.WithValues("metrics", "error", ""),
-		stringInternerTelemetry: newSiTelemetry(utils.IsTelemetryEnabled(cfg), telemetrycomp),
+		tCapture:                  capture,
+		pidMap:                    pidMap,
+		cachedOriginCounters:      make(map[string]cachedOriginCounter),
+		ServerlessMode:            serverless,
+		metricPrefix:              metricPrefix,
+		metricPrefixBlacklist:     metricPrefixBlacklist,
+		entityIDPrecedenceEnabled: entityIDPrecedenceEnabled,
+		defaultHostname:           defaultHostname,
+		serverlessMode:            serverless,
+		infraTagger:               infraTagger,
+		enableTimingUnit:          cfg.GetBool("dogstatsd_set_timing_unit"),
+		wmeta:                     wmeta,
+		telemetry:                 telemetrycomp,
+		filterList:                filterList,
+		tlmProcessed:              dogstatsdTelemetryCount,
+		tlmProcessedOk:            dogstatsdTelemetryCount.WithValues("metrics", "ok", ""),
+		tlmProcessedError:         dogstatsdTelemetryCount.WithValues("metrics", "error", ""),
+		stringInternerTelemetry:   newSiTelemetry(utils.IsTelemetryEnabled(cfg), telemetrycomp),
 	}
 
 	buckets := getBuckets(cfg, log, "telemetry.dogstatsd.aggregator_channel_latency_buckets")
@@ -751,10 +749,15 @@ func (s *dsdServer) parsePackets(batcher dogstatsdBatcher, parser *parser, packe
 					}
 
 					if s.histToDist && samples[idx].Mtype == metrics.HistogramType {
-						distSample := samples[idx].Copy()
-						distSample.Name = s.histToDistPrefix + distSample.Name
-						distSample.Mtype = metrics.DistributionType
-						batcher.appendSample(*distSample)
+						distName := s.histToDistPrefix + samples[idx].Name
+						if filterList != nil && filterList.Test(distName) {
+							tlmFilteredPoints.Inc()
+						} else {
+							distSample := samples[idx].Copy()
+							distSample.Name = distName
+							distSample.Mtype = metrics.DistributionType
+							batcher.appendSample(*distSample)
+						}
 					}
 				}
 			}

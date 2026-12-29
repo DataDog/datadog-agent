@@ -1,6 +1,6 @@
 {
     "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-    "extends": ["config:recommended", "mergeConfidence:all-badges", ":enablePreCommit"],
+    "extends": ["config:recommended", "mergeConfidence:all-badges", ":enablePreCommit", ":semanticCommits"],
     "description": "No Renovate branch or PR creation from 07:00 to midnight (Europe/Paris), Monday to Friday. Every packageRules schedule must stay inside this window.",
     "timezone": "Europe/Paris",
     "schedule": ["* 0-6 * * 1-5", "* * * * 0,6"],
@@ -15,6 +15,8 @@
     "gitIgnoredAuthors": ["200755185+dd-octo-sts[bot]@users.noreply.github.com"],
     "platformCommit": "enabled",
     "postUpdateOptions": ["gomodUpdateImportPaths"],
+    "baseBranchPatterns": ["$default", "7.87.x"],
+    "osvVulnerabilityAlerts": true,
     "packageRules": [
       {
         "matchDepNames": ["*"],
@@ -258,6 +260,27 @@
         "groupName": "bouncycastle-fips"
       },
       {
+        "description": "Keep Bazel base images pinned to their declared tags and only auto-bump digests",
+        "matchFileNames": ["deps/images/images.MODULE.bazel"],
+        "matchUpdateTypes": ["major", "minor", "patch"],
+        "enabled": false
+      },
+      {
+        "description": "Pause Bazel base image updates until the ddbuild mirror pins can be updated in sync",
+        "matchFileNames": ["deps/images/images.MODULE.bazel"],
+        "enabled": false
+      },
+      {
+        "description": "Label Bazel base image digest bumps with dependencies-bazel so deps-tidy repins MODULE.bazel.lock",
+        "matchFileNames": ["deps/images/images.MODULE.bazel"],
+        "labels": ["dependencies", "dependencies-bazel", "changelog/no-changelog", "qa/no-code-change"]
+      },
+      {
+        "description": "Label datadog.dd collection bumps with dependencies-ansible so deps-tidy pins the sha256 of its GitHub source archive",
+        "matchDepNames": ["datadog.dd"],
+        "labels": ["dependencies", "dependencies-ansible", "changelog/no-changelog", "qa/no-code-change"]
+      },
+      {
         "matchManagers": ["bundler"],
         "matchDepNames": ["omnibus"],
         "enabled": false
@@ -274,6 +297,17 @@
       {
         "matchDepNames": ["WixToolset.Dtf.WindowsInstaller"],
         "allowedVersions": "(,6.0.0)"
+      },
+      {
+        "description": "Release branches: normal updates wait for approval; security fixes do not.",
+        "matchBaseBranches": ["/^7\\.\\d+\\.x$/i"],
+        "dependencyDashboardApproval": true
+      },
+      {
+        "description": "Release branches: No security updates for code that is not shipped.",
+        "matchBaseBranches": ["/^7\\.\\d+\\.x$/i"],
+        "matchFileNames": ["test/**", "**/testdata/**", "**/mock/**", "**/testutil/**", "**/testutils/**", "internal/anomalydetection/testbench/**"],
+        "enabled": false
       }
     ],
     "customManagers" : [
@@ -430,7 +464,8 @@
           "collectionVersion = \"(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)\""
         ],
         "depNameTemplate": "datadog.dd",
-        "datasourceTemplate": "custom.ansible-galaxy-datadog-dd",
+        "packageNameTemplate": "ansible-collections/Datadog",
+        "datasourceTemplate": "github-tags",
         "versioningTemplate": "semver"
       },
       {
@@ -461,6 +496,15 @@
         "depNameTemplate": "temurin_jre_windows_x64",
         "datasourceTemplate": "custom.temurin-jre-11-windows-x64",
         "versioningTemplate": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)(?:\\.(?<build>\\d+))?\\+(?<revision>\\d+)$"
+      },
+      {
+        "description": "Track rules_img images.pull() base image digests; Renovate's built-in bazel-module manager only supports the use_repo_rule pull() form, not the images module extension",
+        "customType": "regex",
+        "managerFilePatterns": ["deps/images/images.MODULE.bazel"],
+        "matchStrings": [
+          "images\\.pull\\([^)]*?digest = \"(?<currentDigest>sha256:[a-f0-9]{64})\"[^)]*?repository = \"(?<depName>[^\"]+)\"[^)]*?tag = \"(?<currentValue>[^\"]+)\""
+        ],
+        "datasourceTemplate": "docker"
       }
     ],
     "customDatasources": {
@@ -480,12 +524,6 @@
         "defaultRegistryUrlTemplate": "https://api.github.com/repos/DataDog/dd-apm-inject/releases",
         "transformTemplates": [
           "{\"releases\": $map($, function($v) { {\"version\": $replace($v.tag_name, /^v/, \"\") & \"-1\", \"releaseTimestamp\": $v.published_at, \"isStable\": $not($v.prerelease) } }) }"
-        ]
-      },
-      "ansible-galaxy-datadog-dd": {
-        "defaultRegistryUrlTemplate": "https://galaxy.ansible.com/api/v3/plugin/ansible/content/published/collections/index/datadog/dd/versions/?limit=50",
-        "transformTemplates": [
-          "{\"releases\": $map(data, function($v) { {\"version\": $v.version, \"releaseTimestamp\": $v.created_at } }) }"
         ]
       },
       "dd-apm-library-python": {
