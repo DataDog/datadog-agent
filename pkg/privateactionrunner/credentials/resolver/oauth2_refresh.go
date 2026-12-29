@@ -20,12 +20,12 @@ import (
 const (
 	oauth2RefreshGroupName         = "oauth2_refresh"
 	oauth2RefreshVersion           = "1"
-	oauth2ClientSecretPost         = "client_secret_post"
 	defaultOAuth2AccessTokenField  = "access_token"
 	oauth2RefreshResultKeyGroup    = "result_key"
 	oauth2RefreshResultKeyType     = "key_type"
 	oauth2RefreshResultKeyPublic   = "public_key"
 	oauth2RefreshVersionName       = "version"
+	oauth2RefreshGrantTypeName     = "grant_type"
 	oauth2RefreshTokenURLName      = "token_url"
 	oauth2RefreshClientIDName      = "client_id"
 	oauth2RefreshScopeName         = "scope"
@@ -47,6 +47,7 @@ var oauth2RefreshSecrets = map[string]bool{
 
 var oauth2RefreshPlainValues = map[string]bool{
 	oauth2RefreshVersionName:                                         true,
+	oauth2RefreshGrantTypeName:                                       true,
 	oauth2RefreshTokenURLName:                                        true,
 	oauth2RefreshClientIDName:                                        true,
 	oauth2RefreshScopeName:                                           true,
@@ -104,8 +105,9 @@ func (p *privateCredentialResolver) resolveOAuth2Refresh(ctx context.Context, to
 	if values[oauth2RefreshVersionName] != oauth2RefreshVersion {
 		return nil, errInvalidOAuth2Refresh
 	}
-	if auth := values[oauth2RefreshClientAuthName]; auth != "" && auth != oauth2ClientSecretPost {
-		return nil, errInvalidOAuth2Refresh
+	grantType, clientAuth, err := oauth2GrantType(values)
+	if err != nil {
+		return nil, err
 	}
 	tokenURL, err := url.Parse(values[oauth2RefreshTokenURLName])
 	if err != nil || tokenURL.Host == "" || tokenURL.User != nil || (tokenURL.Scheme != "https" && tokenURL.Scheme != "http") {
@@ -119,10 +121,14 @@ func (p *privateCredentialResolver) resolveOAuth2Refresh(ctx context.Context, to
 		KeyType:   values[oauth2RefreshResultKeyGroup+"."+oauth2RefreshResultKeyType],
 		PublicKey: values[oauth2RefreshResultKeyGroup+"."+oauth2RefreshResultKeyPublic],
 	}
-	if _, err := encryptioncontext.ParseResponseKey(resultKey); err != nil {
-		return nil, errInvalidOAuth2Refresh
+	// Datadog keeps no token from a client credentials grant: the runner requests one for each task.
+	keepsNoToken := grantType == privateconnection.OAuth2GrantClientCredentials
+	if !keepsNoToken || resultKey != (encryptioncontext.ResponseKey{}) {
+		if _, err := encryptioncontext.ParseResponseKey(resultKey); err != nil {
+			return nil, errInvalidOAuth2Refresh
+		}
 	}
-	if values[oauth2RefreshClientIDName] == "" || values[oauth2RefreshRefreshTokenName] == "" {
+	if values[oauth2RefreshClientIDName] == "" {
 		return nil, errInvalidOAuth2Refresh
 	}
 	accessTokenField := values[oauth2RefreshAccessTokenFields]
@@ -130,6 +136,8 @@ func (p *privateCredentialResolver) resolveOAuth2Refresh(ctx context.Context, to
 		accessTokenField = defaultOAuth2AccessTokenField
 	}
 	return &privateconnection.OAuth2Refresh{
+		GrantType:        grantType,
+		ClientAuth:       clientAuth,
 		TokenURL:         tokenURL.String(),
 		ClientID:         values[oauth2RefreshClientIDName],
 		Scope:            values[oauth2RefreshScopeName],
@@ -139,4 +147,32 @@ func (p *privateCredentialResolver) resolveOAuth2Refresh(ctx context.Context, to
 		AccessTokenField: accessTokenField,
 		ResultKey:        resultKey,
 	}, nil
+}
+
+// oauth2GrantType checks that the group holds exactly the client authentication
+// and secrets of its grant, so a runner never sends a secret meant for another grant.
+// It returns the grant and its client authentication.
+func oauth2GrantType(values map[string]string) (string, string, error) {
+	clientAuth := values[oauth2RefreshClientAuthName]
+	hasSecret := values[oauth2RefreshClientSecretName] != ""
+	hasRefreshToken := values[oauth2RefreshRefreshTokenName] != ""
+	switch values[oauth2RefreshGrantTypeName] {
+	case "", privateconnection.OAuth2GrantRefreshToken:
+		if clientAuth == "" {
+			clientAuth = privateconnection.OAuth2ClientSecretPost
+		}
+		validAuth := clientAuth == privateconnection.OAuth2ClientSecretPost || (clientAuth == privateconnection.OAuth2ClientSecretBasic && hasSecret)
+		if !validAuth || !hasRefreshToken {
+			return "", "", errInvalidOAuth2Refresh
+		}
+		return privateconnection.OAuth2GrantRefreshToken, clientAuth, nil
+	case privateconnection.OAuth2GrantClientCredentials:
+		validAuth := clientAuth == privateconnection.OAuth2ClientSecretBasic || clientAuth == privateconnection.OAuth2ClientSecretPost
+		if !validAuth || !hasSecret || hasRefreshToken {
+			return "", "", errInvalidOAuth2Refresh
+		}
+		return privateconnection.OAuth2GrantClientCredentials, clientAuth, nil
+	default:
+		return "", "", errInvalidOAuth2Refresh
+	}
 }
