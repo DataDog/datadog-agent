@@ -82,11 +82,17 @@ namespace CustomActions.Tests.Service
                 attempts++;
             });
 
+            var messages = new List<string>();
             Datadog.CustomActions.Native.ServiceController.StopWithDependencyRaceRetry(
-                service.Object, TimeSpan.FromMinutes(3), Stopwatch.StartNew(), null);
+                service.Object, TimeSpan.FromMinutes(3), Stopwatch.StartNew(), messages.Add);
 
             Assert.Equal(4, attempts);
             service.Verify(s => s.Refresh(), Times.Exactly(3));
+            Assert.Equal(3, messages.Count);
+            Assert.Contains("Win32Exception", messages[0]);
+            Assert.DoesNotContain("Win32Exception", messages[1]);
+            Assert.Contains("Win32 error 1051", messages[1]);
+            Assert.Contains("Win32 error 1060", messages[2]);
         }
 
         [Theory]
@@ -235,6 +241,26 @@ namespace CustomActions.Tests.Service
         {
             // RPC is always running on Windows, including containers.
             Assert.Equal(ServiceControllerStatus.Running, new Datadog.CustomActions.Native.ServiceController().ServiceStatus("RpcSs"));
+        }
+
+        [Fact]
+        public void QueryServiceProcess_CanBeCalledRepeatedlyAfterDisposingServiceHandle()
+        {
+            using var svc = new System.ServiceProcess.ServiceController("RpcSs");
+            var first = Datadog.CustomActions.Native.ServiceController.QueryServiceProcess(svc);
+            var second = Datadog.CustomActions.Native.ServiceController.QueryServiceProcess(svc);
+            Assert.NotEqual(0u, first.ProcessId);
+            Assert.Equal(first.ProcessId, second.ProcessId);
+        }
+
+        [Fact]
+        public void IsServiceDoesNotExistError_Finds1060InEitherAggregateBranch()
+        {
+            var timeout = new System.ServiceProcess.TimeoutException("timed out");
+            var missing = new InvalidOperationException("missing", new Win32Exception(1060));
+            Assert.True(ServiceCustomAction.IsServiceDoesNotExistError(new AggregateException("failed", timeout, missing)));
+            Assert.True(ServiceCustomAction.IsServiceDoesNotExistError(new AggregateException("failed", missing, timeout)));
+            Assert.False(ServiceCustomAction.IsServiceDoesNotExistError(new AggregateException("failed", timeout, new Win32Exception(5))));
         }
 
         [Fact]

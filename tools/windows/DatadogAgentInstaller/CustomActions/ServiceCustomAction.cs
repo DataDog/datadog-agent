@@ -52,7 +52,7 @@ namespace Datadog.CustomActions
 
         public static bool IsServiceDoesNotExistError(Exception exception)
         {
-            // Walk the exception chain to find a Win32Exception with ERROR_SERVICE_DOES_NOT_EXIST (1060)
+            // Walk the exception tree to find a Win32Exception with ERROR_SERVICE_DOES_NOT_EXIST (1060)
             var current = exception;
             while (current != null)
             {
@@ -68,6 +68,10 @@ namespace Datadog.CustomActions
                     ioe.Message.IndexOf("does not exist", StringComparison.InvariantCultureIgnoreCase) >= 0)
                 {
                     return true;
+                }
+                if (current is AggregateException ae)
+                {
+                    return ae.InnerExceptions.Any(IsServiceDoesNotExistError);
                 }
                 current = current.InnerException;
             }

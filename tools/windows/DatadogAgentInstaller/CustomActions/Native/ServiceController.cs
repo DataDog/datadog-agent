@@ -195,15 +195,24 @@ namespace Datadog.CustomActions.Native
         }
 
         /// <summary>
-        /// Waits at most timeout for serviceName to enter the Stopped state
+        /// Stops <paramref name="serviceName"/> and waits up to <paramref name="timeout"/> for it
+        /// to reach the <see cref="ServiceControllerStatus.Stopped"/> state, retrying transient
+        /// dependency-state races. If graceful stop fails and <c>TerminatePolicy</c> allows it,
+        /// forcibly terminates the verified service process and waits up to 30 seconds for process
+        /// exit plus 30 seconds for SCM to report <see cref="ServiceControllerStatus.Stopped"/>.
         /// </summary>
-        /// <param name="serviceName"></param>
-        /// <param name="timeout"></param>
         public void StopService(string serviceName, TimeSpan timeout)
         {
             StopService(serviceName, timeout, null);
         }
 
+        /// <summary>
+        /// Stops <paramref name="serviceName"/> with optional diagnostic logging, retrying
+        /// transient dependency-state races within <paramref name="timeout"/> and falling back to
+        /// verified process termination (up to 30 seconds for process exit plus 30 seconds for SCM
+        /// to report <see cref="ServiceControllerStatus.Stopped"/>) when permitted by
+        /// <c>TerminatePolicy</c>.
+        /// </summary>
         public void StopService(string serviceName, TimeSpan timeout, Action<string> log)
         {
             using var svc = new System.ServiceProcess.ServiceController(serviceName);
@@ -289,7 +298,7 @@ namespace Datadog.CustomActions.Native
                         {
                             // Preserve the error from termination if status cannot be read.
                         }
-                        throw new InvalidOperationException($"Failed to stop service {serviceName}: {stopError}", terminationError);
+                        throw new AggregateException($"Failed to stop service {serviceName}", stopError, terminationError);
                     }
                 }
             }
@@ -330,17 +339,35 @@ namespace Datadog.CustomActions.Native
                     {
                         throw;
                     }
-                    log?.Invoke($"Stop of service {service.ServiceName} failed after a dependency changed: {stopError}; refreshing and retrying");
+                    if (dependencyErrors == 1)
+                    {
+                        log?.Invoke($"Stop of service {service.ServiceName} failed after a dependency changed: {stopError}; refreshing and retrying");
+                    }
+                    else if (dependencyErrors <= 5 || dependencyErrors % 20 == 0)
+                    {
+                        log?.Invoke($"Stop of service {service.ServiceName} still retrying after dependency change (attempt {dependencyErrors}, Win32 error {RetryableServiceStopErrorCode(stopError)})");
+                    }
                 }
             }
         }
 
-        internal static bool IsRetryableServiceStopError(Exception error)
+        internal static bool IsRetryableServiceStopError(Exception error) =>
+            RetryableServiceStopErrorCode(error) != null;
+
+        private static int? RetryableServiceStopErrorCode(Exception error)
         {
-            return HasWin32Error(error, 1051) || // ERROR_DEPENDENT_SERVICES_RUNNING
-                   HasWin32Error(error, ErrorServiceDoesNotExist) ||
-                   HasWin32Error(error, 1061) || // ERROR_SERVICE_CANNOT_ACCEPT_CTRL
-                   HasWin32Error(error, 1062);   // ERROR_SERVICE_NOT_ACTIVE
+            for (var current = error; current != null; current = current.InnerException)
+            {
+                if (current is Win32Exception win32 &&
+                    (win32.NativeErrorCode == 1051 || // ERROR_DEPENDENT_SERVICES_RUNNING
+                     win32.NativeErrorCode == ErrorServiceDoesNotExist ||
+                     win32.NativeErrorCode == 1061 || // ERROR_SERVICE_CANNOT_ACCEPT_CTRL
+                     win32.NativeErrorCode == 1062))  // ERROR_SERVICE_NOT_ACTIVE
+                {
+                    return win32.NativeErrorCode;
+                }
+            }
+            return null;
         }
 
         // Like Fleet, accept a nonzero SCM PID in a pending state, but retain a
@@ -412,6 +439,8 @@ namespace Datadog.CustomActions.Native
             return true;
         }
 
+        private const uint ScManagerConnect = 0x0001;
+        private const uint ServiceQueryStatus = 0x0004;
         private const uint ScStatusProcessInfo = 0;
         private const uint Win32OwnProcess = 0x10;
         private const uint ProcessTerminate = 0x0001;
@@ -421,7 +450,7 @@ namespace Datadog.CustomActions.Native
         private const uint WaitTimeout = 258;
 
         [StructLayout(LayoutKind.Sequential)]
-        private struct ServiceStatusProcess
+        internal struct ServiceStatusProcess
         {
             public uint ServiceType;
             public uint CurrentState;
@@ -433,6 +462,25 @@ namespace Datadog.CustomActions.Native
             public uint ProcessId;
             public uint ServiceFlags;
         }
+
+        private sealed class SafeServiceHandle : SafeHandleZeroOrMinusOneIsInvalid
+        {
+            private SafeServiceHandle() : base(true)
+            {
+            }
+
+            protected override bool ReleaseHandle() => CloseServiceHandle(handle);
+        }
+
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern SafeServiceHandle OpenSCManagerW(string machineName, string databaseName, uint desiredAccess);
+
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern SafeServiceHandle OpenServiceW(SafeServiceHandle scManager, string serviceName, uint desiredAccess);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool CloseServiceHandle(IntPtr handle);
 
         [DllImport("advapi32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
@@ -450,9 +498,19 @@ namespace Datadog.CustomActions.Native
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern uint WaitForSingleObject(SafeWaitHandle handle, uint milliseconds);
 
-        private static ServiceStatusProcess QueryServiceProcess(System.ServiceProcess.ServiceController svc)
+        internal static ServiceStatusProcess QueryServiceProcess(System.ServiceProcess.ServiceController svc)
         {
-            if (!QueryServiceStatusEx(svc.ServiceHandle, ScStatusProcessInfo, out var status,
+            using var scm = OpenSCManagerW(null, null, ScManagerConnect);
+            if (scm == null || scm.IsInvalid)
+            {
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            }
+            using var serviceHandle = OpenServiceW(scm, svc.ServiceName, ServiceQueryStatus);
+            if (serviceHandle == null || serviceHandle.IsInvalid)
+            {
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            }
+            if (!QueryServiceStatusEx(serviceHandle, ScStatusProcessInfo, out var status,
                 (uint)Marshal.SizeOf(typeof(ServiceStatusProcess)), out _))
             {
                 throw new Win32Exception(Marshal.GetLastWin32Error());
