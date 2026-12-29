@@ -66,7 +66,6 @@ var controllerToIntegration = map[string]string{
 	"service-controller":                             "kubernetes",
 	"taint-eviction-controller":                      "kubernetes",
 	"cloud-controller-manager":                       "kubernetes",
-	"wpa_controller":                                 "kubernetes",
 	"workflow-controller":                            "kubernetes",
 	"persistentvolume-controller":                    "kubernetes",
 	"compute-diagnostics":                            "kubernetes",
@@ -115,6 +114,9 @@ var controllerToIntegration = map[string]string{
 	"default-scheduler":                              "kube_scheduler",
 	"spark-operator":                                 "spark",
 	"vaultd":                                         "vault",
+	// BEGIN crd-integration:watermarkpodautoscaler  (generated, do not edit)
+	"wpa_controller": "watermarkpodautoscaler",
+	// END crd-integration:watermarkpodautoscaler
 }
 
 // defaultEventSource is the source that should be used for kubernetes events emitted by
@@ -129,6 +131,25 @@ const kubernetesEventSource = "kubernetes"
 const customEventSourceSuffix = "custom"
 
 var integrationToCollectedEventTypes = map[string][]collectedEventType{
+	// BEGIN crd-integration:watermarkpodautoscaler-events  (generated, do not edit)
+	"watermarkpodautoscaler": {
+		{
+			Kind: "WatermarkPodAutoscaler",
+			Reasons: []string{
+				"Scaling",
+				"FailedScale",
+				"FailedUpdateReplicas",
+				"FailedComputeMetricsReplicas",
+				"FailedGetExternalMetric",
+				"FailedGetResourceMetric",
+				"FailedSpecCheck",
+				"FailedProcessWPA",
+				"FailedUpdateStatus",
+				"FailedGetDatadogMonitor",
+			},
+		},
+	},
+	// END crd-integration:watermarkpodautoscaler-events
 	"kubernetes": {
 		{
 			Kind:    "Pod",

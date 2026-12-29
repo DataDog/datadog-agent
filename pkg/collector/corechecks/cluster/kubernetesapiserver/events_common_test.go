@@ -651,3 +651,32 @@ func Test_shouldCollect(t *testing.T) {
 		})
 	}
 }
+
+func Test_shouldCollectByDefault_watermarkPodAutoscaler(t *testing.T) {
+	mockConfig := configmock.New(t)
+	mockConfig.SetInTest("kubernetes_events_source_detection.enabled", true)
+
+	tests := []struct {
+		name   string
+		kind   string
+		reason string
+		want   bool
+	}{
+		{name: "warning reason on a WPA is collected", kind: "WatermarkPodAutoscaler", reason: "FailedScale", want: true},
+		{name: "rescale on a WPA is collected", kind: "WatermarkPodAutoscaler", reason: "Scaling", want: true},
+		{name: "periodic NotScaling on a WPA is dropped", kind: "WatermarkPodAutoscaler", reason: "NotScaling", want: false},
+		{name: "WPA reason on another kind is dropped", kind: "Deployment", reason: "FailedScale", want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ev := &v1.Event{
+				InvolvedObject:      v1.ObjectReference{Name: "web", Kind: tt.kind},
+				ReportingController: "wpa_controller",
+				Reason:              tt.reason,
+			}
+			if got := shouldCollectByDefault(ev); got != tt.want {
+				t.Errorf("shouldCollectByDefault() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

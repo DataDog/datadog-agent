@@ -414,6 +414,7 @@ func TestNewBuiltinCRDConfigs(t *testing.T) {
 		"datadoghq.com/v1alpha1/datadogmetrics",
 		"datadoghq.com/v1alpha1/datadoginstrumentations",
 		"datadoghq.com/v1alpha1/datadoggenericresources",
+		"datadoghq.com/v1alpha1/watermarkpodautoscalers",
 
 		// Argo
 		"argoproj.io/v1alpha1/rollouts",
