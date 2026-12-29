@@ -21,7 +21,7 @@ the GitHub source archive of the version Renovate set. It is invoked from
 
 The task ``upload_ansible_collection`` publishes that pinned source archive to
 the E2E artifact bucket after the pin change lands on main. It is invoked from
-``.gitlab/.pre/setup/upload_datadog_dd_collection.yml``.
+``.github/workflows/upload-datadog-dd-collection.yml``.
 
 Design mirrors ``tasks/python_version.py::_prepare_bazel_update``: regex-based
 edits with strict match-count validation so partial/silent failures abort the

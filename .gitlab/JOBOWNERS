@@ -257,7 +257,6 @@ new-e2e-otel*                           @DataDog/opentelemetry-agent
 # --- Fleet / installer (non-Windows) ---
 new-e2e-fleet*                          @DataDog/fleet
 new-e2e-installer*                      @DataDog/fleet
-upload_datadog_dd_collection            @DataDog/fleet
 # --- Agent packaging (install scripts, step-by-step, package signing) ---
 new-e2e-agent-platform-*                @DataDog/fleet
 new-e2e-platform-integrations-*         @DataDog/agent-integrations
