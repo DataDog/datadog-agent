@@ -10,7 +10,6 @@ go_library(
         "//comp/core/autodiscovery/def",
         "//comp/core/autodiscovery/integration",
         "//comp/core/autodiscovery/providers/names",
-        "//comp/core/workloadfilter/def",
         "//comp/logs/agent/config",
         "//pkg/logs/internal/util/adlistener",
         "//pkg/logs/schedulers",

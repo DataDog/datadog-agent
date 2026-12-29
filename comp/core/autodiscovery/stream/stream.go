@@ -56,10 +56,13 @@ func (s *scheduler) Unschedule(configs []integration.Config) {
 	s.handleEvent(configs, pb.ConfigEventType_UNSCHEDULE)
 }
 
-// ExclusionScopes implements scheduler.Scheduler#ExclusionScopes. Subscribers
-// receive both exclusion flags, so they need every exclusion change.
 func (s *scheduler) ExclusionScopes() []workloadfilter.Scope {
-	return []workloadfilter.Scope{workloadfilter.MetricsFilter, workloadfilter.LogsFilter}
+	return nil
+}
+
+func (s *scheduler) OnExclusionChange(previous, current integration.Config) {
+	s.Unschedule([]integration.Config{previous})
+	s.Schedule([]integration.Config{current})
 }
 
 func (s *scheduler) Stop() {

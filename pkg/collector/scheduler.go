@@ -107,7 +107,7 @@ func (s *CheckScheduler) SetMetricLookbackShadowSenderManager(senderManager send
 // Schedule schedules configs to checks
 func (s *CheckScheduler) Schedule(configs []integration.Config) {
 	if coll, ok := s.collector.Get(); ok {
-		checks := s.GetChecksFromConfigs(configs, true)
+		checks := s.getChecksFromConfigs(configs, true)
 		for _, c := range checks {
 			// Check if this check is allowed in infra basic mode
 			if !IsCheckAllowed(c.String(), setup.Datadog()) {
@@ -347,6 +347,18 @@ func GetChecksByNameForConfigs(checkName string, configs []integration.Config) [
 // When populateCache is true, the call is part of scheduling and includes
 // selected metric lookback shadow checks in the scheduler cache.
 func (s *CheckScheduler) GetChecksFromConfigs(configs []integration.Config, populateCache bool) []check.Check {
+	included := make([]integration.Config, 0, len(configs))
+	for _, config := range configs {
+		if config.HasFilter(filter.MetricsFilter) {
+			log.Debugf("Config %s is filtered out for metrics collection, ignoring it", config.Name)
+			continue
+		}
+		included = append(included, config)
+	}
+	return s.getChecksFromConfigs(included, populateCache)
+}
+
+func (s *CheckScheduler) getChecksFromConfigs(configs []integration.Config, populateCache bool) []check.Check {
 	s.m.Lock()
 	defer s.m.Unlock()
 
@@ -354,10 +366,6 @@ func (s *CheckScheduler) GetChecksFromConfigs(configs []integration.Config, popu
 	for _, config := range configs {
 		if !config.IsCheckConfig() {
 			// skip non check configs.
-			continue
-		}
-		if config.HasFilter(filter.MetricsFilter) {
-			log.Debugf("Config %s is filtered out for metrics collection, ignoring it", config.Name)
 			continue
 		}
 		configDigest := config.Digest()

@@ -254,18 +254,28 @@ func TestUnscheduleConfigRemovesSource(t *testing.T) {
 }
 
 func TestIgnoreConfigIfLogsExcluded(t *testing.T) {
-	scheduler, spy := setup()
 	configService := integration.Config{
-		LogsConfig:   []byte(""),
+		LogsConfig:   []byte(`[{"service":"foo","source":"bar"}]`),
+		Provider:     names.Kubernetes,
 		TaggerEntity: "container_id://a1887023ed72a2b0d083ef465e8edfe4932a25731d4bda2f39f288f70af3405b",
 		ServiceID:    "docker://a1887023ed72a2b0d083ef465e8edfe4932a25731d4bda2f39f288f70af3405b",
 		ClusterCheck: false,
 		LogsExcluded: true,
 	}
 
-	scheduler.Schedule([]integration.Config{configService})
-	scheduler.Unschedule([]integration.Config{configService})
-	require.Equal(t, 0, len(spy.Events)) // no events
+	synctest.Test(t, func(t *testing.T) {
+		sch, spy := setup()
+		controller := adscheduler.NewControllerAndStart()
+		defer controller.Stop()
+		controller.Register("logs", sch.listener, false)
+		controller.ApplyChanges(integration.ConfigChanges{Schedule: []integration.Config{configService}})
+		synctest.Wait()
+		require.Empty(t, spy.Events)
+
+		controller.ApplyChanges(integration.ConfigChanges{Unschedule: []integration.Config{configService}})
+		synctest.Wait()
+		require.Empty(t, spy.Events)
+	})
 }
 
 func TestProcessLogPriorityOverManualConfig(t *testing.T) {

@@ -16,7 +16,6 @@ import (
 
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/common/types"
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
-	workloadfilter "github.com/DataDog/datadog-agent/comp/core/workloadfilter/def"
 	"github.com/DataDog/datadog-agent/pkg/status/health"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
@@ -114,7 +113,7 @@ func (ms *Controller) Register(name string, s Scheduler, replayConfigs bool) {
 			configStates := ms.configStateStore.List()
 			configs := make([]integration.Config, 0, len(configStates))
 			for _, config := range configStates {
-				if config.desiredState == Scheduled {
+				if config.desiredState == Scheduled && !isExcluded(s, config.config) {
 					configs = append(configs, *config.config)
 				}
 			}
@@ -122,7 +121,9 @@ func (ms *Controller) Register(name string, s Scheduler, replayConfigs bool) {
 		} else {
 			configs := make([]integration.Config, 0, len(ms.scheduledConfigs))
 			for _, config := range ms.scheduledConfigs {
-				configs = append(configs, *config)
+				if !isExcluded(s, config) {
+					configs = append(configs, *config)
+				}
 			}
 			s.Schedule(configs)
 		}
@@ -160,18 +161,30 @@ func (ms *Controller) worker() {
 // Current State,   Desired State     Action
 // Unscheduled,     Schedule,         Schedule
 // Unscheduled,     Unschedule,       None
-// Scheduled,       Schedule,         None
+// Scheduled,       Schedule,         Reconcile exclusions
 // Scheduled,       Unschedule,       Unschedule
 func (ms *Controller) processNextWorkItem() bool {
 	configDigest, quit := ms.queue.Get()
 	if quit {
 		return false
 	}
+	defer ms.queue.Done(configDigest)
+
 	desiredConfigState, found := ms.configStateStore.GetConfigState(configDigest)
 	if !found {
 		log.Warnf("config %d not found in configStateStore", configDigest)
-		ms.queue.Done(configDigest)
 		return true
+	}
+
+	ms.schedulerOperationStartTime.Store(time.Now().Unix())
+	defer ms.schedulerOperationStartTime.Store(0)
+
+	ms.m.Lock()
+	defer ms.m.Unlock()
+	select {
+	case <-ms.stopChannel:
+		return false
+	default:
 	}
 
 	currentState := Unscheduled
@@ -186,28 +199,23 @@ func (ms *Controller) processNextWorkItem() bool {
 		} else {
 			ms.configStateStore.Cleanup(configDigest)
 		}
-		ms.queue.Done(configDigest)
 		return true
 	}
 	log.Tracef("Controller starts processing config %s: currentState: %d, desiredState: %d", configName, currentState, desiredState)
 
-	// Signal we're starting the schedule/unschedule operations (potential block)
-	ms.schedulerOperationStartTime.Store(time.Now().Unix())
-
-	ms.m.Lock() //lock on activeSchedulers
-	// Unschedule the config the schedulers were given: a pending update may
-	// have changed its exclusions, and schedulers skip excluded configs.
-	unscheduled := desiredConfigState.config
-	if scheduled, ok := ms.scheduledConfigs[configDigest]; ok {
-		unscheduled = scheduled
+	config := desiredConfigState.config
+	if desiredState == Unscheduled {
+		// A pending update may have changed the exclusions since scheduling.
+		config = ms.scheduledConfigs[configDigest]
 	}
 	for _, scheduler := range ms.activeSchedulers {
+		if isExcluded(scheduler, config) {
+			continue
+		}
 		if desiredState == Scheduled {
-			//to be scheduled
-			scheduler.Schedule(([]integration.Config{*desiredConfigState.config})) // TODO: check status of action
+			scheduler.Schedule([]integration.Config{*config})
 		} else {
-			//to be unscheduled
-			scheduler.Unschedule(([]integration.Config{*unscheduled})) // TODO: check status of action
+			scheduler.Unschedule([]integration.Config{*config})
 		}
 	}
 	if desiredState == Scheduled {
@@ -217,43 +225,35 @@ func (ms *Controller) processNextWorkItem() bool {
 		delete(ms.scheduledConfigs, configDigest)
 		ms.configStateStore.Cleanup(configDigest)
 	}
-	ms.m.Unlock()
 
-	// Signal we've completed the schedule/unschedule operations
-	ms.schedulerOperationStartTime.Store(0)
-
-	ms.queue.Done(configDigest)
 	return true
 }
 
-// applyExclusionChange reschedules an already-scheduled config on the
-// schedulers whose exclusion scope changed between the scheduled config and
-// the desired one. Both share a digest, since the digest ignores exclusions.
+func isExcluded(s Scheduler, config *integration.Config) bool {
+	return slices.ContainsFunc(s.ExclusionScopes(), config.HasFilter)
+}
+
+// applyExclusionChange reconciles an exclusion-only update, which leaves the
+// digest unchanged. The caller holds ms.m.
 func (ms *Controller) applyExclusionChange(configDigest Digest, desired *integration.Config) {
-	ms.m.Lock()
-	defer ms.m.Unlock()
-
 	scheduled := ms.scheduledConfigs[configDigest]
-	if scheduled == nil {
-		return
-	}
-	changed := func(scope workloadfilter.Scope) bool {
-		return scheduled.HasFilter(scope) != desired.HasFilter(scope)
-	}
-	if !changed(workloadfilter.MetricsFilter) && !changed(workloadfilter.LogsFilter) {
+	if scheduled.MetricsExcluded == desired.MetricsExcluded && scheduled.LogsExcluded == desired.LogsExcluded {
 		return
 	}
 
-	ms.schedulerOperationStartTime.Store(time.Now().Unix())
 	for _, s := range ms.activeSchedulers {
-		if !slices.ContainsFunc(s.ExclusionScopes(), changed) {
-			continue
+		if observer, ok := s.(ExclusionChangeObserver); ok {
+			observer.OnExclusionChange(*scheduled, *desired)
 		}
-		s.Unschedule([]integration.Config{*scheduled})
-		s.Schedule([]integration.Config{*desired})
+		wasExcluded := isExcluded(s, scheduled)
+		nowExcluded := isExcluded(s, desired)
+		switch {
+		case !wasExcluded && nowExcluded:
+			s.Unschedule([]integration.Config{*scheduled})
+		case wasExcluded && !nowExcluded:
+			s.Schedule([]integration.Config{*desired})
+		}
 	}
-	ms.schedulerOperationStartTime.Store(0)
-
 	ms.scheduledConfigs[configDigest] = desired
 }
 

@@ -16,7 +16,6 @@ import (
 	autodiscovery "github.com/DataDog/datadog-agent/comp/core/autodiscovery/def"
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/names"
-	workloadfilter "github.com/DataDog/datadog-agent/comp/core/workloadfilter/def"
 	logsConfig "github.com/DataDog/datadog-agent/comp/logs/agent/config"
 	"github.com/DataDog/datadog-agent/pkg/logs/internal/util/adlistener"
 	"github.com/DataDog/datadog-agent/pkg/logs/schedulers"
@@ -71,10 +70,6 @@ func (s *Scheduler) Stop() {
 func (s *Scheduler) Schedule(configs []integration.Config) {
 	for _, config := range configs {
 		if !config.IsLogConfig() {
-			continue
-		}
-		if config.HasFilter(workloadfilter.LogsFilter) {
-			log.Debugf("Config %s is filtered out for logs collection, ignoring it", configName(config))
 			continue
 		}
 		switch {
@@ -147,7 +142,7 @@ func (s *Scheduler) filterConflictingSources(sources []*sourcesPkg.LogSource, pr
 // Unschedule removes all the sources and services matching the integration configs.
 func (s *Scheduler) Unschedule(configs []integration.Config) {
 	for _, config := range configs {
-		if !config.IsLogConfig() || config.HasFilter(workloadfilter.LogsFilter) {
+		if !config.IsLogConfig() {
 			continue
 		}
 		switch {

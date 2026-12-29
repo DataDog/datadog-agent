@@ -29,11 +29,14 @@ type Scheduler interface {
 	// the Controller stops.
 	Stop()
 
-	// ExclusionScopes returns the filter scopes whose exclusion flags on a
-	// config the scheduler honors, or nil if it ignores them. The digest of a
-	// config leaves out those flags, so when a scheduled config changes only in
-	// its exclusion for one of these scopes, the Controller unschedules the old
-	// config and schedules the new one on this scheduler, and leaves the other
-	// schedulers alone.
+	// ExclusionScopes returns the scopes the Controller applies before
+	// scheduling a config. An exclusion in any of these scopes prevents
+	// scheduling and unschedules a config that was previously included.
 	ExclusionScopes() []workloadfilter.Scope
+}
+
+// ExclusionChangeObserver is implemented by schedulers that forward configs and
+// need to preserve exclusion changes for their consumers.
+type ExclusionChangeObserver interface {
+	OnExclusionChange(previous, current integration.Config)
 }

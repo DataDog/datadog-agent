@@ -1007,17 +1007,7 @@ func TestAutoConfigTestSuite(t *testing.T) {
 
 type recordingScheduler struct {
 	MockScheduler
-	scope       workloadfilter.Scope
 	unscheduled int
-}
-
-func (s *recordingScheduler) Schedule(configs []integration.Config) {
-	for _, cfg := range configs {
-		if s.scope != "" && cfg.HasFilter(s.scope) {
-			continue
-		}
-		s.MockScheduler.Schedule([]integration.Config{cfg})
-	}
 }
 
 func (s *recordingScheduler) Unschedule(configs []integration.Config) {
@@ -1049,7 +1039,6 @@ func TestProcessUpdatedServiceExclusionChange(t *testing.T) {
 
 		checks := &metricsRecordingScheduler{recordingScheduler{
 			MockScheduler: MockScheduler{scheduled: make(map[string]integration.Config)},
-			scope:         workloadfilter.MetricsFilter,
 		}}
 		logs := &recordingScheduler{MockScheduler: MockScheduler{scheduled: make(map[string]integration.Config)}}
 		controller.Register("checks", checks, false)
