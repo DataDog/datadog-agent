@@ -41,23 +41,33 @@ func createProfilesReceiver(
 		config.EbpfCollectorConfig.Interpreters.Go.IsSymbolizationDisabled(),
 		config.EbpfCollectorConfig.Interpreters.Go.IsLabelsDisabled()))
 
-	var createProfiles xreceiver.CreateProfilesFunc
-	if config.SymbolUploader.Enabled {
-		executableReporter, err := newExecutableReporter(&config.SymbolUploader, logger)
-		if err != nil {
-			return nil, err
-		}
-
-		createProfiles = ebpfcollector.BuildProfilesReceiver(
-			ebpfcollector.WithExecutableReporter(executableReporter),
-			ebpfcollector.WithOnShutdown(executableReporter.Stop))
-	} else {
-		createProfiles = ebpfcollector.BuildProfilesReceiver()
+	if !config.SymbolUploader.Enabled {
+		return ebpfcollector.BuildProfilesReceiver()(ctx, rs, config.EbpfCollectorConfig, nextConsumer)
 	}
 
-	return createProfiles(
-		ctx,
-		rs,
-		config.EbpfCollectorConfig,
-		nextConsumer)
+	executableReporter, err := newExecutableReporter(&config.SymbolUploader)
+	if err != nil {
+		return nil, err
+	}
+	profiles, err := ebpfcollector.BuildProfilesReceiver(
+		ebpfcollector.WithExecutableReporter(executableReporter),
+		ebpfcollector.WithOnShutdown(executableReporter.Stop))(ctx, rs, config.EbpfCollectorConfig, nextConsumer)
+	if err != nil {
+		return nil, err
+	}
+	return &profilesReceiver{Profiles: profiles, executableReporter: executableReporter}, nil
+}
+
+// profilesReceiver starts the symbol uploader in Start instead of at creation.
+// The collector can create a receiver and never start it.
+type profilesReceiver struct {
+	xreceiver.Profiles
+	executableReporter *executableReporter
+}
+
+// Start starts the symbol uploader before the profiler, so that no executable report is dropped.
+// The wrapped receiver stops the uploader in Shutdown through its OnShutdown hook.
+func (r *profilesReceiver) Start(ctx context.Context, host component.Host) error {
+	r.executableReporter.Start()
+	return r.Profiles.Start(ctx, host)
 }

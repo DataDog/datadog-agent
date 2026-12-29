@@ -10,8 +10,7 @@ package receiver
 
 import (
 	"context"
-
-	"go.uber.org/zap"
+	"sync"
 
 	ebpfreporter "go.opentelemetry.io/ebpf-profiler/reporter"
 
@@ -20,25 +19,56 @@ import (
 
 var _ ebpfreporter.ExecutableReporter = (*executableReporter)(nil)
 
-type executableReporter struct {
-	symbolUploader *symboluploader.DatadogSymbolUploader
+// symbolUploader is the subset of symboluploader.DatadogSymbolUploader that executableReporter uses.
+type symbolUploader interface {
+	Start(ctx context.Context)
+	Stop()
+	UploadSymbols(args *ebpfreporter.ExecutableMetadata)
 }
 
-func newExecutableReporter(config *symboluploader.SymbolUploaderConfig, _ *zap.Logger) (*executableReporter, error) {
-	ctx := context.Background()
-	symbolUploader, err := symboluploader.NewDatadogSymbolUploader(ctx, config)
+var _ symbolUploader = (*symboluploader.DatadogSymbolUploader)(nil)
+
+// executableReporter starts the symbol uploader only when the receiver starts.
+// Thus, a receiver that is created but not started does not leak goroutines.
+type executableReporter struct {
+	symbolUploader symbolUploader
+
+	mu     sync.Mutex
+	cancel context.CancelFunc
+}
+
+func newExecutableReporter(config *symboluploader.SymbolUploaderConfig) (*executableReporter, error) {
+	symbolUploader, err := symboluploader.NewDatadogSymbolUploader(context.Background(), config)
 	if err != nil {
 		return nil, err
 	}
-
-	symbolUploader.Start(ctx)
-	return &executableReporter{
-		symbolUploader: symbolUploader,
-	}, nil
+	return &executableReporter{symbolUploader: symbolUploader}, nil
 }
 
+// Start starts the symbol uploader. Calls after the first have no effect until Stop.
+func (m *executableReporter) Start() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.cancel != nil {
+		return
+	}
+	// The uploader outlives the Start call, so do not use the context of the caller.
+	ctx, cancel := context.WithCancel(context.Background())
+	m.symbolUploader.Start(ctx)
+	m.cancel = cancel
+}
+
+// Stop stops the symbol uploader. It has no effect if the uploader is not running.
+// The receiver can call it more than once, for example when it ignores a start error.
 func (m *executableReporter) Stop() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.cancel == nil {
+		return nil
+	}
 	m.symbolUploader.Stop()
+	m.cancel()
+	m.cancel = nil
 	return nil
 }
 
