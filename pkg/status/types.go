@@ -33,6 +33,8 @@ type CLCStats struct {
 	TotalServiceChecks   uint64 `json:"TotalServiceChecks"`
 	LastSuccessDate      int64  `json:"LastSuccessDate"`
 	LastExecutionDate    int64  `json:"LastExecutionDate"`
+
+	ResourceCounts map[string]int `json:"ResourceCounts,omitempty"`
 }
 
 // Workers is used to unmarshall the workers info needed from the runner expvar payload
@@ -66,6 +68,7 @@ func (d *CLCStats) UnmarshalJSON(data []byte) error {
 	d.TotalServiceChecks = stats.TotalServiceChecks
 	d.LastSuccessDate = stats.LastSuccessDate
 	d.LastExecutionDate = stats.UpdateTimestamp.UnixMilli()
+	d.ResourceCounts = stats.ResourceCounts
 
 	return nil
 }

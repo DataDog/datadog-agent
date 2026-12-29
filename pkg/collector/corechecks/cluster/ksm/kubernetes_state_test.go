@@ -23,9 +23,11 @@ import (
 	fakediscovery "k8s.io/client-go/discovery/fake"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	fakeclientset "k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/tools/cache"
 	"k8s.io/kube-state-metrics/v2/pkg/allowdenylist"
 	"k8s.io/kube-state-metrics/v2/pkg/customresource"
 	"k8s.io/kube-state-metrics/v2/pkg/customresourcestate"
+	"k8s.io/kube-state-metrics/v2/pkg/metric"
 	"k8s.io/kube-state-metrics/v2/pkg/options"
 	ksmutil "k8s.io/kube-state-metrics/v2/pkg/util"
 
@@ -3591,4 +3593,26 @@ func testNodeKubeletPods() []*workloadmeta.KubernetesPod {
 			Owners: []workloadmeta.KubernetesPodOwner{{Kind: kubernetes.ReplicaSetKind, Name: "plain-5c8d7b9f4"}},
 		},
 	}
+}
+
+func TestKSMCheck_GetSenderStatsResourceCounts(t *testing.T) {
+	newStore := func(resource string, uids ...string) cache.Store {
+		store := ksmstore.NewMetricsStore(func(interface{}) []metric.FamilyInterface { return nil }, "*v1.Pod")
+		store.Resource = resource
+		var objects []interface{}
+		for _, uid := range uids {
+			objects = append(objects, &unstructured.Unstructured{Object: map[string]interface{}{"metadata": map[string]interface{}{"uid": uid}}})
+		}
+		require.NoError(t, store.Replace(objects, "1"))
+		return store
+	}
+	check := newKSMCheck(core.NewCheckBase(CheckName), &KSMConfig{}, taggerfxmock.SetupFakeTagger(t), nil)
+	notSynced := ksmstore.NewMetricsStore(nil, "*v1.Node")
+	check.allStores = [][]cache.Store{{newStore("pods", "a", "b"), newStore("pods", "c")}, {newStore("pods_extended", "a", "b", "c")}, {newStore("jobs")}, {newStore(notSynced.Resource, "a"), notSynced}}
+	require.NoError(t, check.CommonConfigure(mocksender.CreateDefaultDemultiplexer(t), nil, nil, "test", "provider"))
+
+	check.updateResourceCounts()
+	stats, err := check.GetSenderStats()
+	require.NoError(t, err)
+	assert.Equal(t, map[string]int{"pods": 3, "pods_extended": 3, "jobs": 0}, stats.ResourceCounts)
 }

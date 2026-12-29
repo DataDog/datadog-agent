@@ -71,7 +71,7 @@ type CollectorBundle struct {
 	// startedInformers makes sure an informer shared by several collectors is started once.
 	// It is keyed by the informer store because client-go typed informer factories return a
 	// new wrapper around the same shared informer on each Informer() call.
-	startedInformers         map[cache.Store]struct{}
+	startedInformers         map[cache.Store]startedInformer
 	terminatedResourceBundle *TerminatedResourceBundle
 	// crdsChanged is set by the CRD informer when a CRD of a collected group starts serving new versions.
 	crdsChanged atomic.Bool
@@ -112,7 +112,7 @@ func NewCollectorBundle(chk *OrchestratorCheck) *CollectorBundle {
 		discoveryRetrier:         newRetrier(collectionInterval, maxDiscoveryRetryDelay),
 		activatedCollectors:      map[string]struct{}{},
 		initializedCollectors:    map[string]struct{}{},
-		startedInformers:         map[cache.Store]struct{}{},
+		startedInformers:         map[cache.Store]startedInformer{},
 		terminatedResourceBundle: terminatedResourceBundle,
 	}
 
@@ -404,7 +404,7 @@ func (cb *CollectorBundle) Initialize() {
 		store := informer.GetStore()
 		if _, found := cb.startedInformers[store]; !found {
 			informersToSync[apiserver.InformerName(collectorFullName)] = informer
-			cb.startedInformers[store] = struct{}{}
+			cb.startedInformers[store] = startedInformer{storedResource(collector.Metadata().Name, collector.GVR()), informer}
 
 			// we run each enabled informer individually, because starting them through the factory
 			// would prevent us from restarting them again if the check is unscheduled/rescheduled

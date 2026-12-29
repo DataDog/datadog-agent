@@ -65,7 +65,7 @@ type manifestCollection struct {
 	// sendMu keeps the payload tags from changing while manifests are sent.
 	sendMu sync.Mutex
 	// startedInformers makes sure that the check starts a shared informer once, like the collector bundle.
-	startedInformers map[cache.Store]struct{}
+	startedInformers map[cache.Store]startedInformer
 
 	// mu protects what Cancel shares with Run.
 	mu         sync.Mutex
@@ -82,7 +82,7 @@ func newManifestCollection(check *OrchestratorCheck, runCfg *collectors.Collecto
 		discovery:        discovery.NewFromAPIServer(),
 		retrier:          newRetrier(collectionInterval, maxDiscoveryRetryDelay),
 		collectors:       map[string]watcher.Collector{},
-		startedInformers: map[cache.Store]struct{}{},
+		startedInformers: map[cache.Store]startedInformer{},
 	}
 }
 
@@ -423,7 +423,7 @@ func (m *manifestCollection) startCollectors(targets []discovery.Target) []watch
 		c.QueueDeletions(m.isLeading())
 		c.Start()
 		if _, started := m.startedInformers[informer.GetStore()]; !started {
-			m.startedInformers[informer.GetStore()] = struct{}{}
+			m.startedInformers[informer.GetStore()] = startedInformer{storedResource(target.Resource.Resource, target.GVR), informer}
 			if target.Kind == "CustomResourceDefinition" {
 				m.watchCRDChanges(informer)
 			}

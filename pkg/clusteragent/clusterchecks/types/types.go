@@ -167,6 +167,17 @@ type CLCRunnerStats struct {
 	TotalServiceChecks   uint64 `json:"TotalServiceChecks"`
 	LastSuccessDate      int64  `json:"LastSuccessDate"`
 	LastExecutionDate    int64  `json:"LastExecutionDate"`
+	// ResourceCounts is the number of Kubernetes objects the check holds in memory per resource. Few checks report them.
+	ResourceCounts map[string]int `json:"ResourceCounts,omitempty"`
+}
+
+// NumResources returns the number of Kubernetes objects the check holds in memory.
+func (s CLCRunnerStats) NumResources() int {
+	total := 0
+	for _, count := range s.ResourceCounts {
+		total += count
+	}
+	return total
 }
 
 // Workers is used to unmarshal the workers info of each CLC Runner

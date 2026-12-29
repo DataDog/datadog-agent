@@ -39,6 +39,7 @@ type MetricsStore struct {
 	generateMetricsFunc func(interface{}) []metric.FamilyInterface
 
 	MetricsType     string
+	Resource        string        // resource name, like "pods" or "pods_extended"
 	enableCallbacks bool          // flag to enable event callback functionality
 	eventNotifier   EventNotifier // callback notifier (builder reference)
 
@@ -167,6 +168,22 @@ func (s *MetricsStore) Delete(obj interface{}) error {
 	s.lastResourceVersion = o.GetResourceVersion()
 
 	return nil
+}
+
+// HasSynced reports whether the store got the initial list of objects.
+func (s *MetricsStore) HasSynced() bool {
+	s.mutex.RLock()
+	defer s.mutex.RUnlock()
+
+	return s.lastResourceVersion != ""
+}
+
+// Len returns the number of objects in the store.
+func (s *MetricsStore) Len() int {
+	s.mutex.RLock()
+	defer s.mutex.RUnlock()
+
+	return len(s.metrics)
 }
 
 // List implements the List method of the store interface.

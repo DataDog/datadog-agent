@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/samber/lo"
@@ -39,6 +40,7 @@ import (
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/sender"
 	"github.com/DataDog/datadog-agent/pkg/collector/check"
+	"github.com/DataDog/datadog-agent/pkg/collector/check/stats"
 	core "github.com/DataDog/datadog-agent/pkg/collector/corechecks"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/ksm/customresources"
@@ -342,6 +344,7 @@ type KSMCheck struct {
 	instance                   *KSMConfig
 	tagCache                   map[string]map[string]string
 	allStores                  [][]cache.Store
+	resourceCounts             atomic.Pointer[map[string]int]
 	telemetry                  *telemetryCache
 	tagger                     tagger.Component
 	cancel                     context.CancelFunc
@@ -549,14 +552,9 @@ func (k *KSMCheck) buildStores() error {
 		}
 
 		// Prepare the collectors for the resources specified in the configuration file.
-		collectors, err = filterUnknownCollectors(k.instance.Collectors, resources)
+		collectors, err = servedCollectors(k.instance.Collectors, resources)
 		if err != nil {
 			return err
-		}
-
-		// Enable the KSM default collectors if the config collectors list is empty.
-		if len(collectors) == 0 {
-			collectors = defaultCollectors()
 		}
 
 		builder.WithKubeClient(apiServerClient.InformerCl)
@@ -670,6 +668,16 @@ func discoverResources(client discovery.DiscoveryInterface) ([]*v1.APIResourceLi
 		}
 	}
 	return resources, nil
+}
+
+// servedCollectors returns the configured collectors that the API server serves,
+// or else the KSM default ones.
+func servedCollectors(configured []string, resources []*v1.APIResourceList) ([]string, error) {
+	collectors, err := filterUnknownCollectors(configured, resources)
+	if err == nil && len(collectors) == 0 {
+		collectors = defaultCollectors()
+	}
+	return collectors, err
 }
 
 func filterUnknownCollectors(collectors []string, resources []*v1.APIResourceList) ([]string, error) {
@@ -898,6 +906,8 @@ func shouldDropForMetadata(name string) bool {
 
 // Run runs the KSM check
 func (k *KSMCheck) Run() error {
+	defer k.updateResourceCounts()
+
 	if err := k.initRetry.TriggerRetry(); err != nil {
 		return err.LastTryError
 	}
@@ -1007,6 +1017,32 @@ func (k *KSMCheck) Run() error {
 	k.sendTelemetry(sender)
 
 	return nil
+}
+
+// updateResourceCounts is part of the run because the next one can replace the stores while the stats are read.
+func (k *KSMCheck) updateResourceCounts() {
+	counts := map[string]int{}
+	unsynced := map[string]bool{}
+	for _, stores := range k.allStores {
+		for _, store := range stores {
+			if metricsStore, ok := store.(*ksmstore.MetricsStore); ok {
+				// Before the count, which could be partial otherwise.
+				unsynced[metricsStore.Resource] = unsynced[metricsStore.Resource] || !metricsStore.HasSynced()
+				counts[metricsStore.Resource] += metricsStore.Len()
+			}
+		}
+	}
+	maps.DeleteFunc(counts, func(resource string, _ int) bool { return unsynced[resource] })
+	k.resourceCounts.Store(&counts)
+}
+
+// GetSenderStats returns the stats from the last run of the check, with the number of objects in its stores.
+func (k *KSMCheck) GetSenderStats() (stats.SenderStats, error) {
+	senderStats, err := k.CheckBase.GetSenderStats()
+	if counts := k.resourceCounts.Load(); counts != nil {
+		senderStats.ResourceCounts = *counts
+	}
+	return senderStats, err
 }
 
 // Cancel is called when the check is unscheduled, it stops the informers used by the metrics store

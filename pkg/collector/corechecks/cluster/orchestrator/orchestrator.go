@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math/rand"
 	"slices"
 	"time"
@@ -24,6 +25,7 @@ import (
 	"k8s.io/client-go/dynamic/dynamicinformer"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/metadata/metadatainformer"
+	"k8s.io/client-go/tools/cache"
 
 	model "github.com/DataDog/agent-payload/v5/process"
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
@@ -34,6 +36,7 @@ import (
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/sender"
 	"github.com/DataDog/datadog-agent/pkg/collector/check"
+	"github.com/DataDog/datadog-agent/pkg/collector/check/stats"
 	core "github.com/DataDog/datadog-agent/pkg/collector/corechecks"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
@@ -93,6 +96,7 @@ type OrchestratorCheck struct {
 	clusterID                   string
 	groupID                     *atomic.Int32
 	isCLCRunner                 bool
+	resourceCounts              atomic.Pointer[map[string]int]
 	apiClient                   *apiserver.APIClient
 	orchestratorInformerFactory *collectors.OrchestratorInformerFactory
 	agentVersion                *model.AgentVersion
@@ -230,6 +234,8 @@ func (o *OrchestratorCheck) Configure(senderManager sender.SenderManager, integr
 
 // Run runs the orchestrator check
 func (o *OrchestratorCheck) Run() error {
+	defer o.updateResourceCounts()
+
 	o.refreshInfraTags()
 
 	if ok, err := o.IsLeader(); !ok {
@@ -261,6 +267,43 @@ func (o *OrchestratorCheck) Run() error {
 	}
 
 	return nil
+}
+
+// startedInformer is an informer that the check runs, and the name of what it stores.
+type startedInformer struct {
+	resource string
+	informer cache.SharedInformer
+}
+
+// updateResourceCounts is part of the run because the next one can start informers while the stats are read.
+func (o *OrchestratorCheck) updateResourceCounts() {
+	// Both pipelines can use the same informers.
+	informers := map[cache.Store]startedInformer{}
+	if o.collectorBundle != nil {
+		maps.Copy(informers, o.collectorBundle.startedInformers)
+	}
+	if o.manifests != nil {
+		maps.Copy(informers, o.manifests.startedInformers)
+	}
+	counts := map[string]int{}
+	unsynced := map[string]bool{}
+	for store, started := range informers {
+		// Before the count, which could be partial otherwise.
+		unsynced[started.resource] = unsynced[started.resource] || !started.informer.HasSynced()
+		// Custom resources of several groups can have the same name.
+		counts[started.resource] += len(store.ListKeys())
+	}
+	maps.DeleteFunc(counts, func(resource string, _ int) bool { return unsynced[resource] })
+	o.resourceCounts.Store(&counts)
+}
+
+// GetSenderStats returns the stats from the last run of the check, with the number of objects in its informers.
+func (o *OrchestratorCheck) GetSenderStats() (stats.SenderStats, error) {
+	senderStats, err := o.CheckBase.GetSenderStats()
+	if counts := o.resourceCounts.Load(); counts != nil {
+		senderStats.ResourceCounts = *counts
+	}
+	return senderStats, err
 }
 
 // enableDeletions starts queueing the deleted resources in the pipelines that send them.

@@ -239,6 +239,7 @@ func (b *Builder) WithUsingAPIServerCache(u bool) {
 // GenerateStores is used to generate new Metrics Store for Metrics Families
 func GenerateStores[T any](
 	b *Builder,
+	resourceName string,
 	metricFamilies []generator.FamilyGenerator,
 	expectedType interface{},
 	client T,
@@ -264,7 +265,7 @@ func GenerateStores[T any](
 	}
 
 	if b.namespaces.IsAllNamespaces() {
-		store := b.createStoreForType(composedMetricGenFuncs, expectedType)
+		store := b.createStoreForType(resourceName, composedMetricGenFuncs, expectedType)
 
 		if isPod {
 			// Pods are handled differently because depending on the configuration
@@ -280,7 +281,7 @@ func GenerateStores[T any](
 
 	stores := make([]cache.Store, 0, len(b.namespaces))
 	for _, ns := range b.namespaces {
-		store := b.createStoreForType(composedMetricGenFuncs, expectedType)
+		store := b.createStoreForType(resourceName, composedMetricGenFuncs, expectedType)
 		if isPod {
 			// Pods are handled differently because depending on the configuration
 			// they're collected from the API server or the Kubelet.
@@ -303,7 +304,9 @@ func (b *Builder) GenerateStores(
 	useAPIServerCache bool,
 	_ int64,
 ) []cache.Store {
-	return GenerateStores(b, metricFamilies, expectedType, b.kubeClient, listWatchFunc, useAPIServerCache)
+	kind := reflect.TypeOf(expectedType).Elem().Name()
+	resource, _ := meta.UnsafeGuessKindToResource(schema.GroupVersionKind{Kind: kind})
+	return GenerateStores(b, resource.Resource, metricFamilies, expectedType, b.kubeClient, listWatchFunc, useAPIServerCache)
 }
 
 // CustomResourceClientKey computes the key under which a custom resource client
@@ -341,7 +344,9 @@ func (b *Builder) GenerateCustomResourceStoresFunc(
 	useAPIServerCache bool,
 	_ int64,
 ) []cache.Store {
-	return GenerateStores(b, metricFamilies,
+	return GenerateStores(b,
+		resourceName,
+		metricFamilies,
 		expectedType,
 		b.getCustomResourceClient(resourceName, expectedType),
 		listWatchFunc,
@@ -466,6 +471,7 @@ func generateConfigMapStores(
 	if b.namespaces.IsAllNamespaces() {
 		log.Infof("Using NamespaceAll for ConfigMap collection.")
 		store := store.NewMetricsStore(composedMetricGenFuncs, "configmap")
+		store.Resource = gvr.Resource
 		listWatcher := createConfigMapListWatch(metadataClient, gvr, v1.NamespaceAll)
 		b.startReflector(&corev1.ConfigMap{}, store, listWatcher, useAPIServerCache)
 		return []cache.Store{store}, nil
@@ -473,6 +479,7 @@ func generateConfigMapStores(
 
 	for _, ns := range b.namespaces {
 		store := store.NewMetricsStore(composedMetricGenFuncs, "configmap")
+		store.Resource = gvr.Resource
 		listWatcher := createConfigMapListWatch(metadataClient, gvr, ns)
 		b.startReflector(&corev1.ConfigMap{}, store, listWatcher, useAPIServerCache)
 		stores = append(stores, store)
@@ -535,9 +542,10 @@ func createConfigMapListWatch(metadataClient metadata.Interface, gvr schema.Grou
 	}
 }
 
-func (b *Builder) createStoreForType(composedMetricGenFuncs func(interface{}) []metric.FamilyInterface, expectedType interface{}) cache.Store {
+func (b *Builder) createStoreForType(resourceName string, composedMetricGenFuncs func(interface{}) []metric.FamilyInterface, expectedType interface{}) cache.Store {
 	typeName := reflect.TypeOf(expectedType).String()
 	metricsStore := store.NewMetricsStore(composedMetricGenFuncs, typeName)
+	metricsStore.Resource = resourceName
 
 	// Enable callbacks if this resource type is configured for them
 	if b.callbackEnabledResources[typeName] {

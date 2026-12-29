@@ -8,6 +8,7 @@
 package clusterchecks
 
 import (
+	"cmp"
 	"fmt"
 	"testing"
 
@@ -596,4 +597,229 @@ func TestRebalanceIsWorthIt(t *testing.T) {
 	proposedDistribution.addConfig("check3", "check3", 1, "runner3", false)
 
 	assert.True(t, rebalanceIsWorthIt(currentDistribution, proposedDistribution, 10))
+}
+
+func TestRebalanceUsingUtilization_FillsEmptyRunners(t *testing.T) {
+	const groups = `[{"name":"core","checks":["core_check"]}]`
+	// Average execution time in ms of each check, per runner.
+	type checks map[string]int
+	// Checks of the other group, left on a runner that changed groups.
+	otherGroupChecks := map[string]string{"general": "general_check", "core": "core_check"}
+	tests := []struct {
+		name       string
+		core       map[string]checks
+		general    map[string]checks
+		unreported string            // runner with one more assigned config, without stats yet
+		stale      map[string]string // check -> runner it was moved to, still reported by its previous runner
+		wantMoves  int
+		wantCounts map[string]int
+	}{
+		{
+			name:       "light checks spread onto two empty runners",
+			core:       map[string]checks{"core-1": {"a": 33, "b": 130, "c": 816}, "core-2": {}, "core-3": {}},
+			wantMoves:  2,
+			wantCounts: map[string]int{"core-1": 1, "core-2": 1, "core-3": 1},
+		},
+		{
+			name:       "stddev improvement below the minimum",
+			core:       map[string]checks{"core-1": {"heavy": 15000, "light": 150}, "core-2": {}},
+			wantMoves:  1,
+			wantCounts: map[string]int{"core-1": 1, "core-2": 1},
+		},
+		{
+			name:       "check sharing its runner with a pinned one",
+			core:       map[string]checks{"core-1": {"pinned": 0, "light": 30}, "core-2": {}},
+			wantMoves:  1,
+			wantCounts: map[string]int{"core-1": 1, "core-2": 1},
+		},
+		{
+			name:       "only one move for one empty runner",
+			core:       map[string]checks{"core-1": {"a": 100, "b": 90}, "core-2": {"c": 80, "d": 70}, "core-3": {}},
+			wantMoves:  1,
+			wantCounts: map[string]int{"core-1": 1, "core-2": 2, "core-3": 1},
+		},
+		{
+			name:       "a runner keeps its last check",
+			core:       map[string]checks{"core-1": {"a": 100}, "core-2": {"b": 100}, "core-3": {}},
+			wantCounts: map[string]int{"core-1": 1, "core-2": 1, "core-3": 0},
+		},
+		{
+			name:       "stickiness holds without empty runner",
+			core:       map[string]checks{"core-1": {"a": 33, "b": 130, "c": 816}, "core-2": {"d": 33}},
+			wantCounts: map[string]int{"core-1": 3, "core-2": 1},
+		},
+		{
+			name:       "runner whose check has no stats yet is not empty",
+			core:       map[string]checks{"core-1": {"a": 33, "b": 130, "c": 816}, "core-2": {}},
+			unreported: "core-2",
+			wantCounts: map[string]int{"core-1": 3, "core-2": 1},
+		},
+		{
+			name:       "check without stats stays when its runner donates",
+			core:       map[string]checks{"core-1": {"a": 100}, "core-2": {}},
+			unreported: "core-1",
+			wantMoves:  1,
+			wantCounts: map[string]int{"core-1": 1, "core-2": 1},
+		},
+		{
+			name:       "check already moved but still in the old stats",
+			core:       map[string]checks{"core-1": {"a": 33, "b": 130}, "core-2": {}, "core-3": {}},
+			stale:      map[string]string{"a": "core-2"},
+			wantCounts: map[string]int{"core-1": 1, "core-2": 1, "core-3": 0},
+		},
+		{
+			name: "filling does not approve other moves",
+			core: map[string]checks{
+				"core-1": {"a": 15000, "b": 150},
+				"core-2": {"c": 6000, "pinned": 0},
+				"core-3": {},
+			},
+			wantMoves:  1,
+			wantCounts: map[string]int{"core-1": 1, "core-2": 2, "core-3": 1},
+		},
+		{
+			name:       "runner that joined the core group keeps its last check",
+			core:       map[string]checks{"core-1": {"a": 100, "general": 100}, "core-2": {}},
+			general:    map[string]checks{"general-1": {}},
+			wantMoves:  1,
+			wantCounts: map[string]int{"core-1": 1, "core-2": 0, "general-1": 1},
+		},
+		{
+			name:       "runner that left the core group keeps its last check",
+			core:       map[string]checks{"core-1": {}},
+			general:    map[string]checks{"general-1": {"a": 100, "core": 100}, "general-2": {}},
+			wantMoves:  1,
+			wantCounts: map[string]int{"core-1": 1, "general-1": 1, "general-2": 0},
+		},
+		{
+			name:       "check coming back to the core group fills the empty runner",
+			core:       map[string]checks{"core-1": {"a": 100, "b": 90}, "core-2": {}},
+			general:    map[string]checks{"general-1": {"core": 80}},
+			wantMoves:  1,
+			wantCounts: map[string]int{"core-1": 2, "core-2": 1, "general-1": 0},
+		},
+		{
+			name:       "empty runner of another group",
+			core:       map[string]checks{"core-1": {"a": 33, "b": 130, "c": 816}},
+			general:    map[string]checks{"general-1": {}},
+			wantCounts: map[string]int{"core-1": 3, "general-1": 0},
+		},
+	}
+	for _, tt := range tests {
+		for _, force := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, force=%t", tt.name, force), func(t *testing.T) {
+				var workers []rebalanceWorker
+				execTimes := checks{}
+				addWorkers := func(group, checkName string, runners map[string]checks) {
+					for runner, runnerChecks := range runners {
+						w := rebalanceWorker{runner, group, map[string]string{}}
+						for id, execTime := range runnerChecks {
+							w.checks[id] = cmp.Or(otherGroupChecks[id], checkName)
+							execTimes[id] = execTime
+						}
+						workers = append(workers, w)
+					}
+				}
+				addWorkers("core", "core_check", tt.core)
+				addWorkers("", "general_check", tt.general)
+
+				d := newRebalanceDispatcher(t, groups, workers...)
+				d.stickiness = stickinessConfig{enabled: true, factor: 4, upperLimit: 1, lowerLimit: 0.05}
+				d.store.digestToConfig = map[string]integration.Config{}
+				d.store.digestToNode = map[string]string{}
+				assign := func(id, checkName, runner string) {
+					config := integration.Config{Name: checkName, Instances: []integration.Data{integration.Data("name: " + id)}}
+					d.store.idToDigest[checkid.ID(id)] = config.Digest()
+					d.store.digestToConfig[config.Digest()] = config
+					d.store.digestToNode[config.Digest()] = runner
+					d.store.nodes[runner].addConfig(config, 0)
+				}
+				for _, w := range workers {
+					for id, checkName := range w.checks {
+						d.store.nodes[w.name].clcRunnerStats[id] = types.CLCRunnerStats{AverageExecutionTime: execTimes[id], IsClusterCheck: true}
+						assign(id, checkName, cmp.Or(tt.stale[id], w.name))
+					}
+				}
+				if tt.unreported != "" {
+					assign("unreported", "core_check", tt.unreported)
+				}
+
+				assert.Len(t, d.rebalanceUsingUtilization(force), tt.wantMoves)
+				counts := map[string]int{}
+				for name, node := range d.store.nodes {
+					counts[name] = len(node.digestToConfig)
+				}
+				assert.Equal(t, tt.wantCounts, counts)
+
+				assert.Empty(t, d.rebalanceUsingUtilization(force), "a second rebalance must be a no-op")
+				requireNotLocked(t, d.store)
+			})
+		}
+	}
+}
+
+func TestFillEmptyRunnersFillsSmallestFirst(t *testing.T) {
+	c := &cohort{
+		runners: []string{"busy", "large", "small"},
+		configs: map[string]*configStatus{
+			"heavy":  {WorkersNeeded: 3, Runner: "busy"},
+			"medium": {WorkersNeeded: 2, Runner: "busy"},
+			"light":  {WorkersNeeded: 0.5, Runner: "busy"},
+		},
+		assigned: map[string]string{"heavy": "busy", "medium": "busy", "light": "busy"},
+	}
+	proposed := c.currentPlacement(map[string]int{"busy": 8, "large": 4, "small": 1}, stickinessConfig{})
+
+	assert.Equal(t, 2, c.fillEmptyRunners(proposed))
+	assert.Equal(t, "small", proposed.runnerForConfig("light"))
+	assert.Equal(t, "large", proposed.runnerForConfig("medium"))
+}
+
+func TestFillEmptyRunnersPrefersConfigThatFits(t *testing.T) {
+	tests := []struct {
+		name    string
+		configs map[string]*configStatus
+		want    string
+	}{
+		{
+			name: "lighter config of the busiest runner",
+			configs: map[string]*configStatus{
+				"heavy":  {WorkersNeeded: 3, Runner: "big-1"},
+				"medium": {WorkersNeeded: 2, Runner: "big-1"},
+				"light":  {WorkersNeeded: 0.2, Runner: "big-1"},
+			},
+			want: "light",
+		},
+		{
+			name: "config of a less busy runner",
+			configs: map[string]*configStatus{
+				"heavy":   {WorkersNeeded: 3, Runner: "big-1"},
+				"medium":  {WorkersNeeded: 2, Runner: "big-1"},
+				"light-1": {WorkersNeeded: 0.6, Runner: "big-2"},
+				"light-2": {WorkersNeeded: 0.5, Runner: "big-2"},
+			},
+			want: "light-2",
+		},
+		{
+			name: "nothing fits",
+			configs: map[string]*configStatus{
+				"heavy":  {WorkersNeeded: 3, Runner: "big-1"},
+				"medium": {WorkersNeeded: 2, Runner: "big-1"},
+			},
+			want: "medium",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := &cohort{runners: []string{"big-1", "big-2", "small"}, configs: tt.configs, assigned: map[string]string{"unreported": "big-2"}}
+			for digest, config := range tt.configs {
+				c.assigned[digest] = config.Runner
+			}
+			proposed := c.currentPlacement(map[string]int{"big-1": 8, "big-2": 8, "small": 1}, stickinessConfig{})
+
+			assert.Equal(t, 1, c.fillEmptyRunners(proposed))
+			assert.Equal(t, "small", proposed.runnerForConfig(tt.want))
+			assert.InDelta(t, tt.configs[tt.want].WorkersNeeded, proposed.runners["small"].WorkersUsed, 0.001)
+		})
+	}
 }

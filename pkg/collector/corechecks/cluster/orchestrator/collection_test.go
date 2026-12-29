@@ -272,7 +272,7 @@ func newPipelineTestCheck(t *testing.T, cfg *orchcfg.OrchestratorConfig, server 
 			stopCh:                   chk.stopCh,
 			extraSyncTimeout:         defaultExtraSyncTimeout,
 			initializedCollectors:    map[string]struct{}{},
-			startedInformers:         map[cache.Store]struct{}{},
+			startedInformers:         map[cache.Store]startedInformer{},
 			manifestBuffer:           manifestBuffer,
 			terminatedResourceBundle: NewTerminatedResourceBundle(chk, &terminatedResourceRunCfg, manifestBuffer),
 		}

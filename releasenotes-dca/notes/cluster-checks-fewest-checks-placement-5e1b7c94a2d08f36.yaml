@@ -1,0 +1,7 @@
+---
+enhancements:
+  - |
+    When advanced dispatching is enabled, the Cluster Agent now assigns each new
+    cluster check to the least utilized eligible runner, instead of a random one.
+    Until check execution times have been measured, it uses the runner with the
+    fewest checks.
