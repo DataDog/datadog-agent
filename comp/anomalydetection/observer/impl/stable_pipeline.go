@@ -22,6 +22,12 @@ type gatedPipelineDetector interface {
 	drainGatedRejections() uint64
 }
 
+// calmGateTelemetryProvider is implemented by StablePipeline to expose atomic
+// CalmSeriesGate metrics for 1-second batched publication.
+type calmGateTelemetryProvider interface {
+	drainCalmGateTelemetry() calmGateTelemetrySnapshot
+}
+
 // relativeChangeGateName identifies the relative-change gate in telemetry.
 const relativeChangeGateName = "relative_change"
 
@@ -270,6 +276,14 @@ func (p *StablePipeline) drainGatedRejections() uint64 {
 		return 0
 	}
 	return p.gate.drain()
+}
+
+// drainCalmGateTelemetry returns and clears atomic CalmSeriesGate counters.
+func (p *StablePipeline) drainCalmGateTelemetry() calmGateTelemetrySnapshot {
+	if scanmw, ok := p.detector.(*ScanMWDetector); ok && scanmw.calmGate != nil {
+		return scanmw.calmGate.drainTelemetry()
+	}
+	return calmGateTelemetrySnapshot{}
 }
 
 // relativeChangeGate mutes anomalies whose before/after medians differ by less

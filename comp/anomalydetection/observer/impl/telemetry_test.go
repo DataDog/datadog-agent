@@ -906,3 +906,81 @@ func TestPendingAcceptedMetrics_ObserverRunFlushAndDrain(t *testing.T) {
 
 	assert.Equal(t, 3.0, observerMetric(t, telComp, telemetryObservationsAccepted, map[string]string{"kind": "metrics", "source": "dogstatsd"}).GetCounter().GetValue())
 }
+
+func TestObserverTelemetry_CalmGate(t *testing.T) {
+	telComp := telemetryimpl.NewMock(t)
+	tel := newObserverTelemetry(telComp)
+	storage := newTimeSeriesStorage()
+
+	stableCfg := DefaultStablePipelineConfig()
+	stableCfg.CalmSeriesGate = &CalmSeriesGateConfig{TTL: 2}
+	stableDet, err := newStableDetector(stableCfg)
+	require.NoError(t, err)
+	stablePipeline, err := newStablePipeline(stableDet, stableCfg)
+	require.NoError(t, err)
+
+	metricPipeline, err := newMetricPipeline(
+		[]pipelineRegistration{{kind: observer.STABLE, detector: stablePipeline}},
+		newScriptedPipelineMatcher(3, 3, 1, observer.STABLE),
+	)
+	require.NoError(t, err)
+	eng := mustNewEngine(engineConfig{
+		storage:   storage,
+		detectors: []detectorRegistration{{detector: metricPipeline}},
+	})
+
+	// Feed constant series (enters calmConst) and oscillating series (enters calmMAD with TTL=2).
+	for ts := int64(1); ts <= 35; ts++ {
+		storage.Add("ns", "calm.const", 50.0, ts, nil)
+		valMAD := 100.0
+		if ts%2 == 0 {
+			valMAD = 120.0
+		}
+		storage.Add("ns", "calm.mad", valMAD, ts, nil)
+		if ts >= 2 {
+			eng.Advance(ts - 1)
+		}
+	}
+
+	// Wake calm.const via bound breach at ts=35 (finalized by ts=36).
+	storage.Add("ns", "calm.const", 90.0, 35, nil)
+	storage.Add("ns", "calm.const", 90.0, 36, nil)
+	eng.Advance(35)
+
+	eng.publishMetricKindTelemetry(tel)
+
+	assert.GreaterOrEqual(t, observerMetric(t, telComp, telemetryCalmGateSkippedUpdates, nil).GetCounter().GetValue(), 1.0)
+	assert.GreaterOrEqual(t, observerMetric(t, telComp, telemetryCalmGateEntries, map[string]string{"mode": "const"}).GetCounter().GetValue(), 1.0)
+	assert.GreaterOrEqual(t, observerMetric(t, telComp, telemetryCalmGateEntries, map[string]string{"mode": "mad_z"}).GetCounter().GetValue(), 1.0)
+	assert.GreaterOrEqual(t, observerMetric(t, telComp, telemetryCalmGateWakeups, map[string]string{"reason": "bound"}).GetCounter().GetValue(), 1.0)
+	assert.GreaterOrEqual(t, observerMetric(t, telComp, telemetryCalmGateWakeups, map[string]string{"reason": "ttl"}).GetCounter().GetValue(), 1.0)
+	assert.GreaterOrEqual(t, observerMetric(t, telComp, telemetryCalmGateSleepingSeries, nil).GetGauge().GetValue(), 0.0)
+}
+
+func TestObserverTelemetry_CalmGateConcurrent(t *testing.T) {
+	telComp := telemetryimpl.NewMock(t)
+	tel := newObserverTelemetry(telComp)
+	storage := newTimeSeriesStorage()
+
+	stableCfg := DefaultStablePipelineConfig()
+	stableDet, err := newStableDetector(stableCfg)
+	require.NoError(t, err)
+	stablePipeline, err := newStablePipeline(stableDet, stableCfg)
+	require.NoError(t, err)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for iter := 0; iter < 50; iter++ {
+			tel.recordCalmGateTelemetry(stablePipeline.drainCalmGateTelemetry())
+		}
+	}()
+
+	for ts := int64(1); ts <= 60; ts++ {
+		storage.Add("ns", "concurrent.const", 42.0, ts, nil)
+		if ts >= 2 {
+			stablePipeline.Detect(storage, ts-1, observer.DetectionFilter{})
+		}
+	}
+	<-done
+}

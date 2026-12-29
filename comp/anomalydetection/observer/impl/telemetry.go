@@ -51,12 +51,16 @@ const (
 )
 
 const (
-	telemetryMetricKindTransitions = "observer.metric_kind.transitions"
-	telemetryMetricKindSeriesCount = "observer.metric_kind.series_count"
-	telemetryKindEmissions         = "observer.detections.kind_emissions"
-	telemetryGatedDetections       = "observer.detections.gated"
-	telemetryKindProcessingTimeNs  = "observer.detector.kind_processing_time_ns"
-	telemetryKindProcessingCalls   = "observer.detector.kind_processing_calls"
+	telemetryMetricKindTransitions  = "observer.metric_kind.transitions"
+	telemetryMetricKindSeriesCount  = "observer.metric_kind.series_count"
+	telemetryKindEmissions          = "observer.detections.kind_emissions"
+	telemetryGatedDetections        = "observer.detections.gated"
+	telemetryKindProcessingTimeNs   = "observer.detector.kind_processing_time_ns"
+	telemetryKindProcessingCalls    = "observer.detector.kind_processing_calls"
+	telemetryCalmGateSleepingSeries = "observer.calm_gate.sleeping_series"
+	telemetryCalmGateSkippedUpdates = "observer.calm_gate.skipped_updates"
+	telemetryCalmGateEntries        = "observer.calm_gate.entries"
+	telemetryCalmGateWakeups        = "observer.calm_gate.wakeups"
 )
 
 type scorerGauges struct {
@@ -122,6 +126,10 @@ type observerTelemetry struct {
 	metricKindSeriesCount  telemetry.Gauge
 	kindEmissions          telemetry.Counter
 	gatedDetections        telemetry.Counter
+	calmGateSleepingSeries telemetry.Gauge
+	calmGateSkippedUpdates telemetry.Counter
+	calmGateEntries        telemetry.Counter
+	calmGateWakeups        telemetry.Counter
 	kindProcessingTime     telemetry.Gauge
 	kindProcessingCalls    telemetry.Counter
 	observationsAccepted   telemetry.Counter
@@ -317,15 +325,19 @@ func newObserverTelemetry(telemetryComp telemetry.Component) *observerTelemetry 
 	)
 
 	tel := &observerTelemetry{
-		batch:                 batch,
-		engineBatch:           engineBatch,
-		metricKindTransitions: telemetryComp.NewCounter("observer", telemetryMetricKindTransitions, []string{"from", "to"}, "Confirmed metric kind transitions"),
-		metricKindSeriesCount: telemetryComp.NewGauge("observer", telemetryMetricKindSeriesCount, []string{"kind"}, "Non-telemetry routable series by committed kind"),
-		kindEmissions:         telemetryComp.NewCounter("observer", telemetryKindEmissions, []string{"detector", "kind", "severity"}, "Accepted detector emissions by registration kind and severity"),
-		gatedDetections:       telemetryComp.NewCounter("observer", telemetryGatedDetections, []string{"detector", "kind", "gate"}, "Detector candidates muted by output gates"),
-		kindProcessingTime:    telemetryComp.NewGauge("observer", telemetryKindProcessingTimeNs, []string{"detector", "kind"}, "Mean detector call duration in nanoseconds over the publication interval"),
-		kindProcessingCalls:   telemetryComp.NewCounter("observer", telemetryKindProcessingCalls, []string{"detector", "kind"}, "Detector calls by registration kind"),
-		observationsAccepted:  observationsAccepted,
+		batch:                  batch,
+		engineBatch:            engineBatch,
+		metricKindTransitions:  telemetryComp.NewCounter("observer", telemetryMetricKindTransitions, []string{"from", "to"}, "Confirmed metric kind transitions"),
+		metricKindSeriesCount:  telemetryComp.NewGauge("observer", telemetryMetricKindSeriesCount, []string{"kind"}, "Non-telemetry routable series by committed kind"),
+		kindEmissions:          telemetryComp.NewCounter("observer", telemetryKindEmissions, []string{"detector", "kind", "severity"}, "Accepted detector emissions by registration kind and severity"),
+		gatedDetections:        telemetryComp.NewCounter("observer", telemetryGatedDetections, []string{"detector", "kind", "gate"}, "Detector candidates muted by output gates"),
+		calmGateSleepingSeries: telemetryComp.NewGauge("observer", telemetryCalmGateSleepingSeries, nil, "Number of STABLE series currently hibernating in CalmSeriesGate"),
+		calmGateSkippedUpdates: telemetryComp.NewCounter("observer", telemetryCalmGateSkippedUpdates, nil, "Number of ScanMW detector updates skipped by CalmSeriesGate"),
+		calmGateEntries:        telemetryComp.NewCounter("observer", telemetryCalmGateEntries, []string{"mode"}, "Number of series hibernations entered by CalmSeriesGate mode"),
+		calmGateWakeups:        telemetryComp.NewCounter("observer", telemetryCalmGateWakeups, []string{"reason"}, "Number of series wakeups from CalmSeriesGate by reason"),
+		kindProcessingTime:     telemetryComp.NewGauge("observer", telemetryKindProcessingTimeNs, []string{"detector", "kind"}, "Mean detector call duration in nanoseconds over the publication interval"),
+		kindProcessingCalls:    telemetryComp.NewCounter("observer", telemetryKindProcessingCalls, []string{"detector", "kind"}, "Detector calls by registration kind"),
+		observationsAccepted:   observationsAccepted,
 		observationsDropped: telemetryComp.NewCounter(
 			"observer",
 			telemetryObservationsDropped,
@@ -640,6 +652,28 @@ func (t *observerTelemetry) recordGatedDetections(detector, kind, gate string, c
 		return
 	}
 	t.gatedDetections.Add(float64(count), detector, kind, gate)
+}
+
+func (t *observerTelemetry) recordCalmGateTelemetry(snap calmGateTelemetrySnapshot) {
+	t.calmGateSleepingSeries.Set(float64(snap.sleepingSeries))
+	if snap.skippedUpdates > 0 {
+		t.calmGateSkippedUpdates.Add(float64(snap.skippedUpdates))
+	}
+	if snap.entriesConst > 0 {
+		t.calmGateEntries.Add(float64(snap.entriesConst), "const")
+	}
+	if snap.entriesRelBox > 0 {
+		t.calmGateEntries.Add(float64(snap.entriesRelBox), "rel_box")
+	}
+	if snap.entriesMAD > 0 {
+		t.calmGateEntries.Add(float64(snap.entriesMAD), "mad_z")
+	}
+	if snap.wakeupsBound > 0 {
+		t.calmGateWakeups.Add(float64(snap.wakeupsBound), "bound")
+	}
+	if snap.wakeupsTTL > 0 {
+		t.calmGateWakeups.Add(float64(snap.wakeupsTTL), "ttl")
+	}
 }
 
 func (t *observerTelemetry) inFlightCounter(logSource string) *atomic.Int64 {

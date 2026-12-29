@@ -1875,6 +1875,9 @@ func (e *engine) publishMetricKindTelemetry(t *observerTelemetry) {
 						gated.drainGatedRejections(),
 					)
 				}
+				if calmProvider, ok := inner.detector.(calmGateTelemetryProvider); ok {
+					t.recordCalmGateTelemetry(calmProvider.drainCalmGateTelemetry())
+				}
 				inner.timing.publish(t, inner.detector.Name(), inner.kind.String())
 			}
 		} else if registration.timing != nil {
