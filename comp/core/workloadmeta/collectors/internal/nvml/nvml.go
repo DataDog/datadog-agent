@@ -81,13 +81,9 @@ func (c *collector) getGPUDeviceInfo(device ddnvml.Device) (*workloadmeta.GPU, e
 		nvlinkVersion = "unknown"
 	}
 	gpuDeviceInfo := workloadmeta.GPU{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindGPU,
-			ID:   devInfo.UUID,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: devInfo.Name,
-		},
+		Kind:    workloadmeta.KindGPU,
+		ID:      devInfo.UUID,
+		Name:    devInfo.Name,
 		Vendor:  nvidiaVendor,
 		Device:  devInfo.Name,
 		GPUType: gpuutil.ExtractGPUType(devInfo.Name),
@@ -389,10 +385,8 @@ func (c *collector) Pull(ctx context.Context) error {
 				Source: workloadmeta.SourceNVML,
 				Type:   workloadmeta.EventTypeUnset,
 				Entity: &workloadmeta.GPU{
-					EntityID: workloadmeta.EntityID{
-						ID:   uuid,
-						Kind: workloadmeta.KindGPU,
-					},
+					ID:   uuid,
+					Kind: workloadmeta.KindGPU,
 				},
 			})
 		}
@@ -452,10 +446,8 @@ func (c *collector) createProcessEvents(pidToGPUs map[int][]string) []workloadme
 			Source: workloadmeta.SourceNVML,
 			Type:   workloadmeta.EventTypeSet,
 			Entity: &workloadmeta.Process{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindProcess,
-					ID:   strconv.Itoa(int(pid)),
-				},
+				Kind: workloadmeta.KindProcess,
+				ID:   strconv.Itoa(int(pid)),
 				Pid:  int32(pid),
 				GPUs: gpuEntityIDs,
 			},
@@ -473,10 +465,8 @@ func (c *collector) createProcessEvents(pidToGPUs map[int][]string) []workloadme
 			Source: workloadmeta.SourceNVML,
 			Type:   workloadmeta.EventTypeUnset,
 			Entity: &workloadmeta.Process{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindProcess,
-					ID:   strconv.Itoa(int(pid)),
-				},
+				Kind: workloadmeta.KindProcess,
+				ID:   strconv.Itoa(int(pid)),
 			},
 		})
 	}
@@ -626,10 +616,8 @@ func (c *collector) createContainerGPUEvents(deviceCache ddnvml.DeviceCache, kai
 			Source: workloadmeta.SourceNVML,
 			Type:   workloadmeta.EventTypeSet,
 			Entity: &workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindContainer,
-					ID:   container.ID,
-				},
+				Kind:         workloadmeta.KindContainer,
+				ID:           container.ID,
 				GPUDeviceIDs: uuids,
 				// Only KAI fractions carry a share; DRA devices are allocated
 				// to the container whole. Shared replicas carry their own
@@ -656,10 +644,8 @@ func (c *collector) createContainerGPUEvents(deviceCache ddnvml.DeviceCache, kai
 			Source: workloadmeta.SourceNVML,
 			Type:   workloadmeta.EventTypeUnset,
 			Entity: &workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindContainer,
-					ID:   id,
-				},
+				Kind: workloadmeta.KindContainer,
+				ID:   id,
 			},
 		})
 	}
@@ -669,9 +655,7 @@ func (c *collector) createContainerGPUEvents(deviceCache ddnvml.DeviceCache, kai
 	// published this container -- that record is what prevents the next
 	// partial pull from replacing the old complete mapping. Entries are
 	// dropped only when the container stops claiming (retracted above).
-	for id, uuids := range published {
-		c.publishedContainerGPUs[id] = uuids
-	}
+	maps.Copy(c.publishedContainerGPUs, published)
 	for id := range c.publishedContainerGPUs {
 		if _, stillClaiming := claiming[id]; !stillClaiming {
 			delete(c.publishedContainerGPUs, id)
@@ -796,11 +780,8 @@ func isMIGCapabilityDevice(path string) bool {
 // the string cdiClaimUID reads the UID out of.
 func cdiDeviceKey(cdiName string) string {
 	const marker = "claim="
-	i := strings.Index(cdiName, marker)
-	if i < 0 {
-		return ""
-	}
-	return cdiName[i+len(marker):]
+	_, deviceKey, _ := strings.Cut(cdiName, marker)
+	return deviceKey
 }
 
 // cdiClaimUID extracts the claim UID from a CDI device key of the form
@@ -947,7 +928,7 @@ func migMinorsToInstances(minors []int) []migInstance {
 	}
 
 	var instances []migInstance
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) != 2 {
 			continue
@@ -960,7 +941,7 @@ func migMinorsToInstances(minors []int) []migInstance {
 		// Only the compute-instance entry carries the full tuple; the GPU
 		// instance's own entry ("gpu0/gi11/access") has no ci and is skipped.
 		gpu, gi, ci := -1, -1, -1
-		for _, part := range strings.Split(fields[0], "/") {
+		for part := range strings.SplitSeq(fields[0], "/") {
 			switch {
 			case strings.HasPrefix(part, "gpu"):
 				if v, err := strconv.Atoi(strings.TrimPrefix(part, "gpu")); err == nil {

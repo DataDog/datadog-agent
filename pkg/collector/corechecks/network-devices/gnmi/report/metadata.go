@@ -446,7 +446,7 @@ func buildIPAddressMetadataForFamily(
 			continue
 		}
 
-		interfaceName := strings.Split(key, "\x00")[0]
+		interfaceName, _, _ := strings.Cut(key, "\x00")
 		iface, ok := interfaceByName[interfaceName]
 		if !ok || iface.Name == "" {
 			log.Debugf("skipping interface IP %s for %s: missing interface metadata for %q", entry.ip, deviceID, interfaceName)

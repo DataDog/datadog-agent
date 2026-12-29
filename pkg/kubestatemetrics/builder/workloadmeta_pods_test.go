@@ -14,7 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/DataDog/datadog-agent/comp/core"
@@ -132,25 +131,17 @@ func TestProcessEventBundle_SetEvent(t *testing.T) {
 			}
 
 			container := &workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindContainer,
-					ID:   "test-container-id",
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:      "test-container-name",
-					Namespace: test.podNamespace,
-				},
+				Kind:      workloadmeta.KindContainer,
+				ID:        "test-container-id",
+				Name:      "test-container-name",
+				Namespace: test.podNamespace,
 			}
 
 			pod := &workloadmeta.KubernetesPod{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesPod,
-					ID:   "12345",
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:      "test-pod-name",
-					Namespace: test.podNamespace,
-				},
+				Kind:      workloadmeta.KindKubernetesPod,
+				ID:        "12345",
+				Name:      "test-pod-name",
+				Namespace: test.podNamespace,
 				Containers: []workloadmeta.OrchestratorContainer{
 					{
 						ID:   "test-container-id",
@@ -216,10 +207,8 @@ func TestProcessEventBundle_UnsetEvent(t *testing.T) {
 	}
 
 	pod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   "12345",
-		},
+		Kind: workloadmeta.KindKubernetesPod,
+		ID:   "12345",
 	}
 
 	wmetaEvents := workloadmeta.EventBundle{
@@ -235,9 +224,7 @@ func TestProcessEventBundle_UnsetEvent(t *testing.T) {
 	reflector.processEventBundle(wmetaEvents)
 
 	podToBeDeleted := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			UID: types.UID("12345"),
-		},
+		UID: types.UID("12345"),
 	}
 
 	for _, store := range stores {

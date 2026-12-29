@@ -30,7 +30,7 @@ import (
 // fixture. Every map it fills has one entry per encoded message, so the
 // encoded bytes do not depend on map iteration order.
 func decorate(fc []network.ConnectionStats) *network.Connections {
-	conns := &network.Connections{BufferedData: network.BufferedData{Conns: fc}}
+	conns := &network.Connections{Conns: fc}
 	resolvConf := utilintern.NewStringInterner().GetString("nameserver 10.0.0.53")
 	conns.ResolvConfs = map[network.ContainerID]network.ResolvConf{}
 	conns.ConnTelemetry = map[network.ConnTelemetryType]int64{"conns_bpf_map_size": 42}

@@ -53,7 +53,7 @@ func TestHoltResidual_Constant_NoFire(t *testing.T) {
 
 	addConstant(t, storage, "metric", 500, 1, 7.0)
 
-	result := d.Detect(storage, 500, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	result := d.Detect(storage, 500, observer.DetectionFilter{})
 	assert.Empty(t, result.Anomalies, "constant input must not trigger Holt residual")
 }
 
@@ -69,7 +69,7 @@ func TestHoltResidual_PureRamp_NoFire(t *testing.T) {
 
 	addRamp(t, storage, "metric", 500, 1, 0.0, 0.05)
 
-	result := d.Detect(storage, 500, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	result := d.Detect(storage, 500, observer.DetectionFilter{})
 	assert.Empty(t, result.Anomalies, "noise-free ramp must not fire — Holt should track the trend")
 }
 
@@ -94,13 +94,13 @@ func TestHoltResidual_RampWithSpike_FiresOnce(t *testing.T) {
 		storage.Add("ns", "metric", v, ts, nil)
 	}
 
-	result := d.Detect(storage, 500, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	result := d.Detect(storage, 500, observer.DetectionFilter{})
 	require.Len(t, result.Anomalies, 1, "exactly one fire expected for a 2-point spike on a clean ramp")
 
 	a := result.Anomalies[0]
 	assert.Equal(t, "holt_residual", a.DetectorName)
 	title, description := observer.FormatAnomaly(a)
-	assert.Equal(t, "Holt residual: metric:avg", title)
+	assert.Equal(t, "Holt residual: metric", title)
 	assert.Contains(t, description, "deviated from forecast")
 	require.NotNil(t, a.Score)
 	assert.Greater(t, *a.Score, 4.5, "score should clear the |z| threshold")
@@ -130,7 +130,7 @@ func TestHoltResidual_RampWithGaussianNoise_AtMostOne(t *testing.T) {
 		storage.Add("ns", "metric", v, ts, nil)
 	}
 
-	result := d.Detect(storage, 500, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	result := d.Detect(storage, 500, observer.DetectionFilter{})
 	assert.LessOrEqual(t, len(result.Anomalies), 1, "Gaussian noise must not produce more than one false fire")
 }
 
@@ -149,7 +149,7 @@ func TestHoltResidual_StepChange_FiresAndAdapts(t *testing.T) {
 	addConstant(t, storage, "metric", 199, 1, 0.0)
 	addConstant(t, storage, "metric", 100, stepStart, stepValue)
 
-	result := d.Detect(storage, 299, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	result := d.Detect(storage, 299, observer.DetectionFilter{})
 	require.NotEmpty(t, result.Anomalies, "step change must fire at least once")
 	require.Len(t, result.Anomalies, 1, "refractory should suppress the second fire on a single step")
 
@@ -162,7 +162,7 @@ func TestHoltResidual_StepChange_FiresAndAdapts(t *testing.T) {
 	// new regime — well past 1/α points the level should be close to the
 	// new baseline. The strict "within 1/α" claim is asymptotic; we use a
 	// generous post-refractory bound so the test isn't fragile.
-	state := d.series[holtStateKey{ref: a.SourceRef.Ref, agg: observer.AggregateAverage}]
+	state := d.series[*a.SourceRef]
 	require.NotNil(t, state)
 	assert.Greater(t, state.level, 4.0, "smoothed level should converge toward the new regime (5.0)")
 }
@@ -186,7 +186,7 @@ func TestHoltResidual_Refractory_BlocksNearbySpike(t *testing.T) {
 		addConstant(t, storage, "metric", 28, 1, 0)
 		addConstant(t, storage, "metric", 2, 29, 100)
 
-		result := d.Detect(storage, 30, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+		result := d.Detect(storage, 30, observer.DetectionFilter{})
 		require.Len(t, result.Anomalies, 1, "Refractory=1 must suppress the point immediately after a fire")
 		assert.Equal(t, int64(29), result.Anomalies[0].Timestamp)
 	})
@@ -206,7 +206,7 @@ func TestHoltResidual_Refractory_BlocksNearbySpike(t *testing.T) {
 		// Trailing baseline so the cursor reaches the spike.
 		addConstant(t, storage, "metric", 50, 108, 0.0)
 
-		result := d.Detect(storage, 158, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+		result := d.Detect(storage, 158, observer.DetectionFilter{})
 		require.Len(t, result.Anomalies, 1, "refractory must suppress the second spike when 5 points apart")
 		assert.Equal(t, int64(101), result.Anomalies[0].Timestamp)
 	})
@@ -223,7 +223,7 @@ func TestHoltResidual_Refractory_BlocksNearbySpike(t *testing.T) {
 		addConstant(t, storage, "metric", 2, 126, 20.0)
 		addConstant(t, storage, "metric", 50, 128, 0.0)
 
-		result := d.Detect(storage, 178, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+		result := d.Detect(storage, 178, observer.DetectionFilter{})
 		require.Len(t, result.Anomalies, 2, "two spikes 25 points apart must both fire")
 		assert.Equal(t, int64(101), result.Anomalies[0].Timestamp)
 		assert.Equal(t, int64(127), result.Anomalies[1].Timestamp)
@@ -238,7 +238,7 @@ func TestHoltResidual_RemoveSeries(t *testing.T) {
 	storage := newDetectorTestStorage()
 
 	addConstant(t, storage, "metric", 100, 1, 1.0)
-	d.Detect(storage, 100, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	d.Detect(storage, 100, observer.DetectionFilter{})
 	require.NotEmpty(t, d.series, "Detect should have populated per-series state")
 
 	metas := storage.ListSeries(observer.WorkloadSeriesFilter())
@@ -256,7 +256,7 @@ func TestHoltResidual_Reset(t *testing.T) {
 	storage := newDetectorTestStorage()
 
 	addConstant(t, storage, "metric", 100, 1, 1.0)
-	d.Detect(storage, 100, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	d.Detect(storage, 100, observer.DetectionFilter{})
 	assert.NotEmpty(t, d.series, "should have state after detection")
 
 	d.Reset()
@@ -269,7 +269,7 @@ func TestHoltResidual_DefaultsApplied(t *testing.T) {
 	d := NewHoltResidualDetector(HoltResidualConfig{})
 	storage := newDetectorTestStorage()
 
-	_ = d.Detect(storage, 1, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	_ = d.Detect(storage, 1, observer.DetectionFilter{})
 
 	assert.Equal(t, 0.2, d.config.Alpha)
 	assert.Equal(t, 0.05, d.config.Beta)
@@ -316,13 +316,13 @@ func TestHoltResidual_IncrementalMatchesBatch(t *testing.T) {
 		values[ts-1] = v
 		batchStorage.Add("ns", "metric", v, ts, nil)
 	}
-	batchResult := batch.Detect(batchStorage, end, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	batchResult := batch.Detect(batchStorage, end, observer.DetectionFilter{})
 
 	var incrementalAnomalies []observer.Anomaly
 	for i, v := range values {
 		ts := int64(i + 1)
 		incrementalStorage.Add("ns", "metric", v, ts, nil)
-		result := incremental.Detect(incrementalStorage, ts, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+		result := incremental.Detect(incrementalStorage, ts, observer.DetectionFilter{})
 		incrementalAnomalies = append(incrementalAnomalies, result.Anomalies...)
 	}
 
@@ -342,30 +342,30 @@ func TestHoltResidual_ReprocessesSameBucketMergeAndDoesNotSkipLatePoints(t *test
 	storage := newDetectorTestStorage()
 
 	storage.Add("ns", "metric", 10.0, 10, nil)
-	d.Detect(storage, 10, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	d.Detect(storage, 10, observer.DetectionFilter{})
 
 	metas := storage.ListSeries(observer.WorkloadSeriesFilter())
 	require.Len(t, metas, 1)
 	ref := metas[0].Ref
-	key := holtStateKey{ref: ref, agg: observer.AggregateAverage}
+	key := ref
 	state := d.series[key]
 	require.NotNil(t, state)
 	require.True(t, state.warmedUp)
 	require.Equal(t, int64(10), state.lastProcessedTime)
 
 	storage.Add("ns", "metric", 30.0, 10, nil)
-	series := storage.GetSeriesRange(ref, 0, 10, observer.AggregateAverage)
+	series := storage.GetSeriesRange(ref, 0, 10)
 	require.NotNil(t, series)
 	require.Len(t, series.Points, 1)
 	require.Equal(t, 20.0, series.Points[0].Value, "storage should expose the merged average")
 
-	d.Detect(storage, 20, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	d.Detect(storage, 20, observer.DetectionFilter{})
 	state = d.series[key]
 	require.True(t, state.warmedUp)
 	require.Equal(t, int64(10), state.lastProcessedTime, "merge replay must not advance to dataTime")
 
 	storage.Add("ns", "metric", 50.0, 15, nil)
-	d.Detect(storage, 20, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	d.Detect(storage, 20, observer.DetectionFilter{})
 	state = d.series[key]
 	require.Len(t, state.resWin, 1)
 	assert.Equal(t, int64(15), state.lastProcessedTime)
@@ -380,19 +380,19 @@ func TestHoltResidual_IgnoresDroppedPastWriteBeforeCursor(t *testing.T) {
 	storage := newDetectorTestStorage()
 
 	storage.Add("ns", "metric", 10.0, 10, nil)
-	d.Detect(storage, 10, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	d.Detect(storage, 10, observer.DetectionFilter{})
 
 	metas := storage.ListSeries(observer.WorkloadSeriesFilter())
 	require.Len(t, metas, 1)
 	ref := metas[0].Ref
-	key := holtStateKey{ref: ref, agg: observer.AggregateAverage}
+	key := ref
 	state := d.series[key]
 	require.NotNil(t, state)
 	require.True(t, state.warmedUp)
 	require.Equal(t, int64(10), state.lastProcessedTime)
 
 	storage.Add("ns", "metric", 5.0, 5, nil)
-	d.Detect(storage, 10, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	d.Detect(storage, 10, observer.DetectionFilter{})
 
 	state = d.series[key]
 	require.NotNil(t, state)
@@ -410,12 +410,12 @@ func TestHoltResidual_RebuildsOnCursorMergeWithLaterAppend(t *testing.T) {
 	storage := newDetectorTestStorage()
 
 	storage.Add("ns", "metric", 10.0, 10, nil)
-	d.Detect(storage, 10, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	d.Detect(storage, 10, observer.DetectionFilter{})
 
 	metas := storage.ListSeries(observer.WorkloadSeriesFilter())
 	require.Len(t, metas, 1)
 	ref := metas[0].Ref
-	key := holtStateKey{ref: ref, agg: observer.AggregateAverage}
+	key := ref
 	state := d.series[key]
 	require.NotNil(t, state)
 	require.True(t, state.warmedUp)
@@ -423,7 +423,7 @@ func TestHoltResidual_RebuildsOnCursorMergeWithLaterAppend(t *testing.T) {
 
 	storage.Add("ns", "metric", 30.0, 10, nil)
 	storage.Add("ns", "metric", 40.0, 11, nil)
-	d.Detect(storage, 11, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	d.Detect(storage, 11, observer.DetectionFilter{})
 
 	state = d.series[key]
 	require.NotNil(t, state)
@@ -443,16 +443,16 @@ func TestHoltResidual_PreservesStateWhenPointCapEvictsOldestBucket(t *testing.T)
 	for timestamp := int64(1); timestamp <= 3; timestamp++ {
 		storage.Add("ns", "metric", float64(timestamp), timestamp, nil)
 	}
-	d.Detect(storage, 3, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	d.Detect(storage, 3, observer.DetectionFilter{})
 
 	ref := storage.ListSeries(observer.WorkloadSeriesFilter())[0].Ref
-	key := holtStateKey{ref: ref, agg: observer.AggregateAverage}
+	key := ref
 	state := d.series[key]
 	require.NotNil(t, state)
 	require.Equal(t, 3, state.lastProcessedCount)
 
 	storage.Add("ns", "metric", 4, 4, nil)
-	d.Detect(storage, 4, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	d.Detect(storage, 4, observer.DetectionFilter{})
 
 	require.Same(t, state, d.series[key])
 	assert.Equal(t, int64(4), state.lastProcessedTime)
@@ -469,14 +469,14 @@ func TestHoltResidual_ContinuesAfterRetentionDropsBelowWarmup(t *testing.T) {
 	for timestamp := int64(1); timestamp <= 3; timestamp++ {
 		storage.Add("ns", "metric", float64(timestamp), timestamp, nil)
 	}
-	d.Detect(storage, 3, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
-	key := holtStateKey{ref: 0, agg: observer.AggregateAverage}
+	d.Detect(storage, 3, observer.DetectionFilter{})
+	key := observer.SeriesRef(0)
 	state := d.series[key]
 	require.NotNil(t, state)
 
 	storage.cfg.PointRetentionSecs = 1
 	storage.Add("ns", "metric", 4, 4, nil)
-	d.Detect(storage, 4, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	d.Detect(storage, 4, observer.DetectionFilter{})
 	require.Same(t, state, d.series[key])
 	require.Equal(t, int64(4), state.lastProcessedTime)
 }
@@ -504,17 +504,17 @@ func TestHoltResidual_ConfirmationStartsAfterWindowsReady(t *testing.T) {
 	}
 
 	series := &observer.Series{Name: "metric"}
-	_, fired := d.processPoint(state, series, observer.Point{Timestamp: 1, Value: 100}, observer.AggregateAverage, true)
+	_, fired := d.processPoint(state, series, observer.Point{Timestamp: 1, Value: 100}, true)
 	require.False(t, fired)
 	assert.Zero(t, state.consecutivePos, "under-filled windows must not pre-arm confirmation")
 	assert.Zero(t, state.consecutiveNeg)
 
-	_, fired = d.processPoint(state, series, observer.Point{Timestamp: 2, Value: 100}, observer.AggregateAverage, true)
+	_, fired = d.processPoint(state, series, observer.Point{Timestamp: 2, Value: 100}, true)
 	require.False(t, fired, "first ready-window breach should only arm confirmation")
 	assert.Equal(t, 1, state.consecutivePos)
 	assert.Zero(t, state.consecutiveNeg)
 
-	_, fired = d.processPoint(state, series, observer.Point{Timestamp: 3, Value: 100}, observer.AggregateAverage, true)
+	_, fired = d.processPoint(state, series, observer.Point{Timestamp: 3, Value: 100}, true)
 	require.True(t, fired, "second ready-window breach should satisfy ConfirmM")
 }
 

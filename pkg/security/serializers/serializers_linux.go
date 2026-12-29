@@ -1328,10 +1328,8 @@ func newPTraceEventSerializer(e *model.Event) *PTraceEventSerializer {
 	}
 
 	fakeTraceeEvent := &model.Event{
-		BaseEvent: model.BaseEvent{
-			FieldHandlers:  e.FieldHandlers,
-			ProcessContext: e.PTrace.Tracee,
-		},
+		FieldHandlers:  e.FieldHandlers,
+		ProcessContext: e.PTrace.Tracee,
 	}
 
 	return &PTraceEventSerializer{
@@ -1717,10 +1715,8 @@ func newPrCtlEventSerializer(e *model.Event) *PrCtlEventSerializer {
 
 func newSetrlimitEventSerializer(e *model.Event) *SetrlimitEventSerializer {
 	fakeTargetEvent := &model.Event{
-		BaseEvent: model.BaseEvent{
-			FieldHandlers:  e.FieldHandlers,
-			ProcessContext: e.Setrlimit.Target,
-		},
+		FieldHandlers:  e.FieldHandlers,
+		ProcessContext: e.Setrlimit.Target,
 	}
 
 	return &SetrlimitEventSerializer{

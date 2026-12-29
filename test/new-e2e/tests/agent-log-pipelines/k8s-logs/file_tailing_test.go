@@ -43,10 +43,8 @@ func (v *k8sSuite) TestSingleLogAndMetadata() {
 	testLogMessage := "Test log message"
 
 	jobSpec := &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "job-1",
-			Namespace: "default",
-		},
+		Name:      "job-1",
+		Namespace: "default",
 		Spec: batchv1.JobSpec{
 			Template: corev1.PodTemplateSpec{
 				Spec: corev1.PodSpec{
@@ -110,10 +108,8 @@ func (v *k8sSuite) TestLongLogLine() {
 	var backOffLimit int32 = 4
 
 	jobSpec := &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "long-line-job",
-			Namespace: "default",
-		},
+		Name:      "long-line-job",
+		Namespace: "default",
 		Spec: batchv1.JobSpec{
 			Template: corev1.PodTemplateSpec{
 				Spec: corev1.PodSpec{
@@ -172,9 +168,7 @@ func (v *k8sSuite) TestContainerExclude() {
 	// We're testing exclusion via namespace, so we have to create a new namespace
 	namespaceName := "exclude-namespace"
 	namespace := &corev1.Namespace{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: namespaceName,
-		},
+		Name: namespaceName,
 	}
 	_, err = v.Env().KubernetesCluster.Client().CoreV1().Namespaces().Create(context.TODO(), namespace, metav1.CreateOptions{})
 	require.NoError(v.T(), err, "Could not create namespace")
@@ -183,10 +177,8 @@ func (v *k8sSuite) TestContainerExclude() {
 	testLogMessage := "Test log message here"
 
 	jobSpec := &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "exclude-job",
-			Namespace: namespaceName,
-		},
+		Name:      "exclude-job",
+		Namespace: namespaceName,
 		Spec: batchv1.JobSpec{
 			Template: corev1.PodTemplateSpec{
 				Spec: corev1.PodSpec{

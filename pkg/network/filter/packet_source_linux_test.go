@@ -171,7 +171,7 @@ func TestVisitingStrippedLinkLayer(t *testing.T) {
 	close(packets)
 
 	info := &AFPacketInfo{}
-	p := mockPacketReaderWithInfo{mockPacketReader: mockPacketReader{packets: packets}, info: info}
+	p := mockPacketReaderWithInfo{packets: packets, info: info}
 
 	var got []gopacket.LayerType
 	err := visitPackets(&p, true, func(_ []byte, info PacketInfo, _ time.Time) error {

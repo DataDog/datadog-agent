@@ -28,7 +28,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/workload"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/workload/model"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 const (
@@ -214,7 +213,7 @@ func (r *recommenderClient) getReadyReplicas(dpa model.PodAutoscalerInternal) *i
 		Name:      dpa.Spec().TargetRef.Name,
 		Kind:      dpa.Spec().TargetRef.Kind,
 	}
-	return pointer.Ptr(r.podWatcher.GetReadyPodsForOwner(podOwner))
+	return new(r.podWatcher.GetReadyPodsForOwner(podOwner))
 }
 
 func createHTTPClient(ctx context.Context, tlsConfig *TLSFilesConfig, clock clock.Clock) (*http.Client, error) {

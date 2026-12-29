@@ -32,7 +32,7 @@ func parseNode(t *testing.T, node *corev1.Node) *workloadmeta.KubernetesNode {
 func TestNodeParserConditionsAndCordon(t *testing.T) {
 	now := metav1.NewTime(time.Now())
 	node := &corev1.Node{
-		ObjectMeta: metav1.ObjectMeta{Name: "node-1"},
+		Name: "node-1",
 		Spec: corev1.NodeSpec{
 			Unschedulable: true,
 		},
@@ -54,7 +54,7 @@ func TestNodeParserConditionsAndCordon(t *testing.T) {
 }
 
 func TestNodeParserWithoutConditions(t *testing.T) {
-	n := parseNode(t, &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-1"}})
+	n := parseNode(t, &corev1.Node{Name: "node-1"})
 
 	assert.Empty(t, n.Conditions)
 	assert.False(t, n.Unschedulable)
@@ -64,9 +64,9 @@ func TestNodeParserWithoutConditions(t *testing.T) {
 // cordon state are not part of that wire format.
 func TestNodeParserStatusWireFormatUnchanged(t *testing.T) {
 	n := parseNode(t, &corev1.Node{
-		ObjectMeta: metav1.ObjectMeta{Name: "node-1"},
-		Spec:       corev1.NodeSpec{Unschedulable: true},
-		Status:     corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}},
+		Name:   "node-1",
+		Spec:   corev1.NodeSpec{Unschedulable: true},
+		Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}},
 	})
 
 	data, err := json.Marshal(&n.Status)
@@ -79,9 +79,9 @@ func TestNodeParserStatusWireFormatUnchanged(t *testing.T) {
 
 func TestNodeDeepCopyKeepsConditions(t *testing.T) {
 	n := parseNode(t, &corev1.Node{
-		ObjectMeta: metav1.ObjectMeta{Name: "node-1"},
-		Spec:       corev1.NodeSpec{Unschedulable: true},
-		Status:     corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: "nodehold", Status: corev1.ConditionTrue}}},
+		Name:   "node-1",
+		Spec:   corev1.NodeSpec{Unschedulable: true},
+		Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: "nodehold", Status: corev1.ConditionTrue}}},
 	})
 
 	cp, ok := n.DeepCopy().(*workloadmeta.KubernetesNode)
@@ -93,7 +93,7 @@ func TestNodeDeepCopyKeepsConditions(t *testing.T) {
 
 func TestNodeParserGPUResources(t *testing.T) {
 	n := parseNode(t, &corev1.Node{
-		ObjectMeta: metav1.ObjectMeta{Name: "gpu-node"},
+		Name: "gpu-node",
 		Status: corev1.NodeStatus{
 			Capacity: corev1.ResourceList{
 				corev1.ResourceCPU:      resource.MustParse("96"),
@@ -122,7 +122,7 @@ func TestNodeParserGPUResources(t *testing.T) {
 
 func TestNodeParserWithoutGPUs(t *testing.T) {
 	n := parseNode(t, &corev1.Node{
-		ObjectMeta: metav1.ObjectMeta{Name: "cpu-node"},
+		Name: "cpu-node",
 		Status: corev1.NodeStatus{
 			Capacity:    corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("4")},
 			Allocatable: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("4")},
@@ -137,12 +137,10 @@ func TestNodeParserWithoutGPUs(t *testing.T) {
 
 func TestNodeParserTaintsAndGPULabels(t *testing.T) {
 	n := parseNode(t, &corev1.Node{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "gpu-node",
-			Labels: map[string]string{
-				"nvidia.com/gpu.product": "NVIDIA-H100-80GB-HBM3",
-				"nvidia.com/gpu.present": "true",
-			},
+		Name: "gpu-node",
+		Labels: map[string]string{
+			"nvidia.com/gpu.product": "NVIDIA-H100-80GB-HBM3",
+			"nvidia.com/gpu.present": "true",
 		},
 		Spec: corev1.NodeSpec{
 			Taints: []corev1.Taint{
@@ -165,7 +163,7 @@ func TestNodeParserTaintsAndGPULabels(t *testing.T) {
 // nvidia.com/gpu.shared
 func TestNodeParserSharedGPUs(t *testing.T) {
 	n := parseNode(t, &corev1.Node{
-		ObjectMeta: metav1.ObjectMeta{Name: "shared-gpu-node"},
+		Name: "shared-gpu-node",
 		Status: corev1.NodeStatus{
 			Capacity:    corev1.ResourceList{"nvidia.com/gpu.shared": resource.MustParse("40")},
 			Allocatable: corev1.ResourceList{"nvidia.com/gpu.shared": resource.MustParse("40")},
@@ -179,8 +177,8 @@ func TestNodeParserSharedGPUs(t *testing.T) {
 // Without gpu_topology, the node entities are unchanged
 func TestNodeParserWithoutGPUTopology(t *testing.T) {
 	entity := NewNodeParser(false).Parse(&corev1.Node{
-		ObjectMeta: metav1.ObjectMeta{Name: "gpu-node"},
-		Spec:       corev1.NodeSpec{Taints: []corev1.Taint{{Key: "nvidia.com/gpu", Effect: corev1.TaintEffectNoSchedule}}},
+		Name: "gpu-node",
+		Spec: corev1.NodeSpec{Taints: []corev1.Taint{{Key: "nvidia.com/gpu", Effect: corev1.TaintEffectNoSchedule}}},
 		Status: corev1.NodeStatus{
 			Capacity:    corev1.ResourceList{"nvidia.com/gpu": resource.MustParse("8"), "nvidia.com/mig-1g.5gb": resource.MustParse("7")},
 			Allocatable: corev1.ResourceList{"nvidia.com/gpu": resource.MustParse("8")},

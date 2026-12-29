@@ -277,10 +277,7 @@ func checkConfigWarnings(runtimeConfigYAML string, cfg config.Component) []strin
 		return warnings
 	}
 	for name := range receiversMap {
-		baseName := name
-		if idx := strings.IndexByte(name, '/'); idx >= 0 {
-			baseName = name[:idx]
-		}
+		baseName, _, _ := strings.Cut(name, "/")
 		// host_metrics is the receiver's current name; hostmetrics its deprecated alias.
 		if baseName == "hostmetrics" || baseName == "host_metrics" {
 			warnings = append(warnings, "The hostmetrics receiver is enabled in connected mode. "+

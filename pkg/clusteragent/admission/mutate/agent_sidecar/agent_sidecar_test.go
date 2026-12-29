@@ -8,7 +8,6 @@
 package agentsidecar
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,7 +27,6 @@ import (
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver/common/namespace"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 const commonRegistry = "gcr.io/datadoghq"
@@ -63,9 +61,7 @@ func TestInjectAgentSidecar(t *testing.T) {
 		{
 			Name: "should inject sidecar if no sidecar present, no provider set",
 			Pod: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: "pod-name",
-				},
+				Name: "pod-name",
 				Spec: corev1.PodSpec{
 					Containers: []corev1.Container{
 						{Name: "container-name"},
@@ -87,9 +83,7 @@ func TestInjectAgentSidecar(t *testing.T) {
 
 				webhook.addSecurityConfigToAgent(sidecar)
 				return &corev1.Pod{
-					ObjectMeta: metav1.ObjectMeta{
-						Name: "pod-name",
-					},
+					Name: "pod-name",
 					Spec: corev1.PodSpec{
 						InitContainers: []corev1.Container{*webhook.getSecurityInitTemplate()},
 						Containers: []corev1.Container{
@@ -104,9 +98,7 @@ func TestInjectAgentSidecar(t *testing.T) {
 		{
 			Name: "should inject sidecar, no security features if default overridden to false",
 			Pod: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: "pod-name",
-				},
+				Name: "pod-name",
 				Spec: corev1.PodSpec{
 					Containers: []corev1.Container{
 						{Name: "container-name"},
@@ -125,12 +117,10 @@ func TestInjectAgentSidecar(t *testing.T) {
 				sidecar := *NewWebhook(mockConfig).getDefaultSidecarTemplate()
 				// Records the false readOnlyRootFilesystem but doesn't add the initContainers, volumes and mounts
 				sidecar.SecurityContext = &corev1.SecurityContext{
-					ReadOnlyRootFilesystem: pointer.Ptr(false),
+					ReadOnlyRootFilesystem: new(false),
 				}
 				return &corev1.Pod{
-					ObjectMeta: metav1.ObjectMeta{
-						Name: "pod-name",
-					},
+					Name: "pod-name",
 					Spec: corev1.PodSpec{
 						Containers: []corev1.Container{
 							{Name: "container-name"},
@@ -143,9 +133,7 @@ func TestInjectAgentSidecar(t *testing.T) {
 		{
 			Name: "should inject sidecar, no security features if default overridden to false and eks logging enabled",
 			Pod: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: "pod-name",
-				},
+				Name: "pod-name",
 				Spec: corev1.PodSpec{
 					Containers: []corev1.Container{
 						{Name: "container-name"},
@@ -165,13 +153,11 @@ func TestInjectAgentSidecar(t *testing.T) {
 				sidecar := *NewWebhook(mockConfig).getDefaultSidecarTemplate()
 				// Records the false readOnlyRootFilesystem but doesn't add the initContainers, volumes and mounts
 				sidecar.SecurityContext = &corev1.SecurityContext{
-					ReadOnlyRootFilesystem: pointer.Ptr(false),
+					ReadOnlyRootFilesystem: new(false),
 				}
 				sidecar.VolumeMounts = kubernetesAPILoggingVolumeMounts
 				return &corev1.Pod{
-					ObjectMeta: metav1.ObjectMeta{
-						Name: "pod-name",
-					},
+					Name: "pod-name",
 					Spec: corev1.PodSpec{
 						Containers: []corev1.Container{
 							{Name: "container-name"},
@@ -185,9 +171,7 @@ func TestInjectAgentSidecar(t *testing.T) {
 		{
 			Name: "should inject sidecar, security features enabled and eks logging enabled",
 			Pod: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: "pod-name",
-				},
+				Name: "pod-name",
 				Spec: corev1.PodSpec{
 					Containers: []corev1.Container{
 						{Name: "container-name"},
@@ -208,14 +192,12 @@ func TestInjectAgentSidecar(t *testing.T) {
 				sidecar := webhook.getDefaultSidecarTemplate()
 				// Records the false readOnlyRootFilesystem but doesn't add the initContainers, volumes and mounts
 				sidecar.SecurityContext = &corev1.SecurityContext{
-					ReadOnlyRootFilesystem: pointer.Ptr(false),
+					ReadOnlyRootFilesystem: new(false),
 				}
 				sidecar.VolumeMounts = readOnlyRootFilesystemVolumeMounts
 				webhook.addSecurityConfigToAgent(sidecar)
 				return &corev1.Pod{
-					ObjectMeta: metav1.ObjectMeta{
-						Name: "pod-name",
-					},
+					Name: "pod-name",
 					Spec: corev1.PodSpec{
 						InitContainers: []corev1.Container{*webhook.getSecurityInitTemplate()},
 						Containers: []corev1.Container{
@@ -230,9 +212,7 @@ func TestInjectAgentSidecar(t *testing.T) {
 		{
 			Name: "idempotency test: should not inject sidecar if sidecar already exists",
 			Pod: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: "pod-name",
-				},
+				Name: "pod-name",
 				Spec: corev1.PodSpec{
 					Containers: []corev1.Container{
 						{Name: "container-name"},
@@ -246,9 +226,7 @@ func TestInjectAgentSidecar(t *testing.T) {
 			ExpectInjection: false,
 			ExpectedPodAfterInjection: func() *corev1.Pod {
 				return &corev1.Pod{
-					ObjectMeta: metav1.ObjectMeta{
-						Name: "pod-name",
-					},
+					Name: "pod-name",
 					Spec: corev1.PodSpec{
 						Containers: []corev1.Container{
 							{Name: "container-name"},
@@ -261,9 +239,7 @@ func TestInjectAgentSidecar(t *testing.T) {
 		{
 			Name: "should skip injecting sidecar when sidecar already exists",
 			Pod: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: "pod-name",
-				},
+				Name: "pod-name",
 				Spec: corev1.PodSpec{
 					Containers: []corev1.Container{
 						{Name: "container-name"},
@@ -277,9 +253,7 @@ func TestInjectAgentSidecar(t *testing.T) {
 			ExpectInjection: false,
 			ExpectedPodAfterInjection: func() *corev1.Pod {
 				return &corev1.Pod{
-					ObjectMeta: metav1.ObjectMeta{
-						Name: "pod-name",
-					},
+					Name: "pod-name",
 					Spec: corev1.PodSpec{
 						Containers: []corev1.Container{
 							{Name: "container-name"},
@@ -292,13 +266,11 @@ func TestInjectAgentSidecar(t *testing.T) {
 		{
 			Name: "should inject sidecar if no sidecar present, no provider set, owned by Job",
 			Pod: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: "pod-name",
-					OwnerReferences: []metav1.OwnerReference{
-						{
-							APIVersion: "batch/v1",
-							Kind:       "Job",
-						},
+				Name: "pod-name",
+				OwnerReferences: []metav1.OwnerReference{
+					{
+						APIVersion: "batch/v1",
+						Kind:       "Job",
 					},
 				},
 				Spec: corev1.PodSpec{
@@ -323,16 +295,14 @@ func TestInjectAgentSidecar(t *testing.T) {
 					Value: "true",
 				})
 				defaultContainer.SecurityContext = &corev1.SecurityContext{
-					ReadOnlyRootFilesystem: pointer.Ptr(false),
+					ReadOnlyRootFilesystem: new(false),
 				}
 				return &corev1.Pod{
-					ObjectMeta: metav1.ObjectMeta{
-						Name: "pod-name",
-						OwnerReferences: []metav1.OwnerReference{
-							{
-								APIVersion: "batch/v1",
-								Kind:       "Job",
-							},
+					Name: "pod-name",
+					OwnerReferences: []metav1.OwnerReference{
+						{
+							APIVersion: "batch/v1",
+							Kind:       "Job",
 						},
 					},
 					Spec: corev1.PodSpec{
@@ -347,9 +317,7 @@ func TestInjectAgentSidecar(t *testing.T) {
 		{
 			Name: "should inject sidecar if no sidecar present, with supported provider",
 			Pod: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: "pod-name",
-				},
+				Name: "pod-name",
 				Spec: corev1.PodSpec{
 					Containers: []corev1.Container{
 						{Name: "container-name"},
@@ -394,14 +362,12 @@ func TestInjectAgentSidecar(t *testing.T) {
 				}...)
 
 				return &corev1.Pod{
-					ObjectMeta: metav1.ObjectMeta{
-						Name: "pod-name",
-						Annotations: map[string]string{
-							mutatecommon.K8sAutoscalerSafeToEvictVolumesAnnotation: "ddsockets",
-						},
+					Name: "pod-name",
+					Annotations: map[string]string{
+						mutatecommon.K8sAutoscalerSafeToEvictVolumesAnnotation: "ddsockets",
 					},
 					Spec: corev1.PodSpec{
-						ShareProcessNamespace: pointer.Ptr(true),
+						ShareProcessNamespace: new(true),
 						InitContainers:        []corev1.Container{*webhook.getSecurityInitTemplate()},
 						Containers: []corev1.Container{
 							{
@@ -428,10 +394,8 @@ func TestInjectAgentSidecar(t *testing.T) {
 						},
 						Volumes: append(readOnlyRootFilesystemVolumes,
 							corev1.Volume{
-								Name: "ddsockets",
-								VolumeSource: corev1.VolumeSource{
-									EmptyDir: &corev1.EmptyDirVolumeSource{},
-								},
+								Name:     "ddsockets",
+								EmptyDir: &corev1.EmptyDirVolumeSource{},
 							},
 						),
 					},
@@ -441,9 +405,7 @@ func TestInjectAgentSidecar(t *testing.T) {
 		{
 			Name: "should inject sidecar if no sidecar present, with supported provider, and profile overrides should apply",
 			Pod: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: "pod-name",
-				},
+				Name: "pod-name",
 				Spec: corev1.PodSpec{
 					Containers: []corev1.Container{
 						{Name: "container-name"},
@@ -496,8 +458,8 @@ func TestInjectAgentSidecar(t *testing.T) {
 						Name: "ENV_VAR_1",
 						ValueFrom: &corev1.EnvVarSource{
 							SecretKeyRef: &corev1.SecretKeySelector{
-								Key:                  "secret-key",
-								LocalObjectReference: corev1.LocalObjectReference{Name: "my-secret"},
+								Key:  "secret-key",
+								Name: "my-secret",
 							},
 						},
 					},
@@ -521,14 +483,12 @@ func TestInjectAgentSidecar(t *testing.T) {
 				}...)
 
 				return &corev1.Pod{
-					ObjectMeta: metav1.ObjectMeta{
-						Name: "pod-name",
-						Annotations: map[string]string{
-							mutatecommon.K8sAutoscalerSafeToEvictVolumesAnnotation: "ddsockets",
-						},
+					Name: "pod-name",
+					Annotations: map[string]string{
+						mutatecommon.K8sAutoscalerSafeToEvictVolumesAnnotation: "ddsockets",
 					},
 					Spec: corev1.PodSpec{
-						ShareProcessNamespace: pointer.Ptr(true),
+						ShareProcessNamespace: new(true),
 						InitContainers:        []corev1.Container{*webhook.getSecurityInitTemplate()},
 						Containers: []corev1.Container{
 							{
@@ -555,10 +515,8 @@ func TestInjectAgentSidecar(t *testing.T) {
 						},
 						Volumes: append(readOnlyRootFilesystemVolumes,
 							corev1.Volume{
-								Name: "ddsockets",
-								VolumeSource: corev1.VolumeSource{
-									EmptyDir: &corev1.EmptyDirVolumeSource{},
-								},
+								Name:     "ddsockets",
+								EmptyDir: &corev1.EmptyDirVolumeSource{},
 							},
 						),
 					},
@@ -568,9 +526,7 @@ func TestInjectAgentSidecar(t *testing.T) {
 		{
 			Name: "should inject sidecar with TLS volume mounts and env vars when TLS enabled (self-managed)",
 			Pod: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: "pod-name",
-				},
+				Name: "pod-name",
 				Spec: corev1.PodSpec{
 					Containers: []corev1.Container{
 						{Name: "container-name"},
@@ -595,9 +551,7 @@ func TestInjectAgentSidecar(t *testing.T) {
 				sidecar.VolumeMounts = append(sidecar.VolumeMounts, clusterCACertVolumeMount)
 
 				return &corev1.Pod{
-					ObjectMeta: metav1.ObjectMeta{
-						Name: "pod-name",
-					},
+					Name: "pod-name",
 					Spec: corev1.PodSpec{
 						Containers: []corev1.Container{
 							{Name: "container-name"},
@@ -612,9 +566,7 @@ func TestInjectAgentSidecar(t *testing.T) {
 		{
 			Name: "should inject sidecar with TLS env vars in dry-run mode",
 			Pod: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: "pod-name",
-				},
+				Name: "pod-name",
 				Spec: corev1.PodSpec{
 					Containers: []corev1.Container{
 						{Name: "container-name"},
@@ -625,7 +577,7 @@ func TestInjectAgentSidecar(t *testing.T) {
 			profilesJSON:       "[]",
 			TLSEnabled:         true,
 			TLSCopyCAConfigMap: true,
-			DryRun:             pointer.Ptr(true),
+			DryRun:             new(true),
 			ExpectError:        false,
 			ExpectInjection:    true,
 			ExpectedPodAfterInjection: func() *corev1.Pod {
@@ -640,9 +592,7 @@ func TestInjectAgentSidecar(t *testing.T) {
 				sidecar.VolumeMounts = append(sidecar.VolumeMounts, clusterCACertVolumeMount)
 
 				return &corev1.Pod{
-					ObjectMeta: metav1.ObjectMeta{
-						Name: "pod-name",
-					},
+					Name: "pod-name",
 					Spec: corev1.PodSpec{
 						Containers: []corev1.Container{
 							{Name: "container-name"},
@@ -668,13 +618,13 @@ func TestInjectAgentSidecar(t *testing.T) {
 			webhook := NewWebhook(mockConfig)
 
 			apiClient := fake.NewSimpleClientset(&corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{Name: agentSidecarSecretName, Namespace: testNamespace},
+				Name: agentSidecarSecretName, Namespace: testNamespace,
 				Data: map[string][]byte{
 					"api-key": []byte("api-key"),
 					"token":   []byte("token"),
 				},
 			})
-			injected, err := webhook.injectAgentSidecar(context.Background(), test.Pod, testNamespace, nil, apiClient, test.DryRun)
+			injected, err := webhook.injectAgentSidecar(tt.Context(), test.Pod, testNamespace, nil, apiClient, test.DryRun)
 
 			if test.ExpectError {
 				assert.Error(tt, err, "expected non-nil error to be returned")
@@ -683,9 +633,9 @@ func TestInjectAgentSidecar(t *testing.T) {
 			}
 
 			if test.ExpectInjection {
-				assert.True(t, injected)
+				assert.True(tt, injected)
 			} else {
-				assert.False(t, injected)
+				assert.False(tt, injected)
 			}
 
 			expectedPod := test.ExpectedPodAfterInjection()
@@ -716,8 +666,8 @@ func TestAgentSidecarSecretPrecheck(t *testing.T) {
 			name:                "injects when required keys are present",
 			clusterAgentEnabled: true,
 			secret: &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{Name: agentSidecarSecretName, Namespace: testNamespace},
-				Data:       map[string][]byte{"api-key": []byte("api-key"), "token": []byte("token")},
+				Name: agentSidecarSecretName, Namespace: testNamespace,
+				Data: map[string][]byte{"api-key": []byte("api-key"), "token": []byte("token")},
 			},
 			expectInjection: true,
 		},
@@ -741,8 +691,8 @@ func TestAgentSidecarSecretPrecheck(t *testing.T) {
                 ]
             }]`,
 			secret: &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{Name: agentSidecarSecretName, Namespace: testNamespace},
-				Data:       map[string][]byte{"token": []byte("token")},
+				Name: agentSidecarSecretName, Namespace: testNamespace,
+				Data: map[string][]byte{"token": []byte("token")},
 			},
 			expectInjection: true,
 		},
@@ -755,8 +705,8 @@ func TestAgentSidecarSecretPrecheck(t *testing.T) {
                 ]
             }]`,
 			secret: &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{Name: agentSidecarSecretName, Namespace: testNamespace},
-				Data:       map[string][]byte{},
+				Name: agentSidecarSecretName, Namespace: testNamespace,
+				Data: map[string][]byte{},
 			},
 			expectedReason: agentSidecarSkipReasonTokenNotFound,
 			expectedError:  errAgentSidecarTokenNotFound,
@@ -771,8 +721,8 @@ func TestAgentSidecarSecretPrecheck(t *testing.T) {
 			name:                "skips when API key is missing",
 			clusterAgentEnabled: true,
 			secret: &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{Name: agentSidecarSecretName, Namespace: testNamespace},
-				Data:       map[string][]byte{"token": []byte("token")},
+				Name: agentSidecarSecretName, Namespace: testNamespace,
+				Data: map[string][]byte{"token": []byte("token")},
 			},
 			expectedReason: agentSidecarSkipReasonAPIKeyNotFound,
 			expectedError:  errAgentSidecarAPIKeyNotFound,
@@ -781,8 +731,8 @@ func TestAgentSidecarSecretPrecheck(t *testing.T) {
 			name:                "skips when Cluster Agent token is missing",
 			clusterAgentEnabled: true,
 			secret: &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{Name: agentSidecarSecretName, Namespace: testNamespace},
-				Data:       map[string][]byte{"api-key": []byte("api-key")},
+				Name: agentSidecarSecretName, Namespace: testNamespace,
+				Data: map[string][]byte{"api-key": []byte("api-key")},
 			},
 			expectedReason: agentSidecarSkipReasonTokenNotFound,
 			expectedError:  errAgentSidecarTokenNotFound,
@@ -791,8 +741,8 @@ func TestAgentSidecarSecretPrecheck(t *testing.T) {
 			name:                "does not require token when Cluster Agent communication is disabled",
 			clusterAgentEnabled: false,
 			secret: &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{Name: agentSidecarSecretName, Namespace: testNamespace},
-				Data:       map[string][]byte{"api-key": []byte("api-key")},
+				Name: agentSidecarSecretName, Namespace: testNamespace,
+				Data: map[string][]byte{"api-key": []byte("api-key")},
 			},
 			expectInjection: true,
 		},
@@ -827,10 +777,10 @@ func TestAgentSidecarSecretPrecheck(t *testing.T) {
 			}
 
 			pod := &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{Name: "pod-name", Namespace: testNamespace},
-				Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "app"}}},
+				Name: "pod-name", Namespace: testNamespace,
+				Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "app"}}},
 			}
-			injected, err := NewWebhook(mockConfig).injectAgentSidecar(context.Background(), pod, testNamespace, nil, apiClient, nil)
+			injected, err := NewWebhook(mockConfig).injectAgentSidecar(t.Context(), pod, testNamespace, nil, apiClient, nil)
 
 			assert.NoError(t, err)
 			assert.Equal(t, test.expectInjection, injected)
@@ -858,7 +808,7 @@ func TestAgentSidecarSecretPrecheckCleansFargateConfigVolumes(t *testing.T) {
 
 	configVolumeName := volumeNamesInjectedByConfigWebhook[0]
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "pod-name", Namespace: testNamespace},
+		Name: "pod-name", Namespace: testNamespace,
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{{
 				Name: "app",
@@ -869,15 +819,15 @@ func TestAgentSidecarSecretPrecheckCleansFargateConfigVolumes(t *testing.T) {
 			}},
 			Volumes: []corev1.Volume{{
 				Name: configVolumeName,
-				VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{
+				HostPath: &corev1.HostPathVolumeSource{
 					Path: socketDir,
-				}},
+				},
 			}},
 		},
 	}
 
 	injected, err := NewWebhook(mockConfig).injectAgentSidecar(
-		context.Background(),
+		t.Context(),
 		pod,
 		testNamespace,
 		nil,
@@ -975,10 +925,8 @@ func TestDefaultSidecarTemplateClusterAgentEnvVars(t *testing.T) {
 					Name: "DD_CLUSTER_AGENT_AUTH_TOKEN",
 					ValueFrom: &corev1.EnvVarSource{
 						SecretKeyRef: &corev1.SecretKeySelector{
-							Key: "token",
-							LocalObjectReference: corev1.LocalObjectReference{
-								Name: "datadog-secret",
-							},
+							Key:  "token",
+							Name: "datadog-secret",
 						},
 					},
 				},
@@ -1014,10 +962,8 @@ func TestDefaultSidecarTemplateClusterAgentEnvVars(t *testing.T) {
 					Name: "DD_CLUSTER_AGENT_AUTH_TOKEN",
 					ValueFrom: &corev1.EnvVarSource{
 						SecretKeyRef: &corev1.SecretKeySelector{
-							Key: "token",
-							LocalObjectReference: corev1.LocalObjectReference{
-								Name: "datadog-secret",
-							},
+							Key:  "token",
+							Name: "datadog-secret",
 						},
 					},
 				},
@@ -1055,10 +1001,8 @@ func TestDefaultSidecarTemplateClusterAgentEnvVars(t *testing.T) {
 					Name: "DD_CLUSTER_AGENT_AUTH_TOKEN",
 					ValueFrom: &corev1.EnvVarSource{
 						SecretKeyRef: &corev1.SecretKeySelector{
-							Key: "token",
-							LocalObjectReference: corev1.LocalObjectReference{
-								Name: "datadog-secret",
-							},
+							Key:  "token",
+							Name: "datadog-secret",
 						},
 					},
 				},
@@ -1180,10 +1124,8 @@ func TestIsReadOnlyRootFilesystem(t *testing.T) {
 
 func TestAttachVolume(t *testing.T) {
 	emptyDir := corev1.Volume{
-		Name: "volume",
-		VolumeSource: corev1.VolumeSource{
-			EmptyDir: &corev1.EmptyDirVolumeSource{},
-		},
+		Name:     "volume",
+		EmptyDir: &corev1.EmptyDirVolumeSource{},
 	}
 
 	tests := []struct {

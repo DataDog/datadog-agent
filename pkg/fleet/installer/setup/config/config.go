@@ -371,5 +371,5 @@ type DelayedAgentRestartConfig struct {
 
 // BoolToPtr converts a bool to a pointer of a bool
 func BoolToPtr(b bool) *bool {
-	return &b
+	return new(b)
 }

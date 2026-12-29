@@ -242,18 +242,14 @@ func (pc *ProcessCacheEntry) markFileEventAsResolved() {
 // NewPlaceholderProcessCacheEntry returns a new empty process cache entry for failed process resolutions
 func NewPlaceholderProcessCacheEntry(pid uint32, tid uint32, isKworker bool) *ProcessCacheEntry {
 	entry := &ProcessCacheEntry{
-		ProcessContext: ProcessContext{
-			Process: Process{
-				PIDContext: PIDContext{Pid: pid, Tid: tid, IsKworker: isKworker},
-				Source:     ProcessCacheEntryFromPlaceholder,
-			},
-		},
+		Pid: pid, Tid: tid, IsKworker: isKworker,
+		Source: ProcessCacheEntryFromPlaceholder,
 	}
 	entry.markFileEventAsResolved()
 	return entry
 }
 
-var processContextZero = ProcessCacheEntry{ProcessContext: ProcessContext{Process: Process{Source: ProcessCacheEntryFromPlaceholder}}}
+var processContextZero = ProcessCacheEntry{Source: ProcessCacheEntryFromPlaceholder}
 
 // GetPlaceholderProcessCacheEntry returns an empty process cache entry for failed process resolutions
 func GetPlaceholderProcessCacheEntry(pidContext PIDContext) *ProcessCacheEntry {

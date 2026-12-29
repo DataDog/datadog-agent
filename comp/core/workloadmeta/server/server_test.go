@@ -67,7 +67,7 @@ func TestStreamEntities(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			server := newTestServer(store)
 			testContainerID := "container-1"
-			ctx, cancel := context.WithCancel(context.TODO())
+			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			stream := &mockStream{ctx: ctx}
 
@@ -77,7 +77,7 @@ func TestStreamEntities(t *testing.T) {
 			}()
 
 			store.Set(&workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: testContainerID},
+				Kind: workloadmeta.KindContainer, ID: testContainerID,
 			})
 
 			synctest.Wait()
@@ -101,7 +101,7 @@ func TestStreamEntities(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			s := newTestServer(store)
 			testContainerID := "container-1"
-			ctx, cancel := context.WithCancel(context.TODO())
+			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			stream := &mockStream{ctx: ctx}
 
@@ -119,10 +119,10 @@ func TestStreamEntities(t *testing.T) {
 
 			// Store both a pod and a container
 			store.Set(&workloadmeta.KubernetesPod{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod-1"},
+				Kind: workloadmeta.KindKubernetesPod, ID: "pod-1",
 			})
 			store.Set(&workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: testContainerID},
+				Kind: workloadmeta.KindContainer, ID: testContainerID,
 			})
 
 			synctest.Wait()
@@ -149,7 +149,7 @@ func TestStreamEntities(t *testing.T) {
 		store := newWorkloadmetaMock(t)
 		synctest.Test(t, func(t *testing.T) {
 			s := newTestServer(store)
-			ctx, cancel := context.WithCancel(context.TODO())
+			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 
 			stream := &mockStream{
@@ -163,7 +163,7 @@ func TestStreamEntities(t *testing.T) {
 			}()
 
 			store.Set(&workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "container-1"},
+				Kind: workloadmeta.KindContainer, ID: "container-1",
 			})
 
 			select {
@@ -180,7 +180,7 @@ func TestStreamEntities(t *testing.T) {
 		store := newWorkloadmetaMock(t)
 		synctest.Test(t, func(t *testing.T) {
 			s := newTestServer(store)
-			ctx, cancel := context.WithCancel(context.TODO())
+			ctx, cancel := context.WithCancel(t.Context())
 			stream := &mockStream{ctx: ctx}
 
 			done := make(chan error, 1)
@@ -205,7 +205,7 @@ func TestStreamEntities(t *testing.T) {
 			s := newTestServer(store)
 			s.sendQueueSize = 1 // Size 1 to test easily the queue full case
 
-			ctx, cancel := context.WithCancel(context.TODO())
+			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 
 			// Slow sender: takes longer than sendQueueTimeout to process each
@@ -231,7 +231,7 @@ func TestStreamEntities(t *testing.T) {
 			// Push the first event and wait for it to reach sendEvents (which
 			// confirms StreamEntities has subscribed and events are flowing).
 			store.Set(&workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "container-0"},
+				Kind: workloadmeta.KindContainer, ID: "container-0",
 			})
 			select {
 			case <-sendStarted:
@@ -243,7 +243,7 @@ func TestStreamEntities(t *testing.T) {
 			// first fills the queue, the second triggers the timeout.
 			for _, container := range []string{"container-1", "container-2"} {
 				store.Set(&workloadmeta.Container{
-					EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: container},
+					Kind: workloadmeta.KindContainer, ID: container,
 				})
 			}
 
@@ -274,7 +274,7 @@ func sentContainer(stream *mockStream, id string) bool {
 func newWorkloadmetaMock(t *testing.T) workloadmetamock.Mock {
 	return fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		core.MockBundle(),
-		fx.Supply(context.TODO()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 }

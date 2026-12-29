@@ -267,10 +267,8 @@ func TestFilter_MatchEntity(t *testing.T) {
 			name:   "nil filter should match any entity",
 			filter: nil,
 			entity: &Container{
-				EntityID: EntityID{
-					ID:   "cont-d",
-					Kind: KindContainer,
-				},
+				ID:   "cont-d",
+				Kind: KindContainer,
 			},
 			expectMatch: true,
 		},
@@ -278,10 +276,8 @@ func TestFilter_MatchEntity(t *testing.T) {
 			name:   "matched entity with match all entity filter func",
 			filter: &Filter{kinds: map[Kind]GenericEntityFilterFunc{KindContainer: EntityFilterFuncAcceptAll}},
 			entity: &Container{
-				EntityID: EntityID{
-					ID:   "cont-d",
-					Kind: KindContainer,
-				},
+				ID:   "cont-d",
+				Kind: KindContainer,
 			},
 			expectMatch: true,
 		},
@@ -289,10 +285,8 @@ func TestFilter_MatchEntity(t *testing.T) {
 			name:   "unmatched entity due to missing key from map",
 			filter: &Filter{kinds: map[Kind]GenericEntityFilterFunc{KindKubernetesPod: EntityFilterFuncAcceptAll}},
 			entity: &Container{
-				EntityID: EntityID{
-					ID:   "cont-d",
-					Kind: KindContainer,
-				},
+				ID:   "cont-d",
+				Kind: KindContainer,
 			},
 			expectMatch: false,
 		},
@@ -302,10 +296,8 @@ func TestFilter_MatchEntity(t *testing.T) {
 				return false
 			}}},
 			entity: &Container{
-				EntityID: EntityID{
-					ID:   "cont-d",
-					Kind: KindContainer,
-				},
+				ID:   "cont-d",
+				Kind: KindContainer,
 			},
 			expectMatch: false,
 		},
@@ -320,10 +312,8 @@ func TestFilter_MatchEntity(t *testing.T) {
 				return contEntity.ID == "cont-d"
 			}}},
 			entity: &Container{
-				EntityID: EntityID{
-					ID:   "cont-d",
-					Kind: KindContainer,
-				},
+				ID:   "cont-d",
+				Kind: KindContainer,
 			},
 			expectMatch: true,
 		},
@@ -338,10 +328,8 @@ func TestFilter_MatchEntity(t *testing.T) {
 				return contEntity.ID == "cont-a"
 			}}},
 			entity: &Container{
-				EntityID: EntityID{
-					ID:   "cont-d",
-					Kind: KindContainer,
-				},
+				ID:   "cont-d",
+				Kind: KindContainer,
 			},
 			expectMatch: false,
 		},
@@ -349,10 +337,8 @@ func TestFilter_MatchEntity(t *testing.T) {
 			name:   "a nil entity filter func should match",
 			filter: &Filter{kinds: map[Kind]GenericEntityFilterFunc{KindContainer: nil}},
 			entity: &Container{
-				EntityID: EntityID{
-					ID:   "cont-d",
-					Kind: KindContainer,
-				},
+				ID:   "cont-d",
+				Kind: KindContainer,
 			},
 			expectMatch: true,
 		},

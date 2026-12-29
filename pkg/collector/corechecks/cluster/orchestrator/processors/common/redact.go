@@ -57,7 +57,7 @@ var podTemplatePaths = sync.OnceValue(func() map[reflect.Type][][]int {
 	return paths
 })
 
-var podTemplateType = reflect.TypeOf(corev1.PodTemplateSpec{})
+var podTemplateType = reflect.TypeFor[corev1.PodTemplateSpec]()
 
 // findPodTemplates returns the field indexes of the pod templates of a struct type, through nested structs and
 // pointers. visiting holds the types of the current path, so that recursive types end the walk.

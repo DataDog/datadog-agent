@@ -23,7 +23,6 @@ import (
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/sbom"
 	"github.com/DataDog/datadog-agent/pkg/sbom/usage"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 const fileUsageSerial = "urn:uuid:5a1c3ce2-4ae5-4a4d-a7a9-1f6a1e4e9d11"
@@ -36,12 +35,12 @@ func indexedImage(t *testing.T) *workloadmeta.ContainerImageMetadata {
 	img := graceImage(t, workloadmeta.Success)
 	img.SBOM = mustCompressSBOM(t, &workloadmeta.SBOM{
 		CycloneDXBOM: &cyclonedx_v1_4.Bom{
-			SerialNumber: pointer.Ptr(fileUsageSerial),
+			SerialNumber: new(fileUsageSerial),
 			Components: []*cyclonedx_v1_4.Component{{
-				BomRef:  pointer.Ptr("bash"),
+				BomRef:  new("bash"),
 				Name:    "bash",
 				Version: "5.2.15-2",
-				Purl:    pointer.Ptr("pkg:deb/debian/bash@5.2.15-2?arch=amd64"),
+				Purl:    new("pkg:deb/debian/bash@5.2.15-2?arch=amd64"),
 			}},
 		},
 		GenerationTime: time.Unix(1700000000, 0),
@@ -73,12 +72,12 @@ func languageImage(t *testing.T) *workloadmeta.ContainerImageMetadata {
 	img := graceImage(t, workloadmeta.Success)
 	img.SBOM = mustCompressSBOM(t, &workloadmeta.SBOM{
 		CycloneDXBOM: &cyclonedx_v1_4.Bom{
-			SerialNumber: pointer.Ptr(fileUsageSerial),
+			SerialNumber: new(fileUsageSerial),
 			Components: []*cyclonedx_v1_4.Component{{
-				BomRef:  pointer.Ptr("requests"),
+				BomRef:  new("requests"),
 				Name:    "requests",
 				Version: "2.31.0",
-				Purl:    pointer.Ptr("pkg:pypi/requests@2.31.0"),
+				Purl:    new("pkg:pypi/requests@2.31.0"),
 			}},
 		},
 		GenerationTime: time.Unix(1700000000, 0),
@@ -111,10 +110,10 @@ func twoPackageImage(t *testing.T) *workloadmeta.ContainerImageMetadata {
 	img := graceImage(t, workloadmeta.Success)
 	img.SBOM = mustCompressSBOM(t, &workloadmeta.SBOM{
 		CycloneDXBOM: &cyclonedx_v1_4.Bom{
-			SerialNumber: pointer.Ptr(fileUsageSerial),
+			SerialNumber: new(fileUsageSerial),
 			Components: []*cyclonedx_v1_4.Component{
-				{BomRef: pointer.Ptr("bash"), Name: "bash", Version: "5.2.15-2", Purl: pointer.Ptr("pkg:deb/debian/bash@5.2.15-2?arch=amd64")},
-				{BomRef: pointer.Ptr("python3"), Name: "python3", Version: "3.11.2-1", Purl: pointer.Ptr("pkg:deb/debian/python3@3.11.2-1?arch=amd64")},
+				{BomRef: new("bash"), Name: "bash", Version: "5.2.15-2", Purl: new("pkg:deb/debian/bash@5.2.15-2?arch=amd64")},
+				{BomRef: new("python3"), Name: "python3", Version: "3.11.2-1", Purl: new("pkg:deb/debian/python3@3.11.2-1?arch=amd64")},
 			},
 		},
 		GenerationTime: time.Unix(1700000000, 0),
@@ -228,7 +227,7 @@ func TestImageSBOMStampedWithFileUsage(t *testing.T) {
 		p.processFileUsage()
 		require.Len(t, p.pendingFileUsage, 1)
 
-		gone := &workloadmeta.Container{EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "gone"}}
+		gone := &workloadmeta.Container{Kind: workloadmeta.KindContainer, ID: "gone"}
 		store.Set(gone)
 		notify(p, store, workloadmeta.Event{Type: workloadmeta.EventTypeUnset, Entity: gone})
 		assert.Empty(t, p.pendingFileUsage)
@@ -317,11 +316,11 @@ func TestImageSBOMStampedWithFileUsage(t *testing.T) {
 		p.processFileUsage()
 		receiveSBOM(t, sent)
 		second := "sha256:" + strings.Repeat("b", 64)
-		store.Set(&workloadmeta.ContainerImageMetadata{EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainerImageMetadata, ID: second}})
+		store.Set(&workloadmeta.ContainerImageMetadata{Kind: workloadmeta.KindContainerImageMetadata, ID: second})
 		store.Set(&workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "second"},
-			Image:    workloadmeta.ContainerImage{ID: second},
-			State:    workloadmeta.ContainerState{Running: true},
+			Kind: workloadmeta.KindContainer, ID: "second",
+			Image: workloadmeta.ContainerImage{ID: second},
+			State: workloadmeta.ContainerState{Running: true},
 		})
 		p.goneFileUsage[graceImageID] = usage.Merge(bashRan(usage.KeyImage, graceImageID, "gone"), pythonRan(usage.KeyImage, graceImageID, "gone"))
 		p.goneFileUsage[second] = usage.Merge(bashRan(usage.KeyImage, second, "gone too"), pythonRan(usage.KeyImage, second, "gone too"))
@@ -346,7 +345,7 @@ func TestImageSBOMStampedWithFileUsage(t *testing.T) {
 		runGraceImage(store)
 		notify(p, store, set(indexedImage(t)))
 		idle := "sha256:" + strings.Repeat("b", 64)
-		store.Set(&workloadmeta.ContainerImageMetadata{EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainerImageMetadata, ID: idle}})
+		store.Set(&workloadmeta.ContainerImageMetadata{Kind: workloadmeta.KindContainerImageMetadata, ID: idle})
 		p.goneFileUsage[graceImageID] = pythonRan(usage.KeyImage, graceImageID, "gone")
 		p.usageStream.Set(bashRan(usage.KeyImage, idle))
 
@@ -365,9 +364,9 @@ func TestImageSBOMStampedWithFileUsage(t *testing.T) {
 		notify(p, store, set(twoPackageImage(t)))
 		ctr := func(id string) *workloadmeta.Container {
 			return &workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: id},
-				Image:    workloadmeta.ContainerImage{ID: graceImageID},
-				State:    workloadmeta.ContainerState{Running: true},
+				Kind: workloadmeta.KindContainer, ID: id,
+				Image: workloadmeta.ContainerImage{ID: graceImageID},
+				State: workloadmeta.ContainerState{Running: true},
 			}
 		}
 		a, b := ctr("a"), ctr("b")
@@ -394,9 +393,9 @@ func TestImageSBOMStampedWithFileUsage(t *testing.T) {
 		p, store, sent := newImageGraceProcessor(t)
 		img := indexedImage(t)
 		store.Set(&workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "container"},
-			Image:    workloadmeta.ContainerImage{ID: img.RepoDigests[0]},
-			State:    workloadmeta.ContainerState{Running: true},
+			Kind: workloadmeta.KindContainer, ID: "container",
+			Image: workloadmeta.ContainerImage{ID: img.RepoDigests[0]},
+			State: workloadmeta.ContainerState{Running: true},
 		})
 		notify(p, store, set(img))
 		p.usageStream.Set(bashRan(usage.KeyImage, graceImageID, "container"))
@@ -419,9 +418,9 @@ func TestImageSBOMStampedWithFileUsage(t *testing.T) {
 		notify(p, store, set(twoPackageImage(t)))
 		ctr := func(id string, running bool) *workloadmeta.Container {
 			return &workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: id},
-				Image:    workloadmeta.ContainerImage{ID: graceImageID},
-				State:    workloadmeta.ContainerState{Running: running},
+				Kind: workloadmeta.KindContainer, ID: id,
+				Image: workloadmeta.ContainerImage{ID: graceImageID},
+				State: workloadmeta.ContainerState{Running: running},
 			}
 		}
 		notify(p, store, set(ctr("a", true)), set(ctr("b", true)))
@@ -540,8 +539,8 @@ func (r fileUsageHostReport) UsageIndex() *usage.Index { return r.index }
 func newIndexedHostScan(createdAt time.Time) sbom.ScanResult {
 	result := newHostScan(createdAt)
 	report := result.Report.(hostReport)
-	report.bom.SerialNumber = pointer.Ptr(fileUsageSerial)
-	report.bom.Components[0].BomRef = pointer.Ptr("bash")
+	report.bom.SerialNumber = new(fileUsageSerial)
+	report.bom.Components[0].BomRef = new("bash")
 	var b usage.Builder
 	b.Add(usage.Component{BOMRef: "bash", Class: usage.ClassOS}, "/usr/bin/bash")
 	result.Report = fileUsageHostReport{hostReport: report, index: b.Build(fileUsageSerial, createdAt, createdAt)}
@@ -598,8 +597,8 @@ func newHostScanOf(createdAt time.Time, serial, purl, path string) sbom.ScanResu
 			hostReport: hostReport{
 				id: "sha256:" + serial,
 				bom: &cyclonedx_v1_4.Bom{
-					SerialNumber: pointer.Ptr(serial),
-					Components:   []*cyclonedx_v1_4.Component{{BomRef: pointer.Ptr("bash"), Name: "bash", Purl: pointer.Ptr(purl)}},
+					SerialNumber: new(serial),
+					Components:   []*cyclonedx_v1_4.Component{{BomRef: new("bash"), Name: "bash", Purl: new(purl)}},
 				},
 			},
 			index: b.Build(serial, createdAt, createdAt),

@@ -18,7 +18,7 @@ import (
 
 func createTestMultiInstanceConfig(name string, numInstances int) integration.Config {
 	instances := make([]integration.Data, 0, numInstances)
-	for i := 0; i < numInstances; i++ {
+	for i := range numInstances {
 		instances = append(instances, integration.Data(fmt.Sprintf(`host: "host%d"`, i)))
 	}
 	return integration.Config{

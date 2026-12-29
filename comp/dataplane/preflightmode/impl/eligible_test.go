@@ -16,6 +16,22 @@ import (
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 )
 
+// newPreflightConfig returns a config in which preflight mode runs, now that ADP defaults to on. Pre-flight mode will be removed shortly.
+func newPreflightConfig(t *testing.T) pkgconfigmodel.Config {
+	t.Helper()
+	cfg := configmock.New(t)
+	cfg.Set(DataPlaneEnabled, false, pkgconfigmodel.SourceDefault)
+	return cfg
+}
+
+// TestIsNotEligibleWithDefaultConfig checks that preflight mode does not run with the default
+// configuration, since ADP is now on by default.
+func TestIsNotEligibleWithDefaultConfig(t *testing.T) {
+	eligible, reason := isEligible(configmock.New(t))
+	assert.False(t, eligible)
+	assert.Contains(t, reason, DataPlaneEnabled)
+}
+
 func TestIsEligible(t *testing.T) {
 	tests := []struct {
 		name string
@@ -197,7 +213,7 @@ func TestIsEligible(t *testing.T) {
 			for k, v := range tt.env {
 				t.Setenv(k, v)
 			}
-			cfg := configmock.New(t)
+			cfg := newPreflightConfig(t)
 			if tt.setup != nil {
 				tt.setup(cfg)
 			}

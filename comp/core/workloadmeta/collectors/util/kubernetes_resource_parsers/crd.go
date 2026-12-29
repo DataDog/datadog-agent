@@ -42,15 +42,13 @@ func (p crdParser) Parse(obj interface{}) workloadmeta.Entity {
 			Kind: workloadmeta.KindCRD,
 			ID:   crd.Name, // CRD names are unique cluster-wide
 		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:        crd.Name,
-			Labels:      crd.Labels,
-			Namespace:   crd.Namespace,
-			Annotations: crd.Annotations,
-			UID:         string(crd.UID),
-		},
-		Group:   crd.Spec.Group,
-		Kind:    crd.Spec.Names.Kind,
-		Version: version,
+		Name:        crd.Name,
+		Labels:      crd.Labels,
+		Namespace:   crd.Namespace,
+		Annotations: crd.Annotations,
+		UID:         string(crd.UID),
+		Group:       crd.Spec.Group,
+		Kind:        crd.Spec.Names.Kind,
+		Version:     version,
 	}
 }

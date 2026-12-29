@@ -101,6 +101,7 @@ Run these checks on the final tree before each push, and commit the files that t
 - Can be autodiscovered via Kubernetes annotations/labels
 
 ### Configuration
+- Configuration access in paths covered by the `pkgconfigusage` depguard rule must use an injected config component or a `model.Reader` passed by the caller. See `.golangci.yml` for the covered paths; do not add legacy exceptions.
 - Main config: `datadog.yaml`
 - Check configs: `conf.d/<check_name>.d/conf.yaml`
 - Supports environment variable overrides with `DD_` prefix

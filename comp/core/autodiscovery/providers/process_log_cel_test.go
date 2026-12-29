@@ -62,10 +62,10 @@ cel_workload_exclude:
 
 	// Test 1: Process excluded by name
 	nginxProcess := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindProcess, ID: "123"},
-		Name:     "nginx",
-		Pid:      123,
-		Cmdline:  []string{"nginx", "-g", "daemon off;"},
+		Kind: workloadmeta.KindProcess, ID: "123",
+		Name:    "nginx",
+		Pid:     123,
+		Cmdline: []string{"nginx", "-g", "daemon off;"},
 		Service: &workloadmeta.Service{
 			GeneratedName: "nginx",
 			LogFiles:      []string{"/var/log/nginx.log"},
@@ -74,10 +74,10 @@ cel_workload_exclude:
 
 	// Test 2: Process with multiple log files - some excluded by extension
 	myappProcess := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindProcess, ID: "456"},
-		Name:     "myapp",
-		Pid:      456,
-		Cmdline:  []string{"myapp", "--config", "/etc/myapp.conf"},
+		Kind: workloadmeta.KindProcess, ID: "456",
+		Name:    "myapp",
+		Pid:     456,
+		Cmdline: []string{"myapp", "--config", "/etc/myapp.conf"},
 		Service: &workloadmeta.Service{
 			GeneratedName: "myapp",
 			LogFiles:      []string{"/var/log/app/service.log", "/var/log/app/app.debug.log", "/var/log/system.log"},
@@ -86,10 +86,10 @@ cel_workload_exclude:
 
 	// Test 3: Process that should be included (not nginx, has allowed log file)
 	javaProcess := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindProcess, ID: "789"},
-		Name:     "java",
-		Pid:      789,
-		Cmdline:  []string{"java", "-jar", "app.jar"},
+		Kind: workloadmeta.KindProcess, ID: "789",
+		Name:    "java",
+		Pid:     789,
+		Cmdline: []string{"java", "-jar", "app.jar"},
 		Service: &workloadmeta.Service{
 			GeneratedName: "java",
 			LogFiles:      []string{"/var/log/app/java.log"},

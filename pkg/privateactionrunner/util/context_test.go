@@ -16,7 +16,7 @@ import (
 )
 
 func TestHandleTimeoutErrorRequiresConfiguredTimeout(t *testing.T) {
-	ctx, cancel := context.WithDeadline(context.Background(), time.Time{})
+	ctx, cancel := context.WithDeadline(t.Context(), time.Time{})
 	defer cancel()
 	for _, timeout := range []time.Duration{-time.Second, 0} {
 		timedOut, err := HandleTimeoutError(ctx, context.DeadlineExceeded, timeout, log.FromContext(ctx))

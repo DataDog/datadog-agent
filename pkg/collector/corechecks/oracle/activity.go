@@ -62,14 +62,12 @@ func sendPayload(c *Check, payloadRows []OracleActivityRow, utcMs float64) error
 	}
 	log.Debugf("%s STIMESTAMP UNIX    %f", c.logPrompt, ts)
 	payload := ActivitySnapshot{
-		Metadata: Metadata{
-			Timestamp:        ts,
-			Host:             c.dbHostname,
-			DatabaseInstance: c.dbInstanceIdentifier,
-			Source:           common.IntegrationName,
-			DBMType:          "activity",
-			DDAgentVersion:   c.agentVersion,
-		},
+		Timestamp:          ts,
+		Host:               c.dbHostname,
+		DatabaseInstance:   c.dbInstanceIdentifier,
+		Source:             common.IntegrationName,
+		DBMType:            "activity",
+		DDAgentVersion:     c.agentVersion,
 		CollectionInterval: collectionInterval,
 		Tags:               c.tags,
 		OracleActivityRows: payloadRows,

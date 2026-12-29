@@ -10,7 +10,6 @@ import (
 	"maps"
 
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
@@ -89,7 +88,7 @@ func (suite *AutoscalingTestSuite) TestUpdateAutoscalerLimits() {
 			client := fake.NewSimpleClientset()
 			if test.hpaExists {
 				client = fake.NewSimpleClientset(&autoscalingv2.HorizontalPodAutoscaler{
-					ObjectMeta: metav1.ObjectMeta{Name: hpaName, Namespace: namespace},
+					Name: hpaName, Namespace: namespace,
 					Spec: autoscalingv2.HorizontalPodAutoscalerSpec{
 						MinReplicas: &minimumReplicas,
 						MaxReplicas: 10,

@@ -41,7 +41,7 @@ func NewDatadogCSIDriver(e config.Env, kubeProvider *kubernetes.Provider, csiDri
 			return err
 		}
 		opts = append(opts, utils.PulumiDependsOn(imgPullSecret))
-		reg := strings.SplitN(e.ImagePullRegistry(), ",", 2)[0]
+		reg, _, _ := strings.Cut(e.ImagePullRegistry(), ",")
 		csiRepo = reg + "/dockerhub/datadog/csi-driver"
 		registrarRepo = reg + "/sig-storage/csi-node-driver-registrar"
 	}

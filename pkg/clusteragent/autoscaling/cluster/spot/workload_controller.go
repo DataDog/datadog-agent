@@ -38,14 +38,14 @@ var spotWorkloadResources = []workloadResource{
 		kind: kubernetes.DeploymentKind,
 		gvr:  schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"},
 		newObject: func(namespace, name string) runtime.Object {
-			return &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name}}
+			return &appsv1.Deployment{Namespace: namespace, Name: name}
 		},
 	},
 	{
 		kind: kubernetes.StatefulSetKind,
 		gvr:  schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "statefulsets"},
 		newObject: func(namespace, name string) runtime.Object {
-			return &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name}}
+			return &appsv1.StatefulSet{Namespace: namespace, Name: name}
 		},
 	},
 }

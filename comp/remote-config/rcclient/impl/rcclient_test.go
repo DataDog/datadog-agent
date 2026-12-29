@@ -108,7 +108,7 @@ func TestRCClientCreate(t *testing.T) {
 		fx.Provide(func() ipc.Component { return ipcmock.New(t) }),
 	)
 	assert.NoError(t, err)
-	t.Cleanup(func() { app.Stop(context.Background()) }) //nolint:errcheck
+	t.Cleanup(func() { app.Stop(context.Background()) }) //nolint:errcheck,usetesting
 	assert.NotNil(t, deps.Comp)
 	assert.NotNil(t, deps.Comp.(*rcClient).client)
 }

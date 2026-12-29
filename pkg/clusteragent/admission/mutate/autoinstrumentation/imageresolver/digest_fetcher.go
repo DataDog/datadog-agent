@@ -35,12 +35,10 @@ func (h *httpDigestFetcher) buildManifestRequest(ref string) (*http.Request, err
 	repoAndTag := strings.Join(parts[1:], "/")
 
 	// DEV: Split from the right to handle registries with ports (e.g., registry.io:5000/repo:tag)
-	lastColon := strings.LastIndex(repoAndTag, ":")
-	if lastColon == -1 {
+	repository, tag, ok := strings.CutLast(repoAndTag, ":")
+	if !ok {
 		return nil, fmt.Errorf("invalid image reference, missing tag: %s", ref)
 	}
-	repository := repoAndTag[:lastColon]
-	tag := repoAndTag[lastColon+1:]
 
 	// DEV: Docker Hub uses registry-1.docker.io for API calls
 	if registry == "docker.io" {

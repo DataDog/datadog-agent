@@ -6,9 +6,10 @@
 package namespace
 
 import (
-	"github.com/stretchr/testify/assert"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
 )
 
 func TestValidateNamespace(t *testing.T) {

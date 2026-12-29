@@ -371,7 +371,7 @@ func TestHasHandshakeTags(t *testing.T) {
 	if empty.HasHandshakeTags() {
 		t.Error("empty tags reported as handshake tags")
 	}
-	typ := reflect.TypeOf(Tags{})
+	typ := reflect.TypeFor[Tags]()
 	for i := 0; i < typ.NumField(); i++ {
 		name := typ.Field(i).Name
 		t.Run(name, func(t *testing.T) {

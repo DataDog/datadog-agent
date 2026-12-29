@@ -61,7 +61,7 @@ func receiveContextTestSyscall(t *testing.T, ctx *CWSPtracerCtx) *ebpfless.Sysca
 func contextTestOpen() *ebpfless.SyscallMsg {
 	return &ebpfless.SyscallMsg{
 		Type: ebpfless.SyscallTypeOpen,
-		Open: &ebpfless.OpenSyscallMsg{FileSyscallMsg: ebpfless.FileSyscallMsg{Filename: "/first-file"}},
+		Open: &ebpfless.OpenSyscallMsg{Filename: "/first-file"},
 	}
 }
 

@@ -8,13 +8,11 @@
 package executors
 
 import (
-	"context"
 	"testing"
 
 	kubeactions "github.com/DataDog/agent-payload/v5/kubeactions"
 	"github.com/stretchr/testify/assert"
 	appsv1 "k8s.io/api/apps/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	k8stypes "k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 )
@@ -22,11 +20,9 @@ import (
 func TestPatchStatefulSetExecutor_ScaleReplicas(t *testing.T) {
 	replicas := int32(2)
 	statefulset := &appsv1.StatefulSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "my-statefulset",
-			Namespace: "default",
-			UID:       k8stypes.UID("sts-uid-123"),
-		},
+		Name:      "my-statefulset",
+		Namespace: "default",
+		UID:       k8stypes.UID("sts-uid-123"),
 		Spec: appsv1.StatefulSetSpec{
 			Replicas: &replicas,
 		},
@@ -51,18 +47,16 @@ func TestPatchStatefulSetExecutor_ScaleReplicas(t *testing.T) {
 		},
 	}
 
-	result := executor.Execute(context.Background(), action)
+	result := executor.Execute(t.Context(), action)
 	assert.Equal(t, "success", result.Status)
 	assert.Contains(t, result.Message, "patched")
 }
 
 func TestPatchStatefulSetExecutor_UIDMismatch(t *testing.T) {
 	statefulset := &appsv1.StatefulSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "my-statefulset",
-			Namespace: "default",
-			UID:       k8stypes.UID("real-uid"),
-		},
+		Name:      "my-statefulset",
+		Namespace: "default",
+		UID:       k8stypes.UID("real-uid"),
 	}
 
 	clientset := fake.NewSimpleClientset(statefulset)
@@ -84,7 +78,7 @@ func TestPatchStatefulSetExecutor_UIDMismatch(t *testing.T) {
 		},
 	}
 
-	result := executor.Execute(context.Background(), action)
+	result := executor.Execute(t.Context(), action)
 	assert.Equal(t, "failed", result.Status)
 	assert.Contains(t, result.Message, "UID mismatch")
 }
@@ -107,7 +101,7 @@ func TestPatchStatefulSetExecutor_MissingPatch(t *testing.T) {
 		},
 	}
 
-	result := executor.Execute(context.Background(), action)
+	result := executor.Execute(t.Context(), action)
 	assert.Equal(t, "failed", result.Status)
 	assert.Contains(t, result.Message, "patch is required")
 }
@@ -132,7 +126,7 @@ func TestPatchStatefulSetExecutor_NotFound(t *testing.T) {
 		},
 	}
 
-	result := executor.Execute(context.Background(), action)
+	result := executor.Execute(t.Context(), action)
 	assert.Equal(t, "failed", result.Status)
 	assert.Contains(t, result.Message, "failed to get statefulset")
 }

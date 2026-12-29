@@ -859,11 +859,9 @@ func TestStartPodStoreOnGate(t *testing.T) {
 	testPodUID := "test-pod-uid"
 
 	client := fakeclientset.NewClientset(&corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-pod",
-			Namespace: "default",
-			UID:       types.UID(testPodUID),
-		},
+		Name:      "test-pod",
+		Namespace: "default",
+		UID:       types.UID(testPodUID),
 	})
 
 	gate := autoscalinggate.New()
@@ -880,7 +878,7 @@ func TestStartPodStoreOnGate(t *testing.T) {
 		autoscalingGate: gate,
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
 	done := make(chan struct{})

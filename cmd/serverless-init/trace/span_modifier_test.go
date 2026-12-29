@@ -129,14 +129,14 @@ func TestCloudRunJobsSpanModifier_ConcurrentAccess(t *testing.T) {
 	// Create multiple root spans
 	const numSpans = 100
 	spans := make([]*pb.Span, numSpans)
-	for i := 0; i < numSpans; i++ {
+	for i := range numSpans {
 		spans[i] = InitSpan("user-service", "operation", "resource", "web", time.Now().UnixNano(), map[string]string{})
 		spans[i].ParentID = 0
 	}
 
 	// Modify spans concurrently
 	var wg sync.WaitGroup
-	for i := 0; i < numSpans; i++ {
+	for i := range numSpans {
 		wg.Add(1)
 		go func(span *pb.Span) {
 			defer wg.Done()

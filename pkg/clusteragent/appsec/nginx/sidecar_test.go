@@ -38,17 +38,13 @@ func newTestNginxSidecarPattern(t *testing.T) (*nginxSidecarPattern, *dynamicfak
 	)
 
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Nginx: appsecconfig.Nginx{
-				InitImage:       "datadog/ingress-nginx-injection",
-				ModuleMountPath: "/modules_mount",
-				InitRunAsUser:   101,
-				InitRunAsGroup:  82,
-			},
+		Nginx: appsecconfig.Nginx{
+			InitImage:       "datadog/ingress-nginx-injection",
+			ModuleMountPath: "/modules_mount",
+			InitRunAsUser:   101,
+			InitRunAsGroup:  82,
 		},
-		Injection: appsecconfig.Injection{
-			CommonAnnotations: map[string]string{},
-		},
+		CommonAnnotations: map[string]string{},
 	}
 
 	base := &nginxInjectionPattern{
@@ -65,13 +61,11 @@ func newTestNginxSidecarPattern(t *testing.T) (*nginxSidecarPattern, *dynamicfak
 
 func newControllerPod(name, namespace, image string) *corev1.Pod {
 	return &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: namespace,
-			Labels: map[string]string{
-				"app.kubernetes.io/name":      "ingress-nginx",
-				"app.kubernetes.io/component": "controller",
-			},
+		Name:      name,
+		Namespace: namespace,
+		Labels: map[string]string{
+			"app.kubernetes.io/name":      "ingress-nginx",
+			"app.kubernetes.io/component": "controller",
 		},
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{
@@ -117,11 +111,9 @@ func TestIsPodEligible(t *testing.T) {
 		{
 			name: "wrong name label",
 			pod: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Labels: map[string]string{
-						"app.kubernetes.io/name":      "traefik",
-						"app.kubernetes.io/component": "controller",
-					},
+				Labels: map[string]string{
+					"app.kubernetes.io/name":      "traefik",
+					"app.kubernetes.io/component": "controller",
 				},
 			},
 			expected: false,
@@ -129,10 +121,8 @@ func TestIsPodEligible(t *testing.T) {
 		{
 			name: "missing component label",
 			pod: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Labels: map[string]string{
-						"app.kubernetes.io/name": "ingress-nginx",
-					},
+				Labels: map[string]string{
+					"app.kubernetes.io/name": "ingress-nginx",
 				},
 			},
 			expected: false,
@@ -140,11 +130,9 @@ func TestIsPodEligible(t *testing.T) {
 		{
 			name: "already injected controller pod is still eligible",
 			pod: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Labels: map[string]string{
-						"app.kubernetes.io/name":      "ingress-nginx",
-						"app.kubernetes.io/component": "controller",
-					},
+				Labels: map[string]string{
+					"app.kubernetes.io/name":      "ingress-nginx",
+					"app.kubernetes.io/component": "controller",
 				},
 				Spec: corev1.PodSpec{
 					InitContainers: []corev1.Container{
@@ -643,12 +631,8 @@ func newTestNginxSidecarPatternWithConfig(t *testing.T, nginx appsecconfig.Nginx
 		},
 	)
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Nginx: nginx,
-		},
-		Injection: appsecconfig.Injection{
-			CommonAnnotations: map[string]string{},
-		},
+		Nginx:             nginx,
+		CommonAnnotations: map[string]string{},
 	}
 	base := &nginxInjectionPattern{
 		client: client,

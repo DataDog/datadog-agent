@@ -35,7 +35,6 @@ dd_agent_go_test(
     include_default = False,
     deps = [
         "//comp/core",
-        "//comp/core/autodiscovery/common/types",
         "//comp/core/tagger/fx-mock",
         "//comp/core/tagger/types",
         "//comp/core/workloadfilter/fx-mock",

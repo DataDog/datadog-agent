@@ -8,6 +8,7 @@ package redact
 import (
 	"encoding/json"
 	"io"
+	"maps"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -30,9 +31,7 @@ func ScrubCRManifest(r *unstructured.Unstructured, scrubber *DataScrubber) {
 		}
 	}
 	scrubMap(fields, scrubber, false)
-	for key, value := range fields {
-		r.Object[key] = value
-	}
+	maps.Copy(r.Object, fields)
 }
 
 // scrubDatadogGenericResourceJSONSpec applies normal CR scrubbing to the JSON

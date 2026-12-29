@@ -55,24 +55,18 @@ func newMockStore(t *testing.T) workloadmetamock.Mock {
 
 func setSelfPod(mockStore workloadmetamock.Mock, owners []workloadmeta.KubernetesPodOwner) {
 	mockStore.Set(&workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   "self-pod-uid",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      testPodName,
-			Namespace: testNamespace,
-		},
-		Owners: owners,
+		Kind:      workloadmeta.KindKubernetesPod,
+		ID:        "self-pod-uid",
+		Name:      testPodName,
+		Namespace: testNamespace,
+		Owners:    owners,
 	})
 }
 
 func setSelfContainer(mockStore workloadmetamock.Mock) {
 	mockStore.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   testContainerID,
-		},
+		Kind: workloadmeta.KindContainer,
+		ID:   testContainerID,
 		Owner: &workloadmeta.EntityID{
 			Kind: workloadmeta.KindKubernetesPod,
 			ID:   "self-pod-uid",
@@ -227,7 +221,7 @@ func TestDeploymentID_ResolvedOnce(t *testing.T) {
 	assert.Equal(t, "daemonset-uid-123", s.DeploymentID())
 
 	mockStore.Unset(&workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "self-pod-uid"},
+		Kind: workloadmeta.KindKubernetesPod, ID: "self-pod-uid",
 	})
 
 	// Cached from the first resolution; does not re-query workloadmeta.
@@ -429,7 +423,7 @@ func TestIdentityWithContextWaitsForReadiness(t *testing.T) {
 					assert.Empty(t, test.report(s))
 					reportWait <- time.Since(start)
 				}()
-				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 				defer cancel()
 				assert.Equal(t, "identity", test.resolve(s, ctx))
 				assert.Equal(t, 2200*time.Millisecond, time.Since(start))
@@ -457,7 +451,7 @@ func TestIdentityWithContextStopsWaiting(t *testing.T) {
 						func() (string, error) { return "", errors.New("not ready") },
 						func() (string, error) { return "", errors.New("unused") },
 					)
-					ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+					ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 					defer cancel()
 					wantWait := 10 * time.Second
 					if cancelEarly {

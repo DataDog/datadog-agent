@@ -12,12 +12,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	pkgconfighelper "github.com/DataDog/datadog-agent/pkg/config/helper"
 	"os"
 	"os/exec"
 	"strconv"
 	"strings"
 	"time"
+
+	pkgconfighelper "github.com/DataDog/datadog-agent/pkg/config/helper"
 
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	pbgo "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"

@@ -25,10 +25,8 @@ import (
 
 func newAPMDDI(crName, crNamespace, targetKind, targetName string, apm *datadoghq.DatadogInstrumentationAPMConfig) *datadoghq.DatadogInstrumentation {
 	return &datadoghq.DatadogInstrumentation{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      crName,
-			Namespace: crNamespace,
-		},
+		Name:      crName,
+		Namespace: crNamespace,
 		Spec: datadoghq.DatadogInstrumentationSpec{
 			TargetRef: autoscalingv2.CrossVersionObjectReference{
 				Kind: targetKind,
@@ -260,7 +258,7 @@ func TestAPMHandlerHandle(t *testing.T) {
 				tt.setup(t, h)
 			}
 
-			status, err := h.Handle(context.Background(), tt.event, tt.cr)
+			status, err := h.Handle(t.Context(), tt.event, tt.cr)
 			require.NoError(t, err)
 			require.Equal(t, apmReadyConditionType, status.Type)
 			require.Equal(t, tt.wantStatus, status.Status)

@@ -133,8 +133,8 @@ func TestLoadTestbenchParamsAnomalyCutoff(t *testing.T) {
 		want *bool
 	}{
 		{"default", `{"components":{}}`, nil},
-		{"enabled", `{"anomaly_cutoff":true,"components":{}}`, ptrBool(true)},
-		{"disabled", `{"anomaly_cutoff":false,"components":{}}`, ptrBool(false)},
+		{"enabled", `{"anomaly_cutoff":true,"components":{}}`, new(true)},
+		{"disabled", `{"anomaly_cutoff":false,"components":{}}`, new(false)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "params.json")
@@ -148,8 +148,6 @@ func TestLoadTestbenchParamsAnomalyCutoff(t *testing.T) {
 		})
 	}
 }
-
-func ptrBool(v bool) *bool { return &v }
 
 type workflowResetRecorder struct {
 	observerimpl.DebugView
@@ -182,12 +180,15 @@ func TestWorkflowSurvivesTestbenchReset(t *testing.T) {
 		for _, settings := range recorder.settings {
 			require.True(t, settings.UseMetricPipeline)
 		}
+		sawLogFailure := false
 		for _, entry := range tb.catalogEntries() {
 			if entry.Kind == "detector" {
 				require.Equal(t, observerimpl.LogFailureDetectorName, entry.Name,
 					"only log_failure is a UI-visible detector in metric pipeline mode")
+				sawLogFailure = true
 			}
 		}
+		require.True(t, sawLogFailure, "log_failure stays visible as a control in metric pipeline mode")
 	}
 }
 
