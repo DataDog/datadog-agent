@@ -46,6 +46,13 @@ new-e2e-agent-platform-aix-ppc64:
   # staging bucket instead (see AIX_TEST_VERSION below). Without a needs block
   # the job inherits .aix_remote's needs, i.e. setup_agent_version only.
   variables:
+    # Match .new_e2e_template's runner resources: without an explicit request
+    # the VPA floors the pod's memory and the bazel server JVM runs out of heap
+    # while building the suites.
+    KUBERNETES_MEMORY_REQUEST: 12Gi
+    KUBERNETES_MEMORY_LIMIT: 16Gi
+    KUBERNETES_CPU_REQUEST: 6
+    KUBERNETES_CPU_LIMIT: 8
     FETCH_SECRET_USE_CI_IDENTITIES: "true"
     E2E_PROFILE: "ci"
     TARGETS: "./tests/agent-platform/tests"
