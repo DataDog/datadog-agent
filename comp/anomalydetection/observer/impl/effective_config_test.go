@@ -468,6 +468,41 @@ func TestStablePipelineEffectiveConfigRoundTrip(t *testing.T) {
 	assertDetectorBlocksCovered(t, reflect.TypeFor[StablePipelineConfig](), covered)
 }
 
+func TestReadStablePipelineConfig_CalmSeriesGate(t *testing.T) {
+	cfg := configmock.NewFromYAML(t, `
+anomaly_detection:
+  metric_pipeline:
+    stable:
+      calm_series_gate:
+        enabled: false
+        ttl: 25
+        mad_multiplier: 2.5
+        max_calm_z: 4.0
+        tail_len: 8
+`)
+
+	stable, err := readStablePipelineConfig(cfg)
+	require.NoError(t, err)
+	require.NotNil(t, stable)
+	require.NotNil(t, stable.CalmSeriesGate)
+	require.NotNil(t, stable.CalmSeriesGate.Enabled)
+	require.False(t, *stable.CalmSeriesGate.Enabled)
+	require.Equal(t, 25, stable.CalmSeriesGate.TTL)
+	require.Equal(t, 2.5, stable.CalmSeriesGate.MADMultiplier)
+	require.Equal(t, 4.0, stable.CalmSeriesGate.MaxCalmZ)
+	require.Equal(t, 8, stable.CalmSeriesGate.TailLen)
+
+	badCfg := configmock.NewFromYAML(t, `
+anomaly_detection:
+  metric_pipeline:
+    stable:
+      calm_series_gate:
+        unknown_key: 1
+`)
+	_, err = readStablePipelineConfig(badCfg)
+	require.Error(t, err)
+}
+
 func TestLinearPipelineEffectiveConfigRoundTrip(t *testing.T) {
 	scanMW := perturbConfig(t, LinearScanMWConfig{MinPoints: 40, MaxPoints: 90, MinSegment: 8}, nil).(LinearScanMWConfig)
 	holt := perturbConfig(t, LinearHoltResidualConfig{WarmupPoints: 18, ResidualWindow: 45}, nil).(LinearHoltResidualConfig)

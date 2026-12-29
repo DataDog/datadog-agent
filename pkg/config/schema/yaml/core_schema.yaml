@@ -6255,6 +6255,34 @@ properties:
                 comment: Minimum relative change between pre/post medians required for
                   stable-series ScanMW anomalies. 0 disables the gate.
                 minimum: 0
+              calm_series_gate:
+                node_type: section
+                type: object
+                properties:
+                  enabled:
+                    node_type: setting
+                    type: boolean
+                    default: true
+                  ttl:
+                    node_type: setting
+                    type: integer
+                    default: 40
+                    minimum: 1
+                  mad_multiplier:
+                    node_type: setting
+                    type: number
+                    default: 2.0
+                    minimum: 0
+                  max_calm_z:
+                    node_type: setting
+                    type: number
+                    default: 3.5
+                    minimum: 0
+                  tail_len:
+                    node_type: setting
+                    type: integer
+                    default: 0
+                    minimum: 0
               scanmw:
                 node_type: section
                 type: object
