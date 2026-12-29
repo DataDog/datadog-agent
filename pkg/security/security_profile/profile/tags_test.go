@@ -101,6 +101,32 @@ func TestMergeInstanceTags(t *testing.T) {
 		"pod_name:pod-1",
 		"pod_phase:succeeded",
 	}))
+
+	// Multi-valued instance tags (e.g. multiple kube_ownerref_name ownerReferences on a pod)
+	// must all be preserved without overwriting each other, and HasNewInstanceTags must converge.
+	multiOwnerRaw := []string{
+		"pod_name:pod-1",
+		"pod_phase:pending",
+		"kube_ownerref_name:rs-owner",
+		"kube_ownerref_name:model-owner",
+	}
+	multi := FilterInstanceTags(multiOwnerRaw)
+	assert.False(t, HasNewInstanceTags(multi, multiOwnerRaw))
+	multiOwnerRunning := []string{
+		"pod_name:pod-1",
+		"pod_phase:running",
+		"kube_ownerref_name:rs-owner",
+		"kube_ownerref_name:model-owner",
+	}
+	assert.True(t, HasNewInstanceTags(multi, multiOwnerRunning))
+	multi = MergeInstanceTags(multi, multiOwnerRunning)
+	assert.ElementsMatch(t, []string{
+		"pod_name:pod-1",
+		"pod_phase:running",
+		"kube_ownerref_name:rs-owner",
+		"kube_ownerref_name:model-owner",
+	}, multi)
+	assert.False(t, HasNewInstanceTags(multi, multiOwnerRunning), "HasNewInstanceTags must converge with multi-valued instance tags")
 }
 
 func TestVersionContextAddTagsFiltersInstanceTags(t *testing.T) {
