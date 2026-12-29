@@ -206,8 +206,8 @@ func (gate *CalmSeriesGate) IsSleeping(ref observer.SeriesRef) bool {
 	return ok
 }
 
-// ComputeBounds evaluates the 3-tier sleep rules on a non-firing ScanMW window.
-func (gate *CalmSeriesGate) ComputeBounds(sorted []scanIndexedValue, rawValues []float64, bestZAbs float64) (calmSleepBounds, bool) {
+// computeBounds evaluates the 3-tier sleep rules on a non-firing ScanMW window.
+func (gate *CalmSeriesGate) computeBounds(sorted []scanIndexedValue, rawValues []float64, bestZAbs float64) (calmSleepBounds, bool) {
 	if gate == nil || !gate.enabled || len(sorted) == 0 {
 		return calmSleepBounds{}, false
 	}

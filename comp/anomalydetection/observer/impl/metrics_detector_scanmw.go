@@ -259,7 +259,7 @@ func (d *ScanMWDetector) Detect(storage observer.StorageReader, dataTime int64, 
 				d.calmGate.Wake(ref)
 			}
 		} else if d.calmGate != nil {
-			if bounds, ok := d.calmGate.ComputeBounds(d.workspace.indexed[:len(d.scanBuf)], d.workspace.values[:len(d.scanBuf)], bestZAbs); ok {
+			if bounds, ok := d.calmGate.computeBounds(d.workspace.indexed[:len(d.scanBuf)], d.workspace.values[:len(d.scanBuf)], bestZAbs); ok {
 				d.calmGate.PutToSleep(ref, bounds, d.scanBuf[len(d.scanBuf)-1].Timestamp)
 			}
 		}

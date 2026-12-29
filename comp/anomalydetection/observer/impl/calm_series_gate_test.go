@@ -129,7 +129,7 @@ func TestCalmSeriesGateComputeBounds(t *testing.T) {
 
 	// Tier 1: exact constant.
 	constRaw := []float64{42, 42, 42, 42, 42, 42}
-	bounds, ok := gate.ComputeBounds(makeSortedScanValues(constRaw), constRaw, 0)
+	bounds, ok := gate.computeBounds(makeSortedScanValues(constRaw), constRaw, 0)
 	require.True(t, ok)
 	assert.Equal(t, calmConst, bounds.mode)
 	assert.Equal(t, 42.0, bounds.low)
@@ -138,7 +138,7 @@ func TestCalmSeriesGateComputeBounds(t *testing.T) {
 
 	// Tier 2: positive relative box (spread < 5%).
 	relPosRaw := []float64{100, 101, 102, 103, 101, 102}
-	bounds, ok = gate.ComputeBounds(makeSortedScanValues(relPosRaw), relPosRaw, 5.0)
+	bounds, ok = gate.computeBounds(makeSortedScanValues(relPosRaw), relPosRaw, 5.0)
 	require.True(t, ok)
 	assert.Equal(t, calmRelBox, bounds.mode)
 	assert.Equal(t, 0, bounds.ttl)
@@ -148,7 +148,7 @@ func TestCalmSeriesGateComputeBounds(t *testing.T) {
 
 	// Tier 2: negative relative box.
 	relNegRaw := []float64{-103, -101, -100, -102, -101}
-	bounds, ok = gate.ComputeBounds(makeSortedScanValues(relNegRaw), relNegRaw, 5.0)
+	bounds, ok = gate.computeBounds(makeSortedScanValues(relNegRaw), relNegRaw, 5.0)
 	require.True(t, ok)
 	assert.Equal(t, calmRelBox, bounds.mode)
 	assert.Equal(t, 0, bounds.ttl)
@@ -157,24 +157,24 @@ func TestCalmSeriesGateComputeBounds(t *testing.T) {
 
 	// Tier 2 skipped when zero-crossing, falls through to Tier 3 MAD.
 	zeroCrossRaw := []float64{-1, 0, 1, 0, 1, 0, 1, 0}
-	bounds, ok = gate.ComputeBounds(makeSortedScanValues(zeroCrossRaw), zeroCrossRaw, 1.5)
+	bounds, ok = gate.computeBounds(makeSortedScanValues(zeroCrossRaw), zeroCrossRaw, 1.5)
 	require.True(t, ok)
 	assert.Equal(t, calmMAD, bounds.mode)
 	assert.Equal(t, 40, bounds.ttl)
 
 	// Tier 3 rejected when bestZAbs exceeds MaxCalmZ.
 	noisyRaw := []float64{10, 20, 10, 20, 10, 20}
-	_, ok = gate.ComputeBounds(makeSortedScanValues(noisyRaw), noisyRaw, 3.6)
+	_, ok = gate.computeBounds(makeSortedScanValues(noisyRaw), noisyRaw, 3.6)
 	assert.False(t, ok)
 
 	// Tier 3 tail check rejects when a recent tail point is outside MAD bounds.
 	tailOutRaw := []float64{40, 41, 40, 41, 40, 41, 40, 41, 40, 41, 40, 60}
-	_, ok = gate.ComputeBounds(makeSortedScanValues(tailOutRaw), tailOutRaw, 1.0)
+	_, ok = gate.computeBounds(makeSortedScanValues(tailOutRaw), tailOutRaw, 1.0)
 	assert.False(t, ok)
 
 	// Tier 3 accepts when outlier is before the tail window.
 	oldOutRaw := []float64{60, 40, 41, 40, 41, 40, 41, 40, 41, 40, 41, 40}
-	bounds, ok = gate.ComputeBounds(makeSortedScanValues(oldOutRaw), oldOutRaw, 1.0)
+	bounds, ok = gate.computeBounds(makeSortedScanValues(oldOutRaw), oldOutRaw, 1.0)
 	require.True(t, ok)
 	assert.Equal(t, calmMAD, bounds.mode)
 	assert.LessOrEqual(t, bounds.low, 40.0)
