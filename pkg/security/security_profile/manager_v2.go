@@ -1816,7 +1816,14 @@ func (m *ManagerV2) insertEvent(event *model.Event, imageTag string, hasImageTag
 		return nil, false, false, nil
 	}
 
-	instanceSelector := cgroupModel.WorkloadSelector{Image: selector.Image, Tag: imageTag}
+	// Leave instanceSelector.Tag empty when imageTag is only the "latest" fallback so a
+	// subsequent event with a resolved image_tag can upgrade the instance's association,
+	// while a genuine image_tag:latest stays pinned to "latest".
+	instanceTag := ""
+	if hasImageTag {
+		instanceTag = imageTag
+	}
+	instanceSelector := cgroupModel.WorkloadSelector{Image: selector.Image, Tag: instanceTag}
 	workloadID := getWorkloadIDFromEvent(event)
 	cacheEntry := m.getCacheEntryForEvent(event, workloadID)
 

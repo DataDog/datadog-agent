@@ -87,13 +87,24 @@ func (ctx *VersionContext) AddTags(tags []string) {
 	}
 }
 
-func appendMissingTags(dst []string, tags []string) []string {
+func appendMissingTagsWithSet(dst []string, seen map[string]struct{}, tags []string) []string {
 	for _, tag := range tags {
-		if tag != "" && !slices.Contains(dst, tag) {
+		if tag == "" {
+			continue
+		}
+		if _, ok := seen[tag]; !ok {
+			seen[tag] = struct{}{}
 			dst = append(dst, tag)
 		}
 	}
 	return dst
+}
+
+func effectiveInstanceImageTag(tag string) string {
+	if tag == "" {
+		return "latest"
+	}
+	return tag
 }
 
 // EventTypeState defines an event type state
@@ -975,19 +986,29 @@ func (p *Profile) GetDumpTags() []string {
 }
 
 func (p *Profile) getDumpTags() []string {
-	var tags []string
-	for _, ctx := range p.getTimeOrderedVersionContexts() {
-		tags = appendMissingTags(tags, ctx.Tags)
-	}
+	ordered := p.getTimeOrderedVersionContexts()
 	p.InstancesLock.Lock()
+	defer p.InstancesLock.Unlock()
+
+	capacity := len(p.Instances) * 4
+	for _, ctx := range ordered {
+		capacity += len(ctx.Tags)
+	}
+	if capacity == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, capacity)
+	tags := make([]string, 0, capacity)
+	for _, ctx := range ordered {
+		tags = appendMissingTagsWithSet(tags, seen, ctx.Tags)
+	}
 	for _, inst := range p.Instances {
 		inst.RLock()
-		if _, ok := p.versionContexts[inst.Selector.Tag]; ok {
-			tags = appendMissingTags(tags, inst.Tags)
+		if _, ok := p.versionContexts[effectiveInstanceImageTag(inst.Selector.Tag)]; ok {
+			tags = appendMissingTagsWithSet(tags, seen, inst.Tags)
 		}
 		inst.RUnlock()
 	}
-	p.InstancesLock.Unlock()
 	return tags
 }
 
@@ -1158,16 +1179,23 @@ func (p *Profile) versionTagsLocked(imageTag string) ([]string, bool) {
 	if !ok {
 		return nil, false
 	}
-	tags := slices.Clone(ctx.Tags)
 	p.InstancesLock.Lock()
+	defer p.InstancesLock.Unlock()
+
+	if len(p.Instances) == 0 {
+		return slices.Clone(ctx.Tags), true
+	}
+	capacity := len(ctx.Tags) + len(p.Instances)*4
+	seen := make(map[string]struct{}, capacity)
+	tags := make([]string, 0, capacity)
+	tags = appendMissingTagsWithSet(tags, seen, ctx.Tags)
 	for _, inst := range p.Instances {
 		inst.RLock()
-		if inst.Selector.Tag == imageTag {
-			tags = appendMissingTags(tags, inst.Tags)
+		if effectiveInstanceImageTag(inst.Selector.Tag) == imageTag {
+			tags = appendMissingTagsWithSet(tags, seen, inst.Tags)
 		}
 		inst.RUnlock()
 	}
-	p.InstancesLock.Unlock()
 	return tags, true
 }
 
