@@ -173,7 +173,7 @@ func (p *Profile) ToSecurityProfileMessage(timeResolver *ktime.Resolver) *api.Se
 			FirstSeen:      ctx.FirstSeenNano,
 			LastSeen:       ctx.LastSeenNano,
 			EventTypeState: make(map[string]*api.EventTypeState),
-			Tags:           ctx.Tags,
+			Tags:           slices.Clone(ctx.Tags),
 		}
 		for et, state := range ctx.EventTypeState {
 			msgCtx.EventTypeState[et.String()] = &api.EventTypeState{

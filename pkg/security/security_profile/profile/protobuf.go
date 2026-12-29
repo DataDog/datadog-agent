@@ -330,6 +330,7 @@ func secDumpProtoToProfile(p *Profile, ad *adprotov1.SecDump) {
 
 	p.tags = make([]string, len(ad.Tags))
 	copy(p.tags, ad.Tags)
+	p.recomputeTagsHeapSizeLocked()
 
 	activity_tree.ProtoDecodeActivityTree(p.ActivityTree, ad.Tree)
 	activity_tree.ProtoDecodeMounts(p.ActivityTree, ad.Mounts)
@@ -465,12 +466,22 @@ func profileToSecurityProfileProtoForImageTag(p *Profile, imageTag string) (*adp
 		output.UnattributedActivity = activity_tree.UnattributedActivityToProtoForImageTag(p.ActivityTree, imageTag)
 	}
 
+	needShortImage := !p.isEnabled && p.shortImage != ""
 	for key, ctx := range p.versionContexts {
 		if imageTag != "" && key != imageTag {
 			continue
 		}
 		syscalls := ctx.Syscalls
 		persistedTags := FilterOutInstanceTags(ctx.Tags)
+		// Disable() clears ctx.Tags to free RAM, but short_image has no dedicated protobuf field
+		// and is recovered from ProfileContexts[*].Tags on startup scan and reload. Retain only
+		// that single bounded tag on one context so disabled profiles keep profile_short_image telemetry.
+		if needShortImage {
+			if utils.GetTagValue("short_image", persistedTags) == "" {
+				persistedTags = append(persistedTags, "short_image:"+p.shortImage)
+			}
+			needShortImage = false
+		}
 
 		outCtx := &adprotov1.ProfileContext{
 			FirstSeen:      ctx.FirstSeenNano,
@@ -524,13 +535,18 @@ func protoToSecurityProfile(output *Profile, input *adprotov1.SecurityProfile) {
 	output.SecurityContexts = protoToSecurityContexts(input.SecurityContexts)
 
 	for key, ctx := range input.ProfileContexts {
+		output.learnShortImage(ctx.Tags)
+		var loadedTags []string
+		if output.isEnabled {
+			loadedTags = FilterOutInstanceTags(ctx.Tags)
+		}
 		outCtx := &VersionContext{
 			FirstSeenNano:  ctx.FirstSeen,
 			LastSeenNano:   ctx.LastSeen,
 			LastEditNano:   ctx.LastSeen,
 			EventTypeState: make(map[model.EventType]*EventTypeState),
 			Syscalls:       make([]uint32, len(ctx.Syscalls)),
-			Tags:           FilterOutInstanceTags(ctx.Tags),
+			Tags:           loadedTags,
 		}
 		for evtType, evtState := range ctx.EventTypeState {
 			outCtx.EventTypeState[model.EventType(evtType)] = &EventTypeState{
@@ -539,9 +555,9 @@ func protoToSecurityProfile(output *Profile, input *adprotov1.SecurityProfile) {
 			}
 		}
 		copy(outCtx.Syscalls, ctx.Syscalls)
-		output.learnShortImage(outCtx.Tags)
 		output.versionContexts[key] = outCtx
 	}
+	output.recomputeTagsHeapSizeLocked()
 
 	activity_tree.ProtoDecodeActivityTree(output.ActivityTree, input.Tree)
 	activity_tree.ProtoDecodeMounts(output.ActivityTree, input.Mounts)

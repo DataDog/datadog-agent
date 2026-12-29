@@ -9,12 +9,14 @@
 package profile
 
 import (
+	"bytes"
 	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	adprotov1 "github.com/DataDog/agent-payload/v5/cws/dumpsv1"
 	"github.com/DataDog/datadog-agent/pkg/security/config"
 	cgroupModel "github.com/DataDog/datadog-agent/pkg/security/resolvers/cgroup/model"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
@@ -47,17 +49,30 @@ func processNodes(n int) []*activity_tree.ProcessNode {
 func TestProfile_DisabledStateIsPersisted(t *testing.T) {
 	selector := cgroupModel.WorkloadSelector{Image: "img", Tag: "v1"}
 
-	t.Run("disabled survives encode/decode", func(t *testing.T) {
+	t.Run("disabled survives encode/decode and preserves short_image", func(t *testing.T) {
 		src := New(WithWorkloadSelector(selector))
+		src.EnsureVersion("v1", []string{"image_name:gcr.io/org/app", "image_tag:v1", "short_image:app", "custom_tag:drop-me"}, 4)
 		src.Disable()
 		require.False(t, src.IsEnabled())
+		require.Equal(t, "app", src.ShortImage())
 
 		buf, err := src.Encode(config.Profile)
 		require.NoError(t, err)
+		rawBytes := buf.Bytes()
+
+		var raw adprotov1.SecurityProfile
+		require.NoError(t, raw.UnmarshalVT(rawBytes))
+		assert.Equal(t, "app", ShortImageFromProto(&raw), "startup directory scan must still recover short_image from a disabled profile")
+		assert.Equal(t, []string{"short_image:app"}, raw.ProfileContexts["v1"].Tags, "disabled profile should persist only short_image")
 
 		loaded := New(WithWorkloadSelector(selector))
-		require.NoError(t, loaded.DecodeFromReader(buf, config.Profile))
+		require.NoError(t, loaded.DecodeFromReader(bytes.NewReader(rawBytes), config.Profile))
 		assert.False(t, loaded.IsEnabled(), "a disabled profile must decode as disabled")
+		assert.Equal(t, "app", loaded.ShortImage(), "a reloaded disabled profile must preserve short_image")
+		assert.Zero(t, loaded.ComputeHeapSize())
+		ctx, ok := loaded.GetVersionContext("v1")
+		require.True(t, ok)
+		assert.Empty(t, ctx.Tags, "a reloaded disabled profile must not retain tag slices in memory")
 	})
 
 	t.Run("enabled survives encode/decode", func(t *testing.T) {
