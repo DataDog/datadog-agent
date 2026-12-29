@@ -859,6 +859,7 @@ impl DaemonHandle {
     }
 
     /// Count how many log lines contain `pattern`.
+    #[cfg(unix)]
     pub fn count_log_matches(&self, pattern: &str) -> usize {
         let lines = self.log_lines.lock().unwrap();
         lines.iter().filter(|l| l.contains(pattern)).count()
@@ -867,21 +868,6 @@ impl DaemonHandle {
     /// Snapshot of captured stdout/stderr lines (timeout diagnostics).
     pub fn captured_logs(&self) -> Vec<String> {
         self.log_lines.lock().unwrap().clone()
-    }
-
-    /// Wait until the count of log lines matching `pattern` reaches at least `n`.
-    #[must_use]
-    fn wait_for_log_count(&self, pattern: &str, n: usize, timeout: Duration) -> bool {
-        let deadline = Instant::now() + timeout;
-        loop {
-            if self.count_log_matches(pattern) >= n {
-                return true;
-            }
-            if Instant::now() >= deadline {
-                return false;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
     }
 
     /// Send a Unix signal to the daemon process.
@@ -937,8 +923,7 @@ impl DaemonHandle {
     }
 
     /// Stop the daemon, then wait until both output readers have seen end of file, so
-    /// [`captured_logs`](Self::captured_logs) and [`count_log_matches`](Self::count_log_matches)
-    /// hold everything the daemon wrote.
+    /// [`captured_logs`](Self::captured_logs) holds everything the daemon wrote.
     ///
     /// Only when no surviving child holds the daemon's pipes open: such a child would keep the
     /// readers from reaching end of file, which fails the test after `DEFAULT_TIMEOUT` instead
@@ -1515,9 +1500,22 @@ impl TestEnv {
         }
     }
 
+    #[track_caller]
     pub fn assert_process_state_within(&self, name: &str, expected: ProcessExpect) {
-        self.wait_for_process_state(name, expected, default_process_wait_timeout())
-            .unwrap_or_else(|e| panic!("expected process '{name}' in state {expected:?}: {e}"));
+        if let Err(e) = self.wait_for_process_state(name, expected, default_process_wait_timeout())
+        {
+            panic!("expected process '{name}' in state {expected:?}: {e}");
+        }
+    }
+
+    /// Wait until `name` is Running with a live PID, without the stability hold of
+    /// [`wait_for_process_running`](Self::wait_for_process_running). Use it to sync with a start
+    /// before the next step, not to show that the process stays up.
+    #[track_caller]
+    pub fn assert_process_running(&self, name: &str) {
+        if let Err(e) = self.wait_for_process_running_stable(name, Duration::ZERO) {
+            panic!("expected process '{name}' to be running: {e}");
+        }
     }
 
     pub fn start_process(&self, name: &str) -> Result<(), String> {
@@ -1710,9 +1708,13 @@ impl TestEnv {
         }
     }
 
+    #[track_caller]
     pub fn assert_restart_count_at_least(&self, name: &str, min: u64) {
-        self.wait_for_restart_count_at_least(name, min, default_process_wait_timeout())
-            .unwrap_or_else(|e| panic!("expected restart_count >={min} for '{name}': {e}"));
+        if let Err(e) =
+            self.wait_for_restart_count_at_least(name, min, default_process_wait_timeout())
+        {
+            panic!("expected restart_count >={min} for '{name}': {e}");
+        }
     }
 
     /// Wait until `restart_count` equals `count`, state matches `expected`, and both hold for
@@ -1780,17 +1782,6 @@ impl TestEnv {
             expected,
             "unexpected number of daemon log lines containing {pattern:?}, got:\n{}",
             logs.join("\n")
-        );
-    }
-
-    /// Wait until at least `min` captured daemon log lines contain `pattern`.
-    #[track_caller]
-    pub fn assert_daemon_log_count_at_least(&self, pattern: &str, min: usize) {
-        assert!(
-            self.daemon()
-                .wait_for_log_count(pattern, min, DEFAULT_TIMEOUT),
-            "expected at least {min} daemon log line(s) containing {pattern:?}, got:\n{}",
-            self.daemon().captured_logs().join("\n")
         );
     }
 

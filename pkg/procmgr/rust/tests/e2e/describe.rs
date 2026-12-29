@@ -134,7 +134,7 @@ fn describe_json() {
         .with_config("sleeper", test_helpers::sleep_config_yaml())
         .start();
 
-    env.assert_daemon_log_line_contains(&["[sleeper] spawned"]);
+    env.assert_process_running("sleeper");
 
     let out = env.cli_describe_json("sleeper");
     out.assert_success();

@@ -14,7 +14,7 @@ fn test_cli_create_minimal() {
     let out = env.create_sleep("foo", &[]);
     out.assert_success().assert_has_field("UUID");
 
-    env.assert_daemon_log_line_contains(&["[foo] spawned"]);
+    env.assert_process_running("foo");
 
     let pid = env.cli_describe("foo").pid_from_field("PID");
     assert!(pid_is_alive(pid), "PID {pid} should be alive");
@@ -26,7 +26,7 @@ fn test_cli_create_with_auto_start() {
 
     env.create_sleep("svc", &[]).assert_success();
 
-    env.assert_daemon_log_line_contains(&["[svc] spawned"]);
+    env.assert_process_running("svc");
 
     env.cli_list()
         .assert_success()
@@ -54,7 +54,7 @@ fn test_cli_create_with_all_options() {
         .with_config("dep", test_helpers::sleep_config_yaml())
         .start();
 
-    env.assert_daemon_log_line_contains(&["[dep] spawned"]);
+    env.assert_process_running("dep");
 
     let tmp = test_helpers::temp_dir_str();
     env.create_sleep(
@@ -76,7 +76,7 @@ fn test_cli_create_with_all_options() {
     )
     .assert_success();
 
-    env.assert_daemon_log_line_contains(&["[full] spawned"]);
+    env.assert_process_running("full");
 
     let out = env.cli_describe("full");
     out.assert_success()
@@ -110,7 +110,7 @@ fn test_cli_create_duplicate_name() {
 
     env.create_sleep("dup", &[]).assert_success();
 
-    env.assert_daemon_log_line_contains(&["[dup] spawned"]);
+    env.assert_process_running("dup");
 
     env.create_sleep("dup", &[])
         .assert_failure()
@@ -183,9 +183,9 @@ fn test_cli_create_with_dependencies() {
         .assert_table_row("frontend", &[("STATE", "Skipped"), ("PID", "-")]);
 
     env.cli_start("backend").assert_success();
-    env.assert_daemon_log_line_contains(&["[backend] spawned"]);
+    env.assert_process_running("backend");
     env.cli_start("frontend").assert_success();
-    env.assert_daemon_log_line_contains(&["[frontend] spawned"]);
+    env.assert_process_running("frontend");
 
     let backend_pid = env.cli_list().pid_from_table_row("backend");
     let frontend_pid = env.cli_list().pid_from_table_row("frontend");
@@ -216,7 +216,7 @@ fn test_cli_create_nonexistent_dependency_ignored() {
     out.assert_success();
     out.assert_stderr_contains("not found, ignoring");
 
-    env.assert_daemon_log_line_contains(&["[svc] spawned"]);
+    env.assert_process_running("svc");
 
     let pid = env.cli_list().pid_from_table_row("svc");
     assert!(
@@ -265,7 +265,7 @@ fn test_cli_full_lifecycle() {
         .assert_table_row("svc", &[("STATE", "Skipped"), ("PID", "-")]);
 
     env.cli_start("svc").assert_success();
-    env.assert_daemon_log_line_contains(&["[svc] spawned"]);
+    env.assert_process_running("svc");
 
     let out = env.cli_describe("svc");
     out.assert_success().assert_field("State", "Running");
@@ -290,19 +290,24 @@ fn test_cli_create_stop_start_cycle() {
     let env = TestEnv::new().start();
 
     env.create_sleep("svc", &[]).assert_success();
-    env.assert_daemon_log_line_contains(&["[svc] spawned"]);
+    env.assert_process_running("svc");
 
     env.cli_describe("svc")
         .assert_success()
         .assert_field("State", "Running");
+    let first_pid = env.cli_describe("svc").pid_from_field("PID");
 
     env.cli_stop("svc").assert_success();
+    assert!(
+        wait_for_pid_gone(first_pid, Duration::from_secs(5)),
+        "PID {first_pid} should be gone after first stop"
+    );
     env.cli_describe("svc")
         .assert_success()
         .assert_field("State", "Stopped");
 
     env.cli_start("svc").assert_success();
-    env.assert_daemon_log_count_at_least("[svc] spawned", 2);
+    env.assert_process_running("svc");
     env.cli_describe("svc")
         .assert_success()
         .assert_field("State", "Running");
@@ -317,7 +322,7 @@ fn test_cli_create_stop_start_cycle() {
     );
 
     env.cli_start("svc").assert_success();
-    env.assert_daemon_log_count_at_least("[svc] spawned", 3);
+    env.assert_process_running("svc");
 
     let new_pid = env.cli_describe("svc").pid_from_field("PID");
     assert!(pid_is_alive(new_pid), "PID {new_pid} should be alive");
