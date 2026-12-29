@@ -1,11 +1,11 @@
 ---
 # Uploads the pinned datadog.dd Ansible collection source archive to the E2E
 # artifact bucket (s3://agent-e2e-s3-bucket/fleet/) when the collection pin
-# changes. On main it publishes merged pins; on dev branches it stages the
-# archive before the installer e2e tests run on the pin-change PR (Renovate
-# bumps), so those tests never wait for the post-merge upload. The upload is
-# checksum-verified and conditional (If-None-Match: *), so an existing
-# versioned object is never overwritten.
+# changes on main. The upload is checksum-verified and conditional
+# (If-None-Match: *), so an existing versioned object is never overwritten.
+#
+# The writer role trusts only this main-branch GitLab OIDC identity (dedicated
+# `datadog-dd-collection-writer` audience); no other job can assume it.
 #
 # To force an upload outside a pin change (e.g. retry a failed run), run a
 # pipeline on main with DATADOG_DD_COLLECTION_UPLOAD_FORCE=true.
@@ -16,37 +16,22 @@ upload_datadog_dd_collection:
   needs: []
   variables:
     AWS_DEFAULT_REGION: us-east-1
-    DATADOG_DD_CI_ROLE: arn:aws:iam::669783387624:role/ddbuild-agent-ci
     DATADOG_DD_COLLECTION_WRITER_ROLE: arn:aws:iam::669783387624:role/ddbuild-agent-e2e-collection-writer
+  id_tokens:
+    DATADOG_DD_COLLECTION_WRITER_ID_TOKEN:
+      aud: datadog-dd-collection-writer
   rules:
     - if: $CI_COMMIT_BRANCH == "main" && $DATADOG_DD_COLLECTION_UPLOAD_FORCE == "true"
     - if: $CI_COMMIT_BRANCH == "main"
       changes:
         paths:
           - test/new-e2e/tests/installer/unix/all_packages_test.go
-    # Pre-merge staging for pin bumps (Renovate PRs): the new archive must be
-    # in the bucket before new-e2e-installer-ansible runs on that PR.
-    - if: $CI_COMMIT_BRANCH && $CI_COMMIT_BRANCH != "main" && $CI_COMMIT_BRANCH !~ /^([0-9]+\.[0-9]+\.x|mq-working-branch-.*)$/
-      changes:
-        paths:
-          - test/new-e2e/tests/installer/unix/all_packages_test.go
-        compare_to: $COMPARE_TO_BRANCH
   script:
     - |
-      assume_role() {
-        aws sts assume-role \
-          --role-arn "$1" \
-          --external-id "$2" \
-          --role-session-name "$3"
-      }
-      # Step through the existing CI role (already allowed to the datadog-agent
-      # CI role) to reach the narrow collection writer role without editing the
-      # production-frozen build-stable IAM policy.
-      ci_role_output="$(assume_role "$DATADOG_DD_CI_ROLE" ddbuild-agent-ci "upload-datadog-dd-ci-${CI_JOB_ID}")"
-      export AWS_ACCESS_KEY_ID="$(jq -r '.Credentials.AccessKeyId' <<<"$ci_role_output")"
-      export AWS_SECRET_ACCESS_KEY="$(jq -r '.Credentials.SecretAccessKey' <<<"$ci_role_output")"
-      export AWS_SESSION_TOKEN="$(jq -r '.Credentials.SessionToken' <<<"$ci_role_output")"
-      role_output="$(assume_role "$DATADOG_DD_COLLECTION_WRITER_ROLE" ddbuild-agent-e2e-collection-writer "upload-datadog-dd-${CI_JOB_ID}")"
+      role_output="$(aws sts assume-role-with-web-identity \
+        --role-arn "$DATADOG_DD_COLLECTION_WRITER_ROLE" \
+        --role-session-name "upload-datadog-dd-${CI_JOB_ID}" \
+        --web-identity-token "$DATADOG_DD_COLLECTION_WRITER_ID_TOKEN")"
       export AWS_ACCESS_KEY_ID="$(jq -r '.Credentials.AccessKeyId' <<<"$role_output")"
       export AWS_SECRET_ACCESS_KEY="$(jq -r '.Credentials.SecretAccessKey' <<<"$role_output")"
       export AWS_SESSION_TOKEN="$(jq -r '.Credentials.SessionToken' <<<"$role_output")"
