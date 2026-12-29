@@ -71,7 +71,9 @@ type CollectorBundle struct {
 	// startedInformers makes sure an informer shared by several collectors is started once.
 	// It is keyed by the informer store because client-go typed informer factories return a
 	// new wrapper around the same shared informer on each Informer() call.
-	startedInformers         map[cache.Store]struct{}
+	startedInformers map[cache.Store]struct{}
+	// unsyncedInformers has the informers that did not sync in time, by collector. They keep loading.
+	unsyncedInformers        map[apiserver.InformerName]cache.SharedInformer
 	terminatedResourceBundle *TerminatedResourceBundle
 	// crdsChanged is set by the CRD informer when a CRD of a collected group starts serving new versions.
 	crdsChanged atomic.Bool
@@ -113,6 +115,7 @@ func NewCollectorBundle(chk *OrchestratorCheck) *CollectorBundle {
 		activatedCollectors:      map[string]struct{}{},
 		initializedCollectors:    map[string]struct{}{},
 		startedInformers:         map[cache.Store]struct{}{},
+		unsyncedInformers:        map[apiserver.InformerName]cache.SharedInformer{},
 		terminatedResourceBundle: terminatedResourceBundle,
 	}
 
@@ -419,7 +422,26 @@ func (cb *CollectorBundle) Initialize() {
 	for informerName, err := range errors {
 		if err != nil {
 			cb.skipCollector(informerName, err)
+			cb.unsyncedInformers[informerName] = informersToSync[informerName]
 		}
+	}
+}
+
+// resumeSyncedCollectors stops skipping the collectors whose informer synced after the sync timeout.
+func (cb *CollectorBundle) resumeSyncedCollectors() {
+	for informerName, informer := range cb.unsyncedInformers {
+		if !informer.HasSynced() {
+			continue
+		}
+		delete(cb.unsyncedInformers, informerName)
+		for _, collector := range cb.collectors {
+			if apiserver.InformerName(collector.Metadata().FullName()) == informerName {
+				collector.Metadata().IsSkipped = false
+				collector.Metadata().SkippedReason = ""
+			}
+		}
+		skippedResources[string(informerName)].Set("")
+		log.Infoc(fmt.Sprintf("Collector %s synced after the timeout, collecting it", informerName), orchestrator.ExtraLogContext...)
 	}
 }
 
@@ -540,6 +562,8 @@ func servedCRDVersions(crd *apiextensionsv1.CustomResourceDefinition) []string {
 
 // Run is used to sequentially run all collectors in the bundle.
 func (cb *CollectorBundle) Run(sender sender.Sender) {
+	cb.resumeSyncedCollectors()
+
 	// With the dedicated manifest pipeline, the bundle sends only the structured metadata.
 	sendsManifests := cb.runCfg.Config.IsManifestCollectionEnabled && !cb.runCfg.Config.ManifestPipelineEnabled
 

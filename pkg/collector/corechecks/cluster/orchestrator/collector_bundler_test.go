@@ -1281,8 +1281,9 @@ func TestCollectorBundleInitialize(t *testing.T) {
 			APIClient:                   apiClient,
 			OrchestratorInformerFactory: getOrchestratorInformerFactory(apiClient, ""),
 		},
-		startedInformers: map[cache.Store]struct{}{},
-		stopCh:           stopCh,
+		startedInformers:  map[cache.Store]struct{}{},
+		unsyncedInformers: map[apiserver.InformerName]cache.SharedInformer{},
+		stopCh:            stopCh,
 	}
 
 	// close the stop channel when the test is done
@@ -1498,8 +1499,9 @@ func TestCollectorBundleInitializeWatchesCRDs(t *testing.T) {
 				APIClient:                   apiClient,
 				OrchestratorInformerFactory: getOrchestratorInformerFactory(apiClient, ""),
 			},
-			startedInformers: map[cache.Store]struct{}{},
-			stopCh:           stopCh,
+			startedInformers:  map[cache.Store]struct{}{},
+			unsyncedInformers: map[apiserver.InformerName]cache.SharedInformer{},
+			stopCh:            stopCh,
 		}
 
 		cb.Initialize()
@@ -1696,6 +1698,7 @@ func testInitializeSendsDeletedNodes(t *testing.T, order []string) {
 			initializedCollectors:    map[string]struct{}{},
 			runCfg:                   runCfg,
 			startedInformers:         map[cache.Store]struct{}{},
+			unsyncedInformers:        map[apiserver.InformerName]cache.SharedInformer{},
 			stopCh:                   stopCh,
 			terminatedResourceBundle: terminatedResources,
 		}
@@ -1755,6 +1758,7 @@ func TestInitializeHandlesEventSources(t *testing.T) {
 			initializedCollectors:    map[string]struct{}{},
 			runCfg:                   runCfg,
 			startedInformers:         map[cache.Store]struct{}{},
+			unsyncedInformers:        map[apiserver.InformerName]cache.SharedInformer{},
 			stopCh:                   make(chan struct{}),
 			terminatedResourceBundle: terminatedResources,
 		}
@@ -1793,6 +1797,7 @@ func TestInitializeRunsThePodDeletionSource(t *testing.T) {
 			initializedCollectors:    map[string]struct{}{},
 			runCfg:                   runCfg,
 			startedInformers:         map[cache.Store]struct{}{},
+			unsyncedInformers:        map[apiserver.InformerName]cache.SharedInformer{},
 			stopCh:                   make(chan struct{}),
 			terminatedResourceBundle: NewTerminatedResourceBundle(&OrchestratorCheck{}, runCfg, &ManifestBuffer{}),
 		}
