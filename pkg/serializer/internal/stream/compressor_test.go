@@ -137,6 +137,11 @@ func TestCompressorAddItemErrCodeWithEmptyCompressor(t *testing.T) {
 				checkAddItemErrCode(1110, 1129, 1098)
 				checkAddItemErrCode(11100, 11119, 11085)
 			})
+
+			// CompressBound(64) is small, but CompressBound(64+len(footer)) is not.
+			t.Run("Item at the small CompressBound limit", func(_ *testing.T) {
+				checkAddItemErrCode(300, 1000, 64)
+			})
 		})
 	}
 }

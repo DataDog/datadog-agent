@@ -148,6 +148,10 @@ func (c *Compressor) AddItem(data []byte) error {
 	}
 
 	if !c.hasRoomForItem(data) {
+		// An item that does not fit in an empty payload never fits.
+		if c.firstItem {
+			return ErrItemTooBig
+		}
 		if c.input.Len() == 0 {
 			return ErrPayloadFull
 		}
