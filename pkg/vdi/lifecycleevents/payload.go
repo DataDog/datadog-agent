@@ -7,6 +7,7 @@ package lifecycleevents
 
 import (
 	"encoding/json"
+	"errors"
 	"time"
 )
 
@@ -58,6 +59,9 @@ type vdiPayload struct {
 func BuildPayload(host, product string, ev Event) ([]byte, error) {
 	if err := validateToken("host", host, true); err != nil {
 		return nil, err
+	}
+	if product != ProductWorkSpaces {
+		return nil, errors.New("invalid product")
 	}
 	if ev.User != nil && (!ev.User.Verified || ev.User.Name == "" || ev.User.Validate() != nil) {
 		ev.User = nil

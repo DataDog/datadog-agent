@@ -307,6 +307,26 @@ func TestDisplayTimeQuality(t *testing.T) {
 	}
 }
 
+func TestRejectInvalidProduct(t *testing.T) {
+	fixtures, _ := loadFixtures(t)
+	const product = "workspaces_personal"
+	ev := fixtures[0].Event
+	t.Run("BuildPayload", func(t *testing.T) {
+		body, err := BuildPayload(fixtureHost, product, ev)
+		require.EqualError(t, err, "invalid product")
+		require.NotContains(t, err.Error(), product)
+		require.Nil(t, body)
+	})
+	t.Run("Submit", func(t *testing.T) {
+		fwd := &recordingForwarder{}
+		err := Submit(fwd, fixtureHost, product, ev)
+		require.EqualError(t, err, "build VDI lifecycle event: invalid product")
+		require.NotContains(t, err.Error(), product)
+		require.Zero(t, fwd.calls)
+		require.Zero(t, fwd.blockingCalls)
+	})
+}
+
 func TestRejectInvalidEvents(t *testing.T) {
 	fixtures, _ := loadFixtures(t)
 	for _, tc := range []struct {
