@@ -930,7 +930,7 @@ func TestLogsConfigFieldCoverage(t *testing.T) {
 	inputCfg := fullyPopulatedLogsConfig()
 
 	// Override fields that the functions expect specific values for
-	inputCfg.ExperimentalNoisyLogDetectionShadowEnabled = pointer.Ptr(false)
+	inputCfg.ExperimentalNoisyLogDetectionShadowEnabled = new(false)
 	inputCfg.Type = "docker"
 	inputCfg.Identifier = "abc"
 
