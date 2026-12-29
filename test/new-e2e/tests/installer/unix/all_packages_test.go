@@ -303,6 +303,10 @@ func (s *packageBaseSuite) installDatadogCollection(ansiblePrefix, version strin
 // "v" prefix, "v<version>" is only a fallback, and tasks/renovate.py tries the
 // same URLs in the same order. The collection has no Ansible dependencies,
 // hence --no-deps, which also keeps ansible-galaxy from contacting Galaxy.
+// --force makes ansible-galaxy install the freshly built archive into the user
+// collection path even when a collection of the same version is pre-baked in
+// /usr/share/ansible/collections on the AMI; the user path shadows the system
+// one, so the playbook runs the collection we built from the pinned source.
 func datadogCollectionFromGitHubCmd(ansiblePrefix, version, checksum string) string {
 	return fmt.Sprintf(`set -e
 dir=$(mktemp -d)
@@ -331,7 +335,7 @@ echo "%[3]s  $dir/source.tar.gz" | sha256sum -c -
 mkdir "$dir/source"
 tar -xzf "$dir/source.tar.gz" -C "$dir/source" --strip-components=1
 %[1]sansible-galaxy collection build --output-path "$dir" "$dir/source"
-%[1]sansible-galaxy collection install -vvv --no-deps "$dir/datadog-dd-%[2]s.tar.gz"
+%[1]sansible-galaxy collection install -vvv --force --no-deps "$dir/datadog-dd-%[2]s.tar.gz"
 `, ansiblePrefix, version, checksum)
 }
 
