@@ -43,7 +43,7 @@ func TestStart(t *testing.T) {
 
 	srv := NewKubeMetadataStreamServer(nil, wmetaMock)
 
-	ctx, cancel := context.WithCancel(context.TODO())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
 	ch := srv.subscribeToNamespaceEvents("node1")
@@ -53,16 +53,12 @@ func TestStart(t *testing.T) {
 	namespaceKubeMetadataID := string(util.GenerateKubeMetadataEntityID("", "namespaces", "", namespace))
 
 	wmetaMock.Set(&workloadmeta.KubernetesMetadata{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesMetadata,
-			ID:   namespaceKubeMetadataID,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:        namespace,
-			Labels:      map[string]string{"l1": "v1"},
-			Annotations: map[string]string{"a1": "v2"},
-		},
-		GVR: &schema.GroupVersionResource{Resource: "namespaces"},
+		Kind:        workloadmeta.KindKubernetesMetadata,
+		ID:          namespaceKubeMetadataID,
+		Name:        namespace,
+		Labels:      map[string]string{"l1": "v1"},
+		Annotations: map[string]string{"a1": "v2"},
+		GVR:         &schema.GroupVersionResource{Resource: "namespaces"},
 	})
 
 	select {
@@ -80,14 +76,10 @@ func TestStart(t *testing.T) {
 	}, snapshot)
 
 	wmetaMock.Unset(&workloadmeta.KubernetesMetadata{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesMetadata,
-			ID:   namespaceKubeMetadataID,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: namespace,
-		},
-		GVR: &schema.GroupVersionResource{Resource: "namespaces"},
+		Kind: workloadmeta.KindKubernetesMetadata,
+		ID:   namespaceKubeMetadataID,
+		Name: namespace,
+		GVR:  &schema.GroupVersionResource{Resource: "namespaces"},
 	})
 
 	select {
@@ -466,16 +458,12 @@ func TestProcessKueueQueueEvents(t *testing.T) {
 		{
 			Type: workloadmeta.EventTypeSet,
 			Entity: &workloadmeta.KubernetesKueueQueue{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesKueueQueue,
-					ID:   "localqueue/ns1/local-a",
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:        "local-a",
-					Namespace:   "ns1",
-					Labels:      map[string]string{"team": "batch"},
-					Annotations: map[string]string{"owner": "team-a"},
-				},
+				Kind:             workloadmeta.KindKubernetesKueueQueue,
+				ID:               "localqueue/ns1/local-a",
+				Name:             "local-a",
+				Namespace:        "ns1",
+				Labels:           map[string]string{"team": "batch"},
+				Annotations:      map[string]string{"owner": "team-a"},
 				QueueType:        workloadmeta.KueueLocalQueue,
 				ClusterQueueName: "cluster-a",
 			},
@@ -495,14 +483,10 @@ func TestProcessKueueQueueEvents(t *testing.T) {
 		{
 			Type: workloadmeta.EventTypeSet,
 			Entity: &workloadmeta.KubernetesKueueQueue{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesKueueQueue,
-					ID:   "clusterqueue//cluster-a",
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:   "cluster-a",
-					Labels: map[string]string{"tier": "gold"},
-				},
+				Kind:             workloadmeta.KindKubernetesKueueQueue,
+				ID:               "clusterqueue//cluster-a",
+				Name:             "cluster-a",
+				Labels:           map[string]string{"tier": "gold"},
 				QueueType:        workloadmeta.KueueClusterQueue,
 				ClusterQueueName: "cluster-a",
 			},
@@ -517,27 +501,19 @@ func TestProcessKueueQueueEvents(t *testing.T) {
 		{
 			Type: workloadmeta.EventTypeUnset,
 			Entity: &workloadmeta.KubernetesKueueQueue{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesKueueQueue,
-					ID:   "localqueue/ns1/local-a",
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:      "local-a",
-					Namespace: "ns1",
-				},
+				Kind:      workloadmeta.KindKubernetesKueueQueue,
+				ID:        "localqueue/ns1/local-a",
+				Name:      "local-a",
+				Namespace: "ns1",
 				QueueType: workloadmeta.KueueLocalQueue,
 			},
 		},
 		{
 			Type: workloadmeta.EventTypeUnset,
 			Entity: &workloadmeta.KubernetesKueueQueue{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesKueueQueue,
-					ID:   "clusterqueue//cluster-a",
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name: "cluster-a",
-				},
+				Kind:      workloadmeta.KindKubernetesKueueQueue,
+				ID:        "clusterqueue//cluster-a",
+				Name:      "cluster-a",
 				QueueType: workloadmeta.KueueClusterQueue,
 			},
 		},
@@ -598,15 +574,11 @@ func TestProcessKueueResourceFlavorEvents(t *testing.T) {
 		{
 			Type: workloadmeta.EventTypeSet,
 			Entity: &workloadmeta.KubernetesKueueResourceFlavor{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesKueueResourceFlavor,
-					ID:   "a100",
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:        "a100",
-					Labels:      map[string]string{"flavor_class": "gpu"},
-					Annotations: map[string]string{"owner": "team-a"},
-				},
+				Kind:               workloadmeta.KindKubernetesKueueResourceFlavor,
+				ID:                 "a100",
+				Name:               "a100",
+				Labels:             map[string]string{"flavor_class": "gpu"},
+				Annotations:        map[string]string{"owner": "team-a"},
 				NodeAffinityLabels: map[string]string{"nvidia.com/gpu.product": "NVIDIA-A100-SXM4-40GB"},
 			},
 		},
@@ -623,10 +595,8 @@ func TestProcessKueueResourceFlavorEvents(t *testing.T) {
 		{
 			Type: workloadmeta.EventTypeUnset,
 			Entity: &workloadmeta.KubernetesKueueResourceFlavor{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesKueueResourceFlavor,
-					ID:   "a100",
-				},
+				Kind: workloadmeta.KindKubernetesKueueResourceFlavor,
+				ID:   "a100",
 			},
 		},
 	})
@@ -679,20 +649,16 @@ func TestProcessKueueWorkloadEvents(t *testing.T) {
 		{
 			Type: workloadmeta.EventTypeSet,
 			Entity: &workloadmeta.KubernetesKueueWorkload{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesKueueWorkload,
-					ID:   "team-a/job-sample",
+				Kind:      workloadmeta.KindKubernetesKueueWorkload,
+				ID:        "team-a/job-sample",
+				Name:      "job-sample",
+				Namespace: "team-a",
+				Labels: map[string]string{
+					"team":  "eng",
+					"owner": "alice",
 				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:      "job-sample",
-					Namespace: "team-a",
-					Labels: map[string]string{
-						"team":  "eng",
-						"owner": "alice",
-					},
-					Annotations: map[string]string{
-						"cost-center": "1234",
-					},
+				Annotations: map[string]string{
+					"cost-center": "1234",
 				},
 				QueueName:        "gpu",
 				ClusterQueueName: "team-a-gpu",
@@ -736,10 +702,8 @@ func TestProcessKueueWorkloadEvents(t *testing.T) {
 		{
 			Type: workloadmeta.EventTypeUnset,
 			Entity: &workloadmeta.KubernetesKueueWorkload{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesKueueWorkload,
-					ID:   "team-a/job-sample",
-				},
+				Kind: workloadmeta.KindKubernetesKueueWorkload,
+				ID:   "team-a/job-sample",
 			},
 		},
 	})
@@ -805,15 +769,11 @@ func testKAIPodGroupEvent(eventType workloadmeta.EventType, namespace, name, que
 	return workloadmeta.Event{
 		Type: eventType,
 		Entity: &workloadmeta.KubernetesKAIPodGroup{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindKubernetesKAIPodGroup,
-				ID:   workloadmeta.GenerateKAIPodGroupEntityID(namespace, name),
-			},
-			EntityMeta: workloadmeta.EntityMeta{
-				Name:      name,
-				Namespace: namespace,
-				UID:       "uid-" + name,
-			},
+			Kind:      workloadmeta.KindKubernetesKAIPodGroup,
+			ID:        workloadmeta.GenerateKAIPodGroupEntityID(namespace, name),
+			Name:      name,
+			Namespace: namespace,
+			UID:       "uid-" + name,
 			QueueName: queue,
 		},
 	}
@@ -827,13 +787,11 @@ func testKAIPodEvent(eventType workloadmeta.EventType, uid, namespace, nodeName,
 	return workloadmeta.Event{
 		Type: eventType,
 		Entity: &workloadmeta.KubernetesPod{
-			EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: uid},
-			EntityMeta: workloadmeta.EntityMeta{
-				Name:        "pod-" + uid,
-				Namespace:   namespace,
-				Annotations: annotations,
-			},
-			NodeName: nodeName,
+			Kind: workloadmeta.KindKubernetesPod, ID: uid,
+			Name:        "pod-" + uid,
+			Namespace:   namespace,
+			Annotations: annotations,
+			NodeName:    nodeName,
 		},
 	}
 }
@@ -981,8 +939,8 @@ func TestKAIMixedBundle(t *testing.T) {
 }
 
 func TestKubeMetadataStreamFilter(t *testing.T) {
-	pod := &workloadmeta.KubernetesPod{EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "p1"}}
-	podGroup := &workloadmeta.KubernetesKAIPodGroup{EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesKAIPodGroup, ID: "ns/pg"}}
+	pod := &workloadmeta.KubernetesPod{Kind: workloadmeta.KindKubernetesPod, ID: "p1"}
+	podGroup := &workloadmeta.KubernetesKAIPodGroup{Kind: workloadmeta.KindKubernetesKAIPodGroup, ID: "ns/pg"}
 
 	disabled := kubeMetadataStreamFilter(false, false, false)
 	assert.False(t, disabled.MatchEntity(pod))
@@ -1005,12 +963,10 @@ func testNamedKueueWorkloadEvent(eventType workloadmeta.EventType, namespace, na
 	return workloadmeta.Event{
 		Type: eventType,
 		Entity: &workloadmeta.KubernetesKueueWorkload{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindKubernetesKueueWorkload,
-				ID:   workloadmeta.GenerateKueueWorkloadEntityID(namespace, name),
-			},
-			EntityMeta: workloadmeta.EntityMeta{Namespace: namespace, Name: name},
-			QueueName:  queue,
+			Kind:      workloadmeta.KindKubernetesKueueWorkload,
+			ID:        workloadmeta.GenerateKueueWorkloadEntityID(namespace, name),
+			Namespace: namespace, Name: name,
+			QueueName: queue,
 		},
 	}
 }
@@ -1019,14 +975,12 @@ func testNamedKueueWorkloadEvent(eventType workloadmeta.EventType, namespace, na
 // annotation, or from the plain-Pod group label if podGroupLabel is set.
 func testKueuePodEvent(eventType workloadmeta.EventType, uid, namespace, nodeName, workloadName string, podGroupLabel bool) workloadmeta.Event {
 	pod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: uid},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:        "pod-" + uid,
-			Namespace:   namespace,
-			Annotations: map[string]string{},
-			Labels:      map[string]string{},
-		},
-		NodeName: nodeName,
+		Kind: workloadmeta.KindKubernetesPod, ID: uid,
+		Name:        "pod-" + uid,
+		Namespace:   namespace,
+		Annotations: map[string]string{},
+		Labels:      map[string]string{},
+		NodeName:    nodeName,
 	}
 	if podGroupLabel {
 		pod.Labels[kubernetes.KueuePodGroupNameLabelKey] = workloadName
@@ -1325,7 +1279,7 @@ func TestStartAutoscalers(t *testing.T) {
 
 	srv := NewKubeMetadataStreamServer(nil, wmetaMock)
 
-	ctx, cancel := context.WithCancel(context.TODO())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
 	ch := srv.subscribeToNamespaceEvents("node1")
@@ -1670,14 +1624,10 @@ func TestNodeAutoscalers(t *testing.T) {
 	// web-vpa also targets web, and is then deleted: node1 gets it and loses
 	// it, and keeps my-hpa.
 	webVPA := &workloadmeta.KubernetesAutoscaler{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesAutoscaler,
-			ID:   "verticalpodautoscaler/ns1/web-vpa",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "web-vpa",
-			Namespace: "ns1",
-		},
+		Kind:           workloadmeta.KindKubernetesAutoscaler,
+		ID:             "verticalpodautoscaler/ns1/web-vpa",
+		Name:           "web-vpa",
+		Namespace:      "ns1",
 		AutoscalerKind: workloadmeta.AutoscalerKindVPA,
 		TargetKind:     workloadmeta.AutoscalerTargetDeployment,
 		TargetName:     "web",
@@ -1751,7 +1701,7 @@ func TestNodeAutoscalers(t *testing.T) {
 
 func TestStreamKubeMetadata_AutoscalersPerNode(t *testing.T) {
 	wmetaMock, store := newTestWmetaAndStore(t)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
 	srv := NewKubeMetadataStreamServer(store, wmetaMock)
@@ -1760,27 +1710,19 @@ func TestStreamKubeMetadata_AutoscalersPerNode(t *testing.T) {
 
 	// web-hpa targets the web deployment, and db-hpa the db deployment.
 	wmetaMock.Set(&workloadmeta.KubernetesAutoscaler{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesAutoscaler,
-			ID:   "horizontalpodautoscaler/ns1/web-hpa",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "web-hpa",
-			Namespace: "ns1",
-		},
+		Kind:           workloadmeta.KindKubernetesAutoscaler,
+		ID:             "horizontalpodautoscaler/ns1/web-hpa",
+		Name:           "web-hpa",
+		Namespace:      "ns1",
 		AutoscalerKind: workloadmeta.AutoscalerKindHPA,
 		TargetKind:     workloadmeta.AutoscalerTargetDeployment,
 		TargetName:     "web",
 	})
 	wmetaMock.Set(&workloadmeta.KubernetesAutoscaler{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesAutoscaler,
-			ID:   "horizontalpodautoscaler/ns1/db-hpa",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "db-hpa",
-			Namespace: "ns1",
-		},
+		Kind:           workloadmeta.KindKubernetesAutoscaler,
+		ID:             "horizontalpodautoscaler/ns1/db-hpa",
+		Name:           "db-hpa",
+		Namespace:      "ns1",
 		AutoscalerKind: workloadmeta.AutoscalerKindHPA,
 		TargetKind:     workloadmeta.AutoscalerTargetDeployment,
 		TargetName:     "db",
@@ -1831,10 +1773,8 @@ func testSharedMetadataEvent(version string, eventType workloadmeta.EventType) w
 	return workloadmeta.Event{
 		Type: eventType,
 		Entity: &workloadmeta.KubernetesMetadata{
-			EntityMeta: workloadmeta.EntityMeta{
-				Name:   "ns-shared",
-				Labels: map[string]string{"version": version},
-			},
+			Name:   "ns-shared",
+			Labels: map[string]string{"version": version},
 		},
 	}
 }
@@ -1844,10 +1784,8 @@ func testNamespaceSetEvents() []workloadmeta.Event {
 		{
 			Type: workloadmeta.EventTypeSet,
 			Entity: &workloadmeta.KubernetesMetadata{
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:   "ns1",
-					Labels: map[string]string{"l1": "v1"},
-				},
+				Name:   "ns1",
+				Labels: map[string]string{"l1": "v1"},
 			},
 		},
 	}
@@ -1855,14 +1793,10 @@ func testNamespaceSetEvents() []workloadmeta.Event {
 
 func newTestAutoscaler(targetName string) *workloadmeta.KubernetesAutoscaler {
 	return &workloadmeta.KubernetesAutoscaler{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesAutoscaler,
-			ID:   "horizontalpodautoscaler/ns1/my-hpa",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "my-hpa",
-			Namespace: "ns1",
-		},
+		Kind:           workloadmeta.KindKubernetesAutoscaler,
+		ID:             "horizontalpodautoscaler/ns1/my-hpa",
+		Name:           "my-hpa",
+		Namespace:      "ns1",
 		AutoscalerKind: workloadmeta.AutoscalerKindHPA,
 		TargetKind:     workloadmeta.AutoscalerTargetDeployment,
 		TargetName:     targetName,
@@ -1873,8 +1807,8 @@ func testDeploymentPodEvent(eventType workloadmeta.EventType, uid, nodeName, dep
 	return workloadmeta.Event{
 		Type: eventType,
 		Entity: &workloadmeta.KubernetesPod{
-			EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: uid},
-			EntityMeta: workloadmeta.EntityMeta{Name: uid, Namespace: "ns1"},
+			Kind: workloadmeta.KindKubernetesPod, ID: uid,
+			Name: uid, Namespace: "ns1",
 			Owners: []workloadmeta.KubernetesPodOwner{
 				{
 					Kind: kubernetes.ReplicaSetKind,
@@ -1891,8 +1825,8 @@ func testDeploymentPodCollectorEvent(uid, nodeName, deployment string) workloadm
 		Type:   workloadmeta.EventTypeSet,
 		Source: workloadmeta.SourceKubeAPIServer,
 		Entity: &workloadmeta.KubernetesPod{
-			EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: uid},
-			EntityMeta: workloadmeta.EntityMeta{Name: uid, Namespace: "ns1"},
+			Kind: workloadmeta.KindKubernetesPod, ID: uid,
+			Name: uid, Namespace: "ns1",
 			Owners: []workloadmeta.KubernetesPodOwner{
 				{
 					Kind: kubernetes.ReplicaSetKind,
@@ -1974,7 +1908,7 @@ func newKAIStreamTestServer() *KubeMetadataStreamServer {
 // with the number of the send before each one.
 func startTestStream(t *testing.T, srv *KubeMetadataStreamServer, nodeName string, beforeSend func(send int)) func() *pb.KubeMetadataStreamResponse {
 	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	sent := make(chan *pb.KubeMetadataStreamResponse, 16)
 	sends := 0
 	stream := &mockStream{
@@ -2120,9 +2054,9 @@ func TestKueueWorkloadsScopedToNodeByExplicitReferences(t *testing.T) {
 			srv.kueueEnabled = true
 			// Index an explicit name even before the Workload is collected.
 			pod := &workloadmeta.KubernetesPod{
-				EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod"},
-				EntityMeta: workloadmeta.EntityMeta{Namespace: "team-a", Labels: tt.labels, Annotations: tt.annotations},
-				NodeName:   "node1",
+				Kind: workloadmeta.KindKubernetesPod, ID: "pod",
+				Namespace: "team-a", Labels: tt.labels, Annotations: tt.annotations,
+				NodeName: "node1",
 			}
 			srv.processWmetaEvents([]workloadmeta.Event{{Type: workloadmeta.EventTypeSet, Entity: pod}})
 			srv.processWmetaEvents([]workloadmeta.Event{testNamedKueueWorkloadEvent(workloadmeta.EventTypeSet, "team-a", "workload", "queue")})

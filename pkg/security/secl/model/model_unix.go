@@ -32,22 +32,18 @@ const (
 // NewEvent returns a new Event
 func (m *Model) NewEvent() eval.Event {
 	return &Event{
-		BaseEvent: BaseEvent{
-			Os: runtime.GOOS,
-		},
+		Os: runtime.GOOS,
 	}
 }
 
 // NewFakeEvent returns a new event using the default field handlers
 func NewFakeEvent() *Event {
 	return &Event{
-		BaseEvent: BaseEvent{
-			FieldHandlers: &FakeFieldHandlers{
-				PCEs: make(map[uint32]*ProcessCacheEntry),
-			},
-			ProcessContext: &ProcessContext{},
-			Os:             runtime.GOOS,
+		FieldHandlers: &FakeFieldHandlers{
+			PCEs: make(map[uint32]*ProcessCacheEntry),
 		},
+		ProcessContext: &ProcessContext{},
+		Os:             runtime.GOOS,
 	}
 }
 
@@ -163,7 +159,7 @@ type Event struct {
 
 // NewEventZeroer returns a function that can be used to zero an Event
 func NewEventZeroer() func(*Event) {
-	var eventZero = Event{BaseEvent: BaseEvent{Os: runtime.GOOS}}
+	var eventZero = Event{Os: runtime.GOOS}
 
 	return func(e *Event) {
 		e.Signature = eventZero.Signature

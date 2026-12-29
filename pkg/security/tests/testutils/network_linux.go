@@ -18,9 +18,7 @@ import (
 // CIDR. The interface is removed when RemoveTunInterface closes its file descriptors.
 func CreateTunInterface(name string, cidr string) (*netlink.Tuntap, error) {
 	tun := &netlink.Tuntap{
-		LinkAttrs: netlink.LinkAttrs{
-			Name: name,
-		},
+		Name:       name,
 		Mode:       netlink.TUNTAP_MODE_TUN,
 		Flags:      netlink.TUNTAP_NO_PI,
 		NonPersist: true,
@@ -55,9 +53,7 @@ func RemoveTunInterface(tun *netlink.Tuntap) error {
 // unix.EOPNOTSUPP when the kernel doesn't support WireGuard.
 func CreateWireguardInterface(name string, cidr string) (*netlink.Wireguard, error) {
 	wg := &netlink.Wireguard{
-		LinkAttrs: netlink.LinkAttrs{
-			Name: name,
-		},
+		Name: name,
 	}
 
 	// LinkAdd fails if an interface already uses this name: only the interface created here is ever deleted

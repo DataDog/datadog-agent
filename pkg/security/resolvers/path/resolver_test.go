@@ -116,21 +116,21 @@ func TestIsStaleMount(t *testing.T) {
 
 	r := NewResolver(nil, mr)
 
-	assert.Equal(t, mount.StaleMountReasonRootMismatch, r.staleMountReason(&model.FileFields{PathKey: model.PathKey{MountID: 76}}, 0, "/opt/datadog-agent/run/registry.json.tmp1436701283", "/etc/passwd"))
-	assert.True(t, r.isStaleMount(&model.FileFields{PathKey: model.PathKey{MountID: 76}}, 0, "/opt/datadog-agent/run/registry.json.tmp1436701283", "/etc/passwd"))
-	assert.False(t, r.isStaleMount(&model.FileFields{PathKey: model.PathKey{MountID: 76}}, 0, "/etc/passwd", "/etc/passwd"))
+	assert.Equal(t, mount.StaleMountReasonRootMismatch, r.staleMountReason(&model.FileFields{MountID: 76}, 0, "/opt/datadog-agent/run/registry.json.tmp1436701283", "/etc/passwd"))
+	assert.True(t, r.isStaleMount(&model.FileFields{MountID: 76}, 0, "/opt/datadog-agent/run/registry.json.tmp1436701283", "/etc/passwd"))
+	assert.False(t, r.isStaleMount(&model.FileFields{MountID: 76}, 0, "/etc/passwd", "/etc/passwd"))
 
-	assert.Equal(t, mount.StaleMountReasonDeviceMismatch, r.staleMountReason(&model.FileFields{PathKey: model.PathKey{MountID: 77}, Device: 99}, 0, "/app/config.yaml", "/"))
-	assert.False(t, r.isStaleMount(&model.FileFields{PathKey: model.PathKey{MountID: 77}, Device: (259 << 20) | 1}, 0, "/app/config.yaml", "/"))
+	assert.Equal(t, mount.StaleMountReasonDeviceMismatch, r.staleMountReason(&model.FileFields{MountID: 77, Device: 99}, 0, "/app/config.yaml", "/"))
+	assert.False(t, r.isStaleMount(&model.FileFields{MountID: 77, Device: (259 << 20) | 1}, 0, "/app/config.yaml", "/"))
 
-	assert.Equal(t, mount.StaleMountReasonUpperLayerMismatch, r.staleMountReason(&model.FileFields{PathKey: model.PathKey{MountID: 77}, Flags: model.UpperLayer}, 0, "/app/config.yaml", "/"))
-	assert.False(t, r.isStaleMount(&model.FileFields{PathKey: model.PathKey{MountID: 78}, Flags: model.UpperLayer, Device: 999}, 0, "/subpath/app/config.yaml", "/subpath"))
-	assert.Equal(t, mount.StaleMountReasonRootMismatch, r.staleMountReason(&model.FileFields{PathKey: model.PathKey{MountID: 78}, Flags: model.UpperLayer, Device: 999}, 0, "/other/config.yaml", "/subpath"))
+	assert.Equal(t, mount.StaleMountReasonUpperLayerMismatch, r.staleMountReason(&model.FileFields{MountID: 77, Flags: model.UpperLayer}, 0, "/app/config.yaml", "/"))
+	assert.False(t, r.isStaleMount(&model.FileFields{MountID: 78, Flags: model.UpperLayer, Device: 999}, 0, "/subpath/app/config.yaml", "/subpath"))
+	assert.Equal(t, mount.StaleMountReasonRootMismatch, r.staleMountReason(&model.FileFields{MountID: 78, Flags: model.UpperLayer, Device: 999}, 0, "/other/config.yaml", "/subpath"))
 
-	assert.Empty(t, r.staleMountReason(&model.FileFields{PathKey: model.PathKey{MountID: 79}}, 0, "/kubepods.slice/pod/cgroup.procs", "/.."))
-	assert.Empty(t, r.staleMountReason(&model.FileFields{PathKey: model.PathKey{MountID: 80}, Device: 30}, 0, "/var/lib/kubelet/pods/foo", "/@/var/lib/kubelet"))
-	assert.Empty(t, r.staleMountReason(&model.FileFields{PathKey: model.PathKey{MountID: 81}}, 0, "/", "net:[4026532200]"))
-	assert.Empty(t, r.staleMountReason(&model.FileFields{PathKey: model.PathKey{MountID: 82}}, 0, "/dir/file.txt", "/dir//deleted"))
+	assert.Empty(t, r.staleMountReason(&model.FileFields{MountID: 79}, 0, "/kubepods.slice/pod/cgroup.procs", "/.."))
+	assert.Empty(t, r.staleMountReason(&model.FileFields{MountID: 80, Device: 30}, 0, "/var/lib/kubelet/pods/foo", "/@/var/lib/kubelet"))
+	assert.Empty(t, r.staleMountReason(&model.FileFields{MountID: 81}, 0, "/", "net:[4026532200]"))
+	assert.Empty(t, r.staleMountReason(&model.FileFields{MountID: 82}, 0, "/dir/file.txt", "/dir//deleted"))
 
 	assert.Equal(t, int64(0), mr.StaleEvictions(mount.StaleMountReasonRootMismatch))
 	assert.Equal(t, int64(0), mr.StaleEvictions(mount.StaleMountReasonUpperLayerMismatch))
@@ -217,7 +217,7 @@ func TestResolveFullFilePathNoThrashingAndStaleHealing(t *testing.T) {
 
 	fullPath, mountPath, _, _, err := r.resolveFullFilePathWithDentry(
 		"/kubepods.slice/pod/cgroup.procs",
-		&model.FileFields{PathKey: model.PathKey{MountID: 35}},
+		&model.FileFields{MountID: 35},
 		&model.PIDContext{Pid: deadPid},
 	)
 	require.NoError(t, err)
@@ -226,14 +226,14 @@ func TestResolveFullFilePathNoThrashingAndStaleHealing(t *testing.T) {
 
 	_, _, _, _, err = r.resolveFullFilePathWithDentry(
 		"/opt/datadog-agent/run/registry.json",
-		&model.FileFields{PathKey: model.PathKey{MountID: 76}},
+		&model.FileFields{MountID: 76},
 		&model.PIDContext{Pid: deadPid},
 	)
 	require.Error(t, err)
 
 	fullPath, mountPath, _, _, err = r.resolveFullFilePathWithDentry(
 		"/opt/datadog-agent/run/registry.json",
-		&model.FileFields{PathKey: model.PathKey{MountID: 76}, Device: 60},
+		&model.FileFields{MountID: 76, Device: 60},
 		&model.PIDContext{Pid: livePid},
 	)
 	require.NoError(t, err)
@@ -242,7 +242,7 @@ func TestResolveFullFilePathNoThrashingAndStaleHealing(t *testing.T) {
 
 	_, _, _, _, err = r.resolveFullFilePathWithDentry(
 		"/unexpected/file.txt",
-		&model.FileFields{PathKey: model.PathKey{MountID: 50}, Device: (259 << 20) | 1},
+		&model.FileFields{MountID: 50, Device: (259 << 20) | 1},
 		&model.PIDContext{Pid: livePid},
 	)
 	require.Error(t, err)
@@ -251,7 +251,7 @@ func TestResolveFullFilePathNoThrashingAndStaleHealing(t *testing.T) {
 	require.NoError(t, os.Remove(miPath))
 	fullPath, mountPath, _, _, err = r.resolveFullFilePathWithDentry(
 		"/bind/ok.txt",
-		&model.FileFields{PathKey: model.PathKey{MountID: 50}, Device: (259 << 20) | 1},
+		&model.FileFields{MountID: 50, Device: (259 << 20) | 1},
 		&model.PIDContext{Pid: livePid},
 	)
 	require.NoError(t, err)
@@ -260,7 +260,7 @@ func TestResolveFullFilePathNoThrashingAndStaleHealing(t *testing.T) {
 
 	_, _, _, _, err = r.resolveFullFilePathWithDentry(
 		"/unexpected/file.txt",
-		&model.FileFields{PathKey: model.PathKey{MountID: 50}, Device: (259 << 20) | 1},
+		&model.FileFields{MountID: 50, Device: (259 << 20) | 1},
 		&model.PIDContext{Pid: livePid},
 	)
 	require.Error(t, err)
@@ -285,7 +285,7 @@ func TestResolveFullFilePathNoThrashingAndStaleHealing(t *testing.T) {
 	), 0o644))
 	fullPath, mountPath, _, _, err = r.resolveFullFilePathWithDentry(
 		"/new_src/file.txt",
-		&model.FileFields{PathKey: model.PathKey{MountID: 52}, Device: (259 << 20) | 1},
+		&model.FileFields{MountID: 52, Device: (259 << 20) | 1},
 		&model.PIDContext{Pid: livePid},
 	)
 	require.NoError(t, err)
@@ -328,7 +328,7 @@ func TestResolveFullFilePathUncachedDentryRetryRecoversStaleCacheWithoutSync(t *
 	r := &Resolver{dentryResolver: dr, mountResolver: mr}
 
 	fullPath, mountPath, _, _, err := r.ResolveFullFilePath(
-		&model.FileFields{PathKey: model.PathKey{MountID: 50, Inode: 42}, Device: (259 << 20) | 1},
+		&model.FileFields{MountID: 50, Inode: 42, Device: (259 << 20) | 1},
 		&model.PIDContext{Pid: 99999},
 	)
 	require.NoError(t, err)
@@ -400,7 +400,7 @@ func TestResolveFullFilePathMountReplacementRejectsFailedDentryRefresh(t *testin
 		}
 		r := &Resolver{dentryResolver: dr, mountResolver: newSeededMountResolver(t)}
 		fullPath, mountPath, _, _, err := r.ResolveFullFilePath(
-			&model.FileFields{PathKey: model.PathKey{MountID: 76, Inode: 3}, Device: 60},
+			&model.FileFields{MountID: 76, Inode: 3, Device: 60},
 			&model.PIDContext{Pid: livePid},
 		)
 		var pathErr *ErrPathResolution
@@ -423,7 +423,7 @@ func TestResolveFullFilePathMountReplacementRejectsFailedDentryRefresh(t *testin
 		}
 		r := &Resolver{dentryResolver: dr, mountResolver: newSeededMountResolver(t)}
 		fullPath, mountPath, _, _, err := r.ResolveFullFilePath(
-			&model.FileFields{PathKey: model.PathKey{MountID: 76, Inode: 3}, Device: 60},
+			&model.FileFields{MountID: 76, Inode: 3, Device: 60},
 			&model.PIDContext{Pid: livePid},
 		)
 		var pathErr *ErrPathResolution
@@ -448,7 +448,7 @@ func TestResolveFullFilePathMountReplacementRejectsFailedDentryRefresh(t *testin
 		}
 		r := &Resolver{dentryResolver: dr, mountResolver: newSeededMountResolver(t)}
 		fullPath, mountPath, _, _, err := r.ResolveFullFilePath(
-			&model.FileFields{PathKey: model.PathKey{MountID: 76, Inode: 3}, Device: 60},
+			&model.FileFields{MountID: 76, Inode: 3, Device: 60},
 			&model.PIDContext{Pid: livePid},
 		)
 		require.NoError(t, err)

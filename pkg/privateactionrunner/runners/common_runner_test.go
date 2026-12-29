@@ -51,7 +51,7 @@ func TestHealthCheckLoop_HonorsRetryAfterMs(t *testing.T) {
 		metricsClient:       &statsd.NoOpClient{},
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 
 	go runner.healthCheckLoop(ctx)
@@ -90,7 +90,7 @@ func TestHealthCheckLoop_DefaultIntervalWhenRetryAfterIsZero(t *testing.T) {
 		metricsClient:       &statsd.NoOpClient{},
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 
 	go runner.healthCheckLoop(ctx)
@@ -125,7 +125,7 @@ func TestHealthCheckLoop_EmitsHealthCheckMetric(t *testing.T) {
 		metricsClient:       metricsClient,
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 
 	go runner.healthCheckLoop(ctx)

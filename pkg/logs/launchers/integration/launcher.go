@@ -449,11 +449,11 @@ func (s *Launcher) scanInitialFiles(dir string) error {
 
 func fileNameToID(fileName string) string {
 	baseName := strings.TrimSuffix(filepath.Base(fileName), filepath.Ext(fileName))
-	lastUnderscoreIndex := strings.LastIndex(baseName, "_")
-	if lastUnderscoreIndex == -1 {
+	prefix, suffix, ok := strings.CutLast(baseName, "_")
+	if !ok {
 		return baseName
 	}
 
-	integrationID := baseName[:lastUnderscoreIndex] + ":" + baseName[lastUnderscoreIndex+1:]
+	integrationID := prefix + ":" + suffix
 	return integrationID
 }

@@ -32,7 +32,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/kubelet"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 const dockerImageIDPrefix = "docker-pullable://"
@@ -128,13 +127,11 @@ func ParseKubeletPods(pods []*kubelet.Pod, collectEphemeralContainers bool, stor
 		}
 
 		entity := &workloadmeta.KubernetesPod{
-			EntityID: podID,
-			EntityMeta: workloadmeta.EntityMeta{
-				Name:        podMeta.Name,
-				Namespace:   podMeta.Namespace,
-				Annotations: podMeta.Annotations,
-				Labels:      podMeta.Labels,
-			},
+			EntityID:                   podID,
+			Name:                       podMeta.Name,
+			Namespace:                  podMeta.Namespace,
+			Annotations:                podMeta.Annotations,
+			Labels:                     podMeta.Labels,
 			Owners:                     owners,
 			PersistentVolumeClaimNames: pod.GetPersistentVolumeClaimNames(),
 			InitContainers:             podInitContainers,
@@ -321,15 +318,11 @@ func parsePodContainers(
 			Source: workloadmeta.SourceNodeOrchestrator,
 			Type:   workloadmeta.EventTypeSet,
 			Entity: &workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindContainer,
-					ID:   containerID,
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name: container.Name,
-					Labels: map[string]string{
-						kubernetes.CriContainerNamespaceLabel: pod.Metadata.Namespace,
-					},
+				Kind: workloadmeta.KindContainer,
+				ID:   containerID,
+				Name: container.Name,
+				Labels: map[string]string{
+					kubernetes.CriContainerNamespaceLabel: pod.Metadata.Namespace,
 				},
 				Image:                      image,
 				EnvVars:                    env,
@@ -545,7 +538,7 @@ func extractResources(spec *kubelet.ContainerSpec, status *kubelet.ContainerStat
 	if cpuReq, found := requests[kubelet.ResourceCPU]; found {
 		resources.CPURequest = kubernetes.FormatCPURequests(cpuReq)
 		if cpuReq.MilliValue()%1000 == 0 {
-			resources.RequestedWholeCores = pointer.Ptr(true)
+			resources.RequestedWholeCores = new(true)
 		}
 	}
 

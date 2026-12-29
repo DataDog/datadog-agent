@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 func TestServiceNameMutatorForMetaAsTags(t *testing.T) {
@@ -30,9 +29,7 @@ func TestServiceNameMutatorForMetaAsTags(t *testing.T) {
 		{
 			name: "match label app=service",
 			pod: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Labels: map[string]string{"app": "banana"},
-				},
+				Labels: map[string]string{"app": "banana"},
 			},
 			podMetaAsTags: podMetaAsTags{
 				Labels: map[string]string{"app": "service"},

@@ -58,7 +58,6 @@ dd_agent_go_test(
         "//comp/core/config",
         "//comp/core/flare/helpers",
         "//pkg/sbom/collectors",
-        "//pkg/util/pointer",
         "@com_github_datadog_agent_payload_v5//cyclonedx_v1_4",
         "@com_github_datadog_agent_payload_v5//sbom",
         "@com_github_stretchr_testify//assert",

@@ -111,8 +111,8 @@ func TestScoresSnapshotPreventsStorageReplacement(t *testing.T) {
 		}
 	}
 	tb.debug = scorerSnapshotDebugView{
-		anomalyAPIDebugView: anomalyAPIDebugView{state: scorerSnapshotStateView{checkLocked: checkLocked}},
-		checkLocked:         checkLocked,
+		state:       scorerSnapshotStateView{checkLocked: checkLocked},
+		checkLocked: checkLocked,
 	}
 
 	recorder := httptest.NewRecorder()
@@ -359,10 +359,8 @@ func TestReplayScoresFromArrivalsClamp(t *testing.T) {
 	}
 	bench := &Bench{debug: anomalyAPIDebugView{}}
 	req := replayRequest{
-		AnomalyScorerConfig: observerdef.AnomalyScorerConfig{
-			Alpha: 0.5, SaturationK: 1, WindowSecs: 15, MaxBuckets: 100,
-			ReorderingWindowSecs: 100, LateAnomalyBehavior: "clamp",
-		},
+		Alpha: 0.5, SaturationK: 1, WindowSecs: 15, MaxBuckets: 100,
+		ReorderingWindowSecs: 100, LateAnomalyBehavior: "clamp",
 		CooldownSecs: 0,
 	}
 	resp := NewBenchAPI(bench).replayScoresFromArrivals(req, history, scorerReplayReordered)
@@ -412,10 +410,8 @@ func TestReplayScoresFromArrivalsOutsideWindowCount(t *testing.T) {
 				},
 			}
 			req := replayRequest{
-				AnomalyScorerConfig: observerdef.AnomalyScorerConfig{
-					Alpha: 0.5, SaturationK: 1, WindowSecs: 15, MaxBuckets: 100,
-					ReorderingWindowSecs: 600, LateAnomalyBehavior: tc.behavior,
-				},
+				Alpha: 0.5, SaturationK: 1, WindowSecs: 15, MaxBuckets: 100,
+				ReorderingWindowSecs: 600, LateAnomalyBehavior: tc.behavior,
 			}
 			api := NewBenchAPI(&Bench{debug: anomalyAPIDebugView{}})
 			catchUp := history

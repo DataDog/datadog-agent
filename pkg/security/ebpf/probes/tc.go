@@ -41,10 +41,8 @@ func IsProgAllowedToTCActShot(prog string) bool {
 func GetTCProbes(withNetworkIngress bool, withRawPacket bool) []*manager.Probe {
 	out := []*manager.Probe{
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "classifier_egress",
-			},
+			UID:              SecurityAgentUID,
+			EBPFFuncName:     "classifier_egress",
 			NetworkDirection: manager.Egress,
 			TCFilterProtocol: unix.ETH_P_ALL,
 			KeepProgramSpec:  true,
@@ -53,10 +51,8 @@ func GetTCProbes(withNetworkIngress bool, withRawPacket bool) []*manager.Probe {
 
 	if withRawPacket {
 		out = append(out, &manager.Probe{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "classifier_raw_packet_egress",
-			},
+			UID:              SecurityAgentUID,
+			EBPFFuncName:     "classifier_raw_packet_egress",
 			NetworkDirection: manager.Egress,
 			TCFilterProtocol: unix.ETH_P_ALL,
 			KeepProgramSpec:  true,
@@ -65,10 +61,8 @@ func GetTCProbes(withNetworkIngress bool, withRawPacket bool) []*manager.Probe {
 
 	if withNetworkIngress {
 		out = append(out, &manager.Probe{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "classifier_ingress",
-			},
+			UID:              SecurityAgentUID,
+			EBPFFuncName:     "classifier_ingress",
 			NetworkDirection: manager.Ingress,
 			TCFilterProtocol: unix.ETH_P_ALL,
 			KeepProgramSpec:  true,
@@ -76,10 +70,8 @@ func GetTCProbes(withNetworkIngress bool, withRawPacket bool) []*manager.Probe {
 
 		if withRawPacket {
 			out = append(out, &manager.Probe{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					UID:          SecurityAgentUID,
-					EBPFFuncName: "classifier_raw_packet_ingress",
-				},
+				UID:              SecurityAgentUID,
+				EBPFFuncName:     "classifier_raw_packet_ingress",
 				NetworkDirection: manager.Ingress,
 				TCFilterProtocol: unix.ETH_P_ALL,
 				KeepProgramSpec:  true,

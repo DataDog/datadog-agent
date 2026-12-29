@@ -13,65 +13,45 @@ import manager "github.com/DataDog/ebpf-manager"
 func getMkdirProbes(fentry bool) []*manager.Probe {
 	var mkdirProbes = []*manager.Probe{
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_filename_create",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_filename_create",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook___filename_create",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook___filename_create",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_security_path_mkdir",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_security_path_mkdir",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_vfs_mkdir",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_vfs_mkdir",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_do_mkdirat",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_do_mkdirat",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "rethook_do_mkdirat",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "rethook_do_mkdirat",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_filename_mkdirat",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_filename_mkdirat",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "rethook_filename_mkdirat",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "rethook_filename_mkdirat",
 		},
 	}
 
 	mkdirProbes = append(mkdirProbes, ExpandSyscallProbes(&manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID: SecurityAgentUID,
-		},
+		UID:             SecurityAgentUID,
 		SyscallFuncName: "mkdir",
 	}, fentry, EntryAndExit)...)
 	mkdirProbes = append(mkdirProbes, ExpandSyscallProbes(&manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID: SecurityAgentUID,
-		},
+		UID:             SecurityAgentUID,
 		SyscallFuncName: "mkdirat",
 	}, fentry, EntryAndExit)...)
 	return mkdirProbes

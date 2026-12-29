@@ -17,7 +17,7 @@ import (
 func TestRDPInventoryKeepsDisconnectedSessionsAndExcludesNonDesktopSessions(t *testing.T) {
 	logon := time.Unix(100, 0)
 	result := FromWindowsInventory(model.WindowsInventory{
-		SourceStatus: model.SourceStatus{Status: model.StatusOK},
+		Status: model.StatusOK,
 		Sessions: []model.WindowsSession{
 			{WindowsSessionID: 0, Protocol: model.ProtocolRDP, State: "active"},
 			{WindowsSessionID: 1, Protocol: "console", User: "admin", State: "active"},
@@ -41,8 +41,8 @@ func TestRDPInventoryKeepsDisconnectedSessionsAndExcludesNonDesktopSessions(t *t
 
 func TestFailedInventoryDoesNotExposeStaleIdentities(t *testing.T) {
 	result := FromWindowsInventory(model.WindowsInventory{
-		SourceStatus: model.SourceStatus{Status: model.StatusError, Error: "access denied"},
-		Sessions:     []model.WindowsSession{{WindowsSessionID: 3, Protocol: model.ProtocolRDP, User: "stale", State: "active"}},
+		Status: model.StatusError, Error: "access denied",
+		Sessions: []model.WindowsSession{{WindowsSessionID: 3, Protocol: model.ProtocolRDP, User: "stale", State: "active"}},
 	})
 	require.Equal(t, model.StatusError, result.Status)
 	require.Equal(t, "access denied", result.Error)
@@ -51,8 +51,8 @@ func TestFailedInventoryDoesNotExposeStaleIdentities(t *testing.T) {
 
 func TestMissingUserDoesNotDiscardKnownRDPSession(t *testing.T) {
 	result := FromWindowsInventory(model.WindowsInventory{
-		SourceStatus: model.SourceStatus{Status: model.StatusPartial, Error: "user query failed"},
-		Sessions:     []model.WindowsSession{{WindowsSessionID: 3, Protocol: model.ProtocolRDP, State: "active"}},
+		Status: model.StatusPartial, Error: "user query failed",
+		Sessions: []model.WindowsSession{{WindowsSessionID: 3, Protocol: model.ProtocolRDP, State: "active"}},
 	})
 	require.Equal(t, model.StatusPartial, result.Status)
 	require.Len(t, result.Sessions, 1)
@@ -61,7 +61,7 @@ func TestMissingUserDoesNotDiscardKnownRDPSession(t *testing.T) {
 
 func TestDisconnectedDesktopSurvivesMissingClientProtocol(t *testing.T) {
 	result := FromWindowsInventory(model.WindowsInventory{
-		SourceStatus: model.SourceStatus{Status: model.StatusOK},
+		Status: model.StatusOK,
 		Sessions: []model.WindowsSession{
 			{WindowsSessionID: 1, Name: "Console", Protocol: "console", User: "local-admin", State: "disconnected"},
 			{WindowsSessionID: 2, Protocol: "console", User: "alice", Domain: "AzureAD", State: "disconnected"},
@@ -81,7 +81,7 @@ func TestDisconnectedDesktopWithUnknownEligibilityMakesInventoryPartial(t *testi
 	for _, protocol := range []string{"", "console"} {
 		t.Run("protocol="+protocol, func(t *testing.T) {
 			result := FromWindowsInventory(model.WindowsInventory{
-				SourceStatus: model.SourceStatus{Status: model.StatusOK},
+				Status: model.StatusOK,
 				Sessions: []model.WindowsSession{
 					{WindowsSessionID: 3, Protocol: protocol, State: "disconnected"},
 					{WindowsSessionID: 4, Protocol: model.ProtocolRDP, User: "alice", State: "active"},

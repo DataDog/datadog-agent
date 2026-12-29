@@ -32,7 +32,7 @@ func httpRecord(id uint64) ApplicationRecord {
 	return ApplicationRecord{
 		Namespace:    "default",
 		ExporterAddr: exporter1,
-		Application:  Application{ID: id, Name: "HTTP", Description: "Hypertext Transfer Protocol"},
+		ID:           id, Name: "HTTP", Description: "Hypertext Transfer Protocol",
 	}
 }
 
@@ -40,7 +40,7 @@ func attributesRecord(id uint64) ApplicationRecord {
 	return ApplicationRecord{
 		Namespace:    "default",
 		ExporterAddr: exporter1,
-		Application:  Application{ID: id, Metadata: browsingMetadata},
+		ID:           id, Metadata: browsingMetadata,
 	}
 }
 
@@ -64,7 +64,7 @@ func TestApplicationCache_apply(t *testing.T) {
 				_, ok = cache.Lookup("other-ns", exporter1, 100)
 				assert.False(t, ok, "the same exporter in another namespace must not resolve")
 
-				cache.Submit([]ApplicationRecord{{Namespace: "default", ExporterAddr: exporter2, Application: Application{ID: 100, Name: "DNS"}}})
+				cache.Submit([]ApplicationRecord{{Namespace: "default", ExporterAddr: exporter2, ID: 100, Name: "DNS"}})
 
 				app, ok = cache.Lookup("default", exporter2, 100)
 				assert.True(t, ok, "same application id from a different exporter must resolve independently")
@@ -116,12 +116,12 @@ func TestApplicationCache_apply(t *testing.T) {
 				{
 					Namespace:    "default",
 					ExporterAddr: exporter1,
-					Application:  Application{ID: 100, Name: "DNS", Metadata: Metadata{Category: "net-admin"}},
+					ID:           100, Name: "DNS", Category: "net-admin",
 				},
 			},
 			check: func(t *testing.T, cache *ApplicationCache) {
 				app, _ := cache.Lookup("default", exporter1, 100)
-				assert.Equal(t, Application{ID: 100, Name: "DNS", Metadata: Metadata{Category: "net-admin"}}, app, "nothing from the previous application must carry over")
+				assert.Equal(t, Application{ID: 100, Name: "DNS", Category: "net-admin"}, app, "nothing from the previous application must carry over")
 			},
 		},
 	}

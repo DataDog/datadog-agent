@@ -83,17 +83,13 @@ func TestHandleKubePod(t *testing.T) {
 	store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() config.Component { return config.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 	store.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   fullyFleshedContainerID,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: runtimeContainerName,
-		},
+		Kind:  workloadmeta.KindContainer,
+		ID:    fullyFleshedContainerID,
+		Name:  runtimeContainerName,
 		Image: image,
 		EnvVars: map[string]string{
 			"DD_ENV":     env,
@@ -106,13 +102,9 @@ func TestHandleKubePod(t *testing.T) {
 		PID: 1234,
 	})
 	store.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   otelEnvContainerID,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: runtimeContainerName,
-		},
+		Kind:  workloadmeta.KindContainer,
+		ID:    otelEnvContainerID,
+		Name:  runtimeContainerName,
 		Image: image,
 		EnvVars: map[string]string{
 			"OTEL_SERVICE_NAME":        svc,
@@ -120,13 +112,9 @@ func TestHandleKubePod(t *testing.T) {
 		},
 	})
 	store.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   noEnvContainerID,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: runtimeContainerName,
-		},
+		Kind: workloadmeta.KindContainer,
+		ID:   noEnvContainerID,
+		Name: runtimeContainerName,
 	})
 
 	tests := []struct {
@@ -1088,7 +1076,7 @@ func TestHandleKubePod(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := configmock.New(t)
-			collector := NewWorkloadMetaCollector(context.Background(), cfg, store, nil)
+			collector := NewWorkloadMetaCollector(t.Context(), cfg, store, nil)
 			collector.staticTags = tt.staticTags
 			collector.initK8sResourcesMetaAsTags(tt.k8sResourcesLabelsAsTags, tt.k8sResourcesAnnotationsAsTags)
 
@@ -1133,17 +1121,13 @@ func TestHandleKubePodWithoutPvcAsTags(t *testing.T) {
 				"kubernetes_persistent_volume_claims_as_tags": false,
 			})
 		}),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 	store.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   noEnvContainerID,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: runtimeContainerName,
-		},
+		Kind: workloadmeta.KindContainer,
+		ID:   noEnvContainerID,
+		Name: runtimeContainerName,
 	})
 
 	tests := []struct {
@@ -1222,7 +1206,7 @@ func TestHandleKubePodWithoutPvcAsTags(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := configmock.New(t)
 			cfg.SetInTest("kubernetes_persistent_volume_claims_as_tags", false)
-			collector := NewWorkloadMetaCollector(context.Background(), cfg, store, nil)
+			collector := NewWorkloadMetaCollector(t.Context(), cfg, store, nil)
 			collector.staticTags = tt.staticTags
 
 			actual := collector.handleKubePod(workloadmeta.Event{
@@ -1273,18 +1257,14 @@ func TestHandleKubePodNoContainerName(t *testing.T) {
 	store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() config.Component { return config.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 
 	store.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   fullyFleshedContainerID,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "",
-		},
+		Kind:  workloadmeta.KindContainer,
+		ID:    fullyFleshedContainerID,
+		Name:  "",
 		Image: image,
 		EnvVars: map[string]string{
 			"DD_ENV":     env,
@@ -1293,13 +1273,9 @@ func TestHandleKubePodNoContainerName(t *testing.T) {
 		},
 	})
 	store.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   noEnvContainerID,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: runtimeContainerName,
-		},
+		Kind: workloadmeta.KindContainer,
+		ID:   noEnvContainerID,
+		Name: runtimeContainerName,
 	})
 
 	tests := []struct {
@@ -1368,7 +1344,7 @@ func TestHandleKubePodNoContainerName(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := configmock.New(t)
-			collector := NewWorkloadMetaCollector(context.Background(), cfg, store, nil)
+			collector := NewWorkloadMetaCollector(t.Context(), cfg, store, nil)
 			collector.staticTags = tt.staticTags
 
 			actual := collector.handleKubePod(workloadmeta.Event{
@@ -1392,18 +1368,14 @@ func TestHandleKubeMetadata(t *testing.T) {
 	store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() config.Component { return config.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 
 	store.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesMetadata,
-			ID:   "namespaces//" + namespace,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: namespace,
-		},
+		Kind: workloadmeta.KindKubernetesMetadata,
+		ID:   "namespaces//" + namespace,
+		Name: namespace,
 	})
 
 	tests := []struct {
@@ -1452,7 +1424,7 @@ func TestHandleKubeMetadata(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(tt *testing.T) {
 			cfg := configmock.New(t)
-			collector := NewWorkloadMetaCollector(context.Background(), cfg, store, nil)
+			collector := NewWorkloadMetaCollector(tt.Context(), cfg, store, nil)
 
 			collector.initK8sResourcesMetaAsTags(test.k8sResourcesLabelsAsTags, test.k8sResourcesAnnotationsAsTags)
 
@@ -1475,25 +1447,23 @@ func TestHandleKubeKueueQueue(t *testing.T) {
 	store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() config.Component { return config.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 
 	cfg := configmock.New(t)
 	cfg.SetInTest("kubernetes_resources_labels_as_tags", `{"localqueues.kueue.x-k8s.io": {"team": "team"}}`)
 	cfg.SetInTest("kubernetes_resources_annotations_as_tags", `{"localqueues.kueue.x-k8s.io": {"owner": "+owner"}}`)
-	collector := NewWorkloadMetaCollector(context.Background(), cfg, store, nil)
+	collector := NewWorkloadMetaCollector(t.Context(), cfg, store, nil)
 
 	actual := collector.handleKubeKueueQueue(workloadmeta.Event{
 		Type: workloadmeta.EventTypeSet,
 		Entity: &workloadmeta.KubernetesKueueQueue{
-			EntityID: queueID,
-			EntityMeta: workloadmeta.EntityMeta{
-				Name:        "batch",
-				Namespace:   "default",
-				Labels:      map[string]string{"team": "eng"},
-				Annotations: map[string]string{"owner": "alice"},
-			},
+			EntityID:         queueID,
+			Name:             "batch",
+			Namespace:        "default",
+			Labels:           map[string]string{"team": "eng"},
+			Annotations:      map[string]string{"owner": "alice"},
 			QueueType:        workloadmeta.KueueLocalQueue,
 			ClusterQueueName: "cluster-batch",
 		},
@@ -1528,25 +1498,23 @@ func TestHandleKubeKueueQueueMetadataAsTags(t *testing.T) {
 	store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() config.Component { return config.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 
 	cfg := configmock.New(t)
 	cfg.SetInTest("kubernetes_resources_labels_as_tags", `{"localqueues.kueue.x-k8s.io": {"team": "team"}}`)
 	cfg.SetInTest("kubernetes_resources_annotations_as_tags", `{"localqueues.kueue.x-k8s.io": {"owner": "+owner"}}`)
-	collector := NewWorkloadMetaCollector(context.Background(), cfg, store, nil)
+	collector := NewWorkloadMetaCollector(t.Context(), cfg, store, nil)
 
 	actual := collector.handleKubeKueueQueue(workloadmeta.Event{
 		Type: workloadmeta.EventTypeSet,
 		Entity: &workloadmeta.KubernetesKueueQueue{
-			EntityID: queueID,
-			EntityMeta: workloadmeta.EntityMeta{
-				Name:        "batch",
-				Namespace:   "default",
-				Labels:      map[string]string{"team": "batch"},
-				Annotations: map[string]string{"owner": "team-a"},
-			},
+			EntityID:         queueID,
+			Name:             "batch",
+			Namespace:        "default",
+			Labels:           map[string]string{"team": "batch"},
+			Annotations:      map[string]string{"owner": "team-a"},
 			QueueType:        workloadmeta.KueueLocalQueue,
 			ClusterQueueName: "cluster-batch",
 		},
@@ -1576,12 +1544,12 @@ func TestHandleKubeKueueResourceFlavor(t *testing.T) {
 	store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() config.Component { return config.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 
 	cfg := configmock.New(t)
-	collector := NewWorkloadMetaCollector(context.Background(), cfg, store, nil)
+	collector := NewWorkloadMetaCollector(t.Context(), cfg, store, nil)
 
 	tests := []struct {
 		name               string
@@ -1673,10 +1641,8 @@ func TestHandleKubeKueueResourceFlavor(t *testing.T) {
 			actual := collector.handleKubeKueueResourceFlavor(workloadmeta.Event{
 				Type: workloadmeta.EventTypeSet,
 				Entity: &workloadmeta.KubernetesKueueResourceFlavor{
-					EntityID: flavorID,
-					EntityMeta: workloadmeta.EntityMeta{
-						Name: tt.expectedFlavorID,
-					},
+					EntityID:           flavorID,
+					Name:               tt.expectedFlavorID,
 					NodeAffinityLabels: tt.nodeAffinityLabels,
 				},
 				IsComplete: true,
@@ -1707,47 +1673,35 @@ func TestHandleKubeKueueWorkload(t *testing.T) {
 	store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() config.Component { return config.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 	store.Set(&workloadmeta.KubernetesKueueQueue{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesKueueQueue,
-			ID:   "localqueue/default/batch",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "batch",
-			Namespace: "default",
-		},
+		Kind:             workloadmeta.KindKubernetesKueueQueue,
+		ID:               "localqueue/default/batch",
+		Name:             "batch",
+		Namespace:        "default",
 		QueueType:        workloadmeta.KueueLocalQueue,
 		ClusterQueueName: "cluster-batch",
 	})
 	store.Set(&workloadmeta.KubernetesKueueQueue{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesKueueQueue,
-			ID:   "clusterqueue//cluster-batch",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "cluster-batch",
-		},
+		Kind:             workloadmeta.KindKubernetesKueueQueue,
+		ID:               "clusterqueue//cluster-batch",
+		Name:             "cluster-batch",
 		QueueType:        workloadmeta.KueueClusterQueue,
 		ClusterQueueName: "cluster-batch",
 	})
 	store.Set(&workloadmeta.KubernetesKueueResourceFlavor{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesKueueResourceFlavor,
-			ID:   "a100",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "a100",
-		},
+		Kind: workloadmeta.KindKubernetesKueueResourceFlavor,
+		ID:   "a100",
+		Name: "a100",
 		NodeAffinityLabels: map[string]string{
 			"nvidia.com/gpu.product": "NVIDIA-A100-SXM4-40GB",
 		},
 	})
 
 	cfg := configmock.New(t)
-	collector := NewWorkloadMetaCollector(context.Background(), cfg, store, nil)
+	collector := NewWorkloadMetaCollector(t.Context(), cfg, store, nil)
 	collector.initK8sResourcesMetaAsTags(
 		map[string]map[string]string{
 			"pods": {
@@ -1770,17 +1724,15 @@ func TestHandleKubeKueueWorkload(t *testing.T) {
 	actual := collector.handleKubeKueueWorkload(workloadmeta.Event{
 		Type: workloadmeta.EventTypeSet,
 		Entity: &workloadmeta.KubernetesKueueWorkload{
-			EntityID: workloadID,
-			EntityMeta: workloadmeta.EntityMeta{
-				Name:      "job-sample",
-				Namespace: "default",
-				UID:       "uid-job-sample",
-				Labels: map[string]string{
-					"team": "ml",
-				},
-				Annotations: map[string]string{
-					"owner": "team-a",
-				},
+			EntityID:  workloadID,
+			Name:      "job-sample",
+			Namespace: "default",
+			UID:       "uid-job-sample",
+			Labels: map[string]string{
+				"team": "ml",
+			},
+			Annotations: map[string]string{
+				"owner": "team-a",
 			},
 			QueueName:        "batch",
 			ClusterQueueName: "cluster-batch",
@@ -1838,35 +1790,29 @@ func TestHandleKubeKueueWorkloadClusterQueueFromLocalQueue(t *testing.T) {
 	store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() config.Component { return config.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 	// Local queue carries the cluster queue association; the workload itself
 	// has no ClusterQueueName, so it must be resolved from the local queue.
 	store.Set(&workloadmeta.KubernetesKueueQueue{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesKueueQueue,
-			ID:   "localqueue/default/batch",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "batch",
-			Namespace: "default",
-		},
+		Kind:             workloadmeta.KindKubernetesKueueQueue,
+		ID:               "localqueue/default/batch",
+		Name:             "batch",
+		Namespace:        "default",
 		QueueType:        workloadmeta.KueueLocalQueue,
 		ClusterQueueName: "cluster-batch",
 	})
 
 	cfg := configmock.New(t)
-	collector := NewWorkloadMetaCollector(context.Background(), cfg, store, nil)
+	collector := NewWorkloadMetaCollector(t.Context(), cfg, store, nil)
 
 	actual := collector.handleKubeKueueWorkload(workloadmeta.Event{
 		Type: workloadmeta.EventTypeSet,
 		Entity: &workloadmeta.KubernetesKueueWorkload{
-			EntityID: workloadID,
-			EntityMeta: workloadmeta.EntityMeta{
-				Name:      "job-sample",
-				Namespace: "default",
-			},
+			EntityID:  workloadID,
+			Name:      "job-sample",
+			Namespace: "default",
 			QueueName: "batch",
 			// ClusterQueueName intentionally empty.
 		},
@@ -1914,24 +1860,18 @@ func TestKueueWorkloadResourceFlavorTagsPropagateToPodContainers(t *testing.T) {
 			store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 				fx.Provide(func() log.Component { return logmock.New(t) }),
 				fx.Provide(func() config.Component { return config.NewMock(t) }),
-				fx.Supply(context.Background()),
+				fx.Supply(t.Context()),
 				workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 			))
 			store.Set(&workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindContainer,
-					ID:   containerID,
-				},
+				Kind: workloadmeta.KindContainer,
+				ID:   containerID,
 			})
 			store.Set(&workloadmeta.KubernetesKueueWorkload{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesKueueWorkload,
-					ID:   "default/job-sample",
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:      "job-sample",
-					Namespace: "default",
-				},
+				Kind:             workloadmeta.KindKubernetesKueueWorkload,
+				ID:               "default/job-sample",
+				Name:             "job-sample",
+				Namespace:        "default",
 				QueueName:        "batch",
 				ClusterQueueName: "cluster-batch",
 				PodTemplateLabels: map[string]string{
@@ -1946,26 +1886,18 @@ func TestKueueWorkloadResourceFlavorTagsPropagateToPodContainers(t *testing.T) {
 				},
 			})
 			store.Set(&workloadmeta.KubernetesKueueResourceFlavor{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesKueueResourceFlavor,
-					ID:   "a100",
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name: "a100",
-				},
+				Kind: workloadmeta.KindKubernetesKueueResourceFlavor,
+				ID:   "a100",
+				Name: "a100",
 				NodeAffinityLabels: map[string]string{
 					"nvidia.com/gpu.product": "NVIDIA-A100-SXM4-40GB",
 					"nvidia.com/gpu.family":  "Ampere",
 				},
 			})
 			store.Set(&workloadmeta.KubernetesKueueResourceFlavor{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesKueueResourceFlavor,
-					ID:   "h100",
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name: "h100",
-				},
+				Kind: workloadmeta.KindKubernetesKueueResourceFlavor,
+				ID:   "h100",
+				Name: "h100",
 				NodeAffinityLabels: map[string]string{
 					"nvidia.com/gpu.product": "NVIDIA-H100-80GB-HBM3",
 					"nvidia.com/gpu.family":  "Hopper",
@@ -1973,7 +1905,7 @@ func TestKueueWorkloadResourceFlavorTagsPropagateToPodContainers(t *testing.T) {
 			})
 
 			cfg := configmock.New(t)
-			collector := NewWorkloadMetaCollector(context.Background(), cfg, store, nil)
+			collector := NewWorkloadMetaCollector(t.Context(), cfg, store, nil)
 			collector.initK8sResourcesMetaAsTags(
 				map[string]map[string]string{
 					"pods": {"team": "team"},
@@ -1984,16 +1916,12 @@ func TestKueueWorkloadResourceFlavorTagsPropagateToPodContainers(t *testing.T) {
 			actual := collector.handleKubePod(workloadmeta.Event{
 				Type: workloadmeta.EventTypeSet,
 				Entity: &workloadmeta.KubernetesPod{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesPod,
-						ID:   podUID,
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:        "pod",
-						Namespace:   "default",
-						Labels:      test.podLabels,
-						Annotations: test.annotations,
-					},
+					Kind:        workloadmeta.KindKubernetesPod,
+					ID:          podUID,
+					Name:        "pod",
+					Namespace:   "default",
+					Labels:      test.podLabels,
+					Annotations: test.annotations,
 					Containers: []workloadmeta.OrchestratorContainer{
 						{
 							ID:   containerID,
@@ -2043,24 +1971,18 @@ func TestKueueWorkloadResourceFlavorTagsWithoutPodSetPropagateAllFlavors(t *test
 	store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() config.Component { return config.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 	store.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   containerID,
-		},
+		Kind: workloadmeta.KindContainer,
+		ID:   containerID,
 	})
 	store.Set(&workloadmeta.KubernetesKueueWorkload{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesKueueWorkload,
-			ID:   "default/job-sample",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "job-sample",
-			Namespace: "default",
-		},
+		Kind:             workloadmeta.KindKubernetesKueueWorkload,
+		ID:               "default/job-sample",
+		Name:             "job-sample",
+		Namespace:        "default",
 		QueueName:        "batch",
 		ClusterQueueName: "cluster-batch",
 		PodSetAssignments: []workloadmeta.KueuePodSetAssignment{
@@ -2070,21 +1992,17 @@ func TestKueueWorkloadResourceFlavorTagsWithoutPodSetPropagateAllFlavors(t *test
 	})
 
 	cfg := configmock.New(t)
-	collector := NewWorkloadMetaCollector(context.Background(), cfg, store, nil)
+	collector := NewWorkloadMetaCollector(t.Context(), cfg, store, nil)
 
 	actual := collector.handleKubePod(workloadmeta.Event{
 		Type: workloadmeta.EventTypeSet,
 		Entity: &workloadmeta.KubernetesPod{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindKubernetesPod,
-				ID:   podUID,
-			},
-			EntityMeta: workloadmeta.EntityMeta{
-				Name:      "pod",
-				Namespace: "default",
-				Annotations: map[string]string{
-					kubernetes.KueueWorkloadAnnotationKey: "job-sample",
-				},
+			Kind:      workloadmeta.KindKubernetesPod,
+			ID:        podUID,
+			Name:      "pod",
+			Namespace: "default",
+			Annotations: map[string]string{
+				kubernetes.KueueWorkloadAnnotationKey: "job-sample",
 			},
 			Containers: []workloadmeta.OrchestratorContainer{
 				{
@@ -2124,37 +2042,31 @@ func TestKueueWorkloadFallbackToPodQueueLabels(t *testing.T) {
 	store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() config.Component { return config.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 	store.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   containerID,
-		},
+		Kind: workloadmeta.KindContainer,
+		ID:   containerID,
 	})
 
 	cfg := configmock.New(t)
-	collector := NewWorkloadMetaCollector(context.Background(), cfg, store, nil)
+	collector := NewWorkloadMetaCollector(t.Context(), cfg, store, nil)
 
 	actual := collector.handleKubePod(workloadmeta.Event{
 		Type: workloadmeta.EventTypeSet,
 		Entity: &workloadmeta.KubernetesPod{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindKubernetesPod,
-				ID:   podUID,
+			Kind:      workloadmeta.KindKubernetesPod,
+			ID:        podUID,
+			Name:      "pod",
+			Namespace: "default",
+			Labels: map[string]string{
+				kubernetes.KueueLocalQueueNameLabelKey:   "batch",
+				kubernetes.KueueClusterQueueNameLabelKey: "cluster-batch",
+				kubernetes.KueuePodSetLabelKey:           "main",
 			},
-			EntityMeta: workloadmeta.EntityMeta{
-				Name:      "pod",
-				Namespace: "default",
-				Labels: map[string]string{
-					kubernetes.KueueLocalQueueNameLabelKey:   "batch",
-					kubernetes.KueueClusterQueueNameLabelKey: "cluster-batch",
-					kubernetes.KueuePodSetLabelKey:           "main",
-				},
-				Annotations: map[string]string{
-					kubernetes.KueueWorkloadAnnotationKey: "missing-workload",
-				},
+			Annotations: map[string]string{
+				kubernetes.KueueWorkloadAnnotationKey: "missing-workload",
 			},
 			Containers: []workloadmeta.OrchestratorContainer{
 				{
@@ -2190,24 +2102,18 @@ func TestKueueWorkloadMissingPodSetAssignmentSkipsResourceFlavorTags(t *testing.
 	store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() config.Component { return config.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 	store.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   containerID,
-		},
+		Kind: workloadmeta.KindContainer,
+		ID:   containerID,
 	})
 	store.Set(&workloadmeta.KubernetesKueueWorkload{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesKueueWorkload,
-			ID:   "default/job-sample",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "job-sample",
-			Namespace: "default",
-		},
+		Kind:             workloadmeta.KindKubernetesKueueWorkload,
+		ID:               "default/job-sample",
+		Name:             "job-sample",
+		Namespace:        "default",
 		QueueName:        "batch",
 		ClusterQueueName: "cluster-batch",
 		PodSetAssignments: []workloadmeta.KueuePodSetAssignment{
@@ -2216,26 +2122,22 @@ func TestKueueWorkloadMissingPodSetAssignmentSkipsResourceFlavorTags(t *testing.
 	})
 
 	cfg := configmock.New(t)
-	collector := NewWorkloadMetaCollector(context.Background(), cfg, store, nil)
+	collector := NewWorkloadMetaCollector(t.Context(), cfg, store, nil)
 
 	actual := collector.handleKubePod(workloadmeta.Event{
 		Type: workloadmeta.EventTypeSet,
 		Entity: &workloadmeta.KubernetesPod{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindKubernetesPod,
-				ID:   podUID,
+			Kind:      workloadmeta.KindKubernetesPod,
+			ID:        podUID,
+			Name:      "pod",
+			Namespace: "default",
+			Labels: map[string]string{
+				kubernetes.KueueLocalQueueNameLabelKey:   "batch",
+				kubernetes.KueueClusterQueueNameLabelKey: "cluster-batch",
+				kubernetes.KueuePodSetLabelKey:           "main",
 			},
-			EntityMeta: workloadmeta.EntityMeta{
-				Name:      "pod",
-				Namespace: "default",
-				Labels: map[string]string{
-					kubernetes.KueueLocalQueueNameLabelKey:   "batch",
-					kubernetes.KueueClusterQueueNameLabelKey: "cluster-batch",
-					kubernetes.KueuePodSetLabelKey:           "main",
-				},
-				Annotations: map[string]string{
-					kubernetes.KueueWorkloadAnnotationKey: "job-sample",
-				},
+			Annotations: map[string]string{
+				kubernetes.KueueWorkloadAnnotationKey: "job-sample",
 			},
 			Containers: []workloadmeta.OrchestratorContainer{
 				{
@@ -2274,27 +2176,21 @@ func TestKueueQueueEntityTagsPropagateToPodContainers(t *testing.T) {
 	store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() config.Component { return config.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 	store.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   containerID,
-		},
+		Kind: workloadmeta.KindContainer,
+		ID:   containerID,
 	})
 
 	cfg := configmock.New(t)
-	collector := NewWorkloadMetaCollector(context.Background(), cfg, store, nil)
+	collector := NewWorkloadMetaCollector(t.Context(), cfg, store, nil)
 	store.Set(&workloadmeta.KubernetesKueueQueue{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesKueueQueue,
-			ID:   "localqueue/default/batch",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "batch",
-			Namespace: "default",
-		},
+		Kind:             workloadmeta.KindKubernetesKueueQueue,
+		ID:               "localqueue/default/batch",
+		Name:             "batch",
+		Namespace:        "default",
 		QueueType:        workloadmeta.KueueLocalQueue,
 		ClusterQueueName: "cluster-batch",
 	})
@@ -2302,16 +2198,12 @@ func TestKueueQueueEntityTagsPropagateToPodContainers(t *testing.T) {
 	actual := collector.handleKubePod(workloadmeta.Event{
 		Type: workloadmeta.EventTypeSet,
 		Entity: &workloadmeta.KubernetesPod{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindKubernetesPod,
-				ID:   podUID,
-			},
-			EntityMeta: workloadmeta.EntityMeta{
-				Name:      "pod",
-				Namespace: "default",
-				Labels: map[string]string{
-					kubernetes.KueueLocalQueueNameLabelKey: "batch",
-				},
+			Kind:      workloadmeta.KindKubernetesPod,
+			ID:        podUID,
+			Name:      "pod",
+			Namespace: "default",
+			Labels: map[string]string{
+				kubernetes.KueueLocalQueueNameLabelKey: "batch",
 			},
 			Containers: []workloadmeta.OrchestratorContainer{
 				{
@@ -2347,33 +2239,27 @@ func TestKueuePodLabelTagsPropagateWhenQueueEntityIsMissing(t *testing.T) {
 	store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() config.Component { return config.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 	store.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   containerID,
-		},
+		Kind: workloadmeta.KindContainer,
+		ID:   containerID,
 	})
 
 	cfg := configmock.New(t)
-	collector := NewWorkloadMetaCollector(context.Background(), cfg, store, nil)
+	collector := NewWorkloadMetaCollector(t.Context(), cfg, store, nil)
 
 	actual := collector.handleKubePod(workloadmeta.Event{
 		Type: workloadmeta.EventTypeSet,
 		Entity: &workloadmeta.KubernetesPod{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindKubernetesPod,
-				ID:   podUID,
-			},
-			EntityMeta: workloadmeta.EntityMeta{
-				Name:      "pod",
-				Namespace: "default",
-				Labels: map[string]string{
-					kubernetes.KueueLocalQueueNameLabelKey:   "batch",
-					kubernetes.KueueClusterQueueNameLabelKey: "cluster-batch",
-				},
+			Kind:      workloadmeta.KindKubernetesPod,
+			ID:        podUID,
+			Name:      "pod",
+			Namespace: "default",
+			Labels: map[string]string{
+				kubernetes.KueueLocalQueueNameLabelKey:   "batch",
+				kubernetes.KueueClusterQueueNameLabelKey: "cluster-batch",
 			},
 			Containers: []workloadmeta.OrchestratorContainer{
 				{
@@ -2402,19 +2288,15 @@ func TestKueuePodLabelTagsPropagateWhenQueueEntityIsMissing(t *testing.T) {
 func TestKueueSchedulerTags(t *testing.T) {
 	const containerID = "container-id"
 	workload := &workloadmeta.KubernetesKueueWorkload{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesKueueWorkload,
-			ID:   workloadmeta.GenerateKueueWorkloadEntityID("default", "job-sample"),
-		},
-		EntityMeta: workloadmeta.EntityMeta{Name: "job-sample", Namespace: "default"},
-		QueueName:  "batch",
+		Kind: workloadmeta.KindKubernetesKueueWorkload,
+		ID:   workloadmeta.GenerateKueueWorkloadEntityID("default", "job-sample"),
+		Name: "job-sample", Namespace: "default",
+		QueueName: "batch",
 	}
 	localQueue := &workloadmeta.KubernetesKueueQueue{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesKueueQueue,
-			ID:   "localqueue/default/batch",
-		},
-		EntityMeta:       workloadmeta.EntityMeta{Name: "batch", Namespace: "default"},
+		Kind: workloadmeta.KindKubernetesKueueQueue,
+		ID:   "localqueue/default/batch",
+		Name: "batch", Namespace: "default",
 		QueueType:        workloadmeta.KueueLocalQueue,
 		ClusterQueueName: "cluster-batch",
 	}
@@ -2466,23 +2348,21 @@ func TestKueueSchedulerTags(t *testing.T) {
 				fx.Provide(func() config.Component { return config.NewMock(t) }),
 				workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 			))
-			store.Set(&workloadmeta.Container{EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID}})
+			store.Set(&workloadmeta.Container{Kind: workloadmeta.KindContainer, ID: containerID})
 			for _, entity := range tt.entities {
 				store.Set(entity)
 			}
-			collector := NewWorkloadMetaCollector(context.Background(), configmock.New(t), store, nil)
+			collector := NewWorkloadMetaCollector(t.Context(), configmock.New(t), store, nil)
 
 			tagInfos := collector.handleKubePod(workloadmeta.Event{
 				Type: workloadmeta.EventTypeSet,
 				Entity: &workloadmeta.KubernetesPod{
-					EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod-uid"},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:        "pod",
-						Namespace:   "default",
-						Labels:      tt.labels,
-						Annotations: tt.annotations,
-					},
-					Containers: []workloadmeta.OrchestratorContainer{{ID: containerID, Name: "app"}},
+					Kind: workloadmeta.KindKubernetesPod, ID: "pod-uid",
+					Name:        "pod",
+					Namespace:   "default",
+					Labels:      tt.labels,
+					Annotations: tt.annotations,
+					Containers:  []workloadmeta.OrchestratorContainer{{ID: containerID, Name: "app"}},
 				},
 				IsComplete: true,
 			})
@@ -2518,7 +2398,7 @@ func TestKAIPodGroupTagsPropagateToPodAndContainer(t *testing.T) {
 	cfg := configmock.New(t)
 	cfg.SetInTest("kubernetes_resources_labels_as_tags", `{"podgroups.scheduling.run.ai": {"team": "kai_team"}}`)
 	collectorCh := make(chan []*types.TagInfo, 10)
-	collector := NewWorkloadMetaCollector(context.Background(), cfg, store, &fakeProcessor{collectorCh})
+	collector := NewWorkloadMetaCollector(t.Context(), cfg, store, &fakeProcessor{collectorCh})
 
 	process := func(ev workloadmeta.Event) map[types.EntityID]*types.TagInfo {
 		collector.processEvents(workloadmeta.EventBundle{Events: []workloadmeta.Event{ev}, Ch: make(chan struct{})})
@@ -2532,15 +2412,11 @@ func TestKAIPodGroupTagsPropagateToPodAndContainer(t *testing.T) {
 	}
 	setPodGroup := func(podGroupNamespace, queue string) map[types.EntityID]*types.TagInfo {
 		podGroup := &workloadmeta.KubernetesKAIPodGroup{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindKubernetesKAIPodGroup,
-				ID:   workloadmeta.GenerateKAIPodGroupEntityID(podGroupNamespace, podGroupName),
-			},
-			EntityMeta: workloadmeta.EntityMeta{
-				Name:      podGroupName,
-				Namespace: podGroupNamespace,
-				Labels:    map[string]string{"team": "ml"},
-			},
+			Kind:      workloadmeta.KindKubernetesKAIPodGroup,
+			ID:        workloadmeta.GenerateKAIPodGroupEntityID(podGroupNamespace, podGroupName),
+			Name:      podGroupName,
+			Namespace: podGroupNamespace,
+			Labels:    map[string]string{"team": "ml"},
 			QueueName: queue,
 		}
 		store.Set(podGroup)
@@ -2568,16 +2444,14 @@ func TestKAIPodGroupTagsPropagateToPodAndContainer(t *testing.T) {
 	}
 
 	pod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: podTaggerID.GetID()},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:        "pod",
-			Namespace:   namespace,
-			Labels:      map[string]string{kubernetes.KAIQueueLabelKey: "label-queue"},
-			Annotations: map[string]string{kubernetes.KAIPodGroupAnnotationKey: podGroupName},
-		},
-		Containers: []workloadmeta.OrchestratorContainer{{ID: containerID, Name: "main"}},
+		Kind: workloadmeta.KindKubernetesPod, ID: podTaggerID.GetID(),
+		Name:        "pod",
+		Namespace:   namespace,
+		Labels:      map[string]string{kubernetes.KAIQueueLabelKey: "label-queue"},
+		Annotations: map[string]string{kubernetes.KAIPodGroupAnnotationKey: podGroupName},
+		Containers:  []workloadmeta.OrchestratorContainer{{ID: containerID, Name: "main"}},
 	}
-	store.Set(&workloadmeta.Container{EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID}})
+	store.Set(&workloadmeta.Container{Kind: workloadmeta.KindContainer, ID: containerID})
 	store.Set(pod)
 	podEvent := workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: pod}
 
@@ -2622,17 +2496,15 @@ func TestDynamoInferenceTagsPropagateToPodAndContainer(t *testing.T) {
 			store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 				fx.Provide(func() log.Component { return logmock.New(t) }),
 				fx.Provide(func() config.Component { return config.NewMock(t) }),
-				fx.Supply(context.Background()),
+				fx.Supply(t.Context()),
 				workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 			))
 			store.Set(&workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindContainer,
-					ID:   containerID,
-				},
+				Kind: workloadmeta.KindContainer,
+				ID:   containerID,
 			})
 
-			collector := NewWorkloadMetaCollector(context.Background(), configmock.New(t), store, nil)
+			collector := NewWorkloadMetaCollector(t.Context(), configmock.New(t), store, nil)
 			labels := map[string]string{kubernetes.DynamoGraphDeploymentNameLabelKey: "my-model"}
 			if tt.componentType != "" {
 				labels[kubernetes.DynamoComponentTypeLabelKey] = tt.componentType
@@ -2643,15 +2515,11 @@ func TestDynamoInferenceTagsPropagateToPodAndContainer(t *testing.T) {
 			tagInfos := collector.handleKubePod(workloadmeta.Event{
 				Type: workloadmeta.EventTypeSet,
 				Entity: &workloadmeta.KubernetesPod{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesPod,
-						ID:   "dynamo-worker-pod",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "dynamo-worker",
-						Namespace: "inference",
-						Labels:    labels,
-					},
+					Kind:      workloadmeta.KindKubernetesPod,
+					ID:        "dynamo-worker-pod",
+					Name:      "dynamo-worker",
+					Namespace: "inference",
+					Labels:    labels,
 					Containers: []workloadmeta.OrchestratorContainer{
 						{ID: containerID, Name: "worker"},
 					},
@@ -2765,17 +2633,15 @@ func TestKubeAIInferenceTagsPropagateToPodAndContainer(t *testing.T) {
 				workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 			))
 			store.Set(&workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
+				Kind: workloadmeta.KindContainer, ID: containerID,
 			})
 
 			collector := NewWorkloadMetaCollector(t.Context(), configmock.New(t), store, nil)
 			tagInfos := collector.handleKubePod(workloadmeta.Event{
 				Type: workloadmeta.EventTypeSet,
 				Entity: &workloadmeta.KubernetesPod{
-					EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: podID},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name: "model-my-model", Namespace: "inference", Labels: tt.labels,
-					},
+					Kind: workloadmeta.KindKubernetesPod, ID: podID,
+					Name: "model-my-model", Namespace: "inference", Labels: tt.labels,
 					Owners:     tt.owners,
 					Containers: []workloadmeta.OrchestratorContainer{{ID: containerID, Name: "server"}},
 				},
@@ -2837,10 +2703,8 @@ func TestKServeInferenceTagsPropagateToPodAndContainer(t *testing.T) {
 				workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 			))
 			store.Set(&workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindContainer,
-					ID:   containerID,
-				},
+				Kind: workloadmeta.KindContainer,
+				ID:   containerID,
 			})
 
 			collector := NewWorkloadMetaCollector(t.Context(), configmock.New(t), store, nil)
@@ -2854,15 +2718,11 @@ func TestKServeInferenceTagsPropagateToPodAndContainer(t *testing.T) {
 			tagInfos := collector.handleKubePod(workloadmeta.Event{
 				Type: workloadmeta.EventTypeSet,
 				Entity: &workloadmeta.KubernetesPod{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesPod,
-						ID:   "kserve-worker-pod",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "kserve-worker",
-						Namespace: "inference",
-						Labels:    labels,
-					},
+					Kind:      workloadmeta.KindKubernetesPod,
+					ID:        "kserve-worker-pod",
+					Name:      "kserve-worker",
+					Namespace: "inference",
+					Labels:    labels,
 					Containers: []workloadmeta.OrchestratorContainer{
 						{ID: containerID, Name: "worker"},
 					},
@@ -2946,7 +2806,7 @@ func TestRayInferenceTagsPropagateToPodAndContainer(t *testing.T) {
 				workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 			))
 			store.Set(&workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
+				Kind: workloadmeta.KindContainer, ID: containerID,
 			})
 			var image workloadmeta.ContainerImage
 			if tt.image != "" {
@@ -2956,15 +2816,13 @@ func TestRayInferenceTagsPropagateToPodAndContainer(t *testing.T) {
 			}
 			collector := NewWorkloadMetaCollector(t.Context(), configmock.New(t), store, nil)
 			pod := &workloadmeta.KubernetesPod{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "ray-pod"},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name: "ray-pod", Namespace: "ray",
-					Labels: map[string]string{
-						kubernetes.RayClusterLabelKey:   tt.cluster,
-						kubernetes.RayServeLabelKey:     tt.serve,
-						kubernetes.RayNodeTypeLabelKey:  tt.nodeType,
-						kubernetes.RayNodeGroupLabelKey: tt.group,
-					},
+				Kind: workloadmeta.KindKubernetesPod, ID: "ray-pod",
+				Name: "ray-pod", Namespace: "ray",
+				Labels: map[string]string{
+					kubernetes.RayClusterLabelKey:   tt.cluster,
+					kubernetes.RayServeLabelKey:     tt.serve,
+					kubernetes.RayNodeTypeLabelKey:  tt.nodeType,
+					kubernetes.RayNodeGroupLabelKey: tt.group,
 				},
 				Containers: []workloadmeta.OrchestratorContainer{{ID: containerID, Name: "ray-worker", Image: image}},
 			}
@@ -3052,19 +2910,17 @@ func TestHandleKubeCRD(t *testing.T) {
 	store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() config.Component { return config.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 
 	store.Set(&workloadmeta.CRD{
-		EntityID: kubeCRDEntityID,
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      crdName,
-			Namespace: crdNamespace,
-		},
-		Group:   crdGroup,
-		Kind:    crdKind,
-		Version: crdVersion,
+		EntityID:  kubeCRDEntityID,
+		Name:      crdName,
+		Namespace: crdNamespace,
+		Group:     crdGroup,
+		Kind:      crdKind,
+		Version:   crdVersion,
 	})
 
 	tests := []struct {
@@ -3106,7 +2962,7 @@ func TestHandleKubeCRD(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(tt *testing.T) {
 			cfg := configmock.New(t)
-			collector := NewWorkloadMetaCollector(context.Background(), cfg, store, nil)
+			collector := NewWorkloadMetaCollector(tt.Context(), cfg, store, nil)
 
 			actual := collector.handleCRD(workloadmeta.Event{
 				Type:   workloadmeta.EventTypeSet,
@@ -3133,19 +2989,15 @@ func TestHandleKubeDeployment(t *testing.T) {
 	store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() config.Component { return config.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 
 	store.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesMetadata,
-			ID:   kubeMetadataID,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      deploymentName,
-			Namespace: "default",
-		},
+		Kind:      workloadmeta.KindKubernetesMetadata,
+		ID:        kubeMetadataID,
+		Name:      deploymentName,
+		Namespace: "default",
 	})
 
 	tests := []struct {
@@ -3245,7 +3097,7 @@ func TestHandleKubeDeployment(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(tt *testing.T) {
 			cfg := configmock.New(t)
-			collector := NewWorkloadMetaCollector(context.Background(), cfg, store, nil)
+			collector := NewWorkloadMetaCollector(tt.Context(), cfg, store, nil)
 
 			collector.initK8sResourcesMetaAsTags(test.k8sResourcesLabelsAsTags, test.k8sResourcesAnnotationsAsTags)
 
@@ -3283,13 +3135,9 @@ func TestHandleECSTask(t *testing.T) {
 	))
 
 	store.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   containerID,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: containerName,
-		},
+		Kind: workloadmeta.KindContainer,
+		ID:   containerID,
+		Name: containerName,
 	})
 
 	tests := []struct {
@@ -3537,7 +3385,7 @@ func TestHandleECSTask(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := configmock.New(t)
 			cfg.SetInTest("ecs_collect_resource_tags_ec2", true)
-			collector := NewWorkloadMetaCollector(context.Background(), cfg, store, nil)
+			collector := NewWorkloadMetaCollector(t.Context(), cfg, store, nil)
 
 			actual := collector.handleECSTask(workloadmeta.Event{
 				Type:   workloadmeta.EventTypeSet,
@@ -4187,14 +4035,10 @@ func TestHandleContainer(t *testing.T) {
 			},
 			images: []*workloadmeta.ContainerImageMetadata{
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindContainerImageMetadata,
-						ID:   "sha256:imageconfigdigest",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Annotations: map[string]string{
-							"containerd.io/snapshot/nydus-builder-version": "v2.3.7",
-						},
+					Kind: workloadmeta.KindContainerImageMetadata,
+					ID:   "sha256:imageconfigdigest",
+					Annotations: map[string]string{
+						"containerd.io/snapshot/nydus-builder-version": "v2.3.7",
 					},
 				},
 			},
@@ -4243,14 +4087,14 @@ func TestHandleContainer(t *testing.T) {
 			store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 				fx.Provide(func() log.Component { return logmock.New(t) }),
 				fx.Provide(func() config.Component { return cfg }),
-				fx.Supply(context.Background()),
+				fx.Supply(t.Context()),
 				workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 			))
 			for _, image := range tt.images {
 				store.Set(image)
 			}
 
-			collector := NewWorkloadMetaCollector(context.Background(), cfg, store, nil)
+			collector := NewWorkloadMetaCollector(t.Context(), cfg, store, nil)
 			collector.staticTags = tt.staticTags
 
 			collector.initContainerMetaAsTags(tt.labelsAsTags, tt.envAsTags, tt.imageAnnotationsAsTags)
@@ -4270,13 +4114,9 @@ func TestHandleContainer_IsComplete(t *testing.T) {
 	taskARN := "test-task-arn"
 
 	kubeContainer := workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   "test-container",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "agent",
-		},
+		Kind: workloadmeta.KindContainer,
+		ID:   "test-container",
+		Name: "agent",
 		Owner: &workloadmeta.EntityID{
 			Kind: workloadmeta.KindKubernetesPod,
 			ID:   podID,
@@ -4284,13 +4124,9 @@ func TestHandleContainer_IsComplete(t *testing.T) {
 	}
 
 	ecsContainer := workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   "test-container",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "agent",
-		},
+		Kind: workloadmeta.KindContainer,
+		ID:   "test-container",
+		Name: "agent",
 		Owner: &workloadmeta.EntityID{
 			Kind: workloadmeta.KindECSTask,
 			ID:   taskARN,
@@ -4298,24 +4134,16 @@ func TestHandleContainer_IsComplete(t *testing.T) {
 	}
 
 	pod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   podID,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "test-pod",
-			Namespace: "default",
-		},
+		Kind:      workloadmeta.KindKubernetesPod,
+		ID:        podID,
+		Name:      "test-pod",
+		Namespace: "default",
 	}
 
 	ecsTask := &workloadmeta.ECSTask{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindECSTask,
-			ID:   taskARN,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "test-task",
-		},
+		Kind:        workloadmeta.KindECSTask,
+		ID:          taskARN,
+		Name:        "test-task",
 		ClusterName: "test-cluster",
 	}
 
@@ -4323,13 +4151,9 @@ func TestHandleContainer_IsComplete(t *testing.T) {
 	// collector reports a task without ClusterName because the v4 metadata
 	// endpoint was not yet available.
 	ecsTaskWithoutClusterName := &workloadmeta.ECSTask{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindECSTask,
-			ID:   taskARN,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "test-task",
-		},
+		Kind: workloadmeta.KindECSTask,
+		ID:   taskARN,
+		Name: "test-task",
 	}
 
 	tests := []struct {
@@ -4447,7 +4271,7 @@ func TestHandleContainer_IsComplete(t *testing.T) {
 
 			wmeta.Set(&test.container)
 
-			collector := NewWorkloadMetaCollector(context.TODO(), cfg, wmeta, nil)
+			collector := NewWorkloadMetaCollector(t.Context(), cfg, wmeta, nil)
 
 			if test.container.Owner != nil && test.parentInStore {
 				switch test.container.Owner.Kind {
@@ -4499,22 +4323,16 @@ func TestHandleContainer_ImageAnnotationTags_IsComplete(t *testing.T) {
 	imageAnnotationsAsTags := map[string]string{annotationKey: "image_format"}
 
 	image := &workloadmeta.ContainerImageMetadata{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainerImageMetadata,
-			ID:   imageID,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Annotations: map[string]string{annotationKey: "nydus-demo"},
-		},
+		Kind:        workloadmeta.KindContainerImageMetadata,
+		ID:          imageID,
+		Annotations: map[string]string{annotationKey: "nydus-demo"},
 	}
 
 	kubeContainer := workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   "test-container",
-		},
-		EntityMeta: workloadmeta.EntityMeta{Name: "agent"},
-		Image:      workloadmeta.ContainerImage{ID: imageID},
+		Kind:  workloadmeta.KindContainer,
+		ID:    "test-container",
+		Name:  "agent",
+		Image: workloadmeta.ContainerImage{ID: imageID},
 		Owner: &workloadmeta.EntityID{
 			Kind: workloadmeta.KindKubernetesPod,
 			ID:   podID,
@@ -4522,12 +4340,10 @@ func TestHandleContainer_ImageAnnotationTags_IsComplete(t *testing.T) {
 	}
 
 	ecsContainer := workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   "test-container",
-		},
-		EntityMeta: workloadmeta.EntityMeta{Name: "agent"},
-		Image:      workloadmeta.ContainerImage{ID: imageID},
+		Kind:  workloadmeta.KindContainer,
+		ID:    "test-container",
+		Name:  "agent",
+		Image: workloadmeta.ContainerImage{ID: imageID},
 		Owner: &workloadmeta.EntityID{
 			Kind: workloadmeta.KindECSTask,
 			ID:   taskARN,
@@ -4535,19 +4351,15 @@ func TestHandleContainer_ImageAnnotationTags_IsComplete(t *testing.T) {
 	}
 
 	pod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   podID,
-		},
-		EntityMeta: workloadmeta.EntityMeta{Name: "test-pod", Namespace: "default"},
+		Kind: workloadmeta.KindKubernetesPod,
+		ID:   podID,
+		Name: "test-pod", Namespace: "default",
 	}
 
 	ecsTask := &workloadmeta.ECSTask{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindECSTask,
-			ID:   taskARN,
-		},
-		EntityMeta:  workloadmeta.EntityMeta{Name: "test-task"},
+		Kind:        workloadmeta.KindECSTask,
+		ID:          taskARN,
+		Name:        "test-task",
 		ClusterName: "test-cluster",
 	}
 
@@ -4632,7 +4444,7 @@ func TestHandleContainer_ImageAnnotationTags_IsComplete(t *testing.T) {
 			wmeta.Set(image)
 			wmeta.Set(&test.container)
 
-			collector := NewWorkloadMetaCollector(context.TODO(), cfg, wmeta, nil)
+			collector := NewWorkloadMetaCollector(t.Context(), cfg, wmeta, nil)
 			collector.initContainerMetaAsTags(nil, nil, imageAnnotationsAsTags)
 
 			// Register the parent's completeness in the collector.
@@ -4838,10 +4650,8 @@ func TestHandleContainerImage(t *testing.T) {
 			},
 			containers: []*workloadmeta.Container{
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindContainer,
-						ID:   "container-using-nydus-image",
-					},
+					Kind: workloadmeta.KindContainer,
+					ID:   "container-using-nydus-image",
 					Image: workloadmeta.ContainerImage{
 						ID: entityID.ID,
 					},
@@ -4904,10 +4714,8 @@ func TestHandleContainerImage(t *testing.T) {
 			},
 			containers: []*workloadmeta.Container{
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindContainer,
-						ID:   "container-using-image",
-					},
+					Kind: workloadmeta.KindContainer,
+					ID:   "container-using-image",
 					Image: workloadmeta.ContainerImage{
 						ID: entityID.ID,
 					},
@@ -4986,7 +4794,7 @@ func TestHandleContainerImage(t *testing.T) {
 			store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 				fx.Provide(func() log.Component { return logmock.New(t) }),
 				fx.Provide(func() config.Component { return cfg }),
-				fx.Supply(context.Background()),
+				fx.Supply(t.Context()),
 				workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 			))
 			store.Set(&tt.image)
@@ -4994,7 +4802,7 @@ func TestHandleContainerImage(t *testing.T) {
 				store.Set(container)
 			}
 
-			collector := NewWorkloadMetaCollector(context.Background(), cfg, store, nil)
+			collector := NewWorkloadMetaCollector(t.Context(), cfg, store, nil)
 
 			actual := collector.handleContainerImage(workloadmeta.Event{
 				Type:   workloadmeta.EventTypeSet,
@@ -5026,25 +4834,23 @@ func TestHandleContainerImageWithoutAnnotationsSkipsContainerScan(t *testing.T) 
 	baseStore := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() config.Component { return cfg }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 	// Leave Annotations unset to exercise the no-annotation fast path.
 	image := &workloadmeta.ContainerImageMetadata{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainerImageMetadata, ID: imageID},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: imageID,
-		},
+		Kind: workloadmeta.KindContainerImageMetadata, ID: imageID,
+		Name: imageID,
 	}
 	baseStore.Set(image)
 	// Keep a matching container in the store so any container scan is observable.
 	baseStore.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
-		Image:    workloadmeta.ContainerImage{ID: imageID},
+		Kind: workloadmeta.KindContainer, ID: containerID,
+		Image: workloadmeta.ContainerImage{ID: imageID},
 	})
 
 	store := &containerListCountingStore{Component: baseStore}
-	collector := NewWorkloadMetaCollector(context.Background(), cfg, store, nil)
+	collector := NewWorkloadMetaCollector(t.Context(), cfg, store, nil)
 
 	actual := collector.handleContainerImage(workloadmeta.Event{
 		Type:   workloadmeta.EventTypeSet,
@@ -5068,26 +4874,24 @@ func TestProcessEventsCleansContainerImageAnnotationTagsWhenAnnotationsRemoved(t
 	store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() config.Component { return cfg }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 	image := &workloadmeta.ContainerImageMetadata{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainerImageMetadata, ID: imageID},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: imageID,
-			Annotations: map[string]string{
-				"org.opencontainers.image.revision": commitSHA,
-			},
+		Kind: workloadmeta.KindContainerImageMetadata, ID: imageID,
+		Name: imageID,
+		Annotations: map[string]string{
+			"org.opencontainers.image.revision": commitSHA,
 		},
 	}
 	container := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
-		Image:    workloadmeta.ContainerImage{ID: imageID},
+		Kind: workloadmeta.KindContainer, ID: containerID,
+		Image: workloadmeta.ContainerImage{ID: imageID},
 	}
 	store.Set(image)
 	store.Set(container)
 
-	collector := NewWorkloadMetaCollector(context.Background(), cfg, store, nil)
+	collector := NewWorkloadMetaCollector(t.Context(), cfg, store, nil)
 	collectorCh := make(chan []*types.TagInfo, 2)
 	collector.tagProcessor = &fakeProcessor{collectorCh}
 
@@ -5593,7 +5397,7 @@ func TestHandleGPU(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := configmock.New(t)
-			collector := NewWorkloadMetaCollector(context.Background(), cfg, nil, nil)
+			collector := NewWorkloadMetaCollector(t.Context(), cfg, nil, nil)
 
 			actual := collector.handleGPU(workloadmeta.Event{
 				Type:   workloadmeta.EventTypeSet,
@@ -5617,11 +5421,9 @@ func TestHandleDelete(t *testing.T) {
 		ID:   "foobar",
 	}
 	pod := &workloadmeta.KubernetesPod{
-		EntityID: podEntityID,
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      podName,
-			Namespace: podNamespace,
-		},
+		EntityID:  podEntityID,
+		Name:      podName,
+		Namespace: podNamespace,
 		Containers: []workloadmeta.OrchestratorContainer{
 			{
 				ID:   containerID,
@@ -5640,17 +5442,13 @@ func TestHandleDelete(t *testing.T) {
 	))
 
 	store.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   containerID,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: containerName,
-		},
+		Kind: workloadmeta.KindContainer,
+		ID:   containerID,
+		Name: containerName,
 	})
 
 	cfg := configmock.New(t)
-	collector := NewWorkloadMetaCollector(context.Background(), cfg, store, nil)
+	collector := NewWorkloadMetaCollector(t.Context(), cfg, store, nil)
 
 	collector.handleKubePod(workloadmeta.Event{
 		Type:   workloadmeta.EventTypeSet,
@@ -5697,7 +5495,7 @@ func TestHandleDeleteContainerImageAnnotations(t *testing.T) {
 
 	// No custom mapping is configured: built-in OCI annotations still require cleanup.
 	cfg := configmock.New(t)
-	collector := NewWorkloadMetaCollector(context.Background(), cfg, nil, nil)
+	collector := NewWorkloadMetaCollector(t.Context(), cfg, nil, nil)
 
 	expected := []*types.TagInfo{
 		{
@@ -5727,9 +5525,7 @@ func TestHandleDeleteKubernetesNode(t *testing.T) {
 	}
 	node := &workloadmeta.KubernetesNode{
 		EntityID: nodeEntityID,
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "node-foobar",
-		},
+		Name:     "node-foobar",
 	}
 
 	nodeTaggerEntityID := types.NewEntityID(types.KubernetesNode, nodeEntityID.ID)
@@ -5741,7 +5537,7 @@ func TestHandleDeleteKubernetesNode(t *testing.T) {
 	))
 
 	cfg := configmock.New(t)
-	collector := NewWorkloadMetaCollector(context.Background(), cfg, store, nil)
+	collector := NewWorkloadMetaCollector(t.Context(), cfg, store, nil)
 
 	expected := []*types.TagInfo{
 		{
@@ -5853,7 +5649,7 @@ func TestHandleKubeNode(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(tt *testing.T) {
 			cfg := configmock.New(t)
-			collector := NewWorkloadMetaCollector(context.Background(), cfg, store, nil)
+			collector := NewWorkloadMetaCollector(tt.Context(), cfg, store, nil)
 
 			collector.initK8sResourcesMetaAsTags(test.k8sResourcesLabelsAsTags, test.k8sResourcesAnnotationsAsTags)
 
@@ -5936,12 +5732,12 @@ func TestHandleContainerPromotesProcessTags(t *testing.T) {
 
 			cfg := configmock.New(t)
 			cfg.SetInTest("gpu.tracing.enabled", test.gpuTracingEnabled)
-			collector := NewWorkloadMetaCollector(context.Background(), cfg, store, nil)
+			collector := NewWorkloadMetaCollector(t.Context(), cfg, store, nil)
 
 			actual := collector.handleContainer(workloadmeta.Event{
 				Type: workloadmeta.EventTypeSet,
 				Entity: &workloadmeta.Container{
-					EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
+					Kind: workloadmeta.KindContainer, ID: containerID,
 				},
 			})
 
@@ -5956,12 +5752,12 @@ func TestProcessEventsRetagsProcessContainer(t *testing.T) {
 
 	store := newProcessTagPromotionStore(t)
 	store.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
+		Kind: workloadmeta.KindContainer, ID: containerID,
 	})
 
 	cfg := configmock.New(t)
 	cfg.SetInTest("gpu.tracing.enabled", true)
-	collector := NewWorkloadMetaCollector(context.Background(), cfg, store, nil)
+	collector := NewWorkloadMetaCollector(t.Context(), cfg, store, nil)
 	collectorCh := make(chan []*types.TagInfo, 10)
 	collector.tagProcessor = &fakeProcessor{collectorCh}
 
@@ -6022,13 +5818,13 @@ func TestProcessEventsRetagsOnlyAffectedContainers(t *testing.T) {
 				store := newProcessTagPromotionStore(t)
 				for _, id := range []string{containerID, otherContainerID} {
 					store.Set(&workloadmeta.Container{
-						EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: id},
+						Kind: workloadmeta.KindContainer, ID: id,
 					})
 				}
 
 				cfg := configmock.New(t)
 				cfg.SetInTest("gpu.tracing.enabled", true)
-				collector := NewWorkloadMetaCollector(context.Background(), cfg, store, nil)
+				collector := NewWorkloadMetaCollector(t.Context(), cfg, store, nil)
 				collectorCh := make(chan []*types.TagInfo, 1)
 				collector.tagProcessor = &fakeProcessor{collectorCh}
 
@@ -6062,8 +5858,8 @@ func newProcessTagPromotionStore(t *testing.T) workloadmetamock.Mock {
 
 func newProcessWithTags(pid int32, containerID string, processTags string) *workloadmeta.Process {
 	process := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindProcess, ID: strconv.Itoa(int(pid))},
-		Pid:      pid,
+		Kind: workloadmeta.KindProcess, ID: strconv.Itoa(int(pid)),
+		Pid: pid,
 	}
 	if containerID != "" {
 		process.Owner = &workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID}
@@ -6094,14 +5890,10 @@ func TestHandlePodWithDeletedContainer(t *testing.T) {
 	containerToBeDeletedTaggerEntityID := types.NewEntityID(types.ContainerID, containerToBeDeletedID)
 
 	pod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   "123",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "datadog-agent",
-			Namespace: "default",
-		},
+		Kind:       workloadmeta.KindKubernetesPod,
+		ID:         "123",
+		Name:       "datadog-agent",
+		Namespace:  "default",
 		Containers: []workloadmeta.OrchestratorContainer{},
 	}
 	podTaggerEntityID := types.NewEntityID(types.KubernetesPodUID, pod.ID)
@@ -6113,7 +5905,7 @@ func TestHandlePodWithDeletedContainer(t *testing.T) {
 		fx.Provide(func() config.Component { return config.NewMock(t) }),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
-	collector := NewWorkloadMetaCollector(context.Background(), configmock.New(t), fakeStore, &fakeProcessor{collectorCh})
+	collector := NewWorkloadMetaCollector(t.Context(), configmock.New(t), fakeStore, &fakeProcessor{collectorCh})
 	collector.children = map[types.EntityID]map[types.EntityID]struct{}{
 		// Notice that here we set the container that belonged to the pod
 		// but that no longer exists
@@ -6168,8 +5960,8 @@ func TestNoGlobalTags(t *testing.T) {
 	mockConfig.SetInTest("cluster_checks.extra_tags", []string{"cluster:tag"})
 	mockConfig.SetInTest("orchestrator_explorer.extra_tags", []string{"orch:tag"})
 
-	wmetaCollector := NewWorkloadMetaCollector(context.Background(), mockConfig, nil, fakeProcessor)
-	wmetaCollector.collectStaticGlobalTags(context.Background(), mockConfig)
+	wmetaCollector := NewWorkloadMetaCollector(t.Context(), mockConfig, nil, fakeProcessor)
+	wmetaCollector.collectStaticGlobalTags(t.Context(), mockConfig)
 
 	close(collectorCh)
 
@@ -6202,8 +5994,8 @@ func TestCollectStaticGlobalTags_SetsIsComplete(t *testing.T) {
 	mockConfig := configmock.New(t)
 	tagInfosCh := make(chan []*types.TagInfo, 10)
 
-	wmetaCollector := NewWorkloadMetaCollector(context.TODO(), mockConfig, nil, &fakeProcessor{tagInfosCh})
-	wmetaCollector.collectStaticGlobalTags(context.TODO(), mockConfig)
+	wmetaCollector := NewWorkloadMetaCollector(t.Context(), mockConfig, nil, &fakeProcessor{tagInfosCh})
+	wmetaCollector.collectStaticGlobalTags(t.Context(), mockConfig)
 
 	tagInfos := <-tagInfosCh
 
@@ -6286,7 +6078,7 @@ func TestNewWorkloadMetaCollectorPublishesInfraTags(t *testing.T) {
 	mockConfig.SetInTest("infrastructure_mode", "cloud_cost_only")
 	collectorCh := make(chan []*types.TagInfo, 10)
 
-	NewWorkloadMetaCollector(context.Background(), mockConfig, nil, &fakeProcessor{collectorCh})
+	NewWorkloadMetaCollector(t.Context(), mockConfig, nil, &fakeProcessor{collectorCh})
 
 	var infraTagsEvent *types.TagInfo
 	for len(collectorCh) > 0 {
@@ -6321,7 +6113,7 @@ func TestRefreshGlobalTags(t *testing.T) {
 	mockConfig.SetInTest("tags", []string{"some:tag"})
 	collectorCh := make(chan []*types.TagInfo, 10)
 
-	collector := NewWorkloadMetaCollector(context.Background(), mockConfig, nil, &fakeProcessor{collectorCh})
+	collector := NewWorkloadMetaCollector(t.Context(), mockConfig, nil, &fakeProcessor{collectorCh})
 
 	firstEvent := nextStaticSourceEvent(t, collectorCh)
 	assert.False(t, hasOrchClusterIDTag(firstEvent, "87654321-4321-4321-4321-210987654321"))
@@ -6329,7 +6121,7 @@ func TestRefreshGlobalTags(t *testing.T) {
 
 	// The Cluster Agent gets the cluster ID from Kubernetes, which is not available here.
 	cache.Cache.Set(clusterIDCacheKey, "87654321-4321-4321-4321-210987654321", cache.NoExpiration)
-	collector.collectStaticGlobalTags(context.Background(), mockConfig)
+	collector.collectStaticGlobalTags(t.Context(), mockConfig)
 
 	secondEvent := nextStaticSourceEvent(t, collectorCh)
 	assert.True(t, hasOrchClusterIDTag(secondEvent, "87654321-4321-4321-4321-210987654321"))
@@ -6352,9 +6144,9 @@ func TestRefreshGlobalTags_ConcurrentWithEventProcessing(t *testing.T) {
 	))
 
 	collectorCh := make(chan []*types.TagInfo, 1000)
-	collector := NewWorkloadMetaCollector(context.Background(), mockConfig, fakeStore, &fakeProcessor{collectorCh})
+	collector := NewWorkloadMetaCollector(t.Context(), mockConfig, fakeStore, &fakeProcessor{collectorCh})
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	go collector.Run(ctx)
 
@@ -6372,13 +6164,9 @@ func TestRefreshGlobalTags_ConcurrentWithEventProcessing(t *testing.T) {
 
 	// Drive processEvents directly so it reliably overlaps with RefreshGlobalTags below.
 	container := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   "refresh-race-container",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "refresh-race-container",
-		},
+		Kind: workloadmeta.KindContainer,
+		ID:   "refresh-race-container",
+		Name: "refresh-race-container",
 	}
 
 	// refreshDone stops the reader loop once the refresh side is done.
@@ -6556,16 +6344,14 @@ func TestHandleProcess(t *testing.T) {
 	store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() config.Component { return config.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 
 	// Add GPU entity to store for GPU-related tests
 	store.Set(&workloadmeta.GPU{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindGPU,
-			ID:   gpuUUID,
-		},
+		Kind:               workloadmeta.KindGPU,
+		ID:                 gpuUUID,
 		Vendor:             gpuVendor,
 		Device:             gpuDevice,
 		DriverVersion:      gpuDriverVersion,
@@ -6575,7 +6361,7 @@ func TestHandleProcess(t *testing.T) {
 	})
 
 	cfg := configmock.New(t)
-	collector := NewWorkloadMetaCollector(context.Background(), cfg, store, nil)
+	collector := NewWorkloadMetaCollector(t.Context(), cfg, store, nil)
 
 	tests := []struct {
 		name            string
@@ -6585,11 +6371,9 @@ func TestHandleProcess(t *testing.T) {
 		{
 			name: "process with complete UST service data",
 			process: &workloadmeta.Process{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindProcess,
-					ID:   pid,
-				},
-				Pid: 12345,
+				Kind: workloadmeta.KindProcess,
+				ID:   pid,
+				Pid:  12345,
 				Service: &workloadmeta.Service{
 					UST: workloadmeta.UST{
 						Service: serviceNameFromDD,
@@ -6618,11 +6402,9 @@ func TestHandleProcess(t *testing.T) {
 		{
 			name: "process with partial UST service data",
 			process: &workloadmeta.Process{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindProcess,
-					ID:   pid,
-				},
-				Pid: 12345,
+				Kind: workloadmeta.KindProcess,
+				ID:   pid,
+				Pid:  12345,
 				Service: &workloadmeta.Service{
 					UST: workloadmeta.UST{
 						Service: serviceNameFromDD,
@@ -6649,10 +6431,8 @@ func TestHandleProcess(t *testing.T) {
 		{
 			name: "process with no service data",
 			process: &workloadmeta.Process{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindProcess,
-					ID:   pid,
-				},
+				Kind:    workloadmeta.KindProcess,
+				ID:      pid,
 				Pid:     12345,
 				Service: nil,
 			},
@@ -6660,11 +6440,9 @@ func TestHandleProcess(t *testing.T) {
 		{
 			name: "process with empty service metadata",
 			process: &workloadmeta.Process{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindProcess,
-					ID:   pid,
-				},
-				Pid: 12345,
+				Kind: workloadmeta.KindProcess,
+				ID:   pid,
+				Pid:  12345,
 				Service: &workloadmeta.Service{
 					// All UST fields empty
 					UST: workloadmeta.UST{
@@ -6678,11 +6456,9 @@ func TestHandleProcess(t *testing.T) {
 		{
 			name: "process with both UST and ProcessTags",
 			process: &workloadmeta.Process{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindProcess,
-					ID:   pid,
-				},
-				Pid: 12345,
+				Kind: workloadmeta.KindProcess,
+				ID:   pid,
+				Pid:  12345,
 				Service: &workloadmeta.Service{
 					UST: workloadmeta.UST{
 						Service: serviceNameFromDD,
@@ -6718,11 +6494,9 @@ func TestHandleProcess(t *testing.T) {
 		{
 			name: "process with only ProcessTags (no UST)",
 			process: &workloadmeta.Process{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindProcess,
-					ID:   pid,
-				},
-				Pid: 12345,
+				Kind: workloadmeta.KindProcess,
+				ID:   pid,
+				Pid:  12345,
 				Service: &workloadmeta.Service{
 					UST: workloadmeta.UST{}, // Empty UST
 					TracerMetadata: []tracermetadata.TracerMetadata{
@@ -6744,11 +6518,9 @@ func TestHandleProcess(t *testing.T) {
 		{
 			name: "process with multiple TracerMetadata entries",
 			process: &workloadmeta.Process{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindProcess,
-					ID:   pid,
-				},
-				Pid: 12345,
+				Kind: workloadmeta.KindProcess,
+				ID:   pid,
+				Pid:  12345,
 				Service: &workloadmeta.Service{
 					UST: workloadmeta.UST{
 						Service: serviceNameFromDD,
@@ -6784,11 +6556,9 @@ func TestHandleProcess(t *testing.T) {
 		{
 			name: "process with mixed valid and invalid ProcessTags",
 			process: &workloadmeta.Process{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindProcess,
-					ID:   pid,
-				},
-				Pid: 12345,
+				Kind: workloadmeta.KindProcess,
+				ID:   pid,
+				Pid:  12345,
 				Service: &workloadmeta.Service{
 					UST: workloadmeta.UST{
 						Service: serviceNameFromDD,
@@ -6818,11 +6588,9 @@ func TestHandleProcess(t *testing.T) {
 		{
 			name: "process with TracerMetadata service tags and multiple entries",
 			process: &workloadmeta.Process{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindProcess,
-					ID:   pid,
-				},
-				Pid: 12345,
+				Kind: workloadmeta.KindProcess,
+				ID:   pid,
+				Pid:  12345,
 				Service: &workloadmeta.Service{
 					UST: workloadmeta.UST{
 						Service: serviceNameFromDD,
@@ -6882,11 +6650,9 @@ func TestHandleProcess(t *testing.T) {
 		{
 			name: "process with GPU reference but no service data",
 			process: &workloadmeta.Process{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindProcess,
-					ID:   pid,
-				},
-				Pid: 12345,
+				Kind: workloadmeta.KindProcess,
+				ID:   pid,
+				Pid:  12345,
 				GPUs: []workloadmeta.EntityID{
 					{
 						Kind: workloadmeta.KindGPU,
@@ -6918,11 +6684,9 @@ func TestHandleProcess(t *testing.T) {
 		{
 			name: "process with GPU reference and service data",
 			process: &workloadmeta.Process{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindProcess,
-					ID:   pid,
-				},
-				Pid: 12345,
+				Kind: workloadmeta.KindProcess,
+				ID:   pid,
+				Pid:  12345,
 				GPUs: []workloadmeta.EntityID{
 					{
 						Kind: workloadmeta.KindGPU,
@@ -6968,11 +6732,9 @@ func TestHandleProcess(t *testing.T) {
 		{
 			name: "process with GPU reference but GPU entity not found in store",
 			process: &workloadmeta.Process{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindProcess,
-					ID:   pid,
-				},
-				Pid: 12345,
+				Kind: workloadmeta.KindProcess,
+				ID:   pid,
+				Pid:  12345,
 				GPUs: []workloadmeta.EntityID{
 					{
 						Kind: workloadmeta.KindGPU,
@@ -7177,21 +6939,19 @@ func TestExtractTagsFromPodAutoscalers(t *testing.T) {
 				fx.Options(
 					fx.Provide(func() log.Component { return logmock.New(t) }),
 					fx.Provide(func() config.Component { return config.NewMock(t) }),
-					fx.Supply(context.Background()),
+					fx.Supply(t.Context()),
 					workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 				),
 			)
 
-			collector := NewWorkloadMetaCollector(context.Background(), configmock.New(t), store, nil)
+			collector := NewWorkloadMetaCollector(t.Context(), configmock.New(t), store, nil)
 			for _, autoscaler := range test.autoscalers {
 				collector.updateAutoscalerIndex(workloadmeta.EventTypeSet, autoscaler)
 			}
 
 			pod := &workloadmeta.KubernetesPod{
-				EntityMeta: workloadmeta.EntityMeta{
-					Namespace: namespace,
-					Labels:    test.labels,
-				},
+				Namespace:       namespace,
+				Labels:          test.labels,
 				Owners:          []workloadmeta.KubernetesPodOwner{test.owner},
 				AutoscalerKinds: test.autoscalerKinds,
 			}
@@ -7210,12 +6970,12 @@ func TestHandleAutoscaledWorkloads(t *testing.T) {
 		fx.Options(
 			fx.Provide(func() log.Component { return logmock.New(t) }),
 			fx.Provide(func() config.Component { return config.NewMock(t) }),
-			fx.Supply(context.Background()),
+			fx.Supply(t.Context()),
 			workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 		),
 	)
 	processor := &recordingProcessor{}
-	collector := NewWorkloadMetaCollector(context.Background(), configmock.New(t), store, processor)
+	collector := NewWorkloadMetaCollector(t.Context(), configmock.New(t), store, processor)
 
 	processAutoscaler := func(eventType workloadmeta.EventType, autoscaler *workloadmeta.KubernetesAutoscaler) map[string][]string {
 		processor.tagInfos = nil
@@ -7364,7 +7124,7 @@ func TestRetagAutoscalerDependentPods(t *testing.T) {
 				fx.Options(
 					fx.Provide(func() log.Component { return logmock.New(t) }),
 					fx.Provide(func() config.Component { return config.NewMock(t) }),
-					fx.Supply(context.Background()),
+					fx.Supply(t.Context()),
 					workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 				),
 			)
@@ -7372,7 +7132,7 @@ func TestRetagAutoscalerDependentPods(t *testing.T) {
 				store.Set(pod)
 			}
 			processor := &recordingProcessor{}
-			collector := NewWorkloadMetaCollector(context.Background(), configmock.New(t), store, processor)
+			collector := NewWorkloadMetaCollector(t.Context(), configmock.New(t), store, processor)
 
 			for _, autoscaler := range test.autoscalers {
 				collector.updateAutoscalerIndex(workloadmeta.EventTypeSet, autoscaler)
@@ -7387,11 +7147,9 @@ func TestRetagAutoscalerDependentPods(t *testing.T) {
 
 func newTestAutoscaler(kind workloadmeta.AutoscalerKind, namespace, name string, targetKind workloadmeta.AutoscalerTargetKind, targetName string) *workloadmeta.KubernetesAutoscaler {
 	return &workloadmeta.KubernetesAutoscaler{
-		EntityID: workloadmeta.GenerateKubernetesAutoscalerEntityID(kind, namespace, name),
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      name,
-			Namespace: namespace,
-		},
+		EntityID:       workloadmeta.GenerateKubernetesAutoscalerEntityID(kind, namespace, name),
+		Name:           name,
+		Namespace:      namespace,
 		AutoscalerKind: kind,
 		TargetKind:     targetKind,
 		TargetName:     targetName,
@@ -7431,15 +7189,11 @@ func (p *recordingProcessor) ProcessTagInfo(tagInfos []*types.TagInfo) {
 
 func newTestAutoscaledPod(id, namespace, deployment string) *workloadmeta.KubernetesPod {
 	return &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   id,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      id,
-			Namespace: namespace,
-		},
-		Owners: []workloadmeta.KubernetesPodOwner{{Kind: kubernetes.DeploymentKind, Name: deployment}},
+		Kind:      workloadmeta.KindKubernetesPod,
+		ID:        id,
+		Name:      id,
+		Namespace: namespace,
+		Owners:    []workloadmeta.KubernetesPodOwner{{Kind: kubernetes.DeploymentKind, Name: deployment}},
 	}
 }
 
@@ -7475,19 +7229,19 @@ func TestKueuePodUIDTagsPropagate(t *testing.T) {
 				workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 			))
 			ch := make(chan []*types.TagInfo, 10)
-			collector := NewWorkloadMetaCollector(context.Background(), configmock.New(t), store, &fakeProcessor{ch})
+			collector := NewWorkloadMetaCollector(t.Context(), configmock.New(t), store, &fakeProcessor{ch})
 			pod := &workloadmeta.KubernetesPod{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod-uid"},
-				EntityMeta: workloadmeta.EntityMeta{Name: "ray-worker", Namespace: "team-a", Labels: map[string]string{
+				Kind: workloadmeta.KindKubernetesPod, ID: "pod-uid",
+				Name: "ray-worker", Namespace: "team-a", Labels: map[string]string{
 					kubernetes.KueueManagedLabelKey: "true",
-				}},
+				},
 				Containers: []workloadmeta.OrchestratorContainer{{ID: "container-id", Name: "worker"}},
 			}
-			store.Set(&workloadmeta.Container{EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "container-id"}})
+			store.Set(&workloadmeta.Container{Kind: workloadmeta.KindContainer, ID: "container-id"})
 			workload := &workloadmeta.KubernetesKueueWorkload{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesKueueWorkload, ID: "team-a/pod-ray-worker-12345"},
-				EntityMeta: workloadmeta.EntityMeta{Name: "pod-ray-worker-12345", Namespace: "team-a", UID: "workload-uid",
-					Labels: map[string]string{kubernetes.KueueJobUIDLabelKey: pod.ID}},
+				Kind: workloadmeta.KindKubernetesKueueWorkload, ID: "team-a/pod-ray-worker-12345",
+				Name: "pod-ray-worker-12345", Namespace: "team-a", UID: "workload-uid",
+				Labels:    map[string]string{kubernetes.KueueJobUIDLabelKey: pod.ID},
 				QueueName: "batch",
 				PodSetAssignments: []workloadmeta.KueuePodSetAssignment{
 					{Name: "main", Flavors: map[string]string{"nvidia.com/gpu": "a100"}},
@@ -7538,16 +7292,16 @@ func TestKueuePodUIDTagsPropagate(t *testing.T) {
 				"queue-only": {kubernetes.KueueQueueNameLabelKey: "batch"},
 			} {
 				process(workloadmeta.EventTypeSet, &workloadmeta.KubernetesPod{
-					EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: id},
-					EntityMeta: workloadmeta.EntityMeta{Namespace: "team-a", Labels: labels},
+					Kind: workloadmeta.KindKubernetesPod, ID: id,
+					Namespace: "team-a", Labels: labels,
 				})
 			}
 
 			// A managed pod without name or queue labels still needs retagging
 			// when its Workload's queue or ResourceFlavor arrives later.
 			queue := &workloadmeta.KubernetesKueueQueue{
-				EntityID:         workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesKueueQueue, ID: "localqueue/team-a/batch"},
-				EntityMeta:       workloadmeta.EntityMeta{Name: "batch", Namespace: "team-a"},
+				Kind: workloadmeta.KindKubernetesKueueQueue, ID: "localqueue/team-a/batch",
+				Name: "batch", Namespace: "team-a",
 				QueueType:        workloadmeta.KueueLocalQueue,
 				ClusterQueueName: "cluster-batch",
 			}
@@ -7561,8 +7315,8 @@ func TestKueuePodUIDTagsPropagate(t *testing.T) {
 				}
 			}
 			flavor := &workloadmeta.KubernetesKueueResourceFlavor{
-				EntityID:           workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesKueueResourceFlavor, ID: "a100"},
-				EntityMeta:         workloadmeta.EntityMeta{Name: "a100"},
+				Kind: workloadmeta.KindKubernetesKueueResourceFlavor, ID: "a100",
+				Name:               "a100",
 				NodeAffinityLabels: map[string]string{"nvidia.com/gpu.family": "Ampere"},
 			}
 			flavorInfos := process(workloadmeta.EventTypeSet, flavor)
@@ -7602,12 +7356,12 @@ func TestProcessEventsIgnoresTopologies(t *testing.T) {
 	collector.tagProcessor = &fakeProcessor{collectorCh}
 
 	topology := &workloadmeta.KubernetesKueueTopology{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesKueueTopology, ID: "default"},
-		Levels:   []string{"kubernetes.io/hostname"},
+		Kind: workloadmeta.KindKubernetesKueueTopology, ID: "default",
+		Levels: []string{"kubernetes.io/hostname"},
 	}
 	kaiTopology := &workloadmeta.KubernetesKAITopology{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesKAITopology, ID: "default"},
-		Levels:   []string{"kubernetes.io/hostname"},
+		Kind: workloadmeta.KindKubernetesKAITopology, ID: "default",
+		Levels: []string{"kubernetes.io/hostname"},
 	}
 	collector.processEvents(workloadmeta.EventBundle{
 		Events: []workloadmeta.Event{

@@ -162,22 +162,22 @@ func (c *ebpfCollector) Collect() ([]Sample, error) {
 		// Add per-process usage metrics
 		deviceSamples = append(deviceSamples,
 			&Metric{
-				baseSample: baseSample{associatedWorkloads: workloads},
-				Name:       "process.core.usage",
-				Value:      metrics.UsedCores,
-				Type:       ddmetrics.GaugeType,
+				associatedWorkloads: workloads,
+				Name:                "process.core.usage",
+				Value:               metrics.UsedCores,
+				Type:                ddmetrics.GaugeType,
 			},
 			&Metric{
-				baseSample: baseSample{associatedWorkloads: workloads},
-				Name:       "process.memory.usage",
-				Value:      float64(metrics.Memory.CurrentBytes),
-				Type:       ddmetrics.GaugeType,
+				associatedWorkloads: workloads,
+				Name:                "process.memory.usage",
+				Value:               float64(metrics.Memory.CurrentBytes),
+				Type:                ddmetrics.GaugeType,
 			},
 			&Metric{
-				baseSample: baseSample{priority: Low, associatedWorkloads: workloads},
-				Name:       "process.sm_active",
-				Value:      metrics.ActiveTimePct,
-				Type:       ddmetrics.GaugeType,
+				priority: Low, associatedWorkloads: workloads,
+				Name:  "process.sm_active",
+				Value: metrics.ActiveTimePct,
+				Type:  ddmetrics.GaugeType,
 			},
 		)
 
@@ -198,22 +198,22 @@ func (c *ebpfCollector) Collect() ([]Sample, error) {
 			// Emit zero metrics for inactive processes
 			deviceSamples = append(deviceSamples,
 				&Metric{
-					baseSample: baseSample{associatedWorkloads: workloads},
-					Name:       "process.core.usage",
-					Value:      0,
-					Type:       ddmetrics.GaugeType,
+					associatedWorkloads: workloads,
+					Name:                "process.core.usage",
+					Value:               0,
+					Type:                ddmetrics.GaugeType,
 				},
 				&Metric{
-					baseSample: baseSample{associatedWorkloads: workloads},
-					Name:       "process.memory.usage",
-					Value:      0,
-					Type:       ddmetrics.GaugeType,
+					associatedWorkloads: workloads,
+					Name:                "process.memory.usage",
+					Value:               0,
+					Type:                ddmetrics.GaugeType,
 				},
 				&Metric{
-					baseSample: baseSample{priority: Low, associatedWorkloads: workloads},
-					Name:       "process.sm_active",
-					Value:      0,
-					Type:       ddmetrics.GaugeType,
+					priority: Low, associatedWorkloads: workloads,
+					Name:  "process.sm_active",
+					Value: 0,
+					Type:  ddmetrics.GaugeType,
 				},
 			)
 
@@ -225,18 +225,18 @@ func (c *ebpfCollector) Collect() ([]Sample, error) {
 	// Emit core limit metric with aggregated PID tags
 	deviceSamples = append(deviceSamples,
 		&Metric{
-			baseSample: baseSample{priority: Medium, associatedWorkloads: allWorkloadIDs},
-			Name:       "core.limit",
-			Value:      float64(devInfo.CoreCount),
-			Type:       ddmetrics.GaugeType,
+			priority: Medium, associatedWorkloads: allWorkloadIDs,
+			Name:  "core.limit",
+			Value: float64(devInfo.CoreCount),
+			Type:  ddmetrics.GaugeType,
 		},
 	)
 	if devInfo.Memory > 0 {
 		deviceSamples = append(deviceSamples, &Metric{
-			baseSample: baseSample{associatedWorkloads: allWorkloadIDs},
-			Name:       "memory.limit",
-			Value:      float64(devInfo.Memory),
-			Type:       ddmetrics.GaugeType,
+			associatedWorkloads: allWorkloadIDs,
+			Name:                "memory.limit",
+			Value:               float64(devInfo.Memory),
+			Type:                ddmetrics.GaugeType,
 		})
 	}
 
@@ -252,17 +252,17 @@ func (c *ebpfCollector) Collect() ([]Sample, error) {
 
 	deviceSamples = append(deviceSamples,
 		&Metric{
-			baseSample: baseSample{priority: MediumLow},
-			Name:       "sm_active",
-			Value:      activeTimePct,
-			Type:       ddmetrics.GaugeType,
+			priority: MediumLow,
+			Name:     "sm_active",
+			Value:    activeTimePct,
+			Type:     ddmetrics.GaugeType,
 			// No AssociatedWorkloads - device-wide metric
 		},
 		&Metric{
-			baseSample: baseSample{priority: Low},
-			Name:       "gr_engine_active",
-			Value:      activeTimePct,
-			Type:       ddmetrics.GaugeType,
+			priority: Low,
+			Name:     "gr_engine_active",
+			Value:    activeTimePct,
+			Type:     ddmetrics.GaugeType,
 			// No AssociatedWorkloads - device-wide metric
 		},
 	)

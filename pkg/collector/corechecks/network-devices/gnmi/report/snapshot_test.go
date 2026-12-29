@@ -296,7 +296,7 @@ func TestSnapshotPathMatchesAliasesOnBothSides(t *testing.T) {
 func BenchmarkSelectSnapshotValues(b *testing.B) {
 	const interfaces = 500
 	snapshot := make([]client.CachedValue, 0, interfaces)
-	for i := 0; i < interfaces; i++ {
+	for i := range interfaces {
 		name := "eth" + strconv.Itoa(i)
 		snapshot = append(snapshot, client.CachedValue{
 			Key: client.CacheKey{

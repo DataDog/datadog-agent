@@ -75,13 +75,11 @@ func testNewFlushTrigger(start time.Time, waitForSerializer bool, callback func(
 	flushedSketches := make(metrics.SketchSeriesList, 0)
 
 	return flushTrigger{
-		trigger: trigger{
-			time:              start,
-			blockChan:         nil,
-			waitForSerializer: waitForSerializer,
-		},
-		sketchesSink: &flushedSketches,
-		seriesSink:   seriesSink,
+		time:              start,
+		blockChan:         nil,
+		waitForSerializer: waitForSerializer,
+		sketchesSink:      &flushedSketches,
+		seriesSink:        seriesSink,
 	}
 }
 

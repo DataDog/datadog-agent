@@ -3580,15 +3580,15 @@ func filterAutoscalerTags(tagList []string) []string {
 func testNodeKubeletPods() []*workloadmeta.KubernetesPod {
 	return []*workloadmeta.KubernetesPod{
 		{
-			EntityID:        workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "web-uid"},
-			EntityMeta:      workloadmeta.EntityMeta{Name: "web-7f59c78c9b-abcde", Namespace: "default"},
+			Kind: workloadmeta.KindKubernetesPod, ID: "web-uid",
+			Name: "web-7f59c78c9b-abcde", Namespace: "default",
 			Owners:          []workloadmeta.KubernetesPodOwner{{Kind: kubernetes.ReplicaSetKind, Name: "web-7f59c78c9b"}},
 			AutoscalerKinds: []workloadmeta.AutoscalerKind{workloadmeta.AutoscalerKindHPA},
 		},
 		{
-			EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "plain-uid"},
-			EntityMeta: workloadmeta.EntityMeta{Name: "plain-5c8d7b9f4-fghij", Namespace: "default"},
-			Owners:     []workloadmeta.KubernetesPodOwner{{Kind: kubernetes.ReplicaSetKind, Name: "plain-5c8d7b9f4"}},
+			Kind: workloadmeta.KindKubernetesPod, ID: "plain-uid",
+			Name: "plain-5c8d7b9f4-fghij", Namespace: "default",
+			Owners: []workloadmeta.KubernetesPodOwner{{Kind: kubernetes.ReplicaSetKind, Name: "plain-5c8d7b9f4"}},
 		},
 	}
 }

@@ -56,7 +56,7 @@ func runSchedulerGPUJob(s *e2e.BaseSuite[environments.Kubernetes], job scheduler
 	ctx := context.Background()
 	kubeClient := s.Env().KubernetesCluster.Client()
 
-	_, err := kubeClient.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: job.namespace}}, metav1.CreateOptions{})
+	_, err := kubeClient.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{Name: job.namespace}, metav1.CreateOptions{})
 	if err != nil && !apierrors.IsAlreadyExists(err) {
 		s.Require().NoError(err, "failed to create the workload namespace")
 	}
@@ -64,7 +64,7 @@ func runSchedulerGPUJob(s *e2e.BaseSuite[environments.Kubernetes], job scheduler
 	jobName := strings.ToLower("gpu-job-" + common.RandString(5))
 	backoffLimit := int32(0)
 	spec := &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{Name: jobName, Namespace: job.namespace, Labels: job.jobLabels},
+		Name: jobName, Namespace: job.namespace, Labels: job.jobLabels,
 		Spec: batchv1.JobSpec{
 			BackoffLimit: &backoffLimit,
 			Template: corev1.PodTemplateSpec{

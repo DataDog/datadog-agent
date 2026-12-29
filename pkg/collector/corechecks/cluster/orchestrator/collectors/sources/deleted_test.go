@@ -12,14 +12,13 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	appsv1 "k8s.io/api/apps/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/cache"
 )
 
 // TestDeletedResource checks that a deletion event gives its object, unwrapped from the last state of an object whose
 // deletion the informer missed, and that an event without an object fails.
 func TestDeletedResource(t *testing.T) {
-	replicaSet := &appsv1.ReplicaSet{ObjectMeta: metav1.ObjectMeta{Name: "rs"}}
+	replicaSet := &appsv1.ReplicaSet{Name: "rs"}
 	type result struct {
 		Resource interface{}
 		Ok       bool

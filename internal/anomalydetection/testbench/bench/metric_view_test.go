@@ -70,7 +70,7 @@ func TestSampleRateFallbackForNullableParquetColumn(t *testing.T) {
 }
 
 func TestParseMetricType(t *testing.T) {
-	for metricType := metrics.GaugeType; metricType < metrics.NumMetricTypes; metricType++ {
+	for metricType := range metrics.NumMetricTypes {
 		assert.Equal(t, metricType, parseMetricType(metricType.String()))
 	}
 	for _, name := range []string{"", "Unknown", "future-type"} {

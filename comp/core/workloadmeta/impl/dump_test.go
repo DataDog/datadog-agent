@@ -21,13 +21,9 @@ func TestDump(t *testing.T) {
 	s := newWorkloadmetaObject(t)
 
 	container := &wmdef.Container{
-		EntityID: wmdef.EntityID{
-			Kind: wmdef.KindContainer,
-			ID:   "ctr-id",
-		},
-		EntityMeta: wmdef.EntityMeta{
-			Name: "ctr-name",
-		},
+		Kind: wmdef.KindContainer,
+		ID:   "ctr-id",
+		Name: "ctr-name",
 		Image: wmdef.ContainerImage{
 			Name: "ctr-image",
 		},
@@ -52,13 +48,9 @@ func TestDump(t *testing.T) {
 	}
 
 	ctrToMerge := &wmdef.Container{
-		EntityID: wmdef.EntityID{
-			Kind: wmdef.KindContainer,
-			ID:   "ctr-id",
-		},
-		EntityMeta: wmdef.EntityMeta{
-			Labels: map[string]string{"foo": "bar"},
-		},
+		Kind:   wmdef.KindContainer,
+		ID:     "ctr-id",
+		Labels: map[string]string{"foo": "bar"},
 		Image: wmdef.ContainerImage{
 			Tag: "latest",
 		},
@@ -387,7 +379,7 @@ func TestDumpScrubsImageHistory(t *testing.T) {
 			Type:   wmdef.EventTypeSet,
 			Source: "source1",
 			Entity: &wmdef.ContainerImageMetadata{
-				EntityID: wmdef.EntityID{Kind: wmdef.KindContainerImageMetadata, ID: imageID},
+				Kind: wmdef.KindContainerImageMetadata, ID: imageID,
 				Layers: []wmdef.ContainerImageLayer{
 					{History: &v1.History{CreatedBy: harmlessArg, EmptyLayer: true}},
 					{History: &v1.History{CreatedBy: leakyArg, EmptyLayer: true}},

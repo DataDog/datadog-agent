@@ -16,6 +16,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"github.com/go-viper/mapstructure/v2"
@@ -477,6 +478,10 @@ func validateAndReadFile(ctx context.Context, path string) ([]byte, error) {
 
 	stat, err := file.Stat()
 	if err != nil {
+		return nil, errCouldNotReadCredentialFile
+	}
+	// AIX reads directories successfully and returns raw directory entries.
+	if runtime.GOOS == "aix" && stat.IsDir() {
 		return nil, errCouldNotReadCredentialFile
 	}
 	if stat.Size() == 0 {

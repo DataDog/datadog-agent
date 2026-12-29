@@ -83,7 +83,7 @@ func (b *NodeBase) syncSeenFrom(child *NodeBase) int64 {
 			}
 		}
 		if !found {
-			b.seen = append(b.seen[:len(b.seen):len(b.seen)], seenEntry{id: entry.id, firstSeen: entry.firstSeen, lastSeen: entry.lastSeen})
+			b.seen = append(slices.Clip(b.seen), seenEntry{id: entry.id, firstSeen: entry.firstSeen, lastSeen: entry.lastSeen})
 		}
 	}
 	return seenBytes(*b) - before

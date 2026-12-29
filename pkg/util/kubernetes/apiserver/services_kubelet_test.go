@@ -16,7 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 	v1 "k8s.io/api/core/v1"
 	discv1 "k8s.io/api/discovery/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/sets"
 
@@ -73,7 +72,7 @@ func TestMapServices(t *testing.T) {
 			[]*kubelet.Pod{pod1},
 			[]v1.Endpoints{
 				{
-					ObjectMeta: metav1.ObjectMeta{Name: "svc1"},
+					Name: "svc1",
 					Subsets: []v1.EndpointSubset{
 						{
 							Addresses: []v1.EndpointAddress{
@@ -93,7 +92,7 @@ func TestMapServices(t *testing.T) {
 			[]*kubelet.Pod{defaultPod, otherPod},
 			[]v1.Endpoints{
 				{
-					ObjectMeta: metav1.ObjectMeta{Name: "svc1"},
+					Name: "svc1",
 					Subsets: []v1.EndpointSubset{
 						{
 							Addresses: []v1.EndpointAddress{
@@ -103,7 +102,7 @@ func TestMapServices(t *testing.T) {
 					},
 				},
 				{
-					ObjectMeta: metav1.ObjectMeta{Name: "svc2"},
+					Name: "svc2",
 					Subsets: []v1.EndpointSubset{
 						{
 							Addresses: []v1.EndpointAddress{
@@ -124,7 +123,7 @@ func TestMapServices(t *testing.T) {
 			[]*kubelet.Pod{pod1, pod3},
 			[]v1.Endpoints{
 				{
-					ObjectMeta: metav1.ObjectMeta{Name: "svc1"},
+					Name: "svc1",
 					Subsets: []v1.EndpointSubset{
 						{
 							Addresses: []v1.EndpointAddress{
@@ -137,7 +136,7 @@ func TestMapServices(t *testing.T) {
 					},
 				},
 				{
-					ObjectMeta: metav1.ObjectMeta{Name: "svc2"},
+					Name: "svc2",
 					Subsets: []v1.EndpointSubset{
 						{
 							Addresses: []v1.EndpointAddress{
@@ -147,7 +146,7 @@ func TestMapServices(t *testing.T) {
 					},
 				},
 				{
-					ObjectMeta: metav1.ObjectMeta{Name: "svc3"},
+					Name: "svc3",
 					Subsets: []v1.EndpointSubset{
 						{
 							Addresses: []v1.EndpointAddress{
@@ -336,11 +335,9 @@ func TestMapServicesFromEndpointSlices(t *testing.T) {
 			[]*kubelet.Pod{pod1},
 			[]discv1.EndpointSlice{
 				{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "svc1-abc123",
-						Namespace: "foo",
-						Labels:    map[string]string{KubernetesServiceNameLabel: "svc1"},
-					},
+					Name:      "svc1-abc123",
+					Namespace: "foo",
+					Labels:    map[string]string{KubernetesServiceNameLabel: "svc1"},
 					Endpoints: []discv1.Endpoint{
 						newFakeKubeletPodEndpointSliceEndpoint("myNode", pod1),
 					},
@@ -356,21 +353,17 @@ func TestMapServicesFromEndpointSlices(t *testing.T) {
 			[]*kubelet.Pod{defaultPod, otherPod},
 			[]discv1.EndpointSlice{
 				{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "svc1-abc123",
-						Namespace: "default",
-						Labels:    map[string]string{KubernetesServiceNameLabel: "svc1"},
-					},
+					Name:      "svc1-abc123",
+					Namespace: "default",
+					Labels:    map[string]string{KubernetesServiceNameLabel: "svc1"},
 					Endpoints: []discv1.Endpoint{
 						newFakeKubeletPodEndpointSliceEndpoint("myNode", defaultPod),
 					},
 				},
 				{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "svc2-def456",
-						Namespace: "other",
-						Labels:    map[string]string{KubernetesServiceNameLabel: "svc2"},
-					},
+					Name:      "svc2-def456",
+					Namespace: "other",
+					Labels:    map[string]string{KubernetesServiceNameLabel: "svc2"},
 					Endpoints: []discv1.Endpoint{
 						newFakeKubeletPodEndpointSliceEndpoint("myNode", otherPod),
 					},
@@ -387,11 +380,9 @@ func TestMapServicesFromEndpointSlices(t *testing.T) {
 			[]*kubelet.Pod{pod1, pod3},
 			[]discv1.EndpointSlice{
 				{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "svc1-abc123",
-						Namespace: "foo",
-						Labels:    map[string]string{KubernetesServiceNameLabel: "svc1"},
-					},
+					Name:      "svc1-abc123",
+					Namespace: "foo",
+					Labels:    map[string]string{KubernetesServiceNameLabel: "svc1"},
 					Endpoints: []discv1.Endpoint{
 						newFakeKubeletPodEndpointSliceEndpoint("myNode", pod1),
 						// This pod is running on a different node and should not be
@@ -400,21 +391,17 @@ func TestMapServicesFromEndpointSlices(t *testing.T) {
 					},
 				},
 				{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "svc2-def456",
-						Namespace: "foo",
-						Labels:    map[string]string{KubernetesServiceNameLabel: "svc2"},
-					},
+					Name:      "svc2-def456",
+					Namespace: "foo",
+					Labels:    map[string]string{KubernetesServiceNameLabel: "svc2"},
 					Endpoints: []discv1.Endpoint{
 						newFakeKubeletPodEndpointSliceEndpoint("myNode", pod3),
 					},
 				},
 				{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "svc3-ghi789",
-						Namespace: "foo",
-						Labels:    map[string]string{KubernetesServiceNameLabel: "svc3"},
-					},
+					Name:      "svc3-ghi789",
+					Namespace: "foo",
+					Labels:    map[string]string{KubernetesServiceNameLabel: "svc3"},
 					Endpoints: []discv1.Endpoint{
 						newFakeKubeletPodEndpointSliceEndpoint("myNode", pod1),
 						// This pod is running on a different node and should not be

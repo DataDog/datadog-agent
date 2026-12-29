@@ -99,8 +99,12 @@ func TestOIDCExchangeRotationAndRefusal(t *testing.T) {
 	writeOIDCToken(t, path, first)
 
 	comp := NewComponent().Comp.(*delegatedAuthComponent)
-	t.Cleanup(func() { require.NoError(t, comp.replaceInstance(context.Background(), "api_key", nil)) })
-	require.NoError(t, comp.AddInstance(context.Background(), delegatedauth.InstanceParams{
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second) //nolint:usetesting
+		defer cancel()
+		require.NoError(t, comp.replaceInstance(ctx, "api_key", nil))
+	})
+	require.NoError(t, comp.AddInstance(t.Context(), delegatedauth.InstanceParams{
 		Config: config, OrgUUID: oidcTestOrgUUID, APIKeyConfigKey: "api_key", RefreshInterval: 60,
 		ProviderConfig: &cloudauthconfig.OIDCProviderConfig{TokenFile: path},
 	}))
@@ -123,7 +127,6 @@ func TestOIDCExchangeRotationAndRefusal(t *testing.T) {
 	require.ErrorContains(t, err, "not scoped to Datadog")
 	require.Len(t, server.received(), 2)
 	require.Equal(t, "second-key", config.GetString("api_key"))
-
 	// A denied exchange (mapping removed) keeps the last fetched key.
 	denied := oidcTestJWT(t, "datadog/"+oidcTestOrgUUID, "denied")
 	writeOIDCToken(t, path, denied)
@@ -136,7 +139,7 @@ func TestOIDCExchangeRotationAndRefusal(t *testing.T) {
 func TestOIDCInvalidConfigFailsAddInstance(t *testing.T) {
 	config := mock.New(t)
 	comp := NewComponent().Comp.(*delegatedAuthComponent)
-	err := comp.AddInstance(context.Background(), delegatedauth.InstanceParams{
+	err := comp.AddInstance(t.Context(), delegatedauth.InstanceParams{
 		Config: config, OrgUUID: oidcTestOrgUUID, APIKeyConfigKey: "api_key", RefreshInterval: 60,
 		ProviderConfig: &cloudauthconfig.OIDCProviderConfig{TokenFile: "relative/token"},
 	})

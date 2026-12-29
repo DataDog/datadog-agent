@@ -36,8 +36,6 @@ func providerWith(report coat.SupportReport, scrub coat.ScrubOptions) statusProv
 	}
 }
 
-func int32Ptr(v int32) *int32 { return &v }
-
 // deadlineRecordingReporter captures the budget the provider hands down, so a test can assert on it
 // without spending it.
 type deadlineRecordingReporter struct {
@@ -162,8 +160,8 @@ func TestStatusShowsProcmgrAndSystemdManagementModes(t *testing.T) {
 }
 
 func TestStatusShowsExitAndSignalWhenSet(t *testing.T) {
-	code := int32Ptr(1)
-	sig := int32Ptr(9)
+	code := new(int32(1))
+	sig := new(int32(9))
 	provider := providerWith(coat.SupportReport{
 		Daemon: coat.DaemonSnapshot{Reachable: true, Ready: true},
 		Processes: []coat.ProcessSnapshot{{

@@ -528,20 +528,18 @@ func (a *APIServer) SendEvent(rule *rules.Rule, event events.Event, extTagsCb fu
 	}
 
 	backendEvent := events.BackendEvent{
-		Title: rule.Def.Description,
-		AgentContext: events.AgentContext{
-			RuleID:         groupRuleID,
-			OriginalRuleID: originalRuleID,
-			RuleVersion:    rule.Def.Version,
-			Version:        version.AgentVersion,
-			OS:             runtime.GOOS,
-			Arch:           utils.RuntimeArch(),
-			Origin:         a.probe.Origin(),
-			KernelVersion:  a.kernelVersion,
-			Distribution:   a.distribution,
-			PolicyName:     rule.Policy.Name,
-			PolicyVersion:  rule.Policy.Version,
-		},
+		Title:          rule.Def.Description,
+		RuleID:         groupRuleID,
+		OriginalRuleID: originalRuleID,
+		RuleVersion:    rule.Def.Version,
+		Version:        version.AgentVersion,
+		OS:             runtime.GOOS,
+		Arch:           utils.RuntimeArch(),
+		Origin:         a.probe.Origin(),
+		KernelVersion:  a.kernelVersion,
+		Distribution:   a.distribution,
+		PolicyName:     rule.Policy.Name,
+		PolicyVersion:  rule.Policy.Version,
 	}
 
 	seclog.Tracef("Prepare event message for rule `%s`", groupRuleID)

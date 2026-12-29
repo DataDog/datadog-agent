@@ -132,13 +132,9 @@ func (c *collector) pullKubeletConfig(ctx context.Context) (workloadmeta.Collect
 		Type:   workloadmeta.EventTypeSet,
 		Source: workloadmeta.SourceNodeOrchestrator,
 		Entity: &workloadmeta.Kubelet{
-			EntityID: workloadmeta.EntityID{
-				ID:   workloadmeta.KubeletID,
-				Kind: workloadmeta.KindKubelet,
-			},
-			EntityMeta: workloadmeta.EntityMeta{
-				Name: workloadmeta.KubeletName,
-			},
+			ID:             workloadmeta.KubeletID,
+			Kind:           workloadmeta.KindKubelet,
+			Name:           workloadmeta.KubeletName,
 			ConfigDocument: wmetaConfigDocument,
 			RawConfig:      rawKubeletConfig,
 			NodeName:       nodeName,
@@ -230,10 +226,8 @@ func parseExpiredPods(expiredPodUIDs []string) []workloadmeta.CollectorEvent {
 
 	for _, uid := range expiredPodUIDs {
 		entity := &workloadmeta.KubernetesPod{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindKubernetesPod,
-				ID:   uid,
-			},
+			Kind:       workloadmeta.KindKubernetesPod,
+			ID:         uid,
 			FinishedAt: time.Now(),
 		}
 
@@ -255,10 +249,8 @@ func parseExpiredContainers(expiredContainerIDs []string) []workloadmeta.Collect
 		_, id := containers.SplitEntityName(containerID)
 
 		entity := &workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindContainer,
-				ID:   id,
-			},
+			Kind: workloadmeta.KindContainer,
+			ID:   id,
 		}
 
 		events = append(events, workloadmeta.CollectorEvent{
@@ -281,10 +273,8 @@ func (c *collector) GetTargetCatalog() workloadmeta.AgentType {
 
 func eventForKubeletMetrics(expiredPodCount int) workloadmeta.CollectorEvent {
 	kubeletMetrics := &workloadmeta.KubeletMetrics{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubeletMetrics,
-			ID:   workloadmeta.KubeletMetricsID,
-		},
+		Kind:            workloadmeta.KindKubeletMetrics,
+		ID:              workloadmeta.KubeletMetricsID,
 		ExpiredPodCount: expiredPodCount,
 	}
 

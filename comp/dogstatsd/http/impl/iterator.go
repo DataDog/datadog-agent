@@ -74,12 +74,10 @@ type seriesIterator struct {
 
 func newSeriesIterator(reader *stream.Reader, origin origin, hostname string, filterList metricname.Matcher) *seriesIterator {
 	return &seriesIterator{
-		iteratorCommon: iteratorCommon{
-			reader:     reader,
-			origin:     origin,
-			hostname:   hostname,
-			filterList: filterList,
-		},
+		reader:     reader,
+		origin:     origin,
+		hostname:   hostname,
+		filterList: filterList,
 	}
 }
 

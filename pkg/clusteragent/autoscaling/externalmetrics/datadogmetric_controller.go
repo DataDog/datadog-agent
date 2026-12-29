@@ -282,11 +282,9 @@ func (c *DatadogMetricController) syncDatadogMetric(ns, name, datadogMetricKey s
 func (c *DatadogMetricController) createDatadogMetric(ns, name string, datadogMetricInternal *model.DatadogMetricInternal) error {
 	log.Infof("Creating DatadogMetric: %s/%s", ns, name)
 	datadogMetric := &datadoghq.DatadogMetric{
-		TypeMeta: metaDDM,
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: ns,
-			Name:      name,
-		},
+		TypeMeta:  metaDDM,
+		Namespace: ns,
+		Name:      name,
 		Spec: datadoghq.DatadogMetricSpec{
 			Query: datadogMetricInternal.RawQuery(),
 		},
@@ -320,13 +318,11 @@ func (c *DatadogMetricController) updateDatadogMetric(ns, name string, datadogMe
 	if newStatus != nil {
 		log.Debugf("Updating status of DatadogMetric: %s/%s", ns, name)
 		datadogMetric := &datadoghq.DatadogMetric{
-			TypeMeta: metaDDM,
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace:       ns,
-				Name:            name,
-				ResourceVersion: datadogMetric.ResourceVersion,
-			},
-			Status: *newStatus,
+			TypeMeta:        metaDDM,
+			Namespace:       ns,
+			Name:            name,
+			ResourceVersion: datadogMetric.ResourceVersion,
+			Status:          *newStatus,
 		}
 		datadogMetricObj := &unstructured.Unstructured{}
 		if err := UnstructuredFromDDM(datadogMetric, datadogMetricObj); err != nil {

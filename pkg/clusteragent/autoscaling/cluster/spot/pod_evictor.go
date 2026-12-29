@@ -47,7 +47,7 @@ func (e *kubePodEvictor) evictPod(ctx context.Context, namespace, name string, p
 		return nil // phase mismatch, skip
 	}
 	eviction := &policyv1.Eviction{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
+		Name: name, Namespace: namespace,
 	}
 	err = e.client.PolicyV1().Evictions(namespace).Evict(ctx, eviction)
 	if errors.IsNotFound(err) {

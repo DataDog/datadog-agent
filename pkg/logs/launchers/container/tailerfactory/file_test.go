@@ -10,7 +10,6 @@
 package tailerfactory
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -36,7 +35,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 	pkglog "github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 var platformDockerLogsBasePath string
@@ -82,13 +80,13 @@ func ecsManagedInstancesDaemonModeSetup(t *testing.T) *factory {
 
 func testAdaptiveSamplingOptions(enabled bool) *config.SourceAdaptiveSamplingOptions {
 	return &config.SourceAdaptiveSamplingOptions{
-		Enabled:                pointer.Ptr(enabled),
-		MaxPatterns:            pointer.Ptr(321),
-		RateLimit:              pointer.Ptr(2.5),
-		BurstSize:              pointer.Ptr(17.5),
-		MatchThreshold:         pointer.Ptr(0.75),
-		TokenizerMaxInputBytes: pointer.Ptr(512),
-		ProtectImportantLogs:   pointer.Ptr(false),
+		Enabled:                new(enabled),
+		MaxPatterns:            new(321),
+		RateLimit:              new(2.5),
+		BurstSize:              new(17.5),
+		MatchThreshold:         new(0.75),
+		TokenizerMaxInputBytes: new(512),
+		ProtectImportantLogs:   new(false),
 		Include: []*config.AdaptiveSamplingRule{
 			{Regex: "foo.*bar"},
 			{Sample: "my 123 fun log sample"},
@@ -104,14 +102,10 @@ func makeTestPod() (*workloadmeta.KubernetesPod, *workloadmeta.Container) {
 	podID := "poduuid"
 	containerID := "abc"
 	pod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			ID:   podID,
-			Kind: workloadmeta.KindKubernetesPod,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "podname",
-			Namespace: "podns",
-		},
+		ID:        podID,
+		Kind:      workloadmeta.KindKubernetesPod,
+		Name:      "podname",
+		Namespace: "podns",
 		Containers: []workloadmeta.OrchestratorContainer{
 			{
 				ID:   containerID,
@@ -124,10 +118,8 @@ func makeTestPod() (*workloadmeta.KubernetesPod, *workloadmeta.Container) {
 	}
 
 	container := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   containerID,
-		},
+		Kind: workloadmeta.KindContainer,
+		ID:   containerID,
 		Owner: &workloadmeta.EntityID{
 			Kind: workloadmeta.KindKubernetesPod,
 			ID:   podID,
@@ -143,21 +135,17 @@ func newWorkloadmetaMock(t *testing.T) workloadmetamock.Mock {
 	return fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() compConfig.Component { return compConfig.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 }
 
 func setPodmanContainerRootDir(wmeta workloadmetamock.Mock, containerID, rootDir string) {
 	wmeta.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   containerID,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Annotations: map[string]string{
-				pkglog.ContainerRootDirAnnotationKey: rootDir,
-			},
+		Kind: workloadmeta.KindContainer,
+		ID:   containerID,
+		Annotations: map[string]string{
+			pkglog.ContainerRootDirAnnotationKey: rootDir,
 		},
 		Runtime: workloadmeta.ContainerRuntimePodman,
 	})
@@ -182,7 +170,7 @@ func TestMakeFileSource_docker_success(t *testing.T) {
 		Source:                       "src",
 		Service:                      "svc",
 		Tags:                         []string{"tag!"},
-		AutoMultiLine:                pointer.Ptr(true),
+		AutoMultiLine:                new(true),
 		AutoMultiLineSampleSize:      123,
 		AutoMultiLineMatchThreshold:  0.123,
 		ExperimentalAdaptiveSampling: adaptiveSampling,
@@ -265,7 +253,7 @@ func TestMakeFileSource_podman_success(t *testing.T) {
 		Source:                      "src",
 		Service:                     "svc",
 		Tags:                        []string{"tag!"},
-		AutoMultiLine:               pointer.Ptr(true),
+		AutoMultiLine:               new(true),
 		AutoMultiLineSampleSize:     321,
 		AutoMultiLineMatchThreshold: 0.321,
 	})
@@ -385,10 +373,8 @@ func TestMakeFileSource_podman_without_annotation_errors_even_with_dbpath(t *tes
 
 	wmeta := newWorkloadmetaMock(t)
 	wmeta.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   "abc",
-		},
+		Kind:    workloadmeta.KindContainer,
+		ID:      "abc",
 		Runtime: workloadmeta.ContainerRuntimePodman,
 	})
 
@@ -706,7 +692,7 @@ func TestMakeK8sSource(t *testing.T) {
 	store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() compConfig.Component { return compConfig.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 	pod, container := makeTestPod()
@@ -728,7 +714,7 @@ func TestMakeK8sSource(t *testing.T) {
 				Source:                       "src",
 				Service:                      "svc",
 				Tags:                         []string{"tag!"},
-				AutoMultiLine:                pointer.Ptr(true),
+				AutoMultiLine:                new(true),
 				AutoMultiLineSampleSize:      123,
 				AutoMultiLineMatchThreshold:  0.123,
 				ExperimentalAdaptiveSampling: adaptiveSampling,
@@ -796,7 +782,7 @@ func TestGetPodAndContainer_pod_not_found(t *testing.T) {
 	workloadmetaStore := fxutil.Test[option.Option[workloadmeta.Component]](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() compConfig.Component { return compConfig.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 
@@ -945,7 +931,7 @@ func TestLogsConfigFieldCoverage(t *testing.T) {
 	store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() compConfig.Component { return compConfig.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 	pod, container := makeTestPod()

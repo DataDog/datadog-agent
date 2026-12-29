@@ -91,10 +91,8 @@ func NewBatchingStageWithClock[In any](inputChan <-chan In, batchInterval time.D
 	opts := NewStageOptions(options...)
 	output := make(chan []In, opts.outputChanSize)
 	return &BatchingStageWorker[In]{
-		StageWorker: StageWorker[In, []In]{
-			ConsumerWorker: newConsumerWorker(inputChan, opts.concurrency, nil),
-			outputChan:     output,
-		},
+		ConsumerWorker: newConsumerWorker(inputChan, opts.concurrency, nil),
+		outputChan:     output,
 
 		batchSize:     batchSize,
 		batchInterval: batchInterval,

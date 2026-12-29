@@ -41,7 +41,6 @@ dd_agent_go_test(
         "//pkg/clusteragent/autoscaling/workload/model",
         "//pkg/clusteragent/metricsstore",
         "//pkg/util/kubernetes/apiserver/leaderelection/metrics",
-        "//pkg/util/pointer",
         "@com_github_datadog_datadog_operator_api//datadoghq/common",
         "@com_github_datadog_datadog_operator_api//datadoghq/v1alpha2",
         "@com_github_stretchr_testify//assert",

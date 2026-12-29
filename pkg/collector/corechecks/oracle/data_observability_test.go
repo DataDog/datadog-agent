@@ -781,9 +781,7 @@ func TestDataObservabilityResultSizeLimit(t *testing.T) {
 				Timestamp: c.clock.Now().UnixMilli(), ConfigID: c.config.DataObservability.ConfigID,
 				DBType: "oracle", DBHost: c.dbHostname, DBPort: c.config.Port,
 				DBName: query.DBName, MonitorID: query.MonitorID, Query: query.Query, Entity: query.Entity,
-				dataObservabilityQueryResult: dataObservabilityQueryResult{
-					Status: "success", Columns: []string{"VALUE"}, Rows: [][]any{}, RowCount: 1,
-				},
+				Status: "success", Columns: []string{"VALUE"}, Rows: [][]any{}, RowCount: 1,
 			})
 			require.NoError(t, err)
 			expectDataObservabilityConnection(mock, "SALES")

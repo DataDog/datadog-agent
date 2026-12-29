@@ -58,9 +58,7 @@ func TestBasicFilter(t *testing.T) {
 	t.Run("single include filter", func(t *testing.T) {
 		container := workloadmetafilter.CreateContainer(
 			&workloadmeta.Container{
-				EntityMeta: workloadmeta.EntityMeta{
-					Name: "dd-agent",
-				},
+				Name: "dd-agent",
 			},
 			nil,
 		)
@@ -88,9 +86,7 @@ func TestBasicFilter(t *testing.T) {
 	t.Run("include beats exclude", func(t *testing.T) {
 		container := workloadmetafilter.CreateContainer(
 			&workloadmeta.Container{
-				EntityMeta: workloadmeta.EntityMeta{
-					Name: "dd-agent",
-				},
+				Name: "dd-agent",
 				Image: workloadmeta.ContainerImage{
 					RawName: "datadog/agent:latest",
 				},
@@ -112,18 +108,14 @@ func TestADAnnotationFilter(t *testing.T) {
 	t.Run("improper exclude annotation", func(t *testing.T) {
 		pod := workloadmetafilter.CreatePod(
 			&workloadmeta.KubernetesPod{
-				EntityMeta: workloadmeta.EntityMeta{
-					Annotations: map[string]string{
-						"ad.datadoghq.com/garbage": "true",
-					},
+				Annotations: map[string]string{
+					"ad.datadoghq.com/garbage": "true",
 				},
 			},
 		)
 		container := workloadmetafilter.CreateContainer(
 			&workloadmeta.Container{
-				EntityMeta: workloadmeta.EntityMeta{
-					Name: "dd-agent",
-				},
+				Name: "dd-agent",
 			},
 			pod,
 		)
@@ -136,18 +128,14 @@ func TestADAnnotationFilter(t *testing.T) {
 	t.Run("proper exclude annotation", func(t *testing.T) {
 		pod := workloadmetafilter.CreatePod(
 			&workloadmeta.KubernetesPod{
-				EntityMeta: workloadmeta.EntityMeta{
-					Annotations: map[string]string{
-						"ad.datadoghq.com/dd-agent.exclude": "true",
-					},
+				Annotations: map[string]string{
+					"ad.datadoghq.com/dd-agent.exclude": "true",
 				},
 			},
 		)
 		container := workloadmetafilter.CreateContainer(
 			&workloadmeta.Container{
-				EntityMeta: workloadmeta.EntityMeta{
-					Name: "dd-agent",
-				},
+				Name: "dd-agent",
 			},
 			pod,
 		)
@@ -162,19 +150,15 @@ func TestADAnnotationFilter(t *testing.T) {
 
 		pod := workloadmetafilter.CreatePod(
 			&workloadmeta.KubernetesPod{
-				EntityMeta: workloadmeta.EntityMeta{
-					Annotations: map[string]string{
-						"ad.datadoghq.com/.exclude": "true",
-					},
+				Annotations: map[string]string{
+					"ad.datadoghq.com/.exclude": "true",
 				},
 			},
 		)
 
 		container := workloadmetafilter.CreateContainer(
 			&workloadmeta.Container{
-				EntityMeta: workloadmeta.EntityMeta{
-					Name: "some-container",
-				},
+				Name: "some-container",
 			},
 			pod,
 		)
@@ -196,9 +180,7 @@ func TestCombinedFilter(t *testing.T) {
 
 	container := workloadmetafilter.CreateContainer(
 		&workloadmeta.Container{
-			EntityMeta: workloadmeta.EntityMeta{
-				Name: "dd-agent",
-			},
+			Name: "dd-agent",
 		},
 		nil,
 	)
@@ -209,16 +191,12 @@ func TestCombinedFilter(t *testing.T) {
 
 	pod := workloadmetafilter.CreatePod(
 		&workloadmeta.KubernetesPod{
-			EntityMeta: workloadmeta.EntityMeta{
-				Namespace: "default",
-			},
+			Namespace: "default",
 		},
 	)
 	container = workloadmetafilter.CreateContainer(
 		&workloadmeta.Container{
-			EntityMeta: workloadmeta.EntityMeta{
-				Name: "dd-agent",
-			},
+			Name: "dd-agent",
 		},
 		pod,
 	)
@@ -229,9 +207,7 @@ func TestCombinedFilter(t *testing.T) {
 
 	container = workloadmetafilter.CreateContainer(
 		&workloadmeta.Container{
-			EntityMeta: workloadmeta.EntityMeta{
-				Name: "nginx",
-			},
+			Name: "nginx",
 		},
 		pod,
 	)
@@ -242,16 +218,12 @@ func TestCombinedFilter(t *testing.T) {
 
 	pod = workloadmetafilter.CreatePod(
 		&workloadmeta.KubernetesPod{
-			EntityMeta: workloadmeta.EntityMeta{
-				Namespace: "datadog-agent",
-			},
+			Namespace: "datadog-agent",
 		},
 	)
 	container = workloadmetafilter.CreateContainer(
 		&workloadmeta.Container{
-			EntityMeta: workloadmeta.EntityMeta{
-				Name: "nginx",
-			},
+			Name: "nginx",
 		},
 		pod,
 	)
@@ -277,15 +249,11 @@ container_exclude_logs: ["name:nginx"]
 			scope: workloadfilter.LogsFilter,
 			container: workloadmetafilter.CreateContainer(
 				&workloadmeta.Container{
-					EntityMeta: workloadmeta.EntityMeta{
-						Name: "nginx",
-					},
+					Name: "nginx",
 				},
 				workloadmetafilter.CreatePod(
 					&workloadmeta.KubernetesPod{
-						EntityMeta: workloadmeta.EntityMeta{
-							Namespace: "default",
-						},
+						Namespace: "default",
 					},
 				),
 			),
@@ -306,9 +274,7 @@ container_exclude_metrics: ["kube_namespace:datadog-agent"]
 				},
 				workloadmetafilter.CreatePod(
 					&workloadmeta.KubernetesPod{
-						EntityMeta: workloadmeta.EntityMeta{
-							Namespace: "datadog-agent",
-						},
+						Namespace: "datadog-agent",
 					},
 				),
 			),
@@ -466,20 +432,16 @@ func TestLegacyAutodiscoveryFilter(t *testing.T) {
 func createTestContainer(annotations map[string]string, name, image, namespace string) *workloadfilter.Container {
 	return workloadmetafilter.CreateContainer(
 		&workloadmeta.Container{
-			EntityMeta: workloadmeta.EntityMeta{
-				Name: name,
-			},
+			Name: name,
 			Image: workloadmeta.ContainerImage{
 				RawName: image,
 			},
 		},
 		workloadmetafilter.CreatePod(
 			&workloadmeta.KubernetesPod{
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:        "test-pod",
-					Namespace:   namespace,
-					Annotations: annotations,
-				},
+				Name:        "test-pod",
+				Namespace:   namespace,
+				Annotations: annotations,
 			},
 		),
 	)
@@ -532,15 +494,11 @@ func TestContainerSBOMFilter(t *testing.T) {
 			pauseCtn: false,
 			container: workloadmetafilter.CreateContainer(
 				&workloadmeta.Container{
-					EntityMeta: workloadmeta.EntityMeta{
-						Name: "nginx",
-					},
+					Name: "nginx",
 				},
 				workloadmetafilter.CreatePod(
 					&workloadmeta.KubernetesPod{
-						EntityMeta: workloadmeta.EntityMeta{
-							Namespace: "default",
-						},
+						Namespace: "default",
 					},
 				),
 			),
@@ -553,15 +511,11 @@ func TestContainerSBOMFilter(t *testing.T) {
 			pauseCtn: false,
 			container: workloadmetafilter.CreateContainer(
 				&workloadmeta.Container{
-					EntityMeta: workloadmeta.EntityMeta{
-						Name: "nginx",
-					},
+					Name: "nginx",
 				},
 				workloadmetafilter.CreatePod(
 					&workloadmeta.KubernetesPod{
-						EntityMeta: workloadmeta.EntityMeta{
-							Namespace: "default",
-						},
+						Namespace: "default",
 					},
 				),
 			),
@@ -574,9 +528,7 @@ func TestContainerSBOMFilter(t *testing.T) {
 			pauseCtn: true,
 			container: workloadmetafilter.CreateContainer(
 				&workloadmeta.Container{
-					EntityMeta: workloadmeta.EntityMeta{
-						Name: "nginx",
-					},
+					Name: "nginx",
 					Image: workloadmeta.ContainerImage{
 						RawName: "kubernetes/pause",
 					},
@@ -627,9 +579,7 @@ func TestFilterPrecedence(t *testing.T) {
 
 	container := workloadmetafilter.CreateContainer(
 		&workloadmeta.Container{
-			EntityMeta: workloadmeta.EntityMeta{
-				Name: "dd-agent",
-			},
+			Name: "dd-agent",
 			Image: workloadmeta.ContainerImage{
 				RawName: "datadog/agent:latest",
 			},
@@ -688,9 +638,7 @@ func TestEvaluateResourceNoFilters(t *testing.T) {
 
 	container := workloadmetafilter.CreateContainer(
 		&workloadmeta.Container{
-			EntityMeta: workloadmeta.EntityMeta{
-				Name: "no-filter",
-			},
+			Name: "no-filter",
 		},
 		nil,
 	)
@@ -746,9 +694,7 @@ func TestSpecialCharacters(t *testing.T) {
 
 	container := workloadmetafilter.CreateContainer(
 		&workloadmeta.Container{
-			EntityMeta: workloadmeta.EntityMeta{
-				Name: `g'oba\r9-0xDEADBEEF\n`,
-			},
+			Name: `g'oba\r9-0xDEADBEEF\n`,
 		},
 		nil,
 	)
@@ -978,10 +924,8 @@ func TestPodFiltering(t *testing.T) {
 			name:    "Exclude by namespace",
 			exclude: []string{"kube_namespace:default"},
 			wmetaPod: &workloadmeta.KubernetesPod{
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:      "pod1",
-					Namespace: "default",
-				},
+				Name:      "pod1",
+				Namespace: "default",
 			},
 			filters:  [][]workloadfilter.PodFilter{{workloadfilter.PodLegacyGlobal, workloadfilter.PodLegacyMetrics}},
 			expected: workloadfilter.Excluded,
@@ -990,10 +934,8 @@ func TestPodFiltering(t *testing.T) {
 			name:    "Include by namespace",
 			include: []string{"kube_namespace:test"},
 			wmetaPod: &workloadmeta.KubernetesPod{
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:      "my-pod",
-					Namespace: "test",
-				},
+				Name:      "my-pod",
+				Namespace: "test",
 			},
 			filters:  [][]workloadfilter.PodFilter{{workloadfilter.PodLegacyGlobal, workloadfilter.PodLegacyMetrics}},
 			expected: workloadfilter.Included,
@@ -1001,11 +943,9 @@ func TestPodFiltering(t *testing.T) {
 		{
 			name: "AD annotation exclude",
 			wmetaPod: &workloadmeta.KubernetesPod{
-				EntityMeta: workloadmeta.EntityMeta{
-					Name: "annotated-pod",
-					Annotations: map[string]string{
-						"ad.datadoghq.com/exclude": "true",
-					},
+				Name: "annotated-pod",
+				Annotations: map[string]string{
+					"ad.datadoghq.com/exclude": "true",
 				},
 			},
 			// Testing PodADAnnotations filter
@@ -1015,11 +955,9 @@ func TestPodFiltering(t *testing.T) {
 		{
 			name: "AD annotation metrics exclude",
 			wmetaPod: &workloadmeta.KubernetesPod{
-				EntityMeta: workloadmeta.EntityMeta{
-					Name: "metrics-excluded-pod",
-					Annotations: map[string]string{
-						"ad.datadoghq.com/metrics_exclude": "true",
-					},
+				Name: "metrics-excluded-pod",
+				Annotations: map[string]string{
+					"ad.datadoghq.com/metrics_exclude": "true",
 				},
 			},
 			// Testing PodADAnnotationsMetrics filter
@@ -1202,10 +1140,8 @@ cel_workload_exclude:
 	t.Run("CEL exclude pod", func(t *testing.T) {
 		pod := workloadmetafilter.CreatePod(
 			&workloadmeta.KubernetesPod{
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:      "my-pod",
-					Namespace: "test",
-				},
+				Name:      "my-pod",
+				Namespace: "test",
 			},
 		)
 		filterBundle := filterStore.GetPodFilters([][]workloadfilter.PodFilter{{workloadfilter.PodFilter(workloadfilter.PodCELMetrics)}})
@@ -1216,9 +1152,7 @@ cel_workload_exclude:
 	t.Run("CEL exclude container", func(t *testing.T) {
 		container := workloadmetafilter.CreateContainer(
 			&workloadmeta.Container{
-				EntityMeta: workloadmeta.EntityMeta{
-					Name: "this",
-				},
+				Name: "this",
 			},
 			nil,
 		)
@@ -1230,11 +1164,9 @@ cel_workload_exclude:
 	t.Run("CEL exclude pod by label", func(t *testing.T) {
 		pod := workloadmetafilter.CreatePod(
 			&workloadmeta.KubernetesPod{
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:      "my-pod",
-					Namespace: "test",
-					Labels:    map[string]string{"team": "x"},
-				},
+				Name:      "my-pod",
+				Namespace: "test",
+				Labels:    map[string]string{"team": "x"},
 			},
 		)
 		filterBundle := filterStore.GetPodFilters([][]workloadfilter.PodFilter{{workloadfilter.PodFilter(workloadfilter.PodCELMetrics)}})
@@ -1259,18 +1191,14 @@ cel_workload_exclude:
 	t.Run("CEL exclude container by pod label", func(t *testing.T) {
 		pod := workloadmetafilter.CreatePod(
 			&workloadmeta.KubernetesPod{
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:      "my-pod",
-					Namespace: "test",
-					Labels:    map[string]string{"app": "redis"},
-				},
+				Name:      "my-pod",
+				Namespace: "test",
+				Labels:    map[string]string{"app": "redis"},
 			},
 		)
 		container := workloadmetafilter.CreateContainer(
 			&workloadmeta.Container{
-				EntityMeta: workloadmeta.EntityMeta{
-					Name: "other",
-				},
+				Name: "other",
 			},
 			pod,
 		)
@@ -1301,10 +1229,8 @@ cel_workload_exclude:
 
 	pod := workloadmetafilter.CreatePod(
 		&workloadmeta.KubernetesPod{
-			EntityMeta: workloadmeta.EntityMeta{
-				Name:      "my-pod",
-				Namespace: "test",
-			},
+			Name:      "my-pod",
+			Namespace: "test",
 		},
 	)
 

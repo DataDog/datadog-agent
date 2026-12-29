@@ -7,6 +7,9 @@ import sys
 import tempfile
 from collections.abc import Iterable
 
+# Rename because `os` is already a local variable in `def graph` where `os.path` is called.
+from os import path as os_path
+
 from invoke.context import Context
 from invoke.exceptions import Exit
 from invoke.tasks import task
@@ -571,9 +574,9 @@ def graph(
     res = ctx.run(cmd, env=env, hide='out')
     assert res
 
-    tmpfile = tempfile.mktemp(prefix="graph-")
+    tmpdir = tempfile.mkdtemp(prefix="graph-")
 
-    dotfile = tmpfile + ".dot"
+    dotfile = os_path.join(tmpdir, "graph.dot")
     print("Saving dot file in " + dotfile)
     with open(dotfile, "w") as f:
         f.write(res.stdout)
@@ -587,7 +590,7 @@ def graph(
             ),
         )
 
-    fmtfile = tmpfile + "." + fmt
+    fmtfile = os_path.join(tmpdir, f"graph.{fmt}")
     print(f"Rendering {fmt} in {fmtfile}")
     ctx.run(f"dot -T{fmt} -o {fmtfile} {dotfile}")
 

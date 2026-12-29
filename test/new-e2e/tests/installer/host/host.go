@@ -82,7 +82,7 @@ func (h *Host) setSystemdVersion() {
 }
 
 func parseSystemdVersion(output string) (int, error) {
-	for _, line := range strings.Split(output, "\n") {
+	for line := range strings.SplitSeq(output, "\n") {
 		version, err := strconv.Atoi(strings.TrimSpace(line))
 		if err == nil {
 			return version, nil

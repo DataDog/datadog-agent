@@ -13,71 +13,49 @@ import manager "github.com/DataDog/ebpf-manager"
 func getLinkProbe(fentry bool) []*manager.Probe {
 	var linkProbes = []*manager.Probe{
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "rethook___lookup_hash",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "rethook___lookup_hash",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "rethook_lookup_one_qstr_excl",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "rethook_lookup_one_qstr_excl",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "rethook_filename_create",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "rethook_filename_create",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "rethook___filename_create",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "rethook___filename_create",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_complete_walk",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_complete_walk",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_do_linkat",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_do_linkat",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "rethook_do_linkat",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "rethook_do_linkat",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_filename_linkat",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_filename_linkat",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "rethook_filename_linkat",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "rethook_filename_linkat",
 		},
 	}
 
 	linkProbes = append(linkProbes, ExpandSyscallProbes(&manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID: SecurityAgentUID,
-		},
+		UID:             SecurityAgentUID,
 		SyscallFuncName: "link",
 	}, fentry, EntryAndExit)...)
 	linkProbes = append(linkProbes, ExpandSyscallProbes(&manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID: SecurityAgentUID,
-		},
+		UID:             SecurityAgentUID,
 		SyscallFuncName: "linkat",
 	}, fentry, EntryAndExit)...)
 	return linkProbes

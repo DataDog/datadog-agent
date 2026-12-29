@@ -30,7 +30,7 @@ func workloadMetaMockWithGPUShares(t *testing.T, devices []ddnvml.Device) worklo
 		shares[device.GetDeviceInfo().UUID] = workloadmeta.GPUShare{Fraction: 0.5}
 	}
 	wmeta.Set(&workloadmeta.Container{
-		EntityID:  workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "fractional"},
+		Kind: workloadmeta.KindContainer, ID: "fractional",
 		GPUShares: shares,
 	})
 	return wmeta
@@ -43,7 +43,7 @@ func TestSharingCollector(t *testing.T) {
 
 	container := func(id string, shares map[string]workloadmeta.GPUShare) *workloadmeta.Container {
 		return &workloadmeta.Container{
-			EntityID:  workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: id},
+			Kind: workloadmeta.KindContainer, ID: id,
 			GPUShares: shares,
 		}
 	}

@@ -111,10 +111,8 @@ func NetworkSelectors(hasFentry, hasCgroupSocket, haveIOURing bool) []manager.Pr
 func SyscallMonitorSelectors() []manager.ProbesSelector {
 	return []manager.ProbesSelector{
 		&manager.ProbeSelector{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "sys_enter",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "sys_enter",
 		},
 	}
 }
@@ -151,10 +149,8 @@ func GetCapabilitiesMonitoringSelectors() []manager.ProbesSelector {
 				hookFunc("hook_security_capable"),
 				hookFunc("rethook_security_capable"),
 				&manager.ProbeSelector{
-					ProbeIdentificationPair: manager.ProbeIdentificationPair{
-						UID:          SecurityAgentUID,
-						EBPFFuncName: "capabilities_usage_ticker",
-					},
+					UID:          SecurityAgentUID,
+					EBPFFuncName: "capabilities_usage_ticker",
 				},
 				// override_creds/revert_creds are inlined since kernel 6.13, so they are best-effort:
 				// where attachable (< 6.13, including kernels without BTF) they drive the override
@@ -312,7 +308,7 @@ func GetSelectorsPerEventType(hasFentry, haveIOURing bool) map[eval.EventType][]
 			&manager.AllOf{Selectors: []manager.ProbesSelector{
 				&manager.OneOf{
 					Selectors: []manager.ProbesSelector{
-						&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{UID: SecurityAgentUID, EBPFFuncName: "sched_process_fork"}},
+						&manager.ProbeSelector{UID: SecurityAgentUID, EBPFFuncName: "sched_process_fork"},
 						hookFunc("rethook_get_task_pid"),
 					},
 				},
@@ -438,7 +434,7 @@ func GetSelectorsPerEventType(hasFentry, haveIOURing bool) map[eval.EventType][]
 
 			// iouring
 			&manager.BestEffort{Selectors: []manager.ProbesSelector{
-				&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{UID: SecurityAgentUID, EBPFFuncName: "io_uring_create"}},
+				&manager.ProbeSelector{UID: SecurityAgentUID, EBPFFuncName: "io_uring_create"},
 				&manager.OneOf{Selectors: []manager.ProbesSelector{
 					hookFunc("hook_io_allocate_scq_urings"),
 					hookFunc("hook_io_sq_offload_start"),
@@ -796,10 +792,8 @@ func GetSelectorsPerEventType(hasFentry, haveIOURing bool) map[eval.EventType][]
 			// perf_event probes
 			&manager.AllOf{Selectors: []manager.ProbesSelector{
 				&manager.ProbeSelector{
-					ProbeIdentificationPair: manager.ProbeIdentificationPair{
-						UID:          SecurityAgentUID,
-						EBPFFuncName: "network_stats_worker",
-					},
+					UID:          SecurityAgentUID,
+					EBPFFuncName: "network_stats_worker",
 				},
 			}},
 		},
@@ -808,10 +802,8 @@ func GetSelectorsPerEventType(hasFentry, haveIOURing bool) map[eval.EventType][]
 		"sysctl": {
 			&manager.AllOf{Selectors: []manager.ProbesSelector{
 				&manager.ProbeSelector{
-					ProbeIdentificationPair: manager.ProbeIdentificationPair{
-						UID:          SecurityAgentUID,
-						EBPFFuncName: SysCtlProbeFunctionName,
-					},
+					UID:          SecurityAgentUID,
+					EBPFFuncName: SysCtlProbeFunctionName,
 				},
 				hookFunc("hook_proc_sys_call_handler"),
 			}},
@@ -856,7 +848,7 @@ func GetSelectorsPerEventType(hasFentry, haveIOURing bool) map[eval.EventType][]
 
 	if ShouldUseModuleLoadTracepoint() {
 		selectorsPerEventTypeStore["load_module"] = append(selectorsPerEventTypeStore["load_module"], &manager.BestEffort{Selectors: []manager.ProbesSelector{
-			&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{UID: SecurityAgentUID, EBPFFuncName: "module_load"}},
+			&manager.ProbeSelector{UID: SecurityAgentUID, EBPFFuncName: "module_load"},
 		}})
 	}
 

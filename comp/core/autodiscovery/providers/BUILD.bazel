@@ -226,7 +226,6 @@ dd_agent_go_test(
         "@io_etcd_go_etcd_client_v2//:client",
         "@io_k8s_api//core/v1:core",
         "@io_k8s_api//discovery/v1:discovery",
-        "@io_k8s_apimachinery//pkg/apis/meta/v1:meta",
         "@io_k8s_apimachinery//pkg/runtime",
         "@io_k8s_apimachinery//pkg/types",
         "@io_k8s_client_go//informers",

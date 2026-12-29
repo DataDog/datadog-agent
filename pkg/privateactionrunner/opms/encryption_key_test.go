@@ -6,7 +6,6 @@
 package opms
 
 import (
-	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -50,7 +49,7 @@ func TestRegisterEncryptionKey(t *testing.T) {
 		par.RunnerURL:        srv.URL,
 		par.OPMSExtraHeaders: map[string]string{"Authorization": "Bearer other"},
 	}))
-	require.NoError(t, client.registerEncryptionKey(context.Background(), key, "workload-token"))
+	require.NoError(t, client.registerEncryptionKey(t.Context(), key, "workload-token"))
 
 	assert.Equal(t, registerEncryptionKeyPath, gotPath)
 	assert.Equal(t, "Bearer workload-token", gotAuthorization)
@@ -93,7 +92,7 @@ func TestRegisterEncryptionKeyRequiresWorkloadToken(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }))
 	defer srv.Close()
 
-	require.Error(t, newTestClient(t, srv).registerEncryptionKey(context.Background(), key, ""))
+	require.Error(t, newTestClient(t, srv).registerEncryptionKey(t.Context(), key, ""))
 	assert.False(t, called)
 }
 
@@ -108,7 +107,7 @@ func TestRegisterEncryptionKeyDoesNotFollowRedirects(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	err = newTestClient(t, srv).registerEncryptionKey(context.Background(), key, "workload-token")
+	err = newTestClient(t, srv).registerEncryptionKey(t.Context(), key, "workload-token")
 	var httpErr *HTTPError
 	require.ErrorAs(t, err, &httpErr)
 	assert.Equal(t, http.StatusTemporaryRedirect, httpErr.StatusCode)
@@ -123,7 +122,7 @@ func TestRegisterEncryptionKeyReturnsHTTPError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	err = newTestClient(t, srv).registerEncryptionKey(context.Background(), key, "workload-token")
+	err = newTestClient(t, srv).registerEncryptionKey(t.Context(), key, "workload-token")
 	var httpErr *HTTPError
 	require.ErrorAs(t, err, &httpErr)
 	assert.Equal(t, http.StatusNotFound, httpErr.StatusCode)
