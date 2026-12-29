@@ -206,6 +206,14 @@ func TestComputeHeapSizeIncludesTags(t *testing.T) {
 	assert.Greater(t, sizeWithVersionTags, int64(0), "version tags must contribute to ComputeHeapSize")
 	assert.Equal(t, p.tagsHeapSizeLocked(), sizeWithVersionTags, "incremental tagsHeapSize must match full scan")
 
+	// Steady-state EnsureVersion with no new non-instance tags leaves tagsHeapSize unchanged;
+	// adding a new non-instance tag updates it accurately across backing-array growth.
+	p.EnsureVersion("v1", []string{"image_name:gcr.io/org/app", "image_tag:v1", "service:app", "pod_name:ignored"}, 4)
+	assert.Equal(t, sizeWithVersionTags, p.ComputeHeapSize())
+	p.EnsureVersion("v1", []string{"env:prod", "team:cws"}, 4)
+	sizeWithVersionTags = p.ComputeHeapSize()
+	assert.Equal(t, p.tagsHeapSizeLocked(), sizeWithVersionTags)
+
 	ce := cgroupModel.NewCacheEntry(
 		model.ContainerContext{ContainerID: "deadbeef0123456789"},
 		model.CGroupContext{CGroupID: "/docker/deadbeef0123456789"},

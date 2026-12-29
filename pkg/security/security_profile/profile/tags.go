@@ -141,3 +141,16 @@ func stringSliceBytes(ss []string) int64 {
 	}
 	return n
 }
+
+// stringSliceAppendBytes returns the heap-size delta after appending elements to a []string
+// that previously had length beforeLen and capacity beforeCap (existing elements unchanged).
+func stringSliceAppendBytes(ss []string, beforeLen, beforeCap int) int64 {
+	if len(ss) == beforeLen {
+		return 0
+	}
+	delta := int64(cap(ss)-beforeCap) * int64(unsafe.Sizeof(""))
+	for _, s := range ss[beforeLen:] {
+		delta += int64(len(s))
+	}
+	return delta
+}

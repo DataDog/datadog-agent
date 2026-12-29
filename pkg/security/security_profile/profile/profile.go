@@ -1295,9 +1295,11 @@ func (p *Profile) ensureVersionLocked(imageTag string, tags []string) (*VersionC
 		}
 		p.versionContexts[imageTag] = ctx
 	}
-	before := stringSliceBytes(ctx.Tags)
+	beforeLen, beforeCap := len(ctx.Tags), cap(ctx.Tags)
 	ctx.AddTags(tags)
-	p.tagsHeapSize += stringSliceBytes(ctx.Tags) - before
+	if len(ctx.Tags) != beforeLen {
+		p.tagsHeapSize += stringSliceAppendBytes(ctx.Tags, beforeLen, beforeCap)
+	}
 	p.learnShortImage(tags)
 	return ctx, !ok
 }
