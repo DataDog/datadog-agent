@@ -230,9 +230,8 @@ func TestRunRetriesDetection(t *testing.T) {
 
 	assert.Eventually(t, func() bool { return calls.Load() == 3 }, 10*time.Second, 20*time.Millisecond, "detected at the third try")
 	assert.Eventually(t, p.healthy.Load, 10*time.Second, 20*time.Millisecond, "its provider runs once detected")
-	time.Sleep(200 * time.Millisecond)
+	assert.Eventually(t, func() bool { return len(callsOf(s, "ServiceCheck")) >= 3 }, 10*time.Second, 20*time.Millisecond, "flushes go on once it is detected")
 	assert.Equal(t, int32(3), calls.Load(), "a detected CNI is not looked for again")
-	assert.NotEmpty(t, callsOf(s, "ServiceCheck"))
 }
 
 // TestRunForgetsPermanentlyAbsentCNI verifies that a CNI that will never run
@@ -243,7 +242,7 @@ func TestRunForgetsPermanentlyAbsentCNI(t *testing.T) {
 	c.factories = []provider.Factory{f}
 	s := runCheck(t, c)
 
-	time.Sleep(300 * time.Millisecond)
+	assert.Eventually(t, func() bool { return len(callsOf(s, "Commit")) >= 3 }, 10*time.Second, 20*time.Millisecond, "flushes go on")
 	assert.Equal(t, int32(1), calls.Load())
 	assert.Empty(t, callsOf(s, "ServiceCheck"), "nothing is reported about a CNI not on the node")
 	assert.Empty(t, callsOf(s, "Count"))

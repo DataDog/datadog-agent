@@ -35,9 +35,9 @@ func testDrop(direction provider.Direction) provider.Drop {
 		Protocol:  "tcp",
 		DstPort:   8080,
 		Source: provider.Endpoint{Namespace: "demo", PodName: "a-1", Workload: provider.Workload{Kind: "deployment", Name: "a"},
-			IP: "10.0.0.1", Tags: []string{"cilium_identity:9730"}},
+			ServiceAccount: "a-sa", IP: "10.0.0.1", Tags: []string{"cilium_identity:9730"}},
 		Destination: provider.Endpoint{Namespace: "demo", PodName: "c-1", Workload: provider.Workload{Kind: "deployment", Name: "c"},
-			IP: "10.0.0.3", Tags: []string{"cilium_identity:35303"}},
+			ServiceAccount: "c-sa", IP: "10.0.0.3", Tags: []string{"cilium_identity:35303"}},
 		Reason:     "policy_denied",
 		ReasonTags: []string{"reason:Policy denied"},
 		DenyKind:   provider.DenyKindImplicit,
@@ -234,7 +234,7 @@ func TestFlushDrops(t *testing.T) {
 			// the pod are joined to, its namespace and workload, and the kind
 			// of deny. No remote end: it would square the contexts.
 			"cilium_identity:35303", "kube_namespace:demo",
-			"workload_kind:deployment", "workload_name:c", "kube_deployment:c", "netpol_deny:implicit",
+			"workload_kind:deployment", "workload_name:c", "kube_deployment:c", "kube_service_account:c-sa", "netpol_deny:implicit",
 		}, counts[0].Get(3), "no remote end or port tag; the host tags come with the host")
 
 		events := callsOf(s, "Event")
@@ -252,18 +252,18 @@ func TestFlushDrops(t *testing.T) {
 		assert.Equal(t, t0.Unix(), ev.Ts)
 		assert.NotEmpty(t, ev.AggregationKey)
 		assert.ElementsMatch(t, []string{
-			"cni:cilium", "direction:ingress", "drop_reason:policy_denied", "reason:Policy denied", "dst_port:8080", "protocol:tcp",
+			"cni:cilium", "direction:ingress", "drop_reason:policy_denied", "reason:Policy denied", "server_port:8080", "protocol:tcp",
 			"netpol_deny:implicit",
 			// The local pod's tags, under the prefix of its side and
 			// without one, as on the metric.
 			"server_kube_service:c-svc", "server_env:prod",
 			"kube_service:c-svc", "env:prod",
-			"kube_namespace:demo", "workload_kind:deployment", "workload_name:c", "kube_deployment:c", "cilium_identity:35303",
+			"kube_namespace:demo", "workload_kind:deployment", "workload_name:c", "kube_deployment:c", "kube_service_account:c-sa", "cilium_identity:35303",
 			"client_kube_namespace:demo", "client_cilium_identity:9730",
-			"client_workload_kind:deployment", "client_workload_name:a", "client_kube_deployment:a",
+			"client_workload_kind:deployment", "client_workload_name:a", "client_kube_deployment:a", "client_kube_service_account:a-sa",
 			"client_pod_name:a-1", "client_pod_name:a-2", "client_ip:10.0.1.1", "client_ip:10.0.1.2",
 			"server_kube_namespace:demo", "server_cilium_identity:35303",
-			"server_workload_kind:deployment", "server_workload_name:c", "server_kube_deployment:c",
+			"server_workload_kind:deployment", "server_workload_name:c", "server_kube_deployment:c", "server_kube_service_account:c-sa",
 			"server_pod_name:c-1", "server_ip:10.0.0.3",
 		}, ev.Tags)
 
@@ -344,7 +344,7 @@ func TestFlushDrops(t *testing.T) {
 
 	t.Run("a local pod without a workload is still counted, with its namespace", func(t *testing.T) {
 		d := testDrop(provider.DirectionIngress)
-		d.Destination.Workload = provider.Workload{}
+		d.Destination.Workload, d.Destination.ServiceAccount = provider.Workload{}, ""
 		s := flushDropsOf(t, t0, d)
 		counts := callsOf(s, "Count")
 		require.Len(t, counts, 1)
@@ -353,6 +353,7 @@ func TestFlushDrops(t *testing.T) {
 		assert.Contains(t, metricTags, "cilium_identity:35303")
 		assert.NotContains(t, metricTags, "kube_deployment:", "no workload, no workload tag")
 		assert.NotContains(t, metricTags, "workload_", "no kind or name either")
+		assert.NotContains(t, metricTags, "kube_service_account", "no ServiceAccount named, no tag")
 		assert.Contains(t, metricTags, "kube_namespace:demo")
 	})
 

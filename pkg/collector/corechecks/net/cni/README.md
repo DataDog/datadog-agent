@@ -78,6 +78,8 @@ The tags:
   has one. The alias is the key spans and the tagger use, so one filter
   selects a workload's drops and its traces alike. Absent when the CNI names
   no workload for the pod.
+- `kube_service_account`, the name of the ServiceAccount of the **local** end,
+  in `kube_namespace`. Absent when the CNI does not name it.
 - `netpol_deny`, only for a policy verdict: `explicit` when a deny rule
   matched, `implicit` when no rule allows the traffic. Every other reason
   carries no `netpol_deny`, so a reason only adjacent to policy is never
@@ -105,9 +107,9 @@ The tags:
 
 Its contexts multiply by every tag value and by the nodes reporting each of
 them, so it carries no remote end or port: the rest is on the events. The
-namespace, workload and policy names add next to none: they come with the
-provider's tags of the end (a Cilium identity normally covers one namespace)
-and with the policy's UID. The host tags, among which the cluster name and
+namespace, workload, ServiceAccount and policy names add next to none: they
+come with the provider's tags of the end (a Cilium identity normally covers
+one namespace and one ServiceAccount) and with the policy's UID. The host tags, among which the cluster name and
 the tags configured for the Agent, come with the host.
 
 The table of counted drops is capped by `cni.max_keys`; the packets left out
@@ -117,7 +119,7 @@ are counted in `kubernetes.cni.drops_overflow`, so the authoritative total is
 ## Events
 
 Drops are bundled by **group**: between the same ends (a pod end is its
-namespace, workload and provider tags, any other its entity), on the same
+namespace, workload, ServiceAccount and provider tags, any other its entity), on the same
 destination port and protocol, in the same direction, for the same reason
 and denying policies. Every flush sends one event per group with drops since
 the previous flush, then starts over: a pair dropping continuously yields one
@@ -130,16 +132,16 @@ An event, `Cilium dropped TCP/8080 from demo/a to demo/c (policy_deny)`, has:
   responsible, and up to 5 sampled pods and IPs of each end (`(and more)`
   beyond);
 - the tags `cni`, `direction`, `drop_reason` and the provider's tags of the
-  reason, `dst_port`, `protocol`, and `netpol_deny` as on the metric. The
+  reason, `server_port`, `protocol`, and `netpol_deny` as on the metric. The
   packet count is not one of them: it would be a tag value per distinct
   count, and the metric is what aggregates drops. The events carry it in
   their text, for a reader of one;
 - for each end, under the prefix `client_` (the source, which opened the
   connection: replies are not reported) or `server_` (the destination), as in
-  Cloud Network Monitoring: `<p>kube_namespace`, the workload tags of the
-  metric and the provider's tags of the end for a pod, or `<p>entity` (e.g.
+  Cloud Network Monitoring: `<p>kube_namespace`, the workload and
+  ServiceAccount tags of the metric and the provider's tags of the end for a pod, or `<p>entity` (e.g.
   `world`, `host`), and the sampled `<p>pod_name` and `<p>ip`;
-- the namespace, workload and provider's tags of the local end without a
+- the namespace, workload, ServiceAccount and provider's tags of the local end without a
   prefix, exactly as on the metric, so that one filter selects both;
 - the dropping pod's low-cardinality tagger tags among `kube_service`,
   `env`, `service`, `version`, `kube_app_name`, `kube_app_instance`,
@@ -241,7 +243,9 @@ An Argo Rollout's pods are reported under it (`workload_kind:rollout`) from
 their `rollouts-pod-template-hash` label, as Cilium names their ReplicaSet,
 whose name changes with every deploy. Cilium must keep that label in its
 identities, as it does by default; without it, the ReplicaSet is reported.
-`netpol_policy_uid` is taken from the `io.cilium.k8s.policy.uid` label of the
+`kube_service_account` is taken from the
+`io.cilium.k8s.policy.serviceaccount` label of the identity, and
+`netpol_policy_uid` from the `io.cilium.k8s.policy.uid` label of the
 policies the verdict names, which Hubble only names with policy correlation
 enabled.
 

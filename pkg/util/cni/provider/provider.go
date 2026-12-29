@@ -53,6 +53,9 @@ type Endpoint struct {
 	Namespace string
 	PodName   string
 	Workload  Workload
+	// ServiceAccount is the name of the pod's Kubernetes ServiceAccount, empty
+	// if the CNI does not name it.
+	ServiceAccount string
 	// Entity names an end that is not a pod.
 	Entity string
 	IP     string

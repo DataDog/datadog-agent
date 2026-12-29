@@ -128,6 +128,10 @@ func denyKind(r hubble.DropReason) provider.DenyKind {
 	}
 }
 
+// serviceAccountLabelPrefix is the label Cilium names the ServiceAccount of a
+// pod with among the labels of its identity.
+const serviceAccountLabelPrefix = "k8s:io.cilium.k8s.policy.serviceaccount="
+
 // endpointOf maps an end of a flow. A pod end carries its Cilium identity,
 // which policies select pods by; any other end, e.g. the world, a host or a
 // remote node, is named by its entity, from its identity labels.
@@ -140,6 +144,12 @@ func endpointOf(e *hubble.Endpoint, ip string) provider.Endpoint {
 		PodName:   e.GetPodName(),
 		Workload:  workloadOf(e),
 		IP:        ip,
+	}
+	for _, l := range e.GetLabels() {
+		if name, ok := strings.CutPrefix(l, serviceAccountLabelPrefix); ok {
+			out.ServiceAccount = name
+			break
+		}
 	}
 	if identity := e.GetIdentity(); identity != 0 {
 		out.Tags = []string{identityTagKey + ":" + strconv.FormatUint(uint64(identity), 10)}

@@ -18,15 +18,17 @@ features:
     Events bundle similar drops, between the same ends, on the same port and
     protocol, in the same direction, for the same reason and denying
     policies, since the previous flush (every 15 seconds by default); they
-    carry both ends' namespaces and workloads, under the prefixes ``client_``
-    and ``server_``, samples of the pods and IPs involved, and the name and
+    carry both ends' namespaces, workloads and ServiceAccounts, under the
+    prefixes ``client_`` and ``server_``, the destination port
+    (``server_port``), samples of the pods and IPs involved, and the name and
     UID of every policy the CNI names as denying the drops (``netpol_policy``
     and ``netpol_policy_uid``, the same tags the metric carries, so that an
     event and the series counting the same deny join on them). The
     ``kubernetes.cni.packet_drops`` count only carries the drop reason
     (``drop_reason``), the direction (``direction``), the local pod's
-    namespace (``kube_namespace``) and workload (``workload_kind``,
-    ``workload_name`` and the matching tag such as ``kube_deployment``),
+    namespace (``kube_namespace``), workload (``workload_kind``,
+    ``workload_name`` and the matching tag such as ``kube_deployment``) and
+    ServiceAccount (``kube_service_account``),
     which the events carry without a prefix too, the kind of policy deny
     (``netpol_deny``) and, for drops by deny rules, the denying policies, and
     the node's host: every node reports the drops of its own pods, and the

@@ -33,8 +33,8 @@ import (
 //     rather than by tag combination, so they carry the detail;
 //   - as a count metric with low-cardinality tags only, for monitors: its
 //     contexts multiply by every tag value, so it carries no port or remote
-//     end. Of the local end it carries the namespace, the workload and the
-//     provider's tags, which add next to nothing: the pods of a workload
+//     end. Of the local end it carries the namespace, the workload, the
+//     ServiceAccount and the provider's tags, which add next to nothing: the pods of a workload
 //     share them. It carries the node's host: every node reports drops, and
 //     the backend does not add up the points several nodes write to one
 //     series.
@@ -60,19 +60,21 @@ func splitTags(tags string) []string {
 }
 
 // groupEndpoint is one end of the drops of a group. A pod end is reduced to
-// its namespace, workload and provider tags, which policies select pods by;
-// any other end, e.g. the world, a host or a remote node, to its entity.
+// its namespace, workload, ServiceAccount and provider tags, which policies
+// select pods by; any other end, e.g. the world, a host or a remote node, to its entity.
 type groupEndpoint struct {
 	Namespace string
 	Workload  provider.Workload
-	Entity    string
+	// ServiceAccount is the name of the ServiceAccount of a pod end, or "".
+	ServiceAccount string
+	Entity         string
 	// Tags are the provider tags of the end, joined with tagSeparator.
 	Tags string
 }
 
 func groupEndpointOf(e provider.Endpoint) groupEndpoint {
 	if e.IsPod() {
-		return groupEndpoint{Namespace: e.Namespace, Workload: e.Workload, Tags: joinTags(e.Tags)}
+		return groupEndpoint{Namespace: e.Namespace, Workload: e.Workload, ServiceAccount: e.ServiceAccount, Tags: joinTags(e.Tags)}
 	}
 	return groupEndpoint{Entity: e.Entity}
 }
@@ -381,13 +383,16 @@ func workloadTags(prefix string, w provider.Workload) []string {
 }
 
 // endpointTags returns the tags of an end of a drop under prefix: the entity
-// of an end that is not a pod, or the namespace, workload and provider tags
-// of a pod.
+// of an end that is not a pod, or the namespace, workload, ServiceAccount and
+// provider tags of a pod.
 func endpointTags(prefix string, e groupEndpoint) []string {
 	if e.Entity != "" {
 		return []string{prefix + "entity:" + e.Entity}
 	}
 	out := append([]string{prefix + tags.KubeNamespace + ":" + e.Namespace}, workloadTags(prefix, e.Workload)...)
+	if e.ServiceAccount != "" {
+		out = append(out, prefix+"kube_service_account:"+e.ServiceAccount)
+	}
 	return append(out, prefixed(prefix, splitTags(e.Tags))...)
 }
 
@@ -498,7 +503,7 @@ func dropEventTags(cniTag string, key dropGroupKey, g dropGroup, localTags []str
 	out := []string{
 		cniTag,
 		"direction:" + string(key.Direction),
-		"dst_port:" + strconv.FormatUint(uint64(key.DstPort), 10),
+		serverPrefix + "port:" + strconv.FormatUint(uint64(key.DstPort), 10),
 		"protocol:" + key.Protocol,
 	}
 	out = append(out, reasonTags(key.Reason, key.ReasonTags)...)
@@ -558,8 +563,8 @@ func (k dropGroupKey) aggregationKey(cni string) string {
 	h := fnv.New64a()
 	for _, field := range []string{
 		cni,
-		k.Src.Namespace, k.Src.Workload.Kind, k.Src.Workload.Name, k.Src.Tags, k.Src.Entity,
-		k.Dst.Namespace, k.Dst.Workload.Kind, k.Dst.Workload.Name, k.Dst.Tags, k.Dst.Entity,
+		k.Src.Namespace, k.Src.Workload.Kind, k.Src.Workload.Name, k.Src.ServiceAccount, k.Src.Tags, k.Src.Entity,
+		k.Dst.Namespace, k.Dst.Workload.Kind, k.Dst.Workload.Name, k.Dst.ServiceAccount, k.Dst.Tags, k.Dst.Entity,
 		strconv.FormatUint(uint64(k.DstPort), 10), k.Protocol, string(k.Direction), k.Reason, k.DeniedBy,
 	} {
 		_, _ = h.Write([]byte(field))

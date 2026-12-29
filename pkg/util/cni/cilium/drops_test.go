@@ -95,6 +95,15 @@ func TestDropOf(t *testing.T) {
 		assert.Empty(t, d.Destination.Tags)
 	})
 
+	t.Run("a pod is named with its ServiceAccount, from the labels of its identity", func(t *testing.T) {
+		f := dropFlow(hubble.TrafficDirection_INGRESS)
+		f.Destination.Labels = []string{"k8s:app=c", "k8s:io.cilium.k8s.policy.serviceaccount=c-sa"}
+		d, ok := dropOf(f)
+		require.True(t, ok)
+		assert.Equal(t, "c-sa", d.Destination.ServiceAccount)
+		assert.Empty(t, d.Source.ServiceAccount, "no such label")
+	})
+
 	t.Run("a pod of an Argo Rollout is named by it, not by its ReplicaSet", func(t *testing.T) {
 		f := dropFlow(hubble.TrafficDirection_INGRESS)
 		f.Destination.Workloads = []*hubble.Workload{{Kind: "ReplicaSet", Name: "web-6d4cf56db6"}}
