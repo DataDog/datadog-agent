@@ -175,7 +175,6 @@ publish_internal_container_image-host_profiler_standalone:
 
 # Fast internal dev publish: assembles and signs a multi-arch OCI index directly in
 # registry.ddbuild.io/ddot-ebpf without triggering the ~8m ddoghq/images child pipeline.
-# Suitable for staging / experimental / non-PCI deploys (e.g. k8s-resources dd-otel-host-profiler).
 # Release, nightly, main, and PCI/Nydus builds continue to use publish_internal_container_image-host_profiler_standalone.
 publish_internal_container_image-host_profiler_standalone_dev:
   stage: internal_image_deploy
@@ -185,7 +184,6 @@ publish_internal_container_image-host_profiler_standalone_dev:
   retry: 2
   rules:
     - !reference [.except_light_pipeline]
-    # Set by `dda inv host-profiler.publish` (--internal, the default).
     - if: '$BUCKET_BRANCH == "dev" && $PUBLISH_HOST_PROFILER_INTERNAL == "true"'
       when: on_success
     - if: '$BUCKET_BRANCH == "dev"'
@@ -205,69 +203,35 @@ publish_internal_container_image-host_profiler_standalone_dev:
       aud: image-integrity
   variables:
     GIT_STRATEGY: none
-    INTERNAL_REPLICATION_TARGET: "staging"
   script:
     - |
       set -euo pipefail
 
-      BASE_RELEASE_TAG="${CI_COMMIT_REF_NAME//\//-}"
-      # 63 is the k8s label value cap (matches .docker_trigger_base for BUCKET_BRANCH=dev).
-      tag_overhead=$(( 5 + ${#CI_COMMIT_SHORT_SHA} ))
-      tag_budget=$(( 63 - tag_overhead ))
-      if [ "${#BASE_RELEASE_TAG}" -gt "${tag_budget}" ]; then
-        BASE_RELEASE_TAG=$(printf '%s' "${BASE_RELEASE_TAG}" | cut -c"1-${tag_budget}" | sed 's/[-._]*$//')
-        echo "branch name is too long for a 63 character image tag, trimmed base to '${BASE_RELEASE_TAG}'"
-      fi
-      RELEASE_TAG="dev-${BASE_RELEASE_TAG}-${CI_COMMIT_SHORT_SHA}"
-      if [ "${#RELEASE_TAG}" -gt 63 ]; then
-        echo "RELEASE_TAG '${RELEASE_TAG}' is ${#RELEASE_TAG} characters, over the 63 character limit" >&2
-        exit 1
-      fi
+      # 63-char k8s label cap for dev-<base>-<sha> (matches .docker_trigger_base).
+      base="${CI_COMMIT_REF_NAME//\//-}"
+      budget=$((58 - ${#CI_COMMIT_SHORT_SHA}))
+      [ "${#base}" -le "${budget}" ] || base=$(printf '%s' "${base:0:budget}" | sed 's/[-._]*$//')
 
       SRC_BASE="registry.ddbuild.io/ci/datadog-agent/ddot-ebpf:v${CI_PIPELINE_ID}-${CI_COMMIT_SHORT_SHA}-7"
       DEST_REPO="registry.ddbuild.io/ddot-ebpf"
-      DEST_TAG="${DEST_REPO}:${RELEASE_TAG}"
+      DEST_TAG="${DEST_REPO}:dev-${base}-${CI_COMMIT_SHORT_SHA}"
 
-      # Re-label each arch manifest (replacing CI's target=none) and push by digest into DEST_REPO.
-      AMD64_REF=$(crane mutate \
-        -l "target=${INTERNAL_REPLICATION_TARGET}" \
-        --repo "${DEST_REPO}" \
-        "${SRC_BASE}-amd64")
-      ARM64_REF=$(crane mutate \
-        -l "target=${INTERNAL_REPLICATION_TARGET}" \
-        --repo "${DEST_REPO}" \
-        "${SRC_BASE}-arm64")
+      # Re-label each arch manifest (replacing CI's target=none) and sign each child for artifact-gateway.
+      refs=()
+      for arch in amd64 arm64; do
+        ref=$(crane mutate -l target=staging --repo "${DEST_REPO}" "${SRC_BASE}-${arch}")
+        ddsign sign "${ref}"
+        refs+=(-m "${ref}")
+      done
 
-      # Assemble an OCI image index (unlike `docker buildx imagetools create` on Docker v2 inputs,
-      # `crane index append` emits an OCI index so index annotations are preserved).
-      crane index append \
-        -m "${AMD64_REF}" \
-        -m "${ARM64_REF}" \
-        -t "${DEST_TAG}"
-
-      # `crane mutate -a` does not support indexes, so stamp index annotations via `crane edit manifest`.
+      # Assemble an OCI index and stamp index annotations (crane mutate -a does not support indexes).
+      crane index append "${refs[@]}" -t "${DEST_TAG}"
       crane manifest "${DEST_TAG}" \
-        | jq --arg target "${INTERNAL_REPLICATION_TARGET}" \
-             --arg source "https://github.com/${CI_PROJECT_PATH}" \
-             --arg revision "${CI_COMMIT_SHA}" \
-             '.annotations = ((.annotations // {}) + {
-               "target": $target,
-               "org.opencontainers.image.source": $source,
-               "org.opencontainers.image.revision": $revision
-             })' \
+        | jq --arg s "https://github.com/${CI_PROJECT_PATH}" --arg r "${CI_COMMIT_SHA}" \
+          '.annotations += {"target":"staging","org.opencontainers.image.source":$s,"org.opencontainers.image.revision":$r}' \
         | crane edit manifest "${DEST_TAG}"
-
       DIGEST=$(crane digest "${DEST_TAG}")
-      if [[ "${DIGEST}" != sha256:* ]]; then
-        echo "Unexpected manifest digest '${DIGEST}' for ${DEST_TAG}" >&2
-        exit 1
-      fi
-
-      # Sign both the OCI index and each mutated per-arch child manifest (required by artifact-gateway;
-      # see tools/ci/signing/sign_image.sh).
       ddsign sign "${DEST_TAG}@${DIGEST}"
-      ddsign sign "${AMD64_REF}"
-      ddsign sign "${ARM64_REF}"
       echo "Published internal host-profiler image: ${DEST_TAG}@${DIGEST}"
 
 # DCA publish jobs
