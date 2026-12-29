@@ -38,10 +38,13 @@ A closed gate shows as `Skipped` with the reason.
 Auxiliary processes restart after a non-zero exit or a signal. The first wait is 2 seconds.
 The delay doubles up to 60 seconds while the process exits within 1 second of starting, and
 returns to 2 seconds after a run of at least 1 second. A process that exits 0 stays stopped.
+`datadog-agent-par-control` backs off up to 300 seconds and returns to 2 seconds only after a
+run of at least 60 seconds, so repeated bootstrap failures keep backing off instead of restarting
+it every few seconds.
 The burst limit is 5 restarts in 10 seconds. With these delays, a crash loop does not reach it,
-so automatic restarts continue, up to 60 seconds apart. `datadog-agent-otel` and
-`datadog-agent-data-plane` always restart 2 seconds after a failure with no backoff and no burst
-limit, and still stay stopped on exit 0.
+so automatic restarts continue, up to 60 seconds apart (300 seconds for `datadog-agent-par-control`).
+`datadog-agent-otel` and `datadog-agent-data-plane` always restart 2 seconds after a failure with
+no backoff and no burst limit, and still stay stopped on exit 0.
 `datadog-agent` and `datadog-agent-action-executor` never restart.
 
 Every process inherits the container `PATH`, except `datadog-agent-par-control` and `datadog-agent-action-executor`, which pin a narrower `PATH`. `DD_PM_*` variables are not passed to the processes, except `DD_PM_SOCKET_PATH`.
@@ -219,8 +222,11 @@ with code 0, so restart the container instead.
   `dd-procmgrd`. `dd-procmgr` replaces them.
 - Start, exit, and restart messages stay in the container output and are no longer appended
   to `/var/log/datadog/init.log`.
-- Auxiliary processes other than `datadog-agent-otel` and `datadog-agent-data-plane` back off up
-  to 60 seconds when they keep exiting within 1 second of starting. s6 restarted them every 2 seconds with no limit.
+- Auxiliary processes other than `datadog-agent-otel`, `datadog-agent-data-plane`, and
+  `datadog-agent-par-control` back off up to 60 seconds when they keep exiting within 1 second of
+  starting. `datadog-agent-par-control` backs off up to 300 seconds, as it already did under s6 in
+  split mode, where the s6 service runs a nested `dd-procmgrd`. s6 restarted the other processes
+  every 2 seconds with no limit.
 
 ## Rolling back to s6
 
