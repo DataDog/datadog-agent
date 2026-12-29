@@ -759,6 +759,7 @@ func start(log log.Component,
 
 		startupCtx, stopStartupCtx := signal.NotifyContext(mainCtx, os.Interrupt, syscall.SIGTERM)
 		admissionCtx := admissionpkg.ControllerContext{
+			MainCtx:                      mainCtx,
 			StartupCtx:                   startupCtx,
 			LeadershipStateSubscribeFunc: le.Subscribe,
 			SecretInformers:              apiCl.CertificateSecretInformerFactory,

@@ -38,6 +38,8 @@ import (
 
 // ControllerContext holds necessary context for the admission controllers
 type ControllerContext struct {
+	// MainCtx is cancelled at shutdown, before leader election stops.
+	MainCtx                      context.Context
 	StartupCtx                   context.Context
 	LeadershipStateSubscribeFunc func() (notifChan <-chan struct{}, isLeaderFunc func() bool)
 	SecretInformers              informers.SharedInformerFactory
@@ -149,7 +151,12 @@ func StartControllers(ctx ControllerContext, datadogConfig config.Component, wme
 	if datadogConfig.GetBool("admission_controller.probe.enabled") {
 		admissionProbe := admprobe.New(ctx.Client, isLeaderFunc, namespace.GetResourcesNamespace(), datadogConfig, healthPlatform)
 		setProbe(admissionProbe)
-		probeCtx, probeCancel := context.WithCancel(context.Background())
+		// Cancelled before leadership is released, so shutdown is not seen as a leadership loss.
+		parentCtx := ctx.MainCtx
+		if parentCtx == nil {
+			parentCtx = context.Background()
+		}
+		probeCtx, probeCancel := context.WithCancel(parentCtx)
 		go func() {
 			<-ctx.StopCh
 			probeCancel()
