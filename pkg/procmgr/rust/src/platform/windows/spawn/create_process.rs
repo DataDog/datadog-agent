@@ -19,7 +19,17 @@ use crate::handle::ProcessHandle;
 use super::super::JobObject;
 use super::super::process::terminate_process;
 use super::inputs::SpawnInputs;
+use super::sandbox_api::SandboxApi;
 use super::startup_info_ex::StartupInfoEx;
+
+enum CreationContext<'a> {
+    Supervisor,
+    PrimaryToken(HANDLE),
+    Sandbox {
+        identity: &'a [u16],
+        specification: &'a [u8],
+    },
+}
 
 /// Spawn a managed child in the supervisor's security context (`CreateProcessW`).
 pub(super) fn spawn_managed_child(
@@ -27,7 +37,7 @@ pub(super) fn spawn_managed_child(
     inputs: &mut SpawnInputs,
     job: &JobObject,
 ) -> Result<ProcessHandle> {
-    create_managed_child(process_name, inputs, job, None)
+    create_managed_child(process_name, inputs, job, CreationContext::Supervisor)
 }
 
 /// Spawn a managed child with a primary token (`CreateProcessAsUserW`).
@@ -37,21 +47,50 @@ pub(super) fn spawn_managed_child_as_user(
     job: &JobObject,
     primary_token: HANDLE,
 ) -> Result<ProcessHandle> {
-    create_managed_child(process_name, inputs, job, Some(primary_token))
+    create_managed_child(
+        process_name,
+        inputs,
+        job,
+        CreationContext::PrimaryToken(primary_token),
+    )
+}
+
+/// Spawn through the Windows sandbox API, with supervision attached at creation
+/// time. A sandbox failure is terminal; this path never retries without it.
+pub(super) fn spawn_managed_sandbox_child(
+    process_name: &str,
+    inputs: &mut SpawnInputs,
+    job: &JobObject,
+    identity: &[u16],
+    specification: &[u8],
+) -> Result<ProcessHandle> {
+    create_managed_child(
+        process_name,
+        inputs,
+        job,
+        CreationContext::Sandbox {
+            identity,
+            specification,
+        },
+    )
 }
 
 fn create_managed_child(
     process_name: &str,
     inputs: &mut SpawnInputs,
     job: &JobObject,
-    primary_token: Option<HANDLE>,
+    context: CreationContext<'_>,
 ) -> Result<ProcessHandle> {
-    let mut startup_info = StartupInfoEx::with_stdio_and_job(
-        inputs.stdio.stdin(),
-        inputs.stdio.stdout(),
-        inputs.stdio.stderr(),
-        job.raw_handle(),
-    )?;
+    let mut startup_info = if matches!(context, CreationContext::Sandbox { .. }) {
+        StartupInfoEx::with_job(job.raw_handle())?
+    } else {
+        StartupInfoEx::with_stdio_and_job(
+            inputs.stdio.stdin(),
+            inputs.stdio.stdout(),
+            inputs.stdio.stderr(),
+            job.raw_handle(),
+        )?
+    };
     let mut process_info: PROCESS_INFORMATION = unsafe { mem::zeroed() };
     // Console child with a hidden window and its own process group so
     // `GenerateConsoleCtrlEvent(CTRL_BREAK, pid)` reaches the child. Do not combine
@@ -63,41 +102,55 @@ fn create_managed_child(
         | EXTENDED_STARTUPINFO_PRESENT;
     // Credential and profile setup before this can run long, so check right before the call.
     crate::stop::refuse_if_requested("starting the process")?;
-    let ok = unsafe {
-        match primary_token {
-            None => CreateProcessW(
-                std::ptr::null(),
-                inputs.command_line_mut_ptr(),
-                std::ptr::null(),
-                std::ptr::null(),
-                1,
-                creation_flags,
-                inputs.env_ptr(),
-                inputs.cwd_ptr(),
-                startup_info.startup_info(),
-                &mut process_info,
+    let (ok, api_name) = unsafe {
+        match context {
+            CreationContext::Supervisor => (
+                CreateProcessW(
+                    std::ptr::null(),
+                    inputs.command_line_mut_ptr(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    1,
+                    creation_flags,
+                    inputs.env_ptr(),
+                    inputs.cwd_ptr(),
+                    startup_info.startup_info(),
+                    &mut process_info,
+                ),
+                "CreateProcessW",
             ),
-            Some(token) => CreateProcessAsUserW(
-                token,
-                std::ptr::null(),
-                inputs.command_line_mut_ptr(),
-                std::ptr::null(),
-                std::ptr::null(),
-                1,
-                creation_flags,
-                inputs.env_ptr(),
-                inputs.cwd_ptr(),
-                startup_info.startup_info(),
-                &mut process_info,
+            CreationContext::PrimaryToken(token) => (
+                CreateProcessAsUserW(
+                    token,
+                    std::ptr::null(),
+                    inputs.command_line_mut_ptr(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    1,
+                    creation_flags,
+                    inputs.env_ptr(),
+                    inputs.cwd_ptr(),
+                    startup_info.startup_info(),
+                    &mut process_info,
+                ),
+                "CreateProcessAsUserW",
             ),
+            CreationContext::Sandbox {
+                identity,
+                specification,
+            } => {
+                process_info = SandboxApi::load()?.create(
+                    inputs,
+                    startup_info.startup_info(),
+                    creation_flags,
+                    identity,
+                    specification,
+                )?;
+                (1, "Experimental_CreateProcessInSandbox")
+            }
         }
     };
     if ok == 0 {
-        let api_name = if primary_token.is_some() {
-            "CreateProcessAsUserW"
-        } else {
-            "CreateProcessW"
-        };
         bail!(
             "[{process_name}] {api_name} failed: {}",
             std::io::Error::last_os_error()
@@ -123,6 +176,75 @@ mod tests {
     use crate::config::ProcessConfig;
     use crate::spawn::SpawnRequest;
     use std::io::ErrorKind;
+
+    /// Run explicitly on an elevated Windows host with the experimental API:
+    /// `bazel test //pkg/procmgr/rust:dd-procmgrd_test
+    /// --test_arg=native_sandbox_preserves_service_control --test_arg=--ignored`.
+    /// The probe opens service handles but never starts or stops a service.
+    #[tokio::test]
+    #[ignore = "requires an elevated Windows host with Experimental_CreateProcessInSandbox"]
+    async fn native_sandbox_preserves_service_control() {
+        use super::super::super::wide;
+        use super::super::inputs::SpawnInputs;
+        use crate::spawn::WindowsSandboxPolicy;
+
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("sandbox-probe.ps1");
+        let output = dir.path().join("sandbox-probe-output.txt");
+        std::fs::write(
+            &script,
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/testdata/windows-sandbox-probe.ps1"
+            )),
+        )
+        .unwrap();
+        let config = ProcessConfig {
+            command: "powershell.exe".to_string(),
+            args: vec![
+                "-NoProfile".to_string(),
+                "-NonInteractive".to_string(),
+                "-ExecutionPolicy".to_string(),
+                "Bypass".to_string(),
+                "-File".to_string(),
+                script.display().to_string(),
+                "-OutputPath".to_string(),
+                output.display().to_string(),
+            ],
+            stdout: "null".to_string(),
+            stderr: "null".to_string(),
+            ..Default::default()
+        };
+        let request = SpawnRequest::from_config("sandbox-probe", &config, true).unwrap();
+        let credential = SpawnCredential::privileged();
+        let mut inputs =
+            SpawnInputs::prepare("sandbox-probe", &request, &credential, std::ptr::null_mut())
+                .unwrap();
+        let job = JobObject::new().unwrap();
+        let identity = wide::null_terminated(&format!("Datadog.PAR.Test.{}", uuid::Uuid::new_v4()));
+        let policy = WindowsSandboxPolicy::default().compile().unwrap();
+        let mut child = super::spawn_managed_sandbox_child(
+            "sandbox-probe",
+            &mut inputs,
+            &job,
+            &identity,
+            &policy,
+        )
+        .unwrap();
+        let status = tokio::time::timeout(std::time::Duration::from_secs(60), child.wait())
+            .await
+            .expect("sandboxed PowerShell must finish within one minute")
+            .unwrap();
+        let diagnostics = std::fs::read_to_string(&output).unwrap_or_default();
+        assert!(
+            status.success(),
+            "sandboxed PowerShell failed: {status}; {diagnostics}"
+        );
+        assert!(
+            diagnostics.contains("ServiceControl=available"),
+            "{diagnostics}"
+        );
+    }
 
     #[test]
     fn a_stop_after_setup_refuses_the_spawn_before_create_process() {

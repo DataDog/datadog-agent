@@ -5,7 +5,7 @@
 
 use crate::config_gate::{ConditionConfigFile, HostOs};
 use crate::platform;
-use crate::spawn::{RequestedIdentity, translate};
+use crate::spawn::{RequestedIdentity, WindowsSandboxPolicy, translate};
 use anyhow::{Context, Result};
 use log::{debug, info, warn};
 use serde::Deserialize;
@@ -396,6 +396,9 @@ pub struct ProcessConfig {
     // Crate-private: ProcessConfig is public and RequestedIdentity is not.
     #[serde(default)]
     pub(crate) identity: RequestedIdentity,
+    /// Windows PAR executor mitigations; absence selects the restrictive defaults.
+    #[serde(default)]
+    pub(crate) windows_sandbox: Option<WindowsSandboxPolicy>,
 }
 
 const DEFAULT_STOP_TIMEOUT_SECS: u64 = 90;
@@ -432,6 +435,7 @@ impl Default for ProcessConfig {
             before: vec![],
             exit_with_supervisor: false,
             identity: RequestedIdentity::default(),
+            windows_sandbox: None,
         }
     }
 }
@@ -699,6 +703,17 @@ fn parse_config(path: &Path) -> Result<ProcessConfig> {
         serde_yaml::from_str(&contents).with_context(|| format!("parsing {}", path.display()))?;
     validate_identity(&config.identity, HostOs::CURRENT)
         .with_context(|| format!("parsing {}", path.display()))?;
+    if let Some(policy) = &config.windows_sandbox {
+        anyhow::ensure!(
+            cfg!(windows)
+                && path.file_stem().and_then(|name| name.to_str())
+                    == Some("datadog-agent-action-executor"),
+            "windows_sandbox is supported only for the Windows datadog-agent-action-executor catalog entry"
+        );
+        policy
+            .validate()
+            .with_context(|| format!("parsing {}", path.display()))?;
+    }
     Ok(config)
 }
 
@@ -721,6 +736,44 @@ fn validate_identity(identity: &RequestedIdentity, os: HostOs) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_sandbox_rejects_unsupported_catalog_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("datadog-agent-process.yaml");
+        std::fs::write(&file, "command: process-agent.exe\nwindows_sandbox: {}\n").unwrap();
+        let error = parse_config(&file).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("only for the Windows datadog-agent-action-executor"),
+            "{error:#}"
+        );
+    }
+
+    #[test]
+    fn windows_sandbox_policy_typo_is_not_ignored() {
+        let error = serde_yaml::from_str::<ProcessConfig>(
+            "command: privateactionrunner.exe\nwindows_sandbox:\n  ui_restrictons: 255\n",
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("ui_restrictons"), "{error}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_executor_sandbox_config_uses_restrictive_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("datadog-agent-action-executor.yaml");
+        std::fs::write(
+            &file,
+            "command: privateactionrunner.exe\nwindows_sandbox: {}\n",
+        )
+        .unwrap();
+        let policy = parse_config(&file).unwrap().windows_sandbox.unwrap();
+        assert!(policy.disallow_win32k_system_calls);
+        assert_eq!(policy.ui_restrictions, 255);
+    }
     #[cfg(unix)]
     use crate::test_helpers;
     use std::fs;

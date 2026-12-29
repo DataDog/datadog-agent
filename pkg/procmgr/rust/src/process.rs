@@ -2837,7 +2837,11 @@ runtime_success_sec: 5
 
     #[test]
     fn test_runtime_privileged_names_use_agent_profile() {
-        for name in ["datadog-agent-process", "datadog-agent-sysprobe"] {
+        for name in [
+            "datadog-agent-process",
+            "datadog-agent-sysprobe",
+            "datadog-agent-action-executor",
+        ] {
             let runtime = ManagedProcess::new_runtime(
                 name.into(),
                 test_helpers::test_uuid(),
@@ -2868,7 +2872,11 @@ runtime_success_sec: 5
     #[cfg(windows)]
     #[tokio::test]
     async fn test_runtime_privileged_names_spawn_and_exit() {
-        for name in ["datadog-agent-process", "datadog-agent-sysprobe"] {
+        for name in [
+            "datadog-agent-process",
+            "datadog-agent-sysprobe",
+            "datadog-agent-action-executor",
+        ] {
             let (cmd, args) = test_helpers::true_cmd();
             let mut proc = ManagedProcess::new_runtime(
                 name.into(),

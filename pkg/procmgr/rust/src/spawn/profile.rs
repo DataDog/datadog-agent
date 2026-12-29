@@ -5,6 +5,7 @@
 
 pub const DATADOG_AGENT_PROCESS: &str = "datadog-agent-process";
 pub const DATADOG_AGENT_SYSPROBE: &str = "datadog-agent-sysprobe";
+pub const DATADOG_AGENT_ACTION_EXECUTOR: &str = "datadog-agent-action-executor";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpawnProfile {
@@ -22,9 +23,18 @@ impl std::fmt::Display for SpawnProfile {
 }
 
 impl SpawnProfile {
+    #[cfg(any(windows, test))]
+    pub(crate) fn uses_windows_sandbox(self, process_name: &str) -> bool {
+        cfg!(windows) && self == Self::Privileged && process_name == DATADOG_AGENT_ACTION_EXECUTOR
+    }
+
     pub fn profile_for(process_name: &str) -> Self {
         match process_name {
-            DATADOG_AGENT_PROCESS | DATADOG_AGENT_SYSPROBE if cfg!(windows) => Self::Privileged,
+            DATADOG_AGENT_PROCESS | DATADOG_AGENT_SYSPROBE | DATADOG_AGENT_ACTION_EXECUTOR
+                if cfg!(windows) =>
+            {
+                Self::Privileged
+            }
             _ => Self::Agent,
         }
     }
@@ -33,6 +43,37 @@ impl SpawnProfile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sandbox_is_reserved_for_the_privileged_executor_catalog() {
+        for name in [
+            DATADOG_AGENT_ACTION_EXECUTOR,
+            DATADOG_AGENT_PROCESS,
+            DATADOG_AGENT_SYSPROBE,
+            "datadog-agent-par-control",
+            "unknown-process",
+        ] {
+            assert!(!SpawnProfile::Agent.uses_windows_sandbox(name), "{name}");
+            assert_eq!(
+                SpawnProfile::Privileged.uses_windows_sandbox(name),
+                cfg!(windows) && name == DATADOG_AGENT_ACTION_EXECUTOR,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn action_executor_profile_matches_platform() {
+        let expected = if cfg!(windows) {
+            SpawnProfile::Privileged
+        } else {
+            SpawnProfile::Agent
+        };
+        assert_eq!(
+            SpawnProfile::profile_for("datadog-agent-action-executor"),
+            expected
+        );
+    }
 
     #[cfg(windows)]
     #[test]
@@ -74,6 +115,7 @@ mod tests {
     fn other_process_names_use_agent_profile() {
         for name in [
             "datadog-agent-action",
+            "datadog-agent-par-control",
             "datadog-agent-ddot",
             "datadog-agent-trace",
             "datadog-agent-security",

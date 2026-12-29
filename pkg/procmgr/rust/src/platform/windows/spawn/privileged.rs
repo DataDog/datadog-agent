@@ -129,9 +129,27 @@ fn privileged_process_spec(
     install_root: &Path,
     etc_root: &Path,
 ) -> Result<PrivilegedProcessSpec> {
-    use crate::spawn::{DATADOG_AGENT_PROCESS, DATADOG_AGENT_SYSPROBE};
+    use crate::spawn::{
+        DATADOG_AGENT_ACTION_EXECUTOR, DATADOG_AGENT_PROCESS, DATADOG_AGENT_SYSPROBE,
+    };
 
     match process_name {
+        DATADOG_AGENT_ACTION_EXECUTOR => Ok(PrivilegedProcessSpec {
+            expected_command: install_root
+                .join(r"bin\agent\privateactionrunner.exe")
+                .to_string_lossy()
+                .into_owned(),
+            expected_args: vec![
+                "run-executor".to_string(),
+                "--executor-socket".to_string(),
+                r"\\.\pipe\dd-par-executor".to_string(),
+                "--ipc-cert-file".to_string(),
+                etc_root.join("ipc_cert.pem").to_string_lossy().into_owned(),
+                "--cfgpath".to_string(),
+                etc_root.join("datadog.yaml").to_string_lossy().into_owned(),
+            ],
+            disallow_working_dir: true,
+        }),
         DATADOG_AGENT_PROCESS => Ok(PrivilegedProcessSpec {
             expected_command: install_root
                 .join(r"bin\agent\process-agent.exe")
@@ -173,7 +191,9 @@ mod tests {
     use super::*;
     use crate::config::ProcessConfig;
     use crate::fleet_template_support::{INSTALL_DIR, load_template};
-    use crate::spawn::{DATADOG_AGENT_PROCESS, DATADOG_AGENT_SYSPROBE};
+    use crate::spawn::{
+        DATADOG_AGENT_ACTION_EXECUTOR, DATADOG_AGENT_PROCESS, DATADOG_AGENT_SYSPROBE,
+    };
 
     /// Resolves relative to the manifest rather than to this file, which sits deep enough
     /// that a counted path is easy to get wrong and says nothing about where it aims.
@@ -189,6 +209,8 @@ mod tests {
 
     const PROCESS_TEMPLATE: &str = shipped_template!("datadog-agent-process-windows.yaml.tmpl");
     const SYSPROBE_TEMPLATE: &str = shipped_template!("datadog-agent-sysprobe-windows.yaml.tmpl");
+    const EXECUTOR_TEMPLATE: &str =
+        shipped_template!("datadog-agent-action-executor-windows.yaml.tmpl");
 
     /// The spawn a shipped template asks for has to be one the validator accepts.
     ///
@@ -200,6 +222,7 @@ mod tests {
     #[test]
     fn shipped_templates_pass_the_privileged_catalog() {
         for (name, template) in [
+            (DATADOG_AGENT_ACTION_EXECUTOR, EXECUTOR_TEMPLATE),
             (DATADOG_AGENT_PROCESS, PROCESS_TEMPLATE),
             (DATADOG_AGENT_SYSPROBE, SYSPROBE_TEMPLATE),
         ] {

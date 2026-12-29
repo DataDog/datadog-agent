@@ -12,7 +12,7 @@ use crate::spawn::{SpawnProfile, SpawnRequest};
 
 use super::super::JobObject;
 use super::credential::SpawnCredential;
-use super::inherit_supervisor::spawn_inherit_supervisor;
+use super::inherit_supervisor::{spawn_inherit_supervisor, spawn_sandboxed_executor};
 use super::primary_token::spawn_as_primary_token;
 use super::privileged;
 
@@ -82,8 +82,13 @@ impl ManagedProcess {
             format!("[{}] create job object for child supervision", self.name())
         })?;
 
-        let handle = spawn_inherit_supervisor(self.name(), request, credential, &job)
-            .with_context(|| format!("[{}] supervisor-token inherit spawn failed", self.name()))?;
+        let handle = if self.profile().uses_windows_sandbox(self.name()) {
+            let policy = self.config().windows_sandbox.clone().unwrap_or_default();
+            spawn_sandboxed_executor(self.name(), request, credential, &job, &policy)
+        } else {
+            spawn_inherit_supervisor(self.name(), request, credential, &job)
+        }
+        .with_context(|| format!("[{}] supervisor-token inherit spawn failed", self.name()))?;
 
         self.set_job_object(job);
         Ok(handle)

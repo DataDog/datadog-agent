@@ -1,0 +1,15 @@
+---
+security:
+  - |
+    The Windows Private Action Runner split executor now starts through the native
+    experimental Windows sandbox API, with Win32k system calls disabled and all
+    job UI restrictions enabled by default. It retains LocalSystem service-control
+    permissions. This policy does not isolate filesystem or network access.
+upgrade:
+  - |
+    Windows hosts using ``private_action_runner.split_enabled: true`` must expose
+    ``Experimental_CreateProcessInSandbox`` from the system ``processmodel.dll``.
+    The executor refuses to start if the API is unavailable or the requested policy
+    cannot be applied. Microsoft documents this API as experimental with Windows 11
+    as the minimum supported client. Use a host supporting the API, or explicitly
+    disable split mode to retain the existing monolithic deployment.
