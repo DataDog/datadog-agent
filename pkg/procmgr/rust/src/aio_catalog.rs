@@ -246,6 +246,18 @@ fn aio_data_plane_restarts_like_the_s6_service() {
 }
 
 #[test]
+fn aio_data_plane_does_not_preload_the_agent_jemalloc() {
+    let configs = load_shipped_catalog();
+    let data_plane = configs.get("datadog-agent-data-plane").expect("data-plane");
+
+    assert_eq!(
+        data_plane.env.get("LD_PRELOAD").map(String::as_str),
+        Some("/opt/lib/nosys.so"),
+        "agent-data-plane links its own allocator, like the s6 data-plane service"
+    );
+}
+
+#[test]
 fn aio_optional_binaries_require_condition_path_exists() {
     let configs = load_shipped_catalog();
     for (name, path) in [

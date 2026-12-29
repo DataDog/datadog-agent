@@ -2,5 +2,7 @@
 set -euo pipefail
 
 if [[ -x /opt/datadog-agent/embedded/bin/agent-data-plane ]]; then
-exec /opt/datadog-agent/embedded/bin/agent-data-plane --config /etc/datadog-agent/datadog.yaml run
+# agent-data-plane links its own allocator, so the Agent's jemalloc from the image's LD_PRELOAD
+# would only add an idle allocator and its background thread. Keep nosys.so.
+LD_PRELOAD=/opt/lib/nosys.so exec /opt/datadog-agent/embedded/bin/agent-data-plane --config /etc/datadog-agent/datadog.yaml run
 fi

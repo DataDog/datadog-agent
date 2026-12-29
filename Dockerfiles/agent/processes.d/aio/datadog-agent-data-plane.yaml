@@ -18,3 +18,7 @@ restart_max_delay_sec: 2
 start_limit_interval_sec: 0
 stdout: inherit
 stderr: inherit
+# agent-data-plane links its own allocator, so the Agent's jemalloc from the image's LD_PRELOAD
+# would only add an idle allocator and its background thread. Keep nosys.so.
+env:
+  LD_PRELOAD: /opt/lib/nosys.so
