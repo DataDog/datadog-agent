@@ -23,6 +23,7 @@ dd_agent_go_test(
     srcs = ["cache_test.go"],
     embed = [":orchestrator"],
     deps = [
+        "@com_github_patrickmn_go_cache//:go-cache",
         "@com_github_stretchr_testify//assert",
         "@io_k8s_apimachinery//pkg/types",
     ],

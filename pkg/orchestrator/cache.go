@@ -7,6 +7,7 @@ package orchestrator
 
 import (
 	"expvar"
+	"math/rand/v2"
 	"sync"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 
 const (
 	defaultExpire = 3 * time.Minute
+	expireJitter  = 30 * time.Second
 	defaultPurge  = 30 * time.Second
 
 	// ClusterAgeCacheKey is the key name for the orchestrator cluster age in the agent in-mem cache
@@ -62,20 +64,24 @@ func NewKubernetesResourceCache() *cache.Cache {
 	return cache.New(defaultExpire, defaultPurge)
 }
 
+// jitteredExpire spreads the expirations, so that the resources first sent together are not all resent in the same run.
+func jitteredExpire() time.Duration {
+	return defaultExpire + rand.N(expireJitter)
+}
+
 // SkipKubernetesResource checks with a global kubernetes cache whether the resource was already reported.
 // It will return true in case the UID is in the cache and the resourceVersion did not change. Else it will return false.
-// 0 == defaultDuration
 func SkipKubernetesResource(uid types.UID, resourceVersion string, nodeType pkgorchestratormodel.NodeType) bool {
 	cacheKey := string(uid)
 	value, hit := KubernetesResourceCache.Get(cacheKey)
 
 	if !hit {
-		KubernetesResourceCache.Set(cacheKey, resourceVersion, 0)
+		KubernetesResourceCache.Set(cacheKey, resourceVersion, jitteredExpire())
 		incCacheMiss(nodeType)
 		return false
 	} else if value != resourceVersion {
 		incCacheMiss(nodeType)
-		KubernetesResourceCache.Set(cacheKey, resourceVersion, 0)
+		KubernetesResourceCache.Set(cacheKey, resourceVersion, jitteredExpire())
 		return false
 	}
 	incCacheHit(nodeType)
@@ -91,7 +97,7 @@ func IsManifestSent(resource string, uid types.UID, resourceVersion string) bool
 
 // SetManifestSent records the version of a sent manifest of a resource.
 func SetManifestSent(resource string, uid types.UID, resourceVersion string) {
-	KubernetesManifestCache().Set(manifestKey(resource, uid), resourceVersion, 0)
+	KubernetesManifestCache().Set(manifestKey(resource, uid), resourceVersion, jitteredExpire())
 }
 
 func manifestKey(resource string, uid types.UID) string {
