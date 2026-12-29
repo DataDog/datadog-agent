@@ -35,29 +35,46 @@ new-e2e-agent-platform-aix-ppc64:
   allow_failure: true
   rules:
     - !reference [.except_light_pipeline]
+    # TESTING ONLY (revert before merging): run the job automatically on the
+    # branches iterating on the AIX e2e fixes, instead of manual.
+    - if: '$CI_COMMIT_BRANCH == "dd/bits/fix-aix-e2e-fakeintake-docker-api-1229" || $CI_COMMIT_BRANCH == "pgimalac/aix-e2e-fix"'
     - !reference [.on_scheduled_main]
     - !reference [.aix_e2e_paths]
     - !reference [.manual]
-  needs:
-    - setup_agent_version
-    - job: package_aix-ppc64
-      artifacts: true
+  # TESTING ONLY (revert before merging): on this branch the job doesn't wait
+  # for package_aix-ppc64; the suites install the pinned package from the
+  # staging bucket instead (see AIX_TEST_VERSION below). Without a needs block
+  # the job inherits .aix_remote's needs, i.e. setup_agent_version only.
   variables:
     FETCH_SECRET_USE_CI_IDENTITIES: "true"
     E2E_PROFILE: "ci"
     TARGETS: "./tests/agent-platform/tests"
     E2E_OUTPUT_DIR: "$CI_PROJECT_DIR/e2e-output"
+    # TESTING ONLY (revert before merging): pinned to a package already
+    # published to the staging bucket's dev channel (built by pipeline
+    # 164367504 for PR #63895); the package content is irrelevant to the
+    # changes tested on this branch.
+    AIX_TEST_VERSION: "7.89.0-devel.git.53.331ed44.pipeline.164367504"
+    AIX_TEST_BUILD: "1"
   script:
     - shopt -s nullglob
     - bff_files=("$CI_PROJECT_DIR"/datadog-agent-*.aix.ppc64.bff)
-    - if [ "${#bff_files[@]}" -ne 1 ]; then echo "Expected exactly one AIX BFF artifact, found ${#bff_files[@]}" >&2; exit 1; fi
-    - BFF="${bff_files[0]}"
-    # publish the pipeline package to the staging bucket's dev channel
-    - name="$(basename "$BFF" .aix.ppc64.bff)"
-    - ver_build="${name#datadog-agent-}"
-    - export AIX_TEST_BUILD="${ver_build##*-}"
-    - export AIX_TEST_VERSION="${ver_build%-*}"
-    - $S3_CP_CMD "$BFF" "s3://dd-agent-aixtesting/dev/$(basename "$BFF")"
+    # TESTING ONLY (revert before merging): without the package_aix-ppc64
+    # dependency no BFF artifact is downloaded; install the pinned package from
+    # the variables above instead of publishing the pipeline's build.
+    - |
+      if [ "${#bff_files[@]}" -eq 0 ]; then
+        echo "TESTING ONLY: no BFF artifact, installing the pinned package ${AIX_TEST_VERSION}-${AIX_TEST_BUILD} from the staging bucket"
+      else
+        if [ "${#bff_files[@]}" -ne 1 ]; then echo "Expected exactly one AIX BFF artifact, found ${#bff_files[@]}" >&2; exit 1; fi
+        BFF="${bff_files[0]}"
+        # publish the pipeline package to the staging bucket's dev channel
+        name="$(basename "$BFF" .aix.ppc64.bff)"
+        ver_build="${name#datadog-agent-}"
+        export AIX_TEST_BUILD="${ver_build##*-}"
+        export AIX_TEST_VERSION="${ver_build%-*}"
+        $S3_CP_CMD "$BFF" "s3://dd-agent-aixtesting/dev/$(basename "$BFF")"
+      fi
 
     # byohost reads LOCAL_* and E2E_LOCAL_PRIVATE_KEY_PATH; .aix_remote exports AIX_* and leaves the key at ~/.ssh/aix_ci_key
     - export LOCAL_VM=$AIX_HOST
