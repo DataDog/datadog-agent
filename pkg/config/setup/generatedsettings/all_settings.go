@@ -2005,10 +2005,7 @@ func InitCommonBase(config pkgconfigmodel.Setup) {
 	}))
 	config.BindEnvAndSetDefault("data_plane.dogstatsd.aggregator_tag_filter_cache_capacity", 100000)
 	config.BindEnvAndSetDefault("data_plane.dogstatsd.enabled", true)
-	config.BindEnvAndSetDefault("data_plane.enabled", pkgconfigenv.GetPlatformDefault(map[string]interface{}{
-		"container": false,
-		"other":     true,
-	}))
+	config.BindEnvAndSetDefault("data_plane.enabled", true)
 	config.BindEnvAndSetDefault("data_plane.experimental.otlp.proxy.agent_receiver_grpc_endpoint", "127.0.0.1:4319")
 	config.BindEnvAndSetDefault("data_plane.experimental.otlp.proxy.agent_receiver_http_endpoint", "127.0.0.1:4320")
 	config.BindEnvAndSetDefault("data_plane.experimental.otlp.proxy.logs", false)

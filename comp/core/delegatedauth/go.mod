@@ -3,16 +3,16 @@ module github.com/DataDog/datadog-agent/comp/core/delegatedauth
 go 1.26.0
 
 require (
-	github.com/DataDog/datadog-agent/comp/core/delegatedauth/api/cloudauth/aws v0.88.0-rc.1
-	github.com/DataDog/datadog-agent/comp/core/status v0.88.0-rc.1
-	github.com/DataDog/datadog-agent/pkg/config/mock v0.88.0-rc.1
-	github.com/DataDog/datadog-agent/pkg/config/model v0.88.0-rc.1
-	github.com/DataDog/datadog-agent/pkg/config/utils v0.88.0-rc.1
-	github.com/DataDog/datadog-agent/pkg/util/aws/creds v0.88.0-rc.1
-	github.com/DataDog/datadog-agent/pkg/util/fxutil v0.88.0-rc.1
-	github.com/DataDog/datadog-agent/pkg/util/http v0.88.0-rc.1
-	github.com/DataDog/datadog-agent/pkg/util/log v0.88.0-rc.1
-	github.com/DataDog/datadog-agent/pkg/util/scrubber v0.88.0-rc.1
+	github.com/DataDog/datadog-agent/comp/core/delegatedauth/api/cloudauth/aws v0.88.0-rc.2
+	github.com/DataDog/datadog-agent/comp/core/status v0.88.0-rc.2
+	github.com/DataDog/datadog-agent/pkg/config/mock v0.88.0-rc.2
+	github.com/DataDog/datadog-agent/pkg/config/model v0.88.0-rc.2
+	github.com/DataDog/datadog-agent/pkg/config/utils v0.88.0-rc.2
+	github.com/DataDog/datadog-agent/pkg/util/aws/creds v0.88.0-rc.2
+	github.com/DataDog/datadog-agent/pkg/util/fxutil v0.88.0-rc.2
+	github.com/DataDog/datadog-agent/pkg/util/http v0.88.0-rc.2
+	github.com/DataDog/datadog-agent/pkg/util/log v0.88.0-rc.2
+	github.com/DataDog/datadog-agent/pkg/util/scrubber v0.88.0-rc.2
 	github.com/DataDog/datadog-api-client-go/v2 v2.68.1-0.20261210211406-b98623aac068
 	github.com/benbjohnson/clock v1.3.5
 	github.com/cenkalti/backoff/v7 v7.0.3
@@ -21,28 +21,28 @@ require (
 )
 
 require (
-	github.com/DataDog/datadog-agent/comp/core/secrets/def v0.88.0-rc.1 // indirect
-	github.com/DataDog/datadog-agent/comp/def v0.88.0-rc.1 // indirect
-	github.com/DataDog/datadog-agent/pkg/config/basic v0.88.0-rc.1 // indirect
-	github.com/DataDog/datadog-agent/pkg/config/create v0.88.0-rc.1 // indirect
-	github.com/DataDog/datadog-agent/pkg/config/env v0.88.0-rc.1 // indirect
-	github.com/DataDog/datadog-agent/pkg/config/helper v0.88.0-rc.1 // indirect
-	github.com/DataDog/datadog-agent/pkg/config/nodetreemodel v0.88.0-rc.1 // indirect
-	github.com/DataDog/datadog-agent/pkg/config/setup v0.88.0-rc.1 // indirect
-	github.com/DataDog/datadog-agent/pkg/config/setup/constants v0.88.0-rc.1 // indirect
-	github.com/DataDog/datadog-agent/pkg/config/setup/generatedsettings v0.88.0-rc.1 // indirect
-	github.com/DataDog/datadog-agent/pkg/config/structure v0.88.0-rc.1 // indirect
-	github.com/DataDog/datadog-agent/pkg/fips v0.88.0-rc.1 // indirect
-	github.com/DataDog/datadog-agent/pkg/template v0.88.0-rc.1 // indirect
-	github.com/DataDog/datadog-agent/pkg/util/defaultpaths v0.88.0-rc.1 // indirect
-	github.com/DataDog/datadog-agent/pkg/util/executable v0.88.0-rc.1 // indirect
-	github.com/DataDog/datadog-agent/pkg/util/filesystem v0.88.0-rc.1 // indirect
-	github.com/DataDog/datadog-agent/pkg/util/option v0.88.0-rc.1 // indirect
-	github.com/DataDog/datadog-agent/pkg/util/pointer v0.88.0-rc.1 // indirect
-	github.com/DataDog/datadog-agent/pkg/util/secret v0.88.0-rc.1 // indirect
-	github.com/DataDog/datadog-agent/pkg/util/system v0.88.0-rc.1 // indirect
-	github.com/DataDog/datadog-agent/pkg/util/winutil v0.88.0-rc.1 // indirect
-	github.com/DataDog/datadog-agent/pkg/version v0.88.0-rc.1 // indirect
+	github.com/DataDog/datadog-agent/comp/core/secrets/def v0.88.0-rc.2 // indirect
+	github.com/DataDog/datadog-agent/comp/def v0.88.0-rc.2 // indirect
+	github.com/DataDog/datadog-agent/pkg/config/basic v0.88.0-rc.2 // indirect
+	github.com/DataDog/datadog-agent/pkg/config/create v0.88.0-rc.2 // indirect
+	github.com/DataDog/datadog-agent/pkg/config/env v0.88.0-rc.2 // indirect
+	github.com/DataDog/datadog-agent/pkg/config/helper v0.88.0-rc.2 // indirect
+	github.com/DataDog/datadog-agent/pkg/config/nodetreemodel v0.88.0-rc.2 // indirect
+	github.com/DataDog/datadog-agent/pkg/config/setup v0.88.0-rc.2 // indirect
+	github.com/DataDog/datadog-agent/pkg/config/setup/constants v0.88.0-rc.2 // indirect
+	github.com/DataDog/datadog-agent/pkg/config/setup/generatedsettings v0.88.0-rc.2 // indirect
+	github.com/DataDog/datadog-agent/pkg/config/structure v0.88.0-rc.2 // indirect
+	github.com/DataDog/datadog-agent/pkg/fips v0.88.0-rc.2 // indirect
+	github.com/DataDog/datadog-agent/pkg/template v0.88.0-rc.2 // indirect
+	github.com/DataDog/datadog-agent/pkg/util/defaultpaths v0.88.0-rc.2 // indirect
+	github.com/DataDog/datadog-agent/pkg/util/executable v0.88.0-rc.2 // indirect
+	github.com/DataDog/datadog-agent/pkg/util/filesystem v0.88.0-rc.2 // indirect
+	github.com/DataDog/datadog-agent/pkg/util/option v0.88.0-rc.2 // indirect
+	github.com/DataDog/datadog-agent/pkg/util/pointer v0.88.0-rc.2 // indirect
+	github.com/DataDog/datadog-agent/pkg/util/secret v0.88.0-rc.2 // indirect
+	github.com/DataDog/datadog-agent/pkg/util/system v0.88.0-rc.2 // indirect
+	github.com/DataDog/datadog-agent/pkg/util/winutil v0.88.0-rc.2 // indirect
+	github.com/DataDog/datadog-agent/pkg/version v0.88.0-rc.2 // indirect
 	github.com/DataDog/go-acl v1.0.1 // indirect
 	github.com/Microsoft/go-winio v0.6.4 // indirect
 	github.com/aws/aws-sdk-go-v2 v1.50.0 // indirect
