@@ -1430,12 +1430,13 @@ func TestManagerV2_eventCooldownFollowsMerges(t *testing.T) {
 func TestManagerV2_insertEventIntoProfile_maxSize(t *testing.T) {
 	t.Run("a profile reaching the max size is disabled and stops learning", func(t *testing.T) {
 		m, anomalies := newInsertionTestManagerV2(t)
-		m.config.RuntimeSecurity.SecurityProfileV2MaxDumpSize = func() int { return 1 }
 
-		// the size is checked before the insertion: an empty profile is below any max size
 		p, inserted, _ := m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "known"))
 		require.NotNil(t, p)
 		require.True(t, inserted)
+		maxSize := int(p.ComputeHeapSize())
+		require.Positive(t, maxSize)
+		m.config.RuntimeSecurity.SecurityProfileV2MaxDumpSize = func() int { return maxSize }
 
 		p, inserted, _ = m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "new"))
 		assert.Nil(t, p)
@@ -1445,11 +1446,34 @@ func TestManagerV2_insertEventIntoProfile_maxSize(t *testing.T) {
 		require.NotNil(t, disabled, "the profile should be kept, disabled")
 		assert.False(t, disabled.IsEnabled())
 		assert.True(t, disabled.ActivityTree.IsEmpty(), "a disabled profile drops its activity tree")
+		assert.Zero(t, disabled.ComputeHeapSize())
 
 		m.onEventTagsResolved(newTestEventV2(model.ExecEventType, "v1", "new"))
 		assert.Empty(t, *anomalies, "a disabled profile shouldn't trigger anomalies")
 		assert.True(t, disabled.ActivityTree.IsEmpty(), "a disabled profile shouldn't learn new activities")
 		assert.Positive(t, m.eventFiltering[eventFilteringEntry{model.ExecEventType, model.ProfileAtMaxSize, NA}].Load())
+	})
+
+	t.Run("tags count toward the max size and disable the profile", func(t *testing.T) {
+		m, _ := newInsertionTestManagerV2(t)
+
+		p, inserted, _ := m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "known"))
+		require.NotNil(t, p)
+		require.True(t, inserted)
+		baseSize := p.ComputeHeapSize()
+		// Allow a small headroom above the initial tree+tags, then push over the limit using only tags.
+		m.config.RuntimeSecurity.SecurityProfileV2MaxDumpSize = func() int { return int(baseSize) + 256 }
+
+		ev := newTestEventV2(model.ExecEventType, "v1", "known")
+		for i := range 20 {
+			ev.ProcessCacheEntry.ContainerContext.Tags = append(ev.ProcessCacheEntry.ContainerContext.Tags,
+				fmt.Sprintf("custom_label_%d:value-%s", i, strings.Repeat("x", 20)))
+		}
+		got, inserted, _ := m.insertEventIntoProfile(ev)
+		assert.Nil(t, got, "tags pushing ComputeHeapSize over max_dump_size must disable the profile")
+		assert.False(t, inserted)
+		assert.False(t, p.IsEnabled())
+		assert.Zero(t, p.ComputeHeapSize())
 	})
 
 	t.Run("a profile below the max size keeps learning", func(t *testing.T) {

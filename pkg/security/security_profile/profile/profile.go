@@ -194,13 +194,24 @@ func (p *Profile) SaveSecurityContext(key securitycontext.Key, sc *securityconte
 	p.SecurityContexts[key] = sc
 }
 
-// Disable disables the profile and drops its activity tree to free the memory it held.
+// Disable disables the profile and drops its activity tree and tags to free the memory it held.
 func (p *Profile) Disable() {
 	p.Lock()
 	defer p.Unlock()
 
 	p.isEnabled = false
 	p.resetActivityTreeLocked()
+	p.tags = nil
+	for _, ctx := range p.versionContexts {
+		ctx.Tags = nil
+	}
+	p.InstancesLock.Lock()
+	for _, inst := range p.Instances {
+		inst.Lock()
+		inst.Tags = nil
+		inst.Unlock()
+	}
+	p.InstancesLock.Unlock()
 }
 
 // resetActivityTreeLocked replaces the activity tree with a fresh, empty one. The caller must hold p.Lock().
@@ -749,13 +760,33 @@ func (p *Profile) ComputeInMemorySize() int64 {
 	return p.ActivityTree.Stats.ApproximateSize()
 }
 
-// ComputeHeapSize returns the profile's incrementally-tracked real heap footprint in
-// bytes (strings, slice backings, map buckets, struct headers). V2 uses this for its
-// max-size check and the profile_size metric.
+// ComputeHeapSize returns the profile's real heap footprint in bytes: the activity tree
+// plus the tags held by its version contexts and active instances (zero when disabled).
+// V2 uses this for its max-size check and the profile_size metric.
 func (p *Profile) ComputeHeapSize() int64 {
 	p.Lock()
 	defer p.Unlock()
-	return p.ActivityTree.Stats.HeapSize()
+
+	if !p.isEnabled {
+		return 0
+	}
+	return p.ActivityTree.Stats.HeapSize() + p.tagsHeapSizeLocked()
+}
+
+func (p *Profile) tagsHeapSizeLocked() int64 {
+	var total int64
+	total += stringSliceBytes(p.tags)
+	for _, ctx := range p.versionContexts {
+		total += stringSliceBytes(ctx.Tags)
+	}
+	p.InstancesLock.Lock()
+	for _, inst := range p.Instances {
+		inst.RLock()
+		total += stringSliceBytes(inst.Tags)
+		inst.RUnlock()
+	}
+	p.InstancesLock.Unlock()
+	return total
 }
 
 // FakeOverweight fakes an overweight profile
