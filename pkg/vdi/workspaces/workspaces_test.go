@@ -212,9 +212,9 @@ func TestRestoreWithoutValidAccount(t *testing.T) {
 		require.NotContains(t, snapshot(t, restored), "user_domain")
 		ev := applyAll(t, restored, records[1])[0]
 		require.Nil(t, ev.User)
-		body, err := lifecycleevents.BuildPayload("fixture-host", ev)
+		body, err := lifecycleevents.BuildPayload("fixture-host", lifecycleevents.ProductWorkSpaces, ev)
 		require.NoError(t, err)
-		require.Contains(t, string(body), `"title":"WorkSpaces Personal: Windows session disconnected"`)
+		require.Contains(t, string(body), `"title":"WorkSpaces: Windows session disconnected"`)
 	}
 }
 
@@ -268,9 +268,9 @@ func TestReusedSessionIDWithoutBoundariesAfterGap(t *testing.T) {
 	require.Equal(t, alice.SessionUID, events[0].SessionUID)
 	withoutGap := applyAll(t, newTracker(t, cached, fixtureBoot), disconnect)
 	require.Equal(t, withoutGap[0].EventUID, events[0].EventUID)
-	body, err := lifecycleevents.BuildPayload("fixture-host", events[0])
+	body, err := lifecycleevents.BuildPayload("fixture-host", lifecycleevents.ProductWorkSpaces, events[0])
 	require.NoError(t, err)
-	require.Contains(t, string(body), "WorkSpaces Personal: Windows session disconnected")
+	require.Contains(t, string(body), "WorkSpaces: Windows session disconnected")
 	require.Nil(t, events[0].User)
 }
 
@@ -294,7 +294,7 @@ func TestIdentityIsolationAndUnmatchedEnd(t *testing.T) {
 	unmatched := applyAll(t, newTracker(t, initial, fixtureBoot), logoff)[0]
 	require.Equal(t, "session.ended", unmatched.EventType)
 	require.Nil(t, unmatched.StartedAt)
-	body, err := lifecycleevents.BuildPayload("fixture-host", unmatched)
+	body, err := lifecycleevents.BuildPayload("fixture-host", lifecycleevents.ProductWorkSpaces, unmatched)
 	require.NoError(t, err)
 	require.NotContains(t, string(body), `"coverage_status"`)
 	require.Equal(t, unmatched, applyAll(t, newTracker(t, initial, fixtureBoot), logoff)[0])
@@ -319,7 +319,7 @@ func TestUnmatchedLogoffAfterCachedClosure(t *testing.T) {
 	ended := applyAll(t, tracker, later)
 	require.Len(t, ended, 1)
 	require.Equal(t, "session.ended", ended[0].EventType)
-	body, err := lifecycleevents.BuildPayload("fixture-host", ended[0])
+	body, err := lifecycleevents.BuildPayload("fixture-host", lifecycleevents.ProductWorkSpaces, ended[0])
 	require.NoError(t, err)
 	require.NotContains(t, string(body), `"coverage_status"`)
 	require.Nil(t, ended[0].StartedAt)
@@ -350,7 +350,7 @@ func TestGapPayloadsOmitCoverageStatus(t *testing.T) {
 	require.Equal(t, "session.started", later[0].EventType)
 	require.Equal(t, "session.ended", later[1].EventType)
 	for _, ev := range append(overlapping, later...) {
-		body, err := lifecycleevents.BuildPayload("fixture-host", ev)
+		body, err := lifecycleevents.BuildPayload("fixture-host", lifecycleevents.ProductWorkSpaces, ev)
 		require.NoError(t, err)
 		require.NotContains(t, string(body), `"coverage_status"`)
 	}
@@ -523,7 +523,9 @@ func (f boundedForwarder) SendEventPlatformEvent(msg *message.Message, kind stri
 func TestSubmissionDropAndPrivacy(t *testing.T) {
 	tracker := newTracker(t, "", fixtureBoot)
 	forwarder := boundedForwarder{queue: make(chan *message.Message, 1)}
-	enqueue := func(ev lifecycleevents.Event) error { return lifecycleevents.Submit(forwarder, "fixture-host", ev) }
+	enqueue := func(ev lifecycleevents.Event) error {
+		return lifecycleevents.Submit(forwarder, "fixture-host", lifecycleevents.ProductWorkSpaces, ev)
+	}
 	records := fixtures(t)
 	_, err := tracker.Process(records[0], enqueue)
 	require.NoError(t, err)

@@ -5,6 +5,7 @@
 
 //go:build windows
 
+// Package vdisessionsimpl collects lifecycle events for AWS WorkSpaces.
 package vdisessionsimpl
 
 import (
@@ -32,6 +33,7 @@ import (
 
 const (
 	enabledKey    = "vdi_sessions.enabled"
+	productKey    = "vdi_sessions.product"
 	dcvEnabledKey = "vdi_sessions.dcv.enabled"
 	stateKey      = "vdi_sessions:state"
 )
@@ -83,6 +85,11 @@ func newComponent(reqs Requires, bootTime func() (uint64, error), agentAccount f
 	if !reqs.Config.GetBool(enabledKey) {
 		return result
 	}
+	product := reqs.Config.GetString(productKey)
+	if product != lifecycleevents.ProductWorkSpaces {
+		reqs.Log.Warn("WorkSpaces lifecycle events: vdi_sessions.product must be workspaces; session and DCV events disabled")
+		return result
+	}
 	if !reqs.Config.GetBool(dcvEnabledKey) {
 		dcv = nil
 	}
@@ -100,7 +107,7 @@ func newComponent(reqs Requires, bootTime func() (uint64, error), agentAccount f
 			ctx, cancel = context.WithCancel(context.Background())
 			go func() {
 				defer close(done)
-				run(ctx, reqs, bootTime, agentAccount, source, dcv, fwd)
+				run(ctx, reqs, product, bootTime, agentAccount, source, dcv, fwd)
 			}()
 			return nil
 		},
@@ -117,7 +124,7 @@ func newComponent(reqs Requires, bootTime func() (uint64, error), agentAccount f
 	return result
 }
 
-func run(ctx context.Context, reqs Requires, bootTime func() (uint64, error), agentAccount func() (string, error), source observationSource, dcv dcvSource, fwd eventplatform.Forwarder) {
+func run(ctx context.Context, reqs Requires, product string, bootTime func() (uint64, error), agentAccount func() (string, error), source observationSource, dcv dcvSource, fwd eventplatform.Forwarder) {
 	hostname, err := reqs.Hostname.Get(ctx)
 	if err != nil || hostname == "" {
 		reqs.Log.Warn("WorkSpaces lifecycle events: hostname unavailable")
@@ -161,7 +168,7 @@ func run(ctx context.Context, reqs Requires, bootTime func() (uint64, error), ag
 		return
 	}
 	var mu sync.Mutex
-	enqueue := func(ev lifecycleevents.Event) error { return lifecycleevents.Submit(fwd, hostname, ev) }
+	enqueue := func(ev lifecycleevents.Event) error { return lifecycleevents.Submit(fwd, hostname, product, ev) }
 	checkpointWarnings := rate.NewLimiter(rate.Every(time.Minute), 1)
 	sourceWarnings := rate.NewLimiter(rate.Every(time.Minute), 1)
 	dropWarnings := rate.NewLimiter(rate.Every(time.Minute), 1)

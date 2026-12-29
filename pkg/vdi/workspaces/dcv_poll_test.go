@@ -79,7 +79,9 @@ func decode(t *testing.T, msg *message.Message) (attrs, vdi map[string]any) {
 var privacyMarkers = []string{"PLACEHOLDER", "placeholder", "dcv-user-part", "192.0.2.10", "192.0.2.20", "wsp-fixture", "prod-placeholder", "no-error", "evicted", "1000:2000", "5168:2000", `"pid"`, `"3001"`, ":3001", dcvOldSuffix, dcvNewSuffix}
 
 func dcvSubmit(fwd boundedForwarder) func(lifecycleevents.Event) error {
-	return func(ev lifecycleevents.Event) error { return lifecycleevents.Submit(fwd, "fixture-host", ev) }
+	return func(ev lifecycleevents.Event) error {
+		return lifecycleevents.Submit(fwd, "fixture-host", lifecycleevents.ProductWorkSpaces, ev)
+	}
 }
 
 func pollFixtureDCV(t *testing.T, tracker *Tracker, log *fixtureDCVLog, enqueue func(lifecycleevents.Event) error) DCVPoll {
@@ -131,11 +133,11 @@ func TestDCVConnectionsDoNotChangeWindowsSession(t *testing.T) {
 		}
 		require.Equal(t, "fixture-host", attrs["host"])
 		require.Equal(t, "system-notable-events", attrs["integration_id"])
-		require.Equal(t, "WorkSpaces Personal: "+summary, attrs["title"])
+		require.Equal(t, "WorkSpaces: "+summary, attrs["title"])
 		require.Equal(t, summary+" on fixture-host.", attrs["message"])
 		require.Equal(t, float64(1), vdi["schema_version"])
 		require.Equal(t, "aws", vdi["provider"])
-		require.Equal(t, "workspaces_personal", vdi["product"])
+		require.Equal(t, "workspaces", vdi["product"])
 		require.Equal(t, item.kind, vdi["event_type"])
 		for _, marker := range privacyMarkers {
 			require.False(t, bytes.Contains(msg.GetContent(), []byte(marker)), "payload contains a private fixture marker")

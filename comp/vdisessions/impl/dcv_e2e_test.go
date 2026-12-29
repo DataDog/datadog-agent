@@ -86,8 +86,9 @@ func TestDCVConnectionEventsThroughSystemProbe(t *testing.T) {
 	var types []string
 	var events []lifecycleevents.Event
 	enqueue := func(ev lifecycleevents.Event) error {
-		data, err := lifecycleevents.BuildPayload("fixture-host", ev)
+		data, err := lifecycleevents.BuildPayload("fixture-host", lifecycleevents.ProductWorkSpaces, ev)
 		require.NoError(t, err)
+		require.Contains(t, string(data), `"product":"workspaces"`)
 		for _, marker := range []string{"RAW-USER-FIXTURE", "raw-prefix-fixture", "prod-", "fixture-reason", "evicted", "1000:2000", "pid: 3001", ",125000", `"pid"`, `"Time"`, "server.log"} {
 			require.NotContains(t, string(data), marker)
 		}

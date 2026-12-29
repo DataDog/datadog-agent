@@ -10581,7 +10581,14 @@ properties:
         default: false
         tags:
         - platform_only:windows
-        comment: Enables the VDI session event prototype (WINA-3241). Only AWS WorkSpaces Personal is supported.
+        comment: Enables Windows session events for AWS WorkSpaces (WINA-3241).
+      product:
+        node_type: setting
+        type: string
+        default: workspaces
+        tags:
+        - platform_only:windows
+        comment: Product reported in VDI session events. Only workspaces is supported.
       dcv:
         node_type: section
         type: object
