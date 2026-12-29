@@ -32,6 +32,8 @@ dd_agent_go_test(
     deps = [
         "//pkg/config/remote/client/mock",
         "//pkg/privateactionrunner/types",
+        "//pkg/privateactionrunner/util",
+        "//pkg/proto/pbgo/privateactionrunner/errorcode",
         "//pkg/proto/pbgo/privateactionrunner/privateactions",
         "//pkg/remoteconfig/state",
         "@com_github_stretchr_testify//assert",

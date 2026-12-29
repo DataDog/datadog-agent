@@ -132,7 +132,7 @@ func (r *ConfigTrustReceiver) requests() ([]ConfigTrustRequest, error) {
 		return nil, err
 	}
 	var requests []ConfigTrustRequest
-	for _, line := range strings.Split(strings.TrimPrefix(string(contents), "\ufeff"), "\n") {
+	for line := range strings.SplitSeq(strings.TrimPrefix(string(contents), "\ufeff"), "\n") {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}

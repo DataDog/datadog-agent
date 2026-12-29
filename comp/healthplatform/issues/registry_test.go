@@ -34,10 +34,8 @@ func (m *mockModuleWithCheck) BuildIssue(context map[string]string) (*healthplat
 }
 func (m *mockModuleWithCheck) BuiltInPeriodicHealthCheck() *runnerdef.BuiltInPeriodicHealthCheck {
 	return &runnerdef.BuiltInPeriodicHealthCheck{
-		BuiltInHealthCheck: runnerdef.BuiltInHealthCheck{
-			Source: "check-" + m.id,
-			Fn:     func() ([]runnerdef.IssueReport, error) { return nil, nil },
-		},
+		Source:   "check-" + m.id,
+		Fn:       func() ([]runnerdef.IssueReport, error) { return nil, nil },
 		Interval: 5 * time.Minute,
 	}
 }

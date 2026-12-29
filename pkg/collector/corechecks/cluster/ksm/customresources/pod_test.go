@@ -14,7 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 )
 
@@ -31,11 +30,9 @@ func TestExtendedPodFactoryEffectiveResourceRequestsMetric(t *testing.T) {
 	require.NotEqual(t, -1, effectiveRequestsGeneratorIndex)
 
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-pod",
-			Namespace: "test-namespace",
-			UID:       types.UID("test-uid"),
-		},
+		Name:      "test-pod",
+		Namespace: "test-namespace",
+		UID:       types.UID("test-uid"),
 		Spec: corev1.PodSpec{
 			NodeName: "test-node",
 			Containers: []corev1.Container{

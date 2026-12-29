@@ -1381,7 +1381,7 @@ func newTestFileLeaf(name string) *FileNode {
 
 func newTestEvent(path string) *model.Event {
 	return &model.Event{
-		BaseEvent: model.BaseEvent{FieldHandlers: &model.FakeFieldHandlers{}},
+		FieldHandlers: &model.FakeFieldHandlers{},
 		Open: model.OpenEvent{File: model.FileEvent{
 			IsPathnameStrResolved: true,
 			PathnameStr:           path,

@@ -47,7 +47,8 @@ func TestPrintfSimpleString(t *testing.T) {
 func TestPrintfNoArgs(t *testing.T) {
 	_, stderr, code := cmdRun(t, `printf`)
 	assert.Equal(t, 2, code)
-	assert.Contains(t, stderr, "printf:")
+	assert.Equal(t, "printf: usage: printf format [arguments]\n", stderr)
+	assert.NotContains(t, stderr, "[-v var]")
 }
 
 func TestPrintfFormatOnly(t *testing.T) {
@@ -397,7 +398,16 @@ func TestPrintfRejectedVFlag(t *testing.T) {
 func TestPrintfHelp(t *testing.T) {
 	stdout, _, code := cmdRun(t, `printf --help`)
 	assert.Equal(t, 2, code)
-	assert.Contains(t, stdout, "printf: usage:")
+	assert.Equal(t, "printf: usage: printf format [arguments]\n", stdout)
+	assert.NotContains(t, stdout, "[-v var]")
+}
+
+func TestPrintfHelpBuiltin(t *testing.T) {
+	stdout, stderr, code := cmdRun(t, `help printf`)
+	assert.Equal(t, 0, code)
+	assert.Empty(t, stderr)
+	assert.Contains(t, stdout, "printf: usage: printf format [arguments]")
+	assert.NotContains(t, stdout, "[-v var]")
 }
 
 func TestPrintfHelpShort(t *testing.T) {
@@ -405,6 +415,16 @@ func TestPrintfHelpShort(t *testing.T) {
 	_, stderr, code := cmdRun(t, `printf -h`)
 	assert.Equal(t, 2, code)
 	assert.Contains(t, stderr, "invalid option")
+	assert.Contains(t, stderr, "printf: usage: printf format [arguments]")
+	assert.NotContains(t, stderr, "[-v var]")
+}
+
+func TestPrintfInvalidLongOption(t *testing.T) {
+	_, stderr, code := cmdRun(t, `printf --foo`)
+	assert.Equal(t, 2, code)
+	assert.Contains(t, stderr, "invalid option")
+	assert.Contains(t, stderr, "printf: usage: printf format [arguments]")
+	assert.NotContains(t, stderr, "[-v var]")
 }
 
 // --- Format reuse edge cases ---
@@ -459,7 +479,7 @@ func TestPrintfZeroPaddedInt(t *testing.T) {
 // --- Context cancellation ---
 
 func TestPrintfContextCancellation(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 	// Large format reuse should respect context cancellation
 	// This script tries to print many items but should be bounded
@@ -767,7 +787,7 @@ func TestPrintfNegativeWidthClamped(t *testing.T) {
 // --- Coverage: precision clamping boundary ---
 
 func TestPrintfPrecisionClamped(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	stdout, _, code := runScriptCtx(ctx, t, `printf "%.99999s\n" hello`, "")
 	assert.Equal(t, 0, code)
@@ -783,7 +803,7 @@ func TestPrintfPrecisionClamped(t *testing.T) {
 // --- Coverage: star width/precision clamping ---
 
 func TestPrintfStarWidthClamped(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	stdout, _, code := runScriptCtx(ctx, t, `printf "%*d\n" 99999 42`, "")
 	assert.Equal(t, 0, code)
@@ -792,7 +812,7 @@ func TestPrintfStarWidthClamped(t *testing.T) {
 }
 
 func TestPrintfStarPrecisionClamped(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	stdout, _, code := runScriptCtx(ctx, t, `printf "%.*f\n" 99999 3.14`, "")
 	assert.Equal(t, 0, code)
@@ -806,7 +826,7 @@ func TestPrintfStarPrecisionClamped(t *testing.T) {
 // --- Coverage: format reuse iteration limit ---
 
 func TestPrintfFormatReuseIterationLimit(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	// Supply more than 10000 args while staying below the shell-wide argument
 	// limit: format reuse should still stop at 10000 iterations.
@@ -821,7 +841,7 @@ func TestPrintfFormatReuseIterationLimit(t *testing.T) {
 // --- Coverage: context cancellation actually stops loop ---
 
 func TestPrintfContextCancellationStopsLoop(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
 	// Try to print a very large number of args; timeout should kill it
 	args := strings.Repeat("x ", 100000)

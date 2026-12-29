@@ -1,0 +1,14 @@
+# Each section from every releasenote are combined when the
+# CHANGELOG-DCA.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    Fix a Cluster Agent crash when Remote Configuration delivers a
+    ``DatadogPodAutoscaler`` settings entry without a spec. Such entries are
+    now discarded and reported as an apply error, and the other entries of the
+    update are still processed.

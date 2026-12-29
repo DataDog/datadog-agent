@@ -8,6 +8,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -137,10 +138,8 @@ func splitPathElements(value string) ([]string, error) {
 		return nil, fmt.Errorf("unterminated predicate in path %q", value)
 	}
 	elements = append(elements, value[start:])
-	for _, element := range elements {
-		if element == "" {
-			return nil, errors.New("path must not contain empty elements")
-		}
+	if slices.Contains(elements, "") {
+		return nil, errors.New("path must not contain empty elements")
 	}
 	return elements, nil
 }

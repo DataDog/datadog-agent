@@ -15,7 +15,6 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/stretchr/testify/assert"
 	v1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
 	adtypes "github.com/DataDog/datadog-agent/comp/core/autodiscovery/common/types"
@@ -155,7 +154,7 @@ func TestStoreInsertEp(t *testing.T) {
 		},
 	}
 
-	ep1 := &v1.Endpoints{ObjectMeta: metav1.ObjectMeta{Name: "ep1", Namespace: "ns1"}}
+	ep1 := &v1.Endpoints{Name: "ep1", Namespace: "ns1"}
 
 	tests := []struct {
 		name          string
@@ -260,31 +259,23 @@ func TestCELSelector(t *testing.T) {
 
 	// Create the dummy endpoints for each service
 	prodRedis := &v1.Endpoints{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "redis",
-			Namespace: "production",
-		},
+		Name:      "redis",
+		Namespace: "production",
 	}
 
 	devRedis := &v1.Endpoints{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "redis",
-			Namespace: "development",
-		},
+		Name:      "redis",
+		Namespace: "development",
 	}
 
 	prodMongo := &v1.Endpoints{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "mongo",
-			Namespace: "production",
-		},
+		Name:      "mongo",
+		Namespace: "production",
 	}
 
 	devMongo := &v1.Endpoints{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "mongo",
-			Namespace: "development",
-		},
+		Name:      "mongo",
+		Namespace: "development",
 	}
 
 	// Test insertEp - should cache endpoints passing any matching program
@@ -337,7 +328,7 @@ func TestStoreGenerateConfigs(t *testing.T) {
 
 	node1, node2 := "node1", "node2"
 	ep1 := &v1.Endpoints{
-		ObjectMeta: metav1.ObjectMeta{Name: "ep1", Namespace: "ns1"},
+		Name: "ep1", Namespace: "ns1",
 		Subsets: []v1.EndpointSubset{
 			{
 				Addresses: []v1.EndpointAddress{
@@ -350,7 +341,7 @@ func TestStoreGenerateConfigs(t *testing.T) {
 
 	// Additional endpoint for CEL test
 	ep2 := &v1.Endpoints{
-		ObjectMeta: metav1.ObjectMeta{Name: "ep2", Namespace: "ns2"},
+		Name: "ep2", Namespace: "ns2",
 		Subsets: []v1.EndpointSubset{
 			{
 				Addresses: []v1.EndpointAddress{
@@ -476,7 +467,7 @@ func TestEndpointChecksFromTemplateWithResolveMode(t *testing.T) {
 
 	node1, node2 := "node1", "node2"
 	ep := &v1.Endpoints{
-		ObjectMeta: metav1.ObjectMeta{Name: "ep1", Namespace: "ns1"},
+		Name: "ep1", Namespace: "ns1",
 		Subsets: []v1.EndpointSubset{
 			{
 				Addresses: []v1.EndpointAddress{
@@ -554,10 +545,8 @@ func TestKubeEndpointsFileConfigProviderGetConfigErrors(t *testing.T) {
 
 func kubeEndpointIdentifier(ns string, name string, resolve string) integration.KubeEndpointsIdentifier {
 	return integration.KubeEndpointsIdentifier{
-		KubeNamespacedName: integration.KubeNamespacedName{
-			Name:      name,
-			Namespace: ns,
-		},
-		Resolve: resolve,
+		Name:      name,
+		Namespace: ns,
+		Resolve:   resolve,
 	}
 }

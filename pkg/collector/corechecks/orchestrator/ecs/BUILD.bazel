@@ -54,7 +54,6 @@ dd_agent_go_test(
         "//pkg/orchestrator/config",
         "//pkg/process/checks",
         "//pkg/serializer/types",
-        "//pkg/util/pointer",
         "@com_github_datadog_agent_payload_v5//process",
         "@com_github_stretchr_testify//require",
         "@org_uber_go_atomic//:atomic",

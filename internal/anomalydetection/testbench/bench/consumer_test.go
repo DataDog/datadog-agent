@@ -133,8 +133,8 @@ func TestLoadTestbenchParamsAnomalyCutoff(t *testing.T) {
 		want *bool
 	}{
 		{"default", `{"components":{}}`, nil},
-		{"enabled", `{"anomaly_cutoff":true,"components":{}}`, ptrBool(true)},
-		{"disabled", `{"anomaly_cutoff":false,"components":{}}`, ptrBool(false)},
+		{"enabled", `{"anomaly_cutoff":true,"components":{}}`, new(true)},
+		{"disabled", `{"anomaly_cutoff":false,"components":{}}`, new(false)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "params.json")
@@ -148,8 +148,6 @@ func TestLoadTestbenchParamsAnomalyCutoff(t *testing.T) {
 		})
 	}
 }
-
-func ptrBool(v bool) *bool { return &v }
 
 type workflowResetRecorder struct {
 	observerimpl.DebugView

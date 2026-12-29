@@ -8,6 +8,7 @@ package report
 import (
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -69,10 +70,8 @@ func selectSnapshotValues(index snapshotIndex, path string) []client.CachedValue
 func snapshotPathMatches(snapshotPath, profilePath string) bool {
 	profilePath = normalizeProfilePath(profilePath)
 	for _, selectorAlias := range snapshotPathAliases(profilePath) {
-		for _, sampleAlias := range snapshotPathAliases(snapshotPath) {
-			if sampleAlias == selectorAlias {
-				return true
-			}
+		if slices.Contains(snapshotPathAliases(snapshotPath), selectorAlias) {
+			return true
 		}
 	}
 	return false

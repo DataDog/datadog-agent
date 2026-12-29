@@ -115,8 +115,7 @@ func getTagsFromMetricTagConfigList(mtcl profiledefinition.MetricTagConfigList, 
 			// TODO: Support extract value see II-635
 			columnValues, err := getColumnValueFromSymbol(values, profiledefinition.SymbolConfig(metricTag.Symbol))
 			if err != nil {
-				var oidErr *valuestore.OIDNotFoundError
-				if errors.As(err, &oidErr) {
+				if oidErr, ok := errors.AsType[*valuestore.OIDNotFoundError](err); ok {
 					missingOIDs = append(missingOIDs, oidErr)
 				} else {
 					log.Debugf("error getting column value: %v", err)
@@ -204,8 +203,7 @@ func getConstantMetricValues(mtcl profiledefinition.MetricTagConfigList, values 
 		if metricTag.Symbol.OID != "" {
 			columnValues, err := getColumnValueFromSymbol(values, profiledefinition.SymbolConfig(metricTag.Symbol))
 			if err != nil {
-				var oidErr *valuestore.OIDNotFoundError
-				if errors.As(err, &oidErr) {
+				if oidErr, ok := errors.AsType[*valuestore.OIDNotFoundError](err); ok {
 					missingOIDs = append(missingOIDs, oidErr)
 				} else {
 					log.Debugf("error getting column value: %v", err)

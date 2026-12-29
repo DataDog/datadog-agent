@@ -119,7 +119,7 @@ func TestRunIgnoresEntitiesOfDisabledScheduler(t *testing.T) {
 	c, sender := newTestCheck(t, func() (bool, error) { return true, nil })
 	require.Nil(t, c.kai)
 	c.queue = []workloadmeta.Event{{Type: workloadmeta.EventTypeSet, Entity: &workloadmeta.KubernetesKAIPodGroup{
-		EntityMeta: workloadmeta.EntityMeta{UID: "pg-1"},
+		UID: "pg-1",
 	}}}
 
 	require.NoError(t, c.Run())

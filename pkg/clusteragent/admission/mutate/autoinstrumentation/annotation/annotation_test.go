@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/stretchr/testify/require"
 
@@ -140,9 +139,7 @@ func TestGetAnnotation(t *testing.T) {
 		},
 		"nil map returns unfound annotation": {
 			pod: &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Annotations: nil,
-				},
+				Annotations: nil,
 			},
 			key: "foo",
 			expected: expected{

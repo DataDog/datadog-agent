@@ -30,22 +30,18 @@ func createTestSecret(name string) *metav1.PartialObjectMetadata {
 
 	secret := &metav1.PartialObjectMetadata{
 		// The metadata API reports objects as PartialObjectMetadata.
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "PartialObjectMetadata",
-			APIVersion: "meta.k8s.io/v1",
+		Kind:              "PartialObjectMetadata",
+		APIVersion:        "meta.k8s.io/v1",
+		Name:              name,
+		Namespace:         "test-namespace",
+		UID:               "test-secret-uid-123",
+		ResourceVersion:   "1234",
+		CreationTimestamp: creationTime,
+		Labels: map[string]string{
+			"app": "my-app",
 		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:              name,
-			Namespace:         "test-namespace",
-			UID:               "test-secret-uid-123",
-			ResourceVersion:   "1234",
-			CreationTimestamp: creationTime,
-			Labels: map[string]string{
-				"app": "my-app",
-			},
-			Annotations: map[string]string{
-				"annotation": "my-annotation",
-			},
+		Annotations: map[string]string{
+			"annotation": "my-annotation",
 		},
 	}
 	secret.ManagedFields = []metav1.ManagedFieldsEntry{
@@ -56,18 +52,16 @@ func createTestSecret(name string) *metav1.PartialObjectMetadata {
 
 func newSecretProcessorContext(cfg *orchestratorconfig.OrchestratorConfig) *processors.K8sProcessorContext {
 	return &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-			Kind:             "Secret",
-			APIVersion:       "v1",
-			NodeType:         orchestrator.K8sSecret,
-		},
-		APIClient: &apiserver.APIClient{Cl: fake.NewClientset()},
-		HostName:  "test-host",
+		Cfg:              cfg,
+		Clock:            clock.New(),
+		ClusterID:        "test-cluster-id",
+		MsgGroupID:       1,
+		ManifestProducer: true,
+		Kind:             "Secret",
+		APIVersion:       "v1",
+		NodeType:         orchestrator.K8sSecret,
+		APIClient:        &apiserver.APIClient{Cl: fake.NewClientset()},
+		HostName:         "test-host",
 	}
 }
 

@@ -1,0 +1,10 @@
+description: '`uniq -f wrong -f 0` reports the first invalid count even when overwritten by a later valid flag, matching GNU uniq left-to-right option validation.'
+input:
+  script: |+
+    printf 'a\na\n' | uniq -f wrong -f 0; echo "code:$?"
+expect:
+  stdout: |+
+    code:1
+  stderr: |+
+    uniq: wrong: invalid number of fields to skip
+  exit_code: 0

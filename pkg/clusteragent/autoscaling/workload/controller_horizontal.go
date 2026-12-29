@@ -28,7 +28,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/workload/common"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/workload/model"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 const (
@@ -105,7 +104,7 @@ func (hr *horizontalController) performScaling(ctx context.Context, podAutoscale
 			ToReplicas:          forcedReplicas,
 			RecommendedReplicas: &forcedReplicas,
 			Time:                metav1.NewTime(hr.clock.Now()),
-			LimitedReason:       pointer.Ptr(fmt.Sprintf("replica count pinned to %d by the %s annotation", forcedReplicas, model.ForceReplicasAnnotationKey)),
+			LimitedReason:       new(fmt.Sprintf("replica count pinned to %d by the %s annotation", forcedReplicas, model.ForceReplicasAnnotationKey)),
 		}
 		source = datadoghqcommon.DatadogPodAutoscalerManualValueSource
 	} else {
@@ -205,7 +204,7 @@ func (hr *horizontalController) computeScaleAction(
 			ToReplicas:          targetDesiredReplicas,
 			RecommendedReplicas: &originalTargetDesiredReplicas,
 			Time:                metav1.NewTime(scalingTimestamp),
-			LimitedReason:       pointer.Ptr(fmt.Sprintf("current replica count is outside of min/max constraints, scaling back to closest boundary: %d replicas", targetDesiredReplicas)),
+			LimitedReason:       new(fmt.Sprintf("current replica count is outside of min/max constraints, scaling back to closest boundary: %d replicas", targetDesiredReplicas)),
 		}, 0, nil
 	}
 
@@ -298,7 +297,7 @@ func (hr *horizontalController) computeScaleAction(
 	}
 	if limitReason != "" {
 		log.Debugf("Scaling limited for autoscaler id: %s, scale direction: %s, limit reason: %s", autoscalerInternal.ID(), scaleDirection, limitReason)
-		horizontalAction.LimitedReason = pointer.Ptr(limitReason)
+		horizontalAction.LimitedReason = new(limitReason)
 	}
 
 	return horizontalAction, evalAfter, nil

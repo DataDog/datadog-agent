@@ -24,6 +24,10 @@ var _ types.LoggerInterface = (*Wrapper)(nil)
 
 const baseStackDepth = 4
 
+// logStackBaseDepth is the frames runtime.Callers skips to reach the caller
+// of Log/Logf; extraDepth counts the frames to skip below that point.
+const logStackBaseDepth = 3
+
 // Wrapper is a wrapper around the slog.Handler interface.
 // It implements the LoggerInterface interface.
 type Wrapper struct {
@@ -105,6 +109,44 @@ func renderArgs(v ...interface{}) string {
 
 func renderFormat(format string, params ...interface{}) string {
 	return fmt.Sprintf(format, params...)
+}
+
+// Log implements LoggerInterface.Log, ignoring the state set by SetContext
+// (unlike the per-level methods).
+func (w *Wrapper) Log(level types.LogLevel, extraDepth int, message string, contextPairs ...interface{}) {
+	if !w.closed.Load() && w.handler.Enabled(context.Background(), types.ToSlogLevel(level)) {
+		w.record(level, message, extraDepth, formatters.ToSlogAttrs(contextPairs))
+	}
+}
+
+// Logf implements LoggerInterface.Logf.
+func (w *Wrapper) Logf(level types.LogLevel, extraDepth int, format string, params ...interface{}) {
+	if !w.closed.Load() && w.handler.Enabled(context.Background(), types.ToSlogLevel(level)) {
+		w.record(level, renderFormat(format, params...), extraDepth, nil)
+	}
+}
+
+// record writes one log record, resolving the origin of the entry
+// logStackBaseDepth+extraDepth frames up the call stack, with the given
+// attributes attached to the record.
+func (w *Wrapper) record(level types.LogLevel, message string, extraDepth int, attrs []slog.Attr) {
+	var pc [1]uintptr
+	runtime.Callers(logStackBaseDepth+extraDepth, pc[:])
+	r := slog.NewRecord(
+		time.Now(),
+		types.ToSlogLevel(level),
+		message,
+		pc[0],
+	)
+
+	if len(attrs) > 0 {
+		r.AddAttrs(attrs...)
+	}
+
+	err := w.handler.Handle(context.Background(), r)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "log: wrapper internal error: %v\n", err)
+	}
 }
 
 // Trace formats message using the default formats for its operands

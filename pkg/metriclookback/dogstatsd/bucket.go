@@ -425,14 +425,12 @@ func (s *dogStatsDBucketShard) flushThrough(lastBucketStart int64, m *DogStatsDB
 				continue
 			}
 			result.sketches = append(result.sketches, &metrics.SketchSeries{
-				DistributionMetadata: metrics.DistributionMetadata{
-					Name:     desc.name,
-					Tags:     tagset.CompositeTagsFromSlice(append([]string(nil), desc.tags...)),
-					Host:     desc.host,
-					Interval: m.bucketWidthSeconds,
-					NoIndex:  desc.noIndex,
-					Source:   desc.source,
-				},
+				Name:     desc.name,
+				Tags:     tagset.CompositeTagsFromSlice(append([]string(nil), desc.tags...)),
+				Host:     desc.host,
+				Interval: m.bucketWidthSeconds,
+				NoIndex:  desc.noIndex,
+				Source:   desc.source,
 				Points: []metrics.SketchPoint{{
 					Ts:     bucketStart,
 					Sketch: sketch,

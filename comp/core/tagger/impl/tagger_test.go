@@ -19,7 +19,7 @@ import (
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
 	"github.com/DataDog/datadog-agent/comp/core/tagger/origindetection"
 	"github.com/DataDog/datadog-agent/comp/core/tagger/types"
-	"github.com/DataDog/datadog-agent/comp/core/telemetry/def"
+	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	noopTelemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/impl/noops"
 	mocktelemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/mock"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
@@ -910,7 +910,7 @@ func TestEnrichTagsInodeResolution(t *testing.T) {
 	fakeTagger.SetTags(types.NewEntityID(types.ContainerID, containerID), "host", []string{"container-low"}, nil, nil, nil)
 
 	metaCollector := &inodeRecordingMetaCollector{
-		MetaCollector: collectormock.MetaCollector{CIDFromInode: map[uint64]string{inode: containerID}},
+		CIDFromInode: map[uint64]string{inode: containerID},
 	}
 	mockMetricsProvider := collectormock.NewMetricsProvider()
 	mockMetricsProvider.RegisterMetaCollector(metaCollector)

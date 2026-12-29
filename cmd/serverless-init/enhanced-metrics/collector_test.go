@@ -16,7 +16,6 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/metrics"
 	"github.com/DataDog/datadog-agent/pkg/util/cgroups"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 )
@@ -79,8 +78,8 @@ func TestCollectorConvertToServerlessContainerStats(t *testing.T) {
 
 	stats := &cgroups.Stats{
 		CPU: &cgroups.CPUStats{
-			Total:    pointer.Ptr(uint64(5e8)),
-			CPUCount: pointer.Ptr(uint64(1)),
+			Total:    new(uint64(5e8)),
+			CPUCount: new(uint64(1)),
 		},
 	}
 
@@ -137,7 +136,7 @@ func TestCollectorComputeEnhancedMetrics(t *testing.T) {
 
 	c := &Collector{
 		previousRateStats: ServerlessRateStats{
-			TotalCPU:       pointer.Ptr(uint64(5e8)),
+			TotalCPU:       new(uint64(5e8)),
 			CollectionTime: previousTime,
 		},
 	}
@@ -145,8 +144,8 @@ func TestCollectorComputeEnhancedMetrics(t *testing.T) {
 	serverlessEnhancedMetrics := c.computeEnhancedMetrics(&ServerlessContainerStats{
 		CollectionTime: currentTime,
 		CPU: &ServerlessCPUStats{
-			Total: pointer.Ptr(uint64(6e8)),
-			Limit: pointer.Ptr(1e9),
+			Total: new(uint64(6e8)),
+			Limit: new(1e9),
 		},
 	})
 
@@ -161,7 +160,7 @@ func TestCollectorComputeEnhancedMetricsRecoversFromInvalidCPUTotal(t *testing.T
 
 	c := &Collector{
 		previousRateStats: ServerlessRateStats{
-			TotalCPU:       pointer.Ptr(uint64(1e9)),
+			TotalCPU:       new(uint64(1e9)),
 			CollectionTime: t0,
 		},
 	}
@@ -170,8 +169,8 @@ func TestCollectorComputeEnhancedMetricsRecoversFromInvalidCPUTotal(t *testing.T
 	metrics1 := c.computeEnhancedMetrics(&ServerlessContainerStats{
 		CollectionTime: t1,
 		CPU: &ServerlessCPUStats{
-			Total: pointer.Ptr(uint64(1e8)),
-			Limit: pointer.Ptr(1e9),
+			Total: new(uint64(1e8)),
+			Limit: new(1e9),
 		},
 	})
 	assert.True(t, math.IsNaN(metrics1.CPUUsage))
@@ -182,8 +181,8 @@ func TestCollectorComputeEnhancedMetricsRecoversFromInvalidCPUTotal(t *testing.T
 	metrics2 := c.computeEnhancedMetrics(&ServerlessContainerStats{
 		CollectionTime: t2,
 		CPU: &ServerlessCPUStats{
-			Total: pointer.Ptr(uint64(2e8)),
-			Limit: pointer.Ptr(1e9),
+			Total: new(uint64(2e8)),
+			Limit: new(1e9),
 		},
 	})
 	assert.Equal(t, float64(1e8), metrics2.CPUUsage)
@@ -192,9 +191,9 @@ func TestCollectorComputeEnhancedMetricsRecoversFromInvalidCPUTotal(t *testing.T
 func TestCPULimitSchedulerQuotaAndPeriod(t *testing.T) {
 	stats := &cgroups.Stats{
 		CPU: &cgroups.CPUStats{
-			SchedulerQuota:  pointer.Ptr(uint64(50000)),
-			SchedulerPeriod: pointer.Ptr(uint64(100000)),
-			CPUCount:        pointer.Ptr(uint64(1)),
+			SchedulerQuota:  new(uint64(50000)),
+			SchedulerPeriod: new(uint64(100000)),
+			CPUCount:        new(uint64(1)),
 		},
 	}
 
@@ -206,9 +205,9 @@ func TestCPULimitSchedulerQuotaAndPeriod(t *testing.T) {
 func TestCPULimitCPUSet(t *testing.T) {
 	stats := &cgroups.Stats{
 		CPU: &cgroups.CPUStats{
-			SchedulerQuota:  pointer.Ptr(uint64(200000)),
-			SchedulerPeriod: pointer.Ptr(uint64(100000)),
-			CPUCount:        pointer.Ptr(uint64(1)),
+			SchedulerQuota:  new(uint64(200000)),
+			SchedulerPeriod: new(uint64(100000)),
+			CPUCount:        new(uint64(1)),
 		},
 	}
 
@@ -231,7 +230,7 @@ func TestCalculateCPUUsagePreviousTotalNegativeOne(t *testing.T) {
 	previousTime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	currentTime := previousTime.Add(1 * time.Second)
 
-	CPUUsage := calculateCPUUsage(pointer.Ptr(uint64(5e8)), nil, currentTime, previousTime)
+	CPUUsage := calculateCPUUsage(new(uint64(5e8)), nil, currentTime, previousTime)
 
 	assert.True(t, math.IsNaN(CPUUsage))
 }
@@ -240,7 +239,7 @@ func TestCalculateCPUUsageCurrentTotalNegativeOne(t *testing.T) {
 	previousTime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	currentTime := previousTime.Add(1 * time.Second)
 
-	CPUUsage := calculateCPUUsage(nil, pointer.Ptr(uint64(6e8)), currentTime, previousTime)
+	CPUUsage := calculateCPUUsage(nil, new(uint64(6e8)), currentTime, previousTime)
 
 	assert.True(t, math.IsNaN(CPUUsage))
 }
@@ -249,7 +248,7 @@ func TestCalculateCPUUsagePreviousTimeZero(t *testing.T) {
 	previousTime := time.Time{}
 	currentTime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
-	CPUUsage := calculateCPUUsage(nil, pointer.Ptr(uint64(6e8)), currentTime, previousTime)
+	CPUUsage := calculateCPUUsage(nil, new(uint64(6e8)), currentTime, previousTime)
 
 	assert.True(t, math.IsNaN(CPUUsage))
 }
@@ -258,7 +257,7 @@ func TestCalculateCPUUsageCurrentTimeZero(t *testing.T) {
 	previousTime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	currentTime := time.Time{}
 
-	CPUUsage := calculateCPUUsage(nil, pointer.Ptr(uint64(6e8)), currentTime, previousTime)
+	CPUUsage := calculateCPUUsage(nil, new(uint64(6e8)), currentTime, previousTime)
 
 	assert.True(t, math.IsNaN(CPUUsage))
 }
@@ -267,7 +266,7 @@ func TestCalculateCPUUsageValueDiffNegative(t *testing.T) {
 	previousTime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	currentTime := previousTime.Add(1 * time.Second)
 
-	CPUUsage := calculateCPUUsage(pointer.Ptr(uint64(5e8)), pointer.Ptr(uint64(6e8)), currentTime, previousTime)
+	CPUUsage := calculateCPUUsage(new(uint64(5e8)), new(uint64(6e8)), currentTime, previousTime)
 
 	assert.True(t, math.IsNaN(CPUUsage))
 }
@@ -276,7 +275,7 @@ func TestCalculateCPUUsageValueDiffPositive(t *testing.T) {
 	previousTime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	currentTime := previousTime.Add(1 * time.Second)
 
-	CPUUsage := calculateCPUUsage(pointer.Ptr(uint64(6e8)), pointer.Ptr(uint64(5e8)), currentTime, previousTime)
+	CPUUsage := calculateCPUUsage(new(uint64(6e8)), new(uint64(5e8)), currentTime, previousTime)
 
 	assert.Equal(t, float64(1e8), CPUUsage)
 }

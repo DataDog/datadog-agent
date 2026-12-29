@@ -116,15 +116,13 @@ func (s *rpmScanner) ListPackages(_ context.Context, root *os.Root) ([]sbomtypes
 			epoch := pkg.EpochNum()
 
 			packages = append(packages, sbomtypes.PackageWithInstalledFiles{
-				Package: sbomtypes.Package{
-					Name:       pkg.Name,
-					Version:    pkg.Version,
-					Epoch:      epoch,
-					Release:    pkg.Release,
-					SrcVersion: srcVer,
-					SrcEpoch:   epoch,
-					SrcRelease: srcRel,
-				},
+				Name:           pkg.Name,
+				Version:        pkg.Version,
+				Epoch:          epoch,
+				Release:        pkg.Release,
+				SrcVersion:     srcVer,
+				SrcEpoch:       epoch,
+				SrcRelease:     srcRel,
 				InstalledFiles: files,
 			})
 		}

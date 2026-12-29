@@ -10,10 +10,12 @@ import (
 	"encoding/json"
 	"fmt"
 	stdlog "log"
+	"maps"
 	"math"
 	"net/http"
 	"net/http/pprof"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -174,7 +176,7 @@ func parseLogTagFilter(input string) parsedLogTagFilter {
 		include: make(map[string]map[string]struct{}),
 		exclude: make(map[string]struct{}),
 	}
-	for _, token := range strings.Fields(strings.TrimSpace(input)) {
+	for token := range strings.FieldsSeq(strings.TrimSpace(input)) {
 		if strings.HasPrefix(token, "-") && len(token) > 1 {
 			filter.exclude[token[1:]] = struct{}{}
 			continue
@@ -199,26 +201,14 @@ func effectiveLogTags(logView observerdef.LogView) []string {
 	}
 
 	statusTag := "status:" + strings.ToLower(logView.GetStatus())
-	hasStatus := false
-	for _, tag := range tags {
-		if tag == statusTag {
-			hasStatus = true
-			break
-		}
-	}
+	hasStatus := slices.Contains(tags, statusTag)
 	if !hasStatus {
 		tags = append(tags, statusTag)
 	}
 
 	if host := logView.GetHostname(); host != "" {
 		hostTag := "host:" + host
-		hasHost := false
-		for _, tag := range tags {
-			if tag == hostTag {
-				hasHost = true
-				break
-			}
-		}
+		hasHost := slices.Contains(tags, hostTag)
 		if !hasHost {
 			tags = append(tags, hostTag)
 		}
@@ -272,13 +262,7 @@ func matchesLogsQuery(logView observerdef.LogView, query logsQuery) bool {
 	if query.level != "" && logView.GetStatus() != query.level {
 		return false
 	}
-	isTelemetry := false
-	for _, tag := range logView.Tags() {
-		if tag == "telemetry:true" {
-			isTelemetry = true
-			break
-		}
-	}
+	isTelemetry := slices.Contains(logView.Tags(), "telemetry:true")
 	switch query.kind {
 	case "raw":
 		if isTelemetry {
@@ -305,9 +289,7 @@ func cloneCompressedGroups(groups []observerimpl.CompressedGroup) []observerimpl
 		cloned[i] = group
 		if group.CommonTags != nil {
 			cloned[i].CommonTags = make(map[string]string, len(group.CommonTags))
-			for key, value := range group.CommonTags {
-				cloned[i].CommonTags[key] = value
-			}
+			maps.Copy(cloned[i].CommonTags, group.CommonTags)
 		}
 		cloned[i].Patterns = append([]observerimpl.MetricPattern(nil), group.Patterns...)
 		cloned[i].MemberSources = append([]string(nil), group.MemberSources...)
@@ -1250,10 +1232,8 @@ func (tb *Bench) scorerSnapshot() scorerScoreResponse {
 	}
 
 	return scorerScoreResponse{
-		AnomalyScoreState: observerdef.AnomalyScoreState{
-			Buckets: history.Buckets,
-			Config:  history.Config,
-		},
+		Buckets:      history.Buckets,
+		Config:       history.Config,
 		Available:    true,
 		CooldownSecs: history.CooldownSecs,
 		Events:       history.Events,
@@ -1330,10 +1310,10 @@ func (api *BenchAPI) handleScoresReplay(w http.ResponseWriter, r *http.Request) 
 	}
 	if len(anomalies) == 0 && (req.Scope == "" || req.Scope == "global") {
 		api.writeJSON(w, scorerScoreResponse{
-			AnomalyScoreState: observerdef.AnomalyScoreState{Config: req.AnomalyScorerConfig},
-			Available:         true,
-			CooldownSecs:      req.CooldownSecs,
-			Mode:              mode,
+			Config:       req.AnomalyScorerConfig,
+			Available:    true,
+			CooldownSecs: req.CooldownSecs,
+			Mode:         mode,
 		})
 		return
 	}
@@ -1342,10 +1322,10 @@ func (api *BenchAPI) handleScoresReplay(w http.ResponseWriter, r *http.Request) 
 		history := sv.ScorerHistory()
 		if !history.Available || len(history.Advances) == 0 {
 			api.writeJSON(w, scorerScoreResponse{
-				AnomalyScoreState: observerdef.AnomalyScoreState{Config: req.AnomalyScorerConfig},
-				Available:         false,
-				CooldownSecs:      req.CooldownSecs,
-				Mode:              mode,
+				Config:       req.AnomalyScorerConfig,
+				Available:    false,
+				CooldownSecs: req.CooldownSecs,
+				Mode:         mode,
 			})
 			return
 		}
@@ -1381,10 +1361,10 @@ func (api *BenchAPI) handleScoresReplay(w http.ResponseWriter, r *http.Request) 
 	anomalies = filtered
 	if first == 0 && lastAnalyzed == 0 {
 		api.writeJSON(w, scorerScoreResponse{
-			AnomalyScoreState: observerdef.AnomalyScoreState{Config: req.AnomalyScorerConfig},
-			Available:         true,
-			CooldownSecs:      req.CooldownSecs,
-			Mode:              mode,
+			Config:       req.AnomalyScorerConfig,
+			Available:    true,
+			CooldownSecs: req.CooldownSecs,
+			Mode:         mode,
 		})
 		return
 	}
@@ -1576,7 +1556,7 @@ func newDelayStats(delays []int64) *scorerDelayStats {
 		return nil
 	}
 	sorted := append([]int64(nil), delays...)
-	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
+	slices.Sort(sorted)
 	late := 0
 	for _, d := range delays {
 		if d > 0 {

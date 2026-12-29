@@ -20,7 +20,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/listeners"
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/names"
-	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/ad-misconfiguration"
+	admisconfig "github.com/DataDog/datadog-agent/comp/healthplatform/issues/ad-misconfiguration"
 	healthplatformmock "github.com/DataDog/datadog-agent/comp/healthplatform/store/mock"
 	checkid "github.com/DataDog/datadog-agent/pkg/collector/check/id"
 	"github.com/DataDog/datadog-agent/pkg/util/testutil"
@@ -719,11 +719,9 @@ func TestResolveTemplateForService_ReportsToHealthPlatform(t *testing.T) {
 	}
 
 	svc := &dummyServiceWithExtraConfigError{
-		dummyService: dummyService{
-			ID:            "docker://abc123",
-			ADIdentifiers: []string{"postgres"},
-			Hosts:         map[string]string{"main": "myhost"},
-		},
+		ID:            "docker://abc123",
+		ADIdentifiers: []string{"postgres"},
+		Hosts:         map[string]string{"main": "myhost"},
 	}
 
 	_, ok := cm.resolveTemplateForService(tpl, svc)

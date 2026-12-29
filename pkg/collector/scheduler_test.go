@@ -545,10 +545,8 @@ type recordingCoreCheck struct {
 func registerRecordingCoreCheck(name string, normalCheckID checkid.ID, failShadowLoad bool, calls *[]schedulerLoadCall, modes *[]core.LoadMode) {
 	core.RegisterContextualCheck(name, option.New(func(ctx core.ConstructionContext) check.Check {
 		return &recordingCoreCheck{
-			MockCheck: MockCheck{
-				Name:       name,
-				LoaderName: core.GoCheckLoaderName,
-			},
+			Name:           name,
+			LoaderName:     core.GoCheckLoaderName,
 			mode:           ctx.Mode,
 			normalCheckID:  normalCheckID,
 			failShadowLoad: failShadowLoad,

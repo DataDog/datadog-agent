@@ -9,6 +9,7 @@ package scoring
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -54,7 +55,7 @@ type NoFaultResult struct {
 // HealthyWindow refuses to infer a healthy run from missing disruption timing.
 func HealthyWindow(episode HealthyEpisode) (float64, float64, error) {
 	if episode.Mode != "healthy-control" || episode.Expectation != "healthy" {
-		return 0, 0, fmt.Errorf("no-fault scoring requires mode=healthy-control and expectation=healthy")
+		return 0, 0, errors.New("no-fault scoring requires mode=healthy-control and expectation=healthy")
 	}
 	for _, raw := range []json.RawMessage{episode.Disruption, episode.Disruptions} {
 		var compact bytes.Buffer
@@ -65,11 +66,11 @@ func HealthyWindow(episode HealthyEpisode) (float64, float64, error) {
 		}
 		value := compact.String()
 		if value != "" && value != "null" && value != "{}" && value != "[]" {
-			return 0, 0, fmt.Errorf("healthy episode must not contain disruptions")
+			return 0, 0, errors.New("healthy episode must not contain disruptions")
 		}
 	}
 	if episode.EvaluationWindow == nil {
-		return 0, 0, fmt.Errorf("healthy episode requires evaluation_window.start and end")
+		return 0, 0, errors.New("healthy episode requires evaluation_window.start and end")
 	}
 	start, err := time.Parse(time.RFC3339Nano, episode.EvaluationWindow.Start)
 	if err != nil {
@@ -80,7 +81,7 @@ func HealthyWindow(episode HealthyEpisode) (float64, float64, error) {
 		return 0, 0, fmt.Errorf("invalid evaluation_window.end: %w", err)
 	}
 	if !end.After(start) {
-		return 0, 0, fmt.Errorf("evaluation_window.end must be after start")
+		return 0, 0, errors.New("evaluation_window.end must be after start")
 	}
 	return float64(start.Unix()) + float64(start.Nanosecond())/1e9, float64(end.Unix()) + float64(end.Nanosecond())/1e9, nil
 }
@@ -112,7 +113,7 @@ func ScoreNoFaults(periods []Period, episode HealthyEpisode, timeMode string) (*
 			continue
 		}
 		if math.IsNaN(period.Start) || math.IsInf(period.Start, 0) {
-			return nil, fmt.Errorf("episode start must be finite")
+			return nil, errors.New("episode start must be finite")
 		}
 		key := struct {
 			pattern string

@@ -323,10 +323,8 @@ func generatePushEvent(owner langUtil.NamespacedOwnerReference, languages langua
 		return &workloadmeta.Event{
 			Type: eventType,
 			Entity: &workloadmeta.KubernetesDeployment{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesDeployment,
-					ID:   fmt.Sprintf("%s/%s", owner.Namespace, owner.Name),
-				},
+				Kind:              workloadmeta.KindKubernetesDeployment,
+				ID:                fmt.Sprintf("%s/%s", owner.Namespace, owner.Name),
 				DetectedLanguages: containerLanguages,
 			},
 		}

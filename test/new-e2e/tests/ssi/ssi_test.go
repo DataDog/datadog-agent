@@ -10,7 +10,6 @@
 package ssi
 
 import (
-	"context"
 	_ "embed"
 	"fmt"
 	"testing"
@@ -612,17 +611,13 @@ func (v *ssiSuite) testDatadogInstrumentation() {
 	dynamicClient, err := dynamic.NewForConfig(v.Env().KubernetesCluster.KubernetesClient.K8sConfig)
 	require.NoError(v.T(), err)
 	resourceClient := dynamicClient.Resource(ddiAPMGVR).Namespace(ddiNamespace)
-	ctx := context.Background()
+	ctx := v.T().Context()
 
 	ddi := &datadoghq.DatadogInstrumentation{
-		TypeMeta: metav1api.TypeMeta{
-			APIVersion: datadoghq.GroupVersion.String(),
-			Kind:       "DatadogInstrumentation",
-		},
-		ObjectMeta: metav1api.ObjectMeta{
-			Name:      ddiAPMName,
-			Namespace: ddiNamespace,
-		},
+		APIVersion: datadoghq.GroupVersion.String(),
+		Kind:       "DatadogInstrumentation",
+		Name:       ddiAPMName,
+		Namespace:  ddiNamespace,
 		Spec: datadoghq.DatadogInstrumentationSpec{
 			TargetRef: autoscalingv2.CrossVersionObjectReference{
 				APIVersion: "apps/v1",
@@ -927,19 +922,21 @@ func openShiftInjectionModeNamespaceLabels() map[string]string {
 }
 
 func openShiftCSIAppSecurityContexts() (*corev1.PodSecurityContextArgs, *corev1.SecurityContextArgs) {
-	return &corev1.PodSecurityContextArgs{
+	podContext := &corev1.PodSecurityContextArgs{
 		SeLinuxOptions: &corev1.SELinuxOptionsArgs{
 			User:  pulumi.String("system_u"),
 			Role:  pulumi.String("system_r"),
 			Type:  pulumi.String("spc_t"),
 			Level: pulumi.String("s0"),
 		},
-	}, &corev1.SecurityContextArgs{
+	}
+	containerContext := &corev1.SecurityContextArgs{
 		Privileged:               pulumi.Bool(true),
 		AllowPrivilegeEscalation: pulumi.Bool(true),
 		RunAsUser:                pulumi.Int(0),
 		RunAsNonRoot:             pulumi.Bool(false),
 	}
+	return podContext, containerContext
 }
 
 func openShiftSCC(e config.Env, kubeProvider *kubernetes.Provider) error {

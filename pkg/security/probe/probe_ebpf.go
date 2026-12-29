@@ -2886,7 +2886,7 @@ func (p *EBPFProbe) updateProbes(ruleSetEventTypes []eval.EventType, needRawSysc
 	// we need to use raw_syscall tracepoints for exits, as syscall are not trace when running an ia32 userspace
 	// process
 	if probes.ShouldUseSyscallExitTracepoints() {
-		activatedProbes = append(activatedProbes, &manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{UID: probes.SecurityAgentUID, EBPFFuncName: "sys_exit"}})
+		activatedProbes = append(activatedProbes, &manager.ProbeSelector{UID: probes.SecurityAgentUID, EBPFFuncName: "sys_exit"})
 	}
 
 	// on-demand probes

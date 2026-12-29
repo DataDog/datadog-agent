@@ -77,10 +77,8 @@ func (p kueueQueueParser) Parse(obj interface{}) workloadmeta.Entity {
 	}
 
 	queue := &workloadmeta.KubernetesKueueQueue{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesKueueQueue,
-			ID:   p.entityID(meta.Namespace, meta.Name),
-		},
+		Kind:       workloadmeta.KindKubernetesKueueQueue,
+		ID:         p.entityID(meta.Namespace, meta.Name),
 		EntityMeta: meta,
 		QueueType:  p.queueType,
 	}
@@ -114,10 +112,8 @@ func (p kueueResourceFlavorParser) Parse(obj interface{}) workloadmeta.Entity {
 	nodeAffinityLabels, _, _ := unstructured.NestedStringMap(u.Object, "spec", "nodeLabels")
 
 	flavor := &workloadmeta.KubernetesKueueResourceFlavor{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesKueueResourceFlavor,
-			ID:   workloadmeta.GenerateKueueResourceFlavorEntityID(meta.Name),
-		},
+		Kind:               workloadmeta.KindKubernetesKueueResourceFlavor,
+		ID:                 workloadmeta.GenerateKueueResourceFlavorEntityID(meta.Name),
 		EntityMeta:         meta,
 		NodeAffinityLabels: nodeAffinityLabels,
 	}
@@ -173,10 +169,8 @@ func (p kueueTopologyParser) Parse(obj interface{}) workloadmeta.Entity {
 	}
 
 	return &workloadmeta.KubernetesKueueTopology{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesKueueTopology,
-			ID:   workloadmeta.GenerateKueueTopologyEntityID(meta.Name),
-		},
+		Kind:       workloadmeta.KindKubernetesKueueTopology,
+		ID:         workloadmeta.GenerateKueueTopologyEntityID(meta.Name),
 		EntityMeta: meta,
 		Levels:     topologyLevelNodeLabels(u),
 	}
@@ -246,10 +240,8 @@ func (p kueueWorkloadParser) Parse(obj interface{}) workloadmeta.Entity {
 	}
 
 	return &workloadmeta.KubernetesKueueWorkload{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesKueueWorkload,
-			ID:   workloadmeta.GenerateKueueWorkloadEntityID(meta.Namespace, meta.Name),
-		},
+		Kind:                   workloadmeta.KindKubernetesKueueWorkload,
+		ID:                     workloadmeta.GenerateKueueWorkloadEntityID(meta.Namespace, meta.Name),
 		EntityMeta:             meta,
 		QueueName:              queueName,
 		ClusterQueueName:       clusterQueueName,

@@ -15,7 +15,6 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	karpenterv1 "sigs.k8s.io/karpenter/pkg/apis/v1"
 )
 
@@ -110,13 +109,11 @@ func buildKarpenterNodePoolFromManifest(kv1 *KarpenterV1NodePool) *karpenterv1.N
 	}
 
 	return &karpenterv1.NodePool{
-		TypeMeta: metav1.TypeMeta{Kind: "NodePool", APIVersion: "karpenter.sh/v1"},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        kv1.Metadata.Name,
-			Labels:      labels,
-			Annotations: annotations,
-		},
-		Spec: spec,
+		Kind: "NodePool", APIVersion: "karpenter.sh/v1",
+		Name:        kv1.Metadata.Name,
+		Labels:      labels,
+		Annotations: annotations,
+		Spec:        spec,
 	}
 }
 

@@ -361,7 +361,7 @@ func (p *ProcessCheck) run(groupID int32, collectRealTime bool) (RunResult, erro
 			chunkedCtrStats := convertAndChunkContainers(containers, groupSize)
 
 			messages := make([]model.MessageBody, 0, groupSize)
-			for i := 0; i < groupSize; i++ {
+			for i := range groupSize {
 				messages = append(messages, &model.CollectorRealTime{
 					HostName:          p.hostInfo.HostName,
 					Stats:             chunkedStats[i],

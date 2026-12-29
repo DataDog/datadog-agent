@@ -80,10 +80,8 @@ func MockSendMetric(senderFunc func(string, float64, string, []string), metricNa
 // CreateContainerMeta returns a dummy workloadmeta.Container
 func CreateContainerMeta(runtime, cID string) *workloadmeta.Container {
 	return &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   cID,
-		},
+		Kind:    workloadmeta.KindContainer,
+		ID:      cID,
 		Runtime: workloadmeta.ContainerRuntime(runtime),
 		State: workloadmeta.ContainerState{
 			Running: true,

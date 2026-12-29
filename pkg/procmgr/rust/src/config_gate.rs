@@ -516,8 +516,9 @@ impl GatedKeySpec {
         {
             return true;
         }
-        // Mirrors `platform_default` for `data_plane.enabled` in core_schema.yaml, which keeps
-        // the default off in containers
+        // Mirrors the container rule of defaultDataPlaneWhenNotRunnable in pkg/config/setup. Only
+        // procmgr-all-in-one runs this gate in a container, and it never sets the
+        // DOCKER_DD_DATA_PLANE_SUPERVISED marker, so the default stays off there.
         if self.kind == GatedKey::DataPlaneEnabled
             && env_bindings::env_var_value(CONTAINERIZED_ENV).is_some()
         {

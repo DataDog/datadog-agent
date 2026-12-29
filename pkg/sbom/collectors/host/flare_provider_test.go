@@ -24,7 +24,6 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	"github.com/DataDog/datadog-agent/comp/core/flare/helpers"
 	"github.com/DataDog/datadog-agent/pkg/sbom/collectors"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 // setHostCollector makes c the host collector until the test ends, or removes
@@ -91,22 +90,22 @@ func richBOM() *cyclonedx_v1_4.Bom {
 	scope := cyclonedx_v1_4.Scope_SCOPE_REQUIRED
 	return &cyclonedx_v1_4.Bom{
 		SpecVersion:  "1.4",
-		Version:      pointer.Ptr(int32(1)),
-		SerialNumber: pointer.Ptr("urn:uuid:3e671687-395b-41f5-a30f-a58921a69b79"),
+		Version:      new(int32(1)),
+		SerialNumber: new("urn:uuid:3e671687-395b-41f5-a30f-a58921a69b79"),
 		Metadata: &cyclonedx_v1_4.Metadata{
 			Timestamp: timestamppb.New(time.Date(2026, 12, 11, 8, 0, 0, 123, time.UTC)),
 			Component: &cyclonedx_v1_4.Component{Type: cyclonedx_v1_4.Classification_CLASSIFICATION_OPERATING_SYSTEM, Name: "ubuntu", Version: "24.04"},
 			Properties: []*cyclonedx_v1_4.Property{
-				{Name: "datadog:scan:OSFallback", Value: pointer.Ptr("true")},
+				{Name: "datadog:scan:OSFallback", Value: new("true")},
 				{Name: "empty"},
 			},
 		},
 		Components: []*cyclonedx_v1_4.Component{{
 			Type:    cyclonedx_v1_4.Classification_CLASSIFICATION_LIBRARY,
-			BomRef:  pointer.Ptr("1"),
+			BomRef:  new("1"),
 			Name:    "openssl",
 			Version: "3.0.2",
-			Purl:    pointer.Ptr("pkg:deb/ubuntu/openssl@3.0.2"),
+			Purl:    new("pkg:deb/ubuntu/openssl@3.0.2"),
 			Scope:   &scope,
 			Hashes:  []*cyclonedx_v1_4.Hash{{Alg: cyclonedx_v1_4.HashAlg_HASH_ALG_SHA_256, Value: "ab12"}},
 			Licenses: []*cyclonedx_v1_4.LicenseChoice{
@@ -114,7 +113,7 @@ func richBOM() *cyclonedx_v1_4.Bom {
 				{Choice: &cyclonedx_v1_4.LicenseChoice_License{License: &cyclonedx_v1_4.License{License: &cyclonedx_v1_4.License_Name{Name: "OpenSSL"}}}},
 				{Choice: &cyclonedx_v1_4.LicenseChoice_Expression{Expression: "MIT OR BSD-3-Clause"}},
 			},
-			Properties: []*cyclonedx_v1_4.Property{{Name: "aquasecurity:trivy:PkgType", Value: pointer.Ptr("ubuntu")}},
+			Properties: []*cyclonedx_v1_4.Property{{Name: "aquasecurity:trivy:PkgType", Value: new("ubuntu")}},
 		}},
 	}
 }
@@ -263,7 +262,7 @@ func TestProvideFlare(t *testing.T) {
 				fb.AssertNoFileExists("host-sbom.json")
 			}
 			var lines []string
-			for _, line := range strings.Split(log, "\n") {
+			for line := range strings.SplitSeq(log, "\n") {
 				if strings.HasPrefix(line, "host-sbom.json: ") {
 					lines = append(lines, line)
 				}

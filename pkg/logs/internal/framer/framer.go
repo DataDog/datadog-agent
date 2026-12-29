@@ -298,16 +298,12 @@ func (fr *Framer) emitFrame(input *message.Message, content []byte, rawDataLen i
 	parsingExtra.IsTruncated = isTruncated
 
 	c := &message.Message{
-		MessageContent: message.MessageContent{
-			State: message.StateUnstructured,
-		},
-		MessageMetadata: message.MessageMetadata{
-			Origin:             input.Origin,
-			Status:             input.Status,
-			IngestionTimestamp: input.IngestionTimestamp,
-			ParsingExtra:       parsingExtra,
-			ServerlessExtra:    input.ServerlessExtra,
-		},
+		State:              message.StateUnstructured,
+		Origin:             input.Origin,
+		Status:             input.Status,
+		IngestionTimestamp: input.IngestionTimestamp,
+		ParsingExtra:       parsingExtra,
+		ServerlessExtra:    input.ServerlessExtra,
 	}
 	c.SetContent(owned)
 

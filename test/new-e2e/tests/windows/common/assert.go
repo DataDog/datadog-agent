@@ -9,9 +9,10 @@ import (
 	"bytes"
 	"slices"
 
+	"testing"
+
 	"github.com/davecgh/go-spew/spew"
 	"github.com/stretchr/testify/assert"
-	"testing"
 )
 
 var spewConfig = spew.ConfigState{

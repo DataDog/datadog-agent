@@ -10,11 +10,11 @@ import (
 )
 
 func SplitFQN(fqn string) (string, string) {
-	index := strings.LastIndex(fqn, ".")
-	if index == -1 {
+	actionNamespace, actionName, ok := strings.CutLast(fqn, ".")
+	if !ok {
 		return "", ""
 	}
-	return fqn[:index], fqn[index+1:]
+	return actionNamespace, actionName
 }
 
 func GetRootBundle(bundleID string) string {

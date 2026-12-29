@@ -213,9 +213,7 @@ func TestCopyProcessContextFromParent(t *testing.T) {
 	parent.MntNS = 1234
 	parent.NetNS = 5678
 	parent.UserSession = UserSessionContext{
-		SSHSessionContext: SSHSessionContext{
-			SSHSessionID: 9876,
-		},
+		SSHSessionID: 9876,
 	}
 	parent.Credentials = Credentials{
 		AUID: 1234,

@@ -19,16 +19,12 @@ import (
 func TestContainerJSONMarshaling(t *testing.T) {
 	// Create a sample container
 	container := &Container{
-		EntityID: EntityID{
-			Kind: KindContainer,
-			ID:   "test-container-123",
-		},
-		EntityMeta: EntityMeta{
-			Name:      "test-container",
-			Namespace: "default",
-			Labels: map[string]string{
-				"app": "test",
-			},
+		Kind:      KindContainer,
+		ID:        "test-container-123",
+		Name:      "test-container",
+		Namespace: "default",
+		Labels: map[string]string{
+			"app": "test",
 		},
 		Hostname: "test-host",
 		Image: ContainerImage{
@@ -78,14 +74,10 @@ func TestContainerJSONMarshaling(t *testing.T) {
 func TestKubernetesPodJSONMarshaling(t *testing.T) {
 	// Create a sample pod
 	pod := &KubernetesPod{
-		EntityID: EntityID{
-			Kind: KindKubernetesPod,
-			ID:   "test-pod-123",
-		},
-		EntityMeta: EntityMeta{
-			Name:      "test-pod",
-			Namespace: "default",
-		},
+		Kind:          KindKubernetesPod,
+		ID:            "test-pod-123",
+		Name:          "test-pod",
+		Namespace:     "default",
 		Phase:         "Running",
 		Ready:         true,
 		IP:            "10.0.0.1",
@@ -134,10 +126,8 @@ func TestKubernetesPodJSONMarshaling(t *testing.T) {
 
 func TestKubernetesDeploymentJSONMarshaling(t *testing.T) {
 	deployment := &KubernetesDeployment{
-		EntityID: EntityID{
-			Kind: KindKubernetesDeployment,
-			ID:   "default/test-deployment",
-		},
+		Kind: KindKubernetesDeployment,
+		ID:   "default/test-deployment",
 		InjectableLanguages: languagemodels.ContainersLanguages{
 			*languagemodels.NewContainer("app"):     {languagemodels.Java: {}, languagemodels.Python: {}},
 			*languagemodels.NewInitContainer("app"): {languagemodels.Ruby: {}},
@@ -163,13 +153,9 @@ func TestWorkloadDumpStructuredResponseJSONMarshaling(t *testing.T) {
 		Entities: map[string][]Entity{
 			"container": {
 				&Container{
-					EntityID: EntityID{
-						Kind: KindContainer,
-						ID:   "test-123",
-					},
-					EntityMeta: EntityMeta{
-						Name: "test-container",
-					},
+					Kind:     KindContainer,
+					ID:       "test-123",
+					Name:     "test-container",
 					Hostname: "test-host",
 				},
 			},

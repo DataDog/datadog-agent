@@ -77,10 +77,10 @@ func (c *sharingCollector) Collect() ([]Sample, error) {
 	var samples []Sample
 	if gpu, err := c.wmeta.GetGPU(deviceUUID); err == nil && gpu.SharingReplicas > 0 {
 		samples = append(samples, &Metric{
-			baseSample: baseSample{noWorkloadTags: true},
-			Name:       sharingReplicasMetricName,
-			Value:      float64(gpu.SharingReplicas),
-			Type:       metrics.GaugeType,
+			noWorkloadTags: true,
+			Name:           sharingReplicasMetricName,
+			Value:          float64(gpu.SharingReplicas),
+			Type:           metrics.GaugeType,
 		})
 	}
 

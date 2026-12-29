@@ -120,14 +120,10 @@ func buildWorkloadMetaContainer(namespace string, container containerd.Container
 	// Some attributes in workloadmeta.Container cannot be fetched from
 	// containerd. I've marked those as "Not available".
 	workloadContainer := workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   container.ID(),
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:   "", // Not available
-			Labels: info.Labels,
-		},
+		Kind:          workloadmeta.KindContainer,
+		ID:            container.ID(),
+		Name:          "", // Not available
+		Labels:        info.Labels,
 		Image:         image,
 		Ports:         nil, // Not available
 		Runtime:       workloadmeta.ContainerRuntimeContainerd,

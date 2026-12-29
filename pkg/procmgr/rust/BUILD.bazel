@@ -178,6 +178,7 @@ rust_test(
         "//pkg/fleet/installer/packages/embedded:tmpl/gen/darwin-pm/processes.d/datadog-agent-sysprobe.yaml",
         "//pkg/fleet/installer/packages/user/windows:user.go",
         "//Dockerfiles/agent:Dockerfile",
+        "//Dockerfiles/agent-ddot:Dockerfile",
         "//Dockerfiles/agent:entrypoint.sh",
         "//Dockerfiles/agent:entrypoint.d/_default",
         "//Dockerfiles/agent:entrypoint.d/privateactionrunner",

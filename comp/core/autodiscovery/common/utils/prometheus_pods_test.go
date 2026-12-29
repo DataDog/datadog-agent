@@ -42,14 +42,10 @@ func TestConfigsForPod(t *testing.T) {
 			check:   types.DefaultPrometheusCheck,
 			version: 1,
 			pod: &workloadmeta.KubernetesPod{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesPod,
-					ID:   "pod-id",
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:        "pod-name",
-					Annotations: map[string]string{"prometheus.io/scrape": "true"},
-				},
+				Kind:        workloadmeta.KindKubernetesPod,
+				ID:          "pod-id",
+				Name:        "pod-name",
+				Annotations: map[string]string{"prometheus.io/scrape": "true"},
 				Containers: []workloadmeta.OrchestratorContainer{
 					{
 						ID:   "cont-id-1",
@@ -59,13 +55,9 @@ func TestConfigsForPod(t *testing.T) {
 			},
 			containers: []*workloadmeta.Container{
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindContainer,
-						ID:   "cont-id-1",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name: "cont-name-1",
-					},
+					Kind:    workloadmeta.KindContainer,
+					ID:      "cont-id-1",
+					Name:    "cont-name-1",
 					Runtime: workloadmeta.ContainerRuntimeContainerd,
 				},
 			},
@@ -85,14 +77,10 @@ func TestConfigsForPod(t *testing.T) {
 			check:   types.DefaultPrometheusCheck,
 			version: 2,
 			pod: &workloadmeta.KubernetesPod{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesPod,
-					ID:   "pod-id",
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:        "pod-name",
-					Annotations: map[string]string{"prometheus.io/scrape": "true"},
-				},
+				Kind:        workloadmeta.KindKubernetesPod,
+				ID:          "pod-id",
+				Name:        "pod-name",
+				Annotations: map[string]string{"prometheus.io/scrape": "true"},
 				Containers: []workloadmeta.OrchestratorContainer{
 					{
 						ID:   "cont-id-1",
@@ -102,13 +90,9 @@ func TestConfigsForPod(t *testing.T) {
 			},
 			containers: []*workloadmeta.Container{
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindContainer,
-						ID:   "cont-id-1",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name: "cont-name-1",
-					},
+					Kind:    workloadmeta.KindContainer,
+					ID:      "cont-id-1",
+					Name:    "cont-name-1",
 					Runtime: workloadmeta.ContainerRuntimeContainerd,
 				},
 			},
@@ -136,14 +120,10 @@ func TestConfigsForPod(t *testing.T) {
 			},
 			version: 1,
 			pod: &workloadmeta.KubernetesPod{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesPod,
-					ID:   "pod-id",
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:        "pod-name",
-					Annotations: map[string]string{"prometheus.io/scrape": "true"},
-				},
+				Kind:        workloadmeta.KindKubernetesPod,
+				ID:          "pod-id",
+				Name:        "pod-name",
+				Annotations: map[string]string{"prometheus.io/scrape": "true"},
 				Containers: []workloadmeta.OrchestratorContainer{
 					{
 						ID:   "cont-id-1",
@@ -153,13 +133,9 @@ func TestConfigsForPod(t *testing.T) {
 			},
 			containers: []*workloadmeta.Container{
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindContainer,
-						ID:   "cont-id-1",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name: "cont-name-1",
-					},
+					Kind:    workloadmeta.KindContainer,
+					ID:      "cont-id-1",
+					Name:    "cont-name-1",
 					Runtime: workloadmeta.ContainerRuntimeContainerd,
 				},
 			},
@@ -187,14 +163,10 @@ func TestConfigsForPod(t *testing.T) {
 			},
 			version: 2,
 			pod: &workloadmeta.KubernetesPod{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesPod,
-					ID:   "pod-id",
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:        "pod-name",
-					Annotations: map[string]string{"prometheus.io/scrape": "true"},
-				},
+				Kind:        workloadmeta.KindKubernetesPod,
+				ID:          "pod-id",
+				Name:        "pod-name",
+				Annotations: map[string]string{"prometheus.io/scrape": "true"},
 				Containers: []workloadmeta.OrchestratorContainer{
 					{
 						ID:   "cont-id-1",
@@ -204,13 +176,9 @@ func TestConfigsForPod(t *testing.T) {
 			},
 			containers: []*workloadmeta.Container{
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindContainer,
-						ID:   "cont-id-1",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name: "cont-name-1",
-					},
+					Kind:    workloadmeta.KindContainer,
+					ID:      "cont-id-1",
+					Name:    "cont-name-1",
 					Runtime: workloadmeta.ContainerRuntimeContainerd,
 				},
 			},
@@ -230,14 +198,10 @@ func TestConfigsForPod(t *testing.T) {
 			check:   types.DefaultPrometheusCheck,
 			version: 2,
 			pod: &workloadmeta.KubernetesPod{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesPod,
-					ID:   "pod-id",
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:        "pod-name",
-					Annotations: map[string]string{"prometheus.io/scrape": "false"},
-				},
+				Kind:        workloadmeta.KindKubernetesPod,
+				ID:          "pod-id",
+				Name:        "pod-name",
+				Annotations: map[string]string{"prometheus.io/scrape": "false"},
 				Containers: []workloadmeta.OrchestratorContainer{
 					{
 						ID:   "cont-id-1",
@@ -247,13 +211,9 @@ func TestConfigsForPod(t *testing.T) {
 			},
 			containers: []*workloadmeta.Container{
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindContainer,
-						ID:   "cont-id-1",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name: "cont-name-1",
-					},
+					Kind:    workloadmeta.KindContainer,
+					ID:      "cont-id-1",
+					Name:    "cont-name-1",
 					Runtime: workloadmeta.ContainerRuntimeContainerd,
 				},
 			},
@@ -264,14 +224,10 @@ func TestConfigsForPod(t *testing.T) {
 			check:   types.DefaultPrometheusCheck,
 			version: 2,
 			pod: &workloadmeta.KubernetesPod{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesPod,
-					ID:   "pod-id",
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:        "pod-name",
-					Annotations: map[string]string{"prometheus.io/scrape": "true"},
-				},
+				Kind:        workloadmeta.KindKubernetesPod,
+				ID:          "pod-id",
+				Name:        "pod-name",
+				Annotations: map[string]string{"prometheus.io/scrape": "true"},
 				Containers: []workloadmeta.OrchestratorContainer{
 					{
 						ID:   "cont-id-1",
@@ -285,23 +241,15 @@ func TestConfigsForPod(t *testing.T) {
 			},
 			containers: []*workloadmeta.Container{
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindContainer,
-						ID:   "cont-id-1",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name: "cont-name-1",
-					},
+					Kind:    workloadmeta.KindContainer,
+					ID:      "cont-id-1",
+					Name:    "cont-name-1",
 					Runtime: workloadmeta.ContainerRuntimeContainerd,
 				},
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindContainer,
-						ID:   "cont-id-2",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name: "cont-name-2",
-					},
+					Kind:    workloadmeta.KindContainer,
+					ID:      "cont-id-2",
+					Name:    "cont-name-2",
 					Runtime: workloadmeta.ContainerRuntimeContainerd,
 				},
 			},
@@ -333,14 +281,10 @@ func TestConfigsForPod(t *testing.T) {
 			},
 			version: 2,
 			pod: &workloadmeta.KubernetesPod{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesPod,
-					ID:   "pod-id",
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:        "pod-name",
-					Annotations: map[string]string{"prometheus.io/scrape": "true"},
-				},
+				Kind:        workloadmeta.KindKubernetesPod,
+				ID:          "pod-id",
+				Name:        "pod-name",
+				Annotations: map[string]string{"prometheus.io/scrape": "true"},
 				Containers: []workloadmeta.OrchestratorContainer{
 					{
 						ID:   "cont-id-1",
@@ -354,23 +298,15 @@ func TestConfigsForPod(t *testing.T) {
 			},
 			containers: []*workloadmeta.Container{
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindContainer,
-						ID:   "cont-id-1",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name: "cont-name-1",
-					},
+					Kind:    workloadmeta.KindContainer,
+					ID:      "cont-id-1",
+					Name:    "cont-name-1",
 					Runtime: workloadmeta.ContainerRuntimeContainerd,
 				},
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindContainer,
-						ID:   "cont-id-2",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name: "cont-name-2",
-					},
+					Kind:    workloadmeta.KindContainer,
+					ID:      "cont-id-2",
+					Name:    "cont-name-2",
 					Runtime: workloadmeta.ContainerRuntimeContainerd,
 				},
 			},
@@ -390,16 +326,12 @@ func TestConfigsForPod(t *testing.T) {
 			check:   types.DefaultPrometheusCheck,
 			version: 2,
 			pod: &workloadmeta.KubernetesPod{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesPod,
-					ID:   "pod-id",
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name: "pod-name",
-					Annotations: map[string]string{
-						"prometheus.io/scrape": "true",
-						"prometheus.io/port":   "8080",
-					},
+				Kind: workloadmeta.KindKubernetesPod,
+				ID:   "pod-id",
+				Name: "pod-name",
+				Annotations: map[string]string{
+					"prometheus.io/scrape": "true",
+					"prometheus.io/port":   "8080",
 				},
 				Containers: []workloadmeta.OrchestratorContainer{
 					{
@@ -414,13 +346,9 @@ func TestConfigsForPod(t *testing.T) {
 			},
 			containers: []*workloadmeta.Container{
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindContainer,
-						ID:   "cont-id-1",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name: "cont-name-1",
-					},
+					Kind:    workloadmeta.KindContainer,
+					ID:      "cont-id-1",
+					Name:    "cont-name-1",
 					Runtime: workloadmeta.ContainerRuntimeContainerd,
 					Ports: []workloadmeta.ContainerPort{
 						{
@@ -429,13 +357,9 @@ func TestConfigsForPod(t *testing.T) {
 					},
 				},
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindContainer,
-						ID:   "cont-id-2",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name: "cont-name-2",
-					},
+					Kind:    workloadmeta.KindContainer,
+					ID:      "cont-id-2",
+					Name:    "cont-name-2",
 					Runtime: workloadmeta.ContainerRuntimeContainerd,
 					Ports: []workloadmeta.ContainerPort{
 						{
@@ -460,16 +384,12 @@ func TestConfigsForPod(t *testing.T) {
 			check:   types.DefaultPrometheusCheck,
 			version: 2,
 			pod: &workloadmeta.KubernetesPod{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesPod,
-					ID:   "pod-id",
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name: "pod-name",
-					Annotations: map[string]string{
-						"prometheus.io/scrape": "true",
-						"prometheus.io/port":   "9999",
-					},
+				Kind: workloadmeta.KindKubernetesPod,
+				ID:   "pod-id",
+				Name: "pod-name",
+				Annotations: map[string]string{
+					"prometheus.io/scrape": "true",
+					"prometheus.io/port":   "9999",
 				},
 				Containers: []workloadmeta.OrchestratorContainer{
 					{
@@ -484,13 +404,9 @@ func TestConfigsForPod(t *testing.T) {
 			},
 			containers: []*workloadmeta.Container{
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindContainer,
-						ID:   "cont-id-1",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name: "cont-name-1",
-					},
+					Kind:    workloadmeta.KindContainer,
+					ID:      "cont-id-1",
+					Name:    "cont-name-1",
 					Runtime: workloadmeta.ContainerRuntimeContainerd,
 					Ports: []workloadmeta.ContainerPort{
 						{
@@ -499,13 +415,9 @@ func TestConfigsForPod(t *testing.T) {
 					},
 				},
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindContainer,
-						ID:   "cont-id-2",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name: "cont-name-2",
-					},
+					Kind:    workloadmeta.KindContainer,
+					ID:      "cont-id-2",
+					Name:    "cont-name-2",
 					Runtime: workloadmeta.ContainerRuntimeContainerd,
 					Ports: []workloadmeta.ContainerPort{
 						{
@@ -538,16 +450,12 @@ func TestConfigsForPod(t *testing.T) {
 			check:   types.DefaultPrometheusCheck,
 			version: 2,
 			pod: &workloadmeta.KubernetesPod{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesPod,
-					ID:   "pod-id",
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name: "pod-name",
-					Annotations: map[string]string{
-						"prometheus.io/scrape": "true",
-						"prometheus.io/port":   "invalid",
-					},
+				Kind: workloadmeta.KindKubernetesPod,
+				ID:   "pod-id",
+				Name: "pod-name",
+				Annotations: map[string]string{
+					"prometheus.io/scrape": "true",
+					"prometheus.io/port":   "invalid",
 				},
 				Containers: []workloadmeta.OrchestratorContainer{
 					{
@@ -558,13 +466,9 @@ func TestConfigsForPod(t *testing.T) {
 			},
 			containers: []*workloadmeta.Container{
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindContainer,
-						ID:   "cont-id-1",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name: "cont-name-1",
-					},
+					Kind:    workloadmeta.KindContainer,
+					ID:      "cont-id-1",
+					Name:    "cont-name-1",
 					Runtime: workloadmeta.ContainerRuntimeContainerd,
 					Ports: []workloadmeta.ContainerPort{
 						{
@@ -584,14 +488,10 @@ func TestConfigsForPod(t *testing.T) {
 			},
 			version: 2,
 			pod: &workloadmeta.KubernetesPod{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesPod,
-					ID:   "pod-id",
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:        "pod-name",
-					Annotations: map[string]string{"prometheus.io/scrape": "true"},
-				},
+				Kind:        workloadmeta.KindKubernetesPod,
+				ID:          "pod-id",
+				Name:        "pod-name",
+				Annotations: map[string]string{"prometheus.io/scrape": "true"},
 				Containers: []workloadmeta.OrchestratorContainer{
 					{
 						ID:   "cont-id-1",
@@ -601,13 +501,9 @@ func TestConfigsForPod(t *testing.T) {
 			},
 			containers: []*workloadmeta.Container{
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindContainer,
-						ID:   "cont-id-1",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name: "cont-name-1",
-					},
+					Kind:    workloadmeta.KindContainer,
+					ID:      "cont-id-1",
+					Name:    "cont-name-1",
 					Runtime: workloadmeta.ContainerRuntimeContainerd,
 				},
 			},
@@ -622,14 +518,10 @@ func TestConfigsForPod(t *testing.T) {
 			},
 			version: 2,
 			pod: &workloadmeta.KubernetesPod{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesPod,
-					ID:   "pod-id",
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:        "pod-name",
-					Annotations: map[string]string{"prometheus.io/scrape": "true"},
-				},
+				Kind:        workloadmeta.KindKubernetesPod,
+				ID:          "pod-id",
+				Name:        "pod-name",
+				Annotations: map[string]string{"prometheus.io/scrape": "true"},
 				Containers: []workloadmeta.OrchestratorContainer{
 					{
 						ID:   "cont-id-1",
@@ -639,13 +531,9 @@ func TestConfigsForPod(t *testing.T) {
 			},
 			containers: []*workloadmeta.Container{
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindContainer,
-						ID:   "cont-id-1",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name: "cont-name-1",
-					},
+					Kind:    workloadmeta.KindContainer,
+					ID:      "cont-id-1",
+					Name:    "cont-name-1",
 					Runtime: workloadmeta.ContainerRuntimeContainerd,
 				},
 			},
@@ -673,14 +561,10 @@ func TestConfigsForPod(t *testing.T) {
 			},
 			version: 2,
 			pod: &workloadmeta.KubernetesPod{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesPod,
-					ID:   "pod-id",
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:        "pod-name",
-					Annotations: map[string]string{"prometheus.io/scrape": "true"},
-				},
+				Kind:        workloadmeta.KindKubernetesPod,
+				ID:          "pod-id",
+				Name:        "pod-name",
+				Annotations: map[string]string{"prometheus.io/scrape": "true"},
 				Containers: []workloadmeta.OrchestratorContainer{
 					{
 						ID:   "cont-id-1",
@@ -690,13 +574,9 @@ func TestConfigsForPod(t *testing.T) {
 			},
 			containers: []*workloadmeta.Container{
 				{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindContainer,
-						ID:   "cont-id-1",
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name: "cont-name-1",
-					},
+					Kind:    workloadmeta.KindContainer,
+					ID:      "cont-id-1",
+					Name:    "cont-name-1",
 					Runtime: workloadmeta.ContainerRuntimeContainerd,
 				},
 			},
