@@ -5,6 +5,7 @@ When you flag an issue, provide a short, direct explanation and cite the affecte
 Prioritize severe issues and avoid nit-level comments unless they block understanding of the diff.
 After listing findings, produce an overall correctness verdict ("patch is correct" or "patch is incorrect") with a concise justification. Reserve "patch is incorrect" for bugs, regressions, or broken behavior in the diff — never mark a patch incorrect solely for missing test coverage.
 Ensure that file citations and line numbers are exactly correct using the tools available; if they are incorrect your comments will be rejected.
+Before reviewing the diff, read the PR description and the existing review threads: check the stated motivation, and don't repeat findings that were already raised.
 
 ## Project-specific review checklist
 
@@ -92,6 +93,34 @@ should have tests exercising startup and graceful shutdown.
 Components initialize in stages — some dependencies may not be ready when others
 start. Functions exposed to UIs or APIs should return safe defaults when a
 dependency is unavailable, not propagate errors or panic.
+
+### Shared helpers and rules implemented in several places
+When a PR changes what a shared or exported function accepts, returns, or
+treats as valid (a parser, matcher, validator, or predicate), the diff alone
+doesn't show the impact. Before judging the change:
+- Find every caller and check the effect on each. Callers in other packages
+  often use the function to answer a different question than the one the PR
+  fixes.
+- Find the source of truth for the rule, such as the component that consumes
+  the data, and check that the change agrees with it.
+- When the same rule is implemented in more than one place, flag a change that
+  makes one copy diverge. Ask for the copies to be aligned, or for the rule to
+  be defined once, instead of changing a single copy.
+
+Raise these as at least a question for the author, never as a nit.
+
+### Hardening changes: ask for the realistic scenario
+Fixes for inputs found by fuzzing, property-based tests, or audits can trade a
+theoretical risk for a real regression. For each issue the PR fixes, check:
+- Which realistic input or configuration triggers it, and whether that input is
+  valid or already broken (for example, a value that is rejected or never
+  works).
+- Whether it violates a guarantee the code already makes (a bug), concerns
+  invalid input (a design decision to make explicit), or adds a new guarantee
+  (a feature). Weigh the last two against the behavior change and the callers
+  affected.
+- Whether changes to accepted inputs or produced output are described in the
+  PR description and, when users can notice them, in a release note.
 
 ### Stale documentation
 If a PR changes behavior but doesn't update the corresponding docs, comments,
