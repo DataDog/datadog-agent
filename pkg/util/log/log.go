@@ -31,9 +31,9 @@ type loggerPointer struct {
 	atomic.Pointer[DatadogLogger]
 }
 
-// helperStackDepth is the number of call frames the internal helpers add
-// below the exported log function: the exported function itself plus the
-// helper.
+// helperStackDepth is the number of call frames between the exported log
+// function and LoggerInterface.Log/Logf: the exported function plus the
+// internal helper.
 const helperStackDepth = 2
 
 var (
@@ -109,8 +109,8 @@ func setupCommonLogger(i LoggerInterface, levelRules *types.RulesSync) {
 
 func addLogToBuffer(bufferFunc func(callerPos string), extraDepth int) {
 	var callerPos string
-	// skip this function's frame, then the internal helper, the exported log
-	// function and any extra frames below them (see helperStackDepth)
+	// skip this function's frame, then extraDepth frames to the reported
+	// caller (see helperStackDepth)
 	if _, file, line, ok := runtime.Caller(extraDepth + 1); ok {
 		callerPos = fmt.Sprintf("%s:%d ", file, line)
 	}
