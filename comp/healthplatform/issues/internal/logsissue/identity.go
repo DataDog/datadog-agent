@@ -3,9 +3,9 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2025-present Datadog, Inc.
 
-// Package logshared holds what the logs pipeline health issues share: their
+// Package logsissue holds what the logs pipeline health issues share: their
 // identity and gating rules, name sanitizing and formatting, and step numbering.
-package logshared
+package logsissue
 
 import (
 	"fmt"

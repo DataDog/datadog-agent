@@ -14,7 +14,7 @@ import (
 	"github.com/DataDog/agent-payload/v5/healthplatform"
 	"google.golang.org/protobuf/types/known/structpb"
 
-	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/internal/logshared"
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/internal/logsissue"
 )
 
 const (
@@ -54,7 +54,7 @@ func (MissedBytesIssue) BuildIssue(ctx map[string]string) (*healthplatform.Issue
 
 	lastLossAt := ctx[contextKeyLastLossAt]
 	if lastLossAt == "" {
-		lastLossAt = logshared.Unknown
+		lastLossAt = logsissue.Unknown
 	}
 
 	sources := decodeSources(ctx[contextKeySources])
@@ -62,7 +62,7 @@ func (MissedBytesIssue) BuildIssue(ctx map[string]string) (*healthplatform.Issue
 	// Nameable only when one source and one service are the entire loss.
 	named := sourceCount == 1 && len(sources) == 1 && omitted == 0
 
-	scope := fmt.Sprintf("%d %s", sourceCount, logshared.Pluralize(sourceCount, "source"))
+	scope := fmt.Sprintf("%d %s", sourceCount, logsissue.Pluralize(sourceCount, "source"))
 	subject := "Logs from " + scope
 	file := "a file"
 	breakdown := describeSources(sources, omitted)
@@ -75,7 +75,7 @@ func (MissedBytesIssue) BuildIssue(ctx map[string]string) (*healthplatform.Issue
 
 	sentences := []string{
 		fmt.Sprintf("%s never reached Datadog: %d log %s closed %s before the Agent finished reading it.",
-			subject, rotations, logshared.Pluralize(rotations, "rotation"), file),
+			subject, rotations, logsissue.Pluralize(rotations, "rotation"), file),
 	}
 	if breakdown != "" {
 		sentences = append(sentences, breakdown)
@@ -97,20 +97,20 @@ func (MissedBytesIssue) BuildIssue(ctx map[string]string) (*healthplatform.Issue
 		IssueName: IssueName,
 		IssueType: IssueType,
 		Title: fmt.Sprintf("Lost %s of logs from %s in the last 24 hours",
-			logshared.HumanizeBytes(bytesLost), scope),
+			logsissue.HumanizeBytes(bytesLost), scope),
 		// One block, no newlines or markdown: `agent diagnose` prints this verbatim
 		// behind a fixed prefix (comp/core/diagnose/format/format.go).
 		Description: strings.Join(sentences, " "),
-		Category:    logshared.Category,
-		Location:    logshared.Location,
+		Category:    logsissue.Category,
+		Location:    logsissue.Location,
 		// HIGH lands in the Fleet UI's "Agent Health: Broken" bucket.
 		Severity: healthplatform.IssueSeverity_ISSUE_SEVERITY_HIGH,
-		Source:   logshared.Source,
+		Source:   logsissue.Source,
 		Extra:    extra,
 		Tags:     []string{"logs", "file-tailing", "rotation", "data-loss"},
 		Remediation: &healthplatform.Remediation{
 			Summary: remediationSummary,
-			Steps:   logshared.Steps(remediationSteps...),
+			Steps:   logsissue.Steps(remediationSteps...),
 		},
 	}, nil
 }
@@ -126,8 +126,8 @@ func decodeSources(encoded string) []sourceLoss {
 		return nil
 	}
 	for i := range sources {
-		sources[i].Source = logshared.SanitizeName(sources[i].Source)
-		sources[i].Service = logshared.SanitizeName(sources[i].Service)
+		sources[i].Source = logsissue.SanitizeName(sources[i].Source)
+		sources[i].Service = logsissue.SanitizeName(sources[i].Service)
 	}
 	return sources
 }
@@ -140,10 +140,10 @@ func describeSources(sources []sourceLoss, omitted int64) string {
 	}
 	parts := make([]string, 0, len(sources)+1)
 	for _, s := range sources {
-		parts = append(parts, fmt.Sprintf("%s/%s %s", s.Source, s.Service, logshared.HumanizeBytes(s.Bytes)))
+		parts = append(parts, fmt.Sprintf("%s/%s %s", s.Source, s.Service, logsissue.HumanizeBytes(s.Bytes)))
 	}
 	if omitted > 0 {
-		parts = append(parts, fmt.Sprintf("and %d other %s", omitted, logshared.Pluralize(omitted, "source/service pair")))
+		parts = append(parts, fmt.Sprintf("and %d other %s", omitted, logsissue.Pluralize(omitted, "source/service pair")))
 	}
 	return "Most affected: " + strings.Join(parts, ", ") + "."
 }

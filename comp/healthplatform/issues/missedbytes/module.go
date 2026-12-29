@@ -13,7 +13,7 @@ import (
 	hostnameinterface "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues"
-	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/internal/logshared"
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/internal/logsissue"
 	runnerdef "github.com/DataDog/datadog-agent/comp/healthplatform/runner/def"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 )
@@ -76,7 +76,7 @@ func (m *missedBytesModule) BuiltInPeriodicHealthCheck() *runnerdef.BuiltInPerio
 	return &runnerdef.BuiltInPeriodicHealthCheck{
 		Source: checkSource,
 		Fn: func() ([]runnerdef.IssueReport, error) {
-			if !logshared.LogsEnabled(m.cfg) {
+			if !logsissue.LogsEnabled(m.cfg) {
 				return nil, nil
 			}
 			return m.checker.Run()

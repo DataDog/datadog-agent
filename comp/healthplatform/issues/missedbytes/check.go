@@ -15,7 +15,7 @@ import (
 	"time"
 
 	hostnameinterface "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
-	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/internal/logshared"
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/internal/logsissue"
 	runnerdef "github.com/DataDog/datadog-agent/comp/healthplatform/runner/def"
 	logsmetrics "github.com/DataDog/datadog-agent/comp/logs-library/metrics"
 )
@@ -69,9 +69,9 @@ func (c *checker) Run() ([]runnerdef.IssueReport, error) {
 
 	hostname := c.hostname.GetSafe(context.Background())
 	return []runnerdef.IssueReport{{
-		IssueID:   logshared.HostIssueID(IssueID, hostname),
+		IssueID:   logsissue.HostIssueID(IssueID, hostname),
 		IssueName: IssueName,
-		Source:    logshared.Source,
+		Source:    logsissue.Source,
 		Context: map[string]string{
 			contextKeyBytes:        strconv.FormatInt(totalBytes, 10),
 			contextKeyRotations:    strconv.FormatInt(totalRotations, 10),

@@ -14,7 +14,7 @@ import (
 
 	"github.com/DataDog/agent-payload/v5/healthplatform"
 
-	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/internal/logshared"
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/internal/logsissue"
 )
 
 // last_loss_at reaches Extra but not the prose: the platform tracks last-seen.
@@ -190,7 +190,7 @@ func TestBuildIssue(t *testing.T) {
 			assert.Equal(t, "logs_pipeline", issue.GetCategory())
 			assert.Equal(t, "logs-agent", issue.GetLocation())
 			assert.Equal(t, healthplatform.IssueSeverity_ISSUE_SEVERITY_HIGH, issue.GetSeverity())
-			assert.Equal(t, logshared.Source, issue.GetSource())
+			assert.Equal(t, logsissue.Source, issue.GetSource())
 			assert.Equal(t, []string{"logs", "file-tailing", "rotation", "data-loss"}, issue.GetTags())
 
 			require.NotNil(t, issue.GetRemediation())

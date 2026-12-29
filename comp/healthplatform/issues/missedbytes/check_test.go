@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	hostnamemock "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/mock"
-	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/internal/logshared"
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/internal/logsissue"
 	logsmetrics "github.com/DataDog/datadog-agent/comp/logs-library/metrics"
 )
 
@@ -69,7 +69,7 @@ func TestCheck_LossProducesOneSummaryReport(t *testing.T) {
 
 	report := reports[0]
 	assert.Equal(t, IssueName, report.IssueName)
-	assert.Equal(t, logshared.Source, report.Source)
+	assert.Equal(t, logsissue.Source, report.Source)
 	// Literal: the backend dedups on this ID, so its format must not drift.
 	assert.Equal(t, "log-data-lost-after-rotation:66fb977456191da5", report.IssueID)
 
