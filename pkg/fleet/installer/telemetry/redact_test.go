@@ -31,7 +31,14 @@ func TestRedactURL(t *testing.T) {
 		{name: "no scheme, @ only in fragment", in: "registry.example.com#user@example.com", want: "registry.example.com#user@example.com"},
 		{name: "no scheme, @ only in path", in: "registry.example.com/agent@sha256:abc", want: "registry.example.com/agent@sha256:abc"},
 		{name: "host and port only", in: "proxy.example.com:3128", want: "proxy.example.com:3128"},
+		{name: "ipv4 and port only", in: "10.0.0.1:3128", want: "10.0.0.1:3128"},
+		{name: "ipv6 and port only", in: "[::1]:3128", want: "[::1]:3128"},
+		{name: "no scheme, ipv4 with credentials", in: "user:s3cret@10.0.0.1:3128", want: "xxxxx@10.0.0.1:3128"},
+		{name: "no scheme, numeric user with ipv4", in: "123:s3cret@10.0.0.1:3128", want: "xxxxx@10.0.0.1:3128"},
+		{name: "no scheme, ipv6 with credentials", in: "user:s3cret@[::1]:3128", want: "xxxxx@[::1]:3128"},
+		{name: "scheme-relative with credentials", in: "//user:s3cret@proxy.example.com:3128", want: "//xxxxx@proxy.example.com:3128"},
 		{name: "unparseable", in: "http://user:s3cret@proxy.example.com:port", want: "invalid"},
+		{name: "unparseable without scheme", in: "10.0.0.1:port", want: "invalid"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.want, RedactURL(tc.in))

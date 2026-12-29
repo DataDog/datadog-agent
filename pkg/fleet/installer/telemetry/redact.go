@@ -12,6 +12,16 @@ import (
 
 const redactedUserInfo = "xxxxx"
 
+func hasSchemeOrAuthority(u string) bool {
+	if strings.HasPrefix(u, "//") {
+		return true
+	}
+	if i := strings.Index(u, "://"); i >= 0 {
+		return strings.IndexAny(u[:i], "/?#") < 0
+	}
+	return false
+}
+
 // RedactURL returns u with any user info replaced, so it can be recorded in
 // telemetry. The whole user info is replaced, not only the password, because
 // tokens are often passed as the user name. Empty input stays empty; input that
@@ -20,27 +30,27 @@ func RedactURL(u string) string {
 	if u == "" {
 		return ""
 	}
-	parsed, err := url.Parse(u)
+	// Without a scheme, url.Parse misparses or rejects valid authorities:
+	// "10.0.0.1:3128" and "[::1]:3128" fail to parse, "user:pass@host:port"
+	// parses as scheme "user", and "token@host/path" parses as a path.
+	// Prepending "//" lets url.Parse treat the leading segment as an authority.
+	toParse := u
+	prepended := false
+	if !hasSchemeOrAuthority(u) {
+		toParse = "//" + u
+		prepended = true
+	}
+	parsed, err := url.Parse(toParse)
 	if err != nil {
 		return "invalid"
 	}
 	if parsed.User != nil {
 		parsed.User = url.User(redactedUserInfo)
-		return parsed.String()
-	}
-	// Without a scheme, url.Parse does not find the user info: "user:pass@host:port"
-	// parses as scheme "user", and "token@host/path" parses as a path. The installer
-	// accepts scheme-less values (for example registry overrides), so redact
-	// anything before an "@" in the leading host part.
-	if parsed.Host == "" {
-		// The host part ends at the first path, query, or fragment delimiter.
-		end := strings.IndexAny(u, "/?#")
-		if end < 0 {
-			end = len(u)
+		redacted := parsed.String()
+		if prepended {
+			return strings.TrimPrefix(redacted, "//")
 		}
-		if at := strings.LastIndex(u[:end], "@"); at >= 0 {
-			return redactedUserInfo + "@" + u[at+1:]
-		}
+		return redacted
 	}
 	return u
 }
