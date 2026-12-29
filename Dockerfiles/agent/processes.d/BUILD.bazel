@@ -2,6 +2,7 @@
 
 exports_files(
     [
+        "aio/.procmgr-default",
         "aio/datadog-agent-data-plane.yaml",
         "aio/datadog-agent-otel.yaml",
         "aio/datadog-agent-par.yaml",

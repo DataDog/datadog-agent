@@ -37,6 +37,8 @@ func TestDockerPARSplitSuite(t *testing.T) {
 
 	e2e.Run(t, suite, e2e.WithProvisioner(awsdocker.Provisioner(
 		awsdocker.WithRunOptions(scendocker.WithAgentOptions(
+			// This suite checks the s6 split topology. The default entrypoint now runs dd-procmgrd.
+			dockeragentparams.WithAgentServiceEnvVariable("ENTRYPOINT", pulumi.String("s6-all-in-one")),
 			dockeragentparams.WithAgentServiceEnvVariable("DD_PRIVATE_ACTION_RUNNER_ENABLED", pulumi.String("true")),
 			dockeragentparams.WithAgentServiceEnvVariable("DD_PRIVATE_ACTION_RUNNER_SPLIT_ENABLED", pulumi.String("true")),
 			dockeragentparams.WithAgentServiceEnvVariable("DD_PM_SOCKET_PATH", pulumi.String("/opt/datadog-agent/run/dd-procmgrd.sock")),
@@ -60,7 +62,7 @@ func (s *dockerPARSplitSuite) TestAllInOneTopologyExecutesTask() {
 	pid := strings.TrimSpace(s.Env().RemoteHost.MustExecute(
 		"docker inspect -f '{{.State.Pid}}' datadog-agent"))
 	comm := strings.TrimSpace(s.Env().RemoteHost.MustExecute("cat /proc/" + pid + "/comm"))
-	s.Equal("s6-svscan", comm, "the default entrypoint's main process should be s6-svscan")
+	s.Equal("s6-svscan", comm, "the s6-all-in-one entrypoint's main process should be s6-svscan")
 	_, stderr, err := s.Env().Docker.Client.ExecuteCommandStdoutStdErr("datadog-agent", "/par-probe.sh")
 	s.Require().NoError(err, stderr)
 

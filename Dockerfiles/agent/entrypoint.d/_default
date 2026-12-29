@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# s6 starts the data-plane service next to the core Agent, and S6_KEEP_ENV passes this environment
-# to every service, so data_plane.enabled defaults to true for all of them. Not when the image has
-# no runnable data-plane service, or a down file holds it stopped.
-if [[ -f /etc/services.d/data-plane/run && -x /etc/services.d/data-plane/run && ! -e /etc/services.d/data-plane/down ]]; then
-    export DOCKER_DD_DATA_PLANE_SUPERVISED=true
+# agent-ddot copies these entrypoints onto an older base that already has dd-procmgrd and
+# processes.d/aio for opt-in supervision. The marker ships with the catalog that matches
+# this entrypoint, so that base stays on s6.
+if [[ -x /opt/datadog-agent/embedded/bin/dd-procmgrd && -f /opt/datadog-agent/embedded/bin/dd-procmgrd && -f /opt/datadog-agent/processes.d/aio/.procmgr-default ]]; then
+  exec /opt/entrypoints/procmgr-all-in-one
 fi
-
-exec /init
+exec /opt/entrypoints/s6-all-in-one
