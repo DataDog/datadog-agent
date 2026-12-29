@@ -2207,3 +2207,76 @@ func TestWorkloadProfile_LoadLegacyProfileFiltersInstanceTags(t *testing.T) {
 		"pod_name:live-pod", "container_id:" + liveCID,
 	}, dumps[wpTag1].dump.GetTags())
 }
+
+// An instance first seen without an image_tag falls back to "latest", then upgrades to its
+// resolved image_tag once a subsequent event supplies it, while a genuine image_tag:latest stays pinned.
+func TestWorkloadProfile_FallbackLatestInstanceUpgradesToResolvedImageTag(t *testing.T) {
+	m, handler, anomalies := newWPDumpManager(t)
+	now := time.Now()
+
+	fallbackCID := fmt.Sprintf("%064x", 70)
+	fallbackCG := m.resolvers.CGroupResolver.Add(model.CGroupContext{
+		CGroupID:      containerutils.CGroupID("/docker/" + fallbackCID),
+		CGroupPathKey: model.PathKey{Inode: 7001, MountID: 1},
+	})
+	require.Equal(t, containerutils.ContainerID(fallbackCID), fallbackCG.GetContainerID())
+
+	// First event has image_name and instance tags, but no image_tag yet -> falls back to "latest".
+	evNoTag := wpOpen("", now, "/tmp/no-tag", "pod_name:upgraded-pod", "container_id:"+fallbackCID)
+	evNoTag.ProcessCacheEntry.ContainerContext.ContainerID = containerutils.ContainerID(fallbackCID)
+	evNoTag.ProcessCacheEntry.CGroup = fallbackCG.GetCGroupContext()
+	evNoTag.ProcessCacheEntry.ContainerContext.Tags = []string{
+		"image_name:" + testImageName,
+		"pod_name:upgraded-pod",
+		"container_id:" + fallbackCID,
+	}
+
+	p := wpInsert(t, m, evNoTag)
+	latestTags, ok := p.GetVersionContextTags("latest")
+	require.True(t, ok)
+	assert.Contains(t, latestTags, "pod_name:upgraded-pod")
+	assert.Contains(t, latestTags, "container_id:"+fallbackCID)
+
+	// Genuine "latest" container stays attached to "latest".
+	realLatestCID := fmt.Sprintf("%064x", 71)
+	realLatestCG := m.resolvers.CGroupResolver.Add(model.CGroupContext{
+		CGroupID:      containerutils.CGroupID("/docker/" + realLatestCID),
+		CGroupPathKey: model.PathKey{Inode: 7002, MountID: 1},
+	})
+	require.Equal(t, containerutils.ContainerID(realLatestCID), realLatestCG.GetContainerID())
+	evRealLatest := wpOpen("latest", now.Add(time.Second), "/tmp/real-latest", "pod_name:real-latest-pod", "container_id:"+realLatestCID)
+	evRealLatest.ProcessCacheEntry.ContainerContext.ContainerID = containerutils.ContainerID(realLatestCID)
+	evRealLatest.ProcessCacheEntry.CGroup = realLatestCG.GetCGroupContext()
+	wpInsert(t, m, evRealLatest)
+
+	// Subsequent event for fallbackCID resolves image_tag to wpTag1 -> instance upgrades from fallback to wpTag1.
+	evResolved := wpOpen(wpTag1, now.Add(2*time.Second), "/tmp/resolved", "pod_name:upgraded-pod", "container_id:"+fallbackCID)
+	evResolved.ProcessCacheEntry.ContainerContext.ContainerID = containerutils.ContainerID(fallbackCID)
+	evResolved.ProcessCacheEntry.CGroup = fallbackCG.GetCGroupContext()
+	m.onEventTagsResolved(evResolved)
+
+	v1Tags, ok := p.GetVersionContextTags(wpTag1)
+	require.True(t, ok)
+	assert.Contains(t, v1Tags, "pod_name:upgraded-pod")
+	assert.Contains(t, v1Tags, "container_id:"+fallbackCID)
+	assert.NotContains(t, v1Tags, "pod_name:real-latest-pod")
+
+	latestTags, ok = p.GetVersionContextTags("latest")
+	require.True(t, ok)
+	assert.NotContains(t, latestTags, "pod_name:upgraded-pod")
+	assert.Contains(t, latestTags, "pod_name:real-latest-pod")
+
+	// Anomaly emitted on evResolved carries the upgraded instance's tags.
+	require.NotEmpty(t, *anomalies)
+	lastAnomaly := (*anomalies)[len(*anomalies)-1]
+	assert.Contains(t, lastAnomaly.SecurityProfileContext.Tags, "pod_name:upgraded-pod")
+
+	// Dumps carry each instance's tags on its resolved image tag only.
+	m.persistAllProfiles()
+	dumps := handler.byTag()
+	require.Contains(t, dumps, wpTag1)
+	require.Contains(t, dumps, "latest")
+	assert.Contains(t, dumps[wpTag1].dump.GetTags(), "pod_name:upgraded-pod")
+	assert.NotContains(t, dumps["latest"].dump.GetTags(), "pod_name:upgraded-pod")
+	assert.Contains(t, dumps["latest"].dump.GetTags(), "pod_name:real-latest-pod")
+}
