@@ -591,6 +591,61 @@ use_http: true
 	require.Equal(t, 1, clientsCreated)
 }
 
+// failingLogoutTransport fails every logout request and passes the others through
+type failingLogoutTransport struct {
+	pathCountingTransport
+}
+
+func (rt *failingLogoutTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Path == "/logout" {
+		rt.mu.Lock()
+		rt.paths[req.URL.Path]++
+		rt.mu.Unlock()
+		return &http.Response{
+			StatusCode: http.StatusInternalServerError,
+			Body:       http.NoBody,
+			Header:     http.Header{},
+			Request:    req,
+		}, nil
+	}
+	return rt.pathCountingTransport.RoundTrip(req)
+}
+
+func TestRunLogoutFailureDoesNotBlockNextRun(t *testing.T) {
+	deps := createDeps(t)
+	senderManager := deps.Demultiplexer
+
+	// language=yaml
+	rawInstanceConfig := []byte(`
+vmanage_endpoint: sdwan.test
+username: admin
+password: 'test-password'
+use_http: true
+`)
+
+	id := checkid.BuildID(CheckName, integration.FakeConfigHash, rawInstanceConfig, []byte(``))
+	sender := mocksender.NewMockSenderWithSenderManager(id, senderManager)
+	sender.SetupAcceptAll()
+
+	transport := &failingLogoutTransport{pathCountingTransport{next: client.NewMockAPITransport(), paths: map[string]int{}}}
+	originalNewClient := newClient
+	newClient = func(endpoint, username, password string, useHTTP bool, options ...client.ClientOptions) (*client.Client, error) {
+		return client.NewClient(endpoint, username, password, useHTTP, append(options, client.WithTransport(transport))...)
+	}
+	defer func() { newClient = originalNewClient }()
+
+	chk := newCheck()
+	err := chk.Configure(senderManager, integration.FakeConfigHash, rawInstanceConfig, []byte(``), "test", "provider")
+	require.NoError(t, err)
+
+	for run := 1; run <= 2; run++ {
+		// A failed logout is only logged, and the next run logs in again
+		require.NoError(t, chk.Run())
+		require.Equal(t, run, transport.count("/j_security_check"))
+		require.Equal(t, run, transport.count("/logout"))
+	}
+}
+
 func TestRunRecreatesClientWhenCAFileChanges(t *testing.T) {
 	deps := createDeps(t)
 	senderManager := deps.Demultiplexer

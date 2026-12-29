@@ -168,6 +168,10 @@ func TestLogout(t *testing.T) {
 	require.NoError(t, client.Logout(context.Background()))
 	require.Equal(t, 1, logoutHandler.numberOfCalls())
 	require.Empty(t, client.token)
+	require.False(t, client.sessionOpen)
+	serverURL, err := url.Parse(server.URL)
+	require.NoError(t, err)
+	require.Empty(t, client.httpClient.Jar.Cookies(serverURL))
 
 	// Already logged out: no second request
 	require.NoError(t, client.Logout(context.Background()))
@@ -218,6 +222,46 @@ func TestLogoutError(t *testing.T) {
 	require.ErrorContains(t, client.Logout(context.Background()), "logout failed, status code: 500")
 	// Auth state is cleared anyway so the next call logs in again
 	require.Empty(t, client.token)
+	require.False(t, client.sessionOpen)
+}
+
+func TestLogoutErrorDoesNotBlockNextLogin(t *testing.T) {
+	mux := http.NewServeMux()
+	loginHandler := newHandler(func(w http.ResponseWriter, _ *http.Request, _ int32) {
+		http.SetCookie(w, &http.Cookie{Name: "JSESSIONID", Value: "session", Path: "/"})
+		w.WriteHeader(http.StatusOK)
+	})
+	mux.HandleFunc("/j_security_check", loginHandler.Func)
+	mux.HandleFunc("/dataservice/client/token", tokenHandler)
+	logoutHandler := newHandler(func(w http.ResponseWriter, _ *http.Request, _ int32) {
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	mux.HandleFunc("/logout", logoutHandler.Func)
+	mux.HandleFunc("/dataservice/device", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte("{}"))
+	})
+
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	client, err := testClient(server)
+	require.NoError(t, err)
+	serverURL, err := url.Parse(server.URL)
+	require.NoError(t, err)
+
+	for i := 1; i <= 2; i++ {
+		// Every call logs in again, even though the previous logout failed
+		_, err = client.GetDevices(context.Background())
+		require.NoError(t, err)
+		require.Equal(t, i, loginHandler.numberOfCalls())
+
+		require.ErrorContains(t, client.Logout(context.Background()), "logout failed, status code: 500")
+		require.Equal(t, i, logoutHandler.numberOfCalls())
+		require.Empty(t, client.token)
+		require.False(t, client.sessionOpen)
+		require.Empty(t, client.httpClient.Jar.Cookies(serverURL))
+	}
 }
 
 func TestLogoutPartialLogin(t *testing.T) {
@@ -254,6 +298,7 @@ func TestLogoutPartialLogin(t *testing.T) {
 
 	require.NoError(t, client.Logout(context.Background()))
 	require.Equal(t, 1, logoutHandler.numberOfCalls())
+	require.False(t, client.sessionOpen)
 	// The next login starts without the cookie of the closed session
 	require.Empty(t, client.httpClient.Jar.Cookies(serverURL))
 
