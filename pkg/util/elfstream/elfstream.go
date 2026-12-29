@@ -50,6 +50,10 @@ const (
 	// maxSectionNameLen bounds each section name, so sections sharing one long
 	// name can't make the name scan quadratic. Real names are far shorter.
 	maxSectionNameLen = 4 << 10
+	// maxMarkerOffsets bounds the string-table offsets kept for marker names.
+	// Real tables have one or two: the name itself, and rarely a longer name
+	// ending like it.
+	maxMarkerOffsets = 64
 )
 
 // StreamSection supplies a section's bytes as a range, read only while writing.

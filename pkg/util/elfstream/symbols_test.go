@@ -72,13 +72,20 @@ func TestELFStreamReplacesSuffixSharedSymbolNames(t *testing.T) {
 			strtab := append([]byte{0}, bytes.Repeat([]byte{'x'}, prefixLength)...)
 			nameOffset := len(strtab)
 			strtab = append(strtab, "go:func.*\x00"...)
+			// The Go linker doesn't share suffixes: a longer name can end like
+			// the marker without being it.
+			longerNameOffset := len(strtab)
+			strtab = append(strtab, "example.com/app/go:func.*\x00"...)
 			symtabOffset := binary.LittleEndian.Uint64(input[shdrOffset(9)+shOffsetField:])
+			binary.LittleEndian.PutUint32(input[symtabOffset+symSize:], uint32(longerNameOffset))
 			binary.LittleEndian.PutUint32(input[symtabOffset+2*symSize:], uint32(nameOffset))
 			input = withPayload(t, input, 8, strtab, nil)
 			_, ef := exportELF(t, input, goFuncOptions())
 			symbols, err := ef.Symbols()
 			require.NoError(t, err)
 			require.Len(t, symbols, 2, "replace the suffix-shared symbol, do not append a duplicate")
+			require.Equal(t, "example.com/app/go:func.*", symbols[0].Name)
+			require.Equal(t, uint64(0x401000), symbols[0].Value, "leave the longer name's symbol unchanged")
 			require.Equal(t, "go:func.*", symbols[1].Name)
 			require.Equal(t, uint64(0x600000), symbols[1].Value)
 			require.Equal(t, ".gofunc", ef.Sections[symbols[1].Section].Name)
@@ -130,10 +137,12 @@ func TestELFStreamRejectsInvalidMarkers(t *testing.T) {
 		"null_section":    {opts: marker(func(sym *StreamSymbol) { sym.Section = "" })},
 		"before_section":  {opts: marker(func(sym *StreamSymbol) { sym.Value = 0x401000 - 1 })},
 		"after_section":   {opts: marker(func(sym *StreamSymbol) { sym.Value = end + 1 })},
-		// The name appears twice, once as a suffix; no symbol needs to reference it.
+		// More strings end with the name than a real table has; no symbol needs
+		// to reference them.
 		"repeated_name": {
 			input: func(t *testing.T, input []byte) []byte {
-				return withPayload(t, input, 8, []byte("\x00go:func.*\x00x.go:func.*\x00"), nil)
+				strtab := append([]byte{0}, strings.Repeat("x.go:func.*\x00", maxMarkerOffsets+1)...)
+				return withPayload(t, input, 8, strtab, nil)
 			},
 			opts:        goFuncOptions(),
 			unsupported: true,

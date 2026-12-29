@@ -130,10 +130,11 @@ func (s *ELFStream) getSymbolTables() (*outputSection, *outputSection, error) {
 
 // findMarkerOffsets returns the string-table offsets that name a marker.
 // A name can be the suffix of a longer string, so every string's suffix is
-// checked.
+// checked. Every match is kept: the Go linker doesn't share suffixes, so a
+// longer name such as example.com/app/runtime.text can end like a marker
+// without being it. patchMarkerSymbols matches st_name exactly.
 func (s *ELFStream) findMarkerOffsets(ctx context.Context, strtab *outputSection, markers map[string]safeelf.Sym64, longestMarker int) (map[uint32]string, error) {
 	markerOffsets := make(map[uint32]string)
-	markerFound := make(map[string]bool, len(markers))
 	if strtab.inputSize == 0 {
 		return markerOffsets, nil
 	}
@@ -176,12 +177,11 @@ func (s *ELFStream) findMarkerOffsets(ctx context.Context, strtab *outputSection
 			if !bytes.HasSuffix(suffix, []byte(name)) {
 				continue
 			}
-			// A marker name appears once in real string tables. A crafted table
-			// repeating it would otherwise grow markerOffsets with its size.
-			if markerFound[name] {
-				return nil, unsupported("%q appears more than once in the symbol string table", name)
+			// A crafted table repeating a name would otherwise grow
+			// markerOffsets with its size.
+			if len(markerOffsets) == maxMarkerOffsets {
+				return nil, unsupported("more than %d symbol names end with a marker name", maxMarkerOffsets)
 			}
-			markerFound[name] = true
 			markerOffsets[uint32(nulOffset-uint64(len(name)))] = name
 		}
 		chunkTail = chunkTail[:0]
