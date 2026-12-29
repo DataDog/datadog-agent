@@ -14,6 +14,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	observer "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
+	"github.com/DataDog/datadog-agent/pkg/metrics"
+	"github.com/DataDog/datadog-agent/pkg/tagset"
 )
 
 func makeSortedScanValues(values []float64) []scanIndexedValue {
@@ -247,4 +249,128 @@ func TestCalmSeriesGateLifecycleAndCheckSleeping(t *testing.T) {
 	assert.True(t, gate.IsSleeping(refC))
 	gate.Reset()
 	assert.False(t, gate.IsSleeping(refC))
+}
+
+type fallbackOnlyStorageReader struct {
+	observer.StorageReader
+}
+
+func TestTimeSeriesStorage_CheckCalmBounds_MultiSampleCounter(t *testing.T) {
+	storage := newTimeSeriesStorage()
+	key := uint64(4242)
+	res := storage.AddWithKeyAndHostComposite("test", "cnt.metric", "", 10.0, 10, tagset.CompositeTags{}, key, metrics.CountType)
+	ref := res.Ref
+
+	// First sample in t=11 is 5 (below bound [8, 12]); second sample brings sum to 10 (inside).
+	storage.AddWithKeyAndHostComposite("test", "cnt.metric", "", 5.0, 11, tagset.CompositeTags{}, key, metrics.CountType)
+	entries := []calmSleepEntry{{
+		ref:           ref,
+		low:           8,
+		high:          12,
+		lastCheckedTS: 10,
+		ttl:           10,
+		mode:          calmMAD,
+	}}
+	// Advance at dataTime=10: t=11 is not visible yet, so partial sample 5 must not wake.
+	assert.Equal(t, 0, storage.CheckCalmBounds(entries, 10))
+	assert.Equal(t, calmWakeNone, entries[0].wakeReason)
+
+	storage.AddWithKeyAndHostComposite("test", "cnt.metric", "", 5.0, 11, tagset.CompositeTags{}, key, metrics.CountType)
+	storage.AddWithKeyAndHostComposite("test", "cnt.metric", "", 15.0, 12, tagset.CompositeTags{}, key, metrics.CountType)
+
+	// At dataTime=11, counter sum is 10 -> stays asleep.
+	assert.Equal(t, 0, storage.CheckCalmBounds(entries, 11))
+	assert.Equal(t, calmWakeNone, entries[0].wakeReason)
+	assert.Equal(t, int64(11), entries[0].lastCheckedTS)
+	assert.Equal(t, 1, entries[0].sleepPoints)
+
+	// At dataTime=12, counter sum is 15 -> wakes on bound.
+	assert.Equal(t, 1, storage.CheckCalmBounds(entries, 12))
+	assert.Equal(t, calmWakeBound, entries[0].wakeReason)
+}
+
+func TestTimeSeriesStorage_CheckCalmBounds_MultiSampleGauge(t *testing.T) {
+	storage := newTimeSeriesStorage()
+	key := uint64(4343)
+	res := storage.AddWithKeyAndHostComposite("test", "gauge.metric", "", 100.0, 10, tagset.CompositeTags{}, key, metrics.GaugeType)
+	ref := res.Ref
+
+	// Transient spike 200 + 0 in t=11 averages to 100 (inside [95, 105]).
+	storage.AddWithKeyAndHostComposite("test", "gauge.metric", "", 200.0, 11, tagset.CompositeTags{}, key, metrics.GaugeType)
+	storage.AddWithKeyAndHostComposite("test", "gauge.metric", "", 0.0, 11, tagset.CompositeTags{}, key, metrics.GaugeType)
+	entries := []calmSleepEntry{{
+		ref:           ref,
+		low:           95,
+		high:          105,
+		lastCheckedTS: 10,
+		ttl:           10,
+		mode:          calmMAD,
+	}}
+	assert.Equal(t, 0, storage.CheckCalmBounds(entries, 11))
+	assert.Equal(t, calmWakeNone, entries[0].wakeReason)
+	assert.Equal(t, int64(11), entries[0].lastCheckedTS)
+	assert.Equal(t, 1, entries[0].sleepPoints)
+}
+
+func TestTimeSeriesStorage_CheckCalmBounds_ReplayPreloaded(t *testing.T) {
+	storage := newTimeSeriesStorage()
+	var ref observer.SeriesRef
+	for ts := int64(10); ts <= 15; ts++ {
+		val := 50.0
+		if ts == 13 {
+			val = 80.0
+		}
+		ref = storage.Add("ns", "replay.metric", val, ts, nil).Ref
+	}
+
+	entries := []calmSleepEntry{{
+		ref:           ref,
+		low:           45,
+		high:          55,
+		lastCheckedTS: 10,
+		ttl:           40,
+		mode:          calmMAD,
+	}}
+
+	assert.Equal(t, 0, storage.CheckCalmBounds(entries, 11))
+	assert.Equal(t, 0, storage.CheckCalmBounds(entries, 12))
+	assert.Equal(t, 1, storage.CheckCalmBounds(entries, 13))
+	assert.Equal(t, calmWakeBound, entries[0].wakeReason)
+	assert.Equal(t, int64(13), entries[0].lastCheckedTS)
+}
+
+func TestTimeSeriesStorage_CheckCalmBounds_FallbackParity(t *testing.T) {
+	storage := newTimeSeriesStorage()
+	var refCalm, refBound, refTTL observer.SeriesRef
+	for ts := int64(10); ts <= 16; ts++ {
+		refCalm = storage.Add("ns", "parity.calm", 100, ts, nil).Ref
+		boundVal := 100.0
+		if ts == 14 {
+			boundVal = 120.0
+		}
+		refBound = storage.Add("ns", "parity.bound", boundVal, ts, nil).Ref
+		refTTL = storage.Add("ns", "parity.ttl", 50, ts, nil).Ref
+	}
+
+	cfg := DefaultCalmSeriesGateConfig()
+	cfg.TTL = 3
+	fastGate := NewCalmSeriesGate(cfg, 0, 4)
+	fallbackGate := NewCalmSeriesGate(cfg, 0, 4)
+	fallbackReader := fallbackOnlyStorageReader{StorageReader: storage}
+
+	for _, gate := range []*CalmSeriesGate{fastGate, fallbackGate} {
+		gate.PutToSleep(refCalm, calmSleepBounds{low: 100, high: 100, ttl: 0, mode: calmConst}, 10)
+		gate.PutToSleep(refBound, calmSleepBounds{low: 95, high: 105, ttl: 10, mode: calmMAD}, 10)
+		gate.PutToSleep(refTTL, calmSleepBounds{low: 45, high: 55, ttl: 3, mode: calmMAD}, 10)
+	}
+
+	for ts := int64(11); ts <= 16; ts++ {
+		fastGate.CheckSleeping(storage, ts)
+		fallbackGate.CheckSleeping(fallbackReader, ts)
+		assert.Equal(t, fallbackGate.IsSleeping(refCalm), fastGate.IsSleeping(refCalm), "ts=%d", ts)
+		assert.Equal(t, fallbackGate.IsSleeping(refBound), fastGate.IsSleeping(refBound), "ts=%d", ts)
+		assert.Equal(t, fallbackGate.IsSleeping(refTTL), fastGate.IsSleeping(refTTL), "ts=%d", ts)
+	}
+
+	assert.Equal(t, fallbackGate.drainTelemetry(), fastGate.drainTelemetry())
 }

@@ -346,6 +346,24 @@ func (gate *CalmSeriesGate) CheckSleeping(storage observer.StorageReader, dataTi
 	if gate == nil || !gate.enabled || len(gate.entries) == 0 {
 		return
 	}
+	if checker, ok := storage.(calmBoundsChecker); ok {
+		wokeCount := checker.CheckCalmBounds(gate.entries, dataTime)
+		if wokeCount == 0 {
+			gate.skippedUpdates.Add(uint64(len(gate.entries)))
+			return
+		}
+		for idx := 0; idx < len(gate.entries); {
+			reason := gate.entries[idx].wakeReason
+			if reason != calmWakeNone {
+				gate.recordWakeup(reason)
+				gate.removeAtIndex(idx)
+				continue
+			}
+			gate.skippedUpdates.Add(1)
+			idx++
+		}
+		return
+	}
 	for idx := 0; idx < len(gate.entries); {
 		entry := &gate.entries[idx]
 		woke := false
