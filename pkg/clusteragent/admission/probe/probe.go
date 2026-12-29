@@ -45,6 +45,9 @@ type Probe struct {
 
 	healthPlatform healthplatformdef.Component
 
+	// wasLeader is whether this instance led on the previous tick. Only used by Run.
+	wasLeader bool
+
 	stats Stats
 }
 
@@ -169,9 +172,7 @@ func (p *Probe) Run(ctx context.Context) {
 	log.Infof("Admission controller probe is now active (namespace=%s, interval=%s)", p.namespace, p.interval)
 
 	// Run the first probe immediately, then on the configured interval.
-	if p.isLeaderFunc() {
-		p.runProbe(ctx)
-	}
+	p.tick(ctx)
 
 	ticker := time.NewTicker(p.interval)
 	defer ticker.Stop()
@@ -182,11 +183,24 @@ func (p *Probe) Run(ctx context.Context) {
 			log.Info("Stopping admission controller probe")
 			return
 		case <-ticker.C:
-			if !p.isLeaderFunc() {
-				continue
-			}
-			p.runProbe(ctx)
+			p.tick(ctx)
 		}
+	}
+}
+
+// tick probes while this instance is the leader. On leadership loss it
+// resolves the health issue, since the new leader cannot resolve an issue it
+// never reported; the new leader reports it again if the probe still fails.
+// It resolves nothing on shutdown.
+func (p *Probe) tick(ctx context.Context) {
+	if p.isLeaderFunc() {
+		p.wasLeader = true
+		p.runProbe(ctx)
+		return
+	}
+	if p.wasLeader && ctx.Err() == nil {
+		p.wasLeader = false
+		p.clearHealthIssue()
 	}
 }
 
