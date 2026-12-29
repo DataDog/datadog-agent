@@ -339,6 +339,7 @@ namespace Datadog.CustomActions.Native
         {
             return HasWin32Error(error, 1051) || // ERROR_DEPENDENT_SERVICES_RUNNING
                    HasWin32Error(error, ErrorServiceDoesNotExist) ||
+                   HasWin32Error(error, 1061) || // ERROR_SERVICE_CANNOT_ACCEPT_CTRL
                    HasWin32Error(error, 1062);   // ERROR_SERVICE_NOT_ACTIVE
         }
 

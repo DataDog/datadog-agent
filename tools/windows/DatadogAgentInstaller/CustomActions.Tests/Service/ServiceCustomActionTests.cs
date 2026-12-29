@@ -20,8 +20,8 @@ namespace CustomActions.Tests.Service
         [Theory]
         [InlineData(1051, true)]  // ERROR_DEPENDENT_SERVICES_RUNNING
         [InlineData(1060, true)]  // ERROR_SERVICE_DOES_NOT_EXIST
+        [InlineData(1061, true)]  // ERROR_SERVICE_CANNOT_ACCEPT_CTRL
         [InlineData(1062, true)]  // ERROR_SERVICE_NOT_ACTIVE
-        [InlineData(1061, false)] // ERROR_SERVICE_CANNOT_ACCEPT_CTRL
         [InlineData(109, false)]  // ERROR_BROKEN_PIPE
         [InlineData(5, false)]    // access denied
         public void OnlyRetryDependencyStateErrors(int errorCode, bool expected)
@@ -40,6 +40,7 @@ namespace CustomActions.Tests.Service
         [Theory]
         [InlineData(1051)]
         [InlineData(1060)]
+        [InlineData(1061)]
         [InlineData(1062)]
         public void RetryStopAfterDependencyStateChanges(int errorCode)
         {
@@ -91,6 +92,7 @@ namespace CustomActions.Tests.Service
         [Theory]
         [InlineData(ServiceControllerStatus.Stopped, 1060)]
         [InlineData(ServiceControllerStatus.StopPending, 1051)]
+        [InlineData(ServiceControllerStatus.StopPending, 1061)]
         [InlineData(ServiceControllerStatus.Stopped, 1062)]
         public void DoNotRetryParentAlreadyStoppingAfterDependencyError(ServiceControllerStatus status, int code)
         {
@@ -120,7 +122,6 @@ namespace CustomActions.Tests.Service
         }
 
         [Theory]
-        [InlineData(1061)]
         [InlineData(109)]
         [InlineData(5)]
         public void DoNotRetryOtherStopErrors(int code)
