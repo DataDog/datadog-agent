@@ -343,7 +343,7 @@ func TestMultilineParserLimit(t *testing.T) {
 	lineHandler := NewMockLineHandler()
 	lineParser := NewMultiLineParser(lineHandler, timeout, p, contentLenLimit)
 
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		logMessage := message.NewMessage([]byte(header+line), nil, "", 0)
 		lineParser.process(logMessage, 7+len(line))
 	}
@@ -353,7 +353,7 @@ func TestMultilineParserLimit(t *testing.T) {
 
 	// oversized chunks: raw content (no flag bytes), IsTruncated=true
 	// SingleLineHandler adds ...TRUNCATED... markers downstream
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		msg := <-lineHandler.ch
 		assert.Equal(t, line, string(msg.GetContent()))
 		assert.True(t, msg.ParsingExtra.IsTruncated)

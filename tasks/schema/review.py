@@ -33,7 +33,7 @@ _MAX_UNFOLDED_ROWS = 30
 # Values longer than this are named but not shown, like descriptions.
 _MAX_VALUE_LENGTH = 40
 
-_RENAMED_FROM_DOC = "https://datadoghq.dev/datadog-agent/reference/agent-schema/keywords/#renamed_from"
+_RENAMED_FROM_DOC = "https://datadoghq.dev/datadog-agent/impl/framework/config/reference/keyword/#renamed_from"
 
 # Exit code of schema.post-review-comments when the PR head is a newer commit: its pipeline posts the comments.
 STALE_PIPELINE_EXIT_CODE = 3

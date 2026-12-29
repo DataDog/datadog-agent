@@ -314,6 +314,14 @@ func fetchFromFlare(t *testing.T, flare flare.Flare) map[string]string {
 	return otelflares
 }
 
+// telemetryResource returns conf's service::telemetry::resource map, or nil if it has none.
+func telemetryResource(conf map[string]any) map[string]any {
+	service, _ := conf["service"].(map[string]any)
+	telemetry, _ := service["telemetry"].(map[string]any)
+	resource, _ := telemetry["resource"].(map[string]any)
+	return resource
+}
+
 func validateConfigs(t *testing.T, expectedCfg string, actualCfg string) {
 	var actualConfRaw map[string]any
 	require.NoError(t, yaml.Unmarshal([]byte(actualCfg), &actualConfRaw))
@@ -348,6 +356,19 @@ func validateConfigs(t *testing.T, expectedCfg string, actualCfg string) {
 	if ddExtExpected, ok := expsExpected["datadog/dd-autoconfigured"]; ok {
 		delete(ddExtExpected.(map[string]any), "hostname")
 	}
+
+	// The converter sets k8s.cluster.name in the telemetry resource from the Agent's cluster_name,
+	// which is the per-run kind cluster name. Validate it is non-empty, then remove it from both sides.
+	if resource := telemetryResource(actualConfRaw); resource != nil {
+		if clusterName, ok := resource["k8s.cluster.name"]; ok {
+			assert.NotEmpty(t, clusterName, "k8s.cluster.name in service::telemetry::resource should be set from cluster_name")
+			delete(resource, "k8s.cluster.name")
+		}
+	}
+	if resource := telemetryResource(expectedConfRaw); resource != nil {
+		delete(resource, "k8s.cluster.name")
+	}
+
 	expectedCfgBytes, err := yaml.Marshal(expectedConfRaw)
 	require.NoError(t, err)
 	expectedCfg = string(expectedCfgBytes)

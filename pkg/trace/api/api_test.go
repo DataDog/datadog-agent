@@ -9,6 +9,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -203,11 +205,9 @@ func TestServerShutdown(t *testing.T) {
 	wg := &sync.WaitGroup{}
 
 	// Send requests to both TCP and UDS endpoints
-	for i := 0; i < 50; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for n := 0; n < 200; n++ {
+	for range 50 {
+		wg.Go(func() {
+			for range 200 {
 				// Send to TCP endpoint
 				req, _ := http.NewRequest("POST", fmt.Sprintf("http://%s/v0.4/traces", receiver.Addr()), bytes.NewReader(bts))
 				req.Header.Set("Content-Type", "application/msgpack")
@@ -224,7 +224,7 @@ func TestServerShutdown(t *testing.T) {
 					resp.Body.Close()
 				}
 			}
-		}()
+		})
 	}
 
 	time.Sleep(100 * time.Millisecond)
@@ -1501,6 +1501,90 @@ func TestHandleStats(t *testing.T) {
 	})
 }
 
+func TestHandleStatsDecodeBounds(t *testing.T) {
+	t.Run("string length beyond body", func(t *testing.T) {
+		rcv := newTestReceiverFromConfig(newTestReceiverConfig())
+		mockProcessor := new(mockStatsProcessor)
+		rcv.statsProcessor = mockProcessor
+
+		const declared = 256 << 20
+		payload := msgp.AppendMapHeader(nil, 1)
+		payload = msgp.AppendString(payload, "Hostname")
+		payload = append(payload, 0xdb) // str32
+		payload = binary.BigEndian.AppendUint32(payload, declared)
+		payload = append(payload, "host"...)
+
+		var before, after runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&before)
+		rec := httptest.NewRecorder()
+		rcv.handleStats(rec, httptest.NewRequest(http.MethodPost, "/v0.6/stats", bytes.NewReader(payload)))
+		runtime.ReadMemStats(&after)
+
+		assert.Equal(t, http.StatusBadRequest, rec.Code)
+		gotp, _, _, _ := mockProcessor.Got()
+		assert.Nil(t, gotp)
+		assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(declared/8))
+	})
+	t.Run("body over limit with unknown length", func(t *testing.T) {
+		cfg := newTestReceiverConfig()
+		cfg.MaxRequestBytes = 16
+		rcv := newTestReceiverFromConfig(cfg)
+		mockProcessor := new(mockStatsProcessor)
+		rcv.statsProcessor = mockProcessor
+
+		payload, err := testutil.StatsPayloadSample().MarshalMsg(nil)
+		require.NoError(t, err)
+		require.Greater(t, int64(len(payload)), cfg.MaxRequestBytes)
+
+		req := httptest.NewRequest(http.MethodPost, "/v0.6/stats", bytes.NewReader(payload))
+		req.ContentLength = -1
+		rec := httptest.NewRecorder()
+		rcv.handleStats(rec, req)
+
+		assert.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
+		gotp, _, _, _ := mockProcessor.Got()
+		assert.Nil(t, gotp)
+	})
+	t.Run("content length over limit", func(t *testing.T) {
+		payload, err := testutil.StatsPayloadSample().MarshalMsg(nil)
+		require.NoError(t, err)
+		cfg := newTestReceiverConfig()
+		cfg.MaxRequestBytes = int64(len(payload))
+		rcv := newTestReceiverFromConfig(cfg)
+		mockProcessor := new(mockStatsProcessor)
+		rcv.statsProcessor = mockProcessor
+
+		body := bytes.NewReader(payload)
+		req := httptest.NewRequest(http.MethodPost, "/v0.6/stats", body)
+		req.ContentLength = cfg.MaxRequestBytes + 1
+		rec := httptest.NewRecorder()
+		rcv.handleStats(rec, req)
+
+		assert.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
+		assert.Equal(t, len(payload), body.Len(), "body should not be read")
+		gotp, _, _, _ := mockProcessor.Got()
+		assert.Nil(t, gotp)
+	})
+	t.Run("body at limit", func(t *testing.T) {
+		p := testutil.StatsPayloadSample()
+		payload, err := p.MarshalMsg(nil)
+		require.NoError(t, err)
+		cfg := newTestReceiverConfig()
+		cfg.MaxRequestBytes = int64(len(payload))
+		rcv := newTestReceiverFromConfig(cfg)
+		mockProcessor := new(mockStatsProcessor)
+		rcv.statsProcessor = mockProcessor
+
+		rec := httptest.NewRecorder()
+		rcv.handleStats(rec, httptest.NewRequest(http.MethodPost, "/v0.6/stats", bytes.NewReader(payload)))
+
+		assert.Equal(t, http.StatusOK, rec.Code)
+		gotp, _, _, _ := mockProcessor.Got()
+		assert.True(t, proto.Equal(p, gotp), "payload did not match")
+	})
+}
+
 func TestStatsKeepaliveIdleTimeout(t *testing.T) {
 	// When IdleTimeout is unset, Go falls back to ReadTimeout for keepalive connections.
 	// Tracers reuse connections across their ~10s stats flush interval, so IdleTimeout
@@ -1595,9 +1679,7 @@ func TestClientComputedStatsHeader(t *testing.T) {
 				req.Header.Set(header.ComputedStats, "false")
 			}
 			var wg sync.WaitGroup
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				resp, err := http.DefaultClient.Do(req)
 				if err != nil {
 					t.Error(err)
@@ -1608,7 +1690,7 @@ func TestClientComputedStatsHeader(t *testing.T) {
 					t.Error(resp.StatusCode)
 					return
 				}
-			}()
+			})
 			timeout := time.After(time.Second)
 			for {
 				select {
@@ -1672,7 +1754,7 @@ func TestHandleTraces(t *testing.T) {
 	// response recorder
 	handler := receiver.handleWithVersion(v04, receiver.handleTraces)
 
-	for n := 0; n < 10; n++ {
+	for n := range 10 {
 		// consume the traces channel without doing anything
 		select {
 		case <-receiver.outV1:
@@ -1758,7 +1840,7 @@ func TestHandleTraces(t *testing.T) {
 		req.Header.Set(header.Lang, "go")
 
 		// Create a context with a very short timeout to trigger the context cancellation
-		ctx, cancel := context.WithTimeout(context.Background(), 1*time.Nanosecond)
+		ctx, cancel := context.WithTimeout(t.Context(), 1*time.Nanosecond)
 		defer cancel()
 		req = req.WithContext(ctx)
 
@@ -1811,7 +1893,7 @@ func TestHandleTraces(t *testing.T) {
 		req.Header.Set(header.Lang, "python")
 
 		// Create a context with a very short timeout
-		ctx, cancel := context.WithTimeout(context.Background(), 1*time.Nanosecond)
+		ctx, cancel := context.WithTimeout(t.Context(), 1*time.Nanosecond)
 		defer cancel()
 		req = req.WithContext(ctx)
 
@@ -1884,9 +1966,7 @@ func TestClientComputedTopLevel(t *testing.T) {
 				req.Header.Set(header.ComputedTopLevel, "yes")
 			}
 			var wg sync.WaitGroup
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				resp, err := http.DefaultClient.Do(req)
 				if err != nil {
 					t.Error(err)
@@ -1897,7 +1977,7 @@ func TestClientComputedTopLevel(t *testing.T) {
 					t.Error(resp.StatusCode)
 					return
 				}
-			}()
+			})
 			timeout := time.After(time.Second)
 			for {
 				select {
@@ -2097,10 +2177,10 @@ func buildV05Payload(b *testing.B, nTraces, nSpansPerChunk int) []byte {
 		14: "_sampling_priority_v1",
 	}
 	traces := make([][][12]interface{}, nTraces)
-	for t := 0; t < nTraces; t++ {
+	for t := range nTraces {
 		rootID := uint64(t*nSpansPerChunk + 1)
 		spans := make([][12]interface{}, nSpansPerChunk)
-		for s := 0; s < nSpansPerChunk; s++ {
+		for s := range nSpansPerChunk {
 			spanID := uint64(t*nSpansPerChunk + s + 1)
 			parentID := rootID
 			if s == 0 {
@@ -2149,10 +2229,10 @@ var benchIDProvider = NewIDProvider("", func(_ origindetection.OriginInfo) (stri
 func buildV04Payload(b *testing.B, nTraces, nSpansPerChunk int) []byte {
 	b.Helper()
 	traces := make(pb.Traces, nTraces)
-	for t := 0; t < nTraces; t++ {
+	for t := range nTraces {
 		rootID := uint64(t*nSpansPerChunk + 1)
 		trace := make(pb.Trace, nSpansPerChunk)
-		for s := 0; s < nSpansPerChunk; s++ {
+		for s := range nSpansPerChunk {
 			spanID := uint64(t*nSpansPerChunk + s + 1)
 			parentID := rootID
 			if s == 0 {

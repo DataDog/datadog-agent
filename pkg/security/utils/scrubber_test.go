@@ -7,9 +7,12 @@
 package utils
 
 import (
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestScrubber(t *testing.T) {
@@ -102,4 +105,58 @@ func TestScrubberAPIKeyValues(t *testing.T) {
 	}
 
 	assert.Equal(t, "curl -H DD-API-KEY: ********", scrubber.ScrubLine("curl -H DD-API-KEY: "+key))
+}
+
+func TestSensitiveValueSpansSlashFlag(t *testing.T) {
+	line := " schtasks /tn SecretSync /rp 1234"
+	word := strings.Index(line, "SecretSync")
+	flag := strings.Index(line, "/rp")
+	value := strings.Index(line, "1234")
+	matches := []sensitiveMatch{
+		{word, flag, flag + len("/rp")},
+		{flag, value, len(line)},
+	}
+	assert.Equal(t, [][2]int{{flag, flag + len("/rp")}, {value, len(line)}}, sensitiveValueSpans(line, matches))
+}
+
+func TestScrubberWindowsOptions(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("/p and /rp are sensitive words on Windows")
+	}
+	scrubber, err := NewScrubber(nil, nil)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"tasklist", "/s", "host", "/u", "svc_secret", "********", "********"},
+		scrubber.ScrubCommand([]string{"tasklist /s host /u svc_secret /p hunter2"}))
+	assert.Equal(t, []string{"/change", "/tn", "SecretSync", "********", "********"},
+		scrubber.ScrubCommand([]string{"/change", "/tn", "SecretSync", "/rp", "1234"}))
+	assert.Equal(t, []string{"/s", "host", "/u", "admin", "/p", "********"},
+		scrubber.ScrubCommand([]string{"/s", "host", "/u", "admin", "/p", "hunter2"}))
+}
+
+func TestScrubberValueSpans(t *testing.T) {
+	scrubber, err := NewScrubber(nil, nil)
+	require.NoError(t, err)
+	for _, tt := range []struct{ in, want []string }{
+		{[]string{"--password", "secret/x", "-al"}, []string{"--password", "********", "-al"}},
+		{[]string{"--password", "\"a --token b c\""}, []string{"--password", "********"}},
+		{[]string{"--password", "--secret=", "x"}, []string{"--password", "********", "x"}},
+		{[]string{"--token", "secretname", "tokenfile", "abc"}, []string{"--token", "********", "tokenfile", "********"}},
+		{[]string{"--password", "\"--api_key\"", "KEY"}, []string{"--password", "********", "********"}},
+		{[]string{"mysql --password '--token' abc"}, []string{"mysql", "--password", "********", "********"}},
+		{[]string{"--password", "\"'--token'\"", "abc"}, []string{"--password", "********", "********"}},
+		{[]string{"--password", `\"--api_key\"`, "KEY"}, []string{"--password", "********", "********"}},
+		{[]string{"mysql", "--password", "`\"--api_key`\"", "KEY"}, []string{"mysql", "--password", "********", "********"}},
+		{[]string{"\"mysql\"", "\"--password\"", "\"--api_key\"", "\"KEY\""}, []string{"\"mysql\"", "\"--password\"", "********", "********"}},
+		{[]string{"--password", "\"--api_key\"", "tokenfile", "abc"}, []string{"--password", "********", "********", "********"}},
+		{[]string{"--password", "\"secret\"", "-al"}, []string{"--password", "********", "-al"}},
+		{[]string{"--password", "--api_key", "tokenfile", "abc"}, []string{"--password", "********", "********", "********"}},
+		{[]string{"--password", "--api_key", "tokenfile", "secretname", "VALUE"}, []string{"--password", "********", "********", "********", "********"}},
+		{[]string{"--password", "secretX", "--token", "api_keyZ", "VALUE"}, []string{"--password", "********", "--token", "********", "********"}},
+		{[]string{"mysql --password --db_password KEY"}, []string{"mysql", "--password", "********", "********"}},
+		{[]string{"app", "--token", "--refresh_token", "RT"}, []string{"app", "--token", "********", "********"}},
+		{[]string{"--password", "secretX", "secretY", "tokenZ", "VALUE"}, []string{"--password", "********", "secretY", "********", "********"}},
+		{[]string{"mysql --password --token tokenfile abc"}, []string{"mysql", "--password", "********", "********", "********"}},
+	} {
+		assert.Equal(t, tt.want, scrubber.ScrubCommand(tt.in), "ScrubCommand(%q)", tt.in)
+	}
 }

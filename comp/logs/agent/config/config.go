@@ -84,7 +84,8 @@ var (
 	HTTPConnectivityFailure HTTPConnectivity = false
 )
 
-// GlobalProcessingRules returns the global processing rules to apply to all logs.
+// GlobalProcessingRules loads global rule definitions and compiles regex rules.
+// Logs setup must also compile and validate OTTL through the logs runtime.
 func GlobalProcessingRules(coreConfig pkgconfigmodel.Reader) ([]*ProcessingRule, error) {
 	var rules []*ProcessingRule
 	err := structure.UnmarshalKey(coreConfig, "logs_config.processing_rules", &rules, structure.EnableStringUnmarshal)
@@ -293,6 +294,11 @@ func UnreliableMountDrainTimeout(coreConfig pkgconfigmodel.Reader) time.Duration
 		return DefaultUnreliableMountDrainTimeout
 	}
 	return timeout
+}
+
+// QuotaEnforcementEnabled returns whether log quota enforcement is enabled.
+func QuotaEnforcementEnabled(coreConfig pkgconfigmodel.Reader) bool {
+	return coreConfig.GetBool("logs_config.quota_enforcement.enabled")
 }
 
 func buildTCPEndpoints(coreConfig pkgconfigmodel.Reader, logsConfig *LogsConfigKeys, registerCallback bool) (*Endpoints, error) {

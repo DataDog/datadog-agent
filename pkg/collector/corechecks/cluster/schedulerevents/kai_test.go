@@ -30,9 +30,9 @@ import (
 func podGroup(created time.Time) *kaiView {
 	return &kaiView{
 		KubernetesKAIPodGroup: &workloadmeta.KubernetesKAIPodGroup{
-			EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesKAIPodGroup, ID: "ns/pg"},
-			EntityMeta: workloadmeta.EntityMeta{Name: "pg", Namespace: "ns", UID: "uid-1"},
-			QueueName:  "research",
+			Kind: workloadmeta.KindKubernetesKAIPodGroup, ID: "ns/pg",
+			Name: "pg", Namespace: "ns", UID: "uid-1",
+			QueueName: "research",
 		},
 		KAIPodGroupEvents: &kubernetesresourceparsers.KAIPodGroupEvents{
 			PriorityClassName: "train",
@@ -174,7 +174,7 @@ func TestKAIAdmittedAfterEvictionWaitsFromTheEviction(t *testing.T) {
 
 func evictEvent(uid string, at time.Time, annotations map[string]string, message string) corev1.Event {
 	return corev1.Event{
-		ObjectMeta:     metav1.ObjectMeta{Annotations: annotations},
+		Annotations:    annotations,
 		InvolvedObject: corev1.ObjectReference{UID: k8stypes.UID(uid)},
 		LastTimestamp:  metav1.NewTime(at),
 		Message:        message,
@@ -279,7 +279,7 @@ func TestKAIUnsetForgetsThePodGroup(t *testing.T) {
 
 func TestKAIPendingOnSeveralNodePoolsIsSentInNodePoolOrder(t *testing.T) {
 	// Map iteration order is random, so repeat to catch an unsorted result.
-	for i := 0; i < 20; i++ {
+	for range 20 {
 		kai, out := newTestKAI(t, nil)
 		pg := podGroup(afterSeconds(5))
 		pg.SchedulingConditions = []podGroupCondition{
@@ -294,8 +294,8 @@ func TestKAIPendingOnSeveralNodePoolsIsSentInNodePoolOrder(t *testing.T) {
 		var pools []string
 		for _, e := range out.events[1:] {
 			for _, tag := range e.Tags {
-				if strings.HasPrefix(tag, "kai_nodepool:") {
-					pools = append(pools, strings.TrimPrefix(tag, "kai_nodepool:"))
+				if poolName, ok := strings.CutPrefix(tag, "kai_nodepool:"); ok {
+					pools = append(pools, poolName)
 				}
 			}
 		}

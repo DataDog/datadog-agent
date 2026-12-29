@@ -19,6 +19,7 @@ import (
 	jmxlogger "github.com/DataDog/datadog-agent/comp/agent/jmxlogger/def"
 	collector "github.com/DataDog/datadog-agent/comp/collector/collector/def"
 	etwfx "github.com/DataDog/datadog-agent/comp/etw/fx"
+	ndmrcconfig "github.com/DataDog/datadog-agent/comp/ndm/rcconfig/def"
 	networkconfigmanagement "github.com/DataDog/datadog-agent/comp/networkconfigmanagement/def"
 	traceroute "github.com/DataDog/datadog-agent/comp/networkpath/traceroute/def"
 	etwtracer "github.com/DataDog/datadog-agent/comp/trace/etwtracer/def"
@@ -101,8 +102,11 @@ import (
 //   - After starting the agent the background goroutine waits for a context from
 //     this channel, then stops the agent when the context is cancelled.
 //
+// @extraOptions
+//   - Additional fx options for the agent, e.g. core Agent-only components.
+//
 // Returns an error channel that can be used to wait for the agent to stop and get the result.
-func StartAgentWithDefaults(ctxChan <-chan context.Context) (<-chan error, error) {
+func StartAgentWithDefaults(ctxChan <-chan context.Context, extraOptions ...fx.Option) (<-chan error, error) {
 	errChan := make(chan error)
 
 	// run startAgent in an app, so that the log and config components get initialized
@@ -154,6 +158,7 @@ func StartAgentWithDefaults(ctxChan <-chan context.Context) (<-chan error, error
 			traceroute traceroute.Component,
 			healthplatformComp healthplatformdef.Component,
 			ncmComp option.Option[networkconfigmanagement.Component],
+			ndmDevices option.Option[ndmrcconfig.Component],
 			gpuReadiness *gpu.Readiness,
 
 		) error {
@@ -185,6 +190,7 @@ func StartAgentWithDefaults(ctxChan <-chan context.Context) (<-chan error, error
 				traceroute,
 				healthplatformComp,
 				ncmComp,
+				ndmDevices,
 				gpuReadiness,
 			)
 			if err != nil {
@@ -216,6 +222,7 @@ func StartAgentWithDefaults(ctxChan <-chan context.Context) (<-chan error, error
 			}),
 			getSharedFxOption(),
 			getPlatformModules(),
+			fx.Options(extraOptions...),
 		)
 		// notify caller that fx.OneShot is done
 		errChan <- err

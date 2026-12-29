@@ -8,8 +8,9 @@ package serverimpl
 import (
 	"bytes"
 	"fmt"
-	"github.com/DataDog/datadog-agent/comp/core/tagger/origindetection"
 	"time"
+
+	"github.com/DataDog/datadog-agent/comp/core/tagger/origindetection"
 )
 
 type metricType int

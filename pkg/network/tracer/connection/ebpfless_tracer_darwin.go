@@ -24,6 +24,9 @@ func nowNanoseconds() (int64, error) {
 const (
 	// the segment length to read on Darwin
 	segmentLen = 142
+	// captureHoldsTLSHello is whether captured segments are long enough to hold a TLS hello. libpcap truncates each
+	// packet to segmentLen.
+	captureHoldsTLSHello = false
 )
 
 // createPacketSource creates a Darwin-specific libpcap packet source

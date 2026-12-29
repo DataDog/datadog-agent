@@ -16,7 +16,7 @@ static_quality_gates:
         compare_to: $COMPARE_TO_BRANCH
     - when: manual
       allow_failure: true
-  extends: .dd_octo_sts
+  extends: [.dd_octo_sts, .bazel:defs:cache:progressive]
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/docker_x64$CI_IMAGE_DOCKER_X64_SUFFIX:$CI_IMAGE_DOCKER_X64
   tags: ["arch:amd64", "specific:true"]
   needs:
@@ -47,11 +47,9 @@ static_quality_gates:
     - dogstatsd_deb-arm64
     - dogstatsd_rpm-x64
     - dogstatsd_suse-x64
-    - iot_agent_deb-x64
-    - iot_agent_deb-arm64
-    - iot_agent_deb-armhf
-    - iot_agent_rpm-x64
-    - iot_agent_suse-x64
+    - iot-agent-x64
+    - iot-agent-arm64
+    - iot-agent-armhf
     - job: windows_msi_and_bosh_zip_x64-a7
       optional: true
   before_script:
@@ -98,7 +96,7 @@ manual_gate_threshold_update:
     - !reference [.on_dev_branches_with_artifact_changes_manual]
     - when: manual
       allow_failure: true
-  extends: .dd_octo_sts
+  extends: [.dd_octo_sts, .bazel:defs:cache:progressive]
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/docker_x64$CI_IMAGE_DOCKER_X64_SUFFIX:$CI_IMAGE_DOCKER_X64
   tags: ["arch:amd64", "specific:true"]
   needs:

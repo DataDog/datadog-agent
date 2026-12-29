@@ -44,37 +44,27 @@ const (
 
 var readOnlyRootFilesystemVolumes = []corev1.Volume{
 	{
-		Name: agentConfigVolumeName,
-		VolumeSource: corev1.VolumeSource{
-			EmptyDir: &corev1.EmptyDirVolumeSource{},
-		},
+		Name:     agentConfigVolumeName,
+		EmptyDir: &corev1.EmptyDirVolumeSource{},
 	},
 	{
-		Name: agentOptionsVolumeName,
-		VolumeSource: corev1.VolumeSource{
-			EmptyDir: &corev1.EmptyDirVolumeSource{},
-		},
+		Name:     agentOptionsVolumeName,
+		EmptyDir: &corev1.EmptyDirVolumeSource{},
 	},
 	{
-		Name: agentTmpVolumeName,
-		VolumeSource: corev1.VolumeSource{
-			EmptyDir: &corev1.EmptyDirVolumeSource{},
-		},
+		Name:     agentTmpVolumeName,
+		EmptyDir: &corev1.EmptyDirVolumeSource{},
 	},
 	{
-		Name: agentLogsVolumeName,
-		VolumeSource: corev1.VolumeSource{
-			EmptyDir: &corev1.EmptyDirVolumeSource{},
-		},
+		Name:     agentLogsVolumeName,
+		EmptyDir: &corev1.EmptyDirVolumeSource{},
 	},
 }
 
 var kubernetesAPILoggingVolumes = []corev1.Volume{
 	{
-		Name: agentOptionsVolumeName,
-		VolumeSource: corev1.VolumeSource{
-			EmptyDir: &corev1.EmptyDirVolumeSource{},
-		},
+		Name:     agentOptionsVolumeName,
+		EmptyDir: &corev1.EmptyDirVolumeSource{},
 	},
 }
 
@@ -106,12 +96,8 @@ var kubernetesAPILoggingVolumeMounts = []corev1.VolumeMount{
 
 var clusterCACertVolume = corev1.Volume{
 	Name: clusterCACertVolumeName,
-	VolumeSource: corev1.VolumeSource{
-		ConfigMap: &corev1.ConfigMapVolumeSource{
-			LocalObjectReference: corev1.LocalObjectReference{
-				Name: configMapCAName,
-			},
-		},
+	ConfigMap: &corev1.ConfigMapVolumeSource{
+		Name: configMapCAName,
 	},
 }
 

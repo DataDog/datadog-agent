@@ -309,7 +309,7 @@ func TestEndpointFilteringUS1FullAndUS5FilteredBatchesWithCommonProcessing(t *te
 	in <- newCheckpointedFilteringMessage(src, sourceID, "30", "c-info", message.StatusInfo)
 	in <- newCheckpointedFilteringMessage(src, sourceID, "40", "DROP_ME token=SECRET_3", message.StatusNotice)
 
-	p.Flush(context.Background())
+	p.Flush(t.Context())
 
 	require.Eventually(t, func() bool {
 		us1Msgs, _, _ := us1.snapshot()
@@ -397,7 +397,7 @@ func TestEndpointFilteringLocalTagsWithExportTagFilter(t *testing.T) {
 	noMatch.Origin.Identifier = sourceID
 	noMatch.Origin.Offset = "20"
 	in <- noMatch
-	p.Flush(context.Background())
+	p.Flush(t.Context())
 
 	require.Eventually(t, func() bool {
 		return len(us1.records()) == 2 && len(us5.records()) == 1
@@ -475,13 +475,13 @@ func TestEndpointFilteringFlushDoesNotWaitForOptionalHandoff(t *testing.T) {
 	reliable := make(chan *message.Message, 1)
 	optional := make(chan *message.Message, 1)
 	p := &RoutedProvider{
-		ctx:             context.Background(),
+		ctx:             t.Context(),
 		started:         true,
 		stopRequested:   make(chan struct{}),
 		streams:         map[string]*routedStream{"reliable": {input: reliable}},
 		optionalStreams: map[string]*routedStream{"optional": {input: optional}},
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	flushed := make(chan struct{})
 	go func() {
@@ -518,13 +518,13 @@ func TestEndpointFilteringFlushDoesNotWaitForOptionalHandoff(t *testing.T) {
 }
 
 func TestEndpointFilteringFlushOffersFinalMarkersIndependently(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	healthy := make(chan *message.Message, 1)
 	stalled := make(chan *message.Message, 1)
 	stalled <- &message.Message{}
 	p := &RoutedProvider{
-		ctx: context.Background(), endpointDefs: &routing.EndpointDefinitions{},
+		ctx: t.Context(), endpointDefs: &routing.EndpointDefinitions{},
 		stopRequested: make(chan struct{}),
 		streams: map[string]*routedStream{
 			"stalled": {input: stalled},
@@ -549,7 +549,7 @@ func TestEndpointFilteringFlushOffersFinalMarkersIndependently(t *testing.T) {
 }
 
 func TestEndpointFilteringFlushReleasesPartialBatchesDuringStalledFanout(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	progress, err := routing.NewProgress(8, &routedTestSink{})
 	require.NoError(t, err)
 	healthy := make(chan *message.Message, 1)
@@ -612,7 +612,7 @@ func TestEndpointFilteringFlushReleasesPartialBatchesDuringStalledFanout(t *test
 }
 
 func TestEndpointFilteringFlushSignalsHealthyStreamWhileAnotherSourceStalls(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	flush := make(chan struct{}, 1)
 	healthy := &routedSourceDispatch{submitted: 1, input: make(chan *message.Message)}
@@ -685,7 +685,7 @@ func TestEndpointFilteringStalledReliableSibling(t *testing.T) {
 	src := sources.NewLogSource("app", &config.LogsConfig{Type: config.FileType, Path: "/tmp/stalled-reliable.log"})
 	in, err := p.SourceInput(sourceID, 1)
 	require.NoError(t, err)
-	feedCtx, cancel := context.WithCancel(context.Background())
+	feedCtx, cancel := context.WithCancel(t.Context())
 	feedDone := make(chan struct{})
 	go func() {
 		defer close(feedDone)

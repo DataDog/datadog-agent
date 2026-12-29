@@ -70,17 +70,15 @@ type SymbolUploaderConfig struct {
 
 func DefaultSymbolUploaderConfig(profilerName string) SymbolUploaderConfig {
 	return SymbolUploaderConfig{
-		SymbolUploaderOptions: SymbolUploaderOptions{
-			Enabled:              DefaultUploadSymbols,
-			UploadDynamicSymbols: DefaultUploadDynamicSymbols,
-			UploadGoPCLnTab:      DefaultUploadGoPCLnTab,
-			UseHTTP2:             DefaultUploadSymbolsHTTP2,
-			SymbolQueryInterval:  DefaultSymbolQueryInterval,
-			DryRun:               DefaultUploadSymbolsDryRun,
-			Report: ReportConfig{
-				Interval:          DefaultReportIntervalSeconds,
-				MaxPathsPerReport: DefaultReportMaxPathsPerReport,
-			},
+		Enabled:              DefaultUploadSymbols,
+		UploadDynamicSymbols: DefaultUploadDynamicSymbols,
+		UploadGoPCLnTab:      DefaultUploadGoPCLnTab,
+		UseHTTP2:             DefaultUploadSymbolsHTTP2,
+		SymbolQueryInterval:  DefaultSymbolQueryInterval,
+		DryRun:               DefaultUploadSymbolsDryRun,
+		Report: ReportConfig{
+			Interval:          DefaultReportIntervalSeconds,
+			MaxPathsPerReport: DefaultReportMaxPathsPerReport,
 		},
 		Name:    profilerName,
 		Version: version.ProfilerVersion,

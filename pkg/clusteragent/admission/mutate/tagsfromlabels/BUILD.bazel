@@ -45,9 +45,8 @@ dd_agent_go_test(
     include_default = False,
     deps = [
         "//comp/core/config",
-        "//pkg/clusteragent/admission/mutate/common",
+        "//pkg/clusteragent/admission/mutate/common/testutil",
         "//pkg/util/cache",
-        "//pkg/util/pointer",
         "@com_github_stretchr_testify//assert",
         "@io_k8s_api//core/v1:core",
         "@io_k8s_apimachinery//pkg/apis/meta/v1:meta",

@@ -718,11 +718,9 @@ func generateTarget() ([]byte, data.TargetFileMeta) {
 	file := make([]byte, 128)
 	rand.Read(file)
 	return file, data.TargetFileMeta{
-		FileMeta: data.FileMeta{
-			Length: int64(len(file)),
-			Hashes: data.Hashes{
-				"sha256": hashSha256(file),
-			},
+		Length: int64(len(file)),
+		Hashes: data.Hashes{
+			"sha256": hashSha256(file),
 		},
 	}
 }

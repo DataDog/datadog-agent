@@ -1162,7 +1162,7 @@ func decodeDataRuns(data []byte, bytesPerCluster, totalClusters int64) ([]extent
 			return nil, errors.New("truncated data run")
 		}
 		var runLenU uint64
-		for i := 0; i < lenSz; i++ {
+		for i := range lenSz {
 			runLenU |= uint64(data[pos+i]) << (uint(i) * 8)
 		}
 		pos += lenSz
@@ -1174,7 +1174,7 @@ func decodeDataRuns(data []byte, bytesPerCluster, totalClusters int64) ([]extent
 			continue // sparse run, no offset
 		}
 		var runOff int64
-		for i := 0; i < offSz; i++ {
+		for i := range offSz {
 			runOff |= int64(data[pos+i]) << (uint(i) * 8)
 		}
 		if data[pos+offSz-1]&0x80 != 0 {

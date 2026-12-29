@@ -291,7 +291,6 @@ func KindRunFunc(ctx *pulumi.Context, env *environments.Kubernetes, params *Prov
 		})
 		var imageLoadDeps []pulumi.Resource
 		for i, img := range imagesToLoad {
-			img := img // capture for closure
 			loadCmd, loadErr := localRunner.Command(
 				fmt.Sprintf("kind-load-image-%d", i),
 				&command.Args{

@@ -120,8 +120,8 @@ func wrapInGroups(groups []string, attrs []slog.Attr) slog.Attr {
 	// Build from innermost to outermost
 	// groups[0] is outermost, groups[len-1] is innermost
 	result := attrsToAny(attrs)
-	for i := len(groups) - 1; i >= 0; i-- {
-		result = []any{slog.Group(groups[i], result...)}
+	for _, group := range slices.Backward(groups) {
+		result = []any{slog.Group(group, result...)}
 	}
 	return result[0].(slog.Attr)
 }

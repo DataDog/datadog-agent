@@ -23,7 +23,7 @@ func Test_Metrics(t *testing.T) {
 	}
 	duplicate := func(n int, r record) []record {
 		records := make([]record, n)
-		for i := 0; i < n; i++ {
+		for i := range n {
 			records[i] = r
 		}
 		return records

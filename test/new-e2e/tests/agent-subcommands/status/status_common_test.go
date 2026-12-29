@@ -100,6 +100,12 @@ func fetchAndCheckStatus(v *baseStatusSuite, expectedSections []expectedSection)
 func (v *baseStatusSuite) testDefaultInstallStatus(processAgentContain, processAgentNotContain []string, systemProbePresent bool) {
 	expectedSections := []expectedSection{
 		{
+			// A default install hands DogStatsD to the Agent Data Plane, so the core Agent shows an
+			// Agent Data Plane section instead of its own DogStatsD section.
+			name:            "Agent Data Plane",
+			shouldBePresent: true,
+		},
+		{
 			name:             `Agent \(.*\)`, // TODO: verify that the right version is output
 			shouldBePresent:  true,
 			shouldContain:    shouldContainsFips(v),
@@ -139,7 +145,7 @@ func (v *baseStatusSuite) testDefaultInstallStatus(processAgentContain, processA
 		},
 		{
 			name:            "DogStatsD",
-			shouldBePresent: true,
+			shouldBePresent: false,
 		},
 		{
 			name:             "Endpoints",

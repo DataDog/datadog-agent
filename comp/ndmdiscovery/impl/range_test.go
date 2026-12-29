@@ -169,7 +169,7 @@ func TestRangeConfigEqual(t *testing.T) {
 }
 
 func TestRangeConfigEqualCoversEveryField(t *testing.T) {
-	assert.Equal(t, 7, reflect.TypeOf(rangeConfig{}).NumField(), "a rangeConfig field was added or removed: update rangeConfig.equal and TestRangeConfigEqual")
-	assert.Equal(t, 3, reflect.TypeOf(probeParams{}).NumField(), "a probeParams field was added or removed: update probeParams.equal and TestRangeConfigEqual")
-	assert.Equal(t, 4, reflect.TypeOf(snmpParams{}).NumField(), "an snmpParams field was added or removed: update snmpParams.equal and TestRangeConfigEqual")
+	assert.Equal(t, 7, reflect.TypeFor[rangeConfig]().NumField(), "a rangeConfig field was added or removed: update rangeConfig.equal and TestRangeConfigEqual")
+	assert.Equal(t, 3, reflect.TypeFor[probeParams]().NumField(), "a probeParams field was added or removed: update probeParams.equal and TestRangeConfigEqual")
+	assert.Equal(t, 4, reflect.TypeFor[snmpParams]().NumField(), "an snmpParams field was added or removed: update snmpParams.equal and TestRangeConfigEqual")
 }

@@ -8,7 +8,6 @@
 package collectorimpl
 
 import (
-	"context"
 	"testing"
 
 	datadogextension "github.com/open-telemetry/opentelemetry-collector-contrib/extension/datadogextension"
@@ -107,17 +106,15 @@ func TestBridgedFactoryRotatesExtensionForwarder(t *testing.T) {
 	// resolver's rotation callback. Capture the collector logger the forwarder logs through.
 	core, logs := observer.New(zapcore.InfoLevel)
 	set := extension.Settings{
-		ID: component.NewID(ddExtType),
-		TelemetrySettings: component.TelemetrySettings{
-			Logger:         zap.New(core),
-			MeterProvider:  noopmetric.NewMeterProvider(),
-			TracerProvider: nooptrace.NewTracerProvider(),
-			Resource:       pcommon.NewResource(),
-		},
-		BuildInfo: component.NewDefaultBuildInfo(),
+		ID:             component.NewID(ddExtType),
+		Logger:         zap.New(core),
+		MeterProvider:  noopmetric.NewMeterProvider(),
+		TracerProvider: nooptrace.NewTracerProvider(),
+		Resource:       pcommon.NewResource(),
+		BuildInfo:      component.NewDefaultBuildInfo(),
 	}
 
-	ext, err := factory.Create(context.Background(), set, cfg)
+	ext, err := factory.Create(t.Context(), set, cfg)
 	require.NoError(t, err)
 	require.NotNil(t, ext)
 

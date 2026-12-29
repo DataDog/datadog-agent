@@ -20,17 +20,15 @@ import (
 
 func TestResolveCoreV1PodOwner(t *testing.T) {
 	t.Run("no owner references returns false", func(t *testing.T) {
-		pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "default"}}
+		pod := &corev1.Pod{Namespace: "default"}
 		_, ok := resolveCoreV1PodOwner(pod)
 		assert.False(t, ok)
 	})
 
 	t.Run("deployment owner is filtered out", func(t *testing.T) {
 		pod := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace:       "default",
-				OwnerReferences: []metav1.OwnerReference{{Kind: kubernetes.DeploymentKind, Name: "nginx"}},
-			},
+			Namespace:       "default",
+			OwnerReferences: []metav1.OwnerReference{{Kind: kubernetes.DeploymentKind, Name: "nginx"}},
 		}
 		_, ok := resolveCoreV1PodOwner(pod)
 		assert.False(t, ok)
@@ -38,10 +36,8 @@ func TestResolveCoreV1PodOwner(t *testing.T) {
 
 	t.Run("replicaset owner is returned", func(t *testing.T) {
 		pod := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace:       "default",
-				OwnerReferences: []metav1.OwnerReference{{Kind: kubernetes.ReplicaSetKind, Name: "nginx-bcdfg"}},
-			},
+			Namespace:       "default",
+			OwnerReferences: []metav1.OwnerReference{{Kind: kubernetes.ReplicaSetKind, Name: "nginx-bcdfg"}},
 		}
 		key, ok := resolveCoreV1PodOwner(pod)
 		assert.True(t, ok)
@@ -54,7 +50,7 @@ func TestResolveCoreV1PodOwner(t *testing.T) {
 func TestResolveWLMPodOwner(t *testing.T) {
 	t.Run("no owners returns false", func(t *testing.T) {
 		pod := &workloadmeta.KubernetesPod{
-			EntityMeta: workloadmeta.EntityMeta{Namespace: "default"},
+			Namespace: "default",
 		}
 		_, ok := resolveWLMPodOwner(pod)
 		assert.False(t, ok)
@@ -62,8 +58,8 @@ func TestResolveWLMPodOwner(t *testing.T) {
 
 	t.Run("deployment owner is filtered out", func(t *testing.T) {
 		pod := &workloadmeta.KubernetesPod{
-			EntityMeta: workloadmeta.EntityMeta{Namespace: "default"},
-			Owners:     []workloadmeta.KubernetesPodOwner{{Kind: kubernetes.DeploymentKind, Name: "nginx"}},
+			Namespace: "default",
+			Owners:    []workloadmeta.KubernetesPodOwner{{Kind: kubernetes.DeploymentKind, Name: "nginx"}},
 		}
 		_, ok := resolveWLMPodOwner(pod)
 		assert.False(t, ok)
@@ -71,8 +67,8 @@ func TestResolveWLMPodOwner(t *testing.T) {
 
 	t.Run("replicaset owner is returned", func(t *testing.T) {
 		pod := &workloadmeta.KubernetesPod{
-			EntityMeta: workloadmeta.EntityMeta{Namespace: "default"},
-			Owners:     []workloadmeta.KubernetesPodOwner{{Kind: kubernetes.ReplicaSetKind, Name: "nginx-bcdfg"}},
+			Namespace: "default",
+			Owners:    []workloadmeta.KubernetesPodOwner{{Kind: kubernetes.ReplicaSetKind, Name: "nginx-bcdfg"}},
 		}
 		key, ok := resolveWLMPodOwner(pod)
 		assert.True(t, ok)

@@ -9,6 +9,7 @@ import collections
 import html
 
 from compliance.license_inventory import licenses
+from compliance.license_inventory.declared import MISMATCH_STATUSES
 
 _CATEGORY_TITLES = (
     (licenses.STRONG_COPYLEFT, "Strong copyleft", "strong"),
@@ -138,12 +139,12 @@ def _group_rows(rows):
     """Merges rows that differ only in their in-repo target."""
     groups = collections.OrderedDict()
     for r in rows:
-        key = (r["external_target"], r["license"], r["files"], r["evidence"])
+        key = (r["external_target"], r["license"], r["status"], r["files"], r["evidence"])
         groups.setdefault(key, []).append(r["in_repo_target"])
     return groups
 
 
-def render(roots, units, rows, unscanned, generated):
+def render(roots, units, rows, unscanned, generated, conjunctions=()):
     """Returns the page. generated: a short date/time string shown on the page."""
     targets_by_cat = collections.defaultdict(set)
     for r in rows:
@@ -165,8 +166,9 @@ def render(roots, units, rows, unscanned, generated):
     out.append(
         '<p class="lede">What the source files of the external code these targets build into say about '
         "their own licenses. A file with no license statement inherits the nearest LICENSE or COPYING file "
-        "of its repository. Code used only as a build tool is left out. This is an inventory, not a legal "
-        "opinion.</p>"
+        "of its repository. Where we declared the license of a dependency with license(), that declaration "
+        "is taken as reviewed: only copyleft declarations and code that disagrees with them are listed. "
+        "Code used only as a build tool is left out. This is an inventory, not a legal opinion.</p>"
     )
     out.append('<p class="roots">{} · generated {}</p>'.format(" ".join(_e(r) for r in roots), _e(generated)))
     out.append("</header>")
@@ -177,7 +179,9 @@ def render(roots, units, rows, unscanned, generated):
         ("Files scanned", files_scanned, ""),
         ("Strong copyleft targets", len(targets_by_cat[licenses.STRONG_COPYLEFT]), "strong"),
         ("Weak copyleft targets", len(targets_by_cat[licenses.WEAK_COPYLEFT]), "weak"),
+        ("Targets with a license() declaration", sum(1 for u in units.values() if u.get("declared")), ""),
         ("Unscanned binary targets", len(unscanned), ""),
+        ("Files with AND in their SPDX tag", len(conjunctions), ""),
     ):
         out.append('<div class="stat {}"><dt>{}</dt><dd>{}</dd></div>'.format(cls, _e(label), f"{value:,}"))
     out.append("</dl>")
@@ -187,8 +191,21 @@ def render(roots, units, rows, unscanned, generated):
         '<input id="filter" type="search" placeholder="Target, license, file or in-repo target" autocomplete="off"></div>'
     )
 
-    for cat, title, slug in _CATEGORY_TITLES:
-        groups = _group_rows([r for r in rows if r["category"] == cat])
+    mismatches = [r for r in rows if r["status"] in MISMATCH_STATUSES]
+    sections = [
+        (title, slug, [r for r in rows if r["category"] == cat and r["status"] not in MISMATCH_STATUSES], "")
+        for cat, title, slug in _CATEGORY_TITLES
+    ]
+    sections.append(
+        (
+            "Declarations that disagree with the code",
+            "mismatch",
+            mismatches,
+            "A license() declaration names one license, but its text or a built file's own header names another.",
+        )
+    )
+    for title, slug, section_rows, lede in sections:
+        groups = _group_rows(section_rows)
         out.append("<section>")
         out.append(
             f'<h2>{_e(title)} <span class="count" data-count-for="t-{slug}" data-total="{len(groups)}">'
@@ -197,19 +214,63 @@ def render(roots, units, rows, unscanned, generated):
         if not groups:
             out.append('<p class="empty">None found.</p></section>')
             continue
+        if lede:
+            out.append(f'<p class="lede">{_e(lede)}</p>')
         out.append(f'<div class="table-wrap"><table id="t-{slug}"><thead><tr>')
         out.append(
-            "<th>External target</th><th>Licenses found</th><th>Files</th><th>Evidence</th><th>Lowest in-repo targets</th>"
+            "<th>External target</th><th>Licenses found</th><th>Status</th><th>Files</th><th>Evidence</th>"
+            "<th>Lowest in-repo targets</th>"
         )
         out.append("</tr></thead><tbody>")
-        for (target, expr, files, evidence), includers in groups.items():
+        for (target, expr, status, files, evidence), includers in groups.items():
             out.append(
-                '<tr><td class="target mono">{}</td><td>{}</td><td class="files mono">{}</td>'
-                '<td class="evidence">{}</td><td>{}</td></tr>'.format(
-                    _e(target), _license_pills(expr), _e(files), _e(evidence), _list_or_details(includers, "targets")
+                '<tr><td class="target mono">{}</td><td>{}</td><td class="evidence">{}</td>'
+                '<td class="files mono">{}</td><td class="evidence">{}</td><td>{}</td></tr>'.format(
+                    _e(target),
+                    _license_pills(expr),
+                    _e(status),
+                    _e(files),
+                    _e(evidence),
+                    _list_or_details(includers, "targets"),
                 )
             )
         out.append("</tbody></table></div></section>")
+
+    suspect = sum(r["suspect"] for r in conjunctions)
+    out.append("<section>")
+    out.append(
+        '<h2>Files whose SPDX tag joins licenses with AND <span class="count" data-count-for="t-and" '
+        f'data-total="{len(conjunctions)}">{len(conjunctions)} rows</span></h2>'
+    )
+    if not conjunctions:
+        out.append('<p class="empty">None.</p>')
+    else:
+        out.append(
+            '<p class="lede">AND means every license applies to the file. A license() declaration still '
+            "decides the target's findings, so these files are listed for review. A permissive license "
+            "joined with a copyleft one is suspect: either the tag is wrong, or the copyleft license "
+            f"applies whatever we declared. {suspect} of these are suspect and listed first.</p>"
+        )
+        out.append('<div class="table-wrap"><table id="t-and"><thead><tr>')
+        out.append(
+            "<th>External target</th><th>File</th><th>Expression</th><th>Suspect</th><th>Declared</th>"
+            "<th>Lowest in-repo targets</th></tr></thead><tbody>"
+        )
+        for r in conjunctions:
+            out.append(
+                '<tr><td class="target mono">{}</td><td class="files mono">{}</td><td>{}</td><td>{}</td>'
+                "<td>{}</td><td>{}</td></tr>".format(
+                    _e(r["external_target"]),
+                    _e(r["file"]),
+                    _license_pills(", ".join(licenses.expression_ids(r["expression"])))
+                    + f'<div class="mono">{_e(r["expression"])}</div>',
+                    "yes" if r["suspect"] else "",
+                    _e(r["declared"]),
+                    _list_or_details(r["in_repo_target"].split(", "), "targets"),
+                )
+            )
+        out.append("</tbody></table></div>")
+    out.append("</section>")
 
     out.append("<section>")
     out.append(

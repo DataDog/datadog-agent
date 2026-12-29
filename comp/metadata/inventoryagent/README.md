@@ -51,7 +51,7 @@ The payload is a JSON dict with the following fields
 - `hostname` - **string**: the hostname of the agent as shown on the status page.
 - `uuid` - **string**: a unique identifier of the agent, used in case the hostname is empty.
 - `timestamp` - **int**: the timestamp when the payload was created.
-- `files_metadata` - **dict of string to object**: the scrubbed contents of the configuration files, keyed by their
+- `agent_files_metadata` - **dict of string to object**: the scrubbed contents of the configuration files, keyed by their
   full file path. Only present when `inventories_configuration_enabled` is true. It contains at most 4 files: the main
   `datadog.yaml`, the `system-probe.yaml` in use, and the `security-agent.yaml` and `application_monitoring.yaml` files
   next to `datadog.yaml`. Files that can't be read or scrubbed are skipped and the field is omitted when no file is found. YAML
@@ -361,7 +361,7 @@ Here an example of an inventory payload (`application_monitoring_config` is the 
         "application_monitoring_config": "YXBtX2NvbmZpZ3VyYXRpb25fZGVmYXVsdDoKICBERF9QUk9GSUxJTkdfRU5BQkxFRDogdHJ1ZQ==",
         "application_monitoring_config_fleet": null
     },
-    "files_metadata": {
+    "agent_files_metadata": {
         "/etc/datadog-agent/datadog.yaml": {
             "raw_config": "api_key: '***************************aaaa'\nsite: datadoghq.com\nlogs_config:\n  api_key: ENC[logs_api_key]\n",
             "hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
@@ -384,12 +384,12 @@ Here an example of an inventory payload (`application_monitoring_config` is the 
 ### Secret declarations in configuration files
 
 This metadata is intended to support Fleet Automation for VM-based Agents and only
-covers configuration files reported in `files_metadata`. Secrets supplied only
+covers configuration files reported in `agent_files_metadata`. Secrets supplied only
 through other configuration sources, such as environment variables or Kubernetes
 Autodiscovery annotations, are not included. It is not a complete inventory of
 secrets in the effective configuration.
 
-Each `files_metadata[filename].secrets` array describes the secret declarations in
+Each `agent_files_metadata[filename].secrets` array describes the secret declarations in
 that file. Entries have `kind` (`enc` or `raw`), `path` (a dotted path relative to the file,
 including list indexes), and, for ENC declarations, `handle`. For example,
 `{"kind":"enc","path":"instances.0.password","handle":"db_password"}`.

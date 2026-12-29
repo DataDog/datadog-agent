@@ -33,7 +33,7 @@ func runScript(t *testing.T, script, dir string, opts ...interp.RunnerOption) (s
 // (nil leaves stdin unset, matching a script invoked with no piped input).
 func runScriptStdin(t *testing.T, script, dir string, stdin io.Reader, opts ...interp.RunnerOption) (string, string, int) {
 	t.Helper()
-	return runScriptCtx(context.Background(), t, script, dir, stdin, opts...)
+	return runScriptCtx(t.Context(), t, script, dir, stdin, opts...)
 }
 
 func runScriptCtx(ctx context.Context, t *testing.T, script, dir string, stdin io.Reader, opts ...interp.RunnerOption) (string, string, int) {
@@ -59,8 +59,7 @@ func runScriptCtx(ctx context.Context, t *testing.T, script, dir string, stdin i
 	runErr := runner.Run(ctx, prog)
 	exitCode := 0
 	if runErr != nil {
-		var es interp.ExitStatus
-		if errors.As(runErr, &es) {
+		if es, ok := errors.AsType[interp.ExitStatus](runErr); ok {
 			exitCode = int(es)
 		} else if ctx.Err() == nil {
 			t.Fatalf("unexpected error: %v", runErr)

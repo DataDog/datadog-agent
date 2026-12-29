@@ -109,7 +109,7 @@ func TestObserverResetConfiguresLogTimeBuckets(t *testing.T) {
 		}, StorageConfig{}))
 		obs.engine.IngestLog("logs", &logObs{timestampMs: 1000, content: "error request failed"})
 		obs.engine.Advance(10)
-		series := obs.engine.storage.AllSeries("log_metrics_extractor", observerdef.AggregateAverage)
+		series := obs.engine.storage.AllSeries("log_metrics_extractor")
 		require.Len(t, series, 1)
 		if test.enabled {
 			require.Equal(t, []observerdef.Point{{Timestamp: 5, Value: 1}, {Timestamp: 10, Value: 0}}, series[0].Points)
@@ -129,11 +129,11 @@ func TestSeriesDetectorAdapter_DoesNotReemitOutputsWithoutNewData(t *testing.T) 
 		}},
 	})
 
-	first := adapter.Detect(storage, 100, observerdef.DetectionFilter{Aggregations: []observerdef.Aggregate{observerdef.AggregateAverage}})
+	first := adapter.Detect(storage, 100, observerdef.DetectionFilter{})
 	if len(first.Anomalies) != 1 {
 		t.Fatalf("expected 1 anomaly on first detect, got %d", len(first.Anomalies))
 	}
-	second := adapter.Detect(storage, 101, observerdef.DetectionFilter{Aggregations: []observerdef.Aggregate{observerdef.AggregateAverage}})
+	second := adapter.Detect(storage, 101, observerdef.DetectionFilter{})
 	if len(second.Anomalies) != 0 {
 		t.Fatalf("expected 0 anomalies without new data, got %d", len(second.Anomalies))
 	}
@@ -149,14 +149,14 @@ func TestSeriesDetectorAdapter_ResetClearsVisibleCountCache(t *testing.T) {
 		}},
 	})
 
-	first := adapter.Detect(storage, 100, observerdef.DetectionFilter{Aggregations: []observerdef.Aggregate{observerdef.AggregateAverage}})
+	first := adapter.Detect(storage, 100, observerdef.DetectionFilter{})
 	if len(first.Anomalies) != 1 {
 		t.Fatalf("expected 1 anomaly on first detect, got %d", len(first.Anomalies))
 	}
 
 	adapter.Reset()
 
-	afterReset := adapter.Detect(storage, 100, observerdef.DetectionFilter{Aggregations: []observerdef.Aggregate{observerdef.AggregateAverage}})
+	afterReset := adapter.Detect(storage, 100, observerdef.DetectionFilter{})
 	if len(afterReset.Anomalies) != 1 {
 		t.Fatalf("expected 1 anomaly after reset, got %d", len(afterReset.Anomalies))
 	}

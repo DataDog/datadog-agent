@@ -440,15 +440,16 @@ mod startup_stop {
     }
 
     /// Sends SIGTERM while startup is blocked on `fifo`, and returns the daemon's exit status. The
-    /// FIFO is released only after the watcher logs the signal, so the start pass sees the stop
-    /// first.
+    /// FIFO is released only after the daemon exits, so the stop must end the run while the gate
+    /// read is still blocked.
     fn stop_during_startup(daemon: &mut DaemonHandle, fifo: &mut BlockedFifo) -> ExitStatus {
         daemon.send_signal(Signal::SIGTERM);
         assert_logged(daemon, "received SIGTERM");
-        fifo.release();
-        daemon
+        let status = daemon
             .wait_for_exit(TIMEOUT)
-            .expect("daemon did not exit after SIGTERM")
+            .expect("daemon did not exit after SIGTERM while the gate read was blocked");
+        fifo.release();
+        status
     }
 
     /// Asserts a daemon that exited with `code` logged its stop once and its final line.
@@ -500,7 +501,7 @@ mod startup_stop {
         // Disarm once the child is gone, so a failed assertion cannot signal a reused PID.
         kill_earlier.disarm();
         assert_stopped_with(&daemon, status, 0);
-        // The gate opened, so "gated" would have started without the check after the gate read.
+        // The gate read was still blocked when the daemon exited, so "gated" must not have started.
         assert_eq!(
             daemon.count_log_matches("[gated] spawned"),
             0,
@@ -541,6 +542,37 @@ mod startup_stop {
             daemon.count_log_matches("stop requested during startup"),
             1,
             "the pending stop should end the start pass"
+        );
+    }
+
+    /// A FIFO environment file is refused at once, so the critical process fails to start and the
+    /// daemon exits with the spawn failure code without waiting for a writer.
+    #[test]
+    fn test_cli_daemon_critical_env_file_fifo_fails_the_start() {
+        let env = TestEnv::new();
+        let env_file = env.env_root().join("env.fifo");
+        test_helpers::make_fifo(&env_file);
+        let config = test_helpers::true_config_with(&format!(
+            "auto_start: true\nexit_with_supervisor: true\nenvironment_file: {}\n",
+            env_file.display()
+        ));
+        let env = env.with_config("critical", &config);
+        let mut daemon = start_daemon(&env);
+
+        let status = daemon
+            .wait_for_exit(TIMEOUT)
+            .expect("daemon did not exit after a FIFO environment file");
+        assert_eq!(status.code(), Some(1), "unexpected exit status {status:?}");
+        assert_logged(&daemon, "dd-procmgrd stopped (exit code 1)");
+        assert_eq!(
+            daemon.count_log_matches("critical process failed to start"),
+            1,
+            "the FIFO should fail the critical start"
+        );
+        assert_eq!(
+            daemon.count_log_matches("[critical] spawned"),
+            0,
+            "critical process started with a FIFO environment file"
         );
     }
 }

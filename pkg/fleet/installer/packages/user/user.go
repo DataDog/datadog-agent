@@ -164,8 +164,7 @@ func ensureGroup(ctx context.Context, groupName string) (err error) {
 	if err == nil {
 		return nil
 	}
-	var unknownGroupError user.UnknownGroupError
-	if !errors.As(err, &unknownGroupError) {
+	if _, ok := errors.AsType[user.UnknownGroupError](err); !ok {
 		log.Warnf("error looking up %s group: %v", groupName, err)
 	}
 	err = telemetry.CommandContext(ctx, "groupadd", "--force", "--system", groupName).Run()
@@ -184,8 +183,7 @@ func ensureUser(ctx context.Context, userName string, installPath string) (err e
 	if err == nil {
 		return nil
 	}
-	var unknownUserError user.UnknownUserError
-	if !errors.As(err, &unknownUserError) {
+	if _, ok := errors.AsType[user.UnknownUserError](err); !ok {
 		log.Warnf("error looking up %s user: %v", userName, err)
 	}
 	err = telemetry.CommandContext(ctx, "useradd", "--system", "--shell", "/usr/sbin/nologin", "--home", installPath, "--no-create-home", "--no-user-group", "-g", "dd-agent", "dd-agent").Run()

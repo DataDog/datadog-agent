@@ -23,8 +23,19 @@ type DeviceProvider struct {
 	peeringScanner *PeeringScanner
 }
 
+// DeviceProviderOption configures a DeviceProvider.
+type DeviceProviderOption func(*DeviceProvider)
+
+// WithSwitchLookup configures how DeviceProvider resolves switch PCI BDFs to
+// gpu_fabric_switch IDs.
+func WithSwitchLookup(lookup SwitchLookup) DeviceProviderOption {
+	return func(dp *DeviceProvider) {
+		dp.peeringScanner.SetSwitchLookup(lookup)
+	}
+}
+
 // NewDeviceProvider creates a ResourceProvider for gpu_device resources.
-func NewDeviceProvider(deviceCache safenvml.DeviceCache, options Options) (*DeviceProvider, error) {
+func NewDeviceProvider(deviceCache safenvml.DeviceCache, options Options, opts ...DeviceProviderOption) (*DeviceProvider, error) {
 	if deviceCache == nil {
 		return nil, errors.New("GPU device cache is nil")
 	}
@@ -39,6 +50,11 @@ func NewDeviceProvider(deviceCache safenvml.DeviceCache, options Options) (*Devi
 	// fresh scan without running O(GPUs²) NVML calls on every collection.
 	dp.peeringScanner = NewPeeringScanner(bp.options.RefreshInterval)
 	dp.BaseProvider = bp
+	for _, opt := range opts {
+		if opt != nil {
+			opt(dp)
+		}
+	}
 	return dp, nil
 }
 

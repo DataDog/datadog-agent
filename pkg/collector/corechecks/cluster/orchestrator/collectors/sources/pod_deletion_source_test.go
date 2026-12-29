@@ -43,11 +43,9 @@ type testParams struct {
 
 func (p *testParams) createPod(name, namespace string) *corev1.Pod {
 	return &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            name,
-			Namespace:       namespace,
-			ResourceVersion: p.getFakeStore().Update(),
-		},
+		Name:            name,
+		Namespace:       namespace,
+		ResourceVersion: p.getFakeStore().Update(),
 	}
 }
 
@@ -107,9 +105,7 @@ func (s *PodDeletionSourceTestSuite) SetupTest() {
 	p.fakeClient.PrependReactor("list", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
 		p.recorder.RecordAction(action)
 		podList := &corev1.PodList{
-			ListMeta: metav1.ListMeta{
-				ResourceVersion: p.getFakeStore().ResourceVersion(),
-			},
+			ResourceVersion: p.getFakeStore().ResourceVersion(),
 		}
 		return true, podList, nil
 	})
@@ -120,7 +116,7 @@ func (s *PodDeletionSourceTestSuite) SetupTest() {
 		return true, p.getFakeWatcher(), nil
 	})
 
-	p.watcher = NewPodDeletionSource(p.fakeClient)
+	p.watcher = NewPodDeletionSource(p.fakeClient, metav1.NamespaceAll)
 	_, err := p.watcher.AddEventHandler(cache.ResourceEventHandlerFuncs{
 		DeleteFunc: func(obj interface{}) { p.podChan <- obj.(*corev1.Pod) },
 	})
@@ -323,10 +319,8 @@ func (s *PodDeletionSourceTestSuite) TestHandlesNonPodDeleteEvent() {
 
 	// Send a delete event with a non-pod object
 	sa := &corev1.ServiceAccount{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "service-account-name-1",
-			Namespace: "service-account-namespace-1",
-		},
+		Name:      "service-account-name-1",
+		Namespace: "service-account-namespace-1",
 	}
 	p.getFakeWatcher().Delete(sa)
 
@@ -361,7 +355,7 @@ func (s *PodDeletionSourceTestSuite) TestResourceVersionAdvances() {
 
 // TestRegistrationHasSynced verifies that a handler registration can be used like the registration of an informer.
 func (s *PodDeletionSourceTestSuite) TestRegistrationHasSynced() {
-	registration, err := NewPodDeletionSource(fake.NewSimpleClientset()).AddEventHandler(cache.ResourceEventHandlerFuncs{})
+	registration, err := NewPodDeletionSource(fake.NewSimpleClientset(), metav1.NamespaceAll).AddEventHandler(cache.ResourceEventHandlerFuncs{})
 	s.Require().NoError(err)
 	s.True(registration.HasSynced())
 	s.True(cache.IsDone(registration.HasSyncedChecker()))

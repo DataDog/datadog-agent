@@ -42,7 +42,7 @@ func BuildAgentKey(keys ...string) string {
 	// one character too high as we do not trail keys with a '/' but the
 	// logic here is simple.
 	totalLength := len(AgentCachePrefix)
-	for i := 0; i < len(keys); i++ {
+	for i := range keys {
 		totalLength += len(keys[i]) + 1
 	}
 
@@ -54,7 +54,7 @@ func BuildAgentKey(keys ...string) string {
 	// blank string as first member and we never have '../..' etc present in
 	// the keys.
 	builder.WriteString(AgentCachePrefix)
-	for i := 0; i < len(keys); i++ {
+	for i := range keys {
 		builder.WriteByte('/')
 		builder.WriteString(keys[i])
 	}

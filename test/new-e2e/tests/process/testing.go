@@ -556,13 +556,12 @@ func assertAPIKeyStatus(collect *assert.CollectT, apiKey string, agentClient age
 		endpoints = statusMap.ProcessComponentStatus.Expvars.Map.Endpoints
 	}
 	found := false
-	for _, epKeys := range endpoints {
-		for _, key := range epKeys {
-			// Original key is obfuscated to the last 4 characters
-			if key == apiKey[len(apiKey)-4:] {
-				found = true
-				break
-			}
+	for _, endpointKeys := range endpoints {
+		if len(endpointKeys) == 0 {
+			continue
+		}
+		if slices.Contains(endpointKeys, apiKey[len(apiKey)-4:]) {
+			found = true
 		}
 	}
 	require.True(collect, found, "API key %s not found in endpoints %+v", apiKey, endpoints)

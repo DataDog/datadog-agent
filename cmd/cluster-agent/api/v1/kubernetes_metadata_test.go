@@ -37,15 +37,11 @@ func TestGetNodeAnnotations(t *testing.T) {
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 	mockStore.Set(&workloadmeta.KubernetesNode{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesNode,
-			ID:   testNode,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Annotations: map[string]string{
-				"annotation1": "abc",
-				"annotation2": "def",
-			},
+		Kind: workloadmeta.KindKubernetesNode,
+		ID:   testNode,
+		Annotations: map[string]string{
+			"annotation1": "abc",
+			"annotation2": "def",
 		},
 	})
 
@@ -133,13 +129,9 @@ func TestGetNodeUID(t *testing.T) {
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 	mockStore.Set(&workloadmeta.KubernetesNode{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesNode,
-			ID:   testNode,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			UID: "uid-12345",
-		},
+		Kind: workloadmeta.KindKubernetesNode,
+		ID:   testNode,
+		UID:  "uid-12345",
 	})
 
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -199,13 +191,9 @@ func TestGetNodeMetadata_SpanCreation(t *testing.T) {
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 	mockStore.Set(&workloadmeta.KubernetesNode{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesNode,
-			ID:   testNode,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Labels: map[string]string{"label1": "value1"},
-		},
+		Kind:   workloadmeta.KindKubernetesNode,
+		ID:     testNode,
+		Labels: map[string]string{"label1": "value1"},
 	})
 
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -271,13 +259,9 @@ func TestGetNamespaceMetadata_SpanCreation(t *testing.T) {
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 	mockStore.Set(&workloadmeta.KubernetesMetadata{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesMetadata,
-			ID:   "/namespaces//default",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Labels: map[string]string{"env": "test"},
-		},
+		Kind:   workloadmeta.KindKubernetesMetadata,
+		ID:     "/namespaces//default",
+		Labels: map[string]string{"env": "test"},
 	})
 
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -509,13 +493,13 @@ func TestGetNodeStatus(t *testing.T) {
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 	mockStore.Set(&workloadmeta.KubernetesNode{
-		EntityID:      workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesNode, ID: "drained"},
-		EntityMeta:    workloadmeta.EntityMeta{Labels: map[string]string{"example.com/drain": "true"}},
+		Kind: workloadmeta.KindKubernetesNode, ID: "drained",
+		Labels:        map[string]string{"example.com/drain": "true"},
 		Conditions:    []workloadmeta.KubernetesNodeCondition{{Type: "Ready", Status: "True"}, {Type: "Maintenance", Status: "True"}},
 		Unschedulable: true,
 	})
 	mockStore.Set(&workloadmeta.KubernetesNode{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesNode, ID: "bare"},
+		Kind: workloadmeta.KindKubernetesNode, ID: "bare",
 	})
 
 	mux := http.NewServeMux()

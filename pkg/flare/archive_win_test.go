@@ -26,14 +26,15 @@ func TestWindowsFlareProviders(t *testing.T) {
 
 	// Expected per-collector timeout; 0 means the default (uncancellable Win32 collectors).
 	expected := map[string]time.Duration{
-		funcName(getTypeperfData):     singleCommand,
-		funcName(getLodctrOutput):     singleCommand,
-		funcName(getDatadogRegistry):  singleCommand,
-		funcName(getIISData):          singleCommand,
-		funcName(getEventLogConfig):   eventLogConfig,
-		funcName(getCounterStrings):   0,
-		funcName(getWindowsEventLogs): 0,
-		funcName(getServiceStatus):    0,
+		funcName(getTypeperfData):       singleCommand,
+		funcName(getLodctrOutput):       singleCommand,
+		funcName(getDatadogRegistry):    singleCommand,
+		funcName(getDatadogAPMRegistry): singleCommand,
+		funcName(getIISData):            singleCommand,
+		funcName(getEventLogConfig):     eventLogConfig,
+		funcName(getCounterStrings):     0,
+		funcName(getWindowsEventLogs):   0,
+		funcName(getServiceStatus):      0,
 	}
 
 	providers := windowsFlareProviders()

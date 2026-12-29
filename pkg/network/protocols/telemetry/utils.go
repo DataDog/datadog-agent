@@ -37,10 +37,10 @@ func splitTagsAndOptions(all []string) (tags, opts sets.Set[string]) {
 // The return value will be: "usm.http" and "hits"
 func splitName(m metric) (namespace, name string) {
 	fullName := m.base().name
-	separatorPos := strings.LastIndex(fullName, ".")
-	if separatorPos < 0 {
+	namespace, name, ok := strings.CutLast(fullName, ".")
+	if !ok {
 		return "", fullName
 	}
 
-	return fullName[:separatorPos], fullName[separatorPos+1:]
+	return namespace, name
 }

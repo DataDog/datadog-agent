@@ -28,7 +28,7 @@ import (
 // skipped on purpose: the zeroer only clears the payload of the event's own
 // type, so the others are expected to still hold data.
 func unclearedSharedFields(e *Event) []string {
-	want := Event{BaseEvent: BaseEvent{Os: runtime.GOOS}}
+	want := Event{Os: runtime.GOOS}
 	got := reflect.ValueOf(*e)
 	exp := reflect.ValueOf(want)
 	typ := got.Type()
@@ -53,7 +53,7 @@ func unclearedSharedFields(e *Event) []string {
 func TestEventZeroer_SharedFieldsAlwaysCleared(t *testing.T) {
 	zero := NewEventZeroer()
 
-	for evtType := UnknownEventType; evtType < MaxAllEventType; evtType++ {
+	for evtType := range MaxAllEventType {
 		t.Run(evtType.String(), func(t *testing.T) {
 			e := createFullyPopulatedEvent()
 			e.Type = uint32(evtType)
@@ -131,82 +131,76 @@ func createFullyPopulatedEvent() *Event {
 
 	// ProcessContext
 	e.ProcessContext = &ProcessContext{
-		Process: Process{
-			PIDContext: PIDContext{
-				Pid:       1234,
-				Tid:       1235,
-				NetNS:     12345,
-				IsKworker: false,
-			},
-			FileEvent: FileEvent{
-				PathnameStr: "/usr/bin/test",
-				BasenameStr: "test",
-				Filesystem:  "ext4",
-				FileFields: FileFields{
-					UID:   1000,
-					User:  "testuser",
-					GID:   1000,
-					Group: "testgroup",
-					Mode:  0755,
-					CTime: 1234567800,
-					MTime: 1234567900,
-					PathKey: PathKey{
-						Inode:   987654,
-						MountID: 42,
-					},
+		Pid:       1234,
+		Tid:       1235,
+		NetNS:     12345,
+		IsKworker: false,
+		FileEvent: FileEvent{
+			PathnameStr: "/usr/bin/test",
+			BasenameStr: "test",
+			Filesystem:  "ext4",
+			FileFields: FileFields{
+				UID:   1000,
+				User:  "testuser",
+				GID:   1000,
+				Group: "testgroup",
+				Mode:  0755,
+				CTime: 1234567800,
+				MTime: 1234567900,
+				PathKey: PathKey{
+					Inode:   987654,
+					MountID: 42,
 				},
 			},
-			CGroup: CGroupContext{
-				CGroupID: "docker-abc123",
-			},
-			ContainerContext: ContainerContext{
-				ContainerID: "container-123",
-				CreatedAt:   1234567000,
-				Tags:        []string{"env:prod", "app:web"},
-			},
-			TTYName: "pts/0",
-			Comm:    "test",
-			Credentials: Credentials{
-				UID:          1000,
-				GID:          1000,
-				User:         "testuser",
-				Group:        "testgroup",
-				EUID:         1000,
-				EGID:         1000,
-				EUser:        "testuser",
-				EGroup:       "testgroup",
-				FSUID:        1000,
-				FSGID:        1000,
-				FSUser:       "testuser",
-				FSGroup:      "testgroup",
-				CapEffective: 0x1234,
-				CapPermitted: 0x5678,
-			},
-			UserSession: UserSessionContext{
-				ID:          "123",
-				SessionType: 1,
-				Identity:    "k8s-user",
-				K8SSessionContext: K8SSessionContext{
-					K8SSessionID: 123,
-					K8SUsername:  "k8s-user",
-					K8SUID:       "k8s-uid-123",
-					K8SGroups:    []string{"system:masters", "developers"},
-					K8SExtra: map[string][]string{
-						"scopes":      {"read", "write"},
-						"extraGroups": {"group1", "group2"},
-					},
-				},
-			},
-			Argv0:         "test",
-			Args:          "-v --debug",
-			Argv:          []string{"-v", "--debug"},
-			ArgsTruncated: false,
-			Envs:          []string{"PATH", "HOME", "USER"},
-			Envp:          []string{"PATH=/usr/bin", "HOME=/home/test", "USER=testuser"},
-			EnvsTruncated: false,
-			IsThread:      false,
-			IsExec:        true,
 		},
+		CGroup: CGroupContext{
+			CGroupID: "docker-abc123",
+		},
+		ContainerContext: ContainerContext{
+			ContainerID: "container-123",
+			CreatedAt:   1234567000,
+			Tags:        []string{"env:prod", "app:web"},
+		},
+		TTYName:      "pts/0",
+		Comm:         "test",
+		UID:          1000,
+		GID:          1000,
+		User:         "testuser",
+		Group:        "testgroup",
+		EUID:         1000,
+		EGID:         1000,
+		EUser:        "testuser",
+		EGroup:       "testgroup",
+		FSUID:        1000,
+		FSGID:        1000,
+		FSUser:       "testuser",
+		FSGroup:      "testgroup",
+		CapEffective: 0x1234,
+		CapPermitted: 0x5678,
+		UserSession: UserSessionContext{
+			ID:          "123",
+			SessionType: 1,
+			Identity:    "k8s-user",
+			K8SSessionContext: K8SSessionContext{
+				K8SSessionID: 123,
+				K8SUsername:  "k8s-user",
+				K8SUID:       "k8s-uid-123",
+				K8SGroups:    []string{"system:masters", "developers"},
+				K8SExtra: map[string][]string{
+					"scopes":      {"read", "write"},
+					"extraGroups": {"group1", "group2"},
+				},
+			},
+		},
+		Argv0:         "test",
+		Args:          "-v --debug",
+		Argv:          []string{"-v", "--debug"},
+		ArgsTruncated: false,
+		Envs:          []string{"PATH", "HOME", "USER"},
+		Envp:          []string{"PATH=/usr/bin", "HOME=/home/test", "USER=testuser"},
+		EnvsTruncated: false,
+		IsThread:      false,
+		IsExec:        true,
 	}
 
 	// SecurityProfileContext
@@ -328,8 +322,8 @@ func createFullyPopulatedEvent() *Event {
 
 	// Process events - Exec
 	e.Exec.Process = &Process{
-		PIDContext: PIDContext{Pid: 1000, Tid: 1001},
-		Comm:       "bash",
+		Pid: 1000, Tid: 1001,
+		Comm: "bash",
 		FileEvent: FileEvent{
 			PathnameStr: "/bin/bash",
 			BasenameStr: "bash",

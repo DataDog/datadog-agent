@@ -1,0 +1,9 @@
+---
+enhancements:
+  - |
+    Cloud Network Monitoring in eBPF-less mode, such as on ECS Fargate, now
+    reports TLS tags for TCP connections: the chosen version, the cipher suite,
+    the versions and the post-quantum and hybrid groups the client offered,
+    the TLS 1.3 key exchange group, and the fatal alert of a handshake
+    rejected before the ServerHello. Protocol classification is no longer
+    turned off in eBPF-less mode.

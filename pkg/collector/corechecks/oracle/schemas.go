@@ -10,10 +10,12 @@ package oracle
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -291,6 +293,12 @@ const containerNamesQuery = `SELECT con_id, name FROM v$containers
 WHERE open_mode IN ('READ WRITE', 'READ ONLY') AND NVL(restricted, 'NO') = 'NO'
 AND EXISTS (SELECT 1 FROM cdb_users u WHERE u.con_id = v$containers.con_id AND u.username = 'SYS')`
 
+const schemaServicesQuery = `SELECT con_id, name, network_name FROM cdb_services
+ORDER BY con_id, name, network_name`
+
+const schemaConnectionQuery = `SELECT SYS_CONTEXT('USERENV', 'SERVICE_NAME'),
+TO_NUMBER(SYS_CONTEXT('USERENV', 'CON_ID')), SYS_CONTEXT('USERENV', 'CON_NAME') FROM dual`
+
 // ORA-01795 limits an IN list to 1000 expressions.
 const (
 	maxSchemaOwners          = 1000
@@ -334,13 +342,14 @@ type schemaRowDB struct {
 }
 
 type schemaColumn struct {
-	Name      string `json:"name"`
-	DataType  string `json:"data_type"`
-	Nullable  bool   `json:"nullable"`
-	Default   string `json:"default,omitempty"`
-	Comment   string `json:"comment,omitempty"`
-	Virtual   bool   `json:"virtual,omitempty"`
-	Invisible bool   `json:"invisible,omitempty"`
+	Name            string `json:"name"`
+	DataType        string `json:"data_type"`
+	Nullable        bool   `json:"nullable"`
+	OrdinalPosition string `json:"ordinal_position,omitempty"`
+	Default         string `json:"default,omitempty"`
+	Comment         string `json:"comment,omitempty"`
+	Virtual         bool   `json:"virtual,omitempty"`
+	Invisible       bool   `json:"invisible,omitempty"`
 }
 
 type temporaryDetail struct {
@@ -464,6 +473,41 @@ type containerObject struct {
 	ID      string          `json:"id"`
 	Name    string          `json:"name"`
 	Schemas []*schemaObject `json:"schemas"`
+}
+
+type schemaService struct {
+	Name        string `json:"name"`
+	NetworkName string `json:"network_name,omitempty"`
+}
+
+type schemaServiceContainer struct {
+	ID       string          `json:"id"`
+	Name     string          `json:"name"`
+	Services []schemaService `json:"services"`
+}
+
+type schemaConnectionInfo struct {
+	Host              string `json:"host,omitempty"`
+	Port              int    `json:"port,omitempty"`
+	ConfiguredService string `json:"configured_service,omitempty"`
+	ServiceName       string `json:"service_name"`
+	ContainerID       string `json:"container_id"`
+	ContainerName     string `json:"container_name"`
+}
+
+type schemaServicesEvent struct {
+	Host               string                   `json:"host"`
+	DatabaseInstance   string                   `json:"database_instance"`
+	AgentVersion       string                   `json:"agent_version"`
+	Dbms               string                   `json:"dbms"`
+	Kind               string                   `json:"kind"`
+	CollectionInterval int64                    `json:"collection_interval"`
+	DbmsVersion        string                   `json:"dbms_version"`
+	Tags               []string                 `json:"tags"`
+	Timestamp          float64                  `json:"timestamp"`
+	CDBName            string                   `json:"cdb_name"`
+	Connection         *schemaConnectionInfo    `json:"connection"`
+	Metadata           []schemaServiceContainer `json:"metadata"`
 }
 
 type schemaEvent struct {
@@ -811,10 +855,14 @@ func (s *schemaCollector) addView(r schemaRowDB) {
 	if !columnPresent {
 		return
 	}
-	s.currentView.Columns = append(s.currentView.Columns, schemaColumn{
+	col := schemaColumn{
 		Name: r.ColumnName, DataType: dataType(r), Nullable: r.Nullable == "Y",
 		Virtual: r.VirtualColumn == "YES", Invisible: r.HiddenColumn == "YES",
-	})
+	}
+	if r.ColumnID.Valid && r.ColumnID.Int64 > 0 {
+		col.OrdinalPosition = strconv.FormatInt(r.ColumnID.Int64, 10)
+	}
+	s.currentView.Columns = append(s.currentView.Columns, col)
 }
 
 func (s *schemaCollector) add(r schemaRowDB) {
@@ -890,6 +938,9 @@ func (s *schemaCollector) add(r schemaRowDB) {
 			Nullable:  r.Nullable == "Y",
 			Virtual:   r.VirtualColumn == "YES",
 			Invisible: r.HiddenColumn == "YES",
+		}
+		if r.ColumnID.Valid && r.ColumnID.Int64 > 0 {
+			col.OrdinalPosition = strconv.FormatInt(r.ColumnID.Int64, 10)
 		}
 		if d := s.details[tableKey{conID: r.ConID, owner: r.Owner, table: r.TableName}]; d != nil {
 			col.Comment = d.ColumnComments[r.ColumnName]
@@ -1059,10 +1110,7 @@ func ownerListChunks(names []string) []schemaSQL {
 	}
 	chunks := make([]schemaSQL, 0, (len(names)+maxSchemaOwners-1)/maxSchemaOwners)
 	for i := 0; i < len(names); i += maxSchemaOwners {
-		end := i + maxSchemaOwners
-		if end > len(names) {
-			end = len(names)
-		}
+		end := min(i+maxSchemaOwners, len(names))
 		var query schemaSQL
 		query.text = query.stringList("owner", names[i:end], maxSchemaOwners)
 		chunks = append(chunks, query)
@@ -1098,10 +1146,7 @@ func objectFilterChunks(allowed map[tableKey]struct{}, columns schemaObjectColum
 
 	filters := make([]schemaSQL, 0, (len(keys)+maxSchemaItemsPerQuery-1)/maxSchemaItemsPerQuery)
 	for start := 0; start < len(keys); start += maxSchemaItemsPerQuery {
-		end := start + maxSchemaItemsPerQuery
-		if end > len(keys) {
-			end = len(keys)
-		}
+		end := min(start+maxSchemaItemsPerQuery, len(keys))
 		aliases := append([]schemaObjectColumns{columns}, joined...)
 		groups := make([][]string, len(aliases))
 		var filter schemaSQL
@@ -1175,10 +1220,7 @@ func columnFilterChunks(allowed map[columnKey]struct{}, columns schemaObjectColu
 
 	filters := make([]schemaSQL, 0, (len(keys)+maxSchemaItemsPerQuery-1)/maxSchemaItemsPerQuery)
 	for start := 0; start < len(keys); start += maxSchemaItemsPerQuery {
-		end := start + maxSchemaItemsPerQuery
-		if end > len(keys) {
-			end = len(keys)
-		}
+		end := min(start+maxSchemaItemsPerQuery, len(keys))
 		var groups []string
 		var filter schemaSQL
 		tableGroups := 1
@@ -1192,7 +1234,7 @@ func columnFilterChunks(allowed map[columnKey]struct{}, columns schemaObjectColu
 		sharedColumns := tableGroups > 1 && (end-start)%tableGroups == 0 &&
 			keys[start].conID == keys[end-1].conID && keys[start].owner == keys[end-1].owner
 		for tableStart := start; sharedColumns && tableStart < end; tableStart += columnCount {
-			for offset := 0; offset < columnCount; offset++ {
+			for offset := range columnCount {
 				key := keys[tableStart+offset]
 				if key.tableKey != keys[tableStart].tableKey || key.column != keys[start+offset].column {
 					sharedColumns = false
@@ -1519,6 +1561,110 @@ func (c *Check) containerNames(ctx context.Context) (map[int64]string, error) {
 		return nil, fmt.Errorf("failed to query container names: %w", err)
 	}
 	return names, nil
+}
+
+func (c *Check) containerServices(ctx context.Context, containers map[int64]string) (map[int64][]schemaService, error) {
+	services := make(map[int64][]schemaService, len(containers))
+	for id := range containers {
+		services[id] = []schemaService{}
+	}
+	err := c.queryMetadata(ctx, schemaServicesQuery, func(rows *sqlx.Rows) error {
+		var conID int64
+		var name string
+		var networkName sql.NullString
+		if err := rows.Scan(&conID, &name, &networkName); err != nil {
+			return err
+		}
+		if _, ok := containers[conID]; ok {
+			services[conID] = append(services[conID], schemaService{Name: name, NetworkName: networkName.String})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return services, nil
+}
+
+func (c *Check) schemaConnectionMetadata(ctx context.Context) (*schemaConnectionInfo, error) {
+	var connection *schemaConnectionInfo
+	err := c.queryMetadata(ctx, schemaConnectionQuery, func(rows *sqlx.Rows) error {
+		var service, name string
+		var conID int64
+		if err := rows.Scan(&service, &conID, &name); err != nil {
+			return err
+		}
+		connection = &schemaConnectionInfo{
+			ServiceName:   service,
+			ContainerID:   strconv.FormatInt(conID, 10),
+			ContainerName: c.getFullPDBName(name),
+		}
+		if c.config.TnsAlias == "" {
+			connection.Host = c.config.Server
+			connection.Port = c.config.Port
+			connection.ConfiguredService = c.config.ServiceName
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return connection, nil
+}
+
+func (c *Check) sendSchemaServicesMetadata(ctx context.Context, containers map[int64]string, emit payloadEmitter) error {
+	run := &Check{config: c.config, cdbName: c.cdbName, schemaQueryer: c.schemaQueryer, db: c.db}
+	connection, err := run.schemaConnectionMetadata(ctx)
+	if err != nil {
+		return errors.Join(err, run.schemaQueryError)
+	}
+	if connection == nil {
+		return errors.New("schema connection metadata is empty")
+	}
+	services, err := run.containerServices(ctx, containers)
+	if err != nil {
+		return errors.Join(err, run.schemaQueryError)
+	}
+	containerIDs := make([]int64, 0, len(containers))
+	for id := range containers {
+		containerIDs = append(containerIDs, id)
+	}
+	slices.Sort(containerIDs)
+	metadata := make([]schemaServiceContainer, 0, len(containers))
+	for _, id := range containerIDs {
+		// Every user-created PDB has a default service, but CONTAINER_DATA can hide it from the root.
+		if connection.ContainerID == "1" && id > 2 && len(services[id]) == 0 {
+			return fmt.Errorf("CDB_SERVICES returned no rows for open PDB %q (con_id=%d); check the monitoring user's CONTAINER_DATA for CDB_SERVICES", containers[id], id)
+		}
+		metadata = append(metadata, schemaServiceContainer{
+			ID:       strconv.FormatInt(id, 10),
+			Name:     c.getFullPDBName(containers[id]),
+			Services: services[id],
+		})
+	}
+	event := schemaServicesEvent{
+		Host:               c.dbHostname,
+		DatabaseInstance:   c.dbInstanceIdentifier,
+		AgentVersion:       c.agentVersion,
+		Dbms:               "oracle",
+		Kind:               "oracle_services",
+		CollectionInterval: c.config.Schemas.CollectionInterval,
+		DbmsVersion:        c.dbVersion,
+		Tags:               c.tags,
+		Timestamp:          float64(c.nextSnapshotID()),
+		CDBName:            c.cdbName,
+		Connection:         connection,
+		Metadata:           metadata,
+	}
+	payload, err := json.Marshal(event)
+	if err != nil {
+		return fmt.Errorf("failed to marshal services metadata: %w", err)
+	}
+	if err := run.schemaContextError(ctx); err != nil {
+		return err
+	}
+	emit(payload)
+	return nil
 }
 
 func (c *Check) tableConstraintsForPage(ctx context.Context, allowed map[tableKey]struct{}, selectedTables map[tableKey]struct{}) map[tableKey]*tableDetails {
@@ -1934,7 +2080,7 @@ func (c *Check) objectIdentities(ctx context.Context, template string, ownerList
 	for conID := range containerSet {
 		containerIDs = append(containerIDs, conID)
 	}
-	sort.Slice(containerIDs, func(i, j int) bool { return containerIDs[i] < containerIDs[j] })
+	slices.Sort(containerIDs)
 	for _, conID := range containerIDs {
 		for _, ownerList := range ownerLists {
 			remaining := limit + 1 - len(byContainer[conID])
@@ -2129,10 +2275,7 @@ func ownerListForKeys(keys []tableKey) schemaSQL {
 
 func forEachTablePage(keys []tableKey, pageSize int, process func([]tableKey) error) error {
 	for start := 0; start < len(keys); {
-		end := start + pageSize
-		if end > len(keys) {
-			end = len(keys)
-		}
+		end := min(start+pageSize, len(keys))
 		for i := start + 1; i < end; i++ {
 			if keys[i].conID != keys[start].conID {
 				end = i
@@ -2159,8 +2302,8 @@ func columnKeysFromRows(rows []schemaRowDB) map[columnKey]struct{} {
 	keys := make(map[columnKey]struct{}, len(rows))
 	for _, r := range rows {
 		keys[columnKey{
-			tableKey: tableKey{conID: r.ConID, owner: r.Owner, table: r.TableName},
-			column:   r.ColumnName,
+			conID: r.ConID, owner: r.Owner, table: r.TableName,
+			column: r.ColumnName,
 		}] = struct{}{}
 	}
 	return keys
@@ -2241,6 +2384,31 @@ func (c *Check) schemaCollection(ctx context.Context) error {
 		return err
 	}
 
+	if err := c.sendSchemaServicesMetadata(ctx, containers, emit); err != nil {
+		if ctx.Err() == nil {
+			log.Warnf("%s skipping Oracle service inventory: %v", c.logPrompt, err)
+		}
+		if conn, ok := c.schemaQueryer.(*sqlx.Conn); ok && shouldReconnect(err) {
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			replacement, err := c.acquireSchemaConnection(ctx)
+			if err != nil {
+				return err
+			}
+			defer replacement.Close()
+			if c.config.AgentSQLTrace.Enabled {
+				if err := c.enableSessionTrace(ctx, replacement); err != nil {
+					_ = replacement.Raw(func(any) error { return driver.ErrBadConn })
+					return err
+				}
+			}
+			c.schemaQueryer = replacement
+			defer func() { c.schemaQueryer = conn }()
+		}
+	}
+
 	owners, names, err := c.schemaOwners(ctx, containers)
 	if err != nil {
 		return err
@@ -2283,7 +2451,7 @@ func (c *Check) schemaCollection(ctx context.Context) error {
 	for conID := range containerIDSet {
 		containerIDs = append(containerIDs, conID)
 	}
-	sort.Slice(containerIDs, func(i, j int) bool { return containerIDs[i] < containerIDs[j] })
+	slices.Sort(containerIDs)
 
 	tablesTotal, viewsTotal := 0, 0
 	var collectionErr error

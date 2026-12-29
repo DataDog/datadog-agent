@@ -24,10 +24,10 @@ func TestSamplerAccessRace(_ *testing.T) {
 	s := newSampler(1, 2)
 	var wg sync.WaitGroup
 	wg.Add(goroutineN)
-	for j := 0; j < goroutineN; j++ {
+	for j := range goroutineN {
 		go func(j int) {
 			defer wg.Done()
-			for i := 0; i < loopCount; i++ {
+			for i := range loopCount {
 				s.countWeightedSig(time.Now().Add(time.Duration(5*(j+i))*time.Second), serviceSignature.Hash(), 5)
 				s.getSignatureSampleRate(Signature(i % 3))
 				s.getAllSignatureSampleRates()
@@ -96,7 +96,7 @@ func TestZeroAndGetMaxBuckets(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.bucketDistance > 0 {
 				// test all combinations (each slot + at least one extra rotation)
-				for i := 0; i < numBuckets*2; i++ {
+				for i := range numBuckets * 2 {
 					newBucket := tc.bucketDistance + int64(i)
 					previousBucket := int64(i)
 					max, buckets := zeroAndGetMax(tc.buckets, previousBucket, newBucket)

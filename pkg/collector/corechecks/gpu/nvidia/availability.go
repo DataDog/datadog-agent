@@ -96,10 +96,10 @@ func readDeviceAvailabilityWithHealth(device ddnvml.Device, deps *CollectorDepen
 func (a deviceAvailability) samples() []Sample {
 	unavailable := func(value bool, tags ...string) Sample {
 		return &Metric{
-			baseSample: baseSample{tags: tags, noWorkloadTags: true},
-			Name:       "device.unavailable",
-			Value:      boolToFloat(value),
-			Type:       metrics.GaugeType,
+			tags: tags, noWorkloadTags: true,
+			Name:  "device.unavailable",
+			Value: boolToFloat(value),
+			Type:  metrics.GaugeType,
 		}
 	}
 	var samples []Sample

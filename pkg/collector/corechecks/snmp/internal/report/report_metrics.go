@@ -142,8 +142,7 @@ func (ms *MetricSender) reportColumnMetrics(metricConfig profiledefinition.Metri
 			var err error
 			metricValues, err = getColumnValueFromSymbol(values, symbol)
 			if err != nil {
-				var oidErr *valuestore.OIDNotFoundError
-				if errors.As(err, &oidErr) {
+				if oidErr, ok := errors.AsType[*valuestore.OIDNotFoundError](err); ok {
 					missingOIDs = append(missingOIDs, oidErr)
 				} else {
 					log.Debugf("report column: error getting column value: %v", err)

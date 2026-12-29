@@ -569,6 +569,11 @@ type RuntimeSecurityConfig struct {
 	// default_value: 2
 	SecurityProfileV2PathPatternsMinDateGroupSize int
 
+	// description: SecurityProfileV2AnomalyDetectionPerImageTag, when true, makes an activity new for an image tag when this image tag didn't have it yet, even if another image tag of the same image did. When false, an activity is new only when no image tag of the image had it.
+	// visibility: private
+	// default_value: false
+	SecurityProfileV2AnomalyDetectionPerImageTag bool
+
 	// description: SecurityProfileV2ProfileReportingDelayTimeBased, when true, delays a v2 profile's reporting of out-of-profile events by SecurityProfileV2ProfileReportingDelayDuration after the profile is created instead of waiting for the first persistence.
 	// visibility: private
 	// default_value: false
@@ -664,7 +669,7 @@ type RuntimeSecurityConfig struct {
 	// default_value: true
 	AnomalyDetectionEnabled bool
 
-	// description: SBOMResolverEnabled defines if the SBOM resolver should be enabled
+	// description: SBOMResolverEnabled defines if the SBOM resolver should be enabled, for the package fields of CWS
 	// visibility: private
 	// default_value: false
 	SBOMResolverEnabled bool
@@ -674,22 +679,27 @@ type RuntimeSecurityConfig struct {
 	// default_value: 10
 	SBOMResolverWorkloadsCacheSize int
 
-	// description: SBOMResolverUsageEnabled defines if the SBOM resolver should report the runtime usage of packages
+	// description: SBOMResolverUsageEnabled defines if system-probe should record the files that run, for the runtime usage enrichment of SBOMs
 	// visibility: private
 	// default_value: false
 	SBOMResolverUsageEnabled bool
 
-	// description: SBOMResolverHostEnabled defines if the SBOM resolver should compute the host's SBOM, which the runtime usage enrichment of the host SBOM needs too
+	// description: SBOMResolverHostEnabled defines if the SBOM resolver should compute the host's SBOM, for the package fields of CWS
 	// visibility: private
 	// default_value: false
 	SBOMResolverHostEnabled bool
 
-	// description: SBOMResolverEnrichmentInterval defines the minimum amount of time to wait before enriching an SBOM with runtime usage information
+	// description: SBOMUsageHostEnabled defines if system-probe should record the files that run on the host, for the runtime usage enrichment of the host SBOM
+	// visibility: private
+	// default_value: false
+	SBOMUsageHostEnabled bool
+
+	// description: SBOMResolverEnrichmentInterval defines how much later a run of a file that ran already must be for system-probe to report it again
 	// visibility: private
 	// default_value: 30m
 	SBOMResolverEnrichmentInterval time.Duration
 
-	// description: SBOMResolverForwardInterval defines the interval for forwarding SBOMs
+	// description: SBOMResolverForwardInterval defines how often system-probe sends the usage reports of the workloads that changed
 	// visibility: private
 	// default_value: 1m
 	SBOMResolverForwardInterval time.Duration
@@ -1061,14 +1071,15 @@ func NewRuntimeSecurityConfig() (*RuntimeSecurityConfig, error) {
 		},
 
 		// SBOM resolver
-		SBOMResolverEnabled:            pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.sbom.enabled") || pkgconfigsetup.Datadog().GetBool("sbom.enrichment.usage.enabled"),
+		SBOMResolverEnabled:            pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.sbom.enabled"),
 		SBOMResolverWorkloadsCacheSize: pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.sbom.workloads_cache_size"),
 		SBOMResolverUsageEnabled:       pkgconfigsetup.Datadog().GetBool("sbom.enrichment.usage.enabled"),
 		SBOMResolverEnrichmentInterval: pkgconfigsetup.SystemProbe().GetDuration("runtime_security_config.sbom.enrichment_interval"),
 		SBOMResolverRefreshInterval:    pkgconfigsetup.SystemProbe().GetDuration("runtime_security_config.sbom.refresh_interval"),
 		SBOMResolverForwardInterval:    pkgconfigsetup.SystemProbe().GetDuration("runtime_security_config.sbom.forward_interval"),
-		SBOMResolverHostEnabled: pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.sbom.host.enabled") ||
-			pkgconfigsetup.Datadog().GetBool("sbom.enabled") && pkgconfigsetup.Datadog().GetBool("sbom.host.enabled") && pkgconfigsetup.Datadog().GetBool("sbom.enrichment.usage.enabled"),
+		SBOMResolverHostEnabled:        pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.sbom.host.enabled"),
+		SBOMUsageHostEnabled: pkgconfigsetup.Datadog().GetBool("sbom.enabled") && pkgconfigsetup.Datadog().GetBool("sbom.host.enabled") &&
+			pkgconfigsetup.Datadog().GetBool("sbom.enrichment.usage.enabled"),
 		SBOMResolverGeneratePolicies: pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.sbom.generate_policies"),
 
 		// Hash resolver
@@ -1127,6 +1138,7 @@ func NewRuntimeSecurityConfig() (*RuntimeSecurityConfig, error) {
 		SecurityProfileV2PathPatternsMinGroupSize:         pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.security_profile.v2.path_patterns.min_group_size"),
 		SecurityProfileV2PathPatternsMinGroupSizeOnInsert: pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.security_profile.v2.path_patterns.min_group_size_on_insert"),
 		SecurityProfileV2PathPatternsMinDateGroupSize:     pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.security_profile.v2.path_patterns.min_date_group_size"),
+		SecurityProfileV2AnomalyDetectionPerImageTag:      pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.security_profile.v2.anomaly_detection.per_image_tag"),
 		SecurityProfileV2ProfileReportingDelayTimeBased:   pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.security_profile.v2.profile_reporting_delay.time_based"),
 		SecurityProfileV2ProfileReportingDelayDuration:    pkgconfigsetup.SystemProbe().GetDuration("runtime_security_config.security_profile.v2.profile_reporting_delay.duration"),
 		SecurityProfileV2ProfilingStartupDelay:            pkgconfigsetup.SystemProbe().GetDuration("runtime_security_config.security_profile.v2.profiling_startup_delay"),
@@ -1313,7 +1325,7 @@ func (c *RuntimeSecurityConfig) GetAnomalyDetectionMinimumStablePeriod(eventType
 }
 
 // EventSamplingEnabledFor reports whether the sampler of eventType runs: its knob is on, and
-// security profile V2 is on for the type or, for opens, the SBOM resolver reports runtime usage.
+// security profile V2 is on for the type or, for opens, the usage recorder records runtime usage.
 func (c *RuntimeSecurityConfig) EventSamplingEnabledFor(eventType model.EventType) bool {
 	var enabled bool
 	switch eventType {
@@ -1469,7 +1481,7 @@ func parseEventTypeDurations(cfg pkgconfigmodel.Config, prefix string) (map[mode
 func parseHashAlgorithmStringSlice(algorithms []string) []model.HashAlgorithm {
 	var output []model.HashAlgorithm
 	for _, hashAlgorithm := range algorithms {
-		for i := model.HashAlgorithm(0); i < model.MaxHashAlgorithm; i++ {
+		for i := range model.MaxHashAlgorithm {
 			if i.String() == hashAlgorithm {
 				output = append(output, i)
 				break

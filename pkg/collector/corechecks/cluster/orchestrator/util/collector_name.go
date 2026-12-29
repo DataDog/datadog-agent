@@ -12,9 +12,9 @@ import "strings"
 // SplitCollectorName splits a collector name of the form <group_version>/<resource> into its group version and its
 // resource. The group version is empty when the name has none, for instance "nodes".
 func SplitCollectorName(name string) (groupVersion, resource string) {
-	idx := strings.LastIndex(name, "/")
-	if idx == -1 {
+	groupVersion, resource, ok := strings.CutLast(name, "/")
+	if !ok {
 		return "", name
 	}
-	return name[:idx], name[idx+1:]
+	return groupVersion, resource
 }

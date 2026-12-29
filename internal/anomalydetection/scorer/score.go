@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/DataDog/datadog-agent/internal/anomalydetection/scorer/scoring"
 )
 
 const (
@@ -225,56 +227,11 @@ func ComputeGaussianF1(input ScoreInput) ScoreResult {
 // halfGaussianOverlap computes the overlap between two half-Gaussians:
 // one centered at predTS (the prediction) and one at gtTS (ground truth).
 func halfGaussianOverlap(predTS, gtTS int64, sigma float64) float64 {
-	d := float64(predTS - gtTS) // positive = prediction is after ground truth
-	return numericalOverlapHalfHalf(d, sigma)
+	return scoring.HalfGaussianOverlap(predTS, gtTS, sigma)
 }
 
-// numericalOverlapHalfHalf computes the overlap integral between two right-sided
-// half-Gaussians numerically using the trapezoidal rule.
 func numericalOverlapHalfHalf(d, sigma float64) float64 {
-	// Integration range: cover from the leftmost center to 5σ past the rightmost
-	lower := math.Min(0, d)
-	upper := math.Max(0, d) + 5*sigma
-
-	nSteps := 1000
-	dt := (upper - lower) / float64(nSteps)
-
-	var overlap float64
-	for i := 0; i <= nSteps; i++ {
-		t := lower + float64(i)*dt
-
-		var predDensity float64
-		if t >= d {
-			predDensity = 2.0 * scoreGaussianPDF(t-d, sigma)
-		}
-
-		var gtDensity float64
-		if t >= 0 {
-			gtDensity = 2.0 * scoreGaussianPDF(t, sigma)
-		}
-
-		minDensity := math.Min(predDensity, gtDensity)
-
-		if i == 0 || i == nSteps {
-			overlap += minDensity * dt / 2
-		} else {
-			overlap += minDensity * dt
-		}
-	}
-
-	if overlap < 0 {
-		overlap = 0
-	}
-	if overlap > 1 {
-		overlap = 1
-	}
-
-	return overlap
-}
-
-// scoreGaussianPDF returns the value of a zero-mean Gaussian PDF with given sigma at point x.
-func scoreGaussianPDF(x, sigma float64) float64 {
-	return math.Exp(-x*x/(2*sigma*sigma)) / (sigma * math.Sqrt(2*math.Pi))
+	return scoring.NumericalOverlapHalfHalf(d, sigma)
 }
 
 // scenarioMetadata is the subset of episode.json fields the scorer needs.

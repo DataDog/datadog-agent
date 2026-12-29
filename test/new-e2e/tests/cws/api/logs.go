@@ -16,9 +16,9 @@ import (
 func (c *Client) listLogs(query string) (*datadogV2.LogsListResponse, error) {
 	body := datadogV2.LogsListRequest{
 		Filter: &datadogV2.LogsQueryFilter{
-			From:  datadog.PtrString("now-15m"),
-			Query: datadog.PtrString(query),
-			To:    datadog.PtrString("now"),
+			From:  new("now-15m"),
+			Query: new(query),
+			To:    new("now"),
 		},
 		Page: &datadogV2.LogsListRequestPage{
 			Limit: datadog.PtrInt32(25),

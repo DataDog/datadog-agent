@@ -13,7 +13,6 @@ import (
 	"fmt"
 
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes/scheme"
 	v1core "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/tools/record"
@@ -120,13 +119,13 @@ func StartWorkloadAutoscaling(
 	}
 
 	workloadResources := []profile.GroupVersionKindResource{
-		{GroupVersionResource: schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}, Kind: "Deployment"},
-		{GroupVersionResource: schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "statefulsets"}, Kind: "StatefulSet"},
+		{Group: "apps", Version: "v1", Resource: "deployments", Kind: "Deployment"},
+		{Group: "apps", Version: "v1", Resource: "statefulsets", Kind: "StatefulSet"},
 	}
 	if isArgoRolloutsAvailable(apiCl.Cl.Discovery()) {
 		workloadResources = append(workloadResources, profile.GroupVersionKindResource{
-			GroupVersionResource: schema.GroupVersionResource{Group: "argoproj.io", Version: "v1alpha1", Resource: "rollouts"},
-			Kind:                 kubernetes.RolloutKind,
+			Group: "argoproj.io", Version: "v1alpha1", Resource: "rollouts",
+			Kind: kubernetes.RolloutKind,
 		})
 		log.Info("Argo Rollouts CRD detected, enabling rollout support for autoscaling profiles")
 	}

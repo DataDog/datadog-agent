@@ -18,7 +18,6 @@ import (
 	"os"
 	"regexp"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/DataDog/datadog-agent/pkg/version"
@@ -43,6 +42,12 @@ type Replacer struct {
 	// Especially in single-line replacers, this can be used to limit the contexts where an otherwise
 	// very broad Regex is actually replaced.
 	Hints []string
+	// hintsIgnoreCase makes the search for Hints, then given in lower case, ignore case, for a Regex that does
+	hintsIgnoreCase bool
+	// replFuncKeepingENC, if set, is called instead of ReplFunc with the matched bytes, and whether to leave their
+	// ENC[] patterns as they are. A match holding one is then still replaced when ENC[] patterns are preserved, for
+	// matches that hold more than the secrets they mask.
+	replFuncKeepingENC func(b []byte, keepENC bool) []byte
 	// Repl is the text to replace the substring matching Regex.  It can use the regexp package's
 	// replacement characters ($1, etc.) (see regexp#Regexp.ReplaceAll).
 	Repl []byte
@@ -316,6 +321,9 @@ func (c *Scrubber) scrub(data []byte, replacers []Replacer, isSingleLineReplacer
 		if containsHint(data, repl, &hintAnswers) {
 			data = repl.Regex.ReplaceAllFunc(data, func(match []byte) []byte {
 				changed = true
+				if repl.replFuncKeepingENC != nil {
+					return repl.replFuncKeepingENC(match, isSingleLineReplacer && c.preserveENC)
+				}
 				if isSingleLineReplacer && c.preserveENC && containsValidENC(match) {
 					return match
 				}
@@ -341,7 +349,7 @@ func containsHint(data []byte, repl Replacer, hintAnswers *[maxHintSlots]int8) b
 	}
 	found := false
 	for _, hint := range repl.Hints {
-		if bytes.Contains(data, []byte(hint)) {
+		if repl.hintsIgnoreCase && containsFold(data, hint) || !repl.hintsIgnoreCase && bytes.Contains(data, []byte(hint)) {
 			found = true
 			break
 		}
@@ -355,15 +363,61 @@ func containsHint(data []byte, repl Replacer, hintAnswers *[maxHintSlots]int8) b
 	return found
 }
 
-// IsEnc returns true is the string match the 'ENC[...]' format
-// Borrowed from comp/core/secrets/utils
-func IsEnc(str string) bool {
-	// trimming space and tabs
-	str = strings.Trim(str, " \t")
-	if strings.HasPrefix(str, "ENC[") && strings.HasSuffix(str, "]") {
+// containsFold tells if data holds hint, a lower case ASCII string, in any case. It looks for the first character of
+// hint in either case with bytes.IndexByte, which is fast, and compares the rest only there. The next position of
+// each case is searched again only once passed, so that the search takes linear time: data full of the lower case
+// first character but without the upper case one must not be searched again for the latter at each position.
+func containsFold(data []byte, hint string) bool {
+	if hint == "" {
 		return true
 	}
-	return false
+	lower, upper := hint[0], hint[0]
+	if 'a' <= lower && lower <= 'z' {
+		upper = lower - 'a' + 'A'
+	}
+	nextLower, nextUpper := indexByteFrom(data, 0, lower), -1
+	if upper != lower {
+		nextUpper = indexByteFrom(data, 0, upper)
+	}
+	for {
+		i := nextLower
+		if i < 0 || (nextUpper >= 0 && nextUpper < i) {
+			i = nextUpper
+		}
+		if i < 0 || len(data)-i < len(hint) {
+			return false
+		}
+		if equalFoldASCII(data[i+1:i+len(hint)], hint[1:]) {
+			return true
+		}
+		if i == nextLower {
+			nextLower = indexByteFrom(data, i+1, lower)
+		} else {
+			nextUpper = indexByteFrom(data, i+1, upper)
+		}
+	}
+}
+
+// indexByteFrom returns the position of the first c in data from from on, -1 if none
+func indexByteFrom(data []byte, from int, c byte) int {
+	if j := bytes.IndexByte(data[from:], c); j >= 0 {
+		return from + j
+	}
+	return -1
+}
+
+// equalFoldASCII tells if b equals lower, a lower case ASCII string, in any case
+func equalFoldASCII(b []byte, lower string) bool {
+	for i := 0; i < len(lower); i++ {
+		c := b[i]
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != lower[i] {
+			return false
+		}
+	}
+	return true
 }
 
 var encPattern = regexp.MustCompile(`ENC\[[^\]]*\]`)

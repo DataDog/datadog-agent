@@ -9,6 +9,7 @@ package remote
 
 import (
 	"context"
+	"errors"
 	"io"
 	"regexp"
 	"strings"
@@ -167,7 +168,7 @@ func TestSCPCommand(t *testing.T) {
 				Filepath:      "/mnt/flash/backup.txt",
 				Validator:     tc.validator,
 			}
-			response, err := ExecuteSCP(t.Context(), client, cmd, "this is the data")
+			response, err := ExecuteSCP(t.Context(), plainClient{client}, cmd, "this is the data")
 			if tc.expectErr != "" {
 				assert.ErrorContains(t, err, tc.expectErr)
 			} else {
@@ -191,11 +192,56 @@ func TestSCPCommand_Timeout(t *testing.T) {
 	client := MustConnect(t, srv)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Microsecond)
 	defer cancel()
-	_, err := ExecuteSCP(ctx, client, &profile.SCPCommand{
+	_, err := ExecuteSCP(ctx, plainClient{client}, &profile.SCPCommand{
 		RemoteCommand: "scp",
 		Filepath:      "/ignored.txt",
 	}, "this is the data")
 	assert.ErrorContains(t, err, "context deadline exceeded")
+}
+
+// TestSCPCommand_StallTimesOutWithoutCallerDeadline checks that
+// nonInteractiveCommandTimeout bounds an SCP transfer that stalls after it has
+// started, when the caller's ctx has no deadline of its own.
+func TestSCPCommand_StallTimesOutWithoutCallerDeadline(t *testing.T) {
+	old := nonInteractiveCommandTimeout
+	nonInteractiveCommandTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { nonInteractiveCommandTimeout = old })
+
+	// The handler acknowledges the control line, then never acknowledges the
+	// data. The deferred close runs before the server's cleanup.
+	done := make(chan struct{})
+	defer close(done)
+	transferStarted := make(chan struct{})
+	srv := StartFakeSSHServerWithFunc(t, func(_ string, sc *ShellContext) uint32 {
+		if _, err := sc.stdin.ReadString('\n'); err != nil {
+			return 1
+		}
+		io.WriteString(sc.stdout, "\x00")
+		close(transferStarted)
+		<-done
+		return 0
+	})
+	client := MustConnect(t, srv)
+
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := ExecuteSCP(t.Context(), plainClient{client}, &profile.SCPCommand{
+			RemoteCommand: "scp",
+			Filepath:      "/ignored.txt",
+		}, "this is the data")
+		errCh <- err
+	}()
+	select {
+	case err := <-errCh:
+		assert.ErrorIs(t, err, context.DeadlineExceeded)
+	case <-time.After(10 * time.Second):
+		t.Fatal("ExecuteSCP did not return after nonInteractiveCommandTimeout")
+	}
+	select {
+	case <-transferStarted:
+	default:
+		t.Fatal("the timeout fired before the transfer started")
+	}
 }
 
 func TestPagerCommand(t *testing.T) {
@@ -308,11 +354,11 @@ func TestPagerCommand_ReconnectRerunsSetup(t *testing.T) {
 	}, WithPrompt("fw01# "), WithEcho())
 	config, err := srv.MakeConfig(MakeKnownHostsFile(t, srv))
 	require.NoError(t, err)
-	reconnect := func() (*ssh.Client, error) {
+	reconnect := func(_ context.Context) (*ssh.Client, error) {
 		return ssh.Dial("tcp", srv.Addr(), config)
 	}
 
-	r, err := NewRetryingSSHClient(reconnect)
+	r, err := NewRetryingSSHClient(t.Context(), reconnect)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = r.Close() })
 
@@ -576,4 +622,67 @@ func TestInteractiveCommand_WrongDialectTimesOut(t *testing.T) {
 	assert.ErrorContains(t, err, "waiting for pan-os prompt")
 	assert.Less(t, time.Since(start), 5*time.Second)
 	assert.Empty(t, srv.Received())
+}
+
+// blockingClient is an sshClient whose NewSession doesn't return until released.
+type blockingClient struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (b *blockingClient) NewSessionContext(_ context.Context) (*ssh.Session, error) {
+	close(b.started)
+	<-b.release
+	return nil, errors.New("released")
+}
+
+func TestRunMain_NewSessionHonorsContext(t *testing.T) {
+	c := &blockingClient{started: make(chan struct{}), release: make(chan struct{})}
+	defer close(c.release)
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() {
+		<-c.started
+		cancel()
+	}()
+	_, err := runMain(ctx, c, &profile.PlainCommand{Command: "show run"})
+	assert.ErrorIs(t, err, context.Canceled)
+}
+
+func TestRunMain_NewSessionHonorsTimeout(t *testing.T) {
+	old := nonInteractiveCommandTimeout
+	nonInteractiveCommandTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { nonInteractiveCommandTimeout = old })
+	c := &blockingClient{started: make(chan struct{}), release: make(chan struct{})}
+	defer close(c.release)
+	_, err := runMain(t.Context(), c, &profile.PlainCommand{Command: "show run"})
+	assert.ErrorIs(t, err, context.DeadlineExceeded)
+}
+
+func TestExecuteSCP_NewSessionHonorsContext(t *testing.T) {
+	c := &blockingClient{started: make(chan struct{}), release: make(chan struct{})}
+	defer close(c.release)
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() {
+		<-c.started
+		cancel()
+	}()
+	_, err := ExecuteSCP(ctx, c, &profile.SCPCommand{Filepath: "x.cfg", RemoteCommand: "scp"}, "data")
+	assert.ErrorIs(t, err, context.Canceled)
+}
+
+// plainClient adapts an *ssh.Client, which has no reconnection, to sshClient.
+type plainClient struct{ *ssh.Client }
+
+func (p plainClient) NewSessionContext(context.Context) (*ssh.Session, error) {
+	return p.Client.NewSession()
+}
+
+func TestExecuteSCP_NewSessionHonorsTimeout(t *testing.T) {
+	old := nonInteractiveCommandTimeout
+	nonInteractiveCommandTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { nonInteractiveCommandTimeout = old })
+	c := &blockingClient{started: make(chan struct{}), release: make(chan struct{})}
+	defer close(c.release)
+	_, err := ExecuteSCP(t.Context(), c, &profile.SCPCommand{Filepath: "x.cfg", RemoteCommand: "scp"}, "data")
+	assert.ErrorIs(t, err, context.DeadlineExceeded)
 }

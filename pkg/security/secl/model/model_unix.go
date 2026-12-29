@@ -32,22 +32,18 @@ const (
 // NewEvent returns a new Event
 func (m *Model) NewEvent() eval.Event {
 	return &Event{
-		BaseEvent: BaseEvent{
-			Os: runtime.GOOS,
-		},
+		Os: runtime.GOOS,
 	}
 }
 
 // NewFakeEvent returns a new event using the default field handlers
 func NewFakeEvent() *Event {
 	return &Event{
-		BaseEvent: BaseEvent{
-			FieldHandlers: &FakeFieldHandlers{
-				PCEs: make(map[uint32]*ProcessCacheEntry),
-			},
-			ProcessContext: &ProcessContext{},
-			Os:             runtime.GOOS,
+		FieldHandlers: &FakeFieldHandlers{
+			PCEs: make(map[uint32]*ProcessCacheEntry),
 		},
+		ProcessContext: &ProcessContext{},
+		Os:             runtime.GOOS,
 	}
 }
 
@@ -163,7 +159,7 @@ type Event struct {
 
 // NewEventZeroer returns a function that can be used to zero an Event
 func NewEventZeroer() func(*Event) {
-	var eventZero = Event{BaseEvent: BaseEvent{Os: runtime.GOOS}}
+	var eventZero = Event{Os: runtime.GOOS}
 
 	return func(e *Event) {
 		e.Signature = eventZero.Signature
@@ -436,6 +432,10 @@ type Process struct {
 	// or because the process exited. Unlike ExitTime, it is intentionally not
 	// exposed as a SECL field and must not be used as proof of a final process exit.
 	StopExecutionTime time.Time `field:"-"`
+	// ProcfsReadTime records when /proc/<pid>/exe was observed for entries
+	// populated from procfs (distinct from ExecTime, which holds process
+	// creation/fork time from /proc).
+	ProcfsReadTime time.Time `field:"-"`
 
 	ForkFlags uint64 `field:"-"`
 
@@ -488,10 +488,11 @@ type Process struct {
 	SymlinkBasenameStr string              `field:"-"`
 
 	// IsThread is the negation of IsExec and should be manipulated directly
-	IsThread        bool `field:"is_thread,handler:ResolveProcessIsThread"` // SECLDoc[is_thread] Definition:`Indicates whether the process is considered a thread (that is, a child process that hasn't executed another program)`
-	IsExec          bool `field:"is_exec"`                                  // SECLDoc[is_exec] Definition:`Indicates whether the process entry is from a new binary execution`
-	IsExecExec      bool `field:"-"`                                        // Indicates whether the process is an exec following another exec
-	IsParentMissing bool `field:"-"`                                        // Indicates the direct parent is missing
+	IsThread                bool `field:"is_thread,handler:ResolveProcessIsThread"` // SECLDoc[is_thread] Definition:`Indicates whether the process is considered a thread (that is, a child process that hasn't executed another program)`
+	IsExec                  bool `field:"is_exec"`                                  // SECLDoc[is_exec] Definition:`Indicates whether the process entry is from a new binary execution`
+	IsExecExec              bool `field:"-"`                                        // Indicates whether the process is an exec following another exec
+	IsParentMissing         bool `field:"-"`                                        // Indicates the direct parent is missing
+	IsProcfsInodeMismatched bool `field:"-"`                                        // Indicates a procfs fallback entry whose executable image disagreed with the event inode
 
 	Source uint64 `field:"-"`
 

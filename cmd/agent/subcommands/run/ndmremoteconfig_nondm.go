@@ -7,12 +7,17 @@
 
 package run
 
-import "go.uber.org/fx"
+import (
+	"go.uber.org/fx"
+
+	rcconfig "github.com/DataDog/datadog-agent/comp/ndm/rcconfig/def"
+	"github.com/DataDog/datadog-agent/pkg/util/option"
+)
 
 // The IoT Agent has no use for Network Device Monitoring, so neither the
 // Remote Configuration provider nor the discovery component is registered.
 // Leaving both out keeps the sweep, the probing packages and the SNMP
 // dependency out of that binary.
 func ndmRemoteConfigModules() fx.Option {
-	return fx.Options()
+	return fx.Supply(option.None[rcconfig.Component]())
 }

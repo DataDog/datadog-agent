@@ -23,7 +23,7 @@ func testOptions() Options {
 }
 
 func TestRunReportsAnUnresolvableHostAsAReading(t *testing.T) {
-	r := Run(context.Background(), "ndm-probe-test.invalid", testOptions())
+	r := Run(t.Context(), "ndm-probe-test.invalid", testOptions())
 
 	require.NotNil(t, r)
 	assert.False(t, r.Success)
@@ -33,7 +33,7 @@ func TestRunReportsAnUnresolvableHostAsAReading(t *testing.T) {
 }
 
 func TestRunNeverReportsSuccessWithoutAnAnswer(t *testing.T) {
-	r := Run(context.Background(), "ndm-probe-test.invalid", testOptions())
+	r := Run(t.Context(), "ndm-probe-test.invalid", testOptions())
 
 	require.NotNil(t, r)
 	assert.NotEqual(t, failure.None, r.FailureReason)
@@ -91,7 +91,7 @@ func withWaitingPinger(t *testing.T) {
 
 func TestRunReportsACancelledPingAsUnknownNotUnreachable(t *testing.T) {
 	withWaitingPinger(t)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	time.AfterFunc(20*time.Millisecond, cancel)
 
 	r := Run(ctx, "192.0.2.1", Options{Count: 1, Timeout: time.Minute})
@@ -102,7 +102,7 @@ func TestRunReportsACancelledPingAsUnknownNotUnreachable(t *testing.T) {
 
 func TestRunReportsAPingPastItsDeadlineAsATimeout(t *testing.T) {
 	withWaitingPinger(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
 
 	r := Run(ctx, "192.0.2.1", Options{Count: 1, Timeout: time.Minute})

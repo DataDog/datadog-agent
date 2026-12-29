@@ -25,7 +25,6 @@ import (
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/apps"
 
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	"github.com/DataDog/datadog-agent/test/fakeintake/aggregator"
 	fakeintake "github.com/DataDog/datadog-agent/test/fakeintake/client"
@@ -230,10 +229,7 @@ func (suite *k8sSuite) TestVersion() {
 						if suite.Greaterf(len(gitCommit), 6, "Couldn’t guess the expected version of the agent.") &&
 							suite.Greaterf(len(match[1]), 6, "Couldn’t find the version of the agent.") {
 
-							size2compare := len(gitCommit)
-							if len(match[1]) < size2compare {
-								size2compare = len(match[1])
-							}
+							size2compare := min(len(match[1]), len(gitCommit))
 
 							suite.Equalf(gitCommit[:size2compare], match[1][:size2compare], "Agent isn’t running the expected version")
 						}
@@ -1667,9 +1663,9 @@ func (suite *k8sSuite) TestAdmissionControllerExcludesSystemNamespaces() {
 
 func (suite *k8sSuite) TestContainerImage() {
 	sendEvent := func(alertType, text string) {
-		if _, err := suite.datadogClient.PostEvent(&datadog.Event{
-			Title: pointer.Ptr(suite.T().Name()),
-			Text: pointer.Ptr(fmt.Sprintf(`%%%%%%
+		suite.postEvent(&datadog.Event{
+			Title: new(suite.T().Name()),
+			Text: new(fmt.Sprintf(`%%%%%%
 `+"```"+`
 %s
 `+"```"+`
@@ -1681,9 +1677,7 @@ func (suite *k8sSuite) TestContainerImage() {
 				"contimage:apps-nginx-server",
 				"test:" + suite.T().Name(),
 			},
-		}); err != nil {
-			suite.T().Logf("Failed to post event: %s", err)
-		}
+		})
 	}
 
 	defer func() {
@@ -1744,9 +1738,9 @@ func (suite *k8sSuite) TestContainerImage() {
 
 func (suite *k8sSuite) TestSBOM() {
 	sendEvent := func(alertType, text string) {
-		if _, err := suite.datadogClient.PostEvent(&datadog.Event{
-			Title: pointer.Ptr(suite.T().Name()),
-			Text: pointer.Ptr(fmt.Sprintf(`%%%%%%
+		suite.postEvent(&datadog.Event{
+			Title: new(suite.T().Name()),
+			Text: new(fmt.Sprintf(`%%%%%%
 `+"```"+`
 %s
 `+"```"+`
@@ -1758,9 +1752,7 @@ func (suite *k8sSuite) TestSBOM() {
 				"sbom:apps-nginx-server",
 				"test:" + suite.T().Name(),
 			},
-		}); err != nil {
-			suite.T().Logf("Failed to post event: %s", err)
-		}
+		})
 	}
 
 	defer func() {
@@ -1856,9 +1848,9 @@ func (suite *k8sSuite) TestSBOM() {
 
 func (suite *k8sSuite) TestContainerLifecycleEvents() {
 	sendEvent := func(alertType, text string) {
-		if _, err := suite.datadogClient.PostEvent(&datadog.Event{
-			Title: pointer.Ptr(suite.T().Name()),
-			Text: pointer.Ptr(fmt.Sprintf(`%%%%%%
+		suite.postEvent(&datadog.Event{
+			Title: new(suite.T().Name()),
+			Text: new(fmt.Sprintf(`%%%%%%
 `+"```"+`
 %s
 `+"```"+`
@@ -1870,9 +1862,7 @@ func (suite *k8sSuite) TestContainerLifecycleEvents() {
 				"contlcycle:apps-nginx-server",
 				"test:" + suite.T().Name(),
 			},
-		}); err != nil {
-			suite.T().Logf("Failed to post event: %s", err)
-		}
+		})
 	}
 
 	defer func() {
@@ -1982,9 +1972,9 @@ func (suite *k8sSuite) TestContainerLifecycleEvents() {
 func (suite *k8sSuite) testHPA(namespace, deployment string) {
 	suite.Run(fmt.Sprintf("hpa   kubernetes_state.deployment.replicas_available{kube_namespace:%s,kube_deployment:%s}", namespace, deployment), func() {
 		sendEvent := func(alertType, text string, time *int) {
-			if _, err := suite.datadogClient.PostEvent(&datadog.Event{
-				Title: pointer.Ptr(fmt.Sprintf("testHPA %s/%s", namespace, deployment)),
-				Text: pointer.Ptr(fmt.Sprintf(`%%%%%%
+			suite.postEvent(&datadog.Event{
+				Title: new(fmt.Sprintf("testHPA %s/%s", namespace, deployment)),
+				Text: new(fmt.Sprintf(`%%%%%%
 %s
  %%%%%%`, text)),
 				Time:      time,
@@ -1997,9 +1987,7 @@ func (suite *k8sSuite) testHPA(namespace, deployment string) {
 					"filter_tag_kube_deployment:" + deployment,
 					"test:" + suite.T().Name(),
 				},
-			}); err != nil {
-				suite.T().Logf("Failed to post event: %s", err)
-			}
+			})
 		}
 
 		defer func() {
@@ -2061,11 +2049,11 @@ func (suite *k8sSuite) testHPA(namespace, deployment string) {
 					}
 
 					if point.Value > prevValue+0.5 {
-						sendEvent("success", "Scale up detected.", pointer.Ptr(int(point.Timestamp)))
+						sendEvent("success", "Scale up detected.", new(int(point.Timestamp)))
 						scaled = true
 						break outer
 					} else if point.Value < prevValue-0.5 {
-						sendEvent("success", "Scale down detected.", pointer.Ptr(int(point.Timestamp)))
+						sendEvent("success", "Scale down detected.", new(int(point.Timestamp)))
 						scaled = true
 						break outer
 					}

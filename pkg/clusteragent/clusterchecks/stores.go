@@ -106,7 +106,7 @@ func (s *clusterStore) clearDangling() {
 			unscheduledCheck.Delete(le.JoinLeaderValue, c.config.Name, c.config.Source)
 		}
 	}
-	danglingConfigs.Delete(le.JoinLeaderValue)
+	danglingConfigs.DeletePartialMatch(map[string]string{le.JoinLeaderLabel: le.JoinLeaderValue})
 	s.danglingConfigs = make(map[string]*danglingConfigWrapper)
 }
 

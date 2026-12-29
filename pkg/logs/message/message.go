@@ -602,6 +602,24 @@ func (m *MessageMetadata) RecordProcessingRule(ruleType string, ruleName string)
 	}
 }
 
+// RecordProcessingRuleFailure records that a processing rule could not run on a message.
+// The reason says why and the outcome what became of the message, such as "dropped"
+// or "skipped". Both show in the source's status, so they must be short fixed labels,
+// never message content or error text. It returns how many messages of the source this
+// rule failed on for that reason and outcome, including this one, or 0 when the message
+// has no source to record it on.
+func (m *MessageMetadata) RecordProcessingRuleFailure(ruleType, ruleName, reason, outcome string) int64 {
+	if m.Origin != nil && m.Origin.LogSource != nil {
+		return m.Origin.LogSource.ProcessingInfo.IncFailure(ruleType+":"+ruleName, reason, outcome)
+	}
+	nilSource := "LogSource"
+	if m.Origin == nil {
+		nilSource = "Origin"
+	}
+	log.Debugf("Unable to record processing rule failure: %s is nil", nilSource)
+	return 0
+}
+
 // TruncatedReasonTag returns a tag with the reason for truncation.
 func TruncatedReasonTag(reason string) string {
 	return "truncated:" + reason

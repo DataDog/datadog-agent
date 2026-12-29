@@ -41,6 +41,9 @@ func TestAnomalyDetectionMetricsTriggered(t *testing.T) {
 	// language=yaml
 	agentConfig := `
 log_level: debug
+# The observer reads the core Agent's DogStatsD, which ADP replaces by default.
+data_plane:
+  enabled: false
 anomaly_detection:
   reporting:
     events:
@@ -58,10 +61,13 @@ anomaly_detection:
     enabled: false
     internal:
       enabled: false
-  detectors:
-    bocpd:
-      enabled: true
-      warmup_points: 5
+  metric_pipeline:
+    kind_matcher:
+      min_points: 5
+      max_points: 10
+    stable:
+      bocpd:
+        warmup_points: 5
   baseline_analysis:
     enabled: false
 `
@@ -104,7 +110,7 @@ func (s *metricsTriggeredSuite) TestMetricsTriggeredEmitsOnDSDSpike() {
 	go func() {
 		defer close(done)
 		s.T().Logf("sending %d baseline points (value=%.0f)...", baselinePoints, baseline)
-		for i := 0; i < baselinePoints; i++ {
+		for i := range baselinePoints {
 			select {
 			case <-ctx.Done():
 				return
@@ -121,7 +127,7 @@ func (s *metricsTriggeredSuite) TestMetricsTriggeredEmitsOnDSDSpike() {
 			}
 		}
 		s.T().Logf("sending %d spike points (value=%.0f)...", spikePoints, spike)
-		for i := 0; i < spikePoints; i++ {
+		for i := range spikePoints {
 			select {
 			case <-ctx.Done():
 				return
@@ -181,6 +187,9 @@ logs:
 	// language=yaml
 	agentConfig := `
 log_level: debug
+# The observer reads the core Agent's DogStatsD, which ADP replaces by default.
+data_plane:
+  enabled: false
 logs_config:
   file_scan_period: 1
 anomaly_detection:
@@ -202,9 +211,13 @@ anomaly_detection:
       min_severity: ""  # plain file logs have no severity; accept all levels
     internal:
       enabled: false
-  detectors:
-    bocpd:
-      warmup_points: 20
+  metric_pipeline:
+    kind_matcher:
+      min_points: 5
+      max_points: 10
+    stable:
+      bocpd:
+        warmup_points: 20
   baseline_analysis:
     enabled: false
 `
@@ -267,7 +280,7 @@ func (s *logTriggeredSuite) TestLogsTriggeredEmitsOnFileSpike() {
 	go func() {
 		defer close(done)
 		s.T().Logf("writing %d baseline log lines (1/s)...", baselineLines)
-		for i := 0; i < baselineLines; i++ {
+		for i := range baselineLines {
 			select {
 			case <-ctx.Done():
 				return
@@ -287,13 +300,13 @@ func (s *logTriggeredSuite) TestLogsTriggeredEmitsOnFileSpike() {
 		// Each batch collapses into one second bucket (storage accumulates count).
 		// Multiple batches give consecutive-second data so analysis advances.
 		s.T().Logf("writing spike: %d batches of %d lines...", spikeBatches, batchSize)
-		for b := 0; b < spikeBatches; b++ {
+		for b := range spikeBatches {
 			select {
 			case <-ctx.Done():
 				return
 			default:
 			}
-			for i := 0; i < batchSize; i++ {
+			for range batchSize {
 				s.writeLogLine(logMessage)
 			}
 			s.T().Logf("spike: wrote batch %d/%d", b+1, spikeBatches)
@@ -305,7 +318,7 @@ func (s *logTriggeredSuite) TestLogsTriggeredEmitsOnFileSpike() {
 		}
 		// Sentinel: push analysis forward through the last spike second.
 		s.T().Log("writing sentinel lines...")
-		for i := 0; i < sentinelLines; i++ {
+		for range sentinelLines {
 			select {
 			case <-ctx.Done():
 				return

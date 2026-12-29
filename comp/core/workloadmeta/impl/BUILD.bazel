@@ -28,7 +28,7 @@ go_library(
         "//comp/def",
         "//pkg/config/env",
         "//pkg/errors",
-        "//pkg/redact",
+        "//pkg/redact/scrubber",
         "//pkg/status/health",
         "//pkg/util/common",
         "//pkg/util/fxutil",

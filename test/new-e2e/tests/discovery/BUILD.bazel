@@ -3,7 +3,6 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 dd_agent_go_test(
     name = "discovery_test",
     srcs = [
-        "config_discovery_linux_test.go",
         "docker_test.go",
         "k8s_test.go",
         "linux_test.go",
@@ -31,21 +30,7 @@ dd_agent_go_test(
         "testdata/provision/python/__init__.py",
         "testdata/provision/python/instrumented.py",
         "testdata/provision/python/server.py",
-    ] + select({
-        "@rules_go//go/platform:android": [
-            "testdata/compose/docker-compose.fake-haproxy.yaml.tmpl",
-            "testdata/compose/docker-compose.fake-krakend.yaml.tmpl",
-            "testdata/compose/docker-compose.fake-krakend-conflict.yaml.tmpl",
-            "testdata/compose/fake-integrations-server.py",
-        ],
-        "@rules_go//go/platform:linux": [
-            "testdata/compose/docker-compose.fake-haproxy.yaml.tmpl",
-            "testdata/compose/docker-compose.fake-krakend.yaml.tmpl",
-            "testdata/compose/docker-compose.fake-krakend-conflict.yaml.tmpl",
-            "testdata/compose/fake-integrations-server.py",
-        ],
-        "//conditions:default": [],
-    }),
+    ],
     embedsrcs = [
         "config/helm-values.tmpl",
         "testdata/config/agent_config.yaml",
@@ -57,21 +42,7 @@ dd_agent_go_test(
         "testdata/config/system_probe_config.yaml",
         "testdata/config/system_probe_config_fallback.yaml",
         "testdata/config/system_probe_config_privileged_logs.yaml",
-    ] + select({
-        "@rules_go//go/platform:android": [
-            "testdata/compose/docker-compose.fake-haproxy.yaml.tmpl",
-            "testdata/compose/docker-compose.fake-krakend-conflict.yaml.tmpl",
-            "testdata/compose/docker-compose.fake-krakend.yaml.tmpl",
-            "testdata/compose/fake-integrations-server.py",
-        ],
-        "@rules_go//go/platform:linux": [
-            "testdata/compose/docker-compose.fake-haproxy.yaml.tmpl",
-            "testdata/compose/docker-compose.fake-krakend-conflict.yaml.tmpl",
-            "testdata/compose/docker-compose.fake-krakend.yaml.tmpl",
-            "testdata/compose/fake-integrations-server.py",
-        ],
-        "//conditions:default": [],
-    }),
+    ],
     tags = ["manual"],
     deps = [
         "//test/e2e-framework/common/config",
@@ -101,19 +72,5 @@ dd_agent_go_test(
         "@com_github_stretchr_testify//require",
         "@io_k8s_api//core/v1:core",
         "@io_k8s_apimachinery//pkg/apis/meta/v1:meta",
-    ] + select({
-        "@rules_go//go/platform:android": [
-            "//test/e2e-framework/common/utils",
-            "//test/e2e-framework/components/remote",
-            "//test/e2e-framework/resources/aws",
-            "//test/fakeintake/client",
-        ],
-        "@rules_go//go/platform:linux": [
-            "//test/e2e-framework/common/utils",
-            "//test/e2e-framework/components/remote",
-            "//test/e2e-framework/resources/aws",
-            "//test/fakeintake/client",
-        ],
-        "//conditions:default": [],
-    }),
+    ],
 )

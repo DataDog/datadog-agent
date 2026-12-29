@@ -26,8 +26,9 @@ type RunAuthoredScriptHandler struct {
 	newSession              func() (*authoredscriptssupport.Session, error)
 }
 
-// NewRunAuthoredScriptHandler prepares authored-script execution.
-func NewRunAuthoredScriptHandler(catalog authoredscriptssupport.Catalog, agentHTTPClient *http.Client) *RunAuthoredScriptHandler {
+// NewRunAuthoredScriptHandler prepares authored-script execution. maxCacheBytes is
+// the approximate artifact cache budget; values <= 0 disable eviction.
+func NewRunAuthoredScriptHandler(catalog authoredscriptssupport.Catalog, agentHTTPClient *http.Client, maxCacheBytes int64) *RunAuthoredScriptHandler {
 	handler := &RunAuthoredScriptHandler{
 		catalog: catalog,
 	}
@@ -35,7 +36,7 @@ func NewRunAuthoredScriptHandler(catalog authoredscriptssupport.Catalog, agentHT
 	environment := installerenv.FromEnv()
 	materializer, err := authoredscriptsoci.NewMaterializer(environment, agentHTTPClient)
 	if err == nil {
-		handler.artifactResolver, err = authoredscriptssupport.NewDefaultArtifactResolver(materializer)
+		handler.artifactResolver, err = authoredscriptssupport.NewDefaultArtifactResolver(materializer, maxCacheBytes)
 	}
 	handler.artifactResolverInitErr = err
 	return handler

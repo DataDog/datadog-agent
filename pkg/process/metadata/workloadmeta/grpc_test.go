@@ -25,7 +25,7 @@ import (
 	"google.golang.org/grpc/credentials"
 
 	ipcmock "github.com/DataDog/datadog-agent/comp/core/ipc/mock"
-	"github.com/DataDog/datadog-agent/comp/core/telemetry/def"
+	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	mocktelemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/mock"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
@@ -59,7 +59,7 @@ func TestStreamServerRequiresClientCert(t *testing.T) {
 	require.NoError(t, err)
 	defer noCertCC.Close()
 
-	noCertCtx, cancelNoCert := context.WithTimeout(context.Background(), 10*time.Second)
+	noCertCtx, cancelNoCert := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancelNoCert()
 	_, err = pbgo.NewProcessEntityStreamClient(noCertCC).StreamEntities(noCertCtx, &pbgo.ProcessStreamEntitiesRequest{})
 	require.Error(t, err, "the stream would be created without the client-certificate requirement")
@@ -77,7 +77,7 @@ func TestStreamServerRequiresClientCert(t *testing.T) {
 	require.NoError(t, err)
 	defer foreignCC.Close()
 
-	foreignCtx, cancelForeign := context.WithTimeout(context.Background(), 10*time.Second)
+	foreignCtx, cancelForeign := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancelForeign()
 	_, err = pbgo.NewProcessEntityStreamClient(foreignCC).StreamEntities(foreignCtx, &pbgo.ProcessStreamEntitiesRequest{})
 	require.Error(t, err, "the stream would be created without client-certificate verification")
@@ -87,7 +87,7 @@ func TestStreamServerRequiresClientCert(t *testing.T) {
 	require.NoError(t, err)
 	defer cc.Close()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	stream, err := pbgo.NewProcessEntityStreamClient(cc).StreamEntities(ctx, &pbgo.ProcessStreamEntitiesRequest{})
 	require.NoError(t, err)
@@ -212,7 +212,7 @@ func TestStreamServer(t *testing.T) {
 	streamClient := pbgo.NewProcessEntityStreamClient(cc)
 
 	// Test that the sync message is sent to the client
-	stream, err := streamClient.StreamEntities(context.Background(), &pbgo.ProcessStreamEntitiesRequest{})
+	stream, err := streamClient.StreamEntities(t.Context(), &pbgo.ProcessStreamEntitiesRequest{})
 	require.NoError(t, err)
 	defer stream.CloseSend()
 
@@ -293,7 +293,7 @@ func TestStreamServerDropRedundantCacheDiff(t *testing.T) {
 	streamClient := pbgo.NewProcessEntityStreamClient(cc)
 
 	// Test that the sync message is sent to the client
-	stream, err := streamClient.StreamEntities(context.Background(), &pbgo.ProcessStreamEntitiesRequest{})
+	stream, err := streamClient.StreamEntities(t.Context(), &pbgo.ProcessStreamEntitiesRequest{})
 	require.NoError(t, err)
 	defer stream.CloseSend()
 
@@ -348,7 +348,7 @@ func TestStreamVersioning(t *testing.T) {
 	assert.Equal(t, conn.GetState(), connectivity.Ready) // Assert the underlying connection is still open
 
 	// Make sure we are able to create a new stream using the same connection
-	stream, err = pbgo.NewProcessEntityStreamClient(conn).StreamEntities(context.Background(), &pbgo.ProcessStreamEntitiesRequest{})
+	stream, err = pbgo.NewProcessEntityStreamClient(conn).StreamEntities(t.Context(), &pbgo.ProcessStreamEntitiesRequest{})
 	require.NoError(t, err)
 	msg, err = stream.Recv()
 	require.NoError(t, err)
@@ -403,7 +403,7 @@ func TestSingleStream(t *testing.T) {
 	_, err := originalStream.Recv() // fast-forward through the sync message
 	require.NoError(t, err)
 
-	newStream, err := pbgo.NewProcessEntityStreamClient(conn).StreamEntities(context.Background(), &pbgo.ProcessStreamEntitiesRequest{})
+	newStream, err := pbgo.NewProcessEntityStreamClient(conn).StreamEntities(t.Context(), &pbgo.ProcessStreamEntitiesRequest{})
 	require.NoError(t, err)
 
 	_, err = newStream.Recv() // fast-forward through the sync message
@@ -494,7 +494,7 @@ func setupGRPCTest(t *testing.T) (*WorkloadMetaExtractor, *GRPCServer, *grpc.Cli
 		_ = cc.Close()
 	})
 
-	stream, err := pbgo.NewProcessEntityStreamClient(cc).StreamEntities(context.Background(), &pbgo.ProcessStreamEntitiesRequest{})
+	stream, err := pbgo.NewProcessEntityStreamClient(cc).StreamEntities(t.Context(), &pbgo.ProcessStreamEntitiesRequest{})
 	require.NoError(t, err)
 
 	return extractor, grpcServer, cc, stream

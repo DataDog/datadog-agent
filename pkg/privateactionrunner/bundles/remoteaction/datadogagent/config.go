@@ -86,7 +86,7 @@ func selectConfigValue(full map[string]interface{}, key string) (interface{}, bo
 		return v, true
 	}
 	var cur interface{} = full
-	for _, part := range strings.Split(key, ".") {
+	for part := range strings.SplitSeq(key, ".") {
 		m, ok := cur.(map[string]interface{})
 		if !ok {
 			return nil, false

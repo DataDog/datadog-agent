@@ -88,7 +88,8 @@ func NewResolver(config *config.Config, manager *manager.Manager, statsdClient s
 		config:     config,
 		manager:    manager,
 		tcResolver: tcResolver,
-		tcRequests: make(chan TcClassifierRequest, 16),
+		// absorbs the device bursts of node boots and pod churn, which slow TCX attaches drain late
+		tcRequests: make(chan TcClassifierRequest, 1024),
 		ctx:        context.Background(),
 
 		netnsHandleRequests: make(chan networkNamespaceHandleRequest, 1024),
@@ -285,8 +286,9 @@ func (nr *Resolver) keepsNetworkNamespace(device netlink.Link) bool {
 	if attrs == nil || nr.IsLazyDeletionInterface(attrs.Name) {
 		return false
 	}
-	// the fallback tunnels the kernel adds to each namespace have no MAC address, nor do L3 netkit devices
-	return len(attrs.HardwareAddr) > 0 || device.Type() == "netkit"
+	// the fallback tunnels the kernel adds to each namespace have no MAC address, nor do L3 netkit devices or the
+	// devices without link layer header (WireGuard, tun, ...)
+	return tc.IsActiveDevice(attrs) || device.Type() == "netkit"
 }
 
 // SyncCache snapshots /proc to populate the namespace cache. This method returns true if it updated the namespace cache.
@@ -382,11 +384,9 @@ func (nr *Resolver) Start(ctx context.Context) error {
 	nr.ctx, nr.cancel = context.WithCancel(ctx)
 	nr.startTcClassifierLoopGoroutine()
 
-	nr.wg.Add(1)
-	go func() {
-		defer nr.wg.Done()
+	nr.wg.Go(func() {
 		nr.flushNamespaces(nr.ctx)
-	}()
+	})
 	return nil
 }
 

@@ -8,14 +8,13 @@
 package providers
 
 import (
-	"context"
+	"maps"
 	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	discv1 "k8s.io/api/discovery/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	discv1listers "k8s.io/client-go/listers/discovery/v1"
 	"k8s.io/client-go/tools/cache"
@@ -54,13 +53,9 @@ func (m *mockTemplateStore) AllTemplatesByService() map[string][]integration.Con
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	out := make(map[string][]integration.Config, len(m.templates))
-	for k, v := range m.templates {
-		out[k] = v
-	}
+	maps.Copy(out, m.templates)
 	return out
 }
-
-func strPtr(s string) *string { return &s }
 
 func newTestLister(slices ...*discv1.EndpointSlice) discv1listers.EndpointSliceLister {
 	indexer := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc})
@@ -79,13 +74,11 @@ func newTestProvider(store serviceTracker, slices ...*discv1.EndpointSlice) *Kub
 
 func makeTestSlice(namespace, serviceName, uid string, endpoints []discv1.Endpoint) *discv1.EndpointSlice {
 	return &discv1.EndpointSlice{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      serviceName + "-" + uid,
-			Namespace: namespace,
-			UID:       types.UID(uid),
-			Labels: map[string]string{
-				kubernetesServiceNameLabelProvider: serviceName,
-			},
+		Name:      serviceName + "-" + uid,
+		Namespace: namespace,
+		UID:       types.UID(uid),
+		Labels: map[string]string{
+			kubernetesServiceNameLabelProvider: serviceName,
 		},
 		Endpoints: endpoints,
 	}
@@ -95,12 +88,12 @@ func TestCRProvider_IsUpToDate(t *testing.T) {
 	p := newTestProvider(newMockTemplateStore(nil))
 	p.upToDate = true
 
-	upToDate, err := p.IsUpToDate(context.Background())
+	upToDate, err := p.IsUpToDate(t.Context())
 	require.NoError(t, err)
 	assert.True(t, upToDate)
 
 	p.setUpToDate(false)
-	upToDate, err = p.IsUpToDate(context.Background())
+	upToDate, err = p.IsUpToDate(t.Context())
 	require.NoError(t, err)
 	assert.False(t, upToDate)
 }
@@ -125,8 +118,8 @@ func TestCRProvider_Collect(t *testing.T) {
 			},
 			slices: []*discv1.EndpointSlice{
 				makeTestSlice("default", "my-svc", "uid-1", []discv1.Endpoint{
-					{Addresses: []string{"10.0.0.1"}, NodeName: strPtr("node-1")},
-					{Addresses: []string{"10.0.0.2"}, NodeName: strPtr("node-2")},
+					{Addresses: []string{"10.0.0.1"}, NodeName: new("node-1")},
+					{Addresses: []string{"10.0.0.2"}, NodeName: new("node-2")},
 				}),
 			},
 			wantNames:            []string{"redisdb", "redisdb"},
@@ -142,7 +135,7 @@ func TestCRProvider_Collect(t *testing.T) {
 			},
 			slices: []*discv1.EndpointSlice{
 				makeTestSlice("default", "my-svc", "uid-1", []discv1.Endpoint{
-					{Addresses: []string{"10.0.0.1"}, NodeName: strPtr("node-1")},
+					{Addresses: []string{"10.0.0.1"}, NodeName: new("node-1")},
 				}),
 			},
 			wantNames:            []string{"redisdb", "http_check"},
@@ -168,7 +161,7 @@ func TestCRProvider_Collect(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p := newTestProvider(newMockTemplateStore(tc.templates), tc.slices...)
 
-			configs, err := p.Collect(context.Background())
+			configs, err := p.Collect(t.Context())
 			require.NoError(t, err)
 
 			gotNames := make([]string, 0, len(configs))

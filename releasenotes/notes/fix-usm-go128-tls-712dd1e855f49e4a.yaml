@@ -1,0 +1,4 @@
+---
+fixes:
+  - |
+    Fix undercounted Universal Service Monitoring HTTP requests for Go 1.28 workloads that use TLS on Linux amd64 and arm64.

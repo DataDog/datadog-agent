@@ -247,7 +247,7 @@ func TestRmCapBoundaryExactlyAllowed(t *testing.T) {
 	dir := t.TempDir()
 	names := make([]string, 0, 10)
 	paths := make([]string, 0, 10)
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		name := "f" + string(rune('0'+i)) + ".txt"
 		names = append(names, name)
 		paths = append(paths, writeFile(t, dir, name, "x"))
@@ -265,7 +265,7 @@ func TestRmCapExceededRejectsWholeInvocation(t *testing.T) {
 	dir := t.TempDir()
 	names := make([]string, 0, 11)
 	paths := make([]string, 0, 11)
-	for i := 0; i < 11; i++ {
+	for i := range 11 {
 		name := "g" + string(rune('a'+i)) + ".txt"
 		names = append(names, name)
 		paths = append(paths, writeFile(t, dir, name, "x"))

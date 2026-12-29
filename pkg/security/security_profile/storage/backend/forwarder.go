@@ -127,8 +127,7 @@ func isRetryableTransportError(err error) bool {
 	if err == nil {
 		return false
 	}
-	var urlErr *url.Error
-	if errors.As(err, &urlErr) {
+	if urlErr, ok := errors.AsType[*url.Error](err); ok {
 		err = urlErr.Err
 	}
 	if errors.Is(err, context.Canceled) {
@@ -155,8 +154,7 @@ func isRetryableTransportError(err error) bool {
 	if errors.As(err, &dnsErr) && dnsErr.IsNotFound && !dnsErr.IsTemporary && !dnsErr.IsTimeout {
 		return false
 	}
-	var netErr net.Error
-	if errors.As(err, &netErr) {
+	if _, ok := errors.AsType[net.Error](err); ok {
 		return true
 	}
 	var errno syscall.Errno
@@ -175,10 +173,7 @@ func parseRetryAfter(resp *http.Response, maxDelay time.Duration) (time.Duration
 	if err != nil || secs <= 0 {
 		return 0, false
 	}
-	delay := time.Duration(secs) * time.Second
-	if delay > maxDelay {
-		delay = maxDelay
-	}
+	delay := min(time.Duration(secs)*time.Second, maxDelay)
 	return delay, true
 }
 
@@ -321,7 +316,7 @@ func mrfFailoverActive(cfg pkgconfigmodel.Reader) bool {
 func (backend *ActivityDumpRemoteBackend) SendTelemetry(sender statsd.ClientInterface) {
 	// send too large entity metric
 	tags := []string{"format:" + protobufFormat, "compression:true"}
-	_ = sender.Count(metrics.MetricActivityDumpEntityTooLarge, int64(backend.tooLargeEntities.Load()), tags, 1.0)
+	_ = sender.Count(metrics.MetricActivityDumpEntityTooLarge, int64(backend.tooLargeEntities.Swap(0)), tags, 1.0)
 }
 
 // activityDumpRemoteStorageEndpoints returns the list of activity dump remote storage endpoints parsed from the agent config

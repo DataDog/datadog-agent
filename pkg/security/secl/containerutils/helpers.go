@@ -127,11 +127,11 @@ func FindECSTaskID(s CGroupID) string {
 
 	segments := strings.Split(string(s), "/")
 
-	for i := len(segments) - 1; i >= 0; i-- {
-		if i > 0 && segments[i-1] == "ecs" && ecsTaskIDPattern.MatchString(segments[i]) {
-			return strings.ToLower(segments[i])
+	for i, segment := range slices.Backward(segments) {
+		if i > 0 && segments[i-1] == "ecs" && ecsTaskIDPattern.MatchString(segment) {
+			return strings.ToLower(segment)
 		}
-		if match := ecsTaskSlicePattern.FindStringSubmatch(segments[i]); match != nil {
+		if match := ecsTaskSlicePattern.FindStringSubmatch(segment); match != nil {
 			return strings.ToLower(match[1])
 		}
 	}

@@ -212,10 +212,8 @@ func run(agentOCI, otelAgentPath, outputOCI, targetOS, targetArch string, pushKe
 
 	// Append the newly built platform entry to the (possibly existing) base index.
 	newIndex := mutate.AppendManifests(baseIndex, mutate.IndexAddendum{
-		Add: newImage,
-		Descriptor: v1.Descriptor{
-			Platform: selectedDesc.Platform,
-		},
+		Add:      newImage,
+		Platform: selectedDesc.Platform,
 	})
 	if len(indexManifest.Annotations) > 0 {
 		newIndex = mutate.Annotations(newIndex, indexManifest.Annotations).(v1.ImageIndex)

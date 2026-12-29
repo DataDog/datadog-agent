@@ -1,8 +1,8 @@
 diff --git a/go/private/actions/link.bzl b/go/private/actions/link.bzl
-index 95b7786..f981b17 100644
+index 95b7786..a7b6d93 100644
 --- a/go/private/actions/link.bzl
 +++ b/go/private/actions/link.bzl
-@@ -49,6 +49,12 @@ def _format_imports(d, main_archive_file):
+@@ -49,6 +49,15 @@ def _format_imports(d, main_archive_file):
          return None
      return "{}={}".format(d.importmap, d._imports.path)
  
@@ -12,14 +12,17 @@ index 95b7786..f981b17 100644
 +    """
 +    return {"memory": 2048}
 +
++def _enormous_link_resource_set(*_):
++    return {"memory": 6144}  # 6.1 GiB peak RSS when dragging most of the pulumi-kubernetes SDK
++
  def emit_link(
          go,
          archive = None,
-@@ -250,6 +256,7 @@ def emit_link(
+@@ -250,6 +259,7 @@ def emit_link(
          env = go.env,
          toolchain = GO_TOOLCHAIN_LABEL,
          exec_group = exec_group,
-+        resource_set = _link_resource_set,
++        resource_set = _enormous_link_resource_set if "go_link:enormous" in go._ctx.attr.tags else _link_resource_set,
      )
  
  def _extract_extldflags(gc_linkopts, extldflags):

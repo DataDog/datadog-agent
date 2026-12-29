@@ -119,10 +119,8 @@ func (f *statefulSetRolloutFactory) MetricFamilyGenerators() []generator.FamilyG
 
 func (f *statefulSetRolloutFactory) ExpectedType() interface{} {
 	return &appsv1.StatefulSet{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "StatefulSet",
-			APIVersion: appsv1.SchemeGroupVersion.String(),
-		},
+		Kind:       "StatefulSet",
+		APIVersion: appsv1.SchemeGroupVersion.String(),
 	}
 }
 

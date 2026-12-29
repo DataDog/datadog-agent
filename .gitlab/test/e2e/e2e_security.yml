@@ -177,6 +177,58 @@ new-e2e-sbom-host:
     matrix:
       - EXTRA_PARAMS: --run "TestSBOMHostInstallUsageSuite"
       - EXTRA_PARAMS: --run "TestSBOMHostApplicationsSuite"
+      - EXTRA_PARAMS: --run "TestSBOMHostProductsSuite"
+
+# EKS clusters are costly and scarce: on pull requests, the SBOM EKS jobs run
+# automatically when the files of their suite change, and otherwise as
+# .on_e2e_default decides.
+.on_sbom_eks_or_e2e_changes:
+  - !reference [.except_e2e_disabled]
+  - !reference [.on_e2e_infra_changes]
+  - changes:
+      paths:
+        - test/new-e2e/tests/sbom/base_test.go
+        - test/new-e2e/tests/sbom/eks_test.go
+        - test/new-e2e/tests/sbom/k8s_test.go
+      compare_to: $COMPARE_TO_BRANCH
+    when: on_success
+  - !reference [.on_e2e_default]
+
+new-e2e-sbom-eks-init:
+  stage: e2e_init
+  extends: .new_e2e_template
+  timeout: 1h 05m
+  needs:
+    - !reference [.needs_fakeintake_publish]
+  rules:
+    - !reference [.on_sbom_eks_or_e2e_changes]
+    - !reference [.manual]
+  variables:
+    TARGETS: ./tests/sbom
+    TEAM: csm-threats-agent
+    EXTRA_PARAMS: --run TestSBOMEKSSuite
+    E2E_INIT_ONLY: "true"
+    SHOULD_RUN_IN_FLAKES_FINDER: "false"
+    KUBERNETES_MEMORY_REQUEST: 24Gi
+    KUBERNETES_MEMORY_LIMIT: 24Gi
+  allow_failure: true
+  retry: !reference [.retry_only_infra_failure, retry]
+
+new-e2e-sbom-eks:
+  extends: .new_e2e_template_needs_container_deploy_linux
+  rules:
+    - !reference [.on_sbom_eks_or_e2e_changes]
+    - !reference [.manual]
+  needs:
+    - !reference [.new_e2e_template_needs_container_deploy_linux, needs]
+    - new-e2e-sbom-eks-init
+  variables:
+    TARGETS: ./tests/sbom
+    TEAM: csm-threats-agent
+    EXTRA_PARAMS: --run TestSBOMEKSSuite
+    E2E_PRE_INITIALIZED: "true"
+    SHOULD_RUN_IN_FLAKES_FINDER: "false"
+  retry: !reference [.retry_only_infra_failure, retry]
 
 new-e2e-cspm:
   extends: .new_e2e_template

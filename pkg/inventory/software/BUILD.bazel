@@ -5,7 +5,9 @@ go_library(
     name = "software",
     srcs = [
         "collector.go",
+        "collector_additional.go",
         "collector_darwin.go",
+        "collector_darwin_additional.go",
         "collector_darwin_apps.go",
         "collector_darwin_homebrew.go",
         "collector_darwin_kext.go",
@@ -16,26 +18,31 @@ go_library(
         "collector_darwin_sysext.go",
         "collector_nix.go",
         "collector_windows.go",
+        "collector_windows_additional.go",
         "collector_windows_drivers.go",
         "collector_windows_os.go",
         "msi_collector.go",
         "msstoreapps_collector.go",
+        "options.go",
         "registry_collector.go",
         "types.go",
         "types_common.go",
         "win32.go",
+        "winpath_rules.go",
         "wire.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/inventory/software",
     visibility = ["//visibility:public"],
-    deps = select({
+    deps = [
+        "//pkg/util/log",
+    ] + select({
         "@rules_go//go/platform:darwin": [
-            "//pkg/util/log",
             "@com_github_mattn_go_sqlite3//:go-sqlite3",
+            "@com_github_patrickmn_go_cache//:go-cache",
         ],
         "@rules_go//go/platform:ios": [
-            "//pkg/util/log",
             "@com_github_mattn_go_sqlite3//:go-sqlite3",
+            "@com_github_patrickmn_go_cache//:go-cache",
         ],
         "@rules_go//go/platform:windows": [
             "//pkg/util/winutil",
@@ -50,6 +57,8 @@ go_library(
 dd_agent_go_test(
     name = "software_test",
     srcs = [
+        "collector_additional_test.go",
+        "collector_darwin_additional_test.go",
         "collector_darwin_os_test.go",
         "collector_darwin_pkg_helper_test.go",
         "collector_darwin_pkg_test.go",
@@ -61,6 +70,8 @@ dd_agent_go_test(
         "config_test.go",
         "integration_windows_test.go",
         "main_windows_test.go",
+        "options_test.go",
+        "winpath_rules_test.go",
         "wire_test.go",
     ],
     args = [

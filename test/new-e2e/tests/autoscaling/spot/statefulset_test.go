@@ -301,12 +301,10 @@ func (s *spotSchedulingSuite) createStatefulSet(name string, replicas int32, con
 	}
 
 	sts := &appsv1.StatefulSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        name,
-			Namespace:   s.testNamespace,
-			Labels:      stsLabels,
-			Annotations: annotations,
-		},
+		Name:        name,
+		Namespace:   s.testNamespace,
+		Labels:      stsLabels,
+		Annotations: annotations,
 		Spec: appsv1.StatefulSetSpec{
 			Replicas: &replicas,
 			Selector: &metav1.LabelSelector{
@@ -389,13 +387,11 @@ func (s *spotSchedulingSuite) createDuplicateStatefulSetPod(stsName, podName str
 	s.Require().NoError(err)
 
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            podName,
-			Namespace:       s.testNamespace,
-			Labels:          sts.Spec.Template.Labels,
-			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(sts, appsv1.SchemeGroupVersion.WithKind("StatefulSet"))},
-		},
-		Spec: *sts.Spec.Template.Spec.DeepCopy(),
+		Name:            podName,
+		Namespace:       s.testNamespace,
+		Labels:          sts.Spec.Template.Labels,
+		OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(sts, appsv1.SchemeGroupVersion.WithKind("StatefulSet"))},
+		Spec:            *sts.Spec.Template.Spec.DeepCopy(),
 	}
 	_, err = s.kubeClient.CoreV1().Pods(s.testNamespace).Create(ctx, pod, metav1.CreateOptions{})
 	s.Require().True(apierrors.IsAlreadyExists(err), "expected AlreadyExists creating a duplicate of pod %s, got: %v", podName, err)

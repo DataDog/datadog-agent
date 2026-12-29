@@ -332,9 +332,7 @@ func (p *ProcessKiller) Start(ctx context.Context, wg *sync.WaitGroup) {
 		return
 	}
 
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		ticker := time.NewTicker(disarmerCacheFlushInterval)
 		pendingKillsTick := time.NewTicker(pendingKillsTicker)
 
@@ -393,7 +391,7 @@ func (p *ProcessKiller) Start(ctx context.Context, wg *sync.WaitGroup) {
 				}
 			}
 		}
-	}()
+	})
 }
 
 // updateNextAlarm computes and sets the next pending kills alarm across all disarmers.
@@ -536,8 +534,8 @@ func (p *ProcessKiller) FlushPendingReports() {
 
 		now := time.Now()
 
-		// for kills that are performed, we wait for 2sec until we send the event with report
-		if report.Status == KillActionStatusPerformed && now.After(report.KilledAt.Add(killActionFlushDelay)) {
+		// for kills that are performed (or partially performed), we wait for 2sec until we send the event with report
+		if (report.Status == KillActionStatusPerformed || report.Status == KillActionStatusPartiallyPerformed) && now.After(report.KilledAt.Add(killActionFlushDelay)) {
 			report.resolved = true
 			return true
 		}

@@ -20,13 +20,13 @@ import (
 )
 
 var (
-	compLifecycleType  = reflect.TypeOf((*compdef.Lifecycle)(nil)).Elem()
-	compShutdownerType = reflect.TypeOf((*compdef.Shutdowner)(nil)).Elem()
+	compLifecycleType  = reflect.TypeFor[compdef.Lifecycle]()
+	compShutdownerType = reflect.TypeFor[compdef.Shutdowner]()
 
-	compInType  = reflect.TypeOf((*compdef.In)(nil)).Elem()
-	compOutType = reflect.TypeOf((*compdef.Out)(nil)).Elem()
-	fxInType    = reflect.TypeOf(fx.In{})
-	fxOutType   = reflect.TypeOf(fx.Out{})
+	compInType  = reflect.TypeFor[compdef.In]()
+	compOutType = reflect.TypeFor[compdef.Out]()
+	fxInType    = reflect.TypeFor[fx.In]()
+	fxOutType   = reflect.TypeFor[fx.Out]()
 )
 
 // ProvideComponentConstructor takes as input a Component constructor function
@@ -145,7 +145,7 @@ func ensureErrorOrNil(typ reflect.Type) (bool, error) {
 	if typ == nil {
 		return false, nil
 	}
-	if typ == reflect.TypeOf((*error)(nil)).Elem() {
+	if typ == reflect.TypeFor[error]() {
 		return true, nil
 	}
 	return false, fmt.Errorf("second return value must be error, got %v", typ)
@@ -156,8 +156,8 @@ func hasEmbedField(typ, embed reflect.Type) bool {
 	if typ.Kind() != reflect.Struct {
 		return false
 	}
-	for i := 0; i < typ.NumField(); i++ {
-		if typ.Field(i).Type == embed {
+	for field := range typ.Fields() {
+		if field.Type == embed {
 			return true
 		}
 	}
@@ -234,8 +234,7 @@ func constructFxAwareStruct(plainType reflect.Type, isOut bool) (reflect.Type, e
 }
 
 func ensureFieldsNotAllowed(typ reflect.Type, badEmbeds []reflect.Type) error {
-	for n := 0; n < typ.NumField(); n++ {
-		field := typ.Field(n)
+	for field := range typ.Fields() {
 		if slices.Contains(badEmbeds, field.Type) {
 			return fmt.Errorf("invalid embedded field: %v", field.Type)
 		}
@@ -257,8 +256,7 @@ func replaceStructEmbeds(typ, oldEmbed, newEmbed reflect.Type, assumeEmbed bool)
 	}
 
 	newFields := make([]reflect.StructField, 0, typ.NumField())
-	for n := 0; n < typ.NumField(); n++ {
-		field := typ.Field(n)
+	for field := range typ.Fields() {
 		if field.Type == oldEmbed {
 			continue
 		}

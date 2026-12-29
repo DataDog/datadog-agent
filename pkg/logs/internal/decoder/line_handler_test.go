@@ -413,7 +413,7 @@ func TestAutoMultiLineHandlerStaysSingleLineMode(t *testing.T) {
 	detectedPattern := &DetectedPattern{}
 	h := NewLegacyAutoMultilineHandler(outputFn, 100, 5, 1.0, 250*time.Millisecond, 250*time.Millisecond, source, []*regexp.Regexp{}, detectedPattern, status.NewInfoRegistry())
 
-	for i := 0; i < 6; i++ {
+	for range 6 {
 		h.process(getDummyMessageWithLF("blah"))
 		<-outputChan
 	}
@@ -428,7 +428,7 @@ func TestAutoMultiLineHandlerSwitchesToMultiLineMode(t *testing.T) {
 	detectedPattern := &DetectedPattern{}
 	h := NewLegacyAutoMultilineHandler(outputFn, 100, 5, 1.0, 250*time.Millisecond, 250*time.Millisecond, source, []*regexp.Regexp{}, detectedPattern, status.NewInfoRegistry())
 
-	for i := 0; i < 6; i++ {
+	for range 6 {
 		h.process(getDummyMessageWithLF("Jul 12, 2021 12:55:15 PM test message"))
 		h.flush() // multiline handler needs to be flushed on 6th iteration
 		<-outputChan
@@ -467,7 +467,7 @@ func TestAutoMultiLineHandlerHandelsMessageConflictingPatterns(t *testing.T) {
 	h.process(getDummyMessageWithLF("Jul 12, 2021 12:55:15 PM test message 3"))
 	h.process(getDummyMessageWithLF("Jul 12, 2021 12:55:15 PM test message 4"))
 
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		<-outputChan
 	}
 	h.process(getDummyMessageWithLF("Jul 12, 2021 12:55:15 PM test message 2"))
@@ -492,7 +492,7 @@ func TestAutoMultiLineHandlerHandelsMessageConflictingPatternsNoWinner(t *testin
 	h.process(getDummyMessageWithLF("Jul 12, 2021 12:55:15 PM test message 3"))
 	h.process(getDummyMessageWithLF("Jul, 1-sep-12 10:20:30 pm test message 4"))
 
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		<-outputChan
 	}
 	h.process(getDummyMessageWithLF("Jul 12, 2021 12:55:15 PM test message 2"))

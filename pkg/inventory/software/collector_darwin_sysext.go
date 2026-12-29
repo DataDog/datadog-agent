@@ -222,7 +222,7 @@ func (c *systemExtensionsCollector) Collect() ([]*Entry, []*Warning, error) {
 		}
 	}
 
-	// Populate publisher info in parallel using code signing
+	// Populate publisher info in parallel from Info.plist
 	populatePublishersParallel(itemsForPublisher)
 
 	return entries, warnings, nil

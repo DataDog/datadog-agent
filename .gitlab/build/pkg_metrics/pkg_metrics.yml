@@ -33,15 +33,9 @@ send_pkg_size:
       optional: true
     - job: dogstatsd_suse-x64
       optional: true
-    - job: iot_agent_deb-arm64
+    - job: iot-agent-x64
       optional: true
-    - job: iot_agent_deb-x64
-      optional: true
-    - job: iot_agent_rpm-arm64
-      optional: true
-    - job: iot_agent_rpm-x64
-      optional: true
-    - job: iot_agent_suse-x64
+    - job: iot-agent-arm64
       optional: true
   script:
     # Get API key to send metrics
@@ -89,20 +83,17 @@ check_pkg_size:
     - when: on_success
   needs:
     - agent_deb-x64-a7
-    - iot_agent_deb-x64
     - dogstatsd_deb-x64
     - agent_heroku_deb-x64-a7
     - agent_rpm-x64-a7
-    - iot_agent_rpm-x64
     - dogstatsd_rpm-x64
     - agent_suse-x64-a7
     - dogstatsd_suse-x64
-    - iot_agent_suse-x64
     - agent_deb-arm64-a7
-    - iot_agent_deb-arm64
     - dogstatsd_deb-arm64
     - agent_rpm-arm64-a7
-    - iot_agent_rpm-arm64
+    - iot-agent-x64
+    - iot-agent-arm64
   variables:
     GIT_DEPTH: 0  # Full history: package.check-size uses git merge-base
   script:

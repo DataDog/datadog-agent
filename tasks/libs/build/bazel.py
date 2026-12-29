@@ -336,8 +336,8 @@ def build_binary_with_bazel(
 
 
 def _insert_omnibazel_flags(args: tuple[str, ...], fips_backend: FipsBackend) -> tuple[str, ...]:
-    """Insert either --platforms or the Go SDK for the given FIPS backend, or --//packages/agent:flavor, then
-    --//:install_dir and --//:output_config_dir, pinned from the corresponding omnibus build environment variables.
+    """Pin Omnibus build flags (flavor/FIPS platform, install_dir, host_distribution, Linux BTFs,
+    coverage, release) consistently across Bazel invocations so the analysis cache stays warm.
     💡 Mirrors `omnibazel_flags` in omnibus/lib/ostools.rb.
     """
     flags = []
@@ -357,9 +357,18 @@ def _insert_omnibazel_flags(args: tuple[str, ...], fips_backend: FipsBackend) ->
             flags.append("--//:install_dir=/opt/datadog-agent")
         else:
             flags.append(f"--//:install_dir={install_dir}")
-        flags.append(f"--//:output_config_dir={os.environ.get("OUTPUT_CONFIG_DIR", "")}")
+        if host_distribution := os.environ.get("OMNIBUS_HOST_DISTRIBUTION"):
+            flags.append(f"--//packages/agent:host_distribution={host_distribution}")
+        if (
+            platform.system() == "Linux"
+            and os.environ.get("AGENT_FLAVOR") != "heroku"
+            and os.environ.get("SYSTEM_PROBE_BIN")
+        ):
+            flags.append("--//bazel/rules/ebpf:package_minimized_btfs=true")
     if os.environ.get("E2E_COVERAGE_PIPELINE") == "true":
         flags.append("--config=e2e-coverage")
+    if os.environ.get("DEPLOY_AGENT") == "true" or os.environ.get("DDR_WORKFLOW_ID"):
+        flags.append("--config=release")
     if not flags:
         return args
     # insert flags right after the bazel command, preserving startup options before it and subcommand arguments after it

@@ -49,7 +49,7 @@ func resolveUpstreamEventSchemaWithClient(client *http.Client) string {
 	}
 
 	// retry the probe so that a transient network error doesn't pin us to a URL that may not exist
-	for attempt := 0; attempt < 5; attempt++ {
+	for attempt := range 5 {
 		resp, err := client.Head(pinned)
 		if err != nil {
 			time.Sleep(time.Duration(attempt+1) * time.Second)

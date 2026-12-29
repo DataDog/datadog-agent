@@ -1,5 +1,7 @@
 """Tests for the license matcher."""
 
+import os
+import tempfile
 import unittest
 
 from compliance.license_inventory import licenses
@@ -139,6 +141,36 @@ class DetectTest(unittest.TestCase):
 
     def test_nothing(self):
         self.assertEqual(licenses.detect("int main() { return 0; }\n"), [])
+
+
+class ConjunctionTest(unittest.TestCase):
+    def test_and_expressions_are_kept_as_written(self):
+        text = "/* SPDX-License-Identifier: MIT AND GPL-2.0-only */\n// SPDX-License-Identifier: MIT OR Apache-2.0\n"
+        self.assertEqual(licenses.spdx_conjunctions(text), ["MIT AND GPL-2.0-only"])
+        self.assertEqual(licenses.detect(text), ["Apache-2.0", "GPL-2.0-only", "MIT"])
+
+    def test_expression_ids(self):
+        self.assertEqual(
+            licenses.expression_ids("(MIT OR Apache-2.0) AND GPL-2.0-only WITH Linux-syscall-note"),
+            ["MIT", "Apache-2.0", "GPL-2.0-only WITH Linux-syscall-note"],
+        )
+
+    def test_conjuncts(self):
+        self.assertEqual(
+            licenses.conjuncts("(MIT OR GPL-2.0-only) AND BSD-3-Clause"), [["MIT", "GPL-2.0-only"], ["BSD-3-Clause"]]
+        )
+        self.assertEqual(licenses.conjuncts("MIT"), [["MIT"]])
+        self.assertEqual(licenses.conjuncts("(MIT AND GPL-2.0-only)"), [["MIT"], ["GPL-2.0-only"]])
+        self.assertEqual(licenses.conjuncts("(MIT OR GPL-2.0-only)"), [["MIT", "GPL-2.0-only"]])
+
+    def test_scan_file(self):
+        path = os.path.join(tempfile.mkdtemp(), "a.c")
+        with open(path, "w") as f:
+            f.write("// SPDX-License-Identifier: BSD-3-Clause AND LGPL-2.1-or-later\n")
+        self.assertEqual(
+            licenses.scan_file(path),
+            licenses.Scan(["BSD-3-Clause", "LGPL-2.1-or-later"], False, ["BSD-3-Clause AND LGPL-2.1-or-later"]),
+        )
 
 
 class VersionTest(unittest.TestCase):

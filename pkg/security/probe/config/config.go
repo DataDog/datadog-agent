@@ -139,9 +139,6 @@ type Config struct {
 	// before its TCX links are attached
 	NetworkTCXSettleDelay time.Duration
 
-	// NetworkTCXConfigured is true when network.tcx.enabled is set by the user rather than by its default.
-	NetworkTCXConfigured bool
-
 	// NetworkTCFilterSettings lists the settings set by the user that only apply to legacy tc filters.
 	NetworkTCFilterSettings []string
 
@@ -173,7 +170,7 @@ type Config struct {
 	// NetworkRawPacketEnabled defines if the network raw packet is enabled
 	NetworkRawPacketEnabled bool
 
-	// NetworkRawPacketLimiterRate defines the rate at which raw packets should be sent to user space
+	// NetworkRawPacketLimiterRate defines the rate at which the raw packets matching each packet.filter rule should be sent to user space
 	NetworkRawPacketLimiterRate int
 
 	// NetworkRawPacketRestriction defines the global raw packet filter
@@ -210,6 +207,10 @@ type Config struct {
 	CapabilitiesMonitoringEnabled bool
 	// CapabilitiesMonitoringPeriod defines the period at which process capabilities usage events should be reported back to userspace
 	CapabilitiesMonitoringPeriod time.Duration
+	// CapabilitiesMonitoringHostUserNSEnabled reports whether capabilities monitoring can tell which capabilities were
+	// checked against the initial user namespace. It is set at startup from whether the capable and netlink_capable hooks
+	// are attached, never from the configuration.
+	CapabilitiesMonitoringHostUserNSEnabled bool
 
 	// SnapshotUsingListmount enables the use of listmount to take filesystem mount snapshots
 	SnapshotUsingListmount bool
@@ -242,7 +243,6 @@ func NewConfig() (*Config, error) {
 		RawNetworkClassifierHandle:            uint16(getInt("network.raw_classifier_handle")),
 		NetworkTCXEnabled:                     getBool("network.tcx.enabled"),
 		NetworkTCXSettleDelay:                 getDuration("network.tcx.settle_delay"),
-		NetworkTCXConfigured:                  isConfigured("network.tcx.enabled"),
 		NetworkTCFilterSettings:               configuredSettings("network.classifier_priority", "network.classifier_handle", "network.raw_classifier_handle"),
 		NetworkFlowMonitorPeriod:              getDuration("network.flow_monitor.period"),
 		NetworkFlowMonitorEnabled:             getBool("network.flow_monitor.enabled"),

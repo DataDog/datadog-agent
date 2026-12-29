@@ -91,7 +91,7 @@ func TestGetPodLogsOptions(t *testing.T) {
 func TestReadPodLogs(t *testing.T) {
 	t.Run("returns and closes the stream", func(t *testing.T) {
 		reader := &trackingReadCloser{Reader: strings.NewReader("first\nsecond\n")}
-		logs, err := readPodLogs(context.Background(), func(context.Context) (io.ReadCloser, error) {
+		logs, err := readPodLogs(t.Context(), func(context.Context) (io.ReadCloser, error) {
 			return reader, nil
 		})
 		require.NoError(t, err)
@@ -101,14 +101,14 @@ func TestReadPodLogs(t *testing.T) {
 
 	t.Run("propagates stream errors", func(t *testing.T) {
 		wantErr := errors.New("stream failed")
-		_, err := readPodLogs(context.Background(), func(context.Context) (io.ReadCloser, error) {
+		_, err := readPodLogs(t.Context(), func(context.Context) (io.ReadCloser, error) {
 			return nil, wantErr
 		})
 		require.ErrorIs(t, err, wantErr)
 	})
 
 	t.Run("rejects oversized output", func(t *testing.T) {
-		_, err := readPodLogs(context.Background(), func(context.Context) (io.ReadCloser, error) {
+		_, err := readPodLogs(t.Context(), func(context.Context) (io.ReadCloser, error) {
 			return io.NopCloser(io.LimitReader(zeroReader{}, maxPodLogsBytes+1)), nil
 		})
 		require.ErrorContains(t, err, "output limit")
@@ -193,6 +193,41 @@ func TestGetPodLogsMaskSequencesRejectsInvalidRules(t *testing.T) {
 
 	_, err := newGetPodLogsHandler(config).maskSequences("token=secret", false)
 	require.ErrorContains(t, err, "could not load global log processing rules")
+}
+
+func TestGetPodLogsMaskSequencesRejectsOTTLRules(t *testing.T) {
+	config := coreconfig.NewMockWithOverrides(t, map[string]interface{}{
+		"logs_config.processing_rules": []map[string]interface{}{
+			{"type": "mask_sequences", "name": "ottl_mask", "ottl": `replace_pattern(body, "token=\\S+", "token=[MASKED]")`},
+		},
+	})
+
+	logs, err := newGetPodLogsHandler(config).maskSequences("token=secret", false)
+	require.ErrorContains(t, err, "does not support")
+	require.Empty(t, logs)
+}
+
+func TestGetPodLogsWarnsAboutOTTLMasksAtStartup(t *testing.T) {
+	for name, test := range map[string]struct {
+		rules   []map[string]interface{}
+		warning string
+	}{
+		"a body-only OTTL mask disables every request": {
+			rules:   []map[string]interface{}{{"type": "mask_sequences", "name": "redact_password", "ottl": `replace_pattern(body, "password=[^ ]+", "password=***")`}},
+			warning: `getPodLogs: global mask_sequences rule "redact_password" uses ottl, which getPodLogs does not support; every getPodLogs request fails until the rule is removed or written as a regex pattern`,
+		},
+		"regex masks are applied": {
+			rules: []map[string]interface{}{{"type": "mask_sequences", "name": "mask_token", "pattern": `token=\S+`, "replace_placeholder": "token=[MASKED]"}},
+		},
+		"OTTL filters are ignored": {
+			rules: []map[string]interface{}{{"type": "exclude_at_match", "name": "drop_debug", "ottl": `attributes["level"] == "debug"`}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			config := coreconfig.NewMockWithOverrides(t, map[string]interface{}{"logs_config.processing_rules": test.rules})
+			require.Equal(t, test.warning, newGetPodLogsHandler(config).ottlMaskWarning())
+		})
+	}
 }
 
 func TestGetPodLogsMaskSequencesEnforcesOutputLimit(t *testing.T) {

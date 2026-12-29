@@ -44,12 +44,6 @@ type LoggerInterface interface {
 	// Flush flushes all the messages in the logger.
 	Flush()
 
-	// SetAdditionalStackDepth sets the additional number of frames to skip by runtime.Caller
-	SetAdditionalStackDepth(depth int) error
-
-	// Sets logger context that can be used in formatter funcs and custom receivers
-	SetContext(context interface{})
-
 	// Tracef formats message according to format specifier
 	// and writes to log with level = Trace.
 	Tracef(format string, params ...interface{})
@@ -73,6 +67,18 @@ type LoggerInterface interface {
 	// Criticalf formats message according to format specifier
 	// and writes to log with level = Critical.
 	Criticalf(format string, params ...interface{}) error
+
+	// Log writes message to the log with the given level, skipping
+	// extraDepth frames past Log's own caller when reporting the origin
+	// of the entry, and attaching the context key/value pairs to the
+	// record.
+	Log(level LogLevel, extraDepth int, message string, context ...interface{})
+
+	// Logf formats message according to the format specifier and logs it
+	// with the given level, skipping extraDepth frames past Logf's own
+	// caller when reporting the origin of the entry. The format is only
+	// expanded if the level is enabled.
+	Logf(level LogLevel, extraDepth int, format string, params ...interface{})
 }
 
 // LogLevel is the type of log levels

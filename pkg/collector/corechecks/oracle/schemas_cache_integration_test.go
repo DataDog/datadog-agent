@@ -87,7 +87,7 @@ func testSchemaCollectionReusesCachedSQLAgainstDatabase(t *testing.T, legacy boo
 	observer, err := sysCheck.Connect()
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = observer.Close() })
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 
 	const otherOwner = "C##DD_SCHEMA_BIND_OTHER"
@@ -150,6 +150,9 @@ func testSchemaCollectionReusesCachedSQLAgainstDatabase(t *testing.T, legacy boo
 			}
 			var event schemaEvent
 			require.NoError(t, json.Unmarshal(call.Arguments.Get(0).([]byte), &event))
+			if event.Kind != "oracle_databases" && event.Kind != "oracle_views" {
+				continue
+			}
 			event.Timestamp = 0
 			event.CollectionStartedAt = 0
 			events = append(events, event)

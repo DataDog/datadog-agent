@@ -36,7 +36,7 @@ func (voltageMetricsSender *voltageMetricsSender) SendMetrics(sender sender.Send
 		return errors.New("nvidia.jetson.power: could not parse voltage fields")
 	}
 
-	for i := 0; i < len(voltageFields); i++ {
+	for i := range voltageFields {
 		voltageProbeTags := []string{"probe:" + voltageFields[i][regexSubexpIndex(r, "voltageProbeName")]}
 		instantVoltage, err := strconv.ParseFloat(voltageFields[i][regexSubexpIndex(r, "currentVoltage")], 64)
 		if err != nil {

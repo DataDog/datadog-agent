@@ -119,12 +119,12 @@ func BenchmarkJSONAggregator_Mixed(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		// 7 plain-text lines, 2 single-line JSON, 1 2-line multiline JSON
-		for j := 0; j < 7; j++ {
+		for range 7 {
 			if len(aggregator.Process(newTestMessage(plainLine))) != 1 {
 				b.Fatal("Expected 1 message for plain text")
 			}
 		}
-		for j := 0; j < 2; j++ {
+		for range 2 {
 			if len(aggregator.Process(newTestMessage(singleJSON))) != 1 {
 				b.Fatal("Expected 1 message for single-line JSON")
 			}

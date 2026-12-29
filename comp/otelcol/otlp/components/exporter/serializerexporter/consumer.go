@@ -26,6 +26,7 @@ import (
 
 	taggertags "github.com/DataDog/datadog-agent/comp/core/tagger/tags"
 	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
+	"github.com/DataDog/datadog-agent/comp/otelcol/otlp/components/exporter/serializerexporter/internal/metadata"
 	"github.com/DataDog/datadog-agent/pkg/metrics"
 	"github.com/DataDog/datadog-agent/pkg/opentelemetry-mapping-go/otlp/attributes/source"
 	otlpmetrics "github.com/DataDog/datadog-agent/pkg/opentelemetry-mapping-go/otlp/metrics"
@@ -84,7 +85,10 @@ var metricOriginsMappings = map[otlpmetrics.OriginProductDetail]metrics.MetricSo
 	otlpmetrics.OriginProductDetailCouchDBReceiver:           metrics.MetricSourceOpenTelemetryCollectorCouchdbReceiver,
 }
 
-var _ otlpmetrics.Consumer = (*serializerConsumer)(nil)
+var (
+	_ otlpmetrics.Consumer               = (*serializerConsumer)(nil)
+	_ otlpmetrics.MetricMetadataConsumer = (*serializerConsumer)(nil)
+)
 
 // SerializerConsumer is a consumer that consumes OTLP metrics.
 type SerializerConsumer interface {
@@ -94,6 +98,7 @@ type SerializerConsumer interface {
 	addTelemetryMetric(hostname string, params exporter.Settings, coatUsageMetric telemetry.Gauge, wi workloadIdentity)
 	addGatewayUsage(hostname string, params exporter.Settings, gatewayUsage otel.GatewayUsage, coatGwUsageMetric telemetry.Gauge)
 	addRunningMetric(hostname string, wi workloadIdentity)
+	metricMetadata() []metadata.Metadata
 }
 
 type serializerConsumer struct {
@@ -106,15 +111,20 @@ type serializerConsumer struct {
 	ipath           ingestionPath
 	hosts           map[string]struct{}
 	fargateTagSets  map[tagSetKey][]string
-	buildInfo       component.BuildInfo
+	// containerTagSets holds the container tag sets seen in this flush, keyed for
+	// dedup. Only filled for standalone DDOT, see ConsumeTagSet.
+	containerTagSets map[tagSetKey][]string
+	buildInfo        component.BuildInfo
 	// standalone reports whether otel-agent is running standalone (DD_OTEL_STANDALONE=true),
-	// as opposed to embedded/connected to the core Agent. Only used to gate addRunningMetric.
+	// as opposed to embedded/connected to the core Agent. Gates addRunningMetric, and whether
+	// ConsumeTagSet keeps container tag sets.
 	standalone bool
 	// sawMetric reports whether this flush contained any real (non-APM-stats)
 	// metric, set from ConsumeTimeSeries/ConsumeSketch. Used to gate
 	// addRunningMetric so that an APM-stats-only flush never emits the running
 	// billing metric.
 	sawMetric bool
+	metadata  []metadata.Metadata
 }
 
 // ingestionPath specifies which ingestion path is using the serializer exporter
@@ -397,6 +407,15 @@ func (c *serializerConsumer) ConsumeTimeSeries(_ context.Context, dimensions *ot
 	)
 }
 
+// ConsumeMetricMetadata implements [otlpmetrics.MetricMetadataConsumer].
+func (c *serializerConsumer) ConsumeMetricMetadata(name, description, unit string) {
+	c.metadata = append(c.metadata, metadata.Metadata{Name: name, Description: description, Unit: unit})
+}
+
+func (c *serializerConsumer) metricMetadata() []metadata.Metadata {
+	return c.metadata
+}
+
 // addTelemetryMetric to know if an Agent is using OTLP metrics.
 func (c *serializerConsumer) addTelemetryMetric(agentHostname string, params exporter.Settings, coatUsageMetric telemetry.Gauge, _ workloadIdentity) {
 	timestamp := float64(time.Now().Unix())
@@ -552,17 +571,26 @@ func (c *serializerConsumer) ConsumeHost(host string) {
 	c.hosts[host] = struct{}{}
 }
 
-// ConsumeTagSet implements the metrics.TagSetConsumer interface. It is only
-// used to attribute coatUsageMetric to individual ECS Fargate tasks sharing a
-// gateway; other workload types don't need per-task telemetry attribution.
+// ConsumeTagSet implements the metrics.TagSetConsumer interface. Fargate tag
+// sets attribute coatUsageMetric to individual ECS Fargate tasks sharing a
+// gateway. Container tag sets feed otel.ddot_collector.metrics.running.container,
+// so they're only kept when that metric can be sent: on the ddot path in
+// standalone mode. Other workload types don't need per-task attribution.
 func (c *serializerConsumer) ConsumeTagSet(metricSuffix string, tags []string) {
-	if metricSuffix != "fargate" {
-		return
+	switch metricSuffix {
+	case "fargate":
+		key, sorted := newTagSetKey(metricSuffix, tags)
+		c.fargateTagSets[key] = sorted
+	case containerMetricSuffix:
+		if c.ipath != ddot || !c.standalone {
+			return
+		}
+		if c.containerTagSets == nil {
+			c.containerTagSets = make(map[tagSetKey][]string)
+		}
+		key, sorted := newTagSetKey(metricSuffix, tags)
+		c.containerTagSets[key] = sorted
 	}
-	sorted := slices.Clone(tags)
-	slices.Sort(sorted)
-	key := tagSetKey{metricSuffix: metricSuffix, sortedTags: strings.Join(sorted, ",")}
-	c.fargateTagSets[key] = sorted
 }
 
 // addRunningMetric emits the otel.ddot_collector.metrics.running billing metric,
@@ -589,12 +617,24 @@ func (c *serializerConsumer) ConsumeTagSet(metricSuffix string, tags []string) {
 // so c.sawMetric additionally gates all variants: without it, a flush that
 // contains only APM stats (no real metrics) would still emit the running
 // metric purely because the workload identity happened to be detected.
+//
+// Each container tag set seen in the flush also produces one
+// otel.ddot_collector.metrics.running.container series. Unlike wi, those come
+// from the payloads' resource attributes: a single otel-agent receives
+// telemetry from many containers. They're sent in addition to the host or
+// workload series, never instead of one, since the tag set already names the
+// host the container runs on.
 func (c *serializerConsumer) addRunningMetric(hostname string, wi workloadIdentity) {
 	if c.ipath != ddot || !c.standalone || !c.sawMetric {
 		return
 	}
 	timestamp := float64(time.Now().Unix())
 	buildTags := tagsFromBuildInfo(c.buildInfo)
+
+	for _, tags := range c.containerTagSets {
+		allTags := append(slices.Clone(buildTags), tags...)
+		c.series = append(c.series, ddotContainerRunningMetric(timestamp, allTags))
+	}
 
 	var workloadSerie *metrics.Serie
 	switch {
@@ -625,6 +665,20 @@ func ddotRunningMetric(hostname string, timestamp float64, tags []string) *metri
 		Name:   "otel.ddot_collector.metrics.running",
 		Points: []metrics.Point{{Ts: timestamp, Value: 1.0}},
 		Host:   hostname,
+		MType:  metrics.APIGaugeType,
+		Tags:   tagset.CompositeTagsFromSlice(tags),
+		Source: metrics.MetricSourceOpenTelemetryCollectorUnknown,
+	}
+}
+
+// ddotContainerRunningMetric creates a built-in metric to report a container
+// whose telemetry the DDOT collector received. The container and its host are
+// identified by tags, so the series has no host of its own, like
+// otel.datadog_exporter.metrics.running.container on the ossCollector path.
+func ddotContainerRunningMetric(timestamp float64, tags []string) *metrics.Serie {
+	return &metrics.Serie{
+		Name:   "otel.ddot_collector.metrics.running." + containerMetricSuffix,
+		Points: []metrics.Point{{Ts: timestamp, Value: 1.0}},
 		MType:  metrics.APIGaugeType,
 		Tags:   tagset.CompositeTagsFromSlice(tags),
 		Source: metrics.MetricSourceOpenTelemetryCollectorUnknown,

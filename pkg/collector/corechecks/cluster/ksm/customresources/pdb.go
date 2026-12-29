@@ -203,10 +203,8 @@ func (f *pdbv1beta1Factory) MetricFamilyGenerators() []generator.FamilyGenerator
 
 func (f *pdbv1beta1Factory) ExpectedType() interface{} {
 	return &policyv1beta1.PodDisruptionBudget{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "PodDisruptionBudget",
-			APIVersion: policyv1beta1.SchemeGroupVersion.String(),
-		},
+		Kind:       "PodDisruptionBudget",
+		APIVersion: policyv1beta1.SchemeGroupVersion.String(),
 	}
 }
 

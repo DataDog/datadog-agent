@@ -36,7 +36,7 @@ func dfRunFuzz(t *testing.T, script string) (string, string, int, error) {
 		return "", "", 0, err
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
 	var outBuf, errBuf bytes.Buffer
@@ -59,8 +59,7 @@ func dfRunFuzz(t *testing.T, script string) (string, string, int, error) {
 
 	exitCode := 0
 	if runErr := runner.Run(ctx, prog); runErr != nil {
-		var es interp.ExitStatus
-		if errors.As(runErr, &es) {
+		if es, ok := errors.AsType[interp.ExitStatus](runErr); ok {
 			exitCode = int(es)
 		}
 		// Any non-ExitStatus runtime error from the runner (glob

@@ -18,8 +18,9 @@ import (
 	"gopkg.in/zorkian/go-datadog-api.v2"
 
 	datadogclientmock "github.com/DataDog/datadog-agent/comp/autoscaling/datadogclient/mock"
+	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
+	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 // TestDatadogExternalQuery tests that the outputs gotten from Datadog are appropriately dealt with.
@@ -63,10 +64,10 @@ func TestDatadogExternalQuery(t *testing.T) {
 							makePoints(300000, 42),
 							makePoints(400000, 911),
 						},
-						Scope:      pointer.Ptr("foo:bar,baz:ar"),
-						Metric:     pointer.Ptr("mymetric"),
-						Expression: pointer.Ptr("mymetric{foo:bar,baz:ar}"),
-						QueryIndex: pointer.Ptr(0),
+						Scope:      new("foo:bar,baz:ar"),
+						Metric:     new("mymetric"),
+						Expression: new("mymetric{foo:bar,baz:ar}"),
+						QueryIndex: new(0),
 					},
 					{
 						Points: []datadog.DataPoint{
@@ -76,10 +77,10 @@ func TestDatadogExternalQuery(t *testing.T) {
 							makePoints(300000, 42),
 							makePartialPoints(40000),
 						},
-						Scope:      pointer.Ptr("foo:baz"),
-						Metric:     pointer.Ptr("mymetric2"),
-						Expression: pointer.Ptr("mymetric2{foo:baz}"),
-						QueryIndex: pointer.Ptr(1),
+						Scope:      new("foo:baz"),
+						Metric:     new("mymetric2"),
+						Expression: new("mymetric2{foo:baz}"),
+						QueryIndex: new(1),
 					},
 					{
 						Points: []datadog.DataPoint{
@@ -89,10 +90,10 @@ func TestDatadogExternalQuery(t *testing.T) {
 							makePartialPoints(30000),
 							makePartialPoints(40000),
 						},
-						Scope:      pointer.Ptr("ba:bar"),
-						Metric:     pointer.Ptr("my.aws.metric"),
-						Expression: pointer.Ptr("my.aws.metric{ba:bar}"),
-						QueryIndex: pointer.Ptr(2),
+						Scope:      new("ba:bar"),
+						Metric:     new("my.aws.metric"),
+						Expression: new("my.aws.metric{ba:bar}"),
+						QueryIndex: new(2),
 					},
 					{
 						Points: []datadog.DataPoint{
@@ -101,13 +102,13 @@ func TestDatadogExternalQuery(t *testing.T) {
 							makePartialPoints(30000),
 							makePartialPoints(40000),
 						},
-						Scope:      pointer.Ptr("foo:empty"),
-						Metric:     pointer.Ptr("another.metric"),
-						Expression: pointer.Ptr("another.metric{foo:empty}"),
-						Start:      pointer.Ptr[float64](10000000),
-						End:        pointer.Ptr[float64](40000000),
-						Interval:   pointer.Ptr(2),
-						QueryIndex: pointer.Ptr(3),
+						Scope:      new("foo:empty"),
+						Metric:     new("another.metric"),
+						Expression: new("another.metric{foo:empty}"),
+						Start:      new(float64(10000000)),
+						End:        new(float64(40000000)),
+						Interval:   new(2),
+						QueryIndex: new(3),
 					},
 				}, nil
 			},
@@ -149,10 +150,10 @@ func TestDatadogExternalQuery(t *testing.T) {
 							makePoints(300000, 42),
 							makePoints(400000, 911),
 						},
-						Metric:     pointer.Ptr("(system.io.rkb_s + system.io.rkb_s)"),
-						Scope:      pointer.Ptr("device:sda,device:sdb,host:a"),
-						Expression: pointer.Ptr("sum:system.io.rkb_s{device:sda} + sum:system.io.rkb_s{device:sdb}by{host}"),
-						QueryIndex: pointer.Ptr(0),
+						Metric:     new("(system.io.rkb_s + system.io.rkb_s)"),
+						Scope:      new("device:sda,device:sdb,host:a"),
+						Expression: new("sum:system.io.rkb_s{device:sda} + sum:system.io.rkb_s{device:sdb}by{host}"),
+						QueryIndex: new(0),
 					},
 					{
 						Points: []datadog.DataPoint{
@@ -162,10 +163,10 @@ func TestDatadogExternalQuery(t *testing.T) {
 							makePoints(300000, 42),
 							makePoints(400000, 912),
 						},
-						Metric:     pointer.Ptr("(system.io.rkb_s + system.io.rkb_s)"),
-						Scope:      pointer.Ptr("device:sda,device:sdb,host:b"),
-						Expression: pointer.Ptr("sum:system.io.rkb_s{device:sda} + sum:system.io.rkb_s{device:sdb}by{host}"),
-						QueryIndex: pointer.Ptr(0),
+						Metric:     new("(system.io.rkb_s + system.io.rkb_s)"),
+						Scope:      new("device:sda,device:sdb,host:b"),
+						Expression: new("sum:system.io.rkb_s{device:sda} + sum:system.io.rkb_s{device:sdb}by{host}"),
+						QueryIndex: new(0),
 					},
 					{
 						Points: []datadog.DataPoint{
@@ -175,10 +176,10 @@ func TestDatadogExternalQuery(t *testing.T) {
 							makePoints(300000, 42),
 							makePartialPoints(40000),
 						},
-						Metric:     pointer.Ptr("mymetric2"),
-						Scope:      pointer.Ptr("foo:baz"),
-						Expression: pointer.Ptr("mymetric2{foo:baz}"),
-						QueryIndex: pointer.Ptr(1),
+						Metric:     new("mymetric2"),
+						Scope:      new("foo:baz"),
+						Expression: new("mymetric2{foo:baz}"),
+						QueryIndex: new(1),
 					},
 					{
 						Points: []datadog.DataPoint{
@@ -188,10 +189,10 @@ func TestDatadogExternalQuery(t *testing.T) {
 							makePartialPoints(30000),
 							makePartialPoints(40000),
 						},
-						Metric:     pointer.Ptr("my.aws.metric"),
-						Scope:      pointer.Ptr("ba:bar"),
-						Expression: pointer.Ptr("my.aws.metric{ba:bar}"),
-						QueryIndex: pointer.Ptr(2),
+						Metric:     new("my.aws.metric"),
+						Scope:      new("ba:bar"),
+						Expression: new("my.aws.metric{ba:bar}"),
+						QueryIndex: new(2),
 					},
 				}, nil
 			},
@@ -229,10 +230,10 @@ func TestDatadogExternalQuery(t *testing.T) {
 							makePoints(300000, 42),
 							makePoints(400000, 911),
 						},
-						Metric:     pointer.Ptr("(system.io.rkb_s + system.io.rkb_s)"),
-						Scope:      pointer.Ptr("device:sda,device:sdb,host:a"),
-						Expression: pointer.Ptr("sum:system.io.rkb_s{device:sda} + sum:system.io.rkb_s{device:sdb}by{host}"),
-						QueryIndex: pointer.Ptr(0),
+						Metric:     new("(system.io.rkb_s + system.io.rkb_s)"),
+						Scope:      new("device:sda,device:sdb,host:a"),
+						Expression: new("sum:system.io.rkb_s{device:sda} + sum:system.io.rkb_s{device:sdb}by{host}"),
+						QueryIndex: new(0),
 					},
 					{
 						Points: []datadog.DataPoint{
@@ -242,9 +243,9 @@ func TestDatadogExternalQuery(t *testing.T) {
 							makePoints(300000, 42),
 							makePartialPoints(40000),
 						},
-						Metric:     pointer.Ptr("mymetric2"),
-						Scope:      pointer.Ptr("foo:baz"),
-						Expression: pointer.Ptr("mymetric2{foo:baz}"),
+						Metric:     new("mymetric2"),
+						Scope:      new("foo:baz"),
+						Expression: new("mymetric2{foo:baz}"),
 					},
 					{
 						Points: []datadog.DataPoint{
@@ -254,10 +255,10 @@ func TestDatadogExternalQuery(t *testing.T) {
 							makePartialPoints(30000),
 							makePartialPoints(40000),
 						},
-						Metric:     pointer.Ptr("my.aws.metric"),
-						Scope:      pointer.Ptr("ba:bar"),
-						Expression: pointer.Ptr("my.aws.metric{ba:bar}"),
-						QueryIndex: pointer.Ptr(2),
+						Metric:     new("my.aws.metric"),
+						Scope:      new("ba:bar"),
+						Expression: new("my.aws.metric{ba:bar}"),
+						QueryIndex: new(2),
 					},
 				}, nil
 			},
@@ -354,21 +355,21 @@ func TestDatadogExternalQueryFailsClosedOnInvalidQueryIndex(t *testing.T) {
 		{
 			name: "missing index",
 			series: datadog.Series{
-				Expression: pointer.Ptr(queries[0]),
+				Expression: new(queries[0]),
 			},
 		},
 		{
 			name: "negative index",
 			series: datadog.Series{
-				Expression: pointer.Ptr(queries[0]),
-				QueryIndex: pointer.Ptr(-1),
+				Expression: new(queries[0]),
+				QueryIndex: new(-1),
 			},
 		},
 		{
 			name: "index outside batch",
 			series: datadog.Series{
-				Expression: pointer.Ptr(queries[0]),
-				QueryIndex: pointer.Ptr(len(queries)),
+				Expression: new(queries[0]),
+				QueryIndex: new(len(queries)),
 			},
 		},
 	}
@@ -401,23 +402,23 @@ func TestMatchDatadogExternalSeriesAcceptsRewrittenExpression(t *testing.T) {
 		{
 			name: "normalized formatting",
 			series: datadog.Series{
-				Expression: pointer.Ptr("moving_rollup(avg:system.cpu.idle{cluster:test},300,'avg')"),
-				QueryIndex: pointer.Ptr(0),
+				Expression: new("moving_rollup(avg:system.cpu.idle{cluster:test},300,'avg')"),
+				QueryIndex: new(0),
 			},
 			want: queries[0],
 		},
 		{
 			name: "expanded group",
 			series: datadog.Series{
-				Expression: pointer.Ptr("avg:system.cpu.idle{cluster:test,host:test-host}"),
-				QueryIndex: pointer.Ptr(1),
+				Expression: new("avg:system.cpu.idle{cluster:test,host:test-host}"),
+				QueryIndex: new(1),
 			},
 			want: queries[1],
 		},
 		{
 			name: "missing expression",
 			series: datadog.Series{
-				QueryIndex: pointer.Ptr(0),
+				QueryIndex: new(0),
 			},
 			want: queries[0],
 		},
@@ -452,17 +453,17 @@ func TestQueryExternalMetricRejectsMultiExpressionQueriesRegardlessOfOrder(t *te
 				require.Equal(t, strings.Join(validQueries, ","), query)
 				return []datadog.Series{
 					{
-						Expression: pointer.Ptr(validQueries[0]),
-						QueryIndex: pointer.Ptr(0),
-						Metric:     pointer.Ptr("valid-a"),
-						Scope:      pointer.Ptr("*"),
+						Expression: new(validQueries[0]),
+						QueryIndex: new(0),
+						Metric:     new("valid-a"),
+						Scope:      new("*"),
 						Points:     []datadog.DataPoint{makePoints(100000, 10), makePoints(200000, 10)},
 					},
 					{
-						Expression: pointer.Ptr(validQueries[1]),
-						QueryIndex: pointer.Ptr(1),
-						Metric:     pointer.Ptr("valid-b"),
-						Scope:      pointer.Ptr("*"),
+						Expression: new(validQueries[1]),
+						QueryIndex: new(1),
+						Metric:     new("valid-b"),
+						Scope:      new("*"),
 						Points:     []datadog.DataPoint{makePoints(100000, 20), makePoints(200000, 20)},
 					},
 				}, nil
@@ -478,5 +479,32 @@ func TestQueryExternalMetricRejectsMultiExpressionQueriesRegardlessOfOrder(t *te
 			require.Equal(t, 20.0, points[validQueries[1]].Value)
 			require.True(t, points[validQueries[1]].Valid)
 		})
+	}
+}
+
+// TestDatadogRequestsInitializedToZero verifies that every datadog_requests
+// status is exposed from startup, before any request to Datadog was made.
+// Only presence is asserted: earlier tests in the package may have incremented
+// the counter.
+func TestDatadogRequestsInitializedToZero(t *testing.T) {
+	families, err := telemetryimpl.GetCompatComponent().Gather(telemetry.NoFilter)
+	require.NoError(t, err)
+
+	statuses := map[string]struct{}{}
+	for _, family := range families {
+		if family.GetName() != "datadog_requests" {
+			continue
+		}
+		for _, metric := range family.GetMetric() {
+			for _, label := range metric.GetLabel() {
+				if label.GetName() == "status" {
+					statuses[label.GetValue()] = struct{}{}
+				}
+			}
+		}
+	}
+	require.NotEmpty(t, statuses, "datadog_requests must be exposed before the first request to Datadog")
+	for _, status := range ddRequestStatuses {
+		require.Contains(t, statuses, status)
 	}
 }
