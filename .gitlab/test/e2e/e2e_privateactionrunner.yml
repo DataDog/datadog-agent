@@ -75,4 +75,5 @@ new-e2e-privateactionrunner:
   variables:
     TARGETS: ./tests/privateactionrunner
     TEAM: action-platform
+    DYNAMIC_TESTS_FLAG: "" # Never skip on non-Go procmgr/Dockerfile or mixed PRs
     EXTRA_PARAMS: --skip "Windows"

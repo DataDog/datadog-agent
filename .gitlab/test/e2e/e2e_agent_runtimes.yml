@@ -69,6 +69,7 @@ new-e2e-agent-runtimes-procmgr-aio-docker:
   variables:
     TARGETS: ./tests/agent-runtimes/procmgr
     TEAM: agent-runtimes
+    DYNAMIC_TESTS_FLAG: "" # Never skip on non-Go procmgr/Dockerfile or mixed PRs
     EXTRA_PARAMS: --run "TestProcmgrAIODockerSuite"
 
 new-e2e-fips-compliance-test:
