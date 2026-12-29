@@ -310,7 +310,7 @@ func (s *procmgrAIODockerSuite) TestCoreAgentInheritsDDEnv() {
 		aioAgentContainer, "cat", "/proc/"+pid+"/environ")
 	s.Require().NoError(err, stderr)
 	s.True(environHas(environ, "DD_DD_URL"))
-	s.True(environHas(environ, "DD_PM_SOCKET_PATH"))
+	s.Equal(aioSocket, environValue(environ, "DD_PM_SOCKET_PATH"))
 	s.False(environHas(environ, "DD_PM_CONFIG_DIR"))
 
 	// No shipped YAML pins PATH for the core Agent, so it must see the container PATH.
@@ -1297,6 +1297,7 @@ func (s *procmgrAIODockerSuite) TestExplicitProcmgrEntrypointRunsProcmgrd() {
 		requireHostPID(c, pid)
 		comm := strings.TrimSpace(s.Env().RemoteHost.MustExecuteOn(c, "cat /proc/"+pid+"/comm"))
 		require.Equal(c, "dd-procmgrd", comm, "ENTRYPOINT=procmgr-all-in-one should exec dd-procmgrd")
+		// Keep this call unpinned to exercise default CLI socket discovery.
 		stdout, stderr, err := s.Env().Docker.Client.ExecuteCommandStdoutStdErr(
 			name,
 			linuxCLIBin, "describe", "datadog-agent",
@@ -1350,7 +1351,7 @@ func (s *procmgrAIODockerSuite) waitForAgentRunning(t require.TestingT, timeout 
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
 		stdout, stderr, err := s.Env().Docker.Client.ExecuteCommandStdoutStdErr(
 			aioAgentContainer,
-			linuxCLIBin, "describe", "datadog-agent",
+			"env", "DD_PM_SOCKET_PATH="+aioSocket, linuxCLIBin, "describe", "datadog-agent",
 		)
 		require.NoError(c, err, stderr)
 		assertField(c, stdout, "State", "Running")
