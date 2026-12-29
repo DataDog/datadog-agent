@@ -16,7 +16,7 @@ import (
 
 func TestColumn(t *testing.T) {
 	cs := zlib.New()
-	cc := NewColumnCompressor(cs, 10, 500, 600)
+	cc := NewColumnCompressor(cs, 10, 735, 600)
 
 	txn := cc.NewTransaction()
 
