@@ -258,6 +258,18 @@ class TestPinAnsibleCollectionHash(unittest.TestCase):
 
         self.assertEqual(new_text, self._go_file("6.6.0", f'\t"6.6.0": "{self.NEW_SHA}",\n'))
 
+    def test_accepts_gofmt_aligned_entries(self):
+        # gofmt pads shorter keys when a manually pinned override sits next to
+        # the Renovate-managed version (e.g. 6.5.0 vs 6.10.0).
+        hash_archive, calls = self._hasher()
+        entries = f'\t"6.5.0":  "{self.OLD_SHA}",\n\t"6.10.0": "{self.OLD_SHA}",\n'
+        text = self._go_file("6.11.0", entries)
+
+        new_text = _pin_ansible_collection_hash(text, hash_archive)
+
+        self.assertEqual(new_text, self._go_file("6.11.0", f'\t"6.11.0": "{self.NEW_SHA}",\n'))
+        self.assertEqual(len(calls), 1)
+
     def test_rejects_missing_version(self):
         hash_archive, _ = self._hasher()
         text = self._go_file("6.5.0", "").replace("collectionVersion = ", "collectionVersion := ")
