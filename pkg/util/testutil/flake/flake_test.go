@@ -83,15 +83,13 @@ func wrapAndRunFlakyTest(t *mockTesting) {
 	wg := sync.WaitGroup{}
 	// testing.T.Skip() calls runtime.Goexit() which terminates the goroutine
 	// run the test in a separate goroutine to avoid terminating `TestFlake` test
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		Mark(t)
-		for i := 0; i < 100; i++ {
+		for range 100 {
 			coin := flipCoin()
 			assert.Equal(t, "heads", coin)
 		}
-	}()
+	})
 	wg.Wait()
 }
 

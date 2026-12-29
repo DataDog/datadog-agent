@@ -236,15 +236,11 @@ func TestShouldSkipPodReadiness(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			pod := workloadmeta.KubernetesPod{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesPod,
-					ID:   "test-pod-id",
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:        "test-pod-name",
-					Namespace:   "default",
-					Annotations: test.podAnnotations,
-				},
+				Kind:        workloadmeta.KindKubernetesPod,
+				ID:          "test-pod-id",
+				Name:        "test-pod-name",
+				Namespace:   "default",
+				Annotations: test.podAnnotations,
 			}
 
 			assert.Equal(t, test.shouldSkipReadiness, shouldSkipPodReadiness(&pod))

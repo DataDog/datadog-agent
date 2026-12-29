@@ -23,8 +23,5 @@ dd_agent_go_test(
     srcs = ["backend_test.go"],
     embed = [":backend"],
     tags = ["go_link:enormous"],
-    deps = [
-        "//test/new-e2e/tests/fleet/framework/daemon",
-        "@com_github_stretchr_testify//require",
-    ],
+    deps = ["@com_github_stretchr_testify//require"],
 )

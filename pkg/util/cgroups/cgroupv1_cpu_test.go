@@ -11,8 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
-
 	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
 )
@@ -68,16 +66,16 @@ func TestCgroupV1CPUStats(t *testing.T) {
 	assert.NoError(t, err)
 	assert.ElementsMatch(t, []error{}, tr.errors)
 	assert.Equal(t, "", cmp.Diff(CPUStats{
-		User:             pointer.Ptr(8718602 * UserHZToNano),
-		System:           pointer.Ptr(1439790 * UserHZToNano),
-		Total:            pointer.Ptr(uint64(115456978426898)),
-		Shares:           pointer.Ptr(uint64(200)),
-		ElapsedPeriods:   pointer.Ptr(uint64(421)),
-		ThrottledPeriods: pointer.Ptr(uint64(0)),
-		ThrottledTime:    pointer.Ptr(uint64(0)),
-		SchedulerPeriod:  pointer.Ptr(100000 * uint64(time.Microsecond)),
+		User:             new(8718602 * UserHZToNano),
+		System:           new(1439790 * UserHZToNano),
+		Total:            new(uint64(115456978426898)),
+		Shares:           new(uint64(200)),
+		ElapsedPeriods:   new(uint64(421)),
+		ThrottledPeriods: new(uint64(0)),
+		ThrottledTime:    new(uint64(0)),
+		SchedulerPeriod:  new(100000 * uint64(time.Microsecond)),
 		SchedulerQuota:   nil,
-		CPUCount:         pointer.Ptr(uint64(8)),
+		CPUCount:         new(uint64(8)),
 	}, *stats))
 
 	// Test reading files in CPU controllers, all files present except 1 (cpu.shares)
@@ -91,15 +89,15 @@ func TestCgroupV1CPUStats(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, len(tr.errors), 1)
 	assert.Equal(t, "", cmp.Diff(CPUStats{
-		User:             pointer.Ptr(8718602 * UserHZToNano),
-		System:           pointer.Ptr(1439790 * UserHZToNano),
-		Total:            pointer.Ptr(uint64(115456978426898)),
+		User:             new(8718602 * UserHZToNano),
+		System:           new(1439790 * UserHZToNano),
+		Total:            new(uint64(115456978426898)),
 		Shares:           nil,
-		ElapsedPeriods:   pointer.Ptr(uint64(421)),
-		ThrottledPeriods: pointer.Ptr(uint64(0)),
-		ThrottledTime:    pointer.Ptr(uint64(0)),
+		ElapsedPeriods:   new(uint64(421)),
+		ThrottledPeriods: new(uint64(0)),
+		ThrottledTime:    new(uint64(0)),
 		SchedulerPeriod:  nil,
 		SchedulerQuota:   nil,
-		CPUCount:         pointer.Ptr(uint64(8)),
+		CPUCount:         new(uint64(8)),
 	}, *stats))
 }

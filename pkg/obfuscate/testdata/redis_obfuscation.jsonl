@@ -251,6 +251,9 @@
 {"fn":"obfuscate","in":"DELEX lock IFDEQ 7d1c4e2b9a3f6e80","out":"DELEX lock IFDEQ ?"}
 {"fn":"obfuscate","in":"delex lock ifdne 7d1c4e2b9a3f6e80","out":"delex lock ifdne ?"}
 {"fn":"obfuscate","in":"DELEX lock","out":"DELEX lock"}
+{"fn":"obfuscate","in":"DELIFEQ lock:order:42 9f1c-session-token","out":"DELIFEQ lock:order:42 ?"}
+{"fn":"obfuscate","in":"delifeq lock:order:42 9f1c-session-token","out":"delifeq lock:order:42 ?"}
+{"fn":"obfuscate","in":"DELIFEQ lock:order:42","out":"DELIFEQ lock:order:42"}
 {"fn":"obfuscate","in":"GETEX key EX 60","out":"GETEX key EX 60"}
 {"fn":"obfuscate","in":"INCREX counter BYINT 5 SATURATE LBOUND 0 UBOUND 100 EX 60 ENX","out":"INCREX counter BYINT 5 SATURATE LBOUND 0 UBOUND 100 EX 60 ENX"}
 {"fn":"obfuscate","in":"MSETEX 2 user:1 alice@example.com user:2 bob@example.com nx ex 60","out":"MSETEX 2 user:1 ? user:2 ? nx ex 60"}

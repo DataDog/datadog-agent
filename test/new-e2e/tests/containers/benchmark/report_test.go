@@ -22,20 +22,18 @@ import (
 
 func testReport(verdict Verdict) *Report {
 	cpu := Result{
-		Component:  "Node Agent",
-		Metric:     "container.cpu.usage",
-		Unit:       UnitNanocores,
-		Thresholds: Thresholds{Relative: 0.05, Absolute: 5e6},
-		Comparison: Comparison{
-			BaselineMean:   100e6,
-			ComparisonMean: 112.5e6,
-			RelativeChange: 0.125,
-			PValue:         0.0004,
-			Verdict:        verdict,
-			Phases: []PhaseComparison{
-				{Window: testWindow, BaselineMean: 90e6, ComparisonMean: 112.5e6, LogRatio: 0.223, Blocks: 4},
-				{Window: testSwappedWindow, BaselineMean: 110e6, ComparisonMean: 112.5e6, LogRatio: 0.022, Blocks: 4},
-			},
+		Component:      "Node Agent",
+		Metric:         "container.cpu.usage",
+		Unit:           UnitNanocores,
+		Thresholds:     Thresholds{Relative: 0.05, Absolute: 5e6},
+		BaselineMean:   100e6,
+		ComparisonMean: 112.5e6,
+		RelativeChange: 0.125,
+		PValue:         0.0004,
+		Verdict:        verdict,
+		Phases: []PhaseComparison{
+			{Window: testWindow, BaselineMean: 90e6, ComparisonMean: 112.5e6, LogRatio: 0.223, Blocks: 4},
+			{Window: testSwappedWindow, BaselineMean: 110e6, ComparisonMean: 112.5e6, LogRatio: 0.022, Blocks: 4},
 		},
 		ExplorerURL: "https://dddev.datadoghq.com/metric/explorer?exp_metric=container.cpu.usage",
 	}
@@ -47,12 +45,12 @@ func testReport(verdict Verdict) *Report {
 	}
 	memory.Fail(errors.New("baseline: no data | at all"))
 	runTime := Result{
-		Component:  "Node Agent",
-		Metric:     "check run time",
-		Check:      "kubelet",
-		Unit:       UnitMilliseconds,
-		Thresholds: Thresholds{Relative: 0.1, Absolute: 5},
-		Comparison: Comparison{BaselineMean: 40, ComparisonMean: 38, RelativeChange: -0.05, PValue: 0.2, Verdict: VerdictUnchanged},
+		Component:    "Node Agent",
+		Metric:       "check run time",
+		Check:        "kubelet",
+		Unit:         UnitMilliseconds,
+		Thresholds:   Thresholds{Relative: 0.1, Absolute: 5},
+		BaselineMean: 40, ComparisonMean: 38, RelativeChange: -0.05, PValue: 0.2, Verdict: VerdictUnchanged,
 	}
 
 	return &Report{
@@ -114,7 +112,7 @@ func TestReportMarkdown(t *testing.T) {
 func TestReportVerdictSummary(t *testing.T) {
 	results := func(verdicts ...Verdict) *Report {
 		return &Report{Results: lo.Map(verdicts, func(verdict Verdict, _ int) Result {
-			return Result{Comparison: Comparison{Verdict: verdict}}
+			return Result{Verdict: verdict}
 		})}
 	}
 	for _, tt := range []struct {

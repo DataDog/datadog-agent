@@ -15,15 +15,12 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common/testutil"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestVolumeMount(t *testing.T) {
 	mount := volumeMount{
-		VolumeMount: corev1.VolumeMount{
-			Name:      "volume",
-			MountPath: "/banana",
-		},
+		Name:      "volume",
+		MountPath: "/banana",
 	}
 
 	t.Run("initial volume mount", func(t *testing.T) {
@@ -68,13 +65,11 @@ func TestInitContainer(t *testing.T) {
 	}
 
 	c := initContainer{
-		Container: corev1.Container{
-			Name: "foo",
-		},
+		Name: "foo",
 		Mutators: []containerMutator{
 			containerResourceRequirements{resources},
 			containerSecurityContext{&corev1.SecurityContext{
-				Privileged: pointer.Ptr(true),
+				Privileged: new(true),
 			}},
 		},
 	}
@@ -86,7 +81,7 @@ func TestInitContainer(t *testing.T) {
 			Name:      "foo",
 			Resources: resources,
 			SecurityContext: &corev1.SecurityContext{
-				Privileged: pointer.Ptr(true),
+				Privileged: new(true),
 			},
 		},
 	}, pod.Spec.InitContainers)

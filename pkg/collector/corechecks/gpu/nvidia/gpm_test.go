@@ -345,7 +345,7 @@ func TestGPMCollectorMIGUsesSystemProbeGrEngineActive(t *testing.T) {
 		}),
 	)
 	migDevice := &ddnvml.MIGDevice{
-		DeviceInfo:    ddnvml.DeviceInfo{UUID: "MIG-test"},
+		UUID:          "MIG-test",
 		Parent:        nvmltestutil.PhysicalDevice(t, mockLib, 0),
 		MIGInstanceID: 1,
 	}
@@ -397,7 +397,7 @@ func TestGPMCollectorMIGAsksSystemProbeWhenLocalGPMFails(t *testing.T) {
 		})),
 	)
 	migDevice := &ddnvml.MIGDevice{
-		DeviceInfo:    ddnvml.DeviceInfo{UUID: "MIG-test"},
+		UUID:          "MIG-test",
 		Parent:        nvmltestutil.PhysicalDevice(t, mockLib, 0),
 		MIGInstanceID: 1,
 	}
@@ -435,7 +435,7 @@ func TestGPMCollectorMIGWithCapabilityDoesNotAskSystemProbe(t *testing.T) {
 		}),
 	)
 	migDevice := &ddnvml.MIGDevice{
-		DeviceInfo:    ddnvml.DeviceInfo{UUID: "MIG-test"},
+		UUID:          "MIG-test",
 		Parent:        nvmltestutil.PhysicalDevice(t, mockLib, 0),
 		MIGInstanceID: 1,
 	}

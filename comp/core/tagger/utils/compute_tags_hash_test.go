@@ -23,7 +23,7 @@ func TestComputeTagsHash(t *testing.T) {
 		"low1:a",
 		"low3:c",
 	}
-	for i := 0; i < 50; i++ {
+	for range 50 {
 		beforeShuffle := ComputeTagsHash(tags)
 		shuffleTags(tags)
 		assert.Equal(t, beforeShuffle, ComputeTagsHash(tags))

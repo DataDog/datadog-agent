@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"time"
 
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
@@ -51,8 +52,12 @@ func (p *LinuxPinger) Ping(ctx context.Context, host string) (*Result, error) {
 }
 
 func getPing(ctx context.Context, client *http.Client, clientID string, host string, count int, interval time.Duration, timeout time.Duration) (*Result, error) {
-	url := sysprobeclient.ModuleURL(sysconfigtypes.PingModule, fmt.Sprintf("/ping/%s?client_id=%s&count=%d&interval=%d&timeout=%d", host, clientID, count, interval, timeout))
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	// Empty and dot segments do not survive URL path cleaning.
+	if host == "" || host == "." || host == ".." {
+		return nil, fmt.Errorf("invalid host: %q", host)
+	}
+	reqURL := sysprobeclient.ModuleURL(sysconfigtypes.PingModule, fmt.Sprintf("/ping/%s?client_id=%s&count=%d&interval=%d&timeout=%d", url.PathEscape(host), clientID, count, interval, timeout))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
 		return nil, err
 	}

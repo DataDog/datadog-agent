@@ -1,0 +1,29 @@
+description: ls -1 lists one entry per line and can be combined with other short flags.
+setup:
+  files:
+    - path: a.txt
+      content: "a"
+      chmod: 0644
+    - path: b.txt
+      content: "b"
+      chmod: 0644
+    - path: sub/c.txt
+      content: "c"
+      chmod: 0644
+input:
+  allowed_paths: ["$DIR"]
+  script: |+
+    ls -1
+    ls -1 sub
+    ls -1r
+expect:
+  stdout: |+
+    a.txt
+    b.txt
+    sub
+    c.txt
+    sub
+    b.txt
+    a.txt
+  stderr: ""
+  exit_code: 0

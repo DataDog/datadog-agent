@@ -16,8 +16,6 @@ import (
 
 	gopsutilcommon "github.com/shirou/gopsutil/v4/common"
 	"github.com/shirou/gopsutil/v4/cpu"
-
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 const maxUint64 = ^uint64(0)
@@ -55,11 +53,11 @@ func (p *procStatCPUStatsProvider) read(collectionTime time.Time) (*ServerlessCo
 		return nil, fmt.Errorf("failed to convert CPU stats from %s/stat: %w", p.procPath, err)
 	}
 
-	cpuStats := &ServerlessCPUStats{Total: pointer.Ptr(total)}
+	cpuStats := &ServerlessCPUStats{Total: new(total)}
 	if p.cpuCount > 0 {
 		// In an AWS Lambda MicroVM, the guest-visible logical CPU count is the
 		// validated CPU entitlement used as the fallback capacity denominator.
-		cpuStats.Limit = pointer.Ptr(float64(p.cpuCount) * 1e9)
+		cpuStats.Limit = new(float64(p.cpuCount) * 1e9)
 	}
 
 	return &ServerlessContainerStats{

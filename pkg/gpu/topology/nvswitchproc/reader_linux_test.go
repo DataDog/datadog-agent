@@ -29,6 +29,6 @@ func TestReadUsesFakeProcFS(t *testing.T) {
 		PCIBusID:    "0000:cf:00.0",
 		UUID:        "SWX-179F3529-BB47-9286-9084-5EFCD1CD5E00",
 		BIOSVersion: "96.10.6d.00.01",
-		PhysicalID:  int32Ptr(0),
+		PhysicalID:  new(int32(0)),
 	}}, got)
 }

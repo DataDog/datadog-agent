@@ -168,13 +168,13 @@ func TestEngineActivityFromPartialScrapes(t *testing.T) {
 func TestBusyChipEmitsDeviceAndWorkloadMetrics(t *testing.T) {
 	c, snd, wmetaMock, fakeTagger := setupTPUCheck(t, serveFixture(t, "device_plugin_busy.txt"), nil)
 	wmetaMock.Set(&workloadmeta.KubernetesPod{
-		EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod-uid"},
-		EntityMeta: workloadmeta.EntityMeta{Name: "jax-prof", Namespace: "default"},
+		Kind: workloadmeta.KindKubernetesPod, ID: "pod-uid",
+		Name: "jax-prof", Namespace: "default",
 		Containers: []workloadmeta.OrchestratorContainer{{ID: "ctr-jax", Name: "jax"}},
 	})
 	wmetaMock.Set(&workloadmeta.Container{
-		EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "ctr-jax"},
-		EntityMeta: workloadmeta.EntityMeta{Name: "jax"},
+		Kind: workloadmeta.KindContainer, ID: "ctr-jax",
+		Name: "jax",
 	})
 	fakeTagger.SetTags(taggertypes.NewEntityID(taggertypes.ContainerID, "ctr-jax"), "fake", []string{"container_id:ctr-jax"}, nil, nil, nil)
 
@@ -220,11 +220,11 @@ memory_total{accelerator_id="1-0",model="tpu-v6e-slice",namespace="ns",pod="b",c
 	c, snd, wmetaMock, fakeTagger := setupTPUCheck(t, srv.URL+"/metrics", nil)
 	for _, pod := range []string{"a", "b"} {
 		wmetaMock.Set(&workloadmeta.KubernetesPod{
-			EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "uid-" + pod},
-			EntityMeta: workloadmeta.EntityMeta{Name: pod, Namespace: "ns"},
+			Kind: workloadmeta.KindKubernetesPod, ID: "uid-" + pod,
+			Name: pod, Namespace: "ns",
 			Containers: []workloadmeta.OrchestratorContainer{{ID: "ctr-" + pod, Name: "c"}},
 		})
-		wmetaMock.Set(&workloadmeta.Container{EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "ctr-" + pod}, EntityMeta: workloadmeta.EntityMeta{Name: "c"}})
+		wmetaMock.Set(&workloadmeta.Container{Kind: workloadmeta.KindContainer, ID: "ctr-" + pod, Name: "c"})
 		fakeTagger.SetTags(taggertypes.NewEntityID(taggertypes.ContainerID, "ctr-"+pod), "fake", []string{"container_id:ctr-" + pod}, nil, nil, nil)
 	}
 	require.NoError(t, c.Run())

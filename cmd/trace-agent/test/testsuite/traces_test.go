@@ -70,7 +70,7 @@ func TestTraces(t *testing.T) {
 			MinSpans: 3,
 			Keep:     true,
 		}, nil)
-		for i := 0; i < 2; i++ {
+		for i := range 2 {
 			// user reject two traces
 			// unset any error so they aren't grabbed by error sampler
 			for _, span := range p[i] {

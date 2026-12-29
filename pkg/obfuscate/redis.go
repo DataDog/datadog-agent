@@ -160,10 +160,11 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 			}
 		}
 
-	case "APPEND", "GETSET", "LPOS", "GEORADIUSBYMEMBER", "GEORADIUSBYMEMBER_RO",
+	case "APPEND", "DELIFEQ", "GETSET", "LPOS", "GEORADIUSBYMEMBER", "GEORADIUSBYMEMBER_RO",
 		"PUBLISH", "SETNX", "SISMEMBER", "SPUBLISH", "ZRANK", "ZREVRANK", "ZSCORE":
 		// Obfuscate 2nd argument:
 		// • APPEND key value
+		// • DELIFEQ key value
 		// • GETSET key value
 		// • LPOS key element [RANK rank] [COUNT num-matches] [MAXLEN len]
 		// • GEORADIUSBYMEMBER key member radius m|km|ft|mi [WITHCOORD] [WITHDIST] [WITHHASH] [COUNT count] [ASC|DESC] [STORE key] [STOREDIST key]

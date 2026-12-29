@@ -296,8 +296,7 @@ func TestEffectiveConfig_ObserverSchemaParity(t *testing.T) {
 
 func jsonFieldNames(rt reflect.Type) map[string]bool {
 	names := make(map[string]bool, rt.NumField())
-	for i := 0; i < rt.NumField(); i++ {
-		field := rt.Field(i)
+	for field := range rt.Fields() {
 		if !field.IsExported() {
 			continue
 		}

@@ -58,14 +58,12 @@ func startNvidiaSmiCollection(optionsByUUID map[string][]testutil.SmiCollectionO
 	// Run the per-device dmon commands concurrently so every SMI sample
 	// overlaps the same Agent check window.
 	for uuid, options := range optionsByUUID {
-		collection.wg.Add(1)
-		go func() {
-			defer collection.wg.Done()
+		collection.wg.Go(func() {
 			sample, err := testutil.CollectSmiSample(uuid, append(slices.Clone(options), extraOptions...)...)
 			collection.mu.Lock()
 			collection.results[strings.ToLower(uuid)] = smiResult{sample: sample, err: err}
 			collection.mu.Unlock()
-		}()
+		})
 	}
 	return collection
 }

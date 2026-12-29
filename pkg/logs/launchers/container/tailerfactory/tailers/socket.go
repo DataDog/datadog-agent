@@ -35,18 +35,16 @@ type DockerSocketTailer struct {
 // NewDockerSocketTailer Creates a new docker socket tailer
 func NewDockerSocketTailer(dockerutil containerTailerPkg.DockerContainerLogInterface, containerID string, source *sources.LogSource, pipeline chan *message.Message, readTimeout time.Duration, registry auditor.Registry, tagger tagger.Component) *DockerSocketTailer {
 	return &DockerSocketTailer{
-		dockerutil: dockerutil,
-		base: base{
-			ContainerID: containerID,
-			source:      source,
-			pipeline:    pipeline,
-			readTimeout: readTimeout,
-			registry:    registry,
-			tagger:      tagger,
-			ctx:         nil,
-			cancel:      nil,
-			stopped:     nil,
-		},
+		dockerutil:  dockerutil,
+		ContainerID: containerID,
+		source:      source,
+		pipeline:    pipeline,
+		readTimeout: readTimeout,
+		registry:    registry,
+		tagger:      tagger,
+		ctx:         nil,
+		cancel:      nil,
+		stopped:     nil,
 	}
 }
 

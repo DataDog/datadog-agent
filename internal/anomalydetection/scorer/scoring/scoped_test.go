@@ -15,7 +15,7 @@ import (
 
 func makeServices(count int) []string {
 	out := make([]string, 0, count)
-	for i := 0; i < count; i++ {
+	for i := range count {
 		out = append(out, fmt.Sprintf("svc-%02d", i))
 	}
 	return out

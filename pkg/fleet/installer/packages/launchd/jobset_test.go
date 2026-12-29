@@ -255,7 +255,7 @@ func TestJobSetStartLoadsEnablesAndStartsEveryJob(t *testing.T) {
 	jobs, calls := testJobSet(t)
 	require.NoError(t, jobs.Write(Experiment))
 
-	require.NoError(t, jobs.Start(context.Background(), Experiment))
+	require.NoError(t, jobs.Start(t.Context(), Experiment))
 
 	for _, label := range jobs.Labels {
 		target := "system/" + label + "-exp"
@@ -286,7 +286,7 @@ func TestJobSetStartEnablesDisabledJobsBeforeBootstrap(t *testing.T) {
 				return nil, nil
 			}
 
-			require.NoError(t, jobs.Start(context.Background(), variant))
+			require.NoError(t, jobs.Start(t.Context(), variant))
 			assert.Len(t, enabled, len(jobs.Labels))
 		})
 	}
@@ -298,8 +298,8 @@ func TestJobSetStartDoesNotKickstartTheStableSet(t *testing.T) {
 	jobs, calls := testJobSet(t)
 	require.NoError(t, jobs.Write(Stable))
 
-	require.NoError(t, jobs.Start(context.Background(), Stable))
-	require.NoError(t, jobs.Swap(context.Background(), jobs.Labels[0], Experiment, Stable))
+	require.NoError(t, jobs.Start(t.Context(), Stable))
+	require.NoError(t, jobs.Swap(t.Context(), jobs.Labels[0], Experiment, Stable))
 
 	for _, args := range *calls {
 		assert.NotEqual(t, "kickstart", args[0], "unexpected %v", args)
@@ -311,7 +311,7 @@ func TestJobSetStartDoesNotKickstartTheStableSet(t *testing.T) {
 func TestJobSetStopUnloadsInReverse(t *testing.T) {
 	jobs, calls := testJobSet(t)
 
-	require.NoError(t, jobs.Stop(context.Background(), Stable))
+	require.NoError(t, jobs.Stop(t.Context(), Stable))
 
 	var bootedOut []string
 	for _, args := range *calls {
@@ -337,7 +337,7 @@ func TestJobSetSwapLoadsTheStableDefinitionOnDisk(t *testing.T) {
 	past := time.Now().Add(-time.Hour).Truncate(time.Second)
 	require.NoError(t, os.Chtimes(stable, past, past))
 
-	require.NoError(t, jobs.Swap(context.Background(), label, Experiment, Stable))
+	require.NoError(t, jobs.Swap(t.Context(), label, Experiment, Stable))
 
 	content, err := os.ReadFile(stable)
 	require.NoError(t, err)

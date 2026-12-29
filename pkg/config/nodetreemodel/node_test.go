@@ -68,7 +68,7 @@ func BenchmarkSetDefaultManyKeys(b *testing.B) {
 			for i := 0; i < b.N; i++ {
 				cfg := NewNodeTreeConfig("test", model.CoreSchema)
 				cfg.SetEnvPrefix("TEST")
-				for k := 0; k < n; k++ {
+				for k := range n {
 					cfg.SetDefault(fmt.Sprintf("section%d.key%d", k%20, k), k)
 				}
 			}

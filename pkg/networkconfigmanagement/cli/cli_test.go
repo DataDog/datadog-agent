@@ -100,7 +100,7 @@ var testDialect = &Dialect{
 
 func TestOpen_DiscardsBannerAndRunsSetup(t *testing.T) {
 	f := newFakeCLI("Welcome to dev\nAuthorized use only\n", "dev# ", map[string]string{"no paging": ""})
-	s, err := Open(context.Background(), f, testDialect)
+	s, err := Open(t.Context(), f, testDialect)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"no paging"}, f.sent)
 	assert.Equal(t, "dev# ", s.Prompt())
@@ -109,13 +109,13 @@ func TestOpen_DiscardsBannerAndRunsSetup(t *testing.T) {
 
 func TestOpen_RejectedSetup(t *testing.T) {
 	f := newFakeCLI("", "dev# ", map[string]string{})
-	_, err := Open(context.Background(), f, testDialect)
+	_, err := Open(t.Context(), f, testDialect)
 	assert.EqualError(t, err, `running "no paging": ERROR: % Invalid input detected at '^' marker.`)
 }
 
 func TestOpen_NoPrompt(t *testing.T) {
 	f := newFakeCLI("Welcome\n", "login: ", nil)
-	_, err := Open(context.Background(), f, testDialect)
+	_, err := Open(t.Context(), f, testDialect)
 	assert.ErrorIs(t, err, errNoMatch)
 	assert.ErrorContains(t, err, "waiting for test prompt")
 }
@@ -125,10 +125,10 @@ func TestRun_StripsEchoAndPrompt(t *testing.T) {
 		"no paging":    "",
 		"show version": "DevOS 1.2\nUptime 1 day\n",
 	})
-	s, err := Open(context.Background(), f, testDialect)
+	s, err := Open(t.Context(), f, testDialect)
 	require.NoError(t, err)
 
-	reply, err := s.Run(context.Background(), "show version")
+	reply, err := s.Run(t.Context(), "show version")
 	require.NoError(t, err)
 	assert.Equal(t, Reply{Output: "DevOS 1.2\nUptime 1 day\n", Prompt: "dev# "}, reply)
 }
@@ -136,10 +136,10 @@ func TestRun_StripsEchoAndPrompt(t *testing.T) {
 func TestRun_NoEcho(t *testing.T) {
 	f := newFakeCLI("", "dev# ", map[string]string{"show version": "DevOS 1.2\n"})
 	f.noEcho = true
-	s, err := Open(context.Background(), f, &Dialect{Name: "test", Prompt: testDialect.Prompt})
+	s, err := Open(t.Context(), f, &Dialect{Name: "test", Prompt: testDialect.Prompt})
 	require.NoError(t, err)
 
-	reply, err := s.Run(context.Background(), "show version")
+	reply, err := s.Run(t.Context(), "show version")
 	require.NoError(t, err)
 	assert.Equal(t, "DevOS 1.2\n", reply.Output)
 }
@@ -164,10 +164,10 @@ func TestStripEcho(t *testing.T) {
 
 func TestRun_EchoAfterRedrawnPrompt(t *testing.T) {
 	sh := &scriptedShell{chunks: []string{"dev# ", "dev# show version\r\nDevOS 1.2\r\ndev# "}}
-	s, err := Open(context.Background(), sh, &Dialect{Name: "test", Prompt: testDialect.Prompt})
+	s, err := Open(t.Context(), sh, &Dialect{Name: "test", Prompt: testDialect.Prompt})
 	require.NoError(t, err)
 
-	reply, err := s.Run(context.Background(), "show version")
+	reply, err := s.Run(t.Context(), "show version")
 	require.NoError(t, err)
 	assert.Equal(t, "DevOS 1.2\n", reply.Output)
 }
@@ -178,11 +178,11 @@ func TestRun_EchoAfterRedrawnPrompt_SplitChunks(t *testing.T) {
 	const response = "dev# show version\r\nDevOS 1.2\r\ndev# "
 	for i := 1; i < len(response); i++ {
 		sh := &chunkedShell{chunks: []string{"dev# "}}
-		s, err := Open(context.Background(), sh, &Dialect{Name: "test", Prompt: testDialect.Prompt})
+		s, err := Open(t.Context(), sh, &Dialect{Name: "test", Prompt: testDialect.Prompt})
 		require.NoError(t, err)
 
 		sh.chunks = []string{response[:i], response[i:]}
-		reply, err := s.Run(context.Background(), "show version")
+		reply, err := s.Run(t.Context(), "show version")
 		require.NoError(t, err, "split at %d", i)
 		assert.Equal(t, "DevOS 1.2\n", reply.Output, "split at %d", i)
 	}
@@ -194,10 +194,10 @@ func TestRun_EchoRedrawnPerWord(t *testing.T) {
 	pad := strings.Repeat("\x00", 12)
 	echo := "show \r\x1b[K" + pad + "admin@fw> show config \r\x1b[K" + pad + "admin@fw> show config running\r\n"
 	sh := &scriptedShell{chunks: []string{"admin@fw> ", echo + "config {\r\n}\r\n\r\nadmin@fw> "}}
-	s, err := Open(context.Background(), sh, &Dialect{Name: "test", Prompt: regexp.MustCompile(`^[\w.-]+@[\w.-]+[>#] ?$`)})
+	s, err := Open(t.Context(), sh, &Dialect{Name: "test", Prompt: regexp.MustCompile(`^[\w.-]+@[\w.-]+[>#] ?$`)})
 	require.NoError(t, err)
 
-	reply, err := s.Run(context.Background(), "show config running")
+	reply, err := s.Run(t.Context(), "show config running")
 	require.NoError(t, err)
 	assert.Equal(t, "config {\n}\n\n", reply.Output)
 	assert.Equal(t, "admin@fw> ", reply.Prompt)
@@ -211,16 +211,16 @@ func TestNormalizeNewlines(t *testing.T) {
 func TestRun_StopsAtQuestion(t *testing.T) {
 	f := newFakeCLI("", "dev# ", map[string]string{"no paging": ""})
 	f.ask = "copy running-config startup-config"
-	s, err := Open(context.Background(), f, testDialect)
+	s, err := Open(t.Context(), f, testDialect)
 	require.NoError(t, err)
 
 	question := regexp.MustCompile(`(\?|\[confirm\]) ?$`)
-	reply, err := s.Run(context.Background(), f.ask, question)
+	reply, err := s.Run(t.Context(), f.ask, question)
 	require.NoError(t, err)
 	assert.Equal(t, Reply{Output: "Destination filename [startup-config]? "}, reply)
 	assert.Equal(t, "dev# ", s.Prompt(), "the last prompt is kept")
 
-	reply, err = s.Run(context.Background(), "")
+	reply, err = s.Run(t.Context(), "")
 	require.NoError(t, err)
 	assert.Equal(t, Reply{Output: "", Prompt: "dev# "}, reply)
 }
@@ -228,10 +228,10 @@ func TestRun_StopsAtQuestion(t *testing.T) {
 func TestRun_StallReturnsPartialOutput(t *testing.T) {
 	f := newFakeCLI("", "dev# ", map[string]string{"no paging": ""})
 	f.stall = "show tech"
-	s, err := Open(context.Background(), f, testDialect)
+	s, err := Open(t.Context(), f, testDialect)
 	require.NoError(t, err)
 
-	reply, err := s.Run(context.Background(), "show tech")
+	reply, err := s.Run(t.Context(), "show tech")
 	assert.ErrorIs(t, err, errNoMatch)
 	assert.Equal(t, Reply{Output: "partial output\n"}, reply)
 }
@@ -239,13 +239,13 @@ func TestRun_StallReturnsPartialOutput(t *testing.T) {
 func TestRun_UnrecognizedPrompt(t *testing.T) {
 	sh := newStreamShell()
 	sh.push("dev# ")
-	s, err := Open(context.Background(), sh, &Dialect{Name: "test", Prompt: testDialect.Prompt})
+	s, err := Open(t.Context(), sh, &Dialect{Name: "test", Prompt: testDialect.Prompt})
 	require.NoError(t, err)
 
 	// The device answers with a prompt the dialect does not recognize and
 	// then goes quiet, so the read lasts until ctx ends.
 	sh.onSend = func(line string) { sh.push(line + "\r\nDevOS 1.2\r\nweird-prompt$ ") }
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
 	reply, err := s.Run(ctx, "show version")
 	assert.ErrorIs(t, err, context.DeadlineExceeded)
@@ -255,10 +255,10 @@ func TestRun_UnrecognizedPrompt(t *testing.T) {
 func TestRun_ContextEnds(t *testing.T) {
 	sh := newStreamShell()
 	sh.push("dev# ")
-	s, err := Open(context.Background(), sh, &Dialect{Name: "test", Prompt: testDialect.Prompt})
+	s, err := Open(t.Context(), sh, &Dialect{Name: "test", Prompt: testDialect.Prompt})
 	require.NoError(t, err)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
 	_, err = s.Run(ctx, "show version")
 	assert.ErrorIs(t, err, context.DeadlineExceeded)
@@ -266,10 +266,10 @@ func TestRun_ContextEnds(t *testing.T) {
 
 func TestEnd_SendsExitAndClosesInput(t *testing.T) {
 	f := newFakeCLI("", "dev# ", map[string]string{"no paging": "", "logout": ""})
-	s, err := Open(context.Background(), f, testDialect)
+	s, err := Open(t.Context(), f, testDialect)
 	require.NoError(t, err)
 
-	s.End(context.Background(), time.Millisecond)
+	s.End(t.Context(), time.Millisecond)
 	assert.Equal(t, []string{"no paging", "logout"}, f.sent)
 	assert.True(t, f.closedWrite)
 }
@@ -289,7 +289,7 @@ func TestEnd_BoundsStalledExit(t *testing.T) {
 
 	done := make(chan struct{})
 	go func() {
-		s.End(context.Background(), 10*time.Millisecond)
+		s.End(t.Context(), 10*time.Millisecond)
 		close(done)
 	}()
 	select {

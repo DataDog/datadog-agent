@@ -1226,16 +1226,16 @@ func TestGetContainersForExplicitTaggingFallbacks(t *testing.T) {
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 	wmeta.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "recent"},
-		State:    workloadmeta.ContainerState{Running: true, Status: workloadmeta.ContainerStatusRunning, StartedAt: time.Now().Add(-time.Minute)},
+		Kind: workloadmeta.KindContainer, ID: "recent",
+		State: workloadmeta.ContainerState{Running: true, Status: workloadmeta.ContainerStatusRunning, StartedAt: time.Now().Add(-time.Minute)},
 	})
 	wmeta.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "creation-only"},
-		State:    workloadmeta.ContainerState{Running: true, Status: workloadmeta.ContainerStatusRunning, CreatedAt: time.Now().Add(-time.Minute)},
+		Kind: workloadmeta.KindContainer, ID: "creation-only",
+		State: workloadmeta.ContainerState{Running: true, Status: workloadmeta.ContainerStatusRunning, CreatedAt: time.Now().Add(-time.Minute)},
 	})
 	wmeta.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "unknown"},
-		State:    workloadmeta.ContainerState{Running: true, Status: workloadmeta.ContainerStatusRunning},
+		Kind: workloadmeta.KindContainer, ID: "unknown",
+		State: workloadmeta.ContainerState{Running: true, Status: workloadmeta.ContainerStatusRunning},
 	})
 
 	sysprobeConfig := configmock.NewSystemProbe(t)

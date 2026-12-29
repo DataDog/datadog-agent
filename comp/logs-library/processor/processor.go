@@ -12,7 +12,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
+	hostnameinterface "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	"github.com/DataDog/datadog-agent/comp/logs-library/diagnostic"
 	"github.com/DataDog/datadog-agent/comp/logs-library/metrics"
 	"github.com/DataDog/datadog-agent/comp/logs-library/quota"
@@ -425,7 +425,7 @@ func applyProcessingRules(msg *message.Message, processingRules []*config.Proces
 	// edit. If the passes are ever merged back into one loop, regex rules must first take pending
 	// OTTL edits from the context (Content) and reset it after a mask; bring that back together
 	// with a test of a regex rule after an OTTL edit.
-	for pass := 0; pass < 2; pass++ {
+	for pass := range 2 {
 		for _, rules := range [2][]*config.ProcessingRule{processingRules, extraRules} {
 			for _, rule := range rules {
 				if (rule.OTTL != "") != (pass == 1) {

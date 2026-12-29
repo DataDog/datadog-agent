@@ -477,23 +477,17 @@ func collectConfigData(params *subcommands.GlobalParams) (*extensiontypes.Respon
 
 	// Build response
 	resp := &extensiontypes.Response{
-		BuildInfoResponse: extensiontypes.BuildInfoResponse{
-			AgentVersion:     version.AgentVersion,
-			AgentCommand:     "otel-agent",
-			AgentDesc:        "Datadog OTel Agent",
-			ExtensionVersion: "flare-command",
-			BYOC:             params.BYOC,
-		},
-		ConfigResponse: extensiontypes.ConfigResponse{
-			CustomerConfig:        customerConfig,
-			RuntimeConfig:         runtimeConfig,
-			RuntimeOverrideConfig: "", // TODO: support RemoteConfig
-			EnvConfig:             envConfig,
-		},
-		DebugSourceResponse: extensiontypes.DebugSourceResponse{
-			Sources: debugSources,
-		},
-		Environment: envVars,
+		AgentVersion:          version.AgentVersion,
+		AgentCommand:          "otel-agent",
+		AgentDesc:             "Datadog OTel Agent",
+		ExtensionVersion:      "flare-command",
+		BYOC:                  params.BYOC,
+		CustomerConfig:        customerConfig,
+		RuntimeConfig:         runtimeConfig,
+		RuntimeOverrideConfig: "", // TODO: support RemoteConfig
+		EnvConfig:             envConfig,
+		Sources:               debugSources,
+		Environment:           envVars,
 	}
 
 	return resp, nil
@@ -692,10 +686,8 @@ var (
 // extractExtensionType extracts the extension type from a full extension name
 // e.g., "pprof/dd-autoconfigured" -> "pprof"
 func extractExtensionType(extensionName string) string {
-	if idx := strings.Index(extensionName, "/"); idx != -1 {
-		return extensionName[:idx]
-	}
-	return extensionName
+	extensionType, _, _ := strings.Cut(extensionName, "/")
+	return extensionType
 }
 
 // supportedDebugExtensions maps extension types to their endpoint extractors

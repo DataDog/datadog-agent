@@ -44,7 +44,7 @@ func TestMerge(t *testing.T) {
 	for _, s := range []*Sketch{s1, sInsertMany, sInsert} {
 		require.EqualValues(t, 0, s.Quantile(c, .50))
 		require.EqualValues(t, sInsert.Quantile(c, .99), -sInsert.Quantile(c, .01))
-		for p := 0; p < 50; p++ {
+		for p := range 50 {
 			q := float64(p) / 100
 			pos, neg := s.Quantile(c, .50+q), -s.Quantile(c, .50-q)
 
@@ -64,7 +64,7 @@ func TestString(t *testing.T) {
 		nvalues = 5
 	)
 
-	for i := 0; i < nvalues; i++ {
+	for i := range nvalues {
 		s.Insert(c, float64(i))
 	}
 
@@ -90,7 +90,7 @@ func TestReset(t *testing.T) {
 
 	// setup: insert values until we have 10 bins
 	nbins := 10
-	for i := 0; i < nbins; i++ {
+	for i := range nbins {
 		v := math.Pow(c.gamma.v, float64(i))
 		s.Insert(c, v)
 	}
@@ -116,7 +116,7 @@ func TestQuantile(t *testing.T) {
 
 			s := &Sketch{}
 			k := c.key(1)
-			for i := 0; i < nbins; i++ {
+			for range nbins {
 				v := c.f64(k)
 				if c.key(v) != k {
 					t.Errorf("key(f64(%d)) != k. got: %d, want: %d", k, c.key(v), k)

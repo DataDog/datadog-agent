@@ -87,13 +87,11 @@ func updateStatusConditions(ctx context.Context, client dynamic.Interface, cr *d
 		}
 
 		statusObj := &datadoghq.DatadogInstrumentation{
-			TypeMeta: metaDatadogInstrumentation,
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace:       latest.Namespace,
-				Name:            latest.Name,
-				ResourceVersion: latest.ResourceVersion,
-			},
-			Status: latest.Status,
+			TypeMeta:        metaDatadogInstrumentation,
+			Namespace:       latest.Namespace,
+			Name:            latest.Name,
+			ResourceVersion: latest.ResourceVersion,
+			Status:          latest.Status,
 		}
 		unstructuredStatusObj := &unstructured.Unstructured{}
 		if err := instrumentation.UnstructuredFromDatadogInstrumentation(statusObj, unstructuredStatusObj); err != nil {

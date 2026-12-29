@@ -488,10 +488,8 @@ func TestCleanExpiredLanguages(t *testing.T) {
 	mockStore.Push(workloadmeta.SourceLanguageDetectionServer, workloadmeta.Event{
 		Type: workloadmeta.EventTypeSet,
 		Entity: &workloadmeta.KubernetesDeployment{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindKubernetesDeployment,
-				ID:   "ns/deploymentA",
-			},
+			Kind: workloadmeta.KindKubernetesDeployment,
+			ID:   "ns/deploymentA",
 			DetectedLanguages: languagemodels.ContainersLanguages{
 				*languagemodels.NewContainer("some-container"): {
 					"python": {},
@@ -503,10 +501,8 @@ func TestCleanExpiredLanguages(t *testing.T) {
 		workloadmeta.Event{
 			Type: workloadmeta.EventTypeSet,
 			Entity: &workloadmeta.KubernetesDeployment{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesDeployment,
-					ID:   "ns/deploymentB",
-				},
+				Kind: workloadmeta.KindKubernetesDeployment,
+				ID:   "ns/deploymentB",
 				DetectedLanguages: languagemodels.ContainersLanguages{
 					*languagemodels.NewContainer("some-container"): {
 						"python": {},
@@ -613,10 +609,8 @@ func TestHandleKubeAPIServerUnsetEvents(t *testing.T) {
 	mockStore.Push(workloadmeta.SourceLanguageDetectionServer, workloadmeta.Event{
 		Type: workloadmeta.EventTypeSet,
 		Entity: &workloadmeta.KubernetesDeployment{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindKubernetesDeployment,
-				ID:   "ns/deploymentA",
-			},
+			Kind: workloadmeta.KindKubernetesDeployment,
+			ID:   "ns/deploymentA",
 			DetectedLanguages: languagemodels.ContainersLanguages{
 				*languagemodels.NewContainer("some-container"): {
 					"python": {},
@@ -631,10 +625,8 @@ func TestHandleKubeAPIServerUnsetEvents(t *testing.T) {
 	mockStore.Push(workloadmeta.SourceKubeAPIServer, workloadmeta.Event{
 		Type: workloadmeta.EventTypeSet,
 		Entity: &workloadmeta.KubernetesDeployment{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindKubernetesDeployment,
-				ID:   "ns/deploymentA",
-			},
+			Kind: workloadmeta.KindKubernetesDeployment,
+			ID:   "ns/deploymentA",
 			InjectableLanguages: languagemodels.ContainersLanguages{
 				*languagemodels.NewContainer("some-container"): {
 					"python": {},
@@ -649,10 +641,8 @@ func TestHandleKubeAPIServerUnsetEvents(t *testing.T) {
 	mockStore.Push(workloadmeta.SourceKubeAPIServer, workloadmeta.Event{
 		Type: workloadmeta.EventTypeUnset,
 		Entity: &workloadmeta.KubernetesDeployment{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindKubernetesDeployment,
-				ID:   "ns/deploymentA",
-			},
+			Kind: workloadmeta.KindKubernetesDeployment,
+			ID:   "ns/deploymentA",
 		},
 	},
 	)
@@ -981,10 +971,8 @@ func TestGeneratePushEvent(t *testing.T) {
 			expectedEvent: &workloadmeta.Event{
 				Type: workloadmeta.EventTypeUnset,
 				Entity: &workloadmeta.KubernetesDeployment{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesDeployment,
-						ID:   "some-ns/some-name",
-					},
+					Kind:              workloadmeta.KindKubernetesDeployment,
+					ID:                "some-ns/some-name",
 					DetectedLanguages: make(languagemodels.ContainersLanguages),
 				},
 			},
@@ -1013,10 +1001,8 @@ func TestGeneratePushEvent(t *testing.T) {
 			expectedEvent: &workloadmeta.Event{
 				Type: workloadmeta.EventTypeSet,
 				Entity: &workloadmeta.KubernetesDeployment{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesDeployment,
-						ID:   "some-ns/some-name",
-					},
+					Kind: workloadmeta.KindKubernetesDeployment,
+					ID:   "some-ns/some-name",
 					DetectedLanguages: languagemodels.ContainersLanguages{
 						languagemodels.Container{Name: "container-1", Init: false}: {
 							"java": {},

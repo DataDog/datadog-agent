@@ -284,14 +284,14 @@ func (h *longHeader) decryptInto(sc *scratch, keys *initialKeys) ([]byte, error)
 	pkt[0] ^= mask[0] & 0x0f
 	pnLen := int(pkt[0]&0x03) + 1
 	var pn uint64
-	for i := 0; i < pnLen; i++ {
+	for i := range pnLen {
 		pkt[h.pnOffset+i] ^= mask[1+i]
 		pn = pn<<8 | uint64(pkt[h.pnOffset+i])
 	}
 	// The truncated packet number stands in for the full one: Initial packet numbers start at 0 and stay small.
 	nonce := &sc.nonce
 	copy(nonce[:], keys.iv)
-	for i := 0; i < 8; i++ {
+	for i := range 8 {
 		nonce[len(nonce)-1-i] ^= byte(pn >> (8 * i))
 	}
 	hdr := pkt[:h.pnOffset+pnLen]
@@ -337,7 +337,7 @@ func appendCryptoFrames(out []cryptoFrame, payload []byte) ([]cryptoFrame, error
 				}
 			}
 			if typ == 0x03 {
-				for k := 0; k < 3; k++ {
+				for range 3 {
 					_, n, ok := readVarint(payload[i:])
 					if !ok {
 						return out, errors.New("bad ack ecn")

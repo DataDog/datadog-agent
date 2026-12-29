@@ -378,11 +378,11 @@ func ensureYAMLExtension(profileRef string) string {
 
 func profileNameFromPath(profileRef, profilePath string) string {
 	base := filepath.Base(profilePath)
-	if strings.HasSuffix(base, ".yaml") {
-		return strings.TrimSuffix(base, ".yaml")
+	if profileName, ok := strings.CutSuffix(base, ".yaml"); ok {
+		return profileName
 	}
-	if strings.HasSuffix(base, ".yml") {
-		return strings.TrimSuffix(base, ".yml")
+	if profileName, ok := strings.CutSuffix(base, ".yml"); ok {
+		return profileName
 	}
 	return profileRef
 }

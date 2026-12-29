@@ -129,12 +129,10 @@ func TestComponentRunsControllerUntilStopped(t *testing.T) {
 	factory := dynamicinformer.NewDynamicSharedInformerFactory(client, 0)
 
 	handler := &signalHandler{
-		mockHandler: mockHandler{
-			name:           "checks",
-			hasSectionFunc: func(*datadoghq.DatadogInstrumentation) bool { return true },
-			conditionType:  "ChecksReady",
-		},
-		handled: make(chan struct{}),
+		name:           "checks",
+		hasSectionFunc: func(*datadoghq.DatadogInstrumentation) bool { return true },
+		conditionType:  "ChecksReady",
+		handled:        make(chan struct{}),
 	}
 	comp, hook := newTestComponent(t, enabledConfig(t), handler)
 	comp.waitForClients = func(context.Context) (kubeClients, error) {

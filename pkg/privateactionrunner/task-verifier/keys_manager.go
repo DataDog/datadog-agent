@@ -7,7 +7,9 @@ package taskverifier
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/json"
@@ -149,6 +151,8 @@ func decode(rawConfig state.RawConfig) (types.DecodedKey, error) {
 		return decodeX509RSA(k)
 	case types.KeyTypeED25519:
 		return decodeED25519(k)
+	case types.KeyTypeECDSA_P256:
+		return decodeECDSAP256(k)
 	default:
 		return nil, fmt.Errorf("unsupported key type: %s", k.KeyType)
 	}
@@ -163,9 +167,35 @@ func decodeX509RSA(k types.RawKey) (*types.X509RSAKey, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse certificate: %w", err)
 	}
+	keyRSA, ok := cert.PublicKey.(*rsa.PublicKey)
+	if !ok {
+		return nil, errors.New("failed to cast to *rsa.PublicKey")
+	}
 	return &types.X509RSAKey{
 		KeyType: k.KeyType,
-		Key:     cert.PublicKey.(*rsa.PublicKey),
+		Key:     keyRSA,
+	}, nil
+}
+
+func decodeECDSAP256(k types.RawKey) (*types.ECDSAP256Key, error) {
+	blocks, _ := pem.Decode(k.Key)
+	if blocks == nil {
+		return nil, errors.New("failed to decode PEM block")
+	}
+	keyAny, err := x509.ParsePKIXPublicKey(blocks.Bytes)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse ECDSA P256 public key: %w", err)
+	}
+	keyECDSA, ok := keyAny.(*ecdsa.PublicKey)
+	if !ok {
+		return nil, errors.New("failed to cast to *ecdsa.PublicKey")
+	}
+	if keyECDSA.Curve != elliptic.P256() {
+		return nil, fmt.Errorf("expected P-256 curve, got %s", keyECDSA.Curve.Params().Name)
+	}
+	return &types.ECDSAP256Key{
+		KeyType: k.KeyType,
+		Key:     keyECDSA,
 	}, nil
 }
 

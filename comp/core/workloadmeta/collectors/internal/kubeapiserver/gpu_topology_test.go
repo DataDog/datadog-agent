@@ -370,7 +370,7 @@ func TestPodParserOptions(t *testing.T) {
 func TestPodParsersGPURequests(t *testing.T) {
 	sidecar := corev1.ContainerRestartPolicyAlways
 	fullPod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "trainer", UID: "uid-trainer"},
+		Name: "trainer", UID: "uid-trainer",
 		Spec: corev1.PodSpec{
 			InitContainers: []corev1.Container{
 				{
@@ -571,7 +571,7 @@ func (w *queuedWorkloadmeta) apply() {
 // only queued
 func TestGateStore(t *testing.T) {
 	node := func(name, uid string) interface{} {
-		return &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: name, UID: types.UID(uid)}}
+		return &corev1.Node{Name: name, UID: types.UID(uid)}
 	}
 
 	t.Run("synced once the initial LIST is applied", func(t *testing.T) {

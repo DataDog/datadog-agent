@@ -6,7 +6,6 @@
 package gpu
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,12 +41,12 @@ func TestCTracerVersion(t *testing.T) {
 }
 
 func TestSetupGPUCheck(t *testing.T) {
-	span, _ := telemetry.StartSpanFromContext(context.Background(), "test")
+	span, _ := telemetry.StartSpanFromContext(t.Context(), "test")
 	s := &common.Setup{Span: span, Out: &common.Output{}}
 
 	setupGPUCheck(s)
 
-	assert.Equal(t, config.BoolToPtr(true), s.Config.DatadogYAML.GPUCheck.Enabled)
+	assert.Equal(t, new(true), s.Config.DatadogYAML.GPUCheck.Enabled)
 	assert.True(t, s.DelayedAgentRestartConfig.Scheduled)
 	assert.Equal(t, gpuRestartDelay, s.DelayedAgentRestartConfig.Delay)
 	assert.Equal(t, gpuRestartLogFile, s.DelayedAgentRestartConfig.LogFile)
@@ -136,7 +135,7 @@ func TestSetupDatabricksHostTags(t *testing.T) {
 
 func TestSetupTracerEnv(t *testing.T) {
 	newSetup := func() *common.Setup {
-		span, _ := telemetry.StartSpanFromContext(context.Background(), "test")
+		span, _ := telemetry.StartSpanFromContext(t.Context(), "test")
 		return &common.Setup{Span: span, Out: &common.Output{}}
 	}
 
@@ -206,7 +205,7 @@ func TestSetupTracerEnv(t *testing.T) {
 
 func TestSetupTracerConfig(t *testing.T) {
 	newSetup := func() *common.Setup {
-		span, _ := telemetry.StartSpanFromContext(context.Background(), "test")
+		span, _ := telemetry.StartSpanFromContext(t.Context(), "test")
 		return &common.Setup{Span: span, Out: &common.Output{}}
 	}
 
@@ -222,7 +221,7 @@ func TestSetupTracerConfig(t *testing.T) {
 		require.NotNil(t, s.Config.ApplicationMonitoringYAML)
 		assert.Equal(t, config.APMConfigurationDefault{
 			InjectNative: "always",
-			GPUEnabled:   config.BoolToPtr(true),
+			GPUEnabled:   new(true),
 		}, s.Config.ApplicationMonitoringYAML.Default)
 	})
 
@@ -263,7 +262,7 @@ func TestSetupDatabricksEnv(t *testing.T) {
 			if tt.currentEnv != "" {
 				require.NoError(t, os.WriteFile(filepath.Join(dir, "datadog.yaml"), []byte("env: "+tt.currentEnv+"\n"), 0640))
 			}
-			span, _ := telemetry.StartSpanFromContext(context.Background(), "test")
+			span, _ := telemetry.StartSpanFromContext(t.Context(), "test")
 			s := &common.Setup{Span: span, Out: &common.Output{}}
 
 			setupDatabricksEnv(s, dir)
@@ -357,7 +356,7 @@ func TestSetupDatabricksLogs(t *testing.T) {
 			for k, v := range tt.env {
 				t.Setenv(k, v)
 			}
-			span, _ := telemetry.StartSpanFromContext(context.Background(), "test")
+			span, _ := telemetry.StartSpanFromContext(t.Context(), "test")
 			s := &common.Setup{Span: span, Out: &common.Output{}}
 			s.Config.IntegrationConfigs = map[string]config.IntegrationConfig{}
 
@@ -368,7 +367,7 @@ func TestSetupDatabricksLogs(t *testing.T) {
 				assert.NotContains(t, s.Config.IntegrationConfigs, "spark.d/databricks.yaml")
 				return
 			}
-			assert.Equal(t, config.BoolToPtr(true), s.Config.DatadogYAML.LogsEnabled)
+			assert.Equal(t, new(true), s.Config.DatadogYAML.LogsEnabled)
 			assert.Equal(t, tt.wantLogs, s.Config.IntegrationConfigs["spark.d/databricks.yaml"].Logs)
 			assert.Nil(t, s.Config.SystemProbeYAML)
 		})

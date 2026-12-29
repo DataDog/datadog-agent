@@ -197,7 +197,7 @@ func parseGPULine(line string) (GPU, bool) {
 		return GPU{}, false
 	}
 	gpu := GPU{Fields: make(map[string]uint64)}
-	for _, token := range strings.Fields(strings.TrimPrefix(head, "GPU ")) {
+	for token := range strings.FieldsSeq(strings.TrimPrefix(head, "GPU ")) {
 		if uuid, ok := strings.CutPrefix(token, "uuid:"); ok {
 			gpu.UUID = strings.ToLower(uuid)
 		} else if gpu.BusID == "" {
@@ -212,7 +212,7 @@ func parseGPULine(line string) (GPU, bool) {
 }
 
 func parseKeyValues(into map[string]uint64, s string) {
-	for _, token := range strings.Fields(s) {
+	for token := range strings.FieldsSeq(s) {
 		key, value, found := strings.Cut(token, "=")
 		if !found || key == "" {
 			continue

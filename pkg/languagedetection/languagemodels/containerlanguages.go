@@ -41,6 +41,19 @@ func NewInitContainer(containerName string) *Container {
 	}
 }
 
+// String returns the container name, prefixed with "init." for init containers
+func (c Container) String() string {
+	if c.Init {
+		return "init." + c.Name
+	}
+	return c.Name
+}
+
+// MarshalText implements encoding.TextMarshaler, which JSON requires to use Container as a map key
+func (c Container) MarshalText() ([]byte, error) {
+	return []byte(c.String()), nil
+}
+
 ////////////////////////////////
 //                            //
 //    ContainersLanguages     //
@@ -78,11 +91,7 @@ func (c ContainersLanguages) ToAnnotations() map[string]string {
 	annotations := make(map[string]string)
 
 	for container, langSet := range c {
-		containerName := container.Name
-		if container.Init {
-			containerName = "init." + containerName
-		}
-		annotationKey := GetLanguageAnnotationKey(containerName)
+		annotationKey := GetLanguageAnnotationKey(container.String())
 
 		languagesNames := make([]string, 0, len(langSet))
 		for lang := range langSet {
