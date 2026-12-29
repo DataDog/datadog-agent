@@ -65,6 +65,17 @@ new-e2e-agent-platform-aix-ppc64:
     - export LOCAL_PORT=$AIX_PORT
     - export E2E_LOCAL_PRIVATE_KEY_PATH="$HOME/.ssh/aix_ci_key"
 
+    # The e2e framework reads its parameters (e.g. ci.datadog-agent.pulumi_password)
+    # from AWS SSM with the job's ambient AWS credentials; the CI-identity role of
+    # non-protected refs is untrusted and cannot read them. Assume the same role
+    # the other e2e jobs use (.new_e2e_template), after the steps above that already
+    # work with the ambient credentials.
+    - |
+      roleoutput="$(aws sts assume-role --role-arn arn:aws:iam::669783387624:role/ddbuild-agent-ci --external-id ddbuild-agent-ci --role-session-name RoleSession)"
+      export AWS_ACCESS_KEY_ID="$(echo "$roleoutput" | jq -r '.Credentials.AccessKeyId')"
+      export AWS_SECRET_ACCESS_KEY="$(echo "$roleoutput" | jq -r '.Credentials.SecretAccessKey')"
+      export AWS_SESSION_TOKEN="$(echo "$roleoutput" | jq -r '.Credentials.SessionToken')"
+
     - 'echo "=== AIX e2e: running the AIX suites (package $AIX_TEST_VERSION-$AIX_TEST_BUILD) ==="'
     # run the suites, then clean the VM even when they fail, so the next job
     # starts from a host without any agent install
