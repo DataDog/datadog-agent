@@ -6,6 +6,7 @@ go_library(
     srcs = [
         "cleanup.go",
         "cleanup_no_trivy.go",
+        "gcpercent.go",
         "scanner.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/sbom/scanner",
@@ -28,6 +29,7 @@ dd_agent_go_test(
     name = "scanner_test",
     srcs = [
         "cleanup_test.go",
+        "gcpercent_test.go",
         "scanner_test.go",
     ],
     embed = [":scanner"],

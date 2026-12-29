@@ -370,11 +370,13 @@ func (s *Scanner) checkDiskSpace(imgMeta *workloadmeta.ContainerImageMetadata, c
 	return result
 }
 
-// performScan runs request with collector, and stamps the result with the
-// start and the duration of the scan.
+// performScan runs request with collector, at the GC percent scanGCPercent,
+// and stamps the result with the start and the duration of the scan.
 func (s *Scanner) performScan(ctx context.Context, request sbom.ScanRequest, collector collectors.Collector) *sbom.ScanResult {
 	createdAt := time.Now()
+	restoreGCPercent := lowerGCPercent(scanGCPercent)
 	scanResult := collector.Scan(ctx, request)
+	restoreGCPercent()
 	scanResult.CreatedAt = createdAt
 	scanResult.Duration = time.Since(createdAt)
 	return &scanResult
