@@ -138,6 +138,13 @@ func TestELFStreamRejectsInvalidMarkers(t *testing.T) {
 			opts:        goFuncOptions(),
 			unsupported: true,
 		},
+		// Offset 0 is the empty name, used by the null symbol.
+		"strtab_without_leading_nul": {
+			input: func(t *testing.T, input []byte) []byte {
+				return withPayload(t, input, 8, []byte("go:func.*\x00"), nil)
+			},
+			opts: goFuncOptions(),
+		},
 		"duplicate_symbols": {
 			input: func(t *testing.T, input []byte) []byte {
 				symtab := make([]byte, 3*symSize) // Null entry, then two symbols named "go:func.*".

@@ -141,7 +141,16 @@ func (s *ELFStream) findMarkerOffsets(ctx context.Context, strtab *outputSection
 	// For a string longer than the read buffer, the end of its previous chunk,
 	// so the suffix check still sees a whole marker name.
 	chunkTail := make([]byte, 0, 2*longestMarker)
-	for offset := uint64(0); offset < strtab.inputSize; {
+	// Offset 0 is the empty name, used by the null symbol: a marker there would
+	// patch it.
+	first, err := reader.ReadByte()
+	if err != nil {
+		return nil, fmt.Errorf("invalid symbol string table: %w", err)
+	}
+	if first != 0 {
+		return nil, errors.New("invalid symbol string table: offset 0 is not the empty name")
+	}
+	for offset := uint64(1); offset < strtab.inputSize; {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
