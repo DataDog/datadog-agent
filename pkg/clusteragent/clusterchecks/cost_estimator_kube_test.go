@@ -10,6 +10,7 @@ package clusterchecks
 import (
 	"context"
 	"errors"
+	"maps"
 	"strconv"
 	"sync"
 	"testing"
@@ -112,6 +113,12 @@ func (f *fakeAPI) list(ctx context.Context, resource cluster.WatchedResource, _ 
 	return objectList(1, &remaining, "next"), nil
 }
 
+func (f *fakeAPI) requestCounts() map[string]int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return maps.Clone(f.requests)
+}
+
 // newWatchEstimator returns an estimator of configs whose instances are the
 // names of the watched resources.
 func newWatchEstimator(api *fakeAPI, discoverErr error, watched map[string][]cluster.WatchedResource) *watchCostEstimator {
@@ -183,7 +190,7 @@ func TestWatchCostEstimator(t *testing.T) {
 			counts, complete := newWatchEstimator(api, tt.discoverErr, watched).estimate(t.Context(), integration.Data(tt.instance))
 			assert.Equal(t, tt.want, counts)
 			assert.Equal(t, tt.wantComplete, complete)
-			assert.Equal(t, tt.wantRequests, api.requests)
+			assert.Equal(t, tt.wantRequests, api.requestCounts())
 		})
 	}
 }
@@ -213,7 +220,7 @@ func TestEstimatesDoNotBlock(t *testing.T) {
 		assert.Equal(t, map[string]int{"pods": 500, "nodes": 7}, counts)
 		assert.True(t, complete)
 		assert.Zero(t, took)
-		assert.Equal(t, map[string]int{"/pods": 1, "/nodes": 1}, api.requests)
+		assert.Equal(t, map[string]int{"/pods": 1, "/nodes": 1}, api.requestCounts())
 
 		// Expired counts are used until the new ones are there, or if they fail.
 		api.mu.Lock()
@@ -227,12 +234,12 @@ func TestEstimatesDoNotBlock(t *testing.T) {
 		counts, complete, _ = estimate()
 		assert.Equal(t, map[string]int{"pods": 600, "nodes": 7}, counts)
 		assert.True(t, complete)
-		assert.Equal(t, map[string]int{"/pods": 2, "/nodes": 2}, api.requests)
+		assert.Equal(t, map[string]int{"/pods": 2, "/nodes": 2}, api.requestCounts())
 
 		// A new leader counts again.
 		estimator.reset()
 		estimate()
-		assert.Equal(t, 3, api.requests["/nodes"])
+		assert.Equal(t, 3, api.requestCounts()["/nodes"])
 		time.Sleep(countTimeout)
 	})
 }
@@ -275,10 +282,10 @@ func TestQueuedCountsExpire(t *testing.T) {
 		// All of them time out together, however long the queue is.
 		time.Sleep(countTimeout)
 		synctest.Wait()
-		requests := len(api.requests)
+		requests := len(api.requestCounts())
 		time.Sleep(10 * countTimeout)
 		synctest.Wait()
-		assert.Len(t, api.requests, requests)
+		assert.Len(t, api.requestCounts(), requests)
 	})
 }
 
