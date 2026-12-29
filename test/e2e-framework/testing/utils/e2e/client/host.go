@@ -88,7 +88,11 @@ func NewHost(context Context, hostOutput remote.HostOutput) (*Host, error) {
 	}
 	privateKeyPassword, err := runner.GetProfile().SecretStore().GetWithDefault(parameters.StoreKey(hostOutput.CloudProvider+parameters.PrivateKeyPasswordSuffix), "")
 	if err != nil {
-		return nil, err
+		// The password is only needed to decrypt an encrypted private key, and
+		// reading it can be denied on untrusted CI identities. Fall back to no
+		// passphrase: unencrypted keys (e.g. the AIX byohost host) work without
+		// it, encrypted ones fail at parsing with a clear error.
+		privateKeyPassword = ""
 	}
 
 	if privateKeyPath != "" {
