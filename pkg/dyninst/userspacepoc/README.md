@@ -108,7 +108,7 @@ runtime should become a plugin of `libdd_go_hook` or stay separate is open.
 | `run-faults.sh`, `run-crash.sh` | `dnagent` and `testprog` with misbehaving probe runs, and with an agent that dies with probes installed. See [Fault isolation](#fault-isolation-and-agent-crashes). |
 | `handoff` | How a process gives its runtime to the agent: one message on the agent's Unix socket with a hello (runtime ID, service, tags) and two descriptors. See [Handing the runtime to the agent](#handing-the-runtime-to-the-agent). |
 | `tracerprobes` | The tracer's whole part: a hook dd-trace-go calls when Dynamic Instrumentation starts, which loads the runtime and hands it over. |
-| `agentprobes` | The agent's part, for each process that hands over its runtime: follows its Remote Config, compiles, installs, decodes, uploads snapshots, statuses and symbols. See [The agent side](#the-agent-side). |
+| `agentprobes` | The agent's part, for each process that hands over its runtime: follows its Remote Config, compiles, installs, decodes, uploads snapshots, statuses and symbols. It runs in the core Agent (`cmd/agent/subcommands/run/liveprobes.go`) and in `cmd/fakeagent`. See [The agent side](#the-agent-side). |
 | `cmd/fakeagent`, `run-tracer.sh` | A stand-in core Agent: serves probes through Remote Config, runs `agentprobes` on the probes socket, and checks what reaches its intake; the script runs it against `testprog`. |
 | `cmd/weblog` | The system-tests Go weblog's debugger endpoints, with the tracer and `tracerprobes`. See [system-tests](#system-tests). |
 | `cmd/linestat` | Classifies the line starts of a Go binary by the patch a line probe would get there. See [Line probes](#line-probes). |
@@ -2444,9 +2444,6 @@ probes itself, the same import cost 4.1MB, most of it
 What is not done:
 
 - The runtime library comes from a file; a tracer would embed it.
-- `agentprobes` runs in `cmd/fakeagent`, not in the core Agent: it would
-  need the Agent's Remote Config service in process and the trace agent's
-  intake (or the Agent's forwarder) for the uploads.
 - The tracer still runs its own `LIVE_DEBUGGING` subscription, which is
   what the agent follows; a tracer that hands its runtime over could stop
   doing anything else with it.
@@ -2471,6 +2468,47 @@ What is not done:
   conditions only as far as dyninst supports them.
 - The symbol upload sends no agent version and uses the default HTTP
   client, so it cannot reach an agent over a Unix socket.
+
+### In the core Agent
+
+With `DD_LIVE_PROBES_ENABLED=true`, the core Agent runs `agentprobes.Serve`
+(`cmd/agent/subcommands/run/liveprobes.go`). It listens on
+`DD_LIVE_PROBES_SOCKET` (by default `/var/run/datadog/live-probes.sock`),
+follows the subscription on its own Remote Config gRPC server (the IPC
+address and port, with the IPC TLS configuration), and uploads to the trace
+agent at `http://127.0.0.1:<apm_config.receiver_port>`. Nothing else
+changes in the Agent, and a tracer that hands its runtime over needs no
+system-probe. The trace agent is still needed: it relays the tracer's
+Remote Config polls and takes the uploads.
+
+The Live Debugger UI (web-ui) and its backend (debugger-edge-api) only let
+a Go probe be created when the Agent's inventory reports
+`feature_dynamic_instrumentation_enabled`, which comes from system-probe's
+`dynamic_instrumentation.enabled`. An Agent with live probes enabled
+reports it as true too, so neither had to change.
+
+Tested on 2026-12-29 against staging (datad0g.com), with the arm64 dev VM
+running the trace agent, the core Agent and `cmd/weblog`. The service
+showed up as Dynamic Instrumentation active. A method probe on
+`main.expressionWrite`, created through the Live Debugger backend, was
+installed by the Agent within a minute ("1 probes installed in 195ms"), its
+status turned active, and its snapshots reached the UI with the arguments
+captured. The `ExpressionTestStruct` argument is unavailable: it has a
+`float64` field, and float arguments are not read (see
+[The dyninst program in process](#the-dyninst-program-in-process)). See
+[Running](#running) for the steps.
+
+Shortcuts:
+
+- `DD_LIVE_PROBES_ENABLED` and `DD_LIVE_PROBES_SOCKET` are environment
+  variables read directly, not settings in the configuration schema.
+- dyninst builds only with the `bpf` build tag, so the Agent has to be
+  built with it (`--build-include=...,bpf`); without the tag, live probes
+  are not compiled in and the variables do nothing.
+- The inventory field reports live probes and system-probe's Dynamic
+  Instrumentation as one feature.
+- `agentprobes` logs with the standard `log` package, which the Agent
+  sends to its own log, all at INFO and with no source location.
 
 ### system-tests
 
@@ -2563,6 +2601,40 @@ Fault isolation and agent crashes:
 ```bash
 ./run-tracer.sh
 ```
+
+The demo against staging, in a Linux VM with a staging API key: build the
+Agent with the `bpf` tag and the trace agent, then `cmd/weblog` with the
+runtime, and run the three with Remote Config on:
+
+```bash
+dda inv agent.build --build-include=bpf,zlib,otlp,ec2,docker,containerd,kubelet --build-exclude=systemd,python
+```
+
+```bash
+dda inv trace-agent.build
+```
+
+```bash
+make -C runtime && CGO_ENABLED=0 go build -o bin/weblog ./cmd/weblog
+```
+
+```bash
+DD_API_KEY=... ./bin/trace-agent/trace-agent -c datadog.yaml &
+DD_API_KEY=... DD_LIVE_PROBES_ENABLED=true DD_LIVE_PROBES_SOCKET=/tmp/live-probes.sock ./bin/agent/agent run -c datadog.yaml &
+DD_SERVICE=liveprobes-demo DD_ENV=demo DD_VERSION=1 \
+  DD_DYNAMIC_INSTRUMENTATION_ENABLED=true DD_SYMBOL_DATABASE_UPLOAD_ENABLED=true \
+  DD_GIT_REPOSITORY_URL=https://github.com/DataDog/datadog-agent DD_GIT_COMMIT_SHA=$(git rev-parse HEAD) \
+  DD_LIVE_PROBES_RUNTIME=$PWD/runtime/libdynpoc.so DD_LIVE_PROBES_SOCKET=/tmp/live-probes.sock \
+  ./bin/weblog
+```
+
+The Agent commands run from the repository root, `weblog` from this
+directory; `datadog.yaml` sets `site: datad0g.com`,
+`remote_configuration.enabled: true` and `apm_config.enabled: true`. The
+API key has to be a real one: `dd-auth` (v2) gives a placeholder that the
+intakes reject. Then place probes on `liveprobes-demo` (env `demo`) in the
+Live Debugger UI, and send requests to `weblog` on port 7777 (for example
+`/debugger/expression?inputValue=hi`).
 
 The cost of a hit (the eBPF modes need `sudo` and the event program built
 with `bazel build //pkg/dyninst/ebpf:dyninst_event` on Linux):
