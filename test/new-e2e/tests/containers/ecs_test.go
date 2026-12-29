@@ -738,7 +738,7 @@ func (suite *ecsSuite) linuxAgentTasks(serviceSuffix string) ([]ecsAgentTask, er
 	for {
 		services, err := client.ListServices(ctx, &awsecs.ListServicesInput{
 			Cluster:    &suite.ecsClusterName,
-			MaxResults: pointer.Ptr(int32(10)),
+			MaxResults: new(int32(10)),
 			NextToken:  serviceToken,
 		})
 		if err != nil {
@@ -796,7 +796,7 @@ func (suite *ecsSuite) runningAgentTasks(service string) ([]ecsAgentTask, error)
 			Cluster:       &suite.ecsClusterName,
 			ServiceName:   &service,
 			DesiredStatus: awsecstypes.DesiredStatusRunning,
-			MaxResults:    pointer.Ptr(int32(100)),
+			MaxResults:    new(int32(100)),
 			NextToken:     taskToken,
 		})
 		if err != nil {
