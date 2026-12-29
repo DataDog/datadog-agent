@@ -8,7 +8,6 @@
 package metrics
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/richardartoul/molecule"
@@ -101,20 +100,4 @@ func TestPayloadsBuilderHostlessSerieHasNoHostResource(t *testing.T) {
 
 	assert.Contains(t, serieResourceTypes[0], "host")
 	assert.NotContains(t, serieResourceTypes[1], "host")
-}
-
-func TestIterableSeriesMoveNext(t *testing.T) {
-	r := require.New(t)
-	series := metrics.Series{
-		&metrics.Serie{Name: "serie1", NoIndex: true},
-		&metrics.Serie{Name: "serie2", NoIndex: false},
-		&metrics.Serie{Name: "serie3", NoIndex: false},
-		&metrics.Serie{Name: "serie4", NoIndex: true},
-	}
-	iterableSerie := CreateIterableSeries(CreateSerieSource(series))
-	r.True(iterableSerie.MoveNext()) // Skip serie1
-	r.True(strings.Contains(iterableSerie.DescribeCurrentItem(), "serie2"))
-	r.True(iterableSerie.MoveNext())
-	r.True(strings.Contains(iterableSerie.DescribeCurrentItem(), "serie3"))
-	r.False(iterableSerie.MoveNext()) // Skip serie4
 }

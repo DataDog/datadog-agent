@@ -406,7 +406,6 @@ func TestSendV1Series(t *testing.T) {
 			}))
 			require.Nil(t, err)
 			f.AssertExpectations(t)
-			f.AssertNotCalled(t, "SubmitV1Series", mock.Anything, mock.Anything)
 		})
 	}
 }
@@ -708,7 +707,7 @@ func TestSendWithDisabledKind(t *testing.T) {
 			f.AssertNotCalled(t, "SubmitV1IntakeDirect")
 			f.AssertNotCalled(t, "SubmitMetadata")
 			f.AssertNotCalled(t, "SubmitV1CheckRuns")
-			f.AssertNotCalled(t, "SubmitV1Series")
+			f.AssertNotCalled(t, "SubmitTransaction")
 			f.AssertNotCalled(t, "SubmitSketchSeries")
 
 			// We never disable metadata

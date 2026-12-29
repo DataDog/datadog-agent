@@ -33,10 +33,6 @@ func Module() fxutil.Module {
 func (f *noopForwarder) Start() error { return nil }
 func (f *noopForwarder) Stop()        {}
 
-func (f *noopForwarder) SubmitV1Series(_ transaction.BytesPayloads, _ http.Header) error {
-	return nil
-}
-
 func (f *noopForwarder) SubmitV1Intake(_ transaction.BytesPayloads, _ transaction.Kind, _ http.Header) error {
 	return nil
 }

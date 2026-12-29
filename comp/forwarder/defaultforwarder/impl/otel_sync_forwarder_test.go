@@ -292,7 +292,7 @@ func TestOTelSyncForwarder_sendHTTPTransactions_SkipsMRFWhenFailoverMetricsDisab
 	payload := transaction.BytesPayloads{
 		transaction.NewBytesPayloadWithoutMetaData([]byte(`{}`)),
 	}
-	require.NoError(t, f.SubmitV1Series(payload, http.Header{}))
+	require.NoError(t, f.SubmitV1CheckRuns(payload, http.Header{}))
 
 	// Only the primary domain should have been contacted; MRF must be skipped.
 	// Note: NewDefaultForwarder prefixes known DD domains with the agent version
@@ -316,7 +316,7 @@ func TestOTelSyncForwarder_sendHTTPTransactions_SkipsMRFWhenMRFNotEnabled(t *tes
 	payload := transaction.BytesPayloads{
 		transaction.NewBytesPayloadWithoutMetaData([]byte(`{}`)),
 	}
-	require.NoError(t, f.SubmitV1Series(payload, http.Header{}))
+	require.NoError(t, f.SubmitV1CheckRuns(payload, http.Header{}))
 
 	require.Len(t, requestedHosts, 1, "exactly one request expected when multi_region_failover.enabled=false")
 	assert.NotContains(t, requestedHosts[0], "mrf", "MRF domain must not receive traffic when enabled=false")
@@ -335,7 +335,7 @@ func TestOTelSyncForwarder_sendHTTPTransactions_SendsMRFWhenFailoverMetricsEnabl
 	payload := transaction.BytesPayloads{
 		transaction.NewBytesPayloadWithoutMetaData([]byte(`{}`)),
 	}
-	require.NoError(t, f.SubmitV1Series(payload, http.Header{}))
+	require.NoError(t, f.SubmitV1CheckRuns(payload, http.Header{}))
 
 	// Both primary and MRF domains should receive traffic.
 	require.Len(t, requestedHosts, 2, "two requests expected when MRF enabled: primary and MRF domain")

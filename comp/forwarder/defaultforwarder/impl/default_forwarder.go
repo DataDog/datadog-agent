@@ -654,13 +654,6 @@ func (f *DefaultForwarder) SubmitMetadata(payload transaction.BytesPayloads, ext
 	return f.sendHTTPTransactions(transactions)
 }
 
-// SubmitV1Series will send timeserie to v1 endpoint (this will be remove once
-// the backend handles v2 endpoints).
-func (f *DefaultForwarder) SubmitV1Series(payloads transaction.BytesPayloads, extra http.Header) error {
-	transactions := f.createHTTPTransactions(endpoints.V1SeriesEndpoint, payloads, transaction.Series, extra)
-	return f.sendHTTPTransactions(transactions)
-}
-
 // SubmitSeries will send timeseries to the v2 endpoint
 func (f *DefaultForwarder) SubmitSeries(payloads transaction.BytesPayloads, extra http.Header) error {
 	transactions := f.createHTTPTransactions(endpoints.SeriesEndpoint, payloads, transaction.Series, extra)

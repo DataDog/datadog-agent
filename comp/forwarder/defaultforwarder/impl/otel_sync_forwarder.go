@@ -43,7 +43,7 @@ var errOTelSyncNotSupported = errors.New("not supported by OTelSyncForwarder: on
 // to the exporterhelper queue/retry layer (see OTAGENT-1024).
 //
 // Supported methods (the OTel serializer metrics path):
-//   - SubmitTransaction, SubmitV1Series, SubmitV1Intake, SubmitV1IntakeDirect
+//   - SubmitTransaction, SubmitV1Intake, SubmitV1IntakeDirect
 //   - SubmitV1CheckRuns, SubmitHostMetadata, SubmitMetadata, SubmitAgentChecksMetadata
 //   - GetDomainResolvers
 //
@@ -152,12 +152,6 @@ func (f *OTelSyncForwarder) SubmitTransaction(txn *transaction.HTTPTransaction) 
 		txn.Headers.Set(arbitraryTagHTTPHeaderKey, "true")
 	}
 	return f.sendHTTPTransactions(context.Background(), []*transaction.HTTPTransaction{txn})
-}
-
-// SubmitV1Series sends timeseries to the v1 endpoint.
-func (f *OTelSyncForwarder) SubmitV1Series(payload transaction.BytesPayloads, extra http.Header) error {
-	transactions := f.defaultForwarder.createHTTPTransactions(endpoints.V1SeriesEndpoint, payload, transaction.Series, extra)
-	return f.sendHTTPTransactions(context.Background(), transactions)
 }
 
 // SubmitV1Intake sends payloads to the universal `/intake/` endpoint.

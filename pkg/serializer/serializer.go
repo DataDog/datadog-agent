@@ -108,7 +108,7 @@ type Serializer struct {
 	config                config.Component
 
 	Strategy                            compression.Compressor
-	seriesJSONPayloadBuilder            *stream.JSONPayloadBuilder
+	jsonPayloadBuilder                  *stream.JSONPayloadBuilder
 	jsonExtraHeaders                    http.Header
 	protobufExtraHeaders                http.Header
 	jsonExtraHeadersWithCompression     http.Header
@@ -140,7 +140,7 @@ func NewSerializer(forwarder forwarder.Forwarder, orchestratorForwarder orchestr
 		Forwarder:                           forwarder,
 		orchestratorForwarder:               orchestratorForwarder,
 		config:                              config,
-		seriesJSONPayloadBuilder:            stream.NewJSONPayloadBuilder(config.GetBool("enable_json_stream_shared_compressor_buffers"), config, compressor, logger),
+		jsonPayloadBuilder:                  stream.NewJSONPayloadBuilder(config.GetBool("enable_json_stream_shared_compressor_buffers"), config, compressor, logger),
 		enableEvents:                        config.GetBool("enable_payloads.events"),
 		enableSeries:                        config.GetBool("enable_payloads.series"),
 		enableServiceChecks:                 config.GetBool("enable_payloads.service_checks"),
@@ -186,7 +186,7 @@ func NewSerializerWithEndpointRouting(forwarder forwarder.Forwarder, orchestrato
 
 func (s *Serializer) serializeStreamablePayload(payload marshaler.StreamJSONMarshaler, policy stream.OnErrItemTooBigPolicy) (transaction.BytesPayloads, http.Header, error) {
 	adapter := marshaler.NewIterableStreamJSONMarshalerAdapter(payload)
-	payloads, err := s.seriesJSONPayloadBuilder.BuildWithOnErrItemTooBigPolicy(adapter, policy)
+	payloads, err := s.jsonPayloadBuilder.BuildWithOnErrItemTooBigPolicy(adapter, policy)
 	return payloads, s.jsonExtraHeadersWithCompression, err
 }
 

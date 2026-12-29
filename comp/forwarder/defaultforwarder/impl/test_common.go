@@ -55,11 +55,6 @@ func (tf *MockedForwarder) Stop() {
 	tf.Called()
 }
 
-// SubmitV1Series updates the internal mock struct
-func (tf *MockedForwarder) SubmitV1Series(payload transaction.BytesPayloads, extra http.Header) error {
-	return tf.Called(payload, extra).Error(0)
-}
-
 // SubmitSeries updates the internal mock struct
 func (tf *MockedForwarder) SubmitSeries(payload transaction.BytesPayloads, extra http.Header) error {
 	return tf.Called(payload, extra).Error(0)

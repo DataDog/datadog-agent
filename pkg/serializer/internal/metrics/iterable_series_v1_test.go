@@ -16,11 +16,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
-	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
 	"github.com/DataDog/datadog-agent/comp/forwarder/defaultforwarder/transaction"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/metrics"
-	"github.com/DataDog/datadog-agent/pkg/serializer/internal/stream"
 	"github.com/DataDog/datadog-agent/pkg/tagset"
 	noopimpl "github.com/DataDog/datadog-agent/pkg/util/compression/impl-noop"
 )
@@ -84,18 +82,18 @@ func decodeV1Names(t *testing.T, payloads transaction.BytesPayloads) []string {
 	return names
 }
 
-func TestSeriesV1MatchesJSONPayloadBuilder(t *testing.T) {
-	cfg := configmock.New(t)
-	builder := stream.NewJSONPayloadBuilder(false, cfg, noopimpl.New(), logmock.New(t))
-	want, err := builder.BuildWithOnErrItemTooBigPolicy(CreateIterableSeries(CreateSerieSource(v1TestSeries())), stream.DropItemOnErrItemTooBig)
-	require.NoError(t, err)
-	require.Len(t, want, 1)
-
+func TestSeriesV1Encoding(t *testing.T) {
 	got := marshalV1(t, v1TestSeries(), AllowAllFilter{})
 	require.Len(t, got, 1)
 
-	assert.Equal(t, string(want[0].GetContent()), string(got[0].GetContent()))
-	assert.Equal(t, want[0].GetPointCount(), got[0].GetPointCount())
+	assert.Equal(t,
+		`{"series":[`+
+			`{"metric":"full","points":[[1759241515,3.14],[1759241525,2.71]],"tags":["a:1","b:2"],`+
+			`"host":"host-a","device":"sda","type":"gauge","interval":10,"source_type_name":"System","unit":"byte"},`+
+			`{"metric":"hostless.<html>&\"quoted\"","points":[[1759241515,1]],"tags":[],`+
+			`"host":"","device":"sdb","type":"count","interval":0}`+
+			`]}`,
+		string(got[0].GetContent()))
 	assert.Equal(t, 3, got[0].GetPointCount())
 }
 
@@ -153,10 +151,4 @@ func TestSeriesV1Filter(t *testing.T) {
 func TestSeriesV1NoEmptyPayload(t *testing.T) {
 	payloads := marshalV1(t, v1TestSeries(), NewMapFilter(map[string]struct{}{"not.indexed": {}}))
 	assert.Empty(t, payloads)
-}
-
-func TestSeriesV1HTMLNotEscaped(t *testing.T) {
-	payloads := marshalV1(t, v1TestSeries(), AllowAllFilter{})
-	require.Len(t, payloads, 1)
-	assert.Contains(t, string(payloads[0].GetContent()), `"hostless.<html>&\"quoted\""`)
 }
