@@ -2854,6 +2854,69 @@ func TestManagerV2_LoadLegacyProfileFiltersInstanceTags(t *testing.T) {
 	}, reloaded.GetDumpTags())
 }
 
+func TestManagerV2_FallbackLatestInstanceUpgradesToResolvedImageTag(t *testing.T) {
+	m, anomalies := newInsertionTestManagerV2(t)
+
+	fallbackCID := fmt.Sprintf("%064x", 70)
+	fallbackCG := m.resolvers.CGroupResolver.Add(model.CGroupContext{
+		CGroupID:      containerutils.CGroupID("/docker/" + fallbackCID),
+		CGroupPathKey: model.PathKey{Inode: 7001, MountID: 1},
+	})
+	require.Equal(t, containerutils.ContainerID(fallbackCID), fallbackCG.GetContainerID())
+
+	// First event has image_name and instance tags, but no image_tag yet -> falls back to "latest".
+	evNoTag := newTestEventV2(model.FileOpenEventType, "", "no-tag")
+	evNoTag.ProcessCacheEntry.ContainerContext.ContainerID = containerutils.ContainerID(fallbackCID)
+	evNoTag.ProcessCacheEntry.CGroup = fallbackCG.GetCGroupContext()
+	evNoTag.ProcessCacheEntry.ContainerContext.Tags = []string{
+		"image_name:" + testImageName,
+		"pod_name:upgraded-pod",
+		"container_id:" + fallbackCID,
+	}
+
+	p, _, _ := m.insertEventIntoProfile(evNoTag)
+	require.NotNil(t, p)
+	latestTags, ok := p.GetVersionContextTags("latest")
+	require.True(t, ok)
+	assert.Contains(t, latestTags, "pod_name:upgraded-pod")
+	assert.Contains(t, latestTags, "container_id:"+fallbackCID)
+
+	// Genuine "latest" container stays attached to "latest".
+	realLatestCID := fmt.Sprintf("%064x", 71)
+	realLatestCG := m.resolvers.CGroupResolver.Add(model.CGroupContext{
+		CGroupID:      containerutils.CGroupID("/docker/" + realLatestCID),
+		CGroupPathKey: model.PathKey{Inode: 7002, MountID: 1},
+	})
+	require.Equal(t, containerutils.ContainerID(realLatestCID), realLatestCG.GetContainerID())
+	evRealLatest := newTestEventV2(model.FileOpenEventType, "latest", "real-latest")
+	evRealLatest.ProcessCacheEntry.ContainerContext.ContainerID = containerutils.ContainerID(realLatestCID)
+	evRealLatest.ProcessCacheEntry.CGroup = realLatestCG.GetCGroupContext()
+	evRealLatest.ProcessCacheEntry.ContainerContext.Tags = append(evRealLatest.ProcessCacheEntry.ContainerContext.Tags, "pod_name:real-latest-pod", "container_id:"+realLatestCID)
+	_, _, _ = m.insertEventIntoProfile(evRealLatest)
+
+	// Subsequent event for fallbackCID resolves image_tag to v1 -> instance upgrades from fallback to v1.
+	evResolved := newTestEventV2(model.FileOpenEventType, "v1", "resolved")
+	evResolved.ProcessCacheEntry.ContainerContext.ContainerID = containerutils.ContainerID(fallbackCID)
+	evResolved.ProcessCacheEntry.CGroup = fallbackCG.GetCGroupContext()
+	evResolved.ProcessCacheEntry.ContainerContext.Tags = append(evResolved.ProcessCacheEntry.ContainerContext.Tags, "pod_name:upgraded-pod", "container_id:"+fallbackCID)
+	m.onEventTagsResolved(evResolved)
+
+	v1Tags, ok := p.GetVersionContextTags("v1")
+	require.True(t, ok)
+	assert.Contains(t, v1Tags, "pod_name:upgraded-pod")
+	assert.Contains(t, v1Tags, "container_id:"+fallbackCID)
+	assert.NotContains(t, v1Tags, "pod_name:real-latest-pod")
+
+	latestTags, ok = p.GetVersionContextTags("latest")
+	require.True(t, ok)
+	assert.NotContains(t, latestTags, "pod_name:upgraded-pod")
+	assert.Contains(t, latestTags, "pod_name:real-latest-pod")
+
+	require.NotEmpty(t, *anomalies)
+	lastAnomaly := (*anomalies)[len(*anomalies)-1]
+	assert.Contains(t, lastAnomaly.SecurityProfileContext.Tags, "pod_name:upgraded-pod")
+}
+
 func TestManagerV2_ConcurrentTagsAccessNoRace(t *testing.T) {
 	m, _ := newInsertionTestManagerV2(t)
 	var anomalyMu sync.Mutex
