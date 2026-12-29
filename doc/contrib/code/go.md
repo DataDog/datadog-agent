@@ -157,36 +157,10 @@ Do not use the functions of `sync/atomic` such as `atomic.AddInt64(&x, 1)` on pl
 A lot of existing code uses [`go.uber.org/atomic`](https://pkg.go.dev/go.uber.org/atomic), which predates the typed atomics of the standard library. Keep using it where you need what the standard library does not provide:
 
 - types such as `atomic.Duration`, `atomic.Float64`, `atomic.String`, `atomic.Time`, and `atomic.Error`, or conveniences such as `Inc`/`Dec`;
-- JSON marshaling: pointers to `go.uber.org/atomic` types marshal to their enclosed value, while the standard library types marshal to `{}`;
-- the <<<repo("pkg/util/atomicstats", "`atomicstats`")>>> package, which only reads pointers to `go.uber.org/atomic` values: a tagged field such as `*atomic.Int64` works, while `atomic.Int64` makes `Report` panic.
+- JSON marshaling: pointers to most `go.uber.org/atomic` types marshal to their enclosed value, while the standard library types marshal to `{}` (`atomic.Error`, `atomic.Value`, and `atomic.UnsafePointer` have no marshaler either);
+- the <<<repo("pkg/util/atomicstats", "`atomicstats`")>>> package, which reads atomic values only through pointers to `go.uber.org/atomic` types: a tagged field such as `*go.uber.org/atomic.Int64` works, while a plain `go.uber.org/atomic.Int64` or any standard library atomic, even through a pointer, makes `Report` panic.
 
-Unlike the standard library types, `go.uber.org/atomic.Int64` and `Uint64` are not aligned automatically. Declare them using a pointer, for example `maxCount *atomic.Uint64` created with `atomic.NewUint64(42)`. If the additional pointer allocation poses an undue performance burden, include the value as the *first* element in the struct, with a comment saying that it must remain in that position and why a pointer was not suitable.
-
-Types such as `expvar.Int` are simple wrappers around an integer, and are accessed using `sync/atomic`. Go will properly align variables (whether global or local) but not struct fields, so any expvar types embedded in a struct must use a pointer.
-
-<div class="grid cards" markdown>
-
--   :white_check_mark: Good
-
-    ---
-
-    ```go
-    type Example struct {
-        field *expvar.Int{}
-    }
-    ```
-
--   :x: Bad
-
-    ---
-
-    ```go
-    type Example struct {
-        field expvar.Int{}
-    }
-    ```
-
-</div>
+Unlike the standard library types, `go.uber.org/atomic.Int64` and `Uint64` are not aligned automatically, and neither are `Duration` and `Float64`, which wrap them. Declare them using a pointer, for example `maxCount *atomic.Uint64` created with `atomic.NewUint64(42)`. If the additional pointer allocation poses an undue performance burden, include the value as the *first* element in the struct, with a comment saying that it must remain in that position and why a pointer was not suitable.
 
 ## Testing
 
