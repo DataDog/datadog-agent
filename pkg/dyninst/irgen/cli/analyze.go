@@ -57,12 +57,8 @@ func analyze(path string, method string) error {
 
 			// Speed things up by skipping some symbols.
 			probes = append(probes, &rcjson.SnapshotProbe{
-				LogProbeCommon: rcjson.LogProbeCommon{
-					ProbeCommon: rcjson.ProbeCommon{
-						ID:    fmt.Sprintf("probe_%d", i),
-						Where: &rcjson.Where{MethodName: s.Name},
-					},
-				},
+				ID:    fmt.Sprintf("probe_%d", i),
+				Where: &rcjson.Where{MethodName: s.Name},
 			})
 		}
 		_, err = irgen.GenerateIR(1, obj, probes)
@@ -72,12 +68,8 @@ func analyze(path string, method string) error {
 	} else {
 		probes := []ir.ProbeDefinition{
 			&rcjson.SnapshotProbe{
-				LogProbeCommon: rcjson.LogProbeCommon{
-					ProbeCommon: rcjson.ProbeCommon{
-						ID:    "probe_" + method,
-						Where: &rcjson.Where{MethodName: method},
-					},
-				},
+				ID:    "probe_" + method,
+				Where: &rcjson.Where{MethodName: method},
 			},
 		}
 		ir, err := irgen.GenerateIR(1, obj, probes)

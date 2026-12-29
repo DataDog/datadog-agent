@@ -84,14 +84,12 @@ func main() {
 
 	var wg sync.WaitGroup
 	// github actions runner have only 2 cores
-	for i := 0; i < 2; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 2 {
+		wg.Go(func() {
 			if err := twCollector.extractor(); err != nil {
 				panic(err)
 			}
-		}()
+		})
 	}
 
 	if err := filepath.WalkDir(archiveRootPath, twCollector.treeWalkerBuilder(archiveRootPath)); err != nil {
@@ -344,7 +342,7 @@ func (c *treeWalkCollector) extractConstantsFromBTF(archivePath, distribution, d
 	archiveFileName := path.Base(archivePath)
 	btfFileName := strings.TrimSuffix(archiveFileName, ".tar.xz")
 
-	releasePart := strings.Split(btfFileName, "-")[0]
+	releasePart, _, _ := strings.Cut(btfFileName, "-")
 	kvCode, err := utilKernel.ParseReleaseString(releasePart)
 	if err != nil {
 		return nil, err

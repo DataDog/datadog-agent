@@ -96,7 +96,7 @@ func TestDarwinRuntimeFallbackTracerServesEmptySnapshotDuringHandoff(t *testing.
 
 	var buffer network.ConnectionBuffer
 	buffer.Append([]network.ConnectionStats{{
-		ConnectionTuple: network.ConnectionTuple{Pid: 1234},
+		Pid: 1234,
 	}})
 	require.NoError(t, tracer.GetConnections(&buffer, nil))
 	require.Empty(t, buffer.Connections())

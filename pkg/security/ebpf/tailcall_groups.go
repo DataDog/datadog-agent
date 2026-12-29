@@ -10,6 +10,7 @@ package ebpf
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -683,15 +684,12 @@ func (t *tailCallGroupsModifier) loadClonedTargets(groups []*tailCallGroup, coll
 		Cache:    btfCache,
 	})
 	if err != nil {
-		var ve *lib.VerifierError
-		if errors.As(err, &ve) {
+		if ve, ok := errors.AsType[*lib.VerifierError](err); ok {
 			return fmt.Errorf("verifier error loading copied tail call targets: %w\n%+v", err, ve)
 		}
 		return fmt.Errorf("failed to load copied tail call targets: %w", err)
 	}
-	for name, prog := range coll.Programs {
-		t.clonedProgs[name] = prog
-	}
+	maps.Copy(t.clonedProgs, coll.Programs)
 
 	for _, group := range groups {
 		for _, route := range group.routes {

@@ -161,8 +161,7 @@ func recordAgentCleanupBoundaryFailure(ctx context.Context, name, phase, code, v
 		}
 	}
 	span.SetTag("outcome", "preflight_failed")
-	var winErr windows.Errno
-	if errors.As(cause, &winErr) {
+	if winErr, ok := errors.AsType[windows.Errno](cause); ok {
 		span.SetTag("win32_error_code", uint32(winErr))
 	}
 	// The error may contain backup paths or UserData SIDs: keep those local.
@@ -274,8 +273,7 @@ func cleanAgentRegistrationEntries(ctx context.Context, code, name, version, kin
 		span.SetTag("phase", result.Phase)
 		if err != nil {
 			span.SetTag("outcome", "removal_unconfirmed")
-			var winErr windows.Errno
-			if errors.As(err, &winErr) {
+			if winErr, ok := errors.AsType[windows.Errno](err); ok {
 				span.SetTag("win32_error_code", uint32(winErr))
 			}
 			// Backup paths and registry contents stay in local recovery logs.

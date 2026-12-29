@@ -58,8 +58,8 @@ func TestTemplateFloatRegisterErrors(t *testing.T) {
 					Name: "x",
 					Role: event.role,
 					Type: &ir.BaseType{
-						TypeCommon:       ir.TypeCommon{ID: 1},
-						GoTypeAttributes: ir.GoTypeAttributes{GoKind: tc.kind},
+						ID:     1,
+						GoKind: tc.kind,
 					},
 					Locations: []ir.Location{{Range: ir.PCRange{1, 3}, Pieces: []ir.Piece{{Size: 8, Op: op}}}},
 				}

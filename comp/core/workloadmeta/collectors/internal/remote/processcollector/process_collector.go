@@ -90,10 +90,8 @@ func workloadmetaEventFromProcessEventSet(protoEvent *pbgo.ProcessEventSet) (wor
 	return workloadmeta.Event{
 		Type: workloadmeta.EventTypeSet,
 		Entity: &workloadmeta.Process{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindProcess,
-				ID:   strconv.Itoa(int(protoEvent.GetPid())),
-			},
+			Kind:         workloadmeta.KindProcess,
+			ID:           strconv.Itoa(int(protoEvent.GetPid())),
 			NsPid:        protoEvent.GetNspid(),
 			ContainerID:  protoEvent.GetContainerID(),
 			CreationTime: time.UnixMilli(protoEvent.GetCreationTime()), // TODO: confirm what we receive as creation time here
@@ -111,10 +109,8 @@ func workloadmetaEventFromProcessEventUnset(protoEvent *pbgo.ProcessEventUnset) 
 	return workloadmeta.Event{
 		Type: workloadmeta.EventTypeUnset,
 		Entity: &workloadmeta.Process{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindProcess,
-				ID:   strconv.Itoa(int(protoEvent.GetPid())),
-			},
+			Kind: workloadmeta.KindProcess,
+			ID:   strconv.Itoa(int(protoEvent.GetPid())),
 		},
 	}, nil
 }

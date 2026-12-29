@@ -258,20 +258,18 @@ func (ye *yamlEvent) UnmarshalYAML(node *yaml.Node) error {
 			}
 
 			updated = append(updated, ProcessUpdate{
-				Info: procinfo.Info{
-					ProcessID: ProcessID{PID: int32(proc.ProcessID.PID)},
-					Service:   proc.Service,
-					Executable: Executable{
-						Path: proc.Executable.Path,
-						Key: procinfo.FileKey{
-							FileHandle: procinfo.FileHandle{
-								Dev: proc.Executable.Key.FileHandle.Dev,
-								Ino: proc.Executable.Key.FileHandle.Ino,
-							},
-							LastModified: syscall.Timespec{
-								Sec:  proc.Executable.Key.FileCookie.Sec,
-								Nsec: proc.Executable.Key.FileCookie.Nsec,
-							},
+				ProcessID: ProcessID{PID: int32(proc.ProcessID.PID)},
+				Service:   proc.Service,
+				Executable: Executable{
+					Path: proc.Executable.Path,
+					Key: procinfo.FileKey{
+						FileHandle: procinfo.FileHandle{
+							Dev: proc.Executable.Key.FileHandle.Dev,
+							Ino: proc.Executable.Key.FileHandle.Ino,
+						},
+						LastModified: syscall.Timespec{
+							Sec:  proc.Executable.Key.FileCookie.Sec,
+							Nsec: proc.Executable.Key.FileCookie.Nsec,
 						},
 					},
 				},

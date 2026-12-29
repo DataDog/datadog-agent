@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -652,8 +653,7 @@ func (c *Collector) publishShutdownCause(bootUUID string, event *Event) {
 // recordWatcherError separates dropped-event notifications, which imply lost
 // change notifications, from other asynchronous watcher failures.
 func (c *Collector) recordWatcherError(err error) {
-	var dropped *fseventsDroppedError
-	if errors.As(err, &dropped) {
+	if _, ok := errors.AsType[*fseventsDroppedError](err); ok {
 		c.counters.fseventsDrops.Add(1)
 		return
 	}
@@ -969,9 +969,7 @@ func (i *darwinScanIncidents) addDirectoryResult(result directoryScanResult) {
 		for key := range incoming.ContributingDirKeys {
 			current.ContributingDirKeys[key] = struct{}{}
 		}
-		for key, source := range incoming.ContributingReports {
-			current.ContributingReports[key] = source
-		}
+		maps.Copy(current.ContributingReports, incoming.ContributingReports)
 		i.deliverables[id] = current
 	}
 }
@@ -1150,9 +1148,7 @@ func newStagedDarwinScanRuntime(dirs []reportDirectory, retryResults map[string]
 		dirs:         append([]reportDirectory(nil), dirs...),
 		retryResults: make(map[string]bool, len(retryResults)),
 	}
-	for key, shouldRetry := range retryResults {
-		runtime.retryResults[key] = shouldRetry
-	}
+	maps.Copy(runtime.retryResults, retryResults)
 	return runtime
 }
 
@@ -1313,10 +1309,7 @@ func (c *Collector) scanDirectoryInternal(ctx context.Context, dir reportDirecto
 			reportEntryCount++
 		}
 	}
-	availableFiles := maxDarwinTotalFiles - countDarwinFilesExcludingDirectory(state, dirKey)
-	if availableFiles > maxDarwinFilesPerDirectory {
-		availableFiles = maxDarwinFilesPerDirectory
-	}
+	availableFiles := min(maxDarwinTotalFiles-countDarwinFilesExcludingDirectory(state, dirKey), maxDarwinFilesPerDirectory)
 	if !directoryComplete || reportEntryCount > availableFiles {
 		if !dirState.Saturated {
 			dirState.Saturated = true
@@ -1610,9 +1603,7 @@ func cloneDarwinBookmarkState(state *darwinBookmarkState) *darwinBookmarkState {
 			continue
 		}
 		files := make(map[string]reportFileState, len(directory.Files))
-		for name, fileState := range directory.Files {
-			files[name] = fileState
-		}
+		maps.Copy(files, directory.Files)
 		cloned.Directories[key] = &directoryBookmarkState{
 			Initialized: directory.Initialized,
 			Saturated:   directory.Saturated,
@@ -1645,19 +1636,15 @@ func cloneShutdownCauseBookmark(source *shutdownCauseBookmark) *shutdownCauseBoo
 
 func cloneAcknowledgedMap(source map[string]int64) map[string]int64 {
 	cloned := make(map[string]int64, len(source))
-	for id, timestamp := range source {
-		cloned[id] = timestamp
-	}
+	maps.Copy(cloned, source)
 	return cloned
 }
 
 func clonePendingMap(source map[string]Event) map[string]Event {
 	cloned := make(map[string]Event, len(source))
-	for id, event := range source {
-		// Event values are immutable while internal. ACK only deletes entries,
-		// so their nested maps do not need copying on this hot path.
-		cloned[id] = event
-	}
+	// Event values are immutable while internal. ACK only deletes entries,
+	// so their nested maps do not need copying on this hot path.
+	maps.Copy(cloned, source)
 	return cloned
 }
 
@@ -1854,8 +1841,7 @@ func isTransientDiagnosticReportOpenError(err error) bool {
 	if err == nil {
 		return false
 	}
-	var policyError *diagnosticReportPolicyError
-	if errors.As(err, &policyError) {
+	if _, ok := errors.AsType[*diagnosticReportPolicyError](err); ok {
 		return false
 	}
 	for _, retryable := range []error{

@@ -45,7 +45,7 @@ func patchCPUInfo(gopsutilCPUInfo []cpu.InfoStat) ([]cpu.InfoStat, error) {
 	}
 
 	cpuStat := make([]cpu.InfoStat, 0, physicalCoreCount)
-	for i := 0; i < physicalCoreCount; i++ {
+	for range physicalCoreCount {
 		//nolint:revive // TODO(PROC) Fix revive linter
 		currentCpuInfo := cpuInfo
 		currentCpuInfo.Cores = threadCount / int32(physicalCoreCount)

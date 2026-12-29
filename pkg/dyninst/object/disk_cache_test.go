@@ -221,7 +221,7 @@ func TestDiskFileGCReleasesGrownReservation(t *testing.T) {
 	// If the cleanup releases only the captured initial size, totalBytes
 	// drifts up by 4 MiB per iteration and NewFile starts failing once the
 	// drift reaches MaxTotalBytes.
-	for i := 0; i < 8; i++ {
+	for i := range 8 {
 		func() {
 			df, err := cache.NewFile("test", 4*mib, 0)
 			require.NoError(t, err)

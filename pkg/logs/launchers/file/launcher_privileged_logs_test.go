@@ -29,7 +29,7 @@ func (s *PrivilegedLogsTestSetupStrategy) Setup(t *testing.T) TestSetupResult {
 	handler := privilegedlogstest.Setup(t, func() {
 		s.searchableTempDirs = [2]string{}
 		s.unsearchableTempDirs = [2]string{}
-		for i := 0; i < 2; i++ {
+		for i := range 2 {
 			testDir := t.TempDir()
 
 			s.searchableTempDirs[i] = testDir

@@ -45,12 +45,12 @@ func TestGenericClosureLookup(t *testing.T) {
 			}
 			require.Len(t, bodies, 7)
 			probes := []ir.ProbeDefinition{
-				&rcjson.SnapshotProbe{LogProbeCommon: rcjson.LogProbeCommon{ProbeCommon: rcjson.ProbeCommon{ID: "method", Where: &rcjson.Where{MethodName: target}}}},
-				&rcjson.SnapshotProbe{LogProbeCommon: rcjson.LogProbeCommon{ProbeCommon: rcjson.ProbeCommon{ID: "line", Where: &rcjson.Where{MethodName: target, SourceFile: "crypto/internal/fips140hash/hash.go", Lines: []string{"33"}}}}},
+				&rcjson.SnapshotProbe{ID: "method", Where: &rcjson.Where{MethodName: target}},
+				&rcjson.SnapshotProbe{ID: "line", Where: &rcjson.Where{MethodName: target, SourceFile: "crypto/internal/fips140hash/hash.go", Lines: []string{"33"}}},
 			}
 			probes = append(probes,
-				&rcjson.SnapshotProbe{LogProbeCommon: rcjson.LogProbeCommon{ProbeCommon: rcjson.ProbeCommon{ID: "exactMethod", Where: &rcjson.Where{MethodName: exactTarget}}}},
-				&rcjson.SnapshotProbe{LogProbeCommon: rcjson.LogProbeCommon{ProbeCommon: rcjson.ProbeCommon{ID: "exactLine", Where: &rcjson.Where{MethodName: exactTarget, SourceFile: "crypto/internal/fips140hash/hash.go", Lines: []string{"33"}}}}},
+				&rcjson.SnapshotProbe{ID: "exactMethod", Where: &rcjson.Where{MethodName: exactTarget}},
+				&rcjson.SnapshotProbe{ID: "exactLine", Where: &rcjson.Where{MethodName: exactTarget, SourceFile: "crypto/internal/fips140hash/hash.go", Lines: []string{"33"}}},
 			)
 			program, err := irgen.GenerateIR(1, obj, probes)
 			require.NoError(t, err)
@@ -92,7 +92,7 @@ func TestGenericShapeInstances(t *testing.T) {
 			obj, err := object.OpenElfFileWithDwarf(testprogs.MustGetBinary(t, "simple", cfg))
 			require.NoError(t, err)
 			defer func() { require.NoError(t, obj.Close()) }()
-			probe := &rcjson.SnapshotProbe{LogProbeCommon: rcjson.LogProbeCommon{ProbeCommon: rcjson.ProbeCommon{ID: "identity", Where: &rcjson.Where{MethodName: "main.genericIdentity[...]"}}}}
+			probe := &rcjson.SnapshotProbe{ID: "identity", Where: &rcjson.Where{MethodName: "main.genericIdentity[...]"}}
 			program, err := irgen.GenerateIR(1, obj, []ir.ProbeDefinition{probe})
 			require.NoError(t, err)
 			require.Empty(t, program.Issues)

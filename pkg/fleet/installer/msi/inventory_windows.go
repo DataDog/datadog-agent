@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"unsafe"
@@ -231,12 +232,7 @@ func InspectAgentMSIInventory(fipsMode bool) (AgentMSIInventory, error) {
 }
 
 func containsView(views []string, view string) bool {
-	for _, existing := range views {
-		if existing == view {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(views, view)
 }
 
 func rawAgentMSIState(code string) (string, error) {

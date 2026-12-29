@@ -758,7 +758,7 @@ var builtinPerCommandSymbols = map[string][]string{
 	},
 	"wc": {
 		"context.Context",         // 🟢 deadline/cancellation plumbing; pure interface, no side effects.
-		"errors.As",               // 🟢 error type assertion; pure function, no I/O.
+		"errors.AsType",           // 🟢 generic error type assertion; no I/O.
 		"slices.Contains",         // 🟢 checks whether a slice contains a value; pure function, no I/O.
 		"errors.Is",               // 🟢 error comparison; pure function, no I/O.
 		"errors.New",              // 🟢 creates a simple error value; pure function, no I/O.

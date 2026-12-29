@@ -267,13 +267,8 @@ func nextSystemProcessInfoSize(current, returned uint32) (uint32, bool) {
 	if current >= maxSystemProcessInfoBytes {
 		return 0, false
 	}
-	next := uint64(current) * 2
-	if uint64(returned) > next {
-		next = uint64(returned)
-	}
-	if next > maxSystemProcessInfoBytes {
-		next = maxSystemProcessInfoBytes
-	}
+	next := max(uint64(returned), uint64(current)*2)
+	next = min(next, maxSystemProcessInfoBytes)
 	if next <= uint64(current) {
 		return 0, false
 	}
@@ -289,7 +284,7 @@ func parseSystemProcessMemory(buffer []byte) (map[uint32]windowsProcessMemory, b
 
 	result := make(map[uint32]windowsProcessMemory)
 	offset := 0
-	for count := 0; count < MaxProcesses; count++ {
+	for range MaxProcesses {
 		if offset < 0 || offset > len(buffer)-recordSize {
 			return nil, false
 		}

@@ -29,12 +29,11 @@ const (
 )
 
 var (
-	postgresDefaultConnection = network.ConnectionStats{ConnectionTuple: network.ConnectionTuple{
+	postgresDefaultConnection = network.ConnectionStats{
 		Source: localhost,
 		Dest:   localhost,
 		SPort:  postgresClientPort,
-		DPort:  postgresServerPort,
-	}}
+		DPort:  postgresServerPort}
 )
 
 type PostgresSuite struct {
@@ -114,10 +113,8 @@ func (s *PostgresSuite) TestFormatPostgresStats() {
 	)
 
 	in := &network.Connections{
-		BufferedData: network.BufferedData{
-			Conns: []network.ConnectionStats{
-				postgresDefaultConnection,
-			},
+		Conns: []network.ConnectionStats{
+			postgresDefaultConnection,
 		},
 		USMData: network.USMProtocolsData{
 			Postgres: map[postgres.Key]*postgres.RequestStat{
@@ -254,20 +251,18 @@ func (s *PostgresSuite) TestPostgresIDCollisionRegression() {
 	t := s.T()
 	assert := assert.New(t)
 	connections := []network.ConnectionStats{
-		{ConnectionTuple: network.ConnectionTuple{
+		{
 			Source: localhost,
 			SPort:  postgresClientPort,
 			Dest:   localhost,
 			DPort:  postgresServerPort,
-			Pid:    1,
-		}},
-		{ConnectionTuple: network.ConnectionTuple{
+			Pid:    1},
+		{
 			Source: localhost,
 			SPort:  postgresClientPort,
 			Dest:   localhost,
 			DPort:  postgresServerPort,
-			Pid:    2,
-		}},
+			Pid:    2},
 	}
 
 	postgresKey := postgres.NewKey(
@@ -280,9 +275,7 @@ func (s *PostgresSuite) TestPostgresIDCollisionRegression() {
 	)
 
 	in := &network.Connections{
-		BufferedData: network.BufferedData{
-			Conns: connections,
-		},
+		Conns: connections,
 		USMData: network.USMProtocolsData{
 			Postgres: map[postgres.Key]*postgres.RequestStat{
 				postgresKey: {
@@ -316,20 +309,18 @@ func (s *PostgresSuite) TestPostgresLocalhostScenario() {
 	t := s.T()
 	assert := assert.New(t)
 	connections := []network.ConnectionStats{
-		{ConnectionTuple: network.ConnectionTuple{
+		{
 			Source: localhost,
 			SPort:  postgresClientPort,
 			Dest:   localhost,
 			DPort:  postgresServerPort,
-			Pid:    1,
-		}},
-		{ConnectionTuple: network.ConnectionTuple{
+			Pid:    1},
+		{
 			Source: localhost,
 			SPort:  postgresServerPort,
 			Dest:   localhost,
 			DPort:  postgresClientPort,
-			Pid:    2,
-		}},
+			Pid:    2},
 	}
 
 	postgresKey := postgres.NewKey(
@@ -342,9 +333,7 @@ func (s *PostgresSuite) TestPostgresLocalhostScenario() {
 	)
 
 	in := &network.Connections{
-		BufferedData: network.BufferedData{
-			Conns: connections,
-		},
+		Conns: connections,
 		USMData: network.USMProtocolsData{
 			Postgres: map[postgres.Key]*postgres.RequestStat{
 				postgresKey: {
@@ -386,16 +375,14 @@ func generateBenchMarkPayloadPostgres(sourcePortsMax, destPortsMax uint16) netwo
 	localhost := util.AddressFromString("127.0.0.1")
 
 	payload := network.Connections{
-		BufferedData: network.BufferedData{
-			Conns: make([]network.ConnectionStats, sourcePortsMax*destPortsMax),
-		},
+		Conns: make([]network.ConnectionStats, sourcePortsMax*destPortsMax),
 		USMData: network.USMProtocolsData{
 			Postgres: make(map[postgres.Key]*postgres.RequestStat),
 		},
 	}
 
-	for sport := uint16(0); sport < sourcePortsMax; sport++ {
-		for dport := uint16(0); dport < destPortsMax; dport++ {
+	for sport := range sourcePortsMax {
+		for dport := range destPortsMax {
 			index := sport*sourcePortsMax + dport
 
 			payload.Conns[index].Dest = localhost

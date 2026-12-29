@@ -39,32 +39,30 @@ func TestStreamingPackageScopeMatchesConverted(t *testing.T) {
 						InjectibleLines: []symdb.LineRange{
 							{10, 12}, {20, 22},
 						},
-						Scope: symdb.Scope{
-							StartLine: 5,
-							EndLine:   30,
-							Variables: []symdb.Variable{
-								{
-									Name:             "x",
-									TypeName:         "int",
-									FunctionArgument: true,
-									DeclLine:         5,
-								},
-								{
-									Name:     "tmp",
-									TypeName: "*main . bigStruct",
-									DeclLine: 12,
-								},
+						StartLine: 5,
+						EndLine:   30,
+						Variables: []symdb.Variable{
+							{
+								Name:             "x",
+								TypeName:         "int",
+								FunctionArgument: true,
+								DeclLine:         5,
 							},
-							Scopes: []symdb.Scope{
-								{
-									StartLine: 15,
-									EndLine:   18,
-									Variables: []symdb.Variable{
-										{
-											Name:     "y",
-											TypeName: "string",
-											DeclLine: 16,
-										},
+							{
+								Name:     "tmp",
+								TypeName: "*main . bigStruct",
+								DeclLine: 12,
+							},
+						},
+						Scopes: []symdb.Scope{
+							{
+								StartLine: 15,
+								EndLine:   18,
+								Variables: []symdb.Variable{
+									{
+										Name:     "y",
+										TypeName: "string",
+										DeclLine: 16,
 									},
 								},
 							},
@@ -74,10 +72,8 @@ func TestStreamingPackageScopeMatchesConverted(t *testing.T) {
 						Name:          "AnotherFn",
 						QualifiedName: "github.com/example/foo.AnotherFn",
 						File:          "/src/foo.go",
-						Scope: symdb.Scope{
-							StartLine: 40,
-							EndLine:   45,
-						},
+						StartLine:     40,
+						EndLine:       45,
 					},
 				},
 				Types: map[string]*symdb.Type{
@@ -92,10 +88,8 @@ func TestStreamingPackageScopeMatchesConverted(t *testing.T) {
 								Name:          "Method1",
 								QualifiedName: "github.com/example/foo.Widget.Method1",
 								File:          "/src/widget.go",
-								Scope: symdb.Scope{
-									StartLine: 50,
-									EndLine:   60,
-								},
+								StartLine:     50,
+								EndLine:       60,
 							},
 						},
 					},
@@ -109,11 +103,9 @@ func TestStreamingPackageScopeMatchesConverted(t *testing.T) {
 				Name: "main",
 				Functions: []symdb.Function{
 					{
-						Name: "f",
-						Scope: symdb.Scope{
-							StartLine: 1,
-							EndLine:   2,
-						},
+						Name:      "f",
+						StartLine: 1,
+						EndLine:   2,
 					},
 				},
 			},
@@ -134,14 +126,12 @@ func TestStreamingPackageScopeMatchesConverted(t *testing.T) {
 				Name: "main",
 				Functions: []symdb.Function{
 					{
-						Name: "f",
-						File: "/src/main.go",
-						Scope: symdb.Scope{
-							StartLine: 1,
-							EndLine:   2,
-							Variables: []symdb.Variable{
-								{Name: "x", TypeName: "int", DeclLine: 1, FunctionArgument: true},
-							},
+						Name:      "f",
+						File:      "/src/main.go",
+						StartLine: 1,
+						EndLine:   2,
+						Variables: []symdb.Variable{
+							{Name: "x", TypeName: "int", DeclLine: 1, FunctionArgument: true},
 						},
 					},
 				},
@@ -168,26 +158,24 @@ func TestStreamingPackageScopeMatchesConverted(t *testing.T) {
 				Name: "main",
 				Functions: []symdb.Function{
 					{
-						Name: "f",
-						File: "/src/main.go",
-						Scope: symdb.Scope{
-							StartLine: 1,
-							EndLine:   10,
-							Variables: []symdb.Variable{
-								{
-									Name:                "a",
-									TypeName:            "int",
-									DeclLine:            2,
-									AvailableLineRanges: []symdb.LineRange{{2, 5}, {7, 9}},
-								},
-								{
-									Name:             "b",
-									TypeName:         "string",
-									FunctionArgument: true,
-									DeclLine:         1,
-									// no AvailableLineRanges - should not emit
-									// LanguageSpecifics at all
-								},
+						Name:      "f",
+						File:      "/src/main.go",
+						StartLine: 1,
+						EndLine:   10,
+						Variables: []symdb.Variable{
+							{
+								Name:                "a",
+								TypeName:            "int",
+								DeclLine:            2,
+								AvailableLineRanges: []symdb.LineRange{{2, 5}, {7, 9}},
+							},
+							{
+								Name:             "b",
+								TypeName:         "string",
+								FunctionArgument: true,
+								DeclLine:         1,
+								// no AvailableLineRanges - should not emit
+								// LanguageSpecifics at all
 							},
 						},
 					},

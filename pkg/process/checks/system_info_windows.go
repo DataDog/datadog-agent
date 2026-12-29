@@ -43,7 +43,7 @@ func CollectSystemInfo() (*model.SystemInfo, error) {
 	}
 	cpus := make([]*model.CPUInfo, 0)
 	logicalCountPerPhys := logicalCount / physCount
-	for i := uint64(0); i < physCount; i++ {
+	for range physCount {
 		cpus = append(cpus, &model.CPUInfo{
 			Cores: int32(logicalCountPerPhys),
 		})

@@ -34,13 +34,9 @@ func TestStateDebugInfoWithProcessesAndPrograms(t *testing.T) {
 
 	pid := procinfo.ID{PID: 42}
 	probe := &rcjson.SnapshotProbe{
-		LogProbeCommon: rcjson.LogProbeCommon{
-			ProbeCommon: rcjson.ProbeCommon{
-				ID:      "probe-1",
-				Version: 1,
-				Where:   &rcjson.Where{MethodName: "main"},
-			},
-		},
+		ID:      "probe-1",
+		Version: 1,
+		Where:   &rcjson.Where{MethodName: "main"},
 	}
 	s.processes[pid] = &process{
 		processID: pid,

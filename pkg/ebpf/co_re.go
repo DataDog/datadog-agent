@@ -63,8 +63,7 @@ func (c *coreAssetLoader) loadCOREAsset(filename string, startFn func(bytecode.A
 
 	err = startFn(buf, opts)
 	if err != nil {
-		var ve *bpflib.VerifierError
-		if errors.As(err, &ve) {
+		if _, ok := errors.AsType[*bpflib.VerifierError](err); ok {
 			result = VerifierError
 		} else {
 			result = LoaderError

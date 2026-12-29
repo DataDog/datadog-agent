@@ -459,13 +459,13 @@ func TestHashMapNumberOfEntriesNoMemoryCorruption(t *testing.T) {
 		keys := make([]byte, keySize)
 		values := make([]byte, valueSize)
 
-		for i := uint32(0); i < filledEntries; i++ {
-			for j := uint32(0); j < valueSize; j++ {
+		for i := range filledEntries {
+			for j := range valueSize {
 				values[j] = byte(i)
 			}
 			// Build the keys in a way that makes them unique no matter the key size
 			if keySize < 4 {
-				for j := uint32(0); j < keySize; j++ {
+				for j := range keySize {
 					keys[j] = byte(i)
 				}
 			} else {
@@ -488,7 +488,7 @@ func TestHashMapNumberOfEntriesNoMemoryCorruption(t *testing.T) {
 
 		// Utility function to get a byte at a certain offset in a slice, in an unsafe manner
 		unsafeIndex := func(slice []byte, index int) *byte {
-			return (*byte)(unsafe.Pointer(uintptr(unsafe.Pointer(&slice[0])) + uintptr(index)))
+			return (*byte)(unsafe.Add(unsafe.Pointer(&slice[0]), index))
 		}
 
 		// Grow the buffers more, add a magic number to that new part, we will verify if it's overwritten
@@ -498,14 +498,14 @@ func TestHashMapNumberOfEntriesNoMemoryCorruption(t *testing.T) {
 			// Increase the capacity and not the length, the code uses length to calculate batch sizes so we need to keep it the same
 			// in order to check if it's writing beyond that.
 			newBuffer := make([]byte, len(slice), len(slice)+extraBytes)
-			for i := 0; i < extraBytes; i++ {
+			for i := range extraBytes {
 				*unsafeIndex(newBuffer, len(slice)+i) = magicNumber
 			}
 			return newBuffer
 		}
 
 		validateMargin := func(t *testing.T) {
-			for i := 0; i < extraBytes; i++ {
+			for i := range extraBytes {
 				require.Equal(t, magicNumber, *unsafeIndex(buffers.keys, len(buffers.keys)+i), "invalid magic byte at %d (%d bytes after the allocated keys buffer)", i+len(buffers.keys)-extraBytes, i)
 				require.Equal(t, magicNumber, *unsafeIndex(buffers.values, len(buffers.values)+i), "invalid magic byte at %d (%d bytes after the allocated values buffer)", i+len(buffers.values)-extraBytes, i)
 				require.Equal(t, magicNumber, *unsafeIndex(buffers.cursor, len(buffers.cursor)+i), "invalid magic byte at %d (%d bytes after the allocated cursor buffer)", i+len(buffers.cursor)-extraBytes, i)

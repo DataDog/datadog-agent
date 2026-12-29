@@ -43,9 +43,6 @@ func newTestCheck(t *testing.T) (*thermalCheck, *mocksender.MockSender) {
 	return check, mockSender
 }
 
-func float64Ptr(v float64) *float64 { return &v }
-func intPtr(v int) *int             { return &v }
-
 // TestRunSubmitsAllMetricsWhenEverySensorAvailable is the positive path: every
 // sensor reads, so all five gauges are submitted with the expected tags.
 func TestRunSubmitsAllMetricsWhenEverySensorAvailable(t *testing.T) {
@@ -80,7 +77,7 @@ func TestRunSubmitsNoMetricsWhenNoSensorAvailable(t *testing.T) {
 // did not read is skipped without suppressing the ones that did.
 func TestRunSkipsOnlyUnavailableSensors(t *testing.T) {
 	defer setupMocks(thermalReading{
-		smc: smcReading{cpu: float64Ptr(55.0)},
+		smc: smcReading{cpu: new(55.0)},
 	})()
 
 	check, mockSender := newTestCheck(t)
@@ -94,7 +91,7 @@ func TestRunSkipsOnlyUnavailableSensors(t *testing.T) {
 // TestRunSubmitsPressureLevelWithoutTemperatures covers the inverse partial
 // case: the notification resolved but no SMC key did.
 func TestRunSubmitsPressureLevelWithoutTemperatures(t *testing.T) {
-	defer setupMocks(thermalReading{thermalLevel: intPtr(0)})()
+	defer setupMocks(thermalReading{thermalLevel: new(0)})()
 
 	check, mockSender := newTestCheck(t)
 	require.NoError(t, check.Run())

@@ -82,7 +82,7 @@ func (api *API) GenerateEvents(sourceName string, numEvents uint) error {
 	sid, _ := windows.CreateWellKnownSid(windows.WinLocalSystemSid)
 
 	// Add junk events
-	for i := uint(0); i < numEvents; i++ {
+	for range numEvents {
 		_ = eventLog.reportEvent(api, windows.EVENTLOG_INFORMATION_TYPE,
 			0, 1000, sid, []string{"teststring1", "teststring2"}, []uint8("AABBCCDD"))
 	}

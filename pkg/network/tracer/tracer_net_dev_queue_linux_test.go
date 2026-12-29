@@ -173,7 +173,7 @@ func testNetDevQueueSKBConnTuple(t *testing.T, cfg *config.Config, v6, tpBTFElig
 			require.NoError(t, err)
 			t.Cleanup(func() { c.Close() })
 			const datagrams = 10
-			for i := 0; i < datagrams; i++ {
+			for range datagrams {
 				_, err = c.Write(bytes.Repeat([]byte{'u'}, 200))
 				require.NoError(t, err)
 			}
@@ -181,7 +181,7 @@ func testNetDevQueueSKBConnTuple(t *testing.T, cfg *config.Config, v6, tpBTFElig
 			// arrived, the probe has run for all of them
 			require.NoError(t, ln.SetReadDeadline(time.Now().Add(5*time.Second)))
 			buf := make([]byte, 512)
-			for i := 0; i < datagrams; i++ {
+			for i := range datagrams {
 				_, _, err = ln.ReadFrom(buf)
 				require.NoError(t, err, "datagram %d of %d not received", i+1, datagrams)
 			}

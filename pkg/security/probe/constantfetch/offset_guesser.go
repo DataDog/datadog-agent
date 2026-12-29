@@ -32,16 +32,12 @@ var (
 
 	offsetGuesserProbes = []*manager.Probe{
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          offsetGuesserUID,
-				EBPFFuncName: "hook_get_pid_task_numbers",
-			},
+			UID:          offsetGuesserUID,
+			EBPFFuncName: "hook_get_pid_task_numbers",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          offsetGuesserUID + "_a",
-				EBPFFuncName: "hook_get_pid_task_offset",
-			},
+			UID:          offsetGuesserUID + "_a",
+			EBPFFuncName: "hook_get_pid_task_offset",
 		},
 	}
 )

@@ -209,7 +209,7 @@ func TestSubscriptionExample(t *testing.T) {
 			go testSubscriptionExample(t, ti, stop, done, channelPath, numEvents)
 
 			// Create some test events while that's running
-			for i := 0; i < 3; i++ {
+			for range 3 {
 				err := ti.GenerateEvents(eventSource, numEvents)
 				require.NoError(t, err)
 				// simulate some delay in event generation

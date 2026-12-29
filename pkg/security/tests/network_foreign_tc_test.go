@@ -26,7 +26,7 @@ import (
 func createTestDevice(tb testing.TB, name string) netlink.Link {
 	tb.Helper()
 
-	dummy := &netlink.Dummy{LinkAttrs: netlink.LinkAttrs{Name: name}}
+	dummy := &netlink.Dummy{Name: name}
 	_ = netlink.LinkDel(dummy)
 	if err := netlink.LinkAdd(dummy); err != nil {
 		tb.Fatalf("couldn't create %s: %v", name, err)
@@ -98,11 +98,9 @@ func addForeignTCFilter(tb testing.TB, device netlink.Link, direction manager.Tr
 	tb.Helper()
 
 	qdisc := &netlink.GenericQdisc{
-		QdiscAttrs: netlink.QdiscAttrs{
-			LinkIndex: device.Attrs().Index,
-			Handle:    netlink.MakeHandle(0xffff, 0),
-			Parent:    netlink.HANDLE_CLSACT,
-		},
+		LinkIndex: device.Attrs().Index,
+		Handle:    netlink.MakeHandle(0xffff, 0),
+		Parent:    netlink.HANDLE_CLSACT,
 		QdiscType: "clsact",
 	}
 	if err := netlink.QdiscAdd(qdisc); err != nil && !errors.Is(err, unix.EEXIST) {
@@ -110,13 +108,11 @@ func addForeignTCFilter(tb testing.TB, device netlink.Link, direction manager.Tr
 	}
 
 	filter := &netlink.BpfFilter{
-		FilterAttrs: netlink.FilterAttrs{
-			LinkIndex: device.Attrs().Index,
-			Parent:    clsactParent(direction),
-			Handle:    1,
-			Priority:  priority,
-			Protocol:  unix.ETH_P_ALL,
-		},
+		LinkIndex:    device.Attrs().Index,
+		Parent:       clsactParent(direction),
+		Handle:       1,
+		Priority:     priority,
+		Protocol:     unix.ETH_P_ALL,
 		Fd:           loadPassProgram(tb, "tc_act_ok").FD(),
 		Name:         name,
 		DirectAction: true,

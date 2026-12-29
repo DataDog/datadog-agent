@@ -29,8 +29,8 @@ func TestFormatBaseType(t *testing.T) {
 		{
 			name: "int64",
 			typ: &ir.BaseType{
-				TypeCommon:       ir.TypeCommon{Name: "int64", ByteSize: 8},
-				GoTypeAttributes: ir.GoTypeAttributes{GoKind: reflect.Int64},
+				Name: "int64", ByteSize: 8,
+				GoKind: reflect.Int64,
 			},
 			data:     int64ToBytes(42),
 			expected: "42",
@@ -38,8 +38,8 @@ func TestFormatBaseType(t *testing.T) {
 		{
 			name: "uint32",
 			typ: &ir.BaseType{
-				TypeCommon:       ir.TypeCommon{Name: "uint32", ByteSize: 4},
-				GoTypeAttributes: ir.GoTypeAttributes{GoKind: reflect.Uint32},
+				Name: "uint32", ByteSize: 4,
+				GoKind: reflect.Uint32,
 			},
 			data:     uint32ToBytes(100),
 			expected: "100",
@@ -47,8 +47,8 @@ func TestFormatBaseType(t *testing.T) {
 		{
 			name: "bool true",
 			typ: &ir.BaseType{
-				TypeCommon:       ir.TypeCommon{Name: "bool", ByteSize: 1},
-				GoTypeAttributes: ir.GoTypeAttributes{GoKind: reflect.Bool},
+				Name: "bool", ByteSize: 1,
+				GoKind: reflect.Bool,
 			},
 			data:     []byte{1},
 			expected: "true",
@@ -56,8 +56,8 @@ func TestFormatBaseType(t *testing.T) {
 		{
 			name: "bool false",
 			typ: &ir.BaseType{
-				TypeCommon:       ir.TypeCommon{Name: "bool", ByteSize: 1},
-				GoTypeAttributes: ir.GoTypeAttributes{GoKind: reflect.Bool},
+				Name: "bool", ByteSize: 1,
+				GoKind: reflect.Bool,
 			},
 			data:     []byte{0},
 			expected: "false",
@@ -91,12 +91,12 @@ func TestFormatBaseType(t *testing.T) {
 
 func TestFormatPointerCaptureDepth(t *testing.T) {
 	pointee := &ir.BaseType{
-		TypeCommon:       ir.TypeCommon{ID: 1, Name: "int64", ByteSize: 8},
-		GoTypeAttributes: ir.GoTypeAttributes{GoKind: reflect.Int64},
+		ID: 1, Name: "int64", ByteSize: 8,
+		GoKind: reflect.Int64,
 	}
 	pointer := &ir.PointerType{
-		TypeCommon: ir.TypeCommon{ID: 2, Name: "*int64", ByteSize: 8},
-		Pointee:    pointee,
+		ID: 2, Name: "*int64", ByteSize: 8,
+		Pointee: pointee,
 	}
 	ctx := &encodingContext{
 		typesByID: map[ir.TypeID]decoderType{
@@ -131,8 +131,8 @@ func TestFormatCaptureLimitsAndReadFailures(t *testing.T) {
 	largeMapHeader := binary.NativeEndian.AppendUint64(mapHeader, 1)
 	mapType := &goSwissMapHeaderType{
 		GoSwissMapHeaderType: &ir.GoSwissMapHeaderType{
-			StructureType:     &ir.StructureType{TypeCommon: ir.TypeCommon{ID: 2, Name: "swiss map", ByteSize: 24}},
-			TablePtrSliceType: &ir.GoSliceDataType{TypeCommon: ir.TypeCommon{ID: 1}},
+			StructureType:     &ir.StructureType{ID: 2, Name: "swiss map", ByteSize: 24},
+			TablePtrSliceType: &ir.GoSliceDataType{ID: 1},
 		},
 		usedOffset: 0, usedSize: 8,
 		dirPtrOffset: 8, dirPtrSize: 8,
@@ -150,8 +150,8 @@ func TestFormatCaptureLimitsAndReadFailures(t *testing.T) {
 		{
 			name: "string",
 			typ: &goStringHeaderType{GoStringHeaderType: &ir.GoStringHeaderType{
-				StructureType: &ir.StructureType{TypeCommon: ir.TypeCommon{ID: 2, Name: "string", ByteSize: 16}},
-				Data:          &ir.GoStringDataType{TypeCommon: ir.TypeCommon{ID: 1}},
+				StructureType: &ir.StructureType{ID: 2, Name: "string", ByteSize: 16},
+				Data:          &ir.GoStringDataType{ID: 1},
 			}},
 			data:        stringHeader,
 			marker:      "{string: failed to capture string data}",
@@ -161,10 +161,10 @@ func TestFormatCaptureLimitsAndReadFailures(t *testing.T) {
 		{
 			name: "slice",
 			typ: &goSliceHeaderType{
-				StructureType: &ir.StructureType{TypeCommon: ir.TypeCommon{ID: 2, Name: "[]int64", ByteSize: 24}},
+				StructureType: &ir.StructureType{ID: 2, Name: "[]int64", ByteSize: 24},
 				Data: &ir.GoSliceDataType{
-					TypeCommon: ir.TypeCommon{ID: 1},
-					Element:    &ir.BaseType{TypeCommon: ir.TypeCommon{ID: 3, ByteSize: 8}},
+					ID:      1,
+					Element: &ir.BaseType{ID: 3, ByteSize: 8},
 				},
 			},
 			data:        sliceHeader,
@@ -234,26 +234,24 @@ func TestFormatCaptureLimitsAndReadFailures(t *testing.T) {
 func TestFormatStruct(t *testing.T) {
 	// Create a simple struct type: User { ID: int64, Age: int32 }
 	userType := &ir.StructureType{
-		TypeCommon: ir.TypeCommon{
-			ID:       1,
-			Name:     "User",
-			ByteSize: 12,
-		},
+		ID:       1,
+		Name:     "User",
+		ByteSize: 12,
 		RawFields: []ir.Field{
 			{
 				Name:   "ID",
 				Offset: 0,
 				Type: &ir.BaseType{
-					TypeCommon:       ir.TypeCommon{Name: "int64", ByteSize: 8},
-					GoTypeAttributes: ir.GoTypeAttributes{GoKind: reflect.Int64},
+					Name: "int64", ByteSize: 8,
+					GoKind: reflect.Int64,
 				},
 			},
 			{
 				Name:   "Age",
 				Offset: 8,
 				Type: &ir.BaseType{
-					TypeCommon:       ir.TypeCommon{Name: "int32", ByteSize: 4},
-					GoTypeAttributes: ir.GoTypeAttributes{GoKind: reflect.Int32},
+					Name: "int32", ByteSize: 4,
+					GoKind: reflect.Int32,
 				},
 			},
 		},
@@ -371,7 +369,7 @@ func TestReadUint(t *testing.T) {
 
 func TestFormatUnresolvedPointeeType(t *testing.T) {
 	typ := &ir.UnresolvedPointeeType{
-		TypeCommon: ir.TypeCommon{ID: 1, Name: "unresolved"},
+		ID: 1, Name: "unresolved",
 	}
 
 	ctx := &encodingContext{

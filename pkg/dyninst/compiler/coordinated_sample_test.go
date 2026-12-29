@@ -18,7 +18,7 @@ import (
 // ctxIfaceType builds a context.Context interface IR type for tests.
 func ctxIfaceType() *ir.GoInterfaceType {
 	return &ir.GoInterfaceType{
-		TypeCommon: ir.TypeCommon{ID: 1, Name: "context.Context", ByteSize: 16},
+		ID: 1, Name: "context.Context", ByteSize: 16,
 	}
 }
 
@@ -96,7 +96,7 @@ func TestResolveTraceIDSource(t *testing.T) {
 
 	t.Run("non-context interface is ignored", func(t *testing.T) {
 		v := ctxParam(nil)
-		v.Type = &ir.GoInterfaceType{TypeCommon: ir.TypeCommon{Name: "io.Reader", ByteSize: 16}}
+		v.Type = &ir.GoInterfaceType{Name: "io.Reader", ByteSize: 16}
 		v.Locations = []ir.Location{{
 			Range: ir.PCRange{0x0, 0x2000},
 			Pieces: []ir.Piece{

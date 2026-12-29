@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"math/bits"
 	"net"
@@ -1211,15 +1212,13 @@ func mergeNStatEndpoint(current, update nstat.Endpoint) nstat.Endpoint {
 func (t *nstatTracer) newConnection(sourceRef uint64, source *nstatSource) *network.ConnectionStats {
 	flow := source.flow
 	conn := &network.ConnectionStats{
-		ConnectionTuple: network.ConnectionTuple{
-			Source: processutil.Address{Addr: flow.Local.Address},
-			Dest:   processutil.Address{Addr: flow.Remote.Address},
-			Pid:    flow.PID,
-			SPort:  flow.Local.Port,
-			DPort:  flow.Remote.Port,
-			Type:   network.UDP,
-			Family: network.AFINET,
-		},
+		Source:          processutil.Address{Addr: flow.Local.Address},
+		Dest:            processutil.Address{Addr: flow.Remote.Address},
+		Pid:             flow.PID,
+		SPort:           flow.Local.Port,
+		DPort:           flow.Remote.Port,
+		Type:            network.UDP,
+		Family:          network.AFINET,
 		Cookie:          sourceRef ^ bits.RotateLeft64(flow.UniquePID, 32),
 		Duration:        time.Duration(t.now().UnixNano()),
 		LastUpdateEpoch: uint64(t.now().UnixNano()),
@@ -1777,9 +1776,7 @@ func (t *nstatTracer) getConnections(buffer *network.ConnectionBuffer, filter fu
 		conn.Tags = source.conn.CloneTags()
 		if source.conn.TCPFailures != nil {
 			conn.TCPFailures = make(map[uint16]uint32, len(source.conn.TCPFailures))
-			for errno, count := range source.conn.TCPFailures {
-				conn.TCPFailures[errno] = count
-			}
+			maps.Copy(conn.TCPFailures, source.conn.TCPFailures)
 		}
 		connections = append(connections, conn)
 	}

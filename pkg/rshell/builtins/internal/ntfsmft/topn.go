@@ -267,7 +267,7 @@ func extractASCIIExtension(nameUTF16, out []byte) int {
 			if tailLen > len(out) {
 				return extensionTooLong
 			}
-			for j := 0; j < tailLen; j++ {
+			for j := range tailLen {
 				ch := nameUTF16[i+2+j*2]
 				if ch >= 'A' && ch <= 'Z' {
 					ch += 32

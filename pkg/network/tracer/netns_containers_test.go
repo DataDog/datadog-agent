@@ -56,11 +56,11 @@ func testContainerEvent(eventType workloadmeta.EventType, id, image string, pid 
 	return workloadmeta.Event{
 		Type: eventType,
 		Entity: &workloadmeta.Container{
-			EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: id},
-			EntityMeta: workloadmeta.EntityMeta{Name: id},
-			Image:      workloadmeta.ContainerImage{ShortName: image},
-			PID:        pid,
-			State:      workloadmeta.ContainerState{Running: true},
+			Kind: workloadmeta.KindContainer, ID: id,
+			Name:  id,
+			Image: workloadmeta.ContainerImage{ShortName: image},
+			PID:   pid,
+			State: workloadmeta.ContainerState{Running: true},
 		},
 	}
 }
@@ -205,12 +205,12 @@ func TestNetNSContainerResolverConcurrentAccess(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		for i := 0; i < 1000; i++ {
+		for range 1000 {
 			r.process([]workloadmeta.Event{testContainerEvent(workloadmeta.EventTypeSet, "app", "router", 20)})
 			r.process([]workloadmeta.Event{testContainerEvent(workloadmeta.EventTypeUnset, "app", "router", 20)})
 		}
 	}()
-	for i := 0; i < 1000; i++ {
+	for range 1000 {
 		r.resolve(4002, ztunnel)
 	}
 	<-done

@@ -9,7 +9,7 @@ import "time"
 
 // NewPlaceholderProcessCacheEntry returns an empty process cache entry for failed process resolutions
 func NewPlaceholderProcessCacheEntry(pid uint32) *ProcessCacheEntry {
-	return &ProcessCacheEntry{ProcessContext: ProcessContext{Process: Process{PIDContext: PIDContext{Pid: pid}}}}
+	return &ProcessCacheEntry{Pid: pid}
 }
 
 // SetAncestor sets the ancestor

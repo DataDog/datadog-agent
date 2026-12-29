@@ -1742,12 +1742,9 @@ func (a *arrayType) formatValueFields(
 	buf.WriteByte('[')
 	limits.consume(1)
 
-	maxItems := limits.maxCollectionItems
-	if maxItems > numElements {
-		maxItems = numElements
-	}
+	maxItems := min(limits.maxCollectionItems, numElements)
 
-	for i := 0; i < maxItems; i++ {
+	for i := range maxItems {
 		if i > 0 {
 			if !writeBoundedString(buf, limits, formatCommaSpace) {
 				buf.Truncate(beforeLen)

@@ -220,7 +220,7 @@ func applyLocationEnvOverlay(base APMTags, locOps map[string][]iisEnvVarOp, site
 	apply(prefix)
 	cleaned := strings.Trim(appPath, "/")
 	if cleaned != "" {
-		for _, seg := range strings.Split(cleaned, "/") {
+		for seg := range strings.SplitSeq(cleaned, "/") {
 			if seg == "" {
 				continue
 			}

@@ -88,7 +88,7 @@ func TestGRPCScenarios(t *testing.T) {
 
 func getGRPCClientsArray(t *testing.T, size int, withTLS bool) ([]*grpc.Client, func()) {
 	res := make([]*grpc.Client, size)
-	for i := 0; i < size; i++ {
+	for i := range size {
 		client, err := grpc.NewClient(srvAddr, grpc.Options{}, withTLS)
 		require.NoError(t, err)
 		res[i] = &client
@@ -97,7 +97,7 @@ func getGRPCClientsArray(t *testing.T, size int, withTLS bool) ([]*grpc.Client, 
 	return res, func() {
 		// Temporary workaround to prevent tests failure due to races in the eBPF probes.
 		time.Sleep(time.Second * 2)
-		for i := 0; i < size; i++ {
+		for i := range size {
 			res[i].Close()
 		}
 	}
@@ -136,7 +136,7 @@ func (s *usmGRPCSuite) TestSimpleGRPCScenarios() {
 			runClients: func(t *testing.T, clientsCount int) {
 				clients, cleanup := getGRPCClientsArray(t, clientsCount, s.isTLS)
 				defer cleanup()
-				for i := 0; i < 1000; i++ {
+				for i := range 1000 {
 					client := clients[getClientsIndex(i, clientsCount)]
 					require.NoError(t, client.HandleUnary(defaultCtx, "first"))
 				}
@@ -236,7 +236,7 @@ func (s *usmGRPCSuite) TestSimpleGRPCScenarios() {
 			runClients: func(t *testing.T, clientsCount int) {
 				clients, cleanup := getGRPCClientsArray(t, clientsCount, s.isTLS)
 				defer cleanup()
-				for i := 0; i < 25; i++ {
+				for i := range 25 {
 					client := clients[getClientsIndex(i, clientsCount)]
 					require.NoError(t, client.HandleStream(defaultCtx, 10))
 				}
@@ -474,7 +474,7 @@ func (s *usmGRPCSuite) TestLargeBodiesGRPCScenarios() {
 				clients, cleanup := getGRPCClientsArray(t, clientsCount, s.isTLS)
 				defer cleanup()
 				longRandomString[0] = '0' + rune(clientsCount)
-				for i := 0; i < 7; i++ {
+				for i := range 7 {
 					longRandomString[1] = 'a' + rune(i)
 					require.NoError(t, clients[getClientsIndex(i, clientsCount)].HandleUnary(defaultCtx, string(longRandomString)))
 				}

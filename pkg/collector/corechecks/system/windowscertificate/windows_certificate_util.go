@@ -99,8 +99,8 @@ func getCrlIssuerTags(issuer string) []string {
 		return issuerTags
 	}
 
-	issuerRDNs := strings.Split(issuer, "\r\n")
-	for _, rdn := range issuerRDNs {
+	issuerRDNs := strings.SplitSeq(issuer, "\r\n")
+	for rdn := range issuerRDNs {
 		rdn = strings.TrimSpace(rdn)
 		if rdn == "" {
 			continue
@@ -547,7 +547,7 @@ func decodeBMPString(b []byte) string {
 		return ""
 	}
 	u16 := make([]uint16, len(b)/2)
-	for i := 0; i < len(u16); i++ {
+	for i := range u16 {
 		u16[i] = uint16(b[2*i])<<8 | uint16(b[2*i+1])
 	}
 	return strings.TrimRight(string(utf16.Decode(u16)), "\x00")

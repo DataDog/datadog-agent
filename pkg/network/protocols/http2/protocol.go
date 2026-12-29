@@ -125,10 +125,8 @@ var Spec = &protocols.ProtocolSpec{
 	},
 	Probes: []*manager.Probe{
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: netifProbe,
-				UID:          eventStream,
-			},
+			EBPFFuncName: netifProbe,
+			UID:          eventStream,
 		},
 	},
 	TailCalls: []manager.TailCallRoute{
@@ -276,10 +274,8 @@ func (p *Protocol) ConfigureOptions(opts *manager.Options) {
 	}
 
 	opts.ActivatedProbes = append(opts.ActivatedProbes, &manager.ProbeSelector{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID:          eventStream,
-			EBPFFuncName: netifProbe,
-		},
+		UID:          eventStream,
+		EBPFFuncName: netifProbe,
 	})
 	utils.EnableOption(opts, "http2_monitoring_enabled")
 	utils.EnableOption(opts, "terminated_http2_monitoring_enabled")

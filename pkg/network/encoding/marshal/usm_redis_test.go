@@ -28,12 +28,11 @@ const (
 )
 
 var (
-	redisDefaultConnection = network.ConnectionStats{ConnectionTuple: network.ConnectionTuple{
+	redisDefaultConnection = network.ConnectionStats{
 		Source: localhost,
 		Dest:   localhost,
 		SPort:  redisClientPort,
-		DPort:  redisServerPort,
-	}}
+		DPort:  redisServerPort}
 )
 
 type RedisSuite struct {
@@ -58,10 +57,8 @@ func (s *RedisSuite) TestFormatRedisStats() {
 	)
 
 	in := &network.Connections{
-		BufferedData: network.BufferedData{
-			Conns: []network.ConnectionStats{
-				redisDefaultConnection,
-			},
+		Conns: []network.ConnectionStats{
+			redisDefaultConnection,
 		},
 		USMData: network.USMProtocolsData{
 			Redis: map[redis.Key]*redis.RequestStats{
@@ -116,20 +113,18 @@ func (s *RedisSuite) TestRedisIDCollisionRegression() {
 	t := s.T()
 	assert := assert.New(t)
 	connections := []network.ConnectionStats{
-		{ConnectionTuple: network.ConnectionTuple{
+		{
 			Source: localhost,
 			SPort:  redisClientPort,
 			Dest:   localhost,
 			DPort:  redisServerPort,
-			Pid:    1,
-		}},
-		{ConnectionTuple: network.ConnectionTuple{
+			Pid:    1},
+		{
 			Source: localhost,
 			SPort:  redisClientPort,
 			Dest:   localhost,
 			DPort:  redisServerPort,
-			Pid:    2,
-		}},
+			Pid:    2},
 	}
 
 	redisKey := redis.NewKey(
@@ -143,9 +138,7 @@ func (s *RedisSuite) TestRedisIDCollisionRegression() {
 	)
 
 	in := &network.Connections{
-		BufferedData: network.BufferedData{
-			Conns: connections,
-		},
+		Conns: connections,
 		USMData: network.USMProtocolsData{
 			Redis: map[redis.Key]*redis.RequestStats{
 				redisKey: {
@@ -175,20 +168,18 @@ func (s *RedisSuite) TestRedisLocalhostScenario() {
 	t := s.T()
 	assert := assert.New(t)
 	connections := []network.ConnectionStats{
-		{ConnectionTuple: network.ConnectionTuple{
+		{
 			Source: localhost,
 			SPort:  redisClientPort,
 			Dest:   localhost,
 			DPort:  redisServerPort,
-			Pid:    1,
-		}},
-		{ConnectionTuple: network.ConnectionTuple{
+			Pid:    1},
+		{
 			Source: localhost,
 			SPort:  redisServerPort,
 			Dest:   localhost,
 			DPort:  redisClientPort,
-			Pid:    2,
-		}},
+			Pid:    2},
 	}
 
 	redisKey := redis.NewKey(
@@ -202,9 +193,7 @@ func (s *RedisSuite) TestRedisLocalhostScenario() {
 	)
 
 	in := &network.Connections{
-		BufferedData: network.BufferedData{
-			Conns: connections,
-		},
+		Conns: connections,
 		USMData: network.USMProtocolsData{
 			Redis: map[redis.Key]*redis.RequestStats{
 				redisKey: {
@@ -244,16 +233,14 @@ func generateBenchMarkPayloadRedis(sourcePortsMax, destPortsMax uint16) network.
 	localhost := util.AddressFromString("127.0.0.1")
 
 	payload := network.Connections{
-		BufferedData: network.BufferedData{
-			Conns: make([]network.ConnectionStats, sourcePortsMax*destPortsMax),
-		},
+		Conns: make([]network.ConnectionStats, sourcePortsMax*destPortsMax),
 		USMData: network.USMProtocolsData{
 			Redis: make(map[redis.Key]*redis.RequestStats),
 		},
 	}
 
-	for sport := uint16(0); sport < sourcePortsMax; sport++ {
-		for dport := uint16(0); dport < destPortsMax; dport++ {
+	for sport := range sourcePortsMax {
+		for dport := range destPortsMax {
 			index := sport*sourcePortsMax + dport
 
 			payload.Conns[index].Dest = localhost

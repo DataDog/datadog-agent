@@ -216,7 +216,7 @@ func testRedisDecoding(t *testing.T, isTLS bool, version int, trackResources boo
 			postMonitorSetup: func(t *testing.T, ctx redisTestContext) {
 				redisClient := ctx.extras["redis"].(*redisv9.Client)
 				// Execute multiple PING commands
-				for i := 0; i < 5; i++ {
+				for range 5 {
 					require.NoError(t, redisClient.Ping(t.Context()).Err())
 				}
 			},
@@ -245,7 +245,7 @@ func testRedisDecoding(t *testing.T, isTLS bool, version int, trackResources boo
 				redisClient := ctx.extras["redis"].(*redisv9.Client)
 				// PING with message argument returns bulk string instead of simple string
 				// This tests that all RESP response types are accepted
-				for i := 0; i < 3; i++ {
+				for range 3 {
 					result, err := redisClient.Do(t.Context(), "PING", "hello").Result()
 					require.NoError(t, err)
 					require.Equal(t, "hello", result)

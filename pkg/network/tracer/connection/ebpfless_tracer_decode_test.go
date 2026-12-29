@@ -102,7 +102,7 @@ func (f *fakePacketSource) VisitPackets(visit func(data []byte, info filter.Pack
 func (f *fakePacketSource) waitVisited(t *testing.T, n int) {
 	t.Helper()
 	timeout := time.After(10 * time.Second)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		select {
 		case <-f.visited:
 		case err := <-f.stopped:
@@ -351,7 +351,7 @@ func TestEbpfLessTracerRetriesPacketSourceErrors(t *testing.T) {
 
 	transient := errors.New("packet poll failed")
 	injectErrors := func(n int) {
-		for i := 0; i < n; i++ {
+		for i := range n {
 			src.items <- fakeItem{err: fmt.Errorf("error %d: %w", i, transient)}
 		}
 	}
@@ -369,7 +369,7 @@ func TestEbpfLessTracerRetriesPacketSourceErrors(t *testing.T) {
 
 	// The limit of errors in a row stops the reader. A pass that ends without error but
 	// reads no packet, like an idle poll timeout, does not reset the count.
-	for i := 0; i < maxErrors; i++ {
+	for i := range maxErrors {
 		if i > 0 {
 			src.items <- fakeItem{idle: true}
 		}

@@ -478,14 +478,9 @@ func populatePublishersParallel(items []entryWithPath) {
 	close(jobs)
 
 	var wg sync.WaitGroup
-	workerCount := maxWorkers
-	if len(items) < maxWorkers {
-		workerCount = len(items)
-	}
-	for i := 0; i < workerCount; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	workerCount := min(len(items), maxWorkers)
+	for range workerCount {
+		wg.Go(func() {
 			for item := range jobs {
 				if item.plistData != nil {
 					item.entry.Publisher = getPublisherFromPlistData(item.plistData)
@@ -493,7 +488,7 @@ func populatePublishersParallel(items []entryWithPath) {
 					item.entry.Publisher = getPublisherFromInfoPlist(item.path)
 				}
 			}
-		}()
+		})
 	}
 
 	wg.Wait()

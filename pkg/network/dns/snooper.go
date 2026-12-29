@@ -115,17 +115,13 @@ func newSocketFilterSnooper(cfg *config.Config, source filter.PacketSource, pars
 // It must be called by the caller of newSocketFilterSnooper once the snooper is
 // fully initialised.
 func (s *socketFilterSnooper) startPolling() {
-	s.wg.Add(1)
-	go func() {
+	s.wg.Go(func() {
 		s.pollPackets()
-		s.wg.Done()
-	}()
+	})
 
-	s.wg.Add(1)
-	go func() {
+	s.wg.Go(func() {
 		s.logDNSStats()
-		s.wg.Done()
-	}()
+	})
 }
 
 // Resolve IPs to DNS addresses

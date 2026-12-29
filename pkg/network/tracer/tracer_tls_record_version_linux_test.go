@@ -135,7 +135,7 @@ func (s *TracerSuite) TestTLSLegacyVersionPreExistingConn() {
 	for _, c := range conns {
 		t.Run(tls.VersionName(c.version), func(t *testing.T) {
 			// Several round trips, each sending and receiving application data records.
-			for i := 0; i < 3; i++ {
+			for range 3 {
 				_, err := c.conn.Write([]byte("ping"))
 				require.NoError(t, err)
 				reply := make([]byte, 4)

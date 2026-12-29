@@ -140,7 +140,7 @@ func (b *packagesIterator) walkOuterChain(outer dwarf.Offset, reader *dwarf.Read
 	kind := reflect.Invalid
 	curOffset := outer
 	var curEntry *dwarf.Entry
-	for step := 0; step < maxTypeUnwrapDepth; step++ {
+	for range maxTypeUnwrapDepth {
 		reader.Seek(curOffset)
 		e, err := reader.Next()
 		if err != nil {

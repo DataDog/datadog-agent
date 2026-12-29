@@ -69,7 +69,7 @@ func TestSubmitter_DrainChannelAndPayloadFormat(t *testing.T) {
 
 	// Send multiple test events
 	numEvents := 5
-	for i := 0; i < numEvents; i++ {
+	for i := range numEvents {
 		eventChan <- eventPayload{
 			Timestamp: time.Now(),
 			EventType: "Test event type",
@@ -93,7 +93,7 @@ func TestSubmitter_DrainChannelAndPayloadFormat(t *testing.T) {
 	require.Len(t, eventsV2Messages, numEvents, "Expected %d events to be sent", numEvents)
 
 	// Verify structure for each event
-	for i := 0; i < numEvents; i++ {
+	for i := range numEvents {
 		var payload map[string]interface{}
 		err := json.Unmarshal(eventsV2Messages[i].GetContent(), &payload)
 		require.NoError(t, err, "Payload should be valid JSON")

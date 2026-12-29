@@ -82,9 +82,7 @@ func newDarwinPacketSidecar(source filter.PacketSource, primary *nstatTracer, ma
 
 func (s *darwinPacketSidecar) start() {
 	s.startOnce.Do(func() {
-		s.wg.Add(1)
-		go func() {
-			defer s.wg.Done()
+		s.wg.Go(func() {
 			if err := s.visitPackets(); err != nil {
 				darwinPacketSidecarTelemetry.runtimeErrors.Inc()
 				s.markStopped()
@@ -93,7 +91,7 @@ func (s *darwinPacketSidecar) start() {
 					s.onFailure(err)
 				}
 			}
-		}()
+		})
 	})
 }
 

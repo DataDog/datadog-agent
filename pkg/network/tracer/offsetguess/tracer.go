@@ -263,7 +263,7 @@ func (*tracerOffsetGuesser) Probes(c *config.Config) (map[probes.ProbeFuncName]s
 }
 
 func compareIPv6(a [4]uint32, b [4]uint32) bool {
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		if a[i] != b[i] {
 			return false
 		}

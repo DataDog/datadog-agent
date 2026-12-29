@@ -45,8 +45,8 @@ func TestMetricInstructionEncoding(t *testing.T) {
 func TestMakeMetricUpdateOp(t *testing.T) {
 	baseType := func(name string, size uint32, kind reflect.Kind) ir.Type {
 		return &ir.BaseType{
-			TypeCommon:       ir.TypeCommon{ID: 1, Name: name, ByteSize: size},
-			GoTypeAttributes: ir.GoTypeAttributes{GoKind: kind},
+			ID: 1, Name: name, ByteSize: size,
+			GoKind: kind,
 		}
 	}
 	rootType := func(valueType ir.Type) *ir.EventRootType {
@@ -62,9 +62,9 @@ func TestMakeMetricUpdateOp(t *testing.T) {
 	}
 	probe := func(kind string) *ir.Probe {
 		return &ir.Probe{ProbeDefinition: &rcjson.MetricProbe{
-			ProbeCommon: rcjson.ProbeCommon{ID: "p"},
-			Kind:        kind,
-			MetricName:  "m",
+			ID:         "p",
+			Kind:       kind,
+			MetricName: "m",
 		}}
 	}
 	for _, tc := range []struct {

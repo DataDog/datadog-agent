@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"path/filepath"
 	"runtime"
@@ -85,13 +86,9 @@ func (f *fakeMetricProbeStatsd) snapshot() (map[string]int64, map[string]float64
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	counts := make(map[string]int64, len(f.counts))
-	for k, v := range f.counts {
-		counts[k] = v
-	}
+	maps.Copy(counts, f.counts)
 	gauges := make(map[string]float64, len(f.gauges))
-	for k, v := range f.gauges {
-		gauges[k] = v
-	}
+	maps.Copy(gauges, f.gauges)
 	return counts, gauges
 }
 
@@ -261,14 +258,12 @@ func testMetricProbes(t *testing.T, cfg testprogs.Config) {
 	exe, err := process.ResolveExecutable(kernel.ProcFSRoot(), int32(proc.Process.Pid))
 	require.NoError(t, err)
 	sendUpdate(process.ProcessesUpdate{Updates: []process.Config{{
-		Info: process.Info{
-			ProcessID:   process.ID{PID: int32(proc.Process.Pid)},
-			Executable:  exe,
-			Service:     "simple",
-			Environment: "test",
-		},
-		RuntimeID: "metric-test",
-		Probes:    probes,
+		ProcessID:   process.ID{PID: int32(proc.Process.Pid)},
+		Executable:  exe,
+		Service:     "simple",
+		Environment: "test",
+		RuntimeID:   "metric-test",
+		Probes:      probes,
 	}}})
 
 	statuses := func() map[string]uploader.Status { return metricProbeStatuses(t, testServer) }
@@ -376,12 +371,10 @@ func TestMetricReturnPanicRecovery(t *testing.T) {
 			exe, err := process.ResolveExecutable(kernel.ProcFSRoot(), int32(proc.Process.Pid))
 			require.NoError(t, err)
 			sendUpdate(process.ProcessesUpdate{Updates: []process.Config{{
-				Info: process.Info{
-					ProcessID:  process.ID{PID: int32(proc.Process.Pid)},
-					Executable: exe,
-				},
-				RuntimeID: "metric-panic-test",
-				Probes:    probes,
+				ProcessID:  process.ID{PID: int32(proc.Process.Pid)},
+				Executable: exe,
+				RuntimeID:  "metric-panic-test",
+				Probes:     probes,
 			}}})
 			require.EventuallyWithT(t, func(c *assert.CollectT) {
 				statuses := metricProbeStatuses(t, testServer)
@@ -435,12 +428,10 @@ func testMetricProbeCountGrows(t *testing.T, cfg testprogs.Config) {
 	require.NoError(t, err)
 	// rc_tester calls main.LookAtTheRequest once per HTTP request.
 	sendUpdate(process.ProcessesUpdate{Updates: []process.Config{{
-		Info: process.Info{
-			ProcessID:  process.ID{PID: int32(proc.Process.Pid)},
-			Executable: exe,
-			Service:    "rc_tester",
-		},
-		RuntimeID: "metric-grow-test",
+		ProcessID:  process.ID{PID: int32(proc.Process.Pid)},
+		Executable: exe,
+		Service:    "rc_tester",
+		RuntimeID:  "metric-grow-test",
 		Probes: []ir.ProbeDefinition{
 			metricProbeDefinition(t, "requests", "COUNT", onFunction("main.LookAtTheRequest"), ""),
 		},
@@ -451,7 +442,7 @@ func testMetricProbeCountGrows(t *testing.T, cfg testprogs.Config) {
 	}, 3*time.Minute, 100*time.Millisecond, "probe should be installed")
 
 	sendRequests := func(n int) {
-		for i := 0; i < n; i++ {
+		for range n {
 			resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/metric", port))
 			require.NoError(t, err)
 			_, _ = io.Copy(io.Discard, resp.Body)

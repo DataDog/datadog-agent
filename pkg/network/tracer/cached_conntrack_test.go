@@ -87,10 +87,9 @@ func TestCachedConntrackIgnoreErrNotPermitted(t *testing.T) {
 
 	t.Cleanup(func() { cache.Close() })
 
-	c := &network.ConnectionStats{ConnectionTuple: network.ConnectionTuple{
+	c := &network.ConnectionStats{
 		NetNS: 123455,
-		Pid:   1,
-	}}
+		Pid:   1}
 
 	exists, err := cache.Exists(c)
 	require.True(t, createCalled, "conntrack creator not called")
@@ -107,10 +106,9 @@ func TestCachedConntrackCacheCreatorError(t *testing.T) {
 
 	t.Cleanup(func() { cache.Close() })
 
-	c := &network.ConnectionStats{ConnectionTuple: network.ConnectionTuple{
+	c := &network.ConnectionStats{
 		NetNS: 123455,
-		Pid:   1,
-	}}
+		Pid:   1}
 
 	exists, err := cache.Exists(c)
 	require.True(t, createCalled, "conntrack creator not called")
@@ -144,7 +142,7 @@ func TestCachedConntrackExists(t *testing.T) {
 	daddr := util.AddressFromString("2.3.4.5")
 	var sport uint16 = 23
 	var dport uint16 = 223
-	ct := &network.ConnectionStats{ConnectionTuple: network.ConnectionTuple{
+	ct := &network.ConnectionStats{
 		Pid:    uint32(os.Getpid()),
 		NetNS:  1234,
 		Source: saddr,
@@ -152,8 +150,7 @@ func TestCachedConntrackExists(t *testing.T) {
 		SPort:  sport,
 		DPort:  dport,
 		Type:   network.TCP,
-		Family: network.AFINET,
-	}}
+		Family: network.AFINET}
 
 	m.EXPECT().Exists(gomock.Not(gomock.Nil())).Times(1).DoAndReturn(func(c *netlink.Con) (bool, error) {
 		require.Equal(t, saddr.String(), c.Origin.Src.Addr().String())
@@ -216,7 +213,7 @@ func TestCachedConntrackClose(t *testing.T) {
 	defer cache.Close()
 
 	var ctrks []netlink.Conntrack
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		ctrk, err := cache.ensureConntrack(uint64(1234+i), os.Getpid())
 		require.NoError(t, err)
 		require.NotNil(t, ctrk)

@@ -481,10 +481,8 @@ func getManager(cfg *config.Config, buf io.ReaderAt, opts manager.Options, build
 
 	conntrackProbes := []*manager.Probe{
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: probes.ConntrackFillInfo,
-				UID:          "conntracker",
-			},
+			EBPFFuncName:  probes.ConntrackFillInfo,
+			UID:           "conntracker",
 			MatchFuncName: "^ctnetlink_fill_info(\\.constprop\\.0)?$",
 		},
 	}
@@ -511,38 +509,28 @@ func getManager(cfg *config.Config, buf io.ReaderAt, opts manager.Options, build
 	if useDefaultProbe {
 		log.Infof("using __nf_conntrack_hash_insert probe for conntracker (buildMode %s)", buildMode)
 		conntrackProbes = append(conntrackProbes, &manager.Probe{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: probes.ConntrackHashInsert,
-				UID:          "conntracker",
-			},
+			EBPFFuncName: probes.ConntrackHashInsert,
+			UID:          "conntracker",
 		})
 	} else {
 		log.Infof("using __nf_conntrack_confirm and nf_conntrack_hash_check_insert probes for conntracker (buildMode %s)", buildMode)
 		conntrackMaps = append(conntrackMaps, &manager.Map{Name: probes.ConntrackArgsMap})
 		conntrackProbes = append(conntrackProbes,
 			&manager.Probe{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: probes.ConntrackConfirmReturn,
-					UID:          "conntracker",
-				},
+				EBPFFuncName: probes.ConntrackConfirmReturn,
+				UID:          "conntracker",
 			},
 			&manager.Probe{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: probes.ConntrackConfirm,
-					UID:          "conntracker",
-				},
+				EBPFFuncName: probes.ConntrackConfirm,
+				UID:          "conntracker",
 			},
 			&manager.Probe{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: probes.ConntrackHashCheckInsertReturn,
-					UID:          "conntracker",
-				},
+				EBPFFuncName: probes.ConntrackHashCheckInsertReturn,
+				UID:          "conntracker",
 			},
 			&manager.Probe{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: probes.ConntrackHashCheckInsert,
-					UID:          "conntracker",
-				},
+				EBPFFuncName: probes.ConntrackHashCheckInsert,
+				UID:          "conntracker",
 			},
 		)
 	}

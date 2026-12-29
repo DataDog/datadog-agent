@@ -81,7 +81,7 @@ func TestMapCleaner(t *testing.T) {
 
 			cleaner, err := NewMapCleaner[int64, int64](m, 10, "test", "")
 			require.NoError(t, err)
-			for i := 0; i < numMapEntries; i++ {
+			for i := range numMapEntries {
 				*key = int64(i)
 				err := m.Put(key, val)
 				assert.Nilf(t, err, "can't put key=%d: %s", i, err)
@@ -96,7 +96,7 @@ func TestMapCleaner(t *testing.T) {
 			time.Sleep(3 * cleanerInterval)
 			cleaner.Stop()
 
-			for i := 0; i < numMapEntries; i++ {
+			for i := range numMapEntries {
 				*key = int64(i)
 				err := m.Lookup(key, val)
 
@@ -182,7 +182,7 @@ func benchmarkBatchCleaner(b *testing.B, numMapEntries, batchSize uint32) {
 	b.ResetTimer()
 
 	for i := 0; i < b.N; i++ {
-		for i := uint32(0); i < numMapEntries; i++ {
+		for i := range numMapEntries {
 			*key = int64(i)
 			err := m.Put(key, val)
 			assert.Nilf(b, err, "can't put key=%d: %s", i, err)
@@ -198,7 +198,7 @@ func benchmarkBatchCleaner(b *testing.B, numMapEntries, batchSize uint32) {
 				return k%2 == 0
 			})
 		}
-		for i := uint32(0); i < numMapEntries; i++ {
+		for i := range numMapEntries {
 			*key = int64(i)
 			err := m.Lookup(key, val)
 

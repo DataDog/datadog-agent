@@ -92,11 +92,9 @@ func testCircuitBreaker(
 	sendUpdate(process.ProcessesUpdate{
 		Updates: []process.Config{
 			{
-				Info: process.Info{
-					ProcessID:  process.ID{PID: int32(sampleProc.Process.Pid)},
-					Executable: exe,
-					Service:    "busyloop",
-				},
+				ProcessID:         process.ID{PID: int32(sampleProc.Process.Pid)},
+				Executable:        exe,
+				Service:           "busyloop",
 				RuntimeID:         runtimeID,
 				Probes:            probes,
 				ShouldUploadSymDB: false,

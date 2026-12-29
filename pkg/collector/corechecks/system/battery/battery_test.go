@@ -167,7 +167,7 @@ func TestBatteryMultipleRuns(t *testing.T) {
 	mockSender.SetupAcceptAll()
 
 	// Run multiple times
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		err = batteryCheck.Run()
 		require.NoError(t, err)
 	}

@@ -116,7 +116,7 @@ type Telemetry struct {
 // Bucket 9: BufferSize + 6*bucketLength + 1 to BufferSize + 7*bucketLength
 func createQueryLengthBuckets(metricGroup *libtelemetry.MetricGroup) [numberOfBuckets]*extractionFailureCounter {
 	var buckets [numberOfBuckets]*extractionFailureCounter
-	for i := 0; i < numberOfBuckets; i++ {
+	for i := range numberOfBuckets {
 		buckets[i] = newExtractionFailureCounter(metricGroup, "query_length_bucket"+strconv.Itoa(i+1), libtelemetry.OptStatsd)
 	}
 	return buckets

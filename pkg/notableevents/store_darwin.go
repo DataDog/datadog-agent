@@ -434,7 +434,7 @@ func (s *secureDarwinBookmarkStore) validateExistingStateFile(directoryFD int) e
 }
 
 func (s *secureDarwinBookmarkStore) createTempFile(directoryFD int) (string, int, error) {
-	for attempt := 0; attempt < 10; attempt++ {
+	for range 10 {
 		random := make([]byte, 12)
 		if _, err := rand.Read(random); err != nil {
 			return "", -1, fmt.Errorf("generate temporary bookmark name: %w", err)

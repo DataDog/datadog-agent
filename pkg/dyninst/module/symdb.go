@@ -150,11 +150,9 @@ func newSymdbManager(
 	}
 
 	// Start the worker goroutine with tracking.
-	m.workerWg.Add(1)
-	go func() {
+	m.workerWg.Go(func() {
 		m.worker(workerCtx)
-		m.workerWg.Done()
-	}()
+	})
 	return m
 }
 

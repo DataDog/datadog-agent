@@ -512,7 +512,7 @@ func readProcSnapshotCredentials(pid uint32) (model.Credentials, error) {
 		return credentials, err
 	}
 
-	for _, line := range strings.Split(string(status), "\n") {
+	for line := range strings.SplitSeq(string(status), "\n") {
 		name, value, found := strings.Cut(line, ":")
 		if !found {
 			continue

@@ -130,9 +130,7 @@ func deepCopyProcess(original *process) *process {
 
 	// Shallow copy probes map (probes themselves are shared).
 	copiedProbes := make(map[probeKey]ir.ProbeDefinition)
-	for key, probe := range original.probes {
-		copiedProbes[key] = probe
-	}
+	maps.Copy(copiedProbes, original.probes)
 
 	copied := &process{
 		state:               original.state,
@@ -154,15 +152,11 @@ func TestDeepCopyState(t *testing.T) {
 	processID := ProcessID{PID: 123}
 	executable := Executable{Path: "/test/path"}
 	probe := &rcjson.SnapshotProbe{
-		LogProbeCommon: rcjson.LogProbeCommon{
-			ProbeCommon: rcjson.ProbeCommon{
-				ID:         "test-probe",
-				Version:    1,
-				Where:      &rcjson.Where{MethodName: "testMethod"},
-				Tags:       []string{"test-tag"},
-				EvaluateAt: "test-evaluate-at",
-			},
-		},
+		ID:         "test-probe",
+		Version:    1,
+		Where:      &rcjson.Where{MethodName: "testMethod"},
+		Tags:       []string{"test-tag"},
+		EvaluateAt: "test-evaluate-at",
 	}
 	s.programIDAlloc = 5
 	s.processes[processID] = &process{

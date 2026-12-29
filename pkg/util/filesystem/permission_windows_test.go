@@ -60,7 +60,7 @@ func assertPermissions(t *testing.T, path string, p *Permission) {
 	require.NoError(t, err)
 
 	aceCount := int(dacl.AceCount)
-	for i := 0; i < aceCount; i++ {
+	for i := range aceCount {
 		var ace *windows.ACCESS_ALLOWED_ACE
 		err := windows.GetAce(dacl, uint32(i), &ace)
 		require.NoError(t, err)

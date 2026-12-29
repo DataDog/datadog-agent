@@ -44,7 +44,7 @@ func TestMetricExpressionEvent(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			v := &ir.Variable{
 				Role: tc.role,
-				Type: &ir.BaseType{GoTypeAttributes: ir.GoTypeAttributes{GoKind: tc.kind}},
+				Type: &ir.BaseType{GoKind: tc.kind},
 			}
 			if tc.available {
 				var op ir.PieceOp = ir.Cfa{}

@@ -496,9 +496,7 @@ func runFinitModuleEarlyExitTest(t *testing.T) {
 
 			done := make(chan struct{})
 			var wg sync.WaitGroup
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				for {
 					select {
 					case <-done:
@@ -508,13 +506,13 @@ func runFinitModuleEarlyExitTest(t *testing.T) {
 						_ = unix.Dup2(modFD, slotFD)
 					}
 				}
-			}()
+			})
 			defer func() {
 				close(done)
 				wg.Wait()
 			}()
 
-			for i := 0; i < 64; i++ {
+			for range 64 {
 				_ = unix.Dup2(modFD, slotFD)
 				if err := unix.FinitModule(slotFD, "", 0); errors.Is(err, unix.ENOEXEC) {
 					return nil
@@ -591,9 +589,7 @@ func runFinitModuleEarlyExitTest(t *testing.T) {
 
 			done := make(chan struct{})
 			var wg sync.WaitGroup
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				for {
 					select {
 					case <-done:
@@ -607,7 +603,7 @@ func runFinitModuleEarlyExitTest(t *testing.T) {
 						}
 					}
 				}
-			}()
+			})
 			defer func() {
 				close(done)
 				wg.Wait()

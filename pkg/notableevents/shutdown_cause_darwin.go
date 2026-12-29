@@ -72,7 +72,7 @@ func readPMUBootFaultInfo() (pmuBootFaultInfo, error) {
 
 func parsePMUBootFaultPayload(payload string) pmuBootFaultInfo {
 	var info pmuBootFaultInfo
-	for _, token := range strings.Split(payload, pmuTokenSeparator) {
+	for token := range strings.SplitSeq(payload, pmuTokenSeparator) {
 		if token == "" {
 			continue
 		}

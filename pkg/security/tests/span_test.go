@@ -295,7 +295,7 @@ func ddTraceTouchPath(kind wrapperType, executable string) string {
 // parseDDTraceIDs parses the ids of the span the span_go_tester started out of
 // its output.
 func parseDDTraceIDs(out []byte) (spanID uint64, traceID utils.TraceID) {
-	for _, line := range strings.Split(string(out), "\n") {
+	for line := range strings.SplitSeq(string(out), "\n") {
 		if val, ok := strings.CutPrefix(line, "ddtrace_span_id="); ok {
 			spanID, _ = strconv.ParseUint(strings.TrimSpace(val), 10, 64)
 		}
@@ -835,7 +835,6 @@ func TestOTelSpan(t *testing.T) {
 
 	t.Run("valid_record", func(t *testing.T) {
 		for _, variant := range otelTesterVariants {
-			variant := variant
 			t.Run(variant.name, func(t *testing.T) {
 				test.RunMultiMode(t, "open", func(t *testing.T, _ wrapperType, cmdFunc func(cmd string, args []string, envs []string) *exec.Cmd) {
 					requireOTelTesterRuns(t, variant, cmdFunc)
@@ -926,7 +925,6 @@ func TestOTelSpan(t *testing.T) {
 		// The record is published before execv, and fill_span_context runs at
 		// prepare_binprm, before the new image takes over, so the read still finds it.
 		for _, variant := range otelExecVariants {
-			variant := variant
 			t.Run(variant.name, func(t *testing.T) {
 				test.RunMultiMode(t, "exec", func(t *testing.T, kind wrapperType, cmdFunc func(cmd string, args []string, envs []string) *exec.Cmd) {
 					requireOTelTesterRuns(t, variant, cmdFunc)
@@ -1026,7 +1024,6 @@ func TestOTelSpan(t *testing.T) {
 		// parent's context onto the child's ProcessCacheEntry, which the exec
 		// supersedes, leaving them in the ancestor lineage.
 		for _, variant := range otelExecVariants {
-			variant := variant
 			t.Run(variant.name, func(t *testing.T) {
 				test.RunMultiMode(t, "exec", func(t *testing.T, kind wrapperType, cmdFunc func(cmd string, args []string, envs []string) *exec.Cmd) {
 					requireOTelTesterRuns(t, variant, cmdFunc)
@@ -1141,7 +1138,6 @@ func TestOTelSpan(t *testing.T) {
 		const childSpanID = "999"
 
 		for _, variant := range otelExecVariants {
-			variant := variant
 			t.Run(variant.name, func(t *testing.T) {
 				test.RunMultiMode(t, "open", func(t *testing.T, _ wrapperType, cmdFunc func(cmd string, args []string, envs []string) *exec.Cmd) {
 					requireOTelTesterRuns(t, variant, cmdFunc)

@@ -119,7 +119,7 @@ func TestListenServesClientWithParControlAccess(t *testing.T) {
 	const connections = 3
 	accepted := make(chan error, connections)
 	go func() {
-		for i := 0; i < connections; i++ {
+		for i := range connections {
 			conn, err := lis.Accept()
 			if err != nil {
 				accepted <- err
@@ -133,7 +133,7 @@ func TestListenServesClientWithParControlAccess(t *testing.T) {
 		}
 	}()
 
-	for i := 0; i < connections; i++ {
+	for i := range connections {
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		conn, err := Dial(ctx, address, 2*time.Second)
 		cancel()

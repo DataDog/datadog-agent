@@ -297,9 +297,7 @@ func TestAttachPidReturnsCorrectErrors(t *testing.T) {
 							LibraryNameRegex: regexp.MustCompile(`libssl\.so`),
 							ProbesSelector: []manager.ProbesSelector{
 								&manager.ProbeSelector{
-									ProbeIdentificationPair: manager.ProbeIdentificationPair{
-										EBPFFuncName: "uprobe__SSL_connect",
-									},
+									EBPFFuncName: "uprobe__SSL_connect",
 								},
 							},
 							Targets: AttachToSharedLibraries,
@@ -333,9 +331,7 @@ func TestAttachPidReturnsCorrectErrors(t *testing.T) {
 							LibraryNameRegex: regexp.MustCompile(`libssl\.so`),
 							ProbesSelector: []manager.ProbesSelector{
 								&manager.ProbeSelector{
-									ProbeIdentificationPair: manager.ProbeIdentificationPair{
-										EBPFFuncName: "uprobe__SSL_connect",
-									},
+									EBPFFuncName: "uprobe__SSL_connect",
 								},
 							},
 							Targets: AttachToSharedLibraries,
@@ -372,9 +368,7 @@ func TestAttachPidReturnsCorrectErrors(t *testing.T) {
 							Targets: AttachToExecutable,
 							ProbesSelector: []manager.ProbesSelector{
 								&manager.ProbeSelector{
-									ProbeIdentificationPair: manager.ProbeIdentificationPair{
-										EBPFFuncName: "uprobe__SSL_connect",
-									},
+									EBPFFuncName: "uprobe__SSL_connect",
 								},
 							},
 						},
@@ -570,7 +564,7 @@ func TestComputeRequestedSymbols(t *testing.T) {
 	selectorsOnlyAllOf := []manager.ProbesSelector{
 		&manager.AllOf{
 			Selectors: []manager.ProbesSelector{
-				&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: "uprobe__SSL_connect"}},
+				&manager.ProbeSelector{EBPFFuncName: "uprobe__SSL_connect"},
 			},
 		},
 	}
@@ -586,12 +580,12 @@ func TestComputeRequestedSymbols(t *testing.T) {
 	selectorsBestEffortAndMandatory := []manager.ProbesSelector{
 		&manager.AllOf{
 			Selectors: []manager.ProbesSelector{
-				&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: "uprobe__SSL_connect"}},
+				&manager.ProbeSelector{EBPFFuncName: "uprobe__SSL_connect"},
 			},
 		},
 		&manager.BestEffort{
 			Selectors: []manager.ProbesSelector{
-				&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: "uprobe__ThisFunctionDoesNotExistEver"}},
+				&manager.ProbeSelector{EBPFFuncName: "uprobe__ThisFunctionDoesNotExistEver"},
 			},
 		},
 	}
@@ -607,8 +601,8 @@ func TestComputeRequestedSymbols(t *testing.T) {
 	selectorsBestEffort := []manager.ProbesSelector{
 		&manager.BestEffort{
 			Selectors: []manager.ProbesSelector{
-				&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: "uprobe__SSL_connect"}},
-				&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: "uprobe__ThisFunctionDoesNotExistEver"}},
+				&manager.ProbeSelector{EBPFFuncName: "uprobe__SSL_connect"},
+				&manager.ProbeSelector{EBPFFuncName: "uprobe__ThisFunctionDoesNotExistEver"},
 			},
 		},
 	}
@@ -624,7 +618,7 @@ func TestComputeRequestedSymbols(t *testing.T) {
 	selectorsWithReturnFunctions := []manager.ProbesSelector{
 		&manager.AllOf{
 			Selectors: []manager.ProbesSelector{
-				&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: "uprobe__SSL_connect__return"}},
+				&manager.ProbeSelector{EBPFFuncName: "uprobe__SSL_connect__return"},
 			},
 		},
 	}
@@ -937,7 +931,7 @@ func TestAttachToBinaryAndDetach(t *testing.T) {
 			{
 				Targets: AttachToExecutable,
 				ProbesSelector: []manager.ProbesSelector{
-					&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: "uprobe__SSL_connect"}},
+					&manager.ProbeSelector{EBPFFuncName: "uprobe__SSL_connect"},
 				},
 			},
 		},
@@ -971,10 +965,10 @@ func TestAttachToBinaryAndDetach(t *testing.T) {
 	// Tell the manager to accept the probe
 	uid := "1hipfd0" // this is the UID that the manager will generate, from a path identifier with 0/0 as device/inode
 	expectedProbe := &manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: "uprobe__SSL_connect", UID: uid},
-		BinaryPath:              target.HostPath,
-		UprobeOffset:            symbolToAttach.EntryLocation,
-		HookFuncName:            "SSL_connect",
+		EBPFFuncName: "uprobe__SSL_connect", UID: uid,
+		BinaryPath:   target.HostPath,
+		UprobeOffset: symbolToAttach.EntryLocation,
+		HookFuncName: "SSL_connect",
 	}
 	mockMan.On("AddHook", mock.Anything, expectedProbe).Return(nil)
 
@@ -1008,7 +1002,7 @@ func TestAttachToBinaryAtReturnLocation(t *testing.T) {
 			{
 				Targets: AttachToExecutable,
 				ProbesSelector: []manager.ProbesSelector{
-					&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: "uprobe__SSL_connect__return"}},
+					&manager.ProbeSelector{EBPFFuncName: "uprobe__SSL_connect__return"},
 				},
 			},
 		},
@@ -1042,9 +1036,8 @@ func TestAttachToBinaryAtReturnLocation(t *testing.T) {
 	uidBase := "1hipf" // this is the UID that the manager will generate, from a path identifier with 0/0 as device/inode
 	for n := 0; n < len(symbolToAttach.ReturnLocations); n++ {
 		expectedProbe := &manager.Probe{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: "uprobe__SSL_connect__return",
-				UID:          fmt.Sprintf("%sr%d", uidBase, n)},
+			EBPFFuncName: "uprobe__SSL_connect__return",
+			UID:          fmt.Sprintf("%sr%d", uidBase, n),
 			BinaryPath:   target.HostPath,
 			UprobeOffset: symbolToAttach.ReturnLocations[n],
 			HookFuncName: "SSL_connect",
@@ -1078,9 +1071,7 @@ func TestAttachToLibrariesOfPid(t *testing.T) {
 				LibraryNameRegex: regexp.MustCompile(`libssl.so`),
 				ProbesSelector: []manager.ProbesSelector{
 					&manager.ProbeSelector{
-						ProbeIdentificationPair: manager.ProbeIdentificationPair{
-							EBPFFuncName: "uprobe__SSL_connect",
-						},
+						EBPFFuncName: "uprobe__SSL_connect",
 					},
 				},
 				Targets: AttachToSharedLibraries,
@@ -1089,9 +1080,7 @@ func TestAttachToLibrariesOfPid(t *testing.T) {
 				LibraryNameRegex: regexp.MustCompile(`libgnutls.so`),
 				ProbesSelector: []manager.ProbesSelector{
 					&manager.ProbeSelector{
-						ProbeIdentificationPair: manager.ProbeIdentificationPair{
-							EBPFFuncName: "uprobe__TLS_connect",
-						},
+						EBPFFuncName: "uprobe__TLS_connect",
 					},
 				},
 				Targets: AttachToSharedLibraries,
@@ -1129,10 +1118,10 @@ func TestAttachToLibrariesOfPid(t *testing.T) {
 	// Tell the manager to accept the probe
 	uid := "1hipfd0" // this is the UID that the manager will generate, from a path identifier with 0/0 as device/inode
 	expectedProbe := &manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: "uprobe__SSL_connect", UID: uid},
-		BinaryPath:              target.HostPath,
-		UprobeOffset:            symbolToAttach.EntryLocation,
-		HookFuncName:            "SSL_connect",
+		EBPFFuncName: "uprobe__SSL_connect", UID: uid,
+		BinaryPath:   target.HostPath,
+		UprobeOffset: symbolToAttach.EntryLocation,
+		HookFuncName: "SSL_connect",
 	}
 	mockMan.On("AddHook", mock.Anything, expectedProbe).Return(nil)
 
@@ -1169,9 +1158,7 @@ func TestMultipleRulesForBinaryOnlyOneMatchesFunctions(t *testing.T) {
 				Targets: AttachToExecutable,
 				ProbesSelector: []manager.ProbesSelector{
 					&manager.ProbeSelector{
-						ProbeIdentificationPair: manager.ProbeIdentificationPair{
-							EBPFFuncName: "uprobe__func1",
-						},
+						EBPFFuncName: "uprobe__func1",
 					},
 				},
 			},
@@ -1179,9 +1166,7 @@ func TestMultipleRulesForBinaryOnlyOneMatchesFunctions(t *testing.T) {
 				Targets: AttachToExecutable,
 				ProbesSelector: []manager.ProbesSelector{
 					&manager.ProbeSelector{
-						ProbeIdentificationPair: manager.ProbeIdentificationPair{
-							EBPFFuncName: "uprobe__func2",
-						},
+						EBPFFuncName: "uprobe__func2",
 					},
 				},
 			},
@@ -1220,10 +1205,10 @@ func TestMultipleRulesForBinaryOnlyOneMatchesFunctions(t *testing.T) {
 	// Tell the manager to accept the probe
 	uid := "1hipfd0" // this is the UID that the manager will generate, from a path identifier with 0/0 as device/inode
 	expectedProbe := &manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: "uprobe__func1", UID: uid},
-		BinaryPath:              target.HostPath,
-		UprobeOffset:            symbolAddress,
-		HookFuncName:            "func1",
+		EBPFFuncName: "uprobe__func1", UID: uid,
+		BinaryPath:   target.HostPath,
+		UprobeOffset: symbolAddress,
+		HookFuncName: "func1",
 	}
 	mockMan.On("AddHook", mock.Anything, expectedProbe).Return(nil)
 
@@ -1699,7 +1684,7 @@ func TestSyncRetryAndReattach(t *testing.T) {
 			{
 				Targets: AttachToExecutable,
 				ProbesSelector: []manager.ProbesSelector{
-					&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: "uprobe__SSL_connect"}},
+					&manager.ProbeSelector{EBPFFuncName: "uprobe__SSL_connect"},
 				},
 			},
 		},
@@ -1766,7 +1751,7 @@ func TestSyncNoAttach(t *testing.T) {
 			{
 				Targets: AttachToExecutable,
 				ProbesSelector: []manager.ProbesSelector{
-					&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: "uprobe__SSL_connect"}},
+					&manager.ProbeSelector{EBPFFuncName: "uprobe__SSL_connect"},
 				},
 			},
 		},

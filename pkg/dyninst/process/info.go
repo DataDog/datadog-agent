@@ -136,10 +136,8 @@ func ResolveExecutable(procfsRoot string, pid int32) (Executable, error) {
 		)
 	}
 	key := FileKey{
-		FileHandle: FileHandle{
-			Dev: uint64(statT.Dev),
-			Ino: statT.Ino,
-		},
+		Dev:          uint64(statT.Dev),
+		Ino:          statT.Ino,
 		LastModified: statT.Mtim,
 	}
 	return Executable{

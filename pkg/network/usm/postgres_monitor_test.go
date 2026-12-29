@@ -63,7 +63,7 @@ func createInsertQuery(values ...string) string {
 
 func generateTestValues(startingIndex, count int) []string {
 	values := make([]string, count)
-	for i := 0; i < count; i++ {
+	for i := range count {
 		values[i] = fmt.Sprintf("value-%d", startingIndex+i)
 	}
 	return values
@@ -233,7 +233,7 @@ func testDecoding(t *testing.T, isTLS bool) {
 				pg := ctx.extras["pg"].(*pgtestutil.PGXClient)
 				// Sending 2 insert queries, each with 5 values.
 				// We want to ensure we're capturing both requests.
-				for i := 0; i < 2; i++ {
+				for i := range 2 {
 					require.NoError(t, pg.RunQuery(createInsertQuery(generateTestValues(5*i, 5*(1+i))...)))
 				}
 			},
@@ -406,7 +406,7 @@ func testDecoding(t *testing.T, isTLS bool) {
 				require.NoError(t, pg.Ping())
 				ctx.extras["pg"] = pg
 				require.NoError(t, pg.RunQuery(createTableQuery))
-				for i := 0; i < 20; i++ {
+				for i := range 20 {
 					require.NoError(t, pg.RunQuery(createInsertQuery(generateTestValues(i*5, 5)...)))
 				}
 				require.NoError(t, pg.RunQuery(generateSelectLimitQuery(50)))
@@ -939,7 +939,7 @@ func testKernelMessagesCount(t *testing.T, isTLS bool) {
 	createLargeTable(t, pgClient, ebpf.MsgCountFirstBucket+ebpf.MsgCountBucketSize*ebpf.MsgCountNumBuckets)
 	expectedBuckets := [ebpf.MsgCountNumBuckets]bool{}
 
-	for i := 0; i < ebpf.MsgCountNumBuckets; i++ {
+	for i := range ebpf.MsgCountNumBuckets {
 		testName := fmt.Sprintf("kernel messages count bucket[%d]", i)
 		t.Run(testName, func(t *testing.T) {
 

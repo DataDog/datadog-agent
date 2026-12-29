@@ -155,7 +155,7 @@ func TestDecoderRedactionExpressionMark(t *testing.T) {
 // encodeValue cannot see. e.g. var x any = main.Secret{} with
 // DD_DYNAMIC_INSTRUMENTATION_REDACTED_TYPES=main.Secret.
 func TestEncodeInterfaceRedactsConcreteType(t *testing.T) {
-	secret := &ir.BaseType{TypeCommon: ir.TypeCommon{ID: 7, Name: "main.Secret", ByteSize: 8}}
+	secret := &ir.BaseType{ID: 7, Name: "main.Secret", ByteSize: 8}
 	c := &encodingContext{
 		typesByID:            map[ir.TypeID]decoderType{7: (*baseType)(secret)},
 		typesByGoRuntimeType: map[uint32]ir.TypeID{42: 7},

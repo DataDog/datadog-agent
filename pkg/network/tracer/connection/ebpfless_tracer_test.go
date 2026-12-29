@@ -43,14 +43,12 @@ func TestGuessConnectionDirection(t *testing.T) {
 		{
 			name: "already has direction",
 			conn: &network.ConnectionStats{
-				ConnectionTuple: network.ConnectionTuple{
-					Source:    remoteAddr,
-					Dest:      remoteAddr,
-					SPort:     12345,
-					DPort:     8080,
-					Type:      network.TCP,
-					Direction: network.OUTGOING,
-				},
+				Source:    remoteAddr,
+				Dest:      remoteAddr,
+				SPort:     12345,
+				DPort:     8080,
+				Type:      network.TCP,
+				Direction: network.OUTGOING,
 			},
 			pktType:     unix.PACKET_HOST,
 			ports:       nil,
@@ -59,13 +57,11 @@ func TestGuessConnectionDirection(t *testing.T) {
 		{
 			name: "source port is bound",
 			conn: &network.ConnectionStats{
-				ConnectionTuple: network.ConnectionTuple{
-					Source: remoteAddr,
-					Dest:   remoteAddr,
-					SPort:  8080,
-					DPort:  12345,
-					Type:   network.TCP,
-				},
+				Source: remoteAddr,
+				Dest:   remoteAddr,
+				SPort:  8080,
+				DPort:  12345,
+				Type:   network.TCP,
 			},
 			pktType:     unix.PACKET_HOST,
 			ports:       mockBoundPortLookup{8080: network.TCP},
@@ -74,13 +70,11 @@ func TestGuessConnectionDirection(t *testing.T) {
 		{
 			name: "loopback dest port is bound",
 			conn: &network.ConnectionStats{
-				ConnectionTuple: network.ConnectionTuple{
-					Source: loopbackAddr,
-					Dest:   loopbackAddr,
-					SPort:  12345,
-					DPort:  8080,
-					Type:   network.TCP,
-				},
+				Source: loopbackAddr,
+				Dest:   loopbackAddr,
+				SPort:  12345,
+				DPort:  8080,
+				Type:   network.TCP,
 			},
 			pktType:     unix.PACKET_HOST,
 			ports:       mockBoundPortLookup{8080: network.TCP},
@@ -89,13 +83,11 @@ func TestGuessConnectionDirection(t *testing.T) {
 		{
 			name: "loopback dest port not bound falls through to unknown for TCP",
 			conn: &network.ConnectionStats{
-				ConnectionTuple: network.ConnectionTuple{
-					Source: loopbackAddr,
-					Dest:   loopbackAddr,
-					SPort:  12345,
-					DPort:  8080,
-					Type:   network.TCP,
-				},
+				Source: loopbackAddr,
+				Dest:   loopbackAddr,
+				SPort:  12345,
+				DPort:  8080,
+				Type:   network.TCP,
 			},
 			pktType:     unix.PACKET_HOST,
 			ports:       mockBoundPortLookup{},
@@ -104,13 +96,11 @@ func TestGuessConnectionDirection(t *testing.T) {
 		{
 			name: "non-loopback dest port bound is not checked",
 			conn: &network.ConnectionStats{
-				ConnectionTuple: network.ConnectionTuple{
-					Source: remoteAddr,
-					Dest:   remoteAddr,
-					SPort:  12345,
-					DPort:  8080,
-					Type:   network.TCP,
-				},
+				Source: remoteAddr,
+				Dest:   remoteAddr,
+				SPort:  12345,
+				DPort:  8080,
+				Type:   network.TCP,
 			},
 			pktType:     unix.PACKET_HOST,
 			ports:       mockBoundPortLookup{8080: network.TCP},
@@ -119,13 +109,11 @@ func TestGuessConnectionDirection(t *testing.T) {
 		{
 			name: "source system port is incoming",
 			conn: &network.ConnectionStats{
-				ConnectionTuple: network.ConnectionTuple{
-					Source: remoteAddr,
-					Dest:   remoteAddr,
-					SPort:  80,
-					DPort:  12345,
-					Type:   network.TCP,
-				},
+				Source: remoteAddr,
+				Dest:   remoteAddr,
+				SPort:  80,
+				DPort:  12345,
+				Type:   network.TCP,
 			},
 			pktType:     unix.PACKET_OUTGOING,
 			ports:       mockBoundPortLookup{},
@@ -134,13 +122,11 @@ func TestGuessConnectionDirection(t *testing.T) {
 		{
 			name: "dest system port is outgoing",
 			conn: &network.ConnectionStats{
-				ConnectionTuple: network.ConnectionTuple{
-					Source: remoteAddr,
-					Dest:   remoteAddr,
-					SPort:  12345,
-					DPort:  443,
-					Type:   network.TCP,
-				},
+				Source: remoteAddr,
+				Dest:   remoteAddr,
+				SPort:  12345,
+				DPort:  443,
+				Type:   network.TCP,
 			},
 			pktType:     unix.PACKET_HOST,
 			ports:       mockBoundPortLookup{},
@@ -149,13 +135,11 @@ func TestGuessConnectionDirection(t *testing.T) {
 		{
 			name: "TCP PACKET_HOST fallback returns unknown",
 			conn: &network.ConnectionStats{
-				ConnectionTuple: network.ConnectionTuple{
-					Source: remoteAddr,
-					Dest:   remoteAddr,
-					SPort:  12345,
-					DPort:  8080,
-					Type:   network.TCP,
-				},
+				Source: remoteAddr,
+				Dest:   remoteAddr,
+				SPort:  12345,
+				DPort:  8080,
+				Type:   network.TCP,
 			},
 			pktType:     unix.PACKET_HOST,
 			ports:       mockBoundPortLookup{},
@@ -164,13 +148,11 @@ func TestGuessConnectionDirection(t *testing.T) {
 		{
 			name: "TCP PACKET_OUTGOING fallback returns unknown",
 			conn: &network.ConnectionStats{
-				ConnectionTuple: network.ConnectionTuple{
-					Source: remoteAddr,
-					Dest:   remoteAddr,
-					SPort:  12345,
-					DPort:  8080,
-					Type:   network.TCP,
-				},
+				Source: remoteAddr,
+				Dest:   remoteAddr,
+				SPort:  12345,
+				DPort:  8080,
+				Type:   network.TCP,
 			},
 			pktType:     unix.PACKET_OUTGOING,
 			ports:       mockBoundPortLookup{},
@@ -179,13 +161,11 @@ func TestGuessConnectionDirection(t *testing.T) {
 		{
 			name: "UDP PACKET_HOST fallback is incoming",
 			conn: &network.ConnectionStats{
-				ConnectionTuple: network.ConnectionTuple{
-					Source: remoteAddr,
-					Dest:   remoteAddr,
-					SPort:  12345,
-					DPort:  8080,
-					Type:   network.UDP,
-				},
+				Source: remoteAddr,
+				Dest:   remoteAddr,
+				SPort:  12345,
+				DPort:  8080,
+				Type:   network.UDP,
 			},
 			pktType:     unix.PACKET_HOST,
 			ports:       mockBoundPortLookup{},
@@ -194,13 +174,11 @@ func TestGuessConnectionDirection(t *testing.T) {
 		{
 			name: "UDP PACKET_OUTGOING fallback is outgoing",
 			conn: &network.ConnectionStats{
-				ConnectionTuple: network.ConnectionTuple{
-					Source: remoteAddr,
-					Dest:   remoteAddr,
-					SPort:  12345,
-					DPort:  8080,
-					Type:   network.UDP,
-				},
+				Source: remoteAddr,
+				Dest:   remoteAddr,
+				SPort:  12345,
+				DPort:  8080,
+				Type:   network.UDP,
 			},
 			pktType:     unix.PACKET_OUTGOING,
 			ports:       mockBoundPortLookup{},
@@ -209,13 +187,11 @@ func TestGuessConnectionDirection(t *testing.T) {
 		{
 			name: "unknown packet type returns error",
 			conn: &network.ConnectionStats{
-				ConnectionTuple: network.ConnectionTuple{
-					Source: remoteAddr,
-					Dest:   remoteAddr,
-					SPort:  12345,
-					DPort:  8080,
-					Type:   network.UDP,
-				},
+				Source: remoteAddr,
+				Dest:   remoteAddr,
+				SPort:  12345,
+				DPort:  8080,
+				Type:   network.UDP,
 			},
 			pktType:     99,
 			ports:       mockBoundPortLookup{},
@@ -225,13 +201,11 @@ func TestGuessConnectionDirection(t *testing.T) {
 		{
 			name: "UDP source port bound",
 			conn: &network.ConnectionStats{
-				ConnectionTuple: network.ConnectionTuple{
-					Source: remoteAddr,
-					Dest:   remoteAddr,
-					SPort:  5353,
-					DPort:  12345,
-					Type:   network.UDP,
-				},
+				Source: remoteAddr,
+				Dest:   remoteAddr,
+				SPort:  5353,
+				DPort:  12345,
+				Type:   network.UDP,
 			},
 			pktType:     unix.PACKET_HOST,
 			ports:       mockBoundPortLookup{5353: network.UDP},
@@ -240,13 +214,11 @@ func TestGuessConnectionDirection(t *testing.T) {
 		{
 			name: "bound port wrong protocol does not match",
 			conn: &network.ConnectionStats{
-				ConnectionTuple: network.ConnectionTuple{
-					Source: remoteAddr,
-					Dest:   remoteAddr,
-					SPort:  8080,
-					DPort:  12345,
-					Type:   network.UDP,
-				},
+				Source: remoteAddr,
+				Dest:   remoteAddr,
+				SPort:  8080,
+				DPort:  12345,
+				Type:   network.UDP,
 			},
 			pktType:     unix.PACKET_HOST,
 			ports:       mockBoundPortLookup{8080: network.TCP},
@@ -255,13 +227,11 @@ func TestGuessConnectionDirection(t *testing.T) {
 		{
 			name: "UDP source is DNS server port",
 			conn: &network.ConnectionStats{
-				ConnectionTuple: network.ConnectionTuple{
-					Source: remoteAddr,
-					Dest:   remoteAddr,
-					SPort:  5353,
-					DPort:  12345,
-					Type:   network.UDP,
-				},
+				Source: remoteAddr,
+				Dest:   remoteAddr,
+				SPort:  5353,
+				DPort:  12345,
+				Type:   network.UDP,
 			},
 			pktType:     unix.PACKET_HOST,
 			ports:       mockBoundPortLookup{},
@@ -270,13 +240,11 @@ func TestGuessConnectionDirection(t *testing.T) {
 		{
 			name: "UDP dest is DNS server port",
 			conn: &network.ConnectionStats{
-				ConnectionTuple: network.ConnectionTuple{
-					Source: remoteAddr,
-					Dest:   remoteAddr,
-					SPort:  12345,
-					DPort:  5353,
-					Type:   network.UDP,
-				},
+				Source: remoteAddr,
+				Dest:   remoteAddr,
+				SPort:  12345,
+				DPort:  5353,
+				Type:   network.UDP,
 			},
 			pktType:     unix.PACKET_HOST,
 			ports:       mockBoundPortLookup{},
@@ -285,13 +253,11 @@ func TestGuessConnectionDirection(t *testing.T) {
 		{
 			name: "UDP both ports are DNS server ports falls through",
 			conn: &network.ConnectionStats{
-				ConnectionTuple: network.ConnectionTuple{
-					Source: remoteAddr,
-					Dest:   remoteAddr,
-					SPort:  53,
-					DPort:  5353,
-					Type:   network.UDP,
-				},
+				Source: remoteAddr,
+				Dest:   remoteAddr,
+				SPort:  53,
+				DPort:  5353,
+				Type:   network.UDP,
 			},
 			pktType:     unix.PACKET_HOST,
 			ports:       mockBoundPortLookup{},
@@ -300,13 +266,11 @@ func TestGuessConnectionDirection(t *testing.T) {
 		{
 			name: "TCP ignores DNS server ports",
 			conn: &network.ConnectionStats{
-				ConnectionTuple: network.ConnectionTuple{
-					Source: remoteAddr,
-					Dest:   remoteAddr,
-					SPort:  5353,
-					DPort:  12345,
-					Type:   network.TCP,
-				},
+				Source: remoteAddr,
+				Dest:   remoteAddr,
+				SPort:  5353,
+				DPort:  12345,
+				Type:   network.TCP,
 			},
 			pktType:     unix.PACKET_HOST,
 			ports:       mockBoundPortLookup{},

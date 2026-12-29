@@ -91,7 +91,7 @@ func benchmarkRequestStatsPool(b *testing.B, reqNum int) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		stats := NewRequestStats()
-		for j := 0; j < reqNum; j++ {
+		for range reqNum {
 			stats.AddRequest(1, 1, 1, 1)
 		}
 		stats.Close()

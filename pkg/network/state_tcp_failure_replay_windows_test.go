@@ -29,15 +29,13 @@ func lingeringFlowFixture(pollIdx int) ConnectionStats {
 	// 104 matches what event_windows.go:146 emits for ConnectionStatusRecvRst.
 	const eConnReset = uint16(104)
 	return ConnectionStats{
-		ConnectionTuple: ConnectionTuple{
-			Pid:    1234,
-			Type:   TCP,
-			Family: AFINET,
-			Source: util.AddressFromString("10.0.0.1"),
-			Dest:   util.AddressFromString("10.0.0.2"),
-			SPort:  45678,
-			DPort:  443,
-		},
+		Pid:    1234,
+		Type:   TCP,
+		Family: AFINET,
+		Source: util.AddressFromString("10.0.0.1"),
+		Dest:   util.AddressFromString("10.0.0.2"),
+		SPort:  45678,
+		DPort:  443,
 		Monotonic: StatCounters{
 			SentBytes:      uint64(1500 * pollIdx),
 			RecvBytes:      uint64(200 * pollIdx),
@@ -126,9 +124,9 @@ func TestWindowsTCPFailureReplay_NoFailuresNoOp(t *testing.T) {
 
 	for poll := 1; poll <= 2; poll++ {
 		conn := ConnectionStats{
-			ConnectionTuple: ConnectionTuple{Pid: 1, Type: TCP, Family: AFINET,
-				Source: util.AddressFromString("10.0.0.3"), Dest: util.AddressFromString("10.0.0.4"),
-				SPort: 2222, DPort: 80},
+			Pid: 1, Type: TCP, Family: AFINET,
+			Source: util.AddressFromString("10.0.0.3"), Dest: util.AddressFromString("10.0.0.4"),
+			SPort: 2222, DPort: 80,
 			Monotonic: StatCounters{SentBytes: uint64(1000 * poll), TCPClosed: 1},
 			Cookie:    0xBEEFCAFE,
 		}

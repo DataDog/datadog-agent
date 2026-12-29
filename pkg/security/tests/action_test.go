@@ -462,7 +462,7 @@ func testActionKillDisarm(t *testing.T, test *testModule, sleep, syscallTester s
 
 	t.Run("executable", func(t *testing.T) {
 		// test that we can kill processes with the same executable more than once
-		for i := 0; i < 2; i++ {
+		for i := range 2 {
 			t.Logf("test iteration %d", i)
 			testKillActionSuccess(t, "kill_action_disarm_executable", func(ctx context.Context) {
 				cmd := exec.CommandContext(ctx, syscallTester, "sleep", "8")
@@ -496,7 +496,7 @@ func testActionKillDisarm(t *testing.T, test *testModule, sleep, syscallTester s
 		defer dockerInstance.stop()
 
 		// test that we can kill processes within the same container more than once
-		for i := 0; i < 2; i++ {
+		for i := range 2 {
 			t.Logf("test iteration %d", i)
 			testKillActionSuccess(t, "kill_action_disarm_container", func(_ context.Context) {
 				cmd := dockerInstance.Command("env", []string{"-i", "-", "TARGETTOKILL=1", "sleep", "8"}, []string{})

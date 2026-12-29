@@ -170,13 +170,11 @@ func (b *batcher) handleSendResult(name any, result sendResult) {
 }
 
 func (b *batcher) sendBatch(id batchID, items []json.RawMessage) {
-	b.wg.Add(1)
-	go func() {
-		defer b.wg.Done()
+	b.wg.Go(func() {
 		res := sendResult{id: id}
 		res.err = b.sender.send(items)
 		b.sendResultCh <- res
-	}()
+	})
 }
 
 func (b *batcher) resetTimer(timestamp time.Time) {

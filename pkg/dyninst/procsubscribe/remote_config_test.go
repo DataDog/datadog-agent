@@ -891,7 +891,7 @@ func TestExponentialBackoffUpToMaxDelayForNewStream(t *testing.T) {
 	defer scanWait.Close()
 
 	var durations []time.Duration
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		s.errCh <- errors.New("boom")
 		req := <-waitRequests
 		durations = append(durations, req.duration)

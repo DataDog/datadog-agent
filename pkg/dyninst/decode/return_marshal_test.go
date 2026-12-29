@@ -34,8 +34,8 @@ func makeCaptureEvent(
 
 	// Create a BaseType for int (8 bytes, reflect.Int).
 	intType := &ir.BaseType{
-		TypeCommon:       ir.TypeCommon{ID: 1, Name: "int", ByteSize: 8},
-		GoTypeAttributes: ir.GoTypeAttributes{GoKind: reflect.Int},
+		ID: 1, Name: "int", ByteSize: 8,
+		GoKind: reflect.Int,
 	}
 
 	// Build root expressions.
@@ -56,11 +56,9 @@ func makeCaptureEvent(
 	}
 
 	rootType := &ir.EventRootType{
-		TypeCommon: ir.TypeCommon{
-			ID:       100,
-			Name:     "TestRoot",
-			ByteSize: offset,
-		},
+		ID:                  100,
+		Name:                "TestRoot",
+		ByteSize:            offset,
 		ExprStatusArraySize: presenceBitsetSize,
 		Expressions:         expressions,
 	}

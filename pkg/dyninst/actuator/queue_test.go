@@ -84,7 +84,7 @@ func TestQueue(t *testing.T) {
 		}
 		require.Equal(t, len(items), len(q.m))
 
-		for i := 0; i < len(items); i++ {
+		for i := range items {
 			item, ok := q.popFront()
 			require.True(t, ok)
 			require.Equal(t, items[i], item)

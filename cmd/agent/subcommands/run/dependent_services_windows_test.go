@@ -206,12 +206,10 @@ func TestStopDependentServicesJoinsStartupPass(t *testing.T) {
 	}
 
 	release := make(chan struct{})
-	dependentServicesStartup.Add(1)
-	go func() {
-		defer dependentServicesStartup.Done()
+	dependentServicesStartup.Go(func() {
 		<-release
 		record("startup pass finished")
-	}()
+	})
 
 	waiting := make(chan struct{})
 	joined := make(chan struct{})

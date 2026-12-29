@@ -45,69 +45,43 @@ var (
 		&manager.AllOf{
 			Selectors: []manager.ProbesSelector{
 				&manager.ProbeSelector{
-					ProbeIdentificationPair: manager.ProbeIdentificationPair{
-						EBPFFuncName: sslDoHandshakeProbe,
-					},
+					EBPFFuncName: sslDoHandshakeProbe,
 				},
 				&manager.ProbeSelector{
-					ProbeIdentificationPair: manager.ProbeIdentificationPair{
-						EBPFFuncName: sslDoHandshakeRetprobe,
-					},
+					EBPFFuncName: sslDoHandshakeRetprobe,
 				},
 				&manager.ProbeSelector{
-					ProbeIdentificationPair: manager.ProbeIdentificationPair{
-						EBPFFuncName: sslSetBioProbe,
-					},
+					EBPFFuncName: sslSetBioProbe,
 				},
 				&manager.ProbeSelector{
-					ProbeIdentificationPair: manager.ProbeIdentificationPair{
-						EBPFFuncName: sslSetFDProbe,
-					},
+					EBPFFuncName: sslSetFDProbe,
 				},
 				&manager.ProbeSelector{
-					ProbeIdentificationPair: manager.ProbeIdentificationPair{
-						EBPFFuncName: bioNewSocketProbe,
-					},
+					EBPFFuncName: bioNewSocketProbe,
 				},
 				&manager.ProbeSelector{
-					ProbeIdentificationPair: manager.ProbeIdentificationPair{
-						EBPFFuncName: bioNewSocketRetprobe,
-					},
+					EBPFFuncName: bioNewSocketRetprobe,
 				},
 				&manager.ProbeSelector{
-					ProbeIdentificationPair: manager.ProbeIdentificationPair{
-						EBPFFuncName: sslReadProbe,
-					},
+					EBPFFuncName: sslReadProbe,
 				},
 				&manager.ProbeSelector{
-					ProbeIdentificationPair: manager.ProbeIdentificationPair{
-						EBPFFuncName: nodejsSslReadRetprobe,
-					},
+					EBPFFuncName: nodejsSslReadRetprobe,
 				},
 				&manager.ProbeSelector{
-					ProbeIdentificationPair: manager.ProbeIdentificationPair{
-						EBPFFuncName: nodejsSslReadExRetprobe,
-					},
+					EBPFFuncName: nodejsSslReadExRetprobe,
 				},
 				&manager.ProbeSelector{
-					ProbeIdentificationPair: manager.ProbeIdentificationPair{
-						EBPFFuncName: sslWriteProbe,
-					},
+					EBPFFuncName: sslWriteProbe,
 				},
 				&manager.ProbeSelector{
-					ProbeIdentificationPair: manager.ProbeIdentificationPair{
-						EBPFFuncName: nodejsSslWriteRetprobe,
-					},
+					EBPFFuncName: nodejsSslWriteRetprobe,
 				},
 				&manager.ProbeSelector{
-					ProbeIdentificationPair: manager.ProbeIdentificationPair{
-						EBPFFuncName: nodejsSslWriteExRetprobe,
-					},
+					EBPFFuncName: nodejsSslWriteExRetprobe,
 				},
 				&manager.ProbeSelector{
-					ProbeIdentificationPair: manager.ProbeIdentificationPair{
-						EBPFFuncName: sslShutdownProbe,
-					},
+					EBPFFuncName: sslShutdownProbe,
 				},
 			},
 		},
@@ -119,74 +93,46 @@ var nodejsSpec = &protocols.ProtocolSpec{
 	Maps:    sharedLibrariesMaps,
 	Probes: []*manager.Probe{
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: "kprobe__tcp_sendmsg",
-			},
+			EBPFFuncName: "kprobe__tcp_sendmsg",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: sslDoHandshakeProbe,
-			},
+			EBPFFuncName: sslDoHandshakeProbe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: sslDoHandshakeRetprobe,
-			},
+			EBPFFuncName: sslDoHandshakeRetprobe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: sslSetBioProbe,
-			},
+			EBPFFuncName: sslSetBioProbe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: sslSetFDProbe,
-			},
+			EBPFFuncName: sslSetFDProbe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: bioNewSocketProbe,
-			},
+			EBPFFuncName: bioNewSocketProbe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: bioNewSocketRetprobe,
-			},
+			EBPFFuncName: bioNewSocketRetprobe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: sslReadProbe,
-			},
+			EBPFFuncName: sslReadProbe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: nodejsSslReadRetprobe,
-			},
+			EBPFFuncName: nodejsSslReadRetprobe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: nodejsSslReadExRetprobe,
-			},
+			EBPFFuncName: nodejsSslReadExRetprobe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: sslWriteProbe,
-			},
+			EBPFFuncName: sslWriteProbe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: nodejsSslWriteRetprobe,
-			},
+			EBPFFuncName: nodejsSslWriteRetprobe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: nodejsSslWriteExRetprobe,
-			},
+			EBPFFuncName: nodejsSslWriteExRetprobe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: sslShutdownProbe,
-			},
+			EBPFFuncName: sslShutdownProbe,
 		},
 	},
 }

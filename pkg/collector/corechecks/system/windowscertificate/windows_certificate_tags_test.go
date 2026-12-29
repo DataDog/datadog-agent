@@ -416,8 +416,8 @@ func TestPruneUncollectedFilterKeysDropsUnsupportedKeys(t *testing.T) {
 func tagValue(tags []string, key string) string {
 	prefix := key + ":"
 	for _, t := range tags {
-		if strings.HasPrefix(t, prefix) {
-			return strings.TrimPrefix(t, prefix)
+		if value, ok := strings.CutPrefix(t, prefix); ok {
+			return value
 		}
 	}
 	return ""

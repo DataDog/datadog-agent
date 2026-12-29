@@ -60,15 +60,13 @@ func Redis(stats map[redis.Key]*redis.RequestStats) []RequestSummary {
 			Truncated: k.Truncated,
 			KeyName:   k.KeyName.Get(),
 			Command:   k.Command.String(),
-			key: key{
-				Client: address{
-					IP:   clientAddr.String(),
-					Port: k.SrcPort,
-				},
-				Server: address{
-					IP:   serverAddr.String(),
-					Port: k.DstPort,
-				},
+			Client: address{
+				IP:   clientAddr.String(),
+				Port: k.SrcPort,
+			},
+			Server: address{
+				IP:   serverAddr.String(),
+				Port: k.DstPort,
 			},
 			ErrorToStats: make(map[int32]Stats, len(stats[k].ErrorToStats)),
 		}

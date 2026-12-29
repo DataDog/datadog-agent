@@ -17,7 +17,7 @@ import (
 // leaves at level 6 (one level deeper than arguments).
 func makeWideLeaves(n, leafSize int) []byte {
 	args := map[string]string{}
-	for i := 0; i < n; i++ {
+	for i := range n {
 		args[fmt.Sprintf("v%d", i)] = fmt.Sprintf(
 			`{"type":"T","data":%q}`, strings.Repeat("x", leafSize))
 	}
@@ -45,7 +45,7 @@ func makeDeepTree(fanout, depth int) []byte {
 		}
 		var b strings.Builder
 		b.WriteString(`{"type":"Inner","children":{`)
-		for i := 0; i < fanout; i++ {
+		for i := range fanout {
 			if i > 0 {
 				b.WriteByte(',')
 			}

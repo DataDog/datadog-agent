@@ -88,17 +88,13 @@ func NewDispatcher(reader, dropNotifyReader *ringbuf.Reader) *Dispatcher {
 	}
 	rt.flush.Cond = sync.NewCond(&sync.Mutex{})
 	rt.mu.sinks = make(map[ir.ProgramID]Sink)
-	rt.wg.Add(1)
-	go func() {
-		defer rt.wg.Done()
+	rt.wg.Go(func() {
 		_ = rt.run(shuttingDown)
-	}()
+	})
 	if dropNotifyReader != nil {
-		rt.wg.Add(1)
-		go func() {
-			defer rt.wg.Done()
+		rt.wg.Go(func() {
 			rt.runDropNotify(shuttingDown)
-		}()
+		})
 	}
 
 	return rt

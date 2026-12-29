@@ -612,7 +612,7 @@ func (s *EbpfProgramSuite) TestValidPathExistsInTheMemory() {
 
 			// Since we want to verify that the write _hasn't_ been detected, we need to try it multiple times
 			// to avoid race conditions.
-			for i := 0; i < 10; i++ {
+			for range 10 {
 				time.Sleep(100 * time.Millisecond)
 				// We can have events from other sources, but none should contain the paths we wrote
 				for _, event := range receivedEvents {

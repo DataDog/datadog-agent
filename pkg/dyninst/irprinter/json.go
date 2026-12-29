@@ -300,7 +300,7 @@ func newTypeMarshaler(typ reflect.Type) *typeMarshaler {
 			// Recurse into anonymous fields.
 			if field.Anonymous {
 				path := append(prefix, i)
-				path = path[:len(path):len(path)] // ensure appends realloc
+				path = slices.Clip(path) // ensure appends realloc
 				ft := field.Type
 				if ft.Kind() == reflect.Pointer {
 					ft = ft.Elem()
@@ -322,35 +322,35 @@ func newTypeMarshaler(typ reflect.Type) *typeMarshaler {
 
 // allTypes is the set of types that we know how to marshal.
 var allTypes = []reflect.Type{
-	reflect.TypeOf((*ir.ArrayType)(nil)),
-	reflect.TypeOf((*ir.BaseType)(nil)),
-	reflect.TypeOf((*ir.DurationType)(nil)),
-	reflect.TypeOf((*ir.TraceContextType)(nil)),
-	reflect.TypeOf((*ir.EventRootType)(nil)),
-	reflect.TypeOf((*ir.GoChannelType)(nil)),
-	reflect.TypeOf((*ir.GoEmptyInterfaceType)(nil)),
-	reflect.TypeOf((*ir.GoHMapBucketType)(nil)),
-	reflect.TypeOf((*ir.GoHMapHeaderType)(nil)),
-	reflect.TypeOf((*ir.GoInterfaceType)(nil)),
-	reflect.TypeOf((*ir.GoMapType)(nil)),
-	reflect.TypeOf((*ir.GoSliceDataType)(nil)),
-	reflect.TypeOf((*ir.GoSliceHeaderType)(nil)),
-	reflect.TypeOf((*ir.GoStringDataType)(nil)),
-	reflect.TypeOf((*ir.GoStringHeaderType)(nil)),
-	reflect.TypeOf((*ir.GoSubroutineType)(nil)),
-	reflect.TypeOf((*ir.GoSwissMapGroupsType)(nil)),
-	reflect.TypeOf((*ir.GoSwissMapHeaderType)(nil)),
-	reflect.TypeOf((*ir.GoFilteredSliceType)(nil)),
-	reflect.TypeOf((*ir.GoFilteredSliceDataType)(nil)),
-	reflect.TypeOf((*ir.GoFilteredMapType)(nil)),
-	reflect.TypeOf((*ir.GoFilteredMapDataType)(nil)),
-	reflect.TypeOf((*ir.GoTimeType)(nil)),
-	reflect.TypeOf((*ir.PointerType)(nil)),
-	reflect.TypeOf((*ir.StructureType)(nil)),
-	reflect.TypeOf((*ir.GoContextImplementationType)(nil)),
-	reflect.TypeOf((*ir.DDTraceSpanType)(nil)),
-	reflect.TypeOf((*ir.VoidPointerType)(nil)),
-	reflect.TypeOf((*ir.UnresolvedPointeeType)(nil)),
+	reflect.TypeFor[*ir.ArrayType](),
+	reflect.TypeFor[*ir.BaseType](),
+	reflect.TypeFor[*ir.DurationType](),
+	reflect.TypeFor[*ir.TraceContextType](),
+	reflect.TypeFor[*ir.EventRootType](),
+	reflect.TypeFor[*ir.GoChannelType](),
+	reflect.TypeFor[*ir.GoEmptyInterfaceType](),
+	reflect.TypeFor[*ir.GoHMapBucketType](),
+	reflect.TypeFor[*ir.GoHMapHeaderType](),
+	reflect.TypeFor[*ir.GoInterfaceType](),
+	reflect.TypeFor[*ir.GoMapType](),
+	reflect.TypeFor[*ir.GoSliceDataType](),
+	reflect.TypeFor[*ir.GoSliceHeaderType](),
+	reflect.TypeFor[*ir.GoStringDataType](),
+	reflect.TypeFor[*ir.GoStringHeaderType](),
+	reflect.TypeFor[*ir.GoSubroutineType](),
+	reflect.TypeFor[*ir.GoSwissMapGroupsType](),
+	reflect.TypeFor[*ir.GoSwissMapHeaderType](),
+	reflect.TypeFor[*ir.GoFilteredSliceType](),
+	reflect.TypeFor[*ir.GoFilteredSliceDataType](),
+	reflect.TypeFor[*ir.GoFilteredMapType](),
+	reflect.TypeFor[*ir.GoFilteredMapDataType](),
+	reflect.TypeFor[*ir.GoTimeType](),
+	reflect.TypeFor[*ir.PointerType](),
+	reflect.TypeFor[*ir.StructureType](),
+	reflect.TypeFor[*ir.GoContextImplementationType](),
+	reflect.TypeFor[*ir.DDTraceSpanType](),
+	reflect.TypeFor[*ir.VoidPointerType](),
+	reflect.TypeFor[*ir.UnresolvedPointeeType](),
 }
 
 var typeMarshalers map[reflect.Type]*typeMarshaler

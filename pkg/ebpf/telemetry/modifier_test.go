@@ -29,14 +29,12 @@ func TestModifierAppliesMultipleTimes(t *testing.T) {
 	collector := NewEBPFErrorsCollector()
 
 	numTries := 4 // Just to be sure
-	for i := 0; i < numTries; i++ {
+	for i := range numTries {
 		// Init the manager
 		mgr := &manager.Manager{
 			Probes: []*manager.Probe{
 				{
-					ProbeIdentificationPair: manager.ProbeIdentificationPair{
-						EBPFFuncName: "kprobe__vfs_open",
-					},
+					EBPFFuncName: "kprobe__vfs_open",
 				},
 			},
 			Maps: []*manager.Map{
@@ -56,9 +54,7 @@ func TestModifierAppliesMultipleTimes(t *testing.T) {
 			opts.RemoveRlimit = true
 			opts.ActivatedProbes = []manager.ProbesSelector{
 				&manager.ProbeSelector{
-					ProbeIdentificationPair: manager.ProbeIdentificationPair{
-						EBPFFuncName: "kprobe__vfs_open",
-					},
+					EBPFFuncName: "kprobe__vfs_open",
 				},
 			}
 

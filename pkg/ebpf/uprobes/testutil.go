@@ -175,7 +175,7 @@ func checkIfEventually(condition func() bool, checkInterval time.Duration, check
 // otherwise it will retry the same thing again. If the condition is not met
 // after maxRetries, it will fail the test.
 func waitAndRetryIfFail(t *testing.T, setupFunc func(), testFunc func() bool, retryCleanup func(testSuccess bool), maxRetries int, checkInterval time.Duration, maxSingleCheckTime time.Duration, msgAndArgs ...interface{}) {
-	for i := 0; i < maxRetries; i++ {
+	for range maxRetries {
 		if setupFunc != nil {
 			setupFunc()
 		}

@@ -23,7 +23,6 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/DataDog/datadog-agent/pkg/dyninst/ir"
-	procinfo "github.com/DataDog/datadog-agent/pkg/dyninst/process"
 	"github.com/DataDog/datadog-agent/pkg/dyninst/rcjson"
 )
 
@@ -215,7 +214,7 @@ func (pts *propertyTestState) generateProcessUpdate() event {
 	var updates []ProcessUpdate
 	var removals []ProcessID
 
-	for i := 0; i < numUpdates; i++ {
+	for range numUpdates {
 		choice := pts.rng.Float64()
 		switch {
 		case choice < 0.5: // 50% chance of creating new process
@@ -224,22 +223,18 @@ func (pts *propertyTestState) generateProcessUpdate() event {
 
 			numProbes := pts.rng.Intn(3) + 1 // 1-3 probes
 			var probes []ir.ProbeDefinition
-			for j := 0; j < numProbes; j++ {
+			for j := range numProbes {
 				probe := &rcjson.LogProbe{
-					LogProbeCommon: rcjson.LogProbeCommon{
-						ProbeCommon: rcjson.ProbeCommon{
-							ID: fmt.Sprintf(
-								"probe_%d_%d", pts.processIDCounter, j,
-							),
-							Version:  pts.rng.Intn(5) + 1,
-							Where:    &rcjson.Where{MethodName: "main"},
-							Tags:     []string{"test"},
-							Language: "go",
-						},
-						Template: "test log message",
-						Segments: rcjson.SegmentList{
-							rcjson.StringSegment("test log message"),
-						},
+					ID: fmt.Sprintf(
+						"probe_%d_%d", pts.processIDCounter, j,
+					),
+					Version:  pts.rng.Intn(5) + 1,
+					Where:    &rcjson.Where{MethodName: "main"},
+					Tags:     []string{"test"},
+					Language: "go",
+					Template: "test log message",
+					Segments: rcjson.SegmentList{
+						rcjson.StringSegment("test log message"),
 					},
 				}
 				probes = append(probes, probe)
@@ -247,12 +242,10 @@ func (pts *propertyTestState) generateProcessUpdate() event {
 
 			service := serviceNames[pts.rng.Intn(len(serviceNames))]
 			updates = append(updates, ProcessUpdate{
-				Info: procinfo.Info{
-					ProcessID: processID,
-					Service:   service,
-					Executable: Executable{
-						Path: fmt.Sprintf("/usr/bin/app_%d", pts.processIDCounter),
-					},
+				ProcessID: processID,
+				Service:   service,
+				Executable: Executable{
+					Path: fmt.Sprintf("/usr/bin/app_%d", pts.processIDCounter),
 				},
 				Probes: probes,
 			})
@@ -268,30 +261,24 @@ func (pts *propertyTestState) generateProcessUpdate() event {
 				// versions/IDs).
 				numProbes := pts.rng.Intn(4) // 0-3 probes, 0 means removal
 				var probes []ir.ProbeDefinition
-				for j := 0; j < numProbes; j++ {
+				for j := range numProbes {
 					probe := &rcjson.SnapshotProbe{
-						LogProbeCommon: rcjson.LogProbeCommon{
-							ProbeCommon: rcjson.ProbeCommon{
-								ID: fmt.Sprintf(
-									"probe_%d_%d_updated", processID.PID, j,
-								),
-								Version: pts.rng.Intn(5) + 1,
-								Where:   &rcjson.Where{MethodName: "main"},
-								Tags:    []string{"test", "updated"},
+						ID: fmt.Sprintf(
+							"probe_%d_%d_updated", processID.PID, j,
+						),
+						Version: pts.rng.Intn(5) + 1,
+						Where:   &rcjson.Where{MethodName: "main"},
+						Tags:    []string{"test", "updated"},
 
-								Language: "go",
-							},
-						},
+						Language: "go",
 					}
 					probes = append(probes, probe)
 				}
 
 				updates = append(updates, ProcessUpdate{
-					Info: procinfo.Info{
-						ProcessID:  processID,
-						Executable: existingProcess.executable,
-					},
-					Probes: probes,
+					ProcessID:  processID,
+					Executable: existingProcess.executable,
+					Probes:     probes,
 				})
 			}
 
@@ -342,7 +329,7 @@ func (pts *propertyTestState) maybeGenerateMissingTypes() event {
 	}
 	numTypes := pts.rng.Intn(3) + 1
 	var types []string
-	for i := 0; i < numTypes; i++ {
+	for range numTypes {
 		types = append(types, missingTypeNames[pts.rng.Intn(len(missingTypeNames))])
 	}
 	return eventMissingTypesReported{

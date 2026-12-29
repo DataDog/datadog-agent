@@ -22,7 +22,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/pkg/dyninst/object"
-	"github.com/DataDog/datadog-agent/pkg/dyninst/process"
 	"github.com/DataDog/datadog-agent/pkg/dyninst/testprogs"
 )
 
@@ -118,7 +117,7 @@ func TestSymdbManagerUpload(t *testing.T) {
 
 	// Create runtime ID for testing
 	runtimeID := procRuntimeID{
-		ID:           process.ID{PID: 12345},
+		PID:          12345,
 		service:      "test_service",
 		environment:  "test_env",
 		version:      "1.0.0",
@@ -217,7 +216,7 @@ func testSymdbManagerCancellation(t *testing.T, useStop bool) {
 	t.Cleanup(manager.stop)
 	// Create a dummy runtime ID
 	runtimeID := procRuntimeID{
-		ID:          process.ID{PID: 12345},
+		PID:         12345,
 		service:     "test_service",
 		environment: "test_env",
 		version:     "1.0.0",
@@ -400,7 +399,7 @@ func TestSymdbManagerRespectsPersistentCache(t *testing.T) {
 
 			// Create runtime ID for testing.
 			runtimeID := procRuntimeID{
-				ID:          process.ID{PID: pid},
+				PID:         pid,
 				service:     "test_service",
 				environment: "test_env",
 				version:     "1.0.0",
@@ -478,7 +477,7 @@ func TestSymdbManagerRetryOnNetworkError(t *testing.T) {
 	t.Cleanup(manager.stop)
 
 	runtimeID := procRuntimeID{
-		ID:          process.ID{PID: 12345},
+		PID:         12345,
 		service:     "test_service",
 		environment: "test_env",
 		version:     "1.0.0",

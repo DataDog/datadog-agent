@@ -29,14 +29,12 @@ func newWorkerPool(size int) (*workerPool, error) {
 		jobs: make(chan func()),
 	}
 
-	for i := 0; i < size; i++ {
-		pool.waitGroup.Add(1)
-		go func() {
-			defer pool.waitGroup.Done()
+	for range size {
+		pool.waitGroup.Go(func() {
 			for f := range pool.jobs {
 				f()
 			}
-		}()
+		})
 	}
 
 	return pool, nil

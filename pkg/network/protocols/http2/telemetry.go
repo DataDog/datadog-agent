@@ -116,7 +116,7 @@ func (t *HTTP2Telemetry) Sub(other HTTP2Telemetry) *HTTP2Telemetry {
 func computePathSizeBucketDifferences(pathSizeBucket, otherPathSizeBucket [PathBucketsCount + 1]uint64) [PathBucketsCount + 1]uint64 {
 	var result [PathBucketsCount + 1]uint64
 
-	for i := 0; i < PathBucketsCount+1; i++ {
+	for i := range PathBucketsCount + 1 {
 		result[i] = pathSizeBucket[i] - otherPathSizeBucket[i]
 	}
 

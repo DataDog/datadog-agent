@@ -62,7 +62,7 @@ func processEnviron(pid int32, procRoot string) map[string]string {
 		return nil
 	}
 	env := make(map[string]string)
-	for _, entry := range bytes.Split(data, []byte{0}) {
+	for entry := range bytes.SplitSeq(data, []byte{0}) {
 		if key, value, ok := bytes.Cut(entry, []byte{'='}); ok {
 			env[string(key)] = string(value)
 		}

@@ -236,9 +236,8 @@ func (r *ContainerizedFmapperRunner) GetTargetPid(_ *testing.T) int {
 // Stop terminates the target container
 func (r *ContainerizedFmapperRunner) Stop(t *testing.T) {
 	err := exec.Command("docker", "rm", "-f", r.containerName).Run()
-	var exitErr *exec.ExitError
 	stderr := ""
-	if errors.As(err, &exitErr) {
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 		stderr = string(exitErr.Stderr)
 	}
 	assert.NoError(t, err, "failed to kill container: %s", stderr)
@@ -458,13 +457,13 @@ func loadAttacherTestConfigs() {
 				LibraryNameRegex: regexp.MustCompile(`libssl.so`),
 				Targets:          AttachToSharedLibraries,
 				ProbesSelector: []manager.ProbesSelector{
-					&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: "uprobe__SSL_connect"}},
+					&manager.ProbeSelector{EBPFFuncName: "uprobe__SSL_connect"},
 				},
 			},
 			{
 				Targets: AttachToExecutable,
 				ProbesSelector: []manager.ProbesSelector{
-					&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: "uprobe__main"}},
+					&manager.ProbeSelector{EBPFFuncName: "uprobe__main"},
 				},
 				ProbeOptionsOverride: map[string]ProbeOptions{
 					"uprobe__main": {

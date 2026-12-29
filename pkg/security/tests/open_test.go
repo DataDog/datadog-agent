@@ -666,7 +666,7 @@ func BenchmarkOpenNoKprobe(b *testing.B) {
 func createFolder(current string, filesPerFolder, maxDepth int) error {
 	os.MkdirAll(current, 0777)
 
-	for i := 0; i < filesPerFolder; i++ {
+	for i := range filesPerFolder {
 		f, err := os.Create(path.Join(current, fmt.Sprintf("file%d", i)))
 		if err != nil {
 			return err

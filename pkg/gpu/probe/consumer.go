@@ -91,7 +91,7 @@ func newCudaEventConsumerTelemetry(tm telemetry.Component) *cudaEventConsumerTel
 	events := tm.NewCounter(subsystem, "events", []string{"event_type"}, "Number of processed CUDA events received by the consumer")
 	eventCounterByType := make(map[gpuebpf.CudaEventType]telemetry.SimpleCounter)
 
-	for i := 0; i < int(gpuebpf.CudaEventTypeCount); i++ {
+	for i := range int(gpuebpf.CudaEventTypeCount) {
 		eventType := gpuebpf.CudaEventType(i)
 		eventCounterByType[eventType] = events.WithTags(map[string]string{"event_type": eventType.String()})
 	}
@@ -134,9 +134,7 @@ func (c *cudaEventConsumer) Start() {
 // and sends their PIDs through the processExitChannel. This avoids blocking the main
 // consumer loop with process scanning.
 func (c *cudaEventConsumer) startProcessChecker() {
-	c.wg.Add(1)
-	go func() {
-		defer c.wg.Done()
+	c.wg.Go(func() {
 		processSync := time.NewTicker(c.deps.cfg.ScanProcessesInterval)
 		defer processSync.Stop()
 
@@ -148,7 +146,7 @@ func (c *cudaEventConsumer) startProcessChecker() {
 				c.checkClosedProcesses()
 			}
 		}
-	}()
+	})
 }
 
 // startMainLoop starts the main consumer loop goroutine that processes CUDA events

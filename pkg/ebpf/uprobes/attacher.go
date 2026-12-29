@@ -654,8 +654,7 @@ func (ua *UprobeAttacher) shouldLogRegistryError(err error) bool {
 		return true
 	}
 
-	var unknownErr *utils.UnknownAttachmentError
-	if errors.As(err, &unknownErr) {
+	if _, ok := errors.AsType[*utils.UnknownAttachmentError](err); ok {
 		return ua.attachLimiter.ShouldLog()
 	}
 

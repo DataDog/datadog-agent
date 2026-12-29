@@ -30,7 +30,7 @@ func genValueTree(r *rand.Rand, maxDepth int) string {
 	n := 1 + r.Intn(3)
 	var b strings.Builder
 	fmt.Fprintf(&b, `{"type":%q,"fields":{`, t)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		if i > 0 {
 			b.WriteByte(',')
 		}
@@ -45,7 +45,7 @@ func genValueTree(r *rand.Rand, maxDepth int) string {
 func genSnapshot(r *rand.Rand) []byte {
 	nArgs := 1 + r.Intn(8)
 	args := map[string]string{}
-	for i := 0; i < nArgs; i++ {
+	for i := range nArgs {
 		args[fmt.Sprintf("arg%d", i)] = genValueTree(r, 1+r.Intn(4))
 	}
 	return []byte(envelope(args))
@@ -54,7 +54,7 @@ func genSnapshot(r *rand.Rand) []byte {
 func TestProperty_PruneInvariants(t *testing.T) {
 	const iterations = 1000
 	r := rand.New(rand.NewSource(0xCAFEBABE))
-	for i := 0; i < iterations; i++ {
+	for i := range iterations {
 		input := genSnapshot(r)
 		// Pick a random budget somewhere between "fast path" and "so
 		// tight even the envelope won't fit".

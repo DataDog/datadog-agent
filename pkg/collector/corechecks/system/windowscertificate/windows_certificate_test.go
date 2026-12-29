@@ -725,9 +725,8 @@ days_critical: 5`)
 	// Assert that Gauge gets a non-empty certificate_thumbprint tag
 	m.On("Gauge", "windows_certificate.days_remaining", mock.AnythingOfType("float64"), "", mock.MatchedBy(func(tags []string) bool {
 		for _, tag := range tags {
-			if strings.HasPrefix(tag, "certificate_thumbprint:") {
-				val := strings.TrimPrefix(tag, "certificate_thumbprint:")
-				return len(val) == 40 // SHA1 hex
+			if thumbprint, ok := strings.CutPrefix(tag, "certificate_thumbprint:"); ok {
+				return len(thumbprint) == 40 // SHA1 hex
 			}
 		}
 		return false

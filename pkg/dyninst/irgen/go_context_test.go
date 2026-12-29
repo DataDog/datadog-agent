@@ -17,25 +17,19 @@ import (
 
 func TestAnnotateSpecialGoTypesContextValueCtx(t *testing.T) {
 	contextIface := &ir.GoInterfaceType{
-		TypeCommon: ir.TypeCommon{
-			ID:       1,
-			Name:     "context.Context",
-			ByteSize: 16,
-		},
+		ID:       1,
+		Name:     "context.Context",
+		ByteSize: 16,
 	}
 	anyIface := &ir.GoEmptyInterfaceType{
-		TypeCommon: ir.TypeCommon{
-			ID:       2,
-			Name:     "any",
-			ByteSize: 16,
-		},
+		ID:       2,
+		Name:     "any",
+		ByteSize: 16,
 	}
 	valueCtx := &ir.StructureType{
-		TypeCommon: ir.TypeCommon{
-			ID:       3,
-			Name:     "context.valueCtx",
-			ByteSize: 48,
-		},
+		ID:       3,
+		Name:     "context.valueCtx",
+		ByteSize: 48,
 		RawFields: []ir.Field{
 			{Name: "Context", Offset: 0, Type: contextIface},
 			{Name: "key", Offset: 16, Type: anyIface},
@@ -70,27 +64,21 @@ func TestAnnotateSpecialGoTypesContextValueCtx(t *testing.T) {
 // walk.
 func TestAnnotateSpecialGoTypesNonChainContextImpl(t *testing.T) {
 	writerIface := &ir.GoInterfaceType{
-		TypeCommon: ir.TypeCommon{
-			ID:       1,
-			Name:     "io.Writer",
-			ByteSize: 16,
-		},
+		ID:       1,
+		Name:     "io.Writer",
+		ByteSize: 16,
 	}
 	intType := &ir.BaseType{
-		TypeCommon: ir.TypeCommon{
-			ID:       2,
-			Name:     "int",
-			ByteSize: 8,
-		},
+		ID:       2,
+		Name:     "int",
+		ByteSize: 8,
 	}
 	// A context implementation with no context.Context field and no key/value
 	// payload, so it is not a chain link.
 	impl := &ir.StructureType{
-		TypeCommon: ir.TypeCommon{
-			ID:       3,
-			Name:     "example.RequestContext",
-			ByteSize: 24,
-		},
+		ID:       3,
+		Name:     "example.RequestContext",
+		ByteSize: 24,
 		RawFields: []ir.Field{
 			{Name: "w", Offset: 0, Type: writerIface},
 			{Name: "n", Offset: 16, Type: intType},
@@ -121,44 +109,34 @@ func TestAnnotateSpecialGoTypesNonChainContextImpl(t *testing.T) {
 
 func TestAnnotateSpecialGoTypesDDTraceSpan(t *testing.T) {
 	u64 := &ir.BaseType{
-		TypeCommon: ir.TypeCommon{
-			ID:       1,
-			Name:     "uint64",
-			ByteSize: 8,
-		},
+		ID:       1,
+		Name:     "uint64",
+		ByteSize: 8,
 	}
 	traceID := &ir.ArrayType{
-		TypeCommon: ir.TypeCommon{
-			ID:       2,
-			Name:     "[16]uint8",
-			ByteSize: 16,
-		},
+		ID:       2,
+		Name:     "[16]uint8",
+		ByteSize: 16,
 	}
 	spanContext := &ir.StructureType{
-		TypeCommon: ir.TypeCommon{
-			ID:       3,
-			Name:     "github.com/DataDog/dd-trace-go/v2/ddtrace/tracer.SpanContext",
-			ByteSize: 32,
-		},
+		ID:       3,
+		Name:     "github.com/DataDog/dd-trace-go/v2/ddtrace/tracer.SpanContext",
+		ByteSize: 32,
 		RawFields: []ir.Field{
 			{Name: "traceID", Offset: 8, Type: traceID},
 			{Name: "spanID", Offset: 24, Type: u64},
 		},
 	}
 	spanContextPtr := &ir.PointerType{
-		TypeCommon: ir.TypeCommon{
-			ID:       4,
-			Name:     "*github.com/DataDog/dd-trace-go/v2/ddtrace/tracer.SpanContext",
-			ByteSize: 8,
-		},
-		Pointee: spanContext,
+		ID:       4,
+		Name:     "*github.com/DataDog/dd-trace-go/v2/ddtrace/tracer.SpanContext",
+		ByteSize: 8,
+		Pointee:  spanContext,
 	}
 	span := &ir.StructureType{
-		TypeCommon: ir.TypeCommon{
-			ID:       5,
-			Name:     "github.com/DataDog/dd-trace-go/v2/ddtrace/tracer.Span",
-			ByteSize: 80,
-		},
+		ID:       5,
+		Name:     "github.com/DataDog/dd-trace-go/v2/ddtrace/tracer.Span",
+		ByteSize: 80,
 		RawFields: []ir.Field{
 			{Name: "spanID", Offset: 16, Type: u64},
 			{Name: "traceID", Offset: 24, Type: u64},
@@ -189,11 +167,9 @@ func TestAnnotateSpecialGoTypesDDTraceSpan(t *testing.T) {
 
 func TestTypeContainsGoContextHandlesPlaceholders(t *testing.T) {
 	st := &ir.StructureType{
-		TypeCommon: ir.TypeCommon{
-			ID:       1,
-			Name:     "partial",
-			ByteSize: 8,
-		},
+		ID:       1,
+		Name:     "partial",
+		ByteSize: 8,
 		RawFields: []ir.Field{{
 			Name:   "field",
 			Offset: 0,

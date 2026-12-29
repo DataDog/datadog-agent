@@ -21,8 +21,8 @@ import (
 )
 
 func randomCookieConn(r *rand.Rand) network.ConnectionStats {
-	c := network.ConnectionStats{Cookie: r.Uint64()}
-	c.Pid = r.Uint32()
+	c := network.ConnectionStats{Cookie: r.Uint64(),
+		Pid: r.Uint32()}
 	c.SPort, c.DPort = uint16(r.Intn(65536)), uint16(r.Intn(65536))
 	c.Type = network.ConnectionType(r.Intn(2))
 	if r.Intn(2) == 0 {
@@ -45,7 +45,7 @@ func TestCookieHashMatchesStreamingHash(t *testing.T) {
 	r := rand.New(rand.NewSource(1))
 	h := newCookieHasher()
 	keyBuf := make([]byte, network.ConnectionByteKeyMaxLen)
-	for i := 0; i < 100000; i++ {
+	for range 100000 {
 		c := randomCookieConn(r)
 
 		ref := murmur3.New64()

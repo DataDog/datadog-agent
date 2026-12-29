@@ -330,16 +330,8 @@ func TestProcessContext(t *testing.T) {
 				t.Error("not able to get args")
 			}
 
-			contains := func(s string) bool {
-				for _, arg := range strings.Split(args.(string), " ") {
-					if s == arg {
-						return true
-					}
-				}
-				return false
-			}
-
-			if !contains("-al") || !contains("--password") || !contains("--custom") {
+			argList := strings.Split(args.(string), " ")
+			if !slices.Contains(argList, "-al") || !slices.Contains(argList, "--password") || !slices.Contains(argList, "--custom") {
 				t.Error("arg not found")
 			}
 
@@ -349,16 +341,9 @@ func TestProcessContext(t *testing.T) {
 				t.Error("not able to get envs")
 			}
 
-			contains = func(s string) bool {
-				for _, env := range envs.([]string) {
-					if strings.Contains(env, s) {
-						return true
-					}
-				}
-				return false
-			}
-
-			if !contains("LD_LIBRARY_PATH") {
+			if !slices.ContainsFunc(envs.([]string), func(env string) bool {
+				return strings.Contains(env, "LD_LIBRARY_PATH")
+			}) {
 				t.Errorf("env not found: %v", event)
 			}
 
@@ -2818,7 +2803,7 @@ func TestProcessEnrichLongArgsOnMatch(t *testing.T) {
 				"PATH=" + os.Getenv("PATH"),
 				envMarker + "=1",
 			}
-			for i := 0; i < sharedconsts.MaxArgsEnvsSize*2; i++ {
+			for i := range sharedconsts.MaxArgsEnvsSize * 2 {
 				envp = append(envp, fmt.Sprintf("DD_CWS_FILLER_%04d=%s", i, utils.RandString(64)))
 			}
 

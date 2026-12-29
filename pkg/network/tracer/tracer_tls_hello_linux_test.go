@@ -3156,7 +3156,7 @@ func clientHelloWithExtensions(fillers int, versions []uint16) []byte {
 		extensions = binary.BigEndian.AppendUint16(extensions, uint16(len(data)))
 		extensions = append(extensions, data...)
 	}
-	for i := 0; i < fillers; i++ {
+	for i := range fillers {
 		// GREASE values have the form 0x?a?a; alternate them with unassigned types.
 		typ := uint16(0xfe00 + i)
 		if i%2 == 0 {
@@ -3292,7 +3292,7 @@ func serverHelloWithVersions(legacy, selected, cipherSuite uint16) []byte {
 // serverHelloFillers returns n empty extensions of unassigned types, for a ServerHello.
 func serverHelloFillers(n int) []byte {
 	var fillers []byte
-	for i := 0; i < n; i++ {
+	for i := range n {
 		fillers = append(fillers, tlsExtension(uint16(0xfe00+i), nil)...)
 	}
 	return fillers

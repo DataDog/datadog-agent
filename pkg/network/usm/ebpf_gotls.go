@@ -84,29 +84,19 @@ var goTLSSpec = &protocols.ProtocolSpec{
 	},
 	Probes: []*manager.Probe{
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: connReadProbe,
-			},
+			EBPFFuncName: connReadProbe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: connReadRetProbe,
-			},
+			EBPFFuncName: connReadRetProbe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: connWriteProbe,
-			},
+			EBPFFuncName: connWriteProbe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: connWriteRetProbe,
-			},
+			EBPFFuncName: connWriteRetProbe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: connCloseProbe,
-			},
+			EBPFFuncName: connCloseProbe,
 		},
 	},
 }
@@ -138,11 +128,11 @@ func newGoTLS(mgr *manager.Manager, c *config.Config) (protocols.Protocol, error
 			ProbesSelector: []manager.ProbesSelector{
 				&manager.AllOf{
 					Selectors: []manager.ProbesSelector{
-						&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: connReadProbe}},
-						&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: connReadRetProbe}},
-						&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: connWriteProbe}},
-						&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: connWriteRetProbe}},
-						&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: connCloseProbe}},
+						&manager.ProbeSelector{EBPFFuncName: connReadProbe},
+						&manager.ProbeSelector{EBPFFuncName: connReadRetProbe},
+						&manager.ProbeSelector{EBPFFuncName: connWriteProbe},
+						&manager.ProbeSelector{EBPFFuncName: connWriteRetProbe},
+						&manager.ProbeSelector{EBPFFuncName: connCloseProbe},
 					},
 				},
 			},

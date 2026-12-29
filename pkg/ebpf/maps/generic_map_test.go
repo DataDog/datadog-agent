@@ -215,7 +215,7 @@ func TestBatchIterWhileUpdated(t *testing.T) {
 		// want to make sure that the iterator doesn't crash or run into an infinite
 		// loop
 		if numElements%uint32(updateEachElements) == 0 {
-			for i := uint32(0); i < numsToPut; i++ {
+			for i := range numsToPut {
 				oldKey := i + uint32(updatesDone)*10
 				newKey := i + uint32(updatesDone+1)*10
 				require.NoError(t, m.Delete(&oldKey))
@@ -255,7 +255,7 @@ func TestIteratePerCPUMaps(t *testing.T) {
 	numsToPut := []uint32{0, 100, 200, 300, 400, 500}
 	for _, num := range numsToPut {
 		entries := make([]uint32, nbCpus)
-		for i := 0; i < nbCpus; i++ {
+		for i := range nbCpus {
 			entries[i] = num + uint32(i)
 		}
 		require.NoError(t, m.Put(&num, &entries))
@@ -273,7 +273,7 @@ func TestIteratePerCPUMaps(t *testing.T) {
 		numElements++
 		foundElements[k] = true
 
-		for i := 0; i < nbCpus; i++ {
+		for i := range nbCpus {
 			require.Equal(t, k+uint32(i), entries[i])
 		}
 	}
@@ -464,7 +464,7 @@ func TestBatchDelete(t *testing.T) {
 
 	numsToDelete := uint32(10)
 	toDelete := make([]uint32, numsToDelete)
-	for i := uint32(0); i < numsToDelete; i++ {
+	for i := range numsToDelete {
 		toDelete[i] = i
 	}
 	deleted, err := m.BatchDelete(toDelete)
@@ -485,7 +485,7 @@ func TestBatchDelete(t *testing.T) {
 	}
 
 	require.Equal(t, numsToPut-numsToDelete, numElements)
-	for i := uint32(0); i < numsToPut; i++ {
+	for i := range numsToPut {
 		require.Equal(t, foundElements[i], i >= numsToDelete)
 	}
 }
@@ -505,7 +505,7 @@ func TestBatchUpdate(t *testing.T) {
 	numsToCreate := uint32(90)
 	toCreateKeys := make([]uint32, numsToCreate)
 	toCreateValues := make([]uint32, numsToCreate)
-	for i := uint32(0); i < numsToCreate; i++ {
+	for i := range numsToCreate {
 		toCreateKeys[i] = i
 		toCreateValues[i] = i
 	}
@@ -527,7 +527,7 @@ func TestBatchUpdate(t *testing.T) {
 	}
 
 	require.Equal(t, numsToCreate, numElements)
-	for i := uint32(0); i < numsToCreate; i++ {
+	for i := range numsToCreate {
 		require.True(t, foundElements[i])
 	}
 }

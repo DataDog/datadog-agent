@@ -41,7 +41,7 @@ func BenchmarkIsAllowedEventID(b *testing.B) {
 		b.Run(fmt.Sprintf("MatchEventID_%d", n), func(b *testing.B) {
 			// build a filter with n elements
 			f := &eventIDFilter{eventIDs: make([]int, n)}
-			for i := 0; i < n; i++ {
+			for i := range n {
 				f.eventIDs[i] = i
 			}
 			b.ResetTimer()

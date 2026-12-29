@@ -28,12 +28,12 @@ type batchReader struct {
 func newBatchReader(offsetManager *offsetManager, batchMap *maps.GenericMap[batchKey, Batch], numCPUs int) (*batchReader, error) {
 	// initialize eBPF maps
 	batch := new(Batch)
-	for i := 0; i < numCPUs; i++ {
+	for i := range numCPUs {
 		// Ring buffer events don't have CPU information, so we associate each
 		// batch entry with a CPU during startup. This information is used by
 		// the code that does the batch offset tracking.
 		batch.Cpu = uint16(i)
-		for j := 0; j < batchPagesPerCPU; j++ {
+		for j := range batchPagesPerCPU {
 			key := &batchKey{Cpu: batch.Cpu, Num: uint16(j)}
 			err := batchMap.Put(key, batch)
 			if err != nil {

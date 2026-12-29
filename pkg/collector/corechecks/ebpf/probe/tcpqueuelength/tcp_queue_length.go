@@ -61,14 +61,14 @@ func NewTracer(cfg *ebpf.Config) (*Tracer, error) {
 func startTCPQueueLengthProbe(buf bytecode.AssetReader, managerOptions manager.Options) (*Tracer, error) {
 	m := &manager.Manager{
 		Probes: []*manager.Probe{
-			{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: "kprobe__tcp_recvmsg", UID: "tcpq"}},
-			{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: "kretprobe__tcp_recvmsg", UID: "tcpq"}},
-			{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: "kprobe__tcp_sendmsg", UID: "tcpq"}},
-			{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: "kretprobe__tcp_sendmsg", UID: "tcpq"}},
-			{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: "tcp_recvmsg_entry", UID: "tcpq"}},
-			{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: "tcp_recvmsg_exit", UID: "tcpq"}},
-			{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: "tcp_sendmsg_entry", UID: "tcpq"}},
-			{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: "tcp_sendmsg_exit", UID: "tcpq"}},
+			{EBPFFuncName: "kprobe__tcp_recvmsg", UID: "tcpq"},
+			{EBPFFuncName: "kretprobe__tcp_recvmsg", UID: "tcpq"},
+			{EBPFFuncName: "kprobe__tcp_sendmsg", UID: "tcpq"},
+			{EBPFFuncName: "kretprobe__tcp_sendmsg", UID: "tcpq"},
+			{EBPFFuncName: "tcp_recvmsg_entry", UID: "tcpq"},
+			{EBPFFuncName: "tcp_recvmsg_exit", UID: "tcpq"},
+			{EBPFFuncName: "tcp_sendmsg_entry", UID: "tcpq"},
+			{EBPFFuncName: "tcp_sendmsg_exit", UID: "tcpq"},
 		},
 		Maps: []*manager.Map{
 			{Name: "tcp_queue_stats"},
@@ -147,7 +147,7 @@ func (t *Tracer) GetAndFlush() model.TCPQueueLengthStats {
 	for it.Next(&statsKey, &statsValue) {
 		cgroupName := unix.ByteSliceToString(statsKey.Cgroup[:])
 		max := model.TCPQueueLengthStatsValue{}
-		for cpu := 0; cpu < nbCpus; cpu++ {
+		for cpu := range nbCpus {
 			if statsValue[cpu].Read_buffer_max_usage > max.ReadBufferMaxUsage {
 				max.ReadBufferMaxUsage = statsValue[cpu].Read_buffer_max_usage
 			}

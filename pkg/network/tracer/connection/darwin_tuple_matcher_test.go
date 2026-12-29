@@ -133,14 +133,12 @@ func TestDarwinUnmatchedTuplesExpiresAndBounds(t *testing.T) {
 
 func testDarwinIndexedConnection(cookie uint64, source string, sport uint16, dest string, dport uint16) *network.ConnectionStats {
 	return &network.ConnectionStats{
-		ConnectionTuple: network.ConnectionTuple{
-			Source: processutil.Address{Addr: netip.MustParseAddr(source)},
-			Dest:   processutil.Address{Addr: netip.MustParseAddr(dest)},
-			SPort:  sport,
-			DPort:  dport,
-			Type:   network.TCP,
-			Family: network.AFINET,
-		},
+		Source: processutil.Address{Addr: netip.MustParseAddr(source)},
+		Dest:   processutil.Address{Addr: netip.MustParseAddr(dest)},
+		SPort:  sport,
+		DPort:  dport,
+		Type:   network.TCP,
+		Family: network.AFINET,
 		Cookie: cookie,
 	}
 }

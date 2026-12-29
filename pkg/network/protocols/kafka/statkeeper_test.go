@@ -93,10 +93,10 @@ func TestProcessKafkaTransactions(t *testing.T) {
 
 	const numOfTopics = 10
 	topicNamePrefix := "test-topic"
-	for i := 0; i < numOfTopics; i++ {
+	for i := range numOfTopics {
 		topicName := topicNamePrefix + strconv.Itoa(i)
 
-		for j := 0; j < 10; j++ {
+		for j := range 10 {
 			errorCode := j % 5
 			latency := time.Duration(j%5+1) * time.Millisecond
 			tx := generateKafkaTransaction(sourceIP, destIP, sourcePort, destPort, topicName, int8(errorCode), uint32(10), latency)
@@ -109,7 +109,7 @@ func TestProcessKafkaTransactions(t *testing.T) {
 	assert.Equal(t, numOfTopics, len(stats))
 	for key, stats := range stats {
 		assert.Equal(t, topicNamePrefix, key.TopicName.Get()[:len(topicNamePrefix)])
-		for i := 0; i < 5; i++ {
+		for i := range 5 {
 			s := stats.ErrorCodeToStat[int32(i)]
 			require.NotNil(t, s)
 			assert.Equal(t, 20, s.Count)

@@ -30,9 +30,9 @@ func TestDarwinPacketAnalyzerDerivesOnlyPacketEvidence(t *testing.T) {
 	require.Equal(t, network.OUTGOING, analysis.direction)
 
 	payload := &layers.TCP{
-		Seq:       101,
-		ACK:       true,
-		BaseLayer: layers.BaseLayer{Payload: []byte("payload")},
+		Seq:     101,
+		ACK:     true,
+		Payload: []byte("payload"),
 	}
 	analyzer.process(1, true, false, payload)
 	analysis = analyzer.process(1, true, false, payload)
@@ -77,7 +77,7 @@ func TestDarwinPrefixAssemblerWindow(t *testing.T) {
 
 	t.Run("Bytes-Past-Window-Dropped", func(t *testing.T) {
 		var assembler darwinPrefixAssembler
-		for index := 0; index < 8; index++ {
+		for index := range 8 {
 			assembler.add(1000+uint32(index*mss), segment(index))
 		}
 		require.True(t, assembler.truncated)
@@ -165,7 +165,7 @@ func TestDarwinPrefixAssemblerWindow(t *testing.T) {
 		require.True(t, assembler.add(start, []byte("hello")))
 		// The stream advances through the whole sequence space, in steps under half of it.
 		seq := start
-		for step := 0; step < 4; step++ {
+		for range 4 {
 			seq += 1 << 30
 			assembler.add(seq, []byte("x"))
 		}
@@ -202,7 +202,7 @@ func TestDarwinPrefixAssemblerWindow(t *testing.T) {
 		require.True(t, assembler.truncated)
 		require.Nil(t, assembler.buffer)
 		// The stream wraps, and later bytes land in the gap: they are not its first segment.
-		for step := 0; step < 4; step++ {
+		for range 4 {
 			seq += 1 << 30
 			require.False(t, assembler.add(seq, segment(2)))
 		}
@@ -239,7 +239,7 @@ func TestDarwinPrefixAssemblerWindow(t *testing.T) {
 	t.Run("Range-Limit", func(t *testing.T) {
 		var assembler darwinPrefixAssembler
 		assembler.anchor(0)
-		for index := 0; index < 2*darwinSegmentLimit; index++ {
+		for index := range 2 * darwinSegmentLimit {
 			assembler.add(uint32(2*index+1), []byte{1})
 		}
 		require.Len(t, assembler.ranges, darwinSegmentLimit)
@@ -258,9 +258,9 @@ func TestDarwinPacketAnalyzerClassifiesOnlyWhenPrefixGrows(t *testing.T) {
 	analyzer := newDarwinPacketAnalyzer(10)
 	request := []byte("GET / HTTP/1.1\r\nHost: example.com\r\n\r\n")
 	analysis := analyzer.process(3, true, false, &layers.TCP{
-		Seq:       100,
-		ACK:       true,
-		BaseLayer: layers.BaseLayer{Payload: request},
+		Seq:     100,
+		ACK:     true,
+		Payload: request,
 	})
 	require.Equal(t, protocols.HTTP, analysis.protocolStack.Application)
 
@@ -269,7 +269,7 @@ func TestDarwinPacketAnalyzerClassifiesOnlyWhenPrefixGrows(t *testing.T) {
 	analyzer.mu.Unlock()
 	require.Equal(t, 1, classified)
 
-	for i := 0; i < 8; i++ {
+	for range 8 {
 		analysis = analyzer.process(3, true, false, &layers.TCP{Seq: 100 + uint32(len(request)), ACK: true})
 		require.Equal(t, protocols.HTTP, analysis.protocolStack.Application)
 	}
@@ -421,10 +421,10 @@ func TestDarwinPacketAnalyzerMalformedServerHelloAcrossSegments(t *testing.T) {
 
 	analyzer := newDarwinPacketAnalyzer(10)
 	analyzer.process(6, true, false, &layers.TCP{Seq: 99, SYN: true})
-	analysis := analyzer.process(6, false, false, &layers.TCP{Seq: 1000, ACK: true, BaseLayer: layers.BaseLayer{Payload: hello[:split]}})
+	analysis := analyzer.process(6, false, false, &layers.TCP{Seq: 1000, ACK: true, Payload: hello[:split]})
 	require.Equal(t, partial, analysis.tlsTags)
 
-	analysis = analyzer.process(6, false, false, &layers.TCP{Seq: 1000 + uint32(split), ACK: true, BaseLayer: layers.BaseLayer{Payload: hello[split:]}})
+	analysis = analyzer.process(6, false, false, &layers.TCP{Seq: 1000 + uint32(split), ACK: true, Payload: hello[split:]})
 	require.Equal(t, protocols.TLS, analysis.protocolStack.Encryption)
 	require.Equal(t, partial, analysis.tlsTags)
 }
@@ -449,7 +449,7 @@ func TestDarwinPacketAnalyzerServerFlightLargerThanPrefix(t *testing.T) {
 	var analysis darwinPacketAnalysis
 	for offset := 0; offset < len(flight); offset += mss {
 		segment := flight[offset:min(offset+mss, len(flight))]
-		analysis = analyzer.process(4, false, false, &layers.TCP{Seq: 1000 + uint32(offset), ACK: true, BaseLayer: layers.BaseLayer{Payload: segment}})
+		analysis = analyzer.process(4, false, false, &layers.TCP{Seq: 1000 + uint32(offset), ACK: true, Payload: segment})
 		require.Equal(t, protocols.TLS, analysis.protocolStack.Encryption, "after the segment at %d", offset)
 		require.Equal(t, tlstags.Tags{ChosenVersion: tls.VersionTLS12, CipherSuite: tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256}, analysis.tlsTags)
 	}
@@ -465,14 +465,14 @@ func TestDarwinPacketAnalyzerServerFlightLargerThanPrefix(t *testing.T) {
 func TestDarwinPacketAnalyzerSYNWithData(t *testing.T) {
 	hello := testDarwinClientHello()
 	analyzer := newDarwinPacketAnalyzer(10)
-	analysis := analyzer.process(8, true, false, &layers.TCP{Seq: 99, SYN: true, BaseLayer: layers.BaseLayer{Payload: hello}})
+	analysis := analyzer.process(8, true, false, &layers.TCP{Seq: 99, SYN: true, Payload: hello})
 	require.Equal(t, protocols.TLS, analysis.protocolStack.Encryption)
 	require.Equal(t, tlstags.OfferedTLSVersion12|tlstags.OfferedTLSVersion13, analysis.tlsTags.OfferedVersions)
 
 	analyzer.mu.Lock()
 	classified := analyzer.flows[8].classifyCount
 	analyzer.mu.Unlock()
-	analyzer.process(8, true, false, &layers.TCP{Seq: 100, ACK: true, BaseLayer: layers.BaseLayer{Payload: hello}})
+	analyzer.process(8, true, false, &layers.TCP{Seq: 100, ACK: true, Payload: hello})
 	analyzer.mu.Lock()
 	require.Equal(t, classified, analyzer.flows[8].classifyCount)
 	analyzer.mu.Unlock()
@@ -484,7 +484,7 @@ func TestDarwinPacketAnalyzerRangeLimitStopsClassify(t *testing.T) {
 	analyzer := newDarwinPacketAnalyzer(10)
 	analyzer.process(9, true, false, &layers.TCP{Seq: 99, SYN: true})
 	send := func(offset int) {
-		analyzer.process(9, true, false, &layers.TCP{Seq: 100 + uint32(offset), ACK: true, BaseLayer: layers.BaseLayer{Payload: []byte{1}}})
+		analyzer.process(9, true, false, &layers.TCP{Seq: 100 + uint32(offset), ACK: true, Payload: []byte{1}})
 	}
 	classifyCount := func() int {
 		analyzer.mu.Lock()
@@ -492,7 +492,7 @@ func TestDarwinPacketAnalyzerRangeLimitStopsClassify(t *testing.T) {
 		return analyzer.flows[9].classifyCount
 	}
 	// Disjoint one-byte segments, none at the start of the stream
-	for index := 0; index < darwinSegmentLimit; index++ {
+	for index := range darwinSegmentLimit {
 		send(2*index + 1)
 	}
 	analyzer.mu.Lock()
@@ -513,9 +513,9 @@ func TestDarwinPacketAnalyzerClassifyBoundedForWindowMoves(t *testing.T) {
 	analyzer := newDarwinPacketAnalyzer(10)
 	const moves = 4 * darwinSegmentLimit
 	var analysis darwinPacketAnalysis
-	for index := 0; index < moves; index++ {
+	for index := range moves {
 		seq := uint32(1_000_000 - index*len(hello))
-		analysis = analyzer.process(13, true, false, &layers.TCP{Seq: seq, ACK: true, BaseLayer: layers.BaseLayer{Payload: hello}})
+		analysis = analyzer.process(13, true, false, &layers.TCP{Seq: seq, ACK: true, Payload: hello})
 	}
 	require.Equal(t, protocols.TLS, analysis.protocolStack.Encryption)
 	analyzer.mu.Lock()
@@ -534,7 +534,7 @@ func TestDarwinPacketAnalyzerClassifyBoundedForSmallSegments(t *testing.T) {
 		var analysis darwinPacketAnalysis
 		for offset := 0; offset < len(data); offset += size {
 			analysis = analyzer.process(cookie, outgoing, false, &layers.TCP{
-				Seq: 100 + uint32(offset), ACK: true, BaseLayer: layers.BaseLayer{Payload: data[offset:min(offset+size, len(data))]},
+				Seq: 100 + uint32(offset), ACK: true, Payload: data[offset:min(offset+size, len(data))],
 			})
 		}
 		return analysis
@@ -614,7 +614,7 @@ func TestDarwinPacketAnalyzerServerFlightFirstSegmentLast(t *testing.T) {
 			var analysis darwinPacketAnalysis
 			for _, offset := range offsets {
 				segment := flight[offset:min(offset+mss, len(flight))]
-				analysis = analyzer.process(7, false, false, &layers.TCP{Seq: 1000 + uint32(offset), ACK: true, BaseLayer: layers.BaseLayer{Payload: segment}})
+				analysis = analyzer.process(7, false, false, &layers.TCP{Seq: 1000 + uint32(offset), ACK: true, Payload: segment})
 				if offset != 0 {
 					require.Equal(t, protocols.Unknown, analysis.protocolStack.Encryption)
 				}
@@ -659,7 +659,7 @@ func TestDarwinPacketAnalyzerServerFlightPastWindowFirst(t *testing.T) {
 			var analysis darwinPacketAnalysis
 			for _, offset := range offsets {
 				segment := flight[offset:min(offset+mss, len(flight))]
-				analysis = analyzer.process(10, false, false, &layers.TCP{Seq: 1000 + uint32(offset), ACK: true, BaseLayer: layers.BaseLayer{Payload: segment}})
+				analysis = analyzer.process(10, false, false, &layers.TCP{Seq: 1000 + uint32(offset), ACK: true, Payload: segment})
 			}
 			require.True(t, analysis.prefixTruncate)
 			if !synAck {
@@ -697,9 +697,9 @@ func TestDarwinPacketAnalyzerClientHelloStalledAfterSupportedVersions(t *testing
 	analyzer := newDarwinPacketAnalyzer(10)
 	analyzer.process(11, true, false, &layers.TCP{Seq: 99, SYN: true})
 	var analysis darwinPacketAnalysis
-	for index := 0; index < 3; index++ {
+	for index := range 3 {
 		segment := hello[index*mss : (index+1)*mss]
-		analysis = analyzer.process(11, true, false, &layers.TCP{Seq: 100 + uint32(index*mss), ACK: true, BaseLayer: layers.BaseLayer{Payload: segment}})
+		analysis = analyzer.process(11, true, false, &layers.TCP{Seq: 100 + uint32(index*mss), ACK: true, Payload: segment})
 	}
 	require.Equal(t, protocols.TLS, analysis.protocolStack.Encryption)
 	require.Equal(t, tlstags.OfferedTLSVersion12|tlstags.OfferedTLSVersion13, analysis.tlsTags.OfferedVersions)
@@ -716,7 +716,7 @@ func TestDarwinPacketAnalyzerInitialSequenceNumbers(t *testing.T) {
 			analyzer := newDarwinPacketAnalyzer(10)
 			analyzer.process(12, true, false, &layers.TCP{Seq: isn, SYN: true})
 			send := func(offset int, payload []byte) darwinPacketAnalysis {
-				return analyzer.process(12, true, false, &layers.TCP{Seq: isn + 1 + uint32(offset), ACK: true, BaseLayer: layers.BaseLayer{Payload: payload}})
+				return analyzer.process(12, true, false, &layers.TCP{Seq: isn + 1 + uint32(offset), ACK: true, Payload: payload})
 			}
 			closed := func() bool {
 				analyzer.mu.Lock()
@@ -784,15 +784,15 @@ func TestDarwinPacketAnalyzerPostQuantumClientHello(t *testing.T) {
 			analyzer.process(5, true, false, &layers.TCP{Seq: 99, SYN: true})
 			seq := func(index int) uint32 { return 100 + uint32(index*1448) }
 
-			analysis := analyzer.process(5, true, false, &layers.TCP{Seq: seq(2), ACK: true, BaseLayer: layers.BaseLayer{Payload: segments[2]}})
+			analysis := analyzer.process(5, true, false, &layers.TCP{Seq: seq(2), ACK: true, Payload: segments[2]})
 			require.Equal(t, protocols.Unknown, analysis.protocolStack.Encryption)
 
-			analysis = analyzer.process(5, true, false, &layers.TCP{Seq: seq(0), ACK: true, BaseLayer: layers.BaseLayer{Payload: segments[0]}})
+			analysis = analyzer.process(5, true, false, &layers.TCP{Seq: seq(0), ACK: true, Payload: segments[0]})
 			require.Equal(t, protocols.TLS, analysis.protocolStack.Encryption)
 			// supported_versions is past the gap, and the TLS 1.2 legacy version is not an offer.
 			require.True(t, analysis.tlsTags.IsEmpty(), "tags: %+v", analysis.tlsTags)
 
-			analysis = analyzer.process(5, true, false, &layers.TCP{Seq: seq(1), ACK: true, BaseLayer: layers.BaseLayer{Payload: segments[1]}})
+			analysis = analyzer.process(5, true, false, &layers.TCP{Seq: seq(1), ACK: true, Payload: segments[1]})
 			require.Equal(t, tlstags.OfferedTLSVersion12|tlstags.OfferedTLSVersion13, analysis.tlsTags.OfferedVersions)
 			require.False(t, analysis.prefixTruncate)
 		})
@@ -821,7 +821,7 @@ func TestClassifyDarwinTLSClientHelloLargerThanPrefix(t *testing.T) {
 func TestClassifyDarwinTLSClientHelloManyExtensions(t *testing.T) {
 	// More extensions than the eBPF parser walks before supported_versions
 	extensions := make([][]byte, 0, 41)
-	for i := 0; i < 40; i++ {
+	for i := range 40 {
 		extensions = append(extensions, testDarwinExtension(uint16(0x1000+i), nil))
 	}
 	extensions = append(extensions, testDarwinClientSupportedVersionsExtension(tls.VersionTLS13))
@@ -1165,7 +1165,7 @@ func TestClassifyDarwinTLSTruncatedClientHello(t *testing.T) {
 			hello := testDarwinClientHelloWithSession(sessionLength, testDarwinClientSupportedVersionsExtension(tls.VersionTLS13, tls.VersionTLS12))
 			_, tags := classifyDarwinPrefix(hello)
 			require.Equal(t, tlstags.OfferedTLSVersion12|tlstags.OfferedTLSVersion13, tags.OfferedVersions)
-			for length := 0; length < len(hello); length++ {
+			for length := range hello {
 				var stack protocols.Stack
 				var tags tlstags.Tags
 				require.NotPanics(t, func() {
@@ -1277,8 +1277,8 @@ func TestDarwinPacketAnalyzerTLSAlert(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			analyzer := newDarwinPacketAnalyzer(10)
-			analyzer.process(1, true, false, &layers.TCP{Seq: 100, ACK: true, BaseLayer: layers.BaseLayer{Payload: tt.outgoing}})
-			analysis := analyzer.process(1, false, false, &layers.TCP{Seq: 500, ACK: true, BaseLayer: layers.BaseLayer{Payload: tt.incoming}})
+			analyzer.process(1, true, false, &layers.TCP{Seq: 100, ACK: true, Payload: tt.outgoing})
+			analysis := analyzer.process(1, false, false, &layers.TCP{Seq: 500, ACK: true, Payload: tt.incoming})
 			require.Equal(t, tt.want, analysis.tlsTags.AlertDescription)
 		})
 	}
@@ -1321,14 +1321,14 @@ func TestDarwinPacketAnalyzerTLSAlertAfterLargeServerFlight(t *testing.T) {
 			}
 
 			analyzer := newDarwinPacketAnalyzer(10)
-			analyzer.process(1, true, false, &layers.TCP{Seq: 100, ACK: true, BaseLayer: layers.BaseLayer{Payload: testDarwinClientHello()}})
+			analyzer.process(1, true, false, &layers.TCP{Seq: 100, ACK: true, Payload: testDarwinClientHello()})
 			seq := uint32(500)
 			for start := 0; start < len(flight); start += mss {
 				segment := flight[start:min(start+mss, len(flight))]
-				analyzer.process(1, false, false, &layers.TCP{Seq: seq, ACK: true, BaseLayer: layers.BaseLayer{Payload: segment}})
+				analyzer.process(1, false, false, &layers.TCP{Seq: seq, ACK: true, Payload: segment})
 				seq += uint32(len(segment))
 			}
-			analysis := analyzer.process(1, false, false, &layers.TCP{Seq: seq, ACK: true, BaseLayer: layers.BaseLayer{Payload: alert}})
+			analysis := analyzer.process(1, false, false, &layers.TCP{Seq: seq, ACK: true, Payload: alert})
 			require.Equal(t, tt.want, analysis.tlsTags.AlertDescription)
 		})
 	}
@@ -1705,9 +1705,9 @@ func testDarwinProcessServerFlight(cookie uint64, data []byte, size int, reverse
 	var analysis darwinPacketAnalysis
 	for _, i := range order {
 		analysis = analyzer.process(cookie, false, false, &layers.TCP{
-			Seq:       isn + offsets[i],
-			ACK:       true,
-			BaseLayer: layers.BaseLayer{Payload: segments[i]},
+			Seq:     isn + offsets[i],
+			ACK:     true,
+			Payload: segments[i],
 		})
 	}
 	analyzer.mu.Lock()
@@ -1848,9 +1848,9 @@ func TestDarwinPacketAnalyzerTagsLegacyVersionFromRecord(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			analyzer := newDarwinPacketAnalyzer(10)
 			analysis := analyzer.process(4, true, false, &layers.TCP{
-				Seq:       1000,
-				ACK:       true,
-				BaseLayer: layers.BaseLayer{Payload: testDarwinRecord(tlsApplicationData, tt.version, 48)},
+				Seq:     1000,
+				ACK:     true,
+				Payload: testDarwinRecord(tlsApplicationData, tt.version, 48),
 			})
 			require.Equal(t, tt.encryption, analysis.protocolStack.Encryption)
 			require.Equal(t, tt.chosen, analysis.tlsTags.ChosenVersion)
@@ -1863,14 +1863,14 @@ func TestDarwinPacketAnalyzerTagsLegacyVersionFromRecord(t *testing.T) {
 func TestDarwinPacketAnalyzerHelloVersionWinsOverRecord(t *testing.T) {
 	analyzer := newDarwinPacketAnalyzer(10)
 	analyzer.process(5, false, false, &layers.TCP{
-		Seq:       5000,
-		ACK:       true,
-		BaseLayer: layers.BaseLayer{Payload: testDarwinServerHello()},
+		Seq:     5000,
+		ACK:     true,
+		Payload: testDarwinServerHello(),
 	})
 	analysis := analyzer.process(5, true, false, &layers.TCP{
-		Seq:       1000,
-		ACK:       true,
-		BaseLayer: layers.BaseLayer{Payload: testDarwinRecord(tlsApplicationData, tls.VersionTLS10, 48)},
+		Seq:     1000,
+		ACK:     true,
+		Payload: testDarwinRecord(tlsApplicationData, tls.VersionTLS10, 48),
 	})
 	require.Equal(t, protocols.TLS, analysis.protocolStack.Encryption)
 	require.Equal(t, uint16(tls.VersionTLS13), analysis.tlsTags.ChosenVersion)
@@ -1879,7 +1879,7 @@ func TestDarwinPacketAnalyzerHelloVersionWinsOverRecord(t *testing.T) {
 func TestDarwinFlowKeepsAlertOnlyOnTLSFlows(t *testing.T) {
 	alert := []byte{21, 3, 3, 0, 2, 2, 70}
 	send := func(analyzer *darwinPacketAnalyzer, outgoing bool, seq uint32, payload []byte) darwinPacketAnalysis {
-		return analyzer.process(1, outgoing, false, &layers.TCP{Seq: seq, ACK: true, BaseLayer: layers.BaseLayer{Payload: payload}})
+		return analyzer.process(1, outgoing, false, &layers.TCP{Seq: seq, ACK: true, Payload: payload})
 	}
 
 	rejected := newDarwinPacketAnalyzer(10)
@@ -1916,8 +1916,8 @@ func BenchmarkDarwinPacketAnalyzerSmallSegments(b *testing.B) {
 				analyzer.process(1, false, false, &layers.TCP{Seq: 999, SYN: true, ACK: true})
 				for offset := 0; offset < len(data); offset += size {
 					payload := data[offset:min(offset+size, len(data))]
-					analyzer.process(1, true, false, &layers.TCP{Seq: 100 + uint32(offset), ACK: true, BaseLayer: layers.BaseLayer{Payload: payload}})
-					analyzer.process(1, false, false, &layers.TCP{Seq: 1000 + uint32(offset), ACK: true, BaseLayer: layers.BaseLayer{Payload: payload}})
+					analyzer.process(1, true, false, &layers.TCP{Seq: 100 + uint32(offset), ACK: true, Payload: payload})
+					analyzer.process(1, false, false, &layers.TCP{Seq: 1000 + uint32(offset), ACK: true, Payload: payload})
 				}
 				classifications = analyzer.flows[1].classifyCount
 			}

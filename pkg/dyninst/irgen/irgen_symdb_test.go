@@ -127,12 +127,8 @@ func collectFunctionProbes(
 		// Method probe (probe on the function entry). "a_method_" prefix
 		// sorts before "z_line_" so paired probes stay below uint16.
 		probes = append(probes, &rcjson.SnapshotProbe{
-			LogProbeCommon: rcjson.LogProbeCommon{
-				ProbeCommon: rcjson.ProbeCommon{
-					ID:    fmt.Sprintf("a_method_%010d", nextID),
-					Where: &rcjson.Where{MethodName: fn.QualifiedName},
-				},
-			},
+			ID:    fmt.Sprintf("a_method_%010d", nextID),
+			Where: &rcjson.Where{MethodName: fn.QualifiedName},
 		})
 		nextID++
 		methodCount++
@@ -141,15 +137,11 @@ func collectFunctionProbes(
 		for _, lr := range fn.InjectibleLines {
 			for line := lr[0]; line <= lr[1]; line++ {
 				probes = append(probes, &rcjson.SnapshotProbe{
-					LogProbeCommon: rcjson.LogProbeCommon{
-						ProbeCommon: rcjson.ProbeCommon{
-							ID: fmt.Sprintf("z_line_%010d", nextID),
-							Where: &rcjson.Where{
-								MethodName: fn.QualifiedName,
-								SourceFile: fn.File,
-								Lines:      []string{strconv.Itoa(int(line))},
-							},
-						},
+					ID: fmt.Sprintf("z_line_%010d", nextID),
+					Where: &rcjson.Where{
+						MethodName: fn.QualifiedName,
+						SourceFile: fn.File,
+						Lines:      []string{strconv.Itoa(int(line))},
 					},
 				})
 				nextID++

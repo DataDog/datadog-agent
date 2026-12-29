@@ -288,11 +288,9 @@ func NewLibpcapSource(opts ...Option) (*LibpcapSource, error) {
 		return nil, errors.New("no eligible network interfaces found for packet capture")
 	}
 
-	ps.bgWg.Add(1)
-	go func() {
-		defer ps.bgWg.Done()
+	ps.bgWg.Go(func() {
 		ps.refreshLocalAddrs()
-	}()
+	})
 
 	log.Infof("created libpcap source on %d interfaces, snaplen=%d", len(ps.interfaces), snapLen)
 	log.Debugf("capturing on interfaces: %v", slices.Collect(maps.Keys(ps.interfaces)))

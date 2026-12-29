@@ -381,7 +381,7 @@ func TestPreemptNestingDepth(t *testing.T) {
 
 		payload := []byte("preempt")
 		awaitDepth(t, depths, softirqDepth, func() {
-			for i := 0; i < 16; i++ {
+			for range 16 {
 				_, _ = conn.WriteTo(payload, conn.LocalAddr())
 			}
 		})

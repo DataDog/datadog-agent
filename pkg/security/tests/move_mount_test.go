@@ -11,6 +11,7 @@ package tests
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -231,8 +232,8 @@ func newTestEnvironment(private bool, mountDir string) (env *MountEnvironment, r
 }
 
 func (r *MountEnvironment) UnmountAll() {
-	for i := len(r.tounmount) - 1; i >= 0; i-- {
-		unix.Unmount(r.tounmount[i], syscall.MNT_DETACH)
+	for _, v := range slices.Backward(r.tounmount) {
+		unix.Unmount(v, syscall.MNT_DETACH)
 	}
 	if r.fsmountfd > 0 {
 		unix.Close(r.fsmountfd)

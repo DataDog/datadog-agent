@@ -66,21 +66,21 @@ func metricProbe(id, kind, name string, tags []string, valueKind reflect.Kind) *
 		rootType.Expressions = []*ir.RootExpression{{
 			Kind: ir.RootExpressionKindMetricValue,
 			Expression: ir.Expression{Type: &ir.BaseType{
-				GoTypeAttributes: ir.GoTypeAttributes{GoKind: valueKind},
+				GoKind: valueKind,
 			}},
 		}}
 	}
 	return &ir.Probe{
 		ProbeDefinition: &rcjson.MetricProbe{
-			ProbeCommon: rcjson.ProbeCommon{ID: id, Tags: tags},
-			Kind:        kind,
-			MetricName:  name,
+			ID: id, Tags: tags,
+			Kind:       kind,
+			MetricName: name,
 		},
 		Instances: []ir.ProbeInstance{{
 			Events: []*ir.Event{{Kind: ir.EventKindEntry, Type: rootType}},
 		}},
 		GaugeValueEncoding: ir.MetricEncoding(&ir.BaseType{
-			GoTypeAttributes: ir.GoTypeAttributes{GoKind: valueKind},
+			GoKind: valueKind,
 		}),
 	}
 }
@@ -100,7 +100,7 @@ func TestMetricsReporter(t *testing.T) {
 		metricProbe("calls", "COUNT", "orders.calls", []string{"team:checkout"}, reflect.Invalid),
 		// Not a metric probe; ignored.
 		{ProbeDefinition: &rcjson.LogProbe{
-			LogProbeCommon: rcjson.LogProbeCommon{ProbeCommon: rcjson.ProbeCommon{ID: "log"}},
+			ID: "log",
 		}},
 		metricProbe("latency", "GAUGE", "orders latency|ms", nil, reflect.Float64),
 	}}

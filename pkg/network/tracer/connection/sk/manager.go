@@ -29,10 +29,8 @@ func initManager(mgr *ddebpf.Manager) {
 	}
 	for funcName := range programs {
 		p := &manager.Probe{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: funcName,
-				UID:          probeUID,
-			},
+			EBPFFuncName: funcName,
+			UID:          probeUID,
 		}
 		if strings.HasSuffix(funcName, "_sockops") || strings.HasSuffix(funcName, "_cgroup") {
 			cpath, err := findCgroupPath()

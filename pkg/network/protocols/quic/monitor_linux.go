@@ -244,11 +244,9 @@ func (m *Monitor) Start() {
 		return now-int64(v.Updated) > ttl.Nanoseconds()
 	})
 	m.started = true
-	m.wg.Add(1)
-	go func() {
-		defer m.wg.Done()
+	m.wg.Go(func() {
 		m.run()
-	}()
+	})
 }
 
 // Stop closes the perf reader and waits for the reading goroutine to exit.

@@ -73,15 +73,12 @@ func (s *HTTP2Suite) TestFormatHTTP2Stats() {
 	}
 
 	in := &network.Connections{
-		BufferedData: network.BufferedData{
-			Conns: []network.ConnectionStats{
-				{ConnectionTuple: network.ConnectionTuple{
-					Source: localhost,
-					Dest:   localhost,
-					SPort:  clientPort,
-					DPort:  serverPort,
-				}},
-			},
+		Conns: []network.ConnectionStats{
+			{
+				Source: localhost,
+				Dest:   localhost,
+				SPort:  clientPort,
+				DPort:  serverPort},
 		},
 		USMData: network.USMProtocolsData{
 			HTTP2: map[http.Key]*http.RequestStats{
@@ -144,13 +141,10 @@ func (s *HTTP2Suite) TestFormatHTTP2StatsDiscoveryMode() {
 	stats.AddDiscoveryRequest(500, latencyNs, 0, nil)
 
 	in := &network.Connections{
-		BufferedData: network.BufferedData{
-			Conns: []network.ConnectionStats{
-				{ConnectionTuple: network.ConnectionTuple{
-					Source: localhost, Dest: localhost,
-					SPort: clientPort, DPort: serverPort,
-				}},
-			},
+		Conns: []network.ConnectionStats{
+			{
+				Source: localhost, Dest: localhost,
+				SPort: clientPort, DPort: serverPort},
 		},
 		USMData: network.USMProtocolsData{HTTP2: map[http.Key]*http.RequestStats{key: stats}},
 	}
@@ -197,13 +191,10 @@ func (s *HTTP2Suite) TestFormatHTTP2StatsDiscoveryModeTags() {
 	stats.AddDiscoveryRequest(200, 1_000_000.0, tagGnuTLS, common.NewStringSet("env:test"))
 
 	in := &network.Connections{
-		BufferedData: network.BufferedData{
-			Conns: []network.ConnectionStats{
-				{ConnectionTuple: network.ConnectionTuple{
-					Source: localhost, Dest: localhost,
-					SPort: clientPort, DPort: serverPort,
-				}},
-			},
+		Conns: []network.ConnectionStats{
+			{
+				Source: localhost, Dest: localhost,
+				SPort: clientPort, DPort: serverPort},
 		},
 		USMData: network.USMProtocolsData{HTTP2: map[http.Key]*http.RequestStats{key: stats}},
 	}
@@ -252,15 +243,12 @@ func (s *HTTP2Suite) TestFormatHTTP2StatsByPath() {
 	)
 
 	payload := &network.Connections{
-		BufferedData: network.BufferedData{
-			Conns: []network.ConnectionStats{
-				{ConnectionTuple: network.ConnectionTuple{
-					Source: util.AddressFromString("10.1.1.1"),
-					Dest:   util.AddressFromString("10.2.2.2"),
-					SPort:  60000,
-					DPort:  80,
-				}},
-			},
+		Conns: []network.ConnectionStats{
+			{
+				Source: util.AddressFromString("10.1.1.1"),
+				Dest:   util.AddressFromString("10.2.2.2"),
+				SPort:  60000,
+				DPort:  80},
 		},
 		USMData: network.USMProtocolsData{
 			HTTP2: map[http.Key]*http.RequestStats{
@@ -303,20 +291,18 @@ func (s *HTTP2Suite) TestHTTP2IDCollisionRegression() {
 	http2Stats := http.NewRequestStats()
 	assert := assert.New(t)
 	connections := []network.ConnectionStats{
-		{ConnectionTuple: network.ConnectionTuple{
+		{
 			Source: util.AddressFromString("1.1.1.1"),
 			SPort:  60000,
 			Dest:   util.AddressFromString("2.2.2.2"),
 			DPort:  80,
-			Pid:    1,
-		}},
-		{ConnectionTuple: network.ConnectionTuple{
+			Pid:    1},
+		{
 			Source: util.AddressFromString("1.1.1.1"),
 			SPort:  60000,
 			Dest:   util.AddressFromString("2.2.2.2"),
 			DPort:  80,
-			Pid:    2,
-		}},
+			Pid:    2},
 	}
 
 	httpKey := http.NewKey(
@@ -331,9 +317,7 @@ func (s *HTTP2Suite) TestHTTP2IDCollisionRegression() {
 	http2Stats.AddRequest(104, 1.0, 0, nil)
 
 	in := &network.Connections{
-		BufferedData: network.BufferedData{
-			Conns: connections,
-		},
+		Conns: connections,
 		USMData: network.USMProtocolsData{
 			HTTP2: map[http.Key]*http.RequestStats{
 				httpKey: http2Stats,
@@ -367,20 +351,18 @@ func (s *HTTP2Suite) TestHTTP2LocalhostScenario() {
 	cliport := uint16(6000)
 	serverport := uint16(80)
 	connections := []network.ConnectionStats{
-		{ConnectionTuple: network.ConnectionTuple{
+		{
 			Source: util.AddressFromString("127.0.0.1"),
 			SPort:  cliport,
 			Dest:   util.AddressFromString("127.0.0.1"),
 			DPort:  serverport,
-			Pid:    1,
-		}},
-		{ConnectionTuple: network.ConnectionTuple{
+			Pid:    1},
+		{
 			Source: util.AddressFromString("127.0.0.1"),
 			SPort:  serverport,
 			Dest:   util.AddressFromString("127.0.0.1"),
 			DPort:  cliport,
-			Pid:    2,
-		}},
+			Pid:    2},
 	}
 
 	http2Stats := http.NewRequestStats()
@@ -396,9 +378,7 @@ func (s *HTTP2Suite) TestHTTP2LocalhostScenario() {
 	http2Stats.AddRequest(103, 1.0, 0, nil)
 
 	in := &network.Connections{
-		BufferedData: network.BufferedData{
-			Conns: connections,
-		},
+		Conns: connections,
 		USMData: network.USMProtocolsData{
 			HTTP2: map[http.Key]*http.RequestStats{
 				httpKey: http2Stats,

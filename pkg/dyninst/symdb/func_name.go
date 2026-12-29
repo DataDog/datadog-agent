@@ -291,8 +291,8 @@ func unescapeSymbol(name string) (string, error) {
 // replaced.
 func prefixToPath(s string) (string, bool, error) {
 	// Short-circuit the common case.
-	percent := strings.IndexByte(s, '%')
-	if percent == -1 {
+	found := strings.Contains(s, "%")
+	if !found {
 		return s, false, nil
 	}
 

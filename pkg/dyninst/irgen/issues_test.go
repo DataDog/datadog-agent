@@ -61,20 +61,16 @@ func TestMissingProbeIssue(t *testing.T) {
 	obj, err := object.OpenElfFileWithDwarf(bin)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, obj.Close()) }()
-	probes = probes[:len(probes):len(probes)] // so appends realloc
+	probes = slices.Clip(probes) // so appends realloc
 
 	t.Run("TargetNotFoundInBinary", func(t *testing.T) {
 		probesWithNonExistent := append(probes,
 			&rcjson.SnapshotProbe{
-				LogProbeCommon: rcjson.LogProbeCommon{
-					ProbeCommon: rcjson.ProbeCommon{
-						ID: "non_existent_probe",
-						Where: &rcjson.Where{
-							MethodName: "main.doesNotExist",
-						},
-						Type: rcjson.TypeLogProbe.String(),
-					},
+				ID: "non_existent_probe",
+				Where: &rcjson.Where{
+					MethodName: "main.doesNotExist",
 				},
+				Type: rcjson.TypeLogProbe.String(),
 			})
 		p, err := irgen.GenerateIR(1, obj, probesWithNonExistent)
 		require.NoError(t, err)
@@ -87,12 +83,8 @@ func TestMissingProbeIssue(t *testing.T) {
 	t.Run("InvalidProbeDefinition", func(t *testing.T) {
 		probesWithInvalid := append(probes,
 			&rcjson.SnapshotProbe{
-				LogProbeCommon: rcjson.LogProbeCommon{
-					ProbeCommon: rcjson.ProbeCommon{
-						ID:   "invalid_probe_with_no_method",
-						Type: rcjson.TypeLogProbe.String(),
-					},
-				},
+				ID:   "invalid_probe_with_no_method",
+				Type: rcjson.TypeLogProbe.String(),
 			})
 		p, err := irgen.GenerateIR(1, obj, probesWithInvalid)
 		require.NoError(t, err)
@@ -123,16 +115,12 @@ func TestLineProbeSourceFile(t *testing.T) {
 	} {
 		t.Run(tc.sourceFile, func(t *testing.T) {
 			probe := &rcjson.SnapshotProbe{
-				LogProbeCommon: rcjson.LogProbeCommon{
-					ProbeCommon: rcjson.ProbeCommon{
-						ID:   "line_probe",
-						Type: rcjson.TypeLogProbe.String(),
-						Where: &rcjson.Where{
-							MethodName: "main.HandleHTTP",
-							SourceFile: tc.sourceFile,
-							Lines:      []string{"85"},
-						},
-					},
+				ID:   "line_probe",
+				Type: rcjson.TypeLogProbe.String(),
+				Where: &rcjson.Where{
+					MethodName: "main.HandleHTTP",
+					SourceFile: tc.sourceFile,
+					Lines:      []string{"85"},
 				},
 			}
 			program, err := irgen.GenerateIR(1, obj, []ir.ProbeDefinition{probe})

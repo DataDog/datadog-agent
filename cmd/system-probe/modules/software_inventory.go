@@ -111,7 +111,7 @@ func parseAdditionalPaths(raw any) ([]software.PathSpec, []string) {
 	var specs []software.PathSpec
 	var warnings []string
 
-	for i := 0; i < n; i++ {
+	for i := range n {
 		spec, warn := parseAdditionalPathItem(i, rv.Index(i).Interface())
 		if warn != "" {
 			warnings = append(warnings, warn)

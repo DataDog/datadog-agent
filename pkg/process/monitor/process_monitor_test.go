@@ -168,7 +168,7 @@ func (s *processMonitorSuite) TestProcessRegisterMultipleCallbacks() {
 	const iterations = 10
 	execs := make([]*pidRecorder, iterations)
 	exits := make([]*pidRecorder, iterations)
-	for i := 0; i < iterations; i++ {
+	for i := range iterations {
 		newExecRecorder := newPidRecorder()
 		registerCallback(t, pm, true, getProcessCallback(newExecRecorder))
 		execs[i] = newExecRecorder
@@ -183,7 +183,7 @@ func (s *processMonitorSuite) TestProcessRegisterMultipleCallbacks() {
 	require.NoError(t, cmd.Run())
 	require.EventuallyWithTf(t, func(ct *assert.CollectT) {
 		// Instead of breaking immediately when we don't find the event, we want logs to be printed for all iterations.
-		for i := 0; i < iterations; i++ {
+		for i := range iterations {
 			assert.Truef(ct, execs[i].has(uint32(cmd.Process.Pid)), "iter %d didn't capture exec event %d", i, cmd.Process.Pid)
 			assert.Truef(ct, exits[i].has(uint32(cmd.Process.Pid)), "iter %d didn't capture exit event %d", i, cmd.Process.Pid)
 		}

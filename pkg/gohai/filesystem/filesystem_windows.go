@@ -38,7 +38,7 @@ func convertWindowsStringList(winput []uint16) []string {
 // as would this
 func convertWindowsString(winput []uint16) string {
 	var builder strings.Builder
-	for i := 0; i < len(winput); i++ {
+	for i := range winput {
 		if winput[i] == 0 {
 			break
 		}

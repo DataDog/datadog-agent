@@ -20,7 +20,7 @@ func TestStatKeeperProcess(t *testing.T) {
 	cfg := config.New()
 	cfg.MaxPostgresStatsBuffered = 100
 	s := NewStatkeeper(cfg)
-	for i := 0; i < 20; i++ {
+	for range 20 {
 		s.Process(&EventWrapper{
 			EbpfEvent: &ebpf.EbpfEvent{
 				Tx: ebpf.EbpfTx{

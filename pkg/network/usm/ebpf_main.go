@@ -106,16 +106,12 @@ func newEBPFProgram(c *config.Config, connectionProtocolMap *ebpf.Map) (*ebpfPro
 		},
 		Probes: []*manager.Probe{
 			{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: tcpCloseProbe,
-					UID:          probeUID,
-				},
+				EBPFFuncName: tcpCloseProbe,
+				UID:          probeUID,
 			},
 			{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: protocolDispatcherSocketFilterFunction,
-					UID:          probeUID,
-				},
+				EBPFFuncName: protocolDispatcherSocketFilterFunction,
+				UID:          probeUID,
 			},
 		},
 	}
@@ -125,16 +121,12 @@ func newEBPFProgram(c *config.Config, connectionProtocolMap *ebpf.Map) (*ebpfPro
 		if err == nil && len(missing) == 0 {
 			mgr.Probes = append(mgr.Probes, []*manager.Probe{
 				{
-					ProbeIdentificationPair: manager.ProbeIdentificationPair{
-						EBPFFuncName: sockFDLookup,
-						UID:          probeUID,
-					},
+					EBPFFuncName: sockFDLookup,
+					UID:          probeUID,
 				},
 				{
-					ProbeIdentificationPair: manager.ProbeIdentificationPair{
-						EBPFFuncName: sockFDLookupRet,
-						UID:          probeUID,
-					},
+					EBPFFuncName: sockFDLookupRet,
+					UID:          probeUID,
 				},
 			}...)
 		}

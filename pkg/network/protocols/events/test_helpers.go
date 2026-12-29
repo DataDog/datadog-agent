@@ -32,9 +32,7 @@ func NewEBPFProgram(c *config.Config) (*ddebpf.Manager, error) {
 	m := &manager.Manager{
 		Probes: []*manager.Probe{
 			{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: "tracepoint__syscalls__sys_enter_write",
-				},
+				EBPFFuncName: "tracepoint__syscalls__sys_enter_write",
 			},
 		},
 	}
@@ -42,9 +40,7 @@ func NewEBPFProgram(c *config.Config) (*ddebpf.Manager, error) {
 		RemoveRlimit: true,
 		ActivatedProbes: []manager.ProbesSelector{
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: "tracepoint__syscalls__sys_enter_write",
-				},
+				EBPFFuncName: "tracepoint__syscalls__sys_enter_write",
 			},
 		},
 		ConstantEditors: []manager.ConstantEditor{

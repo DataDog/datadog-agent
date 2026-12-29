@@ -230,7 +230,7 @@ func TestSecureDarwinBookmarkStoreRejectsSemanticCorruption(t *testing.T) {
 				for directoryIndex := 0; remaining > 0; directoryIndex++ {
 					directory := validPersistedDirectoryState()
 					count := min(remaining, maxDarwinFilesPerDirectory)
-					for fileIndex := 0; fileIndex < count; fileIndex++ {
+					for fileIndex := range count {
 						directory.Files[fmt.Sprintf("%03d.ips", fileIndex)] = reportFileState{Fingerprint: "fingerprint"}
 					}
 					state.Directories[hashString(fmt.Sprintf("directory-%d", directoryIndex))] = directory
@@ -282,9 +282,9 @@ func TestSecureDarwinBookmarkStoreSaveRejectsPendingAcknowledgedConflict(t *test
 
 func TestDarwinBookmarkMaximumBoundedStateFitsStoreLimit(t *testing.T) {
 	state := newDarwinBookmarkState()
-	for directoryIndex := 0; directoryIndex < maxDarwinTotalFiles/maxDarwinFilesPerDirectory; directoryIndex++ {
+	for directoryIndex := range maxDarwinTotalFiles / maxDarwinFilesPerDirectory {
 		directory := validPersistedDirectoryState()
-		for fileIndex := 0; fileIndex < maxDarwinFilesPerDirectory; fileIndex++ {
+		for fileIndex := range maxDarwinFilesPerDirectory {
 			prefix := fmt.Sprintf("%03d-", fileIndex)
 			name := prefix + strings.Repeat("n", maxReportBasenameSize-len(prefix)-len(".ips")) + ".ips"
 			id := eventID(fmt.Sprintf("file-%d-%d", directoryIndex, fileIndex))
@@ -298,7 +298,7 @@ func TestDarwinBookmarkMaximumBoundedStateFitsStoreLimit(t *testing.T) {
 	}
 
 	template := maximumWireDarwinEvent(t)
-	for index := 0; index < maxDarwinPendingEvents; index++ {
+	for index := range maxDarwinPendingEvents {
 		event := template
 		event.ID = eventID(fmt.Sprintf("pending-%d", index))
 		state.Pending[event.ID] = event
@@ -691,7 +691,7 @@ func maximumWireDarwinEvent(t *testing.T) Event {
 	event.Title = strings.Repeat("t", maxDarwinEventStringBytes)
 	event.Message = strings.Repeat("m", maxDarwinEventStringBytes)
 	custom := make(map[string]interface{})
-	for index := 0; index < maxDarwinCustomItems; index++ {
+	for index := range maxDarwinCustomItems {
 		keyPrefix := fmt.Sprintf("%03d-", index)
 		key := keyPrefix + strings.Repeat("k", maxDarwinEventStringBytes-len(keyPrefix))
 		custom[key] = strings.Repeat("v", maxDarwinEventStringBytes)

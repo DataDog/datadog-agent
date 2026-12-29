@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/embedded"
 )
@@ -131,8 +132,8 @@ func (s JobSet) start(ctx context.Context, job Job, variant Variant) error {
 // already gone away. A job that cannot be unloaded does not stop the others from being unloaded.
 func (s JobSet) Stop(ctx context.Context, variant Variant) error {
 	var errs []error
-	for i := len(s.Labels) - 1; i >= 0; i-- {
-		if err := s.Client.Bootout(ctx, s.Labels[i]+string(variant)); err != nil {
+	for _, v := range slices.Backward(s.Labels) {
+		if err := s.Client.Bootout(ctx, v+string(variant)); err != nil {
 			errs = append(errs, err)
 		}
 	}

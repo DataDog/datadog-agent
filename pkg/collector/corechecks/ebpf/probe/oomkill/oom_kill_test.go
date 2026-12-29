@@ -105,7 +105,7 @@ func setKptrRestrict(t *testing.T, value string) {
 func kallsymsRestricted(t *testing.T) bool {
 	data, err := os.ReadFile("/proc/kallsyms")
 	require.NoError(t, err)
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) >= 3 && fields[2] == "oom_kill_process" {
 			return strings.Trim(fields[0], "0") == ""

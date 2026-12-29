@@ -339,9 +339,7 @@ func (fgc *FileGeneratorContext) unmountWordDir() {
 }
 
 func (fgc *FileGeneratorContext) start(wg *sync.WaitGroup) {
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 
 		fgc.mountParentWordDir()
 		defer fgc.unmountParentWordDir()
@@ -385,7 +383,7 @@ func (fgc *FileGeneratorContext) start(wg *sync.WaitGroup) {
 				}
 			}
 		}
-	}()
+	})
 }
 
 // PrepareFileGenerator prepare the file generator

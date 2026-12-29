@@ -66,7 +66,7 @@ func (t *RawKernelTelemetry) Sub(other RawKernelTelemetry) *RawKernelTelemetry {
 func computePathSizeBucketDifferences(pathSizeBucket, otherPathSizeBucket [TopicNameBuckets]uint64) [TopicNameBuckets]uint64 {
 	var result [TopicNameBuckets]uint64
 
-	for i := 0; i < TopicNameBuckets; i++ {
+	for i := range TopicNameBuckets {
 		result[i] = pathSizeBucket[i] - otherPathSizeBucket[i]
 	}
 

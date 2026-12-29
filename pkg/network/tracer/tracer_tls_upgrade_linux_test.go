@@ -116,7 +116,7 @@ func (s *TracerSuite) TestTLSAfterPlaintextUpgrade() {
 			// may start TLS after a CONNECT, so this must not add the TLS layer.
 			body := []byte("not tls at all")
 			msg := append([]byte{0x17, 0x03, 0x03, 0x00, byte(len(body))}, body...)
-			for i := 0; i < 2*tlsUpgradeBudget; i++ {
+			for range 2 * tlsUpgradeBudget {
 				echoMessage(t, conn, msg)
 			}
 		}, func(t *testing.T) {
@@ -150,7 +150,7 @@ func (s *TracerSuite) TestTLSAfterPlaintextUpgrade() {
 			t.Cleanup(func() { _ = conn.Close() })
 			tracertestutil.SetTestDeadline(conn)
 			br := bufio.NewReader(conn)
-			for i := 0; i < 3; i++ {
+			for i := range 3 {
 				_, err = fmt.Fprintf(conn, "GET /%d HTTP/1.1\r\nHost: %s\r\n\r\n", i, addr)
 				require.NoError(t, err)
 				resp, err := http.ReadResponse(br, nil)
@@ -183,7 +183,7 @@ func (s *TracerSuite) TestTLSAfterPlaintextUpgrade() {
 				t.Cleanup(func() { _ = client.DB.Close() })
 				// Keep the client to a single connection, and run more queries than the budget on it.
 				client.DB.SetMaxOpenConns(1)
-				for i := 0; i < 2*tlsUpgradeBudget; i++ {
+				for range 2 * tlsUpgradeBudget {
 					_, err := client.DB.Exec("SELECT 1")
 					require.NoError(t, err)
 				}
@@ -349,7 +349,7 @@ func dialThroughConnectProxy(t *testing.T, proxy, target string) net.Conn {
 // echo sends n messages on c, one at a time, and reads each echo back.
 func echo(t *testing.T, c net.Conn, n int) {
 	t.Helper()
-	for i := 0; i < n; i++ {
+	for i := range n {
 		echoMessage(t, c, []byte("ping "+strconv.Itoa(i)))
 	}
 }

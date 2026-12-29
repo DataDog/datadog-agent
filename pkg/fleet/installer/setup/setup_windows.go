@@ -306,8 +306,7 @@ func formatDownloadError(tag string, err error) error {
 // human-friendly terms, drilling through `transport.Error`, `*net.DNSError`,
 // `net.Error` (timeouts), and common syscall errno values.
 func categorizeDownloadError(err error) string {
-	var te *transport.Error
-	if errors.As(err, &te) {
+	if te, ok := errors.AsType[*transport.Error](err); ok {
 		switch te.StatusCode {
 		case http.StatusNotFound:
 			return "tag not found (HTTP 404)"
@@ -321,8 +320,7 @@ func categorizeDownloadError(err error) string {
 			return fmt.Sprintf("registry returned HTTP %d", te.StatusCode)
 		}
 	}
-	var dnsErr *net.DNSError
-	if errors.As(err, &dnsErr) {
+	if dnsErr, ok := errors.AsType[*net.DNSError](err); ok {
 		if dnsErr.IsNotFound {
 			return fmt.Sprintf("DNS lookup failed: host %s does not resolve", dnsErr.Name)
 		}

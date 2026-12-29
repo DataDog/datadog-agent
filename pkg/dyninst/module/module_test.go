@@ -576,10 +576,8 @@ func TestProbeIssueReporting(t *testing.T) {
 		Issues: []ir.ProbeIssue{
 			{
 				ProbeDefinition: createTestProbe("probe-2"),
-				Issue: ir.Issue{
-					Kind:    ir.IssueKindTargetNotFoundInBinary,
-					Message: "target missing",
-				},
+				Kind:            ir.IssueKindTargetNotFoundInBinary,
+				Message:         "target missing",
 			},
 		},
 	}
@@ -1036,24 +1034,18 @@ func collectDiagnosticVersions(
 
 func createTestProbe(id string) ir.ProbeDefinition {
 	return &rcjson.SnapshotProbe{
-		LogProbeCommon: rcjson.LogProbeCommon{
-			ProbeCommon: rcjson.ProbeCommon{
-				ID:      id,
-				Version: 1,
-				Where:   &rcjson.Where{MethodName: "main"},
-			},
-			Template: "test log message",
-		},
+		ID:       id,
+		Version:  1,
+		Where:    &rcjson.Where{MethodName: "main"},
+		Template: "test log message",
 	}
 }
 
 func createTestProcessConfig() process.Config {
 	return process.Config{
-		Info: process.Info{
-			ProcessID:  process.ID{PID: 12345},
-			Executable: process.Executable{Path: "/usr/bin/test"},
-			Service:    "test-service",
-		},
+		ProcessID:  process.ID{PID: 12345},
+		Executable: process.Executable{Path: "/usr/bin/test"},
+		Service:    "test-service",
 		Probes: []ir.ProbeDefinition{
 			createTestProbe("probe-1"), createTestProbe("probe-2"),
 		},
@@ -1275,13 +1267,11 @@ func TestDiagnosticRetentionSingleProbeRemoval(t *testing.T) {
 
 	// Start with just probe-1.
 	processUpdateP1 := process.Config{
-		Info: process.Info{
-			ProcessID:  process.ID{PID: 12345},
-			Executable: process.Executable{Path: "/usr/bin/test"},
-			Service:    "test-service",
-		},
-		Probes:    []ir.ProbeDefinition{createTestProbe("probe-1")},
-		RuntimeID: "runtime-123",
+		ProcessID:  process.ID{PID: 12345},
+		Executable: process.Executable{Path: "/usr/bin/test"},
+		Service:    "test-service",
+		Probes:     []ir.ProbeDefinition{createTestProbe("probe-1")},
+		RuntimeID:  "runtime-123",
 	}
 
 	tombstoneFilePath := "" // don't use tombstone files

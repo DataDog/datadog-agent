@@ -149,7 +149,7 @@ func (s *usmHTTPSuite) testSimple(t *testing.T, isIPv6 bool) {
 			runClients: func(t *testing.T, clientsCount int) {
 				clients := getHTTPUnixClientArray(clientsCount, unixPath)
 
-				for i := 0; i < 10; i++ {
+				for i := range 10 {
 					client := clients[getClientsIndex(i, clientsCount)]
 					req, err := client.Get(s.getSchemeURL(getServerAddress(isIPv6) + "/200/hello"))
 					require.NoError(t, err, "could not make request")
@@ -217,7 +217,7 @@ func (s *usmHTTPSuite) testSimple(t *testing.T, isIPv6 bool) {
 // getHTTPUnixClientArray creates an array of http clients over a unix socket.
 func getHTTPUnixClientArray(size int, unixPath string) []*http.Client {
 	res := make([]*http.Client, size)
-	for i := 0; i < size; i++ {
+	for i := range size {
 		res[i] = &http.Client{
 			Transport: &http.Transport{
 				DialContext: func(context.Context, string, string) (net.Conn, error) {
@@ -275,13 +275,13 @@ func TestGoTLSMapCleanup(t *testing.T) {
 		require.Zero(t, utils.CountMapEntries(t, m), "map %s should be empty at start", name)
 	}
 
-	for j := 0; j < 10; j++ {
+	for range 10 {
 		proxyProcess, cancel := proxy.NewExternalUnixTransparentProxyServer(t, unixPath, serverAddrIPV4, true, false)
 		require.NoError(t, proxy.WaitForConnectionReady(unixPath))
 		utils.WaitForProgramsToBeTraced(t, consts.USMModuleName, GoTLSAttacherName, proxyProcess.Process.Pid, utils.ManualTracingFallbackEnabled)
 
 		clients := getHTTPUnixClientArray(5, unixPath)
-		for i := 0; i < 10; i++ {
+		for i := range 10 {
 			req, err := clients[getClientsIndex(i, len(clients))].Get("https://" + serverAddrIPV4 + "/200/hello")
 			require.NoError(t, err, "could not make request")
 			_ = req.Body.Close()
@@ -361,7 +361,7 @@ func (s *usmHTTPSuite) testHTTPConsumerFunctionality(t *testing.T, isIPv6 bool, 
 
 	// Make HTTP requests
 	clients := getHTTPUnixClientArray(2, unixPath)
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		client := clients[getClientsIndex(i, len(clients))]
 		req, err := client.Get(s.getSchemeURL(getServerAddress(isIPv6) + reqPath))
 		require.NoError(t, err, "could not make request")

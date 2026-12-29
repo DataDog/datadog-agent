@@ -20,7 +20,6 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/dyninst/ir"
 	"github.com/DataDog/datadog-agent/pkg/dyninst/loader"
-	procinfo "github.com/DataDog/datadog-agent/pkg/dyninst/process"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -640,9 +639,7 @@ func handleProcessesUpdated(
 	}
 	for _, removal := range ev.removed {
 		if err := handleProcessUpdate(sm, ProcessUpdate{
-			Info: procinfo.Info{
-				ProcessID: removal,
-			},
+			ProcessID: removal,
 		}); err != nil {
 			return err
 		}

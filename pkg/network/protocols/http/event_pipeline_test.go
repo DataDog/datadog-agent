@@ -39,7 +39,7 @@ func eBPFEventToBytes(b *testing.B, events []EbpfEvent, numOfEventsInBatch int) 
 	var buffer bytes.Buffer
 
 	// Serialize the events in the slice
-	for i := 0; i < numOfEventsInBatch; i++ {
+	for i := range numOfEventsInBatch {
 		// Use the two events alternately. Each iteration will use a different one.
 		event := events[i%len(events)]
 		require.NoError(b, binary.Write(&buffer, binary.LittleEndian, event))
@@ -74,11 +74,9 @@ func setupBenchmark(b *testing.B, c *config.Config, i, totalEventsCount, numOfEv
 	require.NoError(b, err)
 
 	// Using a wait group to ensure the goroutine finishes before the benchmark ends.
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		generateMockEvents(b, c, consumer, httpEvents, numOfEventsInBatch, totalEventsCount)
-	}()
+	})
 
 	return consumer, &p
 }

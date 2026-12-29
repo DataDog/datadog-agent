@@ -246,7 +246,7 @@ func TestSSLMapsCleanup(t *testing.T) {
 
 	client, requestFn := simpleGetRequestsGenerator(t, addressOfHTTPPythonServer)
 	var requests []*nethttp.Request
-	for i := 0; i < numberOfRequests; i++ {
+	for range numberOfRequests {
 		requests = append(requests, requestFn())
 	}
 

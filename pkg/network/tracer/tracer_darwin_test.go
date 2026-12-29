@@ -167,12 +167,10 @@ func TestDarwinTracer_GetActiveConnections_PropagatesTracerError(t *testing.T) {
 
 func TestDarwinTracer_GetActiveConnections_ReturnsConnections(t *testing.T) {
 	conn := &network.ConnectionStats{
-		ConnectionTuple: network.ConnectionTuple{
-			Source: util.AddressFromString("10.0.0.1"),
-			Dest:   util.AddressFromString("10.0.0.2"),
-			SPort:  12345,
-			DPort:  80,
-		},
+		Source: util.AddressFromString("10.0.0.1"),
+		Dest:   util.AddressFromString("10.0.0.2"),
+		SPort:  12345,
+		DPort:  80,
 	}
 	mock := &mockConnTracer{connsToReturn: []*network.ConnectionStats{conn}}
 	state := &mockNetworkState{}
@@ -192,13 +190,11 @@ func TestDarwinTracer_GetActiveConnections_ReturnsConnections(t *testing.T) {
 
 func TestDarwinTracer_GetActiveConnections_PreservesNStatFields(t *testing.T) {
 	conn := &network.ConnectionStats{
-		ConnectionTuple: network.ConnectionTuple{
-			Source: util.AddressFromString("10.0.0.1"),
-			Dest:   util.AddressFromString("10.0.0.2"),
-			SPort:  12345,
-			DPort:  443,
-			Pid:    4242,
-		},
+		Source: util.AddressFromString("10.0.0.1"),
+		Dest:   util.AddressFromString("10.0.0.2"),
+		SPort:  12345,
+		DPort:  443,
+		Pid:    4242,
 		Monotonic: network.StatCounters{
 			SentBytes: 123,
 			RecvBytes: 456,
@@ -229,11 +225,9 @@ func TestDarwinTracer_StoreClosedConnection_SkipsExcluded(t *testing.T) {
 	// A connection on the configured DNS port (53) to loopback is excluded when
 	// CollectLocalDNS is false (the default).
 	dnsConn := &network.ConnectionStats{
-		ConnectionTuple: network.ConnectionTuple{
-			Source: util.AddressFromString("127.0.0.1"),
-			Dest:   util.AddressFromString("127.0.0.1"),
-			DPort:  53,
-		},
+		Source: util.AddressFromString("127.0.0.1"),
+		Dest:   util.AddressFromString("127.0.0.1"),
+		DPort:  53,
 	}
 	tr.storeClosedConnection(dnsConn)
 
@@ -245,11 +239,9 @@ func TestDarwinTracer_StoreClosedConnection_StoresAllowed(t *testing.T) {
 	tr := newTestTracer(&mockConnTracer{}, state)
 
 	conn := &network.ConnectionStats{
-		ConnectionTuple: network.ConnectionTuple{
-			Source: util.AddressFromString("10.0.0.1"),
-			Dest:   util.AddressFromString("8.8.8.8"),
-			DPort:  443,
-		},
+		Source: util.AddressFromString("10.0.0.1"),
+		Dest:   util.AddressFromString("8.8.8.8"),
+		DPort:  443,
 	}
 	tr.storeClosedConnection(conn)
 

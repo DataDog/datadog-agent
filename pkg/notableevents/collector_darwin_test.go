@@ -112,7 +112,7 @@ func TestDarwinScanIncidentReconciliationInvariants(t *testing.T) {
 
 	t.Run("capacity overflow retries every contributor", func(t *testing.T) {
 		state := newDarwinBookmarkState()
-		for index := 0; index < maxDarwinPendingEvents; index++ {
+		for index := range maxDarwinPendingEvents {
 			event := validPersistedDarwinEvent(fmt.Sprintf("existing-%03d", index))
 			state.Pending[event.ID] = event
 		}
@@ -920,7 +920,7 @@ func TestDarwinCollectorQueueFullRetriesAfterAck(t *testing.T) {
 	reportDir := realTempDir(t)
 	collector := newTestCollector(t, reportDir, store)
 	collector.scanOnce(t.Context())
-	for index := 0; index < maxDarwinPendingEvents; index++ {
+	for index := range maxDarwinPendingEvents {
 		id := fmt.Sprintf("queued-%03d", index)
 		collector.state.Pending[id] = Event{ID: id}
 	}
@@ -1375,7 +1375,7 @@ func TestDarwinCollectorOverflowPreservesUnconsumedBaselineProvenance(t *testing
 		directoryRuntimeKey(dirs[0].path): dirs[0],
 		directoryRuntimeKey(dirs[1].path): dirs[1],
 	}
-	for index := 0; index < maxDarwinPendingEvents; index++ {
+	for index := range maxDarwinPendingEvents {
 		pending := validPersistedDarwinEvent(fmt.Sprintf("overflow-existing-%03d", index))
 		collector.state.Pending[pending.ID] = pending
 	}
@@ -1868,7 +1868,7 @@ func TestDarwinCollectorDefersShutdownEventWhenPendingIsSaturated(t *testing.T) 
 	store := &fakeDarwinBookmarkStore{}
 	saturating := make([]string, 0, maxDarwinPendingEvents)
 	saturated := newDarwinBookmarkState()
-	for index := 0; index < maxDarwinPendingEvents; index++ {
+	for index := range maxDarwinPendingEvents {
 		event := validPersistedDarwinEvent(fmt.Sprintf("saturating-%03d", index))
 		saturated.Pending[event.ID] = event
 		saturating = append(saturating, event.ID)
@@ -1916,7 +1916,7 @@ func TestDarwinCollectorLeavesNoShutdownStateWhenSaveFails(t *testing.T) {
 
 	// A failure that never clears must stay deferred without warning again.
 	// Reading the property is cheap; a warning per reconcile tick is not.
-	for iteration := 0; iteration < 3; iteration++ {
+	for range 3 {
 		collector.retryShutdownCauseIfDeferred()
 		collector.scanOnce(t.Context())
 	}
@@ -1946,7 +1946,7 @@ func TestDarwinCollectorRecoversShutdownCauseFromATransientSaveFailure(t *testin
 	store.mu.Unlock()
 
 	// Mirrors run()'s reconcile arm: retry the deferred check, then scan.
-	for iteration := 0; iteration < 2; iteration++ {
+	for range 2 {
 		collector.retryShutdownCauseIfDeferred()
 		collector.scanOnce(t.Context())
 	}
@@ -2127,7 +2127,7 @@ func TestDarwinCollectorStatsCountCapacityDeferrals(t *testing.T) {
 	reportDir := realTempDir(t)
 	collector := newTestCollector(t, reportDir, &fakeDarwinBookmarkStore{})
 	collector.scanOnce(t.Context())
-	for index := 0; index < maxDarwinPendingEvents; index++ {
+	for index := range maxDarwinPendingEvents {
 		id := fmt.Sprintf("queued-%03d", index)
 		collector.state.Pending[id] = Event{ID: id}
 	}
@@ -2161,7 +2161,7 @@ func TestDarwinCollectorStatsCountPersistenceFailuresFromShutdownCause(t *testin
 func TestDarwinCollectorStatsCountCapacityDeferralsFromShutdownCause(t *testing.T) {
 	store := &fakeDarwinBookmarkStore{}
 	saturated := newDarwinBookmarkState()
-	for index := 0; index < maxDarwinPendingEvents; index++ {
+	for index := range maxDarwinPendingEvents {
 		event := validPersistedDarwinEvent(fmt.Sprintf("saturating-%03d", index))
 		saturated.Pending[event.ID] = event
 	}

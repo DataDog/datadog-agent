@@ -26,7 +26,7 @@ func TestMetricEncoding(t *testing.T) {
 	} {
 		for _, kind := range tc.kinds {
 			t.Run(kind.String(), func(t *testing.T) {
-				typ := &BaseType{GoTypeAttributes: GoTypeAttributes{GoKind: kind}}
+				typ := &BaseType{GoKind: kind}
 				if got := MetricEncoding(typ); got != tc.want {
 					t.Fatalf("encoding = %v, want %v", got, tc.want)
 				}

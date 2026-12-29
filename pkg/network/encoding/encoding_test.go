@@ -201,86 +201,82 @@ func getExpectedConnections(encodedWithQueryType bool, httpOutBlob []byte) *mode
 func TestSerialization(t *testing.T) {
 	httpReqStats := http.NewRequestStats()
 	in := &network.Connections{
-		BufferedData: network.BufferedData{
-			Conns: []network.ConnectionStats{
-				{ConnectionTuple: network.ConnectionTuple{
-					Source:    util.AddressFromString("10.1.1.1"),
-					Dest:      util.AddressFromString("10.2.2.2"),
-					Pid:       math.MaxInt32,
-					NetNS:     7,
-					SPort:     1000,
-					DPort:     9000,
-					Type:      network.TCP,
-					Family:    network.AFINET6,
-					Direction: network.LOCAL,
+		Conns: []network.ConnectionStats{
+			{
+				Source:    util.AddressFromString("10.1.1.1"),
+				Dest:      util.AddressFromString("10.2.2.2"),
+				Pid:       math.MaxInt32,
+				NetNS:     7,
+				SPort:     1000,
+				DPort:     9000,
+				Type:      network.TCP,
+				Family:    network.AFINET6,
+				Direction: network.LOCAL,
+				Monotonic: network.StatCounters{
+					SentBytes:        1,
+					RecvBytes:        100,
+					Retransmits:      201,
+					TCPRTOCount:      301,
+					TCPRecoveryCount: 302,
+					TCPReordSeen:     303,
+					TCPRcvOOOPack:    304,
+					TCPDeliveredCE:   305,
+					TCPProbe0Count:   306,
 				},
-					Monotonic: network.StatCounters{
-						SentBytes:        1,
-						RecvBytes:        100,
-						Retransmits:      201,
-						TCPRTOCount:      301,
-						TCPRecoveryCount: 302,
-						TCPReordSeen:     303,
-						TCPRcvOOOPack:    304,
-						TCPDeliveredCE:   305,
-						TCPProbe0Count:   306,
-					},
-					Last: network.StatCounters{
-						SentBytes:        2,
-						RecvBytes:        101,
-						TCPEstablished:   1,
-						TCPClosed:        1,
-						Retransmits:      201,
-						TCPRTOCount:      301,
-						TCPRecoveryCount: 302,
-						TCPReordSeen:     303,
-						TCPRcvOOOPack:    304,
-						TCPDeliveredCE:   305,
-						TCPProbe0Count:   306,
-					},
-					LastUpdateEpoch: 50,
+				Last: network.StatCounters{
+					SentBytes:        2,
+					RecvBytes:        101,
+					TCPEstablished:   1,
+					TCPClosed:        1,
+					Retransmits:      201,
+					TCPRTOCount:      301,
+					TCPRecoveryCount: 302,
+					TCPReordSeen:     303,
+					TCPRcvOOOPack:    304,
+					TCPDeliveredCE:   305,
+					TCPProbe0Count:   306,
+				},
+				LastUpdateEpoch: 50,
 
-					IPTranslation: &network.IPTranslation{
-						ReplSrcIP:   util.AddressFromString("20.1.1.1"),
-						ReplDstIP:   util.AddressFromString("20.1.1.1"),
-						ReplSrcPort: 40000,
-						ReplDstPort: 80,
-					},
+				IPTranslation: &network.IPTranslation{
+					ReplSrcIP:   util.AddressFromString("20.1.1.1"),
+					ReplDstIP:   util.AddressFromString("20.1.1.1"),
+					ReplSrcPort: 40000,
+					ReplDstPort: 80,
+				},
 
-					Via: &network.Via{
-						Subnet: network.Subnet{
-							Alias: "subnet-foo",
+				Via: &network.Via{
+					Subnet: network.Subnet{
+						Alias: "subnet-foo",
+					},
+				},
+				ProtocolStack:    protocols.Stack{Application: protocols.HTTP},
+				TLSTags:          tls.Tags{ChosenVersion: 0, CipherSuite: 0, OfferedVersions: 0},
+				TCPECNNegotiated: true,
+			},
+			{
+				Source:        util.AddressFromString("10.1.1.1"),
+				Dest:          util.AddressFromString("8.8.8.8"),
+				SPort:         1000,
+				DPort:         53,
+				Type:          network.UDP,
+				Family:        network.AFINET6,
+				Direction:     network.LOCAL,
+				StaticTags:    tagOpenSSL | tagTLS,
+				ProtocolStack: protocols.Stack{Application: protocols.HTTP2},
+				TLSTags:       tls.Tags{ChosenVersion: 0, CipherSuite: 0, OfferedVersions: 0},
+				DNSStats: map[dns.Hostname]map[dns.QueryType]dns.Stats{
+					dns.ToHostname("foo.com"): {
+						dns.TypeA: {
+							Timeouts:          0,
+							SuccessLatencySum: 0,
+							FailureLatencySum: 0,
+							CountByRcode:      map[uint32]uint32{0: 1},
 						},
 					},
-					ProtocolStack:    protocols.Stack{Application: protocols.HTTP},
-					TLSTags:          tls.Tags{ChosenVersion: 0, CipherSuite: 0, OfferedVersions: 0},
-					TCPECNNegotiated: true,
 				},
-				{ConnectionTuple: network.ConnectionTuple{
-					Source:    util.AddressFromString("10.1.1.1"),
-					Dest:      util.AddressFromString("8.8.8.8"),
-					SPort:     1000,
-					DPort:     53,
-					Type:      network.UDP,
-					Family:    network.AFINET6,
-					Direction: network.LOCAL,
-				},
-					StaticTags:    tagOpenSSL | tagTLS,
-					ProtocolStack: protocols.Stack{Application: protocols.HTTP2},
-					TLSTags:       tls.Tags{ChosenVersion: 0, CipherSuite: 0, OfferedVersions: 0},
-					DNSStats: map[dns.Hostname]map[dns.QueryType]dns.Stats{
-						dns.ToHostname("foo.com"): {
-							dns.TypeA: {
-								Timeouts:          0,
-								SuccessLatencySum: 0,
-								FailureLatencySum: 0,
-								CountByRcode:      map[uint32]uint32{0: 1},
-							},
-						},
-					},
-					TCPFailures: map[uint16]uint32{
-						110: 1,
-					},
+				TCPFailures: map[uint16]uint32{
+					110: 1,
 				},
 			},
 		},
@@ -460,9 +456,7 @@ func TestSerialization(t *testing.T) {
 
 		// Empty connection batch
 		blobWriter := getBlobWriter(t, assert, &network.Connections{
-			BufferedData: network.BufferedData{
-				Conns: []network.ConnectionStats{{}},
-			}}, "application/json")
+			Conns: []network.ConnectionStats{{}}}, "application/json")
 
 		res := struct {
 			Conns []map[string]interface{} `json:"conns"`
@@ -522,21 +516,17 @@ func TestHTTPSerializationWithLocalhostTraffic(t *testing.T) {
 
 	httpReqStats := http.NewRequestStats()
 	in := &network.Connections{
-		BufferedData: network.BufferedData{
-			Conns: []network.ConnectionStats{
-				{ConnectionTuple: network.ConnectionTuple{
-					Source: localhost,
-					Dest:   localhost,
-					SPort:  clientPort,
-					DPort:  serverPort,
-				}},
-				{ConnectionTuple: network.ConnectionTuple{
-					Source: localhost,
-					Dest:   localhost,
-					SPort:  serverPort,
-					DPort:  clientPort,
-				}},
-			},
+		Conns: []network.ConnectionStats{
+			{
+				Source: localhost,
+				Dest:   localhost,
+				SPort:  clientPort,
+				DPort:  serverPort},
+			{
+				Source: localhost,
+				Dest:   localhost,
+				SPort:  serverPort,
+				DPort:  clientPort},
 		},
 		USMData: network.USMProtocolsData{
 			HTTP: map[http.Key]*http.RequestStats{
@@ -657,15 +647,12 @@ func TestPooledObjectGarbageRegression(t *testing.T) {
 	)
 
 	in := &network.Connections{
-		BufferedData: network.BufferedData{
-			Conns: []network.ConnectionStats{
-				{ConnectionTuple: network.ConnectionTuple{
-					Source: util.AddressFromString("10.0.15.1"),
-					SPort:  uint16(60000),
-					Dest:   util.AddressFromString("172.217.10.45"),
-					DPort:  uint16(8080),
-				}},
-			},
+		Conns: []network.ConnectionStats{
+			{
+				Source: util.AddressFromString("10.0.15.1"),
+				SPort:  uint16(60000),
+				Dest:   util.AddressFromString("172.217.10.45"),
+				DPort:  uint16(8080)},
 		},
 	}
 
@@ -688,7 +675,7 @@ func TestPooledObjectGarbageRegression(t *testing.T) {
 	}
 
 	// Let's alternate between payloads with and without HTTP data
-	for i := 0; i < 1000; i++ {
+	for i := range 1000 {
 		if (i % 2) == 0 {
 			httpKey.Path = http.Path{
 				Content:  http.Interner.GetString(fmt.Sprintf("/path-%d", i)),
@@ -713,17 +700,13 @@ func TestPooledObjectGarbageRegression(t *testing.T) {
 func TestTLSDynamicTagsSerialization(t *testing.T) {
 	configmock.NewSystemProbe(t)
 	in := &network.Connections{
-		BufferedData: network.BufferedData{
-			Conns: []network.ConnectionStats{{
-				ConnectionTuple: network.ConnectionTuple{
-					Source: util.AddressFromString("10.1.1.1"),
-					Dest:   util.AddressFromString("10.2.2.2"),
-					SPort:  1000,
-					DPort:  443,
-				},
-				TLSTags: tls.Tags{ChosenVersion: 0x0304, CipherSuite: 0x1301, KeyExchangeGroup: 0x001D, OfferedPQGroups: tls.OfferedPQGroupX25519MLKEM768},
-			}},
-		},
+		Conns: []network.ConnectionStats{{
+			Source:  util.AddressFromString("10.1.1.1"),
+			Dest:    util.AddressFromString("10.2.2.2"),
+			SPort:   1000,
+			DPort:   443,
+			TLSTags: tls.Tags{ChosenVersion: 0x0304, CipherSuite: 0x1301, KeyExchangeGroup: 0x001D, OfferedPQGroups: tls.OfferedPQGroupX25519MLKEM768},
+		}},
 	}
 	for _, marshalerType := range []string{"application/protobuf", "application/json"} {
 		t.Run(marshalerType, func(t *testing.T) {

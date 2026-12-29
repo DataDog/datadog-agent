@@ -378,14 +378,12 @@ func runFirstFlushFailScenario(
 	sendUpdate(process.ProcessesUpdate{
 		Updates: []process.Config{
 			{
-				Info: process.Info{
-					ProcessID:   process.ID{PID: int32(pid)},
-					Executable:  exe,
-					Service:     "drop_tester",
-					ProcessTags: []string{"entrypoint.name:drop_tester"},
-				},
-				RuntimeID: "drop_tester_test",
-				Probes:    slices.Clone(probes),
+				ProcessID:   process.ID{PID: int32(pid)},
+				Executable:  exe,
+				Service:     "drop_tester",
+				ProcessTags: []string{"entrypoint.name:drop_tester"},
+				RuntimeID:   "drop_tester_test",
+				Probes:      slices.Clone(probes),
 			},
 		},
 	})
@@ -571,7 +569,7 @@ func saturateRingbuf(t *testing.T, ldr *loader.Loader, doGet func(string)) {
 	}
 
 	maxBatches := 64
-	for batch := 0; batch < maxBatches; batch++ {
+	for batch := range maxBatches {
 		used := ldr.OutputReader().AvailableBytes()
 		if used >= targetUsedLo && used <= targetUsedHi {
 			t.Logf("ringbuf saturated to target window after %d steps (used=%d, target=[%d,%d], capacity=%d)",
@@ -767,14 +765,12 @@ func TestFragmentCap(t *testing.T) {
 	sendUpdate(process.ProcessesUpdate{
 		Updates: []process.Config{
 			{
-				Info: process.Info{
-					ProcessID:   process.ID{PID: int32(pid)},
-					Executable:  exe,
-					Service:     "drop_tester",
-					ProcessTags: []string{"entrypoint.name:drop_tester"},
-				},
-				RuntimeID: "drop_tester_test",
-				Probes:    slices.Clone(probes),
+				ProcessID:   process.ID{PID: int32(pid)},
+				Executable:  exe,
+				Service:     "drop_tester",
+				ProcessTags: []string{"entrypoint.name:drop_tester"},
+				RuntimeID:   "drop_tester_test",
+				Probes:      slices.Clone(probes),
 			},
 		},
 	})

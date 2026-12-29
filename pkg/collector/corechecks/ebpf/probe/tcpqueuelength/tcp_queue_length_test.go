@@ -143,7 +143,7 @@ func runTCPLoadTest(ctx context.Context) error {
 				return err
 			}
 
-			for i := 0; i < count; i++ {
+			for i := range count {
 				if buf[i] == 0 {
 					return nil
 				}
@@ -177,7 +177,7 @@ func runTCPLoadTest(ctx context.Context) error {
 		}
 
 		msg := make([]byte, msgLen)
-		for i := 0; i < msgLen-1; i++ {
+		for i := range msgLen - 1 {
 			msg[i] = 4
 		}
 		msg[msgLen-1] = 0

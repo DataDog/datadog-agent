@@ -155,13 +155,13 @@ func (e entry) atoi(number []byte) int {
 // parseAddress converts a textual address representation of the form
 // 010310AC:9C4C into a (netip.Addr, uint16) pair.
 func (e entry) parseAddress(rawAddress []byte) (netip.Addr, uint16) {
-	i := bytes.IndexByte(rawAddress, ':')
-	if i == -1 {
+	before, after, ok := bytes.Cut(rawAddress, []byte{':'})
+	if !ok {
 		return netip.Addr{}, 0
 	}
 
-	rawIP := rawAddress[:i]
-	rawPort := rawAddress[i+1:]
+	rawIP := before
+	rawPort := after
 
 	// Parse port number
 	n, err := hex.Decode(e.buffer, rawPort)
@@ -224,7 +224,7 @@ func (iter *fieldIterator) nextField() []byte {
 
 // skip results in advancing the iterator in `n` fields (columns)
 func (iter *fieldIterator) skip(n int) {
-	for i := 0; i < n; i++ {
+	for range n {
 		_ = iter.nextField()
 	}
 }

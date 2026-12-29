@@ -36,8 +36,8 @@ func TestNetworkConnectionTagsTLSPreexistingUSMTag(t *testing.T) {
 
 	d := mockDirectSender(t, nil)
 	conns := &network.Connections{
-		BufferedData: network.BufferedData{Conns: p},
-		USMData:      network.USMProtocolsData{HTTP: usmData},
+		Conns:   p,
+		USMData: network.USMProtocolsData{HTTP: usmData},
 	}
 	payloads := slices.Collect(d.batches(conns, 1))
 	require.Len(t, payloads, 1)

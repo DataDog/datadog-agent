@@ -9,6 +9,7 @@ package tracer
 
 import (
 	"net/netip"
+	"slices"
 	"testing"
 	"time"
 
@@ -68,25 +69,18 @@ func (m *interfaceTagState) DumpState(_ string) map[string]interface{} { return 
 // hasInterfaceTag reports whether tags contains the interned name.
 func hasInterfaceTag(tags []*intern.Value, name string) bool {
 	want := intern.GetByString(name)
-	for _, tag := range tags {
-		if tag == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(tags, want)
 }
 
 // TestDarwinTracer_GetActiveConnections_TagsInterface checks that an active row
 // gains interface tags and the source row does not.
 func TestDarwinTracer_GetActiveConnections_TagsInterface(t *testing.T) {
 	conn := &network.ConnectionStats{
-		ConnectionTuple: network.ConnectionTuple{
-			Source: util.AddressFromString("10.8.0.2"),
-			Dest:   util.AddressFromString("1.1.1.1"),
-			SPort:  12345,
-			DPort:  443,
-			Pid:    4242,
-		},
+		Source:          util.AddressFromString("10.8.0.2"),
+		Dest:            util.AddressFromString("1.1.1.1"),
+		SPort:           12345,
+		DPort:           443,
+		Pid:             4242,
 		LastUpdateEpoch: uint64(time.Now().UnixNano()),
 	}
 	keep := intern.GetByString("keep-me")
@@ -130,10 +124,8 @@ func TestDarwinTracer_StoreClosedConnection_TagsInterface(t *testing.T) {
 		byIndex: map[int]darwinInterface{14: en0},
 	}
 	conn := &network.ConnectionStats{
-		ConnectionTuple: network.ConnectionTuple{
-			Source: util.AddressFromString("10.0.0.8"),
-			Dest:   util.AddressFromString("10.0.0.9"),
-		},
+		Source: util.AddressFromString("10.0.0.8"),
+		Dest:   util.AddressFromString("10.0.0.9"),
 	}
 
 	tr.storeClosedConnection(conn)
@@ -147,12 +139,10 @@ func TestDarwinTracer_StoreClosedConnection_TagsInterface(t *testing.T) {
 // wildcard row with no peer stays untagged.
 func TestDarwinTracer_GetActiveConnections_SkipsUnknownInterface(t *testing.T) {
 	conn := &network.ConnectionStats{
-		ConnectionTuple: network.ConnectionTuple{
-			Source: util.AddressFromString("0.0.0.0"),
-			Dest:   util.AddressFromString("0.0.0.0"),
-			SPort:  9,
-			DPort:  9,
-		},
+		Source:          util.AddressFromString("0.0.0.0"),
+		Dest:            util.AddressFromString("0.0.0.0"),
+		SPort:           9,
+		DPort:           9,
 		LastUpdateEpoch: uint64(time.Now().UnixNano()),
 	}
 	tr := newTestTracer(

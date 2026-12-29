@@ -194,7 +194,7 @@ func createEbpfEvent(querySize int) *ebpf.EbpfEvent {
 }
 
 func verifyTelemetry(t *testing.T, tel *Telemetry, expected telemetryResults) {
-	for i := 0; i < len(tel.queryLengthBuckets); i++ {
+	for i := range len(tel.queryLengthBuckets) {
 		expState := expected.counterState
 		expCount := expected.queryLength[i]
 		curCount := tel.queryLengthBuckets[i].get(expState)

@@ -39,44 +39,28 @@ var istioProbes = []manager.ProbesSelector{
 	&manager.AllOf{
 		Selectors: []manager.ProbesSelector{
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: sslDoHandshakeProbe,
-				},
+				EBPFFuncName: sslDoHandshakeProbe,
 			},
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: sslDoHandshakeRetprobe,
-				},
+				EBPFFuncName: sslDoHandshakeRetprobe,
 			},
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: sslSetBioProbe,
-				},
+				EBPFFuncName: sslSetBioProbe,
 			},
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: sslReadProbe,
-				},
+				EBPFFuncName: sslReadProbe,
 			},
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: istioSslReadRetprobe,
-				},
+				EBPFFuncName: istioSslReadRetprobe,
 			},
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: sslWriteProbe,
-				},
+				EBPFFuncName: sslWriteProbe,
 			},
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: istioSslWriteRetprobe,
-				},
+				EBPFFuncName: istioSslWriteRetprobe,
 			},
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: sslShutdownProbe,
-				},
+				EBPFFuncName: sslShutdownProbe,
 			},
 		},
 	},
@@ -87,49 +71,31 @@ var istioSpec = &protocols.ProtocolSpec{
 	Maps:    sharedLibrariesMaps,
 	Probes: []*manager.Probe{
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: "kprobe__tcp_sendmsg",
-			},
+			EBPFFuncName: "kprobe__tcp_sendmsg",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: sslDoHandshakeProbe,
-			},
+			EBPFFuncName: sslDoHandshakeProbe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: sslDoHandshakeRetprobe,
-			},
+			EBPFFuncName: sslDoHandshakeRetprobe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: sslSetBioProbe,
-			},
+			EBPFFuncName: sslSetBioProbe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: sslReadProbe,
-			},
+			EBPFFuncName: sslReadProbe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: istioSslReadRetprobe,
-			},
+			EBPFFuncName: istioSslReadRetprobe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: sslWriteProbe,
-			},
+			EBPFFuncName: sslWriteProbe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: istioSslWriteRetprobe,
-			},
+			EBPFFuncName: istioSslWriteRetprobe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: sslShutdownProbe,
-			},
+			EBPFFuncName: sslShutdownProbe,
 		},
 	},
 }

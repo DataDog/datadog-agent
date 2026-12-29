@@ -417,7 +417,7 @@ func (m *tcxMoves) testNetkitNamespaceKept(t *testing.T) {
 
 	nsID, nsPath := m.newNetNS(t, "wpnetkit")
 
-	pair := &netlink.Netkit{LinkAttrs: netlink.LinkAttrs{Name: "wpnk0"}, Mode: netlink.NETKIT_MODE_L3}
+	pair := &netlink.Netkit{Name: "wpnk0", Mode: netlink.NETKIT_MODE_L3}
 	pair.SetPeerAttrs(&netlink.LinkAttrs{Name: "wpnk1"})
 	if err := netlink.LinkAdd(pair); err != nil {
 		if errors.Is(err, unix.EOPNOTSUPP) {

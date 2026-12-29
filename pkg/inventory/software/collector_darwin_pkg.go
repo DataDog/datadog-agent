@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -175,7 +176,7 @@ func streamLsbomContext(ctx context.Context, bomPath string, args []string, onLi
 	ctx, cancel := context.WithTimeout(ctx, lsbomSingleTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "lsbom", append(args[:len(args):len(args)], bomPath)...)
+	cmd := exec.CommandContext(ctx, "lsbom", append(slices.Clip(args), bomPath)...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		log.Warnf("failed to create lsbom stdout pipe for %s: %v", bomPath, err)

@@ -19,8 +19,7 @@ const errnoERRORINVALIDFUNCTION = syscall.Errno(1)
 // isErrIsDir reports whether err wraps the Windows equivalent of EISDIR.
 // On Windows, reading a directory handle returns ERROR_INVALID_FUNCTION (errno 1).
 func isErrIsDir(err error) bool {
-	var errno syscall.Errno
-	if errors.As(err, &errno) {
+	if errno, ok := errors.AsType[syscall.Errno](err); ok {
 		return errno == errnoERRORINVALIDFUNCTION
 	}
 	return false

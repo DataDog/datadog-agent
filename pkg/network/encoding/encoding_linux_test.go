@@ -64,21 +64,17 @@ func TestHTTP2SerializationWithLocalhostTraffic(t *testing.T) {
 
 	http2ReqStats := http.NewRequestStats()
 	in := &network.Connections{
-		BufferedData: network.BufferedData{
-			Conns: []network.ConnectionStats{
-				{ConnectionTuple: network.ConnectionTuple{
-					Source: localhost,
-					Dest:   localhost,
-					SPort:  clientPort,
-					DPort:  serverPort,
-				}},
-				{ConnectionTuple: network.ConnectionTuple{
-					Source: localhost,
-					Dest:   localhost,
-					SPort:  serverPort,
-					DPort:  clientPort,
-				}},
-			},
+		Conns: []network.ConnectionStats{
+			{
+				Source: localhost,
+				Dest:   localhost,
+				SPort:  clientPort,
+				DPort:  serverPort},
+			{
+				Source: localhost,
+				Dest:   localhost,
+				SPort:  serverPort,
+				DPort:  clientPort},
 		},
 		USMData: network.USMProtocolsData{
 			HTTP2: map[http.Key]*http.RequestStats{
@@ -151,15 +147,12 @@ func TestPooledHTTP2ObjectGarbageRegression(t *testing.T) {
 	)
 
 	in := &network.Connections{
-		BufferedData: network.BufferedData{
-			Conns: []network.ConnectionStats{
-				{ConnectionTuple: network.ConnectionTuple{
-					Source: util.AddressFromString("10.0.15.1"),
-					SPort:  uint16(60000),
-					Dest:   util.AddressFromString("172.217.10.45"),
-					DPort:  uint16(8080),
-				}},
-			},
+		Conns: []network.ConnectionStats{
+			{
+				Source: util.AddressFromString("10.0.15.1"),
+				SPort:  uint16(60000),
+				Dest:   util.AddressFromString("172.217.10.45"),
+				DPort:  uint16(8080)},
 		},
 	}
 
@@ -182,7 +175,7 @@ func TestPooledHTTP2ObjectGarbageRegression(t *testing.T) {
 	}
 
 	// Let's alternate between payloads with and without HTTP2 data
-	for i := 0; i < 1000; i++ {
+	for i := range 1000 {
 		if (i % 2) == 0 {
 			httpKey.Path = http.Path{
 				Content:  http.Interner.GetString(fmt.Sprintf("/path-%d", i)),
@@ -211,20 +204,18 @@ func TestKafkaSerializationWithLocalhostTraffic(t *testing.T) {
 	)
 
 	connections := []network.ConnectionStats{
-		{ConnectionTuple: network.ConnectionTuple{
+		{
 			Source: localhost,
 			SPort:  clientPort,
 			Dest:   localhost,
 			DPort:  serverPort,
-			Pid:    1,
-		}},
-		{ConnectionTuple: network.ConnectionTuple{
+			Pid:    1},
+		{
 			Source: localhost,
 			SPort:  serverPort,
 			Dest:   localhost,
 			DPort:  clientPort,
-			Pid:    2,
-		}},
+			Pid:    2},
 	}
 
 	const topicName = "TopicName"
@@ -240,9 +231,7 @@ func TestKafkaSerializationWithLocalhostTraffic(t *testing.T) {
 	)
 
 	in := &network.Connections{
-		BufferedData: network.BufferedData{
-			Conns: connections,
-		},
+		Conns: connections,
 		USMData: network.USMProtocolsData{
 			Kafka: map[kafka.Key]*kafka.RequestStats{
 				kafkaKey: {

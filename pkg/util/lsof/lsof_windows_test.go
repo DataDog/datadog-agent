@@ -283,7 +283,7 @@ func copySliceToBuff[T any](elems []T, buff *T) {
 	}
 
 	for i, v := range elems {
-		*(*T)(unsafe.Pointer(uintptr(unsafe.Pointer(buff)) + uintptr(i)*unsafe.Sizeof(elems[0]))) = v
+		*(*T)(unsafe.Add(unsafe.Pointer(buff), uintptr(i)*unsafe.Sizeof(elems[0]))) = v
 	}
 }
 

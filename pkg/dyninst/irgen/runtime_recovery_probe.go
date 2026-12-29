@@ -298,11 +298,9 @@ func synthesizeRecoveryProbeEventRoot(
 	byteSize := uint64(exprStatusArraySize) + uint64(interfaceSize)
 
 	rootType := &ir.EventRootType{
-		TypeCommon: ir.TypeCommon{
-			ID:       tc.idAlloc.next(),
-			Name:     "Probe[" + subprog.Name + "]",
-			ByteSize: uint32(byteSize),
-		},
+		ID:                  tc.idAlloc.next(),
+		Name:                "Probe[" + subprog.Name + "]",
+		ByteSize:            uint32(byteSize),
 		EventKind:           ir.EventKindEntry,
 		ExprStatusArraySize: exprStatusArraySize,
 		Expressions:         []*ir.RootExpression{rootExpr},

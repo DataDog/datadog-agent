@@ -355,16 +355,14 @@ func (e *EventHandler) initPerfBuffer(mgr *manager.Manager) {
 		return perfMap.Name == e.mapName
 	})
 	pm := &manager.PerfMap{
-		Map: manager.Map{Name: e.mapName},
-		PerfMapOptions: manager.PerfMapOptions{
-			PerfRingBufferSize: e.opts.perfBufferSize,
-			Watermark:          e.opts.perfOptions.watermark,
-			WakeupEvents:       e.opts.perfOptions.wakeupEvents,
-			RecordHandler:      e.perfRecordHandler,
-			LostHandler:        nil, // TODO do we need support for Lost?
-			RecordGetter:       perfPool.Get,
-			TelemetryEnabled:   e.opts.telemetryEnabled,
-		},
+		Name:               e.mapName,
+		PerfRingBufferSize: e.opts.perfBufferSize,
+		Watermark:          e.opts.perfOptions.watermark,
+		WakeupEvents:       e.opts.perfOptions.wakeupEvents,
+		RecordHandler:      e.perfRecordHandler,
+		LostHandler:        nil, // TODO do we need support for Lost?
+		RecordGetter:       perfPool.Get,
+		TelemetryEnabled:   e.opts.telemetryEnabled,
 	}
 	mgr.PerfMaps = append(mgr.PerfMaps, pm)
 	ebpfTelemetry.ReportPerfMapTelemetry(pm)
@@ -396,12 +394,10 @@ func (e *EventHandler) initRingBuffer(mgr *manager.Manager) {
 		return ringBuf.Name == e.mapName
 	})
 	rb := &manager.RingBuffer{
-		Map: manager.Map{Name: e.mapName},
-		RingBufferOptions: manager.RingBufferOptions{
-			RecordHandler:    e.ringRecordHandler,
-			RecordGetter:     ringbufPool.Get,
-			TelemetryEnabled: e.opts.telemetryEnabled,
-		},
+		Name:             e.mapName,
+		RecordHandler:    e.ringRecordHandler,
+		RecordGetter:     ringbufPool.Get,
+		TelemetryEnabled: e.opts.telemetryEnabled,
 	}
 	mgr.RingBuffers = append(mgr.RingBuffers, rb)
 	ebpfTelemetry.ReportRingBufferTelemetry(rb)

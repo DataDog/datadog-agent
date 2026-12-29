@@ -20,7 +20,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/vishvananda/netns"
 
-	"github.com/DataDog/datadog-agent/pkg/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/network"
 	"github.com/DataDog/datadog-agent/pkg/network/config"
 	"github.com/DataDog/datadog-agent/pkg/network/netlink/testutil"
@@ -103,9 +102,7 @@ func TestMessageDump6(t *testing.T) {
 func testMessageDump(t *testing.T, f *os.File, serverIP, clientIP net.IP) {
 	consumer, err := NewConsumer(
 		&config.Config{
-			Config: ebpf.Config{
-				ProcRoot: "/proc",
-			},
+			ProcRoot:                     "/proc",
 			ConntrackRateLimit:           500,
 			ConntrackRateLimitInterval:   time.Second,
 			EnableRootNetNs:              true,
@@ -132,7 +129,7 @@ func testMessageDump(t *testing.T, f *os.File, serverIP, clientIP net.IP) {
 	udpServer := nettestutil.StartServerUDP(t, serverIP, nonNatPort)
 	defer udpServer.Close()
 
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		tc := nettestutil.MustPingTCP(t, clientIP, natPort)
 		tc.Close()
 		uc := nettestutil.MustPingUDP(t, clientIP, nonNatPort)

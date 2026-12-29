@@ -163,7 +163,7 @@ func getNptServersFromRegKeyValue(regKeyValue string) ([]string, error) {
 	fields := strings.Fields(regKeyValue)
 	var servers []string
 	for _, f := range fields {
-		server := strings.Split(f, ",")[0]
+		server, _, _ := strings.Cut(f, ",")
 		if server != "" {
 			servers = append(servers, server)
 		}

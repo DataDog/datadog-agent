@@ -20,7 +20,7 @@ import (
 func TestMetricGaugeReturnEncoding(t *testing.T) {
 	for _, typ := range []ir.Type{
 		&ir.DurationType{},
-		&ir.BaseType{GoTypeAttributes: ir.GoTypeAttributes{GoKind: reflect.Int64}},
+		&ir.BaseType{GoKind: reflect.Int64},
 	} {
 		probe := &ir.Probe{
 			ProbeDefinition: &rcjson.MetricProbe{Kind: "GAUGE"},
@@ -59,8 +59,8 @@ func TestMetricGaugeTypes(t *testing.T) {
 					Type: &ir.EventRootType{Expressions: []*ir.RootExpression{{
 						Kind: ir.RootExpressionKindMetricValue,
 						Expression: ir.Expression{Type: &ir.BaseType{
-							TypeCommon:       ir.TypeCommon{Name: kind.String()},
-							GoTypeAttributes: ir.GoTypeAttributes{GoKind: kind},
+							Name:   kind.String(),
+							GoKind: kind,
 						}},
 					}}},
 				}}})

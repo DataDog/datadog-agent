@@ -281,14 +281,12 @@ func NewEventSerializer(event *model.Event, rule *rules.Rule, scrubber *utils.Sc
 		}
 	case model.ChangePermissionEventType:
 		s.ChangePermissionEventSerializer = &ChangePermissionEventSerializer{
-			ChangePermissionSerializer: ChangePermissionSerializer{
-				UserName:   event.ChangePermission.UserName,
-				UserDomain: event.ChangePermission.UserDomain,
-				ObjectName: event.ChangePermission.ObjectName,
-				ObjectType: event.ChangePermission.ObjectType,
-				OldSd:      event.FieldHandlers.ResolveOldSecurityDescriptor(event, &event.ChangePermission),
-				NewSd:      event.FieldHandlers.ResolveNewSecurityDescriptor(event, &event.ChangePermission),
-			},
+			UserName:   event.ChangePermission.UserName,
+			UserDomain: event.ChangePermission.UserDomain,
+			ObjectName: event.ChangePermission.ObjectName,
+			ObjectType: event.ChangePermission.ObjectType,
+			OldSd:      event.FieldHandlers.ResolveOldSecurityDescriptor(event, &event.ChangePermission),
+			NewSd:      event.FieldHandlers.ResolveNewSecurityDescriptor(event, &event.ChangePermission),
 		}
 	case model.ExecEventType:
 		s.FileEventSerializer = &FileEventSerializer{

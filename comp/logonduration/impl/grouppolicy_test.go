@@ -340,7 +340,7 @@ func TestInvocationBackstopKeepsTheLeastHealthyAndTheSlowest(t *testing.T) {
 
 	cseID := func(i int) string { return fmt.Sprintf("{%08X-683F-11D2-A89A-00C04FBBCFA2}", i) }
 
-	for i := 0; i < maxCSEInvocationsPerScope+extra; i++ {
+	for i := range maxCSEInvocationsPerScope + extra {
 		start := 13*time.Second + time.Duration(i)*100*time.Millisecond
 		// Duration grows with i, so index 0 is the fastest and also the only failure.
 		stop := start + time.Duration(i+1)*time.Millisecond
@@ -559,7 +559,7 @@ func TestOmittedGPOCountReachesTheInvocation(t *testing.T) {
 	f.startComputerPass()
 
 	entries := make([]string, 0, maxGPOsPerCSE+extra)
-	for i := 0; i < maxGPOsPerCSE+extra; i++ {
+	for i := range maxGPOsPerCSE + extra {
 		entries = append(entries, gpoEntry(fmt.Sprintf("{%08X-016D-11D2-945F-00C04FB984F9}", i), "Policy"))
 	}
 
@@ -815,7 +815,7 @@ func TestGPORefsFromList(t *testing.T) {
 	t.Run("references are bounded per invocation and the remainder is counted", func(t *testing.T) {
 		const extra = 20
 		var b strings.Builder
-		for i := 0; i < maxGPOsPerCSE+extra; i++ {
+		for i := range maxGPOsPerCSE + extra {
 			fmt.Fprintf(&b, "{%08X-0000-0000-0000-000000000000};", i)
 		}
 		ids, _, omitted := gpoRefsFromList(b.String())
@@ -826,7 +826,7 @@ func TestGPORefsFromList(t *testing.T) {
 	t.Run("names are bounded with the ids they belong to", func(t *testing.T) {
 		const extra = 20
 		var b strings.Builder
-		for i := 0; i < maxGPOsPerCSE+extra; i++ {
+		for i := range maxGPOsPerCSE + extra {
 			b.WriteString(gpoEntry(fmt.Sprintf("{%08X-0000-0000-0000-000000000000}", i), "Policy"))
 		}
 		ids, names, omitted := gpoRefsFromList(b.String())
@@ -837,11 +837,11 @@ func TestGPORefsFromList(t *testing.T) {
 
 	t.Run("a reference repeated past the cap counts once", func(t *testing.T) {
 		var b strings.Builder
-		for i := 0; i < maxGPOsPerCSE; i++ {
+		for i := range maxGPOsPerCSE {
 			fmt.Fprintf(&b, "{%08X-0000-0000-0000-000000000000};", i)
 		}
 		const beyondCap = "{FFFFFFFF-0000-0000-0000-000000000000};"
-		for i := 0; i < 50; i++ {
+		for range 50 {
 			b.WriteString(beyondCap)
 		}
 		ids, _, omitted := gpoRefsFromList(b.String())

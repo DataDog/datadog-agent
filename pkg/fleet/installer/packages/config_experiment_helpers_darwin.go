@@ -85,7 +85,7 @@ func stopHelpersWithin(ctx context.Context, timeout time.Duration, commands ...s
 // or pgrep looking for one -- is never matched.
 func parseHelperPIDs(ps string, self int, commands ...string) []int {
 	var pids []int
-	for _, line := range strings.Split(ps, "\n") {
+	for line := range strings.SplitSeq(ps, "\n") {
 		fields := strings.Fields(line)
 		// pid, uid, then the installer binary and its three arguments.
 		if len(fields) != 6 {
