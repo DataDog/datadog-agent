@@ -17,7 +17,7 @@ func hasSchemeOrAuthority(u string) bool {
 		return true
 	}
 	if i := strings.Index(u, "://"); i >= 0 {
-		return strings.IndexAny(u[:i], "/?#") < 0
+		return !strings.ContainsAny(u[:i], "/?#")
 	}
 	return false
 }
