@@ -12,7 +12,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-	"time"
 
 	e2eos "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/ec2"
@@ -260,16 +259,7 @@ func (s *packageBaseSuite) RunInstallScript(params ...string) {
 		if collectionVersion == "" {
 			collectionVersion = "6.5.0"
 		}
-		for i := 0; i < 3; i++ {
-			collectionInstallCmd := fmt.Sprintf("%sansible-galaxy collection install -vvv datadog.dd:%s", ansiblePrefix, collectionVersion)
-			if _, err := s.Env().RemoteHost.Execute(collectionInstallCmd); err == nil {
-				break
-			}
-			if i == 2 {
-				s.Require().FailNow("failed to install ansible-galaxy collection after 3 attempts")
-			}
-			time.Sleep(time.Second)
-		}
+		s.installDatadogCollection(ansiblePrefix, collectionVersion)
 
 		// Write the playbook. InstallScriptEnv sets datadog_installer_registry to the
 		// pipeline OCI registry (installtesting.datad0g.com), which
@@ -289,6 +279,76 @@ func (s *packageBaseSuite) RunInstallScript(params ...string) {
 	default:
 		s.Require().FailNow("unsupported install method")
 	}
+}
+
+// datadogCollectionSourceSHA256 pins the sha256 of the GitHub source archive of
+// the datadog.dd collection, by version. The GitHub source archive is the only
+// source the installer e2e tests build the collection from; Ansible Galaxy is
+// deliberately not contacted (incidents 65288 and 65305). When Renovate bumps
+// collectionVersion, the deps-tidy workflow runs
+// `dda inv renovate.refresh-ansible-collection-hash`, which replaces the map
+// with the new version only. A version used through
+// E2E_DATADOG_DD_COLLECTION_VERSION needs its sha256 added by hand.
+var datadogCollectionSourceSHA256 = map[string]string{
+	"6.5.0": "f98262e6cab2f255888f9ba89e5c3f3bd822682c8a903220eff9c0d45dca6255",
+}
+
+// installDatadogCollection installs version of the datadog.dd Ansible collection
+// with the pre-baked ansible, building it from its checksum-pinned GitHub source
+// archive. Ansible Galaxy is never used as a source (incident 65305).
+func (s *packageBaseSuite) installDatadogCollection(ansiblePrefix, version string) {
+	checksum, ok := datadogCollectionSourceSHA256[version]
+	if !ok {
+		s.Require().FailNowf("failed to install the datadog.dd collection",
+			"datadogCollectionSourceSHA256 has no sha256 for datadog.dd %s, add the sha256 of its GitHub source archive", version)
+	}
+
+	if _, githubErr := s.Env().RemoteHost.Execute(datadogCollectionFromGitHubCmd(ansiblePrefix, version, checksum)); githubErr != nil {
+		s.Require().FailNowf("failed to install the datadog.dd collection",
+			"GitHub source archive installation failed:\n%v", githubErr)
+	}
+}
+
+// datadogCollectionFromGitHubCmd returns a shell command that downloads the
+// source archive of the datadog.dd collection for version from GitHub, checks
+// it against checksum, then builds and installs the collection. Tags have no
+// "v" prefix, "v<version>" is only a fallback, and tasks/renovate.py tries the
+// same URLs in the same order. The collection has no Ansible dependencies,
+// hence --no-deps, which also keeps ansible-galaxy from contacting Galaxy.
+// --force makes ansible-galaxy install the freshly built archive into the user
+// collection path even when a collection of the same version is pre-baked in
+// /usr/share/ansible/collections on the AMI; the user path shadows the system
+// one, so the playbook runs the collection we built from the pinned source.
+func datadogCollectionFromGitHubCmd(ansiblePrefix, version, checksum string) string {
+	return fmt.Sprintf(`set -e
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+fetch() {
+	if command -v curl >/dev/null 2>&1; then
+		curl -fsSL --retry 3 -o "$2" "$1"
+	else
+		wget -nv --tries=3 -O "$2" "$1"
+	fi
+}
+fetched=
+for tag in %[2]s v%[2]s; do
+	url="https://github.com/ansible-collections/Datadog/archive/refs/tags/$tag.tar.gz"
+	echo "Downloading $url"
+	if fetch "$url" "$dir/source.tar.gz"; then
+		fetched=1
+		break
+	fi
+done
+if [ -z "$fetched" ]; then
+	echo "could not download the datadog.dd %[2]s source from GitHub" >&2
+	exit 1
+fi
+echo "%[3]s  $dir/source.tar.gz" | sha256sum -c -
+mkdir "$dir/source"
+tar -xzf "$dir/source.tar.gz" -C "$dir/source" --strip-components=1
+%[1]sansible-galaxy collection build --output-path "$dir" "$dir/source"
+%[1]sansible-galaxy collection install -vvv --force --no-deps "$dir/datadog-dd-%[2]s.tar.gz"
+`, ansiblePrefix, version, checksum)
 }
 
 func envForceInstall(pkg string) string {

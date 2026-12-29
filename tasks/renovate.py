@@ -14,6 +14,11 @@ recompute the ``sha256`` field; this task downloads the new tarball, hashes
 it, and rewrites the source. It is invoked from
 ``.github/workflows/bazel-native-tidy.yml``.
 
+The task ``refresh_ansible_collection_hash`` does the same for the datadog.dd
+Ansible collection pinned in the installer e2e tests: it pins the sha256 of
+the GitHub source archive of the version Renovate set. It is invoked from
+``.github/workflows/deps-tidy.yml``.
+
 Design mirrors ``tasks/python_version.py::_prepare_bazel_update``: regex-based
 edits with strict match-count validation so partial/silent failures abort the
 """
@@ -26,6 +31,7 @@ import os
 import re
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 
 from invoke.context import Context
@@ -564,6 +570,75 @@ def _replace_sha256_in_block(text: str, archive_name: str, new_sha: str) -> str:
     if count == 0:
         raise Exit(f"Could not locate http_archive block for {archive_name!r}")
     return new_text
+
+
+# The installer e2e tests pin the datadog.dd Ansible collection with a
+# Renovate-managed `collectionVersion = "x.y.z"` line, and pin the sha256 of its
+# GitHub source archive (the only source the tests build the collection from;
+# Ansible Galaxy is not contacted) in the `datadogCollectionSourceSHA256` map.
+ANSIBLE_COLLECTION_TEST_FILE = REPO_ROOT / "test" / "new-e2e" / "tests" / "installer" / "unix" / "all_packages_test.go"
+ANSIBLE_COLLECTION_VERSION_RE = re.compile(r'collectionVersion = "(?P<version>[0-9]+\.[0-9]+\.[0-9]+)"')
+ANSIBLE_COLLECTION_SHA256_MAP_RE = re.compile(
+    r"^var datadogCollectionSourceSHA256 = map\[string\]string\{\n(?P<body>.*?)^\}$",
+    re.MULTILINE | re.DOTALL,
+)
+ANSIBLE_COLLECTION_SHA256_ENTRY_RE = re.compile(r'^\t"(?P<version>[^"]+)": "(?P<sha>[0-9a-f]{64})",\n', re.MULTILINE)
+# Same URLs, in the same order, as datadogCollectionFromGitHubCmd in the test file.
+ANSIBLE_COLLECTION_ARCHIVE_URLS = (
+    "https://github.com/ansible-collections/Datadog/archive/refs/tags/{version}.tar.gz",
+    "https://github.com/ansible-collections/Datadog/archive/refs/tags/v{version}.tar.gz",
+)
+
+
+@task
+def refresh_ansible_collection_hash(_: Context) -> None:
+    """
+    Pin the sha256 of the datadog.dd GitHub source archive for the collection
+    version used by the installer e2e tests.
+
+    Renovate bumps ``collectionVersion`` in
+    test/new-e2e/tests/installer/unix/all_packages_test.go but cannot compute
+    the sha256 of the GitHub source archive the tests install the collection
+    from. This task downloads the archive, hashes it and pins it in
+    ``datadogCollectionSourceSHA256``. It is invoked from
+    ``.github/workflows/deps-tidy.yml`` on Renovate PRs labeled
+    ``dependencies-ansible``.
+    """
+    text = ANSIBLE_COLLECTION_TEST_FILE.read_text()
+    new_text = _pin_ansible_collection_hash(text, _download_and_hash)
+    if new_text != text:
+        ANSIBLE_COLLECTION_TEST_FILE.write_text(new_text)
+        print(f"Updated {ANSIBLE_COLLECTION_TEST_FILE.relative_to(REPO_ROOT)}.")
+
+
+def _pin_ansible_collection_hash(text: str, hash_archive: Callable[[list[str]], str]) -> str:
+    """
+    Return ``text`` with ``datadogCollectionSourceSHA256`` holding only the
+    sha256 of the ``collectionVersion`` archive, computed by ``hash_archive``
+    when that version is not pinned yet. Raises Exit when the file does not
+    have the expected shape, so the format can't drift silently.
+    """
+    versions = ANSIBLE_COLLECTION_VERSION_RE.findall(text)
+    if len(versions) != 1:
+        raise Exit(f'Expected 1 `collectionVersion = "x.y.z"` line, found {len(versions)}')
+    version = versions[0]
+
+    maps = list(ANSIBLE_COLLECTION_SHA256_MAP_RE.finditer(text))
+    if len(maps) != 1:
+        raise Exit(f"Expected 1 `var datadogCollectionSourceSHA256 = map[string]string{{` block, found {len(maps)}")
+    body = maps[0].group("body")
+    if ANSIBLE_COLLECTION_SHA256_ENTRY_RE.sub("", body) != "":
+        raise Exit(f'datadogCollectionSourceSHA256 must only hold `\t"<version>": "<sha256>",` lines, got:\n{body}')
+
+    pinned = {m.group("version"): m.group("sha") for m in ANSIBLE_COLLECTION_SHA256_ENTRY_RE.finditer(body)}
+    if version in pinned:
+        print(f"datadog.dd {version}: sha256 already pinned ({pinned[version][:12]}...)")
+        return text
+
+    print(f"datadog.dd {version}: hashing its GitHub source archive")
+    sha = hash_archive([url.format(version=version) for url in ANSIBLE_COLLECTION_ARCHIVE_URLS])
+    print(f"datadog.dd {version}: sha256 {sha}")
+    return text[: maps[0].start("body")] + f'\t"{version}": "{sha}",\n' + text[maps[0].end("body") :]
 
 
 if __name__ == "__main__":
