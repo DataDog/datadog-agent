@@ -25,11 +25,11 @@ func readProcessStat(pid int) (ppid uint32, startTime uint64, err error) {
 
 func parseProcessStat(data string) (ppid uint32, startTime uint64, err error) {
 	// comm (field 2) can contain spaces, newlines and parentheses.
-	end := strings.LastIndexByte(data, ')')
-	if end < 0 {
+	_, fieldsAfterComm, ok := strings.CutLast(data, ")")
+	if !ok {
 		return 0, 0, errors.New("missing comm in process stat")
 	}
-	fields := strings.Fields(data[end+1:])
+	fields := strings.Fields(fieldsAfterComm)
 	// Relative to state (field 3), ppid is at index 1 and starttime at 19.
 	if len(fields) <= 19 {
 		return 0, 0, errors.New("missing fields in process stat")

@@ -249,13 +249,9 @@ func TestCollection(t *testing.T) {
 
 	// Start straming entites
 	expectedContainer := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   "ctr-id",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "ctr-name",
-		},
+		Kind: workloadmeta.KindContainer,
+		ID:   "ctr-id",
+		Name: "ctr-name",
 		Image: workloadmeta.ContainerImage{
 			Name: "ctr-image",
 		},

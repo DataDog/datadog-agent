@@ -43,7 +43,7 @@ func asReflectionNode(v interface{}) (*nodeImpl, error) {
 		mapkeys := rv.MapKeys()
 		for _, mk := range mapkeys {
 			kstr := ""
-			if key, ok := mk.Interface().(string); ok {
+			if key, ok := reflect.TypeAssert[string](mk); ok {
 				kstr = key
 			} else {
 				kstr = fmt.Sprintf("%s", mk.Interface())

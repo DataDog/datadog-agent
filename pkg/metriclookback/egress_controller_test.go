@@ -6,10 +6,10 @@
 package metriclookback
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/mock"
@@ -24,7 +24,7 @@ import (
 func TestEgressControllerForwardsEligibleRetainedRange(t *testing.T) {
 	retention := NewRetention(ringbuffer.Options{Capacity: 8, ShardCount: 1})
 	from := time.Unix(100, 0)
-	require.NoError(t, retention.AppendSamples(context.Background(), ringbuffer.Source{Kind: ringbuffer.SourceDogStatsDNoAggregation}, []metrics.MetricSample{{
+	require.NoError(t, retention.AppendSamples(t.Context(), ringbuffer.Source{Kind: ringbuffer.SourceDogStatsDNoAggregation}, []metrics.MetricSample{{
 		Name:      "target",
 		Value:     1,
 		Mtype:     metrics.GaugeType,
@@ -50,7 +50,7 @@ func TestEgressControllerForwardsEligibleRetainedRange(t *testing.T) {
 func TestEgressControllerRespectsSendDelay(t *testing.T) {
 	retention := NewRetention(ringbuffer.Options{Capacity: 8, ShardCount: 1})
 	pointTime := time.Unix(100, 0)
-	require.NoError(t, retention.AppendSamples(context.Background(), ringbuffer.Source{Kind: ringbuffer.SourceDogStatsDNoAggregation}, []metrics.MetricSample{{
+	require.NoError(t, retention.AppendSamples(t.Context(), ringbuffer.Source{Kind: ringbuffer.SourceDogStatsDNoAggregation}, []metrics.MetricSample{{
 		Name:      "target",
 		Value:     1,
 		Mtype:     metrics.GaugeType,
@@ -78,7 +78,7 @@ func TestEgressControllerRespectsSendDelay(t *testing.T) {
 func TestEgressControllerRetriesFailedRange(t *testing.T) {
 	retention := NewRetention(ringbuffer.Options{Capacity: 8, ShardCount: 1})
 	from := time.Unix(100, 0)
-	require.NoError(t, retention.AppendSamples(context.Background(), ringbuffer.Source{Kind: ringbuffer.SourceDogStatsDNoAggregation}, []metrics.MetricSample{{
+	require.NoError(t, retention.AppendSamples(t.Context(), ringbuffer.Source{Kind: ringbuffer.SourceDogStatsDNoAggregation}, []metrics.MetricSample{{
 		Name:      "target",
 		Value:     1,
 		Mtype:     metrics.GaugeType,
@@ -105,14 +105,14 @@ func TestEgressControllerRetriesFailedRange(t *testing.T) {
 func TestEgressControllerDoesNotRetrySeriesAfterSketchFailure(t *testing.T) {
 	retention := NewRetention(ringbuffer.Options{Capacity: 8, ShardCount: 1})
 	from := time.Unix(100, 0)
-	require.NoError(t, retention.AppendSamples(context.Background(), ringbuffer.Source{Kind: ringbuffer.SourceDogStatsDNoAggregation}, []metrics.MetricSample{{
+	require.NoError(t, retention.AppendSamples(t.Context(), ringbuffer.Source{Kind: ringbuffer.SourceDogStatsDNoAggregation}, []metrics.MetricSample{{
 		Name:      "target.series",
 		Value:     1,
 		Mtype:     metrics.GaugeType,
 		Timestamp: float64(from.Unix()),
 	}}))
-	require.NoError(t, retention.AppendSketchSeries(context.Background(), ringbuffer.Source{Kind: ringbuffer.SourceDogStatsDBucketed}, &metrics.SketchSeries{
-		DistributionMetadata: metrics.DistributionMetadata{Name: "target.sketch"},
+	require.NoError(t, retention.AppendSketchSeries(t.Context(), ringbuffer.Source{Kind: ringbuffer.SourceDogStatsDBucketed}, &metrics.SketchSeries{
+		Name: "target.sketch",
 		Points: []metrics.SketchPoint{{
 			Ts:     from.Unix(),
 			Sketch: testSketchData(1, 2),
@@ -146,31 +146,33 @@ func TestEgressControllerDoesNotRetrySeriesAfterSketchFailure(t *testing.T) {
 }
 
 func TestEgressControllerAppliesMonitorDecisions(t *testing.T) {
-	retention := NewRetention(ringbuffer.Options{Capacity: 8, ShardCount: 1})
-	serializer := serializermocks.NewMetricSerializer(t)
-	controller := NewEgressController(retention, serializer, EgressControllerOptions{
-		Now: func() time.Time { return time.Unix(100, 0) },
-	})
+	synctest.Test(t, func(t *testing.T) {
+		retention := NewRetention(ringbuffer.Options{Capacity: 8, ShardCount: 1})
+		serializer := serializermocks.NewMetricSerializer(t)
+		controller := NewEgressController(retention, serializer, EgressControllerOptions{
+			Now: func() time.Time { return time.Unix(100, 0) },
+		})
 
-	require.Equal(t, EgressSuppressed, controller.Mode())
+		require.Equal(t, EgressSuppressed, controller.Mode())
 
-	controller.OnDecision(monitor.Decision{
-		State:      monitor.Breach,
-		WindowFrom: time.Unix(60, 0),
-		WindowTo:   time.Unix(90, 0),
-	})
-	require.Eventually(t, func() bool {
-		return controller.Mode() == EgressForwarding
-	}, time.Second, time.Millisecond)
+		controller.OnDecision(monitor.Decision{
+			State:      monitor.Breach,
+			WindowFrom: time.Unix(60, 0),
+			WindowTo:   time.Unix(90, 0),
+		})
+		require.Eventually(t, func() bool {
+			return controller.Mode() == EgressForwarding
+		}, time.Second, time.Millisecond)
 
-	controller.OnDecision(monitor.Decision{
-		State:      monitor.Healthy,
-		WindowFrom: time.Unix(90, 0),
-		WindowTo:   time.Unix(120, 0),
+		controller.OnDecision(monitor.Decision{
+			State:      monitor.Healthy,
+			WindowFrom: time.Unix(90, 0),
+			WindowTo:   time.Unix(120, 0),
+		})
+		require.Eventually(t, func() bool {
+			return controller.Mode() == EgressSuppressed
+		}, time.Second, time.Millisecond)
 	})
-	require.Eventually(t, func() bool {
-		return controller.Mode() == EgressSuppressed
-	}, time.Second, time.Millisecond)
 }
 
 func TestEgressControllerStopInterruptsEgressInterval(t *testing.T) {
@@ -195,36 +197,38 @@ func TestEgressControllerStopInterruptsEgressInterval(t *testing.T) {
 }
 
 func TestEgressControllerDryRunStartsForwardingAndIgnoresMonitorDecisions(t *testing.T) {
-	retention := NewRetention(ringbuffer.Options{Capacity: 8, ShardCount: 1})
-	serializer := serializermocks.NewMetricSerializer(t)
-	controller := NewEgressController(retention, serializer, EgressControllerOptions{
-		DryRun: true,
-		Now:    func() time.Time { return time.Unix(100, 0) },
-	})
+	synctest.Test(t, func(t *testing.T) {
+		retention := NewRetention(ringbuffer.Options{Capacity: 8, ShardCount: 1})
+		serializer := serializermocks.NewMetricSerializer(t)
+		controller := NewEgressController(retention, serializer, EgressControllerOptions{
+			DryRun: true,
+			Now:    func() time.Time { return time.Unix(100, 0) },
+		})
 
-	require.Equal(t, EgressForwarding, controller.Mode())
-	require.Equal(t, []TimeRange{{}}, controller.policy.ForwardingRanges())
+		require.Equal(t, EgressForwarding, controller.Mode())
+		require.Equal(t, []TimeRange{{}}, controller.policy.ForwardingRanges())
 
-	controller.OnDecision(monitor.Decision{
-		State:      monitor.Healthy,
-		WindowFrom: time.Unix(60, 0),
-		WindowTo:   time.Unix(90, 0),
-	})
-	controller.OnDecision(monitor.Decision{
-		State:      monitor.Healthy,
-		WindowFrom: time.Unix(90, 0),
-		WindowTo:   time.Unix(120, 0),
-	})
-	controller.OnDecision(monitor.Decision{
-		State:      monitor.Breach,
-		WindowFrom: time.Unix(120, 0),
-		WindowTo:   time.Unix(150, 0),
-	})
+		controller.OnDecision(monitor.Decision{
+			State:      monitor.Healthy,
+			WindowFrom: time.Unix(60, 0),
+			WindowTo:   time.Unix(90, 0),
+		})
+		controller.OnDecision(monitor.Decision{
+			State:      monitor.Healthy,
+			WindowFrom: time.Unix(90, 0),
+			WindowTo:   time.Unix(120, 0),
+		})
+		controller.OnDecision(monitor.Decision{
+			State:      monitor.Breach,
+			WindowFrom: time.Unix(120, 0),
+			WindowTo:   time.Unix(150, 0),
+		})
 
-	require.Eventually(t, func() bool {
-		return controller.Mode() == EgressForwarding
-	}, time.Second, time.Millisecond)
-	require.Equal(t, []TimeRange{{}}, controller.policy.ForwardingRanges())
+		require.Eventually(t, func() bool {
+			return controller.Mode() == EgressForwarding
+		}, time.Second, time.Millisecond)
+		require.Equal(t, []TimeRange{{}}, controller.policy.ForwardingRanges())
+	})
 }
 
 func TestEgressControllerLogsMonitorStateTransitionsRegardlessOfDryRun(t *testing.T) {

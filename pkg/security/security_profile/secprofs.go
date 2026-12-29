@@ -112,8 +112,9 @@ func (m *Manager) LookupEventInProfiles(event *model.Event) {
 	ctx, found := profile.GetVersionContext(imageTag)
 	if found {
 		ctx.LastSeenNano = uint64(m.resolvers.TimeResolver.ComputeMonotonicTimestamp(time.Now()))
+		ctx.LastEditNano = ctx.LastSeenNano
 	} else {
-		evictedVersions := profile.PrepareNewVersion(imageTag, tags, m.config.RuntimeSecurity.SecurityProfileMaxImageTags, uint64(m.resolvers.TimeResolver.ComputeMonotonicTimestamp(time.Now())))
+		evictedVersions, _ := profile.PrepareNewVersion(imageTag, tags, m.config.RuntimeSecurity.SecurityProfileMaxImageTags, uint64(m.resolvers.TimeResolver.ComputeMonotonicTimestamp(time.Now())))
 		for _, evictedVersion := range evictedVersions {
 			m.countEvictedVersion(imageTag, evictedVersion)
 		}
@@ -272,19 +273,27 @@ func (m *Manager) FillProfileContextFromWorkloadID(id containerutils.WorkloadID,
 	defer m.profilesLock.Unlock()
 
 	for _, profile := range m.profiles {
+		matched := false
 		profile.InstancesLock.Lock()
 		for _, instance := range profile.Instances {
-			instance.Lock()
+			instance.RLock()
 			if instance.GetWorkloadID() == id {
-				ctx.Name = profile.Metadata.Name
-				profileContext, ok := profile.GetVersionContext(imageTag)
-				if ok { // should always be the case
-					ctx.Tags = profileContext.Tags
-				}
+				matched = true
 			}
-			instance.Unlock()
+			instance.RUnlock()
+			if matched {
+				break
+			}
 		}
 		profile.InstancesLock.Unlock()
+		if matched {
+			ctx.Name = profile.Metadata.Name
+			profileContext, ok := profile.GetVersionContext(imageTag)
+			if ok { // should always be the case
+				ctx.Tags = profileContext.Tags
+			}
+			return
+		}
 	}
 }
 

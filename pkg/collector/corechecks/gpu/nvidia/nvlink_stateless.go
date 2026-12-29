@@ -35,10 +35,10 @@ func nvlinkErrorCounterSample(device ddnvml.Device, metricName string, counter n
 	}
 
 	samples := []Sample{&Metric{
-		baseSample: baseSample{priority: Medium, tags: []string{nvlinkPortTag(port)}},
-		Name:       metricName,
-		Value:      float64(value),
-		Type:       metrics.GaugeType,
+		priority: Medium, tags: []string{nvlinkPortTag(port)},
+		Name:  metricName,
+		Value: float64(value),
+		Type:  metrics.GaugeType,
 	}}
 
 	return samples, 0, nil

@@ -109,6 +109,8 @@ dda inv -e kmt.test --vms=ubuntu_22.04-local-distro
 dda inv -e kmt.test --vms=ubuntu_22.04-local-distro --packages ./pkg/network/usm/tests --run TestFullMonitorWithTracer
 ```
 
+> Local `kmt.prepare` and `kmt.test` (without `--quick`) build test bundles with Bazel (natively on Linux, or inside the `kmt-compiler-<arch>` container on non-Linux hosts) and require a host matching the target VM architecture.
+
 Optionally, for debugging or manual inspection, you can connect to the VM directly using SSH. The easiest way is to generate an SSH configuration file. The stack name will be automatically inferred from your git branch.
 
 ```bash

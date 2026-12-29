@@ -21,7 +21,6 @@ import (
 	workloadmetamock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/mock"
 	"github.com/DataDog/datadog-agent/pkg/util/containers/metrics/provider"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 	"github.com/DataDog/datadog-agent/pkg/util/system"
 
 	wstats "github.com/Microsoft/hcsshim/cmd/containerd-shim-runhcs-v1/stats"
@@ -80,21 +79,21 @@ func TestGetContainerStats_Containerd(t *testing.T) {
 			expectedContainerStats: &provider.ContainerStats{
 				Timestamp: currentTime,
 				CPU: &provider.ContainerCPUStats{
-					Total:  pointer.Ptr(1000.0),
-					System: pointer.Ptr(600.0),
-					User:   pointer.Ptr(400.0),
+					Total:  new(1000.0),
+					System: new(600.0),
+					User:   new(400.0),
 				},
 				Memory: &provider.ContainerMemStats{
-					UsageTotal:        pointer.Ptr(1000.0),
-					PrivateWorkingSet: pointer.Ptr(100.0),
-					CommitBytes:       pointer.Ptr(1000.0),
-					CommitPeakBytes:   pointer.Ptr(1500.0),
+					UsageTotal:        new(1000.0),
+					PrivateWorkingSet: new(100.0),
+					CommitBytes:       new(1000.0),
+					CommitPeakBytes:   new(1500.0),
 				},
 				IO: &provider.ContainerIOStats{
-					ReadBytes:       pointer.Ptr(20.0),
-					WriteBytes:      pointer.Ptr(10.0),
-					ReadOperations:  pointer.Ptr(2.0),
-					WriteOperations: pointer.Ptr(1.0),
+					ReadBytes:       new(20.0),
+					WriteBytes:      new(10.0),
+					ReadOperations:  new(2.0),
+					WriteOperations: new(1.0),
 				},
 			},
 		},
@@ -212,14 +211,14 @@ func Test_fillStatsFromSpec(t *testing.T) {
 				Windows: &specs.Windows{
 					Resources: &specs.WindowsResources{
 						CPU: &specs.WindowsCPUResources{
-							Count: pointer.Ptr(uint64(5)),
+							Count: new(uint64(5)),
 						},
 					},
 				},
 			},
 			expected: &provider.ContainerStats{
 				CPU: &provider.ContainerCPUStats{
-					Limit: pointer.Ptr(500.0),
+					Limit: new(500.0),
 				},
 				Memory: &provider.ContainerMemStats{},
 			},
@@ -230,14 +229,14 @@ func Test_fillStatsFromSpec(t *testing.T) {
 				Windows: &specs.Windows{
 					Resources: &specs.WindowsResources{
 						CPU: &specs.WindowsCPUResources{
-							Maximum: pointer.Ptr(uint16(5000)),
+							Maximum: new(uint16(5000)),
 						},
 					},
 				},
 			},
 			expected: &provider.ContainerStats{
 				CPU: &provider.ContainerCPUStats{
-					Limit: pointer.Ptr(50 * float64(system.HostCPUCount())),
+					Limit: new(50 * float64(system.HostCPUCount())),
 				},
 				Memory: &provider.ContainerMemStats{},
 			},
@@ -248,18 +247,18 @@ func Test_fillStatsFromSpec(t *testing.T) {
 				Windows: &specs.Windows{
 					Resources: &specs.WindowsResources{
 						Memory: &specs.WindowsMemoryResources{
-							Limit: pointer.Ptr(uint64(500)),
+							Limit: new(uint64(500)),
 						},
 					},
 				},
 			},
 			expected: &provider.ContainerStats{
 				CPU: &provider.ContainerCPUStats{
-					Limit:          pointer.Ptr(100 * float64(system.HostCPUCount())),
+					Limit:          new(100 * float64(system.HostCPUCount())),
 					DefaultedLimit: true,
 				},
 				Memory: &provider.ContainerMemStats{
-					Limit: pointer.Ptr(500.0),
+					Limit: new(500.0),
 				},
 			},
 		},

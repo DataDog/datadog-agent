@@ -534,11 +534,9 @@ func TestActionSetVariableTTL(t *testing.T) {
 		event.Type = uint32(model.FileOpenEventType)
 		processCacheEntry := &model.ProcessCacheEntry{}
 		event.ProcessContext = &model.ProcessContext{
-			Process: model.Process{
-				ContainerContext: model.ContainerContext{
-					Releasable:  &model.Releasable{},
-					ContainerID: "0123456789abcdef",
-				},
+			ContainerContext: model.ContainerContext{
+				Releasable:  &model.Releasable{},
+				ContainerID: "0123456789abcdef",
 			},
 		}
 		event.ProcessCacheEntry = processCacheEntry
@@ -1188,13 +1186,7 @@ func TestActionSetVariableInherited(t *testing.T) {
 	event := model.NewFakeEvent()
 	event.Type = uint32(model.FileOpenEventType)
 	event.ProcessCacheEntry = &model.ProcessCacheEntry{
-		ProcessContext: model.ProcessContext{
-			Process: model.Process{
-				PIDContext: model.PIDContext{
-					Pid: 1,
-				},
-			},
-		},
+		Pid: 1,
 	}
 	event.SetFieldValue("open.file.path", "/tmp/guess")
 
@@ -1223,14 +1215,8 @@ func TestActionSetVariableInherited(t *testing.T) {
 	event2 := model.NewFakeEvent()
 	event2.Type = uint32(model.FileOpenEventType)
 	event2.ProcessCacheEntry = &model.ProcessCacheEntry{
-		ProcessContext: model.ProcessContext{
-			Process: model.Process{
-				PIDContext: model.PIDContext{
-					Pid: 2,
-				},
-			},
-			Ancestor: event.ProcessCacheEntry,
-		},
+		Pid:      2,
+		Ancestor: event.ProcessCacheEntry,
 	}
 	event2.SetFieldValue("open.file.path", "/tmp/guess2")
 
@@ -1243,10 +1229,6 @@ func TestActionSetVariableInherited(t *testing.T) {
 	assert.NotNil(t, value)
 	assert.Equal(t, 1000, value)
 	assert.True(t, set)
-}
-
-func stringPtr(input string) *string {
-	return &input
 }
 
 func fakeOpenEvent(path string, pce *model.ProcessCacheEntry) *model.Event {
@@ -1280,7 +1262,7 @@ func TestActionSetVariableInheritedFilter(t *testing.T) {
 				Expression: `open.file.path == "/tmp/second" && ${process.correlation_key} in ["", ~"first_*"]`,
 				Actions: []*ActionDefinition{
 					{
-						Filter: stringPtr(`${process.correlation_key} != ""`),
+						Filter: new(`${process.correlation_key} != ""`),
 						Set: &SetDefinition{
 							Name:         "parent_correlation_keys",
 							DefaultValue: "",
@@ -1306,7 +1288,7 @@ func TestActionSetVariableInheritedFilter(t *testing.T) {
 				Expression: `open.file.path == "/tmp/third" && ${process.correlation_key} in ["", ~"first_*", ~"second_*"]`,
 				Actions: []*ActionDefinition{
 					{
-						Filter: stringPtr(`${process.correlation_key} != ""`),
+						Filter: new(`${process.correlation_key} != ""`),
 						Set: &SetDefinition{
 							Name:         "parent_correlation_keys",
 							DefaultValue: "",
@@ -1481,14 +1463,8 @@ func TestActionSetVariableInheritedFilter(t *testing.T) {
 
 func newFakeProcessCacheEntry(pid uint32, ancestor *model.ProcessCacheEntry) *model.ProcessCacheEntry {
 	return &model.ProcessCacheEntry{
-		ProcessContext: model.ProcessContext{
-			Process: model.Process{
-				PIDContext: model.PIDContext{
-					Pid: pid,
-				},
-			},
-			Ancestor: ancestor,
-		},
+		Pid:      pid,
+		Ancestor: ancestor,
 	}
 }
 
@@ -1510,7 +1486,7 @@ func TestActionSetVariableScopeField(t *testing.T) {
 				Actions: []*ActionDefinition{
 					{
 						// This action should set the value or the correlation_key of the target process of the cgroup_write event
-						Filter: stringPtr(`${process.correlation_key} == ""`),
+						Filter: new(`${process.correlation_key} == ""`),
 						Set: &SetDefinition{
 							Name:         "correlation_key",
 							DefaultValue: "",
@@ -1522,7 +1498,7 @@ func TestActionSetVariableScopeField(t *testing.T) {
 					},
 					{
 						// This action should set the value or the correlation_key of the process doing the cgroup_write
-						Filter: stringPtr(`${process.correlation_key} == ""`),
+						Filter: new(`${process.correlation_key} == ""`),
 						Set: &SetDefinition{
 							Name:         "correlation_key",
 							DefaultValue: "",
@@ -1539,7 +1515,7 @@ func TestActionSetVariableScopeField(t *testing.T) {
 				Actions: []*ActionDefinition{
 					{
 						// This action should set the value or the correlation_key of the target process of the cgroup_write event
-						Filter: stringPtr(`${process.correlation_key} == "first"`),
+						Filter: new(`${process.correlation_key} == "first"`),
 						Set: &SetDefinition{
 							Name:         "parent_correlation_keys",
 							DefaultValue: "",
@@ -1552,7 +1528,7 @@ func TestActionSetVariableScopeField(t *testing.T) {
 					},
 					{
 						// This action should set the value or the correlation_key of the target process of the cgroup_write event
-						Filter: stringPtr(`${process.correlation_key} == "first"`),
+						Filter: new(`${process.correlation_key} == "first"`),
 						Set: &SetDefinition{
 							Name:         "correlation_key",
 							DefaultValue: "",
@@ -1564,7 +1540,7 @@ func TestActionSetVariableScopeField(t *testing.T) {
 					},
 					{
 						// This action should set the value or the correlation_key of the target process of the cgroup_write event
-						Filter: stringPtr(`${process.correlation_key} == "cgroup_write_first"`),
+						Filter: new(`${process.correlation_key} == "cgroup_write_first"`),
 						Set: &SetDefinition{
 							Name:         "parent_correlation_keys",
 							DefaultValue: "",
@@ -1576,7 +1552,7 @@ func TestActionSetVariableScopeField(t *testing.T) {
 					},
 					{
 						// This action should set the value or the correlation_key of the process doing the cgroup_write
-						Filter: stringPtr(`${process.correlation_key} == "cgroup_write_first"`),
+						Filter: new(`${process.correlation_key} == "cgroup_write_first"`),
 						Set: &SetDefinition{
 							Name:         "correlation_key",
 							DefaultValue: "",
@@ -1593,7 +1569,7 @@ func TestActionSetVariableScopeField(t *testing.T) {
 				Actions: []*ActionDefinition{
 					{
 						// This action should set the value or the correlation_key of the target process of the cgroup_write event
-						Filter: stringPtr(`${process.correlation_key} == "second"`),
+						Filter: new(`${process.correlation_key} == "second"`),
 						Set: &SetDefinition{
 							Name:         "parent_correlation_keys",
 							DefaultValue: "",
@@ -1943,13 +1919,7 @@ func TestActionSetVariableJSONNumbers(t *testing.T) {
 		require.NoError(t, errs.ErrorOrNil())
 
 		pce := &model.ProcessCacheEntry{
-			ProcessContext: model.ProcessContext{
-				Process: model.Process{
-					PIDContext: model.PIDContext{
-						Pid: 42,
-					},
-				},
-			},
+			Pid: 42,
 		}
 		event := fakeOpenEvent("/tmp/test", pce)
 		event.ProcessContext = &pce.ProcessContext
@@ -4090,11 +4060,9 @@ func TestActionSetVariableLength(t *testing.T) {
 	event.Type = uint32(model.FileOpenEventType)
 	processCacheEntry := &model.ProcessCacheEntry{}
 	event.ProcessContext = &model.ProcessContext{
-		Process: model.Process{
-			ContainerContext: model.ContainerContext{
-				Releasable:  &model.Releasable{},
-				ContainerID: "0123456789abcdef",
-			},
+		ContainerContext: model.ContainerContext{
+			Releasable:  &model.Releasable{},
+			ContainerID: "0123456789abcdef",
 		},
 	}
 	event.ProcessCacheEntry = processCacheEntry

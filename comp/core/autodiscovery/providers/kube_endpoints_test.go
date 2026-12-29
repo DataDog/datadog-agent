@@ -8,14 +8,12 @@
 package providers
 
 import (
-	"context"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	v1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/informers"
@@ -24,7 +22,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
 	providerTypes "github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/types"
 	acTelemetry "github.com/DataDog/datadog-agent/comp/core/autodiscovery/telemetry"
-	"github.com/DataDog/datadog-agent/comp/core/telemetry/def"
+	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	mocktelemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/mock"
 	healthplatformmock "github.com/DataDog/datadog-agent/comp/healthplatform/store/mock"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
@@ -57,16 +55,14 @@ func TestParseKubeServiceAnnotationsForEndpoints(t *testing.T) {
 		{
 			name: "valid adv1",
 			service: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					UID: types.UID("test"),
-					Annotations: map[string]string{
-						"ad.datadoghq.com/endpoints.check_names":  "[\"http_check\"]",
-						"ad.datadoghq.com/endpoints.init_configs": "[{}]",
-						"ad.datadoghq.com/endpoints.instances":    "[{\"name\": \"My endpoint\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
-					},
-					Name:      "myservice",
-					Namespace: "default",
+				UID: types.UID("test"),
+				Annotations: map[string]string{
+					"ad.datadoghq.com/endpoints.check_names":  "[\"http_check\"]",
+					"ad.datadoghq.com/endpoints.init_configs": "[{}]",
+					"ad.datadoghq.com/endpoints.instances":    "[{\"name\": \"My endpoint\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
 				},
+				Name:      "myservice",
+				Namespace: "default",
 			},
 			expectedOut: []configInfo{
 				{
@@ -87,10 +83,9 @@ func TestParseKubeServiceAnnotationsForEndpoints(t *testing.T) {
 		{
 			name: "valid adv2",
 			service: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					UID: types.UID("test"),
-					Annotations: map[string]string{
-						"ad.datadoghq.com/endpoints.checks": `{
+				UID: types.UID("test"),
+				Annotations: map[string]string{
+					"ad.datadoghq.com/endpoints.checks": `{
 							"http_check": {
 								"instances": [
 									{
@@ -101,10 +96,9 @@ func TestParseKubeServiceAnnotationsForEndpoints(t *testing.T) {
 								]
 							}
 						}`,
-					},
-					Name:      "myservice",
-					Namespace: "default",
 				},
+				Name:      "myservice",
+				Namespace: "default",
 			},
 			expectedOut: []configInfo{
 				{
@@ -125,17 +119,15 @@ func TestParseKubeServiceAnnotationsForEndpoints(t *testing.T) {
 		{
 			name: "adv1 + ignore_autodiscovery_tags",
 			service: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					UID: types.UID("test"),
-					Annotations: map[string]string{
-						"ad.datadoghq.com/endpoints.check_names":               "[\"http_check\"]",
-						"ad.datadoghq.com/endpoints.init_configs":              "[{}]",
-						"ad.datadoghq.com/endpoints.instances":                 "[{\"name\": \"My endpoint\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
-						"ad.datadoghq.com/endpoints.ignore_autodiscovery_tags": "true",
-					},
-					Name:      "myservice",
-					Namespace: "default",
+				UID: types.UID("test"),
+				Annotations: map[string]string{
+					"ad.datadoghq.com/endpoints.check_names":               "[\"http_check\"]",
+					"ad.datadoghq.com/endpoints.init_configs":              "[{}]",
+					"ad.datadoghq.com/endpoints.instances":                 "[{\"name\": \"My endpoint\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
+					"ad.datadoghq.com/endpoints.ignore_autodiscovery_tags": "true",
 				},
+				Name:      "myservice",
+				Namespace: "default",
 			},
 			expectedOut: []configInfo{
 				{
@@ -156,10 +148,9 @@ func TestParseKubeServiceAnnotationsForEndpoints(t *testing.T) {
 		{
 			name: "adv2 + ignore_autodiscovery_tags",
 			service: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					UID: types.UID("test"),
-					Annotations: map[string]string{
-						"ad.datadoghq.com/endpoints.checks": `{
+				UID: types.UID("test"),
+				Annotations: map[string]string{
+					"ad.datadoghq.com/endpoints.checks": `{
 							"http_check": {
 								"ignore_autodiscovery_tags": true,
 								"instances": [
@@ -171,10 +162,9 @@ func TestParseKubeServiceAnnotationsForEndpoints(t *testing.T) {
 								]
 							}
 						}`,
-					},
-					Name:      "myservice",
-					Namespace: "default",
 				},
+				Name:      "myservice",
+				Namespace: "default",
 			},
 			expectedOut: []configInfo{
 				{
@@ -195,10 +185,9 @@ func TestParseKubeServiceAnnotationsForEndpoints(t *testing.T) {
 		{
 			name: "hybrid mode applies the standalone ignore_autodiscovery_tags",
 			service: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					UID: types.UID("test"),
-					Annotations: map[string]string{
-						"ad.datadoghq.com/endpoints.checks": `{
+				UID: types.UID("test"),
+				Annotations: map[string]string{
+					"ad.datadoghq.com/endpoints.checks": `{
 							"http_check": {
 								"instances": [
 									{
@@ -209,11 +198,10 @@ func TestParseKubeServiceAnnotationsForEndpoints(t *testing.T) {
 								]
 							}
 						}`,
-						"ad.datadoghq.com/endpoints.ignore_autodiscovery_tags": "true",
-					},
-					Name:      "myservice",
-					Namespace: "default",
+					"ad.datadoghq.com/endpoints.ignore_autodiscovery_tags": "true",
 				},
+				Name:      "myservice",
+				Namespace: "default",
 			},
 			expectedOut: []configInfo{
 				{
@@ -235,10 +223,9 @@ func TestParseKubeServiceAnnotationsForEndpoints(t *testing.T) {
 		{
 			name: "non-hybrid mode reports the standalone ignore_autodiscovery_tags",
 			service: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					UID: types.UID("test"),
-					Annotations: map[string]string{
-						"ad.datadoghq.com/endpoints.checks": `{
+				UID: types.UID("test"),
+				Annotations: map[string]string{
+					"ad.datadoghq.com/endpoints.checks": `{
 							"http_check": {
 								"instances": [
 									{
@@ -249,11 +236,10 @@ func TestParseKubeServiceAnnotationsForEndpoints(t *testing.T) {
 								]
 							}
 						}`,
-						"ad.datadoghq.com/endpoints.ignore_autodiscovery_tags": "true",
-					},
-					Name:      "myservice",
-					Namespace: "default",
+					"ad.datadoghq.com/endpoints.ignore_autodiscovery_tags": "true",
 				},
+				Name:      "myservice",
+				Namespace: "default",
 			},
 			expectedOut: []configInfo{
 				{
@@ -313,13 +299,11 @@ func TestKubeEndpointsHealthPlatformReporting(t *testing.T) {
 	issueID := "ad-annotation:" + apiserver.EntityForEndpoints("default", "withErrors", "")
 
 	svc := &v1.Service{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "withErrors",
-			Namespace: "default",
-			UID:       "123",
-			Annotations: map[string]string{
-				"ad.datadoghq.com/endpoints.checks": `{"some_check": {"instances": [{"url" "%%host%%"}]}}`, // Invalid JSON (missing ":" after "url")
-			},
+		Name:      "withErrors",
+		Namespace: "default",
+		UID:       "123",
+		Annotations: map[string]string{
+			"ad.datadoghq.com/endpoints.checks": `{"some_check": {"instances": [{"url" "%%host%%"}]}}`, // Invalid JSON (missing ":" after "url")
 		},
 	}
 
@@ -355,12 +339,10 @@ func TestGenerateConfigs(t *testing.T) {
 			name:        "Endpoints without podRef",
 			resolveMode: "auto",
 			endpoints: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-					UID:             types.UID("endpoints-uid"),
-					Name:            "myservice",
-					Namespace:       "default",
-				},
+				ResourceVersion: "123",
+				UID:             types.UID("endpoints-uid"),
+				Name:            "myservice",
+				Namespace:       "default",
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -404,12 +386,10 @@ func TestGenerateConfigs(t *testing.T) {
 			name:        "Endpoints with podRef",
 			resolveMode: "unknown",
 			endpoints: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-					UID:             types.UID("endpoints-uid"),
-					Name:            "myservice",
-					Namespace:       "default",
-				},
+				ResourceVersion: "123",
+				UID:             types.UID("endpoints-uid"),
+				Name:            "myservice",
+				Namespace:       "default",
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -461,12 +441,10 @@ func TestGenerateConfigs(t *testing.T) {
 			name:        "Endpoints with podRef but with resolve=ip",
 			resolveMode: "ip",
 			endpoints: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-					UID:             types.UID("endpoints-uid"),
-					Name:            "myservice",
-					Namespace:       "default",
-				},
+				ResourceVersion: "123",
+				UID:             types.UID("endpoints-uid"),
+				Name:            "myservice",
+				Namespace:       "default",
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -524,26 +502,22 @@ func TestGenerateConfigs(t *testing.T) {
 
 func TestInvalidateOnServiceAdd(t *testing.T) {
 	serviceWithoutEndpointAnnotations := &v1.Service{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "service-no-endpoint-annotations",
-			Namespace: "default",
-			UID:       types.UID("service-no-endpoint-annotations-uid"),
-			Annotations: map[string]string{
-				"some.annotation": "some-value",
-			},
+		Name:      "service-no-endpoint-annotations",
+		Namespace: "default",
+		UID:       types.UID("service-no-endpoint-annotations-uid"),
+		Annotations: map[string]string{
+			"some.annotation": "some-value",
 		},
 	}
 
 	serviceWithEndpointAnnotations := &v1.Service{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "service-with-endpoint-annotations",
-			Namespace: "default",
-			UID:       types.UID("service-with-endpoint-annotations-uid"),
-			Annotations: map[string]string{
-				"ad.datadoghq.com/endpoints.check_names":  "[\"http_check\"]",
-				"ad.datadoghq.com/endpoints.init_configs": "[{}]",
-				"ad.datadoghq.com/endpoints.instances":    "[{\"url\": \"http://%%host%%\"}]",
-			},
+		Name:      "service-with-endpoint-annotations",
+		Namespace: "default",
+		UID:       types.UID("service-with-endpoint-annotations-uid"),
+		Annotations: map[string]string{
+			"ad.datadoghq.com/endpoints.check_names":  "[\"http_check\"]",
+			"ad.datadoghq.com/endpoints.init_configs": "[{}]",
+			"ad.datadoghq.com/endpoints.instances":    "[{\"url\": \"http://%%host%%\"}]",
 		},
 	}
 
@@ -570,7 +544,7 @@ func TestInvalidateOnServiceAdd(t *testing.T) {
 
 			provider.invalidateOnServiceAdd(test.newService)
 
-			upToDate, err := provider.IsUpToDate(context.TODO())
+			upToDate, err := provider.IsUpToDate(t.Context())
 			require.NoError(t, err)
 			assert.Equal(t, test.expectedUpToDate, upToDate)
 		})
@@ -580,34 +554,26 @@ func TestInvalidateOnServiceAdd(t *testing.T) {
 
 func TestInvalidateOnServiceUpdate(t *testing.T) {
 	s88 := &v1.Service{
-		ObjectMeta: metav1.ObjectMeta{
-			ResourceVersion: "88",
-		},
+		ResourceVersion: "88",
 	}
 	s89 := &v1.Service{
-		ObjectMeta: metav1.ObjectMeta{
-			ResourceVersion: "89",
-			Annotations: map[string]string{
-				"ad.datadoghq.com/endpoints.check_names":  "[\"http_check\"]",
-				"ad.datadoghq.com/endpoints.init_configs": "[{}]",
-				"ad.datadoghq.com/endpoints.instances":    "[{\"name\": \"My endpoint\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
-			},
+		ResourceVersion: "89",
+		Annotations: map[string]string{
+			"ad.datadoghq.com/endpoints.check_names":  "[\"http_check\"]",
+			"ad.datadoghq.com/endpoints.init_configs": "[{}]",
+			"ad.datadoghq.com/endpoints.instances":    "[{\"name\": \"My endpoint\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
 		},
 	}
 	s90 := &v1.Service{
-		ObjectMeta: metav1.ObjectMeta{
-			ResourceVersion: "90",
-			Annotations: map[string]string{
-				"ad.datadoghq.com/endpoints.check_names":  "[\"http_check\"]",
-				"ad.datadoghq.com/endpoints.init_configs": "[{}]",
-				"ad.datadoghq.com/endpoints.instances":    "[{\"name\": \"My endpoint\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
-			},
+		ResourceVersion: "90",
+		Annotations: map[string]string{
+			"ad.datadoghq.com/endpoints.check_names":  "[\"http_check\"]",
+			"ad.datadoghq.com/endpoints.init_configs": "[{}]",
+			"ad.datadoghq.com/endpoints.instances":    "[{\"name\": \"My endpoint\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
 		},
 	}
 	s91 := &v1.Service{
-		ObjectMeta: metav1.ObjectMeta{
-			ResourceVersion: "91",
-		},
+		ResourceVersion: "91",
 	}
 	invalid := &v1.Pod{}
 
@@ -661,7 +627,7 @@ func TestInvalidateOnServiceUpdate(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			provider := &kubeEndpointsConfigProvider{upToDate: true}
 			provider.invalidateOnServiceUpdate(tc.old, tc.obj)
 
@@ -674,23 +640,19 @@ func TestInvalidateOnServiceUpdate(t *testing.T) {
 
 func TestInvalidateOnServiceDelete(t *testing.T) {
 	serviceWithoutAnnotations := &v1.Service{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "service-no-annotations",
-			Namespace: "default",
-			UID:       types.UID("service-no-annotations-uid"),
-		},
+		Name:      "service-no-annotations",
+		Namespace: "default",
+		UID:       types.UID("service-no-annotations-uid"),
 	}
 
 	serviceWithAnnotations := &v1.Service{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "service-with-annotations",
-			Namespace: "default",
-			UID:       types.UID("service-with-annotations-uid"),
-			Annotations: map[string]string{
-				"ad.datadoghq.com/endpoints.check_names":  "[\"http_check\"]",
-				"ad.datadoghq.com/endpoints.init_configs": "[{}]",
-				"ad.datadoghq.com/endpoints.instances":    "[{\"url\": \"http://%%host%%\"}]",
-			},
+		Name:      "service-with-annotations",
+		Namespace: "default",
+		UID:       types.UID("service-with-annotations-uid"),
+		Annotations: map[string]string{
+			"ad.datadoghq.com/endpoints.check_names":  "[\"http_check\"]",
+			"ad.datadoghq.com/endpoints.init_configs": "[{}]",
+			"ad.datadoghq.com/endpoints.instances":    "[{\"url\": \"http://%%host%%\"}]",
 		},
 	}
 
@@ -731,7 +693,7 @@ func TestInvalidateOnServiceDelete(t *testing.T) {
 
 			provider.invalidateOnServiceDelete(test.deletedService)
 
-			upToDate, err := provider.IsUpToDate(context.TODO())
+			upToDate, err := provider.IsUpToDate(t.Context())
 			require.NoError(t, err)
 			assert.Equal(t, test.expectedUpToDate, upToDate)
 		})
@@ -746,28 +708,22 @@ func TestInvalidateIfChangedEndpoints(t *testing.T) {
 	}{
 		"Same resversion": {
 			first: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-					Namespace:       "default",
-					Name:            "myservice",
-				},
+				ResourceVersion: "123",
+				Namespace:       "default",
+				Name:            "myservice",
 			},
 			second: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-					Namespace:       "default",
-					Name:            "myservice",
-				},
+				ResourceVersion: "123",
+				Namespace:       "default",
+				Name:            "myservice",
 			},
 			upToDate: true,
 		},
 		"Change resversion, same subsets": {
 			first: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-					Namespace:       "default",
-					Name:            "myservice",
-				},
+				ResourceVersion: "123",
+				Namespace:       "default",
+				Name:            "myservice",
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -782,11 +738,9 @@ func TestInvalidateIfChangedEndpoints(t *testing.T) {
 				},
 			},
 			second: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "124",
-					Namespace:       "default",
-					Name:            "myservice",
-				},
+				ResourceVersion: "124",
+				Namespace:       "default",
+				Name:            "myservice",
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -804,11 +758,9 @@ func TestInvalidateIfChangedEndpoints(t *testing.T) {
 		},
 		"Change IP": {
 			first: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-					Namespace:       "default",
-					Name:            "myservice",
-				},
+				ResourceVersion: "123",
+				Namespace:       "default",
+				Name:            "myservice",
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -823,11 +775,9 @@ func TestInvalidateIfChangedEndpoints(t *testing.T) {
 				},
 			},
 			second: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "124",
-					Namespace:       "default",
-					Name:            "myservice",
-				},
+				ResourceVersion: "124",
+				Namespace:       "default",
+				Name:            "myservice",
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -845,11 +795,9 @@ func TestInvalidateIfChangedEndpoints(t *testing.T) {
 		},
 		"Change IP for not monitored Endpoints": {
 			first: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-					Namespace:       "default",
-					Name:            "notmonitored",
-				},
+				ResourceVersion: "123",
+				Namespace:       "default",
+				Name:            "notmonitored",
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -864,11 +812,9 @@ func TestInvalidateIfChangedEndpoints(t *testing.T) {
 				},
 			},
 			second: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "124",
-					Namespace:       "default",
-					Name:            "notmonitored",
-				},
+				ResourceVersion: "124",
+				Namespace:       "default",
+				Name:            "notmonitored",
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -886,11 +832,9 @@ func TestInvalidateIfChangedEndpoints(t *testing.T) {
 		},
 		"Change Hostname": {
 			first: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-					Namespace:       "default",
-					Name:            "myservice",
-				},
+				ResourceVersion: "123",
+				Namespace:       "default",
+				Name:            "myservice",
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -905,11 +849,9 @@ func TestInvalidateIfChangedEndpoints(t *testing.T) {
 				},
 			},
 			second: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "124",
-					Namespace:       "default",
-					Name:            "myservice",
-				},
+				ResourceVersion: "124",
+				Namespace:       "default",
+				Name:            "myservice",
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -927,11 +869,9 @@ func TestInvalidateIfChangedEndpoints(t *testing.T) {
 		},
 		"Change port number": {
 			first: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-					Namespace:       "default",
-					Name:            "myservice",
-				},
+				ResourceVersion: "123",
+				Namespace:       "default",
+				Name:            "myservice",
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -946,11 +886,9 @@ func TestInvalidateIfChangedEndpoints(t *testing.T) {
 				},
 			},
 			second: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "124",
-					Namespace:       "default",
-					Name:            "myservice",
-				},
+				ResourceVersion: "124",
+				Namespace:       "default",
+				Name:            "myservice",
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -968,11 +906,9 @@ func TestInvalidateIfChangedEndpoints(t *testing.T) {
 		},
 		"Remove IP": {
 			first: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-					Namespace:       "default",
-					Name:            "myservice",
-				},
+				ResourceVersion: "123",
+				Namespace:       "default",
+				Name:            "myservice",
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -987,11 +923,9 @@ func TestInvalidateIfChangedEndpoints(t *testing.T) {
 				},
 			},
 			second: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "124",
-					Namespace:       "default",
-					Name:            "myservice",
-				},
+				ResourceVersion: "124",
+				Namespace:       "default",
+				Name:            "myservice",
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -1008,11 +942,9 @@ func TestInvalidateIfChangedEndpoints(t *testing.T) {
 		},
 		"Remove port": {
 			first: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-					Namespace:       "default",
-					Name:            "myservice",
-				},
+				ResourceVersion: "123",
+				Namespace:       "default",
+				Name:            "myservice",
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -1027,11 +959,9 @@ func TestInvalidateIfChangedEndpoints(t *testing.T) {
 				},
 			},
 			second: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "124",
-					Namespace:       "default",
-					Name:            "myservice",
-				},
+				ResourceVersion: "124",
+				Namespace:       "default",
+				Name:            "myservice",
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -1048,7 +978,7 @@ func TestInvalidateIfChangedEndpoints(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			provider := &kubeEndpointsConfigProvider{
 				upToDate: true,
 				monitoredEndpoints: map[string]bool{
@@ -1069,26 +999,20 @@ func TestGetConfigErrors_KubeEndpoints(t *testing.T) {
 	telemetryStore := acTelemetry.NewStore(telemetry)
 
 	serviceWithErrors := v1.Service{
-		TypeMeta: metav1.TypeMeta{
-			Kind: kubernetes.ServiceKind,
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "withErrors",
-			Namespace: "default",
-			UID:       "123",
-			Annotations: map[string]string{
-				"ad.datadoghq.com/endpoints.check_names":  "[\"some_check\"]",
-				"ad.datadoghq.com/endpoints.init_configs": "[{}]",
-				"ad.datadoghq.com/endpoints.instances":    "[{\"url\" \"%%host%%\"}]", // Invalid JSON (missing ":" after "url")
-			},
+		Kind:      kubernetes.ServiceKind,
+		Name:      "withErrors",
+		Namespace: "default",
+		UID:       "123",
+		Annotations: map[string]string{
+			"ad.datadoghq.com/endpoints.check_names":  "[\"some_check\"]",
+			"ad.datadoghq.com/endpoints.init_configs": "[{}]",
+			"ad.datadoghq.com/endpoints.instances":    "[{\"url\" \"%%host%%\"}]", // Invalid JSON (missing ":" after "url")
 		},
 	}
 
 	endpointsOfServiceWithErrors := v1.Endpoints{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "withErrors",
-			Namespace: "default",
-		},
+		Name:      "withErrors",
+		Namespace: "default",
 		Subsets: []v1.EndpointSubset{
 			{
 				Addresses: []v1.EndpointAddress{
@@ -1101,26 +1025,20 @@ func TestGetConfigErrors_KubeEndpoints(t *testing.T) {
 	}
 
 	serviceWithoutErrors := v1.Service{
-		TypeMeta: metav1.TypeMeta{
-			Kind: kubernetes.ServiceKind,
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "withoutErrors",
-			Namespace: "default",
-			UID:       "456",
-			Annotations: map[string]string{ // No errors
-				"ad.datadoghq.com/endpoints.check_names":  "[\"some_check\"]",
-				"ad.datadoghq.com/endpoints.init_configs": "[{}]",
-				"ad.datadoghq.com/endpoints.instances":    "[{\"url\": \"%%host%%\"}]",
-			},
+		Kind:      kubernetes.ServiceKind,
+		Name:      "withoutErrors",
+		Namespace: "default",
+		UID:       "456",
+		Annotations: map[string]string{ // No errors
+			"ad.datadoghq.com/endpoints.check_names":  "[\"some_check\"]",
+			"ad.datadoghq.com/endpoints.init_configs": "[{}]",
+			"ad.datadoghq.com/endpoints.instances":    "[{\"url\": \"%%host%%\"}]",
 		},
 	}
 
 	endpointsOfServiceWithoutErrors := v1.Endpoints{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "withoutErrors",
-			Namespace: "default",
-		},
+		Name:      "withoutErrors",
+		Namespace: "default",
 		Subsets: []v1.EndpointSubset{
 			{
 				Addresses: []v1.EndpointAddress{
@@ -1234,7 +1152,7 @@ func TestGetConfigErrors_KubeEndpoints(t *testing.T) {
 				telemetryStore:     telemetryStore,
 			}
 
-			configs, err := provider.Collect(context.TODO())
+			configs, err := provider.Collect(t.Context())
 			require.NoError(t, err)
 			require.Len(t, configs, test.expectedNumCollectedConfigs)
 			assert.Equal(t, test.expectedErrorsAfterCollect, provider.GetConfigErrors())

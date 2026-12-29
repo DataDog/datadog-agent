@@ -32,7 +32,7 @@ func TestIsTextFile(t *testing.T) {
 
 	// gzip header followed by high bytes, like a compressed rotated log.
 	binary := []byte{0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03}
-	for i := 0; i < 500; i++ {
+	for i := range 500 {
 		binary = append(binary, byte(255-i%256))
 	}
 

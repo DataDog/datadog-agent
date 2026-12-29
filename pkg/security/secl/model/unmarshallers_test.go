@@ -41,7 +41,7 @@ func allSyscallsTest() syscallsEventTest {
 		args: make([]byte, syscallsEventWireBytes),
 	}
 
-	for i := 0; i < syscallsEventByteCount*8; i++ {
+	for i := range syscallsEventByteCount * 8 {
 		all.want = append(all.want, Syscall(i))
 
 		// should be tested in eBPF...
@@ -89,7 +89,7 @@ func TestSyscallsEvent_UnmarshalBinary(t *testing.T) {
 	}
 
 	// add single syscall tests
-	for i := 0; i < syscallsEventByteCount*8; i++ {
+	for i := range syscallsEventByteCount * 8 {
 		tests = append(tests, oneSyscallTest(Syscall(i)))
 	}
 

@@ -24,23 +24,23 @@ func TestIsSpringBootArchive(t *testing.T) {
 		{
 			name: "contains a BOOT-INF directory on top level",
 			files: []*zip.File{
-				{FileHeader: zip.FileHeader{Name: "MANIFEST.MF"}},
-				{FileHeader: zip.FileHeader{Name: "BOOT-INF/"}},
+				{Name: "MANIFEST.MF"},
+				{Name: "BOOT-INF/"},
 			},
 			expected: true,
 		},
 		{
 			name: "contains a BOOT-INF file on top level",
 			files: []*zip.File{
-				{FileHeader: zip.FileHeader{Name: "BOOT-INF"}},
+				{Name: "BOOT-INF"},
 			},
 			expected: false,
 		},
 		{
 			name: "contains a BOOT-INF directory on a nested level",
 			files: []*zip.File{
-				{FileHeader: zip.FileHeader{Name: "MANIFEST.MF"}},
-				{FileHeader: zip.FileHeader{Name: "META-INF/BOOT-INF/"}},
+				{Name: "MANIFEST.MF"},
+				{Name: "META-INF/BOOT-INF/"},
 			},
 			expected: false,
 		},

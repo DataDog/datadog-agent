@@ -148,7 +148,7 @@ func TestCacheInputWindowAndChurn(t *testing.T) {
 	a, _ := c.Match(Group{}, prefix+" 123", 1)
 	b, _ := c.Match(Group{}, prefix+" xyz", 1)
 	require.Same(t, a, b)
-	for i := 0; i < 1000; i++ {
+	for i := range 1000 {
 		c.Match(Group{Host: strings.Repeat("x", i%20)}, strings.Repeat("a", i%10+1), int64(i+2))
 		require.LessOrEqual(t, c.Len(), cfg.MaxPatterns)
 		require.LessOrEqual(t, len(c.groups), cfg.MaxGroups)

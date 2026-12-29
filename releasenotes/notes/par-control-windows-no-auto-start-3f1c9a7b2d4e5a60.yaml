@@ -1,0 +1,6 @@
+---
+other:
+  - |
+    On Windows, the Private Action Runner control plane (``par-control``) is no
+    longer started automatically by the process manager. The core Agent now
+    starts it, as on Linux.

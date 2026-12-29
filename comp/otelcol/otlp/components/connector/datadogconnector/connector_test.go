@@ -941,11 +941,9 @@ func TestConsumeReadOnlyTracesConcurrent(t *testing.T) {
 	var wg sync.WaitGroup
 	errs := make([]error, consumers)
 	for i := range consumers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			errs[i] = connector.ConsumeTraces(t.Context(), shared)
-		}()
+		})
 	}
 	wg.Wait()
 	for _, err := range errs {

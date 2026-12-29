@@ -26,21 +26,17 @@ import (
 // convert the fields that are used by the check.
 func convertWorkloadmetaPodToK8sPod(pod *workloadmeta.KubernetesPod, wmeta workloadmeta.Component) *corev1.Pod {
 	return &corev1.Pod{
-		TypeMeta: metav1.TypeMeta{
-			Kind: "Pod",
+		Kind:              "Pod",
+		Name:              pod.EntityMeta.Name,
+		UID:               types.UID(pod.EntityID.ID),
+		Namespace:         pod.EntityMeta.Namespace,
+		DeletionTimestamp: convertWorkloadmetaTime(pod.DeletionTimestamp),
+		CreationTimestamp: metav1.Time{
+			Time: pod.CreationTimestamp,
 		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:              pod.EntityMeta.Name,
-			UID:               types.UID(pod.EntityID.ID),
-			Namespace:         pod.EntityMeta.Namespace,
-			DeletionTimestamp: convertWorkloadmetaTime(pod.DeletionTimestamp),
-			CreationTimestamp: metav1.Time{
-				Time: pod.CreationTimestamp,
-			},
-			Annotations:     pod.EntityMeta.Annotations,
-			Labels:          pod.EntityMeta.Labels,
-			OwnerReferences: convertWorkloadmetaOwnerReferences(pod.Owners),
-		},
+		Annotations:     pod.EntityMeta.Annotations,
+		Labels:          pod.EntityMeta.Labels,
+		OwnerReferences: convertWorkloadmetaOwnerReferences(pod.Owners),
 		Spec: corev1.PodSpec{
 			HostNetwork:       pod.HostNetwork,
 			NodeName:          pod.NodeName,
@@ -159,11 +155,9 @@ func convertWorkloadmetaVolumes(volumes []workloadmeta.KubernetesPodVolume) []co
 
 	for i, volume := range volumes {
 		result[i] = corev1.Volume{
-			Name: volume.Name,
-			VolumeSource: corev1.VolumeSource{
-				PersistentVolumeClaim: convertWorkloadmetaPersistentVolumeClaim(volume.PersistentVolumeClaim),
-				Ephemeral:             convertWorkloadmetaEphemeralVolume(volume.Ephemeral),
-			},
+			Name:                  volume.Name,
+			PersistentVolumeClaim: convertWorkloadmetaPersistentVolumeClaim(volume.PersistentVolumeClaim),
+			Ephemeral:             convertWorkloadmetaEphemeralVolume(volume.Ephemeral),
 		}
 	}
 
@@ -188,12 +182,10 @@ func convertWorkloadmetaEphemeralVolume(ephemeral *workloadmeta.KubernetesEpheme
 
 	return &corev1.EphemeralVolumeSource{
 		VolumeClaimTemplate: &corev1.PersistentVolumeClaimTemplate{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:        ephemeral.Name,
-				UID:         types.UID(ephemeral.UID),
-				Annotations: ephemeral.Annotations,
-				Labels:      ephemeral.Labels,
-			},
+			Name:        ephemeral.Name,
+			UID:         types.UID(ephemeral.UID),
+			Annotations: ephemeral.Annotations,
+			Labels:      ephemeral.Labels,
 		},
 	}
 }

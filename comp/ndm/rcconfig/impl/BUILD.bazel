@@ -1,0 +1,46 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+go_library(
+    name = "impl",
+    srcs = [
+        "devconfig.go",
+        "rcconfig.go",
+    ],
+    importpath = "github.com/DataDog/datadog-agent/comp/ndm/rcconfig/impl",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//comp/core/autodiscovery/def",
+        "//comp/core/autodiscovery/providers/ndm",
+        "//comp/core/autodiscovery/providers/ndm/discovery",
+        "//comp/core/autodiscovery/providers/ndm/handler",
+        "//comp/core/autodiscovery/providers/ndm/snmp",
+        "//comp/core/autodiscovery/providers/types",
+        "//comp/core/config",
+        "//comp/core/log/def",
+        "//comp/def",
+        "//comp/ndm/rcconfig/def",
+        "//comp/ndmdiscovery/def",
+        "//comp/remote-config/rcclient/types",
+        "//pkg/config/remote/data",
+        "//pkg/config/utils",
+        "//pkg/remoteconfig/state",
+        "//pkg/util/option",
+    ],
+)
+
+dd_agent_go_test(
+    name = "impl_test",
+    srcs = ["rcconfig_test.go"],
+    embed = [":impl"],
+    deps = [
+        "//comp/core/autodiscovery/providers/types",
+        "//comp/core/log/mock",
+        "//comp/def",
+        "//comp/ndmdiscovery/def",
+        "//pkg/config/mock",
+        "//pkg/config/remote/data",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)

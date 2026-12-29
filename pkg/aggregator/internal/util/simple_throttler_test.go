@@ -22,7 +22,7 @@ func TestSimpleThrottler(t *testing.T) {
 	st := NewSimpleThrottler(3, time.Minute, "message")
 
 	// iterate multiple times on the same throttler to validate it is resetting properly
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		throttled, limit := st.shouldThrottle()
 		require.False(throttled, "should not be throttled")
 		require.False(limit, "should not be throttled")
@@ -46,7 +46,7 @@ func TestSimpleThrottler(t *testing.T) {
 		// it should now be reset
 	}
 
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		require.False(st.ShouldThrottle())
 		require.False(st.ShouldThrottle())
 		require.False(st.ShouldThrottle())

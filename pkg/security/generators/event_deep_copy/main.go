@@ -213,8 +213,7 @@ func getFieldName(expr ast.Expr) string {
 		// Get the full qualified name
 		fullName := getFieldName(expr.X) + "." + getFieldName(expr.Sel)
 		// Strip package prefix if it's a built-in type (e.g., "net.byte" -> "byte")
-		if dotIdx := strings.LastIndex(fullName, "."); dotIdx >= 0 {
-			baseName := fullName[dotIdx+1:]
+		if _, baseName, ok := strings.CutLast(fullName, "."); ok {
 			if isBuiltinType(baseName) {
 				return baseName
 			}
@@ -660,8 +659,8 @@ func buildFullFieldName(basename, prefix string) string {
 
 // stripPackageQualifier removes the package prefix from a type name
 func stripPackageQualifier(typeName string) string {
-	if dotIdx := strings.LastIndex(typeName, "."); dotIdx >= 0 {
-		return typeName[dotIdx+1:]
+	if _, baseName, ok := strings.CutLast(typeName, "."); ok {
+		return baseName
 	}
 	return typeName
 }
@@ -1062,7 +1061,7 @@ func main() {
 		files = append(files, typesFile)
 	}
 	if extraSrcs != "" {
-		for _, p := range strings.Split(extraSrcs, ",") {
+		for p := range strings.SplitSeq(extraSrcs, ",") {
 			if p = strings.TrimSpace(p); p != "" {
 				files = append(files, p)
 			}

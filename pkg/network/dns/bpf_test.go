@@ -9,6 +9,7 @@ package dns
 
 import (
 	"encoding/binary"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -153,10 +154,8 @@ func TestBPFFilterMatchesPackets(t *testing.T) {
 				ins[i] = raw.Disassemble()
 			}
 
-			vm, err := bpf.NewVM(ins)
-			require.NoError(t, err)
-
 			for _, pkt := range tt.packets {
+				vm := newFilterVM(t, ins, l3Proto(pkt.ipv6))
 				packet := buildTestPacket(pkt.ipv6, pkt.proto, pkt.srcPort, pkt.dstPort)
 				result, err := vm.Run(packet)
 				require.NoError(t, err, pkt.desc)
@@ -187,41 +186,113 @@ func buildTestPacket(ipv6 bool, proto uint8, srcPort, dstPort uint16) []byte {
 	return buildIPv4Packet(proto, srcPort, dstPort)
 }
 
+func TestBPFFilterNetworkHeaderEdgeCases(t *testing.T) {
+	cfg := &config.Config{
+		DNSMonitoringPortList: []int{53},
+		CollectDNSStats:       true,
+	}
+	rawIns, err := generateBPFFilter(cfg)
+	require.NoError(t, err)
+	ins := make([]bpf.Instruction, len(rawIns))
+	for i, raw := range rawIns {
+		ins[i] = raw.Disassemble()
+	}
+
+	// IPv4 header with one 4-byte option: the ports come after IHL*4 = 24 bytes.
+	withOptions := make([]byte, 44)
+	withOptions[0] = 0x46 // version=4, IHL=6
+	withOptions[9] = 0x11 // UDP
+	binary.BigEndian.PutUint16(withOptions[24:26], 53)
+	binary.BigEndian.PutUint16(withOptions[26:28], 12345)
+	// A port 53 at the offset the ports have without options must be ignored.
+	withOptionsWrongOffset := slices.Clone(withOptions)
+	binary.BigEndian.PutUint16(withOptionsWrongOffset[20:22], 53)
+	binary.BigEndian.PutUint16(withOptionsWrongOffset[24:26], 80)
+
+	nonFirstFragment := buildIPv4Packet(0x11, 53, 12345)
+	binary.BigEndian.PutUint16(nonFirstFragment[6:8], 0x00b9) // fragment offset 185
+
+	tests := []struct {
+		desc        string
+		l3Proto     uint32
+		packet      []byte
+		shouldMatch bool
+	}{
+		{desc: "IPv4 with options, src port 53", l3Proto: 0x0800, packet: withOptions, shouldMatch: true},
+		{desc: "IPv4 with options, port 53 only where it would be without options", l3Proto: 0x0800, packet: withOptionsWrongOffset, shouldMatch: false},
+		{desc: "IPv4 non-first fragment", l3Proto: 0x0800, packet: nonFirstFragment, shouldMatch: false},
+		{desc: "IPv4 DNS packet with a non-IP skb->protocol (ARP)", l3Proto: 0x0806, packet: buildIPv4Packet(0x11, 53, 12345), shouldMatch: false},
+	}
+	for _, tt := range tests {
+		vm := newFilterVM(t, ins, tt.l3Proto)
+		result, err := vm.Run(tt.packet)
+		require.NoError(t, err, tt.desc)
+		if tt.shouldMatch {
+			assert.Greater(t, result, 0, "expected match for: %s", tt.desc)
+		} else {
+			assert.Equal(t, 0, result, "expected no match for: %s", tt.desc)
+		}
+	}
+}
+
+// l3Proto returns the skb->protocol value (in host byte order, as the
+// ancillary load returns it) of an IPv6 or IPv4 packet.
+func l3Proto(ipv6 bool) uint32 {
+	if ipv6 {
+		return 0x86dd
+	}
+	return 0x0800
+}
+
+// newFilterVM returns a VM running the filter on a packet whose skb->protocol
+// is l3Proto. The filter reads skb->protocol with an ancillary load in its
+// first instruction, which bpf.VM doesn't implement, so the VM runs the filter
+// with that instruction replaced by a constant load of the protocol. Jump
+// offsets are unchanged, since the instruction count is.
+func newFilterVM(t *testing.T, ins []bpf.Instruction, l3Proto uint32) *bpf.VM {
+	t.Helper()
+	require.Equal(t, bpf.LoadExtension{Num: bpf.ExtProto}, ins[0], "the filter must start by loading skb->protocol")
+	for i, in := range ins[1:] {
+		require.NotEqual(t, bpf.LoadExtension{Num: bpf.ExtProto}, in, "unexpected skb->protocol load at instruction %d", i+1)
+	}
+
+	vmIns := slices.Clone(ins)
+	vmIns[0] = bpf.LoadConstant{Dst: bpf.RegA, Val: l3Proto}
+
+	vm, err := bpf.NewVM(vmIns)
+	require.NoError(t, err)
+	return vm
+}
+
+// buildIPv4Packet returns an IPv4 packet as the DNS monitor's SOCK_DGRAM
+// socket delivers it: starting at its network header, without a link-layer
+// header.
 func buildIPv4Packet(proto uint8, srcPort, dstPort uint16) []byte {
-	packet := make([]byte, 54) // 14 (eth) + 20 (IP) + 20 (TCP/UDP header space)
+	packet := make([]byte, 40) // 20 (IP) + 20 (TCP/UDP header space)
 
-	// Ethernet header (14 bytes)
-	// Dst MAC (6) + Src MAC (6) + Ethertype (2)
-	packet[12] = 0x08
-	packet[13] = 0x00 // IPv4
+	packet[0] = 0x45  // version=4, IHL=5 (20 bytes)
+	packet[9] = proto // Protocol (TCP=6, UDP=17)
+	packet[6] = 0     // Fragment offset = 0 (no fragmentation)
+	packet[7] = 0     // Fragment offset (low bits)
 
-	// IPv4 header (20 bytes, starting at offset 14)
-	packet[14] = 0x45  // version=4, IHL=5 (20 bytes)
-	packet[23] = proto // Protocol (TCP=6, UDP=17)
-	packet[20] = 0     // Fragment offset = 0 (no fragmentation)
-	packet[21] = 0     // Fragment offset (low bits)
-
-	// TCP/UDP ports start at offset 14 + 20 = 34
-	binary.BigEndian.PutUint16(packet[34:36], srcPort)
-	binary.BigEndian.PutUint16(packet[36:38], dstPort)
+	// TCP/UDP ports start at offset 20
+	binary.BigEndian.PutUint16(packet[20:22], srcPort)
+	binary.BigEndian.PutUint16(packet[22:24], dstPort)
 
 	return packet
 }
 
+// buildIPv6Packet returns an IPv6 packet starting at its network header, as
+// buildIPv4Packet does.
 func buildIPv6Packet(proto uint8, srcPort, dstPort uint16) []byte {
-	packet := make([]byte, 74) // 14 (eth) + 40 (IPv6) + 20 (TCP/UDP header space)
+	packet := make([]byte, 60) // 40 (IPv6) + 20 (TCP/UDP header space)
 
-	// Ethernet header (14 bytes)
-	packet[12] = 0x86
-	packet[13] = 0xdd // IPv6
+	packet[0] = 0x60  // version=6
+	packet[6] = proto // Next Header (TCP=6, UDP=17)
 
-	// IPv6 header (40 bytes, starting at offset 14)
-	packet[14] = 0x60  // version=6
-	packet[20] = proto // Next Header (TCP=6, UDP=17)
-
-	// TCP/UDP ports start at offset 14 + 40 = 54
-	binary.BigEndian.PutUint16(packet[54:56], srcPort)
-	binary.BigEndian.PutUint16(packet[56:58], dstPort)
+	// TCP/UDP ports start at offset 40
+	binary.BigEndian.PutUint16(packet[40:42], srcPort)
+	binary.BigEndian.PutUint16(packet[42:44], dstPort)
 
 	return packet
 }

@@ -123,8 +123,7 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 	longFmt := fs.BoolP("long", "l", false, "use a long listing format")
 	humanReadable := fs.BoolP("human-readable", "h", false, "with -l, print human-readable sizes")
 	// -1 is the default in non-terminal (always true here), accepted for compat.
-	_ = fs.Bool("one", false, "list one file per line")
-	fs.Lookup("one").Shorthand = "1"
+	_ = fs.BoolP("one", "1", false, "list one file per line")
 	// Pagination flags (long-only, non-standard).
 	offset := fs.Int("offset", 0, "skip first N entries (pagination)")
 	limit := fs.Int("limit", 0, "show at most N entries (capped at MaxDirEntries)")
@@ -627,7 +626,7 @@ func formatMode(info iofs.FileInfo) string {
 	// Permission bits: extract the low 9 bits (rwxrwxrwx).
 	const rwx = "rwx"
 	perm := uint32(mode) & 0777
-	for i := 0; i < 9; i++ {
+	for i := range 9 {
 		if perm&(1<<uint(8-i)) != 0 {
 			buf[1+i] = rwx[i%3]
 		} else {

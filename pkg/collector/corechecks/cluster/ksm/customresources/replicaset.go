@@ -76,10 +76,8 @@ func (f *replicaSetRolloutFactory) MetricFamilyGenerators() []generator.FamilyGe
 
 func (f *replicaSetRolloutFactory) ExpectedType() interface{} {
 	return &appsv1.ReplicaSet{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "ReplicaSet",
-			APIVersion: appsv1.SchemeGroupVersion.String(),
-		},
+		Kind:       "ReplicaSet",
+		APIVersion: appsv1.SchemeGroupVersion.String(),
 	}
 }
 

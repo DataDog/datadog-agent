@@ -1451,9 +1451,7 @@ func (s *CoreAgentService) CreateConfigSubscription(
 	defer wg.Wait()
 	defer cancel()
 
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		popUpdate := func() *pbgo.ConfigSubscriptionResponse {
 			s.mu.Lock()
 			defer s.mu.Unlock()
@@ -1476,7 +1474,7 @@ func (s *CoreAgentService) CreateConfigSubscription(
 			case <-ctx.Done():
 			}
 		}
-	}()
+	})
 
 	// Process incoming TRACK/UNTRACK requests from the client (receiver
 	// goroutine). This is the current goroutine (gRPC handler).

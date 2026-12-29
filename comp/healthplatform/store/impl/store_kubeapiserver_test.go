@@ -54,14 +54,10 @@ func newSelfPodWorkloadmeta(t *testing.T) workloadmetamock.Mock {
 // "daemonset-uid-123", to wmeta.
 func setSelfDaemonSetPod(wmeta workloadmetamock.Mock) {
 	wmeta.Set(&workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   "self-pod-uid",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      testSelfPodName,
-			Namespace: namespace.GetMyNamespace(),
-		},
+		Kind:      workloadmeta.KindKubernetesPod,
+		ID:        "self-pod-uid",
+		Name:      testSelfPodName,
+		Namespace: namespace.GetMyNamespace(),
 		Owners: []workloadmeta.KubernetesPodOwner{
 			{Kind: "DaemonSet", Name: "datadog-agent", ID: "daemonset-uid-123"},
 		},
@@ -107,7 +103,7 @@ func TestReportIssueDoesNotWaitForUnresolvedIdentity(t *testing.T) {
 	startTestStore(t, h)
 
 	const reports = 20
-	for i := 0; i < reports; i++ {
+	for i := range reports {
 		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("t:%d", i), IssueName: "t"}))
 		h.ResolveIssue("unknown")
 	}

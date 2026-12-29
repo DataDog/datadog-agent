@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -66,41 +67,43 @@ func (s *stubDiscoverer) DiscoverConfig(integrationName, serviceJSON string) (st
 // discoverer returning PermFail (simulating a no-python build) drops the job
 // after a single attempt and never delivers a config to the scheduler.
 func TestConfigMgr_DiscoveryTemplate_NoPythonNeverSchedules(t *testing.T) {
-	called := atomic.NewInt32(0)
-	disco := newStubDiscoverer(func(_, _ string) (string, error) {
-		called.Add(1)
-		return "", discoverer.PermFail{Err: assert.AnError}
+	synctest.Test(t, func(t *testing.T) {
+		called := atomic.NewInt32(0)
+		disco := newStubDiscoverer(func(_, _ string) (string, error) {
+			called.Add(1)
+			return "", discoverer.PermFail{Err: assert.AnError}
+		})
+		cm, _, published := makeDiscoveryCM(t, "")
+		cm.discoveryWorker.Stop()
+		cm.discoveryWorker = discoverer.NewWorker(
+			disco,
+			cmServiceLookup{cm},
+			cm.onDiscoveryResult,
+			discoverer.Config{MaxAttempts: fastWorkerMaxAttempts, RetryDelay: 10 * time.Millisecond},
+			nil,
+		)
+		cm.discoveryWorker.Start()
+
+		tpl := integration.Config{
+			Name:          "krakend",
+			ADIdentifiers: []string{"krakend"},
+			Discovery:     &integration.DiscoveryConfig{},
+		}
+		svc := &dummyService{
+			ID:            "docker://k1",
+			ADIdentifiers: []string{"krakend"},
+			Hosts:         map[string]string{"main": "10.0.0.1"},
+		}
+
+		cm.processNewConfig(tpl)
+		cm.processNewService(svc)
+
+		require.Eventually(t, func() bool { return called.Load() >= 1 }, time.Second, 50*time.Millisecond)
+		assert.Equal(t, int32(1), called.Load(), "PermFail should drop the job after a single attempt")
+
+		cm.stop()
+		assert.Empty(t, published.snapshot(), "discovery must not publish after permanent failure")
 	})
-	cm, _, published := makeDiscoveryCM(t, "")
-	cm.discoveryWorker.Stop()
-	cm.discoveryWorker = discoverer.NewWorker(
-		disco,
-		cmServiceLookup{cm},
-		cm.onDiscoveryResult,
-		discoverer.Config{MaxAttempts: fastWorkerMaxAttempts, RetryDelay: 10 * time.Millisecond},
-		nil,
-	)
-	cm.discoveryWorker.Start()
-
-	tpl := integration.Config{
-		Name:          "krakend",
-		ADIdentifiers: []string{"krakend"},
-		Discovery:     &integration.DiscoveryConfig{},
-	}
-	svc := &dummyService{
-		ID:            "docker://k1",
-		ADIdentifiers: []string{"krakend"},
-		Hosts:         map[string]string{"main": "10.0.0.1"},
-	}
-
-	cm.processNewConfig(tpl)
-	cm.processNewService(svc)
-
-	require.Eventually(t, func() bool { return called.Load() >= 1 }, time.Second, 50*time.Millisecond)
-	assert.Equal(t, int32(1), called.Load(), "PermFail should drop the job after a single attempt")
-
-	cm.stop()
-	assert.Empty(t, published.snapshot(), "discovery must not publish after permanent failure")
 }
 
 // TestConfigMgr_DiscoveryTemplate_RoutesThroughDiscoverer verifies the full
@@ -308,42 +311,44 @@ func TestConfigMgr_DiscoveryTemplate_TagPersistsAcrossRediscovery(t *testing.T) 
 // TestConfigMgr_DiscoveryTemplate_ServiceDeletionCancels confirms that
 // deleting the service forgets in-flight probes so the worker stops retrying.
 func TestConfigMgr_DiscoveryTemplate_ServiceDeletionCancels(t *testing.T) {
-	mockResolver := MockSecretResolver{}
-	disco := newStubDiscoverer(func(_, _ string) (string, error) {
-		// Always fail so the worker keeps retrying — until the service is
-		// forgotten.
-		return "", assert.AnError
+	synctest.Test(t, func(t *testing.T) {
+		mockResolver := MockSecretResolver{}
+		disco := newStubDiscoverer(func(_, _ string) (string, error) {
+			// Always fail so the worker keeps retrying — until the service is
+			// forgotten.
+			return "", assert.AnError
+		})
+		published := &configChangeRecorder{}
+		cm := newReconcilingConfigManager(&mockResolver, nil, nil, disco, nil, published.record).(*reconcilingConfigManager)
+		cm.start()
+		defer cm.stop()
+
+		tpl := integration.Config{
+			Name:          "krakend",
+			ADIdentifiers: []string{"krakend"},
+			Discovery:     &integration.DiscoveryConfig{},
+		}
+		svc := &dummyService{
+			ID:            "docker://k1",
+			ADIdentifiers: []string{"krakend"},
+			Hosts:         map[string]string{"main": "10.0.0.1"},
+		}
+
+		cm.processNewConfig(tpl)
+		cm.processNewService(svc)
+
+		// Wait until the worker has actually run at least one probe.
+		require.Eventually(t, func() bool { return disco.called.Load() >= 1 }, time.Second, 5*time.Millisecond)
+
+		// Delete the service and confirm that probes stop. We can't tell with
+		// certainty when an in-flight retry has settled, so we observe the
+		// current call count, wait, and assert it didn't grow.
+		cm.processDelService(svc)
+		settled := disco.called.Load()
+		time.Sleep(50 * time.Millisecond)
+		assert.Equal(t, settled, disco.called.Load(),
+			"no further probes should fire after the service is removed (started at %d)", settled)
 	})
-	published := &configChangeRecorder{}
-	cm := newReconcilingConfigManager(&mockResolver, nil, nil, disco, nil, published.record).(*reconcilingConfigManager)
-	cm.start()
-	defer cm.stop()
-
-	tpl := integration.Config{
-		Name:          "krakend",
-		ADIdentifiers: []string{"krakend"},
-		Discovery:     &integration.DiscoveryConfig{},
-	}
-	svc := &dummyService{
-		ID:            "docker://k1",
-		ADIdentifiers: []string{"krakend"},
-		Hosts:         map[string]string{"main": "10.0.0.1"},
-	}
-
-	cm.processNewConfig(tpl)
-	cm.processNewService(svc)
-
-	// Wait until the worker has actually run at least one probe.
-	require.Eventually(t, func() bool { return disco.called.Load() >= 1 }, time.Second, 5*time.Millisecond)
-
-	// Delete the service and confirm that probes stop. We can't tell with
-	// certainty when an in-flight retry has settled, so we observe the
-	// current call count, wait, and assert it didn't grow.
-	cm.processDelService(svc)
-	settled := disco.called.Load()
-	time.Sleep(50 * time.Millisecond)
-	assert.Equal(t, settled, disco.called.Load(),
-		"no further probes should fire after the service is removed (started at %d)", settled)
 }
 
 // midFlightDiscoverySuppressionHarness sets up a configmgr with a "krakend"
@@ -558,33 +563,35 @@ func makeDiscoveryCM(t *testing.T, payload string) (*reconcilingConfigManager, *
 // Discovery template arrives later, the probe still fires once both are
 // known and the resolved config is delivered.
 func TestConfigMgr_Lifecycle_ServiceArrivesBeforeTemplate(t *testing.T) {
-	cm, disco, published := makeDiscoveryCM(t, `[{"instances":[{"openmetrics_endpoint":"http://%%host%%:8080/metrics"}]}]`)
+	synctest.Test(t, func(t *testing.T) {
+		cm, disco, published := makeDiscoveryCM(t, `[{"instances":[{"openmetrics_endpoint":"http://%%host%%:8080/metrics"}]}]`)
 
-	svc := &dummyService{
-		ID:            "docker://k1",
-		ADIdentifiers: []string{"krakend"},
-		Hosts:         map[string]string{"main": "10.0.0.1"},
-	}
-	tpl := integration.Config{
-		Name:          "krakend",
-		ADIdentifiers: []string{"krakend"},
-		Discovery:     &integration.DiscoveryConfig{},
-	}
+		svc := &dummyService{
+			ID:            "docker://k1",
+			ADIdentifiers: []string{"krakend"},
+			Hosts:         map[string]string{"main": "10.0.0.1"},
+		}
+		tpl := integration.Config{
+			Name:          "krakend",
+			ADIdentifiers: []string{"krakend"},
+			Discovery:     &integration.DiscoveryConfig{},
+		}
 
-	// Service first.
-	cm.processNewService(svc)
-	// No probes have been queued because there's no Discovery template yet.
-	time.Sleep(20 * time.Millisecond)
-	assert.Zero(t, disco.called.Load())
+		// Service first.
+		cm.processNewService(svc)
+		// No probes have been queued because there's no Discovery template yet.
+		time.Sleep(20 * time.Millisecond)
+		assert.Zero(t, disco.called.Load())
 
-	// The template arrives and gives the discovery worker work to do.
-	cm.processNewConfig(tpl)
+		// The template arrives and gives the discovery worker work to do.
+		cm.processNewConfig(tpl)
 
-	got := published.wait(t)
-	assertConfigsMatch(t, got.Schedule, matchName("krakend"))
-	require.Len(t, got.Schedule, 1)
-	assert.Contains(t, string(got.Schedule[0].Instances[0]), "10.0.0.1")
-	assert.GreaterOrEqual(t, int(disco.called.Load()), 1)
+		got := published.wait(t)
+		assertConfigsMatch(t, got.Schedule, matchName("krakend"))
+		require.Len(t, got.Schedule, 1)
+		assert.Contains(t, string(got.Schedule[0].Instances[0]), "10.0.0.1")
+		assert.GreaterOrEqual(t, int(disco.called.Load()), 1)
+	})
 }
 
 // TestConfigMgr_Lifecycle_ServiceRemovedAfterDiscovery: once a discovered
@@ -654,42 +661,44 @@ func TestConfigMgr_Lifecycle_TemplateRemovedAfterDiscovery(t *testing.T) {
 // the integration's way of saying "I cannot configure for this service" —
 // e.g. the wrong port set was exposed.)
 func TestConfigMgr_Lifecycle_EmptyDiscoveryResult(t *testing.T) {
-	cm, disco, published := makeDiscoveryCM(t, `[]`)
-	// Replace the default worker (10s retry × 5 attempts ≈ 50s) with one
-	// tuned for fast tests: 5ms × maxAttempts. The configmgr keeps the
-	// same callbacks and lookup so behaviour is otherwise unchanged.
-	cm.discoveryWorker.Stop()
-	cm.discoveryWorker = discoverer.NewWorker(
-		disco,
-		cmServiceLookup{cm},
-		cm.onDiscoveryResult,
-		discoverer.Config{MaxAttempts: fastWorkerMaxAttempts, RetryDelay: 5 * time.Millisecond},
-		nil,
-	)
-	cm.discoveryWorker.Start()
+	synctest.Test(t, func(t *testing.T) {
+		cm, disco, published := makeDiscoveryCM(t, `[]`)
+		// Replace the default worker (10s retry × 5 attempts ≈ 50s) with one
+		// tuned for fast tests: 5ms × maxAttempts. The configmgr keeps the
+		// same callbacks and lookup so behaviour is otherwise unchanged.
+		cm.discoveryWorker.Stop()
+		cm.discoveryWorker = discoverer.NewWorker(
+			disco,
+			cmServiceLookup{cm},
+			cm.onDiscoveryResult,
+			discoverer.Config{MaxAttempts: fastWorkerMaxAttempts, RetryDelay: 5 * time.Millisecond},
+			nil,
+		)
+		cm.discoveryWorker.Start()
 
-	tpl := integration.Config{
-		Name:          "krakend",
-		ADIdentifiers: []string{"krakend"},
-		Discovery:     &integration.DiscoveryConfig{},
-	}
-	svc := &dummyService{
-		ID:            "docker://k1",
-		ADIdentifiers: []string{"krakend"},
-		Hosts:         map[string]string{"main": "10.0.0.1"},
-	}
-	cm.processNewConfig(tpl)
-	cm.processNewService(svc)
+		tpl := integration.Config{
+			Name:          "krakend",
+			ADIdentifiers: []string{"krakend"},
+			Discovery:     &integration.DiscoveryConfig{},
+		}
+		svc := &dummyService{
+			ID:            "docker://k1",
+			ADIdentifiers: []string{"krakend"},
+			Hosts:         map[string]string{"main": "10.0.0.1"},
+		}
+		cm.processNewConfig(tpl)
+		cm.processNewService(svc)
 
-	// Wait long enough for all retry attempts to be exhausted.
-	require.Eventually(t, func() bool { return disco.called.Load() >= int32(fastWorkerMaxAttempts) },
-		2*time.Second, 5*time.Millisecond)
+		// Wait long enough for all retry attempts to be exhausted.
+		require.Eventually(t, func() bool { return disco.called.Load() >= int32(fastWorkerMaxAttempts) },
+			2*time.Second, 5*time.Millisecond)
 
-	// Join the worker before checking that it published nothing.
-	cm.stop()
-	assert.Empty(t, published.snapshot(), "no configs should be scheduled when the integration only returns empty arrays")
-	assert.Equal(t, int32(fastWorkerMaxAttempts), disco.called.Load(),
-		"worker should run exactly maxAttempts probes before giving up")
+		// Join the worker before checking that it published nothing.
+		cm.stop()
+		assert.Empty(t, published.snapshot(), "no configs should be scheduled when the integration only returns empty arrays")
+		assert.Equal(t, int32(fastWorkerMaxAttempts), disco.called.Load(),
+			"worker should run exactly maxAttempts probes before giving up")
+	})
 }
 
 // TestConfigMgr_Lifecycle_MultipleInstances: a discovered config with two

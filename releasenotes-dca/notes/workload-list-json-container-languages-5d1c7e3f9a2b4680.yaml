@@ -1,0 +1,14 @@
+# Each section from every release note are combined when the
+# CHANGELOG-DCA.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    Fix ``datadog-cluster-agent workload-list --json`` and ``--pretty-json`` failing
+    when a deployment has detected or injectable languages. In the JSON output,
+    languages are keyed by container name, and init container names are prefixed
+    with ``init.``.

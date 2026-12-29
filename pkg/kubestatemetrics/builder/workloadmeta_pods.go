@@ -13,7 +13,6 @@ import (
 	"slices"
 
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/cache"
 
@@ -136,9 +135,7 @@ func (wr *workloadmetaReflector) handlePodUnsetEvent(event workloadmeta.Event) {
 
 	// Create a minimal pod object for deletion (only UID is needed)
 	k8sPod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			UID: types.UID(podID.ID),
-		},
+		UID: types.UID(podID.ID),
 	}
 
 	for _, store := range wr.stores {

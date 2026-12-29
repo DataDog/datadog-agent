@@ -32,7 +32,7 @@ func startupImages(count int) []image.Summary {
 
 func startupImageMetadata(id string) *workloadmeta.ContainerImageMetadata {
 	return &workloadmeta.ContainerImageMetadata{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainerImageMetadata, ID: id},
+		Kind: workloadmeta.KindContainerImageMetadata, ID: id,
 	}
 }
 

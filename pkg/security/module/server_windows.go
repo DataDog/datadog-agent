@@ -99,7 +99,7 @@ func (a *APIServer) RunSelfTest(_ context.Context, _ *api.RunSelfTestParams) (*a
 
 func (a *APIServer) collectOSReleaseData() {}
 
-func (a *SBOMAPIServer) collectSBOMS() sbomReplayer {
+func (a *SBOMAPIServer) collectSBOMS() usageReplayer {
 	return nil
 }
 

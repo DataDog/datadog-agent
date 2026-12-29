@@ -7,6 +7,7 @@ package remoteagentregistryimpl
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -73,9 +74,7 @@ func (v seriesValue) clone() seriesValue {
 	out := v
 	if v.buckets != nil {
 		out.buckets = make(map[float64]uint64, len(v.buckets))
-		for bound, count := range v.buckets {
-			out.buckets[bound] = count
-		}
+		maps.Copy(out.buckets, v.buckets)
 	}
 	return out
 }
@@ -536,7 +535,7 @@ func (ra *remoteAgentRegistry) isNewestTelemetryRegistrationLocked(client *remot
 // its baseline. It retries for a short while, because the remote agent can only answer once it knows its session ID.
 func (ra *remoteAgentRegistry) primeTelemetryBaseline(sessionID string) {
 	delay := ra.telemetryBaselineDelay
-	for attempt := 0; attempt < telemetryBaselineAttempts; attempt++ {
+	for range telemetryBaselineAttempts {
 		select {
 		case <-ra.ctx.Done():
 			return

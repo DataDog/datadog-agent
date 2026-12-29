@@ -15,11 +15,6 @@ import (
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 )
 
-// ptr is a small helper that returns a pointer to the given value. Used below
-// to express the tri-state (true, false, unset) of each config key in the
-// truth table.
-func ptr[T any](v T) *T { return &v }
-
 // TestTruthTable exhaustively verifies the DogStatsD routing truth table from
 // https://github.com/DataDog/saluki/issues/1334#issuecomment-4292253054.
 //
@@ -35,26 +30,26 @@ func TestTruthTable(t *testing.T) {
 		wantInternal  bool
 		wantDataPlane bool
 	}{
-		{"true_true_true", ptr(true), ptr(true), ptr(true), true, false, true},
-		{"true_true_false", ptr(true), ptr(true), ptr(false), true, true, false},
-		{"true_true_null", ptr(true), ptr(true), nil, true, false, true},
-		{"true_false_null", ptr(true), ptr(false), nil, true, true, false},
-		{"true_null_true", ptr(true), nil, ptr(true), true, true, false},
-		{"true_null_false", ptr(true), nil, ptr(false), true, true, false},
-		{"true_null_null", ptr(true), nil, nil, true, true, false},
-		{"false_true_true", ptr(false), ptr(true), ptr(true), false, false, false},
-		{"false_true_false", ptr(false), ptr(true), ptr(false), false, false, false},
-		{"false_true_null", ptr(false), ptr(true), nil, false, false, false},
-		{"false_false_null", ptr(false), ptr(false), nil, false, false, false},
-		{"false_null_true", ptr(false), nil, ptr(true), false, false, false},
-		{"false_null_false", ptr(false), nil, ptr(false), false, false, false},
-		{"false_null_null", ptr(false), nil, nil, false, false, false},
-		{"null_true_true", nil, ptr(true), ptr(true), true, false, true},
-		{"null_true_false", nil, ptr(true), ptr(false), true, true, false},
-		{"null_true_null", nil, ptr(true), nil, true, false, true},
-		{"null_false_null", nil, ptr(false), nil, true, true, false},
-		{"null_null_true", nil, nil, ptr(true), true, true, false},
-		{"null_null_false", nil, nil, ptr(false), true, true, false},
+		{"true_true_true", new(true), new(true), new(true), true, false, true},
+		{"true_true_false", new(true), new(true), new(false), true, true, false},
+		{"true_true_null", new(true), new(true), nil, true, false, true},
+		{"true_false_null", new(true), new(false), nil, true, true, false},
+		{"true_null_true", new(true), nil, new(true), true, true, false},
+		{"true_null_false", new(true), nil, new(false), true, true, false},
+		{"true_null_null", new(true), nil, nil, true, true, false},
+		{"false_true_true", new(false), new(true), new(true), false, false, false},
+		{"false_true_false", new(false), new(true), new(false), false, false, false},
+		{"false_true_null", new(false), new(true), nil, false, false, false},
+		{"false_false_null", new(false), new(false), nil, false, false, false},
+		{"false_null_true", new(false), nil, new(true), false, false, false},
+		{"false_null_false", new(false), nil, new(false), false, false, false},
+		{"false_null_null", new(false), nil, nil, false, false, false},
+		{"null_true_true", nil, new(true), new(true), true, false, true},
+		{"null_true_false", nil, new(true), new(false), true, true, false},
+		{"null_true_null", nil, new(true), nil, true, false, true},
+		{"null_false_null", nil, new(false), nil, true, true, false},
+		{"null_null_true", nil, nil, new(true), true, true, false},
+		{"null_null_false", nil, nil, new(false), true, true, false},
 		{"null_null_null", nil, nil, nil, true, true, false},
 	}
 

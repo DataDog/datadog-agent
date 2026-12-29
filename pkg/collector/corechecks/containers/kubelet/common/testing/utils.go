@@ -216,15 +216,11 @@ func StorePopulatedFromFile(store workloadmetamock.Mock, filename string, podUti
 
 			podContainers = append(podContainers, podContainer)
 			store.Set(&workloadmeta.Container{ // Not all fields are set. Just the ones needed for testing.
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindContainer,
-					ID:   containerID,
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name: container.Name,
-					Labels: map[string]string{
-						kubernetes.CriContainerNamespaceLabel: pod.Metadata.Namespace,
-					},
+				Kind: workloadmeta.KindContainer,
+				ID:   containerID,
+				Name: container.Name,
+				Labels: map[string]string{
+					kubernetes.CriContainerNamespaceLabel: pod.Metadata.Namespace,
 				},
 				Image: image,
 			})
@@ -249,19 +245,15 @@ func StorePopulatedFromFile(store workloadmetamock.Mock, filename string, podUti
 
 		// Not all fields are set. Just the ones needed for testing.
 		wmetaPod := &workloadmeta.KubernetesPod{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindKubernetesPod,
-				ID:   pod.Metadata.UID,
-			},
-			EntityMeta: workloadmeta.EntityMeta{
-				Name:        pod.Metadata.Name,
-				Namespace:   pod.Metadata.Namespace,
-				Annotations: pod.Metadata.Annotations,
-				Labels:      pod.Metadata.Labels,
-			},
-			Containers: podContainers,
-			Phase:      pod.Status.Phase,
-			Volumes:    volumes,
+			Kind:        workloadmeta.KindKubernetesPod,
+			ID:          pod.Metadata.UID,
+			Name:        pod.Metadata.Name,
+			Namespace:   pod.Metadata.Namespace,
+			Annotations: pod.Metadata.Annotations,
+			Labels:      pod.Metadata.Labels,
+			Containers:  podContainers,
+			Phase:       pod.Status.Phase,
+			Volumes:     volumes,
 		}
 
 		store.Set(wmetaPod)

@@ -48,7 +48,17 @@ type OrchestratorConfig struct {
 	IsManifestCollectionEnabled    bool
 	BufferedManifestEnabled        bool
 	ManifestBufferFlushInterval    time.Duration
+	ManifestPipelineEnabled        bool
+	ManifestsOnly                  bool
 	KubeletConfigCheckEnabled      bool
+}
+
+// ManifestPipelineEnabled reports whether the orchestrator checks send the manifests from the dedicated manifest
+// pipeline, which needs the manifest collection. With it, the checks always collect the deleted resources and batch
+// the manifests.
+func ManifestPipelineEnabled() bool {
+	return pkgconfigsetup.Datadog().GetBool(OrchestratorNSKey("manifest_collection.enabled")) &&
+		pkgconfigsetup.Datadog().GetBool(OrchestratorNSKey("manifest_collection.dedicated_pipeline.enabled"))
 }
 
 // NewDefaultOrchestratorConfig returns an NewDefaultOrchestratorConfig using a configuration file. It can be nil
@@ -63,7 +73,7 @@ func NewDefaultOrchestratorConfig(extraTags []string) *OrchestratorConfig {
 		ExtraTags:                extraTags,
 		Scrubber:                 redact.NewDefaultDataScrubber(),
 		MaxPerMessage:            100,
-		MaxWeightPerMessageBytes: 10000000,
+		MaxWeightPerMessageBytes: 4500000,
 		OrchestratorEndpoints:    []apicfg.Endpoint{{Endpoint: orchestratorEndpoint}},
 	}
 	return &oc
@@ -122,6 +132,8 @@ func (oc *OrchestratorConfig) Load() error {
 	oc.IsManifestCollectionEnabled = pkgconfigsetup.Datadog().GetBool(OrchestratorNSKey("manifest_collection.enabled"))
 	oc.BufferedManifestEnabled = pkgconfigsetup.Datadog().GetBool(OrchestratorNSKey("manifest_collection.buffer_manifest"))
 	oc.ManifestBufferFlushInterval = pkgconfigsetup.Datadog().GetDuration(OrchestratorNSKey("manifest_collection.buffer_flush_interval"))
+	oc.ManifestPipelineEnabled = ManifestPipelineEnabled()
+	oc.ManifestsOnly = oc.ManifestPipelineEnabled && pkgconfigsetup.Datadog().GetBool(OrchestratorNSKey("manifest_collection.dedicated_pipeline.manifests_only"))
 	oc.KubeletConfigCheckEnabled = pkgconfigsetup.Datadog().GetBool(OrchestratorNSKey("kubelet_config_check.enabled"))
 	return nil
 }

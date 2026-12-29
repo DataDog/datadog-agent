@@ -27,7 +27,7 @@ func TestParsePingSectionReadsTheBackendPayloadVerbatim(t *testing.T) {
 		Count:      2,
 		IntervalMS: 10,
 		TimeoutMS:  3000,
-		Linux:      pingLinuxOptions{UseRawSocket: ptr(true)},
+		Linux:      pingLinuxOptions{UseRawSocket: new(true)},
 	}, got.shared())
 
 	overrides, pinged := got.forDevice("10.0.0.2")
@@ -36,7 +36,7 @@ func TestParsePingSectionReadsTheBackendPayloadVerbatim(t *testing.T) {
 		Count:      5,
 		IntervalMS: 100,
 		TimeoutMS:  1000,
-		Linux:      pingLinuxOptions{UseRawSocket: ptr(false)},
+		Linux:      pingLinuxOptions{UseRawSocket: new(false)},
 	}, overrides)
 
 	overrides, pinged = got.forDevice("10.0.0.3")

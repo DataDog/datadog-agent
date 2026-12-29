@@ -1,84 +1,30 @@
-"""Pinned Linux Go SDKs for building pkg/dyninst/testprogs/progs across historical toolchains."""
+"""Pinned, named Go toolchains and separate module dependencies for dyninst fixtures."""
 
-dyninst_progs_gomodcache = use_repo_rule("//deps/dyninst_go_sdks:gomodcache.bzl", "dyninst_progs_gomodcache")
+dyninst_go_sdks = use_extension("//deps/dyninst_go_sdks:extension.bzl", "dyninst_go_sdks")
+use_repo(dyninst_go_sdks, "dyninst_go_sdks")
 
-dyninst_progs_gomodcache(
-    name = "dyninst_testprogs_gomodcache",
-    go_mod = "//pkg/dyninst/testprogs/progs:go.mod",
-    go_sum = "//pkg/dyninst/testprogs/progs:go.sum",
+# SDK BUILD files still use rules_go's historical repository name.
+inject_repo(
+    dyninst_go_sdks,
+    io_bazel_rules_go = "rules_go",
 )
 
-dyninst_go_sdk = use_extension("@rules_go//go:extensions.bzl", "go_sdk")
-dyninst_go_sdk.download(
-    name = "dyninst_go_sdk_go1_23_11_linux_amd64",
-    goarch = "amd64",
-    goos = "linux",
-    version = "1.23.11",
-)
-dyninst_go_sdk.download(
-    name = "dyninst_go_sdk_go1_23_11_linux_arm64",
-    goarch = "arm64",
-    goos = "linux",
-    version = "1.23.11",
-)
-dyninst_go_sdk.download(
-    name = "dyninst_go_sdk_go1_24_3_linux_amd64",
-    goarch = "amd64",
-    goos = "linux",
-    version = "1.24.3",
-)
-dyninst_go_sdk.download(
-    name = "dyninst_go_sdk_go1_24_3_linux_arm64",
-    goarch = "arm64",
-    goos = "linux",
-    version = "1.24.3",
-)
-dyninst_go_sdk.download(
-    name = "dyninst_go_sdk_go1_25_0_linux_amd64",
-    goarch = "amd64",
-    goos = "linux",
-    version = "1.25.0",
-)
-dyninst_go_sdk.download(
-    name = "dyninst_go_sdk_go1_25_0_linux_arm64",
-    goarch = "arm64",
-    goos = "linux",
-    version = "1.25.0",
-)
-dyninst_go_sdk.download(
-    name = "dyninst_go_sdk_go1_26rc1_linux_amd64",
-    goarch = "amd64",
-    goos = "linux",
-    version = "1.26rc1",
-)
-dyninst_go_sdk.download(
-    name = "dyninst_go_sdk_go1_26rc1_linux_arm64",
-    goarch = "arm64",
-    goos = "linux",
-    version = "1.26rc1",
-)
-dyninst_go_sdk.download(
-    name = "dyninst_go_sdk_go1_27_3_linux_amd64",
-    goarch = "amd64",
-    goos = "linux",
-    version = "1.27.3",
-)
-dyninst_go_sdk.download(
-    name = "dyninst_go_sdk_go1_27_3_linux_arm64",
-    goarch = "arm64",
-    goos = "linux",
-    version = "1.27.3",
+# These toolchains match only an explicit fixture SDK name, never the Agent's
+# default SDK selection (including the exec configuration of build tools).
+register_toolchains("@dyninst_go_sdks//:all")
+
+# These applications deliberately keep their older dependency graph so that the
+# oldest fixture compiler need not build the Agent's current dependencies.
+dyninst_go_deps = use_extension("@gazelle//:extensions.bzl", "go_deps", isolate = True)
+dyninst_go_deps.from_file(go_mod = "//pkg/dyninst/testprogs/progs:go.mod")
+dyninst_go_deps.gazelle_default_attributes(
+    build_file_generation = "auto",
+    # Match go build: use each dependency's checked-in generated protobuf code.
+    directives = ["gazelle:proto disable"],
 )
 use_repo(
-    dyninst_go_sdk,
-    "dyninst_go_sdk_go1_23_11_linux_amd64",
-    "dyninst_go_sdk_go1_23_11_linux_arm64",
-    "dyninst_go_sdk_go1_24_3_linux_amd64",
-    "dyninst_go_sdk_go1_24_3_linux_arm64",
-    "dyninst_go_sdk_go1_25_0_linux_amd64",
-    "dyninst_go_sdk_go1_25_0_linux_arm64",
-    "dyninst_go_sdk_go1_26rc1_linux_amd64",
-    "dyninst_go_sdk_go1_26rc1_linux_arm64",
-    "dyninst_go_sdk_go1_27_3_linux_amd64",
-    "dyninst_go_sdk_go1_27_3_linux_arm64",
+    dyninst_go_deps,
+    dyninst_com_github_datadog_dd_trace_go_contrib_net_http_v2 = "com_github_datadog_dd_trace_go_contrib_net_http_v2",
+    dyninst_com_github_datadog_dd_trace_go_v2 = "com_github_datadog_dd_trace_go_v2",
+    dyninst_in_gopkg_datadog_dd_trace_go_v1 = "in_gopkg_datadog_dd_trace_go_v1",
 )

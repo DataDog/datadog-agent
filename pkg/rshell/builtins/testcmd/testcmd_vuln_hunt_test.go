@@ -41,8 +41,7 @@ func runTestcmdScriptErr(ctx context.Context, t *testing.T, script, dir string, 
 
 	runErr = runner.Run(ctx, prog)
 	if runErr != nil {
-		var es interp.ExitStatus
-		if errors.As(runErr, &es) {
+		if es, ok := errors.AsType[interp.ExitStatus](runErr); ok {
 			exitCode = int(es)
 		} else {
 			exitCode = -1
@@ -163,7 +162,7 @@ func TestVulnHuntResourceExhaustion_TestcmdDeepNegationRejected(t *testing.T) {
 }
 
 func TestVulnHuntSignalContext_PreCanceledTestcmdDoesNotDispatch(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
 	stdout, stderr, _, err := runTestcmdScriptErr(ctx, t, "test -n SHOULD_NOT_RUN\n", "", interpoption.AllowAllCommands().(interp.RunnerOption))

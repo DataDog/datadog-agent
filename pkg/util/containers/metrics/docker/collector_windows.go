@@ -11,7 +11,6 @@ import (
 	"github.com/moby/moby/api/types/container"
 
 	"github.com/DataDog/datadog-agent/pkg/util/containers/metrics/provider"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 	"github.com/DataDog/datadog-agent/pkg/util/system"
 )
 
@@ -29,33 +28,33 @@ func convertCPUStats(cpuStats *container.CPUStats) *provider.ContainerCPUStats {
 	return &provider.ContainerCPUStats{
 		// ContainerCPUStats expects CPU metrics in nanoseconds
 		// *On Windows* (only) CPUStats units are 100’s of nanoseconds
-		Total:  pointer.Ptr(100 * float64(cpuStats.CPUUsage.TotalUsage)),
-		System: pointer.Ptr(100 * float64(cpuStats.CPUUsage.UsageInKernelmode)),
-		User:   pointer.Ptr(100 * float64(cpuStats.CPUUsage.UsageInUsermode)),
+		Total:  new(100 * float64(cpuStats.CPUUsage.TotalUsage)),
+		System: new(100 * float64(cpuStats.CPUUsage.UsageInKernelmode)),
+		User:   new(100 * float64(cpuStats.CPUUsage.UsageInUsermode)),
 	}
 }
 
 func convertMemoryStats(memStats *container.MemoryStats) *provider.ContainerMemStats {
 	return &provider.ContainerMemStats{
-		UsageTotal:        pointer.Ptr(float64(memStats.Commit)),
-		PrivateWorkingSet: pointer.Ptr(float64(memStats.PrivateWorkingSet)),
-		CommitBytes:       pointer.Ptr(float64(memStats.Commit)),
-		CommitPeakBytes:   pointer.Ptr(float64(memStats.CommitPeak)),
+		UsageTotal:        new(float64(memStats.Commit)),
+		PrivateWorkingSet: new(float64(memStats.PrivateWorkingSet)),
+		CommitBytes:       new(float64(memStats.Commit)),
+		CommitPeakBytes:   new(float64(memStats.CommitPeak)),
 	}
 }
 
 func convertIOStats(storageStats *container.StorageStats) *provider.ContainerIOStats {
 	return &provider.ContainerIOStats{
-		ReadBytes:       pointer.Ptr(float64(storageStats.ReadSizeBytes)),
-		WriteBytes:      pointer.Ptr(float64(storageStats.WriteSizeBytes)),
-		ReadOperations:  pointer.Ptr(float64(storageStats.ReadCountNormalized)),
-		WriteOperations: pointer.Ptr(float64(storageStats.WriteCountNormalized)),
+		ReadBytes:       new(float64(storageStats.ReadSizeBytes)),
+		WriteBytes:      new(float64(storageStats.WriteSizeBytes)),
+		ReadOperations:  new(float64(storageStats.ReadCountNormalized)),
+		WriteOperations: new(float64(storageStats.WriteCountNormalized)),
 	}
 }
 
 func convertPIDStats(numProcs uint32) *provider.ContainerPIDStats {
 	return &provider.ContainerPIDStats{
-		ThreadCount: pointer.Ptr(float64(numProcs)),
+		ThreadCount: new(float64(numProcs)),
 	}
 }
 

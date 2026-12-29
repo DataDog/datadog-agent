@@ -116,8 +116,7 @@ func main() {
 		log.Print(err)
 
 		code = 1
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
+		if ee, ok := errors.AsType[*exec.ExitError](err); ok {
 			code = ee.ExitCode()
 			if code < 0 {
 				code = 1
@@ -210,7 +209,7 @@ func buildMetric(cinfo connectorInfo, failType, result string) datadogV2.MetricP
 				Type:   datadogV2.METRICINTAKETYPE_COUNT.Ptr(),
 				Points: []datadogV2.MetricPoint{
 					{
-						Timestamp: datadog.PtrInt64(time.Now().Unix()),
+						Timestamp: new(time.Now().Unix()),
 						Value:     datadog.PtrFloat64(1),
 					},
 				},

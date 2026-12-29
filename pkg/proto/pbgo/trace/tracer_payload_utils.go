@@ -17,10 +17,8 @@ var traceChunkCopiedFields = map[string]struct{}{
 }
 
 // ShallowCopy returns a shallow copy of the copy-able portion of a TraceChunk. These are the
-// public fields which will have a Get* method for them. The completeness of this
-// method is enforced by the init function above. Instead of using pkg/proto/utils.ProtoCopier,
-// which incurs heavy reflection cost for every copy at runtime, we use reflection once at
-// startup to ensure our method is complete.
+// public fields which will have a Get* method for them. Its completeness is checked once
+// with reflection in tests, rather than using reflection on every copy.
 func (t *TraceChunk) ShallowCopy() *TraceChunk {
 	if t == nil {
 		return nil

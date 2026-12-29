@@ -6,8 +6,10 @@
 package home
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -17,6 +19,7 @@ import (
 	"sync"
 
 	"github.com/bazelbuild/rules_go/go/runfiles"
+	"github.com/rogpeppe/go-internal/lockedfile"
 )
 
 // Prepare links the files of `@pulumi//:home` into a writable Pulumi home, points Pulumi at it
@@ -29,29 +32,43 @@ var Prepare = sync.OnceValues(func() (string, error) {
 	if err := SetTestEnv(); err != nil {
 		return "", err
 	}
-	var home string
-	var err error
+	home, hasRunfiles := "", true
 	if tmpdir := os.Getenv("TEST_TMPDIR"); tmpdir != "" { // called from `bazel test`
 		home = tmpdir
-		err = fromRunfiles(home)
 	} else if execroot := os.Getenv("BUILD_EXECROOT"); execroot != "" { // called from `bazel run`
 		home = filepath.Join(filepath.Dir(filepath.Dir(execroot)), "pulumi")
-		err = fromRunfiles(home)
 	} else { // called from `go test`
-		home, err = fromBazelRun()
+		hasRunfiles = false
+		var err error
+		if home, err = fromBazelRun(); err != nil {
+			return "", err
+		}
 	}
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		return "", err
+	}
+	// Pulumi's own lock, so that concurrent runs and logins wait for each other
+	creds, err := lockedfile.OpenFile(filepath.Join(home, "credentials.json"), os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return "", err
 	}
-	return home, setenv(map[string]string{
+	defer creds.Close()
+	if hasRunfiles {
+		if err := fromRunfiles(home); err != nil {
+			return "", err
+		}
+	}
+	if err := setenv(map[string]string{
 		"PULUMI_HOME":                   home,
 		"PULUMI_IGNORE_AMBIENT_PLUGINS": "true",
 		"PULUMI_SKIP_UPDATE_CHECK":      "true",
-	})
+	}); err != nil {
+		return "", err
+	}
+	return home, ensureBackend(creds)
 })
 
 // SetTestEnv, under `bazel test`, puts temporary directories in TEST_TMPDIR.
-// It also defaults the Pulumi backend to HOME, as `pulumi login --local` does.
 var SetTestEnv = sync.OnceValue(func() error {
 	tmpdir := os.Getenv("TEST_TMPDIR")
 	if tmpdir == "" {
@@ -59,9 +76,6 @@ var SetTestEnv = sync.OnceValue(func() error {
 	}
 	home := os.Getenv("HOME")
 	vars := map[string]string{}
-	if _, ok := os.LookupEnv("PULUMI_BACKEND_URL"); !ok {
-		vars["PULUMI_BACKEND_URL"] = "file://" + filepath.ToSlash(home)
-	}
 	if runtime.GOOS == "windows" {
 		vars["TEMP"], vars["TMP"] = tmpdir, tmpdir
 		vars["USERPROFILE"] = home // Bazel sets HOME but os.UserHomeDir uses USERPROFILE
@@ -131,4 +145,51 @@ func setenv(vars map[string]string) error {
 		}
 	}
 	return nil
+}
+
+// ensureBackend selects the backend in the user home, as `pulumi login --local` does, unless
+// PULUMI_BACKEND_URL or a login in the Pulumi home selects another.
+// A new backend is published with the meta.yaml that concurrent Pulumi processes would otherwise
+// race to create.
+func ensureBackend(credentials io.Reader) error {
+	if os.Getenv("PULUMI_BACKEND_URL") != "" { // the CLI ignores an empty one
+		return nil
+	}
+	data, err := io.ReadAll(credentials)
+	if err != nil {
+		return err
+	}
+	var creds struct { // parsed here instead of dragging the whole Pulumi SDK
+		Current   string `json:"current"`
+		Encrypted *int   `json:"$pulumiSecureStore"`
+	}
+	if len(data) > 0 && json.Unmarshal(data, &creds) != nil {
+		return nil // let Pulumi fail with its instructions
+	}
+	if creds.Current != "" || creds.Encrypted != nil {
+		return nil // keep the logged-in backend
+	}
+	userHome, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	backend := filepath.Join(userHome, ".pulumi")
+	if _, err := os.Stat(backend); errors.Is(err, fs.ErrNotExist) {
+		tmp, err := os.MkdirTemp(userHome, ".pulumi.")
+		if err != nil {
+			return err
+		}
+		defer func() { _ = os.RemoveAll(tmp) }()
+		if err := os.WriteFile(filepath.Join(tmp, "meta.yaml"), []byte("version: 1\n"), 0o600); err != nil {
+			return err
+		}
+		if err := os.Rename(tmp, backend); err != nil {
+			if info, statErr := os.Stat(backend); statErr != nil || !info.IsDir() {
+				return err
+			}
+		}
+	} else if err != nil {
+		return err
+	}
+	return os.Setenv("PULUMI_BACKEND_URL", "file://"+filepath.ToSlash(userHome))
 }

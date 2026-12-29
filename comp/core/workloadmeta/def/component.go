@@ -90,6 +90,17 @@ type Component interface {
 	// It fetches the entity with kind KindKubernetesKueueResourceFlavor and the given ID.
 	GetKubernetesKueueResourceFlavor(id string) (*KubernetesKueueResourceFlavor, error)
 
+	// ListKubernetesKueueResourceFlavors returns all known Kueue ResourceFlavors.
+	ListKubernetesKueueResourceFlavors() []*KubernetesKueueResourceFlavor
+
+	// ListKubernetesKueueTopologies returns all known Kueue Topologies. Only
+	// the Cluster Agent collects them.
+	ListKubernetesKueueTopologies() []*KubernetesKueueTopology
+
+	// ListKubernetesKAITopologies returns all known KAI Scheduler Topologies.
+	// Only the Cluster Agent collects them.
+	ListKubernetesKAITopologies() []*KubernetesKAITopology
+
 	// GetKubernetesKueueWorkload returns metadata about a Kubernetes Kueue Workload.
 	// It fetches the entity with kind KindKubernetesKueueWorkload and the given ID.
 	GetKubernetesKueueWorkload(id string) (*KubernetesKueueWorkload, error)

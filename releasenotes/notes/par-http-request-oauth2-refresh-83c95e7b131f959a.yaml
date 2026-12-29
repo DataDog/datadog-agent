@@ -1,0 +1,6 @@
+---
+features:
+  - |
+    The private action runner's ``http.request`` action can refresh an expired
+    OAuth2 access token for a PAR OAuth2 connection before it sends the request.
+    The new tokens go back to Datadog sealed to a key only Datadog holds.

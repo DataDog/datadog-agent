@@ -10,11 +10,20 @@ package mount
 
 import (
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
+	"github.com/DataDog/datadog-agent/pkg/security/utils"
 )
+
+var getDefaultRootCGroupRelPath = func() string {
+	if !utils.IsPureCGroupV2Available() {
+		return ""
+	}
+	return utils.DefaultCGroupFS().GetRootCGroupRelPath()
+}
 
 func getInodeNumFromLink(link string) (uint64, error) {
 	start := strings.LastIndexByte(link, '[')
@@ -59,8 +68,86 @@ func relativizeSnapshotMountPoints(mnts []*model.Mount) {
 	}
 }
 
+// CleanMountRoot strips the kernel dentry_path "//deleted" suffix added when a bind-mounted dentry is unlinked.
+func CleanMountRoot(root string) string {
+	if trimmed, ok := strings.CutSuffix(root, "//deleted"); ok {
+		if trimmed == "" {
+			return "/"
+		}
+		return trimmed
+	}
+	return root
+}
+
+func trimBtrfsSubvol(root, opts string) string {
+	var subvol string
+	for opt := range strings.SplitSeq(opts, ",") {
+		name, val, ok := strings.Cut(opt, "=")
+		if ok && name == "subvol" {
+			subvol = val
+		}
+	}
+	if subvol == "" {
+		return root
+	}
+	subvol = "/" + strings.TrimPrefix(subvol, "/")
+	if subvol == "/" {
+		return root
+	}
+	if root == subvol {
+		return "/"
+	}
+	if after, ok := strings.CutPrefix(root, subvol+"/"); ok {
+		return "/" + after
+	}
+	return root
+}
+
+func normalizeSnapshotMountRoot(fsType, root, opts string, hasOpts bool) string {
+	switch fsType {
+	case "nsfs", "apparmorfs":
+		return "/"
+	case "btrfs":
+		if hasOpts {
+			root = trimBtrfsSubvol(root, opts)
+		}
+	case "cgroup2":
+		if relRoot := getDefaultRootCGroupRelPath(); relRoot != "" {
+			root = filepath.Join(relRoot, root)
+		}
+	}
+	root = CleanMountRoot(root)
+	if root == "" {
+		return "/"
+	}
+	return root
+}
+
+// IsReliableRootFSType reports whether mnt_root from mountinfo/statmount uses the same
+// superblock-relative dentry hierarchy as eBPF dentry resolution (no custom s_op->show_path or subvolume root skipping).
+func IsReliableRootFSType(fsType string) bool {
+	switch baseFSType(fsType) {
+	case "ext2", "ext3", "ext4", "xfs", "f2fs", "tmpfs", "devtmpfs", "overlay", "erofs", "squashfs", "vfat", "msdos":
+		return true
+	default:
+		return false
+	}
+}
+
+// IsReliableDeviceFSType reports whether file->dev from VFS/LSM hooks always matches mnt->mnt_sb->s_dev.
+// Excludes stacked filesystems like overlay (where setattr reads upperdentry's sb->s_dev) and btrfs (anonymous subvol devs).
+func IsReliableDeviceFSType(fsType string) bool {
+	switch baseFSType(fsType) {
+	case "ext2", "ext3", "ext4", "xfs", "f2fs", "tmpfs", "devtmpfs", "erofs", "squashfs", "vfat", "msdos":
+		return true
+	default:
+		return false
+	}
+}
+
 // TrimMountRoot makes a path relative to the file system root, relative to a mount root instead
 func TrimMountRoot(p string, root string) string {
+	root = CleanMountRoot(root)
 	if root == "" || root == "/" {
 		return p
 	}
@@ -78,6 +165,7 @@ func TrimMountRoot(p string, root string) string {
 // IsPathConsistentWithMountRoot checks whether a path resolved from the superblock root
 // is within a mount's root (or equal to it).
 func IsPathConsistentWithMountRoot(pathStr, rootStr string) bool {
+	rootStr = CleanMountRoot(rootStr)
 	if rootStr == "" || rootStr == "/" || pathStr == "" || pathStr == "/" {
 		return true
 	}

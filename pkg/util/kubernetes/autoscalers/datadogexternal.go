@@ -18,7 +18,7 @@ import (
 
 	"gopkg.in/zorkian/go-datadog-api.v2"
 
-	"github.com/DataDog/datadog-agent/comp/core/telemetry/def"
+	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	le "github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver/leaderelection/metrics"
@@ -61,8 +61,22 @@ var (
 		telemetry.Options{NoDoubleUnderscoreSep: true})
 )
 
+// ddRequestStatuses are the values used on the status label of the datadog_requests counter.
+var ddRequestStatuses = []string{
+	"success",
+	"rate_limit_error",
+	"unprocessable_entity_error",
+	"response_error",
+	"other_http_error",
+	"timeout",
+	"unknown_error",
+}
+
 func init() {
 	ddRequestsInflight.Set(0, le.JoinLeaderValue)
+	for _, status := range ddRequestStatuses {
+		ddRequests.InitializeToZero(status, le.JoinLeaderValue)
+	}
 }
 
 // Point represents a metric data point

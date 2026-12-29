@@ -69,21 +69,19 @@ func (t *TaskCollector) Run(rcfg *collectors.CollectorRunConfig) (*collectors.Co
 // Process is used to process the resources.
 func (t *TaskCollector) Process(rcfg *collectors.CollectorRunConfig, list interface{}) (*collectors.CollectorRunResult, error) {
 	ctx := &processors.ECSProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              rcfg.Config,
-			MsgGroupID:       rcfg.MsgGroupRef.Inc(),
-			NodeType:         t.metadata.NodeType,
-			ManifestProducer: t.metadata.IsManifestProducer,
-			ClusterID:        rcfg.ClusterID,
-			CollectorTags:    nil,
-			AgentVersion:     rcfg.AgentVersion,
-			Clock:            clock.New(),
-		},
-		AWSAccountID: rcfg.AWSAccountID,
-		ClusterName:  rcfg.ClusterName,
-		Region:       rcfg.Region,
-		SystemInfo:   rcfg.SystemInfo,
-		Hostname:     rcfg.HostName,
+		Cfg:              rcfg.Config,
+		MsgGroupID:       rcfg.MsgGroupRef.Inc(),
+		NodeType:         t.metadata.NodeType,
+		ManifestProducer: t.metadata.IsManifestProducer,
+		ClusterID:        rcfg.ClusterID,
+		CollectorTags:    nil,
+		AgentVersion:     rcfg.AgentVersion,
+		Clock:            clock.New(),
+		AWSAccountID:     rcfg.AWSAccountID,
+		ClusterName:      rcfg.ClusterName,
+		Region:           rcfg.Region,
+		SystemInfo:       rcfg.SystemInfo,
+		Hostname:         rcfg.HostName,
 	}
 
 	processResult, listed, processed := t.processor.Process(ctx, list)

@@ -9,8 +9,10 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"log"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/samber/lo"
@@ -22,7 +24,6 @@ import (
 	"github.com/DataDog/agent-payload/v5/gogen"
 
 	"github.com/DataDog/datadog-agent/pkg/metrics/event"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	ddclient "github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/clients/datadog"
 	"github.com/DataDog/datadog-agent/test/fakeintake/aggregator"
@@ -35,6 +36,10 @@ type baseSuite[Env any] struct {
 	Fakeintake    *fakeintake.Client
 	datadogClient *datadog.Client
 	clusterName   string
+
+	eventMu     sync.Mutex
+	eventClosed bool
+	eventWG     sync.WaitGroup
 }
 
 func (suite *baseSuite[Env]) SetupSuite() {
@@ -43,6 +48,46 @@ func (suite *baseSuite[Env]) SetupSuite() {
 	ddClient, err := ddclient.NewClient()
 	suite.Require().NoError(err)
 	suite.datadogClient = ddClient
+}
+
+func (suite *baseSuite[Env]) TearDownSuite() {
+	defer suite.drainEvents()
+	suite.BaseSuite.TearDownSuite()
+}
+
+func (suite *baseSuite[Env]) drainEvents() {
+	suite.eventMu.Lock()
+	suite.eventClosed = true
+	suite.eventMu.Unlock()
+
+	done := make(chan struct{})
+	go func() {
+		suite.eventWG.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		log.Println("Timed out waiting for Datadog events to finish posting")
+	}
+}
+
+func (suite *baseSuite[Env]) postEvent(ev *datadog.Event) {
+	if ev.Time == nil {
+		ev.Time = new(int(time.Now().Unix()))
+	}
+	suite.eventMu.Lock()
+	defer suite.eventMu.Unlock()
+	if suite.eventClosed {
+		return
+	}
+
+	client := suite.datadogClient
+	suite.eventWG.Go(func() {
+		if _, err := client.PostEvent(ev); err != nil {
+			log.Printf("Failed to post event %q: %s\n", ev.GetTitle(), err)
+		}
+	})
 }
 
 func (suite *baseSuite[Env]) BeforeTest(suiteName, testName string) {
@@ -122,9 +167,9 @@ func (suite *baseSuite[Env]) testMetric(args *testMetricArgs) {
 				return "filter_tag_" + tag
 			})
 
-			if _, err := suite.datadogClient.PostEvent(&datadog.Event{
-				Title: pointer.Ptr("testMetric " + prettyMetricQuery),
-				Text: pointer.Ptr(fmt.Sprintf(`%%%%%%
+			suite.postEvent(&datadog.Event{
+				Title: new("testMetric " + prettyMetricQuery),
+				Text: new(fmt.Sprintf(`%%%%%%
 ### Result
 
 `+"```"+`
@@ -144,9 +189,7 @@ func (suite *baseSuite[Env]) testMetric(args *testMetricArgs) {
 					"metric:" + args.Filter.Name,
 					"test:" + suite.T().Name(),
 				}, tags...),
-			}); err != nil {
-				suite.T().Logf("Failed to post event: %s", err)
-			}
+			})
 		}
 
 		defer func() {
@@ -257,9 +300,9 @@ func (suite *baseSuite[Env]) testLog(args *testLogArgs) {
 				return "filter_tag_" + tag
 			})
 
-			if _, err := suite.datadogClient.PostEvent(&datadog.Event{
-				Title: pointer.Ptr("testLog " + prettyLogQuery),
-				Text: pointer.Ptr(fmt.Sprintf(`%%%%%%
+			suite.postEvent(&datadog.Event{
+				Title: new("testLog " + prettyLogQuery),
+				Text: new(fmt.Sprintf(`%%%%%%
 ### Result
 
 `+"```"+`
@@ -279,9 +322,7 @@ func (suite *baseSuite[Env]) testLog(args *testLogArgs) {
 					"log_service:" + args.Filter.Service,
 					"test:" + suite.T().Name(),
 				}, tags...),
-			}); err != nil {
-				suite.T().Logf("Failed to post event: %s", err)
-			}
+			})
 		}
 
 		defer func() {
@@ -391,9 +432,9 @@ func (suite *baseSuite[Env]) testCheckRun(args *testCheckRunArgs) {
 				return "filter_tag_" + tag
 			})
 
-			if _, err := suite.datadogClient.PostEvent(&datadog.Event{
-				Title: pointer.Ptr("testCheckRun " + prettyCheckRunQuery),
-				Text: pointer.Ptr(fmt.Sprintf(`%%%%%%
+			suite.postEvent(&datadog.Event{
+				Title: new("testCheckRun " + prettyCheckRunQuery),
+				Text: new(fmt.Sprintf(`%%%%%%
 ### Result
 
 `+"```"+`
@@ -413,9 +454,7 @@ func (suite *baseSuite[Env]) testCheckRun(args *testCheckRunArgs) {
 					"check_run:" + args.Filter.Name,
 					"test:" + suite.T().Name(),
 				}, tags...),
-			}); err != nil {
-				suite.T().Logf("Failed to post event: %s", err)
-			}
+			})
 		}
 
 		defer func() {
@@ -496,9 +535,9 @@ func (suite *baseSuite[Env]) testEvent(args *testEventArgs) {
 				return "filter_tag_" + tag
 			})
 
-			if _, err := suite.datadogClient.PostEvent(&datadog.Event{
-				Title: pointer.Ptr("testEvent " + prettyEventQuery),
-				Text: pointer.Ptr(fmt.Sprintf(`%%%%%%
+			suite.postEvent(&datadog.Event{
+				Title: new("testEvent " + prettyEventQuery),
+				Text: new(fmt.Sprintf(`%%%%%%
 ### Result
 
 `+"```"+`
@@ -518,9 +557,7 @@ func (suite *baseSuite[Env]) testEvent(args *testEventArgs) {
 					"event_source:" + args.Filter.Source,
 					"test:" + suite.T().Name(),
 				}, tags...),
-			}); err != nil {
-				suite.T().Logf("Failed to post event: %s", err)
-			}
+			})
 		}
 
 		defer func() {
@@ -598,15 +635,15 @@ func sendEvent[Env any](suite *baseSuite[Env], alertType, text string, args *tes
 	formattedArgs, err := yaml.Marshal(args)
 	suite.Require().NoError(err)
 
-	_, err = suite.datadogClient.PostEvent(&datadog.Event{
-		Title:     pointer.Ptr("test Host-Tags " + suite.T().Name()),
+	suite.postEvent(&datadog.Event{
+		Title:     new("test Host-Tags " + suite.T().Name()),
 		AlertType: &alertType,
 		Tags: append([]string{
 			"app:agent-new-e2e-tests-containers",
 			"cluster_name:" + suite.clusterName,
 			"test:" + suite.T().Name(),
 		}, args.ExpectedTags...),
-		Text: pointer.Ptr(fmt.Sprintf(
+		Text: new(fmt.Sprintf(
 			`%%%%%%
 ### Result
 
@@ -622,10 +659,6 @@ func sendEvent[Env any](suite *baseSuite[Env], alertType, text string, args *tes
 %%%%%%
 `, text, formattedArgs)),
 	})
-
-	if err != nil {
-		suite.T().Logf("Failed to post event: %s", err)
-	}
 }
 
 func (suite *baseSuite[Env]) testHostTags(args *testHostTags) {

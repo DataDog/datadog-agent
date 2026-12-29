@@ -25,7 +25,7 @@ import (
 
 func runScript(t *testing.T, script, dir string, opts ...interp.RunnerOption) (string, string, int) {
 	t.Helper()
-	return runScriptCtx(context.Background(), t, script, dir, opts...)
+	return runScriptCtx(t.Context(), t, script, dir, opts...)
 }
 
 func runScriptCtx(ctx context.Context, t *testing.T, script, dir string, opts ...interp.RunnerOption) (string, string, int) {
@@ -44,8 +44,7 @@ func runScriptCtx(ctx context.Context, t *testing.T, script, dir string, opts ..
 	err = runner.Run(ctx, prog)
 	exitCode := 0
 	if err != nil {
-		var es interp.ExitStatus
-		if errors.As(err, &es) {
+		if es, ok := errors.AsType[interp.ExitStatus](err); ok {
 			exitCode = int(es)
 		} else if ctx.Err() == nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -155,13 +154,12 @@ func TestAwkLoopsObserveContextCancellation(t *testing.T) {
 
 			done := make(chan error, 1)
 			go func() {
-				done <- runner.Run(context.Background(), prog)
+				done <- runner.Run(t.Context(), prog)
 			}()
 
 			select {
 			case runErr := <-done:
-				var exitStatus interp.ExitStatus
-				if errors.As(runErr, &exitStatus) {
+				if exitStatus, ok := errors.AsType[interp.ExitStatus](runErr); ok {
 					assert.NotEqual(t, 0, int(exitStatus))
 					assert.Contains(t, errBuf.String(), "context deadline exceeded")
 					return
@@ -202,7 +200,7 @@ func assertAwkBlockedStdinReadObservesParentCancellation(t *testing.T, script st
 	require.NoError(t, err)
 	defer runner.Close()
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- runner.Run(ctx, prog) }()
 	time.Sleep(20 * time.Millisecond)

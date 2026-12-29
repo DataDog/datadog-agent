@@ -7,6 +7,7 @@ package sed
 
 import (
 	"errors"
+	"maps"
 	"regexp"
 	"strconv"
 	"strings"
@@ -50,9 +51,7 @@ func collectLabels(cmds []*sedCmd) map[string]bool {
 			m[cmd.label] = true
 		}
 		if cmd.kind == cmdGroup {
-			for k, v := range collectLabels(cmd.children) {
-				m[k] = v
-			}
+			maps.Copy(m, collectLabels(cmd.children))
 		}
 	}
 	return m

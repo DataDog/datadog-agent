@@ -34,7 +34,7 @@ func BenchmarkTimeSamplerFinalDogStatsDSerieObserverDispatch_1MFinalSeries(b *te
 			b.ReportAllocs()
 			b.ResetTimer()
 			for n := 0; n < b.N; n++ {
-				for i := 0; i < finalDogStatsDSeriesPerOperation; i++ {
+				for range finalDogStatsDSeriesPerOperation {
 					sampler.observeFinalDogStatsDSerie(serie)
 				}
 			}

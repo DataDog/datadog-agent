@@ -1,4 +1,6 @@
-# compliance_config.enabled: the container binary also runs for compliance-only (the Windows template omits it).
+# security-agent reads both compliance_config.enabled and runtime_security_config.enabled
+# from its main config (datadog.yaml, env, and fleet datadog.yaml + security-agent.yaml),
+# not from system-probe.yaml.
 description: Datadog Security Agent
 command: /opt/datadog-agent/embedded/bin/security-agent
 args:
@@ -11,8 +13,6 @@ condition_config_any:
   - path: /etc/datadog-agent/datadog.yaml
     keys:
       - compliance_config.enabled
-  - path: /etc/datadog-agent/system-probe.yaml
-    keys:
       - runtime_security_config.enabled
 restart: on-failure
 restart_sec: 2

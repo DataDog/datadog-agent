@@ -4,6 +4,7 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 go_library(
     name = "sources",
     srcs = [
+        "deleted.go",
         "pod_deletion_source.go",
         "source.go",
     ],
@@ -25,7 +26,10 @@ go_library(
 
 dd_agent_go_test(
     name = "sources_test",
-    srcs = ["pod_deletion_source_test.go"],
+    srcs = [
+        "deleted_test.go",
+        "pod_deletion_source_test.go",
+    ],
     embed = [":sources"],
     gotags_sets = [[
         "cel",
@@ -35,7 +39,9 @@ dd_agent_go_test(
     ]],
     include_default = False,
     deps = [
+        "@com_github_google_go_cmp//cmp",
         "@com_github_stretchr_testify//suite",
+        "@io_k8s_api//apps/v1:apps",
         "@io_k8s_api//core/v1:core",
         "@io_k8s_apimachinery//pkg/apis/meta/v1:meta",
         "@io_k8s_apimachinery//pkg/runtime",

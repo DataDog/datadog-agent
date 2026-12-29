@@ -24,6 +24,7 @@ setup_agent_version:
   variables:
     DISABLE_GIT_CACHE: true
     GIT_DEPTH: 0  # git describe --tags needs reachable tags
+    GIT_FETCH_EXTRA_FLAGS: "--prune --quiet --filter=tree:0"  # Keeps the runner default prune/quiet flags. Version lookup needs no trees or blobs
 
 cancel-prev-pipelines:
   stage: .pre

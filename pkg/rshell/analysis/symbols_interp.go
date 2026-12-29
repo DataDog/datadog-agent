@@ -27,6 +27,7 @@ var interpAllowedSymbols = []string{
 	"context.WithTimeout",         // 🟢 derives a context with a deadline; needed for execution timeout support.
 	"context.WithValue",           // 🟢 derives a context carrying a key-value pair; pure function.
 	"errors.As",                   // 🟢 error type assertion; pure function, no I/O.
+	"errors.AsType",               // 🟢 generic error type assertion; pure function, no I/O.
 	"errors.Is",                   // 🟢 sentinel-error equivalence check; pure function, no I/O.
 	"errors.New",                  // 🟢 creates a sentinel error value; pure function, no I/O.
 	"fmt.Errorf",                  // 🟢 formatted error creation; pure function, no I/O.
@@ -47,6 +48,8 @@ var interpAllowedSymbols = []string{
 	"io/fs.ModeType",              // 🟢 bitmask for file type bits in FileMode; pure constant.
 	"io/fs.ReadDirFile",           // 🟢 read-only directory handle interface; no write capability.
 	"maps.Insert",                 // 🟢 inserts all key-value pairs from one map into another; pure function.
+	"slices.Backward",             // 🟢 iterates over a slice in reverse order; pure in-memory operation.
+	"slices.Contains",             // 🟢 checks whether a slice contains a value; pure function, no I/O.
 	"os.DirEntry",                 // 🟢 type alias for fs.DirEntry; no side effects.
 	"os.ErrNotExist",              // 🟢 sentinel error for missing file; pure error value. Only used in remediation files.
 	"os.File",                     // 🟠 file handle type; interpreter needs file I/O for redirects and pipes.
@@ -66,6 +69,8 @@ var interpAllowedSymbols = []string{
 	"path/filepath.ToSlash",       // 🟢 identifies cd parent components using native separators without filesystem access.
 	"regexp.MustCompile",          // 🟢 compiles a regular expression, panicking on invalid syntax; pure function, no I/O. Uses RE2 engine (linear-time, no backtracking). Used by the telemetry command-text scrubber (command_scrub.go) to redact secret-shaped substrings before they reach a telemetry tag.
 	"regexp.Regexp",               // 🟢 compiled regular expression type; no I/O side effects. All matching methods are linear-time (RE2).
+	"runtime.AddCleanup",          // 🟢 drops a ParseScript AST's depth-checked marker once the AST is collected; no I/O.
+	"runtime.Callers",             // 🟢 returns the calling goroutine's return PCs; read-only, no I/O; bounds parser recursion in ParseScript.
 	"runtime.GOOS",                // 🟢 current OS name constant; pure constant, no I/O.
 	"sort.Strings",                // 🟢 sorts exact systemd grant selectors deterministically in memory; no I/O.
 	"strconv.Itoa",                // 🟢 int-to-string conversion; pure function, no I/O.
@@ -78,11 +83,13 @@ var interpAllowedSymbols = []string{
 	"strings.HasPrefix",           // 🟢 pure function for prefix matching; no I/O.
 	"strings.HasSuffix",           // 🟢 pure function for suffix matching; no I/O.
 	"strings.Contains",            // 🟢 checks for a substring; pure function, no I/O.
+	"strings.Cut",                 // 🟢 splits a string around the first separator; pure function, no I/O.
 	"strings.TrimSuffix",          // 🟢 removes a suffix; pure function, no I/O.
 	"strings.Join",                // 🟢 joins string slices; pure function, no I/O.
 	"strings.Split",               // 🟢 splits a string by separator; pure function, no I/O.
 	"strings.ToUpper",             // 🟢 converts string to uppercase; pure function, no I/O.
 	"strings.TrimLeft",            // 🟢 trims leading characters; pure function, no I/O.
+	"sync.Map",                    // 🟢 concurrent map holding the ASTs ParseScript has depth-checked; concurrency primitive, no I/O.
 	"sync.Mutex",                  // 🟢 mutual exclusion lock; concurrency primitive, no I/O.
 	"sync.Once",                   // 🟢 ensures a function runs exactly once; concurrency primitive, no I/O.
 	"sync.WaitGroup",              // 🟢 waits for goroutines to finish; concurrency primitive, no I/O.
@@ -95,6 +102,8 @@ var interpAllowedSymbols = []string{
 	"unicode.IsControl",           // 🟢 reports whether a rune is a Unicode control character; pure function, no I/O.
 	"unicode.IsSpace",             // 🟢 reports whether a rune is a Unicode whitespace character; pure function, no I/O.
 	"unicode/utf8.ValidString",    // 🟢 validates configured exact systemd selectors; pure string inspection.
+	"weak.Make",                   // 🟢 makes a weak pointer used as a depth-checked AST key; no I/O.
+	"weak.Pointer",                // 🟢 weak pointer type keying depth-checked ASTs; no I/O.
 
 	// --- github.com/DataDog/datadog-agent/pkg/fleet/installer/telemetry --- (lightweight span tracer used by the Agent Installer)
 
@@ -199,6 +208,7 @@ var interpPerModeSymbols = map[string][]string{
 		"context.WithTimeout",         // 🟢 derives a context with a deadline; needed for execution timeout support.
 		"context.WithValue",           // 🟢 derives a context carrying a key-value pair; pure function.
 		"errors.As",                   // 🟢 error type assertion; pure function, no I/O.
+		"errors.AsType",               // 🟢 generic error type assertion; pure function, no I/O.
 		"errors.Is",                   // 🟢 sentinel-error equivalence check; pure function, no I/O.
 		"errors.New",                  // 🟢 creates a sentinel error value; pure function, no I/O.
 		"fmt.Errorf",                  // 🟢 formatted error creation; pure function, no I/O.
@@ -217,6 +227,8 @@ var interpPerModeSymbols = map[string][]string{
 		"io/fs.FileInfo",              // 🟢 interface type for file metadata; no side effects.
 		"io/fs.ReadDirFile",           // 🟢 read-only directory handle interface; no write capability.
 		"maps.Insert",                 // 🟢 inserts all key-value pairs from one map into another; pure function.
+		"slices.Backward",             // 🟢 iterates over a slice in reverse order; pure in-memory operation.
+		"slices.Contains",             // 🟢 checks whether a slice contains a value; pure function, no I/O.
 		"os.DirEntry",                 // 🟢 type alias for fs.DirEntry; no side effects.
 		"os.File",                     // 🟠 file handle type; interpreter needs file I/O for redirects and pipes.
 		"os.FileMode",                 // 🟢 file permission bits type; pure type.
@@ -231,6 +243,8 @@ var interpPerModeSymbols = map[string][]string{
 		"path/filepath.ToSlash",       // 🟢 identifies cd parent components using native separators without filesystem access.
 		"regexp.MustCompile",          // 🟢 compiles a regular expression, panicking on invalid syntax; pure function, no I/O. Uses RE2 engine (linear-time, no backtracking). Used by the telemetry command-text scrubber (command_scrub.go) to redact secret-shaped substrings before they reach a telemetry tag.
 		"regexp.Regexp",               // 🟢 compiled regular expression type; no I/O side effects. All matching methods are linear-time (RE2).
+		"runtime.AddCleanup",          // 🟢 drops a ParseScript AST's depth-checked marker once the AST is collected; no I/O.
+		"runtime.Callers",             // 🟢 returns the calling goroutine's return PCs; read-only, no I/O; bounds parser recursion in ParseScript.
 		"runtime.GOOS",                // 🟢 current OS name constant; pure constant, no I/O.
 		"sort.Strings",                // 🟢 sorts exact systemd grant selectors deterministically in memory; no I/O.
 		"strconv.Itoa",                // 🟢 int-to-string conversion; pure function, no I/O.
@@ -243,11 +257,13 @@ var interpPerModeSymbols = map[string][]string{
 		"strings.HasPrefix",           // 🟢 pure function for prefix matching; no I/O.
 		"strings.HasSuffix",           // 🟢 pure function for suffix matching; no I/O.
 		"strings.Contains",            // 🟢 checks for a substring; pure function, no I/O.
+		"strings.Cut",                 // 🟢 splits a string around the first separator; pure function, no I/O.
 		"strings.TrimSuffix",          // 🟢 removes a suffix; pure function, no I/O.
 		"strings.Join",                // 🟢 joins string slices; pure function, no I/O.
 		"strings.Split",               // 🟢 splits a string by separator; pure function, no I/O.
 		"strings.ToUpper",             // 🟢 converts string to uppercase; pure function, no I/O.
 		"strings.TrimLeft",            // 🟢 trims leading characters; pure function, no I/O.
+		"sync.Map",                    // 🟢 concurrent map holding the ASTs ParseScript has depth-checked; concurrency primitive, no I/O.
 		"sync.Mutex",                  // 🟢 mutual exclusion lock; concurrency primitive, no I/O.
 		"sync.Once",                   // 🟢 ensures a function runs exactly once; concurrency primitive, no I/O.
 		"sync.WaitGroup",              // 🟢 waits for goroutines to finish; concurrency primitive, no I/O.
@@ -260,6 +276,8 @@ var interpPerModeSymbols = map[string][]string{
 		"unicode.IsControl",           // 🟢 reports whether a rune is a Unicode control character; pure function, no I/O.
 		"unicode.IsSpace",             // 🟢 reports whether a rune is a Unicode whitespace character; pure function, no I/O.
 		"unicode/utf8.ValidString",    // 🟢 validates configured exact systemd selectors; pure string inspection.
+		"weak.Make",                   // 🟢 makes a weak pointer used as a depth-checked AST key; no I/O.
+		"weak.Pointer",                // 🟢 weak pointer type keying depth-checked ASTs; no I/O.
 
 		// --- github.com/DataDog/datadog-agent/pkg/fleet/installer/telemetry ---
 

@@ -152,10 +152,8 @@ func (c *collector) notifyStoreWithSBOMForImage(imageID string, sbom *workloadme
 			Type:   workloadmeta.EventTypeSet,
 			Source: workloadmeta.SourceTrivy,
 			Entity: &workloadmeta.ContainerImageMetadata{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindContainerImageMetadata,
-					ID:   imageID,
-				},
+				Kind: workloadmeta.KindContainerImageMetadata,
+				ID:   imageID,
 				SBOM: sbom,
 			},
 		},

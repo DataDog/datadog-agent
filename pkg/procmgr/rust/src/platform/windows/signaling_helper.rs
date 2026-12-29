@@ -37,18 +37,26 @@ use crate::clock::Clock;
 use std::ffi::OsString;
 use std::io::Write;
 use std::os::windows::io::FromRawHandle;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use windows_sys::Win32::Foundation::{
-    GetHandleInformation, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
+    FILETIME, GetHandleInformation, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::System::Console::{
     AttachConsole, CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent, SetConsoleCtrlHandler,
 };
-use windows_sys::Win32::System::Threading::GetProcessId;
+use windows_sys::Win32::System::Threading::{GetProcessId, GetProcessTimes};
 
 use super::process::{ProcessWaitOutcome, wait_for_process_exit_ms};
 use crate::handle::OwnedProcessHandle;
+
+/// Go registers its console handler before it can run it on a foreign thread,
+/// so CTRL_BREAK in its first milliseconds crashes it. Let a young target start.
+/// Kept well under the 2 s that the daemon waits for the report.
+const MIN_TARGET_AGE: Duration = Duration::from_millis(500);
+
+/// FILETIME ticks (100 ns) between 1601-01-01 and the Unix epoch.
+const FILETIME_UNIX_EPOCH: u64 = 116_444_736_000_000_000;
 
 const MODE: &str = "--internal-console-signal";
 const MAGIC: u32 = 0x44445347;
@@ -207,7 +215,12 @@ fn failed(stage: Stage, pid: u32, error: u32) -> Report {
 }
 
 fn check_exit(target: HANDLE, pid: u32) -> Result<(), Report> {
-    match wait_for_process_exit_ms(target, 0) {
+    wait_exit(target, pid, Duration::ZERO)
+}
+
+fn wait_exit(target: HANDLE, pid: u32, timeout: Duration) -> Result<(), Report> {
+    let timeout_ms = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX);
+    match wait_for_process_exit_ms(target, timeout_ms) {
         Ok(ProcessWaitOutcome::TimedOut) => Ok(()),
         Ok(ProcessWaitOutcome::Exited(_)) => Err(Report {
             outcome: Outcome::AlreadyExited,
@@ -223,12 +236,46 @@ unsafe extern "system" fn ignore_break(event: u32) -> i32 {
     if event == CTRL_BREAK_EVENT { 1 } else { 0 }
 }
 
+fn filetime_ticks(time: FILETIME) -> u64 {
+    (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime)
+}
+
+fn now_ticks() -> u64 {
+    let since_epoch = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    FILETIME_UNIX_EPOCH + u64::try_from(since_epoch.as_nanos() / 100).unwrap_or(0)
+}
+
+/// How long the target has been running, or `None` if it cannot be read.
+fn target_age(target: HANDLE) -> Option<Duration> {
+    let zero = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
+    if unsafe { GetProcessTimes(target, &mut created, &mut exited, &mut kernel, &mut user) } == 0 {
+        return None;
+    }
+    let ticks = now_ticks().saturating_sub(filetime_ticks(created));
+    Some(Duration::from_nanos(ticks.saturating_mul(100)))
+}
+
+/// Time left before the target is old enough to signal. An unknown age waits in full.
+fn remaining_startup_wait(age: Option<Duration>) -> Duration {
+    MIN_TARGET_AGE.saturating_sub(age.unwrap_or(Duration::ZERO))
+}
+
 fn signal(target: HANDLE) -> Report {
     let pid = unsafe { GetProcessId(target) };
     if pid == 0 {
         return failed(Stage::Validation, 0, unsafe { GetLastError() });
     }
     if let Err(report) = check_exit(target, pid) {
+        return report;
+    }
+    // Returns early, as an exit report, if the target exits while we wait.
+    if let Err(report) = wait_exit(target, pid, remaining_startup_wait(target_age(target))) {
         return report;
     }
     let deadline = Instant::now() + Duration::from_millis(500);
@@ -789,5 +836,42 @@ mod tests {
             }
         }
         assert!(Report::decode([0; REPORT_SIZE]).is_err());
+    }
+
+    #[test]
+    fn startup_wait_covers_young_and_unknown_targets() {
+        assert_eq!(remaining_startup_wait(Some(Duration::ZERO)), MIN_TARGET_AGE);
+        assert_eq!(
+            remaining_startup_wait(Some(Duration::from_millis(100))),
+            MIN_TARGET_AGE - Duration::from_millis(100)
+        );
+        assert_eq!(remaining_startup_wait(Some(MIN_TARGET_AGE)), Duration::ZERO);
+        assert_eq!(
+            remaining_startup_wait(Some(Duration::from_secs(60))),
+            Duration::ZERO
+        );
+        assert_eq!(remaining_startup_wait(None), MIN_TARGET_AGE);
+    }
+
+    #[test]
+    fn filetime_ticks_combines_both_halves() {
+        let time = FILETIME {
+            dwLowDateTime: 0x8000_0001,
+            dwHighDateTime: 0x01DC_0000,
+        };
+        assert_eq!(filetime_ticks(time), 0x01DC_0000_8000_0001);
+        assert!(now_ticks() > FILETIME_UNIX_EPOCH);
+    }
+
+    #[test]
+    fn target_age_reads_a_real_process() {
+        use std::os::windows::io::AsRawHandle;
+        let mut child = std::process::Command::new("cmd.exe")
+            .args(["/C", "exit 0"])
+            .spawn()
+            .unwrap();
+        let age = target_age(child.as_raw_handle() as HANDLE).expect("creation time");
+        child.wait().unwrap();
+        assert!(age < Duration::from_secs(60), "unexpected age {age:?}");
     }
 }

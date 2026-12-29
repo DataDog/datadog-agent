@@ -72,7 +72,7 @@ func (c *catalog) register(name string, options ...Option) *Handle {
 	}
 
 	// Start with a full channel to component is unhealthy until its first read
-	for i := 0; i < bufferSize; i++ {
+	for range bufferSize {
 		component.healthChan <- time.Now().Add(pingFrequency)
 	}
 

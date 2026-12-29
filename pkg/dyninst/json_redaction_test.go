@@ -214,20 +214,123 @@ func redactStackFrame(v jsontext.Value) jsontext.Value {
 	if err != nil {
 		return v
 	}
+	// Native Bazel fixtures use workspace-relative application paths and
+	// GOROOT/src (Go) or src (assembly) prefixes for standard-library sources.
+	// Keep the snapshot paths independent of the fixture builder.
+	originalFileName := f.FileName
+	f.FileName = strings.TrimPrefix(f.FileName, "GOROOT/src/")
+	if strings.HasPrefix(f.FileName, "src/runtime/") {
+		f.FileName = strings.TrimPrefix(f.FileName, "src/")
+	}
+	if strings.HasPrefix(f.FileName, "pkg/dyninst/testprogs/progs/") {
+		f.FileName = "github.com/DataDog/datadog-agent/" + f.FileName
+	}
 	isAsm := strings.HasPrefix(f.FileName, "runtime/asm_")
 	isRuntime := strings.HasPrefix(f.FileName, "runtime/")
-	if !isAsm && !isRuntime {
+	if !isRuntime && f.FileName == originalFileName {
 		return v
 	}
 	if isAsm {
 		f.FileName = "runtime/asm_[arch].s"
 	}
-	f.LineNumber = "[lineNumber]"
+	if isRuntime {
+		f.LineNumber = "[lineNumber]"
+	}
 	buf, err := json.Marshal(f)
 	if err != nil {
 		return v
 	}
 	return jsontext.Value(buf)
+}
+
+func redactStack(v jsontext.Value) jsontext.Value {
+	if v.Kind() != '[' {
+		return v
+	}
+	var frames []jsontext.Value
+	if err := json.Unmarshal(v, &frames); err != nil {
+		return v
+	}
+	for i := range frames {
+		frames[i] = redactStackFrame(frames[i])
+	}
+	out, err := json.Marshal(frames)
+	if err != nil {
+		return v
+	}
+	return jsontext.Value(out)
+}
+
+func TestRedactStackPipeline(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{
+			name:  "first and subsequent frames",
+			input: `[{"function":"main.callMe","fileName":"pkg/dyninst/testprogs/progs/fault/main.go","lineNumber":55},{"function":"runtime.main","fileName":"GOROOT/src/runtime/proc.go","lineNumber":272},{"function":"runtime.goexit","fileName":"src/runtime/asm_amd64.s","lineNumber":1700}]`,
+			want:  `[{"function":"main.callMe","fileName":"github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/fault/main.go","lineNumber":55},{"function":"runtime.main","fileName":"runtime/proc.go","lineNumber":"[lineNumber]"},{"function":"runtime.goexit","fileName":"runtime/asm_[arch].s","lineNumber":"[lineNumber]"}]`,
+		},
+		{
+			name:  "single application frame",
+			input: `[{"function":"main.callMe","fileName":"pkg/dyninst/testprogs/progs/fault/main.go","lineNumber":55}]`,
+			want:  `[{"function":"main.callMe","fileName":"github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/fault/main.go","lineNumber":55}]`,
+		},
+		{
+			name:  "first runtime frame",
+			input: `[{"function":"runtime.main","fileName":"GOROOT/src/runtime/proc.go","lineNumber":272},{"function":"other.call","fileName":"example.com/app/main.go","lineNumber":123}]`,
+			want:  `[{"function":"runtime.main","fileName":"runtime/proc.go","lineNumber":"[lineNumber]"},{"function":"other.call","fileName":"example.com/app/main.go","lineNumber":123}]`,
+		},
+		{name: "empty stack", input: `[]`, want: `[]`},
+		{name: "null stack", input: `null`, want: `null`},
+		{name: "non-array stack", input: `"unchanged"`, want: `"unchanged"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := fmt.Sprintf(`{"debugger":{"snapshot":{"stack":%s}}}`, tc.input)
+			want := fmt.Sprintf(`{"debugger":{"snapshot":{"stack":%s}}}`, tc.want)
+			actual := redactJSON(t, "", []byte(input), defaultRedactors)
+			require.JSONEq(t, want, string(actual))
+			require.JSONEq(t, string(actual), string(redactJSON(t, "", actual, defaultRedactors)))
+		})
+	}
+}
+
+func TestRedactStackFrame(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		fileName string
+		wantFile string
+		runtime  bool
+	}{
+		{"module application", "github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/simple/main.go", "github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/simple/main.go", false},
+		{"bazel application", "pkg/dyninst/testprogs/progs/simple/main.go", "github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/simple/main.go", false},
+		{"module runtime", "runtime/proc.go", "runtime/proc.go", true},
+		{"bazel runtime", "GOROOT/src/runtime/proc.go", "runtime/proc.go", true},
+		{"module assembly", "runtime/asm_amd64.s", "runtime/asm_[arch].s", true},
+		{"bazel amd64 assembly", "src/runtime/asm_amd64.s", "runtime/asm_[arch].s", true},
+		{"bazel arm64 assembly", "src/runtime/asm_arm64.s", "runtime/asm_[arch].s", true},
+		{"bazel GOROOT assembly", "GOROOT/src/runtime/asm_arm64.s", "runtime/asm_[arch].s", true},
+		{"module standard library", "fmt/print.go", "fmt/print.go", false},
+		{"bazel standard library", "GOROOT/src/fmt/print.go", "fmt/print.go", false},
+		{"unrelated application", "example.com/app/main.go", "example.com/app/main.go", false},
+		{"unrelated src path", "src/app/main.go", "src/app/main.go", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := stackFrame{Function: "example.function", FileName: tc.fileName, LineNumber: 123}
+			encoded, err := json.Marshal(input)
+			require.NoError(t, err)
+			want := stackFrame{Function: input.Function, FileName: tc.wantFile, LineNumber: input.LineNumber}
+			if tc.runtime {
+				want.LineNumber = "[lineNumber]"
+			}
+			wantJSON, err := json.Marshal(want)
+			require.NoError(t, err)
+			actual := redactStackFrame(jsontext.Value(encoded))
+			require.JSONEq(t, string(wantJSON), string(actual))
+			require.JSONEq(t, string(actual), string(redactStackFrame(actual)))
+		})
+	}
 }
 
 var defaultRedactors = []jsonRedactor{
@@ -236,8 +339,10 @@ var defaultRedactors = []jsonRedactor{
 		replacerFunc(redactGoID),
 	),
 	redactor(
-		matchRegexp(`/debugger/snapshot/stack/[[:digit:]]+$`),
-		replacerFunc(redactStackFrame),
+		// Match the array before traversal: StackPointer still names the array
+		// itself before its first element, so an element matcher misses frame 0.
+		exactMatcher(`/debugger/snapshot/stack`),
+		replacerFunc(redactStack),
 	),
 	redactor(
 		exactMatcher(`/debugger/snapshot/id`),

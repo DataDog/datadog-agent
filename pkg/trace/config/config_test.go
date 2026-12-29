@@ -107,13 +107,11 @@ func TestMRFFailoverAPMConcurrentRemoteConfigUpdates(t *testing.T) {
 	on := true
 	var wg sync.WaitGroup
 	for range 4 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for range 1000 {
 				_ = cfg.MRFFailoverAPM()
 			}
-		}()
+		})
 	}
 	for i := range 1000 {
 		if i%2 == 0 {

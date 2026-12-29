@@ -17,7 +17,6 @@ import (
 	admiv1 "k8s.io/api/admission/v1"
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -61,11 +60,9 @@ func (m *mockHandler) Validate(cr *datadoghq.DatadogInstrumentation) []instrumen
 
 func buildCR(name, namespace, targetKind, targetName string, checks []datadoghq.DatadogInstrumentationCheckConfig) *datadoghq.DatadogInstrumentation {
 	return &datadoghq.DatadogInstrumentation{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "DatadogInstrumentation",
-			APIVersion: datadoghq.GroupVersion.String(),
-		},
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
+		Kind:       "DatadogInstrumentation",
+		APIVersion: datadoghq.GroupVersion.String(),
+		Name:       name, Namespace: namespace,
 		Spec: datadoghq.DatadogInstrumentationSpec{
 			TargetRef: autoscalingv2.CrossVersionObjectReference{
 				Kind: targetKind,

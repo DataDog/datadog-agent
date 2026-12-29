@@ -128,7 +128,7 @@ type ovalResult struct{ result, message string }
 // parseOVALResults decodes the lines ovalEvaluate prints.
 func parseOVALResults(t *testing.T, out string) map[int]ovalResult {
 	m := map[int]ovalResult{}
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		f := strings.SplitN(line, "\t", 3)
 		if len(f) < 2 {
 			continue

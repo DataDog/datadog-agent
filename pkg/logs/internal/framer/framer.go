@@ -122,16 +122,12 @@ func NewFramer(
 	case UTF8Newline:
 		matcher = &oneByteNewLineMatcher{contentLenLimit: contentLenLimit}
 	case UTF16BENewline:
-		contentLenLimit = contentLenLimit & ^0x1 // align to 2-byte character boundary for UTF-16
-		if contentLenLimit < 2 {
-			contentLenLimit = 2
-		}
+		// Align to a 2-byte character boundary for UTF-16.
+		contentLenLimit = max(contentLenLimit&^0x1, 2)
 		matcher = &twoByteNewLineMatcher{contentLenLimit: contentLenLimit, newline: Utf16beEOL}
 	case UTF16LENewline:
-		contentLenLimit = contentLenLimit & ^0x1 // align to 2-byte character boundary for UTF-16
-		if contentLenLimit < 2 {
-			contentLenLimit = 2
-		}
+		// Align to a 2-byte character boundary for UTF-16.
+		contentLenLimit = max(contentLenLimit&^0x1, 2)
 		matcher = &twoByteNewLineMatcher{contentLenLimit: contentLenLimit, newline: Utf16leEOL}
 	case SHIFTJISNewline:
 		// No special handling required for the newline matcher since Shift JIS does not use
@@ -302,16 +298,12 @@ func (fr *Framer) emitFrame(input *message.Message, content []byte, rawDataLen i
 	parsingExtra.IsTruncated = isTruncated
 
 	c := &message.Message{
-		MessageContent: message.MessageContent{
-			State: message.StateUnstructured,
-		},
-		MessageMetadata: message.MessageMetadata{
-			Origin:             input.Origin,
-			Status:             input.Status,
-			IngestionTimestamp: input.IngestionTimestamp,
-			ParsingExtra:       parsingExtra,
-			ServerlessExtra:    input.ServerlessExtra,
-		},
+		State:              message.StateUnstructured,
+		Origin:             input.Origin,
+		Status:             input.Status,
+		IngestionTimestamp: input.IngestionTimestamp,
+		ParsingExtra:       parsingExtra,
+		ServerlessExtra:    input.ServerlessExtra,
 	}
 	c.SetContent(owned)
 

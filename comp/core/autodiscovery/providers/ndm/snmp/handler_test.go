@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/ndm/credentials"
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/ndm/handler"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
@@ -345,4 +346,59 @@ func TestRenderCountsADeviceSkippedForItsCredentialAsPolled(t *testing.T) {
 
 func TestHandlerSatisfiesTheHandlerInterface(t *testing.T) {
 	var _ handler.Handler = NewHandler(configmock.New(t), logmock.New(t))
+}
+
+func TestDeviceReadsTheAddressOfARenderedConfig(t *testing.T) {
+	h := newTestHandler(t, twoCredentialsYAML)
+	configs, err := h.Render("path-a", json.RawMessage(twoInstanceDocument), nil)
+	require.NoError(t, err)
+
+	namespace, ip, found := h.Device(configs[1])
+
+	require.True(t, found)
+	assert.Equal(t, "prod", namespace)
+	assert.Equal(t, "10.0.0.2", ip)
+}
+
+func TestDeviceResolvesTheNamespaceLikeTheCheck(t *testing.T) {
+	for name, tc := range map[string]struct {
+		agentNamespace string
+		document       string
+		expected       string
+	}{
+		"instance wins":    {"site-a", `{"init_config":{"namespace":"prod"},"instances":[{"ip_address":"10.0.0.1","cred_id":"id-abc","namespace":"lab"}]}`, "lab"},
+		"init_config next": {"site-a", `{"init_config":{"namespace":"prod"},"instances":[{"ip_address":"10.0.0.1","cred_id":"id-abc"}]}`, "prod"},
+		"agent namespace":  {"site-a", `{"instances":[{"ip_address":"10.0.0.1","cred_id":"id-abc"}]}`, "site-a"},
+		"normalized":       {"site-a", `{"instances":[{"ip_address":"10.0.0.1","cred_id":"id-abc","namespace":"a<b>"}]}`, "a-b-"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := newTestConfig(t, map[string]string{credentials.Filename: twoCredentialsYAML})
+			cfg.SetInTest("network_devices.namespace", tc.agentNamespace)
+			h := NewHandler(cfg, logmock.New(t))
+			configs, err := h.Render("path-a", json.RawMessage(tc.document), nil)
+			require.NoError(t, err)
+			require.Len(t, configs, 1)
+
+			namespace, _, found := h.Device(configs[0])
+
+			require.True(t, found)
+			assert.Equal(t, tc.expected, namespace)
+		})
+	}
+}
+
+func TestDeviceFindsNothingInAConfigWithoutAnAddress(t *testing.T) {
+	h := newTestHandler(t, twoCredentialsYAML)
+
+	for name, config := range map[string]integration.Config{
+		"no instance":    {Name: "snmp"},
+		"two instances":  {Name: "snmp", Instances: []integration.Data{integration.Data("ip_address: 10.0.0.1"), integration.Data("ip_address: 10.0.0.2")}},
+		"no ip_address":  {Name: "snmp", Instances: []integration.Data{integration.Data("network_address: 10.0.0.0/24")}},
+		"malformed yaml": {Name: "snmp", Instances: []integration.Data{integration.Data(": : :")}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, found := h.Device(config)
+			assert.False(t, found)
+		})
+	}
 }

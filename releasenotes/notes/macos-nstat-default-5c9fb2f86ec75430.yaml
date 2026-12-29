@@ -1,0 +1,9 @@
+---
+enhancements:
+  - |
+    On macOS, Cloud Network Monitoring now defaults to ``auto`` mode.
+    It uses NStat to associate connections with processes and packet capture
+    to track TCP errors and retransmissions. If NStat is unavailable, the
+    Agent falls back to ``ebpfless``. To keep the previous behavior, set
+    ``network_config.darwin_connection_tracer_backend`` to ``ebpfless`` in
+    ``system-probe.yaml``.

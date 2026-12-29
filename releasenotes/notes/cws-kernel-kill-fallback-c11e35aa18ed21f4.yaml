@@ -1,0 +1,14 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    Workload Protection kill actions now reach their target when the Agent
+    cannot signal the process itself and asks the kernel to do it. Before,
+    the kernel was given the signal number as the process ID, so the process
+    kept running while the kill was reported as performed.

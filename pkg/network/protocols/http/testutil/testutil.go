@@ -40,6 +40,26 @@ type Options struct {
 	SlowResponse        time.Duration
 	CertPath            string
 	KeyPath             string
+	// ClientCAPath makes the Python TLS server require a client certificate issued by this CA
+	ClientCAPath string
+	// LateCertPath makes the Python TLS server serialize these DER certificates (comma-separated
+	// paths), in order, with i2d_X509 while it reads the client's Finished, inside the handshake but
+	// after its own certificates
+	LateCertPath string
+	// HandshakeInRead makes the Python TLS server complete the handshake inside its first SSL_read
+	// instead of on accept
+	HandshakeInRead bool
+	// IdleCertPath makes the Python TLS server serialize these DER certificates (comma-separated
+	// paths) with i2d_X509 after each request, outside any SSL call
+	IdleCertPath string
+	// SideConnectAddr makes the Python TLS server open a TCP connection to this address, and keep
+	// it open, as it writes its Certificate message, inside the handshake before the flight is sent
+	SideConnectAddr string
+	// SideConnectSend makes the Python TLS server also send a byte on that connection when it opens it
+	SideConnectSend bool
+	// CloseCertPath makes the Python TLS server serialize these DER certificates (comma-separated
+	// paths) with i2d_X509 when it reads an alert, such as the client's close_notify, inside SSL_read
+	CloseCertPath string
 }
 
 func isNetIPV4TCPTimestampEnabled(t *testing.T) bool {

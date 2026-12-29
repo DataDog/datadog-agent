@@ -8,7 +8,6 @@
 package packages
 
 import (
-	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -41,5 +40,5 @@ func TestIISConfigReferencesIISRumVersion(t *testing.T) {
 }
 
 func TestPreRemoveAPMLibraryIISRumSkipsUpgrade(t *testing.T) {
-	assert.NoError(t, preRemoveAPMLibraryIISRum(HookContext{Context: context.Background(), Upgrade: true}))
+	assert.NoError(t, preRemoveAPMLibraryIISRum(HookContext{Context: t.Context(), Upgrade: true}))
 }

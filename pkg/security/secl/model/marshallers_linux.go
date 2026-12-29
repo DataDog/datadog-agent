@@ -62,19 +62,13 @@ func (e *FileFields) MarshalBinary(data []byte) (int, error) {
 
 	timeSec := time.Unix(0, int64(e.CTime)).Unix()
 	timeNsec := time.Unix(0, int64(e.CTime)).UnixNano()
-	timeNsec = timeNsec - timeSec*int64(math.Pow10(9))
-	if timeNsec < 0 {
-		timeNsec = 0
-	}
+	timeNsec = max(timeNsec-timeSec*int64(math.Pow10(9)), 0)
 	binary.NativeEndian.PutUint64(data[40:48], uint64(timeSec))
 	binary.NativeEndian.PutUint64(data[48:56], uint64(timeNsec))
 
 	timeSec = time.Unix(0, int64(e.MTime)).Unix()
 	timeNsec = time.Unix(0, int64(e.MTime)).UnixNano()
-	timeNsec = timeNsec - timeSec*int64(math.Pow10(9))
-	if timeNsec < 0 {
-		timeNsec = 0
-	}
+	timeNsec = max(timeNsec-timeSec*int64(math.Pow10(9)), 0)
 	binary.NativeEndian.PutUint64(data[56:64], uint64(timeSec))
 	binary.NativeEndian.PutUint64(data[64:72], uint64(timeNsec))
 

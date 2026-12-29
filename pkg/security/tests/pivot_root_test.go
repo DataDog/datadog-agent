@@ -20,6 +20,7 @@ import (
 
 	sprobe "github.com/DataDog/datadog-agent/pkg/security/probe"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
+	"github.com/DataDog/datadog-agent/pkg/security/secl/rules"
 	"github.com/stretchr/testify/assert"
 	"golang.org/x/sys/unix"
 )
@@ -35,7 +36,14 @@ func TestPivotRoot(t *testing.T) {
 		t.Skip("pivot_root test cannot run in Docker environment")
 	}
 
-	test, err := newTestModule(t, nil, nil)
+	ruleDefs := []*rules.RuleDefinition{
+		{
+			ID:         "test_open_recycled_mount",
+			Expression: `open.file.name == "registry.json.tmp1436701283"`,
+		},
+	}
+
+	test, err := newTestModule(t, nil, ruleDefs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +71,7 @@ func TestPivotRoot(t *testing.T) {
 	t.Run("pivot-root-generates-pivot-root-events", func(t *testing.T) {
 		var eventCount atomic.Int32
 
-		err = test.GetProbeEvent(func() error {
+		err = test.GetProbeEvent(t.Context(), func() error {
 			done := make(chan error, 1)
 			var runPivotRoot func()
 			runPivotRoot = func() {
@@ -151,7 +159,7 @@ func TestPivotRoot(t *testing.T) {
 
 		// 1. Mount parent tmpfs (gets MountID = M_parent) and wait for its mount event.
 		var parentMountID uint32
-		if err := test.GetProbeEvent(func() error {
+		if err := test.GetProbeEvent(t.Context(), func() error {
 			if err := unix.Mount("tmpfs", parentDir, "tmpfs", 0, "size=1M"); err != nil {
 				return err
 			}
@@ -170,7 +178,7 @@ func TestPivotRoot(t *testing.T) {
 			t.Fatal(err)
 		}
 		var childMountID uint32
-		if err := test.GetProbeEvent(func() error {
+		if err := test.GetProbeEvent(t.Context(), func() error {
 			if err := unix.Mount("tmpfs", childDir, "tmpfs", 0, "size=1M"); err != nil {
 				return err
 			}
@@ -192,7 +200,7 @@ func TestPivotRoot(t *testing.T) {
 
 		// 3. Lazy-unmount parentDir (MNT_DETACH): M_parent has no open FDs so the kernel frees M_parent's
 		// 32-bit MountID immediately, while M_child stays alive because childDirFD is still open.
-		if err := test.GetProbeEvent(func() error {
+		if err := test.GetProbeEvent(t.Context(), func() error {
 			return unix.Unmount(parentDir, unix.MNT_DETACH)
 		}, func(event *model.Event) bool {
 			return event.GetEventType() == model.FileUmountEventType && event.Umount.MountID == parentMountID
@@ -202,7 +210,7 @@ func TestPivotRoot(t *testing.T) {
 
 		// 4. Bind-mount /etc/passwd onto bindTarget; kernel IDA reuses the lowest free MountID (M_parent).
 		var bindMountID uint32
-		if err := test.GetProbeEvent(func() error {
+		if err := test.GetProbeEvent(t.Context(), func() error {
 			if err := unix.Mount("/etc/passwd", bindTarget, "", unix.MS_BIND, ""); err != nil {
 				return err
 			}
@@ -223,7 +231,7 @@ func TestPivotRoot(t *testing.T) {
 		// 5. Create and open registry.json.tmp1436701283 through childDirFD on M_child.
 		var resolvedPath string
 		var resolvedMountPath string
-		err = test.GetProbeEvent(func() error {
+		err = test.GetProbeEvent(t.Context(), func() error {
 			fd, err := unix.Openat(childDirFD, "registry.json.tmp1436701283", unix.O_CREAT|unix.O_RDWR, 0o644)
 			if err != nil {
 				return err
@@ -258,7 +266,7 @@ func TestPivotRoot(t *testing.T) {
 			t.Fatal(err)
 		}
 		var mountID uint32
-		if err := test.GetProbeEvent(func() error {
+		if err := test.GetProbeEvent(t.Context(), func() error {
 			if err := unix.Mount("tmpfs", mntDir, "tmpfs", 0, "size=1M"); err != nil {
 				return err
 			}
@@ -301,7 +309,7 @@ func TestPivotRoot(t *testing.T) {
 
 		var resolvedPath string
 		var resolvedMountPath string
-		err := test.GetProbeEvent(func() error {
+		err := test.GetProbeEvent(t.Context(), func() error {
 			f, err := os.OpenFile(targetFile, os.O_CREATE|os.O_RDWR, 0o644)
 			if err != nil {
 				return err

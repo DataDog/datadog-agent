@@ -8,7 +8,6 @@
 package providers
 
 import (
-	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -19,7 +18,6 @@ import (
 	pkgconfigmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 
 	v1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	k8stypes "k8s.io/apimachinery/pkg/types"
 )
 
@@ -57,15 +55,13 @@ func TestPrometheusServicesCollect(t *testing.T) {
 			checks: []*types.PrometheusCheck{types.DefaultPrometheusCheck},
 			services: []*v1.Service{
 				{
-					ObjectMeta: metav1.ObjectMeta{
-						UID:       k8stypes.UID("test"),
-						Name:      "svc",
-						Namespace: "ns",
-						Annotations: map[string]string{
-							"prometheus.io/scrape": "true",
-							"prometheus.io/path":   "/mewtrix",
-							"prometheus.io/port":   "1234",
-						},
+					UID:       k8stypes.UID("test"),
+					Name:      "svc",
+					Namespace: "ns",
+					Annotations: map[string]string{
+						"prometheus.io/scrape": "true",
+						"prometheus.io/path":   "/mewtrix",
+						"prometheus.io/port":   "1234",
 					},
 				},
 			},
@@ -99,15 +95,13 @@ func TestPrometheusServicesCollect(t *testing.T) {
 			},
 			services: []*v1.Service{
 				{
-					ObjectMeta: metav1.ObjectMeta{
-						UID:       k8stypes.UID("test"),
-						Name:      "svc",
-						Namespace: "ns",
-						Annotations: map[string]string{
-							"prometheus.io/scrape": "true",
-							"prometheus.io/path":   "/mewtrix",
-							"prometheus.io/port":   "1234",
-						},
+					UID:       k8stypes.UID("test"),
+					Name:      "svc",
+					Namespace: "ns",
+					Annotations: map[string]string{
+						"prometheus.io/scrape": "true",
+						"prometheus.io/path":   "/mewtrix",
+						"prometheus.io/port":   "1234",
 					},
 				},
 			},
@@ -118,24 +112,20 @@ func TestPrometheusServicesCollect(t *testing.T) {
 			checks: []*types.PrometheusCheck{types.DefaultPrometheusCheck},
 			services: []*v1.Service{
 				{
-					ObjectMeta: metav1.ObjectMeta{
-						UID:       k8stypes.UID("test"),
-						Name:      "svc",
-						Namespace: "ns",
-						Annotations: map[string]string{
-							"prometheus.io/scrape": "true",
-							"prometheus.io/path":   "/mewtrix",
-							"prometheus.io/port":   "1234",
-						},
+					UID:       k8stypes.UID("test"),
+					Name:      "svc",
+					Namespace: "ns",
+					Annotations: map[string]string{
+						"prometheus.io/scrape": "true",
+						"prometheus.io/path":   "/mewtrix",
+						"prometheus.io/port":   "1234",
 					},
 				},
 			},
 			endpoints: []*v1.Endpoints{
 				{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "svc",
-						Namespace: "ns",
-					},
+					Name:      "svc",
+					Namespace: "ns",
 					Subsets: []v1.EndpointSubset{
 						{
 							Addresses: []v1.EndpointAddress{
@@ -196,7 +186,7 @@ func TestPrometheusServicesCollect(t *testing.T) {
 	cfg.SetInTest("prometheus_scrape.version", 2)
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			api := &MockServiceAPI{}
 			defer api.AssertExpectations(t)
 
@@ -219,18 +209,16 @@ func TestPrometheusServicesCollect(t *testing.T) {
 }
 
 func TestPrometheusServicesInvalidate(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	api := &MockServiceAPI{}
 	svc := &v1.Service{
-		ObjectMeta: metav1.ObjectMeta{
-			UID:       k8stypes.UID("test"),
-			Name:      "svc",
-			Namespace: "ns",
-			Annotations: map[string]string{
-				"prometheus.io/scrape": "true",
-				"prometheus.io/path":   "/mewtrix",
-				"prometheus.io/port":   "1234",
-			},
+		UID:       k8stypes.UID("test"),
+		Name:      "svc",
+		Namespace: "ns",
+		Annotations: map[string]string{
+			"prometheus.io/scrape": "true",
+			"prometheus.io/path":   "/mewtrix",
+			"prometheus.io/port":   "1234",
 		},
 	}
 	p := newPromServicesProvider([]*types.PrometheusCheck{}, api, true)
@@ -263,29 +251,25 @@ func TestPrometheusServicesInvalidateIfChanged(t *testing.T) {
 			name: "no version change",
 
 			old: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					UID:             k8stypes.UID("test"),
-					ResourceVersion: "v1",
-					Name:            "svc",
-					Namespace:       "ns",
-					Annotations: map[string]string{
-						"prometheus.io/scrape": "true",
-						"prometheus.io/path":   "/mewtrix",
-						"prometheus.io/port":   "1234",
-					},
+				UID:             k8stypes.UID("test"),
+				ResourceVersion: "v1",
+				Name:            "svc",
+				Namespace:       "ns",
+				Annotations: map[string]string{
+					"prometheus.io/scrape": "true",
+					"prometheus.io/path":   "/mewtrix",
+					"prometheus.io/port":   "1234",
 				},
 			},
 			new: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					UID:             k8stypes.UID("test"),
-					ResourceVersion: "v1",
-					Name:            "svc",
-					Namespace:       "ns",
-					Annotations: map[string]string{
-						"prometheus.io/scrape": "true",
-						"prometheus.io/path":   "/mewtrix",
-						"prometheus.io/port":   "1234",
-					},
+				UID:             k8stypes.UID("test"),
+				ResourceVersion: "v1",
+				Name:            "svc",
+				Namespace:       "ns",
+				Annotations: map[string]string{
+					"prometheus.io/scrape": "true",
+					"prometheus.io/path":   "/mewtrix",
+					"prometheus.io/port":   "1234",
 				},
 			},
 			expectUpToDate: true,
@@ -293,30 +277,26 @@ func TestPrometheusServicesInvalidateIfChanged(t *testing.T) {
 		{
 			name: "no prometheus annotation change",
 			old: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "v1",
-					UID:             k8stypes.UID("test"),
-					Name:            "svc",
-					Namespace:       "ns",
-					Annotations: map[string]string{
-						"prometheus.io/scrape": "true",
-						"prometheus.io/path":   "/mewtrix",
-						"prometheus.io/port":   "1234",
-					},
+				ResourceVersion: "v1",
+				UID:             k8stypes.UID("test"),
+				Name:            "svc",
+				Namespace:       "ns",
+				Annotations: map[string]string{
+					"prometheus.io/scrape": "true",
+					"prometheus.io/path":   "/mewtrix",
+					"prometheus.io/port":   "1234",
 				},
 			},
 			new: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					UID:             k8stypes.UID("test"),
-					ResourceVersion: "v2",
-					Name:            "svc",
-					Namespace:       "ns",
-					Annotations: map[string]string{
-						"prometheus.io/scrape": "true",
-						"prometheus.io/path":   "/mewtrix",
-						"prometheus.io/port":   "1234",
-						"something-else":       "yet",
-					},
+				UID:             k8stypes.UID("test"),
+				ResourceVersion: "v2",
+				Name:            "svc",
+				Namespace:       "ns",
+				Annotations: map[string]string{
+					"prometheus.io/scrape": "true",
+					"prometheus.io/path":   "/mewtrix",
+					"prometheus.io/port":   "1234",
+					"something-else":       "yet",
 				},
 			},
 			expectUpToDate: true,
@@ -324,29 +304,25 @@ func TestPrometheusServicesInvalidateIfChanged(t *testing.T) {
 		{
 			name: "prometheus annotation change",
 			old: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "v1",
-					UID:             k8stypes.UID("test"),
-					Name:            "svc",
-					Namespace:       "ns",
-					Annotations: map[string]string{
-						"prometheus.io/scrape": "true",
-						"prometheus.io/path":   "/mewtrix",
-						"prometheus.io/port":   "1234",
-					},
+				ResourceVersion: "v1",
+				UID:             k8stypes.UID("test"),
+				Name:            "svc",
+				Namespace:       "ns",
+				Annotations: map[string]string{
+					"prometheus.io/scrape": "true",
+					"prometheus.io/path":   "/mewtrix",
+					"prometheus.io/port":   "1234",
 				},
 			},
 			new: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					UID:             k8stypes.UID("test"),
-					ResourceVersion: "v2",
-					Name:            "svc",
-					Namespace:       "ns",
-					Annotations: map[string]string{
-						"prometheus.io/scrape": "true",
-						"prometheus.io/path":   "/mewtrix",
-						"prometheus.io/port":   "1235",
-					},
+				UID:             k8stypes.UID("test"),
+				ResourceVersion: "v2",
+				Name:            "svc",
+				Namespace:       "ns",
+				Annotations: map[string]string{
+					"prometheus.io/scrape": "true",
+					"prometheus.io/path":   "/mewtrix",
+					"prometheus.io/port":   "1235",
 				},
 			},
 			expectUpToDate: false,
@@ -355,7 +331,7 @@ func TestPrometheusServicesInvalidateIfChanged(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			p := newPromServicesProvider(checks, api, true)
 			p.setUpToDate(true)
 			p.invalidateIfChanged(test.old, test.new)
@@ -390,11 +366,9 @@ func TestPrometheusServicesInvalidateIfChangedEndpoints(t *testing.T) {
 			name:            "no change",
 			initialUpToDate: true,
 			old: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "v1",
-					Name:            "svc",
-					Namespace:       "ns",
-				},
+				ResourceVersion: "v1",
+				Name:            "svc",
+				Namespace:       "ns",
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -411,11 +385,9 @@ func TestPrometheusServicesInvalidateIfChangedEndpoints(t *testing.T) {
 				},
 			},
 			new: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "v1",
-					Name:            "svc",
-					Namespace:       "ns",
-				},
+				ResourceVersion: "v1",
+				Name:            "svc",
+				Namespace:       "ns",
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -436,11 +408,9 @@ func TestPrometheusServicesInvalidateIfChangedEndpoints(t *testing.T) {
 		{
 			name: "no subsets change",
 			old: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "v1",
-					Name:            "svc",
-					Namespace:       "ns",
-				},
+				ResourceVersion: "v1",
+				Name:            "svc",
+				Namespace:       "ns",
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -457,11 +427,9 @@ func TestPrometheusServicesInvalidateIfChangedEndpoints(t *testing.T) {
 				},
 			},
 			new: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "v2",
-					Name:            "svc",
-					Namespace:       "ns",
-				},
+				ResourceVersion: "v2",
+				Name:            "svc",
+				Namespace:       "ns",
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -486,11 +454,9 @@ func TestPrometheusServicesInvalidateIfChangedEndpoints(t *testing.T) {
 		{
 			name: "subsets change",
 			old: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "v1",
-					Name:            "svc",
-					Namespace:       "ns",
-				},
+				ResourceVersion: "v1",
+				Name:            "svc",
+				Namespace:       "ns",
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -507,11 +473,9 @@ func TestPrometheusServicesInvalidateIfChangedEndpoints(t *testing.T) {
 				},
 			},
 			new: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "v2",
-					Name:            "svc",
-					Namespace:       "ns",
-				},
+				ResourceVersion: "v2",
+				Name:            "svc",
+				Namespace:       "ns",
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -544,11 +508,9 @@ func TestPrometheusServicesInvalidateIfChangedEndpoints(t *testing.T) {
 		{
 			name: "unchanged subsets must not re-validate a pending invalidation",
 			old: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "v1",
-					Name:            "svc",
-					Namespace:       "ns",
-				},
+				ResourceVersion: "v1",
+				Name:            "svc",
+				Namespace:       "ns",
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -565,11 +527,9 @@ func TestPrometheusServicesInvalidateIfChangedEndpoints(t *testing.T) {
 				},
 			},
 			new: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "v2",
-					Name:            "svc",
-					Namespace:       "ns",
-				},
+				ResourceVersion: "v2",
+				Name:            "svc",
+				Namespace:       "ns",
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -595,7 +555,7 @@ func TestPrometheusServicesInvalidateIfChangedEndpoints(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			p := newPromServicesProvider(checks, api, true)
 			p.setUpToDate(test.initialUpToDate)
 			for _, monitored := range test.monitoredEndpoints {

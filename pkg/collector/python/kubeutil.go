@@ -38,8 +38,7 @@ func getConnections() map[string]string {
 	if err != nil {
 		// Connection to the kubelet fail, return the error
 		log.Errorf("connection to kubelet failed: %v", err)
-		var e *retry.Error
-		if errors.As(err, &e) {
+		if e, ok := errors.AsType[*retry.Error](err); ok {
 			return map[string]string{"err": e.Unwrap().Error()}
 		}
 		return map[string]string{"err": err.Error()}

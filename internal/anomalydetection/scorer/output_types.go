@@ -11,24 +11,34 @@ package main
 import (
 	"encoding/json"
 	"strings"
+
+	"github.com/DataDog/datadog-agent/internal/anomalydetection/scorer/scoring"
 )
 
 // ObserverOutput is the top-level JSON structure produced by headless mode.
 type ObserverOutput struct {
 	Metadata       ObserverMetadata      `json:"metadata"`
 	AnomalyPeriods []ObserverCorrelation `json:"anomaly_periods"`
+	ScopedOutput   *ScopedOutputData     `json:"scoped_output,omitempty"`
+}
+
+// ScopedOutputData holds the scenario service list and scoped severity transitions.
+type ScopedOutputData struct {
+	HostMaxSeverity        string                     `json:"host_max_severity"`
+	HostAndWorkloadEnabled bool                       `json:"host_and_workload_enabled"`
+	Services               []string                   `json:"services"`
+	Transitions            []scoring.ScopedTransition `json:"transitions"`
 }
 
 // ObserverMetadata describes the scenario and pipeline configuration.
 type ObserverMetadata struct {
-	Scenario            string                    `json:"scenario"`
-	TimelineStart       int64                     `json:"timeline_start"`
-	TimelineEnd         int64                     `json:"timeline_end"`
-	DetectorsEnabled    []string                  `json:"detectors_enabled"`
-	CorrelatorsEnabled  []string                  `json:"correlators_enabled"`
-	TotalAnomalyPeriods int                       `json:"total_anomaly_periods"`
-	ComponentConfigs    map[string]map[string]any `json:"component_configs,omitempty"`
-	Stats               json.RawMessage           `json:"stats,omitempty"`
+	Scenario            string          `json:"scenario"`
+	TimelineStart       int64           `json:"timeline_start"`
+	TimelineEnd         int64           `json:"timeline_end"`
+	DetectorsEnabled    []string        `json:"detectors_enabled"`
+	CorrelatorsEnabled  []string        `json:"correlators_enabled"`
+	TotalAnomalyPeriods int             `json:"total_anomaly_periods"`
+	Stats               json.RawMessage `json:"stats,omitempty"`
 }
 
 // ObserverCorrelation is one correlation cluster.

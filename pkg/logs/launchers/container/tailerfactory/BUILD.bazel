@@ -95,7 +95,6 @@ dd_agent_go_test(
         "//pkg/util/kubernetes/kubelet",
         "//pkg/util/log",
         "//pkg/util/option",
-        "//pkg/util/pointer",
         "@com_github_stretchr_testify//require",
         "@org_uber_go_fx//:fx",
     ],

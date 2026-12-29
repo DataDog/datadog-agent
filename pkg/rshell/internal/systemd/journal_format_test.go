@@ -237,10 +237,7 @@ func TestJournalFileViewRejectsInvalidObjectHeaders(t *testing.T) {
 }
 
 func testJournalContents(size int, compatibleFlags, incompatibleFlags uint32) []byte {
-	headerSize := size
-	if headerSize > journalHeaderCurrentSize {
-		headerSize = journalHeaderCurrentSize
-	}
+	headerSize := min(size, journalHeaderCurrentSize)
 	return testJournalContentsWithHeader(size, headerSize, compatibleFlags, incompatibleFlags)
 }
 

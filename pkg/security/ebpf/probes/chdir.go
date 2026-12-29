@@ -13,10 +13,8 @@ import manager "github.com/DataDog/ebpf-manager"
 func getChdirProbes(fentry bool) []*manager.Probe {
 	var chdirProbes = []*manager.Probe{
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_set_fs_pwd",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_set_fs_pwd",
 		},
 	}
 	chdirProbes = appendSyscallProbes(chdirProbes, fentry, EntryAndExit, false, "chdir", "fchdir")

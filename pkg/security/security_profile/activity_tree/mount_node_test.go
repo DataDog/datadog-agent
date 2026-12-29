@@ -304,7 +304,7 @@ func TestInsertMountEventReturnsExistingNode(t *testing.T) {
 	at := newMountTestTree()
 	tagID := at.GetOrInsertImageTag("v1")
 	ev := &model.Event{
-		BaseEvent: model.BaseEvent{FieldHandlers: &model.FakeFieldHandlers{}},
+		FieldHandlers: &model.FakeFieldHandlers{},
 	}
 	ev.Mount.Mount.Path = "/tmp/wp-mount-dst"
 	ev.Mount.Mount.RootStr = "/"

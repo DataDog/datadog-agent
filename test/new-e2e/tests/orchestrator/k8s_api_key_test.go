@@ -6,9 +6,9 @@
 package orchestrator
 
 import (
-	"context"
 	_ "embed"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -59,30 +59,26 @@ func (suite *k8sSuite) applySecret(namespace, name string, secretData map[string
 	client := suite.Env().KubernetesCluster.KubernetesClient.K8sClient
 
 	// Check if the namespace exists, create it if not
-	if _, err := client.CoreV1().Namespaces().Get(context.Background(), namespace, v1.GetOptions{}); err != nil {
-		_, err = client.CoreV1().Namespaces().Create(context.Background(), &corev1.Namespace{
-			ObjectMeta: v1.ObjectMeta{
-				Name: namespace,
-			},
+	if _, err := client.CoreV1().Namespaces().Get(suite.T().Context(), namespace, v1.GetOptions{}); err != nil {
+		_, err = client.CoreV1().Namespaces().Create(suite.T().Context(), &corev1.Namespace{
+			Name: namespace,
 		}, v1.CreateOptions{})
 		require.NoError(suite.T(), err)
 	}
 
 	secret := &corev1.Secret{
-		ObjectMeta: v1.ObjectMeta{
-			Name:      name,
-			Namespace: namespace,
-		},
-		Type: corev1.SecretTypeOpaque,
-		Data: secretData,
+		Name:      name,
+		Namespace: namespace,
+		Type:      corev1.SecretTypeOpaque,
+		Data:      secretData,
 	}
 
 	// Check if the secret already exists, update it if it does
 	var err error
-	if _, err = client.CoreV1().Secrets(namespace).Get(context.Background(), name, v1.GetOptions{}); err != nil {
-		_, err = client.CoreV1().Secrets(namespace).Create(context.Background(), secret, v1.CreateOptions{})
+	if _, err = client.CoreV1().Secrets(namespace).Get(suite.T().Context(), name, v1.GetOptions{}); err != nil {
+		_, err = client.CoreV1().Secrets(namespace).Create(suite.T().Context(), secret, v1.CreateOptions{})
 	} else {
-		_, err = client.CoreV1().Secrets(namespace).Update(context.Background(), secret, v1.UpdateOptions{})
+		_, err = client.CoreV1().Secrets(namespace).Update(suite.T().Context(), secret, v1.UpdateOptions{})
 	}
 	require.NoError(suite.T(), err)
 }
@@ -95,12 +91,7 @@ func (suite *k8sSuite) eventuallyHasExpectedAPIKey(apiKey string) {
 			return false
 		}
 
-		for _, key := range keys {
-			if key == apiKey {
-				return true
-			}
-		}
-		return false
+		return slices.Contains(keys, apiKey)
 	}
 
 	assert.Eventually(suite.T(), hasKey, 10*time.Minute, 10*time.Second)

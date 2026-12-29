@@ -54,7 +54,6 @@ dd_agent_go_test(
         "//pkg/util/fxutil",
         "//pkg/util/kubernetes",
         "//pkg/util/kubernetes/apiserver",
-        "//pkg/util/pointer",
         "@com_github_datadog_agent_payload_v5//process",
         "@com_github_google_go_cmp//cmp",
         "@com_github_google_go_cmp//cmp/cmpopts",

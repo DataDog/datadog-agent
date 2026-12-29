@@ -1,7 +1,7 @@
 http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
 
 # There is a cron job that watches for changes to the header for the file.
-# It alerts on the team-agent-build slack channel. When we get the message,
+# It alerts on the #agent-devx-ops Slack channel. When we get the message,
 # update cacert.pem and the alert. There should be no need to rush a new
 # Agent release. New keys are generally phased in, so an old root cert
 # still works for a long period before its replacement is needed.

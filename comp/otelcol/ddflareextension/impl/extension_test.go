@@ -9,6 +9,7 @@
 package ddflareextensionimpl
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -70,7 +71,7 @@ func getTestExtension(t *testing.T, optIpc option.Option[ipc.Component]) (ddflar
 	ext, err := NewComponent(t.Context(), cfg, telemetry, info, optIpc, true, false)
 	if err == nil {
 		t.Cleanup(func() {
-			require.NoError(t, ext.Shutdown(t.Context()))
+			require.NoError(t, ext.Shutdown(context.Background())) //nolint:usetesting
 		})
 	}
 	return ext, err

@@ -234,12 +234,12 @@ func newDispatchingEnv(t *testing.T, configs []integration.Config) *dispatchingE
 	ac, _ := env.startAutodiscovery()
 	ac.AddConfigProvider(env.source, true, env.pollInterval)
 
-	handler, err := clusterchecks.NewHandler(ac, taggerComp)
+	handler, err := clusterchecks.NewHandler(ac, taggerComp, nil)
 	require.NoError(t, err)
 	env.handler = handler
 	env.serveClusterAgentAPI()
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	handlerDone := make(chan struct{})
 	go func() {
 		defer close(handlerDone)

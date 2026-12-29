@@ -20,7 +20,7 @@ import (
 
 func benchmarkSplitPayloadsSketchesNew(b *testing.B, numPoints int) {
 	testSketchSeries := metrics.NewSketchesSourceTest()
-	for i := 0; i < numPoints; i++ {
+	for range numPoints {
 		testSketchSeries.Append(Makeseries(200))
 	}
 	serializer := SketchSeriesList{SketchesSource: testSketchSeries}

@@ -46,7 +46,7 @@ func encodeRegistryToBytes(t *testing.T, registry map[string]*RegistryEntry) []b
 // manyEntries is a registry of n entries, every other one fingerprinted.
 func manyEntries(n int) map[string]*RegistryEntry {
 	registry := make(map[string]*RegistryEntry, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		entry := &RegistryEntry{
 			LastUpdated:        time.Date(2026, time.November, 19, 0, 0, i%60, i*1000, time.UTC),
 			Offset:             strconv.Itoa(i * 17),
@@ -258,17 +258,17 @@ func TestEncodeRegistryRejectsTimesEncodingJSONRejects(t *testing.T) {
 // the registry encoder writes field by field, so the encoder and
 // TestEncodeRegistryMatchesEncodingJSONPerEntry are updated with it.
 func TestEncodeRegistryCoversEveryField(t *testing.T) {
-	assert.Equal(t, 5, reflect.TypeOf(RegistryEntry{}).NumField(), "update appendRegistryEntryJSON for the new RegistryEntry field")
-	assert.Equal(t, 2, reflect.TypeOf(types.Fingerprint{}).NumField(), "update appendRegistryEntryJSON for the new Fingerprint field")
-	assert.Equal(t, 5, reflect.TypeOf(types.FingerprintConfig{}).NumField(), "update appendFingerprintConfigJSON for the new FingerprintConfig field")
-	assert.Equal(t, 2, reflect.TypeOf(JSONRegistry{}).NumField(), "update encodeRegistry for the new JSONRegistry field")
+	assert.Equal(t, 5, reflect.TypeFor[RegistryEntry]().NumField(), "update appendRegistryEntryJSON for the new RegistryEntry field")
+	assert.Equal(t, 2, reflect.TypeFor[types.Fingerprint]().NumField(), "update appendRegistryEntryJSON for the new Fingerprint field")
+	assert.Equal(t, 5, reflect.TypeFor[types.FingerprintConfig]().NumField(), "update appendFingerprintConfigJSON for the new FingerprintConfig field")
+	assert.Equal(t, 2, reflect.TypeFor[JSONRegistry]().NumField(), "update encodeRegistry for the new JSONRegistry field")
 }
 
 func BenchmarkRegistryEncoding(b *testing.B) {
 	registry := make(map[string]*RegistryEntry, 220000)
 	config := &types.FingerprintConfig{FingerprintStrategy: "disabled", MaxBytes: 100000, Source: types.FingerprintConfigSourceGlobal}
 	now := time.Now().UTC()
-	for i := 0; i < 220000; i++ {
+	for i := range 220000 {
 		registry[fmt.Sprintf("file:/var/opt/apps/ims/log/msg2file/2611%02d/MQSI_GXSIMS02_2611%09d.log", i%30, i)] = &RegistryEntry{
 			LastUpdated: now, Offset: strconv.Itoa(i), TailingMode: "beginning", IngestionTimestamp: int64(i),
 			Fingerprint: types.Fingerprint{Config: config},

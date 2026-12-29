@@ -8,7 +8,6 @@ package flare
 import (
 	"archive/zip"
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -262,16 +261,12 @@ func TestCreateOTelFlareFromRunningCollector(t *testing.T) {
 	debugHost := strings.TrimPrefix(debugServer.URL, "http://")
 
 	response := extensiontypes.Response{
-		BuildInfoResponse: extensiontypes.BuildInfoResponse{AgentCommand: "otel-agent", ExtensionVersion: "running-collector"},
-		ConfigResponse: extensiontypes.ConfigResponse{
-			CustomerConfig: "exporters:\n  datadog:\n    api:\n      key: ${env:DD_API_KEY}\n",
-			RuntimeConfig:  "exporters:\n  datadog:\n    api:\n      key: " + testAPIKey + "\nextensions:\n  zpages/dd-autoconfigured: {}\n",
-		},
-		DebugSourceResponse: extensiontypes.DebugSourceResponse{
-			Sources: map[string]extensiontypes.OTelFlareSource{
-				"pprof":                    {URLs: []string{debugHost + "/debug/pprof/heap"}},
-				"zpages/dd-autoconfigured": {URLs: []string{debugHost + "/debug/servicez", debugHost + "/debug/missing"}},
-			},
+		AgentCommand: "otel-agent", ExtensionVersion: "running-collector",
+		CustomerConfig: "exporters:\n  datadog:\n    api:\n      key: ${env:DD_API_KEY}\n",
+		RuntimeConfig:  "exporters:\n  datadog:\n    api:\n      key: " + testAPIKey + "\nextensions:\n  zpages/dd-autoconfigured: {}\n",
+		Sources: map[string]extensiontypes.OTelFlareSource{
+			"pprof":                    {URLs: []string{debugHost + "/debug/pprof/heap"}},
+			"zpages/dd-autoconfigured": {URLs: []string{debugHost + "/debug/servicez", debugHost + "/debug/missing"}},
 		},
 		Environment: map[string]string{"DD_API_KEY": testAPIKey, "DD_SITE": "datadoghq.eu", "SESSION_COOKIE": testSessionCookie},
 	}
@@ -496,11 +491,9 @@ func TestCreateOTelFlareJSONEnvironmentValue(t *testing.T) {
 // serialized: quoted JSON keys and YAML embedded in JSON strings.
 func TestScrubResponseStructuredSecrets(t *testing.T) {
 	data := &extensiontypes.Response{
-		ConfigResponse: extensiontypes.ConfigResponse{
-			CustomerConfig: noConfigProvided,
-			RuntimeConfig:  "exporters:\n  otlphttp:\n    headers:\n      password: hunter2\nreceivers:\n  otlp: {}\n",
-		},
-		Environment: map[string]string{"AWS_SECRET_ACCESS_KEY": "supersecret", "HOME": "/root"},
+		CustomerConfig: noConfigProvided,
+		RuntimeConfig:  "exporters:\n  otlphttp:\n    headers:\n      password: hunter2\nreceivers:\n  otlp: {}\n",
+		Environment:    map[string]string{"AWS_SECRET_ACCESS_KEY": "supersecret", "HOME": "/root"},
 	}
 
 	scrubbed, err := scrubResponse(data)
@@ -794,7 +787,7 @@ func TestLoadCustomerConfigEnvReference(t *testing.T) {
 			configContent := "exporters:\n  datadog:\n    api:\n      key: " + tt.reference + "\n"
 			require.NoError(t, os.WriteFile(configPath, []byte(configContent), 0644))
 
-			customerConfig, err := loadCustomerConfig(context.Background(), []string{"file:" + configPath})
+			customerConfig, err := loadCustomerConfig(t.Context(), []string{"file:" + configPath})
 			require.NoError(t, err)
 			assert.Contains(t, customerConfig, "key: "+tt.want, "the reference should stay a reference, like in the live flare")
 			assert.NotContains(t, customerConfig, testAPIKey, "the value of the environment should not be in the configuration")
@@ -819,7 +812,7 @@ func TestDiscoverDebugSources(t *testing.T) {
 	require.NoError(t, err)
 
 	// Discover debug sources
-	sources := discoverDebugSources(context.TODO(), []string{"file:" + configPath})
+	sources := discoverDebugSources(t.Context(), []string{"file:" + configPath})
 
 	// Verify all three extensions are discovered
 	assert.Contains(t, sources, "health_check", "health_check should be discovered")
@@ -1046,7 +1039,7 @@ func TestDiscoverDebugSourcesOddEndpoints(t *testing.T) {
 
 	var sources map[string]extensiontypes.OTelFlareSource
 	require.NotPanics(t, func() {
-		sources = discoverDebugSources(context.TODO(), []string{"file:" + configPath})
+		sources = discoverDebugSources(t.Context(), []string{"file:" + configPath})
 	})
 
 	assert.Len(t, sources, 2)

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -25,12 +26,7 @@ type config struct {
 
 func (c *config) shouldPreserveExpr(path []string) bool {
 	root := path[0]
-	for _, r := range c.preservePathRoots {
-		if r == root {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(c.preservePathRoots, root)
 }
 
 type Option func(c *config)
@@ -85,8 +81,7 @@ type expressionFragment struct {
 
 func (ef expressionFragment) render(input interface{}) (string, error) {
 	val, err := evaluatePath(input, ef.path)
-	var epnf ErrPathNotFound
-	if errors.As(err, &epnf) {
+	if _, ok := errors.AsType[ErrPathNotFound](err); ok {
 		return "", nil
 	}
 	if err != nil {

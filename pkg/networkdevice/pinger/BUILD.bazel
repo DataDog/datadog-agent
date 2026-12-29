@@ -34,7 +34,22 @@ go_library(
 
 dd_agent_go_test(
     name = "pinger_test",
-    srcs = ["utils_test.go"],
+    srcs = [
+        "pinger_linux_test.go",
+        "utils_test.go",
+    ],
     embed = [":pinger"],
-    deps = ["@com_github_stretchr_testify//assert"],
+    deps = [
+        "@com_github_stretchr_testify//assert",
+    ] + select({
+        "@rules_go//go/platform:android": [
+            "//pkg/system-probe/api/module",
+            "@com_github_stretchr_testify//require",
+        ],
+        "@rules_go//go/platform:linux": [
+            "//pkg/system-probe/api/module",
+            "@com_github_stretchr_testify//require",
+        ],
+        "//conditions:default": [],
+    }),
 )

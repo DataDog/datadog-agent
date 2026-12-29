@@ -507,7 +507,7 @@ func BenchmarkParseCEFLEEF_Malformed(b *testing.B) {
 
 func BenchmarkParseCEFLEEF_LargeExtension(b *testing.B) {
 	var sb strings.Builder
-	for i := 0; i < 64; i++ {
+	for i := range 64 {
 		if i > 0 {
 			sb.WriteByte(' ')
 		}

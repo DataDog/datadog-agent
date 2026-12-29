@@ -45,7 +45,7 @@ func TestTaskLedgerPersistsAcrossInstances(t *testing.T) {
 func TestTaskLedgerAcceptsTaskOnceAcrossConcurrentInstances(t *testing.T) {
 	// Each instance prunes on its first accept, racing the other instances' writes;
 	// repeat with fresh instances to hit that window.
-	for round := 0; round < 50; round++ {
+	for round := range 50 {
 		dir := t.TempDir()
 		expiresAt := time.Now().Add(time.Hour)
 		ledgers := make([]*taskLedger, 4)
@@ -55,7 +55,7 @@ func TestTaskLedgerAcceptsTaskOnceAcrossConcurrentInstances(t *testing.T) {
 
 		var accepted atomic.Int32
 		var wg sync.WaitGroup
-		for i := 0; i < 16; i++ {
+		for i := range 16 {
 			wg.Add(1)
 			go func(ledger *taskLedger) {
 				defer wg.Done()

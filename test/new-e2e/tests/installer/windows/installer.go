@@ -161,9 +161,7 @@ func (d *DatadogInstaller) GarbageCollect() (string, error) {
 func (d *DatadogInstaller) Install(opts ...MsiOption) error {
 	params := MsiParams{
 		msiLogFilename: "install.log",
-		Params: Params{
-			installerURL: d.defaultInstallerURL,
-		},
+		installerURL:   d.defaultInstallerURL,
 	}
 	err := optional.ApplyOptions(&params, opts)
 	if err != nil {

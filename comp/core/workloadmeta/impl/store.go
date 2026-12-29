@@ -50,9 +50,7 @@ type subscriber struct {
 func (w *workloadmeta) start(ctx context.Context) {
 	w.firstCollectorReady = make(chan struct{})
 
-	w.startWg.Add(1)
-	go func() {
-		defer w.startWg.Done()
+	w.startWg.Go(func() {
 		health := health.RegisterLiveness("workloadmeta-store")
 		for {
 			select {
@@ -73,22 +71,18 @@ func (w *workloadmeta) start(ctx context.Context) {
 				return
 			}
 		}
-	}()
+	})
 
 	// Start collectors in the background so we don't block the pull goroutine
 	// for the full retry duration (which can cause E2E timeouts when context
 	// is cancelled during slow startup).
-	w.startWg.Add(1)
-	go func() {
-		defer w.startWg.Done()
+	w.startWg.Go(func() {
 		if err := w.startCandidatesWithRetry(ctx); err != nil && ctx.Err() == nil {
 			w.log.Errorf("error starting collectors: %s", err)
 		}
-	}()
+	})
 
-	w.startWg.Add(1)
-	go func() {
-		defer w.startWg.Done()
+	w.startWg.Go(func() {
 		pullTicker := time.NewTicker(minCollectorPullInterval)
 
 		// Wait for at least one collector or timeout before first pull, so we
@@ -133,7 +127,7 @@ func (w *workloadmeta) start(ctx context.Context) {
 				return
 			}
 		}
-	}()
+	})
 
 	w.log.Info("workloadmeta store initialized successfully")
 }
@@ -475,6 +469,42 @@ func (w *workloadmeta) GetKubernetesKueueResourceFlavor(id string) (*wmdef.Kuber
 	}
 
 	return entity.(*wmdef.KubernetesKueueResourceFlavor), nil
+}
+
+// ListKubernetesKueueResourceFlavors implements Store#ListKubernetesKueueResourceFlavors
+func (w *workloadmeta) ListKubernetesKueueResourceFlavors() []*wmdef.KubernetesKueueResourceFlavor {
+	entities := w.listEntitiesByKind(wmdef.KindKubernetesKueueResourceFlavor)
+
+	flavors := make([]*wmdef.KubernetesKueueResourceFlavor, 0, len(entities))
+	for _, entity := range entities {
+		flavors = append(flavors, entity.(*wmdef.KubernetesKueueResourceFlavor))
+	}
+
+	return flavors
+}
+
+// ListKubernetesKueueTopologies implements Store#ListKubernetesKueueTopologies
+func (w *workloadmeta) ListKubernetesKueueTopologies() []*wmdef.KubernetesKueueTopology {
+	entities := w.listEntitiesByKind(wmdef.KindKubernetesKueueTopology)
+
+	topologies := make([]*wmdef.KubernetesKueueTopology, 0, len(entities))
+	for _, entity := range entities {
+		topologies = append(topologies, entity.(*wmdef.KubernetesKueueTopology))
+	}
+
+	return topologies
+}
+
+// ListKubernetesKAITopologies implements Store#ListKubernetesKAITopologies
+func (w *workloadmeta) ListKubernetesKAITopologies() []*wmdef.KubernetesKAITopology {
+	entities := w.listEntitiesByKind(wmdef.KindKubernetesKAITopology)
+
+	topologies := make([]*wmdef.KubernetesKAITopology, 0, len(entities))
+	for _, entity := range entities {
+		topologies = append(topologies, entity.(*wmdef.KubernetesKAITopology))
+	}
+
+	return topologies
 }
 
 // GetKubernetesKueueWorkload implements Store#GetKubernetesKueueWorkload

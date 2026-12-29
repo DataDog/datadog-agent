@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"expvar"
 	"io"
+	"maps"
 
 	statusComp "github.com/DataDog/datadog-agent/comp/core/status"
 )
@@ -130,9 +131,7 @@ func (a *Agent) StatusData() map[string]interface{} {
 }
 
 func (s statusProvider) populateStatus(stats map[string]interface{}) {
-	for k, v := range s.agent.StatusData() {
-		stats[k] = v
-	}
+	maps.Copy(stats, s.agent.StatusData())
 }
 
 func (s statusProvider) getStatus() map[string]interface{} {

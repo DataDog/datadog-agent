@@ -1,0 +1,16 @@
+description: grep -o selects the leftmost-longest match for overlapping patterns.
+input:
+  script: |+
+    printf 'ab\n' | grep -Eo 'a|ab'
+    printf 'ab\n' | grep -Fo -e a -e ab
+    printf 'ab\n' | grep -Go 'a\|ab'
+    printf 'aab\n' | grep -Eo 'a|ab'
+expect:
+  stdout: |+
+    ab
+    ab
+    ab
+    a
+    ab
+  stderr: ""
+  exit_code: 0

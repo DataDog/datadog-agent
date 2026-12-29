@@ -74,8 +74,7 @@ func RunScriptCtx(ctx context.Context, t testing.TB, script, dir string, opts ..
 	err = runner.Run(ctx, prog)
 	exitCode := 0
 	if err != nil {
-		var es interp.ExitStatus
-		if errors.As(err, &es) {
+		if es, ok := errors.AsType[interp.ExitStatus](err); ok {
 			exitCode = int(es)
 		} else if ctx.Err() == nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -115,7 +114,7 @@ func FuzzRunScriptCtx(ctx context.Context, t testing.TB, script, dir string) (st
 // It accepts testing.TB so it can be used in both tests and benchmarks.
 func RunScript(t testing.TB, script, dir string, opts ...interp.RunnerOption) (string, string, int) {
 	t.Helper()
-	return RunScriptCtx(context.Background(), t, script, dir, opts...)
+	return RunScriptCtx(t.Context(), t, script, dir, opts...)
 }
 
 // RunScriptDiscard runs a shell script and returns stderr and the exit code.
@@ -123,7 +122,7 @@ func RunScript(t testing.TB, script, dir string, opts ...interp.RunnerOption) (s
 // prevent output buffering from dominating the AllocedBytesPerOp measurement.
 func RunScriptDiscard(t testing.TB, script, dir string, opts ...interp.RunnerOption) (string, int) {
 	t.Helper()
-	return RunScriptDiscardCtx(context.Background(), t, script, dir, opts...)
+	return RunScriptDiscardCtx(t.Context(), t, script, dir, opts...)
 }
 
 // RunScriptDiscardCtx is RunScriptDiscard with an explicit context.
@@ -146,8 +145,7 @@ func RunScriptDiscardCtx(ctx context.Context, t testing.TB, script, dir string, 
 	err = runner.Run(ctx, prog)
 	exitCode := 0
 	if err != nil {
-		var es interp.ExitStatus
-		if errors.As(err, &es) {
+		if es, ok := errors.AsType[interp.ExitStatus](err); ok {
 			exitCode = int(es)
 		} else if ctx.Err() == nil {
 			t.Fatalf("unexpected error: %v", err)

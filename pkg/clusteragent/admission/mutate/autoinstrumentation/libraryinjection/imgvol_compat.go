@@ -17,7 +17,7 @@ import (
 const minImageVolumeKubeVersion = "v1.33.0"
 
 // IsImageVolumeSupported returns whether the Kubernetes API server version
-// supports image volumes and subPath (Kubernetes v1.33.0+).
+// supports image volumes (Kubernetes v1.33.0+).
 func IsImageVolumeSupported(serverVersion *version.Info) bool {
 	sv, ok := common.NormalizeKubeSemver(serverVersion)
 	if !ok {

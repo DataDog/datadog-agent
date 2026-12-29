@@ -134,15 +134,15 @@ func otelSpanBenchShapes() []otelSpanBenchShape {
 	fewAttrs.Attributes().PutInt("items", 3)
 
 	manyAttrs := newSpan(ptrace.SpanKindInternal, "work")
-	for i := 0; i < 40; i++ {
+	for i := range 40 {
 		manyAttrs.Attributes().PutStr(fmt.Sprintf("custom.string.%d", i), fmt.Sprintf("value-%d", i))
 	}
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		manyAttrs.Attributes().PutDouble(fmt.Sprintf("custom.number.%d", i), float64(i))
 	}
 
 	eventsLinks := newSpan(ptrace.SpanKindServer, "handle")
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		e := eventsLinks.Events().AppendEmpty()
 		e.SetName(fmt.Sprintf("event-%d", i))
 		e.SetTimestamp(pcommon.Timestamp(now - 5e5))

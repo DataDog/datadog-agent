@@ -88,7 +88,7 @@ func TestMount(t *testing.T) {
 		if mounted {
 			return
 		}
-		err := test.GetProbeEvent(func() error {
+		err := test.GetProbeEvent(t.Context(), func() error {
 			if err := syscall.Mount(mntPath, dstMntPath, "bind", syscall.MS_BIND, ""); err != nil {
 				return fmt.Errorf("could not create bind mount: %w", err)
 			}
@@ -149,7 +149,7 @@ func TestMount(t *testing.T) {
 
 	t.Run("umount", func(t *testing.T) {
 		ensureMounted(t)
-		err = test.GetProbeEvent(func() error {
+		err = test.GetProbeEvent(t.Context(), func() error {
 			// Test umount
 			if err = syscall.Unmount(dstMntPath, syscall.MNT_DETACH); err != nil {
 				return fmt.Errorf("could not unmount test-mount: %w", err)

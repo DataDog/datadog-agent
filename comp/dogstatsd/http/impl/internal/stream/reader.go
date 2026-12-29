@@ -46,8 +46,8 @@ type OriginInfo struct {
 	Product, Category, Service uint32
 }
 
-// region of a column, in bytes
-type region struct {
+// Region of a column, in bytes
+type Region struct {
 	off, len uint32
 }
 
@@ -65,12 +65,9 @@ type Reader struct {
 	decoders   [numCols]decoder // unread part of each column
 	names      []string
 	tags       []string
-	tagsetIDs  []uint32 // tag indices of all tagsets
-	tagsetTags []string // tags of all tagsets
-	tagsetEnd  []int    // end of tagset i in tagsetIDs and tagsetTags; tagset 0 is empty
+	tagsets    TagsetDict
 	resStrs    []string
-	resources  []Resource // resources of all resource sets
-	resEnd     []int      // end of resource set i in resources; set 0 is empty
+	resSets    ResourceDict
 	srcTypes   []string
 	origins    []OriginInfo // origin 0 is all zeros
 	err        error
@@ -93,7 +90,7 @@ type Reader struct {
 	sum, min, max float64 // sketch
 	cnt           int64
 	numBins       uint32
-	keys, cnts    region
+	keys, cnts    Region
 }
 
 // Clear drops the current message, and the references the reader holds to it.
@@ -106,13 +103,12 @@ func (r *Reader) Clear() {
 	clear(r.names)
 	clear(r.tags)
 	clear(r.resStrs)
-	clear(r.resources)
 	clear(r.srcTypes)
-	clear(r.tagsetTags)
 	r.names, r.tags, r.srcTypes = r.names[:0], r.tags[:0], r.srcTypes[:0]
 	r.origins = r.origins[:0]
-	r.resStrs, r.resources, r.resEnd = r.resStrs[:0], r.resources[:0], r.resEnd[:0]
-	r.tagsetIDs, r.tagsetTags, r.tagsetEnd = r.tagsetIDs[:0], r.tagsetTags[:0], r.tagsetEnd[:0]
+	r.resStrs = r.resStrs[:0]
+	r.resSets.reset()
+	r.tagsets.reset()
 	r.name, r.tagsRef, r.ctagsRef, r.resRef, r.srcTypeRef, r.originRef = 0, 0, 0, 0, 0, 0
 	r.pointsLeft, r.ts = 0, 0
 }
@@ -211,28 +207,29 @@ func readDict(dst []string, col Column, b []byte) ([]string, error) {
 func (r *Reader) readTagsets() error {
 	col := r.cols[ColDictTagsets]
 	tagsets, refs := countTagsets(col)
-	r.tagsetIDs = slices.Grow(r.tagsetIDs, refs)
-	r.tagsetTags = slices.Grow(r.tagsetTags, refs)
-	r.tagsetEnd = slices.Grow(r.tagsetEnd, tagsets+1)
+	ts := &r.tagsets
+	ts.ids = slices.Grow(ts.ids, refs)
+	ts.tags = slices.Grow(ts.tags, refs)
+	ts.end = slices.Grow(ts.end, tagsets+1)
 	d := decoder{b: col}
-	r.tagsetEnd = append(r.tagsetEnd, 0)
+	ts.end = append(ts.end, 0)
 	for !d.empty() {
 		n := d.varint()
 		if d.bad || n < 0 || n > int64(len(d.b)) {
-			return malformed("bad length of tagset %d", len(r.tagsetEnd))
+			return malformed("bad length of tagset %d", len(ts.end))
 		}
 		id := int64(0)
 		for range n {
 			id += d.varint()
 			if d.bad || id < 0 || id >= int64(len(r.tags)) {
-				return malformed("bad tag index in tagset %d", len(r.tagsetEnd))
+				return malformed("bad tag index in tagset %d", len(ts.end))
 			}
 			if tag := r.tags[id]; !strings.HasPrefix(tag, constants.CardinalityTagPrefix) {
-				r.tagsetIDs = append(r.tagsetIDs, uint32(id))
-				r.tagsetTags = append(r.tagsetTags, tag)
+				ts.ids = append(ts.ids, uint32(id))
+				ts.tags = append(ts.tags, tag)
 			}
 		}
-		r.tagsetEnd = append(r.tagsetEnd, len(r.tagsetIDs))
+		ts.end = append(ts.end, len(ts.ids))
 	}
 	return nil
 }
@@ -256,14 +253,6 @@ func countTagsets(col []byte) (tagsets, refs int) {
 	return tagsets, refs
 }
 
-// tagset returns the bounds of tagset ref in tagsetIDs and tagsetTags.
-func (r *Reader) tagset(ref uint32) (start, end int) {
-	if ref == 0 {
-		return 0, 0
-	}
-	return r.tagsetEnd[ref-1], r.tagsetEnd[ref]
-}
-
 func (r *Reader) readResources() error {
 	var err error
 	if r.resStrs, err = readDict(r.resStrs, ColDictResourceStr, r.cols[ColDictResourceStr]); err != nil {
@@ -273,22 +262,23 @@ func (r *Reader) readResources() error {
 	lens := decoder{b: r.cols[ColDictResourceLen]}
 	types := decoder{b: r.cols[ColDictResourceType]}
 	names := decoder{b: r.cols[ColDictResourceName]}
-	r.resEnd = append(r.resEnd, 0)
+	rs := &r.resSets
+	rs.end = append(rs.end, 0)
 	for !lens.empty() {
 		n := lens.uvarint()
 		if lens.bad || n > uint64(len(types.b)) || n > uint64(len(names.b)) {
-			return malformed("bad length of resource set %d", len(r.resEnd))
+			return malformed("bad length of resource set %d", len(rs.end))
 		}
 		typ, name := int64(0), int64(0)
 		for range n {
 			typ += types.varint()
 			name += names.varint()
 			if types.bad || names.bad || typ < 0 || typ >= int64(len(strs)) || name < 0 || name >= int64(len(strs)) {
-				return malformed("bad resource in resource set %d", len(r.resEnd))
+				return malformed("bad resource in resource set %d", len(rs.end))
 			}
-			r.resources = append(r.resources, Resource{strs[typ], strs[name]})
+			rs.resources = append(rs.resources, Resource{strs[typ], strs[name]})
 		}
-		r.resEnd = append(r.resEnd, len(r.resources))
+		rs.end = append(rs.end, len(rs.resources))
 	}
 	if !types.empty() || !names.empty() {
 		return malformed("trailing resources")
@@ -367,13 +357,13 @@ func (r *Reader) next() error {
 	if err := r.ref(ColNameRefs, &r.name, len(r.names)); err != nil {
 		return err
 	}
-	if err := r.ref(ColTagsetRefs, &r.tagsRef, len(r.tagsetEnd)); err != nil {
+	if err := r.ref(ColTagsetRefs, &r.tagsRef, r.tagsets.Len()); err != nil {
 		return err
 	}
-	if err := r.ref(ColContainerTagsetRefs, &r.ctagsRef, len(r.tagsetEnd)); err != nil {
+	if err := r.ref(ColContainerTagsetRefs, &r.ctagsRef, r.tagsets.Len()); err != nil {
 		return err
 	}
-	if err := r.ref(ColResourcesRefs, &r.resRef, len(r.resEnd)); err != nil {
+	if err := r.ref(ColResourcesRefs, &r.resRef, r.resSets.Len()); err != nil {
 		return err
 	}
 	if err := r.ref(ColSourceTypeNameRefs, &r.srcTypeRef, len(r.srcTypes)); err != nil {
@@ -418,7 +408,7 @@ func (r *Reader) nextPoint() error {
 
 	r.value, r.offset = 0, 0
 	r.sum, r.min, r.max, r.cnt, r.numBins = 0, 0, 0, 0, 0
-	r.keys, r.cnts = region{}, region{}
+	r.keys, r.cnts = Region{}, Region{}
 	switch r.metricType {
 	case pb.MetricType_MergeableGauge:
 		r.value = r.readValue()
@@ -479,10 +469,10 @@ func (r *Reader) readValue() float64 {
 }
 
 // skip skips n varints of a column, returning the region they occupy.
-func (r *Reader) skip(c Column, n uint32) region {
+func (r *Reader) skip(c Column, n uint32) Region {
 	d := &r.decoders[c]
 	off := len(r.cols[c]) - len(d.b)
-	return region{uint32(off), uint32(d.skipVarints(uint64(n)))}
+	return Region{uint32(off), uint32(d.skipVarints(uint64(n)))}
 }
 
 // maxSketchKey bounds the keys of the agent's DDSketch, which are symmetric
@@ -612,6 +602,13 @@ func (r *Reader) SketchNumBins() int {
 	return int(r.numBins)
 }
 
+// SketchBins returns the regions of the bin keys and bin counts of a sketch
+// point, in ColSketchBinKeys and ColSketchBinCnts. The keys are not checked
+// against the range of the agent's sketch keys.
+func (r *Reader) SketchBins() (keys, cnts Region) {
+	return r.keys, r.cnts
+}
+
 // SketchCols appends the bin keys and bin counts of a sketch point to k and n.
 // A key outside ±math.MaxInt16, the range of the agent's sketch keys, fails
 // with ErrMalformed and leaves k and n unchanged. Counts are truncated to 32
@@ -646,28 +643,48 @@ func (r *Reader) DictTag(id uint32) string {
 	return r.tags[id]
 }
 
+// DictNames returns the name dictionary, by index, including the empty name at
+// index 0. The slice is valid until the next ReadPayload or Clear, and must not
+// be modified.
+func (r *Reader) DictNames() []string {
+	return r.names
+}
+
+// DictTags returns the tag dictionary, by index, including the empty tag at
+// index 0. The slice is valid until the next ReadPayload or Clear, and must not
+// be modified.
+func (r *Reader) DictTags() []string {
+	return r.tags
+}
+
 // DictTagset returns the tag indices of the tagset with reference ref. The
 // slice is valid until the next ReadPayload or Clear, and must not be modified.
 func (r *Reader) DictTagset(ref uint32) []uint32 {
-	start, end := r.tagset(ref)
-	return r.tagsetIDs[start:end:end]
+	return r.tagsets.Tagset(ref)
 }
 
 // DictTagsetTags returns the tags of the tagset with reference ref, like
 // DictTagset.
 func (r *Reader) DictTagsetTags(ref uint32) []string {
-	start, end := r.tagset(ref)
-	return r.tagsetTags[start:end:end]
+	return r.tagsets.Tags(ref)
+}
+
+// DictTagsets returns the tagset dictionary. It is valid until the next
+// ReadPayload or Clear, and must not be modified.
+func (r *Reader) DictTagsets() *TagsetDict {
+	return &r.tagsets
 }
 
 // DictResources returns the resource set with reference ref. It must not be
 // modified.
 func (r *Reader) DictResources(ref uint32) []Resource {
-	if ref == 0 {
-		return nil
-	}
-	start, end := r.resEnd[ref-1], r.resEnd[ref]
-	return r.resources[start:end:end]
+	return r.resSets.Set(ref)
+}
+
+// DictResourceSets returns the resource set dictionary. It is valid until the
+// next ReadPayload or Clear, and must not be modified.
+func (r *Reader) DictResourceSets() *ResourceDict {
+	return &r.resSets
 }
 
 // DictSourceTypeName returns the source type name with index ref.

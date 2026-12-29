@@ -21,7 +21,7 @@ func TestDarwinConnectionTracerBackendConfiguration(t *testing.T) {
 
 		cfg := New()
 
-		require.Equal(t, DarwinConnectionTracerEbpfless, cfg.DarwinConnectionTracerBackend)
+		require.Equal(t, DarwinConnectionTracerAuto, cfg.DarwinConnectionTracerBackend)
 		require.True(t, cfg.DarwinConnectionTracerPacketEnabled)
 		require.Equal(t, darwinPacketSnaplenDefault, cfg.DarwinConnectionTracerPacketSnaplen)
 		require.Equal(t, darwinPacketBufferSizeDefault, cfg.DarwinConnectionTracerPacketBufferSize)

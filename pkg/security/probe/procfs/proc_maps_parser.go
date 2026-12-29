@@ -29,6 +29,17 @@ const MaxMmapedFilesPerProcess = 1024
 //
 // Returns a deduplicated list of file paths matching the filter
 func GetMappedFiles(pid int32, maxFiles int, filter procmaps.MapsFilterFunc) ([]string, error) {
+	entries, err := GetMappedEntries(pid, maxFiles, filter)
+	files := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		files = append(files, entry.Pathname)
+	}
+	return files, err
+}
+
+// GetMappedEntries returns the entries of the files that the process pid maps,
+// one per path, as GetMappedFiles returns their paths.
+func GetMappedEntries(pid int32, maxFiles int, filter procmaps.MapsFilterFunc) ([]procmaps.MapsEntry, error) {
 	mapsPath := kernel.HostProc(strconv.Itoa(int(pid)), "maps")
 	mapsFile, err := os.Open(mapsPath)
 	if err != nil {
@@ -39,12 +50,12 @@ func GetMappedFiles(pid int32, maxFiles int, filter procmaps.MapsFilterFunc) ([]
 	return readMappedFiles(mapsFile, maxFiles, filter)
 }
 
-func readMappedFiles(r io.Reader, maxFiles int, filter procmaps.MapsFilterFunc) ([]string, error) {
+func readMappedFiles(r io.Reader, maxFiles int, filter procmaps.MapsFilterFunc) ([]procmaps.MapsEntry, error) {
 	if maxFiles <= 0 {
 		maxFiles = MaxMmapedFilesPerProcess
 	}
 
-	var files []string
+	var files []procmaps.MapsEntry
 	seenPaths := make(map[string]struct{})
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 128), bufio.MaxScanTokenSize)
@@ -66,7 +77,7 @@ func readMappedFiles(r io.Reader, maxFiles int, filter procmaps.MapsFilterFunc) 
 		}
 
 		seenPaths[entry.Pathname] = struct{}{}
-		files = append(files, entry.Pathname)
+		files = append(files, entry)
 	}
 
 	return files, scanner.Err()

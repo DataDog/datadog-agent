@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"strings"
 	"sync"
@@ -187,9 +188,7 @@ func (fi *Server) handlePARDequeue(w http.ResponseWriter, r *http.Request) {
 
 func parRemoteActionFromInputs(inputs map[string]interface{}) (*privateactionspb.RemoteAction, map[string]interface{}) {
 	actionInputs := make(map[string]interface{}, len(inputs))
-	for key, value := range inputs {
-		actionInputs[key] = value
-	}
+	maps.Copy(actionInputs, inputs)
 
 	// rshell policy fields are delivered in the signed task fields in production
 	// (resolved from execution policies by the backend). The runner reads them
@@ -341,6 +340,21 @@ func (fi *Server) handlePARPublish(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
+// handlePARValidate answers the Agent's PAR startup-gate discovery request
+// (GET /api/v2/validate) with a valid API key that may enroll a runner.
+func (fi *Server) handlePARValidate(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"data": map[string]interface{}{
+			"type": "validate",
+			"attributes": map[string]interface{}{
+				"valid":          true,
+				"api_key_scopes": []string{"private_action_runner_enroll"},
+			},
+		},
+	})
+}
+
 func (fi *Server) handlePARHealthCheck(w http.ResponseWriter, _ *http.Request) {
 	fi.par.mu.Lock()
 	fi.par.healthCheckCalls++
@@ -464,9 +478,6 @@ func (fi *Server) handlePARStats(w http.ResponseWriter, _ *http.Request) {
 
 // parSplitFQN splits "com.foo.bar.actionName" into ("com.foo.bar", "actionName").
 func parSplitFQN(fqn string) (string, string) {
-	idx := strings.LastIndex(fqn, ".")
-	if idx < 0 {
-		return fqn, ""
-	}
-	return fqn[:idx], fqn[idx+1:]
+	actionNamespace, actionName, _ := strings.CutLast(fqn, ".")
+	return actionNamespace, actionName
 }

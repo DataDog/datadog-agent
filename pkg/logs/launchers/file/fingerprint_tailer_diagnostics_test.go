@@ -10,7 +10,6 @@ package file
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"errors"
 	"os"
 	"strings"
@@ -56,7 +55,7 @@ func captureLauncherLogs(t *testing.T, minLevel log.LogLevel, fn func()) string 
 // countLines returns the number of lines in logs that contain substr.
 func countLines(logs string, substr string) int {
 	count := 0
-	for _, line := range strings.Split(logs, "\n") {
+	for line := range strings.SplitSeq(logs, "\n") {
 		if strings.Contains(line, substr) {
 			count++
 		}
@@ -107,7 +106,7 @@ func setupFingerprintSkipTest(t *testing.T, count int) *fingerprintSkipTestSetup
 		path:     path,
 		scan: func() {
 			launcher.resolveActiveTailers(launcher.fileProvider.FilesToTail(
-				context.Background(), launcher.validatePodContainerID, launcher.activeSources, launcher.registry))
+				t.Context(), launcher.validatePodContainerID, launcher.activeSources, launcher.registry))
 		},
 	}
 }
@@ -131,7 +130,7 @@ func TestLauncherWarnsOnceWhenFileIsTooShortToFingerprint(t *testing.T) {
 	writeFile(t, setup.path, count-1)
 
 	logs := captureLauncherLogs(t, log.WarnLvl, func() {
-		for i := 0; i < scans; i++ {
+		for range scans {
 			setup.scan()
 		}
 	})
@@ -318,7 +317,7 @@ func TestLauncherWarnsOncePerReasonWhenFingerprintFlaps(t *testing.T) {
 	failing.SetShouldFileFingerprint(filetailer.NewFile(setup.path, setup.source, false), true)
 
 	logs := captureLauncherLogs(t, log.WarnLvl, func() {
-		for i := 0; i < cycles; i++ {
+		for range cycles {
 			setup.launcher.fingerprinter = failing
 			setup.scan()
 			setup.launcher.fingerprinter = tooShort
@@ -343,7 +342,7 @@ func TestLauncherKeepsFingerprintSkipOpenedDuringInFlightScan(t *testing.T) {
 
 	// What FilesToTail returns for a scan that started before this source existed.
 	staleResult := setup.launcher.fileProvider.FilesToTail(
-		context.Background(), setup.launcher.validatePodContainerID, nil, setup.launcher.registry)
+		t.Context(), setup.launcher.validatePodContainerID, nil, setup.launcher.registry)
 	require.Empty(t, staleResult, "a scan predating the source must not report its files")
 
 	// The between-scans entry point, which addSource uses to evaluate a new source immediately

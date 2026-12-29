@@ -1,0 +1,46 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+upgrade:
+  - |
+    With its default entrypoint, the Linux Agent container now runs its
+    processes under ``dd-procmgrd`` instead of s6. Containers whose entrypoint or
+    command does not run ``/bin/entrypoint.sh`` are not affected. Use
+    ``dd-procmgr`` instead of ``s6-svc`` and ``s6-svstat``. ``S6_*`` variables no
+    longer control supervision.
+
+    If the core Agent exits, the container exits with the Agent's exit code
+    instead of 0. Auxiliary processes back off up to 60 seconds while they keep
+    exiting within 1 second of starting, instead of retrying every 2 seconds.
+    ``datadog-agent-otel`` and ``datadog-agent-data-plane`` still retry every
+    2 seconds, and ``datadog-agent-par-control`` backs off up to 300 seconds.
+    Set a container stop grace period of at least 120 seconds to avoid a
+    ``SIGKILL`` on shutdown.
+
+    Custom services under ``/etc/services.d/`` still start, unless their name is
+    unsupported, matches a catalog process, or one of their entries is unreadable
+    by other users. Such a service is skipped with a log message, so keep secrets
+    outside its directory. The ``finish`` scripts of custom services, and the
+    scripts in ``/etc/cont-finish.d/`` and ``/etc/fix-attrs.d/``, do not run.
+    Editing or deleting a shipped service directory has no effect. To keep a
+    shipped process stopped, add a ``down`` file to its directory, except for the
+    core Agent, which always starts.
+
+    With a read-only root filesystem, the entrypoint needs a writable, executable
+    staging directory: a suitable ``/tmp``, or an ``emptyDir`` at
+    ``/var/run/datadog-procmgr-staging``. Non-root containers need that mount to
+    be sticky (mode ``1777``). Otherwise the container exits at startup.
+
+    With the default entrypoint, Agent Data Plane (ADP) serves DogStatsD (UDP
+    8125). A ``down`` file in ``/etc/services.d/data-plane/`` keeps DogStatsD in
+    the core Agent only if ADP is not explicitly enabled. To switch DogStatsD back,
+    set ``DD_DATA_PLANE_ENABLED=false`` and remove ``DD_ADP_ENABLED=true`` if it is
+    set. Switching back to s6 does not change this default.
+
+    To keep s6 for this release, set ``ENTRYPOINT=s6-all-in-one``. s6 will be
+    removed in a future release.

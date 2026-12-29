@@ -30,16 +30,13 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	orchestratorconfig "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestJobHandlers_BeforeCacheCheck(t *testing.T) {
 	resourceModel := &model.Job{}
 	resource := &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-job",
-			Namespace: "test-ns",
-		},
+		Name:      "test-job",
+		Namespace: "test-ns",
 	}
 
 	ctx := processorstest.NewProcessorContextBeforeCacheCheck("batch", "jobs")
@@ -74,18 +71,16 @@ func TestJobProcessor_Process(t *testing.T) {
 	cfg.KubeClusterName = "test-cluster"
 
 	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-			NodeType:         orchestrator.K8sJob,
-			Kind:             "Job",
-			APIVersion:       "batch/v1",
-		},
-		APIClient: apiClient,
-		HostName:  "test-host",
+		Cfg:              cfg,
+		Clock:            clock.New(),
+		ClusterID:        "test-cluster-id",
+		MsgGroupID:       1,
+		ManifestProducer: true,
+		NodeType:         orchestrator.K8sJob,
+		Kind:             "Job",
+		APIVersion:       "batch/v1",
+		APIClient:        apiClient,
+		HostName:         "test-host",
 	}
 
 	// Create processor and process jobs
@@ -161,34 +156,32 @@ func createTestJob(name, namespace string) *batchv1.Job {
 	lastProbeTime := metav1.NewTime(time.Date(2021, time.April, 16, 14, 33, 0, 0, time.UTC))
 
 	return &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:              name,
-			Namespace:         namespace,
-			UID:               types.UID("e42e5adc-0749-11e8-a2b8-000c29dea4f6"),
-			ResourceVersion:   "1210",
-			CreationTimestamp: creationTime,
-			Labels: map[string]string{
-				"app": "my-app",
-			},
-			Annotations: map[string]string{
-				"annotation": "my-annotation",
-			},
-			OwnerReferences: []metav1.OwnerReference{
-				{
-					APIVersion: "batch/v1beta1",
-					Controller: pointer.Ptr(true),
-					Kind:       "CronJob",
-					Name:       "test-cronjob",
-					UID:        "d0326ca4-d405-4fe9-99b5-7bfc4a6722b6",
-				},
+		Name:              name,
+		Namespace:         namespace,
+		UID:               types.UID("e42e5adc-0749-11e8-a2b8-000c29dea4f6"),
+		ResourceVersion:   "1210",
+		CreationTimestamp: creationTime,
+		Labels: map[string]string{
+			"app": "my-app",
+		},
+		Annotations: map[string]string{
+			"annotation": "my-annotation",
+		},
+		OwnerReferences: []metav1.OwnerReference{
+			{
+				APIVersion: "batch/v1beta1",
+				Controller: new(true),
+				Kind:       "CronJob",
+				Name:       "test-cronjob",
+				UID:        "d0326ca4-d405-4fe9-99b5-7bfc4a6722b6",
 			},
 		},
 		Spec: batchv1.JobSpec{
-			ActiveDeadlineSeconds: pointer.Ptr(int64(300)),
-			BackoffLimit:          pointer.Ptr(int32(6)),
-			Completions:           pointer.Ptr(int32(1)),
-			Parallelism:           pointer.Ptr(int32(1)),
-			ManualSelector:        pointer.Ptr(false),
+			ActiveDeadlineSeconds: new(int64(300)),
+			BackoffLimit:          new(int32(6)),
+			Completions:           new(int32(1)),
+			Parallelism:           new(int32(1)),
+			ManualSelector:        new(false),
 			Selector: &metav1.LabelSelector{
 				MatchLabels: map[string]string{
 					"controller-uid": "43739057-c6d7-4a5e-ab63-d0c8844e5272",

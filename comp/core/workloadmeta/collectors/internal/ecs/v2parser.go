@@ -50,10 +50,8 @@ func (c *collector) parseV2TaskWithLaunchType(task *v2.Task) []workloadmeta.Coll
 	taskContainers, containerEvents := c.parseV2TaskContainers(task, seen)
 	taskRegion, taskAccountID := ecs.ParseRegionAndAWSAccountID(task.TaskARN)
 	entity := &workloadmeta.ECSTask{
-		EntityID: entityID,
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: taskID,
-		},
+		EntityID:     entityID,
+		Name:         taskID,
 		ClusterName:  c.parseClusterName(task.ClusterName),
 		Region:       taskRegion,
 		AWSAccountID: taskAccountID,
@@ -154,10 +152,8 @@ func (c *collector) parseV2TaskContainers(
 			Type:   workloadmeta.EventTypeSet,
 			Entity: &workloadmeta.Container{
 				EntityID: entityID,
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:   container.DockerName,
-					Labels: container.Labels,
-				},
+				Name:     container.DockerName,
+				Labels:   container.Labels,
 				Owner: &workloadmeta.EntityID{
 					Kind: workloadmeta.KindECSTask,
 					ID:   task.TaskARN,

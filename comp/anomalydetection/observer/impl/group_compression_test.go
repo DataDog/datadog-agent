@@ -116,16 +116,16 @@ func TestCompressFromTrie_SplitAtLowPrecision(t *testing.T) {
 
 func TestCompressGroup_EndToEnd(t *testing.T) {
 	members := []seriesCompact{
-		{Namespace: "parquet", Name: "cgroup.v2.cpu.stat.user_usec:avg", Tags: testCompositeTags([]string{"container_id:abc123"})},
-		{Namespace: "parquet", Name: "cgroup.v2.cpu.stat.system_usec:avg", Tags: testCompositeTags([]string{"container_id:abc123"})},
-		{Namespace: "parquet", Name: "cgroup.v2.memory.current:avg", Tags: testCompositeTags([]string{"container_id:abc123"})},
+		{Namespace: "parquet", Name: "cgroup.v2.cpu.stat.user_usec", Tags: testCompositeTags([]string{"container_id:abc123"})},
+		{Namespace: "parquet", Name: "cgroup.v2.cpu.stat.system_usec", Tags: testCompositeTags([]string{"container_id:abc123"})},
+		{Namespace: "parquet", Name: "cgroup.v2.memory.current", Tags: testCompositeTags([]string{"container_id:abc123"})},
 	}
 	universe := []seriesCompact{
-		{Namespace: "parquet", Name: "cgroup.v2.cpu.stat.user_usec:avg", Tags: testCompositeTags([]string{"container_id:abc123"})},
-		{Namespace: "parquet", Name: "cgroup.v2.cpu.stat.system_usec:avg", Tags: testCompositeTags([]string{"container_id:abc123"})},
-		{Namespace: "parquet", Name: "cgroup.v2.memory.current:avg", Tags: testCompositeTags([]string{"container_id:abc123"})},
-		{Namespace: "parquet", Name: "cgroup.v2.io.rbytes:avg", Tags: testCompositeTags([]string{"container_id:abc123"})},
-		{Namespace: "parquet", Name: "system.net.bytes_rcvd:avg", Tags: testCompositeTags([]string{"container_id:abc123"})},
+		{Namespace: "parquet", Name: "cgroup.v2.cpu.stat.user_usec", Tags: testCompositeTags([]string{"container_id:abc123"})},
+		{Namespace: "parquet", Name: "cgroup.v2.cpu.stat.system_usec", Tags: testCompositeTags([]string{"container_id:abc123"})},
+		{Namespace: "parquet", Name: "cgroup.v2.memory.current", Tags: testCompositeTags([]string{"container_id:abc123"})},
+		{Namespace: "parquet", Name: "cgroup.v2.io.rbytes", Tags: testCompositeTags([]string{"container_id:abc123"})},
+		{Namespace: "parquet", Name: "system.net.bytes_rcvd", Tags: testCompositeTags([]string{"container_id:abc123"})},
 	}
 
 	result := CompressGroup("time_cluster", "group-0", "CPU+Memory Spike", members, universe, 0.75)
@@ -141,11 +141,11 @@ func TestCompressGroup_EndToEnd(t *testing.T) {
 
 func TestCompressGroup_SingleMember(t *testing.T) {
 	members := []seriesCompact{
-		{Namespace: "parquet", Name: "system.cpu.user:avg", Tags: testCompositeTags(nil)},
+		{Namespace: "parquet", Name: "system.cpu.user", Tags: testCompositeTags(nil)},
 	}
 	universe := []seriesCompact{
-		{Namespace: "parquet", Name: "system.cpu.user:avg", Tags: testCompositeTags(nil)},
-		{Namespace: "parquet", Name: "system.cpu.system:avg", Tags: testCompositeTags(nil)},
+		{Namespace: "parquet", Name: "system.cpu.user", Tags: testCompositeTags(nil)},
+		{Namespace: "parquet", Name: "system.cpu.system", Tags: testCompositeTags(nil)},
 	}
 
 	result := CompressGroup("lead_lag", "g1", "", members, universe, 0.75)
@@ -156,8 +156,8 @@ func TestCompressGroup_SingleMember(t *testing.T) {
 
 func TestCompressGroup_NoCommonTags(t *testing.T) {
 	members := []seriesCompact{
-		{Namespace: "parquet", Name: "a.b.c:avg", Tags: testCompositeTags([]string{"host:h1"})},
-		{Namespace: "parquet", Name: "a.b.d:avg", Tags: testCompositeTags([]string{"host:h2"})},
+		{Namespace: "parquet", Name: "a.b.c", Tags: testCompositeTags([]string{"host:h1"})},
+		{Namespace: "parquet", Name: "a.b.d", Tags: testCompositeTags([]string{"host:h2"})},
 	}
 	universe := members
 
@@ -169,8 +169,8 @@ func TestCompressGroup_NoCommonTags(t *testing.T) {
 
 func TestCompressGroup_AllIdenticalNames(t *testing.T) {
 	members := []seriesCompact{
-		{Namespace: "parquet", Name: "cpu.user:avg", Tags: testCompositeTags([]string{"host:h1"})},
-		{Namespace: "parquet", Name: "cpu.user:avg", Tags: testCompositeTags([]string{"host:h2"})},
+		{Namespace: "parquet", Name: "cpu.user", Tags: testCompositeTags([]string{"host:h1"})},
+		{Namespace: "parquet", Name: "cpu.user", Tags: testCompositeTags([]string{"host:h2"})},
 	}
 	universe := members
 
@@ -186,16 +186,6 @@ func TestCompressGroup_Empty(t *testing.T) {
 	assert.Equal(t, 0, result.SeriesCount)
 	assert.Empty(t, result.Patterns)
 	assert.Empty(t, result.MemberSources)
-}
-
-func TestStripAggSuffix(t *testing.T) {
-	assert.Equal(t, "cpu.user", stripAggSuffix("cpu.user:avg"))
-	assert.Equal(t, "cpu.user", stripAggSuffix("cpu.user:count"))
-	assert.Equal(t, "cpu.user", stripAggSuffix("cpu.user:sum"))
-	assert.Equal(t, "cpu.user:min", stripAggSuffix("cpu.user:min"))
-	assert.Equal(t, "cpu.user:max", stripAggSuffix("cpu.user:max"))
-	assert.Equal(t, "cpu.user", stripAggSuffix("cpu.user"))
-	assert.Equal(t, "cpu.user:p99", stripAggSuffix("cpu.user:p99"))
 }
 
 func TestSplitTag(t *testing.T) {

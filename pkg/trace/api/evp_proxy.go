@@ -131,8 +131,7 @@ func (r *HTTPReceiver) aiGuardProxyHandler() http.Handler {
 			req.Body = http.MaxBytesReader(w, req.Body, limit)
 		}
 		body, err := io.ReadAll(req.Body)
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			writeAIGuardProxyError(w, http.StatusRequestEntityTooLarge, "payload_too_large")
 			return
 		}

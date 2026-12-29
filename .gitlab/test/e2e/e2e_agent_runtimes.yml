@@ -48,7 +48,12 @@ new-e2e-agent-runtimes:
         - Dockerfiles/agent/probe.sh
         - Dockerfiles/agent/entrypoint.d/s6-all-in-one
         - Dockerfiles/agent/processes.d/aio/**/*
+        - Dockerfiles/agent/s6-services/**/*
+        - Dockerfiles/agent/init-stage3*
         - pkg/procmgr/**/*
+        # Sets the data_plane.enabled default that the procmgr gate mirrors.
+        - pkg/config/setup/config.go
+        - test/new-e2e/tests/agent-metric-pipelines/common/**/*
       compare_to: $COMPARE_TO_BRANCH
 
 new-e2e-agent-runtimes-procmgr-aio-docker:
@@ -64,6 +69,7 @@ new-e2e-agent-runtimes-procmgr-aio-docker:
   variables:
     TARGETS: ./tests/agent-runtimes/procmgr
     TEAM: agent-runtimes
+    DYNAMIC_TESTS_FLAG: "" # Never skip on non-Go procmgr/Dockerfile or mixed PRs
     EXTRA_PARAMS: --run "TestProcmgrAIODockerSuite"
 
 new-e2e-fips-compliance-test:

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -19,7 +20,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
-	remoteagentregistry "github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/def"
+	remoteagentregistrymock "github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/mock"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/config/model"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
@@ -56,18 +57,15 @@ func (m *mockComp) Subscribe(req *pb.ConfigStreamRequest) (<-chan *pb.ConfigEven
 	return args.Get(0).(<-chan *pb.ConfigEvent), args.Get(1).(func())
 }
 
-// mockRemoteAgentRegistry is a mock of the remoteagentregistry.Component interface
+// mockRemoteAgentRegistry embeds the shared no-op registry mock and only overrides RefreshRemoteAgent, the method
+// the server relies on to validate sessions.
 type mockRemoteAgentRegistry struct {
-	mock.Mock
+	remoteagentregistrymock.Registry
 
 	mu sync.Mutex
 	// refreshResults are returned in order; the last one repeats. Empty means always registered.
 	refreshResults []bool
 	refreshCount   int
-}
-
-func (m *mockRemoteAgentRegistry) RegisterRemoteAgent(_ *remoteagentregistry.RegistrationData) (string, uint32, error) {
-	return "test-session-id", 30, nil
 }
 
 func (m *mockRemoteAgentRegistry) RefreshRemoteAgent(_ string) bool {
@@ -89,26 +87,6 @@ func (m *mockRemoteAgentRegistry) refreshes() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.refreshCount
-}
-
-func (m *mockRemoteAgentRegistry) ReportRemoteAgentEvent(_ string, _ []remoteagentregistry.RemoteAgentEvent) error {
-	return nil
-}
-
-func (m *mockRemoteAgentRegistry) GetRegisteredAgents() []remoteagentregistry.RegisteredAgent {
-	return nil
-}
-
-func (m *mockRemoteAgentRegistry) GetRegisteredAgentStatuses() []remoteagentregistry.StatusData {
-	return nil
-}
-
-func (m *mockRemoteAgentRegistry) ListCommands(_ context.Context) []*pb.CommandProvider {
-	return nil
-}
-
-func (m *mockRemoteAgentRegistry) ExecuteCommand(_ context.Context, _ *pb.ExecuteCommandRequest, _ func(*pb.ExecuteCommandResponse) error) error {
-	return nil
 }
 
 func setupTest(ctx context.Context, t *testing.T, sessionID string) (*Server, *mockComp, *mockStream, chan *pb.ConfigEvent) {
@@ -140,7 +118,7 @@ func TestStreamConfigEventsErrors(t *testing.T) {
 	testEvent := &pb.ConfigEvent{}
 
 	t.Run("returns error on terminal error from stream Send", func(t *testing.T) {
-		server, comp, stream, eventsCh := setupTest(context.Background(), t, "test-session-id")
+		server, comp, stream, eventsCh := setupTest(t.Context(), t, "test-session-id")
 		unsubscribe := func() {}
 		comp.On("Subscribe", testReq).Return((<-chan *pb.ConfigEvent)(eventsCh), unsubscribe).Once()
 
@@ -148,13 +126,11 @@ func TestStreamConfigEventsErrors(t *testing.T) {
 		stream.On("Send", testEvent).Return(terminalError).Once()
 
 		var wg sync.WaitGroup
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			err := server.StreamConfigEvents(testReq, stream)
 			assert.Error(t, err)
 			assert.Equal(t, terminalError, err)
-		}()
+		})
 
 		eventsCh <- testEvent
 		wg.Wait()
@@ -164,7 +140,7 @@ func TestStreamConfigEventsErrors(t *testing.T) {
 	})
 
 	t.Run("continues on non-terminal error from stream Send", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 
 		server, comp, stream, eventsCh := setupTest(ctx, t, "test-session-id")
@@ -187,13 +163,11 @@ func TestStreamConfigEventsErrors(t *testing.T) {
 		}).Once()
 
 		var wg sync.WaitGroup
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			err := server.StreamConfigEvents(testReq, stream)
 			// Expect a context canceled error because we cancel it to end the test
 			assert.ErrorIs(t, err, context.Canceled)
-		}()
+		})
 
 		// First event fails with non-terminal error
 		eventsCh <- testEvent
@@ -226,7 +200,7 @@ func TestRARAuthorization(t *testing.T) {
 		server := NewServer(cfg, comp, mockRAR)
 
 		// Context without metadata
-		stream := &mockStream{ctx: context.Background()}
+		stream := &mockStream{ctx: t.Context()}
 
 		err := server.StreamConfigEvents(testReq, stream)
 		assert.Error(t, err)
@@ -243,7 +217,7 @@ func TestRARAuthorization(t *testing.T) {
 
 		// Context with metadata but no session_id
 		md := metadata.New(map[string]string{})
-		ctx := metadata.NewIncomingContext(context.Background(), md)
+		ctx := metadata.NewIncomingContext(t.Context(), md)
 		stream := &mockStream{ctx: ctx}
 
 		err := server.StreamConfigEvents(testReq, stream)
@@ -261,7 +235,7 @@ func TestRARAuthorization(t *testing.T) {
 
 		// Context with empty session_id
 		md := metadata.New(map[string]string{"session_id": ""})
-		ctx := metadata.NewIncomingContext(context.Background(), md)
+		ctx := metadata.NewIncomingContext(t.Context(), md)
 		stream := &mockStream{ctx: ctx}
 
 		err := server.StreamConfigEvents(testReq, stream)
@@ -277,47 +251,51 @@ func TestStreamConfigEventsKeepsSessionAlive(t *testing.T) {
 	testReq := &pb.ConfigStreamRequest{Name: "test-client"}
 
 	t.Run("refreshes the session while the stream is open", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
 
-		server, comp, stream, eventsCh, rar := setupTestWithRegistry(ctx, t, "test-session-id", &mockRemoteAgentRegistry{})
-		comp.On("Subscribe", testReq).Return((<-chan *pb.ConfigEvent)(eventsCh), func() {}).Once()
+			server, comp, stream, eventsCh, rar := setupTestWithRegistry(ctx, t, "test-session-id", &mockRemoteAgentRegistry{})
+			comp.On("Subscribe", testReq).Return((<-chan *pb.ConfigEvent)(eventsCh), func() {}).Once()
 
-		done := make(chan error, 1)
-		go func() { done <- server.StreamConfigEvents(testReq, stream) }()
+			done := make(chan error, 1)
+			go func() { done <- server.StreamConfigEvents(testReq, stream) }()
 
-		// One refresh authorizes the stream; the rest are the keepalive doing its job.
-		require.Eventually(t, func() bool { return rar.refreshes() >= 3 }, 5*time.Second, 10*time.Millisecond,
-			"server should keep refreshing the session while streaming")
+			// One refresh authorizes the stream; the rest are the keepalive doing its job.
+			require.Eventually(t, func() bool { return rar.refreshes() >= 3 }, 5*time.Second, 10*time.Millisecond,
+				"server should keep refreshing the session while streaming")
 
-		cancel()
-		select {
-		case err := <-done:
-			assert.ErrorIs(t, err, context.Canceled)
-		case <-time.After(5 * time.Second):
-			t.Fatal("stream did not return after context cancellation")
-		}
+			cancel()
+			select {
+			case err := <-done:
+				assert.ErrorIs(t, err, context.Canceled)
+			case <-time.After(5 * time.Second):
+				t.Fatal("stream did not return after context cancellation")
+			}
+		})
 	})
 
 	t.Run("closes the stream once the session is gone", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
 
-		// Authorize the stream, then report the session as reaped.
-		rar := &mockRemoteAgentRegistry{refreshResults: []bool{true, false}}
-		server, comp, stream, eventsCh, _ := setupTestWithRegistry(ctx, t, "test-session-id", rar)
-		comp.On("Subscribe", testReq).Return((<-chan *pb.ConfigEvent)(eventsCh), func() {}).Once()
+			// Authorize the stream, then report the session as reaped.
+			rar := &mockRemoteAgentRegistry{refreshResults: []bool{true, false}}
+			server, comp, stream, eventsCh, _ := setupTestWithRegistry(ctx, t, "test-session-id", rar)
+			comp.On("Subscribe", testReq).Return((<-chan *pb.ConfigEvent)(eventsCh), func() {}).Once()
 
-		done := make(chan error, 1)
-		go func() { done <- server.StreamConfigEvents(testReq, stream) }()
+			done := make(chan error, 1)
+			go func() { done <- server.StreamConfigEvents(testReq, stream) }()
 
-		select {
-		case err := <-done:
-			require.Error(t, err)
-			assert.Equal(t, codes.PermissionDenied, status.Code(err),
-				"client needs PermissionDenied to know it must re-register")
-		case <-time.After(5 * time.Second):
-			t.Fatal("stream stayed open after the session was reaped")
-		}
+			select {
+			case err := <-done:
+				require.Error(t, err)
+				assert.Equal(t, codes.PermissionDenied, status.Code(err),
+					"client needs PermissionDenied to know it must re-register")
+			case <-time.After(5 * time.Second):
+				t.Fatal("stream stayed open after the session was reaped")
+			}
+		})
 	})
 }

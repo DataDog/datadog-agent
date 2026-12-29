@@ -56,6 +56,7 @@ def cpython_shared_modules(name, modules, copts, ext_suffix, dest_dir, target_co
             shared_lib_name = module_name + ext_suffix,
             target_compatible_with = target_compatible_with,
             user_link_flags = select({
+                "@platforms//os:aix": ["-Wl,-berok"],
                 "@platforms//os:macos": [
                     "-undefined",
                     "dynamic_lookup",

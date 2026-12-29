@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    On Docker hosts, a pull of an image the Agent has already scanned
+    now keeps its SBOM. Each such pull made the Agent scan the image
+    again, and export it again unless the scan read its layers in place.

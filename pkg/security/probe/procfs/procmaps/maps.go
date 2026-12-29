@@ -18,12 +18,17 @@ import (
 	"unicode/utf8"
 )
 
+// DeletedSuffix ends the path that procfs gives a file removed under a
+// running process, in its maps and its links.
+const DeletedSuffix = " (deleted)"
+
 // MapsEntry represents a parsed entry from /proc/[pid]/maps
 type MapsEntry struct {
 	StartAddr   uint64
 	EndAddr     uint64
 	Offset      uint64 // offset into the mapped file
 	Permissions string // e.g., "r-xp", "rw-p"
+	Inode       uint64 // inode of the mapped file
 	Pathname    string // e.g., "/usr/lib/libc.so.6" or "[heap]"
 }
 
@@ -52,6 +57,8 @@ func ParseMapsLine(line []byte) (MapsEntry, bool) {
 			entry.Permissions = string(field)
 		case 2:
 			entry.Offset, _ = strconv.ParseUint(string(field), 16, 64)
+		case 4:
+			entry.Inode, _ = strconv.ParseUint(string(field), 10, 64)
 		case 5:
 			entry.Pathname = string(field)
 		}

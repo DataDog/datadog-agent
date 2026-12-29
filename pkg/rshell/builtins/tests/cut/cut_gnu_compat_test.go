@@ -7,7 +7,6 @@ package cut_test
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -43,11 +42,10 @@ func cutRun(t *testing.T, script, dir string) (string, string, int) {
 		runner.Dir = dir
 	}
 
-	err = runner.Run(context.Background(), prog)
+	err = runner.Run(t.Context(), prog)
 	exitCode := 0
 	if err != nil {
-		var es interp.ExitStatus
-		if errors.As(err, &es) {
+		if es, ok := errors.AsType[interp.ExitStatus](err); ok {
 			exitCode = int(es)
 		} else {
 			t.Fatalf("unexpected error: %v", err)

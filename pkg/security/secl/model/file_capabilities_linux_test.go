@@ -42,7 +42,7 @@ func TestFileCapabilitiesBinary(t *testing.T) {
 }
 
 func TestFileCapabilitiesBinaryShortBuffer(t *testing.T) {
-	for size := 0; size < FileCapabilitiesSize; size++ {
+	for size := range FileCapabilitiesSize {
 		data := make([]byte, size)
 		var caps FileCapabilities
 		_, err := caps.MarshalBinary(data)
@@ -60,9 +60,9 @@ func TestProcessFileCapabilitiesBinary(t *testing.T) {
 			Effective:   true,
 			Available:   true,
 		},
-		Comm:        "file-caps",
-		ExecTime:    time.Unix(10, 0),
-		Credentials: Credentials{UID: 123, CapPermitted: 1 << 10},
+		Comm:     "file-caps",
+		ExecTime: time.Unix(10, 0),
+		UID:      123, CapPermitted: 1 << 10,
 	}
 	procCache := make([]byte, ProcCacheEntrySize)
 	n, err := process.MarshalProcCache(procCache, time.Time{})

@@ -17,7 +17,6 @@ import (
 
 	"github.com/DataDog/datadog-agent/comp/core/workloadmeta/collectors/sbomutil"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 // TestImageSBOMListsCurrentRepoNames checks that an image SBOM goes out with
@@ -38,8 +37,8 @@ func testImageSBOMListsCurrentRepoNames(t *testing.T) {
 	img := graceImage(t, workloadmeta.Success)
 	scan := &cyclonedx_v1_4.Bom{
 		Metadata: &cyclonedx_v1_4.Metadata{Component: &cyclonedx_v1_4.Component{Properties: []*cyclonedx_v1_4.Property{
-			{Name: repoTagProperty, Value: pointer.Ptr(img.RepoTags[0])},
-			{Name: repoDigestProperty, Value: pointer.Ptr(img.RepoDigests[0])},
+			{Name: repoTagProperty, Value: new(img.RepoTags[0])},
+			{Name: repoDigestProperty, Value: new(img.RepoDigests[0])},
 		}}},
 		Components: shellPackages(),
 	}

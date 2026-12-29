@@ -514,7 +514,7 @@ func processPointerFields(t reflect.Type, name string, index []int) []processPoi
 		}
 		fieldName, fieldIndex := strings.TrimPrefix(name+"."+f.Name, "."), append(slices.Clone(index), i)
 		switch f.Type {
-		case reflect.TypeOf(&ProcessCacheEntry{}), reflect.TypeOf(&ProcessContext{}), reflect.TypeOf(&Process{}):
+		case reflect.TypeFor[*ProcessCacheEntry](), reflect.TypeFor[*ProcessContext](), reflect.TypeFor[*Process]():
 			fields = append(fields, processPointerField{fieldName, fieldIndex})
 		default:
 			if f.Type.Kind() == reflect.Struct {
@@ -539,7 +539,7 @@ func pointTo(v reflect.Value, entry *ProcessCacheEntry) {
 
 func TestEvent_DeepCopyKeepsEverySharedProcess(t *testing.T) {
 	var fields []processPointerField
-	for _, f := range processPointerFields(reflect.TypeOf(Event{}), "", nil) {
+	for _, f := range processPointerFields(reflect.TypeFor[Event](), "", nil) {
 		if f.name != "BaseEvent.ProcessCacheEntry" && f.name != "BaseEvent.ProcessContext" {
 			fields = append(fields, f)
 		}

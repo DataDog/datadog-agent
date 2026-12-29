@@ -109,7 +109,7 @@ func BenchmarkNormalizeTags(b *testing.B) {
 	for _, tagCount := range []int{5, 10, 20} {
 		b.Run(fmt.Sprintf("%d_tags", tagCount), func(b *testing.B) {
 			tags := make([]string, tagCount)
-			for i := 0; i < tagCount; i++ {
+			for i := range tagCount {
 				tags[i] = fmt.Sprintf("  tag%d:value  ", i)
 			}
 			b.ReportAllocs()

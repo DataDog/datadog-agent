@@ -413,6 +413,11 @@ func (bs *BaseSuite[Env]) reconcileEnv(targetProvisioners provisioners.Provision
 	logger := newTestLogger(bs.T())
 	ctx, cancel := bs.providerContext(createTimeout)
 	defer cancel()
+	if bs.env != nil {
+		// Tests already use the environment (UpdateEnv, BeforeTest): if the update fails, they must
+		// fail with that error rather than run against an environment destroyed and recreated.
+		ctx = provisioners.WithExistingEnv(ctx)
+	}
 
 	newEnv, newEnvFields, newEnvValues, err := environments.CreateEnv[Env]()
 	if err != nil {
@@ -773,7 +778,7 @@ func (bs *BaseSuite[Env]) registerPoolInstanceIfNeeded(env *Env) error {
 	}
 
 	v := reflect.ValueOf(env)
-	if v.Kind() != reflect.Ptr || v.IsNil() {
+	if v.Kind() != reflect.Pointer || v.IsNil() {
 		return nil
 	}
 	v = v.Elem()
@@ -781,12 +786,12 @@ func (bs *BaseSuite[Env]) registerPoolInstanceIfNeeded(env *Env) error {
 		return nil
 	}
 
-	for i := 0; i < v.NumField(); i++ {
-		field := v.Field(i)
+	for _, field := range v.Fields() {
+		field := field
 		if !field.CanInterface() {
 			continue
 		}
-		remoteHost, ok := field.Interface().(*testingcomponents.RemoteHost)
+		remoteHost, ok := reflect.TypeAssert[*testingcomponents.RemoteHost](field)
 		if !ok || remoteHost == nil {
 			continue
 		}
@@ -832,7 +837,7 @@ func (bs *BaseSuite[Env]) releasePoolInstanceForEnv(env *Env) {
 	}
 
 	v := reflect.ValueOf(env)
-	if v.Kind() != reflect.Ptr || v.IsNil() {
+	if v.Kind() != reflect.Pointer || v.IsNil() {
 		return
 	}
 	v = v.Elem()
@@ -840,12 +845,12 @@ func (bs *BaseSuite[Env]) releasePoolInstanceForEnv(env *Env) {
 		return
 	}
 
-	for i := 0; i < v.NumField(); i++ {
-		field := v.Field(i)
+	for _, field := range v.Fields() {
+		field := field
 		if !field.CanInterface() {
 			continue
 		}
-		remoteHost, ok := field.Interface().(*testingcomponents.RemoteHost)
+		remoteHost, ok := reflect.TypeAssert[*testingcomponents.RemoteHost](field)
 		if !ok || remoteHost == nil || remoteHost.PoolInstanceID == "" {
 			continue
 		}
@@ -894,7 +899,7 @@ func (bs *BaseSuite[Env]) SaveCoverage(coverageDir string) error {
 
 func (bs *BaseSuite[Env]) attachMetadataToCoverage(coverageDir string) {
 
-	rootTestName := strings.Split(bs.T().Name(), "/")[0]
+	rootTestName, _, _ := strings.Cut(bs.T().Name(), "/")
 	if _, err := os.Stat(filepath.Join(coverageDir, strings.ToLower(rootTestName))); os.IsNotExist(err) {
 		utils.Logf(bs.T(), "WARNING: Coverage folder %s does not exist", filepath.Join(coverageDir, strings.ToLower(rootTestName)))
 		return

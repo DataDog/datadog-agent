@@ -13,53 +13,37 @@ import manager "github.com/DataDog/ebpf-manager"
 func getRenameProbes(fentry bool) []*manager.Probe {
 	var renameProbes = []*manager.Probe{
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_vfs_rename",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_vfs_rename",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_do_renameat2",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_do_renameat2",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "rethook_do_renameat2",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "rethook_do_renameat2",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_filename_renameat2",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_filename_renameat2",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "rethook_filename_renameat2",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "rethook_filename_renameat2",
 		},
 	}
 
 	renameProbes = append(renameProbes, ExpandSyscallProbes(&manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID: SecurityAgentUID,
-		},
+		UID:             SecurityAgentUID,
 		SyscallFuncName: "rename",
 	}, fentry, EntryAndExit)...)
 	renameProbes = append(renameProbes, ExpandSyscallProbes(&manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID: SecurityAgentUID,
-		},
+		UID:             SecurityAgentUID,
 		SyscallFuncName: "renameat",
 	}, fentry, EntryAndExit)...)
 	renameProbes = append(renameProbes, ExpandSyscallProbes(&manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID: SecurityAgentUID,
-		},
+		UID:             SecurityAgentUID,
 		SyscallFuncName: "renameat2",
 	}, fentry, EntryAndExit)...)
 	return renameProbes
