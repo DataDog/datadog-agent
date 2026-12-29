@@ -219,11 +219,113 @@ static bool __attribute__((always_inline)) is_cgroup_excluded_by_mask(u32 pid, u
     return excluded != NULL && (*excluded & mask) != 0;
 }
 
-static bool __attribute__((always_inline)) is_open_sample_cgroup_excluded(u32 pid, u64 syscall_pid_tgid) {
+#define OPEN_SAMPLE_SKIP      0
+#define OPEN_SAMPLE_ALL       1
+#define OPEN_SAMPLE_SBOM_ONLY 2
+
+#define TAIL3(a, b, c) (((u32)(a) << 16) | ((u32)(b) << 8) | (u32)(c))
+
+static u8 __attribute__((always_inline)) open_sample_mode(u32 pid, u64 syscall_pid_tgid) {
     u64 sbom_open_usage_mask = 0;
     LOAD_CONSTANT("sbom_open_usage_mask", sbom_open_usage_mask);
-    u8 mask = (EXCLUDED_CGROUP_HOST | EXCLUDED_CGROUP_PROFILE) & ~(u8)sbom_open_usage_mask;
-    return is_cgroup_excluded_by_mask(pid, syscall_pid_tgid, mask);
+
+    u64 v2_enabled = is_security_profile_v2_enabled();
+    u8 skip_mask = (EXCLUDED_CGROUP_HOST | EXCLUDED_CGROUP_PROFILE) & ~(u8)sbom_open_usage_mask;
+    u8 flags = 0;
+    if (skip_mask != 0 || (v2_enabled && sbom_open_usage_mask != 0)) {
+        u64 cgroup_id = resolve_sample_cgroup_id(pid, syscall_pid_tgid);
+        if (cgroup_id != 0) {
+            u8 *excluded = bpf_map_lookup_elem(&excluded_cgroups, &cgroup_id);
+            if (excluded != NULL) {
+                flags = *excluded;
+            }
+        }
+    }
+
+    if ((flags & skip_mask) != 0) {
+        return OPEN_SAMPLE_SKIP;
+    }
+
+    if (!v2_enabled || (flags & (EXCLUDED_CGROUP_HOST | EXCLUDED_CGROUP_PROFILE)) != 0) {
+        if (sbom_open_usage_mask == 0) {
+            return OPEN_SAMPLE_SKIP;
+        }
+        return OPEN_SAMPLE_SBOM_ONLY;
+    }
+
+    return OPEN_SAMPLE_ALL;
+}
+
+static bool __attribute__((always_inline)) is_sbom_open_candidate(struct dentry *dentry, struct file_t *file, struct syscall_cache_t *syscall) {
+    if (syscall != NULL && ((syscall->open.flags & O_PATH) || (syscall->open.flags & O_ACCMODE) == O_WRONLY)) {
+        return false;
+    }
+
+    u16 mode = file->metadata.mode;
+    u16 kind = mode & S_IFMT;
+    if (kind != 0 && kind != S_IFREG) {
+        return false;
+    }
+    if ((mode & 0111) != 0) {
+        return true;
+    }
+
+    u32 len = get_dentry_name_len(dentry);
+    if (len == 0) {
+        return true;
+    }
+    if (len < 3) {
+        return false;
+    }
+
+    const char *name = get_dentry_name_ptr(dentry);
+    if (name == NULL) {
+        return true;
+    }
+
+    unsigned char tail[3] = {0};
+    bpf_probe_read(tail, sizeof(tail), (void *)name + len - sizeof(tail));
+
+    if ((tail[0] >= '0' && tail[0] <= '9') ||
+        (tail[1] >= '0' && tail[1] <= '9') ||
+        (tail[2] >= '0' && tail[2] <= '9')) {
+        return true;
+    }
+
+    u32 t3 = TAIL3(tail[0], tail[1], tail[2]);
+    switch (t3) {
+    case TAIL3('.', 'p', 'y'):
+    case TAIL3('p', 'y', 'c'):
+    case TAIL3('p', 'y', 'o'):
+    case TAIL3('.', 'p', 'l'):
+    case TAIL3('.', 'p', 'm'):
+    case TAIL3('.', 'r', 'b'):
+    case TAIL3('.', 'j', 's'):
+    case TAIL3('m', 'j', 's'):
+    case TAIL3('c', 'j', 's'):
+    case TAIL3('o', 'd', 'e'):
+    case TAIL3('j', 'a', 'r'):
+    case TAIL3('w', 'a', 'r'):
+    case TAIL3('e', 'a', 'r'):
+    case TAIL3('e', 'g', 'g'):
+    case TAIL3('a', 's', 's'):
+    case TAIL3('l', 'u', 'a'):
+    case TAIL3('p', 'h', 'p'):
+    case TAIL3('h', 'a', 'r'):
+    case TAIL3('t', 'c', 'l'):
+    case TAIL3('.', 's', 'h'):
+    case TAIL3('e', 'a', 'm'):
+    case TAIL3('d', 'l', 'l'):
+    case TAIL3('a', 's', 'm'):
+    case TAIL3('.', 'k', 'o'):
+    case TAIL3('.', 'g', 'z'):
+    case TAIL3('.', 'x', 'z'):
+    case TAIL3('z', 's', 't'):
+    case TAIL3('.', 's', 'o'):
+        return true;
+    default:
+        return false;
+    }
 }
 
 // approve_bind_connect_sample dedups bind/connect endpoints via the provided LRU map:
@@ -655,7 +757,11 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_open_sample(str
         return DISCARDED;
     }
 
-    if (is_open_sample_cgroup_excluded(pid, syscall_pid_tgid)) {
+    u8 sample_mode = open_sample_mode(pid, syscall_pid_tgid);
+    if (sample_mode == OPEN_SAMPLE_SKIP) {
+        return DISCARDED;
+    }
+    if (sample_mode == OPEN_SAMPLE_SBOM_ONLY && !is_sbom_open_candidate(dentry, file, syscall)) {
         return DISCARDED;
     }
 

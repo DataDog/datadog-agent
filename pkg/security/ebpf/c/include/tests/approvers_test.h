@@ -347,6 +347,126 @@ int test_open_sample_excluded() {
     return 1;
 }
 
+struct mock_dentry_t {
+    void *d_sb;
+    u32 hash;
+    u32 len;
+    const char *name;
+};
+
+SEC("test/open_sample_sbom_filter")
+int test_open_sample_sbom_filter() {
+    u32 selector_key = EVENT_SAMPLE_MONITOR_KEY;
+    u32 zero = 0;
+    bpf_map_update_elem(&buffer_selector, &selector_key, &zero, BPF_ANY);
+
+    u32 pid = bpf_get_current_pid_tgid() >> 32;
+    struct path_key_t proc_path = { .ino = 111, .mount_id = 1 };
+    bpf_map_update_elem(&pid_path_keys, &pid, &proc_path, BPF_ANY);
+
+    u64 allowed_cgroup = 9001;
+    u64 host_cgroup = 9002;
+    u8 host_flag = EXCLUDED_CGROUP_HOST;
+    bpf_map_update_elem(&excluded_cgroups, &host_cgroup, &host_flag, BPF_ANY);
+
+    u32 syscall_scratch_key = 1;
+    struct syscall_cache_t *syscall = bpf_map_lookup_elem(&process_event_gen, &syscall_scratch_key);
+    assert_not_zero(syscall != NULL, "process_event_gen scratch slot missing");
+    __builtin_memset(syscall, 0, sizeof(*syscall));
+    syscall->type = EVENT_OPEN;
+    syscall->open.flags = O_RDONLY;
+
+    u64 dummy_sb = 0;
+    char name_yaml[] = "conf.yaml";
+    char name_default[] = "conf.yaml.default";
+    char name_short[] = "ab";
+    char name_py[] = "sbom_import.py";
+    char name_pyc[] = "__init__.cpython-313.pyc";
+    char name_jar[] = "jmxfetch.jar";
+    char name_so[] = "libssl.so.1.0.2k";
+    char name_bin[] = "true";
+
+    struct mock_dentry_t d = { .d_sb = &dummy_sb };
+    struct file_t file = { .path_key = { .ino = 3001, .mount_id = 1 } };
+
+    // On a host-excluded cgroup (SBOM-only mode), directories, write-only/O_PATH opens,
+    // and non-code regular files must be skipped before consuming sampling tokens.
+    set_test_pid_cgroup(pid, 20, host_cgroup);
+
+    d.name = name_py;
+    d.len = sizeof(name_py) - 1;
+    file.metadata.mode = S_IFDIR | 0755;
+    file.path_key.ino = 3001;
+    assert_equals(approve_open_sample((struct dentry *)&d, &file, syscall), DISCARDED, "directory must be discarded in sbom-only mode");
+
+    file.metadata.mode = S_IFREG | 0644;
+    syscall->open.flags = O_WRONLY;
+    file.path_key.ino = 3002;
+    assert_equals(approve_open_sample((struct dentry *)&d, &file, syscall), DISCARDED, "O_WRONLY open must be discarded in sbom-only mode");
+
+    syscall->open.flags = O_PATH;
+    file.path_key.ino = 3003;
+    assert_equals(approve_open_sample((struct dentry *)&d, &file, syscall), DISCARDED, "O_PATH open must be discarded in sbom-only mode");
+
+    syscall->open.flags = O_RDONLY;
+    d.name = name_yaml;
+    d.len = sizeof(name_yaml) - 1;
+    file.path_key.ino = 3004;
+    assert_equals(approve_open_sample((struct dentry *)&d, &file, syscall), DISCARDED, "conf.yaml must be discarded in sbom-only mode");
+
+    d.name = name_default;
+    d.len = sizeof(name_default) - 1;
+    file.path_key.ino = 3005;
+    assert_equals(approve_open_sample((struct dentry *)&d, &file, syscall), DISCARDED, "conf.yaml.default must be discarded in sbom-only mode");
+
+    d.name = name_short;
+    d.len = sizeof(name_short) - 1;
+    file.path_key.ino = 3006;
+    assert_equals(approve_open_sample((struct dentry *)&d, &file, syscall), DISCARDED, "short non-exec name must be discarded in sbom-only mode");
+
+    u32 open_key = EVENT_OPEN;
+    struct event_sample_stats_t *open_stats = bpf_map_lookup_elem(&fb_event_sample_stats, &open_key);
+    assert_not_zero(open_stats != NULL, "fb_event_sample_stats open entry missing");
+    assert_equals(open_stats->events_total, 0, "sbom-filtered opens must not increment total");
+
+    d.name = name_py;
+    d.len = sizeof(name_py) - 1;
+    file.path_key.ino = 3007;
+    assert_equals(approve_open_sample((struct dentry *)&d, &file, syscall), SAMPLED, ".py file must be sampled in sbom-only mode");
+
+    d.name = name_pyc;
+    d.len = sizeof(name_pyc) - 1;
+    file.path_key.ino = 3008;
+    assert_equals(approve_open_sample((struct dentry *)&d, &file, syscall), SAMPLED, ".pyc file must be sampled in sbom-only mode");
+
+    d.name = name_jar;
+    d.len = sizeof(name_jar) - 1;
+    file.path_key.ino = 3009;
+    assert_equals(approve_open_sample((struct dentry *)&d, &file, syscall), SAMPLED, ".jar file must be sampled in sbom-only mode");
+
+    d.name = name_so;
+    d.len = sizeof(name_so) - 1;
+    file.path_key.ino = 3010;
+    assert_equals(approve_open_sample((struct dentry *)&d, &file, syscall), SAMPLED, "versioned .so file must be sampled in sbom-only mode");
+
+    d.name = name_bin;
+    d.len = sizeof(name_bin) - 1;
+    file.metadata.mode = S_IFREG | 0755;
+    file.path_key.ino = 3011;
+    assert_equals(approve_open_sample((struct dentry *)&d, &file, syscall), SAMPLED, "executable file must be sampled in sbom-only mode");
+
+    // On an allowed v2 profile cgroup, non-code files are still sampled when v2 is enabled.
+    set_test_pid_cgroup(pid, 21, allowed_cgroup);
+    d.name = name_yaml;
+    d.len = sizeof(name_yaml) - 1;
+    file.metadata.mode = S_IFREG | 0644;
+    file.path_key.ino = 3012;
+    enum SYSCALL_STATE want_allowed_yaml = is_security_profile_v2_enabled() ? SAMPLED : DISCARDED;
+    assert_equals(approve_open_sample((struct dentry *)&d, &file, syscall), want_allowed_yaml, "allowed cgroup non-code open should follow v2 state");
+
+    return 1;
+}
+
 #if USE_RING_BUFFER == 1
 SEC("test/static_sampling_admission")
 int test_static_sampling_admission() {

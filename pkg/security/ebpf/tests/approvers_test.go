@@ -85,6 +85,7 @@ func TestOpenSampleExcluded(t *testing.T) {
 				}
 			}
 			constants := map[string]uint64{
+				"security_profile_v2_enabled": 1,
 				"event_sampling_open_enabled": 1,
 				"sbom_open_usage_mask":        tc.sbomMask,
 			}
@@ -117,6 +118,65 @@ func TestOpenSampleExcluded(t *testing.T) {
 			})
 			var ctx baloum.StdContext
 			code, err := vm.RunProgram(&ctx, "test/open_sample_excluded")
+			if err != nil || code != 1 {
+				t.Fatalf("unexpected error: %v, %d", err, code)
+			}
+		})
+	}
+}
+
+func TestOpenSampleSBOMFilter(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		v2Enabled uint64
+	}{
+		{"sbom_only_no_v2", 0},
+		{"sbom_and_v2", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := loadColSpec(t)
+			for _, mapName := range []string{"open_samples", "open_sample_pid_limiters", "pid_path_keys", "excluded_cgroups", "pid_cache", "proc_cache"} {
+				if m, ok := spec.Maps[mapName]; ok {
+					m.MaxEntries = 16
+				}
+			}
+			constants := map[string]uint64{
+				"security_profile_v2_enabled": tc.v2Enabled,
+				"event_sampling_open_enabled": 1,
+				"sbom_open_usage_mask":        (1 << 0) | (1 << 1),
+				"dentry_d_name_offset":        8,
+				"qstr_len_offset":             4,
+				"qstr_name_offset":            8,
+			}
+			for _, progSpec := range spec.Programs {
+				for i := range progSpec.Instructions {
+					if ins := &progSpec.Instructions[i]; ins.IsConstantLoad(asm.DWord) {
+						if val, ok := constants[ins.Reference()]; ok {
+							ins.Constant = int64(val)
+						}
+					}
+				}
+			}
+
+			vm := baloum.NewVM(spec, baloum.Opts{
+				Logger: &testLogger{t: t, trace: trace},
+				RawFncs: map[asm.BuiltinFunc]func(*baloum.VM, *asm.Instruction) error{
+					asm.FnGetPrandomU32: func(vm *baloum.VM, _ *asm.Instruction) error {
+						ret := baloum.RawContext{Regs: vm.Regs()}
+						ret.Regs[asm.R0] = 0x12345678
+						ret.SetRegs(vm)
+						return nil
+					},
+					asm.FnGetCurrentComm: func(vm *baloum.VM, _ *asm.Instruction) error {
+						ret := baloum.RawContext{Regs: vm.Regs()}
+						ret.Regs[asm.R0] = 0
+						ret.SetRegs(vm)
+						return nil
+					},
+				},
+			})
+			var ctx baloum.StdContext
+			code, err := vm.RunProgram(&ctx, "test/open_sample_sbom_filter")
 			if err != nil || code != 1 {
 				t.Fatalf("unexpected error: %v, %d", err, code)
 			}
