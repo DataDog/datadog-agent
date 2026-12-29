@@ -54,15 +54,15 @@ var (
 	metricsQueryValidityPeriod int64
 )
 
-// NewDatadogMetricProvider configures and returns a new datadogMetricProvider
-func NewDatadogMetricProvider(ctx context.Context, apiCl *apiserver.APIClient, datadogClient datadogclient.Component, hpaGVR schema.GroupVersionResource) (provider.ExternalMetricsProvider, error) {
+// NewDatadogMetricProvider configures and returns a new datadogMetricProvider, and a channel closed once its store is populated
+func NewDatadogMetricProvider(ctx context.Context, apiCl *apiserver.APIClient, datadogClient datadogclient.Component, hpaGVR schema.GroupVersionResource) (provider.ExternalMetricsProvider, <-chan struct{}, error) {
 	if apiCl == nil {
-		return nil, errors.New("Impossible to create DatadogMetricProvider without valid APIClient")
+		return nil, nil, errors.New("Impossible to create DatadogMetricProvider without valid APIClient")
 	}
 
 	le, err := leaderelection.GetLeaderEngine()
 	if err != nil {
-		return nil, fmt.Errorf("Unable to create DatadogMetricProvider as LeaderElection failed with: %v", err)
+		return nil, nil, fmt.Errorf("Unable to create DatadogMetricProvider as LeaderElection failed with: %v", err)
 	}
 
 	aggregator := pkgconfigsetup.Datadog().GetString("external_metrics.aggregator")
@@ -87,7 +87,7 @@ func NewDatadogMetricProvider(ctx context.Context, apiCl *apiserver.APIClient, d
 	// Start MetricsRetriever, only leader will do refresh metrics
 	metricsRetriever, err := NewMetricsRetriever(refreshPeriod, metricsMaxAge, autoscalers.NewProcessor(datadogClient), le.IsLeader, &provider.store, splitBatchBackoffOnErrors)
 	if err != nil {
-		return nil, fmt.Errorf("Unable to create DatadogMetricProvider as MetricsRetriever failed with: %v", err)
+		return nil, nil, fmt.Errorf("Unable to create DatadogMetricProvider as MetricsRetriever failed with: %v", err)
 	}
 	go metricsRetriever.Run(ctx.Done())
 
@@ -95,7 +95,7 @@ func NewDatadogMetricProvider(ctx context.Context, apiCl *apiserver.APIClient, d
 	var autoscalerAutogenLabelSelector labels.Selector
 	autoscalerAutogenLabelSelector, err = labels.Parse(selectorStr)
 	if err != nil {
-		return nil, fmt.Errorf("unable to parse external_metrics_provider.autoscaler_autogen_label_selector %q: %v", selectorStr, err)
+		return nil, nil, fmt.Errorf("unable to parse external_metrics_provider.autoscaler_autogen_label_selector %q: %v", selectorStr, err)
 	}
 	if selectorStr != "" {
 		log.Infof("Autoscaler autogen label selector configured: %s", selectorStr)
@@ -122,13 +122,13 @@ func NewDatadogMetricProvider(ctx context.Context, apiCl *apiserver.APIClient, d
 		&provider.store,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("Unabled to create DatadogMetricProvider as AutoscalerWatcher failed with: %v", err)
+		return nil, nil, fmt.Errorf("Unabled to create DatadogMetricProvider as AutoscalerWatcher failed with: %v", err)
 	}
 
 	// We shift controller refresh period from retrieverRefreshPeriod to maximize the probability to have new data from DD
 	controller, err := NewDatadogMetricController(apiCl.DynamicCl, apiCl.DynamicInformerFactory, le.IsLeader, &provider.store)
 	if err != nil {
-		return nil, fmt.Errorf("Unable to create DatadogMetricProvider as DatadogMetric Controller failed with: %v", err)
+		return nil, nil, fmt.Errorf("Unable to create DatadogMetricProvider as DatadogMetric Controller failed with: %v", err)
 	}
 
 	// Start informers & controllers (informers can be started multiple times)
@@ -138,7 +138,7 @@ func NewDatadogMetricProvider(ctx context.Context, apiCl *apiserver.APIClient, d
 	go autoscalerWatcher.Run(ctx.Done())
 	go controller.Run(ctx, numWorkers)
 
-	return provider, nil
+	return provider, controller.StoreSynced(), nil
 }
 
 // GetExternalMetric returns the value of a metric for a given namespace and metric selector
