@@ -19,6 +19,7 @@ linters:
     - govet                     # Vet examines Go source code and reports suspicious constructs, such as Printf calls whose arguments do not align with the format string
     - ineffassign               # Detects when assignments to existing variables are not used
     - misspell                  # Finds commonly misspelled English words in comments
+    - modernize                 # Suggests modern Go language and library features
     - perfsprint                # replace uses of fmt.Sprintf and fmt.Errorf with better (both in CPU and memory) alternatives
     - revive                    # Revive is a replacement for golint, a coding style checker
     - staticcheck               # staticcheck is a go vet on steroids, applying a ton of static analysis checks
@@ -27,6 +28,10 @@ linters:
     # TODO: Re-enable this rule once we have migrated to t.Context() over context.Background()/TODO() in tests and types
     # - usetesting                # Enforces t.Context() over context.Background()/TODO() in tests
   settings:
+    modernize:
+      disable:
+        - any # Keep interface{} to any conversions out of this rollout.
+        - testingcontext # Track t.Context() conversions separately.
     depguard:
       rules:
         main:
