@@ -5,7 +5,7 @@
 
 //go:build windows
 
-// Package vdisessionsimpl collects Windows session events for VDI sessions; only AWS WorkSpaces Personal is supported.
+// Package vdisessionsimpl collects Windows session events for AWS WorkSpaces.
 package vdisessionsimpl
 
 import (
@@ -30,6 +30,7 @@ import (
 
 const (
 	enabledKey = "vdi_sessions.enabled"
+	productKey = "vdi_sessions.product"
 	stateKey   = "vdi_sessions:state"
 )
 
@@ -74,6 +75,11 @@ func newComponent(reqs Requires, bootTime func() (uint64, error), agentAccount f
 	if !reqs.Config.GetBool(enabledKey) {
 		return result
 	}
+	product := reqs.Config.GetString(productKey)
+	if product != lifecycleevents.ProductWorkSpaces {
+		reqs.Log.Warn("WorkSpaces lifecycle events: vdi_sessions.product must be workspaces; session events disabled")
+		return result
+	}
 	fwd, ok := reqs.EventPlatform.Get()
 	if !ok {
 		reqs.Log.Warn("WorkSpaces lifecycle events: event forwarder unavailable")
@@ -88,7 +94,7 @@ func newComponent(reqs Requires, bootTime func() (uint64, error), agentAccount f
 			ctx, cancel = context.WithCancel(context.Background())
 			go func() {
 				defer close(done)
-				run(ctx, reqs, bootTime, agentAccount, source, fwd)
+				run(ctx, reqs, product, bootTime, agentAccount, source, fwd)
 			}()
 			return nil
 		},
@@ -105,7 +111,7 @@ func newComponent(reqs Requires, bootTime func() (uint64, error), agentAccount f
 	return result
 }
 
-func run(ctx context.Context, reqs Requires, bootTime func() (uint64, error), agentAccount func() (string, error), source observationSource, fwd eventplatform.Forwarder) {
+func run(ctx context.Context, reqs Requires, product string, bootTime func() (uint64, error), agentAccount func() (string, error), source observationSource, fwd eventplatform.Forwarder) {
 	hostname, err := reqs.Hostname.Get(ctx)
 	if err != nil || hostname == "" {
 		reqs.Log.Warn("WorkSpaces lifecycle events: hostname unavailable")
@@ -162,7 +168,7 @@ func run(ctx context.Context, reqs Requires, bootTime func() (uint64, error), ag
 		switch {
 		case err == nil:
 			eventType, err := tracker.Process(o, func(ev lifecycleevents.Event) error {
-				return lifecycleevents.Submit(fwd, hostname, ev)
+				return lifecycleevents.Submit(fwd, hostname, product, ev)
 			})
 			if err != nil && dropWarnings.Allow() {
 				reqs.Log.Warnf("WorkSpaces lifecycle events: could not enqueue %s; event dropped", eventType)

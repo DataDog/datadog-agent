@@ -55,7 +55,7 @@ func TestSubmitWorkSpacesFixtures(t *testing.T) {
 	assertNoRawData(t, raw)
 	fwd := eventplatformimpl.NewNoopEventPlatformForwarder(nil)
 	for _, f := range fixtures {
-		require.NoError(t, Submit(fwd, fixtureHost, f.Event))
+		require.NoError(t, Submit(fwd, fixtureHost, ProductWorkSpaces, f.Event))
 	}
 	queues := fwd.Purge()
 	for eventType, msgs := range queues {
@@ -83,11 +83,11 @@ func TestSubmitWorkSpacesFixtures(t *testing.T) {
 			require.Equal(t, "s-fixture-1", vdi["session_uid"])
 		}
 		if i == 1 {
-			require.Equal(t, "WorkSpaces Personal: Session state updated", attrs["title"])
+			require.Equal(t, "WorkSpaces: Session state updated", attrs["title"])
 			require.Equal(t, "Session state updated on fixture-host.", attrs["message"])
 		} else {
 			detail := "Windows session " + fixtures[i].SessionUID
-			require.Equal(t, "WorkSpaces Personal "+wantTypes[i], attrs["title"])
+			require.Equal(t, "WorkSpaces: "+wantTypes[i], attrs["title"])
 			require.Equal(t, wantTypes[i]+": "+detail, attrs["message"])
 		}
 	}
@@ -134,7 +134,7 @@ func decodePayload(t *testing.T, body []byte) (map[string]any, map[string]any) {
 	}
 	require.Equal(t, float64(1), vdi["schema_version"])
 	require.Equal(t, "aws", vdi["provider"])
-	require.Equal(t, "workspaces_personal", vdi["product"])
+	require.Equal(t, "workspaces", vdi["product"])
 	return attrs, vdi
 }
 
@@ -191,7 +191,7 @@ func TestSessionActionText(t *testing.T) {
 					ev := fixtures[0].Event
 					ev.Action, ev.EventType, ev.User = action.id, action.eventType, tc.user
 					ev.SessionFields = &SessionFields{ConnectionState: action.state}
-					body, err := BuildPayload(fixtureHost, ev)
+					body, err := BuildPayload(fixtureHost, ProductWorkSpaces, ev)
 					require.NoError(t, err)
 					assertNoRawData(t, body)
 					attrs, vdi := decodePayload(t, body)
@@ -209,7 +209,7 @@ func TestSessionActionText(t *testing.T) {
 						}
 						require.Equal(t, wantUser, object(t, vdi, "user"))
 					}
-					require.Equal(t, "WorkSpaces Personal: "+summary, attrs["title"])
+					require.Equal(t, "WorkSpaces: "+summary, attrs["title"])
 					require.Equal(t, summary+" on fixture-host.", attrs["message"])
 					require.Equal(t, action.eventType, vdi["event_type"])
 					require.Equal(t, ev.SessionUID, vdi["session_uid"])
@@ -230,14 +230,14 @@ func TestInconsistentSessionActionsDoNotChangeText(t *testing.T) {
 		action         string
 		title, message string
 	}{
-		{"wrong event type", 0, ActionReconnected, "WorkSpaces Personal session.started", "session.started: Windows session s-fixture-1"},
-		{"wrong connection state", 1, ActionDisconnected, "WorkSpaces Personal: Session state updated", "Session state updated on fixture-host."},
-		{"inferred end", 4, ActionSignedOut, "WorkSpaces Personal session.ended", "session.ended: Windows session s-fixture-2"},
+		{"wrong event type", 0, ActionReconnected, "WorkSpaces: session.started", "session.started: Windows session s-fixture-1"},
+		{"wrong connection state", 1, ActionDisconnected, "WorkSpaces: Session state updated", "Session state updated on fixture-host."},
+		{"inferred end", 4, ActionSignedOut, "WorkSpaces: session.ended", "session.ended: Windows session s-fixture-2"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ev := fixtures[tc.index].Event
 			ev.Action = tc.action
-			body, err := BuildPayload(fixtureHost, ev)
+			body, err := BuildPayload(fixtureHost, ProductWorkSpaces, ev)
 			require.NoError(t, err)
 			attrs, _ := decodePayload(t, body)
 			require.Equal(t, tc.title, attrs["title"])
@@ -270,7 +270,7 @@ func TestValidateAccount(t *testing.T) {
 func TestAccountAlphabetDoesNotApplyToOtherFields(t *testing.T) {
 	fixtures, _ := loadFixtures(t)
 	ev := fixtures[0].Event
-	_, err := BuildPayload("Alice Smith", ev)
+	_, err := BuildPayload("Alice Smith", ProductWorkSpaces, ev)
 	require.EqualError(t, err, "invalid host")
 	ev.SessionUID = "Alice Smith"
 	require.EqualError(t, ev.Validate(), "invalid session_uid")
@@ -288,7 +288,7 @@ func TestDisplayTimeQuality(t *testing.T) {
 	} {
 		ev := fixtures[tc.fixture].Event
 		t.Run(ev.TimeQuality, func(t *testing.T) {
-			body, err := BuildPayload(fixtureHost, ev)
+			body, err := BuildPayload(fixtureHost, ProductWorkSpaces, ev)
 			require.NoError(t, err)
 			attrs, vdi := decodePayload(t, body)
 			require.Equal(t, tc.timestamp, attrs["timestamp"])
@@ -336,7 +336,7 @@ func TestRejectInvalidEvents(t *testing.T) {
 			ev := fixtures[0].Event
 			tc.mutate(&ev)
 			fwd := &recordingForwarder{}
-			require.Error(t, Submit(fwd, fixtureHost, ev))
+			require.Error(t, Submit(fwd, fixtureHost, ProductWorkSpaces, ev))
 			require.Zero(t, fwd.calls)
 			require.Zero(t, fwd.blockingCalls)
 		})
@@ -389,7 +389,7 @@ func TestRejectRawValuesInTextFields(t *testing.T) {
 				require.ErrorContains(t, err, "invalid "+name)
 				require.NotContains(t, err.Error(), tc.value)
 			}
-			_, err := BuildPayload(tc.value, fixtures[0].Event)
+			_, err := BuildPayload(tc.value, ProductWorkSpaces, fixtures[0].Event)
 			require.ErrorContains(t, err, "invalid host")
 			require.NotContains(t, err.Error(), tc.value)
 		})
@@ -408,7 +408,7 @@ func TestAcceptNormalizedTextFields(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ev := fixtures[0].Event
 			ev.SessionUID = tc.value
-			_, err := BuildPayload(tc.value, ev)
+			_, err := BuildPayload(tc.value, ProductWorkSpaces, ev)
 			require.NoError(t, err)
 		})
 	}
@@ -424,7 +424,7 @@ func TestSubmitRejectsEmbeddedIdentifiers(t *testing.T) {
 			ev := fixtures[0].Event
 			ev.SessionUID = tc.value
 			fwd := &recordingForwarder{}
-			err := Submit(fwd, fixtureHost, ev)
+			err := Submit(fwd, fixtureHost, ProductWorkSpaces, ev)
 			require.Zero(t, fwd.calls)
 			require.Zero(t, fwd.blockingCalls)
 			require.EqualError(t, err, "build VDI lifecycle event: invalid session_uid")
@@ -435,9 +435,9 @@ func TestSubmitRejectsEmbeddedIdentifiers(t *testing.T) {
 func TestSubmitFullChannelAndResubmission(t *testing.T) {
 	fixtures, _ := loadFixtures(t)
 	ev := fixtures[0].Event
-	body, err := BuildPayload(fixtureHost, ev)
+	body, err := BuildPayload(fixtureHost, ProductWorkSpaces, ev)
 	require.NoError(t, err)
-	repeated, err := BuildPayload(fixtureHost, ev)
+	repeated, err := BuildPayload(fixtureHost, ProductWorkSpaces, ev)
 	require.NoError(t, err)
 	require.Equal(t, body, repeated)
 
@@ -445,7 +445,7 @@ func TestSubmitFullChannelAndResubmission(t *testing.T) {
 	const limit = 10000
 	accepted := 0
 	for ; accepted < limit; accepted++ {
-		err = Submit(fwd, fixtureHost, ev)
+		err = Submit(fwd, fixtureHost, ProductWorkSpaces, ev)
 		if err != nil {
 			break
 		}
@@ -455,7 +455,7 @@ func TestSubmitFullChannelAndResubmission(t *testing.T) {
 	require.ErrorContains(t, err, "channel is full")
 	before := fwd.Purge()[eventplatform.EventTypeEventManagement]
 	require.Len(t, before, accepted)
-	require.NoError(t, Submit(fwd, fixtureHost, ev))
+	require.NoError(t, Submit(fwd, fixtureHost, ProductWorkSpaces, ev))
 	after := fwd.Purge()[eventplatform.EventTypeEventManagement]
 	require.Len(t, after, 1)
 	require.Equal(t, before[0].GetContent(), after[0].GetContent())
@@ -487,7 +487,7 @@ func (*recordingForwarder) Purge() map[string][]*message.Message { return nil }
 func TestSubmitSurfacesForwarderErrorViaNonBlockingEnqueue(t *testing.T) {
 	fixtures, _ := loadFixtures(t)
 	fwd := &recordingForwarder{err: errors.New("fixture send failure")}
-	require.ErrorIs(t, Submit(fwd, fixtureHost, fixtures[0].Event), fwd.err)
+	require.ErrorIs(t, Submit(fwd, fixtureHost, ProductWorkSpaces, fixtures[0].Event), fwd.err)
 	require.Equal(t, 1, fwd.calls)
 	require.Equal(t, eventplatform.EventTypeEventManagement, fwd.eventType)
 	require.Zero(t, fwd.blockingCalls)

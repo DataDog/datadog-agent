@@ -10,6 +10,9 @@ import (
 	"time"
 )
 
+// ProductWorkSpaces is the product reported for AWS WorkSpaces session events.
+const ProductWorkSpaces = "workspaces"
+
 type payload struct {
 	Data eventData `json:"data"`
 }
@@ -52,7 +55,7 @@ type vdiPayload struct {
 }
 
 // BuildPayload wraps a validated VDI v1 event in an Event Management v2 envelope.
-func BuildPayload(host string, ev Event) ([]byte, error) {
+func BuildPayload(host, product string, ev Event) ([]byte, error) {
 	if err := validateToken("host", host, true); err != nil {
 		return nil, err
 	}
@@ -85,7 +88,7 @@ func BuildPayload(host string, ev Event) ([]byte, error) {
 				Custom: customAttributes{VDI: vdiPayload{
 					SchemaVersion: 1,
 					Provider:      "aws",
-					Product:       "workspaces_personal",
+					Product:       product,
 					Event:         ev,
 				}},
 			},
@@ -94,7 +97,7 @@ func BuildPayload(host string, ev Event) ([]byte, error) {
 }
 
 func eventText(host string, ev Event) (string, string) {
-	const prefix = "WorkSpaces Personal"
+	const prefix = "WorkSpaces: "
 	var action, neutral string
 	switch {
 	case ev.Action == ActionSignedIn && ev.EventType == "session.started":
@@ -122,7 +125,7 @@ func eventText(host string, ev Event) (string, string) {
 		summary = "Session state updated"
 	default:
 		detail := "Windows session " + ev.SessionUID
-		return prefix + " " + ev.EventType, ev.EventType + ": " + detail
+		return prefix + ev.EventType, ev.EventType + ": " + detail
 	}
-	return prefix + ": " + summary, summary + " on " + host + "."
+	return prefix + summary, summary + " on " + host + "."
 }

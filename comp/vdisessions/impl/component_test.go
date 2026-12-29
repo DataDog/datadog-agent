@@ -37,13 +37,6 @@ type hooks []compdef.Hook
 
 func (h *hooks) Append(hook compdef.Hook) { *h = append(*h, hook) }
 
-type testConfig struct {
-	config.Component
-	enabled bool
-}
-
-func (c testConfig) GetBool(key string) bool { return key == enabledKey && c.enabled }
-
 type testHostname struct{ hostname.Component }
 
 func (testHostname) Get(context.Context) (string, error) { return "fixture-host", nil }
@@ -69,10 +62,24 @@ func (l *testLog) Warnf(format string, args ...any) error {
 func TestDisabled(t *testing.T) {
 	var lc hooks
 	forwarder := eventplatformimpl.NewNoopEventPlatformForwarder(nil)
-	reqs := Requires{Config: testConfig{}, Lc: &lc, EventPlatform: testPlatform{forwarder}}
+	reqs := Requires{Config: config.NewMock(t), Lc: &lc, EventPlatform: testPlatform{forwarder}}
 	newComponent(reqs, nil, nil, nil)
 	require.Empty(t, lc)
 	require.Empty(t, forwarder.Purge()[eventplatform.EventTypeEventManagement])
+}
+
+func TestInvalidProductDisablesSessionEvents(t *testing.T) {
+	var lc hooks
+	logger := &testLog{}
+	forwarder := eventplatformimpl.NewNoopEventPlatformForwarder(nil)
+	cfg := config.NewMock(t)
+	cfg.SetInTest(enabledKey, true)
+	cfg.SetInTest("vdi_sessions.product", "workspaces_personal")
+	reqs := Requires{Config: cfg, Lc: &lc, EventPlatform: testPlatform{forwarder}, Log: logger}
+	newComponent(reqs, nil, nil, nil)
+	require.Empty(t, lc)
+	require.Empty(t, forwarder.Purge()[eventplatform.EventTypeEventManagement])
+	require.Equal(t, []string{"WorkSpaces lifecycle events: vdi_sessions.product must be workspaces; session events disabled"}, logger.warnings)
 }
 
 type dropFirst struct {
@@ -90,28 +97,33 @@ func (f *dropFirst) SendEventPlatformEvent(msg *message.Message, eventType strin
 
 func TestComponentCheckpointAndDrop(t *testing.T) {
 	for _, tc := range []struct {
-		name       string
-		newAccount string
-		err        error
+		name, product, newAccount string
+		err                       error
 	}{
-		{name: "known Agent account"},
+		{name: "default product"},
+		{name: "explicit product", product: "workspaces"},
 		{name: "Agent account lookup fails", err: errors.New("account-lookup-private-fixture-marker")},
 		{name: "Agent account changes to the cached user", newAccount: `.\ALICE`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			testComponentCheckpointAndDrop(t, tc.newAccount, tc.err)
+			testComponentCheckpointAndDrop(t, tc.product, tc.newAccount, tc.err)
 		})
 	}
 }
 
-func testComponentCheckpointAndDrop(t *testing.T, newAccount string, accountErr error) {
+func testComponentCheckpointAndDrop(t *testing.T, product, newAccount string, accountErr error) {
 	t.Helper()
-	configmock.New(t).SetInTest("run_path", t.TempDir())
+	cfg := config.NewMock(t)
+	cfg.SetInTest("run_path", t.TempDir())
+	cfg.SetInTest(enabledKey, true)
+	if product != "" {
+		cfg.SetInTest("vdi_sessions.product", product)
+	}
 	var lc hooks
 	logger := &testLog{}
 	fwd := &dropFirst{Forwarder: eventplatformimpl.NewNoopEventPlatformForwarder(nil)}
 	reqs := Requires{
-		Config: testConfig{enabled: true}, Lc: &lc, EventPlatform: testPlatform{fwd}, Hostname: testHostname{}, Log: logger,
+		Config: cfg, Lc: &lc, EventPlatform: testPlatform{fwd}, Hostname: testHostname{}, Log: logger,
 	}
 	record := func(id, seq int) []byte {
 		return []byte(fmt.Sprintf(`<Event><System>
@@ -123,7 +135,7 @@ func testComponentCheckpointAndDrop(t *testing.T, newAccount string, accountErr 
 	boot := func() (uint64, error) { return uint64(time.Date(2026, 1, 15, 8, 0, 0, 0, time.UTC).Unix()), nil }
 	const serviceAccount = `.\ddagentuser`
 	// Record the account even though the initial event cannot be enqueued.
-	run(t.Context(), reqs, boot, func() (string, error) { return serviceAccount, nil }, func(_ context.Context, visit func([]byte) error, _ func(), _ streamProgress) {
+	run(t.Context(), reqs, "workspaces", boot, func() (string, error) { return serviceAccount, nil }, func(_ context.Context, visit func([]byte) error, _ func(), _ streamProgress) {
 		require.NoError(t, visit(record(21, 1)))
 	}, fwd)
 
@@ -157,6 +169,7 @@ func testComponentCheckpointAndDrop(t *testing.T, newAccount string, accountErr 
 	require.Len(t, msgs, 1)
 	body := string(msgs[0].GetContent())
 	require.Contains(t, body, `"event_type":"session.ended"`)
+	require.Contains(t, body, `"product":"workspaces"`)
 	require.NotContains(t, body, `"coverage_status"`)
 	warnings := []string{"WorkSpaces lifecycle events: could not enqueue session.started; event dropped"}
 	if accountErr != nil {
@@ -164,11 +177,11 @@ func testComponentCheckpointAndDrop(t *testing.T, newAccount string, accountErr 
 	}
 	if accountErr != nil || newAccount != "" {
 		require.NotContains(t, body, `"user"`)
-		require.Contains(t, body, "WorkSpaces Personal: Windows session ended")
+		require.Contains(t, body, "WorkSpaces: Windows session ended")
 		require.Contains(t, body, `"message":"Windows session ended on fixture-host."`)
 	} else {
 		require.Contains(t, body, `"user":{"name":"alice","domain":"EXAMPLE"}`)
-		require.Contains(t, body, `WorkSpaces Personal: EXAMPLE\\alice signed out`)
+		require.Contains(t, body, `WorkSpaces: EXAMPLE\\alice signed out`)
 	}
 	require.Equal(t, warnings, logger.warnings)
 }
@@ -187,7 +200,7 @@ func TestSourceGapPersistsCheckpointBeforeRestart(t *testing.T) {
 </System><UserData><EventXML><User>%s</User><SessionID>7</SessionID></EventXML></UserData></Event>`, kind, seq, seq, name))
 	}
 
-	run(t.Context(), reqs, boot, account, func(_ context.Context, visit func([]byte) error, gap func(), _ streamProgress) {
+	run(t.Context(), reqs, "workspaces", boot, account, func(_ context.Context, visit func([]byte) error, gap func(), _ streamProgress) {
 		require.NoError(t, visit(record(21, 1, `EXAMPLE\alice`)))
 		require.Len(t, fwd.Purge()[eventplatform.EventTypeEventManagement], 1)
 		before, err := persistentcache.Read(stateKey)
@@ -200,7 +213,7 @@ func TestSourceGapPersistsCheckpointBeforeRestart(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "fixture-bookmark", savedBookmark)
 		// Restore before the original source returns and its shutdown save can run.
-		run(t.Context(), reqs, boot, account, func(_ context.Context, visit func([]byte) error, _ func(), _ streamProgress) {
+		run(t.Context(), reqs, "workspaces", boot, account, func(_ context.Context, visit func([]byte) error, _ func(), _ streamProgress) {
 			require.NoError(t, visit(record(24, 4, "")))
 		}, fwd)
 	}, fwd)
@@ -208,7 +221,7 @@ func TestSourceGapPersistsCheckpointBeforeRestart(t *testing.T) {
 	msgs := fwd.Purge()[eventplatform.EventTypeEventManagement]
 	require.Len(t, msgs, 1)
 	body := string(msgs[0].GetContent())
-	require.Contains(t, body, `"title":"WorkSpaces Personal: Windows session disconnected"`)
+	require.Contains(t, body, `"title":"WorkSpaces: Windows session disconnected"`)
 	require.NotContains(t, body, `"user"`)
 }
 
@@ -297,7 +310,9 @@ func newBookmarkRecoveryFixture(t *testing.T) (evtapi.API, func(uint), func(cont
 	reqs := Requires{Hostname: testHostname{}, Log: &testLog{}}
 	boot := func() (uint64, error) { return uint64(time.Date(2026, 1, 15, 8, 0, 0, 0, time.UTC).Unix()), nil }
 	account := func() (string, error) { return `.\ddagentuser`, nil }
-	collect := func(ctx context.Context, source observationSource) { run(ctx, reqs, boot, account, source, fwd) }
+	collect := func(ctx context.Context, source observationSource) {
+		run(ctx, reqs, "workspaces", boot, account, source, fwd)
+	}
 	collect(t.Context(), func(_ context.Context, visit func([]byte) error, _ func(), _ streamProgress) {
 		xml := addSessionFixtureXML("<Event><System><EventID>21</EventID><EventRecordID>1</EventRecordID></System></Event>", recoveryStartTime)
 		require.NoError(t, visit([]byte(xml)))
