@@ -23,7 +23,7 @@ const letterBytes = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
 func generateRandomTags(tagSize, listSize int) []string {
 	var tags []string
-	for i := 0; i < listSize; i++ {
+	for range listSize {
 		t := make([]byte, tagSize)
 		for i := range t {
 			t[i] = letterBytes[rand.Int63()%int64(len(letterBytes))]
@@ -36,7 +36,7 @@ func generateRandomTags(tagSize, listSize int) []string {
 // Unit testing: compare selection sort with stdlib on random slices
 
 func TestSortOK(t *testing.T) {
-	for n := 0; n < 10; n++ {
+	for n := range 10 {
 		t.Run(fmt.Sprintf("iteration %d:", n), func(t *testing.T) {
 			toSort := generateRandomTags(20, 10)
 			selSort := make([]string, len(toSort))

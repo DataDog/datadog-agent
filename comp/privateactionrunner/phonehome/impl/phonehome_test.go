@@ -10,7 +10,6 @@ package phonehomeimpl
 import (
 	"bytes"
 	"context"
-	"runtime"
 	"testing"
 	"time"
 
@@ -43,14 +42,9 @@ func TestLifecycleDoesNotWaitForPrerequisites(t *testing.T) {
 	lc := &lifecycle{}
 	tel := telemetrymock.New(t)
 	require.NotNil(t, NewComponent(Requires{Config: cfg, Lifecycle: lc, Telemetry: tel}).Comp)
-	if runtime.GOOS == "windows" {
-		require.Empty(t, lc.hooks)
-		require.Empty(t, output.String())
-		return
-	}
 	require.Len(t, lc.hooks, 1)
-	require.NoError(t, lc.hooks[0].OnStart(context.Background()))
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	require.NoError(t, lc.hooks[0].OnStart(t.Context()))
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	require.NoError(t, lc.hooks[0].OnStop(ctx))
 	// This configuration is unsupported on every platform: verify the real Run path reports it.

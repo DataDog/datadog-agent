@@ -41,11 +41,11 @@ var migProfileRegexp = regexp.MustCompile(`^(?:[0-9]+c\.)?([0-9]+g\.[0-9]+gb(?:[
 // already performs, and needs no privileges. Returns "" when the name does
 // not carry a recognizable profile.
 func ParseMIGProfileFromDeviceName(name string) string {
-	idx := strings.LastIndex(name, " MIG ")
-	if idx < 0 {
+	_, profile, ok := strings.CutLast(name, " MIG ")
+	if !ok {
 		return ""
 	}
-	m := migProfileRegexp.FindStringSubmatch(strings.TrimSpace(name[idx+len(" MIG "):]))
+	m := migProfileRegexp.FindStringSubmatch(strings.TrimSpace(profile))
 	if m == nil {
 		return ""
 	}
@@ -487,7 +487,7 @@ func (d *PhysicalDevice) migInstanceProfiles() (map[int]nvml.GpuInstanceProfileI
 	profiles := make(map[int]nvml.GpuInstanceProfileInfo)
 	complete := true
 	var errs []error
-	for profile := 0; profile < nvml.GPU_INSTANCE_PROFILE_COUNT; profile++ {
+	for profile := range nvml.GPU_INSTANCE_PROFILE_COUNT {
 		info, err := d.SafeDevice.GetGpuInstanceProfileInfo(profile)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("profile %d: %w", profile, err))
@@ -537,7 +537,7 @@ func (d *PhysicalDevice) fillMigChildren() error {
 	}
 
 	d.MIGChildren = make([]*MIGDevice, 0, migDeviceCount)
-	for i := 0; i < migDeviceCount; i++ {
+	for i := range migDeviceCount {
 		migChild, err := d.GetMigDeviceHandleByIndex(i)
 		var nvmlErr *NvmlAPIError
 		if errors.As(err, &nvmlErr) && nvmlErr.NvmlErrorCode == nvml.ERROR_NOT_FOUND {
@@ -736,7 +736,7 @@ func (d *DeviceInfo) fillNVLinkDataFromNVML(dev SafeDevice) {
 		return
 	}
 
-	linkCount, err := nvmlFieldValueToInt(fields[0])
+	linkCount, err := FieldValueToInt(fields[0])
 	if err != nil {
 		singleton.logDeviceWarning(d.UUID, "cannot parse NVLink link count: %v", err)
 		return
@@ -762,7 +762,8 @@ func (d *DeviceInfo) fillNVLinkDataFromNVML(dev SafeDevice) {
 	}
 }
 
-func nvmlFieldValueToInt(fv nvml.FieldValue) (int, error) {
+// FieldValueToInt decodes an integer NVML field value.
+func FieldValueToInt(fv nvml.FieldValue) (int, error) {
 	switch nvml.ValueType(fv.ValueType) {
 	case nvml.VALUE_TYPE_UNSIGNED_INT:
 		return int(binary.LittleEndian.Uint32(fv.Value[:4])), nil
@@ -902,7 +903,7 @@ func (d *DeviceInfo) queryC2CLinkCount(dev SafeDevice) int {
 		singleton.logDeviceWarning(d.UUID, "cannot get C2C link count: %v", ret)
 		return 0
 	}
-	count, err := nvmlFieldValueToInt(countField[0])
+	count, err := FieldValueToInt(countField[0])
 	if err != nil || count <= 0 {
 		return 0
 	}
@@ -932,7 +933,7 @@ func (d *DeviceInfo) queryC2CBandwidth(dev SafeDevice, count int) uint64 {
 		if nvml.Return(field.NvmlReturn) != nvml.SUCCESS {
 			continue
 		}
-		if value, err := nvmlFieldValueToInt(field); err == nil && value > 0 {
+		if value, err := FieldValueToInt(field); err == nil && value > 0 {
 			bandwidths = append(bandwidths, uint64(value))
 		}
 	}

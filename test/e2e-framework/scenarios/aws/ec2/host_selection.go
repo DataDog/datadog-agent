@@ -123,7 +123,7 @@ func applyHostSelection(code []VMOption, o hostSelection) ([]VMOption, []string,
 		if err != nil || len(instanceOpts) == 0 {
 			return code, nil, err
 		}
-		return append(code[:len(code):len(code)], instanceOpts...), instanceLogs, nil
+		return append(slices.Clip(code), instanceOpts...), instanceLogs, nil
 	}
 	if o.arch != "" && o.arch != selected.Architecture {
 		switch {
@@ -174,7 +174,7 @@ func applyArchToSuiteOS(code []VMOption, args *vmArgs, o hostSelection) ([]VMOpt
 	if err := checkAMIAvailable(selected, true); err != nil {
 		return nil, nil, fmt.Errorf("cannot run the host on %s (architecture from %s): %w", selected, o.archSource, err)
 	}
-	opts := append(code[:len(code):len(code)], WithOS(selected))
+	opts := append(slices.Clip(code), WithOS(selected))
 	logs := []string{fmt.Sprintf("host OS: %s (OS from the suite, architecture from %s)", selected, o.archSource)}
 	if o.descriptor != "" || o.imageID != "" {
 		logs = append(logs, fmt.Sprintf("ignoring %s: the suite sets host OS %s", describeEnvOS(o), suiteOS))

@@ -121,9 +121,7 @@ func TestUpdateOutdatedWebhookV1(t *testing.T) {
 	f.populateSecretsCache(secret)
 
 	oldValidatingWebhookConfiguration := &admiv1.ValidatingWebhookConfiguration{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: v1Cfg.getWebhookName(),
-		},
+		Name: v1Cfg.getWebhookName(),
 		Webhooks: []admiv1.ValidatingWebhook{
 			{
 				Name: "webhook-foo",
@@ -136,9 +134,7 @@ func TestUpdateOutdatedWebhookV1(t *testing.T) {
 	f.populateValidatingWebhooksCache(oldValidatingWebhookConfiguration)
 
 	oldMutatingWebhookConfiguration := &admiv1.MutatingWebhookConfiguration{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: v1Cfg.getWebhookName(),
-		},
+		Name: v1Cfg.getWebhookName(),
 		Webhooks: []admiv1.MutatingWebhook{
 			{
 				Name: "webhook-foo",
@@ -255,12 +251,10 @@ func TestGenerateTemplatesV1(t *testing.T) {
 			},
 			Rules: []admiv1.RuleWithOperations{
 				{
-					Operations: operations,
-					Rule: admiv1.Rule{
-						APIGroups:   []string{""},
-						APIVersions: []string{"v1"},
-						Resources:   resources,
-					},
+					Operations:  operations,
+					APIGroups:   []string{""},
+					APIVersions: []string{"v1"},
+					Resources:   resources,
 				},
 			},
 			ReinvocationPolicy:      &defaultReinvocationPolicy,
@@ -1199,11 +1193,9 @@ func TestGetValidatingWebhookSkeletonV1(t *testing.T) {
 					Operations: []admiv1.OperationType{
 						admiv1.Create,
 					},
-					Rule: admiv1.Rule{
-						APIGroups:   []string{""},
-						APIVersions: []string{"v1"},
-						Resources:   []string{"pods"},
-					},
+					APIGroups:   []string{""},
+					APIVersions: []string{"v1"},
+					Resources:   []string{"pods"},
 				},
 			},
 			FailurePolicy:           &failurePolicy,
@@ -1304,11 +1296,9 @@ func TestGetMutatingWebhookSkeletonV1(t *testing.T) {
 					Operations: []admiv1.OperationType{
 						admiv1.Create,
 					},
-					Rule: admiv1.Rule{
-						APIGroups:   []string{""},
-						APIVersions: []string{"v1"},
-						Resources:   []string{"pods"},
-					},
+					APIGroups:   []string{""},
+					APIVersions: []string{"v1"},
+					Resources:   []string{"pods"},
 				},
 			},
 			ReinvocationPolicy:      &defaultReinvocationPolicy,

@@ -37,10 +37,12 @@ dda inv anomalydetection.launch-testbench --headless-scenario <scenario> --confi
 The workflows are mutually exclusive. The pipeline owns its detector defaults;
 legacy detector toggles and parameters do not configure it. Baseline and scorer
 settings apply in both modes. Pipeline replays include the stable
-relative-change gate (5% default) and route linear metrics to Holt residual with
-its constructor defaults. Select the stable detector with a top-level
-`stable` object: `scanmw` (default), `scanwelch`, or `bocpd`. At most one
-detector block is allowed, and omitted fields use the production stable
+relative-change gate (5% default); linear routing is off by default and can be
+enabled with a top-level `linear` object (`{"enabled": true}`), which uses
+slope `scanmw` (25% `min_relative_change` slope gate) by default or
+`holt_residual` when explicitly selected. Select the stable detector with a
+top-level `stable` object: `scanmw` (default), `scanwelch`, or `bocpd`. At most
+one detector block is allowed per route, and omitted fields use the production
 defaults. The UI does not switch workflows.
 
 Local `eval-scenarios`, `eval-tp`, `eval-combinations`, `eval-bayesian`,
@@ -343,12 +345,12 @@ dda inv -- anomalydetection.launch-testbench --headless-scenario <scenario-name>
       "period_start": 1708201234,
       "period_end": 1708201500,
       "title": "Correlated anomalies at 1708201234",
-      "member_series": ["parquet|cpu.user:avg|host:web-1"],
+      "member_series": ["parquet|cpu.user|host:web-1"],
       "anomalies": [
         {
           "timestamp": 1708201234,
-          "source": "cpu.user:avg",
-          "source_series_id": "42:avg",
+          "source": "cpu.user",
+          "source_series_id": "42",
           "detector": "bocpd_detector"
         }
       ]
@@ -577,7 +579,6 @@ These endpoints are available in interactive mode (not headless).
 - **Scenario Selection**: Load different scenarios from the sidebar
 - **Component Toggles**: Enable/disable detectors and correlators live
 - **Series Tree**: Browse and select time series to visualize
-- **Aggregation Types**: Switch between avg, count, and sum views
 - **Time Clusters**: View correlated anomaly groups
 - **Zoom/Pan**: Drag to zoom, middle-drag to pan on charts
 - **Split by Tag**: Split series by tag values for comparison

@@ -175,7 +175,7 @@ func SetExternalTags(hostname *C.char, sourceType *C.char, tags **C.char) {
 	pStart := unsafe.Pointer(tags)
 	size := unsafe.Sizeof(*tags)
 	for i := 0; ; i++ {
-		pTag := *(**C.char)(unsafe.Pointer(uintptr(pStart) + size*uintptr(i)))
+		pTag := *(**C.char)(unsafe.Add(pStart, size*uintptr(i)))
 		if pTag == nil {
 			break
 		}

@@ -32,7 +32,7 @@ func TestGenerateAwsAuthData(t *testing.T) {
 
 	orgUUID := "test-org-uuid-12345"
 
-	signingData, err := auth.generateAwsAuthData(context.Background(), orgUUID, awsCreds)
+	signingData, err := auth.generateAwsAuthData(t.Context(), orgUUID, awsCreds)
 	require.NoError(t, err)
 	require.NotNil(t, signingData)
 
@@ -86,6 +86,7 @@ func TestGenerateAwsAuthData(t *testing.T) {
 }
 
 func TestGenerateAwsAuthDataWithDefaultEndpoint(t *testing.T) {
+	isolateAWSEnv(t)
 	auth := &AWSAuth{
 		region: "", // Empty region should use global endpoint
 	}
@@ -98,7 +99,7 @@ func TestGenerateAwsAuthDataWithDefaultEndpoint(t *testing.T) {
 
 	orgUUID := "test-org-uuid-12345"
 
-	signingData, err := auth.generateAwsAuthData(context.Background(), orgUUID, awsCreds)
+	signingData, err := auth.generateAwsAuthData(t.Context(), orgUUID, awsCreds)
 	require.NoError(t, err)
 	require.NotNil(t, signingData)
 
@@ -121,7 +122,7 @@ func TestGenerateAwsAuthDataWithRegionalEndpoint(t *testing.T) {
 
 	orgUUID := "test-org-uuid-12345"
 
-	signingData, err := auth.generateAwsAuthData(context.Background(), orgUUID, awsCreds)
+	signingData, err := auth.generateAwsAuthData(t.Context(), orgUUID, awsCreds)
 	require.NoError(t, err)
 	require.NotNil(t, signingData)
 
@@ -129,6 +130,51 @@ func TestGenerateAwsAuthDataWithRegionalEndpoint(t *testing.T) {
 	urlBytes, err := base64.StdEncoding.DecodeString(signingData.urlEncoded)
 	require.NoError(t, err)
 	assert.Equal(t, "https://sts.eu-west-1.amazonaws.com", string(urlBytes))
+}
+
+func TestGenerateAwsAuthDataWithChinaRegionalEndpoint(t *testing.T) {
+	for _, region := range []string{"cn-north-1", "cn-northwest-1"} {
+		t.Run(region, func(t *testing.T) {
+			auth := &AWSAuth{region: region}
+			awsCreds := &creds.SecurityCredentials{
+				AccessKeyID:     "test-access-key-id",
+				SecretAccessKey: "test-secret-access-key",
+				Token:           "test-session-token",
+			}
+
+			signingData, err := auth.generateAwsAuthData(context.Background(), "test-org-uuid-12345", awsCreds)
+			require.NoError(t, err)
+
+			urlBytes, err := base64.StdEncoding.DecodeString(signingData.urlEncoded)
+			require.NoError(t, err)
+			assert.Equal(t, "https://sts."+region+".amazonaws.com.cn", string(urlBytes))
+		})
+	}
+}
+
+func TestGenerateAwsAuthDataWithEnvironmentRegion(t *testing.T) {
+	for envRegion, wantURL := range map[string]string{
+		"cn-northwest-1": "https://sts.cn-northwest-1.amazonaws.com.cn",
+		// Commercial regions from the environment keep the global endpoint.
+		"eu-west-1": "https://sts.amazonaws.com",
+	} {
+		t.Run(envRegion, func(t *testing.T) {
+			isolateAWSEnv(t)
+			t.Setenv("AWS_REGION", envRegion)
+			awsCreds := &creds.SecurityCredentials{
+				AccessKeyID:     "test-access-key-id",
+				SecretAccessKey: "test-secret-access-key",
+				Token:           "test-session-token",
+			}
+
+			signingData, err := (&AWSAuth{}).generateAwsAuthData(context.Background(), "test-org-uuid-12345", awsCreds)
+			require.NoError(t, err)
+
+			urlBytes, err := base64.StdEncoding.DecodeString(signingData.urlEncoded)
+			require.NoError(t, err)
+			assert.Equal(t, wantURL, string(urlBytes))
+		})
+	}
 }
 
 func TestGenerateAwsAuthDataMissingOrgUUID(t *testing.T) {
@@ -142,7 +188,7 @@ func TestGenerateAwsAuthDataMissingOrgUUID(t *testing.T) {
 		Token:           "test-session-token",
 	}
 
-	_, err := auth.generateAwsAuthData(context.Background(), "", awsCreds)
+	_, err := auth.generateAwsAuthData(t.Context(), "", awsCreds)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "missing org UUID")
 }
@@ -155,24 +201,24 @@ func TestGenerateAwsAuthDataMissingCredentials(t *testing.T) {
 	orgUUID := "test-org-uuid-12345"
 
 	// Test with nil credentials
-	_, err := auth.generateAwsAuthData(context.Background(), orgUUID, nil)
+	_, err := auth.generateAwsAuthData(t.Context(), orgUUID, nil)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "missing AWS credentials")
 
 	// Test with empty credentials
-	_, err = auth.generateAwsAuthData(context.Background(), orgUUID, &creds.SecurityCredentials{})
+	_, err = auth.generateAwsAuthData(t.Context(), orgUUID, &creds.SecurityCredentials{})
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "missing AWS credentials")
 
 	// Test with missing SecretAccessKey
-	_, err = auth.generateAwsAuthData(context.Background(), orgUUID, &creds.SecurityCredentials{
+	_, err = auth.generateAwsAuthData(t.Context(), orgUUID, &creds.SecurityCredentials{
 		AccessKeyID: "test-access-key",
 	})
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "missing AWS credentials")
 
 	// Test with missing AccessKeyID
-	_, err = auth.generateAwsAuthData(context.Background(), orgUUID, &creds.SecurityCredentials{
+	_, err = auth.generateAwsAuthData(t.Context(), orgUUID, &creds.SecurityCredentials{
 		SecretAccessKey: "test-secret-key",
 	})
 	assert.Error(t, err)
@@ -194,7 +240,7 @@ func TestGenerateAwsAuthDataWithoutToken(t *testing.T) {
 
 	orgUUID := "test-org-uuid-12345"
 
-	signingData, err := auth.generateAwsAuthData(context.Background(), orgUUID, awsCreds)
+	signingData, err := auth.generateAwsAuthData(t.Context(), orgUUID, awsCreds)
 	require.NoError(t, err)
 	require.NotNil(t, signingData)
 

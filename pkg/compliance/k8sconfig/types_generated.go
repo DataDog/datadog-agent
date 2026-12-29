@@ -714,7 +714,7 @@ func (l *loader) newK8sKubeletConfig(flags map[string]string) *K8sKubeletConfig 
 	}
 	if v, ok := flags["--image-credential-provider-config"]; ok {
 		delete(flags, "--image-credential-provider-config")
-		res.ImageCredentialProviderConfig, _ = l.loadConfigFileMeta(v)
+		res.ImageCredentialProviderConfig = l.statConfigFileMeta(v)
 	}
 	if v, ok := flags["--kubeconfig"]; ok {
 		delete(flags, "--kubeconfig")

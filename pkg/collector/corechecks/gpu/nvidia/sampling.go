@@ -86,10 +86,10 @@ func processSample(device ddnvml.Device, metricName string, samplingType nvml.Sa
 	total /= float64(currentTimestamp - lastTimestamp)
 
 	metric := &Metric{
-		baseSample: baseSample{priority: priority},
-		Name:       metricName,
-		Value:      total,
-		Type:       ddmetrics.GaugeType,
+		priority: priority,
+		Name:     metricName,
+		Value:    total,
+		Type:     ddmetrics.GaugeType,
 	}
 
 	return []Sample{metric}, currentTimestamp, errors.Join(multiErr...)
@@ -119,10 +119,10 @@ func processUtilizationSample(device ddnvml.Device, lastTimestamp uint64) ([]Sam
 			allWorkloadIDs = append(allWorkloadIDs, workloads...)
 
 			allSamples = append(allSamples,
-				&Metric{baseSample: baseSample{priority: Medium, associatedWorkloads: workloads}, Name: "process.sm_active", Value: float64(sample.SmUtil), Type: ddmetrics.GaugeType}, // There's an ebpf based fallback for this metric which should have lower priority
-				&Metric{baseSample: baseSample{associatedWorkloads: workloads}, Name: "process.dram_active", Value: float64(sample.MemUtil), Type: ddmetrics.GaugeType},
-				&Metric{baseSample: baseSample{associatedWorkloads: workloads}, Name: "process.encoder_active", Value: float64(sample.EncUtil), Type: ddmetrics.GaugeType},
-				&Metric{baseSample: baseSample{associatedWorkloads: workloads}, Name: "process.decoder_active", Value: float64(sample.DecUtil), Type: ddmetrics.GaugeType},
+				&Metric{priority: Medium, associatedWorkloads: workloads, Name: "process.sm_active", Value: float64(sample.SmUtil), Type: ddmetrics.GaugeType}, // There's an ebpf based fallback for this metric which should have lower priority
+				&Metric{associatedWorkloads: workloads, Name: "process.dram_active", Value: float64(sample.MemUtil), Type: ddmetrics.GaugeType},
+				&Metric{associatedWorkloads: workloads, Name: "process.encoder_active", Value: float64(sample.EncUtil), Type: ddmetrics.GaugeType},
+				&Metric{associatedWorkloads: workloads, Name: "process.decoder_active", Value: float64(sample.DecUtil), Type: ddmetrics.GaugeType},
 			)
 
 			if sample.SmUtil > maxSmUtil {
@@ -139,9 +139,9 @@ func processUtilizationSample(device ddnvml.Device, lastTimestamp uint64) ([]Sam
 	deviceSmActive := float64(maxSmUtil+sumSmUtil) / 2.0
 
 	allSamples = append(allSamples,
-		&Metric{baseSample: baseSample{priority: Medium}, Name: "sm_active", Value: deviceSmActive, Type: ddmetrics.GaugeType}, // There's an ebpf based fallback for this metric which should have lower priority
+		&Metric{priority: Medium, Name: "sm_active", Value: deviceSmActive, Type: ddmetrics.GaugeType}, // There's an ebpf based fallback for this metric which should have lower priority
 		// MediumLow: above the static core.limit of MIG devices (Low), below the eBPF value (Medium)
-		&Metric{baseSample: baseSample{priority: MediumLow, associatedWorkloads: allWorkloadIDs}, Name: "core.limit", Value: float64(device.GetDeviceInfo().CoreCount), Type: ddmetrics.GaugeType},
+		&Metric{priority: MediumLow, associatedWorkloads: allWorkloadIDs, Name: "core.limit", Value: float64(device.GetDeviceInfo().CoreCount), Type: ddmetrics.GaugeType},
 	)
 
 	return allSamples, currentTime, err

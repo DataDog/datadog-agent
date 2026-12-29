@@ -47,7 +47,7 @@ pkg_filegroup(
 )
 
 package_licenses(
-    name = "license_files",
+    name = "collected_licenses",
     src = ":everything",
 )
 
@@ -80,8 +80,8 @@ healthcheck_gate(
 pkg_filegroup(
     name = "whole_distro",
     srcs = [
+        ":collected_licenses",
         ":everything_checked",
-        ":license_files",
     ],
 )
 

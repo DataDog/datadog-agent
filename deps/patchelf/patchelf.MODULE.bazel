@@ -2,7 +2,7 @@ http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "ht
 
 constants_repo = use_repo_rule("//bazel/repo:constants_repo.bzl", "constants_repo")
 
-PATCHELF_VERSION = "0.18.0"
+PATCHELF_VERSION = "0.19.3"
 
 PATCHELF_URL = "https://github.com/NixOS/patchelf/releases/download/{0}/patchelf-{0}.tar.gz".format(PATCHELF_VERSION)
 
@@ -18,7 +18,11 @@ constants_repo(
 http_archive(
     name = "patchelf",
     build_file = "//deps/patchelf:patchelf.BUILD.bazel",
-    sha256 = "64de10e4c6b8b8379db7e87f58030f336ea747c0515f381132e810dbf84a86e7",
+    patch_strip = 1,
+    patches = [
+        "//deps/patchelf:0001-Use-EOF-PT_LOAD-placement-for-ET_EXEC.patch",
+    ],
+    sha256 = "fac76a3c0b730e8d53ea1d10cd6015322d78c9900af91736f2cca51d5837b612",
     strip_prefix = "patchelf-{}".format(PATCHELF_VERSION),
     urls = [PATCHELF_URL],
 )

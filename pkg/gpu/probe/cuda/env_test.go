@@ -21,15 +21,11 @@ func TestGetVisibleDevices(t *testing.T) {
 	uuid2 := commonPrefix + "02f078-a8da-4036-a78f-4032bbddeaf2"
 
 	dev1 := &ddnvml.PhysicalDevice{
-		DeviceInfo: ddnvml.DeviceInfo{
-			UUID: uuid1,
-		},
+		UUID: uuid1,
 	}
 
 	dev2 := &ddnvml.PhysicalDevice{
-		DeviceInfo: ddnvml.DeviceInfo{
-			UUID: uuid2,
-		},
+		UUID: uuid2,
 	}
 
 	devList := []ddnvml.Device{dev1, dev2}
@@ -112,54 +108,38 @@ func TestGetVisibleDevices(t *testing.T) {
 func TestGetVisibleDevicesWithMIG(t *testing.T) {
 	// Create some sample devices
 	gpuNoMig := &ddnvml.PhysicalDevice{
-		DeviceInfo: ddnvml.DeviceInfo{
-			UUID: "GPU-1234",
-		},
+		UUID: "GPU-1234",
 	}
 
 	gpuNoMig2 := &ddnvml.PhysicalDevice{
-		DeviceInfo: ddnvml.DeviceInfo{
-			UUID: "GPU-1235",
-		},
+		UUID: "GPU-1235",
 	}
 
 	gpuWithOneMigChild := &ddnvml.PhysicalDevice{
-		DeviceInfo: ddnvml.DeviceInfo{
-			UUID: "GPU-3456",
-		},
+		UUID:                 "GPU-3456",
 		HasMIGFeatureEnabled: true,
 		MIGChildren: []*ddnvml.MIGDevice{
 			{
-				DeviceInfo: ddnvml.DeviceInfo{
-					UUID: "MIG-3456-1234-1234-1234",
-				},
+				UUID: "MIG-3456-1234-1234-1234",
 			},
 		},
 	}
 
 	gpuWithTwoMigChildren := &ddnvml.PhysicalDevice{
-		DeviceInfo: ddnvml.DeviceInfo{
-			UUID: "GPU-7890",
-		},
+		UUID:                 "GPU-7890",
 		HasMIGFeatureEnabled: true,
 		MIGChildren: []*ddnvml.MIGDevice{
 			{
-				DeviceInfo: ddnvml.DeviceInfo{
-					UUID: "MIG-7890-1234-1234-1234",
-				},
+				UUID: "MIG-7890-1234-1234-1234",
 			},
 			{
-				DeviceInfo: ddnvml.DeviceInfo{
-					UUID: "MIG-7891-1234-1234-1234",
-				},
+				UUID: "MIG-7891-1234-1234-1234",
 			},
 		},
 	}
 
 	gpuWithMigEnabledButNoChildren := &ddnvml.PhysicalDevice{
-		DeviceInfo: ddnvml.DeviceInfo{
-			UUID: "GPU-9999",
-		},
+		UUID:                 "GPU-9999",
 		HasMIGFeatureEnabled: true,
 	}
 
@@ -333,43 +313,31 @@ func TestGetVisibleDevicesWithMIG(t *testing.T) {
 
 func TestGetVisibleDevicesForMig(t *testing.T) {
 	gpuNoMig := &ddnvml.PhysicalDevice{
-		DeviceInfo: ddnvml.DeviceInfo{
-			UUID: "GPU-1234",
-		},
+		UUID: "GPU-1234",
 	}
 
 	gpuWithOneMigChild := &ddnvml.PhysicalDevice{
-		DeviceInfo: ddnvml.DeviceInfo{
-			UUID: "GPU-3456",
-		},
+		UUID:                 "GPU-3456",
 		HasMIGFeatureEnabled: true,
 		MIGChildren: []*ddnvml.MIGDevice{
 			{
-				DeviceInfo: ddnvml.DeviceInfo{
-					UUID: "MIG-3456-1234-1234-1234",
-				},
+				UUID: "MIG-3456-1234-1234-1234",
 			},
 		},
 	}
 
 	gpuWithTwoMigChildren := &ddnvml.PhysicalDevice{
-		DeviceInfo: ddnvml.DeviceInfo{
-			UUID: "GPU-7890",
-		},
+		UUID:                 "GPU-7890",
 		HasMIGFeatureEnabled: true,
 		MIGChildren: []*ddnvml.MIGDevice{
 			{
-				DeviceInfo: ddnvml.DeviceInfo{
-					UUID: "MIG-7890-1234-1234-1234",
-				},
+				UUID: "MIG-7890-1234-1234-1234",
 			},
 		},
 	}
 
 	gpuWithMigEnabledButNoChildren := &ddnvml.PhysicalDevice{
-		DeviceInfo: ddnvml.DeviceInfo{
-			UUID: "GPU-9999",
-		},
+		UUID:                 "GPU-9999",
 		HasMIGFeatureEnabled: true,
 	}
 

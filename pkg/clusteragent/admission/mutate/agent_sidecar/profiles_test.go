@@ -14,8 +14,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
-
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestLoadSidecarProfiles(t *testing.T) {
@@ -76,7 +74,7 @@ func TestLoadSidecarProfiles(t *testing.T) {
 							"memory": resource.MustParse("256Mi"),
 						},
 					},
-					SecurityContext: &corev1.SecurityContext{ReadOnlyRootFilesystem: pointer.Ptr(true)},
+					SecurityContext: &corev1.SecurityContext{ReadOnlyRootFilesystem: new(true)},
 				},
 			},
 			expectError: false,
@@ -202,7 +200,7 @@ func TestApplyProfileOverrides(t *testing.T) {
 						"memory": resource.MustParse("256Mi"),
 					},
 				},
-				SecurityContext: &corev1.SecurityContext{ReadOnlyRootFilesystem: pointer.Ptr(true), RunAsNonRoot: pointer.Ptr(false), RunAsUser: pointer.Ptr(int64(1000))},
+				SecurityContext: &corev1.SecurityContext{ReadOnlyRootFilesystem: new(true), RunAsNonRoot: new(false), RunAsUser: new(int64(1000))},
 			},
 			expectError:   false,
 			expectMutated: true,
@@ -274,7 +272,7 @@ func TestApplyProfileOverrides(t *testing.T) {
 			expectedContainer: &corev1.Container{
 				Env: []corev1.EnvVar{
 					{Name: "ENV_VAR_1", ValueFrom: &corev1.EnvVarSource{
-						SecretKeyRef: &corev1.SecretKeySelector{Key: "secret-key", LocalObjectReference: corev1.LocalObjectReference{Name: "my-secret"}},
+						SecretKeyRef: &corev1.SecretKeySelector{Key: "secret-key", Name: "my-secret"},
 					}},
 					{Name: "ENV_VAR_2", Value: "value2"},
 				},
@@ -282,7 +280,7 @@ func TestApplyProfileOverrides(t *testing.T) {
 					Limits:   corev1.ResourceList{"cpu": resource.MustParse("1"), "memory": resource.MustParse("512Mi")},
 					Requests: corev1.ResourceList{"cpu": resource.MustParse("0.5"), "memory": resource.MustParse("256Mi")},
 				},
-				SecurityContext: &corev1.SecurityContext{ReadOnlyRootFilesystem: pointer.Ptr(true)},
+				SecurityContext: &corev1.SecurityContext{ReadOnlyRootFilesystem: new(true)},
 			},
 			expectError:   false,
 			expectMutated: true,
@@ -320,7 +318,7 @@ func TestApplyProfileOverrides(t *testing.T) {
 				Env: []corev1.EnvVar{
 					{Name: "EXISTING_VAR", Value: "existing_value"},
 					{Name: "ENV_VAR_1", ValueFrom: &corev1.EnvVarSource{
-						SecretKeyRef: &corev1.SecretKeySelector{Key: "secret-key", LocalObjectReference: corev1.LocalObjectReference{Name: "my-secret"}},
+						SecretKeyRef: &corev1.SecretKeySelector{Key: "secret-key", Name: "my-secret"},
 					}},
 					{Name: "ENV_VAR_2", Value: "value2"},
 				},

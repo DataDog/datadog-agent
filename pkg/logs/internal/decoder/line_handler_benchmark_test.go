@@ -20,7 +20,7 @@ import (
 
 func benchmarkSingleLineHandler(b *testing.B, logs int) {
 	messages := make([]*message.Message, logs)
-	for i := 0; i < logs; i++ {
+	for i := range logs {
 		messages[i] = getDummyMessageWithLF(fmt.Sprintf("This is a log test line to benchmark the logs agent %d", i))
 	}
 
@@ -36,7 +36,7 @@ func benchmarkSingleLineHandler(b *testing.B, logs int) {
 
 func benchmarkAutoMultiLineHandler(b *testing.B, logs int, line string) {
 	messages := make([]*message.Message, logs)
-	for i := 0; i < logs; i++ {
+	for i := range logs {
 		messages[i] = getDummyMessageWithLF(fmt.Sprintf("%s %d", line, i))
 	}
 
@@ -53,7 +53,7 @@ func benchmarkAutoMultiLineHandler(b *testing.B, logs int, line string) {
 
 func benchmarkMultiLineHandler(b *testing.B, logs int, line string) {
 	messages := make([]*message.Message, logs)
-	for i := 0; i < logs; i++ {
+	for i := range logs {
 		messages[i] = getDummyMessageWithLF(fmt.Sprintf("%s %d", line, i))
 	}
 

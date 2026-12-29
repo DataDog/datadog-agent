@@ -8,6 +8,7 @@ package procutil
 
 import (
 	"bytes"
+	"hash/maphash"
 	"regexp"
 	"strings"
 
@@ -38,7 +39,7 @@ type DataScrubber struct {
 	Enabled           bool
 	StripAllArguments bool
 	SensitivePatterns []DataScrubberPattern
-	seenProcess       map[processCacheKey]struct{}
+	seenProcess       map[processCacheKey]uint64 // the sum of the command line last scrubbed
 	scrubbedCmdlines  map[processCacheKey][]string
 	cacheCycles       uint32 // used to control the cache age
 	cacheMaxCycles    uint32 // number of cycles before resetting the cache content
@@ -51,7 +52,7 @@ func NewDefaultDataScrubber() *DataScrubber {
 	newDataScrubber := &DataScrubber{
 		Enabled:           true,
 		SensitivePatterns: patterns,
-		seenProcess:       make(map[processCacheKey]struct{}),
+		seenProcess:       make(map[processCacheKey]uint64),
 		scrubbedCmdlines:  make(map[processCacheKey][]string),
 		cacheCycles:       0,
 		cacheMaxCycles:    defaultCacheMaxCycles,
@@ -59,6 +60,10 @@ func NewDefaultDataScrubber() *DataScrubber {
 
 	return newDataScrubber
 }
+
+// valuePattern matches the value of a key: a quoted string, or the bytes up to
+// the first whitespace.
+const valuePattern = `(?P<value>("([^"]*)")|('([^']*)')|[^\s]*)`
 
 // CompileStringsToRegex compile each word in the slice into a regex pattern to match
 // against the cmdline arguments
@@ -102,7 +107,7 @@ func CompileStringsToRegex(words []string) []DataScrubberPattern {
 			continue
 		}
 
-		pattern := "(?P<key>( +| -{1,2})(?i)" + enhancedWord.String() + ")(?P<delimiter> +|=|:)(?P<value>(\"([^\"]*)\")|('([^']*)')|[^\\s]*)"
+		pattern := "(?P<key>( +| -{1,2})(?i)" + enhancedWord.String() + ")(?P<delimiter> +|=|:)" + valuePattern
 		r, err := regexp.Compile(pattern)
 		if err == nil {
 			compiledRegexps = append(compiledRegexps, DataScrubberPattern{
@@ -126,7 +131,9 @@ func createProcessKey(p *Process) processCacheKey {
 }
 
 // ScrubProcessCommand uses a cache memory to avoid scrubbing already known
-// process' cmdlines
+// process' cmdlines, and scrubs a known process's command line again when it
+// changes. On Linux, a command line of several arguments keeps them, scrubbed
+// argument by argument.
 func (ds *DataScrubber) ScrubProcessCommand(p *Process) []string {
 	if ds.StripAllArguments {
 		return ds.stripArguments(p.Cmdline)
@@ -137,9 +144,17 @@ func (ds *DataScrubber) ScrubProcessCommand(p *Process) []string {
 	}
 
 	pKey := createProcessKey(p)
-	if _, ok := ds.seenProcess[pKey]; !ok {
-		ds.seenProcess[pKey] = struct{}{}
-		if scrubbed, changed := ds.ScrubCommand(p.Cmdline); changed {
+	// A process keeps its key across an exec and when it writes over its
+	// arguments. The sum tells its new command line from the cached one.
+	sum := cmdlineSum(p.Cmdline)
+	if seen, ok := ds.seenProcess[pKey]; !ok || seen != sum {
+		ds.seenProcess[pKey] = sum
+		delete(ds.scrubbedCmdlines, pKey)
+		scrub := ds.ScrubCommand
+		if exactArguments && len(p.Cmdline) > 1 {
+			scrub = ds.scrubArgs
+		}
+		if scrubbed, changed := scrub(p.Cmdline); changed {
 			ds.scrubbedCmdlines[pKey] = scrubbed
 		}
 	}
@@ -150,40 +165,43 @@ func (ds *DataScrubber) ScrubProcessCommand(p *Process) []string {
 	return p.Cmdline
 }
 
+// cmdlineSeed selects the hash function of cmdlineSum for the life of the
+// Agent.
+var cmdlineSeed = maphash.MakeSeed()
+
+// cmdlineSum returns a sum of the arguments of cmdline.
+func cmdlineSum(cmdline []string) uint64 {
+	var h maphash.Hash
+	h.SetSeed(cmdlineSeed)
+	for _, arg := range cmdline {
+		h.WriteString(arg)
+		h.WriteByte(0)
+	}
+	return h.Sum64()
+}
+
 // IncrementCacheAge increments one cycle of cache memory age. If it reaches
 // cacheMaxCycles, the cache is restarted
 func (ds *DataScrubber) IncrementCacheAge() {
 	ds.cacheCycles++
 	if ds.cacheCycles == ds.cacheMaxCycles {
-		ds.seenProcess = make(map[processCacheKey]struct{})
+		ds.seenProcess = make(map[processCacheKey]uint64)
 		ds.scrubbedCmdlines = make(map[processCacheKey][]string)
 		ds.cacheCycles = 0
 	}
 }
 
 // ScrubCommand hides the argument value for any key which matches a "sensitive word" pattern.
+// When that value follows a space and is itself a flag of at most maxFlagLen bytes which
+// matches one, it hides the value after the flag too.
 // It returns the updated cmdline, as well as a boolean representing whether it was scrubbed
 func (ds *DataScrubber) ScrubCommand(cmdline []string) ([]string, bool) {
-	newCmdline := cmdline
-	rawCmdline := strings.Join(cmdline, " ")
-	lowerCaseCmdline := strings.ToLower(rawCmdline)
-	changed := false
-	for _, pattern := range ds.SensitivePatterns {
-		// fast check with direct pattern
-		if !strings.Contains(lowerCaseCmdline, pattern.FastCheck) {
-			continue
-		}
-
-		if pattern.Re.MatchString(rawCmdline) {
-			changed = true
-			rawCmdline = pattern.Re.ReplaceAllString(rawCmdline, "${key}${delimiter}********")
-		}
+	joined := strings.Join(cmdline, " ")
+	_, spans := ds.valueSpans(joined, false)
+	if spans == nil {
+		return cmdline, false
 	}
-
-	if changed {
-		newCmdline = strings.Split(rawCmdline, " ")
-	}
-	return newCmdline, changed
+	return strings.Split(hide(joined, spans), " "), true
 }
 
 // AddCustomSensitiveWords adds custom sensitive words on the DataScrubber object

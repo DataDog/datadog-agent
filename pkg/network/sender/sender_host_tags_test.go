@@ -41,7 +41,7 @@ func TestBatchesCarryTheECSTaskTagsInEveryChunk(t *testing.T) {
 	// would otherwise leak ECS Fargate mode into the other tests
 	env.SetFeatures(t, env.ECSFargate)
 
-	conns := &network.Connections{BufferedData: network.BufferedData{Conns: makeConnections(3)}}
+	conns := &network.Connections{Conns: makeConnections(3)}
 	payloads := slices.Collect(d.batches(conns, 1))
 
 	require.Len(t, payloads, 3)
@@ -58,7 +58,7 @@ func TestBatchesHaveNoECSTaskTagsElsewhere(t *testing.T) {
 	fakeTagger.SetGlobalTags(nil, []string{testTaskARNTag}, nil, nil)
 	d.tagger = fakeTagger
 
-	conns := &network.Connections{BufferedData: network.BufferedData{Conns: makeConnections(1)}}
+	conns := &network.Connections{Conns: makeConnections(1)}
 	payloads := slices.Collect(d.batches(conns, 1))
 
 	require.Len(t, payloads, 1)

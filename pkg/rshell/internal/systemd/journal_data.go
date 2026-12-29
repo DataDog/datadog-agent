@@ -197,10 +197,7 @@ func (r *journalCompressedReader) Read(destination []byte) (int, error) {
 }
 
 func (f *journalFileView) readUncompressedDataPayload(data journalDataObject, limit int) ([]byte, bool, error) {
-	readSize := data.payloadSize
-	if readSize > uint64(limit)+1 {
-		readSize = uint64(limit) + 1
-	}
+	readSize := min(data.payloadSize, uint64(limit)+1)
 	payload := make([]byte, int(readSize))
 	if err := readJournalAt(f.name, f.reader, f.size, data.payloadOffset, payload); err != nil {
 		return nil, false, err
@@ -316,7 +313,7 @@ func decodeJournalLZ4Prefix(reader io.Reader, compressedSize, decodedSize uint64
 			return nil, false, fmt.Errorf("match length: %w", err)
 		}
 		matchRead := min(matchLength, uint64(len(output)-written))
-		for index := uint64(0); index < matchRead; index++ {
+		for index := range matchRead {
 			output[written+int(index)] = output[written+int(index)-int(offset)]
 		}
 		written += int(matchRead)

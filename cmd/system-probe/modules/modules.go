@@ -37,6 +37,7 @@ var moduleOrder = []types.ModuleName{
 	types.NoisyNeighborModule,
 	types.LogonDurationModule,
 	types.PacketCaptureModule,
+	types.VDIModule,
 	types.VDISessionsModule,
 }
 

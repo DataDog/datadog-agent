@@ -141,7 +141,7 @@ func (m *Monitor) SendStats() error {
 
 	perCPU := make([]kernelStats, m.numCPUs)
 
-	for r := reader(0); r < readerLast; r++ {
+	for r := range readerLast {
 		for s := firstError; s < statusLast; s++ {
 			key := uint32(r)*uint32(statusLast) + uint32(s)
 

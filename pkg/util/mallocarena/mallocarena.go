@@ -88,7 +88,7 @@ func environmentLimit() (string, bool) {
 		return arenaMaxEnv + "=" + v, true
 	}
 	// GLIBC_TUNABLES holds colon-separated name=value pairs.
-	for _, tunable := range strings.Split(os.Getenv(tunablesEnv), ":") {
+	for tunable := range strings.SplitSeq(os.Getenv(tunablesEnv), ":") {
 		if name, value, found := strings.Cut(tunable, "="); found && name == arenaMaxTunable && glibcAccepts(value) {
 			return tunablesEnv + " " + arenaMaxTunable + "=" + value, true
 		}

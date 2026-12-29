@@ -41,7 +41,7 @@ type LogMetricsExtractorConfig struct {
 	// IncludeFields, if non-empty, restricts JSON numeric extraction to these field names.
 	IncludeFields map[string]struct{} `json:"include_fields,omitempty"`
 	// ExcludeFields always excludes JSON fields from numeric extraction.
-	ExcludeFields map[string]struct{} `json:"exclude_fields,omitempty"`
+	ExcludeFields map[string]struct{} `json:"exclude_fields"`
 }
 
 // DefaultLogMetricsExtractorConfig returns a LogMetricsExtractorConfig with default values.
@@ -65,8 +65,8 @@ func DefaultLogMetricsExtractorConfig() LogMetricsExtractorConfig {
 const LogMetricsExtractorName = "log_metrics_extractor"
 
 // LogMetricsExtractor converts logs into timeseries metric outputs:
-// - JSON logs: numeric fields -> Avg aggregation
-// - Unstructured logs: pattern frequency -> Sum aggregation
+// - JSON logs: numeric fields -> GaugeType
+// - Unstructured logs: pattern frequency -> CountType
 //
 // The engine is the single writer; the cache reuses tokenizer scratch and
 // retains only bounded, owned representatives.
@@ -77,6 +77,14 @@ type LogMetricsExtractor struct {
 	lastPatternCount int
 	jsonBuf          []byte
 	jsonObj          map[string]json.RawMessage
+}
+
+func (a *LogMetricsExtractor) effectiveConfig() any {
+	cfg := a.config
+	if cfg.ExcludeFields == nil {
+		cfg.ExcludeFields = map[string]struct{}{}
+	}
+	return cfg
 }
 
 // resolveLogMetricsExtractorConfig applies bounded defaults before ingestion.

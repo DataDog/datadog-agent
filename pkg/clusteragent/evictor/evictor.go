@@ -16,7 +16,6 @@ import (
 
 	policyv1 "k8s.io/api/policy/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/DataDog/datadog-agent/pkg/util/log"
@@ -64,10 +63,8 @@ func (c *Client) Evict(ctx context.Context, namespace, name string) (EvictResult
 	}
 
 	eviction := &policyv1.Eviction{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: namespace,
-		},
+		Name:      name,
+		Namespace: namespace,
 	}
 
 	evictErr := c.client.PolicyV1().Evictions(namespace).Evict(ctx, eviction)

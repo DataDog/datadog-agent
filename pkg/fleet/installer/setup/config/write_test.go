@@ -43,7 +43,7 @@ func runWriteConfigTestCase(t *testing.T, tc writeConfigTestCase) {
 
 	// Call writeConfig twice to ensure that the content does not change on re-run
 	// e.g. disclaimer added once or not at all
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		err := WriteConfig(configPath, tc.config, 0644, tc.merge)
 		if err != nil {
 			t.Fatalf("writeConfig failed: %v", err)
@@ -328,6 +328,27 @@ installer:
   registry:
     url: newregistry.com
 api_key: newkey
+`,
+		},
+		{
+			name: "installer registry credentials",
+			config: DatadogConfig{
+				APIKey: "newkey",
+				Installer: DatadogConfigInstaller{
+					Registry: DatadogConfigInstallerRegistry{
+						URL:      "registry.com",
+						Username: "user",
+						Password: "pass",
+					},
+				},
+			},
+			merge: true,
+			expectedYAML: `api_key: newkey
+installer:
+  registry:
+    url: registry.com
+    username: user
+    password: pass
 `,
 		},
 		{

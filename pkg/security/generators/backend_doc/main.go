@@ -72,7 +72,7 @@ func generateBackendJSON(output, serializersDir string) error {
 }
 
 func jsonTypeMapper(ty reflect.Type) *jsonschema.Schema {
-	if ty == reflect.TypeOf(utils.EasyjsonTime{}) {
+	if ty == reflect.TypeFor[utils.EasyjsonTime]() {
 		schema := jsonschema.Reflect(time.Time{})
 		schema.Version = ""
 		return schema

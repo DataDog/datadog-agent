@@ -233,10 +233,8 @@ func NewTelemetryForwarder(conf *config.AgentConfig, containerIDProvider IDProvi
 }
 
 func (f *TelemetryForwarder) start() {
-	for i := 0; i < maxConcurrentRequests; i++ {
-		f.inflightWaiter.Add(1)
-		go func() {
-			defer f.inflightWaiter.Done()
+	for range maxConcurrentRequests {
+		f.inflightWaiter.Go(func() {
 			for {
 				select {
 				case <-f.done:
@@ -248,7 +246,7 @@ func (f *TelemetryForwarder) start() {
 					f.forwardTelemetry(req)
 				}
 			}
-		}()
+		})
 	}
 }
 

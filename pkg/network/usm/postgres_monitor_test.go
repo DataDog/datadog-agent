@@ -29,6 +29,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/network/protocols/http/testutil"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols/postgres"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols/postgres/ebpf"
+	pgtestutil "github.com/DataDog/datadog-agent/pkg/network/protocols/postgres/testutil"
 	protocolsUtils "github.com/DataDog/datadog-agent/pkg/network/protocols/testutil"
 	ebpftls "github.com/DataDog/datadog-agent/pkg/network/protocols/tls"
 	gotlstestutil "github.com/DataDog/datadog-agent/pkg/network/protocols/tls/gotls/testutil"
@@ -118,7 +119,7 @@ func (s *postgresProtocolParsingSuite) TestLoadPostgresBinary() {
 		t.Run(name, func(t *testing.T) {
 			cfg := getPostgresDefaultTestConfiguration(protocolsUtils.TLSDisabled)
 			cfg.BPFDebug = debug
-			setupUSMTLSMonitor(t, cfg, useExistingConsumer)
+			setupUSMTLSMonitor(t, cfg)
 		})
 	}
 }
@@ -154,7 +155,7 @@ func (s *postgresProtocolParsingSuite) TestDecoding() {
 // We need that function (and cannot relay on the RunServer method) as the target regex is being logged a couple os
 // milliseconds before the server is actually ready to accept connections.
 func waitForPostgresServer(t *testing.T, serverAddress string, enableTLS bool) {
-	pgClient, err := postgres.NewPGXClient(postgres.ConnectionOptions{
+	pgClient, err := pgtestutil.NewPGXClient(pgtestutil.ConnectionOptions{
 		ServerAddress: serverAddress,
 		EnableTLS:     enableTLS,
 	})
@@ -169,7 +170,7 @@ func testDecoding(t *testing.T, isTLS bool) {
 	serverHost := "127.0.0.1"
 
 	serverAddress := net.JoinHostPort(serverHost, postgresPort)
-	require.NoError(t, postgres.RunServer(t, serverHost, postgresPort, isTLS))
+	require.NoError(t, pgtestutil.RunServer(t, serverHost, postgresPort, isTLS))
 	// Verifies that the postgres server is up and running.
 	// It tries to connect to the server until it succeeds or the timeout is reached.
 	// We need that function (and cannot relay on the RunServer method) as the target regex is being logged a couple os
@@ -187,7 +188,7 @@ func testDecoding(t *testing.T, isTLS bool) {
 		return count * 2
 	}
 
-	monitor := setupUSMTLSMonitor(t, getPostgresDefaultTestConfiguration(isTLS), useExistingConsumer)
+	monitor := setupUSMTLSMonitor(t, getPostgresDefaultTestConfiguration(isTLS))
 	if isTLS {
 		utils.WaitForProgramsToBeTraced(t, consts.USMModuleName, GoTLSAttacherName, os.Getpid(), utils.ManualTracingFallbackEnabled)
 	}
@@ -196,7 +197,7 @@ func testDecoding(t *testing.T, isTLS bool) {
 		{
 			name: "create table",
 			preMonitorSetup: func(t *testing.T, ctx pgTestContext) {
-				pg, err := postgres.NewPGXClient(postgres.ConnectionOptions{
+				pg, err := pgtestutil.NewPGXClient(pgtestutil.ConnectionOptions{
 					ServerAddress: ctx.serverAddress,
 					EnableTLS:     isTLS,
 				})
@@ -205,7 +206,7 @@ func testDecoding(t *testing.T, isTLS bool) {
 				ctx.extras["pg"] = pg
 			},
 			postMonitorSetup: func(t *testing.T, ctx pgTestContext) {
-				pg := ctx.extras["pg"].(*postgres.PGXClient)
+				pg := ctx.extras["pg"].(*pgtestutil.PGXClient)
 				require.NoError(t, pg.RunQuery(createTableQuery))
 			},
 			validation: func(t *testing.T, _ pgTestContext, monitor *Monitor) {
@@ -219,7 +220,7 @@ func testDecoding(t *testing.T, isTLS bool) {
 		{
 			name: "insert rows in table",
 			preMonitorSetup: func(t *testing.T, ctx pgTestContext) {
-				pg, err := postgres.NewPGXClient(postgres.ConnectionOptions{
+				pg, err := pgtestutil.NewPGXClient(pgtestutil.ConnectionOptions{
 					ServerAddress: ctx.serverAddress,
 					EnableTLS:     isTLS,
 				})
@@ -229,7 +230,7 @@ func testDecoding(t *testing.T, isTLS bool) {
 				require.NoError(t, pg.RunQuery(createTableQuery))
 			},
 			postMonitorSetup: func(t *testing.T, ctx pgTestContext) {
-				pg := ctx.extras["pg"].(*postgres.PGXClient)
+				pg := ctx.extras["pg"].(*pgtestutil.PGXClient)
 				// Sending 2 insert queries, each with 5 values.
 				// We want to ensure we're capturing both requests.
 				for i := 0; i < 2; i++ {
@@ -247,7 +248,7 @@ func testDecoding(t *testing.T, isTLS bool) {
 		{
 			name: "update a row in a table",
 			preMonitorSetup: func(t *testing.T, ctx pgTestContext) {
-				pg, err := postgres.NewPGXClient(postgres.ConnectionOptions{
+				pg, err := pgtestutil.NewPGXClient(pgtestutil.ConnectionOptions{
 					ServerAddress: ctx.serverAddress,
 					EnableTLS:     isTLS,
 				})
@@ -258,7 +259,7 @@ func testDecoding(t *testing.T, isTLS bool) {
 				require.NoError(t, pg.RunQuery(createInsertQuery("value-1")))
 			},
 			postMonitorSetup: func(t *testing.T, ctx pgTestContext) {
-				pg := ctx.extras["pg"].(*postgres.PGXClient)
+				pg := ctx.extras["pg"].(*pgtestutil.PGXClient)
 				require.NoError(t, pg.RunQuery(updateSingleValueQuery))
 			},
 			validation: func(t *testing.T, _ pgTestContext, monitor *Monitor) {
@@ -272,7 +273,7 @@ func testDecoding(t *testing.T, isTLS bool) {
 		{
 			name: "select",
 			preMonitorSetup: func(t *testing.T, ctx pgTestContext) {
-				pg, err := postgres.NewPGXClient(postgres.ConnectionOptions{
+				pg, err := pgtestutil.NewPGXClient(pgtestutil.ConnectionOptions{
 					ServerAddress: ctx.serverAddress,
 					EnableTLS:     isTLS,
 				})
@@ -283,7 +284,7 @@ func testDecoding(t *testing.T, isTLS bool) {
 				require.NoError(t, pg.RunQuery(createInsertQuery("value-1")))
 			},
 			postMonitorSetup: func(t *testing.T, ctx pgTestContext) {
-				pg := ctx.extras["pg"].(*postgres.PGXClient)
+				pg := ctx.extras["pg"].(*pgtestutil.PGXClient)
 				require.NoError(t, pg.RunQuery(selectAllQuery))
 			},
 			validation: func(t *testing.T, _ pgTestContext, monitor *Monitor) {
@@ -297,7 +298,7 @@ func testDecoding(t *testing.T, isTLS bool) {
 		{
 			name: "delete row from table",
 			preMonitorSetup: func(t *testing.T, ctx pgTestContext) {
-				pg, err := postgres.NewPGXClient(postgres.ConnectionOptions{
+				pg, err := pgtestutil.NewPGXClient(pgtestutil.ConnectionOptions{
 					ServerAddress: ctx.serverAddress,
 					EnableTLS:     isTLS,
 				})
@@ -307,7 +308,7 @@ func testDecoding(t *testing.T, isTLS bool) {
 				require.NoError(t, pg.RunQuery(createTableQuery))
 			},
 			postMonitorSetup: func(t *testing.T, ctx pgTestContext) {
-				pg := ctx.extras["pg"].(*postgres.PGXClient)
+				pg := ctx.extras["pg"].(*pgtestutil.PGXClient)
 				require.NoError(t, pg.RunQuery(deleteTableQuery))
 			},
 			validation: func(t *testing.T, _ pgTestContext, monitor *Monitor) {
@@ -321,7 +322,7 @@ func testDecoding(t *testing.T, isTLS bool) {
 		{
 			name: "alter command",
 			preMonitorSetup: func(t *testing.T, ctx pgTestContext) {
-				pg, err := postgres.NewPGXClient(postgres.ConnectionOptions{
+				pg, err := pgtestutil.NewPGXClient(pgtestutil.ConnectionOptions{
 					ServerAddress: ctx.serverAddress,
 					EnableTLS:     isTLS,
 				})
@@ -331,7 +332,7 @@ func testDecoding(t *testing.T, isTLS bool) {
 				require.NoError(t, pg.RunQuery(createTableQuery))
 			},
 			postMonitorSetup: func(t *testing.T, ctx pgTestContext) {
-				pg := ctx.extras["pg"].(*postgres.PGXClient)
+				pg := ctx.extras["pg"].(*pgtestutil.PGXClient)
 				require.NoError(t, pg.RunQuery(alterTableQuery))
 			},
 			validation: func(t *testing.T, _ pgTestContext, monitor *Monitor) {
@@ -345,7 +346,7 @@ func testDecoding(t *testing.T, isTLS bool) {
 		{
 			name: "truncate operation",
 			preMonitorSetup: func(t *testing.T, ctx pgTestContext) {
-				pg, err := postgres.NewPGXClient(postgres.ConnectionOptions{
+				pg, err := pgtestutil.NewPGXClient(pgtestutil.ConnectionOptions{
 					ServerAddress: ctx.serverAddress,
 					EnableTLS:     isTLS,
 				})
@@ -355,7 +356,7 @@ func testDecoding(t *testing.T, isTLS bool) {
 				require.NoError(t, pg.RunQuery(createTableQuery))
 			},
 			postMonitorSetup: func(t *testing.T, ctx pgTestContext) {
-				pg := ctx.extras["pg"].(*postgres.PGXClient)
+				pg := ctx.extras["pg"].(*pgtestutil.PGXClient)
 				require.NoError(t, pg.RunQuery(truncateTableQuery))
 			},
 			validation: func(t *testing.T, _ pgTestContext, monitor *Monitor) {
@@ -369,7 +370,7 @@ func testDecoding(t *testing.T, isTLS bool) {
 		{
 			name: "drop table",
 			preMonitorSetup: func(t *testing.T, ctx pgTestContext) {
-				pg, err := postgres.NewPGXClient(postgres.ConnectionOptions{
+				pg, err := pgtestutil.NewPGXClient(pgtestutil.ConnectionOptions{
 					ServerAddress: ctx.serverAddress,
 					EnableTLS:     isTLS,
 				})
@@ -378,7 +379,7 @@ func testDecoding(t *testing.T, isTLS bool) {
 				ctx.extras["pg"] = pg
 			},
 			postMonitorSetup: func(t *testing.T, ctx pgTestContext) {
-				pg := ctx.extras["pg"].(*postgres.PGXClient)
+				pg := ctx.extras["pg"].(*pgtestutil.PGXClient)
 				require.NoError(t, pg.RunQuery(dropTableQuery))
 			},
 			validation: func(t *testing.T, _ pgTestContext, monitor *Monitor) {
@@ -392,7 +393,7 @@ func testDecoding(t *testing.T, isTLS bool) {
 		{
 			name: "combo - multiple operations should be captured",
 			preMonitorSetup: func(t *testing.T, ctx pgTestContext) {
-				pg, err := postgres.NewPGXClient(postgres.ConnectionOptions{
+				pg, err := pgtestutil.NewPGXClient(pgtestutil.ConnectionOptions{
 					ServerAddress: ctx.serverAddress,
 					EnableTLS:     isTLS,
 				})
@@ -401,7 +402,7 @@ func testDecoding(t *testing.T, isTLS bool) {
 				ctx.extras["pg"] = pg
 			},
 			postMonitorSetup: func(t *testing.T, ctx pgTestContext) {
-				pg := ctx.extras["pg"].(*postgres.PGXClient)
+				pg := ctx.extras["pg"].(*pgtestutil.PGXClient)
 				require.NoError(t, pg.Ping())
 				ctx.extras["pg"] = pg
 				require.NoError(t, pg.RunQuery(createTableQuery))
@@ -425,7 +426,7 @@ func testDecoding(t *testing.T, isTLS bool) {
 		{
 			name: "query is truncated",
 			preMonitorSetup: func(t *testing.T, ctx pgTestContext) {
-				pg, err := postgres.NewPGXClient(postgres.ConnectionOptions{
+				pg, err := pgtestutil.NewPGXClient(pgtestutil.ConnectionOptions{
 					ServerAddress: ctx.serverAddress,
 					EnableTLS:     isTLS,
 				})
@@ -434,7 +435,7 @@ func testDecoding(t *testing.T, isTLS bool) {
 				ctx.extras["pg"] = pg
 			},
 			postMonitorSetup: func(t *testing.T, ctx pgTestContext) {
-				pg := ctx.extras["pg"].(*postgres.PGXClient)
+				pg := ctx.extras["pg"].(*pgtestutil.PGXClient)
 				require.NoError(t, pg.RunQuery(longCreateQuery))
 				require.NoError(t, pg.RunQuery(longDropeQuery))
 			},
@@ -452,7 +453,7 @@ func testDecoding(t *testing.T, isTLS bool) {
 		{
 			name: "too many messages in a single packet",
 			preMonitorSetup: func(t *testing.T, ctx pgTestContext) {
-				pg, err := postgres.NewPGXClient(postgres.ConnectionOptions{
+				pg, err := pgtestutil.NewPGXClient(pgtestutil.ConnectionOptions{
 					ServerAddress: ctx.serverAddress,
 					EnableTLS:     isTLS,
 				})
@@ -463,7 +464,7 @@ func testDecoding(t *testing.T, isTLS bool) {
 				require.NoError(t, pg.RunQuery(createInsertQuery(generateTestValues(0, 100)...)))
 			},
 			postMonitorSetup: func(t *testing.T, ctx pgTestContext) {
-				pg := ctx.extras["pg"].(*postgres.PGXClient)
+				pg := ctx.extras["pg"].(*pgtestutil.PGXClient)
 				// Should produce 2 postgres transactions (one for the server and one for the docker proxy)
 				require.NoError(t, pg.RunQuery(generateSelectLimitQuery(1)))
 				require.NoError(t, pg.RunQuery(selectAllQuery))
@@ -481,7 +482,7 @@ func testDecoding(t *testing.T, isTLS bool) {
 		{
 			name: "show command",
 			preMonitorSetup: func(t *testing.T, ctx pgTestContext) {
-				pg, err := postgres.NewPGXClient(postgres.ConnectionOptions{
+				pg, err := pgtestutil.NewPGXClient(pgtestutil.ConnectionOptions{
 					ServerAddress: ctx.serverAddress,
 					EnableTLS:     isTLS,
 				})
@@ -491,7 +492,7 @@ func testDecoding(t *testing.T, isTLS bool) {
 				require.NoError(t, pg.RunQuery(createTableQuery))
 			},
 			postMonitorSetup: func(t *testing.T, ctx pgTestContext) {
-				pg := ctx.extras["pg"].(*postgres.PGXClient)
+				pg := ctx.extras["pg"].(*pgtestutil.PGXClient)
 				require.NoError(t, pg.RunQuery(showQuery))
 			},
 			validation: func(t *testing.T, _ pgTestContext, monitor *Monitor) {
@@ -506,7 +507,7 @@ func testDecoding(t *testing.T, isTLS bool) {
 		{
 			name: "transaction",
 			preMonitorSetup: func(t *testing.T, ctx pgTestContext) {
-				pg, err := postgres.NewPGXClient(postgres.ConnectionOptions{
+				pg, err := pgtestutil.NewPGXClient(pgtestutil.ConnectionOptions{
 					ServerAddress: ctx.serverAddress,
 					EnableTLS:     isTLS,
 				})
@@ -520,7 +521,7 @@ func testDecoding(t *testing.T, isTLS bool) {
 				require.NoError(t, pg.Commit(tx))
 			},
 			postMonitorSetup: func(t *testing.T, ctx pgTestContext) {
-				pg := ctx.extras["pg"].(*postgres.PGXClient)
+				pg := ctx.extras["pg"].(*pgtestutil.PGXClient)
 
 				tx, err := pg.Begin()
 				require.NoError(t, err)
@@ -541,7 +542,7 @@ func testDecoding(t *testing.T, isTLS bool) {
 		{
 			name: "batched queries",
 			preMonitorSetup: func(t *testing.T, ctx pgTestContext) {
-				pg, err := postgres.NewPGXClient(postgres.ConnectionOptions{
+				pg, err := pgtestutil.NewPGXClient(pgtestutil.ConnectionOptions{
 					ServerAddress: ctx.serverAddress,
 					EnableTLS:     isTLS,
 				})
@@ -552,7 +553,7 @@ func testDecoding(t *testing.T, isTLS bool) {
 
 			},
 			postMonitorSetup: func(t *testing.T, ctx pgTestContext) {
-				pg := ctx.extras["pg"].(*postgres.PGXClient)
+				pg := ctx.extras["pg"].(*pgtestutil.PGXClient)
 
 				require.NoError(t, pg.SendBatch(createInsertQuery("value-1"), selectAllQuery))
 			},
@@ -568,7 +569,7 @@ func testDecoding(t *testing.T, isTLS bool) {
 		{
 			name: "parameterized select",
 			preMonitorSetup: func(t *testing.T, ctx pgTestContext) {
-				pg, err := postgres.NewPGXClient(postgres.ConnectionOptions{
+				pg, err := pgtestutil.NewPGXClient(pgtestutil.ConnectionOptions{
 					ServerAddress: ctx.serverAddress,
 					EnableTLS:     isTLS,
 				})
@@ -579,7 +580,7 @@ func testDecoding(t *testing.T, isTLS bool) {
 				require.NoError(t, pg.RunQuery(createInsertQuery("value-1")))
 			},
 			postMonitorSetup: func(t *testing.T, ctx pgTestContext) {
-				pg := ctx.extras["pg"].(*postgres.PGXClient)
+				pg := ctx.extras["pg"].(*pgtestutil.PGXClient)
 				require.NoError(t, pg.RunQuery(selectParameterizedQuery, "value-1"))
 			},
 			validation: func(t *testing.T, _ pgTestContext, monitor *Monitor) {
@@ -590,7 +591,7 @@ func testDecoding(t *testing.T, isTLS bool) {
 		{
 			name: "validate max supported messages limit",
 			preMonitorSetup: func(t *testing.T, ctx pgTestContext) {
-				pg, err := postgres.NewPGXClient(postgres.ConnectionOptions{
+				pg, err := pgtestutil.NewPGXClient(pgtestutil.ConnectionOptions{
 					ServerAddress: ctx.serverAddress,
 					EnableTLS:     isTLS,
 				})
@@ -599,7 +600,7 @@ func testDecoding(t *testing.T, isTLS bool) {
 				ctx.extras["pg"] = pg
 			},
 			postMonitorSetup: func(t *testing.T, ctx pgTestContext) {
-				pg := ctx.extras["pg"].(*postgres.PGXClient)
+				pg := ctx.extras["pg"].(*pgtestutil.PGXClient)
 				require.NoError(t, pg.Ping())
 				ctx.extras["pg"] = pg
 				require.NoError(t, pg.RunQuery(createTableQuery))
@@ -622,7 +623,7 @@ func testDecoding(t *testing.T, isTLS bool) {
 		{
 			name: "exceeding max supported messages limit",
 			preMonitorSetup: func(t *testing.T, ctx pgTestContext) {
-				pg, err := postgres.NewPGXClient(postgres.ConnectionOptions{
+				pg, err := pgtestutil.NewPGXClient(pgtestutil.ConnectionOptions{
 					ServerAddress: ctx.serverAddress,
 					EnableTLS:     isTLS,
 				})
@@ -631,7 +632,7 @@ func testDecoding(t *testing.T, isTLS bool) {
 				ctx.extras["pg"] = pg
 			},
 			postMonitorSetup: func(t *testing.T, ctx pgTestContext) {
-				pg := ctx.extras["pg"].(*postgres.PGXClient)
+				pg := ctx.extras["pg"].(*pgtestutil.PGXClient)
 				require.NoError(t, pg.Ping())
 				ctx.extras["pg"] = pg
 				require.NoError(t, pg.RunQuery(createTableQuery))
@@ -662,7 +663,7 @@ func testDecoding(t *testing.T, isTLS bool) {
 				if !ok {
 					return
 				}
-				pg := pgEntry.(*postgres.PGXClient)
+				pg := pgEntry.(*pgtestutil.PGXClient)
 				defer pg.Close()
 				_ = pg.RunQuery(dropTableQuery)
 				cleanProtocolMaps(t, "postgres", monitor.ebpfProgram.Manager.Manager)
@@ -675,7 +676,7 @@ func testDecoding(t *testing.T, isTLS bool) {
 
 			obj, ok := tt.context.extras["pg"]
 			require.True(t, ok)
-			pgClient := obj.(*postgres.PGXClient)
+			pgClient := obj.(*pgtestutil.PGXClient)
 			// Since we cannot classify 'Parse' message, we need to send a harmless message that we know how
 			// to classify to ensure the monitor is able to process the messages.
 			// That's a workaround until we can classify the 'Parse' message.
@@ -716,7 +717,7 @@ func (s *postgresProtocolParsingSuite) TestCleanupEBPFEntriesOnTermination() {
 	t := s.T()
 
 	// Creating the monitor
-	monitor := setupUSMTLSMonitor(t, getPostgresDefaultTestConfiguration(protocolsUtils.TLSDisabled), useExistingConsumer)
+	monitor := setupUSMTLSMonitor(t, getPostgresDefaultTestConfiguration(protocolsUtils.TLSDisabled))
 
 	wg := sync.WaitGroup{}
 
@@ -919,10 +920,10 @@ func (s *postgresProtocolParsingSuite) TestKernelTelemetry() {
 func testKernelMessagesCount(t *testing.T, isTLS bool) {
 	serverHost := "127.0.0.1"
 	serverAddress := net.JoinHostPort(serverHost, postgresPort)
-	require.NoError(t, postgres.RunServer(t, serverHost, postgresPort, isTLS))
+	require.NoError(t, pgtestutil.RunServer(t, serverHost, postgresPort, isTLS))
 	waitForPostgresServer(t, serverAddress, isTLS)
 
-	monitor := setupUSMTLSMonitor(t, getPostgresDefaultTestConfiguration(isTLS), useExistingConsumer)
+	monitor := setupUSMTLSMonitor(t, getPostgresDefaultTestConfiguration(isTLS))
 	if isTLS {
 		utils.WaitForProgramsToBeTraced(t, consts.USMModuleName, GoTLSAttacherName, os.Getpid(), utils.ManualTracingFallbackEnabled)
 	}
@@ -976,8 +977,8 @@ func testKernelMessagesCount(t *testing.T, isTLS bool) {
 	})
 }
 
-func setupPGClient(t *testing.T, serverAddress string, isTLS bool) *postgres.PGXClient {
-	pg, err := postgres.NewPGXClient(postgres.ConnectionOptions{
+func setupPGClient(t *testing.T, serverAddress string, isTLS bool) *pgtestutil.PGXClient {
+	pg, err := pgtestutil.NewPGXClient(pgtestutil.ConnectionOptions{
 		ServerAddress: serverAddress,
 		EnableTLS:     isTLS,
 	})
@@ -987,7 +988,7 @@ func setupPGClient(t *testing.T, serverAddress string, isTLS bool) *postgres.PGX
 }
 
 // createLargeTable runs a postgres query to create a table large enough to retrieve long responses later.
-func createLargeTable(t *testing.T, pg *postgres.PGXClient, tableValuesCount int) {
+func createLargeTable(t *testing.T, pg *pgtestutil.PGXClient, tableValuesCount int) {
 	require.NoError(t, pg.RunQuery(createTableQuery))
 	require.NoError(t, pg.RunQuery(createInsertQuery(generateTestValues(0, tableValuesCount)...)))
 }

@@ -1,5 +1,7 @@
 load("@rules_go//go:def.bzl", "go_binary", "go_library")
 
+package(default_package_metadata = ["//pkg/dyninst/testprogs/progs:package_metadata"])
+
 go_library(
     name = "sample_lib",
     srcs = [
@@ -29,26 +31,19 @@ go_library(
         "times.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample",
+    tags = ["manual"],
     visibility = ["//visibility:private"],
     deps = [
         "//pkg/dyninst/testprogs/progs/sample/lib",
         "//pkg/dyninst/testprogs/progs/sample/lib.v2:lib_v2",
         "//pkg/dyninst/testprogs/progs/sample/lib2",
-        "@com_github_datadog_dd_trace_go_v2//ddtrace/tracer",
+        "@dyninst_com_github_datadog_dd_trace_go_v2//ddtrace/tracer",
     ],
 )
 
 go_binary(
     name = "sample",
     embed = [":sample_lib"],
+    tags = ["manual"],
     visibility = ["//visibility:public"],
-)
-
-filegroup(
-    name = "srcs",
-    srcs = glob(
-        ["*.go"],
-        exclude = ["*_test.go"],
-    ),
-    visibility = ["//pkg/dyninst/testprogs/progs:__pkg__"],
 )

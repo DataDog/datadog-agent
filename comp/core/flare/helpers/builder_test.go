@@ -157,13 +157,11 @@ func TestGetArchiveNameIsUniqueUnderConcurrency(t *testing.T) {
 	start := make(chan struct{})
 	names := make(chan string, totalConcurrentRuns)
 	var wg sync.WaitGroup
-	for i := 0; i < totalConcurrentRuns; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range totalConcurrentRuns {
+		wg.Go(func() {
 			<-start
 			names <- getArchiveName()
-		}()
+		})
 	}
 	close(start)
 	wg.Wait()

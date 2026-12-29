@@ -16,6 +16,7 @@ load(":closure_tags.bzl", "CLOSURE_TAGS", "TAG_UNIVERSE")
 
 _TAGS = "@rules_go//go/config:tags"
 _ORIGINAL_TAGS = "@rules_go//go/private/rules:original_tags"
+_SDK_NAME = "@rules_go//go/toolchain:sdk_name"
 
 # Dropping one of these would compile a library against a different standard library than the one
 # its binary links.
@@ -27,6 +28,13 @@ def _go_library_tags_transition_impl(settings, attr):
     tags = settings[_TAGS]
     original = settings[_ORIGINAL_TAGS]
     unchanged = {_TAGS: tags, _ORIGINAL_TAGS: original}
+
+    # TODO(DEBUG-6733): Drop this exception once fixtures use the Agent's shared dependency graph.
+    # Fixture-only dependencies use older module versions that are deliberately
+    # excluded from the Agent's import-path manifest. Keep the fixture's fixed
+    # tags throughout that graph, including packages sharing Agent import paths.
+    if settings[_SDK_NAME].startswith("dyninst_"):
+        return unchanged
 
     # A package added since the manifest was generated reads no tag until it is regenerated.
     relevant = CLOSURE_TAGS.get(attr.importpath, []) if attr.importpath else None
@@ -51,6 +59,6 @@ def _go_library_tags_transition_impl(settings, attr):
 
 go_library_tags_transition = transition(
     implementation = _go_library_tags_transition_impl,
-    inputs = [_TAGS, _ORIGINAL_TAGS],
+    inputs = [_TAGS, _ORIGINAL_TAGS, _SDK_NAME],
     outputs = [_TAGS, _ORIGINAL_TAGS],
 )

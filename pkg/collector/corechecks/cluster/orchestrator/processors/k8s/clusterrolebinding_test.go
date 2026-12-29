@@ -33,9 +33,7 @@ import (
 func TestClusterRoleBindingHandlers_BeforeCacheCheck(t *testing.T) {
 	resourceModel := &model.ClusterRoleBinding{}
 	resource := &rbacv1.ClusterRoleBinding{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "test-clusterrolebinding",
-		},
+		Name: "test-clusterrolebinding",
 	}
 
 	ctx := processorstest.NewProcessorContextBeforeCacheCheck("rbac.authorization.k8s.io", "clusterrolebindings")
@@ -80,18 +78,16 @@ func TestClusterRoleBindingProcessor_Process(t *testing.T) {
 	cfg.KubeClusterName = "test-cluster"
 
 	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-			NodeType:         orchestrator.K8sClusterRoleBinding,
-			Kind:             "ClusterRoleBinding",
-			APIVersion:       "rbac.authorization.k8s.io/v1",
-		},
-		APIClient: apiClient,
-		HostName:  "test-host",
+		Cfg:              cfg,
+		Clock:            clock.New(),
+		ClusterID:        "test-cluster-id",
+		MsgGroupID:       1,
+		ManifestProducer: true,
+		NodeType:         orchestrator.K8sClusterRoleBinding,
+		Kind:             "ClusterRoleBinding",
+		APIVersion:       "rbac.authorization.k8s.io/v1",
+		APIClient:        apiClient,
+		HostName:         "test-host",
 	}
 
 	// Create processor and process cluster role bindings
@@ -153,19 +149,17 @@ func createTestClusterRoleBinding(name, namespace string) *rbacv1.ClusterRoleBin
 	creationTime := metav1.NewTime(time.Date(2021, time.April, 16, 14, 30, 0, 0, time.UTC))
 
 	return &rbacv1.ClusterRoleBinding{
-		ObjectMeta: metav1.ObjectMeta{
-			Annotations: map[string]string{
-				"annotation": "my-annotation",
-			},
-			CreationTimestamp: creationTime,
-			Labels: map[string]string{
-				"app": "my-app",
-			},
-			Name:            name,
-			Namespace:       namespace,
-			ResourceVersion: "1201",
-			UID:             types.UID("e42e5adc-0749-11e8-a2b8-000c29dea4f6"),
+		Annotations: map[string]string{
+			"annotation": "my-annotation",
 		},
+		CreationTimestamp: creationTime,
+		Labels: map[string]string{
+			"app": "my-app",
+		},
+		Name:            name,
+		Namespace:       namespace,
+		ResourceVersion: "1201",
+		UID:             types.UID("e42e5adc-0749-11e8-a2b8-000c29dea4f6"),
 		RoleRef: rbacv1.RoleRef{
 			APIGroup: "rbac.authorization.k8s.io",
 			Kind:     "ClusterRole",

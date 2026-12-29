@@ -1,0 +1,86 @@
+---
+# Path-trigger rules shared with the AIX packaging job (package_aix-ppc64 in
+# .gitlab/aix/aix.yml): the e2e job installs the .bff built by the packaging
+# job, so both must run under the same conditions. Keep in sync by
+# referencing this block from both jobs.
+.aix_e2e_paths:
+  - changes:
+      paths:
+        - .gitlab/aix/common/**/*
+        - .gitlab/aix/test/aix_e2e_tests.yml
+        - test/new-e2e/tests/agent-platform/tests/aix*
+        - test/new-e2e/tests/agent-platform/tests/fixtures/aix/*
+      compare_to: $COMPARE_TO_BRANCH
+
+# AIX e2e tests: runs the agent-platform AIX suites on the pre-existing
+# SiteOX AIX VM.
+#
+# The suites run on this Linux runner and reach the AIX host over SSH (the
+# .aix_remote before_script exports AIX_HOST/AIX_PORT/AIX_USER and loads the
+# SSH key). The fakeintake runs in a container on this runner (docker runner
+# image) and is forwarded to the VM over SSH by the byohost provisioner.
+#
+# The .bff built by package_aix-ppc64 is uploaded to the dd-agent-aixtesting
+# staging bucket's dev channel; the suites install it through the official
+# install script, pointed at that bucket.
+new-e2e-agent-platform-aix-ppc64:
+  extends:
+    - .bazel:defs:cache:progressive
+    - .aix_remote
+  # the fakeintake container runs on this runner: docker-in-docker label,
+  # like the docker integration tests
+  tags: ["docker-in-docker:amd64"]
+  stage: e2e
+  timeout: 30m
+  allow_failure: true
+  rules:
+    - !reference [.except_light_pipeline]
+    - !reference [.on_scheduled_main]
+    - !reference [.aix_e2e_paths]
+    - !reference [.manual]
+  needs:
+    - setup_agent_version
+    - job: package_aix-ppc64
+      artifacts: true
+  variables:
+    FETCH_SECRET_USE_CI_IDENTITIES: "true"
+    E2E_PROFILE: "ci"
+    TARGETS: "./tests/agent-platform/tests"
+    E2E_OUTPUT_DIR: "$CI_PROJECT_DIR/e2e-output"
+  script:
+    - shopt -s nullglob
+    - bff_files=("$CI_PROJECT_DIR"/datadog-agent-*.aix.ppc64.bff)
+    - if [ "${#bff_files[@]}" -ne 1 ]; then echo "Expected exactly one AIX BFF artifact, found ${#bff_files[@]}" >&2; exit 1; fi
+    - BFF="${bff_files[0]}"
+    # publish the pipeline package to the staging bucket's dev channel
+    - name="$(basename "$BFF" .aix.ppc64.bff)"
+    - ver_build="${name#datadog-agent-}"
+    - export AIX_TEST_BUILD="${ver_build##*-}"
+    - export AIX_TEST_VERSION="${ver_build%-*}"
+    - $S3_CP_CMD "$BFF" "s3://dd-agent-aixtesting/dev/$(basename "$BFF")"
+
+    # byohost reads LOCAL_* and E2E_LOCAL_PRIVATE_KEY_PATH; .aix_remote exports AIX_* and leaves the key at ~/.ssh/aix_ci_key
+    - export LOCAL_VM=$AIX_HOST
+    - export LOCAL_USER=$AIX_USER
+    - export LOCAL_PORT=$AIX_PORT
+    - export E2E_LOCAL_PRIVATE_KEY_PATH="$HOME/.ssh/aix_ci_key"
+
+    - 'echo "=== AIX e2e: running the AIX suites (package $AIX_TEST_VERSION-$AIX_TEST_BUILD) ==="'
+    # run the suites, then clean the VM even when they fail, so the next job
+    # starts from a host without any agent install
+    - |
+      rc=0
+      dda inv -- -e new-e2e-tests.run --targets $TARGETS --run 'TestAix' --timeout 25m --junit-tar "junit-${CI_JOB_ID}.tgz" ${EXTRA_PARAMS} || rc=$?
+      echo "=== AIX e2e: cleaning the VM (suites exit code $rc) ==="
+      aix_run_cmd '
+        stopsrc -g datadog-agent || true
+        installp -u datadog-agent || true
+        rm -rf /opt/datadog-agent /etc/datadog-agent /var/log/datadog /var/run/datadog /var/log/aix-e2e.log
+      ' || true
+      exit $rc
+  artifacts:
+    expire_in: 2 weeks
+    when: always
+    paths:
+      # Root directory of the e2e tests output, if used by the test
+      - $E2E_OUTPUT_DIR

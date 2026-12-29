@@ -118,10 +118,8 @@ func wrapNodeFunc(f func(*v1.Node) *metric.Family) func(interface{}) *metric.Fam
 // ExpectedType returns the type expected by the factory
 func (f *extendedNodeFactory) ExpectedType() interface{} {
 	return &v1.Node{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "Node",
-			APIVersion: v1.SchemeGroupVersion.String(),
-		},
+		Kind:       "Node",
+		APIVersion: v1.SchemeGroupVersion.String(),
 	}
 }
 

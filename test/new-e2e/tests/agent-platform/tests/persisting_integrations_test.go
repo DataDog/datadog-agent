@@ -86,7 +86,6 @@ func TestPersistingIntegrations(t *testing.T) {
 	}
 
 	for _, osDesc := range osDescriptorsList {
-		osDesc := osDesc
 
 		t.Run(fmt.Sprintf("test upgrade persisting integrations on %s %s", platforms.PrettifyOsDescriptor(osDesc), osDesc.Architecture), func(tt *testing.T) {
 			tt.Parallel()

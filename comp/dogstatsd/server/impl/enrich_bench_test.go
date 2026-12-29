@@ -16,7 +16,7 @@ import (
 
 func buildTags(tagCount int) []string {
 	tags := make([]string, 0, tagCount)
-	for i := 0; i < tagCount; i++ {
+	for i := range tagCount {
 		tags = append(tags, fmt.Sprintf("tag%d:val%d", i, i))
 	}
 
@@ -58,7 +58,7 @@ func BenchmarkMetricsExclusion(b *testing.B) {
 	})
 
 	list := []string{}
-	for i := 0; i < 512; i++ {
+	for i := range 512 {
 		list = append(list, fmt.Sprintf("datadog.agent.testing.metric.with_long_name.%d", i))
 	}
 

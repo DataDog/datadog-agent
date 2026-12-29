@@ -9,7 +9,6 @@ import (
 	"maps"
 	"net/http"
 	"slices"
-	"strconv"
 
 	"github.com/DataDog/datadog-agent/comp/forwarder/defaultforwarder/resolver"
 	"github.com/DataDog/datadog-agent/comp/forwarder/defaultforwarder/transaction"
@@ -75,9 +74,8 @@ type PipelineConfig struct {
 
 // PipelineDestination describes how to deliver a payload to the intake.
 type PipelineDestination struct {
-	Resolver          resolver.DomainResolver
-	Endpoint          transaction.Endpoint
-	ValidationBatchID string
+	Resolver resolver.DomainResolver
+	Endpoint transaction.Endpoint
 }
 
 type forwarder interface {
@@ -87,18 +85,13 @@ type forwarder interface {
 func (dest *PipelineDestination) send(payloads transaction.BytesPayloads, forwarder forwarder, headers http.Header) error {
 	domain := dest.Resolver.Resolve(dest.Endpoint)
 	for idx := range dest.Resolver.GetAuthorizers() {
-		for seq, payload := range payloads {
+		for _, payload := range payloads {
 			txn := transaction.NewHTTPTransaction()
 			txn.Domain = domain
 			txn.Endpoint = dest.Endpoint
 			txn.Payload = payload
 			for key := range headers {
 				txn.Headers.Set(key, headers.Get(key))
-			}
-			if dest.ValidationBatchID != "" {
-				txn.Headers.Set("X-Metrics-Request-ID", dest.ValidationBatchID)
-				txn.Headers.Set("X-Metrics-Request-Seq", strconv.Itoa(seq))
-				txn.Headers.Set("X-Metrics-Request-Len", strconv.Itoa(len(payloads)))
 			}
 
 			txn.APIKeyIndex = uint(idx)

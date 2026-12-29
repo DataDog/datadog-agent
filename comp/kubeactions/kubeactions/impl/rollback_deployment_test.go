@@ -8,9 +8,9 @@
 package kubeactionsimpl
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -29,21 +29,17 @@ import (
 
 func TestValidateTargetDeployment(t *testing.T) {
 	pausedDeployment := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "paused-deploy",
-			Namespace: "default",
-			UID:       k8stypes.UID("uid-paused"),
-		},
-		Spec: appsv1.DeploymentSpec{Paused: true},
+		Name:      "paused-deploy",
+		Namespace: "default",
+		UID:       k8stypes.UID("uid-paused"),
+		Spec:      appsv1.DeploymentSpec{Paused: true},
 	}
 
 	activeDeployment := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "active-deploy",
-			Namespace: "default",
-			UID:       k8stypes.UID("uid-active"),
-		},
-		Spec: appsv1.DeploymentSpec{Paused: false},
+		Name:      "active-deploy",
+		Namespace: "default",
+		UID:       k8stypes.UID("uid-active"),
+		Spec:      appsv1.DeploymentSpec{Paused: false},
 	}
 
 	tests := []struct {
@@ -98,7 +94,7 @@ func TestValidateTargetDeployment(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.testName, func(t *testing.T) {
-			_, err := validateTargetDeployment(context.Background(), tt.client, tt.name, tt.namespace, tt.uid)
+			_, err := validateTargetDeployment(t.Context(), tt.client, tt.name, tt.namespace, tt.uid)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("unexpected error %s", err)
 			}
@@ -116,25 +112,23 @@ func TestGetPatchAnnotations(t *testing.T) {
 		{
 			name: "skipped annotations preserved from deployment",
 			deploy: &appsv1.Deployment{
-				ObjectMeta: metav1.ObjectMeta{Annotations: buildAnnotationsToSkip("deploy")},
+				Annotations: buildAnnotationsToSkip("deploy"),
 			},
 			replicaSet: &appsv1.ReplicaSet{
-				ObjectMeta: metav1.ObjectMeta{Annotations: buildAnnotationsToSkip("replicaset")},
+				Annotations: buildAnnotationsToSkip("replicaset"),
 			},
 			expected: buildAnnotationsToSkip("deploy"),
 		},
 		{
 			name: "non-skipped annotations taken from replicaset",
 			deploy: &appsv1.Deployment{
-				ObjectMeta: metav1.ObjectMeta{Annotations: buildAnnotationsToSkip("deploy")},
+				Annotations: buildAnnotationsToSkip("deploy"),
 			},
 			replicaSet: &appsv1.ReplicaSet{
-				ObjectMeta: metav1.ObjectMeta{
-					Annotations: mergeMaps(buildAnnotationsToSkip("replicaset"), map[string]string{
-						"app":  "nginx",
-						"team": "platform",
-					}),
-				},
+				Annotations: mergeMaps(buildAnnotationsToSkip("replicaset"), map[string]string{
+					"app":  "nginx",
+					"team": "platform",
+				}),
 			},
 			expected: mergeMaps(buildAnnotationsToSkip("deploy"), map[string]string{
 				"app":  "nginx",
@@ -144,18 +138,14 @@ func TestGetPatchAnnotations(t *testing.T) {
 		{
 			name: "mixed: skipped from deployment, non-skipped from replicaset, deployment custom annotations dropped",
 			deploy: &appsv1.Deployment{
-				ObjectMeta: metav1.ObjectMeta{
-					Annotations: mergeMaps(buildAnnotationsToSkip("deploy"), map[string]string{
-						"deploy-only": "should-be-dropped",
-					}),
-				},
+				Annotations: mergeMaps(buildAnnotationsToSkip("deploy"), map[string]string{
+					"deploy-only": "should-be-dropped",
+				}),
 			},
 			replicaSet: &appsv1.ReplicaSet{
-				ObjectMeta: metav1.ObjectMeta{
-					Annotations: mergeMaps(buildAnnotationsToSkip("replicaset"), map[string]string{
-						"app": "nginx",
-					}),
-				},
+				Annotations: mergeMaps(buildAnnotationsToSkip("replicaset"), map[string]string{
+					"app": "nginx",
+				}),
 			},
 			expected: mergeMaps(buildAnnotationsToSkip("deploy"), map[string]string{
 				"app": "nginx",
@@ -164,20 +154,20 @@ func TestGetPatchAnnotations(t *testing.T) {
 		{
 			name: "both have no annotations",
 			deploy: &appsv1.Deployment{
-				ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{}},
+				Annotations: map[string]string{},
 			},
 			replicaSet: &appsv1.ReplicaSet{
-				ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{}},
+				Annotations: map[string]string{},
 			},
 			expected: map[string]string{},
 		},
 		{
 			name: "deployment has no skipped annotations",
 			deploy: &appsv1.Deployment{
-				ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{}},
+				Annotations: map[string]string{},
 			},
 			replicaSet: &appsv1.ReplicaSet{
-				ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{"app": "nginx"}},
+				Annotations: map[string]string{"app": "nginx"},
 			},
 			expected: map[string]string{"app": "nginx"},
 		},
@@ -281,7 +271,7 @@ func TestGetReplicaSetByRevision(t *testing.T) {
 			}
 			client := fake.NewSimpleClientset(clientObjects...)
 
-			revision, rs, err := getReplicaSetByRevision(context.Background(), client, deploy, tt.targetRevision)
+			revision, rs, err := getReplicaSetByRevision(t.Context(), client, deploy, tt.targetRevision)
 			if tt.wantErr {
 				assert.Error(t, err)
 				return
@@ -328,7 +318,7 @@ func TestExecute(t *testing.T) {
 				*makeReplicaSetWithTemplate("rs-2", "default", "2", "deploy-uid", "my-deploy", "nginx:v2"),
 				*makeReplicaSetWithTemplate("rs-3", "default", "3", "deploy-uid", "my-deploy", "nginx:v3"),
 			},
-			targetRevision: int64Ptr(1),
+			targetRevision: new(int64(1)),
 			resourceID:     "deploy-uid",
 			wantStatus:     kubeactions.StatusSuccess,
 			wantContains:   "successfully restored revision 1",
@@ -374,7 +364,7 @@ func TestExecute(t *testing.T) {
 			executor := NewRollbackDeploymentExecutor(clientset)
 
 			in := makeRollbackInputs(tt.deployment.GetNamespace(), tt.deployment.GetName(), tt.resourceID, tt.targetRevision)
-			result := executor.Execute(context.Background(), in)
+			result := executor.Execute(t.Context(), in)
 
 			assert.Equal(t, tt.wantStatus, result.Status)
 			if tt.wantContains != "" {
@@ -412,18 +402,10 @@ func TestExecute(t *testing.T) {
 
 // Helper functions
 
-func boolPtr(b bool) *bool { return &b }
-
-func int64Ptr(i int64) *int64 { return &i }
-
 func mergeMaps(base, overlay map[string]string) map[string]string {
 	merged := make(map[string]string, len(base)+len(overlay))
-	for k, v := range base {
-		merged[k] = v
-	}
-	for k, v := range overlay {
-		merged[k] = v
-	}
+	maps.Copy(merged, base)
+	maps.Copy(merged, overlay)
 	return merged
 }
 
@@ -437,11 +419,9 @@ func buildAnnotationsToSkip(val string) map[string]string {
 
 func makeDeployment(name, namespace string, uid k8stypes.UID) *appsv1.Deployment {
 	return &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: namespace,
-			UID:       uid,
-		},
+		Name:      name,
+		Namespace: namespace,
+		UID:       uid,
 		Spec: appsv1.DeploymentSpec{
 			Selector: &metav1.LabelSelector{
 				MatchLabels: map[string]string{"app": name},
@@ -452,21 +432,19 @@ func makeDeployment(name, namespace string, uid k8stypes.UID) *appsv1.Deployment
 
 func makeReplicaSet(name, namespace string, revision string, ownerUID k8stypes.UID, ownerName string) *appsv1.ReplicaSet {
 	return &appsv1.ReplicaSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: namespace,
-			Labels:    map[string]string{"app": ownerName},
-			Annotations: map[string]string{
-				revisionAnnotation: revision,
-			},
-			OwnerReferences: []metav1.OwnerReference{
-				{
-					APIVersion: "apps/v1",
-					Kind:       "Deployment",
-					Name:       ownerName,
-					UID:        ownerUID,
-					Controller: boolPtr(true),
-				},
+		Name:      name,
+		Namespace: namespace,
+		Labels:    map[string]string{"app": ownerName},
+		Annotations: map[string]string{
+			revisionAnnotation: revision,
+		},
+		OwnerReferences: []metav1.OwnerReference{
+			{
+				APIVersion: "apps/v1",
+				Kind:       "Deployment",
+				Name:       ownerName,
+				UID:        ownerUID,
+				Controller: new(true),
 			},
 		},
 	}
@@ -475,7 +453,7 @@ func makeReplicaSet(name, namespace string, revision string, ownerUID k8stypes.U
 func makeDeploymentWithTemplate(name, namespace string, uid k8stypes.UID, image string) *appsv1.Deployment {
 	d := makeDeployment(name, namespace, uid)
 	d.Spec.Template = corev1.PodTemplateSpec{
-		ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"app": name}},
+		Labels: map[string]string{"app": name},
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{{Name: "app", Image: image}},
 		},
@@ -486,7 +464,7 @@ func makeDeploymentWithTemplate(name, namespace string, uid k8stypes.UID, image 
 func makeReplicaSetWithTemplate(name, namespace, revision string, ownerUID k8stypes.UID, ownerName, image string) *appsv1.ReplicaSet {
 	rs := makeReplicaSet(name, namespace, revision, ownerUID, ownerName)
 	rs.Spec.Template = corev1.PodTemplateSpec{
-		ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"app": ownerName}},
+		Labels: map[string]string{"app": ownerName},
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{{Name: "app", Image: image}},
 		},
@@ -500,12 +478,10 @@ func makeRollbackInputs(namespace, name, resourceID string, targetRevision *int6
 		rev = *targetRevision
 	}
 	return kubeactions.RollbackDeploymentInputs{
-		ResourceRef: kubeactions.ResourceRef{
-			Kind:       "Deployment",
-			Namespace:  namespace,
-			Name:       name,
-			ResourceID: resourceID,
-		},
+		Kind:           "Deployment",
+		Namespace:      namespace,
+		Name:           name,
+		ResourceID:     resourceID,
 		TargetRevision: rev,
 	}
 }

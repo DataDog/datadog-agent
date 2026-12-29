@@ -6,7 +6,6 @@
 package ndmdiscoveryimpl
 
 import (
-	"context"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -58,7 +57,7 @@ func TestSchedulerSweepsOnAdd(t *testing.T) {
 	scanner := answerAll()
 	s, reporter, _ := newTestScheduler(t, scanner, 10)
 
-	s.start(context.Background())
+	s.start(t.Context())
 	defer s.stop()
 
 	require.NoError(t, s.set(testRangeConfig("ad-1", "10.0.0.0/26")))
@@ -78,7 +77,7 @@ func TestSchedulerKeepsARangeWhoseProbeCannotBeResolved(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		scanner := answerAll()
 		s, _, _ := newTestScheduler(t, scanner, 10)
-		s.start(context.Background())
+		s.start(t.Context())
 		defer s.stop()
 
 		cfg := testRangeConfig("ad-1", "10.0.0.0/26")
@@ -95,7 +94,7 @@ func TestSchedulerKeepsARangeWhoseProbeCannotBeResolved(t *testing.T) {
 func TestSchedulerResolvesEveryProbeEachCycle(t *testing.T) {
 	scanner := answerAll()
 	s, _, _ := newTestScheduler(t, scanner, 10)
-	s.start(context.Background())
+	s.start(t.Context())
 	defer s.stop()
 
 	cfg := testRangeConfig("ad-1", "10.0.0.0/26")
@@ -111,7 +110,7 @@ func TestSchedulerResolvesEveryProbeEachCycle(t *testing.T) {
 func TestSchedulerDropsOnlyTheProbeItCannotResolve(t *testing.T) {
 	scanner := answerAll()
 	s, _, _ := newTestScheduler(t, scanner, 10)
-	s.start(context.Background())
+	s.start(t.Context())
 	defer s.stop()
 
 	cfg := testRangeConfig("ad-1", "10.0.0.0/26")
@@ -127,7 +126,7 @@ func TestSchedulerDropsOnlyTheProbeItCannotResolve(t *testing.T) {
 
 func TestSchedulerRejectsInvalidRange(t *testing.T) {
 	s, _, _ := newTestScheduler(t, answerAll(), 10)
-	s.start(context.Background())
+	s.start(t.Context())
 	defer s.stop()
 
 	err := s.set(testRangeConfig("ad-1", "2001:db8::/64"))
@@ -148,7 +147,7 @@ func TestSchedulerSetBeforeStartIsRejected(t *testing.T) {
 func TestSchedulerRemoveStopsTheRange(t *testing.T) {
 	scanner := answerAll()
 	s, _, _ := newTestScheduler(t, scanner, 10)
-	s.start(context.Background())
+	s.start(t.Context())
 	defer s.stop()
 
 	require.NoError(t, s.set(testRangeConfig("ad-1", "10.0.0.0/26")))
@@ -165,7 +164,7 @@ func TestSchedulerRemoveStopsTheRange(t *testing.T) {
 func TestSchedulerRemoveKeepsTheCursor(t *testing.T) {
 	scanner := answerAll()
 	s, _, _ := newTestScheduler(t, scanner, 10)
-	s.start(context.Background())
+	s.start(t.Context())
 	defer s.stop()
 
 	cfg := testRangeConfig("ad-1", "10.0.0.0/26")
@@ -233,7 +232,7 @@ func TestSchedulerKeepsTheCursorOfARangeBrieflyMissingAfterARestart(t *testing.T
 		EndedAtMs:    1700000000000,
 		ConfigDigest: rangeDigest(cfg, opts.Fingerprints()),
 	}))
-	s.start(context.Background())
+	s.start(t.Context())
 	defer s.stop()
 
 	s.retireCursors(map[string]struct{}{"other": {}})
@@ -302,7 +301,7 @@ func TestSchedulerRetiresNoCursorForAnEmptySnapshot(t *testing.T) {
 func TestSchedulerReplacesRangeOnUpdate(t *testing.T) {
 	scanner := answerAll()
 	s, _, _ := newTestScheduler(t, scanner, 10)
-	s.start(context.Background())
+	s.start(t.Context())
 	defer s.stop()
 
 	require.NoError(t, s.set(testRangeConfig("ad-1", "10.0.0.0/26")))
@@ -324,7 +323,7 @@ func TestSchedulerReplacesRangeOnUpdate(t *testing.T) {
 func TestSchedulerStopIsIdempotentAndDrains(t *testing.T) {
 	scanner := answerAll()
 	s, _, _ := newTestScheduler(t, scanner, 10)
-	s.start(context.Background())
+	s.start(t.Context())
 
 	require.NoError(t, s.set(testRangeConfig("ad-1", "10.0.0.0/26")))
 	require.Eventually(t, func() bool { return len(scanner.recorded()) >= 1 }, 5*time.Second, 10*time.Millisecond)
@@ -337,7 +336,7 @@ func TestSchedulerStopIsIdempotentAndDrains(t *testing.T) {
 func TestSchedulerResolvesTheProbesPerCycle(t *testing.T) {
 	scanner := answerAll()
 	s, _, store := newTestScheduler(t, scanner, 10)
-	s.start(context.Background())
+	s.start(t.Context())
 	defer s.stop()
 
 	require.NoError(t, s.set(testRangeConfig("ad-1", "10.0.0.0/26")))
@@ -358,7 +357,7 @@ func TestSchedulerFloorsIntervalsBelowTheMinimum(t *testing.T) {
 		return timer.C, func() { timer.Stop() }
 	}
 
-	s.start(context.Background())
+	s.start(t.Context())
 	defer s.stop()
 
 	floor := time.Duration(minIntervalSec) * time.Second
@@ -431,7 +430,7 @@ func TestSchedulerDoesNotOverlapCyclesForOneRange(t *testing.T) {
 			Defaults:    rangeDefaults{Namespace: "default", IntervalSec: 3600},
 			Credentials: testSchedulerStore(),
 		})
-		s.start(context.Background())
+		s.start(t.Context())
 		defer s.stop()
 
 		require.NoError(t, s.set(testRangeConfig("ad-1", "10.0.0.0/26")))
@@ -456,7 +455,7 @@ func TestSchedulerDoesNotOverlapCyclesForOneRange(t *testing.T) {
 
 func TestSchedulerKeepsAnUnchangedRangeRunning(t *testing.T) {
 	s, _, _ := newTestScheduler(t, answerAll(), 10)
-	s.start(context.Background())
+	s.start(t.Context())
 	defer s.stop()
 
 	scheduled := func() *scheduledRange {
@@ -478,7 +477,7 @@ func TestSchedulerKeepsAnUnchangedRangeRunning(t *testing.T) {
 func TestSchedulerRemoveDuringACycleDrainsOnStop(t *testing.T) {
 	scanner := newBlockingScanner()
 	s, _, _ := newTestScheduler(t, &scanner.recordingScanner, 10)
-	s.start(context.Background())
+	s.start(t.Context())
 
 	require.NoError(t, s.set(testRangeConfig("ad-1", "10.0.0.0/26")))
 	<-scanner.entered

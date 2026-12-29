@@ -38,9 +38,8 @@ build do
     env = {
         'GOPATH' => gopath.to_path,
         'PATH' => [gopath / 'bin', env['PATH']].join(File::PATH_SEPARATOR),
-        "LDFLAGS" => "-Wl,-rpath,#{install_dir}/embedded/lib -L#{install_dir}/embedded/lib",
         "CGO_CFLAGS" => "-O2 #{linux_target? ? '-D_GNU_SOURCE -fstack-protector ' : ''}-I. -I#{install_dir}/embedded/include",
-        "CGO_LDFLAGS" => "-Wl,-rpath,#{install_dir}/embedded/lib -L#{install_dir}/embedded/lib"
+        "CGO_LDFLAGS" => "-L#{install_dir}/embedded/lib"
     }
 
     unless ENV["OMNIBUS_GOMODCACHE"].nil? || ENV["OMNIBUS_GOMODCACHE"].empty?
@@ -49,6 +48,7 @@ build do
     end
 
     env = with_standard_compiler_flags(env)
+    env.delete("LD_RUN_PATH")
 
     if windows_target?
       conf_dir = File.join(install_dir, 'etc', 'datadog-agent')

@@ -21,7 +21,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/containers/metrics/provider"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 	systemutils "github.com/DataDog/datadog-agent/pkg/util/system"
 )
 
@@ -365,7 +364,7 @@ func buildMemoryStats(cgs *cgroups.MemoryStats) *provider.ContainerMemStats {
 
 	// Compute complex fields
 	if cgs.UsageTotal != nil && cgs.InactiveFile != nil && *cgs.InactiveFile < *cgs.UsageTotal {
-		cs.WorkingSet = pointer.Ptr(float64(*cgs.UsageTotal - *cgs.InactiveFile))
+		cs.WorkingSet = new(float64(*cgs.UsageTotal - *cgs.InactiveFile))
 	}
 
 	return cs
@@ -409,7 +408,7 @@ func computeCPULimitPct(cgs *cgroups.CPUStats, parentCPUStatsRetriever func(pare
 	// If no limit is available, setting the limit to number of CPUs.
 	// Always reporting a limit allows to compute CPU % accurately.
 	if limitPct == nil {
-		limitPct = pointer.Ptr(float64(systemutils.HostCPUCount() * 100))
+		limitPct = new(float64(systemutils.HostCPUCount() * 100))
 		defaulted = true
 	}
 
@@ -421,7 +420,7 @@ func computeCgroupCPULimitPct(cgs *cgroups.CPUStats) *float64 {
 	var limitPct *float64
 
 	if cgs.CPUCount != nil && *cgs.CPUCount != uint64(systemutils.HostCPUCount()) {
-		limitPct = pointer.Ptr(float64(*cgs.CPUCount) * 100.0)
+		limitPct = new(float64(*cgs.CPUCount) * 100.0)
 	}
 
 	if cgs.SchedulerQuota != nil && cgs.SchedulerPeriod != nil {

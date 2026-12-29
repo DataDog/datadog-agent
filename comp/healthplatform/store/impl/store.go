@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -100,7 +101,7 @@ type healthPlatformImpl struct {
 	// here and return; the worker applies them. See pendingState.
 	pendingMu    sync.Mutex
 	pendingState pendingState
-	closing      bool          // stop began: no change is admitted any more
+	phase        storePhase    // guarded by pendingMu
 	wake         chan struct{} // capacity 1: changes are pending
 	workerStop   chan struct{}
 	workerDone   chan struct{}
@@ -134,6 +135,19 @@ type telemetryMetrics struct {
 
 // IssueState is a type alias for the proto enum healthplatform.IssueState.
 type IssueState = healthplatform.IssueState
+
+// storePhase is the store-wide phase that admission and the worker depend on. It only moves forward.
+type storePhase int
+
+const (
+	// phaseLoading: the saved state isn't restored yet. Admission can't tell a saved issue from an unknown one, and
+	// the worker applies nothing, so changes wait for restore.
+	phaseLoading storePhase = iota
+	// phaseLoaded: restore ran, or failed. Admission knows every issue the store holds, and the worker applies changes.
+	phaseLoaded
+	// phaseStopping: stop began. Admission refuses every change, and the worker applies what is still pending.
+	phaseStopping
+)
 
 const (
 	IssueStateActive   = healthplatform.IssueState_ISSUE_STATE_ACTIVE
@@ -185,6 +199,7 @@ func issueStateFromString(s string) IssueState {
 // restorePersistedState) can forward it same as they already do for IssueName.
 type PersistedIssue struct {
 	IssueID        string     `json:"issue_id"`
+	Owner          string     `json:"owner,omitempty"` // Internal reconciliation owner.
 	IssueType      string     `json:"issue_type"`
 	ProtoIssueType string     `json:"proto_issue_type,omitempty"`
 	Category       string     `json:"category,omitempty"`
@@ -265,10 +280,8 @@ func pruneOldResolvedIssues(issues map[string]*PersistedIssue) {
 
 // appendUnique appends id to ids only if not already present.
 func appendUnique(ids []string, id string) []string {
-	for _, existing := range ids {
-		if existing == id {
-			return ids
-		}
+	if slices.Contains(ids, id) {
+		return ids
 	}
 	return append(ids, id)
 }
@@ -411,7 +424,8 @@ func (h *healthPlatformImpl) start(ctx context.Context) error {
 	if err := h.loadPersistedState(ctx); err != nil {
 		h.log.Warn("Failed to restore persisted issues: " + err.Error())
 	}
-	h.markStarted()
+	// Whatever the outcome, admission now knows every issue the store holds.
+	h.markRestored(nil, nil, nil)
 	// Start resolving this agent's identity now so the first issues get stamped.
 	h.selfIdent.DeploymentIDNonBlocking()
 	h.selfIdent.ClusterIDNonBlocking()
@@ -424,10 +438,10 @@ func (h *healthPlatformImpl) start(ctx context.Context) error {
 func (h *healthPlatformImpl) stop(ctx context.Context) error {
 	h.log.Info("Stopping health platform component")
 	// Close admission before signalling the worker: a change is admitted under
-	// pendingMu, so once closing is set every admitted change is pending, and
+	// pendingMu, so once stopping every admitted change is pending, and
 	// the worker's drain applies it. Later changes are refused.
 	h.pendingMu.Lock()
-	h.closing = true
+	h.phase = phaseStopping
 	h.pendingMu.Unlock()
 	close(h.workerStop)
 	select {
@@ -456,11 +470,14 @@ func (h *healthPlatformImpl) stop(ctx context.Context) error {
 // nothing.
 func (h *healthPlatformImpl) runWorker() {
 	defer close(h.workerDone)
-	h.applyPending()
+	for h.applyPending() {
+	}
 	for {
 		select {
 		case <-h.wake:
-			h.applyPending()
+			// Each call takes a bounded batch: keep going until nothing is pending.
+			for h.applyPending() {
+			}
 		case <-h.workerStop:
 			for h.applyPending() {
 			}
@@ -556,20 +573,33 @@ func (h *healthPlatformImpl) notifyResolved(resolved *healthplatform.Issue) {
 // It validates and records the issue; the worker enriches and stores it. See
 // healthplatformdef.Component.ReportIssue for the errors.
 func (h *healthPlatformImpl) ReportIssue(issue *healthplatform.Issue) error {
+	issue, err := prepareIssue(issue)
+	if err != nil {
+		return err
+	}
+	if !h.admitReport(issue) {
+		h.countDropped("report_issue", "the store is stopping, or too many new "+issue.IssueType+" issues are pending")
+		return healthplatformdef.ErrQueueFull
+	}
+	return nil
+}
+
+// prepareIssue validates and copies a report, normalizing unknown severities.
+func prepareIssue(issue *healthplatform.Issue) (*healthplatform.Issue, error) {
 	if issue == nil {
-		return errors.New("issue cannot be nil")
+		return nil, errors.New("issue cannot be nil")
 	}
 	if issue.Id == "" {
-		return errors.New("issue id cannot be empty")
+		return nil, errors.New("issue id cannot be empty")
 	}
 	if issue.IssueName == "" {
-		return errors.New("issue name cannot be empty")
+		return nil, errors.New("issue name cannot be empty")
 	}
 
 	// IssueName and IssueType become telemetry labels, and Prometheus panics on a label that isn't valid UTF-8.
 	// Other fields may hold such strings: egress sends the report as JSON, which replaces the invalid bytes.
 	if !utf8.ValidString(issue.IssueName) || !utf8.ValidString(issue.IssueType) {
-		return fmt.Errorf("invalid issue %q: issue_name and issue_type must be valid UTF-8", issue.Id)
+		return nil, fmt.Errorf("invalid issue %q: issue_name and issue_type must be valid UTF-8", issue.Id)
 	}
 
 	// Clone so the worker owns its copy: reporters may reuse the same *Issue.
@@ -579,15 +609,80 @@ func (h *healthPlatformImpl) ReportIssue(issue *healthplatform.Issue) error {
 	if _, ok := healthplatform.IssueSeverity_name[int32(issue.Severity)]; !ok {
 		issue.Severity = healthplatform.IssueSeverity_ISSUE_SEVERITY_UNSPECIFIED
 	}
-	if !h.admitReport(issue) {
-		h.countDropped("report_issue", "the store is stopping, or too many new "+issue.IssueType+" issues are pending")
-		return healthplatformdef.ErrQueueFull
+	return issue, nil
+}
+
+// ReconcileIssues reports issues for owner and, with resolveOmitted, resolves its omitted active or pending issues.
+func (h *healthPlatformImpl) ReconcileIssues(owner string, issues []*healthplatform.Issue, resolveOmitted bool) error {
+	if owner == "" {
+		return errors.New("issue owner cannot be empty")
 	}
-	return nil
+	var errs []error
+	prepared := make(map[string]*healthplatform.Issue, len(issues))
+	reported := make(map[string]struct{}, len(issues))
+	var order []string
+	for _, issue := range issues {
+		if issue.GetId() != "" {
+			reported[issue.Id] = struct{}{}
+		}
+		issue, err := prepareIssue(issue)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if prepared[issue.Id] == nil {
+			order = append(order, issue.Id)
+		}
+		prepared[issue.Id] = issue
+	}
+
+	h.pendingMu.Lock()
+	if h.phase == phaseStopping {
+		h.pendingMu.Unlock()
+		h.countDropped("report_issue", "the store is stopping")
+		return errors.Join(append(errs, healthplatformdef.ErrQueueFull)...)
+	}
+	var droppedReports []string
+	for _, id := range order {
+		issue := prepared[id]
+		if h.admitReportLocked(issue) {
+			h.pendingState.entries[id].owner = owner
+		} else {
+			droppedReports = append(droppedReports, issue.IssueType)
+		}
+	}
+	droppedResolutions := 0
+	if resolveOmitted && h.phase == phaseLoaded {
+		var omitted []string
+		for id, entry := range h.pendingState.entries {
+			_, present := reported[id]
+			if entry.owner == owner && !present &&
+				((entry.base == baseHeld && entry.pending != pendingResolve) || entry.pending == pendingReport) {
+				omitted = append(omitted, id)
+			}
+		}
+		for _, id := range omitted {
+			if !h.admitResolutionLocked(id) {
+				droppedResolutions++
+			}
+		}
+	}
+	h.pendingMu.Unlock()
+
+	for _, issueType := range droppedReports {
+		h.countDropped("report_issue", "the store is stopping, or too many new "+issueType+" issues are pending")
+	}
+	for range droppedResolutions {
+		h.countDropped("resolve_issue", "the store is stopping, or too many resolutions of unknown issues are pending")
+	}
+	if len(droppedReports) > 0 || droppedResolutions > 0 {
+		errs = append(errs, healthplatformdef.ErrQueueFull)
+	}
+	return errors.Join(errs...)
 }
 
 // applyReport enriches and stores a queued issue. Runs on the worker.
-func (h *healthPlatformImpl) applyReport(issue *healthplatform.Issue) {
+func (h *healthPlatformImpl) applyReport(issue *healthplatform.Issue, owner string) {
 	h.enrichWithClusterIdentity(issue)
 
 	h.issuesMux.RLock()
@@ -598,7 +693,7 @@ func (h *healthPlatformImpl) applyReport(issue *healthplatform.Issue) {
 	h.issuesMux.RUnlock()
 
 	h.handleIssueStateChange(issue.Source, previousIssue, issue)
-	h.storeIssue(issue.IssueName, issue)
+	h.storeIssue(issue.IssueName, issue, owner)
 }
 
 // ============================================================================
@@ -885,7 +980,7 @@ func (h *healthPlatformImpl) enrichWithClusterIdentity(issue *healthplatform.Iss
 // issueType is the template identifier (issue.IssueName), used for persistence; telemetry is
 // tagged with issue.IssueType.
 // It takes ownership of issue. Runs on the worker.
-func (h *healthPlatformImpl) storeIssue(issueType string, issue *healthplatform.Issue) {
+func (h *healthPlatformImpl) storeIssue(issueType string, issue *healthplatform.Issue, owner string) {
 	// Deferred, so that a panic while the lock is held, which apply recovers, can't leave it locked: every later
 	// change and read would block on it, for the Agent's lifetime.
 	h.issuesMux.Lock()
@@ -895,9 +990,12 @@ func (h *healthPlatformImpl) storeIssue(issueType string, issue *healthplatform.
 	now := time.Now().Format(time.RFC3339)
 	issue.DetectedAt = now
 
-	h.issuesByName[issueType] = appendUnique(h.issuesByName[issueType], issueID)
-
 	existing := h.persistedIssues[issueID]
+	if existing != nil && existing.State == IssueStateActive && existing.IssueType != issueType {
+		// An active issue reported under another IssueName leaves its old name's index.
+		h.issuesByName[existing.IssueType] = removeID(h.issuesByName[existing.IssueType], issueID)
+	}
+	h.issuesByName[issueType] = appendUnique(h.issuesByName[issueType], issueID)
 	severity := issue.Severity.String()
 	before, wasActive := activeKeyOf(existing)
 	if existing == nil {
@@ -927,6 +1025,7 @@ func (h *healthPlatformImpl) storeIssue(issueType string, issue *healthplatform.
 		existing.LastSeen = now
 	}
 	persisted := h.persistedIssues[issueID]
+	persisted.Owner = owner
 	persisted.ProtoIssueType = issue.IssueType
 	persisted.Category = issue.Category
 	persisted.Severity = severity
@@ -993,6 +1092,7 @@ func (h *healthPlatformImpl) restorePersistedState(state *PersistedState) error 
 	activeCount := 0
 	var resolvedIssues []*healthplatform.Issue
 	activeIDs := make(map[string]string)
+	owners := make(map[string]string)
 	resolvedIDs := make(map[string]time.Time)
 
 	for issueID, persisted := range state.Issues {
@@ -1007,13 +1107,16 @@ func (h *healthPlatformImpl) restorePersistedState(state *PersistedState) error 
 		if persisted.State != IssueStateResolved {
 			// resolveIssue resolves it, whether it has an IssueType or not.
 			activeIDs[issueID] = persisted.IssueType
+			owners[issueID] = persisted.Owner
+		} else {
+			// A retry resends its resolution, whether it has an IssueType or not.
+			resolvedIDs[issueID] = parseResolvedAt(persisted)
 		}
 		if persisted.IssueType == "" {
 			continue
 		}
 
 		if persisted.State == IssueStateResolved {
-			resolvedIDs[issueID] = parseResolvedAt(persisted)
 			resolvedIssues = append(resolvedIssues, &healthplatform.Issue{
 				Id:             issueID,
 				IssueName:      persisted.IssueType,
@@ -1029,7 +1132,7 @@ func (h *healthPlatformImpl) restorePersistedState(state *PersistedState) error 
 	}
 
 	h.issuesMux.Unlock()
-	h.markRestored(activeIDs, resolvedIDs)
+	h.markRestored(activeIDs, resolvedIDs, owners)
 
 	h.log.Info(fmt.Sprintf("Loaded %d persisted issues (%d active, %d resolved pending send)",
 		len(state.Issues), activeCount, len(resolvedIssues)))

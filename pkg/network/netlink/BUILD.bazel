@@ -76,6 +76,7 @@ dd_agent_go_test(
         "conntrack_integration_test.go",
         "conntracker_integration_test.go",
         "conntracker_test.go",
+        "consumer_linux_test.go",
         "consumer_test.go",
         "decoding_test.go",
         "encoding_test.go",

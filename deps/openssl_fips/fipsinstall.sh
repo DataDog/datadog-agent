@@ -5,6 +5,8 @@
 # platform where it is intended to be used. The Module config file output data shall not be copied from
 # one machine to another."
 # This script aims to run self-tests and generate `fipsmodule.cnf`.
+# `-pedantic` enables every run-time check the security policy requires for the Approved mode of operation
+# (e.g. tls1-prf-ems-check, drbg-no-trunc-md); its installation instructions use `openssl fipsinstall -pedantic`.
 # Because the provided `openssl.cnf` references `fipsmodule.cnf` which is not yet created, we first create it
 # then move `openssl.cnf.tmp` to its final name `openssl.cnf`. The .include path is also rewritten to the
 # physical on-disk location so it remains valid if the tree is relocated (OCI installs place the tree at a
@@ -24,7 +26,7 @@ OPENSSL_BIN="${INSTALL_DIR}/bin/openssl"
 if [ -f "${FIPS_MODULE_PATH}" ]; then
     rm "${FIPS_MODULE_PATH}"
 fi
-"${OPENSSL_BIN}" fipsinstall -module "${FIPS_SO_PATH}" -out "${FIPS_MODULE_PATH}"
+"${OPENSSL_BIN}" fipsinstall -pedantic -module "${FIPS_SO_PATH}" -out "${FIPS_MODULE_PATH}"
 
 # Activate openssl.cnf and fix its .include to the physical fipsmodule.cnf path.
 mv "${OPENSSL_CONF_PATH}.tmp" "${OPENSSL_CONF_PATH}"

@@ -1,0 +1,44 @@
+receivers:
+  otlp:
+
+exporters:
+  nop:
+
+extensions:
+  datadog:
+    api:
+      key: ggggg77777
+      site: datadoghq.com
+    deployment_type: gateway
+    gateway_service: monitoring/otel-agent-gateway
+  datadog/explicit:
+    api:
+      key: ggggg77777
+      site: datadoghq.com
+    gateway_service: user/gateway
+  pprof/dd-autoconfigured:
+  zpages/dd-autoconfigured:
+    endpoint: "localhost:55679"
+
+service:
+  telemetry:
+    resource:
+      service.name: otel-gateway
+      k8s.cluster.name: test-cluster
+  extensions:
+    [
+      datadog,
+      datadog/explicit,
+      pprof/dd-autoconfigured,
+      zpages/dd-autoconfigured,
+    ]
+  pipelines:
+    traces:
+      receivers: [nop]
+      exporters: [nop]
+    metrics:
+      receivers: [nop]
+      exporters: [nop]
+    logs:
+      receivers: [nop]
+      exporters: [nop]

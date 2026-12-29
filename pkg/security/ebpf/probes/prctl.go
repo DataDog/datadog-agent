@@ -14,9 +14,7 @@ func getPrCtlProbes(fentry bool) []*manager.Probe {
 	var prctlProbes = []*manager.Probe{}
 
 	prctlProbes = append(prctlProbes, ExpandSyscallProbes(&manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID: SecurityAgentUID,
-		},
+		UID:             SecurityAgentUID,
 		SyscallFuncName: "prctl",
 	}, fentry, EntryAndExit)...)
 	return prctlProbes

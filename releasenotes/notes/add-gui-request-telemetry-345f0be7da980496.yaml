@@ -1,0 +1,4 @@
+---
+enhancements:
+  - |
+    Include requests to the local Agent GUI in Agent API request telemetry.

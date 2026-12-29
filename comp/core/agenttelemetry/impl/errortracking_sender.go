@@ -95,13 +95,10 @@ func (s *senderImpl) sendLogsBatch(ctx context.Context, logs []Log) error {
 //   - Message, TraceID, SpanID -> "" (not populated)
 //   - IsCrash -> false (this path does not emit crash logs)
 func enrichErrorLog(e errortracking.ErrorLog) Log {
-	count := int(e.Count)
-	if count < 1 {
-		// Defensive: producers that didn't go through the Bouncer
-		// (synthetic tests, direct SubmitErrorLog callers) won't
-		// populate Count. Default to 1 so the wire field stays valid.
-		count = 1
-	}
+	// Defensive: producers that didn't go through the Bouncer
+	// (synthetic tests, direct SubmitErrorLog callers) won't
+	// populate Count. Default to 1 so the wire field stays valid.
+	count := max(int(e.Count), 1)
 	out := Log{
 		Level:      LogLevelError,
 		TracerTime: e.Time.Unix(),

@@ -256,7 +256,7 @@ func init() {
 
 	contextsByMtypeMap := expvar.Map{}
 	aggregatorDogstatsdContextsByMtype = make([]expvar.Int, int(metrics.NumMetricTypes))
-	for i := 0; i < int(metrics.NumMetricTypes); i++ {
+	for i := range int(metrics.NumMetricTypes) {
 		mtype := metrics.MetricType(i).String()
 		aggregatorDogstatsdContextsByMtype[i] = expvar.Int{}
 		contextsByMtypeMap.Set(mtype, &aggregatorDogstatsdContextsByMtype[i])

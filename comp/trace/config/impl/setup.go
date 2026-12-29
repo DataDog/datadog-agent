@@ -173,13 +173,20 @@ func prepareConfig(c corecompcfg.Component, tagger tagger.Component, ipc ipc.Com
 		return httputils.CreateHTTPTransport(coreConfigObject)
 	}
 	cfg.EnableOPMFetch = true
-	cfg.OPMValidateURL = utils.GetMainEndpoint(
-		pkgconfigsetup.Datadog(),
-		"https://api.",
-		"dd_url",
-	) + "/api/v2/validate"
+	cfg.OPMValidateURL = opmValidateURL(pkgconfigsetup.Datadog()) + "/api/v2/validate"
 
 	return cfg, nil
+}
+
+// opmValidateURL returns the base URL for the OPM /api/v2/validate call. A dd_url
+// on a Datadog site (e.g. https://app.datadoghq.eu) is mapped to that site's API
+// host, as the core forwarder does for API key validation.
+func opmValidateURL(core model.Reader) string {
+	base := utils.GetMainEndpoint(core, "https://api.", "dd_url")
+	if core.IsConfigured("dd_url") && core.GetString("dd_url") != "" {
+		return utils.APIEndpointFromURL(base)
+	}
+	return base
 }
 
 // appendEndpoints appends any endpoint configuration found at the given cfgKey.
@@ -702,7 +709,9 @@ func applyDatadogConfig(c *config.AgentConfig, core corecompcfg.Component) error
 	if err := loadDeprecatedValues(c); err != nil {
 		return err
 	}
-	c.Site = core.GetString("site")
+	// Normalize like utils.BuildURLWithPrefix: the EVP and AI Guard proxies use
+	// c.Site directly as a host, so stray whitespace or case would break them.
+	c.Site = strings.ToLower(strings.TrimSpace(core.GetString("site")))
 	if c.Site == "" {
 		c.Site = constants.DefaultSite
 	}

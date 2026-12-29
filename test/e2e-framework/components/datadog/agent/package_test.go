@@ -48,3 +48,25 @@ func TestGetPackagePathArch(t *testing.T) {
 		})
 	}
 }
+
+func TestGetPackagePathWindows(t *testing.T) {
+	dir := t.TempDir()
+	pkgDir := filepath.Join(dir, "pkg")
+	require.NoError(t, os.MkdirAll(pkgDir, 0o755))
+	for _, f := range []string{
+		"datadog-agent-7.87.0-1-x86_64.msi",
+		"datadog-agent-upgrade-test-7.87.0-1-x86_64.msi",
+		"datadog-agent-7.87.0-1-x86_64.deb",
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(pkgDir, f), nil, 0o644))
+	}
+
+	// Windows client installs the same MSI as Windows Server.
+	for _, flavor := range []tifos.Flavor{tifos.WindowsServer, tifos.WindowsClient} {
+		t.Run(flavor.String(), func(t *testing.T) {
+			got, err := GetPackagePath(dir, flavor, "", tifos.AMD64Arch, "")
+			require.NoError(t, err)
+			assert.Equal(t, "datadog-agent-7.87.0-1-x86_64.msi", filepath.Base(got))
+		})
+	}
+}

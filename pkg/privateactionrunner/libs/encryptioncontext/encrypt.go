@@ -41,9 +41,18 @@ func ParseResponseKey(key ResponseKey) (hpke.PublicKey, error) {
 
 // SealResponse seals plaintext to publicKey and returns it base64-encoded.
 func SealResponse(publicKey hpke.PublicKey, plaintext []byte) (string, error) {
-	sealed, err := hpke.Seal(publicKey, hpke.HKDFSHA256(), hpke.AES256GCM(), responseHPKEInfo, plaintext)
+	sealed, err := Seal(publicKey, responseHPKEInfo, plaintext)
 	if err != nil {
-		return "", fmt.Errorf("failed to seal response: %w", err)
+		return "", err
 	}
 	return base64.StdEncoding.EncodeToString(sealed), nil
+}
+
+// Seal seals plaintext to publicKey. info keeps one kind of sealed payload from opening as another.
+func Seal(publicKey hpke.PublicKey, info []byte, plaintext []byte) ([]byte, error) {
+	sealed, err := hpke.Seal(publicKey, hpke.HKDFSHA256(), hpke.AES256GCM(), info, plaintext)
+	if err != nil {
+		return nil, fmt.Errorf("failed to seal response: %w", err)
+	}
+	return sealed, nil
 }

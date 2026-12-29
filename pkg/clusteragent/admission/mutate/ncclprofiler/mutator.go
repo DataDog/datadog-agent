@@ -80,8 +80,8 @@ const (
 // webhook objectSelector at the K8s API server, not re-checked here.
 func mutatePod(pod *corev1.Pod, injectorImage, hostSocketDir, clientSocketDir, socketFilename string, initResources *corev1.ResourceRequirements) (bool, error) {
 	soVolume := corev1.Volume{
-		Name:         soVolumeName,
-		VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}},
+		Name:     soVolumeName,
+		EmptyDir: &corev1.EmptyDirVolumeSource{},
 	}
 	soMount := corev1.VolumeMount{Name: soVolumeName, MountPath: soMountPath, ReadOnly: true}
 
@@ -94,10 +94,8 @@ func mutatePod(pod *corev1.Pod, injectorImage, hostSocketDir, clientSocketDir, s
 	// lets the in-pod NCCL_DD_SOCKET_PATH re-resolve to the live socket each time.
 	hostPathType := corev1.HostPathDirectoryOrCreate
 	volume := corev1.Volume{
-		Name: socketVolumeName,
-		VolumeSource: corev1.VolumeSource{
-			HostPath: &corev1.HostPathVolumeSource{Path: hostSocketDir, Type: &hostPathType},
-		},
+		Name:     socketVolumeName,
+		HostPath: &corev1.HostPathVolumeSource{Path: hostSocketDir, Type: &hostPathType},
 	}
 	volumeMount := corev1.VolumeMount{Name: socketVolumeName, MountPath: clientSocketDir, ReadOnly: true}
 

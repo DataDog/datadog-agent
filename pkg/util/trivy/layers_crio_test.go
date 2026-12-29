@@ -155,10 +155,8 @@ func TestScanCRIOImageUnreadableLayer(t *testing.T) {
 	top := filepath.Join(t.TempDir(), "missing")
 
 	imgMeta := &workloadmeta.ContainerImageMetadata{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainerImageMetadata,
-			ID:   "sha256:3333333333333333333333333333333333333333333333333333333333333333",
-		},
+		Kind: workloadmeta.KindContainerImageMetadata,
+		ID:   "sha256:3333333333333333333333333333333333333333333333333333333333333333",
 		Layers: []workloadmeta.ContainerImageLayer{
 			{DiffID: "sha256:1111111111111111111111111111111111111111111111111111111111111111"},
 			{DiffID: "sha256:2222222222222222222222222222222222222222222222222222222222222222"},
@@ -191,8 +189,8 @@ func TestScanCRIOImageOpaqueDir(t *testing.T) {
 	writeTarSplit(t, filepath.Join(storage, "overlay-layers", "top.tar-split.gz"), filepath.ToSlash(filepath.Join(sitePackages, opaqueWhiteout)), filepath.ToSlash(filepath.Join(sitePackages, "urllib3-2.0.0.dist-info", "METADATA")))
 
 	imgMeta := &workloadmeta.ContainerImageMetadata{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainerImageMetadata, ID: "sha256:3333333333333333333333333333333333333333333333333333333333333333"},
-		Layers:   []workloadmeta.ContainerImageLayer{{DiffID: layers[0].DiffID}, {DiffID: layers[1].DiffID}},
+		Kind: workloadmeta.KindContainerImageMetadata, ID: "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+		Layers: []workloadmeta.ContainerImageLayer{{DiffID: layers[0].DiffID}, {DiffID: layers[1].DiffID}},
 	}
 	opts := sbom.ScanOptions{Analyzers: []string{LanguagesAnalyzers}}
 	names := func(report sbom.Report) []string {

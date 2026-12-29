@@ -23,7 +23,7 @@ type Params struct {
 
 func newParams() *Params {
 	return &Params{
-		Params:            openshift.Params{AgentOptions: []kubernetesagentparams.Option{}},
+		AgentOptions:      []kubernetesagentparams.Option{},
 		fakeintakeOptions: []fakeintake.Option{fakeintake.WithMemory(2048)},
 	}
 }

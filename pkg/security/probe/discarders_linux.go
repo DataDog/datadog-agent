@@ -572,7 +572,7 @@ func applyDNSDefaultDropMaskFromRules(manager *manager.Manager, rs *rules.RuleSe
 
 	var allowMask uint16
 
-	for code := 0; code < 16; code++ {
+	for code := range 16 {
 		ev := rs.NewFakeEvent()
 		_ = ev.SetFieldValue("dns.response.code", code)
 
@@ -584,8 +584,7 @@ func applyDNSDefaultDropMaskFromRules(manager *manager.Manager, rs *rules.RuleSe
 
 			ok, err := r.PartialEval(ctx, "dns.response.code")
 			if err != nil {
-				var nf *eval.ErrFieldNotFound
-				if errors.As(err, &nf) {
+				if _, ok := errors.AsType[*eval.ErrFieldNotFound](err); ok {
 					if needsFullResponse {
 						isDiscarder = false
 						break

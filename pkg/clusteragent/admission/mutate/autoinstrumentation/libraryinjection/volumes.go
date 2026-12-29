@@ -59,10 +59,8 @@ func injectorFilePath(name string) string {
 // newEmptyDirVolume creates an EmptyDir volume with the given name.
 func newEmptyDirVolume(name string) corev1.Volume {
 	return corev1.Volume{
-		Name: name,
-		VolumeSource: corev1.VolumeSource{
-			EmptyDir: &corev1.EmptyDirVolumeSource{},
-		},
+		Name:     name,
+		EmptyDir: &corev1.EmptyDirVolumeSource{},
 	}
 }
 

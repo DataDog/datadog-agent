@@ -42,6 +42,16 @@ if [ ! -f "$AGENT_BIN" ]; then
 fi
 log "Pre-flight: agent binary found at $AGENT_BIN"
 
+# ─── Step 1b: Check load-time dependencies of shipped libraries ───────────────
+#
+# Every library and Python extension must load on a host with only base AIX
+# plus the package: no import by stored path (e.g. /opt/freeware/lib, which
+# bypasses LIBPATH), and no import of a library the package does not ship.
+
+log "Checking XCOFF imports of shipped libraries"
+sh "$SCRIPT_DIR/../lib/check-xcoff-imports.sh" "$STAGING/opt/datadog-agent" \
+    "$EMBEDDED_DESTDIR" "$STAGING/opt/datadog-agent/rtloader"
+
 # ─── Step 2: Copy main config example ─────────────────────────────────────────
 #
 # Install the upstream datadog.yaml as a .example file so the operator can copy

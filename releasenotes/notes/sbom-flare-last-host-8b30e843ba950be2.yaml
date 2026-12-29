@@ -1,9 +1,12 @@
 ---
 enhancements:
   - |
-    On Linux, a flare now carries the outcome of the Agent's last host scan,
-    which runs at startup and every hour: its SBOM, or its error. It scanned
-    the host again within 10 seconds, which with application analyzers such
-    as ``languages`` mostly gave the OS packages alone, and no SBOM while a
-    host scan ran. Before the first host scan ends, the flare still scans
-    the host itself.
+    On Linux and Windows, the ``host-sbom.json`` file of a flare now holds
+    the host SBOM the Agent last sent, with the runtime usage it carried,
+    and ``flare_creation.log`` gives the start of its scan and of the scan
+    of the last heartbeat. When the host scan the Agent sent last failed,
+    ``flare_creation.log`` holds its error, and a flare taken before the
+    first host SBOM goes out says so there.
+    The flare scanned the host again within 10 seconds, which with
+    application analyzers such as ``languages`` mostly gave the OS packages
+    alone, and no SBOM while a host scan ran.

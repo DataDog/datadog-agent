@@ -38,9 +38,14 @@ func ExtractLimitRange(ctx processors.ProcessorContext, lr *corev1.LimitRange) *
 		msg.Spec.Limits = append(msg.Spec.Limits, limit)
 	}
 
-	msg.Tags = append(msg.Tags, transformers.RetrieveTeamTag(lr.ObjectMeta.Labels, lr.ObjectMeta.Annotations)...)
+	msg.Tags = append(msg.Tags, LimitRangeTags(lr)...)
 
 	return msg
+}
+
+// LimitRangeTags returns the tags that the content of the resource gives: its team tag.
+func LimitRangeTags(lr *corev1.LimitRange) []string {
+	return transformers.RetrieveTeamTag(lr.ObjectMeta.Labels, lr.ObjectMeta.Annotations)
 }
 
 type convertResourceQuantityFn func(name corev1.ResourceName, quantity resource.Quantity) int64

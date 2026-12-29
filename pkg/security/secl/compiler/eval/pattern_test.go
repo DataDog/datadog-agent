@@ -170,6 +170,34 @@ func TestPatternMatches(t *testing.T) {
 			t.Error("shouldn't match")
 		}
 	})
+
+	t.Run("insensitive-str-shorter-than-prefix", func(t *testing.T) {
+		const winlogon = `HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon`
+		const parent = `HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft`
+		const kelvin = "K" // folds to "k"
+
+		for _, tc := range []struct{ pattern, str string }{
+			{winlogon, parent},
+			{winlogon + `*`, parent},
+			{winlogon + `\*`, parent},
+			{"abcd", "ab"},
+			{"ABCD", "ab"},
+			{"abcd*", "ab"},
+			{"abc*d", "ab"},
+			{"a" + kelvin, "a"},
+		} {
+			if PatternMatches(tc.pattern, tc.str, true) {
+				t.Errorf("%q shouldn't match %q", tc.pattern, tc.str)
+			}
+			if PatternMatches(tc.pattern, tc.str, false) {
+				t.Errorf("%q shouldn't match %q (case sensitive)", tc.pattern, tc.str)
+			}
+		}
+
+		if !PatternMatches(winlogon, `hkey_local_machine\software\microsoft\windows nt\currentversion\winlogon`, true) {
+			t.Error("should match")
+		}
+	})
 }
 
 func BenchmarkNextSegment(b *testing.B) {

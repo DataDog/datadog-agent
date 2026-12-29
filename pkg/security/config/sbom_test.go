@@ -16,17 +16,20 @@ import (
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 )
 
-// TestSBOMResolverGates checks the settings that bring up the SBOM resolver
-// and its index of the host packages. CWS sets them in system-probe.yaml.
-// Runtime usage enrichment sets them in datadog.yaml, where the index of the
-// host also needs the host SBOM that takes its usage.
+// TestSBOMResolverGates checks the settings that bring up the SBOM resolver of
+// CWS and the usage recorder. CWS sets the resolver and its index of the host
+// packages in system-probe.yaml. Runtime usage enrichment sets the recorder in
+// datadog.yaml, where the usage of the host also needs the host SBOM that takes
+// it.
 func TestSBOMResolverGates(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		sysprobe []string
-		core     []string
-		resolver bool
-		host     bool
+		name      string
+		sysprobe  []string
+		core      []string
+		resolver  bool
+		host      bool
+		usage     bool
+		usageHost bool
 	}{
 		{
 			name: "defaults",
@@ -43,24 +46,32 @@ func TestSBOMResolverGates(t *testing.T) {
 			resolver: true,
 		},
 		{
-			name:     "usage enrichment of the host",
-			core:     []string{"sbom.enabled", "sbom.host.enabled", "sbom.enrichment.usage.enabled"},
-			resolver: true,
-			host:     true,
+			name:      "usage enrichment of the host",
+			core:      []string{"sbom.enabled", "sbom.host.enabled", "sbom.enrichment.usage.enabled"},
+			usage:     true,
+			usageHost: true,
 		},
 		{
-			name:     "usage enrichment of containers",
-			core:     []string{"sbom.enabled", "sbom.enrichment.usage.enabled"},
-			resolver: true,
+			name:  "usage enrichment of containers",
+			core:  []string{"sbom.enabled", "sbom.enrichment.usage.enabled"},
+			usage: true,
 		},
 		{
-			name:     "usage enrichment with SBOM collection off",
-			core:     []string{"sbom.host.enabled", "sbom.enrichment.usage.enabled"},
-			resolver: true,
+			name:  "usage enrichment with SBOM collection off",
+			core:  []string{"sbom.host.enabled", "sbom.enrichment.usage.enabled"},
+			usage: true,
 		},
 		{
 			name: "host SBOM alone",
 			core: []string{"sbom.enabled", "sbom.host.enabled"},
+		},
+		{
+			name:      "CWS and usage enrichment",
+			sysprobe:  []string{"runtime_security_config.sbom.enabled"},
+			core:      []string{"sbom.enabled", "sbom.host.enabled", "sbom.enrichment.usage.enabled"},
+			resolver:  true,
+			usage:     true,
+			usageHost: true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -77,6 +88,8 @@ func TestSBOMResolverGates(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.resolver, cfg.SBOMResolverEnabled, "SBOMResolverEnabled")
 			assert.Equal(t, tc.host, cfg.SBOMResolverHostEnabled, "SBOMResolverHostEnabled")
+			assert.Equal(t, tc.usage, cfg.SBOMResolverUsageEnabled, "SBOMResolverUsageEnabled")
+			assert.Equal(t, tc.usageHost, cfg.SBOMUsageHostEnabled, "SBOMUsageHostEnabled")
 		})
 	}
 }

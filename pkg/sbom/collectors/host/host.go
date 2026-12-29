@@ -57,6 +57,7 @@ func (c *Collector) Init(cfg config.Component, _ option.Option[workloadmeta.Comp
 	}
 	c.trivyCollector = trivyCollector
 	c.opts = sbom.ScanOptionsFromConfigForHosts(cfg)
+	c.opts.Products = true
 	return nil
 }
 
@@ -211,14 +212,5 @@ func readOSRelease(root, name string) ([]byte, error) {
 func (c *Collector) ScanOSOnly() {
 	if !c.timedOut.Swap(true) {
 		log.Warnf("The application scan of the host ran out of time: the host SBOM lists its OS packages alone until the Agent restarts")
-	}
-}
-
-// RecordResult keeps result, the result of a scan that the scanner's queue
-// ran, for flares. The Windows collector reads the host from WMI fast enough
-// for a flare to scan it.
-func (c *Collector) RecordResult(result sbom.ScanResult) {
-	if err := recordScan(result); err != nil {
-		log.Debugf("unable to keep the host SBOM for flares: %v", err)
 	}
 }

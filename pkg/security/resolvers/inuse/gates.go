@@ -17,12 +17,10 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/DataDog/datadog-agent/pkg/security/probe/procfs/procmaps"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
+	"github.com/DataDog/datadog-agent/pkg/util/defaultpaths"
 )
-
-// DeletedSuffix ends the path that procfs gives a file replaced under a
-// running process.
-const DeletedSuffix = " (deleted)"
 
 // codeSuffixes are the suffixes of the files that loaders and interpreters
 // run, beside executables and shared libraries.
@@ -102,6 +100,27 @@ func ReadsCode(pc *model.ProcessContext) bool {
 	}
 	return slices.ContainsFunc(loaderNames, func(prefix string) bool {
 		return strings.HasPrefix(pc.Comm, prefix)
+	})
+}
+
+// agentPath is the executable of the core agent of the install that
+// system-probe belongs to.
+var agentPath = path.Join(defaultpaths.GetInstallPath(), "bin/agent/agent")
+
+// archiveSuffixes are the suffixes of the archives of code that a scan opens.
+var archiveSuffixes = []string{".jar", ".war", ".ear", ".egg"}
+
+// AgentScans reports whether the core agent of a host install opens file as its
+// SBOM scans do: an executable, a library of mode 0755 included, or an archive.
+// Its other opens of code count, since Python checks load in its own process.
+func AgentScans(pc *model.ProcessContext, file *model.FileEvent) bool {
+	// The scans of an Agent in a container read files of other mounts than its
+	// root, which the recorder skips.
+	if pc.ContainerContext.ContainerID != "" || strings.TrimSuffix(pc.FileEvent.PathnameStr, procmaps.DeletedSuffix) != agentPath {
+		return false
+	}
+	return file.Mode&0111 != 0 || slices.ContainsFunc(archiveSuffixes, func(suffix string) bool {
+		return strings.HasSuffix(file.PathnameStr, suffix)
 	})
 }
 

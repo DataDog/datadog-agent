@@ -274,7 +274,7 @@ func (pb *payloadsBuilder) WriteDDSketch(meta metrics.DistributionMetadata, numP
 		return err
 	}
 
-	for i := 0; i < numPoints; i++ {
+	for i := range numPoints {
 		ts, cnt, min, max, sum, avg, k, n := points.GetDDSketchPoint(i)
 		err := ps.Embedded(sketchDogsketches, func(ps *molecule.ProtoStream) error {
 			if err := ps.Int64(dogsketchTs, ts); err != nil {

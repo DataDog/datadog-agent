@@ -33,13 +33,10 @@ func ExtractVerticalPodAutoscaler(ctx processors.ProcessorContext, v *v1.Vertica
 
 	// This is duplicated in status, but this matches other resource pattern
 	if len(v.Status.Conditions) > 0 {
-		vpaConditions, conditionTags := extractVerticalPodAutoscalerConditions(v)
-		m.Conditions = vpaConditions
-		m.Tags = append(m.Tags, conditionTags...)
+		m.Conditions = extractVerticalPodAutoscalerConditions(v)
 	}
 
-	m.Tags = append(m.Tags, transformers.RetrieveUnifiedServiceTags(v.ObjectMeta.Labels)...)
-	m.Tags = append(m.Tags, transformers.RetrieveTeamTag(v.ObjectMeta.Labels, v.ObjectMeta.Annotations)...)
+	m.Tags = append(m.Tags, VerticalPodAutoscalerTags(v)...)
 
 	return m
 }
@@ -188,12 +185,19 @@ func extractContainerConditions(cr []v1.VerticalPodAutoscalerCondition) []*model
 	return con
 }
 
-// extractVerticalPodAutoscalerConditions iterates over vpa conditions and returns:
-// - the payload representation of those conditions
-// - the list of tags that will enable pod filtering by condition
-func extractVerticalPodAutoscalerConditions(p *v1.VerticalPodAutoscaler) ([]*model.VerticalPodAutoscalerCondition, []string) {
+// VerticalPodAutoscalerTags returns the tags that the content of the resource gives: its condition tags, unified service tags and
+// team tag.
+func VerticalPodAutoscalerTags(p *v1.VerticalPodAutoscaler) []string {
+	var tags []string
+	for _, condition := range p.Status.Conditions {
+		tags = append(tags, createConditionTag(string(condition.Type), string(condition.Status)))
+	}
+	return append(tags, transformers.RetrieveResourceTags(p.ObjectMeta.Labels, p.ObjectMeta.Annotations)...)
+}
+
+// extractVerticalPodAutoscalerConditions returns the payload representation of the conditions.
+func extractVerticalPodAutoscalerConditions(p *v1.VerticalPodAutoscaler) []*model.VerticalPodAutoscalerCondition {
 	conditions := make([]*model.VerticalPodAutoscalerCondition, 0, len(p.Status.Conditions))
-	conditionTags := make([]string, 0, len(p.Status.Conditions))
 
 	for _, condition := range p.Status.Conditions {
 		c := &model.VerticalPodAutoscalerCondition{
@@ -207,10 +211,7 @@ func extractVerticalPodAutoscalerConditions(p *v1.VerticalPodAutoscaler) ([]*mod
 		}
 
 		conditions = append(conditions, c)
-
-		conditionTag := createConditionTag(string(condition.Type), string(condition.Status))
-		conditionTags = append(conditionTags, conditionTag)
 	}
 
-	return conditions, conditionTags
+	return conditions
 }

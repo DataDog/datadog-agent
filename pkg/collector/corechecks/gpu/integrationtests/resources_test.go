@@ -8,7 +8,6 @@
 package integrationtests
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -74,7 +73,7 @@ func TestGPUResources(t *testing.T) {
 	published := publishedResources(t, mockSender)
 	require.Len(t, published, len(expectedDevices), "expected one gpu_device per physical GPU")
 
-	agentHostname, err := hostname.Get(context.Background())
+	agentHostname, err := hostname.Get(t.Context())
 	require.NoError(t, err)
 
 	for uuid, info := range expectedDevices {
@@ -146,6 +145,9 @@ func publishedResources(t *testing.T, mockSender *mocksender.MockSender) map[str
 
 		event := &genresources.GenericResourceEvent{}
 		require.NoError(t, proto.Unmarshal(payload, event))
+		if event.GetResource().GetType() != gpuresources.TypeGPUDevice {
+			continue
+		}
 		var device gpuresources.Device
 		require.NoError(t, json.Unmarshal(event.GetResource().GetFieldsJson(), &device))
 

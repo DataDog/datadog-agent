@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/DataDog/datadog-agent/comp/core/telemetry/def"
+	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/ckey"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
@@ -157,7 +157,7 @@ func aggregateContextMetricsByContextKey(
 	callback func(ckey.ContextKey, Metric, int),
 	contextKeyChanged func(),
 ) {
-	for i := 0; i < len(contextMetricsCollection); i++ {
+	for i := range contextMetricsCollection {
 		for contextKey, metrics := range contextMetricsCollection[i] {
 			callback(contextKey, metrics, i)
 

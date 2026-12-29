@@ -288,6 +288,55 @@ func TestGrepOnlyMatchingMultiple(t *testing.T) {
 	assert.Equal(t, "abc\nabc\n", stdout)
 }
 
+func TestGrepOnlyMatchingLeftmostLongest(t *testing.T) {
+	tests := []struct {
+		name   string
+		script string
+		want   string
+	}{
+		{
+			name:   "ERE overlapping alternation",
+			script: "printf 'ab\\n' | grep -Eo 'a|ab'",
+			want:   "ab\n",
+		},
+		{
+			name:   "fixed strings overlapping -e",
+			script: "printf 'ab\\n' | grep -Fo -e a -e ab",
+			want:   "ab\n",
+		},
+		{
+			name:   "BRE overlapping alternation",
+			script: `printf 'ab\n' | grep -Go 'a\|ab'`,
+			want:   "ab\n",
+		},
+		{
+			name:   "leftmost preferred over longer later match",
+			script: "printf 'aab\\n' | grep -Eo 'a|ab'",
+			want:   "a\nab\n",
+		},
+		{
+			name:   "empty pattern does not shadow non-empty match",
+			script: "printf 'ab\\n' | grep -Fo -e '' -e ab",
+			want:   "ab\n",
+		},
+		{
+			name:   "newline-delimited fixed strings",
+			script: "printf 'abc\\n' | grep -Fo $'a\\nab\\nabc'",
+			want:   "abc\n",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			stdout, stderr, code := cmdRun(t, tc.script, dir)
+			assert.Equal(t, 0, code)
+			assert.Equal(t, "", stderr)
+			assert.Equal(t, tc.want, stdout)
+		})
+	}
+}
+
 // --- Quiet mode ---
 
 func TestGrepQuiet(t *testing.T) {
@@ -361,6 +410,63 @@ func TestGrepMaxCountZero(t *testing.T) {
 	stdout, _, code := cmdRun(t, "grep -m 0 foo file.txt", dir)
 	assert.Equal(t, 1, code)
 	assert.Equal(t, "", stdout)
+}
+
+func TestGrepMaxCountAfterContextMatchingLine(t *testing.T) {
+	cases := []struct {
+		name    string
+		content string
+		cmd     string
+		want    string
+	}{
+		{
+			name:    "after context includes matching line",
+			content: "hit\nhit\nafter\nextra\n",
+			cmd:     "grep -m1 -A2 hit file.txt",
+			want:    "hit\nhit\nafter\n",
+		},
+		{
+			name:    "matching line in after context uses context separator",
+			content: "hit\nhit\nafter\nextra\n",
+			cmd:     "grep -n -m1 -A2 hit file.txt",
+			want:    "1:hit\n2-hit\n3-after\n",
+		},
+		{
+			name:    "C context preserves before and matching after context",
+			content: "pre1\npre2\nhit1\nhit2\nafter\nextra\n",
+			cmd:     "grep -n -m1 -C2 hit file.txt",
+			want:    "1-pre1\n2-pre2\n3:hit1\n4-hit2\n5-after\n",
+		},
+		{
+			name:    "m2 stops matching after second match and finishes after context",
+			content: "hit1\nmid\nhit2\nhit3\nafter\nextra\n",
+			cmd:     "grep -n -m2 -A2 hit file.txt",
+			want:    "1:hit1\n2-mid\n3:hit2\n4-hit3\n5-after\n",
+		},
+		{
+			name:    "invert match with m1 and after context",
+			content: "a\nb\nc\nd\n",
+			cmd:     "grep -n -m1 -A2 -v x file.txt",
+			want:    "1:a\n2-b\n3-c\n",
+		},
+		{
+			name:    "before context only stops after max count",
+			content: "pre1\npre2\nhit1\nhit2\nafter\n",
+			cmd:     "grep -n -m1 -B2 hit file.txt",
+			want:    "1-pre1\n2-pre2\n3:hit1\n",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeFile(t, dir, "file.txt", tc.content)
+			stdout, stderr, code := cmdRun(t, tc.cmd, dir)
+			assert.Equal(t, 0, code)
+			assert.Equal(t, "", stderr)
+			assert.Equal(t, tc.want, stdout)
+		})
+	}
 }
 
 // --- Context lines ---
@@ -502,11 +608,11 @@ func TestGrepExitCodeNoMatchMultiFile(t *testing.T) {
 func TestGrepContextCancellation(t *testing.T) {
 	dir := t.TempDir()
 	var sb strings.Builder
-	for i := 0; i < 10000; i++ {
+	for range 10000 {
 		sb.WriteString("line\n")
 	}
 	writeFile(t, dir, "big.txt", sb.String())
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 	done := make(chan struct{})
 	go func() {

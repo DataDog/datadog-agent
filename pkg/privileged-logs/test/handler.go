@@ -205,7 +205,7 @@ func setupTestServer(t *testing.T) *Handler {
 	}, 1*time.Second, 10*time.Millisecond)
 
 	t.Cleanup(func() {
-		require.NoError(t, httpServer.Shutdown(context.Background()))
+		require.NoError(t, httpServer.Shutdown(context.Background())) //nolint:usetesting
 		testHandler.wg.Wait()
 		listener.Close()
 		os.RemoveAll(tempDir)

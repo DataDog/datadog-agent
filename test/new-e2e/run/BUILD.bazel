@@ -18,6 +18,7 @@ go_library(
 go_binary(
     name = "run",
     embed = [":run_lib"],
+    tags = ["go_link:enormous"],
     visibility = ["//visibility:private"],
 )
 

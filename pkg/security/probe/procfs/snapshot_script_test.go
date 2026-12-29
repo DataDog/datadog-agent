@@ -18,6 +18,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/DataDog/datadog-agent/pkg/util/kernel"
 )
 
 func TestScriptPath(t *testing.T) {
@@ -162,6 +164,16 @@ func TestStatScript(t *testing.T) {
 			assert.Equal(t, st.Uid, file.UID)
 		})
 	}
+
+	t.Run("root of the process", func(t *testing.T) {
+		proc := t.TempDir()
+		kernel.WithFakeProcFS(t, proc)
+		require.NoError(t, os.Mkdir(filepath.Join(proc, "42"), 0o755))
+		require.NoError(t, os.Symlink(dir, filepath.Join(proc, "42", "root")))
+		file := StatScript(42, "/daemon")
+		assert.Equal(t, "/daemon.py", file.PathnameStr)
+		assert.Equal(t, st.Ino, file.Inode, "the metadata of another file than that of the root of the process")
+	})
 
 	t.Run("missing", func(t *testing.T) {
 		missing := filepath.Join(dir, "missing.py")

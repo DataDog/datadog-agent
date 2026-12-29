@@ -103,7 +103,7 @@ func (c *testCheck) Run() error {
 // workers. The function is exported since other tests in this directory use
 // it as well.
 func AssertAsyncWorkerCount(t *testing.T, count int) {
-	for idx := 0; idx < 100; idx++ {
+	for range 100 {
 		workers := expvars.GetWorkerCount()
 		if workers == count {
 			// This may seem superfluous but we want to ensure that at least one
@@ -138,13 +138,11 @@ func (c *testHACheck) IsHASupported() bool {
 
 func newHACheck(t *testing.T, id string, doErr bool, runFunc func(checkid.ID)) *testHACheck {
 	return &testHACheck{
-		testCheck: testCheck{
-			doErr:    doErr,
-			t:        t,
-			id:       id,
-			runFunc:  runFunc,
-			runCount: atomic.NewUint64(0),
-		},
+		doErr:    doErr,
+		t:        t,
+		id:       id,
+		runFunc:  runFunc,
+		runCount: atomic.NewUint64(0),
 	}
 }
 
@@ -188,7 +186,7 @@ func TestWorkerInitExpvarStats(t *testing.T) {
 
 	assert.Equal(t, 0, expvars.GetWorkerCount())
 
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
@@ -196,7 +194,7 @@ func TestWorkerInitExpvarStats(t *testing.T) {
 			worker, err := NewWorker(aggregator.NewNoOpSenderManager(), haagentmock.NewMockHaAgent(), 1, idx, pendingChecksChan, checksTracker, mockShouldAddStatsFunc, 0)
 			assert.Nil(t, err)
 
-			worker.Run(context.Background())
+			worker.Run(t.Context())
 		}(i)
 	}
 
@@ -274,7 +272,7 @@ func TestWorkerExitsAfterIntervalZeroCheck(t *testing.T) {
 				require.NoError(t, err)
 				done := make(chan struct{})
 				go func() {
-					worker.Run(context.Background())
+					worker.Run(t.Context())
 					close(done)
 				}()
 				select {
@@ -359,11 +357,9 @@ func TestWorker(t *testing.T) {
 	worker, err := NewWorker(aggregator.NewNoOpSenderManager(), haagentmock.NewMockHaAgent(), 100, 200, pendingChecksChan, checksTracker, mockShouldAddStatsFunc, 0)
 	require.Nil(t, err)
 
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		worker.Run(context.Background())
-	}()
+	})
 
 	wg.Wait()
 
@@ -428,11 +424,9 @@ func TestWorkerUtilizationExpvars(t *testing.T) {
 	require.Nil(t, err)
 	worker.clock = clk
 
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		worker.Run(context.Background())
-	}()
+	})
 
 	// Clean things up
 	defer func() {
@@ -526,11 +520,9 @@ func TestWorkerErrorAndWarningHandling(t *testing.T) {
 	require.Nil(t, err)
 	AssertAsyncWorkerCount(t, 0)
 
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		worker.Run(context.Background())
-	}()
+	})
 
 	wg.Wait()
 
@@ -572,12 +564,38 @@ func TestWorkerConcurrentCheckScheduling(t *testing.T) {
 	worker, err := NewWorker(aggregator.NewNoOpSenderManager(), haagentmock.NewMockHaAgent(), 100, 200, pendingChecksChan, checksTracker, mockShouldAddStatsFunc, 0)
 	require.Nil(t, err)
 
+	before := skippedAlreadyRunningCount(t, testCheck.String())
+
 	worker.Run(context.Background())
 
 	assert.Equal(t, 0, testCheck.RunCount())
 	assert.Equal(t, 0, int(expvars.GetRunsCount()))
 	assert.Equal(t, 0, int(expvars.GetErrorsCount()))
 	assert.Equal(t, 0, int(expvars.GetWarningsCount()))
+	assert.Equal(t, before+1, skippedAlreadyRunningCount(t, testCheck.String()))
+}
+
+// skippedAlreadyRunningCount returns the current value of the
+// checks.skipped_already_running counter for the given check name.
+func skippedAlreadyRunningCount(t *testing.T, checkName string) float64 {
+	t.Helper()
+
+	families, err := telemetryimpl.GetCompatComponent().Gather(telemetry.NoFilter)
+	require.NoError(t, err)
+
+	for _, family := range families {
+		if family.GetName() != "checks__skipped_already_running" {
+			continue
+		}
+		for _, metric := range family.GetMetric() {
+			for _, label := range metric.GetLabel() {
+				if label.GetName() == "check_name" && label.GetValue() == checkName {
+					return metric.GetCounter().GetValue()
+				}
+			}
+		}
+	}
+	return 0
 }
 
 func TestWorkerStatsAddition(t *testing.T) {
@@ -627,7 +645,7 @@ func TestWorkerStatsAddition(t *testing.T) {
 		worker, err := NewWorker(aggregator.NewNoOpSenderManager(), haagentmock.NewMockHaAgent(), 100, 200, pendingChecksChan, checksTracker, shouldAddStatsFunc, 0)
 		require.Nil(t, err)
 
-		worker.Run(context.Background())
+		worker.Run(t.Context())
 	}
 
 	for c, statsExpected := range map[check.Check]bool{
@@ -714,11 +732,9 @@ func TestWorkerServiceCheckSending(t *testing.T) {
 	).Return().Times(1)
 
 	// Run the worker
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		worker.Run(context.Background())
-	}()
+	})
 
 	wg.Wait()
 
@@ -762,7 +778,7 @@ func TestShadowWorkerDoesNotSendServiceCheck(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	worker.Run(context.Background())
+	worker.Run(t.Context())
 
 	assert.Equal(t, 1, int(expvars.GetRunsCount()))
 	mockSender.AssertNumberOfCalls(t, "Commit", 0)
@@ -800,11 +816,9 @@ func TestShadowWorkerExcludedFromUtilizationAggregate(t *testing.T) {
 	worker.clock = clk
 
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		worker.Run(context.Background())
-	}()
+	})
 
 	defer func() {
 		close(pendingChecksChan)
@@ -863,7 +877,7 @@ func TestWorkerSenderNil(t *testing.T) {
 	require.Nil(t, err)
 
 	// Implicit assertion that we don't panic
-	worker.Run(context.Background())
+	worker.Run(t.Context())
 
 	// Quick sanity check
 	assert.Equal(t, 1, int(expvars.GetRunsCount()))
@@ -906,7 +920,7 @@ func TestWorkerServiceCheckSendingLongRunningTasks(t *testing.T) {
 	)
 	require.Nil(t, err)
 
-	worker.Run(context.Background())
+	worker.Run(t.Context())
 
 	// Quick sanity check
 	assert.Equal(t, 1, int(expvars.GetRunsCount()))
@@ -988,11 +1002,9 @@ func TestWorker_HaIntegration(t *testing.T) {
 			worker, err := NewWorker(aggregator.NewNoOpSenderManager(), haagentcomp.Comp, 100, 200, pendingChecksChan, checksTracker, mockShouldAddStatsFunc, 0)
 			require.Nil(t, err)
 
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				worker.Run(context.Background())
-			}()
+			})
 
 			wg.Wait()
 
@@ -1075,7 +1087,7 @@ func assertWorkerUtilizationGaugeAbsent(t *testing.T, workerName string) {
 // one at a time, so that the utilization tracker's ticker goroutine has a
 // chance to drain each one before the next is generated.
 func advanceUtilizationTicks(clk *clock.Mock, interval time.Duration, n int) {
-	for i := 0; i < n; i++ {
+	for range n {
 		clk.Add(interval)
 	}
 }
@@ -1140,11 +1152,9 @@ func TestWorkerWatchdogWarningLog(t *testing.T) {
 			require.NoError(t, err)
 
 			var wg sync.WaitGroup
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				worker.Run(context.Background())
-			}()
+			})
 
 			time.Sleep(tt.checkDuration)
 			slowCheck.Unlock()
@@ -1204,11 +1214,9 @@ func TestWorkerRecoverFromCheckPanic(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		worker.Run(context.Background())
-	}()
+	})
 
 	wg.Wait()
 

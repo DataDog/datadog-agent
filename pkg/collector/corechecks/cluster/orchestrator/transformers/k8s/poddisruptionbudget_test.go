@@ -202,19 +202,17 @@ func TestExtractPodDisruptionBudget(t *testing.T) {
 		},
 		"full": {
 			in: &policyv1.PodDisruptionBudget{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:            "gwern",
-					Namespace:       "kog",
-					UID:             "513",
-					ResourceVersion: "platinum",
-					Labels: map[string]string{
-						kubernetes.VersionTagLabelKey: "ultimate",
-						kubernetes.ServiceTagLabelKey: "honorable",
-						"app":                         "my-app",
-					},
-					Annotations: map[string]string{
-						"annotation": "my-annotation",
-					},
+				Name:            "gwern",
+				Namespace:       "kog",
+				UID:             "513",
+				ResourceVersion: "platinum",
+				Labels: map[string]string{
+					kubernetes.VersionTagLabelKey: "ultimate",
+					kubernetes.ServiceTagLabelKey: "honorable",
+					"app":                         "my-app",
+				},
+				Annotations: map[string]string{
+					"annotation": "my-annotation",
 				},
 				Spec: policyv1.PodDisruptionBudgetSpec{
 					MinAvailable:   &iOSI,

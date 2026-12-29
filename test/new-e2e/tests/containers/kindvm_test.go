@@ -9,6 +9,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"maps"
 	"regexp"
 	"strings"
 	"testing"
@@ -19,6 +20,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	utilversion "k8s.io/apimachinery/pkg/util/version"
+	"k8s.io/client-go/dynamic"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/config"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils"
@@ -36,12 +44,6 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners"
 	provkind "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/kubernetes/kindvm"
 	localkubernetes "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/local/kubernetes"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime/schema"
-	utilversion "k8s.io/apimachinery/pkg/util/version"
-	"k8s.io/client-go/dynamic"
 )
 
 //go:embed fixtures/kubeai-model-crd.json
@@ -132,12 +134,18 @@ func (suite *kindSuite) TestKubeAIInferenceTagsOnContainerMetric() {
 	_, err = crds.Create(ctx, &crd, metav1.CreateOptions{})
 	suite.Require().NoError(err)
 	suite.T().Cleanup(func() {
-		ctx := context.Background()
+		// eventually timeout
+		timeout := time.Minute
+
+		// wait 2 * timeout to give eventually enough time to delete the CRD
+		ctx, cancel := context.WithTimeout(context.Background(), 2*timeout)
+		defer cancel()
+
 		suite.Require().NoError(crds.Delete(ctx, crd.GetName(), metav1.DeleteOptions{}))
 		suite.EventuallyWithT(func(c *assert.CollectT) {
 			_, err := crds.Get(ctx, crd.GetName(), metav1.GetOptions{})
 			assert.True(c, apierrors.IsNotFound(err), "wait for test CRD deletion: %v", err)
-		}, time.Minute, time.Second)
+		}, timeout, time.Second)
 	})
 	suite.EventuallyWithT(func(c *assert.CollectT) {
 		current, err := crds.Get(ctx, crd.GetName(), metav1.GetOptions{})
@@ -161,7 +169,9 @@ func (suite *kindSuite) TestKubeAIInferenceTagsOnContainerMetric() {
 	}}, metav1.CreateOptions{})
 	suite.Require().NoError(err)
 	suite.T().Cleanup(func() {
-		suite.Require().NoError(models.Delete(context.Background(), model.GetName(), metav1.DeleteOptions{}))
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		suite.Require().NoError(models.Delete(ctx, model.GetName(), metav1.DeleteOptions{}))
 	})
 
 	// Kubelet does not refresh owner references on an existing pod. Set the Model
@@ -172,25 +182,29 @@ func (suite *kindSuite) TestKubeAIInferenceTagsOnContainerMetric() {
 	suite.Require().NoError(err)
 	pods := k8sClient.CoreV1().Pods(model.GetNamespace())
 	pod, err := pods.Create(ctx, &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			GenerateName: "kubeai-model-",
-			// A conflicting label verifies that the workload name comes from the owner.
-			Labels: map[string]string{"kubeai.org/model": "wrong-label-name"},
-			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(model, schema.GroupVersionKind{
-				Group: "kubeai.org", Version: "v1", Kind: "Model",
-			})},
-		},
+		GenerateName: "kubeai-model-",
+		// A conflicting label verifies that the workload name comes from the owner.
+		Labels: map[string]string{"kubeai.org/model": "wrong-label-name"},
+		OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(model, schema.GroupVersionKind{
+			Group: "kubeai.org", Version: "v1", Kind: "Model",
+		})},
 		Spec: *deployment.Spec.Template.Spec.DeepCopy(),
 	}, metav1.CreateOptions{})
 	suite.Require().NoError(err)
 	suite.T().Cleanup(func() {
-		ctx := context.Background()
+		// eventually timeout
+		timeout := time.Minute
+
+		// wait 2 * timeout to give eventually enough time to delete the pod
+		ctx, cancel := context.WithTimeout(context.Background(), 2*timeout)
+		defer cancel()
+
 		err := pods.Delete(ctx, pod.Name, metav1.DeleteOptions{})
 		suite.Require().True(err == nil || apierrors.IsNotFound(err), "delete test pod: %v", err)
 		suite.EventuallyWithT(func(c *assert.CollectT) {
 			_, err := pods.Get(ctx, pod.Name, metav1.GetOptions{})
 			assert.True(c, apierrors.IsNotFound(err), "wait for test pod deletion: %v", err)
-		}, time.Minute, time.Second)
+		}, timeout, time.Second)
 	})
 	suite.EventuallyWithT(func(c *assert.CollectT) {
 		current, err := pods.Get(ctx, pod.Name, metav1.GetOptions{})
@@ -268,15 +282,11 @@ func (suite *kindSuite) testInferenceTagsOnContainerMetric(podLabels map[string]
 		return err
 	}
 	labels := make(map[string]string, len(originalLabels)+len(podLabels))
-	for key, value := range originalLabels {
-		labels[key] = value
-	}
-	for key, value := range podLabels {
-		labels[key] = value
-	}
+	maps.Copy(labels, originalLabels)
+	maps.Copy(labels, podLabels)
 	suite.Require().NoError(setLabels(ctx, labels))
 	defer func() {
-		suite.Require().NoError(setLabels(context.Background(), originalLabels), "restore stress-ng pod labels")
+		suite.Require().NoError(setLabels(suite.T().Context(), originalLabels), "restore stress-ng pod labels")
 	}()
 
 	expectedTags := append([]string{

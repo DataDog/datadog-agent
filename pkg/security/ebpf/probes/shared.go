@@ -14,22 +14,16 @@ import manager "github.com/DataDog/ebpf-manager"
 func getSharedProbes() []*manager.Probe {
 	return []*manager.Probe{
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_mnt_want_write",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_mnt_want_write",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_mnt_want_write_file",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_mnt_want_write_file",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_mnt_want_write_file_path",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_mnt_want_write_file_path",
 		},
 	}
 }

@@ -18,7 +18,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/languagedetection/languagemodels"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 // This function tests both the function that converts a workloadmeta.Event into
@@ -38,19 +37,15 @@ func TestConversions(t *testing.T) {
 			workloadmetaEvent: workloadmeta.Event{
 				Type: workloadmeta.EventTypeSet,
 				Entity: &workloadmeta.Container{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindContainer,
-						ID:   "123",
+					Kind:      workloadmeta.KindContainer,
+					ID:        "123",
+					Name:      "abc",
+					Namespace: "default",
+					Annotations: map[string]string{
+						"an_annotation": "an_annotation_value",
 					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "abc",
-						Namespace: "default",
-						Annotations: map[string]string{
-							"an_annotation": "an_annotation_value",
-						},
-						Labels: map[string]string{
-							"a_label": "a_label_value",
-						},
+					Labels: map[string]string{
+						"a_label": "a_label_value",
 					},
 					EnvVars: map[string]string{
 						"an_env": "an_env_val",
@@ -92,10 +87,10 @@ func TestConversions(t *testing.T) {
 						{Name: "gpu.nvidia.com", ID: "gpu-0-mig-1g35gb-15-0", PoolName: "node-a-gpu-pool", CdiDevices: []string{"k8s.gpu.nvidia.com/claim=uid1-gpu-0-mig-1g35gb-15-0"}},
 					},
 					Resources: workloadmeta.ContainerResources{
-						CPURequest:    pointer.Ptr(0.5),
-						CPULimit:      pointer.Ptr(1.0),
-						MemoryRequest: pointer.Ptr[uint64](1024),
-						MemoryLimit:   pointer.Ptr[uint64](2048),
+						CPURequest:    new(0.5),
+						CPULimit:      new(1.0),
+						MemoryRequest: new(uint64(1024)),
+						MemoryLimit:   new(uint64(2048)),
 					},
 				},
 			},
@@ -156,10 +151,10 @@ func TestConversions(t *testing.T) {
 						{Name: "gpu.nvidia.com", ID: "gpu-0-mig-1g35gb-15-0", PoolName: "node-a-gpu-pool", CdiDevices: []string{"k8s.gpu.nvidia.com/claim=uid1-gpu-0-mig-1g35gb-15-0"}},
 					},
 					Resources: &pb.ContainerResources{
-						CpuRequest:    pointer.Ptr(0.5),
-						CpuLimit:      pointer.Ptr(1.0),
-						MemoryRequest: pointer.Ptr[uint64](1024),
-						MemoryLimit:   pointer.Ptr[uint64](2048),
+						CpuRequest:    new(0.5),
+						CpuLimit:      new(1.0),
+						MemoryRequest: new(uint64(1024)),
+						MemoryLimit:   new(uint64(2048)),
 					},
 				},
 			},
@@ -170,19 +165,15 @@ func TestConversions(t *testing.T) {
 			workloadmetaEvent: workloadmeta.Event{
 				Type: workloadmeta.EventTypeSet,
 				Entity: &workloadmeta.Container{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindContainer,
-						ID:   "123",
+					Kind:      workloadmeta.KindContainer,
+					ID:        "123",
+					Name:      "abc",
+					Namespace: "default",
+					Annotations: map[string]string{
+						"an_annotation": "an_annotation_value",
 					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "abc",
-						Namespace: "default",
-						Annotations: map[string]string{
-							"an_annotation": "an_annotation_value",
-						},
-						Labels: map[string]string{
-							"a_label": "a_label_value",
-						},
+					Labels: map[string]string{
+						"a_label": "a_label_value",
 					},
 					EnvVars: map[string]string{
 						"an_env": "an_env_val",
@@ -298,19 +289,15 @@ func TestConversions(t *testing.T) {
 			workloadmetaEvent: workloadmeta.Event{
 				Type: workloadmeta.EventTypeSet,
 				Entity: &workloadmeta.KubernetesPod{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindKubernetesPod,
-						ID:   "123",
+					Kind:      workloadmeta.KindKubernetesPod,
+					ID:        "123",
+					Name:      "test_pod",
+					Namespace: "default",
+					Annotations: map[string]string{
+						"an_annotation": "an_annotation_value",
 					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "test_pod",
-						Namespace: "default",
-						Annotations: map[string]string{
-							"an_annotation": "an_annotation_value",
-						},
-						Labels: map[string]string{
-							"a_label": "a_label_value",
-						},
+					Labels: map[string]string{
+						"a_label": "a_label_value",
 					},
 					Owners: []workloadmeta.KubernetesPodOwner{
 						{
@@ -360,6 +347,10 @@ func TestConversions(t *testing.T) {
 					NamespaceLabels: map[string]string{
 						"a_label": "a_label_value",
 					},
+					HostNetwork: true,
+					HostPID:     true,
+					HostIPC:     true,
+					HostUsers:   new(false),
 				},
 			},
 			protoWorkloadmetaEvent: &pb.WorkloadmetaEvent{
@@ -427,6 +418,10 @@ func TestConversions(t *testing.T) {
 					NamespaceLabels: map[string]string{
 						"a_label": "a_label_value",
 					},
+					HostNetwork: true,
+					HostPID:     true,
+					HostIPC:     true,
+					HostUsers:   new(false),
 				},
 			},
 			expectsError: false,
@@ -436,19 +431,15 @@ func TestConversions(t *testing.T) {
 			workloadmetaEvent: workloadmeta.Event{
 				Type: workloadmeta.EventTypeSet,
 				Entity: &workloadmeta.ECSTask{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindECSTask,
-						ID:   "123",
+					Kind:      workloadmeta.KindECSTask,
+					ID:        "123",
+					Name:      "abc",
+					Namespace: "default",
+					Annotations: map[string]string{
+						"an_annotation": "an_annotation_value",
 					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      "abc",
-						Namespace: "default",
-						Annotations: map[string]string{
-							"an_annotation": "an_annotation_value",
-						},
-						Labels: map[string]string{
-							"a_label": "a_label_value",
-						},
+					Labels: map[string]string{
+						"a_label": "a_label_value",
 					},
 					Tags: map[string]string{
 						"a_tag": "a_tag_value",
@@ -528,10 +519,8 @@ func TestConversions(t *testing.T) {
 			workloadmetaEvent: workloadmeta.Event{
 				Type: workloadmeta.EventTypeSet,
 				Entity: &workloadmeta.Process{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindProcess,
-						ID:   "1234",
-					},
+					Kind:           workloadmeta.KindProcess,
+					ID:             "1234",
 					Pid:            1234,
 					NsPid:          5678,
 					Ppid:           1,
@@ -576,10 +565,8 @@ func TestConversions(t *testing.T) {
 			workloadmetaEvent: workloadmeta.Event{
 				Type: workloadmeta.EventTypeSet,
 				Entity: &workloadmeta.Process{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindProcess,
-						ID:   "1234",
-					},
+					Kind:         workloadmeta.KindProcess,
+					ID:           "1234",
 					Pid:          1234,
 					NsPid:        5678,
 					Ppid:         1,
@@ -682,15 +669,13 @@ func TestConversions(t *testing.T) {
 						Kind: workloadmeta.KindCRD,
 						ID:   "crd://datadogagents.datadoghq.com",
 					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:        "datadogagents.datadoghq.com",
-						Namespace:   "",
-						Annotations: map[string]string{"meta.helm.sh/release-name": "datadog-operator"},
-						Labels:      map[string]string{"pp.kubernetes.io/managed-by": "Helm"},
-					},
-					Group:   "datadoghq.com",
-					Kind:    "DatadogAgent",
-					Version: "v2alpha1e",
+					Name:        "datadogagents.datadoghq.com",
+					Namespace:   "",
+					Annotations: map[string]string{"meta.helm.sh/release-name": "datadog-operator"},
+					Labels:      map[string]string{"pp.kubernetes.io/managed-by": "Helm"},
+					Group:       "datadoghq.com",
+					Kind:        "DatadogAgent",
+					Version:     "v2alpha1e",
 				},
 			},
 			protoWorkloadmetaEvent: &pb.WorkloadmetaEvent{
@@ -757,14 +742,10 @@ func TestConvertWorkloadEventToProtoWithUnpopulatedFields(t *testing.T) {
 	wlmEvent := workloadmeta.Event{
 		Type: workloadmeta.EventTypeSet,
 		Entity: &workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindContainer,
-				ID:   "123",
-			},
-			EntityMeta: workloadmeta.EntityMeta{
-				Name:      "abc",
-				Namespace: "default",
-			},
+			Kind:      workloadmeta.KindContainer,
+			ID:        "123",
+			Name:      "abc",
+			Namespace: "default",
 			Image: workloadmeta.ContainerImage{
 				ID:        "123",
 				RawName:   "datadog/agent:7",
@@ -825,10 +806,8 @@ func TestProtobufEventFromWorkloadmetaEventProcessInvalidUTF8(t *testing.T) {
 	wlmEvent := workloadmeta.Event{
 		Type: workloadmeta.EventTypeSet,
 		Entity: &workloadmeta.Process{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindProcess,
-				ID:   "1234",
-			},
+			Kind:    workloadmeta.KindProcess,
+			ID:      "1234",
 			Pid:     1234,
 			Name:    "isql\xff",
 			Cwd:     "/home/\xc3\x28",
@@ -865,10 +844,8 @@ func TestContainerImageMetadataCreatedRoundTrip(t *testing.T) {
 			p, err := ProtobufEventFromWorkloadmetaEvent(workloadmeta.Event{
 				Type: workloadmeta.EventTypeSet,
 				Entity: &workloadmeta.ContainerImageMetadata{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindContainerImageMetadata,
-						ID:   "sha256:56122bfdab2ec6ccdfb5353a47d6a5ea08018cac6eb44e6a7cec699bdc038f2f",
-					},
+					Kind:    workloadmeta.KindContainerImageMetadata,
+					ID:      "sha256:56122bfdab2ec6ccdfb5353a47d6a5ea08018cac6eb44e6a7cec699bdc038f2f",
 					Created: tt.created,
 				},
 			})

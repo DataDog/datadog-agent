@@ -50,7 +50,7 @@ func TestTruncateCmdNameSanitizesUnsafeCharacters(t *testing.T) {
 
 func TestTruncateCmdNameSanitizesEveryASCIIControl(t *testing.T) {
 	controls := make([]byte, 0, 33)
-	for control := byte(0); control < ' '; control++ {
+	for control := range byte(' ') {
 		controls = append(controls, control)
 	}
 	controls = append(controls, 0x7f)

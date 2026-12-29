@@ -124,10 +124,8 @@ func (f *crdFactory) CreateClient(_ *rest.Config) (interface{}, error) {
 
 func (f *crdFactory) ExpectedType() interface{} {
 	return &v1.CustomResourceDefinition{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "CustomResourceDefinition",
-			APIVersion: v1.SchemeGroupVersion.String(),
-		},
+		Kind:       "CustomResourceDefinition",
+		APIVersion: v1.SchemeGroupVersion.String(),
 	}
 }
 

@@ -273,7 +273,7 @@ func TestFramer_NoMarkerBytesAdded_Property(t *testing.T) {
 		nChunks := rapid.IntRange(1, 5).Draw(t, "nChunks")
 
 		fr, emissions := newFramerTestRig(framing, lineLimit)
-		for i := 0; i < nChunks; i++ {
+		for range nChunks {
 			chunk := rapid.SliceOfN(
 				rapid.SampledFrom([]byte("abcdef0123\n")),
 				0, 40,

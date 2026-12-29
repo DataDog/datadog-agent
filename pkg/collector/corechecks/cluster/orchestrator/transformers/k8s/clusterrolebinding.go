@@ -26,8 +26,7 @@ func ExtractClusterRoleBinding(ctx processors.ProcessorContext, crb *rbacv1.Clus
 		Subjects: extractSubjects(crb.Subjects),
 	}
 
-	c.Tags = append(c.Tags, transformers.RetrieveUnifiedServiceTags(crb.ObjectMeta.Labels)...)
-	c.Tags = append(c.Tags, transformers.RetrieveTeamTag(crb.ObjectMeta.Labels, crb.ObjectMeta.Annotations)...)
+	c.Tags = append(c.Tags, transformers.RetrieveResourceTags(crb.ObjectMeta.Labels, crb.ObjectMeta.Annotations)...)
 
 	return c
 }

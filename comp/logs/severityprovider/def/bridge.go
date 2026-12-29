@@ -17,6 +17,9 @@ var provider func() (severityeventsdef.SeverityLevel, bool)
 // scopedProvider is set once at startup by fx wiring for per-scope severity lookups.
 var scopedProvider func(getScope func() severityeventsdef.ScopeKey) (severityeventsdef.SeverityLevel, bool)
 
+// scopeAcquirer is set once at startup by fx wiring for reference-counted scope watching.
+var scopeAcquirer func(key severityeventsdef.ScopeKey) func()
+
 // SetSeverityProvider registers the function used to read the current anomaly-detection
 // severity level. Called once at startup, typically with a Component's own Current method.
 func SetSeverityProvider(fn func() (severityeventsdef.SeverityLevel, bool)) {
@@ -26,6 +29,11 @@ func SetSeverityProvider(fn func() (severityeventsdef.SeverityLevel, bool)) {
 // SetScopedSeverityProvider registers the function used for per-scope severity lookups.
 func SetScopedSeverityProvider(fn func(getScope func() severityeventsdef.ScopeKey) (severityeventsdef.SeverityLevel, bool)) {
 	scopedProvider = fn
+}
+
+// SetScopeAcquirer registers the function used to acquire reference-counted scope watches.
+func SetScopeAcquirer(fn func(key severityeventsdef.ScopeKey) func()) {
+	scopeAcquirer = fn
 }
 
 // Current returns the current anomaly-detection severity level via the registered provider,
@@ -43,4 +51,12 @@ func CurrentForScope(getScope func() severityeventsdef.ScopeKey) (severityevents
 		return Current()
 	}
 	return scopedProvider(getScope)
+}
+
+// AcquireScope acquires a reference-counted watch for key and returns an idempotent release function.
+func AcquireScope(key severityeventsdef.ScopeKey) func() {
+	if scopeAcquirer == nil {
+		return func() {}
+	}
+	return scopeAcquirer(key)
 }

@@ -40,7 +40,7 @@ type darwinCompositeTracer struct {
 	stopSidecarsOnce       sync.Once
 }
 
-// newDarwinCompositeTracer constructs the complete backend used by the opt-in
+// newDarwinCompositeTracer constructs the complete backend used by the
 // NStat modes in the production Darwin tracer path.
 func newDarwinCompositeTracer(cfg *config.Config) (*darwinCompositeTracer, error) {
 	primary, err := newNStatTracer(cfg)

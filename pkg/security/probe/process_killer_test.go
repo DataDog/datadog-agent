@@ -10,6 +10,7 @@ package probe
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -171,19 +172,13 @@ func craftKillRule(t *testing.T, id, scope string) (*rules.Rule, *rules.RuleSet)
 func craftFakeEvent(containerID, executable string, pid uint32) *model.Event {
 	event := model.NewFakeEvent()
 	event.ProcessCacheEntry = &model.ProcessCacheEntry{
-		ProcessContext: model.ProcessContext{
-			Process: model.Process{
-				ContainerContext: model.ContainerContext{
-					ContainerID: containerutils.ContainerID(containerID),
-				},
-				FileEvent: model.FileEvent{
-					PathnameStr: executable,
-				},
-				PIDContext: model.PIDContext{
-					Pid: pid,
-				},
-			},
+		ContainerContext: model.ContainerContext{
+			ContainerID: containerutils.ContainerID(containerID),
 		},
+		FileEvent: model.FileEvent{
+			PathnameStr: executable,
+		},
+		Pid: pid,
 	}
 	event.ProcessContext = &event.ProcessCacheEntry.ProcessContext
 	event.Type = uint32(model.ExitEventType) // don't matter
@@ -192,9 +187,7 @@ func craftFakeEvent(containerID, executable string, pid uint32) *model.Event {
 			FileEvent: model.FileEvent{
 				PathnameStr: executable,
 			},
-			PIDContext: model.PIDContext{
-				Pid: pid,
-			},
+			Pid: pid,
 		},
 	}
 	return event
@@ -1075,12 +1068,7 @@ func (r *recordingProcessKillerOS) Kill(sig uint32, kcs []killContext) ([]uint32
 func (r *recordingProcessKillerOS) hasKilled(pid uint32) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for _, k := range r.killedPids {
-		if k == pid {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(r.killedPids, pid)
 }
 
 func TestProcessKillerConcurrentWarmupAndTicker(t *testing.T) {
@@ -1103,7 +1091,7 @@ func TestProcessKillerConcurrentWarmupAndTicker(t *testing.T) {
 		require.NoError(t, err)
 		rule, ruleSet := craftKillRule(t, "test-rule", "process")
 
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		var wg sync.WaitGroup
 		pk.Start(ctx, &wg)
@@ -1115,11 +1103,11 @@ func TestProcessKillerConcurrentWarmupAndTicker(t *testing.T) {
 		require.NotNil(t, queuedReport)
 
 		var workers sync.WaitGroup
-		for g := 0; g < 4; g++ {
+		for g := range 4 {
 			workers.Add(1)
 			go func(id int) {
 				defer workers.Done()
-				for i := 0; i < 60; i++ {
+				for i := range 60 {
 					pid := uint32(1000 + id*100 + i)
 					ev := craftFakeEvent("container1", "executable1", pid)
 					_, report := pk.KillAndReport(rule.PolicyRule.Def.Actions[0].Kill, rule, ev)

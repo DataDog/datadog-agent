@@ -46,7 +46,7 @@ var isValidASCIIStartCharLookup = [256]bool{}
 var isValidASCIITagCharLookup = [256]bool{}
 
 func init() {
-	for i := 0; i < 256; i++ {
+	for i := range 256 {
 		isAlphaLookup[i] = isAlpha(byte(i))
 		isAlphaNumLookup[i] = isAlphaNum(byte(i))
 		isValidASCIIStartCharLookup[i] = isValidASCIIStartChar(byte(i))

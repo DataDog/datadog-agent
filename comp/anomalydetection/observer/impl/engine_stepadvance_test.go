@@ -53,8 +53,8 @@ func makeTestAnomaly(name string, ts int64) observer.Anomaly {
 		ref = 1
 	}
 	return observer.Anomaly{
-		Source:       observer.SeriesDescriptor{Namespace: "ns", Name: name, Aggregate: observer.AggregateAverage},
-		SourceRef:    &observer.QueryHandle{Ref: ref, Aggregate: observer.AggregateAverage},
+		Source:       observer.SeriesDescriptor{Namespace: "ns", Name: name},
+		SourceRef:    &ref,
 		DetectorName: "scanmw",
 		Timestamp:    ts,
 	}
@@ -67,7 +67,7 @@ func makeEngine(anomalies []observer.Anomaly) (*engine, *TimeClusterCorrelator) 
 	// the detector-derived retention used by the live Observer.
 	storageCfg.PointRetentionSecs = 400
 	storage := newTimeSeriesStorageWith(storageCfg)
-	for sec := int64(0); sec < 400; sec++ {
+	for sec := range int64(400) {
 		storage.Add("ns", "metric_a", 100.0, sec, nil)
 		storage.Add("ns", "metric_b", 100.0, sec, nil)
 	}
@@ -161,7 +161,7 @@ func TestStepAdvance_MultipleTimestampGroupsFarBehindUpTo(t *testing.T) {
 // cluster.
 func TestStepAdvance_SuccessiveAdvanceCallsPreserveClusters(t *testing.T) {
 	storage := newTimeSeriesStorage()
-	for sec := int64(0); sec < 400; sec++ {
+	for sec := range int64(400) {
 		storage.Add("ns", "metric_a", 100.0, sec, nil)
 		storage.Add("ns", "metric_b", 100.0, sec, nil)
 	}

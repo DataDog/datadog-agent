@@ -12,6 +12,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"net"
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -68,7 +69,7 @@ func TestSendMessagesLoopPreservesFIFOAcrossReconnects(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := &CWSPtracerCtx{msgDataChan: make(chan []byte, 2)}
 			var cancel context.CancelFunc
-			ctx.cancel, cancel = context.WithCancel(context.Background())
+			ctx.cancel, cancel = context.WithCancel(t.Context())
 			defer cancel()
 			ctx.msgDataChan <- []byte("fork")
 			ctx.msgDataChan <- []byte("exec")
@@ -141,7 +142,7 @@ func TestSendMessagesLoopDropsOversizedMessages(t *testing.T) {
 		t.Run(location, func(t *testing.T) {
 			ctx := &CWSPtracerCtx{msgDataChan: make(chan []byte, 3)}
 			var cancel context.CancelFunc
-			ctx.cancel, cancel = context.WithCancel(context.Background())
+			ctx.cancel, cancel = context.WithCancel(t.Context())
 			defer cancel()
 			oversized := make([]byte, ebpfless.MaxMessageSize+1)
 			// Exercise the defensive sender check even if an invalid frame
@@ -199,4 +200,29 @@ func TestSendMessagesLoopDropsOversizedMessages(t *testing.T) {
 			assert.Empty(t, ctx.msgDataChan)
 		})
 	}
+}
+
+func TestInitCtxCommonSetsHelloPID(t *testing.T) {
+	t.Setenv("ECS_CONTAINER_METADATA_URI_V4", "")
+	t.Setenv(EnvPasswdPathOverride, "")
+	t.Setenv(EnvGroupPathOverride, "")
+
+	ctx := &CWSPtracerCtx{opts: &Opts{mode: ebpfless.WrappedMode}}
+	require.NoError(t, ctx.initCtxCommon())
+	defer ctx.cancelFnc()
+
+	require.NotNil(t, ctx.helloMsg)
+	require.NotNil(t, ctx.helloMsg.Hello)
+	assert.EqualValues(t, os.Getpid(), ctx.helloMsg.Hello.PID)
+	assert.EqualValues(t, getCGroupNSID(), ctx.helloMsg.Hello.CGroupNSID)
+	assert.Equal(t, ebpfless.WrappedMode, ctx.helloMsg.Hello.Mode)
+
+	data, err := msgpack.Marshal(ctx.helloMsg)
+	require.NoError(t, err)
+	var decoded ebpfless.Message
+	require.NoError(t, msgpack.Unmarshal(data, &decoded))
+	require.NotNil(t, decoded.Hello)
+	assert.EqualValues(t, os.Getpid(), decoded.Hello.PID)
+	assert.EqualValues(t, getCGroupNSID(), decoded.Hello.CGroupNSID)
+	assert.Equal(t, ebpfless.WrappedMode, decoded.Hello.Mode)
 }

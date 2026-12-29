@@ -6,7 +6,7 @@ warm Bazel server, executes the detached launchers in parallel outside the Bazel
 server lock, and runs Bazel-server checks sequentially concurrently with those
 launchers.
 
-All 6 checks run to completion, followed by a final unscoped `git diff --exit-code`
+All checks run to completion, followed by a final unscoped `git diff --exit-code`
 guard to catch any tracked file modified outside a check's scoped diff paths.
 Output is buffered per check and emitted at the end inside GitLab collapsible
 log sections (passing checks collapsed first, failing checks expanded last),
@@ -34,6 +34,35 @@ from typing import TextIO
 MISSING_MANUAL_TAGS_QUERY = (
     'kind("go_test", rdeps(//test/new-e2e/..., //test/e2e-framework/testing/e2e, 1)) '
     "except attr(tags, manual, //test/new-e2e/...)"
+)
+
+# Mirrors TEST_PACKAGES_LIST in tasks/system_probe.py.
+KMT_SYSPROBE_TEST_ROOTS: tuple[str, ...] = (
+    "//cmd/system-probe/modules/...",
+    "//pkg/ebpf/...",
+    "//pkg/network/...",
+    "//pkg/collector/corechecks/ebpf/...",
+    "//pkg/discovery/module/...",
+    "//pkg/process/monitor/...",
+    "//pkg/dyninst/...",
+    "//pkg/gpu/probe:all",
+    "//pkg/logs/launchers/file:all",
+    "//pkg/privileged-logs/test/...",
+    "//pkg/system-probe/config/...",
+    "//comp/metadata/inventoryagent/...",
+    "//pkg/util/kernel:all",
+    "//pkg/util/kernel/headers/...",
+)
+_KMT_ROOTS_EXPR = " + ".join(KMT_SYSPROBE_TEST_ROOTS)
+KMT_SYSPROBE_ELIGIBLE_TESTS_QUERY = (
+    f'attr(tags, "dd_agent_go_test", kind("go_test rule", {_KMT_ROOTS_EXPR})) '
+    f'except attr(tags, "manual", {_KMT_ROOTS_EXPR})'
+)
+KMT_SYSPROBE_BUNDLED_TESTS_QUERY = 'kind("go_test rule", deps(//bazel/kmt:sysprobe_testsuites, 2))'
+KMT_NON_LINUX_PACKAGES: frozenset[str] = frozenset(
+    {
+        "pkg/network/tracer/connection/nstat",  # Darwin-only (//go:build darwin)
+    }
 )
 
 _SECTION_ID_RE = re.compile(r"[^A-Za-z0-9_]+")
@@ -440,6 +469,63 @@ def run_query_missing_manual_tags(ctx: CheckContext, log_file: TextIO) -> int:
     return 0
 
 
+_BAZEL_PACKAGE_RE = re.compile(r"^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$")
+
+
+def _query_packages(workspace: str, query: str, log_file: TextIO) -> tuple[int, set[str]]:
+    try:
+        proc = subprocess.run(
+            ["bazel", "query", query, "--output=package"],
+            cwd=workspace,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+    except OSError as exc:
+        log_file.write(f"ERROR: failed to execute bazel: {exc}\n")
+        return _os_error_exit_code(exc), set()
+    if proc.stderr:
+        log_file.write(proc.stderr)
+    if proc.returncode != 0:
+        if proc.stdout:
+            log_file.write(proc.stdout)
+        return proc.returncode, set()
+    packages: set[str] = set()
+    for raw_line in proc.stdout.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if not _BAZEL_PACKAGE_RE.fullmatch(line):
+            log_file.write(f"ERROR: unexpected bazel query --output=package line: {line!r}\n")
+            return 1, set()
+        packages.add(line)
+    return 0, packages
+
+
+def run_query_missing_kmt_tests(ctx: CheckContext, log_file: TextIO) -> int:
+    """Check that every eligible Linux KMT system-probe test package is bundled in //bazel/kmt."""
+    rc, eligible = _query_packages(ctx.workspace, KMT_SYSPROBE_ELIGIBLE_TESTS_QUERY, log_file)
+    if rc != 0:
+        return rc
+    rc, bundled = _query_packages(ctx.workspace, KMT_SYSPROBE_BUNDLED_TESTS_QUERY, log_file)
+    if rc != 0:
+        return rc
+    if not eligible or not bundled:
+        log_file.write(
+            f"ERROR: KMT query returned empty package set (eligible={len(eligible)}, bundled={len(bundled)})\n"
+        )
+        return 1
+    missing = sorted(eligible - KMT_NON_LINUX_PACKAGES - bundled)
+    if missing:
+        log_file.write("Found KMT system-probe test packages missing from //bazel/kmt:sysprobe_testsuites:\n")
+        for pkg in missing:
+            log_file.write(f"  {pkg}\n")
+        return 1
+    return 0
+
+
 def run_buildifier_test(ctx: CheckContext, log_file: TextIO) -> int:
     return run_launcher(ctx, "//bazel/buildifier:test", log_file)
 
@@ -517,6 +603,14 @@ CHECK_DEFS: tuple[Check, ...] = (
         name="bazel:query-missing-manual-tags",
         run=run_query_missing_manual_tags,
         remediation='Add "manual" tags to each of the above locations',
+    ),
+    Check(
+        name="bazel:query-missing-kmt-tests",
+        run=run_query_missing_kmt_tests,
+        remediation=(
+            "Add the canonical Linux test target for each missing package to "
+            "SYSPROBE_TEST_TARGETS in bazel/kmt/BUILD.bazel"
+        ),
     ),
     Check(
         name="bazel:run-buildifier-test",
@@ -709,7 +803,7 @@ def run_all_checks(
     *,
     launcher_errors: Mapping[str, int] | None = None,
 ) -> list[CheckResult]:
-    """Execute all 6 Bazel lint checks with safe in-pod parallelism, then an unscoped git diff guard."""
+    """Execute all Bazel lint checks with safe in-pod parallelism, then an unscoped git diff guard."""
     ctx = CheckContext(
         workspace=workspace,
         launchers=launchers,
@@ -742,8 +836,9 @@ def run_all_checks(
         """
         lane_results: dict[str, CheckResult] = {}
 
-        # 1. Read-only query: safe to run concurrently with detached buildifier:test.
+        # 1. Read-only queries: safe to run concurrently with detached buildifier:test.
         lane_results["bazel:query-missing-manual-tags"] = _run_named("bazel:query-missing-manual-tags")
+        lane_results["bazel:query-missing-kmt-tests"] = _run_named("bazel:query-missing-kmt-tests")
 
         # Wait for buildifier:test before any check writes .bzl / .MODULE.bazel files.
         buildifier_done.wait()

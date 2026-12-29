@@ -13,10 +13,8 @@ import manager "github.com/DataDog/ebpf-manager"
 func getAttrProbes(fentry bool) []*manager.Probe {
 	var attrProbes = []*manager.Probe{
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_security_inode_setattr",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_security_inode_setattr",
 		},
 	}
 

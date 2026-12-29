@@ -412,7 +412,7 @@ func (l *lexer) scanString(start int) (token, error) {
 			}
 			if isOctalDigit(rune(next)) {
 				value := 0
-				for digits := 0; digits < 3; digits++ {
+				for range 3 {
 					digit, ok := l.peek()
 					if !ok || !isOctalDigit(rune(digit)) {
 						break

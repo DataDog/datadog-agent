@@ -62,8 +62,8 @@ func makeAgentIndex(t *testing.T, host string, tag string, platform *v1.Platform
 	}
 
 	idx := mutate.AppendManifests(empty.Index, mutate.IndexAddendum{
-		Add:        img,
-		Descriptor: v1.Descriptor{Platform: platform},
+		Add:      img,
+		Platform: platform,
 	})
 	ref, err := name.ParseReference(fmt.Sprintf("%s/%s", host, tag))
 	if err != nil {

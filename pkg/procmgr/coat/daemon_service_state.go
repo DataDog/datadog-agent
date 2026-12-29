@@ -130,7 +130,7 @@ func mapSystemdUnitState(loadState, activeState string) string {
 // mapSystemdShowOutput parses `systemctl show -p LoadState -p ActiveState` output.
 func mapSystemdShowOutput(out string) string {
 	loadState, activeState := "", ""
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		key, val, ok := strings.Cut(strings.TrimSpace(line), "=")
 		if !ok {
 			continue

@@ -8,6 +8,7 @@ package preprocessor
 import (
 	"bytes"
 	"regexp"
+	"slices"
 	"testing"
 
 	"pgregory.net/rapid"
@@ -58,7 +59,7 @@ func genRegexAggregatorCall() *rapid.Generator[regexAggregatorCall] {
 		label := rapid.SampledFrom([]Label{startGroup, noAggregate, aggregate}).Draw(t, "label")
 		nTokens := rapid.IntRange(0, 4).Draw(t, "nTokens")
 		tokens := make([]Token, nTokens)
-		for i := 0; i < nTokens; i++ {
+		for i := range nTokens {
 			tokens[i] = Token(rapid.IntRange(0, int(End)-1).Draw(t, "token"))
 		}
 		return regexAggregatorCall{content: content, label: label, tokens: tokens}
@@ -265,7 +266,7 @@ func TestRegexAggregator_PassThroughUnderThreshold_Property(t *testing.T) {
 		ag := NewRegexAggregator(re, 200, false, status.NewInfoRegistry(), "multi_line")
 
 		ag.Process(newMessage("START first"), startGroup, BorrowedTokens{})
-		for i := 0; i < nContinuations; i++ {
+		for range nContinuations {
 			line := string(rapid.SliceOfN(
 				rapid.SampledFrom([]byte("abcdef")),
 				1, 8,
@@ -455,7 +456,7 @@ func TestRegexAggregator_UpstreamFlagIgnored_Property(t *testing.T) {
 		// All continuation messages arrive upstream-flagged but
 		// well under the buffer limit.
 		nFlagged := rapid.IntRange(1, 4).Draw(t, "nFlagged")
-		for i := 0; i < nFlagged; i++ {
+		for range nFlagged {
 			msg := newMessage(string(shortBytes))
 			msg.ParsingExtra.IsTruncated = true
 			ag.Process(msg, aggregate, BorrowedTokens{})
@@ -508,13 +509,7 @@ func TestRegexAggregator_TruncationTagging_Property(t *testing.T) {
 
 		for i, e := range emitted {
 			if e.isTruncated {
-				hasTag := false
-				for _, tag := range e.tags {
-					if tag == expectedTag {
-						hasTag = true
-						break
-					}
-				}
+				hasTag := slices.Contains(e.tags, expectedTag)
 				if !hasTag {
 					t.Fatalf("TruncationTagging violated at emission %d: IsTruncated=true but no %q in tags=%v", i, expectedTag, e.tags)
 				}
@@ -589,7 +584,7 @@ func TestRegexAggregator_MultiLineTagging_Property(t *testing.T) {
 		ag := NewRegexAggregator(re, 1000, false, status.NewInfoRegistry(), "multi_line")
 
 		ag.Process(newMessage("START first"), startGroup, BorrowedTokens{})
-		for i := 0; i < nContinuations; i++ {
+		for range nContinuations {
 			ag.Process(newMessage("more"), aggregate, BorrowedTokens{})
 		}
 		// Pattern boundary triggers emission of the multi-line group.
@@ -599,13 +594,7 @@ func TestRegexAggregator_MultiLineTagging_Property(t *testing.T) {
 			t.Fatalf("expected 1 emission from boundary, got %d", len(emitted))
 		}
 		e := emitted[0]
-		hasTag := false
-		for _, tag := range e.tags {
-			if tag == multiLineTag {
-				hasTag = true
-				break
-			}
-		}
+		hasTag := slices.Contains(e.tags, multiLineTag)
 		if !hasTag {
 			t.Fatalf("MultiLineTagging violated: %d-line group emission missing tag %q; tags=%v", 1+nContinuations, multiLineTag, e.tags)
 		}
@@ -676,7 +665,7 @@ func TestRegexAggregator_PreMatchSinglePass_Property(t *testing.T) {
 		ag := NewRegexAggregator(re, 200, false, status.NewInfoRegistry(), "multi_line")
 
 		emittedTotal := 0
-		for i := 0; i < n; i++ {
+		for range n {
 			line := string(rapid.SliceOfN(
 				rapid.SampledFrom([]byte("abcdef0123")),
 				1, 20,

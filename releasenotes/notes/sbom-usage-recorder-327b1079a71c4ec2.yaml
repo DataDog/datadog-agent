@@ -1,0 +1,20 @@
+---
+features:
+  - |
+    The runtime usage enrichment of SBOMs (``sbom.enrichment.usage.enabled``)
+    covers application packages: jars, Go and Rust binaries, Python, Node.js
+    and Ruby packages, and language runtimes carry ``LastSeenRunning``,
+    ``HasSetSuidBit`` and ``RunningAsRoot`` once one of their files runs.
+    system-probe records the files that run, and the core agent stamps their
+    usage on the SBOMs Trivy builds. The usage of application packages needs
+    the ``languages`` analyzer.
+upgrade:
+  - |
+    The SBOM resolver of CWS runs with ``runtime_security_config.sbom.enabled``
+    alone, and the runtime usage enrichment of SBOMs leaves it off. The package
+    fields of CWS rules and the versions of host services need
+    ``runtime_security_config.sbom.enabled`` and
+    ``runtime_security_config.sbom.host.enabled`` in system-probe. For the
+    enrichment, system-probe records the files that run in place of a scan of
+    the packages, and a write to the package databases keeps the usage of the
+    packages.

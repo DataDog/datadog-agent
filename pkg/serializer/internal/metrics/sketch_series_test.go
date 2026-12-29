@@ -140,7 +140,7 @@ func TestSketchSeriesMarshalSplitCompress(t *testing.T) {
 			mockConfig.SetInTest("serializer_compressor_kind", tc.kind)
 			sl := metrics.NewSketchesSourceTest()
 
-			for i := 0; i < 2; i++ {
+			for i := range 2 {
 				sl.Append(Makeseries(i))
 			}
 			sl.Reset()
@@ -202,7 +202,7 @@ func TestSketchSeriesMarshalSplitCompressSplit(t *testing.T) {
 			sl := metrics.NewSketchesSourceTest()
 
 			expectedPointCount := 0
-			for i := 0; i < 20; i++ {
+			for i := range 20 {
 				sl.Append(Makeseries(i))
 				expectedPointCount += i + 5
 			}
@@ -268,7 +268,7 @@ func TestSketchSeriesMarshalSplitCompressMultiple(t *testing.T) {
 			mockConfig.SetInTest("serializer_compressor_kind", tc.kind)
 			sl := metrics.NewSketchesSourceTest()
 
-			for i := 0; i < 2; i++ {
+			for i := range 2 {
 				sl.Append(Makeseries(i))
 			}
 
@@ -307,7 +307,7 @@ func TestSketchSeriesMarshalSplitCompressMultiple(t *testing.T) {
 
 func BenchmarkSketchSerialization(b *testing.B) {
 	src := metrics.NewSketchesSourceTest()
-	for i := 0; i < 10000; i++ {
+	for range 10000 {
 		src.Append(Makeseries(0))
 	}
 	serializer := SketchSeriesList{SketchesSource: src}

@@ -8,6 +8,7 @@ package network
 import (
 	"encoding/asn1"
 	"strconv"
+	"strings"
 )
 
 // CertAlgorithms describes the key and signature algorithms of a TLS certificate
@@ -70,32 +71,59 @@ const (
 	keyAlgorithmRSA    = "rsa"
 	keyAlgorithmRSAPSS = "rsa-pss"
 	keyAlgorithmECDSA  = "ecdsa"
+
+	signatureAlgorithmRSAPSS = "rsa-pss"
 )
 
 var keyAlgorithmNames = map[string]string{
 	"1.2.840.113549.1.1.1":  keyAlgorithmRSA,
 	"1.2.840.113549.1.1.10": keyAlgorithmRSAPSS,
 	"1.2.840.10045.2.1":     keyAlgorithmECDSA,
+	"1.2.840.10040.4.1":     "dsa",
 	"1.3.101.112":           "ed25519",
 	"1.3.101.113":           "ed448",
 }
 
 var curveNames = map[string]string{
-	"1.2.840.10045.3.1.7": "p256",
-	"1.3.132.0.34":        "p384",
-	"1.3.132.0.35":        "p521",
+	"1.3.132.0.33":          "p224",
+	"1.2.840.10045.3.1.7":   "p256",
+	"1.3.132.0.34":          "p384",
+	"1.3.132.0.35":          "p521",
+	"1.3.132.0.10":          "secp256k1",
+	"1.3.36.3.3.2.8.1.1.5":  "brainpoolp224r1",
+	"1.3.36.3.3.2.8.1.1.7":  "brainpoolp256r1",
+	"1.3.36.3.3.2.8.1.1.9":  "brainpoolp320r1",
+	"1.3.36.3.3.2.8.1.1.11": "brainpoolp384r1",
+	"1.3.36.3.3.2.8.1.1.13": "brainpoolp512r1",
 }
 
 var signatureAlgorithmNames = map[string]string{
-	"1.2.840.113549.1.1.11": "sha256-rsa",
-	"1.2.840.113549.1.1.12": "sha384-rsa",
-	"1.2.840.113549.1.1.13": "sha512-rsa",
-	"1.2.840.113549.1.1.10": "rsa-pss",
-	"1.2.840.10045.4.3.2":   "ecdsa-sha256",
-	"1.2.840.10045.4.3.3":   "ecdsa-sha384",
-	"1.2.840.10045.4.3.4":   "ecdsa-sha512",
-	"1.3.101.112":           "ed25519",
-	"1.3.101.113":           "ed448",
+	"1.2.840.113549.1.1.4":   "md5-rsa",
+	"1.2.840.113549.1.1.5":   "sha1-rsa",
+	"1.2.840.113549.1.1.14":  "sha224-rsa",
+	"1.2.840.113549.1.1.11":  "sha256-rsa",
+	"1.2.840.113549.1.1.12":  "sha384-rsa",
+	"1.2.840.113549.1.1.13":  "sha512-rsa",
+	"1.2.840.113549.1.1.10":  signatureAlgorithmRSAPSS,
+	"1.2.840.10045.4.1":      "ecdsa-sha1",
+	"1.2.840.10045.4.3.1":    "ecdsa-sha224",
+	"1.2.840.10045.4.3.2":    "ecdsa-sha256",
+	"1.2.840.10045.4.3.3":    "ecdsa-sha384",
+	"1.2.840.10045.4.3.4":    "ecdsa-sha512",
+	"1.2.840.10040.4.3":      "dsa-sha1",
+	"2.16.840.1.101.3.4.3.1": "dsa-sha224",
+	"2.16.840.1.101.3.4.3.2": "dsa-sha256",
+	"1.3.101.112":            "ed25519",
+	"1.3.101.113":            "ed448",
+}
+
+// hash algorithms of RSASSA-PSS signatures
+var hashAlgorithmNames = map[string]string{
+	"1.3.14.3.2.26":          "sha1",
+	"2.16.840.1.101.3.4.2.4": "sha224",
+	"2.16.840.1.101.3.4.2.1": "sha256",
+	"2.16.840.1.101.3.4.2.2": "sha384",
+	"2.16.840.1.101.3.4.2.3": "sha512",
 }
 
 // oidToDotted decodes the contents of a DER OBJECT IDENTIFIER (without tag and length)
@@ -130,11 +158,21 @@ func oidName(der []byte, tables ...map[string]string) string {
 	return unknownOIDPrefix + dotted
 }
 
-// certAlgorithmsFromOIDs builds CertAlgorithms from the raw OIDs captured in eBPF
-func certAlgorithmsFromOIDs(keyAlgorithm, keyParams, signatureAlgorithm []byte, keyBits uint16) CertAlgorithms {
+// certAlgorithmsFromOIDs builds CertAlgorithms from the raw OIDs captured in eBPF.
+// signatureHash is the hash of an RSASSA-PSS signature, empty when unknown.
+func certAlgorithmsFromOIDs(keyAlgorithm, keyParams, signatureAlgorithm, signatureHash []byte, keyBits uint16) CertAlgorithms {
 	algs := CertAlgorithms{
 		KeyAlgorithm:       oidName(keyAlgorithm, keyAlgorithmNames, nistPQNames, compositeMLDSANames),
 		SignatureAlgorithm: oidName(signatureAlgorithm, signatureAlgorithmNames, nistPQNames, compositeMLDSANames),
+	}
+
+	// an unknown hash keeps the plain name rather than adding an oid- name
+	if algs.SignatureAlgorithm == signatureAlgorithmRSAPSS {
+		if dotted, ok := oidToDotted(signatureHash); ok {
+			if hash, ok := hashAlgorithmNames[dotted]; ok {
+				algs.SignatureAlgorithm = hash + "-" + signatureAlgorithmRSAPSS
+			}
+		}
 	}
 
 	switch algs.KeyAlgorithm {
@@ -161,4 +199,35 @@ func (a *CertAlgorithms) addTags(tags map[string]struct{}, prefix string) {
 	if a.SignatureAlgorithm != "" {
 		tags[prefix+"signature_algorithm:"+a.SignatureAlgorithm] = struct{}{}
 	}
+}
+
+// chainAlgsUnknown stands for a certificate whose algorithms couldn't be read
+const chainAlgsUnknown = "unknown"
+
+// chainAlgsTruncated ends a chain with more certificates than were kept
+const chainAlgsTruncated = "more"
+
+// chainToken describes a certificate's algorithms in one token, such as rsa-2048_sha256-rsa
+// or ecdsa-p256_ecdsa-sha384
+func (a *CertAlgorithms) chainToken() string {
+	if a.KeyAlgorithm == "" {
+		return chainAlgsUnknown
+	}
+	var b strings.Builder
+	b.WriteString(a.KeyAlgorithm)
+	if a.KeySize != 0 {
+		b.WriteString("-")
+		b.WriteString(strconv.Itoa(int(a.KeySize)))
+	}
+	if a.Curve != "" {
+		b.WriteString("-")
+		b.WriteString(a.Curve)
+	}
+	b.WriteString("_")
+	if a.SignatureAlgorithm == "" {
+		b.WriteString(chainAlgsUnknown)
+	} else {
+		b.WriteString(a.SignatureAlgorithm)
+	}
+	return b.String()
 }

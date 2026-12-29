@@ -284,6 +284,71 @@ func TestProcessMetrics(t *testing.T) {
 			},
 		},
 		{
+			name:   "ingressclass tag via default label join on kube_ingress_info",
+			config: &KSMConfig{LabelsMapper: defaultLabelsMapper(), LabelJoins: defaultLabelJoins()},
+			metricsToProcess: map[string][]ksmstore.DDMetricsFam{
+				"kube_ingress_path": {
+					{
+						Type: "*v1.Ingress",
+						Name: "kube_ingress_path",
+						ListMetrics: []ksmstore.DDMetric{
+							{
+								Labels: map[string]string{
+									"namespace": "default", "ingress": "my-ingress", "host": "example.com", "path": "/api",
+									"path_type": "Prefix", "service_name": "api-service", "service_port": "8080",
+								},
+								Val: 1,
+							},
+							{
+								Labels: map[string]string{
+									"namespace": "default", "ingress": "other-ingress", "host": "example.com", "path": "/other",
+									"path_type": "Prefix", "service_name": "other-service", "service_port": "80",
+								},
+								Val: 1,
+							},
+						},
+					},
+				},
+			},
+			metricsToGet: []ksmstore.DDMetricsFam{
+				{
+					Type: "*v1.Ingress",
+					Name: "kube_ingress_info",
+					ListMetrics: []ksmstore.DDMetric{
+						{
+							Labels: map[string]string{"namespace": "default", "ingress": "my-ingress", "ingressclass": "nginx"},
+							Val:    1,
+						},
+						{
+							Labels: map[string]string{"namespace": "default", "ingress": "other-ingress", "ingressclass": "_default"},
+							Val:    1,
+						},
+					},
+				},
+			},
+			metricTransformers: defaultMetricTransformers(nil),
+			expected: []metricsExpected{
+				{
+					name: "kubernetes_state.ingress.path",
+					val:  1,
+					tags: []string{
+						"kube_ingress:my-ingress", "kube_ingress_host:example.com", "kube_ingress_path:/api", "kube_namespace:default",
+						"kube_service:api-service", "kube_service_port:8080", "path_type:Prefix", "ingressclass:nginx",
+					},
+					hostname: "",
+				},
+				{
+					name: "kubernetes_state.ingress.path",
+					val:  1,
+					tags: []string{
+						"kube_ingress:other-ingress", "kube_ingress_host:example.com", "kube_ingress_path:/other", "kube_namespace:default",
+						"kube_service:other-service", "kube_service_port:80", "path_type:Prefix", "ingressclass:_default",
+					},
+					hostname: "",
+				},
+			},
+		},
+		{
 			name:   "only consider datadog standard tags in label join",
 			config: &KSMConfig{LabelsMapper: defaultLabelsMapper(), LabelJoins: defaultLabelJoins()},
 			metricsToProcess: map[string][]ksmstore.DDMetricsFam{
@@ -823,6 +888,52 @@ func TestProcessMetrics(t *testing.T) {
 					name: "kubernetes_state.node.gpu_capacity.total",
 					val:  4,
 					tags: []string{},
+				},
+			},
+		},
+		{
+			// The transformer must be keyed on the exact KSM family name
+			// (kube_pod_init_container_status_*), or the family is dropped as unknown.
+			name:   "init container waiting and terminated reasons",
+			config: &KSMConfig{LabelsMapper: defaultLabelsMapper()},
+			metricsToProcess: map[string][]ksmstore.DDMetricsFam{
+				"kube_pod_init_container_status_waiting_reason": {
+					{
+						Type: "*v1.Pod",
+						Name: "kube_pod_init_container_status_waiting_reason",
+						ListMetrics: []ksmstore.DDMetric{
+							{
+								Labels: map[string]string{"container": "init-db", "namespace": "default", "pod": "web-0", "reason": "CrashLoopBackOff"},
+								Val:    1,
+							},
+						},
+					},
+				},
+				"kube_pod_init_container_status_terminated_reason": {
+					{
+						Type: "*v1.Pod",
+						Name: "kube_pod_init_container_status_terminated_reason",
+						ListMetrics: []ksmstore.DDMetric{
+							{
+								Labels: map[string]string{"container": "init-db", "namespace": "default", "pod": "web-0", "reason": "OOMKilled"},
+								Val:    1,
+							},
+						},
+					},
+				},
+			},
+			metricsToGet:       []ksmstore.DDMetricsFam{},
+			metricTransformers: defaultMetricTransformers(nil),
+			expected: []metricsExpected{
+				{
+					name: "kubernetes_state.initcontainer.status_report.count.waiting",
+					val:  1,
+					tags: []string{"kube_container_name:init-db", "kube_namespace:default", "pod_name:web-0", "reason:CrashLoopBackOff"},
+				},
+				{
+					name: "kubernetes_state.initcontainer.status_report.count.terminated",
+					val:  1,
+					tags: []string{"kube_container_name:init-db", "kube_namespace:default", "pod_name:web-0", "reason:OOMKilled"},
 				},
 			},
 		},
@@ -2628,7 +2739,7 @@ func TestDiscoverCustomResources_ClusterAggregatesOnly(t *testing.T) {
 
 	cr := k.discoverCustomResources(c, []string{"pods"}, nil)
 
-	assert.Equal(t, []string{extendedCollectors["pods"]}, cr.collectors,
+	assert.Equal(t, []string{extendedPodsCollector}, cr.collectors,
 		"cluster_aggregates_only must enable ONLY the extended pods store, not the standard 'pods' collector")
 	assert.NotContains(t, cr.collectors, "pods",
 		"the standard pods collector must not be enabled in cluster_aggregates_only mode")
@@ -2806,7 +2917,7 @@ func TestDiscoverCustomResources_DRAInKubeletMode(t *testing.T) {
 }
 
 // TestExtendedPodsCollectorKeyMatchesFactory guards the invariant the whole
-// cluster_aggregates_only fix hinges on: extendedCollectors["pods"] must be byte-for-byte
+// cluster_aggregates_only fix hinges on: extendedPodsCollector must be byte-for-byte
 // equal to the GVR key the extended pod factory registers under
 // (util.GVRFromType(factory.Name(), factory.ExpectedType())). If either side drifts,
 // enabledResources won't match availableStores, no pod store is built, and .total vanishes.
@@ -2815,8 +2926,8 @@ func TestExtendedPodsCollectorKeyMatchesFactory(t *testing.T) {
 	gvr, err := ksmutil.GVRFromType(f.Name(), f.ExpectedType())
 	require.NoError(t, err)
 	require.NotNil(t, gvr)
-	assert.Equal(t, extendedCollectors["pods"], gvr.String(),
-		"extendedCollectors[\"pods\"] must equal the extended pod factory's registered GVR key; "+
+	assert.Equal(t, extendedPodsCollector, gvr.String(),
+		"extendedPodsCollector must equal the extended pod factory's registered GVR key; "+
 			"if these drift, cluster_aggregates_only builds no pod store and .total disappears")
 }
 
@@ -3469,15 +3580,15 @@ func filterAutoscalerTags(tagList []string) []string {
 func testNodeKubeletPods() []*workloadmeta.KubernetesPod {
 	return []*workloadmeta.KubernetesPod{
 		{
-			EntityID:        workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "web-uid"},
-			EntityMeta:      workloadmeta.EntityMeta{Name: "web-7f59c78c9b-abcde", Namespace: "default"},
+			Kind: workloadmeta.KindKubernetesPod, ID: "web-uid",
+			Name: "web-7f59c78c9b-abcde", Namespace: "default",
 			Owners:          []workloadmeta.KubernetesPodOwner{{Kind: kubernetes.ReplicaSetKind, Name: "web-7f59c78c9b"}},
 			AutoscalerKinds: []workloadmeta.AutoscalerKind{workloadmeta.AutoscalerKindHPA},
 		},
 		{
-			EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "plain-uid"},
-			EntityMeta: workloadmeta.EntityMeta{Name: "plain-5c8d7b9f4-fghij", Namespace: "default"},
-			Owners:     []workloadmeta.KubernetesPodOwner{{Kind: kubernetes.ReplicaSetKind, Name: "plain-5c8d7b9f4"}},
+			Kind: workloadmeta.KindKubernetesPod, ID: "plain-uid",
+			Name: "plain-5c8d7b9f4-fghij", Namespace: "default",
+			Owners: []workloadmeta.KubernetesPodOwner{{Kind: kubernetes.ReplicaSetKind, Name: "plain-5c8d7b9f4"}},
 		},
 	}
 }

@@ -190,7 +190,7 @@ Auto-discovery IDs:
 		"===",
 	}
 
-	for i := 0; i < len(expectedOutput); i++ {
+	for i := range expectedOutput {
 		msg := <-outputChan
 		parsedMessage := processor.JSONPayload
 		err := json.Unmarshal(msg.GetContent(), &parsedMessage)

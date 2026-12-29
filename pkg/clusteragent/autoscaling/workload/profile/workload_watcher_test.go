@@ -30,7 +30,7 @@ func newTestNSLister(namespaces map[string]map[string]string) cache.GenericListe
 	objs := make([]*metav1.PartialObjectMetadata, 0, len(namespaces))
 	for name, lbls := range namespaces {
 		objs = append(objs, &metav1.PartialObjectMetadata{
-			ObjectMeta: metav1.ObjectMeta{Name: name, Labels: lbls},
+			Name: name, Labels: lbls,
 		})
 	}
 	return newTestLister(namespaceGR, objs...)
@@ -49,27 +49,25 @@ func newTestWorkloadWatcher(
 
 func validTestProfile(name string) model.PodAutoscalerProfileInternal {
 	pi, _ := model.NewPodAutoscalerProfileInternal(&datadoghq.DatadogPodAutoscalerClusterProfile{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Generation: 1},
-		Spec:       datadoghq.DatadogPodAutoscalerProfileSpec{Template: validTemplate()},
+		Name: name, Generation: 1,
+		Spec: datadoghq.DatadogPodAutoscalerProfileSpec{Template: validTemplate()},
 	})
 	return pi
 }
 
 func newPartialWorkload(kind, apiVersion, namespace, name string, lbls map[string]string) *metav1.PartialObjectMetadata {
 	return &metav1.PartialObjectMetadata{
-		TypeMeta: metav1.TypeMeta{Kind: kind, APIVersion: apiVersion},
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: namespace,
-			Name:      name,
-			Labels:    lbls,
-		},
+		Kind: kind, APIVersion: apiVersion,
+		Namespace: namespace,
+		Name:      name,
+		Labels:    lbls,
 	}
 }
 
 func deploymentGVKR() GroupVersionKindResource {
 	return GroupVersionKindResource{
-		GroupVersionResource: schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"},
-		Kind:                 "Deployment",
+		Group: "apps", Version: "v1", Resource: "deployments",
+		Kind: "Deployment",
 	}
 }
 
@@ -77,8 +75,8 @@ var deploymentGR = schema.GroupResource{Group: "apps", Resource: "deployments"}
 
 func argoRolloutGVKR() GroupVersionKindResource {
 	return GroupVersionKindResource{
-		GroupVersionResource: schema.GroupVersionResource{Group: "argoproj.io", Version: "v1alpha1", Resource: "rollouts"},
-		Kind:                 "Rollout",
+		Group: "argoproj.io", Version: "v1alpha1", Resource: "rollouts",
+		Kind: "Rollout",
 	}
 }
 

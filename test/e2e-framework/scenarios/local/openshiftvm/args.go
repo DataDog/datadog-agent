@@ -22,11 +22,9 @@ type Params struct {
 
 func newParams() *Params {
 	return &Params{
-		Params: openshift.Params{
-			AgentOptions: []kubernetesagentparams.Option{
-				kubernetesagentparams.WithHelmValues(localOpenShiftAgentHelmValues),
-				kubernetesagentparams.WithOpenShiftControlPlaneMonitoring(),
-			},
+		AgentOptions: []kubernetesagentparams.Option{
+			kubernetesagentparams.WithHelmValues(localOpenShiftAgentHelmValues),
+			kubernetesagentparams.WithOpenShiftControlPlaneMonitoring(),
 		},
 		deployFakeIntake: true,
 	}

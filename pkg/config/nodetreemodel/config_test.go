@@ -1919,13 +1919,11 @@ func TestSetWithLockSerializesConcurrentWriters(t *testing.T) {
 	const writers = 100
 	var wg sync.WaitGroup
 	for range writers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			config.SetWithLock("a", model.SourceAgentRuntime, func(current interface{}, _ model.Source) (interface{}, bool) {
 				return current.(int) + 1, true
 			})
-		}()
+		})
 	}
 	wg.Wait()
 
@@ -2273,7 +2271,7 @@ func TestCheckKnownKeyConcurrentAccess(t *testing.T) {
 	var done sync.WaitGroup
 	done.Add(numGoroutines)
 
-	for i := 0; i < numGoroutines; i++ {
+	for i := range numGoroutines {
 		go func(id int) {
 			defer done.Done()
 			ready.Wait() // all goroutines wait here until released
@@ -2560,6 +2558,23 @@ d:
 				flattened)
 		})
 	}
+}
+
+// A value under a deprecated name is coerced to the type of the new setting, as it is under the new name.
+func TestDeprecationCoercesType(t *testing.T) {
+	cfg := NewNodeTreeConfig("test", model.CoreSchema)
+	cfg.SetEnvPrefix("TEST")
+	cfg.BindEnvAndSetDefaultWithDeprecation("section.enabled", false, []string{"old.enabled"})
+	cfg.BuildSchema()
+
+	err := cfg.ReadConfig(strings.NewReader(`
+old:
+  enabled: "true"
+`))
+	require.NoError(t, err)
+
+	assert.Equal(t, true, cfg.Get("section.enabled"))
+	assert.Equal(t, model.SourceFile, cfg.GetSource("section.enabled"))
 }
 
 func TestDeprecationNestedMap(t *testing.T) {
