@@ -4,6 +4,4 @@ fixes:
     Fix Windows Agent upgrades and uninstalls that fail with "The service has
     not been started" when a dependent service stops just before the installer
     tries to stop it. When a service still fails to stop gracefully, the
-    installer now falls back to terminating the verified service process unless
-    disabled via the `HKLM\SOFTWARE\Datadog\Datadog Agent\TerminatePolicy`
-    registry value.
+    installer now falls back to terminating the verified service process.
