@@ -1625,8 +1625,9 @@ Decisions and differences from the kernel path:
   while another thread still holds a pointer to it.
 - The program's statistics maps (`stats_buf`, `metrics_buf`) are in the
   target's heap, so the agent does not read them.
-- Fragmented events (continuations) are decoded one fragment at a time; the
-  test probes never produce them.
+- Fragmented events (continuations) are assembled with dyninst's event
+  buffer before they are decoded, as in system-probe
+  (`internal/driver/sink.go`).
 
 ## Line probes
 
@@ -2495,7 +2496,13 @@ installed by the Agent within a minute ("1 probes installed in 195ms"), its
 status turned active, and its snapshots reached the UI with the arguments
 captured. The `ExpressionTestStruct` argument is unavailable: it has a
 `float64` field, and float arguments are not read (see
-[The dyninst program in process](#the-dyninst-program-in-process)). See
+[The dyninst program in process](#the-dyninst-program-in-process)). Before
+the PoC took the fix of DataDog/datadog-agent#63812, that struct also made
+the next argument, the `inputValue` string, come out as not captured past
+the depth limit, at any capture depth: the frame's program stopped at the
+float register, and the pointer chase resumed it after the strings were
+chased. A probe whose template read `inputValue` hid it, since the
+template's own capture of the string was found by the decoder. See
 [Running](#running) for the steps.
 
 Shortcuts:
