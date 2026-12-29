@@ -26,6 +26,7 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/dynamic/dynamicinformer"
 	"k8s.io/client-go/tools/cache"
+	"k8s.io/client-go/tools/cache/synctrack"
 	"k8s.io/client-go/util/workqueue"
 )
 
@@ -56,13 +57,14 @@ var (
 // * It allows any ClusterAgent (even non leader) to answer quickly to Autoscalers queries
 // * It allows leader to know the list queries to send to DD
 type DatadogMetricController struct {
-	clientSet dynamic.Interface
-	lister    cache.GenericLister
-	synced    cache.InformerSynced
-	workqueue workqueue.TypedRateLimitingInterface[string]
-	store     *DatadogMetricsInternalStore
-	isLeader  func() bool
-	context   context.Context
+	clientSet   dynamic.Interface
+	lister      cache.GenericLister
+	synced      cache.InformerSynced
+	initialSync *synctrack.AsyncTracker[string]
+	workqueue   workqueue.TypedRateLimitingInterface[string]
+	store       *DatadogMetricsInternalStore
+	isLeader    func() bool
+	context     context.Context
 }
 
 // NewDatadogMetricController returns a new AutoscalersController
@@ -73,9 +75,9 @@ func NewDatadogMetricController(client dynamic.Interface, informer dynamicinform
 
 	datadogMetricsInformer := informer.ForResource(gvrDDM)
 	c := &DatadogMetricController{
-		clientSet: client,
-		lister:    datadogMetricsInformer.Lister(),
-		synced:    datadogMetricsInformer.Informer().HasSynced,
+		clientSet:   client,
+		lister:      datadogMetricsInformer.Lister(),
+		initialSync: synctrack.NewAsyncTracker[string]("datadogmetrics"),
 		workqueue: workqueue.NewTypedRateLimitingQueueWithConfig(
 			workqueue.DefaultTypedItemBasedRateLimiter[string](),
 			workqueue.TypedRateLimitingQueueConfig[string]{Name: "datadogmetrics"},
@@ -84,15 +86,22 @@ func NewDatadogMetricController(client dynamic.Interface, informer dynamicinform
 		isLeader: isLeader,
 	}
 
-	if _, err := datadogMetricsInformer.Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
-		AddFunc:    c.enqueue,
+	registration, err := datadogMetricsInformer.Informer().AddEventHandler(cache.ResourceEventHandlerDetailedFuncs{
+		AddFunc: func(obj interface{}, isInInitialList bool) {
+			if key, err := cache.MetaNamespaceKeyFunc(obj); err == nil && isInInitialList {
+				c.initialSync.Start(key)
+			}
+			c.enqueue(obj)
+		},
 		DeleteFunc: c.enqueue,
 		UpdateFunc: func(_, new interface{}) {
 			c.enqueue(new)
 		},
-	}); err != nil {
+	})
+	if err != nil {
 		return nil, fmt.Errorf("cannot add event handler to datadogMetricsInformer informer: %v", err)
 	}
+	c.synced = registration.HasSynced
 
 	// We use an observer on the store to propagate events as soon as possible
 	c.store.RegisterObserver(DatadogMetricInternalObserver{
@@ -101,6 +110,11 @@ func NewDatadogMetricController(client dynamic.Interface, informer dynamicinform
 	})
 
 	return c, nil
+}
+
+// StoreSynced returns a channel closed once every initially listed DatadogMetric has been processed.
+func (c *DatadogMetricController) StoreSynced() <-chan struct{} {
+	return c.initialSync.Done()
 }
 
 // Run starts the controller to handle DatadogMetrics
@@ -116,6 +130,8 @@ func (c *DatadogMetricController) Run(ctx context.Context, numWorkers int) {
 		log.Errorf("Failed to wait for DatadogMetric caches to sync")
 		return
 	}
+
+	c.initialSync.UpstreamHasSynced()
 
 	for i := range numWorkers {
 		go c.worker(i)
@@ -171,6 +187,7 @@ func (c *DatadogMetricController) process(workerID int) bool {
 	}()
 
 	defer c.workqueue.Done(key)
+	defer c.initialSync.Finished(key)
 
 	operation, err = c.processDatadogMetric(workerID, key)
 	if err == nil {
