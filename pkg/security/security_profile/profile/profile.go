@@ -513,10 +513,11 @@ func (p *Profile) EncodeImageTagDumps(format config.StorageFormat, onlyEdited bo
 	var errs error
 	dumps := make([]ImageTagDump, 0, len(imageTags))
 	for _, imageTag := range imageTags {
+		versionTags, _ := p.versionTagsLocked(imageTag)
 		var data *bytes.Buffer
 		var err error
 		if format == config.Protobuf {
-			data, err = p.encodeSecDumpProtobufForImageTagLocked(imageTag)
+			data, err = p.encodeSecDumpProtobufForImageTagLocked(imageTag, versionTags)
 		} else {
 			data, err = encodeSecurityProfileProto(profileToSecurityProfileProtoForImageTag(p, imageTag))
 		}
@@ -527,7 +528,7 @@ func (p *Profile) EncodeImageTagDumps(format config.StorageFormat, onlyEdited bo
 		version := p.versionContexts[imageTag]
 		dumps = append(dumps, ImageTagDump{
 			ImageTag: imageTag,
-			Header:   p.dumpHeaderForImageTagLocked(imageTag),
+			Header:   p.dumpHeaderForImageTagLocked(imageTag, versionTags),
 			Data:     data,
 			EditSeq:  version.editSeq,
 			Version:  VersionRef{ImageTag: imageTag, version: version},
@@ -559,14 +560,10 @@ func (p *Profile) RecordVersionEditedLocked(imageTag string) {
 
 // dumpHeaderForImageTagLocked returns the header of the activity dump of one image tag: the service and the tags of
 // the version plus the instance tags of its currently running instances.
-func (p *Profile) dumpHeaderForImageTagLocked(imageTag string) ActivityDumpHeader {
+func (p *Profile) dumpHeaderForImageTagLocked(imageTag string, versionTags []string) ActivityDumpHeader {
 	header := p.Header
 	header.Service = p.serviceForImageTagLocked(imageTag)
-	if tags, ok := p.versionTagsLocked(imageTag); ok {
-		header.DDTags = strings.Join(tags, ",")
-	} else {
-		header.DDTags = ""
-	}
+	header.DDTags = strings.Join(versionTags, ",")
 	return header
 }
 
