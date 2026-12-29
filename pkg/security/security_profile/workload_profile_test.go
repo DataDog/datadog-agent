@@ -2054,9 +2054,9 @@ func TestWorkloadProfile_DumpsReportCapabilitiesMonitoring(t *testing.T) {
 
 // Instance tags (pod_name, container_id, kube_replica_set, ...) live on the running Instances
 // attached to their image tag: they are never stored on VersionContext.Tags or saved to disk,
-// and are computed on demand for dumps from the currently running instances only.
+// and are computed on demand for dumps and anomaly events from the currently running instances only.
 func TestWorkloadProfile_InstanceTagsLifecycle(t *testing.T) {
-	m, handler, _ := newWPDumpManager(t)
+	m, handler, anomalies := newWPDumpManager(t)
 	now := time.Now()
 
 	newContainerEvent := func(cid string, inode uint64, imageTag, openPath string, extraTags ...string) (*model.Event, *cgroupModel.CacheEntry) {
@@ -2120,6 +2120,11 @@ func TestWorkloadProfile_InstanceTagsLifecycle(t *testing.T) {
 	ddtags2, _ := dumps[wpTag2].header["ddtags"].(string)
 	assert.ElementsMatch(t, expectedTag2, strings.Split(ddtags2, ","))
 
+	// FillProfileContextFromWorkloadID and anomaly events include the running instances' tags for that image tag.
+	var filledCtx model.SecurityProfileContext
+	m.FillProfileContextFromWorkloadID(containerutils.ContainerID(cid1), &filledCtx, wpTag1)
+	assert.ElementsMatch(t, expectedTag1, filledCtx.Tags)
+
 	// Stop cid1: its instance tags must immediately disappear while cid2 stays.
 	m.onCGroupDeleted(cgce1)
 	tagsAfterStop1, ok := p.GetVersionContextTags(wpTag1)
@@ -2130,9 +2135,14 @@ func TestWorkloadProfile_InstanceTagsLifecycle(t *testing.T) {
 	}
 	assert.ElementsMatch(t, expectedAfterStop1, tagsAfterStop1)
 
+	// Emit an anomaly on cid2: its SecurityProfileContext.Tags must NOT contain dead cid1/pod-1.
+	ev2Anomaly, _ := newContainerEvent(cid2, 1002, wpTag1, "/tmp/anomaly-after-stop1", "service:redis", "env:prod", "pod_name:pod-2", "container_id:"+cid2, "kube_replica_set:rs-1")
+	m.onEventTagsResolved(ev2Anomaly)
+	require.NotEmpty(t, *anomalies)
+	lastAnomaly := (*anomalies)[len(*anomalies)-1]
+	assert.ElementsMatch(t, expectedAfterStop1, lastAnomaly.SecurityProfileContext.Tags)
+
 	// Next dump for wpTag1 also reflects only currently running cid2.
-	ev2Again, _ := newContainerEvent(cid2, 1002, wpTag1, "/tmp/after-stop1", "service:redis", "env:prod", "pod_name:pod-2", "container_id:"+cid2, "kube_replica_set:rs-1")
-	wpInsert(t, m, ev2Again)
 	handler.dumps = nil
 	m.persistAllProfiles()
 	dumps = handler.byTag()
