@@ -263,7 +263,11 @@ publish_internal_container_image-host_profiler_standalone_dev:
         exit 1
       fi
 
+      # Sign both the OCI index and each mutated per-arch child manifest (required by artifact-gateway;
+      # see tools/ci/signing/sign_image.sh).
       ddsign sign "${DEST_TAG}@${DIGEST}"
+      ddsign sign "${AMD64_REF}"
+      ddsign sign "${ARM64_REF}"
       echo "Published internal host-profiler image: ${DEST_TAG}@${DIGEST}"
 
 # DCA publish jobs
