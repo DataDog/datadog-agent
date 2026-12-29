@@ -4564,11 +4564,6 @@
           "version": "v1.229.0"
         },
         {
-          "importpath": "github.com/dlclark/regexp2/v2",
-          "sha256": "369b6fa60dfc57254cc1baee2becffe594ec1b4ec4f63f46a3c714fb1e2eb107",
-          "version": "v2.6.0"
-        },
-        {
           "importpath": "github.com/docker/cli",
           "sha256": "c43f3501c5704f110a12749dbcfb94f7c7a5b0d5fd5facb978626d31ce0cb821",
           "version": "v29.10.2+incompatible"
