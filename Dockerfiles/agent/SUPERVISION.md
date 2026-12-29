@@ -64,9 +64,12 @@ Data Plane (ADP) instead of listening itself. In a container, the default only h
 entrypoint starts ADP next to the core Agent. `procmgr-all-in-one` (the default) and
 `s6-all-in-one` then export `DOCKER_DD_DATA_PLANE_SUPERVISED=true` to every process.
 
-- `procmgr-all-in-one` sets it when the `agent-data-plane` binary and its catalog entry are in the
-  image, unless `/etc/services.d/data-plane/down` or `auto_start: false` in the catalog entry holds
-  ADP stopped. It ignores a value set on the container.
+- `procmgr-all-in-one` sets it when the `agent-data-plane` binary is in the image and its catalog
+  entry has a top-level `auto_start: true` line, unless `/etc/services.d/data-plane/down` holds ADP
+  stopped. A replaced catalog entry must keep that line as written (a `#` comment can follow) and
+  not name `auto_start` anywhere else, except in comment lines. Otherwise the core Agent keeps
+  DogStatsD. The rest of the entry is not validated: if `dd-procmgrd` rejects it, nothing serves
+  DogStatsD. The entrypoint ignores a value set on the container.
 - `s6-all-in-one` sets it when the image has a runnable `data-plane` service without a `down` file.
 
 Every other launch keeps `data_plane.enabled` defaulting to false, so the core Agent keeps
@@ -88,8 +91,9 @@ A `down` file in a shipped directory under `/etc/services.d/` holds its catalog 
 stopped at start. The entrypoint stages a copy of the catalog in a directory for each launch,
 sets `auto_start` to `false` in the copy, and gives that copy to `dd-procmgrd`. Only
 `dd-procmgr start <process>` runs the process. For `data-plane`, the `down` file, or
-`auto_start: false` in its catalog entry, also makes `data_plane.enabled` default to false, so
-starting it by hand also needs `DD_DATA_PLANE_ENABLED=true` on the container. The directories are `data-plane`, `otel`,
+a catalog entry without the `auto_start: true` line described above, also makes
+`data_plane.enabled` default to false, so starting it by hand also needs
+`DD_DATA_PLANE_ENABLED=true` on the container. The directories are `data-plane`, `otel`,
 `privateactionrunner`, `process`, `security`, `sysprobe`, and `trace`. `privateactionrunner`
 covers `datadog-agent-par` and `datadog-agent-par-control`. The `agent` down file is ignored
 with a warning, because the core Agent always starts. A catalog file replaced in a derived

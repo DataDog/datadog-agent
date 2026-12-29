@@ -1777,7 +1777,11 @@ fn procmgr_all_in_one_marks_data_plane_supervised_only_when_it_can_start() {
     fs::create_dir(&catalog).unwrap();
 
     let yaml = catalog.join("datadog-agent-data-plane.yaml");
-    fs::write(&yaml, "").unwrap();
+    let (_, shipped) = CATALOG
+        .iter()
+        .find(|(name, _)| *name == "datadog-agent-data-plane.yaml")
+        .expect("shipped data-plane entry");
+    fs::write(&yaml, shipped).unwrap();
     assert!(
         !run_data_plane_supervised(&binary, &catalog, &[]),
         "missing binary"
@@ -1805,14 +1809,49 @@ fn procmgr_all_in_one_marks_data_plane_supervised_only_when_it_can_start() {
         !run_data_plane_supervised(&catalog, &catalog, &[]),
         "a directory is not a binary, although it passes -x"
     );
-    for held in ["auto_start: false\n", "auto_start:  False # held\r\n"] {
+    for held in [
+        "auto_start: false\n",
+        "auto_start:  False # held\r\n",
+        "auto_start : false\n",
+        "auto_start: !!bool false\n",
+        "auto_start: &held false\n",
+        "\"auto_start\": false\n",
+        "{command: /bin/true, auto_start: false}\n",
+        // The true line is part of the description.
+        "description: \"a\nauto_start: true\n\"\nauto_start : false\n",
+    ] {
         fs::write(&yaml, held).unwrap();
         assert!(
             !run_data_plane_supervised(&binary, &catalog, &[]),
             "the catalog entry starts stopped: {held:?}"
         );
     }
-    for started in ["auto_start: true\n", "# auto_start: false\n"] {
+    // A second key makes dd-procmgrd reject the file.
+    for second in [
+        "auto_start: false\n",
+        "auto_start : false\n",
+        "auto_start: true\n",
+    ] {
+        fs::write(&yaml, format!("{shipped}{second}")).unwrap();
+        assert!(
+            !run_data_plane_supervised(&binary, &catalog, &[]),
+            "auto_start is set twice: {second:?}"
+        );
+    }
+    // None of these sets auto_start to false, but the script does not recognize a true line, so
+    // the core Agent keeps DogStatsD.
+    for unrecognized in ["", "# auto_start: true\n", "auto_start : true\n"] {
+        fs::write(&yaml, unrecognized).unwrap();
+        assert!(
+            !run_data_plane_supervised(&binary, &catalog, &[]),
+            "no recognized auto_start: true line: {unrecognized:?}"
+        );
+    }
+    for started in [
+        "auto_start: true\n",
+        "auto_start:  True # start\r\n",
+        "# auto_start: false\nauto_start: true\n",
+    ] {
         fs::write(&yaml, started).unwrap();
         assert!(
             run_data_plane_supervised(&binary, &catalog, &[]),
@@ -1820,7 +1859,13 @@ fn procmgr_all_in_one_marks_data_plane_supervised_only_when_it_can_start() {
         );
     }
 
-    fs::rename(&yaml, catalog.join("datadog-agent-data-plane.yml")).unwrap();
+    let yml = catalog.join("datadog-agent-data-plane.yml");
+    fs::write(&yml, "auto_start: false\n").unwrap();
+    assert!(
+        !run_data_plane_supervised(&binary, &catalog, &[]),
+        "every catalog file has to start it"
+    );
+    fs::rename(&yaml, &yml).unwrap();
     assert!(run_data_plane_supervised(&binary, &catalog, &[]));
     fs::remove_file(catalog.join("datadog-agent-data-plane.yml")).unwrap();
     assert!(

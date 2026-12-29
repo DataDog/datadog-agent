@@ -255,22 +255,24 @@ stage_for_configs() {
     stage_executes "$1" && chmod 0755 -- "$1" 2>/dev/null
 }
 # True when dd-procmgrd can start Agent Data Plane from the catalog in $2: the binary $1 is an
-# executable file, its catalog entry is readable and does not start stopped, and no shipped down
-# marker (the remaining arguments) holds it. /etc/services.d/data-plane/run is not checked, because
-# dd-procmgrd does not use it.
+# executable file, its catalog entry mentions auto_start only in one auto_start: true line, and no
+# shipped down marker (the remaining arguments) holds it. YAML can spell false in ways that a regex
+# misses, and a second key makes dd-procmgrd reject the file, so any other mention outside a comment
+# line leaves DogStatsD in the core Agent. The rest of the entry is not validated.
+# /etc/services.d/data-plane/run is not checked, because dd-procmgrd does not use it.
 data_plane_supervised() {
-    local binary="$1" catalog="$2/datadog-agent-data-plane" held file grep_status found=
+    local binary="$1" catalog="$2/datadog-agent-data-plane" held file mentions found=
     # Same spellings as disable_auto_start.
-    local false_re='^auto_start:[[:space:]]+(false|False|FALSE)([[:space:]]+#.*|[[:space:]]*)$'
+    local true_re='^auto_start:[[:space:]]+(true|True|TRUE)([[:space:]]+#.*|[[:space:]]*)$'
     shift 2
     [[ -f "$binary" && -x "$binary" ]] || return 1
     for file in "$catalog.yaml" "$catalog.yml"; do
         [[ -f "$file" ]] || continue
         found=1
-        grep_status=0
-        grep -Eq -- "$false_re" "$file" || grep_status=$?
-        # Only 1 means that the line is absent. 2 means that the file cannot be read.
-        [[ $grep_status -eq 1 ]] || return 1
+        # Lines that name auto_start and are not whole-line comments. grep fails when there are none.
+        mentions=$(grep -Ec -- '^[[:space:]]*([^#[:space:]].*)?auto_start' "$file") || return 1
+        [[ "$mentions" -eq 1 ]] || return 1
+        grep -Eq -- "$true_re" "$file" || return 1
     done
     [[ -n "$found" ]] || return 1
     for held in "$@"; do
