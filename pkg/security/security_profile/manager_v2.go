@@ -1816,7 +1816,8 @@ func (m *ManagerV2) insertEvent(event *model.Event, imageTag string, hasImageTag
 		return nil, false, false, nil
 	}
 
-	workload := m.getOrCreateWorkload(event, selector, getWorkloadIDFromEvent(event))
+	instanceSelector := cgroupModel.WorkloadSelector{Image: selector.Image, Tag: imageTag}
+	workload := m.getOrCreateWorkload(event, instanceSelector, getWorkloadIDFromEvent(event))
 
 	// Get or create the profile for this workload
 	secprof, err := m.getOrCreateProfile(selector, event, workload)
@@ -1969,7 +1970,7 @@ func (m *ManagerV2) getOrCreateWorkload(event *model.Event, selector cgroupModel
 	return &tags.Workload{
 		GCroupCacheEntry: cacheEntry,
 		Selector:         selector,
-		Tags:             event.ProcessContext.Process.ContainerContext.Tags,
+		Tags:             profile.FilterInstanceTags(event.ProcessContext.Process.ContainerContext.Tags),
 	}
 }
 
@@ -2023,6 +2024,14 @@ func (m *ManagerV2) addWorkloadInstance(prof *profile.Profile, workload *tags.Wo
 	workloadID := workload.GetWorkloadID()
 	for _, w := range prof.Instances {
 		if w.GetWorkloadID() == workloadID {
+			w.Lock()
+			if (w.Selector.Tag == "" || w.Selector.Tag == "*") && workload.Selector.Tag != "" && workload.Selector.Tag != "*" {
+				w.Selector.Tag = workload.Selector.Tag
+			}
+			if len(workload.Tags) > 0 {
+				w.Tags = profile.MergeInstanceTags(w.Tags, workload.Tags)
+			}
+			w.Unlock()
 			return false
 		}
 	}

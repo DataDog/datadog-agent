@@ -76,11 +76,12 @@ func (ctx *VersionContext) edited() {
 	ctx.editSeq++
 }
 
-// AddTags adds to the version context the tags it doesn't hold yet. Two values of the
-// same tag name are both kept, so that each workload running this version contributes its tags.
+// AddTags adds to the version context the non-instance tags it doesn't hold yet.
+// Instance-specific tags (e.g. pod_name, container_id) are attached to live Instances
+// rather than persisted on the VersionContext.
 func (ctx *VersionContext) AddTags(tags []string) {
 	before := len(ctx.Tags)
-	ctx.Tags = appendMissingTags(ctx.Tags, tags)
+	ctx.Tags = appendMissingNonInstanceTags(ctx.Tags, tags)
 	if len(ctx.Tags) != before {
 		ctx.edited()
 	}
