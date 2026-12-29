@@ -9,6 +9,7 @@ package profile
 
 import (
 	"slices"
+	"unsafe"
 
 	coretags "github.com/DataDog/datadog-agent/comp/core/tagger/tags"
 	"github.com/DataDog/datadog-agent/pkg/security/utils"
@@ -108,4 +109,16 @@ func appendMissingNonInstanceTags(dst []string, tags []string) []string {
 		}
 	}
 	return dst
+}
+
+// stringSliceBytes returns the estimated heap bytes used by a []string: backing array + string contents.
+func stringSliceBytes(ss []string) int64 {
+	if cap(ss) == 0 {
+		return 0
+	}
+	n := int64(cap(ss)) * int64(unsafe.Sizeof(""))
+	for _, s := range ss {
+		n += int64(len(s))
+	}
+	return n
 }

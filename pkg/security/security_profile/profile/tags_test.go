@@ -181,3 +181,32 @@ func TestSecurityProfileProtoFiltersInstanceTagsOnSaveAndLoad(t *testing.T) {
 		assert.Equal(t, "emissary", loaded.ShortImage())
 	})
 }
+
+func TestComputeHeapSizeIncludesTags(t *testing.T) {
+	selector := cgroupModel.WorkloadSelector{Image: "gcr.io/org/app", Tag: "*"}
+	p := New(WithWorkloadSelector(selector))
+	require.Equal(t, int64(0), p.ComputeHeapSize())
+
+	p.EnsureVersion("v1", []string{"image_name:gcr.io/org/app", "image_tag:v1", "service:app"}, 4)
+	sizeWithVersionTags := p.ComputeHeapSize()
+	assert.Greater(t, sizeWithVersionTags, int64(0), "version tags must contribute to ComputeHeapSize")
+
+	inst := &tags.Workload{
+		Selector: cgroupModel.WorkloadSelector{Image: selector.Image, Tag: "v1"},
+		Tags:     []string{"pod_name:app-pod-1", "container_id:deadbeef0123456789"},
+	}
+	p.Instances = append(p.Instances, inst)
+	sizeWithInstanceTags := p.ComputeHeapSize()
+	assert.Greater(t, sizeWithInstanceTags, sizeWithVersionTags, "running instance tags must contribute to ComputeHeapSize")
+
+	// Removing the instance drops its tag footprint.
+	p.Instances = nil
+	assert.Equal(t, sizeWithVersionTags, p.ComputeHeapSize())
+
+	// Disabling the profile frees both version and instance tags and brings ComputeHeapSize back to 0.
+	p.Instances = append(p.Instances, inst)
+	p.Disable()
+	assert.Equal(t, int64(0), p.ComputeHeapSize())
+	assert.Empty(t, p.versionContexts["v1"].Tags)
+	assert.Empty(t, inst.Tags)
+}
