@@ -158,6 +158,7 @@ func (s *ELFStream) applySections(supplied []StreamSection) error {
 		if existing == int(s.elfHeader.Shstrndx) || isSymbolOrStringTable(s.sections[existing].typ()) {
 			return fmt.Errorf("cannot replace section %q", section.Name)
 		}
+		replacement.header.Name = s.sections[existing].header.Name
 		s.sections[existing] = replacement
 		s.omitRelocationsOf(existing)
 	}

@@ -139,7 +139,6 @@ func (s *ELFStream) readSections(ctx context.Context, inputSize int64) error {
 		return errors.New("invalid ELF section name table")
 	}
 	nameTableText := string(nameTable)
-	s.inputSectionNames = nameTable
 	s.sections = make([]outputSection, len(sectionHeaders))
 	for i, sectionHeader := range sectionHeaders {
 		if err := ctx.Err(); err != nil {

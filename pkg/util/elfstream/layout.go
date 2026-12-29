@@ -20,9 +20,7 @@ func (s *ELFStream) planLayout(inputSize int64) error {
 	if len(s.sections) >= int(safeelf.SHN_LORESERVE) {
 		return unsupported("too many output sections")
 	}
-	if err := s.appendSectionNames(); err != nil {
-		return err
-	}
+	s.appendSectionNames()
 	hdr := &s.elfHeader
 	hdr.Phoff, hdr.Phentsize, hdr.Shoff, hdr.Shnum = 0, phdrSize, ehdrSize+uint64(len(s.programHeaders))*phdrSize, uint16(len(s.sections))
 	if len(s.programHeaders) != 0 {
@@ -32,24 +30,21 @@ func (s *ELFStream) planLayout(inputSize int64) error {
 }
 
 // appendSectionNames keeps the input name table, so existing Name offsets stay
-// valid, and appends names only for added or replaced sections. Input sections
+// valid, and appends names only for added sections. Input sections
 // keep the offset their name was read at; offset 0 is the empty name, so a named
 // section there has a name the table doesn't hold.
-func (s *ELFStream) appendSectionNames() error {
-	outputNames := s.inputSectionNames
+func (s *ELFStream) appendSectionNames() {
+	nameTable := &s.sections[s.elfHeader.Shstrndx]
 	for i := 1; i < len(s.sections); i++ {
 		sec := &s.sections[i]
 		if sec.header.Name != 0 || sec.name == "" {
 			continue
 		}
-		sec.header.Name = uint32(len(outputNames))
-		outputNames = append(outputNames, sec.name...)
-		outputNames = append(outputNames, 0)
+		sec.header.Name = uint32(nameTable.header.Size)
+		nameTable.appended = append(nameTable.appended, sec.name...)
+		nameTable.appended = append(nameTable.appended, 0)
+		nameTable.header.Size += uint64(len(sec.name)) + 1
 	}
-	nameTableSection := &s.sections[s.elfHeader.Shstrndx]
-	nameTableSection.ownBytes, nameTableSection.inputSize = outputNames, 0
-	nameTableSection.header.Size = uint64(len(outputNames))
-	return nil
 }
 
 // assignSectionOffsets aligns payloads after the header tables and computes the

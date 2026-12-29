@@ -87,7 +87,7 @@ func (s *ELFStream) getSymbolTables() (*outputSection, *outputSection, error) {
 		symtabIndex = len(s.sections)
 		symtab := outputSection{
 			name:     ".symtab",
-			ownBytes: make([]byte, symSize), // null symbol.
+			appended: make([]byte, symSize), // null symbol.
 			header: safeelf.Section64{
 				Type:      uint32(safeelf.SHT_SYMTAB),
 				Size:      symSize,
@@ -99,7 +99,7 @@ func (s *ELFStream) getSymbolTables() (*outputSection, *outputSection, error) {
 		}
 		strtab := outputSection{
 			name:     ".strtab",
-			ownBytes: []byte{0}, // Offset 0 is the empty name.
+			appended: []byte{0}, // Offset 0 is the empty name.
 			header: safeelf.Section64{
 				Type:      uint32(safeelf.SHT_STRTAB),
 				Size:      1,
