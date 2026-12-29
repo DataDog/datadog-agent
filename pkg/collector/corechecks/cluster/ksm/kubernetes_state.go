@@ -1026,8 +1026,9 @@ func (k *KSMCheck) updateResourceCounts() {
 	for _, stores := range k.allStores {
 		for _, store := range stores {
 			if metricsStore, ok := store.(*ksmstore.MetricsStore); ok {
-				counts[metricsStore.Resource] += metricsStore.Len()
+				// Before the count, which could be partial otherwise.
 				unsynced[metricsStore.Resource] = unsynced[metricsStore.Resource] || !metricsStore.HasSynced()
+				counts[metricsStore.Resource] += metricsStore.Len()
 			}
 		}
 	}

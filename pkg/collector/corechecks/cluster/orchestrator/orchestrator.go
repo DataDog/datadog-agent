@@ -288,9 +288,10 @@ func (o *OrchestratorCheck) updateResourceCounts() {
 	counts := map[string]int{}
 	unsynced := map[string]bool{}
 	for store, started := range informers {
+		// Before the count, which could be partial otherwise.
+		unsynced[started.resource] = unsynced[started.resource] || !started.informer.HasSynced()
 		// Custom resources of several groups can have the same name.
 		counts[started.resource] += len(store.ListKeys())
-		unsynced[started.resource] = unsynced[started.resource] || !started.informer.HasSynced()
 	}
 	maps.DeleteFunc(counts, func(resource string, _ int) bool { return unsynced[resource] })
 	o.resourceCounts.Store(&counts)

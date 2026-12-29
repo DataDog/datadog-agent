@@ -239,6 +239,13 @@ func TestUnsyncedResourcesKeepEstimate(t *testing.T) {
 	assert.Equal(t, 20000+300000, d.configResources(config.Digest(), config))
 }
 
+func TestUnscheduledConfigKeepsNoEstimate(t *testing.T) {
+	d := newFreshDispatcher(t, &fakeEstimator{objects: freshObjects})
+	unscheduled := resourceCheck{name: ksmCheck, id: "pods"}
+	d.updateScheduledEstimates([]integration.Config{unscheduled.config()})
+	assert.Empty(t, d.store.estimates)
+}
+
 func TestIncompleteEstimateIsRefreshed(t *testing.T) {
 	check := resourceCheck{ksmCheck, "pods", 900, 10}
 	d := newResourcesDispatcher(t, map[string][]resourceCheck{"r1": {check}})

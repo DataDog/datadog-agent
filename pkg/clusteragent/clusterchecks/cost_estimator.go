@@ -116,7 +116,21 @@ func (d *dispatcher) completeDanglingEstimates() {
 		}
 	}
 	d.store.RUnlock()
+	d.updateScheduledEstimates(configs)
+}
+
+// updateScheduledEstimates updates the estimates of configs that are already in
+// the store, unless they are unscheduled in the meantime.
+func (d *dispatcher) updateScheduledEstimates(configs []integration.Config) {
 	d.updateEstimates(configs)
+
+	d.store.Lock()
+	defer d.store.Unlock()
+	for _, config := range configs { // unscheduled in the meantime
+		if digest := config.Digest(); d.store.digestToConfig[digest].Name == "" {
+			delete(d.store.estimates, digest)
+		}
+	}
 }
 
 // refreshEstimates updates the estimates of the configs that need them,
@@ -137,15 +151,7 @@ func (d *dispatcher) refreshEstimates(distribution configsDistribution) bool {
 		return false
 	}
 
-	d.updateEstimates(configs)
-
-	d.store.Lock()
-	defer d.store.Unlock()
-	for _, config := range configs { // unscheduled in the meantime
-		if digest := config.Digest(); d.store.digestToConfig[digest].Name == "" {
-			delete(d.store.estimates, digest)
-		}
-	}
+	d.updateScheduledEstimates(configs)
 	return true
 }
 
