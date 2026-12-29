@@ -62,35 +62,35 @@ func (d *filterSeriesDetector) Detect(series observer.Series) observer.Detection
 }
 
 // Snapshot values, not state pointers, to detect changes to excluded state.
-func filterTestState(detector observer.Detector) map[observer.QueryHandle]string {
-	states := make(map[observer.QueryHandle]string)
-	add := func(ref observer.SeriesRef, agg observer.Aggregate, state any) {
-		states[observer.QueryHandle{Ref: ref, Aggregate: agg}] = fmt.Sprintf("%#v", state)
+func filterTestState(detector observer.Detector) map[observer.SeriesRef]string {
+	states := make(map[observer.SeriesRef]string)
+	add := func(ref observer.SeriesRef, state any) {
+		states[ref] = fmt.Sprintf("%#v", state)
 	}
 	switch d := detector.(type) {
 	case *BOCPDDetector:
-		for key, state := range d.series {
-			add(key.ref, key.agg, *state)
+		for ref, state := range d.series {
+			add(ref, *state)
 		}
 	case *ScanMWDetector:
-		for key, state := range d.series {
-			add(key.ref, key.agg, *state)
+		for ref, state := range d.series {
+			add(ref, *state)
 		}
 	case *ScanWelchDetector:
-		for key, state := range d.series {
-			add(key.ref, key.agg, *state)
+		for ref, state := range d.series {
+			add(ref, *state)
 		}
 	case *HoltResidualDetector:
-		for key, state := range d.series {
-			add(key.ref, key.agg, *state)
+		for ref, state := range d.series {
+			add(ref, *state)
 		}
 	case *TukeyBiweightDetector:
-		for key, state := range d.series {
-			add(key.ref, key.agg, *state)
+		for ref, state := range d.series {
+			add(ref, *state)
 		}
 	case *seriesDetectorAdapter:
-		for key, count := range d.lastVisibleCount {
-			add(key.Ref, key.Aggregate, count)
+		for ref, count := range d.lastVisibleCount {
+			add(ref, count)
 		}
 	default:
 		panic(fmt.Sprintf("unhandled detector %T", detector))
@@ -136,39 +136,32 @@ func newFilterTestStorage() (*filterTestStorage, []observer.SeriesRef) {
 func TestDetectorFilterSelection(t *testing.T) {
 	stable, linear, unset := observer.STABLE, observer.LINEAR, observer.UNSET
 	gauge, count, unknownType := metrics.GaugeType, metrics.CountType, observer.UnknownType
-	avg, cnt, sum := observer.AggregateAverage, observer.AggregateCount, observer.AggregateSum
 	for name, factory := range filterTestDetectors() {
 		t.Run(name, func(t *testing.T) {
 			for _, tc := range []struct {
 				name    string
 				filter  observer.DetectionFilter
 				indices []int
-				aggs    []observer.Aggregate
 			}{
-				{"zero", observer.DetectionFilter{}, []int{0, 1, 2, 3}, []observer.Aggregate{avg}},
-				{"kind", observer.DetectionFilter{MetricKind: &stable}, []int{0, 2}, []observer.Aggregate{avg}},
-				{"type", observer.DetectionFilter{MetricType: &gauge}, []int{0, 1}, []observer.Aggregate{avg}},
-				{"combined", observer.DetectionFilter{MetricKind: &stable, MetricType: &count}, []int{2}, []observer.Aggregate{avg}},
-				{"unset", observer.DetectionFilter{MetricKind: &unset}, []int{3}, []observer.Aggregate{avg}},
-				{"unknown type", observer.DetectionFilter{MetricType: &unknownType}, []int{3}, []observer.Aggregate{avg}},
-				{"no series", observer.DetectionFilter{MetricKind: &linear, MetricType: &count}, nil, nil},
-				{"sum and average", observer.DetectionFilter{Aggregations: []observer.Aggregate{sum, avg, avg}}, []int{0, 1, 2, 3}, []observer.Aggregate{sum, avg}},
-				{"sum", observer.DetectionFilter{Aggregations: []observer.Aggregate{sum}}, []int{0, 1, 2, 3}, []observer.Aggregate{sum}},
-				{"order and duplicates", observer.DetectionFilter{MetricKind: &linear, Aggregations: []observer.Aggregate{cnt, avg, cnt}}, []int{1}, []observer.Aggregate{cnt, avg}},
-				{"invalid", observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateNone, -1, 100}}, nil, nil},
-				{"empty aggregations", observer.DetectionFilter{Aggregations: []observer.Aggregate{}}, []int{0, 1, 2, 3}, []observer.Aggregate{avg}},
+				{"zero", observer.DetectionFilter{}, []int{0, 1, 2, 3}},
+				{"kind", observer.DetectionFilter{MetricKind: &stable}, []int{0, 2}},
+				{"type", observer.DetectionFilter{MetricType: &gauge}, []int{0, 1}},
+				{"combined", observer.DetectionFilter{MetricKind: &stable, MetricType: &count}, []int{2}},
+				{"unset", observer.DetectionFilter{MetricKind: &unset}, []int{3}},
+				{"unknown type", observer.DetectionFilter{MetricType: &unknownType}, []int{3}},
+				{"no series", observer.DetectionFilter{MetricKind: &linear, MetricType: &count}, nil},
+				{"metric types", observer.DetectionFilter{MetricTypes: []metrics.MetricType{gauge, count}}, []int{0, 1, 2}},
+				{"metric type and types", observer.DetectionFilter{MetricType: &count, MetricTypes: []metrics.MetricType{gauge, count}}, []int{2}},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					s, refs := newFilterTestStorage()
 					d := factory()
-					borrowed := append([]observer.Aggregate{}, tc.filter.Aggregations...)
+					borrowed := append([]metrics.MetricType{}, tc.filter.MetricTypes...)
 					result := d.Detect(s, 20, tc.filter)
-					require.Equal(t, borrowed, append([]observer.Aggregate{}, tc.filter.Aggregations...))
-					var want, got []observer.QueryHandle
+					require.Equal(t, borrowed, append([]metrics.MetricType{}, tc.filter.MetricTypes...))
+					var want, got []observer.SeriesRef
 					for _, index := range tc.indices {
-						for _, agg := range tc.aggs {
-							want = append(want, observer.QueryHandle{Ref: refs[index], Aggregate: agg})
-						}
+						want = append(want, refs[index])
 					}
 					for key := range filterTestState(d) {
 						got = append(got, key)
@@ -178,7 +171,7 @@ func TestDetectorFilterSelection(t *testing.T) {
 						require.Contains(t, want, *anomaly.SourceRef)
 					}
 					if name == "adapter" {
-						require.Len(t, result.Anomalies, len(want), "one call per eligible aggregation")
+						require.Len(t, result.Anomalies, len(want), "one call per eligible series")
 						if len(tc.indices) == 1 {
 							for i, anomaly := range result.Anomalies {
 								require.Equal(t, want[i], *anomaly.SourceRef)
@@ -198,32 +191,30 @@ func TestDetectorFilterConstantSelectionAndFreshness(t *testing.T) {
 			s, refs := newFilterTestStorage()
 			d := factory()
 			kind, mt := observer.STABLE, metrics.GaugeType
-			filter := observer.DetectionFilter{MetricKind: &kind, MetricType: &mt, Aggregations: []observer.Aggregate{observer.AggregateAverage}}
+			filter := observer.DetectionFilter{MetricKind: &kind, MetricType: &mt}
 			d.Detect(s, 20, filter)
 			require.Len(t, filterTestState(d), 1)
 			require.True(t, d.Ready())
 			calls := s.listCalls
-			// Equal values and aggregation-only changes reuse the series selection.
+			// Equal values reuse the series selection.
 			otherKind, otherType := kind, mt
 			filter.MetricKind, filter.MetricType = &otherKind, &otherType
-			d.Detect(s, 20, filter)
-			require.Equal(t, calls, s.listCalls, "equal restrictions must reuse selection")
-			filter.Aggregations = []observer.Aggregate{observer.AggregateCount}
 			result := d.Detect(s, 20, filter)
-			require.Equal(t, calls, s.listCalls)
-			selected := observer.QueryHandle{Ref: refs[0], Aggregate: observer.AggregateCount}
-			require.Contains(t, filterTestState(d), selected, "count remains fresh after average-only processing")
-			if name == "adapter" {
-				require.Len(t, result.Anomalies, 1)
-				require.Equal(t, selected, *result.Anomalies[0].SourceRef)
-			}
+			require.Equal(t, calls, s.listCalls, "equal restrictions must reuse selection")
+			require.Empty(t, result.Anomalies, "unchanged inputs must not re-emit")
+			selected := refs[0]
+			require.Contains(t, filterTestState(d), selected)
 			before := filterTestState(d)
 			for i, ref := range refs {
 				meta := s.GetSeriesMeta(ref)
 				s.AddWithKeyAndHostComposite(meta.Namespace, meta.Name, meta.Host, 110, 21, meta.Tags, uint64(i+1), meta.MetricType)
 			}
-			d.Detect(s, 21, filter)
+			result = d.Detect(s, 21, filter)
 			require.Equal(t, calls, s.listCalls, "point writes must not invalidate selection")
+			if name == "adapter" {
+				require.Len(t, result.Anomalies, 1)
+				require.Equal(t, selected, *result.Anomalies[0].SourceRef)
+			}
 			after := filterTestState(d)
 			for key, state := range before {
 				if key != selected {
@@ -231,17 +222,7 @@ func TestDetectorFilterConstantSelectionAndFreshness(t *testing.T) {
 				}
 			}
 			require.NotEqual(t, before[selected], after[selected])
-			filter.Aggregations = []observer.Aggregate{observer.AggregateNone, observer.Aggregate(100)}
-			d.Detect(s, 21, filter)
-			require.Equal(t, after, filterTestState(d))
 			require.True(t, d.Ready(), "filtering does not clear readiness")
-			filter.Aggregations = []observer.Aggregate{observer.AggregateAverage}
-			d.Detect(s, 21, filter)
-			resumed := filterTestState(d)
-			require.Equal(t, after[selected], resumed[selected], "resuming average must preserve count state")
-			average := observer.QueryHandle{Ref: refs[0], Aggregate: observer.AggregateAverage}
-			require.NotEqual(t, after[average], resumed[average], "excluded average retains its freshness")
-			require.Equal(t, calls, s.listCalls)
 		})
 	}
 }
@@ -275,7 +256,7 @@ func TestDetectorFilterMetadataAndCleanup(t *testing.T) {
 
 			d.(observer.SeriesRemover).RemoveSeries([]observer.SeriesRef{newRef})
 			for key := range filterTestState(d) {
-				require.NotEqual(t, newRef, key.Ref)
+				require.NotEqual(t, newRef, key)
 			}
 			require.Equal(t, 20, s.PointCountUpTo(newRef, 20), "detector cleanup retains storage history")
 			d.Detect(s, 20, filter)
@@ -299,7 +280,7 @@ func TestDetectorFilterMetadataAndCleanup(t *testing.T) {
 
 func TestDetectorFilterOutputsMatchUnfiltered(t *testing.T) {
 	for _, entry := range defaultCatalog().Entries() {
-		// This fixture exercises arbitrary numeric series and all aggregations.
+		// This fixture exercises arbitrary numeric series.
 		// log_failure has dedicated typed-signal replay tests.
 		if entry.kind != componentDetector || entry.name == LogFailureDetectorName {
 			continue
@@ -311,7 +292,7 @@ func TestDetectorFilterOutputsMatchUnfiltered(t *testing.T) {
 			s := newTimeSeriesStorage()
 			preloaded := newDetectorTestStorage()
 			kind, mt := observer.STABLE, metrics.GaugeType
-			filter := observer.DetectionFilter{MetricKind: &kind, MetricType: &mt, Aggregations: []observer.Aggregate{observer.AggregateAverage}}
+			filter := observer.DetectionFilter{MetricKind: &kind, MetricType: &mt}
 			valueAt := func(i int64) float64 { return float64(100 + (i/101)%3*20 + i%3) }
 			for i := int64(1); i <= 500; i++ {
 				ref := preloaded.AddWithKeyAndHostComposite("work", "metric", "", valueAt(i), i, tagset.CompositeTags{}, 1, metrics.GaugeType).Ref
@@ -333,98 +314,84 @@ func TestDetectorFilterOutputsMatchUnfiltered(t *testing.T) {
 	}
 }
 
-func TestDetectorFilterRemovalClearsAllAggregates(t *testing.T) {
+func TestDetectorFilterRemovalClearsSeries(t *testing.T) {
 	for name, factory := range filterTestDetectors() {
 		t.Run(name, func(t *testing.T) {
 			s, refs := newFilterTestStorage()
 			d := factory()
-			for _, agg := range []observer.Aggregate{observer.AggregateCount, observer.AggregateSum, observer.AggregateAverage} {
-				d.Detect(s, 20, observer.DetectionFilter{Aggregations: []observer.Aggregate{agg}})
-			}
-			require.Len(t, filterTestState(d), 12)
+			d.Detect(s, 20, observer.DetectionFilter{})
+			require.Len(t, filterTestState(d), 4)
 			d.(observer.SeriesRemover).RemoveSeries([]observer.SeriesRef{refs[0]})
 			states := filterTestState(d)
-			require.Len(t, states, 9)
+			require.Len(t, states, 3)
 			for key := range states {
-				require.NotEqual(t, refs[0], key.Ref)
+				require.NotEqual(t, refs[0], key)
 			}
 			require.Equal(t, 20, s.PointCountUpTo(refs[0], 20), "cleanup retains history")
-			d.Detect(s, 20, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateCount}})
-			require.Len(t, filterTestState(d), 10, "only the requested aggregate reactivates")
+			d.Detect(s, 20, observer.DetectionFilter{})
+			require.Len(t, filterTestState(d), 4, "live series reactivate")
 			d.(interface{ Reset() }).Reset()
 			require.Empty(t, filterTestState(d))
 		})
 	}
 }
 
-func TestDetectorAggregationReplayParity(t *testing.T) {
+func TestDetectorReplayParity(t *testing.T) {
 	for _, entry := range defaultCatalog().Entries() {
-		// This fixture exercises arbitrary numeric series and all aggregations.
+		// This fixture exercises arbitrary numeric series.
 		// log_failure has dedicated typed-signal replay tests.
 		if entry.kind != componentDetector || entry.name == LogFailureDetectorName {
 			continue
 		}
-		for _, agg := range []observer.Aggregate{observer.AggregateAverage, observer.AggregateSum, observer.AggregateCount} {
-			t.Run(entry.name+"/"+observer.AggregateString(agg), func(t *testing.T) {
-				live := entry.factory(entry.defaultConfig).(observer.Detector)
-				replay := entry.factory(entry.defaultConfig).(observer.Detector)
-				streaming, preloaded := newDetectorTestStorage(), newDetectorTestStorage()
-				add := func(storage *timeSeriesStorage, ts int64) {
-					level := (ts / 101) % 3
-					for sample := int64(0); sample < 10+20*level+ts%3; sample++ {
-						storage.Add("work", "metric", float64(100+20*level+ts%3), ts, nil)
-					}
+		t.Run(entry.name, func(t *testing.T) {
+			live := entry.factory(entry.defaultConfig).(observer.Detector)
+			replay := entry.factory(entry.defaultConfig).(observer.Detector)
+			streaming, preloaded := newDetectorTestStorage(), newDetectorTestStorage()
+			add := func(storage *timeSeriesStorage, ts int64) {
+				level := (ts / 101) % 3
+				for sample := int64(0); sample < 10+20*level+ts%3; sample++ {
+					storage.Add("work", "metric", float64(100+20*level+ts%3), ts, nil)
 				}
-				for ts := int64(1); ts <= 500; ts++ {
-					add(preloaded, ts)
-				}
-				filter := observer.DetectionFilter{Aggregations: []observer.Aggregate{agg}}
-				found := 0
-				for ts := int64(1); ts <= 500; ts++ {
-					add(streaming, ts)
-					got := live.Detect(streaming, ts, filter).Anomalies
-					require.ElementsMatch(t, got, replay.Detect(preloaded, ts, filter).Anomalies, "at observation %d", ts)
-					require.Empty(t, live.Detect(streaming, ts, filter).Anomalies)
-					for _, anomaly := range got {
-						require.Equal(t, agg, anomaly.SourceRef.Aggregate)
-					}
-					found += len(got)
-				}
-				require.Positive(t, found, "fixture must exercise anomaly output")
-			})
-		}
+			}
+			for ts := int64(1); ts <= 500; ts++ {
+				add(preloaded, ts)
+			}
+			filter := observer.DetectionFilter{}
+			found := 0
+			for ts := int64(1); ts <= 500; ts++ {
+				add(streaming, ts)
+				got := live.Detect(streaming, ts, filter).Anomalies
+				require.ElementsMatch(t, got, replay.Detect(preloaded, ts, filter).Anomalies, "at observation %d", ts)
+				require.Empty(t, live.Detect(streaming, ts, filter).Anomalies)
+				found += len(got)
+			}
+			require.Positive(t, found, "fixture must exercise anomaly output")
+		})
 	}
 }
 
-func TestDetectorMetricAggregations(t *testing.T) {
+func TestDetectorMetricTypes(t *testing.T) {
 	for name, factory := range filterTestDetectors() {
 		t.Run(name, func(t *testing.T) {
-			for _, requested := range []observer.Aggregate{observer.AggregateNone, observer.AggregateSum} {
-				s, refs := newFilterTestStorage()
-				stable := observer.STABLE
-				filter := observer.DetectionFilter{MetricKind: &stable, MetricAggregations: map[metrics.MetricType]observer.Aggregate{
-					metrics.GaugeType: observer.AggregateAverage, metrics.CountType: observer.AggregateSum,
-				}}
-				if requested != observer.AggregateNone {
-					filter.Aggregations = []observer.Aggregate{requested}
-				}
-				d := factory()
-				d.Detect(s, 20, filter)
-				states := filterTestState(d)
-				want := []observer.QueryHandle{{Ref: refs[2], Aggregate: observer.AggregateSum}}
-				if requested == observer.AggregateNone {
-					want = append(want, observer.QueryHandle{Ref: refs[0], Aggregate: observer.AggregateAverage})
-				}
-				var keys []observer.QueryHandle
-				for key := range states {
-					keys = append(keys, key)
-				}
-				require.ElementsMatch(t, want, keys)
-				calls := s.listCalls
-				d.Detect(s, 20, filter)
-				require.Equal(t, calls, s.listCalls, "mixed-type selection must remain cached")
-				require.Equal(t, states, filterTestState(d), "unchanged inputs must not advance any series")
+			s, refs := newFilterTestStorage()
+			stable := observer.STABLE
+			filter := observer.DetectionFilter{
+				MetricKind:  &stable,
+				MetricTypes: []metrics.MetricType{metrics.GaugeType, metrics.CountType},
 			}
+			d := factory()
+			d.Detect(s, 20, filter)
+			states := filterTestState(d)
+			want := []observer.SeriesRef{refs[0], refs[2]}
+			var keys []observer.SeriesRef
+			for key := range states {
+				keys = append(keys, key)
+			}
+			require.ElementsMatch(t, want, keys)
+			calls := s.listCalls
+			d.Detect(s, 20, filter)
+			require.Equal(t, calls, s.listCalls, "mixed-type selection must remain cached")
+			require.Equal(t, states, filterTestState(d), "unchanged inputs must not advance any series")
 		})
 	}
 }

@@ -60,7 +60,7 @@ func errorCountTestSeries(e *engine, service string) *observerdef.Series {
 	if service != "" {
 		tags = []string{"service:" + service}
 	}
-	return e.storage.GetSeries(LogErrorCountExtractorName, logErrorCountMetric, tags, observerdef.AggregateAverage)
+	return e.storage.GetSeries(LogErrorCountExtractorName, logErrorCountMetric, tags)
 }
 
 func TestLogErrorCountPoolsPatternsAndRecordsHealthyZerosBeforeFirstError(t *testing.T) {
@@ -159,7 +159,7 @@ func TestLogErrorCountMetricHeartbeatSharesSeriesWithLogErrors(t *testing.T) {
 	})
 	e.Advance(204)
 
-	all := e.storage.AllSeries(LogErrorCountExtractorName, observerdef.AggregateAverage)
+	all := e.storage.AllSeries(LogErrorCountExtractorName)
 	require.Len(t, all, 1, "metric heartbeats and log errors must share one canonical series")
 	require.Equal(t, "node-1", all[0].Host)
 	require.Len(t, all[0].Points, 21)
@@ -402,7 +402,7 @@ anomaly_detection:
 					timestampMs: sec * 1000, tags: []string{"service:api"}})
 			}
 			require.Len(t, lc.hooks, 1)
-			require.NoError(t, lc.hooks[0].OnStop(context.Background()))
+			require.NoError(t, lc.hooks[0].OnStop(t.Context()))
 			found := false
 			for _, registration := range obs.engine.detectors {
 				found = found || registration.detector.Name() == LogFailureDetectorName
@@ -469,7 +469,7 @@ anomaly_detection:
 	require.Equal(t, 1.0, series.Points[4].Value, "declared ERROR log increments the same series")
 
 	// Dropped INFO logs must never have entered log_metrics_extractor.
-	lmeSeries := obs.engine.storage.AllSeries("log_metrics_extractor", observerdef.AggregateAverage)
+	lmeSeries := obs.engine.storage.AllSeries("log_metrics_extractor")
 	require.Empty(t, lmeSeries)
 }
 
@@ -506,14 +506,13 @@ func TestDeclaredErrorAdmissionRequiresErrorCountExtraction(t *testing.T) {
 	require.Equal(t, "error", (<-logsCh).log.status)
 
 	// Throttled below-minimum logs with GetService() set never call Tags().
-	view := &tagsCountingLogView{logObs: logObs{
+	view := &tagsCountingLogView{
 		source:      "docker",
 		service:     "checkout",
 		status:      "info",
 		content:     `2026-11-16 10:00:00 INFO routine request`,
 		timestampMs: 100_000,
-		tags:        []string{"service:checkout", "env:prod"},
-	}}
+		tags:        []string{"service:checkout", "env:prod"}}
 	for range 5 {
 		h.ObserveLog(view)
 	}
@@ -613,7 +612,7 @@ func TestLogErrorCountHostIsolation(t *testing.T) {
 			status: "error", tags: []string{"service:api", "env:" + input.env}})
 	}
 	e.Advance(104)
-	series := e.storage.AllSeries(LogErrorCountExtractorName, observerdef.AggregateAverage)
+	series := e.storage.AllSeries(LogErrorCountExtractorName)
 	// Canonical (host, service) identity omits observer_source and env so logs
 	// and metric heartbeats share one series per host and service.
 	require.Len(t, series, 2)
@@ -666,30 +665,48 @@ func TestLogErrorCountServicePrecedenceAndAnomalyContext(t *testing.T) {
 
 	// Distinct GetService values without service: tags stay isolated and propagate Service onto log_failure anomalies.
 	e := newErrorCountTestEngine(NewLogFailureDetector())
-	for _, ts := range []int64{100_000, 101_000, 105_000} {
-		e.IngestLog("logs", &logObs{
-			source:      "containerd",
-			service:     "checkout",
-			timestampMs: ts,
-			content:     `{"level":"error"}`,
-			tags:        []string{"env:prod"},
-		})
+	for i := range 35 {
+		sec := int64(100 + i*5)
+		for _, svc := range []string{"checkout", "payments"} {
+			e.IngestLog("logs", &logObs{
+				source:      "containerd",
+				service:     svc,
+				timestampMs: sec * 1000,
+				status:      "info",
+				content:     `{"level":"info"}`,
+				tags:        []string{"env:prod"},
+			})
+		}
+		require.Empty(t, e.Advance(sec+4).anomalies)
 	}
-	for _, ts := range []int64{100_000, 105_000} {
+	var anomalies []observerdef.Anomaly
+	for i := range 15 {
+		sec := int64(275 + i*5)
+		for range 5 {
+			e.IngestLog("logs", &logObs{
+				source:      "containerd",
+				service:     "checkout",
+				timestampMs: sec * 1000,
+				content:     `{"level":"error"}`,
+				tags:        []string{"env:prod"},
+			})
+		}
 		e.IngestLog("logs", &logObs{
 			source:      "containerd",
 			service:     "payments",
-			timestampMs: ts,
-			content:     `{"level":"error"}`,
+			timestampMs: sec * 1000,
+			status:      "info",
+			content:     `{"level":"info"}`,
 			tags:        []string{"env:prod"},
 		})
+		anomalies = append(anomalies, e.Advance(sec+4).anomalies...)
 	}
-	res := e.Advance(109)
-	require.Len(t, e.storage.AllSeries(LogErrorCountExtractorName, observerdef.AggregateAverage), 2)
-	require.Len(t, res.anomalies, 1)
-	require.Equal(t, LogFailureDetectorName, res.anomalies[0].DetectorAlgorithm())
-	require.Equal(t, "checkout", res.anomalies[0].Context.Service)
-	require.Equal(t, LogErrorCountExtractorName, res.anomalies[0].Context.Source)
+	require.Len(t, e.storage.AllSeries(LogErrorCountExtractorName), 2)
+	require.Len(t, anomalies, 1)
+	require.Equal(t, "log_failure:scanmw", anomalies[0].DetectorName)
+	require.Equal(t, "scanmw", anomalies[0].DetectorAlgorithm())
+	require.Equal(t, "checkout", anomalies[0].Context.Service)
+	require.Equal(t, LogErrorCountExtractorName, anomalies[0].Context.Source)
 }
 
 func BenchmarkLogErrorCountIngest(b *testing.B) {

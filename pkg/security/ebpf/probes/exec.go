@@ -15,229 +15,155 @@ import (
 func getExecProbes(fentry bool) []*manager.Probe {
 	var execProbes = []*manager.Probe{
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_bprm_execve",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_bprm_execve",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_security_bprm_check",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_security_bprm_check",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_get_vfs_caps_from_disk",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_get_vfs_caps_from_disk",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "rethook_get_vfs_caps_from_disk",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "rethook_get_vfs_caps_from_disk",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "sched_process_fork",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "sched_process_fork",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_do_exit",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_do_exit",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_kernel_clone",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_kernel_clone",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_kernel_thread",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_kernel_thread",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "rethook_get_task_pid",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "rethook_get_task_pid",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_user_mode_thread",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_user_mode_thread",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_cgroup_procs_write",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_cgroup_procs_write",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "rethook_cgroup_procs_write",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "rethook_cgroup_procs_write",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_cgroup1_procs_write",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_cgroup1_procs_write",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "rethook_cgroup1_procs_write",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "rethook_cgroup1_procs_write",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_cgroup_procs_open",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_cgroup_procs_open",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_cgroup_tasks_open",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_cgroup_tasks_open",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_exit_itimers",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_exit_itimers",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_setup_new_exec_interp",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_setup_new_exec_interp",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				// kernels < 4.17 will rely on the tracefs events interface to attach kprobes, which requires event names to be unique
-				// because the setup_new_exec_interp and setup_new_exec_args_envs probes are attached to the same function, we rely on using a secondary uid for that purpose
-				UID:          SecurityAgentUID + "_a",
-				EBPFFuncName: "hook_setup_new_exec_args_envs",
-			},
+			// kernels < 4.17 will rely on the tracefs events interface to attach kprobes, which requires event names to be unique
+			// because the setup_new_exec_interp and setup_new_exec_args_envs probes are attached to the same function, we rely on using a secondary uid for that purpose
+			UID:          SecurityAgentUID + "_a",
+			EBPFFuncName: "hook_setup_new_exec_args_envs",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_setup_arg_pages",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_setup_arg_pages",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_mprotect_fixup",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_mprotect_fixup",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_audit_set_loginuid",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_audit_set_loginuid",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "rethook_audit_set_loginuid",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "rethook_audit_set_loginuid",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_commit_creds",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_commit_creds",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_switch_task_namespaces",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_switch_task_namespaces",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_do_coredump",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_do_coredump",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_vfs_coredump",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_vfs_coredump",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_prepare_binprm",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_prepare_binprm",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_do_fork",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_do_fork",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook__do_fork",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook__do_fork",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_cgroup_tasks_write",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_cgroup_tasks_write",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "rethook_cgroup_tasks_write",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "rethook_cgroup_tasks_write",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_cgroup1_tasks_write",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_cgroup1_tasks_write",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "rethook_cgroup1_tasks_write",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "rethook_cgroup1_tasks_write",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_security_inode_follow_link",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_security_inode_follow_link",
 		},
 	}
 
 	execProbes = append(execProbes, ExpandSyscallProbes(&manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID: SecurityAgentUID,
-		},
+		UID:             SecurityAgentUID,
 		SyscallFuncName: "execve",
 	}, fentry, EntryAndExit)...)
 	execProbes = append(execProbes, ExpandSyscallProbes(&manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID: SecurityAgentUID,
-		},
+		UID:             SecurityAgentUID,
 		SyscallFuncName: "execveat",
 	}, fentry, EntryAndExit)...)
 
@@ -263,9 +189,7 @@ func getExecProbes(fentry bool) []*manager.Probe {
 		flags := EntryAndExit
 
 		execProbes = append(execProbes, ExpandSyscallProbes(&manager.Probe{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID: SecurityAgentUID,
-			},
+			UID:             SecurityAgentUID,
 			SyscallFuncName: name,
 		}, fentry, flags)...)
 	}

@@ -14,7 +14,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/aggregator/mocksender"
 	"github.com/DataDog/datadog-agent/pkg/util/containers/metrics"
 	"github.com/DataDog/datadog-agent/pkg/util/containers/metrics/mock"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestNetworkProcessorExtension(t *testing.T) {
@@ -43,20 +42,20 @@ func TestNetworkProcessorExtension(t *testing.T) {
 	fakeTagger.SetTags(types.NewEntityID(types.ContainerID, container1.ID), "foo", []string{"low:common"}, []string{"orch:common12"}, []string{"id:container1"}, nil)
 	mockCollector.SetContainerEntry(container1.ID, mock.ContainerEntry{
 		NetworkStats: &metrics.ContainerNetworkStats{
-			BytesSent:   pointer.Ptr(12.0),
-			BytesRcvd:   pointer.Ptr(12.0),
-			PacketsSent: pointer.Ptr(12.0),
-			PacketsRcvd: pointer.Ptr(12.0),
+			BytesSent:   new(12.0),
+			BytesRcvd:   new(12.0),
+			PacketsSent: new(12.0),
+			PacketsRcvd: new(12.0),
 			Interfaces: map[string]metrics.InterfaceNetStats{
 				"eth0": {
-					BytesSent:   pointer.Ptr(12.0),
-					BytesRcvd:   pointer.Ptr(12.0),
-					PacketsSent: pointer.Ptr(12.0),
-					PacketsRcvd: pointer.Ptr(12.0),
+					BytesSent:   new(12.0),
+					BytesRcvd:   new(12.0),
+					PacketsSent: new(12.0),
+					PacketsRcvd: new(12.0),
 				},
 			},
-			NetworkIsolationGroupID: pointer.Ptr(uint64(100)),
-			UsingHostNetwork:        pointer.Ptr(false),
+			NetworkIsolationGroupID: new(uint64(100)),
+			UsingHostNetwork:        new(false),
 		},
 	})
 
@@ -68,20 +67,20 @@ func TestNetworkProcessorExtension(t *testing.T) {
 	fakeTagger.SetTags(types.NewEntityID(types.ContainerID, container2.ID), "foo", []string{"low:common"}, []string{"orch:common12"}, []string{"id:container2"}, nil)
 	mockCollector.SetContainerEntry(container2.ID, mock.ContainerEntry{
 		NetworkStats: &metrics.ContainerNetworkStats{
-			BytesSent:   pointer.Ptr(12.0),
-			BytesRcvd:   pointer.Ptr(12.0),
-			PacketsSent: pointer.Ptr(12.0),
-			PacketsRcvd: pointer.Ptr(12.0),
+			BytesSent:   new(12.0),
+			BytesRcvd:   new(12.0),
+			PacketsSent: new(12.0),
+			PacketsRcvd: new(12.0),
 			Interfaces: map[string]metrics.InterfaceNetStats{
 				"eth0": {
-					BytesSent:   pointer.Ptr(12.0),
-					BytesRcvd:   pointer.Ptr(12.0),
-					PacketsSent: pointer.Ptr(12.0),
-					PacketsRcvd: pointer.Ptr(12.0),
+					BytesSent:   new(12.0),
+					BytesRcvd:   new(12.0),
+					PacketsSent: new(12.0),
+					PacketsRcvd: new(12.0),
 				},
 			},
-			NetworkIsolationGroupID: pointer.Ptr(uint64(100)),
-			UsingHostNetwork:        pointer.Ptr(false),
+			NetworkIsolationGroupID: new(uint64(100)),
+			UsingHostNetwork:        new(false),
 		},
 	})
 
@@ -89,16 +88,16 @@ func TestNetworkProcessorExtension(t *testing.T) {
 	fakeTagger.SetTags(types.NewEntityID(types.ContainerID, container3.ID), "foo", []string{"low:common"}, []string{"orch:standalone3"}, []string{"id:container3"}, nil)
 	mockCollector.SetContainerEntry(container3.ID, mock.ContainerEntry{
 		NetworkStats: &metrics.ContainerNetworkStats{
-			BytesSent:   pointer.Ptr(3.0),
-			BytesRcvd:   pointer.Ptr(3.0),
-			PacketsSent: pointer.Ptr(3.0),
-			PacketsRcvd: pointer.Ptr(3.0),
+			BytesSent:   new(3.0),
+			BytesRcvd:   new(3.0),
+			PacketsSent: new(3.0),
+			PacketsRcvd: new(3.0),
 			Interfaces: map[string]metrics.InterfaceNetStats{
 				"eth0": {
-					BytesSent:   pointer.Ptr(3.0),
-					BytesRcvd:   pointer.Ptr(3.0),
-					PacketsSent: pointer.Ptr(3.0),
-					PacketsRcvd: pointer.Ptr(3.0),
+					BytesSent:   new(3.0),
+					BytesRcvd:   new(3.0),
+					PacketsSent: new(3.0),
+					PacketsRcvd: new(3.0),
 				},
 			},
 		},
@@ -108,20 +107,20 @@ func TestNetworkProcessorExtension(t *testing.T) {
 	fakeTagger.SetTags(types.NewEntityID(types.ContainerID, container4.ID), "foo", []string{"low:common"}, []string{"orch:standalone4"}, []string{"id:container4"}, nil)
 	mockCollector.SetContainerEntry(container4.ID, mock.ContainerEntry{
 		NetworkStats: &metrics.ContainerNetworkStats{
-			BytesSent:   pointer.Ptr(4.0),
-			BytesRcvd:   pointer.Ptr(4.0),
-			PacketsSent: pointer.Ptr(4.0),
-			PacketsRcvd: pointer.Ptr(4.0),
+			BytesSent:   new(4.0),
+			BytesRcvd:   new(4.0),
+			PacketsSent: new(4.0),
+			PacketsRcvd: new(4.0),
 			Interfaces: map[string]metrics.InterfaceNetStats{
 				"eth0": {
-					BytesSent:   pointer.Ptr(4.0),
-					BytesRcvd:   pointer.Ptr(4.0),
-					PacketsSent: pointer.Ptr(4.0),
-					PacketsRcvd: pointer.Ptr(4.0),
+					BytesSent:   new(4.0),
+					BytesRcvd:   new(4.0),
+					PacketsSent: new(4.0),
+					PacketsRcvd: new(4.0),
 				},
 			},
-			NetworkIsolationGroupID: pointer.Ptr(uint64(400)),
-			UsingHostNetwork:        pointer.Ptr(false),
+			NetworkIsolationGroupID: new(uint64(400)),
+			UsingHostNetwork:        new(false),
 		},
 	})
 
@@ -129,20 +128,20 @@ func TestNetworkProcessorExtension(t *testing.T) {
 	fakeTagger.SetTags(types.NewEntityID(types.ContainerID, container5.ID), "foo", []string{"low:common"}, []string{"orch:standalone5"}, []string{"id:container5"}, nil)
 	mockCollector.SetContainerEntry(container5.ID, mock.ContainerEntry{
 		NetworkStats: &metrics.ContainerNetworkStats{
-			BytesSent:   pointer.Ptr(5.0),
-			BytesRcvd:   pointer.Ptr(5.0),
-			PacketsSent: pointer.Ptr(5.0),
-			PacketsRcvd: pointer.Ptr(5.0),
+			BytesSent:   new(5.0),
+			BytesRcvd:   new(5.0),
+			PacketsSent: new(5.0),
+			PacketsRcvd: new(5.0),
 			Interfaces: map[string]metrics.InterfaceNetStats{
 				"eth0": {
-					BytesSent:   pointer.Ptr(5.0),
-					BytesRcvd:   pointer.Ptr(5.0),
-					PacketsSent: pointer.Ptr(5.0),
-					PacketsRcvd: pointer.Ptr(5.0),
+					BytesSent:   new(5.0),
+					BytesRcvd:   new(5.0),
+					PacketsSent: new(5.0),
+					PacketsRcvd: new(5.0),
 				},
 			},
-			NetworkIsolationGroupID: pointer.Ptr(uint64(1)),
-			UsingHostNetwork:        pointer.Ptr(true),
+			NetworkIsolationGroupID: new(uint64(1)),
+			UsingHostNetwork:        new(true),
 		},
 	})
 
@@ -150,20 +149,20 @@ func TestNetworkProcessorExtension(t *testing.T) {
 	fakeTagger.SetTags(types.NewEntityID(types.ContainerID, container6.ID), "foo", []string{"low:common"}, []string{"orch:common12"}, []string{"id:container6"}, nil)
 	mockCollector.SetContainerEntry(container6.ID, mock.ContainerEntry{
 		NetworkStats: &metrics.ContainerNetworkStats{
-			BytesSent:   pointer.Ptr(12.0),
-			BytesRcvd:   pointer.Ptr(12.0),
-			PacketsSent: pointer.Ptr(12.0),
-			PacketsRcvd: pointer.Ptr(12.0),
+			BytesSent:   new(12.0),
+			BytesRcvd:   new(12.0),
+			PacketsSent: new(12.0),
+			PacketsRcvd: new(12.0),
 			Interfaces: map[string]metrics.InterfaceNetStats{
 				"eth0": {
-					BytesSent:   pointer.Ptr(12.0),
-					BytesRcvd:   pointer.Ptr(12.0),
-					PacketsSent: pointer.Ptr(12.0),
-					PacketsRcvd: pointer.Ptr(12.0),
+					BytesSent:   new(12.0),
+					BytesRcvd:   new(12.0),
+					PacketsSent: new(12.0),
+					PacketsRcvd: new(12.0),
 				},
 			},
-			NetworkIsolationGroupID: pointer.Ptr(uint64(101)),
-			UsingHostNetwork:        pointer.Ptr(false),
+			NetworkIsolationGroupID: new(uint64(101)),
+			UsingHostNetwork:        new(false),
 		},
 	})
 
@@ -171,20 +170,20 @@ func TestNetworkProcessorExtension(t *testing.T) {
 	fakeTagger.SetTags(types.NewEntityID(types.ContainerID, container2.ID), "foo", []string{"low:common"}, []string{"orch:common12"}, []string{"id:container7"}, nil)
 	mockCollector.SetContainerEntry(container7.ID, mock.ContainerEntry{
 		NetworkStats: &metrics.ContainerNetworkStats{
-			BytesSent:   pointer.Ptr(12.0),
-			BytesRcvd:   pointer.Ptr(12.0),
-			PacketsSent: pointer.Ptr(12.0),
-			PacketsRcvd: pointer.Ptr(12.0),
+			BytesSent:   new(12.0),
+			BytesRcvd:   new(12.0),
+			PacketsSent: new(12.0),
+			PacketsRcvd: new(12.0),
 			Interfaces: map[string]metrics.InterfaceNetStats{
 				"eth0": {
-					BytesSent:   pointer.Ptr(12.0),
-					BytesRcvd:   pointer.Ptr(12.0),
-					PacketsSent: pointer.Ptr(12.0),
-					PacketsRcvd: pointer.Ptr(12.0),
+					BytesSent:   new(12.0),
+					BytesRcvd:   new(12.0),
+					PacketsSent: new(12.0),
+					PacketsRcvd: new(12.0),
 				},
 			},
-			NetworkIsolationGroupID: pointer.Ptr(uint64(101)),
-			UsingHostNetwork:        pointer.Ptr(false),
+			NetworkIsolationGroupID: new(uint64(101)),
+			UsingHostNetwork:        new(false),
 		},
 	})
 

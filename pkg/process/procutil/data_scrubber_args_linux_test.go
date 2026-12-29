@@ -201,7 +201,7 @@ func TestScrubArgsReportsStars(t *testing.T) {
 func TestScrubArgsKeepsScrubCommand(t *testing.T) {
 	scrubber := NewDefaultDataScrubber()
 	r := rand.New(rand.NewPCG(3, 4))
-	for n := 0; n < 5000; n++ {
+	for range 5000 {
 		cmdline, markers := randomCmdline(r)
 		want, wantChanged := scrubber.ScrubCommand(cmdline)
 		loop, _, _ := scrubCommandLoop(scrubber, cmdline)

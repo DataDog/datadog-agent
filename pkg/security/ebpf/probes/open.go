@@ -13,119 +13,81 @@ import manager "github.com/DataDog/ebpf-manager"
 func getOpenProbes(fentry bool) []*manager.Probe {
 	var openProbes = []*manager.Probe{
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_security_path_truncate",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_security_path_truncate",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_security_file_truncate",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_security_file_truncate",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_vfs_truncate",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_vfs_truncate",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_do_truncate",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_do_truncate",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_vfs_open",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_vfs_open",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_do_dentry_open",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_do_dentry_open",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_io_openat",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_io_openat",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_io_openat2",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_io_openat2",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "rethook_io_openat2",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "rethook_io_openat2",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_io_ftruncate",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_io_ftruncate",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "rethook_io_ftruncate",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "rethook_io_ftruncate",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_terminate_walk",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_terminate_walk",
 		},
 	}
 
 	openProbes = append(openProbes, ExpandSyscallProbes(&manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID: SecurityAgentUID,
-		},
+		UID:             SecurityAgentUID,
 		SyscallFuncName: "open",
 	}, fentry, EntryAndExit, true)...)
 	openProbes = append(openProbes, ExpandSyscallProbes(&manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID: SecurityAgentUID,
-		},
+		UID:             SecurityAgentUID,
 		SyscallFuncName: "creat",
 	}, fentry, EntryAndExit)...)
 	openProbes = append(openProbes, ExpandSyscallProbes(&manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID: SecurityAgentUID,
-		},
+		UID:             SecurityAgentUID,
 		SyscallFuncName: "open_by_handle_at",
 	}, fentry, EntryAndExit, true)...)
 	openProbes = append(openProbes, ExpandSyscallProbes(&manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID: SecurityAgentUID,
-		},
+		UID:             SecurityAgentUID,
 		SyscallFuncName: "truncate",
 	}, fentry, EntryAndExit, true)...)
 	openProbes = append(openProbes, ExpandSyscallProbes(&manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID: SecurityAgentUID,
-		},
+		UID:             SecurityAgentUID,
 		SyscallFuncName: "ftruncate",
 	}, fentry, EntryAndExit, true)...)
 	openProbes = append(openProbes, ExpandSyscallProbes(&manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID: SecurityAgentUID,
-		},
+		UID:             SecurityAgentUID,
 		SyscallFuncName: "openat",
 	}, fentry, EntryAndExit, true)...)
 	openProbes = append(openProbes, ExpandSyscallProbes(&manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID: SecurityAgentUID,
-		},
+		UID:             SecurityAgentUID,
 		SyscallFuncName: "openat2",
 	}, fentry, EntryAndExit)...)
 	return openProbes

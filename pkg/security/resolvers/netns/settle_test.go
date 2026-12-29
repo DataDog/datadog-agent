@@ -39,9 +39,9 @@ func TestSettlesBeforeAttach(t *testing.T) {
 	}{
 		{device: &netlink.Netkit{LinkAttrs: attrs("lxc1234", 10)}, expected: true},
 		{device: &netlink.Macvlan{LinkAttrs: attrs("macvlan0", 11)}, expected: true},
-		{device: &netlink.Macvtap{Macvlan: netlink.Macvlan{LinkAttrs: attrs("macvtap0", 12)}}, expected: true},
+		{device: &netlink.Macvtap{LinkAttrs: attrs("macvtap0", 12)}, expected: true},
 		{device: &netlink.IPVlan{LinkAttrs: attrs("ipvlan0", 13)}, expected: true},
-		{device: &netlink.IPVtap{IPVlan: netlink.IPVlan{LinkAttrs: attrs("ipvtap0", 14)}}, expected: true},
+		{device: &netlink.IPVtap{LinkAttrs: attrs("ipvtap0", 14)}, expected: true},
 		{device: &netlink.Vlan{LinkAttrs: attrs("eth0.100", 15)}, expected: true},
 		{device: &netlink.Veth{LinkAttrs: attrs("cilium_host", 16)}, expected: true},
 		// physical devices and VFs

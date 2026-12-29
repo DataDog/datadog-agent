@@ -90,15 +90,13 @@ func (ra *remoteAgentRegistry) newRemoteAgentClient(registration *remoteagentreg
 	}
 
 	client := &remoteAgentClient{
-		RegisteredAgent: remoteagentregistry.RegisteredAgent{
-			Flavor:               registration.AgentFlavor,
-			DisplayName:          registration.AgentDisplayName,
-			SanitizedDisplayName: sanitizedDisplayName,
-			PID:                  registration.AgentPID,
-			ProcessInstanceID:    registration.ProcessInstanceID,
-			LastSeen:             time.Now(),
-			SessionID:            uuid.New().String(),
-		},
+		Flavor:               registration.AgentFlavor,
+		DisplayName:          registration.AgentDisplayName,
+		SanitizedDisplayName: sanitizedDisplayName,
+		PID:                  registration.AgentPID,
+		ProcessInstanceID:    registration.ProcessInstanceID,
+		LastSeen:             time.Now(),
+		SessionID:            uuid.New().String(),
 		// gRPC relative
 		conn:                        conn,
 		ProviderClient:              healthprovider.NewProviderClient(conn),

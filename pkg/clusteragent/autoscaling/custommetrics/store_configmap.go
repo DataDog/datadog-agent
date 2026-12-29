@@ -64,10 +64,8 @@ func NewConfigMapStore(client kubernetes.Interface, ns, name string) (Store, err
 
 	log.Infof("The configmap %s does not exist, trying to create it", name)
 	cm := &v1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: ns,
-		},
+		Name:      name,
+		Namespace: ns,
 	}
 	setLastUpdatedAnnotation(cm)
 

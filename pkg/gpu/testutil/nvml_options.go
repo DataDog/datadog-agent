@@ -230,9 +230,7 @@ func WithFieldValuesFullOverride(values map[uint32]MockFieldValue) NvmlDeviceOpt
 // WithFieldValuesPartialOverride sets field values returned by GetFieldValues for all mock devices. Only updates the provided field values, leaving the rest unchanged.
 func WithFieldValuesPartialOverride(values map[uint32]MockFieldValue) NvmlDeviceOption {
 	return deviceOption(func(o *deviceOptions) {
-		for fieldID, value := range values {
-			o.fieldValues[fieldID] = value
-		}
+		maps.Copy(o.fieldValues, values)
 	})
 }
 
@@ -264,9 +262,7 @@ func WithScopedFieldValues(values map[uint32]map[uint32]MockFieldValue) NvmlDevi
 			if o.scopedFieldValues[fieldID] == nil {
 				o.scopedFieldValues[fieldID] = make(map[uint32]MockFieldValue, len(scopedValues))
 			}
-			for scopeID, value := range scopedValues {
-				o.scopedFieldValues[fieldID][scopeID] = value
-			}
+			maps.Copy(o.scopedFieldValues[fieldID], scopedValues)
 		}
 	})
 }

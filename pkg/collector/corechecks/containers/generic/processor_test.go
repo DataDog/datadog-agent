@@ -194,12 +194,10 @@ func TestProcessorRunRetainsAgentCPUUsageBaselineWhenListedContainerHasNoCPUStat
 	)
 	processor.agentPerformance = recorder
 	accessor.pods[container.ID] = &workloadmeta.KubernetesPod{
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "node-agent-pod",
-			Labels: map[string]string{
-				kubernetes.KubeAppComponentLabelKey: "agent",
-				"agent.datadoghq.com/component":     "agent",
-			},
+		Name: "node-agent-pod",
+		Labels: map[string]string{
+			kubernetes.KubeAppComponentLabelKey: "agent",
+			"agent.datadoghq.com/component":     "agent",
 		},
 	}
 	processor.now = func() time.Time { return collectionStart }

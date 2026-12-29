@@ -43,11 +43,9 @@ type testParams struct {
 
 func (p *testParams) createPod(name, namespace string) *corev1.Pod {
 	return &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            name,
-			Namespace:       namespace,
-			ResourceVersion: p.getFakeStore().Update(),
-		},
+		Name:            name,
+		Namespace:       namespace,
+		ResourceVersion: p.getFakeStore().Update(),
 	}
 }
 
@@ -107,9 +105,7 @@ func (s *PodDeletionSourceTestSuite) SetupTest() {
 	p.fakeClient.PrependReactor("list", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
 		p.recorder.RecordAction(action)
 		podList := &corev1.PodList{
-			ListMeta: metav1.ListMeta{
-				ResourceVersion: p.getFakeStore().ResourceVersion(),
-			},
+			ResourceVersion: p.getFakeStore().ResourceVersion(),
 		}
 		return true, podList, nil
 	})
@@ -323,10 +319,8 @@ func (s *PodDeletionSourceTestSuite) TestHandlesNonPodDeleteEvent() {
 
 	// Send a delete event with a non-pod object
 	sa := &corev1.ServiceAccount{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "service-account-name-1",
-			Namespace: "service-account-namespace-1",
-		},
+		Name:      "service-account-name-1",
+		Namespace: "service-account-namespace-1",
 	}
 	p.getFakeWatcher().Delete(sa)
 

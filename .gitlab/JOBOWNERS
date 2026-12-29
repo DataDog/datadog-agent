@@ -122,6 +122,7 @@ dev_master*                            @Datadog/agent-delivery
 dev_nightly*                           @Datadog/agent-delivery
 dev_branch-host-profiler-standalone    @DataDog/profiling-full-host
 dev_deploy-host-profiler-devtest       @DataDog/profiling-full-host
+start_host_profiler_devtest            @DataDog/profiling-full-host
 qa_agent*                              @DataDog/agent-devx
 qa_ot_agent*                           @DataDog/agent-devx
 qa_cws_instrumentation*                @DataDog/agent-devx

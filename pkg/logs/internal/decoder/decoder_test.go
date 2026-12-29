@@ -2599,12 +2599,10 @@ func TestDecoderSmartSeverityReplaceSourceTransitions(t *testing.T) {
 		d.Start()
 
 		var draining sync.WaitGroup
-		draining.Add(1)
-		go func() {
-			defer draining.Done()
+		draining.Go(func() {
 			for range d.OutputChan() {
 			}
-		}()
+		})
 
 		var stopInput atomic.Bool
 		var producers sync.WaitGroup

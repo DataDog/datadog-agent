@@ -163,16 +163,15 @@ func (ds *DataScrubber) ScrubSimpleCommand(cmd, args []string) ([]string, []stri
 			// - the current after a delimiter should be a password we want to replace e.g. "agent --secret=<replace-me>" (1)
 			// - the next word should be replaced.  e.g. "agent --secret <replace-me>" (1)
 			// - the word is part of a special list of words, contains multiple supportedEnds and can be ignored e.g. "agent > /secret/secret" should not match (3)
-			matchIndex := strings.Index(lowerCmd, pattern)
+			prefix, _, found := strings.Cut(lowerCmd, pattern)
 			// password<delimiter>1234 || password || (ignore<delimiter>me<delimiter>password e.g ignore:me:password ignore/me/password)
 			// agent --password======test
 			// agent > /password/secret ==> agent > /password/secret
 			// agent --password > /password/secret ==> agent > --password ******** /password/secret
 
-			if matchIndex >= 0 {
-				before := lowerCmd[:matchIndex] // /etc/vaultd/ from /etc/vaultd/secret/haproxy-crt.pem
-				// skip paths /etc/vaultd/secrets/haproxy-crt.pem -> we don't want to match if one of the below chars are in before
-				if strings.ContainsAny(before, "/:=$") {
+			if found {
+				// Skip matches embedded in paths, such as /etc/vaultd/secret/haproxy-crt.pem.
+				if strings.ContainsAny(prefix, "/:=$") {
 					break
 				}
 

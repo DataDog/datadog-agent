@@ -263,9 +263,7 @@ func TestConcurrentCheckAndUpdate(t *testing.T) {
 	var wg sync.WaitGroup
 	stop := make(chan struct{})
 	for _, msg := range msgs {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for {
 				select {
 				case <-stop:
@@ -274,7 +272,7 @@ func TestConcurrentCheckAndUpdate(t *testing.T) {
 					e.Check(msg)
 				}
 			}
-		}()
+		})
 	}
 	for i := range 200 {
 		e.SetHostTags([]string{"env:" + strconv.Itoa(i%3)}, "h")

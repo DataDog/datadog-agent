@@ -145,6 +145,93 @@ func TestCatNumberAcrossFiles(t *testing.T) {
 	assert.Equal(t, "     1\tone\n     2\ttwo\n     3\tthree\n", stdout)
 }
 
+func TestCatNumberAcrossFilesNoTrailingNewline(t *testing.T) {
+	tests := []struct {
+		name  string
+		flags string
+		files map[string]string
+		args  string
+		want  string
+	}{
+		{
+			name:  "number continues mid-line across files",
+			flags: "-n",
+			files: map[string]string{"a.txt": "alpha", "b.txt": "beta\n\nomega\n"},
+			args:  "a.txt b.txt",
+			want:  "     1\talphabeta\n     2\t\n     3\tomega\n",
+		},
+		{
+			name:  "number across empty middle file",
+			flags: "-n",
+			files: map[string]string{"a.txt": "alpha", "b.txt": "", "c.txt": "beta\n"},
+			args:  "a.txt b.txt c.txt",
+			want:  "     1\talphabeta\n",
+		},
+		{
+			name:  "number across three fragments",
+			flags: "-n",
+			files: map[string]string{"a.txt": "a", "b.txt": "b", "c.txt": "c\n"},
+			args:  "a.txt b.txt c.txt",
+			want:  "     1\tabc\n",
+		},
+		{
+			name:  "number when next file starts with newline",
+			flags: "-n",
+			files: map[string]string{"a.txt": "alpha", "b.txt": "\nomega\n"},
+			args:  "a.txt b.txt",
+			want:  "     1\talpha\n     2\tomega\n",
+		},
+		{
+			name:  "number-nonblank continues mid-line across files",
+			flags: "-b",
+			files: map[string]string{"a.txt": "alpha", "b.txt": "beta\n\nomega\n"},
+			args:  "a.txt b.txt",
+			want:  "     1\talphabeta\n\n     2\tomega\n",
+		},
+		{
+			name:  "number-nonblank when next file starts with newline",
+			flags: "-b",
+			files: map[string]string{"a.txt": "alpha", "b.txt": "\nomega\n"},
+			args:  "a.txt b.txt",
+			want:  "     1\talpha\n     2\tomega\n",
+		},
+		{
+			name:  "squeeze-blank does not treat continuation newline as blank",
+			flags: "-s",
+			files: map[string]string{"a.txt": "alpha", "b.txt": "\n\n\nomega\n"},
+			args:  "a.txt b.txt",
+			want:  "alpha\n\nomega\n",
+		},
+		{
+			name:  "squeeze-blank with -n across unterminated boundary",
+			flags: "-sn",
+			files: map[string]string{"a.txt": "alpha", "b.txt": "\n\n\nomega\n"},
+			args:  "a.txt b.txt",
+			want:  "     1\talpha\n     2\t\n     3\tomega\n",
+		},
+		{
+			name:  "squeeze-blank with -b across unterminated boundary",
+			flags: "-sb",
+			files: map[string]string{"a.txt": "alpha", "b.txt": "\n\n\nomega\n"},
+			args:  "a.txt b.txt",
+			want:  "     1\talpha\n\n     2\tomega\n",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for name, content := range tc.files {
+				writeFile(t, dir, name, content)
+			}
+			stdout, stderr, code := cmdRun(t, "cat "+tc.flags+" "+tc.args, dir)
+			assert.Equal(t, 0, code)
+			assert.Empty(t, stderr)
+			assert.Equal(t, tc.want, stdout)
+		})
+	}
+}
+
 func TestCatNumberEmptyFile(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, dir, "empty.txt", "")
@@ -500,7 +587,7 @@ func TestCatLineModeLineBelowCap(t *testing.T) {
 func TestCatContextCancellation(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, dir, "file.txt", fiveLines)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	_, _, code := runScriptCtx(ctx, t, "cat file.txt", dir, interp.AllowedPaths([]string{dir}))
 	assert.Equal(t, 0, code)
@@ -509,7 +596,7 @@ func TestCatContextCancellation(t *testing.T) {
 func TestCatContextPreCancelled(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, dir, "file.txt", fiveLines)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	done := make(chan struct{})
 	go func() {

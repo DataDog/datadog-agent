@@ -113,9 +113,15 @@ func findSensitiveMatches(patterns []procutil.DataScrubberPattern, line string) 
 			continue
 		}
 		k, v := 2*p.Re.SubexpIndex("key"), 2*p.Re.SubexpIndex("value")
-		for _, m := range p.Re.FindAllStringSubmatchIndex(line, -1) {
-			key := line[m[k]:m[k+1]]
-			matches = append(matches, sensitiveMatch{m[k] + len(key) - len(strings.TrimLeft(key, " ")), m[v], m[v+1]})
+		// each search starts after the last key, so a pattern also finds a key in its own last value
+		for pos := 0; ; {
+			m := p.Re.FindStringSubmatchIndex(line[pos:])
+			if m == nil {
+				break
+			}
+			key := line[pos+m[k] : pos+m[k+1]]
+			matches = append(matches, sensitiveMatch{pos + m[k] + len(key) - len(strings.TrimLeft(key, " ")), pos + m[v], pos + m[v+1]})
+			pos += m[k+1]
 		}
 	}
 	slices.SortFunc(matches, func(a, b sensitiveMatch) int { return cmp.Compare(a.key, b.key) })
@@ -123,8 +129,9 @@ func findSensitiveMatches(patterns []procutil.DataScrubberPattern, line string) 
 }
 
 // sensitiveValueSpans drops each key that lies in the value of a key outside every value, unless
-// the inner key is a flag (-x, or /x on Windows), so `--password secret -al` keeps `-al` while
-// `secrets.py --token abc` and `--password --api_key tokenfile abc` still mask `abc`
+// the inner key is a flag (-x bare, quoted or escaped, or /x on Windows), so
+// `--password secret -al` keeps `-al` while `secrets.py --token abc`, `--password "--token" abc`
+// and `--password --api_key tokenfile abc` still mask `abc`
 func sensitiveValueSpans(line string, matches []sensitiveMatch) [][2]int {
 	var spans [][2]int
 	// matches come sorted by key, and a key lies at or after the start of the value of any key
@@ -139,7 +146,8 @@ func sensitiveValueSpans(line string, matches []sensitiveMatch) [][2]int {
 			maskEnd = max(maskEnd, m.valueEnd)
 		}
 		valueEnd = max(valueEnd, m.valueEnd)
-		if masked && line[m.key] != '-' && line[m.key] != '/' {
+		rest := strings.TrimLeft(line[m.key:], "\"'\\`")
+		if masked && !strings.HasPrefix(rest, "-") && !strings.HasPrefix(rest, "/") {
 			continue
 		}
 		spans = append(spans, [2]int{m.valueStart, m.valueEnd})

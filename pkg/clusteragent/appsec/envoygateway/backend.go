@@ -25,16 +25,12 @@ var backendGVR = schema.GroupVersionResource{Resource: "backends", Group: "gatew
 // newBackend builds an egv1a1.Backend targeting a Unix domain socket at socketPath.
 func newBackend(namespace, socketPath string, labels, annotations map[string]string) egv1a1.Backend {
 	return egv1a1.Backend{
-		TypeMeta: metav1.TypeMeta{
-			APIVersion: "gateway.envoyproxy.io/v1alpha1",
-			Kind:       "Backend",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        extProcName,
-			Namespace:   namespace,
-			Labels:      labels,
-			Annotations: annotations,
-		},
+		APIVersion:  "gateway.envoyproxy.io/v1alpha1",
+		Kind:        "Backend",
+		Name:        extProcName,
+		Namespace:   namespace,
+		Labels:      labels,
+		Annotations: annotations,
 		Spec: egv1a1.BackendSpec{
 			Endpoints: []egv1a1.BackendEndpoint{
 				{

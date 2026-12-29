@@ -14,27 +14,20 @@ import manager "github.com/DataDog/ebpf-manager"
 func getIouringProbes() []*manager.Probe {
 	return []*manager.Probe{
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "io_uring_create"},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "io_uring_create",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "rethook_io_ring_ctx_alloc",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "rethook_io_ring_ctx_alloc",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_io_allocate_scq_urings",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_io_allocate_scq_urings",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_io_sq_offload_start",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_io_sq_offload_start",
 		},
 	}
 }

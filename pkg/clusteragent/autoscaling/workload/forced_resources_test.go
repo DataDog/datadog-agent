@@ -24,7 +24,6 @@ import (
 
 	autoscalingstore "github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/store"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/workload/model"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 // newForcedResourcesAutoscaler builds an autoscaler whose recommendation is 500m CPU and 256Mi
@@ -65,15 +64,13 @@ func newForcedResourcesAutoscaler(annotations map[string]string, spec *datadoghq
 
 func newForcedResourcesPod() *corev1.Pod {
 	return &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: "ns1",
-			Name:      "pod1",
-			OwnerReferences: []metav1.OwnerReference{{
-				Kind:       "ReplicaSet",
-				Name:       "test-deployment-968f49d86",
-				APIVersion: "apps/v1",
-			}},
-		},
+		Namespace: "ns1",
+		Name:      "pod1",
+		OwnerReferences: []metav1.OwnerReference{{
+			Kind:       "ReplicaSet",
+			Name:       "test-deployment-968f49d86",
+			APIVersion: "apps/v1",
+		}},
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{{
 				Name: "container1",
@@ -108,7 +105,7 @@ func TestPatcherApplyForcedResources(t *testing.T) {
 		}},
 	}
 	preview := &datadoghq.DatadogPodAutoscalerApplyPolicy{Mode: datadoghq.DatadogPodAutoscalerApplyModePreview}
-	burstable := &datadoghqcommon.DatadogPodAutoscalerOptions{Burstable: pointer.Ptr(true)}
+	burstable := &datadoghqcommon.DatadogPodAutoscalerOptions{Burstable: new(true)}
 
 	for _, tt := range []struct {
 		name         string

@@ -85,10 +85,8 @@ func (suite *KubeletConfigTestSuite) SetupSuite() {
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 	mockStore.Set(&workloadmeta.Kubelet{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubelet,
-			ID:   workloadmeta.KubeletID,
-		},
+		Kind:      workloadmeta.KindKubelet,
+		ID:        workloadmeta.KubeletID,
 		RawConfig: staticRawKubeletConfig,
 		NodeName:  testNodeName,
 	})

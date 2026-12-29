@@ -31,7 +31,7 @@ func benchmarkMatching(nbContainers int, b *testing.B) {
 	for _, testCase := range getScrubCases() {
 		containersToBenchmark = append(containersToBenchmark, testCase.input)
 	}
-	for i := 0; i < nbContainers; i++ {
+	for range nbContainers {
 		containersBenchmarks = append(containersBenchmarks, containersToBenchmark...)
 	}
 	b.ResetTimer()
@@ -58,7 +58,7 @@ func benchmarkMatchingCustomRegex(nbContainers int, b *testing.B) {
 	for _, testCase := range getScrubCases() {
 		containersToBenchmark = append(containersToBenchmark, testCase.input)
 	}
-	for i := 0; i < nbContainers; i++ {
+	for range nbContainers {
 		containersBenchmarks = append(containersBenchmarks, containersToBenchmark...)
 	}
 
@@ -123,18 +123,16 @@ func TestRemoveSensitiveAnnotationsEmpty(t *testing.T) {
 
 func TestScrubPod(t *testing.T) {
 	pod := &v1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Annotations: map[string]string{
-				"ad.datadoghq.com/postgres.logs":           `[{"source":"postgresql","service":"postgresql"}]`,
-				"cni.projectcalico.org/podIPs":             `10.1.91.209/32`,
-				"kubernetes.io/config.seen":                `2023-09-12T14:45:38.769079271Z`,
-				"kubernetes.io/config.source":              `api`,
-				"ad.datadoghq.com/http_check.instances":    `[{"url": "%%host%%", "username": "admin", "password": "test1234"}]`,
-				"ad.datadoghq.com/http_check.init_configs": `[{}]`,
-				"cni.projectcalico.org/containerID":        `3e1aac38cc95af5899db757c5fb7b7cddb96c6dfe979378b785a4e5e732954e8`,
-				"cni.projectcalico.org/podIP":              `10.1.91.209/32`,
-				"ad.datadoghq.com/postgres.check_names":    `["http_check"]`,
-			},
+		Annotations: map[string]string{
+			"ad.datadoghq.com/postgres.logs":           `[{"source":"postgresql","service":"postgresql"}]`,
+			"cni.projectcalico.org/podIPs":             `10.1.91.209/32`,
+			"kubernetes.io/config.seen":                `2023-09-12T14:45:38.769079271Z`,
+			"kubernetes.io/config.source":              `api`,
+			"ad.datadoghq.com/http_check.instances":    `[{"url": "%%host%%", "username": "admin", "password": "test1234"}]`,
+			"ad.datadoghq.com/http_check.init_configs": `[{}]`,
+			"cni.projectcalico.org/containerID":        `3e1aac38cc95af5899db757c5fb7b7cddb96c6dfe979378b785a4e5e732954e8`,
+			"cni.projectcalico.org/podIP":              `10.1.91.209/32`,
+			"ad.datadoghq.com/postgres.check_names":    `["http_check"]`,
 		},
 		Spec: v1.PodSpec{
 			InitContainers: []v1.Container{
@@ -162,40 +160,34 @@ func TestScrubPod(t *testing.T) {
 						{Name: "DD_SITE", Value: "datadoghq.com"},
 					},
 					LivenessProbe: &v1.Probe{
-						ProbeHandler: v1.ProbeHandler{
-							HTTPGet: &v1.HTTPGetAction{
-								HTTPHeaders: []v1.HTTPHeader{
-									{
-										Name:  "Authorization",
-										Value: "Bearer GgItUUMOmܪnwPwcJNKbhwfutPmUgGXKHGin",
-									},
+						HTTPGet: &v1.HTTPGetAction{
+							HTTPHeaders: []v1.HTTPHeader{
+								{
+									Name:  "Authorization",
+									Value: "Bearer GgItUUMOmܪnwPwcJNKbhwfutPmUgGXKHGin",
 								},
 							},
-							Exec: &v1.ExecAction{
-								Command: []string{"/hello", "--password", "fOPeWWuFKUxwGLRTNnoM٪YwCExdwUcQBDZMogm"},
-							},
+						},
+						Exec: &v1.ExecAction{
+							Command: []string{"/hello", "--password", "fOPeWWuFKUxwGLRTNnoM٪YwCExdwUcQBDZMogm"},
 						},
 					},
 					ReadinessProbe: &v1.Probe{
-						ProbeHandler: v1.ProbeHandler{
-							HTTPGet: &v1.HTTPGetAction{
-								HTTPHeaders: []v1.HTTPHeader{
-									{
-										Name:  "Authorization",
-										Value: "Bearer GgItUUMOmܪnwPwcJNKbhwfutPmUgGXKHGin",
-									},
+						HTTPGet: &v1.HTTPGetAction{
+							HTTPHeaders: []v1.HTTPHeader{
+								{
+									Name:  "Authorization",
+									Value: "Bearer GgItUUMOmܪnwPwcJNKbhwfutPmUgGXKHGin",
 								},
 							},
 						},
 					},
 					StartupProbe: &v1.Probe{
-						ProbeHandler: v1.ProbeHandler{
-							HTTPGet: &v1.HTTPGetAction{
-								HTTPHeaders: []v1.HTTPHeader{
-									{
-										Name:  "Authorization",
-										Value: "Bearer GgItUUMOmܪnwPwcJNKbhwfutPmUgGXKHGin",
-									},
+						HTTPGet: &v1.HTTPGetAction{
+							HTTPHeaders: []v1.HTTPHeader{
+								{
+									Name:  "Authorization",
+									Value: "Bearer GgItUUMOmܪnwPwcJNKbhwfutPmUgGXKHGin",
 								},
 							},
 						},
@@ -216,18 +208,16 @@ func TestScrubPod(t *testing.T) {
 	}
 
 	expectedPod := &v1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Annotations: map[string]string{
-				"ad.datadoghq.com/postgres.logs":           `[{"source":"postgresql","service":"postgresql"}]`,
-				"cni.projectcalico.org/podIPs":             `10.1.91.209/32`,
-				"kubernetes.io/config.seen":                `2023-09-12T14:45:38.769079271Z`,
-				"kubernetes.io/config.source":              `api`,
-				"ad.datadoghq.com/http_check.instances":    `[{"url": "%%host%%", "username": "********", "password": "********"}]`,
-				"ad.datadoghq.com/http_check.init_configs": `[{}]`,
-				"cni.projectcalico.org/containerID":        `3e1aac38cc95af5899db757c5fb7b7cddb96c6dfe979378b785a4e5e732954e8`,
-				"cni.projectcalico.org/podIP":              `10.1.91.209/32`,
-				"ad.datadoghq.com/postgres.check_names":    `["http_check"]`,
-			},
+		Annotations: map[string]string{
+			"ad.datadoghq.com/postgres.logs":           `[{"source":"postgresql","service":"postgresql"}]`,
+			"cni.projectcalico.org/podIPs":             `10.1.91.209/32`,
+			"kubernetes.io/config.seen":                `2023-09-12T14:45:38.769079271Z`,
+			"kubernetes.io/config.source":              `api`,
+			"ad.datadoghq.com/http_check.instances":    `[{"url": "%%host%%", "username": "********", "password": "********"}]`,
+			"ad.datadoghq.com/http_check.init_configs": `[{}]`,
+			"cni.projectcalico.org/containerID":        `3e1aac38cc95af5899db757c5fb7b7cddb96c6dfe979378b785a4e5e732954e8`,
+			"cni.projectcalico.org/podIP":              `10.1.91.209/32`,
+			"ad.datadoghq.com/postgres.check_names":    `["http_check"]`,
 		},
 		Spec: v1.PodSpec{
 			InitContainers: []v1.Container{
@@ -255,40 +245,34 @@ func TestScrubPod(t *testing.T) {
 						{Name: "DD_SITE", Value: "datadoghq.com"},
 					},
 					LivenessProbe: &v1.Probe{
-						ProbeHandler: v1.ProbeHandler{
-							HTTPGet: &v1.HTTPGetAction{
-								HTTPHeaders: []v1.HTTPHeader{
-									{
-										Name:  "Authorization",
-										Value: "********",
-									},
+						HTTPGet: &v1.HTTPGetAction{
+							HTTPHeaders: []v1.HTTPHeader{
+								{
+									Name:  "Authorization",
+									Value: "********",
 								},
 							},
-							Exec: &v1.ExecAction{
-								Command: []string{"/hello", "--password", "********"},
-							},
+						},
+						Exec: &v1.ExecAction{
+							Command: []string{"/hello", "--password", "********"},
 						},
 					},
 					ReadinessProbe: &v1.Probe{
-						ProbeHandler: v1.ProbeHandler{
-							HTTPGet: &v1.HTTPGetAction{
-								HTTPHeaders: []v1.HTTPHeader{
-									{
-										Name:  "Authorization",
-										Value: "********",
-									},
+						HTTPGet: &v1.HTTPGetAction{
+							HTTPHeaders: []v1.HTTPHeader{
+								{
+									Name:  "Authorization",
+									Value: "********",
 								},
 							},
 						},
 					},
 					StartupProbe: &v1.Probe{
-						ProbeHandler: v1.ProbeHandler{
-							HTTPGet: &v1.HTTPGetAction{
-								HTTPHeaders: []v1.HTTPHeader{
-									{
-										Name:  "Authorization",
-										Value: "********",
-									},
+						HTTPGet: &v1.HTTPGetAction{
+							HTTPHeaders: []v1.HTTPHeader{
+								{
+									Name:  "Authorization",
+									Value: "********",
 								},
 							},
 						},
@@ -317,18 +301,16 @@ func TestScrubPod(t *testing.T) {
 
 func TestScrubPodTemplate(t *testing.T) {
 	template := &v1.PodTemplateSpec{
-		ObjectMeta: metav1.ObjectMeta{
-			Annotations: map[string]string{
-				"ad.datadoghq.com/postgres.logs":           `[{"source":"postgresql","service":"postgresql"}]`,
-				"cni.projectcalico.org/podIPs":             `10.1.91.209/32`,
-				"kubernetes.io/config.seen":                `2023-09-12T14:45:38.769079271Z`,
-				"kubernetes.io/config.source":              `api`,
-				"ad.datadoghq.com/http_check.instances":    `[{"url": "%%host%%", "username": "admin", "password": "test1234"}]`,
-				"ad.datadoghq.com/http_check.init_configs": `[{}]`,
-				"cni.projectcalico.org/containerID":        `3e1aac38cc95af5899db757c5fb7b7cddb96c6dfe979378b785a4e5e732954e8`,
-				"cni.projectcalico.org/podIP":              `10.1.91.209/32`,
-				"ad.datadoghq.com/postgres.check_names":    `["http_check"]`,
-			},
+		Annotations: map[string]string{
+			"ad.datadoghq.com/postgres.logs":           `[{"source":"postgresql","service":"postgresql"}]`,
+			"cni.projectcalico.org/podIPs":             `10.1.91.209/32`,
+			"kubernetes.io/config.seen":                `2023-09-12T14:45:38.769079271Z`,
+			"kubernetes.io/config.source":              `api`,
+			"ad.datadoghq.com/http_check.instances":    `[{"url": "%%host%%", "username": "admin", "password": "test1234"}]`,
+			"ad.datadoghq.com/http_check.init_configs": `[{}]`,
+			"cni.projectcalico.org/containerID":        `3e1aac38cc95af5899db757c5fb7b7cddb96c6dfe979378b785a4e5e732954e8`,
+			"cni.projectcalico.org/podIP":              `10.1.91.209/32`,
+			"ad.datadoghq.com/postgres.check_names":    `["http_check"]`,
 		},
 		Spec: v1.PodSpec{
 			InitContainers: []v1.Container{
@@ -356,40 +338,34 @@ func TestScrubPodTemplate(t *testing.T) {
 						{Name: "DD_SITE", Value: "datadoghq.com"},
 					},
 					LivenessProbe: &v1.Probe{
-						ProbeHandler: v1.ProbeHandler{
-							HTTPGet: &v1.HTTPGetAction{
-								HTTPHeaders: []v1.HTTPHeader{
-									{
-										Name:  "Authorization",
-										Value: "Bearer GgItUUMOmܪnwPwcJNKbhwfutPmUgGXKHGin",
-									},
+						HTTPGet: &v1.HTTPGetAction{
+							HTTPHeaders: []v1.HTTPHeader{
+								{
+									Name:  "Authorization",
+									Value: "Bearer GgItUUMOmܪnwPwcJNKbhwfutPmUgGXKHGin",
 								},
 							},
-							Exec: &v1.ExecAction{
-								Command: []string{"/hello", "--password", "fOPeWWuFKUxwGLRTNnoM٪YwCExdwUcQBDZMogm"},
-							},
+						},
+						Exec: &v1.ExecAction{
+							Command: []string{"/hello", "--password", "fOPeWWuFKUxwGLRTNnoM٪YwCExdwUcQBDZMogm"},
 						},
 					},
 					ReadinessProbe: &v1.Probe{
-						ProbeHandler: v1.ProbeHandler{
-							HTTPGet: &v1.HTTPGetAction{
-								HTTPHeaders: []v1.HTTPHeader{
-									{
-										Name:  "Authorization",
-										Value: "Bearer GgItUUMOmܪnwPwcJNKbhwfutPmUgGXKHGin",
-									},
+						HTTPGet: &v1.HTTPGetAction{
+							HTTPHeaders: []v1.HTTPHeader{
+								{
+									Name:  "Authorization",
+									Value: "Bearer GgItUUMOmܪnwPwcJNKbhwfutPmUgGXKHGin",
 								},
 							},
 						},
 					},
 					StartupProbe: &v1.Probe{
-						ProbeHandler: v1.ProbeHandler{
-							HTTPGet: &v1.HTTPGetAction{
-								HTTPHeaders: []v1.HTTPHeader{
-									{
-										Name:  "Authorization",
-										Value: "Bearer GgItUUMOmܪnwPwcJNKbhwfutPmUgGXKHGin",
-									},
+						HTTPGet: &v1.HTTPGetAction{
+							HTTPHeaders: []v1.HTTPHeader{
+								{
+									Name:  "Authorization",
+									Value: "Bearer GgItUUMOmܪnwPwcJNKbhwfutPmUgGXKHGin",
 								},
 							},
 						},
@@ -407,18 +383,16 @@ func TestScrubPodTemplate(t *testing.T) {
 	}
 
 	expectedTemplate := &v1.PodTemplateSpec{
-		ObjectMeta: metav1.ObjectMeta{
-			Annotations: map[string]string{
-				"ad.datadoghq.com/postgres.logs":           `[{"source":"postgresql","service":"postgresql"}]`,
-				"cni.projectcalico.org/podIPs":             `10.1.91.209/32`,
-				"kubernetes.io/config.seen":                `2023-09-12T14:45:38.769079271Z`,
-				"kubernetes.io/config.source":              `api`,
-				"ad.datadoghq.com/http_check.instances":    `[{"url": "%%host%%", "username": "********", "password": "********"}]`,
-				"ad.datadoghq.com/http_check.init_configs": `[{}]`,
-				"cni.projectcalico.org/containerID":        `3e1aac38cc95af5899db757c5fb7b7cddb96c6dfe979378b785a4e5e732954e8`,
-				"cni.projectcalico.org/podIP":              `10.1.91.209/32`,
-				"ad.datadoghq.com/postgres.check_names":    `["http_check"]`,
-			},
+		Annotations: map[string]string{
+			"ad.datadoghq.com/postgres.logs":           `[{"source":"postgresql","service":"postgresql"}]`,
+			"cni.projectcalico.org/podIPs":             `10.1.91.209/32`,
+			"kubernetes.io/config.seen":                `2023-09-12T14:45:38.769079271Z`,
+			"kubernetes.io/config.source":              `api`,
+			"ad.datadoghq.com/http_check.instances":    `[{"url": "%%host%%", "username": "********", "password": "********"}]`,
+			"ad.datadoghq.com/http_check.init_configs": `[{}]`,
+			"cni.projectcalico.org/containerID":        `3e1aac38cc95af5899db757c5fb7b7cddb96c6dfe979378b785a4e5e732954e8`,
+			"cni.projectcalico.org/podIP":              `10.1.91.209/32`,
+			"ad.datadoghq.com/postgres.check_names":    `["http_check"]`,
 		},
 		Spec: v1.PodSpec{
 			InitContainers: []v1.Container{
@@ -446,40 +420,34 @@ func TestScrubPodTemplate(t *testing.T) {
 						{Name: "DD_SITE", Value: "datadoghq.com"},
 					},
 					LivenessProbe: &v1.Probe{
-						ProbeHandler: v1.ProbeHandler{
-							HTTPGet: &v1.HTTPGetAction{
-								HTTPHeaders: []v1.HTTPHeader{
-									{
-										Name:  "Authorization",
-										Value: "********",
-									},
+						HTTPGet: &v1.HTTPGetAction{
+							HTTPHeaders: []v1.HTTPHeader{
+								{
+									Name:  "Authorization",
+									Value: "********",
 								},
 							},
-							Exec: &v1.ExecAction{
-								Command: []string{"/hello", "--password", "********"},
-							},
+						},
+						Exec: &v1.ExecAction{
+							Command: []string{"/hello", "--password", "********"},
 						},
 					},
 					ReadinessProbe: &v1.Probe{
-						ProbeHandler: v1.ProbeHandler{
-							HTTPGet: &v1.HTTPGetAction{
-								HTTPHeaders: []v1.HTTPHeader{
-									{
-										Name:  "Authorization",
-										Value: "********",
-									},
+						HTTPGet: &v1.HTTPGetAction{
+							HTTPHeaders: []v1.HTTPHeader{
+								{
+									Name:  "Authorization",
+									Value: "********",
 								},
 							},
 						},
 					},
 					StartupProbe: &v1.Probe{
-						ProbeHandler: v1.ProbeHandler{
-							HTTPGet: &v1.HTTPGetAction{
-								HTTPHeaders: []v1.HTTPHeader{
-									{
-										Name:  "Authorization",
-										Value: "********",
-									},
+						HTTPGet: &v1.HTTPGetAction{
+							HTTPHeaders: []v1.HTTPHeader{
+								{
+									Name:  "Authorization",
+									Value: "********",
 								},
 							},
 						},
@@ -588,10 +556,10 @@ func getScrubCases() map[string]struct {
 		},
 		"probe command that grows when lowercased": {
 			input: v1.Container{
-				LivenessProbe: &v1.Probe{ProbeHandler: v1.ProbeHandler{Exec: &v1.ExecAction{Command: []string{"sh", "ȺȺȺȺȺȺȺȺȺȺpassword", "hunter2"}}}},
+				LivenessProbe: &v1.Probe{Exec: &v1.ExecAction{Command: []string{"sh", "ȺȺȺȺȺȺȺȺȺȺpassword", "hunter2"}}},
 			},
 			expected: v1.Container{
-				LivenessProbe: &v1.Probe{ProbeHandler: v1.ProbeHandler{Exec: &v1.ExecAction{Command: []string{"sh", "ȺȺȺȺȺȺȺȺȺȺpassword", "********"}}}},
+				LivenessProbe: &v1.Probe{Exec: &v1.ExecAction{Command: []string{"sh", "ȺȺȺȺȺȺȺȺȺȺpassword", "********"}}},
 			},
 		},
 		"non sensitive CLI": {
@@ -632,8 +600,8 @@ func getScrubCases() map[string]struct {
 					Name: "password",
 					ValueFrom: &v1.EnvVarSource{
 						SecretKeyRef: &v1.SecretKeySelector{
-							LocalObjectReference: v1.LocalObjectReference{Name: "my-secret"},
-							Key:                  "password",
+							Name: "my-secret",
+							Key:  "password",
 						},
 					},
 				}},
@@ -643,8 +611,8 @@ func getScrubCases() map[string]struct {
 					Name: "password",
 					ValueFrom: &v1.EnvVarSource{
 						SecretKeyRef: &v1.SecretKeySelector{
-							LocalObjectReference: v1.LocalObjectReference{Name: "my-secret"},
-							Key:                  "password",
+							Name: "my-secret",
+							Key:  "password",
 						},
 					},
 				}},
@@ -826,11 +794,9 @@ func TestScrubPodScrubsMetadataAndEphemeralContainers(t *testing.T) {
 	pod := &v1.Pod{
 		ObjectMeta: sensitiveObjectMeta(),
 		Spec: v1.PodSpec{EphemeralContainers: []v1.EphemeralContainer{{
-			EphemeralContainerCommon: v1.EphemeralContainerCommon{
-				Name: "debug",
-				Args: []string{"--password=example"},
-				Env:  []v1.EnvVar{{Name: "PASSWORD", Value: "sensitive-value"}},
-			},
+			Name:                "debug",
+			Args:                []string{"--password=example"},
+			Env:                 []v1.EnvVar{{Name: "PASSWORD", Value: "sensitive-value"}},
 			TargetContainerName: "app",
 		}}},
 	}

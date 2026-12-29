@@ -324,16 +324,12 @@ func (p minimalPodParser) Parse(obj interface{}) workloadmeta.Entity {
 	conditions := kubernetesresourceparsers.ResizeConditionsFromPodConditions(pod.Status.Conditions)
 
 	return &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   string(pod.UID),
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:        pod.Name,
-			Namespace:   pod.Namespace,
-			Annotations: kubernetesresourceparsers.FilterMapStringKey(pod.Annotations, p.annotationsFilter),
-			Labels:      pod.Labels,
-		},
+		Kind:                       workloadmeta.KindKubernetesPod,
+		ID:                         string(pod.UID),
+		Name:                       pod.Name,
+		Namespace:                  pod.Namespace,
+		Annotations:                kubernetesresourceparsers.FilterMapStringKey(pod.Annotations, p.annotationsFilter),
+		Labels:                     pod.Labels,
 		Phase:                      string(pod.Status.Phase),
 		Owners:                     owners,
 		PersistentVolumeClaimNames: pvcNames,

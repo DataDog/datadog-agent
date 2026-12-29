@@ -37,17 +37,13 @@ func (p metadataParser) Parse(obj interface{}) workloadmeta.Entity {
 	id := util.GenerateKubeMetadataEntityID(p.gvr.Group, p.gvr.Resource, partialObjectMetadata.Namespace, partialObjectMetadata.Name)
 
 	return &workloadmeta.KubernetesMetadata{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesMetadata,
-			ID:   string(id),
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:        partialObjectMetadata.Name,
-			Namespace:   partialObjectMetadata.Namespace,
-			Labels:      partialObjectMetadata.Labels,
-			Annotations: FilterMapStringKey(partialObjectMetadata.Annotations, p.annotationsFilter),
-			UID:         string(partialObjectMetadata.UID),
-		},
-		GVR: p.gvr,
+		Kind:        workloadmeta.KindKubernetesMetadata,
+		ID:          string(id),
+		Name:        partialObjectMetadata.Name,
+		Namespace:   partialObjectMetadata.Namespace,
+		Labels:      partialObjectMetadata.Labels,
+		Annotations: FilterMapStringKey(partialObjectMetadata.Annotations, p.annotationsFilter),
+		UID:         string(partialObjectMetadata.UID),
+		GVR:         p.gvr,
 	}
 }

@@ -230,11 +230,9 @@ func (c *Controller) createSecret() error {
 	}
 
 	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: c.config.GetNs(),
-			Name:      c.config.GetName(),
-		},
-		Data: data,
+		Namespace: c.config.GetNs(),
+		Name:      c.config.GetName(),
+		Data:      data,
 	}
 
 	_, err = c.clientSet.CoreV1().Secrets(c.config.GetNs()).Create(context.TODO(), secret, metav1.CreateOptions{})

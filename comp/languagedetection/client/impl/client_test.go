@@ -24,7 +24,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
-	"github.com/DataDog/datadog-agent/comp/core/telemetry/def"
+	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	mocktelemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/mock"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	workloadmetafxmock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/fx-mock"
@@ -165,7 +165,7 @@ func TestClientSend(t *testing.T) {
 	podName := "nginx"
 	client.currentBatch[podName] = podInfo
 
-	client.send(context.Background(), client.currentBatch.toProto())
+	client.send(t.Context(), client.currentBatch.toProto())
 
 	// wait that the mock dca client processes the message
 	req := <-respCh
@@ -282,7 +282,7 @@ func TestClientSendContainerWithoutLanguage(t *testing.T) {
 
 	// No event should be sent for pod with unsupported languages
 	assert.Nil(t, client.currentBatch.toProto())
-	client.send(context.Background(), client.currentBatch.toProto())
+	client.send(t.Context(), client.currentBatch.toProto())
 	assert.Empty(t, respCh)
 }
 
@@ -290,13 +290,9 @@ func TestClientProcessEvent_EveryEntityStored(t *testing.T) {
 	client, _ := newTestClient(t)
 
 	container := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			ID:   "nginx-cont-id",
-			Kind: workloadmeta.KindContainer,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "nginx-cont-name",
-		},
+		ID:   "nginx-cont-id",
+		Kind: workloadmeta.KindContainer,
+		Name: "nginx-cont-name",
 		Owner: &workloadmeta.EntityID{
 			ID:   "nginx-pod-id",
 			Kind: workloadmeta.KindKubernetesPod,
@@ -304,13 +300,9 @@ func TestClientProcessEvent_EveryEntityStored(t *testing.T) {
 	}
 
 	initContainer := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			ID:   "init-nginx-cont-id",
-			Kind: workloadmeta.KindContainer,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "nginx-cont-name",
-		},
+		ID:   "init-nginx-cont-id",
+		Kind: workloadmeta.KindContainer,
+		Name: "nginx-cont-name",
 		Owner: &workloadmeta.EntityID{
 			ID:   "nginx-pod-id",
 			Kind: workloadmeta.KindKubernetesPod,
@@ -318,14 +310,10 @@ func TestClientProcessEvent_EveryEntityStored(t *testing.T) {
 	}
 
 	pod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			ID:   "nginx-pod-id",
-			Kind: workloadmeta.KindKubernetesPod,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "nginx-pod-name",
-			Namespace: "nginx-pod-namespace",
-		},
+		ID:        "nginx-pod-id",
+		Kind:      workloadmeta.KindKubernetesPod,
+		Name:      "nginx-pod-name",
+		Namespace: "nginx-pod-namespace",
 		Containers: []workloadmeta.OrchestratorContainer{
 			{
 				ID:   container.ID,
@@ -348,10 +336,8 @@ func TestClientProcessEvent_EveryEntityStored(t *testing.T) {
 	}
 
 	process := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   "123",
-		},
+		Kind: workloadmeta.KindProcess,
+		ID:   "123",
 		Language: &languagemodels.Language{
 			Name: "java",
 		},
@@ -359,10 +345,8 @@ func TestClientProcessEvent_EveryEntityStored(t *testing.T) {
 	}
 
 	initProcess := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   "1234",
-		},
+		Kind: workloadmeta.KindProcess,
+		ID:   "1234",
 		Language: &languagemodels.Language{
 			Name: "go",
 		},
@@ -474,13 +458,9 @@ func TestClientProcessEvent_IncompleteContainerProcessInfo(t *testing.T) {
 	client, _ := newTestClient(t)
 
 	container1 := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			ID:   "nginx-cont-id1",
-			Kind: workloadmeta.KindContainer,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "nginx-cont-name1",
-		},
+		ID:   "nginx-cont-id1",
+		Kind: workloadmeta.KindContainer,
+		Name: "nginx-cont-name1",
 		Owner: &workloadmeta.EntityID{
 			ID:   "nginx-pod-id",
 			Kind: workloadmeta.KindKubernetesPod,
@@ -488,13 +468,9 @@ func TestClientProcessEvent_IncompleteContainerProcessInfo(t *testing.T) {
 	}
 
 	container2 := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			ID:   "nginx-cont-id2",
-			Kind: workloadmeta.KindContainer,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "nginx-cont-name2",
-		},
+		ID:   "nginx-cont-id2",
+		Kind: workloadmeta.KindContainer,
+		Name: "nginx-cont-name2",
 		Owner: &workloadmeta.EntityID{
 			ID:   "nginx-pod-id",
 			Kind: workloadmeta.KindKubernetesPod,
@@ -502,14 +478,10 @@ func TestClientProcessEvent_IncompleteContainerProcessInfo(t *testing.T) {
 	}
 
 	pod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			ID:   "nginx-pod-id",
-			Kind: workloadmeta.KindKubernetesPod,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "nginx-pod-name",
-			Namespace: "nginx-pod-namespace",
-		},
+		ID:        "nginx-pod-id",
+		Kind:      workloadmeta.KindKubernetesPod,
+		Name:      "nginx-pod-name",
+		Namespace: "nginx-pod-namespace",
 		Containers: []workloadmeta.OrchestratorContainer{
 			{
 				ID:   container1.ID,
@@ -530,10 +502,8 @@ func TestClientProcessEvent_IncompleteContainerProcessInfo(t *testing.T) {
 	}
 
 	process1 := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   "123",
-		},
+		Kind: workloadmeta.KindProcess,
+		ID:   "123",
 		Language: &languagemodels.Language{
 			Name: "java",
 		},
@@ -541,10 +511,8 @@ func TestClientProcessEvent_IncompleteContainerProcessInfo(t *testing.T) {
 	}
 
 	process2 := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   "1234",
-		},
+		Kind: workloadmeta.KindProcess,
+		ID:   "1234",
 		Language: &languagemodels.Language{
 			Name: "go",
 		},
@@ -626,13 +594,9 @@ func TestClientProcessEvent_PodMissing(t *testing.T) {
 	client, _ := newTestClient(t)
 
 	container := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			ID:   "nginx-cont-id",
-			Kind: workloadmeta.KindContainer,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "nginx-cont-name",
-		},
+		ID:   "nginx-cont-id",
+		Kind: workloadmeta.KindContainer,
+		Name: "nginx-cont-name",
 		Owner: &workloadmeta.EntityID{
 			ID:   "nginx-pod-id",
 			Kind: workloadmeta.KindKubernetesPod,
@@ -640,13 +604,9 @@ func TestClientProcessEvent_PodMissing(t *testing.T) {
 	}
 
 	initContainer := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			ID:   "init-nginx-cont-id",
-			Kind: workloadmeta.KindContainer,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "nginx-cont-name",
-		},
+		ID:   "init-nginx-cont-id",
+		Kind: workloadmeta.KindContainer,
+		Name: "nginx-cont-name",
 		Owner: &workloadmeta.EntityID{
 			ID:   "nginx-pod-id",
 			Kind: workloadmeta.KindKubernetesPod,
@@ -654,14 +614,10 @@ func TestClientProcessEvent_PodMissing(t *testing.T) {
 	}
 
 	pod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			ID:   "nginx-pod-id",
-			Kind: workloadmeta.KindKubernetesPod,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "nginx-pod-name",
-			Namespace: "nginx-pod-namespace",
-		},
+		ID:        "nginx-pod-id",
+		Kind:      workloadmeta.KindKubernetesPod,
+		Name:      "nginx-pod-name",
+		Namespace: "nginx-pod-namespace",
 		Containers: []workloadmeta.OrchestratorContainer{
 			{
 				ID:   container.ID,
@@ -684,10 +640,8 @@ func TestClientProcessEvent_PodMissing(t *testing.T) {
 	}
 
 	process := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   "123",
-		},
+		Kind: workloadmeta.KindProcess,
+		ID:   "123",
 		Language: &languagemodels.Language{
 			Name: "java",
 		},
@@ -695,10 +649,8 @@ func TestClientProcessEvent_PodMissing(t *testing.T) {
 	}
 
 	initProcess := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   "012",
-		},
+		Kind: workloadmeta.KindProcess,
+		ID:   "012",
 		Language: &languagemodels.Language{
 			Name: "go",
 		},
@@ -823,26 +775,18 @@ func TestClientProcessEvent_PartialContainersWithUnsupportedLang(t *testing.T) {
 	client, _ := newTestClient(t)
 
 	container1 := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			ID:   "nginx-cont-id1",
-			Kind: workloadmeta.KindContainer,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "nginx-cont-name1",
-		},
+		ID:   "nginx-cont-id1",
+		Kind: workloadmeta.KindContainer,
+		Name: "nginx-cont-name1",
 		Owner: &workloadmeta.EntityID{
 			ID:   "nginx-pod-id",
 			Kind: workloadmeta.KindKubernetesPod,
 		},
 	}
 	container2 := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			ID:   "nginx-cont-id2",
-			Kind: workloadmeta.KindContainer,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "nginx-cont-name2",
-		},
+		ID:   "nginx-cont-id2",
+		Kind: workloadmeta.KindContainer,
+		Name: "nginx-cont-name2",
 		Owner: &workloadmeta.EntityID{
 			ID:   "nginx-pod-id",
 			Kind: workloadmeta.KindKubernetesPod,
@@ -850,14 +794,10 @@ func TestClientProcessEvent_PartialContainersWithUnsupportedLang(t *testing.T) {
 	}
 
 	pod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			ID:   "nginx-pod-id",
-			Kind: workloadmeta.KindKubernetesPod,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "nginx-pod-name",
-			Namespace: "nginx-pod-namespace",
-		},
+		ID:        "nginx-pod-id",
+		Kind:      workloadmeta.KindKubernetesPod,
+		Name:      "nginx-pod-name",
+		Namespace: "nginx-pod-namespace",
 		Containers: []workloadmeta.OrchestratorContainer{
 			{
 				ID:   container1.ID,
@@ -878,28 +818,22 @@ func TestClientProcessEvent_PartialContainersWithUnsupportedLang(t *testing.T) {
 	}
 
 	process1 := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   "123",
-		},
+		Kind: workloadmeta.KindProcess,
+		ID:   "123",
 		Language: &languagemodels.Language{
 			Name: "",
 		},
 		ContainerID: container1.ID,
 	}
 	process2 := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   "1234",
-		},
+		Kind:        workloadmeta.KindProcess,
+		ID:          "1234",
 		Language:    nil,
 		ContainerID: container1.ID,
 	}
 	process3 := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   "12345",
-		},
+		Kind: workloadmeta.KindProcess,
+		ID:   "12345",
 		Language: &languagemodels.Language{
 			Name: "java",
 		},
@@ -975,13 +909,9 @@ func TestClientProcessEvent_ContainerWithUnsupportedLang(t *testing.T) {
 	client, _ := newTestClient(t)
 
 	container := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			ID:   "nginx-cont-id",
-			Kind: workloadmeta.KindContainer,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "nginx-cont-name",
-		},
+		ID:   "nginx-cont-id",
+		Kind: workloadmeta.KindContainer,
+		Name: "nginx-cont-name",
 		Owner: &workloadmeta.EntityID{
 			ID:   "nginx-pod-id",
 			Kind: workloadmeta.KindKubernetesPod,
@@ -989,24 +919,18 @@ func TestClientProcessEvent_ContainerWithUnsupportedLang(t *testing.T) {
 	}
 
 	process := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   "123",
-		},
+		Kind:        workloadmeta.KindProcess,
+		ID:          "123",
 		ContainerID: container.ID,
 		// Process check failed to detect the language
 		Language: &languagemodels.Language{Name: ""},
 	}
 
 	pod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			ID:   "nginx-pod-id",
-			Kind: workloadmeta.KindKubernetesPod,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "nginx-pod-name",
-			Namespace: "nginx-pod-namespace",
-		},
+		ID:        "nginx-pod-id",
+		Kind:      workloadmeta.KindKubernetesPod,
+		Name:      "nginx-pod-name",
+		Namespace: "nginx-pod-namespace",
 		Containers: []workloadmeta.OrchestratorContainer{
 			{
 				ID:   container.ID,
@@ -1256,19 +1180,15 @@ func TestRun(t *testing.T) {
 		client.periodicalFlushPeriod = 1 * time.Second
 		client.processesWithoutPodCleanupPeriod = 100 * time.Millisecond
 
-		err := client.start(context.Background())
+		err := client.start(t.Context())
 		require.NoError(t, err)
 		// Stop the client on any exit path so its goroutines cannot outlive the bubble.
-		t.Cleanup(func() { client.stop(context.Background()) })
+		t.Cleanup(func() { client.stop(t.Context()) })
 
 		container1 := &workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{
-				ID:   "nginx-cont-id1",
-				Kind: workloadmeta.KindContainer,
-			},
-			EntityMeta: workloadmeta.EntityMeta{
-				Name: "nginx-cont-name1",
-			},
+			ID:   "nginx-cont-id1",
+			Kind: workloadmeta.KindContainer,
+			Name: "nginx-cont-name1",
 			Owner: &workloadmeta.EntityID{
 				ID:   "nginx-pod-id1",
 				Kind: workloadmeta.KindKubernetesPod,
@@ -1276,13 +1196,9 @@ func TestRun(t *testing.T) {
 		}
 
 		container2 := &workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{
-				ID:   "nginx-cont-id2",
-				Kind: workloadmeta.KindContainer,
-			},
-			EntityMeta: workloadmeta.EntityMeta{
-				Name: "nginx-cont-name-2",
-			},
+			ID:   "nginx-cont-id2",
+			Kind: workloadmeta.KindContainer,
+			Name: "nginx-cont-name-2",
 			Owner: &workloadmeta.EntityID{
 				ID:   "nginx-pod-id2",
 				Kind: workloadmeta.KindKubernetesPod,
@@ -1290,13 +1206,9 @@ func TestRun(t *testing.T) {
 		}
 
 		container3 := &workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{
-				ID:   "python-cont-id3",
-				Kind: workloadmeta.KindContainer,
-			},
-			EntityMeta: workloadmeta.EntityMeta{
-				Name: "python-cont-name3",
-			},
+			ID:   "python-cont-id3",
+			Kind: workloadmeta.KindContainer,
+			Name: "python-cont-name3",
 			Owner: &workloadmeta.EntityID{
 				ID:   "python-pod-id3",
 				Kind: workloadmeta.KindKubernetesPod,
@@ -1304,14 +1216,10 @@ func TestRun(t *testing.T) {
 		}
 
 		pod1 := &workloadmeta.KubernetesPod{
-			EntityID: workloadmeta.EntityID{
-				ID:   "nginx-pod-id1",
-				Kind: workloadmeta.KindKubernetesPod,
-			},
-			EntityMeta: workloadmeta.EntityMeta{
-				Name:      "nginx-pod-name1",
-				Namespace: "nginx-pod-namespace1",
-			},
+			ID:        "nginx-pod-id1",
+			Kind:      workloadmeta.KindKubernetesPod,
+			Name:      "nginx-pod-name1",
+			Namespace: "nginx-pod-namespace1",
 			Containers: []workloadmeta.OrchestratorContainer{
 				{
 					ID:   "nginx-cont-id1",
@@ -1328,14 +1236,10 @@ func TestRun(t *testing.T) {
 		}
 
 		pod2 := &workloadmeta.KubernetesPod{
-			EntityID: workloadmeta.EntityID{
-				ID:   "nginx-pod-id2",
-				Kind: workloadmeta.KindKubernetesPod,
-			},
-			EntityMeta: workloadmeta.EntityMeta{
-				Name:      "nginx-pod-name2",
-				Namespace: "nginx-pod-namespace2",
-			},
+			ID:        "nginx-pod-id2",
+			Kind:      workloadmeta.KindKubernetesPod,
+			Name:      "nginx-pod-name2",
+			Namespace: "nginx-pod-namespace2",
 			Containers: []workloadmeta.OrchestratorContainer{
 				{
 					ID:   "nginx-cont-id2",
@@ -1352,14 +1256,10 @@ func TestRun(t *testing.T) {
 		}
 
 		pod3 := &workloadmeta.KubernetesPod{
-			EntityID: workloadmeta.EntityID{
-				ID:   "python-pod-id3",
-				Kind: workloadmeta.KindKubernetesPod,
-			},
-			EntityMeta: workloadmeta.EntityMeta{
-				Name:      "python-pod-name3",
-				Namespace: "python-pod-namespace3",
-			},
+			ID:        "python-pod-id3",
+			Kind:      workloadmeta.KindKubernetesPod,
+			Name:      "python-pod-name3",
+			Namespace: "python-pod-namespace3",
 			Containers: []workloadmeta.OrchestratorContainer{
 				{
 					ID:   "python-cont-id3",
@@ -1376,10 +1276,8 @@ func TestRun(t *testing.T) {
 		}
 
 		process1 := &workloadmeta.Process{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindProcess,
-				ID:   "123",
-			},
+			Kind: workloadmeta.KindProcess,
+			ID:   "123",
 			Language: &languagemodels.Language{
 				Name: "java",
 			},
@@ -1387,10 +1285,8 @@ func TestRun(t *testing.T) {
 		}
 
 		process2 := &workloadmeta.Process{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindProcess,
-				ID:   "012",
-			},
+			Kind: workloadmeta.KindProcess,
+			ID:   "012",
 			Language: &languagemodels.Language{
 				Name: "go",
 			},
@@ -1398,10 +1294,8 @@ func TestRun(t *testing.T) {
 		}
 
 		process3 := &workloadmeta.Process{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindProcess,
-				ID:   "1234",
-			},
+			Kind: workloadmeta.KindProcess,
+			ID:   "1234",
 			Language: &languagemodels.Language{
 				Name: "python",
 			},
@@ -1714,20 +1608,20 @@ func TestProcessedEventsCleanedUpOnPodUnset(t *testing.T) {
 	client, tel := newTestClientWithTelemetry(t)
 
 	container := &workloadmeta.Container{
-		EntityID:   workloadmeta.EntityID{ID: "nginx-cont-id", Kind: workloadmeta.KindContainer},
-		EntityMeta: workloadmeta.EntityMeta{Name: "nginx-cont-name"},
-		Owner:      &workloadmeta.EntityID{ID: "nginx-pod-id", Kind: workloadmeta.KindKubernetesPod},
+		ID: "nginx-cont-id", Kind: workloadmeta.KindContainer,
+		Name:  "nginx-cont-name",
+		Owner: &workloadmeta.EntityID{ID: "nginx-pod-id", Kind: workloadmeta.KindKubernetesPod},
 	}
 
 	pod := &workloadmeta.KubernetesPod{
-		EntityID:   workloadmeta.EntityID{ID: "nginx-pod-id", Kind: workloadmeta.KindKubernetesPod},
-		EntityMeta: workloadmeta.EntityMeta{Name: "nginx-pod-name", Namespace: "nginx-pod-namespace"},
+		ID: "nginx-pod-id", Kind: workloadmeta.KindKubernetesPod,
+		Name: "nginx-pod-name", Namespace: "nginx-pod-namespace",
 		Containers: []workloadmeta.OrchestratorContainer{{ID: container.ID, Name: container.Name}},
 		Owners:     []workloadmeta.KubernetesPodOwner{{ID: "rs-id", Name: "rs-name", Kind: "replicaset"}},
 	}
 
 	process := &workloadmeta.Process{
-		EntityID:    workloadmeta.EntityID{Kind: workloadmeta.KindProcess, ID: "123"},
+		Kind: workloadmeta.KindProcess, ID: "123",
 		Language:    &languagemodels.Language{Name: "java"},
 		ContainerID: container.ID,
 	}

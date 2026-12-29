@@ -13,7 +13,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/common/types"
 	taggerfxmock "github.com/DataDog/datadog-agent/comp/core/tagger/fx-mock"
 	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
@@ -31,14 +30,10 @@ var (
 
 func newTestPod(id string) *workloadmeta.KubernetesPod {
 	return &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   id,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "test-pod-" + id,
-			Namespace: "default",
-		},
+		Kind:              workloadmeta.KindKubernetesPod,
+		ID:                id,
+		Name:              "test-pod-" + id,
+		Namespace:         "default",
 		Phase:             podPhaseRunning,
 		Ready:             true,
 		CreationTimestamp: baseTime,
@@ -258,10 +253,8 @@ func newTestProvider(t *testing.T) (*Provider, *mocksender.MockSender) {
 	}
 
 	config := &common.KubeletConfig{
-		OpenmetricsInstance: types.OpenmetricsInstance{
-			Tags:    []string{"cluster:test"},
-			Timeout: 10,
-		},
+		Tags:    []string{"cluster:test"},
+		Timeout: 10,
 	}
 
 	mockSender := mocksender.NewMockSender(t, checkid.ID(t.Name()))

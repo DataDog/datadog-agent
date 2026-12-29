@@ -184,7 +184,7 @@ func TestNodeUnschedulableYieldsToGPUHealth(t *testing.T) {
 func TestNodeUnschedulableSkipsWorkloadTags(t *testing.T) {
 	src := &fakeUnschedulableSource{result: nodeunschedulable.Result{Unschedulable: true, Reasons: []string{"cordoned"}}}
 	check, mockSender, fakeTagger := newNodeUnschedulableTestCheck(t, src)
-	container := &workloadmeta.Container{EntityID: workloadmeta.EntityID{ID: "container0", Kind: workloadmeta.KindContainer}}
+	container := &workloadmeta.Container{ID: "container0", Kind: workloadmeta.KindContainer}
 	check.wmeta.(workloadmetamock.Mock).Set(container)
 	fakeTagger.SetTags(taggertypes.NewEntityID(taggertypes.ContainerID, container.EntityID.ID), "foo", []string{"container_id:container0"}, nil, nil, nil)
 	gpuToContainers := map[string][]*workloadmeta.Container{testutil.GPUUUIDs[0]: {container}}

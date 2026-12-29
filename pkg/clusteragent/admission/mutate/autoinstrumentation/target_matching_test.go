@@ -19,7 +19,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	coreconfig "github.com/DataDog/datadog-agent/comp/core/config"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
@@ -73,7 +72,7 @@ func runMatchCases(t *testing.T, yamlCfg string, cases []matchCase, namespaces .
 		t.Run(tc.name, func(t *testing.T) {
 			wmeta := newMatchTestWmeta(t, namespaces...)
 			m := newMatchMutator(t, yamlCfg, wmeta)
-			pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: tc.ns, Labels: tc.podLabels}}
+			pod := &corev1.Pod{Namespace: tc.ns, Labels: tc.podLabels}
 			got := ""
 			if resolved := m.resolveTarget(pod); resolved != nil {
 				require.NotNil(t, resolved.plan)
@@ -188,7 +187,7 @@ apm_config:
 
 	assertMatch := func(t *testing.T, m *TargetMutator, ns string, labels map[string]string, w want) {
 		t.Helper()
-		name, fromRemoteConfig := matchedTarget(t, m, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Labels: labels}})
+		name, fromRemoteConfig := matchedTarget(t, m, &corev1.Pod{Namespace: ns, Labels: labels})
 		require.Equal(t, w.name, name)
 		require.Equal(t, w.fromRemoteConfig, fromRemoteConfig)
 	}

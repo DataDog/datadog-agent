@@ -115,10 +115,9 @@ func resourcesV3(r *metricReaderV3) []*metricspb.MetricPayload_Resource {
 }
 
 func readSketchV3(r *metricReaderV3) (*Sketch, error) {
-	s := &Sketch{SketchPayload_Sketch: metricspb.SketchPayload_Sketch{
+	s := &Sketch{
 		Metric: r.Name(),
-		Tags:   append([]string{}, r.Tags()...),
-	}}
+		Tags:   append([]string{}, r.Tags()...)}
 	for _, res := range r.Resources() {
 		if res != nil && res[0] == "host" {
 			s.Host = res[1]

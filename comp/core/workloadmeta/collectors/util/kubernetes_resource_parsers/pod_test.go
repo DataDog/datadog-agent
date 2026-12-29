@@ -29,33 +29,29 @@ func TestPodParser_Parse(t *testing.T) {
 	assert.NoError(t, err)
 
 	referencePod := corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "TestPod",
-			UID:  "uniqueIdentifier",
-			OwnerReferences: []metav1.OwnerReference{
-				{
-					Kind: "ReplicaSet",
-					Name: "deployment-hashrs",
-					UID:  "ownerUID",
-				},
+		Name: "TestPod",
+		UID:  "uniqueIdentifier",
+		OwnerReferences: []metav1.OwnerReference{
+			{
+				Kind: "ReplicaSet",
+				Name: "deployment-hashrs",
+				UID:  "ownerUID",
 			},
-			Annotations: map[string]string{
-				"annotationKey":    "annotationValue",
-				"ignoreAnnotation": "ignoreValue",
-			},
-			Labels: map[string]string{
-				"labelKey": "labelValue",
-			},
+		},
+		Annotations: map[string]string{
+			"annotationKey":    "annotationValue",
+			"ignoreAnnotation": "ignoreValue",
+		},
+		Labels: map[string]string{
+			"labelKey": "labelValue",
 		},
 		Spec: corev1.PodSpec{
 			PriorityClassName: "priorityClass",
 			Volumes: []corev1.Volume{
 				{
 					Name: "pvcVol",
-					VolumeSource: corev1.VolumeSource{
-						PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
-							ClaimName: "pvcName",
-						},
+					PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
+						ClaimName: "pvcName",
 					},
 				},
 			},
@@ -98,19 +94,15 @@ func TestPodParser_Parse(t *testing.T) {
 	parsed := parser.Parse(&referencePod)
 
 	expected := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   "uniqueIdentifier",
+		Kind:      workloadmeta.KindKubernetesPod,
+		ID:        "uniqueIdentifier",
+		Name:      "TestPod",
+		Namespace: "",
+		Annotations: map[string]string{
+			"annotationKey": "annotationValue",
 		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "TestPod",
-			Namespace: "",
-			Annotations: map[string]string{
-				"annotationKey": "annotationValue",
-			},
-			Labels: map[string]string{
-				"labelKey": "labelValue",
-			},
+		Labels: map[string]string{
+			"labelKey": "labelValue",
 		},
 		Phase: "Running",
 		Owners: []workloadmeta.KubernetesPodOwner{
@@ -151,7 +143,7 @@ func TestPodParser_ParseInitContainers(t *testing.T) {
 
 	alwaysRestart := corev1.ContainerRestartPolicyAlways
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "init-pod", UID: "uid-1"},
+		Name: "init-pod", UID: "uid-1",
 		Spec: corev1.PodSpec{
 			InitContainers: []corev1.Container{
 				{
@@ -194,7 +186,7 @@ func TestPodParser_ParseInitContainers(t *testing.T) {
 
 func gpuTopologyTestPod() *corev1.Pod {
 	return &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "trainer", UID: "uid-trainer"},
+		Name: "trainer", UID: "uid-trainer",
 		Spec: corev1.PodSpec{
 			InitContainers: []corev1.Container{
 				{
