@@ -459,6 +459,7 @@ fn release_member(procmgr: &TestEnv) {
 /// Send SIGTERM, release the member once the daemon is waiting for its group, then wait for the
 /// daemon to exit.
 #[cfg(unix)]
+#[track_caller]
 fn stop_while_member_waits(procmgr: &mut TestEnv) -> std::process::ExitStatus {
     procmgr.send_daemon_sigterm();
     procmgr.assert_daemon_log_line_contains(&[WAITING_FOR_GROUPS]);
