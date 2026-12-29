@@ -6,6 +6,7 @@
 package byohost
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -13,11 +14,17 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	cerrdefs "github.com/containerd/errdefs"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/network"
+	dockerclient "github.com/moby/moby/client"
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components"
@@ -144,11 +151,14 @@ func envIntDefault(name string, def int) int {
 
 // startBridgedFakeIntake runs the fakeintake in a container on the host running the test and
 // forwards it to the VM's loopback over SSH, same port on both sides: one URL for the test and
-// the agent. For NATed hosts and hosts without Docker. The host running the test needs Docker.
+// the agent. For NATed hosts and hosts without Docker. The host running the test needs a Docker
+// daemon, but not the docker CLI.
 func startBridgedFakeIntake(t *testing.T, user, addr string, port int, remoteConfig bool) (string, uint32) {
 	t.Helper()
 
-	fiPort := startLocalFakeintakeContainer(t, remoteConfig)
+	// created first, so that its cleanup, closing it, runs after the container removals below
+	docker := newLocalDockerClient(t)
+	fiPort := startLocalFakeintakeContainer(t, docker, remoteConfig)
 
 	// same port on the VM: the reverse forward binds 127.0.0.1:fiPort there
 	client, err := sshutils.SshConnectToInstance(addr, strconv.Itoa(port), user)
@@ -162,7 +172,7 @@ func startBridgedFakeIntake(t *testing.T, user, addr string, port int, remoteCon
 	// remove the container first: it unblocks the bridges still relaying its connections.
 	// The removal and closes repeat the cleanups above: they are idempotent.
 	t.Cleanup(func() {
-		_ = removeLocalFakeintakeContainer(t)
+		_ = removeLocalFakeintakeContainer(docker)
 		_ = listener.Close()
 		_ = client.Close()
 		bridges.Wait()
@@ -176,38 +186,92 @@ func startBridgedFakeIntake(t *testing.T, user, addr string, port int, remoteCon
 // so a leftover from a previous, aborted run can be removed before starting a fresh one.
 const localFakeintakeContainer = "e2e-fakeintake-local"
 
-// startLocalFakeintakeContainer starts the fakeintake container on the host running the test,
-// on a random port, and returns that port. It registers a t.Cleanup that removes the container.
-func startLocalFakeintakeContainer(t *testing.T, remoteConfig bool) uint32 {
+// localFakeintakeImage is the fakeintake image started on the host running the test.
+var localFakeintakeImage = "public.ecr.aws/datadog/fakeintake:" + fakeintakeversion.Tag
+
+// newLocalDockerClient returns a client for the Docker daemon of the host running the test,
+// configured from the environment like the docker CLI: DOCKER_HOST (the local socket when unset,
+// the docker-in-docker daemon in CI), DOCKER_TLS_VERIFY, DOCKER_CERT_PATH and DOCKER_API_VERSION.
+// The API version is negotiated with the daemon unless DOCKER_API_VERSION pins it. Talking to the
+// daemon's API spares the docker CLI, which the CI image running the AIX suites does not ship.
+// It registers a t.Cleanup that closes the client.
+func newLocalDockerClient(t *testing.T) *dockerclient.Client {
 	t.Helper()
 
+	docker, err := dockerclient.New(dockerclient.FromEnv)
+	require.NoError(t, err, "creating the Docker client")
+	t.Cleanup(func() { _ = docker.Close() })
+	return docker
+}
+
+// startLocalFakeintakeContainer starts the fakeintake container on the host running the test,
+// on a random port, and returns that port. It registers a t.Cleanup that removes the container.
+func startLocalFakeintakeContainer(t *testing.T, docker *dockerclient.Client, remoteConfig bool) uint32 {
+	t.Helper()
+	ctx := t.Context()
+
 	// best-effort: a container from a previous, aborted run may still be around
-	_ = removeLocalFakeintakeContainer(t)
+	_ = removeLocalFakeintakeContainer(docker)
 
-	args := []string{"-d", "--name", localFakeintakeContainer, "-p", "0:80", "public.ecr.aws/datadog/fakeintake:" + fakeintakeversion.Tag}
+	var cmd []string
 	if remoteConfig {
-		args = append(args, "--remoteconfig", "--rc-key-data="+fakeintake.DefaultRCSigningKeySeed)
+		cmd = []string{"--remoteconfig", "--rc-key-data=" + fakeintake.DefaultRCSigningKeySeed}
 	}
-	out, err := exec.Command("docker", append([]string{"run"}, args...)...).CombinedOutput()
-	require.NoError(t, err, "starting the fakeintake container: %s", out)
-	t.Cleanup(func() { _ = removeLocalFakeintakeContainer(t) })
+	fiPort := network.MustParsePort("80/tcp")
+	createOpts := dockerclient.ContainerCreateOptions{
+		Name: localFakeintakeContainer,
+		Config: &container.Config{
+			Image:        localFakeintakeImage,
+			Cmd:          cmd,
+			ExposedPorts: network.PortSet{fiPort: {}},
+		},
+		// `-p 0:80`: published on every address, on a port the daemon picks
+		HostConfig: &container.HostConfig{
+			PortBindings: network.PortMap{fiPort: {{HostPort: "0"}}},
+		},
+	}
+	created, err := docker.ContainerCreate(ctx, createOpts)
+	if cerrdefs.IsNotFound(err) {
+		// like `docker run`: pull the image when the daemon does not have it, then create again
+		require.NoError(t, pullImage(ctx, docker, localFakeintakeImage), "pulling the fakeintake image %s", localFakeintakeImage)
+		created, err = docker.ContainerCreate(ctx, createOpts)
+	}
+	require.NoError(t, err, "creating the fakeintake container")
+	t.Cleanup(func() { _ = removeLocalFakeintakeContainer(docker) })
 
-	portOut, err := exec.Command("docker", "port", localFakeintakeContainer, "80/tcp").CombinedOutput()
+	_, err = docker.ContainerStart(ctx, created.ID, dockerclient.ContainerStartOptions{})
+	require.NoError(t, err, "starting the fakeintake container")
+
+	inspect, err := docker.ContainerInspect(ctx, created.ID, dockerclient.ContainerInspectOptions{})
 	require.NoError(t, err, "resolving the fakeintake port")
-	// one line per address family ("0.0.0.0:32769", "[::]:32769"), all carrying the same port
-	fields := strings.Fields(string(portOut))
-	require.NotEmpty(t, fields, "unexpected `docker port` output: %q", portOut)
-	_, portStr, err := net.SplitHostPort(fields[len(fields)-1])
-	require.NoError(t, err, "unexpected `docker port` output: %q", portOut)
-	port, err := strconv.ParseUint(portStr, 10, 32)
-	require.NoError(t, err, "parsing fakeintake port from %q", portOut)
+	require.NotNil(t, inspect.Container.NetworkSettings, "resolving the fakeintake port: no network settings")
+	// one binding per address family (0.0.0.0, ::), all carrying the same port
+	bindings := inspect.Container.NetworkSettings.Ports[fiPort]
+	idx := slices.IndexFunc(bindings, func(b network.PortBinding) bool { return b.HostPort != "" })
+	require.NotEqual(t, -1, idx, "fakeintake port %s is not published: %v", fiPort, bindings)
+	port, err := strconv.ParseUint(bindings[idx].HostPort, 10, 32)
+	require.NoError(t, err, "parsing fakeintake port from %q", bindings[idx].HostPort)
 	return uint32(port)
 }
 
-func removeLocalFakeintakeContainer(t *testing.T) error {
-	out, err := exec.Command("docker", "rm", "-f", localFakeintakeContainer).CombinedOutput()
+// pullImage pulls image into the Docker daemon. It waits for the pull to complete, draining the
+// progress stream, and returns the error the daemon reported in that stream, if any.
+func pullImage(ctx context.Context, docker *dockerclient.Client, image string) error {
+	pull, err := docker.ImagePull(ctx, image, dockerclient.ImagePullOptions{})
 	if err != nil {
-		return fmt.Errorf("removing the fakeintake container: %s", out)
+		return err
+	}
+	return pull.Wait(ctx)
+}
+
+// removeLocalFakeintakeContainer force-removes the fakeintake container, like `docker rm -f`: a
+// missing container is not an error. It doesn't use the test's context, canceled before cleanups.
+func removeLocalFakeintakeContainer(docker *dockerclient.Client) error {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	_, err := docker.ContainerRemove(ctx, localFakeintakeContainer, dockerclient.ContainerRemoveOptions{Force: true})
+	if err != nil && !cerrdefs.IsNotFound(err) {
+		return fmt.Errorf("removing the fakeintake container: %w", err)
 	}
 	return nil
 }
