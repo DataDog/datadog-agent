@@ -612,9 +612,11 @@ func start(log log.Component,
 	wg := sync.WaitGroup{}
 	// Autoscaler Controller Goroutine
 	if config.GetBool("external_metrics_provider.enabled") {
+		externalMetricsReadiness := health.RegisterReadiness("external-metrics-server")
+
 		// Start the k8s custom metrics server. This is a blocking call
 		wg.Go(func() {
-			errServ := custommetrics.RunServer(mainCtx, apiCl, dc)
+			errServ := custommetrics.RunServer(mainCtx, apiCl, dc, externalMetricsReadiness)
 			if errServ != nil {
 				pkglog.Errorf("Error in the External Metrics API Server: %v", errServ)
 			}

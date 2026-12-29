@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
@@ -52,8 +53,8 @@ type datadogProvider struct {
 	maxAge          int64
 }
 
-// NewDatadogProvider creates a Custom Metrics and External Metrics Provider.
-func NewDatadogProvider(ctx context.Context, client dynamic.Interface, mapper apimeta.RESTMapper, store Store) provider.ExternalMetricsProvider {
+// NewDatadogProvider creates a Custom Metrics and External Metrics Provider, and a channel closed once its store has been read.
+func NewDatadogProvider(ctx context.Context, client dynamic.Interface, mapper apimeta.RESTMapper, store Store) (provider.ExternalMetricsProvider, <-chan struct{}) {
 	maxAge := pkgconfigsetup.Datadog().GetInt64("external_metrics_provider.local_copy_refresh_rate")
 	d := &datadogProvider{
 		client: client,
@@ -61,11 +62,12 @@ func NewDatadogProvider(ctx context.Context, client dynamic.Interface, mapper ap
 		store:  store,
 		maxAge: maxAge,
 	}
-	go d.externalMetricsSetter(ctx)
-	return d
+	storeSynced := make(chan struct{})
+	go d.externalMetricsSetter(ctx, sync.OnceFunc(func() { close(storeSynced) }))
+	return d, storeSynced
 }
 
-func (p *datadogProvider) externalMetricsSetter(ctx context.Context) {
+func (p *datadogProvider) externalMetricsSetter(ctx context.Context, onStoreRead func()) {
 	log.Infof("Starting async loop to collect External Metrics")
 	ctxCancel, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -108,6 +110,7 @@ func (p *datadogProvider) externalMetricsSetter(ctx context.Context) {
 			p.externalMetrics = externalMetricsList
 			p.timestamp = metav1.Now().Unix()
 			p.isServing = true
+			onStoreRead()
 		}
 		select {
 		case <-ctxCancel.Done():
