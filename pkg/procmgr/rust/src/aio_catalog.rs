@@ -1910,6 +1910,13 @@ fn procmgr_all_in_one_exports_data_plane_marker_after_cont_init() {
             .unwrap();
         }
 
+        // The entrypoint also chmods the dedicated staging directory as root, and probes the
+        // default socket directory with a write, so both are redirected into the temp tree.
+        let dedicated_staging = root.path().join("dedicated-staging");
+        let socket_primary = root.path().join("procmgrd");
+        fs::create_dir(&socket_primary).unwrap();
+        let socket_fallback = root.path().join("run");
+
         let script = ENTRYPOINT_PROCMGR_ALL_IN_ONE
             .replace("/etc/cont-init.d", &hooks.to_string_lossy())
             .replace("/etc/services.d", &services.to_string_lossy())
@@ -1922,15 +1929,27 @@ fn procmgr_all_in_one_exports_data_plane_marker_after_cont_init() {
                 &binary.to_string_lossy(),
             )
             .replace(
+                "/var/run/datadog-procmgr-staging",
+                &dedicated_staging.to_string_lossy(),
+            )
+            .replace(
+                "/var/run/datadog-procmgrd",
+                &socket_primary.to_string_lossy(),
+            )
+            .replace("/opt/datadog-agent/run", &socket_fallback.to_string_lossy())
+            .replace(
                 "exec /opt/datadog-agent/embedded/bin/dd-procmgrd",
                 "env; exit 0",
             );
-        // A path that is not redirected would make the test read the host.
+        // A path that is not redirected would make the test read or write the host.
         for path in [
             "/etc/cont-init.d",
             "/etc/services.d",
             "/opt/datadog-agent/embedded/",
             "/opt/datadog-agent/processes.d/",
+            "/var/run/datadog-procmgr-staging",
+            "/var/run/datadog-procmgrd",
+            "/opt/datadog-agent/run",
         ] {
             assert!(!script.contains(path), "{path} is not redirected");
         }
@@ -1942,6 +1961,7 @@ fn procmgr_all_in_one_exports_data_plane_marker_after_cont_init() {
             .arg(&entrypoint)
             .env_remove("BASH_ENV")
             .env_remove("ENV")
+            .env_remove("DD_PM_SOCKET_PATH")
             // Always the opposite of the expected result, so the entrypoint has to replace it.
             .env(
                 "DOCKER_DD_DATA_PLANE_SUPERVISED",
