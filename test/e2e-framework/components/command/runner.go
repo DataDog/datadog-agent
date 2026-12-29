@@ -30,6 +30,9 @@ type Args struct {
 	Environment              pulumi.StringMap
 	RequirePasswordFromStdin bool
 	Sudo                     bool
+	// SecretStdout keeps the command's stdout out of the Pulumi logs, and stores it as a secret, for a
+	// command that prints credentials (e.g. a kubeconfig).
+	SecretStdout bool
 	// Only used for local commands
 	LocalAssetPaths pulumi.StringArrayInput
 	LocalDir        pulumi.StringInput
@@ -75,6 +78,7 @@ func toLocalCommandArgs(cmdArgs RunnerCommandArgs, config RunnerConfiguration, o
 		// Keep the last output out of the environment: exec fails with
 		// E2BIG on a string over 128 KiB.
 		AddPreviousOutputInEnv: pulumi.Bool(false),
+		Logging:                localLogging(args.SecretStdout),
 	}, nil
 }
 
@@ -96,7 +100,32 @@ func toRemoteCommandArgs(cmdArgs RunnerCommandArgs, config RunnerConfiguration, 
 		// Keep the last output out of the environment: sshd drops the
 		// connection on a packet over 256 KiB.
 		AddPreviousOutputInEnv: pulumi.Bool(false),
+		Logging:                remoteLogging(args.SecretStdout),
 	}, nil
+}
+
+// remoteLogging and localLogging log only the stderr of a command with a secret stdout, and
+// otherwise leave the provider's default (stdout and stderr), so that existing commands don't change.
+func remoteLogging(secretStdout bool) remote.LoggingPtrInput {
+	if secretStdout {
+		return remote.LoggingStderr
+	}
+	return nil
+}
+
+func localLogging(secretStdout bool) local.LoggingPtrInput {
+	if secretStdout {
+		return local.LoggingStderr
+	}
+	return nil
+}
+
+// secretStdoutOptions stores the stdout of a command that prints credentials as a Pulumi secret.
+func secretStdoutOptions(args RunnerCommandArgs) []pulumi.ResourceOption {
+	if args.Arguments().SecretStdout {
+		return []pulumi.ResourceOption{pulumi.AdditionalSecretOutputs([]string{"stdout"})}
+	}
+	return nil
 }
 
 // ignoreAddPreviousOutputInEnv leaves existing commands alone: a change to the
@@ -237,6 +266,7 @@ func (r *RemoteRunner) Command(name string, args RunnerCommandArgs, opts ...pulu
 	}
 
 	opts = utils.MergeOptions(opts, ignoreAddPreviousOutputInEnv)
+	opts = utils.MergeOptions(opts, secretStdoutOptions(args)...)
 	cmd, err := remote.NewCommand(r.e.Ctx(), r.namer.ResourceName("cmd", name), remoteArgs, utils.MergeOptions(r.options, opts...)...)
 
 	if err != nil {
@@ -301,6 +331,7 @@ func (r *LocalRunner) OsCommand() OSCommand {
 
 func (r *LocalRunner) Command(name string, args RunnerCommandArgs, opts ...pulumi.ResourceOption) (Command, error) {
 	opts = utils.MergeOptions[pulumi.ResourceOption](opts, r.e.WithProviders(config.ProviderCommand), ignoreAddPreviousOutputInEnv)
+	opts = utils.MergeOptions(opts, secretStdoutOptions(args)...)
 	localArgs, err := toLocalCommandArgs(args, r.config, r.osCommand)
 	if err != nil {
 		return nil, err

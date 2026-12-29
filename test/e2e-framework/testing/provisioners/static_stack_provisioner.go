@@ -7,14 +7,9 @@ package provisioners
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
-	"reflect"
-	"strings"
-
-	"github.com/DataDog/datadog-agent/test/e2e-framework/components"
 )
 
 const (
@@ -82,7 +77,7 @@ const (
 // those helpers carry no [components.Importable] fields themselves.
 //
 //	// OK — CoverageBase is a value embed with no Importable fields.
-//	// wireEnv skips it and still finds RemoteHost, FakeIntake, Agent, Updater.
+//	// wireStaticEnv skips it and still finds RemoteHost, FakeIntake, Agent, Updater.
 //	type Host struct {
 //	    CoverageBase                      // skipped (Struct, not Ptr)
 //	    RemoteHost *components.RemoteHost // → key "remoteHost"
@@ -92,7 +87,7 @@ const (
 //	}
 //
 // Embedding another environment struct by value does NOT work: its component
-// pointer fields are invisible to wireEnv because Go reflection reports only
+// pointer fields are invisible to wireStaticEnv because Go reflection reports only
 // the direct (non-promoted) fields at the outermost level.
 //
 //	// NOT OK — RemoteHost, FakeIntake, Agent, Updater inside Host are never seen.
@@ -109,7 +104,7 @@ const (
 // environment types such as [environments.Kubernetes], and no Pulumi provisioner
 // code needs to change.
 type StaticStackProvisioner[Env any] struct {
-	id       string
+	JSONStackProvisioner[Env]
 	filePath string
 }
 
@@ -119,111 +114,28 @@ var _ TypedProvisioner[any] = &StaticStackProvisioner[any]{}
 // Pass an empty id to use the default ("static-stack").
 // filePath must be the path to a single JSON descriptor file.
 func NewStaticStackProvisioner[Env any](id string, filePath string) *StaticStackProvisioner[Env] {
-	if id == "" {
-		id = staticStackProvisionerDefaultID
-	}
 	return &StaticStackProvisioner[Env]{
-		id:       id,
-		filePath: filePath,
+		JSONStackProvisioner: *NewStaticStackProvisionerFromJSON[Env](id, nil),
+		filePath:             filePath,
 	}
 }
 
-// ID returns the provisioner's identifier.
-func (fp *StaticStackProvisioner[Env]) ID() string {
-	return fp.id
-}
-
-// ProvisionEnv reads the JSON file, expands its top-level keys into [RawResources],
-// and wires the matching fields in *env.
-func (fp *StaticStackProvisioner[Env]) ProvisionEnv(_ context.Context, _ string, _ io.Writer, env *Env) (RawResources, error) {
-	resources, err := fp.readResources()
-	if err != nil {
-		return nil, err
-	}
-
-	if err := fp.wireEnv(env, resources); err != nil {
-		return nil, err
-	}
-
-	return resources, nil
-}
-
-// Destroy is a no-op for the StaticStackProvisioner.
-func (fp *StaticStackProvisioner[Env]) Destroy(context.Context, string, io.Writer) error {
-	return nil
-}
-
-// readResources reads the single JSON file and expands its top-level keys into
-// separate RawResources entries.  Keys prefixed with "_" are ignored.
-func (fp *StaticStackProvisioner[Env]) readResources() (RawResources, error) {
-	fmt.Printf("Reading file: %s\n", fp.filePath)
+// ProvisionEnv reads the JSON descriptor and delegates resource mapping and
+// environment wiring to the embedded JSONStackProvisioner.
+func (fp *StaticStackProvisioner[Env]) ProvisionEnv(ctx context.Context, stackName string, logger io.Writer, env *Env) (RawResources, error) {
+	// On stderr: stdout may carry the caller's own output, e.g. a JSON report.
+	fmt.Fprintf(os.Stderr, "Reading file: %s\n", fp.filePath)
 	data, err := os.ReadFile(fp.filePath)
 	if err != nil {
 		return nil, fmt.Errorf("reading %s: %w", fp.filePath, err)
 	}
 
-	var topLevel map[string]json.RawMessage
-	if err := json.Unmarshal(data, &topLevel); err != nil {
-		return nil, fmt.Errorf("parsing %s: %w", fp.filePath, err)
-	}
-
-	resources := make(RawResources, len(topLevel))
-	for key, value := range topLevel {
-		if strings.HasPrefix(key, "_") {
-			continue // skip metadata fields (e.g. _source)
-		}
-		resources[key] = []byte(value)
+	// Keep file contents local to this call so concurrent reads do not share mutable data.
+	base := fp.JSONStackProvisioner
+	base.data = data
+	resources, err := base.ProvisionEnv(ctx, stackName, logger, env)
+	if err != nil {
+		return nil, fmt.Errorf("loading %s: %w", fp.filePath, err)
 	}
 	return resources, nil
-}
-
-// wireEnv iterates over the exported fields of *Env.  For each field that
-// implements [components.Importable] it resolves a resource key (see the
-// [StaticStackProvisioner] type-level doc for the full naming rules) and then:
-//   - match found: calls SetKey so that BuildEnvFromResources can locate and
-//     unmarshal the payload.
-//   - no match: sets the field to nil so that BuildEnvFromResources skips it
-//     without error.
-func (fp *StaticStackProvisioner[Env]) wireEnv(env *Env, resources RawResources) error {
-	importableType := reflect.TypeOf((*components.Importable)(nil)).Elem()
-
-	envValue := reflect.ValueOf(env).Elem()
-	envType := envValue.Type()
-
-	for i := range envType.NumField() {
-		field := envType.Field(i)
-		if !field.IsExported() {
-			continue
-		}
-
-		fieldValue := envValue.Field(i)
-
-		// Only handle pointer-to-struct fields (all component types are pointers).
-		if fieldValue.Kind() != reflect.Ptr {
-			continue
-		}
-
-		if !field.Type.Implements(importableType) {
-			continue
-		}
-
-		// Derive the canonical resource key: prefer the `import` tag, fall back
-		// to the field name with its first letter lowercased.
-		key := field.Tag.Get("import")
-		if key == "" {
-			name := field.Name
-			key = strings.ToLower(name[:1]) + name[1:]
-		}
-
-		if _, found := resources[key]; found {
-			if fieldValue.IsNil() {
-				fieldValue.Set(reflect.New(field.Type.Elem()))
-			}
-			fieldValue.Interface().(components.Importable).SetKey(key)
-		} else {
-			// Mark the component as not provisioned so BuildEnvFromResources skips it.
-			fieldValue.Set(reflect.Zero(field.Type))
-		}
-	}
-	return nil
 }

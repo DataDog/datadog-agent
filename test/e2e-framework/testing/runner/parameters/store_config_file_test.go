@@ -67,6 +67,10 @@ func Test_NewConfigFileStore(t *testing.T) {
 	value, err = store.Get(ExtraResourcesTags)
 	assert.NoError(t, err)
 	assert.Equal(t, "team:miyazaki", value)
+
+	value, err = store.Get(PulumiPassword)
+	assert.ErrorIs(t, err, ParameterNotFoundError{key: PulumiPassword})
+	assert.Empty(t, value)
 }
 
 func Test_NewConfigFileStoreNoAWSAccount(t *testing.T) {
@@ -95,4 +99,27 @@ func Test_NewConfigFileStoreNoAWSAccount(t *testing.T) {
 
 	_, err = store.Get(APPKey)
 	assert.Error(t, err)
+}
+
+// A legacy YAML passphrase must never become a fallback for the secret store.
+func TestPulumiPassphraseIgnoresConfigFile(t *testing.T) {
+	configPath := path.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(configPath, []byte("configParams:\n  pulumi:\n    passphrase: legacy-test-only-passphrase\n"), 0o600))
+	configStore, err := NewConfigFileStore(configPath)
+	require.NoError(t, err)
+	value, err := configStore.Get(PulumiPassword)
+	require.ErrorIs(t, err, ParameterNotFoundError{key: PulumiPassword})
+	assert.Empty(t, value)
+
+	// Exercise the same cascade as the local runner profile, without mocks.
+	store := NewCascadingStore(NewEnvStore("E2E_"), configStore)
+	t.Setenv("E2E_PULUMI_PASSWORD", "environment-test-only-passphrase")
+	value, err = store.Get(PulumiPassword)
+	require.NoError(t, err)
+	assert.Equal(t, "environment-test-only-passphrase", value)
+
+	require.NoError(t, os.Unsetenv("E2E_PULUMI_PASSWORD"))
+	value, err = store.Get(PulumiPassword)
+	require.ErrorIs(t, err, ParameterNotFoundError{key: PulumiPassword})
+	assert.Empty(t, value)
 }

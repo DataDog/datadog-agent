@@ -181,6 +181,8 @@ func NewKindClusterWithConfig(env config.Env, vm *remote.Host, name, kubeVersion
 			commonEnvironment.CommonNamer().ResourceName("kind-kubeconfig"),
 			&command.Args{
 				Create: pulumi.Sprintf("%s get kubeconfig --name %s", kindBinary, kindClusterName),
+				// It holds the cluster admin's private key.
+				SecretStdout: true,
 			},
 			utils.MergeOptions(opts, utils.PulumiDependsOn(createCluster))...,
 		)
@@ -260,6 +262,8 @@ func NewLocalKindClusterWithConfig(env config.Env, name string, kubeVersion stri
 			commonEnvironment.CommonNamer().ResourceName("kind-kubeconfig"),
 			&command.Args{
 				Create: pulumi.Sprintf("kind get kubeconfig --name %s", kindClusterName),
+				// It holds the cluster admin's private key.
+				SecretStdout: true,
 				// The cluster ID is a trigger because a new cluster has a new API server port and certificates.
 				Triggers: pulumi.Array{cluster.ID()},
 			},

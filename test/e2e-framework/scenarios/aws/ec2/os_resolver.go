@@ -8,6 +8,7 @@ package ec2
 import (
 	"errors"
 	"fmt"
+	stdos "os"
 	"strings"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/command"
@@ -97,7 +98,8 @@ func resolveOS(e aws.Environment, vmArgs *vmArgs) (*amiInformation, error) {
 			}
 		}
 	}
-	fmt.Printf("Using AMI %s\n for stack %s\n", vmArgs.ami, e.Ctx().Stack())
+	// On stderr: the program can run in the process of a command whose stdout is its report.
+	fmt.Fprintf(stdos.Stderr, "Using AMI %s for stack %s\n", vmArgs.ami, e.Ctx().Stack())
 
 	defaultUser, ok := defaultUsers[vmArgs.osInfo.Flavor]
 	if !ok {

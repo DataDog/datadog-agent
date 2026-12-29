@@ -229,6 +229,9 @@ and the standalone driver — keep them in sync.
 Reference consumer: `cmd/ai-sandbox/main.go` (provisions a host, runs an AI agent on it,
 retrieves a directory), wrapped by the `dda inv ai-sandbox.run` invoke task.
 
+`kindvm.RunWithEnv` also exports its VM
+when the environment implements `RemoteHostOutput()`.
+
 ## GCP authentication
 
 GCP provisioning uses ADC, while generated GKE kubeconfigs use the active gcloud

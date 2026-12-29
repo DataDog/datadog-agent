@@ -6,6 +6,7 @@
 package provisioners
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -119,21 +120,37 @@ func (pp *PulumiProvisioner[Env]) ProvisionEnv(ctx context.Context, stackName st
 	return resources, nil
 }
 
-// dumpRawResources renders resources for logging. For any key marked secret in secretKeys,
-// only the "password" field is redacted so Pulumi secrets (e.g. the Windows admin password)
-// never appear in plain text in CI/test logs, while the rest of the resource (address,
-// username, port, ...) stays visible. The real values are still returned via RawResources
-// for in-process use.
+// dumpRawResources renders resources for logging. It redacts "password" fields
+// from outputs marked secret in secretKeys and "kubeConfig" fields from every
+// output, regardless of its Pulumi secret status. Other resource fields remain
+// visible. The original values are returned via RawResources for in-process use.
 func dumpRawResources(resources RawResources, secretKeys map[string]bool) string {
 	var builder strings.Builder
 	for key, value := range resources {
 		if secretKeys[key] {
-			fmt.Fprintf(&builder, "%s: %s\n", key, redactPassword(value))
+			fmt.Fprintf(&builder, "%s: %s\n", key, redactFieldsDeep(redactPassword(value), credentialFields))
 			continue
+		}
+		if mentionsAny(value, credentialFields) {
+			value = redactFieldsDeep(value, credentialFields)
 		}
 		fmt.Fprintf(&builder, "%s: %s\n", key, value)
 	}
 	return builder.String()
+}
+
+// credentialFields are redacted from the logs whether or not their output is a Pulumi secret: a
+// kubeconfig, e.g. of a kind cluster, holds the cluster admin's private key.
+var credentialFields = map[string]bool{"kubeConfig": true}
+
+// mentionsAny returns whether raw has one of fields as a key, so that the others are logged as they are.
+func mentionsAny(raw []byte, fields map[string]bool) bool {
+	for f := range fields {
+		if bytes.Contains(raw, []byte(`"`+f+`"`)) {
+			return true
+		}
+	}
+	return false
 }
 
 // redactPassword replaces every "password" field found anywhere in a marshalled resource,
@@ -145,21 +162,23 @@ func redactPassword(raw []byte) []byte {
 	if err := json.Unmarshal(raw, &top); err != nil {
 		return []byte("[secret value redacted from logs]")
 	}
-	return redactPasswordDeep(raw)
+	return redactFieldsDeep(raw, passwordFields)
 }
 
-// redactPasswordDeep walks a JSON value, replacing any "password" object field with a
+var passwordFields = map[string]bool{"password": true}
+
+// redactFieldsDeep walks a JSON value, replacing any object field named in fields with a
 // placeholder at every nesting level. Values that aren't objects/arrays (or that fail to
 // re-marshal) are returned unchanged.
-func redactPasswordDeep(raw json.RawMessage) json.RawMessage {
+func redactFieldsDeep(raw json.RawMessage, fields map[string]bool) json.RawMessage {
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &obj); err == nil {
 		for k, v := range obj {
-			if k == "password" {
+			if fields[k] {
 				obj[k] = json.RawMessage(`"[redacted]"`)
 				continue
 			}
-			obj[k] = redactPasswordDeep(v)
+			obj[k] = redactFieldsDeep(v, fields)
 		}
 		marshalled, err := json.MarshalIndent(obj, "", "\t")
 		if err != nil {
@@ -171,7 +190,7 @@ func redactPasswordDeep(raw json.RawMessage) json.RawMessage {
 	var arr []json.RawMessage
 	if err := json.Unmarshal(raw, &arr); err == nil {
 		for i, v := range arr {
-			arr[i] = redactPasswordDeep(v)
+			arr[i] = redactFieldsDeep(v, fields)
 		}
 		marshalled, err := json.MarshalIndent(arr, "", "\t")
 		if err != nil {
