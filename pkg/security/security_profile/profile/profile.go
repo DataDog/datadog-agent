@@ -532,12 +532,12 @@ func (p *Profile) RecordVersionEditedLocked(imageTag string) {
 }
 
 // dumpHeaderForImageTagLocked returns the header of the activity dump of one image tag: the service and the tags of
-// the workloads of the image tag.
+// the version plus the instance tags of its currently running instances.
 func (p *Profile) dumpHeaderForImageTagLocked(imageTag string) ActivityDumpHeader {
 	header := p.Header
 	header.Service = p.serviceForImageTagLocked(imageTag)
-	if ctx, ok := p.versionContexts[imageTag]; ok {
-		header.DDTags = strings.Join(ctx.Tags, ",")
+	if tags, ok := p.versionTagsLocked(imageTag); ok {
+		header.DDTags = strings.Join(tags, ",")
 	} else {
 		header.DDTags = ""
 	}
@@ -809,8 +809,9 @@ func (p *Profile) GetTags() []string {
 	return tags
 }
 
-// GetDumpTags returns the tags sent with a dump of the profile: the tags of each version
-// context, each distinct tag once.
+// GetDumpTags returns the tags sent with a dump of the profile: the tags of each retained
+// version context plus the instance tags of currently running instances attached to those
+// versions, each distinct tag once.
 func (p *Profile) GetDumpTags() []string {
 	p.Lock()
 	defer p.Unlock()
@@ -823,6 +824,15 @@ func (p *Profile) getDumpTags() []string {
 	for _, ctx := range p.getTimeOrderedVersionContexts() {
 		tags = appendMissingTags(tags, ctx.Tags)
 	}
+	p.InstancesLock.Lock()
+	for _, inst := range p.Instances {
+		inst.RLock()
+		if _, ok := p.versionContexts[inst.Selector.Tag]; ok {
+			tags = appendMissingTags(tags, inst.Tags)
+		}
+		inst.RUnlock()
+	}
+	p.InstancesLock.Unlock()
 	return tags
 }
 
@@ -976,16 +986,34 @@ func (p *Profile) GetVersionContext(imageTag string) (*VersionContext, bool) {
 	return ctx, ok
 }
 
-// GetVersionContextTags returns the tags of the given version if any. They grow as new workloads are seen.
+// GetVersionContextTags returns a copy of the tags of the given version if any, including the
+// instance tags of currently running instances attached to that version.
 func (p *Profile) GetVersionContextTags(imageTag string) ([]string, bool) {
 	p.Lock()
 	defer p.Unlock()
 
+	return p.versionTagsLocked(imageTag)
+}
+
+// versionTagsLocked returns a fresh slice with the persisted version tags of imageTag
+// followed by the instance tags of all currently running instances attached to imageTag,
+// each distinct tag once. Callers must hold p.Lock() and must not hold p.InstancesLock.
+func (p *Profile) versionTagsLocked(imageTag string) ([]string, bool) {
 	ctx, ok := p.versionContexts[imageTag]
 	if !ok {
 		return nil, false
 	}
-	return ctx.Tags, true
+	tags := slices.Clone(ctx.Tags)
+	p.InstancesLock.Lock()
+	for _, inst := range p.Instances {
+		inst.RLock()
+		if inst.Selector.Tag == imageTag {
+			tags = appendMissingTags(tags, inst.Tags)
+		}
+		inst.RUnlock()
+	}
+	p.InstancesLock.Unlock()
+	return tags, true
 }
 
 // ShortImage returns the cached workload short_image, or empty if none was learned.

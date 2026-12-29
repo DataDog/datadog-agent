@@ -8,9 +8,16 @@
 package profile
 
 import (
+	"bytes"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	adprotov1 "github.com/DataDog/agent-payload/v5/cws/dumpsv1"
+	cgroupModel "github.com/DataDog/datadog-agent/pkg/security/resolvers/cgroup/model"
+	"github.com/DataDog/datadog-agent/pkg/security/resolvers/tags"
 )
 
 func TestIsInstanceTag(t *testing.T) {
@@ -100,4 +107,77 @@ func TestVersionContextAddTagsFiltersInstanceTags(t *testing.T) {
 	ctx.AddTags([]string{"pod_name:nginx-2", "container_id:cid-2", "kube_job:job-99"})
 	assert.ElementsMatch(t, []string{"image_name:nginx", "image_tag:1.27", "service:web"}, ctx.Tags)
 	assert.Equal(t, seqAfterInitial, ctx.editSeq, "instance-only tags must not mark the version as edited")
+}
+
+func TestSecurityProfileProtoFiltersInstanceTagsOnSaveAndLoad(t *testing.T) {
+	selector := cgroupModel.WorkloadSelector{Image: "gcr.io/org/emissary", Tag: "*"}
+
+	t.Run("save never writes instance tags to disk", func(t *testing.T) {
+		p := New(WithWorkloadSelector(selector))
+		p.EnsureVersion("1.0", []string{
+			"image_name:gcr.io/org/emissary",
+			"short_image:emissary",
+			"image_tag:1.0",
+			"pod_name:emissary-1",
+			"container_id:cid-1",
+		}, 4)
+		// Even if an instance is running or ctx.Tags was mutated directly, disk encoding strips instance tags.
+		p.versionContexts["1.0"].Tags = append(p.versionContexts["1.0"].Tags, "pod_name:direct-inject")
+		p.Instances = append(p.Instances, &tags.Workload{
+			Selector: cgroupModel.WorkloadSelector{Image: selector.Image, Tag: "1.0"},
+			Tags:     []string{"pod_name:emissary-1", "container_id:cid-1"},
+		})
+
+		buf, err := p.EncodeSecurityProfileProtobuf()
+		require.NoError(t, err)
+
+		var raw adprotov1.SecurityProfile
+		require.NoError(t, raw.UnmarshalVT(buf.Bytes()))
+		require.Contains(t, raw.ProfileContexts, "1.0")
+		assert.ElementsMatch(t, []string{
+			"image_name:gcr.io/org/emissary",
+			"short_image:emissary",
+			"image_tag:1.0",
+		}, raw.ProfileContexts["1.0"].Tags)
+	})
+
+	t.Run("load strips instance tags from legacy bloated profiles", func(t *testing.T) {
+		legacyTags := []string{
+			"image_name:gcr.io/org/emissary",
+			"short_image:emissary",
+			"image_tag:1.0",
+			"env:prod",
+		}
+		for i := range 1000 {
+			legacyTags = append(legacyTags,
+				fmt.Sprintf("pod_name:emissary-%d", i),
+				fmt.Sprintf("container_id:cid-%d", i),
+				fmt.Sprintf("kube_replica_set:emissary-rs-%d", i),
+			)
+		}
+
+		legacyProto := &adprotov1.SecurityProfile{
+			Selector: cgroupModel.WorkloadSelectorToProto(&selector),
+			ProfileContexts: map[string]*adprotov1.ProfileContext{
+				"1.0": {
+					Tags: legacyTags,
+				},
+			},
+		}
+		raw, err := legacyProto.MarshalVT()
+		require.NoError(t, err)
+
+		loaded := New(WithWorkloadSelector(selector))
+		require.NoError(t, loaded.DecodeSecurityProfileProtobuf(bytes.NewReader(raw)))
+
+		ctx, ok := loaded.GetVersionContext("1.0")
+		require.True(t, ok)
+		assert.ElementsMatch(t, []string{
+			"image_name:gcr.io/org/emissary",
+			"short_image:emissary",
+			"image_tag:1.0",
+			"env:prod",
+		}, ctx.Tags)
+		assert.Equal(t, "emissary", loaded.ShortImage())
+	})
 }

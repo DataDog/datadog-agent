@@ -293,7 +293,7 @@ func profileToSecDumpProtoForImageTag(p *Profile, imageTag string) *adprotov1.Se
 	if ctx, ok := p.versionContexts[imageTag]; ok {
 		metadata.Start = time.Unix(0, int64(ctx.FirstSeenNano))
 		metadata.End = time.Unix(0, int64(ctx.LastEditNano))
-		tags = slices.Clone(ctx.Tags)
+		tags, _ = p.versionTagsLocked(imageTag)
 		syscalls = slices.Clone(ctx.Syscalls)
 	}
 
@@ -470,13 +470,14 @@ func profileToSecurityProfileProtoForImageTag(p *Profile, imageTag string) (*adp
 			continue
 		}
 		syscalls := ctx.Syscalls
+		persistedTags := FilterOutInstanceTags(ctx.Tags)
 
 		outCtx := &adprotov1.ProfileContext{
 			FirstSeen:      ctx.FirstSeenNano,
 			LastSeen:       ctx.LastSeenNano,
 			EventTypeState: make(map[uint32]*adprotov1.EventTypeState),
 			Syscalls:       make([]uint32, len(syscalls)),
-			Tags:           make([]string, len(ctx.Tags)),
+			Tags:           persistedTags,
 		}
 		for evtType, evtState := range ctx.EventTypeState {
 			outCtx.EventTypeState[uint32(evtType)] = &adprotov1.EventTypeState{
@@ -485,7 +486,6 @@ func profileToSecurityProfileProtoForImageTag(p *Profile, imageTag string) (*adp
 			}
 		}
 		copy(outCtx.Syscalls, syscalls)
-		copy(outCtx.Tags, ctx.Tags)
 		output.ProfileContexts[key] = outCtx
 	}
 
@@ -530,7 +530,7 @@ func protoToSecurityProfile(output *Profile, input *adprotov1.SecurityProfile) {
 			LastEditNano:   ctx.LastSeen,
 			EventTypeState: make(map[model.EventType]*EventTypeState),
 			Syscalls:       make([]uint32, len(ctx.Syscalls)),
-			Tags:           make([]string, len(ctx.Tags)),
+			Tags:           FilterOutInstanceTags(ctx.Tags),
 		}
 		for evtType, evtState := range ctx.EventTypeState {
 			outCtx.EventTypeState[model.EventType(evtType)] = &EventTypeState{
@@ -539,7 +539,6 @@ func protoToSecurityProfile(output *Profile, input *adprotov1.SecurityProfile) {
 			}
 		}
 		copy(outCtx.Syscalls, ctx.Syscalls)
-		copy(outCtx.Tags, ctx.Tags)
 		output.learnShortImage(outCtx.Tags)
 		output.versionContexts[key] = outCtx
 	}
