@@ -185,7 +185,7 @@ func (fp *StaticStackProvisioner[Env]) readResources() (RawResources, error) {
 //   - no match: sets the field to nil so that BuildEnvFromResources skips it
 //     without error.
 func (fp *StaticStackProvisioner[Env]) wireEnv(env *Env, resources RawResources) error {
-	importableType := reflect.TypeOf((*components.Importable)(nil)).Elem()
+	importableType := reflect.TypeFor[components.Importable]()
 
 	envValue := reflect.ValueOf(env).Elem()
 	envType := envValue.Type()
@@ -199,7 +199,7 @@ func (fp *StaticStackProvisioner[Env]) wireEnv(env *Env, resources RawResources)
 		fieldValue := envValue.Field(i)
 
 		// Only handle pointer-to-struct fields (all component types are pointers).
-		if fieldValue.Kind() != reflect.Ptr {
+		if fieldValue.Kind() != reflect.Pointer {
 			continue
 		}
 

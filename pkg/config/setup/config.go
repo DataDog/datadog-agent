@@ -822,7 +822,7 @@ func sanitizeDataPlaneConfig(config pkgconfigmodel.Config, goos string, envLooku
 
 	switch {
 	case goos == "linux", goos == "darwin", goos == "aix":
-		defaultDataPlaneWhenNotRunnable(config, dataPlaneInstalled)
+		defaultDataPlaneWhenNotRunnable(config, envLookup, dataPlaneInstalled)
 		return
 	case goos == "windows":
 		if config.GetBool("process_manager.enabled") {
@@ -832,7 +832,7 @@ func sanitizeDataPlaneConfig(config pkgconfigmodel.Config, goos string, envLooku
 			if config.GetSource(DataPlaneEnabled) == pkgconfigmodel.SourceAgentRuntime {
 				config.UnsetForSource(DataPlaneEnabled, pkgconfigmodel.SourceAgentRuntime)
 			}
-			defaultDataPlaneWhenNotRunnable(config, dataPlaneInstalled)
+			defaultDataPlaneWhenNotRunnable(config, envLookup, dataPlaneInstalled)
 			return
 		}
 		if dataPlaneExplicitlyEnabled(config) {
@@ -863,19 +863,28 @@ func SanitizeDataPlaneConfig(config pkgconfigmodel.Config) {
 // dataPlaneBinaryOnDisk is a variable so tests can simulate an installed binary.
 var dataPlaneBinaryOnDisk = dataPlaneBinaryInstalled
 
+// dataPlaneSupervisedEnvVar is set by the container entrypoints that start ADP
+// next to the core Agent. Like DOCKER_DD_AGENT, it has no DD_ prefix so it is
+// not read as a config setting.
+const dataPlaneSupervisedEnvVar = "DOCKER_DD_DATA_PLANE_SUPERVISED"
+
 // defaultDataPlaneWhenNotRunnable turns the data_plane.enabled default off when
 // no supervisor will run ADP next to this core Agent (e.g. when ADP isn't
-// packaged like IoT agent), or when ADP couldn't get its configuration from
-// this core Agent because the remote agent registry is disabled.
+// packaged like IoT agent, or a container runs only the core Agent), or when
+// ADP couldn't get its configuration from this core Agent because the remote
+// agent registry is disabled.
 //
 // Changed at SourceDefault so that it can be overridden.
-func defaultDataPlaneWhenNotRunnable(config pkgconfigmodel.Config, dataPlaneInstalled func() bool) {
+func defaultDataPlaneWhenNotRunnable(config pkgconfigmodel.Config, envLookup func(string) string, dataPlaneInstalled func() bool) {
 	if config.GetSource(DataPlaneEnabled) != pkgconfigmodel.SourceDefault {
 		return
 	}
+	// Same test as pkgconfigenv.IsContainerized, through envLookup so tests can drive it.
+	containerized := envLookup("DOCKER_DD_AGENT") != ""
+	supervised := !containerized || envLookup(dataPlaneSupervisedEnvVar) == "true"
 	// ADP registers with the registry to subscribe to the config stream, so it
 	// can't start without it.
-	if config.GetBool("remote_agent.registry.enabled") && dataPlaneInstalled() {
+	if supervised && config.GetBool("remote_agent.registry.enabled") && dataPlaneInstalled() {
 		return
 	}
 	config.Set(DataPlaneEnabled, false, pkgconfigmodel.SourceDefault)

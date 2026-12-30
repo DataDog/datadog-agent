@@ -263,10 +263,8 @@ func (c *collector) handleImageEvent(ctx context.Context, containerdEvent *conta
 				Type:   workloadmeta.EventTypeUnset,
 				Source: workloadmeta.SourceRuntime,
 				Entity: &workloadmeta.ContainerImageMetadata{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindContainerImageMetadata,
-						ID:   imageID,
-					},
+					Kind: workloadmeta.KindContainerImageMetadata,
+					ID:   imageID,
 				},
 			},
 		})
@@ -312,14 +310,10 @@ func (c *collector) createOrUpdateImageMetadata(ctx context.Context,
 	}
 
 	wlmImage := workloadmeta.ContainerImageMetadata{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainerImageMetadata,
-			ID:   manifest.Config.Digest.String(),
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      img.Name(),
-			Namespace: namespace,
-		},
+		Kind:      workloadmeta.KindContainerImageMetadata,
+		ID:        manifest.Config.Digest.String(),
+		Name:      img.Name(),
+		Namespace: namespace,
 		MediaType: manifest.MediaType,
 		SizeBytes: totalSizeBytes,
 	}

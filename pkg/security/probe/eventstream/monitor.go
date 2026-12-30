@@ -659,8 +659,10 @@ func (pbm *Monitor) collectAndSendKernelStats(client statsd.ClientInterface) err
 
 			// The capacity of ring buffer has to be a power of 2 and a multiple of 4096,
 			// the cardinality is low so we use it as a tag.
-			tags := []string{pbm.config.StatsTagsCardinality, mapNameTag, units.ToString(int64(statsMap.ebpfRingBufferMap.capacity), 1024, "", "M")}
-			if err := client.Gauge(metrics.MetricPerfBufferBytesInUse, float64(ringUsage*100/statsMap.ebpfRingBufferMap.capacity), tags, 1.0); err != nil {
+			capacity := statsMap.ebpfRingBufferMap.capacity
+			inUsePct := min((ringUsage*100+capacity/2)/capacity, 100)
+			tags := []string{pbm.config.StatsTagsCardinality, mapNameTag, units.ToString(int64(capacity), 1024, "", "M")}
+			if err := client.Gauge(metrics.MetricPerfBufferBytesInUse, float64(inUsePct), tags, 1.0); err != nil {
 				return err
 			}
 		}

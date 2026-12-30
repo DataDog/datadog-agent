@@ -229,21 +229,17 @@ func (ext *ddExtension) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 	envvars := getEnvironmentAsMap()
 
 	resp := extensionTypes.Response{
-		BuildInfoResponse: extensionTypes.BuildInfoResponse{
-			AgentVersion:     version.AgentVersion,
-			AgentCommand:     ext.info.Command,
-			AgentDesc:        ext.info.Description,
-			ExtensionVersion: ext.info.Version,
-			BYOC:             ext.byoc,
-		},
-		ConfigResponse: extensionTypes.ConfigResponse{
-			CustomerConfig:        ext.configStore.getProvidedConf(),
-			RuntimeConfig:         ext.configStore.getEnhancedConf(),
-			RuntimeOverrideConfig: "", // TODO: support RemoteConfig
-			EnvConfig:             ext.configStore.getEnvConf(),
-		},
-		DebugSourceResponse: ext.debug,
-		Environment:         envvars,
+		AgentVersion:          version.AgentVersion,
+		AgentCommand:          ext.info.Command,
+		AgentDesc:             ext.info.Description,
+		ExtensionVersion:      ext.info.Version,
+		BYOC:                  ext.byoc,
+		CustomerConfig:        ext.configStore.getProvidedConf(),
+		RuntimeConfig:         ext.configStore.getEnhancedConf(),
+		RuntimeOverrideConfig: "", // TODO: support RemoteConfig
+		EnvConfig:             ext.configStore.getEnvConf(),
+		DebugSourceResponse:   ext.debug,
+		Environment:           envvars,
 	}
 
 	j, err := json.MarshalIndent(resp, "", "  ")

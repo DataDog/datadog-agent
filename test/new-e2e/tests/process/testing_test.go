@@ -79,12 +79,11 @@ func TestUnmarshalManualProcessCheckWithoutServiceDiscovery(t *testing.T) {
 func TestFilterProcessPayloadsByECSCluster(t *testing.T) {
 	const clusterName = "ci-2257835388-ecs-fargate"
 	newPayload := func(hostname string, tags ...string) *aggregator.ProcessPayload {
-		return &aggregator.ProcessPayload{CollectorProc: agentmodel.CollectorProc{
+		return &aggregator.ProcessPayload{
 			HostName: hostname,
 			Containers: []*agentmodel.Container{
 				{Tags: tags},
-			},
-		}}
+			}}
 	}
 
 	// Other suites can run stress-ng too, and other Fargate tasks have the same hostname prefix.

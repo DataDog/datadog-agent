@@ -10,6 +10,7 @@ package stream
 import (
 	"bytes"
 	"fmt"
+	"math/rand/v2"
 	"strings"
 	"testing"
 
@@ -137,6 +138,11 @@ func TestCompressorAddItemErrCodeWithEmptyCompressor(t *testing.T) {
 				checkAddItemErrCode(1110, 1129, 1098)
 				checkAddItemErrCode(11100, 11119, 11085)
 			})
+
+			// CompressBound(64) is small, but CompressBound(64+len(footer)) is not.
+			t.Run("Item at the small CompressBound limit", func(_ *testing.T) {
+				checkAddItemErrCode(300, 1000, 64)
+			})
 		})
 	}
 }
@@ -176,7 +182,7 @@ func TestMaxCompressedSizePayload(t *testing.T) {
 		kind           string
 		maxPayloadSize int
 	}{
-		"zlib": {kind: compression.ZlibKind, maxPayloadSize: 27},
+		"zlib": {kind: compression.ZlibKind, maxPayloadSize: 32},
 		"zstd": {kind: compression.ZstdKind, maxPayloadSize: 90},
 	}
 	logger := logmock.New(t)
@@ -232,8 +238,8 @@ func TestTwoPayload(t *testing.T) {
 		kind           string
 		maxPayloadSize int
 	}{
-		"zlib": {kind: compression.ZlibKind, maxPayloadSize: 27},
-		"zstd": {kind: compression.ZstdKind, maxPayloadSize: 70},
+		"zlib": {kind: compression.ZlibKind, maxPayloadSize: 32},
+		"zstd": {kind: compression.ZstdKind, maxPayloadSize: 72},
 	}
 	logger := logmock.New(t)
 	for name, tc := range tests {
@@ -295,7 +301,7 @@ func TestBuildWithOnErrItemTooBigPolicyMetadata(t *testing.T) {
 		kind                       string
 		maxUncompressedPayloadSize int
 	}{
-		"zlib": {kind: compression.ZlibKind, maxUncompressedPayloadSize: 45},
+		"zlib": {kind: compression.ZlibKind, maxUncompressedPayloadSize: 51},
 		"zstd": {kind: compression.ZstdKind, maxUncompressedPayloadSize: 170},
 	}
 	logger := logmock.New(t)
@@ -343,4 +349,36 @@ func (i *IterableStreamJSONMarshalerMock) GetCurrentItemPointCount() int { retur
 func (i *IterableStreamJSONMarshalerMock) MoveNext() bool {
 	i.index++
 	return i.index < i.maxIndex
+}
+
+func TestCompressorCountsUnflushedHeader(t *testing.T) {
+	mockConfig := mock.New(t)
+	mockConfig.SetInTest("serializer_compressor_kind", compression.ZlibKind)
+	compressor := metricscompression.NewComponent(metricscompression.Requires{Cfg: mockConfig}).Comp
+
+	// Incompressible bytes, so the output is close to the input size.
+	rnd := rand.New(rand.NewChaCha8([32]byte{}))
+	randomBytes := func(n int) []byte {
+		b := make([]byte, n)
+		for i := range b {
+			b[i] = byte(rnd.Uint32())
+		}
+		return b
+	}
+
+	const maxPayloadSize = 85
+	c, err := NewCompressor(
+		&bytes.Buffer{}, &bytes.Buffer{},
+		maxPayloadSize, 1000,
+		randomBytes(30), []byte{}, []byte{}, compressor)
+	require.NoError(t, err)
+
+	for range 2 {
+		if err := c.AddItem(randomBytes(30)); err != nil {
+			require.ErrorIs(t, err, ErrPayloadFull)
+		}
+	}
+	payload, err := c.Close()
+	require.NoError(t, err)
+	require.LessOrEqual(t, len(payload), maxPayloadSize)
 }

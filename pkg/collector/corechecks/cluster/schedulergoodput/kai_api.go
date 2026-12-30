@@ -251,15 +251,13 @@ func slimPod(obj interface{}) (interface{}, error) {
 		return obj, nil
 	}
 	slim := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:              pod.Name,
-			Namespace:         pod.Namespace,
-			UID:               pod.UID,
-			ResourceVersion:   pod.ResourceVersion,
-			DeletionTimestamp: pod.DeletionTimestamp,
-		},
-		Spec:   corev1.PodSpec{NodeSelector: pod.Spec.NodeSelector},
-		Status: corev1.PodStatus{Phase: pod.Status.Phase},
+		Name:              pod.Name,
+		Namespace:         pod.Namespace,
+		UID:               pod.UID,
+		ResourceVersion:   pod.ResourceVersion,
+		DeletionTimestamp: pod.DeletionTimestamp,
+		Spec:              corev1.PodSpec{NodeSelector: pod.Spec.NodeSelector},
+		Status:            corev1.PodStatus{Phase: pod.Status.Phase},
 	}
 	// Only the required node affinity tells a GPU model; pod (anti-)affinity
 	// and preferred terms are not kept.

@@ -13,7 +13,6 @@ import (
 
 	datadoghq "github.com/DataDog/datadog-operator/api/datadoghq/v1alpha1"
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
@@ -22,15 +21,11 @@ import (
 
 func newTestCR(name, namespace string, generation int64, checks []datadoghq.DatadogInstrumentationCheckConfig) *datadoghq.DatadogInstrumentation {
 	return &datadoghq.DatadogInstrumentation{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "DatadogInstrumentation",
-			APIVersion: datadoghq.GroupVersion.String(),
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:       name,
-			Namespace:  namespace,
-			Generation: generation,
-		},
+		Kind:       "DatadogInstrumentation",
+		APIVersion: datadoghq.GroupVersion.String(),
+		Name:       name,
+		Namespace:  namespace,
+		Generation: generation,
 		Spec: datadoghq.DatadogInstrumentationSpec{
 			TargetRef: autoscalingv2.CrossVersionObjectReference{
 				Kind: "Deployment",

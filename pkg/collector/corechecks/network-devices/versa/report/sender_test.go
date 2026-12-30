@@ -2469,7 +2469,7 @@ func TestDeviceMetricsOlderThanTheDedupeHorizonAreNotSent(t *testing.T) {
 		{IPAddress: "10.0.0.1", LastUpdatedTime: now.Add(-7 * time.Hour).Format(versaTimestampFormat), Hardware: client.Hardware{CPULoad: 1}},
 		{IPAddress: "10.0.0.2", LastUpdatedTime: now.Add(-time.Hour).Format(versaTimestampFormat), Hardware: client.Hardware{CPULoad: 2}},
 	}
-	for run := 0; run < 2; run++ {
+	for range 2 {
 		s.SendDeviceMetrics(appliances)
 		s.Commit()
 	}
@@ -2505,7 +2505,7 @@ func TestBucketsOlderThanTheDedupeHorizonAreNotSent(t *testing.T) {
 
 	stalled := []client.DIAMetrics{{DrillKey: "site-001,circuit-a", Site: "site-001", AccessCircuit: "circuit-a", IP: "10.0.0.1", VolumeTx: 1, Timestamp: now.Add(-7 * time.Hour).UnixMilli()}}
 	recent := []client.DIAMetrics{{DrillKey: "site-002,circuit-a", Site: "site-002", AccessCircuit: "circuit-a", IP: "10.0.0.2", VolumeTx: 2, Timestamp: now.Add(-time.Hour).UnixMilli()}}
-	for poll := 0; poll < 2; poll++ {
+	for range 2 {
 		s.SendDIAMetrics("tenant-1", append(append([]client.DIAMetrics{}, stalled...), recent...), nil)
 		s.Commit()
 	}

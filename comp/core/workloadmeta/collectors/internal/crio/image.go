@@ -66,16 +66,12 @@ func (c *collector) convertImageToEvent(img *v1.Image, info map[string]string, n
 	imgID := normalizeImageID(rawID)
 
 	imgMeta := workloadmeta.ContainerImageMetadata{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainerImageMetadata,
-			ID:   imgID,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:        name,
-			Namespace:   namespace,
-			Annotations: annotations,
-			Labels:      imgInfo.labels,
-		},
+		Kind:         workloadmeta.KindContainerImageMetadata,
+		ID:           imgID,
+		Name:         name,
+		Namespace:    namespace,
+		Annotations:  annotations,
+		Labels:       imgInfo.labels,
 		SizeBytes:    imgInfo.size,
 		RepoTags:     img.GetRepoTags(),
 		RepoDigests:  img.GetRepoDigests(),

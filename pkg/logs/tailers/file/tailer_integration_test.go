@@ -8,7 +8,6 @@
 package file
 
 import (
-	"context"
 	"encoding/binary"
 	"io"
 	"net"
@@ -227,11 +226,16 @@ func TestAdaptiveSamplerFileCheckpointFakeintake(t *testing.T) {
 	endpoint.TrackType = "logs"
 	endpoint.Protocol = config.AgentJSONIntakeProtocol
 	endpoint.Origin = config.DefaultIntakeOrigin
+	// A single concurrent send keeps payloads, and therefore their acknowledgments,
+	// in the order the pipeline produced them.
 	endpoints := config.NewEndpointsWithBatchSettings(
 		endpoint, nil, false, true, 20*time.Millisecond, 1, 10, 1024*1024, 16,
 	)
 
-	runSession := func(startOffset int64) string {
+	// runSession tails path from startOffset until EOF, waits until fakeintake has
+	// received wantDelivered logs in total, then stops everything and returns the
+	// offset saved in the registry.
+	runSession := func(startOffset int64, wantDelivered int) string {
 		conf := coreconfig.NewMock(t)
 		conf.SetInTest("logs_config.run_path", dir)
 		conf.SetInTest("logs_config.auditor_ttl", 8760)
@@ -293,9 +297,20 @@ func TestAdaptiveSamplerFileCheckpointFakeintake(t *testing.T) {
 		}
 		stopTailer.Do(tailer.Stop)
 
-		flushCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		provider.Flush(flushCtx)
+		// Wait for the pipeline to deliver the logs on its own (the batch strategy
+		// sends every 20ms) rather than calling provider.Flush. Processor.Flush
+		// handles queued messages on this goroutine while the processor loop may
+		// still hold a message it already dequeued, so logs and their acks can be
+		// reordered. All lines come from one read and share an ingestion
+		// timestamp, so the registry keeps the offset of the last ack it applies.
+		require.Eventually(t, func() bool {
+			logs, err := fiClient.FilterLogs(service)
+			return err == nil && len(logs) >= wantDelivered
+		}, 10*time.Second, 10*time.Millisecond, "fakeintake did not receive %d logs", wantDelivered)
+
+		// Stopping the provider waits for in-flight sends, so every ack reaches
+		// the registry, and stopping the registry applies them before the offset
+		// is read.
 		stopProvider.Do(provider.Stop)
 		stopDest.Do(destinationsCtx.Stop)
 		stopRegistry.Do(registry.Stop)
@@ -306,7 +321,7 @@ func TestAdaptiveSamplerFileCheckpointFakeintake(t *testing.T) {
 	// dropped and trailing are sampled out. The saved checkpoint must advance
 	// across dropped bytes up to the end of second.
 	wantOffset := len(prefix + first + dropped + second)
-	savedOffset := runSession(0)
+	savedOffset := runSession(0, 3)
 	require.Equal(t, strconv.Itoa(wantOffset), savedOffset)
 
 	logs, err := fiClient.FilterLogs(service)
@@ -337,7 +352,7 @@ func TestAdaptiveSamplerFileCheckpointFakeintake(t *testing.T) {
 
 	resumeOffset, err := strconv.ParseInt(persistedStr, 10, 64)
 	require.NoError(t, err)
-	finalOffset := runSession(resumeOffset)
+	finalOffset := runSession(resumeOffset, 4)
 	require.Equal(t, strconv.Itoa(wantOffset+len(trailing)), finalOffset)
 
 	logs, err = fiClient.FilterLogs(service)

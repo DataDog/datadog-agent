@@ -8,14 +8,12 @@
 package executors
 
 import (
-	"context"
 	"testing"
 
 	kubeactions "github.com/DataDog/agent-payload/v5/kubeactions"
 	"github.com/stretchr/testify/assert"
 	"google.golang.org/protobuf/types/known/structpb"
 	appsv1 "k8s.io/api/apps/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	k8stypes "k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 )
@@ -32,11 +30,9 @@ func mustNewValue(v interface{}) *structpb.Value {
 func TestPatchDeploymentExecutor_ScaleReplicas(t *testing.T) {
 	replicas := int32(2)
 	deployment := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "my-deployment",
-			Namespace: "default",
-			UID:       k8stypes.UID("test-uid-123"),
-		},
+		Name:      "my-deployment",
+		Namespace: "default",
+		UID:       k8stypes.UID("test-uid-123"),
 		Spec: appsv1.DeploymentSpec{
 			Replicas: &replicas,
 		},
@@ -63,18 +59,16 @@ func TestPatchDeploymentExecutor_ScaleReplicas(t *testing.T) {
 		},
 	}
 
-	result := executor.Execute(context.Background(), action)
+	result := executor.Execute(t.Context(), action)
 	assert.Equal(t, "success", result.Status)
 	assert.Contains(t, result.Message, "patched")
 }
 
 func TestPatchDeploymentExecutor_UIDMismatch(t *testing.T) {
 	deployment := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "my-deployment",
-			Namespace: "default",
-			UID:       k8stypes.UID("real-uid"),
-		},
+		Name:      "my-deployment",
+		Namespace: "default",
+		UID:       k8stypes.UID("real-uid"),
 	}
 
 	clientset := fake.NewSimpleClientset(deployment)
@@ -96,7 +90,7 @@ func TestPatchDeploymentExecutor_UIDMismatch(t *testing.T) {
 		},
 	}
 
-	result := executor.Execute(context.Background(), action)
+	result := executor.Execute(t.Context(), action)
 	assert.Equal(t, "failed", result.Status)
 	assert.Contains(t, result.Message, "UID mismatch")
 }
@@ -121,7 +115,7 @@ func TestPatchDeploymentExecutor_MissingNamespace(t *testing.T) {
 		},
 	}
 
-	result := executor.Execute(context.Background(), action)
+	result := executor.Execute(t.Context(), action)
 	assert.Equal(t, "failed", result.Status)
 	// Namespace validation happens in the validator layer before the executor is called.
 	// With an empty namespace, the k8s API returns a not-found error.
@@ -146,7 +140,7 @@ func TestPatchDeploymentExecutor_MissingPatch(t *testing.T) {
 		},
 	}
 
-	result := executor.Execute(context.Background(), action)
+	result := executor.Execute(t.Context(), action)
 	assert.Equal(t, "failed", result.Status)
 	assert.Contains(t, result.Message, "patch is required")
 }
@@ -154,11 +148,9 @@ func TestPatchDeploymentExecutor_MissingPatch(t *testing.T) {
 func TestPatchDeploymentExecutor_WithMergeStrategy(t *testing.T) {
 	replicas := int32(2)
 	deployment := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "my-deployment",
-			Namespace: "default",
-			UID:       k8stypes.UID("test-uid-merge"),
-		},
+		Name:      "my-deployment",
+		Namespace: "default",
+		UID:       k8stypes.UID("test-uid-merge"),
 		Spec: appsv1.DeploymentSpec{
 			Replicas: &replicas,
 		},
@@ -184,7 +176,7 @@ func TestPatchDeploymentExecutor_WithMergeStrategy(t *testing.T) {
 		},
 	}
 
-	result := executor.Execute(context.Background(), action)
+	result := executor.Execute(t.Context(), action)
 	assert.Equal(t, "success", result.Status)
 	assert.Contains(t, result.Message, "patched")
 }
@@ -217,7 +209,7 @@ func TestPatchDeploymentExecutor_DeploymentNotFound(t *testing.T) {
 		},
 	}
 
-	result := executor.Execute(context.Background(), action)
+	result := executor.Execute(t.Context(), action)
 	assert.Equal(t, "failed", result.Status)
 	assert.Contains(t, result.Message, "failed to get deployment")
 }

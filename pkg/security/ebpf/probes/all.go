@@ -37,8 +37,9 @@ const (
 	BindSamplesMaxEntries    = 10000
 	ConnectSamplesMaxEntries = 10000
 	// ExcludedCgroupsMaxEntries sizes the excluded_cgroups LRU: it holds host/systemd cgroup
-	// inodes the v2 syscall sampler skips, so it must cover a host's active non-container cgroups.
-	ExcludedCgroupsMaxEntries = 4096
+	// inodes plus container cgroups whose v2 profile is excluded or disabled.
+	ExcludedCgroupsMaxEntries       = 4096
+	OpenSamplePidLimitersMaxEntries = 4096
 )
 
 var (
@@ -65,9 +66,7 @@ func appendSyscallProbes(probes []*manager.Probe, fentry bool, flag int, compat 
 	for _, syscall := range syscalls {
 		probes = append(probes,
 			ExpandSyscallProbes(&manager.Probe{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					UID: SecurityAgentUID,
-				},
+				UID:             SecurityAgentUID,
 				SyscallFuncName: syscall,
 			}, fentry, flag, compat)...)
 	}
@@ -136,20 +135,16 @@ func AllProbes(fentry bool, cgroup2MountPoint string) []*manager.Probe {
 
 	allProbes = append(allProbes,
 		&manager.Probe{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "sys_exit",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "sys_exit",
 		},
 	)
 
 	// procfs fallback, used to get mount_id
 	allProbes = append(allProbes,
 		&manager.Probe{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_security_inode_getattr",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_security_inode_getattr",
 		},
 	)
 	allProbes = appendSyscallProbes(allProbes, fentry, EntryAndExit, false, "newfstatat")
@@ -323,6 +318,10 @@ func AllMapSpecEditors(numCPU int, opts MapSpecEditorOpts, kv *kernel.Version) m
 			MaxEntries: OpenSamplesMaxEntries,
 			EditorFlag: manager.EditMaxEntries,
 		}
+		editors["open_sample_pid_limiters"] = manager.MapSpecEditor{
+			MaxEntries: OpenSamplePidLimitersMaxEntries,
+			EditorFlag: manager.EditMaxEntries,
+		}
 	}
 
 	if opts.EventSamplingBindEnabled {
@@ -344,6 +343,9 @@ func AllMapSpecEditors(numCPU int, opts MapSpecEditorOpts, kv *kernel.Version) m
 			MaxEntries: superReducedProcPidCacheSize,
 			EditorFlag: manager.EditMaxEntries,
 		}
+	}
+
+	if opts.EventSamplingOpenEnabled || opts.EventSamplingBindEnabled || opts.EventSamplingConnectEnabled || opts.EventSamplingSyscallsEnabled {
 		editors["excluded_cgroups"] = manager.MapSpecEditor{
 			MaxEntries: ExcludedCgroupsMaxEntries,
 			EditorFlag: manager.EditMaxEntries,
@@ -498,7 +500,7 @@ func AllMapSpecEditors(numCPU int, opts MapSpecEditorOpts, kv *kernel.Version) m
 func AllPerfMaps() []*manager.PerfMap {
 	return []*manager.PerfMap{
 		{
-			Map: manager.Map{Name: "events"},
+			Name: "events",
 		},
 	}
 }
@@ -507,7 +509,7 @@ func AllPerfMaps() []*manager.PerfMap {
 func AllRingBuffers() []*manager.RingBuffer {
 	return []*manager.RingBuffer{
 		{
-			Map: manager.Map{Name: "events"},
+			Name: "events",
 		},
 	}
 }

@@ -2739,7 +2739,7 @@ func TestDiscoverCustomResources_ClusterAggregatesOnly(t *testing.T) {
 
 	cr := k.discoverCustomResources(c, []string{"pods"}, nil)
 
-	assert.Equal(t, []string{extendedCollectors["pods"]}, cr.collectors,
+	assert.Equal(t, []string{extendedPodsCollector}, cr.collectors,
 		"cluster_aggregates_only must enable ONLY the extended pods store, not the standard 'pods' collector")
 	assert.NotContains(t, cr.collectors, "pods",
 		"the standard pods collector must not be enabled in cluster_aggregates_only mode")
@@ -2917,7 +2917,7 @@ func TestDiscoverCustomResources_DRAInKubeletMode(t *testing.T) {
 }
 
 // TestExtendedPodsCollectorKeyMatchesFactory guards the invariant the whole
-// cluster_aggregates_only fix hinges on: extendedCollectors["pods"] must be byte-for-byte
+// cluster_aggregates_only fix hinges on: extendedPodsCollector must be byte-for-byte
 // equal to the GVR key the extended pod factory registers under
 // (util.GVRFromType(factory.Name(), factory.ExpectedType())). If either side drifts,
 // enabledResources won't match availableStores, no pod store is built, and .total vanishes.
@@ -2926,8 +2926,8 @@ func TestExtendedPodsCollectorKeyMatchesFactory(t *testing.T) {
 	gvr, err := ksmutil.GVRFromType(f.Name(), f.ExpectedType())
 	require.NoError(t, err)
 	require.NotNil(t, gvr)
-	assert.Equal(t, extendedCollectors["pods"], gvr.String(),
-		"extendedCollectors[\"pods\"] must equal the extended pod factory's registered GVR key; "+
+	assert.Equal(t, extendedPodsCollector, gvr.String(),
+		"extendedPodsCollector must equal the extended pod factory's registered GVR key; "+
 			"if these drift, cluster_aggregates_only builds no pod store and .total disappears")
 }
 
@@ -3580,15 +3580,15 @@ func filterAutoscalerTags(tagList []string) []string {
 func testNodeKubeletPods() []*workloadmeta.KubernetesPod {
 	return []*workloadmeta.KubernetesPod{
 		{
-			EntityID:        workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "web-uid"},
-			EntityMeta:      workloadmeta.EntityMeta{Name: "web-7f59c78c9b-abcde", Namespace: "default"},
+			Kind: workloadmeta.KindKubernetesPod, ID: "web-uid",
+			Name: "web-7f59c78c9b-abcde", Namespace: "default",
 			Owners:          []workloadmeta.KubernetesPodOwner{{Kind: kubernetes.ReplicaSetKind, Name: "web-7f59c78c9b"}},
 			AutoscalerKinds: []workloadmeta.AutoscalerKind{workloadmeta.AutoscalerKindHPA},
 		},
 		{
-			EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "plain-uid"},
-			EntityMeta: workloadmeta.EntityMeta{Name: "plain-5c8d7b9f4-fghij", Namespace: "default"},
-			Owners:     []workloadmeta.KubernetesPodOwner{{Kind: kubernetes.ReplicaSetKind, Name: "plain-5c8d7b9f4"}},
+			Kind: workloadmeta.KindKubernetesPod, ID: "plain-uid",
+			Name: "plain-5c8d7b9f4-fghij", Namespace: "default",
+			Owners: []workloadmeta.KubernetesPodOwner{{Kind: kubernetes.ReplicaSetKind, Name: "plain-5c8d7b9f4"}},
 		},
 	}
 }

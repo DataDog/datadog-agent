@@ -12,5 +12,5 @@ docker_build_fakeintake:
       aud: image-integrity
   script:
     - ref=$(bazel run //test/fakeintake:push -- --tag=v$CI_PIPELINE_ID-$CI_COMMIT_SHORT_SHA --print=manifest)
-    - ddsign sign $ref
+    - tools/ci/signing/sign_image.sh "$ref"
   retry: 2

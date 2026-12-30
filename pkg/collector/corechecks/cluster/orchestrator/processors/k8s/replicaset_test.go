@@ -35,10 +35,8 @@ import (
 func TestReplicaSetHandlers_BeforeCacheCheck(t *testing.T) {
 	resourceModel := &model.ReplicaSet{}
 	resource := &appsv1.ReplicaSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-rs",
-			Namespace: "test-ns",
-		},
+		Name:      "test-rs",
+		Namespace: "test-ns",
 	}
 
 	ctx := processorstest.NewProcessorContextBeforeCacheCheck("apps", "replicasets")
@@ -74,18 +72,16 @@ func TestReplicaSetProcessor_Process(t *testing.T) {
 	cfg.KubeClusterName = "test-cluster"
 
 	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-			NodeType:         orchestrator.K8sReplicaSet,
-			Kind:             "ReplicaSet",
-			APIVersion:       "apps/v1",
-		},
-		APIClient: apiClient,
-		HostName:  "test-host",
+		Cfg:              cfg,
+		Clock:            clock.New(),
+		ClusterID:        "test-cluster-id",
+		MsgGroupID:       1,
+		ManifestProducer: true,
+		NodeType:         orchestrator.K8sReplicaSet,
+		Kind:             "ReplicaSet",
+		APIVersion:       "apps/v1",
+		APIClient:        apiClient,
+		HostName:         "test-host",
 	}
 
 	// Create processor and process replica sets
@@ -156,19 +152,17 @@ func createTestReplicaSet() *appsv1.ReplicaSet {
 	testInt32 := int32(3)
 
 	return &appsv1.ReplicaSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            "test-rs",
-			Namespace:       "default",
-			UID:             "test-rs-uid",
-			ResourceVersion: "1219",
-			Labels: map[string]string{
-				"app": "test-app",
-			},
-			Annotations: map[string]string{
-				"test-annotation": "test-value",
-			},
-			CreationTimestamp: timestamp,
+		Name:            "test-rs",
+		Namespace:       "default",
+		UID:             "test-rs-uid",
+		ResourceVersion: "1219",
+		Labels: map[string]string{
+			"app": "test-app",
 		},
+		Annotations: map[string]string{
+			"test-annotation": "test-value",
+		},
+		CreationTimestamp: timestamp,
 		Spec: appsv1.ReplicaSetSpec{
 			Replicas: &testInt32,
 			Selector: &metav1.LabelSelector{

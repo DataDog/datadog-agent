@@ -29,7 +29,6 @@ import (
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/sbom"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 	"github.com/DataDog/datadog-agent/pkg/util/winutil"
 )
 
@@ -105,10 +104,10 @@ func TestReportToCycloneDX(t *testing.T) {
 			Name:    "windows",
 			Version: "10.0.20348",
 			Properties: []*cyclonedx_v1_4.Property{
-				{Name: "Platform", Value: pointer.Ptr("Windows Server 2022 Datacenter")},
-				{Name: "Family", Value: pointer.Ptr("Server")},
-				{Name: "Build", Value: pointer.Ptr("20348.2227")},
-				{Name: "Architecture", Value: pointer.Ptr("x86_64")},
+				{Name: "Platform", Value: new("Windows Server 2022 Datacenter")},
+				{Name: "Family", Value: new("Server")},
+				{Name: "Build", Value: new("20348.2227")},
+				{Name: "Architecture", Value: new("x86_64")},
 			},
 		},
 		{Type: cyclonedx_v1_4.Classification_CLASSIFICATION_FILE, Name: "KB5034441"},

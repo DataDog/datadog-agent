@@ -101,7 +101,7 @@ func writeGCStats(buf *bytes.Buffer) {
 	if len(stats.Pause) > 0 {
 		fmt.Fprintf(buf, "Recent Pauses (most recent first):\n")
 		limit := min(len(stats.Pause), 10)
-		for i := 0; i < limit; i++ {
+		for i := range limit {
 			fmt.Fprintf(buf, "  %s\n", stats.Pause[i])
 		}
 		if len(stats.Pause) > 10 {
@@ -112,7 +112,7 @@ func writeGCStats(buf *bytes.Buffer) {
 	if len(stats.PauseEnd) > 0 {
 		fmt.Fprintf(buf, "Recent Pause End Times (most recent first):\n")
 		limit := min(len(stats.PauseEnd), 10)
-		for i := 0; i < limit; i++ {
+		for i := range limit {
 			fmt.Fprintf(buf, "  %s\n", stats.PauseEnd[i])
 		}
 		if len(stats.PauseEnd) > 10 {

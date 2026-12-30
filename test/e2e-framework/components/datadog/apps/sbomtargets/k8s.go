@@ -78,12 +78,12 @@ type App struct {
 //	distroless python - Debian packages listed in status.d alone, run by python3
 var Apps = []App{
 	{
-		Target: Target{Name: "sbom-tomcat", Image: "tomcat:10.1.62-jre21@sha256:465ea45da84a7414252f3b85b1aeda06e3cc09d506a9fc9f79c890dbb9d81acc", ShortImage: "tomcat"},
+		Name: "sbom-tomcat", Image: "tomcat:10.1.62-jre21@sha256:465ea45da84a7414252f3b85b1aeda06e3cc09d506a9fc9f79c890dbb9d81acc", ShortImage: "tomcat",
 		CPU:    "500m",
 		Memory: "512Mi",
 	},
 	{
-		Target:  Target{Name: "sbom-distroless-python", Image: "gcr.io/distroless/python3-debian12:latest@sha256:2fdb05402a2cf21cf78fdb3ba4c5db167241e9e498140f5bf689d7efb773731f", ShortImage: "python3-debian12"},
+		Name: "sbom-distroless-python", Image: "gcr.io/distroless/python3-debian12:latest@sha256:2fdb05402a2cf21cf78fdb3ba4c5db167241e9e498140f5bf689d7efb773731f", ShortImage: "python3-debian12",
 		Command: []string{"python3", "-c", "import json, time\nwhile True:\n    json.dumps({})\n    time.sleep(15)"},
 		CPU:     "100m",
 		Memory:  "64Mi",
@@ -191,7 +191,7 @@ func newDeployment(e config.Env, app App, imagePullSecrets corev1.LocalObjectRef
 // the ubi images on registry.access.redhat.com) are left unchanged, as are runs
 // with no configured registry (local, where the mirror is not reachable).
 func mirroredImage(e config.Env, image string) string {
-	reg := strings.SplitN(e.ImagePullRegistry(), ",", 2)[0]
+	reg, _, _ := strings.Cut(e.ImagePullRegistry(), ",")
 	if reg == "" {
 		return image
 	}

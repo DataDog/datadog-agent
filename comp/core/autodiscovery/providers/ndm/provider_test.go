@@ -150,7 +150,7 @@ func TestUpdateSchedulesAHandlersConfigsAndAcknowledgesThePath(t *testing.T) {
 		"path-a": {snmpConfig("10.0.0.1")},
 	}}
 	p := newTestProvider(t, h)
-	ch := p.Stream(context.Background())
+	ch := p.Stream(t.Context())
 	rec := newRecorder()
 
 	p.Update(map[string]state.RawConfig{"path-a": rawConfig(`{"snmp":{}}`)}, rec.callback)
@@ -192,7 +192,7 @@ func TestUpdateIgnoresAnUnknownKeyBesideARegisteredOne(t *testing.T) {
 func TestUpdateReportsNoApplyStateForADocumentItDoesNotOwn(t *testing.T) {
 	h := &fakeHandler{key: "snmp"}
 	p := newTestProvider(t, h)
-	ch := p.Stream(context.Background())
+	ch := p.Stream(t.Context())
 	rec := newRecorder()
 
 	p.Update(map[string]state.RawConfig{
@@ -211,7 +211,7 @@ func TestUpdateReportsAnErrorStateAndStillSchedulesTheSucceedingKey(t *testing.T
 	}}
 	ad := &fakeHandler{key: "autodiscovery", err: errors.New("range is too large")}
 	p := newTestProvider(t, snmp, ad)
-	ch := p.Stream(context.Background())
+	ch := p.Stream(t.Context())
 	rec := newRecorder()
 
 	p.Update(map[string]state.RawConfig{
@@ -231,7 +231,7 @@ func TestUpdateEmitsNothingForAnUnchangedSnapshot(t *testing.T) {
 		"path-a": {snmpConfig("10.0.0.1")},
 	}}
 	p := newTestProvider(t, h)
-	ch := p.Stream(context.Background())
+	ch := p.Stream(t.Context())
 	rec := newRecorder()
 	snapshot := map[string]state.RawConfig{"path-a": rawConfig(`{"snmp":{}}`)}
 
@@ -249,7 +249,7 @@ func TestUpdateReplacesAPathsConfigsInOneChange(t *testing.T) {
 		"path-a": {snmpConfig("10.0.0.1")},
 	}}
 	p := newTestProvider(t, h)
-	ch := p.Stream(context.Background())
+	ch := p.Stream(t.Context())
 	rec := newRecorder()
 
 	p.Update(map[string]state.RawConfig{"path-a": rawConfig(`{"snmp":{}}`)}, rec.callback)
@@ -271,7 +271,7 @@ func TestUpdateUnschedulesAPathThatLeftTheSnapshot(t *testing.T) {
 		"path-a": {snmpConfig("10.0.0.1")},
 	}}
 	p := newTestProvider(t, h)
-	ch := p.Stream(context.Background())
+	ch := p.Stream(t.Context())
 	rec := newRecorder()
 
 	p.Update(map[string]state.RawConfig{"path-a": rawConfig(`{"snmp":{}}`)}, rec.callback)
@@ -291,7 +291,7 @@ func TestUpdateUnschedulesAKeyThatLeftADocument(t *testing.T) {
 	}}
 	ad := &fakeHandler{key: "autodiscovery"}
 	p := newTestProvider(t, snmp, ad)
-	ch := p.Stream(context.Background())
+	ch := p.Stream(t.Context())
 	rec := newRecorder()
 
 	p.Update(map[string]state.RawConfig{"path-a": rawConfig(`{"snmp":{},"autodiscovery":{}}`)}, rec.callback)
@@ -307,7 +307,7 @@ func TestUpdateUnschedulesAKeyThatLeftADocument(t *testing.T) {
 func TestUpdateDropsTheConfigErrorsOfAPathThatLeftTheSnapshot(t *testing.T) {
 	h := &fakeHandler{key: "snmp", err: errors.New("credential \"c1\" is not available")}
 	p := newTestProvider(t, h)
-	p.Stream(context.Background())
+	p.Stream(t.Context())
 	rec := newRecorder()
 
 	p.Update(map[string]state.RawConfig{"path-a": rawConfig(`{"snmp":{}}`)}, rec.callback)
@@ -323,7 +323,7 @@ func TestStreamStopsSendingOnceTheContextIsCancelled(t *testing.T) {
 		"path-a": {snmpConfig("10.0.0.1")},
 	}}
 	p := newTestProvider(t, h)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	ch := p.Stream(ctx)
 
 	cancel()
@@ -340,7 +340,7 @@ func TestUpdateUnschedulesWhenAKeyStaysButProducesNoConfigs(t *testing.T) {
 		"path-a": {snmpConfig("10.0.0.1")},
 	}}
 	p := newTestProvider(t, h)
-	ch := p.Stream(context.Background())
+	ch := p.Stream(t.Context())
 	rec := newRecorder()
 
 	p.Update(map[string]state.RawConfig{"path-a": rawConfig(`{"snmp":{}}`)}, rec.callback)
@@ -361,7 +361,7 @@ func TestUpdateUnschedulesWhenAKeyStaysButItsHandlerFails(t *testing.T) {
 		"path-a": {snmpConfig("10.0.0.1")},
 	}}
 	p := newTestProvider(t, h)
-	ch := p.Stream(context.Background())
+	ch := p.Stream(t.Context())
 	rec := newRecorder()
 
 	p.Update(map[string]state.RawConfig{"path-a": rawConfig(`{"snmp":{}}`)}, rec.callback)
@@ -388,7 +388,7 @@ func TestUpdateAndGetConfigErrorsAreSafeToCallConcurrently(t *testing.T) {
 		"path-a": {snmpConfig("10.0.0.1")},
 	}}
 	p := newTestProvider(t, h)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	ch := p.Stream(ctx)
 
@@ -396,9 +396,7 @@ func TestUpdateAndGetConfigErrorsAreSafeToCallConcurrently(t *testing.T) {
 	var wg, drainer sync.WaitGroup
 
 	// A reader has to keep the channel moving or Update blocks on it.
-	drainer.Add(1)
-	go func() {
-		defer drainer.Done()
+	drainer.Go(func() {
 		for {
 			select {
 			case <-ch:
@@ -406,11 +404,9 @@ func TestUpdateAndGetConfigErrorsAreSafeToCallConcurrently(t *testing.T) {
 				return
 			}
 		}
-	}()
+	})
 
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		rec := newRecorder()
 		for i := range iterations {
 			if i%2 == 0 {
@@ -420,15 +416,13 @@ func TestUpdateAndGetConfigErrorsAreSafeToCallConcurrently(t *testing.T) {
 			}
 			p.Update(map[string]state.RawConfig{"path-a": rawConfig(`{"snmp":{}}`)}, rec.callback)
 		}
-	}()
+	})
 
 	var (
 		observations int
 		unexpected   []map[string]types.ErrorMsgSet
 	)
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for range iterations {
 			got := p.GetConfigErrors()
 			observations++
@@ -439,7 +433,7 @@ func TestUpdateAndGetConfigErrorsAreSafeToCallConcurrently(t *testing.T) {
 				unexpected = append(unexpected, got)
 			}
 		}
-	}()
+	})
 
 	wg.Wait()
 	close(stop)
@@ -461,7 +455,7 @@ func TestUpdateBeforeStreamWaitsInTheChannel(t *testing.T) {
 
 	p.Update(map[string]state.RawConfig{"path-a": rawConfig(`{"snmp":{}}`)}, rec.callback)
 
-	ch := p.Stream(context.Background())
+	ch := p.Stream(t.Context())
 
 	changes := drain(t, ch)
 	require.Len(t, changes, 1)
@@ -477,7 +471,7 @@ func TestUpdateKeepsAnActivePathsConfigsWhenItsReplacementIsMalformed(t *testing
 		"path-a": {snmpConfig("10.0.0.1")},
 	}}
 	p := newTestProvider(t, h)
-	ch := p.Stream(context.Background())
+	ch := p.Stream(t.Context())
 	rec := newRecorder()
 
 	p.Update(map[string]state.RawConfig{"path-a": rawConfig(`{"snmp":{}}`)}, rec.callback)
@@ -542,11 +536,11 @@ func (h *fakeBoth) Snapshot(docs map[string]json.RawMessage) map[string]error {
 }
 
 func TestUpdateBothRendersAndSnapshotsAHandlerThatDoesEach(t *testing.T) {
-	h := &fakeBoth{fakeHandler: fakeHandler{key: "snmp", configs: map[string][]integration.Config{
+	h := &fakeBoth{key: "snmp", configs: map[string][]integration.Config{
 		"path-a": {snmpConfig("10.0.0.1")},
-	}}}
+	}}
 	p := newTestProvider(t, h)
-	ch := p.Stream(context.Background())
+	ch := p.Stream(t.Context())
 
 	p.Update(map[string]state.RawConfig{"path-a": rawConfig(`{"snmp":{}}`)}, newRecorder().callback)
 
@@ -664,7 +658,7 @@ func TestUpdateStillSchedulesARenderedKeyWhenTheSnapshotterFails(t *testing.T) {
 		"path-a": {snmpConfig("10.0.0.1")},
 	}}
 	p := newTestProvider(t, snap, render)
-	ch := p.Stream(context.Background())
+	ch := p.Stream(t.Context())
 
 	p.Update(map[string]state.RawConfig{"path-a": rawConfig(`{"discovery":{},"snmp":{}}`)}, newRecorder().callback)
 
@@ -683,7 +677,7 @@ func keysOf(docs map[string]json.RawMessage) []string {
 
 func TestUpdateKeepsBothReasonsWhenAHandlerDoingEachFailsAtBoth(t *testing.T) {
 	h := &fakeBoth{
-		fakeHandler: fakeHandler{key: "snmp", err: errors.New("render failed")},
+		key: "snmp", err: errors.New("render failed"),
 		snapshotErr: errors.New("snapshot failed"),
 	}
 	p := newTestProvider(t, h)

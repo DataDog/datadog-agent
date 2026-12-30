@@ -532,10 +532,8 @@ func TestFormatServiceDiscovery(t *testing.T) {
 
 func wlmProcessWithCreateTime(pid int32, spaceSeparatedCmdline string, creationTime int64) *wmdef.Process {
 	return &wmdef.Process{
-		EntityID: wmdef.EntityID{
-			ID:   strconv.Itoa(int(pid)),
-			Kind: wmdef.KindProcess,
-		},
+		ID:           strconv.Itoa(int(pid)),
+		Kind:         wmdef.KindProcess,
 		Pid:          pid,
 		Cmdline:      strings.Split(spaceSeparatedCmdline, " "),
 		CreationTime: time.Unix(creationTime, 0),

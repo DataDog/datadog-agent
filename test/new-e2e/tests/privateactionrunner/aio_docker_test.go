@@ -27,14 +27,13 @@ import (
 const (
 	aioDockerContainer = "datadog-agent"
 	aioDockerCLI       = "/opt/datadog-agent/embedded/bin/dd-procmgr"
-	aioDockerSocket    = "/opt/datadog-agent/run/dd-procmgrd.sock"
+	aioDockerSocket    = "/var/run/datadog-procmgrd/dd-procmgrd.sock"
 	aioMonolithProcess = "datadog-agent-par"
 )
 
-// DD_PM_SOCKET_PATH stays unset so the entrypoint default applies.
+// ENTRYPOINT and DD_PM_SOCKET_PATH stay unset so the image defaults apply.
 func aioDockerOptions(split bool, urn, privateKey string) []func(*dockeragentparams.Params) error {
 	options := []func(*dockeragentparams.Params) error{
-		dockeragentparams.WithAgentServiceEnvVariable("ENTRYPOINT", pulumi.String("procmgr-all-in-one")),
 		dockeragentparams.WithAgentServiceEnvVariable("DD_PRIVATE_ACTION_RUNNER_ENABLED", pulumi.String("true")),
 		dockeragentparams.WithAgentServiceEnvVariable("DD_PRIVATE_ACTION_RUNNER_SELF_ENROLL", pulumi.String("false")),
 		dockeragentparams.WithAgentServiceEnvVariable("DD_HOSTNAME", pulumi.String("par-aio-docker-e2e")),

@@ -116,7 +116,7 @@ func TestEBPFLessContextBeforeFirstOpenWithoutExec(t *testing.T) {
 	handleEBPFLessContextTestMessage(t, p, cl, &ebpfless.SyscallMsg{
 		PID: 200, StartTime: 200, Timestamp: 300, Type: ebpfless.SyscallTypeOpen,
 		ContainerID: "worker-container", CGroupID: "worker-cgroup", Exec: ebpflessTestSnapshot(100),
-		Open: &ebpfless.OpenSyscallMsg{FileSyscallMsg: ebpfless.FileSyscallMsg{Filename: "/opened-file"}},
+		Open: &ebpfless.OpenSyscallMsg{Filename: "/opened-file"},
 	})
 	assert.Equal(t, 1, calls) // Exec metadata did not dispatch an extra exec or fork
 	assert.True(t, parent.ExitTime.IsZero())
@@ -251,7 +251,7 @@ func TestEBPFLessContextPIDReuseRejectsStaleFrames(t *testing.T) {
 	snapshot.File.Filename = "/new"
 	handleEBPFLessContextTestMessage(t, p, cl, &ebpfless.SyscallMsg{
 		PID: 200, StartTime: 201, Timestamp: 1100, Type: ebpfless.SyscallTypeOpen, Exec: snapshot,
-		Open: &ebpfless.OpenSyscallMsg{FileSyscallMsg: ebpfless.FileSyscallMsg{Filename: "/opened-file"}},
+		Open: &ebpfless.OpenSyscallMsg{Filename: "/opened-file"},
 	})
 	current := p.Resolvers.ProcessResolver.Resolve(key)
 	require.NotNil(t, current)

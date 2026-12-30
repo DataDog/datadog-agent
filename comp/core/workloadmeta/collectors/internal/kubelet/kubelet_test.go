@@ -8,7 +8,6 @@
 package kubelet
 
 import (
-	"context"
 	"maps"
 	"slices"
 	"sort"
@@ -33,7 +32,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/kubelet"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 // TestDisabledCLCRunner verifies that the collector refuses to start (with a
@@ -54,7 +52,7 @@ func TestDisabledCLCRunner(t *testing.T) {
 		catalog:     workloadmeta.NodeAgent,
 	}
 
-	err := c.Start(context.Background(), nil)
+	err := c.Start(t.Context(), nil)
 	require.Error(t, err)
 	assert.True(t, pkgerrors.IsDisabled(err))
 }
@@ -72,7 +70,7 @@ func TestDisabledNodefilter(t *testing.T) {
 		nodefilterEnabled: func() bool { return true },
 	}
 
-	err := c.Start(context.Background(), nil)
+	err := c.Start(t.Context(), nil)
 	require.Error(t, err)
 	assert.True(t, pkgerrors.IsDisabled(err))
 }
@@ -126,7 +124,7 @@ func TestPodParser(t *testing.T) {
 						Key:               "node.kubernetes.io/not-ready",
 						Operator:          "Exists",
 						Effect:            "NoExecute",
-						TolerationSeconds: pointer.Ptr(int64(300)),
+						TolerationSeconds: new(int64(300)),
 					},
 				},
 				InitContainers: []kubelet.ContainerSpec{
@@ -232,15 +230,11 @@ func TestPodParser(t *testing.T) {
 	}
 
 	expectedContainer := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   "containerID",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "nginx-container",
-			Labels: map[string]string{
-				kubernetes.CriContainerNamespaceLabel: "namespace",
-			},
+		Kind: workloadmeta.KindContainer,
+		ID:   "containerID",
+		Name: "nginx-container",
+		Labels: map[string]string{
+			kubernetes.CriContainerNamespaceLabel: "namespace",
 		},
 		Image: workloadmeta.ContainerImage{
 			ID:        "5dbe7e1b6b9c",
@@ -252,8 +246,8 @@ func TestPodParser(t *testing.T) {
 		Runtime: "docker",
 		Resources: workloadmeta.ContainerResources{
 			GPUVendorList: []string{"nvidia"},
-			CPURequest:    pointer.Ptr(10.0),
-			CPULimit:      pointer.Ptr(20.0),
+			CPURequest:    new(10.0),
+			CPULimit:      new(20.0),
 			RawRequests: map[string]string{
 				"nvidia.com/gpu":              "1",
 				"cpu":                         "100m",
@@ -278,15 +272,11 @@ func TestPodParser(t *testing.T) {
 	}
 
 	expectedEphemeralContainer := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   "ephemeral-container-id",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "ephemeral-container",
-			Labels: map[string]string{
-				kubernetes.CriContainerNamespaceLabel: "namespace",
-			},
+		Kind: workloadmeta.KindContainer,
+		ID:   "ephemeral-container-id",
+		Name: "ephemeral-container",
+		Labels: map[string]string{
+			kubernetes.CriContainerNamespaceLabel: "namespace",
 		},
 		Image: workloadmeta.ContainerImage{
 			ID:        "12345",
@@ -308,15 +298,11 @@ func TestPodParser(t *testing.T) {
 	}
 
 	expectedInitContainer := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   "init-containerID",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "init-container-name",
-			Labels: map[string]string{
-				kubernetes.CriContainerNamespaceLabel: "namespace",
-			},
+		Kind: workloadmeta.KindContainer,
+		ID:   "init-containerID",
+		Name: "init-container-name",
+		Labels: map[string]string{
+			kubernetes.CriContainerNamespaceLabel: "namespace",
 		},
 		Image: workloadmeta.ContainerImage{
 			ID:        "sha256:abcd1234",
@@ -338,19 +324,15 @@ func TestPodParser(t *testing.T) {
 	}
 
 	expectedPod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   "uniqueIdentifier",
+		Kind:      workloadmeta.KindKubernetesPod,
+		ID:        "uniqueIdentifier",
+		Name:      "TestPod",
+		Namespace: "namespace",
+		Annotations: map[string]string{
+			"annotationKey": "annotationValue",
 		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "TestPod",
-			Namespace: "namespace",
-			Annotations: map[string]string{
-				"annotationKey": "annotationValue",
-			},
-			Labels: map[string]string{
-				"labelKey": "labelValue",
-			},
+		Labels: map[string]string{
+			"labelKey": "labelValue",
 		},
 		Phase: "Running",
 		Owners: []workloadmeta.KubernetesPodOwner{
@@ -464,7 +446,7 @@ func TestPodParser(t *testing.T) {
 				Key:               "node.kubernetes.io/not-ready",
 				Operator:          "Exists",
 				Effect:            "NoExecute",
-				TolerationSeconds: pointer.Ptr(int64(300)),
+				TolerationSeconds: new(int64(300)),
 			},
 		},
 		Reason: "SomeReason",

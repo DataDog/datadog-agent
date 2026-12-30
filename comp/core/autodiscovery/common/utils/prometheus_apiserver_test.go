@@ -16,7 +16,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/config/mock"
 
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	k8stypes "k8s.io/apimachinery/pkg/types"
 
 	"github.com/stretchr/testify/assert"
@@ -35,12 +34,10 @@ func TestConfigsForService(t *testing.T) {
 			check:   types.DefaultPrometheusCheck,
 			version: 1,
 			svc: &corev1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					UID:         k8stypes.UID("foo-uid"),
-					Name:        "svc-foo",
-					Annotations: map[string]string{"prometheus.io/scrape": "true"},
-					Namespace:   "ns",
-				},
+				UID:         k8stypes.UID("foo-uid"),
+				Name:        "svc-foo",
+				Annotations: map[string]string{"prometheus.io/scrape": "true"},
+				Namespace:   "ns",
 			},
 			want: []integration.Config{
 				{
@@ -59,12 +56,10 @@ func TestConfigsForService(t *testing.T) {
 			check:   types.DefaultPrometheusCheck,
 			version: 2,
 			svc: &corev1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					UID:         k8stypes.UID("foo-uid"),
-					Name:        "svc-foo",
-					Annotations: map[string]string{"prometheus.io/scrape": "true"},
-					Namespace:   "ns",
-				},
+				UID:         k8stypes.UID("foo-uid"),
+				Name:        "svc-foo",
+				Annotations: map[string]string{"prometheus.io/scrape": "true"},
+				Namespace:   "ns",
 			},
 			want: []integration.Config{
 				{
@@ -91,12 +86,10 @@ func TestConfigsForService(t *testing.T) {
 			},
 			version: 1,
 			svc: &corev1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					UID:         k8stypes.UID("foo-uid"),
-					Name:        "svc-foo",
-					Annotations: map[string]string{"prometheus.io/scrape": "true"},
-					Namespace:   "ns",
-				},
+				UID:         k8stypes.UID("foo-uid"),
+				Name:        "svc-foo",
+				Annotations: map[string]string{"prometheus.io/scrape": "true"},
+				Namespace:   "ns",
 			},
 			want: []integration.Config{
 				{
@@ -123,12 +116,10 @@ func TestConfigsForService(t *testing.T) {
 			},
 			version: 2,
 			svc: &corev1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					UID:         k8stypes.UID("foo-uid"),
-					Name:        "svc-foo",
-					Annotations: map[string]string{"prometheus.io/scrape": "true"},
-					Namespace:   "ns",
-				},
+				UID:         k8stypes.UID("foo-uid"),
+				Name:        "svc-foo",
+				Annotations: map[string]string{"prometheus.io/scrape": "true"},
+				Namespace:   "ns",
 			},
 			want: []integration.Config{
 				{
@@ -147,11 +138,9 @@ func TestConfigsForService(t *testing.T) {
 			check:   types.DefaultPrometheusCheck,
 			version: 2,
 			svc: &corev1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					UID:         k8stypes.UID("foo-uid"),
-					Name:        "svc-foo",
-					Annotations: map[string]string{"prometheus.io/scrape": "false"},
-				},
+				UID:         k8stypes.UID("foo-uid"),
+				Name:        "svc-foo",
+				Annotations: map[string]string{"prometheus.io/scrape": "false"},
 			},
 			want: nil,
 		},
@@ -160,11 +149,9 @@ func TestConfigsForService(t *testing.T) {
 			check:   types.DefaultPrometheusCheck,
 			version: 2,
 			svc: &corev1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					UID:         k8stypes.UID("foo-uid"),
-					Name:        "svc-foo",
-					Annotations: map[string]string{"foo": "bar"},
-				},
+				UID:         k8stypes.UID("foo-uid"),
+				Name:        "svc-foo",
+				Annotations: map[string]string{"foo": "bar"},
 			},
 			want: nil,
 		},
@@ -181,12 +168,10 @@ func TestConfigsForService(t *testing.T) {
 			},
 			version: 2,
 			svc: &corev1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					UID:         k8stypes.UID("foo-uid"),
-					Name:        "svc-foo",
-					Annotations: map[string]string{"prometheus.io/scrape": "true"},
-					Namespace:   "ns",
-				},
+				UID:         k8stypes.UID("foo-uid"),
+				Name:        "svc-foo",
+				Annotations: map[string]string{"prometheus.io/scrape": "true"},
+				Namespace:   "ns",
 			},
 			want: []integration.Config{
 				{
@@ -205,12 +190,10 @@ func TestConfigsForService(t *testing.T) {
 			check:   types.DefaultPrometheusCheck,
 			version: 1,
 			svc: &corev1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					UID:         k8stypes.UID("foo-uid"),
-					Name:        "svc-foo",
-					Annotations: map[string]string{"prometheus.io/scrape": "true"},
-					Namespace:   "ns",
-				},
+				UID:         k8stypes.UID("foo-uid"),
+				Name:        "svc-foo",
+				Annotations: map[string]string{"prometheus.io/scrape": "true"},
+				Namespace:   "ns",
 				Spec: corev1.ServiceSpec{
 					ClusterIP: "None",
 				},

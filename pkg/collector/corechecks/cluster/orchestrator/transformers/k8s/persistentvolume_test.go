@@ -94,7 +94,7 @@ func TestExtractPersistentVolume(t *testing.T) {
 					SecretName:      "secret",
 					ShareName:       "share",
 					ReadOnly:        false,
-					SecretNamespace: toPt("default"),
+					SecretNamespace: new("default"),
 				},
 			},
 			basicExpectedPV: basicExpectedPV,
@@ -114,8 +114,8 @@ func TestExtractPersistentVolume(t *testing.T) {
 				AzureDisk: &corev1.AzureDiskVolumeSource{
 					DiskName:    "disk",
 					DataDiskURI: "/home",
-					CachingMode: toPt(corev1.AzureDataDiskCachingMode("default")),
-					FSType:      toPt("az"),
+					CachingMode: new(corev1.AzureDataDiskCachingMode("default")),
+					FSType:      new("az"),
 				},
 			},
 			basicExpectedPV: basicExpectedPV,
@@ -184,20 +184,18 @@ func TestExtractPersistentVolume(t *testing.T) {
 
 func newInputPV() corev1.PersistentVolume {
 	return corev1.PersistentVolume{
-		ObjectMeta: metav1.ObjectMeta{
-			Annotations: map[string]string{
-				"annotation": "my-annotation",
-			},
-			CreationTimestamp: creationTime,
-			Labels: map[string]string{
-				"app": "my-app",
-			},
-			Finalizers:      []string{"foo.com/x", metav1.FinalizerOrphanDependents, "bar.com/y"},
-			Name:            "pv",
-			Namespace:       "project",
-			ResourceVersion: "220593670",
-			UID:             types.UID("0ff96226-578d-4679-b3c8-72e8a485c0ef"),
+		Annotations: map[string]string{
+			"annotation": "my-annotation",
 		},
+		CreationTimestamp: creationTime,
+		Labels: map[string]string{
+			"app": "my-app",
+		},
+		Finalizers:      []string{"foo.com/x", metav1.FinalizerOrphanDependents, "bar.com/y"},
+		Name:            "pv",
+		Namespace:       "project",
+		ResourceVersion: "220593670",
+		UID:             types.UID("0ff96226-578d-4679-b3c8-72e8a485c0ef"),
 		Spec: corev1.PersistentVolumeSpec{
 			MountOptions: []string{"ro", "soft"},
 			Capacity:     corev1.ResourceList{corev1.ResourceStorage: parsedResource},
@@ -317,8 +315,4 @@ func newExpectedPV() model.PersistentVolume {
 			"pv_phase:pending",
 		},
 	}
-}
-
-func toPt[T any](s T) *T {
-	return &s
 }

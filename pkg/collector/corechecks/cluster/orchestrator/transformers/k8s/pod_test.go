@@ -707,9 +707,6 @@ func TestConvertResourceRequirements(t *testing.T) {
 		})
 	}
 }
-func boolPointer(b bool) *bool {
-	return &b
-}
 
 func TestComputeStatus(t *testing.T) {
 	restartPolicyAlways := v1.ContainerRestartPolicyAlways
@@ -784,7 +781,7 @@ func TestComputeStatus(t *testing.T) {
 					Phase: "Running",
 					InitContainerStatuses: []v1.ContainerStatus{
 						{
-							Started: boolPointer(true),
+							Started: new(true),
 							Name:    "restartable-init-1",
 							Ready:   true,
 							State: v1.ContainerState{
@@ -796,7 +793,7 @@ func TestComputeStatus(t *testing.T) {
 					},
 					ContainerStatuses: []v1.ContainerStatus{
 						{
-							Started: boolPointer(true),
+							Started: new(true),
 							Ready:   true,
 							State: v1.ContainerState{
 								Running: &v1.ContainerStateRunning{

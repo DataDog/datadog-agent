@@ -61,7 +61,7 @@ func TestTypedHandlers(t *testing.T) {
 
 func testTypedHandlers[P TypedObject[P]](t *testing.T, resource P, apiVersion, kind string) {
 	var h TypedHandlers[P]
-	ctx := &processors.K8sProcessorContext{BaseProcessorContext: processors.BaseProcessorContext{APIVersion: apiVersion, Kind: kind}}
+	ctx := &processors.K8sProcessorContext{APIVersion: apiVersion, Kind: kind}
 
 	type typedResults struct {
 		List                 []interface{}

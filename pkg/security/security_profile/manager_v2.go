@@ -13,6 +13,7 @@ import (
 	"container/heap"
 	"container/list"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"maps"
@@ -25,6 +26,7 @@ import (
 	ebpfmanager "github.com/DataDog/ebpf-manager"
 	"github.com/cilium/ebpf"
 	lru "github.com/hashicorp/golang-lru/v2"
+	"github.com/hashicorp/golang-lru/v2/simplelru"
 	"go.uber.org/atomic"
 
 	workloadfilter "github.com/DataDog/datadog-agent/comp/core/workloadfilter/def"
@@ -218,9 +220,12 @@ type ManagerV2 struct {
 	imageExcluder    *imageExcluder
 	agentWorkload    *agentWorkload
 
-	// excludedCgroupsMap holds host/systemd cgroup inodes the v2 syscall sampler must skip.
-	// The sampler samples every cgroup by default; userspace is the sole writer of exclusions.
-	excludedCgroupsMap *ebpf.Map
+	// excludedCgroupsMap holds cgroup inodes skipped by the in-kernel event samplers.
+	// excludedCgroupsLock is a leaf lock serializing excludedCgroupsCache and map updates.
+	excludedCgroupsMap   cgroupExclusionMap
+	excludedCgroupsCache *simplelru.LRU[uint64, excludedCgroupEntry]
+	excludedCgroupsLock  sync.Mutex
+	syscallUsageMap      pidUsageMap
 
 	// sampleMaps are the kernel sample maps of the enabled samplers, by event type.
 	sampleMaps map[model.EventType]*ebpf.Map
@@ -292,14 +297,46 @@ func (h *cooldownExpiryHeap) Pop() any {
 	return expiry
 }
 
+const excludedCgroupRefreshInterval = time.Second
+
+var (
+	errWorkloadExcluded          = errors.New("workload excluded")
+	errWorkloadExcludedTransient = errors.New("workload excluded pending pod tags")
+)
+
+const syscallUsageValueSize = 200 // matches sizeof(struct syscall_usage_t) in structs/syscalls.h; u32 excluded is at offset 0
+
+type cgroupExclusionMap interface {
+	Put(key, value any) error
+	Delete(key any) error
+}
+
+type pidUsageMap interface {
+	Lookup(key, valueOut any) error
+	Delete(key any) error
+}
+
+type excludedCgroupEntry struct {
+	flags     uint8
+	updatedAt time.Time
+}
+
 func NewManagerV2(cfg *config.Config, statsdClient statsd.ClientInterface, ebpfManager *ebpfmanager.Manager, resolvers *resolvers.EBPFResolvers, kernelVersion *kernel.Version, dumpHandler backend.ActivityDumpHandler, sendAnomalyDetection func(*model.Event), triggerNopEvent func() error, hostname string, startTime time.Time, filterStore workloadfilter.Component) (*ManagerV2, error) {
-	var excludedCgroupsMap *ebpf.Map
-	if ebpfManager != nil {
-		var err error
-		excludedCgroupsMap, err = managerhelper.Map(ebpfManager, "excluded_cgroups")
+	var excludedCgroupsMap cgroupExclusionMap
+	if ebpfManager != nil && cfg.RuntimeSecurity.AnyEventSamplingEnabled() {
+		m, err := managerhelper.Map(ebpfManager, "excluded_cgroups")
 		if err != nil {
 			return nil, err
 		}
+		excludedCgroupsMap = m
+	}
+	var syscallUsageMap pidUsageMap
+	if ebpfManager != nil && cfg.RuntimeSecurity.SecurityProfileV2EnabledFor(model.SyscallsEventType) {
+		m, err := managerhelper.Map(ebpfManager, "syscall_usage")
+		if err != nil {
+			return nil, err
+		}
+		syscallUsageMap = m
 	}
 	var sampleMaps map[model.EventType]*ebpf.Map
 	if cfg.RuntimeSecurity.AnomalyDetectionEventCooldown > 0 {
@@ -346,6 +383,11 @@ func NewManagerV2(cfg *config.Config, statsdClient statsd.ClientInterface, ebpfM
 	cookieMap, err := lru.New[uint64, sampleCookieEntry](sampleCookieMapSize(cfg))
 	if err != nil {
 		return nil, fmt.Errorf("couldn't instantiate the sample cookie map: %w", err)
+	}
+
+	excludedCgroupsCache, err := simplelru.NewLRU[uint64, excludedCgroupEntry](probes.ExcludedCgroupsMaxEntries, nil)
+	if err != nil {
+		return nil, fmt.Errorf("couldn't instantiate the excluded cgroups cache: %w", err)
 	}
 
 	var containerFilter workloadfilter.FilterBundle
@@ -396,6 +438,8 @@ func NewManagerV2(cfg *config.Config, statsdClient statsd.ClientInterface, ebpfM
 		imageExcluder:               imgExcluder,
 		agentWorkload:               newOwnAgentWorkload(),
 		excludedCgroupsMap:          excludedCgroupsMap,
+		excludedCgroupsCache:        excludedCgroupsCache,
+		syscallUsageMap:             syscallUsageMap,
 		sampleMaps:                  sampleMaps,
 		cooldownExpiries:            make(map[*activity_tree.NodeBase]map[string]*cooldownExpiry),
 	}
@@ -522,16 +566,20 @@ func (m *ManagerV2) Start(ctx context.Context) {
 		seclog.Errorf("failed to register cgroup deletion listener: %v", err)
 	}
 
-	// Register listener for cgroup creations to exclude host/systemd cgroups from the syscall sampler
-	if m.config.RuntimeSecurity.SecurityProfileV2EnabledFor(model.SyscallsEventType) {
+	// Register listener for cgroup creations to exclude host/systemd cgroups from event samplers
+	if m.config.RuntimeSecurity.AnyEventSamplingEnabled() {
 		if err := m.resolvers.CGroupResolver.RegisterListener(cgroup.CGroupCreated, m.onCGroupCreated); err != nil {
 			seclog.Errorf("failed to register cgroup creation listener: %v", err)
 		} else {
 			// Exclude cgroups discovered before this registration (the resolver snapshot can run first).
+			var existing []*cgroupModel.CacheEntry
 			m.resolvers.CGroupResolver.IterateCacheEntries(func(cgce *cgroupModel.CacheEntry) bool {
-				m.onCGroupCreated(cgce)
+				existing = append(existing, cgce)
 				return false
 			})
+			for _, cgce := range existing {
+				m.onCGroupCreated(cgce)
+			}
 		}
 	}
 
@@ -617,23 +665,181 @@ func (m *ManagerV2) setupCooldownExpiryTicker() <-chan time.Time {
 	return time.NewTicker(10 * time.Second).C
 }
 
-// onCGroupCreated excludes host/systemd cgroups from the v2 syscall sampler and un-excludes
+func (m *ManagerV2) excludeCgroupLocked(inode uint64, reason uint8, refresh bool, now time.Time) bool {
+	if m.excludedCgroupsCache == nil {
+		cache, err := simplelru.NewLRU[uint64, excludedCgroupEntry](probes.ExcludedCgroupsMaxEntries, nil)
+		if err != nil {
+			return false
+		}
+		m.excludedCgroupsCache = cache
+	}
+
+	prev, ok := m.excludedCgroupsCache.Peek(inode)
+	next := prev.flags | reason
+	if ok && next == prev.flags && (!refresh || now.Sub(prev.updatedAt) < excludedCgroupRefreshInterval) {
+		return true
+	}
+
+	if err := m.excludedCgroupsMap.Put(inode, next); err != nil {
+		seclog.Debugf("couldn't exclude cgroup inode %d from sampling: %v", inode, err)
+		return false
+	}
+	m.excludedCgroupsCache.Add(inode, excludedCgroupEntry{flags: next, updatedAt: now})
+	return true
+}
+
+func (m *ManagerV2) excludeCgroups(inodes []uint64, reason uint8, refresh bool) {
+	if len(inodes) == 0 || m.excludedCgroupsMap == nil {
+		return
+	}
+
+	now := time.Now()
+	m.excludedCgroupsLock.Lock()
+	defer m.excludedCgroupsLock.Unlock()
+	for _, inode := range inodes {
+		if inode != 0 {
+			m.excludeCgroupLocked(inode, reason, refresh, now)
+		}
+	}
+}
+
+func (m *ManagerV2) excludeCgroup(inode uint64, reason uint8, refresh bool) {
+	if inode == 0 {
+		return
+	}
+	m.excludeCgroups([]uint64{inode}, reason, refresh)
+}
+
+func (m *ManagerV2) workloadCGroupInodes(cgce *cgroupModel.CacheEntry) []uint64 {
+	if cgce == nil {
+		return nil
+	}
+	if m.resolvers != nil && m.resolvers.CGroupResolver != nil {
+		return m.resolvers.CGroupResolver.GetWorkloadCGroupInodes(cgce)
+	}
+	return cgce.GetCGroupInodes()
+}
+
+func (m *ManagerV2) resetSyscallUsageForCGroup(cgce *cgroupModel.CacheEntry) {
+	if cgce == nil || m.syscallUsageMap == nil {
+		return
+	}
+	cgroupPIDs := cgce.GetPIDs()
+	seen := make(map[uint32]struct{}, len(cgroupPIDs))
+	pids := make([]uint32, 0, len(cgroupPIDs))
+	for _, pid := range cgroupPIDs {
+		if _, ok := seen[pid]; !ok {
+			seen[pid] = struct{}{}
+			pids = append(pids, pid)
+		}
+	}
+	if containerID := cgce.GetContainerID(); containerID != "" && m.resolvers != nil && m.resolvers.CGroupResolver != nil {
+		for _, pid := range m.resolvers.CGroupResolver.GetContainerPIDs(containerID) {
+			if _, ok := seen[pid]; !ok {
+				seen[pid] = struct{}{}
+				pids = append(pids, pid)
+			}
+		}
+	}
+	var raw [syscallUsageValueSize]byte
+	for _, pid := range pids {
+		if err := m.syscallUsageMap.Lookup(pid, &raw); err != nil {
+			if !errors.Is(err, ebpf.ErrKeyNotExist) {
+				seclog.Debugf("couldn't look up syscall usage for pid %d: %v", pid, err)
+			}
+			continue
+		}
+		if binary.NativeEndian.Uint32(raw[:4]) == 0 {
+			continue
+		}
+		if err := m.syscallUsageMap.Delete(pid); err != nil && !errors.Is(err, ebpf.ErrKeyNotExist) {
+			seclog.Debugf("couldn't reset syscall usage for pid %d: %v", pid, err)
+		}
+	}
+}
+
+func (m *ManagerV2) unexcludeCgroupLocked(inode uint64) bool {
+	removed := m.excludedCgroupsCache != nil && m.excludedCgroupsCache.Remove(inode)
+	err := m.excludedCgroupsMap.Delete(inode)
+	if err == nil {
+		removed = true
+	} else if !errors.Is(err, ebpf.ErrKeyNotExist) {
+		seclog.Debugf("couldn't remove cgroup inode %d from exclusion map: %v", inode, err)
+	}
+	return removed
+}
+
+func (m *ManagerV2) unexcludeCgroups(inodes []uint64) bool {
+	if len(inodes) == 0 || m.excludedCgroupsMap == nil {
+		return false
+	}
+
+	m.excludedCgroupsLock.Lock()
+	defer m.excludedCgroupsLock.Unlock()
+
+	removed := false
+	for _, inode := range inodes {
+		if inode != 0 && m.unexcludeCgroupLocked(inode) {
+			removed = true
+		}
+	}
+	return removed
+}
+
+func (m *ManagerV2) isSampleSkippedByExcludedCgroup(event *model.Event, reason uint8) bool {
+	if m.config == nil || m.config.RuntimeSecurity == nil {
+		return false
+	}
+	eventType := event.GetEventType()
+	switch eventType {
+	case model.SyscallsEventType:
+		return m.config.RuntimeSecurity.SecurityProfileV2EnabledFor(model.SyscallsEventType)
+	case model.BindEventType, model.ConnectEventType:
+		return sampleCookieFromEvent(event) != 0 && m.config.RuntimeSecurity.EventSamplingEnabledFor(eventType)
+	case model.FileOpenEventType:
+		return sampleCookieFromEvent(event) != 0 &&
+			m.config.RuntimeSecurity.EventSamplingEnabledFor(model.FileOpenEventType) &&
+			(reason&^m.config.RuntimeSecurity.SBOMOpenUsageMask()) != 0
+	default:
+		return false
+	}
+}
+
+func (m *ManagerV2) excludeEventCgroups(event *model.Event, cacheEntry *cgroupModel.CacheEntry, reason uint8) {
+	if cacheEntry == nil || cacheEntry.IsDeleted() {
+		return
+	}
+
+	refresh := event != nil && event.Error == nil && m.isSampleSkippedByExcludedCgroup(event, reason)
+	m.excludeCgroups(m.workloadCGroupInodes(cacheEntry), reason, refresh)
+}
+
+func (m *ManagerV2) excludeDisabledProfileCgroups(secprof *profile.Profile, event *model.Event, cacheEntry *cgroupModel.CacheEntry) {
+	secprof.InstancesLock.Lock()
+	entries := make([]*cgroupModel.CacheEntry, 0, len(secprof.Instances))
+	for _, inst := range secprof.Instances {
+		if inst != nil && inst.GCroupCacheEntry != nil && !inst.GCroupCacheEntry.IsDeleted() {
+			entries = append(entries, inst.GCroupCacheEntry)
+		}
+	}
+	secprof.InstancesLock.Unlock()
+
+	m.excludeEventCgroups(event, cacheEntry, config.ExcludedCgroupProfile)
+	for _, entry := range entries {
+		m.excludeCgroups(m.workloadCGroupInodes(entry), config.ExcludedCgroupProfile, false)
+	}
+}
+
+// onCGroupCreated excludes host/systemd cgroups from event samplers and un-excludes
 // container cgroups (defensive against cgroup inode reuse).
 func (m *ManagerV2) onCGroupCreated(cgce *cgroupModel.CacheEntry) {
-	if m.excludedCgroupsMap == nil {
-		return
-	}
-	inode := cgce.GetCGroupInode()
-
+	inodes := cgce.GetCGroupInodes()
 	if cgce.IsContainerContextNull() {
-		if err := m.excludedCgroupsMap.Put(inode, uint8(1)); err != nil {
-			seclog.Debugf("couldn't exclude cgroup inode %d from sampling: %v", inode, err)
-		}
+		m.excludeCgroups(inodes, config.ExcludedCgroupHost, false)
 		return
 	}
-
-	if err := m.excludedCgroupsMap.Delete(inode); err != nil && !errors.Is(err, ebpf.ErrKeyNotExist) {
-		seclog.Debugf("couldn't un-exclude container cgroup inode %d: %v", inode, err)
+	if m.unexcludeCgroups(inodes) {
+		m.resetSyscallUsageForCGroup(cgce)
 	}
 }
 
@@ -641,12 +847,7 @@ func (m *ManagerV2) onCGroupCreated(cgce *cgroupModel.CacheEntry) {
 func (m *ManagerV2) onCGroupDeleted(cgce *cgroupModel.CacheEntry) {
 	cgroupID := cgce.GetCGroupID()
 
-	if m.excludedCgroupsMap != nil && m.config.RuntimeSecurity.SecurityProfileV2EnabledFor(model.SyscallsEventType) {
-		inode := cgce.GetCGroupInode()
-		if err := m.excludedCgroupsMap.Delete(inode); err != nil && !errors.Is(err, ebpf.ErrKeyNotExist) {
-			seclog.Debugf("couldn't remove cgroup inode %d from exclusion map: %v", inode, err)
-		}
-	}
+	m.unexcludeCgroups(cgce.GetCGroupInodes())
 
 	// Remove from resolvedCgroups
 	m.resolvedCgroupsLock.Lock()
@@ -661,12 +862,15 @@ func (m *ManagerV2) onCGroupDeleted(cgce *cgroupModel.CacheEntry) {
 	}
 
 	// Find and unlink this workload from its profile
+	var disabledReplacement *cgroupModel.CacheEntry
 	m.profilesLock.Lock()
-	defer m.profilesLock.Unlock()
 	for selector, prof := range m.profiles {
 		if replacement != nil {
 			if m.replaceContainerWorkloadCGroup(prof, cgce, replacement) {
 				prof.RemoveBaseMountNamespace(cgce.GetCGroupInode())
+				if !prof.IsEnabled() {
+					disabledReplacement = replacement
+				}
 				break
 			}
 			continue
@@ -684,6 +888,11 @@ func (m *ManagerV2) onCGroupDeleted(cgce *cgroupModel.CacheEntry) {
 			}
 			break
 		}
+	}
+	m.profilesLock.Unlock()
+
+	if disabledReplacement != nil {
+		m.excludeCgroups(m.workloadCGroupInodes(disabledReplacement), config.ExcludedCgroupProfile, false)
 	}
 }
 
@@ -1013,20 +1222,19 @@ func (m *ManagerV2) withinProfilingStartupDelay(nowMono uint64) bool {
 }
 
 func (m *ManagerV2) ProcessEvent(event *model.Event) {
-	if m.withinProfilingStartupDelay(event.TimestampRaw) {
+	if event.ProcessContext == nil {
 		return
 	}
 
 	// Filter out systemd cgroups for now, we will add support for them later
 	if event.ProcessContext.Process.ContainerContext.IsNull() {
-		// A host/systemd cgroup that slipped a syscall sample through before being excluded: exclude it now.
-		if event.Error == nil && m.excludedCgroupsMap != nil && event.GetEventType() == model.SyscallsEventType && m.config.RuntimeSecurity.SecurityProfileV2EnabledFor(model.SyscallsEventType) {
-			if inode := event.ProcessContext.Process.CGroup.CGroupPathKey.Inode; inode != 0 {
-				if err := m.excludedCgroupsMap.Put(inode, uint8(1)); err != nil {
-					seclog.Debugf("couldn't exclude cgroup inode %d from sampling: %v", inode, err)
-				}
-			}
+		if event.Error == nil && m.isSampleSkippedByExcludedCgroup(event, config.ExcludedCgroupHost) {
+			m.excludeCgroup(event.ProcessContext.Process.CGroup.CGroupPathKey.Inode, config.ExcludedCgroupHost, true)
 		}
+		return
+	}
+
+	if m.withinProfilingStartupDelay(event.TimestampRaw) {
 		return
 	}
 
@@ -1527,6 +1735,10 @@ func (m *ManagerV2) onEventTagsResolved(event *model.Event) {
 		return
 	}
 
+	if !m.config.RuntimeSecurity.AnomalyDetectionEnabled {
+		return
+	}
+
 	workloadID := getWorkloadIDFromEvent(event)
 	var imageTag string
 
@@ -1545,24 +1757,22 @@ func (m *ManagerV2) onEventTagsResolved(event *model.Event) {
 		imageTag = "latest"
 	}
 
-	event.SecurityProfileContext.Name = profile.Metadata.Name
-	if profileContext, ok := profile.GetVersionContext(imageTag); ok {
-		event.SecurityProfileContext.Tags = profileContext.Tags
+	if m.beforeAnomalyClaim != nil {
+		m.beforeAnomalyClaim()
+	}
+	if !m.claimAnomalyEmission(profile, insertedImageTag, event.GetEventType(), newActivity, activityNodes, now) {
+		return
 	}
 
+	event.SecurityProfileContext.Name = profile.Metadata.Name
+	if tags, ok := profile.GetVersionContextTags(imageTag); ok {
+		event.SecurityProfileContext.Tags = tags
+	}
 	event.SecurityProfileContext.ProfileAlreadySent = profile.HasVersionBeenSent(insertedImageTag)
 
-	if m.config.RuntimeSecurity.AnomalyDetectionEnabled {
-		if m.beforeAnomalyClaim != nil {
-			m.beforeAnomalyClaim()
-		}
-		if !m.claimAnomalyEmission(profile, insertedImageTag, event.GetEventType(), newActivity, activityNodes, now) {
-			return
-		}
-		// Flag as an anomaly so the serializer emits the sampled syscall (mirrors the V1 path).
-		event.AddToFlags(model.EventFlagsAnomalyDetectionEvent)
-		m.sendAnomalyDetection(event)
-	}
+	// Flag as an anomaly so the serializer emits the sampled syscall (mirrors the V1 path).
+	event.AddToFlags(model.EventFlagsAnomalyDetectionEvent)
+	m.sendAnomalyDetection(event)
 }
 
 func profileStatusTag(enabled bool) string {
@@ -1723,20 +1933,20 @@ func (m *ManagerV2) SendStats() error {
 	for src := range m.eventMetrics {
 		for _, em := range m.eventMetrics[src] {
 			if value := em.eventsImmediate.Swap(0); value > 0 {
-				tags := append(em.tags[:len(em.tags):len(em.tags)], "resolution:immediate")
+				tags := append(slices.Clip(em.tags), "resolution:immediate")
 				if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2EventsReceived, int64(value), tags, 1.0); err != nil {
 					return err
 				}
 			}
 			if value := em.eventsDelayed.Swap(0); value > 0 {
-				tags := append(em.tags[:len(em.tags):len(em.tags)], "resolution:delayed")
+				tags := append(slices.Clip(em.tags), "resolution:delayed")
 				if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2EventsReceived, int64(value), tags, 1.0); err != nil {
 					return err
 				}
 			}
 			if value := em.eventsDropped.Swap(0); value > 0 {
-				// Full slice expression: the append must not write into em.tags' backing array.
-				tags := append(em.tags[:len(em.tags):len(em.tags)], "reason:stale_timeout")
+				// Clip prevents append from writing into em.tags' backing array.
+				tags := append(slices.Clip(em.tags), "reason:stale_timeout")
 				if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2TagResolutionEventsDropped, int64(value), tags, 1.0); err != nil {
 					return err
 				}
@@ -1816,10 +2026,19 @@ func (m *ManagerV2) insertEvent(event *model.Event, imageTag string, hasImageTag
 		return nil, false, false, nil
 	}
 
-	workload := m.getOrCreateWorkload(event, selector, getWorkloadIDFromEvent(event))
+	// Leave instanceSelector.Tag empty when imageTag is only the "latest" fallback so a
+	// subsequent event with a resolved image_tag can upgrade the instance's association,
+	// while a genuine image_tag:latest stays pinned to "latest".
+	instanceTag := ""
+	if hasImageTag {
+		instanceTag = imageTag
+	}
+	instanceSelector := cgroupModel.WorkloadSelector{Image: selector.Image, Tag: instanceTag}
+	workloadID := getWorkloadIDFromEvent(event)
+	cacheEntry := m.getCacheEntryForEvent(event, workloadID)
 
 	// Get or create the profile for this workload
-	secprof, err := m.getOrCreateProfile(selector, event, workload)
+	secprof, err := m.getOrCreateProfileForEvent(selector, instanceSelector, event, cacheEntry, event.ProcessContext.Process.ContainerContext.Tags)
 	if err != nil {
 		return nil, false, false, nil
 	}
@@ -1827,6 +2046,7 @@ func (m *ManagerV2) insertEvent(event *model.Event, imageTag string, hasImageTag
 		m.afterProfileLookup()
 	}
 	if !secprof.IsEnabled() {
+		m.excludeEventCgroups(event, cacheEntry, config.ExcludedCgroupProfile)
 		m.incrementEventFilteringStat(event.GetEventType(), model.ProfileAtMaxSize, NA)
 		return nil, false, false, nil
 	}
@@ -1838,8 +2058,8 @@ func (m *ManagerV2) insertEvent(event *model.Event, imageTag string, hasImageTag
 	// Evict surplus versions before the size check, since eviction can free enough space.
 	m.ensureVersionContext(secprof, selector, imageTag, event.ProcessContext.Process.ContainerContext.Tags)
 
-	if workload != nil {
-		m.seedMountsForWorkload(secprof, workload, event, imageTag)
+	if cacheEntry != nil {
+		m.seedMountsForCGroup(secprof, cacheEntry.GetCGroupInode(), event, imageTag)
 	}
 
 	// Check if profile has reached max size. V2 uses its own knob evaluated against the
@@ -1847,6 +2067,7 @@ func (m *ManagerV2) insertEvent(event *model.Event, imageTag string, hasImageTag
 	// semantics for ActivityDump/legacy Manager paths.
 	if secprof.ComputeHeapSize() >= int64(m.config.RuntimeSecurity.SecurityProfileV2MaxDumpSize()) {
 		secprof.Disable()
+		m.excludeDisabledProfileCgroups(secprof, event, cacheEntry)
 		seclog.Infof("Activity dump of %s was stopped because it reached the maximum allowed size of %d.", secprof.GetSelectorStr(), int64(m.config.RuntimeSecurity.SecurityProfileV2MaxDumpSize()))
 		m.incrementEventFilteringStat(event.GetEventType(), model.ProfileAtMaxSize, NA)
 		return nil, false, false, nil
@@ -1951,8 +2172,9 @@ func getWorkloadIDFromEvent(event *model.Event) containerutils.WorkloadID {
 	return nil
 }
 
-// getOrCreateWorkload creates a workload object from an event for tracking in profile Instances
-func (m *ManagerV2) getOrCreateWorkload(event *model.Event, selector cgroupModel.WorkloadSelector, workloadID containerutils.WorkloadID) *tags.Workload {
+// getCacheEntryForEvent resolves the live cgroup cache entry for an event's workloadID
+// without allocating a Workload object or filtering tags.
+func (m *ManagerV2) getCacheEntryForEvent(event *model.Event, workloadID containerutils.WorkloadID) *cgroupModel.CacheEntry {
 	cacheEntry := m.getCacheEntryForWorkload(workloadID)
 	if cacheEntry == nil && m.resolvers != nil && m.resolvers.CGroupResolver != nil {
 		if inode := event.ProcessContext.Process.CGroup.CGroupPathKey.Inode; inode != 0 {
@@ -1965,11 +2187,20 @@ func (m *ManagerV2) getOrCreateWorkload(event *model.Event, selector cgroupModel
 	if !cacheEntryMatchesWorkloadID(cacheEntry, workloadID) {
 		return nil
 	}
+	return cacheEntry
+}
+
+// getOrCreateWorkload creates a workload object from an event for tracking in profile Instances
+func (m *ManagerV2) getOrCreateWorkload(event *model.Event, selector cgroupModel.WorkloadSelector, workloadID containerutils.WorkloadID) *tags.Workload {
+	cacheEntry := m.getCacheEntryForEvent(event, workloadID)
+	if cacheEntry == nil {
+		return nil
+	}
 
 	return &tags.Workload{
 		GCroupCacheEntry: cacheEntry,
 		Selector:         selector,
-		Tags:             event.ProcessContext.Process.ContainerContext.Tags,
+		Tags:             profile.FilterInstanceTags(event.ProcessContext.Process.ContainerContext.Tags),
 	}
 }
 
@@ -2010,26 +2241,41 @@ func (m *ManagerV2) isWorkloadActive(workloadID containerutils.WorkloadID) bool 
 	return m.getCacheEntryForWorkload(workloadID) != nil
 }
 
-func (m *ManagerV2) addWorkloadInstance(prof *profile.Profile, workload *tags.Workload) bool {
-	if workload == nil {
-		return false
+func workloadIDFromCacheEntry(cacheEntry *cgroupModel.CacheEntry) containerutils.WorkloadID {
+	if id := cacheEntry.GetContainerID(); id != "" {
+		return id
+	}
+	if id := cacheEntry.GetCGroupID(); id != "" {
+		return id
+	}
+	return nil
+}
+
+// trackWorkloadInstance ensures cacheEntry is tracked in prof.Instances.
+// For an already-tracked instance, it checks under InstancesLock + w.RLock() without
+// allocating or taking prof.Lock(); if its selector tag or instance tags changed, it
+// returns needsTagUpdate=true so the caller can merge them outside m.profilesLock.
+func (m *ManagerV2) trackWorkloadInstance(prof *profile.Profile, cacheEntry *cgroupModel.CacheEntry, selector cgroupModel.WorkloadSelector, rawTags []string) (linked bool, needsTagUpdate bool) {
+	if cacheEntry == nil {
+		return false, false
 	}
 
-	prof.Lock()
-	defer prof.Unlock()
-	prof.InstancesLock.Lock()
-	defer prof.InstancesLock.Unlock()
+	workloadID := workloadIDFromCacheEntry(cacheEntry)
 
-	workloadID := workload.GetWorkloadID()
+	prof.InstancesLock.Lock()
 	for _, w := range prof.Instances {
 		if w.GetWorkloadID() == workloadID {
-			return false
+			w.RLock()
+			needsTagUpdate = ((w.Selector.Tag == "" || w.Selector.Tag == "*") && selector.Tag != "" && selector.Tag != "*") ||
+				profile.HasNewInstanceTags(w.Tags, rawTags)
+			w.RUnlock()
+			prof.InstancesLock.Unlock()
+			return false, needsTagUpdate
 		}
 	}
-	prof.Instances = append(prof.Instances, workload)
-	prof.Metadata.ContainerID = workload.GCroupCacheEntry.GetContainerID()
-	prof.Metadata.CGroupContext = workload.GCroupCacheEntry.GetCGroupContext()
-	return true
+	prof.InstancesLock.Unlock()
+
+	return prof.AddOrUpdateInstance(cacheEntry, selector, rawTags), false
 }
 
 // baseMountNamespaceFromEvent returns the mount namespace to treat as the workload's base,
@@ -2075,11 +2321,17 @@ func liveMountIDFromEvent(event *model.Event) uint32 {
 // namespace entered by the event's process. Later changes come from live mount
 // events.
 func (m *ManagerV2) seedMountsForWorkload(secprof *profile.Profile, workload *tags.Workload, event *model.Event, imageTag string) {
-	if workload == nil || !m.config.RuntimeSecurity.SecurityProfileV2EnabledFor(model.FileMountEventType) {
+	if workload == nil {
+		return
+	}
+	m.seedMountsForCGroup(secprof, workload.GCroupCacheEntry.GetCGroupInode(), event, imageTag)
+}
+
+func (m *ManagerV2) seedMountsForCGroup(secprof *profile.Profile, cgroupInode uint64, event *model.Event, imageTag string) {
+	if !m.config.RuntimeSecurity.SecurityProfileV2EnabledFor(model.FileMountEventType) {
 		return
 	}
 
-	cgroupInode := workload.GCroupCacheEntry.GetCGroupInode()
 	pid := event.ProcessContext.Process.Pid
 	liveMountID := liveMountIDFromEvent(event)
 
@@ -2170,34 +2422,33 @@ func (m *ManagerV2) unlinkWorkloadFromProfile(prof *profile.Profile, cgce *cgrou
 		return false, remaining
 	}
 
-	prof.Lock()
-	prof.InstancesLock.Lock()
-	removed := false
-	for i, w := range prof.Instances {
-		if w.GetWorkloadID() == workloadID {
-			prof.Instances = slices.Delete(prof.Instances, i, i+1)
-			removed = true
-			if n := len(prof.Instances); n > 0 {
-				activeEntry := prof.Instances[n-1].GCroupCacheEntry
-				prof.Metadata.ContainerID = activeEntry.GetContainerID()
-				prof.Metadata.CGroupContext = activeEntry.GetCGroupContext()
-			}
-			break
-		}
-	}
-	remaining := len(prof.Instances)
-	prof.InstancesLock.Unlock()
-	prof.Unlock()
-
-	return removed, remaining
+	return prof.RemoveInstance(workloadID)
 }
 
 // getOrCreateProfile retrieves an existing profile or creates a new one for the given selector.
 // It first tries to load the profile from local storage, and if not found, creates a new one.
 func (m *ManagerV2) getOrCreateProfile(selector cgroupModel.WorkloadSelector, event *model.Event, workload *tags.Workload) (*profile.Profile, error) {
-	secprof, linked, creation, err := m.getOrCreateProfileLocked(selector, event, workload)
+	if workload == nil {
+		return m.getOrCreateProfileForEvent(selector, selector, event, nil, event.ProcessContext.Process.ContainerContext.Tags)
+	}
+	rawTags := workload.Tags
+	if len(rawTags) == 0 {
+		rawTags = event.ProcessContext.Process.ContainerContext.Tags
+	}
+	return m.getOrCreateProfileForEvent(selector, workload.Selector, event, workload.GCroupCacheEntry, rawTags)
+}
+
+func (m *ManagerV2) getOrCreateProfileForEvent(selector cgroupModel.WorkloadSelector, instanceSelector cgroupModel.WorkloadSelector, event *model.Event, cacheEntry *cgroupModel.CacheEntry, rawTags []string) (*profile.Profile, error) {
+	secprof, linked, needsTagUpdate, creation, err := m.getOrCreateProfileLocked(selector, instanceSelector, event, cacheEntry, rawTags)
 	if err != nil {
+		if errors.Is(err, errWorkloadExcluded) {
+			m.excludeEventCgroups(event, cacheEntry, config.ExcludedCgroupProfile)
+		}
 		return nil, err
+	}
+	// Update existing instance tags outside m.profilesLock so tag merges don't block other profiles.
+	if needsTagUpdate && cacheEntry != nil {
+		secprof.UpdateInstanceTags(workloadIDFromCacheEntry(cacheEntry), instanceSelector, rawTags)
 	}
 	// Emitted outside profilesLock: ShortImage, IsEnabled and GetVersions take the per-profile lock. A profile created
 	// empty has no workload profile yet: its first one is counted when the version of the event is created.
@@ -2210,8 +2461,11 @@ func (m *ManagerV2) getOrCreateProfile(selector cgroupModel.WorkloadSelector, ev
 			m.sendNodesEvicted(selector.Image, imageTag, shortImage, evictionReasonTimeoutAfterLoad, nodes)
 		}
 	}
-	if linked {
-		m.resolveAndSaveSecurityContext(secprof, workload.GCroupCacheEntry.GetContainerID())
+	if linked && cacheEntry != nil && secprof.IsEnabled() {
+		if m.unexcludeCgroups(m.workloadCGroupInodes(cacheEntry)) {
+			m.resetSyscallUsageForCGroup(cacheEntry)
+		}
+		m.resolveAndSaveSecurityContext(secprof, cacheEntry.GetContainerID())
 	}
 	return secprof, nil
 }
@@ -2232,26 +2486,66 @@ type profileCreation struct {
 	evictedOnLoad map[string]int
 }
 
+func hasWorkloadInstance(prof *profile.Profile, cacheEntry *cgroupModel.CacheEntry) bool {
+	if prof == nil || cacheEntry == nil {
+		return false
+	}
+
+	prof.InstancesLock.Lock()
+	defer prof.InstancesLock.Unlock()
+
+	workloadID := workloadIDFromCacheEntry(cacheEntry)
+	for _, w := range prof.Instances {
+		if w.GetWorkloadID() == workloadID {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *ManagerV2) isWorkloadExcluded(selector cgroupModel.WorkloadSelector, event *model.Event, cacheEntry *cgroupModel.CacheEntry) (bool, bool) {
+	if event == nil || event.ProcessContext == nil || (m.containerFilters == nil && m.imageExcluder == nil) {
+		return false, false
+	}
+
+	containerTags := event.ProcessContext.Process.ContainerContext.Tags
+	containerName, imageName, podNamespace := utils.GetContainerFilterTags(containerTags)
+	if m.imageExcluder != nil {
+		imageTag := utils.GetTagValue("image_tag", containerTags)
+		if m.imageExcluder.IsExcluded(imageName, imageTag) {
+			seclog.Debugf("workload %s excluded by image filter (image=%s tag=%s)", selector.String(), imageName, imageTag)
+			return true, true
+		}
+	}
+
+	if m.containerFilters != nil && m.containerFilters.IsExcluded(workloadfilter.CreateContainer("", containerName, imageName, workloadfilter.CreatePod("", "", podNamespace, nil, nil, nil))) {
+		seclog.Debugf("workload %s excluded by container filter (container=%s image=%s namespace=%s)", selector.String(), containerName, imageName, podNamespace)
+		podUID := event.ProcessContext.Process.ContainerContext.PodUID
+		if podUID == "" && cacheEntry != nil {
+			podUID = cacheEntry.GetContainerContext().PodUID
+		}
+		return true, podUID == "" || podNamespace != ""
+	}
+	return false, false
+}
+
 // getOrCreateProfileLocked returns the profile of selector, and how it was created when the manager didn't track it yet.
-func (m *ManagerV2) getOrCreateProfileLocked(selector cgroupModel.WorkloadSelector, event *model.Event, workload *tags.Workload) (*profile.Profile, bool, profileCreation, error) {
+func (m *ManagerV2) getOrCreateProfileLocked(selector cgroupModel.WorkloadSelector, instanceSelector cgroupModel.WorkloadSelector, event *model.Event, cacheEntry *cgroupModel.CacheEntry, rawTags []string) (*profile.Profile, bool, bool, profileCreation, error) {
 	m.profilesLock.Lock()
 	defer m.profilesLock.Unlock()
 
 	secprof := m.profiles[selector]
+	if (m.containerFilters != nil || m.imageExcluder != nil) && !hasWorkloadInstance(secprof, cacheEntry) {
+		if excluded, excludeCgroup := m.isWorkloadExcluded(selector, event, cacheEntry); excluded {
+			if excludeCgroup {
+				return nil, false, false, profileCreation{}, errWorkloadExcluded
+			}
+			return nil, false, false, profileCreation{}, errWorkloadExcludedTransient
+		}
+	}
+
 	var creation profileCreation
 	if secprof == nil {
-		containerName, imageName, podNamespace := utils.GetContainerFilterTags(event.ProcessContext.Process.ContainerContext.Tags)
-		if m.containerFilters != nil && m.containerFilters.IsExcluded(workloadfilter.CreateContainer("", containerName, imageName, workloadfilter.CreatePod("", "", podNamespace, nil, nil, nil))) {
-			seclog.Debugf("workload %s excluded by container filter (container=%s image=%s namespace=%s)", selector.String(), containerName, imageName, podNamespace)
-			return nil, false, profileCreation{}, errors.New("workload excluded")
-		}
-
-		imageTag := utils.GetTagValue("image_tag", event.ProcessContext.Process.ContainerContext.Tags)
-		if m.imageExcluder.IsExcluded(imageName, imageTag) {
-			seclog.Debugf("workload %s excluded by image filter (image=%s tag=%s)", selector.String(), imageName, imageTag)
-			return nil, false, profileCreation{}, errors.New("workload excluded")
-		}
-
 		// Try to load from local storage first
 		var loaded bool
 		secprof, loaded, creation.evictedOnLoad = m.loadProfileFromStorage(selector, event)
@@ -2268,26 +2562,25 @@ func (m *ManagerV2) getOrCreateProfileLocked(selector cgroupModel.WorkloadSelect
 		m.profiles[selector] = secprof
 	}
 
-	linked := false
-	if secprof.IsEnabled() {
-		activeWorkload := workload != nil && !workload.GCroupCacheEntry.IsDeleted()
-		m.pendingProfileRemovalsLock.Lock()
-		if activeWorkload {
-			if _, pending := m.pendingProfileRemovals[selector]; pending {
-				delete(m.pendingProfileRemovals, selector)
-				seclog.Debugf("cancelled pending removal for profile [%s] - selector reappeared", selector.String())
-			}
-		} else if !m.profileHasActiveInstances(secprof) {
-			m.pendingProfileRemovals[selector] = time.Now()
+	activeWorkload := cacheEntry != nil && !cacheEntry.IsDeleted()
+	m.pendingProfileRemovalsLock.Lock()
+	if activeWorkload {
+		if _, pending := m.pendingProfileRemovals[selector]; pending {
+			delete(m.pendingProfileRemovals, selector)
+			seclog.Debugf("cancelled pending removal for profile [%s] - selector reappeared", selector.String())
 		}
-		m.pendingProfileRemovalsLock.Unlock()
+	} else if !m.profileHasActiveInstances(secprof) {
+		m.pendingProfileRemovals[selector] = time.Now()
+	}
+	m.pendingProfileRemovalsLock.Unlock()
 
-		if activeWorkload {
-			linked = m.addWorkloadInstance(secprof, workload)
-		}
+	linked := false
+	needsTagUpdate := false
+	if activeWorkload {
+		linked, needsTagUpdate = m.trackWorkloadInstance(secprof, cacheEntry, instanceSelector, rawTags)
 	}
 
-	return secprof, linked, creation, nil
+	return secprof, linked, needsTagUpdate, creation, nil
 }
 
 // pathPatternConfig returns the path-pattern merging configuration of v2
@@ -2458,21 +2751,26 @@ func (m *ManagerV2) FillProfileContextFromWorkloadID(id containerutils.WorkloadI
 
 	// Iterate through profiles and their instances to find matching workload
 	for _, prof := range m.profiles {
+		matched := false
 		prof.InstancesLock.Lock()
 		for _, instance := range prof.Instances {
-			instance.Lock()
+			instance.RLock()
 			if instance.GetWorkloadID() == id {
-				ctx.Name = prof.Metadata.Name
-				if tags, ok := prof.GetVersionContextTags(imageTag); ok {
-					ctx.Tags = tags
-				}
-				instance.Unlock()
-				prof.InstancesLock.Unlock()
-				return
+				matched = true
 			}
-			instance.Unlock()
+			instance.RUnlock()
+			if matched {
+				break
+			}
 		}
 		prof.InstancesLock.Unlock()
+		if matched {
+			ctx.Name = prof.Metadata.Name
+			if tags, ok := prof.GetVersionContextTags(imageTag); ok {
+				ctx.Tags = tags
+			}
+			return
+		}
 	}
 }
 

@@ -121,7 +121,7 @@ func listFilters(ntl *manager.NetlinkSocket, h hook) ([]hookProgram, error) {
 		parent = netlink.HANDLE_MIN_INGRESS
 	}
 
-	filters, err := ntl.Sock.FilterList(&netlink.Device{LinkAttrs: netlink.LinkAttrs{Index: int(h.ifIndex)}}, parent)
+	filters, err := ntl.Sock.FilterList(&netlink.Device{Index: int(h.ifIndex)}, parent)
 	if err != nil {
 		return nil, err
 	}

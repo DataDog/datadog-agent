@@ -388,12 +388,18 @@ impl ProcessManager {
         self.shutting_down.load(Ordering::SeqCst)
     }
 
-    /// Runs until a stop request. On Windows that request comes only from the handlers
-    /// `service::run_as_service` installs (SCM stop, console Ctrl+C), so a caller that does not
-    /// go through it must notify `platform::shutdown_notify` itself or use
-    /// [`ProcessManager::run_with_shutdown`].
-    pub async fn run(&self) -> Result<i32> {
-        self.run_with_shutdown(platform::shutdown_signal()).await
+    /// Builds a `ProcessManager` from the process environment and runs it until a stop request.
+    ///
+    /// On Unix, registers the shutdown signal before loading the catalog so a stop that arrives
+    /// during the catalog load is recorded and logged even while the load blocks. On Windows, the
+    /// stop request comes from the handlers `service::run_as_service` installs (SCM stop, console
+    /// Ctrl+C), so a caller that does not go through it must notify `platform::shutdown_notify`
+    /// itself or use [`ProcessManager::run_with_shutdown`].
+    pub async fn run_from_env() -> Result<i32> {
+        let shutdown = platform::shutdown_signal();
+        let loader = Arc::new(config::YamlConfigLoader::from_env());
+        let mgr = Self::new(loader, Arc::new(crate::uuid_gen::V4UuidGenerator));
+        mgr.run_with_shutdown(shutdown).await
     }
 
     /// Runs until `shutdown` resolves. Create `shutdown` before [`ProcessManager::new`] to keep

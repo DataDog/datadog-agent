@@ -258,7 +258,7 @@ func NewRuleEvaluator(rule *ast.Rule, model Model, opts *Opts) (*RuleEvaluator, 
 			defer clear(ctx.RegisterCache)
 
 			size := lenEval.Eval(ctx).(int)
-			for i := 0; i < size; i++ {
+			for i := range size {
 				ctx.Registers[regID] = i
 				if evalBoolFnc(ctx) {
 					return true

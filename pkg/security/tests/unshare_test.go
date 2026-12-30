@@ -219,7 +219,7 @@ func TestUnshareEvent(t *testing.T) {
 			}
 			require.True(t, leaderZombie, "leader thread did not reach zombie state")
 
-			if err := test.GetProbeEvent(func() error {
+			if err := test.GetProbeEvent(t.Context(), func() error {
 				return exec.Command(syscallTester, "check", "sentinel-leader-exit").Run()
 			}, func(event *model.Event) bool {
 				return event.ProcessContext.ArgsEntry != nil && slices.Contains(event.ProcessContext.ArgsEntry.Values, "sentinel-leader-exit")

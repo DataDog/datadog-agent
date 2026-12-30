@@ -13,6 +13,9 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
+
 	"github.com/DataDog/datadog-agent/comp/core/flare/helpers"
 	ipcmock "github.com/DataDog/datadog-agent/comp/core/ipc/mock"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
@@ -21,8 +24,6 @@ import (
 	snmpscanmanager "github.com/DataDog/datadog-agent/comp/snmpscanmanager/def"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/snmp/snmpparse"
-	"github.com/stretchr/testify/mock"
-	"github.com/stretchr/testify/require"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -123,7 +124,7 @@ func TestFillFlare_FailedScan(t *testing.T) {
 		errors.New("scan failed: request timed out"), false)
 
 	flareBuilderMock := helpers.NewFlareBuilderMock(t, false)
-	require.NoError(t, scanManager.fillFlare(context.Background(), flareBuilderMock))
+	require.NoError(t, scanManager.fillFlare(t.Context(), flareBuilderMock))
 
 	filePath := filepath.Join(flareDirName, flareFileName)
 	flareBuilderMock.AssertFileContentMatch(
@@ -155,15 +156,15 @@ func TestFillFlare_NoCache(t *testing.T) {
 	scanManager, ok := provides.Comp.(*snmpScanManagerImpl)
 	assert.True(t, ok)
 
-	err = mockLifecycle.Start(context.Background())
+	err = mockLifecycle.Start(t.Context())
 	assert.NoError(t, err)
 
-	err = mockLifecycle.Stop(context.Background())
+	err = mockLifecycle.Stop(t.Context())
 	assert.NoError(t, err)
 
 	flareBuilderMock := helpers.NewFlareBuilderMock(t, false)
 
-	err = scanManager.fillFlare(context.Background(), flareBuilderMock)
+	err = scanManager.fillFlare(t.Context(), flareBuilderMock)
 	assert.NoError(t, err)
 
 	filePath := filepath.Join(flareDirName, flareFileName)

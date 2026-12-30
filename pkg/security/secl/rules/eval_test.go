@@ -31,14 +31,8 @@ func TestIteratorCache(t *testing.T) {
 	}
 	event.ProcessContext = &model.ProcessContext{
 		Ancestor: &model.ProcessCacheEntry{
-			ProcessContext: model.ProcessContext{
-				Process: model.Process{
-					PIDContext: model.PIDContext{
-						Pid:  111,
-						PPid: 111,
-					},
-				},
-			},
+			Pid:  111,
+			PPid: 111,
 		},
 	}
 

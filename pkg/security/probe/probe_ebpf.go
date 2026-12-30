@@ -2886,7 +2886,7 @@ func (p *EBPFProbe) updateProbes(ruleSetEventTypes []eval.EventType, needRawSysc
 	// we need to use raw_syscall tracepoints for exits, as syscall are not trace when running an ia32 userspace
 	// process
 	if probes.ShouldUseSyscallExitTracepoints() {
-		activatedProbes = append(activatedProbes, &manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{UID: probes.SecurityAgentUID, EBPFFuncName: "sys_exit"}})
+		activatedProbes = append(activatedProbes, &manager.ProbeSelector{UID: probes.SecurityAgentUID, EBPFFuncName: "sys_exit"})
 	}
 
 	// on-demand probes
@@ -3620,6 +3620,10 @@ func (p *EBPFProbe) initManagerOptionsConstants() {
 		manager.ConstantEditor{
 			Name:  "event_sampling_open_enabled",
 			Value: utils.BoolTouint64(p.config.RuntimeSecurity.EventSamplingEnabledFor(model.FileOpenEventType)),
+		},
+		manager.ConstantEditor{
+			Name:  "sbom_open_usage_mask",
+			Value: uint64(p.config.RuntimeSecurity.SBOMOpenUsageMask()),
 		},
 		manager.ConstantEditor{
 			Name:  "event_sampling_open_rate",

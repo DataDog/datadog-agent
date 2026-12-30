@@ -10,7 +10,6 @@
 package testutil
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -80,9 +79,7 @@ func FakeContainer(name string) corev1.Container {
 // FakePodWithContainer returns a pod with the given name and containers
 func FakePodWithContainer(name string, containers ...corev1.Container) *corev1.Pod {
 	return &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: name,
-		},
+		Name: name,
 		Spec: corev1.PodSpec{
 			Containers: containers,
 		},
@@ -92,9 +89,7 @@ func FakePodWithContainer(name string, containers ...corev1.Container) *corev1.P
 // FakePodWithInitContainer returns a pod with the given name and init containers
 func FakePodWithInitContainer(name string, containers ...corev1.Container) *corev1.Pod {
 	return &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: name,
-		},
+		Name: name,
 		Spec: corev1.PodSpec{
 			InitContainers: containers,
 		},
@@ -110,10 +105,8 @@ func WithLabels(pod *corev1.Pod, labels map[string]string) *corev1.Pod {
 // FakePodWithLabel returns a pod with the given label set to the given value
 func FakePodWithLabel(k, v string) *corev1.Pod {
 	return &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Labels: map[string]string{
-				k: v,
-			},
+		Labels: map[string]string{
+			k: v,
 		},
 	}
 }
@@ -122,11 +115,9 @@ func FakePodWithLabel(k, v string) *corev1.Pod {
 // given value
 func FakePodWithAnnotation(k, v string) *corev1.Pod {
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "pod",
-			Annotations: map[string]string{
-				k: v,
-			},
+		Name: "pod",
+		Annotations: map[string]string{
+			k: v,
 		},
 	}
 	return WithContainer(pod, "-container")
@@ -169,13 +160,11 @@ func (f FakePodSpec) Create() *corev1.Pod {
 // fakePodWithParent returns a pod with the given parent kind and name
 func fakePodWithParent(ns, name string, as, ls map[string]string, es []corev1.EnvVar, parentKind, parentName string) *corev1.Pod {
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            name,
-			Namespace:       ns,
-			Annotations:     as,
-			Labels:          ls,
-			OwnerReferences: []metav1.OwnerReference{},
-		},
+		Name:            name,
+		Namespace:       ns,
+		Annotations:     as,
+		Labels:          ls,
+		OwnerReferences: []metav1.OwnerReference{},
 	}
 	pod.Spec.Containers = append(pod.Spec.Containers, corev1.Container{
 		Name: pod.Name,
@@ -219,10 +208,8 @@ func fakePodWithParent(ns, name string, as, ls map[string]string, es []corev1.En
 // FakePodWithAnnotations returns a pod with the given annotations
 func FakePodWithAnnotations(as map[string]string) *corev1.Pod {
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        "pod",
-			Annotations: as,
-		},
+		Name:        "pod",
+		Annotations: as,
 	}
 	return WithContainer(pod, "-container")
 }
@@ -298,7 +285,7 @@ func FakeStore(t *testing.T) workloadmeta.Component {
 	return fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() coreconfig.Component { return coreconfig.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 }
@@ -309,7 +296,7 @@ func FakeStoreWithDeployment(t *testing.T, deployments []MockDeployment) workloa
 	mockStore := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() coreconfig.Component { return coreconfig.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 
@@ -324,10 +311,8 @@ func FakeStoreWithDeployment(t *testing.T, deployments []MockDeployment) workloa
 		}
 
 		mockStore.Set(&workloadmeta.KubernetesDeployment{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindKubernetesDeployment,
-				ID:   fmt.Sprintf("%s/%s", d.Namespace, d.DeploymentName),
-			},
+			Kind: workloadmeta.KindKubernetesDeployment,
+			ID:   fmt.Sprintf("%s/%s", d.Namespace, d.DeploymentName),
 			InjectableLanguages: languagemodels.ContainersLanguages{
 				container: langSet,
 			},

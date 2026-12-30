@@ -338,16 +338,16 @@ func isRuneLetterAt(s string, position int) bool {
 // returns the service name, true if found, otherwise "", false
 func ChooseServiceNameFromEnvs(envs []string) (string, bool) {
 	for _, env := range envs {
-		if after, ok := strings.CutPrefix(env, "DD_SERVICE="); ok {
-			svc := firstWord(after)
-			return svc, len(svc) > 0
+		if rawService, ok := strings.CutPrefix(env, "DD_SERVICE="); ok {
+			service := firstWord(rawService)
+			return service, len(service) > 0
 		}
 		if strings.HasPrefix(env, "DD_TAGS=") && strings.Contains(env, "service:") {
 			parts := strings.SplitSeq(strings.TrimPrefix(env, "DD_TAGS="), ",")
 			for p := range parts {
-				if after, ok := strings.CutPrefix(p, "service:"); ok {
-					svc := firstWord(after)
-					return svc, len(svc) > 0
+				if rawService, ok := strings.CutPrefix(p, "service:"); ok {
+					service := firstWord(rawService)
+					return service, len(service) > 0
 				}
 			}
 		}

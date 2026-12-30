@@ -117,8 +117,8 @@ func (s *hostInstallUsageSuite) requestFlare() fakeflare.Flare {
 	if !s.EventuallyWithTf(func(c *assert.CollectT) {
 		payloads, err := s.Fakeintake.GetRawPayloads("/support/flare")
 		require.NoError(c, err)
-		for i := len(payloads) - 1; i >= 0; i-- {
-			f, err := fakeflare.ParseRawFlare(payloads[i])
+		for _, payload := range slices.Backward(payloads) {
+			f, err := fakeflare.ParseRawFlare(payload)
 			require.NoError(c, err)
 			if f.GetEmail() == email {
 				flare = f

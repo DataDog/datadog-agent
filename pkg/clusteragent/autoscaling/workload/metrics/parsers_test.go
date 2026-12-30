@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	datadoghq "github.com/DataDog/datadog-operator/api/datadoghq/v1alpha2"
 
@@ -21,12 +20,10 @@ import (
 func newInternalWithObjectMeta(ns, name string, annotations, labels map[string]string) *model.PodAutoscalerInternal {
 	internal := model.NewFakePodAutoscalerInternal(ns, name, &model.FakePodAutoscalerInternal{
 		UpstreamCR: &datadoghq.DatadogPodAutoscaler{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace:   ns,
-				Name:        name,
-				Annotations: annotations,
-				Labels:      labels,
-			},
+			Namespace:   ns,
+			Name:        name,
+			Annotations: annotations,
+			Labels:      labels,
 		},
 	})
 	return &internal
