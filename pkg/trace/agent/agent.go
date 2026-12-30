@@ -291,11 +291,11 @@ func (a *Agent) Run() {
 
 	log.Infof("Processing Pipeline configured with %d workers", workers)
 	a.processWg.Add(workers)
-	for i := 0; i < workers; i++ {
+	for range workers {
 		go a.work()
 	}
 	a.processWg.Add(workers)
-	for i := 0; i < workers; i++ {
+	for range workers {
 		go a.workV1()
 	}
 
@@ -527,6 +527,9 @@ func (a *Agent) Process(p *api.Payload) {
 			p.ContainerTags = cTags
 		}
 	}
+	if a.conf.PeerK8sScopeEnabled() {
+		statsInput.KubeNamespace = callerKubeNamespace(p.ContainerTags, p.TracerPayload.Tags[tagContainersTags])
+	}
 
 	if a.TracerPayloadModifier != nil {
 		a.TracerPayloadModifier.Modify(p.TracerPayload)
@@ -685,6 +688,17 @@ func enrichTracesWithCtags(p *writer.SampledChunks, ctags []string, err error, d
 	p.TracerPayload.Tags[tagContainersTags] = strings.Join(ctags, ",")
 }
 
+// callerKubeNamespace returns the Kubernetes namespace of the container that sent a
+// payload, for the peer.k8s.* stats tags. It prefers the container tags resolved by the
+// Agent over payloadContainerTags, the comma-separated container tags sent with the
+// payload, which OTLP payloads take from resource attributes.
+func callerKubeNamespace(containerTags []string, payloadContainerTags string) string {
+	if ns := stats.KubeNamespaceFromTags(containerTags); ns != "" {
+		return ns
+	}
+	return stats.KubeNamespaceFromTagString(payloadContainerTags)
+}
+
 // ProcessV1 is the default work unit for a V1 payload that receives a trace, transforms it and
 // passes it downstream.
 // The payload and its nested pointer slices must not contain nil entries;
@@ -712,6 +726,10 @@ func (a *Agent) ProcessV1(p *api.PayloadV1) {
 		} else {
 			p.ContainerTags = cTags
 		}
+	}
+	if a.conf.PeerK8sScopeEnabled() {
+		payloadContainerTags, _ := p.TracerPayload.GetAttributeAsString(tagContainersTags)
+		statsInput.KubeNamespace = callerKubeNamespace(p.ContainerTags, payloadContainerTags)
 	}
 
 	if a.TracerPayloadModifierV1 != nil {
@@ -1043,7 +1061,13 @@ func (a *Agent) processStats(in *pb.ClientStatsPayload, lang, tracerVersion, con
 	}
 	shouldObfuscate := obfuscationVersion == ""
 	if !shouldObfuscate {
-		if versionInt, err := strconv.Atoi(obfuscationVersion); err != nil && versionInt < obfuscate.Version {
+		versionInt, err := strconv.Atoi(obfuscationVersion)
+		if err != nil {
+			log.Debugf("Tracer sent an invalid obfuscation version %q, obfuscating stats in the agent", obfuscationVersion)
+			shouldObfuscate = true
+		} else if versionInt < obfuscate.Version {
+			// Obfuscation isn't idempotent, so stats the tracer already
+			// obfuscated with an older version are not obfuscated again.
 			log.Debugf("Tracer is using older version of obfuscation %d", versionInt)
 		}
 	}

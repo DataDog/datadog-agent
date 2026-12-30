@@ -92,11 +92,10 @@ func TestTemplateFailuresDoNotHoldConfigLockOnSlowHealthPlatform(t *testing.T) {
 
 		const services = 35
 		for i := range services {
-			svc := &dummyServiceWithExtraConfigError{dummyService: dummyService{
+			svc := &dummyServiceWithExtraConfigError{
 				ID:            fmt.Sprintf("docker://%d", i),
 				ADIdentifiers: []string{"postgres", "redis"},
-				Hosts:         map[string]string{"main": "myhost"},
-			}}
+				Hosts:         map[string]string{"main": "myhost"}}
 			start := time.Now()
 			cm.processNewService(svc)
 			require.Zero(t, time.Since(start), "processing %s held the config lock while the health platform was slow", svc.ID)

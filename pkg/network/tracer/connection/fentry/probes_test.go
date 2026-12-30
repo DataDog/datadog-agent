@@ -54,17 +54,18 @@ func TestSelectTCPRecvMsgReturn(t *testing.T) {
 	}
 }
 
-func TestEnabledProgramsTCPRecvMsgExit(t *testing.T) {
-	filterEnabled := func(enabled map[string]struct{}, names ...string) []string {
-		var found []string
-		for _, n := range names {
-			if _, ok := enabled[n]; ok {
-				found = append(found, n)
-			}
+// filterEnabled returns the names, in order, that are in enabled.
+func filterEnabled(enabled map[string]struct{}, names ...string) []string {
+	var found []string
+	for _, n := range names {
+		if _, ok := enabled[n]; ok {
+			found = append(found, n)
 		}
-		return found
 	}
+	return found
+}
 
+func TestEnabledProgramsTCPRecvMsgExit(t *testing.T) {
 	// Only skip kernels without usable BTF (e.g. CentOS 7): fentry can't run
 	// there, so production never reaches enabledPrograms. Availability is
 	// checked separately so that errors from the tcp_recvmsg lookup itself still
@@ -99,6 +100,85 @@ func TestEnabledProgramsTCPRecvMsgExit(t *testing.T) {
 	t.Logf("tcp_recvmsg has %d parameters, enabled exit program: %v", n, found)
 }
 
+func TestEnabledProgramsUDPRecvMsgExit(t *testing.T) {
+	// Like TestEnabledProgramsTCPRecvMsgExit, this only reads BTF and the kernel version, so it runs on every BTF
+	// kernel, including those where fentry itself is disabled.
+	spec, err := ddbtf.GetKernelSpec()
+	if err != nil {
+		t.Skipf("no usable kernel BTF, fentry is unsupported: %s", err)
+	}
+	kv, err := kernel.HostVersion()
+	require.NoError(t, err)
+
+	cfg := config.New()
+	cfg.CollectTCPv4Conns = false
+	cfg.CollectTCPv6Conns = false
+	cfg.CollectUDPv4Conns = true
+	cfg.CollectUDPv6Conns = true
+
+	enabled, err := enabledPrograms(cfg, false, false)
+	require.NoError(t, err)
+
+	tests := []struct {
+		funcName, module        string
+		current, noAddrLen, pre udpRecvMsgVariants
+	}{
+		{
+			funcName:  "udp_recvmsg",
+			current:   udpRecvMsgVariants{udpRecvMsg, udpRecvMsgReturn},
+			noAddrLen: udpRecvMsgVariants{udpRecvMsg, udpRecvMsgNoAddrLenReturn},
+			pre:       udpRecvMsgVariants{udpRecvMsgPre5190, udpRecvMsgPre5190Return},
+		},
+		{
+			// in the ipv6 module's BTF when IPv6 isn't built into the kernel
+			funcName:  "udpv6_recvmsg",
+			module:    "ipv6",
+			current:   udpRecvMsgVariants{udpv6RecvMsg, udpv6RecvMsgReturn},
+			noAddrLen: udpRecvMsgVariants{udpv6RecvMsg, udpv6RecvMsgNoAddrLenReturn},
+			pre:       udpRecvMsgVariants{udpv6RecvMsgPre5190, udpv6RecvMsgPre5190Return},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.funcName, func(t *testing.T) {
+			// the expected variant comes from the BTF parameter count directly, not from selectUDPRecvMsg
+			n, err := ddbtf.GetKernelFuncArgCount(spec, tt.funcName)
+			if errors.Is(err, btf.ErrNotFound) && tt.module != "" {
+				modSpec, modErr := ddbtf.Cache().Module(tt.module)
+				if modErr == nil {
+					n, err = ddbtf.GetKernelFuncArgCount(modSpec, tt.funcName)
+				}
+			}
+
+			var expected udpRecvMsgVariants
+			switch {
+			case errors.Is(err, btf.ErrNotFound):
+				// no BTF entry: production decides by kernel version
+				t.Logf("no BTF entry for %s, expecting the kernel version to decide", tt.funcName)
+				expected = tt.current
+				if kv < kernel.VersionCode(5, 19, 0) {
+					expected = tt.pre
+				}
+			case err != nil:
+				require.NoError(t, err)
+			case n == 6:
+				expected = tt.pre
+			case n == 5:
+				expected = tt.current
+			case n == 4:
+				expected = tt.noAddrLen
+			default:
+				require.Failf(t, "unexpected parameter count", "%s has %d parameters", tt.funcName, n)
+			}
+
+			exits := filterEnabled(enabled, tt.current.exit, tt.noAddrLen.exit, tt.pre.exit)
+			assert.Equal(t, []string{expected.exit}, exits, "%s has %d parameters", tt.funcName, n)
+			entries := filterEnabled(enabled, tt.current.entry, tt.pre.entry)
+			assert.Equal(t, []string{expected.entry}, entries, "%s has %d parameters", tt.funcName, n)
+			t.Logf("%s has %d parameters, enabled programs: %v %v", tt.funcName, n, entries, exits)
+		})
+	}
+}
+
 func TestSelectInetCskAcceptReturn(t *testing.T) {
 	tests := []struct {
 		paramCount int
@@ -125,6 +205,7 @@ func TestSelectInetCskAcceptReturn(t *testing.T) {
 
 func TestSelectUDPRecvMsg(t *testing.T) {
 	current := udpRecvMsgVariants{udpRecvMsg, udpRecvMsgReturn}
+	noAddrLen := udpRecvMsgVariants{udpRecvMsg, udpRecvMsgNoAddrLenReturn}
 	pre5190 := udpRecvMsgVariants{udpRecvMsgPre5190, udpRecvMsgPre5190Return}
 	kv5140 := kernel.VersionCode(5, 14, 0)
 	kv6100 := kernel.VersionCode(6, 10, 0)
@@ -144,7 +225,11 @@ func TestSelectUDPRecvMsg(t *testing.T) {
 		// a distribution kernel that backported the noblock removal
 		{name: "backported signature on 5.14", paramCount: 5, kv: kv5140, expected: current},
 		{name: "current signature", paramCount: 5, kv: kv6100, expected: current},
-		{name: "unknown signature", paramCount: 4, kv: kv6100, wantErrIs: ErrorUnsupported},
+		// addr_len dropped from struct proto's recvmsg: the current entry program, which reads only
+		// sk and flags, with an exit program declaring the 4 parameters
+		{name: "no addr_len signature", paramCount: 4, kv: kv6100, expected: noAddrLen},
+		{name: "unknown signature, 3 params", paramCount: 3, kv: kv6100, wantErrIs: ErrorUnsupported},
+		{name: "unknown signature, 7 params", paramCount: 7, kv: kv6100, wantErrIs: ErrorUnsupported},
 		// a missing BTF entry still selects by kernel version, as before
 		{name: "no BTF entry, old kernel", lookupErr: notFound, kv: kv5140, expected: pre5190},
 		{name: "no BTF entry, new kernel", lookupErr: notFound, kv: kv6100, expected: current},
@@ -159,7 +244,7 @@ func TestSelectUDPRecvMsg(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			kernelFuncArgCount = func(string, string) (int, error) { return tt.paramCount, tt.lookupErr }
-			entry, exit, err := selectUDPRecvMsg("udp_recvmsg", "", tt.kv, current, pre5190)
+			entry, exit, err := selectUDPRecvMsg("udp_recvmsg", "", tt.kv, current, noAddrLen, pre5190)
 			if tt.wantErrIs != nil {
 				require.ErrorIs(t, err, tt.wantErrIs)
 				return

@@ -16,7 +16,6 @@ import (
 	"go.uber.org/fx"
 
 	"github.com/DataDog/datadog-agent/comp/core"
-	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/common/types"
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	taggerfxmock "github.com/DataDog/datadog-agent/comp/core/tagger/fx-mock"
 	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
@@ -30,7 +29,6 @@ import (
 	commontesting "github.com/DataDog/datadog-agent/pkg/collector/corechecks/containers/kubelet/common/testing"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/containers/kubelet/provider/prometheus"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 	prom "github.com/DataDog/datadog-agent/pkg/util/prometheus"
 )
 
@@ -157,12 +155,10 @@ func (suite *ProviderTestSuite) SetupTest() {
 	// Pin the flag so the default cAdvisor test set is deterministic across
 	// platforms — UseStatsSummaryAsSource=nil resolves to true on Windows.
 	config := &common.KubeletConfig{
-		OpenmetricsInstance: types.OpenmetricsInstance{
-			Tags:                 commontesting.InstanceTags,
-			SendHistogramBuckets: pointer.Ptr(true),
-			Namespace:            common.KubeletMetricsPrefix,
-		},
-		UseStatsSummaryAsSource: pointer.Ptr(false),
+		Tags:                    commontesting.InstanceTags,
+		SendHistogramBuckets:    new(true),
+		Namespace:               common.KubeletMetricsPrefix,
+		UseStatsSummaryAsSource: new(false),
 	}
 	mockFilterStore := workloadfilterfxmock.SetupMockFilter(suite.T())
 
@@ -242,7 +238,7 @@ func (suite *ProviderTestSuite) TestExpectedMetricsWithStatsSummaryAsSource() {
 
 	// Rebuild the provider with use_stats_summary_as_source enabled.
 	cfg := suite.provider.Config
-	cfg.UseStatsSummaryAsSource = pointer.Ptr(true)
+	cfg.UseStatsSummaryAsSource = new(true)
 
 	p, err := NewProvider(
 		workloadfilterfxmock.SetupMockFilter(suite.T()),
@@ -618,7 +614,7 @@ container_memory_rss{namespace="kube-system",pod="fluentd-gcp-v2.0.10-9q9t4",con
 
 	// In summary mode the usage transformer only populates the limit cache.
 	cfg := *suite.provider.Config
-	cfg.UseStatsSummaryAsSource = pointer.Ptr(true)
+	cfg.UseStatsSummaryAsSource = new(true)
 	summaryMode, err := NewProvider(workloadfilterfxmock.SetupMockFilter(suite.T()), &cfg, suite.store, suite.provider.podUtils, suite.tagger)
 	suite.Require().NoError(err)
 	suite.mockSender.ResetCalls()

@@ -28,8 +28,8 @@ func filteredSketch(key ckey.ContextKey, ts int64, values ...float64) mergeableS
 	sketch := &quantile.Sketch{}
 	sketch.Insert(quantile.Default(), values...)
 	return mergeableSketch{key: key, sketch: &metrics.SketchSeries{
-		DistributionMetadata: metrics.DistributionMetadata{Name: "my.dist"},
-		Points:               []metrics.SketchPoint{{Sketch: sketch, Ts: ts}},
+		Name:   "my.dist",
+		Points: []metrics.SketchPoint{{Sketch: sketch, Ts: ts}},
 	}}
 }
 

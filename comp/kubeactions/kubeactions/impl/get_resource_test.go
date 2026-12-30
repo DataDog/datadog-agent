@@ -145,12 +145,11 @@ func TestGetResourceExecute(t *testing.T) {
 			client := newGetResourceClient(tt.objects...)
 			executor := NewGetResourceExecutor(client, nil)
 
-			in := kubeactions.GetResourceInputs{ResourceRef: kubeactions.ResourceRef{
+			in := kubeactions.GetResourceInputs{
 				APIVersion: tt.apiVersion,
 				Kind:       tt.kind,
 				Namespace:  tt.namespace,
-				Name:       tt.name,
-			}}
+				Name:       tt.name}
 			result := executor.Execute(t.Context(), in)
 
 			assert.Equal(t, tt.wantStatus, result.Status)

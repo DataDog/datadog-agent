@@ -132,7 +132,7 @@ func containsMetricWithTag(haystack, metric, key, value string) bool {
 // containsMetricWithTags verifies that the metric name and every requested tag
 // appear on the same telemetry line.
 func containsMetricWithTags(haystack, metric string, tags map[string]string) bool {
-	for _, line := range strings.Split(haystack, "\n") {
+	for line := range strings.SplitSeq(haystack, "\n") {
 		if !containsAny(line, metricNameVariants(metric)...) {
 			continue
 		}

@@ -10,5 +10,6 @@
 #include "dentry_resolver_test.h"
 #include "syscall_usage_test.h"
 #include "approvers_test.h"
+#include "network_stats_test.h"
 
 #endif

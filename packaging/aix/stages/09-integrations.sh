@@ -158,4 +158,16 @@ done
 
 log "All Python checks processed"
 
+# ─── Step 3: Ship requirements-agent-release.txt ─────────────────────────────
+# `agent integration` fails without this file. Ship it verbatim from the
+# integrations-core root, like the other platforms (deps/agent_integrations/BUILD.bazel).
+
+REQ_FILE="$INTEGRATIONS_CORE/requirements-agent-release.txt"
+if [ ! -f "$REQ_FILE" ]; then
+    log "ERROR: $REQ_FILE not found — is the integrations-core checkout complete?"
+    exit 1
+fi
+cp "$REQ_FILE" "$STAGING/opt/datadog-agent/requirements-agent-release.txt"
+log "Installed requirements-agent-release.txt ($(grep -c '==' "$STAGING/opt/datadog-agent/requirements-agent-release.txt") pinned integrations)"
+
 log "=== $STAGE_NAME complete ==="

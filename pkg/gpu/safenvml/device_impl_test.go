@@ -717,7 +717,7 @@ func TestMIGInstanceProfilesOnOptionalProfileError(t *testing.T) {
 	}
 	device := &PhysicalDevice{
 		SafeDevice: &safeDeviceImpl{nvmlDevice: mockDevice, lib: &safeNvml{capabilities: maps.Clone(allSymbols)}},
-		DeviceInfo: DeviceInfo{UUID: "GPU-profile-error"},
+		UUID:       "GPU-profile-error",
 	}
 	t.Cleanup(func() { lastMIGInstanceProfiles.Delete(device.UUID) })
 

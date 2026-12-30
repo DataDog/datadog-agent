@@ -276,7 +276,7 @@ func TestJournalFileQueryHonorsCancellation(t *testing.T) {
 	require.NoError(t, err)
 	iterator, err := newJournalFileQueryIterator(view, builtins.JournalQuery{Units: []string{"api.service"}, MaxEntries: 1}, nil)
 	require.NoError(t, err)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
 	_, _, err = iterator.previous(ctx)
@@ -311,7 +311,7 @@ func TestJournalFileQueryRejectsCandidateMissingIndexedData(t *testing.T) {
 	require.NoError(t, err)
 	iterator, err := newJournalFileQueryIterator(view, builtins.JournalQuery{Units: []string{"api.service"}, MaxEntries: 1}, nil)
 	require.NoError(t, err)
-	_, _, err = iterator.previous(context.Background())
+	_, _, err = iterator.previous(t.Context())
 	require.Error(t, err)
 	assert.ErrorIs(t, err, errJournalCorrupt)
 	assert.Contains(t, err.Error(), "does not reference the DATA object")
@@ -321,7 +321,7 @@ func collectJournalQueryEntries(t *testing.T, iterator *journalFileQueryIterator
 	t.Helper()
 	var entries []journalQueryEntry
 	for {
-		entry, found, err := iterator.previous(context.Background())
+		entry, found, err := iterator.previous(t.Context())
 		require.NoError(t, err)
 		if !found {
 			return entries
@@ -408,10 +408,7 @@ func buildJournalQueryFixtureWithLayout(t testing.TB, entries []journalQueryFixt
 			continue
 		}
 		data.arrayOffset = nextOffset
-		capacity := len(data.references) - 1
-		if capacity < 4 {
-			capacity = 4
-		}
+		capacity := max(len(data.references)-1, 4)
 		nextOffset = alignJournalTestSize(nextOffset + journalEntryArrayHeaderSize + capacity*arrayItemSize)
 		arrayCount++
 	}
@@ -463,10 +460,7 @@ func buildJournalQueryFixtureWithLayout(t testing.TB, entries []journalQueryFixt
 		copy(object[dataHeaderSize:], data.payload)
 
 		if data.arrayOffset != 0 {
-			capacity := len(data.references) - 1
-			if capacity < 4 {
-				capacity = 4
-			}
+			capacity := max(len(data.references)-1, 4)
 			array := contents[data.arrayOffset:]
 			array[0] = journalObjectEntryArray
 			binary.LittleEndian.PutUint64(array[8:16], uint64(journalEntryArrayHeaderSize+capacity*arrayItemSize))

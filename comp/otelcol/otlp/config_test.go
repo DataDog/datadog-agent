@@ -638,6 +638,81 @@ func TestFromEnvironmentVariables(t *testing.T) {
 			},
 		},
 		{
+			name: "metrics tag_cardinality",
+			env: map[string]string{
+				"DD_OTLP_CONFIG_METRICS_TAG_CARDINALITY": "high",
+			},
+			cfg: PipelineConfig{
+				OTLPReceiverConfig: map[string]interface{}{},
+
+				MetricsEnabled:               true,
+				TracesEnabled:                true,
+				LogsEnabled:                  false,
+				TracesInfraAttributesEnabled: true,
+				TracesContainerTagPromotion:  "off",
+				MetricsTagCardinality:        "high",
+				Logs:                         map[string]interface{}{},
+				TracePort:                    5003,
+				Metrics: map[string]interface{}{
+					"enabled":                                true,
+					"apm_stats_receiver_addr":                "http://localhost:8126/v0.6/stats",
+					"instrumentation_scope_metadata_as_tags": true,
+				},
+				MetricsBatch: map[string]interface{}{},
+				Debug:        map[string]interface{}{},
+			},
+		},
+		{
+			name: "metrics tag_cardinality, legacy env var",
+			env: map[string]string{
+				"DD_OTLP_TAG_CARDINALITY": "orch",
+			},
+			cfg: PipelineConfig{
+				OTLPReceiverConfig: map[string]interface{}{},
+
+				MetricsEnabled:               true,
+				TracesEnabled:                true,
+				LogsEnabled:                  false,
+				TracesInfraAttributesEnabled: true,
+				TracesContainerTagPromotion:  "off",
+				MetricsTagCardinality:        "orchestrator",
+				Logs:                         map[string]interface{}{},
+				TracePort:                    5003,
+				Metrics: map[string]interface{}{
+					"enabled":                                true,
+					"apm_stats_receiver_addr":                "http://localhost:8126/v0.6/stats",
+					"instrumentation_scope_metadata_as_tags": true,
+				},
+				MetricsBatch: map[string]interface{}{},
+				Debug:        map[string]interface{}{},
+			},
+		},
+		{
+			name: "metrics tag_cardinality, invalid value falls back to low",
+			env: map[string]string{
+				"DD_OTLP_CONFIG_METRICS_TAG_CARDINALITY": "bogus",
+			},
+			cfg: PipelineConfig{
+				OTLPReceiverConfig: map[string]interface{}{},
+
+				MetricsEnabled:               true,
+				TracesEnabled:                true,
+				LogsEnabled:                  false,
+				TracesInfraAttributesEnabled: true,
+				TracesContainerTagPromotion:  "off",
+				MetricsTagCardinality:        "low",
+				Logs:                         map[string]interface{}{},
+				TracePort:                    5003,
+				Metrics: map[string]interface{}{
+					"enabled":                                true,
+					"apm_stats_receiver_addr":                "http://localhost:8126/v0.6/stats",
+					"instrumentation_scope_metadata_as_tags": true,
+				},
+				MetricsBatch: map[string]interface{}{},
+				Debug:        map[string]interface{}{},
+			},
+		},
+		{
 			// resource_attributes_as_tags already promotes every resource attribute
 			// (including the custom tags infra_attributes.as_tags targets), so the two
 			// are mutually exclusive: resource_attributes_as_tags wins and as_tags is
@@ -731,6 +806,7 @@ func TestFromAgentConfigMetrics(t *testing.T) {
 				LogsEnabled:                  true,
 				TracesInfraAttributesEnabled: true,
 				TracesContainerTagPromotion:  "off",
+				MetricsTagCardinality:        "orchestrator",
 				Logs: map[string]interface{}{
 					"enabled": true,
 					"batch": map[string]interface{}{

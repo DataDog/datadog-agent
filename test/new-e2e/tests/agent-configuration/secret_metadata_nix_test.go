@@ -97,17 +97,24 @@ func (v *secretLinuxRuntimeSuite) TestSecretMetadataFiles() {
 		for _, request := range requests {
 			data, err := aggregator.Inflate(request.Data, request.Encoding)
 			require.NoError(c, err)
+			type filesMetadata map[string]struct {
+				Secrets []metadataSecretReference `json:"secrets"`
+			}
+			// Agent configuration files come from inventoryagent, integration files from inventorychecks.
 			var payload struct {
-				Files map[string]struct {
-					Secrets []metadataSecretReference `json:"secrets"`
-				} `json:"files_metadata"`
+				AgentFiles filesMetadata `json:"agent_files_metadata"`
+				CheckFiles filesMetadata `json:"files_metadata"`
 			}
 			require.NoError(c, json.Unmarshal(data, &payload))
 			for _, value := range plaintexts {
 				assert.NotContains(c, string(data), value)
 			}
 			for file, references := range expected {
-				if metadata, found := payload.Files[configDir+file]; found {
+				metadata, found := payload.AgentFiles[configDir+file]
+				if !found {
+					metadata, found = payload.CheckFiles[configDir+file]
+				}
+				if found {
 					assert.ElementsMatch(c, references, metadata.Secrets, "secret references in %s", file)
 					seen[file] = true
 				}

@@ -19,7 +19,7 @@ func benchmarkContextResolver(numContexts int, b *testing.B) {
 	var samples []metrics.MetricSample
 	matcher := filterlistimpl.NewNoopTagMatcher()
 
-	for i := 0; i < numContexts; i++ {
+	for i := range numContexts {
 		samples = append(samples, metrics.MetricSample{
 			Name:       "my.metric.name",
 			Value:      1,

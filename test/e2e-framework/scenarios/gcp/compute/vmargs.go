@@ -9,7 +9,6 @@ import (
 	"maps"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
 )
 
@@ -18,6 +17,7 @@ type vmArgs struct {
 	instanceType string
 	imageName    string
 	nestedVirt   bool
+	diskType     string
 	labels       map[string]string
 }
 
@@ -50,7 +50,7 @@ func WithInstancetype(instanceType string) VMOption {
 // Version defaults to latest
 func WithOSArch(osDesc os.Descriptor, arch os.Architecture) VMOption {
 	return func(p *vmArgs) error {
-		p.osInfo = utils.Pointer(osDesc.WithArch(arch))
+		p.osInfo = new(osDesc.WithArch(arch))
 		return nil
 	}
 }
@@ -60,6 +60,16 @@ func WithOSArch(osDesc os.Descriptor, arch os.Architecture) VMOption {
 func WithNestedVirt(enabled bool) VMOption {
 	return func(p *vmArgs) error {
 		p.nestedVirt = enabled
+		return nil
+	}
+}
+
+// WithDiskType sets the boot disk type, e.g. "pd-balanced" or "pd-ssd".
+// When unset, the Compute Engine API default applies, which is "pd-standard".
+// See: https://cloud.google.com/compute/docs/disks/performance
+func WithDiskType(diskType string) VMOption {
+	return func(p *vmArgs) error {
+		p.diskType = diskType
 		return nil
 	}
 }

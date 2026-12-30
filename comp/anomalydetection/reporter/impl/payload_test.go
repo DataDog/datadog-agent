@@ -130,7 +130,7 @@ func TestBuildChangeEventPayload_TruncatesAtRuneBoundary(t *testing.T) {
 	// Build a pattern of 200 three-byte runes; any byte-indexed truncation at
 	// changedResourceNameMaxLen would land inside a rune.
 	var b strings.Builder
-	for i := 0; i < 200; i++ {
+	for range 200 {
 		b.WriteRune('☃') // U+2603, 3 bytes
 	}
 	c := observerdef.ActiveCorrelation{Pattern: b.String(), Title: "t"}
@@ -190,7 +190,7 @@ func TestBuildChangeEventPayload_AnomalyInventoryAlwaysPresent(t *testing.T) {
 }
 
 func TestBuildChangeMetadataFormatsAnomalyInventory(t *testing.T) {
-	source := observerdef.SeriesDescriptor{Namespace: "dogstatsd", Name: "cpu.user", Host: "web-1", Tags: tagset.CompositeTagsFromSlice([]string{"env:prod"}), Aggregate: observerdef.AggregateAverage}
+	source := observerdef.SeriesDescriptor{Namespace: "dogstatsd", Name: "cpu.user", Host: "web-1", Tags: tagset.CompositeTagsFromSlice([]string{"env:prod"})}
 	c := observerdef.ActiveCorrelation{Pattern: "p", Anomalies: []observerdef.Anomaly{{
 		Source: source, DetectorName: "scanmw", Timestamp: 42,
 		DebugInfo: &observerdef.AnomalyDebugInfo{BaselineMedian: 10, CurrentValue: 25, PValue: 1e-8, EffectSize: 0.85, DeviationSigma: 5},
@@ -200,8 +200,8 @@ func TestBuildChangeMetadataFormatsAnomalyInventory(t *testing.T) {
 	entries := metadata["metric_anomalies"].([]any)
 	assert.Len(t, entries, 1)
 	entry := entries[0].(map[string]any)
-	assert.Equal(t, "ScanMW changepoint: cpu.user:avg", entry["title"])
-	assert.Equal(t, "cpu.user:avg increased (pre_median=10.0000, post_median=25.0000, p=1.00e-08, effect=0.85, 5.0 MADs)", entry["description"])
+	assert.Equal(t, "ScanMW changepoint: cpu.user", entry["title"])
+	assert.Equal(t, "cpu.user increased (pre_median=10.0000, post_median=25.0000, p=1.00e-08, effect=0.85, 5.0 MADs)", entry["description"])
 	assert.Equal(t, source.DisplayName(), entry["source"])
 	assert.Equal(t, int64(42), entry["timestamp"])
 	assert.Equal(t, "scanmw", entry["detector"])
@@ -312,4 +312,23 @@ func TestClassifySubCategory_LogDerivedWithBaselineStaysAsSpikeOrDrop(t *testing
 
 func TestClassifySubCategory_EmptyCorrelationDefaultsToSpike(t *testing.T) {
 	assert.Equal(t, subCategorySpike, classifyCorrelationSubCategory(observerdef.ActiveCorrelation{}))
+}
+
+func TestBuildChangeMessage_SlopeUnits(t *testing.T) {
+	c := observerdef.ActiveCorrelation{
+		Pattern: "slope_freeze",
+		Anomalies: []observerdef.Anomaly{{
+			Type:         observerdef.AnomalyTypeMetric,
+			DetectorName: "linear_pipeline:scanmw",
+			Source:       observerdef.SeriesDescriptor{Name: "redis.aof.size"},
+			DebugInfo: &observerdef.AnomalyDebugInfo{
+				BaselineMedian: 10.0,
+				CurrentValue:   0.0,
+				DeviationSigma: 8.5,
+				IsSlope:        true,
+			},
+		}},
+	}
+	msg := BuildChangeMessage(c, nil)
+	assert.Contains(t, msg, "slope 0.0000/s (baseline slope median: 10.0000/s, 8.5 MADs)")
 }

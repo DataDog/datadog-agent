@@ -88,7 +88,7 @@ func TestUtilizationTrackerCheckLifecycle(t *testing.T) {
 	old, newValue = newValue, (<-ut.Output).Utilization
 	assert.Equal(t, old, newValue)
 
-	for idx := 0; idx < 3; idx++ {
+	for range 3 {
 		// Ramp up utilization
 		ut.Started(false)
 		old, newValue = newValue, (<-ut.Output).Utilization

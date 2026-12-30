@@ -86,19 +86,19 @@ func updateAllowlistEntries(entries []allowlistEntry) ([]allowlistEntry, error) 
 	if err != nil {
 		return nil, fmt.Errorf("load metrics spec: %w", err)
 	}
-	metricsSpec := specs.Metrics
+	allMetrics := specs.AllMetrics()
 
-	updatedEntries := make([]allowlistEntry, 0, len(entries)+len(metricsSpec.Metrics))
+	updatedEntries := make([]allowlistEntry, 0, len(entries)+len(allMetrics))
 	existingPrefixes := make(map[string]struct{}, len(entries))
-	allMetricNames := make([]string, 0, len(entries)+len(metricsSpec.Metrics))
+	allMetricNames := make([]string, 0, len(entries)+len(allMetrics))
 	for _, entry := range entries {
 		updatedEntries = append(updatedEntries, entry)
 		existingPrefixes[entry.Prefix] = struct{}{}
 		allMetricNames = append(allMetricNames, entry.Prefix)
 	}
 
-	missingPrefixes := make([]string, 0, len(metricsSpec.Metrics))
-	for metricName := range metricsSpec.Metrics {
+	missingPrefixes := make([]string, 0, len(allMetrics))
+	for metricName := range allMetrics {
 		prefix := gpuspec.PrefixedMetricName(specs, metricName)
 		if _, found := existingPrefixes[prefix]; found {
 			continue

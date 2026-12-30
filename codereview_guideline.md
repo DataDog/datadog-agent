@@ -21,7 +21,7 @@ When a PR changes **shipped Agent runtime behavior** and has a clear coverage
 gap, you may add a single brief, optional note in the top-level review summary
 (not inline comments) naming the untested behavior, the failure it could miss,
 the cheapest test category that catches it (see
-[`doc/guidelines/testing/test-categories.md`](doc/guidelines/testing/test-categories.md)),
+[`doc/dev/test/category.md`](doc/dev/test/category.md)),
 and where it belongs. Omit the note when coverage is already adequate or the gap
 is minor.
 
@@ -39,7 +39,7 @@ High-signal gaps worth a brief summary note:
 3. A change only E2E catches, with no E2E test and no local validation or QA
    plan in the PR description that exercises the installed Agent (see the
    `qa/done` / `qa/rc-required` definitions in
-   [`doc/guidelines/contributing.md`](doc/guidelines/contributing.md):
+   [`doc/contrib/index.md`](doc/contrib/index.md):
    `qa/rc-required` marks when such validation could not be done locally).
 
 **Skip test-coverage notes for:**
@@ -55,7 +55,7 @@ High-signal gaps worth a brief summary note:
 When a PR adds a new E2E test whose assertions could be caught by a unit,
 integration, or binary test (when the `rules_itest` harness supports the
 required binaries, platform, build flavor, and runtime capabilities per
-[`doc/guidelines/testing/test-categories.md#rollout`](doc/guidelines/testing/test-categories.md#rollout)),
+[`doc/dev/test/category.md#rollout`](doc/dev/test/category.md#rollout)),
 flag that inline using the `e2e-audit` skill if available. Keep this
 non-blocking for the correctness verdict.
 
@@ -92,6 +92,13 @@ should have tests exercising startup and graceful shutdown.
 Components initialize in stages — some dependencies may not be ready when others
 start. Functions exposed to UIs or APIs should return safe defaults when a
 dependency is unavailable, not propagate errors or panic.
+
+### FedRAMP significant changes
+Check the PR against the criteria in the "FedRAMP significant changes" section of `AGENTS.md`
+(cryptography, authentication, data flows, new third-party services or technologies). If it meets
+them and its description doesn't link a FEDRAMP ticket, raise it as a blocking point. When it is
+unclear whether the PR meets them, ask the author instead. For a PR from an external contributor
+(`community` label), address the point to the Datadog reviewers, who open the ticket.
 
 ### Stale documentation
 If a PR changes behavior but doesn't update the corresponding docs, comments,

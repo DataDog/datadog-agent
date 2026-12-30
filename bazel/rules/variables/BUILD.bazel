@@ -1,8 +1,10 @@
+load("//packages/rules:agent_path.bzl", "etc_dir")
 load(":variables.bzl", "variables")
 load(":variables_test.bzl", "variables_test_suite")
 
 variables(
     name = "variables",
+    etc_dir = etc_dir(),
     visibility = ["//visibility:public"],
 )
 

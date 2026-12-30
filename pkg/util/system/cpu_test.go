@@ -46,7 +46,7 @@ func TestHostCPUCount(t *testing.T) {
 
 	// Test permafail
 	f = newFakeCPUCount(10000, errors.New("Some error"))
-	for i := 0; i < maxHostCPUFailedAttempts; i++ {
+	for range maxHostCPUFailedAttempts {
 		assert.Equal(t, runtime.NumCPU(), HostCPUCount())
 	}
 	f.err = nil

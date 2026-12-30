@@ -196,6 +196,7 @@ dd_agent_go_test(
         "darwin_packet_sidecar_test.go",
         "darwin_status_test.go",
         "darwin_tuple_matcher_test.go",
+        "ebpf_tracer_fentry_load_test.go",
         "ebpf_tracer_test.go",
         "ebpfless_tracer_decode_test.go",
         "ebpfless_tracer_linux_test.go",
@@ -214,6 +215,8 @@ dd_agent_go_test(
     deps = select({
         "@rules_go//go/platform:android": [
             "//pkg/ebpf",
+            "//pkg/ebpf/ebpftest",
+            "//pkg/ebpf/maps",
             "//pkg/ebpf/perf",
             "//pkg/ebpf/telemetry",
             "//pkg/network",
@@ -225,6 +228,7 @@ dd_agent_go_test(
             "//pkg/network/tracer/connection/kprobe",
             "//pkg/network/tracer/connection/sk",
             "//pkg/process/util",
+            "//pkg/util/sync",
             "@com_github_cilium_ebpf//:ebpf",
             "@com_github_cilium_ebpf//btf",
             "@com_github_datadog_ebpf_manager//:ebpf-manager",
@@ -272,6 +276,8 @@ dd_agent_go_test(
         ],
         "@rules_go//go/platform:linux": [
             "//pkg/ebpf",
+            "//pkg/ebpf/ebpftest",
+            "//pkg/ebpf/maps",
             "//pkg/ebpf/perf",
             "//pkg/ebpf/telemetry",
             "//pkg/network",
@@ -283,6 +289,7 @@ dd_agent_go_test(
             "//pkg/network/tracer/connection/kprobe",
             "//pkg/network/tracer/connection/sk",
             "//pkg/process/util",
+            "//pkg/util/sync",
             "@com_github_cilium_ebpf//:ebpf",
             "@com_github_cilium_ebpf//btf",
             "@com_github_datadog_ebpf_manager//:ebpf-manager",

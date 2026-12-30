@@ -61,7 +61,7 @@ import (
 
 // NewRegistry constructs the action bundles supported by this build.
 func NewRegistry(configuration config.Config, deps RegistryDeps) (*Registry, error) {
-	authoredScripts, err := com_datadoghq_authoredscripts.NewAuthoredScripts(deps.RCClient, deps.HTTPClient)
+	authoredScripts, err := com_datadoghq_authoredscripts.NewAuthoredScripts(deps.RCClient, deps.HTTPClient, configuration.ManagedScriptsMaxCacheBytes())
 	if err != nil {
 		return nil, fmt.Errorf("could not create authored-script bundle: %w", err)
 	}

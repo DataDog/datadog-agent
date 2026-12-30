@@ -86,7 +86,7 @@ func TestSNMPListenerSubnets(t *testing.T) {
 	testChan := make(chan snmpJob)
 
 	configs := make([]map[string]interface{}, 0, 100)
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		snmpConfig := map[string]interface{}{
 			"network":      "172.18.0.0/30",
 			"community":    "f5-big-ip",
@@ -124,7 +124,7 @@ func TestSNMPListenerSubnets(t *testing.T) {
 	subnets := make(map[string]bool)
 	entities := make(map[string]bool)
 
-	for i := 0; i < 400; i++ {
+	for range 400 {
 		job := <-testChan
 		subnets[fmt.Sprintf("%p", job.subnet)] = true
 		entities[job.subnet.config.Digest(job.currentIP.String())] = true
@@ -532,7 +532,7 @@ func TestCache(t *testing.T) {
 
 func TestSubnetIndex(t *testing.T) {
 	configs := make([]map[string]interface{}, 0, 100)
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		snmpConfig := map[string]interface{}{
 			"network":      "172.18.0.0/30",
 			"community":    "f5-big-ip",
@@ -769,7 +769,7 @@ func setupTestListener(t *testing.T, configs []interface{}, extraOpts map[string
 func collectServices(t *testing.T, ch <-chan Service, expected int, timeout time.Duration) []*SNMPService {
 	t.Helper()
 	var services []*SNMPService
-	for i := 0; i < expected; i++ {
+	for i := range expected {
 		select {
 		case svc := <-ch:
 			services = append(services, svc.(*SNMPService))
@@ -1134,7 +1134,7 @@ func TestCheckDeviceDeleteAfterAllowedFailures(t *testing.T) {
 	factory.mu.Unlock()
 
 	// Scan 3 more times (failures 1, 2, 3)
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		l.checkDevice(job)
 	}
 

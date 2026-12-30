@@ -23,6 +23,10 @@ const endpointSlicesCacheKey = "useEndpointSlices"
 // Kubernetes server version supports it. EndpointSlices became generally available starting from
 // Kubernetes version 1.21+. The Agent should fall back to the endpoints API if the config
 // is enabled but the server version does not support it.
+//
+// A successful result is cached for the process lifetime: providers and listeners pick
+// the endpoints or endpoint slices API once at startup, so later callers, including
+// UseEndpointSlicesCached, must keep seeing the same decision.
 func UseEndpointSlices() bool {
 	if use, found := cache.Cache.Get(endpointSlicesCacheKey); found {
 		return use.(bool)
@@ -30,7 +34,7 @@ func UseEndpointSlices() bool {
 
 	if !pkgconfigsetup.Datadog().GetBool("kubernetes_use_endpoint_slices") {
 		log.Debug("kubernetes_use_endpoint_slices is disabled, using deprecated endpoints API.")
-		cache.Cache.Set(endpointSlicesCacheKey, false, time.Hour)
+		cache.Cache.Set(endpointSlicesCacheKey, false, cache.NoExpiration)
 		return false
 	}
 
@@ -50,10 +54,24 @@ func UseEndpointSlices() bool {
 	}
 
 	if semver.IsValid(serverVersion.String()) && semver.Compare(serverVersion.String(), "v1.21.0") >= 0 {
-		cache.Cache.Set(endpointSlicesCacheKey, true, time.Hour)
+		cache.Cache.Set(endpointSlicesCacheKey, true, cache.NoExpiration)
 		return true
 	}
 	log.Warnf("Endpoint Slices not supported in Kubernetes version %s. Falling back to core/v1/Endpoints.", serverVersion.String())
-	cache.Cache.Set(endpointSlicesCacheKey, false, time.Hour)
+	cache.Cache.Set(endpointSlicesCacheKey, false, cache.NoExpiration)
 	return false
+}
+
+// UseEndpointSlicesCached is a non-blocking variant of UseEndpointSlices that never
+// contacts the API server. It returns false when endpoint slices are disabled in the
+// config, the result cached by a previous UseEndpointSlices call otherwise, and true
+// when nothing is cached yet.
+func UseEndpointSlicesCached() bool {
+	if !pkgconfigsetup.Datadog().GetBool("kubernetes_use_endpoint_slices") {
+		return false
+	}
+	if use, found := cache.Cache.Get(endpointSlicesCacheKey); found {
+		return use.(bool)
+	}
+	return true
 }

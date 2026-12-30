@@ -119,10 +119,8 @@ func (f *deploymentRolloutFactory) MetricFamilyGenerators() []generator.FamilyGe
 
 func (f *deploymentRolloutFactory) ExpectedType() interface{} {
 	return &appsv1.Deployment{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "Deployment",
-			APIVersion: appsv1.SchemeGroupVersion.String(),
-		},
+		Kind:       "Deployment",
+		APIVersion: appsv1.SchemeGroupVersion.String(),
 	}
 }
 

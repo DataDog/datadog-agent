@@ -6,7 +6,6 @@
 package pipeline
 
 import (
-	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -68,15 +67,13 @@ func benchmarkHTTPDelivery(b *testing.B, routed bool, batchSize int) {
 	var count atomic.Int64
 	var once sync.Once
 	var sinkDone sync.WaitGroup
-	sinkDone.Add(1)
-	go func() {
-		defer sinkDone.Done()
+	sinkDone.Go(func() {
 		for payload := range sink.ch {
 			if count.Add(payload.Count()) >= int64(b.N) {
 				once.Do(func() { close(finished) })
 			}
 		}
-	}()
+	})
 	var provider Provider
 	if routed {
 		provider, err = NewRoutedProvider(RoutedOptions{
@@ -127,7 +124,7 @@ func benchmarkHTTPDelivery(b *testing.B, routed bool, batchSize int) {
 	runtime.ReadMemStats(&after)
 	b.ReportMetric(float64(int64(after.HeapAlloc)-int64(before.HeapAlloc))/1024, "KiB/live-delta")
 	if routed {
-		if err := provider.(*RoutedProvider).RetireSource(context.Background(), "file:benchmark", 1); err != nil {
+		if err := provider.(*RoutedProvider).RetireSource(b.Context(), "file:benchmark", 1); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -144,7 +141,7 @@ func BenchmarkRoutedFanoutAvailableEndpoints(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for range b.N {
-		offerToChannelsWithFlush(context.Background(), offers, nil, nil, nil)
+		offerToChannelsWithFlush(b.Context(), offers, nil, nil, nil)
 		<-a
 		<-c
 	}

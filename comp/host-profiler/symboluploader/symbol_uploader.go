@@ -23,6 +23,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -85,7 +86,7 @@ type DatadogSymbolUploader struct {
 	pipeline            pipeline.Pipeline[*reporter.ExecutableMetadata]
 	reporter            *uploadReporter
 	mut                 sync.Mutex
-	biggestBinarySize   int64
+	biggestBinarySize   atomic.Int64
 }
 
 func NewDatadogSymbolUploader(ctx context.Context, cfg *SymbolUploaderConfig) (*DatadogSymbolUploader, error) {
@@ -471,11 +472,11 @@ func newSymbolUploadRequestMetadata(e *symbol.Elf, symbolSource symbol.Source, p
 
 func (d *DatadogSymbolUploader) updateBiggestBinarySize(size int64) {
 	for {
-		current := atomic.LoadInt64(&d.biggestBinarySize)
+		current := d.biggestBinarySize.Load()
 		if current >= size {
 			break
 		}
-		if atomic.CompareAndSwapInt64(&d.biggestBinarySize, current, size) {
+		if d.biggestBinarySize.CompareAndSwap(current, size) {
 			break
 		}
 	}
@@ -518,7 +519,7 @@ func (d *DatadogSymbolUploader) createSymbolFile(ctx context.Context, e *symbol.
 	if err != nil {
 		var ExitError *exec.ExitError
 		if errors.As(err, &ExitError) && ExitError.ExitCode() == -1 { // killed by signal
-			return "", fmt.Errorf("failed to copy symbols: got killed. Consider increasing memory limits to at least %v (biggest uncompressed elf file size found)", atomic.LoadInt64(&d.biggestBinarySize))
+			return "", fmt.Errorf("failed to copy symbols: got killed. Consider increasing memory limits to at least %v (biggest uncompressed elf file size found)", d.biggestBinarySize.Load())
 		}
 
 		return "", fmt.Errorf("failed to copy symbols: failed to extract debug symbols: %w", cleanCmdError(err))
@@ -629,8 +630,19 @@ func symbolCompressionWindowLog(size int64) int {
 
 // streamRequestBody copies the already-compressed ELF part, then writes the JSON event part.
 // The caller closes mw to write the final multipart boundary.
-func streamRequestBody(symbolFile io.Reader, e *symbolUploadRequestMetadata, mw *multipart.Writer) error {
-	filePart, err := mw.CreateFormFile("elf_symbol_file", "elf_symbol_file")
+func streamRequestBody(symbolFile *os.File, e *symbolUploadRequestMetadata, mw *multipart.Writer) error {
+	stat, err := symbolFile.Stat()
+	if err != nil {
+		return fmt.Errorf("failed to stat symbol file: %w", err)
+	}
+	// Netty's multipart decoder can append a trailing CR to parts without a
+	// Content-Length when the CRLF before the next boundary is split across
+	// reads (https://github.com/netty/netty/issues/14532).
+	filePart, err := mw.CreatePart(textproto.MIMEHeader{
+		"Content-Disposition": []string{multipart.FileContentDisposition("elf_symbol_file", "elf_symbol_file")},
+		"Content-Type":        []string{"application/octet-stream"},
+		"Content-Length":      []string{strconv.FormatInt(stat.Size(), 10)},
+	})
 	if err != nil {
 		return fmt.Errorf("failed to create form file: %w", err)
 	}
@@ -676,8 +688,7 @@ func (d *DatadogSymbolUploader) buildSymbolUploadRequest(ctx context.Context, bo
 //
 // cleanCmdError returns other errors unmodified.
 func cleanCmdError(err error) error {
-	var xerr *exec.ExitError
-	if errors.As(err, &xerr) {
+	if xerr, ok := errors.AsType[*exec.ExitError](err); ok {
 		if stderr := strings.TrimSpace(string(xerr.Stderr)); stderr != "" {
 			return fmt.Errorf("%w: %s", err, stderr)
 		}

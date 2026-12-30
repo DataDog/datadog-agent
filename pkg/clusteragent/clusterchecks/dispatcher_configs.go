@@ -74,9 +74,7 @@ func (d *dispatcher) getState(scrub bool) (types.StateResponse, error) {
 		node.RLock()
 		if len(node.clcRunnerStats) > 0 {
 			stats = make(types.CLCRunnersStats, len(node.clcRunnerStats))
-			for k, v := range node.clcRunnerStats {
-				stats[k] = v
-			}
+			maps.Copy(stats, node.clcRunnerStats)
 		}
 		nodeType, workers, heartbeat := node.nodetype, node.workers, node.heartbeat
 		node.RUnlock()
@@ -235,7 +233,7 @@ func (d *dispatcher) addConfigLocked(config integration.Config, targetNodeName s
 	if targetNodeName == "" {
 		// Only update if it's a new dangling config
 		if _, found := d.store.danglingConfigs[digest]; !found {
-			danglingConfigs.Inc(le.JoinLeaderValue)
+			danglingConfigs.Inc(le.JoinLeaderValue, d.checkGroup[config.Name])
 			d.store.danglingConfigs[digest] = createDanglingConfig(config)
 		}
 		return false
@@ -314,7 +312,7 @@ func (d *dispatcher) deleteDangling(ids []string) {
 	for _, id := range ids {
 		if c, found := d.store.danglingConfigs[id]; found {
 			delete(d.store.danglingConfigs, id)
-			danglingConfigs.Dec(le.JoinLeaderValue)
+			danglingConfigs.Dec(le.JoinLeaderValue, d.checkGroup[c.config.Name])
 			if c.unscheduledCheck {
 				unscheduledCheck.Dec(le.JoinLeaderValue, c.config.Name, c.config.Source)
 			}

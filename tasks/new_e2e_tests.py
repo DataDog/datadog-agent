@@ -285,7 +285,7 @@ def _compute_go_test_timeout(explicit: str | None, now: datetime.datetime | None
         "osdescriptors": "Restrict the run to these OS descriptors, comma-separated (e.g. 'ubuntu:22.04')",
         "agent_image": 'Full image path for the agent image (e.g. "repository:tag") to run the e2e tests with',
         "cluster_agent_image": 'Full image path for the cluster agent image (e.g. "repository:tag") to run the e2e tests with',
-        "local_package": "Directory holding a locally built Agent package (under pkg/) to install instead of a published one; build one with `bazel build //packages/agent/linux:debian`, see doc/how-to/test/e2e/running.md",
+        "local_package": "Directory holding a locally built Agent package (under pkg/) to install instead of a published one; build one with `bazel build //packages/agent/linux:debian`, see doc/dev/test/e2e/run.md",
         "flavor": 'Agent package flavor to install (e.g. "datadog-agent")',
         "stack_name_suffix": "Suffix to add to the stack name, it can be useful when your stack is stuck in a weird state and you need to run the tests again",
         "max_retries": "Maximum number of retries for failed tests (except Go test timeouts), only in e2e CI jobs where the job after_script cleans up the stacks",
@@ -672,7 +672,7 @@ def clean(ctx, locks=True, stacks=False, output=False, skip_destroy=False):
     By default removes only lock files.
     """
     if not (_get_pulumi_backend_url() or "").startswith("file://"):
-        print("Cleanup supported for local state only, run `bazel run @pulumi -- login --local` to switch to it")
+        print("Cleanup supported for local state only, run `bazel run @pulumi logout` to switch to it")
         return
 
     if locks:
@@ -916,7 +916,7 @@ def benchmarkeks_baseline(ctx: Context, output_file: str = "benchmarkeks_baselin
 def benchmarkeks_comment(ctx: Context, state: str, report_dir: str = ""):
     """
     Update the pull request comment of the benchmarkeks suite (TestBenchmarkEKSSuite) to the state of the benchmark in
-    the current pipeline: pending, with a button linking to its manual job, running, or done, with its results. A
+    the current pipeline: pending, with a link to its manual job, running, or done, with its results. A
     pipeline whose commit is no longer the head of the pull request leaves the comment to the pipeline of the head.
     """
     from tasks.github_tasks import pr_commenter
@@ -961,7 +961,8 @@ def benchmarkeks_comment(ctx: Context, state: str, report_dir: str = ""):
     if state == "pending":
         body = pending_comment(_pipeline_job_url(BASELINE_JOB_NAME), pipeline_url)
     else:
-        benchmark_job_url = _pipeline_job_url(BENCHMARK_JOB_NAME) or pipeline_url
+        # None when it can't be found: the comment then only links the pipeline
+        benchmark_job_url = _pipeline_job_url(BENCHMARK_JOB_NAME)
         if state == "running":
             body = running_comment(benchmark_job_url, pipeline_url, commit, datetime.datetime.now(datetime.UTC))
         else:

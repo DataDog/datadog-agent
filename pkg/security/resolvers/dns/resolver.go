@@ -10,13 +10,14 @@ package dns
 
 import (
 	"fmt"
+	"net/netip"
+	"slices"
+
 	"github.com/DataDog/datadog-agent/pkg/security/metrics"
 	"github.com/DataDog/datadog-agent/pkg/security/probe/config"
 	"github.com/DataDog/datadog-go/v5/statsd"
 	lru "github.com/hashicorp/golang-lru/v2"
 	"go.uber.org/atomic"
-	"net/netip"
-	"slices"
 )
 
 // CacheStats defines metrics for the LRU
@@ -39,10 +40,7 @@ type Resolver struct {
 
 // NewDNSResolver returns a new resolver
 func NewDNSResolver(cfg *config.Config, statsdClient statsd.ClientInterface) (*Resolver, error) {
-	cnameMaxDepth := cfg.DNSResolverCnameMaxDepth
-	if cnameMaxDepth < 0 {
-		cnameMaxDepth = 0
-	}
+	cnameMaxDepth := max(cfg.DNSResolverCnameMaxDepth, 0)
 
 	ret := &Resolver{
 		statsdClient:  statsdClient,

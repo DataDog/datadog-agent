@@ -157,25 +157,23 @@ func NewConfig(datadogConfig config.Component) (*Config, error) {
 	mutateUnlabelled := datadogConfig.GetBool("admission_controller.mutate_unlabelled")
 
 	return &Config{
-		staticConfig: staticConfig{
-			Webhook:                       NewWebhookConfig(datadogConfig),
-			LanguageDetection:             NewLanguageDetectionConfig(datadogConfig),
-			Instrumentation:               instrumentationConfig,
-			gpuTarget:                     newGPUTarget(gpuconfig.NewTracingConfig(datadogConfig), gpuconfig.NewJobsConfig(datadogConfig)),
-			apmBasicTarget:                newAPMBasicTarget(instrumentationConfig.APMBasic),
-			containerRegistry:             containerRegistry,
-			registryAllowList:             registryAllowList,
-			defaultDDRegistries:           defaultDDRegistries,
-			mutateUnlabelled:              mutateUnlabelled,
-			initResources:                 initResources,
-			initSecurityContext:           initSecurityContext,
-			defaultResourceRequirements:   defaultResourceRequirements,
-			securityClientLibraryMutator:  securityClientLibraryConfigMutators(datadogConfig),
-			profilingClientLibraryMutator: profilingClientLibraryConfigMutators(datadogConfig),
-			containerFilter: excludedContainerNamesContainerFilter(
-				datadogConfig.GetStringSlice("admission_controller.auto_instrumentation.excluded_containers")),
-			podMetaAsTags: getPodMetaAsTags(datadogConfig),
-		},
+		Webhook:                       NewWebhookConfig(datadogConfig),
+		LanguageDetection:             NewLanguageDetectionConfig(datadogConfig),
+		Instrumentation:               instrumentationConfig,
+		gpuTarget:                     newGPUTarget(gpuconfig.NewTracingConfig(datadogConfig), gpuconfig.NewJobsConfig(datadogConfig)),
+		apmBasicTarget:                newAPMBasicTarget(instrumentationConfig.APMBasic),
+		containerRegistry:             containerRegistry,
+		registryAllowList:             registryAllowList,
+		defaultDDRegistries:           defaultDDRegistries,
+		mutateUnlabelled:              mutateUnlabelled,
+		initResources:                 initResources,
+		initSecurityContext:           initSecurityContext,
+		defaultResourceRequirements:   defaultResourceRequirements,
+		securityClientLibraryMutator:  securityClientLibraryConfigMutators(datadogConfig),
+		profilingClientLibraryMutator: profilingClientLibraryConfigMutators(datadogConfig),
+		containerFilter: excludedContainerNamesContainerFilter(
+			datadogConfig.GetStringSlice("admission_controller.auto_instrumentation.excluded_containers")),
+		podMetaAsTags: getPodMetaAsTags(datadogConfig),
 	}, nil
 }
 

@@ -8,8 +8,14 @@ package observerimpl
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
+
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/comp/anomalydetection/internal/servicefilter"
 	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
@@ -24,9 +30,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/metrics"
 	"github.com/DataDog/datadog-agent/pkg/tagset"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
-	"time"
 )
 
 type testLifecycle struct {
@@ -327,9 +330,9 @@ func TestNewComponentIngestLogServiceFilterStartup(t *testing.T) {
 		require.NoError(t, err)
 		obs := provides.Comp.(*observerImpl)
 		t.Cleanup(func() {
-			for idx := len(lc.hooks) - 1; idx >= 0; idx-- {
-				if lc.hooks[idx].OnStop != nil {
-					_ = lc.hooks[idx].OnStop(context.Background())
+			for _, v := range slices.Backward(lc.hooks) {
+				if v.OnStop != nil {
+					_ = v.OnStop(context.Background())
 				}
 			}
 		})
@@ -468,13 +471,13 @@ anomaly_detection:
 	require.NoError(t, err)
 	for _, h := range lc.hooks {
 		if h.OnStart != nil {
-			require.NoError(t, h.OnStart(context.Background()))
+			require.NoError(t, h.OnStart(t.Context()))
 		}
 	}
 	t.Cleanup(func() {
-		for idx := len(lc.hooks) - 1; idx >= 0; idx-- {
-			if lc.hooks[idx].OnStop != nil {
-				_ = lc.hooks[idx].OnStop(context.Background())
+		for _, v := range slices.Backward(lc.hooks) {
+			if v.OnStop != nil {
+				_ = v.OnStop(context.Background())
 			}
 		}
 	})

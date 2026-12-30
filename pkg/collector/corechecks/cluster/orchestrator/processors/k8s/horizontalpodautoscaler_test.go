@@ -35,10 +35,8 @@ import (
 func TestHorizontalPodAutoscalerHandlers_BeforeCacheCheck(t *testing.T) {
 	resourceModel := &model.HorizontalPodAutoscaler{}
 	resource := &v2.HorizontalPodAutoscaler{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-hpa",
-			Namespace: "test-ns",
-		},
+		Name:      "test-hpa",
+		Namespace: "test-ns",
 	}
 
 	ctx := processorstest.NewProcessorContextBeforeCacheCheck("autoscaling", "horizontalpodautoscalers")
@@ -73,18 +71,16 @@ func TestHorizontalPodAutoscalerProcessor_Process(t *testing.T) {
 	cfg.KubeClusterName = "test-cluster"
 
 	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-			NodeType:         orchestrator.K8sHorizontalPodAutoscaler,
-			Kind:             "HorizontalPodAutoscaler",
-			APIVersion:       "autoscaling/v2",
-		},
-		APIClient: apiClient,
-		HostName:  "test-host",
+		Cfg:              cfg,
+		Clock:            clock.New(),
+		ClusterID:        "test-cluster-id",
+		MsgGroupID:       1,
+		ManifestProducer: true,
+		NodeType:         orchestrator.K8sHorizontalPodAutoscaler,
+		Kind:             "HorizontalPodAutoscaler",
+		APIVersion:       "autoscaling/v2",
+		APIClient:        apiClient,
+		HostName:         "test-host",
 	}
 
 	// Create processor and process HPAs
@@ -157,19 +153,17 @@ func createTestHorizontalPodAutoscaler(name, namespace string) *v2.HorizontalPod
 	averageUtilization := int32(60)
 
 	return &v2.HorizontalPodAutoscaler{
-		ObjectMeta: metav1.ObjectMeta{
-			Annotations: map[string]string{
-				"annotation": "my-annotation",
-			},
-			CreationTimestamp: creationTime,
-			Labels: map[string]string{
-				"app": "my-app",
-			},
-			Name:            name,
-			Namespace:       namespace,
-			ResourceVersion: "1208",
-			UID:             types.UID("e42e5adc-0749-11e8-a2b8-000c29dea4f6"),
+		Annotations: map[string]string{
+			"annotation": "my-annotation",
 		},
+		CreationTimestamp: creationTime,
+		Labels: map[string]string{
+			"app": "my-app",
+		},
+		Name:            name,
+		Namespace:       namespace,
+		ResourceVersion: "1208",
+		UID:             types.UID("e42e5adc-0749-11e8-a2b8-000c29dea4f6"),
 		Spec: v2.HorizontalPodAutoscalerSpec{
 
 			ScaleTargetRef: v2.CrossVersionObjectReference{

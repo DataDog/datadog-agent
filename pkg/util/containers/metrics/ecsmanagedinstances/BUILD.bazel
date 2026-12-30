@@ -18,7 +18,6 @@ go_library(
         "//pkg/util/fargate",
         "//pkg/util/log",
         "//pkg/util/option",
-        "//pkg/util/pointer",
     ],
 )
 
@@ -35,7 +34,6 @@ dd_agent_go_test(
     deps = [
         "//pkg/util/containers/metrics/provider",
         "//pkg/util/ecs/metadata/v3or4",
-        "//pkg/util/pointer",
         "@com_github_stretchr_testify//assert",
     ],
 )

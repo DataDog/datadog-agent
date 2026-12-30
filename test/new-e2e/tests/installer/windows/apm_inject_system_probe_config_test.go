@@ -17,7 +17,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	winawshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host/windows"
-	installer "github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/unix"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 	windowsCommon "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common"
 	windowsAgent "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common/agent"
 )
@@ -105,10 +105,7 @@ func (s *testSystemProbeConfig) TestStandaloneInstallDoesNotStartSystemProbe() {
 		"dd-procmgrd should finish its boot pass with %s in Skipped:\n%s", sysprobeProcmgrProcess, describeOut)
 
 	// Install apm-inject package separately
-	pkgOutput, err := s.Installer().InstallPackage("apm-inject-package",
-		installer.WithVersion(s.currentAPMInjectVersion.PackageVersion()),
-		installer.WithRegistry("install.datad0g.com"),
-	)
+	pkgOutput, err := s.Installer().InstallPackage(packages.Package{Image: "apm-inject-package", Version: s.currentAPMInjectVersion.PackageVersion(), Registry: packages.BetaRegistry})
 	s.Require().NoError(err, "failed to install apm-inject package: %s", pkgOutput)
 
 	// We don't restart the agent so the system probe will only be enabled at the next agent restart

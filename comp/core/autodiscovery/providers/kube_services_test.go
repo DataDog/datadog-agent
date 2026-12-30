@@ -8,7 +8,6 @@
 package providers
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -16,7 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/atomic"
 	v1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/informers"
@@ -25,7 +23,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
 	providerTypes "github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/types"
 	acTelemetry "github.com/DataDog/datadog-agent/comp/core/autodiscovery/telemetry"
-	"github.com/DataDog/datadog-agent/comp/core/telemetry/def"
+	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	mocktelemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/mock"
 	healthplatformmock "github.com/DataDog/datadog-agent/comp/healthplatform/store/mock"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
@@ -51,16 +49,14 @@ func TestParseKubeServiceAnnotations(t *testing.T) {
 		{
 			name: "valid service annotations only",
 			service: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					UID: types.UID("test"),
-					Annotations: map[string]string{
-						"ad.datadoghq.com/service.check_names":  "[\"http_check\"]",
-						"ad.datadoghq.com/service.init_configs": "[{}]",
-						"ad.datadoghq.com/service.instances":    "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
-					},
-					Name:      "svc",
-					Namespace: "ns",
+				UID: types.UID("test"),
+				Annotations: map[string]string{
+					"ad.datadoghq.com/service.check_names":  "[\"http_check\"]",
+					"ad.datadoghq.com/service.init_configs": "[{}]",
+					"ad.datadoghq.com/service.instances":    "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
 				},
+				Name:      "svc",
+				Namespace: "ns",
 			},
 			expectedOut: []integration.Config{
 				{
@@ -77,10 +73,9 @@ func TestParseKubeServiceAnnotations(t *testing.T) {
 		{
 			name: "valid service annotations v2 only",
 			service: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					UID: types.UID("test"),
-					Annotations: map[string]string{
-						"ad.datadoghq.com/service.checks": `{
+				UID: types.UID("test"),
+				Annotations: map[string]string{
+					"ad.datadoghq.com/service.checks": `{
 							"http_check": {
 								"instances": [
 									{
@@ -91,10 +86,9 @@ func TestParseKubeServiceAnnotations(t *testing.T) {
 								]
 							}
 						}`,
-					},
-					Name:      "svc",
-					Namespace: "ns",
 				},
+				Name:      "svc",
+				Namespace: "ns",
 			},
 			expectedOut: []integration.Config{
 				{
@@ -111,10 +105,9 @@ func TestParseKubeServiceAnnotations(t *testing.T) {
 		{
 			name: "valid service annotations v2 only + ignore adv2 tags",
 			service: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					UID: types.UID("test"),
-					Annotations: map[string]string{
-						"ad.datadoghq.com/service.checks": `{
+				UID: types.UID("test"),
+				Annotations: map[string]string{
+					"ad.datadoghq.com/service.checks": `{
 							"http_check": {
 								"instances": [
 									{
@@ -126,10 +119,9 @@ func TestParseKubeServiceAnnotations(t *testing.T) {
 								"ignore_autodiscovery_tags": true
 							}
 						}`,
-					},
-					Name:      "svc",
-					Namespace: "ns",
 				},
+				Name:      "svc",
+				Namespace: "ns",
 			},
 			expectedOut: []integration.Config{
 				{
@@ -146,17 +138,15 @@ func TestParseKubeServiceAnnotations(t *testing.T) {
 		{
 			name: "ignore AD tags",
 			service: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					UID: types.UID("test"),
-					Annotations: map[string]string{
-						"ad.datadoghq.com/service.check_names":               "[\"http_check\"]",
-						"ad.datadoghq.com/service.init_configs":              "[{}]",
-						"ad.datadoghq.com/service.instances":                 "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
-						"ad.datadoghq.com/service.ignore_autodiscovery_tags": "true",
-					},
-					Name:      "svc",
-					Namespace: "ns",
+				UID: types.UID("test"),
+				Annotations: map[string]string{
+					"ad.datadoghq.com/service.check_names":               "[\"http_check\"]",
+					"ad.datadoghq.com/service.init_configs":              "[{}]",
+					"ad.datadoghq.com/service.instances":                 "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
+					"ad.datadoghq.com/service.ignore_autodiscovery_tags": "true",
 				},
+				Name:      "svc",
+				Namespace: "ns",
 			},
 			expectedOut: []integration.Config{
 				{
@@ -173,10 +163,9 @@ func TestParseKubeServiceAnnotations(t *testing.T) {
 		{
 			name: "adv2 check with adv1 ignore_autodiscovery_tags in hybrid mode",
 			service: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					UID: types.UID("test"),
-					Annotations: map[string]string{
-						"ad.datadoghq.com/service.checks": `{
+				UID: types.UID("test"),
+				Annotations: map[string]string{
+					"ad.datadoghq.com/service.checks": `{
 							"http_check": {
 								"instances": [
 									{
@@ -187,11 +176,10 @@ func TestParseKubeServiceAnnotations(t *testing.T) {
 								]
 							}
 						}`,
-						"ad.datadoghq.com/service.ignore_autodiscovery_tags": "true",
-					},
-					Name:      "svc",
-					Namespace: "ns",
+					"ad.datadoghq.com/service.ignore_autodiscovery_tags": "true",
 				},
+				Name:      "svc",
+				Namespace: "ns",
 			},
 			expectedOut: []integration.Config{
 				{
@@ -209,10 +197,9 @@ func TestParseKubeServiceAnnotations(t *testing.T) {
 		{
 			name: "adv2 check with adv1 ignore_autodiscovery_tags in non hybrid mode",
 			service: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					UID: types.UID("test"),
-					Annotations: map[string]string{
-						"ad.datadoghq.com/service.checks": `{
+				UID: types.UID("test"),
+				Annotations: map[string]string{
+					"ad.datadoghq.com/service.checks": `{
 							"http_check": {
 								"instances": [
 									{
@@ -223,11 +210,10 @@ func TestParseKubeServiceAnnotations(t *testing.T) {
 								]
 							}
 						}`,
-						"ad.datadoghq.com/service.ignore_autodiscovery_tags": "true",
-					},
-					Name:      "svc",
-					Namespace: "ns",
+					"ad.datadoghq.com/service.ignore_autodiscovery_tags": "true",
 				},
+				Name:      "svc",
+				Namespace: "ns",
 			},
 			expectedOut: []integration.Config{
 				{
@@ -260,34 +246,26 @@ func TestParseKubeServiceAnnotations(t *testing.T) {
 
 func TestInvalidateIfChanged(t *testing.T) {
 	s88 := &v1.Service{
-		ObjectMeta: metav1.ObjectMeta{
-			ResourceVersion: "88",
-		},
+		ResourceVersion: "88",
 	}
 	s89 := &v1.Service{
-		ObjectMeta: metav1.ObjectMeta{
-			ResourceVersion: "89",
-			Annotations: map[string]string{
-				"ad.datadoghq.com/service.check_names":  "[\"http_check\"]",
-				"ad.datadoghq.com/service.init_configs": "[{}]",
-				"ad.datadoghq.com/service.instances":    "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
-			},
+		ResourceVersion: "89",
+		Annotations: map[string]string{
+			"ad.datadoghq.com/service.check_names":  "[\"http_check\"]",
+			"ad.datadoghq.com/service.init_configs": "[{}]",
+			"ad.datadoghq.com/service.instances":    "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
 		},
 	}
 	s90 := &v1.Service{
-		ObjectMeta: metav1.ObjectMeta{
-			ResourceVersion: "90",
-			Annotations: map[string]string{
-				"ad.datadoghq.com/service.check_names":  "[\"http_check\"]",
-				"ad.datadoghq.com/service.init_configs": "[{}]",
-				"ad.datadoghq.com/service.instances":    "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
-			},
+		ResourceVersion: "90",
+		Annotations: map[string]string{
+			"ad.datadoghq.com/service.check_names":  "[\"http_check\"]",
+			"ad.datadoghq.com/service.init_configs": "[{}]",
+			"ad.datadoghq.com/service.instances":    "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
 		},
 	}
 	s91 := &v1.Service{
-		ObjectMeta: metav1.ObjectMeta{
-			ResourceVersion: "91",
-		},
+		ResourceVersion: "91",
 	}
 	invalid := &v1.Pod{}
 
@@ -340,7 +318,7 @@ func TestInvalidateIfChanged(t *testing.T) {
 		},
 	} {
 		t.Run("", func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			provider := &KubeServiceConfigProvider{upToDate: atomic.NewBool(true)}
 			provider.invalidateIfChanged(tc.old, tc.obj)
 
@@ -356,34 +334,26 @@ func TestGetConfigErrors_KubeServices(t *testing.T) {
 	telemetryStore := acTelemetry.NewStore(telemetry)
 
 	serviceWithErrors := v1.Service{
-		TypeMeta: metav1.TypeMeta{
-			Kind: kubernetes.ServiceKind,
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "withErrors",
-			Namespace: "default",
-			UID:       "123",
-			Annotations: map[string]string{
-				"ad.datadoghq.com/service.check_names":  "[\"some_check\"]",
-				"ad.datadoghq.com/service.init_configs": "[{}]",
-				"ad.datadoghq.com/service.instances":    "[{\"url\" \"%%host%%\"}]", // Invalid JSON (missing ":" after "url")
-			},
+		Kind:      kubernetes.ServiceKind,
+		Name:      "withErrors",
+		Namespace: "default",
+		UID:       "123",
+		Annotations: map[string]string{
+			"ad.datadoghq.com/service.check_names":  "[\"some_check\"]",
+			"ad.datadoghq.com/service.init_configs": "[{}]",
+			"ad.datadoghq.com/service.instances":    "[{\"url\" \"%%host%%\"}]", // Invalid JSON (missing ":" after "url")
 		},
 	}
 
 	serviceWithoutErrors := v1.Service{
-		TypeMeta: metav1.TypeMeta{
-			Kind: kubernetes.ServiceKind,
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "withoutErrors",
-			Namespace: "default",
-			UID:       "456",
-			Annotations: map[string]string{ // No errors
-				"ad.datadoghq.com/service.check_names":  "[\"some_check\"]",
-				"ad.datadoghq.com/service.init_configs": "[{}]",
-				"ad.datadoghq.com/service.instances":    "[{\"url\": \"%%host%%\"}]",
-			},
+		Kind:      kubernetes.ServiceKind,
+		Name:      "withoutErrors",
+		Namespace: "default",
+		UID:       "456",
+		Annotations: map[string]string{ // No errors
+			"ad.datadoghq.com/service.check_names":  "[\"some_check\"]",
+			"ad.datadoghq.com/service.init_configs": "[{}]",
+			"ad.datadoghq.com/service.instances":    "[{\"url\": \"%%host%%\"}]",
 		},
 	}
 
@@ -482,7 +452,7 @@ func TestGetConfigErrors_KubeServices(t *testing.T) {
 				upToDate:       atomic.NewBool(false),
 			}
 
-			configs, err := provider.Collect(context.TODO())
+			configs, err := provider.Collect(t.Context())
 			require.NoError(t, err)
 			require.Len(t, configs, test.expectedNumCollectedConfigs)
 			assert.Equal(t, test.expectedErrorsAfterCollect, provider.GetConfigErrors())
@@ -506,14 +476,12 @@ func TestKubeServiceHealthPlatformReporting(t *testing.T) {
 	const issueID = "ad-annotation:kube_service://default/withErrors"
 
 	svc := &v1.Service{
-		TypeMeta: metav1.TypeMeta{Kind: kubernetes.ServiceKind},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "withErrors",
-			Namespace: "default",
-			UID:       "123",
-			Annotations: map[string]string{
-				"ad.datadoghq.com/service.checks": `{"some_check": {"instances": [{"url" "%%host%%"}]}}`, // Invalid JSON (missing ":" after "url")
-			},
+		Kind:      kubernetes.ServiceKind,
+		Name:      "withErrors",
+		Namespace: "default",
+		UID:       "123",
+		Annotations: map[string]string{
+			"ad.datadoghq.com/service.checks": `{"some_check": {"instances": [{"url" "%%host%%"}]}}`, // Invalid JSON (missing ":" after "url")
 		},
 	}
 

@@ -14,10 +14,8 @@ func getAcceptProbes() []*manager.Probe {
 	var acceptProbes []*manager.Probe
 
 	acceptProbes = append(acceptProbes, &manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID:          SecurityAgentUID,
-			EBPFFuncName: "hook_accept",
-		},
+		UID:          SecurityAgentUID,
+		EBPFFuncName: "hook_accept",
 	})
 
 	return acceptProbes

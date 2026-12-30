@@ -150,23 +150,45 @@ def print_eval_scenarios_summary(results: list, sigma: float) -> None:
     if not results:
         return
 
+    is_scoped = any("service_count" in r for r in results)
+
     if any(r.get("mode") == "no_faults" or r.get("status", "completed") != "completed" for r in results):
         print("\nObserver Eval Summary")
         show_f1 = any(r.get("mode") == "faults" for r in results)
         f1_header = f" {'F1':>8}" if show_f1 else ""
-        print(f"{'Scenario':<48} {'Status':<12}{f1_header} {'False positives':>16} {'Eval minutes':>14}")
+        if is_scoped:
+            print(
+                f"{'Scenario':<48} {'Status':<12}{f1_header} {'Avg FP/svc':>12} {'Services':>9} {'Elev %':>8} {'Eval minutes':>14}"
+            )
+        else:
+            print(f"{'Scenario':<48} {'Status':<12}{f1_header} {'False positives':>16} {'Eval minutes':>14}")
         for result in results:
             f1 = f"{result['f1']:.4f}" if "f1" in result else "—"
-            fp = (
-                str(result["false_positives"])
-                if result.get("status") == "completed" and "false_positives" in result
-                else "—"
-            )
             f1_column = f" {f1:>8}" if show_f1 else ""
             duration = (
                 f"{result['evaluation_duration_seconds'] / 60:.1f}" if "evaluation_duration_seconds" in result else "—"
             )
-            print(f"{result['name']:<48} {result.get('status', 'completed'):<12}{f1_column} {fp:>16} {duration:>14}")
+            if is_scoped:
+                if result.get("status") == "completed" and "avg_false_positives_per_service" in result:
+                    fp = f"{result['avg_false_positives_per_service']:.3f}"
+                elif result.get("status") == "completed" and "fp" in result:
+                    fp = f"{result['fp']:.3f}"
+                else:
+                    fp = "—"
+                svcs = str(result["service_count"]) if "service_count" in result else "—"
+                elev = f"{result['elevated_service_time_pct']:.2f}%" if "elevated_service_time_pct" in result else "—"
+                print(
+                    f"{result['name']:<48} {result.get('status', 'completed'):<12}{f1_column} {fp:>12} {svcs:>9} {elev:>8} {duration:>14}"
+                )
+            else:
+                fp = (
+                    str(result["false_positives"])
+                    if result.get("status") == "completed" and "false_positives" in result
+                    else "—"
+                )
+                print(
+                    f"{result['name']:<48} {result.get('status', 'completed'):<12}{f1_column} {fp:>16} {duration:>14}"
+                )
             if result.get("error"):
                 print(f"  {result['error']}")
         return
@@ -174,6 +196,27 @@ def print_eval_scenarios_summary(results: list, sigma: float) -> None:
     print(color_message(f"\n{'=' * 60}", Color.GREEN))
     print(color_message("  Observer Eval Summary", Color.GREEN))
     print(color_message(f"{'=' * 60}\n", Color.GREEN))
+
+    if is_scoped:
+        header = (
+            f"{'Scenario':<25}  {'F1':>6}  {'Precision':>9}  {'Recall':>6}  {'Alpha':>7}"
+            f"  {'Avg FP/svc':>10}  {'Services':>8}  {'Elev %':>7}  {'Base FPs':>8}  {'Rec FPs':>8}  {'Warmup (ign)':>12}"
+        )
+        print(header)
+        print("-" * len(header))
+        for r in results:
+            alpha = r.get("alpha", -1)
+            alpha_str = f"{alpha:.4f}" if alpha >= 0 else "  n/a"
+            timed_out_suffix = "  [TIMEOUT]" if r.get("timed_out") else ""
+            print(
+                f"{r['name']:<25}  {r['f1']:>6.4f}  {r['precision']:>9.4f}  {r['recall']:>6.4f}"
+                f"  {alpha_str:>7}  {r.get('fp', 0.0):>10.3f}  {r.get('service_count', 0):>8}"
+                f"  {r.get('elevated_service_time_pct', 0.0):>6.2f}%  {r.get('baseline_service_fps', 0):>8}"
+                f"  {r.get('recovery_service_fps', 0):>8}  {r.get('num_filtered_warmup', 0):>12}"
+                f"{timed_out_suffix}"
+            )
+        print(f"\nOutput JSONs: /tmp/observer-eval-*.json (sigma={sigma}s)")
+        return
 
     header = f"{'Scenario':<25}  {'F1':>6}  {'Precision':>9}  {'Recall':>6}  {'Alpha':>7}  {'Detections':>10}  {'Baseline FPs':>12}  {'Recovery FPs':>12}  {'Warmup (ign)':>12}  {'Incident (ign)':>14}  {'Recovery (ign)':>14}"
     print(header)
@@ -275,12 +318,12 @@ def _prepare_eval_output_dir(output_dir: str, *, overwrite: bool) -> bool:
 # --- Combo helpers ---
 
 
-def workflow_detectors(use_metric_pipeline: bool = False) -> list[str]:
+def workflow_detectors(use_metric_pipeline: bool = True) -> list[str]:
     """Return the selectable detector workflow."""
     return ["metric_pipeline"] if use_metric_pipeline else DETECTORS
 
 
-def validate_workflow_components(use_metric_pipeline: bool, *selections: str) -> None:
+def validate_workflow_components(use_metric_pipeline: bool = True, *selections: str) -> None:
     """Reject local searches over inactive metric detectors."""
     names = {name.strip() for selection in selections for name in selection.split(",") if name.strip()}
     inactive = set(DETECTORS) if use_metric_pipeline else {"metric_pipeline"}
@@ -289,7 +332,7 @@ def validate_workflow_components(use_metric_pipeline: bool, *selections: str) ->
 
 
 def _full_stack_combo(
-    force_disable: list | None = None, force_enable: list | None = None, use_metric_pipeline: bool = False
+    force_disable: list | None = None, force_enable: list | None = None, use_metric_pipeline: bool = True
 ) -> dict:
     """All ablation components plus force-enabled supported components."""
     fd = set(force_disable or [])
@@ -301,7 +344,7 @@ def _full_stack_combo(
 
 
 def _anchor_combos(
-    force_disable: list | None = None, force_enable: list | None = None, use_metric_pipeline: bool = False
+    force_disable: list | None = None, force_enable: list | None = None, use_metric_pipeline: bool = True
 ) -> list[dict]:
     """Fixed anchor subsets derived from ANCHOR_COMBOS after filtering force_disable."""
     if use_metric_pipeline:
@@ -330,7 +373,7 @@ def random_component_combinations(
     force_enable: list = None,
     force_disable: list = None,
     exclude_combo_keys: set | None = None,
-    use_metric_pipeline: bool = False,
+    use_metric_pipeline: bool = True,
 ) -> list:
     """Generate up to n distinct random component combinations.
 
@@ -412,7 +455,7 @@ def _combo_to_config(
     detectors: list,
     correlators: list,
     force_disable: list | None = None,
-    use_metric_pipeline: bool = False,
+    use_metric_pipeline: bool = True,
 ) -> dict:
     """Build a testbench JSON params config enabling exactly the listed detectors and correlators.
 
@@ -421,7 +464,8 @@ def _combo_to_config(
     force_disable_set = set(force_disable or [])
     enabled_set = set(detectors + correlators)
     components = {}
-    for name in DETECTORS + CONFIGURED_CORRELATORS:
+    configured = CONFIGURED_CORRELATORS if use_metric_pipeline else DETECTORS + CONFIGURED_CORRELATORS
+    for name in configured:
         components[name] = _component_base_config(name, name in enabled_set)
     for name in correlators:
         if name in SUPPORTED_CORRELATORS and name not in components:
@@ -522,13 +566,16 @@ def _build_optuna_config(
     trial,
     components: list,
     locked: set,
-    use_metric_pipeline: bool = False,
+    use_metric_pipeline: bool = True,
 ) -> dict:
     """Build a TestbenchParamsFile config dict for one Optuna trial."""
     active_set = set(components)
     result = {}
 
-    for name in DETECTORS + CONFIGURED_CORRELATORS + EXTRACTORS:
+    known = (
+        CONFIGURED_CORRELATORS + EXTRACTORS if use_metric_pipeline else DETECTORS + CONFIGURED_CORRELATORS + EXTRACTORS
+    )
+    for name in known:
         if name not in active_set:
             result[name] = _component_base_config(name, False)
 

@@ -665,40 +665,40 @@ func TestFlowAggregator_submitCollectorMetrics(t *testing.T) {
 	aggregator.goflowPrometheusGatherer = prometheus.GathererFunc(func() ([]*promClient.MetricFamily, error) {
 		return []*promClient.MetricFamily{
 			{
-				Name: proto.String("flow_decoder_count"),
+				Name: new("flow_decoder_count"),
 				Type: promClient.MetricType_COUNTER.Enum(),
 				Metric: []*promClient.Metric{
 					{
 						Counter: &promClient.Counter{Value: proto.Float64(10)},
 						Label: []*promClient.LabelPair{
-							{Name: proto.String("name"), Value: proto.String("NetFlowV5")},
-							{Name: proto.String("worker"), Value: proto.String("1")},
+							{Name: new("name"), Value: new("NetFlowV5")},
+							{Name: new("worker"), Value: new("1")},
 						},
 					},
 				},
 			},
 			{
-				Name: proto.String("flow_decoder_error_count"),
+				Name: new("flow_decoder_error_count"),
 				Type: promClient.MetricType_GAUGE.Enum(),
 				Metric: []*promClient.Metric{
 					{
 						Gauge: &promClient.Gauge{Value: proto.Float64(20)},
 						Label: []*promClient.LabelPair{
-							{Name: proto.String("name"), Value: proto.String("NetFlowV5")},
-							{Name: proto.String("worker"), Value: proto.String("2")},
+							{Name: new("name"), Value: new("NetFlowV5")},
+							{Name: new("worker"), Value: new("2")},
 						},
 					},
 				},
 			},
 			{
-				Name: proto.String("flow_decoder_error_count"),
+				Name: new("flow_decoder_error_count"),
 				Type: promClient.MetricType_UNTYPED.Enum(), // unsupported type is ignored
 				Metric: []*promClient.Metric{
 					{
 						Gauge: &promClient.Gauge{Value: proto.Float64(20)},
 						Label: []*promClient.LabelPair{
-							{Name: proto.String("name"), Value: proto.String("NetFlowV5")},
-							{Name: proto.String("worker"), Value: proto.String("2")},
+							{Name: new("name"), Value: new("NetFlowV5")},
+							{Name: new("worker"), Value: new("2")},
 						},
 					},
 				},
@@ -1616,7 +1616,7 @@ func TestAggregatorFlushing(t *testing.T) {
 		var actualFlushTime time.Time
 		flushInterval := 10 * time.Second // FlushTickFrequency
 
-		for i := 0; i < 4; i++ { // Tick 4 times (0s, 10s, 20s, 30s)
+		for i := range 4 { // Tick 4 times (0s, 10s, 20s, 30s)
 			currentTime := startTime.Add(time.Duration(i) * flushInterval)
 			setMockTimeNow(currentTime)
 

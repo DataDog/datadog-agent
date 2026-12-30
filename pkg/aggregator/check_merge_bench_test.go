@@ -132,7 +132,7 @@ func (h *benchHarness) commit(run int) {
 
 func (h *benchHarness) flush(run int) {
 	h.agg.flushSeriesAndSketches(flushTrigger{
-		trigger:      trigger{time: time.Unix(int64(benchBase(run))+7, 0)},
+		time:         time.Unix(int64(benchBase(run))+7, 0),
 		seriesSink:   benchSink{},
 		sketchesSink: benchSketchSink{},
 	})
@@ -152,7 +152,7 @@ func BenchmarkCheckOutputRun(b *testing.B) {
 		for _, mode := range benchModes {
 			b.Run(sc.name+"/"+mode.String(), func(b *testing.B) {
 				h := newBenchHarness(b, sc, mode)
-				for r := 0; r < 3; r++ {
+				for r := range 3 {
 					h.run(r)
 				}
 				b.ReportAllocs()

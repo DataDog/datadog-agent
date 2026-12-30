@@ -48,10 +48,8 @@ func (c *collector) parseTasksFromV1Endpoint(ctx context.Context) ([]workloadmet
 		taskRegion, taskAccountID := ecs.ParseRegionAndAWSAccountID(task.Arn)
 
 		entity := &workloadmeta.ECSTask{
-			EntityID: entityID,
-			EntityMeta: workloadmeta.EntityMeta{
-				Name: taskID,
-			},
+			EntityID:             entityID,
+			Name:                 taskID,
 			ClusterName:          c.clusterName,
 			ContainerInstanceARN: c.containerInstanceARN,
 			Family:               task.Family,
@@ -105,9 +103,7 @@ func (c *collector) parseTaskContainers(
 			Type:   workloadmeta.EventTypeSet,
 			Entity: &workloadmeta.Container{
 				EntityID: entityID,
-				EntityMeta: workloadmeta.EntityMeta{
-					Name: container.DockerName,
-				},
+				Name:     container.DockerName,
 				Owner: &workloadmeta.EntityID{
 					Kind: workloadmeta.KindECSTask,
 					ID:   task.Arn,

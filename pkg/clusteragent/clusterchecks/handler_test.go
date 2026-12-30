@@ -122,7 +122,7 @@ func TestUpdateLeaderIP(t *testing.T) {
 			leaderStatusCallback: le.get,
 		}
 		le.set("", errors.New("failing"))
-		for i := 0; i < 4; i++ {
+		for range 4 {
 			err = h.updateLeaderIP()
 			assert.Error(t, err)
 			assert.Equal(t, "", h.leaderIP)
@@ -163,7 +163,7 @@ func TestHandlerRun(t *testing.T) {
 		leaderStatusFreq:     100 * time.Millisecond,
 		warmupDuration:       250 * time.Millisecond,
 		leadershipChan:       make(chan state, 1),
-		dispatcher:           newDispatcher(fakeTagger),
+		dispatcher:           newDispatcher(fakeTagger, nil),
 		leaderStatusCallback: le.get,
 		leaderForwarder:      api.NewLeaderForwarder(testPort, 10),
 	}
@@ -171,7 +171,7 @@ func TestHandlerRun(t *testing.T) {
 	//
 	// Initialisation and unknown state
 	//
-	ctx, cancelRun := context.WithCancel(context.Background())
+	ctx, cancelRun := context.WithCancel(t.Context())
 	runReturned := make(chan struct{}, 1)
 	go func() {
 		h.Run(ctx)

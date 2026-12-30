@@ -437,19 +437,15 @@ func TestBuildProcessTagsFromWorkloadMetaIncludingContainer(t *testing.T) {
 
 	// Set up workloadmeta with process and container
 	container := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   containerID,
-		},
+		Kind:    workloadmeta.KindContainer,
+		ID:      containerID,
 		Runtime: workloadmeta.ContainerRuntimeContainerd,
 	}
 	mocks.workloadMeta.Set(container)
 
 	process := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   strconv.FormatInt(int64(pid), 10),
-		},
+		Kind:  workloadmeta.KindProcess,
+		ID:    strconv.FormatInt(int64(pid), 10),
 		NsPid: nspid,
 		Owner: &container.EntityID,
 	}
@@ -480,10 +476,8 @@ func TestBuildProcessTagsWithoutContainer(t *testing.T) {
 
 	// Set up workloadmeta with process without container
 	process := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   strconv.FormatInt(int64(pid), 10),
-		},
+		Kind:  workloadmeta.KindProcess,
+		ID:    strconv.FormatInt(int64(pid), 10),
 		NsPid: nspid,
 		Owner: nil,
 	}
@@ -515,10 +509,8 @@ func TestBuildProcessTagsNsPidZero(t *testing.T) {
 
 	// Set up workloadmeta with process with nspid = 0
 	process := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   strconv.FormatInt(int64(pid), 10),
-		},
+		Kind:  workloadmeta.KindProcess,
+		ID:    strconv.FormatInt(int64(pid), 10),
 		NsPid: 0,
 		Owner: nil,
 	}
@@ -560,10 +552,8 @@ func TestBuildProcessTagsPartialWmetaNsPidZero(t *testing.T) {
 
 	// wmeta has process with container owner but NsPid=0
 	process := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   strconv.FormatInt(int64(pid), 10),
-		},
+		Kind:  workloadmeta.KindProcess,
+		ID:    strconv.FormatInt(int64(pid), 10),
 		NsPid: 0,
 		Owner: &workloadmeta.EntityID{
 			Kind: workloadmeta.KindContainer,
@@ -643,10 +633,8 @@ func TestBuildProcessTagsWorkloadMetaProcessWithoutContainerID(t *testing.T) {
 
 	// Process is in workloadmeta with nspid but WITHOUT Owner (no ContainerID)
 	process := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   strconv.FormatInt(int64(pid), 10),
-		},
+		Kind:  workloadmeta.KindProcess,
+		ID:    strconv.FormatInt(int64(pid), 10),
 		NsPid: nspid,
 		Owner: nil,
 	}
@@ -724,10 +712,8 @@ func TestBuildProcessTagsContainerNotFound(t *testing.T) {
 
 	// Set up workloadmeta with process that references nonexistent container
 	process := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   strconv.FormatInt(int64(pid), 10),
-		},
+		Kind:  workloadmeta.KindProcess,
+		ID:    strconv.FormatInt(int64(pid), 10),
 		NsPid: nspid,
 		Owner: &workloadmeta.EntityID{
 			Kind: workloadmeta.KindContainer,
@@ -760,10 +746,8 @@ func TestBuildProcessTagsContainerTagsReturnsEmpty(t *testing.T) {
 
 	// Set up workloadmeta with process and container
 	process := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   strconv.FormatInt(int64(pid), 10),
-		},
+		Kind:  workloadmeta.KindProcess,
+		ID:    strconv.FormatInt(int64(pid), 10),
 		NsPid: nspid,
 		Owner: &workloadmeta.EntityID{
 			Kind: workloadmeta.KindContainer,

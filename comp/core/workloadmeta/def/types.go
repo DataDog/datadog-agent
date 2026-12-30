@@ -55,7 +55,9 @@ const (
 	KindKubernetesKueueQueue          Kind = "kubernetes_kueue_queue"
 	KindKubernetesKueueResourceFlavor Kind = "kubernetes_kueue_resource_flavor"
 	KindKubernetesKueueWorkload       Kind = "kubernetes_kueue_workload"
+	KindKubernetesKueueTopology       Kind = "kubernetes_kueue_topology"
 	KindKubernetesKAIPodGroup         Kind = "kubernetes_kai_pod_group"
+	KindKubernetesKAITopology         Kind = "kubernetes_kai_topology"
 	KindKubernetesAutoscaler          Kind = "kubernetes_autoscaler"
 	KindECSTask                       Kind = "ecs_task"
 	KindContainerImageMetadata        Kind = "container_image_metadata"
@@ -382,19 +384,37 @@ type ContainerState struct {
 	SBOM       *SBOM `proto:"ignore"`
 }
 
+// StartedAtOrCreatedAt returns StartedAt, or CreatedAt when the runtime did
+// not report a start time (containerd's native API).
+func (s ContainerState) StartedAtOrCreatedAt() time.Time {
+	if s.StartedAt.IsZero() {
+		return s.CreatedAt
+	}
+	return s.StartedAt
+}
+
+// CreatedAtOrStartedAt returns CreatedAt, or StartedAt when the runtime did
+// not report a creation time (the Kubernetes API).
+func (s ContainerState) CreatedAtOrStartedAt() time.Time {
+	if s.CreatedAt.IsZero() {
+		return s.StartedAt
+	}
+	return s.CreatedAt
+}
+
 // String returns a string representation of ContainerState.
-func (c ContainerState) String(verbose bool) string {
+func (s ContainerState) String(verbose bool) string {
 	var sb strings.Builder
-	_, _ = fmt.Fprintln(&sb, "Running:", c.Running)
+	_, _ = fmt.Fprintln(&sb, "Running:", s.Running)
 
 	if verbose {
-		_, _ = fmt.Fprintln(&sb, "Status:", c.Status)
-		_, _ = fmt.Fprintln(&sb, "Health:", c.Health)
-		_, _ = fmt.Fprintln(&sb, "Created At:", c.CreatedAt)
-		_, _ = fmt.Fprintln(&sb, "Started At:", c.StartedAt)
-		_, _ = fmt.Fprintln(&sb, "Finished At:", c.FinishedAt)
-		if c.ExitCode != nil {
-			_, _ = fmt.Fprintln(&sb, "Exit Code:", *c.ExitCode)
+		_, _ = fmt.Fprintln(&sb, "Status:", s.Status)
+		_, _ = fmt.Fprintln(&sb, "Health:", s.Health)
+		_, _ = fmt.Fprintln(&sb, "Created At:", s.CreatedAt)
+		_, _ = fmt.Fprintln(&sb, "Started At:", s.StartedAt)
+		_, _ = fmt.Fprintln(&sb, "Finished At:", s.FinishedAt)
+		if s.ExitCode != nil {
+			_, _ = fmt.Fprintln(&sb, "Exit Code:", *s.ExitCode)
 		}
 	}
 
@@ -502,6 +522,13 @@ type ContainerResources struct {
 	// gpu) but also custom resources.
 	RawRequests map[string]string `proto:"ignore"`
 	RawLimits   map[string]string `proto:"ignore"`
+
+	// GPURequests is the request of each GPU device plugin resource (see
+	// gpu.CountedGPUKubernetesResources), keyed by resource name, with the
+	// limit used when the request is missing. Nil when the container requests
+	// no GPU. Only set by the Cluster Agent when gpu_topology and
+	// leader_election are enabled.
+	GPURequests map[string]int64 `proto:"ignore"`
 }
 
 // String returns a string representation of ContainerPort.
@@ -518,6 +545,9 @@ func (cr ContainerResources) String(bool) string {
 	}
 	if cr.MemoryLimit != nil {
 		_, _ = fmt.Fprintln(&sb, "TargetMemoryLimit:", *cr.MemoryLimit)
+	}
+	if len(cr.GPURequests) > 0 {
+		_, _ = fmt.Fprintln(&sb, "GPURequests:", cr.GPURequests)
 	}
 	if cr.GPUVendorList != nil {
 		_, _ = fmt.Fprintln(&sb, "GPUVendor:", cr.GPUVendorList)
@@ -898,6 +928,16 @@ type KubernetesPod struct {
 	DeletionTimestamp          *time.Time         `proto:"ignore"`
 	ReadyTimestamp             *time.Time         `proto:"ignore"`
 
+	// The host namespace fields are only set by the kubelet and node
+	// orchestrator collectors. Pods from the kube-apiserver collector leave
+	// them at their zero value, whatever the pod spec says.
+	HostNetwork bool
+	HostPID     bool
+	HostIPC     bool
+	// HostUsers is nil when spec.hostUsers is unset, which Kubernetes reads
+	// as true: the pod shares the host user namespace.
+	HostUsers *bool
+
 	// The following fields are only needed for the kubelet check or KSM check
 	// when configured to emit pod metrics from the node agent. That means only
 	// the node agent needs them, so for now they're not added to the protobufs.
@@ -905,7 +945,6 @@ type KubernetesPod struct {
 	StartTime                  *time.Time                  `proto:"ignore"`
 	NodeName                   string                      `proto:"ignore"`
 	HostIP                     string                      `proto:"ignore"`
-	HostNetwork                bool                        `proto:"ignore"`
 	InitContainerStatuses      []KubernetesContainerStatus `proto:"ignore"`
 	ContainerStatuses          []KubernetesContainerStatus `proto:"ignore"`
 	EphemeralContainerStatuses []KubernetesContainerStatus `proto:"ignore"`
@@ -1014,6 +1053,11 @@ func (p KubernetesPod) String(verbose bool) string {
 		}
 
 		_, _ = fmt.Fprintln(&sb, "Host Network:", p.HostNetwork)
+		_, _ = fmt.Fprintln(&sb, "Host PID:", p.HostPID)
+		_, _ = fmt.Fprintln(&sb, "Host IPC:", p.HostIPC)
+		if p.HostUsers != nil {
+			_, _ = fmt.Fprintln(&sb, "Host Users:", *p.HostUsers)
+		}
 
 		if len(p.InitContainerStatuses) > 0 {
 			_, _ = fmt.Fprintln(&sb, "----------- Init Container Statuses -----------")
@@ -1322,6 +1366,30 @@ type KubernetesNode struct {
 	Conditions []KubernetesNodeCondition
 	// Unschedulable mirrors node.Spec.Unschedulable (set by `kubectl cordon`).
 	Unschedulable bool
+	// Taints are the node's spec.taints.
+	Taints []KubernetesNodeTaint
+	// GPUCapacity and GPUAllocatable are the node's status.capacity and
+	// status.allocatable of each GPU device plugin resource (see
+	// gpu.CountedGPUKubernetesResources: nvidia.com/gpu, nvidia.com/gpu.shared,
+	// amd.com/gpu, gpu.intel.com/i915, gpu.intel.com/xe), keyed by resource
+	// name. A resource present in the node's capacity or allocatable is in both
+	// maps, even with a count of 0, so a node whose
+	// device plugin reports no healthy GPU stays visible. MIG resources are in
+	// MIGCapacity instead.
+	GPUCapacity    map[string]int64
+	GPUAllocatable map[string]int64
+	// MIGCapacity is the capacity of each NVIDIA MIG resource
+	// (nvidia.com/mig-*), keyed by resource name, even with a count of 0. MIG
+	// is active when any value is positive: the keys can stay at 0 after MIG is
+	// disabled.
+	MIGCapacity map[string]int64
+}
+
+// KubernetesNodeTaint is a taint of a Kubernetes node.
+type KubernetesNodeTaint struct {
+	Key    string
+	Value  string
+	Effect string
 }
 
 // GetID implements Entity#GetID.
@@ -1361,6 +1429,16 @@ func (n KubernetesNode) String(verbose bool) string {
 		_, _ = fmt.Fprintln(&sb, "Architecture:", n.Status.Architecture)
 		_, _ = fmt.Fprintln(&sb, "OperatingSystem:", n.Status.OperatingSystem)
 		_, _ = fmt.Fprintln(&sb, "Unschedulable:", n.Unschedulable)
+		for _, taint := range n.Taints {
+			_, _ = fmt.Fprintf(&sb, "Taint: %s=%s:%s\n", taint.Key, taint.Value, taint.Effect)
+		}
+		if len(n.GPUCapacity) > 0 {
+			_, _ = fmt.Fprintln(&sb, "GPU Capacity:", n.GPUCapacity)
+			_, _ = fmt.Fprintln(&sb, "GPU Allocatable:", n.GPUAllocatable)
+		}
+		if len(n.MIGCapacity) > 0 {
+			_, _ = fmt.Fprintln(&sb, "MIG Capacity:", n.MIGCapacity)
+		}
 		for _, c := range n.Conditions {
 			_, _ = fmt.Fprintf(&sb, "Condition: %s=%s\n", c.Type, c.Status)
 		}
@@ -1670,6 +1748,15 @@ type KubernetesKueueResourceFlavor struct {
 	EntityID
 	EntityMeta
 	NodeAffinityLabels map[string]string
+	// TopologyName is spec.topologyName: the Kueue Topology used for
+	// topology-aware scheduling on this flavor's nodes. Empty when unset. Only
+	// set in the Cluster Agent: the kube metadata stream doesn't send it to node
+	// agents.
+	TopologyName string
+	// Tolerations are spec.tolerations: the taints of this flavor's nodes that
+	// workloads admitted on it tolerate. Only set in the Cluster Agent, like
+	// TopologyName.
+	Tolerations []KubernetesPodToleration
 }
 
 // GetID implements Entity#GetID.
@@ -1702,10 +1789,119 @@ func (rf KubernetesKueueResourceFlavor) String(verbose bool) string {
 	_, _ = fmt.Fprint(&sb, rf.EntityMeta.String(verbose))
 	_, _ = fmt.Fprintln(&sb, "----------- Kueue Resource Flavor -----------")
 	_, _ = fmt.Fprintln(&sb, "Node Affinity Labels:", rf.NodeAffinityLabels)
+	if rf.TopologyName != "" {
+		_, _ = fmt.Fprintln(&sb, "Topology:", rf.TopologyName)
+	}
+	for _, toleration := range rf.Tolerations {
+		_, _ = fmt.Fprint(&sb, toleration.String(verbose))
+	}
 	return sb.String()
 }
 
 var _ Entity = &KubernetesKueueResourceFlavor{}
+
+// GenerateKueueTopologyEntityID returns the workloadmeta entity ID for a Kueue Topology.
+func GenerateKueueTopologyEntityID(name string) string {
+	return name
+}
+
+// KubernetesKueueTopology is an Entity representing a cluster-scoped Kueue
+// Topology, used by topology-aware scheduling. Only the Cluster Agent collects
+// it.
+type KubernetesKueueTopology struct {
+	EntityID
+	EntityMeta
+	// Levels are the node label keys of spec.levels, from the coarsest level
+	// (e.g. block) to the finest (e.g. host).
+	Levels []string
+}
+
+// GetID implements Entity#GetID.
+func (t *KubernetesKueueTopology) GetID() EntityID {
+	return t.EntityID
+}
+
+// Merge implements Entity#Merge.
+func (t *KubernetesKueueTopology) Merge(e Entity) error {
+	tt, ok := e.(*KubernetesKueueTopology)
+	if !ok {
+		return fmt.Errorf("cannot merge KubernetesKueueTopology with different kind %T", e)
+	}
+
+	return merge(t, tt)
+}
+
+// DeepCopy implements Entity#DeepCopy.
+func (t KubernetesKueueTopology) DeepCopy() Entity {
+	ct := deepcopy.Copy(t).(KubernetesKueueTopology)
+	return &ct
+}
+
+// String implements Entity#String.
+func (t KubernetesKueueTopology) String(verbose bool) string {
+	var sb strings.Builder
+	_, _ = fmt.Fprintln(&sb, "----------- Entity ID -----------")
+	_, _ = fmt.Fprintln(&sb, t.EntityID.String(verbose))
+	_, _ = fmt.Fprintln(&sb, "----------- Entity Meta -----------")
+	_, _ = fmt.Fprint(&sb, t.EntityMeta.String(verbose))
+	_, _ = fmt.Fprintln(&sb, "----------- Kueue Topology -----------")
+	_, _ = fmt.Fprintln(&sb, "Levels:", t.Levels)
+	return sb.String()
+}
+
+var _ Entity = &KubernetesKueueTopology{}
+
+// GenerateKAITopologyEntityID returns the workloadmeta entity ID for a KAI
+// Scheduler Topology.
+func GenerateKAITopologyEntityID(name string) string {
+	return name
+}
+
+// KubernetesKAITopology is an Entity representing a cluster-scoped KAI
+// Scheduler Topology (kai.scheduler/v1alpha1), used by topology-aware
+// scheduling. Only the Cluster Agent collects it.
+type KubernetesKAITopology struct {
+	EntityID
+	EntityMeta
+	// Levels are the node label keys of spec.levels, from the coarsest level
+	// (e.g. block) to the finest (e.g. host).
+	Levels []string
+}
+
+// GetID implements Entity#GetID.
+func (t *KubernetesKAITopology) GetID() EntityID {
+	return t.EntityID
+}
+
+// Merge implements Entity#Merge.
+func (t *KubernetesKAITopology) Merge(e Entity) error {
+	tt, ok := e.(*KubernetesKAITopology)
+	if !ok {
+		return fmt.Errorf("cannot merge KubernetesKAITopology with different kind %T", e)
+	}
+
+	return merge(t, tt)
+}
+
+// DeepCopy implements Entity#DeepCopy.
+func (t KubernetesKAITopology) DeepCopy() Entity {
+	ct := deepcopy.Copy(t).(KubernetesKAITopology)
+	return &ct
+}
+
+// String implements Entity#String.
+func (t KubernetesKAITopology) String(verbose bool) string {
+	var sb strings.Builder
+	_, _ = fmt.Fprintln(&sb, "----------- Entity ID -----------")
+	_, _ = fmt.Fprintln(&sb, t.EntityID.String(verbose))
+	_, _ = fmt.Fprintln(&sb, "----------- Entity Meta -----------")
+	_, _ = fmt.Fprint(&sb, t.EntityMeta.String(verbose))
+	_, _ = fmt.Fprintln(&sb, "----------- KAI Topology -----------")
+	_, _ = fmt.Fprintln(&sb, "Levels:", t.Levels)
+	return sb.String()
+}
+
+var _ Entity = &KubernetesKAITopology{}
 
 // GenerateKueueWorkloadEntityID returns the workloadmeta entity ID for a Kueue Workload.
 func GenerateKueueWorkloadEntityID(namespace, name string) string {
@@ -1729,8 +1925,9 @@ type KubernetesKueueWorkload struct {
 	PodTemplateAnnotations map[string]string
 
 	// SchedulerEvents holds what the Cluster Agent needs to emit Workload
-	// events, and is nil for any other consumer. It is an interface so that the
-	// type that carries the data stays out of the Agents that never emit them.
+	// events and compute their scheduling goodput, and is nil for any other
+	// consumer. It is an interface so that the type that carries the data stays
+	// out of the Agents that never use it.
 	SchedulerEvents any
 }
 
@@ -1785,8 +1982,9 @@ type KubernetesKAIPodGroup struct {
 	QueueName string
 
 	// SchedulerEvents holds what the Cluster Agent needs to emit PodGroup
-	// events, and is nil for any other consumer. It is an interface so that the
-	// type that carries the data stays out of the Agents that never emit them.
+	// events and compute their scheduling goodput, and is nil for any other
+	// consumer. It is an interface so that the type that carries the data stays
+	// out of the Agents that never use it.
 	SchedulerEvents any
 }
 

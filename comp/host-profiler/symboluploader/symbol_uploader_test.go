@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -221,6 +222,7 @@ func checkRequest(t *testing.T, req *http.Request, expectedSymbolSource symbol.S
 	require.NoError(t, err)
 	require.True(t, bytes.HasPrefix(compressed, []byte{0x28, 0xb5, 0x2f, 0xfd}))
 	require.Empty(t, fhs[0].Header.Get("Content-Encoding"))
+	require.Equal(t, strconv.Itoa(len(compressed)), fhs[0].Header.Get("Content-Length"))
 	decoded, err := zstd.Decompress(nil, compressed)
 	require.NoError(t, err)
 	elfFile, err := elf.NewFile(bytes.NewReader(decoded))
@@ -318,13 +320,11 @@ func newTestUploader(ctx context.Context, opts uploaderOpts) (*DatadogSymbolUplo
 	}
 
 	cfg := &SymbolUploaderConfig{
-		SymbolUploaderOptions: SymbolUploaderOptions{
-			Enabled:              true,
-			UploadDynamicSymbols: opts.uploadDynamicSymbols,
-			UploadGoPCLnTab:      opts.uploadGoPCLnTab,
-			SymbolQueryInterval:  0,
-			SymbolEndpoints:      endpoints,
-		},
+		Enabled:              true,
+		UploadDynamicSymbols: opts.uploadDynamicSymbols,
+		UploadGoPCLnTab:      opts.uploadGoPCLnTab,
+		SymbolQueryInterval:  0,
+		SymbolEndpoints:      endpoints,
 	}
 	return NewDatadogSymbolUploader(ctx, cfg)
 }
@@ -399,8 +399,7 @@ func buildGo(t *testing.T, tmpDir, buildID string, opts buildOptions) string {
 		}
 	}
 	if opts.corruptGoPCLnTab {
-		// Remove the pclntab section
-		args = append(args, "-R", ".gopclntab")
+		corruptPCLnTab(t, exe)
 	}
 	args = append(args, exe)
 	cmd = exec.CommandContext(t.Context(), "objcopy", args...)
@@ -408,6 +407,29 @@ func buildGo(t *testing.T, tmpDir, buildID string, opts buildOptions) string {
 	require.NoError(t, err, "failed to strip test binary with `%v`: %s\n%s", cmd.Args, err, out)
 
 	return exe
+}
+
+func corruptPCLnTab(t *testing.T, path string) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	require.NoError(t, err)
+	defer f.Close()
+	ef, err := elf.NewFile(f)
+	require.NoError(t, err)
+	defer ef.Close()
+
+	// Corrupt the header before stripping symbols. The external linker may
+	// put the table in a different section or merge it with other data.
+	pcln := findSymbol(ef, "runtime.pclntab")
+	require.NotNil(t, pcln, "unstripped fixture must have a pclntab symbol")
+	for _, p := range ef.Progs {
+		if p.Type == elf.PT_LOAD && pcln.Value >= p.Vaddr && pcln.Value-p.Vaddr < p.Filesz {
+			_, err := f.WriteAt([]byte{0}, int64(p.Off+pcln.Value-p.Vaddr))
+			require.NoError(t, err)
+			return
+		}
+	}
+	t.Fatal("pclntab header is not in a file-backed ELF segment")
 }
 
 func buildSymbolQueryResponse(t *testing.T, buildID string, symbolSource symbol.Source) string {
@@ -443,8 +465,12 @@ func registerResponders(t *testing.T, buildID string) []chan *http.Request {
 					return nil, err
 				}
 				req.Body = io.NopCloser(bytes.NewReader(b))
-				c <- req
-				return httpmock.NewStringResponse(200, ""), nil
+				select {
+				case c <- req:
+					return httpmock.NewStringResponse(200, ""), nil
+				default:
+					return nil, errors.New("unexpected duplicate symbol upload")
+				}
 			})
 	}
 	return channels
@@ -496,16 +522,25 @@ func TestSymbolUpload(t *testing.T) {
 
 	slog.SetLogLoggerLevel(slog.LevelDebug)
 	buildID := "some_go_build_id"
-	channels := registerResponders(t, buildID)
+	var channels []chan *http.Request
+	resetResponders := func(t *testing.T) {
+		// A failed subtest may leave captured requests unread.
+		httpmock.Reset()
+		channels = registerResponders(t, buildID)
+	}
 
 	checkUploads := func(t *testing.T, expectedSymbolSource symbol.Source, expectedGoPCLnTab bool, expectedUploads []bool) {
 		callCountInfo := httpmock.GetCallCountInfo()
 		for i, e := range testEndpoints {
 			assert.Equal(t, 1, callCountInfo["POST "+buildSymbolQueryURL(e)])
 			if expectedUploads[i] {
-				assert.Equal(t, 1, callCountInfo["POST "+buildSourcemapIntakeURL(e)])
-				req := <-channels[i]
-				checkRequest(t, req, expectedSymbolSource, expectedGoPCLnTab)
+				require.Equal(t, 1, callCountInfo["POST "+buildSourcemapIntakeURL(e)])
+				select {
+				case req := <-channels[i]:
+					checkRequest(t, req, expectedSymbolSource, expectedGoPCLnTab)
+				default:
+					t.Fatalf("no captured upload for endpoint %s", buildSourcemapIntakeURL(e))
+				}
 			} else {
 				assert.Equal(t, 0, callCountInfo["POST "+buildSourcemapIntakeURL(e)])
 			}
@@ -521,7 +556,7 @@ func TestSymbolUpload(t *testing.T) {
 
 	t.Run("No symbol upload if no symbols", func(t *testing.T) {
 		reports := captureUploadReports(t)
-		httpmock.ZeroCallCounters()
+		resetResponders(t)
 		uploader, err := newTestUploader(t.Context(), uploaderOpts{})
 		require.NoError(t, err)
 		uploader.Start(t.Context())
@@ -535,7 +570,7 @@ func TestSymbolUpload(t *testing.T) {
 
 	t.Run("Upload if symtab", func(t *testing.T) {
 		reports := captureUploadReports(t)
-		httpmock.ZeroCallCounters()
+		resetResponders(t)
 		uploader, err := newTestUploader(t.Context(), uploaderOpts{})
 		require.NoError(t, err)
 		uploader.Start(t.Context())
@@ -555,7 +590,7 @@ func TestSymbolUpload(t *testing.T) {
 
 	t.Run("Upload if debug info", func(t *testing.T) {
 		reports := captureUploadReports(t)
-		httpmock.ZeroCallCounters()
+		resetResponders(t)
 		uploader, err := newTestUploader(t.Context(), uploaderOpts{})
 		require.NoError(t, err)
 		uploader.Start(t.Context())
@@ -569,7 +604,7 @@ func TestSymbolUpload(t *testing.T) {
 
 	t.Run("No upload if dynamic symbols", func(t *testing.T) {
 		reports := captureUploadReports(t)
-		httpmock.ZeroCallCounters()
+		resetResponders(t)
 		uploader, err := newTestUploader(t.Context(), uploaderOpts{})
 		require.NoError(t, err)
 		uploader.Start(t.Context())
@@ -583,7 +618,7 @@ func TestSymbolUpload(t *testing.T) {
 
 	t.Run("Upload if dynamic symbols when enabled", func(t *testing.T) {
 		reports := captureUploadReports(t)
-		httpmock.ZeroCallCounters()
+		resetResponders(t)
 		uploader, err := newTestUploader(t.Context(), uploaderOpts{uploadDynamicSymbols: true})
 		require.NoError(t, err)
 		uploader.Start(t.Context())
@@ -597,7 +632,7 @@ func TestSymbolUpload(t *testing.T) {
 
 	t.Run("Upload pclntab when enabled", func(t *testing.T) {
 		reports := captureUploadReports(t)
-		httpmock.ZeroCallCounters()
+		resetResponders(t)
 		uploader, err := newTestUploader(t.Context(), uploaderOpts{uploadGoPCLnTab: true})
 		require.NoError(t, err)
 		uploader.Start(t.Context())
@@ -611,7 +646,7 @@ func TestSymbolUpload(t *testing.T) {
 
 	t.Run("Upload debug infos if pclntab is corrupted", func(t *testing.T) {
 		reports := captureUploadReports(t)
-		httpmock.ZeroCallCounters()
+		resetResponders(t)
 		uploader, err := newTestUploader(t.Context(), uploaderOpts{uploadGoPCLnTab: true})
 		require.NoError(t, err)
 		uploader.Start(t.Context())
@@ -625,7 +660,7 @@ func TestSymbolUpload(t *testing.T) {
 
 	t.Run("Upload dynamic symbols if pclntab is corrupted and only dyn sym when enabled", func(t *testing.T) {
 		reports := captureUploadReports(t)
-		httpmock.ZeroCallCounters()
+		resetResponders(t)
 		uploader, err := newTestUploader(t.Context(), uploaderOpts{uploadDynamicSymbols: true, uploadGoPCLnTab: true})
 		require.NoError(t, err)
 		uploader.Start(t.Context())
@@ -639,7 +674,7 @@ func TestSymbolUpload(t *testing.T) {
 
 	t.Run("No symbol upload if pclntab is corrupted and only dynsym", func(t *testing.T) {
 		reports := captureUploadReports(t)
-		httpmock.ZeroCallCounters()
+		resetResponders(t)
 		uploader, err := newTestUploader(t.Context(), uploaderOpts{uploadGoPCLnTab: true})
 		require.NoError(t, err)
 		uploader.Start(t.Context())
@@ -724,12 +759,10 @@ func TestElfFromMemoryMapping(t *testing.T) {
 // when HTTP/2 is disabled
 func TestTransport(t *testing.T) {
 	cfg := &SymbolUploaderConfig{
-		SymbolUploaderOptions: SymbolUploaderOptions{
-			Enabled:         true,
-			UseHTTP2:        false, // This forces creation of custom transport
-			SymbolEndpoints: []SymbolEndpoint{{Site: "test.com", APIKey: "key"}},
-		},
-		Version: "test",
+		Enabled:         true,
+		UseHTTP2:        false, // This forces creation of custom transport
+		SymbolEndpoints: []SymbolEndpoint{{Site: "test.com", APIKey: "key"}},
+		Version:         "test",
 	}
 
 	uploader, err := NewDatadogSymbolUploader(t.Context(), cfg)
@@ -798,12 +831,10 @@ func TestNewDatadogSymbolUploaderPropagatesReportConfig(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := &SymbolUploaderConfig{
-				SymbolUploaderOptions: SymbolUploaderOptions{
-					Enabled:         true,
-					SymbolEndpoints: []SymbolEndpoint{{Site: "test.com", APIKey: "key"}},
-					Report:          tt.report,
-				},
-				Version: "test",
+				Enabled:         true,
+				SymbolEndpoints: []SymbolEndpoint{{Site: "test.com", APIKey: "key"}},
+				Report:          tt.report,
+				Version:         "test",
 			}
 
 			uploader, err := NewDatadogSymbolUploader(t.Context(), cfg)

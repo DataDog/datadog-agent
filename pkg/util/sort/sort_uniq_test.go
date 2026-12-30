@@ -22,7 +22,7 @@ func TestSortUniqInPlace(t *testing.T) {
 
 func benchmarkDeduplicateTags(b *testing.B, numberOfTags int) {
 	tags := make([]string, 0, numberOfTags+1)
-	for i := 0; i < numberOfTags; i++ {
+	for i := range numberOfTags {
 		tags = append(tags, fmt.Sprintf("aveeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeerylong:tag%d", i))
 	}
 	// this is the worst case for the insertion sort we are using

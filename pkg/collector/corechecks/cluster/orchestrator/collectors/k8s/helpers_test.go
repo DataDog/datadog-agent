@@ -125,13 +125,11 @@ func RunCollectorTest(t *testing.T, config CollectorTestConfig, collector Collec
 	orchestratorCfg.KubeClusterName = "test-cluster"
 
 	runCfg := &collectors.CollectorRunConfig{
-		K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
-			APIClient:                   apiClient,
-			OrchestratorInformerFactory: orchestratorInformerFactory,
-		},
-		ClusterID:   "test-cluster",
-		Config:      orchestratorCfg,
-		MsgGroupRef: atomic.NewInt32(0),
+		APIClient:                   apiClient,
+		OrchestratorInformerFactory: orchestratorInformerFactory,
+		ClusterID:                   "test-cluster",
+		Config:                      orchestratorCfg,
+		MsgGroupRef:                 atomic.NewInt32(0),
 	}
 
 	// Run additional setup if provided

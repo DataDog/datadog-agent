@@ -20,5 +20,6 @@ go_binary(
     name = "ai-sandbox",
     data = ["@pulumi//:home"],
     embed = [":ai-sandbox_lib"],
+    tags = ["go_link:enormous"],
     visibility = ["//visibility:public"],
 )

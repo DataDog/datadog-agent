@@ -30,6 +30,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	oconfig "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
 	"github.com/DataDog/datadog-agent/pkg/process/checks"
+	"github.com/DataDog/datadog-agent/pkg/redact"
 	"github.com/DataDog/datadog-agent/pkg/util/clusteragent"
 	"github.com/DataDog/datadog-agent/pkg/util/hostname"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/clustername"
@@ -187,12 +188,12 @@ func (c *Check) Run() error {
 		return err
 	}
 
-	rawKubeletConfig := kubelet.RawConfig
-	if rawKubeletConfig == nil {
+	if kubelet.RawConfig == nil {
 		return errors.New("kubelet config not found in workloadmeta store")
 	}
+	content := redact.ScrubKubeletConfig(kubelet.RawConfig)
 
-	rv := strconv.FormatUint(murmur3.Sum64(rawKubeletConfig), 10)
+	rv := strconv.FormatUint(murmur3.Sum64(content), 10)
 
 	tags := []string{}
 
@@ -202,7 +203,7 @@ func (c *Check) Run() error {
 		Type:            int32(orchestrator.K8sKubeletConfig),
 		Uid:             uid,
 		ResourceVersion: rv,
-		Content:         rawKubeletConfig,
+		Content:         content,
 		ContentType:     "application/json",
 		Version:         "v1",
 		Tags:            tags,

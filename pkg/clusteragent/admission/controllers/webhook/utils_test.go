@@ -29,10 +29,8 @@ func (f *fixture) populateSecretsCache(secrets ...*corev1.Secret) {
 
 func buildSecret(data map[string][]byte, cfg Config) *corev1.Secret {
 	return &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: cfg.getSecretNs(),
-			Name:      cfg.getSecretName(),
-		},
-		Data: data,
+		Namespace: cfg.getSecretNs(),
+		Name:      cfg.getSecretName(),
+		Data:      data,
 	}
 }

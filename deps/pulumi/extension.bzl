@@ -2,8 +2,7 @@
 - `bazel run @pulumi <args>` runs the CLI from the Pulumi home, through a convenience alias of
   `//test/e2e-framework/pulumi`,
 - `@pulumi//:home` lays out the CLI next to its bundled Go language host in `bin`, where the Automation API looks for
-  it, the plugins in `plugins`, as `pulumi plugin install` does, and `.pulumi/meta.yaml`, so that the Pulumi home
-  can serve as a file backend as well.
+  it, and the plugins in `plugins`, as `pulumi plugin install` does.
 
 The CLI is the GitHub release at the version of `github.com/pulumi/pulumi/sdk`, checked against the sums it publishes,
 as the CLI and the SDKs are released together under one version, and the SDK's own installer defaults to the SDK's.
@@ -69,7 +68,6 @@ def _plugin(mctx, package, version, ext):
     )}
 
 def _hub_impl(rctx):
-    rctx.file("meta.yaml", "version: 1\n")
     rctx.file("BUILD.bazel", """load("@@//test/e2e-framework/pulumi:defs.bzl", "pulumi_home")
 
 alias(
@@ -82,7 +80,7 @@ pulumi_home(
     srcs = {srcs},
     visibility = ["//visibility:public"],
 )
-""".format(srcs = rctx.attr.srcs | {":meta.yaml": ".pulumi"}))
+""".format(srcs = rctx.attr.srcs))
 
 _hub = repository_rule(implementation = _hub_impl, attrs = {"srcs": attr.string_dict(mandatory = True)})
 

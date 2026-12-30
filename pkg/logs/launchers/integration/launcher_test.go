@@ -643,7 +643,7 @@ func (suite *LauncherTestSuite) TestMultipleRotations() {
 	// Send 5 logs, each should trigger a rotation
 	// After rotation, file has the previous log (~70 bytes + newline = 71 bytes)
 	// New log is 70 bytes, so 71 + 70 = 141 > 100, triggers rotation
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		log := make([]byte, 70) // Large enough that when added to existing, always triggers rotation
 		for j := range log {
 			log[j] = byte('0' + i) // Different content each time

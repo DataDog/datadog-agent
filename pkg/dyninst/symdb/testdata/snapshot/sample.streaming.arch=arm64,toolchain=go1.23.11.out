@@ -1,14 +1,14 @@
 === yield 1 [final=false] ===
 Package: main
-	Function: doNothing (main.doNothing) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/slices.go [17:17] injectible: [17-17]
+	Function: doNothing (main.doNothing) in pkg/dyninst/testprogs/progs/sample/slices.go [17:17] injectible: [17-17]
 		Arg: x: []int (declared at line 17, available: [17-17])
-	Function: executeArrayFuncs (main.executeArrayFuncs) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/arrays.go [108:138] injectible: [108-110], [112-126], [128-131], [133-133], [137-138]
+	Function: executeArrayFuncs (main.executeArrayFuncs) in pkg/dyninst/testprogs/progs/sample/arrays.go [108:138] injectible: [108-110], [112-126], [128-131], [133-133], [137-138]
 		Arg: ctx: context.Context (declared at line 108, available: [108-110])
 		Var: span: *github.com/DataDog/dd-trace-go/v2/ddtrace/tracer.Span (declared at line 109, available: [110-113])
-	Function: executeBasicFuncs (main.executeBasicFuncs) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/basics.go [82:104] injectible: [82-84], [86-89], [91-96], [98-104]
+	Function: executeBasicFuncs (main.executeBasicFuncs) in pkg/dyninst/testprogs/progs/sample/basics.go [82:104] injectible: [82-84], [86-89], [91-96], [98-104]
 		Arg: ctx: context.Context (declared at line 82, available: [82-84])
 		Var: span: *github.com/DataDog/dd-trace-go/v2/ddtrace/tracer.Span (declared at line 83, available: [84-86])
-	Function: executeComplexFuncs (main.executeComplexFuncs) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/complex.go [249:320] injectible: [249-251], [254-258], [263-264], [266-269], [272-272], [283-283], [286-287], [289-290], [292-293], [295-295], [300-300], [302-302], [304-305], [307-308], [310-311], [313-317], [319-320]
+	Function: executeComplexFuncs (main.executeComplexFuncs) in pkg/dyninst/testprogs/progs/sample/complex.go [249:320] injectible: [249-251], [254-258], [263-264], [266-269], [272-272], [283-283], [286-287], [289-290], [292-293], [295-295], [300-300], [302-302], [304-305], [307-308], [310-311], [313-317], [319-320]
 		Arg: ctx: context.Context (declared at line 249, available: [249-251])
 		Var: o: main.outer (declared at line 253, available: )
 		Var: span: *github.com/DataDog/dd-trace-go/v2/ddtrace/tracer.Span (declared at line 250, available: [251-269])
@@ -18,20 +18,20 @@ Package: main
 		Var: s1: main.stringType1 (declared at line 313, available: [308-320])
 		Var: s2: main.stringType2 (declared at line 314, available: [308-320])
 		Var: s2p: *main.stringType2 (declared at line 315, available: [308-320])
-	Function: executeContextFuncs (main.executeContextFuncs) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/context.go [26:33] injectible: [26-27], [29-29], [31-33]
+	Function: executeContextFuncs (main.executeContextFuncs) in pkg/dyninst/testprogs/progs/sample/context.go [26:33] injectible: [26-27], [29-29], [31-33]
 		Var: span: *github.com/DataDog/dd-trace-go/v2/ddtrace/tracer.Span (declared at line 27, available: [31-32])
 		Var: ctx: context.Context (declared at line 27, available: [31-32])
 		Var: .autotmp_8: context.backgroundCtx (declared at line 212, available: [26-33])
-	Function: executeContextFuncs.WithSpanID.func1 (main.executeContextFuncs.WithSpanID.func1) in github.com/DataDog/dd-trace-go/v2/ddtrace/tracer/option.go [1359:1361] injectible: [1359-1361]
+	Function: executeContextFuncs.WithSpanID.func1 (main.executeContextFuncs.WithSpanID.func1) in external/gazelle++_go_deps+++dyninst_go_deps+com_github_datadog_dd_trace_go_v2/ddtrace/tracer/option.go [1359:1361] injectible: [1359-1361]
 		Arg: cfg: *github.com/DataDog/dd-trace-go/v2/ddtrace/tracer.StartSpanConfig (declared at line 1359, available: [1359-1361])
 		Var: id: uint64 (declared at line 1360, available: [1360-1361])
-	Function: executeContextImplFuncs (main.executeContextImplFuncs) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/context_impl_capture.go [61:67] injectible: [61-62], [65-67]
+	Function: executeContextImplFuncs (main.executeContextImplFuncs) in pkg/dyninst/testprogs/progs/sample/context_impl_capture.go [61:67] injectible: [61-62], [65-67]
 		Var: c: *main.contextImpl (declared at line 62, available: [61-67])
-	Function: executeContinuationFuncs (main.executeContinuationFuncs) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/continuation.go [119:196] injectible: [119-121], [124-193], [195-196]
+	Function: executeContinuationFuncs (main.executeContinuationFuncs) in pkg/dyninst/testprogs/progs/sample/continuation.go [119:196] injectible: [119-121], [124-193], [195-196]
 		Arg: ctx: context.Context (declared at line 119, available: [119-121])
 		Var: span: *github.com/DataDog/dd-trace-go/v2/ddtrace/tracer.Span (declared at line 120, available: [121-121])
 		Var: m: main.manyPointers (declared at line 123, available: [119-196])
-	Function: executeContinuationStringFuncs (main.executeContinuationStringFuncs) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/continuation_strings.go [39:56] injectible: [39-41], [45-46], [48-48], [50-51], [53-53], [55-56]
+	Function: executeContinuationStringFuncs (main.executeContinuationStringFuncs) in pkg/dyninst/testprogs/progs/sample/continuation_strings.go [39:56] injectible: [39-41], [45-46], [48-48], [50-51], [53-53], [55-56]
 		Arg: ctx: context.Context (declared at line 39, available: [39-41])
 		Var: span: *github.com/DataDog/dd-trace-go/v2/ddtrace/tracer.Span (declared at line 40, available: [41-45])
 		Var: ss: []string (declared at line 45, available: [39-56])
@@ -39,13 +39,13 @@ Package: main
 			Var: i: int (declared at line 46, available: [46-48], [50-50])
 		Scope: 51-55
 			Var: i: int (declared at line 51, available: [51-55])
-	Function: executeEsoteric (main.executeEsoteric) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/esoteric.go [51:69] injectible: [51-52], [55-58], [60-62], [68-69]
+	Function: executeEsoteric (main.executeEsoteric) in pkg/dyninst/testprogs/progs/sample/esoteric.go [51:69] injectible: [51-52], [55-58], [60-62], [68-69]
 		Var: &capture: *int (declared at line 52, available: [51-69])
 		Var: esotericHeap: *main.esotericHeap (declared at line 61, available: [61-62], [68-69])
 		Var: esotericStack: main.esotericStack (declared at line 53, available: [51-69])
-	Function: executeEsoteric.func1 (main.executeEsoteric.func1) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/esoteric.go [58:58] injectible: [58-58]
+	Function: executeEsoteric.func1 (main.executeEsoteric.func1) in pkg/dyninst/testprogs/progs/sample/esoteric.go [58:58] injectible: [58-58]
 		Var: &capture: *int (declared at line 58, available: )
-	Function: executeGenericFuncs (main.executeGenericFuncs) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/generics.go [209:349] injectible: [209-209], [212-212], [214-214], [217-218], [222-222], [227-230], [234-235], [238-239], [242-245], [249-252], [258-258], [263-264], [269-274], [278-278], [282-282], [285-286], [289-290], [295-297], [299-301], [305-305], [307-307], [310-311], [319-321], [323-325], [328-329], [332-333], [339-340], [343-343], [346-349]
+	Function: executeGenericFuncs (main.executeGenericFuncs) in pkg/dyninst/testprogs/progs/sample/generics.go [209:349] injectible: [209-209], [212-212], [214-214], [217-218], [222-222], [227-230], [234-235], [238-239], [242-245], [249-252], [258-258], [263-264], [269-274], [278-278], [282-282], [285-286], [289-290], [295-297], [299-301], [305-305], [307-307], [310-311], [319-321], [323-325], [328-329], [332-333], [339-340], [343-343], [346-349]
 		Var: unwrapped1: int (declared at line 320, available: [209-349])
 		Var: intBox: github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.Box[int] (declared at line 277, available: )
 		Var: reduced1: int (declared at line 339, available: [209-349])
@@ -74,32 +74,32 @@ Package: main
 		Var: lg: main.largeGenericType[int] (declared at line 249, available: )
 		Var: q: main.Pair[int,bool] (declared at line 244, available: )
 		Var: ss: main.smallStruct (declared at line 269, available: )
-	Function: executeGenericFuncs.func1 (main.executeGenericFuncs.func1) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/generics.go [282:282] injectible: [282-282]
+	Function: executeGenericFuncs.func1 (main.executeGenericFuncs.func1) in pkg/dyninst/testprogs/progs/sample/generics.go [282:282] injectible: [282-282]
 		Arg: x: int (declared at line 282, available: [282-282])
 		Arg: ~r0: bool (declared at line 282, available: )
-	Function: executeGenericFuncs.func2 (main.executeGenericFuncs.func2) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/generics.go [310:310] injectible: [310-310]
+	Function: executeGenericFuncs.func2 (main.executeGenericFuncs.func2) in pkg/dyninst/testprogs/progs/sample/generics.go [310:310] injectible: [310-310]
 		Arg: acc: int (declared at line 310, available: [310-310])
 		Arg: x: int (declared at line 310, available: [310-310])
 		Arg: ~r0: int (declared at line 310, available: )
-	Function: executeGenericFuncs.func3 (main.executeGenericFuncs.func3) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/generics.go [311:311] injectible: [311-311]
+	Function: executeGenericFuncs.func3 (main.executeGenericFuncs.func3) in pkg/dyninst/testprogs/progs/sample/generics.go [311:311] injectible: [311-311]
 		Arg: acc: string (declared at line 311, available: [311-311])
 		Arg: x: string (declared at line 311, available: [311-311])
 		Arg: ~r0: string (declared at line 311, available: )
-	Function: executeGenericFuncs.func4 (main.executeGenericFuncs.func4) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/generics.go [339:339] injectible: [339-339]
+	Function: executeGenericFuncs.func4 (main.executeGenericFuncs.func4) in pkg/dyninst/testprogs/progs/sample/generics.go [339:339] injectible: [339-339]
 		Arg: acc: int (declared at line 339, available: [339-339])
 		Arg: x: int (declared at line 339, available: [339-339])
 		Arg: ~r0: int (declared at line 339, available: )
-	Function: executeGenericFuncs.func5 (main.executeGenericFuncs.func5) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/generics.go [340:340] injectible: [340-340]
+	Function: executeGenericFuncs.func5 (main.executeGenericFuncs.func5) in pkg/dyninst/testprogs/progs/sample/generics.go [340:340] injectible: [340-340]
 		Arg: acc: string (declared at line 340, available: [340-340])
 		Arg: x: string (declared at line 340, available: [340-340])
 		Arg: ~r0: string (declared at line 340, available: )
-	Function: executeInlined (main.executeInlined) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/inlined.go [100:112] injectible: [100-102], [104-104], [106-112]
+	Function: executeInlined (main.executeInlined) in pkg/dyninst/testprogs/progs/sample/inlined.go [100:112] injectible: [100-102], [104-104], [106-112]
 		Arg: ctx: context.Context (declared at line 100, available: [100-102])
 		Var: span: *github.com/DataDog/dd-trace-go/v2/ddtrace/tracer.Span (declared at line 101, available: [102-107])
 		Var: x: int (declared at line 105, available: )
 		Var: y: int (declared at line 106, available: [100-112])
 		Var: a: [5]int (declared at line 104, available: [100-112])
-	Function: executeInterfaceFuncs (main.executeInterfaceFuncs) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/interfaces.go [76:124] injectible: [76-82], [88-112], [117-120], [122-122], [124-124]
+	Function: executeInterfaceFuncs (main.executeInterfaceFuncs) in pkg/dyninst/testprogs/progs/sample/interfaces.go [76:124] injectible: [76-82], [88-112], [117-120], [122-122], [124-124]
 		Var: &one: *int (declared at line 95, available: [76-124])
 		Var: &foo: *string (declared at line 98, available: [76-124])
 		Var: &boxedTypedNil: *interface {} (declared at line 106, available: [76-124])
@@ -114,7 +114,7 @@ Package: main
 			Var: structWithAny2: main.structWithAny (declared at line 118, available: )
 			Var: structWithAny3: main.structWithAny (declared at line 119, available: )
 			Var: structWithAny4: main.structWithAny (declared at line 120, available: )
-	Function: executeMapFuncs (main.executeMapFuncs) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/maps.go [123:219] injectible: [123-124], [126-137], [139-140], [142-143], [145-145], [147-150], [152-152], [154-155], [158-160], [163-166], [169-170], [172-175], [177-178], [180-181], [183-186], [188-189], [191-193], [195-197], [199-199], [201-205], [207-207], [209-212], [214-214], [216-219]
+	Function: executeMapFuncs (main.executeMapFuncs) in pkg/dyninst/testprogs/progs/sample/maps.go [123:219] injectible: [123-124], [126-137], [139-140], [142-143], [145-145], [147-150], [152-152], [154-155], [158-160], [163-166], [169-170], [172-175], [177-178], [180-181], [183-186], [188-189], [191-193], [195-197], [199-199], [201-205], [207-207], [209-212], [214-214], [216-219]
 		Var: m: map[string]int (declared at line 126, available: [123-219])
 		Var: j: map[string]int (declared at line 127, available: [123-219])
 		Var: b: *main.node (declared at line 152, available: )
@@ -154,14 +154,14 @@ Package: main
 			Var: i: int (declared at line 210, available: [210-210], [211-212], [214-214])
 			Scope: 210-212
 				Var: key: [4]int (declared at line 211, available: )
-	Function: executeMultiParamFuncs (main.executeMultiParamFuncs) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/multi_params.go [92:127] injectible: [92-94], [96-96], [109-123], [127-127]
+	Function: executeMultiParamFuncs (main.executeMultiParamFuncs) in pkg/dyninst/testprogs/progs/sample/multi_params.go [92:127] injectible: [92-94], [96-96], [109-123], [127-127]
 		Arg: ctx: context.Context (declared at line 92, available: [92-94])
 		Var: span: *github.com/DataDog/dd-trace-go/v2/ddtrace/tracer.Span (declared at line 93, available: [94-96])
-	Function: executeOther (main.executeOther) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/other.go [54:62] injectible: [54-56], [58-62]
+	Function: executeOther (main.executeOther) in pkg/dyninst/testprogs/progs/sample/other.go [54:62] injectible: [54-56], [58-62]
 		Arg: ctx: context.Context (declared at line 54, available: [54-56])
 		Var: x: chan bool (declared at line 58, available: [59-60])
 		Var: span: *github.com/DataDog/dd-trace-go/v2/ddtrace/tracer.Span (declared at line 55, available: [56-58])
-	Function: executePointerFuncs (main.executePointerFuncs) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/pointers.go [117:186] injectible: [117-119], [121-121], [123-123], [125-125], [128-129], [131-134], [138-140], [142-143], [145-149], [151-151], [153-153], [155-159], [163-163], [165-165], [167-168], [170-171], [173-173], [175-176], [178-178], [180-181], [183-186]
+	Function: executePointerFuncs (main.executePointerFuncs) in pkg/dyninst/testprogs/progs/sample/pointers.go [117:186] injectible: [117-119], [121-121], [123-123], [125-125], [128-129], [131-134], [138-140], [142-143], [145-149], [151-151], [153-153], [155-159], [163-163], [165-165], [167-168], [170-171], [173-173], [175-176], [178-178], [180-181], [183-186]
 		Arg: ctx: context.Context (declared at line 117, available: [117-119])
 		Var: z: main.spws (declared at line 126, available: )
 		Var: span: *github.com/DataDog/dd-trace-go/v2/ddtrace/tracer.Span (declared at line 118, available: [119-123])
@@ -180,18 +180,18 @@ Package: main
 		Var: u64F: uint64 (declared at line 121, available: )
 		Var: uintToPointTo: uint (declared at line 128, available: )
 		Var: x: main.structWithTwoValues (declared at line 142, available: )
-	Function: executeReturns (main.executeReturns) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/returns.go [391:449] injectible: [391-398], [400-404], [406-408], [410-414], [417-431], [437-439], [443-449]
+	Function: executeReturns (main.executeReturns) in pkg/dyninst/testprogs/progs/sample/returns.go [391:449] injectible: [391-398], [400-404], [406-408], [410-414], [417-431], [437-439], [443-449]
 		Var: &v: *main.firstBehavior (declared at line 400, available: [391-449])
 		Var: &fortyTwo: *int (declared at line 403, available: [404-404])
 		Var: .autotmp_8: [0]int (declared at line 448, available: [391-449])
-	Function: executeServerFuncs (main.executeServerFuncs) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/orders.go [36:42] injectible: [36-38], [40-42]
+	Function: executeServerFuncs (main.executeServerFuncs) in pkg/dyninst/testprogs/progs/sample/orders.go [36:42] injectible: [36-38], [40-42]
 		Arg: ctx: context.Context (declared at line 36, available: [36-42])
 		Var: s: *main.Server (declared at line 40, available: )
 		Var: span: *github.com/DataDog/dd-trace-go/v2/ddtrace/tracer.Span (declared at line 37, available: [38-41])
-	Function: executeServerFuncs.WithSpanID.func1 (main.executeServerFuncs.WithSpanID.func1) in github.com/DataDog/dd-trace-go/v2/ddtrace/tracer/option.go [1359:1361] injectible: [1359-1361]
+	Function: executeServerFuncs.WithSpanID.func1 (main.executeServerFuncs.WithSpanID.func1) in external/gazelle++_go_deps+++dyninst_go_deps+com_github_datadog_dd_trace_go_v2/ddtrace/tracer/option.go [1359:1361] injectible: [1359-1361]
 		Arg: cfg: *github.com/DataDog/dd-trace-go/v2/ddtrace/tracer.StartSpanConfig (declared at line 1359, available: [1359-1361])
 		Var: id: uint64 (declared at line 1360, available: [1360-1361])
-	Function: executeSliceFuncs (main.executeSliceFuncs) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/slices.go [137:189] injectible: [137-139], [141-143], [145-152], [154-158], [160-160], [162-164], [167-168], [170-181], [183-183], [185-185], [187-189]
+	Function: executeSliceFuncs (main.executeSliceFuncs) in pkg/dyninst/testprogs/progs/sample/slices.go [137:189] injectible: [137-139], [141-143], [145-152], [154-158], [160-160], [162-164], [167-168], [170-181], [183-183], [185-185], [187-189]
 		Arg: ctx: context.Context (declared at line 137, available: [137-139])
 		Var: span: *github.com/DataDog/dd-trace-go/v2/ddtrace/tracer.Span (declared at line 138, available: [139-141])
 		Var: originalSlice: []int (declared at line 141, available: )
@@ -199,16 +199,16 @@ Package: main
 		Var: s2: []uint (declared at line 167, available: )
 		Scope: 151-154
 			Var: i: int (declared at line 151, available: [154-154])
-	Function: executeStack (main.executeStack) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/stacktraces.go [34:39] injectible: [34-36], [38-39]
+	Function: executeStack (main.executeStack) in pkg/dyninst/testprogs/progs/sample/stacktraces.go [34:39] injectible: [34-36], [38-39]
 		Arg: ctx: context.Context (declared at line 34, available: [34-36])
 		Var: span: *github.com/DataDog/dd-trace-go/v2/ddtrace/tracer.Span (declared at line 35, available: [36-39])
-	Function: executeStringFuncs (main.executeStringFuncs) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/strings.go [70:94] injectible: [70-72], [75-80], [83-85], [89-89], [92-94]
+	Function: executeStringFuncs (main.executeStringFuncs) in pkg/dyninst/testprogs/progs/sample/strings.go [70:94] injectible: [70-72], [75-80], [83-85], [89-89], [92-94]
 		Arg: ctx: context.Context (declared at line 70, available: [70-72])
 		Var: span: *github.com/DataDog/dd-trace-go/v2/ddtrace/tracer.Span (declared at line 71, available: [72-75])
 		Var: abc: string (declared at line 74, available: )
 		Var: uninitializedString: string (declared at line 82, available: )
 		Var: s: string (declared at line 88, available: )
-	Function: executeStructFuncs (main.executeStructFuncs) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/structs.go [141:245] injectible: [141-143], [145-146], [149-149], [151-152], [154-155], [159-159], [161-169], [181-181], [183-183], [186-191], [199-201], [203-204], [207-207], [209-210], [212-215], [217-217], [219-222], [224-225], [228-229], [231-232], [234-235], [237-238], [240-241], [244-245]
+	Function: executeStructFuncs (main.executeStructFuncs) in pkg/dyninst/testprogs/progs/sample/structs.go [141:245] injectible: [141-143], [145-146], [149-149], [151-152], [154-155], [159-159], [161-169], [181-181], [183-183], [186-191], [199-201], [203-204], [207-207], [209-210], [212-215], [217-217], [219-222], [224-225], [228-229], [231-232], [234-235], [237-238], [240-241], [244-245]
 		Arg: ctx: context.Context (declared at line 141, available: [141-143])
 		Var: rcvr: main.receiver (declared at line 206, available: )
 		Var: span: *github.com/DataDog/dd-trace-go/v2/ddtrace/tracer.Span (declared at line 142, available: [143-146])
@@ -268,15 +268,15 @@ Package: main
 		Var: .autotmp_70: [0]main.structWithCyclicSlices (declared at line 241, available: [141-245])
 		Var: .autotmp_20: [0]uint8 (declared at line 166, available: [141-245])
 		Var: .autotmp_97: main.emptyStruct (declared at line 199, available: [141-245])
-	Function: executeTimeFuncs (main.executeTimeFuncs) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/times.go [44:65] injectible: [44-46], [49-50], [56-59], [64-65]
+	Function: executeTimeFuncs (main.executeTimeFuncs) in pkg/dyninst/testprogs/progs/sample/times.go [44:65] injectible: [44-46], [49-50], [56-59], [64-65]
 		Arg: ctx: context.Context (declared at line 44, available: [44-46])
 		Var: span: *github.com/DataDog/dd-trace-go/v2/ddtrace/tracer.Span (declared at line 45, available: [46-49])
 		Var: ist: *time.Location (declared at line 56, available: [57-57])
-	Function: expandSlice (main.expandSlice) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/slices.go [27:30] injectible: [27-30]
+	Function: expandSlice (main.expandSlice) in pkg/dyninst/testprogs/progs/sample/slices.go [27:30] injectible: [27-30]
 		Arg: x: []int (declared at line 27, available: [27-30])
-	Function: forceOutOfLine (main.forceOutOfLine) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/inlined.go [31:33] injectible: [31-33]
+	Function: forceOutOfLine (main.forceOutOfLine) in pkg/dyninst/testprogs/progs/sample/inlined.go [31:33] injectible: [31-33]
 		Arg: f: func(int) (declared at line 31, available: [31-32])
-	Function: generateEmbeddedMaps (main.generateEmbeddedMaps) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/maps.go [109:119] injectible: [109-115], [117-117], [119-119]
+	Function: generateEmbeddedMaps (main.generateEmbeddedMaps) in pkg/dyninst/testprogs/progs/sample/maps.go [109:119] injectible: [109-115], [117-117], [119-119]
 		Arg: entriesCount: int (declared at line 109, available: [109-119])
 		Arg: ~r0: map[string][]main.structWithMap (declared at line 109, available: )
 		Var: result: map[string][]main.structWithMap (declared at line 110, available: [109-119])
@@ -287,38 +287,38 @@ Package: main
 				Var: slice: []main.structWithMap (declared at line 113, available: )
 				Scope: 109-117
 					Var: j: int (declared at line 114, available: [109-109], [114-115])
-	Function: genericContains[...] (main.genericContains[...]) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/generics.go [79:85] injectible: [79-82], [85-85]
+	Function: genericContains[...] (main.genericContains[...]) in pkg/dyninst/testprogs/progs/sample/generics.go [79:85] injectible: [79-82], [85-85]
 		Arg: haystack: <T> (declared at line 79, available: [79-80])
 		Arg: needle: <T> (declared at line 79, available: [79-85])
 		Arg: ~r0: bool (declared at line 79, available: )
 		Scope: 80-85
 			Var: v: <T> (declared at line 80, available: [81-85])
-	Function: genericDeref[...] (main.genericDeref[...]) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/generics.go [95:95] injectible: [95-95]
+	Function: genericDeref[...] (main.genericDeref[...]) in pkg/dyninst/testprogs/progs/sample/generics.go [95:95] injectible: [95-95]
 		Arg: p: <T> (declared at line 94, available: [95-95])
 		Arg: ~r0: <T> (declared at line 94, available: )
-	Function: genericDo[...] (main.genericDo[...]) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/generics.go [104:105] injectible: [104-105]
+	Function: genericDo[...] (main.genericDo[...]) in pkg/dyninst/testprogs/progs/sample/generics.go [104:105] injectible: [104-105]
 		Arg: val: <T> (declared at line 104, available: [104-105])
 		Arg: ~r0: string (declared at line 104, available: )
-	Function: genericMax[...] (main.genericMax[go.shape.string]) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/generics.go [134:135] injectible: [135-135]
+	Function: genericMax[...] (main.genericMax[go.shape.string]) in pkg/dyninst/testprogs/progs/sample/generics.go [134:135] injectible: [135-135]
 		Arg: a: go.shape.string (declared at line 0, available: )
 		Arg: b: go.shape.string (declared at line 0, available: )
-	Function: genericPtrIdentity[...] (main.genericPtrIdentity[...]) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/generics.go [172:172] injectible: [172-172]
+	Function: genericPtrIdentity[...] (main.genericPtrIdentity[...]) in pkg/dyninst/testprogs/progs/sample/generics.go [172:172] injectible: [172-172]
 		Arg: p: <T> (declared at line 171, available: [172-172])
 		Arg: ~r0: <T> (declared at line 171, available: )
-	Function: genericSwap[...] (main.genericSwap[...]) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/generics.go [113:114] injectible: [113-114]
+	Function: genericSwap[...] (main.genericSwap[...]) in pkg/dyninst/testprogs/progs/sample/generics.go [113:114] injectible: [113-114]
 		Arg: a: <T> (declared at line 113, available: [113-114])
 		Arg: b: <T> (declared at line 113, available: [113-114])
 		Arg: ~r0: <T> (declared at line 113, available: )
 		Arg: ~r1: <T> (declared at line 113, available: )
-	Function: init.0 (main.init.0) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/complex.go [136:136] injectible: [136-136]
-	Function: init.1 (main.init.1) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/complex.go [162:162] injectible: [162-162]
-	Function: init.2 (main.init.2) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/complex.go [200:200] injectible: [200-200]
-	Function: iterExample.rangeOverIterator-range1 (main.iterExample.rangeOverIterator-range1) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/ranges.go [16:18] injectible: [16-18]
+	Function: init.0 (main.init.0) in pkg/dyninst/testprogs/progs/sample/complex.go [136:136] injectible: [136-136]
+	Function: init.1 (main.init.1) in pkg/dyninst/testprogs/progs/sample/complex.go [162:162] injectible: [162-162]
+	Function: init.2 (main.init.2) in pkg/dyninst/testprogs/progs/sample/complex.go [200:200] injectible: [200-200]
+	Function: iterExample.rangeOverIterator-range1 (main.iterExample.rangeOverIterator-range1) in pkg/dyninst/testprogs/progs/sample/ranges.go [16:18] injectible: [16-18]
 		Arg: value: int (declared at line 16, available: [16-17])
-	Function: iterExample.rangeOverIterator.Values[...].func1 (main.iterExample.rangeOverIterator.Values[go.shape.[]int,go.shape.int].func1) in slices/iter.go [38:40] injectible: [39-40]
+	Function: iterExample.rangeOverIterator.Values[...].func1 (main.iterExample.rangeOverIterator.Values[go.shape.[]int,go.shape.int].func1) in GOROOT/src/slices/iter.go [38:40] injectible: [39-40]
 		Var: v: go.shape.int (declared at line 39, available: [40-40])
 		Arg: yield: func(go.shape.int) bool (declared at line 0, available: )
-	Function: main (main.main) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/main.go [22:50] injectible: [22-22], [27-27], [30-31], [34-34], [36-36], [38-41], [44-48], [50-50]
+	Function: main (main.main) in pkg/dyninst/testprogs/progs/sample/main.go [22:50] injectible: [22-22], [27-27], [30-31], [34-34], [36-36], [38-41], [44-48], [50-50]
 		Var: ticker: *time.Ticker (declared at line 44, available: [45-45])
 		Var: service: string (declared at line 30, available: [31-34])
 		Var: .autotmp_15: context.backgroundCtx (declared at line 212, available: [22-50])
@@ -330,7 +330,7 @@ Package: main
 	Type: main.Pair[...]
 		Field: Key: <T>
 		Field: Value: <T>
-		Function: SetValue (main.(*Pair[...]).SetValue) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/generics.go [68:70] injectible: [68-70]
+		Function: SetValue (main.(*Pair[...]).SetValue) in pkg/dyninst/testprogs/progs/sample/generics.go [68:70] injectible: [68-70]
 			Arg: x: <T> (declared at line 67, available: [68-70])
 			Arg: k: <T> (declared at line 67, available: [68-70])
 			Arg: v: <T> (declared at line 67, available: [68-70])
@@ -340,12 +340,12 @@ Package: main
 		Field: Total: float64
 	Type: main.Server
 		Field: name: string
-		Function: handleOrder (main.(*Server).handleOrder) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/orders.go [28:33] injectible: [28-30], [32-33]
+		Function: handleOrder (main.(*Server).handleOrder) in pkg/dyninst/testprogs/progs/sample/orders.go [28:33] injectible: [28-30], [32-33]
 			Arg: s: *main.Server (declared at line 28, available: [28-30])
 			Arg: ctx: context.Context (declared at line 28, available: [28-33])
 			Arg: req: *main.Request (declared at line 28, available: [28-33])
 			Arg: ~r0: error (declared at line 28, available: )
-	Function: main.WithService.func1 (main.main.WithService.func1) in github.com/DataDog/dd-trace-go/v2/ddtrace/tracer/option.go [986:989] injectible: [986-989]
+	Function: main.WithService.func1 (main.main.WithService.func1) in external/gazelle++_go_deps+++dyninst_go_deps+com_github_datadog_dd_trace_go_v2/ddtrace/tracer/option.go [986:989] injectible: [986-989]
 		Arg: c: *github.com/DataDog/dd-trace-go/v2/ddtrace/tracer.config (declared at line 986, available: [986-988])
 		Var: name: string (declared at line 987, available: [987-989])
 	Type: main.aStruct
@@ -378,17 +378,17 @@ Package: main
 		Field: decoder: io.Reader
 		Field: params: error
 		Field: secrets: fmt.Stringer
-		Function: Deadline (main.(*contextImpl).Deadline) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/context_impl_capture.go [37:37] injectible: [37-37]
+		Function: Deadline (main.(*contextImpl).Deadline) in pkg/dyninst/testprogs/progs/sample/context_impl_capture.go [37:37] injectible: [37-37]
 			Arg: c: *main.contextImpl (declared at line 37, available: [37-37])
 			Arg: ~r0: time.Time (declared at line 37, available: )
 			Arg: ~r1: bool (declared at line 37, available: )
-		Function: Done (main.(*contextImpl).Done) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/context_impl_capture.go [38:38] injectible: [38-38]
+		Function: Done (main.(*contextImpl).Done) in pkg/dyninst/testprogs/progs/sample/context_impl_capture.go [38:38] injectible: [38-38]
 			Arg: c: *main.contextImpl (declared at line 38, available: [38-38])
 			Arg: ~r0: <-chan struct {} (declared at line 38, available: )
-		Function: Err (main.(*contextImpl).Err) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/context_impl_capture.go [39:39] injectible: [39-39]
+		Function: Err (main.(*contextImpl).Err) in pkg/dyninst/testprogs/progs/sample/context_impl_capture.go [39:39] injectible: [39-39]
 			Arg: c: *main.contextImpl (declared at line 39, available: [39-39])
 			Arg: ~r0: error (declared at line 39, available: )
-		Function: Value (main.(*contextImpl).Value) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/context_impl_capture.go [40:40] injectible: [40-40]
+		Function: Value (main.(*contextImpl).Value) in pkg/dyninst/testprogs/progs/sample/context_impl_capture.go [40:40] injectible: [40-40]
 			Arg: c: *main.contextImpl (declared at line 40, available: [40-40])
 			Arg: ~p1: interface {} (declared at line 40, available: )
 			Arg: ~r0: interface {} (declared at line 40, available: )
@@ -480,7 +480,7 @@ Package: main
 		Field: foo: func()
 	Type: main.firstBehavior
 		Field: s: string
-		Function: DoSomething (main.firstBehavior.DoSomething) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/interfaces.go [28:29] injectible: [28-29]
+		Function: DoSomething (main.firstBehavior.DoSomething) in pkg/dyninst/testprogs/progs/sample/interfaces.go [28:29] injectible: [28-29]
 			Arg: b: main.firstBehavior (declared at line 0, available: [28-29])
 	Type: main.hasUnsupportedFields
 		Field: b: int
@@ -500,7 +500,7 @@ Package: main
 	Type: main.interfaceComplexityC
 		Field: g: int
 	Type: main.iterExample
-		Function: rangeOverIterator (main.iterExample.rangeOverIterator) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/ranges.go [15:19] injectible: [15-16], [18-19]
+		Function: rangeOverIterator (main.iterExample.rangeOverIterator) in pkg/dyninst/testprogs/progs/sample/ranges.go [15:19] injectible: [15-16], [18-19]
 			Arg: ~p0: main.iterExample (declared at line 15, available: )
 			Var: #yield1: func(int) bool (declared at line 0, available: )
 	Type: main.largeGenericType[...]
@@ -513,7 +513,7 @@ Package: main
 		Field: G: [16]uint8
 		Field: H: [16]uint8
 		Field: Value: <T>
-		Function: LargeGet (main.largeGenericType[...].LargeGet) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/generics.go [125:125] injectible: [125-125]
+		Function: LargeGet (main.largeGenericType[...].LargeGet) in pkg/dyninst/testprogs/progs/sample/generics.go [125:125] injectible: [125-125]
 			Arg: x: <T> (declared at line 124, available: [125-125])
 			Arg: ~r0: <T> (declared at line 124, available: )
 	Type: main.largeStruct
@@ -660,23 +660,23 @@ Package: main
 		Field: aStringPtr: *string
 	Type: main.receiver
 		Field: u: uint
-		Function: testPointerMethodReceiver (main.(*receiver).testPointerMethodReceiver) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/structs.go [58:58] injectible: [58-58]
+		Function: testPointerMethodReceiver (main.(*receiver).testPointerMethodReceiver) in pkg/dyninst/testprogs/progs/sample/structs.go [58:58] injectible: [58-58]
 			Arg: r: *main.receiver (declared at line 58, available: [58-58])
 			Arg: a: int (declared at line 58, available: [58-58])
-		Function: testMethodReceiver (main.receiver.testMethodReceiver) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/structs.go [62:62] injectible: [62-62]
+		Function: testMethodReceiver (main.receiver.testMethodReceiver) in pkg/dyninst/testprogs/progs/sample/structs.go [62:62] injectible: [62-62]
 			Arg: r: main.receiver (declared at line 62, available: [62-62])
 			Arg: a: int (declared at line 62, available: [62-62])
 	Type: main.score
 	Type: main.secondBehavior
 		Field: i: int
-		Function: DoSomething (main.secondBehavior.DoSomething) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/interfaces.go [32:33] injectible: [32-33]
+		Function: DoSomething (main.secondBehavior.DoSomething) in pkg/dyninst/testprogs/progs/sample/interfaces.go [32:33] injectible: [32-33]
 			Arg: b: main.secondBehavior (declared at line 0, available: [32-33])
 	Type: main.smallStruct
 		Field: X: int
 		Field: Y: int
 	Type: main.something
 	Type: main.somethingImpl
-		Function: Do (main.(*somethingImpl).Do) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/esoteric.go [21:21] injectible: [21-21]
+		Function: Do (main.(*somethingImpl).Do) in pkg/dyninst/testprogs/progs/sample/esoteric.go [21:21] injectible: [21-21]
 			Arg: s: *main.somethingImpl (declared at line 21, available: [21-21])
 	Type: main.spws
 		Field: a: int
@@ -767,7 +767,7 @@ Package: main
 	Type: main.typeAlias
 	Type: main.typeWithGenerics[...]
 		Field: Value: <T>
-		Function: Guess (main.typeWithGenerics[...].Guess) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/generics.go [59:59] injectible: [59-59]
+		Function: Guess (main.typeWithGenerics[...].Guess) in pkg/dyninst/testprogs/progs/sample/generics.go [59:59] injectible: [59-59]
 			Arg: x: <T> (declared at line 58, available: [59-59])
 			Arg: value: <T> (declared at line 58, available: [59-59])
 			Arg: ~r0: bool (declared at line 58, available: )
@@ -783,269 +783,269 @@ Package: main
 		Field: i: int
 		Field: j: int
 		Field: k: int
-	Function: makePaddedData (main.makePaddedData) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/continuation.go [110:113] injectible: [111-113]
+	Function: makePaddedData (main.makePaddedData) in pkg/dyninst/testprogs/progs/sample/continuation.go [110:113] injectible: [111-113]
 		Var: i: int (declared at line 112, available: [111-111])
 		Arg: id: int (declared at line 0, available: )
 		Var: p: *main.paddedData (declared at line 111, available: )
-	Function: makeTestString (main.makeTestString) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/continuation_strings.go [26:31] injectible: [26-29], [31-31]
+	Function: makeTestString (main.makeTestString) in pkg/dyninst/testprogs/progs/sample/continuation_strings.go [26:31] injectible: [26-29], [31-31]
 		Arg: n: int (declared at line 26, available: [26-31])
 		Arg: ~r0: string (declared at line 26, available: )
 		Var: prefix: string (declared at line 27, available: [28-29], [31-31])
 		Var: ~r0.ptr: *uint8 (declared at line 34, available: )
 		Var: ~r0.len: int (declared at line 34, available: )
-	Function: nestedGeneric[...] (main.nestedGeneric[...]) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/generics.go [203:203] injectible: [203-203]
+	Function: nestedGeneric[...] (main.nestedGeneric[...]) in pkg/dyninst/testprogs/progs/sample/generics.go [203:203] injectible: [203-203]
 		Arg: box: <T> (declared at line 202, available: [203-203])
 		Arg: ~r0: <T> (declared at line 202, available: )
-	Function: newContextImpl (main.newContextImpl) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/context_impl_capture.go [50:56] injectible: [50-56]
+	Function: newContextImpl (main.newContextImpl) in pkg/dyninst/testprogs/progs/sample/context_impl_capture.go [50:56] injectible: [50-56]
 		Arg: ~r0: *main.contextImpl (declared at line 50, available: )
-	Function: outerFilter[...] (main.outerFilter[...]) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/generics.go [183:184] injectible: [183-184]
+	Function: outerFilter[...] (main.outerFilter[...]) in pkg/dyninst/testprogs/progs/sample/generics.go [183:184] injectible: [183-184]
 		Arg: items: <T> (declared at line 183, available: [183-184])
 		Arg: pred: <T> (declared at line 183, available: [183-184])
 		Arg: ~r0: <T> (declared at line 183, available: )
-	Function: returnGoroutineId (main.returnGoroutineId) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/other.go [43:49] injectible: [43-49]
+	Function: returnGoroutineId (main.returnGoroutineId) in pkg/dyninst/testprogs/progs/sample/other.go [43:49] injectible: [43-49]
 		Arg: ~r0: uint64 (declared at line 43, available: )
 		Var: n: uint64 (declared at line 48, available: [47-49])
 		Var: b: []uint8 (declared at line 44, available: [47-48])
-	Function: runAll (main.runAll) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/main.go [52:88] injectible: [52-66], [68-69], [71-73], [75-77], [80-88]
+	Function: runAll (main.runAll) in pkg/dyninst/testprogs/progs/sample/main.go [52:88] injectible: [52-66], [68-69], [71-73], [75-77], [80-88]
 		Arg: ctx: context.Context (declared at line 52, available: [52-88])
 		Var: it: main.iterExample (declared at line 70, available: [52-88])
 		Var: t: github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.v2.V2Type (declared at line 67, available: [52-88])
-	Function: sprintSlice (main.sprintSlice) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/slices.go [21:22] injectible: [21-22]
+	Function: sprintSlice (main.sprintSlice) in pkg/dyninst/testprogs/progs/sample/slices.go [21:22] injectible: [21-22]
 		Arg: x: []int (declared at line 21, available: [21-22])
 		Arg: ~r0: string (declared at line 21, available: )
-	Function: stackA (main.stackA) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/stacktraces.go [17:19] injectible: [17-19]
-	Function: stackB (main.stackB) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/stacktraces.go [23:25] injectible: [23-25]
-	Function: stackC (main.stackC) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/stacktraces.go [29:30] injectible: [29-30]
+	Function: stackA (main.stackA) in pkg/dyninst/testprogs/progs/sample/stacktraces.go [17:19] injectible: [17-19]
+	Function: stackB (main.stackB) in pkg/dyninst/testprogs/progs/sample/stacktraces.go [23:25] injectible: [23-25]
+	Function: stackC (main.stackC) in pkg/dyninst/testprogs/progs/sample/stacktraces.go [29:30] injectible: [29-30]
 		Arg: ~r0: string (declared at line 29, available: )
-	Function: testAny (main.testAny) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/interfaces.go [54:55] injectible: [54-55]
+	Function: testAny (main.testAny) in pkg/dyninst/testprogs/progs/sample/interfaces.go [54:55] injectible: [54-55]
 		Arg: a: interface {} (declared at line 54, available: [54-55])
 		Arg: ~r0: string (declared at line 54, available: )
-	Function: testAnyPtr (main.testAnyPtr) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/interfaces.go [64:65] injectible: [64-65]
+	Function: testAnyPtr (main.testAnyPtr) in pkg/dyninst/testprogs/progs/sample/interfaces.go [64:65] injectible: [64-65]
 		Arg: a: *interface {} (declared at line 64, available: [64-65])
 		Arg: ~r0: string (declared at line 64, available: )
-	Function: testArrayArgAndReturn (main.testArrayArgAndReturn) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/returns.go [297:302] injectible: [297-302]
+	Function: testArrayArgAndReturn (main.testArrayArgAndReturn) in pkg/dyninst/testprogs/progs/sample/returns.go [297:302] injectible: [297-302]
 		Arg: arg: [3]int (declared at line 297, available: [297-302])
 		Arg: ~r0: [3]int (declared at line 297, available: )
-	Function: testArrayEmptyStructs (main.testArrayEmptyStructs) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/arrays.go [93:93] injectible: [93-93]
+	Function: testArrayEmptyStructs (main.testArrayEmptyStructs) in pkg/dyninst/testprogs/progs/sample/arrays.go [93:93] injectible: [93-93]
 		Arg: a: [2]struct {} (declared at line 93, available: [93-93])
-	Function: testArrayOfArrays (main.testArrayOfArrays) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/arrays.go [76:76] injectible: [76-76]
+	Function: testArrayOfArrays (main.testArrayOfArrays) in pkg/dyninst/testprogs/progs/sample/arrays.go [76:76] injectible: [76-76]
 		Arg: a: [2][2]int (declared at line 76, available: [76-76])
-	Function: testArrayOfArraysOfArrays (main.testArrayOfArraysOfArrays) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/arrays.go [84:84] injectible: [84-84]
+	Function: testArrayOfArraysOfArrays (main.testArrayOfArraysOfArrays) in pkg/dyninst/testprogs/progs/sample/arrays.go [84:84] injectible: [84-84]
 		Arg: b: [2][2][2]int (declared at line 84, available: [84-84])
-	Function: testArrayOfMaps (main.testArrayOfMaps) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/maps.go [42:42] injectible: [42-42]
+	Function: testArrayOfMaps (main.testArrayOfMaps) in pkg/dyninst/testprogs/progs/sample/maps.go [42:42] injectible: [42-42]
 		Arg: m: [2]map[string]int (declared at line 42, available: [42-42])
-	Function: testArrayOfStrings (main.testArrayOfStrings) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/arrays.go [80:80] injectible: [80-80]
+	Function: testArrayOfStrings (main.testArrayOfStrings) in pkg/dyninst/testprogs/progs/sample/arrays.go [80:80] injectible: [80-80]
 		Arg: a: [2]string (declared at line 80, available: [80-80])
-	Function: testArrayOfStructs (main.testArrayOfStructs) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/arrays.go [89:89] injectible: [89-89]
+	Function: testArrayOfStructs (main.testArrayOfStructs) in pkg/dyninst/testprogs/progs/sample/arrays.go [89:89] injectible: [89-89]
 		Arg: a: [2]main.nestedStruct (declared at line 88, available: [89-89])
-	Function: testArrayPointer (main.testArrayPointer) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/pointers.go [64:64] injectible: [64-64]
+	Function: testArrayPointer (main.testArrayPointer) in pkg/dyninst/testprogs/progs/sample/pointers.go [64:64] injectible: [64-64]
 		Arg: x: *[2]uint (declared at line 64, available: [64-64])
-	Function: testAtomicAdd (main.testAtomicAdd) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/other.go [26:26] injectible: [26-26]
+	Function: testAtomicAdd (main.testAtomicAdd) in pkg/dyninst/testprogs/progs/sample/other.go [26:26] injectible: [26-26]
 		Arg: x: uint64 (declared at line 22, available: [26-26])
 		Arg: ~r0: uint64 (declared at line 22, available: )
-	Function: testBigStruct (main.testBigStruct) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/complex.go [85:85] injectible: [85-85]
+	Function: testBigStruct (main.testBigStruct) in pkg/dyninst/testprogs/progs/sample/complex.go [85:85] injectible: [85-85]
 		Arg: b: main.bigStruct (declared at line 85, available: [85-85])
-	Function: testBoolArray (main.testBoolArray) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/arrays.go [32:32] injectible: [32-32]
+	Function: testBoolArray (main.testBoolArray) in pkg/dyninst/testprogs/progs/sample/arrays.go [32:32] injectible: [32-32]
 		Arg: x: [2]bool (declared at line 32, available: [32-32])
-	Function: testByteAndUint8Slices (main.testByteAndUint8Slices) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/slices.go [122:122] injectible: [122-122]
+	Function: testByteAndUint8Slices (main.testByteAndUint8Slices) in pkg/dyninst/testprogs/progs/sample/slices.go [122:122] injectible: [122-122]
 		Arg: a: []uint8 (declared at line 122, available: [122-122])
 		Arg: b: []uint8 (declared at line 122, available: [122-122])
-	Function: testByteArray (main.testByteArray) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/arrays.go [20:20] injectible: [20-20]
+	Function: testByteArray (main.testByteArray) in pkg/dyninst/testprogs/progs/sample/arrays.go [20:20] injectible: [20-20]
 		Arg: x: [2]uint8 (declared at line 20, available: [20-20])
-	Function: testByteSliceAndIntSlice (main.testByteSliceAndIntSlice) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/slices.go [134:134] injectible: [134-134]
+	Function: testByteSliceAndIntSlice (main.testByteSliceAndIntSlice) in pkg/dyninst/testprogs/progs/sample/slices.go [134:134] injectible: [134-134]
 		Arg: a: []uint8 (declared at line 134, available: [134-134])
 		Arg: b: []int (declared at line 134, available: [134-134])
-	Function: testByteSliceAscii (main.testByteSliceAscii) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/slices.go [82:82] injectible: [82-82]
+	Function: testByteSliceAscii (main.testByteSliceAscii) in pkg/dyninst/testprogs/progs/sample/slices.go [82:82] injectible: [82-82]
 		Arg: x: []uint8 (declared at line 82, available: [82-82])
-	Function: testByteSliceBinary (main.testByteSliceBinary) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/slices.go [86:86] injectible: [86-86]
+	Function: testByteSliceBinary (main.testByteSliceBinary) in pkg/dyninst/testprogs/progs/sample/slices.go [86:86] injectible: [86-86]
 		Arg: x: []uint8 (declared at line 86, available: [86-86])
-	Function: testByteSliceEmbeddedNul (main.testByteSliceEmbeddedNul) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/slices.go [90:90] injectible: [90-90]
+	Function: testByteSliceEmbeddedNul (main.testByteSliceEmbeddedNul) in pkg/dyninst/testprogs/progs/sample/slices.go [90:90] injectible: [90-90]
 		Arg: x: []uint8 (declared at line 90, available: [90-90])
-	Function: testByteSliceInvalidUtf8 (main.testByteSliceInvalidUtf8) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/slices.go [94:94] injectible: [94-94]
+	Function: testByteSliceInvalidUtf8 (main.testByteSliceInvalidUtf8) in pkg/dyninst/testprogs/progs/sample/slices.go [94:94] injectible: [94-94]
 		Arg: x: []uint8 (declared at line 94, available: [94-94])
-	Function: testByteSliceMultibyteUtf8 (main.testByteSliceMultibyteUtf8) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/slices.go [98:98] injectible: [98-98]
+	Function: testByteSliceMultibyteUtf8 (main.testByteSliceMultibyteUtf8) in pkg/dyninst/testprogs/progs/sample/slices.go [98:98] injectible: [98-98]
 		Arg: x: []uint8 (declared at line 98, available: [98-98])
-	Function: testByteSliceOfSlices (main.testByteSliceOfSlices) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/slices.go [126:126] injectible: [126-126]
+	Function: testByteSliceOfSlices (main.testByteSliceOfSlices) in pkg/dyninst/testprogs/progs/sample/slices.go [126:126] injectible: [126-126]
 		Arg: x: [][]uint8 (declared at line 126, available: [126-126])
-	Function: testByteSliceWithOtherParams (main.testByteSliceWithOtherParams) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/slices.go [130:130] injectible: [130-130]
+	Function: testByteSliceWithOtherParams (main.testByteSliceWithOtherParams) in pkg/dyninst/testprogs/progs/sample/slices.go [130:130] injectible: [130-130]
 		Arg: a: int (declared at line 130, available: [130-130])
 		Arg: x: []uint8 (declared at line 130, available: [130-130])
 		Arg: b: string (declared at line 130, available: [130-130])
-	Function: testCaptureContextImpl (main.testCaptureContextImpl) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/context_impl_capture.go [44:44] injectible: [44-44]
+	Function: testCaptureContextImpl (main.testCaptureContextImpl) in pkg/dyninst/testprogs/progs/sample/context_impl_capture.go [44:44] injectible: [44-44]
 		Arg: c: *main.contextImpl (declared at line 44, available: [44-44])
-	Function: testChannel (main.testChannel) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/other.go [33:33] injectible: [33-33]
+	Function: testChannel (main.testChannel) in pkg/dyninst/testprogs/progs/sample/other.go [33:33] injectible: [33-33]
 		Arg: c: chan bool (declared at line 33, available: [33-33])
-	Function: testCircularType (main.testCircularType) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/complex.go [93:93] injectible: [93-93]
+	Function: testCircularType (main.testCircularType) in pkg/dyninst/testprogs/progs/sample/complex.go [93:93] injectible: [93-93]
 		Arg: x: main.circularReferenceType (declared at line 93, available: [93-93])
-	Function: testCombinedBool (main.testCombinedBool) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/multi_params.go [40:40] injectible: [40-40]
+	Function: testCombinedBool (main.testCombinedBool) in pkg/dyninst/testprogs/progs/sample/multi_params.go [40:40] injectible: [40-40]
 		Arg: w: uint8 (declared at line 40, available: [40-40])
 		Arg: x: bool (declared at line 40, available: [40-40])
 		Arg: y: float32 (declared at line 40, available: [40-40])
-	Function: testCombinedByte (main.testCombinedByte) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/multi_params.go [28:28] injectible: [28-28]
+	Function: testCombinedByte (main.testCombinedByte) in pkg/dyninst/testprogs/progs/sample/multi_params.go [28:28] injectible: [28-28]
 		Arg: w: uint8 (declared at line 28, available: [28-28])
 		Arg: x: uint8 (declared at line 28, available: [28-28])
 		Arg: y: float32 (declared at line 28, available: [28-28])
-	Function: testCombinedInt (main.testCombinedInt) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/multi_params.go [44:44] injectible: [44-44]
+	Function: testCombinedInt (main.testCombinedInt) in pkg/dyninst/testprogs/progs/sample/multi_params.go [44:44] injectible: [44-44]
 		Arg: w: uint8 (declared at line 44, available: [44-44])
 		Arg: x: int (declared at line 44, available: [44-44])
 		Arg: y: float32 (declared at line 44, available: [44-44])
-	Function: testCombinedInt16 (main.testCombinedInt16) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/multi_params.go [52:52] injectible: [52-52]
+	Function: testCombinedInt16 (main.testCombinedInt16) in pkg/dyninst/testprogs/progs/sample/multi_params.go [52:52] injectible: [52-52]
 		Arg: w: uint8 (declared at line 52, available: [52-52])
 		Arg: x: int16 (declared at line 52, available: [52-52])
 		Arg: y: float32 (declared at line 52, available: [52-52])
-	Function: testCombinedInt32 (main.testCombinedInt32) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/multi_params.go [56:56] injectible: [56-56]
+	Function: testCombinedInt32 (main.testCombinedInt32) in pkg/dyninst/testprogs/progs/sample/multi_params.go [56:56] injectible: [56-56]
 		Arg: w: uint8 (declared at line 56, available: [56-56])
 		Arg: x: int32 (declared at line 56, available: [56-56])
 		Arg: y: float32 (declared at line 56, available: [56-56])
-	Function: testCombinedInt64 (main.testCombinedInt64) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/multi_params.go [60:60] injectible: [60-60]
+	Function: testCombinedInt64 (main.testCombinedInt64) in pkg/dyninst/testprogs/progs/sample/multi_params.go [60:60] injectible: [60-60]
 		Arg: w: uint8 (declared at line 60, available: [60-60])
 		Arg: x: int64 (declared at line 60, available: [60-60])
 		Arg: y: float32 (declared at line 60, available: [60-60])
-	Function: testCombinedInt8 (main.testCombinedInt8) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/multi_params.go [48:48] injectible: [48-48]
+	Function: testCombinedInt8 (main.testCombinedInt8) in pkg/dyninst/testprogs/progs/sample/multi_params.go [48:48] injectible: [48-48]
 		Arg: w: uint8 (declared at line 48, available: [48-48])
 		Arg: x: int8 (declared at line 48, available: [48-48])
 		Arg: y: float32 (declared at line 48, available: [48-48])
-	Function: testCombinedRune (main.testCombinedRune) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/multi_params.go [32:32] injectible: [32-32]
+	Function: testCombinedRune (main.testCombinedRune) in pkg/dyninst/testprogs/progs/sample/multi_params.go [32:32] injectible: [32-32]
 		Arg: w: uint8 (declared at line 32, available: [32-32])
 		Arg: x: int32 (declared at line 32, available: [32-32])
 		Arg: y: float32 (declared at line 32, available: [32-32])
-	Function: testCombinedString (main.testCombinedString) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/multi_params.go [36:36] injectible: [36-36]
+	Function: testCombinedString (main.testCombinedString) in pkg/dyninst/testprogs/progs/sample/multi_params.go [36:36] injectible: [36-36]
 		Arg: w: uint8 (declared at line 36, available: [36-36])
 		Arg: x: string (declared at line 36, available: [36-36])
 		Arg: y: float32 (declared at line 36, available: [36-36])
-	Function: testCombinedUint (main.testCombinedUint) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/multi_params.go [64:64] injectible: [64-64]
+	Function: testCombinedUint (main.testCombinedUint) in pkg/dyninst/testprogs/progs/sample/multi_params.go [64:64] injectible: [64-64]
 		Arg: w: uint8 (declared at line 64, available: [64-64])
 		Arg: x: uint (declared at line 64, available: [64-64])
 		Arg: y: float32 (declared at line 64, available: [64-64])
-	Function: testCombinedUint16 (main.testCombinedUint16) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/multi_params.go [72:72] injectible: [72-72]
+	Function: testCombinedUint16 (main.testCombinedUint16) in pkg/dyninst/testprogs/progs/sample/multi_params.go [72:72] injectible: [72-72]
 		Arg: w: uint8 (declared at line 72, available: [72-72])
 		Arg: x: uint16 (declared at line 72, available: [72-72])
 		Arg: y: float32 (declared at line 72, available: [72-72])
-	Function: testCombinedUint32 (main.testCombinedUint32) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/multi_params.go [76:76] injectible: [76-76]
+	Function: testCombinedUint32 (main.testCombinedUint32) in pkg/dyninst/testprogs/progs/sample/multi_params.go [76:76] injectible: [76-76]
 		Arg: w: uint8 (declared at line 76, available: [76-76])
 		Arg: x: uint32 (declared at line 76, available: [76-76])
 		Arg: y: float32 (declared at line 76, available: [76-76])
-	Function: testCombinedUint64 (main.testCombinedUint64) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/multi_params.go [80:80] injectible: [80-80]
+	Function: testCombinedUint64 (main.testCombinedUint64) in pkg/dyninst/testprogs/progs/sample/multi_params.go [80:80] injectible: [80-80]
 		Arg: w: uint8 (declared at line 80, available: [80-80])
 		Arg: x: uint64 (declared at line 80, available: [80-80])
 		Arg: y: float32 (declared at line 80, available: [80-80])
-	Function: testCombinedUint8 (main.testCombinedUint8) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/multi_params.go [68:68] injectible: [68-68]
+	Function: testCombinedUint8 (main.testCombinedUint8) in pkg/dyninst/testprogs/progs/sample/multi_params.go [68:68] injectible: [68-68]
 		Arg: w: uint8 (declared at line 68, available: [68-68])
 		Arg: x: uint8 (declared at line 68, available: [68-68])
 		Arg: y: float32 (declared at line 68, available: [68-68])
-	Function: testComplexType (main.testComplexType) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/pointers.go [80:80] injectible: [80-80]
+	Function: testComplexType (main.testComplexType) in pkg/dyninst/testprogs/progs/sample/pointers.go [80:80] injectible: [80-80]
 		Arg: z: *main.reallyComplexType (declared at line 80, available: [80-80])
-	Function: testConflictingReturn (main.testConflictingReturn) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/returns.go [109:111] injectible: [109-111]
+	Function: testConflictingReturn (main.testConflictingReturn) in pkg/dyninst/testprogs/progs/sample/returns.go [109:111] injectible: [109-111]
 		Arg: i: int (declared at line 109, available: [109-111])
 		Arg: ~r0: int (declared at line 109, available: )
 		Arg: r0: string (declared at line 109, available: )
-	Function: testCycle (main.testCycle) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/pointers.go [114:114] injectible: [114-114]
+	Function: testCycle (main.testCycle) in pkg/dyninst/testprogs/progs/sample/pointers.go [114:114] injectible: [114-114]
 		Arg: t: *main.t (declared at line 114, available: [114-114])
-	Function: testDeepMap1 (main.testDeepMap1) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/complex.go [203:203] injectible: [203-203]
+	Function: testDeepMap1 (main.testDeepMap1) in pkg/dyninst/testprogs/progs/sample/complex.go [203:203] injectible: [203-203]
 		Arg: a: main.deepMap1 (declared at line 203, available: [203-203])
-	Function: testDeepMap7 (main.testDeepMap7) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/complex.go [206:206] injectible: [206-206]
+	Function: testDeepMap7 (main.testDeepMap7) in pkg/dyninst/testprogs/progs/sample/complex.go [206:206] injectible: [206-206]
 		Arg: a: *main.deepMap7 (declared at line 206, available: [206-206])
-	Function: testDeepPtr1 (main.testDeepPtr1) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/complex.go [139:139] injectible: [139-139]
+	Function: testDeepPtr1 (main.testDeepPtr1) in pkg/dyninst/testprogs/progs/sample/complex.go [139:139] injectible: [139-139]
 		Arg: a: main.deepPtr1 (declared at line 139, available: [139-139])
-	Function: testDeepPtr7 (main.testDeepPtr7) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/complex.go [142:142] injectible: [142-142]
+	Function: testDeepPtr7 (main.testDeepPtr7) in pkg/dyninst/testprogs/progs/sample/complex.go [142:142] injectible: [142-142]
 		Arg: a: *main.deepPtr7 (declared at line 142, available: [142-142])
-	Function: testDeepSlice1 (main.testDeepSlice1) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/complex.go [165:165] injectible: [165-165]
+	Function: testDeepSlice1 (main.testDeepSlice1) in pkg/dyninst/testprogs/progs/sample/complex.go [165:165] injectible: [165-165]
 		Arg: a: main.deepSlice1 (declared at line 165, available: [165-165])
-	Function: testDeepSlice7 (main.testDeepSlice7) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/complex.go [168:168] injectible: [168-168]
+	Function: testDeepSlice7 (main.testDeepSlice7) in pkg/dyninst/testprogs/progs/sample/complex.go [168:168] injectible: [168-168]
 		Arg: a: *main.deepSlice7 (declared at line 168, available: [168-168])
-	Function: testDeepStruct (main.testDeepStruct) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/structs.go [126:126] injectible: [126-126]
+	Function: testDeepStruct (main.testDeepStruct) in pkg/dyninst/testprogs/progs/sample/structs.go [126:126] injectible: [126-126]
 		Arg: t: main.deepStruct1 (declared at line 126, available: [126-126])
-	Function: testEmptyByteSlice (main.testEmptyByteSlice) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/slices.go [102:102] injectible: [102-102]
+	Function: testEmptyByteSlice (main.testEmptyByteSlice) in pkg/dyninst/testprogs/progs/sample/slices.go [102:102] injectible: [102-102]
 		Arg: x: []uint8 (declared at line 102, available: [102-102])
-	Function: testEmptySlice (main.testEmptySlice) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/slices.go [38:38] injectible: [38-38]
+	Function: testEmptySlice (main.testEmptySlice) in pkg/dyninst/testprogs/progs/sample/slices.go [38:38] injectible: [38-38]
 		Arg: u: []uint (declared at line 38, available: [38-38])
-	Function: testEmptySliceOfStructs (main.testEmptySliceOfStructs) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/slices.go [50:50] injectible: [50-50]
+	Function: testEmptySliceOfStructs (main.testEmptySliceOfStructs) in pkg/dyninst/testprogs/progs/sample/slices.go [50:50] injectible: [50-50]
 		Arg: xs: []main.structWithNoStrings (declared at line 50, available: [50-50])
 		Arg: a: int (declared at line 50, available: [50-50])
-	Function: testEmptyString (main.testEmptyString) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/strings.go [55:55] injectible: [55-55]
+	Function: testEmptyString (main.testEmptyString) in pkg/dyninst/testprogs/progs/sample/strings.go [55:55] injectible: [55-55]
 		Arg: x: string (declared at line 55, available: [55-55])
-	Function: testEmptyStruct (main.testEmptyStruct) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/structs.go [130:130] injectible: [130-130]
+	Function: testEmptyStruct (main.testEmptyStruct) in pkg/dyninst/testprogs/progs/sample/structs.go [130:130] injectible: [130-130]
 		Arg: e: main.emptyStruct (declared at line 130, available: )
-	Function: testEmptyStructPointer (main.testEmptyStructPointer) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/structs.go [134:134] injectible: [134-134]
+	Function: testEmptyStructPointer (main.testEmptyStructPointer) in pkg/dyninst/testprogs/progs/sample/structs.go [134:134] injectible: [134-134]
 		Arg: e: *main.emptyStruct (declared at line 134, available: [134-134])
-	Function: testError (main.testError) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/interfaces.go [60:60] injectible: [60-60]
+	Function: testError (main.testError) in pkg/dyninst/testprogs/progs/sample/interfaces.go [60:60] injectible: [60-60]
 		Arg: e: error (declared at line 60, available: [60-60])
-	Function: testErrorAtLine (main.testErrorAtLine) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/complex.go [104:115] injectible: [104-104], [106-107], [111-113], [115-115]
+	Function: testErrorAtLine (main.testErrorAtLine) in pkg/dyninst/testprogs/progs/sample/complex.go [104:115] injectible: [104-104], [106-107], [111-113], [115-115]
 		Arg: shouldErr: bool (declared at line 104, available: [104-106])
 		Arg: ~r0: int (declared at line 104, available: )
 		Var: x: int (declared at line 109, available: )
 		Var: err: error (declared at line 105, available: [104-115])
-	Function: testEsotericHeap (main.testEsotericHeap) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/esoteric.go [47:49] injectible: [47-49]
+	Function: testEsotericHeap (main.testEsotericHeap) in pkg/dyninst/testprogs/progs/sample/esoteric.go [47:49] injectible: [47-49]
 		Arg: e: *main.esotericHeap (declared at line 47, available: [47-48])
-	Function: testEsotericStack (main.testEsotericStack) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/esoteric.go [42:44] injectible: [42-44]
+	Function: testEsotericStack (main.testEsotericStack) in pkg/dyninst/testprogs/progs/sample/esoteric.go [42:44] injectible: [42-44]
 		Arg: e: main.esotericStack (declared at line 42, available: [42-43])
-	Function: testFrameless (main.testFrameless) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/inlined.go [82:83] injectible: [82-83]
+	Function: testFrameless (main.testFrameless) in pkg/dyninst/testprogs/progs/sample/inlined.go [82:83] injectible: [82-83]
 		Arg: x: int (declared at line 82, available: [82-83])
 		Arg: ~r0: int (declared at line 82, available: )
-	Function: testFramelessArray (main.testFramelessArray) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/inlined.go [95:96] injectible: [95-96]
+	Function: testFramelessArray (main.testFramelessArray) in pkg/dyninst/testprogs/progs/sample/inlined.go [95:96] injectible: [95-96]
 		Arg: a: [5]int (declared at line 95, available: [95-96])
 		Arg: ~r0: int (declared at line 95, available: )
-	Function: testInlinedA (main.testInlinedA) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/inlined.go [20:22] injectible: [20-22]
+	Function: testInlinedA (main.testInlinedA) in pkg/dyninst/testprogs/progs/sample/inlined.go [20:22] injectible: [20-22]
 		Arg: x: int (declared at line 20, available: [20-21])
 		Arg: y: int (declared at line 20, available: [20-21])
-	Function: testInlinedB (main.testInlinedB) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/inlined.go [24:28] injectible: [24-28]
+	Function: testInlinedB (main.testInlinedB) in pkg/dyninst/testprogs/progs/sample/inlined.go [24:28] injectible: [24-28]
 		Arg: x: int (declared at line 24, available: [24-28])
 		Arg: y: int (declared at line 24, available: [24-28])
-	Function: testInlinedBA (main.testInlinedBA) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/inlined.go [35:38] injectible: [35-35], [37-38]
+	Function: testInlinedBA (main.testInlinedBA) in pkg/dyninst/testprogs/progs/sample/inlined.go [35:38] injectible: [35-35], [37-38]
 		Arg: x: int (declared at line 35, available: [35-37])
-	Function: testInlinedBB (main.testInlinedBB) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/inlined.go [40:45] injectible: [40-45]
+	Function: testInlinedBB (main.testInlinedBB) in pkg/dyninst/testprogs/progs/sample/inlined.go [40:45] injectible: [40-45]
 		Arg: x: int (declared at line 40, available: [40-41])
 		Arg: y: int (declared at line 40, available: [40-42])
 		Var: z: int (declared at line 41, available: [40-45])
-	Function: testInlinedBBA (main.testInlinedBBA) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/inlined.go [47:49] injectible: [47-49]
+	Function: testInlinedBBA (main.testInlinedBBA) in pkg/dyninst/testprogs/progs/sample/inlined.go [47:49] injectible: [47-49]
 		Arg: x: int (declared at line 47, available: [47-48])
-	Function: testInlinedBBB (main.testInlinedBBB) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/inlined.go [51:52] injectible: [52-52]
-	Function: testInlinedBC (main.testInlinedBC) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/inlined.go [55:63] injectible: [55-56], [58-59], [61-63]
+	Function: testInlinedBBB (main.testInlinedBBB) in pkg/dyninst/testprogs/progs/sample/inlined.go [51:52] injectible: [52-52]
+	Function: testInlinedBC (main.testInlinedBC) in pkg/dyninst/testprogs/progs/sample/inlined.go [55:63] injectible: [55-56], [58-59], [61-63]
 		Var: s: int (declared at line 57, available: [58-61])
 		Scope: 58-61
 			Var: i: int (declared at line 58, available: [58-61])
-	Function: testInlinedBCA (main.testInlinedBCA) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/inlined.go [65:66] injectible: [66-66]
-	Function: testInlinedBCB (main.testInlinedBCB) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/inlined.go [69:70] injectible: [70-70]
-	Function: testInlinedPrint (main.testInlinedPrint) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/inlined.go [16:18] injectible: [17-17]
+	Function: testInlinedBCA (main.testInlinedBCA) in pkg/dyninst/testprogs/progs/sample/inlined.go [65:66] injectible: [66-66]
+	Function: testInlinedBCB (main.testInlinedBCB) in pkg/dyninst/testprogs/progs/sample/inlined.go [69:70] injectible: [70-70]
+	Function: testInlinedPrint (main.testInlinedPrint) in pkg/dyninst/testprogs/progs/sample/inlined.go [16:18] injectible: [17-17]
 		Arg: x: int (declared at line 0, available: [16-17])
-	Function: testInlinedSq (main.testInlinedSq) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/inlined.go [77:78] injectible: [78-78]
+	Function: testInlinedSq (main.testInlinedSq) in pkg/dyninst/testprogs/progs/sample/inlined.go [77:78] injectible: [78-78]
 		Arg: x: int (declared at line 0, available: [78-78])
-	Function: testInlinedSumArray (main.testInlinedSumArray) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/inlined.go [73:74] injectible: [74-74]
+	Function: testInlinedSumArray (main.testInlinedSumArray) in pkg/dyninst/testprogs/progs/sample/inlined.go [73:74] injectible: [74-74]
 		Arg: a: [5]int (declared at line 0, available: [74-74])
-	Function: testInt16Array (main.testInt16Array) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/arrays.go [44:44] injectible: [44-44]
+	Function: testInt16Array (main.testInt16Array) in pkg/dyninst/testprogs/progs/sample/arrays.go [44:44] injectible: [44-44]
 		Arg: x: [2]int16 (declared at line 44, available: [44-44])
-	Function: testInt32Array (main.testInt32Array) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/arrays.go [48:48] injectible: [48-48]
+	Function: testInt32Array (main.testInt32Array) in pkg/dyninst/testprogs/progs/sample/arrays.go [48:48] injectible: [48-48]
 		Arg: x: [2]int32 (declared at line 48, available: [48-48])
-	Function: testInt64Array (main.testInt64Array) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/arrays.go [52:52] injectible: [52-52]
+	Function: testInt64Array (main.testInt64Array) in pkg/dyninst/testprogs/progs/sample/arrays.go [52:52] injectible: [52-52]
 		Arg: x: [2]int64 (declared at line 52, available: [52-52])
-	Function: testInt8Array (main.testInt8Array) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/arrays.go [40:40] injectible: [40-40]
+	Function: testInt8Array (main.testInt8Array) in pkg/dyninst/testprogs/progs/sample/arrays.go [40:40] injectible: [40-40]
 		Arg: x: [2]int8 (declared at line 40, available: [40-40])
-	Function: testIntArray (main.testIntArray) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/arrays.go [36:36] injectible: [36-36]
+	Function: testIntArray (main.testIntArray) in pkg/dyninst/testprogs/progs/sample/arrays.go [36:36] injectible: [36-36]
 		Arg: x: [2]int (declared at line 36, available: [36-36])
-	Function: testInterface (main.testInterface) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/interfaces.go [50:50] injectible: [50-50]
+	Function: testInterface (main.testInterface) in pkg/dyninst/testprogs/progs/sample/interfaces.go [50:50] injectible: [50-50]
 		Arg: b: main.behavior (declared at line 50, available: [50-50])
-	Function: testInterfaceAndInt (main.testInterfaceAndInt) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/complex.go [97:97] injectible: [97-97]
+	Function: testInterfaceAndInt (main.testInterfaceAndInt) in pkg/dyninst/testprogs/progs/sample/complex.go [97:97] injectible: [97-97]
 		Arg: a: int (declared at line 97, available: [97-97])
 		Arg: b: error (declared at line 97, available: [97-97])
 		Arg: c: uint (declared at line 97, available: [97-97])
-	Function: testInterfaceComplexity (main.testInterfaceComplexity) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/complex.go [67:67] injectible: [67-67]
+	Function: testInterfaceComplexity (main.testInterfaceComplexity) in pkg/dyninst/testprogs/progs/sample/complex.go [67:67] injectible: [67-67]
 		Arg: a: main.interfaceComplexityA (declared at line 67, available: [67-67])
-	Function: testInvalidUtf8Strings (main.testInvalidUtf8Strings) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/strings.go [63:63] injectible: [63-63]
+	Function: testInvalidUtf8Strings (main.testInvalidUtf8Strings) in pkg/dyninst/testprogs/progs/sample/strings.go [63:63] injectible: [63-63]
 		Arg: a: string (declared at line 63, available: [63-63])
 		Arg: b: string (declared at line 63, available: [63-63])
-	Function: testLargeArgAndReturn (main.testLargeArgAndReturn) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/returns.go [281:291] injectible: [281-291]
+	Function: testLargeArgAndReturn (main.testLargeArgAndReturn) in pkg/dyninst/testprogs/progs/sample/returns.go [281:291] injectible: [281-291]
 		Arg: arg: main.largeStruct (declared at line 281, available: [281-282])
 		Arg: ~r0: main.largeStruct (declared at line 281, available: )
 		Arg: ~r0: main.largeStruct (declared at line 281, available: )
-	Function: testLinkedList (main.testLinkedList) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/pointers.go [47:47] injectible: [47-47]
+	Function: testLinkedList (main.testLinkedList) in pkg/dyninst/testprogs/progs/sample/pointers.go [47:47] injectible: [47-47]
 		Arg: a: main.node (declared at line 47, available: [47-47])
-	Function: testLongFunctionWithChangingState (main.testLongFunctionWithChangingState) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/complex.go [226:246] injectible: [226-226], [233-233], [236-237], [239-242], [244-246]
+	Function: testLongFunctionWithChangingState (main.testLongFunctionWithChangingState) in pkg/dyninst/testprogs/progs/sample/complex.go [226:246] injectible: [226-226], [233-233], [236-237], [239-242], [244-246]
 		Var: s: int (declared at line 227, available: [240-240], [245-245])
 		Var: aPerArch: int (declared at line 231, available: [226-246])
 		Var: b: int (declared at line 232, available: [226-246])
-	Function: testLotsOfFields (main.testLotsOfFields) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/structs.go [138:138] injectible: [138-138]
+	Function: testLotsOfFields (main.testLotsOfFields) in pkg/dyninst/testprogs/progs/sample/structs.go [138:138] injectible: [138-138]
 		Arg: l: main.lotsOfFields (declared at line 138, available: [138-138])
-	Function: testManyArgsArrayReturn (main.testManyArgsArrayReturn) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/returns.go [328:330] injectible: [328-330]
+	Function: testManyArgsArrayReturn (main.testManyArgsArrayReturn) in pkg/dyninst/testprogs/progs/sample/returns.go [328:330] injectible: [328-330]
 		Arg: a: int (declared at line 328, available: [328-330])
 		Arg: b: int (declared at line 328, available: [328-330])
 		Arg: c: int (declared at line 328, available: [328-330])
@@ -1056,51 +1056,51 @@ Package: main
 		Arg: h: int (declared at line 328, available: [328-330])
 		Arg: i: int (declared at line 328, available: [328-330])
 		Arg: ~r0: [2]int (declared at line 328, available: )
-	Function: testManyPointers (main.testManyPointers) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/continuation.go [108:108] injectible: [108-108]
+	Function: testManyPointers (main.testManyPointers) in pkg/dyninst/testprogs/progs/sample/continuation.go [108:108] injectible: [108-108]
 		Arg: m: main.manyPointers (declared at line 108, available: [108-108])
-	Function: testManyStrings (main.testManyStrings) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/continuation_strings.go [36:36] injectible: [36-36]
+	Function: testManyStrings (main.testManyStrings) in pkg/dyninst/testprogs/progs/sample/continuation_strings.go [36:36] injectible: [36-36]
 		Arg: ss: []string (declared at line 36, available: [36-36])
-	Function: testMapArrayToArray (main.testMapArrayToArray) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/maps.go [34:34] injectible: [34-34]
+	Function: testMapArrayToArray (main.testMapArrayToArray) in pkg/dyninst/testprogs/progs/sample/maps.go [34:34] injectible: [34-34]
 		Arg: m: map[[4]string][2]int (declared at line 34, available: [34-34])
-	Function: testMapEmbeddedMaps (main.testMapEmbeddedMaps) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/maps.go [58:58] injectible: [58-58]
+	Function: testMapEmbeddedMaps (main.testMapEmbeddedMaps) in pkg/dyninst/testprogs/progs/sample/maps.go [58:58] injectible: [58-58]
 		Arg: m: map[string][]main.structWithMap (declared at line 58, available: [58-58])
-	Function: testMapEmptyKey (main.testMapEmptyKey) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/maps.go [98:98] injectible: [98-98]
+	Function: testMapEmptyKey (main.testMapEmptyKey) in pkg/dyninst/testprogs/progs/sample/maps.go [98:98] injectible: [98-98]
 		Arg: m: map[struct {}]int (declared at line 98, available: [98-98])
-	Function: testMapEmptyKeyAndValue (main.testMapEmptyKeyAndValue) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/maps.go [106:106] injectible: [106-106]
+	Function: testMapEmptyKeyAndValue (main.testMapEmptyKeyAndValue) in pkg/dyninst/testprogs/progs/sample/maps.go [106:106] injectible: [106-106]
 		Arg: m: map[struct {}]struct {} (declared at line 106, available: [106-106])
-	Function: testMapEmptyValue (main.testMapEmptyValue) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/maps.go [102:102] injectible: [102-102]
+	Function: testMapEmptyValue (main.testMapEmptyValue) in pkg/dyninst/testprogs/progs/sample/maps.go [102:102] injectible: [102-102]
 		Arg: m: map[int]struct {} (declared at line 102, available: [102-102])
-	Function: testMapIntToInt (main.testMapIntToInt) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/maps.go [50:50] injectible: [50-50]
+	Function: testMapIntToInt (main.testMapIntToInt) in pkg/dyninst/testprogs/progs/sample/maps.go [50:50] injectible: [50-50]
 		Arg: m: map[int]int (declared at line 50, available: [50-50])
-	Function: testMapLargeKeyLargeValue (main.testMapLargeKeyLargeValue) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/maps.go [94:94] injectible: [94-94]
+	Function: testMapLargeKeyLargeValue (main.testMapLargeKeyLargeValue) in pkg/dyninst/testprogs/progs/sample/maps.go [94:94] injectible: [94-94]
 		Arg: m: map[[4]int][4]int (declared at line 94, available: [94-94])
-	Function: testMapLargeKeySmallValue (main.testMapLargeKeySmallValue) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/maps.go [90:90] injectible: [90-90]
+	Function: testMapLargeKeySmallValue (main.testMapLargeKeySmallValue) in pkg/dyninst/testprogs/progs/sample/maps.go [90:90] injectible: [90-90]
 		Arg: m: map[[4]int]uint8 (declared at line 90, available: [90-90])
-	Function: testMapMassive (main.testMapMassive) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/maps.go [54:54] injectible: [54-54]
+	Function: testMapMassive (main.testMapMassive) in pkg/dyninst/testprogs/progs/sample/maps.go [54:54] injectible: [54-54]
 		Arg: redactMyEntries: map[string][]main.structWithMap (declared at line 54, available: [54-54])
-	Function: testMapSmallKeyLargeValue (main.testMapSmallKeyLargeValue) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/maps.go [86:86] injectible: [86-86]
+	Function: testMapSmallKeyLargeValue (main.testMapSmallKeyLargeValue) in pkg/dyninst/testprogs/progs/sample/maps.go [86:86] injectible: [86-86]
 		Arg: m: map[uint8][4]int (declared at line 86, available: [86-86])
-	Function: testMapSmallKeySmallValue (main.testMapSmallKeySmallValue) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/maps.go [82:82] injectible: [82-82]
+	Function: testMapSmallKeySmallValue (main.testMapSmallKeySmallValue) in pkg/dyninst/testprogs/progs/sample/maps.go [82:82] injectible: [82-82]
 		Arg: m: map[uint8]uint8 (declared at line 82, available: [82-82])
-	Function: testMapStringToInt (main.testMapStringToInt) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/maps.go [26:26] injectible: [26-26]
+	Function: testMapStringToInt (main.testMapStringToInt) in pkg/dyninst/testprogs/progs/sample/maps.go [26:26] injectible: [26-26]
 		Arg: m: map[string]int (declared at line 26, available: [26-26])
-	Function: testMapStringToSlice (main.testMapStringToSlice) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/maps.go [30:30] injectible: [30-30]
+	Function: testMapStringToSlice (main.testMapStringToSlice) in pkg/dyninst/testprogs/progs/sample/maps.go [30:30] injectible: [30-30]
 		Arg: m: map[string][]string (declared at line 30, available: [30-30])
-	Function: testMapStringToStruct (main.testMapStringToStruct) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/maps.go [22:22] injectible: [22-22]
+	Function: testMapStringToStruct (main.testMapStringToStruct) in pkg/dyninst/testprogs/progs/sample/maps.go [22:22] injectible: [22-22]
 		Arg: m: map[string]main.nestedStruct (declared at line 22, available: [22-22])
-	Function: testMapWithLinkedList (main.testMapWithLinkedList) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/maps.go [62:62] injectible: [62-62]
+	Function: testMapWithLinkedList (main.testMapWithLinkedList) in pkg/dyninst/testprogs/progs/sample/maps.go [62:62] injectible: [62-62]
 		Arg: m: map[bool]main.node (declared at line 62, available: [62-62])
-	Function: testMapWithSmallKeyAndValue (main.testMapWithSmallKeyAndValue) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/maps.go [74:74] injectible: [74-74]
+	Function: testMapWithSmallKeyAndValue (main.testMapWithSmallKeyAndValue) in pkg/dyninst/testprogs/progs/sample/maps.go [74:74] injectible: [74-74]
 		Arg: m: map[uint8]uint8 (declared at line 74, available: [74-74])
-	Function: testMapWithSmallKeyAndValueMassive (main.testMapWithSmallKeyAndValueMassive) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/maps.go [78:78] injectible: [78-78]
+	Function: testMapWithSmallKeyAndValueMassive (main.testMapWithSmallKeyAndValueMassive) in pkg/dyninst/testprogs/progs/sample/maps.go [78:78] injectible: [78-78]
 		Arg: m: map[uint8]uint8 (declared at line 78, available: [78-78])
-	Function: testMapWithSmallValue (main.testMapWithSmallValue) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/maps.go [66:66] injectible: [66-66]
+	Function: testMapWithSmallValue (main.testMapWithSmallValue) in pkg/dyninst/testprogs/progs/sample/maps.go [66:66] injectible: [66-66]
 		Arg: m: map[int]uint8 (declared at line 66, available: [66-66])
-	Function: testMapWithSmallValueMassive (main.testMapWithSmallValueMassive) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/maps.go [70:70] injectible: [70-70]
+	Function: testMapWithSmallValueMassive (main.testMapWithSmallValueMassive) in pkg/dyninst/testprogs/progs/sample/maps.go [70:70] injectible: [70-70]
 		Arg: redactMyEntries: map[int]uint8 (declared at line 70, available: [70-70])
-	Function: testMassiveString (main.testMassiveString) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/strings.go [47:47] injectible: [47-47]
+	Function: testMassiveString (main.testMassiveString) in pkg/dyninst/testprogs/progs/sample/strings.go [47:47] injectible: [47-47]
 		Arg: x: string (declared at line 47, available: [47-47])
-	Function: testMixedArgsStackReturn (main.testMixedArgsStackReturn) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/returns.go [337:349] injectible: [337-349]
+	Function: testMixedArgsStackReturn (main.testMixedArgsStackReturn) in pkg/dyninst/testprogs/progs/sample/returns.go [337:349] injectible: [337-349]
 		Arg: a: int (declared at line 337, available: [337-349])
 		Arg: b: int (declared at line 337, available: [337-349])
 		Arg: c: int (declared at line 337, available: [337-349])
@@ -1112,64 +1112,64 @@ Package: main
 		Arg: s: string (declared at line 337, available: [337-349])
 		Arg: ~r0: main.largeStruct (declared at line 337, available: )
 		Arg: ~r0: main.largeStruct (declared at line 337, available: )
-	Function: testMultibyteUtf8String (main.testMultibyteUtf8String) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/strings.go [67:67] injectible: [67-67]
+	Function: testMultibyteUtf8String (main.testMultibyteUtf8String) in pkg/dyninst/testprogs/progs/sample/strings.go [67:67] injectible: [67-67]
 		Arg: x: string (declared at line 67, available: [67-67])
-	Function: testMultipleArrayArgs (main.testMultipleArrayArgs) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/returns.go [364:366] injectible: [364-366]
+	Function: testMultipleArrayArgs (main.testMultipleArrayArgs) in pkg/dyninst/testprogs/progs/sample/returns.go [364:366] injectible: [364-366]
 		Arg: a: [2]int (declared at line 364, available: [364-366])
 		Arg: b: [3]int (declared at line 364, available: [364-366])
 		Arg: ~r0: int (declared at line 364, available: )
 		Arg: ~r1: [2]int (declared at line 364, available: )
-	Function: testMultipleDereferences (main.testMultipleDereferences) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/complex.go [75:75] injectible: [75-75]
+	Function: testMultipleDereferences (main.testMultipleDereferences) in pkg/dyninst/testprogs/progs/sample/complex.go [75:75] injectible: [75-75]
 		Arg: o: main.outer (declared at line 75, available: [75-75])
-	Function: testMultipleEmbeddedStruct (main.testMultipleEmbeddedStruct) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/structs.go [102:102] injectible: [102-102]
+	Function: testMultipleEmbeddedStruct (main.testMultipleEmbeddedStruct) in pkg/dyninst/testprogs/progs/sample/structs.go [102:102] injectible: [102-102]
 		Arg: b: main.bStruct (declared at line 102, available: [102-102])
-	Function: testMultipleLargeArgs (main.testMultipleLargeArgs) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/returns.go [308:320] injectible: [308-320]
+	Function: testMultipleLargeArgs (main.testMultipleLargeArgs) in pkg/dyninst/testprogs/progs/sample/returns.go [308:320] injectible: [308-320]
 		Arg: s1: main.largeStruct (declared at line 308, available: [308-309])
 		Arg: s2: main.largeStruct (declared at line 308, available: [308-320])
 		Arg: ~r0: main.largeStruct (declared at line 308, available: )
 		Arg: ~r0: main.largeStruct (declared at line 308, available: )
-	Function: testMultipleNamedReturn (main.testMultipleNamedReturn) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/returns.go [95:99] injectible: [95-99]
+	Function: testMultipleNamedReturn (main.testMultipleNamedReturn) in pkg/dyninst/testprogs/progs/sample/returns.go [95:99] injectible: [95-99]
 		Arg: i: int (declared at line 95, available: [95-98])
 		Arg: result: int (declared at line 95, available: )
 		Arg: result2: int (declared at line 95, available: )
-	Function: testMultipleSimpleParams (main.testMultipleSimpleParams) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/multi_params.go [84:84] injectible: [84-84]
+	Function: testMultipleSimpleParams (main.testMultipleSimpleParams) in pkg/dyninst/testprogs/progs/sample/multi_params.go [84:84] injectible: [84-84]
 		Arg: a: bool (declared at line 84, available: [84-84])
 		Arg: b: uint8 (declared at line 84, available: [84-84])
 		Arg: c: int32 (declared at line 84, available: [84-84])
 		Arg: d: uint (declared at line 84, available: [84-84])
 		Arg: e: string (declared at line 84, available: [84-84])
-	Function: testMultipleStructTiers (main.testMultipleStructTiers) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/complex.go [71:71] injectible: [71-71]
+	Function: testMultipleStructTiers (main.testMultipleStructTiers) in pkg/dyninst/testprogs/progs/sample/complex.go [71:71] injectible: [71-71]
 		Arg: a: main.tierA (declared at line 71, available: [71-71])
-	Function: testNamedReturn (main.testNamedReturn) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/returns.go [88:91] injectible: [88-91]
+	Function: testNamedReturn (main.testNamedReturn) in pkg/dyninst/testprogs/progs/sample/returns.go [88:91] injectible: [88-91]
 		Arg: i: int (declared at line 88, available: [88-89])
 		Arg: result: int (declared at line 88, available: )
-	Function: testNestedPointer (main.testNestedPointer) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/structs.go [114:114] injectible: [114-114]
+	Function: testNestedPointer (main.testNestedPointer) in pkg/dyninst/testprogs/progs/sample/structs.go [114:114] injectible: [114-114]
 		Arg: x: *main.anotherStruct (declared at line 114, available: [114-114])
-	Function: testNilByteSlice (main.testNilByteSlice) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/slices.go [106:106] injectible: [106-106]
+	Function: testNilByteSlice (main.testNilByteSlice) in pkg/dyninst/testprogs/progs/sample/slices.go [106:106] injectible: [106-106]
 		Arg: x: []uint8 (declared at line 106, available: [106-106])
-	Function: testNilPointer (main.testNilPointer) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/pointers.go [104:104] injectible: [104-104]
+	Function: testNilPointer (main.testNilPointer) in pkg/dyninst/testprogs/progs/sample/pointers.go [104:104] injectible: [104-104]
 		Arg: z: *bool (declared at line 104, available: [104-104])
 		Arg: a: uint (declared at line 104, available: [104-104])
-	Function: testNilSlice (main.testNilSlice) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/slices.go [66:66] injectible: [66-66]
+	Function: testNilSlice (main.testNilSlice) in pkg/dyninst/testprogs/progs/sample/slices.go [66:66] injectible: [66-66]
 		Arg: xs: []uint16 (declared at line 66, available: [66-66])
-	Function: testNilSliceOfStructs (main.testNilSliceOfStructs) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/slices.go [54:54] injectible: [54-54]
+	Function: testNilSliceOfStructs (main.testNilSliceOfStructs) in pkg/dyninst/testprogs/progs/sample/slices.go [54:54] injectible: [54-54]
 		Arg: xs: []main.structWithNoStrings (declared at line 54, available: [54-54])
 		Arg: a: int (declared at line 54, available: [54-54])
-	Function: testNilSliceWithOtherParams (main.testNilSliceWithOtherParams) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/slices.go [62:62] injectible: [62-62]
+	Function: testNilSliceWithOtherParams (main.testNilSliceWithOtherParams) in pkg/dyninst/testprogs/progs/sample/slices.go [62:62] injectible: [62-62]
 		Arg: a: int8 (declared at line 62, available: [62-62])
 		Arg: s: []bool (declared at line 62, available: [62-62])
 		Arg: x: uint (declared at line 62, available: [62-62])
-	Function: testNilStructPointer (main.testNilStructPointer) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/pointers.go [76:76] injectible: [76-76]
+	Function: testNilStructPointer (main.testNilStructPointer) in pkg/dyninst/testprogs/progs/sample/pointers.go [76:76] injectible: [76-76]
 		Arg: z: uint (declared at line 76, available: [76-76])
 		Arg: x: *main.nStruct (declared at line 76, available: [76-76])
 		Arg: a: int (declared at line 76, available: [76-76])
-	Function: testNoStringStruct (main.testNoStringStruct) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/structs.go [106:106] injectible: [106-106]
+	Function: testNoStringStruct (main.testNoStringStruct) in pkg/dyninst/testprogs/progs/sample/structs.go [106:106] injectible: [106-106]
 		Arg: c: main.cStruct (declared at line 106, available: [106-106])
-	Function: testNonembeddedStruct (main.testNonembeddedStruct) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/structs.go [98:98] injectible: [98-98]
+	Function: testNonembeddedStruct (main.testNonembeddedStruct) in pkg/dyninst/testprogs/progs/sample/structs.go [98:98] injectible: [98-98]
 		Arg: x: main.nStruct (declared at line 98, available: [98-98])
-	Function: testOneStringInStructPointer (main.testOneStringInStructPointer) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/strings.go [43:43] injectible: [43-43]
+	Function: testOneStringInStructPointer (main.testOneStringInStructPointer) in pkg/dyninst/testprogs/progs/sample/strings.go [43:43] injectible: [43-43]
 		Arg: a: *main.oneStringStruct (declared at line 43, available: [43-43])
-	Function: testOverLimitArrayParameters (main.testOverLimitArrayParameters) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/arrays.go [101:101] injectible: [101-101]
+	Function: testOverLimitArrayParameters (main.testOverLimitArrayParameters) in pkg/dyninst/testprogs/progs/sample/arrays.go [101:101] injectible: [101-101]
 		Arg: a: [3]uint32 (declared at line 98, available: [101-101])
 		Arg: b: [3]uint32 (declared at line 98, available: [101-101])
 		Arg: c: [3]uint32 (declared at line 98, available: [101-101])
@@ -1191,7 +1191,7 @@ Package: main
 		Arg: s: [3]uint32 (declared at line 100, available: [101-101])
 		Arg: t: [3]uint32 (declared at line 100, available: [101-101])
 		Arg: u: [3]uint32 (declared at line 100, available: [101-101])
-	Function: testOverLimitParameters (main.testOverLimitParameters) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/multi_params.go [24:24] injectible: [24-24]
+	Function: testOverLimitParameters (main.testOverLimitParameters) in pkg/dyninst/testprogs/progs/sample/multi_params.go [24:24] injectible: [24-24]
 		Arg: a: uint8 (declared at line 21, available: [24-24])
 		Arg: b: uint8 (declared at line 21, available: [24-24])
 		Arg: c: uint8 (declared at line 21, available: [24-24])
@@ -1213,19 +1213,19 @@ Package: main
 		Arg: s: uint8 (declared at line 23, available: )
 		Arg: t: uint8 (declared at line 23, available: )
 		Arg: u: uint8 (declared at line 23, available: )
-	Function: testPointerLoop (main.testPointerLoop) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/pointers.go [56:56] injectible: [56-56]
+	Function: testPointerLoop (main.testPointerLoop) in pkg/dyninst/testprogs/progs/sample/pointers.go [56:56] injectible: [56-56]
 		Arg: a: *main.node (declared at line 56, available: [56-56])
-	Function: testPointerToMap (main.testPointerToMap) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/maps.go [46:46] injectible: [46-46]
+	Function: testPointerToMap (main.testPointerToMap) in pkg/dyninst/testprogs/progs/sample/maps.go [46:46] injectible: [46-46]
 		Arg: m: *map[string]int (declared at line 46, available: [46-46])
-	Function: testPointerToPointer (main.testPointerToPointer) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/pointers.go [108:108] injectible: [108-108]
+	Function: testPointerToPointer (main.testPointerToPointer) in pkg/dyninst/testprogs/progs/sample/pointers.go [108:108] injectible: [108-108]
 		Arg: u: **int (declared at line 108, available: [108-108])
-	Function: testPointerToSimpleStruct (main.testPointerToSimpleStruct) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/pointers.go [43:43] injectible: [43-43]
+	Function: testPointerToSimpleStruct (main.testPointerToSimpleStruct) in pkg/dyninst/testprogs/progs/sample/pointers.go [43:43] injectible: [43-43]
 		Arg: a: *main.structWithTwoValues (declared at line 43, available: [43-43])
-	Function: testPointerToStructWithASlice (main.testPointerToStructWithASlice) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/structs.go [82:82] injectible: [82-82]
+	Function: testPointerToStructWithASlice (main.testPointerToStructWithASlice) in pkg/dyninst/testprogs/progs/sample/structs.go [82:82] injectible: [82-82]
 		Arg: s: *main.structWithASlice (declared at line 82, available: [82-82])
-	Function: testPointerToStructWithAString (main.testPointerToStructWithAString) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/structs.go [86:86] injectible: [86-86]
+	Function: testPointerToStructWithAString (main.testPointerToStructWithAString) in pkg/dyninst/testprogs/progs/sample/structs.go [86:86] injectible: [86-86]
 		Arg: s: *main.structWithAString (declared at line 86, available: [86-86])
-	Function: testReturnsAny (main.testReturnsAny) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/returns.go [60:72] injectible: [60-61], [63-68], [70-70], [72-72]
+	Function: testReturnsAny (main.testReturnsAny) in pkg/dyninst/testprogs/progs/sample/returns.go [60:72] injectible: [60-61], [63-68], [70-70], [72-72]
 		Arg: v: interface {} (declared at line 60, available: [60-72])
 		Arg: ~r0: interface {} (declared at line 60, available: )
 		Scope: 64-72
@@ -1236,7 +1236,7 @@ Package: main
 			Var: val: interface {} (declared at line 69, available: [60-72])
 		Scope: 70-72
 			Var: val: interface {} (declared at line 71, available: [60-72])
-	Function: testReturnsAnyAndError (main.testReturnsAnyAndError) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/returns.go [44:55] injectible: [44-46], [49-53], [55-55]
+	Function: testReturnsAnyAndError (main.testReturnsAnyAndError) in pkg/dyninst/testprogs/progs/sample/returns.go [44:55] injectible: [44-46], [49-53], [55-55]
 		Arg: v: interface {} (declared at line 44, available: [44-53])
 		Arg: failed: bool (declared at line 44, available: [44-53])
 		Arg: ~r0: interface {} (declared at line 44, available: )
@@ -1247,13 +1247,13 @@ Package: main
 			Var: val: string (declared at line 52, available: [53-53])
 		Scope: 55-55
 			Var: val: interface {} (declared at line 54, available: [44-53])
-	Function: testReturnsArray (main.testReturnsArray) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/returns.go [174:176] injectible: [174-176]
+	Function: testReturnsArray (main.testReturnsArray) in pkg/dyninst/testprogs/progs/sample/returns.go [174:176] injectible: [174-176]
 		Arg: ~r0: [3]int (declared at line 174, available: )
-	Function: testReturnsArrayOne (main.testReturnsArrayOne) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/returns.go [182:184] injectible: [182-184]
+	Function: testReturnsArrayOne (main.testReturnsArrayOne) in pkg/dyninst/testprogs/progs/sample/returns.go [182:184] injectible: [182-184]
 		Arg: ~r0: [1]int (declared at line 182, available: )
-	Function: testReturnsArrayZero (main.testReturnsArrayZero) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/returns.go [190:192] injectible: [190-192]
+	Function: testReturnsArrayZero (main.testReturnsArrayZero) in pkg/dyninst/testprogs/progs/sample/returns.go [190:192] injectible: [190-192]
 		Arg: ~r0: [0]int (declared at line 190, available: )
-	Function: testReturnsBacktrackInt (main.testReturnsBacktrackInt) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/returns.go [213:215] injectible: [213-215]
+	Function: testReturnsBacktrackInt (main.testReturnsBacktrackInt) in pkg/dyninst/testprogs/progs/sample/returns.go [213:215] injectible: [213-215]
 		Arg: ~r0: int (declared at line 213, available: )
 		Arg: ~r1: int (declared at line 213, available: )
 		Arg: ~r2: int (declared at line 213, available: )
@@ -1263,37 +1263,37 @@ Package: main
 		Arg: ~r6: int (declared at line 213, available: )
 		Arg: ~r7: int (declared at line 213, available: )
 		Arg: ~r8: string (declared at line 213, available: )
-	Function: testReturnsBoolAndUintptr (main.testReturnsBoolAndUintptr) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/returns.go [270:272] injectible: [270-272]
+	Function: testReturnsBoolAndUintptr (main.testReturnsBoolAndUintptr) in pkg/dyninst/testprogs/progs/sample/returns.go [270:272] injectible: [270-272]
 		Arg: ~r0: bool (declared at line 270, available: )
 		Arg: ~r1: uintptr (declared at line 270, available: )
-	Function: testReturnsComplex (main.testReturnsComplex) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/returns.go [155:157] injectible: [155-157]
+	Function: testReturnsComplex (main.testReturnsComplex) in pkg/dyninst/testprogs/progs/sample/returns.go [155:157] injectible: [155-157]
 		Arg: ~r0: complex64 (declared at line 155, available: )
 		Arg: ~r1: complex128 (declared at line 155, available: )
-	Function: testReturnsError (main.testReturnsError) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/returns.go [36:40] injectible: [36-38], [40-40]
+	Function: testReturnsError (main.testReturnsError) in pkg/dyninst/testprogs/progs/sample/returns.go [36:40] injectible: [36-38], [40-40]
 		Arg: failed: bool (declared at line 36, available: [36-37])
 		Arg: ~r0: error (declared at line 36, available: )
-	Function: testReturnsInt (main.testReturnsInt) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/returns.go [14:17] injectible: [14-17]
+	Function: testReturnsInt (main.testReturnsInt) in pkg/dyninst/testprogs/progs/sample/returns.go [14:17] injectible: [14-17]
 		Arg: i: int (declared at line 14, available: [14-15])
 		Arg: ~r0: int (declared at line 14, available: )
 		Var: result: int (declared at line 15, available: [14-17])
-	Function: testReturnsIntAndFloat (main.testReturnsIntAndFloat) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/returns.go [28:32] injectible: [28-32]
+	Function: testReturnsIntAndFloat (main.testReturnsIntAndFloat) in pkg/dyninst/testprogs/progs/sample/returns.go [28:32] injectible: [28-32]
 		Arg: i: int (declared at line 28, available: [28-31])
 		Arg: ~r0: int (declared at line 28, available: )
 		Arg: ~r1: float64 (declared at line 28, available: )
 		Var: resultInt: int (declared at line 29, available: [28-32])
 		Var: resultFloat: float64 (declared at line 30, available: [28-32])
-	Function: testReturnsIntPointer (main.testReturnsIntPointer) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/returns.go [21:24] injectible: [21-24]
+	Function: testReturnsIntPointer (main.testReturnsIntPointer) in pkg/dyninst/testprogs/progs/sample/returns.go [21:24] injectible: [21-24]
 		Arg: i: int (declared at line 21, available: [21-24])
 		Arg: ~r0: *int (declared at line 21, available: )
 		Var: &result: *int (declared at line 22, available: [21-24])
-	Function: testReturnsInterface (main.testReturnsInterface) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/returns.go [77:84] injectible: [77-80], [82-82], [84-84]
+	Function: testReturnsInterface (main.testReturnsInterface) in pkg/dyninst/testprogs/progs/sample/returns.go [77:84] injectible: [77-80], [82-82], [84-84]
 		Arg: v: interface {} (declared at line 77, available: [77-79])
 		Arg: ~r0: main.behavior (declared at line 77, available: )
 		Var: b: main.behavior (declared at line 78, available: [78-84])
-	Function: testReturnsLargeStruct (main.testReturnsLargeStruct) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/returns.go [166:168] injectible: [166-168]
+	Function: testReturnsLargeStruct (main.testReturnsLargeStruct) in pkg/dyninst/testprogs/progs/sample/returns.go [166:168] injectible: [166-168]
 		Arg: ~r0: main.largeStruct (declared at line 166, available: )
 		Arg: ~r0: main.largeStruct (declared at line 166, available: )
-	Function: testReturnsManyFloats (main.testReturnsManyFloats) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/returns.go [137:149] injectible: [137-137], [147-149]
+	Function: testReturnsManyFloats (main.testReturnsManyFloats) in pkg/dyninst/testprogs/progs/sample/returns.go [137:149] injectible: [137-137], [147-149]
 		Arg: ~r0: float64 (declared at line 138, available: )
 		Arg: ~r1: float64 (declared at line 138, available: )
 		Arg: ~r2: float64 (declared at line 138, available: )
@@ -1311,27 +1311,27 @@ Package: main
 		Arg: ~r14: float64 (declared at line 140, available: )
 		Arg: onlyOnAmd64_16: float64 (declared at line 143, available: )
 		Arg: bothArmAndAmd64: float64 (declared at line 145, available: )
-	Function: testReturnsMixed (main.testReturnsMixed) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/returns.go [233:235] injectible: [233-235]
+	Function: testReturnsMixed (main.testReturnsMixed) in pkg/dyninst/testprogs/progs/sample/returns.go [233:235] injectible: [233-235]
 		Arg: ~r0: int (declared at line 233, available: )
 		Arg: ~r1: float64 (declared at line 233, available: )
 		Arg: ~r2: int (declared at line 233, available: )
 		Arg: ~r3: float64 (declared at line 233, available: )
 		Arg: ~r4: string (declared at line 233, available: )
-	Function: testReturnsMixedStruct (main.testReturnsMixedStruct) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/returns.go [203:205] injectible: [203-205]
+	Function: testReturnsMixedStruct (main.testReturnsMixedStruct) in pkg/dyninst/testprogs/progs/sample/returns.go [203:205] injectible: [203-205]
 		Arg: ~r0: main.mixedStruct (declared at line 203, available: )
-	Function: testReturnsMultipleFloats (main.testReturnsMultipleFloats) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/returns.go [262:264] injectible: [262-264]
+	Function: testReturnsMultipleFloats (main.testReturnsMultipleFloats) in pkg/dyninst/testprogs/progs/sample/returns.go [262:264] injectible: [262-264]
 		Arg: ~r0: float32 (declared at line 262, available: )
 		Arg: ~r1: float64 (declared at line 262, available: )
-	Function: testReturnsNamedDeferLine (main.testReturnsNamedDeferLine) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/returns.go [117:122] injectible: [117-122]
+	Function: testReturnsNamedDeferLine (main.testReturnsNamedDeferLine) in pkg/dyninst/testprogs/progs/sample/returns.go [117:122] injectible: [117-122]
 		Arg: i: int (declared at line 117, available: [117-122])
 		Arg: a: string (declared at line 117, available: [117-122])
 		Arg: b: string (declared at line 117, available: [117-122])
-	Function: testReturnsNamedDeferLine.func1 (main.testReturnsNamedDeferLine.func1) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/returns.go [118:118] injectible: [118-118]
+	Function: testReturnsNamedDeferLine.func1 (main.testReturnsNamedDeferLine.func1) in pkg/dyninst/testprogs/progs/sample/returns.go [118:118] injectible: [118-118]
 		Var: &a: *string (declared at line 118, available: )
 		Var: &b: *string (declared at line 118, available: )
-	Function: testReturnsOnlyFloat (main.testReturnsOnlyFloat) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/returns.go [254:256] injectible: [254-256]
+	Function: testReturnsOnlyFloat (main.testReturnsOnlyFloat) in pkg/dyninst/testprogs/progs/sample/returns.go [254:256] injectible: [254-256]
 		Arg: ~r0: float64 (declared at line 254, available: )
-	Function: testReturnsPrimitives (main.testReturnsPrimitives) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/returns.go [128:130] injectible: [128-130]
+	Function: testReturnsPrimitives (main.testReturnsPrimitives) in pkg/dyninst/testprogs/progs/sample/returns.go [128:130] injectible: [128-130]
 		Arg: ~r0: int8 (declared at line 128, available: )
 		Arg: ~r1: int16 (declared at line 128, available: )
 		Arg: ~r2: int32 (declared at line 128, available: )
@@ -1340,206 +1340,206 @@ Package: main
 		Arg: ~r5: uint16 (declared at line 128, available: )
 		Arg: ~r6: uint32 (declared at line 128, available: )
 		Arg: ~r7: uint64 (declared at line 128, available: )
-	Function: testReturnsStructWithArray (main.testReturnsStructWithArray) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/returns.go [245:247] injectible: [245-247]
+	Function: testReturnsStructWithArray (main.testReturnsStructWithArray) in pkg/dyninst/testprogs/progs/sample/returns.go [245:247] injectible: [245-247]
 		Arg: ~r0: main.structWithArray (declared at line 245, available: )
-	Function: testReturnsWideStruct (main.testReturnsWideStruct) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/returns.go [225:227] injectible: [225-227]
+	Function: testReturnsWideStruct (main.testReturnsWideStruct) in pkg/dyninst/testprogs/progs/sample/returns.go [225:227] injectible: [225-227]
 		Arg: ~r0: main.wideStruct (declared at line 225, available: )
 		Arg: ~r0: main.wideStruct (declared at line 225, available: )
-	Function: testRuneArray (main.testRuneArray) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/arrays.go [24:24] injectible: [24-24]
+	Function: testRuneArray (main.testRuneArray) in pkg/dyninst/testprogs/progs/sample/arrays.go [24:24] injectible: [24-24]
 		Arg: x: [2]int32 (declared at line 24, available: [24-24])
-	Function: testSingleBool (main.testSingleBool) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/basics.go [25:25] injectible: [25-25]
+	Function: testSingleBool (main.testSingleBool) in pkg/dyninst/testprogs/progs/sample/basics.go [25:25] injectible: [25-25]
 		Arg: x: bool (declared at line 25, available: [25-25])
-	Function: testSingleByte (main.testSingleByte) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/basics.go [17:17] injectible: [17-17]
+	Function: testSingleByte (main.testSingleByte) in pkg/dyninst/testprogs/progs/sample/basics.go [17:17] injectible: [17-17]
 		Arg: x: uint8 (declared at line 17, available: [17-17])
-	Function: testSingleFloat32 (main.testSingleFloat32) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/basics.go [69:69] injectible: [69-69]
+	Function: testSingleFloat32 (main.testSingleFloat32) in pkg/dyninst/testprogs/progs/sample/basics.go [69:69] injectible: [69-69]
 		Arg: x: float32 (declared at line 69, available: [69-69])
-	Function: testSingleFloat64 (main.testSingleFloat64) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/basics.go [73:73] injectible: [73-73]
+	Function: testSingleFloat64 (main.testSingleFloat64) in pkg/dyninst/testprogs/progs/sample/basics.go [73:73] injectible: [73-73]
 		Arg: x: float64 (declared at line 73, available: [73-73])
-	Function: testSingleInt (main.testSingleInt) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/basics.go [29:29] injectible: [29-29]
+	Function: testSingleInt (main.testSingleInt) in pkg/dyninst/testprogs/progs/sample/basics.go [29:29] injectible: [29-29]
 		Arg: x: int (declared at line 29, available: [29-29])
-	Function: testSingleInt16 (main.testSingleInt16) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/basics.go [37:37] injectible: [37-37]
+	Function: testSingleInt16 (main.testSingleInt16) in pkg/dyninst/testprogs/progs/sample/basics.go [37:37] injectible: [37-37]
 		Arg: x: int16 (declared at line 37, available: [37-37])
-	Function: testSingleInt32 (main.testSingleInt32) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/basics.go [41:41] injectible: [41-41]
+	Function: testSingleInt32 (main.testSingleInt32) in pkg/dyninst/testprogs/progs/sample/basics.go [41:41] injectible: [41-41]
 		Arg: x: int32 (declared at line 41, available: [41-41])
-	Function: testSingleInt64 (main.testSingleInt64) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/basics.go [45:45] injectible: [45-45]
+	Function: testSingleInt64 (main.testSingleInt64) in pkg/dyninst/testprogs/progs/sample/basics.go [45:45] injectible: [45-45]
 		Arg: x: int64 (declared at line 45, available: [45-45])
-	Function: testSingleInt8 (main.testSingleInt8) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/basics.go [33:33] injectible: [33-33]
+	Function: testSingleInt8 (main.testSingleInt8) in pkg/dyninst/testprogs/progs/sample/basics.go [33:33] injectible: [33-33]
 		Arg: x: int8 (declared at line 33, available: [33-33])
-	Function: testSingleRune (main.testSingleRune) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/basics.go [21:21] injectible: [21-21]
+	Function: testSingleRune (main.testSingleRune) in pkg/dyninst/testprogs/progs/sample/basics.go [21:21] injectible: [21-21]
 		Arg: x: int32 (declared at line 21, available: [21-21])
-	Function: testSingleString (main.testSingleString) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/strings.go [17:17] injectible: [17-17]
+	Function: testSingleString (main.testSingleString) in pkg/dyninst/testprogs/progs/sample/strings.go [17:17] injectible: [17-17]
 		Arg: x: string (declared at line 17, available: [17-17])
-	Function: testSingleUint (main.testSingleUint) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/basics.go [49:49] injectible: [49-49]
+	Function: testSingleUint (main.testSingleUint) in pkg/dyninst/testprogs/progs/sample/basics.go [49:49] injectible: [49-49]
 		Arg: x: uint (declared at line 49, available: [49-49])
-	Function: testSingleUint16 (main.testSingleUint16) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/basics.go [57:57] injectible: [57-57]
+	Function: testSingleUint16 (main.testSingleUint16) in pkg/dyninst/testprogs/progs/sample/basics.go [57:57] injectible: [57-57]
 		Arg: x: uint16 (declared at line 57, available: [57-57])
-	Function: testSingleUint32 (main.testSingleUint32) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/basics.go [61:61] injectible: [61-61]
+	Function: testSingleUint32 (main.testSingleUint32) in pkg/dyninst/testprogs/progs/sample/basics.go [61:61] injectible: [61-61]
 		Arg: x: uint32 (declared at line 61, available: [61-61])
-	Function: testSingleUint64 (main.testSingleUint64) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/basics.go [65:65] injectible: [65-65]
+	Function: testSingleUint64 (main.testSingleUint64) in pkg/dyninst/testprogs/progs/sample/basics.go [65:65] injectible: [65-65]
 		Arg: x: uint64 (declared at line 65, available: [65-65])
-	Function: testSingleUint8 (main.testSingleUint8) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/basics.go [53:53] injectible: [53-53]
+	Function: testSingleUint8 (main.testSingleUint8) in pkg/dyninst/testprogs/progs/sample/basics.go [53:53] injectible: [53-53]
 		Arg: x: uint8 (declared at line 53, available: [53-53])
-	Function: testSliceEmptyStructs (main.testSliceEmptyStructs) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/slices.go [74:74] injectible: [74-74]
+	Function: testSliceEmptyStructs (main.testSliceEmptyStructs) in pkg/dyninst/testprogs/progs/sample/slices.go [74:74] injectible: [74-74]
 		Arg: xs: []struct {} (declared at line 74, available: [74-74])
-	Function: testSliceOfSlices (main.testSliceOfSlices) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/slices.go [42:42] injectible: [42-42]
+	Function: testSliceOfSlices (main.testSliceOfSlices) in pkg/dyninst/testprogs/progs/sample/slices.go [42:42] injectible: [42-42]
 		Arg: u: [][]uint (declared at line 42, available: [42-42])
-	Function: testSmallMap (main.testSmallMap) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/maps.go [38:38] injectible: [38-38]
+	Function: testSmallMap (main.testSmallMap) in pkg/dyninst/testprogs/progs/sample/maps.go [38:38] injectible: [38-38]
 		Arg: m: map[string]int (declared at line 38, available: [38-38])
-	Function: testSomeNamedReturn (main.testSomeNamedReturn) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/returns.go [103:105] injectible: [103-105]
+	Function: testSomeNamedReturn (main.testSomeNamedReturn) in pkg/dyninst/testprogs/progs/sample/returns.go [103:105] injectible: [103-105]
 		Arg: i: int (declared at line 103, available: [103-105])
 		Arg: ~r0: int (declared at line 103, available: )
 		Arg: result2: int (declared at line 103, available: )
 		Arg: ~r2: int (declared at line 103, available: )
-	Function: testStackArgRegReturns (main.testStackArgRegReturns) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/returns.go [356:358] injectible: [356-358]
+	Function: testStackArgRegReturns (main.testStackArgRegReturns) in pkg/dyninst/testprogs/progs/sample/returns.go [356:358] injectible: [356-358]
 		Arg: arg: [5]int (declared at line 356, available: [356-358])
 		Arg: ~r0: int (declared at line 356, available: )
 		Arg: ~r1: int (declared at line 356, available: )
 		Arg: ~r2: int (declared at line 356, available: )
-	Function: testStringArray (main.testStringArray) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/arrays.go [28:28] injectible: [28-28]
+	Function: testStringArray (main.testStringArray) in pkg/dyninst/testprogs/progs/sample/arrays.go [28:28] injectible: [28-28]
 		Arg: x: [2]string (declared at line 28, available: [28-28])
-	Function: testStringPointer (main.testStringPointer) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/pointers.go [96:96] injectible: [96-96]
+	Function: testStringPointer (main.testStringPointer) in pkg/dyninst/testprogs/progs/sample/pointers.go [96:96] injectible: [96-96]
 		Arg: z: *string (declared at line 96, available: [96-96])
-	Function: testStringSlice (main.testStringSlice) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/slices.go [58:58] injectible: [58-58]
+	Function: testStringSlice (main.testStringSlice) in pkg/dyninst/testprogs/progs/sample/slices.go [58:58] injectible: [58-58]
 		Arg: s: []string (declared at line 58, available: [58-58])
-	Function: testStringSlicePointer (main.testStringSlicePointer) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/pointers.go [100:100] injectible: [100-100]
+	Function: testStringSlicePointer (main.testStringSlicePointer) in pkg/dyninst/testprogs/progs/sample/pointers.go [100:100] injectible: [100-100]
 		Arg: a: *[]string (declared at line 100, available: [100-100])
-	Function: testStringStruct (main.testStringStruct) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/structs.go [122:122] injectible: [122-122]
+	Function: testStringStruct (main.testStringStruct) in pkg/dyninst/testprogs/progs/sample/structs.go [122:122] injectible: [122-122]
 		Arg: t: main.threestrings (declared at line 122, available: [122-122])
-	Function: testStringType1 (main.testStringType1) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/complex.go [217:217] injectible: [217-217]
+	Function: testStringType1 (main.testStringType1) in pkg/dyninst/testprogs/progs/sample/complex.go [217:217] injectible: [217-217]
 		Arg: a: *main.stringType1 (declared at line 217, available: [217-217])
-	Function: testStringType2 (main.testStringType2) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/complex.go [223:223] injectible: [223-223]
+	Function: testStringType2 (main.testStringType2) in pkg/dyninst/testprogs/progs/sample/complex.go [223:223] injectible: [223-223]
 		Arg: a: **main.stringType2 (declared at line 223, available: [223-223])
-	Function: testStruct (main.testStruct) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/structs.go [90:90] injectible: [90-90]
+	Function: testStruct (main.testStruct) in pkg/dyninst/testprogs/progs/sample/structs.go [90:90] injectible: [90-90]
 		Arg: x: main.aStruct (declared at line 90, available: [90-90])
-	Function: testStructAndByte (main.testStructAndByte) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/structs.go [110:110] injectible: [110-110]
+	Function: testStructAndByte (main.testStructAndByte) in pkg/dyninst/testprogs/progs/sample/structs.go [110:110] injectible: [110-110]
 		Arg: w: uint8 (declared at line 110, available: [110-110])
 		Arg: x: main.aStruct (declared at line 110, available: [110-110])
-	Function: testStructPointer (main.testStructPointer) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/pointers.go [72:72] injectible: [72-72]
+	Function: testStructPointer (main.testStructPointer) in pkg/dyninst/testprogs/progs/sample/pointers.go [72:72] injectible: [72-72]
 		Arg: x: *main.nStruct (declared at line 72, available: [72-72])
-	Function: testStructSlice (main.testStructSlice) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/slices.go [46:46] injectible: [46-46]
+	Function: testStructSlice (main.testStructSlice) in pkg/dyninst/testprogs/progs/sample/slices.go [46:46] injectible: [46-46]
 		Arg: xs: []main.structWithNoStrings (declared at line 46, available: [46-46])
 		Arg: a: int (declared at line 46, available: [46-46])
-	Function: testStructWithANilSlice (main.testStructWithANilSlice) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/structs.go [78:78] injectible: [78-78]
+	Function: testStructWithANilSlice (main.testStructWithANilSlice) in pkg/dyninst/testprogs/progs/sample/structs.go [78:78] injectible: [78-78]
 		Arg: s: main.structWithASlice (declared at line 78, available: [78-78])
-	Function: testStructWithASlice (main.testStructWithASlice) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/structs.go [70:70] injectible: [70-70]
+	Function: testStructWithASlice (main.testStructWithASlice) in pkg/dyninst/testprogs/progs/sample/structs.go [70:70] injectible: [70-70]
 		Arg: s: main.structWithASlice (declared at line 70, available: [70-70])
-	Function: testStructWithAnEmptySlice (main.testStructWithAnEmptySlice) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/structs.go [74:74] injectible: [74-74]
+	Function: testStructWithAnEmptySlice (main.testStructWithAnEmptySlice) in pkg/dyninst/testprogs/progs/sample/structs.go [74:74] injectible: [74-74]
 		Arg: s: main.structWithASlice (declared at line 74, available: [74-74])
-	Function: testStructWithAny (main.testStructWithAny) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/interfaces.go [73:73] injectible: [73-73]
+	Function: testStructWithAny (main.testStructWithAny) in pkg/dyninst/testprogs/progs/sample/interfaces.go [73:73] injectible: [73-73]
 		Arg: s: main.structWithAny (declared at line 73, available: [73-73])
-	Function: testStructWithArray (main.testStructWithArray) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/structs.go [66:66] injectible: [66-66]
+	Function: testStructWithArray (main.testStructWithArray) in pkg/dyninst/testprogs/progs/sample/structs.go [66:66] injectible: [66-66]
 		Arg: a: main.structWithAnArray (declared at line 66, available: [66-66])
-	Function: testStructWithArrayArg (main.testStructWithArrayArg) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/returns.go [372:379] injectible: [372-374], [376-377], [379-379]
+	Function: testStructWithArrayArg (main.testStructWithArrayArg) in pkg/dyninst/testprogs/progs/sample/returns.go [372:379] injectible: [372-374], [376-377], [379-379]
 		Arg: arg: main.structWithArray (declared at line 372, available: [372-379])
 		Arg: ~r0: int (declared at line 372, available: )
 		Arg: ~r1: main.structWithArray (declared at line 372, available: )
 		Var: x: int (declared at line 374, available: [372-379])
-	Function: testStructWithArrays (main.testStructWithArrays) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/structs.go [94:94] injectible: [94-94]
+	Function: testStructWithArrays (main.testStructWithArrays) in pkg/dyninst/testprogs/progs/sample/structs.go [94:94] injectible: [94-94]
 		Arg: s: main.structWithTwoArrays (declared at line 94, available: [94-94])
-	Function: testStructWithCyclicMaps (main.testStructWithCyclicMaps) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/structs.go [50:50] injectible: [50-50]
+	Function: testStructWithCyclicMaps (main.testStructWithCyclicMaps) in pkg/dyninst/testprogs/progs/sample/structs.go [50:50] injectible: [50-50]
 		Arg: a: main.structWithCyclicMaps (declared at line 50, available: [50-50])
-	Function: testStructWithCyclicSlices (main.testStructWithCyclicSlices) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/structs.go [37:37] injectible: [37-37]
+	Function: testStructWithCyclicSlices (main.testStructWithCyclicSlices) in pkg/dyninst/testprogs/progs/sample/structs.go [37:37] injectible: [37-37]
 		Arg: a: main.structWithCyclicSlices (declared at line 37, available: [37-37])
-	Function: testStructWithMap (main.testStructWithMap) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/maps.go [18:18] injectible: [18-18]
+	Function: testStructWithMap (main.testStructWithMap) in pkg/dyninst/testprogs/progs/sample/maps.go [18:18] injectible: [18-18]
 		Arg: s: main.structWithMap (declared at line 18, available: [18-18])
-	Function: testStructWithPointer (main.testStructWithPointer) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/pointers.go [84:84] injectible: [84-84]
+	Function: testStructWithPointer (main.testStructWithPointer) in pkg/dyninst/testprogs/progs/sample/pointers.go [84:84] injectible: [84-84]
 		Arg: x: main.structWithPointer (declared at line 84, available: [84-84])
-	Function: testStructWithStringPointer (main.testStructWithStringPointer) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/pointers.go [92:92] injectible: [92-92]
+	Function: testStructWithStringPointer (main.testStructWithStringPointer) in pkg/dyninst/testprogs/progs/sample/pointers.go [92:92] injectible: [92-92]
 		Arg: z: main.spws (declared at line 92, available: [92-92])
-	Function: testStructWithStructPointer (main.testStructWithStructPointer) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/pointers.go [88:88] injectible: [88-88]
+	Function: testStructWithStructPointer (main.testStructWithStructPointer) in pkg/dyninst/testprogs/progs/sample/pointers.go [88:88] injectible: [88-88]
 		Arg: b: main.swsp (declared at line 88, available: [88-88])
-	Function: testStructWithUnsupportedFields (main.testStructWithUnsupportedFields) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/structs.go [54:54] injectible: [54-54]
+	Function: testStructWithUnsupportedFields (main.testStructWithUnsupportedFields) in pkg/dyninst/testprogs/progs/sample/structs.go [54:54] injectible: [54-54]
 		Arg: a: main.hasUnsupportedFields (declared at line 54, available: [54-54])
-	Function: testSubslices (main.testSubslices) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/slices.go [78:78] injectible: [78-78]
+	Function: testSubslices (main.testSubslices) in pkg/dyninst/testprogs/progs/sample/slices.go [78:78] injectible: [78-78]
 		Arg: as: []uint (declared at line 78, available: [78-78])
 		Arg: bs: []uint (declared at line 78, available: [78-78])
 		Arg: cs: []uint (declared at line 78, available: [78-78])
-	Function: testSubstrings (main.testSubstrings) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/strings.go [59:59] injectible: [59-59]
+	Function: testSubstrings (main.testSubstrings) in pkg/dyninst/testprogs/progs/sample/strings.go [59:59] injectible: [59-59]
 		Arg: a: string (declared at line 59, available: [59-59])
 		Arg: b: string (declared at line 59, available: [59-59])
 		Arg: c: string (declared at line 59, available: [59-59])
-	Function: testTakeContext (main.testTakeContext) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/context.go [24:24] injectible: [24-24]
+	Function: testTakeContext (main.testTakeContext) in pkg/dyninst/testprogs/progs/sample/context.go [24:24] injectible: [24-24]
 		Arg: ctx: context.Context (declared at line 22, available: [24-24])
-	Function: testTenStrings (main.testTenStrings) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/structs.go [118:118] injectible: [118-118]
+	Function: testTenStrings (main.testTenStrings) in pkg/dyninst/testprogs/progs/sample/structs.go [118:118] injectible: [118-118]
 		Arg: x: main.tenStrings (declared at line 118, available: [118-118])
-	Function: testThreeStrings (main.testThreeStrings) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/strings.go [21:21] injectible: [21-21]
+	Function: testThreeStrings (main.testThreeStrings) in pkg/dyninst/testprogs/progs/sample/strings.go [21:21] injectible: [21-21]
 		Arg: x: string (declared at line 21, available: [21-21])
 		Arg: y: string (declared at line 21, available: [21-21])
 		Arg: z: string (declared at line 21, available: [21-21])
-	Function: testThreeStringsInStruct (main.testThreeStringsInStruct) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/strings.go [35:35] injectible: [35-35]
+	Function: testThreeStringsInStruct (main.testThreeStringsInStruct) in pkg/dyninst/testprogs/progs/sample/strings.go [35:35] injectible: [35-35]
 		Arg: a: main.threeStringStruct (declared at line 35, available: [35-35])
-	Function: testThreeStringsInStructPointer (main.testThreeStringsInStructPointer) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/strings.go [39:39] injectible: [39-39]
+	Function: testThreeStringsInStructPointer (main.testThreeStringsInStructPointer) in pkg/dyninst/testprogs/progs/sample/strings.go [39:39] injectible: [39-39]
 		Arg: a: *main.threeStringStruct (declared at line 39, available: [39-39])
-	Function: testTimeFixedZone (main.testTimeFixedZone) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/times.go [36:36] injectible: [36-36]
+	Function: testTimeFixedZone (main.testTimeFixedZone) in pkg/dyninst/testprogs/progs/sample/times.go [36:36] injectible: [36-36]
 		Arg: x: time.Time (declared at line 36, available: [36-36])
-	Function: testTimeMonotonic (main.testTimeMonotonic) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/times.go [40:40] injectible: [40-40]
+	Function: testTimeMonotonic (main.testTimeMonotonic) in pkg/dyninst/testprogs/progs/sample/times.go [40:40] injectible: [40-40]
 		Arg: c: main.timeCapture (declared at line 40, available: [40-40])
-	Function: testTimeUTC (main.testTimeUTC) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/times.go [32:32] injectible: [32-32]
+	Function: testTimeUTC (main.testTimeUTC) in pkg/dyninst/testprogs/progs/sample/times.go [32:32] injectible: [32-32]
 		Arg: x: time.Time (declared at line 32, available: [32-32])
-	Function: testTriggerVerifierError (main.testTriggerVerifierError) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/other.go [37:37] injectible: [37-37]
+	Function: testTriggerVerifierError (main.testTriggerVerifierError) in pkg/dyninst/testprogs/progs/sample/other.go [37:37] injectible: [37-37]
 		Arg: t: main.triggerVerifierErrorForTesting (declared at line 37, available: [37-37])
-	Function: testTwoByteSlicesAsciiAndBinary (main.testTwoByteSlicesAsciiAndBinary) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/slices.go [118:118] injectible: [118-118]
+	Function: testTwoByteSlicesAsciiAndBinary (main.testTwoByteSlicesAsciiAndBinary) in pkg/dyninst/testprogs/progs/sample/slices.go [118:118] injectible: [118-118]
 		Arg: a: []uint8 (declared at line 118, available: [118-118])
 		Arg: b: []uint8 (declared at line 118, available: [118-118])
-	Function: testTypeAlias (main.testTypeAlias) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/basics.go [79:79] injectible: [79-79]
+	Function: testTypeAlias (main.testTypeAlias) in pkg/dyninst/testprogs/progs/sample/basics.go [79:79] injectible: [79-79]
 		Arg: x: main.typeAlias (declared at line 79, available: [79-79])
-	Function: testUint16Array (main.testUint16Array) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/arrays.go [64:64] injectible: [64-64]
+	Function: testUint16Array (main.testUint16Array) in pkg/dyninst/testprogs/progs/sample/arrays.go [64:64] injectible: [64-64]
 		Arg: x: [2]uint16 (declared at line 64, available: [64-64])
-	Function: testUint32Array (main.testUint32Array) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/arrays.go [68:68] injectible: [68-68]
+	Function: testUint32Array (main.testUint32Array) in pkg/dyninst/testprogs/progs/sample/arrays.go [68:68] injectible: [68-68]
 		Arg: x: [2]uint32 (declared at line 68, available: [68-68])
-	Function: testUint64Array (main.testUint64Array) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/arrays.go [72:72] injectible: [72-72]
+	Function: testUint64Array (main.testUint64Array) in pkg/dyninst/testprogs/progs/sample/arrays.go [72:72] injectible: [72-72]
 		Arg: x: [2]uint64 (declared at line 72, available: [72-72])
-	Function: testUint8Array (main.testUint8Array) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/arrays.go [60:60] injectible: [60-60]
+	Function: testUint8Array (main.testUint8Array) in pkg/dyninst/testprogs/progs/sample/arrays.go [60:60] injectible: [60-60]
 		Arg: x: [2]uint8 (declared at line 60, available: [60-60])
-	Function: testUint8SliceFromString (main.testUint8SliceFromString) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/slices.go [110:110] injectible: [110-110]
+	Function: testUint8SliceFromString (main.testUint8SliceFromString) in pkg/dyninst/testprogs/progs/sample/slices.go [110:110] injectible: [110-110]
 		Arg: x: []uint8 (declared at line 110, available: [110-110])
-	Function: testUint8SliceHighBytes (main.testUint8SliceHighBytes) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/slices.go [114:114] injectible: [114-114]
+	Function: testUint8SliceHighBytes (main.testUint8SliceHighBytes) in pkg/dyninst/testprogs/progs/sample/slices.go [114:114] injectible: [114-114]
 		Arg: x: []uint8 (declared at line 114, available: [114-114])
-	Function: testUintArray (main.testUintArray) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/arrays.go [56:56] injectible: [56-56]
+	Function: testUintArray (main.testUintArray) in pkg/dyninst/testprogs/progs/sample/arrays.go [56:56] injectible: [56-56]
 		Arg: x: [2]uint (declared at line 56, available: [56-56])
-	Function: testUintPointer (main.testUintPointer) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/pointers.go [68:68] injectible: [68-68]
+	Function: testUintPointer (main.testUintPointer) in pkg/dyninst/testprogs/progs/sample/pointers.go [68:68] injectible: [68-68]
 		Arg: x: *uint (declared at line 68, available: [68-68])
-	Function: testUintSlice (main.testUintSlice) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/slices.go [34:34] injectible: [34-34]
+	Function: testUintSlice (main.testUintSlice) in pkg/dyninst/testprogs/progs/sample/slices.go [34:34] injectible: [34-34]
 		Arg: u: []uint (declared at line 34, available: [34-34])
-	Function: testUnitializedString (main.testUnitializedString) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/strings.go [51:51] injectible: [51-51]
+	Function: testUnitializedString (main.testUnitializedString) in pkg/dyninst/testprogs/progs/sample/strings.go [51:51] injectible: [51-51]
 		Arg: x: string (declared at line 51, available: [51-51])
-	Function: testUnsafePointer (main.testUnsafePointer) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/pointers.go [60:60] injectible: [60-60]
+	Function: testUnsafePointer (main.testUnsafePointer) in pkg/dyninst/testprogs/progs/sample/pointers.go [60:60] injectible: [60-60]
 		Arg: x: unsafe.Pointer (declared at line 60, available: [60-60])
-	Function: testVeryLargeArray (main.testVeryLargeArray) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/arrays.go [105:105] injectible: [105-105]
+	Function: testVeryLargeArray (main.testVeryLargeArray) in pkg/dyninst/testprogs/progs/sample/arrays.go [105:105] injectible: [105-105]
 		Arg: a: [100]uint (declared at line 105, available: [105-105])
-	Function: testVeryLargeSlice (main.testVeryLargeSlice) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/slices.go [70:70] injectible: [70-70]
+	Function: testVeryLargeSlice (main.testVeryLargeSlice) in pkg/dyninst/testprogs/progs/sample/slices.go [70:70] injectible: [70-70]
 		Arg: xs: []uint (declared at line 70, available: [70-70])
-	Function: testZeroSizeArgAndReturn (main.testZeroSizeArgAndReturn) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/returns.go [385:388] injectible: [385-388]
+	Function: testZeroSizeArgAndReturn (main.testZeroSizeArgAndReturn) in pkg/dyninst/testprogs/progs/sample/returns.go [385:388] injectible: [385-388]
 		Arg: a: [0]int (declared at line 385, available: )
 		Arg: b: int (declared at line 385, available: [385-388])
 		Arg: ~r0: int (declared at line 385, available: )
 		Arg: ~r1: [0]int (declared at line 385, available: )
-	Function: useAsContext (main.useAsContext) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/context_impl_capture.go [48:48] injectible: [48-48]
+	Function: useAsContext (main.useAsContext) in pkg/dyninst/testprogs/progs/sample/context_impl_capture.go [48:48] injectible: [48-48]
 		Arg: ctx: context.Context (declared at line 48, available: [48-48])
 		Arg: ~r0: error (declared at line 48, available: )
-	Function: useCrossPackageGenerics (main.useCrossPackageGenerics) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/generics.go [358:368] injectible: [358-363], [365-365], [367-368]
+	Function: useCrossPackageGenerics (main.useCrossPackageGenerics) in pkg/dyninst/testprogs/progs/sample/generics.go [358:368] injectible: [358-363], [365-365], [367-368]
 		Var: set: *github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.ImmutableSet[string] (declared at line 359, available: [360-368])
 		Scope: 360-367
 			Var: s: string (declared at line 360, available: [361-365])
-	Function: wrapBox[...] (main.wrapBox[...]) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/generics.go [193:193] injectible: [193-193]
+	Function: wrapBox[...] (main.wrapBox[...]) in pkg/dyninst/testprogs/progs/sample/generics.go [193:193] injectible: [193-193]
 		Arg: val: <T> (declared at line 192, available: [193-193])
 		Arg: ~r0: <T> (declared at line 192, available: )
 === yield 2 [final=false] ===
 Package: github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.v2
-	Function: FooV2 (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib%2ev2.FooV2) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.v2/lib.go [21:30] injectible: [21-21], [29-30]
-	Function: UseV2GenericBox (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib%2ev2.UseV2GenericBox) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.v2/lib.go [54:57] injectible: [54-54], [56-57]
+	Function: FooV2 (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib%2ev2.FooV2) in pkg/dyninst/testprogs/progs/sample/lib.v2/lib.go [21:30] injectible: [21-21], [29-30]
+	Function: UseV2GenericBox (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib%2ev2.UseV2GenericBox) in pkg/dyninst/testprogs/progs/sample/lib.v2/lib.go [54:57] injectible: [54-54], [56-57]
 		Var: b: github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.v2.V2GenericBox[int] (declared at line 55, available: )
 	Type: github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.v2.V2GenericBox[...]
 		Field: Value: <T>
-		Function: Get (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib%2ev2.V2GenericBox[...].Get) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.v2/lib.go [51:51] injectible: [51-51]
+		Function: Get (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib%2ev2.V2GenericBox[...].Get) in pkg/dyninst/testprogs/progs/sample/lib.v2/lib.go [51:51] injectible: [51-51]
 			Arg: b: <T> (declared at line 51, available: [51-51])
 			Arg: ~r0: <T> (declared at line 51, available: )
 	Type: github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.v2.V2Type
-		Function: MyMethod (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib%2ev2.(*V2Type).MyMethod) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.v2/lib.go [34:36] injectible: [34-36]
+		Function: MyMethod (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib%2ev2.(*V2Type).MyMethod) in pkg/dyninst/testprogs/progs/sample/lib.v2/lib.go [34:36] injectible: [34-36]
 			Arg: v: *github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib%2ev2.V2Type (declared at line 34, available: [34-35])
 === yield 3 [final=false] ===
 Package: github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib2
-	Function: BoxAndReduce[...] (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib2.BoxAndReduce[...]) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib2/lib2.go [58:64] injectible: [58-61], [64-64]
+	Function: BoxAndReduce[...] (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib2.BoxAndReduce[...]) in pkg/dyninst/testprogs/progs/sample/lib2/lib2.go [58:64] injectible: [58-61], [64-64]
 		Arg: items: <T> (declared at line 58, available: [58-64])
 		Arg: init: <T> (declared at line 58, available: [58-64])
 		Arg: f: <T> (declared at line 58, available: [58-64])
@@ -1548,56 +1548,56 @@ Package: github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib
 		Scope: 59-64
 			Var: i: int (declared at line 60, available: [64-64])
 			Var: item: <T> (declared at line 60, available: [60-61])
-	Function: SwapPair[...] (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib2.SwapPair[...]) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib2/lib2.go [71:73] injectible: [71-71], [73-73]
+	Function: SwapPair[...] (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib2.SwapPair[...]) in pkg/dyninst/testprogs/progs/sample/lib2/lib2.go [71:73] injectible: [71-71], [73-73]
 		Arg: k: <T> (declared at line 71, available: [71-73])
 		Arg: v: <T> (declared at line 71, available: [71-73])
 		Arg: ~r0: <T> (declared at line 71, available: )
 		Var: p: <T> (declared at line 72, available: [71-73])
-	Function: UseGenericsWithFloat64 (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib2.UseGenericsWithFloat64) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib2/lib2.go [82:106] injectible: [82-82], [85-87], [89-90], [92-93], [95-95], [99-99], [103-103], [106-106]
+	Function: UseGenericsWithFloat64 (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib2.UseGenericsWithFloat64) in pkg/dyninst/testprogs/progs/sample/lib2/lib2.go [82:106] injectible: [82-82], [85-87], [89-90], [92-93], [95-95], [99-99], [103-103], [106-106]
 		Var: w: github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib2.Wrapper[float64] (declared at line 89, available: )
 		Var: box: github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.Box[float64] (declared at line 85, available: )
-	Function: UseGenericsWithFloat64.func1 (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib2.UseGenericsWithFloat64.func1) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib2/lib2.go [96:96] injectible: [96-96]
+	Function: UseGenericsWithFloat64.func1 (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib2.UseGenericsWithFloat64.func1) in pkg/dyninst/testprogs/progs/sample/lib2/lib2.go [96:96] injectible: [96-96]
 		Arg: acc: float64 (declared at line 95, available: [96-96])
 		Arg: x: float64 (declared at line 95, available: [96-96])
 		Arg: ~r0: float64 (declared at line 95, available: )
-	Function: UseGenericsWithFloat64.func2 (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib2.UseGenericsWithFloat64.func2) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib2/lib2.go [100:100] injectible: [100-100]
+	Function: UseGenericsWithFloat64.func2 (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib2.UseGenericsWithFloat64.func2) in pkg/dyninst/testprogs/progs/sample/lib2/lib2.go [100:100] injectible: [100-100]
 		Arg: x: float64 (declared at line 99, available: [100-100])
 		Arg: ~r0: bool (declared at line 99, available: )
-	Function: UseGenericsWithFloat64.func3 (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib2.UseGenericsWithFloat64.func3) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib2/lib2.go [103:104] injectible: [103-104]
+	Function: UseGenericsWithFloat64.func3 (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib2.UseGenericsWithFloat64.func3) in pkg/dyninst/testprogs/progs/sample/lib2/lib2.go [103:104] injectible: [103-104]
 		Arg: acc: string (declared at line 103, available: [103-104])
 		Arg: x: float64 (declared at line 103, available: [103-104])
 		Arg: ~r0: string (declared at line 103, available: )
-	Function: WrapInPair[...] (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib2.WrapInPair[...]) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib2/lib2.go [48:48] injectible: [48-48]
+	Function: WrapInPair[...] (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib2.WrapInPair[...]) in pkg/dyninst/testprogs/progs/sample/lib2/lib2.go [48:48] injectible: [48-48]
 		Arg: k: <T> (declared at line 47, available: [48-48])
 		Arg: v: <T> (declared at line 47, available: [48-48])
 		Arg: ~r0: <T> (declared at line 47, available: )
 	Type: github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib2.Wrapper[...]
 		Field: Label: string
 		Field: Inner: <T>
-		Function: SetInner (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib2.(*Wrapper[...]).SetInner) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib2/lib2.go [37:39] injectible: [37-39]
+		Function: SetInner (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib2.(*Wrapper[...]).SetInner) in pkg/dyninst/testprogs/progs/sample/lib2/lib2.go [37:39] injectible: [37-39]
 			Arg: w: <T> (declared at line 37, available: [37-38])
 			Arg: val: <T> (declared at line 37, available: [37-39])
-		Function: Unwrap (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib2.Wrapper[...].Unwrap) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib2/lib2.go [30:31] injectible: [30-31]
+		Function: Unwrap (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib2.Wrapper[...].Unwrap) in pkg/dyninst/testprogs/progs/sample/lib2/lib2.go [30:31] injectible: [30-31]
 			Arg: w: <T> (declared at line 30, available: [30-31])
 			Arg: ~r0: <T> (declared at line 30, available: )
 === yield 4 [final=true] ===
 Package: github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib
-	Function: Filter[...] (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.Filter[...]) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib/lib.go [113:120] injectible: [113-113], [115-117], [120-120]
+	Function: Filter[...] (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.Filter[...]) in pkg/dyninst/testprogs/progs/sample/lib/lib.go [113:120] injectible: [113-113], [115-117], [120-120]
 		Arg: items: <T> (declared at line 113, available: [113-115])
 		Arg: pred: <T> (declared at line 113, available: [113-120])
 		Arg: ~r0: <T> (declared at line 113, available: )
 		Var: result: <T> (declared at line 114, available: [113-120])
 		Scope: 115-120
 			Var: item: <T> (declared at line 115, available: [116-120])
-	Function: Foo (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.Foo) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib/lib.go [12:14] injectible: [12-14]
-	Function: InlinedFunc (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.InlinedFunc) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib/lib.go [16:17] injectible: [17-17]
-	Function: InlinedInLaterCU (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.InlinedInLaterCU) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib/lib.go [27:28] injectible: [28-28]
-	Function: Map[...] (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.Map[...]) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib/lib.go [105:106] injectible: [105-106]
+	Function: Foo (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.Foo) in pkg/dyninst/testprogs/progs/sample/lib/lib.go [12:14] injectible: [12-14]
+	Function: InlinedFunc (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.InlinedFunc) in pkg/dyninst/testprogs/progs/sample/lib/lib.go [16:17] injectible: [17-17]
+	Function: InlinedInLaterCU (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.InlinedInLaterCU) in pkg/dyninst/testprogs/progs/sample/lib/lib.go [27:28] injectible: [28-28]
+	Function: Map[...] (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.Map[...]) in pkg/dyninst/testprogs/progs/sample/lib/lib.go [105:106] injectible: [105-106]
 		Arg: box: <T> (declared at line 105, available: [105-106])
 		Arg: f: <T> (declared at line 105, available: [105-106])
 		Arg: ~r0: <T> (declared at line 105, available: )
-	Function: NewImmutableSet[...] (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.NewImmutableSet[go.shape.string]) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib/lib.go [40:41] injectible: [41-41]
-	Function: Reduce[...] (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.Reduce[...]) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib/lib.go [126:131] injectible: [126-126], [128-129], [131-131]
+	Function: NewImmutableSet[...] (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.NewImmutableSet[go.shape.string]) in pkg/dyninst/testprogs/progs/sample/lib/lib.go [40:41] injectible: [41-41]
+	Function: Reduce[...] (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.Reduce[...]) in pkg/dyninst/testprogs/progs/sample/lib/lib.go [126:131] injectible: [126-126], [128-129], [131-131]
 		Arg: items: <T> (declared at line 126, available: [126-128])
 		Arg: init: <T> (declared at line 126, available: [126-128])
 		Arg: f: <T> (declared at line 126, available: [126-131])
@@ -1607,19 +1607,19 @@ Package: github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib
 			Var: item: <T> (declared at line 128, available: [128-129])
 	Type: github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.Box[...]
 		Field: Value: <T>
-		Function: Set (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.(*Box[...]).Set) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib/lib.go [83:85] injectible: [83-85]
+		Function: Set (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.(*Box[...]).Set) in pkg/dyninst/testprogs/progs/sample/lib/lib.go [83:85] injectible: [83-85]
 			Arg: b: <T> (declared at line 83, available: [83-85])
 			Arg: val: <T> (declared at line 83, available: [83-85])
-		Function: Get (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.Box[...].Get) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib/lib.go [76:77] injectible: [76-77]
+		Function: Get (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.Box[...].Get) in pkg/dyninst/testprogs/progs/sample/lib/lib.go [76:77] injectible: [76-77]
 			Arg: b: <T> (declared at line 76, available: [76-77])
 			Arg: ~r0: <T> (declared at line 76, available: )
 	Type: github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.ImmutableSet[...]
 		Field: items: <T>
-		Function: Contains (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.(*ImmutableSet[...]).Contains) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib/lib.go [62:63] injectible: [62-63]
+		Function: Contains (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.(*ImmutableSet[...]).Contains) in pkg/dyninst/testprogs/progs/sample/lib/lib.go [62:63] injectible: [62-63]
 			Arg: s: <T> (declared at line 62, available: [62-63])
 			Arg: item: <T> (declared at line 62, available: [62-63])
 			Arg: ~r0: bool (declared at line 62, available: )
-		Function: Insert (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.(*ImmutableSet[...]).Insert) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib/lib.go [49:56] injectible: [49-53], [55-56]
+		Function: Insert (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.(*ImmutableSet[...]).Insert) in pkg/dyninst/testprogs/progs/sample/lib/lib.go [49:56] injectible: [49-53], [55-56]
 			Arg: s: <T> (declared at line 49, available: [49-56])
 			Arg: item: <T> (declared at line 49, available: [49-56])
 			Arg: ~r0: <T> (declared at line 49, available: )
@@ -1632,6 +1632,6 @@ Package: github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib
 	Type: github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.Pair[...]
 		Field: First: <T>
 		Field: Second: <T>
-		Function: Swap (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.Pair[...].Swap) in github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib/lib.go [97:98] injectible: [97-98]
+		Function: Swap (github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.Pair[...].Swap) in pkg/dyninst/testprogs/progs/sample/lib/lib.go [97:98] injectible: [97-98]
 			Arg: p: <T> (declared at line 97, available: [97-98])
 			Arg: ~r0: <T> (declared at line 97, available: )

@@ -58,7 +58,7 @@ func (s *testEUDMExtensionMSI) TestInstallAndUninstallEUDMExtension() {
 		WithMSILogFile("install-eudm-extension.log"),
 		WithMSIArg("APIKEY="+packages.APIKey()),
 		WithMSIArg("SITE=datadoghq.com"),
-		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+consts.PipelineOCIRegistry),
+		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+packages.PipelineRegistry),
 		WithMSIArg("DD_INFRASTRUCTURE_MODE=end_user_device"),
 	))
 
@@ -98,7 +98,7 @@ func (s *testEUDMExtensionMSI) TestUpgradeEnablesEUDMExtension() {
 	s.Require().NoError(s.Installer().Install(
 		WithOption(WithInstallerURL(s.CurrentAgentVersion().MSIPackage().URL)),
 		WithMSILogFile("upgrade-enable-eudm.log"),
-		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+consts.PipelineOCIRegistry),
+		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+packages.PipelineRegistry),
 		WithMSIArg("DD_INFRASTRUCTURE_MODE=end_user_device"),
 	))
 
@@ -116,7 +116,7 @@ func (s *testEUDMExtensionMSI) TestInstallWithoutEUDMSkipsExtension() {
 		WithMSILogFile("install-no-eudm.log"),
 		WithMSIArg("APIKEY="+packages.APIKey()),
 		WithMSIArg("SITE=datadoghq.com"),
-		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+consts.PipelineOCIRegistry),
+		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+packages.PipelineRegistry),
 	))
 
 	// Assert: no eudm extension, no Chrome registration, no scheduled task

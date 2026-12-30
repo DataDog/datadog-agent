@@ -21,6 +21,7 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/common"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/windows/consts"
 	suiteasserts "github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/windows/suite-assertions"
 	windowscommon "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common"
@@ -87,7 +88,7 @@ func (s *BaseSuite) SetInstallScriptImpl(impl InstallScriptRunner) {
 
 // Daemon returns a client for the installer daemon, run through the suite's installer binary.
 func (s *BaseSuite) Daemon() *daemon.Client {
-	return daemon.NewClient(s.T, s.Env().RemoteHost, daemon.WithInstallerBinary(s.Installer().BinaryPath()), daemon.WithEnv(telemetryEnv()))
+	return daemon.NewClient(s.T, s.Env().RemoteHost, daemon.WithInstallerBinary(s.Installer().BinaryPath()), daemon.WithEnv(packages.Env()))
 }
 
 // agentExperimentOptions are the options of the agent experiment start and stop commands: the 7.65
@@ -169,12 +170,8 @@ func (s *BaseSuite) createCurrentAgent() {
 	// else, use the defaults (current pipeline)
 
 	// Get current version OCI package
-	currentOCI, err := NewPackageConfig(
-		WithName(consts.AgentPackage),
-		WithPipeline(s.Env().Environment.PipelineID()),
-		WithArtifactOverrides("CURRENT_AGENT"),
-	)
-	s.Require().NoError(err, "failed to lookup OCI package for current agent version")
+	currentOCI := packages.PipelinePackage(packages.AgentImage, s.Env().Environment.PipelineID())
+	s.Require().NoError(currentOCI.ApplyEnvOverrides("CURRENT_AGENT"), "failed to lookup OCI package for current agent version")
 
 	// Get current version MSI package
 	currentMSI, err := windowsagent.NewPackage(
@@ -209,24 +206,11 @@ func (s *BaseSuite) createStableAgent() {
 		s.stableAgent = agent
 		return
 	}
-	// else, use the defaults (last stable release)
-	agentVersion := "7.79.2"
-	agentVersionPackage := "7.79.2-1"
-	// Allow override of assertion values via environment variables
-	if val := os.Getenv("STABLE_AGENT_ASSERT_VERSION"); val != "" {
-		agentVersion = val
-	}
-	if val := os.Getenv("STABLE_AGENT_ASSERT_PACKAGE_VERSION"); val != "" {
-		agentVersionPackage = val
-	}
+	// else, use the last stable release, which the CI sets in STABLE_AGENT_*
+	agentVersion, agentVersionPackage := s.getAgentVersionVars("STABLE_AGENT")
 
-	// Get previous version OCI package
-	previousOCI, err := NewPackageConfig(
-		WithName(consts.AgentPackage),
-		WithVersion(agentVersionPackage),
-		WithArtifactOverrides("STABLE_AGENT"),
-	)
-	s.Require().NoError(err, "Failed to lookup OCI package for previous agent version")
+	previousOCI := packages.ReleasedPackage(packages.AgentImage, agentVersionPackage)
+	s.Require().NoError(previousOCI.ApplyEnvOverrides("STABLE_AGENT"), "Failed to lookup OCI package for previous agent version")
 
 	// Get previous version MSI package
 	previousMSI, err := windowsagent.NewPackage(
@@ -452,30 +436,28 @@ func (s *BaseSuite) collectInstallerLogs() {
 }
 
 // SetCatalogWithCustomPackage sets the catalog with a custom package
-// and returns the package config created from the opts.
-func (s *BaseSuite) SetCatalogWithCustomPackage(opts ...PackageOption) (TestPackageConfig, error) {
-	packageConfig, err := NewPackageConfig(opts...)
-	s.Require().NoError(err)
-	packageConfig, err = CreatePackageSourceIfLocal(s.Env().RemoteHost, packageConfig)
+// and returns it, with its URL pointing at the host when the package is local.
+func (s *BaseSuite) SetCatalogWithCustomPackage(pkg packages.Package) (packages.Package, error) {
+	pkg, err := CreatePackageSourceIfLocal(s.Env().RemoteHost, pkg)
 	s.Require().NoError(err)
 
 	// Set catalog so daemon can find the package
 	err = s.Daemon().SetCatalog(daemon.Catalog{
 		Packages: []daemon.PackageEntry{
 			{
-				Package: packageConfig.Name,
-				Version: packageConfig.Version,
-				URL:     packageConfig.URL(),
+				Package: consts.AgentPackage,
+				Version: pkg.Version,
+				URL:     pkg.URL(),
 			},
 		},
 	})
-	return packageConfig, err
+	return pkg, err
 }
 
-func (s *BaseSuite) startExperimentWithCustomPackage(opts ...PackageOption) error {
-	packageConfig, err := s.SetCatalogWithCustomPackage(opts...)
+func (s *BaseSuite) startExperimentWithCustomPackage(pkg packages.Package) error {
+	pkg, err := s.SetCatalogWithCustomPackage(pkg)
 	s.Require().NoError(err)
-	return s.startAgentExperiment(packageConfig.Version)
+	return s.startAgentExperiment(pkg.Version)
 }
 
 // startAgentExperiment starts an agent experiment, with the start-installer-experiment command
@@ -494,9 +476,7 @@ func (s *BaseSuite) startAgentExperiment(version string) error {
 }
 
 func (s *BaseSuite) startExperimentPreviousVersion() error {
-	return s.startExperimentWithCustomPackage(WithName(consts.AgentPackage),
-		WithPackage(s.StableAgentVersion().OCIPackage()),
-	)
+	return s.startExperimentWithCustomPackage(s.StableAgentVersion().OCIPackage())
 }
 
 // MustStartExperimentPreviousVersion starts an experiment with the previous version of the Agent
@@ -529,9 +509,7 @@ func (s *BaseSuite) MustStartExperimentPreviousVersion() {
 
 // StartExperimentCurrentVersion starts an experiment of current agent version
 func (s *BaseSuite) StartExperimentCurrentVersion() error {
-	return s.startExperimentWithCustomPackage(WithName(consts.AgentPackage),
-		WithPackage(s.CurrentAgentVersion().OCIPackage()),
-	)
+	return s.startExperimentWithCustomPackage(s.CurrentAgentVersion().OCIPackage())
 }
 
 const (

@@ -26,6 +26,7 @@ import (
 
 	remoteagentregistry "github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/def"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
+	"github.com/DataDog/datadog-agent/pkg/proto/pbgo/healthprovider"
 )
 
 type remoteAgentServiceName = string
@@ -56,6 +57,7 @@ type remoteAgentClient struct {
 	// gRPC relative
 	pb.FlareProviderClient
 	pb.StatusProviderClient
+	healthprovider.ProviderClient
 	pb.TelemetryProviderClient
 	pb.RemoteCommandProviderClient
 	// services are the capabilities advertised at registration. The registry uses them to avoid invoking an RPC that
@@ -88,17 +90,16 @@ func (ra *remoteAgentRegistry) newRemoteAgentClient(registration *remoteagentreg
 	}
 
 	client := &remoteAgentClient{
-		RegisteredAgent: remoteagentregistry.RegisteredAgent{
-			Flavor:               registration.AgentFlavor,
-			DisplayName:          registration.AgentDisplayName,
-			SanitizedDisplayName: sanitizedDisplayName,
-			PID:                  registration.AgentPID,
-			ProcessInstanceID:    registration.ProcessInstanceID,
-			LastSeen:             time.Now(),
-			SessionID:            uuid.New().String(),
-		},
+		Flavor:               registration.AgentFlavor,
+		DisplayName:          registration.AgentDisplayName,
+		SanitizedDisplayName: sanitizedDisplayName,
+		PID:                  registration.AgentPID,
+		ProcessInstanceID:    registration.ProcessInstanceID,
+		LastSeen:             time.Now(),
+		SessionID:            uuid.New().String(),
 		// gRPC relative
 		conn:                        conn,
+		ProviderClient:              healthprovider.NewProviderClient(conn),
 		StatusProviderClient:        pb.NewStatusProviderClient(conn),
 		FlareProviderClient:         pb.NewFlareProviderClient(conn),
 		TelemetryProviderClient:     pb.NewTelemetryProviderClient(conn),
@@ -254,7 +255,11 @@ func callAgentsForServiceFiltered[PbType any, StructuredType any](
 
 	registry.agentMapMu.Lock()
 
-	filteredAgents := []*remoteAgentClient{}
+	type target struct {
+		client *remoteAgentClient
+		agent  remoteagentregistry.RegisteredAgent
+	}
+	filteredAgents := []target{}
 
 	for _, remoteAgent := range registry.agentMap {
 		// Skip the remoteAgent if the service is not implemented.
@@ -264,8 +269,10 @@ func callAgentsForServiceFiltered[PbType any, StructuredType any](
 		if agentFilter != nil && !agentFilter(remoteAgent.RegisteredAgent) {
 			continue
 		}
-		filteredAgents = append(filteredAgents, remoteAgent)
+		filteredAgents = append(filteredAgents, target{client: remoteAgent, agent: remoteAgent.RegisteredAgent})
 	}
+
+	registry.agentMapMu.Unlock()
 
 	agentsLen := len(filteredAgents)
 	resultSlice := make([]StructuredType, 0, agentsLen)
@@ -273,7 +280,6 @@ func callAgentsForServiceFiltered[PbType any, StructuredType any](
 
 	// Return early if we have no registered remote agents.
 	if agentsLen == 0 {
-		registry.agentMapMu.Unlock()
 		return resultSlice
 	}
 
@@ -283,11 +289,8 @@ func callAgentsForServiceFiltered[PbType any, StructuredType any](
 	defer cancel()
 
 	wg.Add(agentsLen)
-	for _, remoteAgent := range filteredAgents {
-		// Snapshot the RegisteredAgent value under the lock so the goroutines
-		// don't race with RefreshRemoteAgent writing LastSeen. The gRPC
-		// client methods on remoteAgent use the conn, not RegisteredAgent.
-		registeredAgent := remoteAgent.RegisteredAgent
+	for _, target := range filteredAgents {
+		remoteAgent, registeredAgent := target.client, target.agent
 		go func() {
 			start := time.Now()
 			defer func() {
@@ -328,8 +331,6 @@ func callAgentsForServiceFiltered[PbType any, StructuredType any](
 			resultLock.Unlock()
 		}()
 	}
-
-	registry.agentMapMu.Unlock()
 
 	wg.Wait()
 

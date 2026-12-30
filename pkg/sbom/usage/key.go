@@ -87,10 +87,10 @@ func gemSpec(p string) (string, bool) {
 		}
 		end = i
 	}
-	if i := strings.LastIndex(p, "/extensions/"); i >= 0 {
-		parts := strings.SplitN(p[i+len("/extensions/"):], "/", 4)
+	if gemHome, extensionPath, ok := strings.CutLast(p, "/extensions/"); ok {
+		parts := strings.SplitN(extensionPath, "/", 4)
 		if len(parts) == 4 && parts[3] != "" && strings.Contains(parts[2], "-") {
-			return p[:i] + "/specifications/" + parts[2] + ".gemspec", true
+			return gemHome + "/specifications/" + parts[2] + ".gemspec", true
 		}
 	}
 	return "", false

@@ -75,14 +75,15 @@
 // _ASSERT_PACKAGE_VERSION is the url-safe package version, used for Fleet status assertions.
 // This assertion is currently a "contains" check, so it can be shortened for convenience.
 //
-// _PIPELINE and _SOURCE_VERSION are resolution variables that tell WithArtifactOverrides how to
+// _PIPELINE and _SOURCE_VERSION are resolution variables that tell the artifact overrides how to
 // find the package. They are mutually exclusive. _PIPELINE resolves from S3/pipeline OCI registry,
 // _SOURCE_VERSION resolves from installers_v2.json/stable OCI registry.
 //
 // # Stable Agent ("last stable") Configuration
 //
 // The stable agent version used in upgrade tests is configured via STABLE_AGENT_* environment
-// variables.
+// variables. There is no default: suites that don't pin their own stable version fail when
+// STABLE_AGENT_ASSERT_VERSION is unset.
 //
 // Resolution variables (mutually exclusive, auto-resolve both MSI and OCI):
 //
@@ -99,10 +100,10 @@
 //	STABLE_AGENT_MSI_URL, STABLE_AGENT_MSI_PIPELINE, STABLE_AGENT_MSI_VERSION,
 //	STABLE_AGENT_MSI_CHANNEL, STABLE_AGENT_MSI_FLAVOR, STABLE_AGENT_MSI_PRODUCT, STABLE_AGENT_MSI_ARCH
 //
-// OCI-specific overrides (see WithArtifactOverrides in this package):
+// OCI-specific overrides (see packages.Package.ApplyEnvOverrides in fleet/framework/packages):
 //
 //	STABLE_AGENT_OCI_URL, STABLE_AGENT_OCI_PIPELINE, STABLE_AGENT_OCI_VERSION,
-//	STABLE_AGENT_OCI_REGISTRY, STABLE_AGENT_OCI_AUTH
+//	STABLE_AGENT_OCI_REGISTRY
 //
 // # Building Local Artifacts
 //
@@ -168,11 +169,11 @@
 //	CURRENT_AGENT_MSI_URL="file:///path/to/agent.msi"
 //	STABLE_AGENT_OCI_URL="file:///path/to/oci/package.tar"
 //
-// See `WithArtifactOverrides()` / `WithDevEnvOverrides()` here for more OCI options
-// and in `common/agent/` for more MSI options.
+// See `ApplyEnvOverrides()` / `ApplyDevEnvOverrides()` in fleet/framework/packages for more OCI
+// options and `WithArtifactOverrides()` / `WithDevEnvOverrides()` in `common/agent/` for more MSI options.
 //
-// WithArtifactOverrides always applies overrides (for CI flows).
-// WithDevEnvOverrides skips overrides when CI is set (for pinned-version tests).
+// The artifact overrides always apply (for CI flows); the dev-env overrides are skipped when CI is
+// set (for pinned-version tests).
 //
 // # Contents Overview
 //

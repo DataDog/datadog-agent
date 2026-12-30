@@ -37,7 +37,7 @@ var sysfsSeeds = []string{
 func requireFiniteReadings(t *testing.T, m Metrics) {
 	v := reflect.ValueOf(m)
 	for i := range v.NumField() {
-		r, ok := v.Field(i).Interface().(Reading)
+		r, ok := reflect.TypeAssert[Reading](v.Field(i))
 		if !ok || !r.Valid {
 			continue
 		}

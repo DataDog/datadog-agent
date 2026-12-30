@@ -9,33 +9,43 @@
     BAZEL_PACKAGE_FLAGS: ""
     BAZEL_PACKAGE_TARGETS: ""
     BAZEL_PACKAGE_REQUIRED_FILES: ""
+    BAZEL_PACKAGE_SUSE_DIR: ""
+    BAZEL_PACKAGE_SUSE_TARGETS: ""
   script:
+    - !reference [.bazel:setup_release_flags]
     - PACKAGE_VERSION="$(dda inv -- agent.version --url-safe)" || exit $?
     - export PACKAGE_VERSION
     - if [ "${E2E_COVERAGE_PIPELINE:-}" = "true" ]; then BAZEL_PACKAGE_FLAGS="$BAZEL_PACKAGE_FLAGS --config=e2e-coverage"; fi
-    - bazel build --//:install_stripped_binaries --//bazel/rules/ebpf:package_minimized_btfs $BAZEL_PACKAGE_FLAGS $BAZEL_PACKAGE_TARGETS
-    - mkdir -p "$BAZEL_PACKAGE_DIR"
-    - EXECUTION_ROOT="$(bazel info execution_root)"
-    - PACKAGE_FILES="$(bazel cquery --//:install_stripped_binaries --//bazel/rules/ebpf:package_minimized_btfs $BAZEL_PACKAGE_FLAGS --output=files "set($BAZEL_PACKAGE_TARGETS)")" || exit $?
-    - |
-      for file in $PACKAGE_FILES; do
-        case "$file" in
-          *.deb|*.rpm) ln -L "$EXECUTION_ROOT/$file" "$BAZEL_PACKAGE_DIR/" ;;
-          *) echo "Unexpected output from a package target: $file" >&2; exit 1 ;;
-        esac
-      done
     - !reference [.log_dd_pkg_version]
-    - dd-pkg lint "$BAZEL_PACKAGE_DIR"/*
     - |
-      if [ -n "$BAZEL_PACKAGE_REQUIRED_FILES" ]; then
-        for pkg in "$BAZEL_PACKAGE_DIR"/*; do
-          case "${pkg##*/}" in
-            *-dbg[_-]*) ;;
-            *) dd-pkg check-files --required-files "$BAZEL_PACKAGE_REQUIRED_FILES-${pkg##*.}.txt" "$pkg" || exit $? ;;
+      bazel_package() {
+        local dir="$1" flags="$2" targets="$3" execution_root package_files file pkg
+        bazel build --//:install_stripped_binaries --//bazel/rules/ebpf:package_minimized_btfs $BAZEL_FLAGS $flags $targets || exit $?
+        mkdir -p "$dir"
+        execution_root="$(bazel info execution_root)" || exit $?
+        package_files="$(bazel cquery --//:install_stripped_binaries --//bazel/rules/ebpf:package_minimized_btfs $BAZEL_FLAGS $flags --output=files "set($targets)")" || exit $?
+        for file in $package_files; do
+          case "$file" in
+            *.deb|*.rpm) ln -L "$execution_root/$file" "$dir/" || exit $? ;;
+            *) echo "Unexpected output from a package target: $file" >&2; exit 1 ;;
           esac
         done
+        dd-pkg lint "$dir"/* || exit $?
+        if [ -n "$BAZEL_PACKAGE_REQUIRED_FILES" ]; then
+          for pkg in "$dir"/*; do
+            case "${pkg##*/}" in
+              *-dbg[_-]*) ;;
+              *) dd-pkg check-files --required-files "$BAZEL_PACKAGE_REQUIRED_FILES-${pkg##*.}.txt" "$pkg" || exit $? ;;
+            esac
+          done
+        fi
+        dd-pkg sign --key-id "${PIPELINE_KEY_ALIAS}" "$dir" || exit $?
+      }
+    - bazel_package "$BAZEL_PACKAGE_DIR" "$BAZEL_PACKAGE_FLAGS" "$BAZEL_PACKAGE_TARGETS"
+    - |
+      if [ -n "$BAZEL_PACKAGE_SUSE_TARGETS" ]; then
+        bazel_package "$BAZEL_PACKAGE_SUSE_DIR" "$BAZEL_PACKAGE_FLAGS --//packages/agent:host_distribution=suse" "$BAZEL_PACKAGE_SUSE_TARGETS"
       fi
-    - dd-pkg sign --key-id "${PIPELINE_KEY_ALIAS}" "$BAZEL_PACKAGE_DIR"
   artifacts:
     when: always
     expire_in: 2 weeks
@@ -74,28 +84,37 @@ bazel:package:fips:linux-amd64:
 
 .bazel:package:iot:
   extends: .bazel:package
+  rules:
+    - when: on_success
   variables:
+    BAZEL_PACKAGE_DIR: omnibus/pkg
     BAZEL_PACKAGE_FLAGS: "--//packages/agent:flavor=iot"
     BAZEL_PACKAGE_TARGETS: "//packages/iot:debian //packages/iot:debian_dbg //packages/iot:rpm //packages/iot:rpm_dbg"
     BAZEL_PACKAGE_REQUIRED_FILES: test/required_files/iot-agent
 
-bazel:package:iot:linux-amd64:
+iot-agent-x64:
   extends: [.bazel:runner:linux-amd64, .bazel:package:iot]
+  after_script:
+    - !reference [.static_quality_gate_package]
+  artifacts:
+    paths:
+      - $BAZEL_PACKAGE_DIR/
+      - $BAZEL_PACKAGE_SUSE_DIR/
+      - !reference [.static_quality_gate_report_path]
+  variables:
+    BAZEL_PACKAGE_SUSE_DIR: omnibus/suse/pkg
+    BAZEL_PACKAGE_SUSE_TARGETS: "//packages/iot:rpm //packages/iot:rpm_dbg"
+    DD_PROJECT: iot-agent
+    PACKAGE_ARCH: amd64
+    STATIC_QUALITY_GATE_NAME: "static_quality_gate_iot_agent_deb_amd64"
 
-bazel:package:iot:linux-arm64:
+iot-agent-arm64:
   extends: [.bazel:runner:linux-arm64, .bazel:package:iot]
 
-bazel:package:iot:linux-armhf:
+iot-agent-armhf:
   extends: [.bazel:runner:linux-arm64, .bazel:package:iot]
   variables:
     BAZEL_PACKAGE_FLAGS: "--//packages/agent:flavor=iot --platforms=//bazel/platforms:linux_armv7"
-
-bazel:package:iot:suse-amd64:
-  extends: [.bazel:runner:linux-amd64, .bazel:package:iot]
-  variables:
-    BAZEL_PACKAGE_DIR: bazel-packages/suse
-    BAZEL_PACKAGE_FLAGS: "--//packages/agent:flavor=iot --//packages/agent:host_distribution=suse"
-    BAZEL_PACKAGE_TARGETS: "//packages/iot:rpm //packages/iot:rpm_dbg"
 
 bazel:package:heroku:linux-amd64:
   extends: [.bazel:runner:linux-amd64, .bazel:package]
@@ -125,7 +144,7 @@ bazel:package:dogstatsd:suse-amd64:
 .bazel:package:ddot:
   extends: .bazel:package
   variables:
-    BAZEL_PACKAGE_TARGETS: "//packages/ddot:debian //packages/ddot:rpm"
+    BAZEL_PACKAGE_TARGETS: "//packages/ddot:debian //packages/ddot:debian_dbg //packages/ddot:rpm //packages/ddot:rpm_dbg"
 
 bazel:package:ddot:linux-amd64:
   extends: [.bazel:runner:linux-amd64, .bazel:package:ddot]

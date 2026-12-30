@@ -8,6 +8,7 @@
 package profile
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func Test_DefaultProfiles_Running(t *testing.T) {
@@ -103,6 +105,18 @@ func Test_DefaultProfiles_Running(t *testing.T) {
 			expectedExtractedMetadata: &ExtractedMetadata{
 				Timestamp: 1491873902,
 			},
+		},
+		{
+			name:                      "UniFi",
+			profile:                   DefaultProfile(t, ProfileUniFi),
+			fixture:                   loadFixture(ProfileUniFi, "running"),
+			expectedExtractedMetadata: &ExtractedMetadata{},
+		},
+		{
+			name:                      "UniFi OS",
+			profile:                   DefaultProfile(t, ProfileUniFiOS),
+			fixture:                   loadFixture(ProfileUniFiOS, "running"),
+			expectedExtractedMetadata: &ExtractedMetadata{},
 		},
 	}
 	for _, tt := range tests {
@@ -215,6 +229,165 @@ func Test_TMOSCommandReadsCommonAndPartitions(t *testing.T) {
 		assert.Error(t, err)
 		assert.Equal(t, "common\n", out)
 	})
+}
+
+const (
+	sampleUniFiOSVerify = `Device information summary:
+        Subsystem ID: ea15
+              Family: UniFi Dream Machine (UDM)
+               Model: UniFi Dream Machine Pro (UDM-Pro)
+ Default MAC address: 00:11:22:33:44:55
+Default IPv4 address: 127.0.0.1
+            Firmware: 6.0.19 (6.0.19)
+`
+	sampleUniFiUSWVerify = `Model:       USW-24-PoE
+Version:     7.6.11.17272
+MAC Address: 00:11:22:33:44:56
+IP Address:  192.168.1.76
+Hostname:    USW-24-PoE
+Uptime:      2103633 seconds
+NTP:         Synchronized
+
+Status:      Connected (http://192.168.1.1:8080/inform)
+`
+	sampleUniFiU7OutdoorVerify = `Model:       U7-Outdoor
+Version:     8.8.16.20189
+MAC Address: 00:11:22:33:44:57
+IP Address:  192.168.1.77
+Hostname:    U7-Outdoor
+Uptime:      450120 seconds
+NTP:         Synchronized
+
+Status:      Connected (http://192.168.1.1:8080/inform)
+`
+	sampleUniFiU7ProXGVerify = `Model:       U7-Pro-XG
+Version:     8.8.16.20189
+MAC Address: 00:11:22:33:44:58
+IP Address:  192.168.1.78
+Hostname:    U7-Pro-XG
+Uptime:      450120 seconds
+NTP:         Synchronized
+
+Status:      Connected (http://192.168.1.1:8080/inform)
+`
+)
+
+func Test_UniFiOSValidators(t *testing.T) {
+	p := DefaultProfile(t, ProfileUniFiOS)
+	assert.Nil(t, p.Commands.GetStartup)
+	assert.False(t, p.Commands.CanPush())
+
+	t.Run("Verify", func(t *testing.T) {
+		v := p.Commands.Verify.Validator
+		assert.NoError(t, v.Validate(sampleUniFiOSVerify))
+		assert.NoError(t, v.Validate("Device information summary:\n  Model: UniFi Cloud Gateway Ultra\n"))
+		assert.Error(t, v.Validate(sampleUniFiOSVerify+"sh: ubnt-device-info: Permission denied\n"))
+		assert.Error(t, v.Validate("sh: ubnt-device-info: not found\n"))
+		assert.Error(t, v.Validate("ash: ubnt-device-info: not found\n"))
+		assert.Error(t, v.Validate("Permission denied\n"))
+		assert.Error(t, v.Validate("Device information summary:\n  Model: EdgeRouter Pro\n"))
+		assert.Error(t, v.Validate(sampleUniFiUSWVerify))
+		assert.Error(t, v.Validate(""))
+	})
+
+	t.Run("GetRunning", func(t *testing.T) {
+		v := p.Commands.GetRunning.Validator
+		fixture := loadFixture(ProfileUniFiOS, "running")
+		assert.NoError(t, v.Validate(string(fixture.Initial)))
+		// User-defined JSON string values containing shell-error phrases must pass.
+		assert.NoError(t, v.Validate(`{"interfaces":[],"services":{"firewall":{"description":"Permission denied","name":"No such file or directory"}},"versionFormat":"2"}`+"\n"))
+		assert.Error(t, v.Validate("cat: /data/udapi-config/ubios-udapi-server/ubios-udapi-server.state: No such file or directory\n"))
+		assert.Error(t, v.Validate("cat: /data/udapi-config/ubios-udapi-server/ubios-udapi-server.state: Permission denied\n"))
+		assert.Error(t, v.Validate("cat: can't open '/data/udapi-config/ubios-udapi-server/ubios-udapi-server.state': Permission denied\n"))
+		// Shell/cat diagnostic mixed with otherwise valid stdout must still fail.
+		assert.Error(t, v.Validate(string(fixture.Initial)+"cat: /data/udapi-config/ubios-udapi-server/ubios-udapi-server.state: Permission denied\n"))
+		assert.Error(t, v.Validate("{}\n"))
+		assert.Error(t, v.Validate(""))
+	})
+}
+
+func Test_UniFiValidators(t *testing.T) {
+	p := DefaultProfile(t, ProfileUniFi)
+	assert.Nil(t, p.Commands.GetStartup)
+	assert.False(t, p.Commands.CanPush())
+
+	t.Run("Verify", func(t *testing.T) {
+		v := p.Commands.Verify.Validator
+		assert.NoError(t, v.Validate(sampleUniFiUSWVerify))
+		assert.NoError(t, v.Validate(sampleUniFiU7OutdoorVerify))
+		assert.NoError(t, v.Validate(sampleUniFiU7ProXGVerify))
+		assert.NoError(t, v.Validate("Model: USW-24-PoE\nVersion: 7.6.11.17272\nMAC Address: 00:11:22:33:44:56\nHostname: Not-Found-SW1\nStatus: Connected (http://192.168.1.1:8080/inform)\n"))
+		assert.Error(t, v.Validate(sampleUniFiUSWVerify+"sh: mca-cli-op: Permission denied\n"))
+		assert.Error(t, v.Validate("sh: info: not found\n"))
+		assert.Error(t, v.Validate("ash: info: not found\n"))
+		assert.Error(t, v.Validate("sh: mca-cli-op: not found\n"))
+		assert.Error(t, v.Validate("Permission denied\n"))
+		assert.Error(t, v.Validate(sampleUniFiOSVerify))
+		assert.Error(t, v.Validate(""))
+	})
+
+	t.Run("GetRunning", func(t *testing.T) {
+		v := p.Commands.GetRunning.Validator
+		fixture := loadFixture(ProfileUniFi, "running")
+		assert.NoError(t, v.Validate(string(fixture.Initial)))
+		// User-defined values containing shell-error phrases must pass.
+		assert.NoError(t, v.Validate("unifi.version=7.6.11\naaa.1.ssid=Permission Denied\naaa.2.ssid=No such file or directory\n"))
+		assert.Error(t, v.Validate("cat: /tmp/system.cfg: No such file or directory\n"))
+		assert.Error(t, v.Validate("cat: can't open '/tmp/system.cfg': No such file or directory\n"))
+		assert.Error(t, v.Validate("cat: /tmp/system.cfg: Permission denied\n"))
+		// Shell/cat diagnostic mixed with otherwise valid stdout must still fail.
+		assert.Error(t, v.Validate("unifi.version=7.6.11\ncat: /tmp/system.cfg: Permission denied\n"))
+		assert.Error(t, v.Validate("not a system.cfg\n"))
+		assert.Error(t, v.Validate(""))
+	})
+}
+
+func Test_UniFiOSRedactionPreservesValidJSON(t *testing.T) {
+	p := DefaultProfile(t, ProfileUniFiOS)
+	fixture := loadFixture(ProfileUniFiOS, "running")
+
+	result, err := p.ProcessConfig(fixture.Initial)
+	require.NoError(t, err)
+	assert.True(t, json.Valid(result.Redacted), "redacted UniFi OS state must remain valid JSON")
+
+	// Verify sibling secret-key names, non-secret lookalikes, escaped quotes,
+	// and the intentional nested escaped-JSON boundary.
+	raw := []byte(`{"password":"my\"secret\\pass","passwd":"p1","secretKey":"s1","clientSecret":"s2","accessToken":"t1","refreshToken":"t2","wireguardPrivateKey":"w1","communityName":"c1","snmpCommunity":"c2","private_key":"k1","authKey":"a1","privKey":"pr1","publicKey":"pub123","keychain":"default","secret":"","note":"literal \"password\": \"not-a-nested-field\""}`)
+	redacted, err := Redact(raw, p.Redactions)
+	require.NoError(t, err)
+	assert.True(t, json.Valid(redacted))
+	assert.Equal(t, `{"password":"<secret hidden>","passwd":"<secret hidden>","secretKey":"<secret hidden>","clientSecret":"<secret hidden>","accessToken":"<secret hidden>","refreshToken":"<secret hidden>","wireguardPrivateKey":"<secret hidden>","communityName":"<secret hidden>","snmpCommunity":"<secret hidden>","private_key":"<secret hidden>","authKey":"<secret hidden>","privKey":"<secret hidden>","publicKey":"pub123","keychain":"default","secret":"","note":"literal \"password\": \"not-a-nested-field\""}`, string(redacted))
+
+	// Verify multiline JSON formatting where a secret key and value span a newline.
+	multilineRaw := []byte(`{
+  "password":
+    "sensitive-value",
+  "token"
+  :
+    "multiline-token",
+  "publicKey":
+    "pub123",
+  "secret":
+    "",
+  "note":
+    "literal \"password\": \"not-a-nested-field\""
+}`)
+	multilineRedacted, err := Redact(multilineRaw, p.Redactions)
+	require.NoError(t, err)
+	assert.True(t, json.Valid(multilineRedacted), "multiline redacted UniFi OS JSON must remain valid JSON")
+	assert.Equal(t, `{
+  "password":
+    "<secret hidden>",
+  "token"
+  :
+    "<secret hidden>",
+  "publicKey":
+    "pub123",
+  "secret":
+    "",
+  "note":
+    "literal \"password\": \"not-a-nested-field\""
+}`, string(multilineRedacted))
 }
 
 func Test_DefaultProfiles_Startup(t *testing.T) {

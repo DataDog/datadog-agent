@@ -183,7 +183,7 @@ func TestProfilingEndpoints(t *testing.T) {
 		// endpoint must be deterministic across runs so behaviour does not
 		// depend on Go's map iteration order. Run several times to make a
 		// non-deterministic order detectable.
-		for i := 0; i < 10; i++ {
+		for range 10 {
 			cfg := config.New()
 			cfg.Endpoints[0].APIKey = "main_api_key"
 			cfg.ProfilingProxy = config.ProfilingProxyConfig{
@@ -482,9 +482,9 @@ func TestProfileProxyMultipleEndpointsEmptyBody(t *testing.T) {
 }
 
 func TestHandleProxyErrorLogging(t *testing.T) {
-	canceledCtx, cancel := context.WithCancel(context.Background())
+	canceledCtx, cancel := context.WithCancel(t.Context())
 	cancel()
-	expiredCtx, cancelExpired := context.WithTimeout(context.Background(), -time.Second)
+	expiredCtx, cancelExpired := context.WithTimeout(t.Context(), -time.Second)
 	defer cancelExpired()
 
 	for _, tt := range []struct {
@@ -526,7 +526,7 @@ func TestHandleProxyErrorLogging(t *testing.T) {
 		},
 		{
 			name:       "canceled error with live request",
-			ctx:        context.Background(),
+			ctx:        t.Context(),
 			body:       "body",
 			err:        context.Canceled,
 			wantStatus: http.StatusServiceUnavailable,
@@ -534,7 +534,7 @@ func TestHandleProxyErrorLogging(t *testing.T) {
 		},
 		{
 			name:       "transport error",
-			ctx:        context.Background(),
+			ctx:        t.Context(),
 			body:       "body",
 			chunked:    true,
 			err:        errors.New("boom"),

@@ -97,8 +97,8 @@ func TestBuildDockerLayerPaths(t *testing.T) {
 func TestScanDockerImageWithoutGraphDriver(t *testing.T) {
 	const id = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
 	imgMeta := &workloadmeta.ContainerImageMetadata{
-		EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindContainerImageMetadata, ID: id},
-		EntityMeta: workloadmeta.EntityMeta{Name: "alpine:3.20"},
+		Kind: workloadmeta.KindContainerImageMetadata, ID: id,
+		Name: "alpine:3.20",
 	}
 	cl := imageClient{inspect: dimage.InspectResponse{
 		ID: id,
@@ -118,7 +118,7 @@ func TestScanDockerImageWithoutGraphDriver(t *testing.T) {
 func TestConvertDockerImageTempFileError(t *testing.T) {
 	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
 	imgMeta := &workloadmeta.ContainerImageMetadata{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainerImageMetadata, ID: "sha256:3333333333333333333333333333333333333333333333333333333333333333"},
+		Kind: workloadmeta.KindContainerImageMetadata, ID: "sha256:3333333333333333333333333333333333333333333333333333333333333333",
 	}
 
 	_, cleanup, err := convertDockerImage(t.Context(), imageClient{}, imgMeta, sbom.ScanOptions{})
@@ -144,7 +144,7 @@ func TestDirectScanMismatchedHistory(t *testing.T) {
 	var exports int
 	img := mismatchedImage(&exports)
 	imgMeta := &workloadmeta.ContainerImageMetadata{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainerImageMetadata, ID: img.inspect.ID},
+		Kind: workloadmeta.KindContainerImageMetadata, ID: img.inspect.ID,
 	}
 	layers := []ftypes.LayerPath{
 		{DiffID: img.inspect.RootFS.Layers[0], Path: base},
@@ -173,8 +173,8 @@ func TestScanDockerImageUnreadableLayer(t *testing.T) {
 	inspect.ID = id
 	cl := imageClient{inspect: inspect}
 	imgMeta := &workloadmeta.ContainerImageMetadata{
-		EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindContainerImageMetadata, ID: id},
-		EntityMeta: workloadmeta.EntityMeta{Name: "alpine:3.20"},
+		Kind: workloadmeta.KindContainerImageMetadata, ID: id,
+		Name: "alpine:3.20",
 	}
 	opts := sbom.ScanOptions{OverlayFsScan: true, CheckDiskUsage: true, Analyzers: []string{OSAnalyzers}}
 	c := NewCollectorForCLI()

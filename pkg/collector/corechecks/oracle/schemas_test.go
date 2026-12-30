@@ -117,6 +117,277 @@ func newSchemaCheck(t *testing.T) (Check, *sqlx.DB, sqlmock.Sqlmock, func()) {
 	return c, sqlxDB, dbMock, func() { db.Close() }
 }
 
+func TestSchemaServicesMatchContainers(t *testing.T) {
+	for _, instance := range []struct {
+		cdb  string
+		port int
+	}{{"sales", 1521}, {"orders", 1522}} {
+		t.Run(instance.cdb, func(t *testing.T) {
+			c, _, mock, cleanup := newSchemaCheck(t)
+			defer cleanup()
+			c.cdbName = instance.cdb
+			c.config.Server, c.config.Port, c.config.ServiceName = "listener.example", instance.port, "agent"
+			c.dbHostname = "reported-host"
+			mock.MatchExpectationsInOrder(false)
+			mock.ExpectQuery(regexp.QuoteMeta(containerNamesQuery)).WillReturnRows(
+				sqlmock.NewRows([]string{"CON_ID", "NAME"}).AddRow(1, "CDB$ROOT").AddRow(3, "APP_PDB").AddRow(4, "OTHER_PDB"))
+			mock.ExpectQuery(regexp.QuoteMeta(schemaConnectionQuery)).WillReturnRows(
+				sqlmock.NewRows([]string{"SERVICE_NAME", "CON_ID", "CON_NAME"}).AddRow("agent.example", 1, "CDB$ROOT"))
+			mock.ExpectQuery(regexp.QuoteMeta(schemaServicesQuery)).WillReturnRows(
+				sqlmock.NewRows([]string{"CON_ID", "NAME", "NETWORK_NAME"}).
+					AddRow(1, "agent", "agent.example").
+					AddRow(3, "airflow", "airflow.example").
+					AddRow(3, "reporting", "reporting.example").
+					AddRow(4, "internal", nil).
+					AddRow(99, "excluded", "excluded.example")).RowsWillBeClosed()
+			mock.ExpectQuery("cdb_users").WillReturnRows(sqlmock.NewRows([]string{"CON_ID", "USERNAME", "USER_ID"}))
+			for _, id := range []int64{1, 3, 4} {
+				expectSchemaContainerAvailable(mock, id)
+			}
+			var payloads [][]byte
+			c.schemaEmitter = func(payload []byte) { payloads = append(payloads, payload) }
+			require.NoError(t, c.SchemaCollection())
+			require.Len(t, payloads, 4)
+			var inventory schemaServicesEvent
+			require.NoError(t, json.Unmarshal(payloads[0], &inventory))
+			require.Equal(t, "oracle_services", inventory.Kind)
+			require.Equal(t, "reported-host", inventory.Host)
+			require.Equal(t, instance.cdb, inventory.CDBName)
+			require.Equal(t, &schemaConnectionInfo{
+				Host: "listener.example", Port: instance.port, ConfiguredService: "agent", ServiceName: "agent.example",
+				ContainerID: "1", ContainerName: instance.cdb + ".CDB$ROOT",
+			}, inventory.Connection)
+			require.Equal(t, []schemaServiceContainer{
+				{ID: "1", Name: instance.cdb + ".CDB$ROOT", Services: []schemaService{{Name: "agent", NetworkName: "agent.example"}}},
+				{ID: "3", Name: instance.cdb + ".APP_PDB", Services: []schemaService{{Name: "airflow", NetworkName: "airflow.example"}, {Name: "reporting", NetworkName: "reporting.example"}}},
+				{ID: "4", Name: instance.cdb + ".OTHER_PDB", Services: []schemaService{{Name: "internal"}}},
+			}, inventory.Metadata)
+			for _, payload := range payloads[1:] {
+				var event map[string]any
+				require.NoError(t, json.Unmarshal(payload, &event))
+				require.Equal(t, "oracle_databases", event["kind"])
+				require.NotContains(t, event, "connection")
+				require.NotContains(t, event["metadata"].([]any)[0], "services")
+				require.EqualValues(t, 1, event["collection_payloads_count"])
+			}
+			require.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
+}
+
+func TestSchemaServicesUnavailablePreservesCollection(t *testing.T) {
+	for _, scenario := range []string{"empty", "PDB hidden", "connection permission", "connection timeout", "connection empty", "permission", "timeout", "scan", "rows"} {
+		t.Run(scenario, func(t *testing.T) {
+			c, _, mock, cleanup := newSchemaCheck(t)
+			defer cleanup()
+			mock.ExpectQuery(regexp.QuoteMeta(containerNamesQuery)).WillReturnRows(
+				sqlmock.NewRows([]string{"CON_ID", "NAME"}).AddRow(3, "APP_PDB"))
+			connection := mock.ExpectQuery(regexp.QuoteMeta(schemaConnectionQuery))
+			switch scenario {
+			case "connection permission":
+				connection.WillReturnError(errors.New("ORA-00942: table or view does not exist"))
+			case "connection timeout":
+				connection.WillReturnError(context.DeadlineExceeded)
+			case "connection empty":
+				connection.WillReturnRows(sqlmock.NewRows([]string{"SERVICE_NAME", "CON_ID", "CON_NAME"}))
+			default:
+				connection.WillReturnRows(sqlmock.NewRows([]string{"SERVICE_NAME", "CON_ID", "CON_NAME"}).AddRow("agent.example", 1, "CDB$ROOT"))
+				query := mock.ExpectQuery(regexp.QuoteMeta(schemaServicesQuery))
+				switch scenario {
+				case "empty":
+					query.WillReturnRows(sqlmock.NewRows([]string{"CON_ID", "NAME", "NETWORK_NAME"}))
+				case "PDB hidden":
+					query.WillReturnRows(sqlmock.NewRows([]string{"CON_ID", "NAME", "NETWORK_NAME"}).AddRow(1, "agent", "agent.example"))
+				case "permission":
+					query.WillReturnError(errors.New("ORA-00942: table or view does not exist"))
+				case "timeout":
+					query.WillReturnError(context.DeadlineExceeded)
+				case "scan":
+					query.WillReturnRows(sqlmock.NewRows([]string{"CON_ID", "NAME", "NETWORK_NAME"}).AddRow("invalid", "airflow", "airflow.example"))
+				case "rows":
+					query.WillReturnRows(sqlmock.NewRows([]string{"CON_ID", "NAME", "NETWORK_NAME"}).
+						AddRow(3, "airflow", "airflow.example").AddRow(3, "reporting", "reporting.example").RowError(1, errors.New("read failed")))
+				}
+			}
+			mock.ExpectQuery("cdb_users").WillReturnRows(sqlmock.NewRows([]string{"CON_ID", "USERNAME", "USER_ID"}))
+			expectSchemaContainerAvailable(mock, 3)
+			var payloads []map[string]any
+			c.schemaEmitter = func(payload []byte) {
+				var event map[string]any
+				require.NoError(t, json.Unmarshal(payload, &event))
+				payloads = append(payloads, event)
+			}
+			require.NoError(t, c.SchemaCollection())
+			require.Len(t, payloads, 1)
+			require.Equal(t, "oracle_databases", payloads[0]["kind"])
+			require.EqualValues(t, 1, payloads[0]["collection_payloads_count"])
+			require.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
+}
+
+func TestSchemaServicesEmptyInCurrentContainer(t *testing.T) {
+	for id, name := range map[int64]string{0: "ORCL", 1: "CDB$ROOT", 3: "APP_PDB"} {
+		t.Run(name, func(t *testing.T) {
+			c, _, mock, cleanup := newSchemaCheck(t)
+			defer cleanup()
+			mock.ExpectQuery(regexp.QuoteMeta(schemaConnectionQuery)).WillReturnRows(
+				sqlmock.NewRows([]string{"SERVICE_NAME", "CON_ID", "CON_NAME"}).AddRow("agent", id, name))
+			mock.ExpectQuery(regexp.QuoteMeta(schemaServicesQuery)).WillReturnRows(
+				sqlmock.NewRows([]string{"CON_ID", "NAME", "NETWORK_NAME"}))
+			var inventory schemaServicesEvent
+			require.NoError(t, c.sendSchemaServicesMetadata(context.Background(), map[int64]string{id: name}, func(payload []byte) {
+				require.NoError(t, json.Unmarshal(payload, &inventory))
+			}))
+			require.Len(t, inventory.Metadata, 1)
+			require.Equal(t, []schemaService{}, inventory.Metadata[0].Services)
+			require.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
+}
+
+func TestSchemaWorkerReplacesSessionAfterServiceQueryTimeout(t *testing.T) {
+	c, sender := newDbDoesNotExistCheck(t, "", "")
+	pool, mock, _ := newRecordingSQLMock(t)
+	pool.SetMaxOpenConns(1)
+	c.db = pool
+	c.dbVersion = "23.0.0.0.0"
+	c.dbmEnabled = true
+	c.config.Schemas.Enabled = true
+	c.config.AgentSQLTrace.Enabled = true
+	c.config.AgentSQLTrace.Binds = true
+	c.config.AgentSQLTrace.Waits = false
+	mock.ExpectQuery(regexp.QuoteMeta(containerNamesQuery)).WillReturnRows(
+		sqlmock.NewRows([]string{"CON_ID", "NAME"}).AddRow(3, "APP_PDB"))
+	mock.ExpectQuery(regexp.QuoteMeta(schemaConnectionQuery)).WillReturnRows(
+		sqlmock.NewRows([]string{"SERVICE_NAME", "CON_ID", "CON_NAME"}).AddRow("agent.example", 1, "CDB$ROOT"))
+	mock.ExpectQuery(regexp.QuoteMeta(schemaServicesQuery)).WillReturnError(errors.Join(context.DeadlineExceeded, driver.ErrBadConn))
+	mock.ExpectClose()
+	mock.ExpectPrepare(regexp.QuoteMeta("ALTER SESSION SET tracefile_identifier='DDAGENT'")).ExpectExec().WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectPrepare(regexp.QuoteMeta("BEGIN dbms_monitor.session_trace_enable (binds => true, waits => false); END;")).ExpectExec().WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectQuery("cdb_users").WillReturnRows(sqlmock.NewRows([]string{"CON_ID", "USERNAME", "USER_ID"}))
+	expectSchemaContainerAvailable(mock, 3)
+
+	require.NoError(t, c.collectSchemasIfDue())
+	sender.AssertNumberOfCalls(t, "EventPlatformEvent", 1)
+	for _, call := range sender.Calls {
+		if call.Method == "EventPlatformEvent" {
+			var event schemaEvent
+			require.NoError(t, json.Unmarshal(call.Arguments.Get(0).([]byte), &event))
+			require.Equal(t, "oracle_databases", event.Kind)
+			require.Equal(t, 1, event.CollectionPayloadsCount)
+		}
+	}
+	require.Zero(t, pool.Stats().InUse)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestSchemaServicesSnapshotReplacesContainers(t *testing.T) {
+	c, _, mock, cleanup := newSchemaCheck(t)
+	defer cleanup()
+	c.cdbName = "sales"
+	c.config.Server, c.config.Port, c.config.ServiceName = "listener.example", 1521, "agent"
+	var events []schemaServicesEvent
+	for _, containers := range []map[int64]string{{3: "APP_PDB", 4: "OTHER_PDB"}, {3: "APP_PDB"}, {}} {
+		mock.ExpectQuery(regexp.QuoteMeta(schemaConnectionQuery)).WillReturnRows(
+			sqlmock.NewRows([]string{"SERVICE_NAME", "CON_ID", "CON_NAME"}).AddRow("agent.example", 1, "CDB$ROOT"))
+		mock.ExpectQuery(regexp.QuoteMeta(schemaServicesQuery)).WillReturnRows(
+			sqlmock.NewRows([]string{"CON_ID", "NAME", "NETWORK_NAME"}).AddRow(3, "airflow", "airflow.example").AddRow(4, "reporting", nil))
+		require.NoError(t, c.sendSchemaServicesMetadata(context.Background(), containers, func(payload []byte) {
+			var event schemaServicesEvent
+			require.NoError(t, json.Unmarshal(payload, &event))
+			events = append(events, event)
+			var fields map[string]any
+			require.NoError(t, json.Unmarshal(payload, &fields))
+			require.NotContains(t, fields, "collection_payloads_count")
+			require.NotContains(t, fields, "collection_started_at")
+			if len(containers) == 0 {
+				require.Equal(t, []any{}, fields["metadata"])
+			}
+			for _, container := range fields["metadata"].([]any) {
+				require.NotContains(t, container, "schemas")
+			}
+		}))
+	}
+	require.Len(t, events, 3)
+	require.Len(t, events[0].Metadata, 2)
+	require.Len(t, events[1].Metadata, 1)
+	require.Equal(t, "3", events[1].Metadata[0].ID)
+	require.Empty(t, events[2].Metadata)
+	for i, event := range events {
+		require.Equal(t, "sales", event.CDBName)
+		if i > 0 {
+			require.Greater(t, event.Timestamp, events[i-1].Timestamp)
+		}
+	}
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestSchemaServicesSnapshotSurvivesSchemaFailure(t *testing.T) {
+	c, _, mock, cleanup := newSchemaCheck(t)
+	defer cleanup()
+	mock.ExpectQuery(regexp.QuoteMeta(containerNamesQuery)).WillReturnRows(
+		sqlmock.NewRows([]string{"CON_ID", "NAME"}).AddRow(3, "APP_PDB"))
+	mock.ExpectQuery(regexp.QuoteMeta(schemaConnectionQuery)).WillReturnRows(
+		sqlmock.NewRows([]string{"SERVICE_NAME", "CON_ID", "CON_NAME"}).AddRow("agent.example", 1, "CDB$ROOT"))
+	mock.ExpectQuery(regexp.QuoteMeta(schemaServicesQuery)).WillReturnRows(
+		sqlmock.NewRows([]string{"CON_ID", "NAME", "NETWORK_NAME"}).AddRow(3, "airflow", "airflow.example"))
+	failure := errors.New("schema owners unavailable")
+	mock.ExpectQuery("cdb_users").WillReturnError(failure)
+	var events []schemaServicesEvent
+	c.schemaEmitter = func(payload []byte) {
+		var event schemaServicesEvent
+		require.NoError(t, json.Unmarshal(payload, &event))
+		events = append(events, event)
+	}
+	require.ErrorIs(t, c.SchemaCollection(), failure)
+	require.Len(t, events, 1)
+	require.Equal(t, "oracle_services", events[0].Kind)
+	require.Len(t, events[0].Metadata, 1)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestSchemaConnectionDoesNotInventTNSEndpoint(t *testing.T) {
+	c, _, mock, cleanup := newSchemaCheck(t)
+	defer cleanup()
+	c.config.TnsAlias = "PRODUCTION"
+	c.config.Server, c.config.Port, c.config.ServiceName = "ignored", 1521, "ignored"
+	c.cdbName = "sales"
+	mock.ExpectQuery(regexp.QuoteMeta(schemaConnectionQuery)).WillReturnRows(
+		sqlmock.NewRows([]string{"SERVICE_NAME", "CON_ID", "CON_NAME"}).AddRow("airflow.example", 3, "APP_PDB"))
+	mock.ExpectQuery(regexp.QuoteMeta(schemaServicesQuery)).WillReturnRows(
+		sqlmock.NewRows([]string{"CON_ID", "NAME", "NETWORK_NAME"}).AddRow(3, "airflow", "airflow.example"))
+	require.NoError(t, c.sendSchemaServicesMetadata(context.Background(), map[int64]string{3: "APP_PDB"}, func(payload []byte) {
+		var event schemaServicesEvent
+		require.NoError(t, json.Unmarshal(payload, &event))
+		connection, err := json.Marshal(event.Connection)
+		require.NoError(t, err)
+		require.JSONEq(t, `{"service_name":"airflow.example","container_id":"3","container_name":"sales.APP_PDB"}`, string(connection))
+	}))
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestSchemaServicesCancellationStopsCollection(t *testing.T) {
+	c, db, mock, cleanup := newSchemaCheck(t)
+	defer cleanup()
+	mock.ExpectQuery(regexp.QuoteMeta(containerNamesQuery)).WillReturnRows(
+		sqlmock.NewRows([]string{"CON_ID", "NAME"}).AddRow(3, "APP_PDB"))
+	mock.ExpectQuery(regexp.QuoteMeta(schemaConnectionQuery)).WillReturnRows(
+		sqlmock.NewRows([]string{"SERVICE_NAME", "CON_ID", "CON_NAME"}).AddRow("airflow.example", 3, "APP_PDB"))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c.schemaQueryer = schemaQueryFunc(func(ctx context.Context, query string, args ...any) (*sqlx.Rows, error) {
+		if query == schemaServicesQuery {
+			cancel()
+			return nil, ctx.Err()
+		}
+		return db.QueryxContext(ctx, query, args...)
+	})
+	c.schemaEmitter = func([]byte) { t.Fatal("canceled collection emitted a payload") }
+	require.ErrorIs(t, c.schemaCollection(ctx), context.Canceled)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
 type deadlineCountingContext struct {
 	context.Context
 	deadlines int
@@ -140,11 +411,24 @@ func TestSchemaCollectionNoOwnersSkips(t *testing.T) {
 	defer closeDB()
 
 	dbMock.ExpectQuery(`v\$containers`).WillReturnRows(sqlmock.NewRows([]string{"CON_ID", "NAME"}))
+	dbMock.ExpectQuery(regexp.QuoteMeta(schemaConnectionQuery)).WillReturnRows(
+		sqlmock.NewRows([]string{"SERVICE_NAME", "CON_ID", "CON_NAME"}).AddRow("agent.example", 1, "CDB$ROOT"))
+	dbMock.ExpectQuery(regexp.QuoteMeta(schemaServicesQuery)).WillReturnRows(
+		sqlmock.NewRows([]string{"CON_ID", "NAME", "NETWORK_NAME"}))
 	dbMock.ExpectQuery("cdb_users").WillReturnRows(sqlmock.NewRows([]string{"CON_ID", "USERNAME", "USER_ID"}))
+	var events []schemaServicesEvent
+	c.schemaEmitter = func(payload []byte) {
+		var event schemaServicesEvent
+		require.NoError(t, json.Unmarshal(payload, &event))
+		events = append(events, event)
+	}
 
-	ctx := &deadlineCountingContext{Context: context.Background()}
+	ctx := &deadlineCountingContext{Context: t.Context()}
 	require.NoError(t, c.schemaCollection(ctx))
-	assert.Equal(t, 2, ctx.deadlines, "container and owner queries must each create their own timeout")
+	require.Len(t, events, 1)
+	require.Equal(t, "oracle_services", events[0].Kind)
+	require.Equal(t, []schemaServiceContainer{}, events[0].Metadata)
+	assert.Equal(t, 4, ctx.deadlines, "container, connection, services, and owner queries must each create their own timeout")
 	assert.NoError(t, dbMock.ExpectationsWereMet())
 }
 
@@ -255,7 +539,7 @@ func TestContainerNamesExcludesUnavailablePDBs(t *testing.T) {
 	defer cleanup()
 	dbMock.ExpectQuery(`SELECT con_id, name FROM v\$containers WHERE open_mode IN \('READ WRITE', 'READ ONLY'\) AND NVL\(restricted, 'NO'\) = 'NO'`).
 		WillReturnRows(sqlmock.NewRows([]string{"CON_ID", "NAME"}).AddRow(3, "OPEN_PDB"))
-	names, err := c.containerNames(context.Background())
+	names, err := c.containerNames(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, map[int64]string{3: "OPEN_PDB"}, names)
 	require.NoError(t, dbMock.ExpectationsWereMet())
@@ -641,7 +925,7 @@ func TestQueryMetadataReturnsIterationError(t *testing.T) {
 	dbMock.ExpectQuery("SELECT value").WillReturnRows(
 		sqlmock.NewRows([]string{"VALUE"}).AddRow(1).RowError(0, iterationErr))
 
-	err := c.queryMetadata(context.Background(), "SELECT value", func(rows *sqlx.Rows) error {
+	err := c.queryMetadata(t.Context(), "SELECT value", func(rows *sqlx.Rows) error {
 		var value int
 		return rows.Scan(&value)
 	})
@@ -691,6 +975,60 @@ func TestSnapshotChunking(t *testing.T) {
 	assert.Zero(t, payloads[1].CollectionPayloadsCount)
 	assert.Equal(t, 3, payloads[2].CollectionPayloadsCount,
 		"the terminating payload must declare how many payloads the snapshot has")
+}
+
+func TestSchemaColumnOrdinalPosition(t *testing.T) {
+	for _, kind := range []string{"oracle_databases", "oracle_views"} {
+		t.Run(kind, func(t *testing.T) {
+			c, _, _, closeDB := newSchemaCheck(t)
+			defer closeDB()
+
+			var payload []byte
+			coordinator := newSchemaSnapshotCoordinator(c.nextSnapshotID, func(b []byte) { payload = b })
+			collector := newSchemaEventCollector(&c, coordinator.add, nil, nil, nil)
+			add := collector.add
+			if kind == "oracle_views" {
+				collector = newViewEventCollector(&c, coordinator.add, nil, nil, nil)
+				add = collector.addView
+			}
+			for i, row := range []schemaRowDB{
+				{ColumnName: "SECOND", ColumnID: sql.NullInt64{Int64: 2, Valid: true}},
+				{ColumnName: "INVISIBLE", HiddenColumn: "YES"},
+				{ColumnName: "FIRST", ColumnID: sql.NullInt64{Int64: 1, Valid: true}},
+				{ColumnName: "ZERO", ColumnID: sql.NullInt64{Valid: true}},
+				{ColumnName: "NEGATIVE", ColumnID: sql.NullInt64{Int64: -1, Valid: true}},
+			} {
+				row.ConID, row.Owner, row.TableName = 3, "APP", "OBJECT"
+				row.InternalColumnID = sql.NullInt64{Int64: int64(i + 1), Valid: true}
+				add(row)
+			}
+			collector.finish()
+			require.NoError(t, coordinator.complete())
+
+			var event schemaEvent
+			require.NoError(t, json.Unmarshal(payload, &event))
+			require.Equal(t, kind, event.Kind)
+			require.Len(t, event.Metadata, 1)
+			require.Len(t, event.Metadata[0].Schemas, 1)
+			schema := event.Metadata[0].Schemas[0]
+			var columns []schemaColumn
+			if kind == "oracle_views" {
+				require.Len(t, schema.Views, 1)
+				columns = schema.Views[0].Columns
+			} else {
+				require.Len(t, schema.Tables, 1)
+				columns = schema.Tables[0].Columns
+			}
+			assert.Equal(t, []schemaColumn{
+				{Name: "SECOND", OrdinalPosition: "2"},
+				{Name: "INVISIBLE", Invisible: true},
+				{Name: "FIRST", OrdinalPosition: "1"},
+				{Name: "ZERO"},
+				{Name: "NEGATIVE"},
+			}, columns)
+			assert.Equal(t, 2, bytes.Count(payload, []byte(`"ordinal_position"`)))
+		})
+	}
 }
 
 func TestViewSnapshotChunkSize(t *testing.T) {
@@ -822,7 +1160,7 @@ func TestSchemaPayloadKeepsMaterializedViewFreshness(t *testing.T) {
 	for _, view := range []string{"cdb_tab_comments", "cdb_indexes", "cdb_external_tables", "cdb_part_tables", "cdb_constraints"} {
 		dbMock.ExpectQuery("FROM " + view).WillReturnRows(sqlmock.NewRows([]string{"UNUSED"}))
 	}
-	details := c.tableDetails(context.Background(), map[tableKey]struct{}{key: {}}, nil)
+	details := c.tableDetails(t.Context(), map[tableKey]struct{}{key: {}}, nil)
 	require.NoError(t, dbMock.ExpectationsWereMet())
 
 	var payloads []schemaEvent
@@ -1089,7 +1427,7 @@ func TestTableDetailsIndexesGroupByOwnerAndName(t *testing.T) {
 	dbMock.ExpectQuery("FROM cdb_tab_cols").WillReturnRows(sqlmock.NewRows([]string{"CON_ID", "OWNER", "TABLE_NAME", "COLUMN_NAME", "DATA_DEFAULT"}).
 		AddRow(3, "APP", "T", "SYS_NC1$", "LOWER(C3)"))
 	key := tableKey{conID: 3, owner: "APP", table: "T"}
-	details := c.tableDetails(context.Background(), map[tableKey]struct{}{key: {}}, nil)
+	details := c.tableDetails(t.Context(), map[tableKey]struct{}{key: {}}, nil)
 	require.Contains(t, details, key)
 	indexes := details[key].Indexes
 	require.Len(t, indexes, 2)
@@ -1113,7 +1451,7 @@ func TestColumnCommentsOnlyQuerySelectedColumns(t *testing.T) {
 	dbMock.ExpectQuery(`(?s)FROM cdb_col_comments.*column_name IN \(:col0name0,`).WithArgs(schemaColumnArgs(3, "APP", "T", "C1")...).
 		WillReturnRows(sqlmock.NewRows([]string{"CON_ID", "OWNER", "TABLE_NAME", "COLUMN_NAME", "COMMENTS"}).
 			AddRow(3, "APP", "T", "C1", "Selected column"))
-	details := c.tableDetails(context.Background(), map[tableKey]struct{}{key: {}}, allowedColumns)
+	details := c.tableDetails(t.Context(), map[tableKey]struct{}{key: {}}, allowedColumns)
 	require.Contains(t, details, key)
 	require.Equal(t, map[string]string{"C1": "Selected column"}, details[key].ColumnComments)
 	require.NoError(t, dbMock.ExpectationsWereMet())
@@ -1131,7 +1469,7 @@ func TestTableDetailsIndexesGroupByName(t *testing.T) {
 			AddRow(3, "APP", "ORDERS", "APP", "ORDERS_STATUS_IDX", "NONUNIQUE", "NORMAL", "STATUS"))
 
 	allowed := map[tableKey]struct{}{{conID: 3, owner: "APP", table: "ORDERS"}: {}}
-	details := c.tableDetails(context.Background(), allowed, nil)
+	details := c.tableDetails(t.Context(), allowed, nil)
 
 	d := details[tableKey{conID: 3, owner: "APP", table: "ORDERS"}]
 	require.NotNil(t, d)
@@ -1190,7 +1528,7 @@ func TestTableDetailsIndexesFunctionBasedSubstitutesExpression(t *testing.T) {
 		AddRow(3, "APP", "ORDERS", "SYS_NC00005$", `UPPER("STATUS")`))
 
 	allowed := map[tableKey]struct{}{{conID: 3, owner: "APP", table: "ORDERS"}: {}}
-	details := c.tableDetails(context.Background(), allowed, nil)
+	details := c.tableDetails(t.Context(), allowed, nil)
 
 	d := details[tableKey{conID: 3, owner: "APP", table: "ORDERS"}]
 	require.NotNil(t, d)
@@ -1328,7 +1666,7 @@ func TestTableDetailsCollectionPresence(t *testing.T) {
 			}
 
 			allowed := map[tableKey]struct{}{{conID: 3, owner: "APP", table: "ORDERS"}: {}}
-			details := c.tableDetails(context.Background(), allowed, nil)
+			details := c.tableDetails(t.Context(), allowed, nil)
 			require.NoError(t, dbMock.ExpectationsWereMet())
 			log.Flush()
 			for name, queryErr := range map[string]error{"blockchain": tc.blockchainErr, "immutable": tc.immutableErr} {
@@ -1390,7 +1728,7 @@ func TestTableDetailsConstraintsResolveForeignKey(t *testing.T) {
 		{conID: 3, owner: "APP", table: "ORDERS"}:      {},
 		{conID: 3, owner: "APP", table: "ORDER_ITEMS"}: {},
 	}
-	details := c.tableDetails(context.Background(), allowed, nil)
+	details := c.tableDetails(t.Context(), allowed, nil)
 
 	items := details[tableKey{conID: 3, owner: "APP", table: "ORDER_ITEMS"}]
 	require.NotNil(t, items)
@@ -1423,7 +1761,7 @@ func TestTableDetailsConstraintKeysPreserveQuotedIdentifiers(t *testing.T) {
 		{conID: 3, owner: "A", table: "WRONG_TARGET"}:   {},
 		{conID: 3, owner: "SOURCE", table: "CHILD"}:     {},
 	}
-	details := c.tableDetails(context.Background(), allowed, nil)
+	details := c.tableDetails(t.Context(), allowed, nil)
 
 	fk := details[tableKey{conID: 3, owner: "SOURCE", table: "CHILD"}].Constraints[0]
 	assert.Equal(t, "RIGHT_TARGET", fk.ReferencedTable)
@@ -1457,7 +1795,7 @@ func TestTableDetailsResolvesForeignKeyToSelectedTableOutsidePage(t *testing.T) 
 		{conID: 3, owner: "APP", table: "ORDER_ITEMS"}: {},
 		{conID: 3, owner: "APP", table: "ORDERS"}:      {},
 	}
-	details := c.tableConstraintsForPage(context.Background(), page, selected)
+	details := c.tableConstraintsForPage(t.Context(), page, selected)
 
 	fk := details[tableKey{conID: 3, owner: "APP", table: "ORDER_ITEMS"}].Constraints[0]
 	assert.Equal(t, "ORDERS", fk.ReferencedTable)
@@ -1479,7 +1817,7 @@ func TestTableDetailsUnresolvedForeignKeyFallsBackToConstraintName(t *testing.T)
 			AddRow(3, "APP", "ORDER_ITEMS", "ITEMS_FK", "R", "OTHER_APP", "ORDERS_PK", "ORDER_ID", nil))
 
 	allowed := map[tableKey]struct{}{{conID: 3, owner: "APP", table: "ORDER_ITEMS"}: {}}
-	details := c.tableDetails(context.Background(), allowed, nil)
+	details := c.tableDetails(t.Context(), allowed, nil)
 
 	fk := details[tableKey{conID: 3, owner: "APP", table: "ORDER_ITEMS"}].Constraints[0]
 	assert.Empty(t, fk.ReferencedTable, "the referencing owner was never scanned, so the table cannot be resolved")
@@ -1506,7 +1844,7 @@ func TestTableDetailsCheckConstraint(t *testing.T) {
 		AddRow(3, "APP", "ORDERS", "SYS_C004", "C", "-", "-", `A"B`, `"A""B" > 0`))
 	key := tableKey{conID: 3, owner: "APP", table: "ORDERS"}
 	allowed := map[tableKey]struct{}{key: {}}
-	details := c.tableConstraintsForPage(context.Background(), allowed, allowed)
+	details := c.tableConstraintsForPage(t.Context(), allowed, allowed)
 	require.NoError(t, dbMock.ExpectationsWereMet())
 	require.NotNil(t, details[key])
 	require.Equal(t, []*constraintInfo{
@@ -1531,7 +1869,7 @@ func TestTableDetailsPartitionKeyJoin(t *testing.T) {
 			AddRow(3, "APP", "EVENTS", "RANGE", "NONE", 4, "REGION"))
 
 	allowed := map[tableKey]struct{}{{conID: 3, owner: "APP", table: "EVENTS"}: {}}
-	details := c.tableDetails(context.Background(), allowed, nil)
+	details := c.tableDetails(t.Context(), allowed, nil)
 
 	p := details[tableKey{conID: 3, owner: "APP", table: "EVENTS"}].Partitioned
 	require.NotNil(t, p)
@@ -1550,7 +1888,7 @@ func TestTableDetailsPartitionedWithoutKeyColumns(t *testing.T) {
 			AddRow(3, "APP", "EVENTS", "HASH", "NONE", 8, nil))
 
 	allowed := map[tableKey]struct{}{{conID: 3, owner: "APP", table: "EVENTS"}: {}}
-	details := c.tableDetails(context.Background(), allowed, nil)
+	details := c.tableDetails(t.Context(), allowed, nil)
 
 	p := details[tableKey{conID: 3, owner: "APP", table: "EVENTS"}].Partitioned
 	require.NotNil(t, p, "a NULL key column must not discard the partitioning detail")
@@ -1570,7 +1908,7 @@ func TestTableDetailsExternalLocationsConcat(t *testing.T) {
 			AddRow(3, "APP", "EXT_ORDERS", "ORACLE_LOADER", "DEFAULT_DIR", "-", "orders_fallback.csv"))
 
 	allowed := map[tableKey]struct{}{{conID: 3, owner: "APP", table: "EXT_ORDERS"}: {}}
-	details := c.tableDetails(context.Background(), allowed, nil)
+	details := c.tableDetails(t.Context(), allowed, nil)
 
 	ext := details[tableKey{conID: 3, owner: "APP", table: "EXT_ORDERS"}].External
 	require.NotNil(t, ext)
@@ -1622,7 +1960,7 @@ func TestTableRetentionQueriesAreVersionGated(t *testing.T) {
 					dbMock.ExpectQuery("FROM " + view).WillReturnRows(sqlmock.NewRows([]string{"UNUSED"}))
 				}
 				key := tableKey{conID: 3, owner: "APP", table: "ORDERS"}
-				details := c.tableDetailsForPageWithKinds(context.Background(), map[tableKey]struct{}{key: {}}, nil, nil, nil)
+				details := c.tableDetailsForPageWithKinds(t.Context(), map[tableKey]struct{}{key: {}}, nil, nil, nil)
 				require.NoError(t, dbMock.ExpectationsWereMet())
 				require.NotNil(t, details[key])
 				incomplete := unavailable && (tc.blockchain || tc.immutable)
@@ -1685,7 +2023,7 @@ func TestTableDetailsBlockchainAndImmutableRetention(t *testing.T) {
 				{conID: 3, owner: "APP", table: "AUDIT_LOG"}: {},
 				{conID: 3, owner: "APP", table: "ORDERS"}:    {},
 			}
-			details := c.tableDetails(context.Background(), allowed, nil)
+			details := c.tableDetails(t.Context(), allowed, nil)
 			require.NoError(t, dbMock.ExpectationsWereMet())
 
 			ledger := details[tableKey{conID: 3, owner: "APP", table: "LEDGER"}].Blockchain
@@ -1770,7 +2108,7 @@ func TestSchemaIdentityLimits(t *testing.T) {
 				if kind == "view" {
 					discover = c.viewIdentities
 				}
-				keys, truncated, err := discover(context.Background(), ownerListChunks([]string{"APP"}),
+				keys, truncated, err := discover(t.Context(), ownerListChunks([]string{"APP"}),
 					map[ownerKey]string{{conID: 3, owner: "APP"}: "1"}, schemaSQL{}, limit)
 				require.NoError(t, err)
 				require.Equal(t, selected[:min(count, limit)], keys)
@@ -1832,7 +2170,7 @@ func TestSchemaOwnersBindsQuotedIdentifiers(t *testing.T) {
 			AddRow(3, "app_lower", 107).
 			AddRow(3, "应用", 108))
 
-	owners, names, err := c.schemaOwners(context.Background(), map[int64]string{3: "APP_PDB"})
+	owners, names, err := c.schemaOwners(t.Context(), map[int64]string{3: "APP_PDB"})
 	require.NoError(t, err)
 	require.Equal(t, []string{"APP", "BOGUS'; DROP", "Mixed Case", "app_lower", "应用"}, names)
 	assert.Equal(t, map[ownerKey]string{
@@ -1862,7 +2200,7 @@ func TestSchemaOwnersBatchesBeyondMaxSchemaOwners(t *testing.T) {
 	}
 	dbMock.ExpectQuery("cdb_users").WillReturnRows(rows)
 
-	owners, names, err := c.schemaOwners(context.Background(), map[int64]string{3: "APP_PDB"})
+	owners, names, err := c.schemaOwners(t.Context(), map[int64]string{3: "APP_PDB"})
 	require.NoError(t, err)
 	assert.Len(t, names, total, "every owner beyond the 1000-item IN-list cap must still be returned")
 	assert.Len(t, owners, total)
@@ -1891,7 +2229,7 @@ func TestTableIdentitiesKeepsMaxPlusOnePerContainer(t *testing.T) {
 		{conID: 3, owner: "APP"}: "1",
 		{conID: 4, owner: "APP"}: "1",
 	}
-	keys, truncated, err := c.tableIdentities(context.Background(), ownerListChunks([]string{"APP"}), owners, schemaSQL{}, 2)
+	keys, truncated, err := c.tableIdentities(t.Context(), ownerListChunks([]string{"APP"}), owners, schemaSQL{}, 2)
 	require.NoError(t, err)
 	require.Len(t, keys, 4)
 	assert.Equal(t, []tableKey{
@@ -1940,7 +2278,7 @@ func TestSchemaDiscoveryObjectBarrier(t *testing.T) {
 	mock.ExpectQuery("cdb_object_tables").WillReturnRows(sqlmock.NewRows(
 		[]string{"CON_ID", "OWNER", "TABLE_NAME"}).
 		AddRow(4, "APP", "A").AddRow(4, "APP", "B"))
-	keys, truncated, err := c.tableIdentities(context.Background(), ownerLists, owners, filter, 2)
+	keys, truncated, err := c.tableIdentities(t.Context(), ownerLists, owners, filter, 2)
 	require.NoError(t, err)
 	require.Len(t, statements, 2)
 	require.Equal(t, []tableKey{
@@ -2051,7 +2389,7 @@ func TestHydrateTablePageSkipsDisappearedTables(t *testing.T) {
 			}
 			dbMock.ExpectQuery("WITH ranked_columns").WillReturnRows(rows)
 			var collected []string
-			require.NoError(t, c.hydrateTablePage(context.Background(), keys, 50, func(row schemaRowDB) {
+			require.NoError(t, c.hydrateTablePage(t.Context(), keys, 50, func(row schemaRowDB) {
 				collected = append(collected, row.TableName)
 			}))
 			if allGone {
@@ -2121,7 +2459,7 @@ func TestHydrateTablePagePropagatesQueryAndRowErrors(t *testing.T) {
 			} else {
 				query.WillReturnError(queryErr)
 			}
-			err := c.hydrateTablePage(context.Background(), []tableKey{{conID: 3, owner: "APP", table: "T"}}, 50, func(schemaRowDB) {})
+			err := c.hydrateTablePage(t.Context(), []tableKey{{conID: 3, owner: "APP", table: "T"}}, 50, func(schemaRowDB) {})
 			require.ErrorIs(t, err, queryErr)
 			require.NoError(t, dbMock.ExpectationsWereMet())
 		})
@@ -2139,7 +2477,7 @@ func TestSchemaCollectorKeepsTableWithNoEligibleColumns(t *testing.T) {
 		events = append(events, event)
 	}, nil, map[ownerKey]string{{conID: 3, owner: "APP"}: "1"}, map[int64]string{3: "PDB"})
 	dbMock.ExpectQuery(`(?s)WITH ranked_columns.*FROM cdb_tables t`).WillReturnRows(addTableWithoutColumns(emptyTablesRows(), 3, "APP", "EMPTY"))
-	require.NoError(t, c.hydrateTablePage(context.Background(), []tableKey{{conID: 3, owner: "APP", table: "EMPTY"}}, 50, collector.add))
+	require.NoError(t, c.hydrateTablePage(t.Context(), []tableKey{{conID: 3, owner: "APP", table: "EMPTY"}}, 50, collector.add))
 	collector.finish()
 
 	require.Len(t, events, 1)
@@ -2258,7 +2596,7 @@ func TestColumnDefaultTruncatedAtVarchar4000Cap(t *testing.T) {
 	dbMock.ExpectQuery(`(?s)data_default_vc.*c\.column_name IN \(:col0name0,`).WithArgs(schemaColumnArgs(3, "APP", "T", "C1")...).WillReturnRows(
 		sqlmock.NewRows([]string{"CON_ID", "OWNER", "TABLE_NAME", "COLUMN_NAME", "DATA_DEFAULT"}).
 			AddRow(3, "APP", "T", "C1", strings.Repeat("x", 4500)))
-	details := c.tableDetails(context.Background(), allowed, allowedColumns)
+	details := c.tableDetails(t.Context(), allowed, allowedColumns)
 
 	var payloads []schemaEvent
 	collector := newSchemaCollector(t, &c, func(b []byte) {
@@ -2350,7 +2688,7 @@ func TestSchemaOwnersUsesOracleFilters(t *testing.T) {
 	query := schemaOwnersQuery + " AND NOT REGEXP_LIKE(username, :exclude0, 'i') AND (REGEXP_LIKE(username, :include0, 'i'))"
 	dbMock.ExpectQuery(regexp.QuoteMeta(query)).WillReturnRows(
 		sqlmock.NewRows([]string{"CON_ID", "USERNAME", "USER_ID"}).AddRow(3, "APP", 104))
-	owners, names, err := c.schemaOwners(context.Background(), map[int64]string{3: "APP_PDB"})
+	owners, names, err := c.schemaOwners(t.Context(), map[int64]string{3: "APP_PDB"})
 	require.NoError(t, err)
 	require.Equal(t, []string{"APP"}, names)
 	require.Equal(t, "104", owners[ownerKey{conID: 3, owner: "APP"}])
@@ -2365,7 +2703,7 @@ func TestContainerNamesUsesOracleFilters(t *testing.T) {
 	query := containerNamesQuery + " AND NOT REGEXP_LIKE(name, :exclude0, 'i') AND (REGEXP_LIKE(name, :include0, 'i'))"
 	dbMock.ExpectQuery(regexp.QuoteMeta(query)).WillReturnRows(
 		sqlmock.NewRows([]string{"CON_ID", "NAME"}).AddRow(3, "APP_PDB"))
-	names, err := c.containerNames(context.Background())
+	names, err := c.containerNames(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, map[int64]string{3: "APP_PDB"}, names)
 	require.NoError(t, dbMock.ExpectationsWereMet())
@@ -2553,7 +2891,7 @@ func TestViewPageRowsKeepsZeroColumnView(t *testing.T) {
 	key := tableKey{conID: 3, owner: "APP", table: "EMPTY_VIEW"}
 	dbMock.ExpectQuery(`(?s)WITH ranked_columns.*FROM cdb_views v`).WillReturnRows(
 		addViewWithoutColumns(sqlmock.NewRows(viewSchemaColumns), key.conID, key.owner, key.table))
-	rows, err := c.viewPageRows(context.Background(), []tableKey{key}, 50)
+	rows, err := c.viewPageRows(t.Context(), []tableKey{key}, 50)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	assert.False(t, rows[0].ColumnPresent.Valid && rows[0].ColumnPresent.Int64 == 1)
@@ -2570,7 +2908,7 @@ func TestViewPageRowsSkipsDisappearedViews(t *testing.T) {
 				addViewRow(rows, 3, "APP", "KEPT", 1)
 			}
 			dbMock.ExpectQuery("WITH ranked_columns").WillReturnRows(rows)
-			collected, err := c.viewPageRows(context.Background(), keys, 50)
+			collected, err := c.viewPageRows(t.Context(), keys, 50)
 			require.NoError(t, err)
 			if allGone {
 				require.Empty(t, collected)
@@ -2595,7 +2933,7 @@ func TestViewDetailsAreScopedToPage(t *testing.T) {
 	dbMock.ExpectQuery("cdb_tab_comments").WillReturnRows(
 		sqlmock.NewRows([]string{"CON_ID", "OWNER", "TABLE_NAME", "COMMENTS"}))
 
-	details := c.viewDetailsForPage(context.Background(), map[tableKey]struct{}{key: {}})
+	details := c.viewDetailsForPage(t.Context(), map[tableKey]struct{}{key: {}})
 	require.Len(t, details, 1)
 	assert.Equal(t, "SELECT 1 FROM dual", details[key].Definition)
 	assert.NotContains(t, details, tableKey{conID: 3, owner: "APP", table: "V2"})
@@ -3313,7 +3651,7 @@ func TestSchemaConstraintWindowResolvesTargetsAcrossHydrationPages(t *testing.T)
 		queries++
 		return db.QueryxContext(ctx, query, args...)
 	})
-	details := c.tableConstraintsForPage(context.Background(), allowed, allowed)
+	details := c.tableConstraintsForPage(t.Context(), allowed, allowed)
 	require.NoError(t, dbMock.ExpectationsWereMet())
 	require.Equal(t, 1, queries)
 	child := details[tableKey{conID: 3, owner: "APP", table: "T0000"}]
@@ -3342,7 +3680,7 @@ func TestSchemaConstraintWindowDeduplicatesExcludedTargets(t *testing.T) {
 		queries++
 		return db.QueryxContext(ctx, query, args...)
 	})
-	details := c.tableConstraintsForPage(context.Background(), allowed, allowed)
+	details := c.tableConstraintsForPage(t.Context(), allowed, allowed)
 	require.NoError(t, dbMock.ExpectationsWereMet())
 	require.Equal(t, 2, queries)
 	for key := range allowed {
@@ -3454,16 +3792,16 @@ func TestSchemaConstraintWindowDiscardsPartialRows(t *testing.T) {
 				AddRow(3, "APP", "T", "PK", "P", "-", "-", "ID", nil).
 				AddRow(3, "APP", "T", "PK", "P", "-", "-", "VERSION", nil).
 				RowError(1, failure))
-			details := c.tableConstraintsForPage(context.Background(), allowed, allowed)
+			details := c.tableConstraintsForPage(t.Context(), allowed, allowed)
 			require.NoError(t, dbMock.ExpectationsWereMet())
 			for key := range allowed {
 				require.NotNil(t, details[key])
 				require.Nil(t, details[key].Constraints)
 			}
 			if errors.Is(failure, context.DeadlineExceeded) {
-				require.ErrorIs(t, c.schemaContextError(context.Background()), failure)
+				require.ErrorIs(t, c.schemaContextError(t.Context()), failure)
 			} else {
-				require.NoError(t, c.schemaContextError(context.Background()))
+				require.NoError(t, c.schemaContextError(t.Context()))
 			}
 		})
 	}
@@ -3481,16 +3819,16 @@ func TestSchemaConstraintWindowDiscardsEarlierQueryOnFailure(t *testing.T) {
 			dbMock.ExpectQuery("cdb_constraints c").WillReturnRows(emptyConstraintRows().
 				AddRow(3, "APP", "T0000", "PK", "P", "-", "-", "ID", nil))
 			dbMock.ExpectQuery("cdb_constraints c").WillReturnError(failure)
-			details := c.tableConstraintsForPage(context.Background(), allowed, allowed)
+			details := c.tableConstraintsForPage(t.Context(), allowed, allowed)
 			require.Len(t, details, len(allowed))
 			for key := range allowed {
 				require.NotNil(t, details[key])
 				require.Nil(t, details[key].Constraints)
 			}
 			if errors.Is(failure, context.DeadlineExceeded) {
-				require.ErrorIs(t, c.schemaContextError(context.Background()), failure)
+				require.ErrorIs(t, c.schemaContextError(t.Context()), failure)
 			} else {
-				require.NoError(t, c.schemaContextError(context.Background()))
+				require.NoError(t, c.schemaContextError(t.Context()))
 			}
 			require.NoError(t, dbMock.ExpectationsWereMet())
 		})
@@ -3505,7 +3843,7 @@ func TestSchemaConstraintWindowPreservesSuccessfulEmptyCollections(t *testing.T)
 		{conID: 3, owner: "APP", table: "U"}: {},
 	}
 	dbMock.ExpectQuery("cdb_constraints c").WillReturnRows(emptyConstraintRows())
-	details := c.tableConstraintsForPage(context.Background(), allowed, allowed)
+	details := c.tableConstraintsForPage(t.Context(), allowed, allowed)
 	for key := range allowed {
 		require.NotNil(t, details[key])
 		require.NotNil(t, details[key].Constraints)
@@ -3572,7 +3910,7 @@ func TestSchemaReferencedConstraintColumnsKeepExactTargetIdentities(t *testing.T
 		queries++
 		return db.QueryxContext(ctx, query, args...)
 	})
-	details := c.tableConstraintsForPage(context.Background(), allowed, selected)
+	details := c.tableConstraintsForPage(t.Context(), allowed, selected)
 	require.NoError(t, dbMock.ExpectationsWereMet())
 	require.Equal(t, 3, queries)
 	for key := range allowed {
@@ -3658,7 +3996,7 @@ func TestSchemaReferencedConstraintColumnsKeepFallbackUntilQuerySucceeds(t *test
 				queries++
 				return db.QueryxContext(ctx, query, args...)
 			})
-			details := c.tableConstraintsForPage(context.Background(), allowed, selected)
+			details := c.tableConstraintsForPage(t.Context(), allowed, selected)
 			require.NoError(t, dbMock.ExpectationsWereMet())
 			if scenario.definitionErr != nil {
 				require.Equal(t, 2, queries)
@@ -3683,9 +4021,9 @@ func TestSchemaReferencedConstraintColumnsKeepFallbackUntilQuerySucceeds(t *test
 				failure = scenario.columnErr
 			}
 			if errors.Is(failure, context.DeadlineExceeded) || errors.Is(failure, context.Canceled) {
-				require.ErrorIs(t, c.schemaContextError(context.Background()), failure)
+				require.ErrorIs(t, c.schemaContextError(t.Context()), failure)
 			} else {
-				require.NoError(t, c.schemaContextError(context.Background()))
+				require.NoError(t, c.schemaContextError(t.Context()))
 			}
 		})
 	}
@@ -3726,9 +4064,9 @@ func TestSchemaReferencedConstraintColumnsPreserveSuccessfulQueries(t *testing.T
 			} else {
 				lastQuery.WillReturnError(failure)
 			}
-			details := c.tableConstraintsForPage(context.Background(), allowed, selected)
+			details := c.tableConstraintsForPage(t.Context(), allowed, selected)
 			require.NoError(t, dbMock.ExpectationsWereMet())
-			require.NoError(t, c.schemaContextError(context.Background()))
+			require.NoError(t, c.schemaContextError(t.Context()))
 			require.NotNil(t, details[child])
 			require.Len(t, details[child].Constraints, maxSchemaItemsPerQuery+1)
 			first := details[child].Constraints[0]
@@ -3771,7 +4109,7 @@ func TestSchemaReferencedConstraintDefinitionsPreservePartialRows(t *testing.T) 
 				queries++
 				return db.QueryxContext(ctx, query, args...)
 			})
-			details := c.tableConstraintsForPage(context.Background(), allowed, selected)
+			details := c.tableConstraintsForPage(t.Context(), allowed, selected)
 			require.NoError(t, dbMock.ExpectationsWereMet())
 			require.NotNil(t, details[first])
 			require.NotNil(t, details[last])
@@ -3781,11 +4119,11 @@ func TestSchemaReferencedConstraintDefinitionsPreservePartialRows(t *testing.T) 
 			require.Empty(t, details[last].Constraints[0].ReferencedColumns)
 			if errors.Is(failure, context.DeadlineExceeded) {
 				require.Equal(t, 2, queries)
-				require.ErrorIs(t, c.schemaContextError(context.Background()), failure)
+				require.ErrorIs(t, c.schemaContextError(t.Context()), failure)
 				require.Equal(t, "FIRST_PK", details[first].Constraints[0].ReferencedConstraint)
 			} else {
 				require.Equal(t, 3, queries)
-				require.NoError(t, c.schemaContextError(context.Background()))
+				require.NoError(t, c.schemaContextError(t.Context()))
 				require.Equal(t, []string{"ID"}, details[first].Constraints[0].ReferencedColumns)
 				require.Empty(t, details[first].Constraints[0].ReferencedConstraint)
 			}
@@ -3899,7 +4237,7 @@ func TestSchemaWideTablesKeepColumnDetails(t *testing.T) {
 						mock.ExpectQuery("FROM dba_tab_cols").WillReturnRows(sqlmock.NewRows([]string{"UNUSED"}))
 					}
 				}
-				details := c.tableDetailsForPage(context.Background(), tableKeysFromRows(page), allowed)
+				details := c.tableDetailsForPage(t.Context(), tableKeysFromRows(page), allowed)
 				key := tableKey{conID: last.ConID, owner: last.Owner, table: last.TableName}
 				require.NotNil(t, details[key])
 				require.Equal(t, "last column", details[key].ColumnComments[last.ColumnName])
@@ -3929,7 +4267,7 @@ func TestSchemaColumnDetailsKeepPageMembershipAndValues(t *testing.T) {
 			AddRow(3, "OTHER", key.table, "C0000", "wrong owner").
 			AddRow(3, "APP", "GONE", "C0000", "wrong table").
 			AddRow(3, "APP", key.table, "UNSELECTED", "wrong column"))
-		details := c.tableDetailsForPage(context.Background(), tableKeysFromRows(page), columnKeysFromRows(page))
+		details := c.tableDetailsForPage(t.Context(), tableKeysFromRows(page), columnKeysFromRows(page))
 		require.Len(t, details, len(tableKeysFromRows(page)))
 		require.NotContains(t, details, tableKey{conID: 3, owner: "APP", table: "GONE"})
 		require.Equal(t, map[string]string{"C0000": "selected comment"}, details[key].ColumnComments)
@@ -3957,7 +4295,7 @@ func TestSchemaHydrationProcessesOnePageBeforeQueryingNext(t *testing.T) {
 		queried++
 		return db.QueryxContext(ctx, query, args...)
 	})
-	err := c.hydrateTablePages(context.Background(), keys, 1000, func(rows []schemaRowDB) error {
+	err := c.hydrateTablePages(t.Context(), keys, 1000, func(rows []schemaRowDB) error {
 		require.Equal(t, processed+1, queried)
 		require.LessOrEqual(t, len(rows), schemaTablePageSize)
 		for _, row := range rows {
@@ -3991,7 +4329,7 @@ func TestSchemaHydrationStopsOnError(t *testing.T) {
 			if scenario == "query" {
 				mock.ExpectQuery("WITH ranked_columns").WillReturnError(expected)
 			}
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			consumed := 0
 			err := c.hydrateTablePages(ctx, keys, 1000, func([]schemaRowDB) error {
@@ -4039,7 +4377,7 @@ func TestSchemaColumnDetailsOptionalFailuresStayPageLocal(t *testing.T) {
 							AddRow(3, "APP", key.table, "C0001", "lost").RowError(1, errors.New("optional fetch failed")))
 					}
 				}
-				details := c.tableDetailsForPage(context.Background(), tableKeysFromRows(page), columnKeysFromRows(page))
+				details := c.tableDetailsForPage(t.Context(), tableKeysFromRows(page), columnKeysFromRows(page))
 				if scenario == "partial_rows" {
 					require.Equal(t, map[string]string{"C0000": "kept"}, details[key].ColumnComments)
 					require.Equal(t, map[string]string{"C0000": "kept"}, details[key].ColumnDefaults)
@@ -4047,7 +4385,7 @@ func TestSchemaColumnDetailsOptionalFailuresStayPageLocal(t *testing.T) {
 					require.Empty(t, details[key].ColumnComments)
 					require.Empty(t, details[key].ColumnDefaults)
 				}
-				require.NoError(t, c.schemaContextError(context.Background()))
+				require.NoError(t, c.schemaContextError(t.Context()))
 				require.NoError(t, mock.ExpectationsWereMet())
 			}
 		})
@@ -4069,7 +4407,7 @@ func TestSchemaHydrationDoesNotResurrectMissingTables(t *testing.T) {
 		require.NoError(t, json.Unmarshal(payload, &event))
 		events = append(events, event)
 	})
-	err := c.hydrateTablePages(context.Background(), keys, 1000, func(page []schemaRowDB) error {
+	err := c.hydrateTablePages(t.Context(), keys, 1000, func(page []schemaRowDB) error {
 		collector := newSchemaEventCollector(&c, coordinator.add, nil, map[ownerKey]string{{conID: 3, owner: "APP"}: "1"}, map[int64]string{3: "PDB"})
 		for _, row := range page {
 			collector.add(row)
@@ -4111,7 +4449,7 @@ func TestSchemaColumnDetailsKeepHiddenIndexExpressionLookup(t *testing.T) {
 	for _, view := range []string{"cdb_external_tables", "cdb_part_tables"} {
 		mock.ExpectQuery("FROM " + view).WillReturnRows(sqlmock.NewRows([]string{"UNUSED"}))
 	}
-	details := c.tableDetailsForPage(context.Background(), map[tableKey]struct{}{key: {}}, map[columnKey]struct{}{{tableKey: key, column: "ID"}: {}})
+	details := c.tableDetailsForPage(t.Context(), map[tableKey]struct{}{key: {}}, map[columnKey]struct{}{{tableKey: key, column: "ID"}: {}})
 	require.Equal(t, "42", details[key].ColumnDefaults["ID"])
 	require.Equal(t, "identifier", details[key].ColumnComments["ID"])
 	require.Len(t, details[key].Indexes, 1)
@@ -4144,13 +4482,13 @@ func TestSchemaLegacyPagesKeepDefaultsAndIndexExpressions(t *testing.T) {
 				for _, view := range []string{"cdb_external_tables", "cdb_part_tables"} {
 					mock.ExpectQuery("FROM " + view).WillReturnRows(sqlmock.NewRows([]string{"UNUSED"}))
 				}
-				details := c.tableDetailsForPage(context.Background(), tableKeysFromRows(page), columnKeysFromRows(page))
+				details := c.tableDetailsForPage(t.Context(), tableKeysFromRows(page), columnKeysFromRows(page))
 				require.Equal(t, "identifier", details[key].ColumnComments["C0000"])
 				require.Equal(t, strings.Repeat("界", 4000), details[key].ColumnDefaults["C0000"])
 				require.Len(t, details[key].Indexes, 1)
 				require.Equal(t, []indexKeyPart{{Expression: "UPPER(\"C0000\")"}}, details[key].Indexes[0].Columns)
 			}
-			require.NoError(t, c.schemaContextError(context.Background()))
+			require.NoError(t, c.schemaContextError(t.Context()))
 			require.NoError(t, mock.ExpectationsWereMet())
 		})
 	}
@@ -4216,7 +4554,7 @@ func TestSchemaHydrationKeepsPageMembershipAndReturnedOrder(t *testing.T) {
 	mock.ExpectQuery("WITH ranked_columns").WillReturnRows(emptyTablesRows()).RowsWillBeClosed()
 	var names [][]string
 	var prior []schemaRowDB
-	require.NoError(t, c.hydrateTablePages(context.Background(), keys, 50, func(page []schemaRowDB) error {
+	require.NoError(t, c.hydrateTablePages(t.Context(), keys, 50, func(page []schemaRowDB) error {
 		for _, cleared := range prior {
 			require.Equal(t, schemaRowDB{}, cleared)
 		}
@@ -4261,7 +4599,7 @@ func TestSchemaHydrationRejectsInvalidPagesBeforeProcessing(t *testing.T) {
 				query.WillReturnRows(addTableRow(emptyTablesRows(), 3, "APP", keys[100].table)).RowsWillBeClosed()
 			}
 			calls := 0
-			err := c.hydrateTablePages(context.Background(), keys, 50, func([]schemaRowDB) error {
+			err := c.hydrateTablePages(t.Context(), keys, 50, func([]schemaRowDB) error {
 				calls++
 				return nil
 			})
@@ -4290,7 +4628,7 @@ func TestSchemaHydrationClearsRowsAfterProcessing(t *testing.T) {
 			calls := 0
 			var retained []schemaRowDB
 			run := func() error {
-				return c.hydrateTablePages(context.Background(), keys, 50, func(page []schemaRowDB) error {
+				return c.hydrateTablePages(t.Context(), keys, 50, func(page []schemaRowDB) error {
 					for _, row := range retained {
 						require.Equal(t, schemaRowDB{}, row)
 					}
@@ -4352,7 +4690,7 @@ func TestSchemaHydrationKeepsOrderedPayloads(t *testing.T) {
 		return events
 	}
 	actual := collect(func(process func([]schemaRowDB) error) error {
-		return c.hydrateTablePages(context.Background(), keys, 50, func(rows []schemaRowDB) error {
+		return c.hydrateTablePages(t.Context(), keys, 50, func(rows []schemaRowDB) error {
 			return process(rows)
 		})
 	})
@@ -4733,9 +5071,9 @@ func TestSchemaCompositeTableDetailsPublishSuccessfulQueries(t *testing.T) {
 					}
 					return db.QueryxContext(ctx, query, args...)
 				})
-				details := c.tableDetailsForPageWithKinds(context.Background(), allowed, nil, allowed, allowed)
+				details := c.tableDetailsForPageWithKinds(t.Context(), allowed, nil, allowed, allowed)
 				require.NoError(t, dbMock.ExpectationsWereMet())
-				require.NoError(t, c.schemaContextError(context.Background()))
+				require.NoError(t, c.schemaContextError(t.Context()))
 				want := &tableDetails{}
 				switch family.view {
 				case "cdb_indexes":

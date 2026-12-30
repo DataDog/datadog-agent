@@ -497,6 +497,20 @@ func (h *Host) DialPort(ctx context.Context, n string, port uint16) (net.Conn, e
 	return connection, err
 }
 
+// DialUnix creates a connection from the remote host to its unix socket at `path`.
+func (h *Host) DialUnix(ctx context.Context, path string) (net.Conn, error) {
+	h.context.Logf("Creating connection to host unix socket %s", path)
+	connection, err := h.client.DialContext(ctx, "unix", path)
+	if err != nil {
+		err = h.Reconnect()
+		if err != nil {
+			return nil, err
+		}
+		connection, err = h.client.DialContext(ctx, "unix", path)
+	}
+	return connection, err
+}
+
 // GetTmpFolder returns the temporary folder path for the host
 func (h *Host) GetTmpFolder() (string, error) {
 	switch osFamily := h.osFamily; osFamily {

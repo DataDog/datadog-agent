@@ -21,7 +21,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
 	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
 	ipchttp "github.com/DataDog/datadog-agent/comp/core/ipc/httphelpers"
-	"github.com/DataDog/datadog-agent/pkg/snmp/utils"
+	"github.com/DataDog/datadog-agent/pkg/networkdevice/namespace"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -96,7 +96,7 @@ type InitConfig struct {
 // SSHConfig holds the configuration (either globally if in init config or for the specific device instance) to use when connecting to the configured device via SSH
 type SSHConfig struct {
 	// General configurations for SSH connections
-	Timeout time.Duration `yaml:"timeout"` // Timeout specifies max amount of time for the SSH client to allow the TCP connection to establish
+	Timeout time.Duration `yaml:"timeout"` // Timeout specifies max amount of time for the SSH client to establish the TCP connection and complete the SSH handshake
 
 	// For host key verification (verify identity of remote server/host)
 	KnownHostsPath     string `yaml:"known_hosts_path"`     // KnownHostsPath is the location that contains public keys to servers and verify identity of servers we connect to
@@ -218,11 +218,11 @@ func (ic *InitConfig) applyDefaults() {
 
 // Validate checks that the InitConfig has all required fields and applies defaults where needed
 func (ic *InitConfig) Validate() error {
-	namespace, err := utils.NormalizeNamespace(ic.Namespace)
+	normalized, err := namespace.Normalize(ic.Namespace)
 	if err != nil {
 		return err
 	}
-	ic.Namespace = namespace
+	ic.Namespace = normalized
 
 	if ic.MinCollectionInterval <= 0 {
 		return errors.New("min_collection_interval must be greater than zero")

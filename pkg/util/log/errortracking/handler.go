@@ -130,7 +130,7 @@ func (h *Handler) Handle(_ context.Context, r slog.Record) error {
 	var pcsLen int
 	var buf [stackSearchBuf]uintptr
 	n := runtime.Callers(1, buf[:]) // skip runtime.Callers itself
-	for i := 0; i < n; i++ {
+	for i := range n {
 		if buf[i] == r.PC {
 			pcsLen = copy(pcs[:], buf[i:n])
 			break

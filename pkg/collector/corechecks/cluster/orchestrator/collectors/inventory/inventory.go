@@ -21,14 +21,20 @@ import (
 // CollectorInventory is used to store and retrieve available collectors.
 type CollectorInventory struct {
 	collectors []k8sCollectors.Collector
+	// deps also serve the collectors of the custom resources that the check discovers.
+	deps registry.Dependencies
 }
 
 // NewCollectorInventory returns a new inventory containing all known
 // collectors.
 func NewCollectorInventory(cfg config.Component, store workloadmeta.Component, tagger tagger.Component) *CollectorInventory {
-	return &CollectorInventory{
-		collectors: k8sCollectors.NewResourceCollectors(registry.Dependencies{Config: cfg, Store: store, Tagger: tagger}),
-	}
+	deps := registry.Dependencies{Config: cfg, Store: store, Tagger: tagger}
+	return &CollectorInventory{collectors: k8sCollectors.NewResourceCollectors(deps), deps: deps}
+}
+
+// CustomResourceCollector returns the collector of a custom resource that the check discovers.
+func (ci *CollectorInventory) CustomResourceCollector(resource registry.Resource) k8sCollectors.Collector {
+	return k8sCollectors.NewResourceCollector(resource, resource.Versions[0], ci.deps)
 }
 
 // CollectorForDefaultVersion retrieves a collector given its name. It returns an error if the

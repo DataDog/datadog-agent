@@ -13,8 +13,6 @@ import (
 	"github.com/DataDog/agent-payload/v5/cyclonedx_v1_4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 // ---------------------------------------------------------------------------
@@ -30,7 +28,7 @@ func component(name, version string, props ...*cyclonedx_v1_4.Property) *cyclone
 }
 
 func prop(name, value string) *cyclonedx_v1_4.Property {
-	return &cyclonedx_v1_4.Property{Name: name, Value: pointer.Ptr(value)}
+	return &cyclonedx_v1_4.Property{Name: name, Value: new(value)}
 }
 
 // findProp returns the value of the first property matching name (or "" if absent).
@@ -76,7 +74,7 @@ func TestNormalizeVersion(t *testing.T) {
 
 func TestHasOSPackage(t *testing.T) {
 	withPurl := func(purl string) *cyclonedx_v1_4.Component {
-		return &cyclonedx_v1_4.Component{Name: "pkg", Version: "1", Purl: pointer.Ptr(purl)}
+		return &cyclonedx_v1_4.Component{Name: "pkg", Version: "1", Purl: new(purl)}
 	}
 
 	tests := []struct {
@@ -215,7 +213,7 @@ func TestMergeRuntimeProperties_VersionChanges(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			image := &cyclonedx_v1_4.Bom{Components: []*cyclonedx_v1_4.Component{
-				{Name: "gzip", Version: tt.image, Purl: pointer.Ptr("pkg:deb/ubuntu/gzip@" + tt.image + "?arch=amd64")},
+				{Name: "gzip", Version: tt.image, Purl: new("pkg:deb/ubuntu/gzip@" + tt.image + "?arch=amd64")},
 			}}
 			first := &cyclonedx_v1_4.Bom{Components: []*cyclonedx_v1_4.Component{
 				component("gzip", tt.image, prop(LastAccessProperty, "1700000000"), prop(HasSetSuidBitProperty, "true"), prop(RunningAsRootProperty, "true")),
@@ -245,7 +243,7 @@ func TestMergeRuntimeProperties_VersionChanges(t *testing.T) {
 // package keeps its last values and that a package installed at runtime stays out.
 func TestMergeRuntimeProperties_PackagesChangedAtRuntime(t *testing.T) {
 	osComponent := func(name, version string) *cyclonedx_v1_4.Component {
-		return &cyclonedx_v1_4.Component{Name: name, Version: version, Purl: pointer.Ptr("pkg:deb/ubuntu/" + name + "@" + version + "?arch=amd64")}
+		return &cyclonedx_v1_4.Component{Name: name, Version: version, Purl: new("pkg:deb/ubuntu/" + name + "@" + version + "?arch=amd64")}
 	}
 	image := &cyclonedx_v1_4.Bom{Components: []*cyclonedx_v1_4.Component{
 		osComponent("bash", "5.2.21-2ubuntu4"),
@@ -285,7 +283,7 @@ func TestMergeRuntimeProperties_DefaultsLastSeenRunningToZero(t *testing.T) {
 				Version: "5.1",
 				// An OS package: in the runtime scanner's scope, so the runtime
 				// properties are defaulted even without a match in newBom.
-				Purl: pointer.Ptr("pkg:deb/debian/bash@5.1?arch=amd64"),
+				Purl: new("pkg:deb/debian/bash@5.1?arch=amd64"),
 			},
 		},
 	}
@@ -329,7 +327,7 @@ func TestMergeRuntimeProperties_LeavesOutOfScopeComponentsUnset(t *testing.T) {
 				Type:    cyclonedx_v1_4.Classification_CLASSIFICATION_LIBRARY,
 				Name:    "lodash",
 				Version: "4.17.21",
-				Purl:    pointer.Ptr("pkg:npm/lodash@4.17.21"),
+				Purl:    new("pkg:npm/lodash@4.17.21"),
 			},
 		},
 		{
@@ -355,7 +353,7 @@ func TestMergeRuntimeProperties_LeavesOutOfScopeComponentsUnset(t *testing.T) {
 			osPackage := &cyclonedx_v1_4.Component{
 				Name:    "bash",
 				Version: "5.1",
-				Purl:    pointer.Ptr("pkg:deb/debian/bash@5.1?arch=amd64"),
+				Purl:    new("pkg:deb/debian/bash@5.1?arch=amd64"),
 			}
 			existing := &cyclonedx_v1_4.Bom{
 				Components: []*cyclonedx_v1_4.Component{test.component, osPackage},
@@ -421,16 +419,16 @@ func TestMergeRuntimeProperties_KeepsTheReportOffForeignPurls(t *testing.T) {
 	existing := &cyclonedx_v1_4.Bom{
 		Components: []*cyclonedx_v1_4.Component{
 			{
-				BomRef:  pointer.Ptr("1"),
+				BomRef:  new("1"),
 				Name:    "openssl",
 				Version: "3.0.11",
-				Purl:    pointer.Ptr("pkg:gem/openssl@3.0.11"),
+				Purl:    new("pkg:gem/openssl@3.0.11"),
 			},
 			{
-				BomRef:  pointer.Ptr("2"),
+				BomRef:  new("2"),
 				Name:    "openssl",
 				Version: "3.0.11",
-				Purl:    pointer.Ptr("pkg:deb/debian/openssl@3.0.11"),
+				Purl:    new("pkg:deb/debian/openssl@3.0.11"),
 			},
 		},
 	}
@@ -470,12 +468,12 @@ func TestMergeRuntimeProperties_CollapsesDuplicateBomRefs(t *testing.T) {
 	existing := &cyclonedx_v1_4.Bom{
 		Components: []*cyclonedx_v1_4.Component{
 			{
-				BomRef:  pointer.Ptr("1"),
+				BomRef:  new("1"),
 				Name:    "openssl",
 				Version: "1:1.1.1k",
 			},
 			{
-				BomRef:     pointer.Ptr("1"),
+				BomRef:     new("1"),
 				Name:       "openssl",
 				Version:    "1:1.1.1k",
 				Properties: []*cyclonedx_v1_4.Property{prop(LastAccessProperty, "100")},
@@ -508,16 +506,16 @@ func TestMergeRuntimeProperties_KeepsDistinctComponentsSharingNameAndVersion(t *
 	existing := &cyclonedx_v1_4.Bom{
 		Components: []*cyclonedx_v1_4.Component{
 			{
-				BomRef:  pointer.Ptr("5"),
+				BomRef:  new("5"),
 				Name:    "actionpack",
 				Version: "7.0.0",
-				Purl:    pointer.Ptr("pkg:gem/actionpack@7.0.0"),
+				Purl:    new("pkg:gem/actionpack@7.0.0"),
 			},
 			{
-				BomRef:  pointer.Ptr("8"),
+				BomRef:  new("8"),
 				Name:    "actionpack",
 				Version: "7.0.0",
-				Purl:    pointer.Ptr("pkg:gem/actionpack@7.0.0"),
+				Purl:    new("pkg:gem/actionpack@7.0.0"),
 			},
 		},
 		Dependencies: []*cyclonedx_v1_4.Dependency{{Ref: "8"}},
@@ -551,16 +549,16 @@ func TestMergeRuntimeProperties_ReportReachesDuplicateOSPackages(t *testing.T) {
 	existing := &cyclonedx_v1_4.Bom{
 		Components: []*cyclonedx_v1_4.Component{
 			{
-				BomRef:  pointer.Ptr("5"),
+				BomRef:  new("5"),
 				Name:    "glibc",
 				Version: "2.34-1.el9",
-				Purl:    pointer.Ptr("pkg:rpm/rhel/glibc@2.34-1.el9?arch=i686"),
+				Purl:    new("pkg:rpm/rhel/glibc@2.34-1.el9?arch=i686"),
 			},
 			{
-				BomRef:  pointer.Ptr("8"),
+				BomRef:  new("8"),
 				Name:    "glibc",
 				Version: "2.34-1.el9",
-				Purl:    pointer.Ptr("pkg:rpm/rhel/glibc@2.34-1.el9?arch=x86_64"),
+				Purl:    new("pkg:rpm/rhel/glibc@2.34-1.el9?arch=x86_64"),
 			},
 		},
 	}
@@ -600,7 +598,7 @@ func TestMergeRuntimeProperties_FoldsEntriesSharingNameAndVersion(t *testing.T) 
 	} {
 		t.Run(name, func(t *testing.T) {
 			existing := &cyclonedx_v1_4.Bom{Components: []*cyclonedx_v1_4.Component{
-				{Name: "libc6", Version: "2.36-9+deb12u10", Purl: pointer.Ptr("pkg:deb/debian/libc6@2.36-9+deb12u10?arch=amd64")},
+				{Name: "libc6", Version: "2.36-9+deb12u10", Purl: new("pkg:deb/debian/libc6@2.36-9+deb12u10?arch=amd64")},
 			}}
 			merged := MergeRuntimeProperties(existing, &cyclonedx_v1_4.Bom{Components: report})
 			require.Len(t, merged.Components, 1)
@@ -621,11 +619,11 @@ func TestMergeRuntimeProperties_FoldsEntriesSharingNameAndVersion(t *testing.T) 
 // gets the usage of its architecture, or of both from a report naming none.
 func TestMergeRuntimeProperties_MatchesRPMArchitectures(t *testing.T) {
 	existing := &cyclonedx_v1_4.Bom{Components: []*cyclonedx_v1_4.Component{
-		{BomRef: pointer.Ptr("glibc-x86_64"), Name: "glibc", Version: "2.34-100.el9", Purl: pointer.Ptr("pkg:rpm/redhat/glibc@2.34-100.el9?arch=x86_64&distro=redhat-9.4")},
-		{BomRef: pointer.Ptr("glibc-i686"), Name: "glibc", Version: "2.34-100.el9", Purl: pointer.Ptr("pkg:rpm/redhat/glibc@2.34-100.el9?arch=i686&distro=redhat-9.4")},
+		{BomRef: new("glibc-x86_64"), Name: "glibc", Version: "2.34-100.el9", Purl: new("pkg:rpm/redhat/glibc@2.34-100.el9?arch=x86_64&distro=redhat-9.4")},
+		{BomRef: new("glibc-i686"), Name: "glibc", Version: "2.34-100.el9", Purl: new("pkg:rpm/redhat/glibc@2.34-100.el9?arch=i686&distro=redhat-9.4")},
 	}}
 	entry := func(purl, lastAccess string) *cyclonedx_v1_4.Component {
-		return &cyclonedx_v1_4.Component{Name: "glibc", Version: "2.34-100.el9", Purl: pointer.Ptr(purl), Properties: []*cyclonedx_v1_4.Property{prop(LastAccessProperty, lastAccess)}}
+		return &cyclonedx_v1_4.Component{Name: "glibc", Version: "2.34-100.el9", Purl: new(purl), Properties: []*cyclonedx_v1_4.Property{prop(LastAccessProperty, lastAccess)}}
 	}
 
 	for _, tt := range []struct {
@@ -866,7 +864,7 @@ func TestHideUnobserved(t *testing.T) {
 		prop(RunningAsRootProperty, "false"),
 	}
 	unseen := component("gzip", "1.12", unseenProps...)
-	unseen.Purl = pointer.Ptr("pkg:deb/debian/gzip@1.12")
+	unseen.Purl = new("pkg:deb/debian/gzip@1.12")
 	reported := component("zstd", "1.5", prop(LastAccessProperty, "0"))
 	seen := component("bash", "5.1", prop(LastAccessProperty, "1700000000"), prop(HasSetSuidBitProperty, "false"), prop(RunningAsRootProperty, "true"))
 	outOfScope := component("lodash", "4.17.21")
@@ -892,7 +890,7 @@ func TestHideUnreported(t *testing.T) {
 			prop(HasSetSuidBitProperty, "false"),
 			prop(RunningAsRootProperty, "false"),
 		)
-		comp.Purl = pointer.Ptr(purl)
+		comp.Purl = new(purl)
 		return comp
 	}
 	report := &cyclonedx_v1_4.Bom{Components: []*cyclonedx_v1_4.Component{
@@ -901,7 +899,7 @@ func TestHideUnreported(t *testing.T) {
 		component("gzip", "1.12-1.el10"),
 	}}
 	archReport := &cyclonedx_v1_4.Bom{Components: []*cyclonedx_v1_4.Component{
-		{Name: "glibc", Version: "2.34-100.el9", Purl: pointer.Ptr("pkg:rpm/glibc@2.34-100.el9?arch=x86_64")},
+		{Name: "glibc", Version: "2.34-100.el9", Purl: new("pkg:rpm/glibc@2.34-100.el9?arch=x86_64")},
 	}}
 
 	tests := []struct {
@@ -946,7 +944,7 @@ func TestMergeRuntimeProperties_DoesNotOverridePurl(t *testing.T) {
 			{
 				Name:    "openssl",
 				Version: "1.1.1k",
-				Purl:    pointer.Ptr(trustedPurl),
+				Purl:    new(trustedPurl),
 			},
 		},
 	}
@@ -955,7 +953,7 @@ func TestMergeRuntimeProperties_DoesNotOverridePurl(t *testing.T) {
 			{
 				Name:    "openssl",
 				Version: "1.1.1k",
-				Purl:    pointer.Ptr(attackerPurl),
+				Purl:    new(attackerPurl),
 				Properties: []*cyclonedx_v1_4.Property{
 					prop(LastAccessProperty, "1700000000"),
 				},
@@ -996,7 +994,7 @@ func TestMergeRuntimeProperties_DoesNotAddPurlWhenAbsent(t *testing.T) {
 			{
 				Name:    "openssl",
 				Version: "1.1.1k",
-				Purl:    pointer.Ptr("pkg:deb/openssl@1.1.1k?arch=amd64&injected=true"),
+				Purl:    new("pkg:deb/openssl@1.1.1k?arch=amd64&injected=true"),
 				Properties: []*cyclonedx_v1_4.Property{
 					prop(LastAccessProperty, "1700000000"),
 				},
@@ -1024,7 +1022,7 @@ func TestMergeRuntimeProperties_DoesNotOverridePurlAcrossEpoch(t *testing.T) {
 			{
 				Name:    "e2fsprogs",
 				Version: "1:4.4.36-4build1",
-				Purl:    pointer.Ptr(trustedPurl),
+				Purl:    new(trustedPurl),
 			},
 		},
 	}
@@ -1033,7 +1031,7 @@ func TestMergeRuntimeProperties_DoesNotOverridePurlAcrossEpoch(t *testing.T) {
 			{
 				Name:    "e2fsprogs",
 				Version: "4.4.36-4build1",
-				Purl:    pointer.Ptr("pkg:deb/e2fsprogs@bogus"),
+				Purl:    new("pkg:deb/e2fsprogs@bogus"),
 				Properties: []*cyclonedx_v1_4.Property{
 					prop(LastAccessProperty, "1700000000"),
 				},

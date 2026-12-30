@@ -164,6 +164,8 @@ properties:
                 minLength: 1
         description: |-
           Named credentials with a required value field supporting ENC[...] secrets.
+          Secret-backed values and access policies refresh at runtime when
+          secret_refresh_interval is enabled, without restarting the runner.
           allowed_actions accepts case-sensitive action names or wildcards such as
           com.datadoghq.mongodb.*. Connection tests and other supporting actions are
           inferred from allowed integrations, as with the runner's actions_allowlist.
@@ -283,6 +285,18 @@ properties:
     node_type: setting
     type: string
     default: ${log_path}/private-action-runner.log
+  managed_scripts:
+    node_type: section
+    type: object
+    properties:
+      max_cache_size_mib:
+        node_type: setting
+        type: integer
+        default: 4096
+        description: |-
+          Approximate maximum disk size in MiB for the managed-script artifact cache.
+          When exceeded after a download, idle artifacts are evicted least recently used first.
+          Zero or negative values disable eviction.
   opms_extra_headers:
     node_type: setting
     sensitive: true

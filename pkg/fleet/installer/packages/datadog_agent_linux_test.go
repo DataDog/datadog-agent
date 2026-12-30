@@ -6,11 +6,11 @@
 package packages
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	installerFile "github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/file"
@@ -58,7 +58,7 @@ func TestEnsurePrivilegedRshellPermissionsRejectsSymlink(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(binaryPath), 0755))
 	require.NoError(t, os.Symlink("/bin/true", binaryPath))
 
-	err := ensurePrivilegedRshellPermissions(HookContext{Context: context.Background(), PackagePath: packagePath})
+	err := ensurePrivilegedRshellPermissions(HookContext{Context: t.Context(), PackagePath: packagePath})
 	require.ErrorContains(t, err, "privileged rshell helper is not a regular file")
 }
 
@@ -105,7 +105,7 @@ func TestPrivilegedRshellEnabled(t *testing.T) {
 		}
 	})
 
-	ctx := HookContext{Context: context.Background()}
+	ctx := HookContext{Context: t.Context()}
 	assert.False(t, privilegedRshellEnabled(ctx), "the helper must be disabled when config is absent")
 
 	require.NoError(t, os.WriteFile(filepath.Join(configDir, "datadog.yaml"), []byte(`
@@ -138,7 +138,7 @@ func TestInstallableUnitsFiltersPrivilegedRshell(t *testing.T) {
 		"datadog-agent-action.service",
 	}
 
-	ctx := HookContext{Context: context.Background(), PackagePath: t.TempDir()}
+	ctx := HookContext{Context: t.Context(), PackagePath: t.TempDir()}
 	assert.Equal(t, []string{"datadog-agent.service", "datadog-agent-action.service"}, installableUnits(ctx, units))
 	assert.Len(t, units, 4, "filtering must not mutate the lifecycle cleanup list")
 }
@@ -158,7 +158,7 @@ func TestExperimentStartUnits(t *testing.T) {
 
 	getLandlockABIVersion = func() (int, error) { return privilegedRshellMinLandlockABI, nil }
 	t.Setenv(privilegedRshellEnabledEnv, "true")
-	ctx := HookContext{Context: context.Background(), PackagePath: packagePath}
+	ctx := HookContext{Context: t.Context(), PackagePath: packagePath}
 	assert.Equal(t,
 		[]string{"datadog-agent-exp.service", privilegedRshellSocketExp},
 		experimentStartUnits(ctx, "datadog-agent-exp.service"),
@@ -191,7 +191,7 @@ func TestStopProcmgrOnOptOut(t *testing.T) {
 		stopped = append(stopped, manager)
 		return errors.New("not running")
 	}
-	ctx := HookContext{Context: context.Background(), PackagePath: t.TempDir()}
+	ctx := HookContext{Context: t.Context(), PackagePath: t.TempDir()}
 
 	currentInitSystem = func() service.Type { return service.SystemdType }
 	t.Setenv("DD_PROCESS_MANAGER_ENABLED", "false")
@@ -232,7 +232,7 @@ func TestOnlyOwnerOfProcmgrStopsItOnOptOut(t *testing.T) {
 		return nil
 	}
 	t.Setenv("DD_PROCESS_MANAGER_ENABLED", "false")
-	ctx := HookContext{Context: context.Background(), PackagePath: t.TempDir(), PackageType: PackageTypeDEB}
+	ctx := HookContext{Context: t.Context(), PackagePath: t.TempDir(), PackageType: PackageTypeDEB}
 
 	require.NoError(t, agentDDOTService.EnableStable(ctx))
 	assert.Empty(t, stopped)
@@ -259,7 +259,7 @@ func TestProcmgrOnSysVAndUpstartKeepsPlainResults(t *testing.T) {
 	for _, initSystem := range []service.Type{service.UpstartType, service.SysvinitType} {
 		t.Run(string(initSystem), func(t *testing.T) {
 			stubServiceManager(t, service.ProcmgrType, initSystem)
-			ctx := HookContext{Context: context.Background(), PackagePath: t.TempDir(), PackageType: PackageTypeDEB}
+			ctx := HookContext{Context: t.Context(), PackagePath: t.TempDir(), PackageType: PackageTypeDEB}
 
 			assert.NoError(t, agentService.WriteStable(ctx))
 			assert.NoError(t, agentService.RemoveStable(ctx))
@@ -316,4 +316,55 @@ func TestSysVAndUpstartServicesStartProcmgr(t *testing.T) {
 	sysvinit := []string{"datadog-agent", "datadog-agent-trace", "datadog-agent-process", "datadog-agent-security", "datadog-agent-data-plane", "datadog-agent-procmgr", "datadog-agent-action"}
 	assert.Equal(t, upstart, agentService.UpstartServices)
 	assert.Equal(t, sysvinit, agentService.SysvinitServices)
+}
+
+func TestRetiredIntegrationConfigPathsAreDefaultConfigs(t *testing.T) {
+	require.NotEmpty(t, retiredIntegrationConfigPaths)
+	for _, path := range retiredIntegrationConfigPaths {
+		assert.True(t, strings.HasPrefix(path, "conf.d/"), "%s must be below conf.d", path)
+		assert.True(t, strings.HasSuffix(path, ".yaml.default"), "%s must be a package-owned default config", path)
+		assert.NotContains(t, path, "*", "%s must name one file, not a pattern", path)
+	}
+}
+
+func TestRetiredIntegrationConfigPathsKeepUserConfigs(t *testing.T) {
+	configDir := t.TempDir()
+	files := map[string]bool{
+		// path relative to configDir: whether it must be removed
+		"conf.d/service_discovery.d/conf.yaml.default": true,
+		"conf.d/service_discovery.d/conf.yaml":         false,
+		"conf.d/discovery.d/conf.yaml.default":         false,
+		"conf.d/disk.d/conf.yaml.default":              false,
+	}
+	for path := range files {
+		fullPath := filepath.Join(configDir, path)
+		require.NoError(t, os.MkdirAll(filepath.Dir(fullPath), 0755))
+		require.NoError(t, os.WriteFile(fullPath, []byte("instances:\n  - {}\n"), 0644))
+	}
+
+	removeRetiredIntegrationConfigs(configDir)
+	// A second run, as on the next upgrade, finds nothing to remove.
+	removeRetiredIntegrationConfigs(configDir)
+
+	for path, removed := range files {
+		_, err := os.Stat(filepath.Join(configDir, path))
+		if removed {
+			assert.ErrorIs(t, err, os.ErrNotExist, "%s should be removed", path)
+		} else {
+			assert.NoError(t, err, "%s should be kept", path)
+		}
+	}
+	assert.DirExists(t, filepath.Join(configDir, "conf.d/service_discovery.d"), "the directory holds a user config and must be kept")
+}
+
+func TestRemoveRetiredIntegrationConfigsKeepsDirectories(t *testing.T) {
+	configDir := t.TempDir()
+	// An unexpected directory at a retired path must not be deleted recursively.
+	userFile := filepath.Join(configDir, "conf.d/service_discovery.d/conf.yaml.default/keep.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(userFile), 0755))
+	require.NoError(t, os.WriteFile(userFile, []byte("instances:\n  - {}\n"), 0644))
+
+	removeRetiredIntegrationConfigs(configDir)
+
+	assert.FileExists(t, userFile)
 }

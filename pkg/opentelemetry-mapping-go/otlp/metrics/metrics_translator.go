@@ -69,6 +69,15 @@ var (
 	}
 )
 
+// datadogUnit returns the Datadog unit for md, or "" if md must not carry one.
+func datadogUnit(withUnits bool, unitMapper *attributes.UnitMapper, md pmetric.Metric) string {
+	if _, skip := metricsWithoutUnits[md.Name()]; !withUnits || skip {
+		return ""
+	}
+	unit, _ := unitMapper.Map(md.Unit())
+	return unit
+}
+
 // inferDeltaInterval calculates the interval for Datadog counts from OTLP delta sums.
 // It returns the interval in seconds if the time difference between start and end timestamps
 // is close to a whole number of seconds (within intervalTolerance), otherwise returns 0.
@@ -648,6 +657,10 @@ func (t *defaultTranslator) MapMetrics(ctx context.Context, md pmetric.Metrics, 
 				if t.cfg.withOTelPrefix {
 					renameMetrics(md)
 				}
+				// Remapped metrics are Datadog metrics, so only the original gets OTLP metadata.
+				if t.cfg.withMetricMetadata && t.keepsName(md) {
+					consumeMetricMetadata(consumer, t.cfg.withUnits, t.unitMapper, md)
+				}
 
 				err := t.mapToDDFormat(ctx, md, consumer, additionalTags, host, scopeName, rattrs)
 				if err != nil {
@@ -696,6 +709,18 @@ func (t *defaultTranslator) MapMetrics(ctx context.Context, md pmetric.Metrics, 
 	return metadata, nil
 }
 
+// keepsName reports whether md is sent to Datadog under its own name.
+// Summaries, and histograms outside of distributions mode, are only sent as suffixed metrics.
+func (t *defaultTranslator) keepsName(md pmetric.Metric) bool {
+	switch md.Type() {
+	case pmetric.MetricTypeGauge, pmetric.MetricTypeSum, pmetric.MetricTypeExponentialHistogram:
+		return true
+	case pmetric.MetricTypeHistogram:
+		return t.cfg.HistMode == HistogramModeDistributions
+	}
+	return false
+}
+
 func (t *defaultTranslator) mapToDDFormat(ctx context.Context, md pmetric.Metric, consumer Consumer, additionalTags []string, host string, scopeName string, rattrs pcommon.Map) error {
 	baseDims := &Dimensions{
 		name:                md.Name(),
@@ -706,11 +731,7 @@ func (t *defaultTranslator) mapToDDFormat(ctx context.Context, md pmetric.Metric
 		originSubProduct:    OriginSubProductOTLP,
 		originProductDetail: originProductDetailFromScopeName(scopeName),
 	}
-	if _, skip := metricsWithoutUnits[md.Name()]; t.cfg.withUnits && !skip {
-		if unit, ok := t.unitMapper.Map(md.Unit()); ok {
-			baseDims.unit = unit
-		}
-	}
+	baseDims.unit = datadogUnit(t.cfg.withUnits, t.unitMapper, md)
 	switch md.Type() {
 	case pmetric.MetricTypeGauge:
 		t.mapper.MapNumberMetrics(ctx, consumer, baseDims, Gauge, md.Gauge().DataPoints())

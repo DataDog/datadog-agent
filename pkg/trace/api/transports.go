@@ -142,11 +142,9 @@ func (m *forwardingTransport) RoundTrip(req *http.Request) (*http.Response, erro
 			newreq.Body = io.NopCloser(bytes.NewReader(body))
 		}
 		setTarget(newreq, u, m.keys[i])
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			roundTripAdditional(newreq)
-		}()
+		})
 	}
 	setTarget(req, m.targets[0], m.keys[0])
 	if body != nil {

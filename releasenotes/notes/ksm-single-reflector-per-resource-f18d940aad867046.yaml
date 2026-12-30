@@ -1,0 +1,10 @@
+---
+enhancements:
+  - |
+    When the ``kubernetes_state_core`` check collects pods, nodes, jobs,
+    deployments, replicasets, statefulsets, daemonsets or horizontal pod
+    autoscalers from the API server, it no longer opens a second, identical
+    List and Watch for them. The extra metrics that came from that second
+    watch are now computed from the standard one. This halves those watch
+    connections and lowers the check's memory peak at startup and on
+    relist. Emitted metrics are unchanged.

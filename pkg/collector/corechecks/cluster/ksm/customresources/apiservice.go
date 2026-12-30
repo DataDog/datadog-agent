@@ -121,10 +121,8 @@ func (f *apiserviceFactory) MetricFamilyGenerators() []generator.FamilyGenerator
 
 func (f *apiserviceFactory) ExpectedType() interface{} {
 	return &v1.APIService{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "APIService",
-			APIVersion: v1.SchemeGroupVersion.String(),
-		},
+		Kind:       "APIService",
+		APIVersion: v1.SchemeGroupVersion.String(),
 	}
 }
 

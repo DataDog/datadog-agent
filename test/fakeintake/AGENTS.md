@@ -102,6 +102,7 @@ provides control endpoints for tests:
 
 | Route | Purpose |
 |-------|---------|
+| `GET /api/v2/validate` | PAR startup gate discovery: valid API key with the `private_action_runner_enroll` scope |
 | `POST /api/unstable/on_prem_runners` | PAR self-enrolls and receives a runner ID |
 | `POST /api/unstable/on_prem_runners/api_key_only` | PAR self-enrolls with only an API key |
 | `POST /api/v2/on-prem-management-service/workflow-tasks/dequeue` | PAR dequeues a task |

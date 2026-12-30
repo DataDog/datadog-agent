@@ -14,7 +14,7 @@
     - &bazelversion_cache
       key:
         prefix: bazelversion-$CI_RUNNER_DESCRIPTION
-        files: [ .bazelversion ]
+        files: [ .bazelversion, .bazeliskrc ]
       paths:
         - .cache/bazelisk
         - .cache/bazel/*/install
@@ -58,6 +58,18 @@
     | (grep -Eo "@@[^ './:]+" || true)
     | sort -u
     | xargs -I{} bazel fetch --force --repo={}
+
+# Set PACKAGE_VERSION and BAZEL_FLAGS="--config=release" on deploy pipelines only,
+# so PR pipelines avoid stamping commit/version values.
+.bazel:setup_release_flags:
+  - BAZEL_FLAGS=""
+  - |
+    if [[ "${DEPLOY_AGENT:-}" == "true" || -n "${DDR_WORKFLOW_ID:-}" ]]; then
+      # Only stamp version/commit on deploy pipelines: PACKAGE_VERSION changes on every commit
+      PACKAGE_VERSION="$(dda inv -- agent.version --url-safe)" || exit $?
+      export PACKAGE_VERSION
+      BAZEL_FLAGS="--config=release"
+    fi
 
 .bazel:defs:cache:macos:
   extends: .bazel:defs

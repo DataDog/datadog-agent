@@ -62,6 +62,26 @@ func TestRateLimiterApply(t *testing.T) {
 	assert.True(t, rl.Allow(AnomalyDetectionRuleID, event))
 
 	rl.Apply(newTestRuleSet(t, "rule_b"), AllCustomRuleIDs())
-	assert.False(t, rl.Allow("rule_a", event), "rule_a should be unknown once removed from the rule set")
 	assert.True(t, rl.Allow("rule_b", event))
+
+	rl.Apply(newTestRuleSet(t, "rule_c"), AllCustomRuleIDs())
+	assert.False(t, rl.Allow("rule_a", event), "rule_a should be unknown once two rule sets without it were applied")
+	assert.True(t, rl.Allow("rule_b", event))
+	assert.True(t, rl.Allow("rule_c", event))
+}
+
+// TestRateLimiterAllowsRulesOfReplacedRuleSet checks that an event that matched a rule of the
+// previous rule set is not dropped when the new rule set, which removed that rule, was applied first.
+func TestRateLimiterAllowsRulesOfReplacedRuleSet(t *testing.T) {
+	rl := newTestRateLimiter()
+	event := NewCustomEvent(model.CustomEventType, nil)
+
+	rl.Apply(newTestRuleSet(t, "rule_a"), AllCustomRuleIDs())
+	rl.Apply(newTestRuleSet(t, "rule_b"), AllCustomRuleIDs())
+
+	assert.True(t, rl.Allow("rule_a", event), "rule_a should be allowed while events matched against the previous rule set are sent")
+
+	stats := rl.GetStats()
+	require.Len(t, stats["rule_a"], 1)
+	assert.EqualValues(t, 1, stats["rule_a"][0].Allowed)
 }

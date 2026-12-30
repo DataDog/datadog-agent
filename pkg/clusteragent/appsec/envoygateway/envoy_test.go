@@ -8,7 +8,6 @@
 package envoygateway
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -27,7 +26,6 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/record"
-	"k8s.io/utils/ptr"
 
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
@@ -150,23 +148,19 @@ func envoyGatewayListKinds() map[schema.GroupVersionResource]string {
 }
 
 func TestAdded_SuccessfulCreation(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	logger := logmock.New(t)
 	scheme := runtime.NewScheme()
 	client := dynamicfake.NewSimpleDynamicClient(scheme)
 
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Processor: appsecconfig.Processor{
-				ServiceName: "appsec-processor",
-				Namespace:   "datadog",
-				Port:        8080,
-			},
+		Processor: appsecconfig.Processor{
+			ServiceName: "appsec-processor",
+			Namespace:   "datadog",
+			Port:        8080,
 		},
-		Injection: appsecconfig.Injection{
-			CommonLabels:      map[string]string{"app": "datadog"},
-			CommonAnnotations: map[string]string{"managed-by": "datadog"},
-		},
+		CommonLabels:      map[string]string{"app": "datadog"},
+		CommonAnnotations: map[string]string{"managed-by": "datadog"},
 	}
 
 	pattern := newTestEnvoyGatewayPattern(t, client, logger, config)
@@ -205,17 +199,15 @@ func TestAdded_SuccessfulCreation(t *testing.T) {
 }
 
 func TestAdded_SidecarCreatesBackendAndPolicyWithoutReferenceGrant(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	logger := logmock.New(t)
 	scheme := runtime.NewScheme()
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme, envoyGatewayListKinds())
 
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Mode: appsecconfig.InjectionModeSidecar,
-			Sidecar: appsecconfig.Sidecar{
-				UDSPath: "/var/run/datadog/extproc.sock",
-			},
+		Mode: appsecconfig.InjectionModeSidecar,
+		Sidecar: appsecconfig.Sidecar{
+			UDSPath: "/var/run/datadog/extproc.sock",
 		},
 	}
 
@@ -272,19 +264,17 @@ func TestAdded_SidecarCreatesBackendAndPolicyWithoutReferenceGrant(t *testing.T)
 }
 
 func TestAdded_ExternalRegressionCreatesServicePolicyAndReferenceGrant(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	logger := logmock.New(t)
 	scheme := runtime.NewScheme()
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme, envoyGatewayListKinds())
 
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Mode: appsecconfig.InjectionModeExternal,
-			Processor: appsecconfig.Processor{
-				ServiceName: "appsec-processor",
-				Namespace:   "datadog",
-				Port:        8080,
-			},
+		Mode: appsecconfig.InjectionModeExternal,
+		Processor: appsecconfig.Processor{
+			ServiceName: "appsec-processor",
+			Namespace:   "datadog",
+			Port:        8080,
 		},
 	}
 
@@ -319,7 +309,7 @@ func TestAdded_ExternalRegressionCreatesServicePolicyAndReferenceGrant(t *testin
 // grantFromNamespaces returns the spec.from namespaces of the named ReferenceGrant in the processor namespace
 func grantFromNamespaces(t *testing.T, client dynamic.Interface, name string) []string {
 	t.Helper()
-	grant, err := client.Resource(referenceGrantGVR).Namespace("datadog").Get(context.Background(), name, metav1.GetOptions{})
+	grant, err := client.Resource(referenceGrantGVR).Namespace("datadog").Get(t.Context(), name, metav1.GetOptions{})
 	require.NoError(t, err)
 	from, found, err := unstructured.NestedSlice(grant.Object, "spec", "from")
 	require.NoError(t, err, "spec.from must stay a list")
@@ -338,23 +328,19 @@ func grantFromNamespaces(t *testing.T, client dynamic.Interface, name string) []
 }
 
 func TestAdded_SuccessfulCreationSecondGateway(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	logger := logmock.New(t)
 	scheme := runtime.NewScheme()
 	client := dynamicfake.NewSimpleDynamicClient(scheme)
 
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Processor: appsecconfig.Processor{
-				ServiceName: "appsec-processor",
-				Namespace:   "datadog",
-				Port:        8080,
-			},
+		Processor: appsecconfig.Processor{
+			ServiceName: "appsec-processor",
+			Namespace:   "datadog",
+			Port:        8080,
 		},
-		Injection: appsecconfig.Injection{
-			CommonLabels:      map[string]string{"app": "datadog"},
-			CommonAnnotations: map[string]string{"managed-by": "datadog"},
-		},
+		CommonLabels:      map[string]string{"app": "datadog"},
+		CommonAnnotations: map[string]string{"managed-by": "datadog"},
 	}
 
 	pattern := newTestEnvoyGatewayPattern(t, client, logger, config)
@@ -414,17 +400,15 @@ func TestAdded_SuccessfulCreationSecondGateway(t *testing.T) {
 // fake client applies JSON patches like the API server, so a patch that corrupts spec.from shows up.
 
 func TestAdded_GatewaysInManyNamespacesGetOneReferenceGrantEach(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	logger := logmock.New(t)
 	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
 
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Processor: appsecconfig.Processor{
-				ServiceName: "appsec-processor",
-				Namespace:   "datadog",
-				Port:        8080,
-			},
+		Processor: appsecconfig.Processor{
+			ServiceName: "appsec-processor",
+			Namespace:   "datadog",
+			Port:        8080,
 		},
 	}
 	pattern := newTestEnvoyGatewayPattern(t, client, logger, config)
@@ -451,16 +435,14 @@ func TestAdded_GatewaysInManyNamespacesGetOneReferenceGrantEach(t *testing.T) {
 }
 
 func TestRemoveNamespaceToGrant_DrainsLegacySharedGrant(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), newTestLegacyReferenceGrant("datadog", "test-ns1", "test-ns2"))
 
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Processor: appsecconfig.Processor{
-				ServiceName: "appsec-processor",
-				Namespace:   "datadog",
-				Port:        8080,
-			},
+		Processor: appsecconfig.Processor{
+			ServiceName: "appsec-processor",
+			Namespace:   "datadog",
+			Port:        8080,
 		},
 	}
 	pattern := newTestEnvoyGatewayPattern(t, client, logmock.New(t), config)
@@ -477,16 +459,14 @@ func TestRemoveNamespaceToGrant_DrainsLegacySharedGrant(t *testing.T) {
 }
 
 func TestAdded_RetryAfterPolicyFailureKeepsSingleGrant(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), envoyGatewayListKinds())
 
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Processor: appsecconfig.Processor{
-				ServiceName: "appsec-processor",
-				Namespace:   "datadog",
-				Port:        8080,
-			},
+		Processor: appsecconfig.Processor{
+			ServiceName: "appsec-processor",
+			Namespace:   "datadog",
+			Port:        8080,
 		},
 	}
 	pattern := newTestEnvoyGatewayPattern(t, client, logmock.New(t), config)
@@ -518,7 +498,7 @@ func TestAdded_RetryAfterPolicyFailureKeepsSingleGrant(t *testing.T) {
 }
 
 func TestAdded_PolicyAlreadyExists(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	logger := logmock.New(t)
 	scheme := runtime.NewScheme()
 
@@ -527,12 +507,10 @@ func TestAdded_PolicyAlreadyExists(t *testing.T) {
 	client := dynamicfake.NewSimpleDynamicClient(scheme, existingPolicy)
 
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Processor: appsecconfig.Processor{
-				ServiceName: "appsec-processor",
-				Namespace:   "datadog",
-				Port:        8080,
-			},
+		Processor: appsecconfig.Processor{
+			ServiceName: "appsec-processor",
+			Namespace:   "datadog",
+			Port:        8080,
 		},
 	}
 
@@ -554,18 +532,16 @@ func TestAdded_PolicyAlreadyExists(t *testing.T) {
 }
 
 func TestAdded_GetPolicyError(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	logger := logmock.New(t)
 	scheme := runtime.NewScheme()
 	client := dynamicfake.NewSimpleDynamicClient(scheme)
 
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Processor: appsecconfig.Processor{
-				ServiceName: "appsec-processor",
-				Namespace:   "datadog",
-				Port:        8080,
-			},
+		Processor: appsecconfig.Processor{
+			ServiceName: "appsec-processor",
+			Namespace:   "datadog",
+			Port:        8080,
 		},
 	}
 
@@ -586,18 +562,16 @@ func TestAdded_GetPolicyError(t *testing.T) {
 }
 
 func TestAdded_ReferenceGrantCreationError(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	logger := logmock.New(t)
 	scheme := runtime.NewScheme()
 	client := dynamicfake.NewSimpleDynamicClient(scheme)
 
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Processor: appsecconfig.Processor{
-				ServiceName: "appsec-processor",
-				Namespace:   "datadog",
-				Port:        8080,
-			},
+		Processor: appsecconfig.Processor{
+			ServiceName: "appsec-processor",
+			Namespace:   "datadog",
+			Port:        8080,
 		},
 	}
 
@@ -618,18 +592,16 @@ func TestAdded_ReferenceGrantCreationError(t *testing.T) {
 }
 
 func TestAdded_PolicyCreationError(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	logger := logmock.New(t)
 	scheme := runtime.NewScheme()
 	client := dynamicfake.NewSimpleDynamicClient(scheme)
 
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Processor: appsecconfig.Processor{
-				ServiceName: "appsec-processor",
-				Namespace:   "datadog",
-				Port:        8080,
-			},
+		Processor: appsecconfig.Processor{
+			ServiceName: "appsec-processor",
+			Namespace:   "datadog",
+			Port:        8080,
 		},
 	}
 
@@ -650,7 +622,7 @@ func TestAdded_PolicyCreationError(t *testing.T) {
 }
 
 func TestDeleted_SuccessfulDeletion_AloneInNamespace(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	logger := logmock.New(t)
 	scheme := runtime.NewScheme()
 
@@ -669,12 +641,10 @@ func TestDeleted_SuccessfulDeletion_AloneInNamespace(t *testing.T) {
 	)
 
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Processor: appsecconfig.Processor{
-				ServiceName: "appsec-processor",
-				Namespace:   "datadog",
-				Port:        8080,
-			},
+		Processor: appsecconfig.Processor{
+			ServiceName: "appsec-processor",
+			Namespace:   "datadog",
+			Port:        8080,
 		},
 	}
 
@@ -706,7 +676,7 @@ func TestDeleted_SuccessfulDeletion_AloneInNamespace(t *testing.T) {
 }
 
 func TestDeleted_SidecarDeletesBackendAndPolicyOnlyForLastGateway(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	logger := logmock.New(t)
 	scheme := runtime.NewScheme()
 
@@ -722,11 +692,9 @@ func TestDeleted_SidecarDeletesBackendAndPolicyOnlyForLastGateway(t *testing.T) 
 	)
 
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Mode: appsecconfig.InjectionModeSidecar,
-			Sidecar: appsecconfig.Sidecar{
-				UDSPath: "/var/run/datadog/extproc.sock",
-			},
+		Mode: appsecconfig.InjectionModeSidecar,
+		Sidecar: appsecconfig.Sidecar{
+			UDSPath: "/var/run/datadog/extproc.sock",
 		},
 	}
 
@@ -766,18 +734,16 @@ func TestDeleted_SidecarDeletesBackendAndPolicyOnlyForLastGateway(t *testing.T) 
 }
 
 func TestDeleted_PolicyAlreadyDeleted(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	logger := logmock.New(t)
 	scheme := runtime.NewScheme()
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme, envoyGatewayListKinds()) // No existing policy
 
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Processor: appsecconfig.Processor{
-				ServiceName: "appsec-processor",
-				Namespace:   "datadog",
-				Port:        8080,
-			},
+		Processor: appsecconfig.Processor{
+			ServiceName: "appsec-processor",
+			Namespace:   "datadog",
+			Port:        8080,
 		},
 	}
 
@@ -799,7 +765,7 @@ func TestDeleted_PolicyAlreadyDeleted(t *testing.T) {
 }
 
 func TestDeleted_NotAloneInNamespace(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	logger := logmock.New(t)
 	scheme := runtime.NewScheme()
 
@@ -816,12 +782,10 @@ func TestDeleted_NotAloneInNamespace(t *testing.T) {
 	)
 
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Processor: appsecconfig.Processor{
-				ServiceName: "appsec-processor",
-				Namespace:   "datadog",
-				Port:        8080,
-			},
+		Processor: appsecconfig.Processor{
+			ServiceName: "appsec-processor",
+			Namespace:   "datadog",
+			Port:        8080,
 		},
 	}
 
@@ -852,18 +816,16 @@ func TestDeleted_NotAloneInNamespace(t *testing.T) {
 }
 
 func TestDeleted_GetPolicyError(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	logger := logmock.New(t)
 	scheme := runtime.NewScheme()
 	client := dynamicfake.NewSimpleDynamicClient(scheme)
 
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Processor: appsecconfig.Processor{
-				ServiceName: "appsec-processor",
-				Namespace:   "datadog",
-				Port:        8080,
-			},
+		Processor: appsecconfig.Processor{
+			ServiceName: "appsec-processor",
+			Namespace:   "datadog",
+			Port:        8080,
 		},
 	}
 
@@ -884,7 +846,7 @@ func TestDeleted_GetPolicyError(t *testing.T) {
 }
 
 func TestDeleted_ListGatewaysError(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	logger := logmock.New(t)
 	scheme := runtime.NewScheme()
 
@@ -901,12 +863,10 @@ func TestDeleted_ListGatewaysError(t *testing.T) {
 	)
 
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Processor: appsecconfig.Processor{
-				ServiceName: "appsec-processor",
-				Namespace:   "datadog",
-				Port:        8080,
-			},
+		Processor: appsecconfig.Processor{
+			ServiceName: "appsec-processor",
+			Namespace:   "datadog",
+			Port:        8080,
 		},
 	}
 
@@ -927,7 +887,7 @@ func TestDeleted_ListGatewaysError(t *testing.T) {
 }
 
 func TestDeleted_PolicyDeletionError(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	logger := logmock.New(t)
 	scheme := runtime.NewScheme()
 
@@ -944,12 +904,10 @@ func TestDeleted_PolicyDeletionError(t *testing.T) {
 	)
 
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Processor: appsecconfig.Processor{
-				ServiceName: "appsec-processor",
-				Namespace:   "datadog",
-				Port:        8080,
-			},
+		Processor: appsecconfig.Processor{
+			ServiceName: "appsec-processor",
+			Namespace:   "datadog",
+			Port:        8080,
 		},
 	}
 
@@ -1017,10 +975,10 @@ func TestIsInjectionPossible_SidecarChecksBackendCRD(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			logger := logmock.New(t)
 			client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
-			config := appsecconfig.Config{Product: appsecconfig.Product{Mode: appsecconfig.InjectionModeSidecar}}
+			config := appsecconfig.Config{Mode: appsecconfig.InjectionModeSidecar}
 			pattern := newTestEnvoyGatewayPattern(t, client, logger, config)
 			tt.setupMock(client)
 
@@ -1048,7 +1006,7 @@ func TestDeleted_OnlyDeletesResourcesCreatedByInjector(t *testing.T) {
 		{name: "created before the managed-by label", labels: map[string]string{"app.kubernetes.io/component": "datadog-appsec-injector"}, deleted: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			policy := newTestEnvoyExtensionPolicy("test-ns")
 			policy.SetLabels(tc.labels)
 			grant := newTestReferenceGrant("datadog", "test-ns")
@@ -1057,9 +1015,7 @@ func TestDeleted_OnlyDeletesResourcesCreatedByInjector(t *testing.T) {
 			legacyGrant.SetLabels(tc.labels)
 			client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), envoyGatewayListKinds(), policy, grant, legacyGrant)
 			config := appsecconfig.Config{
-				Product: appsecconfig.Product{
-					Processor: appsecconfig.Processor{ServiceName: "appsec-processor", Namespace: "datadog", Port: 8080},
-				},
+				Processor: appsecconfig.Processor{ServiceName: "appsec-processor", Namespace: "datadog", Port: 8080},
 			}
 			pattern := newTestEnvoyGatewayPattern(t, client, logmock.New(t), config)
 
@@ -1083,16 +1039,14 @@ func TestDeleted_OnlyDeletesResourcesCreatedByInjector(t *testing.T) {
 }
 
 func TestRemoveNamespaceToGrant_LeavesForeignGrant(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	grant := newTestReferenceGrant("datadog", "test-ns")
 	grant.SetLabels(map[string]string{"app": "someone-else"})
 	legacyGrant := newTestLegacyReferenceGrant("datadog", "test-ns", "other-ns")
 	legacyGrant.SetLabels(map[string]string{"app": "someone-else"})
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), envoyGatewayListKinds(), grant, legacyGrant)
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Processor: appsecconfig.Processor{ServiceName: "appsec-processor", Namespace: "datadog", Port: 8080},
-		},
+		Processor: appsecconfig.Processor{ServiceName: "appsec-processor", Namespace: "datadog", Port: 8080},
 	}
 	pattern := newTestEnvoyGatewayPattern(t, client, logmock.New(t), config)
 
@@ -1104,16 +1058,14 @@ func TestRemoveNamespaceToGrant_LeavesForeignGrant(t *testing.T) {
 }
 
 func TestDeleted_SidecarForeignPolicyStillDeletesOurBackend(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	policy := newTestEnvoyExtensionPolicy("test-ns")
 	policy.SetLabels(map[string]string{"app": "someone-else"})
 	backend := newTestBackend("test-ns", "/var/run/datadog/extproc.sock")
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), envoyGatewayListKinds(), policy, backend)
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Mode:    appsecconfig.InjectionModeSidecar,
-			Sidecar: appsecconfig.Sidecar{UDSPath: "/var/run/datadog/extproc.sock"},
-		},
+		Mode:    appsecconfig.InjectionModeSidecar,
+		Sidecar: appsecconfig.Sidecar{UDSPath: "/var/run/datadog/extproc.sock"},
 	}
 	pattern := newTestEnvoyGatewayPattern(t, client, logmock.New(t), config)
 
@@ -1127,14 +1079,12 @@ func TestDeleted_SidecarForeignPolicyStillDeletesOurBackend(t *testing.T) {
 }
 
 func TestAddNamespaceToGrant_ForeignLegacyGrant(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	legacyGrant := newTestLegacyReferenceGrant("datadog", "other-ns")
 	legacyGrant.SetLabels(map[string]string{"app": "someone-else"})
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), envoyGatewayListKinds(), legacyGrant)
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Processor: appsecconfig.Processor{ServiceName: "appsec-processor", Namespace: "datadog", Port: 8080},
-		},
+		Processor: appsecconfig.Processor{ServiceName: "appsec-processor", Namespace: "datadog", Port: 8080},
 	}
 	pattern := newTestEnvoyGatewayPattern(t, client, logmock.New(t), config)
 
@@ -1161,14 +1111,12 @@ func TestAddNamespaceToGrant_ExistingGrantMustAuthorizeTheReference(t *testing.T
 		"grant to another Service":     {from: from("test-ns"), to: to(map[string]any{"kind": "Service", "name": "other-service"}), wantErr: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			grant := newTestReferenceGrant("datadog", "test-ns")
 			grant.Object["spec"] = map[string]any{"from": tc.from, "to": tc.to}
 			client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), envoyGatewayListKinds(), grant)
 			config := appsecconfig.Config{
-				Product: appsecconfig.Product{
-					Processor: appsecconfig.Processor{ServiceName: "appsec-processor", Namespace: "datadog", Port: 8080},
-				},
+				Processor: appsecconfig.Processor{ServiceName: "appsec-processor", Namespace: "datadog", Port: 8080},
 			}
 			pattern := newTestEnvoyGatewayPattern(t, client, logmock.New(t), config)
 
@@ -1187,7 +1135,7 @@ func TestAddNamespaceToGrant_ExistingGrantMustAuthorizeTheReference(t *testing.T
 }
 
 func TestRemoveNamespaceToGrant_DeletesWithPreconditions(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	grant := newTestReferenceGrant("datadog", "test-ns")
 	grant.SetUID("grant-uid")
 	grant.SetResourceVersion("11")
@@ -1196,9 +1144,7 @@ func TestRemoveNamespaceToGrant_DeletesWithPreconditions(t *testing.T) {
 	legacyGrant.SetResourceVersion("22")
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), envoyGatewayListKinds(), grant, legacyGrant)
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Processor: appsecconfig.Processor{ServiceName: "appsec-processor", Namespace: "datadog", Port: 8080},
-		},
+		Processor: appsecconfig.Processor{ServiceName: "appsec-processor", Namespace: "datadog", Port: 8080},
 	}
 	pattern := newTestEnvoyGatewayPattern(t, client, logmock.New(t), config)
 
@@ -1213,19 +1159,17 @@ func TestRemoveNamespaceToGrant_DeletesWithPreconditions(t *testing.T) {
 
 	require.NoError(t, pattern.RemoveNamespaceToGrant(ctx, "test-ns"))
 	assert.Equal(t, map[string]metav1.Preconditions{
-		referenceGrantName("test-ns"): {UID: ptr.To(types.UID("grant-uid")), ResourceVersion: ptr.To("11")},
-		legacyReferenceGrantName:      {UID: ptr.To(types.UID("legacy-grant-uid")), ResourceVersion: ptr.To("22")},
+		referenceGrantName("test-ns"): {UID: new(types.UID("grant-uid")), ResourceVersion: new("11")},
+		legacyReferenceGrantName:      {UID: new(types.UID("legacy-grant-uid")), ResourceVersion: new("22")},
 	}, preconditions)
 }
 
 func TestDeleted_RetryCleansUpGrantAfterPolicyDeleted(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), envoyGatewayListKinds(),
 		newTestEnvoyExtensionPolicy("test-ns"), newTestReferenceGrant("datadog", "test-ns"))
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Processor: appsecconfig.Processor{ServiceName: "appsec-processor", Namespace: "datadog", Port: 8080},
-		},
+		Processor: appsecconfig.Processor{ServiceName: "appsec-processor", Namespace: "datadog", Port: 8080},
 	}
 	pattern := newTestEnvoyGatewayPattern(t, client, logmock.New(t), config)
 	gateway := newTestGateway("test-ns", "test-gateway")
@@ -1251,12 +1195,10 @@ func TestDeleted_RetryCleansUpGrantAfterPolicyDeleted(t *testing.T) {
 }
 
 func TestAddNamespaceToGrant_RetryDoesNotRecreateExistingGrant(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), envoyGatewayListKinds(), newTestReferenceGrant("datadog", "test-ns"))
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Processor: appsecconfig.Processor{ServiceName: "appsec-processor", Namespace: "datadog", Port: 8080},
-		},
+		Processor: appsecconfig.Processor{ServiceName: "appsec-processor", Namespace: "datadog", Port: 8080},
 	}
 	pattern := newTestEnvoyGatewayPattern(t, client, logmock.New(t), config)
 	gr := schema.GroupResource{Group: referenceGrantGVR.Group, Resource: referenceGrantGVR.Resource}
@@ -1270,15 +1212,13 @@ func TestAddNamespaceToGrant_RetryDoesNotRecreateExistingGrant(t *testing.T) {
 }
 
 func TestAddNamespaceToGrant_TerminatingGrantIsRetried(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	grant := newTestReferenceGrant("datadog", "test-ns")
 	grant.SetDeletionTimestamp(&metav1.Time{Time: time.Now()})
 	grant.SetFinalizers([]string{"example.com/finalizer"})
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), envoyGatewayListKinds(), grant)
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Processor: appsecconfig.Processor{ServiceName: "appsec-processor", Namespace: "datadog", Port: 8080},
-		},
+		Processor: appsecconfig.Processor{ServiceName: "appsec-processor", Namespace: "datadog", Port: 8080},
 	}
 	pattern := newTestEnvoyGatewayPattern(t, client, logmock.New(t), config)
 
@@ -1290,14 +1230,12 @@ func TestAddNamespaceToGrant_TerminatingGrantIsRetried(t *testing.T) {
 }
 
 func TestRemoveNamespaceToGrant_LegacyPatchIsGuardedByResourceVersion(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	legacyGrant := newTestLegacyReferenceGrant("datadog", "test-ns1", "test-ns2", "test-ns3")
 	legacyGrant.SetResourceVersion("42")
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), envoyGatewayListKinds(), legacyGrant)
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Processor: appsecconfig.Processor{ServiceName: "appsec-processor", Namespace: "datadog", Port: 8080},
-		},
+		Processor: appsecconfig.Processor{ServiceName: "appsec-processor", Namespace: "datadog", Port: 8080},
 	}
 	pattern := newTestEnvoyGatewayPattern(t, client, logmock.New(t), config)
 

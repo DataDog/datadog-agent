@@ -76,12 +76,11 @@ func ResolvePodRootOwner(ownerKind, ownerName string, podLabels map[string]strin
 // or returns an empty string if no parent cronjob is found.
 // https://github.com/kubernetes/kubernetes/blob/b4e3bd381bd4d7c0db1959341b39558b45187345/pkg/controller/cronjob/utils.go#L156
 func ParseCronJobForJob(name string) (string, int) {
-	lastDash := strings.LastIndexByte(name, '-')
-	if lastDash == -1 {
+	cronJobName, suffix, ok := strings.CutLast(name, "-")
+	if !ok {
 		// No dash
 		return "", 0
 	}
-	suffix := name[lastDash+1:]
 	if len(suffix) < 3 {
 		// Suffix is variable length but we cutoff at 3+ characters
 		return "", 0
@@ -93,7 +92,7 @@ func ParseCronJobForJob(name string) (string, int) {
 		return "", 0
 	}
 
-	return name[:lastDash], id
+	return cronJobName, id
 }
 
 // minCronWorkflowSuffixLen is the digit count of a Unix timestamp in seconds
@@ -132,12 +131,11 @@ func stringInRuneset(name, subset string) bool {
 // removeKubernetesNameSuffix removes the suffix from a kubernetes name
 // or returns an empty string if either the suffix or name are invalid.
 func removeKubernetesNameSuffix(name string) string {
-	lastDash := strings.LastIndexByte(name, '-')
-	if lastDash == -1 {
+	baseName, suffix, ok := strings.CutLast(name, "-")
+	if !ok {
 		// No dash
 		return ""
 	}
-	suffix := name[lastDash+1:]
 	if len(suffix) < 3 {
 		// Suffix is variable length but we cutoff at 3+ characters
 		return ""
@@ -148,5 +146,5 @@ func removeKubernetesNameSuffix(name string) string {
 		return ""
 	}
 
-	return name[:lastDash]
+	return baseName
 }

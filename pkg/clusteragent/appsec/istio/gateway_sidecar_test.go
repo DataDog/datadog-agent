@@ -8,14 +8,12 @@
 package istio
 
 import (
-	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -35,18 +33,14 @@ func newTestNativeGatewaySidecarPattern(t *testing.T) *istioNativeGatewaySidecar
 	client := newFakeDynamicClient(scheme)
 
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Processor: appsecconfig.Processor{
-				ServiceName: "appsec-processor",
-				Namespace:   "datadog",
-				Port:        8080,
-			},
+		Processor: appsecconfig.Processor{
+			ServiceName: "appsec-processor",
+			Namespace:   "datadog",
+			Port:        8080,
 		},
-		Injection: appsecconfig.Injection{
-			IstioNamespace:    "istio-system",
-			CommonLabels:      map[string]string{"app": "datadog"},
-			CommonAnnotations: map[string]string{"managed-by": "datadog"},
-		},
+		IstioNamespace:    "istio-system",
+		CommonLabels:      map[string]string{"app": "datadog"},
+		CommonAnnotations: map[string]string{"managed-by": "datadog"},
 	}
 
 	recorder := record.NewFakeRecorder(100)
@@ -70,11 +64,9 @@ func newTestNativeGatewaySidecarPattern(t *testing.T) *istioNativeGatewaySidecar
 // newTestPodForGatewaySidecar creates a test pod with Istio-related labels
 func newTestPodForGatewaySidecar(name, namespace string, labels map[string]string) *corev1.Pod {
 	return &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: namespace,
-			Labels:    labels,
-		},
+		Name:      name,
+		Namespace: namespace,
+		Labels:    labels,
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{
 				{
@@ -345,9 +337,7 @@ func TestGatewaySidecar_SelectorMatchesPod(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			gateway := newTestIstioGateway("test-gw", "default", tt.selector)
 			pod := &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Labels: tt.podLabels,
-				},
+				Labels: tt.podLabels,
 			}
 
 			result := selectorMatchesPod(gateway, pod)
@@ -375,7 +365,7 @@ func TestGatewaySidecar_PodDeleted_IsNoOp(t *testing.T) {
 }
 
 func TestGatewaySidecar_Added_IsNoOp(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	pattern := newTestNativeGatewaySidecarPattern(t)
 
 	gw := newTestIstioGateway("test-gw", "default", map[string]any{"app": "istio-gateway"})
@@ -420,9 +410,7 @@ func TestGatewaySidecar_SelectorMatchesPod_MissingSelectorField(t *testing.T) {
 	}
 
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Labels: map[string]string{"app": "test"},
-		},
+		Labels: map[string]string{"app": "test"},
 	}
 
 	result := selectorMatchesPod(gateway, pod)

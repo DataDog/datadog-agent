@@ -19,7 +19,6 @@ def _test_provider_keys_impl(env, target):
     values = target[DdBuildTimeInfo].values
     env.expect.that_collection(values.keys()).contains_at_least([
         "install_dir",
-        "output_config_dir",
         "etc_dir",
         "build_version",
         "base_branch",

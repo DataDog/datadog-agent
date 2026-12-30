@@ -28,7 +28,7 @@ var defaultDoWork = func() destinationResult {
 }
 
 func runXWorkers(pool *workerPool, x int, doWork func() destinationResult) {
-	for i := 0; i < x; i++ {
+	for range x {
 		<-pool.pool
 		pool.performWork(doWork)
 		pool.resizeUnsafe()

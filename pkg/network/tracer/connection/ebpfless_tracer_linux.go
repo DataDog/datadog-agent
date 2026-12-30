@@ -27,6 +27,9 @@ const (
 	// the segment length to read on Linux
 	// mac header (with vlan) + ip header + tcp header
 	segmentLen = 18 + 60 + 60
+	// captureHoldsTLSHello is whether captured segments are long enough to hold a TLS hello. The TPACKET_V3 ring
+	// copies each packet whole, up to its block size: segmentLen only sizes its frames.
+	captureHoldsTLSHello = true
 )
 
 // createPacketSource creates a Linux-specific AFPacket packet source

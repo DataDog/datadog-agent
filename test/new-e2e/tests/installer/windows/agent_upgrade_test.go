@@ -6,7 +6,6 @@
 package installer
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -83,6 +82,9 @@ func (s *testAgentUpgradeSuite) TestUpgradeAgentPackage() {
 // If this test fails, check that the OCI package build includes --installer flag.
 func (s *testAgentUpgradeSuite) TestUpgradeAgentPackageOCIBootstrap() {
 	// Arrange
+	if stable := s.StableAgentVersion().version; stable.Major == 7 && stable.Minor < 77 {
+		s.T().Skipf("the stable Agent %s ignores InstallerBootstrapMode, which needs 7.77 or later", s.StableAgentVersion().Version())
+	}
 	s.setAgentConfig()
 	s.installPreviousAgentVersion()
 	s.setInstallerBootstrapMode("OCI")
@@ -162,7 +164,7 @@ func (s *testAgentUpgradeSuite) TestUpgradeAgentPackageFromExeWithAltDir() {
 		WithExtraEnvVars(map[string]string{
 			"DD_PROJECTLOCATION":          altInstallPath,
 			"DD_APPLICATIONDATADIRECTORY": altConfigRoot,
-			// TODO: these need to be overridden here so they're not overridden by installer.InstallScriptEnv
+			// TODO: these need to be overridden here so they're not overridden by packages.PipelineEnv
 			"DD_INSTALLER_DEFAULT_PKG_VERSION_DATADOG_AGENT": "",
 			"DD_INSTALLER_REGISTRY_URL_AGENT_PACKAGE":        s.StableAgentVersion().OCIPackage().Registry,
 		}),
@@ -764,7 +766,7 @@ func (s *testAgentUpgradeSuite) waitForInstallerVersion(version string) error {
 }
 
 func (s *testAgentUpgradeSuite) waitForInstallerVersionWithBackoff(version string, opts ...backoff.RetryOption) error {
-	_, err := backoff.Retry(context.Background(), func() (any, error) {
+	_, err := backoff.Retry(s.T().Context(), func() (any, error) {
 		actual, err := s.Installer().Version()
 		if err != nil {
 			return nil, err
@@ -829,13 +831,8 @@ func (s *testAgentUpgradeFromGASuite) createStableAgent() (*AgentVersionManager,
 	previousVersionPackage := "7.65.2-1"
 
 	// Get previous version OCI package
-	previousOCI, err := NewPackageConfig(
-		WithName(consts.AgentPackage),
-		WithVersion(previousVersion),
-		WithRegistry("install.datad0g.com"),
-		WithDevEnvOverrides("STABLE_AGENT"),
-	)
-	s.Require().NoError(err, "Failed to lookup OCI package for previous agent version")
+	previousOCI := packages.Package{Image: packages.AgentImage, Version: previousVersion, Registry: packages.BetaRegistry}
+	s.Require().NoError(previousOCI.ApplyDevEnvOverrides("STABLE_AGENT"), "Failed to lookup OCI package for previous agent version")
 
 	// Get previous version MSI package
 	previousMSI, err := windowsagent.NewPackage(
@@ -900,7 +897,7 @@ func (s *testAgentUpgradeSuite) waitForExperimentMSIRollback() {
 }
 
 func (s *testAgentUpgradeSuite) waitForAgentMSIInstalledState() error {
-	_, err := backoff.Retry(context.Background(), func() (any, error) {
+	_, err := backoff.Retry(s.T().Context(), func() (any, error) {
 		productCode, err := windowsagent.GetDatadogAgentProductCode(s.Env().RemoteHost)
 		if err != nil {
 			return nil, fmt.Errorf("Datadog Agent product is not registered yet: %w", err)

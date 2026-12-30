@@ -66,10 +66,8 @@ ssh_authorized_keys:
 
 	// Step 1: fetch current VM state. Returns '{}' when the VM does not exist.
 	stateResource, err := runner.Command("multipass-state-"+name, &command.LocalArgs{
-		Args: command.Args{
-			Create:   pulumi.Sprintf("multipass info --format json %s || echo '{}'", name),
-			Triggers: pulumi.Array{},
-		},
+		Create:          pulumi.Sprintf("multipass info --format json %s || echo '{}'", name),
+		Triggers:        pulumi.Array{},
 		LocalAssetPaths: pulumi.StringArray{},
 		LocalDir:        pulumi.String("."),
 	}, opts...)
@@ -101,10 +99,8 @@ ssh_authorized_keys:
 
 	// Step 3: execute the action (launch / start / no-op).
 	actionResource, err := runner.Command("multipass-action-"+name, &command.LocalArgs{
-		Args: command.Args{
-			Create:   actionStr,
-			Triggers: pulumi.Array{},
-		},
+		Create:          actionStr,
+		Triggers:        pulumi.Array{},
 		LocalAssetPaths: pulumi.StringArray{},
 		LocalDir:        pulumi.String("."),
 	}, utils.MergeOptions(opts, utils.PulumiDependsOn(stateResource))...)
@@ -114,11 +110,9 @@ ssh_authorized_keys:
 
 	// Step 4: fetch the final VM info JSON. This resource also owns the delete.
 	vm, err := runner.Command("multipass-vm-"+name, &command.LocalArgs{
-		Args: command.Args{
-			Create:   pulumi.Sprintf("multipass info --format json %s", name),
-			Delete:   pulumi.Sprintf("multipass delete --purge %s", name),
-			Triggers: pulumi.Array{},
-		},
+		Create:          pulumi.Sprintf("multipass info --format json %s", name),
+		Delete:          pulumi.Sprintf("multipass delete --purge %s", name),
+		Triggers:        pulumi.Array{},
 		LocalAssetPaths: pulumi.StringArray{},
 		LocalDir:        pulumi.String("."),
 	}, utils.MergeOptions(opts, utils.PulumiDependsOn(actionResource))...)

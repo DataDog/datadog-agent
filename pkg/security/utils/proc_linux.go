@@ -389,7 +389,7 @@ func PidSID(pid uint32) uint32 {
 }
 
 func zeroSplitter(data []byte, atEOF bool) (advance int, token []byte, err error) {
-	for i := 0; i < len(data); i++ {
+	for i := range data {
 		if data[i] == '\x00' {
 			return i + 1, data[:i], nil
 		}
@@ -566,8 +566,7 @@ func ScanKernelModulePaths() map[string]string {
 // ModuleNameFromFilename returns the normalized kernel module name from a module file basename.
 func ModuleNameFromFilename(filename string) string {
 	for _, suffix := range []string{".ko.zst", ".ko.xz", ".ko.gz", ".ko"} {
-		if strings.HasSuffix(filename, suffix) {
-			name := strings.TrimSuffix(filename, suffix)
+		if name, ok := strings.CutSuffix(filename, suffix); ok {
 			return strings.ReplaceAll(name, "-", "_")
 		}
 	}

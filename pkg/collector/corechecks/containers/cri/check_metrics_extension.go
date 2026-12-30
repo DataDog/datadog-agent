@@ -17,7 +17,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/containers/cri"
 	"github.com/DataDog/datadog-agent/pkg/util/containers/metrics"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 
 	criTypes "k8s.io/cri-api/pkg/apis/runtime/v1"
 )
@@ -57,8 +56,8 @@ func (cext *criCustomMetricsExtension) Process(tags []string, container *workloa
 		return
 	}
 
-	cext.sender(cext.aggSender.Gauge, "cri.disk.used", pointer.Ptr(float64(criStats.GetWritableLayer().GetUsedBytes().GetValue())), tags)
-	cext.sender(cext.aggSender.Gauge, "cri.disk.inodes", pointer.Ptr(float64(criStats.GetWritableLayer().GetInodesUsed().GetValue())), tags)
+	cext.sender(cext.aggSender.Gauge, "cri.disk.used", new(float64(criStats.GetWritableLayer().GetUsedBytes().GetValue())), tags)
+	cext.sender(cext.aggSender.Gauge, "cri.disk.inodes", new(float64(criStats.GetWritableLayer().GetInodesUsed().GetValue())), tags)
 }
 
 // PostProcess is called once during each check run, after all calls to `Process`

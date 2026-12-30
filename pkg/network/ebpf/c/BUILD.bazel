@@ -26,6 +26,29 @@ filegroup(
     visibility = ["//visibility:public"],
 )
 
+filegroup(
+    name = "c_sources",
+    srcs = glob([
+        "*.c",
+        "*.h",
+        "conntrack/*.h",
+        "protocols/*.h",
+        "protocols/*/*.h",
+        "shared-libraries/*.h",
+        "tracer/*.h",
+    ]) + glob(
+        [
+            "conntrack/*.c",
+            "protocols/*.c",
+            "protocols/*/*.c",
+            "shared-libraries/*.c",
+            "tracer/*.c",
+        ],
+        allow_empty = True,
+    ),
+    visibility = ["//pkg/ebpf:__pkg__"],
+)
+
 # tracer.c is a CO-RE program (built from top-level c/ dir)
 ebpf_program_suite(
     name = "tracer",

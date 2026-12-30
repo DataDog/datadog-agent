@@ -9,7 +9,8 @@ ignore_directories([
     ".agents",  # provider-agnostic AI agent config
     ".c*",  # .cache, .claude, .cursor
     ".d*",  # .dda, .ddqa
-    ".g*",  # .git, .github, .gitlab
+    ".git",
+    ".gitlab",  # keep .github visible for //:.github/CODEOWNERS
     ".i*",  # .idea, .ijwb
     ".v*",  # .venv, .vscode
     ".worktrees",  # git worktrees checked out under .worktrees/

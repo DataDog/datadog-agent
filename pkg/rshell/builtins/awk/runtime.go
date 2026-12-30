@@ -1001,7 +1001,7 @@ func validateRecordSize(rec string) error {
 
 func validateRebuiltRecordSize(fields []string, fieldCount, replacementIndex int, replacement, ofs string) (int, error) {
 	total := 0
-	for i := 0; i < fieldCount; i++ {
+	for i := range fieldCount {
 		if i > 0 {
 			total += len(ofs)
 			if total > MaxRecordBytes {
@@ -1923,11 +1923,11 @@ func (rt *runtime) indexString(haystack, needle string) (int, error) {
 	if needle == "" {
 		return 1, nil
 	}
-	pos := strings.Index(haystack, needle)
-	if pos < 0 {
+	before, _, ok := strings.Cut(haystack, needle)
+	if !ok {
 		return 0, nil
 	}
-	return runeLen(haystack[:pos]) + 1, nil
+	return runeLen(before) + 1, nil
 }
 
 func compileRegex(pattern string) (*awkRegex, error) {
