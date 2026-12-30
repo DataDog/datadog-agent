@@ -49,7 +49,7 @@ var ErrGovUnsupported = errors.New("private action runner is not supported on Da
 
 // ErrRemoteConfigDisabled is returned when Remote Configuration is disabled:
 // PAR receives its task verification keys through it, so it could never run a task.
-var ErrRemoteConfigDisabled = errors.New("private action runner requires Remote Configuration; set remote_configuration.enabled: true (on Datadog Government sites and FIPS Agents it is off unless set explicitly)")
+var ErrRemoteConfigDisabled = errors.New("private action runner requires Remote Configuration; set remote_configuration.enabled: true")
 
 // IsUnsupportedEnvironment reports whether err means PAR must not run in this
 // environment (FIPS mode, a Datadog Government site or Remote Configuration disabled).
