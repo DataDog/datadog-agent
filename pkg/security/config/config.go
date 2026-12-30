@@ -312,7 +312,7 @@ type RuntimeSecurityConfig struct {
 	SecurityProfileTraceSystemdCgroups bool
 
 	// description: SecurityProfilePeriod defines the interval at which active security profiles are persisted to local or remote storage.
-	// visibility: private
+	// visibility: public
 	// default_value: 900s
 	SecurityProfilePeriod time.Duration
 
@@ -393,7 +393,7 @@ type RuntimeSecurityConfig struct {
 	EventSamplingDynamicEnabled bool
 
 	// description: SecurityProfileEnabled defines if the Security Profile manager should be used
-	// visibility: private
+	// visibility: public
 	// default_value: true
 	SecurityProfileEnabled bool
 
@@ -1224,6 +1224,10 @@ func (c *RuntimeSecurityConfig) sanitize() error {
 		if threshold.value < 0 || threshold.value >= samplingPressureCritical {
 			return fmt.Errorf("invalid value for runtime_security_config.event_sampling.%s.threshold: %d, must be in [0, %d)", threshold.eventType, threshold.value, samplingPressureCritical)
 		}
+	}
+
+	if c.SecurityProfileEnabled && c.SecurityProfilePeriod <= 0 {
+		return fmt.Errorf("invalid value for runtime_security_config.security_profile.period: %s, must be positive", c.SecurityProfilePeriod)
 	}
 
 	if c.SecurityProfileMaxSyscallsEventsPerSecond < 0 {

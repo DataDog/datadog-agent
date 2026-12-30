@@ -69,7 +69,7 @@ const (
 
 	// non kernel flags
 
-	// 1 << 7 is reserved (was EventFlagsHasActiveActivityDump)
+	// 1 << 6 is reserved (was EventFlagsHasActiveActivityDump)
 	_
 
 	// EventFlagsFromReplay is true if the event is generated from a replay

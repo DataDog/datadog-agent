@@ -65,6 +65,9 @@ func TestAdjustSecurityDeprecatedAliases(t *testing.T) {
 		cfg.Set(secNS("security_profile.v2.anomaly_detection.per_image_tag"), true, model.SourceFile)
 		cfg.Set(secNS("security_profile.v2.path_patterns.enabled"), false, model.SourceFile)
 		cfg.Set(secNS("security_profile.v2.path_patterns.max_children"), 20, model.SourceFile)
+		cfg.Set(secNS("security_profile.v2.path_patterns.min_date_group_size"), 4, model.SourceFile)
+		cfg.Set(secNS("security_profile.v2.path_patterns.min_group_size"), 6, model.SourceFile)
+		cfg.Set(secNS("security_profile.v2.path_patterns.min_group_size_on_insert"), 8, model.SourceFile)
 		cfg.Set(secNS("security_profile.v2.profile_reporting_delay.time_based"), true, model.SourceFile)
 		cfg.Set(secNS("security_profile.v2.profile_reporting_delay.duration"), "5m", model.SourceFile)
 		cfg.Set(secNS("security_profile.v2.tag_resolution.max_pending_events"), 2048, model.SourceFile)
@@ -89,10 +92,23 @@ func TestAdjustSecurityDeprecatedAliases(t *testing.T) {
 		assert.True(t, cfg.GetBool(secNS("security_profile.anomaly_detection.per_image_tag")))
 		assert.False(t, cfg.GetBool(secNS("security_profile.path_patterns.enabled")))
 		assert.Equal(t, 20, cfg.GetInt(secNS("security_profile.path_patterns.max_children")))
+		assert.Equal(t, 4, cfg.GetInt(secNS("security_profile.path_patterns.min_date_group_size")))
+		assert.Equal(t, 6, cfg.GetInt(secNS("security_profile.path_patterns.min_group_size")))
+		assert.Equal(t, 8, cfg.GetInt(secNS("security_profile.path_patterns.min_group_size_on_insert")))
 		assert.True(t, cfg.GetBool(secNS("security_profile.profile_reporting_delay.time_based")))
 		assert.Equal(t, 5*time.Minute, cfg.GetDuration(secNS("security_profile.profile_reporting_delay.duration")))
 		assert.Equal(t, 2048, cfg.GetInt(secNS("security_profile.tag_resolution.max_pending_events")))
 		assert.Equal(t, 256, cfg.GetInt(secNS("security_profile.tag_resolution.max_pending_events_per_cgroup")))
+	})
+
+	t.Run("deprecated env var maps to security_profile.enabled", func(t *testing.T) {
+		t.Setenv("DD_RUNTIME_SECURITY_CONFIG_SECURITY_PROFILE_V2_ENABLED", "false")
+		cfg := mock.NewSystemProbe(t)
+		cfg.Set(secNS("enabled"), true, model.SourceFile)
+
+		adjustSecurity(cfg)
+
+		assert.False(t, cfg.GetBool(secNS("security_profile.enabled")))
 	})
 }
 

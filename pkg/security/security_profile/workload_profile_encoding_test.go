@@ -152,6 +152,24 @@ func TestWorkloadProfile_SecDumpRoundTrip(t *testing.T) {
 	reloadedProfile := wpNewLoadedProfile()
 	require.NoError(t, reloadedProfile.DecodeFromReader(bytes.NewReader(profileEncoded.Bytes()), config.Profile))
 	assert.ElementsMatch(t, []string{wpTag1, wpTag2}, reloadedProfile.GetVersions())
+	assert.NotContains(t, wpHeader(t, reloadedProfile, wpTag1).Tags, "image_tag:"+wpTag2, "multi-version SecDump decode must not mix version tags")
+	assert.Equal(t, wpHeader(t, p, wpTag1).Syscalls, wpHeader(t, reloadedProfile, wpTag1).Syscalls, "version 1 syscalls stay isolated")
+	assert.Equal(t, wpHeader(t, p, wpTag2).Syscalls, wpHeader(t, reloadedProfile, wpTag2).Syscalls, "version 2 syscalls stay isolated")
+}
+
+func TestWorkloadProfile_SecDumpDecodeTaglessNormalizesVersion(t *testing.T) {
+	dump := &adproto.SecDump{
+		Metadata: &adproto.Metadata{Name: "tagless-dump"},
+		Tags:     []string{"image_name:nginx", "env:prod"},
+		Syscalls: []uint32{2},
+	}
+	raw, err := dump.MarshalVT()
+	require.NoError(t, err)
+
+	decoded := wpNewLoadedProfile()
+	require.NoError(t, decoded.DecodeSecDumpProtobuf(bytes.NewReader(raw)))
+	assert.Equal(t, []string{"latest"}, decoded.GetVersions(), "tagless SecDump should normalize empty image_tag to latest instead of creating an empty key")
+	assert.NotContains(t, decoded.GetVersions(), "")
 }
 
 func benchmarkWorkloadProfileEncoding(b *testing.B, encode func(p *profile.Profile) (*bytes.Buffer, error)) {

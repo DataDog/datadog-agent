@@ -342,7 +342,7 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_bind_connect_sa
     u16 protocol,
     u64 *addr,
     struct syscall_cache_t *syscall) {
-    // Sampling only feeds v2 profiles.
+    // Sampling only feeds security profiles.
     if (!enabled || !is_security_profile_enabled()) {
         return DISCARDED;
     }

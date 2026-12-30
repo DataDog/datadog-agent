@@ -517,6 +517,8 @@ properties:
         node_type: setting
         type: boolean
         default: true
+        visibility: public
+        description: Set to true to activate the security profiles feature.
       period:
         node_type: setting
         type: string
@@ -546,7 +548,7 @@ properties:
             node_type: setting
             type: boolean
             default: false
-            description: |
+            comment: |
               When true, an activity is new for an image tag when this
               image tag didn't have it yet, even if another image tag of
               the same image did: each image tag of an image reports its
@@ -608,12 +610,14 @@ properties:
         - syscalls
         items:
           type: string
+        comment: Event types recorded in workload security profiles.
       excluded_images:
         node_type: setting
         type: array
         default: []
         items:
           type: string
+        comment: Container image patterns excluded from workload security profiling.
       local_storage:
         node_type: section
         type: object
@@ -649,6 +653,7 @@ properties:
         node_type: setting
         type: integer
         default: 2560
+        comment: Maximum serialized size in KiB for a single security profile dump.
       max_image_tags:
         node_type: setting
         type: integer
@@ -661,7 +666,7 @@ properties:
         node_type: setting
         type: integer
         default: 1024
-        description: |
+        comment: |
           Maximum number of events sent per second to report the syscalls
           of running processes. The syscalls of a process that execs or
           exits are always reported. 0 disables the limit.
@@ -678,7 +683,7 @@ properties:
             node_type: setting
             type: boolean
             default: true
-            description: |
+            comment: |
               Groups sibling files and directories that share a name shape
               (session IDs, PIDs, dates, random IDs) into a single typed
               pattern entry, such as sess-<num> or app-<date>.log.
@@ -686,7 +691,7 @@ properties:
             node_type: setting
             type: integer
             default: 15
-            description: |
+            comment: |
               Number of entries above which a directory is grouped as
               entries are added, then again each time it doubles. 0
               disables it.
@@ -694,21 +699,21 @@ properties:
             node_type: setting
             type: integer
             default: 2
-            description: |
+            comment: |
               Minimum number of siblings needed to group names when only
               their date differs. Must be at least 2.
           min_group_size:
             node_type: setting
             type: integer
             default: 3
-            description: |
+            comment: |
               Minimum number of siblings sharing a name shape needed to
               group them when the profile is saved. Must be at least 2.
           min_group_size_on_insert:
             node_type: setting
             type: integer
             default: 5
-            description: |
+            comment: |
               Minimum number of siblings sharing a name shape needed to
               group them as entries are added. Must be at least 2.
       profile_cleanup_delay:
@@ -725,7 +730,7 @@ properties:
             type: string
             format: duration
             default: 0s
-            description: |
+            comment: |
               Duration after a workload's security profile is created
               before it starts reporting out-of-profile events to the
               backend. Only used when time_based is true. 0s reports
@@ -734,7 +739,7 @@ properties:
             node_type: setting
             type: boolean
             default: false
-            description: |
+            comment: |
               When false (default), a profile withholds out-of-profile
               events until it has been shipped to the backend at least once.
               When true, it withholds them for duration after the profile is
@@ -744,7 +749,7 @@ properties:
         type: string
         format: duration
         default: 0s
-        description: |
+        comment: |
           Duration after system-probe starts during which workload
           profiling ignores events, so profiles don't capture noisy activity
           while system-probe is still stabilizing (resyncing from the OS,
@@ -755,6 +760,7 @@ properties:
         type: string
         format: duration
         default: 30s
+        comment: Interval between eBPF event sampling budget refreshes for security profiling.
       tag_resolution:
         node_type: section
         type: object
@@ -763,20 +769,21 @@ properties:
             node_type: setting
             type: integer
             default: 4096
-            description: |
+            comment: |
               Maximum number of events, across all workloads, held while
               waiting for their workload tags to be resolved.
           max_pending_events_per_cgroup:
             node_type: setting
             type: integer
             default: 512
-            description: |
+            comment: |
               Maximum number of events per workload held while waiting for
               its tags to be resolved.
       trace_systemd_cgroups:
         node_type: setting
         type: boolean
         default: false
+        comment: Defines whether systemd service cgroups are profiled in addition to container cgroups.
       v2:
         node_type: section
         type: object

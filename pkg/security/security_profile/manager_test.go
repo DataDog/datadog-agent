@@ -2558,7 +2558,7 @@ func TestManager_SubscriptionDrainsShortLivedContainerPendingEvents(t *testing.T
 	}
 
 	ctx := t.Context()
-	require.NoError(t, m.resolvers.TagsResolver.SubscribeContainerTags(ctx, "security-profile-v2", m.onTagsUpdated))
+	require.NoError(t, m.resolvers.TagsResolver.SubscribeContainerTags(ctx, "security-profile", m.onTagsUpdated))
 
 	ev := newTestEventV2(model.ExecEventType, "v1", "known")
 	ev.ProcessContext.Process.ContainerContext.Tags = nil

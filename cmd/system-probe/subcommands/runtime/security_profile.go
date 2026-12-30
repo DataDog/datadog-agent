@@ -8,7 +8,10 @@
 package runtime
 
 import (
+	"bytes"
+	"compress/gzip"
 	"fmt"
+	"os"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -390,29 +393,17 @@ func generateEncodingFromSecurityProfile(_ log.Component, _ config.Component, _ 
 		return fmt.Errorf("couldn't parse transcoding request for [%s]: %w", p.GetSelectorStr(), err)
 	}
 
-	cfg, err := secconfig.NewConfig()
-	if err != nil {
-		return fmt.Errorf("couldn't load configuration: %w", err)
-	}
-
 	persisted := make([]secconfig.StorageRequest, 0, len(storageRequests))
 
-	var localStorage storage.SecurityProfileStorage
 	var remoteStorage storage.SecurityProfileStorage
 	for _, storageRequest := range storageRequests {
 		switch storageRequest.Type {
 		case secconfig.LocalStorage:
-			if localStorage == nil {
-				localStorage, err = storage.NewDirectory(cfg.RuntimeSecurity.SecurityProfileLocalStorageDirectory, cfg.RuntimeSecurity.SecurityProfileLocalStorageMaxDumpsCount)
-				if err != nil {
-					return fmt.Errorf("couldn't instantiate local storage: %w", err)
-				}
-			}
 			data, err := p.Encode(storageRequest.Format)
 			if err != nil {
 				return fmt.Errorf("couldn't encode security profile: %w", err)
 			}
-			if err := localStorage.Persist(storageRequest, p, data); err != nil {
+			if err := writeEncodedProfileFile(storageRequest, p.Metadata.Name, data); err != nil {
 				return fmt.Errorf("couldn't persist profile from %s to local storage: %w", args.file, err)
 			}
 			persisted = append(persisted, storageRequest)
@@ -447,6 +438,60 @@ func generateEncodingFromSecurityProfile(_ log.Component, _ config.Component, _ 
 	} else {
 		fmt.Println("encoding generation succeeded: empty output")
 	}
+	return nil
+}
+
+func writeEncodedProfileFile(req secconfig.StorageRequest, name string, data *bytes.Buffer) error {
+	if err := storage.ValidateProfileName(name); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(req.OutputDirectory, 0o750); err != nil {
+		return fmt.Errorf("couldn't create output directory [%s]: %w", req.OutputDirectory, err)
+	}
+
+	payload := data.Bytes()
+	if req.Compression {
+		var buf bytes.Buffer
+		zw := gzip.NewWriter(&buf)
+		zw.Name = fmt.Sprintf("%s.%s", name, req.Format.String())
+		if _, err := zw.Write(payload); err != nil {
+			_ = zw.Close()
+			return fmt.Errorf("couldn't compress encoded profile: %w", err)
+		}
+		if err := zw.Close(); err != nil {
+			return fmt.Errorf("couldn't finalize gzip output: %w", err)
+		}
+		payload = buf.Bytes()
+	}
+
+	outPath := req.GetOutputPath(name)
+	tmpFile, err := os.CreateTemp(req.OutputDirectory, ".encode-*.tmp")
+	if err != nil {
+		return fmt.Errorf("couldn't create temporary file in [%s]: %w", req.OutputDirectory, err)
+	}
+	tmpPath := tmpFile.Name()
+	success := false
+	defer func() {
+		if !success {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if err := tmpFile.Chmod(0o600); err != nil {
+		_ = tmpFile.Close()
+		return fmt.Errorf("couldn't set permissions for [%s]: %w", tmpPath, err)
+	}
+	if _, err := tmpFile.Write(payload); err != nil {
+		_ = tmpFile.Close()
+		return fmt.Errorf("couldn't write encoded profile to [%s]: %w", tmpPath, err)
+	}
+	if err := tmpFile.Close(); err != nil {
+		return fmt.Errorf("couldn't close [%s]: %w", tmpPath, err)
+	}
+	if err := os.Rename(tmpPath, outPath); err != nil {
+		return fmt.Errorf("couldn't rename [%s] to [%s]: %w", tmpPath, outPath, err)
+	}
+	success = true
 	return nil
 }
 

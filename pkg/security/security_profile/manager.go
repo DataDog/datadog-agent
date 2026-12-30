@@ -415,7 +415,7 @@ func NewManager(cfg *config.Config, statsdClient statsd.ClientInterface, ebpfMan
 
 	imgExcluder, err := newImageExcluder(cfg.RuntimeSecurity.SecurityProfileExcludedImages)
 	if err != nil {
-		return nil, fmt.Errorf("couldn't build security profile v2 image excluder: %w", err)
+		return nil, fmt.Errorf("couldn't build security profile image excluder: %w", err)
 	}
 
 	m := &Manager{
@@ -606,12 +606,12 @@ func (m *Manager) Start(ctx context.Context) {
 	defer cancel()
 
 	if m.config.RuntimeSecurity.SecurityProfileEnabled && m.resolvers != nil && m.resolvers.TagsResolver != nil {
-		if err := m.resolvers.TagsResolver.SubscribeContainerTags(ctx, "security-profile-v2", m.onTagsUpdated); err != nil {
-			seclog.Debugf("tagger subscription unavailable for security profile v2: %v", err)
+		if err := m.resolvers.TagsResolver.SubscribeContainerTags(ctx, "security-profile", m.onTagsUpdated); err != nil {
+			seclog.Debugf("tagger subscription unavailable for security profile: %v", err)
 		}
 	}
 
-	seclog.Infof("security profile manager v2 started")
+	seclog.Infof("security profile manager started")
 
 	for {
 		select {
@@ -636,7 +636,7 @@ func (m *Manager) Start(ctx context.Context) {
 
 // setupPersistenceTicker creates the ticker channel for periodic profile persistence
 func (m *Manager) setupPersistenceTicker() <-chan time.Time {
-	if !m.config.RuntimeSecurity.SecurityProfileEnabled {
+	if !m.config.RuntimeSecurity.SecurityProfileEnabled || m.config.RuntimeSecurity.SecurityProfilePeriod <= 0 {
 		return make(chan time.Time)
 	}
 

@@ -931,7 +931,7 @@ func (p *Profile) GetWorkloadSelector() *cgroupModel.WorkloadSelector {
 	return nil
 }
 
-// SendStats sends stats for this profile's activity tree. extraTags are added to the per-profile v2 metrics.
+// SendStats sends stats for this profile's activity tree. extraTags are added to the per-profile metrics.
 func (p *Profile) SendStats(statsdClient statsd.ClientInterface, extraTags ...string) error {
 	p.Lock()
 	defer p.Unlock()

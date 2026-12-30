@@ -418,7 +418,7 @@ var (
 	// Security Profile metrics
 
 	// MetricSecurityProfileEventFiltering is the name of the metric used to report the count of Security Profile event filtered
-	// Tags: event_type, profile_state ('no_profile', 'unstable', 'unstable_event_type', 'stable', 'auto_learning', 'workload_warmup'), in_profile ('true', 'false' or none)
+	// Tags: event_type, profile_state, in_profile ('true', 'false' or none)
 	MetricSecurityProfileEventFiltering = newRuntimeMetric(".security_profile.evaluation.hit")
 
 	// Hash resolver metrics

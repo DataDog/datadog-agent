@@ -367,16 +367,33 @@ func secDumpProtoToProfile(p *Profile, ad *adprotov1.SecDump) {
 	if imageTag == "" && p.Metadata.ContainerID == "" && p.Metadata.CGroupContext.CGroupID != "" {
 		imageTag = utils.GetTagValue("version", ad.Tags)
 	}
-	if len(ad.Tags) > 0 || len(ad.Syscalls) > 0 {
-		ctx, _ := p.ensureVersionLocked(imageTag, ad.Tags)
-		if !p.Metadata.Start.IsZero() && p.Metadata.Start.UnixNano() > 0 {
-			p.recordVersionSeenLocked(imageTag, p.Metadata.Start)
+	multipleImageTags := false
+	for _, tag := range ad.Tags {
+		if v, ok := strings.CutPrefix(tag, "image_tag:"); ok && v != "" && v != imageTag {
+			multipleImageTags = true
+			break
 		}
-		if !p.Metadata.End.IsZero() && p.Metadata.End.UnixNano() > 0 {
-			p.recordVersionSeenLocked(imageTag, p.Metadata.End)
+	}
+	// Only attach top-level SecDump tags/syscalls/timestamps when the dump represents a single version.
+	// Multi-version SecDumps carry union tags/syscalls across all versions and already have per-version
+	// timestamps and syscalls reconstructed from the tree above.
+	if len(p.versionContexts) <= 1 && !multipleImageTags && (len(ad.Tags) > 0 || len(ad.Syscalls) > 0) {
+		if imageTag == "" {
+			if len(p.versionContexts) == 0 {
+				imageTag = effectiveInstanceImageTag("")
+			}
 		}
-		if len(ad.Syscalls) > 0 {
-			ctx.Syscalls = slices.Clone(ad.Syscalls)
+		if imageTag != "" {
+			ctx, _ := p.ensureVersionLocked(imageTag, ad.Tags)
+			if !p.Metadata.Start.IsZero() && p.Metadata.Start.UnixNano() > 0 {
+				p.recordVersionSeenLocked(imageTag, p.Metadata.Start)
+			}
+			if !p.Metadata.End.IsZero() && p.Metadata.End.UnixNano() > 0 {
+				p.recordVersionSeenLocked(imageTag, p.Metadata.End)
+			}
+			if len(ad.Syscalls) > 0 {
+				ctx.Syscalls = slices.Clone(ad.Syscalls)
+			}
 		}
 	}
 	if !p.selector.IsReady() {
