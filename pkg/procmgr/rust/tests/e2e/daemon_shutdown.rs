@@ -20,9 +20,8 @@ use std::time::Instant;
 /// Dropping the environment stops the daemon, which must stop the child it started. Every other
 /// TestEnv test reaches this teardown implicitly, so this test checks it directly.
 ///
-/// On Windows, the drop sends CTRL_BREAK, which the daemon's console handler declines, so the
-/// daemon ends without running its shutdown and the child is ended by its job object. On Windows
-/// this test checks job-object cleanup rather than ordered teardown.
+/// It checks only that the child is gone. On Windows a forced stop also ensures that, through the
+/// job object, so there this test does not show that the shutdown was ordered.
 #[test]
 fn shutdown_on_drop_stops_children() {
     let env = TestEnv::new().with_process("sleeper").start();

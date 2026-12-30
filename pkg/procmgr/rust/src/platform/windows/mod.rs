@@ -72,9 +72,9 @@ pub fn start_reaper() -> Reaper {
     Reaper
 }
 
-/// Resolves on an SCM stop or console Ctrl+C, or at once when the stop flag is already set. Not
-/// tokio's `ctrl_c`, which a blocked fs call stalls. The handlers set the flag before they notify,
-/// so the flag is checked on every poll.
+/// Resolves on an SCM stop or console Ctrl+C or Ctrl+Break, or at once when the stop flag is already
+/// set. Not tokio's `ctrl_c`, which a blocked fs call stalls. The handlers set the flag before they
+/// notify, so the flag is checked on every poll.
 pub async fn shutdown_signal() {
     let mut notified = std::pin::pin!(shutdown_notify().notified());
     std::future::poll_fn(|cx| {

@@ -267,6 +267,23 @@ rust_test(
     ],
 )
 
+# Runs the real daemon in console mode and stops it with Ctrl+Break.
+rust_test(
+    name = "console_ctrl_break_test",
+    srcs = ["tests/console_ctrl_break.rs"],
+    data = [":dd-procmgrd"],
+    edition = "2024",
+    env = {
+        "CARGO_BIN_EXE_dd-procmgrd": "$(rlocationpath :dd-procmgrd)",
+    },
+    target_compatible_with = ["@platforms//os:windows"],
+    deps = [
+        "@crates//:runfiles",
+        "@crates//:tempfile",
+        "@crates//:windows-sys",
+    ],
+)
+
 rust_test(
     name = "e2e_test",
     srcs = glob([

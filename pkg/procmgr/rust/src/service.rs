@@ -15,7 +15,7 @@
 //!
 //! The control handler bridges SCM stop events into the tokio runtime via
 //! [`crate::platform::shutdown_notify()`], so `ProcessManager::run_from_env()` shuts
-//! down without any API changes. Console mode does the same for Ctrl+C.
+//! down without any API changes. Console mode does the same for Ctrl+C and Ctrl+Break.
 
 use std::ffi::c_void;
 use std::path::PathBuf;
@@ -28,7 +28,7 @@ use tokio::sync::Notify;
 use windows_sys::Win32::Foundation::{
     ERROR_FAILED_SERVICE_CONTROLLER_CONNECT, ERROR_SERVICE_SPECIFIC_ERROR, GetLastError, NO_ERROR,
 };
-use windows_sys::Win32::System::Console::{CTRL_C_EVENT, SetConsoleCtrlHandler};
+use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_C_EVENT, SetConsoleCtrlHandler};
 use windows_sys::Win32::System::EventLog::{
     DeregisterEventSource, EVENTLOG_ERROR_TYPE, RegisterEventSourceW, ReportEventW,
 };
@@ -260,7 +260,7 @@ impl crate::DaemonHost for ConsoleFallbackHost {
     }
 
     fn before_runtime(&mut self) -> Result<()> {
-        // Before the runtime so an early Ctrl+C is kept.
+        // Before the runtime so an early Ctrl+C or Ctrl+Break is kept.
         install_console_ctrl_handler(SetConsoleCtrlHandler)
     }
 }
@@ -304,7 +304,8 @@ pub fn run_as_service() -> Result<i32> {
     bail!("{msg}");
 }
 
-/// Console Ctrl+C handler. Runs on an OS thread, so it works while the runtime is blocked.
+/// Console Ctrl+C / Ctrl+Break handler. Runs on an OS thread, so it works while the runtime is
+/// blocked.
 unsafe extern "system" fn console_ctrl_handler(ctrl_type: u32) -> i32 {
     console_ctrl_event(
         ctrl_type,
@@ -313,10 +314,10 @@ unsafe extern "system" fn console_ctrl_handler(ctrl_type: u32) -> i32 {
     )
 }
 
-/// Returns 1 for the first Ctrl+C. A repeat or any other event returns 0, so the default handler
-/// runs and a stuck shutdown can still be ended.
+/// Returns 1 for the first Ctrl+C or Ctrl+Break. A repeat or any other event returns 0, so the
+/// default handler runs and a stuck shutdown can still be ended.
 fn console_ctrl_event(ctrl_type: u32, request_stop: impl FnOnce() -> bool, notify: &Notify) -> i32 {
-    if ctrl_type != CTRL_C_EVENT || !request_stop() {
+    if !matches!(ctrl_type, CTRL_C_EVENT | CTRL_BREAK_EVENT) || !request_stop() {
         return 0;
     }
     notify.notify_one();
@@ -327,8 +328,8 @@ fn console_ctrl_event(ctrl_type: u32, request_stop: impl FnOnce() -> bool, notif
 type RegisterCtrlHandler =
     unsafe extern "system" fn(Option<unsafe extern "system" fn(u32) -> i32>, i32) -> i32;
 
-/// Installs [`console_ctrl_handler`] through `register`. Without it Ctrl+C ends the daemon
-/// abruptly, so a failure is an error.
+/// Installs [`console_ctrl_handler`] through `register`. Without it Ctrl+C and Ctrl+Break end the
+/// daemon abruptly, so a failure is an error.
 fn install_console_ctrl_handler(register: RegisterCtrlHandler) -> Result<()> {
     if unsafe { register(Some(console_ctrl_handler), 1) } == 0 {
         return Err(std::io::Error::last_os_error())
@@ -423,7 +424,7 @@ mod tests {
     fn a_failed_console_handler_registration_is_an_error() {
         use std::sync::atomic::Ordering;
         let err = install_console_ctrl_handler(refuse_registration)
-            .expect_err("console mode must not run without its Ctrl+C handler");
+            .expect_err("console mode must not run without its control handler");
         assert!(
             format!("{err:#}").contains("failed to install the console control handler"),
             "{err:#}"
@@ -436,27 +437,33 @@ mod tests {
     }
 
     #[test]
-    fn first_ctrl_c_is_taken_and_wakes_the_manager() {
-        let notify = Notify::new();
-        assert_eq!(console_ctrl_event(CTRL_C_EVENT, || true, &notify), 1);
-        assert!(is_notified(&notify));
+    fn first_ctrl_c_or_ctrl_break_is_taken_and_wakes_the_manager() {
+        for event in [CTRL_C_EVENT, CTRL_BREAK_EVENT] {
+            let notify = Notify::new();
+            assert_eq!(console_ctrl_event(event, || true, &notify), 1);
+            assert!(is_notified(&notify));
+        }
     }
 
     #[test]
-    fn repeated_ctrl_c_is_left_to_the_default_handler() {
-        let notify = Notify::new();
-        assert_eq!(console_ctrl_event(CTRL_C_EVENT, || false, &notify), 0);
-        assert!(!is_notified(&notify));
+    fn repeated_ctrl_c_or_ctrl_break_is_left_to_the_default_handler() {
+        for event in [CTRL_C_EVENT, CTRL_BREAK_EVENT] {
+            let notify = Notify::new();
+            assert_eq!(console_ctrl_event(event, || false, &notify), 0);
+            assert!(!is_notified(&notify));
+        }
     }
 
     #[test]
     fn other_console_events_do_not_request_a_stop() {
-        use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_CLOSE_EVENT};
+        use windows_sys::Win32::System::Console::CTRL_CLOSE_EVENT;
         let notify = Notify::new();
-        for event in [CTRL_BREAK_EVENT, CTRL_CLOSE_EVENT] {
-            let taken = console_ctrl_event(event, || unreachable!("no stop request"), &notify);
-            assert_eq!(taken, 0);
-        }
+        let taken = console_ctrl_event(
+            CTRL_CLOSE_EVENT,
+            || unreachable!("no stop request"),
+            &notify,
+        );
+        assert_eq!(taken, 0);
         assert!(!is_notified(&notify));
     }
 }

@@ -393,8 +393,8 @@ impl ProcessManager {
     /// On Unix, registers the shutdown signal before loading the catalog so a stop that arrives
     /// during the catalog load is recorded and logged even while the load blocks. On Windows, the
     /// stop request comes from the handlers `service::run_as_service` installs (SCM stop, console
-    /// Ctrl+C), so a caller that does not go through it must notify `platform::shutdown_notify`
-    /// itself or use [`ProcessManager::run_with_shutdown`].
+    /// Ctrl+C or Ctrl+Break), so a caller that does not go through it must notify
+    /// `platform::shutdown_notify` itself or use [`ProcessManager::run_with_shutdown`].
     pub async fn run_from_env() -> Result<i32> {
         let shutdown = platform::shutdown_signal();
         let loader = Arc::new(config::YamlConfigLoader::from_env());
