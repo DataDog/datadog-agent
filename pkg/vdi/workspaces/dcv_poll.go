@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/vdi/lifecycleevents"
 )
@@ -60,6 +61,9 @@ const (
 	maxDCVFileID      = 128
 )
 
+// Only recent logons can link, to reduce misattribution when Event Log lags session ID reuse.
+const dcvLinkWindow = 2 * time.Minute
+
 type dcvState struct {
 	Incarnation string                   `json:"incarnation,omitempty"`
 	File        string                   `json:"file"`
@@ -67,6 +71,12 @@ type dcvState struct {
 	Seq         uint64                   `json:"seq"`
 	SkipLine    bool                     `json:"skip_line,omitempty"`
 	Connections map[string]dcvConnection `json:"connections,omitempty"`
+	Links       map[uint32]dcvLink       `json:"links,omitempty"`
+}
+
+type dcvLink struct {
+	SessionID  string `json:"session_id"`
+	ObservedAt int64  `json:"observed_at"`
 }
 
 type dcvConnection struct {
@@ -75,9 +85,17 @@ type dcvConnection struct {
 }
 
 func (s *dcvState) valid() bool {
-	return s.File != "" && len(s.File) <= maxDCVFileID && s.Offset >= 0 &&
-		(s.Incarnation == "" || len(s.Incarnation) == 32) &&
-		len(s.Connections) <= maxDCVConnections
+	if s.File == "" || len(s.File) > maxDCVFileID || s.Offset < 0 ||
+		(s.Incarnation != "" && len(s.Incarnation) != 32) ||
+		len(s.Connections) > maxDCVConnections || len(s.Links) > maxSessions {
+		return false
+	}
+	for id, link := range s.Links {
+		if id == 0 || !dcvSessionID.MatchString(link.SessionID) || link.ObservedAt <= 0 {
+			return false
+		}
+	}
+	return true
 }
 
 var (
@@ -92,7 +110,9 @@ func validDCVRecord(r DCVRecord) bool {
 	}
 	switch r.Kind {
 	case DCVConnected, DCVDisconnected:
-		return dcvConnectionKey.MatchString(r.ConnectionKey)
+		return r.WindowsSessionID == 0 && dcvConnectionKey.MatchString(r.ConnectionKey)
+	case DCVLinked:
+		return r.WindowsSessionID != 0 && r.ConnectionID == 0 && r.ConnectionKey == ""
 	default:
 		return false
 	}
@@ -130,7 +150,7 @@ func dcvReadError(err error) error {
 	return ErrDCVRead
 }
 
-// PollDCV applies complete server.log records after the saved offset. It never changes a Windows lifetime.
+// PollDCV applies complete server.log records after the saved offset and links recent Windows lifetimes.
 // The first poll of a boot starts at the end of the log, so earlier records are never replayed.
 func (t *Tracker) PollDCV(log DCVLog, enqueue func(lifecycleevents.Event) error) (DCVPoll, error) {
 	var poll DCVPoll
@@ -204,7 +224,13 @@ func (t *Tracker) applyDCVLine(st *dcvState, line DCVLine, enqueue func(lifecycl
 		}
 		return
 	}
-	ev, ok := t.dcvEvent(st, *line.Record, poll)
+	var ev lifecycleevents.Event
+	var ok bool
+	if line.Record.Kind == DCVLinked {
+		ev, ok = t.linkDCV(st, *line.Record)
+	} else {
+		ev, ok = t.dcvEvent(st, *line.Record, poll)
+	}
 	if !ok || slices.Contains(t.state.Seen, ev.EventUID) {
 		return
 	}
@@ -213,6 +239,80 @@ func (t *Tracker) applyDCVLine(st *dcvState, line DCVLine, enqueue func(lifecycl
 		return
 	}
 	t.remember(ev.EventUID)
+}
+
+func (t *Tracker) linkDCV(st *dcvState, rec DCVRecord) (lifecycleevents.Event, bool) {
+	id := rec.WindowsSessionID
+	s, open := t.state.Open[id]
+	if open && s.DCVSessionID == rec.DCVSessionID {
+		return lifecycleevents.Event{}, false
+	}
+	observedAt := t.now().UnixMilli()
+	if !open || s.Partial || s.DCVSessionID != "" || !freshDCVLink(*s.StartedAt, observedAt) {
+		st.holdDCVLink(id, dcvLink{SessionID: rec.DCVSessionID, ObservedAt: observedAt})
+		return lifecycleevents.Event{}, false
+	}
+	delete(st.Links, id)
+	s.DCVSessionID = rec.DCVSessionID
+	t.state.Open[id] = s
+	const eventType = "session.active"
+	return lifecycleevents.Event{
+		EventUID:    uid("evt_", t.state.Incarnation, t.bootUID, s.UID, eventType, "dcv_link"),
+		EventType:   eventType,
+		Source:      "dcv_server_log",
+		ObservedAt:  observedAt,
+		TimeQuality: "unknown",
+		SessionUID:  s.UID,
+		StartedAt:   s.StartedAt,
+		DCV:         &lifecycleevents.DCV{SessionID: rec.DCVSessionID},
+		Action:      lifecycleevents.ActionDCVLinked,
+	}, true
+}
+
+func freshDCVLink(startedAt, observedAt int64) bool {
+	age := time.UnixMilli(observedAt).Sub(time.UnixMilli(startedAt))
+	return age >= 0 && age <= dcvLinkWindow
+}
+
+func (st *dcvState) holdDCVLink(id uint32, link dcvLink) {
+	if st.Links == nil {
+		st.Links = make(map[uint32]dcvLink)
+	}
+	if _, exists := st.Links[id]; !exists && len(st.Links) == maxSessions {
+		var oldest uint32
+		for candidate, entry := range st.Links {
+			prior := st.Links[oldest]
+			if oldest == 0 || entry.ObservedAt < prior.ObservedAt || (entry.ObservedAt == prior.ObservedAt && candidate < oldest) {
+				oldest = candidate
+			}
+		}
+		delete(st.Links, oldest)
+	}
+	st.Links[id] = link
+}
+
+func (t *Tracker) takeDCVLink(id uint32, startedAt int64) string {
+	if st := t.state.DCV; st != nil {
+		link, found := st.Links[id]
+		delete(st.Links, id)
+		if found && freshDCVLink(startedAt, link.ObservedAt) {
+			return link.SessionID
+		}
+	}
+	return ""
+}
+
+func (t *Tracker) linkedWindowsSession(dcvID string) string {
+	var uid string
+	for _, s := range t.state.Open {
+		if !s.Partial && s.DCVSessionID == dcvID {
+			if uid != "" {
+				return ""
+			}
+			uid = s.UID
+		}
+	}
+	return uid
 }
 
 func (t *Tracker) dcvEvent(st *dcvState, rec DCVRecord, poll *DCVPoll) (lifecycleevents.Event, bool) {
@@ -253,7 +353,8 @@ func (t *Tracker) dcvEvent(st *dcvState, rec DCVRecord, poll *DCVPoll) (lifecycl
 		TimeQuality: "unknown",
 		SessionUID:  uid("ses_", st.Incarnation, t.bootUID, "dcv", rec.DCVSessionID),
 		ConnectionFields: &lifecycleevents.ConnectionFields{
-			ConnectionUID: connectionUID,
+			ConnectionUID:     connectionUID,
+			WindowsSessionUID: t.linkedWindowsSession(rec.DCVSessionID),
 		},
 		DCV:    &lifecycleevents.DCV{SessionID: rec.DCVSessionID, ConnectionID: connectionID},
 		Action: action,

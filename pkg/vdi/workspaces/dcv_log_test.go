@@ -39,6 +39,9 @@ var (
 	dcvPersonalReconnect  = "2026-01-15 08:00:08,125000 [  5168:2000  ] 25353 INFO  session-manager - Client 267 (user: dcv-user-part-b:192.0.2.20) connected to session with ID console [connection: '" + dcvReconnectValue + "']"
 	dcvUnknownClient      = strings.Replace(dcvOldConnect, "connected to session", "authenticated for session", 1)
 
+	dcvSystemBindingLine = strings.Replace(strings.Replace(dcvBindingLine, "mode: 'user'", "mode: 'system'", 1), "WINDOWS-USER-PLACEHOLDER", "SYSTEM", 1)
+	dcvLinkRecord        = DCVRecord{Kind: DCVLinked, Time: "2026-01-15 08:00:02,125000", DCVSessionID: dcvSession, WindowsSessionID: 2}
+
 	dcvPersonalConnectRecord    = DCVRecord{Kind: DCVConnected, Time: "2026-01-15 08:00:06,125000", DCVSessionID: "console", ConnectionID: 260, ConnectionKey: uid("", dcvPersonalValue)}
 	dcvPersonalDisconnectRecord = DCVRecord{Kind: DCVDisconnected, Time: "2026-01-15 08:00:07,125000", DCVSessionID: "console", ConnectionID: 260, ConnectionKey: uid("", dcvPersonalValue)}
 	dcvPersonalReconnectRecord  = DCVRecord{Kind: DCVConnected, Time: "2026-01-15 08:00:08,125000", DCVSessionID: "console", ConnectionID: 267, ConnectionKey: uid("", dcvReconnectValue)}
@@ -61,6 +64,8 @@ var dcvAccepted = []struct {
 	{"Personal connect", dcvPersonalConnect, dcvPersonalConnectRecord},
 	{"Personal disconnect", dcvPersonalDisconnect, dcvPersonalDisconnectRecord},
 	{"Personal reconnect", dcvPersonalReconnect, dcvPersonalReconnectRecord},
+	{"interactive binding", dcvBindingLine, dcvLinkRecord},
+	{"Personal binding", strings.Replace(strings.Replace(dcvBindingLine, dcvSession, "console", 1), "25352", "25353", 1), DCVRecord{Kind: DCVLinked, Time: "2026-01-15 08:00:02,125000", DCVSessionID: "console", WindowsSessionID: 2}},
 }
 
 var dcvRejected = []struct {
@@ -89,11 +94,11 @@ var dcvRejected = []struct {
 	{"non-INFO client message", strings.Replace(dcvOldConnect, "INFO ", "WARN ", 1), ErrIgnoredDCVRecord},
 	{"IPC channel open", "2026-01-15 08:00:01,125000 [  1000:2000  ] 25352 INFO  ipc - Client 5 connected to channel 'display'", ErrIgnoredDCVRecord},
 	{"IPC channel closed", "2026-01-15 08:00:01,125000 [  1000:2000  ] 25352 INFO  ipc - Client 5 disconnected from channel 'display'", ErrIgnoredDCVRecord},
-	{"interactive binding", dcvBindingLine, ErrIgnoredDCVRecord},
-	{"system binding mode", strings.Replace(dcvBindingLine, "mode: 'user'", "mode: 'system'", 1), ErrIgnoredDCVRecord},
+	{"system binding mode", dcvSystemBindingLine, ErrIgnoredDCVRecord},
 	{"SYSTEM binding user", strings.Replace(dcvBindingLine, "WINDOWS-USER-PLACEHOLDER", "SYSTEM", 1), ErrIgnoredDCVRecord},
 	{"qualified SYSTEM binding user", strings.Replace(dcvBindingLine, "WINDOWS-USER-PLACEHOLDER", "NT AUTHORITY\\sYsTeM", 1), ErrIgnoredDCVRecord},
-	{"Personal binding", strings.Replace(strings.Replace(dcvBindingLine, dcvSession, "console", 1), "25352", "25353", 1), ErrIgnoredDCVRecord},
+	{"zero Windows session ID", strings.Replace(dcvBindingLine, "windows-session-id: 2", "windows-session-id: 0", 1), ErrIgnoredDCVRecord},
+	{"unsafe binding session ID", strings.Replace(dcvBindingLine, dcvSession, "unsafe/session", 1), errInvalidDCVRecord},
 	{"oversized build", strings.Replace(dcvOldConnect, " 25352 ", " 12345678901 ", 1), errInvalidDCVRecord},
 	{"reason with a space", strings.Replace(dcvPersonalDisconnect, "evicted", "fixture reason", 1), errInvalidDCVRecord},
 	{"unknown client shape", dcvUnknownClient, errInvalidDCVRecord},

@@ -23,7 +23,7 @@ func TestScanDCVLog(t *testing.T) {
 	consumed, pending, lines := ScanDCVLog([]byte(complete+dcvOldDisconnect), false)
 	require.Equal(t, int64(len(complete)), consumed)
 	require.Equal(t, len(dcvOldDisconnect), pending)
-	require.Equal(t, []DCVLine{{Record: &dcvAccepted[0].want}, {Skipped: 3, Build: "25353"}, {Record: &dcvPersonalConnectRecord}, {Record: &dcvPersonalDisconnectRecord}}, lines)
+	require.Equal(t, []DCVLine{{Record: &dcvLinkRecord}, {Record: &dcvAccepted[0].want}, {Skipped: 3, Build: "25353"}, {Record: &dcvPersonalConnectRecord}, {Record: &dcvPersonalDisconnectRecord}}, lines)
 
 	consumed, pending, lines = ScanDCVLog([]byte("skipped fixture\n"+dcvOldConnect+"\n"), true)
 	require.Equal(t, int64(len("skipped fixture\n"+dcvOldConnect+"\n")), consumed)
@@ -58,6 +58,7 @@ func TestReadDCVChunk(t *testing.T) {
 }
 
 func TestValidDCVChunk(t *testing.T) {
+	require.True(t, validDCVChunk(DCVLogChunk{File: "fixture-log", Size: 20, Consumed: 10, Lines: []DCVLine{{Record: &dcvLinkRecord}}}, 20))
 	for _, tc := range []struct {
 		name   string
 		change func(*DCVLogChunk)
@@ -83,7 +84,20 @@ func TestValidDCVChunk(t *testing.T) {
 		{"oversized session", func(c *DCVLogChunk) { c.Lines[0].Record.DCVSessionID = strings.Repeat("x", 129) }},
 		{"non-hex key", func(c *DCVLogChunk) { c.Lines[0].Record.ConnectionKey = strings.Repeat("x", 32) }},
 		{"short key", func(c *DCVLogChunk) { c.Lines[0].Record.ConnectionKey = strings.Repeat("a", 31) }},
-		{"former binding kind", func(c *DCVLogChunk) { c.Lines[0].Record.Kind = 3 }},
+		{"link with connection key", func(c *DCVLogChunk) {
+			*c.Lines[0].Record = dcvLinkRecord
+			c.Lines[0].Record.ConnectionKey = dcvPersonalConnectRecord.ConnectionKey
+		}},
+		{"link with connection ID", func(c *DCVLogChunk) {
+			*c.Lines[0].Record = dcvLinkRecord
+			c.Lines[0].Record.ConnectionID = 260
+		}},
+		{"link without Windows session", func(c *DCVLogChunk) {
+			*c.Lines[0].Record = dcvLinkRecord
+			c.Lines[0].Record.WindowsSessionID = 0
+		}},
+		{"connection with Windows session", func(c *DCVLogChunk) { c.Lines[0].Record.WindowsSessionID = 2 }},
+		{"unknown future kind", func(c *DCVLogChunk) { c.Lines[0].Record.Kind = 4 }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			record := dcvPersonalConnectRecord
@@ -135,9 +149,9 @@ func TestServeDCVRead(t *testing.T) {
 				require.True(t, validDCVChunk(chunk, 4096))
 				require.Equal(t, int64(len(log)), chunk.Consumed)
 				require.Zero(t, chunk.Pending)
-				require.NotContains(t, response.Body.String(), `"WindowsSessionID"`)
-				want := make([]DCVLine, 0, 5)
-				for _, record := range []DCVRecord{dcvAccepted[2].want, dcvPersonalConnectRecord, dcvPersonalDisconnectRecord, dcvPersonalReconnectRecord} {
+				require.Contains(t, response.Body.String(), `"WindowsSessionID":2`)
+				want := make([]DCVLine, 0, 6)
+				for _, record := range []DCVRecord{dcvLinkRecord, dcvAccepted[2].want, dcvPersonalConnectRecord, dcvPersonalDisconnectRecord, dcvPersonalReconnectRecord} {
 					record.Time = ""
 					want = append(want, DCVLine{Record: &record})
 				}

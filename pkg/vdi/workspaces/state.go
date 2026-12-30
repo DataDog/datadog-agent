@@ -43,6 +43,7 @@ type lifetime struct {
 	Partial         bool   `json:"partial,omitempty"`
 	UserName        string `json:"user_name,omitempty"`
 	UserDomain      string `json:"user_domain,omitempty"`
+	DCVSessionID    string `json:"dcv_session_id,omitempty"`
 }
 
 // Restore restores a checkpoint, or creates an identity for an empty cache.
@@ -87,14 +88,15 @@ func Restore(raw string, boot time.Time, serviceAccount string, now func() time.
 		user := lifecycleevents.User{Name: s.UserName, Domain: s.UserDomain}
 		if eligibleAccount(user, serviceAccount).Name == "" {
 			s.UserName, s.UserDomain = "", ""
-			state.Open[id] = s
 		}
+		if s.Partial || !dcvSessionID.MatchString(s.DCVSessionID) {
+			s.DCVSessionID = ""
+		}
+		state.Open[id] = s
 	}
 	for id, s := range state.Closed {
-		if s.UserName != "" || s.UserDomain != "" {
-			s.UserName, s.UserDomain = "", ""
-			state.Closed[id] = s
-		}
+		s.UserName, s.UserDomain, s.DCVSessionID = "", "", ""
+		state.Closed[id] = s
 	}
 	return &Tracker{
 		state:   state,

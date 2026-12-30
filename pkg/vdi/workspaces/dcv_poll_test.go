@@ -103,7 +103,7 @@ func TestDCVConnectionsDoNotChangeWindowsSession(t *testing.T) {
 	require.NoError(t, err)
 	open := tracker.state.Open[2]
 	require.NotEmpty(t, open.UID)
-	log.add(dcvBindingLine, dcvOldConnect, dcvOldDisconnect, dcvNewConnect)
+	log.add(dcvSystemBindingLine, dcvOldConnect, dcvOldDisconnect, dcvNewConnect)
 	require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
 	require.Equal(t, open, tracker.state.Open[2])
 	log.add(dcvNewDisconnect)
@@ -178,6 +178,8 @@ func TestDCVConnectionsDoNotChangeWindowsSession(t *testing.T) {
 
 func TestDCVAheadOfEventLogReplay(t *testing.T) {
 	tracker := newTracker(t, "", fixtureBoot)
+	now := fixtureBoot.Add(4 * time.Minute)
+	tracker.now = func() time.Time { return now }
 	records := fixtures(t)
 	oldSession := applyAll(t, tracker, records[0])[0]
 	log := &fixtureDCVLog{file: "fixture-log"}
@@ -193,22 +195,187 @@ func TestDCVAheadOfEventLogReplay(t *testing.T) {
 	require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
 	require.Len(t, events, 1)
 	require.Nil(t, events[0].User, "must not send the prior user's identity")
+	require.Empty(t, events[0].WindowsSessionUID)
 	require.NotEqual(t, oldSession.SessionUID, events[0].SessionUID)
 
 	newLogon := records[0]
 	newLogon.RecordID = records[3].RecordID + 1
-	newLogon.OccurredAt = records[3].OccurredAt + 1
+	newLogon.OccurredAt = now.Add(-10 * time.Second).UnixMilli()
 	newLogon.Account = Account{Name: "fixture-next-user", Domain: "EXAMPLE"}
 	windowsEvents := applyAll(t, tracker, records[3], newLogon)
 	require.Len(t, windowsEvents, 2)
+	require.Nil(t, windowsEvents[0].DCV)
+	require.Equal(t, &lifecycleevents.DCV{SessionID: dcvSession}, windowsEvents[1].DCV)
 	require.Equal(t, &lifecycleevents.User{Name: newLogon.Account.Name, Domain: newLogon.Account.Domain, Verified: true}, windowsEvents[1].User)
 
 	log.add(dcvOldDisconnect)
 	require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
 	require.Len(t, events, 2)
 	require.Nil(t, events[1].User)
+	require.Equal(t, windowsEvents[1].SessionUID, events[1].WindowsSessionUID)
 	require.Equal(t, events[0].SessionUID, events[1].SessionUID)
 	require.Equal(t, events[0].ConnectionUID, events[1].ConnectionUID)
+}
+
+func TestDCVLinksWindowsSession(t *testing.T) {
+	t.Run("link after sign-in and replay", func(t *testing.T) {
+		tracker := newTracker(t, "", fixtureBoot)
+		log := &fixtureDCVLog{file: "fixture-log"}
+		var events []lifecycleevents.Event
+		enqueue := func(ev lifecycleevents.Event) error {
+			events = append(events, ev)
+			return nil
+		}
+		records := fixtures(t)
+		started := applyAll(t, tracker, records[0])[0]
+		require.Nil(t, started.DCV)
+		require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
+		log.add(dcvOldConnect)
+		require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
+		require.Len(t, events, 1)
+		require.Empty(t, events[0].WindowsSessionUID)
+		before := snapshot(t, tracker)
+
+		log.add(dcvBindingLine)
+		require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
+		require.Len(t, events, 2)
+		linked := events[1]
+		require.Equal(t, "session.active", linked.EventType)
+		require.Equal(t, started.SessionUID, linked.SessionUID)
+		require.Equal(t, started.StartedAt, linked.StartedAt)
+		require.Equal(t, "unknown", linked.TimeQuality)
+		fwd := boundedForwarder{queue: make(chan *message.Message, 1)}
+		require.NoError(t, dcvSubmit(fwd)(linked))
+		msg := <-fwd.queue
+		attrs, vdi := decode(t, msg)
+		require.Equal(t, "WorkSpaces: Windows session linked to DCV session", attrs["title"])
+		require.Equal(t, "Windows session linked to DCV session on fixture-host.", attrs["message"])
+		require.Equal(t, map[string]any{"session_id": dcvSession}, vdi["dcv"])
+		require.NotContains(t, vdi, "user")
+		for _, marker := range privacyMarkers {
+			require.NotContains(t, string(msg.GetContent()), marker)
+		}
+
+		crashReplay := newTracker(t, before, fixtureBoot)
+		require.Empty(t, pollFixtureDCV(t, crashReplay, log, enqueue))
+		require.Len(t, events, 3)
+		require.Equal(t, linked, events[2], "a crash before checkpointing reuses the link event identity")
+		tracker = newTracker(t, snapshot(t, tracker), fixtureBoot)
+		log.add(dcvBindingLine)
+		require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
+		log.file, log.data = "rotated-fixture-log", nil
+		log.add(dcvBindingLine)
+		require.Equal(t, DCVPoll{Rotated: true}, pollFixtureDCV(t, tracker, log, enqueue))
+		require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
+		require.Len(t, events, 3)
+
+		log.add(dcvOldDisconnect)
+		require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
+		require.Len(t, events, 4)
+		require.Equal(t, started.SessionUID, events[3].WindowsSessionUID)
+		require.Equal(t, events[0].SessionUID, events[3].SessionUID)
+		require.Nil(t, events[3].User)
+		windowsEvents := applyAll(t, tracker, records[1], records[3])
+		require.Len(t, windowsEvents, 2)
+		for _, ev := range windowsEvents {
+			require.Equal(t, &lifecycleevents.DCV{SessionID: dcvSession}, ev.DCV)
+		}
+		log.add(dcvNewConnect)
+		require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
+		require.Len(t, events, 5)
+		require.Empty(t, events[4].WindowsSessionUID, "logoff closes the link")
+	})
+
+	for _, tc := range []struct {
+		name string
+		age  time.Duration
+		want *lifecycleevents.DCV
+	}{
+		{"link before sign-in", dcvLinkWindow, &lifecycleevents.DCV{SessionID: dcvSession}},
+		{"expired pending link", dcvLinkWindow + time.Millisecond, nil},
+		{"link observed before logon time", -time.Millisecond, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tracker := newTracker(t, "", fixtureBoot)
+			log := &fixtureDCVLog{file: "fixture-log"}
+			var events []lifecycleevents.Event
+			enqueue := func(ev lifecycleevents.Event) error {
+				events = append(events, ev)
+				return nil
+			}
+			logon := fixtures(t)[0]
+			tracker.now = func() time.Time { return time.UnixMilli(logon.OccurredAt).Add(tc.age) }
+			require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
+			log.add(dcvBindingLine)
+			require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
+			tracker = newTracker(t, snapshot(t, tracker), fixtureBoot)
+			started := applyAll(t, tracker, logon)[0]
+			require.Equal(t, tc.want, started.DCV)
+			require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
+			require.Empty(t, events, "pending links must not emit a separate event")
+		})
+	}
+
+	for _, tc := range []struct {
+		name string
+		line string
+	}{
+		{"system mode", dcvSystemBindingLine},
+		{"SYSTEM account", strings.Replace(dcvBindingLine, "WINDOWS-USER-PLACEHOLDER", "SYSTEM", 1)},
+		{"session zero", strings.Replace(dcvBindingLine, "windows-session-id: 2", "windows-session-id: 0", 1)},
+		{"unknown Windows session", strings.Replace(dcvBindingLine, "windows-session-id: 2", "windows-session-id: 3", 1)},
+		{"Partial lifetime", dcvBindingLine},
+		{"already linked to a different DCV session", dcvBindingLine},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tracker := newTracker(t, "", fixtureBoot)
+			applyAll(t, tracker, fixtures(t)[0])
+			log := &fixtureDCVLog{file: "fixture-log"}
+			var events []lifecycleevents.Event
+			enqueue := func(ev lifecycleevents.Event) error {
+				events = append(events, ev)
+				return nil
+			}
+			require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
+			switch tc.name {
+			case "Partial lifetime":
+				tracker.MarkGap()
+			case "already linked to a different DCV session":
+				log.add(strings.Replace(dcvBindingLine, dcvSession, "console", 1))
+				require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
+				require.Len(t, events, 1)
+				events = nil
+			}
+			log.add(tc.line, dcvOldConnect)
+			require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
+			require.Len(t, events, 1)
+			require.Equal(t, "connection.connected", events[0].EventType)
+			require.Empty(t, events[0].WindowsSessionUID)
+		})
+	}
+
+	t.Run("ambiguous Personal console", func(t *testing.T) {
+		tracker := newTracker(t, "", fixtureBoot)
+		start := fixtures(t)[0]
+		applyAll(t, tracker, start)
+		start.RecordID++
+		start.WindowsSessionID++
+		applyAll(t, tracker, start)
+		log := &fixtureDCVLog{file: "fixture-log"}
+		var events []lifecycleevents.Event
+		enqueue := func(ev lifecycleevents.Event) error {
+			events = append(events, ev)
+			return nil
+		}
+		require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
+		binding := strings.Replace(dcvBindingLine, dcvSession, "console", 1)
+		log.add(binding, strings.Replace(binding, "windows-session-id: 2", "windows-session-id: 3", 1), dcvPersonalConnect)
+		require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
+		require.Len(t, events, 3)
+		require.Equal(t, lifecycleevents.ActionDCVLinked, events[0].Action)
+		require.Equal(t, lifecycleevents.ActionDCVLinked, events[1].Action)
+		require.Empty(t, events[2].WindowsSessionUID)
+	})
 }
 
 func TestDCVUnrecognizedLinesAreCounted(t *testing.T) {
@@ -242,7 +409,7 @@ func TestDCVDuplicatesRestartAndReplay(t *testing.T) {
 	}
 	require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
 	before := snapshot(t, tracker)
-	log.add(dcvBindingLine, dcvOldConnect, dcvOldConnect)
+	log.add(dcvSystemBindingLine, dcvOldConnect, dcvOldConnect)
 	require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
 	require.Len(t, got, 1)
 	restored := newTracker(t, snapshot(t, tracker), fixtureBoot)
@@ -274,6 +441,10 @@ func TestDCVDuplicatesRestartAndReplay(t *testing.T) {
 	for i := range maxDCVConnections + 1 {
 		connections[time.Unix(int64(i), 0).String()] = dcvConnection{}
 	}
+	links := make(map[uint32]dcvLink)
+	for i := range maxSessions + 1 {
+		links[uint32(i+1)] = dcvLink{SessionID: dcvSession, ObservedAt: fixtureBoot.UnixMilli()}
+	}
 	for _, tc := range []struct {
 		name  string
 		state dcvState
@@ -281,6 +452,9 @@ func TestDCVDuplicatesRestartAndReplay(t *testing.T) {
 		{"empty file", dcvState{}},
 		{"negative offset", dcvState{File: "fixture-log", Offset: -1}},
 		{"too many connections", dcvState{File: "fixture-log", Connections: connections}},
+		{"too many pending links", dcvState{File: "fixture-log", Links: links}},
+		{"zero session in pending link", dcvState{File: "fixture-log", Links: map[uint32]dcvLink{0: {SessionID: dcvSession, ObservedAt: fixtureBoot.UnixMilli()}}}},
+		{"invalid pending link ID", dcvState{File: "fixture-log", Links: map[uint32]dcvLink{2: {SessionID: "unsafe/session", ObservedAt: fixtureBoot.UnixMilli()}}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tracker.state.DCV = &tc.state
@@ -288,6 +462,17 @@ func TestDCVDuplicatesRestartAndReplay(t *testing.T) {
 			require.Error(t, err)
 		})
 	}
+}
+
+func TestRestoreClearsInvalidDCVLifetimeLink(t *testing.T) {
+	tracker := newTracker(t, "", fixtureBoot)
+	logon := fixtures(t)[0]
+	applyAll(t, tracker, logon)
+	s := tracker.state.Open[logon.WindowsSessionID]
+	s.DCVSessionID = "unsafe/session"
+	tracker.state.Open[logon.WindowsSessionID] = s
+	restored := newTracker(t, snapshot(t, tracker), fixtureBoot)
+	require.Empty(t, restored.state.Open[logon.WindowsSessionID].DCVSessionID)
 }
 
 func TestDCVPersonalDuplicatesRestartAndReplay(t *testing.T) {
@@ -337,7 +522,7 @@ func TestDCVContinuesAcrossEventLogReset(t *testing.T) {
 	logon := fixtures(t)[0]
 	_, err := tracker.Process(logon, enqueue)
 	require.NoError(t, err)
-	log.add(dcvBindingLine, dcvOldConnect)
+	log.add(dcvSystemBindingLine, dcvOldConnect)
 	require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
 	require.Len(t, events, 2)
 	started, connected := events[0], events[1]
@@ -379,7 +564,7 @@ func TestDCVGapsRotationAndBounds(t *testing.T) {
 			return nil
 		}
 		require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
-		log.add(dcvBindingLine)
+		log.add(dcvSystemBindingLine)
 		require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
 		before := snapshot(t, tracker)
 		log.data = append(log.data, dcvOldConnect...)
@@ -458,7 +643,7 @@ func TestDCVGapsRotationAndBounds(t *testing.T) {
 				require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
 			}
 			require.Empty(t, got)
-			log.add("fragment", dcvBindingLine, dcvNewConnect)
+			log.add("fragment", dcvSystemBindingLine, dcvNewConnect)
 			require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
 			require.Len(t, got, 1)
 			require.Equal(t, "7", got[0].DCV.ConnectionID)
@@ -476,7 +661,7 @@ func TestDCVGapsRotationAndBounds(t *testing.T) {
 			return nil
 		}
 		require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
-		log.add(dcvBindingLine, dcvOldConnect)
+		log.add(dcvSystemBindingLine, dcvOldConnect)
 		require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
 		require.Len(t, got, 1)
 		opened := got[0]
@@ -509,7 +694,7 @@ func TestDCVGapsRotationAndBounds(t *testing.T) {
 			return nil
 		}
 		require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
-		log.add(dcvBindingLine)
+		log.add(dcvSystemBindingLine)
 		for i := range maxDCVConnections {
 			client := "Client " + strconv.Itoa(100+i) + " "
 			log.add(strings.Replace(dcvNewConnect, "Client 7 ", client, 1))

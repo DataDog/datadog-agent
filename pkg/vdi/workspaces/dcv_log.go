@@ -19,6 +19,7 @@ type DCVRecordKind uint8
 const (
 	DCVConnected DCVRecordKind = iota + 1
 	DCVDisconnected
+	DCVLinked
 )
 
 // DCVRecord holds only allowlisted fields from one DCV server.log line.
@@ -29,6 +30,8 @@ type DCVRecord struct {
 	DCVSessionID  string
 	ConnectionID  uint64 // numeric client ID
 	ConnectionKey string // digest of the opaque connection value, which never leaves system-probe
+	// WindowsSessionID is set only on a link record; no account is retained.
+	WindowsSessionID uint32 `json:",omitempty"`
 }
 
 var (
@@ -51,7 +54,7 @@ var (
 	dcvClientPrefix   = regexp.MustCompile(`^Client [0-9]+ `)
 	dcvConnect        = regexp.MustCompile(dcvClientPart + `connected to session with ID (` + dcvToken + `)` + dcvConnectionPart)
 	dcvDisconnect     = regexp.MustCompile(dcvClientPart + `disconnected from session with ID (` + dcvToken + `) with reason [A-Za-z0-9_-]+` + dcvConnectionPart)
-	dcvBinding        = regexp.MustCompile(`^Agent of session '` + dcvToken + `' launched \(mode: '([a-z]+)', user: '([^'\r\n]+)', windows-session-id: ([0-9]+), pid: [0-9]+\)$`)
+	dcvBinding        = regexp.MustCompile(`^Agent of session '(` + dcvToken + `)' launched \(mode: '([a-z]+)', user: '([^'\r\n]+)', windows-session-id: ([0-9]+), pid: [0-9]+\)$`)
 )
 
 // ParseDCVServerLogLine normalizes one complete line and never returns source data in errors.
@@ -70,7 +73,7 @@ func ParseDCVServerLogLine(line []byte) (DCVRecord, error) {
 	case level == "INFO" && logger == "session-manager" && dcvClientPrefix.MatchString(msg):
 		return parseDCVClient(at, msg)
 	case level == "INFO" && logger == "agentlauncher" && strings.HasPrefix(msg, "Agent of session '"):
-		return DCVRecord{}, ignoreDCVBinding(msg)
+		return parseDCVLink(at, msg)
 	}
 	return DCVRecord{}, ErrIgnoredDCVRecord
 }
@@ -100,16 +103,20 @@ func parseDCVClient(at, msg string) (DCVRecord, error) {
 	return DCVRecord{Kind: kind, Time: at, DCVSessionID: m[2], ConnectionID: id, ConnectionKey: uid("", m[3])}, nil
 }
 
-// ignoreDCVBinding preserves gap detection for malformed binding lines without retaining the mapping.
-func ignoreDCVBinding(msg string) error {
+func parseDCVLink(at, msg string) (DCVRecord, error) {
 	m := dcvBinding.FindStringSubmatch(msg)
 	if m == nil {
-		return errInvalidDCVRecord
+		return DCVRecord{}, errInvalidDCVRecord
 	}
-	if m[1] == "user" && !strings.EqualFold(accountName(m[2]), "SYSTEM") {
-		if _, err := strconv.ParseUint(m[3], 10, 32); err != nil {
-			return errInvalidDCVRecord
-		}
+	if m[2] != "user" || strings.EqualFold(accountName(m[3]), "SYSTEM") {
+		return DCVRecord{}, ErrIgnoredDCVRecord
 	}
-	return ErrIgnoredDCVRecord
+	id, err := strconv.ParseUint(m[4], 10, 32)
+	if err != nil {
+		return DCVRecord{}, errInvalidDCVRecord
+	}
+	if id == 0 {
+		return DCVRecord{}, ErrIgnoredDCVRecord
+	}
+	return DCVRecord{Kind: DCVLinked, Time: at, DCVSessionID: m[1], WindowsSessionID: uint32(id)}, nil
 }
