@@ -11,8 +11,8 @@ enhancements:
     Add the ``getDogstatsdTop`` Private Action Runner action to the
     ``com.datadoghq.remoteaction.datadogagent`` bundle. It returns the DogStatsD
     metrics with the most contexts and their tag key cardinalities, as
-    ``agent dogstatsd top`` does, without writing a context dump to disk or
-    returning tag values. It accepts ``numMetrics`` (1 to 50, default 10) and
+    ``agent dogstatsd top`` does, without returning tag values. The temporary
+    context dump it writes to ``run_path`` is removed afterwards. It accepts ``numMetrics`` (1 to 50, default 10) and
     ``numTags`` (1 to 20, default 5). Add
     ``com.datadoghq.remoteaction.datadogagent.getDogstatsdTop`` to
     ``private_action_runner.actions_allowlist`` to enable it.

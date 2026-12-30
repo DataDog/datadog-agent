@@ -6,15 +6,17 @@
 package demultiplexerendpointimpl
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
+	"os"
 	"strconv"
 	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/aggregator/dogstatsdtop"
 	httputils "github.com/DataDog/datadog-agent/pkg/util/http"
+	"github.com/DataDog/datadog-agent/pkg/zstd"
 )
 
 const (
@@ -65,16 +67,28 @@ func (demuxendpoint *demultiplexerEndpoint) topDogstatsdContexts(w http.Response
 	w.Write(resp)
 }
 
-// countDogstatsdContexts streams the dump without touching disk; concurrent callers share one dump.
+// countDogstatsdContexts dumps to a temp file first so decoding never blocks the sampler workers.
 func (demuxendpoint *demultiplexerEndpoint) countDogstatsdContexts() (*dogstatsdtop.Counts, error) {
 	result, err, _ := demuxendpoint.topGroup.Do("top", func() (any, error) {
-		pr, pw := io.Pipe()
-		go func() {
-			pw.CloseWithError(demuxendpoint.demux.DumpDogstatsdContexts(pw))
-		}()
-		counts, err := dogstatsdtop.Read(pr)
-		pr.CloseWithError(err)
-		return counts, err
+		tempPath, err := demuxendpoint.writeDogstatsdContextsTemp()
+		if err != nil {
+			return nil, err
+		}
+		defer os.Remove(tempPath)
+
+		f, err := os.Open(tempPath)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+
+		r, err := zstd.NewReader(f)
+		if err != nil {
+			return nil, err
+		}
+		defer r.Close()
+
+		return dogstatsdtop.Read(bufio.NewReader(r))
 	})
 	if err != nil {
 		return nil, err

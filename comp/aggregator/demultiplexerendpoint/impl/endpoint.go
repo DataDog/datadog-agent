@@ -105,29 +105,41 @@ func (demuxendpoint *demultiplexerEndpoint) writeDogstatsdContexts() (string, er
 }
 
 func (demuxendpoint *demultiplexerEndpoint) writeDogstatsdContextsFile(finalPath string) (string, error) {
-	f, err := os.CreateTemp(demuxendpoint.runPath, "dogstatsd_contexts-*.tmp")
+	tempPath, err := demuxendpoint.writeDogstatsdContextsTemp()
 	if err != nil {
 		return "", err
 	}
-	tempPath := f.Name()
 	defer os.Remove(tempPath)
-
-	c, err := zstd.NewWriter(f)
-	if err != nil {
-		_ = f.Close()
-		return "", err
-	}
-	w := bufio.NewWriter(c)
-
-	for _, err := range []error{demuxendpoint.demux.DumpDogstatsdContexts(w), w.Flush(), c.Close(), f.Close()} {
-		if err != nil {
-			return "", err
-		}
-	}
 
 	if err := os.Rename(tempPath, finalPath); err != nil {
 		return "", err
 	}
 
 	return finalPath, nil
+}
+
+// writeDogstatsdContextsTemp writes a zstd-compressed context dump to a new temp file in the run path.
+func (demuxendpoint *demultiplexerEndpoint) writeDogstatsdContextsTemp() (string, error) {
+	f, err := os.CreateTemp(demuxendpoint.runPath, "dogstatsd_contexts-*.tmp")
+	if err != nil {
+		return "", err
+	}
+	tempPath := f.Name()
+
+	c, err := zstd.NewWriter(f)
+	if err != nil {
+		_ = f.Close()
+		os.Remove(tempPath)
+		return "", err
+	}
+	w := bufio.NewWriter(c)
+
+	for _, err := range []error{demuxendpoint.demux.DumpDogstatsdContexts(w), w.Flush(), c.Close(), f.Close()} {
+		if err != nil {
+			os.Remove(tempPath)
+			return "", err
+		}
+	}
+
+	return tempPath, nil
 }

@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -61,9 +60,7 @@ func TestTopDogstatsdContexts(t *testing.T) {
 		"other_metrics": map[string]any{"count": 2.0, "total": 2.0},
 	}, got)
 
-	entries, err := os.ReadDir(e.runPath)
-	require.NoError(t, err)
-	require.Empty(t, entries, "top must not write the dump to disk")
+	requireRunPathEmpty(t, e)
 }
 
 func TestTopDogstatsdContextsRejectsWhenDataPlaneOwnsDogstatsd(t *testing.T) {
@@ -87,6 +84,13 @@ func TestTopDogstatsdContextsValidatesLimits(t *testing.T) {
 	}
 }
 
+func requireRunPathEmpty(t *testing.T, e *demultiplexerEndpoint) {
+	t.Helper()
+	entries, err := os.ReadDir(e.runPath)
+	require.NoError(t, err)
+	require.Empty(t, entries)
+}
+
 func TestTopDogstatsdContextsDumpError(t *testing.T) {
 	e := topEndpoint(t, func(w io.Writer) error {
 		_, _ = io.WriteString(w, `{"Name":"req"}`+"\n")
@@ -96,22 +100,18 @@ func TestTopDogstatsdContextsDumpError(t *testing.T) {
 	rec := callTop(e, "")
 
 	require.Equal(t, http.StatusInternalServerError, rec.Code)
-	require.True(t, strings.Contains(rec.Body.String(), "boom"))
+	require.Contains(t, rec.Body.String(), "boom")
+	requireRunPathEmpty(t, e)
 }
 
-func TestTopDogstatsdContextsUnblocksDumperOnDecodeError(t *testing.T) {
-	done := make(chan error, 1)
+func TestTopDogstatsdContextsDecodeError(t *testing.T) {
 	e := topEndpoint(t, func(w io.Writer) error {
 		_, err := io.WriteString(w, "{not json\n")
-		if err == nil {
-			_, err = io.WriteString(w, strings.Repeat(`{"Name":"x"}`+"\n", 1000))
-		}
-		done <- err
 		return err
 	})
 
 	rec := callTop(e, "")
 
 	require.Equal(t, http.StatusInternalServerError, rec.Code)
-	require.Error(t, <-done)
+	requireRunPathEmpty(t, e)
 }
