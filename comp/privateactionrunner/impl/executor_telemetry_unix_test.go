@@ -53,9 +53,7 @@ func TestExecutorTelemetryLifecycle(t *testing.T) {
 			require.NoError(t, err)
 			ipc := ipcmock.New(t)
 			cfg := coreconfig.NewMockWithOverrides(t, map[string]interface{}{
-				// These tests exercise ownership, not delivery: a reserved .invalid site
-				// (RFC 2606) never resolves, so telemetry sends cannot reach an intake.
-				// Gov sites are not an option: PAR refuses to start on them.
+				// Reserved .invalid site never resolves; these tests exercise ownership, not delivery.
 				"site":                                       "par-test.invalid",
 				"private_action_runner.enabled":              tt.enabled,
 				"private_action_runner.split_enabled":        true,

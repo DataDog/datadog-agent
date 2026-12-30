@@ -73,22 +73,15 @@ func ensureSupported(cfg model.Reader, builtForFIPS func() bool, fipsEnabled fun
 	if enabled {
 		return ErrFIPSUnsupported
 	}
-	// Do not rely on Gov implying a FIPS Agent: block Gov sites explicitly,
-	// like Remote Config and Agent telemetry do.
 	if targetsGov(cfg) {
 		return ErrGovUnsupported
 	}
 	return nil
 }
 
-// govDomain is the domain shared by every Datadog Government site.
 const govDomain = "ddog-gov.com"
 
-// targetsGov reports whether PAR talks to a Datadog Government site, through
-// the Agent site or dd_url, or through the PAR site or par_dd_url overrides.
-// It mirrors the Gov site and URL detection of configutils.IsFed, but ignores
-// case like DNS does, and matches the Gov domain anywhere in the value, so
-// look-alike hosts fail closed.
+// targetsGov reports whether PAR targets a Datadog Government site via Agent or PAR site/URL settings.
 func targetsGov(cfg model.Reader) bool {
 	for _, value := range []string{par.AgentSite(cfg), par.Site(cfg), cfg.GetString("dd_url"), cfg.GetString(par.RunnerURL)} {
 		if strings.Contains(strings.ToLower(value), govDomain) {
