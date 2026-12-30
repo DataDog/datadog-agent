@@ -8,7 +8,6 @@ package httpimpl
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -119,5 +118,10 @@ func (s *server) stop(ctx context.Context) error {
 	if s.http == nil {
 		return nil
 	}
-	return errors.Join(s.http.Shutdown(ctx), s.spool.Close())
+	// If ctx expires, requests may still be using the spool, so it must stay open. The process
+	// is about to exit anyway.
+	if err := s.http.Shutdown(ctx); err != nil {
+		return err
+	}
+	return s.spool.Close()
 }

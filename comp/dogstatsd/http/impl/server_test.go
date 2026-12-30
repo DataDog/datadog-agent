@@ -7,9 +7,12 @@ package httpimpl
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -18,6 +21,7 @@ import (
 	hostnamemock "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/mock"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
 	telemetrymock "github.com/DataDog/datadog-agent/comp/core/telemetry/mock"
+	"github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/spool"
 	filterlistimpl "github.com/DataDog/datadog-agent/comp/filterlist/impl"
 )
 
@@ -95,6 +99,40 @@ func TestServerSpool(t *testing.T) {
 		require.Error(t, s.start(context.Background()))
 		require.Nil(t, s.spool)
 		require.NoError(t, s.stop(context.Background()))
+	})
+}
+
+func TestServerStopDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sp, err := spool.New(t.TempDir(), spool.Options{})
+		require.NoError(t, err)
+		defer sp.Close()
+
+		release := make(chan struct{})
+		uploadErr := make(chan error, 1)
+		ts := httptest.NewTestServer(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			<-release
+			tmp, err := sp.CreateTmp("0f8fad5b-d9cb-469f-a165-70867728950e")
+			if err == nil {
+				err = tmp.Abort()
+			}
+			uploadErr <- err
+		}))
+		client := ts.Client()
+		go func() {
+			if resp, err := client.Get("http://localhost/"); err == nil {
+				resp.Body.Close()
+			}
+		}()
+		synctest.Wait()
+
+		s := &server{http: ts.Config, spool: sp}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		require.ErrorIs(t, s.stop(ctx), context.DeadlineExceeded)
+
+		close(release)
+		require.NoError(t, <-uploadErr, "the spool is open while a request uses it")
 	})
 }
 
