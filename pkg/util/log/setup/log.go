@@ -229,6 +229,7 @@ type logWriter struct {
 }
 
 // NewLogWriter returns a logWriter set with given logLevel. Returns an error if logLevel is unknown/not set.
+// additionalDepth counts the frames above logWriter.Write: 0 designates Write itself, 1 its caller.
 func NewLogWriter(additionalDepth int, logLevel log.LogLevel) (io.Writer, error) {
 	writer := &logWriter{
 		additionalDepth: additionalDepth,
@@ -291,7 +292,7 @@ func NewTLSHandshakeErrorWriter(additionalDepth int, logLevel log.LogLevel) (io.
 // Write writes TLS handshake errors to log with debug level.
 func (t *tlsHandshakeErrorWriter) Write(p []byte) (n int, err error) {
 	if strings.Contains(string(p), tlsHandshakeErrorKeyword) {
-		log.DebugStackDepth(2, strings.TrimSpace(string(p)))
+		log.DebugStackDepth(1, strings.TrimSpace(string(p)))
 		return len(p), nil
 	}
 	return t.writer.Write(p)

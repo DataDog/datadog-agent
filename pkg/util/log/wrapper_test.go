@@ -28,7 +28,7 @@ func TestWrapperMethods(t *testing.T) {
 	SetupLogger(l, DebugStr)
 
 	// log messages using the wrapper
-	wrapper := NewWrapper(3)
+	wrapper := NewWrapper(2)
 
 	wrapper.Trace("wrapper message")
 	wrapper.Tracef("wrapper message %d", 123)

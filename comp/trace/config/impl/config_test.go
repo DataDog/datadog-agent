@@ -3050,7 +3050,7 @@ func buildComponentWithBufferLogger(t *testing.T, setHostnameInConfig bool, core
 		logger, err := log.LoggerFromWriterWithMinLevelAndFullFormat(logBuffer, log.DebugLvl)
 		require.NoError(t, err)
 		log.SetupLogger(logger, "debug")
-		loggerComponent = log.NewWrapper(2)
+		loggerComponent = log.NewWrapper(1)
 	} else {
 		loggerComponent = logmock.New(t)
 	}

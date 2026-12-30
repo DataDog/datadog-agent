@@ -141,7 +141,7 @@ func (c *ntmConfig) revertToDefault(key string) bool {
 	defaultValue := c.leafAtPathFromNode(key, c.defaults).Get()
 	newTree, err := c.insertValueIntoTree(key, defaultValue, model.SourceConfigPostInit)
 	if err != nil {
-		_ = log.ErrorfStackDepth(3, "could not insert value: %s", err)
+		_ = log.ErrorfStackDepth(2, "could not insert value: %s", err)
 		return false
 	}
 	if newTree != nil {

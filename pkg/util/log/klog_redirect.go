@@ -71,14 +71,14 @@ func resolveKlogFrameDepth(next func() (runtime.Frame, bool), headerFile string,
 				seenKlog = true
 			} else if seenKlog {
 				if firstNonKlogDepth < 0 {
-					// depth 0 is Write (stackDepth 1); frame at index depth needs depth + 1.
-					firstNonKlogDepth = depth + 1
+					// frame 0 is Write itself; the frame at index depth is depth extra frames above it
+					firstNonKlogDepth = depth
 					if !hasHeaderCaller {
 						return firstNonKlogDepth, true
 					}
 				}
 				if path.Base(frame.File) == headerFile && frame.Line == headerLine {
-					return depth + 1, true
+					return depth, true
 				}
 			}
 		}

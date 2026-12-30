@@ -28,7 +28,7 @@ func TestKlogRedirectLoggerWrite(t *testing.T) {
 	l, _ := LoggerFromWriterWithMinLevelAndLvlFuncMsgFormat(w, DebugLvl)
 	SetupLogger(l, DebugStr)
 
-	klogRedirectLogger := NewKlogRedirectLogger(3)
+	klogRedirectLogger := NewKlogRedirectLogger(2)
 
 	// first level of the string indicates the log level
 	// Known levels are: I, W, E, F
@@ -86,7 +86,7 @@ func TestResolveKlogFrameDepth(t *testing.T) {
 				{Function: "should.not.be.read"},
 			},
 			fallback:  7,
-			want:      6,
+			want:      5,
 			wantReads: 6,
 		},
 		{
@@ -103,7 +103,7 @@ func TestResolveKlogFrameDepth(t *testing.T) {
 			headerLine:      88,
 			hasHeaderCaller: true,
 			fallback:        7,
-			want:            5,
+			want:            4,
 			wantReads:       5,
 		},
 		{
@@ -119,7 +119,7 @@ func TestResolveKlogFrameDepth(t *testing.T) {
 			headerLine:      55,
 			hasHeaderCaller: true,
 			fallback:        7,
-			want:            5,
+			want:            4,
 			wantReads:       5,
 		},
 		{

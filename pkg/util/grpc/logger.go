@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	stackDepth      = 7
+	stackDepth      = 6
 	timestampOffset = 22
 )
 

@@ -385,7 +385,7 @@ func TestFuncVersions(t *testing.T) {
 }
 
 func TestStackDepthfLogging(t *testing.T) {
-	const stackDepth = 1
+	const stackDepth = 0
 
 	cases := []struct {
 		seelogLevel        LogLevel
@@ -476,11 +476,11 @@ func TestGuardHelpers(t *testing.T) {
 	})
 	assert.False(t, called, "DebugFunc must not call logFunc when debug is disabled")
 
-	DebugfStackDepth(1, "debug should not appear")
+	DebugfStackDepth(0, "debug should not appear")
 
 	// Enabled level: helpers log as usual.
 	InfoFunc(func() string { return "info via func" })
-	InfofStackDepth(1, "info via stackdepth")
+	InfofStackDepth(0, "info via stackdepth")
 	w.Flush()
 
 	out := b.String()

@@ -12,9 +12,9 @@ import pkglog "github.com/DataDog/datadog-agent/pkg/util/log"
 // the trailing separator so log producers and consumers share one exact marker.
 const Prefix = "[anomalydetection] "
 
-// callerSkip accounts for this package's helper frame and the stack-depth helper
-// itself, preserving the original logging call site in formatted output.
-const callerSkip = 2
+// callerSkip accounts for this package's helper frame, preserving the original
+// logging call site in formatted output.
+const callerSkip = 1
 
 func prefixedMessage(args []interface{}) string { return Prefix + pkglog.BuildLogEntry(args...) }
 

@@ -52,8 +52,7 @@ func replayBuffered(t *testing.T, emit func()) string {
 // up is replayed with the position of its original call site, and not of the flush loop.
 //
 // It covers every combination of level and helper family, because the position is derived from
-// a frame count that depends on both: 'depth' does not mean the same thing for the log and the
-// logContext families, see bufferLog.
+// a frame count that depends on the helper, see addLogToBuffer.
 func TestBufferedLogsKeepCallerPosition(t *testing.T) {
 	tests := []struct {
 		name string
@@ -168,32 +167,32 @@ func TestBufferedLogsKeepCallerPosition(t *testing.T) {
 		// *StackDepth functions called directly: depth 1 designates the direct caller.
 		{name: "TraceStackDepth", emit: func() int {
 			_, _, line, _ := runtime.Caller(0)
-			TraceStackDepth(1, "hello")
+			TraceStackDepth(0, "hello")
 			return line + 1
 		}},
 		{name: "DebugStackDepth", emit: func() int {
 			_, _, line, _ := runtime.Caller(0)
-			DebugStackDepth(1, "hello")
+			DebugStackDepth(0, "hello")
 			return line + 1
 		}},
 		{name: "InfoStackDepth", emit: func() int {
 			_, _, line, _ := runtime.Caller(0)
-			InfoStackDepth(1, "hello")
+			InfoStackDepth(0, "hello")
 			return line + 1
 		}},
 		{name: "WarnStackDepth", emit: func() int {
 			_, _, line, _ := runtime.Caller(0)
-			_ = WarnStackDepth(1, "hello")
+			_ = WarnStackDepth(0, "hello")
 			return line + 1
 		}},
 		{name: "ErrorStackDepth", emit: func() int {
 			_, _, line, _ := runtime.Caller(0)
-			_ = ErrorStackDepth(1, "hello")
+			_ = ErrorStackDepth(0, "hello")
 			return line + 1
 		}},
 		{name: "CriticalStackDepth", emit: func() int {
 			_, _, line, _ := runtime.Caller(0)
-			_ = CriticalStackDepth(1, "hello")
+			_ = CriticalStackDepth(0, "hello")
 			return line + 1
 		}},
 
@@ -202,27 +201,27 @@ func TestBufferedLogsKeepCallerPosition(t *testing.T) {
 		// not set up yet.
 		{name: "InfofStackDepth", emit: func() int {
 			_, _, line, _ := runtime.Caller(0)
-			InfofStackDepth(1, "%s", "hello")
+			InfofStackDepth(0, "%s", "hello")
 			return line + 1
 		}},
 		{name: "WarnfStackDepth", emit: func() int {
 			_, _, line, _ := runtime.Caller(0)
-			_ = WarnfStackDepth(1, "%s", "hello")
+			_ = WarnfStackDepth(0, "%s", "hello")
 			return line + 1
 		}},
 		{name: "ErrorfStackDepth", emit: func() int {
 			_, _, line, _ := runtime.Caller(0)
-			_ = ErrorfStackDepth(1, "%s", "hello")
+			_ = ErrorfStackDepth(0, "%s", "hello")
 			return line + 1
 		}},
 		{name: "CriticalfStackDepth", emit: func() int {
 			_, _, line, _ := runtime.Caller(0)
-			_ = CriticalfStackDepth(1, "%s", "hello")
+			_ = CriticalfStackDepth(0, "%s", "hello")
 			return line + 1
 		}},
 
-		// *cStackDepth functions called directly: unlike the log family, depth 0 designates the
-		// direct caller there.
+		// *cStackDepth functions called directly: like the other families, depth 0 designates the
+		// direct caller.
 		{name: "InfocStackDepth", emit: func() int {
 			_, _, line, _ := runtime.Caller(0)
 			InfocStackDepth("hello", 0, "key", "value")
@@ -318,8 +317,8 @@ func TestLogsAfterSetupHaveNoCallerPosition(t *testing.T) {
 	Info("hello")
 	_ = Warnf("%s", "hello")
 	_ = Errorc("hello", "key", "value")
-	InfoStackDepth(1, "hello")
-	_ = CriticalfStackDepth(1, "%s", "hello")
+	InfoStackDepth(0, "hello")
+	_ = CriticalfStackDepth(0, "%s", "hello")
 	w.Flush()
 
 	out := b.String()
@@ -328,15 +327,15 @@ func TestLogsAfterSetupHaveNoCallerPosition(t *testing.T) {
 }
 
 func traceWrapper(v ...interface{}) {
-	TraceStackDepth(2, v...)
+	TraceStackDepth(1, v...)
 }
 
 func debugWrapper(v ...interface{}) {
-	DebugStackDepth(2, v...)
+	DebugStackDepth(1, v...)
 }
 
 func warnfWrapper(format string, params ...interface{}) {
-	_ = WarnfStackDepth(2, format, params...)
+	_ = WarnfStackDepth(1, format, params...)
 }
 
 func errorcWrapper(message string) {

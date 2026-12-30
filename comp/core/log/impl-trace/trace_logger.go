@@ -50,7 +50,7 @@ func NewComponent(deps Requires) (Provides, error) {
 		return Provides{}, fmt.Errorf("Cannot create logger: %v", err)
 	}
 
-	l := pkglog.NewWrapper(3)
+	l := pkglog.NewWrapper(2)
 	tracelog.SetLogger(l)
 	deps.Lc.Append(compdef.Hook{OnStop: func(context.Context) error {
 		l.Flush()
