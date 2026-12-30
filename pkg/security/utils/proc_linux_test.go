@@ -8,8 +8,10 @@
 package utils
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -226,4 +228,73 @@ func TestNSPathGetNSIDBindMount(t *testing.T) {
 	})
 	_, err := NewNSPathFromPath(utsTarget, NetNsType).GetNSID()
 	assert.Error(t, err)
+}
+
+func TestRunOnDisposableOSThread(t *testing.T) {
+	t.Run("never runs on thread group leader even with GOMAXPROCS=1", func(t *testing.T) {
+		prev := runtime.GOMAXPROCS(1)
+		defer runtime.GOMAXPROCS(prev)
+
+		for range 32 {
+			var ranTID int
+			err := RunOnDisposableOSThread(func() error {
+				ranTID = unix.Gettid()
+				return nil
+			})
+			require.NoError(t, err)
+			assert.NotEqual(t, os.Getpid(), ranTID)
+		}
+	})
+
+	t.Run("isolates per-thread filesystem state", func(t *testing.T) {
+		origWD, err := os.Getwd()
+		require.NoError(t, err)
+		tmpDir := t.TempDir()
+
+		err = RunOnDisposableOSThread(func() error {
+			if err := unix.Unshare(unix.CLONE_FS); err != nil {
+				return err
+			}
+			return os.Chdir(tmpDir)
+		})
+		if errors.Is(err, unix.EPERM) || errors.Is(err, unix.EACCES) || errors.Is(err, unix.ENOSYS) {
+			t.Skipf("unshare(CLONE_FS) blocked in this environment: %v", err)
+		}
+		require.NoError(t, err)
+
+		afterWD, err := os.Getwd()
+		require.NoError(t, err)
+		assert.Equal(t, origWD, afterWD)
+	})
+
+	t.Run("propagates error", func(t *testing.T) {
+		sentinel := errors.New("boom")
+		err := RunOnDisposableOSThread(func() error {
+			return sentinel
+		})
+		assert.ErrorIs(t, err, sentinel)
+	})
+
+	t.Run("propagates Goexit without deadlocking", func(t *testing.T) {
+		exited := make(chan struct{})
+		reachedAfter := false
+		go func() {
+			defer close(exited)
+			_ = RunOnDisposableOSThread(func() error {
+				runtime.Goexit()
+				return nil
+			})
+			reachedAfter = true
+		}()
+		<-exited
+		assert.False(t, reachedAfter)
+	})
+
+	t.Run("propagates panic on caller goroutine", func(t *testing.T) {
+		assert.PanicsWithValue(t, "unexpected failure", func() {
+			_ = RunOnDisposableOSThread(func() error {
+				panic("unexpected failure")
+			})
+		})
+	})
 }
