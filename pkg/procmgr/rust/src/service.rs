@@ -260,8 +260,14 @@ impl crate::DaemonHost for ConsoleFallbackHost {
     }
 
     fn before_runtime(&mut self) -> Result<()> {
+        use std::io::Write as _;
+
         // Before the runtime so an early Ctrl+C or Ctrl+Break is kept.
-        install_console_ctrl_handler(SetConsoleCtrlHandler)
+        install_console_ctrl_handler(SetConsoleCtrlHandler)?;
+        // Not a log line, so it shows at any log level. `tests/console_ctrl_break.rs` waits for it.
+        // A failed write is ignored: the daemon can run without stderr.
+        let _ = writeln!(std::io::stderr(), "Press Ctrl+C or Ctrl+Break to stop");
+        Ok(())
     }
 }
 
