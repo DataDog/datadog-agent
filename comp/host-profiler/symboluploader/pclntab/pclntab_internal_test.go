@@ -11,6 +11,9 @@ import (
 	"encoding/binary"
 	"strings"
 	"testing"
+
+	"go.opentelemetry.io/ebpf-profiler/libpf"
+	"go.opentelemetry.io/ebpf-profiler/libpf/pfelf"
 )
 
 // moduleDataOf builds a fake moduledata from a list of pointer-sized words.
@@ -139,5 +142,34 @@ func TestMalformedNumFuncsMissingSentinel(t *testing.T) {
 	_, err := parseGoPCLnTab(b)
 	if err == nil || !strings.Contains(err.Error(), "exceeds functab capacity") {
 		t.Fatalf("expected sentinel bound error, got: %v", err)
+	}
+}
+
+// TestFindGoFuncReusesPclntabData checks that gofunc inside pclntab (Go 1.26+) is a view of the
+// loaded pclntab data. A second read of the section would add up to maxBytesGoPclntab of heap.
+func TestFindGoFuncReusesPclntabData(t *testing.T) {
+	const address = uint64(0x400000)
+	info := &GoPCLnTabInfo{Address: address, Data: make([]byte, 0x100)}
+	// The empty file has no sections. A read from the file fails, so success proves the reuse.
+	ef := &pfelf.File{}
+
+	for _, off := range []uint64{1, 0x80, 0xff} {
+		data, goFuncAddr, err := FindGoFunc(ef, info, 0, libpf.SymbolValue(address+off))
+		if err != nil {
+			t.Fatalf("offset %#x: unexpected error: %v", off, err)
+		}
+		if goFuncAddr != address+off {
+			t.Fatalf("offset %#x: got gofunc address %#x", off, goFuncAddr)
+		}
+		if len(data) != len(info.Data)-int(off) || &data[0] != &info.Data[off] {
+			t.Fatalf("offset %#x: returned data is not a view of pclntab data", off)
+		}
+	}
+
+	// Addresses outside pclntab must read the containing section.
+	for _, addr := range []uint64{address - 1, address + uint64(len(info.Data))} {
+		if _, _, err := FindGoFunc(ef, info, 0, libpf.SymbolValue(addr)); err == nil {
+			t.Fatalf("address %#x: expected section lookup error", addr)
+		}
 	}
 }

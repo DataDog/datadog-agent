@@ -401,6 +401,10 @@ func FindGoFunc(ef *pfelf.File, goPCLnTabInfo *GoPCLnTabInfo, runtimeFirstModule
 		// Symbol go:func.* or go.func.* is present, use it to get the goFunc value.
 		goFuncVal = uint64(goFuncSymbolValue)
 	}
+	// Since Go 1.26, gofunc is inside pclntab. Reuse the loaded data. Do not read the section again.
+	if off := goFuncVal - goPCLnTabInfo.Address; goFuncVal >= goPCLnTabInfo.Address && off < uint64(len(goPCLnTabInfo.Data)) {
+		return goPCLnTabInfo.Data[off:], goFuncVal, nil
+	}
 	sec := sectionContaining(ef, goFuncVal)
 	if sec == nil {
 		return nil, 0, errors.New("could not find section containing gofunc")
