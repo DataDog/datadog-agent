@@ -16,9 +16,19 @@ workflow:
 default:
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   tags: ["arch:amd64", "specific:true"]
+  # Inlined from .retry_only_infra_failure in .gitlab-ci.yml (not available in child pipelines).
   retry:
-    max: 1
-    when: always
+    max: 2
+    exit_codes:
+      - 42
+    when:
+      - runner_system_failure
+      - stuck_or_timeout_failure
+      - unknown_failure
+      - api_failure
+      - scheduler_failure
+      - stale_schedule
+      - data_integrity_failure
   interruptible: false
   id_tokens:
     CI_IDENTITIES_GITLAB_ID_TOKEN:

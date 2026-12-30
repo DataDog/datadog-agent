@@ -237,9 +237,7 @@ include:
       - when: never
 
 default:
-  retry:
-    max: 1 # Retry everything once on failure
-    when: always
+  retry: !reference [.retry_only_infra_failure, retry]
   # Used by `dda self feature` to fetch its client token. Not merged into jobs that define their own `id_tokens`.
   id_tokens:
     CI_IDENTITIES_GITLAB_ID_TOKEN:
