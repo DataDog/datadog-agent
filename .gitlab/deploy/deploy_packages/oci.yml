@@ -42,7 +42,6 @@
   rules:
     - !reference [.on_deploy]
     - !reference [.on_deploy_installer]
-    - !reference [.except_e2e_disabled]
     - when: on_success
   id_tokens:
     # A job's own id_tokens replace the default ones: keep the CI identities token.
