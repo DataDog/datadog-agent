@@ -133,7 +133,6 @@ func AddNameMappingsForProgram(p *ebpf.Program, name, module string) {
 	registerProgram(p, func(progid uint32) {
 		progNameMapping[progid] = name
 		progModuleMapping[progid] = module
-
 	})
 }
 
@@ -205,6 +204,8 @@ func RemoveNameMappings(mgr *manager.Manager) {
 	iterateProgs(progs, func(progid uint32, _ string) {
 		delete(progNameMapping, progid)
 		delete(progModuleMapping, progid)
+		delete(probeIDToFDMappings, ebpf.ProgramID(progid))
+		delete(progIgnoredIDs, ebpf.ProgramID(progid))
 	})
 
 	for _, p := range mgr.Probes {
@@ -215,6 +216,8 @@ func RemoveNameMappings(mgr *manager.Manager) {
 		progid := p.ID()
 		delete(progNameMapping, progid)
 		delete(progModuleMapping, progid)
+		delete(probeIDToFDMappings, ebpf.ProgramID(progid))
+		delete(progIgnoredIDs, ebpf.ProgramID(progid))
 	}
 }
 
@@ -324,18 +327,12 @@ func AddProbeFDMappings(mgr *manager.Manager) {
 	}
 }
 
-func resetMapping[K comparable, V any](m map[K]V) {
-	for key := range m {
-		delete(m, key)
-	}
-}
-
 // ResetAllMappings removes all mappings. This is useful in tests to reset state
 func ResetAllMappings() {
-	resetMapping(mapNameMapping)
-	resetMapping(mapModuleMapping)
-	resetMapping(progNameMapping)
-	resetMapping(progModuleMapping)
-	resetMapping(probeIDToFDMappings)
-	resetMapping(progIgnoredIDs)
+	clear(mapNameMapping)
+	clear(mapModuleMapping)
+	clear(progNameMapping)
+	clear(progModuleMapping)
+	clear(probeIDToFDMappings)
+	clear(progIgnoredIDs)
 }
