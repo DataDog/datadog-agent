@@ -3,22 +3,22 @@ module github.com/DataDog/datadog-agent/pkg/config/setup/generatedsettings
 go 1.26.0
 
 require (
-	github.com/DataDog/datadog-agent/pkg/config/env v0.87.0
-	github.com/DataDog/datadog-agent/pkg/config/helper v0.87.0
-	github.com/DataDog/datadog-agent/pkg/config/model v0.87.0
+	github.com/DataDog/datadog-agent/pkg/config/env v0.87.1-rc.1
+	github.com/DataDog/datadog-agent/pkg/config/helper v0.87.1-rc.1
+	github.com/DataDog/datadog-agent/pkg/config/model v0.87.1-rc.1
 )
 
 require (
-	github.com/DataDog/datadog-agent/pkg/config/setup/constants v0.87.0 // indirect
-	github.com/DataDog/datadog-agent/pkg/config/structure v0.87.0 // indirect
-	github.com/DataDog/datadog-agent/pkg/template v0.87.0 // indirect
-	github.com/DataDog/datadog-agent/pkg/util/filesystem v0.87.0 // indirect
-	github.com/DataDog/datadog-agent/pkg/util/log v0.87.0 // indirect
-	github.com/DataDog/datadog-agent/pkg/util/pointer v0.87.0 // indirect
-	github.com/DataDog/datadog-agent/pkg/util/scrubber v0.87.0 // indirect
-	github.com/DataDog/datadog-agent/pkg/util/system v0.87.0 // indirect
-	github.com/DataDog/datadog-agent/pkg/util/winutil v0.87.0 // indirect
-	github.com/DataDog/datadog-agent/pkg/version v0.87.0 // indirect
+	github.com/DataDog/datadog-agent/pkg/config/setup/constants v0.87.1-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/config/structure v0.87.1-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/template v0.87.1-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/util/filesystem v0.87.1-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/util/log v0.87.1-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/util/pointer v0.87.1-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/util/scrubber v0.87.1-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/util/system v0.87.1-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/util/winutil v0.87.1-rc.1 // indirect
+	github.com/DataDog/datadog-agent/pkg/version v0.87.1-rc.1 // indirect
 	github.com/DataDog/go-acl v1.0.1 // indirect
 	github.com/Microsoft/go-winio v0.6.4 // indirect
 	github.com/ebitengine/purego v0.11.2 // indirect
@@ -35,7 +35,7 @@ require (
 	github.com/yusufpapurcu/wmi v1.2.4 // indirect
 	go.uber.org/atomic v1.12.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
-	golang.org/x/net v0.63.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/time v0.16.0 // indirect
