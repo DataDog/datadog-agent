@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"sync"
 	"time"
 
 	"github.com/gosnmp/gosnmp"
@@ -25,6 +26,7 @@ import (
 	listener "github.com/DataDog/datadog-agent/comp/snmptraps/listener/def"
 	"github.com/DataDog/datadog-agent/comp/snmptraps/packet"
 	status "github.com/DataDog/datadog-agent/comp/snmptraps/status/def"
+	utillog "github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 // Requires defines the dependencies for the listener component.
@@ -68,6 +70,15 @@ type trapListener struct {
 	errorsChannel chan error
 	logger        log.Component
 	status        status.Component
+	panicLogLimit *utillog.Limit
+	listening     <-chan bool
+	runDone       chan struct{}
+
+	// mu orders restarts with start() and stop(): a restart must not drain the startup readiness signal or
+	// begin after stop(), and stop() must not close the listener while a restart is opening its socket.
+	mu        sync.Mutex
+	stopping  bool
+	restarted bool
 }
 
 type dependencies struct {
@@ -98,6 +109,8 @@ func newTrapListener(lc compdef.Lifecycle, dep dependencies) (listener.Component
 		errorsChannel: errorsChan,
 		logger:        dep.Logger,
 		status:        dep.Status,
+		panicLogLimit: utillog.NewLogLimit(10, 10*time.Minute),
+		runDone:       make(chan struct{}),
 	}
 
 	gosnmpListener.OnNewTrap = tl.receiveTrap
@@ -123,22 +136,67 @@ func (t *trapListener) Packets() packet.PacketsChannel {
 // start the TrapListener instance.
 func (t *trapListener) start() error {
 	t.logger.Infof("Start listening for traps on %s", t.config.Addr())
+	// Read once here: Close holds the lock Listening() takes while it waits for the listen loop to exit.
+	t.listening = t.listener.Listening()
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	go t.run()
 	return t.blockUntilReady()
 }
 
+// run keeps the gosnmp listener running: gosnmp parses packets on this goroutine without recovering
+// panics, so a recovered panic restarts the listen loop instead of stopping the Agent.
 func (t *trapListener) run() {
-	err := t.listener.Listen(t.config.Addr()) // blocking call
-	if err != nil {
-		t.errorsChannel <- err
+	defer close(t.runDone)
+	for {
+		panicked, err := t.listen()
+		if !panicked {
+			if err != nil {
+				if t.restarted {
+					t.logger.Errorf("SNMP traps listener on %s stopped: %s", t.config.Addr(), err)
+				}
+				t.errorsChannel <- err
+			}
+			return
+		}
+		if !t.prepareRestart() {
+			return
+		}
 	}
+}
+
+func (t *trapListener) prepareRestart() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.stopping {
+		return false
+	}
+	// Each Listen call signals readiness on a 1-slot channel; drain it so the next call does not block.
+	select {
+	case <-t.listening:
+	default:
+	}
+	t.restarted = true
+	return true
+}
+
+func (t *trapListener) listen() (panicked bool, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			panicked = true
+			if t.panicLogLimit.ShouldLog() {
+				t.logger.Warnf("Restarting SNMP traps listener on %s after a panic while handling a packet: %v", t.config.Addr(), r)
+			}
+		}
+	}()
+	return false, t.listener.Listen(t.config.Addr()) // blocking call
 }
 
 func (t *trapListener) blockUntilReady() error {
 	select {
 	// Wait for listener to be started and listening to traps.
 	// See: https://godoc.org/github.com/gosnmp/gosnmp#TrapListener.Listening
-	case <-t.listener.Listening():
+	case <-t.listening:
 		return nil
 	// If the listener failed to start (eg because it couldn't bind to a socket),
 	// we'll get an error here.
@@ -149,17 +207,30 @@ func (t *trapListener) blockUntilReady() error {
 
 // stop the current TrapListener instance
 func (t *trapListener) stop() error {
+	t.mu.Lock()
+	t.stopping = true
+	restarted := t.restarted
+	t.mu.Unlock()
 
 	stopped := make(chan interface{})
 
 	go func() {
 		t.logger.Infof("Stop listening on %s", t.config.Addr())
+		if restarted {
+			// Close only once the restarted Listen has opened its socket; gosnmp does not lock that setup.
+			select {
+			case <-t.listening:
+			case <-t.runDone:
+				return
+			}
+		}
 		t.listener.Close()
 		close(stopped)
 	}()
 
 	select {
 	case <-stopped:
+	case <-t.runDone:
 	case <-time.After(time.Duration(t.config.StopTimeout) * time.Second):
 		return fmt.Errorf("TrapListener.Stop() timed out after %d seconds", t.config.StopTimeout)
 	}
