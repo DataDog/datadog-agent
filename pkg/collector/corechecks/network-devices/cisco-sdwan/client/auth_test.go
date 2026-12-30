@@ -157,14 +157,14 @@ func TestLogout(t *testing.T) {
 	require.NoError(t, err)
 
 	// Not logged in yet: nothing to close
-	require.NoError(t, client.Logout(context.Background()))
+	require.NoError(t, client.Logout(t.Context()))
 	require.Equal(t, 0, logoutHandler.numberOfCalls())
 
-	_, err = client.GetDevices(context.Background())
+	_, err = client.GetDevices(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, "testtoken", client.token)
 
-	require.NoError(t, client.Logout(context.Background()))
+	require.NoError(t, client.Logout(t.Context()))
 	require.Equal(t, 1, logoutHandler.numberOfCalls())
 	require.Empty(t, client.token)
 	require.False(t, client.sessionOpen)
@@ -173,7 +173,7 @@ func TestLogout(t *testing.T) {
 	require.Empty(t, client.httpClient.Jar.Cookies(serverURL))
 
 	// Already logged out: no second request
-	require.NoError(t, client.Logout(context.Background()))
+	require.NoError(t, client.Logout(t.Context()))
 	require.Equal(t, 1, logoutHandler.numberOfCalls())
 }
 
@@ -197,9 +197,9 @@ func TestLogoutReauthenticates(t *testing.T) {
 	require.NoError(t, err)
 
 	for i := 1; i <= 2; i++ {
-		_, err = client.GetDevices(context.Background())
+		_, err = client.GetDevices(t.Context())
 		require.NoError(t, err)
-		require.NoError(t, client.Logout(context.Background()))
+		require.NoError(t, client.Logout(t.Context()))
 		require.Equal(t, i, loginHandler.numberOfCalls())
 	}
 }
@@ -218,7 +218,7 @@ func TestLogoutError(t *testing.T) {
 	client.token = "testtoken"
 	client.sessionOpen = true
 
-	require.ErrorContains(t, client.Logout(context.Background()), "logout failed, status code: 500")
+	require.ErrorContains(t, client.Logout(t.Context()), "logout failed, status code: 500")
 	// Auth state is cleared anyway so the next call logs in again
 	require.Empty(t, client.token)
 	require.False(t, client.sessionOpen)
@@ -251,11 +251,11 @@ func TestLogoutErrorDoesNotBlockNextLogin(t *testing.T) {
 
 	for i := 1; i <= 2; i++ {
 		// Every call logs in again, even though the previous logout failed
-		_, err = client.GetDevices(context.Background())
+		_, err = client.GetDevices(t.Context())
 		require.NoError(t, err)
 		require.Equal(t, i, loginHandler.numberOfCalls())
 
-		require.ErrorContains(t, client.Logout(context.Background()), "logout failed, status code: 500")
+		require.ErrorContains(t, client.Logout(t.Context()), "logout failed, status code: 500")
 		require.Equal(t, i, logoutHandler.numberOfCalls())
 		require.Empty(t, client.token)
 		require.False(t, client.sessionOpen)
@@ -289,18 +289,18 @@ func TestLogoutPartialLogin(t *testing.T) {
 	client, err := testClient(server, WithMaxAttempts(1))
 	require.NoError(t, err)
 
-	_, err = client.GetDevices(context.Background())
+	_, err = client.GetDevices(t.Context())
 	require.ErrorContains(t, err, "failed to retrieve csrf prevention token")
 	serverURL, err := url.Parse(server.URL)
 	require.NoError(t, err)
 	require.NotEmpty(t, client.httpClient.Jar.Cookies(serverURL))
 
-	require.NoError(t, client.Logout(context.Background()))
+	require.NoError(t, client.Logout(t.Context()))
 	require.Equal(t, 1, logoutHandler.numberOfCalls())
 	require.False(t, client.sessionOpen)
 	// The next login starts without the cookie of the closed session
 	require.Empty(t, client.httpClient.Jar.Cookies(serverURL))
 
-	require.NoError(t, client.Logout(context.Background()))
+	require.NoError(t, client.Logout(t.Context()))
 	require.Equal(t, 1, logoutHandler.numberOfCalls())
 }
