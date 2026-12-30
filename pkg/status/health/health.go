@@ -29,17 +29,8 @@ type component struct {
 	name       string
 	healthChan chan time.Time
 	healthy    bool
-	// set once a ping has found the component healthy
-	everHealthy bool
 	// if set to true, once the check is healthy, we mark it as healthy forever and we stop checking it
 	once bool
-}
-
-// isHealthy must be called with the catalog lock held.
-func (c *component) isHealthy() bool {
-	// The channel is full at registration, so room in it means that the component already
-	// read from it. Before the first healthy ping, don't wait for the next one to report it.
-	return c.healthy || (!c.everHealthy && len(c.healthChan) < cap(c.healthChan))
 }
 
 type catalog struct {
@@ -63,7 +54,6 @@ func (c *catalog) register(name string, options ...Option) *Handle {
 
 	if len(c.components) == 0 {
 		c.done = make(chan struct{})
-		c.latestRun = time.Now()
 		go c.run(c.done)
 	}
 
@@ -126,7 +116,6 @@ func (c *catalog) pingComponents(healthDeadline time.Time) bool {
 		select {
 		case component.healthChan <- healthDeadline:
 			component.healthy = true
-			component.everHealthy = true
 		default:
 			component.healthy = false
 		}
@@ -178,7 +167,7 @@ func (c *catalog) getStatus() Status {
 
 	// Check components
 	for _, component := range c.components {
-		if component.isHealthy() {
+		if component.healthy {
 			status.Healthy = append(status.Healthy, component.name)
 		} else {
 			status.Unhealthy = append(status.Unhealthy, component.name)

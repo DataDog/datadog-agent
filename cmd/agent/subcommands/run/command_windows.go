@@ -87,7 +87,6 @@ import (
 	softwareinventoryfx "github.com/DataDog/datadog-agent/comp/softwareinventory/fx"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/gpu"
 	"github.com/DataDog/datadog-agent/pkg/serializer"
-	"github.com/DataDog/datadog-agent/pkg/status/health"
 	"github.com/DataDog/datadog-agent/pkg/util/defaultpaths"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
@@ -160,7 +159,6 @@ func StartAgentWithDefaults(ctxChan <-chan context.Context, extraOptions ...fx.O
 			ncmComp option.Option[networkconfigmanagement.Component],
 			ndmDevices option.Option[ndmrcconfig.Component],
 			gpuReadiness *gpu.Readiness,
-			startupReadiness *health.Handle,
 
 		) error {
 			defer StopAgentWithDefaults(config, sysprobeConf)
@@ -193,7 +191,6 @@ func StartAgentWithDefaults(ctxChan <-chan context.Context, extraOptions ...fx.O
 				ncmComp,
 				ndmDevices,
 				gpuReadiness,
-				startupReadiness,
 			)
 			if err != nil {
 				return err

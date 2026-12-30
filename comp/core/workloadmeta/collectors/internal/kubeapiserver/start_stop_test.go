@@ -144,8 +144,8 @@ func TestCollectorStopsWithContext(t *testing.T) {
 					workloadmetafx.Module(workloadmeta.Params{AgentType: workloadmeta.ClusterAgent}),
 				))
 
-				// The check looks at the stores each second.
-				time.Sleep(2 * time.Second)
+				// The check looks at the stores each second, and the health catalog looks at the check every 15 seconds.
+				time.Sleep(20 * time.Second)
 				synctest.Wait()
 				require.Contains(t, registeredChecks(), startupCheck, "the collector must register its startup health check")
 				require.Equal(t, !tc.storesSync, slices.Contains(health.GetReady().Unhealthy, startupCheck), "the startup health check must pass only when the stores sync")
