@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -296,6 +297,11 @@ TABLE T4 UNION CORRESPONDING TABLE T3`,
 			assert.Equal(tt.metadata.TablesCSV, oq.Metadata.TablesCSV)
 			assert.Equal(tt.metadata.Commands, oq.Metadata.Commands)
 			assert.Equal(tt.metadata.Comments, oq.Metadata.Comments)
+			size := len(tt.metadata.TablesCSV)
+			for _, s := range slices.Concat(tt.metadata.Commands, tt.metadata.Comments) {
+				size += len(s)
+			}
+			assert.Equal(int64(size), oq.Metadata.Size)
 			// Cost() includes the query text size, metadata size and struct overhead
 			assert.Equal(oq.Cost()-int64(len(oq.Query))-oq.Metadata.Size, int64(320))
 		})
@@ -967,17 +973,22 @@ func TestToUpper(t *testing.T) {
 }
 
 // TestSQLLexerMetadata checks the metadata returned by the go-sqllexer modes that normalize.
-// The obfuscated queries themselves are covered by testdata/sql_obfuscation.jsonl.
+// It also checks the queries, since testdata/sql_obfuscation.jsonl doesn't collect metadata.
 func TestSQLLexerMetadata(t *testing.T) {
 	for _, tt := range []struct {
 		name              string
 		query             string
 		collectProcedures bool
+		out               map[ObfuscationMode]string
 		metadata          SQLMetadata
 	}{
 		{
 			name:  "comments",
 			query: "-- comment\n/* comment */\nSELECT id as id FROM users123 WHERE id in (1,2,3)",
+			out: map[ObfuscationMode]string{
+				NormalizeOnly:         "SELECT id FROM users123 WHERE id in ( 1, 2, 3 )",
+				ObfuscateAndNormalize: "SELECT id FROM users123 WHERE id in ( ? )",
+			},
 			metadata: SQLMetadata{
 				Size:       37,
 				TablesCSV:  "users123",
@@ -990,6 +1001,10 @@ func TestSQLLexerMetadata(t *testing.T) {
 			name:              "procedures on",
 			query:             "CREATE PROCEDURE TestProc AS BEGIN SELECT * FROM users WHERE id = 1 END",
 			collectProcedures: true,
+			out: map[ObfuscationMode]string{
+				NormalizeOnly:         "CREATE PROCEDURE TestProc AS BEGIN SELECT * FROM users WHERE id = 1 END",
+				ObfuscateAndNormalize: "CREATE PROCEDURE TestProc AS BEGIN SELECT * FROM users WHERE id = ? END",
+			},
 			metadata: SQLMetadata{
 				Size:       30,
 				TablesCSV:  "users",
@@ -1001,6 +1016,10 @@ func TestSQLLexerMetadata(t *testing.T) {
 		{
 			name:  "procedures off",
 			query: "CREATE PROCEDURE TestProc AS BEGIN UPDATE users SET name = 'test' WHERE id = 1 END",
+			out: map[ObfuscationMode]string{
+				NormalizeOnly:         "CREATE PROCEDURE TestProc AS BEGIN UPDATE users SET name = 'test' WHERE id = 1 END",
+				ObfuscateAndNormalize: "CREATE PROCEDURE TestProc AS BEGIN UPDATE users SET name = ? WHERE id = ? END",
+			},
 			metadata: SQLMetadata{
 				Size:       22,
 				TablesCSV:  "users",
@@ -1012,6 +1031,10 @@ func TestSQLLexerMetadata(t *testing.T) {
 		{
 			name:  "CTE names are not tables",
 			query: "WITH users AS (SELECT * FROM people) SELECT * FROM users where id = 1",
+			out: map[ObfuscationMode]string{
+				NormalizeOnly:         "WITH users AS ( SELECT * FROM people ) SELECT * FROM users where id = 1",
+				ObfuscateAndNormalize: "WITH users AS ( SELECT * FROM people ) SELECT * FROM users where id = ?",
+			},
 			metadata: SQLMetadata{
 				Size:       12,
 				TablesCSV:  "people",
@@ -1034,6 +1057,7 @@ func TestSQLLexerMetadata(t *testing.T) {
 				}).ObfuscateSQLString(tt.query)
 				require.NoError(t, err)
 				assert.Equal(t, tt.metadata, oq.Metadata)
+				assert.Equal(t, tt.out[mode], oq.Query)
 			})
 		}
 	}
@@ -1045,6 +1069,7 @@ func TestSQLLexerMetadata(t *testing.T) {
 		}).ObfuscateSQLString("SELECT * FROM users123 WHERE id = 1")
 		require.NoError(t, err)
 		assert.Equal(t, "users?", oq.Metadata.TablesCSV)
+		assert.Equal(t, "SELECT * FROM users? WHERE id = ?", oq.Query)
 	})
 }
 
@@ -1175,10 +1200,6 @@ func TestObfuscatorCacheKey(t *testing.T) {
 	assert.Equal(t, obfuscator.queryCache.Metrics.Hits(), uint64(1))
 }
 
-// TestPostgresArraySliceObfuscation reproduces https://github.com/DataDog/datadog-agent/issues/49460.
-// PostgreSQL array slice syntax uses ':' as a range separator (e.g. arr[1:3], arr[$1:]).
-// The tokenizer mistakenly treats the ':' as the start of a bind variable (":name" form),
-// causing a LexError when the character after ':' is ']' or '$'.
 func TestSQLTableNamesSkipLiteralsAfterFrom(t *testing.T) {
 	for _, tt := range []struct {
 		in     string

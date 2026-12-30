@@ -10,6 +10,7 @@ import (
 	"bytes"
 	_ "embed"
 	"encoding/json"
+	"io"
 	"strconv"
 	"testing"
 
@@ -25,9 +26,9 @@ var sqlCorpus []byte
 
 // sqlCorpusCase is one line of testdata/sql_obfuscation.jsonl.
 type sqlCorpusCase struct {
-	// In is the query to obfuscate.
-	In string `json:"in"`
-	// DBMS is SQLConfig.DBMS.
+	// In is the query to obfuscate. It is a pointer to tell a missing query from an empty one.
+	In *string `json:"in"`
+	// DBMS is SQLConfig.DBMS: empty or one of the DBMS constants.
 	DBMS string `json:"dbms"`
 	// Opts holds the other SQLConfig options that change the obfuscated query.
 	Opts SQLConfig `json:"opts"`
@@ -61,7 +62,11 @@ func loadSQLCorpus(t *testing.T) []sqlCorpusCase {
 		dec.DisallowUnknownFields()
 		var c sqlCorpusCase
 		require.NoError(t, dec.Decode(&c), "testdata/sql_obfuscation.jsonl:%d", line)
+		require.ErrorIs(t, dec.Decode(&struct{}{}), io.EOF, "testdata/sql_obfuscation.jsonl:%d: one case per line", line)
 
+		require.NotNil(t, c.In, "testdata/sql_obfuscation.jsonl:%d: in is required", line)
+		require.Contains(t, []string{"", DBMSSQLServer, DBMSPostgres, DBMSMySQL, DBMSOracle}, c.DBMS,
+			"testdata/sql_obfuscation.jsonl:%d: unknown dbms", line)
 		require.Len(t, c.Out, len(sqlCorpusModes), "testdata/sql_obfuscation.jsonl:%d: out needs every mode", line)
 		for mode := range sqlCorpusModes {
 			require.Contains(t, c.Out, mode, "testdata/sql_obfuscation.jsonl:%d", line)
@@ -69,16 +74,18 @@ func loadSQLCorpus(t *testing.T) []sqlCorpusCase {
 
 		require.Empty(t, c.Opts.DBMS, "testdata/sql_obfuscation.jsonl:%d: use the dbms field", line)
 		require.Empty(t, c.Opts.ObfuscationMode, "testdata/sql_obfuscation.jsonl:%d: every mode is run", line)
-		require.False(t, c.Opts.TableNames || c.Opts.CollectCommands || c.Opts.CollectComments || c.Opts.CollectProcedures,
-			"testdata/sql_obfuscation.jsonl:%d: metadata is not checked here", line)
+		// TableNames is allowed because it can change the query in the default mode.
+		require.False(t, c.Opts.CollectCommands || c.Opts.CollectComments || c.Opts.CollectProcedures || c.Opts.Cache,
+			"testdata/sql_obfuscation.jsonl:%d: metadata and caching are not checked here", line)
 
 		c.Opts.DBMS = c.DBMS
 		key, err := json.Marshal(struct {
-			In   string
+			In   *string
 			Opts SQLConfig
 		}{c.In, c.Opts})
 		require.NoError(t, err)
-		require.Zero(t, seen[string(key)], "testdata/sql_obfuscation.jsonl:%d: duplicate of the line in actual", line)
+		first, dup := seen[string(key)]
+		require.False(t, dup, "testdata/sql_obfuscation.jsonl:%d: duplicate of line %d", line, first)
 		seen[string(key)] = line
 
 		c.line = line
@@ -96,14 +103,14 @@ func TestSQLCorpus(t *testing.T) {
 				cfg := c.Opts
 				cfg.ObfuscationMode = mode
 				// The obfuscator remembers how it last read backslashes, so use a new one.
-				oq, err := NewObfuscator(Config{SQL: cfg}).ObfuscateSQLString(c.In)
+				oq, err := NewObfuscator(Config{SQL: cfg}).ObfuscateSQLString(*c.In)
 				want := c.Out[name]
 				if want == nil {
-					require.Error(t, err, c.In)
+					require.Error(t, err, *c.In)
 					return
 				}
-				require.NoError(t, err, c.In)
-				assert.Equal(t, *want, oq.Query, c.In)
+				require.NoError(t, err, *c.In)
+				assert.Equal(t, *want, oq.Query, *c.In)
 			})
 		}
 	}

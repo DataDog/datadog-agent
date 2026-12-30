@@ -41,13 +41,18 @@ runs one query through every obfuscation mode (wrapped here for readability):
 | Field | Meaning |
 |---|---|
 | `in` | The query to obfuscate |
-| `dbms` | Optional. `SQLConfig.DBMS` |
+| `dbms` | Optional. `SQLConfig.DBMS`: `mssql`, `postgresql`, `mysql` or `oracle` |
 | `opts` | Optional. Other `SQLConfig` options that change the obfuscated query, by JSON name |
 | `out` | The result for each `obfuscation_mode`. `default` is the empty mode, which uses the Agent's own tokenizer; the other modes use [go-sqllexer](https://github.com/DataDog/go-sqllexer). `null` means that obfuscation must fail |
 | `note` | Optional. Why the case exists, when the query doesn't make it clear |
 
 `sql_corpus_test.go` runs every line. All four modes are required, and unknown fields
 fail the test.
+
+The default mode only uses `dbms`, `replace_digits`, `keep_sql_alias`,
+`dollar_quoted_func` and `table_names`, and ignores the other options. `table_names`
+collects metadata, but with `replace_digits` it also makes the default mode replace
+digits in quoted table names.
 
 `out` records what the Agent does today, which is not always what it should do. A
 `note` that starts with `known leak:` or `known bug:` marks output to fix, not to
