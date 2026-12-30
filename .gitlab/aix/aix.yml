@@ -5,8 +5,8 @@
 tests_aix-ppc64:
   stage: source_test
   extends: .aix_remote
-  # avoid blocking nightly pipelines on errors
-  allow_failure: true
+  # Allowed to fail only when manual, so it doesn't block the pipeline until
+  # someone triggers it. All other runs must pass.
   rules:
     - !reference [.except_light_pipeline]
     - !reference [.on_scheduled_main]
@@ -15,6 +15,7 @@ tests_aix-ppc64:
           - .gitlab/aix/common/**/*
         compare_to: $COMPARE_TO_BRANCH
     - when: manual
+      allow_failure: true
       variables:
         EXTRA_TEST_FLAGS: "--only-modified-packages"
   variables:
@@ -34,8 +35,8 @@ tests_aix-ppc64:
 package_aix-ppc64:
   stage: packaging
   extends: .aix_remote
-  # avoid blocking nightly pipelines on errors
-  allow_failure: true
+  # Allowed to fail only when manual (the .manual rule), so it doesn't block
+  # the pipeline until someone triggers it. All other runs must pass.
   # runs together with the AIX e2e job (new-e2e-agent-platform-aix-ppc64) it packages for:
   # see the shared .aix_e2e_paths rules
   rules:
