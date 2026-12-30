@@ -17,6 +17,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	cfgcomp "github.com/DataDog/datadog-agent/comp/core/config"
+	delegatedauthnoop "github.com/DataDog/datadog-agent/comp/core/delegatedauth/noop-impl"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
 	rcservice "github.com/DataDog/datadog-agent/comp/remote-config/rcservice/def"
@@ -104,11 +105,12 @@ func newDependencies(t *testing.T, overrides map[string]interface{}, factory rcx
 	t.Helper()
 	lifecycle := compdef.NewTestLifecycle(t)
 	return Dependencies{
-		Lifecycle: lifecycle,
-		Config:    cfgcomp.NewMockWithOverrides(t, overrides),
-		Logger:    logmock.New(t),
-		RCService: option.New[rcservice.Component](&fakeRCService{status: orgEnabled}),
-		Factory:   factory,
+		Lifecycle:     lifecycle,
+		Config:        cfgcomp.NewMockWithOverrides(t, overrides),
+		Logger:        logmock.New(t),
+		RCService:     option.New[rcservice.Component](&fakeRCService{status: orgEnabled}),
+		Factory:       factory,
+		DelegatedAuth: delegatedauthnoop.NewComponent().Comp,
 	}, lifecycle
 }
 

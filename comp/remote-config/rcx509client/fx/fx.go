@@ -37,18 +37,21 @@ func Module() fxutil.Module {
 	)
 }
 
-const debugServicePingURI = "rc.x509.magic_tunnel.remote_config.v1.DebugService/Ping"
+const (
+	debugServicePingURI      = "rc.x509.magic_tunnel.remote_config.v1.DebugService/Ping"
+	prepareSecretDeliveryURI = "rc.x509.magic_tunnel.remote_config.rc_secrets.v1.SecretsService/PrepareSecretDelivery"
+)
 
 // newClientFactory returns the adapter for the public libdd-rc Go client. It
 // lives here, in the module, so that the component's implementation and its
 // tests never import the native client; the tests inject a fake factory.
 func newClientFactory(logger log.Component) rcx509client.ClientFactory {
 	// libdd-rc's handler registry is shared by every client in the process, so
-	// the Debug Ping handler is registered once, by the first client, and
-	// serves every client created after it (e.g. when the org status turns the
-	// client off and on again).
-	var registerPing sync.Once
-	var registerPingErr error
+	// each handler is registered once, by the first client, and serves every
+	// client created after it (e.g. when the org status turns the client off
+	// and on again).
+	var registerPing, registerPrepare sync.Once
+	var registerPingErr, registerPrepareErr error
 
 	return func(config rcx509client.ClientConfig) (rcx509client.Client, error) {
 		client, err := rcx509.NewClient(
@@ -72,6 +75,19 @@ func newClientFactory(logger log.Component) rcx509client.ClientFactory {
 			if registerPingErr != nil {
 				_ = client.Close()
 				return nil, fmt.Errorf("register x509 debug ping handler: %w", registerPingErr)
+			}
+		}
+
+		if config.PrepareSecretDelivery != nil {
+			registerPrepare.Do(func() {
+				registerPrepareErr = client.RegisterHandler(prepareSecretDeliveryURI, config.PrepareSecretDelivery)
+				if registerPrepareErr == nil {
+					logger.Info("remote config x509 secret preparation handler enabled")
+				}
+			})
+			if registerPrepareErr != nil {
+				_ = client.Close()
+				return nil, fmt.Errorf("register x509 secret preparation handler: %w", registerPrepareErr)
 			}
 		}
 
