@@ -10763,6 +10763,17 @@ properties:
         tags:
         - platform_only:windows
         comment: Product reported in VDI session events. Only workspaces is supported.
+      dcv:
+        node_type: section
+        type: object
+        properties:
+          enabled:
+            node_type: setting
+            type: boolean
+            default: false
+            tags:
+            - platform_only:windows
+            comment: Reads Amazon DCV connection records from server.log through system-probe. Requires vdi_sessions.enabled.
   vector:
     node_type: section
     type: object

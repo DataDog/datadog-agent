@@ -36,6 +36,7 @@ const (
 	LogonDurationModule          ModuleName = "logon_duration"
 	PacketCaptureModule          ModuleName = "packet_capture"
 	VDIModule                    ModuleName = "vdi"
+	VDISessionsModule            ModuleName = "vdi_sessions"
 )
 
 // Config represents the configuration options for the system-probe

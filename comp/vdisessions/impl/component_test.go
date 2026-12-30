@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -31,6 +32,8 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/persistentcache"
 	evtapi "github.com/DataDog/datadog-agent/pkg/util/winutil/eventlog/api"
 	eventlogtest "github.com/DataDog/datadog-agent/pkg/util/winutil/eventlog/test"
+	"github.com/DataDog/datadog-agent/pkg/vdi/lifecycleevents"
+	"github.com/DataDog/datadog-agent/pkg/vdi/workspaces"
 )
 
 type hooks []compdef.Hook
@@ -62,24 +65,30 @@ func (l *testLog) Warnf(format string, args ...any) error {
 func TestDisabled(t *testing.T) {
 	var lc hooks
 	forwarder := eventplatformimpl.NewNoopEventPlatformForwarder(nil)
-	reqs := Requires{Config: config.NewMock(t), Lc: &lc, EventPlatform: testPlatform{forwarder}}
-	newComponent(reqs, nil, nil, nil)
+	cfg := config.NewMock(t)
+	cfg.SetInTest(dcvEnabledKey, true)
+	reqs := Requires{Config: cfg, Lc: &lc, EventPlatform: testPlatform{forwarder}}
+	newComponent(reqs, nil, nil, nil, nil)
 	require.Empty(t, lc)
 	require.Empty(t, forwarder.Purge()[eventplatform.EventTypeEventManagement])
 }
 
-func TestInvalidProductDisablesSessionEvents(t *testing.T) {
+func TestInvalidProductDisablesSessionAndDCVEvents(t *testing.T) {
 	var lc hooks
 	logger := &testLog{}
 	forwarder := eventplatformimpl.NewNoopEventPlatformForwarder(nil)
 	cfg := config.NewMock(t)
 	cfg.SetInTest(enabledKey, true)
-	cfg.SetInTest("vdi_sessions.product", "workspaces_personal")
+	cfg.SetInTest(dcvEnabledKey, true)
+	cfg.SetInTest(productKey, "workspaces_personal")
 	reqs := Requires{Config: cfg, Lc: &lc, EventPlatform: testPlatform{forwarder}, Log: logger}
-	newComponent(reqs, nil, nil, nil)
+	newComponent(reqs, nil, nil, nil, func(context.Context) workspaces.DCVLog {
+		t.Fatal("DCV source started with an invalid product")
+		return nil
+	})
 	require.Empty(t, lc)
 	require.Empty(t, forwarder.Purge()[eventplatform.EventTypeEventManagement])
-	require.Equal(t, []string{"WorkSpaces lifecycle events: vdi_sessions.product must be workspaces; session events disabled"}, logger.warnings)
+	require.Equal(t, []string{"WorkSpaces lifecycle events: vdi_sessions.product must be workspaces; session and DCV events disabled"}, logger.warnings)
 }
 
 type dropFirst struct {
@@ -117,7 +126,7 @@ func testComponentCheckpointAndDrop(t *testing.T, product, newAccount string, ac
 	cfg.SetInTest("run_path", t.TempDir())
 	cfg.SetInTest(enabledKey, true)
 	if product != "" {
-		cfg.SetInTest("vdi_sessions.product", product)
+		cfg.SetInTest(productKey, product)
 	}
 	var lc hooks
 	logger := &testLog{}
@@ -137,7 +146,7 @@ func testComponentCheckpointAndDrop(t *testing.T, product, newAccount string, ac
 	// Record the account even though the initial event cannot be enqueued.
 	run(t.Context(), reqs, "workspaces", boot, func() (string, error) { return serviceAccount, nil }, func(_ context.Context, visit func([]byte) error, _ func(), _ streamProgress) {
 		require.NoError(t, visit(record(21, 1)))
-	}, fwd)
+	}, nil, fwd)
 
 	processed := make(chan error, 1)
 	source := func(ctx context.Context, visit func([]byte) error, _ func(), _ streamProgress) {
@@ -149,7 +158,7 @@ func testComponentCheckpointAndDrop(t *testing.T, product, newAccount string, ac
 		account = newAccount
 	}
 	agentAccount := func() (string, error) { return account, accountErr }
-	newComponent(reqs, boot, agentAccount, source)
+	newComponent(reqs, boot, agentAccount, source, nil)
 	require.Len(t, lc, 1)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -215,14 +224,111 @@ func TestSourceGapPersistsCheckpointBeforeRestart(t *testing.T) {
 		// Restore before the original source returns and its shutdown save can run.
 		run(t.Context(), reqs, "workspaces", boot, account, func(_ context.Context, visit func([]byte) error, _ func(), _ streamProgress) {
 			require.NoError(t, visit(record(24, 4, "")))
-		}, fwd)
-	}, fwd)
+		}, nil, fwd)
+	}, nil, fwd)
 
 	msgs := fwd.Purge()[eventplatform.EventTypeEventManagement]
 	require.Len(t, msgs, 1)
 	body := string(msgs[0].GetContent())
 	require.Contains(t, body, `"title":"WorkSpaces: Windows session disconnected"`)
 	require.NotContains(t, body, `"user"`)
+}
+
+func TestDCVPollerSharesCheckpoint(t *testing.T) {
+	testDCVPollerCheckpoint(t, true)
+}
+
+func TestDCVDisabled(t *testing.T) {
+	testDCVPollerCheckpoint(t, false)
+}
+
+func testDCVPollerCheckpoint(t *testing.T, enabled bool) {
+	t.Helper()
+	cfg := config.NewMock(t)
+	cfg.SetInTest("run_path", t.TempDir())
+	cfg.SetInTest(enabledKey, true)
+	cfg.SetInTest(dcvEnabledKey, enabled)
+	synctest.Test(t, func(t *testing.T) {
+		var lc hooks
+		fwd := eventplatformimpl.NewNoopEventPlatformForwarder(nil)
+		reqs := Requires{
+			Config: cfg, Lc: &lc,
+			EventPlatform: testPlatform{fwd}, Hostname: testHostname{}, Log: &testLog{},
+		}
+		fixtureBoot := time.Date(2026, 1, 15, 8, 0, 0, 0, time.UTC)
+		boot := func() (uint64, error) { return uint64(fixtureBoot.Unix()), nil }
+		account := func() (string, error) { return ".\\ddagentuser", nil }
+		if !enabled {
+			seed, err := workspaces.Restore("", fixtureBoot, "", func() time.Time { return fixtureBoot.Add(time.Minute) })
+			require.NoError(t, err)
+			enqueue := func(lifecycleevents.Event) error { return nil }
+			_, err = seed.Process(workspaces.Observation{
+				Kind: workspaces.Logon, RecordID: 1, WindowsSessionID: 7, OccurredAt: fixtureBoot.Add(time.Second).UnixMilli(),
+			}, enqueue)
+			require.NoError(t, err)
+			log := &fixtureDCVInput{file: "fixture-log"}
+			_, err = seed.PollDCV(log, enqueue)
+			require.NoError(t, err)
+			log.log = fixtureDCVBinding(7, fixtureBoot.Add(2*time.Second)) + fixtureDCVBinding(8, fixtureBoot.Add(3*time.Second))
+			_, err = seed.PollDCV(log, enqueue)
+			require.NoError(t, err)
+			checkpoint, err := seed.Checkpoint()
+			require.NoError(t, err)
+			require.NoError(t, persistentcache.WriteAtomic(stateKey, checkpoint))
+		}
+		visited := make(chan error, 1)
+		source := func(ctx context.Context, visit func([]byte) error, _ func(), _ streamProgress) {
+			xml := `<Event><System>
+<Provider Name="Microsoft-Windows-TerminalServices-LocalSessionManager"/>
+<EventID>21</EventID><EventRecordID>1</EventRecordID>
+<TimeCreated SystemTime="2026-01-15T08:00:01Z"/>
+</System><UserData><EventXML><User>EXAMPLE\fixture-user</User><SessionID>7</SessionID></EventXML></UserData></Event>`
+			if !enabled {
+				end := strings.NewReplacer("<EventID>21", "<EventID>23", "<EventRecordID>1", "<EventRecordID>2", "08:00:01Z", "08:00:02Z").Replace(xml)
+				visited <- visit([]byte(end))
+				xml = strings.NewReplacer("<EventRecordID>1", "<EventRecordID>3", "<SessionID>7", "<SessionID>8", "08:00:01Z", "08:00:02Z").Replace(xml)
+			}
+			visited <- visit([]byte(xml))
+			<-ctx.Done()
+		}
+		input := &fixtureDCVInput{file: "fixture-log"}
+		newComponent(reqs, boot, account, source, func(context.Context) workspaces.DCVLog { return input })
+		require.Len(t, lc, 1)
+		require.NoError(t, lc[0].OnStart(t.Context()))
+		defer func() { require.NoError(t, lc[0].OnStop(t.Context())) }()
+		require.NoError(t, <-visited)
+		if !enabled {
+			require.NoError(t, <-visited)
+		}
+		synctest.Wait()
+		input.log = fixtureDCVBinding(7, fixtureBoot.Add(2*time.Second)) + fixtureDCVConnection(3, true)
+		<-time.After(10 * time.Second)
+		synctest.Wait()
+
+		checkpoint, err := persistentcache.Read(stateKey)
+		require.NoError(t, err)
+		msgs := fwd.Purge()[eventplatform.EventTypeEventManagement]
+		if !enabled {
+			require.Zero(t, input.requests)
+			require.Contains(t, checkpoint, `"last_record":3`)
+			require.NotContains(t, checkpoint, `"dcv":`)
+			require.NotContains(t, checkpoint, `"dcv_link":`)
+			require.Len(t, msgs, 2)
+			for _, msg := range msgs {
+				require.NotContains(t, string(msg.GetContent()), `"dcv":`)
+			}
+			return
+		}
+		require.Contains(t, checkpoint, `"last_record":1`)
+		require.Equal(t, 2, input.requests)
+		require.Contains(t, checkpoint, fmt.Sprintf(`"offset":%d`, len(input.log)))
+		require.Len(t, msgs, 2)
+		body := string(msgs[1].GetContent())
+		require.Contains(t, body, `"event_type":"connection.connected"`)
+		require.Contains(t, body, `"product":"workspaces"`)
+		require.Contains(t, body, `"title":"WorkSpaces: DCV client connected"`)
+		require.NotContains(t, body, `"user"`)
+	})
 }
 
 const (
@@ -311,7 +417,7 @@ func newBookmarkRecoveryFixture(t *testing.T) (evtapi.API, func(uint), func(cont
 	boot := func() (uint64, error) { return uint64(time.Date(2026, 1, 15, 8, 0, 0, 0, time.UTC).Unix()), nil }
 	account := func() (string, error) { return `.\ddagentuser`, nil }
 	collect := func(ctx context.Context, source observationSource) {
-		run(ctx, reqs, "workspaces", boot, account, source, fwd)
+		run(ctx, reqs, "workspaces", boot, account, source, nil, fwd)
 	}
 	collect(t.Context(), func(_ context.Context, visit func([]byte) error, _ func(), _ streamProgress) {
 		xml := addSessionFixtureXML("<Event><System><EventID>21</EventID><EventRecordID>1</EventRecordID></System></Event>", recoveryStartTime)

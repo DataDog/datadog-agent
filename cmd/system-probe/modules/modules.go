@@ -38,6 +38,7 @@ var moduleOrder = []types.ModuleName{
 	types.LogonDurationModule,
 	types.PacketCaptureModule,
 	types.VDIModule,
+	types.VDISessionsModule,
 }
 
 //nolint:unused // may be unused with certain build tag combinations

@@ -30,6 +30,7 @@ type checkpoint struct {
 	Open           map[uint32]lifetime `json:"open"`
 	Closed         map[uint32]lifetime `json:"closed"`
 	Seen           []string            `json:"seen"`
+	DCV            *dcvState           `json:"dcv,omitempty"`
 }
 
 type lifetime struct {
@@ -42,6 +43,8 @@ type lifetime struct {
 	Partial         bool   `json:"partial,omitempty"`
 	UserName        string `json:"user_name,omitempty"`
 	UserDomain      string `json:"user_domain,omitempty"`
+
+	DCVLink *dcvLink `json:"dcv_link,omitempty"`
 }
 
 // Restore restores a checkpoint, or creates an identity for an empty cache.
@@ -51,7 +54,7 @@ func Restore(raw string, boot time.Time, serviceAccount string, now func() time.
 	if raw != "" {
 		if err := json.Unmarshal([]byte(raw), &state); err != nil || len(state.Incarnation) != 32 ||
 			len(state.BootTimes) == 0 || len(state.BootTimes) > 2 || len(state.Open) > maxSessions ||
-			len(state.Closed) > maxSessions || len(state.Seen) > maxSeen {
+			len(state.Closed) > maxSessions || len(state.Seen) > maxSeen || (state.DCV != nil && !state.DCV.valid()) {
 			return nil, errInvalidCheckpoint
 		}
 		for _, s := range state.Open {
@@ -73,6 +76,16 @@ func Restore(raw string, boot time.Time, serviceAccount string, now func() time.
 			state.BootTimes = state.BootTimes[:2]
 		}
 	}
+	if state.DCV != nil {
+		if state.DCV.Incarnation == "" {
+			state.DCV.Incarnation = state.Incarnation
+		}
+		for id, link := range state.DCV.Links {
+			if link.BindingAt <= 0 || (lifecycleevents.DCV{SessionID: link.SessionID}).ValidateSessionID() != nil {
+				delete(state.DCV.Links, id)
+			}
+		}
+	}
 	if state.Open == nil {
 		state.Open = make(map[uint32]lifetime)
 	}
@@ -83,14 +96,15 @@ func Restore(raw string, boot time.Time, serviceAccount string, now func() time.
 		user := lifecycleevents.User{Name: s.UserName, Domain: s.UserDomain}
 		if eligibleAccount(user, serviceAccount).Name == "" {
 			s.UserName, s.UserDomain = "", ""
-			state.Open[id] = s
 		}
+		if s.DCVLink != nil && (s.Partial || !s.DCVLink.validFor(*s.StartedAt)) {
+			s.DCVLink = nil
+		}
+		state.Open[id] = s
 	}
 	for id, s := range state.Closed {
-		if s.UserName != "" || s.UserDomain != "" {
-			s.UserName, s.UserDomain = "", ""
-			state.Closed[id] = s
-		}
+		s.UserName, s.UserDomain, s.DCVLink = "", "", nil
+		state.Closed[id] = s
 	}
 	return &Tracker{
 		state:   state,

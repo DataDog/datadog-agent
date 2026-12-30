@@ -22,12 +22,21 @@ type Tracker struct {
 	now     func() time.Time
 }
 
-// MarkGap clears cached connection state and accounts because a gap can hide transitions or session ID reuse.
+// ClearDCV discards cached DCV state before processing observations with DCV disabled.
+func (t *Tracker) ClearDCV() {
+	t.state.DCV = nil
+	for id, s := range t.state.Open {
+		s.DCVLink = nil
+		t.state.Open[id] = s
+	}
+}
+
+// MarkGap clears cached connection state, accounts, and links because a gap can hide session ID reuse.
 func (t *Tracker) MarkGap() {
 	for id, s := range t.state.Open {
 		s.Partial = true
 		s.State = "unknown"
-		s.UserName, s.UserDomain = "", ""
+		s.UserName, s.UserDomain, s.DCVLink = "", "", nil
 		t.state.Open[id] = s
 	}
 }
@@ -39,11 +48,16 @@ func (t *Tracker) LastRecord() (uint64, int64) {
 
 // ResetStream rotates identity after a confirmed Event Log reset without inferring any logoff.
 func (t *Tracker) ResetStream() {
+	previous := t.state
 	t.state = checkpoint{
 		Incarnation: newIncarnation(),
 		BootTimes:   t.state.BootTimes,
 		Open:        make(map[uint32]lifetime),
 		Closed:      make(map[uint32]lifetime),
+	}
+	if previous.DCV != nil {
+		t.state.DCV = previous.DCV
+		t.state.Seen = previous.Seen
 	}
 }
 
@@ -57,6 +71,7 @@ func (t *Tracker) Process(o Observation, enqueue func(lifecycleevents.Event) err
 	if err := enqueue(event); err != nil {
 		if s, ok := t.state.Open[o.WindowsSessionID]; ok {
 			s.Partial = true
+			s.DCVLink = nil
 			t.state.Open[o.WindowsSessionID] = s
 		}
 		return event.EventType, err
@@ -102,7 +117,7 @@ func (t *Tracker) apply(o Observation) (lifecycleevents.Event, bool) {
 	var fields lifecycleevents.SessionFields
 	if open && (o.Kind == Disconnect || o.Kind == Reconnect || o.Kind == Logoff) && o.Account.Name != "" &&
 		(!strings.EqualFold(s.UserName, o.Account.Name) || !strings.EqualFold(s.UserDomain, o.Account.Domain)) {
-		s.UserName, s.UserDomain = "", ""
+		s.UserName, s.UserDomain, s.DCVLink = "", "", nil
 	}
 	switch o.Kind {
 	case Logon:
@@ -112,6 +127,7 @@ func (t *Tracker) apply(o Observation) (lifecycleevents.Event, bool) {
 		delete(t.state.Closed, id)
 		s = lifetime{UID: t.sessionUID(o), StartedAt: &o.OccurredAt, State: "unknown"}
 		s.UserName, s.UserDomain = o.Account.Name, o.Account.Domain
+		s.DCVLink = t.takeDCVLink(id, o.OccurredAt)
 		eventType, action = "session.started", lifecycleevents.ActionSignedIn
 	case Disconnect, Reconnect:
 		if !open {
@@ -150,11 +166,15 @@ func (t *Tracker) apply(o Observation) (lifecycleevents.Event, bool) {
 	if s.UserName != "" {
 		user = &lifecycleevents.User{Name: s.UserName, Domain: s.UserDomain, Verified: true}
 	}
+	var dcv *lifecycleevents.DCV
+	if s.DCVLink != nil {
+		dcv = &lifecycleevents.DCV{SessionID: s.DCVLink.SessionID}
+	}
 	s.LastTime = max(s.LastTime, o.OccurredAt)
 	s.Record = o.RecordID
 	if o.Kind == Logoff {
 		delete(t.state.Open, id)
-		s.UserName, s.UserDomain = "", ""
+		s.UserName, s.UserDomain, s.DCVLink = "", "", nil
 		keepNewest(t.state.Closed, id, s)
 	} else {
 		keepNewest(t.state.Open, id, s)
@@ -170,6 +190,7 @@ func (t *Tracker) apply(o Observation) (lifecycleevents.Event, bool) {
 		SessionUID:    s.UID,
 		StartedAt:     s.StartedAt,
 		SessionFields: &fields,
+		DCV:           dcv,
 		User:          user,
 		Action:        action,
 	}, true
