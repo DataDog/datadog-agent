@@ -714,6 +714,55 @@ func TestSyscallsByImageTagID_AfterImageTagEviction(t *testing.T) {
 	assert.Empty(t, tree.SyscallsByImageTagID()[v1], "an evicted image tag keeps no syscalls")
 }
 
+func TestDNSNamesByImageTagID(t *testing.T) {
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
+
+	v1 := tree.GetOrInsertImageTag("v1")
+	v2 := tree.GetOrInsertImageTag("v2")
+	now := time.Now()
+
+	makeDNS := func(name string, qtype uint16) *model.Event {
+		evt := &model.Event{
+			BaseEvent: model.BaseEvent{
+				Timestamp:     now,
+				FieldHandlers: &model.FakeFieldHandlers{},
+			},
+		}
+		evt.DNS = model.DNSEvent{
+			Question: model.DNSQuestion{Name: name, Type: qtype, Class: 1, Size: 16, Count: 1},
+		}
+		return evt
+	}
+
+	parent := &ProcessNode{NodeBase: NewNodeBase()}
+	parent.InsertDNSEvent(makeDNS("shared.example.com", 1), v1, Runtime, tree.Stats)
+	parent.InsertDNSEvent(makeDNS("shared.example.com", 28), v2, Runtime, tree.Stats)
+	parent.InsertDNSEvent(makeDNS("v1-only.example.com", 1), v1, Runtime, tree.Stats)
+
+	child := &ProcessNode{NodeBase: NewNodeBase()}
+	child.InsertDNSEvent(makeDNS("v2-only.example.com", 1), v2, Runtime, tree.Stats)
+	parent.Children = []*ProcessNode{child}
+	tree.ProcessNodes = []*ProcessNode{parent}
+
+	unattributed := &ProcessNode{NodeBase: NewNodeBase()}
+	unattributed.InsertDNSEvent(makeDNS("unattributed.example.com", 1), v1, Runtime, tree.Stats)
+	tree.UnattributedActivity = unattributed
+
+	byTag := tree.DNSNamesByImageTagID()
+	require.Contains(t, byTag, v1)
+	require.Contains(t, byTag, v2)
+	assert.ElementsMatch(t, []string{"shared.example.com", "v1-only.example.com", "unattributed.example.com"}, byTag[v1].Keys())
+	assert.ElementsMatch(t, []string{"shared.example.com", "v2-only.example.com"}, byTag[v2].Keys())
+	assert.ElementsMatch(t, []string{"shared.example.com", "v1-only.example.com", "v2-only.example.com", "unattributed.example.com"}, tree.AllDNSNames().Keys())
+
+	tree.EvictImageTag("v1")
+	byTag = tree.DNSNamesByImageTagID()
+	assert.NotContains(t, byTag, v1, "an evicted image tag keeps no DNS names")
+	require.Contains(t, byTag, v2)
+	assert.ElementsMatch(t, []string{"shared.example.com", "v2-only.example.com"}, byTag[v2].Keys())
+	assert.ElementsMatch(t, []string{"shared.example.com", "v2-only.example.com"}, tree.AllDNSNames().Keys())
+}
+
 func TestProcessInfoMatches(t *testing.T) {
 	node := ProcessNode{
 		Process: ProcessInfo{

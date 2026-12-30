@@ -182,9 +182,6 @@ type ActivityTree struct {
 	// UnattributedActivity holds the activity of the processes that can't be placed in the tree. Its process is unset.
 	UnattributedActivity *ProcessNode `json:"-"`
 
-	// top level lists used to summarize the content of the tree
-	DNSNames *utils.StringKeys
-
 	Mounts     []*MountNode
 	mountIndex map[mountNodeKey]*MountNode
 
@@ -214,7 +211,6 @@ func NewActivityTree(validator Owner, pathsReducer *PathsReducer, treeType strin
 		pathsReducer:            pathsReducer,
 		Stats:                   NewActivityTreeNodeStats(),
 		CookieToProcessNode:     cache,
-		DNSNames:                utils.NewStringKeys(nil),
 		baseMountNSByCgroup:     make(map[uint64]uint32),
 		seededMountNamespaceIDs: make(map[uint64]map[uint32]mountNamespaceSeedState),
 		mountIndex:              make(map[mountNodeKey]*MountNode),
@@ -661,7 +657,7 @@ func (at *ActivityTree) insertActivity(node *ProcessNode, newProcessNode bool, e
 		newEntry, eventNode := node.InsertFileEvent(&event.Open.File, event, imageTagID, generationType, at.Stats, at.pathsReducer, resolvers)
 		return newEntry, nodeList(eventNode)
 	case model.DNSEventType:
-		newEntry, eventNode := node.InsertDNSEvent(event, imageTagID, generationType, at.Stats, at.DNSNames)
+		newEntry, eventNode := node.InsertDNSEvent(event, imageTagID, generationType, at.Stats)
 		return newEntry, nodeList(eventNode)
 	case model.IMDSEventType:
 		return node.InsertIMDSEvent(event, imageTagID, generationType, at.Stats), nil
@@ -1498,6 +1494,39 @@ func (at *ActivityTree) SyscallsByImageTagID() map[uint64][]uint32 {
 		out[imageTagID] = syscalls
 	}
 	return out
+}
+
+// DNSNamesByImageTagID returns the deduplicated DNS names observed under each image tag ID.
+func (at *ActivityTree) DNSNamesByImageTagID() map[uint64]*utils.StringKeys {
+	out := make(map[uint64]*utils.StringKeys)
+
+	at.visitActivity(func(processNode *ProcessNode) {
+		for name, dnsNode := range processNode.DNSNames {
+			for _, req := range dnsNode.Requests {
+				req.EachSeen(func(imageTagID uint64, _, _ int64) {
+					keys, ok := out[imageTagID]
+					if !ok {
+						keys = utils.NewStringKeys(nil)
+						out[imageTagID] = keys
+					}
+					keys.Insert(name)
+				})
+			}
+		}
+	})
+
+	return out
+}
+
+// AllDNSNames returns all deduplicated DNS names currently present in the tree across all image tags.
+func (at *ActivityTree) AllDNSNames() *utils.StringKeys {
+	keys := utils.NewStringKeys(nil)
+	at.visitActivity(func(processNode *ProcessNode) {
+		for name := range processNode.DNSNames {
+			keys.Insert(name)
+		}
+	})
+	return keys
 }
 
 // ImageProcessKey represents a unique key for process cache entries by image name, tag, and filepath

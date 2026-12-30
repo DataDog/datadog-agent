@@ -1280,12 +1280,12 @@ func TestWorkloadProfile_SentOnceADumpReachedTheBackend(t *testing.T) {
 		p.EnsureVersion("7.6", nil, 1) // 7.6 is the only version left, no node was seen for it yet
 		m.persistAllProfiles()
 		assert.Empty(t, handler.dumps)
-		assert.False(t, p.HasAlreadyBeenSent(), "persisting the profile locally isn't sending it")
+		assert.False(t, p.HasVersionBeenSent("7.6"), "persisting the profile locally isn't sending it")
 
 		wpInsert(t, m, wpOpen("7.6", time.Now(), "/tmp/b"))
 		m.persistAllProfiles()
 		require.Len(t, handler.dumps, 1)
-		assert.True(t, p.HasAlreadyBeenSent())
+		assert.True(t, p.HasVersionBeenSent("7.6"))
 	})
 
 	t.Run("backend failing", func(t *testing.T) {
@@ -1293,7 +1293,7 @@ func TestWorkloadProfile_SentOnceADumpReachedTheBackend(t *testing.T) {
 		metrics := withLocal(t, m, wpFailingDumpHandler{})
 		p := wpInsert(t, m, wpOpen(wpTag1, time.Now(), "/tmp/a"))
 		m.persistAllProfiles()
-		assert.False(t, p.HasAlreadyBeenSent(), "no dump reached the backend")
+		assert.False(t, p.HasVersionBeenSent(wpTag1), "no dump reached the backend")
 		assert.Zero(t, metrics.persistedProfiles.Load())
 	})
 
@@ -1302,7 +1302,7 @@ func TestWorkloadProfile_SentOnceADumpReachedTheBackend(t *testing.T) {
 		metrics := withLocal(t, m, nil)
 		p := wpInsert(t, m, wpOpen(wpTag1, time.Now(), "/tmp/a"))
 		m.persistAllProfiles()
-		assert.True(t, p.HasAlreadyBeenSent(), "without any handler, the backend isn't configured")
+		assert.True(t, p.HasVersionBeenSent(wpTag1), "without any handler, the backend isn't configured")
 		assert.Zero(t, metrics.persistedProfiles.Load(), "nothing was forwarded")
 	})
 
@@ -1312,7 +1312,11 @@ func TestWorkloadProfile_SentOnceADumpReachedTheBackend(t *testing.T) {
 		p := wpInsert(t, m, wpOpen(wpTag1, time.Now(), "/tmp/a"))
 		p.EnsureVersion("7.6", nil, 1) // 7.6 is the only version left, no node was seen for it yet
 		m.persistAllProfiles()
-		assert.True(t, p.HasAlreadyBeenSent(), "without any handler, the backend isn't configured, even without a dump to send")
+		assert.False(t, p.HasVersionBeenSent("7.6"), "an unseen version isn't marked sent even when the backend isn't configured")
+
+		wpInsert(t, m, wpOpen("7.6", time.Now(), "/tmp/b"))
+		m.persistAllProfiles()
+		assert.True(t, p.HasVersionBeenSent("7.6"), "once seen, local persistence marks the version sent when the backend isn't configured")
 	})
 }
 
@@ -1336,7 +1340,8 @@ func TestWorkloadProfile_DumpSkipsUnseenVersions(t *testing.T) {
 	m.persistAllProfiles()
 	require.Len(t, handler.dumps, 1)
 	assert.Equal(t, wpTag1, handler.dumps[0].imageTag, "7.6 has no node yet")
-	assert.True(t, p.HasAlreadyBeenSent())
+	assert.True(t, p.HasVersionBeenSent(wpTag1))
+	assert.False(t, p.HasVersionBeenSent("7.6"))
 
 	m, handler, _ = newWPDumpManager(t)
 	p = wpInsert(t, m, wpOpen(wpTag1, time.Now(), "/tmp/a"))
@@ -1344,7 +1349,7 @@ func TestWorkloadProfile_DumpSkipsUnseenVersions(t *testing.T) {
 	require.Equal(t, []string{"7.6"}, p.GetVersions())
 	m.persistAllProfiles()
 	assert.Empty(t, handler.dumps)
-	assert.False(t, p.HasAlreadyBeenSent(), "no dump was sent")
+	assert.False(t, p.HasVersionBeenSent("7.6"), "no dump was sent")
 }
 
 // The dumps of the image tags are encoded from a tree that holds the invariants: a file refreshed alone, as the kernel

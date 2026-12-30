@@ -104,7 +104,7 @@ func populateRichTree(t *testing.T, tree *ActivityTree, tagID uint64) *ProcessNo
 
 	for _, name := range []string{"datadoghq.com", "example.org"} {
 		evt := newDNSEvent(name, 1)
-		root.InsertDNSEvent(evt, tagID, Runtime, tree.Stats, tree.DNSNames)
+		root.InsertDNSEvent(evt, tagID, Runtime, tree.Stats)
 	}
 
 	for _, port := range []uint16{80, 443, 8080} {
@@ -260,14 +260,14 @@ func TestSizeBytes_DNSAppendChargesIncrementally(t *testing.T) {
 
 	// First request: creates the DNSNode.
 	first := newDNSEvent("api.datadoghq.com", 1) // A record
-	root.InsertDNSEvent(first, tagID, Runtime, tree.Stats, tree.DNSNames)
+	root.InsertDNSEvent(first, tagID, Runtime, tree.Stats)
 	sizeAfterFirst := tree.Stats.SizeBytes
 	require.Greater(t, sizeAfterFirst, int64(0))
 
 	// Second request for the same name but a different type: appends to dnsNode.Requests.
 	// The new Question.Name length plus any slice-cap growth must show up in SizeBytes.
 	second := newDNSEvent("api.datadoghq.com", 28) // AAAA record
-	root.InsertDNSEvent(second, tagID, Runtime, tree.Stats, tree.DNSNames)
+	root.InsertDNSEvent(second, tagID, Runtime, tree.Stats)
 	sizeAfterSecond := tree.Stats.SizeBytes
 
 	assert.Greater(t, sizeAfterSecond, sizeAfterFirst,
@@ -341,7 +341,7 @@ func TestSizeBytes_TagCycleNeverDrifts(t *testing.T) {
 	insertAll := func(tagID uint64) {
 		child.refreshLineage(tagID, time.Now(), tree.Stats)
 		root.InsertFileEvent(&fileEvt.Open.File, fileEvt, tagID, Runtime, tree.Stats, nil, nil)
-		root.InsertDNSEvent(dnsEvt, tagID, Runtime, tree.Stats, tree.DNSNames)
+		root.InsertDNSEvent(dnsEvt, tagID, Runtime, tree.Stats)
 		root.InsertBindEvent(bindEvt, tagID, Runtime, tree.Stats)
 		root.InsertConnectEvent(connectEvt, tagID, Runtime, tree.Stats)
 		root.InsertSyscalls(syscallEvt, tagID, tree.Stats)

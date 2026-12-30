@@ -9,6 +9,7 @@ package securityprofile
 
 import (
 	"bytes"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -209,6 +210,57 @@ func TestWorkloadProfile_SecDumpDecodeTaglessNormalizesVersion(t *testing.T) {
 		require.NotNil(t, decoded.GetWorkloadSelector())
 		assert.Equal(t, "v1", decoded.GetWorkloadSelector().Tag)
 	})
+}
+
+func TestWorkloadProfile_DumpHeaderDNSNames(t *testing.T) {
+	m, _ := newWPManager(t)
+	now := time.Now()
+	p := wpInsert(t, m, wpDNS(wpTag1, now, "v1.example.com", 1))
+	wpInsert(t, m, wpDNS(wpTag1, now, "shared.example.com", 1))
+	wpInsert(t, m, wpDNS(wpTag2, now, "shared.example.com", 28))
+	wpInsert(t, m, wpDNS(wpTag2, now, "v2.example.com", 1))
+	wpInsert(t, m, wpOpen("7.6", now, "/tmp/no-dns"))
+
+	dumps, err := p.EncodeImageTagDumps(config.Protobuf, false)
+	require.NoError(t, err)
+	require.Len(t, dumps, 3)
+
+	byTag := make(map[string]profile.ImageTagDump, len(dumps))
+	for _, d := range dumps {
+		byTag[d.ImageTag] = d
+	}
+
+	assert.ElementsMatch(t, []string{"v1.example.com", "shared.example.com"}, byTag[wpTag1].Header.DNSNames.Keys())
+	assert.ElementsMatch(t, []string{"v2.example.com", "shared.example.com"}, byTag[wpTag2].Header.DNSNames.Keys())
+	assert.Empty(t, byTag["7.6"].Header.DNSNames.Keys())
+
+	rawHeader, err := json.Marshal(byTag["7.6"].Header)
+	require.NoError(t, err)
+	assert.Contains(t, string(rawHeader), `"dns_names":[]`)
+
+	p.Lock()
+	p.PopulateHeaderDNSNamesLocked()
+	allDNS := p.Header.DNSNames.Keys()
+	p.Unlock()
+	assert.ElementsMatch(t, []string{"v1.example.com", "v2.example.com", "shared.example.com"}, allDNS)
+
+	p.Lock()
+	p.ActivityTree.EvictImageTag(wpTag1)
+	p.PopulateHeaderDNSNamesLocked()
+	afterEvictDNS := p.Header.DNSNames.Keys()
+	p.Unlock()
+	assert.ElementsMatch(t, []string{"v2.example.com", "shared.example.com"}, afterEvictDNS)
+
+	dumps, err = p.EncodeImageTagDumps(config.Protobuf, false)
+	require.NoError(t, err)
+	for _, d := range dumps {
+		switch d.ImageTag {
+		case wpTag1:
+			assert.Empty(t, d.Header.DNSNames.Keys())
+		case wpTag2:
+			assert.ElementsMatch(t, []string{"v2.example.com", "shared.example.com"}, d.Header.DNSNames.Keys())
+		}
+	}
 }
 
 func benchmarkWorkloadProfileEncoding(b *testing.B, encode func(p *profile.Profile) (*bytes.Buffer, error)) {

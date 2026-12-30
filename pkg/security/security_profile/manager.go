@@ -179,7 +179,7 @@ type Manager struct {
 	profilesLock sync.Mutex
 	pathsReducer *activity_tree.PathsReducer
 
-	eventFiltering map[eventFilteringEntry]*atomic.Uint64
+	eventFiltering [model.MaxKernelEventType]atomic.Uint64
 
 	insertionErrors map[insertionErrorKey]*atomic.Uint64
 
@@ -434,7 +434,6 @@ func NewManager(cfg *config.Config, statsdClient statsd.ClientInterface, ebpfMan
 		startTimeMono:               resolvers.TimeResolver.ComputeMonotonicTimestamp(startTime),
 		sendAnomalyDetection:        sendAnomalyDetection,
 		triggerNopEvent:             triggerNopEvent,
-		eventFiltering:              make(map[eventFilteringEntry]*atomic.Uint64),
 		insertionErrors:             make(map[insertionErrorKey]*atomic.Uint64),
 		resolvedCgroups:             make(map[containerutils.CGroupID]struct{}),
 		pendingProfileRemovals:      make(map[cgroupModel.WorkloadSelector]time.Time),
@@ -489,15 +488,6 @@ func (m *Manager) initMetricsMap() {
 		for _, errorType := range activity_tree.InsertionErrorTypes {
 			for _, outcome := range insertionErrorOutcomes {
 				m.insertionErrors[insertionErrorKey{eventType: i, errorType: errorType, outcome: outcome}] = atomic.NewUint64(0)
-			}
-		}
-		for _, state := range model.AllEventFilteringProfileState {
-			for _, result := range allEventFilteringResults {
-				m.eventFiltering[eventFilteringEntry{
-					eventType: i,
-					state:     state,
-					result:    result,
-				}] = atomic.NewUint64(0)
 			}
 		}
 	}
@@ -1135,7 +1125,6 @@ func (m *Manager) persistProfileWithOptions(p *profile.Profile, localOnly bool, 
 	}
 	persisted := len(remoteSentVersions) > 0 || (!remoteConfigured && localPersisted)
 	if markSent && enabled && persisted {
-		p.SetHasAlreadyBeenSent()
 		p.MarkVersionsSent(sentVersions)
 	}
 	return errs
@@ -1924,13 +1913,12 @@ func (m *Manager) SendStats() error {
 	}
 
 	// Event filtering metrics
-	for entry, count := range m.eventFiltering {
-		tags := []string{
-			"event_type:" + entry.eventType.String(),
-			entry.state.ToTag(),
-			entry.result.toTag(),
-		}
-		if value := count.Swap(0); value > 0 {
+	for i := range m.eventFiltering {
+		if value := m.eventFiltering[i].Swap(0); value > 0 {
+			tags := []string{
+				"event_type:" + model.EventType(i).String(),
+				model.ProfileAtMaxSize.ToTag(),
+			}
 			if err := m.statsdClient.Count(metrics.MetricSecurityProfileEventFiltering, int64(value), tags, 1.0); err != nil {
 				return err
 			}
@@ -2065,7 +2053,7 @@ func (m *Manager) insertEvent(event *model.Event, imageTag string, hasImageTag b
 	}
 	if !secprof.IsEnabled() {
 		m.excludeEventCgroups(event, cacheEntry, config.ExcludedCgroupProfile)
-		m.incrementEventFilteringStat(event.GetEventType(), model.ProfileAtMaxSize, NA)
+		m.incrementEventFilteringStat(event.GetEventType())
 		return nil, false, false, nil
 	}
 
@@ -2085,7 +2073,7 @@ func (m *Manager) insertEvent(event *model.Event, imageTag string, hasImageTag b
 		secprof.Disable()
 		m.excludeDisabledProfileCgroups(secprof, event, cacheEntry)
 		seclog.Infof("Security profile of %s was stopped because it reached the maximum allowed size of %d.", secprof.GetSelectorStr(), int64(m.config.RuntimeSecurity.SecurityProfileMaxDumpSize()))
-		m.incrementEventFilteringStat(event.GetEventType(), model.ProfileAtMaxSize, NA)
+		m.incrementEventFilteringStat(event.GetEventType())
 		return nil, false, false, nil
 	}
 
@@ -2718,9 +2706,9 @@ func (m *Manager) ensureVersionContext(secprof *profile.Profile, selector cgroup
 	}
 }
 
-func (m *Manager) incrementEventFilteringStat(eventType model.EventType, state model.EventFilteringProfileState, result EventFilteringResult) {
-	if entry, ok := m.eventFiltering[eventFilteringEntry{eventType, state, result}]; ok {
-		entry.Inc()
+func (m *Manager) incrementEventFilteringStat(eventType model.EventType) {
+	if eventType < model.MaxKernelEventType {
+		m.eventFiltering[eventType].Inc()
 	}
 }
 

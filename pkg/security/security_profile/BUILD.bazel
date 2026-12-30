@@ -11,7 +11,6 @@ go_library(
         "manager.go",
         "manager_test_helpers.go",
         "profile_manager.go",
-        "profile_result.go",
         "testing.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/security/security_profile",

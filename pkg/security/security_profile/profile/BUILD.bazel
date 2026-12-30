@@ -34,7 +34,6 @@ go_library(
             "@com_github_datadog_agent_payload_v5//cws/dumpsv1",
             "@com_github_datadog_datadog_go_v5//statsd",
             "@org_golang_google_protobuf//encoding/protojson",
-            "@org_uber_go_atomic//:atomic",
         ],
         "@rules_go//go/platform:linux": [
             "//comp/core/tagger/tags",
@@ -53,7 +52,6 @@ go_library(
             "@com_github_datadog_agent_payload_v5//cws/dumpsv1",
             "@com_github_datadog_datadog_go_v5//statsd",
             "@org_golang_google_protobuf//encoding/protojson",
-            "@org_uber_go_atomic//:atomic",
         ],
         "//conditions:default": [],
     }),

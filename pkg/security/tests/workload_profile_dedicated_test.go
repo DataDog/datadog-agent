@@ -1090,7 +1090,7 @@ func TestWorkloadProfileDedicatedWaitFirstPersistence(t *testing.T) {
 	}, dockerInstance)
 	if p := m.GetProfile(selector); p == nil {
 		t.Fatalf("no profile for %s", image)
-	} else if p.HasAlreadyBeenSent() {
+	} else if p.HasVersionBeenSent("v1") {
 		t.Fatal("the profile shouldn't have been persisted before the explicit persistence")
 	}
 	for _, et := range eventTypes {
@@ -1103,7 +1103,7 @@ func TestWorkloadProfileDedicatedWaitFirstPersistence(t *testing.T) {
 
 	// step 3: the first persistence of the profile opens the anomaly detection
 	m.PersistAllProfiles()
-	if p := m.GetProfile(selector); p == nil || !p.HasAlreadyBeenSent() {
+	if p := m.GetProfile(selector); p == nil || !p.HasVersionBeenSent("v1") {
 		t.Fatalf("the profile of %s should have been marked as sent after its persistence", image)
 	}
 	files, err := os.ReadDir(storageDir)

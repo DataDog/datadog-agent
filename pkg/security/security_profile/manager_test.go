@@ -119,7 +119,7 @@ func TestManager_persistProfile_persistsDisabledState(t *testing.T) {
 
 		require.NoError(t, m.persistProfile(p))
 
-		assert.False(t, p.HasAlreadyBeenSent(), "persisting a disabled profile must not open the send-gated learning window")
+		assert.False(t, p.HasVersionBeenSent("v1"), "persisting a disabled profile must not open the send-gated learning window")
 		filePath := filepath.Join(dir, "disabled."+config.Profile.String())
 		_, err := os.Stat(filePath)
 		require.NoError(t, err, "a disabled profile must be persisted so its state survives a restart")
@@ -145,7 +145,7 @@ func TestManager_persistProfile_persistsDisabledState(t *testing.T) {
 		require.True(t, ok, "the persisted enabled profile should be found on disk")
 		assert.True(t, reloaded.IsEnabled(), "an enabled profile must reload as enabled")
 		assert.False(t, reloaded.ActivityTree.IsEmpty(), "an enabled profile keeps its tree")
-		assert.True(t, p.HasAlreadyBeenSent(), "persisting an enabled profile ends the send-gated learning window")
+		assert.True(t, p.HasVersionBeenSent("v1"), "persisting an enabled profile ends the send-gated learning window")
 	})
 }
 
@@ -353,8 +353,6 @@ func TestManager_shouldSendAnomalyDetection(t *testing.T) {
 		p.MarkVersionsSent(p.VersionRefs("v1"))
 		assert.True(t, m.shouldSendAnomalyDetection(p, "v1", start))
 		assert.False(t, m.shouldSendAnomalyDetection(p, "v2", start), "a send that didn't carry v2 doesn't end its waiting period")
-		p.SetHasAlreadyBeenSent()
-		assert.False(t, m.shouldSendAnomalyDetection(p, "v2", start), "the waiting period of v2 doesn't follow the profile")
 	})
 
 	t.Run("the send of a profile carries the versions that saw an event", func(t *testing.T) {
@@ -835,7 +833,6 @@ func newInsertionTestManager(t testing.TB) (*Manager, *[]*model.Event) {
 		tagResolutionCappedTotal:  atomic.NewUint64(0),
 		resolvedCgroups:           make(map[containerutils.CGroupID]struct{}),
 		localStorage:              localStorage,
-		eventFiltering:            make(map[eventFilteringEntry]*atomic.Uint64),
 		insertionErrors:           make(map[insertionErrorKey]*atomic.Uint64),
 		pendingProfileRemovals:    make(map[cgroupModel.WorkloadSelector]time.Time),
 		sampleCookieMap:           cookieMap,
@@ -1461,7 +1458,7 @@ func TestManager_insertEventIntoProfile_maxSize(t *testing.T) {
 		m.onEventTagsResolved(newTestEvent(model.ExecEventType, "v1", "new"))
 		assert.Empty(t, *anomalies, "a disabled profile shouldn't trigger anomalies")
 		assert.True(t, disabled.ActivityTree.IsEmpty(), "a disabled profile shouldn't learn new activities")
-		assert.Positive(t, m.eventFiltering[eventFilteringEntry{model.ExecEventType, model.ProfileAtMaxSize, NA}].Load())
+		assert.Positive(t, m.eventFiltering[model.ExecEventType].Load())
 	})
 
 	t.Run("tags count toward the max size and disable the profile", func(t *testing.T) {
@@ -2493,7 +2490,7 @@ func TestManager_seedMountsForWorkload_maxSize(t *testing.T) {
 		assert.True(t, p.ActivityTree.IsEmpty(), "a disabled profile drops its activity tree")
 		assert.Empty(t, p.ActivityTree.Mounts)
 		assert.Zero(t, p.ComputeHeapSize())
-		assert.Positive(t, m.eventFiltering[eventFilteringEntry{model.FileOpenEventType, model.ProfileAtMaxSize, NA}].Load())
+		assert.Positive(t, m.eventFiltering[model.FileOpenEventType].Load())
 	})
 
 	t.Run("foreign namespace is not seeded once the base namespace reached the max size", func(t *testing.T) {
@@ -2706,12 +2703,12 @@ func TestManager_Persistence(t *testing.T) {
 		})
 
 		require.Error(t, m.persistProfile(p))
-		assert.False(t, p.HasAlreadyBeenSent(), "profile must not be marked sent when all storage backends fail")
+		assert.False(t, p.HasVersionBeenSent("v1"), "profile must not be marked sent when all storage backends fail")
 
 		remoteHandler.err = nil
 		require.Error(t, m.persistProfile(p))
 		assert.Equal(t, 1, remoteHandler.persisted, "remote storage must still be attempted when local storage fails")
-		assert.True(t, p.HasAlreadyBeenSent(), "periodic persist marks profile sent when at least one backend succeeds")
+		assert.True(t, p.HasVersionBeenSent("v1"), "periodic persist marks profile sent when at least one backend succeeds")
 	})
 
 	t.Run("shutdown flushes local storage without remote upload", func(t *testing.T) {
@@ -2742,7 +2739,7 @@ func TestManager_Persistence(t *testing.T) {
 		_, err = os.Stat(filepath.Join(dir, p.Metadata.Name+"."+config.Profile.String()))
 		require.NoError(t, err)
 		assert.Equal(t, 0, remoteHandler.persisted)
-		assert.False(t, p.HasAlreadyBeenSent())
+		assert.False(t, p.HasVersionBeenSent("v1"))
 	})
 
 	t.Run("concurrent insert, list, and persist", func(t *testing.T) {

@@ -23,7 +23,6 @@ import (
 	"time"
 
 	"github.com/DataDog/datadog-go/v5/statsd"
-	"go.uber.org/atomic"
 
 	"github.com/DataDog/datadog-agent/pkg/security/config"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers"
@@ -145,9 +144,7 @@ type Profile struct {
 	InstancesLock sync.Mutex
 	Instances     []*tags.Workload
 
-	// First has been sent
-	hasAlreadyBeenSent *atomic.Bool
-	isEnabled          bool
+	isEnabled bool
 	// insertingContainerID and insertingCGroupID hold the workload ID of the event
 	// being inserted under p.Mutex so MatchesSelector accepts its process lineage
 	// even if the container or cgroup already exited and is not in Instances.
@@ -215,16 +212,6 @@ func (p *Profile) resetActivityTreeLocked() {
 	if p.treeOpts.differentiateArgs {
 		p.ActivityTree.DifferentiateArgs()
 	}
-}
-
-// HasAlreadyBeenSent returns true if the profile has already been sent
-func (p *Profile) HasAlreadyBeenSent() bool {
-	return p.hasAlreadyBeenSent.Load()
-}
-
-// SetHasAlreadyBeenSent sets the hasAlreadyBeenSent flag to true
-func (p *Profile) SetHasAlreadyBeenSent() {
-	p.hasAlreadyBeenSent.Store(true)
 }
 
 // VersionRef designates one version of the profile: its image tag, and the version context it had when the reference
@@ -352,9 +339,8 @@ func New(opts ...Opts) *Profile {
 		Header: ActivityDumpHeader{
 			DNSNames: utils.NewStringKeys(nil),
 		},
-		hasAlreadyBeenSent: atomic.NewBool(false),
-		versionContexts:    make(map[string]*VersionContext),
-		isEnabled:          true,
+		versionContexts: make(map[string]*VersionContext),
+		isEnabled:       true,
 	}
 
 	for _, opt := range opts {
@@ -456,8 +442,10 @@ func (p *Profile) EncodeImageTagDumps(format config.StorageFormat, onlyEdited bo
 	slices.Sort(imageTags)
 
 	// the encoded tree must hold the invariants
+	var dnsNamesByTag map[uint64]*utils.StringKeys
 	if p.ActivityTree != nil {
 		p.ActivityTree.SyncLastSeen()
+		dnsNamesByTag = p.ActivityTree.DNSNamesByImageTagID()
 	}
 
 	var errs error
@@ -475,10 +463,14 @@ func (p *Profile) EncodeImageTagDumps(format config.StorageFormat, onlyEdited bo
 			errs = errors.Join(errs, fmt.Errorf("couldn't encode the image tag %s of [%s] to %s format: %w", imageTag, p.getSelectorStr(), format, err))
 			continue
 		}
+		var dnsNames *utils.StringKeys
+		if p.ActivityTree != nil {
+			dnsNames = dnsNamesByTag[p.ActivityTree.GetImageTagID(imageTag)]
+		}
 		version := p.versionContexts[imageTag]
 		dumps = append(dumps, ImageTagDump{
 			ImageTag: imageTag,
-			Header:   p.dumpHeaderForImageTagLocked(imageTag, versionTags),
+			Header:   p.dumpHeaderForImageTagLocked(imageTag, versionTags, dnsNames),
 			Data:     data,
 			EditSeq:  version.editSeq,
 			Version:  VersionRef{ImageTag: imageTag, version: version},
@@ -508,12 +500,27 @@ func (p *Profile) RecordVersionEditedLocked(imageTag string) {
 	}
 }
 
-// dumpHeaderForImageTagLocked returns the header of the activity dump of one image tag: the service and the tags of
-// the version plus the instance tags of its currently running instances.
-func (p *Profile) dumpHeaderForImageTagLocked(imageTag string, versionTags []string) ActivityDumpHeader {
+// PopulateHeaderDNSNamesLocked refreshes Header.DNSNames from the current ActivityTree.
+// Callers must hold p's lock.
+func (p *Profile) PopulateHeaderDNSNamesLocked() {
+	if p.ActivityTree != nil {
+		p.Header.DNSNames = p.ActivityTree.AllDNSNames()
+	} else {
+		p.Header.DNSNames = utils.NewStringKeys(nil)
+	}
+}
+
+// dumpHeaderForImageTagLocked returns the header of the activity dump of one image tag: the service, the DNS names
+// observed for that image tag, and the tags of the version plus the instance tags of its currently running instances.
+func (p *Profile) dumpHeaderForImageTagLocked(imageTag string, versionTags []string, dnsNames *utils.StringKeys) ActivityDumpHeader {
 	header := p.Header
 	header.Service = p.serviceForImageTagLocked(imageTag)
 	header.DDTags = strings.Join(versionTags, ",")
+	if dnsNames != nil {
+		header.DNSNames = dnsNames
+	} else {
+		header.DNSNames = utils.NewStringKeys(nil)
+	}
 	return header
 }
 

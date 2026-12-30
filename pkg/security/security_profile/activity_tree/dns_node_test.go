@@ -56,7 +56,7 @@ func dnsTestRoot(t *testing.T) (*ActivityTree, *ProcessNode, uint64) {
 }
 
 func (pn *ProcessNode) insertDNSForTest(evt *model.Event, tree *ActivityTree, tagID uint64) bool {
-	inserted, _ := pn.InsertDNSEvent(evt, tagID, Runtime, tree.Stats, tree.DNSNames)
+	inserted, _ := pn.InsertDNSEvent(evt, tagID, Runtime, tree.Stats)
 	return inserted
 }
 

@@ -17,9 +17,6 @@ const (
 	ProfileAtMaxSize
 )
 
-// AllEventFilteringProfileState is the list of all EventFilteringProfileState
-var AllEventFilteringProfileState = []EventFilteringProfileState{NoProfile, ProfileAtMaxSize}
-
 // String returns the string representation of the EventFilteringProfileState
 func (efr EventFilteringProfileState) String() string {
 	switch efr {
