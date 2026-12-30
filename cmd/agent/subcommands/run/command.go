@@ -16,6 +16,7 @@ import (
 	"os/signal"
 	"runtime"
 	"syscall"
+	"time"
 
 	ddgostatsd "github.com/DataDog/datadog-go/v5/statsd"
 	"github.com/spf13/cobra"
@@ -222,6 +223,10 @@ import (
 	// runtime init routines
 	ddruntime "github.com/DataDog/datadog-agent/pkg/runtime"
 )
+
+// hostnameStartupRetryTimeout covers the kubelet client's attempt about 63s in,
+// and ends before the default liveness probe fails (90s).
+const hostnameStartupRetryTimeout = 70 * time.Second
 
 type cliParams struct {
 	*command.GlobalParams
@@ -461,7 +466,7 @@ func getSharedFxOption() fx.Option {
 			defaultpaths.GetDefaultStreamlogsLogFile(),
 		)),
 		core.Bundle(core.WithSecrets(), core.WithSchema(schemafx.Module())),
-		hostnameimpl.Module(),
+		hostnameimpl.Module(hostnameimpl.WithKubernetesStartupRetry(hostnameStartupRetryTimeout)),
 		flareprofiler.Module(),
 		fx.Provide(func(cfg config.Component) flaretypes.Provider {
 			provider := &hostSbom.FlareProvider{

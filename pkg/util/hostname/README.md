@@ -5,6 +5,9 @@ host in the backend. It must be consistent between agent restart and unique to t
 
 The hostname is cached for the entire life span of the Agent.
 
+In a Kubernetes pod, the core Agent retries a failed first lookup for up to 70 seconds before giving up, because on a
+new node it can start before the kubelet can be queried. The retry is in `comp/core/hostname/hostnameimpl`.
+
 ## Get
 
 `Get` will return the hostname detected and `GetWithProvider` will return the hostname with the provider used to fetch

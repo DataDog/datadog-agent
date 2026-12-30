@@ -1,0 +1,14 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    On Kubernetes, the Agent now retries for up to 70 seconds at startup when it
+    cannot determine its hostname, instead of exiting. This avoids container
+    restarts on new nodes, where the Agent can start before the kubelet has a
+    serving certificate.
