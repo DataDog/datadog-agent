@@ -82,7 +82,9 @@ ensure_sshd() {
 }
 
 # Kill CI sessions by process group (a session shares one group), plus
-# orphans matching the build tree. Never fork svmon on this path.
+# orphans matching the build tree. Session groups are remembered until
+# recovery: a surviving child can outlive both patterns once its wrapper
+# is dead, but it keeps the group. Never fork svmon on this path.
 preempt() {
     sig=$1
     fps=$2
@@ -91,9 +93,19 @@ preempt() {
     # Snapshot first so the greps below never match themselves.
     psef=$(ps -ef)
 
-    echo "$psef" | grep -E "$SESSION_PATTERN" | awk '{print $2}' | while read -r p; do
+    for pgid in $TARGETS; do
+        kill -0 -"$pgid" 2>/dev/null || continue
+        if [ "$DRYRUN" = 1 ]; then
+            log "  dryrun: kill -$sig -$pgid (remembered group)"
+        else
+            kill -"$sig" -"$pgid" 2>/dev/null
+        fi
+    done
+
+    for p in $(echo "$psef" | grep -E "$SESSION_PATTERN" | awk '{print $2}'); do
         pgid=$(ps -o pgid= -p "$p" 2>/dev/null | tr -d ' ')
         [ -n "$pgid" ] || continue
+        TARGETS="$TARGETS $pgid"
         if [ "$DRYRUN" = 1 ]; then
             log "  dryrun: kill -$sig -$pgid (session pid $p)"
         else
@@ -111,6 +123,7 @@ preempt() {
 }
 
 ARMED=1
+TARGETS=""
 log "aixwatch started (pid $$, warn=$WARN pages, force=$FORCE pages, dryrun=$DRYRUN)"
 
 while :; do
@@ -127,11 +140,6 @@ while :; do
             f=
         fi
     fi
-    if [ "$DANGER_TRIP" = 1 ]; then
-        warn "SIGDANGER received (free_ps=${f:-unreadable})"
-        DANGER_TRIP=0
-    fi
-
     if [ -n "$f" ]; then
         # KILL below FORCE; between FORCE and WARN, TERM once then KILL if
         # the dip persists a heartbeat; at or above WARN, re-armed.
@@ -148,6 +156,7 @@ while :; do
         elif [ "$ARMED" = 0 ]; then
             log "recovered (free_ps=$f) - rearming"
             ARMED=1
+            TARGETS=""
         fi
     fi
 
@@ -156,6 +165,15 @@ while :; do
     if [ -z "${_sshd_pid:-}" ] || ! kill -0 "$_sshd_pid" 2>/dev/null; then
         ensure_sshd &
         _sshd_pid=$!
+    fi
+
+    # Consume SIGDANGER at the end, not the top: one arriving since the
+    # last sleep may postdate this sample, so resample immediately instead
+    # of acting on stale data or sleeping through it.
+    if [ "$DANGER_TRIP" = 1 ]; then
+        warn "SIGDANGER received (free_ps=${f:-unreadable})"
+        DANGER_TRIP=0
+        continue
     fi
 
     # wait wakes early (>128) on a trapped signal, so SIGDANGER interrupts
