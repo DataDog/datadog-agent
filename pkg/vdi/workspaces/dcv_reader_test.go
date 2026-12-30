@@ -92,6 +92,10 @@ func TestValidDCVChunk(t *testing.T) {
 			*c.Lines[0].Record = dcvLinkRecord
 			c.Lines[0].Record.ConnectionID = 260
 		}},
+		{"link with a private-shaped session ID", func(c *DCVLogChunk) {
+			*c.Lines[0].Record = dcvLinkRecord
+			c.Lines[0].Record.DCVSessionID = "192.0.2.42"
+		}},
 		{"link without Windows session", func(c *DCVLogChunk) {
 			*c.Lines[0].Record = dcvLinkRecord
 			c.Lines[0].Record.WindowsSessionID = 0
@@ -150,6 +154,7 @@ func TestServeDCVRead(t *testing.T) {
 				require.Equal(t, int64(len(log)), chunk.Consumed)
 				require.Zero(t, chunk.Pending)
 				require.Contains(t, response.Body.String(), `"WindowsSessionID":2`)
+				require.NotContains(t, response.Body.String(), dcvBindingTime)
 				want := make([]DCVLine, 0, 6)
 				for _, record := range []DCVRecord{dcvLinkRecord, dcvAccepted[2].want, dcvPersonalConnectRecord, dcvPersonalDisconnectRecord, dcvPersonalReconnectRecord} {
 					record.Time = ""

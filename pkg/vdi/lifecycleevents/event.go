@@ -88,6 +88,11 @@ type DCV struct {
 	ConnectionID     string `json:"connection_id,omitempty"`
 }
 
+// ValidateSessionID checks a required DCV session ID before retaining a link.
+func (d DCV) ValidateSessionID() error {
+	return validateToken("dcv.session_id", d.SessionID, true)
+}
+
 // User is emitted only when the caller verifies it belongs to the interactive Windows session.
 type User struct {
 	Name     string `json:"name,omitempty"`
@@ -191,8 +196,10 @@ func (e Event) Validate() error {
 		}
 	}
 	if e.DCV != nil {
-		if err := validateToken("dcv.session_id", e.DCV.SessionID, e.ConnectionFields == nil); err != nil {
-			return err
+		if e.ConnectionFields == nil || e.DCV.SessionID != "" {
+			if err := e.DCV.ValidateSessionID(); err != nil {
+				return err
+			}
 		}
 		if e.ConnectionFields == nil && (e.DCV.ConnectionID != "" || e.DCV.SessionCreatedAt != nil) {
 			return errors.New("session events can only carry dcv.session_id")

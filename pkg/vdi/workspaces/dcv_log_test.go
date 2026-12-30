@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -26,8 +27,9 @@ const (
 
 // Synthetic DCV lines: reference literals and spacing, placeholder values only.
 var (
+	dcvBindingTime   = fixtureBoot.Add(2*time.Second + 125*time.Millisecond).In(time.Local).Format(dcvLogTimeLayout)
 	dcvOldConnect    = "2026-01-15 08:00:01,125000 [  1000:2000  ] 25352 INFO  session-manager - Client 3 (user: DCV-USER-PLACEHOLDER) connected to session with ID " + dcvSession + " [connection: '" + dcvOldValue + "']"
-	dcvBindingLine   = "2026-01-15 08:00:02,125000 [  1000:2000  ] 25352 INFO  agentlauncher - Agent of session '" + dcvSession + "' launched (mode: 'user', user: 'WINDOWS-USER-PLACEHOLDER', windows-session-id: 2, pid: 3001)"
+	dcvBindingLine   = dcvBindingTime + " [  1000:2000  ] 25352 INFO  agentlauncher - Agent of session '" + dcvSession + "' launched (mode: 'user', user: 'WINDOWS-USER-PLACEHOLDER', windows-session-id: 2, pid: 3001)"
 	dcvOldDisconnect = "2026-01-15 08:00:03,125000 [  1000:2000  ] 25352 INFO  session-manager - Client 3 (user: DCV-USER-PLACEHOLDER) disconnected from session with ID " + dcvSession + " with reason no-error [connection: '" + dcvOldValue + "']"
 	dcvNewConnect    = "2026-01-15 08:00:04,125000 [  1000:2000  ] 25352 INFO  session-manager - Client 7 (user: dcv-user-part-a:192.0.2.10) connected to session with ID " + dcvSession + " [connection: '" + dcvNewValue + "']"
 	dcvNewDisconnect = "2026-01-15 08:00:05,125000 [  1000:2000  ] 25352 INFO  session-manager - Client 7 (user: dcv-user-part-a:192.0.2.10) disconnected from session with ID " + dcvSession + " with reason no-error [connection: '" + dcvNewValue + "']"
@@ -40,7 +42,7 @@ var (
 	dcvUnknownClient      = strings.Replace(dcvOldConnect, "connected to session", "authenticated for session", 1)
 
 	dcvSystemBindingLine = strings.Replace(strings.Replace(dcvBindingLine, "mode: 'user'", "mode: 'system'", 1), "WINDOWS-USER-PLACEHOLDER", "SYSTEM", 1)
-	dcvLinkRecord        = DCVRecord{Kind: DCVLinked, Time: "2026-01-15 08:00:02,125000", DCVSessionID: dcvSession, WindowsSessionID: 2}
+	dcvLinkRecord        = DCVRecord{Kind: DCVLinked, Time: dcvBindingTime, DCVSessionID: dcvSession, WindowsSessionID: 2, BindingAt: fixtureBoot.UnixMilli() + 2125}
 
 	dcvPersonalConnectRecord    = DCVRecord{Kind: DCVConnected, Time: "2026-01-15 08:00:06,125000", DCVSessionID: "console", ConnectionID: 260, ConnectionKey: uid("", dcvPersonalValue)}
 	dcvPersonalDisconnectRecord = DCVRecord{Kind: DCVDisconnected, Time: "2026-01-15 08:00:07,125000", DCVSessionID: "console", ConnectionID: 260, ConnectionKey: uid("", dcvPersonalValue)}
@@ -65,7 +67,7 @@ var dcvAccepted = []struct {
 	{"Personal disconnect", dcvPersonalDisconnect, dcvPersonalDisconnectRecord},
 	{"Personal reconnect", dcvPersonalReconnect, dcvPersonalReconnectRecord},
 	{"interactive binding", dcvBindingLine, dcvLinkRecord},
-	{"Personal binding", strings.Replace(strings.Replace(dcvBindingLine, dcvSession, "console", 1), "25352", "25353", 1), DCVRecord{Kind: DCVLinked, Time: "2026-01-15 08:00:02,125000", DCVSessionID: "console", WindowsSessionID: 2}},
+	{"Personal binding", strings.Replace(strings.Replace(dcvBindingLine, dcvSession, "console", 1), "25352", "25353", 1), DCVRecord{Kind: DCVLinked, Time: dcvBindingTime, DCVSessionID: "console", WindowsSessionID: 2, BindingAt: fixtureBoot.UnixMilli() + 2125}},
 }
 
 var dcvRejected = []struct {
@@ -82,6 +84,8 @@ var dcvRejected = []struct {
 	{"trailing text", dcvOldConnect + " DCV-USER-PLACEHOLDER", errInvalidDCVRecord},
 	{"client ID overflow", strings.Replace(dcvOldConnect, "Client 3 ", "Client 18446744073709551616 ", 1), errInvalidDCVRecord},
 	{"closing parenthesis in user", strings.Replace(dcvOldConnect, "DCV-USER-PLACEHOLDER", "DCV)-USER-PLACEHOLDER", 1), errInvalidDCVRecord},
+	{"invalid binding time", strings.Replace(dcvBindingLine, dcvBindingTime, "2026-02-31 08:00:02,125000", 1), errInvalidDCVRecord},
+	{"private-shaped binding ID", strings.Replace(dcvBindingLine, dcvSession, "192.0.2.42", 1), errInvalidDCVRecord},
 	{"missing binding PID", strings.Replace(dcvBindingLine, ", pid: 3001", "", 1), errInvalidDCVRecord},
 	{"Windows session ID overflow", strings.Replace(dcvBindingLine, "windows-session-id: 2", "windows-session-id: 4294967296", 1), errInvalidDCVRecord},
 	{"carriage return inside line", strings.Replace(dcvOldConnect, "DCV-USER", "DCV-\rUSER", 1), errInvalidDCVRecord},

@@ -77,11 +77,19 @@ type dcvState struct {
 type dcvLink struct {
 	SessionID  string `json:"session_id"`
 	ObservedAt int64  `json:"observed_at"`
+	BindingAt  int64  `json:"binding_at,omitempty"`
+}
+
+func (l dcvLink) validFor(startedAt int64) bool {
+	return l.BindingAt > 0 && freshDCVLink(l.BindingAt, l.ObservedAt) &&
+		freshDCVLink(startedAt, l.BindingAt) && freshDCVLink(startedAt, l.ObservedAt) &&
+		(lifecycleevents.DCV{SessionID: l.SessionID}).ValidateSessionID() == nil
 }
 
 type dcvConnection struct {
-	Connected bool   `json:"connected,omitempty"`
-	Seq       uint64 `json:"seq"`
+	Connected         bool   `json:"connected,omitempty"`
+	Seq               uint64 `json:"seq"`
+	WindowsSessionUID string `json:"windows_session_uid,omitempty"`
 }
 
 func (s *dcvState) valid() bool {
@@ -110,9 +118,10 @@ func validDCVRecord(r DCVRecord) bool {
 	}
 	switch r.Kind {
 	case DCVConnected, DCVDisconnected:
-		return r.WindowsSessionID == 0 && dcvConnectionKey.MatchString(r.ConnectionKey)
+		return r.WindowsSessionID == 0 && r.BindingAt == 0 && dcvConnectionKey.MatchString(r.ConnectionKey)
 	case DCVLinked:
-		return r.WindowsSessionID != 0 && r.ConnectionID == 0 && r.ConnectionKey == ""
+		return r.WindowsSessionID != 0 && r.ConnectionID == 0 && r.ConnectionKey == "" &&
+			(lifecycleevents.DCV{SessionID: r.DCVSessionID}).ValidateSessionID() == nil
 	default:
 		return false
 	}
@@ -244,16 +253,20 @@ func (t *Tracker) applyDCVLine(st *dcvState, line DCVLine, enqueue func(lifecycl
 func (t *Tracker) linkDCV(st *dcvState, rec DCVRecord) (lifecycleevents.Event, bool) {
 	id := rec.WindowsSessionID
 	s, open := t.state.Open[id]
-	if open && s.DCVSessionID == rec.DCVSessionID {
+	if s.DCVLink != nil && s.DCVLink.SessionID == rec.DCVSessionID {
 		return lifecycleevents.Event{}, false
 	}
 	observedAt := t.now().UnixMilli()
-	if !open || s.Partial || s.DCVSessionID != "" || !freshDCVLink(*s.StartedAt, observedAt) {
-		st.holdDCVLink(id, dcvLink{SessionID: rec.DCVSessionID, ObservedAt: observedAt})
+	if rec.BindingAt <= 0 || !freshDCVLink(rec.BindingAt, observedAt) {
+		return lifecycleevents.Event{}, false
+	}
+	link := dcvLink{SessionID: rec.DCVSessionID, ObservedAt: observedAt, BindingAt: rec.BindingAt}
+	if !open || s.Partial || s.DCVLink != nil || !link.validFor(*s.StartedAt) {
+		st.holdDCVLink(id, link)
 		return lifecycleevents.Event{}, false
 	}
 	delete(st.Links, id)
-	s.DCVSessionID = rec.DCVSessionID
+	s.DCVLink = &link
 	t.state.Open[id] = s
 	const eventType = "session.active"
 	return lifecycleevents.Event{
@@ -291,21 +304,21 @@ func (st *dcvState) holdDCVLink(id uint32, link dcvLink) {
 	st.Links[id] = link
 }
 
-func (t *Tracker) takeDCVLink(id uint32, startedAt int64) string {
+func (t *Tracker) takeDCVLink(id uint32, startedAt int64) *dcvLink {
 	if st := t.state.DCV; st != nil {
 		link, found := st.Links[id]
 		delete(st.Links, id)
-		if found && freshDCVLink(startedAt, link.ObservedAt) {
-			return link.SessionID
+		if found && link.validFor(startedAt) {
+			return &link
 		}
 	}
-	return ""
+	return nil
 }
 
 func (t *Tracker) linkedWindowsSession(dcvID string) string {
 	var uid string
 	for _, s := range t.state.Open {
-		if !s.Partial && s.DCVSessionID == dcvID {
+		if !s.Partial && s.DCVLink != nil && s.DCVLink.SessionID == dcvID {
 			if uid != "" {
 				return ""
 			}
@@ -326,8 +339,12 @@ func (t *Tracker) dcvEvent(st *dcvState, rec DCVRecord, poll *DCVPoll) (lifecycl
 	if st.Connections == nil {
 		st.Connections = make(map[string]dcvConnection)
 	}
+	windowsSessionUID := c.WindowsSessionUID
+	if connected {
+		windowsSessionUID = t.linkedWindowsSession(rec.DCVSessionID)
+	}
 	st.Seq++
-	st.Connections[connectionUID] = dcvConnection{Connected: connected, Seq: st.Seq}
+	st.Connections[connectionUID] = dcvConnection{Connected: connected, Seq: st.Seq, WindowsSessionUID: windowsSessionUID}
 	if len(st.Connections) > maxDCVConnections {
 		oldest := connectionUID
 		for key, entry := range st.Connections {
@@ -354,7 +371,7 @@ func (t *Tracker) dcvEvent(st *dcvState, rec DCVRecord, poll *DCVPoll) (lifecycl
 		SessionUID:  uid("ses_", st.Incarnation, t.bootUID, "dcv", rec.DCVSessionID),
 		ConnectionFields: &lifecycleevents.ConnectionFields{
 			ConnectionUID:     connectionUID,
-			WindowsSessionUID: t.linkedWindowsSession(rec.DCVSessionID),
+			WindowsSessionUID: windowsSessionUID,
 		},
 		DCV:    &lifecycleevents.DCV{SessionID: rec.DCVSessionID, ConnectionID: connectionID},
 		Action: action,

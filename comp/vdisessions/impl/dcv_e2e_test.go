@@ -39,8 +39,9 @@ func fixtureDCVConnectionLine(build int, session, prefix string, id int, reason 
 	return fmt.Sprintf("2026-01-15 08:00:01,125000 [  1000:2000  ] %d INFO  session-manager - Client %d (user: RAW-USER-FIXTURE) %s [connection: '%s-00000000-0000-4000-8000-%012x']\n", build, id, action, prefix, id)
 }
 
-func fixtureDCVBinding(id uint32) string {
-	return fmt.Sprintf("2026-01-15 08:00:02,125000 [  1000:2000  ] 25352 INFO  agentlauncher - Agent of session '%s' launched (mode: 'user', user: 'RAW-USER-FIXTURE', windows-session-id: %d, pid: 3001)\n", fixtureDCVSession, id)
+func fixtureDCVBinding(id uint32, at time.Time) string {
+	stamp := at.In(time.Local).Format("2006-01-02 15:04:05,000000")
+	return fmt.Sprintf("%s [  1000:2000  ] 25352 INFO  agentlauncher - Agent of session '%s' launched (mode: 'user', user: 'RAW-USER-FIXTURE', windows-session-id: %d, pid: 3001)\n", stamp, fixtureDCVSession, id)
 }
 
 type fixtureDCVInput struct {
@@ -112,7 +113,7 @@ func TestDCVConnectionEventsThroughSystemProbe(t *testing.T) {
 
 	require.Empty(t, poll())
 	apply(workspaces.Logon, 7, 1)
-	input.log += fixtureDCVConnection(3, true) + fixtureDCVBinding(7) + fixtureDCVConnection(3, false)
+	input.log += fixtureDCVConnection(3, true) + fixtureDCVBinding(7, boot.Add(2*time.Second+125*time.Millisecond)) + fixtureDCVConnection(3, false)
 	require.Empty(t, poll())
 	require.Len(t, events, 4)
 	require.Nil(t, events[1].User)
@@ -121,7 +122,7 @@ func TestDCVConnectionEventsThroughSystemProbe(t *testing.T) {
 	require.Equal(t, events[0].SessionUID, events[2].SessionUID)
 	require.Equal(t, &lifecycleevents.DCV{SessionID: fixtureDCVSession}, events[2].DCV)
 	require.Nil(t, events[2].User)
-	require.Equal(t, events[0].SessionUID, events[3].WindowsSessionUID)
+	require.Empty(t, events[3].WindowsSessionUID)
 	require.Equal(t, events[1].SessionUID, events[3].SessionUID)
 
 	checkpoint, err := tracker.Checkpoint()
@@ -151,7 +152,7 @@ func TestDCVConnectionEventsThroughSystemProbe(t *testing.T) {
 	require.Empty(t, poll())
 	require.Len(t, events, 6)
 	require.NotNil(t, events[0].User)
-	for _, ev := range events[3:] {
+	for _, ev := range events[4:] {
 		require.Nil(t, ev.User)
 		require.Equal(t, events[0].SessionUID, ev.WindowsSessionUID)
 		require.NotEqual(t, events[0].SessionUID, ev.SessionUID)
@@ -170,7 +171,7 @@ func TestDCVConnectionEventsThroughSystemProbe(t *testing.T) {
 	require.Len(t, events, 7)
 
 	apply(workspaces.Logon, 8, 3)
-	input.file, input.log = "rotated-fixture-log", fixtureDCVBinding(8)+fixtureDCVConnection(9, true)
+	input.file, input.log = "rotated-fixture-log", fixtureDCVBinding(8, boot.Add(4*time.Second))+fixtureDCVConnection(9, true)
 	require.Equal(t, workspaces.DCVPoll{Rotated: true}, poll())
 	require.Len(t, events, 8)
 	require.Empty(t, poll())

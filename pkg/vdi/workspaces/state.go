@@ -43,7 +43,8 @@ type lifetime struct {
 	Partial         bool   `json:"partial,omitempty"`
 	UserName        string `json:"user_name,omitempty"`
 	UserDomain      string `json:"user_domain,omitempty"`
-	DCVSessionID    string `json:"dcv_session_id,omitempty"`
+
+	DCVLink *dcvLink `json:"dcv_link,omitempty"`
 }
 
 // Restore restores a checkpoint, or creates an identity for an empty cache.
@@ -75,8 +76,15 @@ func Restore(raw string, boot time.Time, serviceAccount string, now func() time.
 			state.BootTimes = state.BootTimes[:2]
 		}
 	}
-	if state.DCV != nil && state.DCV.Incarnation == "" {
-		state.DCV.Incarnation = state.Incarnation
+	if state.DCV != nil {
+		if state.DCV.Incarnation == "" {
+			state.DCV.Incarnation = state.Incarnation
+		}
+		for id, link := range state.DCV.Links {
+			if link.BindingAt <= 0 || (lifecycleevents.DCV{SessionID: link.SessionID}).ValidateSessionID() != nil {
+				delete(state.DCV.Links, id)
+			}
+		}
 	}
 	if state.Open == nil {
 		state.Open = make(map[uint32]lifetime)
@@ -89,13 +97,13 @@ func Restore(raw string, boot time.Time, serviceAccount string, now func() time.
 		if eligibleAccount(user, serviceAccount).Name == "" {
 			s.UserName, s.UserDomain = "", ""
 		}
-		if s.Partial || !dcvSessionID.MatchString(s.DCVSessionID) {
-			s.DCVSessionID = ""
+		if s.DCVLink != nil && (s.Partial || !s.DCVLink.validFor(*s.StartedAt)) {
+			s.DCVLink = nil
 		}
 		state.Open[id] = s
 	}
 	for id, s := range state.Closed {
-		s.UserName, s.UserDomain, s.DCVSessionID = "", "", ""
+		s.UserName, s.UserDomain, s.DCVLink = "", "", nil
 		state.Closed[id] = s
 	}
 	return &Tracker{

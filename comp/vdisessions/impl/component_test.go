@@ -32,6 +32,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/persistentcache"
 	evtapi "github.com/DataDog/datadog-agent/pkg/util/winutil/eventlog/api"
 	eventlogtest "github.com/DataDog/datadog-agent/pkg/util/winutil/eventlog/test"
+	"github.com/DataDog/datadog-agent/pkg/vdi/lifecycleevents"
 	"github.com/DataDog/datadog-agent/pkg/vdi/workspaces"
 )
 
@@ -254,15 +255,40 @@ func testDCVPollerCheckpoint(t *testing.T, enabled bool) {
 			Config: cfg, Lc: &lc,
 			EventPlatform: testPlatform{fwd}, Hostname: testHostname{}, Log: &testLog{},
 		}
-		boot := func() (uint64, error) { return uint64(time.Date(2026, 1, 15, 8, 0, 0, 0, time.UTC).Unix()), nil }
+		fixtureBoot := time.Date(2026, 1, 15, 8, 0, 0, 0, time.UTC)
+		boot := func() (uint64, error) { return uint64(fixtureBoot.Unix()), nil }
 		account := func() (string, error) { return ".\\ddagentuser", nil }
+		if !enabled {
+			seed, err := workspaces.Restore("", fixtureBoot, "", func() time.Time { return fixtureBoot.Add(time.Minute) })
+			require.NoError(t, err)
+			enqueue := func(lifecycleevents.Event) error { return nil }
+			_, err = seed.Process(workspaces.Observation{
+				Kind: workspaces.Logon, RecordID: 1, WindowsSessionID: 7, OccurredAt: fixtureBoot.Add(time.Second).UnixMilli(),
+			}, enqueue)
+			require.NoError(t, err)
+			log := &fixtureDCVInput{file: "fixture-log"}
+			_, err = seed.PollDCV(log, enqueue)
+			require.NoError(t, err)
+			log.log = fixtureDCVBinding(7, fixtureBoot.Add(2*time.Second)) + fixtureDCVBinding(8, fixtureBoot.Add(3*time.Second))
+			_, err = seed.PollDCV(log, enqueue)
+			require.NoError(t, err)
+			checkpoint, err := seed.Checkpoint()
+			require.NoError(t, err)
+			require.NoError(t, persistentcache.WriteAtomic(stateKey, checkpoint))
+		}
 		visited := make(chan error, 1)
 		source := func(ctx context.Context, visit func([]byte) error, _ func(), _ streamProgress) {
-			visited <- visit([]byte(`<Event><System>
+			xml := `<Event><System>
 <Provider Name="Microsoft-Windows-TerminalServices-LocalSessionManager"/>
 <EventID>21</EventID><EventRecordID>1</EventRecordID>
 <TimeCreated SystemTime="2026-01-15T08:00:01Z"/>
-</System><UserData><EventXML><User>EXAMPLE\fixture-user</User><SessionID>7</SessionID></EventXML></UserData></Event>`))
+</System><UserData><EventXML><User>EXAMPLE\fixture-user</User><SessionID>7</SessionID></EventXML></UserData></Event>`
+			if !enabled {
+				end := strings.NewReplacer("<EventID>21", "<EventID>23", "<EventRecordID>1", "<EventRecordID>2", "08:00:01Z", "08:00:02Z").Replace(xml)
+				visited <- visit([]byte(end))
+				xml = strings.NewReplacer("<EventRecordID>1", "<EventRecordID>3", "<SessionID>7", "<SessionID>8", "08:00:01Z", "08:00:02Z").Replace(xml)
+			}
+			visited <- visit([]byte(xml))
 			<-ctx.Done()
 		}
 		input := &fixtureDCVInput{file: "fixture-log"}
@@ -271,21 +297,29 @@ func testDCVPollerCheckpoint(t *testing.T, enabled bool) {
 		require.NoError(t, lc[0].OnStart(t.Context()))
 		defer func() { require.NoError(t, lc[0].OnStop(t.Context())) }()
 		require.NoError(t, <-visited)
+		if !enabled {
+			require.NoError(t, <-visited)
+		}
 		synctest.Wait()
-		input.log = fixtureDCVBinding(7) + fixtureDCVConnection(3, true)
+		input.log = fixtureDCVBinding(7, fixtureBoot.Add(2*time.Second)) + fixtureDCVConnection(3, true)
 		<-time.After(10 * time.Second)
 		synctest.Wait()
 
 		checkpoint, err := persistentcache.Read(stateKey)
 		require.NoError(t, err)
-		require.Contains(t, checkpoint, `"last_record":1`)
 		msgs := fwd.Purge()[eventplatform.EventTypeEventManagement]
 		if !enabled {
 			require.Zero(t, input.requests)
+			require.Contains(t, checkpoint, `"last_record":3`)
 			require.NotContains(t, checkpoint, `"dcv":`)
-			require.Len(t, msgs, 1)
+			require.NotContains(t, checkpoint, `"dcv_link":`)
+			require.Len(t, msgs, 2)
+			for _, msg := range msgs {
+				require.NotContains(t, string(msg.GetContent()), `"dcv":`)
+			}
 			return
 		}
+		require.Contains(t, checkpoint, `"last_record":1`)
 		require.Equal(t, 2, input.requests)
 		require.Contains(t, checkpoint, fmt.Sprintf(`"offset":%d`, len(input.log)))
 		require.Len(t, msgs, 2)

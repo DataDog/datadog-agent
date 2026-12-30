@@ -22,12 +22,21 @@ type Tracker struct {
 	now     func() time.Time
 }
 
+// ClearDCV discards cached DCV state before processing observations with DCV disabled.
+func (t *Tracker) ClearDCV() {
+	t.state.DCV = nil
+	for id, s := range t.state.Open {
+		s.DCVLink = nil
+		t.state.Open[id] = s
+	}
+}
+
 // MarkGap clears cached connection state, accounts, and links because a gap can hide session ID reuse.
 func (t *Tracker) MarkGap() {
 	for id, s := range t.state.Open {
 		s.Partial = true
 		s.State = "unknown"
-		s.UserName, s.UserDomain, s.DCVSessionID = "", "", ""
+		s.UserName, s.UserDomain, s.DCVLink = "", "", nil
 		t.state.Open[id] = s
 	}
 }
@@ -62,7 +71,7 @@ func (t *Tracker) Process(o Observation, enqueue func(lifecycleevents.Event) err
 	if err := enqueue(event); err != nil {
 		if s, ok := t.state.Open[o.WindowsSessionID]; ok {
 			s.Partial = true
-			s.DCVSessionID = ""
+			s.DCVLink = nil
 			t.state.Open[o.WindowsSessionID] = s
 		}
 		return event.EventType, err
@@ -108,7 +117,7 @@ func (t *Tracker) apply(o Observation) (lifecycleevents.Event, bool) {
 	var fields lifecycleevents.SessionFields
 	if open && (o.Kind == Disconnect || o.Kind == Reconnect || o.Kind == Logoff) && o.Account.Name != "" &&
 		(!strings.EqualFold(s.UserName, o.Account.Name) || !strings.EqualFold(s.UserDomain, o.Account.Domain)) {
-		s.UserName, s.UserDomain, s.DCVSessionID = "", "", ""
+		s.UserName, s.UserDomain, s.DCVLink = "", "", nil
 	}
 	switch o.Kind {
 	case Logon:
@@ -118,7 +127,7 @@ func (t *Tracker) apply(o Observation) (lifecycleevents.Event, bool) {
 		delete(t.state.Closed, id)
 		s = lifetime{UID: t.sessionUID(o), StartedAt: &o.OccurredAt, State: "unknown"}
 		s.UserName, s.UserDomain = o.Account.Name, o.Account.Domain
-		s.DCVSessionID = t.takeDCVLink(id, o.OccurredAt)
+		s.DCVLink = t.takeDCVLink(id, o.OccurredAt)
 		eventType, action = "session.started", lifecycleevents.ActionSignedIn
 	case Disconnect, Reconnect:
 		if !open {
@@ -158,14 +167,14 @@ func (t *Tracker) apply(o Observation) (lifecycleevents.Event, bool) {
 		user = &lifecycleevents.User{Name: s.UserName, Domain: s.UserDomain, Verified: true}
 	}
 	var dcv *lifecycleevents.DCV
-	if s.DCVSessionID != "" {
-		dcv = &lifecycleevents.DCV{SessionID: s.DCVSessionID}
+	if s.DCVLink != nil {
+		dcv = &lifecycleevents.DCV{SessionID: s.DCVLink.SessionID}
 	}
 	s.LastTime = max(s.LastTime, o.OccurredAt)
 	s.Record = o.RecordID
 	if o.Kind == Logoff {
 		delete(t.state.Open, id)
-		s.UserName, s.UserDomain, s.DCVSessionID = "", "", ""
+		s.UserName, s.UserDomain, s.DCVLink = "", "", nil
 		keepNewest(t.state.Closed, id, s)
 	} else {
 		keepNewest(t.state.Open, id, s)

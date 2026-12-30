@@ -150,6 +150,9 @@ func run(ctx context.Context, reqs Requires, product string, bootTime func() (ui
 		reqs.Log.Warn("WorkSpaces lifecycle events: invalid checkpoint")
 		return
 	}
+	if dcv == nil {
+		tracker.ClearDCV()
+	}
 	lastSaved := cached
 	save := func() error {
 		data, err := tracker.Checkpoint()

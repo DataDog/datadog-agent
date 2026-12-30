@@ -10,7 +10,10 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
+
+	"github.com/DataDog/datadog-agent/pkg/vdi/lifecycleevents"
 )
 
 // DCVRecordKind is a supported Amazon DCV server.log record.
@@ -32,6 +35,7 @@ type DCVRecord struct {
 	ConnectionKey string // digest of the opaque connection value, which never leaves system-probe
 	// WindowsSessionID is set only on a link record; no account is retained.
 	WindowsSessionID uint32 `json:",omitempty"`
+	BindingAt        int64  `json:"binding_at,omitempty"`
 }
 
 var (
@@ -44,6 +48,7 @@ const (
 	maxDCVLineLength = 4096
 	maxDCVIDLength   = 128
 	dcvBuildPattern  = `[0-9]{1,10}`
+	dcvLogTimeLayout = "2006-01-02 15:04:05,000000"
 	dcvClientPart    = `^Client ([0-9]+) \(user: [^()\r\n]+\) `
 )
 
@@ -118,5 +123,10 @@ func parseDCVLink(at, msg string) (DCVRecord, error) {
 	if id == 0 {
 		return DCVRecord{}, ErrIgnoredDCVRecord
 	}
-	return DCVRecord{Kind: DCVLinked, Time: at, DCVSessionID: m[1], WindowsSessionID: uint32(id)}, nil
+	// DCV and the Agent share the host's local clock. Pilot log clock format is unverified.
+	binding, err := time.ParseInLocation(dcvLogTimeLayout, at, time.Local)
+	if err != nil || (lifecycleevents.DCV{SessionID: m[1]}).ValidateSessionID() != nil {
+		return DCVRecord{}, errInvalidDCVRecord
+	}
+	return DCVRecord{Kind: DCVLinked, Time: at, DCVSessionID: m[1], WindowsSessionID: uint32(id), BindingAt: binding.UnixMilli()}, nil
 }
