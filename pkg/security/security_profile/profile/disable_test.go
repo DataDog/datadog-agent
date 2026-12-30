@@ -24,7 +24,7 @@ import (
 )
 
 // processNodes returns n flat root process nodes. They are intentionally minimal: the
-// max-size safeguard reacts to node counts (via ApproximateSize) once stats are computed,
+// max-size safeguard reacts to tree heap size (via HeapSize) once stats are computed,
 // so the exact per-node content doesn't matter here.
 func processNodes(n int) []*activity_tree.ProcessNode {
 	nodes := make([]*activity_tree.ProcessNode, 0, n)

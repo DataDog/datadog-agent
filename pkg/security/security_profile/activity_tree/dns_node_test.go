@@ -391,7 +391,7 @@ func TestDNSRequestNodeBaseRoundTrip(t *testing.T) {
 	node.Requests[0].RecordWithTimestamps(1, time.Unix(100, 0), time.Unix(100, 0))
 	node.Requests[1].RecordWithTimestamps(1, time.Unix(300, 0), time.Unix(300, 0))
 	node.Requests[1].RecordWithTimestamps(2, time.Unix(500, 0), time.Unix(500, 0))
-	node.Requests[1].RecordAnomalySent(time.Unix(400, 0))
+	node.Requests[1].RecordAnomalySentForImageTag(1, time.Unix(400, 0))
 
 	tags := map[uint64]string{1: "7.2", 2: "7.4"}
 	ids := map[string]uint64{"7.2": 1, "7.4": 2}

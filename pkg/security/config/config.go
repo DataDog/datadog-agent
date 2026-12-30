@@ -392,7 +392,7 @@ type RuntimeSecurityConfig struct {
 	// default_value: false
 	EventSamplingDynamicEnabled bool
 
-	// description: SecurityProfileEnabled defines if the Security Profile manager should be used
+	// description: SecurityProfileEnabled defines whether the Security Profile manager should be used
 	// visibility: public
 	// default_value: true
 	SecurityProfileEnabled bool

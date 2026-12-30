@@ -482,7 +482,7 @@ func enabledSampleMaps(cfg *config.Config, ebpfManager *ebpfmanager.Manager) (ma
 	return sampleMaps, nil
 }
 
-// initMetricsMap initializes the event filtering and insertion error metrics maps
+// initMetricsMap initializes the insertion error metrics map
 func (m *Manager) initMetricsMap() {
 	for i := range model.MaxKernelEventType {
 		for _, errorType := range activity_tree.InsertionErrorTypes {
@@ -1742,24 +1742,6 @@ func (m *Manager) onEventTagsResolved(event *model.Event) {
 		return
 	}
 
-	workloadID := getWorkloadIDFromEvent(event)
-	var imageTag string
-
-	if !event.ProcessContext.Process.ContainerContext.IsNull() {
-		imageTag = utils.GetTagValue("image_tag", event.ProcessContext.Process.ContainerContext.Tags)
-	} else if event.ProcessContext.Process.CGroup.IsResolved() {
-		tags, err := m.resolvers.TagsResolver.ResolveWithErr(workloadID)
-		if err != nil {
-			seclog.Errorf("failed to resolve tags for cgroup %s: %v", workloadID, err)
-			return
-		}
-		imageTag = utils.GetTagValue("version", tags)
-	}
-
-	if imageTag == "" {
-		imageTag = "latest"
-	}
-
 	if m.beforeAnomalyClaim != nil {
 		m.beforeAnomalyClaim()
 	}
@@ -1768,7 +1750,7 @@ func (m *Manager) onEventTagsResolved(event *model.Event) {
 	}
 
 	event.SecurityProfileContext.Name = profile.Metadata.Name
-	if tags, ok := profile.GetVersionContextTags(imageTag); ok {
+	if tags, ok := profile.GetVersionContextTags(insertedImageTag); ok {
 		event.SecurityProfileContext.Tags = tags
 	}
 	event.SecurityProfileContext.ProfileAlreadySent = profile.HasVersionBeenSent(insertedImageTag)
@@ -2084,8 +2066,8 @@ func (m *Manager) insertEvent(event *model.Event, imageTag string, hasImageTag b
 	newForImageTag := err == nil && secprof.ActivityTree.NewForImageTag()
 	if err == nil {
 		m.retargetSampleCookies(secprof, secprof.ActivityTree.Stats.TakeMovedNodes())
-		m.registerSampleCookie(event, secprof, processNode, activityNodes, imageTag)
-		if sampleCookieFromEvent(event) != 0 {
+		if sampleCookie := sampleCookieFromEvent(event); sampleCookie != 0 {
+			m.registerSampleCookie(sampleCookie, secprof, processNode, activityNodes, imageTag)
 			// A node in cooldown can get a new cookie from a new sample key, or from a restart that emptied
 			// the kernel maps: it has to be released when the cooldown expires too.
 			m.scheduleCooldownExpiry(event.GetEventType(), imageTag, secprof.ActivityTree.GetImageTagID(imageTag), activityNodes, event.ResolveEventTime())
@@ -2120,22 +2102,10 @@ func (m *Manager) insertEvent(event *model.Event, imageTag string, hasImageTag b
 	return secprof, inserted && !unattributed, newForImageTag && !unattributed, activityNodes
 }
 
-// registerSampleCookie maps the event's sample cookie to its nodes. Callers must hold prof's lock.
+// registerSampleCookie maps a sample cookie to its nodes. Callers must hold prof's lock.
 // File, bind and connect each contribute one activity node, which is where the cookie is stored.
-func (m *Manager) registerSampleCookie(event *model.Event, prof *profile.Profile, processNode *activity_tree.ProcessNode, activityNodes []*activity_tree.NodeBase, imageTag string) {
+func (m *Manager) registerSampleCookie(sampleCookie uint64, prof *profile.Profile, processNode *activity_tree.ProcessNode, activityNodes []*activity_tree.NodeBase, imageTag string) {
 	if processNode == nil {
-		return
-	}
-	var sampleCookie uint64
-	switch event.GetEventType() {
-	case model.FileOpenEventType:
-		sampleCookie = event.Open.SampleCookie
-	case model.BindEventType:
-		sampleCookie = event.Bind.SampleCookie
-	case model.ConnectEventType:
-		sampleCookie = event.Connect.SampleCookie
-	}
-	if sampleCookie == 0 {
 		return
 	}
 	var eventNodeBase *activity_tree.NodeBase
@@ -2567,12 +2537,9 @@ func (m *Manager) pathPatternConfig() activity_tree.PathPatternConfig {
 	return cfg
 }
 
-// loadProfileFromStorage attempts to load a profile from local storage.
-// Returns the loaded profile and true if successful, otherwise nil and false. It also returns the number of
-// nodes evicted right after the load, when the node eviction timeout is set.
-func (m *Manager) loadProfileFromStorage(selector cgroupModel.WorkloadSelector, event *model.Event) (*profile.Profile, bool, map[string]int) {
-	// Create a base profile with the required options
-	secprof := profile.New(
+// newProfile builds a new profile configured with the manager's options.
+func (m *Manager) newProfile(selector cgroupModel.WorkloadSelector) *profile.Profile {
+	return profile.New(
 		profile.WithPathsReducer(m.pathsReducer),
 		profile.WithDifferentiateArgs(m.config.RuntimeSecurity.SecurityProfileCgroupDifferentiateArgs),
 		profile.WithDNSMatchMaxDepth(m.config.RuntimeSecurity.SecurityProfileDNSMatchMaxDepth),
@@ -2580,6 +2547,14 @@ func (m *Manager) loadProfileFromStorage(selector cgroupModel.WorkloadSelector, 
 		profile.WithWorkloadSelector(selector),
 		profile.WithPathPatterns(m.pathPatternConfig()),
 	)
+}
+
+// loadProfileFromStorage attempts to load a profile from local storage.
+// Returns the loaded profile and true if successful, otherwise nil and false. It also returns the number of
+// nodes evicted right after the load, when the node eviction timeout is set.
+func (m *Manager) loadProfileFromStorage(selector cgroupModel.WorkloadSelector, event *model.Event) (*profile.Profile, bool, map[string]int) {
+	// Create a base profile with the required options
+	secprof := m.newProfile(selector)
 
 	// Try to load from local storage
 	ok, err := m.localStorage.Load(&selector, secprof)
@@ -2629,14 +2604,7 @@ func (m *Manager) loadProfileFromStorage(selector cgroupModel.WorkloadSelector, 
 // createNewProfile initializes a new profile with all required metadata. The tags of the
 // workloads are held by the version contexts of the profile, see ensureVersionContext.
 func (m *Manager) createNewProfile(selector cgroupModel.WorkloadSelector, event *model.Event) *profile.Profile {
-	secprof := profile.New(
-		profile.WithPathsReducer(m.pathsReducer),
-		profile.WithDifferentiateArgs(m.config.RuntimeSecurity.SecurityProfileCgroupDifferentiateArgs),
-		profile.WithDNSMatchMaxDepth(m.config.RuntimeSecurity.SecurityProfileDNSMatchMaxDepth),
-		profile.WithEventTypes(m.config.RuntimeSecurity.SecurityProfileEventTypes),
-		profile.WithWorkloadSelector(selector),
-		profile.WithPathPatterns(m.pathPatternConfig()),
-	)
+	secprof := m.newProfile(selector)
 
 	eventTime := event.ResolveEventTime()
 

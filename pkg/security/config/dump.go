@@ -99,18 +99,3 @@ const (
 	// RemoteStorage is used to request a remote storage
 	RemoteStorage // remote_storage
 )
-
-// AllStorageTypes returns the list of supported storage types
-func AllStorageTypes() []StorageType {
-	return []StorageType{LocalStorage, RemoteStorage}
-}
-
-// ParseStorageType returns a storage type from its string representation
-func ParseStorageType(input string) (StorageType, error) {
-	for _, st := range AllStorageTypes() {
-		if st.String() == input {
-			return st, nil
-		}
-	}
-	return -1, fmt.Errorf("unknown storage type [%s]", input)
-}

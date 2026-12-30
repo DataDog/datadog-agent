@@ -53,7 +53,7 @@ func (p *Profile) ToSecurityProfileMessage() *api.SecurityProfileMessage {
 			FileNodesCount:    p.ActivityTree.Stats.FileNodes,
 			DNSNodesCount:     p.ActivityTree.Stats.DNSNodes,
 			SocketNodesCount:  p.ActivityTree.Stats.SocketNodes,
-			ApproximateSize:   p.ActivityTree.Stats.ApproximateSize(),
+			ApproximateSize:   p.ActivityTree.Stats.HeapSize(),
 		}
 	}
 

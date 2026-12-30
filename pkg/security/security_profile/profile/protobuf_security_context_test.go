@@ -27,7 +27,7 @@ func newProfileWithSelector(t *testing.T) *Profile {
 	sel, err := cgroupModel.NewWorkloadSelector("nginx", "1.2.3")
 	require.NoError(t, err)
 	p.selector = sel
-	p.ActivityTree = activity_tree.NewActivityTree(p, nil, "test")
+	p.ActivityTree = activity_tree.NewActivityTree(p, nil)
 	return p
 }
 

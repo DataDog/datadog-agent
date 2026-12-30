@@ -10,7 +10,6 @@ package activitytree
 
 import (
 	"fmt"
-	"unsafe"
 
 	"github.com/DataDog/datadog-go/v5/statsd"
 	"go.uber.org/atomic"
@@ -194,21 +193,6 @@ func NewActivityTreeNodeStats() *Stats {
 	return ats
 }
 
-// ApproximateSize returns an approximation of the size of the tree
-func (stats *Stats) ApproximateSize() int64 {
-	var total int64
-	total += stats.ProcessNodes * int64(unsafe.Sizeof(ProcessNode{})) // 1024
-	total += stats.FileNodes * int64(unsafe.Sizeof(FileNode{}))       // 80
-	total += stats.DNSNodes * int64(unsafe.Sizeof(DNSNode{}))         // 24
-	total += stats.SocketNodes * int64(unsafe.Sizeof(SocketNode{}))   // 40
-	total += stats.IMDSNodes * int64(unsafe.Sizeof(IMDSNode{}))
-	total += stats.SyscallNodes * int64(unsafe.Sizeof(SyscallNode{}))
-	total += stats.FlowNodes * int64(unsafe.Sizeof(FlowNode{}))
-	total += stats.ConnectNodes * int64(unsafe.Sizeof(ConnectNode{}))
-	total += stats.CapabilityNodes * int64(unsafe.Sizeof(CapabilityNode{}))
-	return total
-}
-
 // HeapSize returns the tree's tracked estimated heap footprint in bytes (strings, slice
 // backings, map buckets, struct headers). Used for max-size checks and
 // the profile_size RAM metric.
@@ -217,8 +201,8 @@ func (stats *Stats) HeapSize() int64 {
 }
 
 // SendStats sends metrics to Datadog. extraTags are added to the per-profile metrics.
-func (stats *Stats) SendStats(client statsd.ClientInterface, treeType string, extraTags ...string) error {
-	treeTypeTag := "tree_type:" + treeType
+func (stats *Stats) SendStats(client statsd.ClientInterface, extraTags ...string) error {
+	const treeTypeTag = "tree_type:security_profile"
 
 	tags := []string{treeTypeTag, "", ""}
 	for evtType, count := range stats.counts {

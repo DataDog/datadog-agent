@@ -2814,8 +2814,9 @@ func TestManager_cooldownExpiryHeap(t *testing.T) {
 
 	newNode := func(sentAt time.Time, cookie uint64, cookieMap *lru.Cache[uint64, sampleCookieEntry]) *activity_tree.NodeBase {
 		nb := activity_tree.NewNodeBase()
-		nb.RecordAnomalySent(sentAt)
-		cookieMap.Add(cookie, sampleCookieEntry{eventNodeBase: &nb})
+		nb.AppendImageTagID(1, sentAt)
+		nb.RecordAnomalySentForImageTag(1, sentAt)
+		cookieMap.Add(cookie, sampleCookieEntry{imageTag: "v1", eventNodeBase: &nb})
 		return &nb
 	}
 
@@ -2825,12 +2826,12 @@ func TestManager_cooldownExpiryHeap(t *testing.T) {
 		n2 := newNode(t0, 2, cookieMap)
 		n3 := newNode(t0.Add(20*time.Second), 3, cookieMap)
 
-		m.scheduleCooldownExpiry(model.FileOpenEventType, "", 0, []*activity_tree.NodeBase{n1, n2, n3}, t0)
+		m.scheduleCooldownExpiry(model.FileOpenEventType, "v1", 1, []*activity_tree.NodeBase{n1, n2, n3}, t0)
 		require.Len(t, m.cooldownExpiryHeap, 3)
 
 		// Reschedule n2 after n3
-		n2.RecordAnomalySent(t0.Add(30 * time.Second))
-		m.scheduleCooldownExpiry(model.FileOpenEventType, "", 0, []*activity_tree.NodeBase{n2}, t0.Add(30*time.Second))
+		n2.RecordAnomalySentForImageTag(1, t0.Add(30*time.Second))
+		m.scheduleCooldownExpiry(model.FileOpenEventType, "v1", 1, []*activity_tree.NodeBase{n2}, t0.Add(30*time.Second))
 		require.Len(t, m.cooldownExpiryHeap, 3)
 		assert.Same(t, n1, m.cooldownExpiryHeap[0].node)
 
@@ -2862,18 +2863,20 @@ func TestManager_cooldownExpiryHeap(t *testing.T) {
 	t.Run("retargets folded nodes in the heap", func(t *testing.T) {
 		m, cookieMap := newManager(t)
 		prof := profile.New()
+		require.Equal(t, uint64(1), prof.ActivityTree.GetOrInsertImageTag("v1"))
 		from := newNode(t0, 1, cookieMap)
 		to := activity_tree.NewNodeBase()
-		to.RecordAnomalySent(t0.Add(20 * time.Second))
+		to.AppendImageTagID(1, t0)
+		to.RecordAnomalySentForImageTag(1, t0.Add(20*time.Second))
 		other := newNode(t0.Add(10*time.Second), 2, cookieMap)
-		cookieMap.Add(1, sampleCookieEntry{profile: prof, eventNodeBase: from})
+		cookieMap.Add(1, sampleCookieEntry{profile: prof, imageTag: "v1", eventNodeBase: from})
 
-		m.scheduleCooldownExpiry(model.FileOpenEventType, "", 0, []*activity_tree.NodeBase{from, other}, t0)
+		m.scheduleCooldownExpiry(model.FileOpenEventType, "v1", 1, []*activity_tree.NodeBase{from, other}, t0)
 		m.retargetSampleCookies(prof, map[*activity_tree.NodeBase]*activity_tree.NodeBase{from: &to})
 
 		_, tracked := m.cooldownExpiries[from]
 		assert.False(t, tracked)
-		assert.Contains(t, m.cooldownExpiries[&to], "")
+		assert.Contains(t, m.cooldownExpiries[&to], "v1")
 		require.Len(t, m.cooldownExpiryHeap, 2)
 		assert.Same(t, other, m.cooldownExpiryHeap[0].node)
 	})
@@ -2897,7 +2900,7 @@ func TestManager_cooldownExpiryHeap(t *testing.T) {
 
 		m.scheduleCooldownExpiry(model.FileOpenEventType, "v1", 1, []*activity_tree.NodeBase{&from}, t0)
 		m.scheduleCooldownExpiry(model.FileOpenEventType, "v2", 2, []*activity_tree.NodeBase{&from}, t0)
-		m.scheduleCooldownExpiry(model.FileOpenEventType, "", 0, []*activity_tree.NodeBase{other}, t0)
+		m.scheduleCooldownExpiry(model.FileOpenEventType, "v1", 1, []*activity_tree.NodeBase{other}, t0)
 		require.Len(t, m.cooldownExpiries[&from], 2)
 
 		m.retargetCooldownExpiries(prof, map[*activity_tree.NodeBase]*activity_tree.NodeBase{&from: &to})
@@ -2905,7 +2908,7 @@ func TestManager_cooldownExpiryHeap(t *testing.T) {
 		_, tracked := m.cooldownExpiries[&from]
 		assert.False(t, tracked, "the folded node leaves the expiries")
 		assert.Len(t, m.cooldownExpiries[&to], 2, "both image tags move to the absorbing node")
-		assert.Contains(t, m.cooldownExpiries[other], "", "the expiry of another node is untouched")
+		assert.Contains(t, m.cooldownExpiries[other], "v1", "the expiry of another node is untouched")
 		assert.Len(t, m.cooldownExpiryHeap, 3)
 	})
 }

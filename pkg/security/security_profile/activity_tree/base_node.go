@@ -31,9 +31,6 @@ func timeToNanos(t time.Time) int64 {
 // NodeBase provides the base functionality for all nodes in the activity tree.
 type NodeBase struct {
 	seen []seenEntry
-	// lastAnomalySent is the last time an anomaly was sent for this activity for every image tag, set by
-	// RecordAnomalySent. The workload profiles track it per image tag, in the seen elements.
-	lastAnomalySent int64
 	// mergedInto is the node that absorbed this one when a merge folded it out of the tree.
 	mergedInto *NodeBase
 }
@@ -216,7 +213,7 @@ func (b *NodeBase) GetLastAnomalySent() (time.Time, bool) {
 	if b == nil {
 		return time.Time{}, false
 	}
-	last := b.lastAnomalySent
+	var last int64
 	for _, entry := range b.seen {
 		last = max(last, entry.lastAnomalySent)
 	}
@@ -229,15 +226,13 @@ func (b *NodeBase) GetLastAnomalySentForImageTag(imageTagID uint64) (time.Time, 
 	if b == nil {
 		return time.Time{}, false
 	}
-	last := b.lastAnomalySent
 	for _, entry := range b.seen {
 		if entry.id == imageTagID {
 			// an image tag has at most one seen entry
-			last = max(last, entry.lastAnomalySent)
-			break
+			return nanosToTime(entry.lastAnomalySent)
 		}
 	}
-	return nanosToTime(last)
+	return time.Time{}, false
 }
 
 func nanosToTime(ns int64) (time.Time, bool) {
@@ -263,27 +258,9 @@ func (b *NodeBase) RecordAnomalySentForImageTag(imageTagID uint64, timestamp tim
 	}
 }
 
-// RecordAnomalySent stores the time an anomaly detection event was sent for this node, for every image tag.
-// It does not touch the per-tag FirstSeen or LastSeen timestamps.
-func (b *NodeBase) RecordAnomalySent(timestamp time.Time) {
-	if b == nil || timestamp.IsZero() {
-		return
-	}
-	b.lastAnomalySent = timeToNanos(timestamp)
-}
-
-// mergeLastAnomalySent keeps the most recent anomaly sent of b and other, so that a node that absorbs
-// another one stays in the cooldown of the latest of their anomalies.
-func (b *NodeBase) mergeLastAnomalySent(other *NodeBase) {
-	if other.lastAnomalySent > b.lastAnomalySent {
-		b.lastAnomalySent = other.lastAnomalySent
-	}
-}
-
 // absorb records that b now holds the observations of other, which a merge folded out of the tree.
 func (b *NodeBase) absorb(other *NodeBase) {
 	b.mergeSeen(other)
-	b.mergeLastAnomalySent(other)
 	other.mergedInto = b
 }
 

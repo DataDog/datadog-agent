@@ -207,7 +207,7 @@ func (p *Profile) Disable() {
 
 // resetActivityTreeLocked replaces the activity tree with a fresh, empty one. The caller must hold p.Lock().
 func (p *Profile) resetActivityTreeLocked() {
-	p.ActivityTree = activity_tree.NewActivityTree(p, p.treeOpts.pathsReducer, "security_profile")
+	p.ActivityTree = activity_tree.NewActivityTree(p, p.treeOpts.pathsReducer)
 	p.ActivityTree.DNSMatchMaxDepth = p.treeOpts.dnsMatchMaxDepth
 	if p.treeOpts.differentiateArgs {
 		p.ActivityTree.DifferentiateArgs()
@@ -347,7 +347,7 @@ func New(opts ...Opts) *Profile {
 		opt(p)
 	}
 
-	p.ActivityTree = activity_tree.NewActivityTree(p, p.treeOpts.pathsReducer, "security_profile")
+	p.ActivityTree = activity_tree.NewActivityTree(p, p.treeOpts.pathsReducer)
 	p.ActivityTree.DNSMatchMaxDepth = p.treeOpts.dnsMatchMaxDepth
 	if p.treeOpts.differentiateArgs {
 		p.ActivityTree.DifferentiateArgs()
@@ -579,22 +579,6 @@ func (p *Profile) DecodeFromReader(reader io.Reader, format config.StorageFormat
 	default:
 		return fmt.Errorf("unsupported input format: %s", format)
 	}
-}
-
-// IsEmpty return true if the dump did not contain any nodes
-func (p *Profile) IsEmpty() bool {
-	p.Lock()
-	defer p.Unlock()
-	return p.ActivityTree.IsEmpty()
-}
-
-// Insert inserts an event in the profile and returns the matched or created process node
-// and the activity nodes that correspond to the event.
-func (p *Profile) Insert(event *model.Event, imageTag string, generationType activity_tree.NodeGenerationType, resolvers *resolvers.EBPFResolvers) (bool, *activity_tree.ProcessNode, []*activity_tree.NodeBase, error) {
-	p.Lock()
-	defer p.Unlock()
-
-	return p.InsertLocked(event, imageTag, generationType, resolvers)
 }
 
 // InsertLocked inserts an event in the profile while the caller already holds p's lock
@@ -1186,11 +1170,6 @@ func (p *Profile) evictProfileVersion(retainedImageTag string) (string, int) {
 	return oldestImageTag, evictedNodes
 }
 
-// GetEventTypes returns the event types of the profile
-func (p *Profile) GetEventTypes() []model.EventType {
-	return p.eventTypes
-}
-
 // MatchesSelector is used to control how an event should be added to a profile
 func (p *Profile) MatchesSelector(entry *model.ProcessCacheEntry) bool {
 	if entry == nil {
@@ -1212,14 +1191,6 @@ func (p *Profile) MatchesSelector(entry *model.ProcessCacheEntry) bool {
 		}
 	}
 	return false
-}
-
-// GetImageNameTag returns the image name and tag for the profiled container
-func (p *Profile) GetImageNameTag() (string, string) {
-	p.Lock()
-	defer p.Unlock()
-
-	return p.selector.Image, p.selector.Tag
 }
 
 func (p *Profile) getTimeOrderedVersionContexts() []*VersionContext {

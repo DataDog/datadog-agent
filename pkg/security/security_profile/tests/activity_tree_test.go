@@ -735,7 +735,7 @@ func TestActivityTree_CreateProcessNode(t *testing.T) {
 						profile.WithWorkloadSelector(cgroupModel.WorkloadSelector{Image: "image", Tag: "tag"}),
 						profile.WithEventTypes([]model.EventType{model.ExecEventType, model.DNSEventType}),
 					)
-					at = activity_tree.NewActivityTree(p, nil, "profile")
+					at = activity_tree.NewActivityTree(p, nil)
 					p.ActivityTree = at
 					cgce := cgroupModel.NewCacheEntry(model.ContainerContext{ContainerID: containerutils.ContainerID(contID)}, model.CGroupContext{CGroupID: containerutils.CGroupID(contID)}, 0)
 					p.Instances = append(p.Instances, &tags.Workload{

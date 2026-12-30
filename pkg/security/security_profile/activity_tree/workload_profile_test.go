@@ -85,7 +85,7 @@ func wpProc(path string, argv ...string) model.Process {
 // wpTree is an activity tree shared by the image tags of one image, with the path reducer and
 // the path patterns of the security profiles.
 func newWPTree() *ActivityTree {
-	tree := NewActivityTree(activityTreeInsertTestValidator{}, NewPathsReducer(), "security_profile")
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, NewPathsReducer())
 	tree.Stats.SetPathPatternConfig(DefaultPathPatternConfig())
 	return tree
 }
@@ -1562,7 +1562,7 @@ func TestWorkloadProfile_DNSRequestIsTheNodeOfTheEvent(t *testing.T) {
 	_, _, a := wpInsert(t, tree, wpTag1, wpDNS(wpAt(1), "replica.redis.local", 1, wpEntrypoint, wpRedis))
 	_, _, txt := wpInsert(t, tree, wpTag1, wpDNS(wpAt(2), "replica.redis.local", 16, wpEntrypoint, wpRedis))
 	require.NotSame(t, a[0], txt[0], "each question type is its own node")
-	txt[0].RecordAnomalySent(wpAt(3))
+	txt[0].RecordAnomalySentForImageTag(tree.GetImageTagID(wpTag1), wpAt(3))
 	_, sent := a[0].GetLastAnomalySent()
 	assert.False(t, sent, "an anomaly on the TXT request doesn't start the cooldown of the A request")
 	_, _, again := wpInsert(t, tree, wpTag1, wpDNS(wpAt(4), "replica.redis.local", 16, wpEntrypoint, wpRedis))
@@ -2620,7 +2620,7 @@ func TestWorkloadProfile_DumpSkipsNetworkDeviceWithoutFlow(t *testing.T) {
 //	└─ * /bin/app             no seen element
 //	   └─ / etc / hosts       no seen element
 func TestWorkloadProfile_WholeTreeEncodingKeepsNodesWithoutSeen(t *testing.T) {
-	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil)
 	file := &FileNode{NodeBase: NewNodeBase(), Name: "hosts"}
 	dir := &FileNode{NodeBase: NewNodeBase(), Name: "etc", Children: map[string]*FileNode{"hosts": file}}
 	pn := &ProcessNode{NodeBase: NewNodeBase(), Files: map[string]*FileNode{"etc": dir}}

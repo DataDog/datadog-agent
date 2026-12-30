@@ -165,7 +165,6 @@ func (cs *cookieSelector) fillFromEntry(entry *model.ProcessCacheEntry) {
 type ActivityTree struct {
 	Stats *Stats
 
-	treeType  string
 	validator Owner
 
 	differentiateArgs bool
@@ -202,11 +201,10 @@ type imageTagEntry struct {
 const CookieToProcessNodeCacheSize = 128
 
 // NewActivityTree returns a new ActivityTree instance
-func NewActivityTree(validator Owner, pathsReducer *PathsReducer, treeType string) *ActivityTree {
+func NewActivityTree(validator Owner, pathsReducer *PathsReducer) *ActivityTree {
 	cache, _ := simplelru.NewLRU[cookieSelector, *ProcessNode](CookieToProcessNodeCacheSize, nil)
 
 	return &ActivityTree{
-		treeType:                treeType,
 		validator:               validator,
 		pathsReducer:            pathsReducer,
 		Stats:                   NewActivityTreeNodeStats(),
@@ -1233,7 +1231,7 @@ func (at *ActivityTree) FindMatchingRootNodes(arg0 string) []*ProcessNode {
 
 // SendStats sends the tree statistics. extraTags are added to the per-profile metrics.
 func (at *ActivityTree) SendStats(client statsd.ClientInterface, extraTags ...string) error {
-	return at.Stats.SendStats(client, at.treeType, extraTags...)
+	return at.Stats.SendStats(client, extraTags...)
 }
 
 // recomputeSizeBytes walks the full tree and resets Stats.SizeBytes to the accurate current value.

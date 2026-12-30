@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"testing"
 	"time"
-	"unsafe"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -24,7 +23,7 @@ import (
 // newSizeTestTree builds an ActivityTree via NewActivityTree and the test
 // validator used by the rest of the suite.
 func newSizeTestTree() *ActivityTree {
-	return NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
+	return NewActivityTree(activityTreeInsertTestValidator{}, nil)
 }
 
 // newSizeTestProcessNode returns a ProcessNode populated enough that size() exercises every
@@ -121,48 +120,12 @@ func populateRichTree(t *testing.T, tree *ActivityTree, tagID uint64) *ProcessNo
 	return root
 }
 
-// TestSizeBytes_EmptyTree confirms an empty tree reports zero on both the shallow
-// estimate (ApproximateSize) and the incremental estimate (HeapSize) so neither metric
-// lies when no profile data exists yet.
+// TestSizeBytes_EmptyTree confirms an empty tree reports zero on the incremental
+// estimate (HeapSize) when no profile data exists yet.
 func TestSizeBytes_EmptyTree(t *testing.T) {
 	tree := newSizeTestTree()
 	assert.Equal(t, int64(0), tree.Stats.SizeBytes)
-	assert.Equal(t, int64(0), tree.Stats.ApproximateSize())
 	assert.Equal(t, int64(0), tree.Stats.HeapSize())
-}
-
-// TestApproximateSize_LegacyShallowSemantics locks in the legacy behavior: ApproximateSize
-// is *only* node counts × struct header sizes, regardless of SizeBytes.
-func TestApproximateSize_LegacyShallowSemantics(t *testing.T) {
-	tests := []struct {
-		name  string
-		stats Stats
-	}{
-		{"process_only", Stats{ProcessNodes: 1}},
-		{"file_only", Stats{FileNodes: 10}},
-		{"dns_only", Stats{DNSNodes: 5}},
-		{"socket_only", Stats{SocketNodes: 3}},
-		{"imds_only", Stats{IMDSNodes: 2}},
-		{"syscall_only", Stats{SyscallNodes: 4}},
-		{"flow_only", Stats{FlowNodes: 7}},
-		{"connect_only", Stats{ConnectNodes: 3}},
-		{"capability_only", Stats{CapabilityNodes: 6}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Greater(t, tt.stats.ApproximateSize(), int64(0),
-				"every counted node type must contribute to ApproximateSize for %s", tt.name)
-		})
-	}
-}
-
-// TestApproximateSize_IgnoresSizeBytes verifies that ApproximateSize never consults
-// SizeBytes, even when it is set.
-func TestApproximateSize_IgnoresSizeBytes(t *testing.T) {
-	stats := Stats{ProcessNodes: 1, SizeBytes: 999999}
-	expected := int64(unsafe.Sizeof(ProcessNode{}))
-	assert.Equal(t, expected, stats.ApproximateSize(),
-		"ApproximateSize must stay on the legacy shallow path (count × unsafe.Sizeof)")
 }
 
 // TestHeapSize_ReturnsSizeBytes verifies the accurate path: HeapSize returns the tracked

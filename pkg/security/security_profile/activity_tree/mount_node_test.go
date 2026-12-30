@@ -25,7 +25,7 @@ const (
 )
 
 func newMountTestTree() *ActivityTree {
-	return NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
+	return NewActivityTree(activityTreeInsertTestValidator{}, nil)
 }
 
 func findMount(at *ActivityTree, mountPoint string, mountFlags uint32) *MountNode {

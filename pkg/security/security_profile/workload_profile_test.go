@@ -326,8 +326,7 @@ func TestWorkloadProfile_OneSecurityProfilePerImageName(t *testing.T) {
 	require.Same(t, p1, p2, "the profiles of the tags of an image live in one security profile")
 	assert.Len(t, m.profiles, 1)
 	assert.ElementsMatch(t, []string{wpTag1, wpTag2}, p1.GetVersions(), "one header per image tag")
-	imageName, _ := p1.GetImageNameTag()
-	assert.Equal(t, testImageName, imageName)
+	assert.Equal(t, testImageName, p1.GetWorkloadSelector().Image)
 }
 
 // A workload image that carries no tag is stored under latest.

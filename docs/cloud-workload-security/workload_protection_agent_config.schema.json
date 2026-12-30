@@ -85,7 +85,7 @@
       "name": "SecurityProfileEnabled",
       "config_key": "runtime_security_config.security_profile.enabled",
       "env_var": "DD_RUNTIME_SECURITY_CONFIG_SECURITY_PROFILE_ENABLED",
-      "description": "SecurityProfileEnabled defines if the Security Profile manager should be used",
+      "description": "SecurityProfileEnabled defines whether the Security Profile manager should be used",
       "type": "bool",
       "default_value": "true",
       "visibility": "public"
