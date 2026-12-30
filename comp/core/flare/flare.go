@@ -98,7 +98,7 @@ func newFlare(deps dependencies) provides {
 	// https://datadoghq.dev/datadog-agent/impl/framework/component/how-to/flare/.
 	f.providers = append(
 		f.providers,
-		pkgFlare.ExtraFlareProviders(deps.WMeta, deps.IPC)...,
+		pkgFlare.ExtraFlareProviders(deps.Config, deps.WMeta, deps.IPC)...,
 	)
 	f.providers = append(
 		f.providers,
