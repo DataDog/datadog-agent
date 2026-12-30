@@ -10,6 +10,7 @@ package orchestrator
 import (
 	"context"
 	"errors"
+	"expvar"
 	"fmt"
 	"regexp"
 	"slices"
@@ -815,6 +816,8 @@ func TestPipelinesCollectAfterLateSync(t *testing.T) {
 		Skipped []string
 		// Reasons are the skip reasons that the dedicated manifest pipeline records, without the duration of the wait.
 		Reasons []string
+		// Status are the skip reasons that the existing pipeline records for the Agent status, without the duration.
+		Status map[string]string
 	}
 	type runs struct{ BeforeSync, AfterSync result }
 	withoutDuration := func(message string) string { return strings.Split(message, " in ")[0] }
@@ -852,6 +855,14 @@ func TestPipelinesCollectAfterLateSync(t *testing.T) {
 					r.Reasons = append(r.Reasons, withoutDuration(stats.SkippedReason))
 				}
 			}
+			skippedResourcesExpVars.Do(func(kv expvar.KeyValue) {
+				if reason := kv.Value.(*expvar.String).Value(); reason != "" {
+					if r.Status == nil {
+						r.Status = map[string]string{}
+					}
+					r.Status[kv.Key] = withoutDuration(reason)
+				}
+			})
 			return r
 		}
 
@@ -873,14 +884,16 @@ func TestPipelinesCollectAfterLateSync(t *testing.T) {
 		orchestrator.KubernetesResourceCache.Flush()
 		orchestrator.KubernetesManifestCache().Flush()
 		orchestrator.RecordCollectors(nil)
+		skippedResourcesExpVars.Init()
 		synctest.Test(t, func(t *testing.T) { got[name] = runMode(t, mode) })
 	}
 
 	bundleSkips := []string{"Collector apps/v1/deployments is skipped: couldn't sync informer apps/v1/deployments"}
+	bundleStatus := map[string]string{"apps/v1/deployments": "couldn't sync informer apps/v1/deployments"}
 	reasons := []string{"couldn't sync informer deployments.apps"}
 	want := map[string]runs{
-		"existing pipeline": {BeforeSync: result{Skipped: bundleSkips}, AfterSync: result{Metadata: 1, Manifests: 1}},
-		"both pipelines":    {BeforeSync: result{Skipped: bundleSkips, Reasons: reasons}, AfterSync: result{Metadata: 1, Manifests: 1}},
+		"existing pipeline": {BeforeSync: result{Skipped: bundleSkips, Status: bundleStatus}, AfterSync: result{Metadata: 1, Manifests: 1}},
+		"both pipelines":    {BeforeSync: result{Skipped: bundleSkips, Reasons: reasons, Status: bundleStatus}, AfterSync: result{Metadata: 1, Manifests: 1}},
 		"manifests only": {
 			BeforeSync: result{Skipped: []string{"Collector apps/v1/deployments is skipped: couldn't sync informer deployments.apps"}, Reasons: reasons},
 			AfterSync:  result{Manifests: 1},

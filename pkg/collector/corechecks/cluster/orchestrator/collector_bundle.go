@@ -47,7 +47,6 @@ const (
 
 var (
 	skippedResourcesExpVars = expvar.NewMap("orchestrator-skipped-resources")
-	skippedResources        = map[string]*expvar.String{}
 
 	tlmSkippedResources = telemetryimpl.GetCompatComponent().NewCounter("orchestrator", "skipped_resources", []string{"name"}, "Skipped resources in orchestrator check")
 )
@@ -378,8 +377,7 @@ func (cb *CollectorBundle) Initialize() {
 		cb.initializedCollectors[collectorFullName] = struct{}{}
 
 		// init metrics
-		skippedResources[collectorFullName] = &expvar.String{}
-		skippedResourcesExpVars.Set(collectorFullName, skippedResources[collectorFullName])
+		setSkippedReason(collectorFullName, "")
 
 		collector.Init(cb.runCfg)
 
@@ -404,9 +402,11 @@ func (cb *CollectorBundle) Initialize() {
 			continue
 		}
 
+		// Every collector waits for its informer, also when an earlier collector started it.
+		informersToSync[apiserver.InformerName(collectorFullName)] = informer
+
 		store := informer.GetStore()
 		if _, found := cb.startedInformers[store]; !found {
-			informersToSync[apiserver.InformerName(collectorFullName)] = informer
 			cb.startedInformers[store] = struct{}{}
 
 			// we run each enabled informer individually, because starting them through the factory
@@ -440,7 +440,7 @@ func (cb *CollectorBundle) resumeSyncedCollectors() {
 				collector.Metadata().SkippedReason = ""
 			}
 		}
-		skippedResources[string(informerName)].Set("")
+		setSkippedReason(string(informerName), "")
 		log.Infoc(fmt.Sprintf("Collector %s synced after the timeout, collecting it", informerName), orchestrator.ExtraLogContext...)
 	}
 }
@@ -462,6 +462,14 @@ func (cb *CollectorBundle) addEventHandlers(collector k8s.Collector, source sour
 	}
 }
 
+// setSkippedReason sets why a collector is skipped in the Agent status. The check instances of a process share the expvar
+// map, which is safe for concurrent use.
+func setSkippedReason(collectorFullName, reason string) {
+	value := &expvar.String{}
+	value.Set(reason)
+	skippedResourcesExpVars.Set(collectorFullName, value)
+}
+
 func (cb *CollectorBundle) skipCollector(informerName apiserver.InformerName, err error) {
 	for _, collector := range cb.collectors {
 		collectorFullName := collector.Metadata().FullName()
@@ -470,7 +478,7 @@ func (cb *CollectorBundle) skipCollector(informerName apiserver.InformerName, er
 			collector.Metadata().SkippedReason = err.Error()
 
 			// emit metrics
-			skippedResources[collectorFullName].Set(err.Error())
+			setSkippedReason(collectorFullName, err.Error())
 			tlmSkippedResources.Inc(collectorFullName)
 		}
 	}

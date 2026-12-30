@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 
@@ -29,6 +30,7 @@ import (
 	k8sdiscovery "k8s.io/client-go/discovery"
 	"k8s.io/client-go/dynamic/fake"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/cache"
 
 	model "github.com/DataDog/agent-payload/v5/process"
@@ -1668,40 +1670,7 @@ func testInitializeSendsDeletedNodes(t *testing.T, order []string) {
 	synctest.Test(t, func(t *testing.T) {
 		node := &corev1.Node{Name: "node", UID: "node-uid", ResourceVersion: "1"}
 		client := k8sfake.NewClientset(node)
-		apiClient := &apiserver.APIClient{Cl: client, InformerCl: client}
-		stopCh := make(chan struct{})
-		// Stop the informers, also when an assertion fails, so the bubble goroutines exit before the test returns.
-		defer func() {
-			close(stopCh)
-			synctest.Wait()
-		}()
-
-		stable := inventory.NewCollectorInventory(mockconfig.New(t), nil, nil).StableCollectors()
-		var selected []k8s.Collector
-		for _, name := range order {
-			for _, collector := range stable {
-				if collector.Metadata().Name == name {
-					selected = append(selected, collector)
-				}
-			}
-		}
-		runCfg := &collectors.CollectorRunConfig{
-			Config:                      &orchcfg.OrchestratorConfig{MaxPerMessage: 10},
-			APIClient:                   apiClient,
-			OrchestratorInformerFactory: getOrchestratorInformerFactory(apiClient, ""),
-		}
-		terminatedResources := NewTerminatedResourceBundle(&OrchestratorCheck{}, runCfg, &ManifestBuffer{})
-		terminatedResources.Enable()
-		cb := CollectorBundle{
-			collectors:               selected,
-			extraSyncTimeout:         defaultExtraSyncTimeout,
-			initializedCollectors:    map[string]struct{}{},
-			runCfg:                   runCfg,
-			startedInformers:         map[cache.Store]struct{}{},
-			unsyncedInformers:        map[apiserver.InformerName]cache.SharedInformer{},
-			stopCh:                   stopCh,
-			terminatedResourceBundle: terminatedResources,
-		}
+		cb := newTypedTestBundle(t, client, order)
 		cb.Initialize()
 		synctest.Wait()
 
@@ -1710,12 +1679,96 @@ func testInitializeSendsDeletedNodes(t *testing.T, order []string) {
 		synctest.Wait()
 
 		deleted := map[string][]string{}
-		for collector, resources := range terminatedResources.terminatedResources {
+		for collector, resources := range cb.terminatedResourceBundle.terminatedResources {
 			for _, resource := range resources {
 				deleted[collector.Metadata().FullName()] = append(deleted[collector.Metadata().FullName()], resource.(*corev1.Node).Name)
 			}
 		}
 		require.Equal(t, map[string][]string{"v1/nodes": {"node"}}, deleted)
+	})
+}
+
+// newTypedTestBundle returns a bundle of the named stable collectors on client. It stops its informers at the end of the
+// synctest bubble.
+func newTypedTestBundle(t *testing.T, client *k8sfake.Clientset, names []string) *CollectorBundle {
+	apiClient := &apiserver.APIClient{Cl: client, InformerCl: client}
+	stopCh := make(chan struct{})
+	t.Cleanup(func() {
+		close(stopCh)
+		synctest.Wait()
+	})
+
+	stable := inventory.NewCollectorInventory(mockconfig.New(t), nil, nil).StableCollectors()
+	var selected []k8s.Collector
+	for _, name := range names {
+		for _, collector := range stable {
+			if collector.Metadata().Name == name {
+				selected = append(selected, collector)
+			}
+		}
+	}
+	runCfg := &collectors.CollectorRunConfig{
+		Config:                      &orchcfg.OrchestratorConfig{MaxPerMessage: 10},
+		APIClient:                   apiClient,
+		OrchestratorInformerFactory: getOrchestratorInformerFactory(apiClient, ""),
+	}
+	terminatedResources := NewTerminatedResourceBundle(&OrchestratorCheck{}, runCfg, &ManifestBuffer{})
+	terminatedResources.Enable()
+	return &CollectorBundle{
+		collectors:               selected,
+		extraSyncTimeout:         defaultExtraSyncTimeout,
+		initializedCollectors:    map[string]struct{}{},
+		runCfg:                   runCfg,
+		startedInformers:         map[cache.Store]struct{}{},
+		unsyncedInformers:        map[apiserver.InformerName]cache.SharedInformer{},
+		stopCh:                   stopCh,
+		terminatedResourceBundle: terminatedResources,
+	}
+}
+
+// TestInitializeSkipsCollectorsOfSharedInformer checks that the cluster and node collectors, which share an informer, are
+// both skipped until it syncs, whatever their order.
+func TestInitializeSkipsCollectorsOfSharedInformer(t *testing.T) {
+	for _, order := range [][]string{{utilTypes.ClusterName, utilTypes.NodeName}, {utilTypes.NodeName, utilTypes.ClusterName}} {
+		t.Run(strings.Join(order, "-"), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				client := k8sfake.NewClientset()
+				serving := make(chan struct{})
+				client.PrependReactor("list", "nodes", func(k8stesting.Action) (bool, runtime.Object, error) {
+					<-serving
+					return false, nil, nil
+				})
+				cb := newTypedTestBundle(t, client, order)
+				skipped := func() []string {
+					var names []string
+					for _, collector := range cb.collectors {
+						if collector.Metadata().IsSkipped {
+							names = append(names, collector.Metadata().Name)
+						}
+					}
+					return names
+				}
+
+				cb.Initialize()
+				beforeSync := skipped()
+				close(serving)
+				synctest.Wait()
+				cb.resumeSyncedCollectors()
+				require.Equal(t, [][]string{order, nil}, [][]string{beforeSync, skipped()})
+			})
+		})
+	}
+}
+
+// TestInitializeConcurrently initializes the bundles of two check instances at once, for the race detector.
+func TestInitializeConcurrently(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var wg sync.WaitGroup
+		for range 2 {
+			cb := newTypedTestBundle(t, k8sfake.NewClientset(), []string{utilTypes.NodeName})
+			wg.Go(cb.Initialize)
+		}
+		wg.Wait()
 	})
 }
 
