@@ -517,6 +517,9 @@ func (p *Provider) reportGVisorPodUsage(metricName string, family *prom.MetricFa
 		if key.namespace == "" || key.name == "" {
 			continue
 		}
+		// Prefer even small nonzero container readings on each scrape. If they
+		// come and go, the pod and container series both have gaps and CPU
+		// rates can span multiple scrape intervals.
 		if isContainerMetric(labels) && sample.Value != 0 {
 			candidates[key] = nil
 			continue

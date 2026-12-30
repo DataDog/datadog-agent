@@ -631,9 +631,12 @@ func (suite *ProviderTestSuite) TestGVisorFallbackPreservesContainerMetrics() {
 	suite.setGVisorRuntime()
 	kc, err := commontesting.CreateKubeletMock(commontesting.NewEndpointResponse("", 200, nil), endpoint)
 	suite.Require().NoError(err)
-	// Both pods have a pod cgroup. Only the first is running under gVisor,
-	// and it has a usable container sample for this family.
-	kc.MockReplies[endpoint].Data = []byte(`# TYPE container_memory_working_set_bytes gauge
+	// Only the first pod runs under gVisor. Its nonzero container samples
+	// win even when the pod sample comes first or is much larger.
+	kc.MockReplies[endpoint].Data = []byte(`# TYPE container_cpu_usage_seconds_total counter
+container_cpu_usage_seconds_total{namespace="kube-system",pod="fluentd-gcp-v2.0.10-9q9t4",container="",name="",image="",id="/pod",cpu="total"} 25
+container_cpu_usage_seconds_total{namespace="kube-system",pod="fluentd-gcp-v2.0.10-9q9t4",container="fluentd-gcp",name="app",image="fluentd",id="/pod/app",cpu="total"} 0.125
+# TYPE container_memory_working_set_bytes gauge
 container_memory_working_set_bytes{namespace="kube-system",pod="fluentd-gcp-v2.0.10-9q9t4",container="fluentd-gcp",name="app",image="fluentd",id="/pod/app"} 123
 container_memory_working_set_bytes{namespace="kube-system",pod="fluentd-gcp-v2.0.10-9q9t4",container="",name="",image="",id="/pod"} 150
 container_memory_working_set_bytes{namespace="kube-system",pod="fluentd-gcp-v2.0.10-p13r3",container="",name="",image="",id="/other"} 75
@@ -641,6 +644,8 @@ container_memory_working_set_bytes{namespace="kube-system",pod="fluentd-gcp-v2.0
 `)
 	suite.Require().NoError(suite.provider.Provide(kc, suite.mockSender))
 	tags := append(commontesting.InstanceTags, "kube_container_name:fluentd-gcp")
+	suite.mockSender.AssertMetric(suite.T(), "Rate", "kubernetes.cpu.usage.total", 0.125e9, "", tags)
+	suite.mockSender.AssertNumberOfCalls(suite.T(), "Rate", 1)
 	suite.mockSender.AssertMetric(suite.T(), "Gauge", "kubernetes.memory.working_set", 123, "", tags)
 	suite.mockSender.AssertMetric(suite.T(), "Gauge", "kubernetes.memory.working_set", 0, "", tags)
 	suite.mockSender.AssertNumberOfCalls(suite.T(), "Gauge", 2)
