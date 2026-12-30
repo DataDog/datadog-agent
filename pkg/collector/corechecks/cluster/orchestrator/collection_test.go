@@ -10,11 +10,13 @@ package orchestrator
 import (
 	"context"
 	"errors"
+	"expvar"
 	"fmt"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -48,6 +50,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/k8s"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/sources"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/discovery"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processorstest"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
 	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/watcher"
@@ -273,6 +276,7 @@ func newPipelineTestCheck(t *testing.T, cfg *orchcfg.OrchestratorConfig, server 
 			extraSyncTimeout:         defaultExtraSyncTimeout,
 			initializedCollectors:    map[string]struct{}{},
 			startedInformers:         map[cache.Store]struct{}{},
+			unsyncedInformers:        map[apiserver.InformerName]cache.SharedInformer{},
 			manifestBuffer:           manifestBuffer,
 			terminatedResourceBundle: NewTerminatedResourceBundle(chk, &terminatedResourceRunCfg, manifestBuffer),
 		}
@@ -756,6 +760,141 @@ func TestManifestCollectionFlushesOnlyDeletions(t *testing.T) {
 
 	chk.disableDeletions()
 	require.Equal(t, 1, versionLookups())
+}
+
+// TestPipelinesCollectAfterLateSync lists a resource only after the sync timeout: each pipeline skips its collector
+// until the informer syncs, and then sends the objects.
+func TestPipelinesCollectAfterLateSync(t *testing.T) {
+	mockconfig.New(t).SetInTest("kube_cache_sync_timeout_seconds", 0)
+	type result struct {
+		Metadata, Manifests int
+		// Skipped are the warnings of the check status, without the duration of the wait.
+		Skipped []string
+		// Status are the skip reasons that the pipelines record for the Agent status, without the duration of the wait.
+		Status map[string]string
+	}
+	type runs struct{ BeforeSync, AfterSync result }
+	withoutDuration := func(message string) string { return strings.Split(message, " in ")[0] }
+
+	// This fake tagger runs no goroutine, which would share the global health catalog with the bubbles.
+	deps := registry.Dependencies{Tagger: processorstest.NewEmptyFakeTagger()}
+
+	// runMode runs the check before and after the API server serves the deployments.
+	runMode := func(t *testing.T, mode pipelineMode) runs {
+		server := newFakeAPIServer(t,
+			[]runtime.Object{&appsv1.Deployment{Name: "deployment", Namespace: "default", UID: "deployment-uid", ResourceVersion: "1"}},
+			apiResources("apps/v1", metav1.APIResource{Name: "deployments", Kind: "Deployment", Namespaced: true}))
+		serving := make(chan struct{})
+		waitForServing := func(k8stesting.Action) (bool, runtime.Object, error) {
+			<-serving
+			return false, nil, nil
+		}
+		server.typed.PrependReactor("list", "deployments", waitForServing)
+		server.dynamic.PrependReactor("list", "deployments", waitForServing)
+
+		instance := &OrchestratorInstance{Collectors: []string{utilTypes.DeploymentName}, ExtraSyncTimeoutSeconds: 1}
+		mockSender, chk := newPipelineTestCheck(t, newPipelineTestConfig(mode), server, instance, deps,
+			k8s.MustBuiltinCollector(utilTypes.DeploymentName, utilTypes.DeploymentVersion, deps))
+		if chk.collectorBundle != nil {
+			chk.collectorBundle.prepareExtraSyncTimeout()
+		}
+		run := func() result {
+			sent := runPipelines(t, chk, mockSender)
+			r := result{Metadata: len(sent.Metadata), Manifests: len(sortedManifests(sent.Manifests))}
+			for _, warning := range chk.GetWarnings() {
+				r.Skipped = append(r.Skipped, withoutDuration(warning.Error()))
+			}
+			skippedResourcesExpVars.Do(func(kv expvar.KeyValue) {
+				if reason := kv.Value.(*expvar.String).Value(); reason != "" {
+					if r.Status == nil {
+						r.Status = map[string]string{}
+					}
+					r.Status[kv.Key] = withoutDuration(reason)
+				}
+			})
+			return r
+		}
+
+		var r runs
+		r.BeforeSync = run()
+		close(serving)
+		synctest.Wait()
+		r.AfterSync = run()
+		return r
+	}
+
+	got := map[string]runs{}
+	for name, mode := range map[string]pipelineMode{
+		"existing pipeline": existingPipeline,
+		"both pipelines":    bothPipelines,
+		"manifests only":    manifestsOnly,
+	} {
+		// Outside the bubble, because the first use of the manifest cache starts its cleanup goroutine.
+		orchestrator.KubernetesResourceCache.Flush()
+		orchestrator.KubernetesManifestCache().Flush()
+		skippedResourcesExpVars.Init()
+		synctest.Test(t, func(t *testing.T) { got[name] = runMode(t, mode) })
+	}
+
+	bundleSkips := []string{"Collector apps/v1/deployments is skipped: couldn't sync informer apps/v1/deployments"}
+	bundleStatus := map[string]string{"apps/v1/deployments": "couldn't sync informer apps/v1/deployments"}
+	manifestStatus := map[string]string{"apps/v1/deployments": "couldn't sync informer deployments.apps"}
+	want := map[string]runs{
+		"existing pipeline": {BeforeSync: result{Skipped: bundleSkips, Status: bundleStatus}, AfterSync: result{Metadata: 1, Manifests: 1}},
+		"both pipelines":    {BeforeSync: result{Skipped: bundleSkips, Status: manifestStatus}, AfterSync: result{Metadata: 1, Manifests: 1}},
+		"manifests only": {
+			BeforeSync: result{Skipped: []string{"Collector apps/v1/deployments is skipped: couldn't sync informer deployments.apps"}, Status: manifestStatus},
+			AfterSync:  result{Manifests: 1},
+		},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("runs mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// manifestUIDs returns the UIDs of manifests.
+func manifestUIDs(manifests []*model.Manifest) []string {
+	var uids []string
+	for _, m := range manifests {
+		uids = append(uids, m.Uid)
+	}
+	return uids
+}
+
+// TestManifestCollectionSendsDeletedPodsWhileLoading deletes a pod while the pods are still loading: the next run
+// sends the deletion, and the one after it nothing.
+func TestManifestCollectionSendsDeletedPodsWhileLoading(t *testing.T) {
+	mockconfig.New(t).SetInTest("orchestrator_explorer.terminated_resources.enabled", true)
+	// This fake tagger runs no goroutine, which would share the global health catalog with the bubble.
+	deps := registry.Dependencies{Tagger: processorstest.NewEmptyFakeTagger()}
+	orchestrator.KubernetesManifestCache().Flush()
+
+	synctest.Test(t, func(t *testing.T) {
+		server := newFakeAPIServer(t,
+			[]runtime.Object{&corev1.Pod{Name: "pod", Namespace: "default", UID: "pod-uid", ResourceVersion: "1"}},
+			apiResources("v1", metav1.APIResource{Name: "pods", Kind: "Pod", Namespaced: true}))
+		// The deletion watch starts from the resource version of a list, which the fake API server does not set.
+		server.typed.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, &corev1.PodList{ListMeta: metav1.ListMeta{ResourceVersion: "1"}}, nil
+		})
+		loaded := make(chan struct{})
+		server.dynamic.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+			<-loaded
+			return false, nil, nil
+		})
+
+		mockSender, chk := newPipelineTestCheck(t, newPipelineTestConfig(manifestsOnly), server, &OrchestratorInstance{Collectors: []string{utilTypes.PodName}}, deps)
+		t.Cleanup(func() { close(loaded) })
+		run := func() []string {
+			return manifestUIDs(sortedManifests(runPipelines(t, chk, mockSender).Manifests))
+		}
+
+		loading := run()
+		synctest.Wait()
+		require.NoError(t, server.typed.Tracker().Delete(corev1.SchemeGroupVersion.WithResource("pods"), "default", "pod"))
+		synctest.Wait()
+		require.Equal(t, [][]string{nil, {"pod-uid"}, nil}, [][]string{loading, run(), run()})
+	})
 }
 
 // TestManifestCollectionReaddsCollectors removes a custom resource from the discovery and serves it again: the
