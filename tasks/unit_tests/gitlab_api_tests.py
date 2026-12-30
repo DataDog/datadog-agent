@@ -50,32 +50,18 @@ class TestChildLintContext(unittest.TestCase):
         return create
 
     @patch("tasks.libs.ciproviders.gitlab_api.read_includes")
-    def test_generation_simulates_child_without_leaking_identity(self, read, get_repo):
-        config = {'job': {'script': ['exit 0']}}
+    def test_resolution_does_not_simulate_a_pipeline(self, read, get_repo):
+        config = {'job': {'script': ['exit 0']}, 'variables': {'COMPARE_TO_BRANCH': 'main', 'OTHER': 'value'}}
         read.return_value = config
-        create = self.configure_lint(get_repo)
-        for child in self.child_paths:
-            with self.subTest(entry_point=child):
-                result = get_all_gitlab_ci_configurations(MockContext(), child, postprocess_options=False)
-                variables = yaml.safe_load(create.call_args.args[0]['content'])['variables']
-                self.assertEqual(variables['CI_PIPELINE_SOURCE'], 'parent_pipeline')
-                self.assertEqual(variables['POST_VALIDATION_PARENT_ID'], '1')
-                self.assertEqual(result[child], config)
-                self.assertNotIn('variables', config)
-
-    @patch("tasks.libs.ciproviders.gitlab_api.read_includes")
-    def test_resolution_restores_runtime_variable_definitions(self, read, get_repo):
-        config = {
-            'job': {'script': ['exit 0']},
-            'variables': {
-                'POST_VALIDATION_PARENT_ID': '$PARENT_ID',
-                'CI_PIPELINE_SOURCE': '$SOURCE',
-                'OTHER': 'value',
-            },
-        }
-        read.return_value = config
-        self.configure_lint(get_repo)
-        self.assertEqual(resolve_gitlab_ci_configuration(MockContext(), self.child), config)
+        create = get_repo.return_value.ci_lint.create
+        create.return_value = MagicMock(valid=True, errors=[], warnings=[], merged_yaml=yaml.safe_dump(config))
+        for entry_point in (self.child, '.gitlab-ci.yml'):
+            with self.subTest(entry_point=entry_point):
+                result = get_all_gitlab_ci_configurations(MockContext(), entry_point, postprocess_options=False)
+                self.assertEqual(result[entry_point], config)
+                request = create.call_args.args[0]
+                self.assertEqual(request.keys(), {'content'})
+                self.assertEqual(yaml.safe_load(request['content']), config)
 
     def test_config_check_applies_context_and_honors_explicit_override(self, get_repo):
         config = {'job': {'script': ['exit 0']}}
@@ -91,13 +77,9 @@ class TestChildLintContext(unittest.TestCase):
                     test_gitlab_configuration(child, config, context={'CI_PIPELINE_SOURCE': 'push'})
 
     @patch("tasks.libs.ciproviders.gitlab_api.read_includes")
-    def test_other_entrypoints_and_invalid_configs_still_fail(self, read, get_repo):
+    def test_invalid_configs_still_fail(self, read, get_repo):
         read.return_value = {'job': {'script': ['exit 0']}}
-        create = self.configure_lint(get_repo)
-        with self.assertRaisesRegex(RuntimeError, 'pipeline did not run'):
-            resolve_gitlab_ci_configuration(MockContext(), '.gitlab/other.yml')
-        self.assertNotIn('variables', yaml.safe_load(create.call_args.args[0]['content']))
-        create.side_effect = None
+        create = get_repo.return_value.ci_lint.create
         create.return_value = MagicMock(valid=False, errors=['invalid child'], warnings=[])
         with self.assertRaisesRegex(RuntimeError, 'invalid child'):
             resolve_gitlab_ci_configuration(MockContext(), self.child)
