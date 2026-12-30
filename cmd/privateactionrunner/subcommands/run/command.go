@@ -140,7 +140,7 @@ func runPrivateActionRunner(ctx context.Context, confPath string, extraConfFiles
 func isCleanStop(err error) bool {
 	return errors.Is(err, privateactionrunner.ErrNotEnabled) ||
 		errors.Is(err, privateactionrunner.ErrSplitDeployment) ||
-		errors.Is(err, deployment.ErrFIPSUnsupported)
+		deployment.IsUnsupportedEnvironment(err)
 }
 
 // Commands returns a slice of subcommands for the 'private-action-runner' command.
