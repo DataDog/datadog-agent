@@ -41,13 +41,17 @@ dd_agent_go_test(
         "obfuscate_test.go",
         "redis_test.go",
         "redis_tokenizer_test.go",
+        "sql_corpus_test.go",
         "sql_fuzz_test.go",
         "sql_test.go",
         "sql_tokenizer_test.go",
     ],
     data = glob(["testdata/**"]),
     embed = [":obfuscate"],
-    embedsrcs = ["testdata/redis_obfuscation.jsonl"],
+    embedsrcs = [
+        "testdata/redis_obfuscation.jsonl",
+        "testdata/sql_obfuscation.jsonl",
+    ],
     deps = [
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
