@@ -11,14 +11,9 @@
 //! initialization. On Unix it runs as a plain console daemon.
 
 fn main() {
-    // Must run first, so a SIGTERM after the entrypoint's exec is recorded, not lost.
-    #[cfg(unix)]
-    dd_procmgrd::platform::install_early_stop_handler();
-    #[cfg(windows)]
-    if let Some(code) = dd_procmgrd::platform::dispatch_internal_console_signal() {
-        std::process::exit(code);
-    }
-    match run() {
+    // Must stay the first action in main: Unix installs early stop handlers and Windows
+    // dispatches the internal console-signal helper inside `dd_procmgrd::run()`.
+    match dd_procmgrd::run() {
         Ok(0) => {}
         Ok(code) => std::process::exit(code),
         Err(e) => {
@@ -26,36 +21,4 @@ fn main() {
             std::process::exit(1);
         }
     }
-}
-
-#[cfg(windows)]
-fn run() -> anyhow::Result<i32> {
-    dd_procmgrd::service::run_as_service()
-}
-
-#[cfg(not(windows))]
-fn run() -> anyhow::Result<i32> {
-    use dd_procmgrd::config::YamlConfigLoader;
-    use dd_procmgrd::manager::ProcessManager;
-    use dd_procmgrd::platform;
-    use dd_procmgrd::uuid_gen::V4UuidGenerator;
-    use log::info;
-    use std::sync::Arc;
-
-    let log_file = if cfg!(target_os = "macos") {
-        None
-    } else {
-        dd_procmgrd::logging::unix_log_file()
-    };
-    dd_procmgrd::logging::init(log_file)?;
-    info!("dd-procmgrd starting");
-
-    let runtime = tokio::runtime::Runtime::new()?;
-    runtime.block_on(async {
-        // Before the catalog loads, so a stop during the load is logged even while it blocks.
-        let shutdown = platform::shutdown_signal();
-        let loader = Arc::new(YamlConfigLoader::from_env());
-        let mgr = ProcessManager::new(loader, Arc::new(V4UuidGenerator));
-        mgr.run_with_shutdown(shutdown).await
-    })
 }
