@@ -22,6 +22,18 @@ func recentTimestamp() string {
 	return time.Now().Add(-90 * time.Minute).UTC().Format(time.RFC3339)
 }
 
+// Agent Health charts read these literal keys from Extra, so renaming one breaks them silently.
+func TestBuildIssueLossKeys(t *testing.T) {
+	issue, err := MissedBytesIssue{}.BuildIssue(map[string]string{
+		contextKeyBytes:   "10",
+		contextKeySources: `[{"source":"nginx","service":"web","bytes":10,"rotations":1}]`,
+	})
+	require.NoError(t, err)
+	extra := issue.Extra.AsMap()
+	assert.Equal(t, 10.0, extra["bytes_missed_24h"])
+	assert.Equal(t, []any{map[string]any{"source": "nginx", "service": "web", "bytes": 10.0, "rotations": 1.0}}, extra["sources"])
+}
+
 func TestBuildIssue(t *testing.T) {
 	tests := []struct {
 		name           string

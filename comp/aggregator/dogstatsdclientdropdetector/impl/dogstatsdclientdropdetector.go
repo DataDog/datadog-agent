@@ -70,6 +70,12 @@ type clientState struct {
 	issueActive   bool
 	issueSeverity healthplatformpayload.IssueSeverity
 	lastReport    time.Time
+	totalDropped  float64
+	lossStartedAt time.Time
+	// reportedDropped is the totalDropped value carried by the last report.
+	reportedDropped float64
+	// reportedStats is the evidence carried by the last report, reused while recovering.
+	reportedStats clientByteStats
 	// issueNeedsRefresh marks restored active lifecycle state whose full issue
 	// payload must be reported again after an Agent restart.
 	issueNeedsRefresh bool
@@ -209,6 +215,13 @@ func (d *component) completeWindow(state *clientState) {
 		return
 	}
 	_, violated := droppedRatio(stats, d.droppedRatioThreshold)
+	// Count each flush once, independently of report cadence and retries.
+	if (violated || state.issueActive) && stats.dropped > 0 {
+		if state.totalDropped == 0 {
+			state.lossStartedAt = d.now()
+		}
+		state.totalDropped += stats.dropped
+	}
 	if violated {
 		d.handleUnhealthyWindow(state, stats)
 		return
@@ -257,10 +270,10 @@ func (d *component) handleHealthyWindow(state *clientState) {
 		state.confirmationPending = true
 		state.pendingSince = now
 		state.pendingStats = clientByteStats{}
-		return
 	}
 
 	if now.Sub(state.pendingSince) < d.recoveryConfirmationDuration {
+		d.refreshRecoveringLoss(state)
 		return
 	}
 
@@ -268,7 +281,22 @@ func (d *component) handleHealthyWindow(state *clientState) {
 	d.resetPendingTransition(state)
 }
 
+// refreshRecoveringLoss publishes loss accumulated below the threshold, keeping the original evidence.
+func (d *component) refreshRecoveringLoss(state *clientState) {
+	if state.issueNeedsRefresh || state.totalDropped <= state.reportedDropped || d.now().Sub(state.lastReport) < activeIssueRefreshInterval {
+		return
+	}
+	ratio, _ := droppedRatio(state.reportedStats, d.droppedRatioThreshold)
+	d.reportIssue(state, state.reportedStats, ratio)
+}
+
 func (d *component) resetPendingTransition(state *clientState) {
+	if !state.issueActive {
+		state.totalDropped = 0
+		state.lossStartedAt = time.Time{}
+		state.reportedDropped = 0
+		state.reportedStats = clientByteStats{}
+	}
 	state.confirmationPending = false
 	state.pendingSince = time.Time{}
 	state.pendingStats = clientByteStats{}
@@ -340,6 +368,8 @@ func (d *component) reportIssue(state *clientState, stats clientByteStats, ratio
 		Threshold:                   d.droppedRatioThreshold,
 		BytesSent:                   stats.sent,
 		BytesDropped:                stats.dropped,
+		TotalBytesDropped:           state.totalDropped,
+		LossStartedAt:               state.lossStartedAt,
 		BytesDroppedQueue:           stats.droppedQueue,
 		BytesDroppedWriter:          stats.droppedWriter,
 		BytesDroppedUnclassified:    unclassified,
@@ -361,6 +391,8 @@ func (d *component) reportIssue(state *clientState, stats clientByteStats, ratio
 	state.issueSeverity = issue.Severity
 	state.lastReport = d.now()
 	state.issueNeedsRefresh = false
+	state.reportedDropped = state.totalDropped
+	state.reportedStats = stats
 	d.resolveStaleIssues(state)
 }
 

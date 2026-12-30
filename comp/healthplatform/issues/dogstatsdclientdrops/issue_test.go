@@ -8,6 +8,7 @@ package dogstatsdclientdrops
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -123,6 +124,28 @@ func TestBuildUDSIssue(t *testing.T) {
 	}
 }
 
+// Agent Health charts read these literal keys from Extra, so renaming one breaks them silently.
+func TestBuildUDSIssueLossKeys(t *testing.T) {
+	context := UDSDetectionContext{
+		ClientLibrary: ClientLibraryGo, ClientTransport: ClientTransportUDS, AgentHostname: "test-host",
+		BytesSent: 980, BytesDropped: 20, TotalBytesDropped: 123,
+		LossStartedAt: time.Date(2026, 1, 2, 12, 0, 0, 123456789, time.FixedZone("CET", 3600)),
+	}
+	issue, err := BuildUDSIssue(context)
+	require.NoError(t, err)
+	extra := issue.Extra.AsMap()
+	assert.Equal(t, "go", extra["client_library"])
+	assert.Equal(t, 20.0, extra["bytes_dropped"])
+	assert.Equal(t, 123.0, extra["bytes_dropped_total"])
+	assert.Equal(t, "2026-01-02T11:00:00.123456789Z", extra["loss_started_at"])
+
+	context.LossStartedAt = time.Time{}
+	issue, err = BuildUDSIssue(context)
+	require.NoError(t, err)
+	assert.NotContains(t, issue.Extra.Fields, "bytes_dropped_total", "a total without a start cannot be charted")
+	assert.NotContains(t, issue.Extra.Fields, "loss_started_at")
+}
+
 func TestBuildUDSIssueRejectsUnsupportedContext(t *testing.T) {
 	for _, context := range []UDSDetectionContext{
 		{ClientLibrary: "ruby", ClientTransport: ClientTransportUDS, AgentHostname: "test-host"},
@@ -153,6 +176,8 @@ func TestBuildRestoredUDSIssue(t *testing.T) {
 	assert.NotContains(t, fields, contextKeyDroppedRatio)
 	assert.NotContains(t, fields, contextKeyBytesSent)
 	assert.NotContains(t, fields, contextKeyBytesDropped)
+	assert.NotContains(t, fields, contextKeyBytesDroppedTotal)
+	assert.NotContains(t, fields, contextKeyLossStartedAt)
 	require.NotEmpty(t, issue.Remediation.Steps)
 }
 

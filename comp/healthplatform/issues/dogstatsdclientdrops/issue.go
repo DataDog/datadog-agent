@@ -10,6 +10,7 @@ package dogstatsdclientdrops
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/DataDog/agent-payload/v5/healthplatform"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -30,6 +31,8 @@ const (
 	contextKeyDroppedRatioThreshold       = "dropped_ratio_threshold"
 	contextKeyBytesSent                   = "bytes_sent"
 	contextKeyBytesDropped                = "bytes_dropped"
+	contextKeyBytesDroppedTotal           = "bytes_dropped_total"
+	contextKeyLossStartedAt               = "loss_started_at"
 	contextKeyBytesDroppedQueue           = "bytes_dropped_queue"
 	contextKeyBytesDroppedWriter          = "bytes_dropped_writer"
 	contextKeyBytesDroppedUnclassified    = "bytes_dropped_unclassified"
@@ -37,8 +40,7 @@ const (
 	contextKeyDetectionEvidenceAvailable  = "detection_evidence_available"
 )
 
-// UDSDetectionContext contains the values from the confirmation window that
-// triggered a library-specific UDS issue.
+// UDSDetectionContext carries the current observation and the issue's running loss.
 type UDSDetectionContext struct {
 	ClientLibrary               ClientLibrary
 	ClientTransport             ClientTransport
@@ -47,6 +49,8 @@ type UDSDetectionContext struct {
 	Threshold                   float64
 	BytesSent                   float64
 	BytesDropped                float64
+	TotalBytesDropped           float64
+	LossStartedAt               time.Time
 	BytesDroppedQueue           float64
 	BytesDroppedWriter          float64
 	BytesDroppedUnclassified    float64
@@ -176,6 +180,10 @@ func buildUDSIssue(context UDSDetectionContext, restored bool) (*healthplatform.
 		extraValues[contextKeyDroppedRatioThreshold] = context.Threshold
 		extraValues[contextKeyBytesSent] = context.BytesSent
 		extraValues[contextKeyBytesDropped] = context.BytesDropped
+		if context.TotalBytesDropped > 0 && !context.LossStartedAt.IsZero() {
+			extraValues[contextKeyBytesDroppedTotal] = context.TotalBytesDropped
+			extraValues[contextKeyLossStartedAt] = context.LossStartedAt.UTC().Format(time.RFC3339Nano)
+		}
 		if len(definition.dropReasonMetrics) > 0 {
 			extraValues[contextKeyBytesDroppedQueue] = context.BytesDroppedQueue
 			extraValues[contextKeyBytesDroppedWriter] = context.BytesDroppedWriter

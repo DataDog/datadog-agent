@@ -1,0 +1,6 @@
+---
+enhancements:
+  - |
+    Agent Health issues for DogStatsD client payload drops over Unix domain
+    sockets now report when the loss began and the total number of bytes
+    dropped since then.
