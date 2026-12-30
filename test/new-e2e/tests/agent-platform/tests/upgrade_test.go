@@ -7,8 +7,8 @@ package agentplatform
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
@@ -91,8 +91,9 @@ func (is *upgradeSuite) TestUpgrade() {
 	VMclient := common.NewTestClient(is.Env().RemoteHost, agentClient, fileManager, unixHelper)
 	is.SetupAgentStartVersion(VMclient)
 	is.UpgradeAgentVersion(VMclient)
-	time.Sleep(5 * time.Second) // Restarting the agent too fast will cause systemctl to fail
-	is.CheckUpgradeAgentInstallation(VMclient)
+	if !is.CheckUpgradeAgentInstallation(VMclient) {
+		common.CollectAgentServiceDiagnostics(is.T(), VMclient, filepath.Join(is.SessionOutputDir(), "agent-service-diagnostics"))
+	}
 }
 
 func (is *upgradeSuite) SetupAgentStartVersion(VMclient *common.TestClient) {
@@ -129,12 +130,16 @@ func (is *upgradeSuite) UpgradeAgentVersion(VMclient *common.TestClient) {
 	if is.testingKeysURL != "" {
 		installOptions = append(installOptions, installparams.WithTestingKeysURL(is.testingKeysURL))
 	}
+	// The install script restarts the Agent at the end of the upgrade, and the package postinst
+	// usually already restarted it, so don't restart it again here: each extra start within
+	// systemd's start rate limit window (5 starts in 10s by default) leaves fewer automatic
+	// restarts if the Agent then exits, and the test should check the Agent the install script
+	// leaves running.
 	install.Unix(is.T(), VMclient, installOptions...)
-	_, err := VMclient.SvcManager.Restart("datadog-agent")
-	require.NoError(is.T(), err)
 }
 
-func (is *upgradeSuite) CheckUpgradeAgentInstallation(VMclient *common.TestClient) {
+// CheckUpgradeAgentInstallation checks the upgraded Agent, and returns whether it reports the expected major version.
+func (is *upgradeSuite) CheckUpgradeAgentInstallation(VMclient *common.TestClient) bool {
 	common.CheckInstallation(is.T(), VMclient)
-	common.CheckInstallationMajorAgentVersion(is.T(), VMclient, is.destVersion)
+	return common.CheckInstallationMajorAgentVersion(is.T(), VMclient, is.destVersion)
 }
