@@ -31,7 +31,7 @@
 //! value that cannot be used, and a file that cannot be read or parsed, are held and
 //! reported through the logger afterwards.
 
-#[cfg(any(all(not(windows), not(target_os = "macos")), all(test, not(windows))))]
+#[cfg(not(any(windows, target_os = "macos")))]
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
@@ -104,7 +104,7 @@ pub fn default_log_file() -> Option<PathBuf> {
     {
         None
     }
-    #[cfg(all(not(windows), not(target_os = "macos")))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         log_file_in(std::env::var_os("DD_PM_LOG_FILE").as_deref())
     }
@@ -118,7 +118,7 @@ pub fn default_log_file() -> Option<PathBuf> {
     }
 }
 
-#[cfg(any(all(not(windows), not(target_os = "macos")), all(test, not(windows))))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn log_file_in(override_path: Option<&OsStr>) -> Option<PathBuf> {
     match override_path {
         Some(path) if path.is_empty() => None,
@@ -834,7 +834,7 @@ mod tests {
         assert_eq!(default_log_file(), None);
     }
 
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     #[test]
     fn the_default_unix_log_file_is_on_linux() {
         assert_eq!(
@@ -843,7 +843,7 @@ mod tests {
         );
     }
 
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     #[test]
     fn dd_pm_log_file_replaces_the_default_and_an_empty_one_turns_the_file_off() {
         assert_eq!(
@@ -853,7 +853,7 @@ mod tests {
         assert_eq!(log_file_in(Some(OsStr::new(""))), None);
     }
 
-    #[cfg(unix)]
+    #[cfg(not(any(windows, target_os = "macos")))]
     #[test]
     fn a_non_utf8_dd_pm_log_file_is_kept() {
         use std::os::unix::ffi::OsStrExt;
