@@ -243,120 +243,27 @@ func TestRecordOpenGates(t *testing.T) {
 	assert.Equal(t, keysOf("/usr/lib/x86_64-linux-gnu/libc.so.6"), (*sent)[0].Keys)
 }
 
-// TestRecordAgentOpens checks that the recorder skips executables, libraries of
-// mode 0755 and archives that the core agent of a host install opens, and keeps
-// its other opens, its runs, and the same opens by a child or in a container.
-func TestRecordAgentOpens(t *testing.T) {
+// TestAgentScans checks that AgentScans reports the opens with O_NONBLOCK of the
+// core agent, which an upgrade may have deleted, and those alone.
+func TestAgentScans(t *testing.T) {
 	coreAgent := filepath.Join(defaultpaths.GetInstallPath(), "bin/agent/agent")
-	parent := &model.ProcessCacheEntry{}
-	parent.Comm = "agent"
-	parent.FileEvent.SetPathnameStr(coreAgent)
-	files := []struct {
-		path    string
-		perm    uint16
-		scanned bool
-	}{
-		{"/usr/bin/bash", 0755, true},
-		{"/opt/app/owner", 0744, true},
-		{"/opt/app/others", 0645, true},
-		{"/usr/lib64/libssl.so.3", 0755, true},
-		{"/opt/datadog-agent/embedded/bin/openssl", 0755, true},
-		{"/opt/datadog-agent/embedded/lib/python3.13/site-packages/google/protobuf/message.py", 0755, true},
-		{"/opt/datadog-agent/embedded/lib/python3.13/site-packages/ibm_db.cpython-313-x86_64-linux-gnu.so", 0755, true},
-		{"/opt/datadog-agent/bin/agent/dist/jmx/jmxfetch.jar", 0644, true},
-		{"/opt/app/app.jar", 0644, true},
-		{"/opt/app/app.war", 0644, true},
-		{"/opt/app/app.ear", 0644, true},
-		{"/opt/app/app-1.0-py3.13.egg", 0644, true},
-		{"/opt/app/app-2.0-py3.13.egg/app/api.py", 0644, false},
-		{"/opt/datadog-agent/embedded/lib/python3.13/site-packages/requests/api.py", 0644, false},
-		{"/opt/datadog-agent/embedded/lib/python3.13/site-packages/yaml/__pycache__/loader.cpython-313.pyc", 0644, false},
-		{"/opt/datadog-agent/embedded/lib/python3.13/lib-dynload/_ssl.cpython-313-x86_64-linux-gnu.so", 0644, false},
-		{"/usr/lib/x86_64-linux-gnu/libsystemd.so.0", 0644, false},
-	}
+	const load = syscall.O_RDONLY | syscall.O_CLOEXEC
+	const scan = load | syscall.O_NONBLOCK
 	for _, tc := range []struct {
-		exe  string
-		core bool
-		bare bool // run by root, with its cgroup and its parent unknown
+		exe   string
+		flags uint32
+		want  bool
 	}{
-		{coreAgent, true, false},
-		{coreAgent, true, true},
-		{coreAgent + procmaps.DeletedSuffix, true, false},
-		{"/opt/other/bin/agent/agent", false, false},
-		{filepath.Join(defaultpaths.GetInstallPath(), "embedded/bin/python3"), false, false},
+		{coreAgent, scan, true},
+		{coreAgent + procmaps.DeletedSuffix, scan, true},
+		{coreAgent, load, false},
+		{"/opt/other/bin/agent/agent", scan, false},
+		{filepath.Join(defaultpaths.GetInstallPath(), "embedded/bin/python3"), scan, false},
 	} {
-		r, sent, now := testRecorder(t, knownImage)
-		run := func(pc *model.ProcessContext) {
-			pc.Comm = "agent"
-			pc.FileEvent.SetPathnameStr(tc.exe)
-			pc.UID, pc.EUID = 0, 0
-			if !tc.bare {
-				pc.UID, pc.EUID = 1000, 1000
-				pc.CGroup = model.CGroupContext{CGroupID: "/system.slice/datadog-agent.service", CGroupPathKey: model.PathKey{Inode: 1}}
-				pc.Ancestor, pc.Parent = parent, &parent.Process
-			}
-		}
-		var want, inContainer []string
-		for i, f := range files {
-			pc, file := containerRun(f.path)
-			hostPC, hostFile := hostRun(f.path, uint64(i+1), now.Add(-time.Hour))
-			for _, open := range []struct {
-				pc   *model.ProcessContext
-				file *model.FileEvent
-			}{{pc, file}, {hostPC, hostFile}} {
-				run(open.pc)
-				open.file.Mode = syscall.S_IFREG | f.perm
-				r.RecordOpen(open.pc, open.file)
-			}
-			inContainer = append(inContainer, f.path)
-			if !tc.core || !f.scanned {
-				want = append(want, f.path)
-			}
-		}
-		var settling []string
-		for _, open := range r.opened.files {
-			settling = append(settling, open.file.PathnameStr)
-		}
-		assert.Equal(t, want, settling, "the opens of %s on the host", tc.exe)
-
-		for _, p := range []string{tc.exe, "/usr/lib64/libcrypto.so.3"} {
-			pc, file := containerRun(p)
-			run(pc)
-			r.RecordRun(pc, file)
-			inContainer = append(inContainer, strings.TrimSuffix(p, procmaps.DeletedSuffix))
-		}
-		hostPC, hostFile := hostRun("/usr/lib64/libcrypto.so.3", uint64(len(files)+1), now.Add(-time.Hour))
-		run(hostPC)
-		r.RecordRun(hostPC, hostFile)
-
-		r.statWaiting()
-		r.Forward(*now)
-		got := make(map[usage.KeyKind][]uint64)
-		for _, report := range *sent {
-			got[report.KeyKind] = report.Keys
-		}
-		assert.Equal(t, map[usage.KeyKind][]uint64{
-			usage.KeyImage: keysOf(inContainer...),
-			usage.KeyHost:  keysOf("/usr/lib64/libcrypto.so.3"),
-		}, got, tc.exe)
+		pc := &model.ProcessContext{}
+		pc.FileEvent.SetPathnameStr(tc.exe)
+		assert.Equal(t, tc.want, AgentScans(pc, tc.flags), "an open of %s with flags %#x", tc.exe, tc.flags)
 	}
-}
-
-// TestRecordAgentOpenOfWaitingFile checks that a scan of the core agent leaves
-// the waiting open of a file by another process as it was.
-func TestRecordAgentOpenOfWaitingFile(t *testing.T) {
-	r, _, now := testRecorder(t, knownImage)
-	opened := *now
-	pc, file := hostRun("/usr/bin/bash", 1, now.Add(-time.Hour))
-	pc.UID, pc.EUID = 1000, 1000
-	r.RecordOpen(pc, file)
-	*now = now.Add(time.Second)
-	pc.UID, pc.EUID = 0, 0
-	pc.FileEvent.SetPathnameStr(agentPath)
-	r.RecordOpen(pc, file)
-	require.Len(t, r.opened.files, 1)
-	assert.Equal(t, opened, r.opened.files[0].last, "a scan of the core agent counted as an open by another process")
-	assert.Zero(t, r.opened.files[0].flags, "a scan of the core agent gave its flags to the open of another process")
 }
 
 // TestAgentPath checks that agentPath names the core agent of the install that
@@ -3481,8 +3388,14 @@ func TestHoldsCode(t *testing.T) {
 		{"/usr/bin/tcpdump", 0755, true},
 		{"/usr/lib/x86_64-linux-gnu/libc.so.6", 0644, true},
 		{"/usr/lib/python3/dist-packages/requests/api.py", 0644, true},
+		{"/usr/lib/python3/__pycache__/api.cpython-313.pyc", 0644, true},
+		{"/opt/app/app.jar", 0644, true},
 		{"/opt/tomcat/webapps/app.war", 0644, true},
+		{"/opt/app/app.ear", 0644, true},
 		{"/usr/lib/python3/site-packages/foo-1.0-py3.12.egg", 0644, true},
+		{"/opt/app/owner", 0744, true},
+		{"/opt/app/group", 0654, true},
+		{"/opt/app/others", 0645, true},
 		{"/etc/init.d/ssh", 0755, false},
 	} {
 		file := &model.FileEvent{}

@@ -68,6 +68,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/probe/sysctl"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/dns"
+	"github.com/DataDog/datadog-agent/pkg/security/resolvers/inuse"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/mount"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/netns"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/path"
@@ -1376,6 +1377,7 @@ func (p *EBPFProbe) DispatchEvent(event *model.Event, notifyConsumers bool) {
 				recorder.RecordRun(event.ProcessContext, &event.Exec.Process.LinuxBinprm.FileEvent)
 			}
 		} else if event.GetEventType() == model.FileOpenEventType && readsFile(&event.Open) &&
+			!inuse.AgentScans(event.ProcessContext, event.Open.Flags) &&
 			(!event.ProcessContext.Process.ContainerContext.IsNull() || p.config.RuntimeSecurity.SBOMUsageHostEnabled) {
 			// Resolve the path on a copy of the file, which keeps the error of a
 			// path the recorder fails to resolve off the event: the v1 profiles

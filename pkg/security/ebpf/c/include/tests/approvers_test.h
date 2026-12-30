@@ -175,4 +175,51 @@ int test_connect_bind_approvers() {
     return 1;
 }
 
+SEC("test/open_sample")
+int test_open_sample() {
+    u32 tgid = bpf_get_current_pid_tgid() >> 32;
+    struct path_key_t exe = { .ino = 1, .mount_id = 1 };
+    bpf_map_update_elem(&pid_path_keys, &tgid, &exe, BPF_ANY);
+
+    // The kernel offsets are zero here: a dentry starts with its superblock,
+    // which starts with the magic of its filesystem.
+    u64 *sb = baloum_malloc(sizeof(u64));
+    *sb = 0xef53; // ext4
+    u64 *dentry = baloum_malloc(sizeof(u64));
+    *dentry = (u64)sb;
+
+    struct syscall_cache_t *syscall = baloum_malloc(sizeof(*syscall));
+    syscall->type = EVENT_OPEN;
+    syscall->open.file.path_key.ino = 2;
+    syscall->open.file.path_key.mount_id = 1;
+
+    syscall->open.flags = O_RDONLY | O_CLOEXEC | O_NONBLOCK;
+    assert_equals(approve_open_sample((struct dentry *)dentry, &syscall->open.file, syscall), SAMPLED, "first open with O_NONBLOCK should be sampled");
+    assert_equals(approve_open_sample((struct dentry *)dentry, &syscall->open.file, syscall), DISCARDED, "duplicate open with O_NONBLOCK should be deduped");
+
+    syscall->open.file.path_key.ino = 3;
+    assert_equals(approve_open_sample((struct dentry *)dentry, &syscall->open.file, syscall), SAMPLED, "open of another file with O_NONBLOCK should be sampled");
+    syscall->open.file.path_key.ino = 4;
+    assert_equals(approve_open_sample((struct dentry *)dentry, &syscall->open.file, syscall), DISCARDED, "open with O_NONBLOCK past the rate should be discarded");
+    syscall->open.file.path_key.ino = 2;
+
+    syscall->open.flags = O_RDONLY | O_CLOEXEC;
+    assert_equals(approve_open_sample((struct dentry *)dentry, &syscall->open.file, syscall), SAMPLED, "first open without O_NONBLOCK should be sampled");
+    syscall->open.flags = O_RDWR;
+    assert_equals(approve_open_sample((struct dentry *)dentry, &syscall->open.file, syscall), DISCARDED, "duplicate open without O_NONBLOCK should be deduped");
+
+    baloum_sleep(SEC_TO_NS(2)); // past the TTL, in a new period of each rate
+    syscall->open.flags = O_RDONLY | O_CLOEXEC | O_NONBLOCK;
+    assert_equals(approve_open_sample((struct dentry *)dentry, &syscall->open.file, syscall), SAMPLED, "stale open with O_NONBLOCK should be sampled");
+    syscall->open.file.path_key.ino = 3;
+    assert_equals(approve_open_sample((struct dentry *)dentry, &syscall->open.file, syscall), SAMPLED, "stale open of another file with O_NONBLOCK should be sampled");
+    syscall->open.file.path_key.ino = 4;
+    assert_equals(approve_open_sample((struct dentry *)dentry, &syscall->open.file, syscall), DISCARDED, "open with O_NONBLOCK past the rate of the stale ones should be discarded");
+    syscall->open.file.path_key.ino = 2;
+    syscall->open.flags = O_RDONLY | O_CLOEXEC;
+    assert_equals(approve_open_sample((struct dentry *)dentry, &syscall->open.file, syscall), SAMPLED, "stale open without O_NONBLOCK should be sampled");
+
+    return 1;
+}
+
 #endif

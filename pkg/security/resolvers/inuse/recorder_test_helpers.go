@@ -9,10 +9,12 @@ package inuse
 
 import "time"
 
-// NewTestRecorder returns a Recorder of a host at /, which holds its reports
-// as New does.
+// NewTestRecorder returns a Recorder of the containers and of a host at /, which
+// holds its reports as New does.
 func NewTestRecorder() *Recorder {
-	r := newRecorder(DefaultConfig(), nil, nil, "/", 0, 0, false)
+	cfg := DefaultConfig()
+	cfg.Host = true
+	r := newRecorder(cfg, nil, nil, "/", 0, 0, false)
 	r.held.Store(true)
 	return r
 }
