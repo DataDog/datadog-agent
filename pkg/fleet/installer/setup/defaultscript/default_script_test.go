@@ -211,7 +211,8 @@ func TestSetConfigAgentOptions(t *testing.T) {
 		assert.Equal(t, "logs.example.com:10516", cfg.LogsConfig.LogsDDURL)
 		assert.Empty(t, cfg.LogsConfig.ProcessingRules)
 		assert.Equal(t, "https://process.example.com", cfg.ProcessConfig.ProcessDDURL)
-		assert.Equal(t, 5002, cfg.CmdPort)
+		require.NotNil(t, cfg.CmdPort)
+		assert.Equal(t, 5002, *cfg.CmdPort)
 		assert.Equal(t, config.BoolToPtr(true), cfg.HostnameFQDN)
 		assert.Equal(t, config.BoolToPtr(true), cfg.EC2UseWindowsPrefix)
 	})
@@ -220,7 +221,16 @@ func TestSetConfigAgentOptions(t *testing.T) {
 		t.Setenv("DD_CMD_PORT", "-1")
 		s := &common.Setup{}
 		require.NoError(t, setConfigAgentOptions(s))
-		assert.Equal(t, -1, s.Config.DatadogYAML.CmdPort)
+		require.NotNil(t, s.Config.DatadogYAML.CmdPort)
+		assert.Equal(t, -1, *s.Config.DatadogYAML.CmdPort)
+	})
+
+	t.Run("zero cmd_port is passed to the Agent", func(t *testing.T) {
+		t.Setenv("DD_CMD_PORT", "0")
+		s := &common.Setup{}
+		require.NoError(t, setConfigAgentOptions(s))
+		require.NotNil(t, s.Config.DatadogYAML.CmdPort)
+		assert.Equal(t, 0, *s.Config.DatadogYAML.CmdPort)
 	})
 
 	t.Run("empty values are ignored", func(t *testing.T) {
@@ -229,7 +239,7 @@ func TestSetConfigAgentOptions(t *testing.T) {
 		s := &common.Setup{}
 		require.NoError(t, setConfigAgentOptions(s))
 		assert.Nil(t, s.Config.DatadogYAML.APMConfig.Enabled)
-		assert.Zero(t, s.Config.DatadogYAML.CmdPort)
+		assert.Nil(t, s.Config.DatadogYAML.CmdPort)
 	})
 
 	for name, env := range map[string]map[string]string{

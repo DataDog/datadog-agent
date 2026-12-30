@@ -112,7 +112,7 @@ type DatadogConfig struct {
 	RemoteUpdates        *bool                      `yaml:"remote_updates,omitempty"`
 	Installer            DatadogConfigInstaller     `yaml:"installer,omitempty"`
 	DDURL                string                     `yaml:"dd_url,omitempty"`
-	CmdPort              int                        `yaml:"cmd_port,omitempty"`
+	CmdPort              *int                       `yaml:"cmd_port,omitempty"`
 	EC2UseWindowsPrefix  *bool                      `yaml:"ec2_use_windows_prefix_detection,omitempty"`
 	LogsConfig           LogsConfig                 `yaml:"logs_config,omitempty"`
 	GPUCheck             GPUCheckConfig             `yaml:"gpu,omitempty"`

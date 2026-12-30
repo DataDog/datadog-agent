@@ -622,10 +622,11 @@ apm_config:
 `
 	require.NoError(t, os.WriteFile(path, []byte(initial), 0640))
 
+	cmdPort := 5002
 	cfg := DatadogConfig{
 		APMConfig:  DatadogAPMConfig{Enabled: BoolToPtr(false), APMDDURL: "https://trace.example.com"},
 		LogsConfig: LogsConfig{LogsDDURL: "logs.example.com:10516"},
-		CmdPort:    5002,
+		CmdPort:    &cmdPort,
 	}
 	require.NoError(t, WriteConfig(path, cfg, 0640, true))
 
@@ -642,4 +643,19 @@ apm_config:
 	assert.Equal(t, false, apm["enabled"])
 	assert.Equal(t, "https://trace.example.com", apm["apm_dd_url"])
 	assert.Equal(t, 8126, apm["receiver_port"])
+}
+
+func TestWriteConfigZeroCmdPort(t *testing.T) {
+	clearDisclaimer(t)
+	path := filepath.Join(t.TempDir(), "datadog.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("cmd_port: 5001\n"), 0640))
+
+	cmdPort := 0
+	require.NoError(t, WriteConfig(path, DatadogConfig{CmdPort: &cmdPort}, 0640, true))
+
+	got, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var parsed map[string]any
+	require.NoError(t, yaml.Unmarshal(got, &parsed))
+	assert.Equal(t, 0, parsed["cmd_port"], "an explicit 0 must be written, not omitted")
 }

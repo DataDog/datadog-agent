@@ -260,7 +260,7 @@ func setConfigAgentOptions(s *common.Setup) error {
 		if err != nil {
 			return fmt.Errorf("invalid integer %q for DD_CMD_PORT: %w", v, err)
 		}
-		cfg.CmdPort = port
+		cfg.CmdPort = &port
 	}
 	return nil
 }
