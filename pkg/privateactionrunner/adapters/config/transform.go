@@ -32,6 +32,9 @@ func Validate(config model.Reader) error {
 	if _, err := par.APIBaseURL(config, par.Site(config)); err != nil {
 		return err
 	}
+	if err := par.ValidateGovSite(config); err != nil {
+		return err
+	}
 	if _, err := managedScriptsMaxCacheBytes(config); err != nil {
 		return err
 	}

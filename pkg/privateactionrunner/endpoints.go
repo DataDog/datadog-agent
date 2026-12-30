@@ -7,8 +7,10 @@ package privateactionrunner
 
 import (
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -34,6 +36,26 @@ func AgentSite(cfg model.Reader) string {
 		return configconstants.DefaultSite
 	}
 	return site
+}
+
+const govDomain = "ddog-gov.com"
+
+// ValidateGovSite requires the Agent site to be a Datadog Government site, and the PAR site and the
+// par_dd_url host to target that same site, when any of them, or dd_url, targets one. A runner then
+// never enrolls across Government and commercial sites. Sites follow the Agent's site naming, so new
+// Government regions need no change, and look-alike hosts are rejected.
+func ValidateGovSite(cfg model.Reader) error {
+	site, runnerSite, runnerURL := AgentSite(cfg), Site(cfg), cfg.GetString(RunnerURL)
+	targetsGov := func(value string) bool { return strings.Contains(strings.ToLower(value), govDomain) }
+	if !slices.ContainsFunc([]string{site, runnerSite, runnerURL, cfg.GetString("dd_url")}, targetsGov) {
+		return nil
+	}
+	govSite := strings.HasSuffix(site, govDomain) && configutils.ExtractSiteFromURL("https://"+site) == site
+	if govSite && runnerSite == site && (runnerURL == "" || configutils.ExtractSiteFromURL(runnerURL) == site) {
+		return nil
+	}
+	return fmt.Errorf("on Datadog Government sites, site must be a Government site, and %s and %s must target the same site; got %q, %q and %q",
+		RunnerSite, RunnerURL, site, runnerSite, runnerURL)
 }
 
 // APIBaseURL resolves the PAR API endpoint independently of the RC endpoint and runner identity.

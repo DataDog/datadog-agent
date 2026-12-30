@@ -212,3 +212,39 @@ func TestPARBackendOverridesFromEnvironment(t *testing.T) {
 	require.Equal(t, "par-key", EnrollmentAPIKey(cfg))
 	require.Equal(t, "datadoghq.com", Site(cfg))
 }
+
+func TestValidateGovSite(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		settings map[string]string
+		wantErr  bool
+	}{
+		{name: "commercial site", settings: map[string]string{"site": "datadoghq.eu"}},
+		{name: "commercial site with a PAR proxy", settings: map[string]string{"site": "datadoghq.com", RunnerURL: "https://par-proxy.example.com"}},
+		{name: "US1-FED", settings: map[string]string{"site": "ddog-gov.com"}},
+		{name: "US2-FED with matching overrides", settings: map[string]string{"site": "US2.ddog-gov.com", RunnerSite: "us2.ddog-gov.com", RunnerURL: "https://api.us2.ddog-gov.com.:443"}},
+		{name: "Gov site with a commercial PAR site", settings: map[string]string{"site": "ddog-gov.com", RunnerSite: "datadoghq.com"}, wantErr: true},
+		{name: "commercial site with a Gov PAR site", settings: map[string]string{"site": "datadoghq.com", RunnerSite: "ddog-gov.com"}, wantErr: true},
+		{name: "US1-FED with a US2-FED PAR site", settings: map[string]string{"site": "ddog-gov.com", RunnerSite: "us2.ddog-gov.com"}, wantErr: true},
+		{name: "Gov site with another Gov site's PAR URL", settings: map[string]string{"site": "ddog-gov.com", RunnerURL: "https://api.us2.ddog-gov.com"}, wantErr: true},
+		{name: "Gov site with a PAR proxy", settings: map[string]string{"site": "ddog-gov.com", RunnerURL: "https://par-proxy.example.com"}, wantErr: true},
+		{name: "commercial site with a Gov PAR URL", settings: map[string]string{"site": "datadoghq.com", RunnerURL: "https://api.ddog-gov.com"}, wantErr: true},
+		{name: "Gov dd_url without a Gov site", settings: map[string]string{"dd_url": "https://app.ddog-gov.com"}, wantErr: true},
+		{name: "future Gov region", settings: map[string]string{"site": "us3.ddog-gov.com", RunnerURL: "https://api.us3.ddog-gov.com"}},
+		{name: "malformed Gov site", settings: map[string]string{"site": "foo.ddog-gov.com"}, wantErr: true},
+		{name: "look-alike Gov site", settings: map[string]string{"site": "ddog-gov.com.example.com"}, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := configmock.New(t)
+			for key, value := range tc.settings {
+				cfg.SetInTest(key, value)
+			}
+			err := ValidateGovSite(cfg)
+			if tc.wantErr {
+				require.ErrorContains(t, err, "on Datadog Government sites")
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
