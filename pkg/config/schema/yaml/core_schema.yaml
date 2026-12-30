@@ -6263,25 +6263,35 @@ properties:
                     node_type: setting
                     type: boolean
                     default: true
+                    comment: Enables hibernation for calm STABLE ScanMW series.
                   ttl:
                     node_type: setting
                     type: integer
                     default: 40
+                    comment: Maximum number of points a series stays in MAD-based
+                      sleep before waking for a full scan (default 40 points = 10
+                      minutes at 15 seconds per point).
                     minimum: 1
                   mad_multiplier:
                     node_type: setting
                     type: number
                     default: 2.0
+                    comment: Half-width multiplier applied to MAD for sleep bounds. 0 uses
+                      the default (2.0).
                     minimum: 0
                   max_calm_z:
                     node_type: setting
                     type: number
                     default: 3.5
+                    comment: Maximum ScanMW |z| score allowed for a series to enter MAD-based
+                      sleep. 0 uses the default (3.5).
                     minimum: 0
                   tail_len:
                     node_type: setting
                     type: integer
                     default: 0
+                    comment: Number of trailing raw points that must stay inside MAD bounds
+                      before sleeping. 0 uses ScanMW min_segment.
                     minimum: 0
               scanmw:
                 node_type: section

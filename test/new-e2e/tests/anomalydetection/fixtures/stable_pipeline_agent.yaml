@@ -4,6 +4,8 @@ anomaly_detection:
     enabled: true
     stable:
       min_relative_change: 0.05
+      calm_series_gate:
+        enabled: false
   anomaly_scorer:
     dry_run:
       enabled: true
