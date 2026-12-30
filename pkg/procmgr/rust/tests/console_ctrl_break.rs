@@ -28,7 +28,8 @@ use windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP;
 /// When no Agent is installed, the test's `DD_LOG_LEVEL=info` applies and this line is emitted.
 /// When an Agent is installed, its service environment can suppress info logs, in which case the
 /// daemon's control pipe (`DD_PM_SOCKET_PATH`, also created after the console handler is
-/// installed) signals readiness instead.
+/// installed) signals readiness instead. The pipe needs the installed Agent's user to resolve, so
+/// a partly removed Agent that suppresses info logs still times out.
 const READY_LOG: &str = "loaded 0 process config(s)";
 /// Without an installed Agent, the daemon retries an account lookup for about two seconds, and a
 /// stop waits for it.
