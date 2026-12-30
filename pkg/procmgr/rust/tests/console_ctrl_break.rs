@@ -17,18 +17,23 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
+use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SEM_TIMEOUT, GetLastError};
 use windows_sys::Win32::System::Console::{
     AllocConsole, CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent, GetConsoleCP,
 };
+use windows_sys::Win32::System::Pipes::{NMPWAIT_NOWAIT, WaitNamedPipeW};
 use windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP;
 
-/// Logged once the config directory is read, which is after the console handler is installed. It
-/// needs info-level logs. The test sets `DD_LOG_LEVEL`, but the service environment of an installed
-/// Agent outranks it.
+/// Logged once the config directory is read, which is after the console handler is installed.
+/// When no Agent is installed, the test's `DD_LOG_LEVEL=info` applies and this line is emitted.
+/// When an Agent is installed, its service environment can suppress info logs, in which case the
+/// daemon's control pipe (`DD_PM_SOCKET_PATH`, also created after the console handler is
+/// installed) signals readiness instead.
 const READY_LOG: &str = "loaded 0 process config(s)";
 /// Without an installed Agent, the daemon retries an account lookup for about two seconds, and a
 /// stop waits for it.
 const TIMEOUT: Duration = Duration::from_secs(30);
+const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 /// Kills the daemon if the test fails before it exits.
 struct Daemon(Child);
@@ -66,29 +71,58 @@ fn forward_lines(output: impl Read + Send + 'static, lines: Sender<String>) {
     });
 }
 
-/// Collects output into `seen` until a line contains `pattern`, or until the daemon closes its
-/// output. Returns whether the pattern was found.
-fn read_until(lines: &Receiver<String>, seen: &mut Vec<String>, pattern: Option<&str>) -> bool {
+/// Returns whether the daemon's named pipe has been created.
+fn pipe_exists(pipe_path: &str) -> bool {
+    let wide: Vec<u16> = pipe_path.encode_utf16().chain(std::iter::once(0)).collect();
+    // NMPWAIT_NOWAIT probes without waiting. 0 would use the pipe's default timeout instead.
+    // SAFETY: `wide` is NUL-terminated for the duration of the call.
+    if unsafe { WaitNamedPipeW(wide.as_ptr(), NMPWAIT_NOWAIT) } != 0 {
+        return true;
+    }
+    // SAFETY: reads the calling thread's last Win32 error code.
+    let err = unsafe { GetLastError() };
+    // ERROR_SEM_TIMEOUT: the pipe exists but no instance was free in time.
+    matches!(err, ERROR_ACCESS_DENIED | ERROR_SEM_TIMEOUT)
+}
+
+/// Waits until either `READY_LOG` appears or the daemon's control pipe exists, or until the
+/// daemon closes its output. Returns whether readiness was observed.
+fn wait_until_ready(lines: &Receiver<String>, seen: &mut Vec<String>, pipe_path: &str) -> bool {
     let deadline = Instant::now() + TIMEOUT;
     loop {
-        match lines.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        if pipe_exists(pipe_path) {
+            return true;
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            panic!(
+                "timed out waiting for {READY_LOG:?} or pipe {pipe_path:?}\n{}",
+                seen.join("\n")
+            );
+        }
+        match lines.recv_timeout(POLL_INTERVAL.min(remaining)) {
             Ok(line) => {
-                let found = pattern.is_some_and(|p| line.contains(p));
+                let found = line.contains(READY_LOG);
                 seen.push(line);
                 if found {
                     return true;
                 }
             }
             Err(RecvTimeoutError::Disconnected) => return false,
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+    }
+}
+
+/// Collects remaining output into `seen` until the daemon closes its output.
+fn drain_until_eof(lines: &Receiver<String>, seen: &mut Vec<String>) {
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        match lines.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(line) => seen.push(line),
+            Err(RecvTimeoutError::Disconnected) => return,
             Err(RecvTimeoutError::Timeout) => {
-                let problem = match pattern {
-                    Some(p) => format!(
-                        "no {p:?} line. It needs info-level logs: check DD_LOG_LEVEL in the service \
-                         environment of an installed Agent, which outranks the test's"
-                    ),
-                    None => "the daemon did not exit".to_string(),
-                };
-                panic!("timed out: {problem}\n{}", seen.join("\n"))
+                panic!("timed out: the daemon did not exit\n{}", seen.join("\n"));
             }
         }
     }
@@ -115,13 +149,11 @@ fn ctrl_break_stops_the_daemon_cleanly() {
     std::fs::create_dir(&config_dir).expect("config dir");
     std::fs::create_dir(&fleet_dir).expect("fleet dir");
 
+    let pipe_path = format!(r"\\.\pipe\dd-procmgrd-ctrl-break-{}", std::process::id());
     let mut daemon = Daemon(
         Command::new(daemon_exe(dir.path()))
             .env("DD_PM_CONFIG_DIR", &config_dir)
-            .env(
-                "DD_PM_SOCKET_PATH",
-                format!(r"\\.\pipe\dd-procmgrd-ctrl-break-{}", std::process::id()),
-            )
+            .env("DD_PM_SOCKET_PATH", &pipe_path)
             .env("DD_FLEET_POLICIES_DIR", &fleet_dir)
             .env("DD_LOG_LEVEL", "info")
             .env_remove("DD_PM_CLEANUP_DIR")
@@ -139,7 +171,7 @@ fn ctrl_break_stops_the_daemon_cleanly() {
 
     let mut seen = Vec::new();
     assert!(
-        read_until(&lines, &mut seen, Some(READY_LOG)),
+        wait_until_ready(&lines, &mut seen, &pipe_path),
         "the daemon ended before it was ready:\n{}",
         seen.join("\n")
     );
@@ -159,7 +191,7 @@ fn ctrl_break_stops_the_daemon_cleanly() {
     );
 
     // The output closes when the daemon exits.
-    read_until(&lines, &mut seen, None);
+    drain_until_eof(&lines, &mut seen);
     let status = daemon.0.wait().expect("daemon exit status");
     assert_eq!(
         status.code(),
