@@ -273,19 +273,27 @@ func (m *Manager) FillProfileContextFromWorkloadID(id containerutils.WorkloadID,
 	defer m.profilesLock.Unlock()
 
 	for _, profile := range m.profiles {
+		matched := false
 		profile.InstancesLock.Lock()
 		for _, instance := range profile.Instances {
-			instance.Lock()
+			instance.RLock()
 			if instance.GetWorkloadID() == id {
-				ctx.Name = profile.Metadata.Name
-				profileContext, ok := profile.GetVersionContext(imageTag)
-				if ok { // should always be the case
-					ctx.Tags = profileContext.Tags
-				}
+				matched = true
 			}
-			instance.Unlock()
+			instance.RUnlock()
+			if matched {
+				break
+			}
 		}
 		profile.InstancesLock.Unlock()
+		if matched {
+			ctx.Name = profile.Metadata.Name
+			profileContext, ok := profile.GetVersionContext(imageTag)
+			if ok { // should always be the case
+				ctx.Tags = profileContext.Tags
+			}
+			return
+		}
 	}
 }
 
