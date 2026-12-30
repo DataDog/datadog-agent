@@ -28,11 +28,13 @@ const (
 )
 
 const (
-	agentConfigVolumeName   = "agent-config"
-	agentOptionsVolumeName  = "agent-option"
-	agentTmpVolumeName      = "agent-tmp"
-	agentLogsVolumeName     = "agent-log"
-	clusterCACertVolumeName = "agent-ca-cert"
+	agentConfigVolumeName         = "agent-config"
+	agentOptionsVolumeName        = "agent-option"
+	agentTmpVolumeName            = "agent-tmp"
+	agentLogsVolumeName           = "agent-log"
+	agentProcmgrStagingVolumeName = "agent-procmgr-staging"
+	agentS6VolumeName             = "agent-s6"
+	clusterCACertVolumeName       = "agent-ca-cert"
 )
 
 const (
@@ -57,6 +59,19 @@ var readOnlyRootFilesystemVolumes = []corev1.Volume{
 	},
 	{
 		Name:     agentLogsVolumeName,
+		EmptyDir: &corev1.EmptyDirVolumeSource{},
+	},
+	{
+		// Memory-backed (tmpfs, mode 1777). A disk-backed emptyDir is 0777 without the sticky bit,
+		// which procmgr-all-in-one rejects for non-root users.
+		Name: agentProcmgrStagingVolumeName,
+		EmptyDir: &corev1.EmptyDirVolumeSource{
+			Medium: corev1.StorageMediumMemory,
+		},
+	},
+	{
+		// s6-all-in-one (ENTRYPOINT=s6-all-in-one) writes its service state here.
+		Name:     agentS6VolumeName,
 		EmptyDir: &corev1.EmptyDirVolumeSource{},
 	},
 }
@@ -84,6 +99,14 @@ var readOnlyRootFilesystemVolumeMounts = []corev1.VolumeMount{
 	{
 		Name:      agentLogsVolumeName,
 		MountPath: "/var/log/datadog",
+	},
+	{
+		Name:      agentProcmgrStagingVolumeName,
+		MountPath: "/var/run/datadog-procmgr-staging",
+	},
+	{
+		Name:      agentS6VolumeName,
+		MountPath: "/var/run/s6",
 	},
 }
 

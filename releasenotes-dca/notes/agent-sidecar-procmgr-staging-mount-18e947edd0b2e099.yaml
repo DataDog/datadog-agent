@@ -1,0 +1,18 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    When the Agent sidecar profile sets ``readOnlyRootFilesystem: true``, the
+    Cluster Agent admission webhook now mounts two writable ``emptyDir``
+    volumes in the sidecar: a memory-backed one at
+    ``/var/run/datadog-procmgr-staging`` for the default ``dd-procmgrd``
+    supervisor, and a disk-backed one at ``/var/run/s6`` for
+    ``ENTRYPOINT=s6-all-in-one``. Without them, read-only sidecars can exit at
+    startup on runtimes that do not honor the image ``VOLUME`` declarations,
+    such as CRI-O. Upgrade the Cluster Agent before or alongside the Agent image.
