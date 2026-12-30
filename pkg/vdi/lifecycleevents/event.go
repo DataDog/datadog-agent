@@ -30,6 +30,8 @@ type Event struct {
 	StartedAt          *int64 `json:"started_at,omitempty"`
 	*SessionFields
 	*ConnectionFields
+	// Session events carry only session_id.
+	DCV  *DCV  `json:"dcv,omitempty"`
 	User *User `json:"user,omitempty"`
 	// Action describes a confirmed transition for display only.
 	Action string `json:"-"`
@@ -41,6 +43,7 @@ const (
 	ActionDisconnected = "disconnected"
 	ActionReconnected  = "reconnected"
 	ActionSignedOut    = "signed_out"
+	ActionDCVLinked    = "dcv_linked"
 )
 
 // Display actions describe confirmed DCV client transitions, never Windows session changes.
@@ -62,12 +65,12 @@ type SessionFields struct {
 
 // ConnectionFields describes one DCV attachment within a Windows session.
 type ConnectionFields struct {
-	ConnectionUID    string  `json:"connection_uid"`
-	Transport        string  `json:"transport,omitempty"`
-	NativeReasonCode string  `json:"native_reason_code,omitempty"`
-	DisconnectReason string  `json:"disconnect_reason,omitempty"`
-	Client           *Client `json:"client,omitempty"`
-	DCV              *DCV    `json:"dcv,omitempty"`
+	ConnectionUID     string  `json:"connection_uid"`
+	WindowsSessionUID string  `json:"windows_session_uid,omitempty"`
+	Transport         string  `json:"transport,omitempty"`
+	NativeReasonCode  string  `json:"native_reason_code,omitempty"`
+	DisconnectReason  string  `json:"disconnect_reason,omitempty"`
+	Client            *Client `json:"client,omitempty"`
 }
 
 // Client contains only the normalized parts of DCV client attribution.
@@ -187,6 +190,17 @@ func (e Event) Validate() error {
 			return err
 		}
 	}
+	if e.DCV != nil {
+		if err := validateToken("dcv.session_id", e.DCV.SessionID, e.ConnectionFields == nil); err != nil {
+			return err
+		}
+		if e.ConnectionFields == nil && (e.DCV.ConnectionID != "" || e.DCV.SessionCreatedAt != nil) {
+			return errors.New("session events can only carry dcv.session_id")
+		}
+		if err := validateToken("dcv.connection_id", e.DCV.ConnectionID, false); err != nil {
+			return err
+		}
+	}
 	if e.User != nil {
 		return e.User.Validate()
 	}
@@ -256,11 +270,5 @@ func (c ConnectionFields) validate() error {
 			return err
 		}
 	}
-	if c.DCV != nil {
-		if err := validateToken("dcv.session_id", c.DCV.SessionID, false); err != nil {
-			return err
-		}
-		return validateToken("dcv.connection_id", c.DCV.ConnectionID, false)
-	}
-	return nil
+	return validateToken("windows_session_uid", c.WindowsSessionUID, false)
 }

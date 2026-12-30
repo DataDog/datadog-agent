@@ -150,7 +150,7 @@ func decodePayload(t *testing.T, body []byte) (map[string]any, map[string]any) {
 	vdi := object(t, custom, "vdi")
 	assertAllowedKeys(t, vdi, "schema_version provider product event_uid event_type source observed_at time_quality occurred_at occurred_lower_bound occurred_upper_bound session_uid started_at "+
 		"connection_state activity_state lock_state ended_at end_source connection_count connected_duration_ms "+
-		"connection_uid transport native_reason_code disconnect_reason client dcv user")
+		"connection_uid windows_session_uid transport native_reason_code disconnect_reason client dcv user")
 	for key, allowed := range map[string]string{"user": "name domain", "client": "application version os", "dcv": "session_id session_created_at connection_id"} {
 		if _, ok := vdi[key]; ok {
 			assertAllowedKeys(t, object(t, vdi, key), allowed)
@@ -421,6 +421,39 @@ func TestRejectInvalidProduct(t *testing.T) {
 	})
 }
 
+func TestDCVLinkPayload(t *testing.T) {
+	const windowsUID = "s-windows-fixture"
+	const dcvID = "dcv-fixture-1"
+	ev := Event{
+		EventUID:    "e-fixture-1",
+		EventType:   "session.started",
+		Source:      "eventlog",
+		ObservedAt:  1000,
+		TimeQuality: "unknown",
+		SessionUID:  windowsUID,
+		DCV:         &DCV{SessionID: dcvID},
+	}
+	body, err := BuildPayload(fixtureHost, ProductWorkSpaces, ev)
+	require.NoError(t, err)
+	_, vdi := decodePayload(t, body)
+	require.Equal(t, map[string]any{"session_id": dcvID}, vdi["dcv"])
+
+	ev.EventType, ev.Source, ev.Action = "session.active", "dcv_server_log", ActionDCVLinked
+	body, err = BuildPayload(fixtureHost, ProductWorkSpaces, ev)
+	require.NoError(t, err)
+	attrs, vdi := decodePayload(t, body)
+	require.Equal(t, "WorkSpaces: Windows session linked to DCV session", attrs["title"])
+	require.Equal(t, "Windows session linked to DCV session on fixture-host.", attrs["message"])
+	require.Equal(t, map[string]any{"session_id": dcvID}, vdi["dcv"])
+
+	ev.EventType, ev.Action, ev.SessionUID = "connection.connected", ActionClientConnected, "s-dcv-fixture"
+	ev.ConnectionFields = &ConnectionFields{ConnectionUID: "c-fixture-1", WindowsSessionUID: windowsUID}
+	body, err = BuildPayload(fixtureHost, ProductWorkSpaces, ev)
+	require.NoError(t, err)
+	_, vdi = decodePayload(t, body)
+	require.Equal(t, windowsUID, vdi["windows_session_uid"])
+}
+
 func TestRejectInvalidEvents(t *testing.T) {
 	fixtures, _ := loadFixtures(t)
 	for _, tc := range []struct {
@@ -445,6 +478,9 @@ func TestRejectInvalidEvents(t *testing.T) {
 		{"invalid source", func(e *Event) { e.Source = "fixture-source" }},
 		{"invalid type", func(e *Event) { e.EventType = "session.closed" }},
 		{"session with connection fields", func(e *Event) { e.ConnectionFields = fixtures[1].ConnectionFields }},
+		{"session with empty dcv", func(e *Event) { e.DCV = &DCV{} }},
+		{"session with dcv connection ID", func(e *Event) { e.DCV = &DCV{SessionID: "dcv-fixture-1", ConnectionID: "1"} }},
+		{"session with dcv creation time", func(e *Event) { e.DCV = &DCV{SessionID: "dcv-fixture-1", SessionCreatedAt: e.OccurredAt} }},
 		{"connection with session fields", func(e *Event) {
 			e.EventType, e.ConnectionFields, e.SessionFields = "connection.connected", fixtures[1].ConnectionFields, &SessionFields{LockState: "unlocked"}
 		}},
@@ -499,14 +535,15 @@ func TestRejectRawValuesInTextFields(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			for name, field := range map[string]func(*Event) *string{
 				"event_uid": func(e *Event) *string { return &e.EventUID }, "session_uid": func(e *Event) *string { return &e.SessionUID },
-				"connection_uid":     func(e *Event) *string { return &e.ConnectionUID },
-				"client.application": func(e *Event) *string { return &e.Client.Application },
-				"client.version":     func(e *Event) *string { return &e.Client.Version },
-				"client.os":          func(e *Event) *string { return &e.Client.OS },
-				"dcv.session_id":     func(e *Event) *string { return &e.DCV.SessionID },
-				"dcv.connection_id":  func(e *Event) *string { return &e.DCV.ConnectionID },
-				"user.name":          func(e *Event) *string { return &e.User.Name },
-				"user.domain":        func(e *Event) *string { return &e.User.Domain },
+				"connection_uid":      func(e *Event) *string { return &e.ConnectionUID },
+				"windows_session_uid": func(e *Event) *string { return &e.WindowsSessionUID },
+				"client.application":  func(e *Event) *string { return &e.Client.Application },
+				"client.version":      func(e *Event) *string { return &e.Client.Version },
+				"client.os":           func(e *Event) *string { return &e.Client.OS },
+				"dcv.session_id":      func(e *Event) *string { return &e.DCV.SessionID },
+				"dcv.connection_id":   func(e *Event) *string { return &e.DCV.ConnectionID },
+				"user.name":           func(e *Event) *string { return &e.User.Name },
+				"user.domain":         func(e *Event) *string { return &e.User.Domain },
 			} {
 				// A bare dotted quad is also a valid normalized client version.
 				if name == "client.version" && tc.value == fixtureIPv4 {

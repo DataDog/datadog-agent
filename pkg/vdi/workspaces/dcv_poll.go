@@ -254,8 +254,8 @@ func (t *Tracker) dcvEvent(st *dcvState, rec DCVRecord, poll *DCVPoll) (lifecycl
 		SessionUID:  uid("ses_", st.Incarnation, t.bootUID, "dcv", rec.DCVSessionID),
 		ConnectionFields: &lifecycleevents.ConnectionFields{
 			ConnectionUID: connectionUID,
-			DCV:           &lifecycleevents.DCV{SessionID: rec.DCVSessionID, ConnectionID: connectionID},
 		},
+		DCV:    &lifecycleevents.DCV{SessionID: rec.DCVSessionID, ConnectionID: connectionID},
 		Action: action,
 	}, true
 }

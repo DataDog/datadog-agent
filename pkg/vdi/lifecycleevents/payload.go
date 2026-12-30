@@ -114,6 +114,9 @@ func eventText(host string, ev Event) (string, string) {
 		action, neutral = "disconnected", "disconnected"
 	case ev.Action == ActionReconnected && ev.EventType == "session.active" && ev.SessionFields != nil && ev.ConnectionState == "connected":
 		action, neutral = "reconnected", "reconnected"
+	case ev.Action == ActionDCVLinked && ev.EventType == "session.active" && ev.DCV != nil:
+		const summary = "Windows session linked to DCV session"
+		return prefix + summary, summary + " on " + host + "."
 	case ev.Action == ActionClientConnected && ev.EventType == "connection.connected":
 		subject, action, neutral = "DCV client ", "connected a DCV client", "connected"
 	case ev.Action == ActionClientDisconnected && ev.EventType == "connection.disconnected":
