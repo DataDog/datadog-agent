@@ -34,6 +34,22 @@
         ]
       },
       "id": "invalid-config:/container_labels_as_tags",
+      "impact": "The Datadog Agent may apply defaults for incorrectly-typed fields and may not behave as configured.",
+      "invalid_config": {
+        "config_path": "/etc/datadog-agent/datadog.yaml",
+        "violations": [
+          {
+            "actual_type": "string",
+            "default_status": "known",
+            "default_value": {},
+            "expected_types": [
+              "object"
+            ],
+            "message": "`/container_labels_as_tags` expects a YAML mapping, but received a string. Set `/container_labels_as_tags` to a YAML mapping. The default value for this setting is `{}`.",
+            "path": "/container_labels_as_tags"
+          }
+        ]
+      },
       "issue_name": "Invalid Config",
       "issue_type": "invalid_config",
       "location": "agent",
@@ -86,6 +102,16 @@
         "impact": "The Datadog Agent may apply defaults for incorrectly-typed fields and may not behave as configured."
       },
       "id": "invalid-config:/histogram_aggregates/0",
+      "impact": "The Datadog Agent may apply defaults for incorrectly-typed fields and may not behave as configured.",
+      "invalid_config": {
+        "config_path": "/etc/datadog-agent/datadog.yaml",
+        "violations": [
+          {
+            "message": "invalid value for 'histogram_aggregates'. Error: `at '/histogram_aggregates/0': value must be one of 'min', 'max', 'median', 'avg', 'sum', 'count'` Check the value and format of `/histogram_aggregates/0`.",
+            "path": "/histogram_aggregates/0"
+          }
+        ]
+      },
       "issue_name": "Invalid Config",
       "issue_type": "invalid_config",
       "location": "agent",
@@ -138,6 +164,16 @@
         "impact": "The Datadog Agent may apply defaults for incorrectly-typed fields and may not behave as configured."
       },
       "id": "invalid-config:/histogram_aggregates/1",
+      "impact": "The Datadog Agent may apply defaults for incorrectly-typed fields and may not behave as configured.",
+      "invalid_config": {
+        "config_path": "/etc/datadog-agent/datadog.yaml",
+        "violations": [
+          {
+            "message": "invalid value for 'histogram_aggregates'. Error: `at '/histogram_aggregates/1': value must be one of 'min', 'max', 'median', 'avg', 'sum', 'count'` Check the value and format of `/histogram_aggregates/1`.",
+            "path": "/histogram_aggregates/1"
+          }
+        ]
+      },
       "issue_name": "Invalid Config",
       "issue_type": "invalid_config",
       "location": "agent",
@@ -201,6 +237,22 @@
         ]
       },
       "id": "invalid-config:/inventories_enabled",
+      "impact": "The Datadog Agent may apply defaults for incorrectly-typed fields and may not behave as configured.",
+      "invalid_config": {
+        "config_path": "/etc/datadog-agent/datadog.yaml",
+        "violations": [
+          {
+            "actual_type": "string",
+            "default_status": "known",
+            "default_value": true,
+            "expected_types": [
+              "boolean"
+            ],
+            "message": "`/inventories_enabled` expects true or false, but received a string. Set `/inventories_enabled` to true or false. The default value for this setting is `true`.",
+            "path": "/inventories_enabled"
+          }
+        ]
+      },
       "issue_name": "Invalid Config",
       "issue_type": "invalid_config",
       "location": "agent",
@@ -264,6 +316,22 @@
         ]
       },
       "id": "invalid-config:/jmx_thread_pool_size",
+      "impact": "The Datadog Agent may apply defaults for incorrectly-typed fields and may not behave as configured.",
+      "invalid_config": {
+        "config_path": "/etc/datadog-agent/datadog.yaml",
+        "violations": [
+          {
+            "actual_type": "string",
+            "default_status": "known",
+            "default_value": 3,
+            "expected_types": [
+              "integer"
+            ],
+            "message": "`/jmx_thread_pool_size` expects a whole number, but received a string. Set `/jmx_thread_pool_size` to a whole number. The default value for this setting is `3`.",
+            "path": "/jmx_thread_pool_size"
+          }
+        ]
+      },
       "issue_name": "Invalid Config",
       "issue_type": "invalid_config",
       "location": "agent",
@@ -327,6 +395,22 @@
         ]
       },
       "id": "invalid-config:/kubernetes_pod_labels_as_tags",
+      "impact": "The Datadog Agent may apply defaults for incorrectly-typed fields and may not behave as configured.",
+      "invalid_config": {
+        "config_path": "/etc/datadog-agent/datadog.yaml",
+        "violations": [
+          {
+            "actual_type": "string",
+            "default_status": "known",
+            "default_value": {},
+            "expected_types": [
+              "object"
+            ],
+            "message": "`/kubernetes_pod_labels_as_tags` expects a YAML mapping, but received a string. Set `/kubernetes_pod_labels_as_tags` to a YAML mapping. The default value for this setting is `{}`.",
+            "path": "/kubernetes_pod_labels_as_tags"
+          }
+        ]
+      },
       "issue_name": "Invalid Config",
       "issue_type": "invalid_config",
       "location": "agent",
@@ -390,6 +474,22 @@
         ]
       },
       "id": "invalid-config:/network_path/collector/source_excludes",
+      "impact": "The Datadog Agent may apply defaults for incorrectly-typed fields and may not behave as configured.",
+      "invalid_config": {
+        "config_path": "/etc/datadog-agent/datadog.yaml",
+        "violations": [
+          {
+            "actual_type": "string",
+            "default_status": "known",
+            "default_value": {},
+            "expected_types": [
+              "object"
+            ],
+            "message": "`/network_path/collector/source_excludes` expects a YAML mapping, but received a string. Set `/network_path/collector/source_excludes` to a YAML mapping. The default value for this setting is `{}`.",
+            "path": "/network_path/collector/source_excludes"
+          }
+        ]
+      },
       "issue_name": "Invalid Config",
       "issue_type": "invalid_config",
       "location": "agent",

@@ -78,9 +78,9 @@ func (n *NoopHealthPlatform) ResourceID() string {
 	return ""
 }
 
-// ResourceIdentity returns empty strings when the health platform is disabled.
-func (n *NoopHealthPlatform) ResourceIdentity(_ string) (string, string) {
-	return "", ""
+// HostInfo returns an empty HostInfo when the health platform is disabled.
+func (n *NoopHealthPlatform) HostInfo(_ string) *healthplatformpayload.HostInfo {
+	return &healthplatformpayload.HostInfo{}
 }
 
 // GetIssuesHandler handles GET /health-platform/issues when disabled.

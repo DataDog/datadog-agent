@@ -192,7 +192,13 @@ Declare every context key your module reads as a package-private `const` at the 
 | `Remediation.Summary` | One actionable sentence |
 | `Remediation.Steps` | Numbered, ordered from fastest/cheapest to most invasive |
 | `Tags` | Lowercase slugs; always include the subsystem and any relevant entity name |
-| `Extra` | `structpb.Struct` — include all context keys so the UI can render them |
+| `Extra` | Frozen during migration: keep all existing keys and values, including impact and Kubernetes IDs. Do not migrate readers. |
+| `Metadata` | Add a typed case alongside `Extra` when consumers need a stable schema. Preserve all issue-specific information and test parity with `Extra`. Otherwise leave nil. |
+
+`GetIssue` and `GetAllIssues` fill missing `Impact` from `extra.impact` and missing `Metadata` with
+`attributes` (omit impact, deployment_id and cluster_id; skip empty results). Do not duplicate
+this in reporters. Egress and flares use `store.HostInfo(hostname)` for resource identity and both
+Kubernetes IDs; keep the existing `Extra` and tag stamps.
 
 **Never set `issue.Id`** inside `BuildIssue` — the runner sets it on the returned issue (from `IssueReport.IssueID`) before forwarding to the store. Tests assert `assert.Empty(t, issue.Id)`.
 
@@ -411,7 +417,7 @@ Check whether the diff touches `comp/healthplatform/issues/` or any call site th
 - [ ] `Description` includes relevant error details without exposing secrets
 - [ ] `Category`, `Location`, `Severity`, `Source` are all populated
 - [ ] `Remediation.Summary` and at least one `Remediation.Steps` entry are present
-- [ ] `Extra` is a `structpb.Struct` containing all context keys
+- [ ] `Extra` is unchanged for existing issues; any typed `Metadata` case also carries all issue-specific fields
 - [ ] `Tags` contains at least the subsystem slug
 
 ### Path / layout checks

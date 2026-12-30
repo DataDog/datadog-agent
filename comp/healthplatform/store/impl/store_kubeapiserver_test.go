@@ -89,6 +89,13 @@ func TestReportIssueEnrichesWithClusterIdentity(t *testing.T) {
 		assert.Contains(t, issue.Tags, "deployment_id:daemonset-uid-123")
 		assert.Equal(t, "11111111-1111-1111-1111-111111111111", issue.Extra.Fields["cluster_id"].GetStringValue())
 		assert.Contains(t, issue.Tags, "cluster_id:11111111-1111-1111-1111-111111111111")
+		assert.Nil(t, issue.Metadata)
+
+		host := h.HostInfo("test-host")
+		assert.Equal(t, "daemonset-uid-123", host.DeploymentId)
+		assert.Equal(t, "11111111-1111-1111-1111-111111111111", host.ClusterId)
+		assert.Equal(t, "deployment", host.ResourceType)
+		assert.Equal(t, host.DeploymentId, host.ResourceId)
 	})
 }
 
@@ -157,22 +164,23 @@ func TestReadsStampIdentityResolvedAfterReport(t *testing.T) {
 	}
 }
 
-// TestResourceIdentityDeployment verifies that a node agent running under a
+// TestHostInfoDeployment verifies that a node agent running under a
 // DaemonSet reports resource_type "deployment" with the DaemonSet UID as
 // resource_id.
-func TestResourceIdentityDeployment(t *testing.T) {
+func TestHostInfoDeployment(t *testing.T) {
 	wmeta := newSelfPodWorkloadmeta(t)
 	setSelfDaemonSetPod(wmeta)
 
 	h := newUnstartedTestStore(t)
 	h.selfIdent = selfident.New(wmeta)
 
-	resourceType, resourceID := h.ResourceIdentity("test-host")
-	assert.Equal(t, "deployment", resourceType)
-	assert.Equal(t, "daemonset-uid-123", resourceID)
+	host := h.HostInfo("test-host")
+	assert.Equal(t, "deployment", host.ResourceType)
+	assert.Equal(t, "daemonset-uid-123", host.ResourceId)
+	assert.Equal(t, "daemonset-uid-123", host.DeploymentId)
 }
 
-// TestResourceIdentityClusterAgent verifies that ResourceIdentity dispatches
+// TestHostInfoClusterAgent verifies that HostInfo dispatches
 // to resource_type "cluster" with selfIdent.ClusterID() as resource_id when
 // h.agentFlavor is ClusterAgent. It only sets that store-level field, not the
 // process-global flavor.GetFlavor() that selfIdent.ClusterID() itself
@@ -181,7 +189,7 @@ func TestResourceIdentityDeployment(t *testing.T) {
 // exercising the Cluster-Agent-specific apiserver lookup — that dispatch is
 // covered directly by TestClusterID_ClusterAgentFlavorUsesClusterAgentLookup
 // and friends in selfident_test.go, which stub both lookups.
-func TestResourceIdentityClusterAgent(t *testing.T) {
+func TestHostInfoClusterAgent(t *testing.T) {
 	env.SetFeatures(t, env.Kubernetes)
 	t.Setenv("DD_ORCHESTRATOR_CLUSTER_ID", "11111111-1111-1111-1111-111111111111")
 
@@ -189,17 +197,19 @@ func TestResourceIdentityClusterAgent(t *testing.T) {
 	h.agentFlavor = flavor.ClusterAgent
 	h.selfIdent = selfident.New(nil)
 
-	resourceType, resourceID := h.ResourceIdentity("test-host")
-	assert.Equal(t, "cluster", resourceType)
-	assert.Equal(t, "11111111-1111-1111-1111-111111111111", resourceID)
+	host := h.HostInfo("test-host")
+	assert.Equal(t, "cluster", host.ResourceType)
+	assert.Equal(t, "11111111-1111-1111-1111-111111111111", host.ResourceId)
+	assert.Equal(t, "11111111-1111-1111-1111-111111111111", host.ClusterId)
+	assert.Empty(t, host.DeploymentId)
 }
 
-// TestResourceIdentityClusterAgentFallsBackToHost verifies that ResourceIdentity
+// TestHostInfoClusterAgentFallsBackToHost verifies that HostInfo
 // falls back to resource_type "host" when the Cluster Agent flavor's cluster id
 // is unavailable (e.g. the API server hasn't been reachable yet) — resource_id
 // must never be silently empty, mirroring the fallback the deployment branch
 // already has for an empty DaemonSet UID.
-func TestResourceIdentityClusterAgentFallsBackToHost(t *testing.T) {
+func TestHostInfoClusterAgentFallsBackToHost(t *testing.T) {
 	h := newUnstartedTestStore(t)
 	h.agentFlavor = flavor.ClusterAgent
 	// selfident.New outside Kubernetes returns a no-op instance whose
@@ -208,7 +218,7 @@ func TestResourceIdentityClusterAgentFallsBackToHost(t *testing.T) {
 	// lookup.
 	h.selfIdent = selfident.New(nil)
 
-	resourceType, resourceID := h.ResourceIdentity("test-host")
-	assert.Equal(t, "host", resourceType)
-	assert.Equal(t, "test-host", resourceID)
+	host := h.HostInfo("test-host")
+	assert.Equal(t, "host", host.ResourceType)
+	assert.Equal(t, "test-host", host.ResourceId)
 }

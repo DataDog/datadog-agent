@@ -33,6 +33,21 @@
         ]
       },
       "id": "invalid-system-probe-config:/system_probe_config/dest_excludes/https:~1~1qa:RAW_SYSPROBE_URL_PASSWORD_e2e@example.test",
+      "impact": "The Datadog system-probe may apply defaults for incorrectly-typed fields and may not behave as configured.",
+      "invalid_config": {
+        "config_path": "/etc/datadog-agent/system-probe.yaml",
+        "violations": [
+          {
+            "actual_type": "object",
+            "default_status": "unknown",
+            "expected_types": [
+              "array"
+            ],
+            "message": "`/system_probe_config/dest_excludes/https:~1~1qa:********@example.test` expects a YAML list, but received a YAML mapping. Set `/system_probe_config/dest_excludes/https:~1~1qa:********@example.test` to a YAML list.",
+            "path": "/system_probe_config/dest_excludes/https:~1~1qa:********@example.test"
+          }
+        ]
+      },
       "issue_name": "Invalid System-Probe Config",
       "issue_type": "invalid_system-probe_config",
       "location": "system-probe",
@@ -97,6 +112,22 @@
         ]
       },
       "id": "invalid-system-probe-config:/system_probe_config/health_port",
+      "impact": "The Datadog system-probe may apply defaults for incorrectly-typed fields and may not behave as configured.",
+      "invalid_config": {
+        "config_path": "/etc/datadog-agent/system-probe.yaml",
+        "violations": [
+          {
+            "actual_type": "string",
+            "default_status": "known",
+            "default_value": 0,
+            "expected_types": [
+              "integer"
+            ],
+            "message": "`/system_probe_config/health_port` expects a whole number, but received a string. Set `/system_probe_config/health_port` to a whole number. The default value for this setting is `0`.",
+            "path": "/system_probe_config/health_port"
+          }
+        ]
+      },
       "issue_name": "Invalid System-Probe Config",
       "issue_type": "invalid_system-probe_config",
       "location": "system-probe",
@@ -161,6 +192,22 @@
         ]
       },
       "id": "invalid-system-probe-config:/system_probe_config/internal_profiling/api_key",
+      "impact": "The Datadog system-probe may apply defaults for incorrectly-typed fields and may not behave as configured.",
+      "invalid_config": {
+        "config_path": "/etc/datadog-agent/system-probe.yaml",
+        "violations": [
+          {
+            "actual_type": "array",
+            "default_status": "known",
+            "default_value": "",
+            "expected_types": [
+              "string"
+            ],
+            "message": "`/system_probe_config/internal_profiling/api_key` expects a string, but received a YAML list. Set `/system_probe_config/internal_profiling/api_key` to a string. The default value for this setting is `\"\"` (an empty string).",
+            "path": "/system_probe_config/internal_profiling/api_key"
+          }
+        ]
+      },
       "issue_name": "Invalid System-Probe Config",
       "issue_type": "invalid_system-probe_config",
       "location": "system-probe",
@@ -225,6 +272,22 @@
         ]
       },
       "id": "invalid-system-probe-config:/system_probe_config/source_excludes",
+      "impact": "The Datadog system-probe may apply defaults for incorrectly-typed fields and may not behave as configured.",
+      "invalid_config": {
+        "config_path": "/etc/datadog-agent/system-probe.yaml",
+        "violations": [
+          {
+            "actual_type": "array",
+            "default_status": "known",
+            "default_value": {},
+            "expected_types": [
+              "object"
+            ],
+            "message": "`/system_probe_config/source_excludes` expects a YAML mapping, but received a YAML list. Set `/system_probe_config/source_excludes` to a YAML mapping. The default value for this setting is `{}`.",
+            "path": "/system_probe_config/source_excludes"
+          }
+        ]
+      },
       "issue_name": "Invalid System-Probe Config",
       "issue_type": "invalid_system-probe_config",
       "location": "system-probe",

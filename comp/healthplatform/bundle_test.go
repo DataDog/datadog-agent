@@ -425,6 +425,7 @@ func TestDogStatsDClientDropsReachFakeintake(t *testing.T) {
 	require.Contains(t, active.Title, "UDS")
 	require.Contains(t, active.Title, "my-hostname")
 	require.Equal(t, "uds", active.Extra.GetFields()["client_transport"].GetStringValue())
+	require.Equal(t, "uds", active.GetAttributes().GetFields()["client_transport"].GetStringValue())
 	require.True(t, active.Extra.GetFields()["detection_evidence_available"].GetBoolValue())
 	require.Equal(t, 0.02, active.Extra.GetFields()["dropped_ratio"].GetNumberValue())
 	require.Equal(t, 1960.0, active.Extra.GetFields()["bytes_sent"].GetNumberValue())

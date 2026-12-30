@@ -48,6 +48,11 @@ func TestCheckerRun(t *testing.T) {
 		assert.Equal(t, checker.instanceIssueID(), reports[0].IssueID)
 		assert.Equal(t, "permission denied", reports[0].Context[contextKeyError])
 		assert.Equal(t, "/var/lib/kubelet/pod-resources/kubelet.sock", reports[0].Context[contextKeySocketPath])
+		issue, err := GPUPodResourcesIssue{}.BuildIssue(reports[0].Context)
+		require.NoError(t, err)
+		assert.Equal(t, []string{reports[0].Context[contextKeySocketPath]}, issue.GetSocketAccess().GetPaths())
+		assert.Equal(t, "permission denied", issue.GetSocketAccess().GetError())
+		assert.Empty(t, issue.GetSocketAccess().GetIntegration())
 	})
 
 	t.Run("reports no issue when PodResources API is available", func(t *testing.T) {

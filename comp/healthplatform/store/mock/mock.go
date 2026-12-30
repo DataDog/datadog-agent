@@ -17,6 +17,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	healthplatform "github.com/DataDog/datadog-agent/comp/healthplatform/store/def"
+	"github.com/DataDog/datadog-agent/pkg/version"
 )
 
 type Mock struct {
@@ -61,8 +62,8 @@ func (m *Mock) SetResolveIssueError(err error) {
 	m.resolveErr = err
 }
 
-// WithResourceIdentity overrides the resourceType/resourceID returned by
-// ResourceIdentity, which otherwise defaults to ("host", "test-host").
+// WithResourceIdentity overrides the resource identity in HostInfo and
+// ResourceID, which otherwise defaults to ("host", "test-host").
 func WithResourceIdentity(resourceType, resourceID string) Option {
 	return func(m *Mock) {
 		m.resourceType = resourceType
@@ -253,11 +254,22 @@ func (m *Mock) ResourceID() string {
 	return m.resourceID
 }
 
-// ResourceIdentity returns the resourceType/resourceID configured via
-// WithResourceIdentity, defaulting to ("host", "test-host"), ignoring
-// hostname.
-func (m *Mock) ResourceIdentity(_ string) (string, string) {
+// HostInfo returns the resource identity configured via WithResourceIdentity,
+// defaulting to ("host", "test-host"), with the matching Kubernetes ID set.
+func (m *Mock) HostInfo(hostname string) *healthplatformpayload.HostInfo {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.resourceType, m.resourceID
+	host := &healthplatformpayload.HostInfo{
+		Hostname:     hostname,
+		AgentVersion: new(version.AgentVersion),
+		ResourceType: m.resourceType,
+		ResourceId:   m.resourceID,
+	}
+	switch m.resourceType {
+	case "cluster":
+		host.ClusterId = m.resourceID
+	case "deployment":
+		host.DeploymentId = m.resourceID
+	}
+	return host
 }

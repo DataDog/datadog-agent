@@ -709,13 +709,7 @@ func (h *healthPlatformImpl) GetAllIssues() (int, map[string]*healthplatform.Iss
 	result := make(map[string]*healthplatform.Issue)
 	for checkID, stored := range h.issues {
 		if stored != nil {
-			clone := proto.Clone(stored.issue).(*healthplatform.Issue)
-			hydrateIssue(clone, stored)
-			// Re-enrich at read time so that issues first stored before cluster
-			// identity resolved still carry up-to-date deployment_id/cluster_id.
-			// appendUnique makes tag enrichment idempotent.
-			h.enrichWithClusterIdentity(clone)
-			result[checkID] = clone
+			result[checkID] = h.readIssue(stored)
 			count++
 		} else {
 			result[checkID] = nil
@@ -733,16 +727,13 @@ func (h *healthPlatformImpl) GetIssue(checkID string) *healthplatform.Issue {
 	if stored == nil {
 		return nil
 	}
-	clone := proto.Clone(stored.issue).(*healthplatform.Issue)
-	hydrateIssue(clone, stored)
-	// Like GetAllIssues: stamp identity resolved after the issue was stored.
-	h.enrichWithClusterIdentity(clone)
-	return clone
+	return h.readIssue(stored)
 }
 
-// hydrateIssue populates Extra and Remediation on a cloned issue from the storedIssue JSON.
-// The hot store keeps issues without these fields; they are reconstructed on demand at read time.
-func hydrateIssue(issue *healthplatform.Issue, stored *storedIssue) {
+// readIssue returns a copy of a stored issue with Extra and Remediation restored from JSON.
+// The hot store keeps issues without these fields; Impact and Metadata are derived from Extra.
+func (h *healthPlatformImpl) readIssue(stored *storedIssue) *healthplatform.Issue {
+	issue := proto.CloneOf(stored.issue)
 	if len(stored.extraJSON) > 0 {
 		issue.Extra = &structpb.Struct{}
 		if err := json.Unmarshal(stored.extraJSON, issue.Extra); err != nil {
@@ -755,6 +746,25 @@ func hydrateIssue(issue *healthplatform.Issue, stored *storedIssue) {
 			issue.Remediation = nil
 		}
 	}
+	// Re-enrich at read time so that issues first stored before cluster
+	// identity resolved still carry up-to-date deployment_id/cluster_id.
+	// appendUnique makes tag enrichment idempotent.
+	h.enrichWithClusterIdentity(issue)
+	fields := issue.GetExtra().GetFields()
+	if issue.Impact == "" {
+		issue.Impact = fields["impact"].GetStringValue()
+	}
+	if issue.Metadata == nil && len(fields) > 0 {
+		// Callers may mutate nested values in either copy independently.
+		attributes := proto.CloneOf(issue.Extra)
+		delete(attributes.Fields, "impact")
+		delete(attributes.Fields, "deployment_id")
+		delete(attributes.Fields, "cluster_id")
+		if len(attributes.Fields) > 0 {
+			issue.Metadata = &healthplatform.Issue_Attributes{Attributes: attributes}
+		}
+	}
+	return issue
 }
 
 // ============================================================================
@@ -906,10 +916,19 @@ func (h *healthPlatformImpl) IssueDiscriminator(hostID string) string {
 	return issuesmod.IssueDiscriminator(h.selfIdent, hostID)
 }
 
-// ResourceIdentity returns the resource_type/resource_id describing the
-// entity this agent process represents; see the Component interface doc.
-func (h *healthPlatformImpl) ResourceIdentity(hostname string) (string, string) {
-	return issuesmod.ResourceIdentity(h.agentFlavor, h.selfIdent, hostname)
+// HostInfo returns the host section of outbound reports; see the Component
+// interface doc.
+func (h *healthPlatformImpl) HostInfo(hostname string) *healthplatform.HostInfo {
+	// Waits for the ID it needs, so the first reports aren't filed under the host.
+	resourceType, resourceID := issuesmod.ResourceIdentity(h.agentFlavor, h.selfIdent, hostname)
+	return &healthplatform.HostInfo{
+		Hostname:     hostname,
+		AgentVersion: new(version.AgentVersion),
+		ResourceType: resourceType,
+		ResourceId:   resourceID,
+		DeploymentId: h.selfIdent.DeploymentIDNonBlocking(),
+		ClusterId:    h.selfIdent.ClusterIDNonBlocking(),
+	}
 }
 
 // ResourceID returns the resource_id outbound reports carry for this agent;
@@ -919,7 +938,7 @@ func (h *healthPlatformImpl) ResourceID() string {
 	if err != nil {
 		hostname = ""
 	}
-	_, resourceID := h.ResourceIdentity(hostname)
+	_, resourceID := issuesmod.ResourceIdentity(h.agentFlavor, h.selfIdent, hostname)
 	return resourceID
 }
 
@@ -1215,20 +1234,12 @@ func (h *healthPlatformImpl) fillFlare(_ context.Context, fb flaretypes.FlareBui
 	if err != nil {
 		hostname = "unknown"
 	}
-	resourceType, resourceID := h.ResourceIdentity(hostname)
-
-	agentVersion := version.AgentVersion
 	report := &healthplatform.HealthReport{
 		EventType: "agent.health",
 		EmittedAt: time.Now().UTC().Format(time.RFC3339),
 		Service:   h.agentFlavor,
-		Host: &healthplatform.HostInfo{
-			Hostname:     hostname,
-			AgentVersion: &agentVersion,
-			ResourceType: resourceType,
-			ResourceId:   resourceID,
-		},
-		Issues: issues,
+		Host:      h.HostInfo(hostname),
+		Issues:    issues,
 	}
 
 	data, err := json.MarshalIndent(report, "", "  ")

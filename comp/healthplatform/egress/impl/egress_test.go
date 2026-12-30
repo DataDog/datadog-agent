@@ -228,11 +228,10 @@ func TestBuildReport(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-// TestBuildReportUsesStoreResourceIdentity verifies buildReport populates
-// Host.ResourceType/ResourceId from the store's ResourceIdentity, so a
-// Cluster Agent or node-agent identity set on the store propagates into the
-// report actually sent to the forwarder.
-func TestBuildReportUsesStoreResourceIdentity(t *testing.T) {
+// TestBuildReportUsesStoreHostInfo verifies buildReport takes Host from the
+// store's HostInfo, so a Cluster Agent or node-agent identity set on the store
+// propagates into the report actually sent to the forwarder.
+func TestBuildReportUsesStoreHostInfo(t *testing.T) {
 	store := storemock.New(t, storemock.WithResourceIdentity("cluster", "cluster-id-123"))
 	e := newTestEgress(t, store, forwardermock.New(t))
 
@@ -240,6 +239,7 @@ func TestBuildReportUsesStoreResourceIdentity(t *testing.T) {
 
 	assert.Equal(t, "cluster", report.Host.ResourceType)
 	assert.Equal(t, "cluster-id-123", report.Host.ResourceId)
+	assert.Equal(t, "cluster-id-123", report.Host.ClusterId)
 }
 
 // TestResolvedIssueSentOnce verifies that resolved tombstones are cleared after a successful send.

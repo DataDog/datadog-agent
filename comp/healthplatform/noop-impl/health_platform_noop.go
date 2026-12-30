@@ -76,8 +76,8 @@ func (n *noopHealthPlatform) ResourceID() string {
 	return ""
 }
 
-func (n *noopHealthPlatform) ResourceIdentity(_ string) (string, string) {
-	return "", ""
+func (n *noopHealthPlatform) HostInfo(_ string) *healthplatformpayload.HostInfo {
+	return &healthplatformpayload.HostInfo{}
 }
 
 func (n *noopHealthPlatform) getIssuesHandler(w http.ResponseWriter, _ *http.Request) {

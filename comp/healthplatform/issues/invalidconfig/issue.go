@@ -61,8 +61,16 @@ func BuildIssue(ctx map[string]string, component string) *healthplatform.Issue {
 	}
 	impact := "The Datadog " + component + " may apply defaults for incorrectly-typed fields and may not behave as configured."
 	fields := map[string]any{}
+	detail := &healthplatform.ConfigViolation{Path: path}
 	var violation violationPayload
 	if err := json.Unmarshal([]byte(ctx[contextKeyViolation]), &violation); err == nil {
+		detail.ActualType = violation.ActualType
+		detail.ExpectedTypes = violation.ExpectedTypes
+		detail.DefaultStatus = violation.DefaultStatus
+		detail.Reverted = violation.Reverted
+		if violation.DefaultValue != nil {
+			detail.DefaultValue, _ = structpb.NewValue(violation.DefaultValue)
+		}
 		if details, fix := formatViolation(violation); details != "" {
 			description, correction = details, fix
 			title = "Incorrect type for " + setting
@@ -85,7 +93,8 @@ func BuildIssue(ctx map[string]string, component string) *healthplatform.Issue {
 	fields[contextKeyConfigPath] = configPath
 	fields[contextKeyErrorCount] = 1
 	// Fleet can show only the inline warning, so include the fix there too.
-	fields[contextKeyErrors] = map[string]any{path: []any{description + " " + correction}}
+	detail.Message = description + " " + correction
+	fields[contextKeyErrors] = map[string]any{path: []any{detail.Message}}
 	fields[contextKeyImpact] = impact
 	extra, _ := structpb.NewStruct(fields)
 	return &healthplatform.Issue{
@@ -96,7 +105,10 @@ func BuildIssue(ctx map[string]string, component string) *healthplatform.Issue {
 		Severity:    healthplatform.IssueSeverity_ISSUE_SEVERITY_MEDIUM,
 		Source:      "config",
 		Extra:       extra,
-		Tags:        []string{"config", "schema"},
+		Metadata: &healthplatform.Issue_InvalidConfig{InvalidConfig: &healthplatform.InvalidConfig{
+			ConfigPath: configPath, Violations: []*healthplatform.ConfigViolation{detail},
+		}},
+		Tags: []string{"config", "schema"},
 		Remediation: &healthplatform.Remediation{
 			Summary: "Correct this setting, then restart the Datadog Agent.",
 			Steps: []*healthplatform.RemediationStep{

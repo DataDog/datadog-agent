@@ -108,6 +108,20 @@ Persistence depends on the process and environment:
 - Remote restoration takes precedence over local persistence. It is disabled for Cluster Check Runners, one-shot commands, missing API keys, the local FIPS proxy, and disabled TLS certificate verification.
 - Kubernetes persistence is disabled by default.
 
+## Issue metadata during migration
+
+`extra` is frozen. Keep sending it exactly as before, including `impact`, `deployment_id` and
+`cluster_id` when present. Existing readers continue to use it. On `GetIssue` and `GetAllIssues`,
+the store copies the impact string to `impact` if unset. For issues without a `metadata` case,
+it copies the remaining fields (excluding impact and both IDs) to `attributes` on read
+only. An empty remainder produces no case. Python and gRPC reporters need no changes.
+
+Use a typed case when consumers need a stable schema for issue-specific fields. Set it alongside
+`Extra` in the builder and preserve all issue-specific information. The JSON key is the case name
+directly on the issue: `autodiscovery_error` for annotations and templates, `socket_access` for
+Docker and GPU PodResources, or `invalid_config` for Agent and system-probe configuration.
+Log rotation and DogStatsD client drops still use `attributes`.
+
 ## Cluster-wide issue collapse (`deployment_id`)
 
 The backend dedups issues by `id` alone, ignoring hostname. By default this means every issue module
@@ -151,9 +165,13 @@ the shared source. `comp/healthplatform/issueregistry/utils/selfident.SelfIdent`
   synchronous HTTP call to the Cluster Agent (`DD_ORCHESTRATOR_CLUSTER_ID` is not set by current
   Helm chart/Operator deployments), and `cluster_id` is best-effort metadata that must never block
   issue reporting on Cluster Agent availability.
+- Egress and flares build the report's host section with `store.HostInfo(hostname)`. `resource_type`
+  and `resource_id` wait for the ID they need, as issue ids do, so the first reports after a restart
+  are not filed under the host. The `deployment_id` and `cluster_id` fields never wait: they are
+  empty until resolved.
 - The store stamps `deployment_id`/`cluster_id` into issue `Extra`/`Tags` only once `SelfIdent` has
   resolved them (`DeploymentIDNonBlocking()`/`ClusterIDNonBlocking()`), and never waits for them.
-  `GetAllIssues` stamps them again on the copies it returns, so an issue stored before they resolved
+  `GetAllIssues` and `GetIssue` stamp them again on returned copies, so an issue stored before they resolved
   carries them on the next egress send without being reported again; the stored issue itself is
   unchanged until its next report.
 

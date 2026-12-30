@@ -26,7 +26,6 @@ import (
 	forwarderdef "github.com/DataDog/datadog-agent/comp/healthplatform/forwarder/def"
 	storedef "github.com/DataDog/datadog-agent/comp/healthplatform/store/def"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
-	"github.com/DataDog/datadog-agent/pkg/version"
 )
 
 const (
@@ -236,17 +235,11 @@ func (e *egress) Status() egressdef.SendStatus {
 }
 
 func (e *egress) buildReport(issues map[string]*healthplatform.Issue) *healthplatform.HealthReport {
-	resourceType, resourceID := e.store.ResourceIdentity(e.hostname)
 	return &healthplatform.HealthReport{
 		EventType: eventType,
 		EmittedAt: time.Now().UTC().Format(time.RFC3339),
 		Service:   e.agentFlavor,
-		Host: &healthplatform.HostInfo{
-			Hostname:     e.hostname,
-			AgentVersion: new(version.AgentVersion),
-			ResourceType: resourceType,
-			ResourceId:   resourceID,
-		},
-		Issues: issues,
+		Host:      e.store.HostInfo(e.hostname),
+		Issues:    issues,
 	}
 }

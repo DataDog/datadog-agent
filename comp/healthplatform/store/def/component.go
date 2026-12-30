@@ -110,16 +110,17 @@ type Component interface {
 	// returns "" unless hostID is empty and the OS hostname is unavailable.
 	IssueDiscriminator(hostID string) string
 
-	// ResourceIdentity returns the resource_type/resource_id describing the
-	// entity this agent process represents, for HostInfo enrichment on
-	// outbound reports: ("cluster", cluster id) for the Cluster Agent,
-	// ("deployment", DaemonSet UID) for a node agent under a DaemonSet, or
-	// ("host", hostname) otherwise. Callers pass the hostname they already
-	// resolved for the report so Host.Hostname and resource_id can't diverge.
-	ResourceIdentity(hostname string) (resourceType string, resourceID string)
+	// HostInfo returns the host section of outbound reports. resource_type and
+	// resource_id describe the entity this agent process represents:
+	// ("cluster", cluster id) for the Cluster Agent, ("deployment", DaemonSet
+	// UID) for a node agent under a DaemonSet, or ("host", hostname) otherwise.
+	// deployment_id and cluster_id are left empty until they are resolved.
+	// Callers pass the hostname they already resolved for the report so
+	// Host.Hostname and resource_id can't diverge.
+	HostInfo(hostname string) *healthplatformpayload.HostInfo
 
 	// ResourceID returns the resource_id outbound reports carry for this
-	// agent, i.e. ResourceIdentity of this agent's hostname. Issues scoped to
+	// agent, i.e. HostInfo of this agent's hostname. Issues scoped to
 	// the reporting resource append it to their id so both always agree.
 	ResourceID() string
 }

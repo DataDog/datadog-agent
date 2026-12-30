@@ -1,0 +1,6 @@
+---
+enhancements:
+  - |
+    Agent Health reports now include issue impact and structured metadata alongside
+    the existing ``extra`` field. Reports also include Kubernetes cluster and
+    DaemonSet identifiers when available.

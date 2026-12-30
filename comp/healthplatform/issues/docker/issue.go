@@ -8,6 +8,7 @@ package docker
 import (
 	_ "embed"
 	"fmt"
+	"strings"
 
 	"github.com/DataDog/agent-payload/v5/healthplatform"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -64,9 +65,18 @@ func (t *DockerPermissionIssue) BuildIssue(context map[string]string) (*healthpl
 		DetectedAt:  "", // Will be filled by health platform
 		Source:      "agent",
 		Extra:       issueExtra,
+		Metadata:    socketAccess(socketPaths, osName),
 		Remediation: t.buildRemediation(socketPaths, osName),
 		Tags:        []string{"docker", osName},
 	}, nil
+}
+
+func socketAccess(socketPaths, osName string) *healthplatform.Issue_SocketAccess {
+	return &healthplatform.Issue_SocketAccess{SocketAccess: &healthplatform.SocketAccess{
+		Paths:       strings.Split(socketPaths, ","),
+		Os:          osName,
+		Integration: "docker",
+	}}
 }
 
 // buildRemediation creates OS-specific remediation
@@ -165,6 +175,7 @@ func (t *DockerSocketUnavailableIssue) BuildIssue(context map[string]string) (*h
 		DetectedAt:  "", // Will be filled by health platform
 		Source:      "agent",
 		Extra:       issueExtra,
+		Metadata:    socketAccess(socketPaths, osName),
 		Remediation: t.buildRemediation(socketPaths, osName),
 		Tags:        []string{"docker", osName},
 	}, nil

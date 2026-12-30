@@ -65,6 +65,9 @@ func (t *ADTemplateIssue) BuildIssue(context map[string]string) (*healthplatform
 		DetectedAt:  "",
 		Source:      source,
 		Extra:       extra,
+		Metadata: &healthplatform.Issue_AutodiscoveryError{AutodiscoveryError: &healthplatform.AutodiscoveryError{
+			EntityName: entityName, ErrorMessage: errorMessage,
+		}},
 		Remediation: &healthplatform.Remediation{
 			Summary: "Verify that all template variables in the integration configuration are supported for this service",
 			Steps: []*healthplatform.RemediationStep{

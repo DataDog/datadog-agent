@@ -195,6 +195,17 @@ func TestBuildIssue_Remediation(t *testing.T) {
 			}
 			assert.Equal(t, description, issue.Description)
 			assert.Equal(t, tc.want, issue.Remediation.Steps[1].Text)
+			details := issue.GetInvalidConfig()
+			require.Len(t, details.GetViolations(), 1)
+			assert.Equal(t, "/etc/datadog-agent/datadog.yaml", details.ConfigPath)
+			violation := details.Violations[0]
+			assert.Equal(t, path, violation.Path)
+			assert.Equal(t, description+" "+tc.want, violation.Message)
+			assert.Equal(t, payload.ActualType, violation.ActualType)
+			assert.Equal(t, payload.ExpectedTypes, violation.ExpectedTypes)
+			assert.Equal(t, payload.DefaultStatus, violation.DefaultStatus)
+			assert.Equal(t, payload.DefaultValue, violation.DefaultValue.AsInterface())
+			assert.Equal(t, payload.Reverted, violation.Reverted)
 		})
 	}
 }

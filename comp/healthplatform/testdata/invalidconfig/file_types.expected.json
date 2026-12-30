@@ -34,6 +34,22 @@
         ]
       },
       "id": "invalid-config:/container_labels_as_tags",
+      "impact": "The Datadog Agent may apply defaults for incorrectly-typed fields and may not behave as configured.",
+      "invalid_config": {
+        "config_path": "/etc/datadog-agent/datadog.yaml",
+        "violations": [
+          {
+            "actual_type": "number",
+            "default_status": "known",
+            "default_value": {},
+            "expected_types": [
+              "object"
+            ],
+            "message": "`/container_labels_as_tags` expects a YAML mapping, but received a number. Set `/container_labels_as_tags` to a YAML mapping. The default value for this setting is `{}`.",
+            "path": "/container_labels_as_tags"
+          }
+        ]
+      },
       "issue_name": "Invalid Config",
       "issue_type": "invalid_config",
       "location": "agent",
@@ -97,6 +113,22 @@
         ]
       },
       "id": "invalid-config:/docker_labels_as_tags",
+      "impact": "The Datadog Agent may apply defaults for incorrectly-typed fields and may not behave as configured.",
+      "invalid_config": {
+        "config_path": "/etc/datadog-agent/datadog.yaml",
+        "violations": [
+          {
+            "actual_type": "string",
+            "default_status": "known",
+            "default_value": {},
+            "expected_types": [
+              "object"
+            ],
+            "message": "`/docker_labels_as_tags` expects a YAML mapping, but received a string. Set `/docker_labels_as_tags` to a YAML mapping. The default value for this setting is `{}`.",
+            "path": "/docker_labels_as_tags"
+          }
+        ]
+      },
       "issue_name": "Invalid Config",
       "issue_type": "invalid_config",
       "location": "agent",
@@ -165,6 +197,27 @@
         ]
       },
       "id": "invalid-config:/histogram_aggregates",
+      "impact": "The Datadog Agent may apply defaults for incorrectly-typed fields and may not behave as configured.",
+      "invalid_config": {
+        "config_path": "/etc/datadog-agent/datadog.yaml",
+        "violations": [
+          {
+            "actual_type": "object",
+            "default_status": "known",
+            "default_value": [
+              "max",
+              "median",
+              "avg",
+              "count"
+            ],
+            "expected_types": [
+              "array"
+            ],
+            "message": "`/histogram_aggregates` expects a YAML list, but received a YAML mapping. Set `/histogram_aggregates` to a YAML list. The default value for this setting is `[\"max\",\"median\",\"avg\",\"count\"]`.",
+            "path": "/histogram_aggregates"
+          }
+        ]
+      },
       "issue_name": "Invalid Config",
       "issue_type": "invalid_config",
       "location": "agent",
@@ -228,6 +281,22 @@
         ]
       },
       "id": "invalid-config:/hostname_file",
+      "impact": "The Datadog Agent may apply defaults for incorrectly-typed fields and may not behave as configured.",
+      "invalid_config": {
+        "config_path": "/etc/datadog-agent/datadog.yaml",
+        "violations": [
+          {
+            "actual_type": "object",
+            "default_status": "known",
+            "default_value": "",
+            "expected_types": [
+              "string"
+            ],
+            "message": "`/hostname_file` expects a string, but received a YAML mapping. Set `/hostname_file` to a string. The default value for this setting is `\"\"` (an empty string).",
+            "path": "/hostname_file"
+          }
+        ]
+      },
       "issue_name": "Invalid Config",
       "issue_type": "invalid_config",
       "location": "agent",
@@ -291,6 +360,22 @@
         ]
       },
       "id": "invalid-config:/inventories_enabled",
+      "impact": "The Datadog Agent may apply defaults for incorrectly-typed fields and may not behave as configured.",
+      "invalid_config": {
+        "config_path": "/etc/datadog-agent/datadog.yaml",
+        "violations": [
+          {
+            "actual_type": "object",
+            "default_status": "known",
+            "default_value": true,
+            "expected_types": [
+              "boolean"
+            ],
+            "message": "`/inventories_enabled` expects true or false, but received a YAML mapping. Set `/inventories_enabled` to true or false. The default value for this setting is `true`.",
+            "path": "/inventories_enabled"
+          }
+        ]
+      },
       "issue_name": "Invalid Config",
       "issue_type": "invalid_config",
       "location": "agent",
@@ -354,6 +439,22 @@
         ]
       },
       "id": "invalid-config:/jmx_collection_timeout",
+      "impact": "The Datadog Agent may apply defaults for incorrectly-typed fields and may not behave as configured.",
+      "invalid_config": {
+        "config_path": "/etc/datadog-agent/datadog.yaml",
+        "violations": [
+          {
+            "actual_type": "object",
+            "default_status": "known",
+            "default_value": 60,
+            "expected_types": [
+              "integer"
+            ],
+            "message": "`/jmx_collection_timeout` expects a whole number, but received a YAML mapping. Set `/jmx_collection_timeout` to a whole number. The default value for this setting is `60`.",
+            "path": "/jmx_collection_timeout"
+          }
+        ]
+      },
       "issue_name": "Invalid Config",
       "issue_type": "invalid_config",
       "location": "agent",
@@ -417,6 +518,22 @@
         ]
       },
       "id": "invalid-config:/jmx_thread_pool_size",
+      "impact": "The Datadog Agent may apply defaults for incorrectly-typed fields and may not behave as configured.",
+      "invalid_config": {
+        "config_path": "/etc/datadog-agent/datadog.yaml",
+        "violations": [
+          {
+            "actual_type": "array",
+            "default_status": "known",
+            "default_value": 3,
+            "expected_types": [
+              "integer"
+            ],
+            "message": "`/jmx_thread_pool_size` expects a whole number, but received a YAML list. Set `/jmx_thread_pool_size` to a whole number. The default value for this setting is `3`.",
+            "path": "/jmx_thread_pool_size"
+          }
+        ]
+      },
       "issue_name": "Invalid Config",
       "issue_type": "invalid_config",
       "location": "agent",
@@ -480,6 +597,22 @@
         ]
       },
       "id": "invalid-config:/kubernetes_pod_labels_as_tags",
+      "impact": "The Datadog Agent may apply defaults for incorrectly-typed fields and may not behave as configured.",
+      "invalid_config": {
+        "config_path": "/etc/datadog-agent/datadog.yaml",
+        "violations": [
+          {
+            "actual_type": "array",
+            "default_status": "known",
+            "default_value": {},
+            "expected_types": [
+              "object"
+            ],
+            "message": "`/kubernetes_pod_labels_as_tags` expects a YAML mapping, but received a YAML list. Set `/kubernetes_pod_labels_as_tags` to a YAML mapping. The default value for this setting is `{}`.",
+            "path": "/kubernetes_pod_labels_as_tags"
+          }
+        ]
+      },
       "issue_name": "Invalid Config",
       "issue_type": "invalid_config",
       "location": "agent",
@@ -543,6 +676,22 @@
         ]
       },
       "id": "invalid-config:/logs_enabled",
+      "impact": "The Datadog Agent may apply defaults for incorrectly-typed fields and may not behave as configured.",
+      "invalid_config": {
+        "config_path": "/etc/datadog-agent/datadog.yaml",
+        "violations": [
+          {
+            "actual_type": "array",
+            "default_status": "known",
+            "default_value": false,
+            "expected_types": [
+              "boolean"
+            ],
+            "message": "`/logs_enabled` expects true or false, but received a YAML list. Set `/logs_enabled` to true or false. The default value for this setting is `false`.",
+            "path": "/logs_enabled"
+          }
+        ]
+      },
       "issue_name": "Invalid Config",
       "issue_type": "invalid_config",
       "location": "agent",
@@ -606,6 +755,22 @@
         ]
       },
       "id": "invalid-config:/metric_filterlist_match_prefix",
+      "impact": "The Datadog Agent may apply defaults for incorrectly-typed fields and may not behave as configured.",
+      "invalid_config": {
+        "config_path": "/etc/datadog-agent/datadog.yaml",
+        "violations": [
+          {
+            "actual_type": "array",
+            "default_status": "known",
+            "default_value": false,
+            "expected_types": [
+              "boolean"
+            ],
+            "message": "`/metric_filterlist_match_prefix` expects true or false, but received a YAML list. Set `/metric_filterlist_match_prefix` to true or false. The default value for this setting is `false`.",
+            "path": "/metric_filterlist_match_prefix"
+          }
+        ]
+      },
       "issue_name": "Invalid Config",
       "issue_type": "invalid_config",
       "location": "agent",
@@ -668,6 +833,21 @@
         ]
       },
       "id": "invalid-config:/network_path/collector/dest_excludes/10.0.0.0~18",
+      "impact": "The Datadog Agent may apply defaults for incorrectly-typed fields and may not behave as configured.",
+      "invalid_config": {
+        "config_path": "/etc/datadog-agent/datadog.yaml",
+        "violations": [
+          {
+            "actual_type": "object",
+            "default_status": "unknown",
+            "expected_types": [
+              "array"
+            ],
+            "message": "`/network_path/collector/dest_excludes/10.0.0.0~18` expects a YAML list, but received a YAML mapping. Set `/network_path/collector/dest_excludes/10.0.0.0~18` to a YAML list.",
+            "path": "/network_path/collector/dest_excludes/10.0.0.0~18"
+          }
+        ]
+      },
       "issue_name": "Invalid Config",
       "issue_type": "invalid_config",
       "location": "agent",
@@ -730,6 +910,21 @@
         ]
       },
       "id": "invalid-config:/network_path/collector/dest_excludes/https:~1~1qa:RAW_FILE_URL_PASSWORD_e2e@example.test",
+      "impact": "The Datadog Agent may apply defaults for incorrectly-typed fields and may not behave as configured.",
+      "invalid_config": {
+        "config_path": "/etc/datadog-agent/datadog.yaml",
+        "violations": [
+          {
+            "actual_type": "object",
+            "default_status": "unknown",
+            "expected_types": [
+              "array"
+            ],
+            "message": "`/network_path/collector/dest_excludes/https:~1~1qa:********@example.test` expects a YAML list, but received a YAML mapping. Set `/network_path/collector/dest_excludes/https:~1~1qa:********@example.test` to a YAML list.",
+            "path": "/network_path/collector/dest_excludes/https:~1~1qa:********@example.test"
+          }
+        ]
+      },
       "issue_name": "Invalid Config",
       "issue_type": "invalid_config",
       "location": "agent",
@@ -793,6 +988,22 @@
         ]
       },
       "id": "invalid-config:/network_path/collector/source_excludes",
+      "impact": "The Datadog Agent may apply defaults for incorrectly-typed fields and may not behave as configured.",
+      "invalid_config": {
+        "config_path": "/etc/datadog-agent/datadog.yaml",
+        "violations": [
+          {
+            "actual_type": "array",
+            "default_status": "known",
+            "default_value": {},
+            "expected_types": [
+              "object"
+            ],
+            "message": "`/network_path/collector/source_excludes` expects a YAML mapping, but received a YAML list. Set `/network_path/collector/source_excludes` to a YAML mapping. The default value for this setting is `{}`.",
+            "path": "/network_path/collector/source_excludes"
+          }
+        ]
+      },
       "issue_name": "Invalid Config",
       "issue_type": "invalid_config",
       "location": "agent",

@@ -35,6 +35,23 @@
         ]
       },
       "id": "invalid-config:/inventories_enabled",
+      "impact": "The Datadog Agent ignored the invalid value and is using the default instead, so it may not behave as configured.",
+      "invalid_config": {
+        "config_path": "/etc/datadog-agent/datadog.yaml",
+        "violations": [
+          {
+            "actual_type": "object",
+            "default_status": "known",
+            "default_value": true,
+            "expected_types": [
+              "boolean"
+            ],
+            "message": "`/inventories_enabled` expects true or false, but received a YAML mapping. It was reverted to its default value `true`. Set `/inventories_enabled` to true or false.",
+            "path": "/inventories_enabled",
+            "reverted": true
+          }
+        ]
+      },
       "issue_name": "Invalid Config",
       "issue_type": "invalid_config",
       "location": "agent",
@@ -99,6 +116,23 @@
         ]
       },
       "id": "invalid-config:/jmx_collection_timeout",
+      "impact": "The Datadog Agent ignored the invalid value and is using the default instead, so it may not behave as configured.",
+      "invalid_config": {
+        "config_path": "/etc/datadog-agent/datadog.yaml",
+        "violations": [
+          {
+            "actual_type": "string",
+            "default_status": "known",
+            "default_value": 60,
+            "expected_types": [
+              "integer"
+            ],
+            "message": "`/jmx_collection_timeout` expects a whole number, but received a string. It was reverted to its default value `60`. Set `/jmx_collection_timeout` to a whole number.",
+            "path": "/jmx_collection_timeout",
+            "reverted": true
+          }
+        ]
+      },
       "issue_name": "Invalid Config",
       "issue_type": "invalid_config",
       "location": "agent",
@@ -163,6 +197,23 @@
         ]
       },
       "id": "invalid-config:/jmx_thread_pool_size",
+      "impact": "The Datadog Agent ignored the invalid value and is using the default instead, so it may not behave as configured.",
+      "invalid_config": {
+        "config_path": "/etc/datadog-agent/datadog.yaml",
+        "violations": [
+          {
+            "actual_type": "array",
+            "default_status": "known",
+            "default_value": 3,
+            "expected_types": [
+              "integer"
+            ],
+            "message": "`/jmx_thread_pool_size` expects a whole number, but received a YAML list. It was reverted to its default value `3`. Set `/jmx_thread_pool_size` to a whole number.",
+            "path": "/jmx_thread_pool_size",
+            "reverted": true
+          }
+        ]
+      },
       "issue_name": "Invalid Config",
       "issue_type": "invalid_config",
       "location": "agent",
@@ -227,6 +278,23 @@
         ]
       },
       "id": "invalid-config:/kubernetes_pod_labels_as_tags",
+      "impact": "The Datadog Agent ignored the invalid value and is using the default instead, so it may not behave as configured.",
+      "invalid_config": {
+        "config_path": "/etc/datadog-agent/datadog.yaml",
+        "violations": [
+          {
+            "actual_type": "array",
+            "default_status": "known",
+            "default_value": {},
+            "expected_types": [
+              "object"
+            ],
+            "message": "`/kubernetes_pod_labels_as_tags` expects a YAML mapping, but received a YAML list. It was reverted to its default value `{}`. Set `/kubernetes_pod_labels_as_tags` to a YAML mapping.",
+            "path": "/kubernetes_pod_labels_as_tags",
+            "reverted": true
+          }
+        ]
+      },
       "issue_name": "Invalid Config",
       "issue_type": "invalid_config",
       "location": "agent",

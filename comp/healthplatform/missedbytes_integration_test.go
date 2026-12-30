@@ -111,6 +111,7 @@ func TestMissedBytesSurvivesFullPipeline(t *testing.T) {
 
 	sources := received.GetExtra().GetFields()["sources"].GetListValue().GetValues()
 	require.Len(t, sources, 2)
+	assert.Equal(t, received.Extra.AsMap()["sources"], received.GetAttributes().AsMap()["sources"])
 	largest := sources[0].GetStructValue().GetFields()
 	assert.Equal(t, "nginx", largest["source"].GetStringValue())
 	assert.Equal(t, float64(4096), largest["bytes"].GetNumberValue())

@@ -93,6 +93,9 @@ func (t *ADAnnotationIssue) BuildIssue(context map[string]string) (*healthplatfo
 		DetectedAt:  "",
 		Source:      source,
 		Extra:       extra,
+		Metadata: &healthplatform.Issue_AutodiscoveryError{AutodiscoveryError: &healthplatform.AutodiscoveryError{
+			EntityName: entityName, ErrorMessage: errorMessage, ErrorSource: errorSource,
+		}},
 		Remediation: &healthplatform.Remediation{
 			Summary: content.summary,
 			Steps:   content.steps,

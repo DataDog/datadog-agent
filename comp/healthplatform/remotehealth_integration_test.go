@@ -187,6 +187,10 @@ func TestRemoteHealthRegistryIntegration(t *testing.T) {
 	expected, err := gpuenvironment.NewSystemProbeDataIssue().BuildIssueFromFailures(failures)
 	require.NoError(t, err)
 	expected.Id = issues.RemoteIssueID(gpuenvironment.SystemProbeDataIssueID, flavor.SystemProbe, hostname)
+	expected.Impact = expected.Extra.Fields["impact"].GetStringValue()
+	attributes := proto.CloneOf(expected.Extra)
+	delete(attributes.Fields, "impact")
+	expected.Metadata = &healthplatform.Issue_Attributes{Attributes: attributes}
 	resolved := make(chan *healthplatform.Issue, 2)
 	deps.Store.RegisterIssuesObserver(healthstore.IssuesObserver{ResolvedCh: resolved})
 

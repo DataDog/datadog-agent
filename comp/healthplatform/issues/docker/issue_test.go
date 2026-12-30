@@ -56,6 +56,9 @@ func TestBuildIssue_Linux(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Contains(t, issue.GetTitle(), "/var/run/docker.sock,/host/var/run/docker.sock")
+	assert.Equal(t, []string{"/var/run/docker.sock", "/host/var/run/docker.sock"}, issue.GetSocketAccess().GetPaths())
+	assert.Equal(t, "docker", issue.GetSocketAccess().GetIntegration())
+	assert.Equal(t, "linux", issue.GetSocketAccess().GetOs())
 
 	remediation := issue.GetRemediation()
 	require.NotNil(t, remediation)
@@ -201,6 +204,9 @@ func TestBuildIssue_SocketUnavailable_Linux(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Contains(t, issue.GetTitle(), "/var/run/docker.sock,/host/var/run/docker.sock")
+	assert.Equal(t, []string{"/var/run/docker.sock", "/host/var/run/docker.sock"}, issue.GetSocketAccess().GetPaths())
+	assert.Equal(t, "docker", issue.GetSocketAccess().GetIntegration())
+	assert.Equal(t, "linux", issue.GetSocketAccess().GetOs())
 
 	remediation := issue.GetRemediation()
 	require.NotNil(t, remediation)

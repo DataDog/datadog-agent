@@ -577,11 +577,45 @@ func TestResolvedTTLPruning(t *testing.T) {
 		"resolved issue older than TTL must be pruned on save")
 }
 
+func TestIssueMetadataIsDerivedOnRead(t *testing.T) {
+	h := newTestStore(t)
+	var issue healthplatformpayload.Issue
+	require.NoError(t, json.Unmarshal([]byte(`{"id":"t:1","issue_name":"t","extra":{
+		"impact":"missing logs","deployment_id":"ds","cluster_id":"cluster","sources":[{"bytes":42}]}}`), &issue))
+	require.NoError(t, h.ReportIssue(&issue))
+	flush(t, h)
+
+	_, all := h.GetAllIssues()
+	for _, got := range []*healthplatformpayload.Issue{all[issue.Id], h.GetIssue(issue.Id)} {
+		assert.Equal(t, "missing logs", got.GetImpact())
+		require.Equal(t, issue.Extra.AsMap(), got.GetExtra().AsMap())
+		require.Equal(t, map[string]any{"sources": []any{map[string]any{"bytes": float64(42)}}}, got.GetAttributes().AsMap())
+		delete(got.GetAttributes().Fields["sources"].GetListValue().Values[0].GetStructValue().Fields, "bytes")
+		assert.Equal(t, issue.Extra.AsMap(), got.Extra.AsMap())
+		delete(got.Extra.Fields, "impact")
+	}
+	assert.Equal(t, issue.Extra.AsMap(), h.GetIssue(issue.Id).Extra.AsMap())
+	h.issuesMux.RLock()
+	defer h.issuesMux.RUnlock()
+	stored := h.issues[issue.Id].issue
+	assert.Nil(t, stored.Extra)
+	assert.Empty(t, stored.Impact)
+	assert.Nil(t, stored.Metadata)
+}
+
 func TestGetIssuesHTTPEndpoint(t *testing.T) {
 	h := newTestStore(t)
-	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t"}))
-	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:2", IssueName: "t"}))
+	var issue healthplatformpayload.Issue
+	require.NoError(t, json.Unmarshal([]byte(`{"id":"t:1","issue_name":"t","impact":"explicit",
+		"extra":{"impact":"legacy","socket_path":"/sock"},"socket_access":{"paths":["/sock"]}}`), &issue))
+	require.NoError(t, h.ReportIssue(&issue))
+	var impactOnly healthplatformpayload.Issue
+	require.NoError(t, json.Unmarshal([]byte(`{"id":"t:2","issue_name":"t","extra":{"impact":"only"}}`), &impactOnly))
+	require.NoError(t, h.ReportIssue(&impactOnly))
 	flush(t, h)
+	got := h.GetIssue(issue.Id)
+	require.Equal(t, []string{"/sock"}, got.GetSocketAccess().GetPaths())
+	got.GetSocketAccess().Paths[0] = "mutated"
 
 	req := httptest.NewRequest(http.MethodGet, "/health-platform/issues", nil)
 	rec := httptest.NewRecorder()
@@ -589,6 +623,8 @@ func TestGetIssuesHTTPEndpoint(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
+	assert.Contains(t, rec.Body.String(), `"socket_access"`)
+	assert.NotContains(t, rec.Body.String(), `"Metadata"`)
 
 	var body struct {
 		Count  int                                     `json:"count"`
@@ -596,8 +632,11 @@ func TestGetIssuesHTTPEndpoint(t *testing.T) {
 	}
 	require.NoError(t, json.NewDecoder(rec.Body).Decode(&body))
 	assert.Equal(t, 2, body.Count)
-	assert.Contains(t, body.Issues, "t:1")
-	assert.Contains(t, body.Issues, "t:2")
+	assert.Equal(t, "explicit", body.Issues["t:1"].GetImpact())
+	assert.Equal(t, issue.Extra.AsMap(), body.Issues["t:1"].GetExtra().AsMap())
+	assert.Equal(t, []string{"/sock"}, body.Issues["t:1"].GetSocketAccess().GetPaths())
+	assert.Equal(t, "only", body.Issues["t:2"].GetImpact())
+	assert.Nil(t, body.Issues["t:2"].GetMetadata())
 }
 
 func TestFillFlareSkipsWhenEmpty(t *testing.T) {
@@ -610,7 +649,10 @@ func TestFillFlareSkipsWhenEmpty(t *testing.T) {
 
 func TestFillFlareWritesWhenNonEmpty(t *testing.T) {
 	h := newTestStore(t)
-	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:id", IssueName: "t"}))
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{
+		Id: "t:id", IssueName: "t",
+		Metadata: &healthplatformpayload.Issue_AutodiscoveryError{AutodiscoveryError: &healthplatformpayload.AutodiscoveryError{EntityName: "pod"}},
+	}))
 	flush(t, h)
 
 	fb := newMockFlareBuilder()
@@ -618,7 +660,10 @@ func TestFillFlareWritesWhenNonEmpty(t *testing.T) {
 
 	data, written := fb.get("health-platform-issues.json")
 	require.True(t, written, "fillFlare must write a file when the store has issues")
-	assert.Contains(t, string(data), "t:id")
+	var report healthplatformpayload.HealthReport
+	require.NoError(t, json.Unmarshal(data, &report))
+	assert.Equal(t, h.HostInfo("test-host"), report.Host)
+	assert.Equal(t, "pod", report.Issues["t:id"].GetAutodiscoveryError().GetEntityName())
 }
 
 func TestGetActiveIssueIDsByIssueName(t *testing.T) {
@@ -877,14 +922,18 @@ func TestIssuesObserverResolvedNotification(t *testing.T) {
 	assert.Equal(t, IssueStateResolved, got.PersistedIssue.GetState())
 }
 
-// TestResourceIdentityHost verifies the default, non-Kubernetes fallback:
+// TestHostInfoOutsideKubernetes verifies the default, non-Kubernetes fallback:
 // resource_type/resource_id describe the plain host agent process by hostname.
-func TestResourceIdentityHost(t *testing.T) {
+func TestHostInfoOutsideKubernetes(t *testing.T) {
 	h := newTestStore(t)
 
-	resourceType, resourceID := h.ResourceIdentity("test-host")
-	assert.Equal(t, "host", resourceType)
-	assert.Equal(t, "test-host", resourceID)
+	host := h.HostInfo("test-host")
+	assert.Equal(t, "test-host", host.Hostname)
+	assert.NotNil(t, host.AgentVersion)
+	assert.Equal(t, "host", host.ResourceType)
+	assert.Equal(t, "test-host", host.ResourceId)
+	assert.Empty(t, host.DeploymentId)
+	assert.Empty(t, host.ClusterId)
 }
 
 // TestMutationsDoNotWaitForSlowPersistence verifies that a hung save blocks

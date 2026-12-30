@@ -53,6 +53,9 @@ func (GPUPodResourcesIssue) BuildIssue(context map[string]string) (*healthplatfo
 		Severity:    healthplatform.IssueSeverity_ISSUE_SEVERITY_MEDIUM,
 		Source:      "gpu",
 		Extra:       extra,
+		Metadata: &healthplatform.Issue_SocketAccess{SocketAccess: &healthplatform.SocketAccess{
+			Paths: []string{socketPath}, Error: errMsg,
+		}},
 		Remediation: &healthplatform.Remediation{
 			Summary: "Make the kubelet PodResources socket accessible to the Datadog Agent.",
 			Steps: []*healthplatform.RemediationStep{

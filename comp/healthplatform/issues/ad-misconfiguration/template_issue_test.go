@@ -84,6 +84,10 @@ func TestBuildTemplateIssue(t *testing.T) {
 			assert.NotNil(t, fields["entity_name"])
 			assert.NotNil(t, fields["error_message"])
 			assert.NotNil(t, fields["impact"])
+			details := issue.GetAutodiscoveryError()
+			assert.Equal(t, fields["entity_name"].GetStringValue(), details.GetEntityName())
+			assert.Equal(t, fields["error_message"].GetStringValue(), details.GetErrorMessage())
+			assert.Equal(t, fields["error_source"].GetStringValue(), details.GetErrorSource())
 
 			assert.Contains(t, issue.Tags, "autodiscovery")
 		})
