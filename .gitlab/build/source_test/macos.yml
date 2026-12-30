@@ -1,6 +1,8 @@
 ---
 tests_macos_gitlab_amd64:
   extends: [.bazel:runner:macos-amd64, .bazel:coverage:macos]
+  retry: 1
 
 tests_macos_gitlab_arm64:
   extends: [.bazel:runner:macos-arm64, .bazel:coverage:macos]
+  retry: 1

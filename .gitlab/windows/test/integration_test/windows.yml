@@ -32,5 +32,6 @@
 
 integration_tests_windows-x64:
   extends: .integration_tests_windows_base
+  retry: 1
   variables:
     ARCH: "x64"

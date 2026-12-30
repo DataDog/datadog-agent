@@ -18,6 +18,7 @@
 
 scan_packages_windows-x64:
   extends: .scan_windows_package
+  retry: 1
   needs: ["windows_msi_and_bosh_zip_x64-a7"]
   variables:
     SCAN_ARTIFACT_PATTERN: "datadog-agent-7*.msi"
@@ -25,6 +26,7 @@ scan_packages_windows-x64:
 
 scan_packages_windows-fips-x64:
   extends: .scan_windows_package
+  retry: 1
   needs: ["windows_msi_and_bosh_zip_x64-a7-fips"]
   variables:
     SCAN_ARTIFACT_PATTERN: "datadog-fips-agent-7*.msi"

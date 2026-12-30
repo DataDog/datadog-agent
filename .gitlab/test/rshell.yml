@@ -38,6 +38,7 @@
 
 rshell:checks:
   extends: .rshell:base
+  retry: 1
   timeout: 30m
   script:
     - dda inv -- rshell.verify-source-files
@@ -45,6 +46,7 @@ rshell:checks:
 
 rshell:bash:
   extends: .rshell:base
+  retry: 1
   # The linux build image has no Docker CLI; docker_x64 has both Docker and Bazel.
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/docker_x64$CI_IMAGE_DOCKER_X64_SUFFIX:$CI_IMAGE_DOCKER_X64
   tags: ["docker-in-docker:amd64"]
@@ -58,6 +60,7 @@ rshell:bash:
 
 rshell:fuzz:
   extends: .rshell:base
+  retry: 1
   timeout: 30m
   variables:
     RSHELL_BASH_TEST: "1"

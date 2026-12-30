@@ -1,6 +1,7 @@
 ---
 setup_agent_version:
   stage: setup
+  retry: 1
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   tags: ["arch:amd64", "specific:true"]
   script:
@@ -28,6 +29,7 @@ setup_agent_version:
 
 cancel-prev-pipelines:
   stage: .pre
+  retry: 1
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   tags: ["arch:amd64", "specific:true"]
   rules:
@@ -45,6 +47,7 @@ skip-ci-check:
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   needs: []
   stage: setup
+  retry: 1
   tags: ["arch:amd64", "specific:true"]
   rules:
     - !reference [.on_light_pipeline]
@@ -62,6 +65,7 @@ prebuild-workspace-image-check:
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   needs: []
   stage: setup
+  retry: 1
   tags: ["arch:amd64", "specific:true"]
   rules:
     - !reference [.except_main_release_or_mq]

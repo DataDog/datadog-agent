@@ -27,6 +27,7 @@
 
 deploy_packages_tar-x64-7:
   extends: [.deploy_network_devices, .docker_build_amd64]
+  retry: 1
   needs:
     - job: docker_build_agent7
   variables:

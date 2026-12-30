@@ -6,6 +6,7 @@ test_fuzz:
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   tags: ["arch:amd64", "specific:true"]
   stage: source_test
+  retry: 1
   needs: []
   allow_failure: true
   variables:

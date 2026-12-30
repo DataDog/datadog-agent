@@ -362,6 +362,7 @@
 
 notify_ebpf_complexity_changes:
   extends: .notify_ebpf_complexity_changes
+  retry: 1
   rules:
     - !reference [.except_main_release_or_mq]
     - !reference [.except_no_tests_no_deploy]
@@ -371,6 +372,7 @@ notify_ebpf_complexity_changes:
 
 test_ebpf_complexity_changes:
   extends: .notify_ebpf_complexity_changes
+  retry: 1
   rules:
     # Execute this job whenever there are changes to the KMT python files that are used to generate the complexity data
     - changes:

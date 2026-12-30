@@ -7,6 +7,7 @@
 # Nearly all of the linter jobs are line items in tools/ci/technical_linters.sh
 lint_most:
   stage: lint
+  retry: 1
   extends: [.bazel:runner:linux-amd64]
   tags: ["arch:amd64", "specific:true"]
   needs: []
@@ -19,6 +20,7 @@ lint_most:
 
 lint_licenses:
   extends: [.lint, .bazel:defs:cache:progressive]
+  retry: 1
   script:
     - dda inv -- -e lint-licenses
 
@@ -27,12 +29,14 @@ lint_licenses:
 # integrations-core's `ddev validate config`).
 lint_check_specs:
   extends: .lint
+  retry: 1
   script:
     - pip install 'datadog-checks-dev==40.0.1'
     - dda inv -- -e checks.spec-sync
 
 check_modules_replace:
   extends: .lint
+  retry: 1
   needs: ["go_deps"]
   before_script:
     - !reference [.retrieve_linux_go_deps]
@@ -41,12 +45,14 @@ check_modules_replace:
 
 validate_experiment_systemd_units:
   extends: .lint
+  retry: 1
   rules: !reference [.on_installer_systemd_changes]
   script:
     - dda inv -- -e installer.generate-experiment-units --check
 
 lint_releasenotes_rst:
   extends: .lint
+  retry: 1
   rules: !reference [.on_releasenotes_changes]
   variables:
     GIT_DEPTH: 0  # Full history: linter.rst-releasenotes --only-changed uses merge-base
@@ -55,6 +61,7 @@ lint_releasenotes_rst:
 
 lint_releasenotes_unique_ids:
   extends: .lint
+  retry: 1
   rules:
     - !reference [.on_light_pipeline]
     - !reference [.on_releasenotes_changes]
@@ -63,6 +70,7 @@ lint_releasenotes_unique_ids:
 
 lint_releasenotes_reused_uids:
   extends: .lint
+  retry: 1
   rules: !reference [.on_releasenotes_changes]
   variables:
     GIT_DEPTH: 0  # Full history: looks for past deletions of the added notes' UIDs
@@ -71,6 +79,7 @@ lint_releasenotes_reused_uids:
 
 lint_config_schema:
   extends: .lint
+  retry: 1
   rules:
     - !reference [.on_main]
     - changes:
@@ -83,6 +92,7 @@ lint_config_schema:
 
 lint_ast_grep:
   extends: [.lint, .bazel:defs:cache:progressive]
+  retry: 1
   script:
     - dda inv -- -e linter.ast-grep
 
@@ -123,6 +133,7 @@ lint_ast_grep:
 
 lint_config_examples_not_edited:
   extends: .lint_release_refreshed_files
+  retry: 1
   rules:
     - !reference [.on_release_refreshed_files_changes]
     - changes:
@@ -153,6 +164,7 @@ lint_config_examples_not_edited:
 
 lint_generatedsettings_not_edited:
   extends: .lint_release_refreshed_files
+  retry: 1
   rules:
     - !reference [.on_release_refreshed_files_changes]
     - changes:

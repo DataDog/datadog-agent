@@ -1,6 +1,7 @@
 ---
 do-not-merge:
   stage: check_merge
+  retry: 1
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   tags: ["arch:amd64", "specific:true"]
   rules:
@@ -38,6 +39,7 @@ do-not-merge:
 notify-on-tagged-success:
   extends: .notify-job
   stage: .post
+  retry: 1
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   rules: !reference [.on_deploy_stable_or_beta_repo_branch]
   dependencies: []
@@ -54,6 +56,7 @@ notify_gitlab_ci_changes:
   extends:
     - .notify-job
     - .dd_octo_sts
+  retry: 1
   needs: [compute_gitlab_ci_config]
   tags: ["arch:amd64", "specific:true"]
   rules:
@@ -71,6 +74,7 @@ notify_gitlab_ci_changes:
 
 close_failing_tests_stale_issues:
   extends: .notify-job
+  retry: 1
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   rules:
     - !reference [.on_scheduled_main]

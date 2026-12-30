@@ -62,9 +62,11 @@
 
 bazel:test:linux-amd64:
   extends: [.bazel:runner:linux-amd64, .bazel:test:linux]
+  retry: 1
 
 bazel:test:linux-arm64:
   extends: [.bazel:runner:linux-arm64, .bazel:test:linux]
+  retry: 1
 
 .bazel:test:macos:rules:
   rules:
@@ -106,9 +108,11 @@ bazel:test:linux-arm64:
 
 bazel:test:macos-amd64:
   extends: [.bazel:runner:macos-amd64, .bazel:test:macos]
+  retry: 1
 
 bazel:test:macos-arm64:
   extends: [.bazel:runner:macos-arm64, .bazel:test:macos]
+  retry: 1
 
 # Unlike the other platforms, this template does not extend .bazel:test:reporting:
 # the test-results processing and coverage upload happen inside the Windows
@@ -139,6 +143,7 @@ bazel:test:macos-arm64:
 # time might fail. This job covers everything but the Go tests.
 bazel:test:windows-amd64:
   extends: [.bazel:runner:windows-amd64, .bazel:test]
+  retry: 1
   variables:
     POWERSHELL_SCRIPT: >-
       bazel test --config=no-dd-agent-go-tests --keep_going //... --
@@ -147,6 +152,7 @@ bazel:test:windows-amd64:
 
 bazel:test:windows-amd64:go:
   extends: [.bazel:runner:windows-amd64, .bazel:test]
+  retry: 1
   variables:
     POWERSHELL_SCRIPT: >-
       bazel test --config=dd-agent-go-tests-only --build_tests_only --keep_going //... --

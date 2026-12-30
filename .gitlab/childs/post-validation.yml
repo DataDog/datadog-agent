@@ -30,6 +30,7 @@ stages:
 new-e2e-cleanup-on-failure:
   extends: .bazel:defs:cache:progressive
   stage: post_validation
+  retry: 1
   allow_failure: true
   variables:
     E2E_PUBLIC_KEY_PATH: /tmp/agent-qa-ssh-key.pub

@@ -59,11 +59,13 @@
 # build Agent 7 binaries for x86_64
 datadog-agent-7-x64:
   extends: [.agent_build_common, .agent_build_x86, .agent_base_flavor]
+  retry: 1
   rules:
     - when: on_success
 
 datadog-agent-7-x64-recorder:
   extends: [.agent_build_common, .agent_build_x86, .agent_recorder_flavor]
+  retry: 1
   rules:
     - if: '$CI_COMMIT_BRANCH && ($ANOMALY_DETECTION_RECORDER != null || $RUN_ALL_BUILDS == "true" || $DEPLOY_AGENT == "true")'
       when: on_success
@@ -75,22 +77,26 @@ datadog-agent-7-x64-recorder:
 # build Agent 7 binaries for arm64
 datadog-agent-7-arm64:
   extends: [.agent_build_common, .agent_build_arm64, .agent_base_flavor]
+  retry: 1
   rules:
     - when: on_success
 
 datadog-agent-7-arm64-recorder:
   extends: [.agent_build_common, .agent_build_arm64, .agent_recorder_flavor]
+  retry: 1
   rules: !reference [datadog-agent-7-x64-recorder, rules]
 
 # build Agent 7 binaries for x86_64 with FIPS
 datadog-agent-7-x64-fips:
   extends: [.agent_build_common, .agent_build_x86, .agent_fips_flavor]
+  retry: 1
   rules:
     - when: on_success
 
 # build Agent 7 binaries for arm64 with FIPS
 datadog-agent-7-arm64-fips:
   extends: [.agent_build_common, .agent_build_arm64, .agent_fips_flavor]
+  retry: 1
   rules:
     - when: on_success
 
@@ -137,11 +143,13 @@ datadog-agent-7-arm64-fips:
 
 dogstatsd-x64:
   extends: [.dogstatsd_build_common, .toolchain-common-x64]
+  retry: 1
   rules:
     - when: on_success
 
 dogstatsd-arm64:
   extends: [.dogstatsd_build_common, .toolchain-common-arm64]
+  retry: 1
   rules:
     - when: on_success
 
@@ -173,15 +181,19 @@ dogstatsd-arm64:
 
 datadog-otel-agent-x64:
   extends: [.otel_build_common, .toolchain-common-x64, .agent_base_flavor]
+  retry: 1
   rules:
     - !reference [.except_mergequeue]  # Runs on stack PRs: needed by docker_build_agent7_full for SMP
     - when: on_success
 
 datadog-otel-agent-arm64:
   extends: [.otel_build_common, .toolchain-common-arm64, .agent_base_flavor]
+  retry: 1
 
 datadog-otel-agent-x64-fips:
   extends: [.otel_build_common, .toolchain-common-x64, .agent_fips_flavor]
+  retry: 1
 
 datadog-otel-agent-arm64-fips:
   extends: [.otel_build_common, .toolchain-common-arm64, .agent_fips_flavor]
+  retry: 1

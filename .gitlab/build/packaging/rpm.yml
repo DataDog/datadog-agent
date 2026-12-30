@@ -55,6 +55,7 @@
 
 agent_rpm-x64-a7:
   extends: [.package_rpm_common, .package_rpm_x86]
+  retry: 1
   tags: ["arch:amd64", "specific:true"]
   rules:
     - when: on_success
@@ -65,6 +66,7 @@ agent_rpm-x64-a7:
 
 agent_rpm-arm64-a7:
   extends: [.package_rpm_common, .package_rpm_arm64]
+  retry: 1
   rules:
     - when: on_success
   needs: ["datadog-agent-7-arm64"]
@@ -74,6 +76,7 @@ agent_rpm-arm64-a7:
 
 agent_suse-x64-a7:
   extends: [.package_suse_rpm_common, .package_rpm_x86]
+  retry: 1
   rules:
     - when: on_success
   needs: ["datadog-agent-7-x64"]
@@ -83,6 +86,7 @@ agent_suse-x64-a7:
 
 agent_suse-arm64-a7:
   extends: [.package_suse_rpm_common, .package_rpm_arm64]
+  retry: 1
   rules:
     - when: on_success
   needs: ["datadog-agent-7-arm64"]
@@ -92,6 +96,7 @@ agent_suse-arm64-a7:
 
 agent_rpm-x64-a7-fips:
   extends: [.package_rpm_common, .package_rpm_x86]
+  retry: 1
   tags: ["arch:amd64", "specific:true"]
   rules:
     - when: on_success
@@ -103,6 +108,7 @@ agent_rpm-x64-a7-fips:
 
 agent_rpm-arm64-a7-fips:
   extends: [.package_rpm_common, .package_rpm_arm64]
+  retry: 1
   rules:
     - when: on_success
   needs: ["datadog-agent-7-arm64-fips"]
@@ -113,6 +119,7 @@ agent_rpm-arm64-a7-fips:
 
 agent_suse-x64-a7-fips:
   extends: [.package_suse_rpm_common, .package_rpm_x86]
+  retry: 1
   rules:
     - when: on_success
   needs: ["datadog-agent-7-x64-fips"]
@@ -123,6 +130,7 @@ agent_suse-x64-a7-fips:
 
 agent_suse-arm64-a7-fips:
   extends: [.package_suse_rpm_common, .package_rpm_arm64]
+  retry: 1
   rules:
     - when: on_success
   needs: ["datadog-agent-7-arm64-fips"]
@@ -140,26 +148,31 @@ agent_suse-arm64-a7-fips:
 
 ddot_rpm-x64:
   extends: [.ddot_rpm_common, .package_rpm_x86]
+  retry: 1
   needs: ["datadog-otel-agent-x64"]
 
 ddot_rpm-arm64:
   extends: [.ddot_rpm_common, .package_rpm_arm64]
+  retry: 1
   needs: ["datadog-otel-agent-arm64"]
 
 ddot_rpm-x64-fips:
   extends: [.ddot_rpm_common, .package_rpm_x86]
+  retry: 1
   needs: ["datadog-otel-agent-x64-fips"]
   variables:
     OMNIBUS_EXTRA_ARGS: "--flavor fips"
 
 ddot_rpm-arm64-fips:
   extends: [.ddot_rpm_common, .package_rpm_arm64]
+  retry: 1
   needs: ["datadog-otel-agent-arm64-fips"]
   variables:
     OMNIBUS_EXTRA_ARGS: "--flavor fips"
 
 ddot_suse_rpm-x64:
   extends: [.package_suse_rpm_common, .package_rpm_x86]
+  retry: 1
   needs: ["datadog-otel-agent-x64"]
   variables:
     DD_PROJECT: ddot
@@ -169,6 +182,7 @@ ddot_suse_rpm-x64:
 
 ddot_suse_rpm-arm64:
   extends: [.package_suse_rpm_common, .package_rpm_arm64]
+  retry: 1
   needs: ["datadog-otel-agent-arm64"]
   variables:
     DD_PROJECT: ddot
@@ -178,6 +192,7 @@ ddot_suse_rpm-arm64:
 
 dogstatsd_rpm-x64:
   extends: [.package_rpm_common, .package_rpm_x86]
+  retry: 1
   rules:
     - when: on_success
   needs: ["dogstatsd-x64"]
@@ -190,6 +205,7 @@ dogstatsd_rpm-x64:
 
 dogstatsd_suse-x64:
   extends: [.package_suse_rpm_common, .package_rpm_x86]
+  retry: 1
   rules:
     - when: on_success
   needs: ["dogstatsd-x64"]

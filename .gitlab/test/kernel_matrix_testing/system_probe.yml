@@ -2,6 +2,7 @@
 upload_dependencies_sysprobe_x64:
   extends:
     - .package_dependencies
+  retry: 1
   needs:
     - pull_test_dockers_x64
   rules: !reference [.on_system_probe_or_e2e_changes_or_manual]
@@ -13,6 +14,7 @@ upload_dependencies_sysprobe_x64:
 upload_dependencies_sysprobe_arm64:
   extends:
     - .package_dependencies
+  retry: 1
   timeout: 1h 05m
   needs:
     - pull_test_dockers_arm64
@@ -47,11 +49,13 @@ upload_dependencies_sysprobe_arm64:
 
 pull_test_dockers_x64:
   extends: .pull_test_dockers
+  retry: 1
   variables:
     ARCH: x86_64
 
 pull_test_dockers_arm64:
   extends: .pull_test_dockers
+  retry: 1
   variables:
     ARCH: arm64
 
@@ -124,6 +128,7 @@ kmt_setup_env_sysprobe_x64:
 upload_sysprobe_tests_x64:
   extends:
     - .upload_sysprobe_tests
+  retry: 1
   needs:
     - prepare_sysprobe_ebpf_functional_tests_x64
     - tests_ebpf_x64
@@ -136,6 +141,7 @@ upload_sysprobe_tests_x64:
 upload_sysprobe_tests_arm64:
   extends:
     - .upload_sysprobe_tests
+  retry: 1
   timeout: 55m
   needs:
     - prepare_sysprobe_ebpf_functional_tests_arm64
@@ -260,6 +266,7 @@ kmt_sysprobe_cleanup_arm64:
   when: always
   extends:
     - .kmt_sysprobe_cleanup
+  retry: 1
   needs:
     - kmt_setup_env_sysprobe_arm64
     - kmt_run_sysprobe_tests_arm64
@@ -273,6 +280,7 @@ kmt_sysprobe_cleanup_x64:
   when: always
   extends:
     - .kmt_sysprobe_cleanup
+  retry: 1
   needs:
     - kmt_setup_env_sysprobe_x64
     - kmt_run_sysprobe_tests_x64
@@ -286,6 +294,7 @@ kmt_sysprobe_cleanup_arm64_manual:
   extends:
     - .kmt_sysprobe_cleanup
     - .kmt_cleanup_manual
+  retry: 1
   variables:
     ARCH: arm64
     INSTANCE_TYPE: "r6gd.metal"
@@ -294,6 +303,7 @@ kmt_sysprobe_cleanup_x64_manual:
   extends:
     - .kmt_sysprobe_cleanup
     - .kmt_cleanup_manual
+  retry: 1
   variables:
     ARCH: x86_64
     INSTANCE_TYPE: "r5d.metal"

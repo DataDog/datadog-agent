@@ -20,10 +20,12 @@
 
 nosys_seccomp-build_amd64:
   extends: [.bazel:runner:linux-amd64, .nosys_seccomp-build_common]
+  retry: 1
   variables:
     NOSYS_SECCOMP_BAZEL_PLATFORM: linux_x86_64
 
 nosys_seccomp-build_arm64:
   extends: [.bazel:runner:linux-arm64, .nosys_seccomp-build_common]
+  retry: 1
   variables:
     NOSYS_SECCOMP_BAZEL_PLATFORM: linux_arm64

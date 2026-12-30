@@ -6,6 +6,7 @@ deploy_packages_windows-x64-7:
   rules:
     !reference [.on_deploy]
   stage: deploy_packages
+  retry: 1
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/gitlab_agent_deploy$CI_IMAGE_GITLAB_AGENT_DEPLOY_SUFFIX:$CI_IMAGE_GITLAB_AGENT_DEPLOY
   tags: ["arch:amd64", "specific:true"]
   needs: ["windows_msi_and_bosh_zip_x64-a7"]
@@ -41,6 +42,7 @@ deploy_staging_windows_tags-7:
   rules:
     !reference [.on_deploy_stable_or_beta_repo_branch]
   stage: deploy_packages
+  retry: 1
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/gitlab_agent_deploy$CI_IMAGE_GITLAB_AGENT_DEPLOY_SUFFIX:$CI_IMAGE_GITLAB_AGENT_DEPLOY
   tags: ["arch:amd64", "specific:true"]
   needs: ["windows_zip_agent_binaries_x64-a7"]
@@ -60,6 +62,7 @@ deploy_packages_windows-x64-7-fips:
   rules:
     !reference [.on_deploy]
   stage: deploy_packages
+  retry: 1
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/gitlab_agent_deploy$CI_IMAGE_GITLAB_AGENT_DEPLOY_SUFFIX:$CI_IMAGE_GITLAB_AGENT_DEPLOY
   tags: ["arch:amd64", "specific:true"]
   needs: ["windows_msi_and_bosh_zip_x64-a7-fips"]

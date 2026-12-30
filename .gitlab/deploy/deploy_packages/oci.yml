@@ -56,6 +56,7 @@
 
 deploy_agent_oci:
   extends: ".deploy_packages_oci"
+  retry: 1
   needs: [ "setup_agent_version", "agent_oci", "go_tools_deps"]
   variables:
     OCI_PRODUCT: "datadog-agent"
@@ -67,6 +68,7 @@ sign_agent_oci:
 
 deploy_installer_oci:
   extends: ".deploy_packages_oci"
+  retry: 1
   needs: [ "setup_agent_version", "installer_oci", "go_tools_deps" ]
   variables:
     OCI_PRODUCT: "datadog-installer"
@@ -78,6 +80,7 @@ sign_installer_oci:
 
 deploy_ddot_oci:
   extends: ".deploy_packages_oci"
+  retry: 1
   needs: [ "setup_agent_version", "ddot_oci", "go_tools_deps" ]
   variables:
     OCI_PRODUCT: "datadog-agent-ddot"

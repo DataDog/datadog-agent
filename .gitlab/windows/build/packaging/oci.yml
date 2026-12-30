@@ -12,6 +12,7 @@
 
 agent_win_oci:
   extends: .package_oci_win
+  retry: 1
   needs:
     - job: "windows_msi_and_bosh_zip_x64-a7"
       artifacts: true
@@ -81,6 +82,7 @@ agent_win_oci:
 
 agent_win_oci_fips:
   extends: .package_oci_win
+  retry: 1
   needs:
     - job: "windows_msi_and_bosh_zip_x64-a7-fips"
       artifacts: true
@@ -92,6 +94,7 @@ agent_win_oci_fips:
 
 ddot_win_oci:
   extends: .package_oci_win
+  retry: 1
   needs:
     - job: "windows_zip_ddot_x64"
       artifacts: true

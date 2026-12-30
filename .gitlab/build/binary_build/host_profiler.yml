@@ -23,10 +23,12 @@
 
 build_host_profiler_binary_x64:
   extends: [.build_host_profiler_binary_common]
+  retry: 1
   variables:
     ARCH: amd64
 
 build_host_profiler_binary_arm64:
   extends: [.build_host_profiler_binary_common]
+  retry: 1
   variables:
     ARCH: arm64

@@ -10,6 +10,7 @@ run_codeql_scan:
     - .dd_octo_sts
     - .bazel:defs:cache:progressive
   stage: source_test
+  retry: 1
   rules:
   - !reference [.on_scheduled_main]
   needs: ["setup_agent_version", "go_deps", "go_tools_deps"]

@@ -64,6 +64,7 @@
 
 dev_branch-a7-windows:
   extends: .dev_a7-windows-common
+  retry: 1
   rules:
     - if: $CI_PROJECT_NAMESPACE != "DataDog"
       when: manual
@@ -76,6 +77,7 @@ dev_branch-a7-windows:
 
 dev_master-a7-windows:
   extends: .dev_a7-windows-common
+  retry: 1
   rules:
     !reference [.on_main]
   variables:
@@ -83,6 +85,7 @@ dev_master-a7-windows:
 
 dev_nightly-a7-windows:
   extends: .dev_a7-windows-common
+  retry: 1
   rules:
     !reference [.on_deploy_nightly_repo_branch]
   variables:
@@ -94,6 +97,7 @@ dev_nightly-a7-windows:
 dev_nightly-a7-windows-commit:
   extends: .docker_publish_job_definition
   stage: dev_container_deploy
+  retry: 1
   rules:
     !reference [.on_deploy_nightly_repo_branch]
   needs:
@@ -134,6 +138,7 @@ dev_nightly-a7-windows-commit:
 
 dev_branch-fips-a7-windows:
   extends: .dev_fips-a7-windows-common
+  retry: 1
   rules:
     - if: $CI_PROJECT_NAMESPACE != "DataDog"
       when: manual
@@ -146,6 +151,7 @@ dev_branch-fips-a7-windows:
 
 dev_master-fips-a7-windows:
   extends: .dev_fips-a7-windows-common
+  retry: 1
   rules:
     !reference [.on_main]
   variables:
@@ -153,6 +159,7 @@ dev_master-fips-a7-windows:
 
 dev_nightly-fips-a7-windows:
   extends: .dev_fips-a7-windows-common
+  retry: 1
   rules:
     !reference [.on_deploy_nightly_repo_branch]
   variables:
@@ -161,6 +168,7 @@ dev_nightly-fips-a7-windows:
 qa_agent:
   extends: .docker_publish_job_definition
   stage: dev_container_deploy
+  retry: 1
   rules:
     - !reference [.except_light_pipeline]
     - !reference [.except_disable_e2e_tests]
@@ -178,6 +186,7 @@ qa_agent:
 qa_agent_fips:
   extends: .docker_publish_job_definition
   stage: dev_container_deploy
+  retry: 1
   rules:
     - !reference [.except_light_pipeline]
     - !reference [.except_disable_e2e_tests]
@@ -195,6 +204,7 @@ qa_agent_fips:
 qa_agent_jmx:
   extends: .docker_publish_job_definition
   stage: dev_container_deploy
+  retry: 1
   rules:
     - !reference [.except_light_pipeline]
     - !reference [.except_disable_e2e_tests]
@@ -212,6 +222,7 @@ qa_agent_jmx:
 qa_agent_fips_jmx:
   extends: .docker_publish_job_definition
   stage: dev_container_deploy
+  retry: 1
   rules:
     - !reference [.except_light_pipeline]
     - !reference [.except_disable_e2e_tests]

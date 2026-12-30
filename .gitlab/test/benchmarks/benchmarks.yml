@@ -8,6 +8,7 @@ build-benchmark-ci-images:
     DDSIGN_ID_TOKEN:
       aud: image-integrity
   stage: benchmarks
+  retry: 1
   rules:
     - !reference [.except_light_pipeline]
     - when: manual
@@ -75,6 +76,7 @@ benchmark:
 # Same pattern as golang_deps_commenter: post on the standard linux image, not the bench runner.
 benchmark_commenter:
   stage: benchmarks
+  retry: 1
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   tags: ["arch:amd64", "specific:true"]
   extends: .dd_octo_sts

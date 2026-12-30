@@ -33,6 +33,7 @@ datadog-agent-oci-x64-a7:
     - !reference [.except_light_pipeline]
     - when: on_success
   stage: package_build
+  retry: 1
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   tags: ["arch:amd64", "specific:true"]
   needs:
@@ -51,6 +52,7 @@ datadog-agent-oci-arm64-a7:
     - !reference [.except_light_pipeline]
     - when: on_success
   stage: package_build
+  retry: 1
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   tags: ["arch:arm64", "specific:true"]
   needs:
@@ -69,6 +71,7 @@ datadog-agent-oci-x64-a7-fips:
     - !reference [.except_light_pipeline]
     - when: on_success
   stage: package_build
+  retry: 1
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   tags: ["arch:amd64", "specific:true"]
   needs:
@@ -87,6 +90,7 @@ datadog-agent-oci-arm64-a7-fips:
     - !reference [.except_light_pipeline]
     - when: on_success
   stage: package_build
+  retry: 1
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   tags: ["arch:arm64", "specific:true"]
   needs:
@@ -107,6 +111,7 @@ installer-install-scripts:
     - !reference [.except_light_pipeline]
     - when: on_success
   stage: package_build
+  retry: 1
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   tags: ["arch:amd64", "specific:true"]
   needs:
@@ -178,6 +183,7 @@ installer-install-scripts:
 
 installer-amd64-oci:
   extends: [.installer_build_common, .installer_linux_common, .installer_oci_common]
+  retry: 1
   tags: ["arch:amd64", "specific:true"]
   variables:
     PACKAGE_ARCH: amd64
@@ -187,6 +193,7 @@ installer-amd64-oci:
 
 installer-arm64-oci:
   extends: [.installer_build_common, .installer_linux_common, .installer_oci_common]
+  retry: 1
   tags: ["arch:arm64", "specific:true"]
   variables:
     PACKAGE_ARCH: arm64
@@ -200,6 +207,7 @@ installer-arm64-oci:
 
 installer-fips-amd64-oci:
   extends: [.installer_build_common, .installer_linux_common, .agent_fips_flavor, .installer_oci_common]
+  retry: 1
   tags: ["arch:amd64", "specific:true"]
   variables:
     PACKAGE_ARCH: amd64
@@ -209,6 +217,7 @@ installer-fips-amd64-oci:
 
 installer-fips-arm64-oci:
   extends: [.installer_build_common, .installer_linux_common, .agent_fips_flavor, .installer_oci_common]
+  retry: 1
   tags: ["arch:arm64", "specific:true"]
   variables:
     PACKAGE_ARCH: arm64

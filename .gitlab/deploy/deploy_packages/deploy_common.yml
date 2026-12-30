@@ -53,6 +53,7 @@ deploy_macos_install_script:
     - !reference [.on_deploy]
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/gitlab_agent_deploy$CI_IMAGE_GITLAB_AGENT_DEPLOY_SUFFIX:$CI_IMAGE_GITLAB_AGENT_DEPLOY
   stage: deploy_packages
+  retry: 1
   # Wait for the deploy guard (check_already_deployed_version_7) so we don't
   # upload a script for a version that's already shipped. Same .on_deploy
   # rules, so they're always co-eligible.
@@ -68,6 +69,7 @@ deploy_installer_install_scripts:
     - !reference [.on_deploy]
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/gitlab_agent_deploy$CI_IMAGE_GITLAB_AGENT_DEPLOY_SUFFIX:$CI_IMAGE_GITLAB_AGENT_DEPLOY
   stage: deploy_packages
+  retry: 1
   needs: ["installer-install-scripts"]
   tags: ["arch:amd64", "specific:true"]
   before_script:

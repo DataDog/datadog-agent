@@ -4,6 +4,7 @@
 
 tests_aix-ppc64:
   stage: source_test
+  retry: 1
   extends: .aix_remote
   # avoid blocking nightly pipelines on errors
   allow_failure: true
@@ -33,6 +34,7 @@ tests_aix-ppc64:
 
 package_aix-ppc64:
   stage: packaging
+  retry: 1
   extends: .aix_remote
   # avoid blocking nightly pipelines on errors
   allow_failure: true
@@ -73,6 +75,7 @@ package_aix-ppc64:
 
 deploy_packages_aix-ppc64:
   stage: deploy_packages
+  retry: 1
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/gitlab_agent_deploy$CI_IMAGE_GITLAB_AGENT_DEPLOY_SUFFIX:$CI_IMAGE_GITLAB_AGENT_DEPLOY
   tags: ["arch:amd64", "specific:true"]
   needs:
@@ -105,6 +108,7 @@ deploy_packages_aix-ppc64:
 # window succeed early; manual runs on main force it.
 cleanup_aix-ppc64:
   stage: setup
+  retry: 1
   extends: .aix_remote
   allow_failure: true
   rules:
@@ -163,6 +167,7 @@ deploy_aix_install_script:
     - !reference [.on_deploy]
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/gitlab_agent_deploy$CI_IMAGE_GITLAB_AGENT_DEPLOY_SUFFIX:$CI_IMAGE_GITLAB_AGENT_DEPLOY
   stage: deploy_packages
+  retry: 1
   # Wait for the deploy guard (check_already_deployed_version_7) so we don't
   # upload a script for a version that's already shipped. Same .on_deploy
   # rules, so they're always co-eligible.

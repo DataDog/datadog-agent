@@ -19,6 +19,7 @@ test_kmt_local_setup_linux:
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   tags: ["arch:arm64", "specific:true"]
   extends: [.test_kmt_local_setup, .bazel:defs:cache:progressive]
+  retry: 1
   variables:
     # Some requirements cannot be tested in the CI yet:
     # - Docker,Compiler,UserInDockerGroup: no docker-in-docker support in these jobs yet
@@ -27,6 +28,7 @@ test_kmt_local_setup_linux:
 
 test_kmt_local_setup_macos:
   extends: [.test_kmt_local_setup, .bazel:defs:cache:macos]
+  retry: 1
   before_script:
     - !reference [.aws_retry_config]
     # Drop GOPROXY entries not usable from macOS runners, before any go command.

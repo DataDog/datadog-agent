@@ -2,6 +2,7 @@
 bazel:build:aix-ppc64:
   extends: .bazel:runner:linux-amd64
   stage: binary_build
+  retry: 1
   rules:
     - when: on_success
   needs: ["setup_agent_version"]

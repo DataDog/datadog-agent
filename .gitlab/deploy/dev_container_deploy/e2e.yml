@@ -5,6 +5,7 @@
 qa_agent_linux:
   extends: .docker_publish_job_definition
   stage: dev_container_deploy
+  retry: 1
   rules:
     - !reference [.except_light_pipeline]
     - !reference [.except_disable_e2e_tests]
@@ -20,6 +21,7 @@ qa_agent_linux:
 qa_agent_fips_linux:
   extends: .docker_publish_job_definition
   stage: dev_container_deploy
+  retry: 1
   rules:
     - !reference [.except_light_pipeline]
     - !reference [.except_disable_e2e_tests]
@@ -35,6 +37,7 @@ qa_agent_fips_linux:
 qa_agent_linux_jmx:
   extends: .docker_publish_job_definition
   stage: dev_container_deploy
+  retry: 1
   rules:
     - !reference [.except_light_pipeline]
     - !reference [.except_disable_e2e_tests]
@@ -50,6 +53,7 @@ qa_agent_linux_jmx:
 qa_agent_fips_linux_jmx:
   extends: .docker_publish_job_definition
   stage: dev_container_deploy
+  retry: 1
   rules:
     - !reference [.except_light_pipeline]
     - !reference [.except_disable_e2e_tests]
@@ -65,6 +69,7 @@ qa_agent_fips_linux_jmx:
 qa_agent_full:
   extends: .docker_publish_job_definition
   stage: dev_container_deploy
+  retry: 1
   rules:
     - !reference [.on_otel_or_e2e_changes]
     - !reference [.manual]
@@ -79,6 +84,7 @@ qa_agent_full:
 qa_agent_full_fips:
   extends: .docker_publish_job_definition
   stage: dev_container_deploy
+  retry: 1
   rules:
     - !reference [.on_otel_or_e2e_changes]
     - !reference [.manual]
@@ -93,6 +99,7 @@ qa_agent_full_fips:
 qa_ot_agent_standalone:
   extends: .docker_publish_job_definition
   stage: dev_container_deploy
+  retry: 1
   rules:
     - !reference [.on_otel_or_e2e_changes]
     - !reference [.manual]
@@ -107,6 +114,7 @@ qa_ot_agent_standalone:
 qa_dca:
   extends: .docker_publish_job_definition
   stage: dev_container_deploy
+  retry: 1
   rules:
     - !reference [.except_light_pipeline]
     - !reference [.except_disable_e2e_tests]
@@ -122,6 +130,7 @@ qa_dca:
 qa_dca_fips:
   extends: .docker_publish_job_definition
   stage: dev_container_deploy
+  retry: 1
   rules:
     - !reference [.except_light_pipeline]
     - !reference [.except_disable_e2e_tests]
@@ -137,6 +146,7 @@ qa_dca_fips:
 qa_dogstatsd:
   extends: .docker_publish_job_definition
   stage: dev_container_deploy
+  retry: 1
   rules:
     - !reference [.except_light_pipeline]
     - !reference [.except_disable_e2e_tests]
@@ -162,6 +172,7 @@ qa_dogstatsd:
 
 qa_cws_instrumentation:
   extends: .qa_cws_instrumentation
+  retry: 1
   rules:
     - !reference [.on_cws_or_e2e_changes]
     - !reference [.manual]

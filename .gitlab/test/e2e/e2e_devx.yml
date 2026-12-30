@@ -74,6 +74,7 @@ new-e2e-package-signing-suse-a7-x86_64:
 
 all-artifacts: # This job is used to collect all artifacts needed in the flake finder pipeline, because we are limited to 5 cross pipelines needs: https://forum.gitlab.com/t/needs-pipeline-job-limit-on-premise/88731
   stage: e2e
+  retry: 1
   tags: ["arch:amd64", "specific:true"]
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   rules:
@@ -100,6 +101,7 @@ all-artifacts: # This job is used to collect all artifacts needed in the flake f
 generate-flakes-finder-pipeline:
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   stage: e2e
+  retry: 1
   rules:
     - !reference [.except_disable_e2e_tests]
     - if: $SKIP_WINDOWS == "true"
@@ -164,6 +166,7 @@ trigger-flakes-finder:
 generate-fips-e2e-pipeline:
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   stage: e2e
+  retry: 1
   rules:
     - !reference [.except_disable_e2e_tests]
     - if: $SKIP_WINDOWS == "true"

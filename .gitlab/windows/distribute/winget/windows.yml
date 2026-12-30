@@ -6,6 +6,7 @@ publish_winget_7_x64:
   dependencies: []
   rules: !reference [.on_deploy_stable_or_beta_repo_branch_manual]
   stage: deploy_packages
+  retry: 1
   extends: .windows_docker_default
   variables:
     ARCH: "x64"
