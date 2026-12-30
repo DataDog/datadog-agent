@@ -28,8 +28,5 @@ match how `../collectors/` adds the tag:
   [Docker](https://docs.datadoghq.com/containers/docker/tag/) or
   [Amazon ECS](https://docs.datadoghq.com/containers/amazon_ecs/tags/)
   (source: [DataDog/documentation](https://github.com/DataDog/documentation)).
-- If it identifies one running instance, such as a pod or container, add it to
-  `instanceTagKeys` in `pkg/security/security_profile/profile/tags.go`, so its
-  values don't pile up in stored security profiles.
 - If GPU metrics carry it, declare it in
   `pkg/collector/corechecks/gpu/spec/tags.yaml`.
