@@ -14,7 +14,7 @@ package tags
 // *
 // *  # Kubernetes: https://docs.datadoghq.com/containers/kubernetes/tag
 // *  # ECS:        https://docs.datadoghq.com/containers/amazon_ecs/tags/
-// *  # Docker:     https://docs.datadoghq.com/containers/docker/tags/
+// *  # Docker:     https://docs.datadoghq.com/containers/docker/tag/
 // *************************************************************************************
 
 const (
