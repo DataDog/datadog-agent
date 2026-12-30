@@ -4,7 +4,7 @@
 // Copyright 2026-present Datadog, Inc.
 
 #[cfg(unix)]
-use crate::helpers::{ProcessExpect, ReloadExpect};
+use crate::helpers::{DaemonHandle, ProcessExpect, ReloadExpect};
 use crate::helpers::{StatusProcessesCount, TestEnv, pid_is_alive, wait_for_pid_gone};
 use dd_procmgrd::test_helpers;
 use std::time::Duration;
@@ -285,6 +285,48 @@ fn test_cli_daemon_shutdown_stops_children() {
     assert!(
         wait_for_pid_gone(pid, Duration::from_secs(5)),
         "child PID {pid} should be gone after daemon shutdown"
+    );
+}
+
+/// Without its control channel the daemon cannot be reached, so the reason must be logged while it
+/// runs, not only when it stops. The supervised processes stay up.
+#[cfg(unix)]
+#[test]
+fn an_unusable_socket_path_is_logged_while_the_daemon_runs() {
+    let env = TestEnv::new().with_process("sleeper");
+    let not_a_dir = env.env_root().join("not-a-dir");
+    std::fs::write(&not_a_dir, "").expect("failed to create the blocking file");
+    let mut daemon = DaemonHandle::start(env.config_dir(), &not_a_dir.join("procmgr.sock"));
+
+    let logged_while_running = daemon.wait_for_log_line_contains(
+        &[
+            "| ERROR |",
+            "gRPC server failed",
+            "failed to create socket directory",
+            "os error",
+        ],
+        Duration::from_secs(10),
+    );
+    let spawned = daemon.wait_for_log_default("[sleeper] spawned");
+    let early_exit = daemon.try_exit_status();
+    // Stopped before any assertion, because dropping the handle would leave the sleeper running.
+    let status = daemon.stop_and_drain_output();
+
+    let logs = daemon.captured_logs();
+    assert!(
+        logged_while_running,
+        "the control channel failure was not logged while running: {logs:?}"
+    );
+    assert!(spawned, "the process was not started: {logs:?}");
+    assert_eq!(
+        early_exit, None,
+        "the daemon must keep supervising without its control channel: {logs:?}"
+    );
+    assert!(status.success(), "the stop failed with {status}: {logs:?}");
+    assert_eq!(
+        daemon.count_log_matches("gRPC server failed"),
+        1,
+        "the failure must be logged once: {logs:?}"
     );
 }
 

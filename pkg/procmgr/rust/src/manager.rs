@@ -15,7 +15,7 @@ use crate::shutdown;
 use crate::state::ProcessState;
 use crate::uuid_gen::UuidGenerator;
 use anyhow::Result;
-use log::{debug, info, warn};
+use log::{debug, error, info, warn};
 use std::collections::HashSet;
 use std::future::Future;
 use std::path::PathBuf;
@@ -434,7 +434,18 @@ impl ProcessManager {
         let _reaper = start_reaper.then(platform::start_reaper);
         let (cmd_tx, mut cmd_rx) = mpsc::channel::<Command>(64);
         let (grpc_shutdown_tx, grpc_shutdown_rx) = oneshot::channel::<()>();
-        let grpc_handle = tokio::spawn(grpc::server::run(self.clone(), cmd_tx, grpc_shutdown_rx));
+        let grpc_server = tokio::spawn(grpc::server::run(self.clone(), cmd_tx, grpc_shutdown_rx));
+        let grpc_handle = tokio::spawn(async move {
+            let error = match grpc_server.await {
+                Ok(Ok(cleanup)) => return Some(cleanup),
+                Ok(Err(e)) => e,
+                Err(e) => anyhow::Error::new(e),
+            };
+            // Logged here because the handle is only awaited at shutdown. The daemon keeps running,
+            // so losing the control channel does not take down the supervised processes.
+            error!("gRPC server failed, clients cannot reach this daemon: {error:#}");
+            None
+        });
 
         let (exit_tx, mut exit_rx) = mpsc::channel::<ExitEvent>(256);
         let (restart_tx, mut restart_rx) = mpsc::channel::<(String, u64)>(256);
@@ -481,17 +492,7 @@ impl ProcessManager {
         drop(cmd_rx);
 
         let _ = grpc_shutdown_tx.send(());
-        let socket_cleanup = match grpc_handle.await {
-            Ok(Ok(cleanup)) => Some(cleanup),
-            Ok(Err(e)) => {
-                warn!("gRPC server error: {e}");
-                None
-            }
-            Err(e) => {
-                warn!("gRPC server task panicked: {e}");
-                None
-            }
-        };
+        let socket_cleanup = grpc_handle.await.unwrap_or_default();
 
         self.shutdown().await;
         if platform::staging_cleanup_requested() {
