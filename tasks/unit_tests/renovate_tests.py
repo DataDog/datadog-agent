@@ -3,16 +3,20 @@ from __future__ import annotations
 import re
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from invoke.exceptions import Exit
 
 from tasks.renovate import (
     ANSIBLE_COLLECTION_ARCHIVE_URLS,
     ANSIBLE_COLLECTION_TEST_FILE,
+    _aws_s3_object_exists,
     _extract_call_names,
     _extract_urls,
     _parse_top_level_namespace,
     _pin_ansible_collection_hash,
+    _pinned_ansible_collection,
+    ansible_collection_s3_key,
 )
 
 
@@ -279,6 +283,73 @@ class TestPinAnsibleCollectionHash(unittest.TestCase):
         version = "1.2.3"
         go_urls = [urls[0].replace("$tag", tag.replace("%[2]s", version)) for tag in tags[0].split()]
         self.assertEqual(go_urls, [url.format(version=version) for url in ANSIBLE_COLLECTION_ARCHIVE_URLS])
+
+
+class TestPinnedAnsibleCollection(unittest.TestCase):
+    SHA = "c" * 64
+
+    def _go_file(self, version: str, entries: str) -> str:
+        return (
+            "package installer\n\n"
+            "var datadogCollectionSourceSHA256 = map[string]string{\n"
+            f"{entries}"
+            "}\n\n"
+            "func f() {\n"
+            "\tif collectionVersion == \"\" {\n"
+            f'\t\tcollectionVersion = "{version}"\n'
+            "\t}\n"
+            "}\n"
+        )
+
+    def test_returns_version_and_sha(self):
+        text = self._go_file("6.6.0", f'\t"6.6.0": "{self.SHA}",\n')
+        self.assertEqual(_pinned_ansible_collection(text), ("6.6.0", self.SHA))
+
+    def test_rejects_unpinned_version(self):
+        text = self._go_file("6.6.0", f'\t"6.5.0": "{self.SHA}",\n')
+        with self.assertRaises(Exit):
+            _pinned_ansible_collection(text)
+
+    def test_s3_key_is_versioned_under_fleet_prefix(self):
+        self.assertEqual(
+            ansible_collection_s3_key("6.6.0"),
+            "fleet/ansible-collections-Datadog-6.6.0.tar.gz",
+        )
+
+
+class TestAwsS3ObjectExists(unittest.TestCase):
+    def _run(self, **kwargs):
+        with mock.patch("tasks.renovate.subprocess.run", **kwargs):
+            return _aws_s3_object_exists("bucket", "fleet/key.tar.gz")
+
+    def test_existing_object(self):
+        result = mock.Mock(returncode=0, stdout="{}", stderr="")
+        self.assertTrue(self._run(return_value=result))
+
+    def test_missing_object_404(self):
+        result = mock.Mock(
+            returncode=254, stdout="", stderr="An error occurred (404) when calling the HeadObject operation: Not Found"
+        )
+        self.assertFalse(self._run(return_value=result))
+
+    def test_missing_object_403_without_list_bucket(self):
+        # HeadObject on a missing key returns 403 when the caller lacks
+        # s3:ListBucket (the collection writer role only has Get/PutObject).
+        result = mock.Mock(
+            returncode=254, stdout="", stderr="An error occurred (403) when calling the HeadObject operation: Forbidden"
+        )
+        self.assertFalse(self._run(return_value=result))
+
+    def test_access_denied_is_treated_as_absent(self):
+        result = mock.Mock(
+            returncode=254, stdout="", stderr="An error occurred (AccessDenied) when calling the HeadObject operation"
+        )
+        self.assertFalse(self._run(return_value=result))
+
+    def test_other_error_aborts(self):
+        result = mock.Mock(returncode=254, stdout="", stderr="An error occurred (500) InternalError")
+        with self.assertRaises(Exit):
+            self._run(return_value=result)
 
 
 if __name__ == "__main__":
