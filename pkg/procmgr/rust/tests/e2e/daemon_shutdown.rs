@@ -11,7 +11,7 @@
 //! stop or fail before they are ready, and `TestEnv::start` waits for readiness.
 
 #[cfg(unix)]
-use crate::helpers::{ProcessExpect, ReloadExpect};
+use crate::helpers::{ProcessExpect, ReloadExpect, pid_is_alive};
 use crate::helpers::{TestEnv, wait_for_pid_gone};
 use std::time::Duration;
 #[cfg(unix)]
@@ -39,20 +39,46 @@ fn shutdown_on_drop_stops_children() {
     );
 }
 
+/// Wait until `slow_stopper` handles SIGTERM. Before that, SIGTERM would end it at once.
+#[cfg(unix)]
+fn wait_for_slow_stopper_ready(env: &TestEnv) {
+    wait_for_file(&env.env_root().join("slow-stopper-ready"));
+}
+
+/// Check that the daemon was still running just before `slow_stopper` exited. This catches an early
+/// daemon exit even when the test notices it late, after the child is gone either way.
+#[cfg(unix)]
+fn assert_slow_stopper_saw_daemon(env: &TestEnv) {
+    let record = std::fs::read_to_string(env.env_root().join("slow-stopper-record"))
+        .expect("slow_stopper should leave a record when it stops");
+    assert_eq!(
+        record.trim(),
+        "daemon_running=true",
+        "the daemon exited before its child had stopped"
+    );
+}
+
 /// SIGTERM stops the daemon cleanly and stops the child it started.
 #[cfg(unix)]
 #[test]
 fn shutdown_on_sigterm_stops_children() {
-    let mut env = TestEnv::new().with_process("sleeper").start();
+    let mut env = TestEnv::new().with_process("slow_stopper").start();
     let pid = env
-        .wait_for_process_running("sleeper")
-        .expect("sleeper should be running")
+        .wait_for_process_running_stable("slow_stopper", Duration::ZERO)
+        .expect("slow_stopper should be running")
         .pid;
+    wait_for_slow_stopper_ready(&env);
 
     env.send_daemon_sigterm();
     let status = env
         .wait_for_daemon_exit(Duration::from_secs(10))
         .expect("daemon should exit after SIGTERM");
+    // Checked once, without a wait: slow_stopper outlives a daemon that does not wait for it.
+    assert!(
+        !pid_is_alive(pid as u32),
+        "child PID {pid} should be gone when the daemon exits: {status:?}"
+    );
+    assert_slow_stopper_saw_daemon(&env);
 
     assert_eq!(
         status.code(),
@@ -60,23 +86,29 @@ fn shutdown_on_sigterm_stops_children() {
         "daemon should exit cleanly: {status:?}"
     );
     env.assert_daemon_log_line_contains(&["received SIGTERM"]);
-    env.assert_pid_gone(pid);
 }
 
 /// SIGINT stops the daemon the same way SIGTERM does, and stops the child it started.
 #[cfg(unix)]
 #[test]
 fn shutdown_on_sigint_stops_children() {
-    let mut env = TestEnv::new().with_process("sleeper").start();
+    let mut env = TestEnv::new().with_process("slow_stopper").start();
     let pid = env
-        .wait_for_process_running("sleeper")
-        .expect("sleeper should be running")
+        .wait_for_process_running_stable("slow_stopper", Duration::ZERO)
+        .expect("slow_stopper should be running")
         .pid;
+    wait_for_slow_stopper_ready(&env);
 
     env.send_daemon_sigint();
     let status = env
         .wait_for_daemon_exit(Duration::from_secs(10))
         .expect("daemon should exit after SIGINT");
+    // Checked once, without a wait: slow_stopper outlives a daemon that does not wait for it.
+    assert!(
+        !pid_is_alive(pid as u32),
+        "child PID {pid} should be gone when the daemon exits: {status:?}"
+    );
+    assert_slow_stopper_saw_daemon(&env);
 
     assert_eq!(
         status.code(),
@@ -84,7 +116,6 @@ fn shutdown_on_sigint_stops_children() {
         "daemon should exit cleanly: {status:?}"
     );
     env.assert_daemon_log_line_contains(&["received SIGINT"]);
-    env.assert_pid_gone(pid);
 }
 
 #[cfg(unix)]
@@ -376,7 +407,8 @@ mod startup_stop {
     }
 }
 
-/// How long the staging probe may take to report ready.
+/// How long to wait for a file that a fixture publishes, or for the daemon to exit in the staging
+/// tests.
 #[cfg(unix)]
 const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 
