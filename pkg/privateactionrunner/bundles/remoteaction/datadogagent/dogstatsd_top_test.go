@@ -32,12 +32,12 @@ func TestGetDogstatsdTopHandler(t *testing.T) {
 		{name: "defaults", inputs: map[string]interface{}{}, wantQuery: url.Values{}},
 		{
 			name:      "limits",
-			inputs:    map[string]interface{}{"num_metrics": 20, "num_tags": 3},
+			inputs:    map[string]interface{}{"numMetrics": 20, "numTags": 3},
 			wantQuery: url.Values{"num_metrics": {"20"}, "num_tags": {"3"}},
 		},
 		{
 			name:      "explicit zero is forwarded",
-			inputs:    map[string]interface{}{"num_metrics": 0},
+			inputs:    map[string]interface{}{"numMetrics": 0},
 			wantQuery: url.Values{"num_metrics": {"0"}},
 		},
 	}

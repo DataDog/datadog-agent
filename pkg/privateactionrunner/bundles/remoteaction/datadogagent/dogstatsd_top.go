@@ -32,8 +32,8 @@ func NewGetDogstatsdTopHandler(client ipc.HTTPClient) *GetDogstatsdTopHandler {
 
 // GetDogstatsdTopInputs defines the inputs for the getDogstatsdTop action.
 type GetDogstatsdTopInputs struct {
-	NumMetrics *int `json:"num_metrics,omitempty"`
-	NumTags    *int `json:"num_tags,omitempty"`
+	NumMetrics *int `json:"numMetrics,omitempty"`
+	NumTags    *int `json:"numTags,omitempty"`
 }
 
 // Run executes the getDogstatsdTop action.
