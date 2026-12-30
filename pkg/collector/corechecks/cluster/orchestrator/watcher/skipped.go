@@ -17,9 +17,11 @@ import (
 )
 
 // Skipped stands in for the collector of a target that the check could not start, with the reason, until it tries
-// again. It collects nothing.
+// again or until the informer of the collector syncs. It collects nothing.
 type Skipped struct {
 	target discovery.Target
+	// unsynced is the started collector whose informer did not sync in time, if any.
+	unsynced Collector
 	// Reason is why the check skips the target, and Since when it did.
 	Reason error
 	Since  time.Time
@@ -32,6 +34,20 @@ func NewSkipped(target discovery.Target, reason error, since time.Time) *Skipped
 	return &Skipped{target: target, Reason: reason, Since: since}
 }
 
+// NewUnsynced returns the stand-in of a started collector whose informer did not sync in time. The informer keeps
+// loading, and Synced returns the collector once it is done.
+func NewUnsynced(c Collector, reason error, since time.Time) *Skipped {
+	return &Skipped{target: c.Target(), unsynced: c, Reason: reason, Since: since}
+}
+
+// Synced returns the collector that the check can use instead of the stand-in, or nil while there is none.
+func (s *Skipped) Synced() Collector {
+	if s.unsynced == nil || !s.unsynced.Informer().HasSynced() {
+		return nil
+	}
+	return s.unsynced
+}
+
 // Target returns the skipped target.
 func (s *Skipped) Target() discovery.Target { return s.target }
 
@@ -41,14 +57,27 @@ func (s *Skipped) Informer() cache.SharedIndexInformer { return nil }
 // Start does nothing.
 func (s *Skipped) Start() {}
 
-// Stop does nothing.
-func (s *Skipped) Stop() {}
+// Stop stops the unsynced collector, if any.
+func (s *Skipped) Stop() {
+	if s.unsynced != nil {
+		s.unsynced.Stop()
+	}
+}
 
 // Collect returns nothing.
 func (s *Skipped) Collect() (Collection, error) { return Collection{}, nil }
 
-// TakeDeleted returns nothing: a skipped collector does not watch.
-func (s *Skipped) TakeDeleted() []manifest.Object { return nil }
+// TakeDeleted returns the objects deleted from the unsynced collector, if any.
+func (s *Skipped) TakeDeleted() []manifest.Object {
+	if s.unsynced == nil {
+		return nil
+	}
+	return s.unsynced.TakeDeleted()
+}
 
-// QueueDeletions does nothing.
-func (s *Skipped) QueueDeletions(bool) {}
+// QueueDeletions starts or stops queueing the deletions of the unsynced collector, if any.
+func (s *Skipped) QueueDeletions(queue bool) {
+	if s.unsynced != nil {
+		s.unsynced.QueueDeletions(queue)
+	}
+}
