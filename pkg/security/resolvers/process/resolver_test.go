@@ -30,6 +30,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/mount"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/path"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/usergroup"
+	"github.com/DataDog/datadog-agent/pkg/security/resolvers/usersessions"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/containerutils"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/security/utils"
@@ -584,6 +585,55 @@ func TestResolveFromProcfs(t *testing.T) {
 		assert.Equal(t, liveParentPID, cached.PPid)
 		assert.Contains(t, preReparentSeen, got)
 		assert.Contains(t, preReparentSeen, cached)
+		assertChildrenConsistency(t, r)
+	})
+
+	t.Run("mismatch-same-cached-fork-nil-ancestor-envs", func(t *testing.T) {
+		r, err := newResolver()
+		require.NoError(t, err)
+		r.procCacheMap = newFakeEBPMap()
+		r.pidCacheMap = newFakeEBPMap()
+		r.inodeFileMap = newFakeEBPMap()
+
+		userSessionResolver, err := usersessions.NewResolver(64, true)
+		require.NoError(t, err)
+		r.userSessionResolver = userSessionResolver
+
+		stat, err := utils.UnixStat(utils.ProcExePath(uint32(pid)))
+		require.NoError(t, err)
+
+		parentPID := uint32(os.Getpid())
+		parent := r.NewProcessCacheEntry(model.PIDContext{Pid: parentPID, Tid: parentPID})
+		parent.FileEvent.PathnameStr = "/usr/bin/parent"
+		parent.FileEvent.Inode = stat.Ino + 100
+		parent.SetAsExec()
+		// Simulate an eBPF/kernel-map parent whose EnvsEntry was not populated.
+		require.Nil(t, parent.EnvsEntry)
+		r.entryCache[parentPID] = parent
+
+		// Populate entryCache[pid] with a forked entry matching /proc/<pid>/exe.
+		cached := r.resolveFromProcfs(uint32(pid), stat.Ino, 1, nil)
+		require.NotNil(t, cached)
+		cached.Source = model.ProcessCacheEntryFromEvent
+		cached.IsExec = false
+		cached.IsExecExec = false
+		cached.SetForkParent(parent)
+		require.Same(t, parent, cached.Ancestor)
+		require.Nil(t, cached.EnvsEntry)
+
+		// Stale-inode lookup takes the transient sameExecutableImage branch and calls
+		// SetForkParent(parent) (clearing entry.EnvsEntry to nil) before invoking
+		// HandleSSHUserSessionFromPCE(entry).
+		mismatchedInode := stat.Ino + 1
+		got := r.resolveFromProcfs(uint32(pid), mismatchedInode, 1, nil)
+		require.NotNil(t, got)
+
+		assert.Same(t, cached, r.entryCache[uint32(pid)])
+		assert.Same(t, parent, got.Ancestor)
+		assert.False(t, got.IsExec)
+		assert.Equal(t, mismatchedInode, got.FileEvent.Inode)
+		assert.True(t, got.IsParentMissing)
+		assert.True(t, got.IsProcfsInodeMismatched)
 		assertChildrenConsistency(t, r)
 	})
 }
