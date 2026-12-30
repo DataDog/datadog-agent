@@ -323,7 +323,7 @@
 /cmd/agent/dist/conf.d/go_expvar.d/                    @DataDog/fleet-automation
 /cmd/agent/dist/conf.d/gpu.d/                          @DataDog/accelerator-telemetry
 /cmd/agent/dist/conf.d/io.d/                           @DataDog/agent-runtimes
-/cmd/agent/dist/conf.d/jetson.d/                       @DataDog/agent-runtimes
+/cmd/agent/dist/conf.d/jetson.d/                       @DataDog/accelerator-telemetry
 /cmd/agent/dist/conf.d/jmx.d/                          @DataDog/agent-metric-pipelines
 /cmd/agent/dist/conf.d/kubernetes_apiserver.d/         @DataDog/container-integrations
 /cmd/agent/dist/conf.d/load.d/                         @DataDog/agent-runtimes
@@ -799,7 +799,7 @@
 /pkg/collector/corechecks/system/winproc/                             @DataDog/windows-products
 /pkg/collector/corechecks/vdi/                                        @DataDog/windows-products
 /pkg/collector/corechecks/systemd/                                    @DataDog/agent-integrations
-/pkg/collector/corechecks/nvidia/                                     @DataDog/agent-runtimes
+/pkg/collector/corechecks/nvidia/                                     @DataDog/accelerator-telemetry
 /pkg/collector/corechecks/telemetry                                   @DataDog/fleet-remediation
 /pkg/config/                                                          @DataDog/fleet-automation
 /pkg/config/settings/runtime_setting_profiling_period*.go             @DataDog/agent-runtimes
