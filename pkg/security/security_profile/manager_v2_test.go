@@ -9,6 +9,7 @@
 package securityprofile
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	adproto "github.com/DataDog/agent-payload/v5/cws/dumpsv1"
 	"github.com/DataDog/datadog-go/v5/statsd"
 	"github.com/cilium/ebpf"
 	lru "github.com/hashicorp/golang-lru/v2"
@@ -699,7 +701,7 @@ func (f *fakeContainerTagger) GlobalTags(_ types.TagCardinality) ([]string, erro
 // newInsertionTestManagerV2 builds a ManagerV2 able to insert events in profiles: profiles and anomaly
 // detection are enabled, and anomalies are sent as soon as a profile starts. The returned slice collects the
 // events sent as anomalies.
-func newInsertionTestManagerV2(t *testing.T) (*ManagerV2, *[]*model.Event) {
+func newInsertionTestManagerV2(t testing.TB) (*ManagerV2, *[]*model.Event) {
 	t.Helper()
 
 	cgr, err := cgroup.NewResolver(&statsd.NoOpClient{}, nil, nil)
@@ -1281,12 +1283,13 @@ func TestManagerV2_eventCooldownFollowsMerges(t *testing.T) {
 func TestManagerV2_insertEventIntoProfile_maxSize(t *testing.T) {
 	t.Run("a profile reaching the max size is disabled and stops learning", func(t *testing.T) {
 		m, anomalies := newInsertionTestManagerV2(t)
-		m.config.RuntimeSecurity.SecurityProfileV2MaxDumpSize = func() int { return 1 }
 
-		// the size is checked before the insertion: an empty profile is below any max size
 		p, inserted, _ := m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "known"))
 		require.NotNil(t, p)
 		require.True(t, inserted)
+		maxSize := int(p.ComputeHeapSize())
+		require.Positive(t, maxSize)
+		m.config.RuntimeSecurity.SecurityProfileV2MaxDumpSize = func() int { return maxSize }
 
 		p, inserted, _ = m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "new"))
 		assert.Nil(t, p)
@@ -1296,11 +1299,34 @@ func TestManagerV2_insertEventIntoProfile_maxSize(t *testing.T) {
 		require.NotNil(t, disabled, "the profile should be kept, disabled")
 		assert.False(t, disabled.IsEnabled())
 		assert.True(t, disabled.ActivityTree.IsEmpty(), "a disabled profile drops its activity tree")
+		assert.Zero(t, disabled.ComputeHeapSize())
 
 		m.onEventTagsResolved(newTestEventV2(model.ExecEventType, "v1", "new"))
 		assert.Empty(t, *anomalies, "a disabled profile shouldn't trigger anomalies")
 		assert.True(t, disabled.ActivityTree.IsEmpty(), "a disabled profile shouldn't learn new activities")
 		assert.Positive(t, m.eventFiltering[eventFilteringEntry{model.ExecEventType, model.ProfileAtMaxSize, NA}].Load())
+	})
+
+	t.Run("tags count toward the max size and disable the profile", func(t *testing.T) {
+		m, _ := newInsertionTestManagerV2(t)
+
+		p, inserted, _ := m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "known"))
+		require.NotNil(t, p)
+		require.True(t, inserted)
+		baseSize := p.ComputeHeapSize()
+		// Allow a small headroom above the initial tree+tags, then push over the limit using only tags.
+		m.config.RuntimeSecurity.SecurityProfileV2MaxDumpSize = func() int { return int(baseSize) + 256 }
+
+		ev := newTestEventV2(model.ExecEventType, "v1", "known")
+		for i := range 20 {
+			ev.ProcessCacheEntry.ContainerContext.Tags = append(ev.ProcessCacheEntry.ContainerContext.Tags,
+				fmt.Sprintf("custom_label_%d:value-%s", i, strings.Repeat("x", 20)))
+		}
+		got, inserted, _ := m.insertEventIntoProfile(ev)
+		assert.Nil(t, got, "tags pushing ComputeHeapSize over max_dump_size must disable the profile")
+		assert.False(t, inserted)
+		assert.False(t, p.IsEnabled())
+		assert.Zero(t, p.ComputeHeapSize())
 	})
 
 	t.Run("a profile below the max size keeps learning", func(t *testing.T) {
@@ -2682,4 +2708,341 @@ func TestManagerV2_cooldownExpiryHeap(t *testing.T) {
 		require.Len(t, m.cooldownExpiryHeap, 2)
 		assert.Same(t, other, m.cooldownExpiryHeap[0].node)
 	})
+}
+
+func TestManagerV2_InstanceTagsLifecycle(t *testing.T) {
+	m, anomalies := newInsertionTestManagerV2(t)
+
+	newContainerEvent := func(cid string, inode uint64, imageTag, suffix string, extraTags ...string) (*model.Event, *cgroupModel.CacheEntry) {
+		cgce := m.resolvers.CGroupResolver.Add(model.CGroupContext{
+			CGroupID:      containerutils.CGroupID("/docker/" + cid),
+			CGroupPathKey: model.PathKey{Inode: inode, MountID: 1},
+		})
+		require.NotNil(t, cgce)
+		require.Equal(t, containerutils.ContainerID(cid), cgce.GetContainerID())
+		ev := newTestEventV2(model.FileOpenEventType, imageTag, suffix)
+		ev.ProcessCacheEntry.ContainerContext.ContainerID = containerutils.ContainerID(cid)
+		ev.ProcessCacheEntry.CGroup = cgce.GetCGroupContext()
+		ev.ProcessCacheEntry.ContainerContext.Tags = append(ev.ProcessCacheEntry.ContainerContext.Tags, extraTags...)
+		return ev, cgce
+	}
+
+	cid1 := fmt.Sprintf("%064x", 1)
+	cid2 := fmt.Sprintf("%064x", 2)
+	cid3 := fmt.Sprintf("%064x", 3)
+
+	ev1, cgce1 := newContainerEvent(cid1, 1001, "v1", "a", "service:redis", "env:prod", "pod_name:pod-1", "container_id:"+cid1, "kube_replica_set:rs-1")
+	ev2, cgce2 := newContainerEvent(cid2, 1002, "v1", "b", "service:redis", "env:prod", "pod_name:pod-2", "container_id:"+cid2, "kube_replica_set:rs-1")
+	ev3, _ := newContainerEvent(cid3, 1003, "v2", "c", "service:redis-next", "env:dev", "pod_name:pod-3", "container_id:"+cid3, "kube_replica_set:rs-2")
+
+	p, _, _ := m.insertEventIntoProfile(ev1)
+	require.NotNil(t, p)
+	_, _, _ = m.insertEventIntoProfile(ev2)
+	_, _, _ = m.insertEventIntoProfile(ev3)
+
+	// Persisted VersionContext.Tags must hold only non-instance tags.
+	h1, ok := p.GetVersionContext("v1")
+	require.True(t, ok)
+	assert.ElementsMatch(t, []string{"image_name:" + testImageName, "image_tag:v1", "service:redis", "env:prod"}, h1.Tags)
+	h2, ok := p.GetVersionContext("v2")
+	require.True(t, ok)
+	assert.ElementsMatch(t, []string{"image_name:" + testImageName, "image_tag:v2", "service:redis-next", "env:dev"}, h2.Tags)
+
+	// Saved SecurityProfile protobuf on disk must contain no instance tags.
+	diskBuf, err := p.Encode(config.Profile)
+	require.NoError(t, err)
+	var persisted adproto.SecurityProfile
+	require.NoError(t, persisted.UnmarshalVT(diskBuf.Bytes()))
+	assert.ElementsMatch(t, h1.Tags, persisted.ProfileContexts["v1"].Tags)
+	assert.ElementsMatch(t, h2.Tags, persisted.ProfileContexts["v2"].Tags)
+
+	// SecDump protobuf and GetDumpTags include running instances' tags.
+	expectedV1 := []string{
+		"image_name:" + testImageName, "image_tag:v1", "service:redis", "env:prod",
+		"pod_name:pod-1", "container_id:" + cid1, "kube_replica_set:rs-1",
+		"pod_name:pod-2", "container_id:" + cid2,
+	}
+	expectedDump := append(append([]string(nil), expectedV1...),
+		"image_tag:v2", "service:redis-next", "env:dev",
+		"pod_name:pod-3", "container_id:"+cid3, "kube_replica_set:rs-2",
+	)
+	assert.ElementsMatch(t, expectedDump, p.GetDumpTags())
+	dumpBuf, err := p.Encode(config.Protobuf)
+	require.NoError(t, err)
+	var secDump adproto.SecDump
+	require.NoError(t, secDump.UnmarshalVT(dumpBuf.Bytes()))
+	assert.ElementsMatch(t, expectedDump, secDump.GetTags())
+
+	// FillProfileContextFromWorkloadID returns running instances' tags for that image tag only.
+	var filledCtx model.SecurityProfileContext
+	m.FillProfileContextFromWorkloadID(containerutils.ContainerID(cid1), &filledCtx, "v1")
+	assert.ElementsMatch(t, expectedV1, filledCtx.Tags)
+
+	// Stop cid1: its instance tags must immediately disappear while cid2 stays.
+	m.onCGroupDeleted(cgce1)
+	tagsAfterStop1, ok := p.GetVersionContextTags("v1")
+	require.True(t, ok)
+	expectedAfterStop1 := []string{
+		"image_name:" + testImageName, "image_tag:v1", "service:redis", "env:prod",
+		"pod_name:pod-2", "container_id:" + cid2, "kube_replica_set:rs-1",
+	}
+	assert.ElementsMatch(t, expectedAfterStop1, tagsAfterStop1)
+
+	// Emit an anomaly on cid2: its SecurityProfileContext.Tags must NOT contain dead cid1/pod-1.
+	ev2Anomaly, _ := newContainerEvent(cid2, 1002, "v1", "anomaly-after-stop1", "service:redis", "env:prod", "pod_name:pod-2", "container_id:"+cid2, "kube_replica_set:rs-1")
+	m.onEventTagsResolved(ev2Anomaly)
+	require.NotEmpty(t, *anomalies)
+	lastAnomaly := (*anomalies)[len(*anomalies)-1]
+	assert.ElementsMatch(t, expectedAfterStop1, lastAnomaly.SecurityProfileContext.Tags)
+
+	// Stop cid2 as well: no instance tags remain on v1, version tags stay intact.
+	m.onCGroupDeleted(cgce2)
+	tagsAfterStopAll, ok := p.GetVersionContextTags("v1")
+	require.True(t, ok)
+	assert.ElementsMatch(t, []string{"image_name:" + testImageName, "image_tag:v1", "service:redis", "env:prod"}, tagsAfterStopAll)
+}
+
+func TestManagerV2_LoadLegacyProfileFiltersInstanceTags(t *testing.T) {
+	m, _ := newInsertionTestManagerV2(t)
+
+	ev := newTestEventV2(model.FileOpenEventType, "v1", "a")
+	ev.ProcessCacheEntry.ContainerContext.Tags = append(ev.ProcessCacheEntry.ContainerContext.Tags, "service:redis", "env:prod")
+	p, _, _ := m.insertEventIntoProfile(ev)
+	require.NotNil(t, p)
+
+	buf, err := p.Encode(config.Profile)
+	require.NoError(t, err)
+
+	// Inject legacy bloated instance tags into the saved protobuf on disk.
+	var persisted adproto.SecurityProfile
+	require.NoError(t, persisted.UnmarshalVT(buf.Bytes()))
+	for i := range 50 {
+		persisted.ProfileContexts["v1"].Tags = append(
+			persisted.ProfileContexts["v1"].Tags,
+			fmt.Sprintf("pod_name:dead-pod-%d", i),
+			fmt.Sprintf("container_id:%064x", 100+i),
+			fmt.Sprintf("kube_replica_set:dead-rs-%d", i),
+		)
+	}
+	raw, err := persisted.MarshalVT()
+	require.NoError(t, err)
+
+	p.Metadata.Name = "legacy-polluted-profile"
+	require.NoError(t, m.localStorage.Persist(config.StorageRequest{Format: config.Profile}, p, bytes.NewBuffer(raw)))
+	delete(m.profiles, testSelector)
+
+	// A new container starts on v1 and triggers reload from disk.
+	liveCID := fmt.Sprintf("%064x", 42)
+	liveCG := m.resolvers.CGroupResolver.Add(model.CGroupContext{
+		CGroupID:      containerutils.CGroupID("/docker/" + liveCID),
+		CGroupPathKey: model.PathKey{Inode: 2001, MountID: 1},
+	})
+	require.Equal(t, containerutils.ContainerID(liveCID), liveCG.GetContainerID())
+	liveEv := newTestEventV2(model.FileOpenEventType, "v1", "b")
+	liveEv.ProcessCacheEntry.ContainerContext.ContainerID = containerutils.ContainerID(liveCID)
+	liveEv.ProcessCacheEntry.CGroup = liveCG.GetCGroupContext()
+	liveEv.ProcessCacheEntry.ContainerContext.Tags = append(liveEv.ProcessCacheEntry.ContainerContext.Tags, "service:redis", "env:prod", "pod_name:live-pod", "container_id:"+liveCID)
+
+	reloaded, _, _ := m.insertEventIntoProfile(liveEv)
+	require.NotNil(t, reloaded)
+	ctx, ok := reloaded.GetVersionContext("v1")
+	require.True(t, ok)
+	assert.ElementsMatch(t, []string{"image_name:" + testImageName, "image_tag:v1", "service:redis", "env:prod"}, ctx.Tags)
+	assert.ElementsMatch(t, []string{
+		"image_name:" + testImageName, "image_tag:v1", "service:redis", "env:prod",
+		"pod_name:live-pod", "container_id:" + liveCID,
+	}, reloaded.GetDumpTags())
+}
+
+func TestManagerV2_FallbackLatestInstanceUpgradesToResolvedImageTag(t *testing.T) {
+	m, anomalies := newInsertionTestManagerV2(t)
+
+	fallbackCID := fmt.Sprintf("%064x", 70)
+	fallbackCG := m.resolvers.CGroupResolver.Add(model.CGroupContext{
+		CGroupID:      containerutils.CGroupID("/docker/" + fallbackCID),
+		CGroupPathKey: model.PathKey{Inode: 7001, MountID: 1},
+	})
+	require.Equal(t, containerutils.ContainerID(fallbackCID), fallbackCG.GetContainerID())
+
+	// First event has image_name and instance tags, but no image_tag yet -> falls back to "latest".
+	evNoTag := newTestEventV2(model.FileOpenEventType, "", "no-tag")
+	evNoTag.ProcessCacheEntry.ContainerContext.ContainerID = containerutils.ContainerID(fallbackCID)
+	evNoTag.ProcessCacheEntry.CGroup = fallbackCG.GetCGroupContext()
+	evNoTag.ProcessCacheEntry.ContainerContext.Tags = []string{
+		"image_name:" + testImageName,
+		"pod_name:upgraded-pod",
+		"container_id:" + fallbackCID,
+	}
+
+	p, _, _ := m.insertEventIntoProfile(evNoTag)
+	require.NotNil(t, p)
+	latestTags, ok := p.GetVersionContextTags("latest")
+	require.True(t, ok)
+	assert.Contains(t, latestTags, "pod_name:upgraded-pod")
+	assert.Contains(t, latestTags, "container_id:"+fallbackCID)
+
+	// Genuine "latest" container stays attached to "latest".
+	realLatestCID := fmt.Sprintf("%064x", 71)
+	realLatestCG := m.resolvers.CGroupResolver.Add(model.CGroupContext{
+		CGroupID:      containerutils.CGroupID("/docker/" + realLatestCID),
+		CGroupPathKey: model.PathKey{Inode: 7002, MountID: 1},
+	})
+	require.Equal(t, containerutils.ContainerID(realLatestCID), realLatestCG.GetContainerID())
+	evRealLatest := newTestEventV2(model.FileOpenEventType, "latest", "real-latest")
+	evRealLatest.ProcessCacheEntry.ContainerContext.ContainerID = containerutils.ContainerID(realLatestCID)
+	evRealLatest.ProcessCacheEntry.CGroup = realLatestCG.GetCGroupContext()
+	evRealLatest.ProcessCacheEntry.ContainerContext.Tags = append(evRealLatest.ProcessCacheEntry.ContainerContext.Tags, "pod_name:real-latest-pod", "container_id:"+realLatestCID)
+	_, _, _ = m.insertEventIntoProfile(evRealLatest)
+
+	// Subsequent event for fallbackCID resolves image_tag to v1 -> instance upgrades from fallback to v1.
+	evResolved := newTestEventV2(model.FileOpenEventType, "v1", "resolved")
+	evResolved.ProcessCacheEntry.ContainerContext.ContainerID = containerutils.ContainerID(fallbackCID)
+	evResolved.ProcessCacheEntry.CGroup = fallbackCG.GetCGroupContext()
+	evResolved.ProcessCacheEntry.ContainerContext.Tags = append(evResolved.ProcessCacheEntry.ContainerContext.Tags, "pod_name:upgraded-pod", "container_id:"+fallbackCID)
+	m.onEventTagsResolved(evResolved)
+
+	v1Tags, ok := p.GetVersionContextTags("v1")
+	require.True(t, ok)
+	assert.Contains(t, v1Tags, "pod_name:upgraded-pod")
+	assert.Contains(t, v1Tags, "container_id:"+fallbackCID)
+	assert.NotContains(t, v1Tags, "pod_name:real-latest-pod")
+
+	latestTags, ok = p.GetVersionContextTags("latest")
+	require.True(t, ok)
+	assert.NotContains(t, latestTags, "pod_name:upgraded-pod")
+	assert.Contains(t, latestTags, "pod_name:real-latest-pod")
+
+	require.NotEmpty(t, *anomalies)
+	lastAnomaly := (*anomalies)[len(*anomalies)-1]
+	assert.Contains(t, lastAnomaly.SecurityProfileContext.Tags, "pod_name:upgraded-pod")
+}
+
+func TestManagerV2_ConcurrentTagsAccessNoRace(t *testing.T) {
+	m, _ := newInsertionTestManagerV2(t)
+	var anomalyMu sync.Mutex
+	m.sendAnomalyDetection = func(event *model.Event) {
+		anomalyMu.Lock()
+		defer anomalyMu.Unlock()
+		for _, tag := range event.SecurityProfileContext.Tags {
+			_ = len(tag)
+		}
+	}
+
+	makeContainerEvent := func(cid string, inode uint64, imageTag, suffix string, extraTags ...string) (*model.Event, *cgroupModel.CacheEntry) {
+		cgce := m.resolvers.CGroupResolver.Add(model.CGroupContext{
+			CGroupID:      containerutils.CGroupID("/docker/" + cid),
+			CGroupPathKey: model.PathKey{Inode: inode, MountID: 1},
+		})
+		ev := newTestEventV2(model.FileOpenEventType, imageTag, suffix)
+		ev.ProcessCacheEntry.ContainerContext.ContainerID = containerutils.ContainerID(cid)
+		ev.ProcessCacheEntry.CGroup = cgce.GetCGroupContext()
+		ev.ProcessCacheEntry.ContainerContext.Tags = append(ev.ProcessCacheEntry.ContainerContext.Tags, extraTags...)
+		return ev, cgce
+	}
+
+	seedEvent, _ := makeContainerEvent(testContainerID, 4242, "v1", "seed", "pod_name:seed-pod", "container_id:"+testContainerID)
+	p, _, _ := m.insertEventIntoProfile(seedEvent)
+	require.NotNil(t, p)
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := range 100 {
+			cid := fmt.Sprintf("%064x", 10+i%5)
+			ev, _ := makeContainerEvent(cid, uint64(5000+i%5), "v1", fmt.Sprintf("file-%d", i),
+				fmt.Sprintf("pod_name:pod-%d", i%5),
+				"container_id:"+cid,
+				fmt.Sprintf("pod_phase:phase-%d", i%2),
+				fmt.Sprintf("custom_tag:%d", i%20),
+			)
+			m.onEventTagsResolved(ev)
+		}
+	}()
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := range 100 {
+			var ctx model.SecurityProfileContext
+			m.FillProfileContextFromWorkloadID(containerutils.ContainerID(fmt.Sprintf("%064x", 10+i%5)), &ctx, "v1")
+			for _, tag := range ctx.Tags {
+				_ = len(tag)
+			}
+		}
+	}()
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for range 50 {
+			_, _ = p.Encode(config.Protobuf)
+			msg := p.ToSecurityProfileMessage(m.resolvers.TimeResolver)
+			for _, inst := range msg.Instances {
+				for _, tag := range inst.Tags {
+					_ = len(tag)
+				}
+			}
+			for _, ctx := range msg.ProfileContexts {
+				for _, tag := range ctx.Tags {
+					_ = len(tag)
+				}
+			}
+			_ = p.GetDumpTags()
+			_ = p.ComputeHeapSize()
+		}
+	}()
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := range 20 {
+			cid := fmt.Sprintf("%064x", 100+i)
+			ev, cgce := makeContainerEvent(cid, uint64(6000+i), "v1", fmt.Sprintf("ephemeral-%d", i),
+				fmt.Sprintf("pod_name:ephemeral-%d", i),
+				"container_id:"+cid,
+			)
+			m.onEventTagsResolved(ev)
+			m.onCGroupDeleted(cgce)
+		}
+	}()
+
+	wg.Wait()
+}
+
+func BenchmarkManagerV2_insertEventIntoProfile_ManyInstances(b *testing.B) {
+	const numInstances = 50
+	m, _ := newInsertionTestManagerV2(b)
+
+	events := make([]*model.Event, numInstances)
+	for i := range numInstances {
+		cid := fmt.Sprintf("%064x", 1000+i)
+		cgce := m.resolvers.CGroupResolver.Add(model.CGroupContext{
+			CGroupID:      containerutils.CGroupID("/docker/" + cid),
+			CGroupPathKey: model.PathKey{Inode: uint64(10000 + i), MountID: 1},
+		})
+		ev := newTestEventV2(model.FileOpenEventType, "v1", "known")
+		ev.ProcessCacheEntry.ContainerContext.ContainerID = containerutils.ContainerID(cid)
+		ev.ProcessCacheEntry.CGroup = cgce.GetCGroupContext()
+		ev.ProcessCacheEntry.ContainerContext.Tags = append(ev.ProcessCacheEntry.ContainerContext.Tags,
+			"service:web",
+			"env:prod",
+			"kube_namespace:default",
+			"kube_deployment:web",
+			fmt.Sprintf("pod_name:web-pod-%d", i),
+			"container_id:"+cid,
+			"container_name:web",
+			"pod_phase:running",
+			"kube_replica_set:web-rs-1",
+		)
+		events[i] = ev
+		p, _, _ := m.insertEventIntoProfile(ev)
+		require.NotNil(b, p)
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := range b.N {
+		m.insertEventIntoProfile(events[i%numInstances])
+	}
 }

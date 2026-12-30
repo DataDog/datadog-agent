@@ -52,19 +52,31 @@ type VersionContext struct {
 	Tags []string
 }
 
-// AddTags adds to the version context the tags it doesn't hold yet. Two values of the
-// same tag name are both kept, so that each workload running this version contributes its tags.
+// AddTags adds to the version context the non-instance tags it doesn't hold yet.
+// Instance-specific tags (e.g. pod_name, container_id) are attached to live Instances
+// rather than persisted on the VersionContext.
 func (ctx *VersionContext) AddTags(tags []string) {
-	ctx.Tags = appendMissingTags(ctx.Tags, tags)
+	ctx.Tags = appendMissingNonInstanceTags(ctx.Tags, tags)
 }
 
-func appendMissingTags(dst []string, tags []string) []string {
+func appendMissingTagsWithSet(dst []string, seen map[string]struct{}, tags []string) []string {
 	for _, tag := range tags {
-		if tag != "" && !slices.Contains(dst, tag) {
+		if tag == "" {
+			continue
+		}
+		if _, ok := seen[tag]; !ok {
+			seen[tag] = struct{}{}
 			dst = append(dst, tag)
 		}
 	}
 	return dst
+}
+
+func effectiveInstanceImageTag(tag string) string {
+	if tag == "" {
+		return "latest"
+	}
+	return tag
 }
 
 // EventTypeState defines an event type state
@@ -96,6 +108,9 @@ type Profile struct {
 	SecurityContexts map[securitycontext.Key]*securitycontext.SecurityContext
 	selector         cgroupModel.WorkloadSelector
 	tags             []string
+	// tagsHeapSize tracks the estimated heap bytes of p.tags, all VersionContext.Tags,
+	// and all live Instances' Tags so ComputeHeapSize() stays O(1). Protected by p.Mutex.
+	tagsHeapSize int64
 
 	versionContexts map[string]*VersionContext
 	// shortImage is the first workload short_image learned from version-context tags.
@@ -159,13 +174,25 @@ func (p *Profile) SaveSecurityContext(key securitycontext.Key, sc *securityconte
 	p.SecurityContexts[key] = sc
 }
 
-// Disable disables the profile and drops its activity tree to free the memory it held.
+// Disable disables the profile and drops its activity tree and tags to free the memory it held.
 func (p *Profile) Disable() {
 	p.Lock()
 	defer p.Unlock()
 
 	p.isEnabled = false
 	p.resetActivityTreeLocked()
+	p.tags = nil
+	for _, ctx := range p.versionContexts {
+		ctx.Tags = nil
+	}
+	p.InstancesLock.Lock()
+	for _, inst := range p.Instances {
+		inst.Lock()
+		inst.Tags = nil
+		inst.Unlock()
+	}
+	p.InstancesLock.Unlock()
+	p.tagsHeapSize = 0
 }
 
 // resetActivityTreeLocked replaces the activity tree with a fresh, empty one. The caller must hold p.Lock().
@@ -503,13 +530,151 @@ func (p *Profile) ComputeInMemorySize() int64 {
 	return p.ActivityTree.Stats.ApproximateSize()
 }
 
-// ComputeHeapSize returns the profile's incrementally-tracked real heap footprint in
-// bytes (strings, slice backings, map buckets, struct headers). V2 uses this for its
-// max-size check and the profile_size metric.
+// ComputeHeapSize returns the profile's incrementally-tracked real heap footprint in bytes:
+// the activity tree plus the tags held by its version contexts and active instances (zero when disabled).
+// V2 uses this for its max-size check and the profile_size metric.
 func (p *Profile) ComputeHeapSize() int64 {
 	p.Lock()
 	defer p.Unlock()
-	return p.ActivityTree.Stats.HeapSize()
+
+	if !p.isEnabled {
+		return 0
+	}
+	return p.ActivityTree.Stats.HeapSize() + max(0, p.tagsHeapSize)
+}
+
+func (p *Profile) recomputeTagsHeapSizeLocked() {
+	p.tagsHeapSize = p.tagsHeapSizeLocked()
+}
+
+func (p *Profile) tagsHeapSizeLocked() int64 {
+	var total int64
+	total += stringSliceBytes(p.tags)
+	for _, ctx := range p.versionContexts {
+		total += stringSliceBytes(ctx.Tags)
+	}
+	p.InstancesLock.Lock()
+	for _, inst := range p.Instances {
+		inst.RLock()
+		total += stringSliceBytes(inst.Tags)
+		inst.RUnlock()
+	}
+	p.InstancesLock.Unlock()
+	return total
+}
+
+// AddOrUpdateInstance adds cacheEntry to p.Instances if not already tracked, or merges its
+// selector tag and instance tags into the existing entry, updating tagsHeapSize incrementally.
+// Returns true when a new instance was added.
+func (p *Profile) AddOrUpdateInstance(cacheEntry *cgroupModel.CacheEntry, selector cgroupModel.WorkloadSelector, rawTags []string) bool {
+	if cacheEntry == nil {
+		return false
+	}
+
+	p.Lock()
+	defer p.Unlock()
+	if !p.isEnabled {
+		return false
+	}
+
+	p.InstancesLock.Lock()
+	defer p.InstancesLock.Unlock()
+
+	workloadID := workloadIDFromCacheEntry(cacheEntry)
+	for _, w := range p.Instances {
+		if w.GetWorkloadID() == workloadID {
+			p.updateInstanceTagsLocked(w, selector, rawTags)
+			return false
+		}
+	}
+
+	instTags := FilterInstanceTags(rawTags)
+	w := &tags.Workload{
+		GCroupCacheEntry: cacheEntry,
+		Selector:         selector,
+		Tags:             instTags,
+	}
+	p.Instances = append(p.Instances, w)
+	p.tagsHeapSize += stringSliceBytes(instTags)
+	p.Metadata.ContainerID = cacheEntry.GetContainerID()
+	p.Metadata.CGroupContext = cacheEntry.GetCGroupContext()
+	return true
+}
+
+// UpdateInstanceTags updates the selector tag and merges rawTags into the already-tracked
+// instance matching workloadID, updating tagsHeapSize incrementally.
+func (p *Profile) UpdateInstanceTags(workloadID containerutils.WorkloadID, selector cgroupModel.WorkloadSelector, rawTags []string) {
+	if workloadID == nil {
+		return
+	}
+
+	p.Lock()
+	defer p.Unlock()
+	if !p.isEnabled {
+		return
+	}
+
+	p.InstancesLock.Lock()
+	defer p.InstancesLock.Unlock()
+
+	for _, w := range p.Instances {
+		if w.GetWorkloadID() == workloadID {
+			p.updateInstanceTagsLocked(w, selector, rawTags)
+			return
+		}
+	}
+}
+
+func (p *Profile) updateInstanceTagsLocked(w *tags.Workload, selector cgroupModel.WorkloadSelector, rawTags []string) {
+	w.Lock()
+	if (w.Selector.Tag == "" || w.Selector.Tag == "*") && selector.Tag != "" && selector.Tag != "*" {
+		w.Selector.Tag = selector.Tag
+	}
+	if len(rawTags) > 0 {
+		before := stringSliceBytes(w.Tags)
+		w.Tags = MergeInstanceTags(w.Tags, rawTags)
+		p.tagsHeapSize += stringSliceBytes(w.Tags) - before
+	}
+	w.Unlock()
+}
+
+// RemoveInstance removes the instance matching workloadID from p.Instances, subtracting its
+// tag heap footprint and refreshing profile metadata if instances remain.
+// Returns whether an instance was removed and the remaining instance count.
+func (p *Profile) RemoveInstance(workloadID containerutils.WorkloadID) (bool, int) {
+	p.Lock()
+	defer p.Unlock()
+	p.InstancesLock.Lock()
+	defer p.InstancesLock.Unlock()
+
+	removed := false
+	for i, w := range p.Instances {
+		if w.GetWorkloadID() == workloadID {
+			w.RLock()
+			removedBytes := stringSliceBytes(w.Tags)
+			w.RUnlock()
+			p.tagsHeapSize -= removedBytes
+			p.Instances = slices.Delete(p.Instances, i, i+1)
+			removed = true
+			if n := len(p.Instances); n > 0 {
+				activeEntry := p.Instances[n-1].GCroupCacheEntry
+				p.Metadata.ContainerID = activeEntry.GetContainerID()
+				p.Metadata.CGroupContext = activeEntry.GetCGroupContext()
+			}
+			break
+		}
+	}
+	return removed, len(p.Instances)
+}
+
+func workloadIDFromCacheEntry(cacheEntry *cgroupModel.CacheEntry) containerutils.WorkloadID {
+	if id := cacheEntry.GetContainerID(); id != "" {
+		return id
+	}
+	if id := cacheEntry.GetCGroupID(); id != "" {
+		return id
+	}
+	return nil
 }
 
 // FakeOverweight fakes an overweight profile
@@ -524,6 +689,7 @@ func (p *Profile) AddTags(tags []string) {
 	p.Lock()
 	defer p.Unlock()
 
+	before := stringSliceBytes(p.tags)
 	existingTagNames := make([]string, 0, len(p.tags))
 	for _, tag := range p.tags {
 		existingTagNames = append(existingTagNames, utils.GetTagName(tag))
@@ -535,6 +701,7 @@ func (p *Profile) AddTags(tags []string) {
 			p.tags = append(p.tags, tag)
 		}
 	}
+	p.tagsHeapSize += stringSliceBytes(p.tags) - before
 }
 
 // GetTagValue returns the value of the given tag name
@@ -563,8 +730,9 @@ func (p *Profile) GetTags() []string {
 	return tags
 }
 
-// GetDumpTags returns the tags sent with a dump of the profile: the tags of each version
-// context, each distinct tag once.
+// GetDumpTags returns the tags sent with a dump of the profile: the tags of each retained
+// version context plus the instance tags of currently running instances attached to those
+// versions, each distinct tag once.
 func (p *Profile) GetDumpTags() []string {
 	p.Lock()
 	defer p.Unlock()
@@ -573,9 +741,28 @@ func (p *Profile) GetDumpTags() []string {
 }
 
 func (p *Profile) getDumpTags() []string {
-	var tags []string
-	for _, ctx := range p.getTimeOrderedVersionContexts() {
-		tags = appendMissingTags(tags, ctx.Tags)
+	ordered := p.getTimeOrderedVersionContexts()
+	p.InstancesLock.Lock()
+	defer p.InstancesLock.Unlock()
+
+	capacity := len(p.Instances) * 4
+	for _, ctx := range ordered {
+		capacity += len(ctx.Tags)
+	}
+	if capacity == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, capacity)
+	tags := make([]string, 0, capacity)
+	for _, ctx := range ordered {
+		tags = appendMissingTagsWithSet(tags, seen, ctx.Tags)
+	}
+	for _, inst := range p.Instances {
+		inst.RLock()
+		if _, ok := p.versionContexts[effectiveInstanceImageTag(inst.Selector.Tag)]; ok {
+			tags = appendMissingTagsWithSet(tags, seen, inst.Tags)
+		}
+		inst.RUnlock()
 	}
 	return tags
 }
@@ -727,16 +914,41 @@ func (p *Profile) GetVersionContext(imageTag string) (*VersionContext, bool) {
 	return ctx, ok
 }
 
-// GetVersionContextTags returns the tags of the given version if any. They grow as new workloads are seen.
+// GetVersionContextTags returns a copy of the tags of the given version if any, including the
+// instance tags of currently running instances attached to that version.
 func (p *Profile) GetVersionContextTags(imageTag string) ([]string, bool) {
 	p.Lock()
 	defer p.Unlock()
 
+	return p.versionTagsLocked(imageTag)
+}
+
+// versionTagsLocked returns a fresh slice with the persisted version tags of imageTag
+// followed by the instance tags of all currently running instances attached to imageTag,
+// each distinct tag once. Callers must hold p.Lock() and must not hold p.InstancesLock.
+func (p *Profile) versionTagsLocked(imageTag string) ([]string, bool) {
 	ctx, ok := p.versionContexts[imageTag]
 	if !ok {
 		return nil, false
 	}
-	return ctx.Tags, true
+	p.InstancesLock.Lock()
+	defer p.InstancesLock.Unlock()
+
+	if len(p.Instances) == 0 {
+		return slices.Clone(ctx.Tags), true
+	}
+	capacity := len(ctx.Tags) + len(p.Instances)*4
+	seen := make(map[string]struct{}, capacity)
+	tags := make([]string, 0, capacity)
+	tags = appendMissingTagsWithSet(tags, seen, ctx.Tags)
+	for _, inst := range p.Instances {
+		inst.RLock()
+		if effectiveInstanceImageTag(inst.Selector.Tag) == imageTag {
+			tags = appendMissingTagsWithSet(tags, seen, inst.Tags)
+		}
+		inst.RUnlock()
+	}
+	return tags, true
 }
 
 // ShortImage returns the cached workload short_image, or empty if none was learned.
@@ -844,7 +1056,11 @@ func (p *Profile) PrepareNewVersion(imageTag string, tags []string, maxImageTags
 		}
 		p.versionContexts[imageTag] = ctx
 	}
+	beforeLen, beforeCap := len(ctx.Tags), cap(ctx.Tags)
 	ctx.AddTags(tags)
+	if len(ctx.Tags) != beforeLen {
+		p.tagsHeapSize += stringSliceAppendBytes(ctx.Tags, beforeLen, beforeCap)
+	}
 	p.learnShortImage(tags)
 	ctx.LastSeenNano = nowTimestamp
 
@@ -861,8 +1077,12 @@ func (p *Profile) AddVersionContext(version string, ctx *VersionContext) {
 	p.Lock()
 	defer p.Unlock()
 
+	if prev, ok := p.versionContexts[version]; ok && prev != nil {
+		p.tagsHeapSize -= stringSliceBytes(prev.Tags)
+	}
 	p.versionContexts[version] = ctx
 	if ctx != nil {
+		p.tagsHeapSize += stringSliceBytes(ctx.Tags)
 		p.learnShortImage(ctx.Tags)
 	}
 }
@@ -886,6 +1106,9 @@ func (p *Profile) evictProfileVersion(retainedImageTag string) string {
 		}
 	}
 	// delete image context
+	if evictedCtx := p.versionContexts[oldestImageTag]; evictedCtx != nil {
+		p.tagsHeapSize -= stringSliceBytes(evictedCtx.Tags)
+	}
 	delete(p.versionContexts, oldestImageTag)
 
 	// then, remove every trace of this version from the tree
@@ -915,6 +1138,7 @@ func (p *Profile) LoadFromNewProfile(newProfile *Profile) {
 	p.Header = newProfile.Header
 	p.tags = newProfile.tags
 	p.versionContexts = newProfile.versionContexts
+	p.recomputeTagsHeapSizeLocked()
 
 	p.LoadedInKernel.Store(false)
 	p.ActivityTree.ComputeActivityTreeStats()
