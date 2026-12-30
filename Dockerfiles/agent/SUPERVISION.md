@@ -58,7 +58,8 @@ example on Kubernetes runtimes that ignore image `VOLUME` declarations, such as 
 `image_volumes=mkdir` or `ignore`, or when mounted read-only), the entrypoint logs a warning and
 falls back to `/opt/datadog-agent/run/dd-procmgrd.sock`. Mount a private `emptyDir` at
 `/var/run/datadog-procmgrd` on such pods to keep the socket on the default path, or set
-`DD_PM_SOCKET_PATH` to choose a specific path.
+`DD_PM_SOCKET_PATH` to choose a specific path. The Cluster Agent sidecar injector does not mount
+this path, so injected read-only sidecars on such runtimes use the fallback socket.
 
 ## Agent Data Plane and DogStatsD
 
@@ -141,7 +142,7 @@ at `/var/run/datadog-procmgr-staging` (mode `1777`), which non-root users can al
 non-sticky `/tmp` (such as a disk-backed Kubernetes `emptyDir`) is skipped, and so is a `TMPDIR`
 inside a directory that other users can write to without the sticky bit. On Kubernetes with a
 read-only root filesystem, mount an `emptyDir` at `/var/run/datadog-procmgr-staging` (the Cluster
-Agent sidecar injector mounts it automatically when the sidecar profile sets
+Agent sidecar injector mounts a memory-backed one automatically when the sidecar profile sets
 `readOnlyRootFilesystem: true`). As `root`, the entrypoint sets the sticky bit on that mount at
 startup, because a disk-backed `emptyDir` is `0777` without it. For a bind mount, this also sets
 the sticky bit on the host directory. Non-root pods have no such step, so they need a sticky mount
@@ -149,7 +150,7 @@ provided another way: either `emptyDir: { medium: Memory }` (tmpfs is mounted wi
 works for both root and non-root, including under Pod Security Admission `restricted`), or a root
 init container (`runAsUser: 0`, `runAsNonRoot: false`) that runs `chmod 1777` on the mount where
 cluster policy allows root init containers. Otherwise staging fails and the container exits at
-startup.
+startup. Files in a memory-backed `emptyDir` count towards the container's memory limit.
 
 ## Cont-init scripts
 
@@ -253,8 +254,10 @@ image, not Docker's `--entrypoint`. Do not override the container entrypoint or 
 - Kubernetes: `env: [{name: ENTRYPOINT, value: s6-all-in-one}]`, or the profile `env` override
   for the Agent sidecar
 
-With `readOnlyRootFilesystem: true`, s6 also needs a writable `emptyDir` at `/var/run/s6`. The
-Cluster Agent sidecar injector adds one. Other pods must mount one themselves.
+With `readOnlyRootFilesystem: true` on a runtime that does not make image `VOLUME` paths writable
+(such as CRI-O with `image_volumes=mkdir` or `ignore`), s6 also needs a writable `emptyDir` at
+`/var/run/s6`. The Cluster Agent sidecar injector always adds one. Other pods on such runtimes must
+mount one themselves.
 
 Images older than the release that added `s6-all-in-one` exit 1 with
 `"s6-all-in-one" is not a valid ENTRYPOINT.` when the variable is set. Remove it before

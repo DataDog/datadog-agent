@@ -1285,7 +1285,7 @@ func sortEnv(envs []corev1.EnvVar) []corev1.EnvVar {
 	return envs
 }
 
-func TestReadOnlyRootFilesystemMountsProcmgrStaging(t *testing.T) {
+func TestReadOnlyRootFilesystemMountsSupervisorVolumes(t *testing.T) {
 	mockConfig := configmock.New(t)
 	mockConfig.SetInTest("admission_controller.agent_sidecar.enabled", true)
 	mockConfig.SetInTest("admission_controller.agent_sidecar.profiles", `[{"securityContext":{"readOnlyRootFilesystem":true}}]`)
@@ -1300,10 +1300,7 @@ func TestReadOnlyRootFilesystemMountsProcmgrStaging(t *testing.T) {
 	}
 
 	apiClient := fake.NewSimpleClientset(&corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      agentSidecarSecretName,
-			Namespace: "default",
-		},
+		Name: agentSidecarSecretName, Namespace: "default",
 		Data: map[string][]byte{
 			"api-key": []byte("fake-api-key"),
 			"token":   []byte("fake-token"),
@@ -1314,57 +1311,36 @@ func TestReadOnlyRootFilesystemMountsProcmgrStaging(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, injected)
 
-	var stagingVol *corev1.Volume
-	for i := range pod.Spec.Volumes {
-		if pod.Spec.Volumes[i].Name == agentProcmgrStagingVolumeName {
-			stagingVol = &pod.Spec.Volumes[i]
-			break
-		}
+	volumes := make(map[string]corev1.Volume)
+	for _, v := range pod.Spec.Volumes {
+		volumes[v.Name] = v
 	}
-	require.NotNil(t, stagingVol, "expected %s volume on read-only sidecar pod", agentProcmgrStagingVolumeName)
-	require.NotNil(t, stagingVol.EmptyDir)
-	assert.Equal(t, corev1.StorageMediumMemory, stagingVol.EmptyDir.Medium)
-
-	var stagingMount *corev1.VolumeMount
+	mounts := make(map[string]corev1.VolumeMount)
 	for _, c := range pod.Spec.Containers {
 		if c.Name != agentSidecarContainerName {
 			continue
 		}
-		for i := range c.VolumeMounts {
-			if c.VolumeMounts[i].MountPath == "/var/run/datadog-procmgr-staging" {
-				stagingMount = &c.VolumeMounts[i]
-				break
-			}
+		for _, m := range c.VolumeMounts {
+			mounts[m.MountPath] = m
 		}
 	}
-	require.NotNil(t, stagingMount, "expected /var/run/datadog-procmgr-staging mount on injected sidecar")
-	assert.Equal(t, agentProcmgrStagingVolumeName, stagingMount.Name)
-	assert.False(t, stagingMount.ReadOnly, "staging mount must be writable")
 
-	var s6Mount *corev1.VolumeMount
-	for _, c := range pod.Spec.Containers {
-		if c.Name != agentSidecarContainerName {
-			continue
-		}
-		for i := range c.VolumeMounts {
-			if c.VolumeMounts[i].MountPath == "/var/run/s6" {
-				s6Mount = &c.VolumeMounts[i]
-				break
-			}
-		}
-	}
-	require.NotNil(t, s6Mount, "expected /var/run/s6 mount on injected sidecar")
-	assert.Equal(t, agentS6VolumeName, s6Mount.Name)
-	assert.False(t, s6Mount.ReadOnly, "s6 mount must be writable")
+	for _, tt := range []struct {
+		volumeName string
+		mountPath  string
+		medium     corev1.StorageMedium
+	}{
+		{agentProcmgrStagingVolumeName, "/var/run/datadog-procmgr-staging", corev1.StorageMediumMemory},
+		{agentS6VolumeName, "/var/run/s6", corev1.StorageMediumDefault},
+	} {
+		t.Run(tt.volumeName, func(t *testing.T) {
+			require.Contains(t, volumes, tt.volumeName)
+			require.NotNil(t, volumes[tt.volumeName].EmptyDir)
+			assert.Equal(t, tt.medium, volumes[tt.volumeName].EmptyDir.Medium)
 
-	var s6Vol *corev1.Volume
-	for i := range pod.Spec.Volumes {
-		if pod.Spec.Volumes[i].Name == agentS6VolumeName {
-			s6Vol = &pod.Spec.Volumes[i]
-			break
-		}
+			require.Contains(t, mounts, tt.mountPath)
+			assert.Equal(t, tt.volumeName, mounts[tt.mountPath].Name)
+			assert.False(t, mounts[tt.mountPath].ReadOnly, "%s must be writable", tt.mountPath)
+		})
 	}
-	require.NotNil(t, s6Vol, "expected %s volume on read-only sidecar pod", agentS6VolumeName)
-	require.NotNil(t, s6Vol.EmptyDir)
-	assert.Equal(t, corev1.StorageMediumDefault, s6Vol.EmptyDir.Medium)
 }

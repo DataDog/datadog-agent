@@ -15,4 +15,6 @@ fixes:
     supervisor, and a disk-backed one at ``/var/run/s6`` for
     ``ENTRYPOINT=s6-all-in-one``. Without them, read-only sidecars can exit at
     startup on runtimes that do not honor the image ``VOLUME`` declarations,
-    such as CRI-O. Upgrade the Cluster Agent before or alongside the Agent image.
+    such as CRI-O with ``image_volumes=mkdir`` or ``ignore``. Upgrade the
+    Cluster Agent before or alongside the Agent image. Only pods created after
+    the Cluster Agent upgrade get these volumes, so recreate existing pods.
