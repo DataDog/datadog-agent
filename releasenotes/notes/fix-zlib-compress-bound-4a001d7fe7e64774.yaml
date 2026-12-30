@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    With ``serializer_compressor_kind: zlib``, the Agent now correctly
+    estimates the worst-case compressed size when it checks payloads against
+    ``serializer_max_payload_size`` and ``serializer_max_series_payload_size``.
+    Previously, this estimate could be too small, so a payload could exceed
+    its limit.
