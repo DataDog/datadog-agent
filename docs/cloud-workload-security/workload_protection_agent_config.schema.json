@@ -82,6 +82,24 @@
       "visibility": "public"
     },
     {
+      "name": "SecurityProfileEnabled",
+      "config_key": "runtime_security_config.security_profile.enabled",
+      "env_var": "DD_RUNTIME_SECURITY_CONFIG_SECURITY_PROFILE_ENABLED",
+      "description": "SecurityProfileEnabled defines if the Security Profile manager should be used",
+      "type": "bool",
+      "default_value": "true",
+      "visibility": "public"
+    },
+    {
+      "name": "SecurityProfilePeriod",
+      "config_key": "runtime_security_config.security_profile.period",
+      "env_var": "DD_RUNTIME_SECURITY_CONFIG_SECURITY_PROFILE_PERIOD",
+      "description": "SecurityProfilePeriod defines the interval at which active security profiles are persisted to local or remote storage.",
+      "type": "time.Duration",
+      "default_value": "900s",
+      "visibility": "public"
+    },
+    {
       "name": "SSHUserSessionsEnabled",
       "config_key": "runtime_security_config.user_sessions.ssh.enabled",
       "env_var": "DD_RUNTIME_SECURITY_CONFIG_USER_SESSIONS_SSH_ENABLED",

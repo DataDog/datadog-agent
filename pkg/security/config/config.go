@@ -1226,10 +1226,6 @@ func (c *RuntimeSecurityConfig) sanitize() error {
 		}
 	}
 
-	if c.SecurityProfileEnabled && c.SecurityProfilePeriod <= 0 {
-		return fmt.Errorf("invalid value for runtime_security_config.security_profile.period: %s, must be positive", c.SecurityProfilePeriod)
-	}
-
 	if c.SecurityProfileMaxSyscallsEventsPerSecond < 0 {
 		return fmt.Errorf("invalid value for runtime_security_config.security_profile.max_syscalls_events_per_second: %d, must not be negative", c.SecurityProfileMaxSyscallsEventsPerSecond)
 	}
@@ -1272,6 +1268,10 @@ func (c *RuntimeSecurityConfig) sanitize() error {
 
 // sanitizeRuntimeSecurityConfigSecurityProfile ensures that runtime_security_config.security_profile is properly configured
 func (c *RuntimeSecurityConfig) sanitizeRuntimeSecurityConfigSecurityProfile() error {
+	if c.SecurityProfileEnabled && c.SecurityProfilePeriod <= 0 {
+		return fmt.Errorf("invalid value for runtime_security_config.security_profile.period: %s, must be positive", c.SecurityProfilePeriod)
+	}
+
 	if formats := pkgconfigsetup.SystemProbe().GetStringSlice("runtime_security_config.security_profile.local_storage.formats"); len(formats) > 0 {
 		var err error
 		c.SecurityProfileLocalStorageFormats, err = ParseStorageFormats(formats)

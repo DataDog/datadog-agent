@@ -67,7 +67,7 @@ func (m *Manager) SaveSecurityProfile(params *api.SecurityProfileSaveParams) (*a
 	raw, err := p.EncodeSecurityProfileProtobuf()
 	if err != nil {
 		return &api.SecurityProfileSaveMessage{
-			Error: fmt.Sprintf("couldn't encode security profile in %s format: %v", config.Protobuf, err),
+			Error: fmt.Sprintf("couldn't encode security profile in %s format: %v", config.Profile, err),
 		}, nil
 	}
 

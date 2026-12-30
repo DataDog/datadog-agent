@@ -374,31 +374,52 @@ func secDumpProtoToProfile(p *Profile, ad *adprotov1.SecDump) {
 			break
 		}
 	}
-	// Only attach top-level SecDump tags/syscalls/timestamps when the dump represents a single version.
-	// Multi-version SecDumps carry union tags/syscalls across all versions and already have per-version
-	// timestamps and syscalls reconstructed from the tree above.
-	if len(p.versionContexts) <= 1 && !multipleImageTags && (len(ad.Tags) > 0 || len(ad.Syscalls) > 0) {
+	isMultiVersion := len(p.versionContexts) > 1 || multipleImageTags
+	if isMultiVersion {
+		// Multi-version SecDumps already have per-version timestamps and syscalls reconstructed
+		// from the tree above; attach shared non-image_tag tags plus each version's own image_tag.
+		if len(ad.Tags) > 0 {
+			sharedTags := make([]string, 0, len(ad.Tags))
+			for _, tag := range ad.Tags {
+				if !strings.HasPrefix(tag, "image_tag:") {
+					sharedTags = append(sharedTags, tag)
+				}
+			}
+			for tag := range p.versionContexts {
+				versionTags := make([]string, 0, len(sharedTags)+1)
+				versionTags = append(versionTags, sharedTags...)
+				versionTags = append(versionTags, "image_tag:"+tag)
+				p.ensureVersionLocked(tag, versionTags)
+			}
+		}
+	} else if len(ad.Tags) > 0 || len(ad.Syscalls) > 0 {
 		if imageTag == "" {
-			if len(p.versionContexts) == 0 {
+			if len(p.versionContexts) == 1 {
+				for tag := range p.versionContexts {
+					imageTag = tag
+				}
+			} else {
 				imageTag = effectiveInstanceImageTag("")
 			}
 		}
-		if imageTag != "" {
-			ctx, _ := p.ensureVersionLocked(imageTag, ad.Tags)
-			if !p.Metadata.Start.IsZero() && p.Metadata.Start.UnixNano() > 0 {
-				p.recordVersionSeenLocked(imageTag, p.Metadata.Start)
-			}
-			if !p.Metadata.End.IsZero() && p.Metadata.End.UnixNano() > 0 {
-				p.recordVersionSeenLocked(imageTag, p.Metadata.End)
-			}
-			if len(ad.Syscalls) > 0 {
-				ctx.Syscalls = slices.Clone(ad.Syscalls)
-			}
+		ctx, _ := p.ensureVersionLocked(imageTag, ad.Tags)
+		if !p.Metadata.Start.IsZero() && p.Metadata.Start.UnixNano() > 0 {
+			p.recordVersionSeenLocked(imageTag, p.Metadata.Start)
+		}
+		if !p.Metadata.End.IsZero() && p.Metadata.End.UnixNano() > 0 {
+			p.recordVersionSeenLocked(imageTag, p.Metadata.End)
+		}
+		if len(ad.Syscalls) > 0 {
+			ctx.Syscalls = slices.Clone(ad.Syscalls)
 		}
 	}
 	if !p.selector.IsReady() {
+		selectorTag := imageTag
+		if isMultiVersion {
+			selectorTag = "*"
+		}
 		if imageName := utils.GetTagValue("image_name", ad.Tags); imageName != "" {
-			if selector, err := cgroupModel.NewWorkloadSelector(imageName, imageTag); err == nil {
+			if selector, err := cgroupModel.NewWorkloadSelector(imageName, selectorTag); err == nil {
 				p.selector = selector
 			}
 		} else if p.Metadata.CGroupContext.CGroupID != "" {
