@@ -11,14 +11,14 @@ library's own sources stay in its repository.
 | | |
 |---|---|
 | Source | `DataDog/foldspace`, crate `bindings/go/native` (`foldspace-go-ffi`) |
-| Commit | `50b41471f7a96d314e975549f5c678e802df7999` |
+| Commit | `39f2259a878f2fe69b23a17440de3294d9935ee9` (`ryan.hall/retired-bytes`, DataDog/foldspace#219) |
 | Rust | 1.94.0, per the library's `rust-toolchain.toml` |
 | ABI | 1, as asserted against `FOLDSPACE_ABI_VERSION` at construction |
 
 | Platform | sha256 |
 |---|---|
-| `linux_amd64/libfoldspace_go.so` | `2da8af77f9785db7ebde38f9aa9d4b546bfe4ed30f05d666a11b0e505196bf1d` |
-| `linux_arm64/libfoldspace_go.so` | `aa38b52842c61bea85ed72dd499ed8718355fd5282fbc5a8ccff31d0f94a91c6` |
+| `linux_amd64/libfoldspace_go.so` | `a5b4a13c40351a1bfc0d82aafd981a516a726ff623b138427fe25df0aba3b5c6` |
+| `linux_arm64/libfoldspace_go.so` | `5ac4f3607d598e4615f094e45d6b92fe00386b165d72779f2adc9888e2c0b4fa` |
 
 Platforms without a binary here cannot build the `foldspace` tag from this
 directory. Windows and AIX exclude the tag in `tasks/build_tags.bzl`. Darwin
@@ -44,7 +44,7 @@ because that is the one directory every macOS Docker VM shares by default;
 Colima shares nothing else.
 
 ```bash
-git -C <foldspace> worktree add ~/fs-pin 50b41471f7a96d314e975549f5c678e802df7999
+git -C <foldspace> worktree add ~/fs-pin 39f2259a878f2fe69b23a17440de3294d9935ee9
 
 IMAGE="registry.ddbuild.io/ci/datadog-agent-buildimages/linux:$(awk '/^  CI_IMAGE_LINUX:/ {print $2}' .gitlab-ci.yml)"
 docker run --rm --platform linux/arm64 \
@@ -72,6 +72,14 @@ The image's `rustup` installs the toolchain the library's `rust-toolchain.toml`
 pins. Check the result before vendoring it: the highest `GLIBC_` version under
 "Version References" in `objdump -p libfoldspace_go.so` is at most 2.17 for
 `amd64` and 2.23 for `arm64`.
+
+On an `amd64` host, the same command runs with `--platform linux/amd64`: the
+`amd64` image carries both cross compilers too, so neither arch is emulated.
+The libraries vendored here at `39f2259a` were built that way. A build on one
+host arch is not bit-identical to a build on the other, because cargo's
+build-script directories, whose paths end up in the library, are hashed per
+host, so record the checksums of what you vendor rather than expecting a
+rebuild to match them.
 
 Copy `libfoldspace_go.so` from each target's `release/` directory into the
 matching directory here, and update the header, the commit and the checksums
