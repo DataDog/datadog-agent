@@ -170,7 +170,14 @@ properties:
       state_request_bytes:
         node_type: setting
         type: integer
-        default: 5242880
+        default: 10485760
+        comment: |-
+          Stream state, in bytes, each foldspace stream asks the intake for in
+          dd-state-request-bytes. The foldspace library sizes its pattern,
+          dictionary and retraction budgets to stay within the protocol's 10 MiB
+          state limit and is never told this value, so a lower value does not
+          shrink what it keeps: an intake that holds a stream to a lower request
+          can end it.
       stream_lifetime:
         node_type: setting
         type: string

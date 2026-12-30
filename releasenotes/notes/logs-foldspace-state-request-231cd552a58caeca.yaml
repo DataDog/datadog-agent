@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    Foldspace streams now ask the intake for the protocol's 10 MiB of stream
+    state by default, the limit the foldspace library sizes its tables for,
+    instead of 5 MiB.

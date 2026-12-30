@@ -22,9 +22,14 @@ const (
 	// maxOpenBuffers is how many routes can accumulate a batch at once. The
 	// library counts every open buffer against max_inflight_payloads, so the
 	// Agent sets the pool itself and sizes that bound around it.
-	maxOpenBuffers         = 2
-	defaultPipelineDepth   = 8
-	defaultStateRequest    = 5 * 1024 * 1024
+	maxOpenBuffers       = 2
+	defaultPipelineDepth = 8
+	// defaultStateRequest is the protocol's state limit, which the library
+	// sizes its pattern, dictionary and retraction budgets for. The ABI takes
+	// no state budget, so the library cannot be told a smaller grant; asking
+	// for less would only let an intake that honors the request end streams
+	// the library considers within bounds.
+	defaultStateRequest    = 10 * 1024 * 1024
 	defaultShutdownTimeout = 15 * time.Second
 	// grpc-go and Netty servers both reject pings more frequent than every five
 	// minutes by default, answering with GOAWAY too_many_pings.

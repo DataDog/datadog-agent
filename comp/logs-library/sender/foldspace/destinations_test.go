@@ -353,6 +353,36 @@ func TestMaxPayloadHeldToProtocolCap(t *testing.T) {
 	}
 }
 
+// The library is never told the state the intake grants: it sizes its tables
+// and retraction budget for the protocol's 10 MiB limit. Unset, the request
+// asks for that limit, so an intake that holds a stream to what it asked for
+// cannot end streams the library considers within bounds.
+func TestStateRequestDefaultsToProtocolLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		configured int
+		want       int
+	}{
+		{"schema default", -1, 10 * 1024 * 1024},
+		{"zero", 0, 10 * 1024 * 1024},
+		{"configured", 4096, 4096},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := configmock.New(t)
+			if tc.configured >= 0 {
+				cfg.SetInTest("logs_config.foldspace.state_request_bytes", tc.configured)
+			}
+			main := config.NewMockEndpointWithOptions(map[string]interface{}{"host": "main.example", "port": 443})
+			endpoints := config.NewMockEndpoints([]config.Endpoint{main})
+			endpoints.Main = main
+			dest, err := BuildDestinationConfig(cfg, endpoints)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, dest.StateRequestBytes)
+			assert.Equal(t, tc.want, NewGRPCTransport(dest, nil).state)
+		})
+	}
+}
+
 func TestStreamTimeouts(t *testing.T) {
 	build := func(t *testing.T, settings map[string]interface{}) *DestinationConfig {
 		t.Helper()
