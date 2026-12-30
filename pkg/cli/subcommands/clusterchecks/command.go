@@ -121,7 +121,7 @@ func run(_ log.Component, _ config.Component, cliParams *cliParams, client ipc.H
 		return nil
 	}
 
-	return clusterAgentFlare.GetEndpointsChecks(color.Output, cliParams.checkName, client)
+	return clusterAgentFlare.GetEndpointsChecks(color.Output, cliParams.checkName, cliParams.verbose, client)
 }
 
 func rebalance(_ log.Component, cfg config.Component, client ipc.HTTPClient, cliParams *cliParams) error {

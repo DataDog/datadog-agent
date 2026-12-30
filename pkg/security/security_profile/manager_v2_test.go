@@ -1430,12 +1430,13 @@ func TestManagerV2_eventCooldownFollowsMerges(t *testing.T) {
 func TestManagerV2_insertEventIntoProfile_maxSize(t *testing.T) {
 	t.Run("a profile reaching the max size is disabled and stops learning", func(t *testing.T) {
 		m, anomalies := newInsertionTestManagerV2(t)
-		m.config.RuntimeSecurity.SecurityProfileV2MaxDumpSize = func() int { return 1 }
 
-		// the size is checked before the insertion: an empty profile is below any max size
 		p, inserted, _ := m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "known"))
 		require.NotNil(t, p)
 		require.True(t, inserted)
+		maxSize := int(p.ComputeHeapSize())
+		require.Positive(t, maxSize)
+		m.config.RuntimeSecurity.SecurityProfileV2MaxDumpSize = func() int { return maxSize }
 
 		p, inserted, _ = m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "new"))
 		assert.Nil(t, p)
@@ -1445,11 +1446,34 @@ func TestManagerV2_insertEventIntoProfile_maxSize(t *testing.T) {
 		require.NotNil(t, disabled, "the profile should be kept, disabled")
 		assert.False(t, disabled.IsEnabled())
 		assert.True(t, disabled.ActivityTree.IsEmpty(), "a disabled profile drops its activity tree")
+		assert.Zero(t, disabled.ComputeHeapSize())
 
 		m.onEventTagsResolved(newTestEventV2(model.ExecEventType, "v1", "new"))
 		assert.Empty(t, *anomalies, "a disabled profile shouldn't trigger anomalies")
 		assert.True(t, disabled.ActivityTree.IsEmpty(), "a disabled profile shouldn't learn new activities")
 		assert.Positive(t, m.eventFiltering[eventFilteringEntry{model.ExecEventType, model.ProfileAtMaxSize, NA}].Load())
+	})
+
+	t.Run("tags count toward the max size and disable the profile", func(t *testing.T) {
+		m, _ := newInsertionTestManagerV2(t)
+
+		p, inserted, _ := m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "known"))
+		require.NotNil(t, p)
+		require.True(t, inserted)
+		baseSize := p.ComputeHeapSize()
+		// Allow a small headroom above the initial tree+tags, then push over the limit using only tags.
+		m.config.RuntimeSecurity.SecurityProfileV2MaxDumpSize = func() int { return int(baseSize) + 256 }
+
+		ev := newTestEventV2(model.ExecEventType, "v1", "known")
+		for i := range 20 {
+			ev.ProcessCacheEntry.ContainerContext.Tags = append(ev.ProcessCacheEntry.ContainerContext.Tags,
+				fmt.Sprintf("custom_label_%d:value-%s", i, strings.Repeat("x", 20)))
+		}
+		got, inserted, _ := m.insertEventIntoProfile(ev)
+		assert.Nil(t, got, "tags pushing ComputeHeapSize over max_dump_size must disable the profile")
+		assert.False(t, inserted)
+		assert.False(t, p.IsEnabled())
+		assert.Zero(t, p.ComputeHeapSize())
 	})
 
 	t.Run("a profile below the max size keeps learning", func(t *testing.T) {
@@ -3194,4 +3218,140 @@ func TestCapabilitiesMonitored(t *testing.T) {
 	assert.False(t, newManager(true, false, model.CapabilitiesEventType).capabilitiesMonitored(), "capable or netlink_capable can't be hooked")
 	assert.False(t, newManager(true, true, model.ExecEventType).capabilitiesMonitored(), "capabilities not profiled")
 	assert.False(t, (&ManagerV2{}).capabilitiesMonitored(), "no config")
+}
+
+func TestManagerV2_ConcurrentTagsAccessNoRace(t *testing.T) {
+	m, _ := newInsertionTestManagerV2(t)
+	var anomalyMu sync.Mutex
+	m.sendAnomalyDetection = func(event *model.Event) {
+		anomalyMu.Lock()
+		defer anomalyMu.Unlock()
+		// Read every tag to expose any concurrent mutation of the underlying slice.
+		for _, tag := range event.SecurityProfileContext.Tags {
+			_ = len(tag)
+		}
+	}
+
+	makeContainerEvent := func(cid string, inode uint64, imageTag, suffix string, extraTags ...string) (*model.Event, *cgroupModel.CacheEntry) {
+		cgce := m.resolvers.CGroupResolver.Add(model.CGroupContext{
+			CGroupID:      containerutils.CGroupID("/docker/" + cid),
+			CGroupPathKey: model.PathKey{Inode: inode, MountID: 1},
+		})
+		ev := newTestEventV2(model.FileOpenEventType, imageTag, suffix)
+		ev.ProcessCacheEntry.ContainerContext.ContainerID = containerutils.ContainerID(cid)
+		ev.ProcessCacheEntry.CGroup = cgce.GetCGroupContext()
+		ev.ProcessCacheEntry.ContainerContext.Tags = append(ev.ProcessCacheEntry.ContainerContext.Tags, extraTags...)
+		return ev, cgce
+	}
+
+	seedEvent, _ := makeContainerEvent(testContainerID, 4242, "v1", "seed", "pod_name:seed-pod", "container_id:"+testContainerID)
+	p, _, _ := m.insertEventIntoProfile(seedEvent)
+	require.NotNil(t, p)
+
+	var wg sync.WaitGroup
+	// Concurrent event ingestion + anomaly emission (reads GetVersionContextTags) + version/instance tag updates
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := range 100 {
+			cid := fmt.Sprintf("%064x", 10+i%5)
+			ev, _ := makeContainerEvent(cid, uint64(5000+i%5), "v1", fmt.Sprintf("file-%d", i),
+				fmt.Sprintf("pod_name:pod-%d", i%5),
+				"container_id:"+cid,
+				fmt.Sprintf("pod_phase:phase-%d", i%2),
+				fmt.Sprintf("custom_tag:%d", i%20),
+			)
+			m.onEventTagsResolved(ev)
+		}
+	}()
+
+	// Concurrent FillProfileContextFromWorkloadID (verifies no lock-order inversion deadlock or race)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := range 100 {
+			var ctx model.SecurityProfileContext
+			m.FillProfileContextFromWorkloadID(containerutils.ContainerID(fmt.Sprintf("%064x", 10+i%5)), &ctx, "v1")
+			for _, tag := range ctx.Tags {
+				_ = len(tag)
+			}
+		}
+	}()
+
+	// Concurrent dump encoding, gRPC message serialization, tag reading, and heap size evaluation
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for range 50 {
+			_, _ = p.EncodeImageTagDumps(config.Protobuf, false)
+			msg := p.ToSecurityProfileMessage(m.resolvers.TimeResolver)
+			for _, inst := range msg.Instances {
+				for _, tag := range inst.Tags {
+					_ = len(tag)
+				}
+			}
+			for _, ctx := range msg.ProfileContexts {
+				for _, tag := range ctx.Tags {
+					_ = len(tag)
+				}
+			}
+			_ = p.GetDumpTags()
+			_ = p.ComputeHeapSize()
+		}
+	}()
+
+	// Concurrent cgroup deletion unlinking instances while tags are being read and merged
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := range 20 {
+			cid := fmt.Sprintf("%064x", 100+i)
+			ev, cgce := makeContainerEvent(cid, uint64(6000+i), "v1", fmt.Sprintf("ephemeral-%d", i),
+				fmt.Sprintf("pod_name:ephemeral-%d", i),
+				"container_id:"+cid,
+			)
+			m.onEventTagsResolved(ev)
+			m.onCGroupDeleted(cgce)
+		}
+	}()
+
+	wg.Wait()
+}
+
+func BenchmarkManagerV2_insertEventIntoProfile_ManyInstances(b *testing.B) {
+	const numInstances = 50
+	m, _ := newInsertionTestManagerV2(b)
+
+	events := make([]*model.Event, numInstances)
+	for i := range numInstances {
+		cid := fmt.Sprintf("%064x", 1000+i)
+		cgce := m.resolvers.CGroupResolver.Add(model.CGroupContext{
+			CGroupID:      containerutils.CGroupID("/docker/" + cid),
+			CGroupPathKey: model.PathKey{Inode: uint64(10000 + i), MountID: 1},
+		})
+		ev := newTestEventV2(model.FileOpenEventType, "v1", "known")
+		ev.ProcessCacheEntry.ContainerContext.ContainerID = containerutils.ContainerID(cid)
+		ev.ProcessCacheEntry.CGroup = cgce.GetCGroupContext()
+		ev.ProcessCacheEntry.ContainerContext.Tags = append(ev.ProcessCacheEntry.ContainerContext.Tags,
+			"service:web",
+			"env:prod",
+			"kube_namespace:default",
+			"kube_deployment:web",
+			fmt.Sprintf("pod_name:web-pod-%d", i),
+			"container_id:"+cid,
+			"container_name:web",
+			"pod_phase:running",
+			"kube_replica_set:web-rs-1",
+		)
+		events[i] = ev
+		// Warm up profile, instances, and activity tree so the benchmark measures steady-state events.
+		p, _, _ := m.insertEventIntoProfile(ev)
+		require.NotNil(b, p)
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := range b.N {
+		m.insertEventIntoProfile(events[i%numInstances])
+	}
 }

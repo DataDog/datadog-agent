@@ -589,8 +589,10 @@ ANSIBLE_COLLECTION_SHA256_MAP_RE = re.compile(
     r"^var datadogCollectionSourceSHA256 = map\[string\]string\{\n(?P<body>.*?)^\}$",
     re.MULTILINE | re.DOTALL,
 )
-ANSIBLE_COLLECTION_SHA256_ENTRY_RE = re.compile(r'^\t"(?P<version>[^"]+)": "(?P<sha>[0-9a-f]{64})",\n', re.MULTILINE)
-# Same URLs the upload-datadog-dd-collection workflow fetches from.
+ANSIBLE_COLLECTION_SHA256_ENTRY_RE = re.compile(
+    r'^\t"(?P<version>[^"]+)":[ \t]+"(?P<sha>[0-9a-f]{64})",\n', re.MULTILINE
+)
+# Same URLs, in the same order, as datadogCollectionFromGitHubCmd and the upload workflow.
 ANSIBLE_COLLECTION_ARCHIVE_URLS = (
     "https://github.com/ansible-collections/Datadog/archive/refs/tags/{version}.tar.gz",
     "https://github.com/ansible-collections/Datadog/archive/refs/tags/v{version}.tar.gz",
@@ -637,7 +639,9 @@ def _pin_ansible_collection_hash(text: str, hash_archive: Callable[[list[str]], 
         raise Exit(f"Expected 1 `var datadogCollectionSourceSHA256 = map[string]string{{` block, found {len(maps)}")
     body = maps[0].group("body")
     if ANSIBLE_COLLECTION_SHA256_ENTRY_RE.sub("", body) != "":
-        raise Exit(f'datadogCollectionSourceSHA256 must only hold `\t"<version>": "<sha256>",` lines, got:\n{body}')
+        raise Exit(
+            f'datadogCollectionSourceSHA256 must only hold `\t"<version>": "<sha256>",` lines (spaces may be gofmt padding), got:\n{body}'
+        )
 
     pinned = {m.group("version"): m.group("sha") for m in ANSIBLE_COLLECTION_SHA256_ENTRY_RE.finditer(body)}
     if version in pinned:
