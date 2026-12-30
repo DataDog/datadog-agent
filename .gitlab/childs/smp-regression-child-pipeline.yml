@@ -82,10 +82,9 @@ variables:
   artifacts:
     expire_in: 1 weeks
     paths:
-      - outputs/pr_report_comment.json # complete payload consumed by the comment job
       - outputs/report.v1.json # generated server-side,
       - submission_metadata # (debug)
-      - outputs/report.md # (debug) rendered locally
+      - outputs/report.md # rendered locally, posted by the comment job
       - outputs/junit.xml # (debug) rendered locally, uploaded to CI Visibility
       - outputs/decision.json # (debug) regression, bounds, and Agent job decisions
     when: always
@@ -254,11 +253,9 @@ variables:
       python3 test/regression/smp_ci.py \
         --smp ./smp \
         --report outputs/report.v1.json \
-        --commit "$CI_COMMIT_SHA" \
         --template "${SMP_REPORT_TEMPLATE}" \
         --output-report-md outputs/report.md \
         --output-decision outputs/decision.json \
-        --output-pr-comment outputs/pr_report_comment.json \
         --output-failure-mark outputs/smp-failed-flag || {
           exit_code=$?
           datadog-ci tag --level job --tags smp_failure_mode:"quality-gate-undecidable"
@@ -333,49 +330,31 @@ single-machine-performance-metal-runners-regression_detector_cfg:
     CONFIG_DIR: test/regression/ebpf/config-only
 
 
-# Shamelessly adapted from golang_deps_commenter job config in
-# golang_deps_diff.yml at commit 01da274032e510d617161cf4e264a53292f44e55.
+# Posts the report as the "Regression Detector" PR comment with pr_commenter, like the other CI result comments
+# (e.g. golang_deps_commenter in golang_deps_diff.yml). .dd_octo_sts and .setup_github_token_comment_pr can't be
+# referenced from a child pipeline, so they are inlined.
 single-machine-performance-regression_detector-pr-comment:
   stage: functional_test
-  image:
-    name: "486234852809.dkr.ecr.us-east-1.amazonaws.com/pr-commenter:3-jammy"
-    entrypoint: [""] # disable entrypoint script for the pr-commenter image
+  image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   tags: ["arch:amd64", "specific:true"]
   needs:
     - job: single-machine-performance-regression_detector
-  variables:
-    # Not using the entrypoint script for the pr-commenter image
-    FF_KUBERNETES_HONOR_ENTRYPOINT: false
-  allow_failure: true # a comment-service failure must not change the detector result
+  id_tokens:
+    DDOCTOSTS_ID_TOKEN:
+      aud: dd-octo-sts
+    CI_IDENTITIES_GITLAB_ID_TOKEN:
+      aud: ci-identities
+  allow_failure: true # a comment failure must not change the detector result
   when: always # post valid reports even when the detector's final policy gate fails
-  script: # ignore error message about no PR, because it happens for dev branches without PRs
+  before_script:
+    - export GITHUB_TOKEN=$(dd-octo-sts token --scope "${CI_PROJECT_PATH}" --policy self.gitlab.comment-pr)
+  script:
     - |
-      if [[ ! -s "outputs/pr_report_comment.json" ]]
+      if [[ ! -s "outputs/report.md" ]]
       then
-          echo "ERROR: Regression Detector payload not found -- no PR comment posted"
+          echo "ERROR: Regression Detector report not found -- no PR comment posted"
           exit 1
       fi
-    # Craft an HTTPS request to pr-commenter service to post Markdown report to
-    # GitHub, per
-    # https://github.com/DataDog/dd-source/tree/7c941f527fb9c44a73433c7dd0a090d92be7deb4/domains/devex/codex/apps/apis/pr-commenter
-    # and gracefully handle the case when the commit being tested is not a PR
-    - |
-      set +e
-      out=$(curl https://pr-commenter.us1.ddbuild.io/internal/cit/pr-comment \
-          -H "$(authanywhere)" \
-          -H "X-DdOrigin: curl" \
-          -X PATCH \
-          --data-binary @outputs/pr_report_comment.json)
-      exitcode=$?
-      set -e
-      if [ -n "${out}" ]; then
-        if [ $exitcode -eq 0 ]; then
-          echo "$out"
-        else
-          echo "$out" >&2
-        fi
-      fi
-      if [ "${out}" != "${out/invalid request: no pr found for this commit}" ]; then
-        exit 0
-      fi
-      exit $exitcode
+    # pr_commenter only warns when the branch has no PR, e.g. for dev branches without PRs, and leaves the comment to
+    # the pipeline of the head of the PR when a later push superseded this one
+    - dda inv -- -e github.pr-commenter --title="Regression Detector" --body-file=outputs/report.md --head-sha="$CI_COMMIT_SHA"
