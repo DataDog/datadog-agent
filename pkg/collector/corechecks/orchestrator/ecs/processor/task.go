@@ -5,8 +5,7 @@
 
 //go:build kubeapiserver
 
-// Package ecs defines handlers for processing ECS tasks
-package ecs
+package processor
 
 import (
 	"strconv"
@@ -14,18 +13,15 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	model "github.com/DataDog/agent-payload/v5/process"
-	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
 
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
-	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
-	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors/common"
-	transformers "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/transformers/ecs"
+	transformers "github.com/DataDog/datadog-agent/pkg/collector/corechecks/orchestrator/ecs/transformer"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 // TaskHandlers implements the Handlers interface for ECS Tasks.
 type TaskHandlers struct {
-	common.BaseHandlers
+	BaseHandlers
 	tagger tagger.Component
 }
 
@@ -37,8 +33,8 @@ func NewTaskHandlers(tagger tagger.Component) *TaskHandlers {
 }
 
 // BuildMessageBody is a handler called to build a message body out of a list of extracted resources.
-func (t *TaskHandlers) BuildMessageBody(ctx processors.ProcessorContext, resourceModels []interface{}, groupSize int) model.MessageBody {
-	pctx := ctx.(*processors.ECSProcessorContext)
+func (t *TaskHandlers) BuildMessageBody(ctx ProcessorContext, resourceModels []interface{}, groupSize int) model.MessageBody {
+	pctx := ctx.(*ECSProcessorContext)
 	models := make([]*model.ECSTask, 0, len(resourceModels))
 
 	for _, m := range resourceModels {
@@ -60,7 +56,7 @@ func (t *TaskHandlers) BuildMessageBody(ctx processors.ProcessorContext, resourc
 		Tasks:        models,
 		Info:         pctx.SystemInfo,
 		HostName:     pctx.Hostname,
-		Tags:         util.ImmutableTagsJoin(pctx.Cfg.ExtraTags, pctx.GetCollectorTags()),
+		Tags:         ImmutableTagsJoin(pctx.Cfg.ExtraTags, pctx.GetCollectorTags()),
 		AgentVersion: ctx.GetAgentVersion(),
 	}
 }
@@ -68,7 +64,7 @@ func (t *TaskHandlers) BuildMessageBody(ctx processors.ProcessorContext, resourc
 // ExtractResource is a handler called to extract the resource model out of a raw resource.
 //
 //nolint:revive // TODO(CAPP) Fix revive linter
-func (t *TaskHandlers) ExtractResource(ctx processors.ProcessorContext, resource interface{}) (resourceModel interface{}) {
+func (t *TaskHandlers) ExtractResource(ctx ProcessorContext, resource interface{}) (resourceModel interface{}) {
 	r := resource.(transformers.TaskWithContainers)
 	return transformers.ExtractECSTask(r, t.tagger)
 }
@@ -77,7 +73,7 @@ func (t *TaskHandlers) ExtractResource(ctx processors.ProcessorContext, resource
 // interface to a list of generic interfaces.
 //
 //nolint:revive // TODO(CAPP) Fix revive linter
-func (t *TaskHandlers) ResourceList(ctx processors.ProcessorContext, list interface{}) (resources []interface{}) {
+func (t *TaskHandlers) ResourceList(ctx ProcessorContext, list interface{}) (resources []interface{}) {
 	resourceList := list.([]transformers.TaskWithContainers)
 
 	resources = make([]interface{}, 0, len(resourceList))
@@ -92,21 +88,21 @@ func (t *TaskHandlers) ResourceList(ctx processors.ProcessorContext, list interf
 // ResourceUID is a handler called to retrieve the resource UID.
 //
 //nolint:revive // TODO(CAPP) Fix revive linter
-func (t *TaskHandlers) ResourceUID(ctx processors.ProcessorContext, resource interface{}) types.UID {
+func (t *TaskHandlers) ResourceUID(ctx ProcessorContext, resource interface{}) types.UID {
 	return types.UID(resource.(transformers.TaskWithContainers).Task.EntityID.ID)
 }
 
 // ResourceVersion sets and returns custom resource version for an ECS task.
 //
 //nolint:revive // TODO(CAPP) Fix revive linter
-func (t *TaskHandlers) ResourceVersion(ctx processors.ProcessorContext, resource, resourceModel interface{}) string {
+func (t *TaskHandlers) ResourceVersion(ctx ProcessorContext, resource, resourceModel interface{}) string {
 	return resourceModel.(*model.ECSTask).ResourceVersion
 }
 
 // AfterMarshalling is a handler called after resource marshalling.
 //
 //nolint:revive // TODO(CAPP) Fix revive linter
-func (h *TaskHandlers) AfterMarshalling(ctx processors.ProcessorContext, resource, resourceModel interface{}, yaml []byte) (skip bool) {
+func (h *TaskHandlers) AfterMarshalling(ctx ProcessorContext, resource, resourceModel interface{}, yaml []byte) (skip bool) {
 	return
 }
 
@@ -114,5 +110,5 @@ func (h *TaskHandlers) AfterMarshalling(ctx processors.ProcessorContext, resourc
 // it is extracted as an internal resource model.
 //
 //nolint:revive // TODO(CAPP) Fix revive linter
-func (h *TaskHandlers) ScrubBeforeExtraction(ctx processors.ProcessorContext, resource interface{}) {
+func (h *TaskHandlers) ScrubBeforeExtraction(ctx ProcessorContext, resource interface{}) {
 }

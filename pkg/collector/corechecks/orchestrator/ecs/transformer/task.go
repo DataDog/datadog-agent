@@ -5,8 +5,8 @@
 
 //go:build kubeapiserver
 
-// Package ecs provides methods for converting ECS resources to protobuf model.
-package ecs
+// Package transformer converts ECS resources to the protobuf model.
+package transformer
 
 import (
 	"fmt"
