@@ -287,21 +287,21 @@ func freshDCVLink(startedAt, observedAt int64) bool {
 	return age >= 0 && age <= dcvLinkWindow
 }
 
-func (st *dcvState) holdDCVLink(id uint32, link dcvLink) {
-	if st.Links == nil {
-		st.Links = make(map[uint32]dcvLink)
+func (s *dcvState) holdDCVLink(id uint32, link dcvLink) {
+	if s.Links == nil {
+		s.Links = make(map[uint32]dcvLink)
 	}
-	if _, exists := st.Links[id]; !exists && len(st.Links) == maxSessions {
+	if _, exists := s.Links[id]; !exists && len(s.Links) == maxSessions {
 		var oldest uint32
-		for candidate, entry := range st.Links {
-			prior := st.Links[oldest]
+		for candidate, entry := range s.Links {
+			prior := s.Links[oldest]
 			if oldest == 0 || entry.ObservedAt < prior.ObservedAt || (entry.ObservedAt == prior.ObservedAt && candidate < oldest) {
 				oldest = candidate
 			}
 		}
-		delete(st.Links, oldest)
+		delete(s.Links, oldest)
 	}
-	st.Links[id] = link
+	s.Links[id] = link
 }
 
 func (t *Tracker) takeDCVLink(id uint32, startedAt int64) *dcvLink {
