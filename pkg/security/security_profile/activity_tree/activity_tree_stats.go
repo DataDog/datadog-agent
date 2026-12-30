@@ -179,11 +179,9 @@ func NewActivityTreeNodeStats() *Stats {
 		spet := &statsPerEventType{
 			processedCount: atomic.NewUint64(0),
 			addedCount: map[NodeGenerationType]*atomic.Uint64{
-				Unknown:        atomic.NewUint64(0),
-				Runtime:        atomic.NewUint64(0),
-				Snapshot:       atomic.NewUint64(0),
-				ProfileDrift:   atomic.NewUint64(0),
-				WorkloadWarmup: atomic.NewUint64(0),
+				Unknown:  atomic.NewUint64(0),
+				Runtime:  atomic.NewUint64(0),
+				Snapshot: atomic.NewUint64(0),
 			},
 			droppedCount: make(map[NodeDroppedReason]*atomic.Uint64),
 		}

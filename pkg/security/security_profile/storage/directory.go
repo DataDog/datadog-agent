@@ -426,11 +426,6 @@ func (d *Directory) ShortImagesBySelector() map[cgroupModel.WorkloadSelector]str
 	return result
 }
 
-// GetStorageType returns the storage type
-func (d *Directory) GetStorageType() config.StorageType {
-	return config.LocalStorage
-}
-
 // SendDeletedTelemetry sends the count of the profiles deleted from the local storage since the last call, per
 // workload and reason, under the provided metric name.
 func (d *Directory) SendDeletedTelemetry(sender statsd.ClientInterface, metricName string) {

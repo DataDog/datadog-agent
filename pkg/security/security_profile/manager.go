@@ -39,7 +39,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/cgroup"
 	cgroupModel "github.com/DataDog/datadog-agent/pkg/security/resolvers/cgroup/model"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/securitycontext"
-	"github.com/DataDog/datadog-agent/pkg/security/resolvers/tags"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/containerutils"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/security/seclog"
@@ -605,7 +604,7 @@ func (m *Manager) Start(ctx context.Context) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	if m.config.RuntimeSecurity.SecurityProfileEnabled && m.resolvers != nil && m.resolvers.TagsResolver != nil {
+	if m.resolvers != nil && m.resolvers.TagsResolver != nil {
 		if err := m.resolvers.TagsResolver.SubscribeContainerTags(ctx, "security-profile", m.onTagsUpdated); err != nil {
 			seclog.Debugf("tagger subscription unavailable for security profile: %v", err)
 		}
@@ -616,9 +615,7 @@ func (m *Manager) Start(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			if m.config.RuntimeSecurity.SecurityProfileEnabled {
-				m.persistAllProfilesLocal()
-			}
+			m.persistAllProfilesLocal()
 			return
 		case <-sendTickerChan:
 			m.persistAllProfiles()
@@ -636,7 +633,7 @@ func (m *Manager) Start(ctx context.Context) {
 
 // setupPersistenceTicker creates the ticker channel for periodic profile persistence
 func (m *Manager) setupPersistenceTicker() <-chan time.Time {
-	if !m.config.RuntimeSecurity.SecurityProfileEnabled || m.config.RuntimeSecurity.SecurityProfilePeriod <= 0 {
+	if m.config.RuntimeSecurity.SecurityProfilePeriod <= 0 {
 		return make(chan time.Time)
 	}
 
@@ -645,7 +642,7 @@ func (m *Manager) setupPersistenceTicker() <-chan time.Time {
 
 // setupNodeEvictionTicker creates the ticker channel for periodic node eviction
 func (m *Manager) setupNodeEvictionTicker() <-chan time.Time {
-	if !m.config.RuntimeSecurity.SecurityProfileEnabled || m.config.RuntimeSecurity.SecurityProfileNodeEvictionTimeout <= 0 {
+	if m.config.RuntimeSecurity.SecurityProfileNodeEvictionTimeout <= 0 {
 		return make(chan time.Time)
 	}
 
@@ -654,7 +651,7 @@ func (m *Manager) setupNodeEvictionTicker() <-chan time.Time {
 
 // setupProfileCleanupTicker creates the ticker channel for periodic profile cleanup
 func (m *Manager) setupProfileCleanupTicker() <-chan time.Time {
-	if !m.config.RuntimeSecurity.SecurityProfileEnabled || m.config.RuntimeSecurity.SecurityProfileCleanupDelay <= 0 {
+	if m.config.RuntimeSecurity.SecurityProfileCleanupDelay <= 0 {
 		return make(chan time.Time)
 	}
 
@@ -662,12 +659,8 @@ func (m *Manager) setupProfileCleanupTicker() <-chan time.Time {
 	return time.NewTicker(1 * time.Minute).C
 }
 
-// setupStalePurgesTicker creates the ticker channel for periodic purge of stale pending events
+// setupStalePurgeTicker creates the ticker channel for periodic purge of stale pending events
 func (m *Manager) setupStalePurgeTicker() <-chan time.Time {
-	if !m.config.RuntimeSecurity.SecurityProfileEnabled {
-		return make(chan time.Time)
-	}
-
 	// Purge stale pending events every 10 seconds
 	return time.NewTicker(10 * time.Second).C
 }
@@ -675,7 +668,7 @@ func (m *Manager) setupStalePurgeTicker() <-chan time.Time {
 // setupCooldownExpiryTicker creates the ticker channel for the expiration of the anomaly event cooldowns.
 // Only the nodes fed by a kernel sampler hold sample cookies, so it doesn't run without one.
 func (m *Manager) setupCooldownExpiryTicker() <-chan time.Time {
-	if !m.config.RuntimeSecurity.SecurityProfileEnabled || m.config.RuntimeSecurity.AnomalyDetectionEventCooldown <= 0 || len(m.sampleMaps) == 0 {
+	if m.config.RuntimeSecurity.AnomalyDetectionEventCooldown <= 0 || len(m.sampleMaps) == 0 {
 		return make(chan time.Time)
 	}
 
@@ -1194,20 +1187,15 @@ func (m *Manager) sendWorkloadProfileDumpSent(imageName, imageTag, shortImage st
 	}
 }
 
-// persistProfileToStorage persists profile data to a specific storage backend
-// should we send profiles that have not changed ? Just setting a proper time interval should be enough ?
+// persistProfileToStorage persists profile data to local storage
 func (m *Manager) persistProfileToStorage(p *profile.Profile, request config.StorageRequest, data *bytes.Buffer) error {
-	var storageBackend storage.SecurityProfileStorage
-	switch request.Type {
-	case config.LocalStorage:
-		storageBackend = m.localStorage
-	default:
+	if request.Type != config.LocalStorage {
 		err := fmt.Errorf("couldn't persist [%s]: unknown storage type: %s", p.GetSelectorStr(), request.Type)
 		seclog.Errorf("%v", err)
 		return err
 	}
 
-	if err := storageBackend.Persist(request, p, data); err != nil {
+	if err := m.localStorage.Persist(request, p, data); err != nil {
 		seclog.Errorf("couldn't persist [%s] to %s storage: %v", p.GetSelectorStr(), request.Type, err)
 		return err
 	}
@@ -2103,7 +2091,7 @@ func (m *Manager) insertEvent(event *model.Event, imageTag string, hasImageTag b
 
 	// Same lock as FinalizePatterns, so an activity node can't be folded before its cookie exists.
 	secprof.Lock()
-	inserted, processNode, activityNodes, err := secprof.InsertLocked(event, true, imageTag, activity_tree.Runtime, m.resolvers)
+	inserted, processNode, activityNodes, err := secprof.InsertLocked(event, imageTag, activity_tree.Runtime, m.resolvers)
 	unattributed := processNode != nil && processNode == secprof.ActivityTree.UnattributedActivity
 	newForImageTag := err == nil && secprof.ActivityTree.NewForImageTag()
 	if err == nil {
@@ -2218,20 +2206,6 @@ func (m *Manager) getCacheEntryForEvent(event *model.Event, workloadID container
 	return cacheEntry
 }
 
-// getOrCreateWorkload creates a workload object from an event for tracking in profile Instances
-func (m *Manager) getOrCreateWorkload(event *model.Event, selector cgroupModel.WorkloadSelector, workloadID containerutils.WorkloadID) *tags.Workload {
-	cacheEntry := m.getCacheEntryForEvent(event, workloadID)
-	if cacheEntry == nil {
-		return nil
-	}
-
-	return &tags.Workload{
-		GCroupCacheEntry: cacheEntry,
-		Selector:         selector,
-		Tags:             profile.FilterInstanceTags(event.ProcessContext.Process.ContainerContext.Tags),
-	}
-}
-
 func (m *Manager) getCacheEntryForWorkload(workloadID containerutils.WorkloadID) *cgroupModel.CacheEntry {
 	if m.resolvers == nil || m.resolvers.CGroupResolver == nil {
 		return nil
@@ -2344,17 +2318,10 @@ func liveMountIDFromEvent(event *model.Event) uint32 {
 	}
 }
 
-// seedMountsForWorkload seeds a profile's mount table with the workload's
+// seedMountsForCGroup seeds a profile's mount table with the workload's
 // pre-existing mounts from its base mount namespace and any non-base mount
 // namespace entered by the event's process. Later changes come from live mount
 // events.
-func (m *Manager) seedMountsForWorkload(secprof *profile.Profile, workload *tags.Workload, event *model.Event, imageTag string) {
-	if workload == nil {
-		return
-	}
-	m.seedMountsForCGroup(secprof, workload.GCroupCacheEntry.GetCGroupInode(), event, imageTag)
-}
-
 func (m *Manager) seedMountsForCGroup(secprof *profile.Profile, cgroupInode uint64, event *model.Event, imageTag string) {
 	if !m.config.RuntimeSecurity.SecurityProfileEnabledFor(model.FileMountEventType) {
 		return
@@ -2453,19 +2420,8 @@ func (m *Manager) unlinkWorkloadFromProfile(prof *profile.Profile, cgce *cgroupM
 	return prof.RemoveInstance(workloadID)
 }
 
-// getOrCreateProfile retrieves an existing profile or creates a new one for the given selector.
+// getOrCreateProfileForEvent retrieves an existing profile or creates a new one for the given selector.
 // It first tries to load the profile from local storage, and if not found, creates a new one.
-func (m *Manager) getOrCreateProfile(selector cgroupModel.WorkloadSelector, event *model.Event, workload *tags.Workload) (*profile.Profile, error) {
-	if workload == nil {
-		return m.getOrCreateProfileForEvent(selector, selector, event, nil, event.ProcessContext.Process.ContainerContext.Tags)
-	}
-	rawTags := workload.Tags
-	if len(rawTags) == 0 {
-		rawTags = event.ProcessContext.Process.ContainerContext.Tags
-	}
-	return m.getOrCreateProfileForEvent(selector, workload.Selector, event, workload.GCroupCacheEntry, rawTags)
-}
-
 func (m *Manager) getOrCreateProfileForEvent(selector cgroupModel.WorkloadSelector, instanceSelector cgroupModel.WorkloadSelector, event *model.Event, cacheEntry *cgroupModel.CacheEntry, rawTags []string) (*profile.Profile, error) {
 	secprof, linked, needsTagUpdate, creation, err := m.getOrCreateProfileLocked(selector, instanceSelector, event, cacheEntry, rawTags)
 	if err != nil {
@@ -2611,8 +2567,8 @@ func (m *Manager) getOrCreateProfileLocked(selector cgroupModel.WorkloadSelector
 	return secprof, linked, needsTagUpdate, creation, nil
 }
 
-// pathPatternConfig returns the path-pattern merging configuration of security profiles
-// profiles: built-in defaults overridden by the user-facing settings.
+// pathPatternConfig returns the path-pattern merging configuration of security profiles:
+// built-in defaults overridden by the user-facing settings.
 func (m *Manager) pathPatternConfig() activity_tree.PathPatternConfig {
 	cfg := activity_tree.DefaultPathPatternConfig()
 	cfg.Enabled = m.config.RuntimeSecurity.SecurityProfilePathPatternsEnabled
@@ -2634,8 +2590,6 @@ func (m *Manager) loadProfileFromStorage(selector cgroupModel.WorkloadSelector, 
 		profile.WithDNSMatchMaxDepth(m.config.RuntimeSecurity.SecurityProfileDNSMatchMaxDepth),
 		profile.WithEventTypes(m.config.RuntimeSecurity.SecurityProfileEventTypes),
 		profile.WithWorkloadSelector(selector),
-		profile.WithObservedRollups(),
-		profile.WithUnattributedActivity(),
 		profile.WithPathPatterns(m.pathPatternConfig()),
 	)
 
@@ -2693,8 +2647,6 @@ func (m *Manager) createNewProfile(selector cgroupModel.WorkloadSelector, event 
 		profile.WithDNSMatchMaxDepth(m.config.RuntimeSecurity.SecurityProfileDNSMatchMaxDepth),
 		profile.WithEventTypes(m.config.RuntimeSecurity.SecurityProfileEventTypes),
 		profile.WithWorkloadSelector(selector),
-		profile.WithObservedRollups(),
-		profile.WithUnattributedActivity(),
 		profile.WithPathPatterns(m.pathPatternConfig()),
 	)
 

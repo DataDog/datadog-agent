@@ -12,7 +12,6 @@ import (
 	"bytes"
 	"net"
 	"slices"
-	"strings"
 	"time"
 	"unsafe"
 
@@ -176,21 +175,6 @@ func NewDNSNode(event *model.DNSEvent, evt *model.Event, rules []*model.MatchedR
 		Requests:       []*DNSRequestNode{newDNSRequestEntry(event, imageTagID, evt.ResolveEventTime())},
 	}
 	return node
-}
-
-func dnsFilterSubdomains(name string, maxDepth int) string {
-	tab := strings.Split(name, ".")
-	if len(tab) < maxDepth {
-		return name
-	}
-	result := ""
-	for i := range maxDepth {
-		if result != "" {
-			result = "." + result
-		}
-		result = tab[len(tab)-i-1] + result
-	}
-	return result
 }
 
 // evictBefore runs the eviction tick on the requests of the DNS node: each one loses the image tags whose last seen

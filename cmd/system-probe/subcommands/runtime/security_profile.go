@@ -383,7 +383,7 @@ func generateEncodingFromSecurityProfile(_ log.Component, _ config.Component, _ 
 
 	persisted := make([]secconfig.StorageRequest, 0, len(storageRequests))
 
-	var remoteStorage storage.SecurityProfileStorage
+	var remoteStorage *storage.ActivityDumpRemoteStorageForwarder
 	for _, storageRequest := range storageRequests {
 		switch storageRequest.Type {
 		case secconfig.LocalStorage:

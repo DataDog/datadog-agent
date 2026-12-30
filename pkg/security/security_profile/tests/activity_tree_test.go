@@ -714,63 +714,52 @@ func TestActivityTree_CreateProcessNode(t *testing.T) {
 	}
 
 	treeSavedStates := map[activity_tree.NodeGenerationType]*activity_tree.ActivityTree{
-		activity_tree.Unknown:        nil,
-		activity_tree.Runtime:        nil,
-		activity_tree.Snapshot:       nil,
-		activity_tree.ProfileDrift:   nil,
-		activity_tree.WorkloadWarmup: nil,
+		activity_tree.Unknown:  nil,
+		activity_tree.Runtime:  nil,
+		activity_tree.Snapshot: nil,
 	}
 	var at *activity_tree.ActivityTree
 
 	for _, ti := range tests {
-		for _, gentype := range []activity_tree.NodeGenerationType{activity_tree.Unknown, activity_tree.Runtime, activity_tree.Snapshot, activity_tree.ProfileDrift, activity_tree.WorkloadWarmup} {
-			for _, dryRun := range []bool{true, false} { // dry-run have to be run first as we may retrieve previous saved state
-				testName := ti.testName + "/" + gentype.String() + "/profile"
-				if dryRun {
-					testName += "-dryrun"
+		for _, gentype := range []activity_tree.NodeGenerationType{activity_tree.Unknown, activity_tree.Runtime, activity_tree.Snapshot} {
+			testName := ti.testName + "/" + gentype.String() + "/profile"
+
+			t.Run(testName, func(t *testing.T) {
+				if ti.resetActivityTree {
+					contID := defaultContainerID
+					if ti.differentContainerID {
+						contID = defaultContainerID2
+					}
+
+					p := profile.New(
+						profile.WithWorkloadSelector(cgroupModel.WorkloadSelector{Image: "image", Tag: "tag"}),
+						profile.WithEventTypes([]model.EventType{model.ExecEventType, model.DNSEventType}),
+					)
+					at = activity_tree.NewActivityTree(p, nil, "profile")
+					p.ActivityTree = at
+					cgce := cgroupModel.NewCacheEntry(model.ContainerContext{ContainerID: containerutils.ContainerID(contID)}, model.CGroupContext{CGroupID: containerutils.CGroupID(contID)}, 0)
+					p.Instances = append(p.Instances, &tags.Workload{
+						GCroupCacheEntry: cgce,
+						Selector:         cgroupModel.WorkloadSelector{Image: "image", Tag: "tag"},
+					})
+				} else { // retrieve last saved tree state
+					at = treeSavedStates[gentype]
 				}
 
-				t.Run(testName, func(t *testing.T) {
-					if ti.resetActivityTree {
-						contID := defaultContainerID
-						if ti.differentContainerID {
-							contID = defaultContainerID2
-						}
+				process := craftFakeProcess(defaultContainerID, &ti)
 
-						p := profile.New(
-							profile.WithWorkloadSelector(cgroupModel.WorkloadSelector{Image: "image", Tag: "tag"}),
-							profile.WithEventTypes([]model.EventType{model.ExecEventType, model.DNSEventType}),
-						)
-						at = activity_tree.NewActivityTree(p, nil, "profile")
-						p.ActivityTree = at
-						cgce := cgroupModel.NewCacheEntry(model.ContainerContext{ContainerID: containerutils.ContainerID(contID)}, model.CGroupContext{CGroupID: containerutils.CGroupID(contID)}, 0)
-						p.Instances = append(p.Instances, &tags.Workload{
-							GCroupCacheEntry: cgce,
-							Selector:         cgroupModel.WorkloadSelector{Image: "image", Tag: "tag"},
-						})
-					} else { // retrieve last saved tree state
-						at = treeSavedStates[gentype]
-					}
+				node, newProcessNode, err := at.CreateProcessNode(process, "tag", gentype, nil)
 
-					process := craftFakeProcess(defaultContainerID, &ti)
+				assert.Equal(t, ti.resultErr, err)
+				assert.Equal(t, ti.resultNewProcessNode, newProcessNode)
+				assert.Equal(t, ti.resultNodeShouldBeNil, node == nil)
+				if !matchResultTree(at, ti.resultTree) {
+					t.Error("result tree did not match")
+				}
 
-					node, newProcessNode, err := at.CreateProcessNode(process, "tag", gentype, dryRun, nil)
-
-					assert.Equal(t, ti.resultErr, err)
-					assert.Equal(t, ti.resultNewProcessNode, newProcessNode)
-					if dryRun == false { // only check the returned node if dryRun is false
-						assert.Equal(t, ti.resultNodeShouldBeNil, node == nil)
-						if !matchResultTree(at, ti.resultTree) {
-							t.Error("result tree did not match")
-						}
-					}
-
-					// Save activity tree state for next tests if needed
-					if !dryRun {
-						treeSavedStates[gentype] = at
-					}
-				})
-			}
+				// Save activity tree state for next tests if needed
+				treeSavedStates[gentype] = at
+			})
 		}
 	}
 }
@@ -820,7 +809,7 @@ func TestActivityTree_InsertExecEvents(t *testing.T) {
 		})
 
 		t.Run(test, func(t *testing.T) {
-			_, _, err := profInputTree.ActivityTree.CreateProcessNode(inputEvent.ProcessCacheEntry, "tag", activity_tree.Runtime, false, nil)
+			_, _, err := profInputTree.ActivityTree.CreateProcessNode(inputEvent.ProcessCacheEntry, "tag", activity_tree.Runtime, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

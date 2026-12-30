@@ -219,7 +219,7 @@ func (fn *FileNode) debug(w io.Writer, prefix string) {
 
 // InsertFileEvent inserts an event in a FileNode. Returns whether a new entry was added and
 // the NodeBase of the leaf FileNode reached or created.
-func (fn *FileNode) InsertFileEvent(fileEvent *model.FileEvent, event *model.Event, remainingPath string, rawRemainingPath string, imageTagID uint64, generationType NodeGenerationType, stats *Stats, dryRun bool, reducedPath string, resolvers *resolvers.EBPFResolvers) (bool, *NodeBase) {
+func (fn *FileNode) InsertFileEvent(fileEvent *model.FileEvent, event *model.Event, remainingPath string, rawRemainingPath string, imageTagID uint64, generationType NodeGenerationType, stats *Stats, reducedPath string, resolvers *resolvers.EBPFResolvers) (bool, *NodeBase) {
 	currentFn := fn
 	currentPath := remainingPath
 	currentRawPath := rawRemainingPath
@@ -228,12 +228,10 @@ func (fn *FileNode) InsertFileEvent(fileEvent *model.FileEvent, event *model.Eve
 	for {
 		parent, nextParentIndex := ExtractFirstParent(currentPath)
 		if nextParentIndex == 0 {
-			if !dryRun {
-				sizeBefore := currentFn.sizeWithoutChildren()
-				currentFn.enrichFromEvent(event)
-				if stats != nil {
-					stats.SizeBytes += currentFn.sizeWithoutChildren() - sizeBefore
-				}
+			sizeBefore := currentFn.sizeWithoutChildren()
+			currentFn.enrichFromEvent(event)
+			if stats != nil {
+				stats.SizeBytes += currentFn.sizeWithoutChildren() - sizeBefore
 			}
 			break
 		}
@@ -249,23 +247,18 @@ func (fn *FileNode) InsertFileEvent(fileEvent *model.FileEvent, event *model.Eve
 			currentFn = child
 			currentPath = currentPath[nextParentIndex:]
 			currentRawPath = currentRawPath[nextRawParentIndex:]
-			if !dryRun {
-				// only the file itself counts as an added node: a directory gains the tag of its files
-				if lastComponent {
-					if currentFn.refreshImageTag(imageTagID, event.ResolveEventTime(), stats) {
-						stats.markTagAdded()
-					}
-				} else {
-					currentFn.ensureImageTag(imageTagID, event.ResolveEventTime(), stats)
+			// only the file itself counts as an added node: a directory gains the tag of its files
+			if lastComponent {
+				if currentFn.refreshImageTag(imageTagID, event.ResolveEventTime(), stats) {
+					stats.markTagAdded()
 				}
+			} else {
+				currentFn.ensureImageTag(imageTagID, event.ResolveEventTime(), stats)
 			}
 			continue
 		}
 
 		newEntry = true
-		if dryRun {
-			break
-		}
 		if currentFn.Children == nil {
 			currentFn.Children = make(map[string]*FileNode)
 		}

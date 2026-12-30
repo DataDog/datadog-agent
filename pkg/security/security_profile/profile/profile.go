@@ -110,8 +110,6 @@ type activityTreeOpts struct {
 	differentiateArgs bool
 	dnsMatchMaxDepth  int
 	pathPatterns      activity_tree.PathPatternConfig
-
-	unattributedActivity bool
 }
 
 // Profile represents a security profile
@@ -150,8 +148,6 @@ type Profile struct {
 	// First has been sent
 	hasAlreadyBeenSent *atomic.Bool
 	isEnabled          bool
-	// observedRollups makes the encoder derive per-version syscall/capability lists from the tree.
-	observedRollups bool
 	// insertingContainerID and insertingCGroupID hold the workload ID of the event
 	// being inserted under p.Mutex so MatchesSelector accepts its process lineage
 	// even if the container or cgroup already exited and is not in Instances.
@@ -216,7 +212,6 @@ func (p *Profile) Disable() {
 func (p *Profile) resetActivityTreeLocked() {
 	p.ActivityTree = activity_tree.NewActivityTree(p, p.treeOpts.pathsReducer, "security_profile")
 	p.ActivityTree.DNSMatchMaxDepth = p.treeOpts.dnsMatchMaxDepth
-	p.ActivityTree.KeepUnattributedActivity = p.treeOpts.unattributedActivity
 	if p.treeOpts.differentiateArgs {
 		p.ActivityTree.DifferentiateArgs()
 	}
@@ -322,21 +317,6 @@ func WithEventTypes(eventTypes []model.EventType) Opts {
 	}
 }
 
-// WithObservedRollups makes the encoder derive per-version syscall/capability
-// lists from the activity tree instead of keeping the backend-supplied list.
-func WithObservedRollups() Opts {
-	return func(p *Profile) {
-		p.observedRollups = true
-	}
-}
-
-// WithUnattributedActivity keeps the activity of the processes that can't be placed in the activity tree
-func WithUnattributedActivity() Opts {
-	return func(p *Profile) {
-		p.treeOpts.unattributedActivity = true
-	}
-}
-
 // WithPathsReducer sets the path reducer of a new profile
 func WithPathsReducer(pathsReducer *activity_tree.PathsReducer) Opts {
 	return func(p *Profile) {
@@ -383,7 +363,6 @@ func New(opts ...Opts) *Profile {
 
 	p.ActivityTree = activity_tree.NewActivityTree(p, p.treeOpts.pathsReducer, "security_profile")
 	p.ActivityTree.DNSMatchMaxDepth = p.treeOpts.dnsMatchMaxDepth
-	p.ActivityTree.KeepUnattributedActivity = p.treeOpts.unattributedActivity
 	if p.treeOpts.differentiateArgs {
 		p.ActivityTree.DifferentiateArgs()
 	}
@@ -604,16 +583,16 @@ func (p *Profile) IsEmpty() bool {
 
 // Insert inserts an event in the profile and returns the matched or created process node
 // and the activity nodes that correspond to the event.
-func (p *Profile) Insert(event *model.Event, insertMissingProcesses bool, imageTag string, generationType activity_tree.NodeGenerationType, resolvers *resolvers.EBPFResolvers) (bool, *activity_tree.ProcessNode, []*activity_tree.NodeBase, error) {
+func (p *Profile) Insert(event *model.Event, imageTag string, generationType activity_tree.NodeGenerationType, resolvers *resolvers.EBPFResolvers) (bool, *activity_tree.ProcessNode, []*activity_tree.NodeBase, error) {
 	p.Lock()
 	defer p.Unlock()
 
-	return p.InsertLocked(event, insertMissingProcesses, imageTag, generationType, resolvers)
+	return p.InsertLocked(event, imageTag, generationType, resolvers)
 }
 
 // InsertLocked inserts an event in the profile while the caller already holds p's lock
-func (p *Profile) InsertLocked(event *model.Event, insertMissingProcesses bool, imageTag string, generationType activity_tree.NodeGenerationType, resolvers *resolvers.EBPFResolvers) (bool, *activity_tree.ProcessNode, []*activity_tree.NodeBase, error) {
-	if p.observedRollups && event != nil && event.ProcessCacheEntry != nil {
+func (p *Profile) InsertLocked(event *model.Event, imageTag string, generationType activity_tree.NodeGenerationType, resolvers *resolvers.EBPFResolvers) (bool, *activity_tree.ProcessNode, []*activity_tree.NodeBase, error) {
+	if event != nil && event.ProcessCacheEntry != nil {
 		if id := event.ProcessCacheEntry.ContainerContext.ContainerID; id != "" {
 			p.insertingContainerID = id
 		} else {
@@ -625,8 +604,8 @@ func (p *Profile) InsertLocked(event *model.Event, insertMissingProcesses bool, 
 		}()
 	}
 
-	inserted, processNode, activityNodes, err := p.ActivityTree.Insert(event, insertMissingProcesses, imageTag, generationType, resolvers)
-	if err == nil && processNode != nil && p.observedRollups && event != nil {
+	inserted, processNode, activityNodes, err := p.ActivityTree.Insert(event, imageTag, generationType, resolvers)
+	if err == nil && processNode != nil && event != nil {
 		// the header of the version follows the nodes the event created or refreshed
 		p.recordVersionSeenLocked(imageTag, event.ResolveEventTime())
 		if event.GetEventType() == model.SyscallsEventType {
@@ -713,11 +692,9 @@ func (p *Profile) InsertMount(mnt *model.Mount, cgroupInode uint64, imageTag str
 	defer p.Unlock()
 
 	imageTagID := p.ActivityTree.GetOrInsertImageTag(imageTag)
-	inserted := p.ActivityTree.InsertMount(cgroupInode, mnt.NamespaceInode, mnt.Path, mnt.RootStr, mnt.FSType, mnt.MountFlags, imageTagID, generationType, timestamp, false)
-	if p.observedRollups {
-		// the mount node is seen at timestamp, new or not
-		p.recordVersionSeenLocked(imageTag, timestamp)
-	}
+	inserted := p.ActivityTree.InsertMount(cgroupInode, mnt.NamespaceInode, mnt.Path, mnt.RootStr, mnt.FSType, mnt.MountFlags, imageTagID, generationType, timestamp)
+	// the mount node is seen at timestamp, new or not
+	p.recordVersionSeenLocked(imageTag, timestamp)
 	return inserted
 }
 
@@ -1146,9 +1123,6 @@ func (p *Profile) recordEditedVersionsLocked(now time.Time) {
 		return
 	}
 	edited := p.ActivityTree.Stats.TakeEditedImageTagIDs()
-	if !p.observedRollups {
-		return
-	}
 	ns := uint64(now.UnixNano())
 	for imageTagID := range edited {
 		// a version that saw no event has no node to edit

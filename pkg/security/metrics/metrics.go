@@ -328,7 +328,7 @@ var (
 	MetricSecurityProfileEventProcessed = newRuntimeMetric(".security_profile.event.processed")
 	// MetricSecurityProfileEventAdded is the name of the metric used to count the number of events that were added to a
 	// security profile's activity tree.
-	// Tags: tree_type, event_type, generation_type ('runtime', 'snapshot', 'profile_drift', 'workload_warmup', 'unknown')
+	// Tags: tree_type, event_type, generation_type ('runtime', 'snapshot', 'unknown')
 	MetricSecurityProfileEventAdded = newRuntimeMetric(".security_profile.event.added")
 	// MetricSecurityProfileEventDropped is the name of the metric used to count the number of events that were dropped from a
 	// security profile's activity tree.

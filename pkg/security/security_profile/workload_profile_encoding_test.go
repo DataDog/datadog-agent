@@ -70,7 +70,7 @@ func wpEncodingProfile(t testing.TB) (*profile.Profile, time.Time) {
 
 // wpNewLoadedProfile returns an empty profile with the options of a profile loaded from the local storage.
 func wpNewLoadedProfile() *profile.Profile {
-	return profile.New(profile.WithObservedRollups(), profile.WithUnattributedActivity())
+	return profile.New()
 }
 
 // wpRenderImageTagDumps renders the activity dump of each image tag of a profile.

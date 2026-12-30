@@ -70,7 +70,7 @@ func wpLoad(t *testing.T, persisted *adprotov1.SecurityProfile) (*profile.Profil
 	t.Helper()
 	raw, err := persisted.MarshalVT()
 	require.NoError(t, err)
-	loaded := profile.New(profile.WithObservedRollups(), profile.WithUnattributedActivity())
+	loaded := profile.New()
 	return loaded, loaded.DecodeSecurityProfileProtobuf(bytes.NewReader(raw))
 }
 
@@ -217,7 +217,7 @@ func TestWorkloadProfile_LoadRemovesAnOlderFormatFromTheDisk(t *testing.T) {
 	require.NoError(t, err)
 	selector := p.GetWorkloadSelector()
 	require.NotNil(t, selector)
-	reloaded := profile.New(profile.WithObservedRollups(), profile.WithUnattributedActivity())
+	reloaded := profile.New()
 	ok, err := restarted.Load(selector, reloaded)
 	require.NoError(t, err)
 	require.True(t, ok, "the new file is loaded")

@@ -24,35 +24,30 @@ var (
 	smallText   = 5
 	tableHeader = "<<TABLE BORDER=\"0\" CELLBORDER=\"1\" CELLSPACING=\"0\" CELLPADDING=\"1\">"
 
-	processColor             = "#8fbbff"
-	processProfileDriftColor = "#c2daff"
-	processRuntimeColor      = "#edf3ff"
-	processSnapshotColor     = "white"
-	processShape             = "record"
+	processColor         = "#8fbbff"
+	processRuntimeColor  = "#edf3ff"
+	processSnapshotColor = "white"
+	processShape         = "record"
 	//nolint:unused
 	processClusterColor = "#c7ddff"
 
 	processCategoryColor = "#c7c7c7"
-	//nolint:unused
-	processCategoryProfileDriftColor = "#e0e0e0"
 	//nolint:unused
 	processCategoryRuntimeColor  = "#f5f5f5"
 	processCategorySnapshotColor = "white"
 	processCategoryShape         = "record"
 	processCategoryClusterColor  = "#e3e3e3"
 
-	fileColor             = "#77bf77"
-	fileProfileDriftColor = "#c6e1c1"
-	fileRuntimeColor      = "#e9f3e7"
-	fileSnapshotColor     = "white"
-	fileShape             = "record"
-	fileClusterColor      = "#c2f2c2"
+	fileColor         = "#77bf77"
+	fileRuntimeColor  = "#e9f3e7"
+	fileSnapshotColor = "white"
+	fileShape         = "record"
+	fileClusterColor  = "#c2f2c2"
 
-	networkColor             = "#ff9800"
-	networkProfileDriftColor = "#faddb1"
-	networkRuntimeColor      = "#ffebcd"
-	networkShape             = "record"
-	networkClusterColor      = "#fff5e6"
+	networkColor        = "#ff9800"
+	networkRuntimeColor = "#ffebcd"
+	networkShape        = "record"
+	networkClusterColor = "#fff5e6"
 )
 
 func (at *ActivityTree) getGraphTitle(name string, selector string) string {
@@ -124,8 +119,6 @@ func (at *ActivityTree) prepareProcessNode(p *ProcessNode, data *utils.Graph, re
 		IsTable: true,
 	}
 	switch p.GenerationType {
-	case ProfileDrift:
-		pan.FillColor = processProfileDriftColor
 	case Runtime, Unknown:
 		pan.FillColor = processRuntimeColor
 	case Snapshot:
@@ -286,17 +279,12 @@ func (at *ActivityTree) prepareDNSNode(n *DNSNode, data *utils.Graph, processID 
 	name := nameBuilder.String()
 
 	dnsNode := &utils.Node{
-		ID:    processID.Derive(utils.NewNodeIDFromPtr(n)),
-		Label: name,
-		Size:  smallText,
-		Color: networkColor,
-		Shape: networkShape,
-	}
-	switch n.GenerationType {
-	case Runtime, Snapshot, Unknown:
-		dnsNode.FillColor = networkRuntimeColor
-	case ProfileDrift:
-		dnsNode.FillColor = networkProfileDriftColor
+		ID:        processID.Derive(utils.NewNodeIDFromPtr(n)),
+		Label:     name,
+		Size:      smallText,
+		Color:     networkColor,
+		FillColor: networkRuntimeColor,
+		Shape:     networkShape,
 	}
 	data.Nodes[dnsNode.ID] = dnsNode
 	return dnsNode.ID, true
@@ -365,18 +353,13 @@ func (at *ActivityTree) prepareIMDSNode(n *IMDSNode, data *utils.Graph, processI
 	label += "</TABLE>>"
 
 	imdsNode := &utils.Node{
-		ID:      processID.Derive(utils.NewNodeIDFromPtr(n)),
-		Label:   label,
-		Size:    smallText,
-		Color:   networkColor,
-		Shape:   networkShape,
-		IsTable: true,
-	}
-	switch n.GenerationType {
-	case Runtime, Snapshot, Unknown:
-		imdsNode.FillColor = networkRuntimeColor
-	case ProfileDrift:
-		imdsNode.FillColor = networkProfileDriftColor
+		ID:        processID.Derive(utils.NewNodeIDFromPtr(n)),
+		Label:     label,
+		Size:      smallText,
+		Color:     networkColor,
+		FillColor: networkRuntimeColor,
+		Shape:     networkShape,
+		IsTable:   true,
 	}
 	data.Nodes[imdsNode.ID] = imdsNode
 	return imdsNode.ID, true
@@ -390,19 +373,13 @@ func (at *ActivityTree) prepareNetworkDeviceNode(n *NetworkDeviceNode, data *uti
 	label += "</TABLE>>"
 
 	deviceNode := &utils.Node{
-		ID:      processID.Derive(utils.NewNodeIDFromPtr(n)),
-		Label:   label,
-		Size:    smallText,
-		Color:   networkColor,
-		Shape:   networkShape,
-		IsTable: true,
-	}
-
-	switch n.GenerationType {
-	case Runtime, Snapshot, Unknown:
-		deviceNode.FillColor = networkRuntimeColor
-	case ProfileDrift:
-		deviceNode.FillColor = networkProfileDriftColor
+		ID:        processID.Derive(utils.NewNodeIDFromPtr(n)),
+		Label:     label,
+		Size:      smallText,
+		Color:     networkColor,
+		FillColor: networkRuntimeColor,
+		Shape:     networkShape,
+		IsTable:   true,
 	}
 	data.Nodes[deviceNode.ID] = deviceNode
 	return deviceNode.ID, true
@@ -424,19 +401,13 @@ func (at *ActivityTree) prepareNetworkFlowNode(n *FlowNode, data *utils.SubGraph
 	label += "</TABLE>>"
 
 	flowNode := &utils.Node{
-		ID:      deviceID.Derive(utils.NewNodeIDFromPtr(&n.Flow.Source)),
-		Label:   label,
-		Size:    smallText,
-		Color:   networkColor,
-		Shape:   networkShape,
-		IsTable: true,
-	}
-
-	switch n.GenerationType {
-	case Runtime, Snapshot, Unknown:
-		flowNode.FillColor = networkRuntimeColor
-	case ProfileDrift:
-		flowNode.FillColor = networkProfileDriftColor
+		ID:        deviceID.Derive(utils.NewNodeIDFromPtr(&n.Flow.Source)),
+		Label:     label,
+		Size:      smallText,
+		Color:     networkColor,
+		FillColor: networkRuntimeColor,
+		Shape:     networkShape,
+		IsTable:   true,
 	}
 	data.Nodes[flowNode.ID] = flowNode
 
@@ -452,36 +423,24 @@ func (at *ActivityTree) prepareSocketNode(n *SocketNode, data *utils.Graph, proc
 
 	// prepare main socket node
 	socketNode := &utils.Node{
-		ID:    targetID,
-		Label: n.Family,
-		Size:  smallText,
-		Color: networkColor,
-		Shape: networkShape,
-	}
-
-	switch n.GenerationType {
-	case Runtime, Snapshot, Unknown:
-		socketNode.FillColor = networkRuntimeColor
-	case ProfileDrift:
-		socketNode.FillColor = networkProfileDriftColor
+		ID:        targetID,
+		Label:     n.Family,
+		Size:      smallText,
+		Color:     networkColor,
+		FillColor: networkRuntimeColor,
+		Shape:     networkShape,
 	}
 	data.Nodes[targetID] = socketNode
 
 	// prepare bind nodes
 	for i, node := range n.Bind {
 		bindNode := &utils.Node{
-			ID:    processID.Derive(utils.NewNodeIDFromPtr(n), utils.NewNodeID(uint64(i+1))),
-			Label: "bind [" + node.IP + "]:" + strconv.FormatUint(uint64(node.Port), 10),
-			Size:  smallText,
-			Color: networkColor,
-			Shape: networkShape,
-		}
-
-		switch node.GenerationType {
-		case Runtime, Snapshot, Unknown:
-			bindNode.FillColor = networkRuntimeColor
-		case ProfileDrift:
-			bindNode.FillColor = networkProfileDriftColor
+			ID:        processID.Derive(utils.NewNodeIDFromPtr(n), utils.NewNodeID(uint64(i+1))),
+			Label:     "bind [" + node.IP + "]:" + strconv.FormatUint(uint64(node.Port), 10),
+			Size:      smallText,
+			Color:     networkColor,
+			FillColor: networkRuntimeColor,
+			Shape:     networkShape,
 		}
 		data.Edges = append(data.Edges, &utils.Edge{
 			From:  targetID,
@@ -495,18 +454,12 @@ func (at *ActivityTree) prepareSocketNode(n *SocketNode, data *utils.Graph, proc
 	bindCount := uint64(len(n.Bind))
 	for i, node := range n.Connect {
 		connectNode := &utils.Node{
-			ID:    processID.Derive(utils.NewNodeIDFromPtr(n), utils.NewNodeID(bindCount+uint64(i)+1)),
-			Label: "connect [" + node.IP + "]:" + strconv.FormatUint(uint64(node.Port), 10),
-			Size:  smallText,
-			Color: networkColor,
-			Shape: networkShape,
-		}
-
-		switch node.GenerationType {
-		case Runtime, Snapshot, Unknown:
-			connectNode.FillColor = networkRuntimeColor
-		case ProfileDrift:
-			connectNode.FillColor = networkProfileDriftColor
+			ID:        processID.Derive(utils.NewNodeIDFromPtr(n), utils.NewNodeID(bindCount+uint64(i)+1)),
+			Label:     "connect [" + node.IP + "]:" + strconv.FormatUint(uint64(node.Port), 10),
+			Size:      smallText,
+			Color:     networkColor,
+			FillColor: networkRuntimeColor,
+			Shape:     networkShape,
 		}
 		data.Edges = append(data.Edges, &utils.Edge{
 			From:  targetID,
@@ -530,8 +483,6 @@ func (at *ActivityTree) prepareFileNode(f *FileNode, data *utils.SubGraph, proce
 		IsTable: true,
 	}
 	switch f.GenerationType {
-	case ProfileDrift:
-		fn.FillColor = fileProfileDriftColor
 	case Runtime, Unknown:
 		fn.FillColor = fileRuntimeColor
 	case Snapshot:

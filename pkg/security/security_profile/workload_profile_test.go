@@ -433,7 +433,7 @@ func wpEventNodes(t *testing.T, p *profile.Profile, tag string, event *model.Eve
 	t.Helper()
 	p.Lock()
 	defer p.Unlock()
-	_, pn, nodes, err := p.ActivityTree.Insert(event, true, tag, activity_tree.Runtime, nil)
+	_, pn, nodes, err := p.ActivityTree.Insert(event, tag, activity_tree.Runtime, nil)
 	require.NoError(t, err)
 	require.NotEmpty(t, nodes)
 	return pn, nodes

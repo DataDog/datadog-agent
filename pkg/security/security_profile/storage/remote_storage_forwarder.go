@@ -35,11 +35,6 @@ func NewActivityDumpRemoteStorageForwarder(handler backend.ActivityDumpHandler) 
 	}, nil
 }
 
-// GetStorageType returns the storage type of the ActivityDumpRemoteStorage
-func (storage *ActivityDumpRemoteStorageForwarder) GetStorageType() config.StorageType {
-	return config.RemoteStorage
-}
-
 // Persist saves the provided buffer to the persistent storage
 func (storage *ActivityDumpRemoteStorageForwarder) Persist(request config.StorageRequest, p *profile.Profile, raw *bytes.Buffer) error {
 	selector := p.GetWorkloadSelector()

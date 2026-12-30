@@ -64,7 +64,7 @@ func (netdevice *NetworkDeviceNode) evictBeforeTimestamp(before time.Time) (bool
 	return len(netdevice.FlowNodes) == 0, removed
 }
 
-func (netdevice *NetworkDeviceNode) insertNetworkFlowMonitorEvent(event *model.NetworkFlowMonitorEvent, evt *model.Event, dryRun bool, rules []*model.MatchedRule, generationType NodeGenerationType, imageTagID uint64, stats *Stats) bool {
+func (netdevice *NetworkDeviceNode) insertNetworkFlowMonitorEvent(event *model.NetworkFlowMonitorEvent, evt *model.Event, rules []*model.MatchedRule, generationType NodeGenerationType, imageTagID uint64, stats *Stats) bool {
 	if len(rules) > 0 {
 		netdevice.MatchedRules = model.AppendMatchedRule(netdevice.MatchedRules, rules)
 	}
@@ -73,19 +73,13 @@ func (netdevice *NetworkDeviceNode) insertNetworkFlowMonitorEvent(event *model.N
 	for _, flow := range event.Flows {
 		existingNode, ok := netdevice.FlowNodes[flow.GetFiveTuple()]
 		if ok {
-			if !dryRun {
-				delta, added := existingNode.addFlow(flow, evt, imageTagID)
-				stats.SizeBytes += delta
-				if added {
-					stats.markTagAdded()
-				}
+			delta, added := existingNode.addFlow(flow, evt, imageTagID)
+			stats.SizeBytes += delta
+			if added {
+				stats.markTagAdded()
 			}
 		} else {
 			newFlow = true
-			if dryRun {
-				// exit early
-				return newFlow
-			}
 			// create new entry
 			flowNode := NewFlowNode(flow, evt, generationType, imageTagID)
 			netdevice.FlowNodes[flow.GetFiveTuple()] = flowNode

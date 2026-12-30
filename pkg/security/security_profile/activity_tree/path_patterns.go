@@ -869,12 +869,8 @@ func (fn *FileNode) mergeInto(src *FileNode, stats *Stats) {
 func generationPriority(t NodeGenerationType) int {
 	switch t {
 	case Snapshot:
-		return 4
-	case Runtime:
-		return 3
-	case WorkloadWarmup:
 		return 2
-	case ProfileDrift:
+	case Runtime:
 		return 1
 	}
 	return 0

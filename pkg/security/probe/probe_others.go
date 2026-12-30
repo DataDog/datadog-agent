@@ -109,11 +109,6 @@ func (p *Probe) IsCapabilitiesMonitoringEnabled() bool {
 	return p.Config.Probe.CapabilitiesMonitoringEnabled
 }
 
-// IsSecurityProfileEnabled returns whether security profile is enabled
-func (p *Probe) IsSecurityProfileEnabled() bool {
-	return p.Config.RuntimeSecurity.SecurityProfileEnabled
-}
-
 // StatsPollingInterval returns polling interval duration
 func (p *Probe) StatsPollingInterval() time.Duration {
 	return p.Config.Probe.StatsPollingInterval

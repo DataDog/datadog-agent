@@ -172,7 +172,7 @@ func wpMount(at time.Time, mountPoint, root, fsType string, flags uint32, lineag
 
 func wpInsert(t *testing.T, tree *ActivityTree, tag string, event *model.Event) (bool, *ProcessNode, []*NodeBase) {
 	t.Helper()
-	inserted, node, nodes, err := tree.Insert(event, true, tag, Runtime, nil)
+	inserted, node, nodes, err := tree.Insert(event, tag, Runtime, nil)
 	require.NoError(t, err)
 	return inserted, node, nodes
 }
@@ -771,10 +771,10 @@ func TestWorkloadProfile_MountKeys(t *testing.T) {
 	tree = newWPTree()
 	tree.baseMountNSByCgroup[100] = 7
 	tagID := tree.GetOrInsertImageTag(wpTag1)
-	tree.InsertMount(100, 7, "/data", "/", "ext4", 0, tagID, Runtime, wpAt(1), false)
-	tree.InsertMount(100, 7, "/data", "/", "ext4", 0, tagID, Runtime, wpAt(2), false)
+	tree.InsertMount(100, 7, "/data", "/", "ext4", 0, tagID, Runtime, wpAt(1))
+	tree.InsertMount(100, 7, "/data", "/", "ext4", 0, tagID, Runtime, wpAt(2))
 	require.Len(t, tree.Mounts, 1)
-	tree.InsertMount(100, 8, "/data", "/", "ext4", 0, tagID, Runtime, wpAt(3), false)
+	tree.InsertMount(100, 8, "/data", "/", "ext4", 0, tagID, Runtime, wpAt(3))
 	require.Len(t, tree.Mounts, 2)
 	assert.NotEqual(t, tree.Mounts[0].InBaseNamespace, tree.Mounts[1].InBaseNamespace)
 }
@@ -1814,13 +1814,13 @@ func TestWorkloadProfile_ExecBackIntoParentBinary(t *testing.T) {
 	tree := newWPTree()
 	foo := newCookieTestEntry(10, "/bin/foo", newCookieTestShim())
 	sh := newCookieTestEntry(20, "/bin/sh", foo)
-	_, _, err := tree.CreateProcessNode(sh, wpTag1, Runtime, false, nil)
+	_, _, err := tree.CreateProcessNode(sh, wpTag1, Runtime, nil)
 	require.NoError(t, err)
 	env := newCookieTestEntry(21, "/usr/bin/env", sh)
 	env.IsExecExec = true
 	again := newCookieTestEntry(22, "/bin/sh", env)
 	again.IsExecExec = true
-	_, _, err = tree.CreateProcessNode(again, wpTag1, Runtime, false, nil)
+	_, _, err = tree.CreateProcessNode(again, wpTag1, Runtime, nil)
 	require.NoError(t, err)
 
 	require.Len(t, tree.ProcessNodes, 1)
@@ -1872,7 +1872,7 @@ func TestWorkloadProfile_RebaseBelowItselfKeepsTree(t *testing.T) {
 	tree := newWPTree()
 	foo := newCookieTestEntry(10, "/bin/foo", newCookieTestShim())
 	shEntry := newCookieTestEntry(20, "/bin/sh", foo)
-	_, _, err := tree.CreateProcessNode(shEntry, wpTag1, Runtime, false, nil)
+	_, _, err := tree.CreateProcessNode(shEntry, wpTag1, Runtime, nil)
 	require.NoError(t, err)
 	require.Len(t, tree.ProcessNodes, 1)
 	fooNode := tree.ProcessNodes[0]
@@ -1904,12 +1904,12 @@ func TestWorkloadProfile_RebaseBelowItselfKeepsTree(t *testing.T) {
 func TestWorkloadProfile_RebaseMergeSeesTheBranch(t *testing.T) {
 	tree := newWPTree()
 	foo := newCookieTestEntry(10, "/bin/foo", newCookieTestShim())
-	_, _, err := tree.CreateProcessNode(newCookieTestEntry(11, "/bin/a", foo), wpTag1, Runtime, false, nil)
+	_, _, err := tree.CreateProcessNode(newCookieTestEntry(11, "/bin/a", foo), wpTag1, Runtime, nil)
 	require.NoError(t, err)
 	b := newCookieTestEntry(12, "/bin/b", foo)
 	execed := newCookieTestEntry(12, "/bin/t", b)
 	execed.IsExecExec = true
-	_, _, err = tree.CreateProcessNode(execed, wpTag2, Runtime, false, nil)
+	_, _, err = tree.CreateProcessNode(execed, wpTag2, Runtime, nil)
 	require.NoError(t, err)
 	require.Len(t, tree.ProcessNodes, 1)
 	fooNode := tree.ProcessNodes[0]
@@ -1957,13 +1957,13 @@ func TestWorkloadProfile_RebaseKeepsTagInvariant(t *testing.T) {
 	t.Run("processes-inserted-above", func(t *testing.T) {
 		tree := newWPTree()
 		parent := newCookieTestEntry(10, "/bin/foo", newCookieTestShim())
-		_, _, err := tree.CreateProcessNode(newCookieTestEntry(12, "/bin/baz", parent), wpTag2, Runtime, false, nil)
+		_, _, err := tree.CreateProcessNode(newCookieTestEntry(12, "/bin/baz", parent), wpTag2, Runtime, nil)
 		require.NoError(t, err)
 
 		// /bin/baz turns out to be executed by /bin/bar, seen under the other tag: /bin/bar is inserted above it
 		execed := newCookieTestEntry(13, "/bin/baz", newCookieTestEntry(11, "/bin/bar", parent))
 		execed.IsExecExec = true
-		_, _, err = tree.CreateProcessNode(execed, wpTag1, Runtime, false, nil)
+		_, _, err = tree.CreateProcessNode(execed, wpTag1, Runtime, nil)
 		require.NoError(t, err)
 		require.Len(t, tree.ProcessNodes, 1)
 		require.Len(t, tree.ProcessNodes[0].Children, 1)
@@ -1985,11 +1985,11 @@ func TestWorkloadProfile_RebaseKeepsTagInvariant(t *testing.T) {
 		tree := newWPTree()
 		parent := newCookieTestEntry(10, "/bin/foo", newCookieTestShim())
 		bar := newCookieTestEntry(11, "/bin/bar", parent)
-		_, _, err := tree.CreateProcessNode(bar, wpTag1, Runtime, false, nil)
+		_, _, err := tree.CreateProcessNode(bar, wpTag1, Runtime, nil)
 		require.NoError(t, err)
 		execed := newCookieTestEntry(12, "/bin/qux", newCookieTestEntry(12, "/bin/baz", parent))
 		execed.IsExecExec = true
-		_, _, err = tree.CreateProcessNode(execed, wpTag2, Runtime, false, nil)
+		_, _, err = tree.CreateProcessNode(execed, wpTag2, Runtime, nil)
 		require.NoError(t, err)
 		require.Len(t, tree.ProcessNodes[0].Children, 2)
 		baz := tree.ProcessNodes[0].Children[1]
@@ -1998,7 +1998,7 @@ func TestWorkloadProfile_RebaseKeepsTagInvariant(t *testing.T) {
 		// /bin/baz turns out to be a child of /bin/bar, seen under the other tag: /bin/baz is moved below /bin/bar
 		execed = newCookieTestEntry(14, "/bin/qux", newCookieTestEntry(13, "/bin/baz", bar))
 		execed.IsExecExec = true
-		_, _, err = tree.CreateProcessNode(execed, wpTag1, Runtime, false, nil)
+		_, _, err = tree.CreateProcessNode(execed, wpTag1, Runtime, nil)
 		require.NoError(t, err)
 		require.Len(t, tree.ProcessNodes[0].Children, 1)
 		barNode := tree.ProcessNodes[0].Children[0]
@@ -2413,31 +2413,38 @@ func wpDNSRequestLine(tree *ActivityTree, dns *DNSNode, i int) string {
 }
 
 func TestWorkloadProfile_LineageRejectionResolvesNoField(t *testing.T) {
-	// The tree is empty and the missing processes aren't inserted: the connect of /usr/bin/proc is rejected by its
-	// lineage, before any field of the event is resolved.
+	// An event whose lineage doesn't match the workload selector is rejected before any field of the event is resolved.
 	//
 	//	(empty tree)
-	//	└─ (* /usr/bin/proc     not in the tree, its connect is rejected)
+	//	└─ (* /usr/bin/proc     wrong container, its connect is rejected)
 	//	   └─ (& AF_INET > 10.0.0.1:443)
 
 	tree := newWPTree()
-	event := wpConnect(wpAt(0), "10.0.0.1", 443, 0, wpProc("/usr/bin/proc"))
-	fake, ok := event.FieldHandlers.(*model.FakeFieldHandlers)
+	foreignProc := wpProc("/usr/bin/proc")
+	foreignProc.ContainerContext.ContainerID = "other"
+	rejected := wpConnect(wpAt(0), "10.0.0.1", 443, 0, foreignProc)
+	fake, ok := rejected.FieldHandlers.(*model.FakeFieldHandlers)
 	require.True(t, ok)
-	handlers := &wpCountingHandlers{FakeFieldHandlers: fake}
-	event.FieldHandlers = handlers
+	rejectedHandlers := &wpCountingHandlers{FakeFieldHandlers: fake}
+	rejected.FieldHandlers = rejectedHandlers
 
-	_, node, _, err := tree.Insert(event, false /* insertMissingProcesses */, "7.2", Runtime, nil)
-	require.NoError(t, err)
+	_, node, _, err := tree.Insert(rejected, "7.2", Runtime, nil)
+	require.ErrorIs(t, err, ErrProcessNodeNotCreated)
 	assert.Nil(t, node, "the connect shouldn't be inserted")
 	assert.Empty(t, tree.ProcessNodes, "the tree should stay empty")
-	assert.Zero(t, handlers.paths, "an event rejected by its lineage shouldn't resolve its fields")
+	assert.Zero(t, rejectedHandlers.paths, "an event rejected by its lineage shouldn't resolve its fields")
 
-	// once its process is in the tree, the event is inserted with its fields resolved
-	_, node, _, err = tree.Insert(event, true /* insertMissingProcesses */, "7.2", Runtime, nil)
+	// once its process matches the workload, the event is inserted with its fields resolved
+	accepted := wpConnect(wpAt(0), "10.0.0.1", 443, 0, wpProc("/usr/bin/proc"))
+	acceptedFake, ok := accepted.FieldHandlers.(*model.FakeFieldHandlers)
+	require.True(t, ok)
+	acceptedHandlers := &wpCountingHandlers{FakeFieldHandlers: acceptedFake}
+	accepted.FieldHandlers = acceptedHandlers
+
+	_, node, _, err = tree.Insert(accepted, "7.2", Runtime, nil)
 	require.NoError(t, err)
 	assert.NotNil(t, node, "the connect should be inserted")
-	assert.NotZero(t, handlers.paths, "an inserted event should resolve its fields")
+	assert.NotZero(t, acceptedHandlers.paths, "an inserted event should resolve its fields")
 }
 
 // wpCountingHandlers counts the file paths resolved for an event.
@@ -2541,7 +2548,7 @@ func TestWorkloadProfile_NewForImageTag(t *testing.T) {
 		resolutionErr := &path.ErrPathResolution{Err: errors.New("dentry not found")}
 		event.Open.File.PathResolutionError = resolutionErr
 		event.Error = resolutionErr
-		_, _, _, err := tree.Insert(event, true, wpTag1, Runtime, nil)
+		_, _, _, err := tree.Insert(event, wpTag1, Runtime, nil)
 		require.Error(t, err)
 		assert.False(t, tree.NewForImageTag())
 	})

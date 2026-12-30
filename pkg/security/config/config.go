@@ -816,7 +816,7 @@ func NewConfig() (*Config, error) {
 	}
 
 	// Only attach cap_capable when security profiles consume capability events.
-	if rsConfig.SecurityProfileEnabled && slices.Contains(rsConfig.SecurityProfileEventTypes, model.CapabilitiesEventType) {
+	if rsConfig.SecurityProfileEnabledFor(model.CapabilitiesEventType) {
 		probeConfig.CapabilitiesMonitoringEnabled = true
 	}
 

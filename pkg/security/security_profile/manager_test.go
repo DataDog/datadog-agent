@@ -79,12 +79,15 @@ func newTestManagerWithLocalStorage(t *testing.T) (*Manager, string) {
 }
 
 func newTestProfileWithNodes(name string, nodeCount int) *profile.Profile {
+	now := time.Now()
 	p := profile.New(profile.WithWorkloadSelector(cgroupModel.WorkloadSelector{Image: "img", Tag: "v1"}))
 	p.Metadata = mtdt.Metadata{Name: name}
+	p.EnsureVersion("v1", []string{"image_name:img", "image_tag:v1"}, 4)
+	p.RecordVersionSeenLocked("v1", now)
 	imageTagID := p.ActivityTree.GetOrInsertImageTag("v1")
 	for range nodeCount {
 		nodeBase := activity_tree.NewNodeBase()
-		nodeBase.AppendImageTagID(imageTagID, time.Now())
+		nodeBase.AppendImageTagID(imageTagID, now)
 		p.ActivityTree.ProcessNodes = append(p.ActivityTree.ProcessNodes, &activity_tree.ProcessNode{
 			NodeBase: nodeBase,
 			Process: activity_tree.ProcessInfo{
@@ -329,7 +332,7 @@ func TestManager_SendStats_reportsProfileCount(t *testing.T) {
 func TestManager_shouldSendAnomalyDetection(t *testing.T) {
 	start := time.Now()
 	twoVersions := func() *profile.Profile {
-		p := profile.New(profile.WithObservedRollups())
+		p := profile.New()
 		p.EnsureVersion("v1", nil, 10)
 		p.EnsureVersion("v2", nil, 10)
 		p.RecordVersionSeen("v1", start)
@@ -1708,10 +1711,10 @@ func TestManager_onCGroupDeleted(t *testing.T) {
 
 		event := newTestEvent(model.ExecEventType, "v1", "known")
 		event.ProcessContext.Process.CGroup.CGroupPathKey.Inode = 4242
-		assert.Nil(t, m.getOrCreateWorkload(event, testSelector, containerutils.ContainerID(testContainerID)))
+		assert.Nil(t, m.getCacheEntryForEvent(event, containerutils.ContainerID(testContainerID)))
 
 		event.ProcessContext.Process.CGroup.CGroupPathKey.Inode = otherCGroup.CGroupPathKey.Inode
-		assert.Nil(t, m.getOrCreateWorkload(event, testSelector, containerutils.ContainerID(testContainerID)))
+		assert.Nil(t, m.getCacheEntryForEvent(event, containerutils.ContainerID(testContainerID)))
 	})
 }
 
@@ -1787,9 +1790,9 @@ func untaggedTestCGroupID(i int) containerutils.CGroupID {
 	return containerutils.CGroupID(fmt.Sprintf("/docker/%064x", i+1))
 }
 
-// newUntaggedTestEventV2 forges an open event in a container whose tags never resolve, like the
+// newUntaggedTestEvent forges an open event in a container whose tags never resolve, like the
 // containers started by a Docker-in-Docker daemon.
-func newUntaggedTestEventV2(i int) *model.Event {
+func newUntaggedTestEvent(i int) *model.Event {
 	event := newTestEvent(model.FileOpenEventType, "v1", "new")
 	cgroupID := untaggedTestCGroupID(i)
 	event.ProcessContext.Process.ContainerContext.ContainerID = containerutils.FindContainerID(cgroupID)
@@ -1803,9 +1806,9 @@ func TestManager_ProcessEvent_capsPendingEventsPerCgroup(t *testing.T) {
 	m := newTagResolutionTestManager(t, maxPendingPerCgroup, 100)
 
 	for range maxPendingPerCgroup + 10 {
-		m.ProcessEvent(newUntaggedTestEventV2(0))
+		m.ProcessEvent(newUntaggedTestEvent(0))
 	}
-	m.ProcessEvent(newUntaggedTestEventV2(1))
+	m.ProcessEvent(newUntaggedTestEvent(1))
 
 	require.Contains(t, m.profilePendingEvents, untaggedTestCGroupID(0))
 	require.Contains(t, m.profilePendingEvents, untaggedTestCGroupID(1))
@@ -1833,11 +1836,11 @@ func TestManager_ProcessEvent_skipsAgentOpens(t *testing.T) {
 	}
 
 	m := newTagResolutionTestManager(t, 4, 100)
-	agentOpen := sampled(atAgentPath(newUntaggedTestEventV2(0)))
+	agentOpen := sampled(atAgentPath(newUntaggedTestEvent(0)))
 	m.agentWorkload = newAgentWorkload("", agentOpen.ProcessContext.Process.ContainerContext.ContainerID)
 	m.ProcessEvent(agentOpen)
-	m.ProcessEvent(sampled(newUntaggedTestEventV2(1)))
-	m.ProcessEvent(sampled(atAgentPath(newUntaggedTestEventV2(2))))
+	m.ProcessEvent(sampled(newUntaggedTestEvent(1)))
+	m.ProcessEvent(sampled(atAgentPath(newUntaggedTestEvent(2))))
 
 	assert.NotContains(t, m.profilePendingEvents, untaggedTestCGroupID(0))
 	assert.Contains(t, m.profilePendingEvents, untaggedTestCGroupID(1))
@@ -1847,7 +1850,7 @@ func TestManager_ProcessEvent_skipsAgentOpens(t *testing.T) {
 	m = newTagResolutionTestManager(t, 4, 100)
 	m.agentWorkload = newAgentWorkload(agentPodUID, "")
 	for i, pod := range []string{agentPodUID, "0d1e2f3a-4b5c-6d7e-8f90-a1b2c3d4e5f6"} {
-		event := sampled(atAgentPath(newUntaggedTestEventV2(i)))
+		event := sampled(atAgentPath(newUntaggedTestEvent(i)))
 		event.ProcessContext.Process.ContainerContext.PodUID = pod
 		m.ProcessEvent(event)
 	}
@@ -1856,7 +1859,7 @@ func TestManager_ProcessEvent_skipsAgentOpens(t *testing.T) {
 	assert.Contains(t, m.profilePendingEvents, untaggedTestCGroupID(1), "a sampled open at the path of the agent in another pod")
 
 	m = newTagResolutionTestManager(t, 4, 100)
-	approvedOpen := atAgentPath(newUntaggedTestEventV2(0))
+	approvedOpen := atAgentPath(newUntaggedTestEvent(0))
 	m.agentWorkload = newAgentWorkload("", approvedOpen.ProcessContext.Process.ContainerContext.ContainerID)
 	m.ProcessEvent(approvedOpen)
 
@@ -1884,12 +1887,12 @@ func TestManager_ProcessEvent_capsPendingEventsTotal(t *testing.T) {
 	fullCgroups := maxPending / maxPendingPerCgroup
 	for c := range fullCgroups {
 		for range maxPendingPerCgroup {
-			m.ProcessEvent(newUntaggedTestEventV2(c))
+			m.ProcessEvent(newUntaggedTestEvent(c))
 		}
 	}
 	require.EqualValues(t, maxPending, m.queueSize.Load())
 
-	m.ProcessEvent(newUntaggedTestEventV2(fullCgroups))
+	m.ProcessEvent(newUntaggedTestEvent(fullCgroups))
 
 	require.Contains(t, m.profilePendingEvents, untaggedTestCGroupID(fullCgroups))
 	assert.Zero(t, m.profilePendingEvents[untaggedTestCGroupID(fullCgroups)].events.Len())
@@ -1940,7 +1943,7 @@ func TestManager_eventsWithError(t *testing.T) {
 
 	t.Run("broken lineage goes through", func(t *testing.T) {
 		m := newTagResolutionTestManager(t, 10, 10)
-		event := newUntaggedTestEventV2(0)
+		event := newUntaggedTestEvent(0)
 		event.Error = brokenLineage
 
 		m.ProcessEvent(event)
@@ -2417,9 +2420,9 @@ func TestManager_seedMountsForWorkload_maxSize(t *testing.T) {
 		mountCount = 50
 	)
 
-	// newSeedingTest returns a profile and workload ready to be seeded with mountCount mounts in the base
+	// newSeedingTest returns a profile and cgroup inode ready to be seeded with mountCount mounts in the base
 	// namespace, plus mountCount mounts in a foreign namespace entered by the event's process if withForeign is set.
-	newSeedingTest := func(t *testing.T, maxSize int, withForeign bool) (*Manager, *profile.Profile, *tags.Workload, *model.Event) {
+	newSeedingTest := func(t *testing.T, maxSize int, withForeign bool) (*Manager, *profile.Profile, uint64, *model.Event) {
 		t.Helper()
 
 		m, _ := newInsertionTestManager(t)
@@ -2461,24 +2464,24 @@ func TestManager_seedMountsForWorkload_maxSize(t *testing.T) {
 
 		selector, err := m.buildWorkloadSelector(ev)
 		require.NoError(t, err)
-		workload := m.getOrCreateWorkload(ev, selector, getWorkloadIDFromEvent(ev))
-		require.NotNil(t, workload)
-		p, err := m.getOrCreateProfile(selector, ev, workload)
+		cacheEntry := m.getCacheEntryForEvent(ev, getWorkloadIDFromEvent(ev))
+		require.NotNil(t, cacheEntry)
+		p, err := m.getOrCreateProfileForEvent(selector, selector, ev, cacheEntry, ev.ProcessContext.Process.ContainerContext.Tags)
 		require.NoError(t, err)
-		return m, p, workload, ev
+		return m, p, cacheEntry.GetCGroupInode(), ev
 	}
 
 	// fullBaseSize is the profile size once every base namespace mount is seeded
-	refManager, ref, refWorkload, refEv := newSeedingTest(t, 1<<30, false)
-	refManager.seedMountsForWorkload(ref, refWorkload, refEv, wpEventImageTag(refEv))
+	refManager, ref, refCGroupInode, refEv := newSeedingTest(t, 1<<30, false)
+	refManager.seedMountsForCGroup(ref, refCGroupInode, refEv, wpEventImageTag(refEv))
 	require.Len(t, ref.ActivityTree.Mounts, mountCount)
 	fullBaseSize := ref.ComputeHeapSize()
 
 	t.Run("base namespace seeding stops at the max size and the profile is disabled", func(t *testing.T) {
 		maxSize := int(fullBaseSize / 2)
-		m, p, workload, ev := newSeedingTest(t, maxSize, false)
+		m, p, cgroupInode, ev := newSeedingTest(t, maxSize, false)
 
-		m.seedMountsForWorkload(p, workload, ev, wpEventImageTag(ev))
+		m.seedMountsForCGroup(p, cgroupInode, ev, wpEventImageTag(ev))
 		assert.Greater(t, len(p.ActivityTree.Mounts), 1)
 		assert.Less(t, len(p.ActivityTree.Mounts), mountCount, "seeding should stop once the profile reaches the max size")
 		assert.GreaterOrEqual(t, p.ComputeHeapSize(), int64(maxSize))
@@ -2494,9 +2497,9 @@ func TestManager_seedMountsForWorkload_maxSize(t *testing.T) {
 	})
 
 	t.Run("foreign namespace is not seeded once the base namespace reached the max size", func(t *testing.T) {
-		m, p, workload, ev := newSeedingTest(t, int(fullBaseSize), true)
+		m, p, cgroupInode, ev := newSeedingTest(t, int(fullBaseSize), true)
 
-		m.seedMountsForWorkload(p, workload, ev, wpEventImageTag(ev))
+		m.seedMountsForCGroup(p, cgroupInode, ev, wpEventImageTag(ev))
 		assert.Len(t, p.ActivityTree.Mounts, mountCount)
 		for _, mn := range p.ActivityTree.Mounts {
 			assert.True(t, mn.InBaseNamespace, "no foreign namespace mount should be seeded past the max size: %s", mn.MountPoint)

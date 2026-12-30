@@ -472,11 +472,6 @@ func (p *Probe) IsCapabilitiesMonitoringEnabled() bool {
 	return p.Config.Probe.CapabilitiesMonitoringEnabled
 }
 
-// IsSecurityProfileEnabled returns whether security profile is enabled
-func (p *Probe) IsSecurityProfileEnabled() bool {
-	return p.Config.RuntimeSecurity.SecurityProfileEnabled
-}
-
 // EnableEnforcement sets the enforcement mode
 func (p *Probe) EnableEnforcement(state bool) {
 	p.PlatformProbe.EnableEnforcement(state)
