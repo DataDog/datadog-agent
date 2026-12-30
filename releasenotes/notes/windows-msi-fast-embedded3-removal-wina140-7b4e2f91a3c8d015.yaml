@@ -1,7 +1,12 @@
 ---
 enhancements:
   - |
-    Windows Agent MSI: Speed up uninstall, Fleet Automation upgrades, and WiX major upgrades by staging ``embedded3`` via atomic rename inside the install directory instead of removing and backing up ~14,500 files individually through ``RemoveFolderEx``.
+    On Windows, uninstalling and upgrading the Agent MSI, including upgrades
+    through Fleet Automation, is faster. The installer now renames the
+    ``embedded3`` Python directory aside in one step instead of removing and
+    backing up its files one by one.
 fixes:
   - |
-    Windows Agent MSI: Restore ``embedded3`` cleanly when an uninstall, upgrade, or repair rolls back (fixes WINA-2538 and WINA-318), retrying rename up to 60 seconds when files are temporarily locked.
+    On Windows, the Agent's ``embedded3`` Python directory is now restored
+    when an MSI uninstall, upgrade, or repair fails and rolls back, including
+    when some of its files are briefly in use.
