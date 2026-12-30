@@ -382,10 +382,11 @@ class GithubAPI:
 
     def find_comment(self, pr, content):
         """
-        Get the latest comment that has content as one of its lines on a given PR, or None.
+        Get the latest bot comment that has content as one of its lines on a given PR, or None.
 
         The latest rather than the first: when the comment of another author can't be updated, e.g. one posted by
         another GitHub app, pr_commenter posts a new one, which later runs must find.
+        Bots only: a user posting the same title must not divert the CI report to their comment.
 
         - pr: PR number or PR object
         """
@@ -395,7 +396,7 @@ class GithubAPI:
 
         found = None
         for comment in pr.get_issue_comments():
-            if content in comment.body.splitlines():
+            if comment.user.type == "Bot" and content in comment.body.splitlines():
                 found = comment
         return found
 
