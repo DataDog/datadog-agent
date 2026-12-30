@@ -14,7 +14,6 @@ import subprocess
 import sys
 import time
 
-
 PROMPT = re.compile(
     rb"(?m)^This task will create tags for (6\.53\.\d+-rc\.\d+) on the current commit: "
     rb"([0-9a-f]{7,64})(?: [^\r\n]{0,1000})?\. Is this OK\? \[y/N\] "

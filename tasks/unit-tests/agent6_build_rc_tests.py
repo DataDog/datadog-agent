@@ -6,7 +6,6 @@ import textwrap
 import unittest
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[2]
 LAUNCHER = (
     "from tools.ci.agent6_build_rc import run; import sys; sys.exit(run(sys.argv[2:], timeout=float(sys.argv[1])))"

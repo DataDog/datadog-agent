@@ -8,7 +8,6 @@ import sys
 import tempfile
 from pathlib import Path
 
-
 # Replace the Invoke collection in an isolated copy, not in the real main clone.
 # Keep build_rc, its branch checks and confirmation intact. Stop at the first
 # tagging call; the worktree setup, version lookup and GitLab API are stubbed.
