@@ -5,9 +5,9 @@
 
 //! Test child for Windows graceful-stop integration tests.
 //!
-//! Managed children use `CREATE_NO_WINDOW` and `stdout: null`, so this process starts
-//! without a console unless we allocate one. Without a console, `CTRL_BREAK` cannot
-//! be delivered. The same executable also provides the production console
+//! Managed children use `CREATE_NO_WINDOW`, so this process starts with a console that has no
+//! window. It allocates one only when started without any, because `CTRL_BREAK` cannot be
+//! delivered without a console. The same executable also provides the production console
 //! signaling dispatcher and an explicit non-reporting helper test mode.
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,6 +19,10 @@ use windows_sys::Win32::System::Console::{
 };
 
 static STOP: AtomicBool = AtomicBool::new(false);
+
+/// Tells a stop by CTRL_BREAK from any other exit. Keep it equal to `GRACEFUL_SLEEPER_STOPPED` in
+/// `src/test_helpers.rs`, which this binary cannot use.
+const STOPPED_BY_CTRL_BREAK: i32 = 43;
 
 unsafe extern "system" fn on_console_ctrl(ctrl: u32) -> i32 {
     if ctrl == CTRL_BREAK_EVENT {
@@ -51,13 +55,15 @@ fn main() {
         },
         _ => std::process::exit(2),
     }
+    // Before the handler, because allocating a console resets the registered handlers.
+    ensure_console();
     unsafe {
         if SetConsoleCtrlHandler(Some(on_console_ctrl), 1) == 0 {
             std::process::exit(2);
         }
     }
-    ensure_console();
     while !STOP.load(Ordering::Acquire) {
         thread::sleep(Duration::from_millis(10));
     }
+    std::process::exit(STOPPED_BY_CTRL_BREAK);
 }

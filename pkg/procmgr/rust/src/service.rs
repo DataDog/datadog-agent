@@ -466,4 +466,152 @@ mod tests {
         assert_eq!(taken, 0);
         assert!(!is_notified(&notify));
     }
+
+    const MANAGED_CHILD_ENV: &str = "PROCMGR_CTRL_BREAK_DAEMON";
+    const MANAGED_CHILD_STOPPED: &str = "managed process stopped cleanly";
+
+    /// Ctrl+Break must run the ordered shutdown, which stops a managed process without killing it.
+    ///
+    /// The daemon is this test binary run again, because only `cfg(test)` builds can start a
+    /// process without an installed Agent. It gets a console and a process group of its own, so
+    /// the event reaches neither this process nor its console.
+    #[test]
+    fn ctrl_break_stops_a_managed_process_cleanly() {
+        use std::os::windows::io::AsRawHandle as _;
+        use std::os::windows::process::CommandExt as _;
+        use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+        use windows_sys::Win32::System::Threading::{
+            CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, WaitForSingleObject,
+        };
+        const TIMEOUT_MS: u32 = 30_000;
+
+        if std::env::var_os(MANAGED_CHILD_ENV).is_some() {
+            daemon_stopped_by_ctrl_break();
+            return;
+        }
+
+        // A file rather than pipes, so a full pipe cannot block the daemon.
+        let dir = tempfile::tempdir().unwrap();
+        let log_path = dir.path().join("daemon.log");
+        let log = std::fs::File::create(&log_path).unwrap();
+        let mut daemon = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "service::tests::ctrl_break_stops_a_managed_process_cleanly",
+                "--nocapture",
+            ])
+            .env(MANAGED_CHILD_ENV, "1")
+            .env(
+                "DD_PM_SOCKET_PATH",
+                format!(r"\\.\pipe\dd-procmgrd-ctrl-break-{}", std::process::id()),
+            )
+            .env_remove("DD_PM_CLEANUP_DIR")
+            .env_remove("DD_PM_CLEANUP_TOKEN")
+            .creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW)
+            .stdout(log.try_clone().unwrap())
+            .stderr(log)
+            .spawn()
+            .unwrap();
+
+        // SAFETY: `daemon` owns the handle and outlives the call.
+        let wait = unsafe { WaitForSingleObject(daemon.as_raw_handle(), TIMEOUT_MS) };
+        if wait != WAIT_OBJECT_0 {
+            let _ = daemon.kill();
+        }
+        let status = daemon.wait().unwrap();
+        let output = String::from_utf8_lossy(&std::fs::read(&log_path).unwrap()).into_owned();
+        assert_eq!(wait, WAIT_OBJECT_0, "the daemon did not exit:\n{output}");
+        assert!(
+            status.success(),
+            "the daemon failed with {status}:\n{output}"
+        );
+        // Without it, a filter that matches no test would pass.
+        assert!(output.contains(MANAGED_CHILD_STOPPED), "{output}");
+    }
+
+    /// The daemon side of `ctrl_break_stops_a_managed_process_cleanly`: manages one process, sends
+    /// itself Ctrl+Break once that process has started, and checks how it ended.
+    fn daemon_stopped_by_ctrl_break() {
+        use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
+        use std::sync::Arc;
+        use std::sync::mpsc::{Sender, channel};
+        use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+        use windows_sys::Win32::System::Console::GenerateConsoleCtrlEvent;
+        use windows_sys::Win32::System::Threading::{
+            GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+            PROCESS_SYNCHRONIZE, WaitForSingleObject,
+        };
+
+        /// Sends every record to the test, from any thread, and prints it for the parent.
+        struct ForwardLogs(Sender<String>);
+        impl log::Log for ForwardLogs {
+            fn enabled(&self, _: &log::Metadata) -> bool {
+                true
+            }
+            fn log(&self, record: &log::Record) {
+                println!("{}", record.args());
+                let _ = self.0.send(record.args().to_string());
+            }
+            fn flush(&self) {}
+        }
+
+        let (sender, logs) = channel();
+        log::set_logger(Box::leak(Box::new(ForwardLogs(sender)))).unwrap();
+        log::set_max_level(log::LevelFilter::Info);
+        install_console_ctrl_handler(SetConsoleCtrlHandler).unwrap();
+
+        let ctrl_break = std::thread::spawn(move || {
+            let pid: u32 = logs
+                .iter()
+                .find_map(|line| {
+                    let rest = line.strip_prefix("[graceful] spawned (pid=")?;
+                    rest.split(',').next()?.parse().ok()
+                })
+                .expect("no spawn log");
+            // Opened before the stop, so it still names this process after it exits.
+            // SAFETY: the handle is checked before `OwnedHandle` takes it.
+            let process = unsafe {
+                let access = PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION;
+                let handle = OpenProcess(access, 0, pid);
+                assert!(!handle.is_null(), "{}", std::io::Error::last_os_error());
+                OwnedHandle::from_raw_handle(handle)
+            };
+            // SAFETY: takes no pointer. This process leads its own group.
+            let sent = unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, std::process::id()) };
+            assert_ne!(sent, 0, "{}", std::io::Error::last_os_error());
+            process
+        });
+
+        let manager = crate::manager::ProcessManager::new(
+            Arc::new(crate::config::StaticConfigLoader::new(vec![
+                crate::config::ProcessDefinition {
+                    name: "graceful".into(),
+                    config: crate::test_helpers::graceful_stop_test_config(),
+                },
+            ])),
+            Arc::new(crate::uuid_gen::V4UuidGenerator),
+        );
+        let code = tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(manager.run_with_shutdown(platform::shutdown_signal()))
+            .unwrap();
+        assert_eq!(code, 0);
+
+        let process = ctrl_break.join().unwrap();
+        let mut exit_code = 0;
+        // SAFETY: `process` owns the handle, and `exit_code` is valid for the write.
+        unsafe {
+            let wait = WaitForSingleObject(process.as_raw_handle(), 0);
+            assert_eq!(wait, WAIT_OBJECT_0, "the managed process is still running");
+            assert_ne!(
+                GetExitCodeProcess(process.as_raw_handle(), &mut exit_code),
+                0
+            );
+        }
+        assert!(
+            crate::test_helpers::stopped_by_ctrl_break(exit_code as i32),
+            "the managed process was not stopped by Ctrl+Break: {exit_code:#x}"
+        );
+        println!("{MANAGED_CHILD_STOPPED}");
+    }
 }
